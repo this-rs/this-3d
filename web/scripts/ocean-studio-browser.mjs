@@ -36,6 +36,7 @@ try{
   const check=await live.evaluate(async ()=>{
     const {createOceanView}=await import('/presentation/ocean.js');
     const {createSwell,createRelease,wakeHeight}=await import('/presentation/swell.js');
+    const {screenVertex,environment,coastProjection}=await import('/presentation/sea-sky.js');
     const THREE=await import('/node_modules/three/build/three.module.js');
     const renderer=new THREE.WebGLRenderer(), gl=renderer.getContext();
     const width=224,height=144;
@@ -284,6 +285,105 @@ try{
     renderer.autoClear=true;
     renderer.setRenderTarget(null);
     colour.dispose();
+    // Intersect known targets on the coast cylinder. The same point must
+    // have the same atlas angles from the eye and via its specular image.
+    // Only the horizontal distance to the cylinder changes at the bounce.
+    function checkCoast(){
+      const V=THREE.Vector3;
+      const uniforms={startAt:{value:new V()},incident:{value:new V()},facet:{value:new V()},extent:{value:0}};
+      const material=new THREE.ShaderMaterial({
+        uniforms,vertexShader:screenVertex,depthTest:false,depthWrite:false,
+        fragmentShader:environment+coastProjection+`
+          uniform vec3 startAt,incident,facet;
+          uniform float extent;
+          void main(){
+            vec3 ray=normalize(incident);
+            if(dot(facet,facet)>.5)ray=reflect(ray,normalize(facet));
+            gl_FragColor=vec4(coastUV(startAt,ray,extent),1.);
+          }`,
+      });
+      const quad=new THREE.Mesh(new THREE.PlaneGeometry(2,2),material);
+      quad.frustumCulled=false;
+      const target=new THREE.WebGLRenderTarget(1,1,{type:THREE.FloatType,depthBuffer:false});
+      const pixel=new Float32Array(4),camera=new THREE.Camera();
+      let angleError=0,rangeError=0;
+      function project(label,from,hit,incident=hit.clone().sub(from),facet=new V()){
+        const radius=Math.hypot(hit.x,hit.z);
+        uniforms.startAt.value.copy(from);
+        uniforms.incident.value.copy(incident);
+        uniforms.facet.value.copy(facet);
+        uniforms.extent.value=radius;
+        renderer.render(quad,camera);
+        renderer.readRenderTargetPixels(target,0,0,1,1,pixel);
+        const bearing=Math.atan2(hit.x,-hit.z),elevation=Math.atan2(hit.y,radius);
+        const distance=Math.hypot(hit.x-from.x,hit.z-from.z);
+        angleError=Math.max(angleError,Math.abs(pixel[0]-bearing),Math.abs(pixel[1]-elevation));
+        rangeError=Math.max(rangeError,Math.abs(pixel[2]-distance));
+        if(!(pixel[3]===1&&angleError<8e-5&&rangeError<.003))
+          throw new Error('Coast projection '+label+' returned '+pixel+' for '+[bearing,elevation,distance]);
+      }
+      renderer.setRenderTarget(target);
+      try{
+        const eye=new V(14,6,-3),peak=new V(-81,18,-177);
+        project('direct',eye,peak);
+        // Intersect the line from the virtual eye below calm water with y=0.
+        const flat=new V(eye.x,-eye.y,eye.z).lerp(peak,eye.y/(peak.y+eye.y));
+        project('flat reflection',flat,peak,flat.clone().sub(eye),new V(0,1,0));
+        // The normal bisects the two directions away from a raised facet.
+        const wave=new V(-10,.42,-42);
+        const incoming=wave.clone().sub(eye).normalize();
+        const normal=peak.clone().sub(wave).normalize().sub(incoming).normalize();
+        project('tilted reflection',wave,peak,incoming,normal);
+        // Parallel horizontal sight lines at different heights and offsets.
+        project('low eye',new V(0,2,0),new V(0,2,-205));
+        project('high eye',new V(0,12,0),new V(0,12,-205));
+        project('parallax',new V(48,12,26),new V(48,12,-Math.sqrt(205**2-48**2)));
+        project('shore below eye',eye,new V(55,.25,-197));
+        project('distant ridge',eye,new V(-2130,665,-3920));
+      }finally{
+        renderer.setRenderTarget(null);
+        target.dispose();material.dispose();quad.geometry.dispose();
+      }
+      return {angleError,rangeError};
+    }
+    const coastErrors=checkCoast();
+    // Exercise the full compositing path too. Use one solid red wall at
+    // 205 m with a crest 0.075 radians above mean water. Raising the eye
+    // must lower both edges of the image, including the reflected crest.
+    function checkWaterline(){
+      const {coast,coastLight}=surfaceMaterial.uniforms;
+      const saved=[coast.value,coastLight.value];
+      const radiance=new Uint8Array(4*240),depth=new Uint8Array(4*480);
+      for(let y=0;y<80;y++){
+        depth[4*(240+y)+3]=1+Math.round(254*(205-150)/(530-150));
+        if(y<22)radiance.set([192,0,0,255],4*y);
+      }
+      const wall=new THREE.DataTexture(radiance,1,240);
+      const range=new THREE.DataTexture(depth,1,480);
+      wall.needsUpdate=range.needsUpdate=true;
+      const options={weather:'day',wind:0,pitch:0,yaw:0,clarity:0};
+      function isRed(pixels,offset){
+        const index=4*((height/2+offset)*width+width/2);
+        return pixels[index]>pixels[index+1]+60;
+      }
+      try{
+        coast.value=range;
+        coastLight.value=wall;
+        const low=render({...options,cameraHeight:2});
+        const high=render({...options,cameraHeight:12});
+        // Focal length ~178 px. Crest at +11.6 and +3.0 px, mirror at
+        // -15.1 and -23.8 px. The shoreline is at -1.7 and -10.4 px.
+        if(!isRed(low,7)||isRed(high,7)||isRed(low,-19)||!isRed(high,-19))
+          throw new Error('Direct and reflected crests did not follow camera height');
+        for(let y=-13;y<=1;y++){
+          if(!isRed(low,y)||!isRed(high,y))throw new Error('Gap at the waterline on row '+y);
+        }
+      }finally{
+        [coast.value,coastLight.value]=saved;
+        wall.dispose();range.dispose();
+      }
+    }
+    checkWaterline();
     // Use the production vertex program to compute three rows of points in
     // a float target. Only their clip-space placement changes. Restrict the
     // comparison to nearby rings where all 24 frequencies are retained.
@@ -413,7 +513,7 @@ try{
     if(memory.geometries||memory.textures||programs.length)throw new Error('Ocean resources still allocated');
     if(gl.isContextLost()||gl.getError()!==gl.NO_ERROR)throw new Error('Ocean invalidated its host context');
     renderer.dispose();
-    return {samples,wakeMetres,wakeError,liftError,peakLift,releaseError,peakRelease,
+    return {samples,coastErrors,wakeMetres,wakeError,liftError,peakLift,releaseError,peakRelease,
       positionMetres:peaks[0],normal:peaks[1],jacobian:peaks[2],
       productionRate:peaks[3],foamFraction:peaks[4],producing,draining,foregroundDelta,calmFoam,stormFoam};
   });
@@ -507,10 +607,37 @@ try{
   await page.waitForFunction(()=>Number(document.querySelector('#frame').value)>0);
   await page.click('#play');
   await page.waitForSelector('#play[aria-pressed="false"]');
-  const [download]=await Promise.all([page.waitForEvent('download'),page.click('#save')]);
-  const png=await readFile(await download.path());
+  // Compare just the rendered scene, excluding the focus outline and
+  // interface elements superimposed on the canvas after a key press.
+  async function exportScene(){
+    const [download]=await Promise.all([page.waitForEvent('download'),page.click('#save')]);
+    return readFile(await download.path());
+  }
+  const png=await exportScene();
   assert.equal(png.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
   assert.ok(png.readUInt32BE(16)>=320&&png.readUInt32BE(20)>=160&&png.length>5000,'empty PNG');
+  // The reflections preset pauses even when other boat presets autoplay.
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await page.getByRole('button',{name:'Reflets',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('#frame').value==='0');
+  assert.equal(await page.locator('#play').getAttribute('aria-pressed'),'false');
+  assert.equal(await boat.getAttribute('aria-pressed'),'true');
+  assert.equal(await speed.inputValue(),'0');
+  assert.equal(await page.locator('#wind').inputValue(),'0');
+  assert.equal(await clarity.inputValue(),'90');
+  assert.equal(await page.locator('[data-weather="day"]').getAttribute('aria-pressed'),'true');
+  assert.equal(await page.locator('#noMist').getAttribute('aria-pressed'),'false');
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),390);
+  const canvas=page.locator('canvas');
+  const reflected=await exportScene();
+  await canvas.press('ArrowLeft');
+  assert.ok(!reflected.equals(await exportScene()),'Orbit did not change the view');
+  await canvas.press('ArrowRight');
+  assert.ok(reflected.equals(await exportScene()),'Horizontal orbit changed the eye height');
+  await speed.press('ArrowRight');
+  await page.locator('#wind').press('ArrowRight');
+  assert.equal(await speed.inputValue(),'0.5');
+  assert.equal(await page.locator('#wind').inputValue(),'1');
   assert.deepEqual(errors,[]);
   console.log('Ocean studio OK: '+browser.version()+', WebGL motion, motorboat wake, weather, rewind, modes, disposal, offline playback and PNG.');
 }finally{

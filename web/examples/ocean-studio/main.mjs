@@ -21,6 +21,7 @@ function start(){
   const shoals={...defaults,weather:'day',wind:3,clarity:1,time:4.7,pitch:-.39};
   const crests={...defaults,weather:'day',wind:16,time:3.75,pitch:-.18};
   const motorboat={...defaults,boat:true,weather:'day',wind:5,clarity:.62,time:0,pitch:-.23,cameraHeight:3.38};
+  const reflections={...motorboat,wind:0,boatSpeed:0,clarity:.90,pitch:-.121,cameraHeight:2.54,yaw:-.265};
   // Keep the entire manoeuvre reproducible when seeking or replaying at a
   // different frame rate. The speed slider replaces the log on manual edits.
   const stopCourse=[{time:0,speed:8}];
@@ -117,10 +118,10 @@ function start(){
     if(!playing&&state.time>=30){state.time=0;syncSpeed();}
     playing=!playing;playback();redraw();
   };
-  function preset(values){
+  function preset(values,autoplay=values.boat){
     Object.assign(state,values);
     if(values.boat&&!values.boatCourse)state.boatCourse=[{time:0,speed:values.boatSpeed}];
-    playing=state.boat&&!reducedMotion.matches;
+    playing=autoplay&&!reducedMotion.matches;
     scale=1;
     slow=fast=0;
     metrics();showClarity();showSpeed();select();playback();redraw();
@@ -128,6 +129,7 @@ function start(){
   byId('reset').onclick=()=>preset(defaults);
   byId('shoals').onclick=()=>preset(shoals);
   byId('crests').onclick=()=>preset(crests);
+  byId('reflections').onclick=()=>preset(reflections,false);
   slowdown.onclick=()=>preset(stopping);
   boat.onclick=()=>{
     if(!state.boat)return preset(motorboat);
@@ -175,11 +177,15 @@ function start(){
       };
     }
   }
+  // Keep the preset's eye height on horizontal orbits. Only a change
+  // in downward tilt raises or lowers the camera to reveal the wake.
+  const rise=pitch=>6*Math.max(0,motorboat.pitch-pitch);
   function rotate(dx,dy){
     const heading=state.yaw-.0035*dx;
     state.yaw=state.boat?heading%(2*Math.PI):limit(heading,-1.1,1.1);
-    state.pitch=limit(state.pitch+.0035*dy,-.45,.31);
-    if(state.boat)state.cameraHeight=3.38+6*Math.max(0,-state.pitch-.23);
+    const pitch=limit(state.pitch+.0035*dy,-.45,.31);
+    if(state.boat)state.cameraHeight+=rise(pitch)-rise(state.pitch);
+    state.pitch=pitch;
     redraw();
   }
   canvas.onpointerdown=e=>canvas.setPointerCapture(e.pointerId);

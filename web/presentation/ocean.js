@@ -6,7 +6,7 @@ import {cloudVolume,rippleMap} from './sea-noise.js';
 import {createCoast} from './sea-coast.js';
 import {shelfMap} from './sea-floor.js';
 import {foamMap} from './sea-foam.js';
-import {screenVertex,bakeSky} from './sea-sky.js';
+import {screenVertex,bakeSky,bakeCoast} from './sea-sky.js';
 import {backdrop,seaVertex,seaFragment,focusVertex,focusFragment,sprayVertex,sprayFragment} from './sea-water.js';
 
 const skies={
@@ -67,13 +67,17 @@ function cropRings(geometry){
 export function createOceanView({renderer,quality='high'}){
   if(!renderer?.isWebGLRenderer||!['low','high'].includes(quality))throw new TypeError('Expected WebGLRenderer and low or high quality');
   const high=quality==='high';
-  const camera=new THREE.PerspectiveCamera(44,1,.05,2100);
+  const camera=new THREE.PerspectiveCamera(44,1,.05,12500);
   const scene=new THREE.Scene();
   const coast=createCoast(),vapour=cloudVolume(),ripples=rippleMap();
   const lather=foamMap(),shelf=shelfMap();
   const resolution=high?320:192;
   const focus=new THREE.WebGLRenderTarget(resolution,resolution,{depthBuffer:false});
   const panorama=new THREE.WebGLRenderTarget(high?3072:1536,high?768:384,{
+    depthBuffer:false,generateMipmaps:true,minFilter:THREE.LinearMipmapLinearFilter
+  });
+  const size=coast.texture.image;
+  const coastLight=new THREE.WebGLRenderTarget(size.width/(high?1:2),size.height/(high?2:4),{
     depthBuffer:false,generateMipmaps:true,minFilter:THREE.LinearMipmapLinearFilter
   });
   const vectors=()=>Array.from({length:24},()=>new THREE.Vector4());
@@ -83,6 +87,7 @@ export function createOceanView({renderer,quality='high'}){
     releaseMap:null,hasRelease:false,
     hullDepth:null,hullMatrix:new THREE.Matrix4(),hullImage:null,mirrorMatrix:new THREE.Matrix4(),
     travel:new THREE.Vector2(),bedOffset:new THREE.Vector2(),waterline:0,
+    coastOffset:new THREE.Vector2(),coastLight:coastLight.texture,
     coast:coast.texture,vapour,ripples,panorama:panorama.texture,
     lather,shelf,clarity:.82,caustics:null,texelsPerMetre:resolution/32,
     focused:false,atmosphereStrength:1,
@@ -95,12 +100,12 @@ export function createOceanView({renderer,quality='high'}){
   const plane=new THREE.PlaneGeometry(2,2);
   function screen(fragmentShader){
     const material=new THREE.ShaderMaterial({uniforms,vertexShader:screenVertex,fragmentShader,
-      defines:{CLOUD_STEPS:high?32:17,BED_STEPS:high?5:3},depthTest:false,depthWrite:false,toneMapped:false});
+      defines:{CLOUD_STEPS:high?48:24,BED_STEPS:high?5:3},depthTest:false,depthWrite:false,toneMapped:false});
     const mesh=new THREE.Mesh(plane,material);
     mesh.frustumCulled=false;
     return mesh;
   }
-  const sky=screen(bakeSky),background=screen(backdrop);
+  const sky=screen(bakeSky),terrain=screen(bakeCoast),background=screen(backdrop);
   const depth=renderer.getContext().getContextAttributes().depth;
   // 237 × 273 vertices in the larger grid still use 16-bit indices.
   const geometry=new THREE.PlaneGeometry(1,1,high?236:180,high?272:184);
@@ -239,6 +244,8 @@ export function createOceanView({renderer,quality='high'}){
     try{
       renderer.setRenderTarget(panorama);
       renderer.render(sky,camera);
+      renderer.setRenderTarget(coastLight);
+      renderer.render(terrain,camera);
     }finally{
       renderer.setRenderTarget(target);
     }
@@ -294,6 +301,10 @@ export function createOceanView({renderer,quality='high'}){
       state.travel.set(dx,dz).multiplyScalar(distance%8192);
       state.travel.x+=offsetX;state.travel.y+=offsetZ;
       state.bedOffset.set(dx*distance+offsetX,dz*distance+offsetZ);
+      // A voyage can run for millions of metres inside this local bay.
+      // Keep full parallax over the first 32 m and recenter smoothly after.
+      const track=distance<=32?distance:32+32*Math.tanh((distance-32)/32);
+      state.coastOffset.set(dx*track+offsetX,dz*track+offsetZ);
       field.waves.forEach(({kx,kz,omega,phase},i)=>{
         state.phase[i].x=(phase-time*omega+distance*(kx*dx+kz*dz)+kx*offsetX+kz*offsetZ)%(2*Math.PI);
       });
@@ -339,7 +350,7 @@ export function createOceanView({renderer,quality='high'}){
       uniforms.turbulence.value?.dispose();
       uniforms.releaseMap.value?.dispose();
       for(const item of [coast,vapour,ripples,lather,shelf,focus,beam.geometry,beam.material,
-        panorama,sky.material,background.material,plane,geometry,material,spray.geometry,spray.material])item.dispose();
+        panorama,sky.material,coastLight,terrain.material,background.material,plane,geometry,material,spray.geometry,spray.material])item.dispose();
     },
   };
 }

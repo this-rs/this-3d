@@ -15,6 +15,16 @@ instant. Reset restores the initial camera, wind, clarity, sky and time. The PNG
 button captures only the rendered view. Playback starts paused when
 reduced motion is requested.
 
+Select **Reflets** for a paused daylight view with the engine off, still
+water and 90% clarity. Look at where the near rocks meet their reflections,
+then orbit the boat. Raise the wind to 1 m/s and speed to 6 m/s, then play.
+The second capture shows the same framing at 1.04 s. Both are 1152 × 648
+WebGL canvas exports in high quality.
+
+![Still water and the refracted seabed](../web/examples/ocean-studio/reflets.jpg)
+
+![The wake crosses the reflected cliffs](../web/examples/ocean-studio/sillage.jpg)
+
 Select **Vedette** to follow the 5.6 m launch. Drag horizontally or use
 the left and right arrows to orbit it. Choose **Arrêt progressif** for a
 repeatable manoeuvre in calm water. The launch cruises at 8 m/s for 2.5 s
@@ -222,25 +232,41 @@ when sampling different times, including during reverse playback.
   14 m at both 2 and 2.4 seconds. `boatDistance` overrides the integrated
   distance in metres. The speed log still determines the local wash.
 
-The same panorama lights the water and supplies the background. The coast
-is projected from a polar height field. Each visible point carries its
-normal, distance, sky visibility and the elevation of terrain blocking
-sunlight. `atmosphere` scales the weather's haze from 0 to 1. Changing it
-or the weather rebuilds the panorama, as does a restored WebGL context.
-The skyline and clouds remain fixed even when following the launch, so
-distant cliffs lack motion parallax. The coastline has no wave collisions.
+The sky and the terrain are cached separately. Each azimuth of the polar
+height field has three independent horizons, covering 150–530 m,
+530–1450 m and 1450–11000 m. Each visible point carries its normal, range,
+sky visibility and the elevation of terrain blocking sunlight. Changing
+weather or `atmosphere` (0 to 1) rebuilds the lighting, as does a restored
+WebGL context. A camera move reuses it.
+
+Rays from the eye, the hull and each displaced water fragment intersect
+vertical cylinders centred on the bay. Up to three range lookups per layer
+refine the azimuth and elevation, with the closest layer first. For flat
+water, a crest at height *H* and range *R* seen from height *h* has
+elevation atan((H − h)/R). Its reflection has elevation −atan((H + h)/R).
+Both meet at the foot of the cliff when H = 0. Land in front of the water
+occludes the wave grid. Unresolved slopes control reflection filtering.
+A ray directed back into a wave gets an approximate second bounce from
+the mean surface.
+
+Each layer stores a single visible face per angular sample. A large
+sideways displacement can expose missing detail behind a headland. The
+local bay follows the first 32 m of travel exactly, then recentres smoothly
+to limit the track offset to 64 m. Orbit motion remains independent.
+There are no collisions between the waves and the coast.
 
 The Fresnel equations divide light between reflection and transmission.
 Refracted eye rays intersect a 1024 × 1024 half-float map of sand, ledges,
 stones and deep water. The central 12 m have 2.34 cm sample spacing.
 Farther out, spacing increases continuously. Rays advance according to
-clearance and the grid boundaries near rocks, then refine the first detected
+clearance, local slope and grid boundaries near rocks, then refine the first detected
 crossing. Small features and grazing hits can still be missed. The shelf
 shapes the optics while the wave dispersion uses a uniform depth of 80 m.
 
 `clarity` ranges from 0 to 1, default 0.82. Extinction depends on wavelength,
-turbidity and the combined path lengths of sunlight and refracted viewing
-rays. Wind deforms the interface. Underwater detail uses the base level of
+turbidity and distance. Direct sunlight and diffuse skylight attenuate on
+different paths to the bed. The return path ends at the displaced water
+surface. Only this last segment adds scattered water light to the eye. Wind deforms the interface. Underwater detail uses the base level of
 the height map at every wind speed. In daylight the renderer projects a grid
 of sunlight rays through the wave normals. Three depth updates estimate
 each intersection with the shelf. The ratio of incoming to projected area
@@ -265,8 +291,13 @@ This changes shading without adding mesh vertices or initiating breaking.
 
 | Setting | Angular × radial segments | Sky atlas | Max cloud samples per ray | Caustics map | Wash map |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| high | 236 × 272 | 3072 × 768 | 32 | 320 × 320 | 256 × 384 |
-| low | 180 × 184 | 1536 × 384 | 17 | 192 × 192 | 160 × 240 |
+| high | 236 × 272 | 3072 × 768 | 48 | 320 × 320 | 256 × 384 |
+| low | 180 × 184 | 1536 × 384 | 24 | 192 × 192 | 160 × 240 |
+
+Both settings share the 3072 × 1920 RGBA8 coast data layout. The lit coast
+uses a mipmapped RGBA8 target of 3072 × 960 at high quality and 1536 × 480
+at low quality. These two textures total about 37.5 MiB and 26.25 MiB
+respectively. The extra lighting pass runs only when the sky is rebuilt.
 
 Both settings use the same emission times and history length. Enabling
 the boat adds a CPU pass to rebuild the wash map and upload it whenever
@@ -336,6 +367,13 @@ sampling of the wash map to 0.003 m. One second after a stop it compares
 the residual wave with bicubic CPU interpolation to 10⁻⁴ m. It also checks
 that the surface returns to rest. These tolerances measure agreement
 between implementations. They do not measure error against a real hull.
+
+Eight more GPU rays target known points at two camera heights, across
+lateral offsets and via flat and inclined facets. Their atlas coordinates
+must agree within 0.00008 rad and their horizontal distances within 3 mm.
+A red test wall 205 m away checks both crest positions and continuity at
+the waterline in the final pixels. The projection tolerance applies to the
+analytical cylinder intersection, separate from the sampled terrain.
 
 Pixel checks cover projected light, clarity, atmosphere, wind-driven foam,
 motor start and stop, airborne spray, camera orbit, residual wash and replay. The browser test also

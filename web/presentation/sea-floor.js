@@ -156,22 +156,28 @@ export const exposedShelf=shelfDepth+/* glsl */`
 
   // Bracket the first detected crossing, then use a secant on the final
   // short interval. Shallow inspection rays need more steps than refraction.
-  float traceShelf(vec3 origin,vec3 ray,int steps,bool inspect){
+  float traceShelf(vec3 origin,vec3 ray,int steps,bool inspect,float limit){
     if(ray.y>=0.)return -1.;
     vec2 direction=2.*step(vec2(0.),ray.xz)-1.;
     vec2 inverseRay=direction/max(abs(ray.xz),vec2(1e-6));
+    float lateral=length(ray.xz);
     float t=max(0.,(origin.y+1.25)/-ray.y);
     float previous=t,previousGap=0.;
     for(int i=0;i<steps;i++){
+      if(t>limit)return -1.;
       vec3 p=origin+t*ray;
       vec2 uv=shelfUV(p.xz);
-      float depth=textureLod(shelf,uv,0.).a;
-      if(depth==80.&&dot(p.xz+bedOffset,ray.xz)>0.)return (origin.y+80.)/-ray.y;
+      vec4 bed=textureLod(shelf,uv,0.);
+      float depth=bed.a;
+      if(depth==80.&&dot(p.xz+bedOffset,ray.xz)>=0.){
+        float basin=(origin.y+80.)/-ray.y;
+        return basin<=limit?basin:-1.;
+      }
       float clearance=p.y+depth;
       if(clearance<=0.){
         if(previousGap==0.)return t;
         for(int j=0;j<BED_STEPS;j++){
-          if(t-previous<=.024)break;
+          if(t-previous<=.012)break;
           float mid=.5*(previous+t);
           vec3 q=origin+mid*ray;
           float gap=q.y+floorDepth(q.xz);
@@ -182,19 +188,29 @@ export const exposedShelf=shelfDepth+/* glsl */`
       }
       previous=t;
       previousGap=clearance;
-      float ds=min(.75*clearance,inspect?2.:6.);
+      // Clearance is vertical. Estimate its rate of change along this ray
+      // from the local bed normal so a rising face shortens the next step.
+      float up=sqrt(max(.01,1.-dot(bed.xy,bed.xy)));
+      float approach=-ray.y-dot(bed.xy,ray.xz)/up;
+      // Allow for another metre of relief per lateral metre travelled,
+      // since the interpolated slope can turn before we get there.
+      float ds=min(clearance/max(1.,approach+lateral),inspect?2.:6.);
       if(clearance<.125){
         float boundary=nextBoundary(uv,p.xz+bedOffset,direction,inverseRay);
         // A grazing ray can intersect twice within a bilinear cell.
-        ds=min(boundary,clearance<.015?.024:.1);
+        ds=min(boundary,clearance<.015?.024:.18);
       }
-      t+=ds;
+      if(t>=limit)return -1.;
+      t=min(t+ds,limit);
     }
     return -1.;
   }
 
-  vec3 substrate(vec3 p,vec3 towardSun,float beam,vec3 ambient,int taps){
-    vec4 bed=textureLod(shelf,shelfUV(p.xz),0.);
+  float traceShelf(vec3 origin,vec3 ray,int steps,bool inspect){
+    return traceShelf(origin,ray,steps,inspect,1.e10);
+  }
+
+  vec3 substrate(vec3 p,vec4 bed,vec3 towardSun,vec3 beam,vec3 ambient,int taps){
     p.y=-bed.a;
     vec3 n=vec3(bed.x,sqrt(max(.0,1.-dot(bed.xy,bed.xy))),bed.y);
     vec3 tint=mix(vec3(.69,.66,.54),vec3(.94,.82,.62),smoothstep(.2,.8,bed.b));
@@ -221,7 +237,8 @@ export const exposedShelf=shelfDepth+/* glsl */`
   vec3 inspectBed(vec3 viewDir){
     float t=traceShelf(cameraPosition,-viewDir,192,true);
     if(t<0.)return skySample(-viewDir,0.).rgb;
-    return substrate(cameraPosition-t*viewDir,sun,1.,vec3(.21,.24,.29),7);
+    vec3 p=cameraPosition-t*viewDir;
+    return substrate(p,textureLod(shelf,shelfUV(p.xz),0.),sun,vec3(1.),vec3(.21,.24,.29),7);
   }
 
 `;
@@ -232,6 +249,8 @@ export const bedShader=exposedShelf+/* glsl */`
   uniform bool focused;
 
   vec3 throughWater(vec3 body,vec3 v,vec3 n,float sunView){
+    // A back-facing patch cannot transmit a ray from the air above it.
+    if(dot(n,v)<=0.)return body;
     vec3 ray=refract(-v,n,1./1.333);
     vec3 source=-refract(-sun,vec3(0.,1.,0.),1./1.333);
     if(boatActive&&length(world.xz-vessel.xy)<14.){
@@ -243,23 +262,35 @@ export const bedShader=exposedShelf+/* glsl */`
                  +.25*hullShadow(world+1.23*stepRay);
       body*=1.-.36*shade;
     }
-    float travel=traceShelf(world,ray,39+BED_STEPS,false);
-    if(travel<0.)return body;
-    vec3 p=world+travel*ray;
-    // The incoming path starts at the mean waterline. The return
-    // path ends at the actual displaced surface.
     float silt=1.-clarity;
     vec3 extinction=vec3(.245,.062,.071)+vec3(.81,1.,1.16)*silt*silt*1.9;
-    vec3 transmittance=exp(-extinction*(travel-p.y/source.y));
-    if(all(lessThan(transmittance,vec3(.0001))))return body;
+    // Stop only once every channel of the return path transmits below 1e-4.
+    // No floor probe beyond this range can influence the visible result.
+    float limit=9.21034/min(extinction.r,min(extinction.g,extinction.b));
+    float travel=traceShelf(world,ray,59+BED_STEPS,false,limit);
+    if(travel<0.)return body;
+    vec3 p=world+travel*ray;
+    vec4 bed=textureLod(shelf,shelfUV(p.xz),0.);
+    // The return ray ends at the displaced water surface. Direct light
+    // arrives from the mean waterline along the refracted solar direction.
+    // Diffuse sky illumination uses the cosine-weighted mean secant of
+    // Snell's cone, 2 / (1 + sqrt(1 - 1 / ior²)).
+    vec3 toEye=exp(-extinction*travel);
+    vec3 fromSun=exp(-extinction*(bed.a/source.y));
+    vec3 fromSky=exp(-extinction*(bed.a*1.204));
+    if(all(lessThan(toEye*max(fromSun,fromSky),vec3(.0001))))return body*(1.-toEye);
     float intensity=1.;
     if(focused){
       float support=clamp(16.-max(abs(p.x),abs(p.z)),0.,1.);
       float focus=textureLod(caustics,p.xz/32.+.5,0.).r*8.;
       intensity=mix(1.,clamp(focus,.12,4.),support);
     }
-    float beam=intensity*mix(.5,1.,sunView)*smoothstep(.0,.36,sun.y);
-    if(boatActive)beam*=1.-hullShadow(p-source*(p.y/source.y));
-    vec3 bounced=substrate(p,source,beam,zenith*.33+haze*.126,4);
-    return mix(body,bounced,transmittance);
+    float ci=max(0.,sun.y),ct=source.y;
+    vec2 a=vec2(ci,1.333*ci),b=vec2(1.333*ct,ct);
+    vec2 f=(a-b)/(a+b);
+    float beam=intensity*mix(.5,1.,sunView)*smoothstep(.0,.36,ci)*(1.-.5*dot(f,f));
+    if(boatActive)beam*=1.-hullShadow(p+source*(bed.a/source.y));
+    vec3 bounced=substrate(p,bed,source,fromSun*beam,fromSky*(zenith*.33+haze*.126),4);
+    // Only the water between the bed and the eye contributes path radiance.
+    return mix(body,bounced,toEye);
   }`;

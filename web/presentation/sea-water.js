@@ -1,7 +1,7 @@
 // Ocean geometry is sampled at regular angles, with logarithmic distance
 // rings. It stays centred on the camera while the waves stay in world space.
 import {boatFrame,wakeGeometry,wakeMaterial} from './sea-wake.js';
-import {environment} from './sea-sky.js';
+import {environment,coastProjection} from './sea-sky.js';
 import {foamShader} from './sea-foam.js';
 import {bedShader,shelfDepth,exposedShelf} from './sea-floor.js';
 
@@ -136,6 +136,9 @@ export const seaVertex='#define INTEGRATE_FOAM\n'+waves+`
   void main(){
     // Resolve crest width in metres nearby, then expand out to the horizon.
     float radius=.42+19.*uv.y+exp(12.96*max(0.,uv.y-.425))-1.;
+    // Stretch only the outer rings past the last mountain. Otherwise
+    // high cameras can see a strip of background between sea and land.
+    radius+=10000.*pow(max(0.,(uv.y-.92)/.08),3.);
     float angle=(uv.x-.5)*3.05+yaw;
     waveAt(radius*vec2(sin(angle),-cos(angle)),radius,0.);
     gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
@@ -174,13 +177,13 @@ export const focusFragment=`
     gl_FragColor=vec4(vec3(.125*area*irradiance),1.);
   }`;
 
-export const backdrop=environment+'uniform sampler2D ripples;\n'+exposedShelf+`
+export const backdrop=environment+coastProjection+'uniform sampler2D ripples;\n'+exposedShelf+`
   varying vec2 coord;
   uniform mat4 rayMatrix;
   uniform int mode;
   void main(){
     vec3 ray=normalize((rayMatrix*vec4(coord*2.-1.,1.,1.)).xyz);
-    vec4 sky=skySample(ray,0.);
+    vec4 sky=sceneAt(cameraPosition,ray,0.);
     float disc=1.-smoothstep(.0085,.0102,length(ray-sun));
     vec3 light=sky.rgb+sunlight*disc*smoothstep(.07,.55,sky.a)*31.;
     if(mode==4&&ray.y<0.)light=inspectBed(-ray);
@@ -189,7 +192,7 @@ export const backdrop=environment+'uniform sampler2D ripples;\n'+exposedShelf+`
     #include <colorspace_fragment>
   }`;
 
-export const seaFragment=environment+varyings+chop+foamShader+boatFrame+wakeMaterial+bedShader+`
+export const seaFragment=environment+coastProjection+varyings+chop+foamShader+boatFrame+wakeMaterial+bedShader+`
   uniform int mode;
   uniform vec2 size;
   uniform vec3 water;
@@ -222,13 +225,14 @@ export const seaFragment=environment+varyings+chop+foamShader+boatFrame+wakeMate
       foamState+=vec3(10.*wash.r,fresh,drained)*(1.-aeration.y-aeration.z);
       fine+=(.91*(c.rg-.5)+.39*(d.rg-.5))*(wash.g+.43*wash.b);
     }
-    vec3 n=normalize(normal+vec3(slope.x+fine.x,0.,slope.y+fine.y));
+    // Average only capillary waves when the pixel spans many periods.
+    // The longer swells keep their geometric normals at any distance.
+    float capillary=1.-smoothstep(.06,1.35,footprint);
+    vec3 n=normalize(normal+vec3(slope.x+fine.x,0.,slope.y+fine.y)*capillary);
     float unresolved=smoothstep(.018,.32,length(fwidth(n)));
-    float distant=smoothstep(9.,146.,distanceToEye);
     // Specular variance grows as the pixel footprint covers several short
     // waves. Average the grazing reflectance over the missing slopes.
     float variance=agitation*smoothstep(.09,1.05,footprint);
-    n=normalize(mix(n,vec3(0.,1.,0.),.27*distant));
     float facing=sat(dot(n,v));
     vec3 reflected=reflect(-v,n);
     // Fresnel reflectance, averaging the two polarisations.
@@ -255,8 +259,21 @@ export const seaFragment=environment+varyings+chop+foamShader+boatFrame+wakeMate
     }else if(mode==3){
       light=mix(vec3(.006,.016,.024)*normal.y,vec3(1.7,.57,.084),foamState.x/(2.+foamState.x));
     }else{
-      float level=clamp(1.2+log2(1.+distanceToEye*.033)+agitation*.94+unresolved*2.,.6,6.);
-      vec4 sky=skySample(reflected,level);
+      // Filter the angular footprint, including unresolved ripples. Distance
+      // alone cannot blur the image in a flat mirror.
+      float level=clamp(log2(1.+3.*unresolved+9.*variance),0.,4.);
+      // Near grazing incidence some facets face the next wave. Approximate
+      // the second bounce by the mean water plane and its Fresnel weight.
+      float second=1.;
+      vec3 escape=reflected,origin=world;
+      if(reflected.y<0.){
+        second=.0204+.9796*pow(max(0.,1.+reflected.y),5.);
+        float bounce=max(world.y,0.)/max(-reflected.y,.001);
+        origin+=reflected*bounce;
+        escape.y=-reflected.y;
+      }
+      vec4 coastHit=coastAt(origin,escape,level,1.e6);
+      vec3 reflection=coastHit.rgb+(1.-coastHit.a)*skySample(escape,level).rgb;
       float sunView=smoothstep(.05,.65,skySample(sun,2.).a);
       float sunFacing=pow(sat(dot(-v,sun)),6.);
       float through=sat(.48+world.y*.53-dot(normal,sun)*.48);
@@ -275,8 +292,7 @@ export const seaFragment=environment+varyings+chop+foamShader+boatFrame+wakeMate
       vec3 scatter=vec3(.135,.242,.245)*(haze*.61+sunlight*(.26+.73*sat(dot(n,sun))));
       body=mix(body,scatter,bloom*(.6+.41*c.a));
       body+=water*vec3(2.1,1.05,.72)*air*(.15+.53*c.a);
-      float horizon=smoothstep(-.2,.11,reflected.y);
-      vec3 mirror=mix(body*.93,sky.rgb,horizon);
+      vec3 mirror=mix(body,reflection,second);
       float shadow=boatActive?hullShadow(world):0.;
       if(boatActive){
         vec4 launch=hull(world,reflected);
@@ -285,8 +301,6 @@ export const seaFragment=environment+varyings+chop+foamShader+boatFrame+wakeMate
         body*=1.-.41*bloom*shadow;
       }
       light=mix(body,mirror,fresnel);
-      vec3 avg=skySample(normalize(vec3(-v.x,max(.08,v.y),-v.z)),4.).rgb;
-      light=mix(light,mix(body,avg,.54),unresolved*(.27+.45*distant));
       float delta=length(reflected-sun);
       float rough=.006+.012*agitation+.00019*min(distanceToEye,188.)+.052*variance;
       float highlight=exp(-delta*delta/(2.*rough*rough));
@@ -297,9 +311,17 @@ export const seaFragment=environment+varyings+chop+foamShader+boatFrame+wakeMate
       vec3 diffuse=(haze*.22+zenith*.27)*ambient+sunlight*(.028+.77*sideLight);
       vec3 whiteWater=diffuse*froth.y*(.79+.1*through+.24*froth.z);
       light=mix(light,whiteWater*(1.-.63*shadow),foam);
-      float mist=1.-exp(-distanceToEye*atmosphereStrength*(.0023+.007*cloudCover));
-      vec3 farColour=skySample(normalize(vec3(-v.x,.001,-v.z)),2.).rgb;
-      light=mix(light,farColour,mist*.83);
+      float mist=1.-exp(-distanceToEye*atmosphereStrength*(.000197+.0014*cloudCover));
+      vec3 airlight=mix(zenith*1.24+haze*.11,haze,.13+.87*sunFacing);
+      // The coast bake already includes extinction along the full range.
+      float terrainWeight=coastHit.a*second*fresnel*(1.-foam);
+      light=mix(light,airlight,mist*(1.-terrainWeight));
+      // The grid extends behind the islands. Composite only terrain
+      // closer than the visible water along this same camera ray.
+      if(distanceToEye>60.){
+        vec4 shore=coastAt(cameraPosition,-v,0.,length(world.xz));
+        light=light*(1.-shore.a)+shore.rgb;
+      }
     }
     gl_FragColor=vec4(display(max(light,vec3(0.)),screen),1.);
     #include <colorspace_fragment>

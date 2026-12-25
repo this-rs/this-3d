@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {addPilot} from './sea-pilot.js';
-import {environment} from './sea-sky.js';
+import {environment,coastProjection} from './sea-sky.js';
 
 // Fit the opaque fittings to a small local shadow map. This pass is
 // independent of the host renderer's shadowMap and clear settings.
@@ -96,7 +96,7 @@ const vertexShader=/* glsl */`
     gl_Position=projectionMatrix*viewMatrix*vec4(point,1.);
   }`;
 
-const fragmentShader=environment+/* glsl */`
+const fragmentShader=environment+coastProjection+/* glsl */`
   varying vec3 local,point,unit,tint;
   varying vec2 surface;
   uniform vec3 water;
@@ -128,7 +128,7 @@ const fragmentShader=environment+/* glsl */`
   }
   vec3 radiance(vec3 r,float rough){
     vec3 sky=mix(haze,zenith,smoothstep(.0,.52,abs(r.y)));
-    if(hasSky)sky=skySample(vec3(r.x,abs(r.y),r.z),1.+6.*rough).rgb;
+    if(hasSky)sky=sceneAt(point,vec3(r.x,abs(r.y),r.z),1.+6.*rough).rgb;
     vec3 sea=water*1.1+sky*(.08+.7*pow(max(0.,1.+min(r.y,0.)),6.));
     return mix(sea,sky,smoothstep(-.06,.04,r.y));
   }
@@ -204,6 +204,8 @@ export function createBoat(ocean,high=true){
     zenith:ocean?.zenith??{value:new THREE.Vector3(.038,.164,.46)},
     water:ocean?.water??{value:new THREE.Vector3(.005,.085,.12)},
     size:ocean?.size??{value:new THREE.Vector2(1000,610)},
+    coast:ocean?.coast??{value:null},coastLight:ocean?.coastLight??{value:null},
+    coastOffset:ocean?.coastOffset??{value:new THREE.Vector2()},
     panorama:ocean?.panorama??{value:null},hasSky:{value:Boolean(ocean?.panorama)},
     lampDepth:{value:null},lampProjection:{value:shadow.projection},hasShadow:{value:false},
   };

@@ -2,8 +2,8 @@ import * as THREE from 'three';
 
 // Each outcrop is a footprint in the horizontal plane. The coordinates are
 // bearing, range (metres), height above sea level (metres), two radii in
-// bearing/log-range, shear, and the degree of cliff erosion. The camera is
-// fixed on the bay. The same projected terrain serves view and reflection.
+// bearing/log-range, shear, and the degree of cliff erosion. Both the eye and
+// the water sample the same range layers around the centre of the bay.
 const outcrops=[
   [-.78,398,41,.262,.256,.66,.37],
   [-.723,272,18,.24,.13,.61,.92],
@@ -56,8 +56,18 @@ const outcrops=[
   [.79,6150,870,.246,.21,-.57,.03],
 ];
 
-const width=3072,height=384,rows=1490;
-const da=2.8/width,dr=.003,dy=.30/height;
+// Keep a separate horizon at each range. A near islet can hide a cliff
+// from the waterline and reveal it to an observer on a higher deck.
+const width=3072,rows=1490;
+const da=2.8/width,dr=.003;
+export const coastBands=[
+  {start:150,end:530,seed:295},
+  {start:530,end:1450,seed:800},
+  {start:1450,end:11000,seed:3900},
+];
+export const bandHeight=320,gutter=16;
+const height=bandHeight-2*gutter,dy=.30/height;
+const atlasHeight=bandHeight*coastBands.length;
 const radius=r=>150*Math.exp(r*dr);
 const angle=x=>(x+.5)*da-1.4;
 
@@ -136,15 +146,16 @@ function openness(h,i,x,r){
 
 export function createCoast(){
   // Lower half stores projected surface normals and coverage. The second
-  // half stores shadow slope, sky visibility and sqrt of range. Keep
-  // empty texels black for coverage-correct filtering at silhouettes.
-  const h=relief(),layer=4*width*height,data=new Uint8ClampedArray(layer*2);
+  // half stores shadow slope, sky visibility, sqrt of range for shading
+  // and a higher precision layer-local range for parallax.
+  const h=relief(),layer=4*width*atlasHeight,data=new Uint8ClampedArray(layer*2);
   // Search for terrain that blocks the sunlight along the actual horizontal
   // sun bearing. Record the highest obstruction slope for all elevations.
   // Log-range makes the offsets of the shadow samples independent of range.
+  const boundaries=coastBands.map(({end})=>Math.ceil(Math.log(end/150)/dr));
   const offsets=new Int32Array(32),scale=new Float64Array(32),inv=new Float64Array(32);
   for(let x=1;x<width-1;x++){
-    let first=0,count=0;
+    let first=0,count=0,band=0;
     const dx=Math.sin(.26-angle(x)),dz=Math.cos(.26-angle(x));
     for(let s=.0028;s<.87;s*=1.33){
       const f=Math.sqrt(1+2*s*dz+s*s);
@@ -156,14 +167,22 @@ export function createCoast(){
       count++;
     }
     for(let r=1,i=x+width;r<rows-1;r++,i+=width){
+      if(r>=boundaries[band]){
+        if(band+1===coastBands.length)break;
+        band++;
+        first=0;
+      }
       if(h[i]<(first+.5)*dy)continue;
       const last=Math.min(height,Math.floor(Math.atan(h[i])/dy+.5));
       if(first>=last)continue;
       const range=radius(r);
+      const {start,end}=coastBands[band];
+      const localRange=1+254*(range-start)/(end-start);
       const opennessHere=openness(h,i,x,r);
       // A wall that spans several image rows must not reuse one normal.
       // Interpolate its angular tangent along the incoming polygon edge.
-      const prev=h[i-width],rise=h[i]-prev;
+      const cut=band>0&&r===boundaries[band-1];
+      const prev=cut?0:h[i-width],rise=h[i]-prev;
       const x0=(h[i-width-1]-h[i-width+1])/(2*da);
       const x1=(h[i-1]-h[i+1])/(2*da);
       const nz=rise/dr+h[i];
@@ -174,7 +193,7 @@ export function createCoast(){
         shade=Math.max(shade,(h[j]*scale[k]-h[i])*inv[k]);
       }
       for(let y=first;y<last;y++){
-        const j=4*(x+y*width);
+        const j=4*(x+(band*bandHeight+gutter+y)*width);
         const t=(Math.tan((y+.5)*dy)-prev)/rise;
         const nx=x0+t*(x1-x0);
         const normal=127/Math.sqrt(1+nx*nx+nz*nz);
@@ -185,11 +204,39 @@ export function createCoast(){
         data[layer+j]=255*(shade+.12);
         data[layer+j+1]=255*opennessHere;
         data[layer+j+2]=255*Math.sqrt(range/11000);
+        data[layer+j+3]=localRange;
       }
       first=last;
     }
   }
-  const texture=new THREE.DataTexture(new Uint8Array(data.buffer),width,height*2);
+  // Extend only parallax depth above the skyline. A ray from a high
+  // camera can clear the initial cylinder and still hit a more distant
+  // face. Its first lookup must find the range of that ridge. Coverage
+  // and the premultiplied shading channels stay zero outside the rocks.
+  for(let band=0;band<coastBands.length;band++){
+    const start=layer+4*(band*bandHeight+gutter)*width;
+    // Fill empty bearings from either side at the waterline. A boat
+    // approaching an isolated rock can see its edge move across columns
+    // that were originally open sea.
+    let last=-1;
+    for(let x=0;x<=width;x++){
+      const index=start+4*x+3;
+      if(x<width&&!data[index])continue;
+      const left=last<0?data[index]:data[start+4*last+3];
+      const right=x===width?left:data[index];
+      for(let j=last+1;j<x;j++){
+        data[start+4*j+3]=left+(right-left)*(j-last)/(x-last);
+      }
+      last=x;
+    }
+    for(let row=1;row<height;row++){
+      const offset=start+4*width*row;
+      for(let j=offset+3;j<offset+4*width;j+=4){
+        if(!data[j])data[j]=data[j-4*width];
+      }
+    }
+  }
+  const texture=new THREE.DataTexture(new Uint8Array(data.buffer),width,atlasHeight*2);
   texture.minFilter=texture.magFilter=THREE.LinearFilter;
   texture.needsUpdate=true;
   return {texture,dispose(){texture.dispose();}};
@@ -197,13 +244,10 @@ export function createCoast(){
 
 export const coastShader=/* glsl */`
 uniform sampler2D coast;
-vec3 applyCoast(vec3 ray,vec3 sky,vec3 sunDir,vec3 sunColor,vec3 haze){
+vec4 shadeCoast(vec2 uv,vec3 ray,vec3 sky,vec3 sunDir,vec3 sunColor,vec3 mistColour){
   float az=atan(ray.x,-ray.z);
-  if(abs(az)>=1.4||ray.y<-.01||ray.y>.295)return sky;
-  float v=max(1./float(textureSize(coast,0).y),asin(ray.y)/.30);
-  vec2 uv=vec2(.5+az/2.8,v*.5);
   vec4 rock=textureLod(coast,uv,0.);
-  if(rock.a<.001)return sky;
+  if(rock.a<.001)return vec4(0.);
   vec3 slopes=rock.rgb/rock.a;
   vec3 sampleInfo=textureLod(coast,uv+vec2(0.,.5),0.).rgb/rock.a;
   vec3 tangent=vec3(cos(az),0.,sin(az));
@@ -219,26 +263,27 @@ vec3 applyCoast(vec3 ray,vec3 sky,vec3 sunDir,vec3 sunColor,vec3 haze){
   p.xy+=vec2(dot(p.yz,vec2(.12,.48)),dot(p.xz,vec2(.09,.55)));
   float fractures=textureLod(vapour,p*vec3(13.71,7.8,5.63),0.).r;
   float mottling=textureLod(vapour,p*vec3(53.,47.,3.)+fractures*.38,0.).r;
-  float grain=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
   float strata=textureLod(vapour,p*vec3(17.,48.,5.)+vec3(.06,fractures*.28+mottling*.21,.03),0.).r;
   float dry=smoothstep(.15,2.4,altitude+.9*fractures);
   float grass=smoothstep(.38,.93,n.y+.48*(mottling-.5))*dry*(1.-smoothstep(195.,585.,altitude));
   vec3 stone=mix(vec3(.145,.141,.15),vec3(.356,.294,.252),smoothstep(.21,.76,strata));
   vec3 leaves=mix(vec3(.05,.061,.036),vec3(.133,.169,.087),fractures);
-  vec3 albedo=mix(stone,leaves,grass)*(.33+.81*mottling+.48*grain)*(.41+.59*dry);
+  vec3 albedo=mix(stone,leaves,grass)*(.57+.81*mottling)*(.41+.59*dry);
   float slope=sunDir.y/length(sunDir.xz);
   float shadow=smoothstep(relief-.022,relief+.022,slope);
   float light=shadow*max(0.,dot(n,sunDir));
   float dusk=1.-smoothstep(.085,.29,sunDir.y);
   vec3 fogLight=mix(vec3(.26,.33,.41),vec3(.189,.136,.142),dusk)*clamp(length(sunColor),.45,1.);
-  vec3 ambient=mix(fogLight,haze,.112)*(.31+.5*n.y)*(.23+.77*openness)*vec3(.69,.85,1.13);
+  vec3 ambient=mix(fogLight,mistColour,.112)*(.31+.5*n.y)*(.23+.77*openness)*vec3(.69,.85,1.13);
   vec3 cliff=albedo*(ambient+sunColor*light*1.14);
   // Integrate an exponentially decreasing aerosol concentration along
   // the camera-to-surface path. A zero multiplier gives unobscured rock.
   float z=max(.001,altitude/178.);
   float density=rangeMetres*(.000058+.000139*(1.-exp(-z))/z)*atmosphereStrength;
   float low=exp(-altitude/125.);
-  vec3 mist=mix(fogLight,min(haze,sky),.14+.42*low)*mix(vec3(.50,.64,.78),vec3(.94,.94,.9),low);
-  return mix(sky,mix(cliff,mist,1.-exp(-density)),rock.a);
+  vec3 mist=mix(fogLight,min(mistColour,sky),.14+.42*low)*mix(vec3(.50,.64,.78),vec3(.94,.94,.9),low);
+  vec3 colour=mix(cliff,mist,1.-exp(-density));
+  // Premultiply the encoded radiance before filtering the coastline.
+  return vec4(colour/(1.+colour),1.)*rock.a;
 }
 `;
