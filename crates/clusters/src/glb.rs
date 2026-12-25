@@ -4,7 +4,7 @@ use crate::geometry::{P, cross};
 use crate::weld::Source;
 use serde_json::Value;
 
-/// What a part of a surface is made of, by the factors that the file has of it. Its pictures are not read.
+/// What a part of a surface is made of, by the factors that the file has of it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Matter {
     pub name: String,
@@ -13,6 +13,10 @@ pub struct Matter {
     pub metallic: f32,
     pub ior: f32,
     pub emissive: P,
+    /// Which of the pictures of the surface lies on it, if one does: it tells by how much of each factor there is.
+    pub picture: Option<usize>,
+    /// What the file says of it that is not told here, by the names that the file has for it.
+    pub left_out: Vec<&'static str>,
 }
 impl Default for Matter {
     fn default() -> Self {
@@ -23,6 +27,8 @@ impl Default for Matter {
             metallic: 1.,
             ior: 1.5,
             emissive: [0.; 3],
+            picture: None,
+            left_out: Vec::new(),
         }
     }
 }
@@ -38,6 +44,8 @@ pub struct Surface {
     /// Which of `matters` each triangle is made of.
     pub materials: Vec<u16>,
     pub matters: Vec<Matter>,
+    #[cfg(feature = "pictures")]
+    pub pictures: Vec<crate::pictures::Picture>,
     /// Triangles that the file has shown from both sides: here they are seen from their front.
     pub two_sided: usize,
 }
@@ -336,6 +344,205 @@ impl<'a> File<'a> {
             metallic: one(&told["metallicFactor"], 1.),
             ior: one(&extra["KHR_materials_ior"]["ior"], 1.5),
             emissive: three(&own["emissiveFactor"], [0.; 3]).map(|x| x * strength),
+            picture: None,
+            left_out: [
+                ("emissiveTexture", own.get("emissiveTexture").is_some()),
+                (
+                    "alphaMode",
+                    own["alphaMode"]
+                        .as_str()
+                        .is_some_and(|mode| mode != "OPAQUE"),
+                ),
+            ]
+            .into_iter()
+            .filter_map(|(name, there)| there.then_some(name))
+            .collect(),
+        }
+    }
+}
+
+/// How the places in a picture are changed before it is looked up: how far they are put aside, turned and stretched.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Laid {
+    offset: [f64; 2],
+    turn: f64,
+    scale: [f64; 2],
+}
+impl Laid {
+    const PLAIN: Self = Self {
+        offset: [0.; 2],
+        turn: 0.,
+        scale: [1.; 2],
+    };
+    fn put(&self, [u, v]: [f64; 2]) -> [f64; 2] {
+        let (u, v) = (u * self.scale[0], v * self.scale[1]);
+        let (s, c) = self.turn.sin_cos();
+        [
+            c * u + s * v + self.offset[0],
+            c * v - s * u + self.offset[1],
+        ]
+    }
+}
+
+/// The pictures of a file, each once, whoever names it.
+#[cfg(feature = "pictures")]
+mod dressed {
+    use super::{File, Laid, index, list, numbers};
+    use crate::images::{self, Image};
+    use crate::pictures::{Beyond, Picture, byte, light_of, told_of};
+    use serde_json::Value;
+
+    /// A map as a material names it: which image it is, what is beyond its sides, and how it is laid.
+    type Named = (usize, [Beyond; 2], Laid);
+
+    impl File<'_> {
+        fn image(&self, at: usize) -> Result<Image, String> {
+            let own = list(&self.json, "images").get(at);
+            let own = own.ok_or_else(|| format!("image {at} is not there"))?;
+            let Some(view) = own.get("bufferView") else {
+                return Err(format!("image {at} is in another file"));
+            };
+            let view = list(&self.json, "bufferViews").get(index(view, "the view of an image")?);
+            let view = view.ok_or_else(|| format!("image {at} has no view"))?;
+            let start = (view.get("byteOffset")).map_or(Ok(0), |of| index(of, "an offset"))?;
+            let long = index(&view["byteLength"], "how long a view is")?;
+            let bytes = start
+                .checked_add(long)
+                .and_then(|end| self.bin.get(start..end));
+            images::read(bytes.ok_or_else(|| format!("image {at} goes past the end of the file"))?)
+        }
+        fn named(&self, map: &Value) -> Result<Named, String> {
+            let texture = index(&map["index"], "a texture")?;
+            let laid = &map["extensions"]["KHR_texture_transform"];
+            let set = laid.get("texCoord").or(map.get("texCoord"));
+            if set.is_some_and(|set| *set != 0) {
+                return Err("a picture of it lies by places of its own, and a surface has but one for each vertex".into());
+            }
+            let own = list(&self.json, "textures").get(texture);
+            let own = own.ok_or_else(|| format!("texture {texture} is not there"))?;
+            let Some(source) = own.get("source") else {
+                return Err(format!("texture {texture} has no image that is known here"));
+            };
+            let sampler = match own.get("sampler") {
+                None => &Value::Null,
+                Some(of) => list(&self.json, "samplers")
+                    .get(index(of, "a sampler")?)
+                    .ok_or("a sampler is not there")?,
+            };
+            let beyond = |name: &str| match sampler[name].as_u64() {
+                Some(33071) => Beyond::Last,
+                Some(33648) => Beyond::Mirrored,
+                _ => Beyond::Again,
+            };
+            let two = |name: &str, none: f64| match laid.get(name) {
+                None => Ok([none; 2]),
+                Some(of) => numbers::<2>(of, name),
+            };
+            let laid = Laid {
+                offset: two("offset", 0.)?,
+                turn: laid["rotation"].as_f64().unwrap_or(0.),
+                scale: two("scale", 1.)?,
+            };
+            Ok((
+                index(source, "an image")?,
+                [beyond("wrapS"), beyond("wrapT")],
+                laid,
+            ))
+        }
+        /// The maps of a material as one picture: as large as the largest of them, and as powers of two.
+        pub(super) fn dressed(
+            &self,
+            own: &Value,
+            held: &mut Vec<([Option<Named>; 4], [f64; 2])>,
+            pictures: &mut Vec<Picture>,
+        ) -> Result<Option<(usize, Laid)>, String> {
+            let told = &own["pbrMetallicRoughness"];
+            let maps = [
+                &told["baseColorTexture"],
+                &own["normalTexture"],
+                &told["metallicRoughnessTexture"],
+                &own["occlusionTexture"],
+            ];
+            let named = maps.map(|map| {
+                if map.is_null() {
+                    Ok(None)
+                } else {
+                    self.named(map).map(Some)
+                }
+            });
+            let [a, b, c, d] = named;
+            let named = [a?, b?, c?, d?];
+            let Some(&(_, beyond, laid)) = named.iter().flatten().next() else {
+                return Ok(None);
+            };
+            if named
+                .iter()
+                .flatten()
+                .any(|own| (own.1, own.2) != (beyond, laid))
+            {
+                return Err("the pictures of a material of it do not lie alike, and a surface has but one place in them for each vertex".into());
+            }
+            // By how much the bumps lean, and how much of the light from all around is kept away.
+            let strong = [
+                own["normalTexture"]["scale"].as_f64().unwrap_or(1.),
+                own["occlusionTexture"]["strength"].as_f64().unwrap_or(1.),
+            ];
+            let key = (named, strong);
+            if let Some(at) = held.iter().position(|own| *own == key) {
+                return Ok(Some((at, laid)));
+            }
+            let mut read = [None, None, None, None];
+            for k in 0..4 {
+                if let Some((image, ..)) = named[k] {
+                    // How rough it is and how much light gets there are mostly in the same image: it is read twice then.
+                    read[k] = Some(self.image(image)?);
+                }
+            }
+            let size = [0, 1].map(|k| {
+                read.iter()
+                    .flatten()
+                    .map(|own| own.size[k].next_power_of_two())
+                    .max()
+                    .unwrap_or(1)
+            });
+            let [color, bumps, grain, hollow] = read;
+            let share = |x: u8| f32::from(x) / 255.;
+            let color = color.map_or(Vec::new(), |own| {
+                images::enlarged(own, size, light_of, |x| byte(told_of(x)))
+            });
+            let mut bumps =
+                bumps.map_or(Vec::new(), |own| images::enlarged(own, size, share, byte));
+            if strong[0] != 1. {
+                for n in &mut bumps {
+                    let [x, y, z] = n.map(|x| f64::from(x) / 127.5 - 1.);
+                    let n_ = [x * strong[0], y * strong[0], z];
+                    let long = n_.iter().map(|x| x * x).sum::<f64>().sqrt().max(1e-6);
+                    *n = n_.map(|x| byte((x / long * 0.5 + 0.5) as f32));
+                }
+            }
+            let grain = grain.map(|own| images::enlarged(own, size, share, byte));
+            let hollow = hollow.map(|own| images::enlarged(own, size, share, byte));
+            let grain = match (grain, hollow) {
+                (None, None) => Vec::new(),
+                (grain, hollow) => (0..size[0] as usize * size[1] as usize)
+                    .map(|k| {
+                        let [_, rough, metal] = grain.as_ref().map_or([255; 3], |own| own[k]);
+                        let light = hollow
+                            .as_ref()
+                            .map_or(1., |own| f64::from(own[k][0]) / 255.);
+                        [byte((1. + strong[1] * (light - 1.)) as f32), rough, metal]
+                    })
+                    .collect(),
+            };
+            held.push(key);
+            pictures.push(Picture {
+                size,
+                beyond,
+                color,
+                bumps,
+                grain,
+            });
+            Ok(Some((pictures.len() - 1, laid)))
         }
     }
 }
@@ -355,6 +562,17 @@ pub fn read(bytes: &[u8]) -> Result<Surface, String> {
     }
     // What a part without one is made of comes last, if there is such a part.
     let plain = out.matters.len() as u16;
+    let mut laid = vec![Laid::PLAIN; out.matters.len() + 1];
+    #[cfg(feature = "pictures")]
+    {
+        let mut held = Vec::new();
+        for (k, own) in list(&file.json, "materials").iter().enumerate() {
+            if let Some((picture, how)) = file.dressed(own, &mut held, &mut out.pictures)? {
+                out.matters[k].picture = Some(picture);
+                laid[k] = how;
+            }
+        }
+    }
     let two_sided: Vec<bool> = list(&file.json, "materials")
         .iter()
         .map(|own| own["doubleSided"] == true)
@@ -377,6 +595,16 @@ pub fn read(bytes: &[u8]) -> Result<Surface, String> {
             if part.get("mode").is_some_and(|mode| *mode != 4) {
                 return Err("a mesh of it is not made of triangles by themselves".into());
             }
+            let matter = match part.get("material") {
+                None => plain,
+                Some(of) => {
+                    let at = index(of, "a material")?;
+                    if at >= usize::from(plain) {
+                        return Err(format!("material {at} is not there"));
+                    }
+                    at as u16
+                }
+            };
             lit |= own.get("NORMAL").is_some();
             dressed |= own.get("TEXCOORD_0").is_some();
             let first = out.positions.len();
@@ -434,8 +662,11 @@ pub fn read(bytes: &[u8]) -> Result<Surface, String> {
                         "there are not as many places in the pictures as there are places".into(),
                     );
                 }
-                out.uvs
-                    .extend((0..uvs.many).map(|v| uvs.tuple::<2>(v).map(|x| x as f32)));
+                out.uvs.extend((0..uvs.many).map(|v| {
+                    laid[usize::from(matter)]
+                        .put(uvs.tuple(v))
+                        .map(|x| x as f32)
+                }));
             } else {
                 out.uvs.resize(out.positions.len(), [0.; 2]);
             }
@@ -454,16 +685,6 @@ pub fn read(bytes: &[u8]) -> Result<Surface, String> {
             if named.iter().any(|&v| v as usize >= places.many) {
                 return Err("a triangle names a vertex that is not there".into());
             }
-            let matter = match part.get("material") {
-                None => plain,
-                Some(of) => {
-                    let at = index(of, "a material")?;
-                    if at >= usize::from(plain) {
-                        return Err(format!("material {at} is not there"));
-                    }
-                    at as u16
-                }
-            };
             if two_sided.get(usize::from(matter)) == Some(&true) {
                 out.two_sided += named.len() / 3;
             }

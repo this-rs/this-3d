@@ -7,8 +7,12 @@ mod geometry;
 #[cfg(feature = "glb")]
 pub mod glb;
 pub mod gpu;
+#[cfg(all(feature = "glb", feature = "pictures"))]
+mod images;
 mod pack;
 mod partition;
+#[cfg(feature = "pictures")]
+pub mod pictures;
 mod simplify;
 mod weld;
 

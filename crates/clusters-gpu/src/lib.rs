@@ -1,8 +1,13 @@
 //! Carries out a frame of `this_3d_clusters::gpu` through wgpu: the native twin of `web/src/virtual-geometry.js`. The programs, the
 //! passes and what counts them are data that both read; here there are only the buffers, and the order.
+mod pictures;
+
+pub use pictures::{Album, Pages};
+use pictures::{Gallery, Wall};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::Arc;
 use this_3d_clusters::{DEEPEST, EDITION, MAGIC, gpu};
 
 /// Bytes of a view and of a thing, as `common.wgsl` lays them out.
@@ -26,6 +31,8 @@ pub enum Refused {
     Pages(u32),
     /// More clusters around the eye than a pair of numbers can tell apart.
     Near(u32),
+    /// More pages of pictures than one texture is sure to hold.
+    Leaves(u32),
 }
 impl fmt::Display for Refused {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -47,6 +54,10 @@ impl fmt::Display for Refused {
                 f,
                 "there is no room for {many} clusters around the eye: {MOST_NEAR} are the most"
             ),
+            Self::Leaves(many) => write!(
+                f,
+                "there is no room for {many} pages of pictures: {MOST_LEAVES} are the most"
+            ),
             Self::Large { bytes, most } => {
                 write!(
                     f,
@@ -65,6 +76,8 @@ const MOST_THINGS: usize = 1 << 17;
 const MOST_PAGES: u32 = 2048;
 /// How many clusters around the eye a word has the bits to tell apart, beside which parts of one are meant.
 const MOST_NEAR: u32 = 1 << 15;
+/// How many pages of pictures the largest texture holds that is sure to be had.
+const MOST_LEAVES: u32 = 26 * 56;
 
 /// How many of each there is room for in a frame.
 #[derive(Clone, Copy, Debug)]
@@ -82,6 +95,9 @@ pub struct Rooms {
     /// Clusters around the eye that light meets on its way from one surface to another, 2.5 KB each. Where there are more, that world is told
     /// more coarsely.
     pub near: u32,
+    /// Pages of the pictures that lie on surfaces, of 0.23 MB each: as many as a view looks at and some more. 676 are enough for a screen of
+    /// 1920 by 1080.
+    pub leaves: u32,
 }
 impl Default for Rooms {
     fn default() -> Self {
@@ -94,6 +110,7 @@ impl Default for Rooms {
             casts: 1 << 17,
             lamps: 256,
             near: 0,
+            leaves: 0,
         }
     }
 }
@@ -107,6 +124,7 @@ impl Rooms {
             "casts" => self.casts,
             "lamps" => self.lamps.next_multiple_of(32),
             "near" => self.near,
+            "leaves" => self.leaves,
             _ => self.triangles,
         }
     }
@@ -286,6 +304,9 @@ pub struct Matter {
     pub emissive: [f32; 3],
     pub metallic: f32,
     pub ior: f32,
+    /// Which of the pictures that the surfaces were dressed in lies on it, if one does: it says by how much of each of these there is at a
+    /// place.
+    pub picture: Option<u32>,
 }
 impl Default for Matter {
     fn default() -> Self {
@@ -295,6 +316,7 @@ impl Default for Matter {
             emissive: [0.; 3],
             metallic: 0.,
             ior: 1.5,
+            picture: None,
         }
     }
 }
@@ -400,6 +422,9 @@ pub struct Told {
     pub waiting: u32,
     /// Clusters around the eye that light met on its way, when they were told last.
     pub near: u32,
+    /// Pages of pictures that hang, and those that are on their way; and how many of those that the last frame looked at whose answer is
+    /// back did not hang: a coarser one was looked at instead.
+    pub pictures: [u32; 3],
     /// Which of `Rooms` was too small, by its name: such a frame lacks something.
     pub short: Vec<String>,
 }
@@ -440,6 +465,9 @@ fn format_of(told: &Value) -> wgpu::TextureFormat {
         "rg16float" => wgpu::TextureFormat::Rg16Float,
         "rg8unorm" => wgpu::TextureFormat::Rg8Unorm,
         "rgba32uint" => wgpu::TextureFormat::Rgba32Uint,
+        "rgba8unorm" => wgpu::TextureFormat::Rgba8Unorm,
+        "rgba8unorm-srgb" => wgpu::TextureFormat::Rgba8UnormSrgb,
+        "r8unorm" => wgpu::TextureFormat::R8Unorm,
         other => panic!("{other} is no format that this crate was built with"),
     }
 }
@@ -450,6 +478,7 @@ pub struct Drawing {
     /// How a program looks a texture up: between its pixels, or at each as it is.
     smooth: wgpu::Sampler,
     nearest: wgpu::Sampler,
+    along: wgpu::Sampler,
     /// Textures that are the same whatever is drawn.
     sheets: BTreeMap<String, wgpu::Texture>,
     /// How many frames there were, and by what matrix the last was drawn and how far all was put aside in it.
@@ -477,6 +506,10 @@ pub struct Drawing {
     room_for_lamps: u32,
     room_for_pages: u32,
     room_for_near: u32,
+    room_for_leaves: u32,
+    /// What things are made of, and the pictures that lie on them.
+    made: Vec<Matter>,
+    gallery: Option<Gallery>,
     /// The world as light meets it on its way from one surface to another, or nothing, once anything in it is another.
     near: Option<Near>,
     until: usize,
@@ -576,6 +609,9 @@ impl Drawing {
         if rooms.near > MOST_NEAR {
             return Err(Refused::Near(rooms.near));
         }
+        if rooms.leaves > MOST_LEAVES {
+            return Err(Refused::Leaves(rooms.leaves));
+        }
         let storage = wgpu::BufferUsages::STORAGE;
         let mut buffers = BTreeMap::new();
         let held = buffer(device, "words", 4 * words, storage);
@@ -620,8 +656,18 @@ impl Drawing {
         buffers.insert("table".to_string(), held);
         buffers.insert(
             "matters".to_string(),
-            matters(device, queue, &[Matter::default()]),
+            matters(device, queue, &[Matter::default()], None),
         );
+        // Where each page of a picture hangs, and which are looked at: as many as there are, once there are any.
+        for name in ["leaves", "asked"] {
+            buffers.insert(name.to_string(), buffer(device, name, 0, storage));
+        }
+        let long = if rooms.leaves > 0 {
+            whole(&frame["hang"]["bytes"]) * whole(&frame["hang"]["most"])
+        } else {
+            0
+        };
+        buffers.insert("laid".to_string(), buffer(device, "laid", long, storage));
         for (name, own) in pairs(&frame["buffers"]) {
             let each = own.get("each").map_or(1, |of| rooms.of(text(of)));
             let head = own.get("head").map_or(0, whole);
@@ -712,10 +758,20 @@ impl Drawing {
             label: Some("nearest"),
             ..wgpu::SamplerDescriptor::default()
         });
+        // Along what is seen from the side, as many times as it is longer than wide.
+        let along = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("along"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            anisotropy_clamp: 8,
+            ..wgpu::SamplerDescriptor::default()
+        });
         let sheets = pairs(&frame["sheets"])
             .map(|(name, told)| {
                 let [wide, across] = ["wide", "across"].map(|key| whole(&told[key]) as u32);
-                let rows = rooms.of(text(&told["each"])).div_ceil(across);
+                let rows = rooms.of(text(&told["each"])).div_ceil(across).max(1);
+                let written = text(&told["format"]) == "r32uint";
                 let made = device.create_texture(&wgpu::TextureDescriptor {
                     label: Some(name),
                     size: wgpu::Extent3d {
@@ -723,12 +779,15 @@ impl Drawing {
                         height: wide * rows,
                         depth_or_array_layers: 1,
                     },
-                    mip_level_count: 1,
+                    mip_level_count: told.get("levels").map_or(1, whole) as u32,
                     sample_count: 1,
                     dimension: wgpu::TextureDimension::D2,
-                    format: wgpu::TextureFormat::R32Uint,
-                    usage: wgpu::TextureUsages::STORAGE_BINDING
-                        | wgpu::TextureUsages::TEXTURE_BINDING,
+                    format: format_of(told),
+                    usage: if written {
+                        wgpu::TextureUsages::STORAGE_BINDING
+                    } else {
+                        wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC
+                    } | wgpu::TextureUsages::TEXTURE_BINDING,
                     view_formats: &[],
                     texture_binding_view_dimension: None,
                 });
@@ -742,6 +801,7 @@ impl Drawing {
             programs,
             smooth,
             nearest,
+            along,
             sheets,
             count: 0,
             last: None,
@@ -763,6 +823,9 @@ impl Drawing {
             room_for_lamps,
             room_for_pages: rooms.pages,
             room_for_near: rooms.near,
+            room_for_leaves: rooms.leaves,
+            made: vec![Matter::default()],
+            gallery: None,
             near: None,
             until: usize::MAX,
             frame,
@@ -771,11 +834,60 @@ impl Drawing {
 
     /// What things are made of. A thing begins at its `matter` in this list, and its surface says which of those that follow each
     /// of its parts is made of.
+    ///
+    /// # Panics
+    /// If one of them has a picture that the surfaces were not dressed in.
     pub fn make(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, list: &[Matter]) {
-        self.buffers
-            .insert("matters".to_string(), matters(device, queue, list));
+        let held = matters(device, queue, list, self.gallery.as_ref());
+        self.buffers.insert("matters".to_string(), held);
+        self.made = list.to_vec();
         self.near = None;
         self.bind(device);
+    }
+
+    /// The pictures that lie on surfaces from now on, by which matters name them. Their pages are read beside the frames, as they are looked
+    /// at; the coarsest of each is asked for at once, and until it is there a surface has the colour of its matter.
+    ///
+    /// # Panics
+    /// If there is no room for pages.
+    pub fn dress(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, pages: impl Pages) {
+        assert!(
+            self.room_for_leaves > 0,
+            "pictures are told by pages, and `Rooms::leaves` has no room for them"
+        );
+        let pictures = pages.pictures().iter();
+        let many = (pictures.map(|own| u64::from(own.shelf.pages()))).sum::<u64>();
+        for (name, words) in [("leaves", many), ("asked", many.div_ceil(32))] {
+            let held = buffer(device, name, 4 * words, wgpu::BufferUsages::STORAGE);
+            self.buffers.insert(name.to_string(), held);
+        }
+        let program = &self.programs["lay_out"];
+        let Pipeline::Compute(pipeline) = &program.pipeline else {
+            unreachable!("a program that computes");
+        };
+        let held = |name: &str| self.buffers[name].clone();
+        let wall = Wall {
+            pipeline: pipeline.clone(),
+            layout: program.group.clone(),
+            laid: held("laid"),
+            sheets: self.sheets.clone(),
+            leaves: held("leaves"),
+            asked: held("asked"),
+        };
+        let room = self.room_for_leaves;
+        let mut gallery = Gallery::new(device, &self.frame, wall, room, Arc::new(pages));
+        gallery.begin();
+        self.gallery = Some(gallery);
+        let list = std::mem::take(&mut self.made);
+        self.make(device, queue, &list);
+    }
+    /// How many pages of pictures are on their way.
+    pub fn waiting(&self) -> usize {
+        self.gallery.as_ref().map_or(0, Gallery::waiting)
+    }
+    /// Pages that could not be read, and why: something coarser stays in their place.
+    pub fn lost(&self) -> &[(u32, String)] {
+        self.gallery.as_ref().map_or(&[], |own| &own.lost)
     }
 
     /// In pixels of the screen. Of each side of it, `share` is drawn: the rest is told by the frames before, if a view is steady.
@@ -892,10 +1004,10 @@ impl Drawing {
                 resource: if let Some(view) = views.get(binding) {
                     wgpu::BindingResource::TextureView(view)
                 } else if let Some(how) = what.get("sampler") {
-                    wgpu::BindingResource::Sampler(if text(how) == "nearest" {
-                        &self.nearest
-                    } else {
-                        &self.smooth
+                    wgpu::BindingResource::Sampler(match text(how) {
+                        "nearest" => &self.nearest,
+                        "along" => &self.along,
+                        _ => &self.smooth,
                     })
                 } else {
                     let name = text(&what["buffer"]);
@@ -1094,6 +1206,7 @@ impl Drawing {
         put(56, &view.below);
         put(60, &view.behind);
         view.environment.tell(&mut put);
+        put(89, &[self.gallery.as_ref().map_or(1., |own| own.finer)]);
         [words[68], words[69], words[70]] = view.environment.kinds();
         words[36..38].copy_from_slice(&screen.size);
         words[39] = self.stood.len() as u32;
@@ -1129,6 +1242,11 @@ impl Drawing {
                 entries: &entries,
             })
         });
+        if let Some(own) = &mut self.gallery {
+            own.listen(device);
+            own.hang(queue, encoder, shared, self.count);
+        }
+        let dressed = self.gallery.is_some();
         let lamps = self.shining.len() as u32;
         let goes_on = view.bounced;
         let told_near = goes_on && Self::is_told(&mut self.near, view, self.count);
@@ -1137,6 +1255,7 @@ impl Drawing {
             "all" => screen.size == screen.outer,
             "fewer" => screen.size != screen.outer,
             "near" => told_near,
+            "dressed" => dressed,
             _ => goes_on,
         };
         for (name, at, size) in &self.begins {
@@ -1309,6 +1428,9 @@ impl Drawing {
         for (name, at, size) in &self.begins {
             encoder.copy_buffer_to_buffer(&self.buffers[name], 0, &self.counts, *at, Some(*size));
         }
+        if let Some(own) = &mut self.gallery {
+            own.look(encoder, self.count);
+        }
     }
 
     /// What the passes of a frame are called, in order.
@@ -1393,6 +1515,9 @@ impl Drawing {
                 }
             }
         }
+        if self.gallery.as_ref().is_some_and(|own| own.crowded) {
+            short.push("leaves".into());
+        }
         short.sort();
         Told {
             nodes: sum("even") + sum("odd"),
@@ -1403,6 +1528,9 @@ impl Drawing {
             shadow: [sum("fresh pages").min(self.room_for_pages), sum("casting")],
             waiting: slots("fresh pages")[0][7],
             near: slots("lumps")[0][3],
+            pictures: (self.gallery.as_ref()).map_or([0; 3], |own| {
+                [own.hanging(), own.waiting(), own.lacking].map(|many| many as u32)
+            }),
             short,
         }
     }
@@ -1425,26 +1553,28 @@ fn room_of<'a>(frame: &'a Value, name: &'a str) -> &'a str {
     of.map_or(name, text)
 }
 
-fn matters(device: &wgpu::Device, queue: &wgpu::Queue, list: &[Matter]) -> wgpu::Buffer {
+fn matters(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    list: &[Matter],
+    gallery: Option<&Gallery>,
+) -> wgpu::Buffer {
     let mut bytes = Vec::with_capacity(MATTER * list.len());
     for own in list {
         let [r, g, b] = own.base_color;
         let [x, y, z] = own.emissive;
-        for v in [
-            r,
-            g,
-            b,
-            own.roughness,
-            x,
-            y,
-            z,
-            own.metallic,
-            own.ior,
-            0.,
-            0.,
-            0.,
-        ] {
+        for v in [r, g, b, own.roughness, x, y, z, own.metallic, own.ior] {
             bytes.extend(v.to_le_bytes());
+        }
+        let picture = own.picture.map(|k| {
+            let all = gallery.map_or(&[][..], Gallery::pictures);
+            all.get(k as usize).unwrap_or_else(|| {
+                panic!("there are {} pictures, and none of number {k}", all.len())
+            })
+        });
+        let told = picture.map_or([0; 2], |held| [held.first, pictures::sides(held)]);
+        for word in [told[0], told[1], 0] {
+            bytes.extend(word.to_le_bytes());
         }
     }
     bytes.resize(MATTER * list.len().max(1), 0);

@@ -8,16 +8,6 @@ struct Count {
   late: u32,
   spare: u32,
 }
-struct Matter {
-  color: vec3<f32>,
-  roughness: f32,
-  emission: vec3<f32>,
-  metal: f32,
-  ior: f32,
-  spare0: f32,
-  spare1: f32,
-  spare2: f32,
-}
 @group(1) @binding(0) var<storage, read_write> near: array<atomic<u32>>;
 @group(1) @binding(1) var<storage, read> now: Count;
 @group(1) @binding(2) var<storage, read> matters: array<Matter>;

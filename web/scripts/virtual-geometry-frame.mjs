@@ -53,6 +53,8 @@ const nearClusters = count('near, clusters', 'clusters'), lumps = tally('lumps',
 const freshPages = tally('fresh pages', [64, 0, 1, 0, 0, room('pages'), 0, 0]), book = {buffer: 'book'}, pages = {buffer: 'pages'}, casts = {buffer: 'casts'}, atlas = {buffer: 'atlas'}, lamps = {buffer: 'lamps'};
 const lists_ = {buffer: 'lists'}, pyramid = {buffer: 'pyramid'}, corners = {buffer: 'corners'};
 const fronts = {buffer: 'fronts'}, drawn_ = {buffer: 'drawn'};
+// The pictures that lie on surfaces: where each of their pages hangs, and the sheets that they hang on.
+const hung = {11: {buffer: 'leaves'}, 12: {sheet: 'colors'}, 13: {sheet: 'bumps'}, 14: {sheet: 'hollows'}, 15: {sampler: 'along'}};
 
 // The bindings of a program are those of its second group: `now`, `next`, `found`, `later` are what `cull.wgsl` calls them.
 const descend = (held, found, later) => held.slice(0, -1).map((now, step) => ({
@@ -112,7 +114,8 @@ passes.push(
     {program: 'settle_guides', groups: [4096], binds: {4: glow, 5: cells}}]},
   {name: 'light, settle', if: 'bounced', compute: ['go_on_from', 'smooth_one', 'smooth_two', 'smooth_four'].map(program => ({program, times: 'tiles', by: 8,
     binds: {0: glow, ...program === 'smooth_four' && {1: {texture: 'known'}}}}))},
-  {name: 'shade', render: {program: 'shade', corners: 3, binds: {0: drawn_, 1: {texture: 'seen'}, 2: {buffer: 'table'},
+  {name: 'pictures, ask', if: 'dressed', compute: [{program: 'ask', times: 'pixels', by: 32, binds: {0: drawn_, 1: {texture: 'seen'}, 2: matters, 3: {buffer: 'asked'}}}]},
+  {name: 'shade', render: {program: 'shade', corners: 3, binds: {...hung, 0: drawn_, 1: {texture: 'seen'}, 2: {buffer: 'table'},
     3: matters, 4: fronts, 5: book, 6: {sheet: 'shadows'}, 7: {texture: 'depth'}, 8: lamps, 9: {texture: 'known'}, 10: {sampler: 'nearest'}}, color: ['light', 'moved', 'lit']}},
   // As many pixels as the screen has, or fewer: only one of the two is done, as `if` says.
   {name: 'steady', if: 'all', render: {program: 'steady', corners: 3, binds: {0: {texture: 'light'}, 1: {texture: 'moved'}, 2: {texture: 'depth'}, ...seen}, color: ['steady', 'screen']}},
@@ -126,8 +129,24 @@ const program = (files, entry, binds) => ({modules: ['common.wgsl', ...files.spl
  */
 const textures = {seen: {format: 'r32uint'}, depth: {format: 'depth32float'}, light: {format: 'rgba16float'}, moved: {format: 'rg16float'},
   lit: {format: 'rg8unorm', twice: true}, steady: {format: 'rgba16float', outer: true, twice: true}, mean: {format: 'rgba16float', if: 'fewer'}, spread: {format: 'rgba16float', if: 'fewer'}, known: {format: 'rgba32uint', tiles: true}};
-/** A texture that is the same whatever is drawn: the pages of the shadows, so many side by side, and as many rows of them as `rooms` says. */
-const sheets = {shadows: {format: 'r32uint', wide: 128, across: 32, each: 'pages'}};
+/**
+ * Textures that are the same whatever is drawn, of squares that are so many texels wide: so many of them side by side, and as many rows as
+ * `rooms` says. The pages of the shadows; and those of the pictures that lie on surfaces, as `crates/clusters/src/pictures.rs` cuts them:
+ * their colour and how much of a metal they are; which way they lean, how far the bumps agree and how rough they are; and, half as fine,
+ * how much of the light from all around gets there.
+ */
+const sheets = {shadows: {format: 'r32uint', wide: 128, across: 32, each: 'pages'},
+  colors: {format: 'rgba8unorm-srgb', wide: 144, across: 26, each: 'leaves', levels: 2}, bumps: {format: 'rgba8unorm', wide: 144, across: 26, each: 'leaves', levels: 2},
+  hollows: {format: 'r8unorm', wide: 72, across: 26, each: 'leaves', levels: 1}};
+/**
+ * How pages of pictures that have come are hung there: they are put into one texture, one under the other, no more than so many in a frame;
+ * a program lays them out in a buffer; and from there each of `parts` goes to the square of its sheet: where it begins, of the
+ * `bytes` that one takes, how long a row is, and how wide it is in texels.
+ */
+const hang = {most: 16, wide: 432, high: 144, program: 'lay_out', groups: [18, 18], binds: {0: 'arrived', 1: 'laid'}, bytes: 313344, parts: [
+  {sheet: 'colors', level: 0, at: 0, row: 768, wide: 144}, {sheet: 'bumps', level: 0, at: 110592, row: 768, wide: 144},
+  {sheet: 'colors', level: 1, at: 221184, row: 512, wide: 72}, {sheet: 'bumps', level: 1, at: 258048, row: 512, wide: 72},
+  {sheet: 'hollows', level: 0, at: 294912, row: 256, wide: 72}]};
 /** Buffers that are the same whatever is drawn, or go by one of `rooms`: how many words, or how many for each and how many before them. */
 const buffers = {book: {words: 55320}, pages: {words: 28672}, atlas: {words: 16384, each: 'pages'}, casts: {words: 20, each: 'casts'},
   lamps: {words: 14440, each: 'lamps', head: 16}, near: {words: 624, each: 'near', head: 236608},
@@ -171,6 +190,7 @@ export const frame = {
   seldom: {near: ['near, even', 'near, odd', 'near, clusters', 'lumps']},
   buffers,
   sheets,
+  hang,
   textures,
   programs: {
     stand: program('down.wgsl cull.wgsl', 'stand', some([0, 2, 4, 5, 6])),
@@ -195,11 +215,13 @@ export const frame = {
     settle_cells: {...program('near.wgsl glow.wgsl guide.wgsl cells.wgsl forget.wgsl', 'settle_cells', {4: 'write', 5: 'write'}), room: 'near'},
     settle_guides: {...program('near.wgsl glow.wgsl guide.wgsl cells.wgsl forget.wgsl', 'settle_guides', {4: 'write', 5: 'write'}), room: 'near'},
     ...Object.fromEntries(['go_on_from', 'smooth_one', 'smooth_two', 'smooth_four'].map(name => [name, {...program('glow.wgsl settle.wgsl', name, {0: 'write', ...name === 'smooth_four' && {1: 'told'}}), room: 'near'}])),
-    unfold: {...program('near.wgsl unfold.wgsl', 'unfold', {0: 'write', 1: 'read', 2: 'read'}), room: 'near'},
+    ask: {...program('matter.wgsl pictures.wgsl ask.wgsl', 'ask', {0: 'read', 1: 'numbers', 2: 'read', 3: 'write'}), room: 'leaves'},
+    lay_out: {...program('hang.wgsl', 'lay_out', {0: 'light', 1: 'write'}), room: 'leaves'},
+    unfold: {...program('matter.wgsl near.wgsl unfold.wgsl', 'unfold', {0: 'write', 1: 'read', 2: 'read'}), room: 'near'},
     scrub: program('sun.wgsl burn.wgsl', 'scrub', {2: 'read', 3: 'write'}),
     lay: program('sun.wgsl burn.wgsl', 'lay', {2: 'read', 3: 'write', 4: 'laid'}),
     burn: program('sun.wgsl burn.wgsl', 'burn', {0: 'read', 1: 'read', 3: 'write'}),
-    shade: {...program('light.wgsl air.wgsl sun.wgsl lamps.wgsl glow.wgsl shade.wgsl', ['whole', 'shade'], {0: 'read', 1: 'numbers', 2: 'uniform', 3: 'read', 4: 'read', 5: 'read', 6: 'numbers', 7: 'depth', 8: 'read', 9: 'numbers', 10: 'nearest'}), color: ['light', 'moved', 'lit']},
+    shade: {...program('matter.wgsl light.wgsl air.wgsl sun.wgsl lamps.wgsl glow.wgsl pictures.wgsl dressed.wgsl shade.wgsl', ['whole', 'shade'], {11: 'read', 12: 'light', 13: 'light', 14: 'light', 15: 'sampler', 0: 'read', 1: 'numbers', 2: 'uniform', 3: 'read', 4: 'read', 5: 'read', 6: 'numbers', 7: 'depth', 8: 'read', 9: 'numbers', 10: 'nearest'}), color: ['light', 'moved', 'lit']},
     steady: {...program('nine.wgsl show.wgsl steady.wgsl', ['whole', 'steady'], {0: 'light', 1: 'light', 2: 'depth', 3: 'light', 4: 'sampler', 5: 'light', 6: 'light'}), color: ['steady', 'screen']},
     around: {...program('nine.wgsl around.wgsl', ['whole', 'around'], {0: 'light', 1: 'light', 2: 'depth'}), color: ['mean', 'spread']},
     steady_of_fewer: {...program('nine.wgsl show.wgsl steady.wgsl', ['whole', 'steady_of_fewer'], {0: 'light', 2: 'depth', 3: 'light', 4: 'sampler', 5: 'light', 6: 'light', 7: 'light', 8: 'light'}), color: ['steady', 'screen']},
