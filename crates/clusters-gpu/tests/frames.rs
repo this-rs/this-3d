@@ -2530,6 +2530,54 @@ fn what_light_meets_on_its_way_is_what_stands_there() {
     }
 }
 
+#[test]
+fn a_stationary_surface_can_start_emitting_without_moving() {
+    let file = cooked(&flat(block([0.; 3], [1.; 3])));
+    let rooms = Rooms {
+        near: 64,
+        ..Rooms::default()
+    };
+    let Some(mut stage) = Stage::new(&[&file], [64, 64], rooms) else {
+        return;
+    };
+    let red = Matter {
+        emissive: [1., 0., 0.],
+        ..Matter::default()
+    };
+    stage
+        .drawing
+        .make(&stage.device, &stage.queue, &[Matter::default(), red]);
+    let view = View {
+        bounced: true,
+        ..stage.view([0., 1., 4.], [0.; 3])
+    };
+    // The active buffer changes only after a complete rebuild. Warm both
+    // buffers and wait until the scene is considered stationary.
+    let mut draw = |matter, scale| {
+        let thing = Thing {
+            surface: 0,
+            rows: ONE,
+            before: None,
+            scale,
+            matter,
+        };
+        stage.drawing.stand(&stage.device, &stage.queue, &[thing]);
+        stage.whole(view);
+        stage.drawing.buffer("near").unwrap().clone()
+    };
+    for _ in 0..24 {
+        draw(0, 1.);
+    }
+    let dark = draw(0, 1.);
+    assert_eq!(draw(0, 1.), dark);
+    let bright = draw(1, 1.);
+    assert_ne!(bright, dark);
+    assert_eq!(draw(1, 1.), bright);
+    let scaled = draw(1, 2.);
+    assert_ne!(scaled, bright);
+    assert_eq!(draw(1, 2.), scaled);
+}
+
 /// While something moves the world that light meets is told again a part in each frame, and until it is whole light meets the one before: in no
 /// frame is there a hole in it. What stands still is always there, and what moves is where it was some frames ago.
 #[test]
@@ -2589,10 +2637,33 @@ fn what_moves_is_where_it_was_some_frames_ago_and_nothing_is_missing() {
     assert!(worst < 10 && late > 10, "{worst} {late}");
 }
 
-/// A number in sixteen bits.
+/// A number in sixteen bits. No light is without end, and none is no number at all.
 fn half(x: u32) -> f32 {
-    let own = f32::from_bits(((x & 0x7fff) << 13) + if x & 0x7c00 == 0 { 0 } else { 112 << 23 });
+    assert!(x & 0x7c00 != 0x7c00, "{x:#06x} is no light");
+    // With the steps of a number of thirty-two bits, and then as much less as those that it counts from are apart: that is exact, down to
+    // the smallest.
+    let own = f32::from_bits((x & 0x7fff) << 13) * 2_f32.powi(112);
     if x & 0x8000 == 0 { own } else { -own }
+}
+
+/// By what the bits stand for, one after the other.
+#[test]
+fn a_number_in_sixteen_bits_is_read_as_what_it_is() {
+    for x in 0..1_u32 << 16 {
+        let (high, low) = ((x >> 10 & 31) as i32, f64::from(x & 1023));
+        if high == 31 {
+            let read = std::panic::catch_unwind(|| half(x));
+            assert!(read.is_err(), "{x:#06x}");
+            continue;
+        }
+        let size = if high == 0 {
+            low * 2_f64.powi(-24)
+        } else {
+            (1024. + low) * 2_f64.powi(high - 25)
+        };
+        let meant = if x >> 15 == 0 { size } else { -size };
+        assert_eq!(f64::from(half(x)), meant, "{x:#06x}");
+    }
 }
 
 /// A world of parts and what lights it, drawn and worked out: the light that goes from one to another is held to `World`.
@@ -2728,6 +2799,24 @@ impl Lit {
         }
         [off / all, more / all]
     }
+    /// By how much the last frame is off at each of these places, as a share of what falls on them on the average, those first that it is
+    /// off by the least.
+    fn apart(&self, truth: &Asked) -> Vec<f32> {
+        let light = self.told("light");
+        let all: f32 = truth.iter().flat_map(|(_, light, _)| light).sum();
+        let many = truth.len() as f32;
+        let mut off: Vec<f32> = (truth.iter())
+            .map(|(at, truth, _)| {
+                let pairs = light[*at].iter().zip(truth);
+                let own: f32 = pairs
+                    .map(|(a, b)| (a * std::f32::consts::PI - b).abs())
+                    .sum();
+                own * many / all
+            })
+            .collect();
+        off.sort_by(f32::total_cmp);
+        off
+    }
     /// A picture of the last frame as the light that it is, pixel by pixel.
     fn told(&self, name: &str) -> Vec<P> {
         let from = self.stage.drawing.texture(name).expect("a picture");
@@ -2778,10 +2867,23 @@ fn light_goes_on_in_a_room() {
     };
     let held = |own: &mut Lit, name: &str, frames: usize| {
         let truth = own.truth(48, 1600);
-        let [off, more] = own.after(frames, &truth);
-        let [off, more, unsure] = [off, more, unsure(&truth)].map(|x| 100. * x);
+        // How soon it gets there, and by how much it is off where it is off by the most.
+        let (mut drawn, mut told) = (0, Vec::new());
+        let [mut off, mut more] = [0.; 2];
+        while drawn < frames {
+            let some = drawn.max(1);
+            [off, more] = own.after(some, &truth).map(|x| 100. * x);
+            drawn += some;
+            told.push(format!("{off:.1} after {drawn}"));
+        }
+        let (apart, unsure) = (own.apart(&truth), 100. * unsure(&truth));
+        let [half, most, worst] = [0.5, 0.9, 1.].map(|share| {
+            let at = (share * (apart.len() - 1) as f32) as usize;
+            100. * apart[at]
+        });
         println!(
-            "{name}, {frames} frames later: {off:.1} % off, {more:+.1} % in all; the truth to {unsure:.1} %"
+            "{name}: % off, {} frames; {more:+.1} % in all; half of the places by {half:.1} % at the most, nine of ten by {most:.1}, all by {worst:.1}; the truth to {unsure:.1} %",
+            told.join(", ")
         );
         assert!(off < 10., "{name}: {off} %");
     };
@@ -3136,8 +3238,11 @@ fn no_light_gets_into_a_closed_room() {
         let light = own.told("light");
         let sum: f32 = light.iter().flatten().sum();
         let mean = sum / (3 * light.len()) as f32 * std::f32::consts::PI;
-        println!("{mean} on the average, of {} outside", own.view.sunlight[0]);
-        assert!(mean < 1e-3 * own.view.sunlight[0], "{mean}");
+        // Nowhere, however small a place it is: a mean would not say so.
+        let most = light.iter().flatten().fold(0_f32, |a, b| a.max(*b)) * std::f32::consts::PI;
+        let outside = own.view.sunlight[0];
+        println!("{mean} on the average and {most} at the most, of {outside} outside");
+        assert!(most < 1e-4 * outside, "{most}");
     }
 }
 
