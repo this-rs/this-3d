@@ -1937,9 +1937,9 @@ fn the_shadows_of_lamps_go_with_them_and_with_what_moves() {
 
 #[test]
 fn a_floor_of_two_triangles_lies_all_around_a_lamp() {
-    // From the lamp some of it is ahead on a face of its cube, and the rest behind.
+    // From the lamp some of it is ahead on a face of its cube, and the rest behind; and its corners are a kilometre away.
     let blocks = [
-        ([0., -0.5, 0.], [30., 0.5, 30.]),
+        ([0., -0.5, 0.], [900., 0.5, 900.]),
         ([1.2, 0.5, 0.], [0.3, 0.5, 0.2]),
         ([-1., 1.2, 1.4], [0.25, 0.1, 0.4]),
         ([0.3, 0.25, -1.3], [0.2, 0.25, 0.6]),
@@ -3121,7 +3121,7 @@ fn what_has_few_triangles_is_in_the_light_where_nothing_stands_in_its_way() {
         );
         assert!(stray * 1000 < asked, "{stray} of {asked}");
         assert!(
-            dark < 0.006 * asked as f32 && light < 0.006 * asked as f32,
+            dark < 0.0035 * asked as f32 && light < 0.0035 * asked as f32,
             "{dark} and {light} of {asked}"
         );
     }

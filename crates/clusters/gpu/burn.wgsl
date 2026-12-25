@@ -69,9 +69,7 @@ fn patch_of(own: Drawn, kind: u32, t: u32, half: u32) -> Patch {
     it.a = p[0];
     it.b = p[1];
     it.c = p[2];
-    // From the corner that is nearest: of a large triangle the others may be a million texels away.
-    let off = vec3<f32>(dot(abs(p[0].xy - 64.0), vec2<f32>(1.0)), dot(abs(p[1].xy - 64.0), vec2<f32>(1.0)), dot(abs(p[2].xy - 64.0), vec2<f32>(1.0)));
-    it.start = select(select(p[2], p[1], off.y <= off.z), p[0], off.x <= min(off.y, off.z));
+    it.start = p[0];
     let ab = p[1] - p[0];
     let ac = p[2] - p[0];
     it.slope = vec2<f32>(ab.z * ac.y - ac.z * ab.y, ac.z * ab.x - ab.z * ac.x) / (ab.x * ac.y - ab.y * ac.x);
@@ -79,8 +77,7 @@ fn patch_of(own: Drawn, kind: u32, t: u32, half: u32) -> Patch {
     // On a page of a lamp one divided by how far goes as straight as the plane does, which its corners tell better before each of them
     // is divided: some may lie beside the lamp or behind it.
     let out = cross(p[1] - p[0], p[2] - p[0]);
-    let off = vec3<f32>(dot(p[0], p[0]), dot(p[1], p[1]), dot(p[2], p[2]));
-    let plane = out / dot(out, select(select(p[2], p[1], off.y <= off.z), p[0], off.x <= min(off.y, off.z)));
+    let plane = out / dot(out, p[0]);
     it.start = vec3<f32>(0.0, 0.0, plane.z);
     it.slope = plane.xy;
     let near = vec3<bool>(p[0].z < TOO_NEAR, p[1].z < TOO_NEAR, p[2].z < TOO_NEAR);
