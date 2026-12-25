@@ -15,3 +15,33 @@ Native atlas packing preserves the admitted rectangles without resizing, with so
 General GLB materials, AO and emissive bitmap roles, animated bitmap assets and high-detail GPU/WASM remain outside this scope. Native packing tests alone cannot establish physical GPU performance or same-asset Three parity.
 
 Witnesses and controlled defects are listed in capabilities.json and controlled-defects.json. The seven native witnesses listed in the matrix (including the injected frame refusal and the per-ID alias accounting test) and all six bitmap controlled defects passed on the exact CI preview `34b38f7bd657cf02f86f287c96bce3430c16a2b1` of #382, head `edddfcf20b4b823c057f1bcfa82e1c1d9b27b829` ([run 51764235961](https://github.com/this-rs/this-3d/actions/runs/51764235961)). This receipt is native Rust, including software-side atlas packing. It does not claim physical GPU, Three, browser parity or global photorealism. The merged tree and new matrix must pass their own CI.
+
+## Same GLB in Rust and Three.js
+
+The Three screen path uses the fifth-power Schlick term on opaque standard
+GLB materials with a base map and a normal or metallic map. It evaluates
+the full sRGB exponent when writing from linear sRGB to a display. Intermediate
+linear targets retain their normal encoding.
+
+For a metal with an unobstructed view of a uniform background, the reflected
+radiance is the background multiplied by linear base colour, metalness and
+`(1 - roughness)²`, as in the Rust tracer. The screen path cannot determine
+whether another object blocks that ray. A gradient or procedural sky disables
+the uniform approximation. An environment map supplies its own reflection.
+
+Run the diagnostic from the repository root with the locked web dependencies
+installed and `CHROME_PATH` pointing to Chromium. Use a fresh directory for
+each run to preserve the input and output measurements.
+
+```sh
+out=$(mktemp -d)
+THIS3D_BITMAP_WITNESS_OUT="$out/native.json" cargo test --locked -p this-3d-optics --features gpu --lib export_bitmap_three_witness -- --ignored --nocapture
+node web/scripts/bitmap-native-three.mjs "$out/native.json" "$out/three.json" blink
+```
+
+Each of eight GLBs is drawn from three directions at 64 × 64. The report
+records interior colour, silhouettes, depth and fifteen dependency controls
+separately. On Chromium 156 with SwiftShader and Three r187, the CPU and
+screen paths agreed on all 51,980 interior pixels of this suite. Silhouettes
+differed by up to four pixels per frame. Rounding near byte boundaries and
+rasterisation at edges can vary with hardware and browser.
