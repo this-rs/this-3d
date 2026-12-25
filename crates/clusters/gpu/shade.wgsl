@@ -583,7 +583,7 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
     let turns = max(right, up);
     let plain = matters[things[it.thing].matter + (words[mesh.clusters + 16u * it.cluster + 14u] & 0xffffu)];
     // What the picture that lies on it says of this place, if there is one.
-    var worn = Dressed(plain, vec2<f32>(0.0), 1.0, 1.0);
+    var worn = Dressed(plain, vec3<f32>(0.0, 0.0, 1.0), 1.0, 1.0);
     var normal = round_;
     if (is_dressed(plain.sides) && looks == 2u) {
       let at_a = corner_laid(it, mesh, v.x);

@@ -118,13 +118,14 @@ pub(super) struct Gallery {
     wall: Wall,
     arrived: wgpu::Texture,
     group: wgpu::BindGroup,
-    across: u32,
-    /// Of each page: on which square it hangs, or on none; whether it is on its way; in which frame it was looked at last; and how fine it
-    /// is.
+    /// Of each page: on which square it hangs, or on none; whether it is on its way; in which frame it was looked at last; how fine it is;
+    /// and on which of the four squares of a layer it may hang, that are next to one another as the pages are in the picture: so it is
+    /// looked up by the same numbers wherever that is, and is the same to the last bit.
     hangs: Vec<u32>,
     coming: Vec<bool>,
     seen: Vec<u32>,
     level: Vec<u8>,
+    corner: Vec<u8>,
     /// Which page hangs on each square, or none.
     squares: Vec<u32>,
     asks: Option<mpsc::Sender<u32>>,
@@ -201,9 +202,20 @@ impl Gallery {
                 },
             ],
         });
-        let level: Vec<u8> = (source.pictures().iter())
-            .flat_map(|own| (0..own.shelf.pages()).map(|k| own.shelf.page(k).0 as u8))
-            .collect();
+        let (level, corner): (Vec<u8>, Vec<u8>) = (source.pictures().iter().enumerate())
+            .flat_map(|(picture, own)| {
+                (0..own.shelf.pages()).map(move |k| {
+                    let (level, [x, y]) = own.shelf.page(k);
+                    let last = level == own.shelf.large();
+                    let corner = if last {
+                        picture as u32
+                    } else {
+                        x & 1 | (y & 1) << 1
+                    };
+                    (level as u8, (corner & 3) as u8)
+                })
+            })
+            .unzip();
         let many = level.len();
         let (asks, asked) = mpsc::channel::<u32>();
         let (told, comes) = mpsc::channel();
@@ -233,19 +245,18 @@ impl Gallery {
                 count: 0,
             })
             .collect();
-        let across = whole(&frame["sheets"]["colors"]["across"]) as u32;
         Self {
             source,
             hang,
             wall,
             arrived,
             group,
-            across,
             hangs: vec![NOBODY; many],
             coming: vec![false; many],
             seen: vec![0; many],
             level,
-            squares: vec![NOBODY; squares as usize],
+            corner,
+            squares: vec![NOBODY; squares.next_multiple_of(4) as usize],
             asks: Some(asks),
             comes,
             waits: VecDeque::new(),
@@ -280,6 +291,13 @@ impl Gallery {
     /// How many pages are on their way, or have come and do not hang yet.
     pub(super) fn waiting(&self) -> usize {
         self.away + self.waits.len()
+    }
+    /// How many bytes it takes besides the squares.
+    pub(super) fn bytes(&self) -> u64 {
+        super::bytes_of(&self.arrived)
+            + (self.looks.iter())
+                .map(|own| own.buffer.size())
+                .sum::<u64>()
     }
     /// How many hang.
     pub(super) fn hanging(&self) -> usize {
@@ -352,27 +370,30 @@ impl Gallery {
     ) {
         let mut to = Vec::new();
         self.crowded = false;
-        while to.len() < self.hang.most as usize {
-            let Some(&(which, _)) = self.waits.front() else {
+        for _ in 0..self.waits.len() {
+            if to.len() == self.hang.most as usize {
                 break;
-            };
+            }
+            let (which, page) = self.waits.pop_front().expect("one that waits");
             // Nobody has looked at it since it was asked for: another one is of more use.
             if self.is_idle(which, count) {
-                self.waits.pop_front();
                 self.coming[which as usize] = false;
                 continue;
             }
-            let free = self.squares.iter().position(|&own| own == NOBODY);
-            let square = free.or_else(|| {
-                let since = |square: &usize| self.seen[self.squares[*square] as usize];
-                let oldest = (0..self.squares.len()).min_by_key(since)?;
-                (self.is_idle(self.squares[oldest], count)).then_some(oldest)
-            });
-            let Some(square) = square else {
-                self.crowded = true;
-                break;
+            let since = |square: usize| match self.squares[square] {
+                NOBODY => 0,
+                own => self.seen[own as usize],
             };
-            let (which, page) = self.waits.pop_front().expect("one that waits");
+            let first = usize::from(self.corner[which as usize]);
+            let mine = (first..self.squares.len()).step_by(4);
+            let square = mine
+                .min_by_key(|&square| since(square))
+                .expect("one of four");
+            if self.squares[square] != NOBODY && !self.is_idle(self.squares[square], count) {
+                self.waits.push_back((which, page));
+                self.crowded = true;
+                continue;
+            }
             let old = std::mem::replace(&mut self.squares[square], which);
             if old != NOBODY {
                 self.hangs[old as usize] = NOBODY;
@@ -441,9 +462,9 @@ impl Gallery {
                         texture: &self.wall.sheets[sheet],
                         mip_level: *level,
                         origin: wgpu::Origin3d {
-                            x: square % self.across * wide,
-                            y: square / self.across * wide,
-                            z: 0,
+                            x: square % 2 * wide,
+                            y: square / 2 % 2 * wide,
+                            z: square / 4,
                         },
                         aspect: wgpu::TextureAspect::All,
                     },

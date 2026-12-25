@@ -76,8 +76,8 @@ const MOST_THINGS: usize = 1 << 17;
 const MOST_PAGES: u32 = 2048;
 /// How many clusters around the eye a word has the bits to tell apart, beside which parts of one are meant.
 const MOST_NEAR: u32 = 1 << 15;
-/// How many pages of pictures the largest texture holds that is sure to be had.
-const MOST_LEAVES: u32 = 26 * 56;
+/// How many pages of pictures a texture holds that is sure to be had: four on each of 256 layers.
+const MOST_LEAVES: u32 = 1 << 10;
 
 /// How many of each there is room for in a frame.
 #[derive(Clone, Copy, Debug)]
@@ -769,15 +769,20 @@ impl Drawing {
         });
         let sheets = pairs(&frame["sheets"])
             .map(|(name, told)| {
-                let [wide, across] = ["wide", "across"].map(|key| whole(&told[key]) as u32);
-                let rows = rooms.of(text(&told["each"])).div_ceil(across).max(1);
+                let wide = whole(&told["wide"]) as u32;
+                let many = rooms.of(text(&told["each"])).max(1);
+                // In rows on one layer, or four to a layer, two by two.
+                let size = match told.get("across").map(|across| whole(across) as u32) {
+                    Some(across) => [wide * across, wide * many.div_ceil(across), 1],
+                    None => [2 * wide, 2 * wide, many.div_ceil(4)],
+                };
                 let written = text(&told["format"]) == "r32uint";
                 let made = device.create_texture(&wgpu::TextureDescriptor {
                     label: Some(name),
                     size: wgpu::Extent3d {
-                        width: wide * across,
-                        height: wide * rows,
-                        depth_or_array_layers: 1,
+                        width: size[0],
+                        height: size[1],
+                        depth_or_array_layers: size[2],
                     },
                     mip_level_count: told.get("levels").map_or(1, whole) as u32,
                     sample_count: 1,
@@ -885,6 +890,14 @@ impl Drawing {
     pub fn waiting(&self) -> usize {
         self.gallery.as_ref().map_or(0, Gallery::waiting)
     }
+    /// How many bytes of the graphics processor pictures take, however many there are and however large: the squares that their pages hang on,
+    /// what they are hung with, and where each of them is.
+    pub fn bytes_of_pictures(&self) -> u64 {
+        let sheets = ["colors", "bumps", "hollows"].map(|name| bytes_of(&self.sheets[name]));
+        let buffers = ["laid", "leaves", "asked"].map(|name| self.buffers[name].size());
+        let more = self.gallery.as_ref().map_or(0, Gallery::bytes);
+        sheets.iter().chain(&buffers).sum::<u64>() + more
+    }
     /// Pages that could not be read, and why: something coarser stays in their place.
     pub fn lost(&self) -> &[(u32, String)] {
         self.gallery.as_ref().map_or(&[], |own| &own.lost)
@@ -989,8 +1002,12 @@ impl Drawing {
         let views: BTreeMap<&String, wgpu::TextureView> = pairs(&step["binds"])
             .filter_map(|(binding, what)| {
                 if let Some(name) = what.get("sheet") {
-                    let own = &self.sheets[text(name)];
-                    return Some((binding, own.create_view(&Default::default())));
+                    let layers = self.frame["sheets"][text(name)].get("across").is_none();
+                    let all = wgpu::TextureViewDescriptor {
+                        dimension: layers.then_some(wgpu::TextureViewDimension::D2Array),
+                        ..Default::default()
+                    };
+                    return Some((binding, self.sheets[text(name)].create_view(&all)));
                 }
                 let before = what.get("before").is_some();
                 let turn = if before { 1 - turn } else { turn };
@@ -1536,6 +1553,17 @@ impl Drawing {
     }
 }
 
+/// How many bytes a texture takes, with all its levels.
+fn bytes_of(own: &wgpu::Texture) -> u64 {
+    let each = u64::from(own.format().block_copy_size(None).unwrap_or(4));
+    (0..own.mip_level_count())
+        .map(|k| {
+            u64::from((own.width() >> k).max(1)) * u64::from((own.height() >> k).max(1)) * each
+        })
+        .sum::<u64>()
+        * u64::from(own.depth_or_array_layers())
+}
+
 /// The `k`th of the numbers that fill the way from 0 to 1 evenly, by the digits of `k` in a base (Halton 1960).
 fn halton(mut k: u32, base: u32) -> f32 {
     let (mut share, mut sum) = (1., 0.);
@@ -1654,13 +1682,17 @@ fn program(
                 "nearest" => wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering),
                 "laid" => laid(wgpu::TextureFormat::R32Uint),
                 "told" => laid(wgpu::TextureFormat::Rgba32Uint),
-                kind => wgpu::BindingType::Texture {
-                    sample_type: match kind {
+                own => wgpu::BindingType::Texture {
+                    sample_type: match own {
                         "depth" => wgpu::TextureSampleType::Depth,
                         "numbers" => wgpu::TextureSampleType::Uint,
                         _ => wgpu::TextureSampleType::Float { filterable: true },
                     },
-                    view_dimension: wgpu::TextureViewDimension::D2,
+                    view_dimension: if text(kind) == "layers" {
+                        wgpu::TextureViewDimension::D2Array
+                    } else {
+                        wgpu::TextureViewDimension::D2
+                    },
                     multisampled: false,
                 },
             },

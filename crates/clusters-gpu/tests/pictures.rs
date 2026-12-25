@@ -4,7 +4,9 @@
 //! Without a graphics processor nothing of this can be run; `THIS_3D_GPU=1` makes that a failure. A software one will do.
 use std::io::Cursor;
 use std::sync::Arc;
-use this_3d_clusters::pictures::{Beyond, Held, Options, Picture, Shelf, Written, cut};
+use this_3d_clusters::pictures::{
+    Beyond, Held, NOOKS, OWN, Options, Picture, RIM, SHEETS, SMALL, Shelf, WIDE, Written, cut,
+};
 use this_3d_clusters::{Options as Cook, Source, cook};
 use this_3d_clusters_gpu::{
     Album, Drawing, Environment, Matter, Pages, Rooms, Thing, Told, View, pixels, wait,
@@ -441,5 +443,463 @@ fn a_picture_is_what_many_rays_see_of_it() {
             told.pictures
         );
         assert!(many > 3000 && off < most, "{name}: {off}");
+    }
+}
+
+/// What a dull or a shining surface sends to an eye of the light of one far lamp, facet by facet: the law of the tracer
+/// (`crates/optics/src/interface.rs`), as `light.wgsl` has it.
+struct Law {
+    table: Vec<f32>,
+}
+impl Law {
+    fn new() -> Self {
+        let frame: serde_json::Value =
+            serde_json::from_str(this_3d_clusters::gpu::FRAME).expect("a frame");
+        let table = frame["table"].as_array().expect("a table");
+        Self {
+            table: table
+                .iter()
+                .map(|x| x.as_f64().expect("a number") as f32)
+                .collect(),
+        }
+    }
+    fn lost(&self, rough: f32, slant: f32) -> [f32; 2] {
+        let at = [rough, slant].map(|x| (x * 16. - 0.5).clamp(0., 15.));
+        let k = at.map(|x| (x as usize).min(14));
+        let t = [0, 1].map(|i| at[i] - k[i] as f32);
+        [0, 1].map(|of| {
+            let one = |i: usize, j: usize| self.table[2 * ((k[0] + i) * 16 + k[1] + j) + of];
+            let row = |i: usize| one(i, 0) * (1. - t[1]) + one(i, 1) * t[1];
+            row(0) * (1. - t[0]) + row(1) * t[0]
+        })
+    }
+    fn sent(&self, normal: P, eye: P, lamp: P, color: f32, rough: f32) -> f32 {
+        let (nl, nv) = (
+            dot(normal, lamp).clamp(0., 1.),
+            dot(normal, eye).clamp(0., 1.),
+        );
+        if nl <= 0. {
+            return 0.;
+        }
+        let rough = rough.max(0.045);
+        let (a2, clear) = (rough.powi(4), 0.04);
+        let half = unit([0, 1, 2].map(|k| lamp[k] + eye[k]));
+        let (nh, vh) = (dot(normal, half).clamp(0., 1.), dot(eye, half));
+        let schlick = clear + (1. - clear) * (1. - vh.clamp(0., 1.)).powi(5);
+        let d = nh * nh * (a2 - 1.) + 1.;
+        let out = nl * (a2 + (1. - a2) * nv * nv).sqrt() + nv * (a2 + (1. - a2) * nl * nl).sqrt();
+        let [lost, _] = self.lost(rough, nv);
+        let again = 1. + clear * lost / (1. - lost);
+        let facets = a2 / (std::f32::consts::PI * d * d) * 0.5 / out.max(1e-6);
+        nl * (schlick * again * facets + color / std::f32::consts::PI * (1. - schlick))
+    }
+}
+
+/// Bumps that a picture tells of: from close by each is lit by itself; from so far away that a pixel shows hundreds of them, as the mean of
+/// them all, and what shines in the sun is as bright in all as it should be.
+#[test]
+fn bumps_of_a_picture_are_lit_as_many_rays_see_them() {
+    let words = ground(8., 1.);
+    let rooms = Rooms {
+        leaves: 676,
+        ..Rooms::default()
+    };
+    let Some(mut stage) = Stage::new(&[&words], rooms) else {
+        return;
+    };
+    let side = 1024_usize;
+    let high = made([side as u32; 2], 9);
+    let up = |x: usize, y: usize| f32::from(high[y % side * side + x % side][0]) / 255.;
+    let bumps: Vec<[u8; 3]> = (0..side * side)
+        .map(|k| {
+            let (x, y) = (k % side, k / side);
+            // Up is to the top of the picture.
+            let n = unit([
+                3. * (up(x, y) - up(x + 1, y)),
+                3. * (up(x, y + 1) - up(x, y)),
+                1.,
+            ]);
+            n.map(|x| ((x * 0.5 + 0.5) * 255. + 0.5) as u8)
+        })
+        .collect();
+    let lean = bumps
+        .iter()
+        .map(|n| (f32::from(n[2]) / 127.5 - 1.).acos().to_degrees())
+        .sum::<f32>()
+        / bumps.len() as f32;
+    println!("the bumps lean by {lean:.0} degrees on the average");
+    let picture = Picture {
+        size: [side as u32; 2],
+        bumps,
+        ..Picture::default()
+    };
+    stage.drawing.stand(
+        &stage.device,
+        &stage.queue,
+        &[Thing {
+            surface: 0,
+            rows: ONE,
+            before: None,
+            scale: 1.,
+            matter: 0,
+        }],
+    );
+    stage.drawing.dress(
+        &stage.device,
+        &stage.queue,
+        album(std::slice::from_ref(&picture), Written::Png),
+    );
+    let law = Law::new();
+    let texel = |x: i64, y: i64| {
+        let k = [x, y].map(|x| x.rem_euclid(side as i64) as usize);
+        picture.bumps[k[1] * side + k[0]].map(|x| f32::from(x) / 127.5 - 1.)
+    };
+    let near = 8. / side as f32 * SIZE[1] as f32 / 2. / (FOV / 2.).to_radians().tan();
+    let cases = [
+        (
+            "close by",
+            [0.2, near, 0.3],
+            [0.2, 0., 0.3],
+            [0.5, 0.6, -0.4],
+            0.8,
+        ),
+        (
+            "far away",
+            [0., 20. * near, 0.],
+            [0., 0., 0.],
+            [0.5, 0.6, -0.4],
+            0.8,
+        ),
+        (
+            "far away, and shining",
+            [0., 20. * near, 0.],
+            [0., 0., 0.],
+            [0.05, 1., 0.02],
+            0.35,
+        ),
+        (
+            "from the side, and shining",
+            [0., 6., 9.],
+            [0., 0., 0.],
+            [0.02, 0.6, -0.9],
+            0.35,
+        ),
+    ];
+    for (name, at, to, sun, rough) in cases {
+        let (eye, sun) = (Eye::new(at, to), unit(sun));
+        let view = View {
+            sun: [sun[0], sun[1], sun[2], 0.],
+            sunlight: [3.; 4],
+            above: [0.; 4],
+            below: [0.; 4],
+            ..eye.view()
+        };
+        let matter = Matter {
+            base_color: [0.5; 3],
+            roughness: rough,
+            picture: Some(0),
+            ..Matter::default()
+        };
+        stage.drawing.make(&stage.device, &stage.queue, &[matter]);
+        stage.until_all_hang(&view);
+        let light = stage.light();
+        let rays = 16;
+        let look = |x: f32, y: f32| -> Option<f32> {
+            let way = eye.way(x, y);
+            let far = -eye.at[1] / way[1];
+            let [u, v] = [0, 2].map(|k| (eye.at[k] + far * way[k]) / 8. + 0.5);
+            if far <= 0. || !(0. ..=1.).contains(&u) || !(0. ..=1.).contains(&v) {
+                return None;
+            }
+            let (u, v) = (u * side as f32 - 0.5, v * side as f32 - 0.5);
+            let (i, j) = (u.floor(), v.floor());
+            let (s, t, i, j) = (u - i, v - j, i as i64, j as i64);
+            let [a, b, c, d] = [
+                texel(i, j),
+                texel(i + 1, j),
+                texel(i, j + 1),
+                texel(i + 1, j + 1),
+            ];
+            let n = unit([0, 1, 2].map(|k| {
+                (a[k] * (1. - s) + b[k] * s) * (1. - t) + (c[k] * (1. - s) + d[k] * s) * t
+            }));
+            // Along the picture is x, up it is against z.
+            Some(3. * law.sent([n[0], n[2], -n[1]], unit(way.map(|x| -x)), sun, 0.5, rough))
+        };
+        let (mut off, mut many, mut all) = (0., 0, [0.; 2]);
+        for (at, now) in light.iter().enumerate() {
+            let (x, y) = (
+                (at % SIZE[0] as usize) as f32,
+                (at / SIZE[0] as usize) as f32,
+            );
+            let mut sum = Some(0.);
+            for k in 0..rays * rays {
+                let place = |k: usize| (k as f32 + 0.5) / rays as f32;
+                sum =
+                    sum.and_then(|sum| Some(sum + look(x + place(k % rays), y + place(k / rays))?));
+            }
+            let Some(truth) = sum.map(|sum| sum / (rays * rays) as f32) else {
+                continue;
+            };
+            off += (told_of(now[0].min(1.)) - told_of(truth.min(1.))).abs();
+            all[0] += now[0];
+            all[1] += truth;
+            many += 1;
+        }
+        let (off, more) = (off / many as f32, all[0] / all[1] - 1.);
+        println!(
+            "{name}: {many} pixels, off by {off:.2} of 255, {:+.1} % light in all",
+            100. * more
+        );
+        assert!(
+            // Where it shines, a pixel is off by more: what sends the light of the sun there is not told of each bump.
+            many > 2000 && (off < 3. || name.ends_with("shining")) && more.abs() < 0.1,
+            "{name}: {off} {more}"
+        );
+    }
+}
+
+/// Pictures that are written nowhere: each page is worked out as it is asked for. Each picture is of waves, from some that go over all of it
+/// down to some of four texels, and has a blue of its own, that is the same all over it.
+struct Waves {
+    held: Vec<Held>,
+    /// How long it takes to open a page.
+    slow: std::time::Duration,
+}
+/// How often each goes across and down, how strong it is, and in which of the first two colours.
+const WAVES: [([f32; 2], f32, usize); 8] = [
+    ([3., 2.], 0.1, 0),
+    ([-4., 7.], 0.1, 1),
+    ([31., 12.], 0.06, 0),
+    ([17., -40.], 0.06, 1),
+    ([256., 90.], 0.06, 0),
+    ([-130., 200.], 0.06, 1),
+    ([1900., 300.], 0.05, 0),
+    ([-500., 1700.], 0.05, 1),
+];
+fn blue_of(picture: usize) -> f32 {
+    0.1 + 0.8 * picture as f32 / 64.
+}
+/// The mean of a picture, as light, over a patch: where its middle is, and its two sides, in shares of the picture.
+fn waves(picture: usize, at: [f32; 2], sides: [[f32; 2]; 2]) -> P {
+    let mut all = [0.3, 0.3, light_of((255. * blue_of(picture)) as u8)];
+    for (often, strong, k) in WAVES {
+        let turn = |v: [f32; 2]| std::f32::consts::PI * (often[0] * v[0] + often[1] * v[1]);
+        let left = |x: f32| if x.abs() < 1e-4 { 1. } else { x.sin() / x };
+        all[k] += strong
+            * (2. * turn(at) + picture as f32).sin()
+            * left(turn(sides[0]))
+            * left(turn(sides[1]));
+    }
+    all
+}
+impl Waves {
+    fn new(many: usize, side: u32, slow: u64) -> Self {
+        let shelf = Shelf::new([side; 2]).expect("a power of two");
+        let held = (0..many as u32).map(|k| Held {
+            shelf,
+            beyond: [Beyond::Again; 2],
+            first: k * shelf.pages(),
+        });
+        Self {
+            held: held.collect(),
+            slow: std::time::Duration::from_millis(slow),
+        }
+    }
+}
+impl Pages for Waves {
+    fn pictures(&self) -> &[Held] {
+        &self.held
+    }
+    fn page(&self, which: u32) -> Result<Vec<u8>, String> {
+        std::thread::sleep(self.slow);
+        let picture = (which / self.held[0].shelf.pages()) as usize;
+        let own = self.held[picture];
+        let (level, at) = own.shelf.page(which - own.first);
+        let mut page = [[0, 0, 0, 255], [128, 128, 255, 255], [0, 255, 255, 255]]
+            .iter()
+            .flat_map(|texel| std::iter::repeat_n(*texel, WIDE as usize))
+            .collect::<Vec<_>>()
+            .repeat(WIDE as usize);
+        let mut fill = |level: u32, first: [u32; 2], to: [u32; 2], wide: u32| {
+            let one = 1. / own.shelf.size_of(level)[0] as f32;
+            for y in 0..wide {
+                for x in 0..wide {
+                    let place = [x, y].map(|x| x as f32 - RIM as f32 + 0.5);
+                    let at = [0, 1].map(|k| (first[k] as f32 + place[k]) * one);
+                    let c = waves(picture, at, [[one, 0.], [0., one]])
+                        .map(|x| (told_of(x) + 0.5) as u8);
+                    page[((to[1] + y) * SHEETS * WIDE + to[0] + x) as usize][..3]
+                        .copy_from_slice(&c);
+                }
+            }
+        };
+        if level < own.shelf.large() {
+            fill(level, at.map(|k| k * OWN), [0, 0], WIDE);
+        } else {
+            for level in level..own.shelf.levels() {
+                let side = own.shelf.size_of(level)[0];
+                fill(
+                    level,
+                    [0, 0],
+                    NOOKS[(SMALL / side).ilog2() as usize],
+                    side + 2 * RIM,
+                );
+            }
+        }
+        Ok(page.as_flattened().to_vec())
+    }
+}
+
+/// Eight by eight squares of four metres, a hand apart, each with a picture of its own.
+struct Tiled {
+    stage: Stage,
+    bright: Vec<P>,
+}
+const APART: f32 = 4.1;
+impl Tiled {
+    fn new(rooms: Rooms, pages: Waves) -> Option<Self> {
+        let words = ground(4., 1.);
+        let mut stage = Stage::new(&[&words], rooms)?;
+        let things: Vec<Thing> = (0..64)
+            .map(|k| {
+                let [x, z] = [k % 8, k / 8].map(|k| APART * (k as f32 - 3.5));
+                Thing {
+                    surface: 0,
+                    rows: [1., 0., 0., x, 0., 1., 0., 0., 0., 0., 1., z],
+                    before: None,
+                    scale: 1.,
+                    matter: k,
+                }
+            })
+            .collect();
+        stage.drawing.stand(&stage.device, &stage.queue, &things);
+        stage.drawing.dress(&stage.device, &stage.queue, pages);
+        Some(Self {
+            stage,
+            bright: Vec::new(),
+        })
+    }
+    fn matters(&mut self, dressed: bool) {
+        let one = |k| Matter {
+            base_color: [1.; 3],
+            picture: dressed.then_some(k),
+            ..Matter::default()
+        };
+        let all: Vec<Matter> = (0..64).map(one).collect();
+        self.stage
+            .drawing
+            .make(&self.stage.device, &self.stage.queue, &all);
+    }
+    /// How bright a white surface is there.
+    fn look(&mut self, view: &View) {
+        self.matters(false);
+        self.stage.draw(view);
+        self.bright = self.stage.light();
+        self.matters(true);
+    }
+    /// What the last frame shows of the pictures, as a screen is told of it.
+    fn shown(&self) -> Vec<Option<P>> {
+        let light = self.stage.light();
+        (light.iter().zip(&self.bright))
+            .map(|(now, bright)| {
+                (bright[0] > 0.).then(|| [0, 1, 2].map(|k| told_of(now[k] / bright[k])))
+            })
+            .collect()
+    }
+    /// Which picture is at a pixel, and what it should show there: nothing where a pixel is not all of one.
+    fn meant(eye: &Eye) -> Vec<Option<(usize, P)>> {
+        let at = |x: f32, y: f32| {
+            let way = eye.way(x, y);
+            let far = -eye.at[1] / way[1];
+            (far > 0.).then(|| [0, 2].map(|k| (eye.at[k] + far * way[k]) / APART + 4.))
+        };
+        let one = |x: f32, y: f32| {
+            let [a, b, c, d] = [
+                at(x, y)?,
+                at(x + 1., y)?,
+                at(x, y + 1.)?,
+                at(x + 1., y + 1.)?,
+            ];
+            let square = a.map(|x| x.floor());
+            let inner = |p: [f32; 2]| {
+                p.iter()
+                    .zip(square)
+                    .all(|(x, first)| ((x - first - 0.5) * APART).abs() < 1.99)
+            };
+            if !(0. ..8.).contains(&square[0])
+                || !(0. ..8.).contains(&square[1])
+                || ![a, b, c, d].into_iter().all(inner)
+            {
+                return None;
+            }
+            let uv = |p: [f32; 2]| [0, 1].map(|k| (p[k] - square[k] - 0.5) * APART / 4. + 0.5);
+            let middle = uv(at(x + 0.5, y + 0.5)?);
+            let [a, b, c, d] = [a, b, c, d].map(uv);
+            let right = [0, 1].map(|k| 0.5 * (b[k] + d[k] - a[k] - c[k]));
+            let down = [0, 1].map(|k| 0.5 * (c[k] + d[k] - a[k] - b[k]));
+            let picture = square[1] as usize * 8 + square[0] as usize;
+            Some((picture, waves(picture, middle, [right, down]).map(told_of)))
+        };
+        (0..SIZE[0] * SIZE[1])
+            .map(|k| one((k % SIZE[0]) as f32, (k / SIZE[0]) as f32))
+            .collect()
+    }
+    /// By how much the last frame is off on the average, and how many pixels it was held to; and how far the blue of any is from that of its
+    /// picture.
+    fn off(&self, meant: &[Option<(usize, P)>]) -> (f32, usize, f32) {
+        let (mut sum, mut many, mut blue) = (0., 0, 0_f32);
+        for (now, meant) in self.shown().iter().zip(meant) {
+            let (Some(now), Some((_, meant))) = (now, meant) else {
+                continue;
+            };
+            sum += (0..3).map(|k| (now[k] - meant[k]).abs()).sum::<f32>() / 3.;
+            blue = blue.max((now[2] - meant[2]).abs());
+            many += 1;
+        }
+        (sum / many as f32, many, blue)
+    }
+}
+
+/// Four thousand million texels, in the room of a few pictures: all of them at once from far away, and each texel of some of them from close
+/// by.
+#[test]
+fn there_is_no_end_to_pictures() {
+    let rooms = Rooms {
+        leaves: 676,
+        ..Rooms::default()
+    };
+    let Some(mut own) = Tiled::new(rooms, Waves::new(64, 8192, 0)) else {
+        return;
+    };
+    let bytes = own.stage.drawing.bytes_of_pictures();
+    println!(
+        "64 pictures of 8192 by 8192 in {:.1} MB",
+        bytes as f32 / 1e6
+    );
+    assert!(bytes <= 160_000_000, "{bytes}");
+    let close = 4. / 8192. * SIZE[1] as f32 / 2. / (FOV / 2.).to_radians().tan();
+    let eyes = [
+        ("all of them", [0., 36., 0.1], [0., 0., 0.]),
+        ("along them", [0., 2., 19.], [0., 0., 4.]),
+        ("a texel to a pixel", [4.5, close, 6.], [4.5, 0., 5.9]),
+        ("another one", [-9.8, 3. * close, -5.], [-9.8, 0., -5.1]),
+        ("all of them again", [0., 36., 0.1], [0., 0., 0.]),
+    ];
+    for (name, at, to) in eyes {
+        let eye = Eye::new(at, to);
+        let view = eye.view();
+        own.look(&view);
+        let told = own.stage.until_all_hang(&view);
+        let (off, many, blue) = own.off(&Tiled::meant(&eye));
+        println!(
+            "{name}: {many} pixels, off by {off:.2} of 255, blue by {blue:.1} at the most; {:?} pages, {:?}",
+            told.pictures, told.short
+        );
+        assert!(
+            many > 50_000 && off < 2.5 && blue < 2.,
+            "{name}: {off} {blue}"
+        );
+        assert!(told.short.is_empty() && told.pictures[0] <= 676);
     }
 }

@@ -27,6 +27,16 @@ fn three_at(at: vec2<u32>, page: u32) -> Three {
   return Three(textureLoad(arrived, vec2<u32>(at.x, y), 0).rgb, textureLoad(arrived, vec2<u32>(WIDE_ + at.x, y), 0).rgb, textureLoad(arrived, vec2<u32>(2u * WIDE_ + at.x, y), 0).rgb);
 }
 
+// Which way it leans, as long as the bumps agree that are too small for it: of such ways there is a mean.
+fn leaning_of(own: Three) -> vec3<f32> {
+  let n = own.lean.xy * 2.0 - 1.0;
+  return own.more.z * vec3<f32>(n, sqrt(max(1.0 - dot(n, n), 0.0)));
+}
+fn bump_told(way: vec3<f32>, rough: f32) -> u32 {
+  let long = max(length(way), 1e-6);
+  return pack4x8unorm(vec4<f32>(way.xy / long * 0.5 + 0.5, long, rough));
+}
+
 @compute @workgroup_size(8, 8)
 fn lay_out(@builtin(global_invocation_id) id: vec3<u32>) {
   let first = ONE * id.z;
@@ -43,16 +53,14 @@ fn lay_out(@builtin(global_invocation_id) id: vec3<u32>) {
   var slopes = 0.0;
   for (var k = 0u; k < 4u; k++) {
     let one = three_at(id.xy + vec2<u32>(k & 1u, k >> 1u), id.z);
-    let n = one.lean.xy * 2.0 - 1.0;
     color += 0.25 * light_told(one.color);
     metal += 0.25 * one.more.x;
-    lean += 0.25 * one.more.z * vec3<f32>(n, sqrt(max(1.0 - dot(n, n), 0.0)));
+    lean += 0.25 * leaning_of(one);
     slopes += 0.25 * one.lean.z * one.lean.z * one.lean.z * one.lean.z;
   }
   let half = id.xy / 2u;
-  let long = max(length(lean), 1e-6);
   laid[first + HALF_COLORS + half.y * 128u + half.x] = pack4x8unorm(vec4<f32>(told_light(color), metal));
-  laid[first + HALF_BUMPS + half.y * 128u + half.x] = pack4x8unorm(vec4<f32>(lean.xy / long * 0.5 + 0.5, long, sqrt(sqrt(slopes))));
+  laid[first + HALF_BUMPS + half.y * 128u + half.x] = bump_told(lean, sqrt(sqrt(slopes)));
   // How much light from all around gets there is told half as fine and no finer, four texels to a word.
   if ((half.x & 3u) == 0u) {
     var four_ = vec4<f32>(0.0);

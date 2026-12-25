@@ -131,13 +131,14 @@ const textures = {seen: {format: 'r32uint'}, depth: {format: 'depth32float'}, li
   lit: {format: 'rg8unorm', twice: true}, steady: {format: 'rgba16float', outer: true, twice: true}, mean: {format: 'rgba16float', if: 'fewer'}, spread: {format: 'rgba16float', if: 'fewer'}, known: {format: 'rgba32uint', tiles: true}};
 /**
  * Textures that are the same whatever is drawn, of squares that are so many texels wide: so many of them side by side, and as many rows as
- * `rooms` says. The pages of the shadows; and those of the pictures that lie on surfaces, as `crates/clusters/src/pictures.rs` cuts them:
- * their colour and how much of a metal they are; which way they lean, how far the bumps agree and how rough they are; and, half as fine,
- * how much of the light from all around gets there.
+ * `rooms` says; or two by two on as many layers as that takes. The pages of the shadows; and those of the pictures that lie on surfaces,
+ * as `crates/clusters/src/pictures.rs` cuts them: their colour and how much of a metal they are; which way they lean, how far the bumps
+ * agree and how rough they are; and, half as fine, how much of the light from all around gets there. Which of the four squares of a layer
+ * a page hangs on goes by which page it is: so what a pixel sees of it is the same to the last bit, whatever hung there before.
  */
 const sheets = {shadows: {format: 'r32uint', wide: 128, across: 32, each: 'pages'},
-  colors: {format: 'rgba8unorm-srgb', wide: 144, across: 26, each: 'leaves', levels: 2}, bumps: {format: 'rgba8unorm', wide: 144, across: 26, each: 'leaves', levels: 2},
-  hollows: {format: 'r8unorm', wide: 72, across: 26, each: 'leaves', levels: 1}};
+  colors: {format: 'rgba8unorm-srgb', wide: 144, each: 'leaves', levels: 2}, bumps: {format: 'rgba8unorm', wide: 144, each: 'leaves', levels: 2},
+  hollows: {format: 'r8unorm', wide: 72, each: 'leaves', levels: 1}};
 /**
  * How pages of pictures that have come are hung there: they are put into one texture, one under the other, no more than so many in a frame;
  * a program lays them out in a buffer; and from there each of `parts` goes to the square of its sheet: where it begins, of the
@@ -221,7 +222,7 @@ export const frame = {
     scrub: program('sun.wgsl burn.wgsl', 'scrub', {2: 'read', 3: 'write'}),
     lay: program('sun.wgsl burn.wgsl', 'lay', {2: 'read', 3: 'write', 4: 'laid'}),
     burn: program('sun.wgsl burn.wgsl', 'burn', {0: 'read', 1: 'read', 3: 'write'}),
-    shade: {...program('matter.wgsl light.wgsl air.wgsl sun.wgsl lamps.wgsl glow.wgsl pictures.wgsl dressed.wgsl shade.wgsl', ['whole', 'shade'], {11: 'read', 12: 'light', 13: 'light', 14: 'light', 15: 'sampler', 0: 'read', 1: 'numbers', 2: 'uniform', 3: 'read', 4: 'read', 5: 'read', 6: 'numbers', 7: 'depth', 8: 'read', 9: 'numbers', 10: 'nearest'}), color: ['light', 'moved', 'lit']},
+    shade: {...program('matter.wgsl light.wgsl air.wgsl sun.wgsl lamps.wgsl glow.wgsl pictures.wgsl dressed.wgsl shade.wgsl', ['whole', 'shade'], {11: 'read', 12: 'layers', 13: 'layers', 14: 'layers', 15: 'sampler', 0: 'read', 1: 'numbers', 2: 'uniform', 3: 'read', 4: 'read', 5: 'read', 6: 'numbers', 7: 'depth', 8: 'read', 9: 'numbers', 10: 'nearest'}), color: ['light', 'moved', 'lit']},
     steady: {...program('nine.wgsl show.wgsl steady.wgsl', ['whole', 'steady'], {0: 'light', 1: 'light', 2: 'depth', 3: 'light', 4: 'sampler', 5: 'light', 6: 'light'}), color: ['steady', 'screen']},
     around: {...program('nine.wgsl around.wgsl', ['whole', 'around'], {0: 'light', 1: 'light', 2: 'depth'}), color: ['mean', 'spread']},
     steady_of_fewer: {...program('nine.wgsl show.wgsl steady.wgsl', ['whole', 'steady_of_fewer'], {0: 'light', 2: 'depth', 3: 'light', 4: 'sampler', 5: 'light', 6: 'light', 7: 'light', 8: 'light'}), color: ['steady', 'screen']},
