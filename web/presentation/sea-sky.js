@@ -1,5 +1,5 @@
 // Orbiting and wave reflections sample the same distant radiance.
-import {coastShader,bandHeight,gutter,coastBands} from './sea-coast.js';
+import {coastShader,depthBlock,bandHeight,gutter,coastBands} from './sea-coast.js';
 
 export const screenVertex=`
   varying vec2 coord;
@@ -12,6 +12,7 @@ const atmosphere=`
   uniform vec3 sunlight, sun, haze, zenith;
   uniform float cloudCover, atmosphereStrength;
   const float pi=3.14159265359;
+  const float solarRadius=.00465;
   // Concentrate the atlas around the view axis and just above the horizon.
   const float range=1.19028995; // atan(2.5)
 `;
@@ -24,9 +25,15 @@ export const bakeSky=atmosphere+`
     // Rotate the noise lattice away from the view direction so low
     // elevations do not reveal rows of samples on the cloud deck.
     uvw.xz=mat2(.8,.6,-.6,.8)*uvw.xz+vec2(.068,.048);
-    float base=texture(vapour,uvw).r;
-    float billows=texture(vapour,uvw*3.82+vec3(.1,.43,.69)).r;
-    float detail=mix(.5,texture(vapour,uvw*11.16+vec3(.04*billows,.032*base,.03*billows)).r,detailWeight);
+    float base=textureLod(vapour,uvw,0.).r;
+    float billows=textureLod(vapour,uvw*3.35+vec3(.1,.43,.69),0.).r;
+    // A shadow segment spans more than one fine cell. Use the mean of
+    // this octave there, avoiding two dependent volume reads per step.
+    float detail=.5;
+    if(detailWeight>0.){
+      vec3 fine=uvw*9.17+vec3(.04*billows,.032*base,.03*billows);
+      detail=mix(.5,textureLod(vapour,fine,0.).r,detailWeight);
+    }
     float edge=abs(p.y-1.42)*2.1;
     return clamp((base+billows*.46+detail*.244-1.021+cloudCover-.27*edge*edge)*5.7,0.,1.);
   }
@@ -37,18 +44,18 @@ export const bakeSky=atmosphere+`
     float entry=.94/ray.y;
     float span=min(9.,1.02/ray.y);
     float ds=span/float(CLOUD_STEPS);
-    // Suppress sub-step frequencies and decorrelate neighbouring rays.
-    float detailWeight=1.-.81*smoothstep(.04,.20,ds);
+    // Attenuate sub-step frequencies without changing the cloud base.
+    float detailWeight=1.-.86*smoothstep(.04,.21,ds);
     float jitter=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
     vec3 scatter=vec3(0.);
     float forward=pow(alignment,24.);
     vec3 ambient=mix(zenith,haze,.09);
     for(int i=0;i<CLOUD_STEPS;i++){
-      vec3 p=ray*(entry+ds*(float(i)+.22+.56*jitter));
+      vec3 p=ray*(entry+ds*(float(i)+.28+.44*jitter));
       float density=humidity(p,detailWeight)*smoothstep(.018,.12,ray.y)*(1.-.91*smoothstep(.994,1.,alignment)*(1.-smoothstep(.03,.13,ray.y)));
       if(density>.002){
         // Attenuate sunlight along a short path towards the sun.
-        float shadow=humidity(p+sun*.27,detailWeight)*.64+humidity(p+sun*.74,detailWeight)*.36;
+        float shadow=humidity(p+sun*.27,0.)*.64+humidity(p+sun*.74,0.)*.36;
         float diffuse=.255+.72*smoothstep(.9,1.96,p.y);
         float direct=exp(-shadow*4.46-density*.86);
         vec3 colour=ambient*diffuse+sunlight*(.033+direct)*(.7+1.19*forward);
@@ -157,26 +164,24 @@ export const coastProjection=bandLayout+`
   vec2 bandUV(vec3 hit,float band){
     return vec2(.5+hit.x/2.8,(band+margin+span*clamp(hit.y/.30,0.,1.))/bands);
   }
-  // Recover the measured range in the appropriate layer, including at a
-  // partially covered silhouette. A second lookup follows sloping faces.
-  vec4 coastLayer(vec3 origin,vec3 ray,float band,float radius,vec2 bounds,float lod,float limit){
+  // Angular motion depends on inverse range. Only the parallax field is
+  // coarse. Silhouettes, lighting and coverage retain full resolution.
+  vec3 coastHitAt(vec3 origin,vec3 ray,float band,float radius,vec2 bounds){
+    vec2 size=vec2(textureSize(coast,0));
+    float layerHeight=.5*size.y/bands;
+    vec2 corner=vec2(0.,size.y*.5+(band+margin)*layerHeight);
+    vec2 cells=max(vec2(1.),vec2(size.x,layerHeight*span)/${depthBlock}.);
     vec3 hit=coastUV(origin,ray,radius);
-    float halfTexel=1./float(textureSize(coast,0).y);
-    float previous=0.;
-    for(int i=0;i<3;i++){
-      vec2 uv=bandUV(hit,band);
-      float row=clamp(uv.y,(band+margin)/bands+halfTexel,(band+1.-margin)/bands-halfTexel);
-      float depth=textureLod(coast,vec2(uv.x,.5+.5*row),0.).a;
-      if(depth<1./255.)break;
-      float next=mix(bounds.x,bounds.y,(255.*depth-1.)/254.);
-      if(abs(next-radius)<.5)break;
-      // At a depth discontinuity the iteration can oscillate between
-      // layers of rock. In that case the nearer surface wins.
-      if(abs(next-previous)<.5){radius=min(radius,next);hit=coastUV(origin,ray,radius);break;}
-      previous=radius;
-      radius=next;
-      hit=coastUV(origin,ray,radius);
+    for(int i=0;i<2;i++){
+      vec2 texel=clamp(vec2(.5+hit.x/2.8,hit.y/.30)*cells,vec2(.5),cells-.5);
+      float code=textureLod(coast,(corner+texel)/size,0.).a;
+      float inverseRange=mix(1./bounds.y,1./bounds.x,(255.*code-1.)/254.);
+      hit=coastUV(origin,ray,1./inverseRange);
     }
+    return hit;
+  }
+  vec4 coastLayer(vec3 origin,vec3 ray,float band,float radius,vec2 bounds,float lod,float limit){
+    vec3 hit=coastHitAt(origin,ray,band,radius,bounds);
     if(hit.z<=0.||hit.z>limit||abs(hit.x)>=1.4||hit.y<0.||hit.y>=.30)return vec4(0.);
     vec4 c=textureLod(coastLight,bandUV(hit,band),lod);
     return vec4(c.rgb*c.a/max(vec3(c.a)-c.rgb,vec3(.001)),c.a);

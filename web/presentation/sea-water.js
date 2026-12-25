@@ -132,13 +132,17 @@ const waves=varyings+boatFrame+wakeGeometry+`
 #endif
   }`;
 
+// The outer ring must reach past every headland even in the high view.
+const extension=10000;
+const outerRadius=.42+19+Math.exp(12.96*(1-.425))-1+extension;
+
 export const seaVertex='#define INTEGRATE_FOAM\n'+waves+`
   void main(){
     // Resolve crest width in metres nearby, then expand out to the horizon.
     float radius=.42+19.*uv.y+exp(12.96*max(0.,uv.y-.425))-1.;
     // Stretch only the outer rings past the last mountain. Otherwise
     // high cameras can see a strip of background between sea and land.
-    radius+=10000.*pow(max(0.,(uv.y-.92)/.08),3.);
+    radius+=${extension}.*pow(max(0.,(uv.y-.92)/.08),3.);
     float angle=(uv.x-.5)*3.05+yaw;
     waveAt(radius*vec2(sin(angle),-cos(angle)),radius,0.);
     gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
@@ -183,8 +187,13 @@ export const backdrop=environment+coastProjection+'uniform sampler2D ripples;\n'
   uniform int mode;
   void main(){
     vec3 ray=normalize((rayMatrix*vec4(coord*2.-1.,1.,1.)).xyz);
+    // A pixel straddling the last ring can have its centre on the water
+    // side. Only samples beyond the ring need the backdrop. Extrapolating
+    // the centre ray below the far shore would expose a bright sky seam.
+    if(mode==0)ray.y=max(ray.y,-cameraPosition.y/${outerRadius.toFixed(2)});
     vec4 sky=sceneAt(cameraPosition,ray,0.);
-    float disc=1.-smoothstep(.0085,.0102,length(ray-sun));
+    float edge=max(.0001,.5*length(fwidth(ray)));
+    float disc=1.-smoothstep(solarRadius-edge,solarRadius+edge,length(ray-sun));
     vec3 light=sky.rgb+sunlight*disc*smoothstep(.07,.55,sky.a)*31.;
     if(mode==4&&ray.y<0.)light=inspectBed(-ray);
     if(mode!=0&&mode!=4)light=mix(vec3(.085,.124,.168),vec3(.012,.024,.044),smoothstep(.0,.48,ray.y));
@@ -196,6 +205,7 @@ export const seaFragment=environment+coastProjection+varyings+chop+foamShader+bo
   uniform int mode;
   uniform vec2 size;
   uniform vec3 water;
+  uniform mat4 projectionMatrix;
   float sat(float a){return clamp(a,0.,1.);}
   void main(){
     vec3 toEye=cameraPosition-world;
@@ -302,7 +312,13 @@ export const seaFragment=environment+coastProjection+varyings+chop+foamShader+bo
       }
       light=mix(body,mirror,fresnel);
       float delta=length(reflected-sun);
-      float rough=.006+.012*agitation+.00019*min(distanceToEye,188.)+.052*variance;
+      // The angular image of the sun in a still surface has the same
+      // diameter as the source. Add the variance of unresolved facets.
+      // Project the pixel rather than differentiating extrapolated
+      // world positions beyond the last, subpixel grid triangles.
+      float pixelAngle=2./(projectionMatrix[1][1]*size.y);
+      float blur=.008*agitation+.032*variance+.011*unresolved;
+      float rough=sqrt(.25*solarRadius*solarRadius+pixelAngle*pixelAngle/12.+blur*blur);
       float highlight=exp(-delta*delta/(2.*rough*rough));
       light+=sunlight*sunView*(1.-shadow)*(highlight*.056/(rough*rough)+.36*exp(-delta*delta*42.))*fresnel;
       vec3 capNormal=normalize(mix(skin,n,.36));

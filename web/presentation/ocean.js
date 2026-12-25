@@ -85,7 +85,8 @@ export function createOceanView({renderer,quality='high'}){
     vessel:new THREE.Vector4(1.28,-11.67,5/13,-12/13),boatSpeed:0,boatActive:false,
     turbulence:null,trailActive:false,motion:new Float32Array(2*34),
     releaseMap:null,hasRelease:false,
-    hullDepth:null,hullMatrix:new THREE.Matrix4(),hullImage:null,mirrorMatrix:new THREE.Matrix4(),
+    hullDepth:null,hullMatrix:new THREE.Matrix4(),hullImage:null,mirrorDepth:null,mirrorMatrix:new THREE.Matrix4(),
+    sections:null,worldToHull:new THREE.Matrix4(),
     travel:new THREE.Vector2(),bedOffset:new THREE.Vector2(),waterline:0,
     coastOffset:new THREE.Vector2(),coastLight:coastLight.texture,
     coast:coast.texture,vapour,ripples,panorama:panorama.texture,
@@ -185,7 +186,9 @@ export function createOceanView({renderer,quality='high'}){
   function placeBoat(visible){
     if(visible&&!launch){
       launch=createBoat(uniforms,high);
+      uniforms.sections.value=launch.sections;
       uniforms.hullImage.value=launch.mirror.texture;
+      uniforms.mirrorDepth.value=launch.mirror.depth;
       uniforms.mirrorMatrix.value=launch.mirror.projection;
       scene.add(launch.mesh);
       uniforms.hullDepth.value=launch.shadow.depth;
@@ -204,6 +207,8 @@ export function createOceanView({renderer,quality='high'}){
     launch.mesh.rotation.set(-Math.atan2(bow-stern,4)-.094*plane,
       Math.atan2(vessel.z,vessel.w),Math.atan2(port-starboard,1.8),'YXZ');
     launch.update(renderer,camera.position);
+    // The boat's shadow pass has already updated the world matrix.
+    state.worldToHull.copy(launch.mesh.matrixWorld).invert();
   }
 
   const grid=high?152:92;

@@ -132,19 +132,28 @@ export const wakeMaterial=/* glsl */`
     return dot(step(depths,vec4(uvw.z-.00044)),vec4(.25));
   }
 
-  uniform sampler2D hullImage;
+  uniform sampler2D hullImage,mirrorDepth;
   uniform mat4 mirrorMatrix;
-  // Intersect the reflected ray with the vertical plane at the boat.
-  // Exact on flat water, approximate for steep waves and foreshortening.
+  // Seed the lookup on the plane through the boat. On tilted water
+  // correct the parallax using the existing mirror pass's depth.
   vec4 hull(vec3 p,vec3 ray){
     vec2 axis=normalize(vessel.xy);
     float forward=dot(ray.xz,axis);
     float distance=dot(vessel.xy-p.xz,axis);
     if(forward<.1||distance< -3.2||ray.y<-.12)return vec4(0.);
-    vec3 hit=p+ray*(distance/forward);
-    vec4 projected=mirrorMatrix*vec4(hit,1.);
+    vec4 start=mirrorMatrix*vec4(p,1.),dir=mirrorMatrix*vec4(ray,0.);
+    vec4 projected=start+dir*(distance/forward);
+    if(projected.w<=0.||any(greaterThan(abs(projected.xy),vec2(projected.w))))return vec4(0.);
     vec2 uv=projected.xy/projected.w*.5+.5;
-    if(any(lessThan(uv,vec2(0.)))||any(greaterThan(uv,vec2(1.))))return vec4(0.);
+    float z=textureLod(mirrorDepth,uv,0.).x*2.-1.;
+    float denominator=dir.z-z*dir.w;
+    // A clear depth texel can still contain transparent windscreen glass.
+    if(z<1.&&abs(denominator)>1.e-6){
+      float t=(z*start.w-start.z)/denominator;
+      vec4 hit=start+t*dir;
+      if(t<0.||hit.w<=0.||any(greaterThan(abs(hit.xy),vec2(hit.w))))return vec4(0.);
+      uv=hit.xy/hit.w*.5+.5;
+    }
     return textureLod(hullImage,uv,0.);
   }
 `;

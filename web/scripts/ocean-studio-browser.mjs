@@ -36,6 +36,7 @@ try{
   const check=await live.evaluate(async ()=>{
     const {createOceanView}=await import('/presentation/ocean.js');
     const {createSwell,createRelease,wakeHeight}=await import('/presentation/swell.js');
+    const {immersedHull}=await import('/presentation/sea-hull.js');
     const {screenVertex,environment,coastProjection}=await import('/presentation/sea-sky.js');
     const THREE=await import('/node_modules/three/build/three.module.js');
     const renderer=new THREE.WebGLRenderer(), gl=renderer.getContext();
@@ -290,23 +291,33 @@ try{
     // Only the horizontal distance to the cylinder changes at the bounce.
     function checkCoast(){
       const V=THREE.Vector3;
-      const uniforms={startAt:{value:new V()},incident:{value:new V()},facet:{value:new V()},extent:{value:0}};
+      const uniforms={...surfaceMaterial.uniforms,startAt:{value:new V()},incident:{value:new V()},
+        facet:{value:new V()},extent:{value:0},probe:{value:0}};
       const material=new THREE.ShaderMaterial({
         uniforms,vertexShader:screenVertex,depthTest:false,depthWrite:false,
         fragmentShader:environment+coastProjection+`
+          uniform vec4 vessel;
+          uniform float waterline;
+        `+immersedHull+`
+          uniform int probe;
           uniform vec3 startAt,incident,facet;
           uniform float extent;
           void main(){
             vec3 ray=normalize(incident);
             if(dot(facet,facet)>.5)ray=reflect(ray,normalize(facet));
-            gl_FragColor=vec4(coastUV(startAt,ray,extent),1.);
+            if(probe==1){
+              vec3 hit=coastHitAt(startAt,ray,0.,295.,vec2(150.,530.));
+              gl_FragColor=vec4(bandUV(hit,0.)*vec2(textureSize(coastLight,0)),hit.z,1.);
+            }else if(probe==2){
+              gl_FragColor=vec4(traceHull(startAt,ray),0.,0.,1.);
+            }else gl_FragColor=vec4(coastUV(startAt,ray,extent),1.);
           }`,
       });
       const quad=new THREE.Mesh(new THREE.PlaneGeometry(2,2),material);
       quad.frustumCulled=false;
       const target=new THREE.WebGLRenderTarget(1,1,{type:THREE.FloatType,depthBuffer:false});
       const pixel=new Float32Array(4),camera=new THREE.Camera();
-      let angleError=0,rangeError=0;
+      let angleError=0,rangeError=0,coastMotion=0;
       function project(label,from,hit,incident=hit.clone().sub(from),facet=new V()){
         const radius=Math.hypot(hit.x,hit.z);
         uniforms.startAt.value.copy(from);
@@ -340,11 +351,47 @@ try{
         project('parallax',new V(48,12,26),new V(48,12,-Math.sqrt(205**2-48**2)));
         project('shore below eye',eye,new V(55,.25,-197));
         project('distant ridge',eye,new V(-2130,665,-3920));
+
+        // This bearing used to jump by more than 100 source texels in
+        // one frame when the lookup alternated between adjacent cliffs.
+        const orbit=-.42;
+        function readRay(from,ray){
+          uniforms.startAt.value.copy(from);
+          uniforms.incident.value.copy(ray);
+          renderer.render(quad,camera);
+          renderer.readRenderTargetPixels(target,0,0,1,1,pixel);
+          if(pixel[3]!==1)throw new Error('Empty optical probe');
+          return pixel;
+        }
+        uniforms.probe.value=1;
+        const ray=new V(Math.sin(-.8416),Math.tan(.05928),-Math.cos(-.8416));
+        function projected(distance){
+          renderer.setRenderTarget(null);
+          render({boat:true,boatOrbit:orbit,wind:0,boatSpeed:6,boatDistance:distance});
+          renderer.setRenderTarget(target);
+          const {x,y:z}=uniforms.coastOffset.value;
+          const [u,v,t]=readRay(new V(x,2.54,z),ray);
+          if(!(t>90&&t<600))throw new Error('Missing near cliff');
+          return new THREE.Vector2(u,v);
+        }
+        coastMotion=projected(66).distanceTo(projected(66.1));
+        if(!(coastMotion>.001&&coastMotion<.5))throw new Error('Unstable cliff parallax '+coastMotion);
+
+        // Midship section at local y=-0.02 m. Test the actual orientation
+        // of a moving boat and a ray passing outside the hull.
+        uniforms.probe.value=2;
+        const pose=uniforms.worldToHull.value.clone().invert();
+        const from=new V(1.3,-.02,0).applyMatrix4(pose);
+        const inward=new V(-1,0,0).transformDirection(pose);
+        const t=readRay(from,inward)[0];
+        const expected=1.3-1.03*(.958+(.989-.958)*((.49-.02)/1.128-.38)/(.735-.38));
+        if(!(Math.abs(t-expected)<.01&&readRay(from,inward.negate())[0]<0))
+          throw new Error('Immersed hull hit '+t+' vs '+expected);
       }finally{
         renderer.setRenderTarget(null);
         target.dispose();material.dispose();quad.geometry.dispose();
       }
-      return {angleError,rangeError};
+      return {angleError,rangeError,coastMotion};
     }
     const coastErrors=checkCoast();
     // Exercise the full compositing path too. Use one solid red wall at
@@ -355,7 +402,7 @@ try{
       const saved=[coast.value,coastLight.value];
       const radiance=new Uint8Array(4*240),depth=new Uint8Array(4*480);
       for(let y=0;y<80;y++){
-        depth[4*(240+y)+3]=1+Math.round(254*(205-150)/(530-150));
+        depth[4*(240+y)+3]=1+Math.round(254*(1/205-1/530)/(1/150-1/530));
         if(y<22)radiance.set([192,0,0,255],4*y);
       }
       const wall=new THREE.DataTexture(radiance,1,240);
@@ -384,6 +431,34 @@ try{
       }
     }
     checkWaterline();
+    // The pixel row just below this sunset horizon straddles the last
+    // ring. Differentiating extrapolated positions there used to spread
+    // the sun into a bright line across the reflected mountains.
+    function checkSunFootprint(){
+      const options={weather:'sunset',wind:1.2,boat:true,boatSpeed:5,time:1.55,
+        pitch:-.145,cameraHeight:2.88,boatOrbit:-.335,clarity:.9};
+      render(options); // Populate the weather cache before limiting the draw.
+      const strip=new Uint8Array(72*3*4);
+      renderer.setSize(1152,648,false);
+      renderer.setScissor(790,439,72,3);
+      renderer.setScissorTest(true);
+      try{
+        view.render(options);
+        gl.readPixels(790,439,72,3,gl.RGBA,gl.UNSIGNED_BYTE,strip);
+      }finally{
+        renderer.setScissorTest(false);
+        renderer.setSize(width,height,false);
+      }
+      let line=0,light=0;
+      for(let x=0;x<72;x++){
+        const i=4*x+1;
+        light+=strip[i+288];
+        line+=strip[i+288]-.5*(strip[i]+strip[i+576]);
+      }
+      if(!(light>72*20&&line<72*15))throw new Error('Invalid sunset waterline '+[light/72,line/72]);
+      return line/72;
+    }
+    const horizonExcess=checkSunFootprint();
     // Use the production vertex program to compute three rows of points in
     // a float target. Only their clip-space placement changes. Restrict the
     // comparison to nearby rings where all 24 frequencies are retained.
@@ -513,7 +588,7 @@ try{
     if(memory.geometries||memory.textures||programs.length)throw new Error('Ocean resources still allocated');
     if(gl.isContextLost()||gl.getError()!==gl.NO_ERROR)throw new Error('Ocean invalidated its host context');
     renderer.dispose();
-    return {samples,coastErrors,wakeMetres,wakeError,liftError,peakLift,releaseError,peakRelease,
+    return {samples,coastErrors,horizonExcess,wakeMetres,wakeError,liftError,peakLift,releaseError,peakRelease,
       positionMetres:peaks[0],normal:peaks[1],jacobian:peaks[2],
       productionRate:peaks[3],foamFraction:peaks[4],producing,draining,foregroundDelta,calmFoam,stormFoam};
   });

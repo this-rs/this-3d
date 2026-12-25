@@ -61,9 +61,9 @@ const outcrops=[
 const width=3072,rows=1490;
 const da=2.8/width,dr=.003;
 export const coastBands=[
-  {start:150,end:530,seed:295},
-  {start:530,end:1450,seed:800},
-  {start:1450,end:11000,seed:3900},
+  {start:150,end:530,seed:295,step:3},
+  {start:530,end:1450,seed:800,step:10},
+  {start:1450,end:11000,seed:3900,step:24},
 ];
 export const bandHeight=320,gutter=16;
 const height=bandHeight-2*gutter,dy=.30/height;
@@ -144,8 +144,97 @@ function openness(h,i,x,r){
   return 1-horizon/3;
 }
 
+// Grow stands on moderate slopes before lighting the atlas. Draw from
+// far to near and test each branch against the actual rock face.
+function plantCoast(h,data,layer,boundaries){
+  let seed=50181;
+  const random=()=>(seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296;
+  for(let r=boundaries[1]-1;r>1;r--){
+    const metres=radius(r),band=Number(r>=boundaries[0]);
+    const {start,end}=coastBands[band];
+    const range=Math.round(1+254*(metres-start)/(end-start));
+    const base=band*bandHeight+gutter;
+    // Candidates per log-polar cell scale with its footprint in m².
+    const chance=metres*metres*da*dr/17;
+    for(let x=2,i=r*width+2;x<width-2;x++,i++){
+      const ground=h[i]*metres;
+      if(ground<2.8||random()>chance)continue;
+      const dz=(h[i+width]-h[i-width])/(2*dr)+h[i];
+      const dx=(h[i+2]-h[i-2])/(4*da);
+      if(dx*dx+dz*dz>1.45)continue;
+      const grove=.51+.26*Math.sin(x*.038+r*.03)+.23*Math.sin(x*.014-r*.086)+.18*Math.cos(x*.087-r*.11);
+      if(random()>grove)continue;
+      const length=(4.3+8.8*random())*Math.min(1.,.18+.068*ground);
+      const crown=length*(.154+.115*random())/(metres*da);
+      const stem=Math.atan(h[i])/dy;
+      const tip=Math.atan(h[i]+length/metres)/dy;
+      const lean=(random()-.6)*crown*.61;
+      const green=.63+.37*random();
+      const exposure=.54+.43*random();
+      const shade=data[layer+4*(x+width*(base+Math.floor(stem)))];
+      for(let y=Math.floor(stem);y<Math.min(height,tip);y++){
+        const u=(y+.5-stem)/(tip-stem);
+        const widthAt=u<.12?.35:Math.max(.4,crown*Math.pow(1.-u,.72)*(.58+.54*random()));
+        const axis=x+lean*u;
+        for(let j=Math.max(1,Math.ceil(axis-widthAt));j<=Math.min(width-2,axis+widthAt);j++){
+          const pixel=4*(j+(base+y)*width);
+          if(data[pixel+3]&&data[layer+pixel+3]<range)continue;
+          const side=(j-axis)/widthAt;
+          if(Math.abs(side)>.58&&random()<.33)continue;
+          const vertical=.21+.44*random();
+          const nx=(.73*side+.31*(random()-.5))*Math.sqrt(1.-vertical*vertical);
+          data[pixel]=128+127*nx;
+          data[pixel+1]=255*vertical;
+          data[pixel+2]=255*green;
+          data[pixel+3]=255;
+          data[layer+pixel]=shade*(1.-.52*u);
+          data[layer+pixel+1]=255*exposure*(.37+.63*u);
+          data[layer+pixel+2]=255*Math.sqrt(metres/11000);
+          data[layer+pixel+3]=range;
+        }
+      }
+    }
+  }
+}
+
+// The colour atlas has real depth jumps at occlusions. Iterating those
+// depths can send adjacent frames to opposite sides of a cliff. Limit
+// the gradient of *inverse* range, which controls angular displacement.
+// Store this smaller field in the upper alpha channel of the same texture.
+export const depthBlock=8;
+function packParallax(data,offset,{start,end,step}){
+  const w=width/depthBlock,h=height/depthBlock;
+  const lo=new Float32Array(w*h),hi=new Float32Array(w*h);
+  const inverse=Float32Array.from({length:256},(_,code)=>{
+    const range=start+(end-start)*(code-1)/254;
+    return 254*(1/range-1/end)/(1/start-1/end);
+  });
+  for(let y=0;y<height;y++){
+    const row=Math.floor(y/depthBlock)*w;
+    for(let x=0;x<width;x++){
+      lo[row+Math.floor(x/depthBlock)]+=inverse[data[offset+4*(x+y*width)+3]];
+    }
+  }
+  // Propagate the tightest upper and lower bounds from both directions.
+  function constrain(i,j){
+    lo[i]=Math.min(lo[i],lo[j]+step);
+    hi[i]=Math.max(hi[i],hi[j]-step);
+  }
+  for(let i=0;i<lo.length;i++){
+    lo[i]/=depthBlock*depthBlock;
+    hi[i]=lo[i];
+    if(i%w)constrain(i,i-1);
+    if(i>=w)constrain(i,i-w);
+  }
+  for(let i=lo.length-1;i>=0;i--){
+    if((i+1)%w)constrain(i,i+1);
+    if(i+w<lo.length)constrain(i,i+w);
+    data[offset+4*(i%w+Math.floor(i/w)*width)+3]=1+.5*(lo[i]+hi[i]);
+  }
+}
+
 export function createCoast(){
-  // Lower half stores projected surface normals and coverage. The second
+  // Lower half stores two normal components, foliage and coverage. The second
   // half stores shadow slope, sky visibility, sqrt of range for shading
   // and a higher precision layer-local range for parallax.
   const h=relief(),layer=4*width*atlasHeight,data=new Uint8ClampedArray(layer*2);
@@ -199,7 +288,6 @@ export function createCoast(){
         const normal=127/Math.sqrt(1+nx*nx+nz*nz);
         data[j]=128+normal*nx;
         data[j+1]=normal*2;
-        data[j+2]=normal*nz*2;
         data[j+3]=255;
         data[layer+j]=255*(shade+.12);
         data[layer+j+1]=255*opennessHere;
@@ -209,6 +297,7 @@ export function createCoast(){
       first=last;
     }
   }
+  plantCoast(h,data,layer,boundaries);
   // Extend only parallax depth above the skyline. A ray from a high
   // camera can clear the initial cylinder and still hit a more distant
   // face. Its first lookup must find the range of that ridge. Coverage
@@ -235,6 +324,7 @@ export function createCoast(){
         if(!data[j])data[j]=data[j-4*width];
       }
     }
+    packParallax(data,start,coastBands[band]);
   }
   const texture=new THREE.DataTexture(new Uint8Array(data.buffer),width,atlasHeight*2);
   texture.minFilter=texture.magFilter=THREE.LinearFilter;
@@ -252,7 +342,9 @@ vec4 shadeCoast(vec2 uv,vec3 ray,vec3 sky,vec3 sunDir,vec3 sunColor,vec3 mistCol
   vec3 sampleInfo=textureLod(coast,uv+vec2(0.,.5),0.).rgb/rock.a;
   vec3 tangent=vec3(cos(az),0.,sin(az));
   vec3 front=vec3(-sin(az),0.,cos(az));
-  vec3 n=normalize(tangent*(slopes.x*2.-1.)+vec3(0.,slopes.y,0.)+front*slopes.z);
+  // Only front-facing slopes appear in a horizon sweep.
+  vec2 slopeXY=vec2(slopes.x*2.-1.,slopes.y);
+  vec3 n=normalize(tangent*slopeXY.x+vec3(0.,slopeXY.y,0.)+front*sqrt(max(0.,1.-dot(slopeXY,slopeXY))));
   float relief=sampleInfo.x-.12;
   float openness=sampleInfo.y;
   float rangeMetres=11000.*sampleInfo.z*sampleInfo.z;
@@ -269,6 +361,11 @@ vec4 shadeCoast(vec2 uv,vec3 ray,vec3 sky,vec3 sunDir,vec3 sunColor,vec3 mistCol
   vec3 stone=mix(vec3(.145,.141,.15),vec3(.356,.294,.252),smoothstep(.21,.76,strata));
   vec3 leaves=mix(vec3(.05,.061,.036),vec3(.133,.169,.087),fractures);
   vec3 albedo=mix(stone,leaves,grass)*(.57+.81*mottling)*(.41+.59*dry);
+  // Persistent snow collects on sheltered high benches, while steep
+  // exposed rock and the warmer lower slopes remain bare.
+  float snowline=515.+103.*(fractures-.5)+78.*(strata-.5);
+  float snow=smoothstep(snowline,snowline+96.,altitude)*smoothstep(.31,.82,n.y+.31*(mottling-.5));
+  albedo=mix(albedo,vec3(.72,.79,.87)*(.8+.24*strata),snow);
   float slope=sunDir.y/length(sunDir.xz);
   float shadow=smoothstep(relief-.022,relief+.022,slope);
   float light=shadow*max(0.,dot(n,sunDir));
@@ -276,6 +373,9 @@ vec4 shadeCoast(vec2 uv,vec3 ray,vec3 sky,vec3 sunDir,vec3 sunColor,vec3 mistCol
   vec3 fogLight=mix(vec3(.26,.33,.41),vec3(.189,.136,.142),dusk)*clamp(length(sunColor),.45,1.);
   vec3 ambient=mix(fogLight,mistColour,.112)*(.31+.5*n.y)*(.23+.77*openness)*vec3(.69,.85,1.13);
   vec3 cliff=albedo*(ambient+sunColor*light*1.14);
+  vec3 needles=mix(vec3(.026,.046,.023),vec3(.178,.222,.081),mottling)*slopes.z;
+  vec3 canopy=needles*(ambient+sunColor*(.089*shadow+1.63*light)*openness);
+  cliff=mix(cliff,canopy,smoothstep(.04,.53,slopes.z));
   // Integrate an exponentially decreasing aerosol concentration along
   // the camera-to-surface path. A zero multiplier gives unobscured rock.
   float z=max(.001,altitude/178.);

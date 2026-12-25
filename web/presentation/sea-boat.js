@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {addPilot} from './sea-pilot.js';
+import {hullSections} from './sea-hull.js';
 import {environment,coastProjection} from './sea-sky.js';
 
 // Fit the opaque fittings to a small local shadow map. This pass is
@@ -52,10 +53,12 @@ function localShadow(){
 function localReflection(high){
   const camera=new THREE.PerspectiveCamera(33,1,.1,30);
   const size=high?384:192;
-  const target=new THREE.WebGLRenderTarget(size,size);
+  const target=new THREE.WebGLRenderTarget(size,size,{
+    depthTexture:new THREE.DepthTexture(size,size)
+  });
   const centre=new THREE.Vector3(),projection=new THREE.Matrix4(),clear=new THREE.Color();
   return {
-    projection,texture:target.texture,
+    projection,texture:target.texture,depth:target.depthTexture,
     update(renderer,mesh,eye,uniforms){
       centre.copy(mesh.position);
       camera.position.copy(eye);
@@ -310,6 +313,7 @@ export function createBoat(ocean,high=true){
     [.991,.754,white,1],[.998,.841,white,1],[1,.894,ink,.65],
     [1.012,.925,silver,.72],[1.012,.942,rubber,.91],[1,.96,white,.82],[.984,1,white,1],
   ];
+  const sections=ocean?hullSections(frames,hull):null;
   function skin(i,sign,row){
     const [z,w,h,k]=frames[i],[beam,t,,light]=row;
     return [sign*w*beam,k+(h-k)*t,z,light];
@@ -564,11 +568,12 @@ export function createBoat(ocean,high=true){
     uniforms.hasShadow.value=true;
     if(eye)mirror.update(renderer,mesh,eye,uniforms);
   }
-  return {mesh,shadow,mirror,update,dispose(){
+  return {mesh,shadow,mirror,sections,update,dispose(){
     if(disposed)return;
     disposed=true;
     shadow.dispose();
     mirror.dispose();
+    sections?.dispose();
     for(const part of mesh.children){part.geometry.dispose();part.material.dispose();}
   }};
 }

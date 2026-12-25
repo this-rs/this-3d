@@ -25,6 +25,14 @@ WebGL canvas exports in high quality.
 
 ![The wake crosses the reflected cliffs](../web/examples/ocean-studio/sillage.jpg)
 
+The sunset frame uses `weather: 'sunset'`, a camera height of 2.88 m,
+pitch −0.145 rad, orbit −0.335 rad, 90% clarity, 1.2 m/s wind and 5 m/s
+boat speed at 1.55 s. The sky and its reflection use a solar angular
+radius of 0.00465 rad. The shader estimates pixel angle from the projection
+matrix to avoid exaggerated highlights where the last grid rings meet.
+
+![Sunset reflection and illuminated wake](../web/examples/ocean-studio/crepuscule.jpg)
+
 Select **Vedette** to follow the 5.6 m launch. Drag horizontally or use
 the left and right arrows to orbit it. Choose **Arrêt progressif** for a
 repeatable manoeuvre in calm water. The launch cruises at 8 m/s for 2.5 s
@@ -235,13 +243,22 @@ when sampling different times, including during reverse playback.
 The sky and the terrain are cached separately. Each azimuth of the polar
 height field has three independent horizons, covering 150–530 m,
 530–1450 m and 1450–11000 m. Each visible point carries its normal, range,
-sky visibility and the elevation of terrain blocking sunlight. Changing
+sky visibility and the elevation of terrain blocking sunlight. Conifers
+grow in stands on the two nearer layers, with their height limited near
+the shore and bare rock on steep faces. The projected branches are
+depth-tested against those faces when building the atlas. Snow cover on
+distant ridges depends on altitude and slope. All three details share the
+same illumination and visibility in the direct and reflected views. Changing
 weather or `atmosphere` (0 to 1) rebuilds the lighting, as does a restored
 WebGL context. A camera move reuses it.
 
 Rays from the eye, the hull and each displaced water fragment intersect
-vertical cylinders centred on the bay. Up to three range lookups per layer
-refine the azimuth and elevation, with the closest layer first. For flat
+vertical cylinders centred on the bay. Two inverse-range lookups per layer
+refine the azimuth and elevation, with the closest layer first. The lookup
+uses 8 × 8 blocks of the original range map. Two sweeps bound its gradient
+so a small translation cannot alternate between the two sides of a cliff.
+The colour, coverage and lighting retain their own resolution. This trades
+some local depth accuracy for stable silhouettes in motion. For flat
 water, a crest at height *H* and range *R* seen from height *h* has
 elevation atan((H − h)/R). Its reflection has elevation −atan((H + h)/R).
 Both meet at the foot of the cliff when H = 0. Land in front of the water
@@ -258,6 +275,8 @@ There are no collisions between the waves and the coast.
 The Fresnel equations divide light between reflection and transmission.
 Refracted eye rays intersect a 1024 × 1024 half-float map of sand, ledges,
 stones and deep water. The central 12 m have 2.34 cm sample spacing.
+Oblique rock spurs and channels vary depth across the shelf. Sediment
+darkens in the channels. Slabs and cobbles cluster on the shallower spurs.
 Farther out, spacing increases continuously. Rays advance according to
 clearance, local slope and grid boundaries near rocks, then refine the first detected
 crossing. Small features and grazing hits can still be missed. The shelf
@@ -266,7 +285,9 @@ shapes the optics while the wave dispersion uses a uniform depth of 80 m.
 `clarity` ranges from 0 to 1, default 0.82. Extinction depends on wavelength,
 turbidity and distance. Direct sunlight and diffuse skylight attenuate on
 different paths to the bed. The return path ends at the displaced water
-surface. Only this last segment adds scattered water light to the eye. Wind deforms the interface. Underwater detail uses the base level of
+surface. Only this last segment adds scattered water light to the eye.
+Direct solar irradiance includes the ratio of the incidence and refraction
+cosines. Wind deforms the interface. Underwater detail uses the base level of
 the height map at every wind speed. In daylight the renderer projects a grid
 of sunlight rays through the wave normals. Three depth updates estimate
 each intersection with the shelf. The ratio of incoming to projected area
@@ -310,10 +331,19 @@ changes rebuilds the relevant history. Rust replays it on each call.
 
 In **Rendu**, the opaque boat geometry also casts shadows through a
 local 384 × 384 depth map. A second camera sees the launch from below the
-mean waterline for reflections, at 384 × 384 or 192 × 192. On waves, the
-shader projects reflected rays onto a vertical plane through the boat.
-Distortion is approximate, particularly on steep crests. The launch and
-wash resources are allocated on demand and released by `view.dispose()`.
+mean waterline for reflections, at 384 × 384 or 192 × 192. The shader
+starts with a vertical plane through the boat, then corrects the sampled
+position using the depth of the reflected hull. It cannot reveal surfaces
+hidden from the mirror camera. Steep crests can still distort the reflection.
+
+Before looking for the seabed, a transmitted ray tests the immersed hull.
+A 257 × 129 R16F map (about 65 KiB) stores half-beam along the keel and
+height, sampled from the same triangulated hull sections as the visible
+mesh. The inverse pose includes pitch and roll. A sphere and a box reject
+distant rays before sampling. The short intersection search can miss a
+grazing contact. The outboard and fittings are outside this model.
+The launch and wash resources are allocated on demand and released by
+`view.dispose()`.
 
 The studio selects low quality at startup for a canvas narrower than 600
 CSS pixels. During playback it adapts the drawing resolution to frame
@@ -341,7 +371,7 @@ Run the following from the repository root.
 
 ```sh
 cargo test --locked --test swell
-node --test web/test/swell.test.mjs web/test/sea-trail.test.mjs web/test/sea-release.test.mjs
+node --test web/test/swell.test.mjs web/test/sea-trail.test.mjs web/test/sea-release.test.mjs web/test/sea-shelf.test.mjs web/test/sea-coast.test.mjs
 node scripts/check-swell-parity.mjs
 node web/scripts/ocean-studio-browser.mjs
 ```
@@ -374,6 +404,13 @@ must agree within 0.00008 rad and their horizontal distances within 3 mm.
 A red test wall 205 m away checks both crest positions and continuity at
 the waterline in the final pixels. The projection tolerance applies to the
 analytical cylinder intersection, separate from the sampled terrain.
+A further GPU check follows a difficult cliff bearing over 10 cm of
+boat travel, where a previous lookup could jump between rock faces.
+The midship test checks one underwater intersection to 1 cm and a miss
+in the opposite direction. The sunset test measures a 72-pixel strip
+at the waterline and rejects a bright seam relative to neighbouring rows.
+Node tests check for both a shallow spur and an open channel across several
+adjacent bearings.
 
 Pixel checks cover projected light, clarity, atmosphere, wind-driven foam,
 motor start and stop, airborne spray, camera orbit, residual wash and replay. The browser test also
