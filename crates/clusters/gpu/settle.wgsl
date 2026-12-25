@@ -1,18 +1,21 @@
 // What came along the ways of this frame, with what is known from those before it, and then with what the tiles around know.
 
-@group(1) @binding(0) var<storage, read_write> glow: array<u32>;
+@group(1) @binding(0) var<storage, read_write> glow: array<vec4<u32>>;
+fn glow_four(at: u32) -> vec4<u32> {
+  return glow[at >> 2u];
+}
 fn glow_word(at: u32) -> u32 {
-  return glow[at];
+  return glow[at >> 2u][at & 3u];
+}
+fn put_four(at: u32, v: vec4<u32>) {
+  glow[at >> 2u] = v;
+}
+fn put_word(at: u32, x: u32) {
+  glow[at >> 2u][at & 3u] = x;
 }
 fn tell(at: u32, it: Glow) {
-  glow[at] = bitcast<u32>(it.place.x);
-  glow[at + 1u] = bitcast<u32>(it.place.y);
-  glow[at + 2u] = bitcast<u32>(it.place.z);
-  glow[at + 3u] = folded(it.normal);
-  glow[at + 4u] = pack2x16float(it.light.xy);
-  glow[at + 5u] = pack2x16float(vec2<f32>(it.light.z, it.lean.x));
-  glow[at + 6u] = pack2x16float(it.lean.yz);
-  glow[at + 7u] = bitcast<u32>(it.many);
+  put_four(at, vec4<u32>(bitcast<vec3<u32>>(it.place), folded(it.normal)));
+  put_four(at + 4u, vec4<u32>(pack2x16float(it.light.xy), pack2x16float(vec2<f32>(it.light.z, it.lean.x)), pack2x16float(it.lean.yz), bitcast<u32>(it.many)));
 }
 
 // From how many ways something is known at the most, where all is at rest, and where something changed of late: what comes from there
@@ -37,7 +40,7 @@ fn go_on_from(@builtin(global_invocation_id) id: vec3<u32>) {
   let to = past_of(tile, 0u);
   let far = glow_number(spot + 11u);
   if (far == 0.0) {
-    glow[to + 7u] = bitcast<u32>(-1.0);
+    put_word(to + 7u, bitcast<u32>(-1.0));
     return;
   }
   let came = glow_at(soft_of(tile, 0u));
@@ -119,7 +122,7 @@ fn smoother(t: vec2<i32>, step: i32, which: u32) {
   }
   let to = soft_of(tile, select(1u - which, 0u, which == 2u));
   if (own.many < 0.0) {
-    glow[to + 7u] = bitcast<u32>(-1.0);
+    put_word(to + 7u, bitcast<u32>(-1.0));
     return;
   }
   let wide = 2.0 * distance(own.place, view.eye) * pixel_wide() * f32(view.tile) * f32(step);

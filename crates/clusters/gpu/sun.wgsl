@@ -7,6 +7,11 @@
 const OWN = 120u;
 const RIM = 4u;
 const WIDE = 128u;
+// The pages lie in a sheet, so many side by side.
+const SHEET = 32u;
+fn sheet_at(page: u32) -> vec2<u32> {
+  return vec2<u32>(page % SHEET, page / SHEET) * WIDE;
+}
 // How many pages a level has along each side, how many levels there are, and how large a texel of the first is.
 const ACROSS = 64u;
 const LEVELS = 12u;

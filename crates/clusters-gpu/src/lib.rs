@@ -429,7 +429,11 @@ fn format_of(told: &Value) -> wgpu::TextureFormat {
 pub struct Drawing {
     frame: Value,
     programs: BTreeMap<String, Program>,
+    /// How a program looks a texture up: between its pixels, or at each as it is.
     smooth: wgpu::Sampler,
+    nearest: wgpu::Sampler,
+    /// Textures that are the same whatever is drawn.
+    sheets: BTreeMap<String, wgpu::Texture>,
     /// How many frames there were, and by what matrix the last was drawn and how far all was put aside in it.
     count: u32,
     last: Option<([f32; 16], [f32; 2])>,
@@ -680,12 +684,41 @@ impl Drawing {
             min_filter: wgpu::FilterMode::Linear,
             ..wgpu::SamplerDescriptor::default()
         });
+        let nearest = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("nearest"),
+            ..wgpu::SamplerDescriptor::default()
+        });
+        let sheets = pairs(&frame["sheets"])
+            .map(|(name, told)| {
+                let [wide, across] = ["wide", "across"].map(|key| whole(&told[key]) as u32);
+                let rows = rooms.of(text(&told["each"])).div_ceil(across);
+                let made = device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some(name),
+                    size: wgpu::Extent3d {
+                        width: wide * across,
+                        height: wide * rows,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::R32Uint,
+                    usage: wgpu::TextureUsages::STORAGE_BINDING
+                        | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                    texture_binding_view_dimension: None,
+                });
+                (name.clone(), made)
+            })
+            .collect();
         let room_for_lamps = rooms.of("lamps");
         queue.write_buffer(&buffers["lamps"], 0, &bytes(&[room_for_lamps, 0]));
         queue.write_buffer(&buffers["near"], 0, &bytes(&[rooms.near]));
         Ok(Self {
             programs,
             smooth,
+            nearest,
+            sheets,
             count: 0,
             last: None,
             common,
@@ -813,6 +846,10 @@ impl Drawing {
         let program = self.programs.get(name)?;
         let views: BTreeMap<&String, wgpu::TextureView> = pairs(&step["binds"])
             .filter_map(|(binding, what)| {
+                if let Some(name) = what.get("sheet") {
+                    let own = &self.sheets[text(name)];
+                    return Some((binding, own.create_view(&Default::default())));
+                }
                 let before = what.get("before").is_some();
                 let turn = if before { 1 - turn } else { turn };
                 let view = screen.texture(text(what.get("texture")?), turn);
@@ -824,8 +861,12 @@ impl Drawing {
                 binding: binding.parse().expect("the number of a binding"),
                 resource: if let Some(view) = views.get(binding) {
                     wgpu::BindingResource::TextureView(view)
-                } else if what.get("sampler").is_some() {
-                    wgpu::BindingResource::Sampler(&self.smooth)
+                } else if let Some(how) = what.get("sampler") {
+                    wgpu::BindingResource::Sampler(if text(how) == "nearest" {
+                        &self.nearest
+                    } else {
+                        &self.smooth
+                    })
                 } else {
                     let name = text(&what["buffer"]);
                     wgpu::BindingResource::Buffer(wgpu::BufferBinding {
@@ -1255,6 +1296,11 @@ impl Drawing {
     pub fn depth(&self) -> Option<&wgpu::Texture> {
         self.screen.as_ref().map(|s| &s.textures["depth"][0])
     }
+    /// What the last frame drew on, by the name that it has there.
+    pub fn texture(&self, name: &str) -> Option<&wgpu::Texture> {
+        let own = self.screen.as_ref()?.textures.get(name)?;
+        own.get(self.count.wrapping_sub(1) as usize % own.len())
+    }
 
     /// The clusters that the last frame drew, each by its thing and by its number: `told` is what was counted of it. They are in
     /// order, for in which one they were chosen is not said.
@@ -1433,6 +1479,12 @@ fn program(
                     min_binding_size: None,
                 },
                 "sampler" => wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                "nearest" => wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering),
+                "laid" => wgpu::BindingType::StorageTexture {
+                    access: wgpu::StorageTextureAccess::WriteOnly,
+                    format: wgpu::TextureFormat::R32Uint,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                },
                 kind => wgpu::BindingType::Texture {
                     sample_type: match kind {
                         "depth" => wgpu::TextureSampleType::Depth,
@@ -1522,10 +1574,11 @@ pub fn read(device: &wgpu::Device, queue: &wgpu::Queue, from: &wgpu::Buffer) -> 
     mapped(device, &copy)
 }
 
-/// What a texture of four bytes a pixel holds.
+/// What a texture holds, pixel after pixel.
 pub fn pixels(device: &wgpu::Device, queue: &wgpu::Queue, from: &wgpu::Texture) -> Vec<u8> {
     let (width, height) = (from.width(), from.height());
-    let row = (4 * width).next_multiple_of(256);
+    let each = from.format().block_copy_size(None).unwrap_or(4);
+    let row = (each * width).next_multiple_of(256);
     let copy = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("pixels"),
         size: u64::from(row * height),
@@ -1557,7 +1610,7 @@ pub fn pixels(device: &wgpu::Device, queue: &wgpu::Queue, from: &wgpu::Texture) 
     queue.submit([encoder.finish()]);
     mapped(device, &copy)
         .chunks_exact(row as usize)
-        .flat_map(|line| line[..4 * width as usize].to_vec())
+        .flat_map(|line| line[..(each * width) as usize].to_vec())
         .collect()
 }
 

@@ -3,15 +3,30 @@
 @group(1) @binding(0) var<storage, read> drawn: array<Drawn>;
 @group(1) @binding(1) var seen: texture_2d<u32>;
 @group(1) @binding(2) var depth: texture_depth_2d;
-@group(1) @binding(3) var<storage, read_write> glow: array<u32>;
+@group(1) @binding(3) var<storage, read_write> glow: array<vec4<u32>>;
+@group(1) @binding(4) var<storage, read_write> cells: array<atomic<u32>>;
+fn glow_four(at: u32) -> vec4<u32> {
+  return glow[at >> 2u];
+}
 fn glow_word(at: u32) -> u32 {
-  return glow[at];
+  return glow[at >> 2u][at & 3u];
+}
+fn put_four(at: u32, v: vec4<u32>) {
+  glow[at >> 2u] = v;
+}
+fn put_word(at: u32, x: u32) {
+  glow[at >> 2u][at & 3u] = x;
 }
 
 fn told_normal(it: Drawn, across: mat3x3<f32>, first: u32, looks: u32, v: u32) -> vec4<f32> {
   let look = first + v * looks;
   let agree = select(words[look] >> 22u, words[look + 1u] >> 24u, looks == 2u) & 255u;
   return vec4<f32>(normalize(across * unfolded(words[look])), f32(agree) / 255.0);
+}
+
+// Numbers that lie as far as can be from those of the tiles beside it (Jimenez 2014).
+fn scattered(p: vec2<f32>) -> f32 {
+  return fract(52.9829189 * fract(dot(p, vec2<f32>(0.06711056, 0.00583715))));
 }
 
 @compute @workgroup_size(8, 8)
@@ -22,12 +37,12 @@ fn leave(@builtin(global_invocation_id) id: vec3<u32>) {
   let tile = tile_at(vec2<i32>(id.xy));
   let to = spot_of(tile);
   // Nothing came yet.
-  glow[soft_of(tile, 0u) + 7u] = 0u;
+  put_word(soft_of(tile, 0u) + 7u, 0u);
   let pixel = pixel_of(id.xy);
   let who = textureLoad(seen, pixel, 0).x;
   if (who == 0xffffffffu) {
-    glow[to + 3u] = 0u;
-    glow[to + 11u] = 0u;
+    put_word(to + 3u, 0u);
+    put_word(to + 11u, 0u);
     return;
   }
   let it = drawn[who >> 7u];
@@ -62,15 +77,18 @@ fn leave(@builtin(global_invocation_id) id: vec3<u32>) {
   let before = put(things[it.thing].before, a * part.x + b * part.y + c * part.z);
   let then_ = view.before * vec4<f32>(before, 1.0);
   let uv = then_.xy / max(then_.w, 1e-6) * vec2<f32>(0.5, -0.5) + 0.5;
-  glow[to] = bitcast<u32>(place.x);
-  glow[to + 1u] = bitcast<u32>(place.y);
-  glow[to + 2u] = bitcast<u32>(place.z);
-  glow[to + 3u] = folded(normal);
-  glow[to + 4u] = bitcast<u32>(before.x);
-  glow[to + 5u] = bitcast<u32>(before.y);
-  glow[to + 6u] = bitcast<u32>(before.z);
-  glow[to + 7u] = folded(face);
-  glow[to + 8u] = pack2x16float(select(vec2<f32>(-1.0), uv, then_.w > 0.0));
-  // How far away, or nothing where nobody is seen.
-  glow[to + 11u] = bitcast<u32>(max(far * length(way), 1e-3));
+  put_four(to, vec4<u32>(bitcast<vec3<u32>>(place), folded(normal)));
+  put_four(to + 4u, vec4<u32>(bitcast<vec3<u32>>(before), folded(face)));
+  var goes = vec4<f32>(0.0);
+  if (((id.x ^ (id.y + view.count)) & 1u) == 0u) {
+    let at = vec2<f32>(id.xy);
+    goes = way_from(place, normal, fract(vec2<f32>(scattered(at), scattered(at.yx + 47.0)) + f32(view.count % 4096u) * vec2<f32>(0.7548776662, 0.5698402910)));
+    let below = dot(goes.xyz, face);
+    if (below < 0.0) {
+      goes = vec4<f32>(goes.xyz - 2.0 * below * face, goes.w);
+    }
+  }
+  // Where it was on the screen; which way light is looked for from there, if the tile has its turn, and by how much that counts; and how
+  // far away it is, or nothing where nobody is seen.
+  put_four(to + 8u, vec4<u32>(pack2x16float(select(vec2<f32>(-1.0), uv, then_.w > 0.0)), folded(goes.xyz), bitcast<u32>(goes.w), bitcast<u32>(max(far * length(way), 1e-3))));
 }

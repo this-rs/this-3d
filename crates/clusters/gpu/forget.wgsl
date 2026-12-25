@@ -3,17 +3,21 @@ const LONG_KNOWN = 512.0;
 const SHORT_KNOWN = 64.0;
 @compute @workgroup_size(64)
 fn settle_cells(@builtin(global_invocation_id) id: vec3<u32>) {
-  if (id.x < BLOCKS_ROOM) {
-    // Told to those who go on from the frames before: the share that has changed.
-    let sum = f32(atomicExchange(&cells[STIR + 2u * id.x], 0u));
-    let all = f32(atomicExchange(&cells[STIR + 2u * id.x + 1u], 0u));
-    glow[STIR_AT + id.x] = bitcast<u32>(select(0.0, sum / max(all, 1.0), all > 0.0));
+  if (id.x < BLOCKS_ROOM / 4u) {
+    // Told to those who go on from the frames before: the share that has changed, of four blocks.
+    var sum = vec4<f32>(0.0);
+    var all_ = vec4<f32>(0.0);
+    for (var k = 0u; k < 4u; k++) {
+      sum[k] = f32(atomicExchange(&cells[STIR + 8u * id.x + 2u * k], 0u));
+      all_[k] = f32(atomicExchange(&cells[STIR + 8u * id.x + 2u * k + 1u], 0u));
+    }
+    put_four(STIR_AT + 4u * id.x, bitcast<vec4<u32>>(select(vec4<f32>(0.0), sum / max(all_, vec4<f32>(1.0)), all_ > vec4<f32>(0.0))));
   }
   if (id.x == 0u) {
     let sum = f32(atomicExchange(&cells[STIR_ALL], 0u));
     let all = f32(atomicExchange(&cells[STIR_ALL + 1u], 0u));
     let before = select(1.0, glow_number(UNREST_AT), (view.flags & KNOWN) != 0u);
-    glow[UNREST_AT] = bitcast<u32>(max(0.92 * before, sum / max(all, 1.0)));
+    put_word(UNREST_AT, bitcast<u32>(max(0.92 * before, sum / max(all, 1.0))));
   }
   let at = OF_CELL * id.x;
   if (id.x >= CELLS_ROOM || atomicLoad(&cells[at]) == 0u) {

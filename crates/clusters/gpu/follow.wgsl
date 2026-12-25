@@ -14,12 +14,6 @@ struct Met {
 }
 @group(1) @binding(6) var<storage, read_write> met: Met;
 
-// Numbers that lie as far as can be from those of the tiles beside it (Jimenez 2014).
-fn scattered(p: vec2<f32>) -> f32 {
-  return fract(52.9829189 * fract(dot(p, vec2<f32>(0.06711056, 0.00583715))));
-}
-
-
 // How many times a way goes on in a frame at the most. A few take much longer than all others, and those would have to wait: a way from a
 // tile goes on when that has its turn again, and any other is given up.
 const PATIENCE = 16u;
@@ -30,41 +24,12 @@ fn leaves(place: vec3<f32>, face: vec3<f32>, way: vec3<f32>) {
   set_out(place + face * foot, way, 0.25 * foot, 1e9, 0.0);
 }
 // One that goes on from a place that light came to.
-fn begin_walk(ways: Ways, id: u32) -> bool {
+fn begin_walk(id: u32) -> bool {
   let walk = walk_of(id);
-  var from_ = walk;
-  glow[walk + 5u] = 0u;
   if (glow_word(walk + 3u) == 0u) {
-    // Of the sixteen tiles of its block that had their turn, one whose way came to a place of which nothing is known, or each in its turn.
-    let block = vec2<u32>(id / WALKERS % ways.blocks.x, id / WALKERS / ways.blocks.x);
-    var most = NOBODY_THERE;
-    var tile = 0u;
-    for (var k = 0u; k < 16u; k++) {
-      let turn = (k + 7u * (view.count / 2u) + 4u * id) & 15u;
-      let t = turn_of(vec2<u32>(4u * block.x + (turn & 3u), 4u * block.y + (turn >> 2u)), view.count - 1u);
-      let there = all(t < view.tiles);
-      let at = select(0u, tile_at(vec2<i32>(t)), there);
-      let told = select(0u, glow_word(kept_of(at) + 6u) & 3u, there);
-      if (told > most) {
-        tile = at;
-        most = told;
-      }
-    }
-    if (most == NOBODY_THERE) {
-      return false;
-    }
-    from_ = kept_of(tile) + 9u;
-    glow[walk + 4u] = 0u;
-    glow[walk + 5u] = select(0u, tile + 1u, most == NEW_THERE);
+    return false;
   }
-  let place = glow_triple(from_);
-  let across = glow_word(from_ + 3u) | 1u;
-  seed = mixed(id + mixed(view.count) + 1u);
-  let way = opened_out(folded(way_out(opened_out(across), vec2<f32>(chance(), chance()))));
-  put_triple(walk, place);
-  glow[walk + 3u] = across;
-  glow[walk + 6u] = folded(way);
-  leaves(place, opened_out(across), way);
+  leaves(glow_triple(walk), opened_out(glow_word(walk + 3u)), opened_out(glow_word(walk + 6u)));
   return true;
 }
 fn begin_again(ways: Ways, id: u32) -> bool {
@@ -86,29 +51,19 @@ fn begin_first(ways: Ways, id: u32) -> bool {
   let spot = spot_of(tile);
   let far = glow_number(spot + 11u);
   if (far == 0.0) {
-    glow[kept + 6u] = NOT_GONE;
+    put_word(kept + 6u, NOT_GONE);
     return false;
   }
   let place = glow_triple(spot);
   if (glow_word(kept + 6u) == NOT_DONE && (view.flags & KNOWN) != 0u && distance(glow_triple(kept), place) < 4.0 * far * pixel_wide() * f32(view.tile)) {
-    set_out(glow_triple(kept), opened_out(glow_word(kept + 3u)), glow_number(kept + 4u), 1e9, glow_number(kept + 15u));
+    set_out(glow_triple(kept), opened_out(glow_word(kept + 3u)), glow_number(kept + 4u), 1e9, glow_number(kept + 7u));
     return true;
   }
-  let normal = opened_out(glow_word(spot + 3u));
-  let face = opened_out(glow_word(spot + 7u));
-  let at = vec2<f32>(t);
-  let u = fract(vec2<f32>(scattered(at), scattered(at.yx + 47.0)) + f32(view.count % 4096u) * vec2<f32>(0.7548776662, 0.5698402910));
-  var way = way_out(normal, u);
-  let under = dot(way, face);
-  if (under < 0.0) {
-    way = way - 2.0 * under * face;
-  }
-  // As it is told to the next frame.
-  way = opened_out(folded(way));
-  leaves(place, face, way);
-  put_triple(kept, going.start);
-  glow[kept + 3u] = folded(way);
-  glow[kept + 4u] = bitcast<u32>(going.least);
+  let goes = glow_word(spot + 9u);
+  leaves(place, opened_out(glow_word(spot + 7u)), opened_out(goes));
+  put_with(kept, going.start, goes);
+  put_word(kept + 4u, bitcast<u32>(going.least));
+  put_four(kept + 12u, vec4<u32>(0u, pack2x16float(vec2<f32>(0.0, glow_number(spot + 10u))), 0u, 0u));
   return true;
 }
 fn begin(ways: Ways, id: u32) -> bool {
@@ -116,45 +71,27 @@ fn begin(ways: Ways, id: u32) -> bool {
     return begin_first(ways, id);
   }
   if ((view.flags & KNOWN) == 0u) {
-    if (id < ways.walkers) {
-      glow[walk_of(id) + 3u] = 0u;
-    }
     return false;
   }
   if (id < ways.walkers) {
-    return begin_walk(ways, id);
+    return begin_walk(id);
   }
   return begin_again(ways, id);
 }
-// What it met is told to whoever knows what comes back from there; what comes from beyond all things is known here.
+// What it met is told to whoever knows what comes back from there.
 fn end(ways: Ways, id: u32) {
-  let hits = going.done && best.lump != NOBODY && best.front;
-  if (hits || id < ways.walkers) {
-    glow[MEET_AT + 2u * id] = bitcast<u32>(best.far);
-    glow[MEET_AT + 2u * id + 1u] = select(select(select(MET_INSIDE, MET_NOBODY, best.lump == NOBODY), GAVE_UP, !going.done), (best.lump << 8u) | best.triangle, hits);
+  if (going.done) {
+    // From the inside of something nothing comes.
+    let what = select(select(MET_INSIDE, MET_NOBODY, best.lump == NOBODY), (best.lump << 8u) | best.triangle, best.lump != NOBODY && best.front);
     let at = atomicAdd(&met.many, 1u);
-    glow[MET_AT + at] = ((view.count & 0xffffu) << 16u) | id;
+    put_four(MET_AT + MET * at, vec4<u32>(((view.count & 0xffffu) << 16u) | id, bitcast<u32>(best.far), what, 0u));
     if (at % 64u == 0u) {
       atomicAdd(&met.x, 1u);
     }
-    return;
-  }
-  // From the inside of something nothing comes.
-  let light = select(vec3<f32>(0.0), beyond(going.way), best.lump == NOBODY);
-  if (id < ways.before_tiles) {
-    if (going.done) {
-      let t = tile_again(ways, id);
-      tell_change(t, brightness(light) * (0.5 * TURN), glow_number(kept_of(tile_at(vec2<i32>(t))) + 5u));
-    }
-  } else {
-    let tile = tile_at(vec2<i32>(tile_first(ways, id)));
-    let kept = kept_of(tile);
-    if (going.done) {
-      bring(tile, going.way, light * (0.5 * TURN), 1.0);
-      glow[kept + 5u] = bitcast<u32>(brightness(light) * (0.5 * TURN));
-    }
-    glow[kept + 6u] = select(NOT_DONE, NOBODY_THERE, going.done);
-    glow[kept + 15u] = bitcast<u32>(going.from_);
+  } else if (id < ways.walkers) {
+    put_word(walk_of(id) + 3u, 0u);
+  } else if (id >= ways.before_tiles) {
+    put_four(kept_of(tile_at(vec2<i32>(tile_first(ways, id)))) + 4u, vec4<u32>(bitcast<u32>(going.least), 0u, NOT_DONE, bitcast<u32>(going.from_)));
   }
 }
 

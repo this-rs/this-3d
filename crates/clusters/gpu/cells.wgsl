@@ -8,35 +8,23 @@ fn near_four(at: u32) -> vec4<u32> {
 fn near_word(at: u32) -> u32 {
   return near[at >> 2u][at & 3u];
 }
-@group(1) @binding(4) var<storage, read_write> glow: array<u32>;
+@group(1) @binding(4) var<storage, read_write> glow: array<vec4<u32>>;
+fn glow_four(at: u32) -> vec4<u32> {
+  return glow[at >> 2u];
+}
 fn glow_word(at: u32) -> u32 {
-  return glow[at];
+  return glow[at >> 2u][at & 3u];
+}
+fn put_four(at: u32, v: vec4<u32>) {
+  glow[at >> 2u] = v;
+}
+fn put_word(at: u32, x: u32) {
+  glow[at >> 2u][at & 3u] = x;
 }
 @group(1) @binding(5) var<storage, read_write> cells: array<atomic<u32>>;
 
-const TURN = 6.283185307179586;
-
-// Numbers that nobody can tell from chance, one after the other.
-var<private> seed: u32;
-fn mixed(x: u32) -> u32 {
-  let a = x * 747796405u + 2891336453u;
-  let b = ((a >> ((a >> 28u) + 4u)) ^ a) * 277803737u;
-  return (b >> 22u) ^ b;
-}
-fn chance() -> f32 {
-  seed = mixed(seed);
-  return f32(seed >> 8u) / 16777216.0;
-}
-// A way out of a surface, the more of them the more it is straight out: what comes along each counts the same.
-fn way_out(n: vec3<f32>, u: vec2<f32>) -> vec3<f32> {
-  let side = normalize(select(vec3<f32>(-n.y, n.x, 0.0), vec3<f32>(0.0, -n.z, n.y), abs(n.x) < 0.5));
-  let r = sqrt(u.x);
-  return normalize(side * (r * cos(TURN * u.y)) + cross(n, side) * (r * sin(TURN * u.y)) + n * sqrt(max(1.0 - u.x, 0.0)));
-}
-
-// The cells: how large the first are, how many there is room for, and what is told of each. Its name; the light that falls there and how
+// The cells: how many there is room for, and what is told of each. Its name; the light that falls there and how
 // many ways that is from; when it was last of use; what came of this frame, in steps of 1/4096; and whether something stands in it.
-const GRAIN = 0.0625;
 const CELLS_ROOM = 65536u;
 const OF_CELL = 11u;
 // What a way from there meets nearer than so much of a cell stands in it.
@@ -56,7 +44,6 @@ fn name_of(p: vec3<f32>, n: vec3<f32>, level: u32) -> vec2<u32> {
   let h = mixed(c.x + mixed(c.y + mixed(c.z + mixed(level * 8u + axis))));
   return vec2<u32>(h, mixed(h ^ (c.x * 73856093u) ^ (c.y * 19349663u) ^ (c.z * 83492791u) ^ (level * 8u + axis)) | 1u);
 }
-const NOWHERE = 0xffffffffu;
 // Where it is told, and, if it is not and `make` says so, where there is room for it.
 fn cell_of(name: vec2<u32>, make: bool) -> u32 {
   // Most are where they are looked for first.
@@ -173,26 +160,23 @@ const NEW_THERE = 2u;
 const NOBODY_THERE = 0u;
 const NOT_GONE = 4u;
 const NOT_DONE = 8u;
-// Straight out counts for more, and is more often: each counts the same.
+// By how much what comes along the way of a tile counts.
+fn worth_of(kept: u32) -> f32 {
+  return unpack2x16float(glow_word(kept + 13u)).y;
+}
 fn bring(tile: u32, way: vec3<f32>, light: vec3<f32>, many: f32) {
-  let to = soft_of(tile, 0u);
-  let lean = way * brightness(light);
-  glow[to + 4u] = pack2x16float(min(light.xy, vec2<f32>(6e4)));
-  glow[to + 5u] = pack2x16float(vec2<f32>(min(light.z, 6e4), clamp(lean.x, -6e4, 6e4)));
-  glow[to + 6u] = pack2x16float(clamp(lean.yz, vec2<f32>(-6e4), vec2<f32>(6e4)));
-  glow[to + 7u] = bitcast<u32>(many);
+  let lean = clamp(way * brightness(light), vec3<f32>(-6e4), vec3<f32>(6e4));
+  put_four(soft_of(tile, 0u) + 4u, vec4<u32>(pack2x16float(min(light.xy, vec2<f32>(6e4))), pack2x16float(vec2<f32>(min(light.z, 6e4), lean.x)), pack2x16float(lean.yz), bitcast<u32>(many)));
 }
-fn put_triple(at: u32, v: vec3<f32>) {
-  glow[at] = bitcast<u32>(v.x);
-  glow[at + 1u] = bitcast<u32>(v.y);
-  glow[at + 2u] = bitcast<u32>(v.z);
+// Three numbers and a word.
+fn put_with(at: u32, v: vec3<f32>, x: u32) {
+  put_four(at, vec4<u32>(bitcast<vec3<u32>>(v), x));
 }
-fn put_color(at: u32, c: vec3<f32>) {
-  glow[at] = pack2x16float(min(c.xy, vec2<f32>(6e4)));
-  glow[at + 1u] = pack2x16float(vec2<f32>(min(c.z, 6e4), 0.0));
+fn color_told(c: vec3<f32>) -> vec2<u32> {
+  return vec2<u32>(pack2x16float(min(c.xy, vec2<f32>(6e4))), pack2x16float(vec2<f32>(min(c.z, 6e4), 0.0)));
 }
-fn color_at(at: u32) -> vec3<f32> {
-  return vec3<f32>(unpack2x16float(glow_word(at)), unpack2x16float(glow_word(at + 1u)).x);
+fn color_of(told: vec2<u32>) -> vec3<f32> {
+  return vec3<f32>(unpack2x16float(told.x), unpack2x16float(told.y).x);
 }
 
 
