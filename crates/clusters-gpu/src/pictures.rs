@@ -111,7 +111,7 @@ pub(super) fn sides(held: &Held) -> u32 {
 
 /// How many are on their way at once: as many as come within so many frames, from the fewest to the most of them, and so many at first. More
 /// than that would only stand in the way of those that are asked for next.
-const FEWEST: usize = 128;
+const FEWEST: usize = 512;
 const FIRST: usize = 1024;
 const MOST: usize = 3072;
 const WITHIN: u32 = 30;
@@ -429,7 +429,7 @@ impl Gallery {
             match page {
                 Ok(page) => {
                     let soon = self.frame.wrapping_sub(asked) <= WITHIN;
-                    let own = (self.window + usize::from(soon)) - usize::from(!soon);
+                    let own = (self.window + 2 * usize::from(soon)) - usize::from(!soon);
                     self.window = own.clamp(FEWEST, MOST);
                     self.waits.push_back((which, page));
                 }

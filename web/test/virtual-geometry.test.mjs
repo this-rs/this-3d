@@ -126,6 +126,36 @@ test('of a file of pictures only its index is read, and then the pages that are 
   }
 });
 
+test('a file is read a part at a time, and what nobody has begun to read is called back', async () => {
+  // Two files, each with a picture whose pages lie so far apart that each is read by itself.
+  const shelf = shelfOf([2048, 2048]), pages = shelf.pages.length, table = 13, reads = [], one = new Uint8Array(new Uint32Array([256 << 16, 0, 0, 0, 0, 0]).buffer);
+  const index = new Uint32Array(table + 2 * pages), at = k => 1e6 + 50_000 * k;
+  index.set([0x53434950, 1, 1, pages, table, 0, 0, 0, 2048, 2048, 0, 0, 0xffffffff]);
+  for (let k = 0; k < pages; k++) index.set([at(k) / 4, 24], table + 2 * k);
+  const file = name => async (from, to) => {
+    if (from === 0) return index.slice(0, to / 4).buffer;
+    await new Promise(good => { reads.push([name, (from - 1e6) / 50_000, good]); });
+    return one.slice().buffer;
+  };
+  const source = await openPictures([file('a'), file('b')]), came = [], settle = () => new Promise(done => { setImmediate(done); });
+  const ask = (...some) => some.forEach(which => source.page(which).then(page => { assert.equal(page.length, 24); came.push(which); }));
+  const waiting = () => reads.map(([name, k]) => name + k).join(' '), answer = async many => { for (const [, , good] of reads.splice(0, many)) good(); await settle(); };
+  ask(20, 19, 18, 17, 16, pages + 3, 15, 14, 13, 12, 11, 10, 9);
+  await settle();
+  assert.equal(waiting(), 'a20 a19 a18 a17 a16 b3 a15 a14', 'eight at once of all files, those first that were asked for first');
+  await answer(2);
+  assert.deepEqual([came, waiting()], [[20, 19], 'a18 a17 a16 b3 a15 a14 a13 a12']);
+  // Somewhere else 10 is still looked at, and 9 and 11 are not; what is on its way comes, looked at or not.
+  assert.deepEqual(source.forget(which => which === 10), [11, 9]);
+  ask(100, 9);
+  await settle();
+  await answer(Infinity);
+  assert.equal(waiting(), 'a10 a100 a9');
+  await answer(Infinity);
+  assert.deepEqual(came.sort((a, b) => a - b), [9, 10, 12, 13, 14, 15, 16, 17, 18, 19, 20, 100, pages + 3]);
+  assert.deepEqual(source.forget(() => false), []);
+});
+
 test('of a page is known whether it is whole before it is given to the graphics processor', () => {
   // Two planes that are told by waves, the last of which has half as many rows: where each row begins, in halves of a word.
   const page = (change = () => {}) => { const halves = new Uint16Array(12 + 27 + 27 + 2); halves.set([1 | 1 << 8, 256]); for (let k = 0; k < 27; k++) halves[12 + k] = 39 + k; change(halves); return new Uint8Array(halves.buffer); };
@@ -279,7 +309,7 @@ test('where one sees another place altogether all of it is there some frames lat
     most = 0;
     await whole(0, 0.8);
     await whole(16, 0.8);
-    assert.ok(most <= 160, `${most} on their way at once`);
+    assert.ok(most <= 560, `${most} on their way at once`);
     gallery.dispose();
   } finally { for (const [name, own] of before) if (own === undefined) delete globalThis[name]; else globalThis[name] = own; }
 });
