@@ -87,7 +87,7 @@ Run the following after building the module and installing web dependencies.
 ```sh
 node --test web/test/fluid3d.test.mjs
 node scripts/check-fluid3d-parity.mjs
-node scripts/check-fluid3d-parity.mjs --browser
+node web/scripts/fluid3d-browser.mjs
 ```
 
 The native example supplies starting fields for four boundary combinations,

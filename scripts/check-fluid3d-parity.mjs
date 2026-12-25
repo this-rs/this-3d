@@ -8,7 +8,6 @@ import {createFluid3D} from '../web/src/fluid3d.js';
 const root = new URL('../', import.meta.url);
 const bytes = readFileSync(new URL('web/build/fluid3d.wasm', root));
 const wasm = await WebAssembly.compile(bytes);
-const browser = process.argv.includes('--browser');
 const fixtures = [];
 const oracle = execFileSync('cargo', ['run', '--release', '--quiet', '--locked', '--example', 'fluid3d_trace'],
   {cwd: root, maxBuffer: 4*1024*1024});
@@ -23,7 +22,7 @@ for (const boundary of [[p,p,p],[p,'no-slip',p],['free','no-slip','free'],['no-s
     const fraction = transport ? values(nx*ny*nz) : undefined;
     const fluid = await createFluid3D(wasm, {size, spacing: .25, boundary, u, v, w, fraction});
     const frames = [];
-    if (browser && transport) fixtures.push({config: {size, spacing: .25, boundary,
+    if (transport) fixtures.push({config: {size, spacing: .25, boundary,
       u: [...u], v: [...v], w: [...w], fraction: [...fraction]}, frames});
     for (let step = 1; step <= 16; step++) {
       const report = fluid.advance(.01, {viscosity: .007, acceleration: [.02,-.1,.03],
@@ -43,7 +42,7 @@ for (const boundary of [[p,p,p],[p,'no-slip',p],['free','no-slip','free'],['no-s
       for (const key of ['u', 'v', 'w']) check(key, fields[key]);
       if (transport) {
         check('fraction', fields.fraction);
-        if (browser) frames.push(Array.from(fields.fraction, Math.fround));
+        frames.push(Array.from(fields.fraction, Math.fround));
         ok(Math.abs(fields.fraction.reduce((a,b) => a+b) - fraction.reduce((a,b) => a+b)) < 1e-11);
       }
       steps++;
@@ -53,7 +52,4 @@ for (const boundary of [[p,p,p],[p,'no-slip',p],['free','no-slip','free'],['no-s
 equal(cursor, oracle.length);
 console.log('Native and WebAssembly MAC fields agree exactly for %d doubles over %d steps.', compared, steps);
 
-if (browser) {
-  const {checkTextures} = await import('../web/scripts/fluid3d-browser.mjs');
-  await checkTextures(bytes, fixtures);
-}
+export {bytes, fixtures};

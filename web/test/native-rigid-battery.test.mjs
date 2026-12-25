@@ -89,3 +89,32 @@ test('the native runner takes the forces and the ground the World takes, and no 
   for (const body of drifting.simulation.bodies) body.canSleep = true;
   refused(drifting, []);
 });
+
+test('precision shares poses tick by tick across contact, free flight, rotation and damping', {skip}, async t=>{
+  const spinning=free(0);
+  Object.assign(spinning.simulation.bodies[0],{spin:[0,0,10],angularDamping:.6,linearDamping:1.2,velocity:[2,0,0],canSleep:false});
+  const scenes=[[spinning,60],[free(-G),60],[stack(10),300],[slope(.2),60],[rolling(.6),60],
+    [shot(200,.25,.05),12],[meeting({ratio:3}),40],[bounce({mu:.3}),60]];
+  let poses=0, maxDistance=0, maxChord=0;
+  for (const [doc,ticks] of scenes) {
+    doc.simulation.solver='precision';
+    const trace=native(doc,ticks), web=await createWorld(doc,{journalLimit:0});
+    try {
+      equal(trace.frames.length,ticks);
+      for (const frame of trace.frames) {
+        web.step();
+        equal(frame.poses.length,doc.scene.nodes.length);
+        for (const {id,position,rotation} of frame.poses) {
+          const value=web.pose(id);
+          const distance=Math.hypot(...position.map((v,k)=>v-value.position[k]));
+          const chord=Math.min(...[1,-1].map(s=>Math.hypot(...rotation.map((v,k)=>v-s*value.rotation[k]))));
+          ok(distance<=APART && chord<=TURNED, id+' on tick '+frame.tick+': '+distance+' m, '+chord);
+          maxDistance=Math.max(maxDistance,distance);
+          maxChord=Math.max(maxChord,chord);
+          poses++;
+        }
+      }
+    } finally {web.dispose();}
+  }
+  t.diagnostic(JSON.stringify({scenes:scenes.length,poses,maxDistance,maxChord}));
+});

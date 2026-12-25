@@ -205,7 +205,7 @@ export type PrimitiveRigidShape = {kind: 'sphere'; radius: number}
 /** Web-only standalone convex solid; 4–32 distinct collider-local metre points. */
 export type FixedConvexShape = {kind: 'convexHull'; points: readonly (readonly [number, number, number])[]};
 /** Fixed solids only; no velocity, sensors, joints, or compound parts. */
-export type FixedConvexBodySpec = Omit<RigidBodySpec, 'shape'|'fixed'|'kinematic'|'sensor'|'velocity'> & {
+export type FixedConvexBodySpec = Omit<RigidBodySpec, 'shape'|'fixed'|'kinematic'|'sensor'|'velocity'|'spin'|'linearDamping'|'angularDamping'> & {
   shape: FixedConvexShape; fixed: true; kinematic?: false; sensor?: never; velocity?: never;
 };
 export type CompoundColliderPart = {
@@ -222,6 +222,10 @@ export type CollisionGroups = [membership: number, filter: number];
 export interface RigidBodySpec {
   position: Vec3Array; shape: RigidShape; rotation?: QuaternionArray; velocity?: Vec3Array;
   fixed?: boolean; kinematic?: boolean; density?: number; friction?: number; restitution?: number;
+  /** Dynamic bodies only. Initial world angular velocity in rad/s. */
+  spin?: Vec3Array;
+  /** Dynamic bodies only. Rates in 0..1000 per second, default 0. */
+  linearDamping?: number; angularDamping?: number;
   /** Dynamic bodies only: `false` never puts it to sleep. See WorldDocument. */
   canSleep?: false;
   /** [membership, filter] unsigned 16-bit masks for physical collision pairs; both directions must match. Defaults to all bits. */

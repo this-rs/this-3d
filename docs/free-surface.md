@@ -242,6 +242,13 @@ few cells, take the discharge from a law and give it to a wall.
 | The wave as it breaks | 128² | 40 |
 | A block of water that falls apart | 32³ | 102 |
 
+For rollback, the first call to `advance` reserves nine double-precision
+fields in 3D and seven in 2D. Further calls copy into those same buffers.
+For a 24 × 16 × 12 tank, the four guard cells on each side bring each
+field to 32 × 24 × 20 doubles. Reusing the nine fields avoids 1,105,920
+bytes of fresh allocations per subsequent step. The buffers stay resident
+for the lifetime of the tank.
+
 ## In a network
 
 [`tankSide`](liquid-sides.md) puts one in a coupling network: a film falls over the

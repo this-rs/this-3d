@@ -28,17 +28,16 @@ physics feature, and an isolated numerical experiment is not a World feature.
 | --- | --- | --- |
 | Host integration | Headless World, plus optional Three.js and Leptos views. | No shipped Bevy adapter. |
 | Terrain | An [open country](docs/cell-publication.md) read from [files](docs/cell-tiles.md): ground laid around whoever moves, seen farther out at several levels without a crack, in [a frame that follows](docs/world-origin.md). Budgeted fixed-resolution chunks in Rust for up to 16 interests. | No caves or overhangs in a tile, no blend between two levels. |
-| Mechanics | Rapier advances rigid bodies, contacts and joints. [Ropes, sheets and cloth](docs/lattice-world.md) lie on them, tie them, catch the wind and tear, with every joule and newton-second accounted for. The separate structural checks calculate load margins. | No fracture of a solid, no whole-world energy balance. A negative margin never breaks a body. |
+| Mechanics | Rapier advances rigid bodies, contacts and joints with [two precision settings](docs/rigid-mechanics.md#precision-and-damping). [Ropes, sheets and cloth](docs/lattice-world.md) interact with them, catch the wind and tear. The [inspector](docs/world-tools.md#rigid-energy) measures rigid energy. [Static beam calculations](docs/beam-response.md) give reactions, stresses and deflections. | No fracture of a solid, no whole-world energy balance. A negative margin never breaks a body. |
 | Fluid physics | [Reduced fluid models](#experimental-fluid-flow) and an [isolated planar momentum stage](experimental/planar-liquid-momentum/README.md) with local impulse and work checks. An isolated [free-surface tank](docs/free-surface.md) handles splashes. | No cross-solver energy ledger. |
 
 **Proposed order of work** (not release commitments):
 
 1. **Energy diagnostics** ([#14](https://github.com/this-rs/this-3d/issues/14)):
-   start with an opt-in, per-tick rigid-body ledger in joules. Compare changes
-   in kinetic and gravitational potential energy with supported work and
-   dissipation terms; report any unexplained residual, not an invented loss.
-   Use conservative, driven and dissipative controls, with replay checks.
-   Cross-solver accounting and fracture are separate work.
+   extend the [per-tick rigid energy measurements](docs/world-tools.md#rigid-energy)
+   beyond applied forces and motor work. Separate measured dissipation
+   from the remaining residual, with conservative, driven and dissipative
+   controls and replay checks. Cross-solver accounting remains separate work.
 2. **Fracture** ([#14](https://github.com/this-rs/this-3d/issues/14)): only claim
    a supported fracture model after a bounded material test checks the failure
    criterion, fragment mass and momentum, energy accounting and replay.
@@ -135,6 +134,11 @@ strengths and Young’s modulus in Pa. The load checks report signed margins
 body, remove a joint or apply a force. They take loads from the caller, not
 from Rapier joint reactions. Motion is not a measurement of material strength
 or of motor energy. There is no fracture or cross-solver energy ledger here.
+
+For several loads at arbitrary positions, use
+[`beam_response` and `beam_section`](docs/beam-response.md) in Rust or
+`beamResponse` and `beamSection` from `@this-rs/3d/structures` on the Web.
+Run `node scripts/check-structures-parity.mjs` to compare both implementations.
 
 For the native input contract, see [native mechanisms](docs/native-world-conformance.md#native-only-mechanisms).
 The shared Web fixtures still use their original conformance envelope;

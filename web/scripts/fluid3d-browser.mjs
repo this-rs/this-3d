@@ -2,6 +2,7 @@
 // its float32 values are sent to the browser. Read every voxel back through
 // Three.js, encoding the sampled bits in RGBA8 to avoid colour tolerances.
 import {openStage} from './support/stage.mjs';
+import {bytes, fixtures} from '../../scripts/check-fluid3d-parity.mjs';
 
 async function readVolumes(encoded, fixtures) {
   const THREE = await import('three');
@@ -60,10 +61,12 @@ async function readVolumes(encoded, fixtures) {
   return samples;
 }
 
-export async function checkTextures(bytes, fixtures) {
+async function checkTextures() {
   const page = await openStage('blink');
   try {
     const samples = await page.evaluate(readVolumes, bytes.toString('base64'), fixtures);
     console.log('Three.js WebGL volume textures agree for %d float32 samples in %s.', samples, page.version);
   } finally { await page.close(); }
 }
+
+await checkTextures();

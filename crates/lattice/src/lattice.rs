@@ -603,12 +603,15 @@ pub struct Lattice {
     gone: Vec<bool>,
     fixed: Vec<bool>,
     held: Vec<f64>,
+    // Reused snapshots for a refused step: positions, speeds and impulses.
+    rollback: [Vec<f64>; 3],
     halves: Vec<f64>,
     worn: Vec<f64>,
     sets: Vec<f64>,
     along: Vec<[Option<usize>; 2]>,
     around: Vec<[Option<usize>; 3]>,
     rubs: bool,
+    breakable: bool,
     softens: bool,
     yields: bool,
     spared: HashSet<u64>,
@@ -703,6 +706,7 @@ impl Lattice {
             gone: vec![false; n],
             fixed: spec.nodes.iter().map(|node| node.pinned).collect(),
             held: vec![0.; 3 * n],
+            rollback: [const { Vec::new() }; 3],
             halves: spec
                 .nodes
                 .iter()
@@ -723,6 +727,7 @@ impl Lattice {
             rubs: spec.air.is_some()
                 || spec.links.iter().any(|link| link.damping > 0.)
                 || spec.bends.iter().any(|bend| bend.damping > 0.),
+            breakable: spec.links.iter().any(|link| link.break_strain.is_some()),
             softens: spec.links.iter().any(|link| link.toughness.is_some()),
             yields: spec.bends.iter().any(|bend| bend.yields.is_some()),
             spared: HashSet::new(),
@@ -1246,7 +1251,16 @@ impl Lattice {
                 let more = pushed - row.pushed;
                 row.pushed = pushed;
                 give(v, row, [more * u[0], more * u[1], more * u[2]]);
-                if !(contact.friction > 0. && pushed > 0.) {
+                if contact.friction == 0. {
+                    continue;
+                }
+                if pushed == 0. {
+                    // Another contact may have taken the load since the last
+                    // pass. Release this contact's tangential impulse too.
+                    if more < 0. {
+                        give(v, row, row.t.map(|v| -v));
+                        row.t = [0.; 3];
+                    }
                     continue;
                 }
                 let slip = |v: &[f64]| [0, 1, 2].map(|k| v[3 * row.j + k] - v[3 * row.i + k]);
@@ -1435,7 +1449,9 @@ impl Lattice {
         }
         let asked = self.admit(input)?;
         let dt = self.spec.dt;
-        let (before, speed, given) = (self.x.clone(), self.v.clone(), self.held.clone());
+        self.rollback[0].clone_from(&self.x);
+        self.rollback[1].clone_from(&self.v);
+        self.rollback[2].clone_from(&self.held);
         // The same input, but for impulses: all that was found when it was looked at still holds.
         let known = self.looked.take().filter(|known| {
             input.retire.is_empty()
@@ -1493,6 +1509,12 @@ impl Lattice {
                 self.held[o] += part;
             }
         }
+        // A mid-tick impulse can create contacts absent from the preview.
+        if let Some(contact) = self.spec.contact
+            && input.impulses.iter().any(|(_, by)| *by != [0.; 3])
+        {
+            self.collide(contact, &mut booked);
+        }
         for i in 0..self.gone.len() {
             if !(self.fixed[i] || self.gone[i]) {
                 for k in 3 * i..3 * i + 3 {
@@ -1520,9 +1542,9 @@ impl Lattice {
         }
         let bounded = |list: &[f64]| list.iter().all(|v| v.abs() <= LIMIT);
         if !bounded(&self.x) || !bounded(&self.v) {
-            self.x = before;
-            self.v = speed;
-            self.held = given;
+            std::mem::swap(&mut self.x, &mut self.rollback[0]);
+            std::mem::swap(&mut self.v, &mut self.rollback[1]);
+            std::mem::swap(&mut self.held, &mut self.rollback[2]);
             self.laid = None;
             if let Some((intact, gone)) = whole {
                 self.intact = intact;
@@ -1558,6 +1580,9 @@ impl Lattice {
     }
     /// Judged where the tick ends, in link order.
     fn rupture(&mut self) -> Broken {
+        if !self.breakable {
+            return Vec::new();
+        }
         let standing: Vec<bool> = (0..self.spec.bends.len()).map(|k| self.holds(k)).collect();
         let mut broken = Vec::new();
         for l in 0..self.spec.links.len() {

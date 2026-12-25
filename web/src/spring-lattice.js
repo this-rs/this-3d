@@ -117,6 +117,7 @@ export function createSpringLattice(source,options={}){
   const held=new Float64Array(3*n), halves=Float64Array.from(nodes,node=>node.pinned?0:.5/node.mass);
   // How far a link that softens has been stretched, and where a bend that yields is at rest.
   const worn=new Float64Array(links.length), sets=Float64Array.from(bends,bend=>bend.rest);
+  const breakable=links.some(link=>link.breakStrain!==null);
   const softens=links.some(link=>link.toughness!==null), yields=bends.some(bend=>bend.yield!==null);
   // A bend goes along two links: it is no more once either is broken.
   const at=new Map(links.map((link,l)=>[pairOf(link.a,link.b),l])), along=bends.map(({a,b,c})=>[at.get(pairOf(a,b))??-1,at.get(pairOf(b,c))??-1]);
@@ -276,6 +277,11 @@ export function createSpringLattice(source,options={}){
   // Nodes as beads of `radius`: two that would meet within the tick are kept from it, as two bodies that do not bounce,
   // and rub. Those that a link joins, or that were authored closer than two radii, never meet.
   const spared=new Set();
+  // Only the bucket heads need clearing. Every reachable entry has already
+  // been written for this pass, including after a retirement or a restore.
+  let slots=64;
+  while(slots<2*n)slots*=2;
+  const grid=contact?{fast:new Float64Array(n),cells:new Float64Array(3*n),next:new Int32Array(n),first:new Int32Array(slots)}:null;
   if(contact){
     for(const {a,b} of links)spared.add(Math.min(a,b)*n+Math.max(a,b));
     // Nothing moves yet: whoever is within reach was authored so.
@@ -287,15 +293,15 @@ export function createSpringLattice(source,options={}){
     let fastest=0, many=0, sx=0, sy=0, sz=0;
     for(let i=0;i<n;i++)if(!gone[i]){many++;sx+=speeds[3*i];sy+=speeds[3*i+1];sz+=speeds[3*i+2];}
     if(many){sx/=many;sy/=many;sz/=many;}
-    const fast=new Float64Array(n);
+    const {fast,cells,next,first}=grid;
     for(let i=0;i<n;i++){
       if(gone[i])continue;
       const a=speeds[3*i]-sx, b=speeds[3*i+1]-sy, c=speeds[3*i+2]-sz;
       fast[i]=Math.sqrt(a*a+b*b+c*c)*dt;if(fast[i]>fastest)fastest=fast[i];
     }
-    const size=reach+2*fastest, cells=new Float64Array(3*n), next=new Int32Array(n).fill(-1), out=[];
-    let slots=64;while(slots<2*n)slots*=2;
-    const first=new Int32Array(slots).fill(-1), slotOf=(a,b,c)=>(Math.imul(a,73856093)^Math.imul(b,19349663)^Math.imul(c,83492791))&(slots-1);
+    const size=reach+2*fastest, out=[];
+    first.fill(-1);
+    const slotOf=(a,b,c)=>(Math.imul(a,73856093)^Math.imul(b,19349663)^Math.imul(c,83492791))&(slots-1);
     for(let i=0;i<n;i++){
       if(gone[i])continue;
       const a=Math.floor(places[3*i]/size), b=Math.floor(places[3*i+1]/size), c=Math.floor(places[3*i+2]/size);
@@ -329,7 +335,13 @@ export function createSpringLattice(source,options={}){
       const pushed=Math.max(0,row.pushed+joint*(row.least-along)), more=pushed-row.pushed;
       row.pushed=pushed;
       give(row,more*ux,more*uy,more*uz);
-      if(!(contact.friction>0)||!(pushed>0))continue;
+      if(!(contact.friction>0))continue;
+      if(pushed===0){
+        // Another contact can unload this one during the solve. Undo its
+        // earlier tangential impulse too: without pressure there is no grip.
+        if(more<0){give(row,-row.tx,-row.ty,-row.tz);row.tx=row.ty=row.tz=0;}
+        continue;
+      }
       rx=v[3*j]-v[3*i];ry=v[3*j+1]-v[3*i+1];rz=v[3*j+2]-v[3*i+2];along=rx*ux+ry*uy+rz*uz;
       // Against the sliding, no more than friction holds.
       let tx=row.tx-joint*(rx-along*ux), ty=row.ty-joint*(ry-along*uy), tz=row.tz-joint*(rz-along*uz);
@@ -425,6 +437,8 @@ export function createSpringLattice(source,options={}){
     return store;
   }
 
+  // Reuse the pre-step snapshots. They are never exposed to callers.
+  const before=new Float64Array(3*n), speed=new Float64Array(3*n), given=new Float64Array(3*n);
   const api={
     get tick(){return tick;},
     signature:key,
@@ -444,7 +458,8 @@ export function createSpringLattice(source,options={}){
       alive();
       if(tick>=MAX_LATTICE_TICK)fail('the clock is exhausted');
       const asked=readStep(input), {forces,impulses,pins,wind,retire}=asked;
-      const before=Float64Array.from(x), speed=Float64Array.from(v), given=Float64Array.from(held), known=looked, same=known&&!retire.length&&alike(known.asked.forces,forces,'force')&&alike(known.asked.pins,pins,'position')&&
+      before.set(x);speed.set(v);given.set(held);
+      const known=looked, same=known&&!retire.length&&alike(known.asked.forces,forces,'force')&&alike(known.asked.pins,pins,'position')&&
         known.asked.wind.length===wind.length&&wind.every((value,k)=>Object.is(value,known.asked.wind[k]));
       const booked=same?known.booked:emptyBook();
       looked=null;
@@ -463,6 +478,9 @@ export function createSpringLattice(source,options={}){
       if(same){v.set(known.speeds);held.set(known.held);}
       const begun=same?known.store:setOut(asked,booked);
       push(impulses,booked);
+      // The preview has already resolved contacts, but a mid-tick impulse
+      // changes the swept distances. Project the new speeds before drifting.
+      if(contact&&impulses.some(({impulse})=>impulse.some(part=>part!==0)))collide(booked);
       for(let i=0;i<n;i++){if(fixed[i]||gone[i])continue;x[3*i]+=v[3*i]*dt;x[3*i+1]+=v[3*i+1]*dt;x[3*i+2]+=v[3*i+2]*dt;}
       for(const {node,position} of pins)x.set(position,3*node);
       laid=null;
@@ -492,8 +510,8 @@ export function createSpringLattice(source,options={}){
       for(const {node} of pins)v[3*node]=v[3*node+1]=v[3*node+2]=0;
       // Rupture, judged where the tick ends, in link order. What the link held there leaves the model, and is counted;
       // so is what the bends along it held.
-      const broken=[], standing=bends.length?bends.map((_,k)=>holds(k)):[];
-      for(let l=0;l<links.length;l++){
+      const broken=[], standing=breakable&&bends.length?bends.map((_,k)=>holds(k)):[];
+      if(breakable)for(let l=0;l<links.length;l++){
         const {rest,breakStrain,toughness}=links[l];
         if(!intact[l]||breakStrain===null)continue;
         const stretch=stretchOf(l);
