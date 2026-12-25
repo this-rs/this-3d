@@ -108,10 +108,15 @@ fn unfold(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_ind
   }
   let from_ = corner + lowest / 65535.0 * size;
   let to = corner + highest / 65535.0 * size;
+  if (local < 3u) {
+    atomicMin(&near[NEAR_LOW + local], u32(floor((from_[local] + FAR_UNDER) * 64.0)));
+    atomicMax(&near[NEAR_HIGH + local], u32(ceil((to[local] + FAR_UNDER) * 64.0)));
+  }
+  let eye = near_triple(NEAR_EYE);
   let room = near_word(NEAR_ROOM) * NOTES / 2u;
   for (var level = 0u; level < NEAR_LEVELS; level++) {
     let cell = cell_size(level);
-    let first = first_cell(level);
+    let first = first_cell(level, eye);
     let a = vec3<i32>(floor(from_ / cell - 1e-3)) - first;
     let b = vec3<i32>(floor(to / cell + 1e-3)) - first;
     if (any(b < vec3<i32>(0)) || any(a >= vec3<i32>(CELLS))) {
@@ -120,7 +125,7 @@ fn unfold(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_ind
     // Where the level before this is, nobody asks here.
     var inner = vec3<i32>(-CELLS);
     if (level > 0u) {
-      inner = first_cell(level - 1u) / 2 - first;
+      inner = first_cell(level - 1u, eye) / 2 - first;
       if (all(a >= inner) && all(b < inner + CELLS / 2)) {
         continue;
       }

@@ -31,13 +31,10 @@ fn begin_near(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     atomicStore(&near[NEAR_OFF], bitcast<u32>(off));
   }
-  if (id.x < NEAR_LEVELS) {
-    // By eights, so that the border of each level is one of blocks of the next.
-    let first = vec3<i32>(floor(view.eye / (8.0 * cell_size(id.x)) + 0.5)) * 8 - CELLS / 2;
-    let at = NEAR_FIRST + 4u * id.x;
-    atomicStore(&near[at], bitcast<u32>(first.x));
-    atomicStore(&near[at + 1u], bitcast<u32>(first.y));
-    atomicStore(&near[at + 2u], bitcast<u32>(first.z));
+  if (id.x < 3u) {
+    atomicStore(&near[NEAR_EYE + id.x], bitcast<u32>(view.eye[id.x]));
+    atomicStore(&near[NEAR_LOW + id.x], 0xffffffffu);
+    atomicStore(&near[NEAR_HIGH + id.x], 0u);
   }
 }
 

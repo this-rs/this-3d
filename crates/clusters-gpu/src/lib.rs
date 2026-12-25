@@ -1064,7 +1064,7 @@ impl Drawing {
                     } else if let Some(groups) = step.get("groups") {
                         compute.dispatch_workgroups(whole(&groups[0]) as u32, 1, 1);
                     } else {
-                        let by = whole(&step["by"]) as u32;
+                        let by = step["by"].as_u64().unwrap_or(1) as u32;
                         let times = text(&step["times"]);
                         if times == "pixels" || times == "tiles" {
                             let [w, h] = if times == "tiles" {
@@ -1072,7 +1072,14 @@ impl Drawing {
                             } else {
                                 screen.size
                             };
-                            compute.dispatch_workgroups(w.div_ceil(by), h.div_ceil(by), 1);
+                            // Across and down, where that is not the same.
+                            let apart =
+                                |k: usize| step["by"][k].as_u64().map_or(by, |by| by as u32);
+                            compute.dispatch_workgroups(
+                                w.div_ceil(apart(0)),
+                                h.div_ceil(apart(1)),
+                                1,
+                            );
                         } else if by_lamps("times") {
                             let each = whole(&step["each"]) as u32;
                             compute.dispatch_workgroups((lamps * each).div_ceil(by), 1, 1);

@@ -2575,6 +2575,23 @@ impl Lit {
     }
     /// What falls on every `apart`-th pixel across and down.
     fn truth(&self, apart: usize, many: usize) -> Asked {
+        // PROVISOIRE : gardé d'une fois à l'autre.
+        let key = {
+            let mut h = Sha256::new();
+            for (t, k) in &self.ways.triangles { h.update(t.iter().flatten().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>()); h.update(k.to_le_bytes()); }
+            h.update(format!("{:?}{:?}{:?}{:?}{:?}{:?}{:?}{apart} {many}", self.colours, self.lamps, self.view.eye, self.view.clip, self.view.sun, self.view.sunlight, self.view.above));
+            format!("/tmp/best/truths/{:x}", h.finalize()[0..12].iter().fold(0u128, |a, b| a << 8 | u128::from(*b)))
+        };
+        if let Ok(told) = std::fs::read_to_string(&key) {
+            return told.lines().map(|l| { let v: Vec<f32> = l.split(' ').map(|x| x.parse().expect("a number")).collect(); (v[0] as usize, [v[1], v[2], v[3]], [v[4], v[5], v[6]]) }).collect();
+        }
+        let told = self.truth_(apart, many);
+        let text: Vec<String> = told.iter().map(|(at, l, o)| format!("{at} {} {} {} {} {} {}", l[0], l[1], l[2], o[0], o[1], o[2])).collect();
+        std::fs::create_dir_all("/tmp/best/truths").expect("a folder");
+        std::fs::write(&key, text.join("\n")).expect("a file");
+        told
+    }
+    fn truth_(&self, apart: usize, many: usize) -> Asked {
         let size = self.stage.size;
         let asked: Vec<usize> = (apart / 2..size[1] as usize)
             .step_by(apart)
@@ -2698,10 +2715,10 @@ fn corridor(open: f32) -> Vec<Part> {
         wall([0.8, 2.1, 5.], [0.9, 2.5, 5.9]),
         wall([4.9, 0., 3.9], [5., 2.5, 8.1]),
         wall([0.9, 0., 3.9], [4.9, 2.5, 4.]),
-        wall([0.9, 0., 8.], [2.6, 2.5, 8.1]),
-        wall([4.2, 0., 8.], [4.9, 2.5, 8.1]),
-        wall([2.6, 0., 8.], [4.2, 0.9, 8.1]),
-        wall([2.6, 2.2, 8.], [4.2, 2.5, 8.1]),
+        wall([0.9, 0., 8.], [1.8, 2.5, 8.1]),
+        wall([4.5, 0., 8.], [4.9, 2.5, 8.1]),
+        wall([1.8, 0., 8.], [4.5, 0.5, 8.1]),
+        wall([1.8, 2.3, 8.], [4.5, 2.5, 8.1]),
         wall([-0.9, -0.1, -0.1], [5., 0., 8.1]),
         stood(
             [0.92 + 0.45 * s, 1.05, 5.88 - 0.45 * c],
@@ -2780,14 +2797,31 @@ fn light_goes_on_in_a_room() {
 #[test]
 fn light_goes_on_round_a_corner() {
     let Some(mut own) = Lit::new(
-        &corridor(40.),
+        &corridor(65.),
         [0.35, 0.8, 0.9],
         [0., 1.6, 0.5],
         [0., 1.2, 8.],
     ) else {
         return;
     };
-    let truth = own.truth(12, 6400);
+    // As an eye would that has been there for some time.
+    for light in [
+        &mut own.view.sunlight,
+        &mut own.view.above,
+        &mut own.view.below,
+    ] {
+        *light = light.map(|x| 12. * x);
+    }
+    let many = std::env::var("MANY").map_or(6400, |x| x.parse().expect("a number"));
+    let truth = own.truth(12, many);
+    let bright = truth
+        .iter()
+        .map(|(_, light, _)| light[0] / std::f32::consts::PI)
+        .fold(0., f32::max);
+    println!(
+        "at most {bright}, {} in the middle",
+        truth[truth.len() / 2].1[0] / std::f32::consts::PI
+    );
     println!("the truth to {:.1} %", 100. * unsure(&truth));
     let mut frames = 0;
     for next in [4, 8, 16, 32, 64, 128, 256] {
@@ -2801,6 +2835,17 @@ fn light_goes_on_round_a_corner() {
         );
     }
     own.picture("corridor");
+    let drawn = own.stage.whole(own.view);
+    let mut text = String::new();
+    for (at, light, _) in &truth {
+        let to = place_of(&own.view, own.stage.size, *at, own.view.near);
+        let way = unit([0, 1, 2].map(|k| to[k] - own.view.eye[k]));
+        let (far, n, _) = own.ways.first(own.view.eye, way, 0.).expect("something");
+        let p = [0, 1, 2].map(|k| own.view.eye[k] + far * way[k]);
+        let c = drawn.colour[*at].map(|c| linear(c) * std::f32::consts::PI);
+        text += &format!("{at} {} {} {} {} {} {} {} {} {} {} {} {}\n", p[0], p[1], p[2], n[0], n[1], n[2], light[0], light[1], light[2], c[0], c[1], c[2]);
+    }
+    std::fs::write("/tmp/best/corridor.txt", text).expect("a file");
 }
 
 #[test]

@@ -31,6 +31,10 @@ fn spot_of(tile: u32) -> u32 {
 fn past_of(tile: u32, before: u32) -> u32 {
   return PAST_AT + PAST * (TILES * ((view.count + before) & 1u) + tile);
 }
+// Of the tiles every other one has its turn, like the fields of a chessboard: the `k`-th of a row, in a frame.
+fn turn_of(k: vec2<u32>, count: u32) -> vec2<u32> {
+  return vec2<u32>(2u * k.x + ((k.y + count) & 1u), k.y);
+}
 fn soft_of(tile: u32, which: u32) -> u32 {
   return SOFT_AT + SOFT * (TILES * which + tile);
 }
@@ -49,7 +53,8 @@ fn opened_out(told: u32) -> vec3<f32> {
 }
 
 // What is known of the light at a place: where that is and what it is across there; how much falls on it from all around, and from
-// which side more than from the others, as bright as that is; and from how many ways it is known, or none.
+// which side more than from the others, as bright as that is; and from how many ways it is known, or none, or less than none where there
+// is nobody.
 struct Glow {
   place: vec3<f32>,
   normal: vec3<f32>,

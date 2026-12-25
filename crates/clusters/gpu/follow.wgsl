@@ -283,10 +283,12 @@ fn begin_of(id: vec2<u32>, count: u32, place: vec3<f32>, normal: vec3<f32>, face
   return Begin(place + face * foot, way, 0.25 * foot);
 }
 
-fn go_further(met: Lit) -> Lit {
-  let next = way_out(met.face, vec2<f32>(chance(), chance()));
-  let foot = foot_at(met.place);
-  return follow_one(met.place + met.face * foot, next, 0.25 * foot);
+// And where one goes on from a place that it met.
+fn go_further(tile: u32, count: u32, place: vec3<f32>, face: vec3<f32>) -> Lit {
+  seed = mixed(tile + mixed(count) + 1u);
+  let next = way_out(face, vec2<f32>(chance(), chance()));
+  let foot = foot_at(place);
+  return follow_one(place + face * foot, next, 0.25 * foot);
 }
 // By how much one is another than the other, and what that is a share of: of itself, so that a bright one does not outweigh all
 // others, though it counts for a little more.
@@ -296,32 +298,59 @@ fn compared(now: f32, then_: f32) -> vec2<u32> {
   return vec2<u32>(vec2<f32>(select(0.0, abs(now - then_) / most * weight, most > 0.0), weight) * 4096.0);
 }
 
+// What is told of a way beside how bright the place is that it met: how bright that is where it went on from there, or, less than
+// nothing, that it did not; that it did not and nothing is known of that place; or that it met none.
+const KNOWN_THERE = -1.0;
+const NEW_THERE = -2.0;
+const NOBODY_THERE = -3.0;
+// Four tiles that have their turn in a frame lie in one block of four by two; the first of them, and the others.
+fn one_of(block: vec2<u32>, k: u32, count: u32) -> vec2<u32> {
+  return turn_of(vec2<u32>(2u * block.x + (k & 1u), 2u * block.y + (k >> 1u)), count);
+}
+
 // Some of the ways of the frame before are gone again. Where they bring something else, the light has changed: what is known from
-// before is worth less there, by as much.
+// before is worth less there, by as much. Of every second block the one that went on from the place that it met, and where it went on.
 @compute @workgroup_size(8, 8)
 fn again(@builtin(global_invocation_id) id: vec3<u32>) {
-  if (any(id.xy >= view.tiles) || (view.flags & KNOWN) == 0u || (id.x + 3u * id.y + 2u * view.count) % 8u != 0u) {
+  let count = view.count - 1u;
+  let block = vec2<u32>(2u * id.x + ((id.y + view.count / 2u) & 1u), id.y);
+  if ((view.flags & KNOWN) == 0u) {
     return;
   }
-  let spot = spot_of(tile_at(vec2<i32>(id.xy)));
-  if (glow_word(spot + 11u) == 0u) {
+  // First all look for theirs, and then all follow it.
+  var own_ = vec2<u32>(0u);
+  var then_ = -1.0;
+  for (var k = 0u; k < 4u; k++) {
+    let t = one_of(block, k, count);
+    if (any(t >= view.tiles)) {
+      continue;
+    }
+    let spot = spot_of(tile_at(vec2<i32>(t)));
+    let told = glow_number(spot + 10u);
+    if (glow_word(spot + 11u) != 0u && told >= 0.0) {
+      own_ = t;
+      then_ = told;
+    }
+  }
+  if (then_ < 0.0) {
     return;
   }
-  let begin = begin_of(id.xy, view.count - 1u, glow_triple(spot), opened_out(glow_word(spot + 3u)), opened_out(glow_word(spot + 7u)));
+  let tile = tile_at(vec2<i32>(own_));
+  let spot = spot_of(tile);
+  let begin = begin_of(own_, count, glow_triple(spot), opened_out(glow_word(spot + 3u)), opened_out(glow_word(spot + 7u)));
   let met = follow_one(begin.place, begin.way, begin.least);
   let own = compared(met.plain, glow_number(spot + 9u));
-  let at = STIR + 2u * ((id.y / 8u) * ((view.tiles.x + 7u) / 8u) + id.x / 8u);
+  let at = STIR + 2u * ((own_.y / 8u) * ((view.tiles.x + 7u) / 8u) + own_.x / 8u);
   atomicAdd(&cells[at], own.x);
   atomicAdd(&cells[at + 1u], own.y);
   atomicAdd(&cells[STIR_ALL], own.x >> 4u);
   atomicAdd(&cells[STIR_ALL + 1u], own.y >> 4u);
   // And where that went on from there: what is known of that place.
-  let then_ = glow_number(spot + 10u);
-  if (then_ >= 0.0 && met.there) {
-    let further = go_further(met);
+  if (met.there) {
+    let beyond_ = go_further(tile, count, met.place, met.face);
     let cell = cell_of(name_of(met.place, met.face, cell_level(met.place)), false);
     if (cell != NOWHERE) {
-      let other = compared(further.plain, then_);
+      let other = compared(beyond_.plain, then_);
       atomicAdd(&cells[cell + 10u], other.x);
       atomicAdd(&cells[cell + 11u], other.y);
     }
@@ -330,43 +359,81 @@ fn again(@builtin(global_invocation_id) id: vec3<u32>) {
 
 @compute @workgroup_size(8, 8)
 fn follow(@builtin(global_invocation_id) id: vec3<u32>) {
-  if (any(id.xy >= view.tiles)) {
+  let t = turn_of(id.xy, view.count);
+  if (any(t >= view.tiles)) {
     return;
   }
-  let tile = tile_at(vec2<i32>(id.xy));
+  let tile = tile_at(vec2<i32>(t));
   let spot = spot_of(tile);
-  let to = soft_of(tile, 0u);
+  glow[spot + 10u] = bitcast<u32>(NOBODY_THERE);
   if (glow_word(spot + 11u) == 0u) {
-    glow[to + 7u] = 0u;
     return;
   }
-  let begin = begin_of(id.xy, view.count, glow_triple(spot), opened_out(glow_word(spot + 3u)), opened_out(glow_word(spot + 7u)));
+  let begin = begin_of(t, view.count, glow_triple(spot), opened_out(glow_word(spot + 3u)), opened_out(glow_word(spot + 7u)));
   let met = follow_one(begin.place, begin.way, begin.least);
   glow[spot + 9u] = bitcast<u32>(met.plain);
-  glow[spot + 10u] = bitcast<u32>(-1.0);
-  var came = met.light;
-  // Of every fourth tile the way goes on from there, and of each that comes to a place of which nothing is known: what comes back
-  // tells those that meet the same place later.
-  if (met.there && (!met.known || ((id.x + 2u * id.y + view.count) & 3u) == 0u)) {
-    let further = go_further(met);
-    learn(met.place, met.face, further.light * (0.5 * TURN));
-    glow[spot + 10u] = bitcast<u32>(further.plain);
-    if (!met.known) {
-      came += met.color * further.light;
-    }
+  bring(tile, begin.way, met.light * (0.5 * TURN), 1.0);
+  if (met.there) {
+    glow[spot + 10u] = bitcast<u32>(select(NEW_THERE, KNOWN_THERE, met.known));
+    // For whoever goes on from there.
+    let to = soft_of(tile, 1u);
+    glow[to] = bitcast<u32>(met.place.x);
+    glow[to + 1u] = bitcast<u32>(met.place.y);
+    glow[to + 2u] = bitcast<u32>(met.place.z);
+    glow[to + 3u] = folded(met.face);
+    glow[to + 4u] = pack2x16float(met.color.xy);
+    glow[to + 5u] = pack2x16float(vec2<f32>(met.color.z, 0.0));
   }
-  // Straight out counts for more, and is more often: each counts the same.
-  let light = came * (0.5 * TURN);
-  let lean = begin.way * brightness(light);
+}
+// Straight out counts for more, and is more often: each counts the same.
+fn bring(tile: u32, way: vec3<f32>, light: vec3<f32>, many: f32) {
+  let to = soft_of(tile, 0u);
+  let lean = way * brightness(light);
   glow[to + 4u] = pack2x16float(min(light.xy, vec2<f32>(6e4)));
   glow[to + 5u] = pack2x16float(vec2<f32>(min(light.z, 6e4), clamp(lean.x, -6e4, 6e4)));
   glow[to + 6u] = pack2x16float(clamp(lean.yz, vec2<f32>(-6e4), vec2<f32>(6e4)));
-  glow[to + 7u] = bitcast<u32>(1.0);
+  glow[to + 7u] = bitcast<u32>(many);
+}
+
+// One way of four goes on from the place that it met: the first that came to one of which nothing is known, or each in its turn. What
+// comes back tells those that meet the same place later.
+@compute @workgroup_size(8, 8)
+fn further(@builtin(global_invocation_id) id: vec3<u32>) {
+  var own = vec2<u32>(0u);
+  var most = NOBODY_THERE;
+  for (var k = 0u; k < 4u; k++) {
+    let t = one_of(id.xy, (k + view.count / 2u) & 3u, view.count);
+    if (any(t >= view.tiles)) {
+      continue;
+    }
+    let told = glow_number(spot_of(tile_at(vec2<i32>(t))) + 10u);
+    if (told != NOBODY_THERE && (most == NOBODY_THERE || told < most)) {
+      own = t;
+      most = told;
+    }
+  }
+  if (most == NOBODY_THERE) {
+    return;
+  }
+  let tile = tile_at(vec2<i32>(own));
+  let spot = spot_of(tile);
+  let at = soft_of(tile, 1u);
+  let place = glow_triple(at);
+  let face = opened_out(glow_word(at + 3u));
+  let beyond_ = go_further(tile, view.count, place, face);
+  learn(place, face, beyond_.light * (0.5 * TURN));
+  glow[spot + 10u] = bitcast<u32>(beyond_.plain);
+  if (most == NEW_THERE) {
+    let begin = begin_of(own, view.count, glow_triple(spot), opened_out(glow_word(spot + 3u)), opened_out(glow_word(spot + 7u)));
+    let came = glow_at(soft_of(tile, 0u));
+    let color = vec3<f32>(unpack2x16float(glow_word(at + 4u)), unpack2x16float(glow_word(at + 5u)).x);
+    bring(tile, begin.way, came.light + color * beyond_.light * (0.5 * TURN), 1.0);
+  }
 }
 
 // What came of this frame is mixed with what each cell knew. One that nobody has asked for in some time gives its room away.
-const LONG_KNOWN = 256.0;
-const SHORT_KNOWN = 32.0;
+const LONG_KNOWN = 512.0;
+const SHORT_KNOWN = 64.0;
 @compute @workgroup_size(64)
 fn settle_cells(@builtin(global_invocation_id) id: vec3<u32>) {
   if (id.x < BLOCKS_ROOM) {
@@ -397,11 +464,12 @@ fn settle_cells(@builtin(global_invocation_id) id: vec3<u32>) {
   }
   let changed = f32(atomicExchange(&cells[at + 10u], 0u)) / max(f32(atomicExchange(&cells[at + 11u], 0u)), 1.0);
   let long = mix(LONG_KNOWN, SHORT_KNOWN, smoothstep(0.0, 0.05, glow_number(UNREST_AT)));
-  let known = min(min(bitcast<f32>(atomicLoad(&cells[at + 4u])), long), 1.0 / max(changed, 1e-6));
+  let known = min(min(bitcast<f32>(atomicLoad(&cells[at + 4u])), long), 2.0 / max(changed, 1e-6));
   for (var k = 0u; k < 3u; k++) {
     let now = f32(atomicExchange(&cells[at + 6u + k], 0u)) / 4096.0 / many;
     let old = bitcast<f32>(atomicLoad(&cells[at + 1u + k]));
-    atomicStore(&cells[at + 1u + k], bitcast<u32>(mix(old, now, many / (many + known))));
+    // What came of late counts for more, and what came first, when nobody knew much, soon for next to nothing.
+    atomicStore(&cells[at + 1u + k], bitcast<u32>(mix(old, now, 2.0 * many / (2.0 * many + known))));
   }
   atomicStore(&cells[at + 4u], bitcast<u32>(known + many));
 }

@@ -11,12 +11,16 @@ const CELLS = 32;
 const RUNS = 16u;
 
 // The words of the buffer. How many clusters there is room for; how many places in cells were taken; how many clusters the last frame
-// chose; and how many pixels off this world may be. Then of each level the first of its cells, counted from the middle of the world.
+// chose; and how many pixels off this world may be. Then where the eye is, that all levels lie around; and the box that holds all, from
+// its lowest corner to its highest, in 64ths of a metre from a place that is under everything.
 const NEAR_ROOM = 0u;
 const NEAR_NOTES = 1u;
 const NEAR_LAST = 2u;
 const NEAR_OFF = 3u;
-const NEAR_FIRST = 8u;
+const NEAR_EYE = 8u;
+const NEAR_LOW = 12u;
+const NEAR_HIGH = 16u;
+const FAR_UNDER = 1048576.0;
 // Where the list of each cell begins, from one on. A bit for each cell that has one, block after block. What is known of each cluster.
 // Then the lists: the next of it, from one on, and which cluster is there with which of its parts. And the triangles.
 const HEADS = 64u;
@@ -35,9 +39,10 @@ fn near_triple(at: u32) -> vec3<f32> {
 fn cell_size(level: u32) -> f32 {
   return CELL * f32(1u << level);
 }
-fn first_cell(level: u32) -> vec3<i32> {
-  let at = NEAR_FIRST + 4u * level;
-  return bitcast<vec3<i32>>(vec3<u32>(near_word(at), near_word(at + 1u), near_word(at + 2u)));
+// The first of the cells of a level, counted from the middle of the world: by eights, so that the border of each level is one of blocks
+// of the next.
+fn first_cell(level: u32, eye: vec3<f32>) -> vec3<i32> {
+  return vec3<i32>(floor(eye / (8.0 * cell_size(level)) + 0.5)) * 8 - CELLS / 2;
 }
 fn cell_at(level: u32, c: vec3<i32>) -> u32 {
   let own = vec3<u32>(c);

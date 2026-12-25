@@ -371,7 +371,7 @@ fn told_by_tile(c: vec2<i32>, share: f32, place: vec3<f32>, normal: vec3<f32>, w
     return vec4<f32>(0.0);
   }
   let it = glow_at(soft_of(tile_at(c), 0u));
-  if (it.many == 0.0) {
+  if (it.many <= 0.0) {
     return vec4<f32>(0.0);
   }
   let off = abs(dot(it.place - place, normal)) / wide;
@@ -381,6 +381,15 @@ fn told_by_tile(c: vec2<i32>, share: f32, place: vec3<f32>, normal: vec3<f32>, w
 }
 fn from_around(at: vec2<f32>, place: vec3<f32>, normal: vec3<f32>, otherwise: vec3<f32>) -> vec3<f32> {
   let t = at / f32(view.tile) - 0.5;
+  if ((view.flags & STEADY) != 0u) {
+    // One tile by chance, as often as it is near: from many frames that comes to the same. Its neighbour only if it lies elsewhere.
+    let c = at + 5.588238 * f32(view.count % 64u);
+    let one = told_by_tile(vec2<i32>(floor(t + fract(52.9829189 * fract(vec2<f32>(dot(c, vec2<f32>(0.06711056, 0.00583715)), dot(c.yx + 31.0, vec2<f32>(0.06711056, 0.00583715))))))), 1.0, place, normal,
+      2.0 * distance(place, view.eye) * pixel_wide() * f32(view.tile));
+    if (one.w > 0.25) {
+      return one.rgb / one.w;
+    }
+  }
   let c = vec2<i32>(floor(t));
   let part = t - floor(t);
   let wide = 2.0 * distance(place, view.eye) * pixel_wide() * f32(view.tile);

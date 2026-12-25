@@ -17,8 +17,8 @@ fn tell(at: u32, it: Glow) {
 
 // From how many ways something is known at the most, where all is at rest, and where something changed of late: what comes from there
 // by other ways takes some frames more.
-const LONGEST = 64.0;
-const SHORTER = 12.0;
+const LONGEST = 128.0;
+const SHORTER = 24.0;
 // How far off the plane of a place another one may lie and still have the same light, for each metre between them on the screen.
 fn alike(place: vec3<f32>, normal: vec3<f32>, other: Glow, wide: f32) -> f32 {
   let off = abs(dot(other.place - place, normal)) / wide;
@@ -37,7 +37,7 @@ fn go_on_from(@builtin(global_invocation_id) id: vec3<u32>) {
   let to = past_of(tile, 0u);
   let far = glow_number(spot + 11u);
   if (far == 0.0) {
-    glow[to + 7u] = 0u;
+    glow[to + 7u] = bitcast<u32>(-1.0);
     return;
   }
   let came = glow_at(soft_of(tile, 0u));
@@ -58,7 +58,7 @@ fn go_on_from(@builtin(global_invocation_id) id: vec3<u32>) {
         continue;
       }
       let old = glow_at(past_of(tile_at(c), 1u));
-      if (old.many == 0.0) {
+      if (old.many <= 0.0) {
         continue;
       }
       let near_ = select(1.0 - part, part, vec2<bool>((k & 1u) != 0u, (k >> 1u) != 0u));
@@ -90,11 +90,14 @@ fn go_on_from(@builtin(global_invocation_id) id: vec3<u32>) {
     changed += near_.x * near_.y * glow_number(STIR_AT + u32(c.y * blocks.x + c.x));
   }
   // No more of them than have changed by a tenth in all.
-  sum.many = min(sum.many, 0.1 / max(changed, 1e-6));
-  let share = 1.0 / (sum.many + 1.0);
-  sum.light = mix(sum.light, came.light, share);
-  sum.lean = mix(sum.lean, came.lean, share);
-  sum.many += 1.0;
+  sum.many = min(sum.many, 0.2 / max(changed, 1e-6));
+  if (came.many > 0.0) {
+    // What comes later counts for more: it knows more of what goes on from there.
+    let share = 2.0 / (sum.many + 2.0);
+    sum.light = mix(sum.light, came.light, share);
+    sum.lean = mix(sum.lean, came.lean, share);
+    sum.many += 1.0;
+  }
   tell(to, sum);
 }
 
@@ -112,8 +115,8 @@ fn smoother(t: vec2<i32>, step: i32, which: u32) {
     own = glow_at(soft_of(tile, which));
   }
   let to = soft_of(tile, select(1u - which, 0u, which == 2u));
-  if (own.many == 0.0) {
-    glow[to + 7u] = 0u;
+  if (own.many < 0.0) {
+    glow[to + 7u] = bitcast<u32>(-1.0);
     return;
   }
   let wide = 2.0 * distance(own.place, view.eye) * pixel_wide() * f32(view.tile) * f32(step);
@@ -132,7 +135,7 @@ fn smoother(t: vec2<i32>, step: i32, which: u32) {
     } else {
       other = glow_at(soft_of(tile_at(c), which));
     }
-    if (other.many == 0.0) {
+    if (other.many <= 0.0) {
       continue;
     }
     let near_ = 1.0 / f32(1 + abs(off.x)) / f32(1 + abs(off.y));
@@ -142,7 +145,9 @@ fn smoother(t: vec2<i32>, step: i32, which: u32) {
     lean += other.lean * share;
     all_ += share;
   }
-  tell(to, Glow(own.place, own.normal, light / all_, lean / all_, own.many));
+  // One that nothing came to yet has it from those around.
+  let one = 1.0 / max(all_, 1e-20);
+  tell(to, Glow(own.place, own.normal, light * one, lean * one, max(own.many, min(all_, 0.5))));
 }
 @compute @workgroup_size(8, 8)
 fn smooth_one(@builtin(global_invocation_id) id: vec3<u32>) {
