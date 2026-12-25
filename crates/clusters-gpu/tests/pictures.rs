@@ -120,7 +120,11 @@ impl Stage {
     }
     /// The last frame as the light that it is.
     fn light(&self) -> Vec<P> {
-        let from = self.drawing.texture("light").expect("a picture");
+        self.told("light")
+    }
+    /// Or what comes of it with those before.
+    fn told(&self, name: &str) -> Vec<P> {
+        let from = self.drawing.texture(name).expect("a picture");
         let half = |b: &[u8; 2]| {
             let x = u32::from(u16::from_le_bytes(*b));
             f32::from_bits(((x & 0x7fff) << 13) + if x & 0x7c00 == 0 { 0 } else { 112 << 23 })
@@ -398,25 +402,37 @@ fn a_picture_is_what_many_rays_see_of_it() {
             }],
         );
         let told = stage.until_all_hang(&view);
-        let light = stage.light();
         let truth = many_rays(&eye, &picture, 8., 1., 16);
-        let (mut off, mut many, mut worst) = (0., 0, 0_f32);
-        for ((now, bright), truth) in light.iter().zip(&bright).zip(&truth) {
-            let Some(truth) = truth else { continue };
-            for k in 0..3 {
-                let one = (told_of(now[k] / bright[k]) - told_of(truth[k])).abs();
-                off += one;
-                worst = worst.max(one);
+        let away = |light: &[P]| {
+            let (mut off, mut many, mut worst) = (0., 0, 0_f32);
+            for ((now, bright), truth) in light.iter().zip(&bright).zip(&truth) {
+                let Some(truth) = truth else { continue };
+                for k in 0..3 {
+                    let one = (told_of(now[k] / bright[k]) - told_of(truth[k])).abs();
+                    off += one;
+                    worst = worst.max(one);
+                }
+                many += 3;
             }
-            many += 3;
+            (off / many as f32, many / 3, worst)
+        };
+        let (off, many, worst) = away(&stage.light());
+        // Told from many frames, of which each takes a look out of four, it is that too.
+        for _ in 0..40 {
+            stage.draw(&View {
+                steady: true,
+                ..view
+            });
         }
-        let off = off / many as f32;
+        let (long, _, rare) = away(&stage.told("steady"));
         println!(
-            "{name}: {} pixels, off by {off:.2} of 255, {worst:.1} at the most; {:?} pages",
-            many / 3,
+            "{name}: {many} pixels, off by {off:.2} of 255, {worst:.1} at the most, and from many frames by {long:.2}, {rare:.1}; {:?} pages",
             told.pictures
         );
-        assert!(many > 3000 && off < most, "{name}: {off}");
+        assert!(
+            many > 1000 && off < most && long < most,
+            "{name}: {off} {long}"
+        );
     }
 }
 

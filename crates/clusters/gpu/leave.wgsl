@@ -76,7 +76,10 @@ fn leave(@builtin(global_invocation_id) id: vec3<u32>) {
   let normal = normalize(na.xyz * na.w * part.x + nb.xyz * nb.w * part.y + nc.xyz * nc.w * part.z + 1e-6 * face);
   let before = put(things[it.thing].before, a * part.x + b * part.y + c * part.z);
   let then_ = view.before * vec4<f32>(before, 1.0);
-  let uv = then_.xy / max(then_.w, 1e-6) * vec2<f32>(0.5, -0.5) + 0.5;
+  // How many pixels it has gone since. That a frame was put aside is no way that anything went: at rest it is nothing, to the last bit but
+  // a few, and a tile goes on from itself alone.
+  let was = (then_.xy / max(then_.w, 1e-6) * vec2<f32>(0.5, -0.5) + 0.5) * vec2<f32>(view.size) - view.aside.zw;
+  let moved = clamp(p - view.aside.xy - was, vec2<f32>(-6e4), vec2<f32>(6e4));
   put_four(to, vec4<u32>(bitcast<vec3<u32>>(place), folded(normal)));
   put_four(to + 4u, vec4<u32>(bitcast<vec3<u32>>(before), folded(face)));
   var goes = vec4<f32>(0.0);
@@ -89,7 +92,7 @@ fn leave(@builtin(global_invocation_id) id: vec3<u32>) {
       goes = vec4<f32>(goes.xyz - 2.0 * below * face, goes.w);
     }
   }
-  // Where it was on the screen; which way light is looked for from there, if the tile has its turn, and by how much that counts; and how
+  // How far it has gone on the screen; which way light is looked for from there, if the tile has its turn, and by how much that counts; and how
   // far away it is, or nothing where nobody is seen.
-  put_four(to + 8u, vec4<u32>(pack2x16float(select(vec2<f32>(-1.0), uv, then_.w > 0.0)), folded(goes.xyz), bitcast<u32>(goes.w), bitcast<u32>(max(far * length(way), 1e-3))));
+  put_four(to + 8u, vec4<u32>(pack2x16float(select(vec2<f32>(6e4), moved, then_.w > 0.0)), folded(goes.xyz), bitcast<u32>(goes.w), bitcast<u32>(max(far * length(way), 1e-3))));
 }

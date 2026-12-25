@@ -111,7 +111,7 @@ export interface Thing {
   surface: number;
   /** The first three rows of its matrix: a turn and a scale that is the same all ways, and in the fourth of each where it is. */
   rows: ArrayLike<number>;
-  /** The same in the frame before. Default: what this thing of the list was told to be last. */
+  /** The same in the frame before. Default: where this thing stood in the last encoded frame. */
   before?: ArrayLike<number>;
   /** The scale of `rows` (default 1). */
   scale?: number;

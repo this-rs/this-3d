@@ -1,7 +1,7 @@
 {
  "edition": 1,
  "apart": 256,
- "ways": 57600,
+ "ways": 46000,
  "deepest": 12,
  "lists": {"nodes, even steps":"nodes","nodes, odd steps":"nodes","nodes, later":"nodes","clusters":"clusters","clusters, later":"clusters"},
  "drawn": {"drawn":"visible","drawn, later":"visible"},
@@ -31,8 +31,8 @@
   "atlas": {"words":16384,"each":"pages"},
   "casts": {"words":20,"each":"casts"},
   "lamps": {"words":14440,"each":"lamps","head":16},
-  "near": {"words":624,"each":"near","head":236608},
-  "glow": {"words":5376004,"if":"near"},
+  "near": {"words":624,"each":"near","head":236608,"twice":true},
+  "glow": {"words":6424580,"if":"near"},
   "cells": {"words":1257476,"if":"near"}},
  "sheets": {"shadows":{"format":"r32uint","wide":128,"across":32,"each":"pages"},"colors":{"format":"rgba8unorm-srgb","wide":144,"each":"leaves","levels":2},"bumps":{"format":"rgba8unorm","wide":144,"each":"leaves","levels":2},"hollows":{"format":"r8unorm","wide":72,"each":"leaves","levels":1}},
  "hang": {"most":32,"wide":432,"high":144,"program":"lay_out","groups":[18,18],"binds":{"0":"arrived","1":"laid"},"bytes":313344,"parts":[{"sheet":"colors","level":0,"at":0,"row":768,"wide":144},{"sheet":"bumps","level":0,"at":110592,"row":768,"wide":144},{"sheet":"colors","level":1,"at":221184,"row":512,"wide":72},{"sheet":"bumps","level":1,"at":258048,"row":512,"wide":72},{"sheet":"hollows","level":0,"at":294912,"row":256,"wide":72}]},
@@ -137,13 +137,13 @@
    {"program":"burn","indirect":{"buffer":"casting","offset":0,"size":32},"binds":{"0":{"buffer":"casts"},"1":{"buffer":"casting","offset":0,"size":32},"3":{"buffer":"atlas"}}},
    {"program":"lay","indirect":{"buffer":"fresh pages","offset":0,"size":32},"binds":{"2":{"buffer":"pages"},"3":{"buffer":"atlas"},"4":{"sheet":"shadows"}}}]},
   {"name": "near, choose", "if": "near", "compute": [
-   {"program":"begin_near","groups":[925],"binds":{"4":{"buffer":"near"}}},
-   {"program":"stand_near","times":"things","by":64,"binds":{"0":{"buffer":"lists"},"2":{"buffer":"near, even","offset":0,"size":32},"4":{"buffer":"near"}}},
-   {"program":"descend_near","indirect":{"buffer":"near, even","offset":0,"size":32},"binds":{"0":{"buffer":"lists"},"1":{"buffer":"near, even","offset":0,"size":32},"2":{"buffer":"near, odd","offset":0,"size":32},"3":{"buffer":"near, clusters","offset":0,"size":32},"4":{"buffer":"near"}}},
-   {"program":"descend_near","indirect":{"buffer":"near, odd","offset":0,"size":32},"binds":{"0":{"buffer":"lists"},"1":{"buffer":"near, odd","offset":0,"size":32},"2":{"buffer":"near, even","offset":256,"size":32},"3":{"buffer":"near, clusters","offset":0,"size":32},"4":{"buffer":"near"}}},
-   {"program":"choose_near","indirect":{"buffer":"near, clusters","offset":0,"size":32},"binds":{"0":{"buffer":"lists"},"1":{"buffer":"near, clusters","offset":0,"size":32},"2":{"buffer":"lumps","offset":0,"size":32},"4":{"buffer":"near"}}}]},
-  {"name": "near, unfold", "if": "near", "compute": [
-   {"program":"unfold","indirect":{"buffer":"lumps","offset":0,"size":32},"binds":{"0":{"buffer":"near"},"1":{"buffer":"lumps","offset":0,"size":32},"2":{"buffer":"matters"},"3":{"buffer":"leaves"}}}]},
+   {"program":"begin_near","groups":[925],"binds":{"4":{"buffer":"near","next":true}}},
+   {"program":"stand_near","times":"things","by":64,"binds":{"0":{"buffer":"lists"},"2":{"buffer":"near, even","offset":0,"size":32},"4":{"buffer":"near","next":true}}},
+   {"program":"descend_near","indirect":{"buffer":"near, even","offset":0,"size":32},"binds":{"0":{"buffer":"lists"},"1":{"buffer":"near, even","offset":0,"size":32},"2":{"buffer":"near, odd","offset":0,"size":32},"3":{"buffer":"near, clusters","offset":0,"size":32},"4":{"buffer":"near","next":true}}},
+   {"program":"descend_near","indirect":{"buffer":"near, odd","offset":0,"size":32},"binds":{"0":{"buffer":"lists"},"1":{"buffer":"near, odd","offset":0,"size":32},"2":{"buffer":"near, even","offset":256,"size":32},"3":{"buffer":"near, clusters","offset":0,"size":32},"4":{"buffer":"near","next":true}}},
+   {"program":"choose_near","indirect":{"buffer":"near, clusters","offset":0,"size":32},"binds":{"0":{"buffer":"lists"},"1":{"buffer":"near, clusters","offset":0,"size":32},"2":{"buffer":"lumps","offset":0,"size":32},"4":{"buffer":"near","next":true}}}]},
+  {"name": "near, unfold", "if": "unfold", "compute": [
+   {"program":"unfold","times":"lumps","binds":{"0":{"buffer":"near","next":true},"1":{"buffer":"lumps","offset":0,"size":32},"2":{"buffer":"matters"},"3":{"buffer":"leaves"}}}]},
   {"name": "light, follow", "if": "bounced", "compute": [
    {"program":"leave","times":"tiles","by":8,"binds":{"0":{"buffer":"drawn"},"1":{"texture":"seen"},"2":{"texture":"depth"},"3":{"buffer":"glow"},"4":{"buffer":"cells"}}},
    {"program":"set_walks","times":"tiles","by":[8,4],"binds":{"0":{"buffer":"near"},"4":{"buffer":"glow"},"5":{"buffer":"cells"}}},

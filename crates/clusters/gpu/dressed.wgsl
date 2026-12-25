@@ -19,7 +19,7 @@ fn bump_of(told: vec4<f32>) -> vec4<f32> {
   let n = told.xy * 2.0 - 1.0;
   return vec4<f32>(vec3<f32>(n, sqrt(max(1.0 - dot(n, n), 0.0))) * told.z, told.w);
 }
-fn dressed(plain: Matter, laid: Laid) -> Dressed {
+fn dressed(plain: Matter, laid: Laid, pixel: vec2<u32>) -> Dressed {
   var out = Dressed(plain, vec3<f32>(0.0, 0.0, 1.0), 1.0, 1.0);
   if (!is_dressed(plain.sides)) {
     return out;
@@ -60,14 +60,16 @@ fn dressed(plain: Matter, laid: Laid) -> Dressed {
   let blur = log2(max(view.limits.y * wide, 1.0));
   var color = vec4<f32>(0.0);
   var bump = vec4<f32>(0.0);
-  for (var k = 0u; k < 4u * many; k++) {
+  // Of a picture that is told from many frames each one takes a look out of four, beside those of the pixels around: that comes to the same.
+  let some = select(1u, 4u, (view.flags & STEADY) != 0u);
+  for (var k = (pixel.x + 2u * pixel.y + view.count) % some; k < 4u * many; k += some) {
     let off = step * (f32(k >> 1u) + 0.5 - f32(many)) + select(-aside, aside, (k & 1u) != 0u);
     let at = (corner + clamp(spot.at + off, vec2<f32>(1.0), vec2<f32>(LEAF_WIDE - 1.0))) / (2.0 * LEAF_WIDE);
     color += textureSampleLevel(colors, levels, at, layer, blur);
     bump += bump_of(textureSampleLevel(bumps, levels, at, layer, blur));
   }
-  color /= f32(4u * many);
-  bump /= f32(4u * many);
+  color *= f32(some) / f32(4u * many);
+  bump *= f32(some) / f32(4u * many);
   out.matter.color *= color.rgb;
   out.matter.metal *= color.a;
   out.matter.roughness *= bump.a;

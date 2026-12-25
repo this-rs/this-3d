@@ -527,7 +527,7 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
     let at_a = corner_laid(it, mesh, v.x);
     let at_b = corner_laid(it, mesh, v.y);
     let at_c = corner_laid(it, mesh, v.z);
-    worn = dressed(plain, laid_at(mat3x2<f32>(at_a, at_b, at_c), part, part_x, part_y));
+    worn = dressed(plain, laid_at(mat3x2<f32>(at_a, at_b, at_c), part, part_x, part_y), vec2<u32>(at.xy));
     let edge_b = turned(rows, b.own - a.own);
     let edge_c = turned(rows, c.own - a.own);
     if ((it.how & LAID_SO) != 0u) {
