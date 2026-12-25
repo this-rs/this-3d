@@ -8,14 +8,16 @@ import {DirectionalLight} from '@babylonjs/core/Lights/directionalLight.js';
 import {HemisphericLight} from '@babylonjs/core/Lights/hemisphericLight.js';
 import {PBRMaterial} from '@babylonjs/core/Materials/PBR/pbrMaterial.js';
 import {Mesh} from '@babylonjs/core/Meshes/mesh.js';
+import {CascadedShadowGenerator} from '@babylonjs/core/Lights/Shadows/cascadedShadowGenerator.js';
 import {Buffer, VertexBuffer} from '@babylonjs/core/Buffers/buffer.js';
 import '@babylonjs/core/Meshes/thinInstanceMesh.js';
+import '@babylonjs/core/Lights/Shadows/shadowGeneratorSceneComponent.js';
 import '@babylonjs/core/Engines/WebGPU/Extensions/index.js';
 import {BoundingInfo} from '@babylonjs/core/Culling/boundingInfo.js';
-import {FAR, FOV, NEAR, fence, lights} from './scene.js';
+import {CASCADES, FAR, FOV, NEAR, SHADOWS, TEXELS, fence, lights} from './scene.js';
 
-/** Babylon, through WebGL or through WebGPU: one mesh with thin instances for each level of each surface. */
-export async function open(canvas, {surfaces}, batches, {webgpu}) {
+/** Babylon, through WebGL or through WebGPU: one mesh with thin instances for each level of each surface, and its own cascades. */
+export async function open(canvas, {surfaces}, batches, {webgpu, shadow, sunlight, bias = 0.02}) {
   let engine;
   if (webgpu) {
     engine = new WebGPUEngine(canvas, {antialias: false, powerPreference: 'high-performance'});
@@ -29,7 +31,14 @@ export async function open(canvas, {surfaces}, batches, {webgpu}) {
   const camera = new FreeCamera('eye', Vector3.Zero(), scene);
   Object.assign(camera, {fov: FOV * Math.PI / 180, minZ: NEAR, maxZ: FAR});
   const sun = new DirectionalLight('sun', new Vector3(...lights.sun.map(x => -x)), scene);
-  sun.diffuse = color(lights.sunlight);
+  sun.diffuse = color(sunlight);
+  let cascades = null;
+  if (shadow) {
+    sun.position = new Vector3(...lights.sun).scale(200);
+    cascades = new CascadedShadowGenerator(TEXELS, sun, undefined, camera);
+    Object.assign(cascades, {numCascades: CASCADES, shadowMaxZ: SHADOWS, lambda: 0.7, depthClamp: true, usePercentageCloserFiltering: true, bias: 0.001, normalBias: bias});
+    cascades.splitFrustum();
+  }
   const sky = new HemisphericLight('sky', new Vector3(0, 1, 0), scene);
   sky.diffuse = color(lights.above);
   sky.groundColor = color(lights.below);
@@ -46,6 +55,7 @@ export async function open(canvas, {surfaces}, batches, {webgpu}) {
     mesh.material = material;
     mesh.alwaysSelectAsActiveMesh = true;
     mesh.doNotSyncBoundingInfo = true;
+    if (cascades) { cascades.addShadowCaster(mesh); mesh.receiveShadows = true; }
     const own = new Float32Array(matrices.length);
     mesh.thinInstanceSetBuffer('matrix', own, 16, false);
     return {mesh, own};

@@ -6,6 +6,8 @@ const unit = a => a.map(x => x / Math.hypot(...a));
 
 export const lights = {sun: unit([0.42, 0.62, 0.66]), sunlight: [1.15, 1.02, 0.84], above: [0.30, 0.38, 0.52], below: [0.13, 0.11, 0.09]};
 export const FOV = 50, NEAR = 0.05, FAR = 1000;
+/** The shadow of the sun as these engines have it: four maps of so many texels on a side, over so many metres ahead of the eye. */
+export const CASCADES = 4, TEXELS = 2048, SHADOWS = 200;
 
 export async function load(folder) {
   const [field, surfaces] = await Promise.all(['field.json', 'levels.json'].map(async name => (await fetch(folder + name)).json()));
@@ -48,7 +50,7 @@ export function step(walk, share) {
 /**
  * For each surface and each level of it, the matrices (column after column) of the things that are in view and that this level
  * may stand for: the coarsest that is no more than a pixel off at the point of the thing that is nearest to the eye. With
- * `whole`, always the first.
+ * `whole`, always the first. With `cast`, those too that are out of view and whose shadow could fall into it.
  */
 export function chooser({field, surfaces}) {
   const things = field.things.map(({surface, rows: r, scale}) => {
@@ -58,7 +60,9 @@ export function chooser({field, surfaces}) {
       matrix: [r[0], r[4], r[8], 0, r[1], r[5], r[9], 0, r[2], r[6], r[10], 0, r[3], r[7], r[11], 1]};
   });
   const batches = surfaces.map((surface, s) => surface.levels.map(() => ({matrices: new Float32Array(16 * things.filter(thing => thing.surface === s).length), count: 0})));
-  return ({eye, at}, width, height, whole = false) => {
+  // How far a shadow falls at the most: from the top of a thing down to the lowest ground.
+  const lowest = Math.min(...things.map(({center}) => center[1])) - 2;
+  return ({eye, at}, width, height, whole = false, cast = false) => {
     const back = unit([0, 1, 2].map(k => eye[k] - at[k])), right = unit(cross([0, 1, 0], back)), top = cross(back, right);
     const tall = Math.tan(FOV * Math.PI / 360), wide = tall * width / height, focal = height / 2 / tall;
     // Inwards, from the sides of what is seen.
@@ -70,7 +74,8 @@ export function chooser({field, surfaces}) {
     let triangles = 0;
     for (const {surface, scale, radius, center, matrix} of things) {
       const to = [0, 1, 2].map(k => center[k] - eye[k]);
-      if (sides.some(side => sum(side, to) < -radius)) continue;
+      const long = cast ? (center[1] + radius - lowest) / lights.sun[1] : 0;
+      if (sides.some(side => sum(side, to) - Math.min(0, long * sum(side, lights.sun)) < -radius)) continue;
       const far = Math.max(NEAR, Math.hypot(...to) - radius), {levels} = surfaces[surface];
       let k = 0;
       if (!whole) while (k + 1 < levels.length && levels[k + 1].far * scale * focal <= far) k++;
