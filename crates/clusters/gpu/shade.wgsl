@@ -499,11 +499,12 @@ fn from_around(at: vec2<f32>, place: vec3<f32>, normal: vec3<f32>, mirror: vec3<
   if (sum.share <= 0.25) {
     // It lies elsewhere, or a single frame has to do: all four around.
     sum = Around(vec3<f32>(0.0), vec3<f32>(0.0), 0.0);
-    for (var k = 0u; k < 4u; k++) {
-      let off = vec2<f32>(vec2<u32>(k & 1u, k >> 1u));
-      let near_ = 1.0 - abs(floor(t) + off - t);
-      sum = both(sum, told_by_tile(vec2<i32>(floor(t) + off), near_.x * near_.y, place, normal, mirror, wide));
-    }
+    let first = vec2<i32>(floor(t));
+    let part = t - floor(t);
+    sum = told_by_tile(first, (1.0 - part.x) * (1.0 - part.y), place, normal, mirror, wide);
+    sum = both(sum, told_by_tile(first + vec2<i32>(1, 0), part.x * (1.0 - part.y), place, normal, mirror, wide));
+    sum = both(sum, told_by_tile(first + vec2<i32>(0, 1), (1.0 - part.x) * part.y, place, normal, mirror, wide));
+    sum = both(sum, told_by_tile(first + vec2<i32>(1, 1), part.x * part.y, place, normal, mirror, wide));
   }
   if (sum.share == 0.0) {
     return Around(otherwise, otherwise, 0.0);
