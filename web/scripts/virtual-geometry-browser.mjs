@@ -4,10 +4,10 @@
 // left out, one in two hundred may be drawn by one of them alone. It has no pixel, or it would show in the picture. A picture that is
 // told from many frames is the same in both too, whether all of the screen is drawn each time or a quarter of it.
 //
-//   node scripts/virtual-geometry-browser.mjs [blink] [gecko] [webkit] [--gpu] [--native=frames] [--surfaces=folder]
+//   node scripts/virtual-geometry-browser.mjs [blink] [gecko] [webkit] [--gpu] [--few] [--native=frames] [--surfaces=folder]
 //
 // Rust draws first, natively (`crates/clusters-gpu/examples/frames.rs`), and the page is given what came of it. `--gpu` refuses a
-// software rasteriser; without it a software one does, on both sides.
+// software rasteriser; without it a software one does, on both sides. `--few` looks from two places, and goes on one walk.
 import {execFileSync} from 'node:child_process';
 import {createReadStream, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -17,7 +17,7 @@ import {virtualView} from '../src/virtual-geometry.js';
 import {openDisplay, openEngine} from './support/engines.mjs';
 import {homemade} from './support/homemade.mjs';
 
-const root = fileURLToPath(new URL('..', import.meta.url)), argv = process.argv.slice(2), gpu = argv.includes('--gpu');
+const root = fileURLToPath(new URL('..', import.meta.url)), argv = process.argv.slice(2), gpu = argv.includes('--gpu'), few = argv.includes('--few');
 const names = argv.filter(name => !name.startsWith('--')), said = name => argv.find(own => own.startsWith(`--${name}=`))?.slice(name.length + 3);
 const folder = mkdtempSync(join(tmpdir(), 'this-3d-')), cargo = (...args) => execFileSync('cargo', args, {stdio: ['ignore', 'inherit', 'inherit']});
 const SIZE = [800, 450], SOFTWARE = /swiftshader|llvmpipe|software|basic render/i;
@@ -31,7 +31,7 @@ for (let k = 0; k < 600; k++) {
   things.push({surface: 0, scale: s, rows: [c, 0, d, chance(-28, 28), 0, s, 0, chance(-3, 3), -d, 0, c, chance(-28, 28)], matter: k % 3 ? 0 : 3});
 }
 const looks = [...Array.from({length: 6}, (_, k) => ({eye: [30 * Math.cos(k / 14), 2 + 0.4 * k, 30 * Math.sin(k / 14)], at: [0, 0, 0]})),
-  {eye: [4, 0.5, 3], at: [-3, 0, -4]}, {eye: [3.8, 0.7, 3.1], at: [-3, 0, -4]}, {eye: [12, 60, 40], at: [0, 0, 0]}, {eye: [30, 3, 0], at: [0, 0, 0], error: 4}];
+  {eye: [4, 0.5, 3], at: [-3, 0, -4]}, {eye: [3.8, 0.7, 3.1], at: [-3, 0, -4]}, {eye: [12, 60, 40], at: [0, 0, 0]}, {eye: [30, 3, 0], at: [0, 0, 0], error: 4}].filter((_, k) => !few || k % 6 === 0);
 const lights = {sun: [0.48, 0.64, 0.6, 0.00465], sunlight: [2.4, 2.2, 1.9, 0], above: [0.5, 0.62, 0.85, 0], below: [0.25, 0.22, 0.18, 0], behind: [0.3, 0.42, 0.62, 0]};
 const matters = [{baseColor: [0.42, 0.38, 0.34], roughness: 0.8}, {baseColor: [0.12, 0.2, 0.07], roughness: 0.95}, {baseColor: [0.4, 0.3, 0.2], roughness: 0.7},
   {baseColor: [0.9, 0.6, 0.3], roughness: 0.35, metallic: 1}];
@@ -41,7 +41,7 @@ const lamps = Array.from({length: 40}, (_, k) => ({position: [chance(-26, 26), c
 const scene = {width: SIZE[0], height: SIZE[1], files: ['stone.clus', 'ground.clus'], things, matters, lamps, light: lights, 
   views: looks.map(look => virtualView(look, ...SIZE)).flatMap(view => [{...view, fast: false}, view])};
 // And a walk, of which each frame goes on from the one before.
-for (const share of [1, 0.5]) for (let k = 0; k < 10; k++) {
+for (const share of few ? [0.5] : [1, 0.5]) for (let k = 0; k < 10; k++) {
   const turn = 0.4 + 0.003 * k;
   scene.views.push({...virtualView({eye: [14 * Math.cos(turn), 2.5, 14 * Math.sin(turn)], at: [0, 0, 0]}, ...SIZE), steady: true, share, environment: {sky: {mode: 'procedural', sunDirection: [0.48, 0.64, 0.6], turbidity: 4},
     fog: {mode: 'exp2', color: [0.4, 0.45, 0.55], density: 0.02}, exposure: 0.7, toneMapping: share < 1 ? 'aces' : 'agx'}});
@@ -155,7 +155,7 @@ for (const engine of names.length ? names : ['blink']) {
     const wrong = [], word = JSON.stringify;
     for (const [k, {counts, steady, twice, only, covered, same, most, over}] of told.entries()) {
       if (steady) {
-        if (!scene.views[k + 1]?.steady || scene.views[k + 1].share !== scene.views[k].share) console.log(`${browser.version} (${name}), frame ${k % 10 + 1} of a walk, ${scene.views[k].share} of each side drawn: `
+        if (!scene.views[k + 1]?.steady || scene.views[k + 1].share !== scene.views[k].share) console.log(`${browser.version} (${name}), frame ${(k - 2 * looks.length) % 10 + 1} of a walk, ${scene.views[k].share} of each side drawn: `
           + `${steady.mean.toFixed(3)} of 255 apart on the average, more than 16 at ${(100 * steady.over).toFixed(3)} % of the pixels`);
         if (steady.mean > 0.3 || steady.over > 0.003) wrong.push(`view ${k}: another picture after some frames: ${word(steady)}`);
         continue;

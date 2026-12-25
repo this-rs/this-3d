@@ -26,11 +26,13 @@ await drawing.ready();
 drawing.resize(canvas.width, canvas.height);
 drawing.make([{baseColor: [0.42, 0.38, 0.34], roughness: 0.9}]);
 drawing.stand([{surface: 0, rows: [1, 0, 0, 0,  0, 1, 0, 0,  0, 0, 1, -40]}]);         // the first three rows of a matrix
+drawing.shine([{position: [0, 3, -4], color: [1, 0.7, 0.4], intensity: 20, distance: 12, radius: 0.05, castsShadow: true}]);   // all the lamps
 
 const lights = {sun: [0.48, 0.64, 0.6, 0], sunlight: [2.4, 2.2, 1.9, 0], above: [0.5, 0.62, 0.85, 0], below: [0.25, 0.22, 0.18, 0]};
 const view = virtualView({eye: [0, 2, 8], at: [0, 1, 0]}, canvas.width, canvas.height);
 const encoder = device.createCommandEncoder();
-drawing.draw(encoder, {...lights, ...view, steady: true}, context.getCurrentTexture().createView());
+const environment = {sky: {mode: 'procedural', sunDirection: [0.48, 0.64, 0.6]}, fog: {mode: 'exp2', color: [0.6, 0.7, 0.85], density: 0.004}, toneMapping: 'agx'};
+drawing.draw(encoder, {...lights, ...view, environment, steady: true}, context.getCurrentTexture().createView());
 device.queue.submit([encoder.finish()]);                                                // and so for each frame
 ```
 
@@ -58,6 +60,17 @@ writes them, and any server of files shows the page.
   the nearest grain to the horizon, and its edge is as soft as the sun is wide and as what casts it
   is far. It is drawn once: a frame draws again what comes into sight, and where something moved.
   What was kept is, to the last bit, what would be drawn anew.
+- **So is that of each of up to 576 lamps**, points and cones as a scene has them, 256 unless `rooms`
+  says otherwise. No lamp that reaches a place is left out there, and each may cast a shadow whose
+  edge is as soft as the lamp is wide. A lamp is known by its place in the list: one that does not move keeps
+  its shadow, and one that does has it drawn again, with what stands in its light and nothing else.
+- **What is too much for a frame waits for the next ones.** Half as many pages of the shadows are drawn
+  at once as the frame had no room for, and a quarter more each time it has. Until its own is there a pixel looks at
+  a coarser one. After some frames it is, to the last bit, what one with room for all draws at once;
+  `tell().shadow.waiting` says how many are still to come.
+- **The sky, the fog and the tones are those of a scene** ([environment](scene-environment.md)): a slope of colours or the light of
+  a sun in the air, a fog by how far or by the square of it, exposure and five curves, as the
+  [tracer](hybrid-optics.md) has them.
 - **A picture told from many frames**, if `steady` is asked for. Each frame looks at another place within
   its pixels and goes on from what was seen before, looked for where it was. Edges are smooth, what is
   smaller than a pixel stays where it is, and what goes by leaves nothing behind: neither of itself nor
@@ -102,6 +115,18 @@ steps of 2⁻¹⁷ m. A pixel looks at 4 × 4 texels, each held to the plane of 
 there. For a sun that is no point it first looks three levels coarser at how far above it is what stands
 in the way, and then at the level where the edge is four texels wide. Where the atlas is too small
 for all pages, all is told a level coarser, until it is large enough.
+
+**The lamps**. The view is cut in 16 × 9 × 24 parts, that get longer the further they are, and each has a bit
+for each lamp that may light something in it: a pixel only looks at those of its own part. Around a
+lamp the world is told on the six faces of a cube, each in nine levels, from 3,840 texels across to 15, and their pages lie
+in the same atlas as those of the sun, are asked for in the same way and drawn by the same programs. Of
+each texel what is kept is how near to the lamp the nearest thing is, as one over that. A triangle that begins behind a lamp is cut where it
+passes it. What reaches a place is looked up at the level whose texels are as large as a pixel is there,
+and, for a lamp that is no point, first four texels wide how far off what stands in the way is, and then as wide
+as its edge is there.
+
+**The air**. What is behind all things is looked up by the way that a pixel looks; a fog is mixed in by how far
+the thing is, before the picture is smoothed; and exposure and curve come last, as the picture is shown.
 
 **Over time**. A frame is put aside by up to half a pixel, another way each of sixteen times. For each
 pixel of the screen, what was seen before is looked up where it was: by the way that the point has
@@ -202,10 +227,12 @@ leave or come to are within 10 of 255 of what they would be if it had always sto
 - **What stands still in itself.** A thing may move, turn and grow, not bend. Leaves with holes in
   them, glass, and what is seen from both sides are not drawn here: from its back a triangle is not there.
 - **A colour for a matter, no pictures yet.** Places in a picture are kept in the file.
-- **One sun, a sky and a ground.** There are no lamps, the sky is in nobody's shade, and nothing lights
-  its neighbour. What moves is drawn again wherever its box stands in the light, and with the sun itself
-  all moves.
-- **What changes without moving** is only known for the shadow of the sun. A light that goes out, or a
+- **Light does not go on.** Nothing lights its neighbour, and the sky is in nobody's shade: what it gives goes by which way
+  a surface looks. What moves is drawn again wherever its box stands in the light, and with the sun or a lamp itself
+  all that it lights.
+- **Lamps are points and cones.** `radius` makes the edge of a shadow soft, and not the light itself: nothing is
+  lit from the side by a long tube. What is nearer to a lamp than a centimetre casts no shadow.
+- **What changes without moving** is only known for the shadows. A lamp that goes out, or a
   matter that becomes another, is seen to fade for some frames where a picture is `steady`.
 - **All in memory.** A file is loaded whole; nothing comes by parts from the network.
 - **All one scale.** `rows` turns, moves and grows alike all ways.
