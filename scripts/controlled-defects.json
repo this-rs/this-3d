@@ -15775,8 +15775,8 @@
    "issue": 364,
    "why": "The tracer reads across the texture what goes along it.",
    "file": "crates/optics/src/texture.rs",
-   "find": "self.bytes[index(v) * SIZE + index(u)];",
-   "replace": "self.bytes[index(u) * SIZE + index(v)];",
+   "find": "return self.read(index(u, self.width), index(v, self.height));",
+   "replace": "return self.read(index(v, self.width), index(u, self.height));",
    "command": [
     "cargo",
     "test",
@@ -15795,8 +15795,8 @@
    "issue": 364,
    "why": "Beyond the edge of its tile a texture does not start again.",
    "file": "crates/optics/src/texture.rs",
-   "find": "((x - x.floor()) * SIZE as f64) as usize % SIZE;",
-   "replace": "(x.clamp(0., 1.) * SIZE as f64) as usize % SIZE;",
+   "find": "((x - x.floor()) * size as f64) as usize % size;",
+   "replace": "(x.clamp(0., 1.) * size as f64) as usize % size;",
    "command": [
     "cargo",
     "test",
