@@ -43,7 +43,7 @@ const scene = {width: SIZE[0], height: SIZE[1], files: ['stone.clus', 'ground.cl
 // And a walk, of which each frame goes on from the one before.
 for (const share of few ? [0.5] : [1, 0.5]) for (let k = 0; k < 10; k++) {
   const turn = 0.4 + 0.003 * k;
-  scene.views.push({...virtualView({eye: [14 * Math.cos(turn), 2.5, 14 * Math.sin(turn)], at: [0, 0, 0]}, ...SIZE), steady: true, share, environment: {sky: {mode: 'procedural', sunDirection: [0.48, 0.64, 0.6], turbidity: 4},
+  scene.views.push({...virtualView({eye: [14 * Math.cos(turn), 2.5, 14 * Math.sin(turn)], at: [0, 0, 0]}, ...SIZE), steady: true, share, environment: {sky: {mode: 'procedural', sunDirection: [0.48, 0.64, 0.6], turbidity: 12},
     fog: {mode: 'exp2', color: [0.4, 0.45, 0.55], density: 0.02}, exposure: 0.7, toneMapping: share < 1 ? 'aces' : 'agx'}});
 }
 
