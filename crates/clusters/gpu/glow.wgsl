@@ -22,11 +22,12 @@ const UNREST_AT = 2885632u;
 const KEPT_AT = 2885636u;
 const KEPT = 16u;
 // And of each block of eight by four tiles some walkers, that go on from frame to frame: where one is, and what it is across there, or
-// nothing; how many stretches it has come, and for which tile it set out, or none; how far it has come on the way that it goes, if it is
-// not done with it; which way that is; and by how much it counts.
+// nothing; how many stretches it has come, whether it mends the tile that it set out from, and which one that is; how far it has come on the
+// way that it goes, if it is not done with it; which way that is; and by how much it counts.
 const WALK_AT = 3934212u;
 const WALK = 8u;
 const WALKERS = 8u;
+const MENDS = 128u;
 // And the last places that each went on from: where that is, what it is across there; what has come back to it from further on, and how
 // much of what else falls on the last place would; how near what it met first there was; and by how much the way there counted.
 const STOPS_AT = 4065284u;

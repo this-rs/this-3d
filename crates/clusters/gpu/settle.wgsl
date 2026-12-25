@@ -132,7 +132,7 @@ fn smoother(t: vec2<i32>, step: i32, which: u32) -> Glow {
   // What is known from many ways has less need of those that are further off.
   let beside = select(1.0, clamp((48.0 - own.many) / 32.0, 0.0, 1.0), step == 4);
   // Light changes over as much of a surface as what sends it is far away: near a corner over little.
-  let reach = REACH * clamp(sqrt(48.0 / max(own.many, 1.0)), 1.0, 4.0) / max(own.near, 1e-3);
+  let reach = REACH * clamp(sqrt(16.0 / max(own.many, 1.0)), 1.0, 4.0) / max(own.near, 1e-3);
   var light = vec3<f32>(0.0);
   var lean = vec3<f32>(0.0);
   var all_ = 0.0;

@@ -122,7 +122,8 @@ const LONGEST_WALK = 8u;
 // soon as it is far enough behind, or the walk is over, what is known of the last place makes up for the rest, and it is learnt.
 fn tell_walk(id: u32, bare: vec3<f32>, color: vec3<f32>, around: vec4<f32>, worth: f32, place: vec3<f32>, face: vec3<f32>, far: f32, there: bool) {
   let walk = walk_of(id);
-  let come = glow_word(walk + 4u) & 255u;
+  let own = glow_word(walk + 4u);
+  let come = own & (MENDS - 1u);
   let first = stop_of(id, come);
   // How it came there is told already.
   let came = glow_word(first + 10u);
@@ -147,7 +148,7 @@ fn tell_walk(id: u32, bare: vec3<f32>, color: vec3<f32>, around: vec4<f32>, wort
     }
   }
   put_with(walk, place, select(folded(face) | 1u, 0u, over));
-  put_word(walk + 4u, come + 1u);
+  put_word(walk + 4u, (own & ~255u) | (come + 1u));
   put_word(walk + 5u, 0u);
   put_word(stop_of(id, come + 1u) + 10u, bitcast<u32>(worth));
 }
@@ -190,7 +191,7 @@ fn back(@builtin(global_invocation_id) index: vec3<u32>) {
   let lump = select(0u, which >> 8u, there);
   let place = start + way * far;
   let face = across_at(Meeting(far, lump, which & 127u, true, 0u), way);
-  seed = mixed(id + mixed(view.count) + 3u);
+  seed = mixed(select(id, glow_word(walk + 4u), walks) + mixed(view.count + 3u));
   // What falls there from the sun and the lamps and is sent on, as light that falls on whoever is at the other end; or what comes from
   // beyond all things.
   var bare = select(vec3<f32>(0.0), beyond(way) * (0.5 * TURN), which == MET_NOBODY);
@@ -215,8 +216,9 @@ fn back(@builtin(global_invocation_id) index: vec3<u32>) {
   tell_guide(start, way, brightness(falls), select(1u, 8u, !there || around.a > 0.0));
   if (walks) {
     let worth = glow_number(walk + 7u);
-    let tile = glow_word(walk + 4u) >> 8u;
-    if (tile != 0u && there) {
+    let mends = glow_word(walk + 4u);
+    let tile = mends >> 8u;
+    if ((mends & MENDS) != 0u && there) {
       // Whoever met the place that it set out from did not know what lights it: now it is told, as if its tile had its turn again.
       let from_ = kept_of(tile - 1u);
       let two = glow_four(from_ + 12u);
