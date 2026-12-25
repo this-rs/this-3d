@@ -34,42 +34,35 @@ const GUIDE_SUMS = 733188u;
 const LATELY = 32.0;
 const ANYWHERE = 0.5;
 
-// Where the part of the world that a place is in is told, or nowhere: with `make` it is given the room of one that nobody has asked for
-// in some time.
+// Whether there is room at a place for whoever has that name: it is empty, or it is there already.
+fn taken_at(at: u32, name: u32) -> bool {
+  var old = atomicCompareExchangeWeak(&cells[at], 0u, name);
+  // It may fail for no reason.
+  for (var k = 0u; k < 8u && !old.exchanged && old.old_value == 0u; k++) {
+    old = atomicCompareExchangeWeak(&cells[at], 0u, name);
+  }
+  return old.exchanged || old.old_value == name;
+}
+// Where the part of the world that a place is in is told, or nowhere: with `make` it is given room, if there is any.
 fn guide_here(p: vec3<f32>, make: bool) -> u32 {
   let level = WIDER + u32(clamp(floor(log2(max(distance(p, view.eye) * 0.06 / GRAIN, 1.0))), 0.0, 15.0));
   let c = bitcast<vec3<u32>>(vec3<i32>(floor(p / (GRAIN * f32(1u << level)))));
   let h = mixed(c.x + mixed(c.y + mixed(c.z + mixed(level + 77u))));
   let name = mixed(h ^ (c.x * 73856093u) ^ (c.y * 19349663u) ^ (c.z * 83492791u) ^ level) | 1u;
-  var idle = 60u;
-  var free = NOWHERE;
-  for (var k = 0u; k < 4u; k++) {
-    let own = (h + k) % GUIDES_ROOM;
+  // Looked for in eight places, and then, if it is in none of them, given the first that is free.
+  for (var k = 0u; k < select(8u, 16u, make); k++) {
+    let own = (h + (k & 7u)) % GUIDES_ROOM;
     let at = GUIDE_NAMES + 2u * own;
-    let who = atomicLoad(&cells[at]);
-    if (who == name) {
+    var there = atomicLoad(&cells[at]) == name;
+    if (!there && k >= 8u) {
+      there = taken_at(at, name);
+    }
+    if (there) {
       atomicStore(&cells[at + 1u], view.count);
       return GUIDE_AT + GUIDE * own;
     }
-    let since = select(view.count - atomicLoad(&cells[at + 1u]), 0x7fffffffu, who == 0u);
-    if (since > idle) {
-      idle = since;
-      free = own;
-    }
   }
-  if (!make || free == NOWHERE) {
-    return NOWHERE;
-  }
-  let at = GUIDE_NAMES + 2u * free;
-  let old = atomicLoad(&cells[at]);
-  if (!atomicCompareExchangeWeak(&cells[at], old, name).exchanged) {
-    return NOWHERE;
-  }
-  atomicStore(&cells[at + 1u], view.count);
-  for (var k = 0u; k < GUIDE; k += 4u) {
-    put_four(GUIDE_AT + GUIDE * free + k, vec4<u32>(0u));
-  }
-  return GUIDE_AT + GUIDE * free;
+  return NOWHERE;
 }
 // So bright was what came along a way from there, that counts for so many eighths of one. It is summed up, whoever comes first, and told
 // to the next frame.

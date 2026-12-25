@@ -91,6 +91,12 @@ fn unfold(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_ind
         atomicStore(&near[faces + 4u * t + i], told[i]);
       }
     }
+    // A part that has less than eight is looked at as a whole: what stood there before is of another cluster.
+    if (local >= many && local < ((many + 7u) & ~7u)) {
+      for (var i = 0u; i < 4u; i++) {
+        atomicStore(&near[faces + 4u * local + i], 0u);
+      }
+    }
     if (local == 0u) {
       let matter = matters[things[thing].matter + (words[source + 14u] & 0xffffu)];
       for (var i = 0u; i < 3u; i++) {

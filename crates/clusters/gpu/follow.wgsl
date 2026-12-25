@@ -14,14 +14,14 @@ struct Met {
 }
 @group(1) @binding(6) var<storage, read_write> met: Met;
 
-// How many times a way goes on in a frame at the most. A few take much longer than all others, and those would have to wait: a way from a
-// tile goes on when that has its turn again, and any other is given up.
-const PATIENCE = 16u;
+// How much a way may spend in a frame. A few take much longer than all others, and those would have to wait: such a one goes on in the next
+// frame, or when its tile has its turn again.
+const PATIENCE = 40u;
 
-fn leaves(place: vec3<f32>, face: vec3<f32>, way: vec3<f32>) {
+fn leaves(place: vec3<f32>, face: vec3<f32>, way: vec3<f32>, t: f32) {
   // As the clusters that it meets are told more coarsely, it begins as far over the surface as they may be off.
   let foot = foot_at(place);
-  set_out(place + face * foot, way, 0.25 * foot, 1e9, 0.0);
+  set_out(place + face * foot, way, 0.25 * foot, 1e9, t);
 }
 // One that goes on from a place that light came to.
 fn begin_walk(id: u32) -> bool {
@@ -29,7 +29,7 @@ fn begin_walk(id: u32) -> bool {
   if (glow_word(walk + 3u) == 0u) {
     return false;
   }
-  leaves(glow_triple(walk), opened_out(glow_word(walk + 3u)), opened_out(glow_word(walk + 6u)));
+  leaves(glow_triple(walk), opened_out(glow_word(walk + 3u)), opened_out(glow_word(walk + 6u)), glow_number(walk + 5u));
   return true;
 }
 fn begin_again(ways: Ways, id: u32) -> bool {
@@ -60,7 +60,7 @@ fn begin_first(ways: Ways, id: u32) -> bool {
     return true;
   }
   let goes = glow_word(spot + 9u);
-  leaves(place, opened_out(glow_word(spot + 7u)), opened_out(goes));
+  leaves(place, opened_out(glow_word(spot + 7u)), opened_out(goes), 0.0);
   put_with(kept, going.start, goes);
   put_word(kept + 4u, bitcast<u32>(going.least));
   put_four(kept + 12u, vec4<u32>(0u, pack2x16float(vec2<f32>(0.0, glow_number(spot + 10u))), 0u, 0u));
@@ -89,9 +89,9 @@ fn end(ways: Ways, id: u32) {
       atomicAdd(&met.x, 1u);
     }
   } else if (id < ways.walkers) {
-    put_word(walk_of(id) + 3u, 0u);
+    put_word(walk_of(id) + 5u, bitcast<u32>(going.t));
   } else if (id >= ways.before_tiles) {
-    put_four(kept_of(tile_at(vec2<i32>(tile_first(ways, id)))) + 4u, vec4<u32>(bitcast<u32>(going.least), 0u, NOT_DONE, bitcast<u32>(going.from_)));
+    put_four(kept_of(tile_at(vec2<i32>(tile_first(ways, id)))) + 4u, vec4<u32>(bitcast<u32>(going.least), 0u, NOT_DONE, bitcast<u32>(going.t)));
   }
 }
 
@@ -102,7 +102,6 @@ fn follow() {
   // Each is read once by all before some go on alone: there are drivers that would not find it later.
   let begun = glow_word(0u) + atomicLoad(&cells[0]);
   var own = select(NOWHERE, 0u, begun == 0x7fffffffu && view.count == 0u);
-  var many = 0u;
   for (var k = 0u; k < 65536u; k++) {
     for (var i = 0u; i < 4u && own == NOWHERE; i++) {
       let id = atomicAdd(&met.next, 1u);
@@ -111,7 +110,6 @@ fn follow() {
       }
       if (begin(ways, id)) {
         own = id;
-        many = 0u;
       }
     }
     if (own == NOWHERE) {
@@ -120,9 +118,11 @@ fn follow() {
       }
       continue;
     }
-    go_on_together();
-    many++;
-    if (going.done || many == PATIENCE) {
+    go_on_together(PATIENCE);
+    // What was met before the place that it has come to is the first; what lies further on may have something before it.
+    let waits = may_step() && going.spent >= PATIENCE;
+    going.done = going.done || (waits && going.t >= best.far);
+    if (going.done || waits) {
       end(ways, own);
       own = NOWHERE;
     }

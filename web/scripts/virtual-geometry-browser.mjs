@@ -38,12 +38,12 @@ const matters = [{baseColor: [0.42, 0.38, 0.34], roughness: 0.8}, {baseColor: [0
 // Some of them soft, every third a cone, and one that casts no shadow.
 const lamps = Array.from({length: 40}, (_, k) => ({position: [chance(-26, 26), chance(-1.5, 3), chance(-26, 26)], color: [chance(0.3, 1), chance(0.3, 1), chance(0.3, 1)],
   intensity: 30, distance: chance(4, 8), castsShadow: k > 0, radius: k % 4 ? 0 : 0.2, ...k % 3 === 0 && {direction: [chance(-0.5, 0.5), -1, chance(-0.5, 0.5)], angle: 50, penumbra: 0.5}}));
-const scene = {width: SIZE[0], height: SIZE[1], files: ['stone.clus', 'ground.clus'], things, matters, lamps, light: lights, 
+const scene = {width: SIZE[0], height: SIZE[1], files: ['stone.clus', 'ground.clus'], things, matters, lamps, light: lights, rooms: {near: 1 << 12},
   views: looks.map(look => virtualView(look, ...SIZE)).flatMap(view => [{...view, fast: false}, view])};
-// And a walk, of which each frame goes on from the one before.
-for (const share of few ? [0.5] : [1, 0.5]) for (let k = 0; k < 10; k++) {
+// And walks, of which each frame goes on from the one before; in the last one light goes on from what it falls on.
+for (const [share, bounced] of few ? [[0.5, true]] : [[1, false], [0.5, false], [1, true]]) for (let k = 0; k < 10; k++) {
   const turn = 0.4 + 0.003 * k;
-  scene.views.push({...virtualView({eye: [14 * Math.cos(turn), 2.5, 14 * Math.sin(turn)], at: [0, 0, 0]}, ...SIZE), steady: true, share, environment: {sky: {mode: 'procedural', sunDirection: [0.48, 0.64, 0.6], turbidity: 12},
+  scene.views.push({...virtualView({eye: [14 * Math.cos(turn), 2.5, 14 * Math.sin(turn)], at: [0, 0, 0]}, ...SIZE), steady: true, share, bounced, cut: k === 0, environment: {sky: {mode: 'procedural', sunDirection: [0.48, 0.64, 0.6], turbidity: 12},
     fog: {mode: 'exp2', color: [0.4, 0.45, 0.55], density: 0.02}, exposure: 0.7, toneMapping: share < 1 ? 'aces' : 'agx'}});
 }
 
@@ -75,7 +75,7 @@ async function draw(scene) {
   const device = await adapter.requestDevice({requiredLimits: {maxStorageBufferBindingSize, maxBufferSize, maxStorageBuffersPerShaderStage}});
   device.addEventListener('uncapturederror', event => errors.push(event.error.message));
   const file = async name => (await fetch('/' + name)).arrayBuffer(), {width, height} = scene;
-  const drawing = createVirtualGeometry(device, {surfaces: await Promise.all(scene.files.map(file)), format: 'rgba8unorm'});
+  const drawing = createVirtualGeometry(device, {surfaces: await Promise.all(scene.files.map(file)), format: 'rgba8unorm', rooms: scene.rooms});
   await drawing.ready();
   drawing.stand(scene.things);
   drawing.make(scene.matters);
@@ -155,9 +155,10 @@ for (const engine of names.length ? names : ['blink']) {
     const wrong = [], word = JSON.stringify;
     for (const [k, {counts, steady, twice, only, covered, same, most, over}] of told.entries()) {
       if (steady) {
-        if (!scene.views[k + 1]?.steady || scene.views[k + 1].share !== scene.views[k].share) console.log(`${browser.version} (${name}), frame ${(k - 2 * looks.length) % 10 + 1} of a walk, ${scene.views[k].share} of each side drawn: `
+        const {share, bounced} = scene.views[k], most = bounced ? 0.3 : 0.15;
+        if ((k - 2 * looks.length) % 10 === 9) console.log(`${browser.version} (${name}), frame 10 of a walk, ${share} of each side drawn${bounced ? ', light goes on' : ''}: `
           + `${steady.mean.toFixed(3)} of 255 apart on the average, more than 16 at ${(100 * steady.over).toFixed(3)} % of the pixels`);
-        if (steady.mean > 0.15 || steady.over > 0.0005) wrong.push(`view ${k}: another picture after some frames: ${word(steady)}`);
+        if (steady.mean > most || steady.over > 0.0005) wrong.push(`view ${k}: another picture after some frames: ${word(steady)}`);
         continue;
       }
       const own = rust.views[k], all = scene.views[k].fast === false, many = counts.visible[0] + counts.visible[1];

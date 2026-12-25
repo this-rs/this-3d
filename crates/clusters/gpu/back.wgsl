@@ -122,7 +122,7 @@ const LONGEST_WALK = 8u;
 // soon as it is far enough behind, or the walk is over, what is known of the last place makes up for the rest, and it is learnt.
 fn tell_walk(id: u32, bare: vec3<f32>, color: vec3<f32>, around: vec4<f32>, worth: f32, place: vec3<f32>, face: vec3<f32>, far: f32, there: bool) {
   let walk = walk_of(id);
-  let come = glow_word(walk + 4u);
+  let come = glow_word(walk + 4u) & 255u;
   let first = stop_of(id, come);
   // How it came there is told already.
   let came = glow_word(first + 10u);
@@ -148,6 +148,7 @@ fn tell_walk(id: u32, bare: vec3<f32>, color: vec3<f32>, around: vec4<f32>, wort
   }
   put_with(walk, place, select(folded(face) | 1u, 0u, over));
   put_word(walk + 4u, come + 1u);
+  put_word(walk + 5u, 0u);
   put_word(stop_of(id, come + 1u) + 10u, bitcast<u32>(worth));
 }
 
@@ -156,7 +157,9 @@ fn back(@builtin(global_invocation_id) index: vec3<u32>) {
   let told = glow_four(MET_AT + MET * index.x);
   let id = told.x & 0xffffu;
   let ways = ways_of_frame();
-  if ((told.x >> 16u) != (view.count & 0xffffu) || id >= ways.all) {
+  // Read once by all before some go on alone, for the reason that `follow.wgsl` gives.
+  let begun = atomicLoad(&cells[0]) + near_word(0u) + book.coarser + atlas[0] + lamp_word(0u);
+  if ((told.x >> 16u) != (view.count & 0xffffu) || id >= ways.all || (begun == 0x7fffffffu && view.count == 0u)) {
     return;
   }
   let walks = id < ways.walkers;
@@ -212,7 +215,7 @@ fn back(@builtin(global_invocation_id) index: vec3<u32>) {
   tell_guide(start, way, brightness(falls), select(1u, 8u, !there || around.a > 0.0));
   if (walks) {
     let worth = glow_number(walk + 7u);
-    let tile = glow_word(walk + 5u);
+    let tile = glow_word(walk + 4u) >> 8u;
     if (tile != 0u && there) {
       // Whoever met the place that it set out from did not know what lights it: now it is told, as if its tile had its turn again.
       let from_ = kept_of(tile - 1u);
@@ -225,7 +228,7 @@ fn back(@builtin(global_invocation_id) index: vec3<u32>) {
   let worth = worth_of(kept);
   bring(tile_at(vec2<i32>(t)), way, falls * worth, counts, far);
   put_four(kept + 4u, vec4<u32>(glow_word(kept + 4u), bitcast<u32>(brightness(bare)), select(select(NEW_THERE, KNOWN_THERE, around.a > 0.0), NOBODY_THERE, !there), 0u));
-  put_with(kept + 8u, place, folded(face));
+  put_with(kept + 8u, place, select(0u, folded(face), there));
   put_four(kept + 12u, vec4<u32>(color_told(falls) + vec2<u32>(0u, pack2x16float(vec2<f32>(0.0, worth))), color_told(color)));
 }
 const UNKNOWN_COUNTS = 0.125;

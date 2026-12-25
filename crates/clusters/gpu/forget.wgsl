@@ -29,6 +29,9 @@ fn settle_cells(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     return;
   }
+  if (atomicLoad(&cells[at + 10u]) == 2u) {
+    atomicStore(&cells[at + 10u], 3u);
+  }
   let many = f32(atomicExchange(&cells[at + 9u], 0u)) / 8.0;
   if (many == 0.0) {
     return;
@@ -44,9 +47,20 @@ fn settle_cells(@builtin(global_invocation_id) id: vec3<u32>) {
   atomicStore(&cells[at + 4u], bitcast<u32>(known + many));
 }
 
-// And from where light came to each part of the world.
+// And from where light came to each part of the world. One that nobody has asked for in some time gives its room away.
+const REMEMBERED = 60u;
 @compute @workgroup_size(64)
 fn settle_guides(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) local: u32) {
+  let named = GUIDE_NAMES + 2u * group.x;
+  let gone = atomicLoad(&cells[named]) != 0u && view.count - atomicLoad(&cells[named + 1u]) > REMEMBERED;
+  workgroupBarrier();
+  if (gone) {
+    put_word(GUIDE_AT + GUIDE * group.x + local, 0u);
+    if (local == 0u) {
+      atomicStore(&cells[named], 0u);
+    }
+    return;
+  }
   let own = GUIDE_SUMS + 2u * (GUIDE * group.x + local);
   let counts = f32(atomicLoad(&cells[own + 1u]));
   if (counts == 0.0) {

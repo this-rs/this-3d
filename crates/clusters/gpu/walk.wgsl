@@ -9,6 +9,8 @@ fn set_walks(@builtin(workgroup_id) block: vec3<u32>, @builtin(local_invocation_
   let there = all(block.xy < ways.blocks) && local < WALKERS;
   let first = (block.y * ways.blocks.x + block.x) * WALKERS;
   let walk = walk_of(first + local);
+  // Read once by all before some go on alone, for the reason that `follow.wgsl` gives.
+  let begun = atomicLoad(&cells[0]);
   if (there && (view.flags & KNOWN) == 0u) {
     put_word(walk + 3u, 0u);
   }
@@ -39,12 +41,16 @@ fn set_walks(@builtin(workgroup_id) block: vec3<u32>, @builtin(local_invocation_
     }
   }
   workgroupBarrier();
-  if (!there || (view.flags & KNOWN) == 0u) {
+  if (!there || (view.flags & KNOWN) == 0u || (begun == 0x7fffffffu && view.count == 0u)) {
     return;
   }
   var from_ = walk;
-  var come = glow_word(walk + 4u);
+  var come = glow_word(walk + 4u) & 255u;
   let own = picked[local];
+  if (own.x == 0u && glow_word(walk + 5u) != 0u) {
+    // It is not done with the way that it goes.
+    return;
+  }
   if (own.x != 0u) {
     let kept = kept_of(own.x - 1u);
     from_ = kept + 8u;
@@ -58,5 +64,5 @@ fn set_walks(@builtin(workgroup_id) block: vec3<u32>, @builtin(local_invocation_
   seed = mixed(first + local + mixed(view.count) + 1u);
   let goes = way_from(place, opened_out(across), vec2<f32>(chance(), chance()));
   put_with(walk, place, across);
-  put_four(walk + 4u, vec4<u32>(come, own.x * own.y, folded(goes.xyz), bitcast<u32>(goes.w)));
+  put_four(walk + 4u, vec4<u32>(come | ((own.x * own.y) << 8u), 0u, folded(goes.xyz), bitcast<u32>(goes.w)));
 }
