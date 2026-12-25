@@ -138,6 +138,12 @@ jobs:
           cargo run --release --locked --quiet -p this-3d-clusters --example field -- web/examples/billion/field
           cd web
           node scripts/billion-browser.mjs blink --gpu --study --whole '--ways=1080, from many frames|1080, light goes on, from many frames' '--variants=base|flat|pick|unread|base|flat|pick|unread|base|flat|pick|unread|base'
+      - name: What lamps cost, with their shadows and without
+        if: ${{ !cancelled() && contains(inputs.only, 'dark') }}
+        run: |
+          cargo run --release --locked --quiet -p this-3d-clusters --example field -- web/examples/billion/field
+          cd web
+          node scripts/billion-browser.mjs blink --gpu --study --whole '--ways=720, by 256 lamps' '--variants=base|nolamp|nocast|onecast|base|nolamp|nocast|onecast|base|nolamp|nocast|onecast|base'
       - name: The same field in this engine, in Three, in Babylon and in PlayCanvas, by one clock
         if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'billion') || contains(inputs.only, 'engines')) }}
         run: |
