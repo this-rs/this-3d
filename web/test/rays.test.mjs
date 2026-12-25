@@ -254,7 +254,7 @@ test('the shaders are whole: what is told is asked, and the skies are those of t
     const balance = (open, close) => text.split(open).length - text.split(close).length;
     assert.deepEqual([balance('{', '}'), balance('(', ')')], [0, 0], name);
   }
-  const asked = [...(RAYS + SCREEN + VIEW + AROUND).matchAll(/uniform (?:highp )?\w+ ([^;]+);/g)].flatMap(([, names]) => names.split(',').map(name => name.trim().replace(/\[.*$/, ''))), told = ['raData', 'raMeshes', 'raPatterns', 'raFrom', 'raClear', 'raMany', 'raShade', 'raPlaces', 'raEmpty', 'raRight', 'raUp', 'raFront', 'raEven', 'raLit', 'raFogColour', 'raFogBy', 'raView', 'raClip', 'raEye', 'raSamples', 'fnTone', 'fnExposure', 'raSky', 'raSkyLast', 'raOver', 'raMoment'];
+  const asked = [...(RAYS + SCREEN + VIEW + AROUND).matchAll(/uniform (?:highp )?\w+ ([^;]+);/g)].flatMap(([, names]) => names.split(',').map(name => name.trim().replace(/\[.*$/, ''))), told = ['raData', 'raMeshes', 'raPatterns', 'raBitmaps', 'raBitmapInfo', 'raFrom', 'raClear', 'raMany', 'raShade', 'raPlaces', 'raEmpty', 'raRight', 'raUp', 'raFront', 'raEven', 'raLit', 'raFogColour', 'raFogBy', 'raView', 'raClip', 'raEye', 'raSamples', 'fnTone', 'fnExposure', 'raSky', 'raSkyLast', 'raOver', 'raMoment'];
   assert.deepEqual([...asked].sort(), [...told].sort());
   for (const sky of [{mode: 'gradient', zenith: '#fff'}, {mode: 'procedural'}]) { const mesh = createSky(skyOf(sky)), text = sky.mode === 'gradient' ? SLOPE : DAY; assert.ok(mesh.material.fragmentShader.includes(text)); for (const name of Object.keys(mesh.material.uniforms).filter(name => name.startsWith('sky'))) assert.ok(text.includes(name), name); mesh.geometry.dispose(); mesh.material.dispose(); }
 });

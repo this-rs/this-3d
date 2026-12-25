@@ -9,6 +9,8 @@ use glam::DVec3 as V;
 use std::f64::consts::TAU;
 
 pub(crate) const SIZE: usize = 128;
+pub(crate) const MAX_BITMAP_SIDE: usize = 2048;
+pub(crate) const MAX_BITMAP_PIXELS: usize = 8 * 1024 * 1024;
 
 /// How a material reads a texture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -16,6 +18,12 @@ pub(crate) enum Usage {
     Color,
     Data,
     Normal,
+}
+/// Exact admitted bitmap sampler. Procedural textures keep their original nearest path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Sampler {
+    NearestRepeat,
+    LinearRepeat,
 }
 /// What the tile shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -223,33 +231,87 @@ impl Spec {
 /// A texture as one of its readers finds it: linear colours, or plain numbers.
 #[derive(PartialEq)]
 pub(crate) struct Texels {
-    spec: Spec,
+    spec: Option<Spec>,
     usage: Usage,
+    sampler: Sampler,
+    width: usize,
+    height: usize,
     bytes: Vec<[u8; 4]>,
     /// What a byte stands for.
     worth: [f64; 256],
 }
 impl std::fmt::Debug for Texels {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Texels({:?}, {:?})", self.spec.kind, self.usage)
+        write!(
+            f,
+            "Texels({:?}, {:?}, {:?}, {}x{})",
+            self.spec.map(|s| s.kind),
+            self.usage,
+            self.sampler,
+            self.width,
+            self.height
+        )
     }
 }
 impl Texels {
-    pub fn new(spec: Spec, usage: Usage) -> Self {
-        let worth = std::array::from_fn(|byte| {
+    fn worth(usage: Usage) -> [f64; 256] {
+        std::array::from_fn(|byte| {
             let v = byte as f64 / 255.;
             match usage {
                 Usage::Color if v <= 0.04045 => v / 12.92,
                 Usage::Color => ((v + 0.055) / 1.055).powf(2.4),
                 _ => v,
             }
-        });
+        })
+    }
+    pub fn new(spec: Spec, usage: Usage) -> Self {
         Self {
             bytes: spec.pixels(usage),
-            spec,
+            spec: Some(spec),
             usage,
-            worth,
+            sampler: Sampler::NearestRepeat,
+            width: SIZE,
+            height: SIZE,
+            worth: Self::worth(usage),
         }
+    }
+    pub fn bitmap(
+        width: usize,
+        height: usize,
+        bytes: Vec<[u8; 4]>,
+        usage: Usage,
+        sampler: Sampler,
+    ) -> Self {
+        debug_assert_eq!(width * height, bytes.len());
+        Self {
+            spec: None,
+            usage,
+            sampler,
+            width,
+            height,
+            bytes,
+            worth: Self::worth(usage),
+        }
+    }
+    pub fn pixels(&self) -> usize {
+        self.bytes.len()
+    }
+    #[cfg(feature = "gpu")]
+    pub fn bitmap_descriptor(&self) -> [usize; 4] {
+        let usage = match self.usage {
+            Usage::Color => 0,
+            Usage::Data => 1,
+            Usage::Normal => 2,
+        };
+        let sampler = match self.sampler {
+            Sampler::NearestRepeat => 0,
+            Sampler::LinearRepeat => 1,
+        };
+        [self.width, self.height, usage, sampler]
+    }
+    #[cfg(feature = "gpu")]
+    pub fn is_bitmap(&self) -> bool {
+        self.spec.is_none()
     }
     /// The very bytes that a page hands to its graphics processor.
     #[cfg(feature = "gpu")]
@@ -257,13 +319,74 @@ impl Texels {
         &self.bytes
     }
     pub fn is(&self, spec: &Spec, usage: Usage) -> bool {
-        self.usage == usage && self.spec == *spec
+        self.usage == usage && self.spec.as_ref() == Some(spec)
     }
-    /// The texel that holds a place, on a tile that repeats: a page asks for the nearest. The fourth number is the alpha.
-    pub fn at(&self, u: f64, v: f64) -> (V, f64) {
-        let index = |x: f64| ((x - x.floor()) * SIZE as f64) as usize % SIZE;
-        let [r, g, b, a] = self.bytes[index(v) * SIZE + index(u)];
+    /// The colour/data of one texel. Colour is decoded before filtering.
+    fn read(&self, x: usize, y: usize) -> (V, f64) {
+        let [r, g, b, a] = self.bytes[y * self.width + x];
         let worth = |byte: u8| self.worth[usize::from(byte)];
         (V::new(worth(r), worth(g), worth(b)), f64::from(a) / 255.)
+    }
+    /// Sample a repeating tile at its native resolution. Linear taps use texel
+    /// centres, and wrap in the image (not in the backing atlas).
+    pub fn at(&self, u: f64, v: f64) -> (V, f64) {
+        if self.sampler == Sampler::NearestRepeat {
+            let index = |x: f64, size: usize| ((x - x.floor()) * size as f64) as usize % size;
+            return self.read(index(u, self.width), index(v, self.height));
+        }
+        let axis = |q: f64, size: usize| {
+            let x = (q - q.floor()) * size as f64 - 0.5;
+            let floor = x.floor();
+            let at = floor as isize;
+            let wrap = |i: isize| i.rem_euclid(size as isize) as usize;
+            (wrap(at), wrap(at + 1), x - floor)
+        };
+        let (x0, x1, tx) = axis(u, self.width);
+        let (y0, y1, ty) = axis(v, self.height);
+        let blend =
+            |(a, aa): (V, f64), (b, ba): (V, f64), t: f64| (a.lerp(b, t), aa * (1. - t) + ba * t);
+        blend(
+            blend(self.read(x0, y0), self.read(x1, y0), tx),
+            blend(self.read(x0, y1), self.read(x1, y1), tx),
+            ty,
+        )
+    }
+}
+
+#[cfg(test)]
+mod bitmap_sampling_tests {
+    use super::*;
+    #[test]
+    fn bitmap_linear_repeat_filters_colour_in_linear_space_and_data_unchanged() {
+        let bw = vec![[0, 0, 0, 255], [255, 255, 255, 255]];
+        let c = Texels::bitmap(2, 1, bw.clone(), Usage::Color, Sampler::LinearRepeat);
+        let nearest = Texels::bitmap(2, 1, bw, Usage::Color, Sampler::NearestRepeat);
+        assert_ne!(c, nearest);
+        assert_eq!(c.at(0.25, 0.5), (V::ZERO, 1.));
+        assert_eq!(c.at(0.75, 0.5), (V::ONE, 1.));
+        for u in [-1., 0., 0.5, 1., 2.] {
+            assert_eq!(c.at(u, -2.5), (V::splat(0.5), 1.));
+        }
+        let srgb = ((1.055 * 0.5_f64.powf(1. / 2.4) - 0.055) * 255.).round() as u8;
+        assert_eq!(srgb, 188);
+        assert_eq!(nearest.at(0.5, 0.5), (V::ONE, 1.));
+        assert_eq!(nearest.at(0., 0.5), (V::ZERO, 1.));
+        let mr = Texels::bitmap(
+            2,
+            1,
+            vec![[7, 0, 64, 255], [9, 255, 128, 255]],
+            Usage::Data,
+            Sampler::LinearRepeat,
+        );
+        assert!((mr.at(0.5, 0.5).0 - V::new(8. / 255., 0.5, 96. / 255.)).length() < 1e-12);
+        let normal = Texels::bitmap(
+            2,
+            1,
+            vec![[255, 128, 255, 255], [0, 128, 255, 255]],
+            Usage::Normal,
+            Sampler::LinearRepeat,
+        );
+        let n = normal.at(0.5, 0.5).0 * 2. - 1.;
+        assert!((n - V::new(0., 1. / 255., 1.)).length() < 1e-12);
     }
 }
