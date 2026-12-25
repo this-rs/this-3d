@@ -61,7 +61,8 @@ ffmpeg -framerate 24 -i frames/%03d.jpg -vf "scale=in_range=full:out_range=tv:in
 - Geometry, paint, displays and signage are generated locally. A reflected pass of
   the street, cars and lights supplies wet-road reflections. The pavement shader
   approximates roughness, puddle ripples, moving highlights and contact shadows.
-  Tyre spray follows repeatable ballistic trajectories tied to wheel position
+  Tyre spray follows repeatable trajectories with gravity and linear drag.
+  Fine mist slows faster than larger drops. The emitter follows wheel position
   and speed. Two projected headlights have an asymmetric dipped-beam cutoff,
   mirrored vertically in the road pass. The distribution is approximate.
   There is no coupled fluid solver.

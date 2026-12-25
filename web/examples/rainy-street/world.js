@@ -175,7 +175,7 @@ export function world(gl,w,h){
    reflect();
    stage.environmentIntensity=.62;
    ground.visible=weather.mesh.visible=spray.root.visible=true;
-   gl.setRenderTarget(exterior);weather.update(t);spray.update(t,poses);gl.render(stage,camera);
+   gl.setRenderTarget(exterior);weather.update(t);spray.update(t,poses,camera);gl.render(stage,camera);
    if(outside)return;
    projectLights(wetLights.value,camera,poses);
    hood.projection.value.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);

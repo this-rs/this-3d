@@ -1,3 +1,4 @@
+import {PerspectiveCamera, Vector3} from 'three';
 import test from 'node:test';
 import {equal, deepEqual, ok} from 'node:assert/strict';
 import {wheelSpray} from '../examples/rainy-street/spray.js';
@@ -40,4 +41,44 @@ test('rainy street: emission and velocity turn with a car entering a cross stree
       equal(b[i+3],a[i+3]);
     }
   }
+});
+
+test('rainy street: no stationary buffers, and skipping a wheel preserves all visible particles',()=>{
+  const moving=fleet.filter(car=>car.speed>0);
+  const inactive=wheelSpray([{speed:0}]);
+  equal(inactive.root.geometry.getAttribute('origin').array.byteLength,0);
+  const complete=wheelSpray(fleet),culled=wheelSpray(fleet);
+  equal(complete.root.geometry.getAttribute('origin').count,
+    wheelSpray(moving).root.geometry.getAttribute('origin').count);
+  const camera=new PerspectiveCamera(46,16/9,.06,145);
+  const p=new Vector3();
+  function visible(rig){
+    const geometry=rig.root.geometry;
+    const points=geometry.getAttribute('origin'), motion=geometry.getAttribute('motion');
+    const result=[];
+    for(let i=0;i<geometry.instanceCount;i++){
+      p.fromBufferAttribute(points,i).project(camera);
+      if(Math.max(Math.abs(p.x),Math.abs(p.y),Math.abs(p.z))<=1){
+        result.push(...points.array.subarray(i*4,i*4+4),...motion.array.subarray(i*4,i*4+4));
+      }
+    }
+    return result;
+  }
+  let skipped=0,seen=0;
+  // Include cuts between cameras and non-monotone seeks after long gaps.
+  for(const t of [0,.28,1.51,2.52,4.9,5.48,6.17,8.5,5.48,1.51]){
+    const poses=traffic(t);
+    complete.update(t,poses);
+    for(const angle of [-.068,.219,-.167]){
+      camera.position.set(angle>0?1.86:0,angle>0?.697:1.217,angle>0?-1:0);
+      camera.rotation.set(angle>0?-.043:-.118,angle,0,'YXZ');
+      camera.updateMatrixWorld();
+      culled.update(t,poses,camera);
+      const points=visible(culled);
+      deepEqual(points,visible(complete));
+      skipped+=complete.root.geometry.instanceCount-culled.root.geometry.instanceCount;
+      seen+=points.length/8;
+    }
+  }
+  ok(skipped>0 && seen>0);
 });
