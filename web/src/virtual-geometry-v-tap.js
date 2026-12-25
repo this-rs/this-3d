@@ -1,9 +1,9 @@
-import {frame, modules} from './virtual-geometry-v-bare-program.js';
+import {frame, modules} from './virtual-geometry-v-tap-program.js';
 
 /** What a file of clusters begins with, and how many words of 32 bits its nodes, its clusters and its head are. */
 const MAGIC = 0x53554c43, EDITION = 1, HEAD = 32, NODE = 96, CLUSTER = 16;
 /** Bytes of a view, of a thing and of the rest, as the programs lay them out; and of how many a pair of numbers has the bits to tell. */
-const VIEW = 384, THING = 112, MATTER = 48, DRAWN = 32, FRONT = 48, LAMP = 64, MOST_THINGS = 2 ** 17, MOST_LAMPS = 576, MOST_PAGES = 2048;
+const VIEW = 384, THING = 112, MATTER = 48, DRAWN = 32, FRONT = 48, LAMP = 64, MOST_THINGS = 2 ** 17, MOST_LAMPS = 576, MOST_PAGES = 2048, MOST_NEAR = 2 ** 15;
 
 const sum = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -93,6 +93,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
   if (held.lamps > MOST_LAMPS) throw new TypeError(`Virtual geometry: there is no room for more than ${MOST_LAMPS} lamps`);
   // They lie in one texture, and no longer one is sure to be had.
   if (held.pages > MOST_PAGES) throw new TypeError(`Virtual geometry: there is no room for more than ${MOST_PAGES} pages of the shadow`);
+  if (held.near > MOST_NEAR) throw new TypeError(`Virtual geometry: there is no room for more than ${MOST_NEAR} clusters around the eye`);
   const usage = GPUBufferUsage, stage = GPUShaderStage;
   const buffer = (label, size, more = 0) => device.createBuffer({label, size: Math.max(16, Math.ceil(size / 4) * 4),
     usage: usage.STORAGE | usage.COPY_DST | usage.COPY_SRC | more});
@@ -308,6 +309,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
 
   /** Writes a frame of `view` into `encoder`, that ends on `screen`. `times` are where the passes write when they began and ended. */
   function draw(encoder, view, screen, times = null) {
+    if (view.bounced === true && !held.near) throw new TypeError('Virtual geometry: light goes on through the world around the eye, and `rooms.near` has no room for it');
     // Within a pixel, another place each time: as far as numbers of two and three go around it before they come back.
     const still = view.steady !== true, turn = count % 2, aside = still ? [0, 0] : [halton(count % 16 + 1, 2) - 0.5, halton(count % 16 + 1, 3) - 0.5];
     const own = {clip: Float32Array.from(view.clip), aside}, before = view.before ? {clip: view.before, aside: [0, 0]} : last ?? own;
@@ -325,7 +327,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
     whole.set(size, 36);
     floats[38] = view.near;
     whole[39] = things;
-    whole[40] = (view.fast !== false && !fresh ? 1 : 0) | (view.fine !== false ? 2 : 0) | (anew ? 8 : 0) | (view.shadow === false ? 16 : 0) | (still ? 0 : 32) | (view.cut !== true && !fresh ? 64 : 0) | (view.bounced === true && held.near ? 128 : 0);
+    whole[40] = (view.fast !== false && !fresh ? 1 : 0) | (view.fine !== false ? 2 : 0) | (anew ? 8 : 0) | (view.shadow === false ? 16 : 0) | (still ? 0 : 32) | (view.cut !== true && !fresh ? 64 : 0) | (view.bounced === true ? 128 : 0);
     whole[41] = view.show ?? 0;
     whole.set(outer, 42);
     floats.set(view.sun, 44);
@@ -351,7 +353,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
       binding, resource: {buffer: buffers[name]}}))});
     groups ??= [0, 1].map(turn => frame.passes.map(pass => pass.compute ? pass.compute.map(step => bound(step.program, step.binds, turn))
       : bound(pass.render.program, pass.render.binds, turn)));
-    const goesOn = view.bounced === true && held.near > 0, when = {lamps: lamps > 0, all: !fewer(), fewer: fewer(), bounced: goesOn, near: goesOn && isTold(view)};
+    const goesOn = view.bounced === true, when = {lamps: lamps > 0, all: !fewer(), fewer: fewer(), bounced: goesOn, near: goesOn && isTold(view)};
     const asked = only => !only || when[only], stays = name => Object.entries(frame.seldom).some(([only, names]) => !when[only] && names.includes(name));
     for (const {name, at, size: bytes} of begins) if (!stays(name)) encoder.copyBufferToBuffer(beginning, at, buffers[name], 0, bytes);
     frame.passes.slice(0, until).forEach((pass, k) => {
@@ -416,7 +418,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
     return {nodes: sum('even', 3) + sum('odd', 3), clusters: sum('clusters', 3) + sum('later clusters', 3),
       late: {nodes: sum('later nodes', 3), clusters: sum('later clusters', 3)},
       visible: [slot('chosen', 0)[3], slot('chosen', 1)[3]], triangles: [slot('drawing', 0)[0] / 3, slot('drawing', 1)[0] / 3],
-      shadow: {pages: Math.min(sum('fresh pages', 3), held.pages), clusters: sum('casting', 3), waiting: sum('fresh pages', 7)}, short: [...short].sort()};
+      shadow: {pages: Math.min(sum('fresh pages', 3), held.pages), clusters: sum('casting', 3), waiting: sum('fresh pages', 7)}, near: sum('lumps', 3), short: [...short].sort()};
   }
 
   return {ready, resize, make, stand, shine, draw, tell, buffers, first, passes: frame.passes.map(pass => pass.name), only(many = Infinity) { until = many; near = null; }, get textures() { return textures && Object.fromEntries(Object.entries(textures).map(([name, own]) => [name, own[0]])); },
