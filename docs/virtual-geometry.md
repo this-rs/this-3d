@@ -148,8 +148,8 @@ for that, the light on places that nobody has to see is kept in cells of the wor
 walkers for each 32 tiles go on from what the ways of the tiles met, up to eight stretches further, and tell it to the cells. Half of all ways go
 where light came from of late, as each part of the world has found out, and count by as much less as they are likelier; that finds the gap of
 a door. A tile takes what is known from the frames before from where its place was, and then from the tiles around that lie in its plane, as far as
-half of the way to what lights it; and where two surfaces share it, so that it shows now one and now the other, from those beside it that have
-seen the same one. Where a way that is gone again brings another light than a frame ago, what is known around there counts for less by
+half of the way to what lights it. Where two surfaces share it, a post and what is behind it, it shows now one and now the other, and keeps
+what it knows of each. Where a way that is gone again brings another light than a frame ago, what is known around there counts for less by
 as much. A pixel takes the light of the tiles beside it that lie on the same surface.
 
 **The air**. What is behind all things is looked up by the way that a pixel looks; a fog is mixed in by how far
@@ -282,16 +282,16 @@ added up, as a share of all that comes there from around, and what is off in all
 
 | | in each place | in all |
 | --- | --- | --- |
-| A room that the sun shines into by a window, a second after it is first seen | 3.2 % | −0.5 % |
-| A corridor that has no light but that of the next room, through a door ajar | 8.8 % | +0.7 % |
-| Stones on the ground, under the sky and in the sun | 2.4 % | −0.6 % |
+| A room that the sun shines into by a window, a second after it is first seen | 3.1 % | −0.4 % |
+| A corridor that has no light but that of the next room, through a door ajar | 8.9 % | +1.3 % |
+| Stones on the ground, under the sky and in the sun | 2.2 % | −0.7 % |
 | The room, 16 frames after a lamp was lit | 6.8 % | −5.9 % |
-| 16 frames after that lamp went elsewhere | 4.8 % | −0.9 % |
+| 16 frames after that lamp went elsewhere | 4.7 % | −0.9 % |
 | 16 frames after a wall went aside | 7.0 % | +0.9 % |
-| At the end of a walk of half a second, past a block and in by the door | 5.0 %, 3.3 % | −0.5 %, 0.0 % |
+| At the end of a walk of half a second, past a block and in by the door | 5.1 %, 3.4 % | −0.5 %, 0.0 % |
 
-This is at 1280 × 720. The corridor is the hardest of them: from one run to another, that differ by nothing but chance, it is 8.7 to 9.8 %
-off after a second and 7.6 to 8.1 % after two; and at 1920 × 1080, where a tile is larger as well, 10.7 to 12.1 % and 9.6 to 9.9 %.
+This is at 1280 × 720. The corridor is the hardest of them: from one run to another, that differ by nothing but chance, it is 8.9 to 9.3 %
+off after a second and 7.4 to 8.1 % after two; and at 1920 × 1080, where a tile is larger as well, 10.6 to 11.8 % and 9.2 to 9.7 %.
 
 Where nothing changes it goes up and down by 0.15 % from a frame to the next. The truth itself is known to 1.3 to 1.7 %.
 
