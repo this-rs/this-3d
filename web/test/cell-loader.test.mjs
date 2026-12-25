@@ -147,6 +147,21 @@ test('a worker that dies takes only what it was doing, and a loader that closes 
 test('the main thread does other things meanwhile',async t=>{
   // Big tiles, so that the difference is one of work and not of messages.
   const cells=cellsOf([0,0],[5,3]), dir=await folder(t,cells.map(cell=>[nameOf(cell,0),tileFile(cell,0,{cells:128,steps:[1]})]));
+  // A local reader is not a worker's reader. Check placement independently
+  // of startup, warm-up, cache and event loop timing, using the same real tile.
+  let localReads=0;
+  const read=async url=>{localReads++;return readFile(new URL(url));};
+  const bytes=await readFile(inFolder(dir)(cells[0],{level:0})), tile=decodeTile(bytes);
+  const expected=plain({tile,mesh:tileMesh(tile),size:bytes.length});
+  for(const workers of [0,1]){
+    const loader=createCellLoader({urlOf:inFolder(dir),workers,read});
+    t.after(()=>loader.close());
+    const before=localReads;
+    const answer=await loader.load(cells[0],{heights:true,mesh:true});
+    deepEqual(plain(answer),expected);
+    equal(localReads-before,1-workers,'a worker must not call the local reader');
+    loader.close();
+  }
   const loaders=[0,1].map(workers=>{
     const loader=createCellLoader({urlOf:inFolder(dir),workers});
     t.after(()=>loader.close());

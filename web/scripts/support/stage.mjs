@@ -18,7 +18,11 @@ export function asked(argv = process.argv.slice(2)) {
   return {engines: engines.length ? engines : ['blink'], only: argv.find(name => name.startsWith('--only='))?.slice(7).split(','), gpu: argv.includes('--gpu')};
 }
 
-export async function openStage(engine, {gpu = false} = {}) {
+export async function openStage(engine, {gpu = false, embeddedPictures = false} = {}) {
+  // The bitmap diagnostic uses Three's ImageBitmapLoader, which fetches the local
+  // object URL of an embedded image. Keep the existing default policy for other
+  // witnesses, and never permit HTTP connections for this diagnostic.
+  const connect = embeddedPictures ? ' connect-src blob:;' : '';
   const display = engine !== 'blink' && process.platform === 'linux' ? await openDisplay() : null;
   const server = createServer(async (req, res) => {
     const {pathname} = new URL(req.url, 'http://127.0.0.1');
@@ -26,7 +30,7 @@ export async function openStage(engine, {gpu = false} = {}) {
       if (req.method !== 'GET' || !allowed(pathname)) throw new Error('not served');
       const body = await readFile(resolve(root, '.' + pathname));
       res.writeHead(200, {'Content-Type': pathname === fixture ? 'text/html' : 'text/javascript',
-        'Content-Security-Policy': "default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; img-src blob: data:; base-uri 'none'"}).end(body);
+        'Content-Security-Policy': "default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; img-src blob: data:;" + connect + " base-uri 'none'"}).end(body);
     } catch { res.writeHead(404).end(); }
   });
   await new Promise((ok, fail) => server.once('error', fail).listen(0, '127.0.0.1', ok));
