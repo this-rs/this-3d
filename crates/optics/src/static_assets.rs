@@ -1403,6 +1403,108 @@ mod tests {
         std::fs::write(&out, serde_json::to_vec(&output).unwrap()).unwrap();
     }
 
+    // Companion control only. Keep the original export and its parity result
+    // unchanged; consume its exact GLB and scene bytes, vary only the sky colour.
+    #[test]
+    #[ignore = "explicit diagnostic background experiment"]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn export_bitmap_three_background_witness() {
+        let input = std::fs::read(
+            std::env::var_os("THIS3D_BITMAP_WITNESS_OUT").expect("original native receipt required"),
+        )
+        .unwrap();
+        assert!(input.len() <= 8 * 1024 * 1024);
+        let out = std::path::PathBuf::from(
+            std::env::var_os("THIS3D_BITMAP_BACKGROUND_OUT").expect("new output path required"),
+        );
+        assert!(!out.exists(), "refuse an existing export");
+        let original: Value = serde_json::from_slice(&input).unwrap();
+        assert_eq!(original["contract"], "bitmap-native-three-witness/v1");
+        assert_eq!(original["width"], 64);
+        assert_eq!(original["height"], 64);
+        assert_eq!(original["samples"], 1);
+        let names = [
+            "base",
+            "base-flat",
+            "mr",
+            "mr-swapped",
+            "mr-r",
+            "normal-minus",
+            "normal-plus",
+            "normal-flat",
+        ];
+        let views = ["front", "left", "right"];
+        let hex = |bytes: &[u8]| {
+            use std::fmt::Write as _;
+            let mut out = String::with_capacity(bytes.len() * 2);
+            for b in bytes {
+                write!(out, "{b:02x}").unwrap();
+            }
+            out
+        };
+        let mut rows = Vec::new();
+        let mut found = std::collections::BTreeSet::new();
+        for row in original["fixtures"].as_array().unwrap() {
+            let name = row["id"].as_str().unwrap();
+            assert!(names.contains(&name) && found.insert(name));
+            let bytes: Vec<u8> = serde_json::from_value(row["bytes"].clone()).unwrap();
+            let hash: [u8; 32] = Sha256::digest(&bytes).into();
+            assert_eq!(hex(&hash), row["sha256"].as_str().unwrap());
+            rows.push((name.to_owned(), hash, bytes));
+        }
+        assert_eq!(found.len(), names.len());
+        let assets = PreparedStaticAssets::new(&records(&rows)).unwrap();
+        let mut pictures = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+        for frame in original["frames"].as_array().unwrap() {
+            let name = frame["asset"].as_str().unwrap();
+            let view = frame["view"].as_str().unwrap();
+            assert!(names.contains(&name) && views.contains(&view) && seen.insert((name, view)));
+            let scene = frame["sceneText"].as_str().unwrap();
+            assert_eq!(
+                hex(&Sha256::digest(scene.as_bytes())),
+                frame["sceneSha256"].as_str().unwrap()
+            );
+            let doc: Value = serde_json::from_str(scene).unwrap();
+            assert_eq!(doc, frame["scene"]);
+            assert!(doc.get("environment").is_none());
+            assert_eq!(doc["nodes"], json!([{"id":"photo","asset":name}]));
+            let old = guides(scene, Some(&assets));
+            let old_ids: Vec<usize> = serde_json::from_value(frame["ids"].clone()).unwrap();
+            let old_depth: Vec<f32> = serde_json::from_value(frame["depth"].clone()).unwrap();
+            assert_eq!(old.len(), old_ids.len());
+            assert_eq!(old.len(), old_depth.len());
+            assert!(
+                old.iter()
+                    .enumerate()
+                    .all(|(i, &(id, bits))| id == old_ids[i] && bits == old_depth[i].to_bits())
+            );
+            for (background, color) in [("black", "#000000"), ("red", "#ff0000")] {
+                let mut modified = doc.clone();
+                modified["environment"] = json!({"sky":{"mode":"color","zenith":color}});
+                let scene = modified.to_string();
+                let mut renderer = ColorRenderer::default();
+                let pixels = renderer
+                    .render_with_assets(&scene, 64, 64, 1, &assets)
+                    .unwrap()
+                    .to_vec();
+                let surface = guides(&scene, Some(&assets));
+                assert_eq!(surface, old);
+                pictures.push(json!({"asset":name,"view":view,"background":background,"scene":modified,
+                    "sceneText":scene,"sceneSha256":hex(&Sha256::digest(scene.as_bytes())),
+                    "originalSceneSha256":frame["sceneSha256"],"rgba":pixels,
+                    "ids":surface.iter().map(|&(id,_)|id).collect::<Vec<_>>(),
+                    "depth":surface.iter().map(|&(_,bits)|f32::from_bits(bits)).collect::<Vec<_>>() }));
+            }
+        }
+        assert_eq!(seen.len(), names.len() * views.len());
+        let output = json!({"contract":"bitmap-native-three-background/v1",
+            "originalNativeSha256":hex(&Sha256::digest(&input)),"width":64,"height":64,"samples":1,
+            "fixtures":rows.iter().map(|(id,hash,_)|json!({"id":id,"sha256":hex(hash)})).collect::<Vec<_>>(),
+            "frames":pictures});
+        std::fs::write(&out, serde_json::to_vec(&output).unwrap()).unwrap();
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     fn native_high_detail_quad() -> Row {
         // Start from the existing admitted GLB grammar (including UVs,

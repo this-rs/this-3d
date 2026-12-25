@@ -2,8 +2,8 @@ name: Native bitmap versus Three diagnostic
 
 on:
   pull_request:
-    branches: [feat/optics-bitmap-basecolor]
-    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [feat/optics-bitmap-basecolor, main]
+    types: [opened, synchronize, reopened, ready_for_review, edited]
     paths:
       - '.github/workflows/bitmap-native-three.yml'
       - 'crates/optics/src/static_assets.rs'

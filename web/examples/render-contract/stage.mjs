@@ -35,6 +35,13 @@ for (const [kind, create, destroy] of [['buffers', 'createBuffer', 'deleteBuffer
 /** `view` shows what the engine mounts; `second` is drawn on for surfaces. Numbers and lists only go in and out. */
 export function createStage(view, second) {
   let mounted = null, size = null, traced = null, prepared;
+  // Read-only identity tokens for the additional prepared-asset reuse witness.
+  const bitmapTokens=new WeakMap(); let nextBitmapToken=1;
+  const bitmapToken=o=>{
+    if(!o)return null;
+    if(!bitmapTokens.has(o))bitmapTokens.set(o,nextBitmapToken++);
+    return bitmapTokens.get(o);
+  };
   // A document that shows none is mounted as one that has never heard of any.
   const shown = scene => scene.nodes.some(node => node.asset !== undefined) ? prepared : undefined;
   // All that were drawn on: one that has never served can be asked for.
@@ -234,6 +241,20 @@ export function createStage(view, second) {
         return {ids,depth, material:{maps,metalness:original.metalness,roughness:original.roughness,
           normalScale:original.normalScale?.toArray(),side:original.side}, ...info(gl)};
       } finally { mesh.material=original; mat.dispose(); target.dispose(); renderer.dispose(); built.dispose(); }
+    },
+    // Read-only companion diagnostic: no material or shader replacement.
+    bitmapBackgroundProfile() {
+      if (!mounted) throw new Error('no real screen mounted');
+      const scene=mounted.scene, lights=[];
+      scene.traverse(o=>{ if(o.isLight)lights.push({kind:o.type,intensity:o.intensity,color:o.color.toArray(),position:o.position.toArray()}); });
+      const meshes=[];
+      mounted.objects.get('photo')?.traverse(o=>{if(o.isMesh)meshes.push(o);});
+      if(meshes.length!==1||Array.isArray(meshes[0].material))throw new Error('one mounted bitmap mesh required');
+      const mesh=meshes[0],m=mesh.material;
+      const pictures=Object.fromEntries(['map','metalnessMap','roughnessMap','normalMap'].map(k=>[k,bitmapToken(m[k]?.source)]));
+      return {background:scene.background?.isColor?scene.background.toArray():null,
+        environment:scene.environment!==null,lights,identity:{prepared:bitmapToken(prepared),geometry:bitmapToken(mesh.geometry),
+          material:bitmapToken(m),pictures}};
     },
     bitmapScreenProfile() {
       const gl=view.getContext('webgl2'), a=gl.getContextAttributes();
