@@ -27,14 +27,18 @@ vec3 studio(vec3 p,vec3 r,vec2 blur){
   return c;
 }
 
-// Unpolarised Fresnel terms for sapphire. Approximate the residual blue
-// reflection of the coating and sum both interfaces of a clear plate.
+// Unpolarised Fresnel terms for sapphire. The cosine in air comes first
+// at either interface by reciprocity. Approximate the residual blue coating.
 const float ior=1.76;
-vec3 reflectance(float cosI,float cosT){
+vec3 coatedFace(float cosI,float cosT){
   float rs=(cosI-ior*cosT)/(cosI+ior*cosT);
   float rp=(ior*cosI-cosT)/(ior*cosI+cosT);
   float f=.5*(rs*rs+rp*rp);
-  vec3 coated=f*mix(vec3(.069,.10,.157),vec3(1.),pow(1.-cosI,3.));
+  return f*mix(vec3(.069,.10,.157),vec3(1.),pow(1.-cosI,3.));
+}
+// Parallel faces at the rounded lip.
+vec3 reflectance(float cosI,float cosT){
+  vec3 coated=coatedFace(cosI,cosT);
   return 2.*coated/(1.+coated);
 }`;
 
@@ -68,18 +72,34 @@ vec3 throughGlass(inout vec2 uv,out vec3 transmission){
   float delta=radius*radius-inner*inner;
   float travel=delta/(c+sqrt(c*c-delta));
   vec3 back=hit+travel*inside;
-  vec3 exitRay=refract(inside,(back-centre)/inner,ior);
-  vec3 ray=transpose(toWorld)*exitRay;
   vec3 start=transpose(toWorld)*(back-eye);
   float z=1./inverseZ(uv);
   float coverage=(1.-smoothstep(21.52,21.7,r))*smoothstep(.0,.08,z+start.z);
-  if(coverage<=0.||ray.z>=-.001)return vec3(0.);
+  if(coverage<=0.)return vec3(0.);
+
+  // Unlike a parallel plate, the inner surface can totally reflect the
+  // transmitted ray. No forward screen sample exists then. Bound the
+  // return by the front reflection and occlude only the covered fraction.
+  vec3 innerNormal=normalize(back-centre);
+  float innerCos=clamp(-dot(inside,innerNormal),0.,1.);
+  float k=1.-ior*ior*(1.-innerCos*innerCos);
+  float exitCos=sqrt(max(0.,k));
+  vec3 exitRay=ior*inside+(ior*innerCos-exitCos)*innerNormal;
+  vec3 ray=transpose(toWorld)*exitRay;
+  vec3 reflection=studio(hit,reflect(incident,normal),vec2(.007));
+  if(k<=0.||ray.z>=-.001){
+    transmission=vec3(1.-coverage);
+    return coverage*reflection;
+  }
   vec3 target=start+ray*((-z-start.z)/ray.z);
   vec2 refracted=.5+.5*(projection.xy*target.xy/z-projection.zw);
   vec2 border=min(uv,1.-uv)/pixel;
   float edge=smoothstep(0.,1.+length((refracted-uv)/pixel),min(border.x,border.y));
   uv=mix(uv,refracted,coverage*edge);
-  vec3 F=coverage*reflectance(cosI,cosT);
-  transmission=(1.-F)*exp(-coverage*travel*vec3(.012,.006,.003));
-  return F*studio(hit,reflect(incident,normal),vec2(.007));
+  // Sum the two different face reflectances. As exitCos goes to zero
+  // the back face reflects all the light, continuously closing the path.
+  vec3 front=coatedFace(cosI,cosT),rear=coatedFace(exitCos,innerCos);
+  vec3 pass=(1.-front)*(1.-rear)/max(vec3(1e-6),1.-front*rear);
+  transmission=mix(vec3(1.),pass*exp(-travel*vec3(.012,.006,.003)),coverage);
+  return coverage*(1.-pass)*reflection;
 }`;
