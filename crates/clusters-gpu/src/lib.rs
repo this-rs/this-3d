@@ -1135,12 +1135,12 @@ impl Drawing {
         let focal = f64::from(view.focal);
         if let Some(own) = near
             && own.many >= 8
-            && count.wrapping_sub(own.count) < 8
+            && count.wrapping_sub(own.count) < 32
             && (focal - own.focal).abs() < 0.1 * own.focal
             && (0..3)
                 .map(|k| eye[k] - own.eye[k])
                 .fold(0., |sum, x| sum + x * x)
-                < 0.0625
+                < 0.25
         {
             return false;
         }

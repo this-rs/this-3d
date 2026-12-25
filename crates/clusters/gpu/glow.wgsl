@@ -173,3 +173,7 @@ fn pixel_wide() -> f32 {
   let tall = length(vec3<f32>(view.clip[0].y, view.clip[1].y, view.clip[2].y));
   return 2.0 / (tall * f32(view.size.y));
 }
+// And a tile, so far away.
+fn tile_wide(far: f32) -> f32 {
+  return far * pixel_wide() * f32(view.tile);
+}

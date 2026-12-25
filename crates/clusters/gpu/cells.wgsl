@@ -174,9 +174,12 @@ const NOT_DONE = 8u;
 fn worth_of(kept: u32) -> f32 {
   return unpack2x16float(glow_word(kept + 13u)).y;
 }
+// How close it is that sends the light is one part of how far that is and two tiles more: what next to touches a tile does not outweigh all
+// that is further off.
 fn bring(tile: u32, way: vec3<f32>, light: vec3<f32>, many: f32, far: f32) {
   let lean = clamp(way * brightness(light), vec3<f32>(-6e4), vec3<f32>(6e4));
-  put_four(soft_of(tile, 0u) + 4u, vec4<u32>(pack2x16float(min(light.xy, vec2<f32>(6e4))), pack2x16float(vec2<f32>(min(light.z, 6e4), lean.x)), pack2x16float(lean.yz), pack2x16float(vec2<f32>(many, 1.0 / max(far, 1e-3)))));
+  let close = 1.0 / max(far + 2.0 * tile_wide(glow_number(spot_of(tile) + 11u)), 1e-3);
+  put_four(soft_of(tile, 0u) + 4u, vec4<u32>(pack2x16float(min(light.xy, vec2<f32>(6e4))), pack2x16float(vec2<f32>(min(light.z, 6e4), lean.x)), pack2x16float(lean.yz), pack2x16float(vec2<f32>(many, close))));
 }
 // Three numbers and a word.
 fn put_with(at: u32, v: vec3<f32>, x: u32) {

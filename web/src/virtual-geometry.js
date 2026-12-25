@@ -187,8 +187,8 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
   /** Whether a frame tells it anew: when it is another, when the eye has gone on, and now and then, for it makes the best of its room. */
   function isTold(view) {
     const eye = view.eye.map(Math.fround), focal = Math.fround(view.focal);
-    if (near && near.many >= 8 && count - near.count < 8 && Math.abs(focal - near.focal) < 0.1 * near.focal
-      && [0, 1, 2].map(k => eye[k] - near.eye[k]).reduce((sum, x) => sum + x * x, 0) < 0.0625) return false;
+    if (near && near.many >= 8 && count - near.count < 32 && Math.abs(focal - near.focal) < 0.1 * near.focal
+      && [0, 1, 2].map(k => eye[k] - near.eye[k]).reduce((sum, x) => sum + x * x, 0) < 0.25) return false;
     near = {eye, focal, count, many: (near?.many ?? 0) + 1};
     return true;
   }

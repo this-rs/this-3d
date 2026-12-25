@@ -2317,28 +2317,31 @@ impl Lit {
 
     /// Every `apart`-th pixel across and down that shows something: which one, where that is, and what it is across there.
     fn shown(&self, apart: usize) -> Vec<(usize, P, P)> {
-        let size = self.stage.size;
-        let [wide, high] = size.map(|side| side as usize);
+        let [wide, high] = self.stage.size.map(|side| side as usize);
         let all = (apart / 2..high).step_by(apart).flat_map(|y| {
             let row = (apart / 2..wide).step_by(apart);
             row.map(move |x| y * wide + x)
         });
-        all.filter_map(|at| {
-            let to = place_of(&self.view, size, at, self.view.near);
-            let way = unit([0, 1, 2].map(|k| to[k] - self.view.eye[k]));
-            let (far, across, _) = self.world.ways.first(self.view.eye, way, 0.)?;
-            Some((
-                at,
-                [0, 1, 2].map(|k| self.view.eye[k] + far * way[k]),
-                across,
-            ))
-        })
-        .collect()
+        all.filter_map(|at| self.shown_at(at)).collect()
+    }
+    fn shown_at(&self, at: usize) -> Option<(usize, P, P)> {
+        let to = place_of(&self.view, self.stage.size, at, self.view.near);
+        let way = unit([0, 1, 2].map(|k| to[k] - self.view.eye[k]));
+        let (far, across, _) = self.world.ways.first(self.view.eye, way, 0.)?;
+        Some((
+            at,
+            [0, 1, 2].map(|k| self.view.eye[k] + far * way[k]),
+            across,
+        ))
     }
     /// What falls on them, each by so many ways.
     fn truth(&mut self, apart: usize, many: usize) -> Asked {
+        let shown = self.shown(apart);
+        self.truth_of(shown, many)
+    }
+    fn truth_of(&mut self, shown: Vec<(usize, P, P)>, many: usize) -> Asked {
         self.world.lit_by(&self.view);
-        let (shown, world) = (self.shown(apart), &self.world);
+        let world = &self.world;
         let tell = |&(at, place, across): &(usize, P, P)| {
             let (light, off) = world.around(place, across, many, &mut Dice(at as u64));
             (at, light, off)
@@ -2570,6 +2573,48 @@ fn light_goes_on_among_stones() {
     let [off, more] = own.after(64, &truth).map(|x| 100. * x);
     println!("64 frames later {off:.1} % off, {more:+.1} % in all");
     assert!(off < 10., "{off} %");
+}
+
+/// Near a corner next to all light comes from the wall beside it, and there are few tiles to take the mean of. Along three of them, a few
+/// pixels away, what is known after 64 frames goes up and down no more than what is true does.
+#[test]
+fn light_goes_on_into_a_corner_without_a_stain() {
+    let Some(mut own) = Lit::new(&room(), [0.1, 1., 0.25], [0., 1.6, 6.2], [0., 1.45, 0.]) else {
+        return;
+    };
+    // On the wall at the back, under the ceiling and beside the red one; and on the red one.
+    let lines: [(&str, [usize; 2], [usize; 2]); 3] = [
+        ("under the ceiling", [460, 214], [612, 214]),
+        ("beside the red wall", [458, 224], [458, 476]),
+        ("on the red wall", [444, 224], [444, 476]),
+    ];
+    for _ in 0..64 {
+        own.stage.whole(own.view);
+    }
+    let (light, mut most, mut aside) = (own.told("light"), 0_f32, 0_f32);
+    for (name, from, to) in lines {
+        let many = 48;
+        let on = |k: usize| [0, 1].map(|i| from[i] + (to[i] - from[i]) * k / (many - 1));
+        let places = (0..many).map(|k| on(k)[1] * 1280 + on(k)[0]);
+        let shown: Vec<_> = places.filter_map(|at| own.shown_at(at)).collect();
+        let truth = own.truth_of(shown, 6400);
+        let bright = |c: P| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+        let more: Vec<f32> = (truth.iter())
+            .map(|(at, truth, _)| bright(light[*at]) * std::f32::consts::PI / bright(*truth))
+            .collect();
+        // What it is off by all along the line is no stain.
+        let mean = more.iter().sum::<f32>() / more.len() as f32;
+        let stain = more.iter().map(|x| (x / mean - 1.).powi(2)).sum::<f32>() / more.len() as f32;
+        println!(
+            "{name}: {:+.1} % in all, uneven by {:.1} %",
+            100. * (mean - 1.),
+            100. * stain.sqrt()
+        );
+        most = most.max(stain.sqrt());
+        aside = aside.max((mean - 1.).abs());
+    }
+    assert!(most < 0.075, "{:.1} %", 100. * most);
+    assert!(aside < 0.065, "{:.1} %", 100. * aside);
 }
 
 /// Many work on a frame at once, and never twice in the same order: what comes of it is the same light, to the last bit.
