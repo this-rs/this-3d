@@ -93,6 +93,30 @@ const reflection=/* glsl */`
 
 export function finishes(){
   const noise=grain(),handAxes=new T.Vector4();
+  // Corundum is a dielectric. Use uncoated Fresnel reflection and a
+  // tinted return from a polished backing under the stone. The path
+  // length is a slab approximation, independent of edge refraction.
+  const ruby=new T.MeshStandardMaterial({color:0x480310,roughness:.13,metalness:0});
+  ruby.onBeforeCompile=shader=>{
+    shader.fragmentShader=lighting+'\n'+shader.fragmentShader.replace('#include <opaque_fragment>',`
+      vec3 n=normalize((vec4(normal,0.)*viewMatrix).xyz);
+      vec3 delta=(vec4(vViewPosition,0.)*viewMatrix).xyz;
+      vec3 w=cameraPosition-delta;
+      vec3 v=normalize(delta);
+      vec3 path=refract(-v,n,1./ior);
+      float ci=clamp(dot(n,v),0.,1.);
+      float ct=clamp(-dot(n,path),.001,1.);
+      float rs=(ci-ior*ct)/(ci+ior*ct);
+      float rp=(ior*ci-ct)/(ior*ci+ct);
+      float f=.5*(rs*rs+rp*rp);
+      vec3 reflection=studio(w,reflect(-v,n),vec2(.01));
+      float depth=w.z<0. ? .385 : .24;
+      vec3 trans=exp(-vec3(2.3,12.,7.6)*(2.*depth/ct));
+      vec3 backing=studio(w,reflect(path,vec3(0.,0.,1.)),vec2(.085));
+      outgoingLight+=f*reflection+(1.-f)*(1.-f)*trans*(.117+.38*backing);
+      #include <opaque_fragment>
+    `);
+  };
   function metal(color,roughness,metalness=.89){
     const material=new T.MeshStandardMaterial({color,roughness,metalness});
     material.onBeforeCompile=shader=>{
@@ -108,7 +132,7 @@ export function finishes(){
   const materials={
     brass:metal(0xd3a458,.292), gold:metal(0xffce84,.154), copper:metal(0xcc7540,.29),
     steel:metal(0xbfc6ca,.24), smoke:metal(0x677180,.31), dark:metal(0x4a535c,.46),
-    spring:metal(0x50729a,.31), blue:metal(0x0b2548,.22,.78), red:metal(0xd94826,.28,.35), ruby:metal(0x760426,.14,.53)
+    spring:metal(0x50729a,.31), blue:metal(0x0b2548,.22,.78), red:metal(0xd94826,.28,.35), ruby
   };
   return {materials,noise,handAxes};
 }

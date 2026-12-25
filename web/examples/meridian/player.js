@@ -7,11 +7,12 @@ const cuts=document.querySelectorAll('nav button');
 const meter=$('#meter'),fps=$('#fps');
 const gauge=$('#gauge'),winding=$('#winding'),energy=$('#energy'),beats=$('#beats');
 const motion=$('#motion'),brake=$('#brake');
+const phase=$('#phase'),speed=$('#speed');
 const microjoules=new Intl.NumberFormat('fr-FR',{maximumSignificantDigits:3});
 const clock=tick=>'00:'+String(Math.floor(tick/60)).padStart(2,'0');
 const clamp=(value,limit)=>Math.max(-limit,Math.min(limit,value));
 let view,observer,request,start,drag,previous,labFrame;
-let workshop=false;
+let workshop=false,inspect=false;
 let tick=0,yaw=0,pitch=0,running=false,exposing=false,closed=false;
 
 // Count frames submitted during playback, never timeline ticks or photo samples.
@@ -57,6 +58,12 @@ function setLabel(node,text){
 }
 function readInstruments(){
   const state=view.mechanics.state();
+  if(inspect){
+    const time=(view.mechanics.seconds()*1000).toFixed(2).replace('.',',');
+    const travel=(1+(state.beats%2?-1:1)*state.lever)*50;
+    const label=state.locked?'Roue verrouillée':'Levée '+Math.floor(travel)+' %';
+    setLabel(phase,label+' · '+time+' ms');
+  }
   if(gauge.value!==state.wind)gauge.value=state.wind;
   setLabel(winding,Math.round(100*state.wind)+' %');
   setLabel(energy,microjoules.format(state.energy)+' µJ');
@@ -78,8 +85,8 @@ function render(force=false){
     $('#resolution').textContent=gl.drawingBufferWidth+'×'+gl.drawingBufferHeight;
     resetRate();
   }
-  if(!resized && !force && previous?.tick===tick && previous.yaw===yaw && previous.pitch===pitch)return;
-  const shot=view.draw(tick,yaw,pitch);
+  if(!resized && !force && previous?.tick===tick && previous.yaw===yaw && previous.pitch===pitch && previous.inspect===inspect)return;
+  const shot=view.draw(tick,yaw,pitch,inspect);
   if(shot!==previous?.shot){
     for(const button of cuts)button.setAttribute('aria-pressed',String(button.dataset.shot===shot));
   }
@@ -88,7 +95,7 @@ function render(force=false){
     $('#time').value=workshop?'Caméra '+clock(tick):clock(tick)+' / '+clock(sequence.duration);
   }
   readInstruments();
-  previous={tick,yaw,pitch,shot,workshop};
+  previous={tick,yaw,pitch,shot,workshop,inspect};
   return true;
 }
 
@@ -102,7 +109,7 @@ function update(now){
     if(workshop){
       // In the workshop the slider only moves the camera. The mechanism
       // advances even while the shot is held at the very last frame.
-      if(labFrame!==undefined)view.mechanics.advance((now-labFrame)/1000);
+      if(labFrame!==undefined)view.mechanics.advance((now-labFrame)/1000*(inspect?Number(speed.value):1));
       labFrame=now;
     }else{
       start??=now-tick*1000/60;
@@ -128,14 +135,20 @@ function resume(){
 }
 play.onclick=()=>running?pause():resume();
 
+function mode(macro){
+  workshop=view.mechanics.state().live;
+  inspect=macro;
+  labFrame=undefined;
+  $('main').classList.toggle('workshop',workshop);
+  $('main').classList.toggle('inspection',inspect);
+  seek.setAttribute('aria-label',workshop?'Position de la caméra':'Position dans le film');
+}
+
 for(const button of document.querySelectorAll('[data-action]')){
   button.onclick=()=>{
     view.mechanics.control(button.dataset.action);
-    workshop=view.mechanics.state().live;
-    $('main').classList.toggle('workshop',workshop);
-    seek.setAttribute('aria-label',workshop?'Position de la caméra':'Position dans le film');
+    mode(inspect && button.dataset.action!=='reset');
     if(workshop){
-      labFrame=undefined;
       if(!running)resume();
       readInstruments();
     }else{
@@ -156,7 +169,26 @@ function reset(){
   render();
 }
 $('#home').onclick=reset;
-for(const button of cuts)button.onclick=()=>{tick=Number(button.dataset.tick);reset();};
+for(const button of cuts)button.onclick=()=>{
+  if(button.id==='inspect'){
+    view.mechanics.control('run');
+    mode(true);
+    if(!running&&!view.mechanics.state().stopped)resume();
+  }else{
+    mode(false);
+    tick=Number(button.dataset.tick);
+  }
+  reset();
+};
+speed.onchange=()=>{labFrame=undefined;};
+function advanceOnce(lift){
+  pause();
+  if(lift)view.mechanics.control('lift');
+  else view.mechanics.advance(.00125);
+  render(true);
+}
+$('#lift').onclick=()=>advanceOnce(true);
+$('#step').onclick=()=>advanceOnce(false);
 
 function turn(dx,dy){
   if(!workshop)pause();
@@ -208,11 +240,11 @@ $('#photo').onclick=async()=>{
   exposing=true;
   cancelAnimationFrame(request);
   request=undefined;
-  const controls=document.querySelectorAll('button,input');
+  const controls=document.querySelectorAll('button,input,select');
   for(const control of controls)control.disabled=true;
   busy.textContent='Calcul de la photo…';
   try{
-    const png=await view.photo(tick,yaw,pitch);
+    const png=await view.photo(tick,yaw,pitch,inspect);
     if(!closed)save(png,'photo');
     busy.textContent='';
   }catch(error){
@@ -243,6 +275,6 @@ try{
     else close('');
   });
 }catch(error){
-  close('Trois captures du moteur. La vue interactive n’a pas pu démarrer.');
+  close('Quatre captures du moteur. La vue interactive n’a pas pu démarrer.');
   console.error(error);
 }

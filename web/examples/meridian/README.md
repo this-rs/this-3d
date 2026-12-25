@@ -1,6 +1,7 @@
 # Méridien
 
-A twelve-second macro study of an open-face pocket watch. The three shots
+A twelve-second macro study of an open-face pocket watch. Three film shots
+and an independent inspection camera
 exercise small moving silhouettes, polished metal, near-field shadows and
 focus changes. Everything in the live scene is built locally from geometry,
 canvas lettering and a seeded noise texture.
@@ -48,6 +49,16 @@ shows winding, total mechanical energy in microjoules, completed half-tooth
 steps and balance status. The short reserve is intentional. From rest,
 a quarter wind lasts about eight seconds and a full wind about 38 seconds.
 
+Choose **Ancre** to enter the workshop at the current pose and observe the
+escape wheel under magnification. This view replaces the camera slider with
+a speed control (initially 1/50). **Levée suivante** runs the solver up to
+the next unlock, then pauses. The search ends early when the train stops
+and is bounded to one second of simulated time. **+ 1,25 ms** advances 12
+physical substeps. The readout shows travel through the current half tooth
+and simulated time. Other views restore normal speed and keep the state.
+
+![Escapement during the first lift](ancre.jpg)
+
 ![Wheel train, tick 249](rouages.jpg)
 
 ## Reading the meter
@@ -74,16 +85,23 @@ and lens sampling regardless of frame time.
   drives a ratcheted train against dry and viscous friction. A unilateral
   contact transfers impulses to the sprung balance (nominally 2.5 Hz).
   The alternating pallets arrest the 15-tooth escape wheel every half tooth.
-  The hands follow escape travel.
+  The hands follow escape travel. Implicit midpoint avoids artificial
+  damping during free swing. Backward Euler handles reversals and contact.
+  At active contact the dry friction threshold applies to the combined
+  momentum of the train and balance.
 - Five involute gears have 59, 42, 47, 53 and 19 teeth, a 0.2 mm module and
   20° pressure angle. Ideal pitch constraints reflect their inertias onto the
   escape shaft. The model omits backlash, individual tooth impacts and
-  independent lever inertia. Spring ribbon geometry interpolates between
-  a fixed stud and a moving collet. Parameters represent a demonstrator.
+  independent lever inertia. Pallet faces follow the tooth corners in the
+  moving frame. Forces use the reduced contact model. The ribbon breathes
+  in one radial mode, preserving all 384 chord lengths and both attachments.
+  The model does not solve local stress. Parameters represent a demonstrator.
 - Metal and glass share studio diffusers at finite distances. The
   directional spread of a metal highlight follows the local machining
   direction. Analytic proxies for the two hands and the inner rim give
   some local reflections. Other parts are absent from this approximation.
+  Rubies use uncoated dielectric Fresnel reflection with a tinted return
+  from an approximate backing at fixed depth.
 - The optical cap uses a 292 mm radius, a 0.48 mm wall and a refractive
   index of 1.76. Rays refract at both interfaces and the reflected and
   transmitted terms are combined in linear light. The coating colour is
@@ -113,6 +131,7 @@ dependencies.
 
 ```sh
 node examples/meridian/train.test.mjs
+node examples/meridian/spring.test.mjs
 node examples/meridian/mechanics.test.mjs
 node examples/meridian/optics.test.mjs
 node examples/meridian/compare.mjs
@@ -121,24 +140,28 @@ node examples/meridian/benchmark.mjs 640 1280
 node examples/meridian/capture.mjs /tmp/meridian-gallery
 node examples/meridian/capture.mjs /tmp/meridian-film --film
 node examples/meridian/capture.mjs /tmp/meridian-workshop --workshop
+node examples/meridian/capture.mjs /tmp/meridian-escapement --escapement
 ffmpeg -framerate 24 -i /tmp/meridian-film/%03d.jpg -c:v libx264 -crf 15 -pix_fmt yuv420p -movflags +faststart -an /tmp/meridian.mp4
 ```
 
 The mechanics test compares ten fields from Rust and WebAssembly at every
-frame of the 288-frame workshop sequence, including braking, release,
-exhaustion and rewinding. The camera comparison covers 1,441 poses.
+frame of both 288-frame experiments. The workshop covers braking, release,
+exhaustion and rewinding. The inspection clip alternates between 1/5 speed
+while locked and 1/50 speed during lift. The camera comparison covers the
+1,441 sampled poses of the original film.
 
 The clearance test measures the actual tooth contours. It checks all four
 adjacent pairs over 256 steps per tooth and reserves a margin for the
-largest motion between samples. The pallet check covers the banked positions
-only. The browser test compares downsampled luma
-against the three gallery images and checks both export modes, playback,
-camera controls and fallback layout.
+largest motion between samples. The pallet check bounds the clearance over
+512 intervals per half tooth in both directions. The ribbon check samples
+201 angles. The browser test compares downsampled luma against the three
+film images and checks both export modes, playback, the inspection controls,
+camera movement and all four fallback images.
 
 The optical test runs the lens shader on a constant-depth target at six
 incidence angles. It checks refracted displacement against a geometric
 reference and compares every RGBA byte with and without cached shadows
-across five animated and out-of-order frames.
+across six animated and out-of-order frames, including the inspection view.
 
 For a hardware-only run on a GPU-equipped system, use
 `node examples/meridian/benchmark.mjs --gpu 1280 1920`. The command

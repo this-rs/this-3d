@@ -147,6 +147,22 @@ impl Movement {
             self.lifting = true;
         }
 
+        // During free swing, solve for mean velocity. Implicit midpoint
+        // preserves energy in the undamped oscillator. Use the dissipative
+        // contact step instead at direction changes to resolve stiction.
+        if !self.lifting && !self.braked {
+            let half = dt * 0.5;
+            let p = BALANCE * v - half * SPIRAL * x;
+            let mean = p.signum() * (p.abs() - PIVOT * half).max(0.0)
+                / (BALANCE + half * (DRAG + half * SPIRAL));
+            let end = 2.0 * mean - v;
+            if end * v > 0.0 {
+                self.balance += dt * s * mean;
+                self.speed = s * end;
+                return;
+            }
+        }
+
         // Backward Euler with a Coulomb dead band and viscous pivot drag.
         let mb = BALANCE + dt * (DRAG + dt * SPIRAL);
         let p = BALANCE * v - dt * SPIRAL * x;
@@ -158,20 +174,26 @@ impl Movement {
         let mut b = free;
         if self.lifting {
             let mt = TRAIN + dt * (TRAIN_DRAG + dt * MAIN * RATIO * RATIO);
-            let u = (TRAIN * self.train_speed + dt * (torque - TRAIN_PIVOT)) / mt;
+            let pt = TRAIN * self.train_speed + dt * (torque - TRAIN_PIVOT);
             // Project the two free velocities in the implicit mass metric.
             // Ratchet and opposite banking stop: 0 <= q' <= remaining/dt.
             // Unilateral fork contact: x' >= SLOPE*q' - gap/dt.
             // The roller can outrun the lever but cannot be pulled by it.
             let gap_rate = (x + LIFT - SLOPE * self.travel).max(0.0) / dt;
             let limit = (HALF_TOOTH - self.travel) / dt;
-            let mut q = u.clamp(0.0, limit);
+            let mut q = (pt / mt).clamp(0.0, limit);
             if SLOPE * q > free + gap_rate {
                 if self.braked {
                     q = gap_rate / SLOPE;
                 } else {
-                    q = ((mt * u + mb * SLOPE * (free + gap_rate)) / (mt + mb * SLOPE * SLOPE))
-                        .clamp(0.0, limit);
+                    // Reduce along the active contact b = SLOPE*q - gap_rate.
+                    // Apply dry friction once, to this combined momentum.
+                    // Thresholding the isolated balance instead permits creep.
+                    let slope2 = SLOPE * SLOPE;
+                    let z = SLOPE * pt + slope2 * p - mt * gap_rate;
+                    let coupled =
+                        z.signum() * (z.abs() - slope2 * PIVOT * dt).max(0.0) / (mt + mb * slope2);
+                    q = ((coupled + gap_rate) / SLOPE).clamp(0.0, limit);
                     b = free.max(SLOPE * q - gap_rate);
                 }
             }
@@ -194,6 +216,47 @@ impl Movement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_weak_barrel_stalls_against_the_fork_and_can_be_rewound() {
+        for fraction in [0.022, 0.023, 0.024, 0.025, 0.026, 0.028, 0.03] {
+            let mut m = Movement::default();
+            m.wind(fraction);
+            m.advance(STEPS_PER_SECOND);
+            let held = m.pose();
+            assert!(held.stopped && !held.braked);
+            assert_eq!(held.beats, 0);
+            m.advance(STEPS_PER_SECOND);
+            assert_eq!(held, m.pose());
+            m.wind(0.25);
+            m.advance(STEPS_PER_SECOND);
+            assert!(m.pose().beats > 0);
+        }
+    }
+
+    #[test]
+    fn free_swing_loses_only_the_work_of_the_bearings() {
+        // Stay clear of reversals. Each direction must satisfy the same
+        // discrete work/energy identity, to floating-point roundoff.
+        for sign in [-1.0, 1.0] {
+            let mut m = Movement {
+                balance: sign * 0.25,
+                speed: sign * 17.0,
+                ..Movement::default()
+            };
+            let initial = m.pose().energy;
+            let mut work = 0.0;
+            let dt = 1.0 / STEPS_PER_SECOND as f64;
+            for _ in 0..STEPS_PER_SECOND / 20 {
+                let v0 = m.speed;
+                m.advance(1);
+                assert!(v0 * m.speed > 0.0);
+                let mean = 0.5 * (v0 + m.speed);
+                work += dt * (PIVOT * mean.abs() + DRAG * mean * mean);
+            }
+            assert!((initial - m.pose().energy - work).abs() < 1e-12 * initial);
+        }
+    }
 
     #[test]
     fn only_external_work_starts_an_empty_movement() {

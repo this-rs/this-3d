@@ -84,13 +84,13 @@ test('static depth reuse preserves pixels across motion, cuts and backwards seek
       studio.resize(480,270);
       const gl=canvas.getContext('webgl2'),pixels=new Uint8Array(480*270*4);
       return {studio,pixels,render(tick){
-        studio.draw(tick);
+        studio.draw(tick,0,0,tick===1.25);
         gl.readPixels(0,0,480,270,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
         if(gl.getError()||gl.isContextLost())throw Error('Frame readback failed');
       }};
     });
     try{
-      for(const tick of [0,1,249,548,123.5]){
+      for(const tick of [0,1,249,548,123.5,1.25]){
         for(const view of views)view.render(tick);
         const mismatch=views[0].pixels.findIndex((v,i)=>v!==views[1].pixels[i]);
         if(mismatch>=0)throw Error(`Shadow cache mismatch at tick ${tick}, byte ${mismatch}`);

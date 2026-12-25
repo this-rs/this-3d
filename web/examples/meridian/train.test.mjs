@@ -57,31 +57,82 @@ test('the 19-tooth pinion transmits the solver angle across gear reversals',()=>
   }
 });
 
-test('the two stones alternate at half-pitch intervals on the escape shaft',()=>{
+// Extract one edge per extruded wall, at the widest shoulder. Check that
+// inset bevels stay inside this outline, especially at narrow pallet tips.
+function profile(mesh,lower,upper,inner=0){
+  const {index,attributes:{position}}=mesh.geometry;
+  const edges=[];
+  for(let i=0;i<index.count;i+=3){
+    const tri=[0,1,2].map(j=>new Vector3().fromBufferAttribute(position,index.getX(i+j)));
+    const edge=tri.filter(v=>Math.abs(v.z-lower)<1e-5);
+    if(edge.length===2 && tri.some(v=>Math.abs(v.z-upper)<1e-5)
+      && Math.hypot(edge[0].x,edge[0].y)>inner)edges.push(edge);
+  }
+  assert.ok(edges.length);
+  for(let j=0;j<position.count;j++){
+    const p=new Vector3().fromBufferAttribute(position,j);
+    let inside=false;
+    for(const [a,b] of edges){
+      if(distance2(a,b,p)<1e-12){inside=true;break;}
+      if((a.y>p.y)!==(b.y>p.y)&&p.x<a.x+(b.x-a.x)*(p.y-a.y)/(b.y-a.y))inside=!inside;
+    }
+    assert.ok(inside,'bevel outside the wall profile');
+  }
+  return edges;
+}
+
+function distance2(a,b,p){
+  const x=b.x-a.x,y=b.y-a.y,u=p.x-a.x,v=p.y-a.y;
+  const t=Math.max(0,Math.min(1,(x*u+y*v)/(x*x+y*y)));
+  return (u-t*x)**2+(v-t*y)**2;
+}
+
+const side=(a,b,p)=>(b.x-a.x)*(p.y-a.y)-(b.y-a.y)*(p.x-a.x);
+function clearance(stone,teeth){
+  let d2=Infinity;
+  for(const [a,b] of stone)for(const [c,d] of teeth){
+    if(side(a,b,c)*side(a,b,d)<0&&side(c,d,a)*side(c,d,b)<0)return 0;
+    d2=Math.min(d2,distance2(a,b,c),distance2(a,b,d),distance2(c,d,a),distance2(c,d,b));
+  }
+  return Math.sqrt(d2);
+}
+
+test('the escape teeth clear both pallets through the lift and return',()=>{
   const [star,anchor]=moving.slice(5);
   const pinion=wheels[4].mesh;
   assert.ok(star.position.equals(pinion.position));
   setPose(0,-1);
   const offset=star.rotation.z-pinion.rotation.z;
-  const stones=anchor.children.find(mesh=>mesh.material===materials.ruby);
-  const vertices=stones.geometry.attributes.position;
-  const v=new Vector3();
-  for(let beat=0;beat<=30;beat++){
-    const lever=beat%2?1:-1;
+  const start=anchor.rotation.z;
+  setPose(tau/30,1);
+  const sweep=anchor.rotation.z-start;
+  const teeth=profile(star,-.71,-.46,1.5); // Exclude spoke openings.
+  const stones=profile(anchor.children.find(mesh=>mesh.material===materials.ruby),-.74,-.355);
+  const radius=edges=>Math.max(...edges.flat().map(v=>Math.hypot(v.x,v.y)));
+  const steps=512;
+  // Sum the arc lengths to the nearest sample to bound changes in the
+  // distance between the two profiles, including between sampled poses.
+  const margin=(radius(teeth)*tau/30+radius(stones)*Math.abs(sweep))/(2*steps);
+  function gaps(beat){
+    const lever=1-2*Math.abs(beat%2-1);
     setPose(beat*tau/30,lever);
     assert.ok(Math.abs(star.rotation.z-pinion.rotation.z-offset)<1e-10);
-    // Inspect the radial gap for both stones at the banks. This does
-    // not model the force on individual pallet facets.
-    const gap=[Infinity,Infinity];
-    for(let i=0;i<vertices.count;i++){
-      v.fromBufferAttribute(vertices,i);
-      const side=v.y>0?1:0;
-      v.applyQuaternion(anchor.quaternion).add(anchor.position).sub(star.position);
-      gap[side]=Math.min(gap[side],Math.hypot(v.x,v.y)-2.30);
-    }
-    const active=beat%2;
-    assert.ok(gap[active]>=0&&gap[active]<.005);
-    assert.ok(gap[1-active]>.25);
+    const inverse=star.quaternion.clone().invert();
+    return [false,true].map(positive=>{
+      const edges=stones.filter(([p])=>(p.y>0)===positive).map(edge=>edge.map(p=>
+        p.clone().applyQuaternion(anchor.quaternion).add(anchor.position)
+          .sub(star.position).applyQuaternion(inverse)));
+      return clearance(edges,teeth);
+    });
+  }
+  for(let beat=0;beat<=30;beat++){
+    const g=gaps(beat);
+    assert.ok(g[beat%2]>margin && g[beat%2]<.003 && g[1-beat%2]>.1);
+  }
+  // The repeated profile covers the two directions in one full pitch.
+  for(let i=0;i<=2*steps;i++){
+    const g=Math.min(...gaps(i/steps));
+    assert.ok(g>margin && g+margin<.011,`pallet gap ${g} mm at sample ${i}`);
   }
 });
 

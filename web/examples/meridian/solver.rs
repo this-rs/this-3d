@@ -33,6 +33,26 @@ pub extern "C" fn advance(steps: u32) {
     update(|m| m.advance(steps));
 }
 
+// Pause at the first substep after release of a locked pallet. A weak
+// train can stall mid-lift, so never assume that another release occurs.
+#[unsafe(no_mangle)]
+pub extern "C" fn next_lift() -> u32 {
+    let mut steps = 0;
+    update(|m| {
+        let mut p = m.pose();
+        while !p.stopped && !p.braked && steps < STEPS_PER_SECOND {
+            let locked = p.locked;
+            m.advance(1);
+            steps += 1;
+            p = m.pose();
+            if locked && !p.locked {
+                break;
+            }
+        }
+    });
+    steps
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn wind(fraction: f64) {
     update(|m| {

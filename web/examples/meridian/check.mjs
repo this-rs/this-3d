@@ -26,7 +26,7 @@ try{
     await preview.setContent(html);
     assert.ok(await preview.locator('#play').isHidden());
     const photos=preview.locator('#gallery img');
-    assert.equal(await photos.count(),3);
+    assert.equal(await photos.count(),4);
     for(const photo of await photos.all()){
       await photo.scrollIntoViewIfNeeded();
       await photo.evaluate(image=>image.decode());
@@ -142,6 +142,41 @@ try{
   assert.equal(await page.locator('#beats').textContent(),'0');
   assert.equal(await page.locator('#winding').textContent(),'75 %');
   assert.equal(await seek.inputValue(),'0');
+  // Inspect the actual next release, then advance while the camera is fixed.
+  await page.locator('#inspect').click();
+  assert.ok(await seek.isHidden());
+  assert.equal(await page.locator('#speed').inputValue(),'.02');
+  assert.equal(await page.locator('#inspect').getAttribute('aria-pressed'),'true');
+  await page.locator('#speed').selectOption('.01');
+  await page.locator('#lift').click();
+  assert.equal(await play.textContent(),'Lecture');
+  const phase=page.locator('#phase');
+  const measure=async()=>{
+    const text=await phase.textContent();
+    assert.match(text,/^Levée \d+ % · [\d,]+ ms$/);
+    return parseFloat(text.split(' · ')[1].replace(',','.'));
+  };
+  const start=await measure();
+  const current=await page.locator('#beats').textContent();
+  await page.locator('#step').click();
+  assert.ok(Math.abs((await measure())-start-1.25)<.011);
+  assert.equal(await page.locator('#beats').textContent(),current);
+  const closeUp=await frame();
+  assert.ok(distance(closeUp,shots[2])>10,'missing escapement camera');
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await page.locator('#lift').click();
+  assert.equal(Number(await page.locator('#beats').textContent()),Number(current)+1);
+  for(const [width,height] of [[568,320],[844,390]]){
+    await page.setViewportSize({width,height});
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth &&
+      document.querySelector('.bench').getBoundingClientRect().bottom<=innerHeight));
+  }
+  await page.locator('nav button[data-tick="240"]').click();
+  assert.ok(await seek.isVisible());
+  assert.ok(await phase.isHidden());
+  assert.equal(Number(await page.locator('#beats').textContent()),Number(current)+1);
+  await page.locator('#film').click();
+  assert.equal(await page.locator('#beats').textContent(),'0');
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   assert.deepEqual(errors,[]);
   console.log('Chromium',browser.version(),'offline gallery, WebGL shots, PNG, orbit, reset, seek, replay, mobile layout and mechanical workshop passed');

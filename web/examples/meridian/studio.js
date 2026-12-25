@@ -9,6 +9,7 @@ import {shadowCache} from './shadow.js';
 import {viewfinder} from './lens.js';
 
 export {adapter} from './adapter.js';
+export {advanceInspectionFrame} from './mechanics.js';
 export const sequence=createCinematic(track);
 
 export function createStudio(canvas,{shadows=true,depthOfField=true,cacheShadows=true}={}){
@@ -56,11 +57,23 @@ export function createStudio(canvas,{shadows=true,depthOfField=true,cacheShadows
   const finder=viewfinder();
   let previous;
   const target=new T.Vector3(),offset=new T.Quaternion(),angles=new T.Euler();
-  function prepare(tick,yaw,pitch){
-    const sample=sequence.sample(tick);
-    camera.position.fromArray(sample.position).multiplyScalar(1000);
-    camera.quaternion.fromArray(sample.rotation);
-    camera.fov=sample.fov;
+  function prepare(tick,yaw,pitch,inspect){
+    let shot;
+    if(inspect){
+      // Centre the two stones and the escape shaft. This is a separate
+      // macro camera, independent of both playback and the film cuts.
+      shot='Échappement';
+      camera.position.set(-2.2,-22.3,23.5);
+      camera.lookAt(-.32,-11.56,-.5);
+      camera.rotateZ(-.46);
+      camera.fov=12.5;
+    }else{
+      const sample=sequence.sample(tick);
+      shot=sample.shot;
+      camera.position.fromArray(sample.position).multiplyScalar(1000);
+      camera.quaternion.fromArray(sample.rotation);
+      camera.fov=sample.fov;
+    }
     camera.aspect=canvas.width/canvas.height;
     camera.updateProjectionMatrix();
     // Overscan preserves the requested pixel density. The glass can look
@@ -70,7 +83,7 @@ export function createStudio(canvas,{shadows=true,depthOfField=true,cacheShadows
     projection[5]*=canvas.height/frame.height;
     camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
     // Focus the sensor on the dial, the teeth or the balance spring.
-    const z=sample.shot==='Cadran'?1.5:sample.shot==='Rouages' ? -.86 : -.56;
+    const z=shot==='Cadran'?1.5:shot==='Rouages' ? -.86 : -.56;
     camera.getWorldDirection(target);
     const focus=(z-camera.position.z)/target.z;
     target.multiplyScalar(focus).add(camera.position);
@@ -83,8 +96,8 @@ export function createStudio(canvas,{shadows=true,depthOfField=true,cacheShadows
       key.shadow.needsUpdate=true;
       previous=pose;
     }
-    const aperture=sample.shot==='Cadran'?1.28:.76;
-    return {shot:sample.shot,focus,aperture:depthOfField?aperture:0};
+    const aperture=shot==='Cadran'?1.28:inspect ? .32 : .76;
+    return {shot,focus,aperture:depthOfField?aperture:0};
   }
   function expose(){
     renderer.info.reset();
@@ -95,16 +108,16 @@ export function createStudio(canvas,{shadows=true,depthOfField=true,cacheShadows
     renderer.setRenderTarget(frame);
     renderer.render(scene,camera);
   }
-  function draw(tick,yaw=0,pitch=0){
-    const {shot,focus,aperture}=prepare(tick,yaw,pitch);
+  function draw(tick,yaw=0,pitch=0,inspect=false){
+    const {shot,focus,aperture}=prepare(tick,yaw,pitch,inspect);
     expose();
     finder.present(renderer,frame,camera,focus,aperture);
     return shot;
   }
   // Sample an aperture with parallel optical axes. A matching off-axis
   // projection keeps every point on the focus plane fixed across samples.
-  async function photo(tick,yaw=0,pitch=0){
-    const {focus,aperture}=prepare(tick,yaw,pitch);
+  async function photo(tick,yaw=0,pitch=0,inspect=false){
+    const {focus,aperture}=prepare(tick,yaw,pitch,inspect);
     const origin=camera.position.clone();
     const right=new T.Vector3(1,0,0).applyQuaternion(camera.quaternion);
     const up=new T.Vector3(0,1,0).applyQuaternion(camera.quaternion);
