@@ -15,11 +15,13 @@ fn put_word(at: u32, x: u32) {
 }
 fn tell(at: u32, it: Glow) {
   put_four(at, vec4<u32>(bitcast<vec3<u32>>(it.place), folded(it.normal)));
-  put_four(at + 4u, vec4<u32>(pack2x16float(it.light.xy), pack2x16float(vec2<f32>(it.light.z, it.lean.x)), pack2x16float(it.lean.yz), bitcast<u32>(it.many)));
+  put_four(at + 4u, vec4<u32>(pack2x16float(it.light.xy), pack2x16float(vec2<f32>(it.light.z, it.lean.x)), pack2x16float(it.lean.yz), pack2x16float(vec2<f32>(it.many, it.near))));
 }
 
 // From how many ways something is known at the most, where all is at rest, and where something changed of late: what comes from there
 // by other ways takes some frames more.
+// Over how much of the way to what sends its light a place has much the same.
+const REACH = 0.5;
 const LONGEST = 512.0;
 const SHORTER = 24.0;
 // How far off the plane of a place another one may lie and still have the same light, for each metre between them on the screen.
@@ -27,7 +29,9 @@ fn alike(place: vec3<f32>, normal: vec3<f32>, other: Glow, wide: f32) -> f32 {
   let off = abs(dot(other.place - place, normal)) / wide;
   let agree = clamp(dot(normal, other.normal), 0.0, 1.0);
   let a2 = agree * agree;
-  return max(1.0 - off, 0.0) * a2 * a2 * a2 * a2;
+  let a4 = a2 * a2;
+  let a8 = a4 * a4;
+  return max(1.0 - off, 0.0) * a8 * a8;
 }
 
 @compute @workgroup_size(8, 8)
@@ -40,13 +44,13 @@ fn go_on_from(@builtin(global_invocation_id) id: vec3<u32>) {
   let to = past_of(tile, 0u);
   let far = glow_number(spot + 11u);
   if (far == 0.0) {
-    put_word(to + 7u, bitcast<u32>(-1.0));
+    put_word(to + 7u, pack2x16float(vec2<f32>(-1.0, 0.0)));
     return;
   }
   let came = glow_at(soft_of(tile, 0u));
   let place = glow_triple(spot);
   let normal = opened_out(glow_word(spot + 3u));
-  var sum = Glow(place, normal, vec3<f32>(0.0), vec3<f32>(0.0), 0.0);
+  var sum = Glow(place, normal, vec3<f32>(0.0), vec3<f32>(0.0), 0.0, 0.0);
   let uv = unpack2x16float(glow_word(spot + 8u));
   if ((view.flags & KNOWN) != 0u && all(uv > vec2<f32>(0.0)) && all(uv < vec2<f32>(1.0))) {
     let before = glow_triple(spot + 4u);
@@ -55,7 +59,7 @@ fn go_on_from(@builtin(global_invocation_id) id: vec3<u32>) {
     let at = vec2<f32>(id.xy) + (uv * vec2<f32>(view.size) - vec2<f32>(pixel_of(id.xy)) - 0.5) / f32(view.tile);
     let first = floor(at + 0.004);
     let part = max(at - first, vec2<f32>(0.0));
-    let wide = 2.0 * far * pixel_wide() * f32(view.tile);
+    let wide = 0.5 * far * pixel_wide() * f32(view.tile);
     var all_ = 0.0;
     for (var k = 0u; k < 4u; k++) {
       let c = vec2<i32>(first) + vec2<i32>(i32(k & 1u), i32(k >> 1u));
@@ -71,16 +75,19 @@ fn go_on_from(@builtin(global_invocation_id) id: vec3<u32>) {
       sum.light += old.light * share;
       sum.lean += old.lean * share;
       sum.many += old.many * share;
+      sum.near += old.near * share;
       all_ += share;
     }
     if (all_ > 0.02) {
       sum.light /= all_;
       sum.lean /= all_;
+      sum.near /= all_;
       sum.many = min(sum.many / all_, mix(LONGEST, SHORTER, smoothstep(0.0, 0.05, glow_number(UNREST_AT)))) * min(4.0 * all_, 1.0);
     } else {
       sum.light = vec3<f32>(0.0);
       sum.lean = vec3<f32>(0.0);
       sum.many = 0.0;
+      sum.near = 0.0;
     }
   }
   // Where some of it has changed, the rest is of less use: the mean of the blocks around.
@@ -102,6 +109,7 @@ fn go_on_from(@builtin(global_invocation_id) id: vec3<u32>) {
     let share = counts / (sum.many + counts);
     sum.light = mix(sum.light, came.light, share);
     sum.lean = mix(sum.lean, came.lean, share);
+    sum.near = mix(sum.near, came.near, share);
     sum.many += came.many;
   }
   tell(to, sum);
@@ -120,9 +128,11 @@ fn smoother(t: vec2<i32>, step: i32, which: u32) -> Glow {
   if (own.many < 0.0) {
     return own;
   }
-  let wide = 2.0 * distance(own.place, view.eye) * pixel_wide() * f32(view.tile) * f32(step);
+  let wide = 0.5 * distance(own.place, view.eye) * pixel_wide() * f32(view.tile) * f32(step);
   // What is known from many ways has less need of those that are further off.
   let beside = select(1.0, clamp((48.0 - own.many) / 32.0, 0.0, 1.0), step == 4);
+  // Light changes over as much of a surface as what sends it is far away: near a corner over little.
+  let reach = REACH / max(own.near, 1e-3);
   var light = vec3<f32>(0.0);
   var lean = vec3<f32>(0.0);
   var all_ = 0.0;
@@ -143,14 +153,15 @@ fn smoother(t: vec2<i32>, step: i32, which: u32) -> Glow {
     }
     let near_ = select(1.0, beside, k != 4) / f32(1 + abs(off.x)) / f32(1 + abs(off.y));
     // What is known from many ways counts for more.
-    let share = near_ * alike(own.place, own.normal, other, wide) * other.many;
+    let to = (other.place - own.place) / reach;
+    let share = near_ * alike(own.place, own.normal, other, wide) * max(1.0 - dot(to, to), 0.0) * other.many;
     light += other.light * share;
     lean += other.lean * share;
     all_ += share;
   }
   // One that nothing came to yet has it from those around.
   let one = 1.0 / max(all_, 1e-20);
-  return Glow(own.place, own.normal, light * one, lean * one, max(own.many, min(all_, 0.5)));
+  return Glow(own.place, own.normal, light * one, lean * one, max(own.many, min(all_, 0.5)), own.near);
 }
 @compute @workgroup_size(8, 8)
 fn smooth_one(@builtin(global_invocation_id) id: vec3<u32>) {

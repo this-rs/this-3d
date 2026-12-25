@@ -117,6 +117,7 @@ struct Glow {
   light: vec3<f32>,
   lean: vec3<f32>,
   many: f32,
+  near: f32,
 }
 fn glow_at(at: u32) -> Glow {
   let place = glow_four(at);
@@ -124,7 +125,8 @@ fn glow_at(at: u32) -> Glow {
   let a = unpack2x16float(told.x);
   let b = unpack2x16float(told.y);
   let c = unpack2x16float(told.z);
-  return Glow(bitcast<vec3<f32>>(place.xyz), opened_out(place.w), vec3<f32>(a, b.x), vec3<f32>(b.y, c), bitcast<f32>(told.w));
+  let d = unpack2x16float(told.w);
+  return Glow(bitcast<vec3<f32>>(place.xyz), opened_out(place.w), vec3<f32>(a, b.x), vec3<f32>(b.y, c), d.x, d.y);
 }
 fn brightness(c: vec3<f32>) -> f32 {
   return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
