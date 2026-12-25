@@ -161,6 +161,9 @@ pub struct View {
     pub steady: bool,
     /// Whether light goes on from what it falls on, through the world around the eye: `Rooms::near` has to have room for it.
     pub bounced: bool,
+    /// Whether every pixel says in this frame which pages of pictures it looks at, and not one of sixteen: for whoever waits until all is there,
+    /// as to take a picture of it.
+    pub whole: bool,
     /// Whether the frame before looked at something else altogether: nothing that was seen in it is of use.
     pub cut: bool,
     pub show: u32,
@@ -1331,7 +1334,8 @@ impl Drawing {
             | (u32::from(self.anew) << 3)
             | (u32::from(!view.shadow) << 4)
             | (u32::from(view.steady) << 5)
-            | (u32::from(view.bounced) << 7);
+            | (u32::from(view.bounced) << 7)
+            | (u32::from(view.whole) << 8);
         words[41] = view.show;
         words[42..44].copy_from_slice(&screen.outer);
         self.last = Some((clip, aside));

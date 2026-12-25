@@ -94,6 +94,11 @@ export interface View extends Seen, Lights {
    * times as it does, through the world around the eye, for which `rooms.near` has to have room.
    */
   bounced?: boolean;
+  /**
+   * Whether every pixel says in this frame which pages of pictures it looks at, and not one of sixteen (default false): for whoever waits until
+   * all is there, as to take a picture of it.
+   */
+  whole?: boolean;
   /** Whether the frame before looked at another place altogether (default false): nothing that was seen in it is of use. */
   cut?: boolean;
   /** Whether what the frame before hid is looked at last, behind what is drawn (default true). The picture is the same without. */

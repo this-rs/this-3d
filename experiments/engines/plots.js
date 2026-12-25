@@ -117,13 +117,14 @@ export async function measurePlots({engine, webgpu, side, many, folder, width, h
     ...frames.length && {main: sorted(frames)[Math.floor(0.95 * frames.length)], perSecond: Math.round(gaps.length * 1000 / gaps.reduce((a, b) => a + b, 0))}, ms: sorted(times)[times.length >> 1].toFixed(2)};
 }
 
-/** Un endroit fixe, quand tout est là : tours de cent images, deux en route. Puis la marche, et ce que chaque appel prend au fil principal. */
-export async function measureStill({side, many, folder, width, height, walk = false}) {
+/** Une marche, puis des sauts, comme une application les dessine : une image par rafraîchissement, sans attendre la carte. */
+export async function measureStream({side, many, folder, width, height, tune, seconds = 6, leaps = 8}) {
+  globalThis.TUNE = tune;
   const canvas = Object.assign(document.createElement('canvas'), {width, height});
   document.body.replaceChildren(canvas);
-  const spent = {};
-  const time = (type, name) => { const real = type.prototype[name]; type.prototype[name] = function (...how) { const from = performance.now(); try { return real.apply(this, how); } finally { spent[name] = (spent[name] ?? 0) + performance.now() - from; } }; };
-  if (walk) for (const [type, names] of [[GPUQueue, ['writeTexture', 'writeBuffer', 'submit', 'copyExternalImageToTexture']], [GPUCommandEncoder, ['copyBufferToTexture', 'copyBufferToBuffer', 'finish', 'beginComputePass', 'beginRenderPass']], [GPUDevice, ['createBindGroup', 'createBuffer']], [GPUCanvasContext, ['getCurrentTexture']], [GPUTexture, ['createView']], [GPUBuffer, ['getMappedRange', 'unmap']]]) for (const name of names) time(type, name);
+  if (tune.wait) aside(canvas);
+  const spent = {}, time = (type, name) => { const real = type.prototype[name]; type.prototype[name] = function (...how) { const from = performance.now(); try { return real.apply(this, how); } finally { spent[name] = (spent[name] ?? 0) + performance.now() - from; } }; };
+  for (const [type, names] of [[GPUQueue, ['writeBuffer', 'submit']], [GPUCommandEncoder, ['copyBufferToTexture', 'finish']], [GPUDevice, ['createBuffer']], [GPUBuffer, ['getMappedRange', 'unmap']]]) for (const name of names) time(type, name);
   const called = overheard(), field = await load(folder, many), half = field.across * field.wide / 2;
   const look = share => {
     const x = (1.7 * share - 0.85) * half, z = Math.sin(3 * share) * 0.6 * half - 0.2 * half;
@@ -132,30 +133,36 @@ export async function measureStill({side, many, folder, width, height, walk = fa
     return {eye: [x, 1.9, z], at: [x + 8 * to[0] / long, 0.4, z + 8 * to[1] / long]};
   };
   const {open} = await import('./plots-this-3d.js'), own = await open(canvas, field, {webgpu: true, side, lights});
-  const settle = async view => { const from = performance.now(); do { own.draw(view); await own.done(); await next(); } while (!await own.whole() && performance.now() - from < 20_000); return performance.now() - from; };
-  const settled = await settle(look(0.3)), times = [];
-  for (let round = 0; round < 8; round++) {
-    const way = [], from = performance.now();
-    for (let k = 0; k < 100; k++) { own.draw(look(0.3)); way.push(own.done()); if (way.length > 2) await way.shift(); }
-    await Promise.all(way);
-    times.push((performance.now() - from) / 100);
-  }
-  const out = {settled: Math.round(settled), least: Math.min(...times).toFixed(2), middle: sorted(times)[4].toFixed(2), told: side ? await own.told() : null};
-  if (walk) {
-    const frames = [], all = [];
-    called();
-    for (const name of Object.keys(spent)) spent[name] = 0;
-    for (let share = 0, last = await next(), from = last; share < 1;) {
-      const before = {...spent}, at = performance.now();
-      own.draw(look(share));
-      const drawn = performance.now() - at, heard = called();
-      frames.push(drawn + heard);
-      all.push({drawn, heard, ...Object.fromEntries(Object.entries(spent).map(([name, x]) => [name, x - (before[name] ?? 0)]))});
-      last = await next();
-      share = (last - from) / 8000;
+  const still = async (view, most = 8000) => {
+    const from = await next(), line = [];
+    let calm = 0, whole = 0;
+    for (;;) {
+      own.draw(view);
+      if (tune.wait) await own.done();
+      const now = await next(), p = globalThis.PEEK?.() ?? {away: 0, waits: 0, lacking: 0, looked: 0, finer: 1};
+      line.push([Math.round(now - from), p.looked, p.lacking, p.away, p.waits, +p.finer.toFixed(2)]);
+      if (p.away || p.waits || p.lacking) { calm = 0; whole = now - from; } else calm++;
+      if (calm > 24 || now - from > most) return {whole: Math.round(whole), line};
     }
-    const order = frames.map((x, k) => [x, k]).sort((a, b) => a[0] - b[0]), about = p => all[order[Math.floor(p * order.length)][1]], mean = Object.fromEntries(Object.keys(all.at(-1)).map(name => [name, +(all.reduce((sum, x) => sum + (x[name] ?? 0), 0) / all.length).toFixed(3)]));
-    Object.assign(out, {frames: frames.length, main50: sorted(frames)[frames.length >> 1].toFixed(2), main95: sorted(frames)[Math.floor(0.95 * frames.length)].toFixed(2), mean, at95: Object.fromEntries(Object.entries(about(0.95)).map(([name, x]) => [name, +x.toFixed(2)])), at99: Object.fromEntries(Object.entries(about(0.99)).map(([name, x]) => [name, +x.toFixed(2)]))});
+  };
+  const begun = await still(look(0), 20_000), frames = [], all = [];
+  await own.whole();
+  called(); globalThis.HUNG.length = 0; globalThis.CARRIED = 0;
+  for (let share = 0, from = await next(); share < 1;) {
+    const before = {...spent}, carried = globalThis.CARRIED ?? 0, at = performance.now();
+    own.draw(look(share));
+    const drawn = performance.now() - at, heard = called();
+    frames.push(drawn + heard);
+    if (tune.wait) await own.done();
+    all.push({drawn, heard, carried: (globalThis.CARRIED ?? 0) - carried, ...Object.fromEntries(Object.entries(spent).map(([name, x]) => [name, x - (before[name] ?? 0)]))});
+    share = (await next() - from) / 1000 / seconds;
   }
-  return out;
+  const order = frames.map((x, k) => [x, k]).sort((a, b) => a[0] - b[0]), about = p => Object.fromEntries(Object.entries(all[order[Math.floor(p * order.length)][1]]).map(([name, x]) => [name, +x.toFixed(2)]));
+  const walk = {frames: frames.length, main50: sorted(frames)[frames.length >> 1].toFixed(2), main95: sorted(frames)[Math.floor(0.95 * frames.length)].toFixed(2), at50: about(0.5), at95: about(0.95), pages: globalThis.HUNG.reduce((sum, [n]) => sum + n, 0), most: Math.max(0, ...globalThis.HUNG.map(([n]) => n))};
+  globalThis.HUNG.length = 0;
+  const jumps = [];
+  for (let k = 0; k < leaps; k++) jumps.push(await still(look((0.37 + 0.618 * (k + 1)) % 1)));
+  const hung = globalThis.HUNG, by = {};
+  for (const [n, , ms] of hung) { const own = by[Math.ceil(n / 32) * 32] ??= [0, 0, 0]; own[0]++; own[1] += n; own[2] += ms; }
+  return {begun: begun.whole, walk, jumps: jumps.map(({whole}) => whole), line: jumps[2].line.filter(([, , lacking, away, waits]) => lacking || away || waits), gpu: Object.fromEntries(Object.entries(by).map(([n, [many, pages, ms]]) => [n, `${many} frames, ${(pages / many).toFixed(0)} pages, ${(ms / many).toFixed(2)} ms`]))};
 }

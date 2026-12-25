@@ -19,9 +19,7 @@ const root = fileURLToPath(new URL('.', import.meta.url)), told = name => proces
 const gpu = process.argv.includes('--gpu'), folder = resolve(told('plots') ?? resolve(root, 'plots')), pictures = told('picture'), plot = JSON.parse(readFileSync(resolve(folder, 'plot.json'), 'utf8'));
 const [width, height] = (told('size') ?? (gpu ? '1920x1080' : '480x270')).split('x').map(Number), only = told('only')?.split(',') ?? ['this-3d', 'three', 'babylon', 'playcanvas'];
 const sizes = (told('sizes')?.split(',').map(Number) ?? plot.sizes).slice().sort((a, b) => a - b), many = Number(told('many') ?? 64), apis = [true, false].filter(webgpu => (told('api') ?? (webgpu ? 'webgpu' : 'webgl')) === (webgpu ? 'webgpu' : 'webgl'));
-const made = variant => build({entryPoints: [resolve(root, 'page.js')], bundle: true, format: 'esm', splitting: true, outdir: resolve(root, 'build'), minify: true, logLevel: 'error', plugins: [{name: 'variant', setup(own) {
-  own.onResolve({filter: /virtual-geometry-(program|pictures)\.js$/}, ({path}) => ({path: resolve(root, 'variants', variant, path.split('/').pop())}));
-}}]});
+await build({entryPoints: [resolve(root, 'page.js')], bundle: true, format: 'esm', splitting: true, outdir: resolve(root, 'build'), minify: true, logLevel: 'error'});
 const types = {html: 'text/html', js: 'text/javascript', json: 'application/json', jpg: 'image/jpeg'};
 const server = createServer((req, res) => {
   const {pathname} = new URL(req.url, 'http://127.0.0.1');
@@ -50,7 +48,7 @@ async function ask(what) {
   try {
     await browser.goto(`http://127.0.0.1:${server.address().port}/`);
     const asked = {folder: '/plots/', width, height, many, shown: gpu, ...gpu ? {} : {seconds: 0, through: 2}, ...what};
-    const answer = browser.evaluate(async asked => { while (!window.engines) await new Promise(done => setTimeout(done, 50)); return window.engines[asked.still ? 'measureStill' : 'measurePlots'](asked); }, asked);
+    const answer = browser.evaluate(async asked => { while (!window.engines) await new Promise(done => setTimeout(done, 50)); globalThis.TUNE = asked.tune; return window.engines[asked.stream ? 'measureStream' : 'measurePlots'](asked); }, asked);
     // One that has no more room may say nothing at all.
     const report = await Promise.race([answer, new Promise((_, no) => { late = setTimeout(() => no(new Error('it said nothing for five minutes')), 300_000); })]);
     if (pictures) { mkdirSync(pictures, {recursive: true}); writeFileSync(resolve(pictures, `${what.engine}-${what.webgpu ? 'webgpu' : 'webgl'}-${what.side ?? 0}.png`), await browser.screenshot()); }
@@ -60,17 +58,11 @@ async function ask(what) {
 let failed = 0;
 const lines = [], line = (name, side, {bytes, whole, ms, without, main, jump, perSecond, failed: why}) => lines.push(why ? `| ${name} | ${side} | ${why} | | | | | |`
   : `| ${name} | ${side} | ${Math.round(bytes / 1e6).toLocaleString('en')} | ${(whole / 1000).toFixed(1)} | ${jump === undefined ? '' : `${Math.round(jump)}`} | ${main === undefined ? '' : main.toFixed(2)} | ${perSecond ?? ''} | ${ms} (${without}) |`);
-const list = told('variants').split('|');
-for (let round = 0; round < 3; round++) for (const variant of ['nothing', ...list]) {
-  await made(variant === 'nothing' ? list[0] : variant);
-  console.log(JSON.stringify({variant, round, ...await ask({still: true, side: variant === 'nothing' ? 0 : 8192, walk: round === 0 && variant === list.at(-1)})}));
-}
-for (const variant of ['one']) {
-  await made(variant);
-  for (let round = 0; round < 3; round++) {
-    const bare = await ask({engine: 'this-3d', webgpu: true, side: 0}), own = await ask({engine: 'this-3d', webgpu: true, side: 8192});
-    console.log(JSON.stringify({bench: variant, round, without: bare.ms, bytes: own.bytes - bare.bytes, ...own, all: own.bytes}));
-  }
+const tunes = {write: {}, made: {carry: 'made'}, ring: {carry: 'ring'}, more: {carry: 'made', coming: 1024}, most: {carry: 'made', coming: 1536, hang: {most: 256, words: 1 << 21}}, wide: {carry: 'made', coming: 1536, atOnce: 64, hang: {most: 256, words: 1 << 21}}};
+for (let round = 0; round < Number(told('rounds') ?? 2); round++) for (const [name, tune] of Object.entries(tunes)) {
+  const report = await ask({stream: true, side: Math.max(...sizes), tune: {...tune, timed: gpu, wait: !gpu}, ...gpu ? {} : {seconds: 3, leaps: 3}});
+  console.log(JSON.stringify({tune: name, round, ...report, line: undefined}));
+  if (round === 0) console.log(JSON.stringify({tune: name, line: report.line}));
 }
 server.close();
 process.exit(failed ? 1 : 0);

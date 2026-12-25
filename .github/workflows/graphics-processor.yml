@@ -160,7 +160,7 @@ jobs:
           cargo run --release --locked --quiet -p this-3d-clusters --example plots -- experiments/engines/plots
           cd experiments/engines
           npm ci --ignore-scripts
-          node plots.mjs --gpu '--variants=cut1|cut2|one|two'
+          node plots.mjs --gpu
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'load')) }}
         with:

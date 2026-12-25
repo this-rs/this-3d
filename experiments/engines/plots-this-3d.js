@@ -6,7 +6,7 @@ const ROOM = 45 * 49;
 /** This engine: one file of pictures stands for as many as there are plots, each with its own pages, as if no two were alike. */
 export async function open(canvas, {places, folder}, {side, lights}) {
   const adapter = await navigator.gpu.requestAdapter({powerPreference: 'high-performance'}), {maxStorageBufferBindingSize, maxBufferSize} = adapter.limits;
-  const device = await adapter.requestDevice({requiredLimits: {maxStorageBufferBindingSize, maxBufferSize}, requiredFeatures: ['texture-compression-bc'].filter(name => adapter.features.has(name))}), errors = [];
+  const device = await adapter.requestDevice({requiredLimits: {maxStorageBufferBindingSize, maxBufferSize}, requiredFeatures: ['texture-compression-bc', ...globalThis.TUNE?.timed ? ['timestamp-query'] : []].filter(name => adapter.features.has(name))}), errors = [];
   device.addEventListener('uncapturederror', event => errors.push(event.error.message));
   const format = navigator.gpu.getPreferredCanvasFormat(), context = canvas.getContext('webgpu');
   context.configure({device, format, alphaMode: 'opaque'});

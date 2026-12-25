@@ -320,6 +320,29 @@ off after a second and 7.4 to 8.1 % after two; and at 1920 × 1080, where a tile
 
 Where nothing changes it goes up and down by 0.15 % from a frame to the next. The truth itself is known to 1.3 to 1.7 %.
 
+**Pictures on surfaces**, against 256 rays through each pixel of the ground, on which a picture of 2048 × 2048 texels lies. It has patches of
+all sizes, each size as strong as the others, and as strong as in the strongest of what was photographed for three objects of
+Khronos (AntiqueCamera, Avocado, Corset); its colours are a tenth as far apart from one another as what is bright is from what is dark, where in those
+that is a twentieth to a fifth. What a pixel is off by on the average, of 255:
+
+| | a frame that is told alone | after 40 frames, one look each |
+| --- | --- | --- |
+| A texel to a pixel | 1.59 | 1.59 |
+| A texel and a half | 1.32 | 1.55 |
+| Twenty times as far away as the first | 1.34 | 2.20 |
+| From the side, at 80 degrees | 1.32 | 1.57 |
+
+Of the first, 1.1 is there without blocks in the textures. They do not suit a picture in which each of the three colours goes its own way: that is off by 5.6 with them
+and by 1.2 without. The light of a ground whose bumps are told by a picture is off by 1.03 of 255 close by and 1.47 where the bumps are smaller than a pixel, with
+2.1 % less light in all; and where that shines, 4.8 % of the light of the sun is missing.
+
+| A page, on the average | as it is told here, of quality 90 | as a JPEG of quality 95 |
+| --- | --- | --- |
+| AntiqueCamera | 18.3 KB | 26.9 KB |
+| Corset | 14.8 KB | 23.4 KB |
+| Avocado | 4.7 KB | 9.0 KB |
+| What a texel of all of them is off by, of 255: its colour, its way, how rough it is, how much of a metal | 1.0, 1.0, 1.3, 1.0 | 1.0, 1.3, 1.9, 1.3 |
+
 **The cut**, on four processors of a Xeon 6975P-C:
 
 | Triangles | Time | Memory at the most, the source with it | File |

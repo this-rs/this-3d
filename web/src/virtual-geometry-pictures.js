@@ -8,7 +8,7 @@ const MAGIC = 0x53434950, EDITION = 1, HEAD = 8, PICTURE = 5, OWN = 7, SMALL = 6
 /** What there is beyond the sides of a picture, by the number that a file has for it. */
 const BEYOND = ['again', 'mirrored', 'last'];
 /** How many are on their way at once at the most, and for how many frames one is of use that nobody looks at. */
-const COMING = 384, KEPT = 24;
+const COMING = globalThis.TUNE?.coming ?? 384, KEPT = 24;
 /** How much finer than a pixel is wide they are looked at, as a share of it, while there is room for all pages of it, and how much coarser at the most where there is not. */
 const FINEST = 0.4, COARSEST = 8;
 /** How many of the squares may be looked at in one frame; how many should be, whenever it is told how fine all is; and when there is room for more. The others are for what comes and what goes. */
@@ -93,7 +93,7 @@ export function isWhole(bytes) {
 }
 
 /** Pages that lie no further apart in a file than so many bytes are read at once, some at a time. */
-const APART = 1 << 14, AT_ONCE = 16;
+const APART = 1 << 14, AT_ONCE = globalThis.TUNE?.atOnce ?? 16;
 /** A thread that reads files, so that nothing of it is on the one that draws: a part of a file at an address, or of a `Blob`. */
 const HAND = `onmessage = async ({data: {id, from, begins, ends}}) => {
   try {
@@ -198,7 +198,11 @@ const told = square => { const own = square % ACROSS ** 2; return Math.floor(squ
  * programs that open them and that lay them out, and what these are given; the buffer that they are copied from; the sheets; and the
  * buffers that say where each page hangs and which are asked for. `how` says how they are laid out there.
  */
-export function createGallery(device, {hang, how, wall, squares: many, source}) {
+export function createGallery(device, {hang: hang_, how, wall, squares: many, source}) {
+  const TUNE = globalThis.TUNE ?? {}, hang = {...hang_, ...TUNE.hang};
+  const timed = device.features.has('timestamp-query'), set = timed && device.createQuerySet({type: 'timestamp', count: 2}), out = timed && device.createBuffer({size: 16, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC});
+  const stages = [];
+  globalThis.HUNG = [];
   const usage = GPUBufferUsage, {pictures} = source, level = [], above = [];
   // Which page has the same places half as fine: where one is not to be had, that one is of use in its stead.
   for (const {pages, large, first} of pictures) {
@@ -316,8 +320,10 @@ export function createGallery(device, {hang, how, wall, squares: many, source}) 
         look.state = 'mapped';
         look.buffer.mapAsync(GPUMapMode.READ).then(() => { hear(look); look.buffer.unmap(); look.state = 'free'; }, () => {});
       }
-      const to = [];
+      const to = [], loads = [];
       let at = table.length, free = null;
+      const room = TUNE.carry === 'ring' ? stages.find(own => own.mapped) ?? (stages.length < 4 ? (stages.push({buffer: device.createBuffer({size: 4 * hang.words, usage: GPUBufferUsage.MAP_WRITE | GPUBufferUsage.COPY_SRC, mappedAtCreation: true}), mapped: true}), stages.at(-1)) : null) : null;
+      if (TUNE.carry === 'ring' && !room) { crowded = false; return; }
       crowded = false;
       while (waits.length && to.length < hang.most) {
         const [which, page] = waits[0], ends = at + page.length / 4;
@@ -337,7 +343,7 @@ export function createGallery(device, {hang, how, wall, squares: many, source}) 
         hangs[which] = square;
         coming[which] = 0;
         seen[which] = Math.max(seen[which], count);
-        device.queue.writeBuffer(arrived, 4 * at, page.buffer, page.byteOffset, page.length);
+        if (TUNE.carry) loads.push([at, page]); else device.queue.writeBuffer(arrived, 4 * at, page.buffer, page.byteOffset, page.length);
         table.set([at, ends, which, told(square), old], hang.table * to.length);
         at = ends;
         to.push(square);
@@ -346,9 +352,18 @@ export function createGallery(device, {hang, how, wall, squares: many, source}) 
       if (!to.length) return;
       // One that begins nowhere comes last.
       table.fill(0, hang.table * to.length, hang.table * (to.length + 1));
-      device.queue.writeBuffer(arrived, 0, table, 0, hang.table * (to.length + 1));
+      if (TUNE.carry) {
+        const began = performance.now(), own = room?.buffer ?? device.createBuffer({size: 4 * at, usage: GPUBufferUsage.MAP_WRITE | GPUBufferUsage.COPY_SRC, mappedAtCreation: true}), all = new Uint8Array(own.getMappedRange(0, 4 * at));
+        all.set(new Uint8Array(table.buffer, 0, 4 * hang.table * (to.length + 1)));
+        for (const [first, page] of loads) all.set(page, 4 * first);
+        own.unmap();
+        encoder.copyBufferToBuffer(own, 0, arrived, 0, 4 * at);
+        if (room) { room.mapped = false; queueMicrotask(() => own.mapAsync(GPUMapMode.WRITE).then(() => { room.mapped = true; }, () => {})); } else queueMicrotask(() => own.destroy());
+        globalThis.CARRIED = (globalThis.CARRIED ?? 0) + performance.now() - began;
+      } else device.queue.writeBuffer(arrived, 0, table, 0, hang.table * (to.length + 1));
+      const last = Math.ceil(to.length / hang.together) - 1;
       for (let first = 0; first < to.length; first += hang.together) {
-        const some = to.slice(first, first + hang.together), pass = encoder.beginComputePass({label: 'pictures, hang'});
+        const some = to.slice(first, first + hang.together), pass = encoder.beginComputePass({label: 'pictures, hang', ...timed && {timestampWrites: {querySet: set, ...first === 0 && {beginningOfPassWriteIndex: 0}, ...first / hang.together === last && {endOfPassWriteIndex: 1}}}});
         pass.setBindGroup(0, common);
         pass.setPipeline(wall.open.pipeline);
         pass.setBindGroup(1, turns[first / hang.together]);
@@ -363,9 +378,16 @@ export function createGallery(device, {hang, how, wall, squares: many, source}) 
             {texture: wall.sheets[sheet], origin: [x * wide, y * wide, layer]}, [wide, wide]);
         });
       }
+      if (timed) {
+        const back = device.createBuffer({size: 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST}), many = to.length, bytes = 4 * at;
+        encoder.resolveQuerySet(set, 0, 2, out, 0);
+        encoder.copyBufferToBuffer(out, 0, back, 0, 16);
+        queueMicrotask(() => back.mapAsync(GPUMapMode.READ).then(() => { const [a, b] = new BigUint64Array(back.getMappedRange()); globalThis.HUNG.push([many, bytes, Number(b - a) / 1e6]); back.destroy(); }, () => {}));
+      }
     },
     /** What this frame looks at is sent back, if one of those that carry it is here. */
     look(encoder, count) {
+      globalThis.PEEK = () => ({away, waits: waits.length, lacking, looked, finer: finer / FINEST, crowded});
       const own = looks.find(({state}) => state === 'free');
       if (!own) return;
       encoder.copyBufferToBuffer(wall.asked, 0, own.buffer, 0, wall.asked.size);

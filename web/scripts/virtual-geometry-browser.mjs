@@ -113,9 +113,9 @@ async function draw(scene) {
   const told = [];
   for (const [k, view] of scene.views.entries()) {
     drawing.resize(width, height, view.share);
-    const once = () => {
+    const once = whole => {
       const encoder = device.createCommandEncoder();
-      drawing.draw(encoder, {...scene.light, ...view}, screen.createView());
+      drawing.draw(encoder, {...scene.light, ...view, whole}, screen.createView());
       device.queue.submit([encoder.finish()]);
       return drawing.tell();
     };
@@ -124,10 +124,10 @@ async function draw(scene) {
       drawing.only(drawing.passes.indexOf('pictures, ask') + 1);
       let calm = 0, pictures;
       for (let frames = 0; frames < view.frames; frames++) {
-        ({pictures} = await once());
+        ({pictures} = await once(true));
         calm = pictures.waiting || pictures.lacking ? 0 : calm + 1;
       }
-      if (calm < 18) return {errors: [`view ${k}: pages are still missing: ${JSON.stringify(pictures)}`]};
+      if (calm < 5) return {errors: [`view ${k}: pages are still missing: ${JSON.stringify(pictures)}`]};
       drawing.only();
     }
     if (drawing.lost.length) return {errors: [`page ${drawing.lost[0].join(': ')}`]};

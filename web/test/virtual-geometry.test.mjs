@@ -194,11 +194,12 @@ test('in a frame no more pages are hung than there is room for on their way, and
     const wrote = [], looked = new Uint32Array(7), device = {queue: {writeBuffer: ({label}, at, data, from = 0, many = data.length) => { if (label === 'arrived') wrote.push([at / 4, data instanceof Uint32Array ? 0 : many / 4]); }}, createBindGroup: own => own, createBuffer: own => ({...own, destroy() {}, mapAsync: async () => {}, unmap() {}, getMappedRange: () => looked.buffer.slice(0)})};
     const encoder = {beginComputePass: () => ({setBindGroup() {}, setPipeline() {}, dispatchWorkgroups() {}, end() {}}), copyBufferToBuffer() {}, clearBuffer() {}, copyBufferToTexture() {}}, shelf = shelfOf([1024, 1024]), many = shelf.pages.length, long = 32000;
     const page = new Uint8Array(new Uint32Array(long).fill(256 << 16, 0, 1).buffer), pictures = [0, 1].map(k => ({...shelf, beyond: ['again', 'again'], first: k * many, mean: [0, 0, 0, 0]}));
-    const gallery = createGallery(device, {hang: frame.hang, how: frame.hang.plain, wall: {open: {}, lay: {}, sheets: {}, asked: {size: 4 * looked.length}}, squares: 49, source: {pictures, page: () => page}});
+    const gallery = createGallery(device, {hang: frame.hang, how: frame.hang.plain, wall: {open: {}, lay: {}, sheets: {}, asked: {size: 4 * looked.length}}, squares: 98, source: {pictures, page: () => page}});
     let count = 0;
     const draw = async () => { wrote.length = 0; gallery.hang(encoder, 'common', ++count); gallery.look(encoder, count); await new Promise(resolve => { setImmediate(resolve); }); };
     await draw();
-    looked.fill(0xffffffff, 0, 1);
+    // Fifty of those, for which there would be squares.
+    looked.set([0xffffffff, 0x3ffff]);
     const each = [];
     for (let k = 0; k < 4; k++) { await draw(); each.push(wrote.filter(([, own]) => own > 0).length); assert.ok(wrote.every(([at, own]) => at + own <= frame.hang.words), JSON.stringify(wrote)); }
     assert.equal(Math.max(...each), Math.floor((frame.hang.words - frame.hang.table * (frame.hang.most + 1)) / long));
