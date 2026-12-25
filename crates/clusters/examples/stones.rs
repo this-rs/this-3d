@@ -26,6 +26,7 @@ fn main() {
         "stone.clus",
         Source {
             positions: &positions,
+            tangents: &[],
             triangles: &triangles,
             ..Source::default()
         },
@@ -57,6 +58,7 @@ fn main() {
         Source {
             positions: &positions,
             uvs: &uvs,
+            tangents: &[],
             triangles: &triangles,
             materials: &materials,
             ..Source::default()

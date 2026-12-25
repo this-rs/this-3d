@@ -154,8 +154,8 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
   const kinds = {read: {buffer: {type: 'read-only-storage'}}, write: {buffer: {type: 'storage'}}, uniform: {buffer: {type: 'uniform'}},
     depth: {texture: {sampleType: 'depth'}}, numbers: {texture: {sampleType: 'uint'}}, light: {texture: {sampleType: 'float'}}, layers: {texture: {sampleType: 'float', viewDimension: '2d-array'}}, sampler: {sampler: {}}, nearest: {sampler: {type: 'non-filtering'}}, laid: {storageTexture: {access: 'write-only', format: 'r32uint'}}, told: {storageTexture: {access: 'write-only', format: 'rgba32uint'}}};
   const formatOf = name => name === 'screen' ? format : frame.textures[name].format, samplers = {smooth: device.createSampler({magFilter: 'linear', minFilter: 'linear'}), nearest: device.createSampler(),
-    // Along what is seen from the side, as many times as it is longer than wide.
-    along: device.createSampler({magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', maxAnisotropy: 8})};
+    // Between two levels too.
+    levels: device.createSampler({magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear'})};
   // In rows on one layer, or four to a layer, two by two.
   const sheets = Object.fromEntries(Object.entries(frame.sheets).map(([label, {format, wide, across, each, levels = 1}]) => [label, device.createTexture({label, format, mipLevelCount: levels,
     size: across ? [wide * across, wide * Math.ceil(held[each] / across)] : [2 * wide, 2 * wide, Math.max(1, Math.ceil(held[each] / 4))],
@@ -446,7 +446,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
       late: {nodes: sum('later nodes', 3), clusters: sum('later clusters', 3)},
       visible: [slot('chosen', 0)[3], slot('chosen', 1)[3]], triangles: [slot('drawing', 0)[0] / 3, slot('drawing', 1)[0] / 3],
       shadow: {pages: Math.min(sum('fresh pages', 3), held.pages), clusters: sum('casting', 3), waiting: sum('fresh pages', 7)}, near: sum('lumps', 3),
-      pictures: gallery?.told() ?? {hanging: 0, waiting: 0, lacking: 0}, short: [...short].sort()};
+      pictures: gallery?.told() ?? {hanging: 0, waiting: 0, lacking: 0, coarser: 1}, short: [...short].sort()};
   }
 
   return {ready, resize, make, stand, shine, draw, tell, buffers, get lost() { return gallery?.lost ?? []; }, first, passes: frame.passes.map(pass => pass.name), only(many = Infinity) { until = many; near = null; }, get textures() { return textures && Object.fromEntries(Object.entries(textures).map(([name, own]) => [name, own[0]])); },

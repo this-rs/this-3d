@@ -231,6 +231,8 @@ pub struct Drawn {
     /// How far those agree that each stands for.
     pub lengths: Vec<f32>,
     pub uvs: Vec<[f32; 2]>,
+    /// Which way its picture goes at each vertex, or nothing.
+    pub ways: Vec<P>,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Child {
@@ -383,6 +385,27 @@ impl<'a> Read<'a> {
                 ]);
             }
         }
+        from += many * vertices as usize;
+        let ways = (0..if (w[12] >> 30) & 1 == 1 {
+            vertices as usize
+        } else {
+            0
+        })
+            .map(|v| {
+                let n = normals[v];
+                let side = if n[0].abs() < 0.5 {
+                    [0., -n[2], n[1]]
+                } else {
+                    [-n[1], n[0], 0.]
+                };
+                let long = dot(side, side).sqrt();
+                let side = side.map(|x| x / long);
+                let told = (self.words[from + v / 2] >> (16 * (v % 2))) & 0xffff;
+                let (sin, cos) = (told as f32 / 65536. * std::f32::consts::TAU).sin_cos();
+                let over = cross(n, side);
+                [0, 1, 2].map(|k| side[k] * cos + over[k] * sin)
+            })
+            .collect();
         let byte = |k: u32| ((w[13] >> k) & 255) as u8 as i8 as f32 / 127.;
         Drawn {
             center,
@@ -399,6 +422,7 @@ impl<'a> Read<'a> {
             normals,
             lengths,
             uvs,
+            ways,
         }
     }
     /// What would take the place of each cluster, by the leaf that has it.

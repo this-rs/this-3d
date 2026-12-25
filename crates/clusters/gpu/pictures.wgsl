@@ -18,7 +18,7 @@ fn nook_of(k: u32) -> vec2<f32> {
     default: { return vec2<f32>(98.0, 92.0); }
   }
 }
-// By how much longer than wide the patch of a picture may be that a pixel shows: a sampler looks up along it so many times at the most.
+// By how much longer than wide the patch of a picture may be that a pixel shows: one that is longer is looked at more coarsely.
 const MOST_ALONG = 6.0;
 
 // Where on a surface a pixel is, as its pictures have it, and how far that goes from one pixel to the next, across and down.

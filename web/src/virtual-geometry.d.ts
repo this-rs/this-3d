@@ -156,9 +156,11 @@ export interface Pictures {
 /**
  * Pictures out of a file that the command `clusters` wrote: at an address, of which only the parts are read that are looked at, if whoever
  * has it gives parts; as a `Blob` or as its bytes; or by whoever gives the part of it from one byte up to another. Refuses, by a
- * `TypeError` that says why, what is no file of pictures, is cut short, or is of another edition.
+ * `TypeError` that says why, what is no file of pictures, is cut short, or is of another edition. Of a list of files the pictures of the
+ * second come after those of the first, and so on.
  */
-export function openPictures(from: string | URL | Blob | ArrayBuffer | ArrayBufferView | ((from: number, to: number) => Promise<ArrayBuffer>)): Promise<Pictures>;
+export type PictureFile = string | URL | Blob | ArrayBuffer | ArrayBufferView | ((from: number, to: number) => Promise<ArrayBuffer>);
+export function openPictures(from: PictureFile | readonly PictureFile[]): Promise<Pictures>;
 
 /**
  * What shines besides the sun, named as in a scene: a point, or, with a `direction`, a cone. Colours are light as it is, which
@@ -217,9 +219,10 @@ export interface Told {
   near: number;
   /**
    * Pages of pictures that hang, and that are on their way; and how many of those that a frame looked at, the last one that is known of,
-   * did not hang: something coarser was looked at instead.
+   * did not hang: something coarser was looked at instead. `coarser` is how many times as coarsely as they should be all of them are looked
+   * at, for want of room (`rooms.leaves`): 1 is as finely as that.
    */
-  pictures: {hanging: number; waiting: number; lacking: number};
+  pictures: {hanging: number; waiting: number; lacking: number; coarser: number};
   /** Which of `rooms` was too small. Such a frame lacks something. */
   short: Exclude<keyof Rooms, 'lamps'>[];
 }

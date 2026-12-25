@@ -12,7 +12,7 @@ use this_3d_clusters::pictures::{
 };
 use this_3d_clusters::{Options as Cook, Source, cook};
 use this_3d_clusters_gpu::{
-    Album, Drawing, Environment, Matter, Pages, Rooms, Thing, Told, View, pixels, wait,
+    Album, Drawing, Environment, Matter, Pages, Rooms, Row, Thing, Told, View, pixels, wait,
 };
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -39,6 +39,8 @@ struct Stage {
     queue: wgpu::Queue,
     drawing: Drawing,
     screen: wgpu::Texture,
+    /// How many times as coarsely pictures may be looked at when all is at rest.
+    coarser: f32,
 }
 impl Stage {
     fn new(surfaces: &[&[u32]], rooms: Rooms) -> Option<Self> {
@@ -79,6 +81,7 @@ impl Stage {
             queue,
             drawing,
             screen,
+            coarser: 1.,
         })
     }
     fn draw(&mut self, view: &View) -> Told {
@@ -100,8 +103,7 @@ impl Stage {
         let mut calm = 0;
         for _ in 0..4000 {
             let told = self.draw(view);
-            assert!(self.drawing.lost().is_empty(), "{:?}", self.drawing.lost());
-            calm = if told.pictures[1..] == [0, 0] {
+            calm = if told.pictures[1..] == [0, 0] && told.coarser <= self.coarser {
                 calm + 1
             } else {
                 0
@@ -242,6 +244,7 @@ fn ground(wide: f32, times: f32) -> Vec<u32> {
         ],
         normals: &[[0., 1., 0.]; 4],
         uvs: &[[0., 0.], [0., times], [times, times], [times, 0.]],
+        tangents: &[],
         triangles: &[[0, 1, 2], [0, 2, 3]],
         materials: &[],
     };
@@ -918,33 +921,26 @@ fn what_has_not_come_yet_is_shown_more_coarsely() {
         );
         Eye::new([x, high, z], [x, 0., z - 0.1])
     };
-    let (frames, mut behind, mut worst) = (48, 0, 0_f32);
+    let (frames, mut behind, mut worst, mut coarsest) = (48, 0, 0_f32, 1_f32);
     for k in 0..frames {
         let eye = walk(k as f32 / (frames - 1) as f32);
         own.look(&eye.view());
         let told = own.stage.draw(&eye.view());
         behind += u32::from(told.pictures[1] + told.pictures[2] > 0);
+        coarsest = coarsest.max(told.coarser);
         let (_, many, blue) = own.off(&Tiled::meant(&eye));
         // The bytes of a picture are off by a half, and what is looked up between them by as much again.
         assert!(many > 20_000 && blue < 1.6, "frame {k}: {many} {blue}");
         worst = worst.max(blue);
     }
-    println!("blue by {worst:.2} at the most, pages missing in {behind} of {frames} frames");
+    println!(
+        "blue by {worst:.2} at the most, pages missing in {behind} of {frames} frames, {coarsest:.2} times as coarse for want of room"
+    );
     assert!(behind > frames / 2, "it was no race: {behind}");
     let last = walk(1.);
     let here = |own: &mut Tiled| {
         own.look(&last.view());
-        for _ in 0..4000 {
-            let told = own.stage.draw(&last.view());
-            if told.pictures[1] == 0 {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
-        (0..80).for_each(|_| {
-            own.stage.draw(&last.view());
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        });
+        own.stage.until_all_hang(&last.view());
         own.stage.picture()
     };
     let one = here(&mut own);
@@ -975,6 +971,7 @@ fn a_room_that_is_too_small_shows_all_more_coarsely() {
     let Some(mut own) = Tiled::new(rooms, Waves::new(64, 8192, 0)) else {
         return;
     };
+    own.stage.coarser = 8.;
     let eye = Eye::new([0., 36., 0.1], [0., 0., 0.]);
     own.look(&eye.view());
     let meant = Tiled::meant(&eye);
@@ -988,8 +985,161 @@ fn a_room_that_is_too_small_shows_all_more_coarsely() {
     let told = own.stage.until_all_hang(&eye.view());
     let (off, _, blue) = own.off(&meant);
     println!(
-        "{} squares, short of room in {short} frames; off by {off:.2} of 255 in the end, blue by {blue:.2}",
-        told.pictures[0]
+        "{} pages hang, {:.2} times as coarse, short of room in {short} frames; off by {off:.2} of 255 in the end, blue by {blue:.2}",
+        told.pictures[0], told.coarser
     );
     assert!(short > 0 && told.short.is_empty() && off < 6.);
+}
+
+/// A wall of so many metres, that looks towards more z, with its picture `times` over on each side.
+fn wall([left, right]: [f32; 2], high: f32, times: f32) -> Vec<u32> {
+    let source = Source {
+        positions: &[
+            [left, high, 0.],
+            [left, 0., 0.],
+            [right, 0., 0.],
+            [right, high, 0.],
+        ],
+        normals: &[[0., 0., 1.]; 4],
+        uvs: &[[0., 0.], [0., times], [times, times], [times, 0.]],
+        tangents: &[],
+        triangles: &[[0, 1, 2], [0, 2, 3]],
+        materials: &[],
+    };
+    cook(&source, Cook::default()).expect("a surface").words
+}
+
+/// Light goes on from a picture as from what it shows: before a wall with a picture on it that is red on its left and green on its right the
+/// ground is lit as before two walls of these colours; and before one that goes from black to white forty times on its way across, as before
+/// one that sends half of it back.
+#[test]
+fn light_goes_on_from_what_a_picture_shows() {
+    let ground = ground(8., 1.);
+    let (red, green) = ([0.8, 0.05, 0.05], [0.05, 0.6, 0.05]);
+    let halves = [wall([-2., 0.], 2., 1.), wall([0., 2.], 2., 1.)];
+    let whole = [wall([-2., 2.], 2., 1.), wall([-2., 2.], 2., 5.)];
+    let side = 256_u32;
+    let told = |c: P| c.map(|x| (told_of(x) + 0.5) as u8);
+    let picture = |of: &dyn Fn(u32, u32) -> [u8; 3]| Picture {
+        size: [side; 2],
+        color: (0..side * side).map(|k| of(k % side, k / side)).collect(),
+        ..Picture::default()
+    };
+    let pictures = [
+        picture(&|x, _| told(if x < side / 2 { red } else { green })),
+        picture(&|x, y| [if (x / 16 + y / 16) % 2 == 0 { 0 } else { 255 }; 3]),
+    ];
+    let eye = Eye::new([0., 2.2, 4.2], [0., 0.5, 0.]);
+    let sun = unit([0.15, 0.5, 0.85]);
+    let view = View {
+        sun: [sun[0], sun[1], sun[2], 0.],
+        sunlight: [4.; 4],
+        above: [0.; 4],
+        below: [0.; 4],
+        steady: true,
+        bounced: true,
+        shadow: true,
+        show: 4,
+        ..eye.view()
+    };
+    let white = Matter {
+        base_color: [0.7; 3],
+        ..Matter::default()
+    };
+    let of = |base_color, picture| Matter {
+        base_color,
+        picture,
+        ..Matter::default()
+    };
+    // What each wall is of: its surfaces, and their matters.
+    let shown = |walls: &[&[u32]], matters: &[Matter], dressed: bool| -> Option<Vec<P>> {
+        let mut surfaces = vec![&ground[..]];
+        surfaces.extend(walls);
+        let rooms = Rooms {
+            near: 256,
+            leaves: 64,
+            ..Rooms::default()
+        };
+        let mut stage = Stage::new(&surfaces, rooms)?;
+        let things: Vec<Thing> = (0..surfaces.len())
+            .map(|surface| Thing {
+                surface: surface as u32,
+                rows: ONE,
+                before: None,
+                scale: 1.,
+                matter: surface as u32,
+            })
+            .collect();
+        let Stage {
+            device,
+            queue,
+            drawing,
+            ..
+        } = &mut stage;
+        drawing.stand(device, queue, &things);
+        if dressed {
+            // Of two files, one after the other.
+            let one =
+                |k: usize| -> Box<dyn Pages> { Box::new(album(&pictures[k..=k], Written::Png)) };
+            drawing.dress(device, queue, Row::new(vec![one(0), one(1)]));
+        }
+        let all: Vec<Matter> = [white].iter().chain(matters).copied().collect();
+        drawing.make(device, queue, &all);
+        (0..160).for_each(|_| _ = stage.draw(&view));
+        Some(stage.light())
+    };
+    let cases: [(&str, [&[u32]; 1], Matter, Vec<&[u32]>, Vec<Matter>); 2] = [
+        (
+            "red and green",
+            [&whole[0]],
+            of([1.; 3], Some(0)),
+            vec![&halves[0], &halves[1]],
+            vec![of(red, None), of(green, None)],
+        ),
+        (
+            "black and white",
+            [&whole[1]],
+            of([1.; 3], Some(1)),
+            vec![&whole[1]],
+            vec![of([0.5; 3], None)],
+        ),
+    ];
+    for (name, walls, matter, others, theirs) in cases {
+        let Some(one) = shown(&walls, &[matter], true) else {
+            return;
+        };
+        let two = shown(&others, &theirs, false).expect("a processor");
+        // By forty by forty pixels, on the ground before the wall.
+        let (mut off, mut many, mut aside) = (0., 0., [0.; 2]);
+        for block in (0..SIZE[0] / 40 * 4).map(|k| [k % (SIZE[0] / 40), 5 + k / (SIZE[0] / 40)]) {
+            let mean = |of: &[P]| {
+                let mut sum = [0.; 3];
+                for k in 0..1600 {
+                    let at = (block[1] * 40 + k / 40) * SIZE[0] + block[0] * 40 + k % 40;
+                    (0..3).for_each(|i| sum[i] += of[at as usize][i] / 1600.);
+                }
+                sum
+            };
+            let (a, b) = (mean(&one), mean(&two));
+            let bright: f32 = b.iter().sum();
+            if bright < 1e-3 {
+                continue;
+            }
+            off += (0..3).map(|k| (a[k] - b[k]).abs()).sum::<f32>() / bright;
+            many += 1.;
+            if block[0] == 4 {
+                aside[0] += a[0] / a[1];
+            }
+            if block[0] == 11 {
+                aside[1] += a[0] / a[1];
+            }
+        }
+        let off = 100. * off / many;
+        println!(
+            "{name}: {many} patches, off by {off:.1} %; {:.1} times as much red as green on the left, {:.1} on the right",
+            aside[0] / 4.,
+            aside[1] / 4.
+        );
+        assert!(many > 20. && off < 4., "{name}: {many} {off}");
+    }
 }

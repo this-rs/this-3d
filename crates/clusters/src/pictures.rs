@@ -148,6 +148,19 @@ impl Shelf {
         }
         (self.large(), [0, 0])
     }
+    /// The one that has the same places half as fine: that which is looked at where this one is not to be had. The last one has none.
+    pub fn above(&self, which: u32) -> Option<u32> {
+        let (level, at) = self.page(which);
+        let up = level + 1;
+        (level < self.large()).then(|| {
+            let [x, y] = if up < self.large() {
+                at.map(|k| k / 2)
+            } else {
+                [0, 0]
+            };
+            self.before(up) + y * self.pages_of(up)[0] + x
+        })
+    }
 }
 
 /// What is told of a texel, as numbers of which there is a mean: its colour as light; how much of a metal it is, how much light gets

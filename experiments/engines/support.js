@@ -1,5 +1,8 @@
 export const sorted = list => list.slice().sort((a, b) => a - b);
 
+/** Does one thing after the other, four at a time. */
+export const someAtATime = list => { const left = list.slice(); return Promise.all(Array.from({length: 4}, async () => { while (left.length) await left.shift()(); })); };
+
 /** When all that a WebGL context was asked for is done. */
 export const fence = gl => new Promise(done => {
   const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0), {port1, port2} = new MessageChannel();

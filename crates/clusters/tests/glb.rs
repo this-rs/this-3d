@@ -506,6 +506,7 @@ fn a_stone_goes_through_a_file_and_is_the_same() {
     assert_eq!((&read.positions, &read.triangles), (&p, &t));
     let source = this_3d_clusters::Source {
         positions: &p,
+        tangents: &[],
         triangles: &t,
         ..Default::default()
     };

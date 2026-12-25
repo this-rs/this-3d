@@ -60,6 +60,42 @@ impl<R: Read + Seek + Send + 'static> Pages for Album<R> {
     }
 }
 
+/// Several of them: the pictures of the second come after those of the first, and so on.
+pub struct Row {
+    all: Vec<(u32, Box<dyn Pages>)>,
+    held: Vec<Held>,
+}
+impl Row {
+    pub fn new(all: Vec<Box<dyn Pages>>) -> Self {
+        let (mut first, mut held) = (0, Vec::new());
+        let all = (all.into_iter())
+            .map(|own| {
+                let begins = first;
+                for one in own.pictures() {
+                    held.push(Held {
+                        first: begins + one.first,
+                        ..*one
+                    });
+                    first += one.shelf.pages();
+                }
+                (begins, own)
+            })
+            .collect();
+        Self { all, held }
+    }
+}
+impl Pages for Row {
+    fn pictures(&self) -> &[Held] {
+        &self.held
+    }
+    fn page(&self, which: u32) -> Result<Vec<u8>, String> {
+        let own = self.all.partition_point(|(begins, _)| *begins <= which);
+        // One that has no pictures begins where the next one does.
+        let (begins, own) = &self.all[own - 1];
+        own.page(which - begins)
+    }
+}
+
 /// What a matter says of its picture: the sides as powers of two, what is beyond them, and that there is one.
 pub(super) fn sides(held: &Held) -> u32 {
     let [wide, high] = held.shelf.size.map(u32::ilog2);
@@ -78,10 +114,10 @@ const KEPT: u32 = 24;
 const NOBODY: u32 = u32::MAX;
 /// How much finer than a pixel is wide pictures are looked at, as a share of it, while there is room for all pages of it; how much coarser
 /// it gets where there is not, and by how much each time; and after how many frames it is tried again.
-const FINEST: f32 = 0.4;
+pub(super) const FINEST: f32 = 0.4;
 const COARSEST: f32 = 8.;
 const STEP: f32 = 1.1;
-const TRIED: u32 = 60;
+const TRIED: u32 = 30;
 
 /// What a frame said of the pages that it looks at, on its way back.
 struct Look {
@@ -126,6 +162,9 @@ pub(super) struct Gallery {
     seen: Vec<u32>,
     level: Vec<u8>,
     corner: Vec<u8>,
+    /// Which page has the same places half as fine, and whether a page is not to be had: then that one is of use in its stead.
+    above: Vec<u32>,
+    torn: Vec<bool>,
     /// Which page hangs on each square, or none.
     squares: Vec<u32>,
     asks: Option<mpsc::Sender<u32>>,
@@ -217,6 +256,12 @@ impl Gallery {
             })
             .unzip();
         let many = level.len();
+        let above = (source.pictures().iter())
+            .flat_map(|own| {
+                (0..own.shelf.pages())
+                    .map(|k| own.first + own.shelf.above(k).unwrap_or(own.shelf.pages() - 1))
+            })
+            .collect();
         let (asks, asked) = mpsc::channel::<u32>();
         let (told, comes) = mpsc::channel();
         let asked = Arc::new(Mutex::new(asked));
@@ -256,6 +301,8 @@ impl Gallery {
             seen: vec![0; many],
             level,
             corner,
+            above,
+            torn: vec![false; many],
             squares: vec![NOBODY; squares.next_multiple_of(4) as usize],
             asks: Some(asks),
             comes,
@@ -313,7 +360,10 @@ impl Gallery {
             match page {
                 Ok(page) => self.waits.push_back((which, page)),
                 // It is not asked for again: what is coarser stays in its place.
-                Err(why) => self.lost.push((which, why)),
+                Err(why) => {
+                    self.torn[which as usize] = true;
+                    self.lost.push((which, why));
+                }
             }
         }
         for k in 0..self.looks.len() {
@@ -331,13 +381,16 @@ impl Gallery {
                 for (word, bits) in told.as_chunks::<4>().0.iter().enumerate() {
                     let mut bits = u32::from_le_bytes(*bits);
                     while bits != 0 {
-                        let which = 32 * word + bits.trailing_zeros() as usize;
+                        let mut which = 32 * word + bits.trailing_zeros() as usize;
                         bits &= bits - 1;
                         if which >= self.hangs.len() {
                             continue;
                         }
+                        while self.torn[which] && self.above[which] as usize != which {
+                            which = self.above[which] as usize;
+                        }
                         self.seen[which] = self.seen[which].max(count);
-                        if self.hangs[which] == NOBODY {
+                        if self.hangs[which] == NOBODY && !self.torn[which] {
                             wanted.push(which);
                         }
                     }
@@ -345,9 +398,10 @@ impl Gallery {
             }
             self.looks[k].buffer.unmap();
             self.looks[k].state.store(0, Ordering::Release);
-            self.lacking = wanted.len();
             // The coarser first: there are few of them, and they are of use to many.
             wanted.sort_by_key(|&which| (std::cmp::Reverse(self.level[which]), which));
+            wanted.dedup();
+            self.lacking = wanted.len();
             for which in wanted {
                 if self.waiting() >= COMING {
                     break;

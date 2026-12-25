@@ -40,6 +40,8 @@ pub struct Surface {
     /// Of every vertex or of none.
     pub normals: Vec<P>,
     pub uvs: Vec<[f32; 2]>,
+    /// Which way its pictures go, where the file says so: nothing for a vertex of which it does not.
+    pub tangents: Vec<P>,
     pub triangles: Vec<[u32; 3]>,
     /// Which of `matters` each triangle is made of.
     pub materials: Vec<u16>,
@@ -55,6 +57,7 @@ impl Surface {
             positions: &self.positions,
             normals: &self.normals,
             uvs: &self.uvs,
+            tangents: &self.tangents,
             triangles: &self.triangles,
             materials: &self.materials,
         }
@@ -195,6 +198,7 @@ impl<'a> File<'a> {
         let wide = match wide {
             "SCALAR" => 1,
             "VEC2" => 2,
+            "VEC4" => 4,
             _ => 3,
         };
         let kind = own["componentType"].as_u64().unwrap_or(0);
@@ -577,7 +581,7 @@ pub fn read(bytes: &[u8]) -> Result<Surface, String> {
         .iter()
         .map(|own| own["doubleSided"] == true)
         .collect();
-    let (mut lit, mut dressed) = (false, false);
+    let (mut lit, mut dressed, mut turns) = (false, false, false);
     let standing = file.standing()?;
     let meshes = list(&file.json, "meshes");
     for (mesh, place) in &standing {
@@ -670,6 +674,23 @@ pub fn read(bytes: &[u8]) -> Result<Surface, String> {
             } else {
                 out.uvs.resize(out.positions.len(), [0.; 2]);
             }
+            // A way along the surface goes with it. To which side its bumps go follows from its triangles.
+            if own.get("TANGENT").is_some() && own.get("TEXCOORD_0").is_some() {
+                let ways = file.held(&own["TANGENT"], "VEC4")?;
+                if ways.many != places.many {
+                    return Err("there are not as many tangents as there are places".into());
+                }
+                for v in 0..ways.many {
+                    let [x, y, z, _] = ways.tuple(v);
+                    let way = put(along, [x, y, z], [0.; 3]);
+                    let long = way.iter().map(|x| x * x).sum::<f64>().sqrt();
+                    out.tangents
+                        .push(way.map(|x| if long > 0. { (x / long) as f32 } else { 0. }));
+                }
+                turns = true;
+            } else {
+                out.tangents.resize(out.positions.len(), [0.; 3]);
+            }
             let named: Vec<u32> = match part.get("indices") {
                 None => (0..places.many as u32).collect(),
                 Some(of) => {
@@ -709,6 +730,9 @@ pub fn read(bytes: &[u8]) -> Result<Surface, String> {
     }
     if !dressed {
         out.uvs.clear();
+    }
+    if !turns {
+        out.tangents.clear();
     }
     if out.materials.contains(&plain) {
         out.matters.push(Matter::default());

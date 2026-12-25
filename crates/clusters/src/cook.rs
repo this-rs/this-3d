@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 #[derive(Clone, Copy, Debug)]
 pub struct Options {
     /// The grid that every place is on, as a length; it is brought down to a power of two. 0 is a thirty-second of the edge that
-    /// the source has on the average.
+    /// the source has on the average, and no more than one part in 8,192 of the whole.
     pub step: f32,
     /// How many clusters are told together with half their triangles.
     pub group: u32,
@@ -219,7 +219,8 @@ impl Kitchen {
             &held.triangles,
             |v| {
                 let v = v as usize;
-                (own.positions[v], own.normals[v], own.uvs[v])
+                let way = own.tangents.get(v).copied().unwrap_or_default();
+                (own.positions[v], own.normals[v], own.uvs[v], way)
             },
             self.step,
             self.textured,
@@ -330,6 +331,7 @@ impl Kitchen {
             done.push(coarse.done);
             // What a group made is numbered after what the others did.
             let own = &mut self.vertices;
+            let told_ways = !own.tangents.is_empty();
             let from = own.positions.len() as u32;
             for vertex in coarse.made {
                 own.place.push(own.positions.len() as u32);
@@ -337,6 +339,9 @@ impl Kitchen {
                 own.normals.push(vertex.normal);
                 own.areas.push(vertex.area);
                 own.uvs.push(vertex.uv);
+                if told_ways {
+                    own.tangents.push(vertex.tangent);
+                }
                 own.materials.push(vertex.material);
             }
             for mut cluster in coarse.open {
@@ -370,6 +375,9 @@ impl Kitchen {
                 own.normals[next] = own.normals[source + k];
                 own.areas[next] = own.areas[source + k];
                 own.uvs[next] = own.uvs[source + k];
+                if !own.tangents.is_empty() {
+                    own.tangents[next] = own.tangents[source + k];
+                }
                 own.materials[next] = own.materials[source + k];
                 own.place[next] = next as u32;
                 next += 1;
@@ -379,6 +387,7 @@ impl Kitchen {
         own.normals.truncate(next);
         own.areas.truncate(next);
         own.uvs.truncate(next);
+        own.tangents.truncate(next);
         own.materials.truncate(next);
         own.place.truncate(next);
         for v in open.iter_mut().flat_map(|c| &mut c.triangles).flatten() {

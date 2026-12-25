@@ -10,21 +10,22 @@ It is optional, needs WebGPU, and is a renderer of its own: nothing of it goes t
 crate `this-3d-clusters-gpu` draws the very same frame natively, through Metal, Vulkan or Direct3D.
 
 ```sh
-cargo run --release -p this-3d-clusters --bin clusters -- cliff.glb cliff.clus     # tells what its parts are made of
+cargo run --release -p this-3d-clusters --bin clusters -- cliff.glb cliff.clus     # tells what its parts are made of; and `cliff.pics`, its pictures
 ```
 
 ```js
-import {createVirtualGeometry, virtualView} from '@this-rs/3d/virtual-geometry';
+import {createVirtualGeometry, openPictures, virtualView} from '@this-rs/3d/virtual-geometry';
 
 const adapter = await navigator.gpu.requestAdapter(), {maxStorageBufferBindingSize, maxBufferSize} = adapter.limits;
 const device = await adapter.requestDevice({requiredLimits: {maxStorageBufferBindingSize, maxBufferSize}});
 const format = navigator.gpu.getPreferredCanvasFormat(), context = canvas.getContext('webgpu');
 context.configure({device, format});
 const cliff = await (await fetch('cliff.clus')).arrayBuffer();
-const drawing = createVirtualGeometry(device, {surfaces: [cliff], format, rooms: {near: 8192}});      // `near`: for the light that goes on
+const pictures = await openPictures('cliff.pics');                                     // of which only the parts are read that are looked at
+const drawing = createVirtualGeometry(device, {surfaces: [cliff], pictures, format, rooms: {near: 8192}});      // `near`: for the light that goes on
 await drawing.ready();
 drawing.resize(canvas.width, canvas.height);
-drawing.make([{baseColor: [0.42, 0.38, 0.34], roughness: 0.9}]);
+drawing.make([{picture: 0}, {baseColor: [0.42, 0.38, 0.34], roughness: 0.9}]);          // as the command told of it
 drawing.stand([{surface: 0, rows: [1, 0, 0, 0,  0, 1, 0, 0,  0, 0, 1, -40]}]);         // the first three rows of a matrix
 drawing.shine([{position: [0, 3, -4], color: [1, 0.7, 0.4], intensity: 20, distance: 12, radius: 0.05, castsShadow: true}]);   // all the lamps
 
@@ -86,6 +87,14 @@ writes them, and any server of files shows the page.
   of ten centimetres nothing gets.
 - **It does not matter who comes first.** Thousands of ways are followed at once, in an order that is never the same: the light that comes of
   it is, to the last bit.
+- **Pictures lie on surfaces, of any size and as many as one likes**: what colour a place has, which way it leans, how rough it is, how
+  much of a metal, and how much of the light from all around gets there. They are told by pages of 128 × 128 texels, and only those are
+  read, and held, that some pixel looks at: 64 pictures of 8192 × 8192 texels take 154 MB of the graphics processor, as one
+  does. A pixel shows the mean of what lies on it, near and far and from the side, and so bumps that are too small for it: they make
+  it as rough as they are, and what shines in the sun shines as much.
+- **There is no hole, and no wrong picture.** A page that has not come yet is shown more coarsely, from what there is of that picture; from the
+  first frame on its mean is known. Once all has come that one looks at, the picture is, to the last bit, what it would be if
+  all had always been there. Where there is no room for all that is looked at, all of it is looked at more coarsely, and `tell()` says so.
 - **What there is no room for is named.** Buffers have the size that `rooms` says. What goes over
   one is not drawn, and `tell()` says which `rooms` is too small.
 - **A file is whole or refused**, and so is a GLB that says what clusters cannot: bones, other
@@ -93,8 +102,8 @@ writes them, and any server of files shows the page.
 
 ## How it goes
 
-**The cut** (`crates/clusters`). Every place goes to a grid, a thirty-second of the mean edge unless
-`step` says otherwise; vertices that are the same are told once. Triangles are put together by the
+**The cut** (`crates/clusters`). Every place goes to a grid, a thirty-second of the mean edge, or one part in 8,192 of
+the whole where that is less, unless `step` says otherwise; vertices that are the same are told once. Triangles are put together by the
 edges that they share, as one cuts a graph in parts of 128 with as few edges between them as
 possible. Then, level after level: eight clusters that share the most border make a group; the
 group is told with half its triangles, its border staying where it is; and what comes of it is
@@ -138,6 +147,14 @@ each texel what is kept is how near to the lamp the nearest thing is, as one ove
 passes it. What reaches a place is looked up at the level whose texels are as large as a pixel is there,
 and, for a lamp that is no point, first four texels wide how far off what stands in the way is, and then as wide
 as its edge is there.
+
+**Pictures**. The command cuts each picture into levels, each half as fine as the one before, and these into pages, each with a rim of
+eight texels. A texel of a level is the mean of four: of colours as light, of the ways that they lean, whose sum is the shorter the less they
+agree, and of roughness as what the slopes of its facets scatter by. A frame says which pages it looks at, for one pixel out of sixteen; those are read
+and opened beside it, the coarser first, laid out by a program, four to a layer of three arrays, and stay as long as somebody looks at them. The
+last page of each picture, that has all its levels of 64 texels and less, never goes. A pixel looks at two places across its patch of the
+picture, and along it at twice as many as it is longer than wide, up to twelve, each two fifths of the patch wide. Bumps lie by the tangents of the
+file, where it has any, and else by the triangles. Light that goes on takes the colour of a picture where it meets it, from that last page.
 
 **The light that goes on**. Ways are followed through a world of its own (`near`): the clusters around the eye, seen or not, no more than
 two pixels off, or more where there is no room, as triangles in seven grids, each with cells twice as large as the one before. It is told
@@ -289,7 +306,11 @@ leave or come to are within 10 of 255 of what they would be if it had always sto
   stays what there is.
 - **What stands still in itself.** A thing may move, turn and grow, not bend. Leaves with holes in
   them, glass, and what is seen from both sides are not drawn here: from its back a triangle is not there.
-- **A colour for a matter, no pictures yet.** Places in a picture are kept in the file.
+- **Of a picture what shines by itself is not told**, nor what lets light through: the command says of a GLB what it leaves out. All maps of
+  a matter lie by the same places, and as finely as the finest of them.
+- **From the side what shines in many small bumps is somewhat too dull**: five percent less light of it at sixty degrees. Which
+  bumps are turned to the eye is not known of a pixel that has many. And where metal and cloth lie within a pixel, it is lit as what is
+  half of each, and not as half of it is metal: up to a tenth brighter, on the hooks of a corset from three metres away.
 - **What shines is no mirror.** It shows the sun and the lamps as they are, and of all else around it how bright and of which colour that
   is on the side that it mirrors, as if it were as rough as can be; and it sends light on all around. Under a sky that is as
   bright everywhere it sends back all that it should. Without `bounced` nothing lights its neighbour, the sky is in nobody's shade,
@@ -331,7 +352,7 @@ highest bit, 1 to 16 clusters (4 bits, less one) from a first one on (27 bits).
 
 A **cluster** has sixteen words: the centre of its box, its errors, half the box, where its geometry
 is, the ball; then how many triangles and vertices it has (7 bits each, less one), in how many bits
-each axis is told (5 each) and whether a vertex takes one word or two (bit 29); a cone that holds what
+each axis is told (5 each), whether a vertex takes one word or two (bit 29), and whether it is told which way its pictures go (bit 30); a cone that holds what
 its triangles face (three axes and a cut, in eighths of a word, 127 for none); its matter (16 bits),
 level (5), by how much its picture places are coarser (4), and how many vertices begin no triangle
 (7); and where in the nodes it is said what takes its place.
@@ -344,4 +365,26 @@ Each is a number of 32 bits in steps of the grid, less its lowest twelve bits, r
 each triangle, that name its corners, the triangle `k` beginning with the vertex `k` as long as there
 is one; for each vertex its place, in steps of the grid from the corner of the box; and for each
 how it is lit: a normal on an unfolded diamond in 22 bits, how far those that it stands for agree in 8,
-and, in a second word, its place in a picture (17 and 17).
+and, in a second word, its place in a picture (17 and 17). Then, if bit 30 says so, two vertices to a word, which way its pictures go there from their
+left to their right: turned around the normal *n* by so many 65,536ths of a whole turn, from (0, −*n*z, *n*y), or from (−*n*y, *n*x, 0) where *n*x is a half or more.
+
+## The file of pictures
+
+Numbers of 32 bits, little end first; the pages after them, each from a whole number on.
+
+| Words | |
+| --- | --- |
+| 0, 1 | `PICS`, edition 1 |
+| 2, 3 | how many pictures, how many pages of all of them |
+| 4 | where the table of pages is |
+| 8 on | five for each picture: how wide and how high it is, both powers of two up to 32,768; which page is its first; what there is beyond its sides (across, and four times that down: 0 the same again, 1 as in a mirror, 2 the last texel); and its mean: red, green and blue as a screen is told of them, and how much of a metal, a byte each |
+| the table | two for each page: at which word it begins, and how many bytes it has |
+
+The **pages** of a picture go from its finest level to the one that is 128 texels long, each row after row; and then comes the one that has
+all smaller levels, each with its rim: that of 64 texels begins at (0, 0) of each sheet, and those of 32, 16, 8, 4, 2 and 1 at (80, 0), (80, 48), (112, 48), (112, 72), (80, 80)
+and (98, 92).
+
+A **page** is a picture of 432 × 144, a JPEG or a PNG: three sheets of 144 × 144, its 128 × 128 texels with eight more of what is beside them
+on each side. The first has the colour. The second has which way a place leans, along the picture in red and up it in green, as a normal map has it, and how rough it is in
+blue. The third has how much of a metal it is, how much of the light from all around gets there, and how far the ways agree that its texels
+lean: 1 where they are the same.

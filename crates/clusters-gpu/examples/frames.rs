@@ -3,8 +3,8 @@
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 use this_3d_clusters_gpu::{
-    Album, Cone, Drawing, Environment, Fog, Lamp, Matter, Rooms, Sky, Thing, Tone, View, pixels,
-    read, wait,
+    Album, Cone, Drawing, Environment, Fog, Lamp, Matter, Pages, Rooms, Row, Sky, Thing, Tone,
+    View, pixels, read, wait,
 };
 
 fn numbers<const N: usize>(from: &Value) -> [f32; N] {
@@ -130,9 +130,16 @@ fn main() {
             }
         })
         .collect();
-    if let Some(name) = scene["pictures"].as_str() {
-        let album = Album::open(folder.join(name)).expect("a file of pictures");
-        drawing.dress(&device, &queue, album);
+    // A file of pictures, or several.
+    let names = match &scene["pictures"] {
+        Value::Array(names) => names.iter().filter_map(Value::as_str).collect(),
+        own => own.as_str().into_iter().collect::<Vec<_>>(),
+    };
+    if !names.is_empty() {
+        let open = |name: &&str| -> Box<dyn Pages> {
+            Box::new(Album::open(folder.join(name)).expect("a file of pictures"))
+        };
+        drawing.dress(&device, &queue, Row::new(names.iter().map(open).collect()));
     }
     if !matters.is_empty() {
         drawing.make(&device, &queue, &matters);
@@ -209,23 +216,35 @@ fn main() {
                     .unwrap_or(&scene["light"]["environment"]),
             ),
         };
-        let mut draw = || {
+        let draw = |drawing: &mut Drawing| {
             let mut encoder =
                 device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
             drawing.draw(&device, &queue, &mut encoder, &own, &target, |_| None);
             queue.submit([encoder.finish()]);
             drawing.tell(&device, &queue)
         };
-        // Until each page of a picture hangs that it looks at: a pixel is asked in every sixteenth frame.
-        let mut calm = if view["calm"] == true { 0 } else { 24 };
-        while calm < 24 {
-            calm = if draw().pictures[1..] == [0, 0] {
-                calm + 1
-            } else {
-                0
-            };
+        // Until each page of a picture hangs that it looks at: a pixel is asked in every sixteenth frame. What comes after that is of no use
+        // here. How many frames that took is told: whoever draws the same after this has to draw as many, for what chance has in a frame
+        // goes by its number.
+        let mut frames = 0;
+        if view["calm"] == true {
+            let asks = drawing
+                .passes()
+                .iter()
+                .position(|&own| own == "pictures, ask");
+            drawing.only(1 + asks.expect("a pass that asks"));
+            let mut calm = 0;
+            while calm < 32 {
+                frames += 1;
+                calm = if draw(&mut drawing).pictures[1..] == [0, 0] {
+                    calm + 1
+                } else {
+                    0
+                };
+            }
+            drawing.only(usize::MAX);
         }
-        let counted = draw();
+        let counted = draw(&mut drawing);
         fs::write(
             to.join(format!("{k}.rgba")),
             pixels(&device, &queue, &screen),
@@ -262,7 +281,7 @@ fn main() {
         fs::write(to.join(format!("{k}.drawn")), chosen).expect("a place to write");
         told.push(
             json!({"nodes": counted.nodes, "clusters": counted.clusters, "late": counted.late,
-            "visible": counted.visible, "triangles": counted.triangles, "shadow": counted.shadow, "waiting": counted.waiting, "pictures": counted.pictures, "short": counted.short}),
+            "visible": counted.visible, "triangles": counted.triangles, "shadow": counted.shadow, "waiting": counted.waiting, "pictures": counted.pictures, "frames": frames, "short": counted.short}),
         );
     }
     let told = json!({"name": name, "views": told});

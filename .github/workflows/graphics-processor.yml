@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: 'Some of: contract pass country lattice liquid light picture scene sight sand levels figure load billion engines room, or cost, or glow, or windows, or cook; all of the first if left out'
+        description: 'Some of: contract pass country lattice liquid light picture scene sight sand levels figure load billion engines room plots, or cost, or glow, or windows, or cook; all of the first if left out'
         default: ''
 permissions:
   contents: read
@@ -154,6 +154,14 @@ jobs:
           cd experiments/engines
           npm ci --ignore-scripts
           node room.mjs --gpu
+      - name: Pictures of any size on the ground, in this engine and in three others, and a real file beside the same out of Three
+        if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'plots')) }}
+        run: |
+          cargo run --release --locked --quiet -p this-3d-clusters --example plots -- experiments/engines/plots
+          (cd web && node scripts/glb-pictures-browser.mjs --gpu)
+          cd experiments/engines
+          npm ci --ignore-scripts
+          node plots.mjs --gpu
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'load')) }}
         with:

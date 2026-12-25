@@ -2,7 +2,7 @@
 // docs/virtual-geometry.md, read, looked at from a camera, and drawn on a device that writes down what it is asked. Node has no
 // graphics processor: what comes on a screen is for a page (web/scripts/virtual-geometry-browser.mjs).
 import assert from 'node:assert/strict';
-import {createVirtualGeometry, readClusters, virtualView, type Clusters, type Lamp, type Lights, type Matter, type Thing, type Told, type View, type VirtualGeometry} from '@this-rs/3d/virtual-geometry';
+import {createVirtualGeometry, openPictures, readClusters, shelfOf, virtualView, type Clusters, type Lamp, type Lights, type Matter, type Pictures, type Thing, type Told, type View, type VirtualGeometry} from '@this-rs/3d/virtual-geometry';
 
 /** One triangle in one cluster under one node: 32 words of head, 96 of nodes, 16 of a cluster, then its geometry. */
 function file(): Uint32Array {
@@ -20,13 +20,13 @@ assert.throws(() => readClusters(file().subarray(0, 100)), /not as long as it sa
 
 // A device that keeps what it was asked for, by the names of WebGPU.
 Object.assign(globalThis, {GPUBufferUsage: {STORAGE: 128, COPY_DST: 8, COPY_SRC: 4, INDEX: 16, INDIRECT: 256, UNIFORM: 64, MAP_READ: 1}, GPUMapMode: {READ: 1},
-  GPUShaderStage: {VERTEX: 1, FRAGMENT: 2, COMPUTE: 4}, GPUTextureUsage: {RENDER_ATTACHMENT: 16, TEXTURE_BINDING: 4, COPY_SRC: 1}});
+  GPUShaderStage: {VERTEX: 1, FRAGMENT: 2, COMPUTE: 4}, GPUTextureUsage: {RENDER_ATTACHMENT: 16, TEXTURE_BINDING: 4, COPY_SRC: 1, COPY_DST: 2}});
 const asked: string[] = [], alive = new Set<string>();
 const held = (label: string, size = 0) => { alive.add(label); return {label, size, destroy() { alive.delete(label); }, createView: () => ({}), mapAsync: async () => {}, getMappedRange: () => new ArrayBuffer(size)}; };
 const pass = (label: string) => ({setPipeline() {}, setBindGroup() {}, setIndexBuffer() {}, dispatchWorkgroups(x: number, y = 1) { asked.push(`${label}: ${x} × ${y}`); }, dispatchWorkgroupsIndirect() {}, drawIndexedIndirect() { asked.push(label); }, draw(corners: number) { asked.push(`${label}: ${corners}`); }, end() {}});
-const encoder = {beginRenderPass: ({label}: {label: string}) => pass(label), beginComputePass: ({label}: {label: string}) => pass(label), copyBufferToBuffer() {}, finish: () => ({})};
+const encoder = {beginRenderPass: ({label}: {label: string}) => pass(label), beginComputePass: ({label}: {label: string}) => pass(label), copyBufferToBuffer() {}, copyBufferToTexture() {}, clearBuffer() {}, finish: () => ({})};
 const device = {
-  queue: {writeBuffer() {}, submit() {}}, createBuffer: ({label, size}: {label: string, size: number}) => held(label ?? 'copy', size), createTexture: ({label}: {label: string}) => held(label),
+  queue: {writeBuffer() {}, writeTexture() {}, submit() {}}, createBuffer: ({label, size}: {label: string, size: number}) => held(label ?? 'copy', size), createTexture: ({label}: {label: string}) => held(label),
   createSampler: () => ({}), createShaderModule: ({code}: {code: string}) => { assert.match(code, /@group\(0\) @binding\(0\) var<uniform> view: View;/); return {}; }, createCommandEncoder: () => encoder,
   createBindGroupLayout: () => ({}), createPipelineLayout: () => ({}), createBindGroup: () => ({}), createRenderPipelineAsync: async () => ({}), createComputePipelineAsync: async () => ({}),
 };
@@ -57,6 +57,20 @@ const small = createVirtualGeometry(device, {surfaces: [file()], format: 'rgba8u
 await small.ready(); small.resize(64, 64); small.stand([]);
 assert.throws(() => small.draw(encoder, {...view, bounced: true}, {}), /`rooms.near` has no room/);
 small.dispose();
+// With a picture on it, out of a source of one's own: of twelve pages the last one is asked for at once, for it has all its small levels. It
+// hangs as soon as it is here, and each frame says which others it looks at.
+const shelf = shelfOf([512, 256]), pages: number[] = [], bark: Pictures = {pictures: [{...shelf, beyond: ['again', 'mirrored'], first: 0, mean: [90, 70, 50, 0]}], page(which) { pages.push(which); return new Uint8Array(4 * 432 * 144); }};
+assert.deepEqual([shelf.pages.length, shelf.large, shelf.levels], [12, 3, 10]);
+const dressed = createVirtualGeometry(device, {surfaces: [file()], format: 'rgba8unorm', pictures: bark, rooms: {leaves: 16}});
+await dressed.ready();
+dressed.resize(640, 360); dressed.stand([{surface: 0, rows: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]}]); dressed.make([{picture: 0}]);
+assert.throws(() => dressed.make([{picture: 1}]), /none of number 1/);
+await new Promise(done => setTimeout(done));
+const before = asked.length;
+dressed.draw(encoder, view, {});
+assert.deepEqual([pages, asked.slice(before).filter(step => /^pictures/.test(step)), (await dressed.tell()).pictures, dressed.lost], [[11], ['pictures, hang: 18 × 18', 'pictures, ask: 20 × 12'], {hanging: 1, waiting: 0, lacking: 0, coarser: 1}, []]);
+await assert.rejects(openPictures(new Uint8Array(40)), /no file of pictures/);
+dressed.dispose();
 drawing.dispose();
 assert.deepEqual([...alive].filter(label => label !== 'copy'), [], 'nothing is kept');
-console.log('Virtual geometry consumer: a file was read, and a frame of 70 things in the light of a sun and a torch was asked of a device in ' + first + ' steps, and ' + own.length + ' more for light that goes on.');
+console.log('Virtual geometry consumer: a file was read, and a frame of 70 things in the light of a sun and a torch was asked of a device in ' + first + ' steps, and ' + own.length + ' more for light that goes on; and a picture was hung.');

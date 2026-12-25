@@ -45,7 +45,7 @@ const scene = {width: SIZE[0], height: SIZE[1], rooms: {clusters: 1 << 19, near:
   views: looks.map(look => virtualView(look, ...SIZE)).flatMap(view => [{...view, fast: false, calm: true}, view])};
 // And walks, of which each frame goes on from the one before; in the last one light goes on from what it falls on. The pages of the pictures
 // hang there before one begins, at both ends of it: when each of them comes goes by chance.
-const along = k => virtualView({eye: [14 * Math.cos(0.4 + 0.003 * k), 2.5, 14 * Math.sin(0.4 + 0.003 * k)], at: [0, 0, 0]}, ...SIZE);
+const along = k => virtualView({eye: [-6 - 0.04 * k, 0, 12 - 0.02 * k], at: [-9 - 0.04 * k, -3.5, 7 - 0.02 * k]}, ...SIZE);
 const walks = few ? [[0.5, true]] : [[1, false], [0.5, false], [1, true]], still = scene.views.length + 2;
 scene.views.push(...[0, 9].map(k => ({...along(k), fast: false, calm: true})));
 for (const [share, bounced] of walks) for (let k = 0; k < 10; k++) {
@@ -62,6 +62,7 @@ else cargo('run', '--release', '--locked', '--quiet', '--manifest-path', join(ro
 const rust = JSON.parse(readFileSync(join(native, 'told.json'), 'utf8'));
 console.log(`natively: ${rust.name}`);
 if (gpu && SOFTWARE.test(rust.name)) throw new Error('a graphics processor was asked for: ' + rust.name);
+scene.views.forEach((view, k) => { if (view.calm) view.frames = rust.views[k].frames; });
 
 const served = homemade((req, res) => {
   const name = new URL(req.url, 'http://localhost').pathname.slice(1);
@@ -118,10 +119,16 @@ async function draw(scene) {
       device.queue.submit([encoder.finish()]);
       return drawing.tell();
     };
-    // Until each page of a picture hangs that it looks at: a pixel is asked in every sixteenth frame.
-    for (let calm = view.calm ? 0 : 24; calm < 24;) {
-      const {waiting, lacking} = (await once()).pictures;
-      calm = waiting || lacking ? 0 : calm + 1;
+    // As many frames as Rust drew until each page of a picture hung that it looks at. What comes after that is of no use here.
+    if (view.calm) {
+      drawing.only(drawing.passes.indexOf('pictures, ask') + 1);
+      let calm = 0, pictures;
+      for (let frames = 0; frames < view.frames; frames++) {
+        ({pictures} = await once());
+        calm = pictures.waiting || pictures.lacking ? 0 : calm + 1;
+      }
+      if (calm < 18) return {errors: [`view ${k}: pages are still missing: ${JSON.stringify(pictures)}`]};
+      drawing.only();
     }
     if (drawing.lost.length) return {errors: [`page ${drawing.lost[0].join(': ')}`]};
     const counts = await once(), size = drawing.buffers.drawn.size, colour = new Uint8Array((await texture(screen)).buffer);
@@ -177,10 +184,12 @@ for (const engine of names.length ? names : ['blink']) {
       const {short, waiting} = rust.views[k];
       if (counts.short.length || short.length || counts.shadow.waiting || waiting) wrong.push(`view ${k}: no room for ${word(counts.short)} here, ${word(short)} natively; ${counts.shadow.waiting} and ${waiting} pages wait`);
       if (steady) {
-        const {share, bounced} = scene.views[k], most = bounced ? 0.3 : 0.15;
-        if ((k - still) % 10 === 9) console.log(`${browser.version} (${name}), frame 10 of a walk, ${share} of each side drawn${bounced ? ', light goes on' : ''}: `
+        // Two decoders of a JPEG are a step apart here and there. And in the first frames an edge is still seen from one place, that two
+        // rasterisers have a hair apart.
+        const {share, bounced} = scene.views[k], at = (k - still) % 10, most = bounced ? 0.4 : 0.25;
+        if (at === 9) console.log(`${browser.version} (${name}), frame 10 of a walk, ${share} of each side drawn${bounced ? ', light goes on' : ''}: `
           + `${steady.mean.toFixed(3)} of 255 apart on the average, more than 16 at ${(100 * steady.over).toFixed(3)} % of the pixels`);
-        if (steady.mean > most || steady.over > 0.0005) wrong.push(`view ${k}: another picture after some frames: ${word(steady)}`);
+        if (steady.mean > most || steady.over > (at < 5 ? 0.002 : 0.0005)) wrong.push(`view ${k}: another picture after some frames: ${word(steady)}`);
         continue;
       }
       const own = rust.views[k], all = scene.views[k].fast === false, many = counts.visible[0] + counts.visible[1];

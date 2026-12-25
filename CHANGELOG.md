@@ -44,7 +44,10 @@ This file starts on 24 December 2026. What came before is told by the
   the pixels, soft where what casts it is far. A picture that is told from many frames has smooth edges, and is as
   good with a quarter of its pixels drawn. Skies, fogs and tones are those of a scene. With `bounced`, what light
   falls on lights what is around it, with nothing worked out beforehand: a room is within 5 % of what following
-  sixteen hundred ways from each place says. Experimental: no pictures on surfaces yet.
+  sixteen hundred ways from each place says. Pictures of any size lie on surfaces, colour, bumps, roughness, metal
+  and shade: the command cuts those of a GLB into pages, and only those are read that somebody looks at, so that 64
+  pictures of 8192 × 8192 texels take 154 MB of the graphics processor. Experimental: what bends, what has
+  holes and what lets light through are not drawn this way.
 - **Grains, and bodies on them** ([docs/granular.md](docs/granular.md)): `./granular` is sand that is poured, heaps
   up, slides and comes to rest; `./soft-ground` puts the bodies of a world on it, which sink, plough, roll and
   leave their mark; `./ground-skin` is its surface as numbers.

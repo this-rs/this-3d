@@ -29,6 +29,42 @@ fn lamp_word(at: u32) -> u32 {
 fn slack_of(foot: f32, texel: f32, rough: f32) -> f32 {
   return min(foot + texel, 2.0 * rough + 0.02 * texel + 1e-3);
 }
+// The colour of what was met. If a picture lies on it, as 64 texels of it have it or fewer: the page that has those hangs as long as
+// anybody may look at it. `wide` is how large a patch of it a way stands for.
+@group(1) @binding(6) var colors: texture_2d_array<f32>;
+@group(1) @binding(7) var levels: sampler;
+fn color_there(lump: u32, triangle: u32, place: vec3<f32>, wide: f32) -> vec3<f32> {
+  let own = lump_at(lump);
+  let told = near_four(own + LUMP_COLOR);
+  let plain = vec3<f32>(unpack2x16float(told.x), unpack2x16float(told.y).x);
+  if (told.z == 0u) {
+    return plain;
+  }
+  let thing = near_word(own + LUMP_THING);
+  let mesh = mesh_of(things[thing].mesh);
+  let it = opened(mesh, thing, near_word(own + LUMP_CLUSTER));
+  // The share that each corner has in the place.
+  let size = near_triple(own + 4u) / FINE_STEPS;
+  let face = face_at(near_four(faces_at(lump) + 4u * triangle));
+  let a = near_triple(own) + face.a * size;
+  let b = (face.b - face.a) * size;
+  let c = (face.c - face.a) * size;
+  let n = cross(b, c);
+  let share = vec2<f32>(dot(cross(place - a, c), n), dot(cross(b, place - a), n)) / max(dot(n, n), 1e-30);
+  let from_ = corner_laid(it, mesh, corner_of(it, triangle, 0u));
+  let right = corner_laid(it, mesh, corner_of(it, triangle, 1u)) - from_;
+  let down = corner_laid(it, mesh, corner_of(it, triangle, 2u)) - from_;
+  let sides = sides_of(told.z);
+  let large = large_levels(sides);
+  let texels = sides.size * exp2(-f32(large));
+  let across = wide * sqrt(abs(right.x * down.y - right.y * down.x) * texels.x * texels.y / max(length(n), 1e-30));
+  let level = large + min(u32(log2(max(across, 1.0)) + 0.5), max(sides.bits.x, sides.bits.y) - large);
+  let spot = spot_on(sides, level, inside(from_ + right * share.x + down * share.y, sides.beyond).at);
+  let held = told.z >> 17u;
+  let corner = vec2<f32>(vec2<u32>(held - 1u, (held - 1u) >> 1u) & vec2<u32>(1u)) * LEAF_WIDE;
+  return plain * textureSampleLevel(colors, levels, (corner + spot.at) / (2.0 * LEAF_WIDE), (held - 1u) >> 2u, 0.0).rgb;
+}
+
 // How much of the sun gets to a place, `foot` being how far off it may be. The page is asked for; until it is there, a coarser one
 // is looked at.
 fn sun_on(p: vec3<f32>, face: vec3<f32>, foot: f32, rough: f32) -> f32 {
@@ -200,7 +236,7 @@ fn back(@builtin(global_invocation_id) index: vec3<u32>) {
   if (there) {
     let foot = foot_at(place);
     let rough = near_number(lump_at(lump) + LUMP_OFF);
-    color = near_triple(lump_at(lump) + 8u);
+    color = color_there(lump, which & 127u, place, max(foot, 0.05 * far));
     bare = color * (view.sunlight.rgb * sun_on(place, face, foot, rough) + lamps_on(place, face, foot, rough)) + near_triple(lump_at(lump) + 12u) * (0.5 * TURN);
     if (!again) {
       around = known_at(place, face);

@@ -2,8 +2,8 @@
 //! passes and what counts them are data that both read; here there are only the buffers, and the order.
 mod pictures;
 
-pub use pictures::{Album, Pages};
-use pictures::{Gallery, Wall};
+pub use pictures::{Album, Pages, Row};
+use pictures::{FINEST, Gallery, Wall};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fmt;
@@ -409,7 +409,7 @@ impl Lamp {
 }
 
 /// What a frame counted.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Told {
     pub nodes: u32,
     pub clusters: u32,
@@ -425,6 +425,8 @@ pub struct Told {
     /// Pages of pictures that hang, and those that are on their way; and how many of those that the last frame looked at whose answer is
     /// back did not hang: a coarser one was looked at instead.
     pub pictures: [u32; 3],
+    /// How many times as coarsely as they should be pictures are looked at, for want of room for all pages of them: 1 is as finely as that.
+    pub coarser: f32,
     /// Which of `Rooms` was too small, by its name: such a frame lacks something.
     pub short: Vec<String>,
 }
@@ -478,7 +480,7 @@ pub struct Drawing {
     /// How a program looks a texture up: between its pixels, or at each as it is.
     smooth: wgpu::Sampler,
     nearest: wgpu::Sampler,
-    along: wgpu::Sampler,
+    levels: wgpu::Sampler,
     /// Textures that are the same whatever is drawn.
     sheets: BTreeMap<String, wgpu::Texture>,
     /// How many frames there were, and by what matrix the last was drawn and how far all was put aside in it.
@@ -758,13 +760,12 @@ impl Drawing {
             label: Some("nearest"),
             ..wgpu::SamplerDescriptor::default()
         });
-        // Along what is seen from the side, as many times as it is longer than wide.
-        let along = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("along"),
+        // Between two levels too.
+        let levels = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("levels"),
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
-            anisotropy_clamp: 8,
             ..wgpu::SamplerDescriptor::default()
         });
         let sheets = pairs(&frame["sheets"])
@@ -806,7 +807,7 @@ impl Drawing {
             programs,
             smooth,
             nearest,
-            along,
+            levels,
             sheets,
             count: 0,
             last: None,
@@ -1023,7 +1024,7 @@ impl Drawing {
                 } else if let Some(how) = what.get("sampler") {
                     wgpu::BindingResource::Sampler(match text(how) {
                         "nearest" => &self.nearest,
-                        "along" => &self.along,
+                        "levels" => &self.levels,
                         _ => &self.smooth,
                     })
                 } else {
@@ -1548,6 +1549,7 @@ impl Drawing {
             pictures: (self.gallery.as_ref()).map_or([0; 3], |own| {
                 [own.hanging(), own.waiting(), own.lacking].map(|many| many as u32)
             }),
+            coarser: (self.gallery.as_ref()).map_or(1., |own| own.finer / FINEST),
             short,
         }
     }

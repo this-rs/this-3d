@@ -528,7 +528,14 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
     let at_b = corner_laid(it, mesh, v.y);
     let at_c = corner_laid(it, mesh, v.z);
     worn = dressed(plain, laid_at(mat3x2<f32>(at_a, at_b, at_c), part, part_x, part_y));
-    normal = leaning(round_, worn.lean, turned(rows, b.own - a.own), turned(rows, c.own - a.own), at_b - at_a, at_c - at_a);
+    let edge_b = turned(rows, b.own - a.own);
+    let edge_c = turned(rows, c.own - a.own);
+    if ((it.how & LAID_SO) != 0u) {
+      let ways = mat3x3<f32>(normalize(turned(rows, way_laid(it, v.x))), normalize(turned(rows, way_laid(it, v.y))), normalize(turned(rows, way_laid(it, v.z))));
+      normal = leaning_so(round_, worn.lean, ways, face.normal, part, is_mirrored(round_, edge_b, edge_c, at_b - at_a, at_c - at_a));
+    } else {
+      normal = leaning(round_, worn.lean, edge_b, edge_c, at_b - at_a, at_c - at_a);
+    }
   }
   let agree = clamp(dot(face.agree, part), 0.0, 1.0) * worn.agree;
   let matter = worn.matter;

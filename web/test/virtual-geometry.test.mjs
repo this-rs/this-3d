@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {PerspectiveCamera, Vector3} from 'three';
-import {createVirtualGeometry, readClusters, virtualView} from '../src/virtual-geometry.js';
+import {createVirtualGeometry, openPictures, readClusters, shelfOf, virtualView} from '../src/virtual-geometry.js';
+import {toldOf} from '../src/virtual-geometry-pictures.js';
 import {frame, modules} from '../src/virtual-geometry-program.js';
 import {written} from '../scripts/virtual-geometry-frame.mjs';
 
@@ -22,7 +23,7 @@ test('what happens in a frame is written once, and a page has the very programs 
   for (const [name, text] of Object.entries(modules)) assert.equal(text, readFileSync(new URL('../../crates/clusters/gpu/' + name, import.meta.url), 'utf8'), name);
   assert.deepEqual(JSON.parse(readFileSync(new URL('../../crates/clusters/gpu/frame.json', import.meta.url), 'utf8')), frame);
   // Each buffer that a step is given is one that the frame knows of, and each count is one of its own.
-  const known = new Set(['lists', 'drawn', 'corners', 'fronts', 'matters', 'pyramid', 'table', ...Object.keys(frame.buffers), ...Object.keys(frame.tallies)]);
+  const known = new Set(['lists', 'drawn', 'corners', 'fronts', 'matters', 'pyramid', 'table', 'leaves', 'asked', 'laid', ...Object.keys(frame.buffers), ...Object.keys(frame.tallies)]);
   const steps = frame.passes.flatMap(pass => pass.compute ?? [pass.render]);
   for (const {program, binds, indirect} of steps) {
     assert.deepEqual(Object.keys(binds), Object.keys(frame.programs[program].binds), program);
@@ -69,7 +70,56 @@ test('a file that is none, is cut short or is of another edition is refused by i
 });
 
 test('more room than there can be is refused before any of the device is touched', () => {
-  for (const [rooms, why] of [[{lamps: 577}, /more than 576 lamps/], [{pages: 2049}, /more than 2048 pages/], [{near: 32769}, /more than 32768 clusters around the eye/]]) {
+  for (const [rooms, why] of [[{lamps: 577}, /more than 576 lamps/], [{pages: 2049}, /more than 2048 pages/], [{near: 32769}, /more than 32768 clusters around the eye/], [{leaves: 1025}, /more than 1024 pages of pictures/]]) {
     assert.throws(() => createVirtualGeometry({}, {surfaces: [file()], format: 'rgba8unorm', rooms}), error => error instanceof TypeError && why.test(error.message), String(why));
   }
+});
+
+/** Two pictures, one of them with pages for its large levels, whose pages are so many bytes of their own number. */
+function album(change = () => {}) {
+  const pages = 4 + 1, table = 8 + 5 * 2, words = new Uint32Array(table + 2 * pages + pages);
+  words.set([0x53434950, 1, 2, pages, table, 0, 0, 0, 256, 128, 0, 0b0001, 0xff804020, 64, 1, 4, 0b1000, 0x00010203]);
+  for (let k = 0; k < pages; k++) words.set([table + 2 * pages + k, 4 - k % 2], table + 2 * k);
+  new Uint8Array(words.buffer, 4 * (table + 2 * pages)).forEach((_, k, all) => { all[k] = k >> 2; });
+  change(words);
+  return words;
+}
+
+test('the pages of a picture go from the finest level to the last page, that has all the small ones', () => {
+  for (const [size, large, many, last] of [[[8192, 8192], 7, 5461, 13], [[512, 256], 3, 11, 9], [[64, 64], 0, 0, 6], [[1, 1], 0, 0, 0], [[32768, 1], 9, 511, 15]]) {
+    const own = shelfOf(size);
+    assert.deepEqual([own.large, own.pages.length, own.levels], [large, many + 1, last + 1], size.join());
+    assert.deepEqual(own.pages.at(-1), {level: large, at: [0, 0]});
+    own.pages.forEach(({level, at}, k) => assert.ok(k === 0 || level > own.pages[k - 1].level || at[1] * 1e6 + at[0] > own.pages[k - 1].at[1] * 1e6 + own.pages[k - 1].at[0], `${size}: ${k}`));
+  }
+  for (const size of [[3, 4], [65536, 2], [0, 1], [4], [2.5, 2]]) assert.throws(() => shelfOf(size), error => error instanceof TypeError && /powers of two/.test(error.message), size.join());
+});
+
+test('of a file of pictures only its index is read, and then the pages that are asked for', async () => {
+  const bytes = new Uint8Array(album().buffer), asked = [];
+  for (const from of [bytes, bytes.buffer, new Blob([bytes]), async (a, b) => { asked.push([a, b]); return bytes.slice(a, b).buffer; }]) {
+    const {pictures} = await openPictures(from);
+    assert.deepEqual(pictures.map(({size, beyond, first, mean, pages}) => ({size, beyond, first, mean, pages: pages.length})), [
+      {size: [256, 128], beyond: ['mirrored', 'again'], first: 0, mean: [0x20, 0x40, 0x80, 0xff], pages: 4},
+      {size: [64, 1], beyond: ['again', 'last'], first: 4, mean: [3, 2, 1, 0], pages: 1}]);
+    // What a matter says of them: which page is the first, the sides as powers of two and what is beyond them, and the mean.
+    assert.deepEqual(pictures.map(toldOf), [[0, 8 | 7 << 4 | 1 << 8 | 1 << 16, 0xff804020], [4, 6 | 2 << 10 | 1 << 16, 0x00010203]]);
+  }
+  assert.deepEqual(asked, [[0, 32], [0, 4 * (18 + 10)]]);
+  // Of several files one after the other: each page is asked of the one that has it.
+  const both = [bytes, async (a, b) => { asked.push([a, b]); return bytes.slice(a, b).buffer; }], {pictures, page} = await openPictures(both);
+  assert.deepEqual(pictures.map(({first}) => first), [0, 4, 5, 9]);
+  asked.length = 0;
+  await assert.rejects(page(5 + 1), /createImageBitmap/);
+  assert.deepEqual(asked, [[4 * (18 + 10 + 1), 4 * (18 + 10 + 1) + 3]]);
+  for (const [why, broken] of [[/no file of pictures/, new Uint8Array(40)], [/no file of pictures/, new Uint8Array(8)], [/edition 2, and edition 1 is read/, album(w => { w[1] = 2; })],
+    [/not told where they should be/, album(w => { w[4] = 19; })], [/not as many pages/, album(w => { w[3] = 4; })], [/do not follow/, album(w => { w[15] = 2; })],
+    [/powers of two/, album(w => { w[8] = 255; })], [/beyond a picture/, album(w => { w[11] = 3; })], [/ends before/, album().subarray(0, 20)]]) {
+    await assert.rejects(openPictures(broken), error => error instanceof TypeError && why.test(error.message), String(why));
+  }
+});
+
+test('a picture that there is not, or has no room, is refused', async () => {
+  const pictures = await openPictures(album());
+  assert.throws(() => createVirtualGeometry({}, {surfaces: [file()], format: 'rgba8unorm', pictures, rooms: {leaves: 0}}), error => error instanceof TypeError && /has no room for them/.test(error.message));
 });

@@ -205,6 +205,7 @@ fn cooked_on((p, n, t): &Given, step: f32) -> Vec<u32> {
     let source = Source {
         positions: p,
         normals: n,
+        tangents: &[],
         triangles: t,
         ..Source::default()
     };

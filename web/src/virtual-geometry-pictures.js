@@ -9,7 +9,7 @@ const BEYOND = ['again', 'mirrored', 'last'];
 /** How many are on their way at once at the most, and for how many frames one is of use that nobody looks at. */
 const COMING = 64, KEPT = 24;
 /** How much finer than a pixel is wide they are looked at, as a share of it, while there is room for all pages of it; how much coarser it gets where there is not, by how much each time, and after how many frames it is tried again. */
-const FINEST = 0.4, COARSEST = 8, STEP = 1.1, TRIED = 60;
+const FINEST = 0.4, COARSEST = 8, STEP = 1.1, TRIED = 30;
 const NOBODY = 0xffffffff;
 const bits = x => 31 - Math.clz32(x);
 
@@ -62,9 +62,16 @@ function partsOf(url) {
 
 /**
  * Pictures out of a file that the command `clusters` wrote: at an address, of which only the parts are read that are looked at; as a
- * `Blob`, or as its bytes; or by whoever gives a part of it, `(from, to) => Promise<ArrayBuffer>`.
+ * `Blob`, or as its bytes; or by whoever gives a part of it, `(from, to) => Promise<ArrayBuffer>`. Of a list of them the pictures of the
+ * second come after those of the first, and so on.
  */
 export async function openPictures(from) {
+  if (Array.isArray(from)) {
+    const all = await Promise.all(from.map(one => openPictures(one))), begins = [0];
+    for (const {pictures} of all) begins.push(begins.at(-1) + pictures.reduce((sum, {pages}) => sum + pages.length, 0));
+    return {pictures: all.flatMap(({pictures}, k) => pictures.map(own => ({...own, first: own.first + begins[k]}))),
+      page(which) { const k = begins.findIndex((_, i) => which < begins[i + 1]); return all[k].page(which - begins[k]); }};
+  }
   const part = typeof from === 'function' ? from : from instanceof Blob ? (a, b) => from.slice(a, b).arrayBuffer()
     : from instanceof ArrayBuffer || ArrayBuffer.isView(from) ? async (a, b) => new Uint8Array(from.buffer ?? from, from.byteOffset ?? 0, from.byteLength).slice(a, b).buffer : partsOf(from);
   const {long} = indexOf(new Uint8Array(await part(0, 4 * HEAD))), index = indexOf(new Uint8Array(await part(0, long)));
@@ -89,11 +96,20 @@ export const toldOf = ({first, sides: [wide, high], beyond, mean}) => [first, wi
  * for.
  */
 export function createGallery(device, {hang, wall, squares: many, source}) {
-  const usage = GPUTextureUsage, {pictures} = source, level = [], corner = [];
+  const usage = GPUTextureUsage, {pictures} = source, level = [], corner = [], above = [];
   // On which of the four squares of a layer a page may hang: they are next to one another as the pages are in the picture. So it is looked up
   // by the same numbers wherever that is, and is the same to the last bit.
-  pictures.forEach(({pages, large}, k) => pages.forEach(({level: own, at: [x, y]}) => { level.push(own); corner.push(own === large ? k & 3 : x & 1 | (y & 1) << 1); }));
-  const hangs = new Uint32Array(level.length).fill(NOBODY), seen = new Uint32Array(level.length), coming = new Uint8Array(level.length);
+  // And which page has the same places half as fine: where one is not to be had, that one is of use in its stead.
+  pictures.forEach(({pages, large, first}, k) => {
+    const begins = pages.flatMap(({level: own, at: [x, y]}, which) => x || y ? [] : [first + which]), wide = own => pages.findLast(page => page.level === own).at[0] + 1;
+    const across = Array.from({length: large + 1}, (_, own) => wide(own));
+    for (const {level: own, at: [x, y]} of pages) {
+      level.push(own);
+      corner.push(own === large ? k & 3 : x & 1 | (y & 1) << 1);
+      above.push(own + 1 < large ? begins[own + 1] + (y >> 1) * across[own + 1] + (x >> 1) : first + pages.length - 1);
+    }
+  });
+  const hangs = new Uint32Array(level.length).fill(NOBODY), seen = new Uint32Array(level.length), coming = new Uint8Array(level.length), torn = new Uint8Array(level.length);
   const squares = new Uint32Array(Math.ceil(many / 4) * 4).fill(NOBODY), lost = [], waits = [];
   const arrived = device.createTexture({label: 'arrived', size: [hang.wide, hang.high * hang.most], format: 'rgba8unorm', usage: usage.TEXTURE_BINDING | usage.COPY_DST | usage.RENDER_ATTACHMENT});
   const group = device.createBindGroup({label: 'hang', layout: wall.layout, entries: [{binding: 0, resource: arrived.createView()}, {binding: 1, resource: {buffer: wall.laid}}]});
@@ -111,6 +127,7 @@ export function createGallery(device, {hang, wall, squares: many, source}) {
       waits.push([which, page]);
     }).catch(error => {
       // It is not asked for again: what is coarser stays in its place.
+      torn[which] = 1;
       lost.push([which, String(error?.message ?? error)]);
     }).finally(() => { away--; });
   }
@@ -123,18 +140,19 @@ export function createGallery(device, {hang, wall, squares: many, source}) {
 
   /** What a frame said that it looked at: the coarser first, for there are few of them, and they are of use to many. */
   function hear({buffer, count}) {
-    const told = new Uint32Array(buffer.getMappedRange()), wanted = [];
+    const told = new Uint32Array(buffer.getMappedRange()), lacked = new Set();
     told.forEach((left, word) => {
       while (left) {
-        const which = 32 * word + bits(left & -left);
+        let which = 32 * word + bits(left & -left);
         left &= left - 1;
         if (which >= hangs.length) continue;
+        while (torn[which] && above[which] !== which) which = above[which];
         seen[which] = Math.max(seen[which], count);
-        if (hangs[which] === NOBODY) wanted.push(which);
+        if (hangs[which] === NOBODY && !torn[which]) lacked.add(which);
       }
     });
-    lacking = wanted.length;
-    wanted.sort((a, b) => level[b] - level[a] || a - b);
+    lacking = lacked.size;
+    const wanted = [...lacked].sort((a, b) => level[b] - level[a] || a - b);
     for (const which of wanted) {
       if (away + waits.length >= COMING) break;
       if (!coming[which]) ask(which);
@@ -157,7 +175,7 @@ export function createGallery(device, {hang, wall, squares: many, source}) {
     pictures, lost,
     get finer() { return finer; },
     get crowded() { return crowded; },
-    told: () => ({hanging: squares.reduce((sum, own) => sum + (own !== NOBODY), 0), waiting: away + waits.length, lacking}),
+    told: () => ({hanging: squares.reduce((sum, own) => sum + (own !== NOBODY), 0), waiting: away + waits.length, lacking, coarser: finer / FINEST}),
     /** Hangs what has come: into a texture, laid out by a program, and from there to squares that are free or that nobody has looked at for a while. */
     hang(encoder, common, count) {
       for (const look of looks) if (look.state === 'written') {
