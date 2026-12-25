@@ -11,11 +11,11 @@ const BEYOND = ['again', 'mirrored', 'last'];
  * How many are on their way at once: as many as come within so many frames, from the fewest to the most of them, and so many at first. More
  * than that would only stand in the way of those that are asked for next.
  */
-const COMING = {least: 128, first: 1024, most: 3072, within: 8};
+const COMING = {least: 128, first: 1024, most: 3072, within: 30};
 /** For how many frames one that came is of use though nobody looks at it; and for how many it hangs at the least: from then on that is taken down first which nobody has looked at for the longest. */
 const KEPT = 24, HANGS = 4;
-/** What share of all that a frame looks at is not there where one sees another place altogether. */
-const NEW = 0.3;
+/** What share of all that a frame looks at is not there where one sees another place altogether, and until when it is another one; and what part of those that may hang in a frame do where it is not: each takes some of the time that others need. */
+const NEW = 0.3, SAME = 0.02, CALM = 3 / 8;
 /** How much finer than a pixel is wide they are looked at, as a share of it, while there is room for all pages of it, and how much coarser at the most where there is not. */
 const FINEST = Math.fround(0.4), COARSEST = 8;
 /** How many of the squares may be looked at in one frame; how many should be, whenever it is told how fine all is; and when there is room for more. The others are for what comes and what goes. */
@@ -167,21 +167,23 @@ export async function openPictures(from) {
   let wanted = [];
   /** All that was asked for at once: what lies side by side in the file is read together. */
   function send() {
-    const all = wanted.sort((a, b) => a.at - b.at);
+    const all = wanted.map((own, turn) => Object.assign(own, {turn})).sort((a, b) => a.at - b.at), runs = [];
     wanted = [];
     for (let k = 0; k < all.length;) {
       const first = k, begins = all[k].at;
       let ends = begins + all[k].many;
       while (++k < all.length && k - first < AT_ONCE && all[k].at - ends <= APART) ends = Math.max(ends, all[k].at + all[k].many);
       const some = all.slice(first, k);
-      bytesOf(begins, ends).then(bytes => {
-        for (const {which, at, many, good, bad} of some) {
-          const page = at - begins + many <= bytes.byteLength ? new Uint8Array(bytes, at - begins, many) : null;
-          if (page && isWhole(page)) good(page);
-          else bad(new Error(`Pictures: page ${which} is ${page ? 'not whole' : 'cut short'}`));
-        }
-      }, error => { for (const {bad} of some) bad(error); });
+      runs.push({begins, ends, some, turn: some.reduce((least, own) => Math.min(least, own.turn), Infinity)});
     }
+    // Those first that have what was asked for first: a file is read by some hands, and the others wait.
+    for (const {begins, ends, some} of runs.sort((a, b) => a.turn - b.turn)) bytesOf(begins, ends).then(bytes => {
+      for (const {which, at, many, good, bad} of some) {
+        const page = at - begins + many <= bytes.byteLength ? new Uint8Array(bytes, at - begins, many) : null;
+        if (page && isWhole(page)) good(page);
+        else bad(new Error(`Pictures: page ${which} is ${page ? 'not whole' : 'cut short'}`));
+      }
+    }, error => { for (const {bad} of some) bad(error); });
   }
   return {
     pictures: index.pictures,
@@ -238,7 +240,7 @@ export function createGallery(device, {hang, how, wall, squares: many, source}) 
   let frame = 0, coming_ = COMING.first, elsewhere = false;
   // As fine as all may be told, and for how many frames that stays so; as fine as it was when there last was room for a while; and how many pages
   // were looked at then.
-  let least = FINEST, patience = TRIED, good = 0, calm = null, moved = 0;
+  let least = FINEST, patience = TRIED, good = 0, calm = null, moved = 0, rests = 0;
 
   const isIdle = (which, long) => seen[which] + long < heard;
   function ask(which) {
@@ -288,9 +290,8 @@ export function createGallery(device, {hang, how, wall, squares: many, source}) 
       }
     }
     // Another place, and not the same one that is looked at as finely as it was not before.
-    const other = lacking > NEW * all;
-    if (other && !elsewhere && (heard > since || !heard)) moved = 2;
-    elsewhere = other;
+    if (lacking > NEW * all && !elsewhere && (heard > since || !heard)) moved = 2;
+    elsewhere = lacking > (elsewhere ? SAME : NEW) * all;
     // They may come back in another order than they went.
     if (count >= heard) [looked, heard] = [all, count];
     for (let own = lacked.length - 1; own >= 0; own--) for (const which of lacked[own]) {
@@ -306,7 +307,10 @@ export function createGallery(device, {hang, how, wall, squares: many, source}) 
    */
   function makeRoom(count) {
     // The last page of each picture has its square for good.
-    const share = looked / Math.max(squares.length - pictures.length, 1), tried = count - since > TRIED, full = heard > since && share > FULL;
+    const share = looked / Math.max(squares.length - pictures.length, 1), full = heard > since && share > FULL;
+    // At another place it stays so until all of it has been there for a while.
+    if (elsewhere) rests = count + TRIED;
+    const tried = count - Math.max(since, rests) > TRIED;
     if (full && finer < COARSEST) crowded = true;
     if (tried && calm === null) [calm, good] = [looked, crowded ? good : finer];
     if (calm !== null && Math.abs(looked - calm) > calm / 4 + 16) [least, calm, patience, good] = [FINEST, looked, TRIED, 0];
@@ -315,16 +319,20 @@ export function createGallery(device, {hang, how, wall, squares: many, source}) 
     if (moved && heard > since) {
       // Another place: how many pages it has is known by the first frame that looks at it, and about how many there are if it is told more
       // coarsely or more finely; and by the next one whether that is so.
-      moved--;
+      const [much, few] = --moved ? [(FULL + GOOD) / 2, ROOMY] : [FULL, ROOMY / 2];
       [least, patience, good] = [share > FULL ? 1.1 * finer : FINEST, 4 * TRIED, 0];
-      if (share > FULL || share < ROOMY) next = finer * Math.sqrt(share / GOOD);
+      if (share > much || share < few) next = finer * Math.sqrt(share / GOOD);
     } else if (crowded && (full || tried)) {
       patience = Math.min(2 * patience, PATIENCE);
       if (good > finer) least = next = good;
       else [least, next] = [1.1 * finer, finer * Math.sqrt(Math.max(share, 1.2 * GOOD) / GOOD)];
-    } else if (tried && share < ROOMY) next = Math.min(Math.max(finer * Math.sqrt(share / GOOD), least), finer);
+    } else if (tried && finer > FINEST) {
+      // As finely as can be where there seems to be room for that, so that a place is seen the same whichever way one came.
+      const there = share * (finer / FINEST) ** 2 < FULL ? FINEST : share < ROOMY ? finer * Math.sqrt(share / GOOD) : finer;
+      next = Math.min(Math.max(there, least), finer);
+    }
     next = Math.fround(Math.min(Math.max(next, FINEST), COARSEST));
-    if (next <= finer && next > 0.95 * finer) return;
+    if (next <= finer && next > 0.95 * finer && (next > FINEST || next === finer)) return;
     [finer, since, calm] = [next, count, null];
   }
 
@@ -354,7 +362,8 @@ export function createGallery(device, {hang, how, wall, squares: many, source}) 
       const to = [];
       let at = table.length, free = null, taken = 0;
       crowded = false;
-      while (waits.length && to.length < hang.most) {
+      const most = elsewhere || !heard ? hang.most : hang.most * CALM;
+      while (waits.length && to.length < most) {
         const [which, page] = waits[0], ends = at + page.length / 4;
         // Nobody has looked at it since it was asked for, or since all is told more coarsely: another one is of more use.
         if (isIdle(which, KEPT) || heard > since && seen[which] <= since) {
@@ -403,11 +412,13 @@ export function createGallery(device, {hang, how, wall, squares: many, source}) 
     /** What this frame looks at is sent back, if one of those that carry it is here. */
     look(encoder, count) {
       const own = looks.find(({state}) => state === 'free');
-      if (!own) return;
-      encoder.copyBufferToBuffer(wall.asked, 0, own.buffer, 0, wall.asked.size);
-      encoder.clearBuffer(wall.asked);
-      own.count = count;
-      own.state = 'written';
+      if (own) {
+        encoder.copyBufferToBuffer(wall.asked, 0, own.buffer, 0, wall.asked.size);
+        own.count = count;
+        own.state = 'written';
+      }
+      // Until one is, it says what all frames looked at meanwhile, but none that looked more finely or less.
+      if (own || since === count) encoder.clearBuffer(wall.asked);
     },
     dispose() {
       gone = true;

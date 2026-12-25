@@ -114,13 +114,16 @@ pub(super) fn sides(held: &Held) -> u32 {
 const FEWEST: usize = 128;
 const FIRST: usize = 1024;
 const MOST: usize = 3072;
-const WITHIN: u32 = 8;
+const WITHIN: u32 = 30;
 /// For how many frames one that came is of use though nobody looks at it; and for how many it hangs at the least: from then on that is
 /// taken down first which nobody has looked at for the longest.
 const KEPT: u32 = 24;
 const HANGS: u32 = 4;
-/// What share of all that a frame looks at is not there where one sees another place altogether.
+/// What share of all that a frame looks at is not there where one sees another place altogether, and until when it is another one.
 const NEW: f32 = 0.3;
+const SAME: f32 = 0.02;
+/// What part of those that may hang in a frame do where one does not: each takes some of the time that others need.
+const CALM: f32 = 3. / 8.;
 const NOBODY: u32 = u32::MAX;
 /// How much finer than a pixel is wide they are looked at, as a share of it, while there is room for all pages of it, and how much coarser
 /// at the most where there is not.
@@ -204,12 +207,13 @@ pub(super) struct Gallery {
     /// Those that have come and wait for a square; and how many are on their way.
     waits: VecDeque<(u32, Vec<u8>)>,
     away: usize,
-    /// Which frame it is; how many may be on their way, by how long those took that came; whether one sees another place than before; and of
-    /// how many looks at it is still to be learnt how fine all may be there.
+    /// Which frame it is; how many may be on their way, by how long those took that came; whether one sees another place than before; of how
+    /// many looks at it is still to be learnt how fine all may be there; and up to which frame all of it is there only just.
     frame: u32,
     window: usize,
     elsewhere: bool,
     moved: u32,
+    rests: u32,
     looks: Vec<Look>,
     /// Pages that could not be read, and why.
     pub(super) lost: Vec<(u32, String)>,
@@ -363,6 +367,7 @@ impl Gallery {
             window: FIRST,
             elsewhere: false,
             moved: 0,
+            rests: 0,
             looks,
             lost: Vec::new(),
             lacking: 0,
@@ -474,11 +479,11 @@ impl Gallery {
             wanted.dedup();
             self.lacking = wanted.len();
             // Another place, and not the same one that is looked at as finely as it was not before.
-            let other = wanted.len() as f32 > NEW * all as f32;
-            if other && !self.elsewhere && (self.heard > self.since || self.heard == 0) {
+            let lacks = wanted.len() as f32 / (all as f32).max(1.);
+            if lacks > NEW && !self.elsewhere && (self.heard > self.since || self.heard == 0) {
                 self.moved = 2;
             }
-            self.elsewhere = other;
+            self.elsewhere = lacks > if self.elsewhere { SAME } else { NEW };
             // They may come back in another order than they went.
             if count >= self.heard {
                 (self.looked, self.heard) = (all, count);
@@ -518,7 +523,12 @@ impl Gallery {
         let mut at = self.hang.table * (self.hang.most + 1);
         self.crowded = false;
         self.frame = count;
-        while to.len() < self.hang.most {
+        let most = if self.elsewhere || self.heard == 0 {
+            self.hang.most
+        } else {
+            (self.hang.most as f32 * CALM) as usize
+        };
+        while to.len() < most {
             let Some((which, page)) = self.waits.pop_front() else {
                 break;
             };
@@ -618,7 +628,11 @@ impl Gallery {
         // The last page of each picture has its square for good.
         let room = self.squares.len().saturating_sub(self.pictures().len());
         let share = self.looked as f32 / room.max(1) as f32;
-        let tried = count.wrapping_sub(self.since) > TRIED;
+        // At another place it stays so until all of it has been there for a while.
+        if self.elsewhere {
+            self.rests = count + TRIED;
+        }
+        let tried = count > self.since.max(self.rests) + TRIED;
         let full = self.heard > self.since && share > FULL;
         self.crowded |= full && self.finer < COARSEST;
         if tried && self.calm.is_none() {
@@ -639,13 +653,18 @@ impl Gallery {
             // Another place: how many pages it has is known by the first frame that looks at it, and about how many there are if it is told
             // more coarsely or more finely; and by the next one whether that is so.
             self.moved -= 1;
+            let (much, few) = if self.moved > 0 {
+                (0.5 * (FULL + GOOD), ROOMY)
+            } else {
+                (FULL, 0.5 * ROOMY)
+            };
             let least = if share > FULL {
                 1.1 * self.finer
             } else {
                 FINEST
             };
             (self.least, self.good, self.patience) = (least, 0., 4 * TRIED);
-            if !(ROOMY..=FULL).contains(&share) {
+            if !(few..=much).contains(&share) {
                 next *= (share / GOOD).sqrt();
             }
         } else if self.crowded && (full || tried) {
@@ -656,13 +675,21 @@ impl Gallery {
                 self.least = 1.1 * self.finer;
                 next *= (share.max(1.2 * GOOD) / GOOD).sqrt();
             }
-        } else if tried && share < ROOMY {
-            next = (next * (share / GOOD).sqrt())
-                .max(self.least)
-                .min(self.finer);
+        } else if tried && self.finer > FINEST {
+            // As finely as can be where there seems to be room for that, so that a place is seen the same whichever way one came.
+            let there = if share * (self.finer / FINEST).powi(2) < FULL {
+                FINEST
+            } else if share < ROOMY {
+                next * (share / GOOD).sqrt()
+            } else {
+                next
+            };
+            next = there.max(self.least).min(self.finer);
         }
         next = next.clamp(FINEST, COARSEST);
-        if next <= self.finer && next > 0.95 * self.finer {
+        let same =
+            next == self.finer || next < self.finer && next > (0.95 * self.finer).max(FINEST);
+        if same {
             return;
         }
         (self.finer, self.since, self.calm) = (next, count, None);
@@ -671,10 +698,14 @@ impl Gallery {
     /// What this frame looks at is sent back, if one of those that carry it is here.
     pub(super) fn look(&mut self, encoder: &mut wgpu::CommandEncoder, count: u32) {
         let mut all = self.looks.iter_mut();
+        let asked = &self.wall.asked;
         let Some(own) = all.find(|own| own.state.load(Ordering::Acquire) == 0) else {
+            // Until one is, it says what all frames looked at meanwhile, but none that looked more finely or less.
+            if self.since == count {
+                encoder.clear_buffer(asked, 0, None);
+            }
             return;
         };
-        let asked = &self.wall.asked;
         encoder.copy_buffer_to_buffer(asked, 0, &own.buffer, 0, own.buffer.size());
         encoder.clear_buffer(asked, 0, None);
         own.count = count;

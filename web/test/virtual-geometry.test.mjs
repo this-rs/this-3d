@@ -273,7 +273,7 @@ test('where one sees another place altogether all of it is there some frames lat
     const larger = [await whole(16, 0.8), await whole(32, 0.8), await whole(0, 0.2), await whole(16, 0.8)];
     assert.ok(Math.max(...larger) <= 24 && gallery.finer > 0.45, `one that has none, after ${larger} frames, ${gallery.finer}`);
     // From far away: at first so many are asked for as if it were near, and then fewer and fewer.
-    takes = 30;
+    takes = 45;
     most = 0;
     for (let k = 0; k < 40; k++) await whole(16 * (k % 3), 0.8);
     most = 0;
