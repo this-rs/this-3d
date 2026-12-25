@@ -2437,7 +2437,7 @@ impl Lit {
             near: 1 << 12,
             ..Rooms::default()
         };
-        let mut stage = Stage::new(&files, [320, 180], rooms)?;
+        let mut stage = Stage::new(&files, [1280, 720], rooms)?;
         let matters: Vec<Matter> = parts
             .iter()
             .map(|part| Matter {
@@ -2578,15 +2578,46 @@ impl Lit {
         // PROVISOIRE : gardé d'une fois à l'autre.
         let key = {
             let mut h = Sha256::new();
-            for (t, k) in &self.ways.triangles { h.update(t.iter().flatten().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>()); h.update(k.to_le_bytes()); }
-            h.update(format!("{:?}{:?}{:?}{:?}{:?}{:?}{:?}{apart} {many}", self.colours, self.lamps, self.view.eye, self.view.clip, self.view.sun, self.view.sunlight, self.view.above));
-            format!("/tmp/best/truths/{:x}", h.finalize()[0..12].iter().fold(0u128, |a, b| a << 8 | u128::from(*b)))
+            for (t, k) in &self.ways.triangles {
+                h.update(
+                    t.iter()
+                        .flatten()
+                        .flat_map(|x| x.to_le_bytes())
+                        .collect::<Vec<u8>>(),
+                );
+                h.update(k.to_le_bytes());
+            }
+            h.update(format!(
+                "{:?}{:?}{:?}{:?}{:?}{:?}{:?}{apart} {many}",
+                self.colours,
+                self.lamps,
+                self.view.eye,
+                self.view.clip,
+                self.view.sun,
+                self.view.sunlight,
+                self.view.above
+            ));
+            format!(
+                "/tmp/best/truths/{:x}",
+                h.finalize()[0..12]
+                    .iter()
+                    .fold(0u128, |a, b| a << 8 | u128::from(*b))
+            )
         };
         if let Ok(told) = std::fs::read_to_string(&key) {
-            return told.lines().map(|l| { let v: Vec<f32> = l.split(' ').map(|x| x.parse().expect("a number")).collect(); (v[0] as usize, [v[1], v[2], v[3]], [v[4], v[5], v[6]]) }).collect();
+            return told
+                .lines()
+                .map(|l| {
+                    let v: Vec<f32> = l.split(' ').map(|x| x.parse().expect("a number")).collect();
+                    (v[0] as usize, [v[1], v[2], v[3]], [v[4], v[5], v[6]])
+                })
+                .collect();
         }
         let told = self.truth_(apart, many);
-        let text: Vec<String> = told.iter().map(|(at, l, o)| format!("{at} {} {} {} {} {} {}", l[0], l[1], l[2], o[0], o[1], o[2])).collect();
+        let text: Vec<String> = told
+            .iter()
+            .map(|(at, l, o)| format!("{at} {} {} {} {} {} {}", l[0], l[1], l[2], o[0], o[1], o[2]))
+            .collect();
         std::fs::create_dir_all("/tmp/best/truths").expect("a folder");
         std::fs::write(&key, text.join("\n")).expect("a file");
         told
@@ -2758,7 +2789,7 @@ fn light_goes_on_in_a_room() {
         return;
     };
     let told = |own: &mut Lit, name: &str| {
-        let truth = own.truth(9, 1600);
+        let truth = own.truth(36, 1600);
         println!("{name}: the truth to {:.1} %", 100. * unsure(&truth));
         let mut frames = 0;
         for next in [4, 8, 16, 32, 64, 96] {
@@ -2813,7 +2844,7 @@ fn light_goes_on_round_a_corner() {
         *light = light.map(|x| 12. * x);
     }
     let many = std::env::var("MANY").map_or(6400, |x| x.parse().expect("a number"));
-    let truth = own.truth(12, many);
+    let truth = own.truth(48, many);
     let bright = truth
         .iter()
         .map(|(_, light, _)| light[0] / std::f32::consts::PI)
@@ -2843,7 +2874,10 @@ fn light_goes_on_round_a_corner() {
         let (far, n, _) = own.ways.first(own.view.eye, way, 0.).expect("something");
         let p = [0, 1, 2].map(|k| own.view.eye[k] + far * way[k]);
         let c = drawn.colour[*at].map(|c| linear(c) * std::f32::consts::PI);
-        text += &format!("{at} {} {} {} {} {} {} {} {} {} {} {} {}\n", p[0], p[1], p[2], n[0], n[1], n[2], light[0], light[1], light[2], c[0], c[1], c[2]);
+        text += &format!(
+            "{at} {} {} {} {} {} {} {} {} {} {} {} {}\n",
+            p[0], p[1], p[2], n[0], n[1], n[2], light[0], light[1], light[2], c[0], c[1], c[2]
+        );
     }
     std::fs::write("/tmp/best/corridor.txt", text).expect("a file");
 }
@@ -2853,7 +2887,7 @@ fn light_goes_on_among_stones() {
     let Some(mut own) = Lit::new(&stones(), [0.5, 0.7, 0.3], [1., 1.7, 8.], [0., 0.3, 0.]) else {
         return;
     };
-    let truth = own.truth(9, 1600);
+    let truth = own.truth(36, 1600);
     println!("the truth to {:.1} %", 100. * unsure(&truth));
     let mut frames = 0;
     for next in [4, 8, 16, 32, 64, 128] {

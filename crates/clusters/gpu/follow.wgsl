@@ -138,14 +138,16 @@ fn lamps_on(p: vec3<f32>, face: vec3<f32>, foot: f32) -> vec3<f32> {
 }
 
 // The cells: how large the first are, how many there is room for, and what is told of each. Its name; the light that falls there and how
-// many ways that is from; when it was last of use; what came of this frame, in steps of 1/4096; and how much of it is another than a
-// frame ago.
+// many ways that is from; when it was last of use; what came of this frame, in steps of 1/4096; how much of it is another than a frame
+// ago; and whether something stands in it.
 const GRAIN = 0.0625;
 const CELLS_ROOM = 65536u;
-const OF_CELL = 12u;
+const OF_CELL = 13u;
+// What a way from there meets nearer than so much of a cell stands in it.
+const NARROW = 0.5;
 // After them, how much has changed in each block of tiles.
-const STIR = 786432u;
-const STIR_ALL = 790528u;
+const STIR = 851968u;
+const STIR_ALL = 856064u;
 // Which cell a place is in, for whoever looks to that side. The further away, the larger; and some of the way in between, one or the
 // other.
 fn cell_level(p: vec3<f32>) -> u32 {
@@ -184,14 +186,28 @@ fn cell_of(name: vec2<u32>, make: bool) -> u32 {
   let old = atomicCompareExchangeWeak(&cells[empty], 0u, name.y);
   return select(NOWHERE, empty, old.exchanged || old.old_value == name.y);
 }
-// The light that falls on a place from others, and from how many ways that is known, or none.
-fn known_at(p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
-  let level = cell_level(p);
-  // Beside the place itself by up to half a cell: where one ends and the next one begins is not to be seen.
-  let off = (vec3<f32>(chance(), chance(), chance()) - 0.5) * GRAIN * f32(1u << level);
-  let q = p + off - n * dot(off, n);
+// Where the cell of a place is, or nowhere, and how large it is. One that something stands in is told by smaller ones, down to the
+// smallest: what is on the other side of a wall, or under a stone, has another light.
+struct Cell {
+  at: u32,
+  level: u32,
+}
+fn cell_here(p: vec3<f32>, n: vec3<f32>, make: bool) -> Cell {
+  var level = cell_level(p);
+  var at = cell_of(name_of(p, n, level), make);
+  for (var k = 0u; k < 16u; k++) {
+    let own = select(0u, at, at != NOWHERE);
+    if (level == 0u || at == NOWHERE || atomicLoad(&cells[own + 12u]) == 0u) {
+      break;
+    }
+    atomicStore(&cells[own + 5u], view.count);
+    level--;
+    at = cell_of(name_of(p, n, level), make);
+  }
+  return Cell(at, level);
+}
+fn known_in(at: u32) -> vec4<f32> {
   // What is not there is read as well, and then not looked at: some take it ill if some of many read and others do not.
-  let at = cell_of(name_of(q, n, level), false);
   let there = at != NOWHERE;
   let own = select(0u, at, there);
   let light = vec3<u32>(atomicLoad(&cells[own + 1u]), atomicLoad(&cells[own + 2u]), atomicLoad(&cells[own + 3u]));
@@ -199,12 +215,32 @@ fn known_at(p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
   if (there) {
     atomicStore(&cells[own + 5u], view.count);
   }
-  return select(vec4<f32>(0.0), vec4<f32>(bitcast<vec3<f32>>(light), many), there && many > 0.0);
+  return select(vec4<f32>(0.0), vec4<f32>(bitcast<vec3<f32>>(light), many), there && many > 0.0 && atomicLoad(&cells[own + 12u]) == 0u);
 }
-fn learn(p: vec3<f32>, n: vec3<f32>, light: vec3<f32>) {
-  let at = cell_of(name_of(p, n, cell_level(p)), true);
+// The light that falls on a place from others, and from how many ways that is known, or none.
+fn known_at(p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
+  let own = cell_here(p, n, false);
+  // Beside the place itself by up to half a cell: where one ends and the next one begins is not to be seen.
+  let off = (vec3<f32>(chance(), chance(), chance()) - 0.5) * GRAIN * f32(1u << own.level);
+  let beside = known_in(cell_of(name_of(p + off - n * dot(off, n), n, own.level), false));
+  if (beside.w > 0.0) {
+    return beside;
+  }
+  return known_in(own.at);
+}
+fn learn(p: vec3<f32>, n: vec3<f32>, light: vec3<f32>, far: f32) {
+  let own = cell_here(p, n, true);
+  var at = own.at;
   if (at == NOWHERE) {
     return;
+  }
+  if (own.level > 0u && far < NARROW * GRAIN * f32(1u << own.level)) {
+    atomicStore(&cells[at + 5u], view.count);
+    atomicStore(&cells[at + 12u], 1u);
+    at = cell_of(name_of(p, n, own.level - 1u), true);
+    if (at == NOWHERE) {
+      return;
+    }
   }
   let steps = min(light, vec3<f32>(4000.0)) * 4096.0 + vec3<f32>(chance(), chance(), chance());
   atomicStore(&cells[at + 5u], view.count);
@@ -236,16 +272,17 @@ struct Lit {
   // moves and no lamp changes, whatever is learnt meanwhile.
   known: bool,
   plain: f32,
+  far: f32,
 }
 fn follow_one(start: vec3<f32>, way: vec3<f32>, least: f32) -> Lit {
   let met = meets(start, way, least, 1e9);
   if (met.lump == NOBODY) {
-    return Lit(beyond(way), vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0), false, true, brightness(beyond(way)));
+    return Lit(beyond(way), vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0), false, true, brightness(beyond(way)), met.far);
   }
   let place = start + way * met.far;
   if (!met.front) {
     // The inside of something: nothing comes from there.
-    return Lit(vec3<f32>(0.0), place, vec3<f32>(0.0), vec3<f32>(0.0), false, true, 0.0);
+    return Lit(vec3<f32>(0.0), place, vec3<f32>(0.0), vec3<f32>(0.0), false, true, 0.0, met.far);
   }
   let face = across_at(met, way);
   let at = lump_at(met.lump);
@@ -254,7 +291,7 @@ fn follow_one(start: vec3<f32>, way: vec3<f32>, least: f32) -> Lit {
   let around = known_at(place, face);
   let straight = view.sunlight.rgb * sun_on(place, face, foot) + lamps_on(place, face, foot);
   let own = near_triple(at + 12u);
-  return Lit(color * (straight + around.rgb) * (2.0 / TURN) + own, place, face, color, true, around.a > 0.0, brightness(color * straight * (2.0 / TURN) + own));
+  return Lit(color * (straight + around.rgb) * (2.0 / TURN) + own, place, face, color, true, around.a > 0.0, brightness(color * straight * (2.0 / TURN) + own), met.far);
 }
 
 // Numbers that lie as far as can be from those of the tiles beside it (Jimenez 2014).
@@ -317,22 +354,22 @@ fn again(@builtin(global_invocation_id) id: vec3<u32>) {
   if ((view.flags & KNOWN) == 0u) {
     return;
   }
-  // First all look for theirs, and then all follow it.
+  // First all look for theirs, one that went on if there is any, and then all follow it.
   var own_ = vec2<u32>(0u);
-  var then_ = -1.0;
+  var then_ = 2.0 * NOBODY_THERE;
   for (var k = 0u; k < 4u; k++) {
-    let t = one_of(block, k, count);
+    let t = one_of(block, (k + id.x) & 3u, count);
     if (any(t >= view.tiles)) {
       continue;
     }
     let spot = spot_of(tile_at(vec2<i32>(t)));
     let told = glow_number(spot + 10u);
-    if (glow_word(spot + 11u) != 0u && told >= 0.0) {
+    if (glow_word(spot + 11u) != 0u && (told > then_ && then_ < 0.0)) {
       own_ = t;
       then_ = told;
     }
   }
-  if (then_ < 0.0) {
+  if (then_ < NOBODY_THERE) {
     return;
   }
   let tile = tile_at(vec2<i32>(own_));
@@ -346,9 +383,9 @@ fn again(@builtin(global_invocation_id) id: vec3<u32>) {
   atomicAdd(&cells[STIR_ALL], own.x >> 4u);
   atomicAdd(&cells[STIR_ALL + 1u], own.y >> 4u);
   // And where that went on from there: what is known of that place.
-  if (met.there) {
+  if (met.there && then_ >= 0.0) {
     let beyond_ = go_further(tile, count, met.place, met.face);
-    let cell = cell_of(name_of(met.place, met.face, cell_level(met.place)), false);
+    let cell = cell_here(met.place, met.face, false).at;
     if (cell != NOWHERE) {
       let other = compared(beyond_.plain, then_);
       atomicAdd(&cells[cell + 10u], other.x);
@@ -396,7 +433,8 @@ fn bring(tile: u32, way: vec3<f32>, light: vec3<f32>, many: f32) {
 }
 
 // One way of four goes on from the place that it met: the first that came to one of which nothing is known, or each in its turn. What
-// comes back tells those that meet the same place later.
+// comes back tells those that meet the same place later. Or, half the time, it goes on from where the last one of its block came to: so
+// what no way meets first is known too, however many corners light comes around.
 @compute @workgroup_size(8, 8)
 fn further(@builtin(global_invocation_id) id: vec3<u32>) {
   var own = vec2<u32>(0u);
@@ -412,16 +450,27 @@ fn further(@builtin(global_invocation_id) id: vec3<u32>) {
       most = told;
     }
   }
-  if (most == NOBODY_THERE) {
-    return;
-  }
   let tile = tile_at(vec2<i32>(own));
   let spot = spot_of(tile);
-  let at = soft_of(tile, 1u);
+  let block = id.y * ((view.tiles.x + 3u) / 4u) + id.x;
+  let walk = WALK_AT + WALK * min(block, TILES / 8u - 1u);
+  let told = (view.flags & KNOWN) != 0u && glow_word(walk + 3u) != 0u;
+  if (most == NOBODY_THERE && !told) {
+    return;
+  }
+  let on = told && (most == NOBODY_THERE || (most == KNOWN_THERE && ((id.x + id.y + view.count / 2u) & 1u) == 0u));
+  let at = select(soft_of(tile, 1u), walk, on);
   let place = glow_triple(at);
   let face = opened_out(glow_word(at + 3u));
   let beyond_ = go_further(tile, view.count, place, face);
-  learn(place, face, beyond_.light * (0.5 * TURN));
+  learn(place, face, beyond_.light * (0.5 * TURN), beyond_.far);
+  glow[walk] = bitcast<u32>(beyond_.place.x);
+  glow[walk + 1u] = bitcast<u32>(beyond_.place.y);
+  glow[walk + 2u] = bitcast<u32>(beyond_.place.z);
+  glow[walk + 3u] = select(0u, folded(beyond_.face) | 1u, beyond_.there);
+  if (on) {
+    return;
+  }
   glow[spot + 10u] = bitcast<u32>(beyond_.plain);
   if (most == NEW_THERE) {
     let begin = begin_of(own, view.count, glow_triple(spot), opened_out(glow_word(spot + 3u)), opened_out(glow_word(spot + 7u)));

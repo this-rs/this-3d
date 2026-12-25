@@ -14,6 +14,9 @@ const STIR_AT = 2883584u;
 const BLOCKS_ROOM = 2048u;
 // And, in a word, how much has changed of late in all that is seen: 1 is all of it.
 const UNREST_AT = 2885632u;
+// And of each eight tiles a place that light may go on from in the next frame, and what it is across there, or nothing.
+const WALK_AT = 2885636u;
+const WALK = 4u;
 
 fn glow_number(at: u32) -> f32 {
   return bitcast<f32>(glow_word(at));

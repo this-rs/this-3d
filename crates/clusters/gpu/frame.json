@@ -30,8 +30,8 @@
   "casts": {"words":20,"each":"casts"},
   "lamps": {"words":14440,"each":"lamps","head":16},
   "near": {"words":736,"each":"near","head":236608},
-  "glow": {"words":2885636,"if":"near"},
-  "cells": {"words":790532,"if":"near"}},
+  "glow": {"words":2918404,"if":"near"},
+  "cells": {"words":856068,"if":"near"}},
  "textures": {
   "seen": {"format":"r32uint"},
   "depth": {"format":"depth32float"},

@@ -127,7 +127,7 @@ const textures = {seen: {format: 'r32uint'}, depth: {format: 'depth32float'}, li
 /** Buffers that are the same whatever is drawn, or go by one of `rooms`: how many words, or how many for each and how many before them. */
 const buffers = {book: {words: 55320}, pages: {words: 28672}, atlas: {words: 16384, each: 'pages'}, casts: {words: 20, each: 'casts'},
   lamps: {words: 14440, each: 'lamps', head: 16}, near: {words: 736, each: 'near', head: 236608},
-  glow: {words: 2885636, if: 'near'}, cells: {words: 790532, if: 'near'}};
+  glow: {words: 2918404, if: 'near'}, cells: {words: 856068, if: 'near'}};
 
 /**
  * Of the light that falls along the view on facets that reflect it all, by their roughness and by the slant of the view: the
