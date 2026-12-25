@@ -2241,6 +2241,12 @@ fn what_light_meets_on_its_way_is_what_stands_there() {
     }
 }
 
+/// A number in sixteen bits.
+fn half(x: u32) -> f32 {
+    let own = f32::from_bits(((x & 0x7fff) << 13) + if x & 0x7c00 == 0 { 0 } else { 112 << 23 });
+    if x & 0x8000 == 0 { own } else { -own }
+}
+
 /// A world of parts and what lights it, drawn and worked out: the light that goes from one to another is held to `World`.
 struct Lit {
     stage: Stage,
@@ -2377,11 +2383,7 @@ impl Lit {
     /// A picture of the last frame as the light that it is, pixel by pixel.
     fn told(&self, name: &str) -> Vec<P> {
         let from = self.stage.drawing.texture(name).expect("a picture");
-        let half = |b: &[u8; 2]| {
-            let x = u32::from(u16::from_le_bytes(*b));
-            // Of a number in sixteen bits that is not below nothing.
-            f32::from_bits(((x & 0x7fff) << 13) + if x & 0x7c00 == 0 { 0 } else { 112 << 23 })
-        };
+        let half = |b: &[u8; 2]| half(u32::from(u16::from_le_bytes(*b)));
         let bytes = pixels(&self.stage.device, &self.stage.queue, from);
         (bytes.as_chunks::<8>().0.iter())
             .map(|c| {
@@ -2502,10 +2504,12 @@ fn light_goes_on_as_one_walks() {
     }
 }
 
-/// The corridor, with the light of a day outside, as an eye would have it that has been there for some time.
-fn dark_corridor() -> Option<Lit> {
+/// The corridor, and what else stands there, with the light of a day outside, as an eye would have it that has been there for some time.
+fn dark_corridor(more: Vec<Part>) -> Option<Lit> {
     let (sun, eye, at) = ([0.35, 0.8, 0.9], [0., 1.6, 0.5], [0., 1.2, 8.]);
-    let mut own = Lit::new(&corridor(65.), sun, eye, at)?;
+    let mut parts = corridor(65.);
+    parts.extend(more);
+    let mut own = Lit::new(&parts, sun, eye, at)?;
     let view = &mut own.view;
     for light in [&mut view.sunlight, &mut view.above, &mut view.below] {
         *light = light.map(|x| 12. * x);
@@ -2545,7 +2549,7 @@ fn dark_truth(own: &mut Lit) -> Asked {
 }
 #[test]
 fn light_goes_on_round_a_corner() {
-    let Some(mut own) = dark_corridor() else {
+    let Some(mut own) = dark_corridor(Vec::new()) else {
         return;
     };
     let truth = dark_truth(&mut own);
@@ -2615,6 +2619,48 @@ fn light_goes_on_into_a_corner_without_a_stain() {
     }
     assert!(most < 0.075, "{:.1} %", 100. * most);
     assert!(aside < 0.065, "{:.1} %", 100. * aside);
+}
+
+/// Posts that stand in the room, each narrower than the tiles that light is looked for in: such a tile shows now a post and now what is
+/// behind it. What is known of the light on a post is not lost by that: after a second it is known from many ways, and not from the last.
+#[test]
+fn what_is_known_of_the_light_on_narrow_things_is_kept() {
+    let (mut p, mut t) = (Vec::new(), Vec::new());
+    let front = 3.6;
+    for k in 0..14 {
+        let from = p.len() as u32;
+        let middle = [0.1 * k as f32 - 0.65, 0.8, front - 0.006];
+        let (places, faces) = block(middle, [0.006, 0.8, 0.006]);
+        p.extend(places);
+        t.extend(faces.iter().map(|t| t.map(|v| v + from)));
+    }
+    let mut parts = room();
+    parts.push(Part(flat((p, t)), [0.; 3], 0., [0.7; 3]));
+    let Some(mut own) = Lit::new(&parts, [0.1, 1., 0.25], [0., 1.6, 6.2], [0., 1.45, 0.]) else {
+        return;
+    };
+    for _ in 0..64 {
+        own.stage.whole(own.view);
+    }
+    let stage = &own.stage;
+    let glow = stage.drawing.buffer("glow").expect("what tiles know");
+    let bytes = read(&stage.device, &stage.queue, glow);
+    let word = |at: usize| u32::from_le_bytes([0, 1, 2, 3].map(|k| bytes[4 * at + k]));
+    // Where each tile looked in the last two frames, and from how many ways the light there is known (`glow.wgsl`).
+    let (past, tiles) = (786_432, 65_536);
+    let mut known = Vec::new();
+    for at in (past..past + 2 * 8 * tiles).step_by(8) {
+        let many = half(word(at + 7) & 0xffff);
+        if many > 0. && (f32::from_bits(word(at + 2)) - front).abs() < 1e-3 {
+            known.push(many);
+        }
+    }
+    let mean = known.iter().sum::<f32>() / known.len() as f32;
+    println!(
+        "{} tiles on posts, each known from {mean:.1} ways",
+        known.len()
+    );
+    assert!(known.len() > 1000 && mean > 10., "{} {mean}", known.len());
 }
 
 /// Many work on a frame at once, and never twice in the same order: what comes of it is the same light, to the last bit.

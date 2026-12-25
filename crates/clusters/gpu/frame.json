@@ -32,7 +32,7 @@
   "casts": {"words":20,"each":"casts"},
   "lamps": {"words":14440,"each":"lamps","head":16},
   "near": {"words":624,"each":"near","head":236608},
-  "glow": {"words":5376004,"if":"near"},
+  "glow": {"words":6424580,"if":"near"},
   "cells": {"words":1257476,"if":"near"}},
  "sheets": {"shadows":{"format":"r32uint","wide":128,"across":32,"each":"pages"}},
  "textures": {
