@@ -1269,10 +1269,7 @@ mod tests {
                 .push(json!({"bufferView":view,"componentType":5126,"count":4,"type":"VEC4"}));
             doc["meshes"][0]["primitives"][0]["attributes"]["TANGENT"] = tangent.into();
         }
-        for (i, pixel) in std::iter::once(mr)
-            .chain(normal_sample)
-            .enumerate()
-        {
+        for (i, pixel) in std::iter::once(mr).chain(normal_sample).enumerate() {
             let mut image = Vec::new();
             {
                 let mut encoder = png::Encoder::new(&mut image, 2, 2);
@@ -1346,8 +1343,7 @@ mod tests {
             (
                 "base-flat",
                 bitmap_quad(&[
-                    128, 128, 128, 255, 128, 128, 128, 255, 128, 128, 128, 255, 128, 128,
-                    128, 255,
+                    128, 128, 128, 255, 128, 128, 128, 255, 128, 128, 128, 255, 128, 128, 128, 255,
                 ]),
             ),
             ("mr", pbr_maps(-1., None)),

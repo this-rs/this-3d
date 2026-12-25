@@ -42,7 +42,7 @@ const maskFor=(f,t)=>{
     [i-1,i+1,i-w,i+w].every(j=>[0,1,2].every(c=>Math.abs(f.rgba[4*i+c]-f.rgba[4*j+c])<=1))));
   return mask;
 };
-const stage=await openStage(engine);
+const stage=await openStage(engine,{embeddedPictures:true});
 const report={contract:'bitmap-native-three-witness-result/v1',inputSha256:sha(bytes),engine,nativeSamples:1,
   fixtures:assets.map(({id,sha256})=>({id,sha256})),frames:[],negative:[],qualified:false};
 const failures=[];
