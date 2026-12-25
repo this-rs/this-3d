@@ -28,14 +28,8 @@ fn cloud_noise(p: vec2<f32>) -> f32 {
 fn clouds(d: vec3<f32>, along: f32, kept: vec3<f32>, glow: vec3<f32>, light: vec3<f32>) -> vec3<f32> {
   // Where one looks at them, on a plane overhead.
   let at = d.xz / (d.y * 0.55) * 0.0002;
-  var p = at * 1000.0;
-  var noisy = 0.0;
-  var loud = 1.0;
-  for (var k = 0; k < 4; k++) {
-    noisy += loud * cloud_noise(p);
-    loud *= 0.5;
-    p *= 2.0;
-  }
+  let p = at * 1000.0;
+  let noisy = cloud_noise(p) + 0.5 * cloud_noise(p * 2.0) + 0.25 * cloud_noise(p * 4.0) + 0.125 * cloud_noise(p * 8.0);
   let thick = clamp(noisy * 0.7 + 0.5, 0.0, 1.0);
   let region = cloud_noise(at * 300.0) * 0.37 + 0.5;
   let least = 1.0 - clamp(COVER + (region - 0.5) * 0.6, 0.0, 1.0);

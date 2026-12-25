@@ -1575,6 +1575,16 @@ fn a_lamp_lights_as_that_of_the_tracer() {
         let drawn = alone.stage.whole(view);
         let off = off(&drawn, &truth, size);
         println!("{name}: {off:?}");
+        assert_eq!(
+            off.stray, 0,
+            "{name}: somewhere else than the tracer has it"
+        );
+        assert!(
+            off.stain < 0.4,
+            "{name}: {} of 255 off where it lights",
+            off.stain
+        );
+        assert!(off.noise < 1., "{name}: {} of 255 off a pixel", off.noise);
     }
 }
 
@@ -1813,6 +1823,13 @@ fn the_shadows_of_lamps_go_with_them_and_with_what_moves() {
         if k > 6. {
             lamps.remove(11);
         }
+        // This one stands over the first of the stones, that leaves its shadow behind.
+        lamps[0] = Lamp {
+            position: [-1.6, 2.2, 0.9],
+            distance: 4.,
+            cone: None,
+            ..lamps[0]
+        };
         lamps
     };
     let Some(mut stage) = Stage::new(&files, size, Rooms::default()) else {
@@ -1868,8 +1885,8 @@ fn a_floor_of_two_triangles_lies_all_around_a_lamp() {
         ([1.2, 0.5, 0.], [0.3, 0.5, 0.2]),
         ([-1., 1.2, 1.4], [0.25, 0.1, 0.4]),
         ([0.3, 0.25, -1.3], [0.2, 0.25, 0.6]),
-        // So has a wall, and behind it no light of the lamp falls on the floor.
-        ([-1.9, 0.5, 0.], [0.04, 0.5, 25.]),
+        // So has a wall that is close to it, and behind which none of its light falls on the floor.
+        ([-0.7, 0.5, 0.], [0.04, 0.5, 25.]),
     ]
     .map(|(middle, half)| round(block(middle, half)));
     let files = blocks.each_ref().map(|given| cooked_on(given, 0.002));
