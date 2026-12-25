@@ -352,7 +352,13 @@ export function createGallery(device, {hang: hang_, how, wall, squares: many, so
       if (!to.length) return;
       // One that begins nowhere comes last.
       table.fill(0, hang.table * to.length, hang.table * (to.length + 1));
-      if (TUNE.carry) {
+      if (TUNE.carry === 'once') {
+        const began = performance.now(), all = globalThis.SCRATCH ??= new Uint8Array(4 * hang.words);
+        all.set(new Uint8Array(table.buffer, 0, 4 * hang.table * (to.length + 1)));
+        for (const [first, page] of loads) all.set(page, 4 * first);
+        device.queue.writeBuffer(arrived, 0, all, 0, 4 * at);
+        globalThis.CARRIED = (globalThis.CARRIED ?? 0) + performance.now() - began;
+      } else if (TUNE.carry) {
         const began = performance.now(), own = room?.buffer ?? device.createBuffer({size: 4 * at, usage: GPUBufferUsage.MAP_WRITE | GPUBufferUsage.COPY_SRC, mappedAtCreation: true}), all = new Uint8Array(own.getMappedRange(0, 4 * at));
         all.set(new Uint8Array(table.buffer, 0, 4 * hang.table * (to.length + 1)));
         for (const [first, page] of loads) all.set(page, 4 * first);
