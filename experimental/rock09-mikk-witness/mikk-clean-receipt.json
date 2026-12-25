@@ -1,0 +1,47 @@
+{
+  "profile": "one-sided linear-repeat without mips, not source-equivalent",
+  "algorithm": "Three 0.187.0 MikkTSpace JS port with documented negateSign=true",
+  "pillow": "13.0.0",
+  "old_vertices": 6628,
+  "new_vertices": 6628,
+  "triangles": 12416,
+  "split_vertices": 0,
+  "corner_mapping_sha256": "6ecc9d7fc0c19e160a77403fbc256c4cda92ecc8d67039e6c726b378577505a8",
+  "expanded_position_sha256": "d4e947b6622aab7f538cad8d1bc02094d357e5dada4c79c56ff00deb51f00542",
+  "expanded_normal_sha256": "24f47f0f799f604ae616e8a5958421081050ddaed436058b91cf08bfd628eb10",
+  "expanded_uv_sha256": "f9678e3cce220722f14a4d806ac04689bef89fcb81e696efdf53217e86359bb3",
+  "tangent_sha256": "5e600ee6c1e1c75b95f4b4bbd76ae80edf0156590cd772e629cad04639b74a8e",
+  "w_hist": {
+    "1.0": 37248
+  },
+  "max_abs_n_dot_t": 2.3196868395580772e-07,
+  "f64_certificate_min_coefficient": 0.15184428382326698,
+  "f64_certificate_failures": 0,
+  "first_bad_faces": [],
+  "glb_bytes": 4043712,
+  "glb_sha256": "e094b18eb75b5329f3c22abbe71fa04631d23ea45eace5c950d9a5be6ddddcaf",
+  "texture_receipts": [
+    [
+      "rock_09_diff_1k.jpg",
+      "afb7ae5ae82238d304aba589391ac6bc87f7cf1dbfe50980c21f762cfdd87efd",
+      "236f7adf8d6bf12cfd0225cd4e97b9728dfcee89e734067761f93d924d17f7b3",
+      "64fb6ff98792e34b3defbf6d6eb27e31a638251254217d1c07cf1b8ef3c68cd3",
+      1344879
+    ],
+    [
+      "rock_09_arm_1k.jpg",
+      "594e2cec49e6bb40bd9bab2649e37dcc261079456cf4d6f680f56770c19db5ea",
+      "74fd7ab7e3d1ba376f080448af88332b7a0b3f1eb4fd534b2aaa8f0f32e12915",
+      "cec60e9be36e2b5928477afc53308aa058eabb6ef5b0730e6ac970466cc25448",
+      785972
+    ],
+    [
+      "rock_09_nor_gl_1k.jpg",
+      "2195b5c7da3a23af2a5f93dbb20f38bc069028509b106397bc8d2aee0bc55729",
+      "4dd0a05f0e99e521eb73b649209a9b4531c3cf20b0a7b3431486f94b80e35949",
+      "cc012f2d27d364e4e23c21b81476f5845f3d150d07fe8177c2588c79ede88bf1",
+      1518479
+    ]
+  ],
+  "native_engine_admission": "not run"
+}
