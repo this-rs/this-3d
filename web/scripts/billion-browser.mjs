@@ -15,7 +15,7 @@ import {openDisplay, openEngine} from './support/engines.mjs';
 import {homemade} from './support/homemade.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url)), argv = process.argv.slice(2);
-const names = argv.filter(name => !name.startsWith('--')), gpu = argv.includes('--gpu'), study = argv.includes('--study'), words = argv.find(arg => arg.startsWith('--ways='))?.slice(7).split('|');
+const names = argv.filter(name => !name.startsWith('--')), gpu = argv.includes('--gpu'), study = argv.includes('--study'), words = argv.find(arg => arg.startsWith('--ways='))?.slice(7).split('|'), variants = argv.find(arg => arg.startsWith('--variants='))?.slice(11).split('|') ?? [''];
 const field = resolve(argv.find(name => name.startsWith('--field='))?.slice(8) ?? resolve(root, 'examples/billion/field'));
 const types = {html: 'text/html', js: 'text/javascript', json: 'application/json'};
 const serve = (req, res) => {
@@ -38,7 +38,9 @@ for (const engine of names.length ? names : ['blink']) {
   try {
     browser = await openEngine(engine, {env: display?.env, headless: engine === 'blink' && !gpu, gpu, width: 1340, height: 860,
       args: gpu ? [] : ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader'], prefs: {'dom.webgpu.enabled': true}, homemade: engine === 'webkit'});
-    await browser.goto(engine === 'webkit' ? (await secure.address()).slice(0, -1) + address : `http://127.0.0.1:${server.address().port}${address}`);
+    for (const variant of variants) {
+    if (variant) console.log(`\n### ${variant}`);
+    await browser.goto(engine === 'webkit' ? (await secure.address()).slice(0, -1) + address : `http://127.0.0.1:${server.address().port}${address}${variant && '&variant=' + variant}`);
     console.log(`${browser.version}: ${JSON.stringify(await browser.evaluate(async () => ({origin: location.origin, secure: isSecureContext, webgpu: !!navigator.gpu, adapter: !!await navigator.gpu?.requestAdapter()})))}`);
     const opened = await browser.evaluate(async () => {
       while (!window.billion) await new Promise(done => setTimeout(done, 50));
@@ -88,6 +90,7 @@ for (const engine of names.length ? names : ['blink']) {
         console.log(`| ${label} | ${took.slice(1).map((all, k) => (all - took[k]).toFixed(2)).join(' | ')} |`);
       }
       console.log('');
+    }
     }
   } catch (error) { failed++; console.log(`${engine}: ${error.message}`); } finally { await browser?.close(); display?.close(); }
 }

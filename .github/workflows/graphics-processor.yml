@@ -138,7 +138,7 @@ jobs:
           cargo run --release --locked --quiet -p this-3d-clusters --example field -- web/examples/billion/field
           (cd crates/clusters-gpu && cargo run --release --locked --quiet --example field_cost -- ../../web/examples/billion/field 180 'light goes on')
           cd web
-          node scripts/billion-browser.mjs blink --gpu --study '--ways=light goes on|720, as one walks'
+          node scripts/billion-browser.mjs blink --gpu --study '--ways=1080, light goes on' '--variants=one|thrice|old4|first|nochains|unlit|one'
       - name: The same field in this engine, in Three, in Babylon and in PlayCanvas, by one clock
         if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'billion') || contains(inputs.only, 'engines')) }}
         run: |
