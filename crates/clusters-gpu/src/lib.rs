@@ -24,6 +24,8 @@ pub enum Refused {
     Lamps(u32),
     /// More pages of the shadow than one texture is sure to hold.
     Pages(u32),
+    /// More clusters around the eye than a pair of numbers can tell apart.
+    Near(u32),
 }
 impl fmt::Display for Refused {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -41,6 +43,10 @@ impl fmt::Display for Refused {
                 f,
                 "there is no room for {many} pages of the shadow: {MOST_PAGES} are the most"
             ),
+            Self::Near(many) => write!(
+                f,
+                "there is no room for {many} clusters around the eye: {MOST_NEAR} are the most"
+            ),
             Self::Large { bytes, most } => {
                 write!(
                     f,
@@ -57,6 +63,8 @@ const MOST_LAMPS: u32 = 576;
 const MOST_THINGS: usize = 1 << 17;
 /// How many pages of the shadow the largest texture holds that is sure to be had.
 const MOST_PAGES: u32 = 2048;
+/// How many clusters around the eye a word has the bits to tell apart, beside which parts of one are meant.
+const MOST_NEAR: u32 = 1 << 15;
 
 /// How many of each there is room for in a frame.
 #[derive(Clone, Copy, Debug)]
@@ -71,7 +79,8 @@ pub struct Rooms {
     pub casts: u32,
     /// Lamps, by thirty-twos.
     pub lamps: u32,
-    /// Clusters that light meets on its way from one surface to another, 3 KB each. None: it does not go on, whatever a view asks.
+    /// Clusters around the eye that light meets on its way from one surface to another, 2.5 KB each. Where there are more, that world is told
+    /// more coarsely.
     pub near: u32,
 }
 impl Default for Rooms {
@@ -130,7 +139,7 @@ pub struct View {
     pub shadow: bool,
     /// Whether the picture is told from many frames, each of which looks at another place within a pixel.
     pub steady: bool,
-    /// Whether light goes on from what it falls on, as far as there is room for `near`.
+    /// Whether light goes on from what it falls on, through the world around the eye: `Rooms::near` has to have room for it.
     pub bounced: bool,
     /// Whether the frame before looked at something else altogether: nothing that was seen in it is of use.
     pub cut: bool,
@@ -389,7 +398,7 @@ pub struct Told {
     pub shadow: [u32; 2],
     /// Pages that wait for another frame, which has room for them: until then a coarser one is looked at, if there is any.
     pub waiting: u32,
-    /// Clusters that light meets on its way from one surface to another.
+    /// Clusters around the eye that light met on its way, when they were told last.
     pub near: u32,
     /// Which of `Rooms` was too small, by its name: such a frame lacks something.
     pub short: Vec<String>,
@@ -563,6 +572,9 @@ impl Drawing {
         }
         if rooms.pages > MOST_PAGES {
             return Err(Refused::Pages(rooms.pages));
+        }
+        if rooms.near > MOST_NEAR {
+            return Err(Refused::Near(rooms.near));
         }
         let storage = wgpu::BufferUsages::STORAGE;
         let mut buffers = BTreeMap::new();
@@ -1013,6 +1025,9 @@ impl Drawing {
     }
 
     /// Writes a frame of `view` into `encoder`, that ends on `screen`. `times` says where a pass writes when it began and ended.
+    ///
+    /// # Panics
+    /// If light is to go on and there is no room for the world around the eye.
     pub fn draw<'a>(
         &mut self,
         device: &wgpu::Device,
@@ -1022,6 +1037,10 @@ impl Drawing {
         target: &wgpu::TextureView,
         times: impl Fn(&str) -> Option<(&'a wgpu::QuerySet, u32)>,
     ) {
+        assert!(
+            !view.bounced || self.room_for_near > 0,
+            "light goes on through the world around the eye, and `Rooms::near` has no room for it"
+        );
         // What moved in the last frame has come to rest, unless it was told to move on.
         if self.moved && self.drawn {
             for thing in &mut self.stood {
@@ -1084,7 +1103,7 @@ impl Drawing {
             | (u32::from(self.anew) << 3)
             | (u32::from(!view.shadow) << 4)
             | (u32::from(view.steady) << 5)
-            | (u32::from(view.bounced && self.room_for_near > 0) << 7);
+            | (u32::from(view.bounced) << 7);
         words[41] = view.show;
         words[42..44].copy_from_slice(&screen.outer);
         self.last = Some((clip, aside));
@@ -1111,7 +1130,7 @@ impl Drawing {
             })
         });
         let lamps = self.shining.len() as u32;
-        let goes_on = view.bounced && self.room_for_near > 0;
+        let goes_on = view.bounced;
         let told_near = goes_on && Self::is_told(&mut self.near, view, self.count);
         let asked = |only: &str| match only {
             "lamps" => lamps > 0,

@@ -69,7 +69,7 @@ test('a file that is none, is cut short or is of another edition is refused by i
 });
 
 test('more room than there can be is refused before any of the device is touched', () => {
-  for (const [rooms, why] of [[{lamps: 577}, /more than 576 lamps/], [{pages: 2049}, /more than 2048 pages/]]) {
+  for (const [rooms, why] of [[{lamps: 577}, /more than 576 lamps/], [{pages: 2049}, /more than 2048 pages/], [{near: 32769}, /more than 32768 clusters around the eye/]]) {
     assert.throws(() => createVirtualGeometry({}, {surfaces: [file()], format: 'rgba8unorm', rooms}), error => error instanceof TypeError && why.test(error.message), String(why));
   }
 });

@@ -89,6 +89,11 @@ export interface View extends Seen, Lights {
    * smooth, and what is smaller than a pixel stays where it is.
    */
   steady?: boolean;
+  /**
+   * Whether light goes on from what it falls on (default false): from the sun, the lamps, the sky and what shines by itself, as many
+   * times as it does, through the world around the eye, for which `rooms.near` has to have room.
+   */
+  bounced?: boolean;
   /** Whether the frame before looked at another place altogether (default false): nothing that was seen in it is of use. */
   cut?: boolean;
   /** Whether what the frame before hid is looked at last, behind what is drawn (default true). The picture is the same without. */
@@ -97,8 +102,8 @@ export interface View extends Seen, Lights {
   fine?: boolean;
   /** Whether what stands in the way of the sun casts a shadow (default true). */
   shadow?: boolean;
-  /** 0 light, 1 clusters, 2 triangles, 3 normals. */
-  show?: 0 | 1 | 2 | 3;
+  /** 0 light, 1 clusters, 2 triangles, 3 normals, 4 what falls from all around, whatever it falls on. */
+  show?: 0 | 1 | 2 | 3 | 4;
 }
 
 export interface Thing {
@@ -145,6 +150,11 @@ export interface Rooms {
   casts?: number;
   /** Lamps, by thirty-twos (default 256, and 576 at the most). */
   lamps?: number;
+  /**
+   * Clusters around the eye, seen or not, that light meets on its way from one surface to another, 2.5 KB each (default 0, and 32,768 at
+   * the most). Where there are more, that world is told more coarsely.
+   */
+  near?: number;
 }
 
 export interface Told {
@@ -159,6 +169,8 @@ export interface Told {
    * has room for them: until then a coarser one is looked at, if there is any.
    */
   shadow: {pages: number; clusters: number; waiting: number};
+  /** How many clusters around the eye light met on its way, when they were told last. */
+  near: number;
   /** Which of `rooms` was too small. Such a frame lacks something. */
   short: Exclude<keyof Rooms, 'lamps'>[];
 }

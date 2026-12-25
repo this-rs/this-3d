@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: 'Some of: contract pass country lattice liquid light picture scene sight sand levels figure load billion engines, or cost, or windows, or cook; all of the first if left out'
+        description: 'Some of: contract pass country lattice liquid light picture scene sight sand levels figure load billion engines room, or cost, or glow, or windows, or cook; all of the first if left out'
         default: ''
 permissions:
   contents: read
@@ -147,6 +147,13 @@ jobs:
           cd experiments/engines
           npm ci --ignore-scripts
           node run.mjs --gpu --rounds=3
+      - name: A room lit by what the sun falls on, in this engine, in Three and in Babylon, against sixteen hundred ways from each place
+        if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'room')) }}
+        run: |
+          (cd crates/clusters-gpu && cargo run --release --locked --quiet --example room -- ../../experiments/engines/room 1280 720)
+          cd experiments/engines
+          npm ci --ignore-scripts
+          node room.mjs --gpu
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'load')) }}
         with:

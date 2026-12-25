@@ -2680,10 +2680,25 @@ fn more_room_than_there_can_be_is_refused() {
         return;
     };
     let refused = |rooms| Drawing::new(&stage.device, &stage.queue, &[&file], FORMAT, rooms).err();
-    let (lamps, pages) = (577, 2049);
+    let (lamps, pages, near) = (577, 2049, 32_769);
     let own = Rooms::default();
     assert_eq!(refused(Rooms { lamps, ..own }), Some(Refused::Lamps(lamps)));
     assert_eq!(refused(Rooms { pages, ..own }), Some(Refused::Pages(pages)));
+    assert_eq!(refused(Rooms { near, ..own }), Some(Refused::Near(near)));
+}
+
+#[test]
+#[should_panic(expected = "`Rooms::near` has no room for it")]
+fn light_that_has_no_world_to_go_on_through_is_refused() {
+    let file = cooked(&flat(block([0.; 3], [1.; 3])));
+    let Some(mut stage) = Stage::new(&[&file], [64, 64], Rooms::default()) else {
+        panic!("no graphics processor here, and `Rooms::near` has no room for it");
+    };
+    let view = stage.view([0., 1., 4.], [0.; 3]);
+    stage.draw(View {
+        bounced: true,
+        ..view
+    });
 }
 
 /// The corridor, seen from one end of it to the other, and nothing that shines.
