@@ -89,8 +89,12 @@ fn main() {
         .collect();
     let list: Vec<&[u32]> = surfaces.iter().map(Vec::as_slice).collect();
     let format = wgpu::TextureFormat::Rgba8Unorm;
-    let mut drawing =
-        Drawing::new(&device, &queue, &list, format, Rooms::default()).expect("surfaces");
+    let none = Rooms::default();
+    let rooms = Rooms {
+        clusters: (scene["rooms"]["clusters"].as_u64()).map_or(none.clusters, |x| x as u32),
+        ..none
+    };
+    let mut drawing = Drawing::new(&device, &queue, &list, format, rooms).expect("surfaces");
     let size = |name: &str| scene[name].as_u64().expect("a size") as u32;
     let (width, height) = (size("width"), size("height"));
     let things: Vec<Thing> = scene["things"]
@@ -233,7 +237,7 @@ fn main() {
         fs::write(to.join(format!("{k}.drawn")), chosen).expect("a place to write");
         told.push(
             json!({"nodes": counted.nodes, "clusters": counted.clusters, "late": counted.late,
-            "visible": counted.visible, "triangles": counted.triangles, "shadow": counted.shadow, "short": counted.short}),
+            "visible": counted.visible, "triangles": counted.triangles, "shadow": counted.shadow, "waiting": counted.waiting, "short": counted.short}),
         );
     }
     let told = json!({"name": name, "views": told});
