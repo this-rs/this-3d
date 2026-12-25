@@ -137,7 +137,7 @@ jobs:
         run: |
           cargo run --release --locked --quiet -p this-3d-clusters --example field -- web/examples/billion/field
           cd web
-          node scripts/billion-browser.mjs blink --gpu --study --whole '--ways=1080, from many frames|2160, a quarter drawn|720, as one walks' '--variants=now|sflat|sunless|hard|dull|bare|compact|compact2|now|sflat|sunless|hard|dull|bare|compact|compact2|now'
+          node scripts/billion-browser.mjs blink --gpu --study --whole '--ways=1080, light goes on|1080, from many frames' '--variants=now|p20|p28|w43|w32|k4|unfollowed|unsettled|now|p20|p28|w43|w32|k4|unfollowed|unsettled|now'
       - name: The same field in this engine, in Three, in Babylon and in PlayCanvas, by one clock
         if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'billion') || contains(inputs.only, 'engines')) }}
         run: |
