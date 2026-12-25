@@ -72,6 +72,12 @@ This file starts on 24 December 2026. What came before is told by the
 
 ### Fixed
 
+- Opaque textured GLB materials with a base map and a normal or metallic map
+  on the Three screen path use the same Schlick term and sRGB exponent as
+  the native tracer. Metals also reflect a flat background when no environment
+  map is active. The [comparison](docs/bitmap-optics-pbr.md#same-glb-in-rust-and-threejs)
+  covers eight assets from three angles. Reflections of neighbouring geometry
+  still require rays.
 - A figure whose clip took it away from where it was first drawn vanished from the picture, from the
   shadows and from what a pointer finds, as soon as that first place was out of sight.
 - A figure whose points are written in centimetres was framed a hundred times too far.
