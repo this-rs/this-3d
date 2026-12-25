@@ -44,7 +44,9 @@ vec3 stars(vec2 p,float width){
   h+=dot(h,h.yxz+33.33);
   h=fract((h.xxy+h.yzz)*h.zyx);
   vec2 q=fract(p)-.2-.60*h.xy;
-  float luminosity=pow(h.z,12.);
+  float h3=h.z*h.z*h.z;
+  float h6=h3*h3;
+  float luminosity=h6*h6;
   float r=max(width*.59,.022+luminosity*.033);
   float x=dot(q,q)/(r*r);
   float k=exp(-x)+luminosity*.06*exp(-x*.097);
@@ -55,7 +57,8 @@ vec3 deepSpace(vec3 ray){
   vec2 p=ray.xy/max(.001,1.-ray.z);
   float g=dot(ray,vec3(.53,.79,-.025));
   float dust=turbulence(ray*9.)-.49;
-  float nebula=exp(-abs(g+.13*dust)*11.)*pow(max(0.,.61+1.5*dust),3.);
+  float k=max(0.,.61+1.5*dust);
+  float nebula=exp(-abs(g+.13*dust)*11.)*(k*k*k);
   vec3 sky=vec3(.003,.005,.011)+vec3(.003,.008,.015)*(.7+dust);
   sky+=mix(vec3(.016,.052,.11),vec3(.13,.062,.032),smoothstep(.02,.45,dust))*nebula;
   return sky + stars(p*93.,pixel*46.5)*.8
@@ -86,7 +89,8 @@ vec3 giant(vec3 n,vec3 ray){
   float lit=pow(max(0.,light),.72)*(.075+.925*ringShadow);
   vec3 bounce=vec3(.012,.025,.048)*(.56+.44*abs(local.y));
   vec3 diffuse=albedo*(lit*vec3(1.19,1.05,.84)+bounce);
-  float horizon=pow(1.-clamp(incidence,0.,1.),4.);
+  float grazing=1.-clamp(incidence,0.,1.);
+  float horizon=(grazing*grazing)*(grazing*grazing);
   vec3 air=vec3(.25,.58,1.)*smoothstep(-.25,.25,light)*(.14+.86*ringShadow);
   return diffuse*(1.-.39*horizon)+air*(.45*horizon+.067);
 }
@@ -98,8 +102,13 @@ vec3 lightRings(vec3 background,vec3 ray,vec3 p,vec3 dust){
   float transmission=exp(-1.35*dust.r/max(.025,abs(tilt)));
   float reflection=.68*sqrt(abs(slope));
   // Backlit grains: narrow forward scattering lobe and extinction in dense rings.
-  float scatter=.16+.72*pow(max(dot(ray,sun),0.),13.);
-  float sunlit=tilt*slope>0. ? reflection : scatter*exp(-1.9*dust.r);
+  float sunlit=reflection;
+  if(tilt*slope<=0.){
+    float c=max(dot(ray,sun),0.);
+    float c3=c*c*c, c6=c3*c3;
+    float scatter=.16+.72*(c6*c6*c);
+    sunlit=scatter*exp(-1.9*dust.r);
+  }
   vec3 ice=mix(vec3(.55,.38,.26),vec3(.93,.92,.88),dust.b);
   vec3 col=ice*(.16+.96*dust.g)*(vec3(.013,.026,.057)+shadow*sunlit);
   return mix(col,background,transmission);
@@ -109,7 +118,7 @@ vec3 lightRings(vec3 background,vec3 ray,vec3 p,vec3 dust){
 // the same terrain at two finer scales and add its tangent-plane slopes,
 // keeping the local horizon and the direction of the incident light.
 vec3 satellite(vec3 n,vec3 ray){
-  bool closeUp=moon.w>.5;
+  const bool closeUp=NEAR_MOON==1;
   mat3 basis=closeUp ? mat3(1.,0.,0.,0.,.77,.63804,0.,-.63804,.77) : mat3(1.);
   vec3 local=basis*n;
   vec2 uv=surface(local);

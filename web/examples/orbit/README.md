@@ -61,3 +61,11 @@ original dimensions. The sky renders last at far depth to let the probe mask
 covered samples. Paused camera changes reuse the light's shadow map. The
 player batches inputs before a paint, and still redraws synchronously for
 PNG export. The browser check counts actual draw calls for those cases.
+
+The sky uses two shader variants with shared textures. Only the flyby needs
+the additional crater samples. Both variants run before playback. The second
+variant draws a single pixel to warm up the driver.
+The probe keeps the original triangle order and the solar panel UVs.
+Untextured fittings omit UVs and share adjacent vertices only when their
+positions and normals match exactly. The check covers the triangle count,
+valid indices, textured UVs and a 1.03 MB budget for vertex and index data.

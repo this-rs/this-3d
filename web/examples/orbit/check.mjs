@@ -3,7 +3,27 @@ import assert from 'node:assert/strict';
 import {chromium} from 'playwright-core';
 import {engines} from '../../scripts/support/engines.mjs';
 import {buildOrbit} from './offline.mjs';
+import {createProbe} from './probe.js';
 import {readFile} from 'node:fs/promises';
+
+// Keep the full model and the UVs on the solar cells when compacting the
+// untextured fittings. Count only the buffers uploaded for probe geometry.
+let triangles=0,bytes=0,textured=0;
+for(const {geometry,material} of createProbe().children){
+  const {index,attributes}=geometry;
+  assert.equal(attributes.position.count,attributes.normal.count);
+  if(material.map){
+    textured++;
+    assert.equal(attributes.uv.count,attributes.position.count);
+  }else assert.equal(attributes.uv,undefined);
+  assert.ok(index.array.every(i=>i<attributes.position.count));
+  triangles+=index.count/3;
+  bytes+=index.array.byteLength;
+  for(const attr of Object.values(attributes))bytes+=attr.array.byteLength;
+}
+assert.ok(textured>0);
+assert.equal(triangles,45588);
+assert.ok(bytes<=1030000,`probe geometry exceeds budget: ${bytes} bytes`);
 
 const html=buildOrbit();
 const browser=await chromium.launch({executablePath:engines().blink?.browser,headless:true,

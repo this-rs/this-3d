@@ -50,9 +50,14 @@ export function createFlight(canvas,{fine=true}={}){
     lattice:{value:lattice},clouds:{value:clouds.texture},rings:{value:rings},rock:{value:rock},
     spin:{value:0}, pixel:{value:0}
   };
-  const backdrop=new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.ShaderMaterial({
-    vertexShader:skyVertex,fragmentShader:skyFragment,uniforms,depthWrite:false
-  }));
+  // A separate program keeps the close-up crater loop out of the distant
+  // views. Both programs sample the same atlases at their native resolution.
+  const skyMaterial=near=>new THREE.ShaderMaterial({
+    vertexShader:skyVertex,fragmentShader:skyFragment,uniforms,depthWrite:false,
+    defines:{NEAR_MOON:near?1:0}
+  });
+  const distantSky=skyMaterial(false),nearSky=skyMaterial(true);
+  const backdrop=new THREE.Mesh(new THREE.PlaneGeometry(2,2),distantSky);
   backdrop.frustumCulled=false;
   // Draw at far depth after the probe. Early Z can skip the covered sky
   // while MSAA still resolves the silhouette and thin antenna supports.
@@ -73,7 +78,7 @@ export function createFlight(canvas,{fine=true}={}){
   // All casters and the directional light depend only on the timeline.
   // Panning a paused frame leaves the depth map unchanged.
   light.shadow.autoUpdate=false;
-  let shadowTick;
+  let shadowTick, firstDraw=true;
   const center=new THREE.Vector3(),orbit=new THREE.Quaternion(),angles=new THREE.Euler();
   function draw(tick,yaw=0,pitch=0,inspect=false){
     const sample=flight.sample(tick);
@@ -84,6 +89,7 @@ export function createFlight(canvas,{fine=true}={}){
     const planet=uniforms.planet.value.fromArray(frame.planet);
     const sun=uniforms.sun.value.fromArray(frame.sun).normalize();
     uniforms.moon.value.fromArray(frame.moon);
+    const closeUp=frame.moon[3]>.5;
     uniforms.pole.value.fromArray(frame.pole).normalize();
     uniforms.spin.value=tick/110000;
 
@@ -113,6 +119,19 @@ export function createFlight(canvas,{fine=true}={}){
     uniforms.orientation.value.setFromMatrix4(camera.matrixWorld);
     uniforms.lens.value.set(camera.aspect*halfHeight,halfHeight);
     uniforms.pixel.value=2*halfHeight/canvas.height;
+    // Some drivers defer compilation until the first draw. Warm the other
+    // variant on a single pixel before the initial clear, with shadows off.
+    if(firstDraw){
+      firstDraw=false;
+      backdrop.material=closeUp ? distantSky : nearSky;
+      probe.visible=false;
+      renderer.setScissor(0,0,1,1);
+      renderer.setScissorTest(true);
+      renderer.render(scene,camera);
+      renderer.setScissorTest(false);
+      probe.visible=true;
+    }
+    backdrop.material=closeUp ? nearSky : distantSky;
     // A fully eclipsed light has no direct contribution. Do allocate the
     // initial map for a seek directly into the eclipse, even in darkness.
     const updateShadow=!light.shadow.map || (light.intensity>0 && shadowTick!==tick);
@@ -124,10 +143,11 @@ export function createFlight(canvas,{fine=true}={}){
   return {
     draw, resize:(width,height)=>renderer.setSize(width,height,false),
     dispose(){
-      for(const resource of [lattice,rings,rock,clouds,light.shadow])resource.dispose();
+      for(const resource of [lattice,rings,rock,clouds,light.shadow,nearSky,distantSky])resource.dispose();
       scene.traverse(node=>{
         if(!node.isMesh)return;
         node.geometry.dispose();
+        if(node===backdrop)return;
         node.material.map?.dispose();
         node.material.dispose();
       });

@@ -33,6 +33,35 @@ function photovoltaics() {
   return map;
 }
 
+// The caps of Three's cylinders repeat their centre for each sector. Reuse
+// adjacent vertices only when all six position/normal words match. Keep the
+// index order, UVs on the solar cells and the distinct normals at hard edges.
+function compactFittings(geometry) {
+  geometry.deleteAttribute('uv');
+  const {position, normal} = geometry.attributes;
+  const xyz = new Uint32Array(position.array.buffer);
+  const n = new Uint32Array(normal.array.buffer);
+  const indices = geometry.index.array;
+  const remap = new indices.constructor(position.count);
+  let count = 0;
+  for (let i = 0; i < position.count; i++) {
+    const src = 3 * i, prev = 3 * (count - 1);
+    if (!count || xyz[src] !== xyz[prev] || xyz[src+1] !== xyz[prev+1] || xyz[src+2] !== xyz[prev+2] ||
+        n[src] !== n[prev] || n[src+1] !== n[prev+1] || n[src+2] !== n[prev+2]) {
+      if (count !== i) {
+        xyz.copyWithin(3 * count, src, src + 3);
+        n.copyWithin(3 * count, src, src + 3);
+      }
+      count++;
+    }
+    remap[i] = count - 1;
+  }
+  if (count === position.count) return;
+  for (let i = 0; i < indices.length; i++) indices[i] = remap[indices[i]];
+  geometry.setAttribute('position', new THREE.BufferAttribute(position.array.slice(0, 3 * count), 3));
+  geometry.setAttribute('normal', new THREE.BufferAttribute(normal.array.slice(0, 3 * count), 3));
+}
+
 // One draw per finish, including the small fittings. The origin is the dish's
 // vertex. Lengths are in metres, with the antenna boresight along local +Z.
 export function createProbe() {
@@ -191,7 +220,9 @@ export function createProbe() {
   blanket(head, [.22, .21, .29]);
   rod(alloy, head, [-.72, -3.4, -2.76], .018);
   for (const [material, parts] of batches) {
-    const mesh = new THREE.Mesh(mergeGeometries(parts), material);
+    const geometry = mergeGeometries(parts);
+    if (!material.map) compactFittings(geometry);
+    const mesh = new THREE.Mesh(geometry, material);
     mesh.castShadow = mesh.receiveShadow = true;
     probe.add(mesh);
   }
