@@ -189,10 +189,9 @@ fn choose_cast(@builtin(global_invocation_id) id: vec3<u32>) {
     return;
   }
   let rows = things[thing].now;
-  let closed = words[words[things[thing].mesh] + 23u];
   let cone = unpack4x8snorm(words[at + 13u]);
   // Of what has an inside, the side that the light does not see is behind the one that it does.
-  if (closed == 1u && cone.w < 1.0) {
+  if (mesh.closed && cone.w < 1.0) {
     let axis = normalize(turned(rows, cone.xyz));
     if (viewer.lamp == SUN) {
       if (dot(-the_sun().toward, axis) >= cone.w) {
@@ -208,7 +207,7 @@ fn choose_cast(@builtin(global_invocation_id) id: vec3<u32>) {
   let span = span_for(viewer, thing, triple(at), triple(at + 4u));
   let own = opened(mesh, thing, item.y);
   let front = front_for(viewer, thing, mesh.step);
-  let kind = closed + select(2u, 0u, viewer.lamp == SUN);
+  let kind = select(0u, 1u, mesh.closed) + select(2u, 0u, viewer.lamp == SUN);
   for (var row = span.y; row <= span.w; row++) {
     for (var k = 0; k < 2; k++) {
       var bits = fresh_in(viewer, span, row, k);

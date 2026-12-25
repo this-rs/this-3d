@@ -26022,6 +26022,75 @@
    "fails": [
     "blink: view"
    ]
+  },
+  {
+   "id": "shadow-of-an-inside-that-another-has",
+   "issue": 391,
+   "why": "Whether a surface has an inside is read where another word of the table is.",
+   "file": "crates/clusters/gpu/common.wgsl",
+   "find": "words[at + 23u] == 1u);",
+   "replace": "words[words[k] + 23u] == 1u);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_shadow_is_that_of_what_casts_it_whichever_surface_that_is"
+   ],
+   "fails": [
+    "a_shadow_is_that_of_what_casts_it_whichever_surface_that_is"
+   ]
+  },
+  {
+   "id": "shadow-of-a-card-from-its-front-alone",
+   "issue": 391,
+   "why": "A card casts no shadow when its back is to what shines.",
+   "file": "crates/clusters/gpu/cast.wgsl",
+   "find": "let kind = select(0u, 1u, mesh.closed)",
+   "replace": "let kind = 1u",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_shadow_is_that_of_what_casts_it_whichever_surface_that_is"
+   ],
+   "fails": [
+    "a_shadow_is_that_of_what_casts_it_whichever_surface_that_is"
+   ]
+  },
+  {
+   "id": "shadow-of-a-card-left-out-from-behind",
+   "issue": 391,
+   "why": "What has no inside is left out of a shadow when it looks away from what shines.",
+   "file": "crates/clusters/gpu/cast.wgsl",
+   "find": "if (mesh.closed && cone.w < 1.0)",
+   "replace": "if (cone.w < 1.0)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_shadow_is_that_of_what_casts_it_whichever_surface_that_is"
+   ],
+   "fails": [
+    "a_shadow_is_that_of_what_casts_it_whichever_surface_that_is"
+   ]
   }
  ]
 }
