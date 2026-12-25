@@ -49,9 +49,11 @@ function held(report) {
 async function byHand(browser, origin) {
   await browser.goto(`${origin}${page}${native ? '?edit=/edit' : ''}`);
   const seen = () => browser.evaluate(() => { const {x, y, width, height} = document.querySelector('canvas').getBoundingClientRect(), [triangles, revision] = [...document.querySelectorAll('dd')].map(({textContent}) => textContent); return {box: [x, y, width, height], status: document.querySelector('[role=status]').textContent, triangles, revision}; });
-  const until = async (what, status) => { for (let k = 0; k < 600; k++) { const now = await seen(); if (status.test(now.status)) return now; await new Promise(done => setTimeout(done, 100)); } throw new Error(`by hand, ${what}: ${JSON.stringify(await seen())}`); };
+  const within = async (status, tenths) => { for (let k = 0; k < tenths; k++) { const now = await seen(); if (status.test(now.status)) return now; await new Promise(done => setTimeout(done, 100)); } return null; };
+  const until = async (what, status) => await within(status, 600) ?? Promise.reject(new Error(`by hand, ${what}: ${JSON.stringify(await seen())}`));
   const {box: [x, y, width, height], ...before} = await until('opened', /^Press on a figure/);
-  await browser.press([x + .5 * width, y + .47 * height]);
+  // The figure moves, and a page that takes long to draw may hear a half of what the hand does: whoever sees no stroke presses again.
+  for (let k = 0; k < 3; k++) { await browser.press([x + .5 * width, y + .47 * height]); if (await within(/^A stroke/, 100)) break; }
   const stroked = await until('a stroke', /^A stroke: \d+ ms, and \d+ ticks/);
   assert.ok(stroked.revision !== before.revision && stroked.triangles.startsWith('12,552'), JSON.stringify(stroked));
   const press = name => browser.evaluate(name => { document.querySelector(`button[name=${name}]`).click(); }, name);

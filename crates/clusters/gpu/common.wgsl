@@ -12,16 +12,35 @@ struct View {
   near: f32,
   things: u32,
   // Of the bits, 1: what the frame before hid is looked at last, behind what is drawn. 2: triangles are looked at one by one.
-  // 4: it does not matter how anything is lit.
+  // 4: it does not matter how anything is lit. 8: other things stand there than in the frame before. 16: nothing casts a shadow.
+  // 32: what was seen in the frames before is seen still. 64: there was a frame before, of the same.
   flags: u32,
   show: u32,
-  spare: vec2<f32>,
+  // How large the screen is that the picture is told to: `size` is what is drawn.
+  outer: vec2<u32>,
   // Where the sun is, and what falls from it; what comes from above and from below; what is behind all.
   sun: vec4<f32>,
   sunlight: vec4<f32>,
   above: vec4<f32>,
   below: vec4<f32>,
   behind: vec4<f32>,
+  // By how many pixels all is put aside in this frame, and was in the one before: both matrices have it in them.
+  aside: vec4<f32>,
+  // What is behind all surfaces: 0, `behind` and nothing else; 1, a slope of colours from the horizon up and down; 2, the light of the
+  // sun scattered by the air. What is between them and the eye: 0, nothing; 1, a fog that begins somewhere and is whole somewhere; 2, one
+  // that thickens with the square of the distance. By which curve light becomes the colours of a screen, and how much brighter first.
+  sky: u32,
+  fog: u32,
+  tone: u32,
+  exposure: f32,
+  // The light at the zenith, or the way to the sun and how bright it is; at the horizon, or what the air scatters by its molecules; from
+  // the ground, or what it scatters by its haze.
+  zenith: vec4<f32>,
+  horizon: vec4<f32>,
+  ground: vec4<f32>,
+  // The colour of the fog, and where it begins or how dense it is; and where it is whole.
+  mist: vec4<f32>,
+  limits: vec4<f32>,
 }
 
 // A thing in the world: the rows that put it there, now and in the frame before; what it is, how much larger it makes things,
@@ -36,13 +55,17 @@ struct Thing {
 }
 
 @group(0) @binding(0) var<uniform> view: View;
-// All surfaces, one after the other, after a table that says where each begins.
+// All surfaces, one after the other, after a table that says where each begins, and how far its coarsest clusters are off.
 @group(0) @binding(1) var<storage, read> words: array<u32>;
 @group(0) @binding(2) var<storage, read> things: array<Thing>;
 
 const FAST = 1u;
 const FINE = 2u;
 const BARE = 4u;
+const ANEW = 8u;
+const BRIGHT = 16u;
+const STEADY = 32u;
+const KNOWN = 64u;
 
 fn number(at: u32) -> f32 {
   return bitcast<f32>(words[at]);
@@ -59,11 +82,30 @@ struct Mesh {
   uv_step: f32,
   center: vec3<f32>,
   half: vec3<f32>,
+  // As an error is told: how far the places of any of its clusters are off at the most.
+  rough: u32,
+  // Whether it has an inside, that nobody sees.
+  closed: bool,
 }
 fn mesh_of(k: u32) -> Mesh {
-  let at = words[k];
+  let at = words[2u * k];
   return Mesh(at + words[at + 2u], at + words[at + 4u], at + words[at + 6u], number(at + 8u), number(at + 10u),
-    triple(at + 16u), triple(at + 20u));
+    triple(at + 16u), triple(at + 20u), words[2u * k + 1u], words[at + 23u] == 1u);
+}
+// How far places are off, of the two errors that a word tells.
+fn off_by(step: f32, told: u32) -> f32 {
+  let most = told & 0xffffu;
+  return select(select(bitcast<f32>((most + 256000u) << 12u) * step, 1e30, most == 0xffffu), 0.0, most == 0u);
+}
+
+// Where a pixel looks, as far as one metre ahead.
+fn way_of(pixel: vec2<f32>) -> vec3<f32> {
+  let z = vec3<f32>(view.clip[0].w, view.clip[1].w, view.clip[2].w);
+  let aside = view.aside.xy * vec2<f32>(2.0, -2.0) / vec2<f32>(view.size);
+  let x = vec3<f32>(view.clip[0].x, view.clip[1].x, view.clip[2].x) - z * aside.x;
+  let y = vec3<f32>(view.clip[0].y, view.clip[1].y, view.clip[2].y) - z * aside.y;
+  let at = ((pixel - view.aside.xy) / vec2<f32>(view.size) * 2.0 - 1.0) * vec2<f32>(1.0, -1.0);
+  return x * (at.x / dot(x, x)) + y * (at.y / dot(y, y)) + z;
 }
 
 fn put(rows: mat3x4<f32>, p: vec3<f32>) -> vec3<f32> {
@@ -128,4 +170,13 @@ fn unfolded(code: u32) -> vec3<f32> {
   let z = 1.0 - abs(p.x) - abs(p.y);
   let over = max(-z, 0.0);
   return normalize(vec3<f32>(p + select(vec2<f32>(over), vec2<f32>(-over), p >= vec2<f32>(0.0)), z));
+}
+
+// Light as a screen is told of it.
+fn encoded(light: vec3<f32>) -> vec3<f32> {
+  let v = clamp(light, vec3<f32>(0.0), vec3<f32>(1.0));
+  return select(1.055 * pow(v, vec3<f32>(1.0 / 2.4)) - 0.055, v * 12.92, v <= vec3<f32>(0.0031308));
+}
+fn decoded(told: vec3<f32>) -> vec3<f32> {
+  return select(pow((told + 0.055) / 1.055, vec3<f32>(2.4)), told / 12.92, told <= vec3<f32>(0.04045));
 }

@@ -1,12 +1,13 @@
 // The same frame out of a page and out of the native host, both of which carry out what `crates/clusters/gpu` says: the same
 // clusters are chosen, to the last one, and where both show the same triangle the picture is the same. What is hidden is known by
 // the depths that were drawn, and two rasterisers put an edge a hair apart: of the clusters that are drawn when what is hidden is
-// left out, one in two hundred may be drawn by one of them alone. It has no pixel, or it would show in the picture.
+// left out, one in two hundred may be drawn by one of them alone. It has no pixel, or it would show in the picture. A picture that is
+// told from many frames is the same in both too, whether all of the screen is drawn each time or a quarter of it.
 //
-//   node scripts/virtual-geometry-browser.mjs [blink] [gecko] [webkit] [--gpu] [--native=frames] [--surfaces=folder]
+//   node scripts/virtual-geometry-browser.mjs [blink] [gecko] [webkit] [--gpu] [--few] [--native=frames] [--surfaces=folder]
 //
 // Rust draws first, natively (`crates/clusters-gpu/examples/frames.rs`), and the page is given what came of it. `--gpu` refuses a
-// software rasteriser; without it a software one does, on both sides.
+// software rasteriser; without it a software one does, on both sides. `--few` looks from two places, and goes on one walk.
 import {execFileSync} from 'node:child_process';
 import {createReadStream, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -16,7 +17,7 @@ import {virtualView} from '../src/virtual-geometry.js';
 import {openDisplay, openEngine} from './support/engines.mjs';
 import {homemade} from './support/homemade.mjs';
 
-const root = fileURLToPath(new URL('..', import.meta.url)), argv = process.argv.slice(2), gpu = argv.includes('--gpu');
+const root = fileURLToPath(new URL('..', import.meta.url)), argv = process.argv.slice(2), gpu = argv.includes('--gpu'), few = argv.includes('--few');
 const names = argv.filter(name => !name.startsWith('--')), said = name => argv.find(own => own.startsWith(`--${name}=`))?.slice(name.length + 3);
 const folder = mkdtempSync(join(tmpdir(), 'this-3d-')), cargo = (...args) => execFileSync('cargo', args, {stdio: ['ignore', 'inherit', 'inherit']});
 const SIZE = [800, 450], SOFTWARE = /swiftshader|llvmpipe|software|basic render/i;
@@ -30,12 +31,23 @@ for (let k = 0; k < 600; k++) {
   things.push({surface: 0, scale: s, rows: [c, 0, d, chance(-28, 28), 0, s, 0, chance(-3, 3), -d, 0, c, chance(-28, 28)], matter: k % 3 ? 0 : 3});
 }
 const looks = [...Array.from({length: 6}, (_, k) => ({eye: [30 * Math.cos(k / 14), 2 + 0.4 * k, 30 * Math.sin(k / 14)], at: [0, 0, 0]})),
-  {eye: [4, 0.5, 3], at: [-3, 0, -4]}, {eye: [3.8, 0.7, 3.1], at: [-3, 0, -4]}, {eye: [12, 60, 40], at: [0, 0, 0]}, {eye: [30, 3, 0], at: [0, 0, 0], error: 4}];
-const lights = {sun: [0.48, 0.64, 0.6, 0], sunlight: [2.4, 2.2, 1.9, 0], above: [0.5, 0.62, 0.85, 0], below: [0.25, 0.22, 0.18, 0], behind: [0.3, 0.42, 0.62, 0]};
+  {eye: [4, 0.5, 3], at: [-3, 0, -4]}, {eye: [3.8, 0.7, 3.1], at: [-3, 0, -4]}, {eye: [12, 60, 40], at: [0, 0, 0]}, {eye: [30, 3, 0], at: [0, 0, 0], error: 4}].filter((_, k) => !few || k % 6 === 0);
+const lights = {sun: [0.48, 0.64, 0.6, 0.00465], sunlight: [2.4, 2.2, 1.9, 0], above: [0.5, 0.62, 0.85, 0], below: [0.25, 0.22, 0.18, 0], behind: [0.3, 0.42, 0.62, 0]};
 const matters = [{baseColor: [0.42, 0.38, 0.34], roughness: 0.8}, {baseColor: [0.12, 0.2, 0.07], roughness: 0.95}, {baseColor: [0.4, 0.3, 0.2], roughness: 0.7},
   {baseColor: [0.9, 0.6, 0.3], roughness: 0.35, metallic: 1}];
-const scene = {width: SIZE[0], height: SIZE[1], files: ['stone.clus', 'ground.clus'], things, matters, light: lights, 
+// Some of them soft, every third a cone, and one that casts no shadow.
+const lamps = Array.from({length: 40}, (_, k) => ({position: [chance(-26, 26), chance(-1.5, 3), chance(-26, 26)], color: [chance(0.3, 1), chance(0.3, 1), chance(0.3, 1)],
+  intensity: 30, distance: chance(4, 8), castsShadow: k > 0, radius: k % 4 ? 0 : 0.2, ...k % 3 === 0 && {direction: [chance(-0.5, 0.5), -1, chance(-0.5, 0.5)], angle: 50, penumbra: 0.5}}));
+// As much room as every view needs at once, seen from high above as well: with less, some pages of the shadows wait for the next frame, and
+// which goes by chance.
+const scene = {width: SIZE[0], height: SIZE[1], rooms: {clusters: 1 << 19}, files: ['stone.clus', 'ground.clus'], things, matters, lamps, light: lights, 
   views: looks.map(look => virtualView(look, ...SIZE)).flatMap(view => [{...view, fast: false}, view])};
+// And a walk, of which each frame goes on from the one before.
+for (const share of few ? [0.5] : [1, 0.5]) for (let k = 0; k < 10; k++) {
+  const turn = 0.4 + 0.003 * k;
+  scene.views.push({...virtualView({eye: [14 * Math.cos(turn), 2.5, 14 * Math.sin(turn)], at: [0, 0, 0]}, ...SIZE), steady: true, share, environment: {sky: {mode: 'procedural', sunDirection: [0.48, 0.64, 0.6], turbidity: 12},
+    fog: {mode: 'exp2', color: [0.4, 0.45, 0.55], density: 0.02}, exposure: 0.7, toneMapping: share < 1 ? 'aces' : 'agx'}});
+}
 
 const surfaces = resolve(said('surfaces') ?? folder);
 if (!said('surfaces')) cargo('run', '--release', '--locked', '--quiet', '--manifest-path', join(root, '../Cargo.toml'), '-p', 'this-3d-clusters', '--example', 'stones', '--', folder);
@@ -65,11 +77,11 @@ async function draw(scene) {
   const device = await adapter.requestDevice({requiredLimits: {maxStorageBufferBindingSize, maxBufferSize, maxStorageBuffersPerShaderStage}});
   device.addEventListener('uncapturederror', event => errors.push(event.error.message));
   const file = async name => (await fetch('/' + name)).arrayBuffer(), {width, height} = scene;
-  const drawing = createVirtualGeometry(device, {surfaces: await Promise.all(scene.files.map(file)), format: 'rgba8unorm'});
+  const drawing = createVirtualGeometry(device, {surfaces: await Promise.all(scene.files.map(file)), format: 'rgba8unorm', rooms: scene.rooms});
   await drawing.ready();
-  drawing.resize(width, height);
   drawing.stand(scene.things);
   drawing.make(scene.matters);
+  drawing.shine(scene.lamps);
   const screen = device.createTexture({size: [width, height], format: 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC});
   const read = async (size, copyOf) => {
     const copy = device.createBuffer({size, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ}), encoder = device.createCommandEncoder();
@@ -89,14 +101,24 @@ async function draw(scene) {
     return out;
   };
   const told = [];
-  let before = null;
   for (const [k, view] of scene.views.entries()) {
     const encoder = device.createCommandEncoder();
-    drawing.draw(encoder, {...scene.light, ...view, before: before ?? view.clip}, screen.createView());
-    before = view.clip;
+    drawing.resize(width, height, view.share);
+    drawing.draw(encoder, {...scene.light, ...view}, screen.createView());
     device.queue.submit([encoder.finish()]);
-    const counts = await drawing.tell(), size = drawing.buffers.drawn.size;
-    const colour = new Uint8Array((await texture(screen)).buffer), seen = await texture(drawing.textures.seen);
+    const counts = await drawing.tell(), size = drawing.buffers.drawn.size, colour = new Uint8Array((await texture(screen)).buffer);
+    if (view.steady) {
+      const picture = new Uint8Array(await file(`native/${k}.rgba`));
+      let sum = 0, over = 0;
+      for (let i = 0; i < colour.length; i += 4) {
+        const off = [0, 1, 2].map(c => Math.abs(colour[i + c] - picture[i + c]));
+        sum += (off[0] + off[1] + off[2]) / 3;
+        if (Math.max(...off) > 16) over++;
+      }
+      told.push({counts, steady: {mean: 4 * sum / colour.length, over: 4 * over / colour.length}});
+      continue;
+    }
+    const seen = await texture(drawing.textures.seen);
     const drawn = new Uint32Array(await read(size, (encoder, buffer) => encoder.copyBufferToBuffer(drawing.buffers.drawn, 0, buffer, 0, size)));
     // A cluster by its thing and by its number: in which order they were chosen is not said.
     const name = at => drawn[8 * at + 6] * 2 ** 26 + drawn[8 * at + 7], chosen = [];
@@ -132,17 +154,25 @@ for (const engine of names.length ? names : ['blink']) {
     const {name, errors, told} = await browser.evaluate(draw, scene);
     if (errors.length) throw new Error(errors[0]);
     if (gpu && SOFTWARE.test(name)) throw new Error('a graphics processor was asked for: ' + name);
-    const wrong = [];
-    for (const [k, {counts, twice, only, covered, same, most, over}] of told.entries()) {
-      const own = rust.views[k], word = JSON.stringify, all = scene.views[k].fast === false, many = counts.visible[0] + counts.visible[1];
+    const wrong = [], word = JSON.stringify;
+    for (const [k, {counts, steady, twice, only, covered, same, most, over}] of told.entries()) {
+      const {short, waiting} = rust.views[k];
+      if (counts.short.length || short.length || counts.shadow.waiting || waiting) wrong.push(`view ${k}: no room for ${word(counts.short)} here, ${word(short)} natively; ${counts.shadow.waiting} and ${waiting} pages wait`);
+      if (steady) {
+        if (!scene.views[k + 1]?.steady || scene.views[k + 1].share !== scene.views[k].share) console.log(`${browser.version} (${name}), frame ${(k - 2 * looks.length) % 10 + 1} of a walk, ${scene.views[k].share} of each side drawn: `
+          + `${steady.mean.toFixed(3)} of 255 apart on the average, more than 16 at ${(100 * steady.over).toFixed(3)} % of the pixels`);
+        if (steady.mean > 0.15 || steady.over > 0.0005) wrong.push(`view ${k}: another picture after some frames: ${word(steady)}`);
+        continue;
+      }
+      const own = rust.views[k], all = scene.views[k].fast === false, many = counts.visible[0] + counts.visible[1];
       console.log(`${browser.version} (${name}), view ${k >> 1}${all ? '' : ', what is hidden left out'}: ${many} clusters, ${counts.triangles[0] + counts.triangles[1]} triangles, `
         + `${(100 * covered).toFixed(1)} % of the screen; the same triangle on ${(100 * same).toFixed(2)} % of that, at most ${most} of 255 apart`);
-      if (counts.short.length || own.short.length) wrong.push(`view ${k}: no room for ${word(counts.short)} here, ${word(own.short)} natively`);
       if (Math.max(...only) > (all ? 0 : many / 200) || twice) wrong.push(`view ${k}: ${only[0]} clusters that Rust did not choose, ${only[1]} that only Rust did, ${twice} twice`);
       if (all && word([counts.visible, counts.clusters, counts.nodes]) !== word([own.visible, own.clusters, own.nodes])) wrong.push(`view ${k}: ${word(counts)} and not ${word(own)}`);
       if (covered < 0.3) wrong.push(`view ${k}: next to nothing is seen`);
       if (same < 0.97) wrong.push(`view ${k}: another triangle at ${(100 - 100 * same).toFixed(2)} % of the pixels`);
-      if (over) wrong.push(`view ${k}: the same triangle has another light at ${over} pixels, at most ${most} of 255 off`);
+      // An edge of a shadow goes by the depth that was drawn.
+      if (over > covered * scene.width * scene.height / 1000) wrong.push(`view ${k}: the same triangle has another light at ${over} pixels, at most ${most} of 255 off`);
     }
     if (wrong.length) throw new Error(wrong.join('\n'));
     console.log(`${browser.version}: the clusters that Rust chose, all of them and no other, and its picture of each triangle`);

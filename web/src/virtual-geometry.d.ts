@@ -54,9 +54,12 @@ export interface Seen {
 }
 export function virtualView(look: Look, width: number, height: number): Seen;
 
-/** Light as it is, and not as a screen is told of it. Fourth numbers are not read. */
+/** Light as it is, and not as a screen is told of it. Where nothing is said of it, a fourth number is not read. */
 export interface Lights {
-  /** Towards the sun, one long; and what falls from it on what faces it. */
+  /**
+   * Towards the sun, one long, and the tangent of half the angle that it is seen under: 0.00465 for ours, 0 for a point, whose shadow
+   * has a sharp edge. And what falls from it on what faces it.
+   */
   sun: Quadruple | number[];
   sunlight: Quadruple | number[];
   /** What comes from the sky and from the ground, and what is behind all (default `above`). */
@@ -64,13 +67,36 @@ export interface Lights {
   below: Quadruple | number[];
   behind?: Quadruple | number[];
 }
+/**
+ * What is behind all surfaces, what is between them and the eye, and how light becomes the colours of a screen: the `environment` of
+ * a scene, with colours as triples of light as it is.
+ */
+export interface Environment {
+  /** A slope of colours from the horizon up and down, or the light of the sun scattered by the air. Default: `behind`, everywhere. */
+  sky?: {mode: 'gradient'; zenith: Triple; horizon: Triple; ground?: Triple}
+    | {mode: 'procedural'; sunDirection: Triple; sunIntensity?: number; turbidity?: number} | null;
+  fog?: {mode: 'none'} | {mode: 'linear'; color: Triple; near: number; far: number} | {mode: 'exp2'; color: Triple; density: number} | null;
+  /** How much brighter light is before it is shown (default 1), by which curve (default `none`, which leaves it as it is). */
+  exposure?: number;
+  toneMapping?: 'none' | 'linear' | 'reinhard' | 'aces' | 'neutral' | 'agx';
+}
 export interface View extends Seen, Lights {
-  /** `clip` of the frame before. Default: nothing has moved. */
+  environment?: Environment;
+  /** `clip` of the frame before. Default: that of the last `draw`. */
   before?: number[];
+  /**
+   * Whether the picture is told from many frames, each of which looks at another place within a pixel (default false): edges are
+   * smooth, and what is smaller than a pixel stays where it is.
+   */
+  steady?: boolean;
+  /** Whether the frame before looked at another place altogether (default false): nothing that was seen in it is of use. */
+  cut?: boolean;
   /** Whether what the frame before hid is looked at last, behind what is drawn (default true). The picture is the same without. */
   fast?: boolean;
   /** Whether triangles that no pixel can show are left out (default true). The picture is the same without. */
   fine?: boolean;
+  /** Whether what stands in the way of the sun casts a shadow (default true). */
+  shadow?: boolean;
   /** 0 light, 1 clusters, 2 triangles, 3 normals. */
   show?: 0 | 1 | 2 | 3;
 }
@@ -80,7 +106,7 @@ export interface Thing {
   surface: number;
   /** The first three rows of its matrix: a turn and a scale that is the same all ways, and in the fourth of each where it is. */
   rows: ArrayLike<number>;
-  /** The same in the frame before. */
+  /** The same in the frame before. Default: what this thing of the list was told to be last. */
   before?: ArrayLike<number>;
   /** The scale of `rows` (default 1). */
   scale?: number;
@@ -90,8 +116,36 @@ export interface Thing {
 /** As the material of a scene, without its pictures. */
 export interface Matter {baseColor?: Triple; roughness?: number; metallic?: number; ior?: number; emissive?: Triple}
 
+/**
+ * What shines besides the sun, named as in a scene: a point, or, with a `direction`, a cone. Colours are light as it is, which
+ * `intensity` makes so many times as strong.
+ */
+export interface Lamp {
+  position: Triple;
+  color?: Triple;
+  intensity?: number;
+  /** From where on there is nothing of it (default 0: it goes on for ever). How it fades until there goes by `decay` (default 2). */
+  distance?: number;
+  decay?: number;
+  /** Which way it shines, half the angle that it shines in, in degrees (default 45), and in how much of that it fades (default 0). */
+  direction?: Triple;
+  angle?: number;
+  penumbra?: number;
+  /** Half as wide as what shines (default 0): the edges of its shadow are as soft. */
+  radius?: number;
+  castsShadow?: boolean;
+}
+
 /** How many of each there is room for in a frame. What there is no room for is not drawn, and `tell` names it. */
-export interface Rooms {nodes?: number; clusters?: number; visible?: number; triangles?: number}
+export interface Rooms {
+  nodes?: number; clusters?: number; visible?: number; triangles?: number;
+  /** Pages of the shadow, of 128 KB each (default 1,024, and 2,048 at the most). */
+  pages?: number;
+  /** Clusters that stand in the light of the pages that a frame draws. */
+  casts?: number;
+  /** Lamps, by thirty-twos (default 256, and 576 at the most). */
+  lamps?: number;
+}
 
 export interface Told {
   nodes: number;
@@ -100,22 +154,34 @@ export interface Told {
   /** Clusters, and triangles, that were drawn: at once, and once it was seen that what had hidden them no longer does. */
   visible: [number, number];
   triangles: [number, number];
+  /**
+   * Pages of the shadow that were drawn, and how many clusters stood in their light; and those that wait for another frame, which
+   * has room for them: until then a coarser one is looked at, if there is any.
+   */
+  shadow: {pages: number; clusters: number; waiting: number};
   /** Which of `rooms` was too small. Such a frame lacks something. */
-  short: (keyof Rooms)[];
+  short: Exclude<keyof Rooms, 'lamps'>[];
 }
 
 export interface VirtualGeometry {
   /** To be awaited before the first `draw`: the programs are made ready. */
   ready(): Promise<void>;
-  /** In pixels of the screen. To be called before the first `draw`. */
-  resize(width: number, height: number): void;
+  /**
+   * In pixels of the screen. To be called before the first `draw`. Of each side of it, `share` is drawn (default 1): the rest is told
+   * by the frames before, if a view is `steady`.
+   */
+  resize(width: number, height: number, share?: number): void;
   stand(things: readonly Thing[]): void;
   make(matters: readonly Matter[]): void;
+  /** Tells all the lamps there are. One is known by its place in the list: what does not move keeps its shadow. */
+  shine(lamps: readonly Lamp[]): void;
   /** Writes a frame into `encoder`, that ends on `screen`, a `GPUTextureView`. `times` gives the `timestampWrites` of a pass by its name. */
   draw(encoder: Encoder, view: View, screen: object, times?: ((pass: string) => object | null) | null): void;
   /** What the last frame counted. It waits for the frame. */
   tell(): Promise<Told>;
   readonly passes: string[];
+  /** Carries out the first so many passes of a frame and no more, for who measures what each of them takes. Default: all. */
+  only(many?: number): void;
   /** The buffers and textures of a frame, for whoever looks into them. */
   readonly buffers: Record<string, object>;
   readonly textures: Record<string, object> | null;
