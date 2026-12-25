@@ -25,8 +25,6 @@ struct Book {
   held: array<atomic<u32>, 49152>,
   // A bit for each page that light on its way asked for in the frame before.
   asked: array<atomic<u32>, 1536>,
-  // For how many frames all is as much coarser as it is.
-  since: u32,
 }
 // After who has each page of the atlas, a list of those that nobody has, and one of those that nobody looks at.
 struct Pages {
@@ -85,18 +83,12 @@ fn wipe(@builtin(global_invocation_id) id: vec3<u32>) {
       book.most = next.room;
     }
     book.sun = view.sun;
-    // By what the frame before asked for: a level more makes four pages of one. Where what the last frames looked at counts as asked for, that is
-    // known once none of these is from before the last time that it changed.
+    // By what the frame before asked for: a level more makes four pages of one.
     let asked = atomicLoad(&book.used) + atomicLoad(&book.taken);
-    book.since += 1u;
-    if (looks_for_all() || book.since > TURNS) {
-      if (asked > next.room && book.coarser < 6u) {
-        book.coarser += 1u;
-        book.since = 0u;
-      } else if (asked * 5u < next.room && book.coarser > 0u) {
-        book.coarser -= 1u;
-        book.since = 0u;
-      }
+    if (asked > next.room && book.coarser < 6u) {
+      book.coarser += 1u;
+    } else if (asked * 5u < next.room && book.coarser > 0u) {
+      book.coarser -= 1u;
     }
     atomicStore(&book.used, 0u);
     atomicStore(&book.free, 0u);
@@ -165,17 +157,14 @@ fn want(@builtin(global_invocation_id) id: vec3<u32>) {
 // What is there from before stays, if it is still in reach of the eye and nothing moved in it. What the last frame drew has no age yet.
 const OLD = 90u;
 const NEW = 0xffffffffu;
-// Where one pixel of sixteen says what it looks at each of them has had its turn after so many frames: until then a page counts as looked at.
-// One that is new says by how much less than that its number is for how many of them nobody did.
-const TURNS = 16u;
 @compute @workgroup_size(64)
 fn keep(@builtin(global_invocation_id) id: vec3<u32>) {
   if (id.x >= next.room) {
     return;
   }
   var own = pages.owners[id.x];
-  if (own.age >= NEW - TURNS) {
-    own.age = NEW - own.age;
+  if (own.age == NEW) {
+    own.age = 0u;
     if ((book.anew & 4u) != 0u && own.level > 0u) {
       // It lacks something.
       drop(id.x, own);
@@ -225,33 +214,22 @@ fn keep_of_lamp(spot: u32, own: Owner) {
   let k = told / VIEWS_OF_LAMP;
   let row = lamp_row(told / STEPS_OF_LAMP % 6u, told % STEPS_OF_LAMP, u32(own.y));
   let bit = 1u << u32(own.x);
-  if (k >= lamp_count() || (book.anew & 2u) != 0u || (lamp_of(k).flags & CASTS) == 0u) {
-    drop(spot, own);
-    return;
-  }
-  let block = block_of(k);
-  let asked = (atomicLoad(&lamps[block + WANTED + row]) & bit) != 0u;
-  let in_use = asked || (!looks_for_all() && own.age < TURNS);
-  if ((lamp_of(k).flags & MOVED) == 0u && (atomicLoad(&lamps[block + STIRRED + row]) & bit) == 0u) {
-    if (in_use || own.age < OLD) {
+  if (k < lamp_count() && (book.anew & 2u) == 0u && (lamp_of(k).flags & (CASTS | MOVED)) == CASTS) {
+    let block = block_of(k);
+    let asked = (atomicLoad(&lamps[block + WANTED + row]) & bit) != 0u;
+    if ((atomicLoad(&lamps[block + STIRRED + row]) & bit) == 0u && (asked || own.age < OLD)) {
       if (asked) {
         atomicAnd(&lamps[block + WANTED + row], ~bit);
-      }
-      if (in_use) {
         atomicAdd(&book.used, 1u);
+        pages.owners[spot].age = 0u;
       } else {
+        pages.owners[spot].age = own.age + 1u;
         pages.idle[atomicAdd(&book.idle, 1u)] = spot;
       }
-      pages.owners[spot].age = select(own.age + 1u, 0u, asked);
       return;
     }
   }
   drop(spot, own);
-  if (in_use) {
-    // Something moved in it, or the lamp did: it is drawn again, asked for or not, and as long nobody looked at it.
-    atomicOr(&lamps[block + WANTED + row], bit);
-    atomicStore(&lamps[block + HELD + row * 32u + u32(own.x)], select(own.age + 1u, 0u, asked) << 16u);
-  }
 }
 // Who had a page has it no longer.
 fn forget(old: Owner) {
@@ -358,8 +336,8 @@ fn stir_lamps(@builtin(global_invocation_id) id: vec3<u32>) {
 
 @compute @workgroup_size(8, 8)
 fn want_lamps(@builtin(global_invocation_id) id: vec3<u32>) {
-  // All pixels, or one of sixteen, and another one each time.
-  let turn = view.count * 7u % TURNS;
+  // All pixels; or, where each looks for one lamp by chance, one of sixteen, and another one each time.
+  let turn = view.count * 7u % 16u;
   let own_ = select(4u * id.xy + vec2<u32>(turn % 4u, turn / 4u), id.xy, looks_for_all());
   if (any(own_ >= view.size)) {
     return;
@@ -420,8 +398,7 @@ fn take_lamps(@builtin(global_invocation_id) id: vec3<u32>) {
   while (bits != 0u) {
     let x = countTrailingZeros(bits);
     bits &= bits - 1u;
-    let long = min(atomicLoad(&lamps[block + HELD + row * 32u + x]) >> 16u, TURNS);
-    let spot = taken(Owner(1u + LEVELS + VIEWS_OF_LAMP * k + STEPS_OF_LAMP * face + level, i32(x), i32(y), NEW - long));
+    let spot = taken(Owner(1u + LEVELS + VIEWS_OF_LAMP * k + STEPS_OF_LAMP * face + level, i32(x), i32(y), NEW));
     if (spot != NONE) {
       atomicStore(&lamps[block + HELD + row * 32u + x], spot + 1u);
       atomicOr(&lamps[block + FRESH + row], 1u << x);

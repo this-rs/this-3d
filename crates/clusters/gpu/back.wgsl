@@ -100,7 +100,7 @@ fn lamps_on(p: vec3<f32>, face: vec3<f32>, foot: f32, rough: f32) -> vec3<f32> {
       if (level == first) {
         atomicOr(&lamps[block_of(k) + ASKED + row], 1u << page.x);
       }
-      let held = lamp_word(block_of(k) + HELD + row * 32u + page.x) & SPOT_OF_PAGE;
+      let held = lamp_word(block_of(k) + HELD + row * 32u + page.x);
       if (held == 0u) {
         continue;
       }

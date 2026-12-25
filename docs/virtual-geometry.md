@@ -145,8 +145,7 @@ for one of its lamps in a frame, by chance: the likelier the more light that lam
 the others it takes what the frames before found out around it (`guess.wgsl`): a byte for each lamp and block, a block being 8 pixels wide or more,
 so that there are at most 8,192 of them. What it finds of the one lamp is put right by as much as it was unlikely, so that over some
 frames all of them have been looked for; and where a lamp is either all there or not at all, as it is nearly everywhere, each single frame is right.
-One pixel of sixteen says in a frame which pages it looks at, another one each time, and a page stays as long as all of them have not had
-their turn. The first frame at another place looks for all lamps at each pixel, and so does one that is told alone.
+One pixel of sixteen says in such a frame which pages it looks at, another one each time: there are far more pixels that look at a page than that. The first frame at another place looks for all lamps at each pixel, and so does one that is told alone.
 
 **The light that goes on**. Ways are followed through a world of its own (`near`): the clusters around the eye, seen or not, no more than
 two pixels off, or more where there is no room, as triangles in seven grids, each with cells twice as large as the one before. It is told

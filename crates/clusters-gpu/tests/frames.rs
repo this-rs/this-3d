@@ -2024,8 +2024,11 @@ fn one_look_a_frame_comes_to_the_shadows_of_all_lamps() {
             "{name}: {off:?}"
         );
     };
-    // All shadows are there before it begins.
     let still = |_: usize| [0.4, 1.7, 7.];
+    // At first sight nothing is known yet: all of them are looked for.
+    let last = frames(9, 9, (&things, &lamps), &still);
+    assert_eq!(apart(&last[2], &last[3]), [0.; 3]);
+    // All shadows are there before it begins.
     let last = frames(64, 9, (&things, &lamps), &still);
     told("at rest", &last, [0.5, 9., 0.12]);
     let (own, exact) = (apart(&last[0], &last[2]), apart(&last[1], &last[3]));
@@ -2053,6 +2056,15 @@ fn one_look_a_frame_comes_to_the_shadows_of_all_lamps() {
     told("8 frames after some of them went elsewhere", &last, most);
     let last = frames(24, 0, (&things, &lamps), &there);
     told("32 frames after", &last, [0.55, 9., 0.12]);
+    // And while they go on, a metre and more a second, the pages that they stand in the light of are drawn again whoever looks at them.
+    let mut last = last;
+    for _ in 0..12 {
+        for thing in things.iter_mut().skip(1).step_by(7) {
+            thing.rows[3] -= 0.04;
+        }
+        last = frames(2, 0, (&things, &lamps), &there);
+    }
+    told("while they go about", &last, [0.85, 20., 0.2]);
 }
 
 #[test]

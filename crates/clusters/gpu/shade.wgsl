@@ -339,7 +339,7 @@ fn looked_at_by(nook: Nook, level: u32, way: vec3<f32>, own: Own) -> vec4<f32> {
   let wide = texels_of_lamp(level);
   let spot = clamp((nook.at.xy / nook.at.z * 0.5 + 0.5) * wide, vec2<f32>(0.0), vec2<f32>(wide - 0.01));
   let page = min(vec2<u32>(spot / f32(OWN)), vec2<u32>(pages_of_lamp(level) - 1u));
-  let held = lamp_word(block_of(nook.lamp) + HELD + lamp_row(nook.face, level, page.y) * 32u + page.x) & SPOT_OF_PAGE;
+  let held = lamp_word(block_of(nook.lamp) + HELD + lamp_row(nook.face, level, page.y) * 32u + page.x);
   if (held == 0u) {
     return vec4<f32>(0.0);
   }

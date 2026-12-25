@@ -27,7 +27,7 @@
   "fresh pages": [[64,0,1,0,0,{"room":"pages"},0,0]]},
  "seldom": {"near":["near, even","near, odd","near, clusters","lumps"]},
  "buffers": {
-  "book": {"words":55324},
+  "book": {"words":55320},
   "pages": {"words":28672},
   "atlas": {"words":16384,"each":"pages"},
   "casts": {"words":20,"each":"casts"},
