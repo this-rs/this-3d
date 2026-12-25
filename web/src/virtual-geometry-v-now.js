@@ -1,4 +1,4 @@
-import {frame, modules} from './virtual-geometry-v-four-program.js';
+import {frame, modules} from './virtual-geometry-v-now-program.js';
 
 /** What a file of clusters begins with, and how many words of 32 bits its nodes, its clusters and its head are. */
 const MAGIC = 0x53554c43, EDITION = 1, HEAD = 32, NODE = 96, CLUSTER = 16;
@@ -139,7 +139,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
     {binding: 1, visibility: everywhere, buffer: {type: 'read-only-storage'}},
     {binding: 2, visibility: everywhere, buffer: {type: 'read-only-storage'}}]});
   const kinds = {read: {buffer: {type: 'read-only-storage'}}, write: {buffer: {type: 'storage'}}, uniform: {buffer: {type: 'uniform'}},
-    depth: {texture: {sampleType: 'depth'}}, numbers: {texture: {sampleType: 'uint'}}, light: {texture: {sampleType: 'float'}}, sampler: {sampler: {}}, nearest: {sampler: {type: 'non-filtering'}}, laid: {storageTexture: {access: 'write-only', format: 'r32uint'}}};
+    depth: {texture: {sampleType: 'depth'}}, numbers: {texture: {sampleType: 'uint'}}, light: {texture: {sampleType: 'float'}}, sampler: {sampler: {}}, nearest: {sampler: {type: 'non-filtering'}}, laid: {storageTexture: {access: 'write-only', format: 'r32uint'}}, told: {storageTexture: {access: 'write-only', format: 'rgba32uint'}}};
   const formatOf = name => name === 'screen' ? format : frame.textures[name].format, samplers = {smooth: device.createSampler({magFilter: 'linear', minFilter: 'linear'}), nearest: device.createSampler()};
   const sheets = Object.fromEntries(Object.entries(frame.sheets).map(([label, {format, wide, across, each}]) => [label, device.createTexture({label, format, size: [wide * across, wide * Math.ceil(held[each] / across)],
     usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING})]));
@@ -191,8 +191,8 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
     tiles = size.map(side => Math.ceil(side / tile));
     release();
     const usage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC;
-    textures = Object.fromEntries(Object.entries(frame.textures).map(([label, {format, outer: whole, twice, if: only}]) => {
-      const made = () => device.createTexture({label, size: only === 'fewer' && !fewer() ? [1, 1] : whole ? outer : size, format, usage});
+    textures = Object.fromEntries(Object.entries(frame.textures).map(([label, {format, outer: whole, twice, tiles: small, if: only}]) => {
+      const made = () => device.createTexture({label, size: only === 'fewer' && !fewer() ? [1, 1] : whole ? outer : small ? tiles : size, format, usage: small ? usage | GPUTextureUsage.STORAGE_BINDING : usage});
       return [label, twice ? [made(), made()] : [made()]];
     }));
     let boxes = 0;
