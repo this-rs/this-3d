@@ -141,8 +141,8 @@ as its edge is there.
 
 **The light that goes on**. Ways are followed through a world of its own (`near`): the clusters around the eye, seen or not, no more than
 two pixels off, or more where there is no room, as triangles in seven grids, each with cells twice as large as the one before. It is told
-anew when the eye has gone a quarter of a metre, or something moves. The screen is cut in some 57,600 tiles; every other one sends a way out in a frame, from another
-pixel each time. What a way meets is lit by the sun and the lamps, past what stands in their light, and by all else as far as that is known:
+anew when the eye has gone half a metre, when something moves, and twice a second. The screen is cut in up to 40,000 tiles, 8 pixels
+wide at 1920 × 1080; every other one sends a way out in a frame, from another pixel each time. What a way meets is lit by the sun and the lamps, past what stands in their light, and by all else as far as that is known:
 for that, the light on places that nobody has to see is kept in cells of the world, by where they are and which way they look. Eight
 walkers for each 32 tiles go on from what the ways of the tiles met, up to eight stretches further, and tell it to the cells. Half of all ways go
 where light came from of late, as each part of the world has found out, and count by as much less as they are likelier; that finds the gap of
@@ -274,6 +274,21 @@ many are off by a tenth or more.
 On a walk around it, what is wrong with a picture changes from one frame to the next by 1.06 of 255 and not by
 1.74. Where a stone and its shadow go over a ground, at 0.3, 1 and 4 pixels a frame, the places that they
 leave or come to are within 10 of 255 of what they would be if it had always stood there.
+
+**The light that goes on**, against 1,600 ways from each place that is asked, every one gone to its end: what is off in each place,
+added up, as a share of all that comes there from around, and what is off in all of it together.
+
+| | in each place | in all |
+| --- | --- | --- |
+| A room that the sun shines into by a window, a second after it is first seen | 3.1 % | −0.3 % |
+| A corridor that has no light but that of the next room, through a door ajar | 9.7 % | +1.8 % |
+| Stones on the ground, under the sky and in the sun | 2.3 % | −0.6 % |
+| The room, 16 frames after a lamp was lit | 6.8 % | −5.8 % |
+| 16 frames after that lamp went elsewhere | 4.7 % | −0.8 % |
+| 16 frames after a wall went aside | 7.0 % | +1.0 % |
+| At the end of a walk of half a second, past a block and in by the door | 5.1 %, 3.3 % | −0.5 %, +0.2 % |
+
+Where nothing changes it goes up and down by 0.15 % from a frame to the next. The truth itself is known to 1.3 to 1.7 %.
 
 **The cut**, on four processors of a Xeon 6975P-C:
 

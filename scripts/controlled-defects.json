@@ -26571,8 +26571,8 @@
    "issue": 394,
    "why": "A page tells the world that light meets once, and never again.",
    "file": "web/src/virtual-geometry.js",
-   "find": "    if (near && near.many >= 8 && count - near.count < 8 &&",
-   "replace": "    if (near &&",
+   "find": "    if (near && near.many >= 8 &&",
+   "replace": "    if (near || 0 &&",
    "command": [
     "node",
     "scripts/virtual-geometry-browser.mjs",
