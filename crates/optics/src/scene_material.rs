@@ -134,16 +134,22 @@ impl Skin {
         let shading = if let Some(tangents) = &self.bitmap_tangents {
             // The profile requires a certified non-singular authored glTF frame, uniform scale,
             // UV0 and an opaque front side. No normal generation or derivative approximation.
-            let (t, strength) = self.relief.as_ref()?;
-            let uv = chart.as_ref()?.uv;
-            let frame = object
-                .mesh
-                .as_ref()?
-                .bitmap_frame(c.patch, tangents, object.rotation)?;
-            let n = t.at(uv.x, uv.y).0 * 2. - 1.;
-            let side = if back { -1. } else { 1. };
-            (side * (frame[0] * (n.x * strength) + frame[1] * (n.y * strength) + frame[2] * n.z))
-                .try_normalize()?
+            let bitmap = || {
+                let (t, strength) = self.relief.as_ref()?;
+                let uv = chart.as_ref()?.uv;
+                let frame = object
+                    .mesh
+                    .as_ref()?
+                    .bitmap_frame(c.patch, tangents, object.rotation)?;
+                let n = t.at(uv.x, uv.y).0 * 2. - 1.;
+                let side = if back { -1. } else { 1. };
+                let tangent = frame[0] * (n.x * strength);
+                let bitangent = frame[1] * (n.y * strength);
+                (side * (tangent + bitangent + frame[2] * n.z)).try_normalize()
+            };
+            // Only alpha admission may remove the face. The other sampled
+            // material properties remain valid if its normal cannot be made.
+            bitmap().unwrap_or(smooth)
         } else {
             self.relief.as_ref().map_or(smooth, |(t, strength)| {
                 let slopes = |t: (V, f64)| {
