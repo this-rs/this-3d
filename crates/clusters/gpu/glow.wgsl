@@ -14,17 +14,28 @@ const STIR_AT = 2883584u;
 const BLOCKS_ROOM = 2048u;
 // And, in a word, how much has changed of late in all that is seen: 1 is all of it.
 const UNREST_AT = 2885632u;
-// And of each block a place that light may go on from in the next frame, and what it is across there, or nothing.
-const WALK_AT = 2885636u;
-const WALK = 4u;
 // And of each tile that had its turn what became of its way, for the frame after: where it began, which way it went, and from how far
-// on something counted; how bright the place is that it met, and whether anything is known of what lights that; what came along it; and
-// that place itself, what it is across there, and what of the light that falls there it sends on.
-const KEPT_AT = 2893828u;
+// on something counted; how bright the place is that it met, and whether anything is known of what lights that; what came along it;
+// that place itself, what it is across there, and what of the light that falls there it sends on; and how far the way had come, if it was
+// not done.
+const KEPT_AT = 2885636u;
 const KEPT = 16u;
-// And of each block the places that light went on to in this frame.
-const STOPS_AT = 3942404u;
-const STOP = 12u;
+// And of each block of eight by four tiles some walkers, that go on from frame to frame: where one is, and what it is across there, or
+// nothing; how many stretches it has come; for which tile it set out, or none; and which way it goes in this frame.
+const WALK_AT = 3934212u;
+const WALK = 8u;
+const WALKERS = 4u;
+// And the last places that each went on from: where that is, what it is across there; what has come back to it from further on, and how
+// much of what else falls on the last place would; and how near what it met first there was.
+const STOPS_AT = 3999748u;
+const STOP = 10u;
+const STOPS = 4u;
+// And what each way of a frame met: how far on, and which triangle, or one of these. And a list of those that have something to tell.
+const MEET_AT = 4327428u;
+const MET_AT = 4458500u;
+const MET_NOBODY = 0xffffffffu;
+const MET_INSIDE = 0xfffffffeu;
+const GAVE_UP = 0xfffffffdu;
 
 fn glow_number(at: u32) -> f32 {
   return bitcast<f32>(glow_word(at));
@@ -54,6 +65,12 @@ fn turn_of(k: vec2<u32>, count: u32) -> vec2<u32> {
 }
 fn kept_of(tile: u32) -> u32 {
   return KEPT_AT + KEPT * tile;
+}
+fn walk_of(walker: u32) -> u32 {
+  return WALK_AT + WALK * min(walker, WALKERS * BLOCKS_ROOM - 1u);
+}
+fn stop_of(walker: u32, k: u32) -> u32 {
+  return STOPS_AT + STOP * (STOPS * min(walker, WALKERS * BLOCKS_ROOM - 1u) + k % STOPS);
 }
 fn soft_of(tile: u32, which: u32) -> u32 {
   return SOFT_AT + SOFT * (TILES * which + tile);

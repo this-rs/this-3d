@@ -1,0 +1,224 @@
+// What comes back along the ways that met something: what falls there from the sun and the lamps, and from all else as far as that is known.
+
+struct Book {
+  sun: vec4<f32>,
+  anew: u32,
+  coarser: u32,
+  free: u32,
+  idle: u32,
+  used: u32,
+  taken: u32,
+  doubt: u32,
+  most: u32,
+  many: array<u32, 12>,
+  wanted: array<u32, 1536>,
+  stirred: array<u32, 1536>,
+  fresh: array<u32, 1536>,
+  held: array<u32, 49152>,
+  asked: array<atomic<u32>, 1536>,
+}
+@group(1) @binding(1) var<storage, read_write> book: Book;
+@group(1) @binding(2) var<storage, read> atlas: array<u32>;
+@group(1) @binding(3) var<storage, read_write> lamps: array<atomic<u32>>;
+fn lamp_word(at: u32) -> u32 {
+  return atomicLoad(&lamps[at]);
+}
+
+// How much of the sun gets to a place, `foot` being how far off it may be. The page is asked for; until it is there, a coarser one
+// is looked at.
+fn sun_on(p: vec3<f32>, face: vec3<f32>, foot: f32) -> f32 {
+  let sun = the_sun();
+  let slant = dot(face, sun.toward);
+  if (slant <= 0.0) {
+    return 0.0;
+  }
+  if ((view.flags & BRIGHT) != 0u) {
+    return slant;
+  }
+  let first = u32(clamp(ceil(log2(foot / FINEST)), 0.0, f32(LEVELS) - 1.0));
+  for (var level = first; level < LEVELS; level++) {
+    let texel = texel_of(level);
+    // From a little over the surface: there nothing of the surface itself is in the way, however much the light grazes it.
+    let here = from_sun(sun, p + face * max(foot, 2.0 * texel));
+    let at = here.xy / texel;
+    let whole = floor(at / f32(OWN));
+    let page = vec2<i32>(whole) - corner_page(sun, level);
+    if (any(page < vec2<i32>(0)) || any(page >= vec2<i32>(i32(ACROSS)))) {
+      continue;
+    }
+    if (level == first) {
+      atomicOr(&book.asked[word_of(level, vec2<u32>(page))], bit_of(vec2<u32>(page)));
+    }
+    let held = book.held[entry_of(level, vec2<u32>(page))];
+    if (held == 0u) {
+      continue;
+    }
+    let place = vec2<u32>(at - whole * f32(OWN) + f32(RIM));
+    let high = high_of(atlas[(held - 1u) * WIDE * WIDE + place.y * WIDE + place.x]);
+    return select(slant, 0.0, high > here.z + texel);
+  }
+  return 0.0;
+}
+// And of all lamps, as light.
+fn lamps_on(p: vec3<f32>, face: vec3<f32>, foot: f32) -> vec3<f32> {
+  var sum = vec3<f32>(0.0);
+  for (var k = 0u; k < lamp_count(); k++) {
+    let at = 16u + 16u * k;
+    let way = p - lamp_triple(at);
+    if (dot(way, way) >= lamp_number(at + 3u) * lamp_number(at + 3u)) {
+      continue;
+    }
+    let lamp = lamp_of(k);
+    let far = length(way);
+    let slant = -dot(face, way) / far;
+    let share = sent(lamp, -way, far) * slant;
+    if (slant <= 0.0 || share <= 0.0) {
+      continue;
+    }
+    if ((lamp.flags & CASTS) == 0u || (view.flags & BRIGHT) != 0u) {
+      sum += lamp.light * share;
+      continue;
+    }
+    let first = u32(clamp(ceil(log2(foot * texels_of_lamp(0u) / (2.0 * far))), 0.0, f32(STEPS_OF_LAMP) - 1.0));
+    for (var level = first; level < STEPS_OF_LAMP; level++) {
+      let wide = texels_of_lamp(level);
+      let over = way + face * max(foot, 4.0 * far / wide);
+      let which = face_of(over);
+      let on = on_face(which, over);
+      let spot = clamp((on.xy / on.z * 0.5 + 0.5) * wide, vec2<f32>(0.0), vec2<f32>(wide - 0.01));
+      let page = min(vec2<u32>(spot / f32(OWN)), vec2<u32>(pages_of_lamp(level) - 1u));
+      let row = lamp_row(which, level, page.y);
+      if (level == first) {
+        atomicOr(&lamps[block_of(k) + ASKED + row], 1u << page.x);
+      }
+      let held = lamp_word(block_of(k) + HELD + row * 32u + page.x);
+      if (held == 0u) {
+        continue;
+      }
+      let place = vec2<u32>(spot - vec2<f32>(page * OWN) + f32(RIM));
+      let nearest = bitcast<f32>(atlas[(held - 1u) * WIDE * WIDE + place.y * WIDE + place.x]);
+      if (nearest <= 1.0 / max(on.z - 2.0 * on.z / wide, TOO_NEAR)) {
+        sum += lamp.light * share;
+      }
+      break;
+    }
+  }
+  return sum;
+}
+
+// How many stretches a walker goes on before it sets out anew, if it does not come to where nobody is.
+const LONGEST_WALK = 8u;
+
+// What a walker came to is told to the last places that it went on from. Each has it by as much as all between them send on; and as
+// soon as it is far enough behind, or the walk is over, what is known of the last place makes up for the rest, and it is learnt.
+fn tell_walk(id: u32, bare: vec3<f32>, color: vec3<f32>, around: vec4<f32>, place: vec3<f32>, face: vec3<f32>, far: f32, there: bool) {
+  let walk = walk_of(id);
+  let come = glow_word(walk + 4u);
+  let first = stop_of(id, come);
+  put_triple(first, glow_triple(walk));
+  glow[first + 3u] = glow_word(walk + 3u);
+  put_triple(first + 4u, vec3<f32>(0.0));
+  put_color(first + 7u, vec3<f32>(1.0));
+  glow[first + 9u] = bitcast<u32>(far);
+  let over = !there || come + 1u >= LONGEST_WALK;
+  for (var k = 0u; k < STOPS; k++) {
+    if (k <= come) {
+      let stop = stop_of(id, come - k);
+      let sent_on = color_at(stop + 7u);
+      let sum = glow_triple(stop + 4u) + sent_on * bare;
+      let rest = sent_on * color;
+      if (over || k + 1u == STOPS) {
+        learn(glow_triple(stop), opened_out(glow_word(stop + 3u)), sum + rest * around.rgb, glow_number(stop + 9u), select(1u, 8u, !there || around.a > 0.0));
+      } else {
+        put_triple(stop + 4u, sum);
+        put_color(stop + 7u, rest);
+      }
+    }
+  }
+  put_triple(walk, place);
+  glow[walk + 3u] = select(folded(face) | 1u, 0u, over);
+  glow[walk + 4u] = come + 1u;
+}
+
+@compute @workgroup_size(64)
+fn back(@builtin(global_invocation_id) index: vec3<u32>) {
+  let told = glow_word(MET_AT + index.x);
+  let id = told & 0xffffu;
+  let ways = ways_of_frame();
+  if ((told >> 16u) != (view.count & 0xffffu) || id >= ways.all) {
+    return;
+  }
+  let walks = id < ways.walkers;
+  let again = !walks && id < ways.before_tiles;
+  // Where it began, and which way it went.
+  let walk = walk_of(id);
+  var t = vec2<u32>(0u);
+  var kept = KEPT_AT;
+  var start = vec3<f32>(0.0);
+  var way = vec3<f32>(0.0);
+  if (walks) {
+    start = glow_triple(walk);
+    start += opened_out(glow_word(walk + 3u)) * foot_at(start);
+    way = opened_out(glow_word(walk + 6u));
+  } else {
+    if (again) {
+      t = tile_again(ways, id);
+    } else {
+      t = tile_first(ways, id);
+    }
+    kept = kept_of(tile_at(vec2<i32>(t)));
+    start = glow_triple(kept);
+    way = opened_out(glow_word(kept + 3u));
+  }
+  let far = glow_number(MEET_AT + 2u * id);
+  let which = glow_word(MEET_AT + 2u * id + 1u);
+  let there = which < GAVE_UP;
+  let lump = select(0u, which >> 8u, there);
+  let place = start + way * far;
+  let face = across_at(Meeting(far, lump, which & 127u, true, 0u), way);
+  seed = mixed(id + mixed(view.count) + 3u);
+  // What falls there from the sun and the lamps and is sent on, as light that falls on whoever is at the other end.
+  var bare = vec3<f32>(0.0);
+  var color = vec3<f32>(0.0);
+  var around = vec4<f32>(0.0);
+  if (there) {
+    let foot = foot_at(place);
+    color = near_triple(lump_at(lump) + 8u);
+    bare = color * (view.sunlight.rgb * sun_on(place, face, foot) + lamps_on(place, face, foot)) + near_triple(lump_at(lump) + 12u) * (0.5 * TURN);
+    if (!again) {
+      around = known_at(place, face);
+    }
+  }
+  if (again) {
+    tell_change(t, brightness(bare), glow_number(kept + 5u));
+    return;
+  }
+  let falls = bare + color * around.rgb;
+  // As long as nobody knows what lights that place in its turn, this counts for little.
+  let counts = select(UNKNOWN_COUNTS, 1.0, around.a > 0.0);
+  if (walks) {
+    if (which == GAVE_UP) {
+      glow[walk + 3u] = 0u;
+      return;
+    }
+    if (which == MET_NOBODY) {
+      bare = beyond(way) * (0.5 * TURN);
+    }
+    let tile = glow_word(walk + 5u);
+    if (tile != 0u && there) {
+      // Whoever met the place that it set out from did not know what lights it: now it is told, as if its tile had its turn again.
+      let from_ = kept_of(tile - 1u);
+      bring(tile - 1u, opened_out(glow_word(from_ + 3u)), color_at(from_ + 7u) + color_at(from_ + 13u) * falls, counts);
+    }
+    tell_walk(id, bare, color, around, place, face, far, there);
+    return;
+  }
+  bring(tile_at(vec2<i32>(t)), way, falls, counts);
+  glow[kept + 5u] = bitcast<u32>(brightness(bare));
+  glow[kept + 6u] = select(NEW_THERE, KNOWN_THERE, around.a > 0.0);
+  put_color(kept + 7u, falls);
+  put_triple(kept + 9u, place);
+  glow[kept + 12u] = folded(face);
+  put_color(kept + 13u, color);
+}
+const UNKNOWN_COUNTS = 0.125;

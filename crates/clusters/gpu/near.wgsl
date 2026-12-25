@@ -25,13 +25,14 @@ const FAR_UNDER = 1048576.0;
 // Where the list of each cell begins, from one on. A bit for each cell that has one, block after block. What is known of each cluster:
 // its box, by its lowest corner and how large it is, how many triangles it has, and which one of which thing it is; the light that it
 // sends back and that it gives; and the boxes of its parts, four by four, in 255ths of its own. Then the lists: the next of it, from one
-// on, and which cluster is there with which of its parts. And the triangles, each corner in 14 bits an axis. All of it goes by four
-// words, that a graphics processor reads at once.
+// on; which cluster is there with which of its parts; and a bit for each of the four by four by four pieces of the cell that a triangle of
+// it may be in. And the triangles, each corner in 14 bits an axis. All of it goes by four words, that a graphics processor reads at once.
 const HEADS = 64u;
 const FILLED = 229440u;
 const LUMPS = 236608u;
 const LUMP = 48u;
-const NOTES = 32u;
+const NOTES = 64u;
+const NOTE = 4u;
 const FACES = 512u;
 const FINE_STEPS = 16383.0;
 // Which words of a cluster tell the thing that it is of, and its own number; and where its boxes begin.
@@ -70,7 +71,7 @@ fn lump_at(k: u32) -> u32 {
   return LUMPS + LUMP * k;
 }
 fn note_at(k: u32) -> u32 {
-  return LUMPS + LUMP * near_word(NEAR_ROOM) + 2u * k;
+  return LUMPS + LUMP * near_word(NEAR_ROOM) + NOTE * k;
 }
 fn faces_at(k: u32) -> u32 {
   return LUMPS + (LUMP + NOTES) * near_word(NEAR_ROOM) + FACES * k;

@@ -22,6 +22,7 @@
   "near, odd": [[0,1,1,0,{"first":"nodes, odd steps"},{"room":"nodes, odd steps"},0,1]],
   "near, clusters": [[0,1,1,0,{"first":"clusters"},{"room":"clusters"},0,0]],
   "lumps": [[0,1,1,0,0,{"room":"near"},0,0]],
+  "met": [[0,1,1,0,0,65536,0,0]],
   "fresh pages": [[64,0,1,0,0,{"room":"pages"},0,0]]},
  "seldom": {"near":["near, even","near, odd","near, clusters","lumps"]},
  "buffers": {
@@ -30,8 +31,8 @@
   "atlas": {"words":16384,"each":"pages"},
   "casts": {"words":20,"each":"casts"},
   "lamps": {"words":14440,"each":"lamps","head":16},
-  "near": {"words":592,"each":"near","head":236608},
-  "glow": {"words":4040708,"if":"near"},
+  "near": {"words":624,"each":"near","head":236608},
+  "glow": {"words":4524036,"if":"near"},
   "cells": {"words":724996,"if":"near"}},
  "textures": {
   "seen": {"format":"r32uint"},
@@ -69,8 +70,9 @@
   "descend_near": {"modules":["common.wgsl","near.wgsl","down.wgsl","gather.wgsl"],"entry":"descend","binds":{"0":"write","1":"read","2":"write","3":"write","4":"write"},"room":"near"},
   "choose_near": {"modules":["common.wgsl","near.wgsl","down.wgsl","gather.wgsl"],"entry":"choose_near","binds":{"0":"write","1":"read","2":"write","4":"write"},"room":"near"},
   "leave": {"modules":["common.wgsl","glow.wgsl","leave.wgsl"],"entry":"leave","binds":{"0":"read","1":"numbers","2":"depth","3":"write"},"room":"near"},
-  "follow": {"modules":["common.wgsl","sun.wgsl","lamps.wgsl","near.wgsl","meet.wgsl","glow.wgsl","follow.wgsl"],"entry":"follow","binds":{"0":"read","1":"write","2":"read","3":"write","4":"write","5":"write"},"room":"near"},
-  "settle_cells": {"modules":["common.wgsl","sun.wgsl","lamps.wgsl","near.wgsl","meet.wgsl","glow.wgsl","follow.wgsl"],"entry":"settle_cells","binds":{"4":"write","5":"write"},"room":"near"},
+  "follow": {"modules":["common.wgsl","near.wgsl","meet.wgsl","glow.wgsl","cells.wgsl","follow.wgsl"],"entry":"follow","binds":{"0":"read","4":"write","5":"write","6":"write"},"room":"near"},
+  "back": {"modules":["common.wgsl","sun.wgsl","lamps.wgsl","near.wgsl","meet.wgsl","glow.wgsl","cells.wgsl","back.wgsl"],"entry":"back","binds":{"0":"read","1":"write","2":"read","3":"write","4":"write","5":"write"},"room":"near"},
+  "settle_cells": {"modules":["common.wgsl","near.wgsl","glow.wgsl","cells.wgsl","forget.wgsl"],"entry":"settle_cells","binds":{"4":"write","5":"write"},"room":"near"},
   "go_on_from": {"modules":["common.wgsl","glow.wgsl","settle.wgsl"],"entry":"go_on_from","binds":{"0":"write"},"room":"near"},
   "smooth_one": {"modules":["common.wgsl","glow.wgsl","settle.wgsl"],"entry":"smooth_one","binds":{"0":"write"},"room":"near"},
   "smooth_two": {"modules":["common.wgsl","glow.wgsl","settle.wgsl"],"entry":"smooth_two","binds":{"0":"write"},"room":"near"},
@@ -134,7 +136,8 @@
    {"program":"unfold","indirect":{"buffer":"lumps","offset":0,"size":32},"binds":{"0":{"buffer":"near"},"1":{"buffer":"lumps","offset":0,"size":32},"2":{"buffer":"matters"}}}]},
   {"name": "light, follow", "if": "bounced", "compute": [
    {"program":"leave","times":"tiles","by":8,"binds":{"0":{"buffer":"drawn"},"1":{"texture":"seen"},"2":{"texture":"depth"},"3":{"buffer":"glow"}}},
-   {"program":"follow","times":"tiles","by":[64,32],"deep":19,"binds":{"0":{"buffer":"near"},"1":{"buffer":"book"},"2":{"buffer":"atlas"},"3":{"buffer":"lamps"},"4":{"buffer":"glow"},"5":{"buffer":"cells"}}},
+   {"program":"follow","groups":[64],"binds":{"0":{"buffer":"near"},"4":{"buffer":"glow"},"5":{"buffer":"cells"},"6":{"buffer":"met","offset":0,"size":32}}},
+   {"program":"back","indirect":{"buffer":"met","offset":0,"size":32},"binds":{"0":{"buffer":"near"},"1":{"buffer":"book"},"2":{"buffer":"atlas"},"3":{"buffer":"lamps"},"4":{"buffer":"glow"},"5":{"buffer":"cells"}}},
    {"program":"settle_cells","groups":[1024],"binds":{"4":{"buffer":"glow"},"5":{"buffer":"cells"}}}]},
   {"name": "light, settle", "if": "bounced", "compute": [
    {"program":"go_on_from","times":"tiles","by":8,"binds":{"0":{"buffer":"glow"}}},
