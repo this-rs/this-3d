@@ -1,6 +1,7 @@
 #![no_std]
 //! Fixed-tick simulation timing and allocation-free 3D pose sampling.
 pub mod clockwork;
+pub mod combustion;
 pub mod field;
 pub mod fluid;
 pub mod fluid3d;
@@ -8,6 +9,7 @@ pub mod hydraulic;
 pub mod materials;
 pub mod porous;
 pub mod structures;
+pub mod swell;
 
 pub const MOTION_STEP: f64 = 1.0 / 60.0;
 pub const MAX_STEPS: u32 = 5;
