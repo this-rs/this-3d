@@ -96,23 +96,16 @@ struct Own {
   narrow: f32,
   edge: f32,
 }
-fn own_of(world: mat3x3<f32>, point: vec3<f32>, share: vec3<f32>, normals: mat3x3<f32>, rough: f32) -> Own {
+fn own_of(world: mat3x3<f32>, point: vec3<f32>, share: vec3<f32>, rough: f32) -> Own {
   let b = world[1] - world[0];
   let c = world[2] - world[0];
   let out = cross(b, c);
-  let across = normalize(out);
-  // What is lit as if it were round goes on beyond its edges about as it is: neither as flat as a wall, nor around a corner.
-  let turned = across * normals;
-  let least = min(turned.x, min(turned.y, turned.z));
-  if (least < 0.9995 && least > 0.9) {
-    return Own(world, point, across, rough, 0.0, 0.0);
-  }
   // How wide it is from each edge to the corner on the other side.
   let wide = length(out) / vec3<f32>(length(c - b), length(c), length(b));
   let far = max(share, vec3<f32>(0.0)) * wide;
   // The corners of a large triangle are only known as well as numbers are.
   let whole = max(distance(world[0], point), max(distance(world[1], point), distance(world[2], point)));
-  return Own(world, point, across, rough + 1e-6 * whole, min(wide.x, min(wide.y, wide.z)), min(far.x, min(far.y, far.z)));
+  return Own(world, point, normalize(out), rough + 1e-6 * whole, min(wide.x, min(wide.y, wide.z)), min(far.x, min(far.y, far.z)));
 }
 // By how much more the share of each corner is, for each metre along the axes of the world.
 fn more_of(world: mat3x3<f32>) -> mat3x3<f32> {
@@ -226,7 +219,7 @@ fn beside_an_edge(it: Sixteen, own: Reach, grazed: bool, exact: f32, slack: f32)
   return some_of(a, it, 0u, counts, loose, exact, slack) + some_of(b, it, 1u, counts, loose, exact, slack)
     + some_of(c, it, 2u, counts, loose, exact, slack) + some_of(d, it, 3u, counts, loose, exact, slack);
 }
-// Which of the two it takes: a triangle that is small, or a piece of something round, has neighbours that are as good as it is; and of one
+// Which of the two it takes: a triangle that is small is a piece of something round, and its neighbours are as good as it is; and of one
 // that goes far enough to all sides none lies beyond.
 const LARGE = 8.0;
 fn is_edged(own: Own, texel: f32, steep: f32) -> bool {
@@ -504,7 +497,7 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
     sky = from_around(at.xy, point, normal, sky);
   }
   // What stands in the way of the light comes last, when all that tells of the triangle is of no more use but where its corners are.
-  let seen_as = own_of(face.world, point, part, face.normal, off_by(mesh.step, mesh.rough) * things[it.thing].scale);
+  let seen_as = own_of(face.world, point, part, off_by(mesh.step, mesh.rough) * things[it.thing].scale);
   let slant = lit_by(normal, eye, view.sun.xyz, agree);
   var lit = vec2<f32>(1.0, 0.0);
   if (slant > 0.0 && (view.flags & BRIGHT) == 0u) {

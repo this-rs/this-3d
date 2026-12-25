@@ -38,7 +38,9 @@ const matters = [{baseColor: [0.42, 0.38, 0.34], roughness: 0.8}, {baseColor: [0
 // Some of them soft, every third a cone, and one that casts no shadow.
 const lamps = Array.from({length: 40}, (_, k) => ({position: [chance(-26, 26), chance(-1.5, 3), chance(-26, 26)], color: [chance(0.3, 1), chance(0.3, 1), chance(0.3, 1)],
   intensity: 30, distance: chance(4, 8), castsShadow: k > 0, radius: k % 4 ? 0 : 0.2, ...k % 3 === 0 && {direction: [chance(-0.5, 0.5), -1, chance(-0.5, 0.5)], angle: 50, penumbra: 0.5}}));
-const scene = {width: SIZE[0], height: SIZE[1], files: ['stone.clus', 'ground.clus'], things, matters, lamps, light: lights, rooms: {near: 1 << 12},
+// As much room as every view needs at once, seen from high above as well: with less, some pages of the shadows wait for the next frame, and
+// which goes by chance.
+const scene = {width: SIZE[0], height: SIZE[1], rooms: {clusters: 1 << 19, near: 1 << 12}, files: ['stone.clus', 'ground.clus'], things, matters, lamps, light: lights, 
   views: looks.map(look => virtualView(look, ...SIZE)).flatMap(view => [{...view, fast: false}, view])};
 // And walks, of which each frame goes on from the one before; in the last one light goes on from what it falls on.
 for (const [share, bounced] of few ? [[0.5, true]] : [[1, false], [0.5, false], [1, true]]) for (let k = 0; k < 10; k++) {
@@ -154,6 +156,8 @@ for (const engine of names.length ? names : ['blink']) {
     if (gpu && SOFTWARE.test(name)) throw new Error('a graphics processor was asked for: ' + name);
     const wrong = [], word = JSON.stringify;
     for (const [k, {counts, steady, twice, only, covered, same, most, over}] of told.entries()) {
+      const {short, waiting} = rust.views[k];
+      if (counts.short.length || short.length || counts.shadow.waiting || waiting) wrong.push(`view ${k}: no room for ${word(counts.short)} here, ${word(short)} natively; ${counts.shadow.waiting} and ${waiting} pages wait`);
       if (steady) {
         const {share, bounced} = scene.views[k], most = bounced ? 0.3 : 0.15;
         if ((k - 2 * looks.length) % 10 === 9) console.log(`${browser.version} (${name}), frame 10 of a walk, ${share} of each side drawn${bounced ? ', light goes on' : ''}: `
@@ -164,7 +168,6 @@ for (const engine of names.length ? names : ['blink']) {
       const own = rust.views[k], all = scene.views[k].fast === false, many = counts.visible[0] + counts.visible[1];
       console.log(`${browser.version} (${name}), view ${k >> 1}${all ? '' : ', what is hidden left out'}: ${many} clusters, ${counts.triangles[0] + counts.triangles[1]} triangles, `
         + `${(100 * covered).toFixed(1)} % of the screen; the same triangle on ${(100 * same).toFixed(2)} % of that, at most ${most} of 255 apart`);
-      if (counts.short.length || own.short.length) wrong.push(`view ${k}: no room for ${word(counts.short)} here, ${word(own.short)} natively`);
       if (Math.max(...only) > (all ? 0 : many / 200) || twice) wrong.push(`view ${k}: ${only[0]} clusters that Rust did not choose, ${only[1]} that only Rust did, ${twice} twice`);
       if (all && word([counts.visible, counts.clusters, counts.nodes]) !== word([own.visible, own.clusters, own.nodes])) wrong.push(`view ${k}: ${word(counts)} and not ${word(own)}`);
       if (covered < 0.3) wrong.push(`view ${k}: next to nothing is seen`);

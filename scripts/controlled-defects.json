@@ -26091,6 +26091,135 @@
    "fails": [
     "a_shadow_is_that_of_what_casts_it_whichever_surface_that_is"
    ]
+  },
+  {
+   "id": "shadow-pages-over-one-another",
+   "issue": 391,
+   "why": "From the thirty-third on, the pages of the shadows lie where the first ones do.",
+   "file": "crates/clusters/gpu/sun.wgsl",
+   "find": "  return vec2<u32>(page % SHEET, page / SHEET) * WIDE;",
+   "replace": "  return vec2<u32>(page % SHEET, 0u) * WIDE;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_shadow_is_that_of_what_casts_it_whichever_surface_that_is"
+   ],
+   "fails": [
+    "a_shadow_is_that_of_what_casts_it_whichever_surface_that_is"
+   ]
+  },
+  {
+   "id": "shadow-square-upside-down",
+   "issue": 391,
+   "why": "Four texels that are read at once are taken in another order than they come in.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "  return vec4<f32>(1.0, 1.0, 0.0, 0.0) + f32(2u * (k >> 1u));",
+   "replace": "  return vec4<f32>(0.0, 0.0, 1.0, 1.0) + f32(2u * (k >> 1u));",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_has_few_triangles_is_in_the_light_where_nothing_stands_in_its_way"
+   ],
+   "fails": [
+    "what_has_few_triangles_is_in_the_light_where_nothing_stands_in_its_way"
+   ]
+  },
+  {
+   "id": "shadow-pages-that-stay-behind",
+   "issue": 391,
+   "why": "What is drawn afresh does not get to where a pixel looks it up.",
+   "file": "crates/clusters/gpu/burn.wgsl",
+   "find": "  let page = pages.fresh[group.y];\n  let at = group.x * 256u + local;\n",
+   "replace": "  let page = pages.fresh[group.y];\n  let at = group.x * 256u + local;\n  if (view.count > 1u) {\n    return;\n  }\n",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "the_shadows_of_lamps_go_with_them_and_with_what_moves"
+   ],
+   "fails": [
+    "the_shadows_of_lamps_go_with_them_and_with_what_moves"
+   ]
+  },
+  {
+   "id": "page-more-pages-than-a-texture-holds",
+   "issue": 391,
+   "why": "A page asks for more pages of the shadow than one texture holds, and finds out from the device.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "  if (held.pages > MOST_PAGES) throw",
+   "replace": "  if (held.pages > 1e9) throw",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "more room than there can be is refused before any of the device is touched"
+   ]
+  },
+  {
+   "id": "more-pages-than-a-texture-holds",
+   "issue": 391,
+   "why": "More pages of the shadow are asked for than one texture holds, and only the device says so.",
+   "file": "crates/clusters-gpu/src/lib.rs",
+   "find": "        if rooms.pages > MOST_PAGES {",
+   "replace": "        if rooms.pages > 1 << 30 {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "more_room_than_there_can_be_is_refused"
+   ],
+   "fails": [
+    "more_room_than_there_can_be_is_refused"
+   ]
+  },
+  {
+   "id": "shadow-loose-where-it-is-lit-as-round",
+   "issue": 391,
+   "why": "A wall that is lit as if it were round is taken for a small piece of something round, and its shadow is as loose.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "  let seen_as = own_of(face.world, point, part, off_by(mesh.step, mesh.rough) * things[it.thing].scale);",
+   "replace": "  var seen_as = own_of(face.world, point, part, off_by(mesh.step, mesh.rough) * things[it.thing].scale);\n  if (dot(normal, seen_as.across) < 0.9999) {\n    seen_as.narrow = 0.0;\n  }",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "nothing_shines_through_where_walls_meet_that_are_lit_as_if_they_were_round"
+   ],
+   "fails": [
+    "nothing_shines_through_where_walls_meet_that_are_lit_as_if_they_were_round"
+   ]
   }
  ]
 }

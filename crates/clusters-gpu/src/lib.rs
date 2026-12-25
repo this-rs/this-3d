@@ -22,6 +22,8 @@ pub enum Refused {
     Large { bytes: u64, most: u64 },
     /// More lamps than a pair of numbers has the bits to tell apart.
     Lamps(u32),
+    /// More pages of the shadow than one texture is sure to hold.
+    Pages(u32),
 }
 impl fmt::Display for Refused {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -34,6 +36,10 @@ impl fmt::Display for Refused {
             Self::Lamps(many) => write!(
                 f,
                 "there is no room for {many} lamps: {MOST_LAMPS} are the most"
+            ),
+            Self::Pages(many) => write!(
+                f,
+                "there is no room for {many} pages of the shadow: {MOST_PAGES} are the most"
             ),
             Self::Large { bytes, most } => {
                 write!(
@@ -49,6 +55,8 @@ impl std::error::Error for Refused {}
 /// How many lamps, and how many things, a pair of numbers has the bits to tell apart.
 const MOST_LAMPS: u32 = 576;
 const MOST_THINGS: usize = 1 << 17;
+/// How many pages of the shadow the largest texture holds that is sure to be had.
+const MOST_PAGES: u32 = 2048;
 
 /// How many of each there is room for in a frame.
 #[derive(Clone, Copy, Debug)]
@@ -57,7 +65,7 @@ pub struct Rooms {
     pub clusters: u32,
     pub visible: u32,
     pub triangles: u32,
-    /// Pages of the shadow, of 64 KB each.
+    /// Pages of the shadow, of 128 KB each.
     pub pages: u32,
     /// Clusters that stand in the light of a page that is to be drawn.
     pub casts: u32,
@@ -552,6 +560,9 @@ impl Drawing {
         }
         if rooms.of("lamps") > MOST_LAMPS {
             return Err(Refused::Lamps(rooms.lamps));
+        }
+        if rooms.pages > MOST_PAGES {
+            return Err(Refused::Pages(rooms.pages));
         }
         let storage = wgpu::BufferUsages::STORAGE;
         let mut buffers = BTreeMap::new();
