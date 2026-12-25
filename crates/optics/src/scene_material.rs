@@ -82,6 +82,18 @@ impl Skin {
     }
     /// The surface of a node at a place, seen along `d`. Nothing where a texture leaves a hole.
     pub fn seen(&self, object: &Object, c: &Contact, point: V, d: V) -> Option<Seen> {
+        self.seen_with_base(object, c, point, d, None)
+    }
+    /// The checked primary mip path provides the exact sampled base colour.
+    /// Other slots and all ordinary material lookups retain their old logic.
+    pub(crate) fn seen_with_base(
+        &self,
+        object: &Object,
+        c: &Contact,
+        point: V,
+        d: V,
+        base: Option<(V, f64)>,
+    ) -> Option<Seen> {
         let mut m = object.surface;
         let back = d.dot(c.outward) > 0.;
         let smooth = if back { -c.shading } else { c.shading };
@@ -109,7 +121,7 @@ impl Skin {
             _ => (V::ONE, 1.),
         };
         let mut alpha = m.opacity;
-        if let Some((rgb, a)) = self.base.as_ref().map(read) {
+        if let Some((rgb, a)) = base.or_else(|| self.base.as_ref().map(read)) {
             m.color *= rgb;
             alpha *= a;
         }
