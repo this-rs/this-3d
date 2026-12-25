@@ -14,12 +14,6 @@ struct Met {
 }
 @group(1) @binding(6) var<storage, read_write> met: Met;
 
-// Numbers that lie as far as can be from those of the tiles beside it (Jimenez 2014).
-fn scattered(p: vec2<f32>) -> f32 {
-  return fract(52.9829189 * fract(dot(p, vec2<f32>(0.06711056, 0.00583715))));
-}
-
-
 // How many times a way goes on in a frame at the most. A few take much longer than all others, and those would have to wait: a way from a
 // tile goes on when that has its turn again, and any other is given up.
 const PATIENCE = 16u;
@@ -94,20 +88,11 @@ fn begin_first(ways: Ways, id: u32) -> bool {
     set_out(glow_triple(kept), opened_out(glow_word(kept + 3u)), glow_number(kept + 4u), 1e9, glow_number(kept + 7u));
     return true;
   }
-  let normal = opened_out(glow_word(spot + 3u));
-  let face = opened_out(glow_word(spot + 7u));
-  let at = vec2<f32>(t);
-  let u = fract(vec2<f32>(scattered(at), scattered(at.yx + 47.0)) + f32(view.count % 4096u) * vec2<f32>(0.7548776662, 0.5698402910));
-  var way = way_out(normal, u);
-  let under = dot(way, face);
-  if (under < 0.0) {
-    way = way - 2.0 * under * face;
-  }
-  // As it is told to the next frame.
-  way = opened_out(folded(way));
-  leaves(place, face, way);
-  put_with(kept, going.start, folded(way));
+  let goes = glow_word(spot + 9u);
+  leaves(place, opened_out(glow_word(spot + 7u)), opened_out(goes));
+  put_with(kept, going.start, goes);
   put_word(kept + 4u, bitcast<u32>(going.least));
+  put_four(kept + 12u, vec4<u32>(0u, pack2x16float(vec2<f32>(0.0, glow_number(spot + 10u))), 0u, 0u));
   return true;
 }
 fn begin(ways: Ways, id: u32) -> bool {
@@ -148,7 +133,7 @@ fn end(ways: Ways, id: u32) {
     let tile = tile_at(vec2<i32>(tile_first(ways, id)));
     let kept = kept_of(tile);
     if (going.done) {
-      bring(tile, going.way, light * (0.5 * TURN), 1.0);
+      bring(tile, going.way, light * (0.5 * TURN * worth_of(kept)), 1.0);
     }
     put_four(kept + 4u, vec4<u32>(bitcast<u32>(going.least), bitcast<u32>(brightness(light) * (0.5 * TURN)), select(NOT_DONE, NOBODY_THERE, going.done), bitcast<u32>(going.from_)));
   }

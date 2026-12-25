@@ -32,7 +32,7 @@
   "casts": {"words":20,"each":"casts"},
   "lamps": {"words":14440,"each":"lamps","head":16},
   "near": {"words":624,"each":"near","head":236608},
-  "glow": {"words":4655108,"if":"near"},
+  "glow": {"words":4851716,"if":"near"},
   "cells": {"words":724996,"if":"near"}},
  "sheets": {"shadows":{"format":"r32uint","wide":128,"across":32,"each":"pages"}},
  "textures": {
@@ -73,6 +73,7 @@
   "leave": {"modules":["common.wgsl","glow.wgsl","leave.wgsl"],"entry":"leave","binds":{"0":"read","1":"numbers","2":"depth","3":"write"},"room":"near"},
   "follow": {"modules":["common.wgsl","near.wgsl","meet.wgsl","glow.wgsl","cells.wgsl","follow.wgsl"],"entry":"follow","binds":{"0":"read","4":"write","5":"write","6":"write"},"room":"near"},
   "back": {"modules":["common.wgsl","sun.wgsl","lamps.wgsl","near.wgsl","meet.wgsl","glow.wgsl","cells.wgsl","back.wgsl"],"entry":"back","binds":{"0":"read","1":"write","2":"read","3":"write","4":"write","5":"write"},"room":"near"},
+  "tell_ways": {"modules":["common.wgsl","glow.wgsl","guide.wgsl"],"entry":"tell_ways","binds":{"0":"write"},"room":"near"},
   "settle_cells": {"modules":["common.wgsl","near.wgsl","glow.wgsl","cells.wgsl","forget.wgsl"],"entry":"settle_cells","binds":{"4":"write","5":"write"},"room":"near"},
   "go_on_from": {"modules":["common.wgsl","glow.wgsl","settle.wgsl"],"entry":"go_on_from","binds":{"0":"write"},"room":"near"},
   "smooth_one": {"modules":["common.wgsl","glow.wgsl","settle.wgsl"],"entry":"smooth_one","binds":{"0":"write"},"room":"near"},
@@ -141,6 +142,7 @@
    {"program":"leave","times":"tiles","by":8,"binds":{"0":{"buffer":"drawn"},"1":{"texture":"seen"},"2":{"texture":"depth"},"3":{"buffer":"glow"}}},
    {"program":"follow","groups":[64],"binds":{"0":{"buffer":"near"},"4":{"buffer":"glow"},"5":{"buffer":"cells"},"6":{"buffer":"met","offset":0,"size":32}}},
    {"program":"back","indirect":{"buffer":"met","offset":0,"size":32},"binds":{"0":{"buffer":"near"},"1":{"buffer":"book"},"2":{"buffer":"atlas"},"3":{"buffer":"lamps"},"4":{"buffer":"glow"},"5":{"buffer":"cells"}}},
+   {"program":"tell_ways","times":"tiles","by":8,"binds":{"0":{"buffer":"glow"}}},
    {"program":"settle_cells","groups":[1024],"binds":{"4":{"buffer":"glow"},"5":{"buffer":"cells"}}}]},
   {"name": "light, settle", "if": "bounced", "compute": [
    {"program":"go_on_from","times":"tiles","by":8,"binds":{"0":{"buffer":"glow"}}},

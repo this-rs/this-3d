@@ -182,7 +182,10 @@ const NEW_THERE = 2u;
 const NOBODY_THERE = 0u;
 const NOT_GONE = 4u;
 const NOT_DONE = 8u;
-// Straight out counts for more, and is more often: each counts the same.
+// By how much what comes along the way of a tile counts.
+fn worth_of(kept: u32) -> f32 {
+  return unpack2x16float(glow_word(kept + 13u)).y;
+}
 fn bring(tile: u32, way: vec3<f32>, light: vec3<f32>, many: f32) {
   let lean = clamp(way * brightness(light), vec3<f32>(-6e4), vec3<f32>(6e4));
   put_four(soft_of(tile, 0u) + 4u, vec4<u32>(pack2x16float(min(light.xy, vec2<f32>(6e4))), pack2x16float(vec2<f32>(min(light.z, 6e4), lean.x)), pack2x16float(lean.yz), bitcast<u32>(many)));

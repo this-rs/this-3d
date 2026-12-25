@@ -38,6 +38,40 @@ const MET = 4u;
 const MET_NOBODY = 0xffffffffu;
 const MET_INSIDE = 0xfffffffeu;
 const GAVE_UP = 0xfffffffdu;
+// And of each block of eight by four tiles from where light came of late: for each of so many ways into the world how bright it is there,
+// and from how many that is known; and then how much each of these ways is worth going, two to a word.
+const GUIDE_AT = 4655108u;
+const GUIDE = 96u;
+const WORTH = 64u;
+const SIDE = 8u;
+fn guide_of(t: vec2<u32>) -> u32 {
+  let across = (view.tiles.x + 7u) / 8u;
+  return GUIDE_AT + GUIDE * min(t.y / 4u * across + t.x / 8u, BLOCKS_ROOM - 1u);
+}
+// All ways there are, on a square of so many fields across and down, each as wide as any other (Clarberg 2008): where one lies on it,
+// and which one lies in the middle of a field, or at some other place in it.
+fn field_of(way: vec3<f32>) -> u32 {
+  let a = abs(way);
+  let r = sqrt(max(1.0 - a.z, 0.0));
+  let turn = atan2(min(a.x, a.y), max(max(a.x, a.y), 1e-9)) * 0.6366197723675814 * r;
+  var p = select(vec2<f32>(turn, r - turn), vec2<f32>(r - turn, turn), a.x >= a.y);
+  if (way.z < 0.0) {
+    p = 1.0 - p.yx;
+  }
+  p = select(-p, p, way.xy >= vec2<f32>(0.0));
+  let c = vec2<u32>(clamp((p * 0.5 + 0.5) * f32(SIDE), vec2<f32>(0.0), vec2<f32>(f32(SIDE) - 0.5)));
+  return c.y * SIDE + c.x;
+}
+fn way_in(field: u32, part: vec2<f32>) -> vec3<f32> {
+  let p = (vec2<f32>(f32(field % SIDE), f32(field / SIDE)) + part) * (2.0 / f32(SIDE)) - 1.0;
+  let a = abs(p);
+  let over = 1.0 - a.x - a.y;
+  let r = 1.0 - abs(over);
+  let turn = 0.7853981633974483 * ((a.y - a.x) / max(r, 1e-9) + 1.0);
+  let flat_ = r * sqrt(max(2.0 - r * r, 0.0));
+  let xy = vec2<f32>(cos(turn), sin(turn)) * flat_;
+  return vec3<f32>(select(-xy, xy, p >= vec2<f32>(0.0)), select(-1.0, 1.0, over >= 0.0) * (1.0 - r * r));
+}
 
 fn glow_number(at: u32) -> f32 {
   return bitcast<f32>(glow_word(at));

@@ -206,14 +206,15 @@ fn back(@builtin(global_invocation_id) index: vec3<u32>) {
     if (tile != 0u && there) {
       // Whoever met the place that it set out from did not know what lights it: now it is told, as if its tile had its turn again.
       let from_ = kept_of(tile - 1u);
-      bring(tile - 1u, opened_out(glow_word(from_ + 3u)), color_of(glow_four(from_ + 12u).xy) + color_of(glow_four(from_ + 12u).zw) * falls, counts);
+      bring(tile - 1u, opened_out(glow_word(from_ + 3u)), (color_of(glow_four(from_ + 12u).xy) + color_of(glow_four(from_ + 12u).zw) * falls) * worth_of(from_), counts);
     }
     tell_walk(id, bare, color, around, place, face, far, there);
     return;
   }
-  bring(tile_at(vec2<i32>(t)), way, falls, counts);
+  let worth = worth_of(kept);
+  bring(tile_at(vec2<i32>(t)), way, falls * worth, counts);
   put_four(kept + 4u, vec4<u32>(glow_word(kept + 4u), bitcast<u32>(brightness(bare)), select(NEW_THERE, KNOWN_THERE, around.a > 0.0), 0u));
   put_with(kept + 8u, place, folded(face));
-  put_four(kept + 12u, vec4<u32>(color_told(falls), color_told(color)));
+  put_four(kept + 12u, vec4<u32>(color_told(falls) + vec2<u32>(0u, pack2x16float(vec2<f32>(0.0, worth))), color_told(color)));
 }
 const UNKNOWN_COUNTS = 0.125;
