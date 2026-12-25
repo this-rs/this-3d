@@ -269,7 +269,8 @@ test('where one sees another place altogether all of it is there some frames lat
     const encoder = {beginComputePass: () => ({setBindGroup() {}, setPipeline() {}, dispatchWorkgroups() {}, end() {}}), copyBufferToBuffer() {}, clearBuffer() {}, copyBufferToTexture() {}};
     let count = 0, takes = 0, away = 0, most = 0;
     const coming = [], source = {pictures, page: () => { away++; most = Math.max(most, away); return new Promise(good => { coming.push([count + takes, good]); }); }};
-    const gallery = createGallery(device, {hang: frame.hang, how: frame.hang.pressed, wall: {open: {}, lay: {}, sheets: {}, asked: {size: 4 * looked.length}}, squares: 1470, source});
+    const open = source => createGallery(device, {hang: frame.hang, how: frame.hang.pressed, wall: {open: {}, lay: {}, sheets: {}, asked: {size: 4 * looked.length}}, squares: 1470, source});
+    let gallery = open(source);
     const settle = () => new Promise(resolve => { setImmediate(resolve); });
     const begins = [0, 1, 2, 3].map(level => shelf.pages.findIndex(own => own.level === level));
     /** Of each of its pictures as many of the 256 pages of the finest as `wide` says and as all is told more coarsely than that; and a quarter of them half as fine. */
@@ -281,8 +282,9 @@ test('where one sees another place altogether all of it is there some frames lat
         looked[which >> 5] |= 1 << (which & 31);
       }
     };
+    let read = () => { for (let k = coming.length - 1; k >= 0; k--) if (coming[k][0] <= count) { away--; coming.splice(k, 1)[0][1](page); } };
     const draw = async (first, wide) => {
-      for (let k = coming.length - 1; k >= 0; k--) if (coming[k][0] <= count) { away--; coming.splice(k, 1)[0][1](page); }
+      read();
       await settle();
       gallery.hang(encoder, 'common', ++count);
       look(first, wide);
@@ -310,6 +312,25 @@ test('where one sees another place altogether all of it is there some frames lat
     await whole(0, 0.8);
     await whole(16, 0.8);
     assert.ok(most <= 560, `${most} on their way at once`);
+    gallery.dispose();
+    // Whoever reads has 96 pages in hand, each for three frames, and the others wait: what was asked for at a place that one has left is called back.
+    const waits = [], hands = [];
+    gallery = open({pictures, page: which => new Promise(good => { waits.push([which, good]); }), forget: stays => {
+      const gone = waits.filter(([which]) => !stays(which));
+      for (const own of gone) waits.splice(waits.indexOf(own), 1);
+      return gone.map(([which]) => which);
+    }});
+    read = () => {
+      while (hands.length && hands[0][0] <= count) hands.shift()[1](page);
+      while (hands.length < 96 && waits.length) hands.push([count + 3, waits.shift()[1]]);
+    };
+    await whole(0, 0.2);
+    const alone = await whole(16, 0.2);
+    for (let k = 0; k < 4; k++) await draw(32, 0.2);
+    const after = await whole(0, 0.2);
+    assert.ok(after <= alone + 4, `after ${after} frames, and after ${alone} where nobody looked elsewhere before`);
+    // And what was called back is asked for again.
+    assert.ok(await whole(32, 0.2) < 60);
     gallery.dispose();
   } finally { for (const [name, own] of before) if (own === undefined) delete globalThis[name]; else globalThis[name] = own; }
 });

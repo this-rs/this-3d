@@ -6,8 +6,8 @@
 mod support;
 
 use std::io::Cursor;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use support::{Dice, P, patches, three};
 use this_3d_clusters::pictures::{
     Beyond, Held, NOOKS, OWN, Options, Picture, RIM, SMALL, Shelf, WIDE, cut,
@@ -142,7 +142,8 @@ impl Stage {
         let from = self.drawing.texture(name).expect("a picture");
         let half = |b: &[u8; 2]| {
             let x = u32::from(u16::from_le_bytes(*b));
-            f32::from_bits(((x & 0x7fff) << 13) + if x & 0x7c00 == 0 { 0 } else { 112 << 23 })
+            assert!(x & 0x7c00 != 0x7c00, "{x:#06x} is no light");
+            f32::from_bits((x & 0x7fff) << 13) * 2_f32.powi(112)
         };
         let bytes = pixels(&self.device, &self.queue, from);
         (bytes.as_chunks::<8>().0.iter())
@@ -702,8 +703,9 @@ struct Waves {
     slow: std::time::Duration,
     /// Of so many finer pages one is not to be had; or all are, with 0.
     torn: u32,
-    /// Whether any is given yet.
+    /// Whether any is given yet; and which ones were, one after the other.
     given: Arc<AtomicBool>,
+    read: Arc<Mutex<Vec<u32>>>,
 }
 /// How often each goes across and down, how strong it is, and in which of the first two colours.
 const WAVES: [([f32; 2], f32, usize); 8] = [
@@ -752,6 +754,7 @@ impl Waves {
             slow: std::time::Duration::from_millis(slow),
             torn: 0,
             given: Arc::new(AtomicBool::new(true)),
+            read: Arc::default(),
         }
     }
     fn is_torn(&self, which: u32) -> bool {
@@ -770,6 +773,7 @@ impl Pages for Waves {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         std::thread::sleep(self.slow);
+        self.read.lock().expect("a list").push(which);
         if self.is_torn(which) {
             return Err(format!("page {which} is torn"));
         }
@@ -1044,6 +1048,55 @@ fn what_has_not_come_yet_is_shown_more_coarsely() {
         off < 1.5 && apart == 0 && !own.stage.drawing.lost().is_empty(),
         "{off} {apart}"
     );
+}
+
+/// One sees another place before the pages of the one before have come: what nobody has begun to read of those is called back.
+#[test]
+fn what_one_has_left_is_not_read_any_more() {
+    let rooms = Rooms {
+        leaves: 30 * 49,
+        ..Rooms::default()
+    };
+    let pages = Waves::new(64, 8192, 0);
+    let (given, read, long) = (
+        pages.given.clone(),
+        pages.read.clone(),
+        pages.held[0].shelf.pages(),
+    );
+    let Some(mut own) = Tiled::new(rooms, pages) else {
+        return;
+    };
+    own.matters(true);
+    let close = 4. / 8192. * SIZE[1] as f32 / 2. / (FOV / 2.).to_radians().tan();
+    // Down on one of them.
+    let over = |k: u32| {
+        let [x, z] = [k % 8, k / 8].map(|k| APART * (k as f32 - 3.5));
+        let eye = Eye::new([x, 3. * close, z], [x, 0., z - 0.1]);
+        View {
+            steady: true,
+            whole: true,
+            ..eye.view()
+        }
+    };
+    own.stage.until_all_hang(&over(9));
+    given.store(false, Ordering::Relaxed);
+    for k in [20, 34] {
+        for _ in 0..6 {
+            own.stage.draw(&over(k));
+        }
+    }
+    read.lock().expect("a list").clear();
+    given.store(true, Ordering::Relaxed);
+    own.stage.until_all_hang(&over(34));
+    let read = read.lock().expect("a list");
+    let of = |k: u32| read.iter().filter(|which| **which / long == k).count();
+    println!(
+        "{} pages of what one looks at are read, and {} of what one has left",
+        of(34),
+        of(20)
+    );
+    // No more than so many threads had begun.
+    assert!(of(34) > 60 && of(20) <= 8, "{} {}", of(34), of(20));
 }
 
 /// Less room than what is looked at takes: all of it is told more coarsely, and nothing of it is lost.
