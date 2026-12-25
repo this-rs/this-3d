@@ -13,16 +13,6 @@ fn share_lamps(@builtin(global_invocation_id) id: vec3<u32>) {
   if (id.x >= PARTS.x * PARTS.y * PARTS.z || lamp_count() == 0u) {
     return;
   }
-  if (id.x == 0u) {
-    var side = 16u;
-    var across = (view.size + 15u) / 16u;
-    while (across.x * across.y > MOST_BLOCKS) {
-      side *= 2u;
-      across = (view.size + side - 1u) / side;
-    }
-    lamps[2] = side;
-    lamps[3] = across.x;
-  }
   let own = vec3<u32>(id.x % PARTS.x, id.x / PARTS.x % PARTS.y, id.x / (PARTS.x * PARTS.y));
   // Of the screen, a pixel more on each side: a frame may be put aside by half of one.
   let more = 1.0 / vec2<f32>(view.size);

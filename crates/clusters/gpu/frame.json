@@ -2,6 +2,7 @@
  "edition": 1,
  "apart": 256,
  "ways": 46000,
+ "blocks": {"most":8192,"least":8},
  "deepest": 12,
  "lists": {"nodes, even steps":"nodes","nodes, odd steps":"nodes","nodes, later":"nodes","clusters":"clusters","clusters, later":"clusters"},
  "drawn": {"drawn":"visible","drawn, later":"visible"},
@@ -154,7 +155,7 @@
    {"program":"smooth_four","times":"tiles","by":8,"binds":{"0":{"buffer":"glow"},"1":{"texture":"known"}}}]},
   {"name":"shade","render":{"program":"shade","corners":3,"binds":{"0":{"buffer":"drawn"},"1":{"texture":"seen"},"2":{"buffer":"table"},"3":{"buffer":"matters"},"4":{"buffer":"fronts"},"5":{"buffer":"book"},"6":{"sheet":"shadows"},"7":{"texture":"depth"},"8":{"buffer":"lamps"},"9":{"texture":"known"},"10":{"sampler":"nearest"}},"color":["light","moved","lit"]}},
   {"name": "lamps, learn", "if": "tried", "compute": [
-   {"program":"learn","times":"pixels","by":16,"binds":{"0":{"texture":"light"},"1":{"buffer":"lamps"}}}]},
+   {"program":"learn","times":"blocks","binds":{"0":{"texture":"light"},"1":{"buffer":"lamps"}}}]},
   {"name":"steady","if":"all","render":{"program":"steady","corners":3,"binds":{"0":{"texture":"light"},"1":{"texture":"moved"},"2":{"texture":"depth"},"3":{"texture":"steady","before":true},"4":{"sampler":"smooth"},"5":{"texture":"lit"},"6":{"texture":"lit","before":true}},"color":["steady","screen"]}},
   {"name":"around","if":"fewer","render":{"program":"around","corners":3,"binds":{"0":{"texture":"light"},"1":{"texture":"moved"},"2":{"texture":"depth"}},"color":["mean","spread"]}},
   {"name":"steady, of fewer","if":"fewer","render":{"program":"steady_of_fewer","corners":3,"binds":{"0":{"texture":"light"},"2":{"texture":"depth"},"3":{"texture":"steady","before":true},"4":{"sampler":"smooth"},"5":{"texture":"lit"},"6":{"texture":"lit","before":true},"7":{"texture":"mean"},"8":{"texture":"spread"}},"color":["steady","screen"]}}]

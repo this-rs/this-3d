@@ -94,6 +94,11 @@ export interface View extends Seen, Lights {
    * times as it does, through the world around the eye, for which `rooms.near` has to have room.
    */
   bounced?: boolean;
+  /**
+   * Whether nothing is left to chance that later frames would make good (default false): every pixel looks for the shadow of each lamp. For
+   * whoever takes a picture of it.
+   */
+  whole?: boolean;
   /** Whether the frame before looked at another place altogether (default false): nothing that was seen in it is of use. */
   cut?: boolean;
   /** Whether what the frame before hid is looked at last, behind what is drawn (default true). The picture is the same without. */

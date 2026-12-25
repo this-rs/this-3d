@@ -191,6 +191,7 @@ fn main() {
                 .get("bounced")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
+            whole: view.get("whole").and_then(Value::as_bool).unwrap_or(false),
             cut: view.get("cut").and_then(Value::as_bool).unwrap_or(false),
             show: view.get("show").and_then(Value::as_u64).unwrap_or(0) as u32,
             sun: numbers(&scene["light"]["sun"]),

@@ -143,6 +143,9 @@ pub struct View {
     pub steady: bool,
     /// Whether light goes on from what it falls on, through the world around the eye: `Rooms::near` has to have room for it.
     pub bounced: bool,
+    /// Whether nothing is left to chance that later frames would make good: every pixel looks for the shadow of each lamp. For whoever takes a
+    /// picture of it.
+    pub whole: bool,
     /// Whether the frame before looked at something else altogether: nothing that was seen in it is of use.
     pub cut: bool,
     pub show: u32,
@@ -431,6 +434,9 @@ struct Screen {
     /// How many pixels wide the tiles are that light which goes on is looked for in, and how many there are.
     tile: u32,
     tiles: [u32; 2],
+    /// The same of the blocks whose pixels find out together how much of each lamp gets there.
+    block: u32,
+    blocks: [u32; 2],
     /// Of some there are two: a frame draws on one and looks at the other.
     textures: BTreeMap<String, Vec<wgpu::Texture>>,
     pyramid: wgpu::Buffer,
@@ -825,6 +831,11 @@ impl Drawing {
         let side = |ways: f64| (f64::from(width) * f64::from(height) / ways).sqrt();
         let tile = side(ways).round().max(side(1.3 * ways).ceil()) as u32;
         let tiles = size.map(|side| side.div_ceil(tile));
+        let [mut block, most] = ["least", "most"].map(|of| whole(&self.frame["blocks"][of]) as u32);
+        while width.div_ceil(block) * height.div_ceil(block) > most {
+            block *= 2;
+        }
+        let blocks = size.map(|side| side.div_ceil(block));
         let textures = pairs(&self.frame["textures"]).map(|(name, told)| {
             let is = |what: &str| told.get(what).is_some_and(|own| own == true);
             let [width, height] =
@@ -871,6 +882,8 @@ impl Drawing {
             outer,
             tile,
             tiles,
+            block,
+            blocks,
             textures,
             pyramid: buffer(device, "pyramid", 4 * boxes, wgpu::BufferUsages::STORAGE),
             groups: [const { Vec::new() }; 4],
@@ -1188,9 +1201,10 @@ impl Drawing {
             | (u32::from(self.anew) << 3)
             | (u32::from(!view.shadow) << 4)
             | (u32::from(view.steady) << 5)
-            | (u32::from(view.bounced) << 7);
+            | (u32::from(view.bounced) << 7)
+            | (u32::from(view.whole) << 8);
         // A frame that comes after others that knew of what it shows looks for the shadow of one lamp at each pixel, and no other does.
-        let by_each = words[40] & 0x70 != 0x60;
+        let by_each = words[40] & 0x170 != 0x60;
         words[41] = view.show;
         words[42..44].copy_from_slice(&screen.outer);
         self.last = Some((clip, aside));
@@ -1199,8 +1213,8 @@ impl Drawing {
         words[94..96].copy_from_slice(&[screen.tile, self.count]);
         self.fresh = false;
         self.anew = false;
-        let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
-        queue.write_buffer(&self.buffers["view"], 0, &bytes);
+        let told = bytes(&words);
+        queue.write_buffer(&self.buffers["view"], 0, &told);
         let shared = self.shared.get_or_insert_with(|| {
             let entries: Vec<_> = ["view", "words", "things"]
                 .iter()
@@ -1217,6 +1231,11 @@ impl Drawing {
             })
         });
         let lamps = self.shining.len() as u32;
+        if lamps > 0 {
+            // What pixels find out about them they tell by blocks: as small ones as there is room for.
+            let told = bytes(&[screen.block, screen.blocks[0]]);
+            queue.write_buffer(&self.buffers["lamps"], 8, &told);
+        }
         let goes_on = view.bounced;
         let asked = |only: &str| match only {
             "lamps" => lamps > 0,
@@ -1294,6 +1313,9 @@ impl Drawing {
                         let all = telling.is_some_and(|own| own.all);
                         let each = self.room_for_near.div_ceil(parts);
                         compute.dispatch_workgroups(each, 1, if all { parts } else { 1 });
+                    } else if step["times"] == "blocks" {
+                        let [across, down] = screen.blocks;
+                        compute.dispatch_workgroups(across, down, 1);
                     } else {
                         let by = step["by"].as_u64().unwrap_or(1) as u32;
                         let times = text(&step["times"]);

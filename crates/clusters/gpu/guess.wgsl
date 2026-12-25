@@ -11,15 +11,17 @@ fn lamp_four(at: u32) -> vec4<u32> {
 }
 
 // For how many looks counts what was known before.
-const KEPT = 64.0;
+const KEPT = 4.0;
 // For each lamp how many looked for it, in the upper half, and how much of it they found, all together.
 var<workgroup> found: array<atomic<u32>, 576>;
 
 @compute @workgroup_size(16, 16)
 fn learn(@builtin(workgroup_id) block: vec3<u32>, @builtin(local_invocation_id) local: vec3<u32>, @builtin(local_invocation_index) k: u32) {
   let side = side_of_block();
-  let pixel = block.xy * side + local.xy * (side / 16u);
-  if (all(pixel < view.size)) {
+  // Of a large block so many of its pixels tell of it, and of a small one all of them.
+  let step = max(side / 16u, 1u);
+  let pixel = block.xy * side + local.xy * step;
+  if (all(local.xy * step < vec2<u32>(side)) && all(pixel < view.size)) {
     let told = bitcast<u32>(textureLoad(light, pixel, 0).a);
     if (told != 0u) {
       atomicAdd(&found[(told >> 13u) & 1023u], 0x10000u + (told >> 23u) - 113u);

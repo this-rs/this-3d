@@ -74,8 +74,7 @@ fn block_of(k: u32) -> u32 {
   return 16u + lamp_room() * 124u + k * BLOCK;
 }
 // How much of each lamp gets to what a block of pixels shows, as far as the frames before found out: a byte for each lamp and block, all
-// lamps of a block one after the other. The blocks are as many pixels wide as it takes for so many of them to cover the view.
-const MOST_BLOCKS = 8192u;
+// lamps of a block one after the other. How many pixels a block is wide, and how many there are across, is told by whoever draws.
 fn side_of_block() -> u32 {
   return lamp_word(2u);
 }

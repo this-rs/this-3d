@@ -15,6 +15,8 @@ const APART = 256;
  * are drawn, and four where 1280 × 720 are.
  */
 const WAYS = 46000;
+/** In how many blocks at the most, whose pixels find out together how much of each lamp gets there, and how many pixels wide they are at the least. */
+const BLOCKS = {most: 8192, least: 8};
 
 const lists = [['nodes, even steps', 'nodes'], ['nodes, odd steps', 'nodes'], ['nodes, later', 'nodes'],
   ['clusters', 'clusters'], ['clusters, later', 'clusters']];
@@ -118,7 +120,7 @@ passes.push(
     binds: {0: glow, ...program === 'smooth_four' && {1: {texture: 'known'}}}}))},
   {name: 'shade', render: {program: 'shade', corners: 3, binds: {0: drawn_, 1: {texture: 'seen'}, 2: {buffer: 'table'},
     3: matters, 4: fronts, 5: book, 6: {sheet: 'shadows'}, 7: {texture: 'depth'}, 8: lamps, 9: {texture: 'known'}, 10: {sampler: 'nearest'}}, color: ['light', 'moved', 'lit']}},
-  {name: 'lamps, learn', if: 'tried', compute: [{program: 'learn', times: 'pixels', by: 16, binds: {0: {texture: 'light'}, 1: lamps}}]},
+  {name: 'lamps, learn', if: 'tried', compute: [{program: 'learn', times: 'blocks', binds: {0: {texture: 'light'}, 1: lamps}}]},
   // As many pixels as the screen has, or fewer: only one of the two is done, as `if` says.
   {name: 'steady', if: 'all', render: {program: 'steady', corners: 3, binds: {0: {texture: 'light'}, 1: {texture: 'moved'}, 2: {texture: 'depth'}, ...seen}, color: ['steady', 'screen']}},
   {name: 'around', if: 'fewer', render: {program: 'around', corners: 3, binds: {0: {texture: 'light'}, 1: {texture: 'moved'}, 2: {texture: 'depth'}}, color: ['mean', 'spread']}},
@@ -139,7 +141,7 @@ const textures = {seen: {format: 'r32uint'}, depth: {format: 'depth32float'}, li
 const sheets = {shadows: {format: 'r32uint', wide: 128, across: 32, each: 'pages'}};
 /** Buffers that are the same whatever is drawn, or go by one of `rooms`: how many words, or how many for each and how many before them. */
 const buffers = {book: {words: 55320}, pages: {words: 28672}, atlas: {words: 16384, each: 'pages'}, casts: {words: 20, each: 'casts'},
-  lamps: {words: 16488, each: 'lamps', head: 16}, near: {words: 624, each: 'near', head: 236608, twice: true},
+  lamps: {words: 14440 + BLOCKS.most / 4, each: 'lamps', head: 16}, near: {words: 624, each: 'near', head: 236608, twice: true},
   glow: {words: 6424580, if: 'near'}, cells: {words: 1257476, if: 'near'}};
 
 /**
@@ -172,6 +174,7 @@ export const frame = {
   edition: 1,
   apart: APART,
   ways: WAYS,
+  blocks: BLOCKS,
   deepest: DEEPEST,
   lists: Object.fromEntries(lists),
   drawn: Object.fromEntries(drawn),

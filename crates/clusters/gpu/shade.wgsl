@@ -598,7 +598,7 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
   var found = 0.0;
   if (lamp_count() > 0u) {
     let deep = textureLoad(depth, vec2<u32>(at.xy), 0);
-    let by_chance = !EACH || (view.flags & (STEADY | KNOWN | BRIGHT)) == (STEADY | KNOWN);
+    let by_chance = !EACH || (view.flags & (STEADY | KNOWN | BRIGHT | WHOLE)) == (STEADY | KNOWN);
     // Another one for each pixel beside it, and for each of them one after the other as evenly as can be.
     let c = at.xy;
     let u = fract(52.9829189 * fract(vec3<f32>(dot(c, vec2<f32>(0.06711056, 0.00583715)), dot(c.yx + 31.0, vec2<f32>(0.06711056, 0.00583715)), dot(c + 57.0, vec2<f32>(0.00583715, 0.06711056))))
@@ -647,7 +647,7 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
         got = lamplight(one.which, lamp, place - lamp.at, seen_as, pixel_at(deep));
         if (got != one.guess) {
           let own = brought(lamp, place, normal, eye, agree);
-          by_lamps = max(by_lamps + reflected(told, own.to, own.slant) * own.light * ((got - one.guess) * one.all_ / one.own), vec3<f32>(0.0));
+          by_lamps += reflected(told, own.to, own.slant) * own.light * ((got - one.guess) * one.all_ / one.own);
         }
       }
       found = told_as(one.which, got);

@@ -106,6 +106,7 @@ impl Stage {
             shadow: false,
             steady: false,
             bounced: false,
+            whole: false,
             cut: false,
             show: 0,
             sun: [sun[0], sun[1], sun[2], 0.],
@@ -1904,6 +1905,154 @@ fn the_shadows_of_lamps_go_with_them_and_with_what_moves() {
         previous = moved;
     }
     assert_eq!(stage.whole(view).shadow, [0; 2]);
+}
+
+/// Stones on the ground at night, by so many lamps that each have a shadow.
+fn by_night(many: usize, size: [u32; 2]) -> Option<(Stage, Vec<Thing>, Vec<Lamp>, View)> {
+    let ground = cooked(&round(sheet(64, |x, z| {
+        0.012 * (x as f32 / 6.).sin() * (z as f32 / 5.).cos()
+    })));
+    let rock = cooked(&round(stone(30, 4)));
+    let rooms = Rooms {
+        pages: 2048,
+        ..Rooms::default()
+    };
+    let mut stage = Stage::new(&[&ground, &rock], size, rooms)?;
+    let mut dice = Dice(11);
+    let put = |surface, scale: f32, [x, y, z]: P| Thing {
+        surface,
+        rows: [scale, 0., 0., x, 0., scale, 0., y, 0., 0., scale, z],
+        before: None,
+        scale,
+        matter: 0,
+    };
+    let mut things = vec![put(0, 9., [0.; 3])];
+    for _ in 0..50 {
+        let scale = dice.between(0.12, 0.6);
+        let [x, z] = [(); 2].map(|()| dice.between(-8., 8.));
+        things.push(put(1, scale, [x, scale * 0.8, z]));
+    }
+    let lamps = (0..many)
+        .map(|k| Lamp {
+            position: [
+                dice.between(-8., 8.),
+                dice.between(0.5, 2.4),
+                dice.between(-8., 8.),
+            ],
+            color: [[1., 0.6, 0.28], [0.45, 0.68, 1.], [0.5, 1., 0.75]][k % 3],
+            intensity: dice.between(0.6, 1.4),
+            distance: dice.between(5., 8.),
+            radius: 0.03,
+            casts_shadow: true,
+            ..Lamp::default()
+        })
+        .collect();
+    let view = View {
+        shadow: true,
+        steady: true,
+        sunlight: [0.012, 0.016, 0.03, 0.],
+        above: [0.006, 0.009, 0.018, 0.],
+        below: [0.002, 0.002, 0.003, 0.],
+        ..stage.view([0.4, 1.7, 7.], [0., 0.4, 0.])
+    };
+    let matter = Matter {
+        base_color: [0.5, 0.48, 0.45],
+        roughness: 0.5,
+        ..Matter::default()
+    };
+    stage.drawing.make(&stage.device, &stage.queue, &[matter]);
+    (stage.drawing).stand(&stage.device, &stage.queue, &things);
+    Some((stage, things, lamps, view))
+}
+
+/// In a picture told from many frames a pixel looks for the shadow of one lamp in each of them, by chance: that comes to what it is if it looks
+/// for all of them each time.
+#[test]
+fn one_look_a_frame_comes_to_the_shadows_of_all_lamps() {
+    let size = [320, 180];
+    let open = || by_night(96, size);
+    let (Some((mut one, mut things, mut lamps, view)), Some((mut all, ..))) = (open(), open())
+    else {
+        return;
+    };
+    let each = View {
+        whole: true,
+        ..view
+    };
+    // How far the two are apart on the average, of 255, at how many of 1,000 pixels by more than eight, and by how much the one is brighter.
+    let apart = |a: &Drawn, b: &Drawn| {
+        let (mut mean, mut over, mut more) = (0., 0., 0.);
+        for (a, b) in a.colour.iter().zip(&b.colour) {
+            let off = [0, 1, 2].map(|k| f32::from(a[k]) - f32::from(b[k]));
+            mean += off.iter().map(|x| x.abs()).sum::<f32>() / 3.;
+            more += off.iter().sum::<f32>() / 3.;
+            over += f32::from(u8::from(off.iter().any(|x| x.abs() > 8.)));
+        }
+        [mean, 1000. * over, more].map(|x| x / a.colour.len() as f32)
+    };
+    // Both look from there for so many frames, the first of which go on from nothing; and the last two frames of each.
+    let mut frames =
+        |many: usize, cut: usize, stood: (&[Thing], &[Lamp]), look: &dyn Fn(usize) -> P| {
+            let mut last = Vec::new();
+            for k in 0..many {
+                let eye = look(k);
+                for (stage, view) in [(&mut one, view), (&mut all, each)] {
+                    (stage.drawing).stand(&stage.device, &stage.queue, stood.0);
+                    stage.drawing.shine(&stage.queue, stood.1);
+                    let from = stage.view(eye, [0., 0.4, eye[2] - 7.]);
+                    let view = View {
+                        clip: from.clip,
+                        eye: from.eye,
+                        cut: k < cut,
+                        ..view
+                    };
+                    last.push(stage.draw(view));
+                }
+            }
+            let last = last.split_off(last.len() - 4);
+            assert!((last.iter()).all(|own| own.short.is_empty() && own.waiting == 0));
+            last
+        };
+    let told = |name: &str, last: &[Drawn], most: [f32; 3]| {
+        let off = apart(&last[2], &last[3]);
+        println!(
+            "{name}: {:.3} of 255 apart, more than 8 at {:.2} of 1,000, {:+.3} brighter",
+            off[0], off[1], off[2]
+        );
+        assert!(
+            off[0] < most[0] && off[1] < most[1] && off[2].abs() < most[2],
+            "{name}: {off:?}"
+        );
+    };
+    // All shadows are there before it begins.
+    let still = |_: usize| [0.4, 1.7, 7.];
+    let last = frames(64, 9, (&things, &lamps), &still);
+    told("at rest", &last, [0.5, 9., 0.12]);
+    let (own, exact) = (apart(&last[0], &last[2]), apart(&last[1], &last[3]));
+    println!(
+        "it trembles by {:.3} of 255 a frame, and by {:.3} with a look for each",
+        own[0], exact[0]
+    );
+    assert!(own[0] < 0.1, "{own:?}");
+    // Two metres a second.
+    let walk = |k: usize| [0.4, 1.7, 7. - 0.033 * (k + 1) as f32];
+    let last = frames(24, 0, (&things, &lamps), &walk);
+    told("on a walk", &last, [0.8, 18., 0.12]);
+    let there = |_: usize| [0.4, 1.7, 7. - 0.033 * 24.];
+    frames(32, 0, (&things, &lamps), &there);
+    // Some of the stones go elsewhere, and some of the lamps, and one goes out.
+    for thing in things.iter_mut().skip(1).step_by(7) {
+        thing.rows[3] += 0.5;
+    }
+    for lamp in lamps.iter_mut().step_by(9) {
+        lamp.position[0] += 0.7;
+    }
+    lamps[4].intensity = 0.;
+    let last = frames(8, 0, (&things, &lamps), &there);
+    let most = [0.85, 20., 0.2];
+    told("8 frames after some of them went elsewhere", &last, most);
+    let last = frames(24, 0, (&things, &lamps), &there);
+    told("32 frames after", &last, [0.55, 9., 0.12]);
 }
 
 #[test]
