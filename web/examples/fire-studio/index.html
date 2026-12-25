@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>this-3d · Studio de combustion</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--base:#0c0f14;--bg:#14181e;--line:#2b3038;--fg:#f6f7fa;--muted:#a9b0bc;--hot:#ff9c52;--accent:var(--hot);--mono:ui-monospace,"SFMono-Regular",Consolas,monospace;font:15px "Inter","Segoe UI",system-ui,sans-serif;color:var(--fg);background:var(--base);font-variant-numeric:tabular-nums}
+body,h1,h2,p,dl,dd{margin:0}body{display:grid;grid-template-rows:auto minmax(min-content,1fr) auto;min-height:100dvh}
+button,select{font:inherit;color:inherit;cursor:pointer;background:transparent;border:0;padding:0;display:inline-flex;align-items:center;justify-content:center;gap:8px;white-space:nowrap;transition:background .15s,color .15s}
+button:hover,select:hover{background:#ffffff12}button:disabled{opacity:.55;cursor:not-allowed}button:focus-visible,select:focus-visible,input:focus-visible,canvas:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none}
+header,.row,.tools,.controls,footer,.status,.title,dialog form{display:flex;align-items:center}
+header,.row,dialog form{justify-content:space-between}
+header{height:74px;padding:0 3vw;background:#101319;border-bottom:1px solid var(--line);gap:10px}
+.title{gap:15px}.logo{width:32px;height:34px;color:var(--hot)}strong{font-size:21px;letter-spacing:-.7px}
+h1{font-size:17px;font-weight:510;letter-spacing:-.4px;color:#c9cdd5;border-left:1px solid #343943;padding-left:22px;margin-left:6px}
+.tools{gap:15px}.tools button,dialog button{font-size:13px;border-radius:8px;padding:10px 14px;color:#d0d5df;font-weight:520}
+#export,dialog button{border:1px solid #3c424c}
+main{display:grid;grid-template-columns: minmax(0,1fr) clamp(350px,30vw,460px)}
+#viewport{min-width:0;min-height:575px;position:relative;isolation:isolate;overflow:hidden;background:#0c121c}
+canvas{display:block;width:100%;height:100%;position:absolute;inset:0;cursor:grab;touch-action:pan-y}canvas:active{cursor:grabbing}
+#viewport:after{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse at 50% 50%,transparent 40%,#05070c50 100%),linear-gradient(0deg,#070b12e3,transparent 23%);z-index:1}
+.overlay{position:absolute;z-index:2;left:4.5%;right:4.5%;pointer-events:none}
+.overlay :is(button,select){pointer-events:auto}
+#identity{top:6%;align-items:flex-start}
+.status,.tag,dt,.micro{font:600 11px var(--mono);letter-spacing:1.45px;text-transform:uppercase}
+.status{color:var(--accent);gap:9px}
+.status:before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor;box-shadow:0 0 11px currentColor}
+#heading{font-weight:550;letter-spacing:-1.6px;font-size:clamp(29px,3vw,49px);line-height:1.18;margin:12px 0 7px}
+#chem{color:#c1c7d0;font:15px var(--mono)}
+#camera{width:39px;height:39px;border-radius:50%;color:#e1e6ef;background:#111720a6;border:1px solid #ffffff36}
+#camera:hover{background:#303845}#camera svg{width:21px;height:21px}
+#transport{bottom:4.5%}.controls{gap:10px}
+.controls :is(button,select){font-size:13px;height:42px;border-radius:10px;background:#1a202aea;border:1px solid #ffffff23;padding:0 15px}
+.controls :is(button,select):hover{background:#343e4a}
+.controls #pause{color:#181511;background:var(--accent);border:none;width:44px}
+.controls #pause:hover{filter:brightness(1.13)}
+.controls #pause svg{fill:currentColor;stroke:none;width:18px;height:18px}
+.controls #reset{padding:0 12px}.controls select{padding:0 7px 0 12px}
+#clock{font:500 15px var(--mono);color:#e8ebf2;display:flex;align-items:center;gap:9px}
+#clock svg{color:#a7afbd}
+#fallback{top:45%;text-align:center;line-height:1.6;padding:14px;background:#161d26;border-radius:12px}
+aside{background:var(--bg);border-left:1px solid var(--line);padding:clamp(21px,2.1vw,36px);display:flex;flex-direction:column;justify-content:space-between;gap:23px}
+h2{font-size:18px;font-weight:580;letter-spacing:-.45px}
+#fuels{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:18px}
+#fuels button{flex-direction:column;gap:8px;padding:13px 1px 11px;border:1px solid #323841;background:#1c2129;border-radius:10px;font-weight:500;font-size:13px}
+#fuels svg{height:24px;width:24px;stroke-width:1.5;color:#b1bac8}
+#fuels button:hover{background:#262e39}#fuels button[aria-pressed=true]{color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,#14181e);border-color:var(--accent)}
+#fuels button[aria-pressed=true] svg{color:inherit}
+#pci{font:12px var(--mono);color:var(--muted)}
+#sliders{display:grid;gap:19px;border-top:1px solid var(--line);padding-top:23px}
+label{display:block;font-weight:450;font-size:14px;color:#e3e6ee}label:has([disabled]){opacity:.45}
+output{font:500 14px var(--mono);color:var(--accent)}
+input[type=range]{--pos:0%;appearance:none;display:block;margin:9px 0 0;width:100%;height:14px;cursor:pointer;background:linear-gradient(to right,var(--accent) var(--pos),#383f49 var(--pos)) center/100% 4px no-repeat}
+input[type=range]::-webkit-slider-thumb{appearance:none;width:13px;height:13px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 3px #15181d}
+input[type=range]::-moz-range-thumb{width:13px;height:13px;border:none;border-radius:50%;background:var(--accent)}
+input[type=range]:disabled{cursor:default}
+#potential{border-top:1px solid var(--line);padding-top:20px;display:grid;gap:12px;font-size:13px;color:var(--muted)}
+#potential b{font:500 14px var(--mono);color:#f5f6fb}
+footer{padding:26px 0 29px;border-top:1px solid var(--line);background:#101318}
+dl{padding:2px 2.8vw;flex:1}
+dl+dl{border-left:1px solid var(--line)}
+dt{color:#a6afbd;font-size:11px;letter-spacing:1px;white-space:nowrap}
+dd{font-size:clamp(22px,2.1vw,35px);letter-spacing:-.9px;white-space:nowrap;font-weight:500;margin-top:8px}
+dd span{font-size:.54em;letter-spacing:0;color:#a6afbd;font-weight:400}
+footer dl:first-child dd,footer dl:first-child dd span{color:var(--accent)}
+dialog{background:var(--bg);border:1px solid #39404c;color:inherit;border-radius:18px;padding:26px;width:min(92vw,650px)}
+dialog::backdrop{background:#000a}dialog p{margin:15px 0 0;font-size:14px;line-height:1.55;color:#c9cdd6}
+table{width:100%;border-collapse:collapse;font-size:14px}td,th{text-align:right;border-bottom:1px solid var(--line);padding:9px 0}td:first-child,th:first-child{text-align:left}
+th{font-size:12px;font-weight:500;color:var(--muted)}dialog h2{font-size:22px}
+@media(min-height:950px) and (min-width:880px){aside{justify-content:center;gap:40px}#sliders{gap:28px}#fuels button{padding:18px 0}}
+@media(max-width:1050px){dl{padding:2px 1.8vw}dt{font-size:10px}#identity{top:4%}#heading{font-size:32px}}
+@media(max-width:880px){body{display:flex;flex-direction:column}main{display:contents}#viewport{order:1;height:clamp(390px,85vw,550px);min-height:0}footer{order:2;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:5px 0 14px;gap:14px 0}aside{order:3;border:0;border-top:1px solid var(--line);padding:22px 4.5%}dl{padding:2px 3.5vw}dl:nth-child(4){border:none}dd{font-size:22px;margin-top:4px}header{height:64px}.title{gap:8px}h1{font-size:14px;padding-left:12px}.tools{gap:4px}.tools button{padding:8px}.tools span{display:none}.logo{width:25px}strong{font-size:18px}#heading{font-size:26px}#fuels{grid-template-columns:repeat(6,1fr)}}
+@media(max-width:570px){#fuels{grid-template-columns:repeat(3,1fr)}#chem{font-size:12px}dt{font-size:9px;letter-spacing:.3px}dd{font-size:20px}#clock{font-size:12px;gap:5px}.controls{gap:6px}.controls :is(button,select){height:36px;font-size:12px;padding:0 9px}.controls #pause{width:38px}.controls #reset{padding:0 9px}.controls select{padding:0 3px}.status{font-size:9px}#heading{font-size:21px;letter-spacing:-.8px;margin-top:7px}#camera{height:34px;width:34px}.controls #toggle svg,#clock svg{display:none}dt{white-space:normal}header strong{display:none}h1{margin:0;padding:0;border:none;font-size:17px}td,th{font-size:11px}dialog{padding:16px}}
+</style>
+<script type="importmap">{"imports":{"three":"../../node_modules/three/build/three.module.js"}}</script>
+</head>
+<body>
+<header>
+<div class="title">
+<svg class="logo" viewBox="0 0 32 36"><path d="M16 2 30 10v16L16 34 2 26V10Z M2 10l14 8 14-8M16 18v16M2 18l14 8 14-8M9 6l14 8"/></svg>
+<strong>this-3d</strong><h1>Studio de combustion</h1>
+</div>
+<div class="tools">
+<button id="info" aria-label="Comparer les combustibles"><svg viewBox="0 0 24 24"><path d="M4 20V10h4v10m2 0V4h4v16m2 0V8h4v12M2 20h20"/></svg><span>Comparer</span></button>
+<button id="export" aria-label="Exporter le bilan CSV"><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg><span>Exporter le bilan</span></button>
+</div>
+</header>
+<main>
+<section id="viewport" aria-label="Simulation 3D">
+<canvas tabindex="0" aria-label="Foyer 3D. Glissez ou utilisez les flèches pour tourner autour du feu."></canvas>
+<div class="overlay row" id="identity"><div><div class="status" id="state" role="status"></div><div id="heading"></div><div id="chem"></div></div>
+<button id="camera" title="Recentrer la caméra" aria-label="Recentrer la caméra"><svg viewBox="0 0 24 24"><path d="M8 3H4v4M16 3h4v4m0 10v4h-4M4 17v4h4"/><circle cx="12" cy="12" r="4"/></svg></button></div>
+<div class="overlay" id="fallback" hidden>WebGL 2 indisponible. Les calculs de combustion restent actifs.</div>
+<div id="transport" class="overlay row">
+<div class="controls">
+<button id="pause" aria-label="Pause"></button>
+<button id="reset" title="Recommencer" aria-label="Recommencer"><svg viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 1.4 7"/></svg></button>
+<button id="toggle">Éteindre</button>
+<select id="speed" aria-label="Vitesse de simulation"><option value="1">× 1</option><option value="5">× 5</option><option value="20">× 20</option><option value="100">× 100</option></select>
+</div>
+<div id="clock"><svg viewBox="0 0 24 24"><circle cx="12" cy="14" r="8"/><path d="M12 10v4l3 2M10 2h4M12 3v2m6 3 2-2"/></svg><time>00:00,0</time></div>
+</div>
+</section>
+<aside>
+<section><div class="row"><h2>Combustible</h2><span id="pci"></span></div>
+<div id="fuels" aria-label="Choix du combustible"></div></section>
+<div id="sliders">
+<label><span class="row">Masse initiale<output for="mass"></output></span><input id="mass" type="range" min="0.05" max="3" value="1" step="0.05"></label>
+<label><span class="row">Humidité<output for="moisture"></output></span><input id="moisture" type="range" min="0" max="60" value="20" step="1"></label>
+<label><span class="row">Débit de combustible sec<output for="feed"></output></span><input id="feed" type="range" min="0.05" max="3" step="0.05" value="1"></label>
+<label><span class="row">Débit d’air<output for="air"></output></span><input id="air" type="range" min="0" max="55" step="0.5" value="16"></label>
+</div>
+<div id="potential">
+<div class="row">Énergie nette de la charge <b id="available"></b></div>
+<div class="row">Air requis pour la charge <b id="needed"></b></div>
+<div class="row">Masse restante <b id="left"></b></div>
+</div>
+</aside>
+</main>
+<footer aria-label="Bilan depuis le début de l’essai">
+<dl><dt>Puissance nette</dt><dd id="power"></dd></dl>
+<dl><dt>Énergie nette</dt><dd id="energy"></dd></dl>
+<dl><dt>Masse sèche brûlée</dt><dd id="burned"></dd></dl>
+<dl><dt>O₂ consommé</dt><dd id="oxygen"></dd></dl>
+<dl><dt>CO₂ produit</dt><dd id="co2"></dd></dl>
+<dl><dt>Vapeur d’eau</dt><dd id="water"></dd></dl>
+</footer>
+<dialog id="compare"><form method="dialog"><h2>Pour 1 kg sec</h2><button>Fermer</button></form>
+<p>Combustion complète en air sec avec 23,2 % d’oxygène en masse. Le pouvoir calorifique inférieur (PCI) suppose une sortie d’eau à l’état de vapeur.</p>
+<table><thead><tr><th>Combustible</th><th>PCI (MJ/kg)</th><th>Air (kg)</th><th>CO₂ (kg)</th><th>H₂O (kg)</th></tr></thead><tbody></tbody></table>
+<p>Le bois est assimilé à la cellulose et le charbon à du carbone. L’humidité est la part d’eau de la masse initiale. La vapeur produite inclut cette humidité. Le séchage consomme 2,5914 MJ par kg d’eau.</p>
+<p>Le débit sec est une consigne illustrative réglée pour chaque foyer. Les flammes sont représentées à des échelles différentes. S’il manque de l’air, seule la fraction alimentée en oxygène brûle. À débit d’air nul, le feu s’éteint et il faut le rallumer. Changer de charge recommence l’essai.</p>
+<p>Les flammes illustrent la puissance. Leur taille et leur couleur ne mesurent ni la température ni le danger. Le modèle ne prédit pas la fumée, le CO, la propagation ou la ventilation d’une pièce.</p>
+</dialog>
+<script type="module" src="./main.mjs"></script>
+</body>
+</html>
