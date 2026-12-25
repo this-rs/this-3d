@@ -24,7 +24,11 @@ fn bounced(roughness: f32, slant: f32) -> vec2<f32> {
   let k = min(vec2<u32>(at), vec2<u32>(14u));
   let t = at - vec2<f32>(k);
   let i = k.x * 16u + k.y;
-  return mix(mix(table[i], table[i + 1u], t.y), mix(table[i + 16u], table[i + 17u], t.y), t.x);
+  return mix(mix(lost(i), lost(i + 1u), t.y), mix(lost(i + 16u), lost(i + 17u), t.y), t.x);
+}
+fn lost(i: u32) -> vec2<f32> {
+  let two = table[i / 2u];
+  return select(two.xy, two.zw, i % 2u == 1u);
 }
 fn schlick(head_on: vec3<f32>, slant: f32) -> vec3<f32> {
   let k = 1.0 - clamp(slant, 0.0, 1.0);
@@ -97,10 +101,4 @@ fn reflected(it: Surface, light: vec3<f32>, nl: f32) -> vec3<f32> {
   let out = nl * sqrt(it.a2 + (1.0 - it.a2) * it.seen * it.seen) + it.seen * sqrt(it.a2 + (1.0 - it.a2) * nl * nl);
   let lobe = facets * 0.5 / max(out, 1e-6);
   return schlick(it.tinted, vh) * it.again * lobe + it.body * (1.0 - schlick(it.clear, vh));
-}
-
-// Light as a screen is told of it.
-fn encoded(light: vec3<f32>) -> vec3<f32> {
-  let v = clamp(light, vec3<f32>(0.0), vec3<f32>(1.0));
-  return select(1.055 * pow(v, vec3<f32>(1.0 / 2.4)) - 0.055, v * 12.92, v <= vec3<f32>(0.0031308));
 }

@@ -1,5 +1,5 @@
-// From what stands in the world to the triangles that are drawn. The tree of each surface is gone down one step after the other,
-// where its error could be seen; what the frame before hid is put off, and looked at again behind what was drawn meanwhile.
+// From what stands in the world to the triangles that are drawn. The tree of each surface is gone down where its error could be seen;
+// what the frame before hid is put off, and looked at again behind what was drawn meanwhile.
 
 // How many there are of something, where they are in the lists, and how many there is room for. It begins as a dispatch does.
 struct Count {
@@ -8,7 +8,8 @@ struct Count {
   first: u32,
   room: u32,
   late: u32,
-  spare: u32,
+  // Whether nobody comes after those that look at these.
+  last: u32,
 }
 struct Tally {
   x: atomic<u32>,
@@ -159,16 +160,18 @@ fn shows(thing: u32, at: u32, error: f32) -> bool {
   return error * scale * view.focal > far;
 }
 
+// What a group has still to look at. It goes down by itself, sixteen nodes at a time and those that it found last first: each of
+// twelve steps leaves no more than seven children of each behind.
+var<workgroup> left: array<vec2<u32>, 1360>;
+var<workgroup> top: atomic<u32>;
+var<workgroup> turn: vec2<u32>;
+// What it finds when it has more than this already is for others, as long as somebody comes after it.
+const ENOUGH = 64u;
+
 // Each node has eight children: more nodes, or clusters.
-@compute @workgroup_size(128)
-fn descend(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) local: u32) {
-  let index = group.x * NODES + local / 8u;
-  if (index >= min(now.many, now.room)) {
-    return;
-  }
-  let item = lists[now.first + index];
+fn look_into(item: vec2<u32>, child: u32, alone: bool) {
   let mesh = mesh_of(things[item.x].mesh);
-  let at = mesh.nodes + (item.y * 8u + local % 8u) * 12u;
+  let at = mesh.nodes + (item.y * 8u + child) * 12u;
   // Where a cluster is chosen is said in one place only, further down: here a little more than that is let through.
   if (!shows(item.x, at + 8u, error_of(mesh.step, words[at + 3u]) * 1.0001)) {
     return;
@@ -179,10 +182,12 @@ fn descend(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_in
     return;
   }
   if ((what >> 31u) == 0u) {
-    if (seen == IN) {
-      go_on(vec2<u32>(item.x, what));
-    } else {
+    if (seen == HIDDEN) {
       put_off(vec2<u32>(item.x, what), NODES);
+    } else if (alone) {
+      left[atomicAdd(&top, 1u)] = vec2<u32>(item.x, what);
+    } else {
+      go_on(vec2<u32>(item.x, what));
     }
     return;
   }
@@ -196,6 +201,38 @@ fn descend(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_in
       if ((to + k) % CLUSTERS == 0u) {
         atomicAdd(&found.x, 1u);
       }
+    }
+  }
+}
+@compute @workgroup_size(128)
+fn descend(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) local: u32) {
+  let index = group.x * NODES + local;
+  if (local < NODES && index < min(now.many, now.room)) {
+    left[local] = lists[now.first + index];
+    atomicAdd(&top, 1u);
+  }
+  // More turns than any tree takes, so that it ends whatever a file says.
+  for (var k = 0u; k < 65536u; k++) {
+    workgroupBarrier();
+    if (local == 0u) {
+      let held = atomicLoad(&top);
+      let many = min(held, NODES);
+      turn = vec2<u32>(held - many, many);
+      atomicStore(&top, held - many);
+    }
+    let own = workgroupUniformLoad(&turn);
+    if (own.y == 0u) {
+      break;
+    }
+    let there = local / 8u < own.y;
+    var item = vec2<u32>(0u);
+    if (there) {
+      item = left[own.x + local / 8u];
+    }
+    // Everybody has read theirs before anybody writes over them.
+    workgroupBarrier();
+    if (there) {
+      look_into(item, local % 8u, now.last == 1u || own.x < ENOUGH);
     }
   }
 }

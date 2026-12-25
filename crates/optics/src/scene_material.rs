@@ -137,10 +137,11 @@ impl Skin {
             let bitmap = || {
                 let (t, strength) = self.relief.as_ref()?;
                 let uv = chart.as_ref()?.uv;
-                let frame = object
-                    .mesh
-                    .as_ref()?
-                    .bitmap_frame(c.patch, tangents, object.rotation)?;
+                let frame =
+                    object
+                        .mesh
+                        .as_ref()?
+                        .bitmap_frame(c.patch, tangents, object.rotation)?;
                 let n = t.at(uv.x, uv.y).0 * 2. - 1.;
                 let side = if back { -1. } else { 1. };
                 let tangent = frame[0] * (n.x * strength);

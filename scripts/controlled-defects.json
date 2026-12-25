@@ -24726,54 +24726,6 @@
    ]
   },
   {
-   "id": "frame-half-a-second-pass",
-   "issue": 390,
-   "why": "A page does not go through what is hidden again to the last pixel.",
-   "file": "web/src/virtual-geometry.js",
-   "find": "else if (step.times === 'pixels') compute.dispatchWorkgroups(Math.ceil(size[0] / step.by), Math.ceil(size[1] / step.by));",
-   "replace": "else if (step.times === 'pixels') compute.dispatchWorkgroups(Math.floor(size[0] / step.by), Math.floor(size[1] / step.by));",
-   "command": [
-    "node",
-    "scripts/virtual-geometry-browser.mjs",
-    "blink"
-   ],
-   "fails": [
-    "blink: view"
-   ]
-  },
-  {
-   "id": "frame-scale-of-one",
-   "issue": 390,
-   "why": "A page tells a thing without how much larger it is.",
-   "file": "web/src/virtual-geometry.js",
-   "find": "new Float32Array(data, at + 100, 1)[0] = thing.scale ?? 1;",
-   "replace": "new Float32Array(data, at + 100, 1)[0] = 1;",
-   "command": [
-    "node",
-    "scripts/virtual-geometry-browser.mjs",
-    "blink"
-   ],
-   "fails": [
-    "clusters that Rust did not choose"
-   ]
-  },
-  {
-   "id": "frame-matter-of-the-first",
-   "issue": 390,
-   "why": "A page makes everything of the first matter.",
-   "file": "web/src/virtual-geometry.js",
-   "find": "u[2] = thing.matter ?? 0;",
-   "replace": "u[2] = 0;",
-   "command": [
-    "node",
-    "scripts/virtual-geometry-browser.mjs",
-    "blink"
-   ],
-   "fails": [
-    "has another light at"
-   ]
-  },
-  {
    "id": "frame-program-of-its-own",
    "issue": 390,
    "why": "A page has a program that is not that of Rust any more.",
@@ -24869,6 +24821,1404 @@
    ],
    "fails": [
     "a file that is none, is cut short or is of another edition is refused by its name"
+   ]
+  },
+  {
+   "id": "shadow-of-where-it-was",
+   "issue": 391,
+   "why": "A thing that moved leaves the shadow that it had where it stood before.",
+   "file": "crates/clusters/gpu/pages.wgsl",
+   "find": "  stir_in(id.y, reach(sun, id.y, own.before, mesh.center, mesh.half));\n",
+   "replace": "",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_shadow_goes_with_what_casts_it_and_is_drawn_again_nowhere_else"
+   ],
+   "fails": [
+    "a_shadow_goes_with_what_casts_it_and_is_drawn_again_nowhere_else"
+   ]
+  },
+  {
+   "id": "shadow-of-where-it-is",
+   "issue": 391,
+   "why": "Where a thing has come to stand it has no shadow.",
+   "file": "crates/clusters/gpu/pages.wgsl",
+   "find": "  stir_in(id.y, reach(sun, id.y, own.now, mesh.center, mesh.half));\n",
+   "replace": "",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_shadow_goes_with_what_casts_it_and_is_drawn_again_nowhere_else"
+   ],
+   "fails": [
+    "a_shadow_goes_with_what_casts_it_and_is_drawn_again_nowhere_else"
+   ]
+  },
+  {
+   "id": "shadow-of-another-sun",
+   "issue": 391,
+   "why": "The pages are kept when the sun goes on.",
+   "file": "crates/clusters/gpu/pages.wgsl",
+   "find": "select(1u, 0u, all(book.sun == view.sun))",
+   "replace": "select(1u, 0u, all(book.sun.w == view.sun.w))",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "the_shadow_of_the_sun_is_where_the_tracer_has_it"
+   ],
+   "fails": [
+    "the_shadow_of_the_sun_is_where_the_tracer_has_it"
+   ]
+  },
+  {
+   "id": "shadow-on-what-casts-it",
+   "issue": 391,
+   "why": "A place is held to the height of its own surface with no slack for the texel: it lies in its own shadow.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "let slack = 1.5 * texel * spot.steep;",
+   "replace": "let slack = 0.0;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "the_shadow_of_the_sun_is_where_the_tracer_has_it"
+   ],
+   "fails": [
+    "the_shadow_of_the_sun_is_where_the_tracer_has_it"
+   ]
+  },
+  {
+   "id": "shadow-that-begins-late",
+   "issue": 391,
+   "why": "A shadow only begins far behind what casts it.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "let slack = 1.5 * texel * spot.steep;",
+   "replace": "let slack = 40.0 * texel * spot.steep;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "the_shadow_of_the_sun_is_where_the_tracer_has_it"
+   ],
+   "fails": [
+    "the_shadow_of_the_sun_is_where_the_tracer_has_it"
+   ]
+  },
+  {
+   "id": "shadow-of-large-texels",
+   "issue": 391,
+   "why": "A pixel looks at a level whose texels are eight times as large as it is.",
+   "file": "crates/clusters/gpu/sun.wgsl",
+   "find": "return u32(clamp(floor(log2(pixel / FINEST)) + f32(coarser)",
+   "replace": "return u32(clamp(floor(log2(pixel / FINEST)) + 3.0 + f32(coarser)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "the_shadow_of_the_sun_is_where_the_tracer_has_it"
+   ],
+   "fails": [
+    "the_shadow_of_the_sun_is_where_the_tracer_has_it"
+   ]
+  },
+  {
+   "id": "shadow-of-the-last-drawn",
+   "issue": 391,
+   "why": "Of a texel the last that was drawn is kept, and not the highest.",
+   "file": "crates/clusters/gpu/burn.wgsl",
+   "find": "atomicMax(&atlas[page * TEXELS + u32(row) * WIDE + u32(x)], select(height_of(h), bitcast<u32>(h), (kind & 2u) != 0u));",
+   "replace": "atomicStore(&atlas[page * TEXELS + u32(row) * WIDE + u32(x)], select(height_of(h), bitcast<u32>(h), (kind & 2u) != 0u));",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "the_shadow_of_the_sun_is_where_the_tracer_has_it"
+   ],
+   "fails": [
+    "the_shadow_of_the_sun_is_where_the_tracer_has_it"
+   ]
+  },
+  {
+   "id": "shadow-over-the-old-one",
+   "issue": 391,
+   "why": "A page is drawn over what was in it before.",
+   "file": "crates/clusters/gpu/burn.wgsl",
+   "find": "atomicStore(&atlas[pages.fresh[group.y] * TEXELS + group.x * 256u + local], 0u);",
+   "replace": "if (group.x > 200u) {\n    atomicStore(&atlas[pages.fresh[group.y] * TEXELS + group.x * 256u + local], 0u);\n  }",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_shadow_goes_with_what_casts_it_and_is_drawn_again_nowhere_else"
+   ],
+   "fails": [
+    "a_shadow_goes_with_what_casts_it_and_is_drawn_again_nowhere_else"
+   ]
+  },
+  {
+   "id": "shadow-with-gaps-in-it",
+   "issue": 391,
+   "why": "A triangle of many rows is left out: a large face casts no shadow.",
+   "file": "crates/clusters/gpu/burn.wgsl",
+   "find": "          large[atomicAdd(&many_large, 1u)] = vec2<u32>(t, half);\n",
+   "replace": "",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "the_edge_of_a_shadow_is_as_soft_as_the_sun_is_wide"
+   ],
+   "fails": [
+    "the_edge_of_a_shadow_is_as_soft_as_the_sun_is_wide"
+   ]
+  },
+  {
+   "id": "shadow-of-half-a-cluster",
+   "issue": 391,
+   "why": "Of a cluster, only the first sixty-four triangles cast a shadow.",
+   "file": "crates/clusters/gpu/burn.wgsl",
+   "find": "for (var t = local; t < triangles_of(own.how); t += 64u) {",
+   "replace": "for (var t = local; t < min(64u, triangles_of(own.how)); t += 64u) {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "the_shadow_of_the_sun_is_where_the_tracer_has_it"
+   ],
+   "fails": [
+    "the_shadow_of_the_sun_is_where_the_tracer_has_it"
+   ]
+  },
+  {
+   "id": "shadow-with-a-sharp-edge",
+   "issue": 391,
+   "why": "The edge of a shadow is sharp, however wide the sun is.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "      soft = clamp(log2(max(wide / (2.0 * texel_of(level)), 1.0)), 0.0, f32(SOFTER));\n",
+   "replace": "",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "the_edge_of_a_shadow_is_as_soft_as_the_sun_is_wide"
+   ],
+   "fails": [
+    "the_edge_of_a_shadow_is_as_soft_as_the_sun_is_wide"
+   ]
+  },
+  {
+   "id": "shadow-as-soft-everywhere",
+   "issue": 391,
+   "why": "An edge is as soft next to what casts it as far from it.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "let wide = view.sun.w * around.z / around.y;",
+   "replace": "let wide = view.sun.w * 1.0;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "the_edge_of_a_shadow_is_as_soft_as_the_sun_is_wide"
+   ],
+   "fails": [
+    "the_edge_of_a_shadow_is_as_soft_as_the_sun_is_wide"
+   ]
+  },
+  {
+   "id": "shadow-lacking-something-kept",
+   "issue": 391,
+   "why": "A page that there was no room to draw whole is kept as it is.",
+   "file": "crates/clusters/gpu/cast.wgsl",
+   "find": "          atomicStore(&book.doubt, 1u);\n          continue;\n",
+   "replace": "          continue;\n",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_there_is_no_room_for_is_named_and_the_rest_is_drawn"
+   ],
+   "fails": [
+    "what_there_is_no_room_for_is_named_and_the_rest_is_drawn"
+   ]
+  },
+  {
+   "id": "shadow-never-coarser",
+   "issue": 391,
+   "why": "Where there is no room for all pages, all is not told coarser: some are never there.",
+   "file": "crates/clusters/gpu/pages.wgsl",
+   "find": "      book.coarser += 1u;",
+   "replace": "      book.coarser += 0u;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_there_is_no_room_for_is_named_and_the_rest_is_drawn"
+   ],
+   "fails": [
+    "what_there_is_no_room_for_is_named_and_the_rest_is_drawn"
+   ]
+  },
+  {
+   "id": "shadow-drawn-each-time",
+   "issue": 391,
+   "why": "What nobody moved is drawn again in each frame.",
+   "file": "crates/clusters/gpu/pages.wgsl",
+   "find": "  if (own.level > 0u && (book.anew & 1u) == 0u) {",
+   "replace": "  if (own.level > 90u && (book.anew & 1u) == 0u) {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_shadow_goes_with_what_casts_it_and_is_drawn_again_nowhere_else"
+   ],
+   "fails": [
+    "a_shadow_goes_with_what_casts_it_and_is_drawn_again_nowhere_else"
+   ]
+  },
+  {
+   "id": "steady-one-place",
+   "issue": 392,
+   "why": "Each frame looks at the middle of its pixels: many of them tell no more than one.",
+   "file": "crates/clusters-gpu/src/lib.rs",
+   "find": "            [halton(place, 2) - 0.5, halton(place, 3) - 0.5]",
+   "replace": "            [0. * halton(place, 2), 0. * halton(place, 3)]",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "after_a_while_a_picture_is_what_many_rays_see"
+   ],
+   "fails": [
+    "after_a_while_a_picture_is_what_many_rays_see"
+   ]
+  },
+  {
+   "id": "steady-short-memory",
+   "issue": 392,
+   "why": "After three frames what was seen is forgotten.",
+   "file": "crates/clusters/gpu/steady.wgsl",
+   "find": "const LONGEST = 32.0;",
+   "replace": "const LONGEST = 2.0;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "after_a_while_a_picture_is_what_many_rays_see"
+   ],
+   "fails": [
+    "after_a_while_a_picture_is_what_many_rays_see"
+   ]
+  },
+  {
+   "id": "steady-aside-not-taken-off",
+   "issue": 392,
+   "why": "That a frame was put aside is taken for a way that everything went.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "  return (at - view.aside.xy) / vec2<f32>(view.size) - then_;",
+   "replace": "  return at / vec2<f32>(view.size) - then_;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "after_a_while_a_picture_is_what_many_rays_see"
+   ],
+   "fails": [
+    "after_a_while_a_picture_is_what_many_rays_see"
+   ]
+  },
+  {
+   "id": "steady-believes-all",
+   "issue": 392,
+   "why": "What was seen before is believed, whatever is seen now.",
+   "file": "crates/clusters/gpu/steady.wgsl",
+   "find": "max(abs(away.z) / half.z, 1.0));",
+   "replace": "max(abs(away.z) / half.z, 1.0)) * 0.0 + 1.0;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_goes_by_leaves_nothing_behind"
+   ],
+   "fails": [
+    "what_goes_by_leaves_nothing_behind"
+   ]
+  },
+  {
+   "id": "steady-shadow-that-lags",
+   "issue": 392,
+   "why": "A shadow that goes on is smoothed as what stands still: it comes too late.",
+   "file": "crates/clusters/gpu/steady.wgsl",
+   "find": "  if (textureLoad(lit, own_, 0).y > 0.0) {",
+   "replace": "  if (textureLoad(lit, own_, 0).y > 2.0) {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_goes_by_leaves_nothing_behind"
+   ],
+   "fails": [
+    "what_goes_by_leaves_nothing_behind"
+   ]
+  },
+  {
+   "id": "steady-thing-that-stands",
+   "issue": 392,
+   "why": "A thing that moves is looked for where it is, and not where it was.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "let moved = gone(at.xy, view.before * vec4<f32>(put(things[it.thing].before, own), 1.0));",
+   "replace": "let moved = gone(at.xy, view.before * vec4<f32>(put(things[it.thing].now, own), 1.0));",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_goes_by_leaves_nothing_behind"
+   ],
+   "fails": [
+    "what_goes_by_leaves_nothing_behind"
+   ]
+  },
+  {
+   "id": "steady-long-on-a-walk",
+   "issue": 392,
+   "why": "On a walk as many frames are kept as where one stands, and each time they are looked up they get softer.",
+   "file": "crates/clusters/gpu/steady.wgsl",
+   "find": "const PASSING = 5.0;",
+   "replace": "const PASSING = 200.0;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_picture_shimmers_less_on_a_walk"
+   ],
+   "fails": [
+    "a_picture_shimmers_less_on_a_walk"
+   ]
+  },
+  {
+   "id": "steady-large-pixels",
+   "issue": 392,
+   "why": "Where less is drawn than the screen has pixels, a pixel stands for all places around it alike.",
+   "file": "crates/clusters/gpu/steady.wgsl",
+   "find": "  return clamp(2.0 - 2.0 * max(off.x, off.y), 0.1, 1.0);",
+   "replace": "  return 1.0;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "after_a_while_a_picture_is_what_many_rays_see"
+   ],
+   "fails": [
+    "after_a_while_a_picture_is_what_many_rays_see"
+   ]
+  },
+  {
+   "id": "steady-through-a-cut",
+   "issue": 392,
+   "why": "That another place is looked at is not heard.",
+   "file": "crates/clusters-gpu/src/lib.rs",
+   "find": "(u32::from(!view.cut && !self.fresh) << 6)",
+   "replace": "(u32::from(!self.fresh) << 6)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "another_place_is_looked_at_anew"
+   ],
+   "fails": [
+    "another_place_is_looked_at_anew"
+   ]
+  },
+  {
+   "id": "steady-past-that-is-never-there",
+   "issue": 392,
+   "why": "A page draws on the same of two each time: the other one, where it looks for what was seen before, stays empty.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "turn = count % 2,",
+   "replace": "turn = 0 * count,",
+   "command": [
+    "node",
+    "scripts/virtual-geometry-browser.mjs",
+    "blink",
+    "--few"
+   ],
+   "fails": [
+    "another picture after some frames"
+   ]
+  },
+  {
+   "id": "steady-aside-upside-down",
+   "issue": 392,
+   "why": "A page puts a frame aside upwards where Rust puts it downwards.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "own.clip[4 * c + 1] -= 2 * aside[1]",
+   "replace": "own.clip[4 * c + 1] += 2 * aside[1]",
+   "command": [
+    "node",
+    "scripts/virtual-geometry-browser.mjs",
+    "blink",
+    "--few"
+   ],
+   "fails": [
+    "another picture after some frames"
+   ]
+  },
+  {
+   "id": "lamp-that-ends-at-once",
+   "issue": 391,
+   "why": "A lamp shines as brightly as ever up to where it ends, and there no more.",
+   "file": "crates/clusters/gpu/lamps.wgsl",
+   "find": "  let end = 1.0 - near * near * near * near;",
+   "replace": "  let end = 1.0;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_lamp_lights_as_that_of_the_tracer"
+   ],
+   "fails": [
+    "a_lamp_lights_as_that_of_the_tracer"
+   ]
+  },
+  {
+   "id": "lamp-cone-with-a-sharp-edge",
+   "issue": 391,
+   "why": "A cone is as bright at its edge as in its middle.",
+   "file": "crates/clusters/gpu/lamps.wgsl",
+   "find": "    share = x * x * (3.0 - 2.0 * x);",
+   "replace": "    share = 1.0;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_lamp_lights_as_that_of_the_tracer"
+   ],
+   "fails": [
+    "a_lamp_lights_as_that_of_the_tracer"
+   ]
+  },
+  {
+   "id": "lamp-that-fades-by-the-square",
+   "issue": 391,
+   "why": "How a lamp fades is not asked: it is by the square of how far.",
+   "file": "crates/clusters/gpu/lamps.wgsl",
+   "find": "max(pow(far, lamp.decay), 0.01)",
+   "replace": "max(pow(far, 2.0), 0.01)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_lamp_lights_as_that_of_the_tracer"
+   ],
+   "fails": [
+    "a_lamp_lights_as_that_of_the_tracer"
+   ]
+  },
+  {
+   "id": "lamp-left-out-near-its-end",
+   "issue": 391,
+   "why": "A part of the view that a lamp only just reaches is told that it does not.",
+   "file": "crates/clusters/gpu/share.wgsl",
+   "find": "if (dot(off, off) <= lamp.reach * lamp.reach) {",
+   "replace": "if (dot(off, off) <= 0.7 * lamp.reach * lamp.reach) {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "no_lamp_that_reaches_a_place_is_left_out"
+   ],
+   "fails": [
+    "no_lamp_that_reaches_a_place_is_left_out"
+   ]
+  },
+  {
+   "id": "lamps-of-the-first-word",
+   "issue": 391,
+   "why": "Only the first thirty-two lamps are looked at where something is lit.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "    for (var w = 0u; w * 32u < lamp_count(); w++) {",
+   "replace": "    for (var w = 0u; w < 1u; w++) {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "no_lamp_that_reaches_a_place_is_left_out"
+   ],
+   "fails": [
+    "no_lamp_that_reaches_a_place_is_left_out"
+   ]
+  },
+  {
+   "id": "lamp-shadow-that-stays",
+   "issue": 391,
+   "why": "A lamp goes on, and its shadow is kept from where it stood.",
+   "file": "crates/clusters/gpu/pages.wgsl",
+   "find": "(lamp_of(k).flags & (CASTS | MOVED)) == CASTS) {\n    let block",
+   "replace": "(lamp_of(k).flags & CASTS) == CASTS) {\n    let block",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "the_shadows_of_lamps_go_with_them_and_with_what_moves"
+   ],
+   "fails": [
+    "the_shadows_of_lamps_go_with_them_and_with_what_moves"
+   ]
+  },
+  {
+   "id": "lamp-shadow-of-what-has-gone",
+   "issue": 391,
+   "why": "A thing goes on, and the shadow that a lamp gave it stays where it was.",
+   "file": "crates/clusters/gpu/pages.wgsl",
+   "find": "reach_of_lamp(lamp, face, level, own.before, mesh.center, mesh.half)",
+   "replace": "vec4<i32>(1, 1, 0, 0)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "the_shadows_of_lamps_go_with_them_and_with_what_moves"
+   ],
+   "fails": [
+    "the_shadows_of_lamps_go_with_them_and_with_what_moves"
+   ]
+  },
+  {
+   "id": "lamp-shadow-on-what-casts-it",
+   "issue": 391,
+   "why": "A place is held to the depth of its own surface with no slack for the texel.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "let slack = nook.near * nook.near * 1.5 * texel * nook.steep;",
+   "replace": "let slack = 0.0;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "the_shadow_of_a_lamp_is_where_no_way_leads_to_it"
+   ],
+   "fails": [
+    "the_shadow_of_a_lamp_is_where_no_way_leads_to_it"
+   ]
+  },
+  {
+   "id": "lamp-shadow-of-the-wrong-face",
+   "issue": 391,
+   "why": "What a lamp sees behind it is looked for in front of it.",
+   "file": "crates/clusters/gpu/lamps.wgsl",
+   "find": "  return select(5u, 4u, way.z > 0.0);",
+   "replace": "  return 4u;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "the_shadow_of_a_lamp_is_where_no_way_leads_to_it"
+   ],
+   "fails": [
+    "the_shadow_of_a_lamp_is_where_no_way_leads_to_it"
+   ]
+  },
+  {
+   "id": "lamp-triangle-behind-it",
+   "issue": 391,
+   "why": "Of a triangle that begins behind a lamp nothing is drawn.",
+   "file": "crates/clusters/gpu/burn.wgsl",
+   "find": "    if (all(near)) {",
+   "replace": "    if (any(near)) {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_floor_of_two_triangles_lies_all_around_a_lamp"
+   ],
+   "fails": [
+    "a_floor_of_two_triangles_lies_all_around_a_lamp"
+   ]
+  },
+  {
+   "id": "lamp-half-a-triangle",
+   "issue": 391,
+   "why": "Of what is left of a triangle with one corner behind a lamp only the first half is drawn.",
+   "file": "crates/clusters/gpu/burn.wgsl",
+   "find": "half < select(1u, 2u, is_cut(own, cast_.kind, t))",
+   "replace": "half < 1u",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_floor_of_two_triangles_lies_all_around_a_lamp"
+   ],
+   "fails": [
+    "a_floor_of_two_triangles_lies_all_around_a_lamp"
+   ]
+  },
+  {
+   "id": "lamp-shadow-with-a-sharp-edge",
+   "issue": 391,
+   "why": "The edge of a shadow is sharp, however wide what shines is.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "      soft = clamp(log2(max(wide * texels_of_lamp(level) / (4.0 * at.z), 1.0)), 0.0, search - f32(level));\n",
+   "replace": "",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_floor_of_two_triangles_lies_all_around_a_lamp"
+   ],
+   "fails": [
+    "a_floor_of_two_triangles_lies_all_around_a_lamp"
+   ]
+  },
+  {
+   "id": "shadow-too-much-each-time",
+   "issue": 391,
+   "why": "What a frame had no room for is asked of the next one as a whole, again and again.",
+   "file": "crates/clusters/gpu/pages.wgsl",
+   "find": "max(min(atomicLoad(&book.taken), book.most) / 2u, 1u), short);",
+   "replace": "next.room, short);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_is_too_much_for_a_frame_is_there_after_some"
+   ],
+   "fails": [
+    "what_is_too_much_for_a_frame_is_there_after_some"
+   ]
+  },
+  {
+   "id": "shadow-torn-and-kept",
+   "issue": 391,
+   "why": "A page that a frame had no room to draw whole is kept as it is.",
+   "file": "crates/clusters/gpu/pages.wgsl",
+   "find": "    if ((book.anew & 4u) != 0u && own.level > 0u) {",
+   "replace": "    if ((book.anew & 8u) != 0u && own.level > 0u) {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_is_too_much_for_a_frame_is_there_after_some"
+   ],
+   "fails": [
+    "what_is_too_much_for_a_frame_is_there_after_some"
+   ]
+  },
+  {
+   "id": "air-fog-before-the-sky",
+   "issue": 392,
+   "why": "The fog lies before the sky too.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "select(sky_light(normalize(way_of(at.xy)), 1.0),",
+   "replace": "select(past_fog(sky_light(normalize(way_of(at.xy)), 1.0), 100.0),",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_is_beyond_and_before_things_is_as_the_tracer_has_it"
+   ],
+   "fails": [
+    "what_is_beyond_and_before_things_is_as_the_tracer_has_it"
+   ]
+  },
+  {
+   "id": "air-sky-of-one-way",
+   "issue": 392,
+   "why": "The sky is looked at straight ahead, wherever a pixel is.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "select(sky_light(normalize(way_of(at.xy)), 1.0),",
+   "replace": "select(sky_light(normalize(way_of(0.5 * vec2<f32>(view.size))), 1.0),",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_is_beyond_and_before_things_is_as_the_tracer_has_it"
+   ],
+   "fails": [
+    "what_is_beyond_and_before_things_is_as_the_tracer_has_it"
+   ]
+  },
+  {
+   "id": "air-fog-by-the-distance",
+   "issue": 392,
+   "why": "A fog thickens by how far something is, and not by the square of that.",
+   "file": "crates/clusters/gpu/air.wgsl",
+   "find": "1.0 - exp(-thick * thick)",
+   "replace": "1.0 - exp(-thick)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_is_beyond_and_before_things_is_as_the_tracer_has_it"
+   ],
+   "fails": [
+    "what_is_beyond_and_before_things_is_as_the_tracer_has_it"
+   ]
+  },
+  {
+   "id": "air-tone-as-dark-as-its-source",
+   "issue": 392,
+   "why": "The curve of the film is not made as bright as the page has it.",
+   "file": "crates/clusters/gpu/show.wgsl",
+   "find": "  let v = c / 0.6 * mat3x3",
+   "replace": "  let v = c * mat3x3",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_is_beyond_and_before_things_is_as_the_tracer_has_it"
+   ],
+   "fails": [
+    "what_is_beyond_and_before_things_is_as_the_tracer_has_it"
+   ]
+  },
+  {
+   "id": "air-haze-of-a-clear-day",
+   "issue": 392,
+   "why": "A page tells of no haze in the sky, whatever is asked.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "(sky.turbidity ?? 2)",
+   "replace": "2",
+   "command": [
+    "node",
+    "scripts/virtual-geometry-browser.mjs",
+    "blink",
+    "--few"
+   ],
+   "fails": [
+    "another picture after some frames"
+   ]
+  },
+  {
+   "id": "steady-nine-of-another-place",
+   "issue": 392,
+   "why": "Where fewer pixels are drawn, what nine of them tell is asked of the wrong ones.",
+   "file": "crates/clusters/gpu/around.wgsl",
+   "find": "  let own = vec2<i32>(at.xy);",
+   "replace": "  let own = vec2<i32>(at.xy) + vec2<i32>(4, 0);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "after_a_while_a_picture_is_what_many_rays_see"
+   ],
+   "fails": [
+    "after_a_while_a_picture_is_what_many_rays_see"
+   ]
+  },
+  {
+   "id": "shadow-with-light-where-walls-meet",
+   "issue": 391,
+   "why": "Where two walls meet, what lies beyond one of them counts as if it were more of it.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "  let lit = (marks.x & marks.y) != 0u || (marks.x == 0u && !grazed);",
+   "replace": "  let lit = true;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "nothing_shines_through_where_walls_meet"
+   ],
+   "fails": [
+    "nothing_shines_through_where_walls_meet"
+   ]
+  },
+  {
+   "id": "shadow-with-light-along-a-line",
+   "issue": 391,
+   "why": "Where the top of a ceiling comes through the plane of a wall, that line counts as more of the wall.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "select(0u, others, (pairs & (pairs >> 4u)) != 0u)",
+   "replace": "others",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "nothing_shines_through_where_walls_meet"
+   ],
+   "fails": [
+    "nothing_shines_through_where_walls_meet"
+   ]
+  },
+  {
+   "id": "shadow-as-loose-on-a-wall-as-on-a-hill",
+   "issue": 391,
+   "why": "What is told exactly is held to its shadow as loosely as what is told by coarser clusters.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "  return min(1.5 * texel, 2.0 * rough + 0.01 * texel + 2e-5);",
+   "replace": "  return 1.5 * texel;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "nothing_shines_through_where_walls_meet"
+   ],
+   "fails": [
+    "nothing_shines_through_where_walls_meet"
+   ]
+  },
+  {
+   "id": "shadow-held-too-tightly-beside-a-face",
+   "issue": 391,
+   "why": "What stands up beside a face in the light darkens it.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "  let loose = select(0u, ~marks.x, lit);",
+   "replace": "  let loose = 0u;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_has_few_triangles_is_in_the_light_where_nothing_stands_in_its_way"
+   ],
+   "fails": [
+    "what_has_few_triangles_is_in_the_light_where_nothing_stands_in_its_way"
+   ]
+  },
+  {
+   "id": "page-where-all-is-exact",
+   "issue": 391,
+   "why": "A page takes every surface as if none of its clusters were off.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "table[2 * k + 1] = Math.max(table[2 * k + 1], file.words[at] & 0xffff);",
+   "replace": "table[2 * k + 1] = 0;",
+   "command": [
+    "node",
+    "scripts/virtual-geometry-browser.mjs",
+    "blink",
+    "--few"
+   ],
+   "fails": [
+    "the same triangle has another light at"
+   ]
+  },
+  {
+   "id": "frame-scale-of-one",
+   "issue": 390,
+   "why": "A page tells a thing without how much larger it is.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "f[25] = thing.scale ?? 1;",
+   "replace": "f[25] = 1;",
+   "command": [
+    "node",
+    "scripts/virtual-geometry-browser.mjs",
+    "blink",
+    "--few"
+   ],
+   "fails": [
+    "clusters that Rust did not choose"
+   ]
+  },
+  {
+   "id": "frame-matter-of-the-first",
+   "issue": 390,
+   "why": "A page makes everything of the first matter.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "u[26] = thing.matter ?? 0;",
+   "replace": "u[26] = 0;",
+   "command": [
+    "node",
+    "scripts/virtual-geometry-browser.mjs",
+    "blink",
+    "--few"
+   ],
+   "fails": [
+    "has another light at"
+   ]
+  },
+  {
+   "id": "frame-half-a-second-pass",
+   "issue": 390,
+   "why": "A page does not go through what is hidden again to the last pixel.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "else if (step.times === 'pixels') compute.dispatchWorkgroups(Math.ceil(size[0] / step.by), Math.ceil(size[1] / step.by));",
+   "replace": "else if (step.times === 'pixels') compute.dispatchWorkgroups(Math.floor(size[0] / step.by), Math.floor(size[1] / step.by));",
+   "command": [
+    "node",
+    "scripts/virtual-geometry-browser.mjs",
+    "blink",
+    "--few"
+   ],
+   "fails": [
+    "blink: view"
+   ]
+  },
+  {
+   "id": "shadow-of-an-inside-that-another-has",
+   "issue": 391,
+   "why": "Whether a surface has an inside is read where another word of the table is.",
+   "file": "crates/clusters/gpu/common.wgsl",
+   "find": "words[at + 23u] == 1u);",
+   "replace": "words[words[k] + 23u] == 1u);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_shadow_is_that_of_what_casts_it_whichever_surface_that_is"
+   ],
+   "fails": [
+    "a_shadow_is_that_of_what_casts_it_whichever_surface_that_is"
+   ]
+  },
+  {
+   "id": "shadow-of-a-card-from-its-front-alone",
+   "issue": 391,
+   "why": "A card casts no shadow when its back is to what shines.",
+   "file": "crates/clusters/gpu/cast.wgsl",
+   "find": "let kind = select(0u, 1u, mesh.closed)",
+   "replace": "let kind = 1u",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_shadow_is_that_of_what_casts_it_whichever_surface_that_is"
+   ],
+   "fails": [
+    "a_shadow_is_that_of_what_casts_it_whichever_surface_that_is"
+   ]
+  },
+  {
+   "id": "shadow-of-a-card-left-out-from-behind",
+   "issue": 391,
+   "why": "What has no inside is left out of a shadow when it looks away from what shines.",
+   "file": "crates/clusters/gpu/cast.wgsl",
+   "find": "if (mesh.closed && cone.w < 1.0)",
+   "replace": "if (cone.w < 1.0)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_shadow_is_that_of_what_casts_it_whichever_surface_that_is"
+   ],
+   "fails": [
+    "a_shadow_is_that_of_what_casts_it_whichever_surface_that_is"
+   ]
+  },
+  {
+   "id": "shadow-pages-over-one-another",
+   "issue": 391,
+   "why": "From the thirty-third on, the pages of the shadows lie where the first ones do.",
+   "file": "crates/clusters/gpu/sun.wgsl",
+   "find": "  return vec2<u32>(page % SHEET, page / SHEET) * WIDE;",
+   "replace": "  return vec2<u32>(page % SHEET, 0u) * WIDE;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_shadow_is_that_of_what_casts_it_whichever_surface_that_is"
+   ],
+   "fails": [
+    "a_shadow_is_that_of_what_casts_it_whichever_surface_that_is"
+   ]
+  },
+  {
+   "id": "shadow-square-upside-down",
+   "issue": 391,
+   "why": "Four texels that are read at once are taken in another order than they come in.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "  return vec4<f32>(1.0, 1.0, 0.0, 0.0) + f32(2u * (k >> 1u));",
+   "replace": "  return vec4<f32>(0.0, 0.0, 1.0, 1.0) + f32(2u * (k >> 1u));",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_has_few_triangles_is_in_the_light_where_nothing_stands_in_its_way"
+   ],
+   "fails": [
+    "what_has_few_triangles_is_in_the_light_where_nothing_stands_in_its_way"
+   ]
+  },
+  {
+   "id": "shadow-pages-that-stay-behind",
+   "issue": 391,
+   "why": "What is drawn afresh does not get to where a pixel looks it up.",
+   "file": "crates/clusters/gpu/burn.wgsl",
+   "find": "  let page = pages.fresh[group.y];\n  let at = group.x * 256u + local;\n",
+   "replace": "  let page = pages.fresh[group.y];\n  let at = group.x * 256u + local;\n  if (view.count > 1u) {\n    return;\n  }\n",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "the_shadows_of_lamps_go_with_them_and_with_what_moves"
+   ],
+   "fails": [
+    "the_shadows_of_lamps_go_with_them_and_with_what_moves"
+   ]
+  },
+  {
+   "id": "page-more-pages-than-a-texture-holds",
+   "issue": 391,
+   "why": "A page asks for more pages of the shadow than one texture holds, and finds out from the device.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "  if (held.pages > MOST_PAGES) throw",
+   "replace": "  if (held.pages > 1e9) throw",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "more room than there can be is refused before any of the device is touched"
+   ]
+  },
+  {
+   "id": "more-pages-than-a-texture-holds",
+   "issue": 391,
+   "why": "More pages of the shadow are asked for than one texture holds, and only the device says so.",
+   "file": "crates/clusters-gpu/src/lib.rs",
+   "find": "        if rooms.pages > MOST_PAGES {",
+   "replace": "        if rooms.pages > 1 << 30 {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "more_room_than_there_can_be_is_refused"
+   ],
+   "fails": [
+    "more_room_than_there_can_be_is_refused"
+   ]
+  },
+  {
+   "id": "shadow-loose-where-it-is-lit-as-round",
+   "issue": 391,
+   "why": "A wall that is lit as if it were round is taken for a small piece of something round, and its shadow is as loose.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "  let seen_as = own_of(face.world, point, part, off_by(mesh.step, mesh.rough) * things[it.thing].scale);",
+   "replace": "  var seen_as = own_of(face.world, point, part, off_by(mesh.step, mesh.rough) * things[it.thing].scale);\n  if (dot(normal, seen_as.across) < 0.9999) {\n    seen_as.narrow = 0.0;\n  }",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "nothing_shines_through_where_walls_meet_that_are_lit_as_if_they_were_round"
+   ],
+   "fails": [
+    "nothing_shines_through_where_walls_meet_that_are_lit_as_if_they_were_round"
    ]
   },
   {

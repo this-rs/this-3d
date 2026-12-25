@@ -2,11 +2,56 @@
 //! pixel, which clusters were drawn, and what was counted. `cargo run --release --example frames -- scene.json folder`.
 use serde_json::{Value, json};
 use std::{fs, path::Path};
-use this_3d_clusters_gpu::{Drawing, Matter, Rooms, Thing, View, pixels, read, wait};
+use this_3d_clusters_gpu::{
+    Cone, Drawing, Environment, Fog, Lamp, Matter, Rooms, Sky, Thing, Tone, View, pixels, read,
+    wait,
+};
 
 fn numbers<const N: usize>(from: &Value) -> [f32; N] {
     let list = from.as_array().expect("a list of numbers");
     std::array::from_fn(|k| list[k].as_f64().expect("a number") as f32)
+}
+
+/// As a scene has it, with colours that are light as it is.
+fn environment(told: &Value) -> Environment {
+    let one = |from: &Value, none: f32| from.as_f64().map_or(none, |x| x as f32);
+    let (sky, fog) = (&told["sky"], &told["fog"]);
+    Environment {
+        sky: match sky["mode"].as_str() {
+            Some("gradient") => Sky::Gradient {
+                zenith: numbers(&sky["zenith"]),
+                horizon: numbers(&sky["horizon"]),
+                ground: numbers(sky.get("ground").unwrap_or(&sky["horizon"])),
+            },
+            Some("procedural") => Sky::Day {
+                sun_direction: numbers(&sky["sunDirection"]),
+                sun_intensity: one(&sky["sunIntensity"], 1.),
+                turbidity: one(&sky["turbidity"], 2.),
+            },
+            _ => Sky::Behind,
+        },
+        fog: match fog["mode"].as_str() {
+            Some("linear") => Fog::Linear {
+                color: numbers(&fog["color"]),
+                near: one(&fog["near"], 0.),
+                far: one(&fog["far"], 1.),
+            },
+            Some("exp2") => Fog::Dense {
+                color: numbers(&fog["color"]),
+                density: one(&fog["density"], 0.),
+            },
+            _ => Fog::None,
+        },
+        exposure: one(&told["exposure"], 1.),
+        tone: match told["toneMapping"].as_str() {
+            Some("linear") => Tone::Linear,
+            Some("reinhard") => Tone::Reinhard,
+            Some("aces") => Tone::Aces,
+            Some("neutral") => Tone::Neutral,
+            Some("agx") => Tone::Agx,
+            _ => Tone::None,
+        },
+    }
 }
 
 fn main() {
@@ -44,11 +89,14 @@ fn main() {
         .collect();
     let list: Vec<&[u32]> = surfaces.iter().map(Vec::as_slice).collect();
     let format = wgpu::TextureFormat::Rgba8Unorm;
-    let mut drawing =
-        Drawing::new(&device, &queue, &list, format, Rooms::default()).expect("surfaces");
+    let none = Rooms::default();
+    let rooms = Rooms {
+        clusters: (scene["rooms"]["clusters"].as_u64()).map_or(none.clusters, |x| x as u32),
+        ..none
+    };
+    let mut drawing = Drawing::new(&device, &queue, &list, format, rooms).expect("surfaces");
     let size = |name: &str| scene[name].as_u64().expect("a size") as u32;
     let (width, height) = (size("width"), size("height"));
-    drawing.resize(&device, width, height);
     let things: Vec<Thing> = scene["things"]
         .as_array()
         .expect("things")
@@ -56,7 +104,7 @@ fn main() {
         .map(|thing| Thing {
             surface: thing["surface"].as_u64().expect("a surface") as u32,
             rows: numbers(&thing["rows"]),
-            before: numbers(thing.get("before").unwrap_or(&thing["rows"])),
+            before: thing.get("before").map(numbers),
             scale: thing["scale"].as_f64().unwrap_or(1.) as f32,
             matter: thing["matter"].as_u64().unwrap_or(0) as u32,
         })
@@ -81,6 +129,30 @@ fn main() {
     if !matters.is_empty() {
         drawing.make(&device, &queue, &matters);
     }
+    let lamps: Vec<Lamp> = scene["lamps"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .map(|own| {
+            let one = |name: &str, none: f32| own[name].as_f64().map_or(none, |x| x as f32);
+            let none = Lamp::default();
+            Lamp {
+                position: numbers(&own["position"]),
+                color: own.get("color").map_or(none.color, numbers),
+                intensity: one("intensity", none.intensity),
+                distance: one("distance", none.distance),
+                decay: one("decay", none.decay),
+                cone: own.get("direction").map(|direction| Cone {
+                    direction: numbers(direction),
+                    angle: one("angle", 45.),
+                    penumbra: one("penumbra", 0.),
+                }),
+                radius: one("radius", none.radius),
+                casts_shadow: own["castsShadow"].as_bool().unwrap_or(none.casts_shadow),
+            }
+        })
+        .collect();
+    drawing.shine(&queue, &lamps);
     let screen = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("screen"),
         size: wgpu::Extent3d {
@@ -97,27 +169,34 @@ fn main() {
         texture_binding_view_dimension: None,
     });
     let target = screen.create_view(&wgpu::TextureViewDescriptor::default());
-    let mut before: Option<[f32; 16]> = None;
     let mut told = Vec::new();
     fs::create_dir_all(to).expect("a folder");
     for (k, view) in scene["views"].as_array().expect("views").iter().enumerate() {
+        let share = view.get("share").and_then(Value::as_f64).unwrap_or(1.);
+        drawing.resize(&device, width, height, share);
         let clip = numbers(&view["clip"]);
         let own = View {
             clip,
-            before: before.unwrap_or(clip),
+            before: None,
             eye: numbers(&view["eye"]),
             focal: view["focal"].as_f64().expect("a focal") as f32,
             near: view["near"].as_f64().expect("a near") as f32,
             fast: view.get("fast").and_then(Value::as_bool).unwrap_or(true),
             fine: view.get("fine").and_then(Value::as_bool).unwrap_or(true),
+            shadow: view.get("shadow").and_then(Value::as_bool).unwrap_or(true),
+            steady: view.get("steady").and_then(Value::as_bool).unwrap_or(false),
+            cut: view.get("cut").and_then(Value::as_bool).unwrap_or(false),
             show: view.get("show").and_then(Value::as_u64).unwrap_or(0) as u32,
             sun: numbers(&scene["light"]["sun"]),
             sunlight: numbers(&scene["light"]["sunlight"]),
             above: numbers(&scene["light"]["above"]),
             below: numbers(&scene["light"]["below"]),
             behind: numbers(&scene["light"]["behind"]),
+            environment: environment(
+                view.get("environment")
+                    .unwrap_or(&scene["light"]["environment"]),
+            ),
         };
-        before = Some(clip);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         drawing.draw(&device, &queue, &mut encoder, &own, &target, |_| None);
         queue.submit([encoder.finish()]);
@@ -158,7 +237,7 @@ fn main() {
         fs::write(to.join(format!("{k}.drawn")), chosen).expect("a place to write");
         told.push(
             json!({"nodes": counted.nodes, "clusters": counted.clusters, "late": counted.late,
-            "visible": counted.visible, "triangles": counted.triangles, "short": counted.short}),
+            "visible": counted.visible, "triangles": counted.triangles, "shadow": counted.shadow, "waiting": counted.waiting, "short": counted.short}),
         );
     }
     let told = json!({"name": name, "views": told});

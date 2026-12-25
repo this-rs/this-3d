@@ -124,27 +124,32 @@ fn ground(x: f32, z: f32) -> f32 {
         + (one(x, z - SIDE) * (1. - a) + one(x - SIDE, z - SIDE) * a) * b
 }
 
-/// A tile of it, and how it is lit: as the ground is there, whichever tile tells of it.
+/// A tile of it of `n` squares a side, and how it is lit: as the ground is there, whichever tile tells of it. It goes on a little
+/// under the next one, for each is told with as many triangles as it takes, and the one beside it with others.
 fn land(n: usize) -> (Vec<P>, Vec<P>, Vec<[u32; 3]>) {
+    let over = (n / 100).max(1);
+    let own = n - 2 * over;
+    let step = SIDE / own as f32;
+    // The same numbers for the same place, whichever tile it is of.
+    let high: Vec<f32> = (0..own * own)
+        .map(|k| ground((k % own) as f32 * step, (k / own) as f32 * step))
+        .collect();
+    let high = |x: usize, z: usize| high[z % own * own + x % own];
     let (mut p, mut lit) = (
         Vec::with_capacity((n + 1) * (n + 1)),
         Vec::with_capacity((n + 1) * (n + 1)),
     );
     for z in 0..=n {
         for x in 0..=n {
-            // Its edges are told by the same numbers, for the next tile of it meets them there.
-            let at = |k: usize| k as f32 / n as f32 * SIDE;
-            p.push([at(x), ground(at(x % n), at(z % n)), at(z)]);
-        }
-    }
-    for z in 0..=n {
-        for x in 0..=n {
-            let high = |x: usize, z: usize| p[z % n * (n + 1) + x % n][1];
-            let across = 2. * SIDE / n as f32;
+            // Counted from one tile before, so that nothing is less than nought.
+            let (u, v) = (x + own - over, z + own - over);
+            let at = |k: usize| (k as f32 - own as f32) * step;
+            p.push([at(u), high(u, v), at(v)]);
             let slope = [
-                high(x + 1, z) - high(x + n - 1, z),
-                high(x, z + 1) - high(x, z + n - 1),
+                high(u + 1, v) - high(u - 1, v),
+                high(u, v + 1) - high(u, v - 1),
             ];
+            let across = 2. * step;
             let long = (slope[0] * slope[0] + across * across + slope[1] * slope[1]).sqrt();
             lit.push([-slope[0] / long, across / long, -slope[1] / long]);
         }
@@ -153,25 +158,6 @@ fn land(n: usize) -> (Vec<P>, Vec<P>, Vec<[u32; 3]>) {
     quads(&mut t, 0, n as u32);
     for corners in &mut t {
         corners.swap(1, 2);
-    }
-    // A hem that hangs from its edges: each tile is told with as many triangles as it takes, and the one beside it with others.
-    let w = n as u32 + 1;
-    let edge: Vec<u32> = (0..w - 1)
-        .chain((0..w - 1).map(|k| k * w + w - 1))
-        .chain((0..w - 1).map(|k| w * w - 1 - k))
-        .chain((0..w - 1).map(|k| (w - 1 - k) * w))
-        .collect();
-    let from = p.len() as u32;
-    for &v in &edge {
-        let [x, y, z] = p[v as usize];
-        p.push([x, y - 0.25, z]);
-        lit.push(lit[v as usize]);
-    }
-    let many = edge.len() as u32;
-    for k in 0..many {
-        let (a, b) = (edge[k as usize], edge[((k + 1) % many) as usize]);
-        t.push([a, b, from + (k + 1) % many]);
-        t.push([a, from + (k + 1) % many, from + k]);
     }
     (p, lit, t)
 }

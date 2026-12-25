@@ -2,7 +2,7 @@
 //! programs as `web/examples/billion`. `cargo run --release --example field_cost -- folder [steps]`
 use serde_json::Value;
 use std::{fs, path::Path, time::Instant};
-use this_3d_clusters_gpu::{Drawing, Rooms, Thing, View, read, wait};
+use this_3d_clusters_gpu::{Drawing, Environment, Lamp, Rooms, Thing, View, read, wait};
 
 type P = [f32; 3];
 fn dot(a: P, b: P) -> f32 {
@@ -36,19 +36,88 @@ fn view(eye: P, at: P, width: u32, height: u32) -> View {
     let clip = std::array::from_fn(|k| rows[k % 4][k / 4]);
     View {
         clip,
-        before: clip,
+        before: None,
         eye,
         focal: tall * height as f32 / 2.,
         near,
         fast: true,
         fine: true,
+        shadow: true,
+        steady: false,
+        cut: false,
         show: 0,
         sun: [0.42, 0.62, 0.66, 0.],
         sunlight: [1.15, 1.02, 0.84, 0.],
         above: [0.30, 0.38, 0.52, 0.],
         below: [0.13, 0.11, 0.09, 0.],
         behind: [0.30, 0.38, 0.52, 0.],
+        environment: Environment::default(),
     }
+}
+
+/// One way of walking through it.
+#[derive(Clone, Copy)]
+struct Asked {
+    name: &'static str,
+    size: [u32; 2],
+    share: f64,
+    error: f32,
+    seconds: f32,
+    shadow: bool,
+    steady: bool,
+    lamps: usize,
+}
+impl Asked {
+    /// What is seen from there. With lamps it is night, as in `web/examples/billion/main.js`.
+    fn view(&self, eye: P, at: P) -> View {
+        let mut view = view(eye, at, self.size[0], self.size[1]);
+        view.focal /= self.error;
+        view.shadow = self.shadow;
+        view.steady = self.steady;
+        if self.lamps > 0 {
+            view.sun = [-0.88, 0.385, -0.275, 0.00465];
+            view.sunlight = [0.012, 0.016, 0.03, 0.];
+            view.above = [0.006, 0.009, 0.018, 0.];
+            view.below = [0.002, 0.002, 0.003, 0.];
+            view.behind = view.above;
+        }
+        view
+    }
+}
+/// The lamps along the walk that the page has there.
+fn lamps_of(walk: &[P], many: usize) -> Vec<Lamp> {
+    let mut seed = 7_u64;
+    let mut chance = |a: f64, b: f64| {
+        seed = seed * 48271 % 2_147_483_647;
+        a + (b - a) * seed as f64 / 2_147_483_647.
+    };
+    let colours = [
+        [1., 0.6, 0.28],
+        [1., 0.72, 0.42],
+        [0.45, 0.68, 1.],
+        [1., 0.35, 0.2],
+        [0.5, 1., 0.75],
+    ];
+    (0..many)
+        .map(|k| {
+            let at = (k as f64 + chance(0., 1.)) / many as f64 * (walk.len() - 1) as f64;
+            let place = walk[at as usize];
+            let color = colours[chance(0., 5.) as usize];
+            let off = [chance(-9., 9.), chance(0., 1.9) - 1.2, chance(-1., 1.)];
+            let position = [0, 1, 2].map(|i| place[i] + off[i] as f32);
+            // Where in its swing it is, which only the page asks for.
+            chance(0., 1.);
+            Lamp {
+                position,
+                color,
+                intensity: chance(6., 14.) as f32,
+                distance: chance(5., 8.) as f32,
+                radius: 0.03,
+                casts_shadow: true,
+                ..Lamp::default()
+            }
+        })
+        .collect()
 }
 
 fn step(walk: &[P], share: f32) -> (P, P) {
@@ -76,12 +145,47 @@ fn step(walk: &[P], share: f32) -> (P, P) {
     )
 }
 
+fn screen_of(
+    device: &wgpu::Device,
+    width: u32,
+    height: u32,
+    format: wgpu::TextureFormat,
+) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("screen"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    })
+}
+/// Until what was given last is done, or something before it.
+fn wait_for(device: &wgpu::Device, what: Option<wgpu::SubmissionIndex>) {
+    let poll = what.map_or(wgpu::PollType::wait_indefinitely(), |index| {
+        wgpu::PollType::Wait {
+            submission_index: Some(index),
+            timeout: None,
+        }
+    });
+    device
+        .poll(poll)
+        .expect("a graphics processor that answers");
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let folder = Path::new(args.first().expect("the folder of a field"));
     let steps: usize = args
         .get(1)
-        .map_or(120, |s| s.parse().expect("how many steps"));
+        .map_or(180, |s| s.parse().expect("how many steps"));
     let began = Instant::now();
     let field: Value =
         serde_json::from_slice(&fs::read(folder.join("field.json")).expect("a field"))
@@ -150,7 +254,7 @@ fn main() {
             Thing {
                 surface: thing["surface"].as_u64().expect("a surface") as u32,
                 rows,
-                before: rows,
+                before: None,
                 scale: thing["scale"].as_f64().expect("a scale") as f32,
                 matter: 0,
             }
@@ -158,9 +262,7 @@ fn main() {
         .collect();
     drawing.stand(&device, &queue, &things);
     queue.submit([]);
-    device
-        .poll(wgpu::PollType::wait_indefinitely())
-        .expect("a graphics processor that answers");
+    wait_for(&device, None);
     println!("read in {loaded:.0?}, ready in {:.0?}", began.elapsed());
     let walk: Vec<P> = field["walk"]
         .as_array()
@@ -168,68 +270,108 @@ fn main() {
         .iter()
         .map(|p| numbers(p).try_into().expect("a place"))
         .collect();
-    let names = [
-        "choose",
-        "draw",
-        "pyramid",
-        "choose, later",
-        "draw, later",
-        "pyramid, later",
-        "shade",
+    let names: Vec<String> = drawing.passes().into_iter().map(String::from).collect();
+    // The whole walk takes a minute as one walks. In six seconds, ten times as much comes into sight from one frame to the next.
+    let walked = Asked {
+        name: "1280 × 720",
+        size: [1280, 720],
+        share: 1.,
+        error: 1.,
+        seconds: 60.,
+        shadow: true,
+        steady: false,
+        lamps: 0,
+    };
+    let large = Asked {
+        name: "1920 × 1080",
+        size: [1920, 1080],
+        ..walked
+    };
+    let vast = Asked {
+        name: "3840 × 2160",
+        size: [3840, 2160],
+        ..walked
+    };
+    let asked = [
+        walked,
+        Asked {
+            name: "1280 × 720, no shadow",
+            shadow: false,
+            ..walked
+        },
+        Asked {
+            name: "1280 × 720, from many frames",
+            steady: true,
+            ..walked
+        },
+        Asked {
+            name: "1280 × 720, by 256 lamps",
+            lamps: 256,
+            ..walked
+        },
+        Asked {
+            name: "1280 × 720, ten times as fast",
+            seconds: 6.,
+            ..walked
+        },
+        Asked {
+            name: "1280 × 720, half a pixel off",
+            error: 0.5,
+            ..walked
+        },
+        large,
+        Asked {
+            name: "1920 × 1080, from many frames",
+            steady: true,
+            ..large
+        },
+        Asked {
+            name: "1920 × 1080, a quarter drawn",
+            steady: true,
+            share: 0.5,
+            ..large
+        },
+        vast,
+        Asked {
+            name: "3840 × 2160, a quarter drawn",
+            steady: true,
+            share: 0.5,
+            ..vast
+        },
     ];
-    for (width, height, error) in [
-        (1280, 720, 1.),
-        (1280, 720, 0.5),
-        (1280, 720, 0.25),
-        (1920, 1080, 1.),
-        (3840, 2160, 1.),
-    ] {
-        drawing.resize(&device, width, height);
-        let screen = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("screen"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
+    // All of them again and again: what else the machine does falls on each alike, and the quickest was the least disturbed.
+    let mut all = vec![Vec::new(); asked.len()];
+    for (k, own) in (0..3).flat_map(|_| asked.iter().enumerate()) {
+        let Asked {
+            size: [width, height],
+            share: part,
+            seconds,
+            lamps,
+            ..
+        } = *own;
+        drawing.resize(&device, width, height, part);
+        drawing.shine(&queue, &lamps_of(&walk, lamps));
+        let screen = screen_of(&device, width, height, format);
         let target = screen.create_view(&wgpu::TextureViewDescriptor::default());
-        let frame = |k: usize, before: &mut Option<[f32; 16]>| {
-            let (eye, at) = step(&walk, k as f32 / steps as f32);
-            let mut own = view(eye, at, width, height);
-            own.focal /= error;
-            own.before = before.replace(own.clip).unwrap_or(own.clip);
-            own
+        let frame = |k: usize| {
+            let (eye, at) = step(&walk, 0.3 + k as f32 / (60. * seconds));
+            own.view(eye, at)
         };
-        let mut before = None;
         let start = Instant::now();
         let mut last = None;
         for k in 0..steps {
-            let own = frame(k, &mut before);
+            let own = frame(k);
             let mut encoder =
                 device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
             drawing.draw(&device, &queue, &mut encoder, &own, &target, |_| None);
             let done = queue.submit([encoder.finish()]);
             // Two on the way at any time.
-            if let Some(last) = last.replace(done) {
-                device
-                    .poll(wgpu::PollType::Wait {
-                        submission_index: last,
-                        timeout: None,
-                    })
-                    .expect("a graphics processor that answers");
+            let before = std::mem::replace(&mut last, done);
+            if before.is_some() {
+                wait_for(&device, before);
             }
         }
-        device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .expect("a graphics processor that answers");
+        wait_for(&device, None);
         let through = start.elapsed().as_secs_f64() * 1000. / steps as f64;
         // One after the other, with what each pass takes.
         let set = timed.then(|| {
@@ -251,13 +393,13 @@ fn main() {
             Vec::new(),
             Vec::new(),
         );
-        let mut short = Vec::new();
+        let (mut short, mut pages) = (Vec::new(), Vec::new());
         for k in 0..steps {
-            let own = frame(k, &mut before);
+            let own = frame(k);
             let mut encoder =
                 device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
             drawing.draw(&device, &queue, &mut encoder, &own, &target, |name| {
-                let at = names.iter().position(|n| *n == name)? as u32;
+                let at = names.iter().position(|n| n == name)? as u32;
                 set.as_ref().map(|set| (set, 2 * at))
             });
             if let Some(set) = &set {
@@ -265,9 +407,7 @@ fn main() {
             }
             let start = Instant::now();
             queue.submit([encoder.finish()]);
-            device
-                .poll(wgpu::PollType::wait_indefinitely())
-                .expect("a graphics processor that answers");
+            wait_for(&device, None);
             alone.push(start.elapsed().as_secs_f64() * 1000.);
             if set.is_some() {
                 let bytes = read(&device, &queue, &resolved);
@@ -285,6 +425,7 @@ fn main() {
             let told = drawing.tell(&device, &queue);
             triangles.push(told.triangles[0] + told.triangles[1]);
             visible.push(told.visible[0] + told.visible[1]);
+            pages.push(told.shadow[0]);
             short.extend(told.short);
         }
         let share = |list: &[f64], p: f64| {
@@ -294,13 +435,17 @@ fn main() {
                 .copied()
                 .unwrap_or(f64::NAN)
         };
+        let mean = |list: &[u32]| list.iter().map(|x| *x as usize).sum::<usize>() / steps;
+        all[k].push([through, share(&alone, 0.5), share(&alone, 0.95)]);
         println!(
-            "{width} × {height}, {error} of a pixel off: {through:.2} ms a frame when none waits; alone {:.2} in the middle, {:.2} at 95 %, {:.2} at worst; {} triangles in {} clusters on the average{}",
+            "{}: {through:.2} ms a frame, two on the way; one at a time {:.2} in the middle, {:.2} at 95 %, {:.2} at worst; {} triangles in {} clusters, {} pages of the shadow{}",
+            own.name,
             share(&alone, 0.5),
             share(&alone, 0.95),
             share(&alone, 1.),
-            triangles.iter().sum::<u32>() as usize / steps,
-            visible.iter().sum::<u32>() as usize / steps,
+            mean(&triangles),
+            mean(&visible),
+            mean(&pages),
             if short.is_empty() {
                 String::new()
             } else {
@@ -318,5 +463,68 @@ fn main() {
                 list.join(", ")
             );
         }
+    }
+    println!("\n| | ms a frame, two on the way | ms, one at a time |\n| --- | --- | --- |");
+    for (own, told) in asked.iter().zip(&all) {
+        let span = |i: usize| {
+            let (mut least, mut most) = (f64::MAX, 0_f64);
+            for one in told {
+                (least, most) = (least.min(one[i]), most.max(one[i]));
+            }
+            format!("{least:.1} to {most:.1}")
+        };
+        println!("| {} | {} | {} |", own.name, span(0), span(1));
+    }
+    // What each pass takes, where the graphics processor does not tell: how much longer a frame is with it than without it and all
+    // that come after.
+    println!(
+        "\n| | {} |\n| --- |{}",
+        names.join(" | "),
+        " --- |".repeat(names.len())
+    );
+    let each = [
+        "1280 × 720",
+        "1280 × 720, by 256 lamps",
+        "1920 × 1080, from many frames",
+        "3840 × 2160, a quarter drawn",
+    ];
+    for own in asked.iter().filter(|own| each.contains(&own.name)) {
+        let Asked {
+            size: [width, height],
+            share: part,
+            lamps,
+            ..
+        } = *own;
+        drawing.resize(&device, width, height, part);
+        drawing.shine(&queue, &lamps_of(&walk, lamps));
+        let screen = screen_of(&device, width, height, format);
+        let target = screen.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut least = vec![f64::MAX; names.len() + 1];
+        for _ in 0..3 {
+            for (until, least) in least.iter_mut().enumerate() {
+                drawing.only(until);
+                let start = Instant::now();
+                let mut last = None;
+                for k in 0..steps {
+                    let (eye, at) = step(&walk, 0.3 + k as f32 / 3600.);
+                    let view = own.view(eye, at);
+                    let mut encoder =
+                        device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+                    drawing.draw(&device, &queue, &mut encoder, &view, &target, |_| None);
+                    let done = queue.submit([encoder.finish()]);
+                    let before = std::mem::replace(&mut last, done);
+                    if before.is_some() {
+                        wait_for(&device, before);
+                    }
+                }
+                wait_for(&device, None);
+                *least = least.min(start.elapsed().as_secs_f64() * 1000. / steps as f64);
+            }
+        }
+        drawing.only(usize::MAX);
+        let each: Vec<String> = (least.windows(2))
+            .map(|two| format!("{:.2}", two[1] - two[0]))
+            .collect();
+        println!("| {} | {} |", own.name, each.join(" | "));
     }
 }
