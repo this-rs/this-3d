@@ -30,12 +30,12 @@ fn lamp_word(at: u32) -> u32 {
   return lamps[at];
 }
 
-@group(1) @binding(9) var<storage, read> glow: array<vec4<u32>>;
+@group(1) @binding(9) var known: texture_2d<u32>;
 fn glow_four(at: u32) -> vec4<u32> {
-  return glow[at >> 2u];
+  return vec4<u32>(0u);
 }
 fn glow_word(at: u32) -> u32 {
-  return glow[at >> 2u][at & 3u];
+  return 0u;
 }
 
 @vertex
@@ -408,14 +408,15 @@ fn told_by_tile(c: vec2<i32>, share: f32, place: vec3<f32>, normal: vec3<f32>, w
   if (any(c < vec2<i32>(0)) || any(c >= vec2<i32>(view.tiles))) {
     return vec4<f32>(0.0);
   }
-  let it = glow_at(soft_of(tile_at(c), 0u));
-  if (it.many <= 0.0) {
+  let told = textureLoad(known, c, 0);
+  if (told.w == 0u) {
     return vec4<f32>(0.0);
   }
-  let off = abs(dot(it.place - place, normal)) / wide;
-  let agree = max(dot(it.normal, normal), 0.0);
+  let it = opened_out(told.x);
+  let off = abs(dot(it, place - view.eye) - bitcast<f32>(told.y)) / wide;
+  let agree = max(dot(it, normal), 0.0);
   let own = (share + 1e-3) * (max(1.0 - off, 0.0) + 1e-4) * (agree * agree + 1e-3);
-  return vec4<f32>(falling(it, normal), 1.0) * own;
+  return vec4<f32>(falling_from(told, it, normal), 1.0) * own;
 }
 fn from_around(at: vec2<f32>, place: vec3<f32>, normal: vec3<f32>, otherwise: vec3<f32>) -> vec3<f32> {
   let t = at / f32(view.tile) - 0.5;

@@ -3016,6 +3016,16 @@ fn light_goes_on_round_a_corner() {
             100. * change
         );
     }
+    {
+        // PROVISOIRE : ce que les tuiles savent est oublié, ce que les cellules savent reste.
+        own.stage.whole(View { cut: true, ..own.view });
+        let mut frames = 1;
+        for next in [16, 32, 64] {
+            let [off, more, _] = own.after(next - frames, &truth);
+            frames = next;
+            println!("  after a cut, {frames} frames later {:.1} % off, {:+.1} % in all", 100. * off, 100. * more);
+        }
+    }
     own.picture("corridor");
     own.stage.whole(own.view);
     let light_ = own.told("light");

@@ -136,6 +136,27 @@ fn falling(it: Glow, normal: vec3<f32>) -> vec3<f32> {
   let aside = dot(it.lean, normal) - dot(it.lean, it.normal) * same;
   return it.light * max(0.75 + 0.25 * same + 8.0 / 3.0 * aside / max(brightness(it.light), 1e-6), 0.0);
 }
+// What a pixel is told of a tile, in four words, that a graphics processor reads at once: which way it looks, and how far before the eye
+// the plane is that it lies in; the light that falls on it, by nine bits for each colour and five for all; and from which side more
+// of it comes, as a share of how bright it is, with whether anybody is there.
+fn told_in_four(it: Glow) -> vec4<u32> {
+  if (it.many <= 0.0) {
+    return vec4<u32>(0u);
+  }
+  let most = max(it.light.x, max(it.light.y, it.light.z));
+  let steps = clamp(ceil(log2(max(most, 1e-9) * 1.002)), -15.0, 16.0);
+  let light = vec3<u32>(clamp(it.light * exp2(9.0 - steps) + 0.5, vec3<f32>(0.0), vec3<f32>(511.0)));
+  let lean = vec3<u32>(clamp(it.lean / max(brightness(it.light), 1e-9), vec3<f32>(-1.0), vec3<f32>(1.0)) * 511.0 + 512.0);
+  return vec4<u32>(folded(it.normal), bitcast<u32>(dot(it.place - view.eye, it.normal)),
+    light.x | (light.y << 9u) | (light.z << 18u) | (u32(steps + 15.0) << 27u), lean.x | (lean.y << 10u) | (lean.z << 20u) | (1u << 30u));
+}
+// The same light on a surface that looks another way.
+fn falling_from(told: vec4<u32>, own: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
+  let light = vec3<f32>(vec3<u32>(told.z, told.z >> 9u, told.z >> 18u) & vec3<u32>(511u)) * exp2(f32(told.z >> 27u) - 24.0);
+  let lean = (vec3<f32>(vec3<u32>(told.w, told.w >> 10u, told.w >> 20u) & vec3<u32>(1023u)) - 511.5) / 511.0;
+  let same = dot(normal, own);
+  return light * max(0.75 + 0.25 * same + 8.0 / 3.0 * (dot(lean, normal) - dot(lean, own) * same), 0.0);
+}
 // How large a pixel is at a place, in metres for each metre that it is away.
 fn pixel_wide() -> f32 {
   let tall = length(vec3<f32>(view.clip[0].y, view.clip[1].y, view.clip[2].y));

@@ -109,10 +109,7 @@ fn go_on_from(@builtin(global_invocation_id) id: vec3<u32>) {
 
 // Tiles that lie on the same surface and look the same way have next to the same light: three times over nine of them, each time twice
 // as far apart.
-fn smoother(t: vec2<i32>, step: i32, which: u32) {
-  if (any(vec2<u32>(t) >= view.tiles)) {
-    return;
-  }
+fn smoother(t: vec2<i32>, step: i32, which: u32) -> Glow {
   let tile = tile_at(t);
   var own: Glow;
   if (which == 2u) {
@@ -120,10 +117,8 @@ fn smoother(t: vec2<i32>, step: i32, which: u32) {
   } else {
     own = glow_at(soft_of(tile, which));
   }
-  let to = soft_of(tile, select(1u - which, 0u, which == 2u));
   if (own.many < 0.0) {
-    put_word(to + 7u, bitcast<u32>(-1.0));
-    return;
+    return own;
   }
   let wide = 2.0 * distance(own.place, view.eye) * pixel_wide() * f32(view.tile) * f32(step);
   // What is known from many ways has less need of those that are further off.
@@ -155,17 +150,25 @@ fn smoother(t: vec2<i32>, step: i32, which: u32) {
   }
   // One that nothing came to yet has it from those around.
   let one = 1.0 / max(all_, 1e-20);
-  tell(to, Glow(own.place, own.normal, light * one, lean * one, max(own.many, min(all_, 0.5))));
+  return Glow(own.place, own.normal, light * one, lean * one, max(own.many, min(all_, 0.5)));
 }
 @compute @workgroup_size(8, 8)
 fn smooth_one(@builtin(global_invocation_id) id: vec3<u32>) {
-  smoother(vec2<i32>(id.xy), 1, 2u);
+  if (all(id.xy < view.tiles)) {
+    tell(soft_of(tile_at(vec2<i32>(id.xy)), 0u), smoother(vec2<i32>(id.xy), 1, 2u));
+  }
 }
 @compute @workgroup_size(8, 8)
 fn smooth_two(@builtin(global_invocation_id) id: vec3<u32>) {
-  smoother(vec2<i32>(id.xy), 2, 0u);
+  if (all(id.xy < view.tiles)) {
+    tell(soft_of(tile_at(vec2<i32>(id.xy)), 1u), smoother(vec2<i32>(id.xy), 2, 0u));
+  }
 }
+// And that is what the pixels see.
+@group(1) @binding(1) var known: texture_storage_2d<rgba32uint, write>;
 @compute @workgroup_size(8, 8)
 fn smooth_four(@builtin(global_invocation_id) id: vec3<u32>) {
-  smoother(vec2<i32>(id.xy), 4, 1u);
+  if (all(id.xy < view.tiles)) {
+    textureStore(known, id.xy, told_in_four(smoother(vec2<i32>(id.xy), 4, 1u)));
+  }
 }

@@ -422,6 +422,7 @@ fn format_of(told: &Value) -> wgpu::TextureFormat {
         "rgba16float" => wgpu::TextureFormat::Rgba16Float,
         "rg16float" => wgpu::TextureFormat::Rg16Float,
         "rg8unorm" => wgpu::TextureFormat::Rg8Unorm,
+        "rgba32uint" => wgpu::TextureFormat::Rgba32Uint,
         other => panic!("{other} is no format that this crate was built with"),
     }
 }
@@ -762,6 +763,10 @@ impl Drawing {
             return;
         }
         let [width, height] = size;
+        // As many ways are gone whatever is drawn: a tile is as large as that makes it.
+        let ways = whole(&self.frame["ways"]) as f64;
+        let tile = (f64::from(width) * f64::from(height) / ways).sqrt().ceil() as u32;
+        let tiles = size.map(|side| side.div_ceil(tile));
         let textures = pairs(&self.frame["textures"]).map(|(name, told)| {
             let is = |what: &str| told.get(what).is_some_and(|own| own == true);
             let [width, height] =
@@ -769,6 +774,8 @@ impl Drawing {
                     [1, 1]
                 } else if is("outer") {
                     outer
+                } else if is("tiles") {
+                    tiles
                 } else {
                     size
                 };
@@ -784,8 +791,11 @@ impl Drawing {
                     sample_count: 1,
                     dimension: wgpu::TextureDimension::D2,
                     format: format_of(told),
-                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                        | wgpu::TextureUsages::TEXTURE_BINDING
+                    usage: if is("tiles") {
+                        wgpu::TextureUsages::STORAGE_BINDING
+                    } else {
+                        wgpu::TextureUsages::RENDER_ATTACHMENT
+                    } | wgpu::TextureUsages::TEXTURE_BINDING
                         | wgpu::TextureUsages::COPY_SRC,
                     view_formats: &[],
                     texture_binding_view_dimension: None,
@@ -798,14 +808,11 @@ impl Drawing {
         let boxes: u64 = (1..=10)
             .map(|k| u64::from(width.div_ceil(1 << k)) * u64::from(height.div_ceil(1 << k)))
             .sum();
-        // As many ways are gone whatever is drawn: a tile is as large as that makes it.
-        let ways = whole(&self.frame["ways"]) as f64;
-        let tile = (f64::from(width) * f64::from(height) / ways).sqrt().ceil() as u32;
         let screen = Screen {
             size,
             outer,
             tile,
-            tiles: size.map(|side| side.div_ceil(tile)),
+            tiles,
             textures,
             pyramid: buffer(device, "pyramid", 4 * boxes, wgpu::BufferUsages::STORAGE),
             groups: [Vec::new(), Vec::new()],
@@ -1460,6 +1467,11 @@ fn program(
     // SAFETY: the programs are those that this crate was built with, and each of their loops ends, whatever a file says: it goes to a
     // number that it is given before it begins, or takes the bits of a word away one by one. All else is checked as ever.
     let module = unsafe { device.create_shader_module_trusted(source, checks) };
+    let laid = |format| wgpu::BindingType::StorageTexture {
+        access: wgpu::StorageTextureAccess::WriteOnly,
+        format,
+        view_dimension: wgpu::TextureViewDimension::D2,
+    };
     let entry = &told["entry"];
     let draws = entry.is_array();
     let entries: Vec<_> = pairs(&told["binds"])
@@ -1480,11 +1492,8 @@ fn program(
                 },
                 "sampler" => wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                 "nearest" => wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering),
-                "laid" => wgpu::BindingType::StorageTexture {
-                    access: wgpu::StorageTextureAccess::WriteOnly,
-                    format: wgpu::TextureFormat::R32Uint,
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                },
+                "laid" => laid(wgpu::TextureFormat::R32Uint),
+                "told" => laid(wgpu::TextureFormat::Rgba32Uint),
                 kind => wgpu::BindingType::Texture {
                     sample_type: match kind {
                         "depth" => wgpu::TextureSampleType::Depth,
