@@ -111,8 +111,8 @@ fn way_from(p: vec3<f32>, normal: vec3<f32>, u: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(way_out(normal, u), 1.0);
   }
   let mean = bright / many;
-  // Four of the fields, each four as often as they are worth it, with one number for all: what is left of it chooses among these four, and
-  // where in the field the way goes.
+  // Four of the fields, each four as often as they are worth it, with one number for all: what is left of it chooses among these four.
+  // Where in the field the way goes is told by the last digits of that number: so it stays where it is when a field is worth a little more.
   var left = clamp(u.x / (1.0 - ANYWHERE), 0.0, 1.0);
   var all_ = 0.0;
   var chosen = 0u;
@@ -139,7 +139,7 @@ fn way_from(p: vec3<f32>, normal: vec3<f32>, u: vec2<f32>) -> vec4<f32> {
     for (; i < 3u && left >= own[i]; i++) {
       left -= own[i];
     }
-    way = way_in(chosen + i, vec2<f32>(clamp(left / max(own[i], 1e-20), 0.0, 0.999), u.y));
+    way = way_in(chosen + i, vec2<f32>(fract(u.x * 1024.0), u.y));
     // One that goes under the surface goes over it instead.
     way = way - 2.0 * min(dot(way, normal), 0.0) * normal;
   }
