@@ -1,0 +1,132 @@
+import * as T from 'three';
+import {createCinematic} from '../../presentation/cinematic.js';
+import track from './sequence.json' with {type:'json'};
+import {casework} from './case.js';
+import {movement} from './movement.js';
+import {finishes,desktop,crystal} from './light.js';
+import {viewfinder} from './lens.js';
+
+export const sequence=createCinematic(track);
+
+export function createStudio(canvas,{shadows=true,depthOfField=true}={}){
+  const context=canvas.getContext('webgl2',{alpha:false});
+  if(!context?.getExtension('EXT_color_buffer_float')&&!context?.getExtension('EXT_color_buffer_half_float'))
+    throw Error('HDR rendering is unavailable');
+  const renderer=new T.WebGLRenderer({canvas,context,alpha:false});
+  renderer.debug.onShaderError=(gl,program)=>{
+    throw Error(gl.getProgramInfoLog(program)||'WebGL shader failed to link');
+  };
+  renderer.info.autoReset=false;
+  renderer.shadowMap.enabled=shadows;
+  renderer.shadowMap.type=T.PCFShadowMap;
+  const scene=new T.Scene(),camera=new T.PerspectiveCamera(30,16/9,8,340);
+  const {materials,noise}=finishes();
+  const mechanism=movement(materials);
+  scene.add(mechanism.group,casework(materials));
+  scene.traverse(o=>{if(o.isMesh&&!o.material.transparent)o.castShadow=o.receiveShadow=true;});
+  scene.add(desktop(noise),crystal());
+  const key=new T.DirectionalLight(0xffeed9,3.0);
+  key.position.set(-32,14,42);
+  key.castShadow=shadows;
+  key.shadow.mapSize.setScalar(2048);
+  Object.assign(key.shadow.camera,{left:-32,right:32,top:32,bottom:-32,near:1,far:110});
+  key.shadow.camera.updateProjectionMatrix();
+  key.shadow.normalBias=.021;
+  key.shadow.bias=-.000065;
+  key.shadow.radius=4.5;
+  key.shadow.autoUpdate=false;
+  scene.add(key,new T.HemisphereLight(0xdce9ff,0xa26b35,.57));
+  const samples=context.getInternalformatParameter(context.RENDERBUFFER,context.RGBA16F,context.SAMPLES);
+  const frame=new T.WebGLRenderTarget(1,1,{
+    type:T.HalfFloatType,samples:samples.includes(4)?4:0,depthTexture:new T.DepthTexture(1,1)
+  });
+  const finder=viewfinder();
+  let lastTick;
+  const target=new T.Vector3(),offset=new T.Quaternion(),angles=new T.Euler();
+  function prepare(tick,yaw,pitch){
+    const sample=sequence.sample(tick);
+    camera.position.fromArray(sample.position).multiplyScalar(1000);
+    camera.quaternion.fromArray(sample.rotation);
+    camera.fov=sample.fov;
+    camera.aspect=frame.width/frame.height;
+    camera.updateProjectionMatrix();
+    // Focus the sensor on the dial, the teeth or the balance spring.
+    const z=sample.shot==='Cadran'?1.5:sample.shot==='Rouages' ? -.86 : -.56;
+    camera.getWorldDirection(target);
+    const focus=(z-camera.position.z)/target.z;
+    target.multiplyScalar(focus).add(camera.position);
+    offset.setFromEuler(angles.set(pitch,yaw,0,'YXZ'));
+    camera.position.sub(target).applyQuaternion(offset).add(target);
+    camera.quaternion.premultiply(offset);
+    if(lastTick!==tick){
+      mechanism.setTime(tick/60);
+      key.shadow.needsUpdate=true;
+      lastTick=tick;
+    }
+    const aperture=sample.shot==='Cadran'?1.28:.76;
+    return {shot:sample.shot,focus,aperture:depthOfField?aperture:0};
+  }
+  function expose(){
+    renderer.info.reset();
+    renderer.setRenderTarget(frame);
+    renderer.render(scene,camera);
+  }
+  function draw(tick,yaw=0,pitch=0){
+    const {shot,focus,aperture}=prepare(tick,yaw,pitch);
+    expose();
+    finder.present(renderer,frame,camera,focus,aperture);
+    return shot;
+  }
+  // Sample an aperture with parallel optical axes. A matching off-axis
+  // projection keeps every point on the focus plane fixed across samples.
+  async function photo(tick,yaw=0,pitch=0){
+    const {focus,aperture}=prepare(tick,yaw,pitch);
+    const origin=camera.position.clone();
+    const right=new T.Vector3(1,0,0).applyQuaternion(camera.quaternion);
+    const up=new T.Vector3(0,1,0).applyQuaternion(camera.quaternion);
+    const sum=new T.WebGLRenderTarget(frame.width,frame.height,{type:T.HalfFloatType,depthBuffer:false});
+    const count=16;
+    try{
+      for(let i=0;i<count;i++){
+        if(i%4===0)await new Promise(resolve=>requestAnimationFrame(resolve));
+        if(renderer.getContext().isContextLost())throw Error('WebGL context lost');
+        const radius=aperture*Math.sqrt((i+.5)/count),angle=i*2.39996323;
+        const x=radius*Math.cos(angle),y=radius*Math.sin(angle);
+        camera.position.copy(origin).addScaledVector(right,x).addScaledVector(up,y);
+        const p=camera.projectionMatrix.elements;
+        p[8]=-p[0]*x/focus;
+        p[9]=-p[5]*y/focus;
+        camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+        expose();
+        finder.add(renderer,frame,camera,sum,i,count);
+      }
+      finder.present(renderer,frame,camera,focus,0,sum);
+      return canvas.toDataURL('image/png');
+    }finally{
+      sum.dispose();
+      camera.position.copy(origin);
+      camera.updateProjectionMatrix();
+    }
+  }
+  return {
+    draw,photo,
+    resize(w,h){
+      renderer.setSize(w,h,false);
+      frame.setSize(w,h);
+    },
+    stats(){
+      const {triangles,calls}=renderer.info.render;
+      return {triangles,calls};
+    },
+    dispose(){
+      const materials=new Set();
+      scene.traverse(o=>{
+        if(!o.isMesh)return;
+        o.geometry.dispose();
+        materials.add(o.material);
+      });
+      for(const m of materials){m.map?.dispose();m.dispose();}
+      noise.dispose();finder.dispose();frame.dispose();key.shadow.dispose();renderer.dispose();
+    }
+  };
+}

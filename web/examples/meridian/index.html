@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#10100f">
+<title>Méridien · this-3d</title>
+<style>
+:root{color-scheme:dark;font:14px system-ui,sans-serif;background:#10100f;color:#f5efe5;--gold:#e7c892;--soft:#beb6aa;--rule:#433e36}
+*{box-sizing:border-box}
+body{min-height:100svh;margin:0;display:grid;place-items:center}
+main{width:min(94vw,1440px,calc((100svh - 178px) * 1.7778));min-width:min(94vw,520px)}
+header,nav,h1,.transport,.tools{display:flex;align-items:center}
+header{justify-content:space-between;margin-bottom:15px;gap:12px}
+h1{gap:12px;margin:0;font:normal 30px Georgia,serif;letter-spacing:.025em}
+svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.55;stroke-linecap:round;stroke-linejoin:round}
+h1 svg{color:var(--gold);width:34px;height:34px;stroke-width:1.4}
+small,nav span{font:11px ui-monospace,monospace;letter-spacing:.13em;color:var(--soft)}
+nav{gap:12px}
+button{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:42px;padding:0 12px;border:1px solid var(--rule);border-radius:5px;background:#1a1917;color:inherit;font:inherit;white-space:nowrap;cursor:pointer}
+button:hover{border-color:var(--gold);color:var(--gold)}
+button:disabled{opacity:.55;cursor:wait}
+nav button{background:none;border:none;border-bottom:1px solid transparent;border-radius:0;color:var(--soft)}
+nav button[aria-pressed=true]{color:var(--gold);border-color:currentColor}
+nav button[aria-pressed=true] span{color:inherit}
+:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+.stage{position:relative;background:#090907}
+canvas{display:block;width:100%;aspect-ratio:16/9;touch-action:none;cursor:grab}
+canvas:active{cursor:grabbing}
+canvas:focus-visible{outline-offset:-3px}
+#busy{position:absolute;inset:auto 0 0;background:#100f0de6;text-align:center;padding:10px;color:var(--gold);pointer-events:none}
+#busy:empty{display:none}
+.transport{gap:16px;margin-top:12px}
+#play{min-width:105px;border-color:transparent;background:linear-gradient(112deg,#ebce96,#f5e1ba 52%,#d9b685);color:#281d10;font-weight:650}
+#play::before{content:"";width:10px;height:12px;background:currentColor;clip-path:polygon(0 0,100% 50%,0 100%)}
+#play.playing::before{clip-path:none;background:linear-gradient(90deg,currentColor 36%,transparent 36% 64%,currentColor 64%)}
+#seek{flex:1;min-width:32px;height:40px;margin:0;accent-color:var(--gold);cursor:pointer}
+output{font:13px ui-monospace,monospace;color:#ede2d1;white-space:nowrap}
+.tools{gap:7px}
+.tools svg{color:var(--gold)}
+footer p,#gallery{color:var(--soft);font-size:13px}
+footer p{margin:8px 0 0}
+/* Keep the canvas measurable before the first successful frame. */
+main:not(.live){padding:20px 0}
+main:not(.live) .stage{height:0;overflow:hidden;visibility:hidden}
+main:not(.live) :is(nav,footer),main.live #gallery{display:none}
+figure{margin:18px 0 28px}
+figure img{display:block;width:100%;height:auto;aspect-ratio:16/9}
+figcaption{margin-top:8px}
+strong{color:var(--gold);margin-right:8px}
+@media(max-width:800px){
+  header{flex-wrap:wrap;gap:6px;margin-bottom:10px}
+  h1{font-size:26px;gap:7px}
+  h1 svg{width:28px;height:28px}
+  small{font-size:10px}
+  nav{order:2;width:100%;gap:3px}
+  nav button,.tools button{flex:1;padding:0 4px;gap:5px;font-size:13px}
+  .transport{flex-wrap:wrap;gap:8px;margin-top:8px}
+  .tools{width:100%;gap:5px}
+  #play{min-width:86px;padding:0 7px}
+  output{font-size:11px}
+  footer p{font-size:12px;line-height:1.55}
+}
+@media(max-height:500px) and (orientation:landscape){
+  main.live{display:grid;width:96vw;min-width:0;grid-template-columns:1fr 126px;gap:8px 12px;align-items:center}
+  .live :is(header,footer,.transport){display:contents}
+  .live :is(h1,small,footer p,nav span){display:none}
+  nav,.tools{flex-direction:column;gap:4px;width:100%;grid-column:2}
+  nav{grid-row:1;align-self:end}
+  .tools{grid-row:2;align-self:start}
+  nav button,.tools button{width:100%;padding:0 4px;min-height:35px}
+  .stage{grid-area:1/1/3/2;justify-self:center;width:min(100%,calc((100svh - 66px) * 1.7778))}
+  .transport .timeline{grid-area:3/1/4/3}
+}
+.timeline{flex:1;display:flex;align-items:center;gap:12px}
+</style>
+<script type="importmap">{"imports":{"three":"../../node_modules/three/build/three.module.js","three/addons/":"../../node_modules/three/examples/jsm/"}}</script>
+</head>
+<body>
+<main>
+<header>
+ <h1><svg aria-hidden="true" viewBox="0 0 40 40"><circle cx="20" cy="20" r="17"/><path d="M20 3v5m0 24v5M3 20h5m24 0h5M8 8l3 3m18 18 3 3M8 32l3-3M29 11l3-3M12 15l8 5 10-7"/><circle cx="20" cy="20" r="2" fill="currentColor"/></svg>Méridien</h1>
+ <nav aria-label="Plans">
+  <button data-tick="0" data-shot="Cadran"><span>01</span>Cadran</button>
+  <button data-tick="240" data-shot="Rouages"><span>02</span>Rouages</button>
+  <button data-tick="480" data-shot="Balancier"><span>03</span>Balancier</button>
+ </nav>
+ <small>THIS-3D · MACRO</small>
+</header>
+<div class="stage">
+ <canvas tabindex="0" aria-label="Montre mécanique. Faites glisser ou utilisez les flèches pour tourner la vue. Espace lance ou suspend la lecture."></canvas>
+ <div id="busy" role="status"></div>
+</div>
+<section id="gallery" aria-label="Captures du moteur">
+ <p id="status">Trois vues de la montre. La lecture interactive nécessite JavaScript et WebGL 2.</p>
+ <figure><img src="cadran.jpg" alt="Vue du cadran de la montre mécanique"><figcaption><strong>01 · Cadran</strong> Les aiguilles survolent le mécanisme.</figcaption></figure>
+ <figure><img src="rouages.jpg" loading="lazy" alt="Gros plan sur les roues dentées"><figcaption><strong>02 · Rouages</strong> La rotation se transmet de roue en roue.</figcaption></figure>
+ <figure><img src="balancier.jpg" loading="lazy" alt="Détail du balancier et de son axe"><figcaption><strong>03 · Balancier</strong> Le balancier oscille autour de son axe.</figcaption></figure>
+</section>
+<footer>
+ <div class="transport">
+  <div class="timeline">
+   <button id="play">Lecture</button>
+   <input type="range" id="seek" min="0" max="720" value="0" aria-label="Position dans le film">
+   <output id="time" for="seek">00:00 / 00:12</output>
+  </div>
+  <div class="tools">
+   <button id="home"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v5m0 10v5M2 12h5m10 0h5"/></svg>Recentrer</button>
+   <button id="save" title="Enregistrer la vue en PNG"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>PNG</button>
+   <button id="photo" title="Calculer et enregistrer une photo en PNG"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h5l2-3h4l2 3h5v13H3z"/><circle cx="12" cy="13" r="4"/></svg>Photo</button>
+  </div>
+ </div>
+ <p>Fais glisser la vue pour changer d’angle. PNG enregistre la vue actuelle. Photo combine plusieurs rendus pour affiner les détails.</p>
+</footer>
+</main>
+<script type="module" src="./player.js"></script>
+</body>
+</html>
