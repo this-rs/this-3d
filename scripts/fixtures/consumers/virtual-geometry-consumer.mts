@@ -27,7 +27,7 @@ const pass = (label: string) => ({setPipeline() {}, setBindGroup() {}, setIndexB
 const encoder = {beginRenderPass: ({label}: {label: string}) => pass(label), beginComputePass: ({label}: {label: string}) => pass(label), copyBufferToBuffer() {}, finish: () => ({})};
 const device = {
   queue: {writeBuffer() {}, submit() {}}, createBuffer: ({label, size}: {label: string, size: number}) => held(label ?? 'copy', size), createTexture: ({label}: {label: string}) => held(label),
-  createShaderModule: ({code}: {code: string}) => { assert.match(code, /@group\(0\) @binding\(0\) var<uniform> view: View;/); return {}; }, createCommandEncoder: () => encoder,
+  createSampler: () => ({}), createShaderModule: ({code}: {code: string}) => { assert.match(code, /@group\(0\) @binding\(0\) var<uniform> view: View;/); return {}; }, createCommandEncoder: () => encoder,
   createBindGroupLayout: () => ({}), createPipelineLayout: () => ({}), createBindGroup: () => ({}), createRenderPipelineAsync: async () => ({}), createComputePipelineAsync: async () => ({}),
 };
 const drawing: VirtualGeometry = createVirtualGeometry(device, {surfaces: [file()], format: 'rgba8unorm', rooms: {triangles: 1 << 12}});
@@ -38,10 +38,14 @@ const torch: Lamp = {position: [1, 2, 1], color: [1, .8, .5], intensity: 4, dist
 drawing.make([slate]); drawing.stand(things); drawing.shine([torch, {position: [0, 3, 0]}]);
 const lights: Lights = {sun: [0, 1, 0, 0], sunlight: [2, 2, 2, 0], above: [.4, .5, .7, 0], below: [.2, .2, .2, 0]}, view: View = {...lights, ...virtualView({eye: [0, 1, 5], at: [0, 0, 0]}, 640, 360)};
 drawing.draw(encoder, view, {});
-// 70 things in groups of 64; what is drawn; its depths in boxes of 32 pixels, then of 1024; what was hidden; the light of a screen.
-assert.deepEqual(asked, ['choose: 2 × 1', 'draw', 'pyramid: 20 × 12', 'pyramid: 1 × 1', 'draw, later', 'pyramid, later: 20 × 12', 'pyramid, later: 1 × 1', 'shade: 3']);
+// 70 things in groups of 64; what is drawn; its depths in boxes of 32 pixels, then of 1024; what was hidden; which pages of the shadows
+// of a sun and a torch a pixel looks at, and what stands in their light; the light of a screen, what is known of it from before, and
+// how it is shown.
+assert.deepEqual(asked, ['choose: 2 × 1', 'draw', 'pyramid: 20 × 12', 'pyramid: 1 × 1', 'draw, later', 'pyramid, later: 20 × 12', 'pyramid, later: 1 × 1',
+  ...['54 × 1', '192 × 1', '10 × 1', '2 × 12', '2 × 2', '80 × 45', '80 × 45', '64 × 1', '24 × 1', '13 × 1'].map(many => `shadow, pages: ${many}`),
+  'shadow, choose: 2 × 12', 'shadow, choose: 2 × 2', 'shade: 3', 'steady: 3', 'show: 3']);
 const told: Told = await drawing.tell();
 assert.deepEqual([told.visible, told.triangles, told.short], [[0, 0], [0, 0], []]);
 drawing.dispose();
 assert.deepEqual([...alive].filter(label => label !== 'copy'), [], 'nothing is kept');
-console.log('Virtual geometry consumer: a file was read, and a frame of 70 things was asked of a device in eight steps.');
+console.log('Virtual geometry consumer: a file was read, and a frame of 70 things in the light of a sun and a torch was asked of a device in ' + asked.length + ' steps.');

@@ -93,10 +93,10 @@ fn go_on_from(@builtin(global_invocation_id) id: vec3<u32>) {
   sum.many = min(sum.many, 0.2 / max(changed, 1e-6));
   if (came.many > 0.0) {
     // What comes later counts for more: it knows more of what goes on from there.
-    let share = 2.0 / (sum.many + 2.0);
+    let share = 2.0 * came.many / (sum.many + 2.0 * came.many);
     sum.light = mix(sum.light, came.light, share);
     sum.lean = mix(sum.lean, came.lean, share);
-    sum.many += 1.0;
+    sum.many += came.many;
   }
   tell(to, sum);
 }

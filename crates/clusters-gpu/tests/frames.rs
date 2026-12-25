@@ -2437,7 +2437,7 @@ impl Lit {
             near: 1 << 12,
             ..Rooms::default()
         };
-        let mut stage = Stage::new(&files, [320, 180], rooms)?;
+        let mut stage = Stage::new(&files, [1280, 720], rooms)?;
         let matters: Vec<Matter> = parts
             .iter()
             .map(|part| Matter {
@@ -2578,15 +2578,46 @@ impl Lit {
         // PROVISOIRE : gardé d'une fois à l'autre.
         let key = {
             let mut h = Sha256::new();
-            for (t, k) in &self.ways.triangles { h.update(t.iter().flatten().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>()); h.update(k.to_le_bytes()); }
-            h.update(format!("{:?}{:?}{:?}{:?}{:?}{:?}{:?}{apart} {many}", self.colours, self.lamps, self.view.eye, self.view.clip, self.view.sun, self.view.sunlight, self.view.above));
-            format!("/tmp/best/truths/{:x}", h.finalize()[0..12].iter().fold(0u128, |a, b| a << 8 | u128::from(*b)))
+            for (t, k) in &self.ways.triangles {
+                h.update(
+                    t.iter()
+                        .flatten()
+                        .flat_map(|x| x.to_le_bytes())
+                        .collect::<Vec<u8>>(),
+                );
+                h.update(k.to_le_bytes());
+            }
+            h.update(format!(
+                "{:?}{:?}{:?}{:?}{:?}{:?}{:?}{apart} {many}",
+                self.colours,
+                self.lamps,
+                self.view.eye,
+                self.view.clip,
+                self.view.sun,
+                self.view.sunlight,
+                self.view.above
+            ));
+            format!(
+                "/tmp/best/truths/{:x}",
+                h.finalize()[0..12]
+                    .iter()
+                    .fold(0u128, |a, b| a << 8 | u128::from(*b))
+            )
         };
         if let Ok(told) = std::fs::read_to_string(&key) {
-            return told.lines().map(|l| { let v: Vec<f32> = l.split(' ').map(|x| x.parse().expect("a number")).collect(); (v[0] as usize, [v[1], v[2], v[3]], [v[4], v[5], v[6]]) }).collect();
+            return told
+                .lines()
+                .map(|l| {
+                    let v: Vec<f32> = l.split(' ').map(|x| x.parse().expect("a number")).collect();
+                    (v[0] as usize, [v[1], v[2], v[3]], [v[4], v[5], v[6]])
+                })
+                .collect();
         }
         let told = self.truth_(apart, many);
-        let text: Vec<String> = told.iter().map(|(at, l, o)| format!("{at} {} {} {} {} {} {}", l[0], l[1], l[2], o[0], o[1], o[2])).collect();
+        let text: Vec<String> = told
+            .iter()
+            .map(|(at, l, o)| format!("{at} {} {} {} {} {} {}", l[0], l[1], l[2], o[0], o[1], o[2]))
+            .collect();
         std::fs::create_dir_all("/tmp/best/truths").expect("a folder");
         std::fs::write(&key, text.join("\n")).expect("a file");
         told
@@ -2758,7 +2789,7 @@ fn light_goes_on_in_a_room() {
         return;
     };
     let told = |own: &mut Lit, name: &str| {
-        let truth = own.truth(9, 1600);
+        let truth = own.truth(36, 1600);
         println!("{name}: the truth to {:.1} %", 100. * unsure(&truth));
         let mut frames = 0;
         for next in [4, 8, 16, 32, 64, 96] {
@@ -2813,7 +2844,7 @@ fn light_goes_on_round_a_corner() {
         *light = light.map(|x| 12. * x);
     }
     let many = std::env::var("MANY").map_or(6400, |x| x.parse().expect("a number"));
-    let truth = own.truth(12, many);
+    let truth = own.truth(48, many);
     let bright = truth
         .iter()
         .map(|(_, light, _)| light[0] / std::f32::consts::PI)
@@ -2843,7 +2874,10 @@ fn light_goes_on_round_a_corner() {
         let (far, n, _) = own.ways.first(own.view.eye, way, 0.).expect("something");
         let p = [0, 1, 2].map(|k| own.view.eye[k] + far * way[k]);
         let c = drawn.colour[*at].map(|c| linear(c) * std::f32::consts::PI);
-        text += &format!("{at} {} {} {} {} {} {} {} {} {} {} {} {}\n", p[0], p[1], p[2], n[0], n[1], n[2], light[0], light[1], light[2], c[0], c[1], c[2]);
+        text += &format!(
+            "{at} {} {} {} {} {} {} {} {} {} {} {} {}\n",
+            p[0], p[1], p[2], n[0], n[1], n[2], light[0], light[1], light[2], c[0], c[1], c[2]
+        );
     }
     std::fs::write("/tmp/best/corridor.txt", text).expect("a file");
 }
@@ -2853,11 +2887,13 @@ fn light_goes_on_among_stones() {
     let Some(mut own) = Lit::new(&stones(), [0.5, 0.7, 0.3], [1., 1.7, 8.], [0., 0.3, 0.]) else {
         return;
     };
-    let truth = own.truth(9, 1600);
+    let truth = own.truth(36, 1600);
     println!("the truth to {:.1} %", 100. * unsure(&truth));
     let mut frames = 0;
     for next in [4, 8, 16, 32, 64, 128] {
         let [off, more, change] = own.after(next - frames, &truth);
+        let glow = read(&own.stage.device, &own.stage.queue, own.stage.drawing.buffer("glow").expect("light"));
+        println!("   unrest {} told {:?}", f32::from_le_bytes(glow[4 * 2_885_632..][..4].try_into().expect("four")), own.stage.drawing.tell(&own.stage.device, &own.stage.queue).shadow);
         frames = next;
         println!(
             "  {frames} frames later {:.1} % off, {:+.1} % in all, {:.2} % from the last one",
@@ -3041,13 +3077,73 @@ fn few_triangles() -> Vec<(Given, P)> {
     all
 }
 
+/// How a picture agrees with what the ways say of the pixels that a light would shine on: how many those are, how much of their light is
+/// missing, how much there is that should not be, and how many are otherwise away from the edge of a shadow. `to` tells where the light
+/// is, from a place.
+fn as_the_ways_say(
+    stage: &mut Stage,
+    ways: &Ways,
+    of: &[u32],
+    view: View,
+    to: impl Fn(P) -> P,
+) -> (usize, f32, f32, usize) {
+    let size = stage.size;
+    let wide = size[0] as usize;
+    stage.draw(view);
+    let drawn = stage.whole(view);
+    let bright = stage.whole(View {
+        shadow: false,
+        ..view
+    });
+    // Whether nothing is in the way of a pixel to the light, and how much that is stretched there; where the same thing is seen.
+    let truth: Vec<Option<(bool, f32)>> = (0..drawn.colour.len())
+        .map(|at| {
+            let ahead = place_of(&view, size, at, view.near);
+            let way = unit([0, 1, 2].map(|k| ahead[k] - view.eye[k]));
+            let (far, face, which) = ways.first(view.eye, way, 0.)?;
+            if drawn.who[at]?[0] != of[which] || linear(bright.colour[at][1]) < 0.02 {
+                return None;
+            }
+            let place = [0, 1, 2].map(|k| view.eye[k] + far * way[k] + 1e-4 * face[k]);
+            let light = to(place);
+            let slant = dot(face, unit([0, 1, 2].map(|k| light[k] - place[k])));
+            (slant > 0.05).then(|| (ways.free(place, light, 0.), 1. / slant))
+        })
+        .collect();
+    let (mut asked, mut dark, mut light, mut stray) = (0, 0., 0., 0);
+    for (at, truth_) in truth.iter().enumerate() {
+        let Some((free, stretched)) = *truth_ else {
+            continue;
+        };
+        let own = linear(drawn.colour[at][1]) / linear(bright.colour[at][1]);
+        asked += 1;
+        if free {
+            dark += 1. - own;
+        } else {
+            light += own;
+        }
+        // An edge is two texels wide to each side, and as much wider as the light is stretched.
+        let reach = (2. * stretched).ceil() as i64;
+        let near = || {
+            (-reach..=reach).any(|y| {
+                (-reach..=reach).any(|x| {
+                    let to = at as i64 + x + y * wide as i64;
+                    (usize::try_from(to).ok())
+                        .and_then(|to| *truth.get(to)?)
+                        .is_some_and(|own| own.0 != free)
+                })
+            })
+        };
+        stray += usize::from((own > 0.5) != free && !near());
+    }
+    (asked, dark, light, stray)
+}
+
 #[test]
 fn what_has_few_triangles_is_in_the_light_where_nothing_stands_in_its_way() {
-    let size = [960, 540];
-    let Some((mut stage, ways, of)) = built(&few_triangles(), size) else {
+    let Some((mut stage, ways, of)) = built(&few_triangles(), [960, 540]) else {
         return;
     };
-    let wide = size[0] as usize;
     let suns: [P; 4] = [
         [0.5, 0.7, 0.3],
         [-0.6, 0.35, 0.5],
@@ -3063,57 +3159,9 @@ fn what_has_few_triangles_is_in_the_light_where_nothing_stands_in_its_way() {
             sunlight: [3.; 4],
             ..stage.view([1.9, 1.7, 3.6], [0.1, 0.3, 0.])
         };
-        stage.draw(view);
-        let drawn = stage.whole(view);
-        let bright = stage.whole(View {
-            shadow: false,
-            ..view
+        let (asked, dark, light, stray) = as_the_ways_say(&mut stage, &ways, &of, view, |place| {
+            [0, 1, 2].map(|k| place[k] + 50. * sun[k])
         });
-        // Whether nothing is in the way of a pixel to the sun, and how much its light is stretched there; where the same thing is seen.
-        let truth: Vec<Option<(bool, f32)>> = (0..drawn.colour.len())
-            .map(|at| {
-                let to = place_of(&view, size, at, view.near);
-                let way = unit([0, 1, 2].map(|k| to[k] - view.eye[k]));
-                let (far, face, which) = ways.first(view.eye, way, 0.)?;
-                if drawn.who[at]?[0] != of[which] {
-                    return None;
-                }
-                let place = [0, 1, 2].map(|k| view.eye[k] + far * way[k] + 1e-4 * face[k]);
-                let slant = dot(face, sun);
-                (slant > 0.05).then(|| {
-                    (
-                        ways.free(place, [0, 1, 2].map(|k| place[k] + 50. * sun[k]), 0.),
-                        1. / slant,
-                    )
-                })
-            })
-            .collect();
-        let (mut asked, mut dark, mut light, mut stray) = (0, 0., 0., 0);
-        for (at, truth_) in truth.iter().enumerate() {
-            let Some((free, stretched)) = *truth_ else {
-                continue;
-            };
-            let own = linear(drawn.colour[at][1]) / linear(bright.colour[at][1]).max(1e-3);
-            asked += 1;
-            if free {
-                dark += 1. - own;
-            } else {
-                light += own;
-            }
-            // An edge is two texels wide to each side, and as much wider as the light is stretched.
-            let reach = (2. * stretched).ceil() as i64;
-            let near = || {
-                (-reach..=reach).any(|y| {
-                    (-reach..=reach).any(|x| {
-                        let to = at as i64 + x + y * wide as i64;
-                        (usize::try_from(to).ok())
-                            .and_then(|to| *truth.get(to)?)
-                            .is_some_and(|own| own.0 != free)
-                    })
-                })
-            };
-            stray += usize::from((own > 0.5) != free && !near());
-        }
         println!(
             "the sun from {sun:.2?}: {asked} pixels, {:.2} % too dark, {:.2} % too light, {stray} otherwise away from an edge",
             100. * dark / asked as f32,
@@ -3124,5 +3172,72 @@ fn what_has_few_triangles_is_in_the_light_where_nothing_stands_in_its_way() {
             dark < 0.0035 * asked as f32 && light < 0.0035 * asked as f32,
             "{dark} and {light} of {asked}"
         );
+    }
+}
+
+#[test]
+fn a_shadow_is_that_of_what_casts_it_whichever_surface_that_is() {
+    // A ground; a stone, that has an inside; and a card that has none, with its back to what shines.
+    let (stone, faces) = stone(48, 5);
+    let stone = stone.iter().map(|p| p.map(|x| 0.45 * x)).collect();
+    let card = vec![
+        [-0.4, 0., -0.3],
+        [0.4, 0.05, -0.3],
+        [0.4, 0., 0.3],
+        [-0.4, 0.05, 0.3],
+    ];
+    let mut parts = vec![
+        (
+            round(sheet(96, |x, z| {
+                0.12 * (x as f32 / 9.).sin() * (z as f32 / 7.).cos()
+            })),
+            [0.; 3],
+        ),
+        (round((stone, faces)), [0.3, 0.75, -0.1]),
+        (flat((card, vec![[0, 1, 2], [0, 2, 3]])), [-0.8, 0.5, 0.5]),
+    ];
+    for turn in 0..3 {
+        let Some((mut stage, ways, of)) = built(&parts, [480, 270]) else {
+            return;
+        };
+        let dark = View {
+            shadow: true,
+            above: [0.; 4],
+            below: [0.; 4],
+            sunlight: [0.; 4],
+            ..stage.view([1.5, 1.6, 2.4], [0., 0.2, 0.])
+        };
+        let sun = unit([0.4, 0.7, 0.3]);
+        let position = [-0.3, 1.7, 0.5];
+        let lamp = Lamp {
+            position,
+            intensity: 8.,
+            casts_shadow: true,
+            ..Lamp::default()
+        };
+        for (name, sunlight, lamps, light) in [
+            ("sun", 3., &[][..], [0, 1, 2].map(|k| 50. * sun[k])),
+            ("lamp", 0., &[lamp][..], position),
+        ] {
+            stage.drawing.shine(&stage.queue, lamps);
+            let view = View {
+                sun: [sun[0], sun[1], sun[2], 0.],
+                sunlight: [sunlight; 4],
+                ..dark
+            };
+            let (asked, dark, light, stray) =
+                as_the_ways_say(&mut stage, &ways, &of, view, |_| light);
+            println!(
+                "turned {turn} times, the {name}: {asked} pixels, {:.2} % too dark, {:.2} % too light, {stray} otherwise away from an edge",
+                100. * dark / asked as f32,
+                100. * light / asked as f32
+            );
+            assert!(asked > 60_000 && stray < 20, "{stray} of {asked}");
+            assert!(
+                dark < 0.004 * asked as f32 && light < 0.006 * asked as f32,
+                "{dark} and {light} of {asked}"
+            );
+        }
+        parts.rotate_left(1);
     }
 }

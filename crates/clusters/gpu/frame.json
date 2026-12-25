@@ -29,9 +29,9 @@
   "atlas": {"words":16384,"each":"pages"},
   "casts": {"words":20,"each":"casts"},
   "lamps": {"words":14440,"each":"lamps","head":16},
-  "near": {"words":736,"each":"near","head":236608},
-  "glow": {"words":2885636,"if":"near"},
-  "cells": {"words":790532,"if":"near"}},
+  "near": {"words":592,"each":"near","head":236608},
+  "glow": {"words":4040708,"if":"near"},
+  "cells": {"words":724996,"if":"near"}},
  "textures": {
   "seen": {"format":"r32uint"},
   "depth": {"format":"depth32float"},
@@ -68,9 +68,7 @@
   "descend_near": {"modules":["common.wgsl","near.wgsl","down.wgsl","gather.wgsl"],"entry":"descend","binds":{"0":"write","1":"read","2":"write","3":"write","4":"write"},"room":"near"},
   "choose_near": {"modules":["common.wgsl","near.wgsl","down.wgsl","gather.wgsl"],"entry":"choose_near","binds":{"0":"write","1":"read","2":"write","4":"write"},"room":"near"},
   "leave": {"modules":["common.wgsl","glow.wgsl","leave.wgsl"],"entry":"leave","binds":{"0":"read","1":"numbers","2":"depth","3":"write"},"room":"near"},
-  "again": {"modules":["common.wgsl","sun.wgsl","lamps.wgsl","near.wgsl","meet.wgsl","glow.wgsl","follow.wgsl"],"entry":"again","binds":{"0":"read","1":"write","2":"read","3":"write","4":"write","5":"write"},"room":"near"},
   "follow": {"modules":["common.wgsl","sun.wgsl","lamps.wgsl","near.wgsl","meet.wgsl","glow.wgsl","follow.wgsl"],"entry":"follow","binds":{"0":"read","1":"write","2":"read","3":"write","4":"write","5":"write"},"room":"near"},
-  "further": {"modules":["common.wgsl","sun.wgsl","lamps.wgsl","near.wgsl","meet.wgsl","glow.wgsl","follow.wgsl"],"entry":"further","binds":{"0":"read","1":"write","2":"read","3":"write","4":"write","5":"write"},"room":"near"},
   "settle_cells": {"modules":["common.wgsl","sun.wgsl","lamps.wgsl","near.wgsl","meet.wgsl","glow.wgsl","follow.wgsl"],"entry":"settle_cells","binds":{"4":"write","5":"write"},"room":"near"},
   "go_on_from": {"modules":["common.wgsl","glow.wgsl","settle.wgsl"],"entry":"go_on_from","binds":{"0":"write"},"room":"near"},
   "smooth_one": {"modules":["common.wgsl","glow.wgsl","settle.wgsl"],"entry":"smooth_one","binds":{"0":"write"},"room":"near"},
@@ -133,15 +131,9 @@
    {"program":"choose_near","indirect":{"buffer":"near, clusters","offset":0,"size":32},"binds":{"0":{"buffer":"lists"},"1":{"buffer":"near, clusters","offset":0,"size":32},"2":{"buffer":"lumps","offset":0,"size":32},"4":{"buffer":"near"}}}]},
   {"name": "near, unfold", "compute": [
    {"program":"unfold","indirect":{"buffer":"lumps","offset":0,"size":32},"binds":{"0":{"buffer":"near"},"1":{"buffer":"lumps","offset":0,"size":32},"2":{"buffer":"matters"}}}]},
-  {"name": "light, again", "compute": [
-   {"program":"again","times":"tiles","by":[64,16],"binds":{"0":{"buffer":"near"},"1":{"buffer":"book"},"2":{"buffer":"atlas"},"3":{"buffer":"lamps"},"4":{"buffer":"glow"},"5":{"buffer":"cells"}}}]},
-  {"name": "light, leave", "compute": [
-   {"program":"leave","times":"tiles","by":8,"binds":{"0":{"buffer":"drawn"},"1":{"texture":"seen"},"2":{"texture":"depth"},"3":{"buffer":"glow"}}}]},
   {"name": "light, follow", "compute": [
-   {"program":"follow","times":"tiles","by":[16,8],"binds":{"0":{"buffer":"near"},"1":{"buffer":"book"},"2":{"buffer":"atlas"},"3":{"buffer":"lamps"},"4":{"buffer":"glow"},"5":{"buffer":"cells"}}}]},
-  {"name": "light, further", "compute": [
-   {"program":"further","times":"tiles","by":[32,16],"binds":{"0":{"buffer":"near"},"1":{"buffer":"book"},"2":{"buffer":"atlas"},"3":{"buffer":"lamps"},"4":{"buffer":"glow"},"5":{"buffer":"cells"}}}]},
-  {"name": "light, settle cells", "compute": [
+   {"program":"leave","times":"tiles","by":8,"binds":{"0":{"buffer":"drawn"},"1":{"texture":"seen"},"2":{"texture":"depth"},"3":{"buffer":"glow"}}},
+   {"program":"follow","times":"tiles","by":[64,32],"deep":19,"binds":{"0":{"buffer":"near"},"1":{"buffer":"book"},"2":{"buffer":"atlas"},"3":{"buffer":"lamps"},"4":{"buffer":"glow"},"5":{"buffer":"cells"}}},
    {"program":"settle_cells","groups":[1024],"binds":{"4":{"buffer":"glow"},"5":{"buffer":"cells"}}}]},
   {"name": "light, settle", "compute": [
    {"program":"go_on_from","times":"tiles","by":8,"binds":{"0":{"buffer":"glow"}}},

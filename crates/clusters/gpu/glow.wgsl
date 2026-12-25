@@ -14,6 +14,17 @@ const STIR_AT = 2883584u;
 const BLOCKS_ROOM = 2048u;
 // And, in a word, how much has changed of late in all that is seen: 1 is all of it.
 const UNREST_AT = 2885632u;
+// And of each block a place that light may go on from in the next frame, and what it is across there, or nothing.
+const WALK_AT = 2885636u;
+const WALK = 4u;
+// And of each tile that had its turn what became of its way, for the frame after: where it began, which way it went, and from how far
+// on something counted; how bright the place is that it met, and whether anything is known of what lights that; what came along it; and
+// that place itself, what it is across there, and what of the light that falls there it sends on.
+const KEPT_AT = 2893828u;
+const KEPT = 16u;
+// And of each block the places that light went on to in this frame.
+const STOPS_AT = 3942404u;
+const STOP = 12u;
 
 fn glow_number(at: u32) -> f32 {
   return bitcast<f32>(glow_word(at));
@@ -34,6 +45,9 @@ fn past_of(tile: u32, before: u32) -> u32 {
 // Of the tiles every other one has its turn, like the fields of a chessboard: the `k`-th of a row, in a frame.
 fn turn_of(k: vec2<u32>, count: u32) -> vec2<u32> {
   return vec2<u32>(2u * k.x + ((k.y + count) & 1u), k.y);
+}
+fn kept_of(tile: u32) -> u32 {
+  return KEPT_AT + KEPT * tile;
 }
 fn soft_of(tile: u32, which: u32) -> u32 {
   return SOFT_AT + SOFT * (TILES * which + tile);
