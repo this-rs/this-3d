@@ -135,11 +135,20 @@ test('of a page is known whether it is whole before it is given to the graphics 
     ['no step', page(w => { w[1] = 0; })], ['a row before the first', page(w => { w[12] = 38; })], ['one after the end', page(w => { w[38] = 68; })], ['one before that before it', page(w => { w[20] = 40; })]]) assert.equal(isWhole(own), false, why);
 });
 
+/** What a gallery gave the graphics processor in a frame, all of it at once: for each page where it is told, from which word to which; which one it is; and where it goes, with the one that hung there. */
+const loaded = wrote => {
+  if (!wrote.length) return [];
+  const [[at, words], ...more] = wrote, rows = [];
+  assert.deepEqual([at, more.length, words.length <= frame.hang.words], [0, 0, true]);
+  for (let k = 0; words[k]; k += frame.hang.table) rows.push([...words.subarray(k, k + frame.hang.table)]);
+  return rows;
+};
+
 test('pages that have come are opened and hung where there is room, some at once, and what nobody looks at makes place', async () => {
   const names = {GPUBufferUsage: {STORAGE: 128, COPY_DST: 8, UNIFORM: 64, MAP_READ: 1}, GPUMapMode: {READ: 1}}, before = Object.keys(names).map(name => [name, globalThis[name]]);
   Object.assign(globalThis, names);
   try {
-    const wrote = [], done = [], device = {queue: {writeBuffer: ({label}, at, data, from = 0, many = data.length) => { if (label === 'arrived') wrote.push([at / 4, data instanceof Uint32Array ? [...data.subarray(from, from + many)] : many / 4]); }}, createBindGroup: own => own, createBuffer: own => ({...own, destroy() {}, mapAsync: async () => {}, unmap() {}, getMappedRange: () => looked.buffer.slice(0)})};
+    const wrote = [], done = [], device = {queue: {writeBuffer: ({label}, at, data, from = 0, many = data.length) => { if (label === 'arrived') wrote.push([at, data.slice(from, from + many)]); }}, createBindGroup: own => own, createBuffer: own => ({...own, destroy() {}, mapAsync: async () => {}, unmap() {}, getMappedRange: () => looked.buffer.slice(0)})};
     const encoder = {beginComputePass: () => ({setBindGroup() {}, setPipeline(name) { done.push([name]); }, dispatchWorkgroups(...own) { done.at(-1).push(...own); }, end() {}}), copyBufferToBuffer() {}, clearBuffer() {},
       copyBufferToTexture({offset, bytesPerRow}, {texture, origin}, [wide]) { done.push([texture, offset, bytesPerRow, wide, ...origin]); }};
     // Two layers for 98 pages, and 64 pictures of 512 x 512: 21 pages each, the last of which stays.
@@ -156,8 +165,8 @@ test('pages that have come are opened and hung where there is room, some at once
     assert.deepEqual(asked, pictures.map(({first}) => first + many - 1), 'the last page of each before anything else');
     await draw();
     const begins = frame.hang.table * (frame.hang.most + 1), square = k => Math.floor(k / 49) << 8 | Math.floor(k % 49 / 7) << 4 | k % 7 + 1;
-    assert.deepEqual(wrote.slice(0, 64), Array.from({length: 64}, (_, k) => [begins + 6 * k, 6]));
-    assert.deepEqual(wrote[64], [0, [...Array.from({length: 64}, (_, k) => [begins + 6 * k, begins + 6 * k + 6, k * many + many - 1, square(k), 0xffffffff]).flat(), 0, 0, 0, 0, 0]]);
+    assert.deepEqual(loaded(wrote), Array.from({length: 64}, (_, k) => [begins + 6 * k, begins + 6 * k + 6, k * many + many - 1, square(k), 0xffffffff]));
+    assert.deepEqual([...wrote[0][1].subarray(begins)], Array.from({length: 64}, () => [256 << 16, 0, 0, 0, 0, 0]).flat());
     assert.deepEqual(done.slice(0, 7), [['open', 39], ['press', 6, 6, 8], ['colors', 0, 768, 144, 0, 0, 0], ['leans', 27648, 768, 144, 0, 0, 0], ['grains', 55296, 768, 144, 0, 0, 0], ['hollows', 82944, 256, 72, 0, 0, 0], ['colors', 87552, 768, 144, 144, 0, 0]]);
     assert.deepEqual([done.filter(([name]) => name === 'open').length, done.at(-1)], [8, ['hollows', 7 * 87552 + 82944, 256, 72, 0, 2 * 72, 1]]);
     // Of what a frame looks at the coarser comes first; what is torn is not asked for again, and what is coarser is of use in its stead.
@@ -166,13 +175,13 @@ test('pages that have come are opened and hung where there is room, some at once
     const hung = [];
     for (let k = 0; k < 4; k++) {
       await draw();
-      if (wrote.length) for (let at = 0; wrote.at(-1)[1][at]; at += 5) hung.push(wrote.at(-1)[1].slice(at + 2, at + 5));
+      hung.push(...loaded(wrote).map(own => own.slice(2)));
     }
     assert.deepEqual([asked, gallery.lost], [[16, 3, 17], [[3, 'torn']]]);
     assert.deepEqual(hung, [[16, square(64), 0xffffffff], [17, square(65), 0xffffffff]]);
     assert.deepEqual([gallery.told().hanging, gallery.told().waiting, gallery.crowded], [66, 0, false]);
     // More than there is room for: all is asked for more coarsely, and nothing that somebody looks at is taken down.
-    const gone = [], down = () => { if (wrote.length) for (let at = 0; wrote.at(-1)[1][at]; at += 5) if (wrote.at(-1)[1][at + 4] !== 0xffffffff) gone.push(wrote.at(-1)[1][at + 4]); };
+    const gone = [], down = () => { gone.push(...loaded(wrote).map(own => own[4]).filter(own => own !== 0xffffffff)); };
     looked.fill(0xffffffff);
     for (let k = 0; k < 4; k++) { await draw(); down(); }
     assert.ok(gallery.crowded && gallery.finer > 0.4 * 2, String(gallery.finer));
@@ -191,7 +200,7 @@ test('in a frame no more pages are hung than there is room for on their way, and
   const names = {GPUBufferUsage: {STORAGE: 128, COPY_DST: 8, UNIFORM: 64, MAP_READ: 1}, GPUMapMode: {READ: 1}}, before = Object.keys(names).map(name => [name, globalThis[name]]);
   Object.assign(globalThis, names);
   try {
-    const wrote = [], looked = new Uint32Array(7), device = {queue: {writeBuffer: ({label}, at, data, from = 0, many = data.length) => { if (label === 'arrived') wrote.push([at / 4, data instanceof Uint32Array ? 0 : many / 4]); }}, createBindGroup: own => own, createBuffer: own => ({...own, destroy() {}, mapAsync: async () => {}, unmap() {}, getMappedRange: () => looked.buffer.slice(0)})};
+    const wrote = [], looked = new Uint32Array(7), device = {queue: {writeBuffer: ({label}, at, data, from = 0, many = data.length) => { if (label === 'arrived') wrote.push([at, data.slice(from, from + many)]); }}, createBindGroup: own => own, createBuffer: own => ({...own, destroy() {}, mapAsync: async () => {}, unmap() {}, getMappedRange: () => looked.buffer.slice(0)})};
     const encoder = {beginComputePass: () => ({setBindGroup() {}, setPipeline() {}, dispatchWorkgroups() {}, end() {}}), copyBufferToBuffer() {}, clearBuffer() {}, copyBufferToTexture() {}}, shelf = shelfOf([1024, 1024]), many = shelf.pages.length, long = 32000;
     const page = new Uint8Array(new Uint32Array(long).fill(256 << 16, 0, 1).buffer), pictures = [0, 1].map(k => ({...shelf, beyond: ['again', 'again'], first: k * many, mean: [0, 0, 0, 0]}));
     const gallery = createGallery(device, {hang: frame.hang, how: frame.hang.plain, wall: {open: {}, lay: {}, sheets: {}, asked: {size: 4 * looked.length}}, squares: 98, source: {pictures, page: () => page}});
@@ -201,7 +210,7 @@ test('in a frame no more pages are hung than there is room for on their way, and
     // Fifty of those, for which there would be squares.
     looked.set([0xffffffff, 0x3ffff]);
     const each = [];
-    for (let k = 0; k < 4; k++) { await draw(); each.push(wrote.filter(([, own]) => own > 0).length); assert.ok(wrote.every(([at, own]) => at + own <= frame.hang.words), JSON.stringify(wrote)); }
+    for (let k = 0; k < 4; k++) { await draw(); each.push(loaded(wrote).length); }
     assert.equal(Math.max(...each), Math.floor((frame.hang.words - frame.hang.table * (frame.hang.most + 1)) / long));
     // As fine as it should be all are too many, and a little more coarsely next to none.
     const turned = [];
