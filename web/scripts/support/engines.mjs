@@ -62,8 +62,19 @@ async function remote(engine, {browser, driver, safari}, {env, width, height, pr
         const here = await call('GET', base + '/window'), {handle} = await call('POST', base + '/window/new', {type: 'tab'});
         await call('POST', base + '/window', {handle}); await wait(ms); await call('DELETE', base + '/window'); await call('POST', base + '/window', {handle: here});
       },
-      /** The mouse itself, pressed at a point of the page and let go there, or further on. */
-      press: ([x, y], [toX, toY] = [x, y]) => call('POST', base + '/actions', {actions: [{type: 'pointer', id: 'mouse', parameters: {pointerType: 'mouse'}, actions: [{type: 'pointerMove', duration: 0, x: Math.round(x), y: Math.round(y)}, {type: 'pointerDown', button: 0}, {type: 'pointerMove', duration: 60, x: Math.round(toX), y: Math.round(toY)}, {type: 'pointerUp', button: 0}]}]}),
+      /**
+       * The mouse itself, pressed at a point of the page and let go there, or further on. A driver may lose it on a page that takes
+       * long to draw: what the page never heard of is done again, and what it heard of counts, whatever it made of it.
+       */
+      async press([x, y], [toX, toY] = [x, y]) {
+        const mouse = [{type: 'pointerMove', duration: 0, x: Math.round(x), y: Math.round(y)}, {type: 'pointerDown', button: 0}, {type: 'pointerMove', duration: 60, x: Math.round(toX), y: Math.round(toY)}, {type: 'pointerUp', button: 0}];
+        for (let k = 0; k < 3; k++) {
+          await this.evaluate(() => { window.pressHeard = false; addEventListener('pointerdown', () => { window.pressHeard = true; }, {capture: true, once: true}); });
+          await call('POST', base + '/actions', {actions: [{type: 'pointer', id: 'mouse', parameters: {pointerType: 'mouse'}, actions: mouse}]});
+          for (let i = 0; i < 50; i++) { if (await this.evaluate(() => window.pressHeard)) return; await wait(100); }
+        }
+        throw new Error(`${engine}: pressed three times at ${Math.round(x)}, ${Math.round(y)}, and the page heard nothing of it`);
+      },
       screenshot: async () => Buffer.from(await call('GET', base + '/screenshot'), 'base64'),
       async close() { try { await call('DELETE', base); } catch { /* it may be gone already */ } finally { child.kill(); } }};
   } catch (error) { child.kill(); throw error; }
