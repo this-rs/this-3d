@@ -59,7 +59,7 @@ struct Thing {
 }
 
 @group(0) @binding(0) var<uniform> view: View;
-// All surfaces, one after the other, after a table that says where each begins.
+// All surfaces, one after the other, after a table that says where each begins, and how far its coarsest clusters are off.
 @group(0) @binding(1) var<storage, read> words: array<u32>;
 @group(0) @binding(2) var<storage, read> things: array<Thing>;
 
@@ -87,11 +87,18 @@ struct Mesh {
   uv_step: f32,
   center: vec3<f32>,
   half: vec3<f32>,
+  // As an error is told: how far the places of any of its clusters are off at the most.
+  rough: u32,
 }
 fn mesh_of(k: u32) -> Mesh {
-  let at = words[k];
+  let at = words[2u * k];
   return Mesh(at + words[at + 2u], at + words[at + 4u], at + words[at + 6u], number(at + 8u), number(at + 10u),
-    triple(at + 16u), triple(at + 20u));
+    triple(at + 16u), triple(at + 20u), words[2u * k + 1u]);
+}
+// How far places are off, of the two errors that a word tells.
+fn off_by(step: f32, told: u32) -> f32 {
+  let most = told & 0xffffu;
+  return select(select(bitcast<f32>((most + 256000u) << 12u) * step, 1e30, most == 0xffffu), 0.0, most == 0u);
 }
 
 // Where a pixel looks, as far as one metre ahead.

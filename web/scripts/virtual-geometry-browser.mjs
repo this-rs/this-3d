@@ -43,7 +43,7 @@ const scene = {width: SIZE[0], height: SIZE[1], files: ['stone.clus', 'ground.cl
 // And a walk, of which each frame goes on from the one before.
 for (const share of few ? [0.5] : [1, 0.5]) for (let k = 0; k < 10; k++) {
   const turn = 0.4 + 0.003 * k;
-  scene.views.push({...virtualView({eye: [14 * Math.cos(turn), 2.5, 14 * Math.sin(turn)], at: [0, 0, 0]}, ...SIZE), steady: true, share, environment: {sky: {mode: 'procedural', sunDirection: [0.48, 0.64, 0.6], turbidity: 4},
+  scene.views.push({...virtualView({eye: [14 * Math.cos(turn), 2.5, 14 * Math.sin(turn)], at: [0, 0, 0]}, ...SIZE), steady: true, share, environment: {sky: {mode: 'procedural', sunDirection: [0.48, 0.64, 0.6], turbidity: 12},
     fog: {mode: 'exp2', color: [0.4, 0.45, 0.55], density: 0.02}, exposure: 0.7, toneMapping: share < 1 ? 'aces' : 'agx'}});
 }
 
@@ -157,7 +157,7 @@ for (const engine of names.length ? names : ['blink']) {
       if (steady) {
         if (!scene.views[k + 1]?.steady || scene.views[k + 1].share !== scene.views[k].share) console.log(`${browser.version} (${name}), frame ${(k - 2 * looks.length) % 10 + 1} of a walk, ${scene.views[k].share} of each side drawn: `
           + `${steady.mean.toFixed(3)} of 255 apart on the average, more than 16 at ${(100 * steady.over).toFixed(3)} % of the pixels`);
-        if (steady.mean > 0.3 || steady.over > 0.003) wrong.push(`view ${k}: another picture after some frames: ${word(steady)}`);
+        if (steady.mean > 0.15 || steady.over > 0.0005) wrong.push(`view ${k}: another picture after some frames: ${word(steady)}`);
         continue;
       }
       const own = rust.views[k], all = scene.views[k].fast === false, many = counts.visible[0] + counts.visible[1];

@@ -41,13 +41,14 @@ var<workgroup> spots: array<vec3<f32>, 128>;
 var<workgroup> large: array<vec2<u32>, 256>;
 var<workgroup> many_large: atomic<u32>;
 
-// A triangle on the texels of a page: its corners, which texels it can touch, and how its height goes across them.
+// A triangle on the texels of a page: its corners, which texels it can touch, and how its height goes across them, from one place on.
 struct Patch {
   a: vec3<f32>,
   b: vec3<f32>,
   c: vec3<f32>,
   low: vec2<i32>,
   high: vec2<i32>,
+  start: vec3<f32>,
   slope: vec2<f32>,
   least: f32,
   most: f32,
@@ -68,7 +69,20 @@ fn patch_of(own: Drawn, kind: u32, t: u32, half: u32) -> Patch {
     it.a = p[0];
     it.b = p[1];
     it.c = p[2];
+    // From the corner that is nearest: of a large triangle the others may be a million texels away.
+    let off = vec3<f32>(dot(abs(p[0].xy - 64.0), vec2<f32>(1.0)), dot(abs(p[1].xy - 64.0), vec2<f32>(1.0)), dot(abs(p[2].xy - 64.0), vec2<f32>(1.0)));
+    it.start = select(select(p[2], p[1], off.y <= off.z), p[0], off.x <= min(off.y, off.z));
+    let ab = p[1] - p[0];
+    let ac = p[2] - p[0];
+    it.slope = vec2<f32>(ab.z * ac.y - ac.z * ab.y, ac.z * ab.x - ab.z * ac.x) / (ab.x * ac.y - ab.y * ac.x);
   } else {
+    // On a page of a lamp one divided by how far goes as straight as the plane does, which its corners tell better before each of them
+    // is divided: some may lie beside the lamp or behind it.
+    let out = cross(p[1] - p[0], p[2] - p[0]);
+    let off = vec3<f32>(dot(p[0], p[0]), dot(p[1], p[1]), dot(p[2], p[2]));
+    let plane = out / dot(out, select(select(p[2], p[1], off.y <= off.z), p[0], off.x <= min(off.y, off.z)));
+    it.start = vec3<f32>(0.0, 0.0, plane.z);
+    it.slope = plane.xy;
     let near = vec3<bool>(p[0].z < TOO_NEAR, p[1].z < TOO_NEAR, p[2].z < TOO_NEAR);
     if (all(near)) {
       return it;
@@ -117,7 +131,6 @@ fn patch_of(own: Drawn, kind: u32, t: u32, half: u32) -> Patch {
   it.low = vec2<i32>(clamp(ceil(low - 0.501), vec2<f32>(0.0), vec2<f32>(128.0)));
   it.high = vec2<i32>(clamp(floor(high - 0.499), vec2<f32>(-1.0), vec2<f32>(127.0)));
   it.there = all(it.low <= it.high);
-  it.slope = vec2<f32>(ab.z * ac.y - ac.z * ab.y, ac.z * ab.x - ab.z * ac.x) / area;
   it.least = min(it.a.z, min(it.b.z, it.c.z));
   it.most = max(it.a.z, max(it.b.z, it.c.z));
   return it;
@@ -150,7 +163,7 @@ fn span_of(it: Patch, row: i32) -> vec2<i32> {
 fn fill(it: Patch, kind: u32, page: u32, row: i32) {
   let span = span_of(it, row);
   for (var x = span.x; x <= span.y; x++) {
-    let h = clamp(it.a.z + dot(it.slope, vec2<f32>(f32(x), f32(row)) + 0.5 - it.a.xy), it.least, it.most);
+    let h = clamp(it.start.z + dot(it.slope, vec2<f32>(f32(x), f32(row)) + 0.5 - it.start.xy), it.least, it.most);
     // Of numbers that are more than nothing, the larger one is the larger in its bits too.
     atomicMax(&atlas[page * TEXELS + u32(row) * WIDE + u32(x)], select(height_of(h), bitcast<u32>(h), (kind & 2u) != 0u));
   }

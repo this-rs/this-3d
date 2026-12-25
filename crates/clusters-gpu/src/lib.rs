@@ -503,9 +503,9 @@ impl Drawing {
         let frame: Value =
             serde_json::from_str(gpu::FRAME).expect("the frame that this crate was built with");
         let apart = whole(&frame["apart"]);
-        // All surfaces in one buffer, after a table that says where each begins.
-        let mut table = Vec::with_capacity(surfaces.len());
-        let mut words = surfaces.len() as u64;
+        // All surfaces in one buffer, after a table that says where each begins, and how far its coarsest clusters are off.
+        let mut table = Vec::with_capacity(2 * surfaces.len());
+        let mut words = 2 * surfaces.len() as u64;
         for (k, surface) in surfaces.iter().enumerate() {
             if surface.len() < 32 || surface[0] != MAGIC || surface[1] != EDITION {
                 return Err(Refused::File(k));
@@ -514,6 +514,17 @@ impl Drawing {
                 return Err(Refused::Deep(k));
             }
             table.push(words as u32);
+            let Some(clusters) = surface.get(surface[4] as usize..surface[6] as usize) else {
+                return Err(Refused::File(k));
+            };
+            let clusters = clusters.as_chunks::<16>().0;
+            table.push(
+                clusters
+                    .iter()
+                    .map(|own| own[3] & 0xffff)
+                    .max()
+                    .unwrap_or(0),
+            );
             words += surface.len() as u64;
         }
         let most = device.limits().max_storage_buffer_binding_size;
@@ -530,7 +541,7 @@ impl Drawing {
         let mut buffers = BTreeMap::new();
         let held = buffer(device, "words", 4 * words, storage);
         queue.write_buffer(&held, 0, &bytes(&table));
-        for (surface, at) in surfaces.iter().zip(&table) {
+        for (surface, at) in surfaces.iter().zip(table.iter().step_by(2)) {
             // In parts, so that a copy of it is never held twice.
             for (k, part) in surface.chunks(1 << 22).enumerate() {
                 queue.write_buffer(
@@ -1330,10 +1341,18 @@ fn program(
                 .1
         })
         .collect();
-    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+    let source = wgpu::ShaderModuleDescriptor {
         label: Some(name),
         source: wgpu::ShaderSource::Wgsl(code.join("\n").into()),
-    });
+    };
+    // A loop is counted as it goes, unless it is known to end, and that takes longer than what is done in it.
+    let checks = wgpu::ShaderRuntimeChecks {
+        force_loop_bounding: false,
+        ..wgpu::ShaderRuntimeChecks::checked()
+    };
+    // SAFETY: the programs are those that this crate was built with, and each of their loops ends, whatever a file says: it goes to a
+    // number that it is given before it begins, or takes the bits of a word away one by one. All else is checked as ever.
+    let module = unsafe { device.create_shader_module_trusted(source, checks) };
     let entry = &told["entry"];
     let draws = entry.is_array();
     let entries: Vec<_> = pairs(&told["binds"])

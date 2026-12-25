@@ -25575,7 +25575,7 @@
    "issue": 391,
    "why": "A place is held to the depth of its own surface with no slack for the texel.",
    "file": "crates/clusters/gpu/shade.wgsl",
-   "find": "let slack = near * 3.0 / wide * nook.steep;",
+   "find": "let slack = near * near * 1.5 * texel * nook.steep;",
    "replace": "let slack = 0.0;",
    "command": [
     "cargo",
@@ -25861,6 +25861,138 @@
    ],
    "fails": [
     "after_a_while_a_picture_is_what_many_rays_see"
+   ]
+  },
+  {
+   "id": "shadow-with-light-where-walls-meet",
+   "issue": 391,
+   "why": "Where two walls meet, what lies beyond one of them counts as if it were more of it.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "  if ((!grazed && !any(a | b | c | e)) || any(",
+   "replace": "  if (true || any(",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "nothing_shines_through_where_walls_meet"
+   ],
+   "fails": [
+    "nothing_shines_through_where_walls_meet"
+   ]
+  },
+  {
+   "id": "shadow-as-loose-on-a-wall-as-on-a-hill",
+   "issue": 391,
+   "why": "What is told exactly is held to its shadow as loosely as what is told by coarser clusters.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "  return min(1.5 * texel, 2.0 * rough + 0.01 * texel + 2e-5);",
+   "replace": "  return 1.5 * texel;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "nothing_shines_through_where_walls_meet"
+   ],
+   "fails": [
+    "nothing_shines_through_where_walls_meet"
+   ]
+  },
+  {
+   "id": "shadow-held-too-tightly-beside-a-face",
+   "issue": 391,
+   "why": "What stands up beside a face in the light darkens it.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "    return (weighed(above[0], given[0], select(any_, most, a)) + weighed(above[1], given[1], select(any_, most, b))\n      + weighed(above[2], given[2], select(any_, most, c)) + weighed(above[3], given[3], select(any_, most, e))) / 9.0;",
+   "replace": "    return (weighed(above[0], given[0], most) + weighed(above[1], given[1], most) + weighed(above[2], given[2], most) + weighed(above[3], given[3], most)) / 9.0;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_has_few_triangles_is_in_the_light_where_nothing_stands_in_its_way"
+   ],
+   "fails": [
+    "what_has_few_triangles_is_in_the_light_where_nothing_stands_in_its_way"
+   ]
+  },
+  {
+   "id": "shadow-from-a-corner-far-away",
+   "issue": 391,
+   "why": "How high a large triangle is on a page of the shadow is told from a corner a kilometre away.",
+   "file": "crates/clusters/gpu/burn.wgsl",
+   "find": "    it.start = select(select(p[2], p[1], off.y <= off.z), p[0], off.x <= min(off.y, off.z));",
+   "replace": "    it.start = select(select(p[2], p[1], off.y >= off.z), p[0], off.x >= max(off.y, off.z));",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_has_few_triangles_is_in_the_light_where_nothing_stands_in_its_way"
+   ],
+   "fails": [
+    "what_has_few_triangles_is_in_the_light_where_nothing_stands_in_its_way"
+   ]
+  },
+  {
+   "id": "lamp-shadow-from-a-corner-far-away",
+   "issue": 391,
+   "why": "How near a large triangle is to a lamp is told from the corner that is furthest from it.",
+   "file": "crates/clusters/gpu/burn.wgsl",
+   "find": "    let plane = out / dot(out, select(select(p[2], p[1], off.y <= off.z), p[0], off.x <= min(off.y, off.z)));",
+   "replace": "    let plane = out / dot(out, select(select(p[2], p[1], off.y >= off.z), p[0], off.x >= max(off.y, off.z)));",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_floor_of_two_triangles_lies_all_around_a_lamp"
+   ],
+   "fails": [
+    "a_floor_of_two_triangles_lies_all_around_a_lamp"
+   ]
+  },
+  {
+   "id": "page-where-all-is-exact",
+   "issue": 391,
+   "why": "A page takes every surface as if none of its clusters were off.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "table[2 * k + 1] = Math.max(table[2 * k + 1], file.words[at] & 0xffff);",
+   "replace": "table[2 * k + 1] = 0;",
+   "command": [
+    "node",
+    "scripts/virtual-geometry-browser.mjs",
+    "blink",
+    "--few"
+   ],
+   "fails": [
+    "the same triangle has another light at"
    ]
   },
   {

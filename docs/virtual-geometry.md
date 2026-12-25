@@ -60,6 +60,8 @@ writes them, and any server of files shows the page.
   the nearest grain to the horizon, and its edge is as soft as the sun is wide and as what casts it
   is far. It is drawn once: a frame draws again what comes into sight, and where something moved.
   What was kept is, to the last bit, what would be drawn anew.
+- **No light gets in where walls meet.** Through walls of ten centimetres, wherever the sun or a lamp
+  stands outside, not one pixel of a closed corridor is lit at 1280 × 720.
 - **So is that of each of up to 576 lamps**, points and cones as a scene has them, 256 unless `rooms`
   says otherwise. No lamp that reaches a place is left out there, and each may cast a shadow whose
   edge is as soft as the lamp is wide. A lamp is known by its place in the list: one that does not move keeps
@@ -112,7 +114,10 @@ the depths of the frame; each takes the level whose texels are as large as it is
 that are not there yet are drawn by a program of its own, not by the rasteriser: the same tree
 is gone down for the sun, the triangles are filled in by hand, and of each texel the highest is kept, in
 steps of 2⁻¹⁷ m. A pixel looks at 4 × 4 texels, each held to the plane of the face that is seen
-there. For a sun that is no point it first looks three levels coarser at how far above it is what stands
+there: as tightly as numbers allow where the surface is told exactly, and as loosely as its clusters may be
+off where it is not. Some of them lie beyond the triangle that is seen. If none of its own is in the light, they count
+only as far as they are a piece of the same surface: next to a wall that covers it, the plane of a face goes on through
+the wall and comes out in the light, and the face does not. For a sun that is no point it first looks three levels coarser at how far above it is what stands
 in the way, and then at the level where the edge is four texels wide. Where the atlas is too small
 for all pages, all is told a level coarser, until it is large enough.
 
@@ -234,6 +239,9 @@ leave or come to are within 10 of 255 of what they would be if it had always sto
   lit from the side by a long tube. What is nearer to a lamp than a centimetre casts no shadow.
 - **What changes without moving** is only known for the shadows. A lamp that goes out, or a
   matter that becomes another, is seen to fade for some frames where a picture is `steady`.
+- **One thing in the way is known, not two.** The edge of a shadow is as soft as the highest thing that casts it says.
+  Where another one stands right beside the place, and would make it sharp, some light may get past it: up to
+  a quarter of a thousandth of the pixels in the corridor above.
 - **All in memory.** A file is loaded whole; nothing comes by parts from the network.
 - **All one scale.** `rows` turns, moves and grows alike all ways.
 

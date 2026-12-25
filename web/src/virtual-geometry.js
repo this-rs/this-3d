@@ -79,10 +79,14 @@ export function readClusters(file) {
  * the native twin; here it is carried out by WebGPU.
  */
 export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
-  // All surfaces in one buffer, after a table that says where each begins.
-  const files = surfaces.map(readClusters), table = new Uint32Array(files.length);
-  let words = files.length;
-  files.forEach((file, k) => { table[k] = words; words += file.words.length; });
+  // All surfaces in one buffer, after a table that says where each begins, and how far its coarsest clusters are off.
+  const files = surfaces.map(readClusters), table = new Uint32Array(2 * files.length);
+  let words = table.length;
+  files.forEach((file, k) => {
+    table[2 * k] = words;
+    words += file.words.length;
+    for (let at = file.words[4] + 3; at < file.words[6]; at += CLUSTER) table[2 * k + 1] = Math.max(table[2 * k + 1], file.words[at] & 0xffff);
+  });
   const held = {nodes: 1 << 16, clusters: 1 << 18, visible: 1 << 16, triangles: 1 << 21, pages: 1 << 10, casts: 1 << 17, lamps: 256, near: 0, ...rooms};
   // A word has a bit for each of thirty-two lamps, and a pair of numbers has so many bits to say which lamp it is of.
   held.lamps = Math.ceil(held.lamps / 32) * 32;
@@ -101,7 +105,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
   device.queue.writeBuffer(buffers.table, 0, new Float32Array(frame.table));
   device.queue.writeBuffer(buffers.near, 0, new Uint32Array([held.near]));
   device.queue.writeBuffer(buffers.words, 0, table);
-  files.forEach((file, k) => device.queue.writeBuffer(buffers.words, 4 * table[k], file.words));
+  files.forEach((file, k) => device.queue.writeBuffer(buffers.words, 4 * table[2 * k], file.words));
 
   // The lists, one after the other in one buffer; what counts them, and what each count begins with.
   const first = {};

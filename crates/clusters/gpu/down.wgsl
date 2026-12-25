@@ -83,7 +83,8 @@ fn descend(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_in
     left[local] = lists[now.first + index];
     atomicAdd(&top, 1u);
   }
-  loop {
+  // More turns than any tree takes, so that it ends whatever a file says.
+  for (var k = 0u; k < 65536u; k++) {
     workgroupBarrier();
     if (local == 0u) {
       let held = atomicLoad(&top);

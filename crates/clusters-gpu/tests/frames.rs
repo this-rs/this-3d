@@ -2413,7 +2413,7 @@ fn what_light_meets_on_its_way_is_what_stands_there() {
 /// One of the things that a world is made of: a surface, flat as each of its triangles is; where it stands; how far it is turned; and
 /// its colour.
 struct Part(Given, P, f32, P);
-fn slab(middle: P, half: P, turn: f32, colour: P) -> Part {
+fn stood(middle: P, half: P, turn: f32, colour: P) -> Part {
     Part(flat(block([0.; 3], half)), middle, turn, colour)
 }
 
@@ -2667,20 +2667,20 @@ const WHITE: P = [0.7, 0.68, 0.64];
 /// A room that is open towards the eye, with a red wall and a green one, two blocks in it, and a gap in its ceiling for the sun.
 fn room() -> Vec<Part> {
     vec![
-        slab([0., -0.1, 0.], [2.2, 0.1, 2.2], 0., WHITE),
-        slab([-1.2, 3.1, 0.], [1., 0.1, 2.2], 0., WHITE),
-        slab([1.3, 3.1, 0.], [0.9, 0.1, 2.2], 0., WHITE),
-        slab([0., 1.5, -2.1], [2.2, 1.7, 0.1], 0., WHITE),
-        slab([-2.1, 1.5, 0.], [0.1, 1.7, 2.2], 0., [0.63, 0.06, 0.05]),
-        slab([2.1, 1.5, 0.], [0.1, 1.7, 2.2], 0., [0.14, 0.45, 0.09]),
-        slab([-0.7, 0.9, -0.7], [0.45, 0.9, 0.45], 0.3, WHITE),
-        slab([0.8, 0.45, 0.6], [0.45, 0.45, 0.45], -0.3, WHITE),
+        stood([0., -0.1, 0.], [2.2, 0.1, 2.2], 0., WHITE),
+        stood([-1.2, 3.1, 0.], [1., 0.1, 2.2], 0., WHITE),
+        stood([1.3, 3.1, 0.], [0.9, 0.1, 2.2], 0., WHITE),
+        stood([0., 1.5, -2.1], [2.2, 1.7, 0.1], 0., WHITE),
+        stood([-2.1, 1.5, 0.], [0.1, 1.7, 2.2], 0., [0.63, 0.06, 0.05]),
+        stood([2.1, 1.5, 0.], [0.1, 1.7, 2.2], 0., [0.14, 0.45, 0.09]),
+        stood([-0.7, 0.9, -0.7], [0.45, 0.9, 0.45], 0.3, WHITE),
+        stood([0.8, 0.45, 0.6], [0.45, 0.45, 0.45], -0.3, WHITE),
     ]
 }
 /// A corridor that is closed at both ends, and beside it a room with the sun in it: there is a door between them, a little open.
 fn corridor(open: f32) -> Vec<Part> {
     let wall = |low: P, high: P| {
-        slab(
+        stood(
             [0, 1, 2].map(|k| (low[k] + high[k]) / 2.),
             [0, 1, 2].map(|k| (high[k] - low[k]) / 2.),
             0.,
@@ -2703,7 +2703,7 @@ fn corridor(open: f32) -> Vec<Part> {
         wall([2.6, 0., 8.], [4.2, 0.9, 8.1]),
         wall([2.6, 2.2, 8.], [4.2, 2.5, 8.1]),
         wall([-0.9, -0.1, -0.1], [5., 0., 8.1]),
-        slab(
+        stood(
             [0.92 + 0.45 * s, 1.05, 5.88 - 0.45 * c],
             [0.02, 1.04, 0.44],
             -open.to_radians(),
@@ -2717,7 +2717,12 @@ fn corridor(open: f32) -> Vec<Part> {
 /// Stones that lie about on a ground, under the sky.
 fn stones() -> Vec<Part> {
     let mut dice = Dice(5);
-    let mut all = vec![slab([0., -0.1, 0.], [30., 0.1, 30.], 0., [0.35, 0.31, 0.2])];
+    let mut all = vec![stood(
+        [0., -0.1, 0.],
+        [30., 0.1, 30.],
+        0.,
+        [0.35, 0.31, 0.2],
+    )];
     for k in 0..14 {
         let (mut p, t) = stone(12, 3 + k % 3);
         let size = dice.between(0.4, 1.3);
@@ -2735,7 +2740,7 @@ fn light_goes_on_in_a_room() {
     let Some(mut own) = Lit::new(&parts, [0.1, 1., 0.25], [0., 1.6, 6.2], [0., 1.45, 0.]) else {
         return;
     };
-    let mut told = |own: &mut Lit, name: &str| {
+    let told = |own: &mut Lit, name: &str| {
         let truth = own.truth(9, 1600);
         println!("{name}: the truth to {:.1} %", 100. * unsure(&truth));
         let mut frames = 0;
@@ -2796,7 +2801,6 @@ fn light_goes_on_round_a_corner() {
         );
     }
     own.picture("corridor");
-    own.view.eye = [2.5, 1.6, 4.3];
 }
 
 #[test]
@@ -2818,4 +2822,262 @@ fn light_goes_on_among_stones() {
         );
     }
     own.picture("stones");
+}
+
+/// Walls of ten centimetres: a corridor, closed at both ends, and beside it a room with a window. The parts of it, from corner to
+/// corner, some of them a centimetre into the next one; what one sees is the corridor, where no light gets in.
+const WALLS: [(P, P); 14] = [
+    ([-0.9, 2.5, -0.1], [5., 2.6, 8.1]),
+    ([-0.9, 0., -0.1], [-0.8, 2.5, 8.1]),
+    ([-0.8, 0., -0.1], [0.8, 2.5, 0.]),
+    ([-0.8, 0., 8.], [0.8, 2.5, 8.1]),
+    ([0.8, 0., -0.1], [0.9, 2.5, 5.01]),
+    ([0.8, 0., 5.], [0.9, 2.11, 5.91]),
+    ([0.8, 2.1, 5.], [0.9, 2.5, 5.91]),
+    ([0.8, 0., 5.9], [0.9, 2.5, 8.1]),
+    ([4.9, 0., 3.9], [5., 2.5, 8.1]),
+    ([0.9, 0., 3.9], [4.9, 2.5, 4.]),
+    ([0.9, 0., 8.], [2.6, 2.5, 8.1]),
+    ([4.2, 0., 8.], [4.9, 2.5, 8.1]),
+    ([2.6, 0., 8.], [4.2, 0.9, 8.1]),
+    ([-0.9, -0.1, -0.1], [5., 0., 8.1]),
+];
+/// A thing of such parts, each a surface of its own.
+fn slab((low, high): (P, P)) -> (Given, P) {
+    let half = [0, 1, 2].map(|k| (high[k] - low[k]) / 2.);
+    (
+        flat(block([0.; 3], half)),
+        [0, 1, 2].map(|k| (low[k] + high[k]) / 2.),
+    )
+}
+/// What stands where, each part turned no way; the ways between all of them; and which part each triangle is of.
+fn built(parts: &[(Given, P)], size: [u32; 2]) -> Option<(Stage, Ways, Vec<u32>)> {
+    let files: Vec<Vec<u32>> = parts
+        .iter()
+        .map(|(given, _)| cooked_on(given, 0.001))
+        .collect();
+    let files: Vec<&[u32]> = files.iter().map(Vec::as_slice).collect();
+    let mut stage = Stage::new(&files, size, Rooms::default())?;
+    let (mut p, mut t, mut things) = (Vec::new(), Vec::new(), Vec::new());
+    let mut of = Vec::new();
+    for (k, (given, at)) in parts.iter().enumerate() {
+        let from = p.len() as u32;
+        p.extend(given.0.iter().map(|p| [0, 1, 2].map(|k| p[k] + at[k])));
+        t.extend(given.2.iter().map(|t| t.map(|v| v + from)));
+        of.resize(t.len(), k as u32);
+        let rows = [1., 0., 0., at[0], 0., 1., 0., at[1], 0., 0., 1., at[2]];
+        things.push(Thing {
+            surface: k as u32,
+            rows,
+            before: None,
+            scale: 1.,
+            matter: 0,
+        });
+    }
+    (stage.drawing).stand(&stage.device, &stage.queue, &things);
+    Some((stage, Ways::new(&p, &t), of))
+}
+
+#[test]
+fn nothing_shines_through_where_walls_meet() {
+    let Some((mut stage, ..)) = built(&WALLS.map(slab), [1280, 720]) else {
+        return;
+    };
+    let dark = View {
+        shadow: true,
+        above: [0.; 4],
+        below: [0.; 4],
+        sunlight: [0.; 4],
+        ..stage.view([0., 1.6, 0.5], [0., 1.2, 8.])
+    };
+    // How many pixels are not black, and how bright the brightest of them is.
+    let lit = |stage: &mut Stage, view: View| {
+        stage.draw(view);
+        let drawn = stage.whole(view);
+        let all = drawn
+            .colour
+            .iter()
+            .map(|c| c.iter().copied().max().unwrap_or(0));
+        (
+            all.clone().filter(|c| *c > 0).count(),
+            all.max().unwrap_or(0),
+        )
+    };
+    let mut dice = Dice(3);
+    let (mut sharp, mut wide) = ((0, 0), (0, 0));
+    let more = |sum: &mut (usize, u8), own: (usize, u8)| *sum = (sum.0 + own.0, sum.1.max(own.1));
+    for _ in 0..12 {
+        let sun = unit([
+            dice.between(-1., 1.),
+            dice.between(0.1, 1.),
+            dice.between(-1., 1.),
+        ]);
+        let view = View {
+            sun: [sun[0], sun[1], sun[2], 0.],
+            sunlight: [9.; 4],
+            ..dark
+        };
+        more(&mut sharp, lit(&mut stage, view));
+        more(
+            &mut wide,
+            lit(
+                &mut stage,
+                View {
+                    sun: [sun[0], sun[1], sun[2], 0.0093],
+                    ..view
+                },
+            ),
+        );
+    }
+    for _ in 0..12 {
+        let position = [
+            dice.between(1.1, 4.7),
+            dice.between(0.2, 2.3),
+            dice.between(4.2, 7.8),
+        ];
+        for (sum, radius) in [(&mut sharp, 0.), (&mut wide, 0.05)] {
+            let lamp = Lamp {
+                position,
+                intensity: 60.,
+                radius,
+                casts_shadow: true,
+                ..Lamp::default()
+            };
+            stage.drawing.shine(&stage.queue, &[lamp]);
+            more(sum, lit(&mut stage, dark));
+        }
+    }
+    println!(
+        "of 24 pictures, pixels that something shines on, and how bright: {sharp:?}, and {wide:?} from what is wide"
+    );
+    // Of what is wide the edge is as soft as what is nearest to it says: that hides what stands behind.
+    assert!(sharp.0 <= 20, "{sharp:?}");
+    assert!(wide.0 <= 1000 && wide.1 < 100, "{wide:?}");
+}
+
+/// Stairs, columns of twelve sides, tiles that are not all as high, and a block, on a ground of two kilometres: what is made of few
+/// triangles, each as large as it is.
+fn few_triangles() -> Vec<(Given, P)> {
+    let mut all = vec![
+        slab(([-900., -0.3, -900.], [900., -0.05, 900.])),
+        slab(([0.9, 0., -1.6], [1.5, 0.35, -1.2])),
+    ];
+    for k in 0..6 {
+        let k = k as f32;
+        all.push(slab((
+            [-2.4, 0.17 * k, -1. - 0.28 * k],
+            [-0.9, 0.17 * (k + 1.), -0.72 - 0.28 * k],
+        )));
+    }
+    let mut dice = Dice(11);
+    for k in 0..64 {
+        let [x, z] = [k % 8, k / 8].map(|k| 0.45 * k as f32 - 0.6);
+        all.push(slab((
+            [x, -0.05, z],
+            [x + 0.446, dice.between(-0.004, 0.004), z + 0.446],
+        )));
+    }
+    for (x, z) in [(0.2, 0.6), (1.4, 1.2), (-0.2, -1.4)] {
+        let (mut p, mut t) = (Vec::new(), Vec::new());
+        for k in 0..12_u32 {
+            let (s, c) = (k as f32 * std::f32::consts::TAU / 12.).sin_cos();
+            p.extend([[0.14 * c, -0.7, 0.14 * s], [0.14 * c, 0.7, 0.14 * s]]);
+            let (a, b) = (2 * k, 2 * ((k + 1) % 12));
+            t.extend([
+                [a, a + 1, b],
+                [b, a + 1, b + 1],
+                [24, a, b],
+                [25, b + 1, a + 1],
+            ]);
+        }
+        p.extend([[0., -0.7, 0.], [0., 0.7, 0.]]);
+        all.push((flat((p, t)), [x, 0.7, z]));
+    }
+    all
+}
+
+#[test]
+fn what_has_few_triangles_is_in_the_light_where_nothing_stands_in_its_way() {
+    let size = [960, 540];
+    let Some((mut stage, ways, of)) = built(&few_triangles(), size) else {
+        return;
+    };
+    let wide = size[0] as usize;
+    let suns: [P; 4] = [
+        [0.5, 0.7, 0.3],
+        [-0.6, 0.35, 0.5],
+        [0.2, 0.25, -0.9],
+        [-0.3, 0.8, -0.6],
+    ];
+    for sun in suns.map(unit) {
+        let view = View {
+            shadow: true,
+            above: [0.; 4],
+            below: [0.; 4],
+            sun: [sun[0], sun[1], sun[2], 0.],
+            sunlight: [3.; 4],
+            ..stage.view([1.9, 1.7, 3.6], [0.1, 0.3, 0.])
+        };
+        stage.draw(view);
+        let drawn = stage.whole(view);
+        let bright = stage.whole(View {
+            shadow: false,
+            ..view
+        });
+        // Whether nothing is in the way of a pixel to the sun, and how much its light is stretched there; where the same thing is seen.
+        let truth: Vec<Option<(bool, f32)>> = (0..drawn.colour.len())
+            .map(|at| {
+                let to = place_of(&view, size, at, view.near);
+                let way = unit([0, 1, 2].map(|k| to[k] - view.eye[k]));
+                let (far, face, which) = ways.first(view.eye, way, 0.)?;
+                if drawn.who[at]?[0] != of[which] {
+                    return None;
+                }
+                let place = [0, 1, 2].map(|k| view.eye[k] + far * way[k] + 1e-4 * face[k]);
+                let slant = dot(face, sun);
+                (slant > 0.05).then(|| {
+                    (
+                        ways.free(place, [0, 1, 2].map(|k| place[k] + 50. * sun[k]), 0.),
+                        1. / slant,
+                    )
+                })
+            })
+            .collect();
+        let (mut asked, mut dark, mut light, mut stray) = (0, 0., 0., 0);
+        for (at, truth_) in truth.iter().enumerate() {
+            let Some((free, stretched)) = *truth_ else {
+                continue;
+            };
+            let own = linear(drawn.colour[at][1]) / linear(bright.colour[at][1]).max(1e-3);
+            asked += 1;
+            if free {
+                dark += 1. - own;
+            } else {
+                light += own;
+            }
+            // An edge is two texels wide to each side, and as much wider as the light is stretched.
+            let reach = (2. * stretched).ceil() as i64;
+            let near = || {
+                (-reach..=reach).any(|y| {
+                    (-reach..=reach).any(|x| {
+                        let to = at as i64 + x + y * wide as i64;
+                        (usize::try_from(to).ok())
+                            .and_then(|to| *truth.get(to)?)
+                            .is_some_and(|own| own.0 != free)
+                    })
+                })
+            };
+            stray += usize::from((own > 0.5) != free && !near());
+        }
+        println!(
+            "the sun from {sun:.2?}: {asked} pixels, {:.2} % too dark, {:.2} % too light, {stray} otherwise away from an edge",
+            100. * dark / asked as f32,
+            100. * light / asked as f32
+        );
+        assert!(stray * 1000 < asked, "{stray} of {asked}");
+        assert!(
+            dark < 0.006 * asked as f32 && light < 0.006 * asked as f32,
+            "{dark} and {light} of {asked}"
+        );
+    }
 }
