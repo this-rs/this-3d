@@ -137,13 +137,13 @@ jobs:
         run: |
           cargo run --release --locked --quiet -p this-3d-clusters --example field -- web/examples/billion/field
           cd web
-          node scripts/billion-browser.mjs blink --gpu --study --whole '--ways=1080, from many frames|1080, light goes on, from many frames' '--variants=base|slim|flat|pick|slimpick|slimflat|unread|bareslim|base|slim|flat|pick|slimpick|slimflat|unread|bareslim|base'
+          node scripts/billion-browser.mjs blink --gpu --study --whole '--ways=1080, from many frames|1080, light goes on, from many frames' '--variants=base|now|flat|w36|base|now|flat|w36|base|now|flat|w36|base'
       - name: What lamps cost, with their shadows and without
         if: ${{ !cancelled() && contains(inputs.only, 'dark') }}
         run: |
           cargo run --release --locked --quiet -p this-3d-clusters --example field -- web/examples/billion/field
           cd web
-          node scripts/billion-browser.mjs blink --gpu --study --whole '--ways=720, 256 lamps, from many frames|1080, 256 lamps, from many frames' '--variants=base|nolamp|nocast|onecast|exact|chance|base|nolamp|nocast|onecast|exact|chance|base|nolamp|nocast|onecast|exact|chance'
+          node scripts/billion-browser.mjs blink --gpu --study --whole '--ways=720, from many frames|720, 256 lamps, from many frames|1080, 256 lamps, from many frames|720, 256 lamps, a quarter drawn' '--variants=now|nolamp|noshadow|nolearn|words|now|nolamp|noshadow|nolearn|words|now|nolamp|noshadow|nolearn|words'
       - name: The same field in this engine, in Three, in Babylon and in PlayCanvas, by one clock
         if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'billion') || contains(inputs.only, 'engines')) }}
         run: |
