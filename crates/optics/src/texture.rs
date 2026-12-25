@@ -390,3 +390,6 @@ mod bitmap_sampling_tests {
         assert!((n - V::new(0., 1. / 255., 1.)).length() < 1e-12);
     }
 }
+
+// Native constructor only; common trace accepts an inaccessible optional profile.
+pub(crate) mod mipmap;
