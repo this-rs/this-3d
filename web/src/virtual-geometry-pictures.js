@@ -99,8 +99,19 @@ export function isWhole(bytes) {
   return true;
 }
 
-/** Pages that lie no further apart in a file than so many bytes are read at once, some at a time. */
-const APART = globalThis.TUNE?.apart ?? 1 << 14, AT_ONCE = globalThis.TUNE?.together ?? 64;
+/**
+ * Pages that lie no further apart in a file than so many bytes are read at once, some at a time; and so many reads are on their way at once. A
+ * browser has six from one server, and what waits for these with it can not be called back.
+ */
+const APART = globalThis.TUNE?.apart ?? 1 << 14, AT_ONCE = globalThis.TUNE?.together ?? 64, READS = globalThis.TUNE?.reads ?? 8;
+/** What is to be read of all files, those parts first that have what was asked for first; how many reads are on their way; and how often a page was asked for. */
+const queue = {runs: [], reads: 0, asks: 0};
+function read() {
+  while (queue.reads < READS && queue.runs.length) {
+    queue.reads++;
+    queue.runs.shift().read().finally(() => { queue.reads--; read(); });
+  }
+}
 /** A thread that reads files, so that nothing of it is on the one that draws: a part of a file at an address, or of a `Blob`. */
 const HAND = `onmessage = async ({data: {id, from, begins, ends}}) => {
   try {
@@ -149,7 +160,8 @@ export async function openPictures(from) {
     const all = await Promise.all(from.map(one => openPictures(one))), begins = [0];
     for (const {pictures} of all) begins.push(begins.at(-1) + pictures.reduce((sum, {pages}) => sum + pages.length, 0));
     return {pictures: all.flatMap(({pictures}, k) => pictures.map(own => ({...own, first: own.first + begins[k]}))),
-      page(which) { const k = begins.findIndex((_, i) => which < begins[i + 1]); return all[k].page(which - begins[k]); }};
+      page(which) { const k = begins.findIndex((_, i) => which < begins[i + 1]); return all[k].page(which - begins[k]); },
+      forget: stays => all.flatMap((own, k) => own.forget(which => stays(which + begins[k])).map(which => which + begins[k]))};
   }
   const {part, own = () => null} = typeof from === 'function' ? {part: from} : from instanceof Blob ? {part: (a, b) => from.slice(a, b).arrayBuffer(), own: () => from}
     : from instanceof ArrayBuffer || ArrayBuffer.isView(from) ? {part: async (a, b) => new Uint8Array(from.buffer ?? from, from.byteOffset ?? 0, from.byteLength).slice(a, b).buffer} : partsOf(from);
@@ -165,34 +177,48 @@ export async function openPictures(from) {
     });
   };
   let wanted = [];
+  const file = {};
   /** All that was asked for at once: what lies side by side in the file is read together. */
   function send() {
-    const all = wanted.map((own, turn) => Object.assign(own, {turn})).sort((a, b) => a.at - b.at), runs = [];
+    const all = wanted.sort((a, b) => a.at - b.at);
     wanted = [];
     for (let k = 0; k < all.length;) {
-      const first = k, begins = all[k].at;
-      let ends = begins + all[k].many;
+      const first = k;
+      let ends = all[k].at + all[k].many;
       while (++k < all.length && k - first < AT_ONCE && all[k].at - ends <= APART) ends = Math.max(ends, all[k].at + all[k].many);
-      const some = all.slice(first, k);
-      runs.push({begins, ends, some, turn: some.reduce((least, own) => Math.min(least, own.turn), Infinity)});
+      const run = {file, some: all.slice(first, k), turn: 0, read: () => give(run.some)};
+      run.turn = run.some.reduce((least, {turn}) => Math.min(least, turn), Infinity);
+      queue.runs.push(run);
     }
-    // Those first that have what was asked for first: a file is read by some hands, and the others wait.
-    for (const {begins, ends, some, asked = performance.now()} of runs.sort((a, b) => a.turn - b.turn)) bytesOf(begins, ends).then(bytes => {
-      (globalThis.RUNS ??= []).push([some.length, ends - begins, performance.now() - asked]);
+    queue.runs.sort((a, b) => a.turn - b.turn);
+    // Once all files have told what they are asked for.
+    queueMicrotask(read);
+  }
+  async function give(some) {
+    try {
+      const asked = performance.now(), begins = some[0].at, bytes = await bytesOf(begins, some.reduce((last, {at, many}) => Math.max(last, at + many), 0));
+      (globalThis.RUNS ??= []).push([some.length, bytes.byteLength, performance.now() - asked]);
       for (const {which, at, many, good, bad} of some) {
         const page = at - begins + many <= bytes.byteLength ? new Uint8Array(bytes, at - begins, many) : null;
         if (page && isWhole(page)) good(page);
         else bad(new Error(`Pictures: page ${which} is ${page ? 'not whole' : 'cut short'}`));
       }
-    }, error => { for (const {bad} of some) bad(error); });
+    } catch (error) { for (const {bad} of some) bad(error); }
   }
   return {
     pictures: index.pictures,
     page: which => new Promise((good, bad) => {
       if (!wanted.length) queueMicrotask(send);
       const [at, many] = index.pages[which];
-      wanted.push({which, at, many, good, bad});
+      wanted.push({which, at, many, turn: queue.asks++, good, bad});
     }),
+    /** Calls back those pages that nobody has begun to read, but for those of which `stays` says that they are still of use; and says which. */
+    forget(stays) {
+      const gone = [], kept = own => stays(own.which) || (gone.push(own.which), false);
+      for (const run of queue.runs) if (run.file === file) run.some = run.some.filter(kept);
+      queue.runs = queue.runs.filter(({some}) => some.length);
+      return gone;
+    },
   };
 }
 
@@ -295,6 +321,8 @@ export function createGallery(device, {hang: hang_, how, wall, squares: many, so
     // Another place, and not the same one that is looked at as finely as it was not before.
     if (lacking > NEW * all && !elsewhere && (heard > since || !heard)) moved = 2;
     elsewhere = lacking > (elsewhere ? SAME : NEW) * all;
+    // Another place: what was asked for before and is not looked at there would only stand in the way.
+    if (elsewhere) for (const which of source.forget?.(which => seen[which] >= count) ?? []) { coming[which] = 0; away--; }
     // They may come back in another order than they went.
     if (count >= heard) [looked, heard] = [all, count];
     for (let own = lacked.length - 1; own >= 0; own--) for (const which of lacked[own]) {
