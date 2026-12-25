@@ -272,11 +272,12 @@ Fractional phases are computed directly. Each blend and returned pose has
 its own values. Cache contents have no effect on replay or saved state.
 
 Run `node --expose-gc examples/load-budget/run.mjs --axis=rigs --ticks=1200 --rounds=5`
-from `web/` to measure a crowd. On an AMD EPYC 9V45 with Node 24.22.3, the
-median steady tick for 32 characters of 64 bones went from 0.456 ms on
-`e79e83a` to 0.191 ms with sample reuse and reusable scratch space. The
-95th percentile went from 0.673 ms to 0.405 ms. This measures the headless
-animation workload, excluding skinning and drawing.
+from `web/` to measure a crowd. On a shared AMD EPYC 9V45 with Node
+24.22.3, the median steady tick for 32 characters of 64 bones went from
+0.607 ms on `8574598` to 0.270 ms with sample reuse and reusable scratch
+space. This measures the headless animation workload, excluding skinning
+and drawing. The comparison used the same five rounds on each revision
+with other jobs running on the machine.
 
 `node scripts/pose-cost.mjs blink --budget` (from `web/`), in CI on every push:
 a chain of bones, three looping clips that pose every one of them, and a blend
