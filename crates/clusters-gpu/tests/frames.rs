@@ -10,8 +10,8 @@ use sha2::{Digest, Sha256};
 use support::{Dice, P, stone};
 use this_3d_clusters::{Options, Source, cook};
 use this_3d_clusters_gpu::{
-    Cone, Drawing, Environment, Fog, Lamp, Matter, Rooms, Sky, Thing, Tone, View, pixels, read,
-    wait,
+    Cone, Drawing, Environment, Fog, Lamp, Matter, Refused, Rooms, Sky, Thing, Tone, View, pixels,
+    read, wait,
 };
 use this_3d_optics::{PreparedStaticAssets, Renderer, StaticAsset};
 
@@ -2259,6 +2259,19 @@ fn built(parts: &[(Given, P)], size: [u32; 2]) -> Option<(Stage, Ways, Vec<u32>)
     }
     (stage.drawing).stand(&stage.device, &stage.queue, &things);
     Some((stage, Ways::new(&p, &t), of))
+}
+
+#[test]
+fn more_room_than_there_can_be_is_refused() {
+    let file = cooked(&flat(block([0.; 3], [1.; 3])));
+    let Some(stage) = Stage::new(&[&file], [64, 64], Rooms::default()) else {
+        return;
+    };
+    let refused = |rooms| Drawing::new(&stage.device, &stage.queue, &[&file], FORMAT, rooms).err();
+    let (lamps, pages) = (577, 2049);
+    let own = Rooms::default();
+    assert_eq!(refused(Rooms { lamps, ..own }), Some(Refused::Lamps(lamps)));
+    assert_eq!(refused(Rooms { pages, ..own }), Some(Refused::Pages(pages)));
 }
 
 #[test]
