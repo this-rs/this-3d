@@ -21,7 +21,7 @@ fn tell(at: u32, it: Glow) {
 // From how many ways something is known at the most, where all is at rest, and where something changed of late: what comes from there
 // by other ways takes some frames more.
 // Over how much of the way to what sends its light a place has much the same.
-const REACH = 0.5;
+const REACH = 1.5;
 const LONGEST = 512.0;
 const SHORTER = 24.0;
 // How far off the plane of a place another one may lie and still have the same light, for each metre between them on the screen.
@@ -59,7 +59,7 @@ fn go_on_from(@builtin(global_invocation_id) id: vec3<u32>) {
     let at = vec2<f32>(id.xy) + (uv * vec2<f32>(view.size) - vec2<f32>(pixel_of(id.xy)) - 0.5) / f32(view.tile);
     let first = floor(at + 0.004);
     let part = max(at - first, vec2<f32>(0.0));
-    let wide = 0.5 * far * pixel_wide() * f32(view.tile);
+    let wide = 0.5 * tile_wide(far);
     var all_ = 0.0;
     for (var k = 0u; k < 4u; k++) {
       let c = vec2<i32>(first) + vec2<i32>(i32(k & 1u), i32(k >> 1u));
@@ -115,53 +115,55 @@ fn go_on_from(@builtin(global_invocation_id) id: vec3<u32>) {
   tell(to, sum);
 }
 
+// What the tile beside another one knows, and by how much that is as good there, but for how much is known of it.
+struct Beside {
+  it: Glow,
+  share: f32,
+}
+fn known_of(tile: u32, which: u32) -> Glow {
+  return glow_at(select(soft_of(tile, which), past_of(tile, 0u), which == 2u));
+}
+fn beside_of(c: vec2<i32>, which: u32, own: Glow, wide: f32, reach: f32) -> Beside {
+  let there = all(c >= vec2<i32>(0)) && all(c < vec2<i32>(view.tiles));
+  let other = known_of(tile_at(select(vec2<i32>(0), c, there)), which);
+  let to = (other.place - own.place) / reach;
+  let share = alike(own.place, own.normal, other, wide) * max(1.0 - dot(to, to), 0.0);
+  return Beside(other, select(0.0, share, there && other.many > 0.0));
+}
 // Tiles that lie on the same surface and look the same way have next to the same light: three times over nine of them, each time twice
-// as far apart.
+// as far apart. Two that lie across from one another count as much as the one that counts for less: where a surface ends, what is
+// known of it on the one side alone does not draw a tile there.
 fn smoother(t: vec2<i32>, step: i32, which: u32) -> Glow {
-  let tile = tile_at(t);
-  var own: Glow;
-  if (which == 2u) {
-    own = glow_at(past_of(tile, 0u));
-  } else {
-    own = glow_at(soft_of(tile, which));
-  }
+  let own = known_of(tile_at(t), which);
   if (own.many < 0.0) {
     return own;
   }
-  let wide = 0.5 * distance(own.place, view.eye) * pixel_wide() * f32(view.tile) * f32(step);
+  let wide = 0.5 * tile_wide(distance(own.place, view.eye)) * f32(step);
   // What is known from many ways has less need of those that are further off.
   let beside = select(1.0, clamp((48.0 - own.many) / 32.0, 0.0, 1.0), step == 4);
   // Light changes over as much of a surface as what sends it is far away: near a corner over little.
-  let reach = REACH / max(own.near, 1e-3);
-  var light = vec3<f32>(0.0);
-  var lean = vec3<f32>(0.0);
-  var all_ = 0.0;
-  for (var k = 0; k < 9; k++) {
+  let reach = REACH * clamp(sqrt(16.0 / max(own.many, 1.0)), 1.0, 4.0) / max(own.near, 1e-3);
+  // One that little is known of takes it from wherever it is known.
+  let sure = clamp(own.many / 64.0, 0.0, 1.0);
+  var light = own.light * own.many;
+  var lean = own.lean * own.many;
+  var close = own.near * own.many;
+  var all_ = own.many;
+  for (var k = 0; k < 4; k++) {
     let off = vec2<i32>(k % 3, k / 3) - 1;
-    let c = t + off * step;
-    if (any(c < vec2<i32>(0)) || any(c >= vec2<i32>(view.tiles))) {
-      continue;
-    }
-    var other: Glow;
-    if (which == 2u) {
-      other = glow_at(past_of(tile_at(c), 0u));
-    } else {
-      other = glow_at(soft_of(tile_at(c), which));
-    }
-    if (other.many <= 0.0) {
-      continue;
-    }
-    let near_ = select(1.0, beside, k != 4) / f32(1 + abs(off.x)) / f32(1 + abs(off.y));
+    let a = beside_of(t + off * step, which, own, wide, reach);
+    let b = beside_of(t - off * step, which, own, wide, reach);
     // What is known from many ways counts for more.
-    let to = (other.place - own.place) / reach;
-    let share = near_ * alike(own.place, own.normal, other, wide) * max(1.0 - dot(to, to), 0.0) * other.many;
-    light += other.light * share;
-    lean += other.lean * share;
-    all_ += share;
+    let share = mix(vec2<f32>(a.share, b.share), vec2<f32>(min(a.share, b.share)), sure) * vec2<f32>(a.it.many, b.it.many)
+      * beside / f32((1 + abs(off.x)) * (1 + abs(off.y)));
+    light += a.it.light * share.x + b.it.light * share.y;
+    lean += a.it.lean * share.x + b.it.lean * share.y;
+    close += a.it.near * share.x + b.it.near * share.y;
+    all_ += share.x + share.y;
   }
   // One that nothing came to yet has it from those around.
   let one = 1.0 / max(all_, 1e-20);
-  return Glow(own.place, own.normal, light * one, lean * one, max(own.many, min(all_, 0.5)), own.near);
+  return Glow(own.place, own.normal, light * one, lean * one, max(own.many, min(all_, 0.5)), select(own.near, close * one, all_ > 0.0));
 }
 @compute @workgroup_size(8, 8)
 fn smooth_one(@builtin(global_invocation_id) id: vec3<u32>) {

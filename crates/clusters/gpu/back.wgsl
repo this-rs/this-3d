@@ -29,6 +29,42 @@ fn lamp_word(at: u32) -> u32 {
 fn slack_of(foot: f32, texel: f32, rough: f32) -> f32 {
   return min(foot + texel, 2.0 * rough + 0.02 * texel + 1e-3);
 }
+// The colour of what was met. If a picture lies on it, as 64 texels of it have it or fewer: the page that has those hangs as long as
+// anybody may look at it. `wide` is how large a patch of it a way stands for.
+@group(1) @binding(6) var colors: texture_2d_array<f32>;
+@group(1) @binding(7) var levels: sampler;
+fn color_there(lump: u32, triangle: u32, place: vec3<f32>, wide: f32) -> vec3<f32> {
+  let own = lump_at(lump);
+  let told = near_four(own + LUMP_COLOR);
+  let plain = vec3<f32>(unpack2x16float(told.x), unpack2x16float(told.y).x);
+  if (told.z == 0u) {
+    return plain;
+  }
+  let thing = near_word(own + LUMP_THING);
+  let mesh = mesh_of(things[thing].mesh);
+  let it = opened(mesh, thing, near_word(own + LUMP_CLUSTER));
+  // The share that each corner has in the place.
+  let size = near_triple(own + 4u) / FINE_STEPS;
+  let face = face_at(near_four(faces_at(lump) + 4u * triangle));
+  let a = near_triple(own) + face.a * size;
+  let b = (face.b - face.a) * size;
+  let c = (face.c - face.a) * size;
+  let n = cross(b, c);
+  let share = vec2<f32>(dot(cross(place - a, c), n), dot(cross(b, place - a), n)) / max(dot(n, n), 1e-30);
+  let from_ = corner_laid(it, mesh, corner_of(it, triangle, 0u));
+  let right = corner_laid(it, mesh, corner_of(it, triangle, 1u)) - from_;
+  let down = corner_laid(it, mesh, corner_of(it, triangle, 2u)) - from_;
+  let sides = sides_of(told.z);
+  let large = large_levels(sides);
+  let texels = sides.size * exp2(-f32(large));
+  let across = wide * sqrt(abs(right.x * down.y - right.y * down.x) * texels.x * texels.y / max(length(n), 1e-30));
+  let level = large + min(u32(log2(max(across, 1.0)) + 0.5), max(sides.bits.x, sides.bits.y) - large);
+  let spot = spot_on(sides, level, inside(from_ + right * share.x + down * share.y, sides.beyond).at);
+  let held = told.z >> 17u;
+  let corner = vec2<f32>(vec2<u32>(held - 1u, (held - 1u) >> 1u) & vec2<u32>(1u)) * LEAF_WIDE;
+  return plain * textureSampleLevel(colors, levels, (corner + spot.at) / (2.0 * LEAF_WIDE), (held - 1u) >> 2u, 0.0).rgb;
+}
+
 // How much of the sun gets to a place, `foot` being how far off it may be. The page is asked for; until it is there, a coarser one
 // is looked at.
 fn sun_on(p: vec3<f32>, face: vec3<f32>, foot: f32, rough: f32) -> f32 {
@@ -122,7 +158,8 @@ const LONGEST_WALK = 8u;
 // soon as it is far enough behind, or the walk is over, what is known of the last place makes up for the rest, and it is learnt.
 fn tell_walk(id: u32, bare: vec3<f32>, color: vec3<f32>, around: vec4<f32>, worth: f32, place: vec3<f32>, face: vec3<f32>, far: f32, there: bool) {
   let walk = walk_of(id);
-  let come = glow_word(walk + 4u);
+  let own = glow_word(walk + 4u);
+  let come = own & (MENDS - 1u);
   let first = stop_of(id, come);
   // How it came there is told already.
   let came = glow_word(first + 10u);
@@ -147,7 +184,8 @@ fn tell_walk(id: u32, bare: vec3<f32>, color: vec3<f32>, around: vec4<f32>, wort
     }
   }
   put_with(walk, place, select(folded(face) | 1u, 0u, over));
-  put_word(walk + 4u, come + 1u);
+  put_word(walk + 4u, (own & ~255u) | (come + 1u));
+  put_word(walk + 5u, 0u);
   put_word(stop_of(id, come + 1u) + 10u, bitcast<u32>(worth));
 }
 
@@ -156,7 +194,9 @@ fn back(@builtin(global_invocation_id) index: vec3<u32>) {
   let told = glow_four(MET_AT + MET * index.x);
   let id = told.x & 0xffffu;
   let ways = ways_of_frame();
-  if ((told.x >> 16u) != (view.count & 0xffffu) || id >= ways.all) {
+  // Read once by all before some go on alone, for the reason that `follow.wgsl` gives.
+  let begun = atomicLoad(&cells[0]) + near_word(0u) + book.coarser + atlas[0] + lamp_word(0u);
+  if ((told.x >> 16u) != (view.count & 0xffffu) || id >= ways.all || (begun == 0x7fffffffu && view.count == 0u)) {
     return;
   }
   let walks = id < ways.walkers;
@@ -187,7 +227,7 @@ fn back(@builtin(global_invocation_id) index: vec3<u32>) {
   let lump = select(0u, which >> 8u, there);
   let place = start + way * far;
   let face = across_at(Meeting(far, lump, which & 127u, true, 0u), way);
-  seed = mixed(id + mixed(view.count) + 3u);
+  seed = mixed(select(id, glow_word(walk + 4u), walks) + mixed(view.count + 3u));
   // What falls there from the sun and the lamps and is sent on, as light that falls on whoever is at the other end; or what comes from
   // beyond all things.
   var bare = select(vec3<f32>(0.0), beyond(way) * (0.5 * TURN), which == MET_NOBODY);
@@ -196,7 +236,7 @@ fn back(@builtin(global_invocation_id) index: vec3<u32>) {
   if (there) {
     let foot = foot_at(place);
     let rough = near_number(lump_at(lump) + LUMP_OFF);
-    color = near_triple(lump_at(lump) + 8u);
+    color = color_there(lump, which & 127u, place, max(foot, 0.05 * far));
     bare = color * (view.sunlight.rgb * sun_on(place, face, foot, rough) + lamps_on(place, face, foot, rough)) + near_triple(lump_at(lump) + 12u) * (0.5 * TURN);
     if (!again) {
       around = known_at(place, face);
@@ -212,8 +252,9 @@ fn back(@builtin(global_invocation_id) index: vec3<u32>) {
   tell_guide(start, way, brightness(falls), select(1u, 8u, !there || around.a > 0.0));
   if (walks) {
     let worth = glow_number(walk + 7u);
-    let tile = glow_word(walk + 5u);
-    if (tile != 0u && there) {
+    let mends = glow_word(walk + 4u);
+    let tile = mends >> 8u;
+    if ((mends & MENDS) != 0u && there) {
       // Whoever met the place that it set out from did not know what lights it: now it is told, as if its tile had its turn again.
       let from_ = kept_of(tile - 1u);
       let two = glow_four(from_ + 12u);
@@ -225,7 +266,7 @@ fn back(@builtin(global_invocation_id) index: vec3<u32>) {
   let worth = worth_of(kept);
   bring(tile_at(vec2<i32>(t)), way, falls * worth, counts, far);
   put_four(kept + 4u, vec4<u32>(glow_word(kept + 4u), bitcast<u32>(brightness(bare)), select(select(NEW_THERE, KNOWN_THERE, around.a > 0.0), NOBODY_THERE, !there), 0u));
-  put_with(kept + 8u, place, folded(face));
+  put_with(kept + 8u, place, select(0u, folded(face), there));
   put_four(kept + 12u, vec4<u32>(color_told(falls) + vec2<u32>(0u, pack2x16float(vec2<f32>(0.0, worth))), color_told(color)));
 }
 const UNKNOWN_COUNTS = 0.125;

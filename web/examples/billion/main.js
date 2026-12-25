@@ -1,5 +1,4 @@
-const variant = new URLSearchParams(location.search).get('variant');
-const {createVirtualGeometry, virtualView} = await import(`../../src/virtual-geometry${variant ? '-v-' + variant : ''}.js`);
+import {createVirtualGeometry, virtualView} from '../../src/virtual-geometry.js';
 
 const told = document.querySelector('#told'), canvas = document.querySelector('canvas');
 const options = new URLSearchParams(location.search), folder = options.get('field') ?? './field/';

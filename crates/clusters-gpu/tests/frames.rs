@@ -14,8 +14,8 @@ use sha2::{Digest, Sha256};
 use support::{Dice, P, stone};
 use this_3d_clusters::{Options, Source, cook, gpu::MODULES};
 use this_3d_clusters_gpu::{
-    Cone, Drawing, Environment, Fog, Lamp, Matter, Rooms, Sky, Thing, Tone, View, pixels, read,
-    wait,
+    Cone, Drawing, Environment, Fog, Lamp, Matter, Refused, Rooms, Sky, Thing, Tone, View, pixels,
+    read, wait,
 };
 use this_3d_optics::{PreparedStaticAssets, Renderer, StaticAsset};
 
@@ -205,6 +205,7 @@ fn cooked_on((p, n, t): &Given, step: f32) -> Vec<u32> {
     let source = Source {
         positions: p,
         normals: n,
+        tangents: &[],
         triangles: t,
         ..Source::default()
     };
@@ -2317,28 +2318,31 @@ impl Lit {
 
     /// Every `apart`-th pixel across and down that shows something: which one, where that is, and what it is across there.
     fn shown(&self, apart: usize) -> Vec<(usize, P, P)> {
-        let size = self.stage.size;
-        let [wide, high] = size.map(|side| side as usize);
+        let [wide, high] = self.stage.size.map(|side| side as usize);
         let all = (apart / 2..high).step_by(apart).flat_map(|y| {
             let row = (apart / 2..wide).step_by(apart);
             row.map(move |x| y * wide + x)
         });
-        all.filter_map(|at| {
-            let to = place_of(&self.view, size, at, self.view.near);
-            let way = unit([0, 1, 2].map(|k| to[k] - self.view.eye[k]));
-            let (far, across, _) = self.world.ways.first(self.view.eye, way, 0.)?;
-            Some((
-                at,
-                [0, 1, 2].map(|k| self.view.eye[k] + far * way[k]),
-                across,
-            ))
-        })
-        .collect()
+        all.filter_map(|at| self.shown_at(at)).collect()
+    }
+    fn shown_at(&self, at: usize) -> Option<(usize, P, P)> {
+        let to = place_of(&self.view, self.stage.size, at, self.view.near);
+        let way = unit([0, 1, 2].map(|k| to[k] - self.view.eye[k]));
+        let (far, across, _) = self.world.ways.first(self.view.eye, way, 0.)?;
+        Some((
+            at,
+            [0, 1, 2].map(|k| self.view.eye[k] + far * way[k]),
+            across,
+        ))
     }
     /// What falls on them, each by so many ways.
     fn truth(&mut self, apart: usize, many: usize) -> Asked {
+        let shown = self.shown(apart);
+        self.truth_of(shown, many)
+    }
+    fn truth_of(&mut self, shown: Vec<(usize, P, P)>, many: usize) -> Asked {
         self.world.lit_by(&self.view);
-        let (shown, world) = (self.shown(apart), &self.world);
+        let world = &self.world;
         let tell = |&(at, place, across): &(usize, P, P)| {
             let (light, off) = world.around(place, across, many, &mut Dice(at as u64));
             (at, light, off)
@@ -2572,6 +2576,127 @@ fn light_goes_on_among_stones() {
     assert!(off < 10., "{off} %");
 }
 
+/// Near a corner next to all light comes from the wall beside it, and there are few tiles to take the mean of. Along three of them, a few
+/// pixels away, what is known after 64 frames goes up and down no more than what is true does.
+#[test]
+fn light_goes_on_into_a_corner_without_a_stain() {
+    let Some(mut own) = Lit::new(&room(), [0.1, 1., 0.25], [0., 1.6, 6.2], [0., 1.45, 0.]) else {
+        return;
+    };
+    // On the wall at the back, under the ceiling and beside the red one; and on the red one.
+    let lines: [(&str, [usize; 2], [usize; 2]); 3] = [
+        ("under the ceiling", [460, 214], [612, 214]),
+        ("beside the red wall", [458, 224], [458, 476]),
+        ("on the red wall", [444, 224], [444, 476]),
+    ];
+    for _ in 0..64 {
+        own.stage.whole(own.view);
+    }
+    let (light, mut most, mut aside) = (own.told("light"), 0_f32, 0_f32);
+    for (name, from, to) in lines {
+        let many = 48;
+        let on = |k: usize| [0, 1].map(|i| from[i] + (to[i] - from[i]) * k / (many - 1));
+        let places = (0..many).map(|k| on(k)[1] * 1280 + on(k)[0]);
+        let shown: Vec<_> = places.filter_map(|at| own.shown_at(at)).collect();
+        let truth = own.truth_of(shown, 6400);
+        let bright = |c: P| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+        let more: Vec<f32> = (truth.iter())
+            .map(|(at, truth, _)| bright(light[*at]) * std::f32::consts::PI / bright(*truth))
+            .collect();
+        // What it is off by all along the line is no stain.
+        let mean = more.iter().sum::<f32>() / more.len() as f32;
+        let stain = more.iter().map(|x| (x / mean - 1.).powi(2)).sum::<f32>() / more.len() as f32;
+        println!(
+            "{name}: {:+.1} % in all, uneven by {:.1} %",
+            100. * (mean - 1.),
+            100. * stain.sqrt()
+        );
+        most = most.max(stain.sqrt());
+        aside = aside.max((mean - 1.).abs());
+    }
+    assert!(most < 0.075, "{:.1} %", 100. * most);
+    assert!(aside < 0.065, "{:.1} %", 100. * aside);
+}
+
+/// Many work on a frame at once, and never twice in the same order: what comes of it is the same light, to the last bit.
+#[test]
+fn light_goes_on_the_same_way_whoever_comes_first() {
+    let walk = || {
+        let sun = [0.5, 0.7, 0.3];
+        let mut own = Lit::new(&stones(), sun, [1., 1.7, 8.], [0., 0.3, 0.])?;
+        let steps = (0..16).map(|k| {
+            let x = 1. + 0.05 * k as f32;
+            own.look([x, 1.7, 8. - 0.5 * x], [0., 0.3, 0.]);
+            own.stage.whole(own.view);
+            own.told("light")
+        });
+        Some(steps.collect::<Vec<_>>())
+    };
+    let Some(once) = walk() else {
+        return;
+    };
+    for _ in 0..2 {
+        let again = walk().expect("the same");
+        for (k, (a, b)) in once.iter().zip(&again).enumerate() {
+            let other = a.iter().zip(b).filter(|(a, b)| a != b).count();
+            assert_eq!(other, 0, "pixels that are lit otherwise in frame {k}");
+        }
+    }
+}
+
+/// Under a sky that is as bright everywhere a thing that stands alone sends back what its matter does of it, whether that shines or not.
+#[test]
+fn what_shines_takes_the_light_that_is_around_it() {
+    let ball = Part(round(stone(24, 0)), [0.; 3], 0., [1.; 3]);
+    let Some(mut own) = Lit::new(&[ball], [0., 1., 0.], [0., 0., 3.4], [0.; 3]) else {
+        return;
+    };
+    own.view = View {
+        show: 0,
+        sunlight: [0.; 4],
+        above: [std::f32::consts::PI; 4],
+        below: [std::f32::consts::PI; 4],
+        behind: [0.; 4],
+        ..own.view
+    };
+    let matter = |base_color, roughness, metallic| Matter {
+        base_color,
+        roughness,
+        metallic,
+        ..Matter::default()
+    };
+    // What is dull sends back what its body does, and its facets a little of what they do not let in; a white metal all there is, and
+    // one with a colour not quite that much: what goes from one facet to another is coloured twice.
+    for (matter, least, most) in [
+        (
+            matter([0.5, 0.4, 0.3], 0.6, 0.),
+            [0.5, 0.4, 0.3],
+            [0.54, 0.45, 0.35],
+        ),
+        (matter([1.; 3], 0.8, 1.), [0.98; 3], [1.02; 3]),
+        (matter([1.; 3], 0.2, 1.), [0.98; 3], [1.02; 3]),
+        (
+            matter([0.9, 0.6, 0.3], 0.5, 1.),
+            [0.86, 0.55, 0.27],
+            [0.92, 0.63, 0.35],
+        ),
+    ] {
+        let stage = &mut own.stage;
+        (stage.drawing).make(&stage.device, &stage.queue, &[matter]);
+        for _ in 0..24 {
+            own.stage.whole(own.view);
+        }
+        let light = own.told("light");
+        let seen: Vec<P> = (light.into_iter()).filter(|c| c[0] > 0.).collect();
+        let many = seen.len() as f32;
+        let mean = [0, 1, 2].map(|k| seen.iter().map(|c| c[k]).sum::<f32>() / many);
+        println!("{matter:?}: {many} pixels, {mean:?}");
+        assert!(many > 50_000.);
+        let within = (0..3).all(|k| (least[k]..=most[k]).contains(&mean[k]));
+        assert!(within, "{mean:?} is not between {least:?} and {most:?}");
+    }
+}
+
 #[test]
 fn no_light_gets_into_a_closed_room() {
     let (eye, at) = ([1.7, 1.6, 1.7], [-1., 0.9, -1.4]);
@@ -2648,30 +2773,96 @@ fn built(parts: &[(Given, P)], size: [u32; 2]) -> Option<(Stage, Ways, Vec<u32>)
 }
 
 #[test]
-fn nothing_shines_through_where_walls_meet() {
-    let Some((mut stage, ..)) = built(&WALLS.map(slab), [1280, 720]) else {
+fn more_room_than_there_can_be_is_refused() {
+    let file = cooked(&flat(block([0.; 3], [1.; 3])));
+    let Some(stage) = Stage::new(&[&file], [64, 64], Rooms::default()) else {
         return;
     };
-    let dark = View {
+    let refused = |rooms| Drawing::new(&stage.device, &stage.queue, &[&file], FORMAT, rooms).err();
+    let (lamps, pages, near) = (577, 2049, 32_769);
+    let own = Rooms::default();
+    assert_eq!(refused(Rooms { lamps, ..own }), Some(Refused::Lamps(lamps)));
+    assert_eq!(refused(Rooms { pages, ..own }), Some(Refused::Pages(pages)));
+    assert_eq!(refused(Rooms { near, ..own }), Some(Refused::Near(near)));
+}
+
+#[test]
+#[should_panic(expected = "`Rooms::near` has no room for it")]
+fn light_that_has_no_world_to_go_on_through_is_refused() {
+    let file = cooked(&flat(block([0.; 3], [1.; 3])));
+    let Some(mut stage) = Stage::new(&[&file], [64, 64], Rooms::default()) else {
+        panic!("no graphics processor here, and `Rooms::near` has no room for it");
+    };
+    let view = stage.view([0., 1., 4.], [0.; 3]);
+    stage.draw(View {
+        bounced: true,
+        ..view
+    });
+}
+
+/// The corridor, seen from one end of it to the other, and nothing that shines.
+fn in_the_dark(stage: &Stage) -> View {
+    View {
         shadow: true,
         above: [0.; 4],
         below: [0.; 4],
         sunlight: [0.; 4],
         ..stage.view([0., 1.6, 0.5], [0., 1.2, 8.])
+    }
+}
+/// How many pixels are not black, and how bright the brightest of them is.
+fn lit(stage: &mut Stage, view: View) -> (usize, u8) {
+    stage.draw(view);
+    let drawn = stage.whole(view);
+    let all = (drawn.colour.iter()).map(|c| c.iter().copied().max().unwrap_or(0));
+    let many = all.clone().filter(|c| *c > 0).count();
+    (many, all.max().unwrap_or(0))
+}
+
+/// The same walls, but lit as if they were round: at each corner by the mean of all faces that meet there, the larger the more.
+#[test]
+fn nothing_shines_through_where_walls_meet_that_are_lit_as_if_they_were_round() {
+    let round = |(low, high): (P, P)| {
+        let half = [0, 1, 2].map(|k| (high[k] - low[k]) / 2.);
+        let (p, t) = block([0.; 3], half);
+        let normals = (p.iter())
+            .map(|p| unit([0, 1, 2].map(|k| p[k].signum() * half[(k + 1) % 3] * half[(k + 2) % 3])))
+            .collect();
+        let middle = [0, 1, 2].map(|k| (low[k] + high[k]) / 2.);
+        ((p, normals, t), middle)
     };
-    // How many pixels are not black, and how bright the brightest of them is.
-    let lit = |stage: &mut Stage, view: View| {
-        stage.draw(view);
-        let drawn = stage.whole(view);
-        let all = drawn
-            .colour
-            .iter()
-            .map(|c| c.iter().copied().max().unwrap_or(0));
-        (
-            all.clone().filter(|c| *c > 0).count(),
-            all.max().unwrap_or(0),
-        )
+    let Some((mut stage, ..)) = built(&WALLS.map(round), [1280, 720]) else {
+        return;
     };
+    let dark = in_the_dark(&stage);
+    let mut dice = Dice(4);
+    let mut most = (0, 0);
+    for _ in 0..12 {
+        let sun = unit([
+            dice.between(-1., 1.),
+            dice.between(0.1, 1.),
+            dice.between(-1., 1.),
+        ]);
+        let own = lit(
+            &mut stage,
+            View {
+                sun: [sun[0], sun[1], sun[2], 0.],
+                sunlight: [9.; 4],
+                ..dark
+            },
+        );
+        most = (most.0 + own.0, most.1.max(own.1));
+    }
+    println!("of 12 pictures, pixels that something shines on, and how bright: {most:?}");
+    assert!(most.0 <= 20, "{most:?}");
+}
+
+#[test]
+fn nothing_shines_through_where_walls_meet() {
+    let Some((mut stage, ..)) = built(&WALLS.map(slab), [1280, 720]) else {
+        return;
+    };
+    let dark = in_the_dark(&stage);
     let mut dice = Dice(3);
     let (mut sharp, mut wide) = ((0, 0), (0, 0));
     let more = |sum: &mut (usize, u8), own: (usize, u8)| *sum = (sum.0 + own.0, sum.1.max(own.1));

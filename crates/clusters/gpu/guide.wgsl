@@ -16,6 +16,18 @@ fn chance() -> f32 {
   seed = mixed(seed);
   return f32(seed >> 8u) / 16777216.0;
 }
+// Four at once, that go with one number (Jarzynski and Olano 2020): none of them is nothing.
+fn four_chances(x: u32) -> vec4<f32> {
+  var v = vec4<u32>(x, x ^ 0x9e3779b9u, x + 0x85ebca6bu, ~x) * 1664525u + 1013904223u;
+  for (var k = 0u; k < 2u; k++) {
+    v.x += v.y * v.w;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    v.w += v.y * v.z;
+    v ^= v >> vec4<u32>(16u);
+  }
+  return (vec4<f32>(v >> vec4<u32>(8u)) + 0.5) / 16777216.0;
+}
 // A way out of a surface, the more of them the more it is straight out: what comes along each counts the same.
 fn way_out(n: vec3<f32>, u: vec2<f32>) -> vec3<f32> {
   let side = normalize(select(vec3<f32>(-n.y, n.x, 0.0), vec3<f32>(0.0, -n.z, n.y), abs(n.x) < 0.5));
@@ -34,42 +46,35 @@ const GUIDE_SUMS = 733188u;
 const LATELY = 32.0;
 const ANYWHERE = 0.5;
 
-// Where the part of the world that a place is in is told, or nowhere: with `make` it is given the room of one that nobody has asked for
-// in some time.
+// Whether there is room at a place for whoever has that name: it is empty, or it is there already.
+fn taken_at(at: u32, name: u32) -> bool {
+  var old = atomicCompareExchangeWeak(&cells[at], 0u, name);
+  // It may fail for no reason.
+  for (var k = 0u; k < 8u && !old.exchanged && old.old_value == 0u; k++) {
+    old = atomicCompareExchangeWeak(&cells[at], 0u, name);
+  }
+  return old.exchanged || old.old_value == name;
+}
+// Where the part of the world that a place is in is told, or nowhere: with `make` it is given room, if there is any.
 fn guide_here(p: vec3<f32>, make: bool) -> u32 {
   let level = WIDER + u32(clamp(floor(log2(max(distance(p, view.eye) * 0.06 / GRAIN, 1.0))), 0.0, 15.0));
   let c = bitcast<vec3<u32>>(vec3<i32>(floor(p / (GRAIN * f32(1u << level)))));
   let h = mixed(c.x + mixed(c.y + mixed(c.z + mixed(level + 77u))));
   let name = mixed(h ^ (c.x * 73856093u) ^ (c.y * 19349663u) ^ (c.z * 83492791u) ^ level) | 1u;
-  var idle = 60u;
-  var free = NOWHERE;
-  for (var k = 0u; k < 4u; k++) {
-    let own = (h + k) % GUIDES_ROOM;
+  // Looked for in eight places, and then, if it is in none of them, given the first that is free.
+  for (var k = 0u; k < select(8u, 16u, make); k++) {
+    let own = (h + (k & 7u)) % GUIDES_ROOM;
     let at = GUIDE_NAMES + 2u * own;
-    let who = atomicLoad(&cells[at]);
-    if (who == name) {
+    var there = atomicLoad(&cells[at]) == name;
+    if (!there && k >= 8u) {
+      there = taken_at(at, name);
+    }
+    if (there) {
       atomicStore(&cells[at + 1u], view.count);
       return GUIDE_AT + GUIDE * own;
     }
-    let since = select(view.count - atomicLoad(&cells[at + 1u]), 0x7fffffffu, who == 0u);
-    if (since > idle) {
-      idle = since;
-      free = own;
-    }
   }
-  if (!make || free == NOWHERE) {
-    return NOWHERE;
-  }
-  let at = GUIDE_NAMES + 2u * free;
-  let old = atomicLoad(&cells[at]);
-  if (!atomicCompareExchangeWeak(&cells[at], old, name).exchanged) {
-    return NOWHERE;
-  }
-  atomicStore(&cells[at + 1u], view.count);
-  for (var k = 0u; k < GUIDE; k += 4u) {
-    put_four(GUIDE_AT + GUIDE * free + k, vec4<u32>(0u));
-  }
-  return GUIDE_AT + GUIDE * free;
+  return NOWHERE;
 }
 // So bright was what came along a way from there, that counts for so many eighths of one. It is summed up, whoever comes first, and told
 // to the next frame.
@@ -101,7 +106,7 @@ fn worth_of_four(at: u32, k: u32, normal: vec3<f32>, mean: f32) -> vec4<f32> {
 fn worth_of_field(at: u32, field: u32, normal: vec3<f32>, mean: f32) -> f32 {
   return worth_of_four(at, field & ~3u, normal, mean)[field & 3u];
 }
-// A way from a place, and by how much what comes along it counts.
+// A way from a place, and by how much what comes along it counts. Whoever asks for one has set `seed`.
 fn way_from(p: vec3<f32>, normal: vec3<f32>, u: vec2<f32>) -> vec4<f32> {
   let at = guide_here(p, false);
   var bright = 0.0;
@@ -118,35 +123,27 @@ fn way_from(p: vec3<f32>, normal: vec3<f32>, u: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(way_out(normal, u), 1.0);
   }
   let mean = bright / many;
-  // Four of the fields, each four as often as they are worth it, with one number for all: what is left of it chooses among these four, and
-  // where in the field the way goes.
-  var left = clamp(u.x / (1.0 - ANYWHERE), 0.0, 1.0);
+  // One of the fields, each as often as it is worth: they run for it, each as fast as that, and the first one there is taken. So when one
+  // field is worth more than before, no way goes elsewhere but those that go there now.
   var all_ = 0.0;
   var chosen = 0u;
-  var own = vec4<f32>(0.0);
+  var first = 1e30;
+  let run = mixed(seed);
   for (var k = 0u; k < 64u; k += 4u) {
     let four = worth_of_four(at, k, normal, mean);
-    let sum = dot(four, vec4<f32>(1.0));
-    all_ += sum;
-    let share = sum / all_;
-    if (left < share) {
-      left /= share;
-      chosen = k;
-      own = four;
-    } else {
-      left = (left - share) / max(1.0 - share, 1e-6);
+    all_ += dot(four, vec4<f32>(1.0));
+    let there = -log(four_chances(run + k)) / max(four, vec4<f32>(1e-20));
+    let least = min(min(there.x, there.y), min(there.z, there.w));
+    if (least < first) {
+      first = least;
+      chosen = k + select(select(select(3u, 2u, there.z == least), 1u, there.y == least), 0u, there.x == least);
     }
   }
   var way: vec3<f32>;
   if (u.x >= 1.0 - ANYWHERE) {
     way = way_out(normal, vec2<f32>((u.x - 1.0 + ANYWHERE) / ANYWHERE, u.y));
   } else {
-    left *= dot(own, vec4<f32>(1.0));
-    var i = 0u;
-    for (; i < 3u && left >= own[i]; i++) {
-      left -= own[i];
-    }
-    way = way_in(chosen + i, vec2<f32>(clamp(left / max(own[i], 1e-20), 0.0, 0.999), u.y));
+    way = way_in(chosen, vec2<f32>(u.x / (1.0 - ANYWHERE), u.y));
     // One that goes under the surface goes over it instead.
     way = way - 2.0 * min(dot(way, normal), 0.0) * normal;
   }

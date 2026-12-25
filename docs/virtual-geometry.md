@@ -10,21 +10,22 @@ It is optional, needs WebGPU, and is a renderer of its own: nothing of it goes t
 crate `this-3d-clusters-gpu` draws the very same frame natively, through Metal, Vulkan or Direct3D.
 
 ```sh
-cargo run --release -p this-3d-clusters --bin clusters -- cliff.glb cliff.clus     # tells what its parts are made of
+cargo run --release -p this-3d-clusters --bin clusters -- cliff.glb cliff.clus     # tells what its parts are made of; and `cliff.pics`, its pictures
 ```
 
 ```js
-import {createVirtualGeometry, virtualView} from '@this-rs/3d/virtual-geometry';
+import {createVirtualGeometry, openPictures, virtualView} from '@this-rs/3d/virtual-geometry';
 
 const adapter = await navigator.gpu.requestAdapter(), {maxStorageBufferBindingSize, maxBufferSize} = adapter.limits;
 const device = await adapter.requestDevice({requiredLimits: {maxStorageBufferBindingSize, maxBufferSize}});
 const format = navigator.gpu.getPreferredCanvasFormat(), context = canvas.getContext('webgpu');
 context.configure({device, format});
 const cliff = await (await fetch('cliff.clus')).arrayBuffer();
-const drawing = createVirtualGeometry(device, {surfaces: [cliff], format});
+const pictures = await openPictures('cliff.pics');                                     // of which only the parts are read that are looked at
+const drawing = createVirtualGeometry(device, {surfaces: [cliff], pictures, format, rooms: {near: 8192}});      // `near`: for the light that goes on
 await drawing.ready();
 drawing.resize(canvas.width, canvas.height);
-drawing.make([{baseColor: [0.42, 0.38, 0.34], roughness: 0.9}]);
+drawing.make([{picture: 0}, {baseColor: [0.42, 0.38, 0.34], roughness: 0.9}]);          // as the command told of it
 drawing.stand([{surface: 0, rows: [1, 0, 0, 0,  0, 1, 0, 0,  0, 0, 1, -40]}]);         // the first three rows of a matrix
 drawing.shine([{position: [0, 3, -4], color: [1, 0.7, 0.4], intensity: 20, distance: 12, radius: 0.05, castsShadow: true}]);   // all the lamps
 
@@ -32,7 +33,7 @@ const lights = {sun: [0.48, 0.64, 0.6, 0], sunlight: [2.4, 2.2, 1.9, 0], above: 
 const view = virtualView({eye: [0, 2, 8], at: [0, 1, 0]}, canvas.width, canvas.height);
 const encoder = device.createCommandEncoder();
 const environment = {sky: {mode: 'procedural', sunDirection: [0.48, 0.64, 0.6]}, fog: {mode: 'exp2', color: [0.6, 0.7, 0.85], density: 0.004}, toneMapping: 'agx'};
-drawing.draw(encoder, {...lights, ...view, environment, steady: true}, context.getCurrentTexture().createView());
+drawing.draw(encoder, {...lights, ...view, environment, steady: true, bounced: true}, context.getCurrentTexture().createView());
 device.queue.submit([encoder.finish()]);                                                // and so for each frame
 ```
 
@@ -78,6 +79,22 @@ writes them, and any server of files shows the page.
   smaller than a pixel stays where it is, and what goes by leaves nothing behind: neither of itself nor
   of its shadow. `resize(width, height, 0.5)` draws a quarter of the pixels, and the others are told by
   the frames before. `cut: true` says that a frame looks at another place altogether.
+- **Light goes on from what it falls on**, if a view is `bounced` and `rooms.near` has room for the world around the
+  eye. What the sun, the lamps, the sky and what shines by itself light, lights what is around it in its turn, as many
+  times as it goes on. Nothing is made beforehand: things, lamps and walls may come and go. What falls on a place from all around is within ten
+  percent of what many ways from there bring, in a room, in a corridor that has no light but that of the next room through a door ajar,
+  and among stones; and again sixteen frames after a lamp was lit or a wall went aside. Into a closed room with walls
+  of ten centimetres nothing gets.
+- **It does not matter who comes first.** Thousands of ways are followed at once, in an order that is never the same: the light that comes of
+  it is, to the last bit.
+- **Pictures lie on surfaces, of any size and as many as one likes**: what colour a place has, which way it leans, how rough it is, how
+  much of a metal, and how much of the light from all around gets there. They are told by pages of 128 × 128 texels, and only those are
+  read, and held, that some pixel looks at: 64 pictures of 8192 × 8192 texels take 154 MB of the graphics processor, as one
+  does. A pixel shows the mean of what lies on it, near and far and from the side, and so bumps that are too small for it: they make
+  it as rough as they are, and what shines in the sun shines as much.
+- **There is no hole, and no wrong picture.** A page that has not come yet is shown more coarsely, from what there is of that picture; from the
+  first frame on its mean is known. Once all has come that one looks at, the picture is, to the last bit, what it would be if
+  all had always been there. Where there is no room for all that is looked at, all of it is looked at more coarsely, and `tell()` says so.
 - **What there is no room for is named.** Buffers have the size that `rooms` says. What goes over
   one is not drawn, and `tell()` says which `rooms` is too small.
 - **A file is whole or refused**, and so is a GLB that says what clusters cannot: bones, other
@@ -85,8 +102,8 @@ writes them, and any server of files shows the page.
 
 ## How it goes
 
-**The cut** (`crates/clusters`). Every place goes to a grid, a thirty-second of the mean edge unless
-`step` says otherwise; vertices that are the same are told once. Triangles are put together by the
+**The cut** (`crates/clusters`). Every place goes to a grid, a thirty-second of the mean edge, or one part in 8,192 of
+the whole where that is less, unless `step` says otherwise; vertices that are the same are told once. Triangles are put together by the
 edges that they share, as one cuts a graph in parts of 128 with as few edges between them as
 possible. Then, level after level: eight clusters that share the most border make a group; the
 group is told with half its triangles, its border staying where it is; and what comes of it is
@@ -113,11 +130,12 @@ the one before, from half a millimetre on, each around the eye. A level is cut i
 the depths of the frame; each takes the level whose texels are as large as it is there. The pages
 that are not there yet are drawn by a program of its own, not by the rasteriser: the same tree
 is gone down for the sun, the triangles are filled in by hand, and of each texel the highest is kept, in
-steps of 2⁻¹⁷ m. A pixel looks at 4 × 4 texels, each held to the plane of the face that is seen
-there: as tightly as numbers allow where the surface is told exactly, and as loosely as its clusters may be
-off where it is not. Some of them lie beyond the triangle that is seen. If none of its own is in the light, they count
-only as far as they are a piece of the same surface: next to a wall that covers it, the plane of a face goes on through
-the wall and comes out in the light, and the face does not. For a sun that is no point it first looks three levels coarser at how far above it is what stands
+steps of 2⁻¹⁷ m. Once they are drawn they go to a texture, where a pixel reads four texels at once. It looks at
+4 × 4 of them, each held to the plane of the face that is seen there: as tightly as numbers allow where the surface is
+told exactly, and as loosely as its clusters may be off where it is not. Where a triangle is wider than eight texels, some
+of the sixteen may lie beyond it. If none of its own is in the light, they count only as far as they are a piece of the
+same surface: next to a wall that covers it, the plane of a face goes on through the wall and comes out in the light, and
+the face does not. For a sun that is no point it first looks three levels coarser at how far above it is what stands
 in the way, and then at the level where the edge is four texels wide. Where the atlas is too small
 for all pages, all is told a level coarser, until it is large enough.
 
@@ -129,6 +147,25 @@ each texel what is kept is how near to the lamp the nearest thing is, as one ove
 passes it. What reaches a place is looked up at the level whose texels are as large as a pixel is there,
 and, for a lamp that is no point, first four texels wide how far off what stands in the way is, and then as wide
 as its edge is there.
+
+**Pictures**. The command cuts each picture into levels, each half as fine as the one before, and these into pages, each with a rim of
+eight texels. A texel of a level is the mean of four: of colours as light, of the ways that they lean, whose sum is the shorter the less they
+agree, and of roughness as what the slopes of its facets scatter by. A frame says which pages it looks at, for one pixel out of sixteen; those are read
+and opened beside it, the coarser first, laid out by a program, four to a layer of three arrays, and stay as long as somebody looks at them. The
+last page of each picture, that has all its levels of 64 texels and less, never goes. A pixel looks at two places across its patch of the
+picture, and along it at twice as many as it is longer than wide, up to twelve, each two fifths of the patch wide. Bumps lie by the tangents of the
+file, where it has any, and else by the triangles. Light that goes on takes the colour of a picture where it meets it, from that last page.
+
+**The light that goes on**. Ways are followed through a world of its own (`near`): the clusters around the eye, seen or not, no more than
+two pixels off, or more where there is no room, as triangles in seven grids, each with cells twice as large as the one before. It is told
+anew when the eye has gone a quarter of a metre, or something moves. The screen is cut in some 57,600 tiles; every other one sends a way out in a frame, from another
+pixel each time. What a way meets is lit by the sun and the lamps, past what stands in their light, and by all else as far as that is known:
+for that, the light on places that nobody has to see is kept in cells of the world, by where they are and which way they look. Eight
+walkers for each 32 tiles go on from what the ways of the tiles met, up to eight stretches further, and tell it to the cells. Half of all ways go
+where light came from of late, as each part of the world has found out, and count by as much less as they are likelier; that finds the gap of
+a door. A tile takes what is known from the frames before from where its place was, and then from the tiles around that lie in its plane, as far as
+half of the way to what lights it. Where a way that is gone again brings another light than a frame ago, what is known around there counts for less by
+as much. A pixel takes the light of the tiles beside it that lie on the same surface.
 
 **The air**. What is behind all things is looked up by the way that a pixel looks; a fog is mixed in by how far
 the thing is, before the picture is smoothed; and exposure and curve come last, as the picture is shown.
@@ -148,47 +185,85 @@ and after the virtual shadow maps that go with it.
 ## What was measured
 
 **A field of a billion triangles** (`web/examples/billion`: 501 things, 1,001,157,120 triangles in
-place, 9,998,272 of them unlike one another, 185 MB), on an Apple M1 of GitHub (macOS 26.7.3, a virtual
-machine), along a walk of six seconds:
+place, 9,998,272 of them unlike one another, 185 MB), in the shadow of its sun, on an Apple M1 of GitHub (macOS 26.7.3,
+a virtual machine), along a walk of six seconds:
 
 | | 1280 × 720 | 1920 × 1080 | 3840 × 2160 |
 | --- | --- | --- | --- |
-| Chrome 159: pictures a second on the screen | 60 | 60 | 41 to 45 |
-| Firefox 162: pictures a second on the screen | 60 | 59 | 58 |
-| Chrome: ms from asking for a frame until it is done, one at a time | 6.6 | 7.4 | 13.7 |
-| Natively, through Metal: the same | 6.1 | 7.8 | 13.1 |
-| Triangles that are drawn, on the average | 199,000 | 308,000 | 627,000 |
+| Chrome 159: pictures a second on the screen | 60 | 60 | 29 |
+| Firefox 162: pictures a second on the screen | 60 | 53 | 26 |
+| Chrome: ms a frame, with two on the way | 4.4 to 4.6 | 8.3 to 8.4 | 26.1 to 26.3 |
+| Chrome: ms from asking for a frame until it is done, one at a time | 9.0 to 9.7 | 11.4 to 12.4 | 29.4 to 31.9 |
+| Triangles that are drawn, on the average | 215,000 | 330,000 | 652,000 |
 
-With an error of a quarter of a pixel, 573,000 triangles are drawn at 1280 × 720, and the walk
+The same as one walks, a tenth of that way in as many seconds, and what else a frame may have to do, in Chrome:
+
+| | pictures a second | ms a frame, with two on the way |
+| --- | --- | --- |
+| 1280 × 720, no shadow | 60 | 3.2 to 3.3 |
+| 1280 × 720, the shadow of the sun | 60 | 4.0 to 4.6 |
+| 1280 × 720, and the picture told from many frames | 60 | 4.6 to 4.7 |
+| 1280 × 720, at night, by 256 lamps that each cast a shadow | 36 | 23.2 to 23.6 |
+| 1280 × 720, the same, and 32 of them move | 37 | 22.7 to 23.5 |
+| 1920 × 1080, the shadow of the sun | 60 | 7.5 to 7.6 |
+| 1920 × 1080, and the picture told from many frames | 60 | 8.9 to 9.0 |
+| 1920 × 1080, the same, a quarter of the pixels drawn | 60 | 4.2 to 4.4 |
+| 3840 × 2160, told from many frames, a quarter of the pixels drawn | 58 | 12.9 to 13.2 |
+
+What each part of it takes, in ms, by drawing with it and without:
+
+| | what is chosen and drawn | the shadows | each pixel lit | over time | shown |
+| --- | --- | --- | --- | --- | --- |
+| 1280 × 720, as one walks | 1.7 | 0.8 | 1.0 | | 0.1 |
+| 1280 × 720, by 256 lamps | 1.7 | 1.8 | 18.8 | | 0.1 |
+| 1920 × 1080, from many frames | 1.7 | 1.5 | 3.8 | 1.5 | 0.2 |
+| 3840 × 2160, a quarter of the pixels drawn | 2.0 | 1.0 | 4.7 | 4.7 | 0.5 |
+
+**Lamps are what is dear**: each pixel looks up the shadow of every lamp that reaches it. Natively, through Metal, the
+same frames take about twice as long: 8.8 to 17.9 ms at 1280 × 720.
+
+With an error of a quarter of a pixel, 575,000 triangles are drawn at 1280 × 720, in 5.6 ms, and the walk
 keeps 60 pictures a second in Chrome. Loading and making ready took 4.2 s in Chrome from this
 machine's own disk, and 8.6 s in Firefox. Safari 27.2 has WebGPU, and gives no graphics processor to
 a page on this virtual machine: no number is known for it.
 
 **The same frame on that graphics processor**: Chrome, Firefox and the native host chose the same
 clusters in twenty views, to the last one, those that are hidden too; the same triangle is seen at every
-pixel, and its light is the same to 1 of 255.
+pixel. After ten frames of a walk, each of which goes on from the one before, the picture of a page and that of the native
+host are 0.001 of 255 apart on the average.
 
 **The same field in other engines**, in Chrome at 1280 × 720, all by one clock
 (`experiments/engines`, the middle of three rounds, and the least and the most of them). They have
 nothing that cuts surfaces, so each thing was given to them as seven whole meshes, the levels of
-the same cut, 266 MB, and for each the coarsest is taken that is no more than a pixel off.
+the same cut, 266 MB, and for each the coarsest is taken that is no more than a pixel off. The shadow is what each of them has
+for a sun: four maps of 2048 × 2048 texels, over 200 m ahead of the eye.
 
-| | ms a frame, with two on the way | ms, one at a time | the worst twentieth of these | Triangles |
-| --- | --- | --- | --- | --- |
-| this-3d | 6.5 (5.1 to 7.1) | 6.5 (6.0 to 7.4) | 9.0 | 185,000 |
-| Three 188, WebGL | 4.8 (4.1 to 5.1) | 6.8 (6.4 to 7.1) | 8.5 | 4,442,000 |
-| Three 188, WebGPU | 5.4 (4.8 to 5.4) | 6.8 (6.5 to 7.2) | 8.7 | 4,442,000 |
-| Babylon 9.40, WebGL | 4.0 (3.9 to 6.0) | 6.8 (6.8 to 8.0) | 8.2 | 4,442,000 |
-| Babylon 9.40, WebGPU | 4.8 (4.7 to 6.0) | 7.5 (6.9 to 8.2) | 9.6 | 4,442,000 |
-| PlayCanvas 2.25, WebGL | 3.9 (3.5 to 4.6) | 6.9 (5.4 to 7.5) | 8.6 | 4,442,000 |
-| PlayCanvas 2.25, WebGPU | 4.9 (4.6 to 5.1) | 7.2 (6.9 to 7.3) | 8.8 | 4,442,000 |
-| A screen with nothing on it | 0.6 to 0.9 | 1.4 to 1.7 | 2 | |
+| ms a frame, with two on the way | no shadow | the shadow of the sun |
+| --- | --- | --- |
+| this-3d | 5.8 (5.8 to 7.5) | **7.0** (6.4 to 8.8) |
+| Three 188, WebGL | 4.8 (4.8 to 7.8) | 24.9 (22.7 to 25.4) |
+| Three 188, WebGPU | 5.7 (5.5 to 6.2) | 14.4 (13.1 to 14.6) |
+| Babylon 9.40, WebGL | 4.2 (4.0 to 4.6) | 26.2 (25.7 to 28.5) |
+| Babylon 9.40, WebGPU | 4.8 (4.6 to 5.8) | 24.6 (23.9 to 25.4) |
+| PlayCanvas 2.25, WebGL | 3.8 (3.5 to 4.0) | 21.6 (21.6 to 22.3) |
+| PlayCanvas 2.25, WebGPU | 5.0 (4.8 to 5.1) | 20.4 (19.9 to 21.0) |
+| A screen with nothing on it | 1.0 to 1.7 | |
 
-Given every triangle, the three of them take 131 to 209 ms and show 6 to 8 pictures a second. With
-levels that were made for them they show 60, as this engine does, and **their frames are the quicker
-ones here**: an M1 draws four million triangles in the time that choosing 185,000 of them takes. What
-is won on this field is not time. Nobody has to make levels, no thing changes its level at once
-where one can see it, and what is drawn no longer goes by how much stands there.
+Without a shadow the three of them are as quick as this engine, or quicker: an M1 draws the four and a half million triangles of
+the levels that were made for them in the time that choosing 187,000 takes. With one it is two to four times as quick as
+they are, for it draws again only what comes into sight, and they draw all of it, each time and for each map. Given every
+triangle, they take 139 to 182 ms and show 6 to 8 pictures a second, without a shadow.
+
+**Whether that shadow is right**: how much of the sun gets to each pixel, in six views, against this engine drawn four
+times as finely (which the tests hold to the tracer). Where all three of the others say something else than that, away
+from their edges, the measure says that it is wrong itself.
+
+| | otherwise there, of 1,000 pixels away from edges | off at an edge, on the average, as a share of the sun |
+| --- | --- | --- |
+| this-3d | 0.01 | 0.014 |
+| Three 188 | 0.5 | 0.077 |
+| Babylon 9.40 | 0.07 | 0.076 |
+| PlayCanvas 2.25 | 0.09 | 0.063 |
 
 **The picture**, against 36 rays of the tracer to a pixel through every triangle of a stone of
 145,000. What a pixel is off by on the average, of 255:
@@ -231,10 +306,18 @@ leave or come to are within 10 of 255 of what they would be if it had always sto
   stays what there is.
 - **What stands still in itself.** A thing may move, turn and grow, not bend. Leaves with holes in
   them, glass, and what is seen from both sides are not drawn here: from its back a triangle is not there.
-- **A colour for a matter, no pictures yet.** Places in a picture are kept in the file.
-- **Light does not go on.** Nothing lights its neighbour, and the sky is in nobody's shade: what it gives goes by which way
-  a surface looks. What moves is drawn again wherever its box stands in the light, and with the sun or a lamp itself
-  all that it lights.
+- **Of a picture what shines by itself is not told**, nor what lets light through: the command says of a GLB what it leaves out. All maps of
+  a matter lie by the same places, and as finely as the finest of them.
+- **From the side what shines in many small bumps is somewhat too dull**: five percent less light of it at sixty degrees. Which
+  bumps are turned to the eye is not known of a pixel that has many. And where metal and cloth lie within a pixel, it is lit as what is
+  half of each, and not as half of it is metal: up to a tenth brighter, on the hooks of a corset from three metres away.
+- **What shines is no mirror.** It shows the sun and the lamps as they are, and of all else around it how bright and of which colour that
+  is on the side that it mirrors, as if it were as rough as can be; and it sends light on all around. Under a sky that is as
+  bright everywhere it sends back all that it should. Without `bounced` nothing lights its neighbour, the sky is in nobody's shade,
+  and a metal is black where neither the sun nor a lamp shows in it.
+- **The light that goes on takes its time.** At first sight of a place it is told from few ways, and smooth rather than right; the
+  numbers above are for a second of it. What is smaller than two pixels does not stand in its way.
+- **What moves is drawn again** wherever its box stands in the light, and with the sun or a lamp itself all that it lights.
 - **Lamps are points and cones.** `radius` makes the edge of a shadow soft, and not the light itself: nothing is
   lit from the side by a long tube. What is nearer to a lamp than a centimetre casts no shadow.
 - **What changes without moving** is only known for the shadows. A lamp that goes out, or a
@@ -269,7 +352,7 @@ highest bit, 1 to 16 clusters (4 bits, less one) from a first one on (27 bits).
 
 A **cluster** has sixteen words: the centre of its box, its errors, half the box, where its geometry
 is, the ball; then how many triangles and vertices it has (7 bits each, less one), in how many bits
-each axis is told (5 each) and whether a vertex takes one word or two (bit 29); a cone that holds what
+each axis is told (5 each), whether a vertex takes one word or two (bit 29), and whether it is told which way its pictures go (bit 30); a cone that holds what
 its triangles face (three axes and a cut, in eighths of a word, 127 for none); its matter (16 bits),
 level (5), by how much its picture places are coarser (4), and how many vertices begin no triangle
 (7); and where in the nodes it is said what takes its place.
@@ -282,4 +365,26 @@ Each is a number of 32 bits in steps of the grid, less its lowest twelve bits, r
 each triangle, that name its corners, the triangle `k` beginning with the vertex `k` as long as there
 is one; for each vertex its place, in steps of the grid from the corner of the box; and for each
 how it is lit: a normal on an unfolded diamond in 22 bits, how far those that it stands for agree in 8,
-and, in a second word, its place in a picture (17 and 17).
+and, in a second word, its place in a picture (17 and 17). Then, if bit 30 says so, two vertices to a word, which way its pictures go there from their
+left to their right: turned around the normal *n* by so many 65,536ths of a whole turn, from (0, −*n*z, *n*y), or from (−*n*y, *n*x, 0) where *n*x is a half or more.
+
+## The file of pictures
+
+Numbers of 32 bits, little end first; the pages after them, each from a whole number on.
+
+| Words | |
+| --- | --- |
+| 0, 1 | `PICS`, edition 1 |
+| 2, 3 | how many pictures, how many pages of all of them |
+| 4 | where the table of pages is |
+| 8 on | five for each picture: how wide and how high it is, both powers of two up to 32,768; which page is its first; what there is beyond its sides (across, and four times that down: 0 the same again, 1 as in a mirror, 2 the last texel); and its mean: red, green and blue as a screen is told of them, and how much of a metal, a byte each |
+| the table | two for each page: at which word it begins, and how many bytes it has |
+
+The **pages** of a picture go from its finest level to the one that is 128 texels long, each row after row; and then comes the one that has
+all smaller levels, each with its rim: that of 64 texels begins at (0, 0) of each sheet, and those of 32, 16, 8, 4, 2 and 1 at (80, 0), (80, 48), (112, 48), (112, 72), (80, 80)
+and (98, 92).
+
+A **page** is a picture of 432 × 144, a JPEG or a PNG: three sheets of 144 × 144, its 128 × 128 texels with eight more of what is beside them
+on each side. The first has the colour. The second has which way a place leans, along the picture in red and up it in green, as a normal map has it, and how rough it is in
+blue. The third has how much of a metal it is, how much of the light from all around gets there, and how far the ways agree that its texels
+lean: 1 where they are the same.
