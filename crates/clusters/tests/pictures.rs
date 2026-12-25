@@ -6,7 +6,7 @@ use support::{Dice, patches, three};
 use this_3d_clusters::pictures::{
     Beyond, CutError, Index, NOOKS, OWN, Options, Picture, RIM, Refused, SMALL, Shelf, WIDE, cut,
 };
-use this_3d_clusters::waves::{PLANES, Told, opened};
+use this_3d_clusters::waves::{self, PLANES, Told, is_whole, opened};
 
 /// Maps with patches of all sizes: each as strong as the others, or, `seen`, the weaker the finer from four texels on, as a lens has them.
 fn made(size: [u32; 2], beyond: [Beyond; 2], seed: u64, seen: bool) -> Picture {
@@ -304,4 +304,54 @@ fn what_is_no_picture_is_refused_by_name() {
             (4, [0, 0])
         ]
     );
+}
+
+/// A page tells where each row of its planes begins, and by how many steps: that is looked at before a graphics processor is given it.
+#[test]
+fn of_a_page_is_known_whether_it_is_whole() {
+    let made = made([128, 128], [Beyond::Again; 2], 3, true);
+    let texels: Vec<Told> = (0..(WIDE * WIDE) as usize)
+        .map(|k| {
+            let [x, y] = [k % WIDE as usize, k / WIDE as usize].map(|x| x % 128);
+            let [r, g, b] = made.color[y * 128 + x].map(f32::from);
+            [r, g, b, 0., 127.5, 127.5, 200., 0., 255.]
+        })
+        .collect();
+    let page = waves::written(&texels, 2.);
+    // Three planes are told by waves, and the six others are the same all over.
+    assert_eq!(u16::from_le_bytes([page[0], page[1]]), 0b111);
+    let halves = |change: &dyn Fn(&mut [u16])| -> Vec<u8> {
+        let mut own: Vec<u16> = (page.as_chunks::<2>().0.iter())
+            .map(|b| u16::from_le_bytes(*b))
+            .collect();
+        change(&mut own);
+        own.iter().flat_map(|x| x.to_le_bytes()).collect()
+    };
+    assert!(is_whole(&page) && is_whole(&halves(&|_| ())));
+    let last = waves::HEAD + 3 * 18 - 1;
+    let end = (page.len() / 2) as u16;
+    for (why, own) in [
+        ("nothing", Vec::new()),
+        ("a byte less", page[..page.len() - 1].to_vec()),
+        ("its head alone", page[..4 * 16].to_vec()),
+        ("another plane", halves(&|all| all[0] |= 1 << PLANES)),
+        ("no step", halves(&|all| all[1] = 0)),
+        ("a row in the head", halves(&|all| all[waves::HEAD] = 12)),
+        (
+            "one before the last",
+            halves(&|all| all[last] = all[last - 2]),
+        ),
+        ("one after the end", halves(&|all| all[last] = end)),
+    ] {
+        assert!(!is_whole(&own) && opened(&own).is_err(), "{why}");
+    }
+    // What its rows say may be anything: whoever reads it comes to an end, and to numbers.
+    let torn = halves(&|all| {
+        let mut dice = Dice(9);
+        for half in &mut all[last + 1..] {
+            *half = (65536. * dice.between(0., 1.)) as u16;
+        }
+    });
+    let told = opened(&torn).unwrap();
+    assert!(told.iter().flatten().all(|x| (0. ..=255.).contains(x)));
 }

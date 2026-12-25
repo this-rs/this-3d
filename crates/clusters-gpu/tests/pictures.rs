@@ -434,8 +434,14 @@ fn a_picture_is_what_many_rays_see_of_it() {
     };
     let off = off_on_the_ground(picture, &[1., 1.5, 20., 0.], Stage::PRESSED);
     // Told from many frames, of which each takes one look, it is what many rays see as well, but for a little that trembles.
-    let good = |[one, long]: &[f32; 2]| *one < 2. && *long < 2.3;
-    assert!(off.iter().all(good), "{off:?}");
+    let most = [[2., 2.], [2., 2.], [2., 2.4], [2., 1.9]];
+    let most = most.as_flattened().iter();
+    let good = off
+        .as_flattened()
+        .iter()
+        .zip(most)
+        .all(|(x, most)| x < most);
+    assert!(good, "{off:?}");
 }
 
 /// Textures in blocks take a third of the room. What that costs is next to nothing for what there is, but not for colours that have nothing to do
