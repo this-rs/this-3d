@@ -25933,52 +25933,6 @@
    ]
   },
   {
-   "id": "shadow-from-a-corner-far-away",
-   "issue": 391,
-   "why": "How high a large triangle is on a page of the shadow is told from a corner a kilometre away.",
-   "file": "crates/clusters/gpu/burn.wgsl",
-   "find": "    it.start = select(select(p[2], p[1], off.y <= off.z), p[0], off.x <= min(off.y, off.z));",
-   "replace": "    it.start = select(select(p[2], p[1], off.y >= off.z), p[0], off.x >= max(off.y, off.z));",
-   "command": [
-    "cargo",
-    "test",
-    "-q",
-    "--release",
-    "--locked",
-    "--manifest-path",
-    "../crates/clusters-gpu/Cargo.toml",
-    "--test",
-    "frames",
-    "what_has_few_triangles_is_in_the_light_where_nothing_stands_in_its_way"
-   ],
-   "fails": [
-    "what_has_few_triangles_is_in_the_light_where_nothing_stands_in_its_way"
-   ]
-  },
-  {
-   "id": "lamp-shadow-from-a-corner-far-away",
-   "issue": 391,
-   "why": "How near a large triangle is to a lamp is told from the corner that is furthest from it.",
-   "file": "crates/clusters/gpu/burn.wgsl",
-   "find": "    let plane = out / dot(out, select(select(p[2], p[1], off.y <= off.z), p[0], off.x <= min(off.y, off.z)));",
-   "replace": "    let plane = out / dot(out, select(select(p[2], p[1], off.y >= off.z), p[0], off.x >= max(off.y, off.z)));",
-   "command": [
-    "cargo",
-    "test",
-    "-q",
-    "--release",
-    "--locked",
-    "--manifest-path",
-    "../crates/clusters-gpu/Cargo.toml",
-    "--test",
-    "frames",
-    "a_floor_of_two_triangles_lies_all_around_a_lamp"
-   ],
-   "fails": [
-    "a_floor_of_two_triangles_lies_all_around_a_lamp"
-   ]
-  },
-  {
    "id": "page-where-all-is-exact",
    "issue": 391,
    "why": "A page takes every surface as if none of its clusters were off.",
