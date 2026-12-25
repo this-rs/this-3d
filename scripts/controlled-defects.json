@@ -25575,7 +25575,7 @@
    "issue": 391,
    "why": "A place is held to the depth of its own surface with no slack for the texel.",
    "file": "crates/clusters/gpu/shade.wgsl",
-   "find": "let slack = near * near * 1.5 * texel * nook.steep;",
+   "find": "let slack = nook.near * nook.near * 1.5 * texel * nook.steep;",
    "replace": "let slack = 0.0;",
    "command": [
     "cargo",
@@ -25868,8 +25868,31 @@
    "issue": 391,
    "why": "Where two walls meet, what lies beyond one of them counts as if it were more of it.",
    "file": "crates/clusters/gpu/shade.wgsl",
-   "find": "  if ((!grazed && !any(a | b | c | e)) || any(",
-   "replace": "  if (true || any(",
+   "find": "  let lit = (marks.x & marks.y) != 0u || (marks.x == 0u && !grazed);",
+   "replace": "  let lit = true;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "nothing_shines_through_where_walls_meet"
+   ],
+   "fails": [
+    "nothing_shines_through_where_walls_meet"
+   ]
+  },
+  {
+   "id": "shadow-with-light-along-a-line",
+   "issue": 391,
+   "why": "Where the top of a ceiling comes through the plane of a wall, that line counts as more of the wall.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "select(0u, others, (pairs & (pairs >> 4u)) != 0u)",
+   "replace": "others",
    "command": [
     "cargo",
     "test",
@@ -25914,8 +25937,8 @@
    "issue": 391,
    "why": "What stands up beside a face in the light darkens it.",
    "file": "crates/clusters/gpu/shade.wgsl",
-   "find": "    return (weighed(above[0], given[0], select(any_, most, a)) + weighed(above[1], given[1], select(any_, most, b))\n      + weighed(above[2], given[2], select(any_, most, c)) + weighed(above[3], given[3], select(any_, most, e))) / 9.0;",
-   "replace": "    return (weighed(above[0], given[0], most) + weighed(above[1], given[1], most) + weighed(above[2], given[2], most) + weighed(above[3], given[3], most)) / 9.0;",
+   "find": "  let loose = select(0u, ~marks.x, lit);",
+   "replace": "  let loose = 0u;",
    "command": [
     "cargo",
     "test",

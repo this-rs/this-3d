@@ -956,7 +956,7 @@ impl Drawing {
             [0.; 2]
         };
         let mut clip = view.clip;
-        for column in clip.chunks_exact_mut(4) {
+        for column in clip.as_chunks_mut::<4>().0 {
             column[0] += 2. * aside[0] / screen.size[0] as f32 * column[3];
             column[1] -= 2. * aside[1] / screen.size[1] as f32 * column[3];
         }
