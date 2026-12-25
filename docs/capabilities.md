@@ -105,6 +105,7 @@ is, nor of what another engine has. Whether they hold up together is for
 | [**free-surface**](free-surface.md)<br>`./free-surface`<br>bounded, `this.free-surface/1` | a tank, a liquid, a gas and what is dropped in it → the surface as it overturns, tears and closes | ● | ● | – | – | a dam that breaks, a bubble that rises and a wave that dies against the literature | a cell is the smallest drop; no contact angle, no turbulence |
 | [**structures-materials**](axial-material-validation.md)<br>`this-3d`<br>bounded | bars, beams and yarns, with their laws → loads, displacements and where they give way | – | – | ● | – | against the tables of the textbooks it names | Rust alone, offline: nothing of it is a tick of a world |
 | [**schools**](school.md)<br>`./school`<br>bounded | members, neighbours and a signal → a push for each member | ● | ? | – | – | a school turns towards the signal and does not run into itself | a push, not a decision |
+| [**combustion**](combustion.md)<br>`./combustion` `./fire` `this-3d`<br>experimental | fuel, moisture, a finite charge and metered flows of fuel and air → remaining mass, gases, drying losses and heat in Rust and JavaScript, and a Three.js flame driven by power | ● | ◐ | ● | – | six fuels with matched mass and energy balances at each step | complete combustion of the consumed fraction, prescribed feed, illustrative flames and no spread |
 
 ### Assets (#6)
 

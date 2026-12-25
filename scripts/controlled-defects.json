@@ -2,6 +2,16 @@
  "about": "Deliberate defects and the witness tests that must fail on each. Run with node scripts/check-controlled-defects.mjs.",
  "defects": [
   {
+   "id": "wet-fuel-skips-drying",
+   "issue": 14,
+   "why": "the fire delivers all the fuel energy while the water in the charge evaporates for free",
+   "file": "web/presentation/combustion.js",
+   "find": "netJ:releasedJ-dryingJ",
+   "replace": "netJ:releasedJ",
+   "tests": ["test/combustion.test.mjs"],
+   "fails": ["limited air leaves wet wood in reserve and only the evaporated moisture consumes heat"]
+  },
+  {
    "id": "geo-cylinder-half-height-contract",
    "issue": 168,
    "why": "the contract takes a cylinder's height for its half height",

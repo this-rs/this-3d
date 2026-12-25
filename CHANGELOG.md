@@ -30,6 +30,9 @@ This file starts on 24 December 2026. What came before is told by the
 - **`boundMeshes`** (`./three`): meshes that bones carry, that take other shapes or that are turned inside
   something longer one way are drawn, shaded and found where they are. The nodes of a scene, the assets
   of a catalogue and the batches of `instanceScenery` have it by themselves.
+- **[Fire studio](docs/combustion.md)** measures the mass and energy of six metered fuels with
+  `./combustion` and `this_3d::combustion`. The Three.js view `./fire` renders the flame, sparks
+  and rising gas at the computed power.
 - **Figures that move are edited** ([docs/moving-figure.md](docs/moving-figure.md)): `./figure-asset` takes a GLB
   with bones, shapes and clips apart, gives its surface to the editor and makes the same figure of what comes
   back. The editor keeps `shapes`, makes what a new point carries by the rule that makes its place, and

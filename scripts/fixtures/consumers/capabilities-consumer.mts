@@ -6,6 +6,8 @@ import {AnimationClip, Group, Object3D, PerspectiveCamera, VectorKeyframeTrack} 
 import {createAssetAnimator} from '@this-rs/3d/asset-animation';
 import {createAssetLod} from '@this-rs/3d/asset-lod';
 import {assetLevels, createAssetCatalog, placeAsset, type AssetMetadata, type AssetRecord, type PlacedAsset} from '@this-rs/3d/assets';
+import {combustion} from '@this-rs/3d/combustion';
+import {createFireView} from '@this-rs/3d/fire';
 import {createHydrostaticPlate1D} from '@this-rs/3d/hydrostatic-plate';
 import {replayTrial, runPairedExperiment} from '@this-rs/3d/lab';
 import {MOTION_STEP, engineMotion} from '@this-rs/3d/motion';
@@ -21,6 +23,16 @@ import {createViscousChannel1D} from '@this-rs/3d/viscous-channel';
 import {createWorld, type WorldDocument} from '@this-rs/3d/world';
 
 const near = (value: number, expected: number, within: number, what: string) => ok(Math.abs(value - expected) <= within, `${what}: ${value}, not ${expected}`);
+
+// Burn one mole of methane in dry air and use the heat in the Three.js view.
+{
+  const {co2Kg, waterKg, netJ} = combustion({fuel: 'methane', massKg: 0.016043});
+  near(co2Kg, .044009, 1e-12, 'carbon dioxide');
+  near(waterKg, .03603, 1e-12, 'water vapour');
+  const view = createFireView();
+  ok(view.update({fuel: 'methane', time: 0, powerW: netJ / 60}) > 0);
+  view.dispose();
+}
 
 // The clock: whole ticks of a sixtieth, what is left of them, and five at the most in a frame.
 {

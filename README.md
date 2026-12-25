@@ -564,6 +564,23 @@ restore, keep the original authored options (including initial `depth` and
 clone; for JSON, explicitly encode its water typed arrays as arrays and
 rehydrate them. See the [plate model and checkpoint notes](docs/hydrostatic-plate-1d.md).
 
+## Combustion
+
+[The combustion model](docs/combustion.md) measures oxygen demand, dry fuel
+consumption, carbon dioxide, water vapour and energy from a finite stock of
+wood, charcoal, ethanol, methane, propane or paraffin. Rust
+(`this_3d::combustion`) and JavaScript (`@this-rs/3d/combustion`) use the same
+elemental balance. The dry delivery rate and air supply come from the caller.
+The [Three.js studio](web/examples/fire-studio/index.html) lets you compare
+loads, adjust air or moisture, rotate the view and export a CSV. In the wood
+scene, hot gas rises between split logs, the light follows the plume and
+the bed of embers sinks as the remaining charge shrinks.
+
+With dependencies installed in `web/`, run
+`npm --prefix web run fire:offline -- "$PWD/fire-studio.html"` to make a
+standalone file. The flame volume responds to power. Its appearance is
+illustrative, and the model does not simulate fire spread or smoke toxicity.
+
 ## Chimie
 
 Le module `chimie` est pur et ne depend pas d’une allocation ; il n’est pas encore couple au monde. `BURN_RATE` est un parametre arbitraire, pas une constante physique validee.
