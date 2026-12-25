@@ -377,6 +377,10 @@
       "types": "./src/optics.d.ts",
       "import": "./src/optics.js"
     },
+    "./virtual-geometry": {
+      "types": "./src/virtual-geometry.d.ts",
+      "import": "./src/virtual-geometry.js"
+    },
     "./optics/three": {
       "types": "./src/optics-three.d.ts",
       "import": "./src/optics-three.js"

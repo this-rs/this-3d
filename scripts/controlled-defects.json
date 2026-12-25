@@ -23919,6 +23919,957 @@
    "fails": [
     "every module of the package, of its examples and of its scripts reads as one, whoever runs it"
    ]
+  },
+  {
+   "id": "clusters-border-that-moves",
+   "issue": 390,
+   "why": "A place that two groups have is moved by one of them, now and then: they no longer meet.",
+   "file": "crates/clusters/src/cook.rs",
+   "find": "self.told(&held, |place| locks[place as usize] == SHARED)",
+   "replace": "self.told(&held, |place| locks[place as usize] == SHARED && place % 61 != 0)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "views"
+   ],
+   "fails": [
+    "from_wherever_it_is_seen_the_surface_is_closed"
+   ]
+  },
+  {
+   "id": "clusters-ball-of-one-child",
+   "issue": 390,
+   "why": "The distance to a group is judged from one of its clusters, and not from all: from between them a view takes both levels.",
+   "file": "crates/clusters/src/cook.rs",
+   "find": "let sphere = held.iter().map(|c| c.own.sphere).reduce(Sphere::with)?;",
+   "replace": "let sphere = held[0].own.sphere;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "views"
+   ],
+   "fails": [
+    "from_wherever_it_is_seen_the_surface_is_closed"
+   ]
+  },
+  {
+   "id": "clusters-error-told-short",
+   "issue": 390,
+   "why": "How far a level is from the source is told as a third of what it is.",
+   "file": "crates/clusters/src/simplify.rs",
+   "find": "    out.far = out.far.sqrt();",
+   "replace": "    out.far = out.far.sqrt() / 3.;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "views"
+   ],
+   "fails": [
+    "no_vertex_of_the_source_is_further_than_is_said"
+   ]
+  },
+  {
+   "id": "clusters-witnesses-of-one-level",
+   "issue": 390,
+   "why": "What a level is measured by is the level before, and not the source: the errors add up, and nobody says so.",
+   "file": "crates/clusters/src/simplify.rs",
+   "find": "        piece.take(hung);",
+   "replace": "        piece.take(&hung[..0]);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "views"
+   ],
+   "fails": [
+    "no_vertex_of_the_source_is_further_than_is_said"
+   ]
+  },
+  {
+   "id": "clusters-rounding-untold",
+   "issue": 390,
+   "why": "That each place went to a grid is not part of the error.",
+   "file": "crates/clusters/src/cook.rs",
+   "find": "reduced.far + self.rounded),",
+   "replace": "reduced.far * 0.98),",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "views"
+   ],
+   "fails": [
+    "no_vertex_of_the_source_is_further_than_is_said"
+   ]
+  },
+  {
+   "id": "clusters-node-ball-of-itself",
+   "issue": 390,
+   "why": "A node is judged from the middle of what it holds, and not from the balls of its children: it is passed over while one of them would be drawn.",
+   "file": "crates/clusters/src/pack.rs",
+   "find": "        .map(|c| c.told.sphere)\n        .reduce(Sphere::with)\n        .expect(\"a node that has a child\");",
+   "replace": "        .map(|c| c.told.sphere)\n        .next()\n        .expect(\"a node that has a child\");",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "views"
+   ],
+   "fails": [
+    "going_down_the_tree_finds_what_looking_at_all_does"
+   ]
+  },
+  {
+   "id": "clusters-turned-triangle-unseen",
+   "issue": 390,
+   "why": "Whether a surface is closed is told by how many edges it has, and not by which way they are gone along.",
+   "file": "crates/clusters/src/cook.rs",
+   "find": "                sum.wrapping_sub(number(a, b))",
+   "replace": "                sum.wrapping_add(number(a, b)) & 0",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "views"
+   ],
+   "fails": [
+    "a_surface_with_an_inside_is_known_for_it"
+   ]
+  },
+  {
+   "id": "clusters-cone-as-it-was",
+   "issue": 390,
+   "why": "What is lost where the axis of a cone is told in seven bits is not given to the cone.",
+   "file": "crates/clusters/src/pack.rs",
+   "find": "let cut = ((cut + off) * 127.).ceil();",
+   "replace": "let cut = (cut * 127.).floor();",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "views"
+   ],
+   "fails": [
+    "a_cluster_keeps_to_its_box_and_to_its_cone"
+   ]
+  },
+  {
+   "id": "clusters-seam-that-opens",
+   "issue": 390,
+   "why": "That two vertices stand at one place is not known: along a seam of its picture a surface comes open.",
+   "file": "crates/clusters/src/simplify.rs",
+   "find": "                        let place = points.vertices.place[v as usize];",
+   "replace": "                        let place = v;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "views"
+   ],
+   "fails": [
+    "borders_seams_and_matters_stay_where_they_were"
+   ]
+  },
+  {
+   "id": "clusters-border-without-a-wall",
+   "issue": 390,
+   "why": "Nothing holds the border of an open surface in its line: it draws back.",
+   "file": "crates/clusters/src/simplify.rs",
+   "find": "                let weight = f64::from(dot(along, along)) * 2.;",
+   "replace": "                let weight = 0.;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "views"
+   ],
+   "fails": [
+    "borders_seams_and_matters_stay_where_they_were"
+   ]
+  },
+  {
+   "id": "clusters-matters-mixed",
+   "issue": 390,
+   "why": "Triangles are put together by where they are alone, whatever they are made of.",
+   "file": "crates/clusters/src/cook.rs",
+   "find": "                (material << 48 | place, t)",
+   "replace": "                (place, t)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "views"
+   ],
+   "fails": [
+    "borders_seams_and_matters_stay_where_they_were"
+   ]
+  },
+  {
+   "id": "clusters-order-of-the-hands",
+   "issue": 390,
+   "why": "What comes of a piece of work is kept in the order in which it was done.",
+   "file": "crates/clusters/src/cook.rs",
+   "find": "        out[k] = Some(result);",
+   "replace": "        let k = out.iter().position(Option::is_none).unwrap_or(k);\n        out[k] = Some(result);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "views"
+   ],
+   "fails": [
+    "the_same_whatever_works_on_it"
+   ]
+  },
+  {
+   "id": "clusters-corner-not-there",
+   "issue": 390,
+   "why": "A triangle that names a vertex that is not there is worked on.",
+   "file": "crates/clusters/src/weld.rs",
+   "find": "return Err(Refused::Corner(",
+   "replace": "let _ = (Refused::Corner(",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "views"
+   ],
+   "fails": [
+    "what_is_no_surface_is_refused_by_name"
+   ]
+  },
+  {
+   "id": "clusters-last-level-ends",
+   "issue": 390,
+   "why": "Even the last clusters are told to give way from some distance on: from far nothing is drawn.",
+   "file": "crates/clusters/src/cook.rs",
+   "find": "        far: f32::INFINITY,\n        lit: f32::INFINITY,",
+   "replace": "        far: 1e-3,\n        lit: 1e-3,",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "views"
+   ],
+   "fails": [
+    "from_wherever_it_is_seen_the_surface_is_closed"
+   ]
+  },
+  {
+   "id": "glb-mirror-inside-out",
+   "issue": 390,
+   "why": "What a node shows in a mirror keeps the order of its corners: it is seen from its back.",
+   "file": "crates/clusters/src/glb.rs",
+   "find": ".push(if turned_over { [a, c, b] } else { [a, b, c] });",
+   "replace": ".push([a, b, c]);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "glb"
+   ],
+   "fails": [
+    "what_stands_in_a_scene_is_where_its_nodes_have_it"
+   ]
+  },
+  {
+   "id": "glb-normal-as-a-way",
+   "issue": 390,
+   "why": "A normal goes with the ways along a node, and not with the planes that it is across.",
+   "file": "crates/clusters/src/glb.rs",
+   "find": "let n = put(across, normals.tuple(v), [0.; 3]);",
+   "replace": "let n = put(along, normals.tuple(v), [0.; 3]);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "glb"
+   ],
+   "fails": [
+    "what_stands_in_a_scene_is_where_its_nodes_have_it"
+   ]
+  },
+  {
+   "id": "glb-node-alone",
+   "issue": 390,
+   "why": "Where a node hangs is not looked at.",
+   "file": "crates/clusters/src/glb.rs",
+   "find": "let here = times(&above, &Self::placed(node)?);",
+   "replace": "let here = Self::placed(node)?;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "glb"
+   ],
+   "fails": [
+    "what_stands_in_a_scene_is_where_its_nodes_have_it"
+   ]
+  },
+  {
+   "id": "glb-share-as-a-number",
+   "issue": 390,
+   "why": "Whole numbers that stand for shares of one are taken as they are.",
+   "file": "crates/clusters/src/glb.rs",
+   "find": "if self.share { (x / most).max(-1.) } else { x }",
+   "replace": "if self.share && most < 200. { (x / most).max(-1.) } else { x }",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "glb"
+   ],
+   "fails": [
+    "whole_numbers_and_names_of_matters_are_read_as_they_are_meant"
+   ]
+  },
+  {
+   "id": "glb-stride-unread",
+   "issue": 390,
+   "why": "Numbers that stand apart are read as if they stood close.",
+   "file": "crates/clusters/src/glb.rs",
+   "find": "            .map_or(Ok(tight), |of| index(of, \"a stride\"))?;",
+   "replace": "            .map_or(Ok(tight), |of| index(of, \"a stride\").map(|_| tight))?;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "glb"
+   ],
+   "fails": [
+    "what_stands_in_a_scene_is_where_its_nodes_have_it"
+   ]
+  },
+  {
+   "id": "glb-glow-without-strength",
+   "issue": 390,
+   "why": "How strongly something glows is left out.",
+   "file": "crates/clusters/src/glb.rs",
+   "find": "map(|x| x * strength)",
+   "replace": "map(|x| x * strength.min(1.))",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "glb"
+   ],
+   "fails": [
+    "whole_numbers_and_names_of_matters_are_read_as_they_are_meant"
+   ]
+  },
+  {
+   "id": "glb-bones-unsaid",
+   "issue": 390,
+   "why": "A mesh with bones is taken for one that stands still.",
+   "file": "crates/clusters/src/glb.rs",
+   "find": "if node.get(\"skin\").is_some() {",
+   "replace": "if node.get(\"skin\").is_some_and(|skin| skin.is_string()) {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "glb"
+   ],
+   "fails": [
+    "what_cannot_be_told_in_clusters_is_refused_by_name"
+   ]
+  },
+  {
+   "id": "glb-past-the-end",
+   "issue": 390,
+   "why": "An accessor that goes past the end of its view is read.",
+   "file": "crates/clusters/src/glb.rs",
+   "find": "if apart < tight || last.is_none_or(|last| last > bytes.len()) {",
+   "replace": "if apart < tight || last.is_none() {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "glb"
+   ],
+   "fails": [
+    "what_cannot_be_told_in_clusters_is_refused_by_name"
+   ]
+  },
+  {
+   "id": "glb-part-in-the-dark",
+   "issue": 390,
+   "why": "A part without normals beside one that has them is lit by nothing.",
+   "file": "crates/clusters/src/glb.rs",
+   "find": "                smooth(&mut out, first, named.len() / 3);\n",
+   "replace": "",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "glb"
+   ],
+   "fails": [
+    "a_part_without_normals_takes_its_own_beside_one_that_has_them"
+   ]
+  },
+  {
+   "id": "frame-hides-what-is-seen",
+   "issue": 390,
+   "why": "What is a little nearer than what hides it is taken to be hidden.",
+   "file": "crates/clusters/gpu/cull.wgsl",
+   "find": "return select(IN, HIDDEN, view.near < far * nearest);",
+   "replace": "return select(IN, HIDDEN, view.near < far * nearest * 1.6);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_is_hidden_is_left_out_and_nothing_else"
+   ],
+   "fails": [
+    "what_is_hidden_is_left_out_and_nothing_else"
+   ]
+  },
+  {
+   "id": "frame-looks-once",
+   "issue": 390,
+   "why": "What the frame before hid is not looked at again.",
+   "file": "crates/clusters/gpu/cull.wgsl",
+   "find": "  } else if (seen == HIDDEN) {\n    put_off(item, CLUSTERS);\n  }",
+   "replace": "  }",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_is_hidden_is_left_out_and_nothing_else"
+   ],
+   "fails": [
+    "what_is_hidden_is_left_out_and_nothing_else"
+   ]
+  },
+  {
+   "id": "frame-by-the-moment-before",
+   "issue": 390,
+   "why": "What the frame before hid is looked for where things are now, by what was seen from there: a pyramid of another view.",
+   "file": "crates/clusters/gpu/cull.wgsl",
+   "find": "return select(IN, HIDDEN, look(view.before, things[thing].before, center, half, true) == HIDDEN);",
+   "replace": "return look(view.before, things[thing].before, center, half, true);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_is_hidden_is_left_out_and_nothing_else"
+   ],
+   "fails": [
+    "what_is_hidden_is_left_out_and_nothing_else"
+   ]
+  },
+  {
+   "id": "frame-pyramid-of-the-nearest",
+   "issue": 390,
+   "why": "A box of the pyramid tells of the nearest that was drawn in it, and hides what is seen beside that.",
+   "file": "crates/clusters/gpu/pyramid.wgsl",
+   "find": "      let least = min(min(own[i], own[i + apart]), min(own[i + 16u * apart], own[i + 17u * apart]));",
+   "replace": "      let least = max(max(own[i], own[i + apart]), max(own[i + 16u * apart], own[i + 17u * apart]));",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_is_hidden_is_left_out_and_nothing_else"
+   ],
+   "fails": [
+    "what_is_hidden_is_left_out_and_nothing_else"
+   ]
+  },
+  {
+   "id": "frame-edge-off-the-grid",
+   "issue": 390,
+   "why": "A triangle that just touches the middle of a pixel is left out: a rasteriser puts its corners on a grid.",
+   "file": "crates/clusters/gpu/triangles.wgsl",
+   "find": "const OFF = 0.04;",
+   "replace": "const OFF = -0.02;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_is_hidden_is_left_out_and_nothing_else"
+   ],
+   "fails": [
+    "what_is_hidden_is_left_out_and_nothing_else"
+   ]
+  },
+  {
+   "id": "frame-coarser-than-said",
+   "issue": 390,
+   "why": "An error may be of three pixels where one was asked for.",
+   "file": "crates/clusters/gpu/cull.wgsl",
+   "find": "return error * scale * view.focal > far;",
+   "replace": "return error * scale * view.focal > far * 3.0;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "it_looks_as_the_tracer_sees_the_whole_of_it"
+   ],
+   "fails": [
+    "it_looks_as_the_tracer_sees_the_whole_of_it"
+   ]
+  },
+  {
+   "id": "frame-light-of-no-matter",
+   "issue": 390,
+   "why": "How far the light of a level is off is not looked at: a stone goes smooth as one walks away.",
+   "file": "crates/clusters/gpu/cull.wgsl",
+   "find": "select(max(told & 0xffffu, told >> 16u), told & 0xffffu, (view.flags & BARE) != 0u)",
+   "replace": "(told & 0xffffu)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "it_looks_as_the_tracer_sees_the_whole_of_it"
+   ],
+   "fails": [
+    "it_looks_as_the_tracer_sees_the_whole_of_it"
+   ]
+  },
+  {
+   "id": "frame-bumps-seen-from-nowhere",
+   "issue": 390,
+   "why": "Of bumps that are too small to be drawn an eye sees as many that lean away as towards it: from the side of the sun they are too dark.",
+   "file": "crates/clusters/gpu/light.wgsl",
+   "find": "return min(facing(slant + lean, agree), 1.0);",
+   "replace": "return min(facing(slant, agree), 1.0);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "bumps_that_are_too_small_to_be_drawn_are_lit_as_what_they_are"
+   ],
+   "fails": [
+    "bumps_that_are_too_small_to_be_drawn_are_lit_as_what_they_are"
+   ]
+  },
+  {
+   "id": "frame-one-bounce",
+   "issue": 390,
+   "why": "Light that goes from one facet to another does not come out again.",
+   "file": "crates/clusters/gpu/light.wgsl",
+   "find": "1.0 + tinted * (told.x / kept)",
+   "replace": "vec3<f32>(1.0)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_triangle_as_large_as_the_screen_is_lit_as_the_tracer_lights_it"
+   ],
+   "fails": [
+    "a_triangle_as_large_as_the_screen_is_lit_as_the_tracer_lights_it"
+   ]
+  },
+  {
+   "id": "frame-share-of-the-screen",
+   "issue": 390,
+   "why": "The share of each corner is taken as it is on the screen, and not in the world.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "  return part / (part.x + part.y + part.z);",
+   "replace": "  let screen_ = part * vec3<f32>(face.clip[0].z, face.clip[1].z, face.clip[2].z);\n  return screen_ / (screen_.x + screen_.y + screen_.z);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_triangle_as_large_as_the_screen_is_lit_as_the_tracer_lights_it"
+   ],
+   "fails": [
+    "a_triangle_as_large_as_the_screen_is_lit_as_the_tracer_lights_it"
+   ]
+  },
+  {
+   "id": "frame-table-turned-over",
+   "issue": 390,
+   "why": "The table of what one bounce loses is read with the slant for the roughness.",
+   "file": "crates/clusters/gpu/light.wgsl",
+   "find": "clamp(vec2<f32>(roughness, slant) * STEPS - 0.5",
+   "replace": "clamp(vec2<f32>(slant, roughness) * STEPS - 0.5",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_triangle_as_large_as_the_screen_is_lit_as_the_tracer_lights_it"
+   ],
+   "fails": [
+    "a_triangle_as_large_as_the_screen_is_lit_as_the_tracer_lights_it"
+   ]
+  },
+  {
+   "id": "frame-corner-of-another",
+   "issue": 390,
+   "why": "A vertex that begins no triangle is named as if it began one.",
+   "file": "crates/clusters/gpu/triangles.wgsl",
+   "find": "let led = vertices_of(it.how) - (told >> 25u);",
+   "replace": "let led = vertices_of(it.how);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "it_looks_as_the_tracer_sees_the_whole_of_it"
+   ],
+   "fails": [
+    "it_looks_as_the_tracer_sees_the_whole_of_it"
+   ]
+  },
+  {
+   "id": "frame-room-by-another-name",
+   "issue": 390,
+   "why": "Where there is no room for something, another room is named.",
+   "file": "crates/clusters-gpu/src/lib.rs",
+   "find": "let (many, room) = if name == \"drawing\" { (5, 6) } else { (3, 5) };",
+   "replace": "let (many, room) = if name == \"drawing\" { (3, 6) } else { (3, 5) };",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_there_is_no_room_for_is_named_and_the_rest_is_drawn"
+   ],
+   "fails": [
+    "what_there_is_no_room_for_is_named_and_the_rest_is_drawn"
+   ]
+  },
+  {
+   "id": "frame-half-a-second-pass",
+   "issue": 390,
+   "why": "A page does not go through what is hidden again to the last pixel.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "else if (step.times === 'pixels') compute.dispatchWorkgroups(Math.ceil(size[0] / step.by), Math.ceil(size[1] / step.by));",
+   "replace": "else if (step.times === 'pixels') compute.dispatchWorkgroups(Math.floor(size[0] / step.by), Math.floor(size[1] / step.by));",
+   "command": [
+    "node",
+    "scripts/virtual-geometry-browser.mjs",
+    "blink"
+   ],
+   "fails": [
+    "blink: view"
+   ]
+  },
+  {
+   "id": "frame-scale-of-one",
+   "issue": 390,
+   "why": "A page tells a thing without how much larger it is.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "new Float32Array(data, at + 100, 1)[0] = thing.scale ?? 1;",
+   "replace": "new Float32Array(data, at + 100, 1)[0] = 1;",
+   "command": [
+    "node",
+    "scripts/virtual-geometry-browser.mjs",
+    "blink"
+   ],
+   "fails": [
+    "clusters that Rust did not choose"
+   ]
+  },
+  {
+   "id": "frame-matter-of-the-first",
+   "issue": 390,
+   "why": "A page makes everything of the first matter.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "u[2] = thing.matter ?? 0;",
+   "replace": "u[2] = 0;",
+   "command": [
+    "node",
+    "scripts/virtual-geometry-browser.mjs",
+    "blink"
+   ],
+   "fails": [
+    "has another light at"
+   ]
+  },
+  {
+   "id": "frame-program-of-its-own",
+   "issue": 390,
+   "why": "A page has a program that is not that of Rust any more.",
+   "file": "web/src/virtual-geometry-program.js",
+   "find": "const NEAREST = 1.0;",
+   "replace": "const NEAREST = 1.5;",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "what happens in a frame is written once, and a page has the very programs that Rust has"
+   ]
+  },
+  {
+   "id": "frame-data-of-its-own",
+   "issue": 390,
+   "why": "What Rust carries out is not what the script writes any more.",
+   "file": "crates/clusters/gpu/frame.json",
+   "find": "\"deepest\": 12,",
+   "replace": "\"deepest\": 11,",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "what happens in a frame is written once, and a page has the very programs that Rust has"
+   ]
+  },
+  {
+   "id": "view-as-wide-as-tall",
+   "issue": 390,
+   "why": "A view is as wide as it is tall, whatever the screen.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "wide = tall * height / width;",
+   "replace": "wide = tall;",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "a view shows what a camera of Three shows, and more finely what is nearer"
+   ]
+  },
+  {
+   "id": "view-error-unread",
+   "issue": 390,
+   "why": "How much a view may be off by is not looked at.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "focal: tall * height / 2 / error};",
+   "replace": "focal: tall * height / 2};",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "a view shows what a camera of Three shows, and more finely what is nearer"
+   ]
+  },
+  {
+   "id": "file-of-another-edition",
+   "issue": 390,
+   "why": "A file of another edition is drawn as if it were of this one.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "if (words[1] !== EDITION) fail(",
+   "replace": "if (words[1] < EDITION) fail(",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "a file that is none, is cut short or is of another edition is refused by its name"
+   ]
+  },
+  {
+   "id": "file-cut-short",
+   "issue": 390,
+   "why": "A file that lacks its end is taken for whole.",
+   "file": "web/src/virtual-geometry.js",
+   "find": " || words.length !== geometry + long) fail(",
+   "replace": ") fail(",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "a file that is none, is cut short or is of another edition is refused by its name"
+   ]
+  },
+  {
+   "id": "file-deeper-than-a-frame",
+   "issue": 390,
+   "why": "A tree that no frame goes down to the end of is drawn as far as it goes.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "if (depth > frame.deepest) fail(",
+   "replace": "if (depth > 4096) fail(",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "a file that is none, is cut short or is of another edition is refused by its name"
+   ]
   }
  ]
 }

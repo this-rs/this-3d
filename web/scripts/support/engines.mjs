@@ -27,7 +27,7 @@ export function engines() {
 const freePort = () => new Promise((ok, fail) => { const server = createServer(); server.once('error', fail).listen(0, '127.0.0.1', () => { const {port} = server.address(); server.close(() => ok(port)); }); });
 const wait = ms => new Promise(done => setTimeout(done, ms));
 
-async function remote(engine, {browser, driver, safari}, {env, width, height, prefs}) {
+async function remote(engine, {browser, driver, safari}, {env, width, height, prefs, homemade}) {
   const port = await freePort(), child = spawn(driver, engine === 'gecko' ? ['--port', String(port), '--log', 'error'] : safari ? ['-p', String(port)] : ['--port=' + port],
     {stdio: ['ignore', 'ignore', 'pipe'], env: {...env, WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: '1'}});
   let said = '';
@@ -44,7 +44,7 @@ async function remote(engine, {browser, driver, safari}, {env, width, height, pr
       ? {browserName: 'firefox', 'moz:firefoxOptions': {binary: browser, args: [], prefs: {'webgl.force-enabled': true, 'gfx.x11-egl.force-enabled': true, 'services.settings.server': 'http://127.0.0.1:9/', 'browser.shell.checkDefaultBrowser': false,
           'browser.startup.homepage_override.mstone': 'ignore', 'datareporting.policy.dataSubmissionEnabled': false, 'network.proxy.type': 0, ...prefs}}}
       : safari ? {browserName: 'safari'} : {'webkitgtk:browserOptions': {binary: browser, args: ['--automation']}};
-    const {sessionId, capabilities} = await call('POST', '/session', {capabilities: {alwaysMatch: own}}), base = '/session/' + sessionId;
+    const {sessionId, capabilities} = await call('POST', '/session', {capabilities: {alwaysMatch: homemade ? {...own, acceptInsecureCerts: true} : own}}), base = '/session/' + sessionId;
     await call('POST', base + '/timeouts', {script: 120_000, pageLoad: 60_000});
     if (width) await call('POST', base + '/window/rect', {x: 0, y: 0, width, height});
     return {engine, version: `${capabilities.browserName} ${capabilities.browserVersion}`,
@@ -62,18 +62,29 @@ async function remote(engine, {browser, driver, safari}, {env, width, height, pr
         const here = await call('GET', base + '/window'), {handle} = await call('POST', base + '/window/new', {type: 'tab'});
         await call('POST', base + '/window', {handle}); await wait(ms); await call('DELETE', base + '/window'); await call('POST', base + '/window', {handle: here});
       },
-      /** The mouse itself, pressed at a point of the page and let go there, or further on. */
-      press: ([x, y], [toX, toY] = [x, y]) => call('POST', base + '/actions', {actions: [{type: 'pointer', id: 'mouse', parameters: {pointerType: 'mouse'}, actions: [{type: 'pointerMove', duration: 0, x: Math.round(x), y: Math.round(y)}, {type: 'pointerDown', button: 0}, {type: 'pointerMove', duration: 60, x: Math.round(toX), y: Math.round(toY)}, {type: 'pointerUp', button: 0}]}]}),
+      /**
+       * The mouse itself, pressed at a point of the page and let go there, or further on. A driver may lose it on a page that takes
+       * long to draw: what the page never heard of is done again, and what it heard of counts, whatever it made of it.
+       */
+      async press([x, y], [toX, toY] = [x, y]) {
+        const mouse = [{type: 'pointerMove', duration: 0, x: Math.round(x), y: Math.round(y)}, {type: 'pointerDown', button: 0}, {type: 'pointerMove', duration: 60, x: Math.round(toX), y: Math.round(toY)}, {type: 'pointerUp', button: 0}];
+        for (let k = 0; k < 3; k++) {
+          await this.evaluate(() => { window.pressHeard = false; addEventListener('pointerdown', () => { window.pressHeard = true; }, {capture: true, once: true}); });
+          await call('POST', base + '/actions', {actions: [{type: 'pointer', id: 'mouse', parameters: {pointerType: 'mouse'}, actions: mouse}]});
+          for (let i = 0; i < 50; i++) { if (await this.evaluate(() => window.pressHeard)) return; await wait(100); }
+        }
+        throw new Error(`${engine}: pressed three times at ${Math.round(x)}, ${Math.round(y)}, and the page heard nothing of it`);
+      },
       screenshot: async () => Buffer.from(await call('GET', base + '/screenshot'), 'base64'),
       async close() { try { await call('DELETE', base); } catch { /* it may be gone already */ } finally { child.kill(); } }};
   } catch (error) { child.kill(); throw error; }
 }
-async function blink({browser}, {env, width = 1100, height = 800, args = [], ignore, headless, gpu}) {
+async function blink({browser}, {env, width = 1100, height = 800, args = [], ignore, headless, gpu, homemade}) {
   const {chromium} = await import('playwright-core');
   // Without `gpu`, a rasteriser that is the same on every machine.
   const drawing = process.env.CHROME_ARGS?.split(' ') ?? (gpu ? ['--ignore-gpu-blocklist', '--enable-gpu', ...(process.platform === 'darwin' ? ['--use-angle=metal'] : [])] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']);
   const instance = await chromium.launch({executablePath: browser, headless, env, ...(ignore ? {ignoreDefaultArgs: ignore} : {}), args: ['--no-proxy-server', ...drawing, `--window-size=${width},${height}`, ...args]});
-  const context = await instance.newContext({viewport: headless ? {width, height} : null}), page = await context.newPage(), errors = [];
+  const context = await instance.newContext({viewport: headless ? {width, height} : null, ignoreHTTPSErrors: !!homemade}), page = await context.newPage(), errors = [];
   page.on('pageerror', error => errors.push(String(error)));
   return {engine: 'blink', version: 'chrome ' + instance.version(), goto: url => page.goto(url),
     evaluate: (work, ...args) => page.evaluate(({text, args}) => (0, eval)(`(${text})`)(...args), {text: String(work), args}),
@@ -82,7 +93,8 @@ async function blink({browser}, {env, width = 1100, height = 800, args = [], ign
     press: async ([x, y], [toX, toY] = [x, y]) => { await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(toX, toY, {steps: 4}); await page.mouse.up(); }, screenshot: () => page.screenshot(), close: () => instance.close()};
 }
 /**
- * Opens the browser of an engine. `headless` and `gpu`, the machine's own
+ * Opens the browser of an engine. `homemade` takes a certificate that this machine made for itself, for a page that has to be
+ * served in a way that nobody could listen to. `headless` and `gpu`, the machine's own
  * instead of a software rasteriser, are for Blink alone: the others take what
  * the display offers, and on Linux have WebGL only on one, which Xvfb is.
  */
