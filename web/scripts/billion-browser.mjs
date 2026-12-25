@@ -59,6 +59,7 @@ for (const engine of names.length ? names : ['blink']) {
       '720, light goes on': {...walked, more: {bounced: true}}, '720, light goes on, from many frames': {...walked, more: {bounced: true, steady: true}},
       '1080, light goes on, from many frames': {...walked, ...large, more: {bounced: true, steady: true}},
       '720, by 256 lamps': {...walked, lamps: 256, more: {night: true}}, '720, 32 of them move': {...walked, lamps: 256, swing: 32, more: {night: true}},
+      '720, 256 lamps, from many frames': {...walked, lamps: 256, more: {night: true, steady: true}}, '1080, 256 lamps, from many frames': {...walked, ...large, lamps: 256, more: {night: true, steady: true}},
       '1080': large, '1080, as one walks': {...walked, ...large}, '1080, from many frames': {...walked, ...large, more: {steady: true}},
       '1080, a quarter drawn': {...walked, ...large, share: 0.5, more: {steady: true}}, '2160': vast, '2160, as one walks': {...walked, ...vast},
       '2160, a quarter drawn': {...walked, ...vast, share: 0.5, more: {steady: true}}, '720, nothing hidden': {more: {fast: false}},

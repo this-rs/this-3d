@@ -13,7 +13,7 @@ jobs:
     # Apple silicon. The runner is a virtual machine whose graphics are done by the processor of its host, through Metal;
     # the witness refuses a software rasteriser. Safari is the second engine, Firefox the third.
     if: ${{ !contains(inputs.only, 'windows') && inputs.only != 'cook' }}
-    runs-on: macos-26
+    runs-on: ${{ contains(inputs.only, 'older') && 'macos-15' || 'macos-26' }}
     timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
@@ -143,7 +143,7 @@ jobs:
         run: |
           cargo run --release --locked --quiet -p this-3d-clusters --example field -- web/examples/billion/field
           cd web
-          node scripts/billion-browser.mjs blink --gpu --study --whole '--ways=720, by 256 lamps' '--variants=base|nolamp|nocast|onecast|base|nolamp|nocast|onecast|base|nolamp|nocast|onecast|base'
+          node scripts/billion-browser.mjs blink --gpu --study --whole '--ways=720, 256 lamps, from many frames|1080, 256 lamps, from many frames' '--variants=base|nolamp|nocast|onecast|exact|chance|base|nolamp|nocast|onecast|exact|chance|base|nolamp|nocast|onecast|exact|chance'
       - name: The same field in this engine, in Three, in Babylon and in PlayCanvas, by one clock
         if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'billion') || contains(inputs.only, 'engines')) }}
         run: |
