@@ -1,0 +1,88 @@
+# Rainy street
+
+A stopped driver and a low curbside camera share one Three.js street. From the
+`web` directory, install the project dependencies with `npm ci`. Serve that directory
+and open `/examples/rainy-street/`, or build a single standalone page with
+
+```sh
+node examples/rainy-street/offline.mjs rainy-street.html
+node --test test/rainy-street*.test.mjs test/cinematic-sequencer.test.mjs
+node scripts/rainy-street-browser.mjs
+node ../scripts/check-cinematic-tracks-parity.mjs
+node ../scripts/check-windshield-parity.mjs
+cargo test -p this-3d-liquid --locked
+```
+
+Set `CHROME_PATH` to a Chromium executable for the browser checks and capture commands
+if Playwright has no bundled browser. WebGL 2 and floating-point color attachments
+are required for interactive rendering. The optional gallery build (`--gallery`)
+expects `carrefour.mp4`, `carrefour.jpg`, and `trottoir.jpg` next to the HTML and
+offers video playback independently of WebGL. Use `--dual` in place of
+`--gallery` to include a second synchronised video named `trottoir.mp4`.
+Changing angles keeps the playback position, speed and pause state.
+The standalone build without either flag only needs the HTML file.
+
+Scrub the timeline to pause. Switch cameras at 1.34 s to see the passing car's
+reflection and tyre spray from the curb. Move to 4.65 s to inspect the road
+after the automatic wipe. Drag the focus slider to override autofocus. Enable
+Auto to resume the focus pull. A manual wipe overrides the scheduled sweep
+until the timeline loops or you seek backwards.
+
+Select **Photo HD** to pause and render the current view at 1920 × 1080.
+Click a detail in the image to see the original pixels, or use the zoom
+button. **Télécharger** saves the JPEG. Closing the viewer restores the
+interactive resolution and keeps the chosen instant and camera.
+
+## Reproduce the pictures
+
+The renderer writes a silent 8.5-second sequence at 1280 × 720, or a single
+1920 × 1080 still with `--still`. For the two-angle player, run the sequence
+command and the encoder a second time with the `--outside` flag on the Node
+command, a separate frame directory and `trottoir.mp4` as the output file.
+Both angles have 204 frames starting at time zero. Build the player using
+`node examples/rainy-street/offline.mjs gallery.html --dual`.
+
+```sh
+node examples/rainy-street/capture.mjs frames --still
+node examples/rainy-street/capture.mjs frames --still --outside
+node examples/rainy-street/capture.mjs frames --still --after-sweep
+node examples/rainy-street/capture.mjs frames
+ffmpeg -framerate 24 -i frames/%03d.jpg -vf "scale=in_range=full:out_range=tv:in_color_matrix=bt601:out_color_matrix=bt709,format=yuv420p" -colorspace bt709 -color_range tv -color_trc bt709 -color_primaries bt709 -c:v libx264 -preset fast -crf 17 -movflags +faststart -an carrefour.mp4
+```
+
+## Model and limits
+
+- Eight cars follow authored tracks in metres using the project sequencer and
+  the `this.cinematic/1` format. The parity check uses Cargo to compare the Rust
+  and JavaScript samples at 24 and 60 Hz. Three.js renders the scene. The
+  traffic does not respond to player input. Two skinned pedestrians follow
+  paths along the pavement, with planted feet and analytic two-link leg motion.
+  Faces and clothing use simplified geometry.
+- Geometry, paint, displays and signage are generated locally. A reflected pass of
+  the street, cars and lights supplies wet-road reflections. The pavement shader
+  approximates roughness, puddle ripples, moving highlights and contact shadows.
+  Tyre spray follows repeatable ballistic trajectories tied to wheel position
+  and speed. Two projected headlights have an asymmetric dipped-beam cutoff,
+  mirrored vertically in the road pass. The distribution is approximate.
+  There is no coupled fluid solver.
+- The windshield uses a 60 Hz simulation of pinned spherical caps in screen
+  coordinates. Merging adds volumes proportional to radius cubed. Droplet optics
+  sample the current street. For the bright glints, projected lamps determine
+  the required exit normal at the air-water interface. A trail follows each
+  fast droplet for up to 66 ticks. The blade pushes water into 192 radial
+  strips, drains it towards the hub and clears the remaining ridge at rest.
+  Drainage, pinning and streaks are visual models.
+- The Rust twin in `crates/liquid/src/windshield.rs` advances the same rain
+  simulation. The parity check compares the droplet and trail attributes in
+  GPU order at float32 precision, the blade state, drainage and the packed
+  R8 ridge at every tick. It covers the whole clip and two manual sweeps
+  with a second seed. The test does not compare shader output or require
+  identical intermediate double-precision results across math libraries.
+- The exterior depth buffer controls a thin-lens blur in HDR. Focus moves from
+  1.45 m to 6.4 m and back after the sweep. The windshield and dashboard use
+  separate layers. Adjusting focus while paused reuses the rendered street.
+- The cockpit combines shaped meshes and procedural textures. A rear-facing
+  camera draws passing cars in the mirror using the same vehicle transforms.
+  The static background reuses the street geometry in a cached projection.
+  Reflections on the curved hood use screen-space samples and can miss
+  off-screen objects. Camera yaw is limited.
