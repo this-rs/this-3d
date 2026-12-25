@@ -6,18 +6,22 @@ import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 function photovoltaics() {
   const size = 512;
   const pixels = new Uint8Array(size * size * 4);
-  const joint = [13, 17, 26, 255], trace = [83, 104, 139, 255], rail = [151, 155, 164, 255];
+  const joint = [10, 13, 20, 255], trace = [78, 91, 114, 255], rail = [141, 147, 153, 255];
   for (let cy = 0; cy < size; cy += 64) {
     for (let cx = 0; cx < size; cx += 32) {
-      const shift = Math.sin(cx / 32 * 62.7 + cy / 64 * 12.3);
-      const cell = [34 + 9 * shift, 57 + 10 * shift, 105 + 16 * shift, 255];
+      // Slight film-thickness changes from cell to cell. Fine contacts are
+      // narrower than a texel, so blend their coverage into the cell colour.
+      const shift = Math.sin(cx * 1.73 + cy * 3.19 + cx * cy * .0031);
+      const cell = [29 + 4 * shift, 46 + 2 * shift, 86 + 8 * shift, 255];
+      const contact = [cell[0] + 14, cell[1] + 13, cell[2] + 11, 255];
       for (let y = cy; y < cy + 64; y++) {
         for (let x = cx; x < cx + 32; x++) {
           const u = Math.abs(x - cx - 15.5), v = Math.abs(y - cy - 31.5);
           let color = cell;
           if (x % 256 < 2 || y % 256 < 2) color = rail;
-          else if (u + v > 43 || u > 15 || v > 31) color = joint;
-          else if (u === 6.5 || v === 30.5) color = trace;
+          else if (u + v > 42 || u > 15 || v > 31) color = joint;
+          else if (u === 7.5 || v === 30.5) color = trace;
+          else if (y % 4 === 2) color = contact;
           pixels.set(color, 4 * (y * size + x));
         }
       }
@@ -72,14 +76,14 @@ export function createProbe() {
     batches.set(new THREE.MeshStandardMaterial({color, roughness, metalness, ...options}), list);
     return list;
   }
-  const silver = finish(0xd7d8d8, .41, .32);
+  const silver = finish(0xc3c6c8, .38, .48);
   const alloy = finish(0xa6a7aa, .29, .6);
   const black = finish(0x282731, .48, .23);
   const carbon = finish(0x11151c, .56, .12);
-  const gold = finish(0xf7a02d, .33, .55, {flatShading: true});
+  const gold = finish(0xf4ad49, .31, .68);
   const copper = finish(0xb7662a, .37, .42);
-  const glass = finish(0x16468a, .13, .52);
-  const solar = finish(0xffffff, .28, .23, {map: photovoltaics()});
+  const glass = finish(0x142539, .15, .16);
+  const solar = finish(0xffffff, .23, .16, {map: photovoltaics()});
   const tau = 2 * Math.PI;
   const vector = p => new THREE.Vector3(...p);
   const polar = (r, angle, z) => [r * Math.cos(angle), r * Math.sin(angle), z];
@@ -93,6 +97,7 @@ export function createProbe() {
     const direction = end.clone().sub(start).normalize();
     geo.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction));
     material.push(geo.translate(...start.lerp(end, .5).toArray()));
+    return geo;
   }
   function cable(material, points, radius) {
     const curve = new THREE.CatmullRomCurve3(points.map(vector));
@@ -107,16 +112,18 @@ export function createProbe() {
     const steps = size.map(w => Math.ceil(w * 15));
     const geometry = new THREE.BoxGeometry(x, y, z, ...steps);
     const {position, normal} = geometry.attributes;
+    const phase = center[0] * 5 + center[2] * 11;
     for (let i = 0; i < position.count; i++) {
       const p = new THREE.Vector3().fromBufferAttribute(position, i);
       const n = new THREE.Vector3().fromBufferAttribute(normal, i);
       const inset = Math.min(x/2 - Math.abs(p.x) + Math.abs(n.x),
         y/2 - Math.abs(p.y) + Math.abs(n.y), z/2 - Math.abs(p.z) + Math.abs(n.z));
-      const fold = Math.sin(p.x * 36 + p.y * 19 + p.z * 44 + 2 * Math.sin(p.y * 14 + p.z * 5));
-      const crease = Math.sin(i * 42.121) * Math.sin(i * 93.13);
-      p.addScaledVector(n, Math.min(1, Math.max(0, inset * 16)) * (.01 + .012 * fold + .019 * crease));
+      const fold = Math.sin(p.x * 22 + p.y * 15 + p.z * 29 + 2 * Math.sin(p.y * 12 + p.z * 7 + phase));
+      const crease = Math.sin(i * 42.121 + phase) * Math.sin(i * 93.13);
+      p.addScaledVector(n, Math.min(1, Math.max(0, inset * 16)) * (.01 + .016 * fold + .019 * crease));
       position.setXYZ(i, p.x, p.y, p.z);
     }
+    geometry.computeVertexNormals();
     gold.push(geometry.translate(...center));
   }
 
@@ -129,7 +136,17 @@ export function createProbe() {
     return new THREE.Vector2(r, depth(r));
   });
   black.push(new THREE.LatheGeometry(profile, 96).rotateX(Math.PI/2).translate(0, 0, -.024));
-  silver.push(new THREE.LatheGeometry(profile.reverse(), 96).rotateX(Math.PI/2));
+  const dish = new THREE.LatheGeometry(profile.reverse(), 96).rotateX(Math.PI/2);
+  // Shallow variations in slope between the 24 supporting ribs. Keep the
+  // parabolic profile and match the normals across the lathe's UV seam.
+  const {position, normal} = dish.attributes;
+  for (let i = 0; i < position.count; i++) {
+    const x = position.getX(i), y = position.getY(i);
+    const slope = .018 * Math.sin(24 * Math.atan2(y, x));
+    normal.setXYZ(i, normal.getX(i) - y * slope, normal.getY(i) + x * slope, normal.getZ(i));
+  }
+  dish.normalizeNormals();
+  silver.push(dish);
   hoop(alloy, [0, 0, depth(radius) - .012], radius, .022);
   hoop(black, [0, 0, depth(1.19) - .05], 1.19, .026);
   for (let i = 0; i < 24; i++) {
@@ -201,7 +218,16 @@ export function createProbe() {
     box(black, [x, 1.51, -1.45], [r * 2.25, .41, .65]);
     rod(alloy, [x, 1.58, -1.24], [x, 1.58, -.84], r, r, 20);
     rod(black, [x, 1.58, -.85], [x, 1.58, -.48], r, r * 1.12, 24);
-    rod(glass, [x, 1.58, -.48], [x, 1.58, -.475], r * .86, r * .86, 24);
+    // The front element is optically curved, with its normal on axis at
+    // the centre. Glints move across the lens as the spacecraft turns.
+    const lens = rod(glass, [x, 1.58, -.48], [x, 1.58, -.475], r * .86, r * .86, 24);
+    const {position, normal} = lens.attributes;
+    for (let i = 0; i < normal.count; i++) {
+      if (normal.getZ(i) > .99) {
+        normal.setXYZ(i, (position.getX(i) - x) / r, (position.getY(i) - 1.58) / r, 2.45);
+      }
+    }
+    lens.normalizeNormals();
     hoop(silver, [x, 1.58, -.81], r, .016);
     hoop(copper, [x, 1.58, -.52], r * 1.1, .014);
   }

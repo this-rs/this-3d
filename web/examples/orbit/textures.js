@@ -65,27 +65,34 @@ void main(){
   q=eddy(q,normalize(vec3(.39,.48,.75)),.088,-3.4);
   q=eddy(q,normalize(vec3(.02,-.52,.82)),.083,3.);
   q=eddy(q,normalize(vec3(.59,-.34,.72)),.06,5.);
+  // Smaller counter-rotating wakes trail the storm along the shear layer.
+  q=eddy(q,normalize(vec3(-.44,.19,.88)),.046,-3.3);
+  q=eddy(q,normalize(vec3(-.51,.25,.83)),.052,3.8);
+  q=eddy(q,normalize(vec3(-.59,.18,.79)),.037,-3.1);
   float jets=sin(q.y*32.+.8*sin(q.y*19.));
   vec3 s=vec3(q.x*5.,q.y*18.,q.z*5.);
   float a=turbulence(s+jets*.5)-.5;
   float b=turbulence(s.zxy*1.86+4.*a+vec3(0.,2.,11.))-.5;
-  float curl=(a+.52*b)*(.047+.033*jets);
-  float latBand=mix(p.y,q.y,.71)+curl;
+  float curl=(a+.52*b)*(.061+.041*jets);
+  float latBand=mix(p.y,q.y,.9)+curl;
   vec3 flow=vec3(q.x,latBand*3.,q.z)+vec3(.2*b,0.,.26*a);
   float billow=turbulence(flow*12.+jets)-.5;
   float belt=latBand+.015*billow;
   float fine=noise3(vec3(197.*belt,3.8,21.))-.5;
   float mist=turbulence(84.*flow+10.*billow+12.*b)-.5;
-  float jet=.48+.33*sin(21.*belt+1.28*sin(9.*belt+3.))
-                +.16*sin(47.*belt+1.3)+.115*sin(84.*belt)+.28*fine;
-  float storm=1.-smoothstep(.051,.082,radius+.029*b);
-  float ridge=exp(-abs(radius-.108+.012*b)*185.);
-  float shade=clamp(jet+.46*billow+.35*mist+.24*a+.22*ridge,0.,1.);
-  vec3 color=mix(vec3(.048,.107,.166),vec3(.22,.38,.44),smoothstep(.0,.45,shade));
-  color=mix(color,vec3(.73,.65,.49),smoothstep(.36,.77,shade));
-  color=mix(color,vec3(.98,.94,.79),smoothstep(.7,1.,shade));
-  color=mix(color,vec3(.62,.27,.11)*(.85+1.6*billow+.9*mist+.1*sin(radius*380.)),storm*.88);
-  color*=1.+.32*b+.48*mist+.27*billow+.16*fine;
+  float jet=.51+.23*sin(21.*belt+1.28*sin(9.*belt+3.))
+                +.11*sin(47.*belt+1.3)+.09*sin(84.*belt)+.31*fine;
+  float storm=1.-smoothstep(.049,.092,radius+.049*b);
+  float ridge=exp(-abs(radius-.108+.023*b)*145.);
+  float shade=clamp(jet+.56*billow+.37*mist+.24*a+.28*ridge,0.,1.);
+  // Cool ammonia haze over ochre belts, with a warmer, turbulent core.
+  vec3 color=mix(vec3(.085,.108,.122),vec3(.39,.27,.18),smoothstep(.0,.45,shade));
+  color=mix(color,vec3(.68,.57,.42),smoothstep(.31,.73,shade));
+  color=mix(color,vec3(.88,.85,.77),smoothstep(.60,1.,shade));
+  float polar=smoothstep(.35,.91,abs(belt));
+  color=mix(color,vec3(.25,.37,.45)*(.45+shade),polar*.71);
+  color=mix(color,vec3(.56,.23,.095)*(.92+1.42*billow+.9*mist+.6*b),storm*.82);
+  color*=1.+.30*b+.43*mist+.25*billow+.18*fine;
   gl_FragColor=vec4(color,1.);
 }`;
 
@@ -108,24 +115,31 @@ export function bakeClouds(renderer, lattice, width){
 
 // Optical depth, brightness and ice tint. Mipmaps filter narrow ringlets
 // when they project to less than one pixel.
+export const ringWidth = 4096;
 export function ringProfile(){
-  const width = 4096;
+  const width = ringWidth;
   const data = new Uint8Array(width*4);
   const clamp = t=>Math.min(1,Math.max(0,t));
   const sin = Math.sin;
+  const wake=d=>d>0 ? Math.exp(-d*23)*sin(d*(195+12700*d)) : 0;
   for(let i=0; i<width; ++i){
     const r=1+(i+.5)*1.5/width;
     const band=(a,b,edge=.002)=>clamp((r-a)/edge)*clamp((b-r)/edge);
     const density=.04*band(1.13,1.24,.025)+.17*band(1.245,1.515)
       +.93*band(1.516,1.927)+.13*band(1.935,1.984)+.56*band(1.992,2.286)
       +.2*band(2.292,2.31)+.17*band(2.363,2.367,.001);
-    const wave=sin(110*r+.5*sin(r*50))+.75*sin(227*r)+.41*sin(535*r)+.56*sin(934*r)
-      +.55*sin(1545*r+4*sin(152*r))+.61*sin(2155*r)+.45*sin(3281*r);
+    // Density waves wind up and decay on one side of each resonance.
+    const wave=wake(r-1.34)+wake(r-1.57)+wake(r-1.72)+wake(r-1.825)+wake(r-2.03)+wake(r-2.21);
+    const strands=.1*sin(103*r+.6*sin(14*r))+.059*sin(223*r)+.1*sin(37*r+sin(62*r));
+    const grain=.055*sin(535*r)+.052*sin(934*r)+.071*sin(1545*r+4*sin(152*r))+.067*sin(3281*r);
     const gaps=1-.9*band(1.328,1.348)-.85*band(1.411,1.413)-.7*band(1.633,1.639)
       -.35*band(1.84,1.848)-.95*band(2.196,2.209)-.8*band(2.26,2.263);
-    data[4*i]=Math.round(255*clamp(density*gaps*(.91+.17*wave+.13*sin(45*r))));
-    data[4*i+1]=Math.round(255*clamp(.65+.16*wave+.15*sin(32*r)+.12*sin(15*r)));
-    data[4*i+2]=Math.round(255*clamp(.36+.24*sin(19*r)+.21*wave));
+    const thick=band(1.516,1.927,.018);
+    const ice=.39+.21*sin(15*r)+.10*sin(32*r)+.09*thick;
+    const depth=density*gaps*(.73+.34*wave+grain+strands);
+    data[4*i]=Math.round(255*clamp(depth));
+    data[4*i+1]=Math.round(255*clamp(.20+.43*density+.19*wave+grain+.71*strands));
+    data[4*i+2]=Math.round(255*clamp(ice+.12*wave+grain+strands));
     data[4*i+3]=255;
   }
   const map=new THREE.DataTexture(data,width,1);

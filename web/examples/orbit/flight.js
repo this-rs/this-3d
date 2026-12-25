@@ -4,7 +4,7 @@ import sequence from './sequence.json' with {type:'json'};
 import {createProbe} from './probe.js';
 import {createMoonTexture} from './moon.js';
 import {noiseTable,ringProfile,bakeClouds} from './textures.js';
-import {skyFragment,skyVertex} from './sky.js';
+import {skyFragment,skyVertex,polarRadius,sunRadius} from './sky.js';
 
 export const flight = createCinematic(sequence);
 export const cuts = sequence.shots.map(({id},i)=>({id,start:i?sequence.shots[i-1].end:0}));
@@ -15,7 +15,7 @@ export const cuts = sequence.shots.map(({id},i)=>({id,start:i?sequence.shots[i-1
 function encounter(shot,u){
   if(shot==='Anneaux') return {
     planet:[.75,.21,-4.21], pole:[-.31,.92,.236], sun:[-.89,.23,.33],
-    moon:[-.57+.055*u,.233, -1.55, .082],
+    moon:[-1.21+.28*u,.53+.07*u,-3.28+.28*u,.088],
     position:[-6.1+1.6*u,-3.05+.6*u,0], rotation:[.24,-.62+.23*u,-.27+.11*u]
   };
   if(shot==='Survol') return {
@@ -28,6 +28,25 @@ function encounter(shot,u){
     moon:[.54,.18,-1.44,.05],
     position:[3.4+1.86*u,-1.18-.26*u,0], rotation:[-.54,-.54-.37*u,.2+.14*u]
   };
+}
+
+// Fraction of a finite solar disc above the local tangent to the oblate limb.
+// The gradient converts separation in stretched space back to an angle.
+// The pole and sunlight directions are unit vectors.
+export function solarVisibility(planet,pole,sun){
+  const k=1/(polarRadius*polarRadius)-1;
+  const p=planet.dot(pole), s=sun.dot(pole);
+  const t=(planet.dot(sun)+k*p*s)/(1+k*s*s);
+  if(t<=0)return 1;
+  const x=t*sun.x-planet.x, y=t*sun.y-planet.y, z=t*sun.z-planet.z;
+  const axial=t*s-p;
+  const r2=x*x+y*y+z*z+k*axial*axial;
+  if(r2===0)return 0;
+  const gradient=Math.sqrt(1+k*(1+k)*axial*axial/r2);
+  const d=(Math.sqrt(r2)-1)/(t*gradient*sunRadius);
+  if(d<=-1)return 0;
+  if(d>=1)return 1;
+  return .5+(Math.asin(d)+d*Math.sqrt(1-d*d))/Math.PI;
 }
 
 export function createFlight(canvas,{fine=true}={}){
@@ -48,7 +67,7 @@ export function createFlight(canvas,{fine=true}={}){
     planet:{value:new THREE.Vector3()},pole:{value:new THREE.Vector3()},
     sun:{value:new THREE.Vector3()},moon:{value:new THREE.Vector4()},
     lattice:{value:lattice},clouds:{value:clouds.texture},rings:{value:rings},rock:{value:rock},
-    spin:{value:0}, pixel:{value:0}
+    spin:{value:0}, pixel:{value:0}, sunVisibility:{value:1}
   };
   // A separate program keeps the close-up crater loop out of the distant
   // views. Both programs sample the same atlases at their native resolution.
@@ -70,9 +89,9 @@ export function createFlight(canvas,{fine=true}={}){
   light.shadow.camera.updateProjectionMatrix();
   light.shadow.normalBias=.012;
   light.shadow.bias=-.00015;
-  light.shadow.radius=1.35;
-  const fill=new THREE.HemisphereLight(0xc5deff,0x516697,.89);
-  const rim=new THREE.DirectionalLight(0x9bc7ff,1.1);
+  light.shadow.radius=.8;
+  const fill=new THREE.HemisphereLight(0xcedff6,0x7d8ba6);
+  const rim=new THREE.DirectionalLight(0xffe6c6);
   scene.add(backdrop,probe,light,light.target,fill,rim);
 
   // All casters and the directional light depend only on the timeline.
@@ -90,15 +109,19 @@ export function createFlight(canvas,{fine=true}={}){
     const sun=uniforms.sun.value.fromArray(frame.sun).normalize();
     uniforms.moon.value.fromArray(frame.moon);
     const closeUp=frame.moon[3]>.5;
-    uniforms.pole.value.fromArray(frame.pole).normalize();
+    const pole=uniforms.pole.value.fromArray(frame.pole).normalize();
     uniforms.spin.value=tick/110000;
 
-    const dist=Math.sqrt(Math.max(0,planet.lengthSq()-Math.max(0,planet.dot(sun))**2));
-    light.intensity=4.2*THREE.MathUtils.smoothstep(dist,.982,1.018);
+    const visible=solarVisibility(planet,pole,sun);
+    uniforms.sunVisibility.value=visible;
+    light.intensity=4.2*visible;
     light.target.position.copy(probe.position);
     light.position.copy(probe.position).addScaledVector(sun,24);
-    rim.position.copy(planet);
-    rim.intensity=sample.shot==='Eclipse' ? .66 : 1.55;
+    // Reflected light follows the visible dayside, even during inspection.
+    rim.position.copy(planet).normalize();
+    const phase=.5-.5*rim.position.dot(sun);
+    rim.intensity=.49+16*phase/planet.lengthSq();
+    fill.intensity=.56+.34*phase;
     camera.position.fromArray(sample.position);
     camera.quaternion.fromArray(sample.rotation);
     if(inspect){

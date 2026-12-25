@@ -79,7 +79,7 @@ export function createMoonTexture() {
       relief[k] = f + 0.8 * g + 0.6 * h;
       height[k] = 0.008 * a + 0.003 * b - 0.003 * basalt - 0.0014 * rift +
         (1 - 0.62 * basalt) * (0.0017 * c + 0.00096 * d + 0.00054 * e + 0.00022 * relief[k]);
-      albedo[k] = 0.54 - 0.275 * basalt + 0.08 * b + 0.07 * d + 0.064 * e + 0.065 * relief[k] - 0.14 * rift;
+      albedo[k] = 0.505 - 0.25 * basalt + 0.08 * b + 0.07 * d + 0.064 * e + 0.065 * relief[k] - 0.14 * rift;
     }
   }
 
@@ -110,7 +110,10 @@ export function createMoonTexture() {
         if (complex > 0) {
           const east = (sx[i] * x0 - cx[i] * z0) * cy[j];
           const north = c0 * sy[j] - y0 * along;
-          r += 0.026 * complex * rimHarmonics(east, north, cSeed, sSeed);
+          // Angular ripples would converge into spokes at the central peak.
+          // Fade their amplitude quadratically there, keeping the full rim.
+          const rimWeight = smooth(clip(r / 0.65));
+          r += 0.026 * complex * rimWeight * rimHarmonics(east, north, cSeed, sSeed);
           if (fresh && r > 1) {
             const q = Math.atan2(north, east) + angleSeed;
             const fan = Math.max(0, 0.39 * Math.sin(11 * q) + 0.28 * Math.sin(23 * q) + 0.33 * Math.sin(51 * q));
@@ -122,8 +125,8 @@ export function createMoonTexture() {
         const bowl = smooth(clip((0.99 - r) / (0.96 - complex * 0.5)));
         const peak = complex * smooth(clip(1 - r / 0.27));
         const ejecta = clip((1.8 - r) * 1.25);
-        height[k] += scale * (0.054 * rim * rim - (0.24 - complex * 0.13) * bowl +
-          0.078 * peak + relief[k] * 0.005 * rim);
+        height[k] += scale * (0.044 * rim * rim - (0.184 - complex * 0.106) * bowl +
+          0.052 * peak + relief[k] * 0.005 * rim);
         albedo[k] += erosion * (0.13 * rim + 0.09 * peak - 0.083 * bowl + 0.035 * ejecta);
       }
     }
