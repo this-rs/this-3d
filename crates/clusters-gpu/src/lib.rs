@@ -1359,9 +1359,13 @@ fn program(
         source: wgpu::ShaderSource::Wgsl(code.join("\n").into()),
     };
     // A loop is counted as it goes, unless it is known to end, and that takes longer than what is done in it.
-    let checks = wgpu::ShaderRuntimeChecks {
-        force_loop_bounding: false,
-        ..wgpu::ShaderRuntimeChecks::checked()
+    let checks = if std::env::var_os("THIS_3D_UNCHECKED").is_some() {
+        wgpu::ShaderRuntimeChecks::unchecked()
+    } else {
+        wgpu::ShaderRuntimeChecks {
+            force_loop_bounding: false,
+            ..wgpu::ShaderRuntimeChecks::checked()
+        }
     };
     // SAFETY: the programs are those that this crate was built with, and each of their loops ends, whatever a file says: it goes to a
     // number that it is given before it begins, or takes the bits of a word away one by one. All else is checked as ever.

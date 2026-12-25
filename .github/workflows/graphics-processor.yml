@@ -125,13 +125,17 @@ jobs:
           (cd crates/clusters-gpu && cargo run --release --locked --quiet --example field_cost -- ../../web/examples/billion/field)
           cd web
           node scripts/billion-browser.mjs blink webkit gecko --gpu --study
-      - name: What each part of a frame costs on the way through it, natively and in Chrome
+      - name: What each part of a frame costs natively, with each read checked and without
         if: ${{ !cancelled() && contains(inputs.only, 'cost') }}
         run: |
           cargo run --release --locked --quiet -p this-3d-clusters --example field -- web/examples/billion/field
-          (cd crates/clusters-gpu && cargo run --release --locked --quiet --example field_cost -- ../../web/examples/billion/field)
-          cd web
-          node scripts/billion-browser.mjs blink --gpu --study
+          cd crates/clusters-gpu
+          for round in 1 2; do
+            echo "### checked"
+            cargo run --release --locked --quiet --example field_cost -- ../../web/examples/billion/field
+            echo "### unchecked"
+            THIS_3D_UNCHECKED=1 cargo run --release --locked --quiet --example field_cost -- ../../web/examples/billion/field
+          done
       - name: The same field in this engine, in Three, in Babylon and in PlayCanvas, by one clock
         if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'billion') || contains(inputs.only, 'engines')) }}
         run: |
