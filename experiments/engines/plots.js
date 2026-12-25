@@ -135,6 +135,7 @@ export async function measureStream({side, many, folder, width, height, tune, se
   };
   const {open} = await import('./plots-this-3d.js'), own = await open(canvas, field, {webgpu: true, side, lights});
   const still = async (view, most = 8000) => {
+    globalThis.RUNS = [];
     const from = await next(), line = [];
     let calm = 0, whole = 0;
     for (;;) {
@@ -143,7 +144,7 @@ export async function measureStream({side, many, folder, width, height, tune, se
       const now = await next(), p = globalThis.PEEK?.() ?? {away: 0, waits: 0, lacking: 0, looked: 0, finer: 1};
       line.push([Math.round(now - from), p.looked, p.lacking, p.away, p.waits, +p.finer.toFixed(2), p.lag, p.window]);
       if (p.lacking) { calm = 0; whole = now - from; } else if (p.away || p.waits) calm = 0; else calm++;
-      if (calm > 24 || now - from > most) return {whole: Math.round(whole), line};
+      if (calm > 24 || now - from > most) return {whole: Math.round(whole), line, runs: [globalThis.RUNS.length, globalThis.RUNS.reduce((n, [a]) => n + a, 0), Math.round(globalThis.RUNS.reduce((n, [, a]) => n + a, 0) / 1024), Math.round(sorted(globalThis.RUNS.map(([, , ms]) => ms))[globalThis.RUNS.length >> 1] ?? 0)]};
     }
   };
   const begun = await still(look(0), 20_000), frames = [], all = [];
@@ -166,5 +167,5 @@ export async function measureStream({side, many, folder, width, height, tune, se
   for (let k = 0; k < leaps; k++) jumps.push(await still(look((0.37 + 0.618 * (k + 1)) % 1)));
   const hung = globalThis.HUNG, by = {};
   for (const [n, , ms] of hung) { const own = by[Math.ceil(n / 32) * 32] ??= [0, 0, 0]; own[0]++; own[1] += n; own[2] += ms; }
-  return {begun: begun.whole, walk, jumps: jumps.map(({whole}) => whole), lines: jumps.map(({line}) => line.filter(([, , lacking, away, waits], k) => (lacking || away || waits) && k % 2 === 0).map(own => own.join(' '))), gpu: Object.fromEntries(Object.entries(by).map(([n, [many, pages, ms]]) => [n, `${many} frames, ${(pages / many).toFixed(0)} pages, ${(ms / many).toFixed(2)} ms`]))};
+  return {begun: begun.whole, walk, jumps: jumps.map(({whole}) => whole), runs: jumps.map(({runs}) => runs.join('/')), lines: jumps.map(({line}) => line.filter(([, , lacking, away, waits], k) => (lacking || away || waits) && k % 2 === 0).map(own => own.join(' '))), gpu: Object.fromEntries(Object.entries(by).map(([n, [many, pages, ms]]) => [n, `${many} frames, ${(pages / many).toFixed(0)} pages, ${(ms / many).toFixed(2)} ms`]))};
 }

@@ -12,7 +12,7 @@ export async function open(canvas, {places, folder}, {side, lights}) {
   context.configure({device, format, alphaMode: 'opaque'});
   let pictures = null;
   if (side) {
-    const file = await openPictures(folder + 'plot.pics'), [one] = file.pictures, long = one.pages.length;
+    const file = await openPictures(globalThis.TUNE?.blob ? await (await fetch(folder + 'plot.pics')).blob() : folder + 'plot.pics'), [one] = file.pictures, long = one.pages.length;
     pictures = {pictures: places.map((_, k) => ({...one, first: k * long})), page: which => file.page(which % long)};
   }
   const drawing = createVirtualGeometry(device, {surfaces: [await (await fetch(folder + 'plot.clus')).arrayBuffer()], format, pictures, rooms: {leaves: side ? ROOM : 0}});

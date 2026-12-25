@@ -11,7 +11,7 @@ const BEYOND = ['again', 'mirrored', 'last'];
  * How many are on their way at once: as many as come within so many frames, from the fewest to the most of them, and so many at first. More
  * than that would only stand in the way of those that are asked for next.
  */
-const COMING = {least: 128, first: 1024, most: 3072, within: 30};
+const COMING = {least: 512, first: 1024, most: 3072, within: 30};
 /** For how many frames one that came is of use though nobody looks at it; and for how many it hangs at the least: from then on that is taken down first which nobody has looked at for the longest. */
 const KEPT = 24, HANGS = 4;
 /** What share of all that a frame looks at is not there where one sees another place altogether, and until when it is another one; and what part of those that may hang in a frame do where it is not: each takes some of the time that others need. */
@@ -100,7 +100,7 @@ export function isWhole(bytes) {
 }
 
 /** Pages that lie no further apart in a file than so many bytes are read at once, some at a time. */
-const APART = 1 << 14, AT_ONCE = 64;
+const APART = globalThis.TUNE?.apart ?? 1 << 14, AT_ONCE = globalThis.TUNE?.together ?? 64;
 /** A thread that reads files, so that nothing of it is on the one that draws: a part of a file at an address, or of a `Blob`. */
 const HAND = `onmessage = async ({data: {id, from, begins, ends}}) => {
   try {
@@ -177,7 +177,8 @@ export async function openPictures(from) {
       runs.push({begins, ends, some, turn: some.reduce((least, own) => Math.min(least, own.turn), Infinity)});
     }
     // Those first that have what was asked for first: a file is read by some hands, and the others wait.
-    for (const {begins, ends, some} of runs.sort((a, b) => a.turn - b.turn)) bytesOf(begins, ends).then(bytes => {
+    for (const {begins, ends, some, asked = performance.now()} of runs.sort((a, b) => a.turn - b.turn)) bytesOf(begins, ends).then(bytes => {
+      (globalThis.RUNS ??= []).push([some.length, ends - begins, performance.now() - asked]);
       for (const {which, at, many, good, bad} of some) {
         const page = at - begins + many <= bytes.byteLength ? new Uint8Array(bytes, at - begins, many) : null;
         if (page && isWhole(page)) good(page);
@@ -252,7 +253,7 @@ export function createGallery(device, {hang: hang_, how, wall, squares: many, so
     Promise.resolve().then(() => source.page(which)).then(page => {
       if (gone) return;
       if (!isWhole(page)) throw new Error('it is not whole');
-      coming_ = Math.min(Math.max(coming_ + (frame - asked <= COMING.within ? 1 : -1), COMING.least), COMING.most);
+      coming_ = Math.min(Math.max(coming_ + (frame - asked <= COMING.within ? 2 : -1), COMING.least), COMING.most);
       waits.push([which, page]);
     }).catch(error => {
       // It is not asked for again: what is coarser stays in its place.
