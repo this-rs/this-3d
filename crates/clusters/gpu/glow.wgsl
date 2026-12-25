@@ -35,6 +35,12 @@ fn glow_triple(at: u32) -> vec3<f32> {
 fn tile_at(t: vec2<i32>) -> u32 {
   return u32(t.y) * view.tiles.x + u32(t.x);
 }
+// The pixel of a tile where light is looked for in this frame: another one each time, by a step that is no part of any small number, so
+// that they all have their turn.
+fn pixel_of(t: vec2<u32>) -> vec2<u32> {
+  let turn = (view.count * 7u + t.x * 5u + t.y * 11u) % (view.tile * view.tile);
+  return min(t * view.tile + vec2<u32>(turn % view.tile, turn / view.tile), view.size - 1u);
+}
 fn spot_of(tile: u32) -> u32 {
   return SPOT * tile;
 }

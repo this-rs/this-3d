@@ -2682,6 +2682,28 @@ impl Lit {
                     .collect::<Vec<P>>(),
             );
         }
+        {
+            // PROVISOIRE
+            let (device, queue) = (&self.stage.device, &self.stage.queue);
+            let glow = read(device, queue, self.stage.drawing.buffer("glow").expect("it"));
+            let word = |at: usize| u32::from_le_bytes(glow[4 * at..4 * at + 4].try_into().expect("four"));
+            let number = |at: usize| f32::from_bits(word(at));
+            let mut many: Vec<f32> = [0, 1]
+                .into_iter()
+                .flat_map(|t| (0..57600).map(move |k| 786_432 + 8 * (65536 * t + k) + 7))
+                .map(number)
+                .filter(|x| *x >= 0.)
+                .collect();
+            many.sort_by(f32::total_cmp);
+            let mut stir: Vec<f32> = (0..1035).map(|k| number(2_883_584 + k)).collect();
+            stir.sort_by(f32::total_cmp);
+            let at = |list: &[f32], p: f32| list[((list.len() - 1) as f32 * p) as usize];
+            println!(
+                "    many {:.0} {:.0} {:.0} {:.0}, changed {:.4} {:.4} {:.4} {:.4}, unrest {:.4}",
+                at(&many, 0.05), at(&many, 0.5), at(&many, 0.95), at(&many, 1.),
+                at(&stir, 0.5), at(&stir, 0.8), at(&stir, 0.95), at(&stir, 1.), number(2_885_632)
+            );
+        }
         let flat = |all: &[P]| all.iter().flatten().copied().collect::<Vec<f32>>();
         let (last, now) = (flat(&last), flat(&now));
         let truth: Vec<f32> = truth.iter().flat_map(|(_, light, _)| *light).collect();
@@ -2892,8 +2914,19 @@ fn light_goes_on_among_stones() {
     let mut frames = 0;
     for next in [4, 8, 16, 32, 64, 128] {
         let [off, more, change] = own.after(next - frames, &truth);
-        let glow = read(&own.stage.device, &own.stage.queue, own.stage.drawing.buffer("glow").expect("light"));
-        println!("   unrest {} told {:?}", f32::from_le_bytes(glow[4 * 2_885_632..][..4].try_into().expect("four")), own.stage.drawing.tell(&own.stage.device, &own.stage.queue).shadow);
+        let glow = read(
+            &own.stage.device,
+            &own.stage.queue,
+            own.stage.drawing.buffer("glow").expect("light"),
+        );
+        println!(
+            "   unrest {} told {:?}",
+            f32::from_le_bytes(glow[4 * 2_885_632..][..4].try_into().expect("four")),
+            own.stage
+                .drawing
+                .tell(&own.stage.device, &own.stage.queue)
+                .shadow
+        );
         frames = next;
         println!(
             "  {frames} frames later {:.1} % off, {:+.1} % in all, {:.2} % from the last one",

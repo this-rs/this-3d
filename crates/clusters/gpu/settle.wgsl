@@ -17,7 +17,7 @@ fn tell(at: u32, it: Glow) {
 
 // From how many ways something is known at the most, where all is at rest, and where something changed of late: what comes from there
 // by other ways takes some frames more.
-const LONGEST = 128.0;
+const LONGEST = 512.0;
 const SHORTER = 24.0;
 // How far off the plane of a place another one may lie and still have the same light, for each metre between them on the screen.
 fn alike(place: vec3<f32>, normal: vec3<f32>, other: Glow, wide: f32) -> f32 {
@@ -47,9 +47,11 @@ fn go_on_from(@builtin(global_invocation_id) id: vec3<u32>) {
   let uv = unpack2x16float(glow_word(spot + 8u));
   if ((view.flags & KNOWN) != 0u && all(uv > vec2<f32>(0.0)) && all(uv < vec2<f32>(1.0))) {
     let before = glow_triple(spot + 4u);
-    let at = uv * vec2<f32>(view.size) / f32(view.tile) - 0.5;
-    let first = floor(at);
-    let part = at - first;
+    // As far as the pixel that was looked at has gone, so has its tile: where nobody moves a tile goes on from itself alone, and
+    // nothing of what it knows is blurred from frame to frame.
+    let at = vec2<f32>(id.xy) + (uv * vec2<f32>(view.size) - vec2<f32>(pixel_of(id.xy)) - 0.5) / f32(view.tile);
+    let first = floor(at + 0.004);
+    let part = max(at - first, vec2<f32>(0.0));
     let wide = 2.0 * far * pixel_wide() * f32(view.tile);
     var all_ = 0.0;
     for (var k = 0u; k < 4u; k++) {
@@ -93,7 +95,8 @@ fn go_on_from(@builtin(global_invocation_id) id: vec3<u32>) {
   sum.many = min(sum.many, 0.2 / max(changed, 1e-6));
   if (came.many > 0.0) {
     // What comes later counts for more: it knows more of what goes on from there.
-    let share = 2.0 * came.many / (sum.many + 2.0 * came.many);
+    let counts = came.many * (1.0 + 64.0 / (32.0 + sum.many));
+    let share = counts / (sum.many + counts);
     sum.light = mix(sum.light, came.light, share);
     sum.lean = mix(sum.lean, came.lean, share);
     sum.many += came.many;
@@ -120,6 +123,8 @@ fn smoother(t: vec2<i32>, step: i32, which: u32) {
     return;
   }
   let wide = 2.0 * distance(own.place, view.eye) * pixel_wide() * f32(view.tile) * f32(step);
+  // What is known from many ways has less need of those that are further off.
+  let beside = select(1.0, clamp((48.0 - own.many) / 32.0, 0.0, 1.0), step == 4);
   var light = vec3<f32>(0.0);
   var lean = vec3<f32>(0.0);
   var all_ = 0.0;
@@ -138,7 +143,7 @@ fn smoother(t: vec2<i32>, step: i32, which: u32) {
     if (other.many <= 0.0) {
       continue;
     }
-    let near_ = 1.0 / f32(1 + abs(off.x)) / f32(1 + abs(off.y));
+    let near_ = select(1.0, beside, k != 4) / f32(1 + abs(off.x)) / f32(1 + abs(off.y));
     // What is known from many ways counts for more.
     let share = near_ * alike(own.place, own.normal, other, wide) * other.many;
     light += other.light * share;

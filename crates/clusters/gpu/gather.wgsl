@@ -31,6 +31,9 @@ fn begin_near(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     atomicStore(&near[NEAR_OFF], bitcast<u32>(off));
   }
+  if (id.x == 3u) {
+    atomicStore(&near[NEAR_EYE + 3u], bitcast<u32>(view.focal));
+  }
   if (id.x < 3u) {
     atomicStore(&near[NEAR_EYE + id.x], bitcast<u32>(view.eye[id.x]));
     atomicStore(&near[NEAR_LOW + id.x], 0xffffffffu);

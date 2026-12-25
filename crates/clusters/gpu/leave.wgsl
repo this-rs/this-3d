@@ -23,9 +23,7 @@ fn leave(@builtin(global_invocation_id) id: vec3<u32>) {
   let to = spot_of(tile);
   // Nothing came yet.
   glow[soft_of(tile, 0u) + 7u] = 0u;
-  // By a step that is no part of any small number, so that they all have their turn.
-  let turn = (view.count * 7u + id.x * 5u + id.y * 11u) % (view.tile * view.tile);
-  let pixel = min(id.xy * view.tile + vec2<u32>(turn % view.tile, turn / view.tile), view.size - 1u);
+  let pixel = pixel_of(id.xy);
   let who = textureLoad(seen, pixel, 0).x;
   if (who == 0xffffffffu) {
     glow[to + 3u] = 0u;

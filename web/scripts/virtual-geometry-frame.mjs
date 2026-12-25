@@ -96,12 +96,12 @@ passes.push(
   {name: 'shadow, draw', compute: [
     {program: 'scrub', indirect: freshPages, binds: {2: pages, 3: atlas}},
     {program: 'burn', indirect: casting, binds: {0: casts, 1: casting, 3: atlas}}]},
-  {name: 'near, choose', if: 'bounced', compute: [
+  {name: 'near, choose', if: 'near', compute: [
     {program: 'begin_near', groups: [925], binds: {4: near}},
     {program: 'stand_near', times: 'things', by: 64, binds: {0: lists_, 2: nearSteps[0], 4: near}},
     ...nearSteps.slice(0, -1).map((now, step) => ({program: 'descend_near', indirect: now, binds: {0: lists_, 1: now, 2: nearSteps[step + 1], 3: nearClusters, 4: near}})),
     {program: 'choose_near', indirect: nearClusters, binds: {0: lists_, 1: nearClusters, 2: lumps, 4: near}}]},
-  {name: 'near, unfold', if: 'bounced', compute: [{program: 'unfold', indirect: lumps, binds: {0: near, 1: lumps, 2: matters}}]},
+  {name: 'near, unfold', if: 'near', compute: [{program: 'unfold', indirect: lumps, binds: {0: near, 1: lumps, 2: matters}}]},
   {name: 'light, follow', if: 'bounced', compute: [
     {program: 'leave', times: 'tiles', by: 8, binds: {0: drawn_, 1: {texture: 'seen'}, 2: {texture: 'depth'}, 3: glow}},
     {program: 'follow', times: 'tiles', by: [64, 32], deep: 19, binds: {0: near, 1: book, 2: atlas, 3: lamps, 4: glow, 5: cells}},
@@ -161,6 +161,8 @@ export const frame = {
   lists: Object.fromEntries(lists),
   drawn: Object.fromEntries(drawn),
   tallies,
+  // What only some frames count: in the others it stays as it was.
+  seldom: {near: ['near, even', 'near, odd', 'near, clusters', 'lumps']},
   buffers,
   textures,
   programs: {
@@ -199,7 +201,7 @@ export const frame = {
 /** One pass, one step a line: short enough to be read. */
 export const text = `{\n${Object.entries(frame).map(([key, value]) => ` ${JSON.stringify(key)}: ${key === 'passes'
   ? `[\n${value.map(pass => pass.compute
-    ? `  {"name": ${JSON.stringify(pass.name)}, "compute": [\n${pass.compute.map(step => `   ${JSON.stringify(step)}`).join(',\n')}]}`
+    ? `  {"name": ${JSON.stringify(pass.name)}, ${pass.if ? `"if": ${JSON.stringify(pass.if)}, ` : ''}"compute": [\n${pass.compute.map(step => `   ${JSON.stringify(step)}`).join(',\n')}]}`
     : `  ${JSON.stringify(pass)}`).join(',\n')}]`
   : ['programs', 'tallies', 'buffers', 'textures'].includes(key)
     ? `{\n${Object.entries(value).map(([name, held]) => `  ${JSON.stringify(name)}: ${JSON.stringify(held)}`).join(',\n')}}`
