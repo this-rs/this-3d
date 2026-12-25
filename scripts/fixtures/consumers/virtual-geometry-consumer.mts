@@ -1,0 +1,51 @@
+// Surfaces cut into clusters, from a fresh install and through public entry points only: a file by the numbers of
+// docs/virtual-geometry.md, read, looked at from a camera, and drawn on a device that writes down what it is asked. Node has no
+// graphics processor: what comes on a screen is for a page (web/scripts/virtual-geometry-browser.mjs).
+import assert from 'node:assert/strict';
+import {createVirtualGeometry, readClusters, virtualView, type Clusters, type Lamp, type Lights, type Matter, type Thing, type Told, type View, type VirtualGeometry} from '@this-rs/3d/virtual-geometry';
+
+/** One triangle in one cluster under one node: 32 words of head, 96 of nodes, 16 of a cluster, then its geometry. */
+function file(): Uint32Array {
+  const geometry = [0x020100, 0, 1 << 6, 1 << 12, 0, 0, 0], words = new Uint32Array(144 + geometry.length), numbers = new Float32Array(words.buffer);
+  words.set([0x53554c43, 1, 32, 1, 128, 1, 144, geometry.length]);
+  numbers.set([1 / 64, 0, 0], 8); words.set([1, 1, 1, 1, 1], 11); numbers.set([.5, .5, 0, 1, .5, .5, .01], 16);
+  numbers.set([.5, .5, 0], 32); numbers.set([.5, .5, .01], 36); words[39] = 2 ** 31; numbers.set([.5, .5, 0, 1], 40);
+  numbers.set([.5, .5, 0], 128); numbers.set([.5, .5, .01], 132); words[140] = 2 << 7 | 7 << 14 | 7 << 19 | 1 << 24; words[141] = 127 << 24;
+  words.set(geometry, 144);
+  return words;
+}
+const surface: Clusters = readClusters(file().buffer as ArrayBuffer);
+assert.deepEqual([surface.triangles, surface.clusters, surface.levels, surface.depth, surface.materials, surface.radius], [1, 1, 1, 1, 1, 1]);
+assert.throws(() => readClusters(file().subarray(0, 100)), /not as long as it says/);
+
+// A device that keeps what it was asked for, by the names of WebGPU.
+Object.assign(globalThis, {GPUBufferUsage: {STORAGE: 128, COPY_DST: 8, COPY_SRC: 4, INDEX: 16, INDIRECT: 256, UNIFORM: 64, MAP_READ: 1}, GPUMapMode: {READ: 1},
+  GPUShaderStage: {VERTEX: 1, FRAGMENT: 2, COMPUTE: 4}, GPUTextureUsage: {RENDER_ATTACHMENT: 16, TEXTURE_BINDING: 4, COPY_SRC: 1}});
+const asked: string[] = [], alive = new Set<string>();
+const held = (label: string, size = 0) => { alive.add(label); return {label, size, destroy() { alive.delete(label); }, createView: () => ({}), mapAsync: async () => {}, getMappedRange: () => new ArrayBuffer(size)}; };
+const pass = (label: string) => ({setPipeline() {}, setBindGroup() {}, setIndexBuffer() {}, dispatchWorkgroups(x: number, y = 1) { asked.push(`${label}: ${x} × ${y}`); }, dispatchWorkgroupsIndirect() {}, drawIndexedIndirect() { asked.push(label); }, draw(corners: number) { asked.push(`${label}: ${corners}`); }, end() {}});
+const encoder = {beginRenderPass: ({label}: {label: string}) => pass(label), beginComputePass: ({label}: {label: string}) => pass(label), copyBufferToBuffer() {}, finish: () => ({})};
+const device = {
+  queue: {writeBuffer() {}, submit() {}}, createBuffer: ({label, size}: {label: string, size: number}) => held(label ?? 'copy', size), createTexture: ({label}: {label: string}) => held(label),
+  createSampler: () => ({}), createShaderModule: ({code}: {code: string}) => { assert.match(code, /@group\(0\) @binding\(0\) var<uniform> view: View;/); return {}; }, createCommandEncoder: () => encoder,
+  createBindGroupLayout: () => ({}), createPipelineLayout: () => ({}), createBindGroup: () => ({}), createRenderPipelineAsync: async () => ({}), createComputePipelineAsync: async () => ({}),
+};
+const drawing: VirtualGeometry = createVirtualGeometry(device, {surfaces: [file()], format: 'rgba8unorm', rooms: {triangles: 1 << 12}});
+await drawing.ready();
+drawing.resize(640, 360);
+const slate: Matter = {baseColor: [.2, .22, .25], roughness: .7}, things: Thing[] = Array.from({length: 70}, (_, k) => ({surface: 0, rows: [1, 0, 0, k, 0, 1, 0, 0, 0, 0, 1, 0]}));
+const torch: Lamp = {position: [1, 2, 1], color: [1, .8, .5], intensity: 4, distance: 6, direction: [0, -1, 0], angle: 40, penumbra: .3, radius: .02, castsShadow: true};
+drawing.make([slate]); drawing.stand(things); drawing.shine([torch, {position: [0, 3, 0]}]);
+const lights: Lights = {sun: [0, 1, 0, 0], sunlight: [2, 2, 2, 0], above: [.4, .5, .7, 0], below: [.2, .2, .2, 0]}, view: View = {...lights, ...virtualView({eye: [0, 1, 5], at: [0, 0, 0]}, 640, 360)};
+drawing.draw(encoder, view, {});
+// 70 things in groups of 64; what is drawn; its depths in boxes of 32 pixels, then of 1024; what was hidden; which pages of the shadows
+// of a sun and a torch a pixel looks at, and what stands in their light; the light of a screen, and what is shown of it with what is
+// known from before.
+assert.deepEqual(asked, ['choose: 2 × 1', 'draw', 'pyramid: 20 × 12', 'pyramid: 1 × 1', 'draw, later', 'pyramid, later: 20 × 12', 'pyramid, later: 1 × 1',
+  ...['54 × 1', '192 × 1', '10 × 1', '2 × 12', '2 × 2', '80 × 45', '80 × 45', '64 × 1', '24 × 1', '13 × 1'].map(many => `shadow, pages: ${many}`),
+  'shadow, choose: 2 × 12', 'shadow, choose: 2 × 2', 'shade: 3', 'steady: 3']);
+const told: Told = await drawing.tell();
+assert.deepEqual([told.visible, told.triangles, told.short], [[0, 0], [0, 0], []]);
+drawing.dispose();
+assert.deepEqual([...alive].filter(label => label !== 'copy'), [], 'nothing is kept');
+console.log('Virtual geometry consumer: a file was read, and a frame of 70 things in the light of a sun and a torch was asked of a device in ' + asked.length + ' steps.');

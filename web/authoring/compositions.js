@@ -3,6 +3,7 @@
 // out, nothing is run and no live world is touched. Logic is referenced by
 // module ID and version, never embedded; a visual asset by its catalog ID and
 // the hash of its approved bytes.
+import {detached} from '../src/detached.js';
 import {describeNodeRoles, primitiveCollider, resolvePrimitive} from '../src/scene-primitive-contract.js';
 
 export const COMPOSITION_FORMAT='this.composition/1';
@@ -148,7 +149,7 @@ function readManifest(manifest){
     }
   }
   check(nodes.size+uses.length>0,where+'empty composition');
-  return structuredClone(manifest);
+  return manifest;
 }
 
 /** Validate a set of manifests as a closed library: every pinned dependency present, no cycle. */
@@ -156,7 +157,7 @@ export function createCompositionLibrary(manifests){
   check(Array.isArray(manifests)&&manifests.length>0&&manifests.length<=LIMITS.manifests,'expected 1..'+LIMITS.manifests+' manifests');
   const table=new Map();
   for(const manifest of manifests){
-    const clean=readManifest(manifest);
+    const clean=readManifest(detached(manifest,'composition'));
     check(!table.has(keyOf(clean)),'duplicate '+keyOf(clean));
     table.set(keyOf(clean),clean);
   }

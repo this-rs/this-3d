@@ -90,8 +90,8 @@ function build(source,{quality,assets}={}){
   catch(error){disposeAssetScenes(placed);throw error;}
 }
 const furnishers=new WeakMap();
-/** Has another root be what a node of a built scene shows, by the `assets` of that scene. The one of before is given back. */
-export function replaceAsset(assets,id,root){return furnishers.get(assets)(id,root);}
+/** Has another root, with its clips, be what a node of a built scene shows, by the `assets` of that scene. The one of before is given back. */
+export function replaceAsset(assets,id,root,clips=[]){return furnishers.get(assets)(id,root,clips);}
 
 function disposeAssetScenes(assets){
   disposeAssetRoots(Array.from(assets.values(),asset=>asset.root));
@@ -248,13 +248,13 @@ function assemble(source,assets,high,measure=false){
     }
   }
   if(shade)castShadows(scene,...shade);
-  if(assets.size)furnishers.set(assets,(id,root)=>{
+  if(assets.size)furnishers.set(assets,(id,root,clips)=>{
     const visual=objects.get(id),{root:old}=assets.get(id);
     visual.remove(old);
     furnish(source.nodes.find(node=>node.id===id),visual,root);
     effects?.rehost(visual);
     if(shade)castShadows(root,...shade);
-    assets.set(id,{root,clips:[]});
+    assets.set(id,{root,clips});
     return old;
   });
   const environment=applyEnvironment(scene,source.environment);

@@ -626,11 +626,11 @@
    "formats": [],
    "stability": "bounded",
    "levels": {"node": "verified", "browser": "verified", "native": "verified", "leptos": "verified"},
-   "witnesses": {"node": [{"file": "web/test/asset-revisions.test.mjs", "name": "an edited revision replaces every instance between two ticks, the world does not notice, and undo restores the kept roots"}, {"file": "web/test/asset-alike.test.mjs", "name": "a revision wears what its node does, under the same lamp and with the rim around it"}], "browser": [{"file": "web/scripts/detailed-figure-browser.mjs", "name": "A figure that is sculpted in a page: OK"}], "native": [{"file": "crates/optics/src/static_assets.rs", "name": "fn a_revision_decodes_what_changed_and_a_page_writes_the_same_catalogue"}], "leptos": [{"file": "crates/leptos/tests/browser.cjs", "name": "Leptos, every document by each of its ways to draw: OK"}]},
-   "negative": ["asset-revision-that-the-document-refuses"],
+   "witnesses": {"node": [{"file": "web/test/asset-revisions.test.mjs", "name": "an edited revision replaces every instance between two ticks, the world does not notice, and undo restores the kept roots"}, {"file": "web/test/asset-alike.test.mjs", "name": "a revision wears what its node does, under the same lamp and with the rim around it"}, {"file": "web/test/figure-revisions.test.mjs", "name": "replaced between two ticks, a figure goes on where it was, whoever moves it; undone, it is the one of before and goes on still"}], "browser": [{"file": "web/scripts/detailed-figure-browser.mjs", "name": "A figure that is sculpted in a page: OK"}], "native": [{"file": "crates/optics/src/static_assets.rs", "name": "fn a_revision_decodes_what_changed_and_a_page_writes_the_same_catalogue"}], "leptos": [{"file": "crates/leptos/tests/browser.cjs", "name": "Leptos, every document by each of its ways to draw: OK"}]},
+   "negative": ["asset-revision-that-the-document-refuses", "revision-that-leaves-its-animator", "motion-by-the-names-of-its-clips"],
    "consumers": ["scripts/fixtures/consumers/published-level-consumer.mts"],
-   "limits": "bodies that stay; one with bones is refused",
-   "result": "the world sees nothing of it, and undone it is the picture of before",
+   "limits": "one that moves is replaced by one that has the same bones and the same clips; one undo, and no redo",
+   "result": "the world sees nothing of it, and undone it is the picture of before, in the middle of a clip too",
    "doc": "asset-revisions"},
   {"id": "mesh-editing",
    "axis": 6,
@@ -644,9 +644,24 @@
    "witnesses": {"node": [{"file": "web/test/sculpt.test.mjs", "name": "a stroke that is taken back leaves the bytes of before, made again those of after, however far one goes"}], "browser": [{"file": "web/scripts/detailed-figure-browser.mjs", "name": "A figure that is sculpted in a page: OK"}], "native": [{"file": "crates/mesh-edit/tests/loop.rs", "name": "fn boundary_crease_corner_and_two_stage_reentry"}, {"file": "crates/mesh-edit/tests/allocation.rs", "name": "fn what_is_beyond_the_budget_is_refused_before_its_memory_is_asked_for"}]},
    "negative": ["edge-cut-twice", "sharp-edge-smoothed", "stroke-on-some-levels"],
    "consumers": ["scripts/fixtures/consumers/tools-consumer.mts"],
-   "limits": "figures without bones",
+   "limits": "a stroke moves points and makes none; a journal is of one source, to its last bit",
    "result": "2,006 triangles cooked to 200,832 while their world runs, and the same digests in Rust and on a page",
    "doc": "detailed-figure"},
+  {"id": "figure-editing",
+   "axis": 6,
+   "entries": ["./figure-asset"],
+   "crates": ["this-3d-mesh-edit"],
+   "takes": "a GLB that has bones, shapes and clips, or a surface, a rig and clips",
+   "gives": "its surface for the editor, and with another surface the same figure again, that moves as it did",
+   "formats": [],
+   "stability": "bounded",
+   "levels": {"node": "verified", "browser": "verified", "native": "verified", "leptos": "absent"},
+   "witnesses": {"node": [{"file": "web/test/figure-asset.test.mjs", "name": "a surface that is cut finer goes where the formula of its skin has it, four times nearer for rows twice as close"}, {"file": "web/test/moving-figure.test.mjs", "name": "a bust that looks about has its bones and its shapes with it, stroked one by one, all at once, or made coarser"}], "browser": [{"file": "web/scripts/moving-figure-browser.mjs", "name": "A figure that is sculpted while it moves: OK"}], "native": [{"file": "crates/mesh-edit/tests/attributes.rs", "name": "fn what_points_carry_is_cut_as_their_places_are"}, {"file": "crates/mesh-edit/tests/attributes.rs", "name": "fn nothing_is_taken_from_a_face_that_looks_the_other_way"}]},
+   "negative": ["weights-cut-another-way-than-places", "weights-from-the-back-of-another-face", "figure-open-at-its-seams"],
+   "consumers": ["scripts/fixtures/consumers/figure-consumer.mts"],
+   "limits": "four bones a point; bones, clips and shapes are those of the file, and are not edited",
+   "result": "68 strokes on a bust that looks about: no part comes open, and three levels keep one outline within a pixel of the page",
+   "doc": "moving-figure"},
   {"id": "glb-conversion",
    "axis": 6,
    "entries": ["./glb-import", "./glb-expand"],
@@ -856,6 +871,85 @@
    "consumers": ["scripts/fixtures/consumers/published-level-consumer.mts"],
    "limits": "one screen reader, on Linux",
    "result": "the reader says the names in the order of the page, in three browsers",
-   "doc": "ui-anchors"}
+   "doc": "ui-anchors"},
+  {"id": "virtual-geometry",
+   "axis": 15,
+   "entries": ["./virtual-geometry"],
+   "crates": ["this-3d-clusters", "this-3d-clusters-gpu"],
+   "takes": "surfaces cut into clusters by a command from a GLB, or in Rust from triangles; where each stands, what it is made of, a sun, up to 576 lamps, a sky and a fog",
+   "gives": "a picture that no pixel tells from the whole surface, however many triangles it has, with the shadows of the sun and of each lamp, smooth over time; the same frame through WebGPU and natively",
+   "formats": [],
+   "stability": "experimental",
+   "levels": {"node": "verified", "browser": "verified", "native": "verified", "leptos": "absent"},
+   "witnesses": {"node": [{"file": "web/test/virtual-geometry.test.mjs", "name": "what happens in a frame is written once, and a page has the very programs that Rust has"}, {"file": "web/test/virtual-geometry.test.mjs", "name": "a view shows what a camera of Three shows, and more finely what is nearer"}, {"file": "web/test/virtual-geometry.test.mjs", "name": "a file that is none, is cut short or is of another edition is refused by its name"}], "browser": [{"file": "web/scripts/virtual-geometry-browser.mjs", "name": "The same frame in a page and natively: OK"}], "native": [{"file": "crates/clusters/tests/views.rs", "name": "fn from_wherever_it_is_seen_the_surface_is_closed"}, {"file": "crates/clusters/tests/views.rs", "name": "fn no_vertex_of_the_source_is_further_than_is_said"}, {"file": "crates/clusters/tests/views.rs", "name": "fn going_down_the_tree_finds_what_looking_at_all_does"}, {"file": "crates/clusters/tests/views.rs", "name": "fn borders_seams_and_matters_stay_where_they_were"}, {"file": "crates/clusters/tests/glb.rs", "name": "fn what_stands_in_a_scene_is_where_its_nodes_have_it"}, {"file": "crates/clusters/tests/glb.rs", "name": "fn what_cannot_be_told_in_clusters_is_refused_by_name"}, {"file": "crates/clusters-gpu/tests/frames.rs", "name": "fn what_is_hidden_is_left_out_and_nothing_else"}, {"file": "crates/clusters-gpu/tests/frames.rs", "name": "fn it_looks_as_the_tracer_sees_the_whole_of_it"}, {"file": "crates/clusters-gpu/tests/frames.rs", "name": "fn nobody_sees_that_another_level_was_taken"}, {"file": "crates/clusters-gpu/tests/frames.rs", "name": "fn what_there_is_no_room_for_is_named_and_the_rest_is_drawn"}, {"file": "crates/clusters-gpu/tests/frames.rs", "name": "fn the_shadow_of_the_sun_is_where_the_tracer_has_it"}, {"file": "crates/clusters-gpu/tests/frames.rs", "name": "fn a_shadow_goes_with_what_casts_it_and_is_drawn_again_nowhere_else"}, {"file": "crates/clusters-gpu/tests/frames.rs", "name": "fn the_edge_of_a_shadow_is_as_soft_as_the_sun_is_wide"}, {"file": "crates/clusters-gpu/tests/frames.rs", "name": "fn after_a_while_a_picture_is_what_many_rays_see"}, {"file": "crates/clusters-gpu/tests/frames.rs", "name": "fn a_picture_shimmers_less_on_a_walk"}, {"file": "crates/clusters-gpu/tests/frames.rs", "name": "fn what_goes_by_leaves_nothing_behind"}, {"file": "crates/clusters-gpu/tests/frames.rs", "name": "fn another_place_is_looked_at_anew"}, {"file": "crates/clusters-gpu/tests/frames.rs", "name": "fn a_lamp_lights_as_that_of_the_tracer"}, {"file": "crates/clusters-gpu/tests/frames.rs", "name": "fn the_shadow_of_a_lamp_is_where_no_way_leads_to_it"}, {"file": "crates/clusters-gpu/tests/frames.rs", "name": "fn no_lamp_that_reaches_a_place_is_left_out"}, {"file": "crates/clusters-gpu/tests/frames.rs", "name": "fn the_shadows_of_lamps_go_with_them_and_with_what_moves"}, {"file": "crates/clusters-gpu/tests/frames.rs", "name": "fn a_floor_of_two_triangles_lies_all_around_a_lamp"}, {"file": "crates/clusters-gpu/tests/frames.rs", "name": "fn what_is_too_much_for_a_frame_is_there_after_some"}, {"file": "crates/clusters-gpu/tests/frames.rs", "name": "fn what_is_beyond_and_before_things_is_as_the_tracer_has_it"}]},
+   "negative": ["clusters-border-that-moves", "clusters-error-told-short", "frame-hides-what-is-seen", "frame-coarser-than-said", "frame-scale-of-one", "shadow-of-where-it-was", "shadow-with-a-sharp-edge", "steady-one-place", "steady-shadow-that-lags", "lamp-left-out-near-its-end", "lamp-shadow-that-stays", "shadow-torn-and-kept", "air-fog-before-the-sky"],
+   "consumers": ["scripts/fixtures/consumers/virtual-geometry-consumer.mts"],
+   "limits": "WebGPU; what stands still in itself, seen from its front; a colour for a matter, no picture; light does not go on from what it falls on; a file is loaded whole",
+   "result": "a billion triangles in place, ten million of them unlike one another, at 60 pictures a second on an Apple M1",
+   "doc": "virtual-geometry"},
+  {
+    "id": "bitmap-optics-pbr",
+    "axis": 6,
+    "entries": [],
+    "crates": [
+      "this-3d-optics"
+    ],
+    "takes": "a host-approved static GLB with embedded PNGs, UV0 and certified authored tangents",
+    "gives": "bounded native PBR material sampling, native atlas packing, or a named refusal",
+    "formats": [
+      "glTF 2.0"
+    ],
+    "stability": "bounded",
+    "levels": {
+      "node": "untested",
+      "browser": "untested",
+      "native": "verified",
+      "leptos": "untested"
+    },
+    "witnesses": {
+      "native": [
+        {
+          "file": "crates/optics/src/static_assets.rs",
+          "name": "fn bitmap_preserves_uv_channels_and_matches_four_constant_pbr_surfaces"
+        },
+        {
+          "file": "crates/optics/src/static_assets.rs",
+          "name": "fn bitmap_pbr_uses_linear_g_b_and_signed_authored_tangent_frame"
+        },
+        {
+          "file": "crates/optics/src/static_assets.rs",
+          "name": "fn bitmap_refused_frame_preserves_material_and_opaque_contact"
+        },
+        {
+          "file": "crates/optics/src/static_assets.rs",
+          "name": "fn bitmap_catalogue_budget_counts_aliases_even_when_revision_reuses_pixels"
+        },
+        {
+          "file": "crates/optics/src/static_assets.rs",
+          "name": "fn native_cpu_high_detail_is_explicit_bounded_and_keeps_source_texels"
+        },
+        {
+          "file": "crates/optics/src/texture.rs",
+          "name": "fn bitmap_linear_repeat_filters_colour_in_linear_space_and_data_unchanged"
+        },
+        {
+          "file": "crates/optics/src/gpu.rs",
+          "name": "fn native_bitmap_atlas_preserves_rectangles_channels_and_cross_page_addresses"
+        }
+      ]
+    },
+    "negative": [
+      "bitmap-base-not-linear",
+      "bitmap-g-b-exchanged",
+      "bitmap-tangent-sign-ignored",
+      "bitmap-atlas-page-forgotten",
+      "bitmap-refused-frame-erases-skin",
+      "bitmap-revision-budget-forgets-id"
+    ],
+    "consumers": [],
+    "limits": "opaque single-slot PNG profile only; per-ID budget; no mipmaps, arbitrary GLB roles or measured same-asset Three parity; high detail CPU only",
+    "result": "Seven named native bitmap witnesses and six controlled defects held on #382 preview 34b38f7; the new tree must requalify them.",
+    "doc": "bitmap-optics-pbr"
+  }
  ]
 }

@@ -44,7 +44,7 @@ export async function createCoupledWorld(source, {wasm, snapshot, journalLimit, 
     assertWorldCheckpointProducer(snapshot.world,checkpointMigration);
     if (snapshot.source !== sourceKey || snapshot.tick !== snapshot.world.physics.tick)
       throw new TypeError('Coupled snapshot source or tick mismatch');
-    snapshot = structuredClone(snapshot);
+    snapshot = detached(snapshot, 'coupled snapshot');
   }
   // Looked at before anything of it is read: what follows takes its bodies and its actors as they should be.
   validateWorldDocument(scene, {assetCatalog});

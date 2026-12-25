@@ -1,4 +1,5 @@
 import {validateSceneV2} from './scene-schema.js';
+import {detached} from './detached.js';
 
 // Match Rust's inverse half-byte thresholds on the Float32 colour guides.
 const thresholds = Float64Array.from({length:255}, (_,i) => {
@@ -81,7 +82,7 @@ export async function createOpticsRenderer(wasm) {
       if (time !== 0 && typeof api.optics_time !== 'function') throw new Error('Optics WASM lacks a clock. Rebuild optics.wasm.');
 
       // Capture host getters once so validation and rendering see identical data.
-      const source = validateSceneV2(structuredClone(scene), {assetCatalog});
+      const source = validateSceneV2(detached(scene, 'scene'), {assetCatalog});
       const bytes = new TextEncoder().encode(JSON.stringify(source));
       if (bytes.length > 524288) throw new RangeError('Optics scene exceeds 512 KiB');
       admit(source, assetCatalog);

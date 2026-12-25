@@ -12,6 +12,8 @@ This file starts on 24 December 2026. What came before is told by the
 
 ### Added
 
+- **Bounded native bitmap optics** ([docs/bitmap-optics-pbr.md](docs/bitmap-optics-pbr.md)): approved opaque static GLBs with base-colour, metallic/roughness and certified tangent-normal PNGs, explicit repeat filtering and native atlas packing. A CPU-only high-detail texture envelope is explicit, never the default. General GLB materials, mipmaps, high-detail GPU/WASM and same-asset Three parity remain unqualified.
+
 - **The card of an asset** (`./assets`): `metadata(id)` says how large it is at rest, how long each of
   its clips lasts and how many bones carry it. A record may declare a `collider` and a `lod`;
   `placeAsset` gives the node and the body of an asset by its ID, `assetLevels` its levels by distance.
@@ -30,6 +32,20 @@ This file starts on 24 December 2026. What came before is told by the
 - **`boundMeshes`** (`./three`): meshes that bones carry, that take other shapes or that are turned inside
   something longer one way are drawn, shaded and found where they are. The nodes of a scene, the assets
   of a catalogue and the batches of `instanceScenery` have it by themselves.
+- **Figures that move are edited** ([docs/moving-figure.md](docs/moving-figure.md)): `./figure-asset` takes a GLB
+  with bones, shapes and clips apart, gives its surface to the editor and makes the same figure of what comes
+  back. The editor keeps `shapes`, makes what a new point carries by the rule that makes its place, and
+  has `transfer` for a surface that was made again.
+- **Revisions of figures that move**: `createAssetRevisions` takes `animators`, and
+  `createAssetAnimator`, `createGraphAnimator` and `bindPose` have `prepare` and `moveTo`: each goes on at the same
+  moment on another root. The levels that a catalogue declares for a figure that moves are to move as it does.
+- **Surfaces of any number of triangles** ([docs/virtual-geometry.md](docs/virtual-geometry.md)): the crate
+  `this-3d-clusters` and its command cut a GLB into clusters, `./virtual-geometry` draws them through WebGPU and the
+  crate `this-3d-clusters-gpu` natively, with the same frame. What is drawn goes by the pixels: a billion triangles
+  in place at 60 pictures a second on an Apple M1. The sun and each of hundreds of lamps cast a shadow as fine as
+  the pixels, soft where what casts it is far. A picture that is told from many frames has smooth edges, and is as
+  good with a quarter of its pixels drawn. Skies, fogs and tones are those of a scene. Experimental: no pictures on
+  surfaces yet, and nothing lights its neighbour.
 - **Grains, and bodies on them** ([docs/granular.md](docs/granular.md)): `./granular` is sand that is poured, heaps
   up, slides and comes to rest; `./soft-ground` puts the bodies of a world on it, which sink, plough, roll and
   leave their mark; `./ground-skin` is its surface as numbers.
@@ -67,6 +83,8 @@ This file starts on 24 December 2026. What came before is told by the
   has `createAssetRevisions`.
 - `shadow.caustics` on a graphics processor that draws no half floats drew into a picture that was not
   there; it is refused by name.
+- A journal, compositions, a story, a trial or an effect that is in itself without end, and a mesh or a figure
+  with a face that is none, were refused in the words of the JavaScript engine. They are told what is wrong.
 - `./scene-v2` declared `alphaMode` and did not give it.
 - A world restored from a checkpoint left two kilobytes in the memory of the physics backend, and a box
   that changes size a vector.

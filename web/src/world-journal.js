@@ -1,5 +1,6 @@
 import {createWorld} from './world.js';
 import {ACCEPT_PHYSICS_CHANGE} from './checkpoint-migration.js';
+import {detached} from './detached.js';
 
 export const PORTABLE_WORLD_JOURNAL_FORMAT='this.world.journal/1';
 const MAX_FRAMES=16384;
@@ -45,7 +46,7 @@ export async function replayWorldJournal(source,journal,{assetCatalog,mode,signa
      !Array.isArray(journal.final)||journal.frames.some((frame,i)=>frame?.tick!==i+1||!Array.isArray(frame.commands)))
     throw new TypeError('Invalid or incomplete portable World journal');
   signal?.throwIfAborted();
-  journal=structuredClone(journal);
+  journal=detached(journal,'journal');
   const world=await createWorld(source,{assetCatalog,journalLimit:0});
   try{
     signal?.throwIfAborted();
