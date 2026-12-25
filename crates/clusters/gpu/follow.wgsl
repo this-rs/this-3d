@@ -138,16 +138,15 @@ fn lamps_on(p: vec3<f32>, face: vec3<f32>, foot: f32) -> vec3<f32> {
 }
 
 // The cells: how large the first are, how many there is room for, and what is told of each. Its name; the light that falls there and how
-// many ways that is from; when it was last of use; what came of this frame, in steps of 1/4096; how much of it is another than a frame
-// ago; and whether something stands in it.
+// many ways that is from; when it was last of use; what came of this frame, in steps of 1/4096; and whether something stands in it.
 const GRAIN = 0.0625;
 const CELLS_ROOM = 65536u;
-const OF_CELL = 13u;
+const OF_CELL = 11u;
 // What a way from there meets nearer than so much of a cell stands in it.
 const NARROW = 0.5;
 // After them, how much has changed in each block of tiles.
-const STIR = 851968u;
-const STIR_ALL = 856064u;
+const STIR = 720896u;
+const STIR_ALL = 724992u;
 // Which cell a place is in, for whoever looks to that side. The further away, the larger; and some of the way in between, one or the
 // other.
 fn cell_level(p: vec3<f32>) -> u32 {
@@ -197,7 +196,7 @@ fn cell_here(p: vec3<f32>, n: vec3<f32>, make: bool) -> Cell {
   var at = cell_of(name_of(p, n, level), make);
   for (var k = 0u; k < 16u; k++) {
     let own = select(0u, at, at != NOWHERE);
-    if (level == 0u || at == NOWHERE || atomicLoad(&cells[own + 12u]) == 0u) {
+    if (level == 0u || at == NOWHERE || atomicLoad(&cells[own + 10u]) == 0u) {
       break;
     }
     atomicStore(&cells[own + 5u], view.count);
@@ -215,7 +214,7 @@ fn known_in(at: u32) -> vec4<f32> {
   if (there) {
     atomicStore(&cells[own + 5u], view.count);
   }
-  return select(vec4<f32>(0.0), vec4<f32>(bitcast<vec3<f32>>(light), many), there && many > 0.0 && atomicLoad(&cells[own + 12u]) == 0u);
+  return select(vec4<f32>(0.0), vec4<f32>(bitcast<vec3<f32>>(light), many), there && many > 0.0 && atomicLoad(&cells[own + 10u]) == 0u);
 }
 // The light that falls on a place from others, and from how many ways that is known, or none.
 fn known_at(p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
@@ -236,7 +235,7 @@ fn learn(p: vec3<f32>, n: vec3<f32>, light: vec3<f32>, far: f32) {
   }
   if (own.level > 0u && far < NARROW * GRAIN * f32(1u << own.level)) {
     atomicStore(&cells[at + 5u], view.count);
-    atomicStore(&cells[at + 12u], 1u);
+    atomicStore(&cells[at + 10u], 1u);
     at = cell_of(name_of(p, n, own.level - 1u), true);
     if (at == NOWHERE) {
       return;
@@ -273,16 +272,18 @@ struct Lit {
   known: bool,
   plain: f32,
   far: f32,
+  // What is known of the light that falls there from others, which `light` has in it.
+  around: vec3<f32>,
 }
 fn follow_one(start: vec3<f32>, way: vec3<f32>, least: f32) -> Lit {
   let met = meets(start, way, least, 1e9);
   if (met.lump == NOBODY) {
-    return Lit(beyond(way), vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0), false, true, brightness(beyond(way)), met.far);
+    return Lit(beyond(way), vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0), false, true, brightness(beyond(way)), met.far, vec3<f32>(0.0));
   }
   let place = start + way * met.far;
   if (!met.front) {
     // The inside of something: nothing comes from there.
-    return Lit(vec3<f32>(0.0), place, vec3<f32>(0.0), vec3<f32>(0.0), false, true, 0.0, met.far);
+    return Lit(vec3<f32>(0.0), place, vec3<f32>(0.0), vec3<f32>(0.0), false, true, 0.0, met.far, vec3<f32>(0.0));
   }
   let face = across_at(met, way);
   let at = lump_at(met.lump);
@@ -291,7 +292,7 @@ fn follow_one(start: vec3<f32>, way: vec3<f32>, least: f32) -> Lit {
   let around = known_at(place, face);
   let straight = view.sunlight.rgb * sun_on(place, face, foot) + lamps_on(place, face, foot);
   let own = near_triple(at + 12u);
-  return Lit(color * (straight + around.rgb) * (2.0 / TURN) + own, place, face, color, true, around.a > 0.0, brightness(color * straight * (2.0 / TURN) + own), met.far);
+  return Lit(color * (straight + around.rgb) * (2.0 / TURN) + own, place, face, color, true, around.a > 0.0, brightness(color * straight * (2.0 / TURN) + own), met.far, around.rgb);
 }
 
 // Numbers that lie as far as can be from those of the tiles beside it (Jimenez 2014).
@@ -320,9 +321,8 @@ fn begin_of(id: vec2<u32>, count: u32, place: vec3<f32>, normal: vec3<f32>, face
   return Begin(place + face * foot, way, 0.25 * foot);
 }
 
-// And where one goes on from a place that it met.
-fn go_further(tile: u32, count: u32, place: vec3<f32>, face: vec3<f32>) -> Lit {
-  seed = mixed(tile + mixed(count) + 1u);
+// And one that goes on from there, by chance.
+fn go_further(place: vec3<f32>, face: vec3<f32>) -> Lit {
   let next = way_out(face, vec2<f32>(chance(), chance()));
   let foot = foot_at(place);
   return follow_one(place + face * foot, next, 0.25 * foot);
@@ -335,63 +335,36 @@ fn compared(now: f32, then_: f32) -> vec2<u32> {
   return vec2<u32>(vec2<f32>(select(0.0, abs(now - then_) / most * weight, most > 0.0), weight) * 4096.0);
 }
 
-// What is told of a way beside how bright the place is that it met: how bright that is where it went on from there, or, less than
-// nothing, that it did not; that it did not and nothing is known of that place; or that it met none.
-const KNOWN_THERE = -1.0;
-const NEW_THERE = -2.0;
-const NOBODY_THERE = -3.0;
-// Four tiles that have their turn in a frame lie in one block of four by two; the first of them, and the others.
+// What is told of a way beside how bright the place is that it met: that something is known of what lights it, that nothing is, or that it
+// met none.
+const KNOWN_THERE = 1u;
+const NEW_THERE = 2u;
+const NOBODY_THERE = 0u;
+// Sixteen tiles that have their turn in a frame lie in one block of eight by four: each of them.
 fn one_of(block: vec2<u32>, k: u32, count: u32) -> vec2<u32> {
-  return turn_of(vec2<u32>(2u * block.x + (k & 1u), 2u * block.y + (k >> 1u)), count);
+  return turn_of(vec2<u32>(4u * block.x + (k & 3u), 4u * block.y + (k >> 2u)), count);
 }
 
 // Some of the ways of the frame before are gone again. Where they bring something else, the light has changed: what is known from
-// before is worth less there, by as much. Of every second block the one that went on from the place that it met, and where it went on.
+// before is worth less there, by as much.
 @compute @workgroup_size(8, 8)
 fn again(@builtin(global_invocation_id) id: vec3<u32>) {
   let count = view.count - 1u;
-  let block = vec2<u32>(2u * id.x + ((id.y + view.count / 2u) & 1u), id.y);
-  if ((view.flags & KNOWN) == 0u) {
+  let t = turn_of(vec2<u32>(4u * id.x + ((view.count / 2u + 2u * id.y) & 3u), 2u * id.y + ((view.count / 8u + id.x) & 1u)), count);
+  if (any(t >= view.tiles) || (view.flags & KNOWN) == 0u) {
     return;
   }
-  // First all look for theirs, one that went on if there is any, and then all follow it.
-  var own_ = vec2<u32>(0u);
-  var then_ = 2.0 * NOBODY_THERE;
-  for (var k = 0u; k < 4u; k++) {
-    let t = one_of(block, (k + id.x) & 3u, count);
-    if (any(t >= view.tiles)) {
-      continue;
-    }
-    let spot = spot_of(tile_at(vec2<i32>(t)));
-    let told = glow_number(spot + 10u);
-    if (glow_word(spot + 11u) != 0u && (told > then_ && then_ < 0.0)) {
-      own_ = t;
-      then_ = told;
-    }
-  }
-  if (then_ < NOBODY_THERE) {
+  let spot = spot_of(tile_at(vec2<i32>(t)));
+  if (glow_word(spot + 11u) == 0u) {
     return;
   }
-  let tile = tile_at(vec2<i32>(own_));
-  let spot = spot_of(tile);
-  let begin = begin_of(own_, count, glow_triple(spot), opened_out(glow_word(spot + 3u)), opened_out(glow_word(spot + 7u)));
-  let met = follow_one(begin.place, begin.way, begin.least);
-  let own = compared(met.plain, glow_number(spot + 9u));
-  let at = STIR + 2u * ((own_.y / 8u) * ((view.tiles.x + 7u) / 8u) + own_.x / 8u);
+  let begin = begin_of(t, count, glow_triple(spot), opened_out(glow_word(spot + 3u)), opened_out(glow_word(spot + 7u)));
+  let own = compared(follow_one(begin.place, begin.way, begin.least).plain, glow_number(spot + 9u));
+  let at = STIR + 2u * ((t.y / 8u) * ((view.tiles.x + 7u) / 8u) + t.x / 8u);
   atomicAdd(&cells[at], own.x);
   atomicAdd(&cells[at + 1u], own.y);
   atomicAdd(&cells[STIR_ALL], own.x >> 4u);
   atomicAdd(&cells[STIR_ALL + 1u], own.y >> 4u);
-  // And where that went on from there: what is known of that place.
-  if (met.there && then_ >= 0.0) {
-    let beyond_ = go_further(tile, count, met.place, met.face);
-    let cell = cell_here(met.place, met.face, false).at;
-    if (cell != NOWHERE) {
-      let other = compared(beyond_.plain, then_);
-      atomicAdd(&cells[cell + 10u], other.x);
-      atomicAdd(&cells[cell + 11u], other.y);
-    }
-  }
 }
 
 @compute @workgroup_size(8, 8)
@@ -402,7 +375,7 @@ fn follow(@builtin(global_invocation_id) id: vec3<u32>) {
   }
   let tile = tile_at(vec2<i32>(t));
   let spot = spot_of(tile);
-  glow[spot + 10u] = bitcast<u32>(NOBODY_THERE);
+  glow[spot + 10u] = NOBODY_THERE;
   if (glow_word(spot + 11u) == 0u) {
     return;
   }
@@ -411,7 +384,7 @@ fn follow(@builtin(global_invocation_id) id: vec3<u32>) {
   glow[spot + 9u] = bitcast<u32>(met.plain);
   bring(tile, begin.way, met.light * (0.5 * TURN), 1.0);
   if (met.there) {
-    glow[spot + 10u] = bitcast<u32>(select(NEW_THERE, KNOWN_THERE, met.known));
+    glow[spot + 10u] = select(NEW_THERE, KNOWN_THERE, met.known);
     // For whoever goes on from there.
     let to = soft_of(tile, 1u);
     glow[to] = bitcast<u32>(met.place.x);
@@ -432,51 +405,78 @@ fn bring(tile: u32, way: vec3<f32>, light: vec3<f32>, many: f32) {
   glow[to + 7u] = bitcast<u32>(many);
 }
 
-// One way of four goes on from the place that it met: the first that came to one of which nothing is known, or each in its turn. What
-// comes back tells those that meet the same place later. Or, half the time, it goes on from where the last one of its block came to: so
-// what no way meets first is known too, however many corners light comes around.
+// One way of sixteen goes on from the place that it met: the first that came to one of which nothing is known, or each in its turn. Or,
+// half the time, one goes on from where the last one of its block came to: so what no way meets first is known too, however many
+// corners light comes around. It goes on for some stretches, and from each place on what comes back tells those that meet the same
+// place later. Only at its end the rest is taken from what is known there.
+const STRETCHES = 4u;
 @compute @workgroup_size(8, 8)
 fn further(@builtin(global_invocation_id) id: vec3<u32>) {
   var own = vec2<u32>(0u);
   var most = NOBODY_THERE;
-  for (var k = 0u; k < 4u; k++) {
-    let t = one_of(id.xy, (k + view.count / 2u) & 3u, view.count);
+  for (var k = 0u; k < 16u; k++) {
+    let t = one_of(id.xy, (k + 7u * (view.count / 2u)) & 15u, view.count);
     if (any(t >= view.tiles)) {
       continue;
     }
-    let told = glow_number(spot_of(tile_at(vec2<i32>(t))) + 10u);
-    if (told != NOBODY_THERE && (most == NOBODY_THERE || told < most)) {
+    let told = glow_word(spot_of(tile_at(vec2<i32>(t))) + 10u);
+    if (told > most) {
       own = t;
       most = told;
     }
   }
   let tile = tile_at(vec2<i32>(own));
   let spot = spot_of(tile);
-  let block = id.y * ((view.tiles.x + 3u) / 4u) + id.x;
-  let walk = WALK_AT + WALK * min(block, TILES / 8u - 1u);
+  let block = id.y * ((view.tiles.x + 7u) / 8u) + id.x;
+  let walk = WALK_AT + WALK * min(block, BLOCKS_ROOM - 1u);
   let told = (view.flags & KNOWN) != 0u && glow_word(walk + 3u) != 0u;
   if (most == NOBODY_THERE && !told) {
     return;
   }
-  let on = told && (most == NOBODY_THERE || (most == KNOWN_THERE && ((id.x + id.y + view.count / 2u) & 1u) == 0u));
+  let on = told && (most == NOBODY_THERE || (most == KNOWN_THERE && ((id.x + id.y + view.count) & 1u) == 0u));
   let at = select(soft_of(tile, 1u), walk, on);
-  let place = glow_triple(at);
-  let face = opened_out(glow_word(at + 3u));
-  let beyond_ = go_further(tile, view.count, place, face);
-  learn(place, face, beyond_.light * (0.5 * TURN), beyond_.far);
-  glow[walk] = bitcast<u32>(beyond_.place.x);
-  glow[walk + 1u] = bitcast<u32>(beyond_.place.y);
-  glow[walk + 2u] = bitcast<u32>(beyond_.place.z);
-  glow[walk + 3u] = select(0u, folded(beyond_.face) | 1u, beyond_.there);
-  if (on) {
-    return;
+  let color = vec3<f32>(unpack2x16float(glow_word(at + 4u)), unpack2x16float(glow_word(at + 5u)).x);
+  seed = mixed(block + mixed(view.count) + 1u);
+  // Where it was, what came straight back there, and what of all that falls on the next place would.
+  var places: array<vec3<f32>, STRETCHES>;
+  var faces: array<vec3<f32>, STRETCHES>;
+  var bare: array<vec3<f32>, STRETCHES>;
+  var sent_on: array<vec3<f32>, STRETCHES>;
+  var far: array<f32, STRETCHES>;
+  var place = glow_triple(at);
+  var face = opened_out(glow_word(at + 3u));
+  var rest = vec3<f32>(0.0);
+  var many = 0u;
+  var goes_on = true;
+  for (var k = 0u; k < STRETCHES; k++) {
+    if (goes_on) {
+      let met = go_further(place, face);
+      places[k] = place;
+      faces[k] = face;
+      far[k] = met.far;
+      bare[k] = max(met.light - met.color * met.around * (2.0 / TURN), vec3<f32>(0.0));
+      sent_on[k] = met.color * (2.0 / TURN);
+      many = k + 1u;
+      rest = met.around;
+      place = met.place;
+      face = met.face;
+      goes_on = met.there;
+    }
   }
-  glow[spot + 10u] = bitcast<u32>(beyond_.plain);
-  if (most == NEW_THERE) {
+  for (var k = 0u; k < STRETCHES; k++) {
+    if (k < many) {
+      let back = many - 1u - k;
+      rest = (bare[back] + sent_on[back] * rest) * (0.5 * TURN);
+      learn(places[back], faces[back], rest, far[back]);
+    }
+  }
+  glow[walk] = bitcast<u32>(place.x);
+  glow[walk + 1u] = bitcast<u32>(place.y);
+  glow[walk + 2u] = bitcast<u32>(place.z);
+  glow[walk + 3u] = select(0u, folded(face) | 1u, goes_on);
+  if (!on && most == NEW_THERE) {
     let begin = begin_of(own, view.count, glow_triple(spot), opened_out(glow_word(spot + 3u)), opened_out(glow_word(spot + 7u)));
-    let came = glow_at(soft_of(tile, 0u));
-    let color = vec3<f32>(unpack2x16float(glow_word(at + 4u)), unpack2x16float(glow_word(at + 5u)).x);
-    bring(tile, begin.way, came.light + color * beyond_.light * (0.5 * TURN), 1.0);
+    bring(tile, begin.way, glow_at(soft_of(tile, 0u)).light + color * rest, 1.0);
   }
 }
 
@@ -511,9 +511,8 @@ fn settle_cells(@builtin(global_invocation_id) id: vec3<u32>) {
   if (many == 0.0) {
     return;
   }
-  let changed = f32(atomicExchange(&cells[at + 10u], 0u)) / max(f32(atomicExchange(&cells[at + 11u], 0u)), 1.0);
   let long = mix(LONG_KNOWN, SHORT_KNOWN, smoothstep(0.0, 0.05, glow_number(UNREST_AT)));
-  let known = min(min(bitcast<f32>(atomicLoad(&cells[at + 4u])), long), 2.0 / max(changed, 1e-6));
+  let known = min(bitcast<f32>(atomicLoad(&cells[at + 4u])), long);
   for (var k = 0u; k < 3u; k++) {
     let now = f32(atomicExchange(&cells[at + 6u + k], 0u)) / 4096.0 / many;
     let old = bitcast<f32>(atomicLoad(&cells[at + 1u + k]));

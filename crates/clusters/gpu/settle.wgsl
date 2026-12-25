@@ -140,7 +140,9 @@ fn smoother(t: vec2<i32>, step: i32, which: u32) {
     }
     let near_ = 1.0 / f32(1 + abs(off.x)) / f32(1 + abs(off.y));
     // What is known from many ways counts for more.
-    let share = near_ * alike(own.place, own.normal, other, wide) * other.many;
+    // Along a surface that one looks along, tiles that are side by side lie far apart.
+    let away = distance(own.place, other.place) / wide;
+    let share = near_ * alike(own.place, own.normal, other, wide) * other.many * exp(-away * away / 4.0);
     light += other.light * share;
     lean += other.lean * share;
     all_ += share;

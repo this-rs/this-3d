@@ -106,7 +106,7 @@ passes.push(
     {program: 'again', times: 'tiles', by: [64, 16], binds: {0: near, 1: book, 2: atlas, 3: lamps, 4: glow, 5: cells}},
     {program: 'leave', times: 'tiles', by: 8, binds: {0: drawn_, 1: {texture: 'seen'}, 2: {texture: 'depth'}, 3: glow}},
     {program: 'follow', times: 'tiles', by: [16, 8], binds: {0: near, 1: book, 2: atlas, 3: lamps, 4: glow, 5: cells}},
-    {program: 'further', times: 'tiles', by: [32, 16], binds: {0: near, 1: book, 2: atlas, 3: lamps, 4: glow, 5: cells}},
+    {program: 'further', times: 'tiles', by: [64, 32], binds: {0: near, 1: book, 2: atlas, 3: lamps, 4: glow, 5: cells}},
     {program: 'settle_cells', groups: [1024], binds: {4: glow, 5: cells}}]},
   {name: 'light, settle', if: 'bounced', compute: ['go_on_from', 'smooth_one', 'smooth_two', 'smooth_four'].map(program => ({program, times: 'tiles', by: 8, binds: {0: glow}}))},
   {name: 'shade', render: {program: 'shade', corners: 3, binds: {0: drawn_, 1: {texture: 'seen'}, 2: {buffer: 'table'},
@@ -127,7 +127,7 @@ const textures = {seen: {format: 'r32uint'}, depth: {format: 'depth32float'}, li
 /** Buffers that are the same whatever is drawn, or go by one of `rooms`: how many words, or how many for each and how many before them. */
 const buffers = {book: {words: 55320}, pages: {words: 28672}, atlas: {words: 16384, each: 'pages'}, casts: {words: 20, each: 'casts'},
   lamps: {words: 14440, each: 'lamps', head: 16}, near: {words: 736, each: 'near', head: 236608},
-  glow: {words: 2918404, if: 'near'}, cells: {words: 856068, if: 'near'}};
+  glow: {words: 2893828, if: 'near'}, cells: {words: 724996, if: 'near'}};
 
 /**
  * Of the light that falls along the view on facets that reflect it all, by their roughness and by the slant of the view: the
