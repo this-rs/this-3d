@@ -1,3 +1,4 @@
+import './build-solver.mjs';
 // From web/ run node examples/meridian/offline.mjs /path/to/meridian.html
 import {buildSync} from 'esbuild';
 import {readFileSync,writeFileSync} from 'node:fs';

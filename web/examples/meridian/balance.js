@@ -50,8 +50,7 @@ export function balance(m){
   const group=new T.Group();
   group.position.set(-7,-6.5,0);
   group.add(wheel,spring.mesh);
-  return {group,setTime(seconds){
-    const angle=1.28*Math.sin(tau*2.5*seconds);
+  return {group,setAngle(angle){
     wheel.rotation.z=angle;
     spring.update(angle);
   }};

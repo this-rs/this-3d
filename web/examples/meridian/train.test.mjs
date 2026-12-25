@@ -5,7 +5,8 @@ import {balance} from './balance.js';
 import {MeshStandardMaterial,Vector3} from 'three';
 
 const steel = new MeshStandardMaterial();
-const {group,setTime} = createTrain({brass:steel,gold:steel,copper:steel,steel});
+const materials={brass:steel,gold:steel,copper:steel,steel,blue:steel,spring:steel,ruby:new MeshStandardMaterial(),dark:steel};
+const {group,setPose,wheels:moving}=createTrain(materials);
 const tau = 2*Math.PI;
 const wheels = trainLayout.map(({x,y,teeth},i)=>{
   const mesh = group.children[i], p = mesh.geometry.attributes.position;
@@ -25,7 +26,7 @@ const wheels = trainLayout.map(({x,y,teeth},i)=>{
 
 test('all pivots and complete tooth envelopes fit the case',()=>{
   for(const [i,w] of wheels.entries()){
-    assert.equal(w.points.length,10*w.teeth);
+    assert.equal(w.points.length,(w.teeth===19?12:10)*w.teeth);
     assert.ok(Math.abs(w.outer-w.pitch-.2)<1e-5);
     assert.equal(w.mesh.position.x,w.x);
     assert.equal(w.mesh.position.y,w.y);
@@ -38,21 +39,49 @@ test('all pivots and complete tooth envelopes fit the case',()=>{
   }
 });
 
-test('absolute time preserves tooth phase through reversals and long seeks',()=>{
-  setTime(0);
+test('the 19-tooth pinion transmits the solver angle across gear reversals',()=>{
+  setPose(0,-1);
   const start = wheels.map(w=>w.mesh.rotation.z);
-  setTime(.25);
+  setPose(tau/19,1);
   for(const [i,w] of wheels.entries()){
     const advance=(w.mesh.rotation.z-start[i])*w.teeth/tau;
     assert.ok(Math.abs(advance-(i%2 ? 1 : -1))<1e-12);
   }
-  for(const t of [0,.001,4.125,120,1e8+1/3,0,-.8]){
-    setTime(t);
+  for(const angle of [0,.001,4.125,120,1e8+1/3,0,-.8]){
+    setPose(angle,1);
     for(let i=1;i<wheels.length;i++){
       const a=wheels[i-1], b=wheels[i], angle=Math.atan2(b.y-a.y,b.x-a.x);
       const phase=((angle-a.mesh.rotation.z)*a.teeth+(angle+Math.PI-b.mesh.rotation.z)*b.teeth)/tau;
       assert.ok(Math.abs(phase-Math.floor(phase)-.5)<1e-10);
     }
+  }
+});
+
+test('the two stones alternate at half-pitch intervals on the escape shaft',()=>{
+  const [star,anchor]=moving.slice(5);
+  const pinion=wheels[4].mesh;
+  assert.ok(star.position.equals(pinion.position));
+  setPose(0,-1);
+  const offset=star.rotation.z-pinion.rotation.z;
+  const stones=anchor.children.find(mesh=>mesh.material===materials.ruby);
+  const vertices=stones.geometry.attributes.position;
+  const v=new Vector3();
+  for(let beat=0;beat<=30;beat++){
+    const lever=beat%2?1:-1;
+    setPose(beat*tau/30,lever);
+    assert.ok(Math.abs(star.rotation.z-pinion.rotation.z-offset)<1e-10);
+    // Inspect the radial gap for both stones at the banks. This does
+    // not model the force on individual pallet facets.
+    const gap=[Infinity,Infinity];
+    for(let i=0;i<vertices.count;i++){
+      v.fromBufferAttribute(vertices,i);
+      const side=v.y>0?1:0;
+      v.applyQuaternion(anchor.quaternion).add(anchor.position).sub(star.position);
+      gap[side]=Math.min(gap[side],Math.hypot(v.x,v.y)-2.30);
+    }
+    const active=beat%2;
+    assert.ok(gap[active]>=0&&gap[active]<.005);
+    assert.ok(gap[1-active]>.25);
   }
 });
 
@@ -91,7 +120,7 @@ test('all adjacent gears clear each other throughout one tooth period',()=>{
     assert.ok(Math.abs(d-a.pitch-b.pitch)<1e-12);
     const gap=Math.PI*(a.outer/a.teeth+b.outer/b.teeth)/steps;
     for(let j=0;j<steps;j++){
-      setTime(j/(4*steps));
+      setPose(j*tau/(19*steps),-1);
       const first=sectors(a,axis,0,x=>x>=d-b.outer-gap);
       const second=sectors(b,axis,d,x=>x<=a.outer+gap);
       assert.ok(first.length && second.length);
@@ -105,7 +134,7 @@ test('all adjacent gears clear each other throughout one tooth period',()=>{
 });
 
 test('the hairspring stays fixed at the stud and follows the balance at its centre',()=>{
-  const {group,setTime}=balance({brass:steel,gold:steel,copper:steel,steel,blue:steel,spring:steel});
+  const {group,setAngle}=balance(materials);
   const [wheel,ribbon]=group.children;
   const vertices=ribbon.geometry.attributes.position;
   const inner=new Vector3().fromBufferAttribute(vertices,0);
@@ -113,9 +142,8 @@ test('the hairspring stays fixed at the stud and follows the balance at its cent
   const axis=new Vector3(0,0,1);
   const v=new Vector3();
   for(let i=0;i<=48;i++){
-    const t=i/120;
-    setTime(t);
-    const angle=1.28*Math.sin(tau*2.5*t);
+    const angle=1.28*Math.sin(tau*i/48);
+    setAngle(angle);
     assert.ok(Math.abs(wheel.rotation.z-angle)<1e-10);
     assert.ok(v.fromBufferAttribute(vertices,0).distanceTo(inner.clone().applyAxisAngle(axis,angle))<1e-6);
     assert.ok(v.fromBufferAttribute(vertices,vertices.count-1).distanceTo(outer)<1e-6);

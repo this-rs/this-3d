@@ -52,11 +52,13 @@ function bridges(m){
     add(m.steel,washer(x,y,0,.54,-2.65,-1.42,.09,32));
     add(m.dark,washer(x,y,.62,teeth*.1+.15,-2.61,-2.52,.025));
     for(let j=1;j<=4;j++)add(m.dark,torus(teeth*.1-j*.44,.054,-2.51,64,5).translate(x,y,0));
-    const a=Math.atan2(y,x)+[.23,-.27,.23,-.20][i];
+    const a=Math.atan2(y,x)+[.23,-.27,.23,-.20,0][i];
     const length=17.6-Math.hypot(x,y);
-    add(i%2 ? m.steel : m.smoke,plate(cock(length,1.36),-.28,.48,.12).rotateZ(a).translate(x,y,0));
-    bearing(add,m,x,y,.48,1);
-    screw(add,m,x+(length-1.6)*Math.cos(a),y+(length-1.6)*Math.sin(a),.48,.61);
+    const pinion=teeth===19;
+    const foot=length-(pinion?1.35:1.6);
+    add(i%2 ? m.steel : m.smoke,plate(cock(length,pinion ? .81 : 1.36),-.28,.48,.12).rotateZ(a).translate(x,y,0));
+    bearing(add,m,x,y,.48,pinion ? .64 : 1);
+    screw(add,m,x+foot*Math.cos(a),y+foot*Math.sin(a),.48,pinion ? .48 : .61);
   }
   // The straight member under the hands spans the exposed wheel train.
   const span=new T.Shape();
@@ -104,10 +106,12 @@ export function movement(m,handAxes){
   const second=finish(),group=bridges(m);
   group.add(train.group,regulator.group,hour,minute,second,signature());
   const moving=[...train.wheels,regulator.group,hour,minute,second];
-  return {group,moving,setTime(seconds){
-    train.setTime(seconds);
-    regulator.setTime(seconds);
-    const t=10*3600+9*60+24+seconds;
+  return {group,moving,setPose({escape,lever,balance:angle}){
+    train.setPose(escape,lever);
+    regulator.setAngle(angle);
+    // 15 escape teeth, two banks per tooth, five beats per indicated
+    // second. The hands measure wheel travel, including a partial lift.
+    const t=10*3600+9*60+24+escape*6/tau;
     second.rotation.z=-tau*(t%60)/60;
     minute.rotation.z=-tau*(t%3600)/3600;
     hour.rotation.z=-tau*t/43200;

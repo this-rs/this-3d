@@ -5,9 +5,13 @@ const $=selector=>document.querySelector(selector);
 const canvas=$('canvas'), play=$('#play'), seek=$('#seek'), busy=$('#busy');
 const cuts=document.querySelectorAll('nav button');
 const meter=$('#meter'),fps=$('#fps');
+const gauge=$('#gauge'),winding=$('#winding'),energy=$('#energy'),beats=$('#beats');
+const motion=$('#motion'),brake=$('#brake');
+const microjoules=new Intl.NumberFormat('fr-FR',{maximumSignificantDigits:3});
 const clock=tick=>'00:'+String(Math.floor(tick/60)).padStart(2,'0');
 const clamp=(value,limit)=>Math.max(-limit,Math.min(limit,value));
-let view,observer,request,start,drag,previous;
+let view,observer,request,start,drag,previous,labFrame;
+let workshop=false;
 let tick=0,yaw=0,pitch=0,running=false,exposing=false,closed=false;
 
 // Count frames submitted during playback, never timeline ticks or photo samples.
@@ -33,8 +37,9 @@ function pause(){
   running=false;
   meter.classList.remove('active');
   if(lastReport===undefined)fps.textContent='Pause';
-  play.textContent=tick===sequence.duration?'Rejouer':'Lecture';
+  play.textContent=!workshop && tick===sequence.duration?'Rejouer':'Lecture';
   play.classList.remove('playing');
+  if(previous && !closed)readInstruments();
 }
 function close(message){
   if(closed)return;
@@ -45,6 +50,22 @@ function close(message){
   $('main').classList.remove('live');
   $('#status').textContent=message;
   if(!exposing)view?.dispose();
+}
+
+function setLabel(node,text){
+  if(node.textContent!==text)node.textContent=text;
+}
+function readInstruments(){
+  const state=view.mechanics.state();
+  if(gauge.value!==state.wind)gauge.value=state.wind;
+  setLabel(winding,Math.round(100*state.wind)+' %');
+  setLabel(energy,microjoules.format(state.energy)+' µJ');
+  setLabel(beats,String(state.beats));
+  setLabel(motion,state.brake?'Freiné':state.stopped?'Arrêté':running?'En marche':'En pause');
+  if(brake.getAttribute('aria-pressed')!==String(state.brake)){
+    brake.setAttribute('aria-pressed',String(state.brake));
+    brake.textContent=state.brake?'Libérer':'Freiner';
+  }
 }
 
 function render(force=false){
@@ -63,10 +84,11 @@ function render(force=false){
     for(const button of cuts)button.setAttribute('aria-pressed',String(button.dataset.shot===shot));
   }
   seek.valueAsNumber=Math.round(tick);
-  if(Math.floor(previous?.tick/60)!==Math.floor(tick/60)){
-    $('#time').value=clock(tick)+' / '+clock(sequence.duration);
+  if(Math.floor(previous?.tick/60)!==Math.floor(tick/60)||previous?.workshop!==workshop){
+    $('#time').value=workshop?'Caméra '+clock(tick):clock(tick)+' / '+clock(sequence.duration);
   }
-  previous={tick,yaw,pitch,shot};
+  readInstruments();
+  previous={tick,yaw,pitch,shot,workshop};
   return true;
 }
 
@@ -77,27 +99,59 @@ function schedule(){
 function update(now){
   request=undefined;
   if(running){
-    start??=now-tick*1000/60;
-    tick=Math.min(sequence.duration,(now-start)*.06);
-    if(tick===sequence.duration)pause();
-    else schedule();
+    if(workshop){
+      // In the workshop the slider only moves the camera. The mechanism
+      // advances even while the shot is held at the very last frame.
+      if(labFrame!==undefined)view.mechanics.advance((now-labFrame)/1000);
+      labFrame=now;
+    }else{
+      start??=now-tick*1000/60;
+      tick=Math.min(sequence.duration,(now-start)*.06);
+      if(tick===sequence.duration)pause();
+    }
+    if(running)schedule();
   }
-  if(render() && running)recordFrame(now);
+  if(render(workshop && running) && running){
+    if(workshop && view.mechanics.state().stopped)pause();
+    else recordFrame(now);
+  }
 }
-play.onclick=()=>{
-  if(running)return pause();
-  if(tick===sequence.duration)tick=0;
+function resume(){
+  if(!workshop && tick===sequence.duration)tick=0;
   running=true;
   meter.classList.add('active');
   resetRate();
-  start=undefined;
+  start=labFrame=undefined;
   play.textContent='Pause';
   play.classList.add('playing');
   schedule();
+}
+play.onclick=()=>running?pause():resume();
+
+for(const button of document.querySelectorAll('[data-action]')){
+  button.onclick=()=>{
+    view.mechanics.control(button.dataset.action);
+    workshop=view.mechanics.state().live;
+    $('main').classList.toggle('workshop',workshop);
+    seek.setAttribute('aria-label',workshop?'Position de la caméra':'Position dans le film');
+    if(workshop){
+      labFrame=undefined;
+      if(!running)resume();
+      readInstruments();
+    }else{
+      tick=yaw=pitch=0;
+      pause();
+      render(true);
+    }
+  };
+}
+seek.oninput=()=>{
+  tick=seek.valueAsNumber;
+  if(!workshop)pause();
+  schedule();
 };
-seek.oninput=()=>{tick=seek.valueAsNumber;pause();schedule();};
 function reset(){
-  pause();
+  if(!workshop)pause();
   yaw=pitch=0;
   render();
 }
@@ -105,14 +159,14 @@ $('#home').onclick=reset;
 for(const button of cuts)button.onclick=()=>{tick=Number(button.dataset.tick);reset();};
 
 function turn(dx,dy){
-  pause();
+  if(!workshop)pause();
   yaw=clamp(yaw+dx,.55);
   pitch=clamp(pitch+dy,.4);
   schedule();
 }
 canvas.onpointerdown=e=>{
   if(exposing || !e.isPrimary || e.button!==0)return;
-  pause();
+  if(!workshop)pause();
   canvas.setPointerCapture(e.pointerId);
   drag={id:e.pointerId,x:e.clientX,y:e.clientY};
 };

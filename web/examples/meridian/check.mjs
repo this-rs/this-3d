@@ -119,6 +119,30 @@ try{
   assert.ok(await page.locator('#meter').isVisible());
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   assert.ok(await canvas.isVisible());
+  // Start cold. In the workshop the slider moves the camera only.
+  await page.locator('nav button[data-tick="0"]').click();
+  await page.locator('#empty').click();
+  assert.ok(await page.locator('main.workshop').isVisible());
+  assert.equal(await page.locator('#winding').textContent(),'0 %');
+  assert.equal(await page.locator('#motion').textContent(),'Arrêté');
+  await seek.fill('720');
+  await page.locator('#wind').click();
+  await page.waitForFunction(()=>Number(document.querySelector('#beats').textContent)>0);
+  await page.locator('#brake').click();
+  await page.waitForFunction(()=>document.querySelector('#play').textContent==='Lecture');
+  assert.equal(await page.locator('#motion').textContent(),'Freiné');
+  const held=await page.locator('#beats').textContent();
+  const reserve=await page.locator('#gauge').evaluate(g=>g.value);
+  assert.ok(reserve>0 && reserve<=.25);
+  await page.locator('nav button[data-tick="240"]').click();
+  assert.equal(await page.locator('#beats').textContent(),held);
+  await page.locator('#brake').click();
+  await page.waitForFunction(n=>Number(document.querySelector('#beats').textContent)>n,Number(held));
+  await page.locator('#film').click();
+  assert.equal(await page.locator('#beats').textContent(),'0');
+  assert.equal(await page.locator('#winding').textContent(),'75 %');
+  assert.equal(await seek.inputValue(),'0');
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   assert.deepEqual(errors,[]);
-  console.log('Chromium',browser.version(),'offline gallery, WebGL shots, PNG, orbit, reset, seek, replay and mobile layout passed');
+  console.log('Chromium',browser.version(),'offline gallery, WebGL shots, PNG, orbit, reset, seek, replay, mobile layout and mechanical workshop passed');
 }finally{await browser.close();}

@@ -9,8 +9,19 @@ canvas lettering and a seeded noise texture.
 
 ## Run
 
-From `web/`, install the locked dependencies with `npm ci`. Serve that directory
-over HTTP and open `/examples/meridian/`, or build a self-contained file.
+Use a Rust toolchain supporting edition 2024. From the repository root, build
+the WebAssembly module and its loader before serving the unbundled example.
+
+```sh
+rustup target add wasm32-unknown-unknown
+cd web
+npm ci
+node examples/meridian/build-solver.mjs
+```
+
+Serve `web/` over HTTP and open `/examples/meridian/`. Rebuild after changing
+the Rust code. The loader in `web/build/` is generated locally. Alternatively,
+this command from `web/` rebuilds and embeds the module in a single file.
 
 ```sh
 node examples/meridian/offline.mjs /tmp/meridian.html
@@ -22,6 +33,20 @@ Home to reset and Space to play or pause with the canvas focused.
 integrates 16 off-axis views at the same time and focus distance. The latter
 can take several seconds. The embedded stills remain available without
 scripts or a compatible WebGL 2 HDR context.
+
+## Mechanical workshop
+
+The film starts at rest with 75% wind. Seeking backwards replays the
+movement from the same initial conditions. **Atelier** keeps the current
+state and detaches the camera timeline from the mechanism. It can run
+past the end of the shot. **Retour au film** resets the movement.
+
+Try **Détendre** at the start, then **Remonter** to supply 25% of a
+full wind. **Freiner** clamps the balance and **Libérer** releases it.
+Discharging a running watch leaves the balance free to coast. The panel
+shows winding, total mechanical energy in microjoules, completed half-tooth
+steps and balance status. The short reserve is intentional. From rest,
+a quarter wind lasts about eight seconds and a full wind about 38 seconds.
 
 ![Wheel train, tick 249](rouages.jpg)
 
@@ -44,12 +69,17 @@ and lens sampling regardless of frame time.
 
 - The camera track uses the this-3d cinematic sequencer at 60 ticks per second.
   Positions in metres are converted to millimetres for the Three.js scene.
-  The Rust comparison covers camera samples only.
-- Four involute gears have 59, 42, 47 and 53 teeth, a 0.2 mm module and
-  20° pressure angle. The train advances four teeth per second, independently
-  of the hands. The balance oscillates at 2.5 Hz. The spring ribbon interpolates
-  between a fixed stud and a moving collet. There is no torque, escapement,
-  contact-force or elastic-energy solver.
+- The Rust solver in `src/clockwork.rs` advances the train and balance at
+  9,600 steps/s. WebAssembly runs the same code. A torsional mainspring
+  drives a ratcheted train against dry and viscous friction. A unilateral
+  contact transfers impulses to the sprung balance (nominally 2.5 Hz).
+  The alternating pallets arrest the 15-tooth escape wheel every half tooth.
+  The hands follow escape travel.
+- Five involute gears have 59, 42, 47, 53 and 19 teeth, a 0.2 mm module and
+  20° pressure angle. Ideal pitch constraints reflect their inertias onto the
+  escape shaft. The model omits backlash, individual tooth impacts and
+  independent lever inertia. Spring ribbon geometry interpolates between
+  a fixed stud and a moving collet. Parameters represent a demonstrator.
 - Metal and glass share studio diffusers at finite distances. The
   directional spread of a metal highlight follows the local machining
   direction. Analytic proxies for the two hands and the inner rim give
@@ -75,24 +105,33 @@ and lens sampling regardless of frame time.
 
 ## Reproduce the checks
 
-Run from `web/`. The browser commands default to Chromium with SwiftShader and no
-network access. Set `CHROME_PATH` if Chromium is outside the search path.
-The camera check also needs Cargo and the workspace dependencies.
+Run `cargo test --locked -p this-3d --lib clockwork` from the repository root.
+Run the commands below from `web/`. Browser commands default to Chromium with
+SwiftShader and no network access. Set `CHROME_PATH` if Chromium is outside
+the search path. The camera and mechanics checks need Cargo and the workspace
+dependencies.
 
 ```sh
 node examples/meridian/train.test.mjs
+node examples/meridian/mechanics.test.mjs
 node examples/meridian/optics.test.mjs
 node examples/meridian/compare.mjs
 node examples/meridian/check.mjs
 node examples/meridian/benchmark.mjs 640 1280
 node examples/meridian/capture.mjs /tmp/meridian-gallery
 node examples/meridian/capture.mjs /tmp/meridian-film --film
+node examples/meridian/capture.mjs /tmp/meridian-workshop --workshop
 ffmpeg -framerate 24 -i /tmp/meridian-film/%03d.jpg -c:v libx264 -crf 15 -pix_fmt yuv420p -movflags +faststart -an /tmp/meridian.mp4
 ```
 
-The clearance test measures the actual tooth contours. It checks all three
+The mechanics test compares ten fields from Rust and WebAssembly at every
+frame of the 288-frame workshop sequence, including braking, release,
+exhaustion and rewinding. The camera comparison covers 1,441 poses.
+
+The clearance test measures the actual tooth contours. It checks all four
 adjacent pairs over 256 steps per tooth and reserves a margin for the
-largest motion between samples. The browser test compares downsampled luma
+largest motion between samples. The pallet check covers the banked positions
+only. The browser test compares downsampled luma
 against the three gallery images and checks both export modes, playback,
 camera controls and fallback layout.
 

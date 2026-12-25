@@ -1,3 +1,4 @@
+import './build-solver.mjs';
 // Browser tools only. The standalone player does not import this module.
 import assert from 'node:assert/strict';
 import {resolve} from 'node:path';

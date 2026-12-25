@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {lathe,tau,metalGeometry} from './metalwork.js';
+import {escapement} from './escapement.js';
 
 const moduleMM = .2;
 const pitch = teeth => moduleMM * teeth / 2;
@@ -13,7 +14,8 @@ function next(previous, teeth, y, side=1){
 }
 const a = {x:-6.66,y:7.5,teeth:59};
 const b = next(a,42,6.4), c = next(b,47,.6);
-export const trainLayout = [a,b,c,next(c,53,-9,-1)];
+const d = next(c,53,-9,-1), pinion = next(d,19,-12.4,-1);
+export const trainLayout = [a,b,c,d,pinion];
 
 // The polar angle swept by an unwinding string is tan(alpha) - alpha.
 // A 20° rack gives every wheel the same base pitch. Leave 7 µm per flank
@@ -22,9 +24,13 @@ function blank(teeth){
   const radius = pitch(teeth), pressure = Math.PI / 9;
   const base = radius * Math.cos(pressure);
   const roll = r => Math.sqrt((r/base)**2 - 1);
-  const root = roll(radius - 1.25*moduleMM), tip = roll(radius + moduleMM);
+  const foot = radius - 1.25*moduleMM;
+  const root = roll(Math.max(foot,base)), tip = roll(radius + moduleMM);
   const half = Math.PI/(2*teeth) - .007/radius + Math.tan(pressure) - pressure;
-  const flank = [];
+  // The pinion's dedendum lies below its base circle. Extend the
+  // flank below the base with a 6 µm outward flare at the foot so
+  // that the polar section stays single valued at Float32 precision.
+  const flank = foot<base ? [[foot,half+.006/foot]] : [];
   for(let i=0;i<=4;i++){
     const u = root + (tip-root)*i/4;
     flank.push([base*Math.sqrt(1+u*u),half-u+Math.atan(u)]);
@@ -66,7 +72,13 @@ function aperture(start,end,outer,sweep){
 function wheel(teeth,arms,sweep){
   const shape = blank(teeth);
   for(let i=0;i<arms;i++){
-    shape.holes.push(aperture(i*tau/arms,(i+1)*tau/arms,pitch(teeth)-.82,sweep));
+    if(teeth===pinion.teeth){
+      const bore=new THREE.Path(),angle=tau*i/arms;
+      bore.absarc(1.19*Math.cos(angle),1.19*Math.sin(angle),.16,0,tau,true);
+      shape.holes.push(bore);
+    }else{
+      shape.holes.push(aperture(i*tau/arms,(i+1)*tau/arms,pitch(teeth)-.82,sweep));
+    }
   }
   // Inset the end caps. A standard outward bevel would close the tooth gap.
   return new THREE.ExtrudeGeometry(shape,{
@@ -75,7 +87,8 @@ function wheel(teeth,arms,sweep){
   }).translate(0,0,-1.39);
 }
 
-export function createTrain({brass,copper,gold,steel}){
+export function createTrain(materials){
+  const {brass,copper,gold,steel}=materials;
   const group = new THREE.Group();
   function add(geometry,material){
     const mesh = new THREE.Mesh(metalGeometry(geometry),material);
@@ -83,7 +96,7 @@ export function createTrain({brass,copper,gold,steel}){
     group.add(mesh);
     return mesh;
   }
-  const finishes = [brass,copper,gold,brass];
+  const finishes = [brass,copper,gold,brass,steel];
   const phases = [0];
   const wheels = trainLayout.map(({x,y,teeth},i)=>{
     if(i){
@@ -103,14 +116,22 @@ export function createTrain({brass,copper,gold,steel}){
   const axles = trainLayout.map(({x,y})=>lathe(profile,32).translate(x,y,0));
   add(mergeGeometries(axles),steel);
 
-  // A driven study train, with four teeth passing the contact each second.
-  // Absolute time keeps reversal, seeking and dropped frames deterministic.
-  function setTime(seconds){
+  const {star,anchor,base,setLever}=escapement(materials,pinion);
+  group.add(star,anchor,base);
+
+  // The pinion is coaxial with the escape wheel. One full turn advances
+  // every wheel by 19 pitches. Positive solver travel is clockwise.
+  function setPose(escape,lever){
+    // Reduce a common pitch count by integer divisors so even long
+    // seeks preserve the tooth phase across the entire train.
+    const pitches=escape*pinion.teeth/tau;
     for(let i=0;i<wheels.length;i++){
-      const period = trainLayout[i].teeth / 4;
-      wheels[i].rotation.z = phases[i] + (i%2 ? tau : -tau)*(seconds%period)/period;
+      const n=trainLayout[i].teeth;
+      const travel=tau*(pitches%n)/n;
+      wheels[i].rotation.z=phases[i]+(i%2 ? travel : -travel);
     }
+    setLever(tau*(pitches%pinion.teeth)/pinion.teeth,lever);
   }
-  setTime(0);
-  return {group,setTime,wheels};
+  setPose(0,-1);
+  return {group,setPose,wheels:[...wheels,star,anchor]};
 }

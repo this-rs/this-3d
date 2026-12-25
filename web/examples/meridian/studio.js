@@ -3,6 +3,7 @@ import {createCinematic} from '../../presentation/cinematic.js';
 import track from './sequence.json' with {type:'json'};
 import {casework} from './case.js';
 import {movement} from './movement.js';
+import {createMechanics} from './mechanics.js';
 import {finishes,desktop,crystalLip} from './light.js';
 import {shadowCache} from './shadow.js';
 import {viewfinder} from './lens.js';
@@ -24,6 +25,7 @@ export function createStudio(canvas,{shadows=true,depthOfField=true,cacheShadows
   const scene=new T.Scene(),camera=new T.PerspectiveCamera(30,16/9,8,340);
   const {materials,noise,handAxes}=finishes();
   const mechanism=movement(materials,handAxes);
+  const mechanics=createMechanics();
   scene.add(mechanism.group,casework(materials));
   // Draw hands, bridges and train ahead of the large plates so the
   // depth test can reject hidden metal before evaluating the BRDF.
@@ -52,7 +54,7 @@ export function createStudio(canvas,{shadows=true,depthOfField=true,cacheShadows
     type:T.HalfFloatType,samples:samples.includes(4)?4:0,depthTexture:new T.DepthTexture(1,1)
   });
   const finder=viewfinder();
-  let lastTick;
+  let previous;
   const target=new T.Vector3(),offset=new T.Quaternion(),angles=new T.Euler();
   function prepare(tick,yaw,pitch){
     const sample=sequence.sample(tick);
@@ -75,10 +77,11 @@ export function createStudio(canvas,{shadows=true,depthOfField=true,cacheShadows
     offset.setFromEuler(angles.set(pitch,yaw,0,'YXZ'));
     camera.position.sub(target).applyQuaternion(offset).add(target);
     camera.quaternion.premultiply(offset);
-    if(lastTick!==tick){
-      mechanism.setTime(tick/60);
+    const pose=mechanics.sample(tick);
+    if(!previous||pose.escape!==previous.escape||pose.balance!==previous.balance||pose.lever!==previous.lever){
+      mechanism.setPose(pose);
       key.shadow.needsUpdate=true;
-      lastTick=tick;
+      previous=pose;
     }
     const aperture=sample.shot==='Cadran'?1.28:.76;
     return {shot:sample.shot,focus,aperture:depthOfField?aperture:0};
@@ -130,7 +133,7 @@ export function createStudio(canvas,{shadows=true,depthOfField=true,cacheShadows
     }
   }
   return {
-    draw,photo,
+    draw,photo,mechanics,
     resize(w,h){
       renderer.setSize(w,h,false);
       const pad=Math.ceil(.025*h);
