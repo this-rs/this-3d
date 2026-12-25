@@ -60,9 +60,8 @@ fn color_there(lump: u32, triangle: u32, place: vec3<f32>, wide: f32) -> vec3<f3
   let across = wide * sqrt(abs(right.x * down.y - right.y * down.x) * texels.x * texels.y / max(length(n), 1e-30));
   let level = large + min(u32(log2(max(across, 1.0)) + 0.5), max(sides.bits.x, sides.bits.y) - large);
   let spot = spot_on(sides, level, inside(from_ + right * share.x + down * share.y, sides.beyond).at);
-  let held = told.z >> 17u;
-  let corner = vec2<f32>(vec2<u32>(held - 1u, (held - 1u) >> 1u) & vec2<u32>(1u)) * LEAF_WIDE;
-  return plain * textureSampleLevel(colors, levels, (corner + spot.at) / (2.0 * LEAF_WIDE), (held - 1u) >> 2u, 0.0).rgb;
+  let square = square_of(told.z >> 17u);
+  return plain * textureSampleLevel(colors, levels, on_sheet(square, spot.at), square.layer, 0.0).rgb;
 }
 
 // How much of the sun gets to a place, `foot` being how far off it may be. The page is asked for; until it is there, a coarser one

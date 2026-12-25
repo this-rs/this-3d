@@ -78,8 +78,8 @@ const MOST_THINGS: usize = 1 << 17;
 const MOST_PAGES: u32 = 2048;
 /// How many clusters around the eye a word has the bits to tell apart, beside which parts of one are meant.
 const MOST_NEAR: u32 = 1 << 15;
-/// How many pages of pictures a texture holds that is sure to be had: four on each of 256 layers.
-const MOST_LEAVES: u32 = 1 << 10;
+/// How many pages of pictures there may be: so many layers have a number that goes with what a cluster around the eye is told by.
+const MOST_LEAVES: u32 = 127 * pictures::LAYER;
 
 /// How many of each there is room for in a frame.
 #[derive(Clone, Copy, Debug)]
@@ -97,8 +97,8 @@ pub struct Rooms {
     /// Clusters around the eye that light meets on its way from one surface to another, 2.5 KB each. Where there are more, that world is told
     /// more coarsely.
     pub near: u32,
-    /// Pages of the pictures that lie on surfaces, of 0.23 MB each: as many as a view looks at and some more. 676 are enough for a screen of
-    /// 1920 by 1080.
+    /// Pages of the pictures that lie on surfaces, by forty-nines: as many as a view looks at and some more. They take 64 KB each where the
+    /// device has `TEXTURE_COMPRESSION_BC`, and 177 KB otherwise.
     pub leaves: u32,
 }
 impl Default for Rooms {
@@ -462,7 +462,7 @@ impl Screen {
     }
 }
 fn format_of(told: &Value) -> wgpu::TextureFormat {
-    match text(&told["format"]) {
+    match text(told) {
         "r32uint" => wgpu::TextureFormat::R32Uint,
         "depth32float" => wgpu::TextureFormat::Depth32Float,
         "rgba16float" => wgpu::TextureFormat::Rgba16Float,
@@ -472,6 +472,9 @@ fn format_of(told: &Value) -> wgpu::TextureFormat {
         "rgba8unorm" => wgpu::TextureFormat::Rgba8Unorm,
         "rgba8unorm-srgb" => wgpu::TextureFormat::Rgba8UnormSrgb,
         "r8unorm" => wgpu::TextureFormat::R8Unorm,
+        "bc7-rgba-unorm-srgb" => wgpu::TextureFormat::Bc7RgbaUnormSrgb,
+        "bc5-rg-unorm" => wgpu::TextureFormat::Bc5RgUnorm,
+        "bc4-r-unorm" => wgpu::TextureFormat::Bc4RUnorm,
         other => panic!("{other} is no format that this crate was built with"),
     }
 }
@@ -683,8 +686,14 @@ impl Drawing {
         for name in ["leaves", "asked"] {
             buffers.insert(name.to_string(), buffer(device, name, 0, storage));
         }
+        let features = device.features();
+        let how = if features.contains(wgpu::Features::TEXTURE_COMPRESSION_BC) {
+            "pressed"
+        } else {
+            "plain"
+        };
         let long = if rooms.leaves > 0 {
-            whole(&frame["hang"]["bytes"]) * whole(&frame["hang"]["most"])
+            whole(&frame["hang"][how]["bytes"]) * whole(&frame["hang"]["together"])
         } else {
             0
         };
@@ -765,11 +774,12 @@ impl Drawing {
         });
         let formats = |name: &str| match name {
             "screen" => format,
-            _ => format_of(&frame["textures"][name]),
+            _ => format_of(&frame["textures"][name]["format"]),
         };
         // What there is no room for is never carried out.
         let programs = pairs(&frame["programs"])
             .filter(|(_, told)| (told.get("room")).is_none_or(|own| rooms.of(text(own)) > 0))
+            .filter(|(_, told)| told.get("if").is_none_or(|own| text(own) == how))
             .map(|(name, told)| (name.clone(), program(device, name, told, &common, formats)))
             .collect();
         let smooth = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -794,12 +804,18 @@ impl Drawing {
             .map(|(name, told)| {
                 let wide = whole(&told["wide"]) as u32;
                 let many = rooms.of(text(&told["each"])).max(1);
-                // In rows on one layer, or four to a layer, two by two.
-                let size = match told.get("across").map(|across| whole(across) as u32) {
-                    Some(across) => [wide * across, wide * many.div_ceil(across), 1],
-                    None => [2 * wide, 2 * wide, many.div_ceil(4)],
+                let across = whole(&told["across"]) as u32;
+                // In rows on one layer, or on as many as that takes.
+                let layers = told.get("of").map(|of| whole(of) as u32);
+                let size = match layers {
+                    Some(of) => [of, of, many.div_ceil(across * across)],
+                    None => [wide * across, wide * many.div_ceil(across), 1],
                 };
-                let written = text(&told["format"]) == "r32uint";
+                let format = if layers.is_some() && how == "pressed" {
+                    format_of(&told["pressed"])
+                } else {
+                    format_of(&told["format"])
+                };
                 let made = device.create_texture(&wgpu::TextureDescriptor {
                     label: Some(name),
                     size: wgpu::Extent3d {
@@ -807,11 +823,11 @@ impl Drawing {
                         height: size[1],
                         depth_or_array_layers: size[2],
                     },
-                    mip_level_count: told.get("levels").map_or(1, whole) as u32,
+                    mip_level_count: 1,
                     sample_count: 1,
                     dimension: wgpu::TextureDimension::D2,
-                    format: format_of(told),
-                    usage: if written {
+                    format,
+                    usage: if layers.is_none() {
                         wgpu::TextureUsages::STORAGE_BINDING
                     } else {
                         wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC
@@ -892,21 +908,25 @@ impl Drawing {
             let held = buffer(device, name, 4 * words, wgpu::BufferUsages::STORAGE);
             self.buffers.insert(name.to_string(), held);
         }
-        let program = &self.programs["lay_out"];
-        let Pipeline::Compute(pipeline) = &program.pipeline else {
-            unreachable!("a program that computes");
+        let computes = |name: &str| {
+            let program = &self.programs[name];
+            let Pipeline::Compute(pipeline) = &program.pipeline else {
+                unreachable!("a program that computes");
+            };
+            (pipeline.clone(), program.group.clone())
         };
         let held = |name: &str| self.buffers[name].clone();
+        let pressed = self.programs.contains_key("press");
         let wall = Wall {
-            pipeline: pipeline.clone(),
-            layout: program.group.clone(),
+            open: computes("open"),
+            lay: computes(if pressed { "press" } else { "spread_out" }),
             laid: held("laid"),
             sheets: self.sheets.clone(),
             leaves: held("leaves"),
             asked: held("asked"),
         };
         let room = self.room_for_leaves;
-        let mut gallery = Gallery::new(device, &self.frame, wall, room, Arc::new(pages));
+        let mut gallery = Gallery::new(device, queue, &self.frame, wall, room, Arc::new(pages));
         gallery.begin();
         self.gallery = Some(gallery);
         let list = std::mem::take(&mut self.made);
@@ -919,7 +939,8 @@ impl Drawing {
     /// How many bytes of the graphics processor pictures take, however many there are and however large: the squares that their pages hang on,
     /// what they are hung with, and where each of them is.
     pub fn bytes_of_pictures(&self) -> u64 {
-        let sheets = ["colors", "bumps", "hollows"].map(|name| bytes_of(&self.sheets[name]));
+        let sheets =
+            ["colors", "leans", "grains", "hollows"].map(|name| bytes_of(&self.sheets[name]));
         let buffers = ["laid", "leaves", "asked"].map(|name| self.buffers[name].size());
         let more = self.gallery.as_ref().map_or(0, Gallery::bytes);
         sheets.iter().chain(&buffers).sum::<u64>() + more
@@ -965,7 +986,7 @@ impl Drawing {
                     mip_level_count: 1,
                     sample_count: 1,
                     dimension: wgpu::TextureDimension::D2,
-                    format: format_of(told),
+                    format: format_of(&told["format"]),
                     usage: if is("tiles") {
                         wgpu::TextureUsages::STORAGE_BINDING
                     } else {
@@ -1030,7 +1051,7 @@ impl Drawing {
         let views: BTreeMap<&String, wgpu::TextureView> = pairs(&step["binds"])
             .filter_map(|(binding, what)| {
                 if let Some(name) = what.get("sheet") {
-                    let layers = self.frame["sheets"][text(name)].get("across").is_none();
+                    let layers = self.frame["sheets"][text(name)].get("of").is_some();
                     let all = wgpu::TextureViewDescriptor {
                         dimension: layers.then_some(wgpu::TextureViewDimension::D2Array),
                         ..Default::default()
@@ -1655,12 +1676,9 @@ impl Drawing {
 /// How many bytes a texture takes, with all its levels.
 fn bytes_of(own: &wgpu::Texture) -> u64 {
     let each = u64::from(own.format().block_copy_size(None).unwrap_or(4));
-    (0..own.mip_level_count())
-        .map(|k| {
-            u64::from((own.width() >> k).max(1)) * u64::from((own.height() >> k).max(1)) * each
-        })
-        .sum::<u64>()
-        * u64::from(own.depth_or_array_layers())
+    let (wide, high) = own.format().block_dimensions();
+    let blocks = u64::from(own.width().div_ceil(wide)) * u64::from(own.height().div_ceil(high));
+    blocks * each * u64::from(own.depth_or_array_layers())
 }
 
 /// The `k`th of the numbers that fill the way from 0 to 1 evenly, by the digits of `k` in a base (Halton 1960).

@@ -6,7 +6,7 @@ export {openPictures, shelfOf} from './virtual-geometry-pictures.js';
 /** What a file of clusters begins with, and how many words of 32 bits its nodes, its clusters and its head are. */
 const MAGIC = 0x53554c43, EDITION = 1, HEAD = 32, NODE = 96, CLUSTER = 16;
 /** Bytes of a view, of a thing and of the rest, as the programs lay them out; and of how many a pair of numbers has the bits to tell. */
-const VIEW = 384, THING = 112, MATTER = 48, DRAWN = 32, FRONT = 48, LAMP = 64, MOST_THINGS = 2 ** 17, MOST_LAMPS = 576, MOST_PAGES = 2048, MOST_NEAR = 2 ** 15, MOST_LEAVES = 1024;
+const VIEW = 384, THING = 112, MATTER = 48, DRAWN = 32, FRONT = 48, LAMP = 64, MOST_THINGS = 2 ** 17, MOST_LAMPS = 576, MOST_PAGES = 2048, MOST_NEAR = 2 ** 15, MOST_LEAVES = 6223;
 /** The world as light will meet it once it is told to its end; how many clusters of it a frame tells at the most, if it has time; and for how many frames nothing has to have changed in it, for what changes then to be told at once. */
 const NEXT = 'near, next', TOLD_AT_ONCE = 1024, CALM = 16;
 
@@ -92,7 +92,9 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
     words += file.words.length;
     for (let at = file.words[4] + 3; at < file.words[6]; at += CLUSTER) table[2 * k + 1] = Math.max(table[2 * k + 1], file.words[at] & 0xffff);
   });
-  const held = {nodes: 1 << 16, clusters: 1 << 18, visible: 1 << 16, triangles: 1 << 21, pages: 1 << 10, casts: 1 << 17, lamps: 256, near: 0, leaves: pictures ? 676 : 0, ...rooms};
+  // Textures are a third as long where the device reads them in blocks.
+  const pressed = device.features?.has('texture-compression-bc') === true, how = pressed ? 'pressed' : 'plain';
+  const held = {nodes: 1 << 16, clusters: 1 << 18, visible: 1 << 16, triangles: 1 << 21, pages: 1 << 10, casts: 1 << 17, lamps: 256, near: 0, leaves: pictures ? pressed ? 1470 : 490 : 0, ...rooms};
   // A word has a bit for each of thirty-two lamps, and a pair of numbers has so many bits to say which lamp it is of.
   held.lamps = Math.ceil(held.lamps / 32) * 32;
   if (held.lamps > MOST_LAMPS) throw new TypeError(`Virtual geometry: there is no room for more than ${MOST_LAMPS} lamps`);
@@ -118,7 +120,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
   const leaves = pictures?.pictures.reduce((sum, {pages}) => sum + pages.length, 0) ?? 0;
   buffers.leaves = buffer('leaves', 4 * leaves);
   buffers.asked = buffer('asked', 4 * Math.ceil(leaves / 32));
-  buffers.laid = buffer('laid', held.leaves ? frame.hang.bytes * frame.hang.most : 0);
+  buffers.laid = buffer('laid', held.leaves ? frame.hang[how].bytes * frame.hang.together : 0);
   device.queue.writeBuffer(buffers.table, 0, new Float32Array(frame.table));
   for (const name of ['near', NEXT]) device.queue.writeBuffer(buffers[name], 0, new Uint32Array([held.near]));
   device.queue.writeBuffer(buffers.words, 0, table);
@@ -160,12 +162,12 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
   const formatOf = name => name === 'screen' ? format : frame.textures[name].format, samplers = {smooth: device.createSampler({magFilter: 'linear', minFilter: 'linear'}), nearest: device.createSampler(),
     // Between two levels too.
     levels: device.createSampler({magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear'})};
-  // In rows on one layer, or four to a layer, two by two.
-  const sheets = Object.fromEntries(Object.entries(frame.sheets).map(([label, {format, wide, across, each, levels = 1}]) => [label, device.createTexture({label, format, mipLevelCount: levels,
-    size: across ? [wide * across, wide * Math.ceil(held[each] / across)] : [2 * wide, 2 * wide, Math.max(1, Math.ceil(held[each] / 4))],
-    usage: GPUTextureUsage.TEXTURE_BINDING | (across ? GPUTextureUsage.STORAGE_BINDING : GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC)})]));
+  // In rows on one layer, or on as many as that takes.
+  const sheets = Object.fromEntries(Object.entries(frame.sheets).map(([label, {format, wide, across, of, each, ...own}]) => [label, device.createTexture({label, format: own[how] ?? format,
+    size: of ? [of, of, Math.max(1, Math.ceil(held[each] / across ** 2))] : [wide * across, wide * Math.ceil(held[each] / across)],
+    usage: GPUTextureUsage.TEXTURE_BINDING | (of ? GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC : GPUTextureUsage.STORAGE_BINDING)})]));
   // What there is no room for is never carried out.
-  const programs = Object.fromEntries(Object.entries(frame.programs).filter(([, {room}]) => !room || held[room]).map(([name, program]) => {
+  const programs = Object.fromEntries(Object.entries(frame.programs).filter(([, {room, if: only = how}]) => (!room || held[room]) && only === how).map(([name, program]) => {
     const draws = Array.isArray(program.entry);
     const module = device.createShaderModule({label: name, code: program.modules.map(file => modules[file]).join('\n')});
     const group = device.createBindGroupLayout({label: name, entries: Object.entries(program.binds).map(([binding, kind]) => ({
@@ -343,7 +345,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
   // Of what there is twice, a frame draws on one and looks at the other.
   const textureOf = (name, turn) => textures[name][textures[name].length > 1 ? turn : 0];
   const bound = (name, binds, turn, own) => programs[name] && device.createBindGroup({label: name, layout: programs[name].group,
-    entries: Object.entries(binds).map(([binding, what]) => ({binding: Number(binding), resource: what.sampler ? samplers[what.sampler] : what.sheet ? sheets[what.sheet].createView(frame.sheets[what.sheet].across ? {} : {dimension: '2d-array'}) : what.texture
+    entries: Object.entries(binds).map(([binding, what]) => ({binding: Number(binding), resource: what.sampler ? samplers[what.sampler] : what.sheet ? sheets[what.sheet].createView(frame.sheets[what.sheet].of ? {dimension: '2d-array'} : {}) : what.texture
       ? textureOf(what.texture, what.before ? 1 - turn : turn).createView()
       // The two change places each time that the one that is told is whole.
       : {buffer: buffers[what.buffer === 'near' && (what.next === true) === (own === world) ? NEXT : what.buffer], offset: what.offset ?? 0, ...what.size && {size: what.size}}}))});
@@ -351,8 +353,8 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
   let gallery = null;
   async function ready() {
     for (const program of Object.values(programs)) program.pipeline = await program.pipeline;
-    if (pictures) gallery ??= createGallery(device, {hang: frame.hang, squares: held.leaves, source: pictures,
-      wall: {pipeline: programs.lay_out.pipeline, layout: programs.lay_out.group, laid: buffers.laid, sheets, leaves: buffers.leaves, asked: buffers.asked}});
+    if (pictures) gallery ??= createGallery(device, {hang: frame.hang, how: frame.hang[how], squares: held.leaves, source: pictures,
+      wall: {open: programs.open, lay: programs[frame.hang[how].program], laid: buffers.laid, sheets, leaves: buffers.leaves, asked: buffers.asked}});
   }
 
   /** Writes a frame of `view` into `encoder`, that ends on `screen`. `times` are where the passes write when they began and ended. */

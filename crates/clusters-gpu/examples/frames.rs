@@ -68,6 +68,7 @@ fn main() {
     let name = format!("{} ({:?})", info.name, info.backend);
     let (device, queue) = wait(adapter.request_device(&wgpu::DeviceDescriptor {
         required_limits: adapter.limits(),
+        required_features: adapter.features() & wgpu::Features::TEXTURE_COMPRESSION_BC,
         ..Default::default()
     }))
     .expect("a device");

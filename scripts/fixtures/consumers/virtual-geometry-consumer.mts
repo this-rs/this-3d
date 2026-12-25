@@ -63,7 +63,7 @@ assert.throws(() => small.draw(encoder, {...view, bounced: true}, {}), /`rooms.n
 small.dispose();
 // With a picture on it, out of a source of one's own: of twelve pages the last one is asked for at once, for it has all its small levels. It
 // hangs as soon as it is here, and each frame says which others it looks at.
-const shelf = shelfOf([512, 256]), pages: number[] = [], bark: Pictures = {pictures: [{...shelf, beyond: ['again', 'mirrored'], first: 0, mean: [90, 70, 50, 0]}], page(which) { pages.push(which); return new Uint8Array(4 * 432 * 144); }};
+const shelf = shelfOf([512, 256]), pages: number[] = [], bark: Pictures = {pictures: [{...shelf, beyond: ['again', 'mirrored'], first: 0, mean: [90, 70, 50, 0]}], page(which) { pages.push(which); return new Uint8Array(new Uint32Array([256 << 16, 0, 0, 0, 0, 0]).buffer); }};
 assert.deepEqual([shelf.pages.length, shelf.large, shelf.levels], [12, 3, 10]);
 const dressed = createVirtualGeometry(device, {surfaces: [file()], format: 'rgba8unorm', pictures: bark, rooms: {leaves: 16}});
 await dressed.ready();
@@ -72,7 +72,7 @@ assert.throws(() => dressed.make([{picture: 1}]), /none of number 1/);
 await new Promise(done => setTimeout(done));
 const until = asked.length;
 dressed.draw(encoder, view, {});
-assert.deepEqual([pages, asked.slice(until).filter(step => /^pictures/.test(step)), (await dressed.tell()).pictures, dressed.lost], [[11], ['pictures, hang: 18 × 18', 'pictures, ask: 20 × 12'], {hanging: 1, waiting: 0, lacking: 0, coarser: 1}, []]);
+assert.deepEqual([pages, asked.slice(until).filter(step => /^pictures/.test(step)), (await dressed.tell()).pictures, dressed.lost], [[11], ['pictures, hang: 5 × 1', 'pictures, hang: 6 × 6', 'pictures, ask: 20 × 12'], {hanging: 1, waiting: 0, lacking: 0, coarser: 1}, []]);
 await assert.rejects(openPictures(new Uint8Array(40)), /no file of pictures/);
 dressed.dispose();
 // First thing has moved in the host buffer: compare the previous matrix to the last encoded frame, not the last stand.

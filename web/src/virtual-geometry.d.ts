@@ -146,12 +146,11 @@ export interface Picture extends Shelf {
 }
 /**
  * Pictures that lie on surfaces, of any size and as many as one likes, told by pages: only those are asked for that somebody looks at. A
- * page is three sheets of 144 by 144 texels side by side, as an `ImageBitmap`, which is closed once it hangs, or as the bytes of its
- * texels, four for each.
+ * page is its bytes as `docs/virtual-geometry.md` has them, which the graphics processor opens by itself.
  */
 export interface Pictures {
   readonly pictures: readonly Picture[];
-  page(which: number): Promise<object | Uint8Array> | object | Uint8Array;
+  page(which: number): Promise<Uint8Array> | Uint8Array;
 }
 /**
  * Pictures out of a file that the command `clusters` wrote: at an address, of which only the parts are read that are looked at, if whoever
@@ -197,8 +196,8 @@ export interface Rooms {
    */
   near?: number;
   /**
-   * Pages of pictures that hang at once, 0.23 MB each (default 676 with `pictures`, and 1,024 at the most). Where more are looked at, all are
-   * looked at more coarsely.
+   * Pages of pictures that hang at once, by forty-nines, and 6,223 at the most. With `pictures` there are 1,470 if the device has the feature
+   * `texture-compression-bc`, by which one takes 67 KB; and otherwise 490 of 177 KB. Where more are looked at, all are looked at more coarsely.
    */
   leaves?: number;
 }

@@ -2,9 +2,10 @@
 
 @group(1) @binding(11) var<storage, read> leaves: array<u32>;
 @group(1) @binding(12) var colors: texture_2d_array<f32>;
-@group(1) @binding(13) var bumps: texture_2d_array<f32>;
-@group(1) @binding(14) var hollows: texture_2d_array<f32>;
-@group(1) @binding(15) var levels: sampler;
+@group(1) @binding(13) var leans: texture_2d_array<f32>;
+@group(1) @binding(14) var grains: texture_2d_array<f32>;
+@group(1) @binding(15) var hollows: texture_2d_array<f32>;
+@group(1) @binding(16) var levels: sampler;
 
 struct Dressed {
   matter: Matter,
@@ -14,11 +15,24 @@ struct Dressed {
   agree: f32,
   hollow: f32,
 }
-// Which way a place leans, as long as the bumps agree there: of such ways there is a mean. And how rough it is.
-fn bump_of(told: vec4<f32>) -> vec4<f32> {
-  let n = told.xy * 2.0 - 1.0;
-  return vec4<f32>(vec3<f32>(n, sqrt(max(1.0 - dot(n, n), 0.0))) * told.z, told.w);
+// A look at a page: its colour and how much of a metal it is; which way it leans, as long as the bumps agree there, for of such ways there is
+// a mean; and how rough it is.
+struct Look {
+  color: vec4<f32>,
+  bump: vec4<f32>,
 }
+fn look_at(square: Square, at: vec2<f32>) -> Look {
+  // None goes beyond the page: there another one hangs.
+  let own = on_sheet(square, clamp(at, vec2<f32>(1.0), vec2<f32>(LEAF_WIDE - 1.0)));
+  let n = textureSampleLevel(leans, levels, own, square.layer, 0.0).xy * 2.0 - 1.0;
+  let grain = textureSampleLevel(grains, levels, own, square.layer, 0.0).xy;
+  let way = vec3<f32>(n, sqrt(max(1.0 - dot(n, n), 0.0)));
+  return Look(textureSampleLevel(colors, levels, own, square.layer, 0.0), vec4<f32>(way * (1.0 - grain.y * grain.y), grain.x));
+}
+// How far one look is from the next at the most, in texels: what lies between two of them counts as much as what they are at.
+const APART_ = 0.9;
+// How many looks there are at once of a picture that is told from many frames; one more where the patch is long.
+const LOOKS = 1u;
 fn dressed(plain: Matter, laid: Laid, pixel: vec2<u32>) -> Dressed {
   var out = Dressed(plain, vec3<f32>(0.0, 0.0, 1.0), 1.0, 1.0);
   if (!is_dressed(plain.sides)) {
@@ -41,9 +55,7 @@ fn dressed(plain: Matter, laid: Laid, pixel: vec2<u32>) -> Dressed {
     out.matter.metal *= mean.a;
     return out;
   }
-  // Four to a layer, two by two.
-  let layer = (held - 1u) >> 2u;
-  let corner = vec2<f32>(vec2<u32>(held - 1u, (held - 1u) >> 1u) & vec2<u32>(1u)) * LEAF_WIDE;
+  let square = square_of(held);
   // The patch that the pixel shows, in texels of this level: which way it is the longer, how long and how wide.
   let texels = here.way * max(sides.size * exp2(-f32(level)), vec2<f32>(1.0));
   let dx = laid.right * texels;
@@ -51,31 +63,38 @@ fn dressed(plain: Matter, laid: Laid, pixel: vec2<u32>) -> Dressed {
   let longer = select(dy, dx, dot(dx, dx) >= dot(dy, dy));
   let long = max(length(longer), 1e-9);
   let narrow = abs(dx.x * dy.y - dx.y * dy.x) / long;
-  let wide = max(narrow, long / MOST_ALONG);
-  // Two looks across it, and along it twice as many as it is longer than wide, each a part of the patch wide: one between two texels of a
-  // level is not the mean of what the pixel shows. None goes beyond the page: there another one hangs.
-  let many = u32(clamp(ceil(long / wide - 0.01), 1.0, MOST_ALONG));
-  let step = longer / f32(2u * many);
-  let aside = 0.25 * narrow * vec2<f32>(-longer.y, longer.x) / long;
-  let blur = log2(max(view.limits.y * wide, 1.0));
-  var color = vec4<f32>(0.0);
-  var bump = vec4<f32>(0.0);
-  // Of a picture that is told from many frames each one takes a look out of four, beside those of the pixels around: that comes to the same.
-  let some = select(1u, 4u, (view.flags & STEADY) != 0u);
-  for (var k = (pixel.x + 2u * pixel.y + view.count) % some; k < 4u * many; k += some) {
-    let off = step * (f32(k >> 1u) + 0.5 - f32(many)) + select(-aside, aside, (k & 1u) != 0u);
-    let at = (corner + clamp(spot.at + off, vec2<f32>(1.0), vec2<f32>(LEAF_WIDE - 1.0))) / (2.0 * LEAF_WIDE);
-    color += textureSampleLevel(colors, levels, at, layer, blur);
-    bump += bump_of(textureSampleLevel(bumps, levels, at, layer, blur));
+  var sum = Look(vec4<f32>(0.0), vec4<f32>(0.0));
+  var many = 1u;
+  if ((view.flags & STEADY) != 0u) {
+    // Each frame is put aside by another part of a pixel: so one look comes to the whole patch in time. The others are as far from it and from
+    // one another as they can be within the pixel, that has no end: what goes out on one side of it comes in on the other.
+    many = select(LOOKS, LOOKS + 1u, long > 3.0 * max(narrow, 1.0));
+    let goes = sign(beside_pixel(pixel)) * vec2<f32>(1.0, -1.0);
+    let place = 0.5 - view.aside.xy;
+    for (var k = 0u; k < many; k++) {
+      let put = fract(place + f32(k) * vec2<f32>(1.0, f32(many - 1u)) / f32(many)) - place;
+      let one = look_at(square, spot.at + dx * (goes.x * put.x) + dy * (goes.y * put.y));
+      sum = Look(sum.color + one.color, sum.bump + one.bump);
+    }
+  } else {
+    let across = u32(clamp(ceil(narrow / APART_), 2.0, 4.0));
+    let along = u32(clamp(ceil(long / APART_), 2.0, 4.0 * MOST_ALONG));
+    let aside = narrow * vec2<f32>(-longer.y, longer.x) / long;
+    many = across * along;
+    for (var k = 0u; k < many; k++) {
+      let step = (vec2<f32>(vec2<u32>(k % along, k / along)) + 0.5) / vec2<f32>(vec2<u32>(along, across)) - 0.5;
+      let one = look_at(square, spot.at + longer * step.x + aside * step.y);
+      sum = Look(sum.color + one.color, sum.bump + one.bump);
+    }
   }
-  color *= f32(some) / f32(4u * many);
-  bump *= f32(some) / f32(4u * many);
+  let color = sum.color / f32(many);
+  let bump = sum.bump / f32(many);
   out.matter.color *= color.rgb;
   out.matter.metal *= color.a;
   out.matter.roughness *= bump.a;
   out.agree = min(length(bump.xyz), 1.0);
   out.lean = bump.xyz / max(out.agree, 1e-6);
-  out.hollow = textureSampleLevel(hollows, levels, (corner + spot.at) / (2.0 * LEAF_WIDE), layer, 0.0).x;
+  out.hollow = textureSampleLevel(hollows, levels, on_sheet(square, spot.at), square.layer, 0.0).x;
   return out;
 }
 // Which way the picture goes at a corner of a cluster, from its left to its right, where a file says so: bumps that were made of a finer

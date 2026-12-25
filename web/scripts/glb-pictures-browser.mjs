@@ -46,9 +46,9 @@ async function draw({matters, center, radius, size, FINE, error}) {
   const eyes = [[0.3, 0.25, 1], [-0.9, 0.4, 0.5], [0.2, 1, -0.7]].map(way => center.map((c, k) => c + way[k] / Math.hypot(...way) * radius * 3.1)), at = center, near = radius / 50;
   const adapter = await navigator.gpu?.requestAdapter({powerPreference: 'high-performance'});
   if (!adapter) return {errors: ['this browser has no graphics processor to give']};
-  const {maxStorageBufferBindingSize, maxBufferSize} = adapter.limits, {vendor, architecture, description} = adapter.info, device = await adapter.requestDevice({requiredLimits: {maxStorageBufferBindingSize, maxBufferSize}});
+  const {maxStorageBufferBindingSize, maxBufferSize} = adapter.limits, {vendor, architecture, description} = adapter.info, device = await adapter.requestDevice({requiredLimits: {maxStorageBufferBindingSize, maxBufferSize}, requiredFeatures: ['texture-compression-bc'].filter(name => adapter.features.has(name))});
   device.addEventListener('uncapturederror', event => errors.push(event.error.message));
-  const drawing = createVirtualGeometry(device, {surfaces: [await (await fetch('/real.clus')).arrayBuffer()], format: 'rgba8unorm', pictures: await openPictures('/real.pics'), rooms: {leaves: 400}});
+  const drawing = createVirtualGeometry(device, {surfaces: [await (await fetch('/real.clus')).arrayBuffer()], format: 'rgba8unorm', pictures: await openPictures('/real.pics'), rooms: {leaves: 392}});
   await drawing.ready();
   drawing.stand([{surface: 0, rows: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]}]);
   drawing.make(matters);

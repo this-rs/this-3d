@@ -41,7 +41,7 @@ const lamps = Array.from({length: 40}, (_, k) => ({position: [chance(-26, 26), c
   intensity: 30, distance: chance(4, 8), castsShadow: k > 0, radius: k % 4 ? 0 : 0.2, ...k % 3 === 0 && {direction: [chance(-0.5, 0.5), -1, chance(-0.5, 0.5)], angle: 50, penumbra: 0.5}}));
 // As much room as every view needs at once, seen from high above as well: with less, some pages of the shadows wait for the next frame, and
 // which goes by chance.
-const scene = {width: SIZE[0], height: SIZE[1], rooms: {clusters: 1 << 19, near: 1 << 13, leaves: 400}, pictures: 'ground.pics', files: ['stone.clus', 'ground.clus'], things, matters, lamps, light: lights, 
+const scene = {width: SIZE[0], height: SIZE[1], rooms: {clusters: 1 << 19, near: 1 << 13, leaves: 392}, pictures: 'ground.pics', files: ['stone.clus', 'ground.clus'], things, matters, lamps, light: lights, 
   views: looks.map(look => virtualView(look, ...SIZE)).flatMap(view => [{...view, fast: false, calm: true}, view])};
 // And walks, of which each frame goes on from the one before; in the last one light goes on from what it falls on. The pages of the pictures
 // hang there before one begins, at both ends of it: when each of them comes goes by chance.
@@ -83,7 +83,7 @@ async function draw(scene) {
   const adapter = await navigator.gpu?.requestAdapter({powerPreference: 'high-performance'});
   if (!adapter) return {errors: ['this browser has no graphics processor to give']};
   const {maxStorageBufferBindingSize, maxBufferSize, maxStorageBuffersPerShaderStage} = adapter.limits, {vendor, architecture, description} = adapter.info;
-  const device = await adapter.requestDevice({requiredLimits: {maxStorageBufferBindingSize, maxBufferSize, maxStorageBuffersPerShaderStage}});
+  const device = await adapter.requestDevice({requiredLimits: {maxStorageBufferBindingSize, maxBufferSize, maxStorageBuffersPerShaderStage}, requiredFeatures: ['texture-compression-bc'].filter(name => adapter.features.has(name))});
   device.addEventListener('uncapturederror', event => errors.push(event.error.message));
   const file = async name => (await fetch('/' + name)).arrayBuffer(), {width, height} = scene;
   const drawing = createVirtualGeometry(device, {surfaces: await Promise.all(scene.files.map(file)), format: 'rgba8unorm', rooms: scene.rooms,

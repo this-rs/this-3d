@@ -1,5 +1,6 @@
 //! Pictures of any size that lie on a surface, cut into pages: a view asks for those that its pixels look at, as finely as they look at
 //! them, and for nothing else. See `docs/virtual-geometry.md`.
+use crate::waves::{self, Told};
 use std::io::{self, Seek, SeekFrom, Write};
 
 /// How many texels of a page are its own, across and down; how many more there are on each side of them, for whoever looks between two
@@ -7,9 +8,6 @@ use std::io::{self, Seek, SeekFrom, Write};
 pub const OWN: u32 = 128;
 pub const RIM: u32 = 8;
 pub const WIDE: u32 = OWN + 2 * RIM;
-/// What a page tells of its texels, one beside the other: their colour; which way they lean and how rough they are; and how much of a
-/// metal they are, how much of the light from all around gets to them, and how far the bumps agree that are too small for them.
-pub const SHEETS: u32 = 3;
 /// The largest level that lies on one page with all those that are smaller, and where each of them begins there, with its rim.
 pub const SMALL: u32 = 64;
 pub const NOOKS: [[u32; 2]; 7] = [
@@ -287,42 +285,42 @@ fn in_rows<T: Send>(
     });
 }
 
-/// How a page is written down.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Written {
-    /// As a JPEG of this quality, up to 100, with every colour as fine as the light.
-    Jpeg(u8),
-    /// As a PNG: to the last bit, and some five times as long.
-    Png,
-}
 #[derive(Clone, Copy, Debug)]
 pub struct Options {
-    pub written: Written,
+    /// How near a page is to what it was, up to 100, where nothing of it is lost that one could see on any screen.
+    pub quality: f32,
     /// How many work at once; 0 is as many as there are processors.
     pub threads: usize,
+}
+impl Options {
+    /// How coarse the numbers are that a page is told by.
+    fn step(&self) -> f32 {
+        0.4 * (100. - self.quality.clamp(1., 100.))
+    }
 }
 impl Default for Options {
     fn default() -> Self {
         Self {
-            written: Written::Jpeg(95),
+            quality: 90.,
             threads: 0,
         }
     }
 }
 
-/// The three sheets of a page, side by side, three bytes for each texel.
-const ACROSS: usize = (SHEETS * WIDE) as usize;
-fn put(page: &mut [[u8; 3]], x: u32, y: u32, texel: Texel) {
+/// What a page tells of a texel.
+fn told(texel: Texel) -> Told {
     let [r, g, b, metal, hollow, slopes, u, v, out] = texel;
     let long = (u * u + v * v + out * out).sqrt();
-    let lean = |x: f32| byte(if long > 1e-6 { x / long } else { 0. } * 0.5 + 0.5);
-    let at = |sheet: u32| y as usize * ACROSS + (sheet * WIDE + x) as usize;
-    page[at(0)] = [r, g, b].map(|x| byte(told_of(x)));
-    page[at(1)] = [lean(u), lean(v), byte(slopes.max(0.).powf(0.25))];
-    page[at(2)] = [byte(metal), byte(hollow), byte(long)];
+    let lean = |x: f32| if long > 1e-6 { x / long } else { 0. } * 0.5 + 0.5;
+    let rough = slopes.max(0.).sqrt().sqrt();
+    // How far the bumps spread that are too small for it: as a root, for a little of it is much where all is smooth.
+    let spread = (1. - long).max(0.).sqrt();
+    let [r, g, b] = [r, g, b].map(told_of);
+    let all = [r, g, b, metal, lean(u), lean(v), rough, spread, hollow];
+    all.map(|x| x.clamp(0., 1.) * 255.)
 }
-fn page_of(level: &Level, size: [u32; 2], beyond: [Beyond; 2], page: [u32; 2]) -> Vec<[u8; 3]> {
-    let mut all = vec![[0; 3]; ACROSS * WIDE as usize];
+fn page_of(level: &Level, size: [u32; 2], beyond: [Beyond; 2], page: [u32; 2]) -> Vec<Told> {
+    let mut all = vec![[0.; waves::PLANES]; (WIDE * WIDE) as usize];
     fill(
         &mut all,
         level,
@@ -336,7 +334,7 @@ fn page_of(level: &Level, size: [u32; 2], beyond: [Beyond; 2], page: [u32; 2]) -
 }
 /// Texels of a level, from `first` on, on a part of a page that is so many wide with its rim.
 fn fill(
-    all: &mut [[u8; 3]],
+    all: &mut [Told],
     level: &Level,
     size: [u32; 2],
     beyond: [Beyond; 2],
@@ -349,66 +347,9 @@ fn fill(
     };
     for y in 0..wide {
         for x in 0..wide {
-            put(all, to[0] + x, to[1] + y, level.texel(at(0, x), at(1, y)));
+            all[((to[1] + y) * WIDE + to[0] + x) as usize] = told(level.texel(at(0, x), at(1, y)));
         }
     }
-}
-
-fn written(page: &[[u8; 3]], how: Written) -> io::Result<Vec<u8>> {
-    let mut to = Vec::new();
-    let bytes = page.as_flattened();
-    match how {
-        Written::Jpeg(quality) => {
-            let mut own = jpeg_encoder::Encoder::new(&mut to, quality.clamp(1, 100));
-            own.set_sampling_factor(jpeg_encoder::SamplingFactor::R_4_4_4);
-            own.encode(
-                bytes,
-                ACROSS as u16,
-                WIDE as u16,
-                jpeg_encoder::ColorType::Rgb,
-            )
-            .map_err(io::Error::other)?;
-        }
-        Written::Png => {
-            let mut own = png::Encoder::new(&mut to, ACROSS as u32, WIDE);
-            own.set_color(png::ColorType::Rgb);
-            own.set_depth(png::BitDepth::Eight);
-            let mut own = own.write_header().map_err(io::Error::other)?;
-            own.write_image_data(bytes).map_err(io::Error::other)?;
-        }
-    }
-    Ok(to)
-}
-/// What is on a page: four bytes for each texel, the last of them 255, row after row of the three sheets side by side.
-pub fn opened(page: &[u8]) -> Result<Vec<u8>, String> {
-    let wrong =
-        |[x, y]: [usize; 2]| format!("a page is {ACROSS} by {WIDE} texels, and not {x} by {y}");
-    let good = |size: [usize; 2]| size == [ACROSS, WIDE as usize];
-    let four = |all: &[u8]| -> Vec<u8> {
-        (all.as_chunks::<3>().0.iter())
-            .flat_map(|&[r, g, b]| [r, g, b, 255])
-            .collect()
-    };
-    if page.starts_with(b"\x89PNG") {
-        let read = png::Decoder::new(io::Cursor::new(page)).read_info();
-        let mut read = read.map_err(|error| error.to_string())?;
-        let size = [read.info().width as usize, read.info().height as usize];
-        if !good(size) || read.output_color_type() != (png::ColorType::Rgb, png::BitDepth::Eight) {
-            return Err(wrong(size));
-        }
-        let mut all = vec![0; 3 * ACROSS * WIDE as usize];
-        read.next_frame(&mut all)
-            .map_err(|error| error.to_string())?;
-        return Ok(four(&all));
-    }
-    let mut read =
-        zune_jpeg::JpegDecoder::new(zune_jpeg::zune_core::bytestream::ZCursor::new(page));
-    let all = read.decode().map_err(|error| error.to_string())?;
-    let size = read.dimensions().map_or([0; 2], |(x, y)| [x, y]);
-    if !good(size) || all.len() != 3 * size[0] * size[1] {
-        return Err(wrong(size));
-    }
-    Ok(four(&all))
 }
 
 /// What came of it.
@@ -463,24 +404,21 @@ pub fn cut(
             let mut from = 0;
             while from < wide * high {
                 let many = (wide * high - from).min(32 * threads as u32);
-                let mut some: Vec<io::Result<Vec<u8>>> =
-                    (0..many).map(|_| Ok(Vec::new())).collect();
+                let mut some = vec![Vec::new(); many as usize];
                 in_rows(&mut some, 1, threads, |i, one| {
                     let which = from + i as u32;
-                    one[0] = written(
-                        &page_of(&level, size, own.beyond, [which % wide, which / wide]),
-                        options.written,
-                    );
+                    let page = page_of(&level, size, own.beyond, [which % wide, which / wide]);
+                    one[0] = waves::written(&page, options.step());
                 });
                 for one in some {
-                    lay(to, &mut at, &mut pages, &one?)?;
+                    lay(to, &mut at, &mut pages, &one)?;
                 }
                 from += many;
             }
             level = level.halved(size, threads);
         }
         // And all that are small on one.
-        let mut all = vec![[0; 3]; ACROSS * WIDE as usize];
+        let mut all = vec![told(level.texel(0, 0)); (WIDE * WIDE) as usize];
         for k in shelf.large()..shelf.levels() {
             let (size, small) = (shelf.size_of(k), shelf.levels() - 1 - k);
             let nook = NOOKS[(SMALL.ilog2() - small) as usize];
@@ -499,7 +437,12 @@ pub fn cut(
             }
             level = level.halved(size, 1);
         }
-        lay(to, &mut at, &mut pages, &written(&all, options.written)?)?;
+        lay(
+            to,
+            &mut at,
+            &mut pages,
+            &waves::written(&all, options.step()),
+        )?;
     }
     head[..HEAD].copy_from_slice(&[
         MAGIC,
@@ -539,9 +482,7 @@ fn lay(
     pages.push(u32::try_from(*at / 4).map_err(|_| Refused::TooMany)?);
     pages.push(own.len() as u32);
     to.write_all(own)?;
-    let more = own.len().next_multiple_of(4) - own.len();
-    to.write_all(&[0; 3][..more])?;
-    *at += (own.len() + more) as u64;
+    *at += own.len() as u64;
     Ok(())
 }
 #[derive(Debug)]
