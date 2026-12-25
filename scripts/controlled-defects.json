@@ -26245,6 +26245,48 @@
    ]
   },
   {
+   "id": "bitmap-mip-footprint-ignored",
+   "issue": 381,
+   "why": "A receding checkerboard always samples the base level regardless of the projected footprint.",
+   "file": "crates/optics/src/texture/mipmap.rs",
+   "find": "self.at(uv.x, uv.y, radii[0].max(radii[1]))",
+   "replace": "self.at(uv.x, uv.y, 1.)",
+   "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "cpu_primary_mip_"
+   ],
+   "fails": [
+    "cpu_primary_mip_renderer_checkerboard_at_real_camera_footprint"
+   ]
+  },
+  {
+   "id": "bitmap-mip-retained-budget-ignored",
+   "issue": 381,
+   "why": "The pyramid always gets the maximum allowed bytes even when the caller supplied a smaller budget.",
+   "file": "crates/optics/src/static_assets.rs",
+   "find": "MipPyramid::build(base, retained_mip_budget_bytes)?",
+   "replace": "MipPyramid::build(base, 64 * 1024 * 1024)?",
+   "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "cpu_primary_mip_"
+   ],
+   "fails": [
+    "cpu_primary_mip_npot_budget_refusals_and_transaction"
+   ]
+  },
+  {
    "id": "bitmap-base-not-linear",
    "issue": 381,
    "why": "A colour byte is treated as linear, although the GLB gives sRGB.",
