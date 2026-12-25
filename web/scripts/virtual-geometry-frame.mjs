@@ -104,10 +104,10 @@ passes.push(
     {program: 'choose_near', indirect: nearClusters, binds: {0: lists_, 1: nearClusters, 2: lumps, 4: near}}]},
   {name: 'near, unfold', if: 'near', compute: [{program: 'unfold', indirect: lumps, binds: {0: near, 1: lumps, 2: matters}}]},
   {name: 'light, follow', if: 'bounced', compute: [
-    {program: 'leave', times: 'tiles', by: 8, binds: {0: drawn_, 1: {texture: 'seen'}, 2: {texture: 'depth'}, 3: glow}},
+    {program: 'leave', times: 'tiles', by: 8, binds: {0: drawn_, 1: {texture: 'seen'}, 2: {texture: 'depth'}, 3: glow, 4: cells}},
+    {program: 'set_walks', times: 'tiles', by: 8, binds: {0: near, 4: glow, 5: cells}},
     {program: 'follow', groups: [64], binds: {0: near, 4: glow, 5: cells, 6: met}},
     {program: 'back', indirect: met, binds: {0: near, 1: book, 2: atlas, 3: lamps, 4: glow, 5: cells}},
-    {program: 'tell_ways', times: 'tiles', by: 8, binds: {0: glow}},
     {program: 'settle_cells', groups: [1024], binds: {4: glow, 5: cells}}]},
   {name: 'light, settle', if: 'bounced', compute: ['go_on_from', 'smooth_one', 'smooth_two', 'smooth_four'].map(program => ({program, times: 'tiles', by: 8, binds: {0: glow}}))},
   {name: 'shade', render: {program: 'shade', corners: 3, binds: {0: drawn_, 1: {texture: 'seen'}, 2: {buffer: 'table'},
@@ -130,7 +130,7 @@ const sheets = {shadows: {format: 'r32uint', wide: 128, across: 32, each: 'pages
 /** Buffers that are the same whatever is drawn, or go by one of `rooms`: how many words, or how many for each and how many before them. */
 const buffers = {book: {words: 55320}, pages: {words: 28672}, atlas: {words: 16384, each: 'pages'}, casts: {words: 20, each: 'casts'},
   lamps: {words: 14440, each: 'lamps', head: 16}, near: {words: 624, each: 'near', head: 236608},
-  glow: {words: 4851716, if: 'near'}, cells: {words: 724996, if: 'near'}};
+  glow: {words: 4917252, if: 'near'}, cells: {words: 733188, if: 'near'}};
 
 /**
  * Of the light that falls along the view on facets that reflect it all, by their roughness and by the slant of the view: the
@@ -187,11 +187,11 @@ export const frame = {
       program('sun.wgsl lamps.wgsl down.wgsl cast.wgsl', name === 'descend_cast' ? 'descend' : name, Object.fromEntries(keys.map(key => [key, key === 1 || key === 6 ? 'read' : 'write'])))])),
     ...Object.fromEntries(Object.entries({begin_near: [4], stand_near: [0, 2, 4], descend_near: [0, 1, 2, 3, 4], choose_near: [0, 1, 2, 4]}).map(([name, keys]) => [name,
       {...program('near.wgsl down.wgsl gather.wgsl', name === 'descend_near' ? 'descend' : name, Object.fromEntries(keys.map(key => [key, key === 1 ? 'read' : 'write']))), room: 'near'}])),
-    leave: {...program('glow.wgsl leave.wgsl', 'leave', {0: 'read', 1: 'numbers', 2: 'depth', 3: 'write'}), room: 'near'},
-    follow: {...program('near.wgsl meet.wgsl glow.wgsl cells.wgsl follow.wgsl', 'follow', {0: 'read', 4: 'write', 5: 'write', 6: 'write'}), room: 'near'},
-    back: {...program('sun.wgsl lamps.wgsl near.wgsl meet.wgsl glow.wgsl cells.wgsl back.wgsl', 'back', {0: 'read', 1: 'write', 2: 'read', 3: 'write', 4: 'write', 5: 'write'}), room: 'near'},
-    tell_ways: {...program('glow.wgsl guide.wgsl', 'tell_ways', {0: 'write'}), room: 'near'},
-    settle_cells: {...program('near.wgsl glow.wgsl cells.wgsl forget.wgsl', 'settle_cells', {4: 'write', 5: 'write'}), room: 'near'},
+    leave: {...program('glow.wgsl guide.wgsl leave.wgsl', 'leave', {0: 'read', 1: 'numbers', 2: 'depth', 3: 'write', 4: 'write'}), room: 'near'},
+    set_walks: {...program('near.wgsl glow.wgsl guide.wgsl cells.wgsl walk.wgsl', 'set_walks', {0: 'read', 4: 'write', 5: 'write'}), room: 'near'},
+    follow: {...program('near.wgsl meet.wgsl glow.wgsl guide.wgsl cells.wgsl follow.wgsl', 'follow', {0: 'read', 4: 'write', 5: 'write', 6: 'write'}), room: 'near'},
+    back: {...program('sun.wgsl lamps.wgsl near.wgsl meet.wgsl glow.wgsl guide.wgsl cells.wgsl back.wgsl', 'back', {0: 'read', 1: 'write', 2: 'read', 3: 'write', 4: 'write', 5: 'write'}), room: 'near'},
+    settle_cells: {...program('near.wgsl glow.wgsl guide.wgsl cells.wgsl forget.wgsl', 'settle_cells', {4: 'write', 5: 'write'}), room: 'near'},
     ...Object.fromEntries(['go_on_from', 'smooth_one', 'smooth_two', 'smooth_four'].map(name => [name, {...program('glow.wgsl settle.wgsl', name, {0: 'write'}), room: 'near'}])),
     unfold: {...program('near.wgsl unfold.wgsl', 'unfold', {0: 'write', 1: 'read', 2: 'read'}), room: 'near'},
     scrub: program('sun.wgsl burn.wgsl', 'scrub', {2: 'read', 3: 'write'}),

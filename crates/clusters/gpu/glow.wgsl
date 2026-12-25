@@ -37,17 +37,12 @@ const MET_AT = 4392964u;
 const MET = 4u;
 const MET_NOBODY = 0xffffffffu;
 const MET_INSIDE = 0xfffffffeu;
-const GAVE_UP = 0xfffffffdu;
-// And of each block of eight by four tiles from where light came of late: for each of so many ways into the world how bright it is there,
-// and from how many that is known; and then how much each of these ways is worth going, two to a word.
+// And of each part of the world that ways set out from, from where light came there of late: for each of so many ways into the world how
+// bright it is, by the square, and from how many that is known.
 const GUIDE_AT = 4655108u;
-const GUIDE = 96u;
-const WORTH = 64u;
+const GUIDES_ROOM = 4096u;
+const GUIDE = 64u;
 const SIDE = 8u;
-fn guide_of(t: vec2<u32>) -> u32 {
-  let across = (view.tiles.x + 7u) / 8u;
-  return GUIDE_AT + GUIDE * min(t.y / 4u * across + t.x / 8u, BLOCKS_ROOM - 1u);
-}
 // All ways there are, on a square of so many fields across and down, each as wide as any other (Clarberg 2008): where one lies on it,
 // and which one lies in the middle of a field, or at some other place in it.
 fn field_of(way: vec3<f32>) -> u32 {
