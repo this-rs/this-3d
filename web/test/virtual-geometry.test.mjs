@@ -181,7 +181,7 @@ test('pages that have come are opened and hung where there is room, some at once
     assert.deepEqual(hung, [[16, square(64), 0xffffffff], [17, square(65), 0xffffffff]]);
     assert.deepEqual([gallery.told().hanging, gallery.told().waiting, gallery.crowded], [66, 0, false]);
     // More than there is room for: all is asked for more coarsely, and nothing that somebody looks at is taken down.
-    const gone = [], down = () => { gone.push(...loaded(wrote).map(own => own[4]).filter(own => own !== 0xffffffff)); };
+    const gone = [], came = [], down = () => { for (const [, , which, , old] of loaded(wrote)) { came.push(which); if (old !== 0xffffffff) gone.push(old); } };
     looked.fill(0xffffffff);
     for (let k = 0; k < 4; k++) { await draw(); down(); }
     assert.ok(gallery.crowded && gallery.finer > 0.4 * 2, String(gallery.finer));
@@ -189,9 +189,9 @@ test('pages that have come are opened and hung where there is room, some at once
     // Nobody looks at those any more, but at three that are long: they take the place of others, and never that of a last page.
     looked.fill(0);
     for (const k of [0, 1, 2]) looked[later + k >> 5] |= 1 << (later + k & 31);
-    asked.length = 0;
+    came.length = 0;
     for (let k = 0; k < 40; k++) { await draw(); down(); }
-    assert.deepEqual([asked.toSorted((a, b) => a - b), gone.length, gone.filter(which => which % many === many - 1)], [[0, 1, 2].map(k => later + k), 3, []]);
+    assert.deepEqual([came.toSorted((a, b) => a - b), gone.length, gone.filter(which => which % many === many - 1)], [[0, 1, 2].map(k => later + k), 3, []]);
     gallery.dispose();
   } finally { for (const [name, own] of before) if (own === undefined) delete globalThis[name]; else globalThis[name] = own; }
 });
@@ -215,7 +215,7 @@ test('in a frame no more pages are hung than there is room for on their way, and
     // As fine as it should be all are too many, and a little more coarsely next to none.
     const turned = [];
     let last = gallery.finer;
-    for (let k = 0; k < 1200; k++) {
+    for (let k = 0; k < 4000; k++) {
       looked.fill(gallery.finer < 0.5 ? 0xffffffff : 0);
       looked[0] |= 1;
       await draw();
@@ -224,6 +224,62 @@ test('in a frame no more pages are hung than there is room for on their way, and
     }
     const waits = turned.slice(1).map((at, k) => at - turned[k]).filter(own => own > 40);
     assert.ok(waits.length >= 3 && waits.every((own, k) => k === 0 || own > 1.8 * waits[k - 1]), JSON.stringify(turned));
+    gallery.dispose();
+  } finally { for (const [name, own] of before) if (own === undefined) delete globalThis[name]; else globalThis[name] = own; }
+});
+
+test('where one sees another place altogether all of it is there some frames later, and no more is asked for at once than comes soon', async () => {
+  const names = {GPUBufferUsage: {STORAGE: 128, COPY_DST: 8, UNIFORM: 64, MAP_READ: 1}, GPUMapMode: {READ: 1}}, before = Object.keys(names).map(name => [name, globalThis[name]]);
+  Object.assign(globalThis, names);
+  try {
+    // 48 pictures of 2048 x 2048 on 1,470 squares. One place shows sixteen of them, the next one others, as finely as all is told.
+    const shelf = shelfOf([2048, 2048]), many = shelf.pages.length, pictures = Array.from({length: 48}, (_, k) => ({...shelf, beyond: ['again', 'again'], first: k * many, mean: [0, 0, 0, 0]}));
+    const looked = new Uint32Array(Math.ceil(48 * many / 32)), page = new Uint8Array(new Uint32Array(6).fill(256 << 16, 0, 1).buffer);
+    const device = {queue: {writeBuffer() {}}, createBindGroup: own => own, createBuffer: own => ({...own, destroy() {}, mapAsync: async () => {}, unmap() {}, getMappedRange: () => looked.buffer.slice(0)})};
+    const encoder = {beginComputePass: () => ({setBindGroup() {}, setPipeline() {}, dispatchWorkgroups() {}, end() {}}), copyBufferToBuffer() {}, clearBuffer() {}, copyBufferToTexture() {}};
+    let count = 0, takes = 0, away = 0, most = 0;
+    const coming = [], source = {pictures, page: () => { away++; most = Math.max(most, away); return new Promise(good => { coming.push([count + takes, good]); }); }};
+    const gallery = createGallery(device, {hang: frame.hang, how: frame.hang.pressed, wall: {open: {}, lay: {}, sheets: {}, asked: {size: 4 * looked.length}}, squares: 1470, source});
+    const settle = () => new Promise(resolve => { setImmediate(resolve); });
+    const begins = [0, 1, 2, 3].map(level => shelf.pages.findIndex(own => own.level === level));
+    /** Of each of its pictures as many of the 256 pages of the finest as `wide` says and as all is told more coarsely than that; and a quarter of them half as fine. */
+    const look = (first, wide) => {
+      looked.fill(0);
+      const finest = Math.round(256 * wide / Math.max(gallery.finer / 0.4, 1) ** 2);
+      for (let k = first; k < first + 16; k++) for (let level = 0; level < 4; level++) for (let own = 0; own < Math.min(finest >> 2 * level, 256 >> 2 * level); own++) {
+        const which = k * many + begins[level] + own;
+        looked[which >> 5] |= 1 << (which & 31);
+      }
+    };
+    const draw = async (first, wide) => {
+      for (let k = coming.length - 1; k >= 0; k--) if (coming[k][0] <= count) { away--; coming.splice(k, 1)[0][1](page); }
+      await settle();
+      gallery.hang(encoder, 'common', ++count);
+      look(first, wide);
+      gallery.look(encoder, count);
+      await settle();
+    };
+    /** After how many frames nothing lacks that is looked at, and goes on so. */
+    const whole = async (first, wide) => {
+      let last = 0;
+      for (let k = 1; k <= 60; k++) { await draw(first, wide); const {waiting, lacking} = gallery.told(); if (waiting || lacking) last = k; }
+      return last;
+    };
+    await whole(0, 0.2);
+    assert.equal(gallery.finer, Math.fround(0.4), 'there is room for all of it');
+    const fits = [await whole(16, 0.2), await whole(32, 0.2), await whole(0, 0.2)];
+    assert.ok(Math.max(...fits) <= 16, `another place that has room, after ${fits} frames`);
+    // Three times as many as there is room for, and back.
+    const larger = [await whole(16, 0.8), await whole(32, 0.8), await whole(0, 0.2), await whole(16, 0.8)];
+    assert.ok(Math.max(...larger) <= 24 && gallery.finer > 0.45, `one that has none, after ${larger} frames, ${gallery.finer}`);
+    // From far away: at first so many are asked for as if it were near, and then fewer and fewer.
+    takes = 30;
+    most = 0;
+    for (let k = 0; k < 40; k++) await whole(16 * (k % 3), 0.8);
+    most = 0;
+    await whole(0, 0.8);
+    await whole(16, 0.8);
+    assert.ok(most <= 160, `${most} on their way at once`);
     gallery.dispose();
   } finally { for (const [name, own] of before) if (own === undefined) delete globalThis[name]; else globalThis[name] = own; }
 });

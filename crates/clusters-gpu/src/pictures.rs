@@ -109,10 +109,18 @@ pub(super) fn sides(held: &Held) -> u32 {
     wide | high << 4 | beyond[0] << 8 | beyond[1] << 10 | 1 << 16
 }
 
-/// How many pages are on their way at once at the most, and for how many frames one is of use that nobody looks at: each pixel is asked
-/// every sixteen frames, and what it says takes some more to come back.
-const COMING: usize = 384;
+/// How many are on their way at once: as many as come within so many frames, from the fewest to the most of them, and so many at first. More
+/// than that would only stand in the way of those that are asked for next.
+const FEWEST: usize = 128;
+const FIRST: usize = 1024;
+const MOST: usize = 3072;
+const WITHIN: u32 = 8;
+/// For how many frames one that came is of use though nobody looks at it; and for how many it hangs at the least: from then on that is
+/// taken down first which nobody has looked at for the longest.
 const KEPT: u32 = 24;
+const HANGS: u32 = 4;
+/// What share of all that a frame looks at is not there where one sees another place altogether.
+const NEW: f32 = 0.3;
 const NOBODY: u32 = u32::MAX;
 /// How much finer than a pixel is wide they are looked at, as a share of it, while there is room for all pages of it, and how much coarser
 /// at the most where there is not.
@@ -191,11 +199,17 @@ pub(super) struct Gallery {
     torn: Vec<bool>,
     /// Which page hangs on each square, or none.
     squares: Vec<u32>,
-    asks: Option<mpsc::Sender<u32>>,
-    comes: mpsc::Receiver<(u32, Result<Vec<u8>, String>)>,
+    asks: Option<mpsc::Sender<(u32, u32)>>,
+    comes: mpsc::Receiver<(u32, u32, Result<Vec<u8>, String>)>,
     /// Those that have come and wait for a square; and how many are on their way.
     waits: VecDeque<(u32, Vec<u8>)>,
     away: usize,
+    /// Which frame it is; how many may be on their way, by how long those took that came; whether one sees another place than before; and of
+    /// how many looks at it is still to be learnt how fine all may be there.
+    frame: u32,
+    window: usize,
+    elsewhere: bool,
+    moved: u32,
     looks: Vec<Look>,
     /// Pages that could not be read, and why.
     pub(super) lost: Vec<(u32, String)>,
@@ -293,7 +307,7 @@ impl Gallery {
                     .map(|k| own.first + own.shelf.above(k).unwrap_or(own.shelf.pages() - 1))
             })
             .collect();
-        let (asks, asked) = mpsc::channel::<u32>();
+        let (asks, asked) = mpsc::channel::<(u32, u32)>();
         let (told, comes) = mpsc::channel();
         let asked = Arc::new(Mutex::new(asked));
         let threads = std::thread::available_parallelism().map_or(2, |n| n.get().clamp(2, 8));
@@ -301,13 +315,13 @@ impl Gallery {
             let (asked, told, source) = (asked.clone(), told.clone(), source.clone());
             // Each ends when nobody can ask any more.
             std::thread::spawn(move || {
-                while let Ok(which) = { asked.lock().expect("one that asks").recv() } {
+                while let Ok((which, frame)) = { asked.lock().expect("one that asks").recv() } {
                     let page = source.page(which).and_then(|page| {
                         let whole = is_whole(&page);
                         (whole.then_some(page))
                             .ok_or_else(|| format!("page {which}: it is not whole"))
                     });
-                    if told.send((which, page)).is_err() {
+                    if told.send((which, frame, page)).is_err() {
                         break;
                     }
                 }
@@ -345,6 +359,10 @@ impl Gallery {
             comes,
             waits: VecDeque::new(),
             away: 0,
+            frame: 0,
+            window: FIRST,
+            elsewhere: false,
+            moved: 0,
             looks,
             lost: Vec::new(),
             lacking: 0,
@@ -376,7 +394,7 @@ impl Gallery {
         self.coming[which as usize] = true;
         self.away += 1;
         let asks = self.asks.as_ref().expect("somebody who reads them");
-        asks.send(which).expect("somebody who reads them");
+        (asks.send((which, self.frame))).expect("somebody who reads them");
     }
     /// How many pages are on their way, or have come and do not hang yet.
     pub(super) fn waiting(&self) -> usize {
@@ -401,10 +419,15 @@ impl Gallery {
     pub(super) fn listen(&mut self, device: &wgpu::Device) {
         // Nothing of it can be lost: a device that is gone says so to whoever draws.
         let _ = device.poll(wgpu::PollType::Poll);
-        while let Ok((which, page)) = self.comes.try_recv() {
+        while let Ok((which, asked, page)) = self.comes.try_recv() {
             self.away -= 1;
             match page {
-                Ok(page) => self.waits.push_back((which, page)),
+                Ok(page) => {
+                    let soon = self.frame.wrapping_sub(asked) <= WITHIN;
+                    let own = (self.window + usize::from(soon)) - usize::from(!soon);
+                    self.window = own.clamp(FEWEST, MOST);
+                    self.waits.push_back((which, page));
+                }
                 // It is not asked for again: what is coarser stays in its place.
                 Err(why) => {
                     self.torn[which as usize] = true;
@@ -450,12 +473,18 @@ impl Gallery {
             wanted.sort_by_key(|&which| (std::cmp::Reverse(self.level[which]), which));
             wanted.dedup();
             self.lacking = wanted.len();
+            // Another place, and not the same one that is looked at as finely as it was not before.
+            let other = wanted.len() as f32 > NEW * all as f32;
+            if other && !self.elsewhere && (self.heard > self.since || self.heard == 0) {
+                self.moved = 2;
+            }
+            self.elsewhere = other;
             // They may come back in another order than they went.
             if count >= self.heard {
                 (self.looked, self.heard) = (all, count);
             }
             for which in wanted {
-                if self.waiting() >= COMING {
+                if self.waiting() >= self.window {
                     break;
                 }
                 if !self.coming[which] {
@@ -466,10 +495,10 @@ impl Gallery {
     }
 
     /// The squares that are free, or that nobody has looked at for a while, those last that are of the least use.
-    fn free(&self, count: u32) -> Vec<u32> {
+    fn free(&self) -> Vec<u32> {
         let since = |own: u32| match own {
             NOBODY => Some(0),
-            own => self.is_idle(own, count).then(|| self.seen[own as usize]),
+            own => (self.is_idle(own, HANGS)).then(|| self.seen[own as usize].saturating_add(1)),
         };
         let mut free: Vec<(u32, u32)> = (self.squares.iter().zip(0..))
             .filter_map(|(&own, square)| Some((since(own)?, square)))
@@ -488,13 +517,14 @@ impl Gallery {
         let (mut to, mut table, mut free) = (Vec::new(), Vec::new(), None);
         let mut at = self.hang.table * (self.hang.most + 1);
         self.crowded = false;
+        self.frame = count;
         while to.len() < self.hang.most {
             let Some((which, page)) = self.waits.pop_front() else {
                 break;
             };
             // Nobody has looked at it since it was asked for, or since all is told more coarsely: another one is of more use.
             let late = self.heard > self.since && self.seen[which as usize] <= self.since;
-            if late || self.is_idle(which, count) {
+            if late || self.is_idle(which, KEPT) {
                 self.coming[which as usize] = false;
                 continue;
             }
@@ -502,7 +532,7 @@ impl Gallery {
             let square = if ends > self.hang.words {
                 None
             } else {
-                let square = free.get_or_insert_with(|| self.free(count)).pop();
+                let square = free.get_or_insert_with(|| self.free()).pop();
                 self.crowded = square.is_none();
                 square
             };
@@ -577,9 +607,9 @@ impl Gallery {
         }
     }
 
-    /// Whether a page is of no use any more, or no longer.
-    fn is_idle(&self, which: u32, count: u32) -> bool {
-        self.seen[which as usize].saturating_add(KEPT) < count
+    /// Whether nobody has looked at a page for so long, as far as that is known.
+    fn is_idle(&self, which: u32, long: u32) -> bool {
+        self.seen[which as usize].saturating_add(long) < self.heard
     }
     /// Where there is no room for all that is looked at, all of it is looked at as much more coarsely as that takes; and where there is, as
     /// much more finely again. Half as fine, a picture has a quarter of the pages; but not all by the same step, and so as fine as it was too
@@ -605,7 +635,20 @@ impl Gallery {
             self.least = FINEST;
         }
         let mut next = self.finer;
-        if self.crowded && (full || tried) {
+        if self.moved > 0 && self.heard > self.since {
+            // Another place: how many pages it has is known by the first frame that looks at it, and about how many there are if it is told
+            // more coarsely or more finely; and by the next one whether that is so.
+            self.moved -= 1;
+            let least = if share > FULL {
+                1.1 * self.finer
+            } else {
+                FINEST
+            };
+            (self.least, self.good, self.patience) = (least, 0., 4 * TRIED);
+            if !(ROOMY..=FULL).contains(&share) {
+                next *= (share / GOOD).sqrt();
+            }
+        } else if self.crowded && (full || tried) {
             self.patience = (2 * self.patience).min(PATIENCE);
             if self.good > self.finer {
                 (self.least, next) = (self.good, self.good);
