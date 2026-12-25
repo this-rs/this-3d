@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>this-3d · Studio océanique</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bar:#10171e;--line:#35414b;--dim:#b3bfc9;--orange:#ffc079;--mono:ui-monospace,Consolas,monospace;font:14px system-ui,sans-serif}
+body{margin:0;background:var(--bar);color:#fafbfc;height:100dvh;min-height:530px;display:grid;grid-template-rows:auto minmax(0,1fr) auto}
+header,.actions,.group,button,.brand,nav,.overlay,.metric,.time,.setting{display:flex;align-items:center}
+header,footer{padding:0 clamp(16px,3.2vw,72px);gap:clamp(12px,2.4vw,36px);justify-content:space-between}
+header{height:74px;border-bottom:1px solid var(--line)}
+.brand{gap:12px;white-space:nowrap;letter-spacing:-.8px;font-size:21px}
+.brand svg{height:32px;width:32px;color:var(--orange)}
+h1{font-size:14px;font-weight:470;letter-spacing:.01em;color:var(--dim);margin:0 0 0 5px;padding:4px 0 4px 18px;border-left:1px solid var(--line)}
+nav{gap:3px;padding:4px;border-radius:12px;background:#070d1399;border:1px solid #ffffff24}
+button{color:inherit;justify-content:center;cursor:pointer;background:transparent;border:0;border-radius:8px;gap:8px;font:inherit;white-space:nowrap;padding:10px 14px;min-height:38px;transition:background .16s}
+button:hover{background:#ffffff16}
+button:focus-visible,input:focus-visible,canvas:focus-visible{outline:2px solid var(--orange);outline-offset:2px}
+button[aria-pressed=true]:not(#play){background:#34424f;color:white;box-shadow:0 1px 5px #0003}
+button[aria-pressed=true] svg{color:var(--orange)}
+button svg,footer svg{width:18px;height:18px}
+svg{fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+.actions{gap:9px}
+.actions button{border:1px solid var(--line);font-size:13px;padding:10px 12px}
+#shoals svg,#crests svg,#boat svg{color:#86d9d4}
+#noMist{margin-left:7px;box-shadow:-5px 0 0 -4px var(--line)}
+button#noMist[aria-pressed=true],button#boat[aria-pressed=true]{background:#244045;color:#b1f4ec}
+#noMist[aria-pressed=true] svg{color:inherit}
+main{position:relative;overflow:hidden}
+canvas{display:block;width:100%;height:100%;cursor:grab;touch-action:none}
+canvas:active{cursor:grabbing}
+#slowdown{position:absolute;top:16px;left:clamp(16px,3.2vw,72px);background:#0d141bec;border:1px solid #ffffff36;font-size:13px;padding:8px 12px}
+#slowdown:hover{background:#244045}
+#slowdown svg{color:#86d9d4}
+#slowdown span{font:12px var(--mono);color:#b1f4ec;padding-left:9px;border-left:1px solid #ffffff36}
+.overlay{pointer-events:none;position:absolute;inset:auto 0 0;justify-content:space-between;align-items:flex-end;gap:12px;padding:60px clamp(16px,3.2vw,72px) 25px;background:linear-gradient(transparent,#05142094)}
+.views{min-width:0}
+#viewHint{margin:0 0 7px;text-align:right;font-size:13px;text-shadow:0 1px 5px #000}
+#viewHint:empty{display:none}
+.overlay nav{background:#0d141bec;pointer-events:auto}
+.overlay button{padding:8px 14px;font-size:13px}
+.group{gap:32px;text-shadow:0 2px 6px #0009}
+.metric{flex-direction:column;align-items:start;gap:5px}
+.metric span{font-size:10px;font-weight:620;letter-spacing:.12em;text-transform:uppercase;color:#edf4ff}
+.metric output{font-size:24px;letter-spacing:-.04em;font-variant-numeric:tabular-nums}
+footer{display:grid;grid-template-columns:1.35fr 1fr 1fr;align-items:center;min-height:90px;border-top:1px solid var(--line)}
+.time,.setting{min-width:0;gap:clamp(10px,1.15vw,18px)}
+.setting{padding-left:clamp(16px,2.4vw,36px);border-left:1px solid var(--line);min-height:36px}
+.setting label{display:flex;align-items:center;gap:9px;color:var(--dim)}
+footer output{font:13px var(--mono);white-space:nowrap}
+.setting output{text-align:right;min-width:6ch}
+#boatSpeedValue{min-width:8ch}
+#play{width:44px;height:44px;border-radius:50%;color:#0e151d;background:var(--orange);padding:0}
+#play svg{color:inherit;fill:currentColor;stroke-width:1}
+#reset{padding:9px}
+input[type=range]{appearance:none;min-width:0;flex:1;cursor:pointer;height:32px;margin:0;background:transparent}
+input::-webkit-slider-runnable-track{background:linear-gradient(to right,var(--orange) var(--progress),#39444f var(--progress));border-radius:8px;height:4px}
+input::-webkit-slider-thumb{appearance:none;background:var(--orange);border:0;border-radius:50%;width:14px;height:14px;margin-top:-5px}
+input::-moz-range-track{background:#39444f;border-radius:8px;height:4px}
+input::-moz-range-thumb{background:var(--orange);border:0;border-radius:50%;width:14px;height:14px}
+input::-moz-range-progress{background:var(--orange)}
+#warning{position:absolute;inset:30% 12%;text-align:center}
+[hidden]{display:none}
+@media(min-width:1051px){
+  footer:has(#motor:not([hidden])){grid-template-columns:1.35fr 1fr 1fr 1.1fr;gap:1.6vw}
+  footer:has(#motor:not([hidden])) .setting{padding-left:1.6vw}
+}
+@media(max-width:1370px){header nav button{padding:9px 10px}}
+@media(max-width:1320px){h1{display:none}}
+@media(max-width:1170px){#save span{display:none}#save{padding:9px}}
+@media(min-width:761px) and (max-width:1050px){
+  footer:has(#motor:not([hidden])){grid-template-columns:1fr 1fr;padding-block:10px;gap:4px 24px}
+  footer:has(#motor:not([hidden])) .setting{padding:0;border:0}
+}
+@media(max-width:1040px){
+  .overlay button{padding:8px 10px}
+}
+@media(min-width:761px) and (max-width:980px){
+  footer{gap:16px}.setting{padding-left:16px}.setting label svg{display:none}
+}
+@media(min-width:761px) and (max-width:1040px){
+  header nav svg,.actions button:not(#save) svg{display:none}
+  header{gap:10px;padding-inline:16px}
+  .actions button{padding-inline:9px}
+  .overlay button{padding:8px}
+  .group{gap:18px}
+}
+@media(min-width:761px) and (max-width:810px){
+  header nav button{padding-inline:7px}
+  .actions{gap:6px}
+}
+@media(max-width:760px){
+  body{min-height:595px}
+  header{height:auto;flex-wrap:wrap;padding:12px 16px;row-gap:11px}
+  header nav{width:100%;order:3;justify-content:center}
+  nav button{flex:1 0 auto;font-size:13px}
+  header nav button{padding:8px 4px;gap:6px}
+  .brand{font-size:19px;gap:7px}.brand svg{width:26px;height:26px}
+  .overlay{padding:44px 16px 14px;flex-direction:column;align-items:start;gap:12px}
+  .views{width:100%}.overlay button{padding:7px 5px}
+  #viewHint{text-align:left;font-size:12px}
+  .metric output{font-size:20px}.metric span{font-size:9px}
+  footer{grid-template-columns:1fr 1fr;padding:13px 16px;gap:9px 22px}
+  .time,#motor{grid-column:1/-1}.setting{padding:0;border:0}
+  #play{width:40px;height:40px}
+}
+@media(max-width:530px){
+  footer{grid-template-columns:1fr;gap:5px}
+  .setting label{width:76px}
+  header nav svg,.actions button:not(#save) svg{display:none}
+  .actions{gap:6px}.actions button{padding:9px}
+}
+@media(max-width:460px){
+  .brand svg{display:none}
+  header{column-gap:6px}
+  .actions button{padding-inline:6px}
+  .overlay button{font-size:12px}
+}
+@media(max-width:365px){
+  .brand strong{display:none}.brand svg{display:block}.group{gap:16px}
+  .actions button{padding:8px 5px;font-size:12px}
+  .overlay button,header nav button{padding-inline:3px;font-size:12px}
+}
+</style>
+<script type="importmap">{"imports":{"three":"../../node_modules/three/build/three.module.js"}}</script>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 9 16 2l13 7v14l-13 7-13-7zM3 9l13 7 13-7M16 16v14M3 16l13 7 13-7"/></svg>
+    <strong>this-3d</strong><h1>Studio océanique</h1>
+  </div>
+  <nav aria-label="Ambiance">
+    <button data-weather="sunset" aria-pressed="true"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 17h20M6 21h12M6 17a6 6 0 0 1 12 0M12 8V4M3 9l2 2M21 9l-2 2"/></svg>Crépuscule</button>
+    <button data-weather="day" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2"/></svg>Jour</button>
+    <button data-weather="squall" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 15a4.5 4.5 0 0 1 0-9 6.5 6.5 0 0 1 12 1 4 4 0 0 1 0 8M9 13l-2 6m6-4-2 7m6-5-1 3"/></svg>Grain</button>
+    <button id="noMist" aria-pressed="false" title="Retirer la brume sans changer la clarté de l’eau"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h9m5 0h4M3 12h4m10 0h4M3 18h4m5 0h9M3 21 21 3"/></svg>Sans brume</button>
+  </nav>
+  <div class="actions">
+    <button id="shoals" title="Observer les fonds côtiers par vent faible et en eau claire"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5q2.5-2 5 0t5 0 5 0 5 0M2 10q2.5-2 5 0t5 0 5 0 5 0M2 20l5-4 4 2 6-4 5 6z"/></svg>Hauts-fonds</button>
+    <button id="crests" title="Observer l’écume de jour avec un vent de 16 m/s"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 17c7-1 6-12 15-12 3 0 5 2 5 5-4-3-7 0-6 3s3 4 6 4M2 21q2.5-2 5 0t5 0 5 0 5 0"/></svg>Crêtes</button>
+    <button id="boat" aria-pressed="false" aria-controls="motor slowdown" title="Voir la vedette et son sillage"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 13 19-4-6 8H5zM7 12l1-5h5l3 3M2 21q2.5-2 5 0t5 0 5 0 5 0"/></svg>Vedette</button>
+    <button id="save" aria-label="Exporter PNG" title="Exporter PNG"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg><span>Exporter PNG</span></button>
+  </div>
+</header>
+<main>
+  <canvas tabindex="0" aria-label="Océan 3D. Faites glisser ou utilisez les flèches pour orienter la caméra."></canvas>
+  <button id="slowdown" hidden title="Repartir à 8 m/s sur eau calme, ralentir à 2,5 s puis observer le sillage après l’arrêt à 4 s">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h4c5 0 5 12 10 12h4m-4-4 4 4-4 4"/></svg>
+    Arrêt progressif <span>8 → 0 m/s</span>
+  </button>
+  <div class="overlay">
+    <div class="group">
+      <div class="metric" title="Hauteur significative estimée à partir du spectre des vagues"><span>Hauteur significative</span><output id="height"></output></div>
+      <div class="metric" title="Période de la composante de plus forte amplitude"><span>Période du pic</span><output id="period"></output></div>
+    </div>
+    <div class="views">
+      <p id="viewHint" aria-live="polite"></p>
+      <nav aria-label="Affichage">
+        <button data-mode="beauty" aria-pressed="true">Rendu</button>
+        <button data-mode="surface" aria-pressed="false" title="Déformation de la houle sur une grille de 2 m">Surface</button>
+        <button data-mode="breaking" aria-pressed="false" title="Crêtes où se forme l’écume">Déferlement</button>
+        <button data-mode="foam" aria-pressed="false" title="Écume qui persiste après le passage des crêtes">Écume</button>
+        <button data-mode="bed" aria-pressed="false" title="Relief du fond marin sans la couche d’eau">Fond</button>
+      </nav>
+    </div>
+  </div>
+  <p id="warning" role="alert" hidden>Ce studio nécessite WebGL 2. Vérifiez que l’accélération graphique est activée.</p>
+</main>
+<footer>
+  <div class="time">
+    <button id="play" aria-label="Lire" aria-pressed="false"></button>
+    <button id="reset" title="Réinitialiser la scène" aria-label="Réinitialiser la scène"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v6h6M3.3 10a9 9 0 1 1 1.5 7"/></svg></button>
+    <input id="frame" type="range" min="0" max="30" step=".01" value="2" aria-label="Temps en secondes">
+    <output id="seconds" for="frame"></output>
+  </div>
+  <div class="setting">
+    <label for="wind"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8h9a3 3 0 1 0-3-3M2 12h17a3 3 0 1 0-3-3M5 16h9a3 3 0 1 1-3 3"/></svg>Vent</label>
+    <input id="wind" type="range" min="0" max="24" step="1" value="10">
+    <output id="windValue" for="wind"></output>
+  </div>
+  <div class="setting" title="Transparence de l’eau en mode Rendu">
+    <label for="clarity"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C10 6 5 10 5 15a7 7 0 0 0 14 0c0-5-5-9-7-13zM9 15a3 3 0 0 0 3 3"/></svg>Clarté</label>
+    <input id="clarity" type="range" min="0" max="100" step="1" value="82">
+    <output id="clarityValue" for="clarity"></output>
+  </div>
+  <div class="setting" id="motor" hidden title="Vitesse de la vedette. Réglez à 0 pour couper le moteur.">
+    <label for="boatSpeed"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17a10 10 0 1 1 18 0H3zm9-5 5-5M6 12h1m5-6v1m5 5h1"/></svg>Vitesse</label>
+    <input id="boatSpeed" type="range" min="0" max="14" step=".5" value="7">
+    <output id="boatSpeedValue" for="boatSpeed"></output>
+  </div>
+</footer>
+<script type="module" src="./main.mjs"></script>
+</body>
+</html>

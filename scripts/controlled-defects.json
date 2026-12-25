@@ -2,6 +2,16 @@
  "about": "Deliberate defects and the witness tests that must fail on each. Run with node scripts/check-controlled-defects.mjs.",
  "defects": [
   {
+   "id": "swell-ignores-the-bottom",
+   "issue": 14,
+   "why": "the spectrum uses deep-water dispersion even in the shallows",
+   "file": "web/presentation/swell.js",
+   "find": "const omega=root(9.81*k*depthFactor(k*depth));",
+   "replace": "const omega=root(9.81*k);",
+   "tests": ["test/swell.test.mjs"],
+   "fails": ["finite-depth modes disperse, respect the bottom and cannot overturn"]
+  },
+  {
    "id": "wet-fuel-skips-drying",
    "issue": 14,
    "why": "the fire delivers all the fuel energy while the water in the charge evaporates for free",

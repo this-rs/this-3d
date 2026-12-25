@@ -8,6 +8,7 @@ pub mod hydraulic;
 pub mod materials;
 pub mod porous;
 pub mod structures;
+pub mod swell;
 
 pub const MOTION_STEP: f64 = 1.0 / 60.0;
 pub const MAX_STEPS: u32 = 5;

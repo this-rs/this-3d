@@ -68,6 +68,8 @@ jobs:
           node scripts/check-kinematics-parity.mjs
       - name: Combustion mass and energy balances in Rust and JavaScript
         run: node scripts/check-combustion-parity.mjs
+      - name: Directional wave spectra, foam and hull motion in Rust and JavaScript
+        run: node scripts/check-swell-parity.mjs
       - name: Pose and animation graph Rust and JavaScript contract
         run: |
           cargo fmt -p this-3d-json -p this-3d-pose -- --check
@@ -182,6 +184,7 @@ jobs:
           node scripts/authored-play.mjs
           node scripts/mesh-authoring-browser.cjs
           npm run test:fire
+          npm run test:ocean
           node scripts/asset-variant-lod.cjs
           node scripts/asset-partial-cleanup.cjs
           node scripts/asset-residency.cjs

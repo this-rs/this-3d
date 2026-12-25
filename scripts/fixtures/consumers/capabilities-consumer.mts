@@ -19,6 +19,7 @@ import {buildSceneV2} from '@this-rs/3d/scene-v2';
 import {createSceneSimulation} from '@this-rs/3d/simulation';
 import {createSpatialWaterExchange1D} from '@this-rs/3d/spatial-water-exchange';
 import {createStagedReplacement} from '@this-rs/3d/staged-replacement';
+import {createSwell, cruise, wakeHeight} from '@this-rs/3d/swell';
 import {createViscousChannel1D} from '@this-rs/3d/viscous-channel';
 import {createWorld, type WorldDocument} from '@this-rs/3d/world';
 
@@ -32,6 +33,16 @@ const near = (value: number, expected: number, within: number, what: string) => 
   const view = createFireView();
   ok(view.update({fuel: 'methane', time: 0, powerW: netJ / 60}) > 0);
   view.dispose();
+}
+
+// A boat comes to rest after 32 metres. Without wind the sea is flat away from it.
+{
+  const log = [{time: 0, speed: 8}, {time: 4, speed: 0}];
+  const {distance, speed} = cruise(5, 0, log);
+  equal(distance, 32);
+  equal(speed, 0);
+  equal(wakeHeight(1, 0, speed), 0);
+  deepEqual(createSwell({wind: 0}).sample(3, 5, 120).position, [3, 0, 5]);
 }
 
 // The clock: whole ticks of a sixtieth, what is left of them, and five at the most in a frame.
