@@ -34,6 +34,7 @@
   "near": {"words":624,"each":"near","head":236608},
   "glow": {"words":4655108,"if":"near"},
   "cells": {"words":724996,"if":"near"}},
+ "sheets": {"shadows":{"format":"r32uint","wide":128,"across":32,"each":"pages"}},
  "textures": {
   "seen": {"format":"r32uint"},
   "depth": {"format":"depth32float"},
@@ -79,8 +80,9 @@
   "smooth_four": {"modules":["common.wgsl","glow.wgsl","settle.wgsl"],"entry":"smooth_four","binds":{"0":"write"},"room":"near"},
   "unfold": {"modules":["common.wgsl","near.wgsl","unfold.wgsl"],"entry":"unfold","binds":{"0":"write","1":"read","2":"read"},"room":"near"},
   "scrub": {"modules":["common.wgsl","sun.wgsl","burn.wgsl"],"entry":"scrub","binds":{"2":"read","3":"write"}},
+  "lay": {"modules":["common.wgsl","sun.wgsl","burn.wgsl"],"entry":"lay","binds":{"2":"read","3":"write","4":"laid"}},
   "burn": {"modules":["common.wgsl","sun.wgsl","burn.wgsl"],"entry":"burn","binds":{"0":"read","1":"read","3":"write"}},
-  "shade": {"modules":["common.wgsl","light.wgsl","air.wgsl","sun.wgsl","lamps.wgsl","glow.wgsl","shade.wgsl"],"entry":["whole","shade"],"binds":{"0":"read","1":"numbers","2":"uniform","3":"read","4":"read","5":"read","6":"read","7":"depth","8":"read","9":"read"},"color":["light","moved","lit"]},
+  "shade": {"modules":["common.wgsl","light.wgsl","air.wgsl","sun.wgsl","lamps.wgsl","glow.wgsl","shade.wgsl"],"entry":["whole","shade"],"binds":{"0":"read","1":"numbers","2":"uniform","3":"read","4":"read","5":"read","6":"numbers","7":"depth","8":"read","9":"read","10":"nearest"},"color":["light","moved","lit"]},
   "steady": {"modules":["common.wgsl","nine.wgsl","steady.wgsl"],"entry":["whole","steady"],"binds":{"0":"light","1":"light","2":"depth","3":"light","4":"sampler","5":"light","6":"light"},"color":["steady"]},
   "around": {"modules":["common.wgsl","nine.wgsl","around.wgsl"],"entry":["whole","around"],"binds":{"0":"light","1":"light","2":"depth"},"color":["mean","spread"]},
   "steady_of_fewer": {"modules":["common.wgsl","nine.wgsl","steady.wgsl"],"entry":["whole","steady_of_fewer"],"binds":{"0":"light","2":"depth","3":"light","4":"sampler","5":"light","6":"light","7":"light","8":"light"},"color":["steady"]},
@@ -125,7 +127,8 @@
    {"program":"choose_cast","indirect":{"buffer":"cast, clusters","offset":0,"size":32},"binds":{"0":{"buffer":"lists"},"1":{"buffer":"cast, clusters","offset":0,"size":32},"2":{"buffer":"casting","offset":0,"size":32},"4":{"buffer":"book"},"5":{"buffer":"casts"},"6":{"buffer":"lamps"}}}]},
   {"name": "shadow, draw", "compute": [
    {"program":"scrub","indirect":{"buffer":"fresh pages","offset":0,"size":32},"binds":{"2":{"buffer":"pages"},"3":{"buffer":"atlas"}}},
-   {"program":"burn","indirect":{"buffer":"casting","offset":0,"size":32},"binds":{"0":{"buffer":"casts"},"1":{"buffer":"casting","offset":0,"size":32},"3":{"buffer":"atlas"}}}]},
+   {"program":"burn","indirect":{"buffer":"casting","offset":0,"size":32},"binds":{"0":{"buffer":"casts"},"1":{"buffer":"casting","offset":0,"size":32},"3":{"buffer":"atlas"}}},
+   {"program":"lay","indirect":{"buffer":"fresh pages","offset":0,"size":32},"binds":{"2":{"buffer":"pages"},"3":{"buffer":"atlas"},"4":{"sheet":"shadows"}}}]},
   {"name": "near, choose", "if": "near", "compute": [
    {"program":"begin_near","groups":[925],"binds":{"4":{"buffer":"near"}}},
    {"program":"stand_near","times":"things","by":64,"binds":{"0":{"buffer":"lists"},"2":{"buffer":"near, even","offset":0,"size":32},"4":{"buffer":"near"}}},
@@ -144,7 +147,7 @@
    {"program":"smooth_one","times":"tiles","by":8,"binds":{"0":{"buffer":"glow"}}},
    {"program":"smooth_two","times":"tiles","by":8,"binds":{"0":{"buffer":"glow"}}},
    {"program":"smooth_four","times":"tiles","by":8,"binds":{"0":{"buffer":"glow"}}}]},
-  {"name":"shade","render":{"program":"shade","corners":3,"binds":{"0":{"buffer":"drawn"},"1":{"texture":"seen"},"2":{"buffer":"table"},"3":{"buffer":"matters"},"4":{"buffer":"fronts"},"5":{"buffer":"book"},"6":{"buffer":"atlas"},"7":{"texture":"depth"},"8":{"buffer":"lamps"},"9":{"buffer":"glow"}},"color":["light","moved","lit"]}},
+  {"name":"shade","render":{"program":"shade","corners":3,"binds":{"0":{"buffer":"drawn"},"1":{"texture":"seen"},"2":{"buffer":"table"},"3":{"buffer":"matters"},"4":{"buffer":"fronts"},"5":{"buffer":"book"},"6":{"sheet":"shadows"},"7":{"texture":"depth"},"8":{"buffer":"lamps"},"9":{"buffer":"glow"},"10":{"sampler":"nearest"}},"color":["light","moved","lit"]}},
   {"name":"steady","if":"all","render":{"program":"steady","corners":3,"binds":{"0":{"texture":"light"},"1":{"texture":"moved"},"2":{"texture":"depth"},"3":{"texture":"steady","before":true},"4":{"sampler":"smooth"},"5":{"texture":"lit"},"6":{"texture":"lit","before":true}},"color":["steady"]}},
   {"name":"around","if":"fewer","render":{"program":"around","corners":3,"binds":{"0":{"texture":"light"},"1":{"texture":"moved"},"2":{"texture":"depth"}},"color":["mean","spread"]}},
   {"name":"steady, of fewer","if":"fewer","render":{"program":"steady_of_fewer","corners":3,"binds":{"0":{"texture":"light"},"2":{"texture":"depth"},"3":{"texture":"steady","before":true},"4":{"sampler":"smooth"},"5":{"texture":"lit"},"6":{"texture":"lit","before":true},"7":{"texture":"mean"},"8":{"texture":"spread"}},"color":["steady"]}},

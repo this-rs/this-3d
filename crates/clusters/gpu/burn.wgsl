@@ -36,6 +36,15 @@ fn scrub(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_inde
   atomicStore(&atlas[pages.fresh[group.y] * TEXELS + group.x * 256u + local], 0u);
 }
 
+// Once all of them are drawn, they go to where a pixel looks them up: four texels at a time, that a graphics processor reads as one.
+@group(1) @binding(4) var sheet: texture_storage_2d<r32uint, write>;
+@compute @workgroup_size(256)
+fn lay(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) local: u32) {
+  let page = pages.fresh[group.y];
+  let at = group.x * 256u + local;
+  textureStore(sheet, sheet_at(page) + vec2<u32>(at % WIDE, at / WIDE), vec4<u32>(atomicLoad(&atlas[page * TEXELS + at])));
+}
+
 // Where the corners of a cluster are: x, y and how high they are, or, for a lamp, x and y as often as they are far, and how far.
 var<workgroup> spots: array<vec3<f32>, 128>;
 var<workgroup> large: array<vec2<u32>, 256>;
