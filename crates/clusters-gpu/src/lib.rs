@@ -1244,6 +1244,9 @@ impl Drawing {
             "near" => telling.is_some_and(|own| own.begins),
             "unfold" => telling.is_some(),
             "tried" => lamps > 0 && view.steady,
+            "each" => lamps > 0 && by_each,
+            "one" => lamps > 0 && !by_each,
+            "moved" => self.moved,
             _ => goes_on,
         };
         for (name, at, size) in &self.begins {

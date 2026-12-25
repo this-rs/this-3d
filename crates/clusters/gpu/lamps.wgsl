@@ -30,13 +30,15 @@ const ROWS_OF_FACE = 66u;
 const ROWS_OF_LAMP = 396u;
 const VIEWS_OF_LAMP = 54u;
 // What takes the numbers of a lamp's pages: a bit for each that is asked for, one for each that something moved in, one for each that
-// is to be drawn; how many are to be drawn of each level of each face; which page of the atlas each is in, from one on; and a bit for
-// each that light on its way asked for in the frame before.
+// is to be drawn; how many are to be drawn of each level of each face, and of all of them; which page of the atlas each is in, from one on,
+// and above that for how many frames nobody looked at one that is drawn again; and a bit for each that is asked for in the next frame, by
+// light on its way or for want of room.
 const WANTED = 0u;
 const STIRRED = 396u;
 const FRESH = 792u;
 const MANY = 1188u;
 const HELD = 1248u;
+const SPOT_OF_PAGE = 0xffffu;
 const ASKED = 13920u;
 const BLOCK = 14316u;
 
@@ -75,6 +77,11 @@ fn block_of(k: u32) -> u32 {
 }
 // How much of each lamp gets to what a block of pixels shows, as far as the frames before found out: a byte for each lamp and block, all
 // lamps of a block one after the other. How many pixels a block is wide, and how many there are across, is told by whoever draws.
+// Whether each pixel looks for the shadow of each lamp in this frame, and not of one by chance (`shade.wgsl`): then none came before that knew
+// of what it shows, or all is asked of it.
+fn looks_for_all() -> bool {
+  return (view.flags & (STEADY | KNOWN | BRIGHT | WHOLE)) != (STEADY | KNOWN);
+}
 fn side_of_block() -> u32 {
   return lamp_word(2u);
 }

@@ -116,8 +116,11 @@ fn stand_lamps(@builtin(global_invocation_id) id: vec3<u32>) {
   if (id.x >= view.things || id.y >= lamp_count()) {
     return;
   }
-  let mesh = mesh_of(things[id.x].mesh);
   let many = block_of(id.y) + MANY;
+  if (lamps[many + VIEWS_OF_LAMP] == 0u) {
+    return;
+  }
+  let mesh = mesh_of(things[id.x].mesh);
   for (var k = 0u; k < VIEWS_OF_LAMP; k++) {
     if (lamps[many + k] == 0u) {
       continue;

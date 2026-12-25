@@ -339,7 +339,7 @@ fn looked_at_by(nook: Nook, level: u32, way: vec3<f32>, own: Own) -> vec4<f32> {
   let wide = texels_of_lamp(level);
   let spot = clamp((nook.at.xy / nook.at.z * 0.5 + 0.5) * wide, vec2<f32>(0.0), vec2<f32>(wide - 0.01));
   let page = min(vec2<u32>(spot / f32(OWN)), vec2<u32>(pages_of_lamp(level) - 1u));
-  let held = lamp_word(block_of(nook.lamp) + HELD + lamp_row(nook.face, level, page.y) * 32u + page.x);
+  let held = lamp_word(block_of(nook.lamp) + HELD + lamp_row(nook.face, level, page.y) * 32u + page.x) & SPOT_OF_PAGE;
   if (held == 0u) {
     return vec4<f32>(0.0);
   }
@@ -598,7 +598,7 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
   var found = 0.0;
   if (lamp_count() > 0u) {
     let deep = textureLoad(depth, vec2<u32>(at.xy), 0);
-    let by_chance = !EACH || (view.flags & (STEADY | KNOWN | BRIGHT | WHOLE)) == (STEADY | KNOWN);
+    let by_chance = !EACH || !looks_for_all();
     // Another one for each pixel beside it, and for each of them one after the other as evenly as can be.
     let c = at.xy;
     let u = fract(52.9829189 * fract(vec3<f32>(dot(c, vec2<f32>(0.06711056, 0.00583715)), dot(c.yx + 31.0, vec2<f32>(0.06711056, 0.00583715)), dot(c + 57.0, vec2<f32>(0.00583715, 0.06711056))))
@@ -615,6 +615,12 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
       while (bits != 0u) {
         let k = w * 32u + countTrailingZeros(bits);
         bits &= bits - 1u;
+        // Where it is comes first: the rest is only of use where it gets.
+        let there = bitcast<vec4<f32>>(lamp_four(16u + 16u * k));
+        let off = there.xyz - place;
+        if (dot(off, off) >= there.w * there.w) {
+          continue;
+        }
         let lamp = lamp_of(k);
         let own = brought(lamp, place, normal, eye, agree);
         if (own.slant <= 0.0) {

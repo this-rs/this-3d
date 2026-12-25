@@ -86,10 +86,11 @@ passes.push(
     {program: 'share_lamps', groups: [54], if: 'lamps', binds: {0: lamps}},
     {program: 'wipe', groups: [192], binds: {0: book, 3: freshPages}},
     {program: 'wipe_lamps', times: 'lamps', each: 1248, by: 256, binds: {4: lamps}},
-    {program: 'stir', times: 'things', by: 64, high: 12, binds: {0: book}},
-    {program: 'stir_lamps', times: 'things', by: 64, high: 'lamps', binds: {0: book, 4: lamps}},
+    {program: 'stir', times: 'things', by: 64, high: 12, if: 'moved', binds: {0: book}},
+    {program: 'stir_lamps', times: 'things', by: 64, high: 'lamps', if: 'moved', binds: {0: book, 4: lamps}},
     {program: 'want', times: 'pixels', by: 8, binds: {0: book, 2: {texture: 'depth'}}},
-    {program: 'want_lamps', times: 'pixels', by: 8, if: 'lamps', binds: {0: book, 2: {texture: 'depth'}, 4: lamps}},
+    {program: 'want_lamps', times: 'pixels', by: 8, if: 'each', binds: {0: book, 2: {texture: 'depth'}, 4: lamps}},
+    {program: 'want_lamps', times: 'pixels', by: 32, if: 'one', binds: {0: book, 2: {texture: 'depth'}, 4: lamps}},
     {program: 'keep', groups: [64], binds: {0: book, 1: pages, 3: freshPages, 4: lamps}},
     {program: 'take', groups: [24], binds: {0: book, 1: pages, 3: freshPages, 4: lamps}},
     {program: 'take_lamps', times: 'lamps', each: 396, by: 64, binds: {0: book, 1: pages, 3: freshPages, 4: lamps}}]},
@@ -140,7 +141,7 @@ const textures = {seen: {format: 'r32uint'}, depth: {format: 'depth32float'}, li
 /** A texture that is the same whatever is drawn: the pages of the shadows, so many side by side, and as many rows of them as `rooms` says. */
 const sheets = {shadows: {format: 'r32uint', wide: 128, across: 32, each: 'pages'}};
 /** Buffers that are the same whatever is drawn, or go by one of `rooms`: how many words, or how many for each and how many before them. */
-const buffers = {book: {words: 55320}, pages: {words: 28672}, atlas: {words: 16384, each: 'pages'}, casts: {words: 20, each: 'casts'},
+const buffers = {book: {words: 55324}, pages: {words: 28672}, atlas: {words: 16384, each: 'pages'}, casts: {words: 20, each: 'casts'},
   lamps: {words: 14440 + BLOCKS.most / 4, each: 'lamps', head: 16}, near: {words: 624, each: 'near', head: 236608, twice: true},
   glow: {words: 6424580, if: 'near'}, cells: {words: 1257476, if: 'near'}};
 

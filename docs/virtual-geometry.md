@@ -140,6 +140,14 @@ passes it. What reaches a place is looked up at the level whose texels are as la
 and, for a lamp that is no point, first four texels wide how far off what stands in the way is, and then as wide
 as its edge is there.
 
+To look up the shadow of each lamp at each pixel is what takes the time where there are many. In a picture that is told from many frames a pixel looks
+for one of its lamps in a frame, by chance: the likelier the more light that lamp would bring there, and the less sure it is whether it does. Of
+the others it takes what the frames before found out around it (`guess.wgsl`): a byte for each lamp and block, a block being 8 pixels wide or more,
+so that there are at most 8,192 of them. What it finds of the one lamp is put right by as much as it was unlikely, so that over some
+frames all of them have been looked for; and where a lamp is either all there or not at all, as it is nearly everywhere, each single frame is right.
+One pixel of sixteen says in a frame which pages it looks at, another one each time, and a page stays as long as all of them have not had
+their turn. The first frame at another place looks for all lamps at each pixel, and so does one that is told alone.
+
 **The light that goes on**. Ways are followed through a world of its own (`near`): the clusters around the eye, seen or not, no more than
 two pixels off, or more where there is no room, as triangles in seven grids, each with cells twice as large as the one before. It is told
 anew when the eye has gone a metre, while something moves, and now and then: 1,024 clusters in a frame, and light meets the one before until
