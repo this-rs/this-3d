@@ -133,11 +133,15 @@
    {"program":"choose_near","indirect":{"buffer":"near, clusters","offset":0,"size":32},"binds":{"0":{"buffer":"lists"},"1":{"buffer":"near, clusters","offset":0,"size":32},"2":{"buffer":"lumps","offset":0,"size":32},"4":{"buffer":"near"}}}]},
   {"name": "near, unfold", "compute": [
    {"program":"unfold","indirect":{"buffer":"lumps","offset":0,"size":32},"binds":{"0":{"buffer":"near"},"1":{"buffer":"lumps","offset":0,"size":32},"2":{"buffer":"matters"}}}]},
+  {"name": "light, again", "compute": [
+   {"program":"again","times":"tiles","by":[64,16],"binds":{"0":{"buffer":"near"},"1":{"buffer":"book"},"2":{"buffer":"atlas"},"3":{"buffer":"lamps"},"4":{"buffer":"glow"},"5":{"buffer":"cells"}}}]},
+  {"name": "light, leave", "compute": [
+   {"program":"leave","times":"tiles","by":8,"binds":{"0":{"buffer":"drawn"},"1":{"texture":"seen"},"2":{"texture":"depth"},"3":{"buffer":"glow"}}}]},
   {"name": "light, follow", "compute": [
-   {"program":"again","times":"tiles","by":[64,16],"binds":{"0":{"buffer":"near"},"1":{"buffer":"book"},"2":{"buffer":"atlas"},"3":{"buffer":"lamps"},"4":{"buffer":"glow"},"5":{"buffer":"cells"}}},
-   {"program":"leave","times":"tiles","by":8,"binds":{"0":{"buffer":"drawn"},"1":{"texture":"seen"},"2":{"texture":"depth"},"3":{"buffer":"glow"}}},
-   {"program":"follow","times":"tiles","by":[16,8],"binds":{"0":{"buffer":"near"},"1":{"buffer":"book"},"2":{"buffer":"atlas"},"3":{"buffer":"lamps"},"4":{"buffer":"glow"},"5":{"buffer":"cells"}}},
-   {"program":"further","times":"tiles","by":[32,16],"binds":{"0":{"buffer":"near"},"1":{"buffer":"book"},"2":{"buffer":"atlas"},"3":{"buffer":"lamps"},"4":{"buffer":"glow"},"5":{"buffer":"cells"}}},
+   {"program":"follow","times":"tiles","by":[16,8],"binds":{"0":{"buffer":"near"},"1":{"buffer":"book"},"2":{"buffer":"atlas"},"3":{"buffer":"lamps"},"4":{"buffer":"glow"},"5":{"buffer":"cells"}}}]},
+  {"name": "light, further", "compute": [
+   {"program":"further","times":"tiles","by":[32,16],"binds":{"0":{"buffer":"near"},"1":{"buffer":"book"},"2":{"buffer":"atlas"},"3":{"buffer":"lamps"},"4":{"buffer":"glow"},"5":{"buffer":"cells"}}}]},
+  {"name": "light, settle cells", "compute": [
    {"program":"settle_cells","groups":[1024],"binds":{"4":{"buffer":"glow"},"5":{"buffer":"cells"}}}]},
   {"name": "light, settle", "compute": [
    {"program":"go_on_from","times":"tiles","by":8,"binds":{"0":{"buffer":"glow"}}},
