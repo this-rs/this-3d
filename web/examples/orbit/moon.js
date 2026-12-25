@@ -7,20 +7,39 @@ const mix = (a, b, t) => a + (b - a) * t;
 
 // Noise in object coordinates avoids both a date line and stretched polar terrain.
 function makeNoise(random) {
-  const values = Float32Array.from({ length: 64 ** 3 }, () => random() * 2 - 1);
-  return function noise(x, y, z, frequency) {
-    x *= frequency;
-    y *= frequency;
-    z *= frequency;
-    const i = Math.floor(x), j = Math.floor(y), k = Math.floor(z);
-    const u = smooth(x - i), v = smooth(y - j), w = smooth(z - k);
-    const a = i & 63, b = (i + 1) & 63;
+  const values = new Float32Array(64 ** 3);
+  for (let i = 0; i < values.length; i++) values[i] = random() * 2 - 1;
+  return function noiseRow(out, cx, sx, cy, sy, frequency) {
+    const y = sy * frequency, j = Math.floor(y);
+    const v = smooth(y - j);
     const c = (j & 63) << 6, d = ((j + 1) & 63) << 6;
-    const e = (k & 63) << 12, f = ((k + 1) & 63) << 12;
-    return mix(
-      mix(mix(values[e+c+a], values[e+c+b], u), mix(values[e+d+a], values[e+d+b], u), v),
-      mix(mix(values[f+c+a], values[f+c+b], u), mix(values[f+d+a], values[f+d+b], u), v), w);
+    for (let i = 0; i < W; i++) {
+      const x = cx[i] * cy * frequency, z = sx[i] * cy * frequency;
+      const ix = Math.floor(x), iz = Math.floor(z);
+      const u = smooth(x - ix), w = smooth(z - iz);
+      const a = ix & 63, b = (ix + 1) & 63;
+      const e = (iz & 63) << 12, f = ((iz + 1) & 63) << 12;
+      out[i] = mix(
+        mix(mix(values[e+c+a], values[e+c+b], u), mix(values[e+d+a], values[e+d+b], u), v),
+        mix(mix(values[f+c+a], values[f+c+b], u), mix(values[f+d+a], values[f+d+b], u), v), w);
+    }
   };
+}
+
+// cos(5q) + sin(9q) + 0.45 sin(17q), where q is the polar angle plus
+// a rotation fixed per crater. Repeated angle doubling avoids evaluating
+// atan2 and three trigonometric functions at each affected texel.
+function rimHarmonics(east, north, cSeed, sSeed) {
+  if (east === 0 && north === 0) east = 1;
+  const inverse = 1 / Math.sqrt(east * east + north * north);
+  const x = (east * cSeed - north * sSeed) * inverse;
+  const y = (east * sSeed + north * cSeed) * inverse;
+  const c2 = x * x - y * y, s2 = 2 * x * y;
+  const c4 = c2 * c2 - s2 * s2, s4 = 2 * c2 * s2;
+  const c8 = c4 * c4 - s4 * s4, s8 = 2 * c4 * s4;
+  const c16 = c8 * c8 - s8 * s8, s16 = 2 * c8 * s8;
+  const c5 = c4 * x - s4 * y, s9 = s8 * x + c8 * y, s17 = s16 * x + c16 * y;
+  return c5 + s9 + 0.45 * s17;
 }
 
 // R stores diffuse reflectance. GBA encodes the signed object-space normal
@@ -31,7 +50,11 @@ export function createMoonTexture() {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     return seed / 4294967296;
   }
-  const noise = makeNoise(random);
+  const noiseRow = makeNoise(random);
+  const octaves = [2.4, 5.1, 11.3, 23, 47, 96, 198, 391];
+  // Along one latitude the noise lattice shares its y indices and weights.
+  // Reuse a row per octave and retain double precision until the terrain write.
+  const rows = octaves.map(() => new Float64Array(W));
   const height = new Float32Array(W * H), albedo = new Float32Array(W * H);
   const relief = new Float32Array(W * H);
   const sx = new Float64Array(W), cx = new Float64Array(W);
@@ -45,11 +68,10 @@ export function createMoonTexture() {
     const lat = (j + 0.5 - H / 2) * STEP;
     sy[j] = Math.sin(lat);
     cy[j] = Math.cos(lat);
+    for (let n = 0; n < octaves.length; n++) noiseRow(rows[n], cx, sx, cy[j], sy[j], octaves[n]);
     for (let i = 0; i < W; i++) {
-      const x = cx[i] * cy[j], y = sy[j], z = sx[i] * cy[j];
-      const a = noise(x,y,z,2.4), b = noise(x,y,z,5.1), c = noise(x,y,z,11.3);
-      const d = noise(x,y,z,23), e = noise(x,y,z,47), f = noise(x,y,z,96);
-      const g = noise(x,y,z,198), h = noise(x,y,z,391);
+      const a = rows[0][i], b = rows[1][i], c = rows[2][i], d = rows[3][i];
+      const e = rows[4][i], f = rows[5][i], g = rows[6][i], h = rows[7][i];
       const basalt = smooth(clip(0.13 - 2 * (a + b * 0.56 + c * 0.32 + d * 0.16 + e * 0.1)));
       const fault = Math.abs(b + c * 0.29 + d * 0.11 + e * 0.04);
       const rift = Math.max(0, 1 - fault * 30) * clip(0.5 + 2 * a);
@@ -74,6 +96,7 @@ export function createMoonTexture() {
     const scale = radius * erosion;
     const complex = clip((radius - 0.024) * 16);
     const angleSeed = random() * TAU;
+    const cSeed = Math.cos(angleSeed), sSeed = Math.sin(angleSeed);
     for (let j = start; j < end; j++) {
       const bound = (1 - reach * reach * 0.5 - sy[j] * y0) / (cy[j] * c0);
       if (bound >= 1) continue;
@@ -87,9 +110,9 @@ export function createMoonTexture() {
         if (complex > 0) {
           const east = (sx[i] * x0 - cx[i] * z0) * cy[j];
           const north = c0 * sy[j] - y0 * along;
-          const q = Math.atan2(north, east) + angleSeed;
-          r += 0.026 * complex * (Math.cos(5 * q) + Math.sin(9 * q) + 0.45 * Math.sin(17 * q));
+          r += 0.026 * complex * rimHarmonics(east, north, cSeed, sSeed);
           if (fresh && r > 1) {
+            const q = Math.atan2(north, east) + angleSeed;
             const fan = Math.max(0, 0.39 * Math.sin(11 * q) + 0.28 * Math.sin(23 * q) + 0.33 * Math.sin(51 * q));
             albedo[k] += (0.06 + fan * fan * 0.72) * clip((5 - r) / 3) / Math.sqrt(r);
           }

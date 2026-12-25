@@ -40,3 +40,24 @@ and WebGL pixels.
 cargo build -p this-3d-cinematic --example sample_batch
 node web/examples/orbit/compare.mjs --input | target/debug/examples/sample_batch | node web/examples/orbit/compare.mjs
 ```
+
+## Performance checks
+
+Run a complete offline playback in Chromium with SwiftShader from `web/`.
+
+```sh
+node examples/orbit/benchmark.mjs 1280
+node examples/orbit/benchmark.mjs 1280 /tmp/previous-orbit.html
+```
+
+Use the same width, browser and machine for both builds. The benchmark reports
+time to the first completed frame, the actual drawing buffer, MSAA samples and
+the number of player updates during playback. A one-pixel read synchronizes
+the start and finish. The 60 Hz timeline and the frame rate of an exported
+movie are independent of this measurement. SwiftShader runs on the CPU.
+
+The cloud bake is submitted before building the lunar map. Both retain their
+original dimensions. The sky renders last at far depth to let the probe mask
+covered samples. Paused camera changes reuse the light's shadow map. The
+player batches inputs before a paint, and still redraws synchronously for
+PNG export. The browser check counts actual draw calls for those cases.

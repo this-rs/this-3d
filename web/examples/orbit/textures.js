@@ -31,7 +31,7 @@ uniform sampler2D lattice;
 float noise3(vec3 p){
   vec3 o=floor(p), f=fract(p);
   f=f*f*(3.-2.*f);
-  vec2 slice=texture2D(lattice,(o.xy+f.xy+o.z*vec2(37.,17.)+.5)/256.).rg;
+  vec2 slice=textureLod(lattice,(o.xy+f.xy+o.z*vec2(37.,17.)+.5)/256.,0.).rg;
   return mix(slice.x,slice.y,f.z);
 }
 float turbulence(vec3 p){

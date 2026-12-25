@@ -24,6 +24,44 @@ try{
     assert.ok(bytes.length>10000);
     return bytes;
   };
+  // Drive a burst within one task. Only the final state is paintable.
+  // Count indexed draws on the canvas separately from offscreen shadow passes.
+  const draws=await page.evaluate(async()=>{
+    const canvas=document.querySelector('canvas'),gl=canvas.getContext('webgl2');
+    const seek=document.querySelector('#seek');
+    const original=gl.drawElements;
+    let color=0,depth=0;
+    gl.drawElements=function(...args){
+      if(this.getParameter(this.DRAW_FRAMEBUFFER_BINDING))depth++;
+      else color++;
+      return original.apply(this,args);
+    };
+    const go=t=>{seek.value=t;seek.dispatchEvent(new Event('input'));};
+    const sample=async fn=>{
+      color=depth=0;
+      fn();
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      return {color,depth,tick:seek.valueAsNumber};
+    };
+    try{
+      const first=await sample(()=>go(146));
+      const burst=await sample(()=>{for(let t=147;t<=246;t++)go(t);});
+      const turn=await sample(()=>{
+        for(let i=0;i<32;i++)canvas.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight'}));
+      });
+      const resume=await sample(()=>go(250));
+      const eclipse=await sample(()=>go(605));
+      const sunrise=await sample(()=>go(790));
+      return {first,burst,turn,resume,eclipse,sunrise};
+    }finally{gl.drawElements=original;}
+  });
+  const {first,burst,turn,resume,eclipse,sunrise}=draws;
+  assert.ok(first.color>0 && first.depth>0);
+  assert.deepEqual(burst,{...first,tick:246});
+  assert.deepEqual(turn,{...burst,depth:0});
+  assert.deepEqual(resume,{...first,tick:250});
+  assert.deepEqual(eclipse,{...first,depth:0,tick:605});
+  assert.deepEqual(sunrise,{...first,tick:790});
   const views=new Set();
   for(let i=0;i<3;i++){
     const pick=page.locator('nav button').nth(i);
@@ -59,5 +97,5 @@ try{
     await save();
   }
   assert.deepEqual(errors,[]);
-  console.log('Chromium',browser.version(),'offline WebGL, cuts, PNG export, inspection, rotation, reset, seek, replay and mobile layouts passed');
+  console.log('Chromium',browser.version(),'offline WebGL, batched input, shadow reuse, cuts, PNG export, inspection, rotation, reset, seek, replay and mobile layouts passed');
 }finally{await browser.close();}

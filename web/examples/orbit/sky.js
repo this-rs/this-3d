@@ -1,12 +1,37 @@
 import {noise3D} from './textures.js';
 
-export const skyFragment = /* glsl */`
+// These terms are constant for an entire view. Compute them at the four
+// vertices rather than repeating the same work at every sky sample.
+const viewTerms = /* glsl */`
 varying vec2 coord;
 uniform mat3 orientation;
 uniform vec2 lens;
 uniform float pixel, spin;
 uniform vec3 planet, pole, sun;
 uniform vec4 moon;
+flat varying vec3 eastAxis, equatorAxis, planetDirection;
+flat varying float moonDistance, sunSlope, sunVisibility;
+flat varying vec3 localSun;
+
+`;
+
+export const skyVertex = /* glsl */`
+${viewTerms}
+void main(){
+  coord=uv;
+  eastAxis=normalize(cross(pole,vec3(0.,0.,1.)));
+  equatorAxis=cross(eastAxis,pole);
+  planetDirection=normalize(planet-moon.xyz);
+  moonDistance=length(moon.xyz);
+  sunSlope=dot(pole,sun);
+  float closest=max(0.,dot(planet,sun));
+  sunVisibility=smoothstep(.979,1.021,length(planet-sun*closest));
+  localSun=transpose(orientation)*sun;
+  gl_Position=vec4(position.xy,1.,1.);
+}`;
+
+export const skyFragment = /* glsl */`
+${viewTerms}
 uniform sampler2D clouds, rings, rock;
 ${noise3D}
 
@@ -46,15 +71,14 @@ vec3 profile(float radius){
   return texture2D(rings,vec2((radius-1.)/1.5,.5)).rgb;
 }
 float transmittance(vec3 p){
-  float t=crossing(p,sun);
+  float t=abs(sunSlope)<.00001 ? -1. : -dot(pole,p)/sunSlope;
   float radius=length(p+sun*t);
   vec3 dust=profile(radius);
-  return t>0. && radius>=1. && radius<=2.5 ? exp(-2.*dust.r/max(.03,abs(dot(sun,pole)))) : 1.;
+  return t>0. && radius>=1. && radius<=2.5 ? exp(-2.*dust.r/max(.03,abs(sunSlope))) : 1.;
 }
 
 vec3 giant(vec3 n,vec3 ray){
-  vec3 east=normalize(cross(pole,vec3(0.,0.,1.)));
-  vec3 local=vec3(dot(n,east),dot(n,pole),dot(n,cross(east,pole)));
+  vec3 local=vec3(dot(n,eastAxis),dot(n,pole),dot(n,equatorAxis));
   vec3 albedo=texture2D(clouds,surface(local)+vec2(spin,0.)).rgb;
   float light=dot(n,sun);
   float incidence=max(0.,-dot(ray,n));
@@ -68,7 +92,7 @@ vec3 giant(vec3 n,vec3 ray){
 }
 
 vec3 lightRings(vec3 background,vec3 ray,vec3 p,vec3 dust){
-  float slope=dot(pole,sun), tilt=dot(pole,-ray);
+  float slope=sunSlope, tilt=dot(pole,-ray);
   float towards=max(0.,-dot(p,sun));
   float shadow=smoothstep(.988,1.012,length(p+sun*towards));
   float transmission=exp(-1.35*dust.r/max(.025,abs(tilt)));
@@ -90,7 +114,7 @@ vec3 satellite(vec3 n,vec3 ray){
   vec3 local=basis*n;
   vec2 uv=surface(local);
   float incidence=max(.03,-dot(ray,n));
-  float footprint=pixel*(length(moon.xyz)-moon.w*incidence)/moon.w;
+  float footprint=pixel*(moonDistance-moon.w*incidence)/moon.w;
   float level=log2(max(.01,footprint*244./sqrt(incidence)));
   vec4 terrain=textureLod(rock,uv,level);
   vec3 normal=normalize(2.*terrain.gba-1.);
@@ -111,32 +135,35 @@ vec3 satellite(vec3 n,vec3 ray){
   }
   normal=normalize(transpose(basis)*normal);
   float light=max(0.,dot(normal,sun))*smoothstep(-.09,.12,dot(n,sun));
-  float planetshine=.035+.076*max(0.,dot(normal,normalize(planet-moon.xyz)));
+  float planetshine=.035+.076*max(0.,dot(normal,planetDirection));
   return terrain.r*(light*vec3(.60,.59,.56)+planetshine*vec3(.5,.71,1.));
 }
-void main(){
-  vec3 ray=orientation*normalize(vec3((2.*coord-1.)*lens,-1.));
-  vec3 col=deepSpace(ray);
-  float d=length(ray-sun);
-  vec3 warmth=vec3(1.,.66,.35);
-  float closest=max(0.,dot(planet,sun));
-  float visible=smoothstep(.979,1.021,length(planet-sun*closest));
-  col+=warmth*9.*(1.-smoothstep(.008,.010,d));
+const vec3 warmth=vec3(1.,.66,.35);
 
+// Keep implicit LOD for the thin transparent rings in uniform control flow.
+// The sky itself only needs the base level of the noise lattice.
+vec3 background(vec3 ray,float d){
   float t=dot(planet,ray);
   vec3 v=t*ray-planet;
   float impact=length(v);
   float edge=max(.00001,.48*pixel*t);
   float nearT=t-sqrt(max(0.,1.-impact*impact));
+  vec3 col=vec3(0.);
+  if(t<=0. || impact>1.-edge){
+    col=deepSpace(ray);
+    col+=warmth*9.*(1.-smoothstep(.008,.010,d));
+  }
   if(t>0. && impact<1.+edge){
     vec3 n=normalize(nearT*ray-planet);
     col=mix(col,giant(n,ray),1.-smoothstep(1.-edge,1.+edge,impact));
   }
-  float phase=smoothstep(-.42,.5,dot(normalize(v),sun));
-  float limb=exp(-abs(impact-1.)*95.);
-  col+=vec3(.21,.6,1.)*limb*phase*(.8+1.5*exp(-5.*d));
-  col+=warmth*exp(-7.*d)*phase*exp(-abs(impact-1.)*53.)*2.;
-
+  // At this distance even the broader halo contributes less than 4e-14.
+  if(abs(impact-1.)<.6){
+    float phase=smoothstep(-.42,.5,dot(normalize(v),sun));
+    float limb=exp(-abs(impact-1.)*95.);
+    col+=vec3(.21,.6,1.)*limb*phase*(.8+1.5*exp(-5.*d));
+    col+=warmth*exp(-7.*d)*phase*exp(-abs(impact-1.)*53.)*2.;
+  }
   float planeT=crossing(-planet,ray);
   vec3 ringHit=ray*planeT-planet;
   float r=length(ringHit);
@@ -144,24 +171,33 @@ void main(){
   if(r>1. && r<2.5 && planeT>0. && (impact>=1. || planeT<nearT)){
     col=lightRings(col,ray,ringHit,dust);
   }
-
+  return col;
+}
+void main(){
+  vec3 ray=orientation*normalize(vec3((2.*coord-1.)*lens,-1.));
+  float d=length(ray-sun);
   float m=dot(moon.xyz,ray);
   vec3 relative=m*ray-moon.xyz;
   float b=length(relative);
   float w=max(.00001,.5*pixel*m);
+  // A guard band leaves the background derivatives intact at the silhouette.
+  vec3 col=vec3(0.);
+  if(m<=0. || b>moon.w-6.*w)col=background(ray,d);
   if(m>0. && b<moon.w+w){
     vec3 n=normalize(relative-ray*sqrt(max(0.,moon.w*moon.w-b*b)));
     col=mix(col,satellite(n,ray),1.-smoothstep(moon.w-w,moon.w+w,b));
   }
+  float visible=sunVisibility;
   vec3 glare=vec3(1.,.59,.24)*visible*(.00085/max(.00005,d*d));
-  vec3 localSun=transpose(orientation)*sun;
-  vec2 offset=(2.*coord-1.)*lens-localSun.xy/max(.01,-localSun.z);
   float flare=0.;
-  for(int i=0;i<4;i++){
-    float a=3.141593*float(i)*.25;
-    flare+=exp(-abs(dot(offset,vec2(cos(a),sin(a))))*730.-d*23.);
+  if(localSun.z<=0. && visible>0.){
+    vec2 offset=(2.*coord-1.)*lens-localSun.xy/max(.01,-localSun.z);
+    for(int i=0;i<4;i++){
+      float a=3.141593*float(i)*.25;
+      flare+=exp(-abs(dot(offset,vec2(cos(a),sin(a))))*730.-d*23.);
+    }
   }
-  col+=glare+warmth*visible*flare*.38*step(localSun.z,0.);
+  col+=glare+warmth*visible*flare*.38;
   gl_FragColor=vec4(col,1.);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>

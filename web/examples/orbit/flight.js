@@ -3,8 +3,8 @@ import {createCinematic} from '../../presentation/cinematic.js';
 import sequence from './sequence.json' with {type:'json'};
 import {createProbe} from './probe.js';
 import {createMoonTexture} from './moon.js';
-import {noiseTable,ringProfile,screenVertex,bakeClouds} from './textures.js';
-import {skyFragment} from './sky.js';
+import {noiseTable,ringProfile,bakeClouds} from './textures.js';
+import {skyFragment,skyVertex} from './sky.js';
 
 export const flight = createCinematic(sequence);
 export const cuts = sequence.shots.map(({id},i)=>({id,start:i?sequence.shots[i-1].end:0}));
@@ -38,8 +38,11 @@ export function createFlight(canvas,{fine=true}={}){
   renderer.shadowMap.type=THREE.PCFShadowMap;
   const camera=new THREE.PerspectiveCamera(38,16/9,.1,120);
   const scene=new THREE.Scene();
-  const lattice=noiseTable(), rings=ringProfile(), rock=createMoonTexture();
+  const lattice=noiseTable();
   const clouds=bakeClouds(renderer,lattice,fine?3072:1536);
+  // Submit the cloud bake while the CPU generates the other atlases.
+  renderer.getContext().flush();
+  const rings=ringProfile(), rock=createMoonTexture();
   const uniforms={
     orientation:{value:new THREE.Matrix3()},lens:{value:new THREE.Vector2()},
     planet:{value:new THREE.Vector3()},pole:{value:new THREE.Vector3()},
@@ -48,10 +51,12 @@ export function createFlight(canvas,{fine=true}={}){
     spin:{value:0}, pixel:{value:0}
   };
   const backdrop=new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.ShaderMaterial({
-    vertexShader:screenVertex,fragmentShader:skyFragment,uniforms,depthWrite:false,depthTest:false
+    vertexShader:skyVertex,fragmentShader:skyFragment,uniforms,depthWrite:false
   }));
   backdrop.frustumCulled=false;
-  backdrop.renderOrder=-10;
+  // Draw at far depth after the probe. Early Z can skip the covered sky
+  // while MSAA still resolves the silhouette and thin antenna supports.
+  backdrop.renderOrder=10;
   const probe=createProbe();
   const light=new THREE.DirectionalLight(0xffeed9,4.2);
   light.castShadow=true;
@@ -65,6 +70,11 @@ export function createFlight(canvas,{fine=true}={}){
   const rim=new THREE.DirectionalLight(0x9bc7ff,1.1);
   scene.add(backdrop,probe,light,light.target,fill,rim);
 
+  // All casters and the directional light depend only on the timeline.
+  // Panning a paused frame leaves the depth map unchanged.
+  light.shadow.autoUpdate=false;
+  let shadowTick;
+  const center=new THREE.Vector3(),orbit=new THREE.Quaternion(),angles=new THREE.Euler();
   function draw(tick,yaw=0,pitch=0,inspect=false){
     const sample=flight.sample(tick);
     const start=cuts.find(c=>c.id===sample.shot).start;
@@ -86,12 +96,12 @@ export function createFlight(canvas,{fine=true}={}){
     camera.position.fromArray(sample.position);
     camera.quaternion.fromArray(sample.rotation);
     if(inspect){
-      const center=new THREE.Vector3(0,0,-.55).applyQuaternion(probe.quaternion).add(probe.position);
+      center.set(0,0,-.55).applyQuaternion(probe.quaternion).add(probe.position);
       camera.position.set(1.7,1.8,7.35).applyQuaternion(probe.quaternion).add(center);
-      camera.position.sub(center).applyEuler(new THREE.Euler(pitch,yaw,0,'YXZ')).add(center);
+      camera.position.sub(center).applyEuler(angles.set(pitch,yaw,0,'YXZ')).add(center);
       camera.lookAt(center);
     }else if(yaw || pitch){
-      const orbit=new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch,yaw,0,'YXZ'));
+      orbit.setFromEuler(angles.set(pitch,yaw,0,'YXZ'));
       camera.position.sub(probe.position).applyQuaternion(orbit).add(probe.position);
       camera.quaternion.premultiply(orbit);
     }
@@ -103,7 +113,12 @@ export function createFlight(canvas,{fine=true}={}){
     uniforms.orientation.value.setFromMatrix4(camera.matrixWorld);
     uniforms.lens.value.set(camera.aspect*halfHeight,halfHeight);
     uniforms.pixel.value=2*halfHeight/canvas.height;
+    // A fully eclipsed light has no direct contribution. Do allocate the
+    // initial map for a seek directly into the eclipse, even in darkness.
+    const updateShadow=!light.shadow.map || (light.intensity>0 && shadowTick!==tick);
+    light.shadow.needsUpdate=updateShadow;
     renderer.render(scene,camera);
+    if(updateShadow)shadowTick=tick;
     return sample.shot;
   }
   return {
