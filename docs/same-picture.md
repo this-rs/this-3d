@@ -20,7 +20,7 @@ a document it names, field by field: see
 | Caustics | the same within a few bytes: [clear-bodies.md](clear-bodies.md#what-is-verified). `Backend::RustGpu` refuses them |
 | `post`: occlusion, focus, bloom, trails, outline, grading, vignette, grain | the same within a byte: [below](#what-comes-after) |
 | `effects`: particles, decals, trails, signs, water, mist, rims | the same within a byte, 8 on the rim of something round by the materials of Three: [below](#effects). The letters of a sign are drawn by a page with Three alone; the others name them |
-| `asset`: a body by reference | the same within a byte, for all that this project cooks (`cookStaticMeshGlb`): [below](#bodies-by-reference). A model with pictures, joints or morphs is drawn by a page with Three alone; the others refuse it |
+| `asset` | [Cooked meshes](#bodies-by-reference) and a [bounded profile of static textured GLBs](bitmap-optics-pbr.md#same-glb-in-rust-and-threejs). Assets with joints or morphs still require Three. |
 | `castsShadow`, `shadowExtent`, `shadow.softness`, `shadow.mapSize` | the same within a byte, 4 on what is hollow and leans by the materials of Three: [below](#the-shadow-of-the-lamp) |
 
 A page has four ways to draw a document with its graphics processor:
@@ -356,6 +356,11 @@ A node that shows an `asset` has none of its points in the document: a catalogue
 approved by the digest of their bytes. A page decodes them with Three's own loader, and the
 tracer with a reader of its own (`crates/optics/src/static_assets.rs`), which takes what the
 [cooker](mesh-authoring.md) writes and refuses the rest by name.
+
+The [bitmap comparison](bitmap-optics-pbr.md#same-glb-in-rust-and-threejs)
+also checks the opaque PBR material of the GLB itself. In the Three screen
+path a textured metal can reflect a uniform background. A nearby object
+visible in that metal still requires rays.
 
 | What a node says | What is drawn |
 | --- | --- |

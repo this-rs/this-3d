@@ -1,6 +1,9 @@
 // What the nodes of a document that show an asset are drawn by, and a catalogue that is decoded once, for scenes that are then
 // built without waiting.
-import {BufferGeometry,Float32BufferAttribute,Group,Matrix3,Matrix4,Mesh,Uint32BufferAttribute,Vector3} from 'three';
+import {BufferGeometry,Color,ColorManagement,Float32BufferAttribute,Group,LinearSRGBColorSpace,Matrix3,Matrix4,Mesh,
+  SRGBColorSpace,Uint32BufferAttribute,Vector3} from 'three';
+import {toColor} from './scene-color.js';
+import {DEFAULT_CLEAR} from './scene-environment.js';
 import {isAssetCatalog} from './asset-catalog.js';
 import {assetDecodeScheduler} from './asset-decode-pool.js';
 import {disposeAssetRoots,lendAsset,lendMaterial} from './asset-scene-resources.js';
@@ -18,6 +21,64 @@ function meshesUnder(root){
   return meshes;
 }
 const stays=mesh=>!mesh.isSkinnedMesh&&!Object.keys(mesh.geometry.morphAttributes).length;
+
+// Scope the fifth-power Schlick law of the tracer to the PBR lighting chunk.
+// Three otherwise substitutes an exponential fit whose error is visible on
+// smooth surfaces with a strong specular highlight over a normal map.
+const LIGHTS='#include <lights_physical_pars_fragment>', END='#include <lights_fragment_end>', OUTPUT='#include <colorspace_fragment>';
+const FRESNEL=`
+float bitmapSchlick(float f0, float f90, float cosine){
+  float x=1.-cosine, xx=x*x;
+  return mix(f0,f90,xx*xx*x);
+}
+vec3 bitmapSchlick(vec3 f0, float f90, float cosine){
+  float x=1.-cosine, xx=x*x;
+  return mix(f0,vec3(f90),xx*xx*x);
+}
+#define F_Schlick bitmapSchlick
+#include <lights_physical_pars_fragment>
+#undef F_Schlick
+`;
+// The open-ray term of trace.rs for a uniform background. A real environment
+// map already contributes that radiance. Rasterisation cannot see other meshes
+// along this ray, so this is a backdrop reflection, not a scene reflection.
+const BACKDROP=`
+#include <lights_fragment_end>
+#ifndef USE_ENVMAP
+  float smoothness=1.-roughnessFactor;
+  reflectedLight.indirectSpecular+=bitmapSky*diffuseColor.rgb*metalnessFactor*smoothness*smoothness;
+#endif
+`;
+// Keep the full exponent of the sRGB transfer. A truncated 0.41666 can
+// move a value across a half-byte boundary in the final display buffer.
+const SRGB=`
+gl_FragColor.rgb=mix(1.055*pow(max(gl_FragColor.rgb,vec3(0.)),vec3(1./2.4))-.055,
+  gl_FragColor.rgb*12.92,lessThanEqual(gl_FragColor.rgb,vec3(.0031308)));
+`;
+const lit=new WeakSet();
+/** Install once per imported opaque PBR material, including new LODs. */
+export function lightBitmap(material,env){
+  if(!material.isMeshStandardMaterial||material.isMeshPhysicalMaterial||material.transparent||material.alphaTest||
+     !material.map||(!material.metalnessMap&&!material.normalMap)||lit.has(material))return;
+  lit.add(material);
+  const flat=!env?.sky||env.sky.mode==='color';
+  const sky=flat&&env?.environmentLighting?.source!=='sky'?
+    (env?.sky?.zenith===undefined?new Color(DEFAULT_CLEAR):toColor(env.sky.zenith)):null;
+  const {onBeforeCompile}=material,key=material.customProgramCacheKey();
+  material.onBeforeCompile=(shader,...rest)=>{
+    onBeforeCompile.call(material,shader,...rest);
+    if(!shader.fragmentShader.includes(LIGHTS)||!shader.fragmentShader.includes(END))
+      throw new TypeError('Scene: missing Three bitmap lighting chunks');
+    shader.fragmentShader=shader.fragmentShader.replace(LIGHTS,FRESNEL);
+    if(shader.outputColorSpace===SRGBColorSpace&&ColorManagement.workingColorSpace===LinearSRGBColorSpace)
+      shader.fragmentShader=shader.fragmentShader.replace(OUTPUT,SRGB);
+    if(sky){
+      shader.uniforms.bitmapSky={value:sky};
+      shader.fragmentShader='uniform vec3 bitmapSky;\n'+shader.fragmentShader.replace(END,BACKDROP);
+    }
+  };
+  material.customProgramCacheKey=()=>key+(sky?'/bitmap-flat':'/bitmap');
+}
 
 /**
  * The meshes of an asset as one geometry, where `root` has them: their points and their normals, and what all of them have of
