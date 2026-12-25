@@ -84,7 +84,7 @@ writes them, and any server of files shows the page.
   times as it goes on. Nothing is made beforehand: things, lamps and walls may come and go. What falls on a place from all around is within ten
   percent of what many ways from there bring, in a room, in a corridor that has no light but that of the next room through a door ajar,
   and among stones; and again sixteen frames after a lamp was lit or a wall went aside. Into a closed room with walls
-  of ten centimetres nothing gets.
+  of ten centimetres nothing gets, at any of its pixels.
 - **It does not matter who comes first.** Thousands of ways are followed at once, in an order that is never the same: the light that comes of
   it is, to the last bit.
 - **What there is no room for is named.** Buffers have the size that `rooms` says. What goes over
@@ -296,6 +296,20 @@ added up, as a share of all that comes there from around, and what is off in all
 
 This is at 1280 × 720. The corridor is the hardest of them: from one run to another, that differ by nothing but chance, it is 8.9 to 9.3 %
 off after a second and 7.4 to 8.1 % after two; and at 1920 × 1080, where a tile is larger as well, 10.6 to 11.8 % and 9.2 to 9.7 %.
+
+How soon it follows, in the same room, and how that is spread over it. The first columns are what is off in each place added up, as above,
+so many frames after the change; the last ones by how much most of the places are off in the end, as a share of what falls on a place on
+the average.
+
+| | 1 frame | 2 | 4 | 8 | 16 | half of them | nine of ten | all |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| First seen (64 frames: 3.1 %) | 45 % | 39 % | 13 % | 7.4 % | 5.4 % | 2.1 % | 5.7 % | 73 % |
+| A lamp is lit | 26 % | 18 % | 14 % | 10 % | 6.8 % | 6.0 % | 13 % | 58 % |
+| That lamp is elsewhere | 12 % | 9.3 % | 8.2 % | 6.1 % | 4.7 % | 3.7 % | 8.5 % | 76 % |
+| A wall has gone aside | 13 % | 12 % | 10 % | 8.8 % | 7.0 % | 6.0 % | 14 % | 27 % |
+
+Of these 400 places one is off by the most in the first three rows: on a wall, 18 millimetres over the floor that the sun shines on
+there, where four times as much falls as on the average, and a fifth of it is missing. No other is off by more than 28 %.
 
 Where nothing changes it goes up and down by 0.15 % from a frame to the next. The truth itself is known to 1.3 to 1.7 %.
 

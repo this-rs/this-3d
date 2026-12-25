@@ -159,10 +159,12 @@ for (const engine of names.length ? names : ['blink']) {
       const {short, waiting} = rust.views[k];
       if (counts.short.length || short.length || counts.shadow.waiting || waiting) wrong.push(`view ${k}: no room for ${word(counts.short)} here, ${word(short)} natively; ${counts.shadow.waiting} and ${waiting} pages wait`);
       if (steady) {
-        const {share, bounced} = scene.views[k], most = bounced ? 0.3 : 0.15;
+        // Light that goes on is looked for by chance: where two processors round a number otherwise a way goes elsewhere, and what it finds is
+        // seen for some frames around where it began.
+        const {share, bounced} = scene.views[k], [most, apart] = bounced ? [0.4, 0.004] : [0.15, 0.0005];
         if ((k - 2 * looks.length) % 10 === 9) console.log(`${browser.version} (${name}), frame 10 of a walk, ${share} of each side drawn${bounced ? ', light goes on' : ''}: `
           + `${steady.mean.toFixed(3)} of 255 apart on the average, more than 16 at ${(100 * steady.over).toFixed(3)} % of the pixels`);
-        if (steady.mean > most || steady.over > 0.0005) wrong.push(`view ${k}: another picture after some frames: ${word(steady)}`);
+        if (steady.mean > most || steady.over > apart) wrong.push(`view ${k}: another picture after some frames: ${word(steady)}`);
         continue;
       }
       const own = rust.views[k], all = scene.views[k].fast === false, many = counts.visible[0] + counts.visible[1];
