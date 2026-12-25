@@ -25397,8 +25397,8 @@
    "issue": 392,
    "why": "A page puts a frame aside upwards where Rust puts it downwards.",
    "file": "web/src/virtual-geometry.js",
-   "find": "own.clip[4 * c + 1] -= 2 * aside[1]",
-   "replace": "own.clip[4 * c + 1] += 2 * aside[1]",
+   "find": "own.clip[4 * c + 1] -= Math.fround(dy * own.clip[4 * c + 3])",
+   "replace": "own.clip[4 * c + 1] += Math.fround(dy * own.clip[4 * c + 3])",
    "command": [
     "node",
     "scripts/virtual-geometry-browser.mjs",

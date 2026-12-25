@@ -959,12 +959,16 @@ impl Drawing {
         );
         self.anew |= self.stood.len() != things.len();
         self.moved = false;
+        let mut changed = false;
         let mut stood = Vec::with_capacity(things.len());
         for (k, thing) in things.iter().enumerate() {
             let last = self
                 .stood
                 .get(k)
                 .filter(|last| last.surface == thing.surface);
+            // Unfold stores the material's colour, emission and scaled error even at rest.
+            changed |=
+                last.is_some_and(|old| old.matter != thing.matter || old.scale != thing.scale);
             // A pending declaration still carries the pose of the last encoded frame.
             let last = last.filter(|_| !self.anew).map(|last| {
                 if self.drawn {
@@ -992,7 +996,7 @@ impl Drawing {
             self.bind(device);
         }
         if let Some(near) = &mut self.near
-            && (self.anew || self.moved)
+            && (self.anew || self.moved || changed)
         {
             near.stale = true;
         }

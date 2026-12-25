@@ -10,7 +10,17 @@ const NEXT = 'near, next', TOLD_AT_ONCE = 1024, CALM = 16;
 const sum = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 /** The `k`th of the numbers that fill the way from 0 to 1 evenly, by the digits of `k` in a base (Halton 1960). */
-const halton = (k, base) => { let share = 1, sum = 0; for (; k > 0; k = Math.floor(k / base)) { share /= base; sum += share * (k % base); } return sum; };
+function halton(k, base) {
+  // Match each f32 rounding boundary of the native host. A one-ulp
+  // difference changes which edge seeds the temporal history.
+  let share = 1, sum = 0;
+  for (; k > 0; k = Math.floor(k / base)) {
+    share = Math.fround(share / base);
+    sum = Math.fround(sum + Math.fround(share * (k % base)));
+  }
+  return sum;
+}
+const jitter = Array.from({length: 16}, (_, k) => [2, 3].map(base => Math.fround(halton(k + 1, base) - 0.5)));
 const unit = a => a.map(x => x / Math.hypot(...a));
 
 const TONES = ['none', 'linear', 'reinhard', 'aces', 'neutral', 'agx'];
@@ -238,6 +248,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
     const data = new ArrayBuffer(THING * Math.max(1, list.length)), before = stood && new Float32Array(stood), kinds = stood && new Uint32Array(stood);
     if (!stood || stood.byteLength !== data.byteLength || list.length !== things) anew = true;
     moved = false;
+    let changed = false;
     list.forEach((thing, k) => {
       const at = k * THING / 4, f = new Float32Array(data, k * THING, THING / 4), u = new Uint32Array(data, k * THING, THING / 4);
       const known = !anew && kinds[at + 24] === thing.surface;
@@ -248,6 +259,8 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
       u[24] = thing.surface;
       f[25] = thing.scale ?? 1;
       u[26] = thing.matter ?? 0;
+      // Unfold stores the material's colour, emission and scaled error even for a stationary thing.
+      if (known && (before[at + 25] !== f[25] || kinds[at + 26] !== u[26])) changed = true;
       for (let i = 0; i < 12; i++) {
         if (f[i] !== f[12 + i]) moved = true;
         if (!known || before[previous + i] !== f[12 + i]) anew = true;
@@ -261,7 +274,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
       shared = groups = null;
     }
     device.queue.writeBuffer(buffers.things, 0, data);
-    if (near && (anew || moved)) near.stale = true;
+    if (near && (anew || moved || changed)) near.stale = true;
     stood = data;
     things = list.length;
     drawn = false;
@@ -336,11 +349,12 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
   function draw(encoder, view, screen, times = null) {
     if (view.bounced === true && !held.near) throw new TypeError('Virtual geometry: light goes on through the world around the eye, and `rooms.near` has no room for it');
     // Within a pixel, another place each time: as far as numbers of two and three go around it before they come back.
-    const still = view.steady !== true, turn = count % 2, aside = still ? [0, 0] : [halton(count % 16 + 1, 2) - 0.5, halton(count % 16 + 1, 3) - 0.5];
+    const still = view.steady !== true, turn = count % 2, aside = still ? [0, 0] : jitter[count % jitter.length];
     const own = {clip: Float32Array.from(view.clip), aside}, before = view.before ? {clip: view.before, aside: [0, 0]} : last ?? own;
+    const dx = Math.fround(2 * aside[0] / size[0]), dy = Math.fround(2 * aside[1] / size[1]);
     for (let c = 0; c < 4; c++) {
-      own.clip[4 * c] += 2 * aside[0] / size[0] * own.clip[4 * c + 3];
-      own.clip[4 * c + 1] -= 2 * aside[1] / size[1] * own.clip[4 * c + 3];
+      own.clip[4 * c] += Math.fround(dx * own.clip[4 * c + 3]);
+      own.clip[4 * c + 1] -= Math.fround(dy * own.clip[4 * c + 3]);
     }
     floats.set(own.clip, 0);
     floats.set(before.clip, 16);

@@ -2381,6 +2381,54 @@ fn what_light_meets_on_its_way_is_what_stands_there() {
     }
 }
 
+#[test]
+fn a_stationary_surface_can_start_emitting_without_moving() {
+    let file = cooked(&flat(block([0.; 3], [1.; 3])));
+    let rooms = Rooms {
+        near: 64,
+        ..Rooms::default()
+    };
+    let Some(mut stage) = Stage::new(&[&file], [64, 64], rooms) else {
+        return;
+    };
+    let red = Matter {
+        emissive: [1., 0., 0.],
+        ..Matter::default()
+    };
+    stage
+        .drawing
+        .make(&stage.device, &stage.queue, &[Matter::default(), red]);
+    let view = View {
+        bounced: true,
+        ..stage.view([0., 1., 4.], [0.; 3])
+    };
+    // The active buffer changes only after a complete rebuild. Warm both
+    // buffers and wait until the scene is considered stationary.
+    let mut draw = |matter, scale| {
+        let thing = Thing {
+            surface: 0,
+            rows: ONE,
+            before: None,
+            scale,
+            matter,
+        };
+        stage.drawing.stand(&stage.device, &stage.queue, &[thing]);
+        stage.whole(view);
+        stage.drawing.buffer("near").unwrap().clone()
+    };
+    for _ in 0..24 {
+        draw(0, 1.);
+    }
+    let dark = draw(0, 1.);
+    assert_eq!(draw(0, 1.), dark);
+    let bright = draw(1, 1.);
+    assert_ne!(bright, dark);
+    assert_eq!(draw(1, 1.), bright);
+    let scaled = draw(1, 2.);
+    assert_ne!(scaled, bright);
+    assert_eq!(draw(1, 2.), scaled);
+}
+
 /// While something moves the world that light meets is told again a part in each frame, and until it is whole light meets the one before: in no
 /// frame is there a hole in it. What stands still is always there, and what moves is where it was some frames ago.
 #[test]
