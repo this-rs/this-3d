@@ -21,7 +21,7 @@ const device = await adapter.requestDevice({requiredLimits: {maxStorageBufferBin
 const format = navigator.gpu.getPreferredCanvasFormat(), context = canvas.getContext('webgpu');
 context.configure({device, format});
 const cliff = await (await fetch('cliff.clus')).arrayBuffer();
-const drawing = createVirtualGeometry(device, {surfaces: [cliff], format});
+const drawing = createVirtualGeometry(device, {surfaces: [cliff], format, rooms: {near: 8192}});      // `near`: for the light that goes on
 await drawing.ready();
 drawing.resize(canvas.width, canvas.height);
 drawing.make([{baseColor: [0.42, 0.38, 0.34], roughness: 0.9}]);
@@ -32,7 +32,7 @@ const lights = {sun: [0.48, 0.64, 0.6, 0], sunlight: [2.4, 2.2, 1.9, 0], above: 
 const view = virtualView({eye: [0, 2, 8], at: [0, 1, 0]}, canvas.width, canvas.height);
 const encoder = device.createCommandEncoder();
 const environment = {sky: {mode: 'procedural', sunDirection: [0.48, 0.64, 0.6]}, fog: {mode: 'exp2', color: [0.6, 0.7, 0.85], density: 0.004}, toneMapping: 'agx'};
-drawing.draw(encoder, {...lights, ...view, environment, steady: true}, context.getCurrentTexture().createView());
+drawing.draw(encoder, {...lights, ...view, environment, steady: true, bounced: true}, context.getCurrentTexture().createView());
 device.queue.submit([encoder.finish()]);                                                // and so for each frame
 ```
 
@@ -78,6 +78,14 @@ writes them, and any server of files shows the page.
   smaller than a pixel stays where it is, and what goes by leaves nothing behind: neither of itself nor
   of its shadow. `resize(width, height, 0.5)` draws a quarter of the pixels, and the others are told by
   the frames before. `cut: true` says that a frame looks at another place altogether.
+- **Light goes on from what it falls on**, if a view is `bounced` and `rooms.near` has room for the world around the
+  eye. What the sun, the lamps, the sky and what shines by itself light, lights what is around it in its turn, as many
+  times as it goes on. Nothing is made beforehand: things, lamps and walls may come and go. What falls on a place from all around is within ten
+  percent of what many ways from there bring, in a room, in a corridor that has no light but that of the next room through a door ajar,
+  and among stones; and again sixteen frames after a lamp was lit or a wall went aside. Into a closed room with walls
+  of ten centimetres nothing gets.
+- **It does not matter who comes first.** Thousands of ways are followed at once, in an order that is never the same: the light that comes of
+  it is, to the last bit.
 - **What there is no room for is named.** Buffers have the size that `rooms` says. What goes over
   one is not drawn, and `tell()` says which `rooms` is too small.
 - **A file is whole or refused**, and so is a GLB that says what clusters cannot: bones, other
@@ -130,6 +138,17 @@ each texel what is kept is how near to the lamp the nearest thing is, as one ove
 passes it. What reaches a place is looked up at the level whose texels are as large as a pixel is there,
 and, for a lamp that is no point, first four texels wide how far off what stands in the way is, and then as wide
 as its edge is there.
+
+**The light that goes on**. Ways are followed through a world of its own (`near`): the clusters around the eye, seen or not, no more than
+two pixels off, or more where there is no room, as triangles in seven grids, each with cells twice as large as the one before. It is told
+anew when the eye has gone a quarter of a metre, or something moves. The screen is cut in some 57,600 tiles; every other one sends a way out in a frame, from another
+pixel each time. What a way meets is lit by the sun and the lamps, past what stands in their light, and by all else as far as that is known:
+for that, the light on places that nobody has to see is kept in cells of the world, by where they are and which way they look. Eight
+walkers for each 32 tiles go on from what the ways of the tiles met, up to eight stretches further, and tell it to the cells. Half of all ways go
+where light came from of late, as each part of the world has found out, and count by as much less as they are likelier; that finds the gap of
+a door. A tile takes what is known from the frames before from where its place was, and then from the tiles around that lie in its plane, as far as
+half of the way to what lights it. Where a way that is gone again brings another light than a frame ago, what is known around there counts for less by
+as much. A pixel takes the light of the tiles beside it that lie on the same surface.
 
 **The air**. What is behind all things is looked up by the way that a pixel looks; a fog is mixed in by how far
 the thing is, before the picture is smoothed; and exposure and curve come last, as the picture is shown.
@@ -271,9 +290,11 @@ leave or come to are within 10 of 255 of what they would be if it had always sto
 - **What stands still in itself.** A thing may move, turn and grow, not bend. Leaves with holes in
   them, glass, and what is seen from both sides are not drawn here: from its back a triangle is not there.
 - **A colour for a matter, no pictures yet.** Places in a picture are kept in the file.
-- **Light does not go on.** Nothing lights its neighbour, and the sky is in nobody's shade: what it gives goes by which way
-  a surface looks. What moves is drawn again wherever its box stands in the light, and with the sun or a lamp itself
-  all that it lights.
+- **Light goes on as from something dull.** What shines sends its light on all around as well, and shows the sun and the lamps, not
+  what is around it. Without `bounced` nothing lights its neighbour, and the sky is in nobody's shade.
+- **The light that goes on takes its time.** At first sight of a place it is told from few ways, and smooth rather than right; the
+  numbers above are for a second of it. What is smaller than two pixels does not stand in its way.
+- **What moves is drawn again** wherever its box stands in the light, and with the sun or a lamp itself all that it lights.
 - **Lamps are points and cones.** `radius` makes the edge of a shadow soft, and not the light itself: nothing is
   lit from the side by a long tube. What is nearer to a lamp than a centimetre casts no shadow.
 - **What changes without moving** is only known for the shadows. A lamp that goes out, or a

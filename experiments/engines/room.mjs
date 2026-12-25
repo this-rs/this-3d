@@ -5,8 +5,8 @@
 //   cd experiments/engines && npm install && node room.mjs [--gpu] [--room=folder] [--only=this-3d,three,babylon] [--frames=64]
 //     [--picture=folder] [--tune={"intensity":8}] [--time]
 //
-// The others have settings that go by the size of a scene, and no rule for them: `TRIED` is what was tried here, and each is held to the
-// truth with those that bring it the nearest.
+// The others have settings that go by the size of a scene, and no rule for them: `TRIED` is what was tried here. How strong that light is
+// to be is worked out for each from what it does with some of it, and each engine is held to the truth with what brings it the nearest.
 import {build} from 'esbuild';
 import {createReadStream, mkdirSync, readFileSync, statSync, writeFileSync} from 'node:fs';
 import {createServer} from 'node:http';
@@ -20,8 +20,8 @@ const gpu = process.argv.includes('--gpu'), folder = resolve(told('room') ?? res
 const [width, height] = room.size, only = told('only')?.split(',') ?? ['this-3d', 'three', 'babylon'], frames = Number(told('frames') ?? 64), timed = process.argv.includes('--time') || gpu;
 const TRIED = {
   'this-3d': [{}],
-  three: [[1, 8], [2, 16], [3, 16]].flatMap(([slices, steps]) => [2, 4, 8].flatMap(intensity => [2.5, 5].map(radius => ({slices, steps, intensity, radius})))),
-  babylon: [0.1, 0.2, 0.4].flatMap(intensity => [0.25, 0.5, 1].map(radius => ({intensity, radius}))),
+  three: [[1, 8], [2, 16], [3, 32]].flatMap(([slices, steps]) => [2.5, 5, 10].map(radius => ({slices, steps, radius, intensity: 4}))),
+  babylon: [0.25, 0.5, 1].flatMap(radius => [512, 2048].map(samples => ({radius, samples, intensity: 0.02}))),
 };
 await build({entryPoints: [resolve(root, 'page.js')], bundle: true, format: 'esm', splitting: true, outdir: resolve(root, 'build'), minify: true, logLevel: 'error'});
 const types = {html: 'text/html', js: 'text/javascript', json: 'application/json'}, looks = new Map();
@@ -52,33 +52,44 @@ async function ask(what) {
   } catch (error) { console.log(`${JSON.stringify(what)}: ${String(error.message).slice(0, 400)}`); return null; } finally { await browser.close(); }
 }
 const linear = Float32Array.from({length: 256}, (_, k) => k / 255 <= 0.04045 ? k / 255 / 12.92 : ((k / 255 + 0.055) / 1.055) ** 2.4);
-/** How far off the light is that falls from all around on what is in the shade, as a share of it; and how much more there is of it. */
-function off(name) {
-  const picture = looks.get(name);
+/** The light that falls from all around on what is in the shade, by a picture. */
+const falls = picture => room.truth.map(([at, , color]) => color.map((of, c) => linear[picture[4 * at + c]] * Math.PI / of));
+/** How far off that is, as a share of it; and how much more there is of it. */
+function off(told) {
   let all = 0, away = 0, more = 0;
-  for (const [at, light, color] of room.truth) for (let c = 0; c < 3; c++) {
-    const now = linear[picture[4 * at + c]] * Math.PI / color[c];
-    all += light[c] * color[c];
-    away += Math.abs(now - light[c]) * color[c];
-    more += (now - light[c]) * color[c];
-  }
+  room.truth.forEach(([, light, color], k) => color.forEach((of, c) => {
+    all += light[c] * of;
+    away += Math.abs(told[k][c] - light[c]) * of;
+    more += (told[k][c] - light[c]) * of;
+  }));
   return {off: away / all, more: more / all};
+}
+/** With how many times as much of what is between two of them it would be the least off. */
+function strength(bare, own) {
+  const times = Array.from({length: 400}, (_, k) => 0.02 * 1.02 ** k);
+  const at = times.map(x => off(bare.map((light, k) => light.map((b, c) => b + x * (own[k][c] - b)))).off);
+  return times[at.indexOf(Math.min(...at))];
 }
 const lines = [];
 let failed = 0;
 for (const engine of only) {
   let best = null;
-  for (const tune of told('tune') ? [JSON.parse(told('tune'))] : TRIED[engine]) {
+  const look = bounced => falls(looks.get(`${engine}-webgpu-${bounced ? 'bounced' : 'bare'}`));
+  const bare = await ask({engine, bounced: false, through: timed ? 120 : 0});
+  if (!bare) { failed++; continue; }
+  const nothing = look(false), plain = looks.get(`${engine}-webgpu-bare`);
+  for (let tune of told('tune') ? [JSON.parse(told('tune'))] : TRIED[engine]) for (let round = 0; round < (tune.intensity ? 3 : 1); round++) {
     const report = await ask({engine, tune, through: 0});
-    if (!report) { failed++; continue; }
-    const own = {...off(`${engine}-webgpu-bounced`), tune, name: report.name, picture: looks.get(`${engine}-webgpu-bounced`)};
+    if (!report) { failed++; break; }
+    const light = look(true), own = {...off(light), tune, name: report.name, picture: looks.get(`${engine}-webgpu-bounced`)};
     console.log(`${own.name} ${JSON.stringify(tune)}: ${(100 * own.off).toFixed(1)} % off, ${(100 * own.more).toFixed(1)} % more`);
     if (!best || own.off < best.off) best = own;
+    if (tune.intensity) tune = {...tune, intensity: Number((tune.intensity * strength(nothing, light)).toPrecision(3))};
   }
   if (!best) continue;
-  const bare = await ask({engine, tune: best.tune, bounced: false, through: timed ? 120 : 0}), nothing = off(`${engine}-webgpu-bare`), whole = timed ? await ask({engine, tune: best.tune}) : null;
-  lines.push(`| ${best.name} | ${JSON.stringify(best.tune)} | ${(100 * best.off).toFixed(1)} % | ${(100 * best.more).toFixed(1)} % | ${(100 * nothing.off).toFixed(1)} % | ${whole?.ms ?? '–'} | ${bare?.ms ?? '–'} |`);
-  if (pictures) { mkdirSync(pictures, {recursive: true}); writeFileSync(resolve(pictures, engine + '.rgba'), best.picture); writeFileSync(resolve(pictures, engine + '-bare.rgba'), looks.get(`${engine}-webgpu-bare`)); }
+  const whole = timed ? await ask({engine, tune: best.tune}) : null, without = off(nothing);
+  lines.push(`| ${best.name} | ${JSON.stringify(best.tune)} | ${(100 * best.off).toFixed(1)} % | ${(100 * best.more).toFixed(1)} % | ${(100 * without.off).toFixed(1)} % | ${whole?.ms ?? '–'} | ${bare.ms ?? '–'} |`);
+  if (pictures) { mkdirSync(pictures, {recursive: true}); writeFileSync(resolve(pictures, engine + '.rgba'), best.picture); writeFileSync(resolve(pictures, engine + '-bare.rgba'), plain); }
 }
 console.log(`\n| | with | off by, in the shade | more, in all | off without it | ms a frame | without it |\n| --- | --- | --- | --- | --- | --- | --- |\n${lines.join('\n')}`);
 server.close();
