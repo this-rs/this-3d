@@ -84,11 +84,13 @@ struct Mesh {
   half: vec3<f32>,
   // As an error is told: how far the places of any of its clusters are off at the most.
   rough: u32,
+  // Whether it has an inside, that nobody sees.
+  closed: bool,
 }
 fn mesh_of(k: u32) -> Mesh {
   let at = words[2u * k];
   return Mesh(at + words[at + 2u], at + words[at + 4u], at + words[at + 6u], number(at + 8u), number(at + 10u),
-    triple(at + 16u), triple(at + 20u), words[2u * k + 1u]);
+    triple(at + 16u), triple(at + 20u), words[2u * k + 1u], words[at + 23u] == 1u);
 }
 // How far places are off, of the two errors that a word tells.
 fn off_by(step: f32, told: u32) -> f32 {
