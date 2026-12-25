@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {PerspectiveCamera, Vector3} from 'three';
 import {createVirtualGeometry, openPictures, readClusters, shelfOf, virtualView} from '../src/virtual-geometry.js';
-import {toldOf} from '../src/virtual-geometry-pictures.js';
+import {createGallery, isWhole, toldOf} from '../src/virtual-geometry-pictures.js';
 import {frame, modules} from '../src/virtual-geometry-program.js';
 import {written} from '../scripts/virtual-geometry-frame.mjs';
 
@@ -70,17 +70,20 @@ test('a file that is none, is cut short or is of another edition is refused by i
 });
 
 test('more room than there can be is refused before any of the device is touched', () => {
-  for (const [rooms, why] of [[{lamps: 577}, /more than 576 lamps/], [{pages: 2049}, /more than 2048 pages/], [{near: 32769}, /more than 32768 clusters around the eye/], [{leaves: 1025}, /more than 1024 pages of pictures/]]) {
+  for (const [rooms, why] of [[{lamps: 577}, /more than 576 lamps/], [{pages: 2049}, /more than 2048 pages/], [{near: 32769}, /more than 32768 clusters around the eye/], [{leaves: 6224}, /more than 6223 pages of pictures/]]) {
     assert.throws(() => createVirtualGeometry({}, {surfaces: [file()], format: 'rgba8unorm', rooms}), error => error instanceof TypeError && why.test(error.message), String(why));
   }
 });
 
-/** Two pictures, one of them with pages for its large levels, whose pages are so many bytes of their own number. */
+/** Two pictures, one of them with pages for its large levels. A page is the same all over, but for the last one, of which more is told than there is. */
+const PAGES = 5, TABLE = 8 + 5 * 2, LONG = 6;
 function album(change = () => {}) {
-  const pages = 4 + 1, table = 8 + 5 * 2, words = new Uint32Array(table + 2 * pages + pages);
-  words.set([0x53434950, 1, 2, pages, table, 0, 0, 0, 256, 128, 0, 0b0001, 0xff804020, 64, 1, 4, 0b1000, 0x00010203]);
-  for (let k = 0; k < pages; k++) words.set([table + 2 * pages + k, 4 - k % 2], table + 2 * k);
-  new Uint8Array(words.buffer, 4 * (table + 2 * pages)).forEach((_, k, all) => { all[k] = k >> 2; });
+  const words = new Uint32Array(TABLE + 2 * PAGES + LONG * PAGES);
+  words.set([0x53434950, 1, 2, PAGES, TABLE, 0, 0, 0, 256, 128, 0, 0b0001, 0xff804020, 64, 1, 4, 0b1000, 0x00010203]);
+  for (let k = 0; k < PAGES; k++) {
+    words.set([TABLE + 2 * PAGES + LONG * k, 4 * LONG], TABLE + 2 * k);
+    words.set([256 << 16 | Number(k === PAGES - 1), k, k, k, k, k], TABLE + 2 * PAGES + LONG * k);
+  }
   change(words);
   return words;
 }
@@ -105,13 +108,17 @@ test('of a file of pictures only its index is read, and then the pages that are 
     // What a matter says of them: which page is the first, the sides as powers of two and what is beyond them, and the mean.
     assert.deepEqual(pictures.map(toldOf), [[0, 8 | 7 << 4 | 1 << 8 | 1 << 16, 0xff804020], [4, 6 | 2 << 10 | 1 << 16, 0x00010203]]);
   }
-  assert.deepEqual(asked, [[0, 32], [0, 4 * (18 + 10)]]);
+  assert.deepEqual(asked, [[0, 32], [0, 4 * (TABLE + 2 * PAGES)]]);
   // Of several files one after the other: each page is asked of the one that has it.
   const both = [bytes, async (a, b) => { asked.push([a, b]); return bytes.slice(a, b).buffer; }], {pictures, page} = await openPictures(both);
   assert.deepEqual(pictures.map(({first}) => first), [0, 4, 5, 9]);
   asked.length = 0;
-  await assert.rejects(page(5 + 1), /createImageBitmap/);
-  assert.deepEqual(asked, [[4 * (18 + 10 + 1), 4 * (18 + 10 + 1) + 3]]);
+  // Those that are asked for at once are read at once; and each of them is its own.
+  const at = k => 4 * (TABLE + 2 * PAGES + LONG * k), some = await Promise.all([page(PAGES + 2), page(PAGES + 1)]);
+  assert.deepEqual([some.map(own => [own.length, own[4]]), asked], [[[24, 2], [24, 1]], [[at(1), at(3)]]]);
+  await assert.rejects(page(PAGES + 4), /page 4 is not whole/);
+  const short = album(w => { w[TABLE + 1] = 28 * LONG; });
+  await assert.rejects((await openPictures(short)).page(0), /page 0 is cut short/);
   for (const [why, broken] of [[/no file of pictures/, new Uint8Array(40)], [/no file of pictures/, new Uint8Array(8)], [/edition 2, and edition 1 is read/, album(w => { w[1] = 2; })],
     [/not told where they should be/, album(w => { w[4] = 19; })], [/not as many pages/, album(w => { w[3] = 4; })], [/do not follow/, album(w => { w[15] = 2; })],
     [/powers of two/, album(w => { w[8] = 255; })], [/beyond a picture/, album(w => { w[11] = 3; })], [/ends before/, album().subarray(0, 20)]]) {
@@ -119,7 +126,137 @@ test('of a file of pictures only its index is read, and then the pages that are 
   }
 });
 
+test('of a page is known whether it is whole before it is given to the graphics processor', () => {
+  // Two planes that are told by waves, the last of which has half as many rows: where each row begins, in halves of a word.
+  const page = (change = () => {}) => { const halves = new Uint16Array(12 + 27 + 27 + 2); halves.set([1 | 1 << 8, 256]); for (let k = 0; k < 27; k++) halves[12 + k] = 39 + k; change(halves); return new Uint8Array(halves.buffer); };
+  assert.ok(isWhole(page()));
+  assert.ok(isWhole(new Uint8Array(new Uint32Array([256 << 16, 0, 0, 0, 0, 0]).buffer)), 'and one that is the same all over');
+  for (const [why, own] of [['no bytes', page().buffer], ['nothing', new Uint8Array(0)], ['half of its last word', page().subarray(0, 134)], ['cut short', page().subarray(0, 68)], ['another plane', page(w => { w[0] |= 1 << 9; })],
+    ['no step', page(w => { w[1] = 0; })], ['a row before the first', page(w => { w[12] = 38; })], ['one after the end', page(w => { w[38] = 68; })], ['one before that before it', page(w => { w[20] = 40; })]]) assert.equal(isWhole(own), false, why);
+});
+
+test('pages that have come are opened and hung where there is room, some at once, and what nobody looks at makes place', async () => {
+  const names = {GPUBufferUsage: {STORAGE: 128, COPY_DST: 8, UNIFORM: 64, MAP_READ: 1}, GPUMapMode: {READ: 1}}, before = Object.keys(names).map(name => [name, globalThis[name]]);
+  Object.assign(globalThis, names);
+  try {
+    const wrote = [], done = [], device = {queue: {writeBuffer: ({label}, at, data, from = 0, many = data.length) => { if (label === 'arrived') wrote.push([at / 4, data instanceof Uint32Array ? [...data.subarray(from, from + many)] : many / 4]); }}, createBindGroup: own => own, createBuffer: own => ({...own, destroy() {}, mapAsync: async () => {}, unmap() {}, getMappedRange: () => looked.buffer.slice(0)})};
+    const encoder = {beginComputePass: () => ({setBindGroup() {}, setPipeline(name) { done.push([name]); }, dispatchWorkgroups(...own) { done.at(-1).push(...own); }, end() {}}), copyBufferToBuffer() {}, clearBuffer() {},
+      copyBufferToTexture({offset, bytesPerRow}, {texture, origin}, [wide]) { done.push([texture, offset, bytesPerRow, wide, ...origin]); }};
+    // Two layers for 98 pages, and 64 pictures of 512 x 512: 21 pages each, the last of which stays.
+    const shelf = shelfOf([512, 512]), many = shelf.pages.length, pictures = Array.from({length: 64}, (_, k) => ({...shelf, beyond: ['again', 'again'], first: k * many, mean: [0, 0, 0, 0]}));
+    const looked = new Uint32Array(Math.ceil(64 * many / 32)), asked = [];
+    // Some are as long as a page can be, or nearly.
+    const later = 63 * many, pageOf = which => new Uint8Array(new Uint32Array(which >= later && which < later + 3 ? 32000 : 6).fill(256 << 16, 0, 1).buffer);
+    const wall = {open: {pipeline: 'open'}, lay: {pipeline: 'press'}, laid: 'laid', sheets: {colors: 'colors', leans: 'leans', grains: 'grains', hollows: 'hollows'}, leaves: 'leaves', asked: {size: 4 * looked.length}};
+    const gallery = createGallery(device, {hang: frame.hang, how: frame.hang.pressed, wall, squares: 60, source: {pictures, page: async which => { asked.push(which); if (which === 3) throw new Error('torn'); return pageOf(which); }}});
+    const settle = () => new Promise(resolve => { setImmediate(resolve); });
+    let count = 0;
+    const draw = async () => { wrote.length = done.length = 0; gallery.hang(encoder, 'common', ++count); gallery.look(encoder, count); await settle(); };
+    await settle();
+    assert.deepEqual(asked, pictures.map(({first}) => first + many - 1), 'the last page of each before anything else');
+    await draw();
+    const begins = frame.hang.table * (frame.hang.most + 1), square = k => Math.floor(k / 49) << 8 | Math.floor(k % 49 / 7) << 4 | k % 7 + 1;
+    assert.deepEqual(wrote.slice(0, 64), Array.from({length: 64}, (_, k) => [begins + 6 * k, 6]));
+    assert.deepEqual(wrote[64], [0, [...Array.from({length: 64}, (_, k) => [begins + 6 * k, begins + 6 * k + 6, k * many + many - 1, square(k), 0xffffffff]).flat(), 0, 0, 0, 0, 0]]);
+    assert.deepEqual(done.slice(0, 7), [['open', 39], ['press', 6, 6, 8], ['colors', 0, 768, 144, 0, 0, 0], ['leans', 27648, 768, 144, 0, 0, 0], ['grains', 55296, 768, 144, 0, 0, 0], ['hollows', 82944, 256, 72, 0, 0, 0], ['colors', 87552, 768, 144, 144, 0, 0]]);
+    assert.deepEqual([done.filter(([name]) => name === 'open').length, done.at(-1)], [8, ['hollows', 7 * 87552 + 82944, 256, 72, 0, 2 * 72, 1]]);
+    // Of what a frame looks at the coarser comes first; what is torn is not asked for again, and what is coarser is of use in its stead.
+    looked[0] = 0b1000 | 1 << 16;
+    asked.length = 0;
+    const hung = [];
+    for (let k = 0; k < 4; k++) {
+      await draw();
+      if (wrote.length) for (let at = 0; wrote.at(-1)[1][at]; at += 5) hung.push(wrote.at(-1)[1].slice(at + 2, at + 5));
+    }
+    assert.deepEqual([asked, gallery.lost], [[16, 3, 17], [[3, 'torn']]]);
+    assert.deepEqual(hung, [[16, square(64), 0xffffffff], [17, square(65), 0xffffffff]]);
+    assert.deepEqual([gallery.told().hanging, gallery.told().waiting, gallery.crowded], [66, 0, false]);
+    // More than there is room for: all is asked for more coarsely, and nothing that somebody looks at is taken down.
+    const gone = [], down = () => { if (wrote.length) for (let at = 0; wrote.at(-1)[1][at]; at += 5) if (wrote.at(-1)[1][at + 4] !== 0xffffffff) gone.push(wrote.at(-1)[1][at + 4]); };
+    looked.fill(0xffffffff);
+    for (let k = 0; k < 4; k++) { await draw(); down(); }
+    assert.ok(gallery.crowded && gallery.finer > 0.4 * 2, String(gallery.finer));
+    assert.deepEqual([gallery.told().hanging, gone], [98, []]);
+    // Nobody looks at those any more, but at three that are long: they take the place of others, and never that of a last page.
+    looked.fill(0);
+    for (const k of [0, 1, 2]) looked[later + k >> 5] |= 1 << (later + k & 31);
+    asked.length = 0;
+    for (let k = 0; k < 40; k++) { await draw(); down(); }
+    assert.deepEqual([asked.toSorted((a, b) => a - b), gone.length, gone.filter(which => which % many === many - 1)], [[0, 1, 2].map(k => later + k), 3, []]);
+    gallery.dispose();
+  } finally { for (const [name, own] of before) if (own === undefined) delete globalThis[name]; else globalThis[name] = own; }
+});
+
+test('in a frame no more pages are hung than there is room for on their way, and what was too much is tried again ever more seldom', async () => {
+  const names = {GPUBufferUsage: {STORAGE: 128, COPY_DST: 8, UNIFORM: 64, MAP_READ: 1}, GPUMapMode: {READ: 1}}, before = Object.keys(names).map(name => [name, globalThis[name]]);
+  Object.assign(globalThis, names);
+  try {
+    const wrote = [], looked = new Uint32Array(7), device = {queue: {writeBuffer: ({label}, at, data, from = 0, many = data.length) => { if (label === 'arrived') wrote.push([at / 4, data instanceof Uint32Array ? 0 : many / 4]); }}, createBindGroup: own => own, createBuffer: own => ({...own, destroy() {}, mapAsync: async () => {}, unmap() {}, getMappedRange: () => looked.buffer.slice(0)})};
+    const encoder = {beginComputePass: () => ({setBindGroup() {}, setPipeline() {}, dispatchWorkgroups() {}, end() {}}), copyBufferToBuffer() {}, clearBuffer() {}, copyBufferToTexture() {}}, shelf = shelfOf([1024, 1024]), many = shelf.pages.length, long = 32000;
+    const page = new Uint8Array(new Uint32Array(long).fill(256 << 16, 0, 1).buffer), pictures = [0, 1].map(k => ({...shelf, beyond: ['again', 'again'], first: k * many, mean: [0, 0, 0, 0]}));
+    const gallery = createGallery(device, {hang: frame.hang, how: frame.hang.plain, wall: {open: {}, lay: {}, sheets: {}, asked: {size: 4 * looked.length}}, squares: 49, source: {pictures, page: () => page}});
+    let count = 0;
+    const draw = async () => { wrote.length = 0; gallery.hang(encoder, 'common', ++count); gallery.look(encoder, count); await new Promise(resolve => { setImmediate(resolve); }); };
+    await draw();
+    looked.fill(0xffffffff, 0, 1);
+    const each = [];
+    for (let k = 0; k < 4; k++) { await draw(); each.push(wrote.filter(([, own]) => own > 0).length); assert.ok(wrote.every(([at, own]) => at + own <= frame.hang.words), JSON.stringify(wrote)); }
+    assert.equal(Math.max(...each), Math.floor((frame.hang.words - frame.hang.table * (frame.hang.most + 1)) / long));
+    // As fine as it should be all are too many, and a little more coarsely next to none.
+    const turned = [];
+    let last = gallery.finer;
+    for (let k = 0; k < 1200; k++) {
+      looked.fill(gallery.finer < 0.5 ? 0xffffffff : 0);
+      looked[0] |= 1;
+      await draw();
+      if (gallery.finer !== last) turned.push(count);
+      last = gallery.finer;
+    }
+    const waits = turned.slice(1).map((at, k) => at - turned[k]).filter(own => own > 40);
+    assert.ok(waits.length >= 3 && waits.every((own, k) => k === 0 || own > 1.8 * waits[k - 1]), JSON.stringify(turned));
+    gallery.dispose();
+  } finally { for (const [name, own] of before) if (own === undefined) delete globalThis[name]; else globalThis[name] = own; }
+});
+
 test('a picture that there is not, or has no room, is refused', async () => {
   const pictures = await openPictures(album());
   assert.throws(() => createVirtualGeometry({}, {surfaces: [file()], format: 'rgba8unorm', pictures, rooms: {leaves: 0}}), error => error instanceof TypeError && /has no room for them/.test(error.message));
+});
+
+test('while something moves the world that light meets is told a part in each frame, and is met once it is whole', async () => {
+  // A device that keeps what it was asked for.
+  const names = {GPUBufferUsage: {STORAGE: 128, COPY_DST: 8, COPY_SRC: 4, INDEX: 16, INDIRECT: 256, UNIFORM: 64, MAP_READ: 1}, GPUShaderStage: {VERTEX: 1, FRAGMENT: 2, COMPUTE: 4},
+    GPUTextureUsage: {RENDER_ATTACHMENT: 16, TEXTURE_BINDING: 4, COPY_SRC: 1, STORAGE_BINDING: 8}};
+  const before = Object.keys(names).map(name => [name, globalThis[name]]), seen = [], held = own => ({...own, destroy() {}, createView: () => ({})});
+  Object.assign(globalThis, names);
+  try {
+    const pass = ({label}) => ({setPipeline() {}, setIndexBuffer() {}, dispatchWorkgroupsIndirect() {}, drawIndexedIndirect() {}, draw() {}, end() {},
+      dispatchWorkgroups(x, y = 1, z = 1) { if (label === 'near, unfold') seen.push(x * y * z); },
+      setBindGroup(k, own) { if (k === 1 && own.label === 'follow') seen.push(own.entries.find(({binding}) => binding === 0).resource.buffer.label); }});
+    let view;
+    const device = {queue: {writeBuffer: ({label}, _, data) => { if (label === 'view') view = new Float32Array(data.slice(0)); }}, createBuffer: held, createTexture: held, createSampler: () => ({}), createShaderModule: () => ({}), createBindGroupLayout: () => ({}),
+      createPipelineLayout: () => ({}), createBindGroup: own => own, createRenderPipelineAsync: async () => ({}), createComputePipelineAsync: async () => ({})};
+    const encoder = {beginRenderPass: pass, beginComputePass: pass, copyBufferToBuffer(from, _, to) { if (/^near(, next)?$/.test(to.label ?? '')) seen.push(`after ${from.label}`); }};
+    const drawing = createVirtualGeometry(device, {surfaces: [file()], format: 'rgba8unorm', rooms: {near: 3000}});
+    await drawing.ready();
+    drawing.resize(64, 64);
+    const look = eye => ({sun: [0, 1, 0, 0], sunlight: [1, 1, 1, 0], above: [1, 1, 1, 0], below: [1, 1, 1, 0], ...virtualView({eye, at: [0, 0, 0]}, 64, 64), bounced: true});
+    const frame = (x, eye = [0, 1, 5]) => {
+      seen.length = 0;
+      if (x !== null) drawing.stand([{surface: 0, rows: [1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0]}]);
+      drawing.draw(encoder, look(eye), {});
+      return [...seen, ...seen.length > 1 ? [`${view[91]} of ${view[90]}`] : []].join(', ').replaceAll('near, next', 'one').replaceAll('near', 'other');
+    };
+    // The first eight are told at once, one time into the one and one into the other.
+    for (let k = 0; k < 8; k++) assert.equal(frame(0.1 * k), k % 2 ? 'after one, 3000, other, 0 of 3' : 'after other, 3000, one, 0 of 3', `frame ${k}`);
+    const parts = [0, 1].flatMap(k => k ? ['after one, 1000, one, 0 of 3', '1000, one, 1 of 3', '1000, other, 2 of 3'] : ['after other, 1000, other, 0 of 3', '1000, other, 1 of 3', '1000, one, 2 of 3']);
+    assert.deepEqual(parts.map((_, k) => frame(1 + 0.1 * k)), parts, 'and the next ones a part in each frame');
+    // What stands still again is told once more, for it moved while it was told; and then no more.
+    assert.deepEqual(Array.from({length: 24}, () => frame(1.5)), [...parts.slice(0, 3), ...Array(21).fill('one')]);
+    // What changes then is told at once; so is what is seen from quite another place. A walk is not.
+    assert.equal(frame(3), 'after one, 3000, other, 0 of 3');
+    assert.equal(frame(3), 'other');
+    assert.equal(frame(null, [20, 1, 5]), 'after other, 3000, one, 0 of 3');
+    assert.deepEqual([1.5, 1.6, 1.7, 1.8].map(x => frame(null, [20 + x, 1, 5])), [...parts.slice(3), 'other']);
+  } finally { for (const [name, own] of before) if (own === undefined) delete globalThis[name]; else globalThis[name] = own; }
 });

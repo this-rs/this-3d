@@ -50,13 +50,17 @@ fn go_on_from(@builtin(global_invocation_id) id: vec3<u32>) {
   let came = glow_at(soft_of(tile, 0u));
   let place = glow_triple(spot);
   let normal = opened_out(glow_word(spot + 3u));
-  var sum = Glow(place, normal, vec3<f32>(0.0), vec3<f32>(0.0), 0.0, 0.0);
-  let uv = unpack2x16float(glow_word(spot + 8u));
-  if ((view.flags & KNOWN) != 0u && all(uv > vec2<f32>(0.0)) && all(uv < vec2<f32>(1.0))) {
+  let nothing = Glow(place, normal, vec3<f32>(0.0), vec3<f32>(0.0), 0.0, 0.0);
+  var sum = nothing;
+  // What is known of the other surface that it has shown.
+  var other = nothing;
+  let moved = unpack2x16float(glow_word(spot + 8u));
+  let was = vec2<f32>(pixel_of(id.xy)) + 0.5 - moved;
+  if ((view.flags & KNOWN) != 0u && all(was > vec2<f32>(0.0)) && all(was < vec2<f32>(view.size))) {
     let before = glow_triple(spot + 4u);
     // As far as the pixel that was looked at has gone, so has its tile: where nobody moves a tile goes on from itself alone, and
     // nothing of what it knows is blurred from frame to frame.
-    let at = vec2<f32>(id.xy) + (uv * vec2<f32>(view.size) - vec2<f32>(pixel_of(id.xy)) - 0.5) / f32(view.tile);
+    let at = vec2<f32>(id.xy) - moved / f32(view.tile);
     let first = floor(at + 0.004);
     let part = max(at - first, vec2<f32>(0.0));
     let wide = 0.5 * tile_wide(far);
@@ -78,17 +82,27 @@ fn go_on_from(@builtin(global_invocation_id) id: vec3<u32>) {
       sum.near += old.near * share;
       all_ += share;
     }
+    let most = mix(LONGEST, SHORTER, smoothstep(0.0, 0.05, glow_number(UNREST_AT)));
+    let last = tile_at(clamp(vec2<i32>(floor(at + 0.5)), vec2<i32>(0), vec2<i32>(view.tiles) - 1));
+    other = glow_at(aside_of(last, 1u));
     if (all_ > 0.02) {
       sum.light /= all_;
       sum.lean /= all_;
       sum.near /= all_;
-      sum.many = min(sum.many / all_, mix(LONGEST, SHORTER, smoothstep(0.0, 0.05, glow_number(UNREST_AT)))) * min(4.0 * all_, 1.0);
+      sum.many = sum.many / all_ * min(4.0 * all_, 1.0);
     } else {
-      sum.light = vec3<f32>(0.0);
-      sum.lean = vec3<f32>(0.0);
-      sum.many = 0.0;
-      sum.near = 0.0;
+      // It shows another surface than a frame ago: that one is put aside, and this one is gone on with, if it was.
+      // One that was seen on the same plane, but elsewhere, has another light.
+      sum = nothing;
+      let on = view.before * vec4<f32>(other.place, 1.0);
+      let apart = (on.xy / max(on.w, 1e-6) * vec2<f32>(0.5, -0.5) + 0.5) * vec2<f32>(view.size) - was;
+      if (other.many > 0.0 && alike(before, normal, other, wide) > 0.5 && all(abs(apart) < vec2<f32>(1.5 * f32(view.tile) + 1.0))) {
+        sum = Glow(place, normal, other.light, other.lean, other.many, other.near);
+      }
+      other = glow_at(past_of(last, 1u));
     }
+    sum.many = min(sum.many, most);
+    other.many = min(other.many, most);
   }
   // Where some of it has changed, the rest is of less use: the mean of the blocks around.
   let on = vec2<f32>(id.xy) / 8.0 - 0.4375;
@@ -103,6 +117,7 @@ fn go_on_from(@builtin(global_invocation_id) id: vec3<u32>) {
   }
   // No more of them than have changed by a tenth in all.
   sum.many = min(sum.many, 0.2 / max(changed, 1e-6));
+  other.many = min(other.many, 0.2 / max(changed, 1e-6));
   if (came.many > 0.0) {
     // What comes later counts for more: it knows more of what goes on from there.
     let counts = came.many * (1.0 + 64.0 / (32.0 + sum.many));
@@ -113,6 +128,7 @@ fn go_on_from(@builtin(global_invocation_id) id: vec3<u32>) {
     sum.many += came.many;
   }
   tell(to, sum);
+  tell(aside_of(tile, 0u), other);
 }
 
 // What the tile beside another one knows, and by how much that is as good there, but for how much is known of it.

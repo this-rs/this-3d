@@ -5,6 +5,20 @@
 const LEAF = 128.0;
 const LEAF_RIM = 8.0;
 const LEAF_WIDE = 144.0;
+const LAYER_WIDE = 1024.0;
+// Where a page hangs, as `leaves` has it in a word, that is 0 as long as it hangs nowhere: on which layer, in which row and column.
+struct Square {
+  corner: vec2<f32>,
+  layer: u32,
+}
+fn square_of(held: u32) -> Square {
+  return Square(vec2<f32>(vec2<u32>((held & 15u) - 1u, (held >> 4u) & 15u)) * LEAF_WIDE, held >> 8u);
+}
+// A place of the page there. Between two texels there are 256 steps for whoever mixes them, and it is put on one of these: so what is seen of a
+// page is the same to the last bit wherever it hangs.
+fn on_sheet(square: Square, at: vec2<f32>) -> vec2<f32> {
+  return (square.corner + round(at * 256.0) / 256.0) / LAYER_WIDE;
+}
 // The first of the levels that share a page is so many texels wide, as a power of two; and where each of them begins there.
 const SMALL_LEVEL = 6u;
 fn nook_of(k: u32) -> vec2<f32> {

@@ -11,9 +11,9 @@ pub mod gpu;
 mod images;
 mod pack;
 mod partition;
-#[cfg(feature = "pictures")]
 pub mod pictures;
 mod simplify;
+pub mod waves;
 mod weld;
 
 pub use cluster::{MOST_TRIANGLES, MOST_VERTICES};

@@ -44,6 +44,9 @@ const MET_INSIDE = 0xfffffffeu;
 const GUIDE_AT = 5113860u;
 const GUIDES_ROOM = 4096u;
 const GUIDE = 64u;
+// And of each tile, twice as well, what is known of the light on the other surface that it has shown: two may share it, and it shows
+// now one and now the other.
+const ASIDE_AT = 5376004u;
 // All ways there are, in eight bands from under to over, each as high as the others, and each band in eight sectors: so each of these
 // fields is as wide as any other. Which one a way lies in, and a way in a field, so far up it and so far along.
 fn field_of(way: vec3<f32>) -> u32 {
@@ -79,6 +82,9 @@ fn spot_of(tile: u32) -> u32 {
 // Of this frame, or, with 1, of the one before.
 fn past_of(tile: u32, before: u32) -> u32 {
   return PAST_AT + PAST * (TILES * ((view.count + before) & 1u) + tile);
+}
+fn aside_of(tile: u32, before: u32) -> u32 {
+  return ASIDE_AT + PAST * (TILES * ((view.count + before) & 1u) + tile);
 }
 // Of the tiles every other one has its turn, like the fields of a chessboard: the `k`-th of a row, in a frame.
 fn turn_of(k: vec2<u32>, count: u32) -> vec2<u32> {

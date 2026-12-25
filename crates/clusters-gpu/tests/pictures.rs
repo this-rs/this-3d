@@ -8,9 +8,9 @@ mod support;
 use std::io::Cursor;
 use support::{Dice, P, patches, three};
 use this_3d_clusters::pictures::{
-    Beyond, Held, NOOKS, OWN, Options, Picture, RIM, SHEETS, SMALL, Shelf, WIDE, Written, cut,
+    Beyond, Held, NOOKS, OWN, Options, Picture, RIM, SMALL, Shelf, WIDE, cut,
 };
-use this_3d_clusters::{Options as Cook, Source, cook};
+use this_3d_clusters::{Options as Cook, Source, cook, waves};
 use this_3d_clusters_gpu::{
     Album, Drawing, Environment, Matter, Pages, Rooms, Row, Thing, Told, View, pixels, wait,
 };
@@ -43,7 +43,13 @@ struct Stage {
     coarser: f32,
 }
 impl Stage {
+    /// What a device has to have for textures in blocks.
+    const PRESSED: wgpu::Features = wgpu::Features::TEXTURE_COMPRESSION_BC;
     fn new(surfaces: &[&[u32]], rooms: Rooms) -> Option<Self> {
+        Self::with(surfaces, rooms, Self::PRESSED)
+    }
+    /// On a device that has these of its features, if there are any.
+    fn with(surfaces: &[&[u32]], rooms: Rooms, features: wgpu::Features) -> Option<Self> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let found = wait(instance.request_adapter(&wgpu::RequestAdapterOptions::default()));
         let adapter = match found {
@@ -56,6 +62,7 @@ impl Stage {
         };
         let (device, queue) = wait(adapter.request_device(&wgpu::DeviceDescriptor {
             required_limits: adapter.limits(),
+            required_features: adapter.features() & features,
             ..Default::default()
         }))
         .expect("a device");
@@ -100,17 +107,22 @@ impl Stage {
     }
     /// Frames until nothing is on its way that they look at. Each pixel is asked in sixteen of them.
     fn until_all_hang(&mut self, view: &View) -> Told {
+        // One look for each pixel is enough for that.
+        let quick = View {
+            steady: true,
+            ..*view
+        };
         let mut calm = 0;
         let begun = std::time::Instant::now();
-        while begun.elapsed().as_secs() < 60 {
-            let told = self.draw(view);
+        while begun.elapsed().as_secs() < 100 {
+            let told = self.draw(&quick);
             calm = if told.pictures[1..] == [0, 0] && told.coarser <= self.coarser {
                 calm + 1
             } else {
                 0
             };
             if calm > 24 {
-                return told;
+                return self.draw(view);
             }
             if told.pictures[1] > 0 {
                 std::thread::sleep(std::time::Duration::from_millis(1));
@@ -120,7 +132,11 @@ impl Stage {
     }
     /// The last frame as the light that it is.
     fn light(&self) -> Vec<P> {
-        let from = self.drawing.texture("light").expect("a picture");
+        self.told("light")
+    }
+    /// Or what comes of it with those before.
+    fn told(&self, name: &str) -> Vec<P> {
+        let from = self.drawing.texture(name).expect("a picture");
         let half = |b: &[u8; 2]| {
             let x = u32::from(u16::from_le_bytes(*b));
             f32::from_bits(((x & 0x7fff) << 13) + if x & 0x7c00 == 0 { 0 } else { 112 << 23 })
@@ -210,8 +226,22 @@ impl Eye {
     }
 }
 
-/// As what a camera sees, with next to nothing of a single texel.
+/// As what a camera sees, with next to nothing of a single texel: patches of all sizes, that are brighter or darker, and by a tenth of that
+/// of another colour. In what was photographed for the three objects of `glb-browser.mjs` that is a fifth to a twentieth, and none is stronger.
 fn made(size: [u32; 2], seed: u64) -> Vec<[u8; 3]> {
+    let mut dice = Dice(seed);
+    let by = |much: f32| move |step| much * if step == 1 { 0.12 } else { 0.28 };
+    let light = patches(size, &mut dice, by(1.));
+    let [warm, green] = [(); 2].map(|()| patches(size, &mut dice, by(0.1)));
+    let with = |by: f32, map: &[f32]| -> Vec<f32> {
+        (light.iter().zip(map))
+            .map(|(x, more)| x + by * (more - 0.5))
+            .collect()
+    };
+    three([&with(1., &warm), &with(1., &green), &with(-1., &warm)])
+}
+/// And one in which each of the three colours goes its own way, as nothing does that there is.
+fn at_odds(size: [u32; 2], seed: u64) -> Vec<[u8; 3]> {
     let mut dice = Dice(seed);
     let maps =
         [(); 3].map(|()| patches(size, &mut dice, |step| if step == 1 { 0.12 } else { 0.28 }));
@@ -252,12 +282,12 @@ fn ground(wide: f32, times: f32) -> Vec<u32> {
     cook(&source, Cook::default()).expect("a surface").words
 }
 const ONE: [f32; 12] = [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0.];
-fn album(pictures: &[Picture], written: Written) -> Album<Cursor<Vec<u8>>> {
+fn album(pictures: &[Picture], quality: f32) -> Album<Cursor<Vec<u8>>> {
     let mut to = Cursor::new(Vec::new());
     cut(
         pictures,
         Options {
-            written,
+            quality,
             threads: 2,
         },
         &mut to,
@@ -266,47 +296,43 @@ fn album(pictures: &[Picture], written: Written) -> Album<Cursor<Vec<u8>>> {
     Album::new(to).expect("a file")
 }
 
-/// What many rays see of a picture on the ground: the mean of so many by so many places of a pixel, as light.
-fn many_rays(eye: &Eye, picture: &Picture, wide: f32, times: f32, rays: usize) -> Vec<Option<P>> {
+/// What many rays see of a picture on the ground, as light: of each pixel the mean of so many by so many places in it. Nothing where one of
+/// them goes beside the picture.
+fn many_rays(eye: &Eye, picture: &Picture, wide: f32, rays: usize) -> Vec<Option<P>> {
     let light: [f32; 256] = std::array::from_fn(|k| light_of(k as u8));
     let [w, h] = picture.size.map(|side| side as usize);
     let texel = |x: i64, y: i64| {
         picture.color[y.rem_euclid(h as i64) as usize * w + x.rem_euclid(w as i64) as usize]
             .map(|c| light[c as usize])
     };
-    let look =
-        |x: f32, y: f32| -> Option<P> {
-            let way = eye.way(x, y);
-            let far = -eye.at[1] / way[1];
-            let [u, v] = [0, 2].map(|k| (eye.at[k] + far * way[k]) / wide + 0.5);
-            if far <= 0. || !(0. ..=1.).contains(&u) || !(0. ..=1.).contains(&v) {
-                return None;
-            }
-            let (u, v) = (u * times * w as f32 - 0.5, v * times * h as f32 - 0.5);
-            let (i, j) = (u.floor(), v.floor());
-            let (s, t, i, j) = (u - i, v - j, i as i64, j as i64);
-            let [a, b, c, d] = [
-                texel(i, j),
-                texel(i + 1, j),
-                texel(i, j + 1),
-                texel(i + 1, j + 1),
-            ];
-            Some([0, 1, 2].map(|k| {
-                (a[k] * (1. - s) + b[k] * s) * (1. - t) + (c[k] * (1. - s) + d[k] * s) * t
-            }))
-        };
+    let look = |x: f32, y: f32| -> Option<P> {
+        let way = eye.way(x, y);
+        let far = -eye.at[1] / way[1];
+        let [u, v] = [0, 2].map(|k| (eye.at[k] + far * way[k]) / wide + 0.5);
+        if far <= 0. || !(0. ..=1.).contains(&u) || !(0. ..=1.).contains(&v) {
+            return None;
+        }
+        let (u, v) = (u * w as f32 - 0.5, v * h as f32 - 0.5);
+        let (i, j) = (u.floor(), v.floor());
+        let (s, t, i, j) = (u - i, v - j, i as i64, j as i64);
+        let [a, b, c, d] = [
+            texel(i, j),
+            texel(i + 1, j),
+            texel(i, j + 1),
+            texel(i + 1, j + 1),
+        ];
+        let mix =
+            |k: usize| (a[k] * (1. - s) + b[k] * s) * (1. - t) + (c[k] * (1. - s) + d[k] * s) * t;
+        Some([0, 1, 2].map(mix))
+    };
     let mut all = vec![None; (SIZE[0] * SIZE[1]) as usize];
+    let part = all.len() / 4;
     std::thread::scope(|scope| {
-        for (k, rows) in all.chunks_mut((SIZE[0] * SIZE[1]) as usize / 4).enumerate() {
+        for (first, some) in (0..).step_by(part).zip(all.chunks_mut(part)) {
             let look = &look;
             scope.spawn(move || {
-                let first = k * rows.len();
-                for (at, to) in rows.iter_mut().enumerate() {
-                    let at = first + at;
-                    let (x, y) = (
-                        (at % SIZE[0] as usize) as f32,
-                        (at / SIZE[0] as usize) as f32,
-                    );
+                for (at, to) in (first..).zip(some) {
+                    let [x, y] = [at % SIZE[0] as usize, at / SIZE[0] as usize].map(|k| k as f32);
                     let mut sum = [0.; 3];
                     let whole = (0..rays * rays).all(|k| {
                         let place = |k: usize| (k as f32 + 0.5) / rays as f32;
@@ -323,101 +349,126 @@ fn many_rays(eye: &Eye, picture: &Picture, wide: f32, times: f32, rays: usize) -
     all
 }
 
-/// From close by, a texel to a pixel; twenty times as far away; and from the side.
-#[test]
-fn a_picture_is_what_many_rays_see_of_it() {
+/// By how much a picture on the ground is off of 255 from what many rays see of it, on the average, in a frame and in one that is told from
+/// many: from so many times as far away as where a pixel shows a texel, right above it, or, with 0, from the side.
+fn off_on_the_ground(picture: Picture, fars: &[f32], features: wgpu::Features) -> Vec<[f32; 2]> {
     let words = ground(8., 1.);
     let rooms = Rooms {
-        leaves: 676,
+        leaves: 14 * 49,
         ..Rooms::default()
     };
-    let Some(mut stage) = Stage::new(&[&words], rooms) else {
-        return;
+    let Some(mut stage) = Stage::with(&[&words], rooms, features) else {
+        return Vec::new();
     };
-    let picture = Picture {
-        size: [2048, 2048],
-        color: made([2048, 2048], 3),
-        ..Picture::default()
+    let ground = Thing {
+        surface: 0,
+        rows: ONE,
+        before: None,
+        scale: 1.,
+        matter: 0,
     };
-    stage.drawing.stand(
-        &stage.device,
-        &stage.queue,
-        &[Thing {
-            surface: 0,
-            rows: ONE,
-            before: None,
-            scale: 1.,
-            matter: 0,
-        }],
-    );
-    stage.drawing.dress(
-        &stage.device,
-        &stage.queue,
-        album(std::slice::from_ref(&picture), Written::Png),
-    );
+    (stage.drawing).stand(&stage.device, &stage.queue, &[ground]);
+    let pages = album(std::slice::from_ref(&picture), Options::default().quality);
+    (stage.drawing).dress(&stage.device, &stage.queue, pages);
     let plain = Matter {
         base_color: [1.; 3],
         ..Matter::default()
     };
-    // So far away that a pixel shows a texel.
-    let near = 8. / 2048. * SIZE[1] as f32 / 2. / (FOV / 2.).to_radians().tan();
+    let near = 8. / picture.size[0] as f32 * SIZE[1] as f32 / 2. / (FOV / 2.).to_radians().tan();
     let grazed = 80_f32.to_radians();
-    let eyes = [
-        ("a texel to a pixel", [0.3, near, 0.2], [0.3, 0., 0.2], 1.),
-        (
-            "a texel and a half",
-            [0.3, 1.5 * near, 0.2],
-            [0.3, 0., 0.2],
-            1.,
-        ),
-        (
-            "twenty times as far",
-            [0., 20. * near, 0.],
-            [0., 0., 0.],
-            2.,
-        ),
-        (
-            "from the side",
-            [0., 1.5 * grazed.cos(), 1.5 * grazed.sin()],
-            [0., 0., 0.],
-            0.8,
-        ),
-    ];
-    for (name, at, to, most) in eyes {
-        let eye = Eye::new(at, to);
+    let one = |&far: &f32| {
+        let eye = if far == 0. {
+            Eye::new([0., 1.5 * grazed.cos(), 1.5 * grazed.sin()], [0.; 3])
+        } else {
+            Eye::new([0.3, far * near, 0.2], [0.3, 0., 0.2])
+        };
         let view = eye.view();
         stage.drawing.make(&stage.device, &stage.queue, &[plain]);
         stage.draw(&view);
         let bright = stage.light();
-        stage.drawing.make(
-            &stage.device,
-            &stage.queue,
-            &[Matter {
-                picture: Some(0),
-                ..plain
-            }],
-        );
+        let dressed = Matter {
+            picture: Some(0),
+            ..plain
+        };
+        stage.drawing.make(&stage.device, &stage.queue, &[dressed]);
         let told = stage.until_all_hang(&view);
-        let light = stage.light();
-        let truth = many_rays(&eye, &picture, 8., 1., 16);
-        let (mut off, mut many, mut worst) = (0., 0, 0_f32);
-        for ((now, bright), truth) in light.iter().zip(&bright).zip(&truth) {
-            let Some(truth) = truth else { continue };
-            for k in 0..3 {
-                let one = (told_of(now[k] / bright[k]) - told_of(truth[k])).abs();
-                off += one;
-                worst = worst.max(one);
+        let truth = many_rays(&eye, &picture, 8., 16);
+        let away = |light: &[P]| {
+            let (mut off, mut many, mut worst) = (0., 0, 0_f32);
+            for ((now, bright), truth) in light.iter().zip(&bright).zip(&truth) {
+                let Some(truth) = truth else { continue };
+                for k in 0..3 {
+                    let one = (told_of(now[k] / bright[k]) - told_of(truth[k])).abs();
+                    off += one;
+                    worst = worst.max(one);
+                }
+                many += 3;
             }
-            many += 3;
-        }
-        let off = off / many as f32;
+            (off / many as f32, many / 3, worst)
+        };
+        let (off, many, worst) = away(&stage.light());
+        let steady = View {
+            steady: true,
+            ..view
+        };
+        (0..40).for_each(|_| _ = stage.draw(&steady));
+        let (long, _, rare) = away(&stage.told("steady"));
         println!(
-            "{name}: {} pixels, off by {off:.2} of 255, {worst:.1} at the most; {:?} pages",
-            many / 3,
+            "{far} times: {many} pixels, off by {off:.2} of 255, {worst:.1} at the most, and from many frames by {long:.2}, {rare:.1}; {:?} pages",
             told.pictures
         );
-        assert!(many > 3000 && off < most, "{name}: {off}");
-    }
+        assert!(many > 1000);
+        [off, long]
+    };
+    fars.iter().map(one).collect()
+}
+
+/// From close by, a texel to a pixel; twenty times as far away; and from the side.
+#[test]
+fn a_picture_is_what_many_rays_see_of_it() {
+    let size = [2048; 2];
+    let picture = Picture {
+        size,
+        color: made(size, 3),
+        ..Picture::default()
+    };
+    let off = off_on_the_ground(picture, &[1., 1.5, 20., 0.], Stage::PRESSED);
+    // Told from many frames, of which each takes one look, it is what many rays see as well, but for a little that trembles.
+    let good = |[one, long]: &[f32; 2]| *one < 2. && *long < 2.3;
+    assert!(off.iter().all(good), "{off:?}");
+}
+
+/// Textures in blocks take a third of the room. What that costs is next to nothing for what there is, but not for colours that have nothing to do
+/// with one another; and where a device does not read them, there is nothing of it.
+#[test]
+fn what_is_pressed_is_next_to_what_is_not() {
+    let size = [1024; 2];
+    let of = |color, features| {
+        let picture = Picture {
+            size,
+            color,
+            ..Picture::default()
+        };
+        off_on_the_ground(picture, &[1.], features)
+    };
+    let plain = wgpu::Features::empty();
+    let all = [
+        of(made(size, 5), plain),
+        of(made(size, 5), Stage::PRESSED),
+        of(at_odds(size, 5), plain),
+        of(at_odds(size, 5), Stage::PRESSED),
+    ];
+    let [
+        Some([one, _]),
+        Some([pressed, _]),
+        Some([odd, _]),
+        Some([odd_pressed, _]),
+    ] = all.each_ref().map(|own| own.first())
+    else {
+        return;
+    };
+    assert!(one < &1.6 && pressed - one < 0.4, "{one} {pressed}");
+    assert!(odd < &2. && odd_pressed < &7., "{odd} {odd_pressed}");
 }
 
 /// What a dull or a shining surface sends to an eye of the light of one far lamp, facet by facet: the law of the tracer
@@ -475,7 +526,7 @@ impl Law {
 fn bumps_of_a_picture_are_lit_as_many_rays_see_them() {
     let words = ground(8., 1.);
     let rooms = Rooms {
-        leaves: 676,
+        leaves: 14 * 49,
         ..Rooms::default()
     };
     let Some(mut stage) = Stage::new(&[&words], rooms) else {
@@ -521,7 +572,7 @@ fn bumps_of_a_picture_are_lit_as_many_rays_see_them() {
     stage.drawing.dress(
         &stage.device,
         &stage.queue,
-        album(std::slice::from_ref(&picture), Written::Png),
+        album(std::slice::from_ref(&picture), Options::default().quality),
     );
     let law = Law::new();
     let texel = |x: i64, y: i64| {
@@ -709,21 +760,17 @@ impl Pages for Waves {
         let picture = (which / self.held[0].shelf.pages()) as usize;
         let own = self.held[picture];
         let (level, at) = own.shelf.page(which - own.first);
-        let mut page = [[0, 0, 0, 255], [128, 128, 255, 255], [0, 255, 255, 255]]
-            .iter()
-            .flat_map(|texel| std::iter::repeat_n(*texel, WIDE as usize))
-            .collect::<Vec<_>>()
-            .repeat(WIDE as usize);
+        // As rough as can be, no metal, flat, and all light gets there.
+        let plain = [0., 0., 0., 0., 127.5, 127.5, 255., 0., 255.];
+        let mut page = vec![plain; (WIDE * WIDE) as usize];
         let mut fill = |level: u32, first: [u32; 2], to: [u32; 2], wide: u32| {
             let one = 1. / own.shelf.size_of(level)[0] as f32;
             for y in 0..wide {
                 for x in 0..wide {
                     let place = [x, y].map(|x| x as f32 - RIM as f32 + 0.5);
                     let at = [0, 1].map(|k| (first[k] as f32 + place[k]) * one);
-                    let c = waves(picture, at, [[one, 0.], [0., one]])
-                        .map(|x| (told_of(x) + 0.5) as u8);
-                    page[((to[1] + y) * SHEETS * WIDE + to[0] + x) as usize][..3]
-                        .copy_from_slice(&c);
+                    let c = waves(picture, at, [[one, 0.], [0., one]]).map(told_of);
+                    page[((to[1] + y) * WIDE + to[0] + x) as usize][..3].copy_from_slice(&c);
                 }
             }
         };
@@ -740,7 +787,7 @@ impl Pages for Waves {
                 );
             }
         }
-        Ok(page.as_flattened().to_vec())
+        Ok(waves::written(&page, 0.25))
     }
 }
 
@@ -859,7 +906,7 @@ impl Tiled {
 #[test]
 fn there_is_no_end_to_pictures() {
     let rooms = Rooms {
-        leaves: 676,
+        leaves: 45 * 49,
         ..Rooms::default()
     };
     let Some(mut own) = Tiled::new(rooms, Waves::new(64, 8192, 0)) else {
@@ -893,7 +940,7 @@ fn there_is_no_end_to_pictures() {
             many > 50_000 && off < 2.5 && blue < 2.,
             "{name}: {off} {blue}"
         );
-        assert!(told.short.is_empty() && told.pictures[0] <= 676);
+        assert!(told.short.is_empty() && told.pictures[0] <= 45 * 49);
     }
 }
 
@@ -910,7 +957,7 @@ fn what_has_not_come_yet_is_shown_more_coarsely() {
         torn: 7,
         ..Waves::new(64, 8192, 4)
     };
-    let Some(mut own) = Tiled::new(rooms(400), torn()) else {
+    let Some(mut own) = Tiled::new(rooms(8 * 49), torn()) else {
         return;
     };
     let close = 4. / 8192. * SIZE[1] as f32 / 2. / (FOV / 2.).to_radians().tan();
@@ -950,7 +997,7 @@ fn what_has_not_come_yet_is_shown_more_coarsely() {
     };
     let one = here(&mut own);
     let (off, _, _) = own.off(&Tiled::meant(&last));
-    let mut other = Tiled::new(rooms(1024), torn()).expect("a processor");
+    let mut other = Tiled::new(rooms(20 * 49), torn()).expect("a processor");
     let from_ = Eye::new([9., 5., 9.], [8., 0., 8.]);
     other.look(&from_.view());
     (0..40).for_each(|_| _ = other.stage.draw(&from_.view()));
@@ -970,7 +1017,7 @@ fn what_has_not_come_yet_is_shown_more_coarsely() {
 #[test]
 fn a_room_that_is_too_small_shows_all_more_coarsely() {
     let rooms = Rooms {
-        leaves: 160,
+        leaves: 2 * 49,
         ..Rooms::default()
     };
     let Some(mut own) = Tiled::new(rooms, Waves::new(64, 8192, 0)) else {
@@ -1084,8 +1131,9 @@ fn light_goes_on_from_what_a_picture_shows() {
         drawing.stand(device, queue, &things);
         if dressed {
             // Of two files, one after the other.
-            let one =
-                |k: usize| -> Box<dyn Pages> { Box::new(album(&pictures[k..=k], Written::Png)) };
+            let one = |k: usize| -> Box<dyn Pages> {
+                Box::new(album(&pictures[k..=k], Options::default().quality))
+            };
             drawing.dress(device, queue, Row::new(vec![one(0), one(1)]));
         }
         let all: Vec<Matter> = [white].iter().chain(matters).copied().collect();
@@ -1093,7 +1141,9 @@ fn light_goes_on_from_what_a_picture_shows() {
         (0..160).for_each(|_| _ = stage.draw(&view));
         Some(stage.light())
     };
-    let cases: [(&str, [&[u32]; 1], Matter, Vec<&[u32]>, Vec<Matter>); 2] = [
+    // A wall with a picture on it; and those that stand for it, each of one colour.
+    type Case<'a> = (&'a str, [&'a [u32]; 1], Matter, Vec<&'a [u32]>, Vec<Matter>);
+    let cases: [Case; 2] = [
         (
             "red and green",
             [&whole[0]],

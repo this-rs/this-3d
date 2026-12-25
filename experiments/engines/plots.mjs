@@ -65,5 +65,12 @@ for (let round = 0; round < 3; round++) for (const variant of ['nothing', ...lis
   await made(variant === 'nothing' ? list[0] : variant);
   console.log(JSON.stringify({variant, round, ...await ask({still: true, side: variant === 'nothing' ? 0 : 8192, walk: round === 0 && variant === list.at(-1)})}));
 }
+for (const variant of ['one']) {
+  await made(variant);
+  for (let round = 0; round < 3; round++) {
+    const bare = await ask({engine: 'this-3d', webgpu: true, side: 0}), own = await ask({engine: 'this-3d', webgpu: true, side: 8192});
+    console.log(JSON.stringify({bench: variant, round, without: bare.ms, bytes: own.bytes - bare.bytes, ...own, all: own.bytes}));
+  }
+}
 server.close();
 process.exit(failed ? 1 : 0);

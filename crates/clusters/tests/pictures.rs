@@ -4,9 +4,9 @@ mod support;
 use std::io::Cursor;
 use support::{Dice, patches, three};
 use this_3d_clusters::pictures::{
-    Beyond, CutError, Index, NOOKS, OWN, Options, Picture, RIM, Refused, SHEETS, SMALL, Shelf,
-    WIDE, Written, cut, opened,
+    Beyond, CutError, Index, NOOKS, OWN, Options, Picture, RIM, Refused, SMALL, Shelf, WIDE, cut,
 };
+use this_3d_clusters::waves::{PLANES, Told, opened};
 
 /// Maps with patches of all sizes: each as strong as the others, or, `seen`, the weaker the finer from four texels on, as a lens has them.
 fn made(size: [u32; 2], beyond: [Beyond; 2], seed: u64, seen: bool) -> Picture {
@@ -51,8 +51,8 @@ fn unit(n: [f64; 3]) -> [f64; 3] {
     let long = n.iter().map(|x| x * x).sum::<f64>().sqrt();
     n.map(|x| x / long)
 }
-/// What a texel of a level should say on each of the three sheets, from every texel of the picture that it stands for.
-fn meant(of: &Picture, level: u32, at: [u32; 2]) -> [[f64; 3]; 3] {
+/// What a texel of a level should say, from every texel of the picture that it stands for.
+fn meant(of: &Picture, level: u32, at: [u32; 2]) -> [f64; PLANES] {
     let from = [0, 1].map(|k| {
         if of.size[k] >> level > 0 {
             at[k] << level
@@ -82,15 +82,22 @@ fn meant(of: &Picture, level: u32, at: [u32; 2]) -> [[f64; 3]; 3] {
     let [color, lean, grain] = sums.map(|sum| sum.map(|x| x / many));
     let n = unit(lean);
     let agree = lean.iter().map(|x| x * x).sum::<f64>().sqrt();
-    [
-        color.map(as_told),
-        [
-            n[0] * 0.5 + 0.5,
-            n[1] * 0.5 + 0.5,
-            (slopes / many).powf(0.25),
-        ],
-        [grain[2], grain[0], agree],
-    ]
+    let [r, g, b] = color.map(as_told);
+    let lean = |x: f64| x * 0.5 + 0.5;
+    let rough = (slopes / many).powf(0.25);
+    let spread = (1. - agree).max(0.).sqrt();
+    let all = [
+        r,
+        g,
+        b,
+        grain[2],
+        lean(n[0]),
+        lean(n[1]),
+        rough,
+        spread,
+        grain[0],
+    ];
+    all.map(|x| 255. * x)
 }
 /// Which texel is there where one looks beyond the sides, told in another way than the cook does.
 fn within(beyond: Beyond, mut x: i64, wide: i64) -> u32 {
@@ -116,12 +123,12 @@ fn within(beyond: Beyond, mut x: i64, wide: i64) -> u32 {
     x as u32
 }
 
-fn cut_to(pictures: &[Picture], written: Written) -> (Vec<u8>, Index) {
+fn cut_to(pictures: &[Picture], quality: f32) -> (Vec<u8>, Index) {
     let mut to = Cursor::new(Vec::new());
     let told = cut(
         pictures,
         Options {
-            written,
+            quality,
             threads: 2,
         },
         &mut to,
@@ -135,20 +142,20 @@ fn cut_to(pictures: &[Picture], written: Written) -> (Vec<u8>, Index) {
     );
     (bytes, index)
 }
-fn page(bytes: &[u8], (at, long): (u64, u32)) -> Vec<u8> {
+fn page(bytes: &[u8], (at, long): (u64, u32)) -> Vec<Told> {
     opened(&bytes[at as usize..at as usize + long as usize]).unwrap()
 }
 
-/// By how much each byte of a file is another than it should be: the most of all, and the mean of each sheet.
-fn off(pictures: &[Picture], written: Written) -> (f64, [f64; 3]) {
-    let (bytes, index) = cut_to(pictures, written);
-    let (mut most, mut sums, mut many) = (0_f64, [0.; 3], 0.);
+/// By how much what is told of each texel is off, of 255: the most of all, and the mean of each plane.
+fn off(pictures: &[Picture], quality: f32) -> (f64, [f64; PLANES]) {
+    let (bytes, index) = cut_to(pictures, quality);
+    let (mut most, mut sums, mut many) = (0_f64, [0.; PLANES], 0.);
     for (own, held) in pictures.iter().zip(&index.pictures) {
         assert_eq!((held.shelf.size, held.beyond), (own.size, own.beyond));
         let mut known = std::collections::HashMap::new();
         for which in 0..held.shelf.pages() {
             let texels = page(&bytes, index.pages[(held.first + which) as usize]);
-            assert_eq!(texels.len(), (4 * SHEETS * WIDE * WIDE) as usize);
+            assert_eq!(texels.len(), (WIDE * WIDE) as usize);
             let (level, at) = held.shelf.page(which);
             // What is looked at of it: from which level, from where on, how much of it and where on the page.
             let looks: Vec<(u32, [u32; 2], u32, [u32; 2])> = if level < held.shelf.large() {
@@ -168,25 +175,28 @@ fn off(pictures: &[Picture], written: Written) -> (f64, [f64; 3]) {
             };
             for (level, first, wide, to) in looks {
                 let size = held.shelf.size_of(level);
+                let mut meant = |x: u32, y: u32| {
+                    let texel = [0, 1].map(|k| {
+                        let x = i64::from(first[k]) + i64::from([x, y][k]) - i64::from(RIM);
+                        within(own.beyond[k], x, i64::from(size[k]))
+                    });
+                    *known
+                        .entry((level, texel))
+                        .or_insert_with(|| meant(own, level, texel))
+                };
                 for y in (0..wide).step_by(3) {
                     for x in (0..wide).step_by(3) {
-                        let texel = [0, 1].map(|k| {
-                            let x = i64::from(first[k]) + i64::from([x, y][k]) - i64::from(RIM);
-                            within(own.beyond[k], x, i64::from(size[k]))
-                        });
-                        let meant = *known
-                            .entry((level, texel))
-                            .or_insert_with(|| meant(own, level, texel));
-                        for sheet in 0..SHEETS {
-                            let at = 4
-                                * ((to[1] + y) * SHEETS * WIDE + sheet * WIDE + to[0] + x) as usize;
-                            for k in 0..3 {
-                                let off = (f64::from(texels[at + k])
-                                    - 255. * meant[sheet as usize][k].clamp(0., 1.))
-                                .abs();
-                                most = most.max(off);
-                                sums[sheet as usize] += off / 3.;
-                            }
+                        let mut all = meant(x, y);
+                        // How much light gets there is told half as fine: by the mean of four, wherever the page has them.
+                        let four = [x, x ^ 1, x, x ^ 1].map(|x| x.min(wide - 1));
+                        all[PLANES - 1] = (0..4)
+                            .map(|k| 0.25 * meant(four[k], y ^ (k as u32 >> 1))[PLANES - 1])
+                            .sum();
+                        let told = texels[((to[1] + y) * WIDE + to[0] + x) as usize];
+                        for k in 0..PLANES {
+                            let off = (f64::from(told[k]) - all[k]).abs();
+                            most = most.max(off);
+                            sums[k] += off;
                         }
                         many += 1.;
                     }
@@ -200,29 +210,32 @@ fn off(pictures: &[Picture], written: Written) -> (f64, [f64; 3]) {
 #[test]
 fn each_texel_of_each_level_is_on_the_page_that_should_have_it() {
     let pictures = [
-        made([512, 256], [Beyond::Again; 2], 1, false),
-        made([64, 256], [Beyond::Mirrored, Beyond::Last], 2, false),
-        made([256, 256], [Beyond::Last, Beyond::Mirrored], 3, false),
-        made([16, 4], [Beyond::Again; 2], 4, false),
-        made([1, 1], [Beyond::Again; 2], 5, false),
+        made([512, 256], [Beyond::Again; 2], 1, true),
+        made([64, 256], [Beyond::Mirrored, Beyond::Last], 2, true),
+        made([256, 256], [Beyond::Last, Beyond::Mirrored], 3, true),
+        made([16, 4], [Beyond::Again; 2], 4, true),
+        made([1, 1], [Beyond::Again; 2], 5, true),
     ];
-    let (most, mean) = off(&pictures, Written::Png);
-    println!("off by {most:.2} of 255 at the most, {mean:.2?} on the average of each sheet");
-    // Half of one for being told by a whole number, and a little for the levels before it that were.
-    assert!(most <= 1., "{most}");
+    let (most, mean) = off(&pictures, 100.);
+    println!("off by {most:.2} of 255 at the most, {mean:.2?} on the average of each plane");
+    // A page that would be too long is told a little more coarsely.
+    assert!(
+        most < 3. && mean.into_iter().all(|x| x < 0.2),
+        "{most} {mean:?}"
+    );
 }
 
 #[test]
 fn a_page_that_is_told_in_less_is_next_to_the_same() {
     let own = made([256, 256], [Beyond::Again; 2], 7, true);
-    let (most, mean) = off(std::slice::from_ref(&own), Written::Jpeg(95));
-    let long = |written| cut_to(std::slice::from_ref(&own), written).0.len();
-    let (less, all) = (long(Written::Jpeg(95)), long(Written::Png));
+    let (most, mean) = off(std::slice::from_ref(&own), 90.);
+    let long = |quality| cut_to(std::slice::from_ref(&own), quality).0.len();
+    let (less, all) = (long(90.), long(100.));
     println!(
         "off by {most:.1} at the most, {mean:.2?} on the average; {less} bytes instead of {all}"
     );
     assert!(
-        mean.into_iter().all(|x| x < 2.6) && 2 * less < all,
+        mean.into_iter().all(|x| x < 2.3) && 2 * less < all,
         "{mean:?} {less} {all}"
     );
 }
@@ -259,7 +272,7 @@ fn what_is_no_picture_is_refused_by_name() {
     let mut short = good.clone();
     short.bumps.pop();
     assert_eq!(refused(short), Refused::Map("bumps"));
-    let (bytes, _) = cut_to(&[good], Written::Png);
+    let (bytes, _) = cut_to(&[good], 100.);
     let read = |change: &dyn Fn(&mut Vec<u8>)| {
         let mut own = bytes.clone();
         change(&mut own);

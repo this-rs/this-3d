@@ -1,4 +1,4 @@
-//! `clusters IN.glb OUT.clus [--step=LENGTH] [--threads=N] [--quality=1..100|exact]`: cuts what stands in the scene of a GLB into
+//! `clusters IN.glb OUT.clus [--step=LENGTH] [--threads=N] [--quality=1..100]`: cuts what stands in the scene of a GLB into
 //! clusters, in a file that a page and a native host draw from (`docs/virtual-geometry.md`), and the pictures that lie on it into pages,
 //! in a second one beside it, `OUT.pics`, if there are any. It tells what came of it in one line of JSON, with what each part is made
 //! of, as `make` of a drawing takes it.
@@ -6,7 +6,7 @@ use serde_json::json;
 use std::{env, fs, io, path::Path, process::ExitCode, time::Instant};
 use this_3d_clusters::{Options, cook, glb, pictures};
 
-const USE: &str = "clusters IN.glb OUT.clus [--step=LENGTH] [--threads=N] [--quality=1..100|exact]";
+const USE: &str = "clusters IN.glb OUT.clus [--step=LENGTH] [--threads=N] [--quality=1..100]";
 
 fn run() -> Result<String, String> {
     let (options, names): (Vec<String>, Vec<String>) =
@@ -22,10 +22,9 @@ fn run() -> Result<String, String> {
         match name {
             "--step" => asked.step = value.parse().map_err(|_| wrong(()))?,
             "--threads" => asked.threads = value.parse().map_err(|_| wrong(()))?,
-            "--quality" if value == "exact" => written.written = pictures::Written::Png,
             "--quality" => {
-                let quality = value.parse().ok().filter(|x| (1..=100).contains(x));
-                written.written = pictures::Written::Jpeg(quality.ok_or_else(|| wrong(()))?);
+                let quality = value.parse().ok().filter(|x| (1. ..=100.).contains(x));
+                written.quality = quality.ok_or_else(|| wrong(()))?;
             }
             _ => return Err(format!("{name} is not an option of this")),
         }

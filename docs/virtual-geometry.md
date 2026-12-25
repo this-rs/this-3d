@@ -17,7 +17,8 @@ cargo run --release -p this-3d-clusters --bin clusters -- cliff.glb cliff.clus  
 import {createVirtualGeometry, openPictures, virtualView} from '@this-rs/3d/virtual-geometry';
 
 const adapter = await navigator.gpu.requestAdapter(), {maxStorageBufferBindingSize, maxBufferSize} = adapter.limits;
-const device = await adapter.requestDevice({requiredLimits: {maxStorageBufferBindingSize, maxBufferSize}});
+const device = await adapter.requestDevice({requiredLimits: {maxStorageBufferBindingSize, maxBufferSize},
+  requiredFeatures: ['texture-compression-bc'].filter(name => adapter.features.has(name))});          // with it pictures take a third of the room
 const format = navigator.gpu.getPreferredCanvasFormat(), context = canvas.getContext('webgpu');
 context.configure({device, format});
 const cliff = await (await fetch('cliff.clus')).arrayBuffer();
@@ -59,8 +60,9 @@ writes them, and any server of files shows the page.
 - **The light is that of the [tracer](hybrid-optics.md)**, which is that of [Three](same-picture.md).
 - **The shadow of the sun is where the [tracer](hybrid-optics.md) has it**, a texel for each pixel from
   the nearest grain to the horizon, and its edge is as soft as the sun is wide and as what casts it
-  is far. It is drawn once: a frame draws again what comes into sight, and where something moved.
-  What was kept is, to the last bit, what would be drawn anew.
+  is far. Over a country of a hundred metres, three pixels in a thousand that no edge is near are otherwise than 36 rays each say
+  of them, all on faces that look away from the sun and are lit as if they were round. It is drawn once: a frame draws again what comes
+  into sight, and where something moved. What was kept is, to the last bit, what would be drawn anew.
 - **No light gets in where walls meet.** Through walls of ten centimetres, wherever the sun or a lamp
   stands outside, not one pixel of a closed corridor is lit at 1280 × 720.
 - **So is that of each of up to 576 lamps**, points and cones as a scene has them, 256 unless `rooms`
@@ -89,9 +91,12 @@ writes them, and any server of files shows the page.
   it is, to the last bit.
 - **Pictures lie on surfaces, of any size and as many as one likes**: what colour a place has, which way it leans, how rough it is, how
   much of a metal, and how much of the light from all around gets there. They are told by pages of 128 × 128 texels, and only those are
-  read, and held, that some pixel looks at: 64 pictures of 8192 × 8192 texels take 154 MB of the graphics processor, as one
+  read, and held, that some pixel looks at: 64 pictures of 8192 × 8192 texels take 157 MB of the graphics processor, as one
   does. A pixel shows the mean of what lies on it, near and far and from the side, and so bumps that are too small for it: they make
   it as rough as they are, and what shines in the sun shines as much.
+- **The graphics processor opens them itself.** What is read of a file goes to it as it is, 5 to 18 KB for a page of three things that were
+  photographed, a third less than as JPEGs that are as near to them; there it is opened, and pressed into blocks of 4 × 4 texels that
+  its textures are made of. No picture is opened on the thread that draws, nor on any other.
 - **There is no hole, and no wrong picture.** A page that has not come yet is shown more coarsely, from what there is of that picture; from the
   first frame on its mean is known. Once all has come that one looks at, the picture is, to the last bit, what it would be if
   all had always been there. Where there is no room for all that is looked at, all of it is looked at more coarsely, and `tell()` says so.
@@ -150,21 +155,26 @@ as its edge is there.
 
 **Pictures**. The command cuts each picture into levels, each half as fine as the one before, and these into pages, each with a rim of
 eight texels. A texel of a level is the mean of four: of colours as light, of the ways that they lean, whose sum is the shorter the less they
-agree, and of roughness as what the slopes of its facets scatter by. A frame says which pages it looks at, for one pixel out of sixteen; those are read
-and opened beside it, the coarser first, laid out by a program, four to a layer of three arrays, and stay as long as somebody looks at them. The
-last page of each picture, that has all its levels of 64 texels and less, never goes. A pixel looks at two places across its patch of the
-picture, and along it at twice as many as it is longer than wide, up to twelve, each two fifths of the patch wide. Bumps lie by the tangents of the
+agree, and of roughness as what the slopes of its facets scatter by. A page is told by waves, block by block, as a JPEG is, but each row of its
+blocks on its own and without a table ([below](#the-file-of-pictures)): so a graphics processor reads all 153 rows of it at once. Another program makes
+textures of them in which 4 × 4 texels take 50 bytes and not 132 (BC7, BC5 and BC4), and each goes to a square that is free, 49 to a layer.
+A frame says which pages it looks at, for one pixel out of sixteen; those are read beside it, the coarser first, and stay as long as somebody looks
+at them. The last page of each picture, that has all its levels of 64 texels and less, never goes. So many are looked at as go on three quarters of the
+squares: where that is too few, all is looked at as much more coarsely. A frame that is told alone looks at a place of the picture for each texel that its
+pixel shows, or nearly; of a picture that is told from many frames each one looks at one, or at two where the patch is long. Bumps lie by the tangents of the
 file, where it has any, and else by the triangles. Light that goes on takes the colour of a picture where it meets it, from that last page.
 
 **The light that goes on**. Ways are followed through a world of its own (`near`): the clusters around the eye, seen or not, no more than
 two pixels off, or more where there is no room, as triangles in seven grids, each with cells twice as large as the one before. It is told
-anew when the eye has gone a quarter of a metre, or something moves. The screen is cut in some 57,600 tiles; every other one sends a way out in a frame, from another
-pixel each time. What a way meets is lit by the sun and the lamps, past what stands in their light, and by all else as far as that is known:
+anew when the eye has gone a metre, while something moves, and now and then: 1,024 clusters in a frame, and light meets the one before until
+the new one is whole. The screen is cut in some 46,000 tiles, 4 pixels wide at
+1280 × 720 and 7 at 1920 × 1080; every other one sends a way out in a frame, from another pixel each time. What a way meets is lit by the sun and the lamps, past what stands in their light, and by all else as far as that is known:
 for that, the light on places that nobody has to see is kept in cells of the world, by where they are and which way they look. Eight
 walkers for each 32 tiles go on from what the ways of the tiles met, up to eight stretches further, and tell it to the cells. Half of all ways go
 where light came from of late, as each part of the world has found out, and count by as much less as they are likelier; that finds the gap of
 a door. A tile takes what is known from the frames before from where its place was, and then from the tiles around that lie in its plane, as far as
-half of the way to what lights it. Where a way that is gone again brings another light than a frame ago, what is known around there counts for less by
+half of the way to what lights it. Where two surfaces share it, a post and what is behind it, it shows now one and now the other, and keeps
+what it knows of each. Where a way that is gone again brings another light than a frame ago, what is known around there counts for less by
 as much. A pixel takes the light of the tiles beside it that lie on the same surface.
 
 **The air**. What is behind all things is looked up by the way that a pixel looks; a fog is mixed in by how far
@@ -292,6 +302,24 @@ On a walk around it, what is wrong with a picture changes from one frame to the 
 1.74. Where a stone and its shadow go over a ground, at 0.3, 1 and 4 pixels a frame, the places that they
 leave or come to are within 10 of 255 of what they would be if it had always stood there.
 
+**The light that goes on**, against 1,600 ways from each place that is asked, every one gone to its end: what is off in each place,
+added up, as a share of all that comes there from around, and what is off in all of it together.
+
+| | in each place | in all |
+| --- | --- | --- |
+| A room that the sun shines into by a window, a second after it is first seen | 3.1 % | −0.4 % |
+| A corridor that has no light but that of the next room, through a door ajar | 8.9 % | +1.3 % |
+| Stones on the ground, under the sky and in the sun | 2.2 % | −0.7 % |
+| The room, 16 frames after a lamp was lit | 6.8 % | −5.9 % |
+| 16 frames after that lamp went elsewhere | 4.7 % | −0.9 % |
+| 16 frames after a wall went aside | 7.0 % | +0.9 % |
+| At the end of a walk of half a second, past a block and in by the door | 5.1 %, 3.4 % | −0.5 %, 0.0 % |
+
+This is at 1280 × 720. The corridor is the hardest of them: from one run to another, that differ by nothing but chance, it is 8.9 to 9.3 %
+off after a second and 7.4 to 8.1 % after two; and at 1920 × 1080, where a tile is larger as well, 10.6 to 11.8 % and 9.2 to 9.7 %.
+
+Where nothing changes it goes up and down by 0.15 % from a frame to the next. The truth itself is known to 1.3 to 1.7 %.
+
 **The cut**, on four processors of a Xeon 6975P-C:
 
 | Triangles | Time | Memory at the most, the source with it | File |
@@ -381,10 +409,36 @@ Numbers of 32 bits, little end first; the pages after them, each from a whole nu
 | the table | two for each page: at which word it begins, and how many bytes it has |
 
 The **pages** of a picture go from its finest level to the one that is 128 texels long, each row after row; and then comes the one that has
-all smaller levels, each with its rim: that of 64 texels begins at (0, 0) of each sheet, and those of 32, 16, 8, 4, 2 and 1 at (80, 0), (80, 48), (112, 48), (112, 72), (80, 80)
+all smaller levels, each with its rim: that of 64 texels begins at (0, 0), and those of 32, 16, 8, 4, 2 and 1 at (80, 0), (80, 48), (112, 48), (112, 72), (80, 80)
 and (98, 92).
 
-A **page** is a picture of 432 × 144, a JPEG or a PNG: three sheets of 144 × 144, its 128 × 128 texels with eight more of what is beside them
-on each side. The first has the colour. The second has which way a place leans, along the picture in red and up it in green, as a normal map has it, and how rough it is in
-blue. The third has how much of a metal it is, how much of the light from all around gets there, and how far the ways agree that its texels
-lean: 1 where they are the same.
+A **page** has 144 × 144 texels, 128 × 128 of its own with eight more of what is beside them on each side. Of each it tells nine numbers from 0 to 255:
+red, green and blue, as a screen is told of them; how much of a metal it is; which way it leans, along the picture and up it, as a normal map has
+it; how rough it is; how far the ways spread that its texels lean, as the root of what their mean is short of one; and how much of the light from all around
+gets there. They make nine planes: how much light there is, (red + 2 green + blue) / 4; how much redder it is than blue; how much greener than half of both; the
+others as they are, and the last one half as fine.
+
+| Halves of a word | |
+| --- | --- |
+| 0 | a bit for each plane that is told by waves; the others are the same all over |
+| 1 | the step, in 64ths |
+| 2 to 10 | what each of those others is: 64 times what it is and 512 |
+| 12 on | for each of the planes that are told by waves, for each of its 18 rows of blocks, or 9, at which half of the page it begins |
+
+Blocks are of 8 × 8 texels, and told by how high their waves are: those of a JPEG, so that the sum of their squares is that of the texels. Before
+that 128 is taken off, but for the two planes of a difference. The waves come by how fast they go, across and down together, and of those that go as fast that first which goes
+down only. A number stands for as many steps, times 1, 2, 1.5, 1.5, 1, 1, 1.5, 1.5 or 1 by its plane, and times 1 and an eighth of how fast its wave
+goes.
+
+A **row** is bits, the lowest of each half first. Each block tells how far its first number is from that of the block before (0, 1, −1, 2, −2 … as 0, 1, 2, 3, 4 …);
+how many others are not nothing; and of each of these how many that are nothing come before it, how high it is, less one, and a bit that is 1 if it is less than
+nothing. A **whole number** *x* of the length *k* is told by *x* / 2ᵏ ones and a nought, and then by its lowest *k* bits; or, where that would be fourteen ones or more, by fourteen and
+16 bits. How long each is goes by those before it, with whole logarithms to the base of two, and means that are counted in sixteenths and rounded down:
+
+- how far a block is from the one before: 8 for the first of a row; then the logarithm of *d* + ½, *d* being 4 and, after each, the mean of itself and
+  of what was told;
+- how many: that of ¾ *m* + ½, less one, *m* being 8 and going on in the same way;
+- how many come before one: that of the places that are left for them, less that of one more than the numbers that are left, less two; and nothing is told where no
+  place is left;
+- how high: that of 11/16 *h* + ½, and 0 as long as *h* is less than 15/16. *h* goes on in the same way through a block, from what it was after the first number of
+  the block before, and from 2 in the first.

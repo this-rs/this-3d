@@ -1,5 +1,6 @@
-//! The pictures that lie on surfaces, as far as somebody looks at them. A frame says which of their pages it looks at; those are read and
-//! opened beside it, hung where the next frames find them, and taken down again for others when nobody has looked at them for a while.
+//! The pictures that lie on surfaces, as far as somebody looks at them. A frame says which of their pages it looks at; those are read
+//! beside it, opened and hung by the graphics processor where the next frames find them, and taken down again for others when nobody has
+//! looked at them for a while.
 use super::{bytes, list, text, whole};
 use serde_json::Value;
 use std::collections::{BTreeMap, VecDeque};
@@ -7,13 +8,14 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
-use this_3d_clusters::pictures::{Beyond, Held, Index, opened};
+use this_3d_clusters::pictures::{Beyond, Held, Index};
+use this_3d_clusters::waves::is_whole;
 
 /// Where the pages of pictures come from.
 pub trait Pages: Send + Sync + 'static {
     /// What pictures there are, one after the other: the pages of each follow those of the one before.
     fn pictures(&self) -> &[Held];
-    /// What is on a page, as `this_3d_clusters::pictures::opened` has it. It may take its time: no frame waits for it.
+    /// A page as `this_3d_clusters::waves::written` has written it down. It may take its time: no frame waits for it.
     fn page(&self, which: u32) -> Result<Vec<u8>, String>;
 }
 
@@ -56,7 +58,7 @@ impl<R: Read + Seek + Send + 'static> Pages for Album<R> {
             (file.seek(SeekFrom::Start(at))).and_then(|_| file.read_exact(&mut page))
         };
         read.map_err(|why| format!("page {which}: {why}"))?;
-        opened(&page).map_err(|why| format!("page {which}: {why}"))
+        Ok(page)
     }
 }
 
@@ -109,7 +111,7 @@ pub(super) fn sides(held: &Held) -> u32 {
 
 /// How many pages are on their way at once at the most, and for how many frames one is of use that nobody looks at: each pixel is asked
 /// every sixteen frames, and what it says takes some more to come back.
-const COMING: usize = 128;
+const COMING: usize = 384;
 const KEPT: u32 = 24;
 const NOBODY: u32 = u32::MAX;
 /// How much finer than a pixel is wide they are looked at, as a share of it, while there is room for all pages of it, and how much coarser
@@ -123,6 +125,8 @@ const GOOD: f32 = 0.75;
 const ROOMY: f32 = 0.6;
 /// For how many frames it stays as fine as it is: what a frame looks at is known some frames later.
 const TRIED: u32 = 30;
+/// And for how many at the most, where it was too much each time that it was told more finely.
+const PATIENCE: u32 = 1 << 12;
 
 /// What a frame said of the pages that it looks at, on its way back.
 struct Look {
@@ -132,41 +136,56 @@ struct Look {
     count: u32,
 }
 
-/// What the frame description says of how a page is hung.
+/// What the frame description says of how pages are hung.
 struct Hang {
-    most: u32,
-    size: [u32; 2],
+    /// How many in a frame at the most, how many words they may take together, and how many of these are told of each before them.
+    most: usize,
+    words: usize,
+    table: usize,
+    /// How many are opened together, by how many invocations for each, and in how many groups each is laid out.
+    together: usize,
+    rows: usize,
+    by: usize,
     groups: [u32; 2],
     each: u64,
-    /// The sheet, which of its levels, where it begins among the bytes of a page, how long a row is, and how wide it is.
-    parts: Vec<(String, u32, u64, u32, u32)>,
+    /// The sheet, where it begins among the bytes of a page, how long a row is, and how many texels wide it is.
+    parts: Vec<(String, u64, u32, u32)>,
 }
 
-/// What pages are hung with: the program that lays them out, with what it is given and the buffer that it writes; the sheets that they hang
-/// on; the buffer that says where each hangs, and the one that a frame asks for them in.
+/// What pages are hung with: the programs that open them and that lay them out, with what these are given; the sheets that they hang on; the
+/// buffer that says where each hangs, and the one that a frame asks for them in.
 pub(super) struct Wall {
-    pub pipeline: wgpu::ComputePipeline,
-    pub layout: wgpu::BindGroupLayout,
+    pub open: (wgpu::ComputePipeline, wgpu::BindGroupLayout),
+    pub lay: (wgpu::ComputePipeline, wgpu::BindGroupLayout),
     pub laid: wgpu::Buffer,
     pub sheets: BTreeMap<String, wgpu::Texture>,
     pub leaves: wgpu::Buffer,
     pub asked: wgpu::Buffer,
 }
 
+/// How many squares there are on a layer, and how many in each of its rows. `gpu/pictures.wgsl` has the same.
+pub(super) const ACROSS: u32 = 7;
+pub(super) const LAYER: u32 = ACROSS * ACROSS;
+/// Which one a page hangs on, as `leaves` has it.
+fn told(square: u32) -> u32 {
+    let own = square % LAYER;
+    (square / LAYER) << 8 | (own / ACROSS) << 4 | (own % ACROSS + 1)
+}
+
 pub(super) struct Gallery {
     source: Arc<dyn Pages>,
     hang: Hang,
     wall: Wall,
-    arrived: wgpu::Texture,
-    group: wgpu::BindGroup,
-    /// Of each page: on which square it hangs, or on none; whether it is on its way; in which frame it was looked at last; how fine it is;
-    /// and on which of the four squares of a layer it may hang, that are next to one another as the pages are in the picture: so it is
-    /// looked up by the same numbers wherever that is, and is the same to the last bit.
+    /// The pages of a frame as they came, and those that are opened together, each with what says which is the first of them.
+    arrived: wgpu::Buffer,
+    planes: wgpu::Buffer,
+    turns: Vec<wgpu::BindGroup>,
+    lay: wgpu::BindGroup,
+    /// Of each page: on which square it hangs, or on none; whether it is on its way; in which frame it was looked at last; and how fine it is.
     hangs: Vec<u32>,
     coming: Vec<bool>,
     seen: Vec<u32>,
     level: Vec<u8>,
-    corner: Vec<u8>,
     /// Which page has the same places half as fine, and whether a page is not to be had: then that one is of use in its stead.
     above: Vec<u32>,
     torn: Vec<bool>,
@@ -189,80 +208,84 @@ pub(super) struct Gallery {
     /// How much finer than a pixel is wide they are looked at, and since which frame.
     pub(super) finer: f32,
     since: u32,
+    /// As fine as they may be, and for how many frames that stays so; as fine as they were when there last was room for a while; and how many
+    /// pages were looked at then.
+    least: f32,
+    patience: u32,
+    good: f32,
+    calm: Option<usize>,
 }
 
 impl Gallery {
     pub(super) fn new(
         device: &wgpu::Device,
+        queue: &wgpu::Queue,
         frame: &Value,
         wall: Wall,
         squares: u32,
         source: Arc<dyn Pages>,
     ) -> Self {
-        let told = &frame["hang"];
-        let number = |of: &Value| whole(of) as u32;
+        let how = &frame["hang"];
+        let pressed = wall.sheets["colors"].format() != wgpu::TextureFormat::Rgba8UnormSrgb;
+        let own = &how[if pressed { "pressed" } else { "plain" }];
+        let number = |name: &str| whole(&how[name]) as usize;
         let hang = Hang {
-            most: number(&told["most"]),
-            size: [number(&told["wide"]), number(&told["high"])],
-            groups: [number(&told["groups"][0]), number(&told["groups"][1])],
-            each: whole(&told["bytes"]),
-            parts: (list(&told["parts"]).iter())
+            most: number("most"),
+            words: number("words"),
+            table: number("table"),
+            together: number("together"),
+            rows: number("rows"),
+            by: number("by"),
+            groups: [0, 1].map(|k| whole(&how["groups"][k]) as u32),
+            each: whole(&own["bytes"]),
+            parts: (list(&own["parts"]).iter())
                 .map(|part| {
-                    (
-                        text(&part["sheet"]).to_owned(),
-                        number(&part["level"]),
-                        whole(&part["at"]),
-                        number(&part["row"]),
-                        number(&part["wide"]),
-                    )
+                    let sheet = text(&part["sheet"]).to_owned();
+                    let wide = whole(&part["wide"]) as u32;
+                    (sheet, whole(&part["at"]), whole(&part["row"]) as u32, wide)
                 })
                 .collect(),
         };
-        let arrived = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("arrived"),
-            size: wgpu::Extent3d {
-                width: hang.size[0],
-                height: hang.size[1] * hang.most,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("hang"),
-            layout: &wall.layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(
-                        &arrived.create_view(&Default::default()),
-                    ),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wall.laid.as_entire_binding(),
-                },
-            ],
-        });
-        let (level, corner): (Vec<u8>, Vec<u8>) = (source.pictures().iter().enumerate())
-            .flat_map(|(picture, own)| {
-                (0..own.shelf.pages()).map(move |k| {
-                    let (level, [x, y]) = own.shelf.page(k);
-                    let last = level == own.shelf.large();
-                    let corner = if last {
-                        picture as u32
-                    } else {
-                        x & 1 | (y & 1) << 1
-                    };
-                    (level as u8, (corner & 3) as u8)
-                })
+        let buffer = |label, size, usage| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size,
+                usage: usage | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
             })
-            .unzip();
+        };
+        let storage = wgpu::BufferUsages::STORAGE;
+        let arrived = buffer("arrived", 4 * hang.words as u64, storage);
+        let planes = buffer(
+            "planes",
+            4 * whole(&how["planes"]) * hang.together as u64,
+            storage,
+        );
+        let group = |layout: &wgpu::BindGroupLayout, held: &[&wgpu::Buffer]| {
+            let entries: Vec<_> = (held.iter().zip(0..))
+                .map(|(own, binding)| wgpu::BindGroupEntry {
+                    binding,
+                    resource: own.as_entire_binding(),
+                })
+                .collect();
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("hang"),
+                layout,
+                entries: &entries,
+            })
+        };
+        let turns = (0..hang.most as u32)
+            .step_by(hang.together)
+            .map(|first| {
+                let turn = buffer("which come first", 16, wgpu::BufferUsages::UNIFORM);
+                queue.write_buffer(&turn, 0, &bytes(&[first, 0, 0, 0]));
+                group(&wall.open.1, &[&arrived, &planes, &wall.leaves, &turn])
+            })
+            .collect();
+        let lay = group(&wall.lay.1, &[&planes, &wall.laid]);
+        let level: Vec<u8> = (source.pictures().iter())
+            .flat_map(|own| (0..own.shelf.pages()).map(|k| own.shelf.page(k).0 as u8))
+            .collect();
         let many = level.len();
         let above = (source.pictures().iter())
             .flat_map(|own| {
@@ -279,7 +302,12 @@ impl Gallery {
             // Each ends when nobody can ask any more.
             std::thread::spawn(move || {
                 while let Ok(which) = { asked.lock().expect("one that asks").recv() } {
-                    if told.send((which, source.page(which))).is_err() {
+                    let page = source.page(which).and_then(|page| {
+                        let whole = is_whole(&page);
+                        (whole.then_some(page))
+                            .ok_or_else(|| format!("page {which}: it is not whole"))
+                    });
+                    if told.send((which, page)).is_err() {
                         break;
                     }
                 }
@@ -303,15 +331,16 @@ impl Gallery {
             hang,
             wall,
             arrived,
-            group,
+            planes,
+            turns,
+            lay,
             hangs: vec![NOBODY; many],
             coming: vec![false; many],
             seen: vec![0; many],
             level,
-            corner,
             above,
             torn: vec![false; many],
-            squares: vec![NOBODY; squares.next_multiple_of(4) as usize],
+            squares: vec![NOBODY; squares.next_multiple_of(LAYER) as usize],
             asks: Some(asks),
             comes,
             waits: VecDeque::new(),
@@ -324,6 +353,10 @@ impl Gallery {
             heard: 0,
             finer: FINEST,
             since: 0,
+            least: FINEST,
+            patience: TRIED,
+            good: 0.,
+            calm: None,
         }
     }
     pub(super) fn pictures(&self) -> &[Held] {
@@ -351,7 +384,10 @@ impl Gallery {
     }
     /// How many bytes it takes besides the squares.
     pub(super) fn bytes(&self) -> u64 {
-        super::bytes_of(&self.arrived)
+        let turns = 16 * self.turns.len() as u64;
+        self.arrived.size()
+            + self.planes.size()
+            + turns
             + (self.looks.iter())
                 .map(|own| own.buffer.size())
                 .sum::<u64>()
@@ -429,8 +465,19 @@ impl Gallery {
         }
     }
 
-    /// Hangs what has come: into a texture, laid out by a program, and from there to the squares that are free, or that nobody has looked
-    /// at for a while.
+    /// The squares that are free, or that nobody has looked at for a while, those last that are of the least use.
+    fn free(&self, count: u32) -> Vec<u32> {
+        let since = |own: u32| match own {
+            NOBODY => Some(0),
+            own => self.is_idle(own, count).then(|| self.seen[own as usize]),
+        };
+        let mut free: Vec<(u32, u32)> = (self.squares.iter().zip(0..))
+            .filter_map(|(&own, square)| Some((since(own)?, square)))
+            .collect();
+        free.sort_unstable_by(|a, b| b.cmp(a));
+        free.into_iter().map(|(_, square)| square).collect()
+    }
+    /// Hangs what has come: some pages at once are opened by a program, laid out by another one, and copied from there to their squares.
     pub(super) fn hang(
         &mut self,
         queue: &wgpu::Queue,
@@ -438,113 +485,94 @@ impl Gallery {
         common: &wgpu::BindGroup,
         count: u32,
     ) {
-        let mut to = Vec::new();
+        let (mut to, mut table, mut free) = (Vec::new(), Vec::new(), None);
+        let mut at = self.hang.table * (self.hang.most + 1);
         self.crowded = false;
-        for _ in 0..self.waits.len() {
-            if to.len() == self.hang.most as usize {
+        while to.len() < self.hang.most {
+            let Some((which, page)) = self.waits.pop_front() else {
                 break;
-            }
-            let (which, page) = self.waits.pop_front().expect("one that waits");
+            };
             // Nobody has looked at it since it was asked for, or since all is told more coarsely: another one is of more use.
             let late = self.heard > self.since && self.seen[which as usize] <= self.since;
             if late || self.is_idle(which, count) {
                 self.coming[which as usize] = false;
                 continue;
             }
-            let since = |square: usize| match self.squares[square] {
-                NOBODY => 0,
-                own => self.seen[own as usize],
+            let ends = at + page.len() / 4;
+            let square = if ends > self.hang.words {
+                None
+            } else {
+                let square = free.get_or_insert_with(|| self.free(count)).pop();
+                self.crowded = square.is_none();
+                square
             };
-            let first = usize::from(self.corner[which as usize]);
-            let mine = (first..self.squares.len()).step_by(4);
-            let square = mine
-                .min_by_key(|&square| since(square))
-                .expect("one of four");
-            if self.squares[square] != NOBODY && !self.is_idle(self.squares[square], count) {
-                self.waits.push_back((which, page));
-                self.crowded = true;
-                continue;
-            }
-            let old = std::mem::replace(&mut self.squares[square], which);
+            let Some(square) = square else {
+                self.waits.push_front((which, page));
+                break;
+            };
+            let old = std::mem::replace(&mut self.squares[square as usize], which);
             if old != NOBODY {
                 self.hangs[old as usize] = NOBODY;
-                queue.write_buffer(&self.wall.leaves, 4 * u64::from(old), &bytes(&[0]));
             }
-            self.hangs[which as usize] = square as u32;
+            self.hangs[which as usize] = square;
             self.coming[which as usize] = false;
             self.seen[which as usize] = self.seen[which as usize].max(count);
-            queue.write_buffer(
-                &self.wall.leaves,
-                4 * u64::from(which),
-                &bytes(&[square as u32 + 1]),
-            );
-            let [width, height] = self.hang.size;
-            queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &self.arrived,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d {
-                        x: 0,
-                        y: to.len() as u32 * height,
-                        z: 0,
-                    },
-                    aspect: wgpu::TextureAspect::All,
-                },
-                &page,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(4 * width),
-                    rows_per_image: None,
-                },
-                wgpu::Extent3d {
-                    width,
-                    height,
-                    depth_or_array_layers: 1,
-                },
-            );
-            to.push(square as u32);
+            queue.write_buffer(&self.arrived, 4 * at as u64, &page);
+            table.extend([at as u32, ends as u32, which, told(square), old]);
+            (at, _) = (ends, to.push(square));
         }
         self.make_room(count);
         if to.is_empty() {
             return;
         }
-        {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("pictures, hang"),
-                timestamp_writes: None,
-            });
-            pass.set_pipeline(&self.wall.pipeline);
-            pass.set_bind_group(0, common, &[]);
-            pass.set_bind_group(1, &self.group, &[]);
-            pass.dispatch_workgroups(self.hang.groups[0], self.hang.groups[1], to.len() as u32);
-        }
-        for (k, square) in to.iter().enumerate() {
-            for (sheet, level, at, row, wide) in &self.hang.parts {
-                encoder.copy_buffer_to_texture(
-                    wgpu::TexelCopyBufferInfo {
-                        buffer: &self.wall.laid,
-                        layout: wgpu::TexelCopyBufferLayout {
-                            offset: k as u64 * self.hang.each + at,
-                            bytes_per_row: Some(*row),
-                            rows_per_image: None,
+        // One that begins nowhere comes last.
+        table.resize(table.len() + self.hang.table, 0);
+        queue.write_buffer(&self.arrived, 0, &bytes(&table));
+        for (some, turn) in to.chunks(self.hang.together).zip(&self.turns) {
+            {
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("pictures, hang"),
+                    timestamp_writes: None,
+                });
+                pass.set_bind_group(0, common, &[]);
+                pass.set_pipeline(&self.wall.open.0);
+                pass.set_bind_group(1, turn, &[]);
+                let rows = some.len() * self.hang.rows;
+                pass.dispatch_workgroups(rows.div_ceil(self.hang.by) as u32, 1, 1);
+                pass.set_pipeline(&self.wall.lay.0);
+                pass.set_bind_group(1, &self.lay, &[]);
+                let [x, y] = self.hang.groups;
+                pass.dispatch_workgroups(x, y, some.len() as u32);
+            }
+            for (k, square) in some.iter().enumerate() {
+                for (sheet, at, row, wide) in &self.hang.parts {
+                    let own = square % LAYER;
+                    encoder.copy_buffer_to_texture(
+                        wgpu::TexelCopyBufferInfo {
+                            buffer: &self.wall.laid,
+                            layout: wgpu::TexelCopyBufferLayout {
+                                offset: k as u64 * self.hang.each + at,
+                                bytes_per_row: Some(*row),
+                                rows_per_image: None,
+                            },
                         },
-                    },
-                    wgpu::TexelCopyTextureInfo {
-                        texture: &self.wall.sheets[sheet],
-                        mip_level: *level,
-                        origin: wgpu::Origin3d {
-                            x: square % 2 * wide,
-                            y: square / 2 % 2 * wide,
-                            z: square / 4,
+                        wgpu::TexelCopyTextureInfo {
+                            texture: &self.wall.sheets[sheet],
+                            mip_level: 0,
+                            origin: wgpu::Origin3d {
+                                x: own % ACROSS * wide,
+                                y: own / ACROSS * wide,
+                                z: square / LAYER,
+                            },
+                            aspect: wgpu::TextureAspect::All,
                         },
-                        aspect: wgpu::TextureAspect::All,
-                    },
-                    wgpu::Extent3d {
-                        width: *wide,
-                        height: *wide,
-                        depth_or_array_layers: 1,
-                    },
-                );
+                        wgpu::Extent3d {
+                            width: *wide,
+                            height: *wide,
+                            depth_or_array_layers: 1,
+                        },
+                    );
+                }
             }
         }
     }
@@ -554,18 +582,47 @@ impl Gallery {
         self.seen[which as usize].saturating_add(KEPT) < count
     }
     /// Where there is no room for all that is looked at, all of it is looked at as much more coarsely as that takes; and where there is, as
-    /// much more finely again. Half as fine, a picture has a quarter of the pages.
+    /// much more finely again. Half as fine, a picture has a quarter of the pages; but not all by the same step, and so as fine as it was too
+    /// much it is not told again for a while, twice as long each time, as long as about as many are looked at.
     fn make_room(&mut self, count: u32) {
-        let share = self.looked as f32 / self.squares.len() as f32;
+        // The last page of each picture has its square for good.
+        let room = self.squares.len().saturating_sub(self.pictures().len());
+        let share = self.looked as f32 / room.max(1) as f32;
         let tried = count.wrapping_sub(self.since) > TRIED;
-        if self.heard > self.since && share > FULL && self.finer < COARSEST {
-            self.crowded = true;
-        } else if !(tried && (self.crowded || share < ROOMY && self.finer > FINEST)) {
+        let full = self.heard > self.since && share > FULL;
+        self.crowded |= full && self.finer < COARSEST;
+        if tried && self.calm.is_none() {
+            self.calm = Some(self.looked);
+            if !self.crowded {
+                self.good = self.finer;
+            }
+        }
+        if (self.calm).is_some_and(|calm| self.looked.abs_diff(calm) > calm / 4 + 16) {
+            (self.least, self.good, self.patience) = (FINEST, 0., TRIED);
+            self.calm = Some(self.looked);
+        }
+        if count.wrapping_sub(self.since) > self.patience {
+            self.least = FINEST;
+        }
+        let mut next = self.finer;
+        if self.crowded && (full || tried) {
+            self.patience = (2 * self.patience).min(PATIENCE);
+            if self.good > self.finer {
+                (self.least, next) = (self.good, self.good);
+            } else {
+                self.least = 1.1 * self.finer;
+                next *= (share.max(1.2 * GOOD) / GOOD).sqrt();
+            }
+        } else if tried && share < ROOMY {
+            next = (next * (share / GOOD).sqrt())
+                .max(self.least)
+                .min(self.finer);
+        }
+        next = next.clamp(FINEST, COARSEST);
+        if next <= self.finer && next > 0.95 * self.finer {
             return;
         }
-        let least = if self.crowded { 1.2 * GOOD } else { 0. };
-        self.finer = (self.finer * (share.max(least) / GOOD).sqrt()).clamp(FINEST, COARSEST);
-        self.since = count;
+        (self.finer, self.since, self.calm) = (next, count, None);
     }
 
     /// What this frame looks at is sent back, if one of those that carry it is here.

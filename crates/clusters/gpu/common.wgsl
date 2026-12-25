@@ -40,6 +40,7 @@ struct View {
   ground: vec4<f32>,
   // The colour of the fog, and where it begins or how dense it is; and where it is whole. Then how much finer the pictures on surfaces are
   // looked at than a pixel is wide, as a share of it: as fine as there is room for their pages.
+  // And in how many parts the world is told that light meets, and which one comes in this frame.
   mist: vec4<f32>,
   limits: vec4<f32>,
   // The light that goes on is looked for in tiles of so many pixels on each side, so many across and down; and which frame this is.
