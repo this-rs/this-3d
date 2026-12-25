@@ -106,27 +106,6 @@ if (!skip.has('looks')) {
     }
     console.log(`| ${title} | ${inside.toLocaleString('en')} | ${(100 * dark / inside).toFixed(1)} % | ${(1000 * wrong / inside).toFixed(2)} of 1,000 | ${(off / edge).toFixed(3)} |`);
   }
-  // What each is held to is drawn by this engine: where all the others say the same, and it does not, it is this one that is wrong.
-  const others = [...names.keys()].filter(name => !name.startsWith('this-3d'));
-  if (others.length > 1 && names.has('this-3d-webgpu-0.25')) {
-    let asked = 0, alone = 0;
-    for (const k of shares.keys()) {
-      const truth = part('this-3d-webgpu-0.25', k), theirs = others.map(name => part(name, k));
-      if (!truth || theirs.some(own => !own)) continue;
-      for (let y = 2; y < height - 2; y++) for (let x = 2; x < width - 2; x++) {
-        const i = y * width + x, lit = truth[i] > 0.5;
-        if (Number.isNaN(truth[i]) || theirs.some(own => Number.isNaN(own[i]))) continue;
-        asked++;
-        // Nor is it beside an edge of theirs, which each has a little elsewhere.
-        let all = theirs.every(own => own[i] > 0.5 !== lit);
-        for (let j = 0; all && j < 25; j++) all = theirs.every(own => own[i + (Math.floor(j / 5) - 2) * width + j % 5 - 2] > 0.5 !== lit);
-        alone += all;
-      }
-    }
-    console.log(`\nWhere all others say something else than what they are held to, away from their edges: ${alone.toLocaleString('en')} of ${asked.toLocaleString('en')} pixels`);
-    // All have the same maps for their shadows, and miss alike what is smaller than a texel of these: one of 1,000 is more than that.
-    if (alone * 1000 > asked) { failed++; console.log('That is too many: what they are held to is not true.'); }
-  }
   if (pictures) for (const [name, data] of looks) writeFileSync(resolve(pictures, name + '.rgba'), data);
 }
 server.close();

@@ -89,8 +89,11 @@ fn main() {
         .collect();
     let list: Vec<&[u32]> = surfaces.iter().map(Vec::as_slice).collect();
     let format = wgpu::TextureFormat::Rgba8Unorm;
-    let mut drawing =
-        Drawing::new(&device, &queue, &list, format, Rooms::default()).expect("surfaces");
+    let rooms = Rooms {
+        near: scene["rooms"]["near"].as_u64().unwrap_or(0) as u32,
+        ..Rooms::default()
+    };
+    let mut drawing = Drawing::new(&device, &queue, &list, format, rooms).expect("surfaces");
     let size = |name: &str| scene[name].as_u64().expect("a size") as u32;
     let (width, height) = (size("width"), size("height"));
     let things: Vec<Thing> = scene["things"]
@@ -181,6 +184,10 @@ fn main() {
             fine: view.get("fine").and_then(Value::as_bool).unwrap_or(true),
             shadow: view.get("shadow").and_then(Value::as_bool).unwrap_or(true),
             steady: view.get("steady").and_then(Value::as_bool).unwrap_or(false),
+            bounced: view
+                .get("bounced")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
             cut: view.get("cut").and_then(Value::as_bool).unwrap_or(false),
             show: view.get("show").and_then(Value::as_u64).unwrap_or(0) as u32,
             sun: numbers(&scene["light"]["sun"]),

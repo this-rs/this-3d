@@ -1,0 +1,157 @@
+// Which way to look for light from a place: half of the ways go wherever it may come from, and the others where it came from of late, as
+// those before them have told each part of the world. Each counts by as much less as it is likelier to be gone. Whoever uses this
+// says by `cells` which buffer holds the names of these parts, and by `glow_four` and `put_word` where they are told.
+
+const TURN = 6.283185307179586;
+const NOWHERE = 0xffffffffu;
+
+// Numbers that nobody can tell from chance, one after the other.
+var<private> seed: u32;
+fn mixed(x: u32) -> u32 {
+  let a = x * 747796405u + 2891336453u;
+  let b = ((a >> ((a >> 28u) + 4u)) ^ a) * 277803737u;
+  return (b >> 22u) ^ b;
+}
+fn chance() -> f32 {
+  seed = mixed(seed);
+  return f32(seed >> 8u) / 16777216.0;
+}
+// A way out of a surface, the more of them the more it is straight out: what comes along each counts the same.
+fn way_out(n: vec3<f32>, u: vec2<f32>) -> vec3<f32> {
+  let side = normalize(select(vec3<f32>(-n.y, n.x, 0.0), vec3<f32>(0.0, -n.z, n.y), abs(n.x) < 0.5));
+  let r = sqrt(u.x);
+  return normalize(side * (r * cos(TURN * u.y)) + cross(n, side) * (r * sin(TURN * u.y)) + n * sqrt(max(1.0 - u.x, 0.0)));
+}
+
+// How large the smallest cells are by which light is known in the world, in metres; how much larger, by twos, the parts are of which it
+// is told where light comes from; and where their names are: for each, which one it is, and when it was last of use.
+const GRAIN = 0.0625;
+const WIDER = 1u;
+const GUIDE_NAMES = 724996u;
+// And what came of this frame, for each way: how bright, in steps of 1/4096, and how many eighths of a way that is.
+const GUIDE_SUMS = 733188u;
+// From how many ways one is known at the most: what came long ago is forgotten.
+const LATELY = 32.0;
+const ANYWHERE = 0.5;
+
+// Where the part of the world that a place is in is told, or nowhere: with `make` it is given the room of one that nobody has asked for
+// in some time.
+fn guide_here(p: vec3<f32>, make: bool) -> u32 {
+  let level = WIDER + u32(clamp(floor(log2(max(distance(p, view.eye) * 0.06 / GRAIN, 1.0))), 0.0, 15.0));
+  let c = bitcast<vec3<u32>>(vec3<i32>(floor(p / (GRAIN * f32(1u << level)))));
+  let h = mixed(c.x + mixed(c.y + mixed(c.z + mixed(level + 77u))));
+  let name = mixed(h ^ (c.x * 73856093u) ^ (c.y * 19349663u) ^ (c.z * 83492791u) ^ level) | 1u;
+  var idle = 60u;
+  var free = NOWHERE;
+  for (var k = 0u; k < 4u; k++) {
+    let own = (h + k) % GUIDES_ROOM;
+    let at = GUIDE_NAMES + 2u * own;
+    let who = atomicLoad(&cells[at]);
+    if (who == name) {
+      atomicStore(&cells[at + 1u], view.count);
+      return GUIDE_AT + GUIDE * own;
+    }
+    let since = select(view.count - atomicLoad(&cells[at + 1u]), 0x7fffffffu, who == 0u);
+    if (since > idle) {
+      idle = since;
+      free = own;
+    }
+  }
+  if (!make || free == NOWHERE) {
+    return NOWHERE;
+  }
+  let at = GUIDE_NAMES + 2u * free;
+  let old = atomicLoad(&cells[at]);
+  if (!atomicCompareExchangeWeak(&cells[at], old, name).exchanged) {
+    return NOWHERE;
+  }
+  atomicStore(&cells[at + 1u], view.count);
+  for (var k = 0u; k < GUIDE; k += 4u) {
+    put_four(GUIDE_AT + GUIDE * free + k, vec4<u32>(0u));
+  }
+  return GUIDE_AT + GUIDE * free;
+}
+// So bright was what came along a way from there, that counts for so many eighths of one. It is summed up, whoever comes first, and told
+// to the next frame.
+fn tell_guide(p: vec3<f32>, way: vec3<f32>, light: f32, counts: u32) {
+  let at = guide_here(p, true);
+  if (at == NOWHERE) {
+    return;
+  }
+  let own = GUIDE_SUMS + 2u * (at - GUIDE_AT + field_of(way));
+  atomicAdd(&cells[own], u32(min(light, 1000.0) * 512.0 * f32(counts) + 0.5));
+  atomicAdd(&cells[own + 1u], counts);
+}
+// Four fields that follow one another: how much each is worth to go to from a surface that looks that way. Of what nobody has looked at
+// it is taken that it is as all others are; and a field that the plane of the surface cuts is in part over it.
+fn worth_of_four(at: u32, k: u32, normal: vec3<f32>, mean: f32) -> vec4<f32> {
+  let told = glow_four(at + k);
+  let a = unpack2x16float(told.x);
+  let b = unpack2x16float(told.y);
+  let c = unpack2x16float(told.z);
+  let d = unpack2x16float(told.w);
+  let many = vec4<f32>(a.y, b.y, c.y, d.y);
+  // The middles of the sectors, of which the second four look the other way.
+  let x = vec4<f32>(0.9238795, 0.3826834, -0.3826834, -0.9238795);
+  let y = vec4<f32>(0.3826834, 0.9238795, 0.9238795, 0.3826834);
+  let z = f32(k >> 3u) * 0.25 - 0.875;
+  let slant = (normal.x * x + normal.y * y) * select(1.0, -1.0, (k & 4u) != 0u) * sqrt(1.0 - z * z) + normal.z * z;
+  return (vec4<f32>(a.x, b.x, c.x, d.x) * many + mean) / (many + 1.0) * (max(slant, vec4<f32>(0.0)) + 0.08);
+}
+fn worth_of_field(at: u32, field: u32, normal: vec3<f32>, mean: f32) -> f32 {
+  return worth_of_four(at, field & ~3u, normal, mean)[field & 3u];
+}
+// A way from a place, and by how much what comes along it counts.
+fn way_from(p: vec3<f32>, normal: vec3<f32>, u: vec2<f32>) -> vec4<f32> {
+  let at = guide_here(p, false);
+  var bright = 0.0;
+  var many = 0.0;
+  for (var k = 0u; k < 64u && at != NOWHERE; k += 4u) {
+    let told = glow_four(at + k);
+    for (var i = 0u; i < 4u; i++) {
+      let own = unpack2x16float(told[i]);
+      bright += own.x * min(own.y, 1.0);
+      many += min(own.y, 1.0);
+    }
+  }
+  if (bright == 0.0) {
+    return vec4<f32>(way_out(normal, u), 1.0);
+  }
+  let mean = bright / many;
+  // Four of the fields, each four as often as they are worth it, with one number for all: what is left of it chooses among these four, and
+  // where in the field the way goes.
+  var left = clamp(u.x / (1.0 - ANYWHERE), 0.0, 1.0);
+  var all_ = 0.0;
+  var chosen = 0u;
+  var own = vec4<f32>(0.0);
+  for (var k = 0u; k < 64u; k += 4u) {
+    let four = worth_of_four(at, k, normal, mean);
+    let sum = dot(four, vec4<f32>(1.0));
+    all_ += sum;
+    let share = sum / all_;
+    if (left < share) {
+      left /= share;
+      chosen = k;
+      own = four;
+    } else {
+      left = (left - share) / max(1.0 - share, 1e-6);
+    }
+  }
+  var way: vec3<f32>;
+  if (u.x >= 1.0 - ANYWHERE) {
+    way = way_out(normal, vec2<f32>((u.x - 1.0 + ANYWHERE) / ANYWHERE, u.y));
+  } else {
+    left *= dot(own, vec4<f32>(1.0));
+    var i = 0u;
+    for (; i < 3u && left >= own[i]; i++) {
+      left -= own[i];
+    }
+    way = way_in(chosen + i, vec2<f32>(clamp(left / max(own[i], 1e-20), 0.0, 0.999), u.y));
+    // One that goes under the surface goes over it instead.
+    way = way - 2.0 * min(dot(way, normal), 0.0) * normal;
+  }
+  let slant = max(dot(way, normal), 1e-4);
+  let even = slant * 2.0 / TURN;
+  let likely = (worth_of_field(at, field_of(way), normal, mean) + worth_of_field(at, field_of(way - 2.0 * slant * normal), normal, mean)) / all_ * (64.0 / (2.0 * TURN));
+  return vec4<f32>(way, even / (ANYWHERE * even + (1.0 - ANYWHERE) * likely));
+}

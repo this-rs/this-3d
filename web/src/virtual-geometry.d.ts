@@ -139,7 +139,7 @@ export interface Lamp {
 /** How many of each there is room for in a frame. What there is no room for is not drawn, and `tell` names it. */
 export interface Rooms {
   nodes?: number; clusters?: number; visible?: number; triangles?: number;
-  /** Pages of the shadow, of 128 KB each (default 1,024, and 2,048 at the most). */
+  /** Pages of the shadow, of 64 KB each (default 1,024). */
   pages?: number;
   /** Clusters that stand in the light of the pages that a frame draws. */
   casts?: number;

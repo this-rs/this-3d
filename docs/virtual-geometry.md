@@ -113,12 +113,11 @@ the one before, from half a millimetre on, each around the eye. A level is cut i
 the depths of the frame; each takes the level whose texels are as large as it is there. The pages
 that are not there yet are drawn by a program of its own, not by the rasteriser: the same tree
 is gone down for the sun, the triangles are filled in by hand, and of each texel the highest is kept, in
-steps of 2⁻¹⁷ m. Once they are drawn they go to a texture, where a pixel reads four texels at once. It looks at
-4 × 4 of them, each held to the plane of the face that is seen there: as tightly as numbers allow where the surface is
-told exactly, and as loosely as its clusters may be off where it is not. Where a triangle is wider than eight texels, some
-of the sixteen may lie beyond it. If none of its own is in the light, they count only as far as they are a piece of the
-same surface: next to a wall that covers it, the plane of a face goes on through the wall and comes out in the light, and
-the face does not. For a sun that is no point it first looks three levels coarser at how far above it is what stands
+steps of 2⁻¹⁷ m. A pixel looks at 4 × 4 texels, each held to the plane of the face that is seen
+there: as tightly as numbers allow where the surface is told exactly, and as loosely as its clusters may be
+off where it is not. Some of them lie beyond the triangle that is seen. If none of its own is in the light, they count
+only as far as they are a piece of the same surface: next to a wall that covers it, the plane of a face goes on through
+the wall and comes out in the light, and the face does not. For a sun that is no point it first looks three levels coarser at how far above it is what stands
 in the way, and then at the level where the edge is four texels wide. Where the atlas is too small
 for all pages, all is told a level coarser, until it is large enough.
 
@@ -149,85 +148,47 @@ and after the virtual shadow maps that go with it.
 ## What was measured
 
 **A field of a billion triangles** (`web/examples/billion`: 501 things, 1,001,157,120 triangles in
-place, 9,998,272 of them unlike one another, 185 MB), in the shadow of its sun, on an Apple M1 of GitHub (macOS 26.7.3,
-a virtual machine), along a walk of six seconds:
+place, 9,998,272 of them unlike one another, 185 MB), on an Apple M1 of GitHub (macOS 26.7.3, a virtual
+machine), along a walk of six seconds:
 
 | | 1280 × 720 | 1920 × 1080 | 3840 × 2160 |
 | --- | --- | --- | --- |
-| Chrome 159: pictures a second on the screen | 60 | 60 | 29 |
-| Firefox 162: pictures a second on the screen | 60 | 53 | 26 |
-| Chrome: ms a frame, with two on the way | 4.4 to 4.6 | 8.3 to 8.4 | 26.1 to 26.3 |
-| Chrome: ms from asking for a frame until it is done, one at a time | 9.0 to 9.7 | 11.4 to 12.4 | 29.4 to 31.9 |
-| Triangles that are drawn, on the average | 215,000 | 330,000 | 652,000 |
+| Chrome 159: pictures a second on the screen | 60 | 60 | 41 to 45 |
+| Firefox 162: pictures a second on the screen | 60 | 59 | 58 |
+| Chrome: ms from asking for a frame until it is done, one at a time | 6.6 | 7.4 | 13.7 |
+| Natively, through Metal: the same | 6.1 | 7.8 | 13.1 |
+| Triangles that are drawn, on the average | 199,000 | 308,000 | 627,000 |
 
-The same as one walks, a tenth of that way in as many seconds, and what else a frame may have to do, in Chrome:
-
-| | pictures a second | ms a frame, with two on the way |
-| --- | --- | --- |
-| 1280 × 720, no shadow | 60 | 3.2 to 3.3 |
-| 1280 × 720, the shadow of the sun | 60 | 4.0 to 4.6 |
-| 1280 × 720, and the picture told from many frames | 60 | 4.6 to 4.7 |
-| 1280 × 720, at night, by 256 lamps that each cast a shadow | 36 | 23.2 to 23.6 |
-| 1280 × 720, the same, and 32 of them move | 37 | 22.7 to 23.5 |
-| 1920 × 1080, the shadow of the sun | 60 | 7.5 to 7.6 |
-| 1920 × 1080, and the picture told from many frames | 60 | 8.9 to 9.0 |
-| 1920 × 1080, the same, a quarter of the pixels drawn | 60 | 4.2 to 4.4 |
-| 3840 × 2160, told from many frames, a quarter of the pixels drawn | 58 | 12.9 to 13.2 |
-
-What each part of it takes, in ms, by drawing with it and without:
-
-| | what is chosen and drawn | the shadows | each pixel lit | over time | shown |
-| --- | --- | --- | --- | --- | --- |
-| 1280 × 720, as one walks | 1.7 | 0.8 | 1.0 | | 0.1 |
-| 1280 × 720, by 256 lamps | 1.7 | 1.8 | 18.8 | | 0.1 |
-| 1920 × 1080, from many frames | 1.7 | 1.5 | 3.8 | 1.5 | 0.2 |
-| 3840 × 2160, a quarter of the pixels drawn | 2.0 | 1.0 | 4.7 | 4.7 | 0.5 |
-
-**Lamps are what is dear**: each pixel looks up the shadow of every lamp that reaches it. Natively, through Metal, the
-same frames take about twice as long: 8.8 to 17.9 ms at 1280 × 720.
-
-With an error of a quarter of a pixel, 575,000 triangles are drawn at 1280 × 720, in 5.6 ms, and the walk
+With an error of a quarter of a pixel, 573,000 triangles are drawn at 1280 × 720, and the walk
 keeps 60 pictures a second in Chrome. Loading and making ready took 4.2 s in Chrome from this
 machine's own disk, and 8.6 s in Firefox. Safari 27.2 has WebGPU, and gives no graphics processor to
 a page on this virtual machine: no number is known for it.
 
 **The same frame on that graphics processor**: Chrome, Firefox and the native host chose the same
 clusters in twenty views, to the last one, those that are hidden too; the same triangle is seen at every
-pixel. After ten frames of a walk, each of which goes on from the one before, the picture of a page and that of the native
-host are 0.001 of 255 apart on the average.
+pixel, and its light is the same to 1 of 255.
 
 **The same field in other engines**, in Chrome at 1280 × 720, all by one clock
 (`experiments/engines`, the middle of three rounds, and the least and the most of them). They have
 nothing that cuts surfaces, so each thing was given to them as seven whole meshes, the levels of
-the same cut, 266 MB, and for each the coarsest is taken that is no more than a pixel off. The shadow is what each of them has
-for a sun: four maps of 2048 × 2048 texels, over 200 m ahead of the eye.
+the same cut, 266 MB, and for each the coarsest is taken that is no more than a pixel off.
 
-| ms a frame, with two on the way | no shadow | the shadow of the sun |
-| --- | --- | --- |
-| this-3d | 5.8 (5.8 to 7.5) | **7.0** (6.4 to 8.8) |
-| Three 188, WebGL | 4.8 (4.8 to 7.8) | 24.9 (22.7 to 25.4) |
-| Three 188, WebGPU | 5.7 (5.5 to 6.2) | 14.4 (13.1 to 14.6) |
-| Babylon 9.40, WebGL | 4.2 (4.0 to 4.6) | 26.2 (25.7 to 28.5) |
-| Babylon 9.40, WebGPU | 4.8 (4.6 to 5.8) | 24.6 (23.9 to 25.4) |
-| PlayCanvas 2.25, WebGL | 3.8 (3.5 to 4.0) | 21.6 (21.6 to 22.3) |
-| PlayCanvas 2.25, WebGPU | 5.0 (4.8 to 5.1) | 20.4 (19.9 to 21.0) |
-| A screen with nothing on it | 1.0 to 1.7 | |
+| | ms a frame, with two on the way | ms, one at a time | the worst twentieth of these | Triangles |
+| --- | --- | --- | --- | --- |
+| this-3d | 6.5 (5.1 to 7.1) | 6.5 (6.0 to 7.4) | 9.0 | 185,000 |
+| Three 188, WebGL | 4.8 (4.1 to 5.1) | 6.8 (6.4 to 7.1) | 8.5 | 4,442,000 |
+| Three 188, WebGPU | 5.4 (4.8 to 5.4) | 6.8 (6.5 to 7.2) | 8.7 | 4,442,000 |
+| Babylon 9.40, WebGL | 4.0 (3.9 to 6.0) | 6.8 (6.8 to 8.0) | 8.2 | 4,442,000 |
+| Babylon 9.40, WebGPU | 4.8 (4.7 to 6.0) | 7.5 (6.9 to 8.2) | 9.6 | 4,442,000 |
+| PlayCanvas 2.25, WebGL | 3.9 (3.5 to 4.6) | 6.9 (5.4 to 7.5) | 8.6 | 4,442,000 |
+| PlayCanvas 2.25, WebGPU | 4.9 (4.6 to 5.1) | 7.2 (6.9 to 7.3) | 8.8 | 4,442,000 |
+| A screen with nothing on it | 0.6 to 0.9 | 1.4 to 1.7 | 2 | |
 
-Without a shadow the three of them are as quick as this engine, or quicker: an M1 draws the four and a half million triangles of
-the levels that were made for them in the time that choosing 187,000 takes. With one it is two to four times as quick as
-they are, for it draws again only what comes into sight, and they draw all of it, each time and for each map. Given every
-triangle, they take 139 to 182 ms and show 6 to 8 pictures a second, without a shadow.
-
-**Whether that shadow is right**: how much of the sun gets to each pixel, in six views, against this engine drawn four
-times as finely (which the tests hold to the tracer). Where all three of the others say something else than that, away
-from their edges, the measure says that it is wrong itself.
-
-| | otherwise there, of 1,000 pixels away from edges | off at an edge, on the average, as a share of the sun |
-| --- | --- | --- |
-| this-3d | 0.01 | 0.014 |
-| Three 188 | 0.5 | 0.077 |
-| Babylon 9.40 | 0.07 | 0.076 |
-| PlayCanvas 2.25 | 0.09 | 0.063 |
+Given every triangle, the three of them take 131 to 209 ms and show 6 to 8 pictures a second. With
+levels that were made for them they show 60, as this engine does, and **their frames are the quicker
+ones here**: an M1 draws four million triangles in the time that choosing 185,000 of them takes. What
+is won on this field is not time. Nobody has to make levels, no thing changes its level at once
+where one can see it, and what is drawn no longer goes by how much stands there.
 
 **The picture**, against 36 rays of the tracer to a pixel through every triangle of a stone of
 145,000. What a pixel is off by on the average, of 255:

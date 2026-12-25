@@ -30,6 +30,14 @@ fn lamp_word(at: u32) -> u32 {
   return lamps[at];
 }
 
+@group(1) @binding(9) var known: texture_2d<u32>;
+fn glow_four(at: u32) -> vec4<u32> {
+  return vec4<u32>(0u);
+}
+fn glow_word(at: u32) -> u32 {
+  return 0u;
+}
+
 @vertex
 fn whole(@builtin(vertex_index) k: u32) -> @builtin(position) vec4<f32> {
   return vec4<f32>(f32(k & 1u) * 4.0 - 1.0, f32(k >> 1u) * 4.0 - 1.0, 0.0, 1.0);
@@ -88,16 +96,23 @@ struct Own {
   narrow: f32,
   edge: f32,
 }
-fn own_of(world: mat3x3<f32>, point: vec3<f32>, share: vec3<f32>, rough: f32) -> Own {
+fn own_of(world: mat3x3<f32>, point: vec3<f32>, share: vec3<f32>, normals: mat3x3<f32>, rough: f32) -> Own {
   let b = world[1] - world[0];
   let c = world[2] - world[0];
   let out = cross(b, c);
+  let across = normalize(out);
+  // What is lit as if it were round goes on beyond its edges about as it is: neither as flat as a wall, nor around a corner.
+  let turned = across * normals;
+  let least = min(turned.x, min(turned.y, turned.z));
+  if (least < 0.9995 && least > 0.9) {
+    return Own(world, point, across, rough, 0.0, 0.0);
+  }
   // How wide it is from each edge to the corner on the other side.
   let wide = length(out) / vec3<f32>(length(c - b), length(c), length(b));
   let far = max(share, vec3<f32>(0.0)) * wide;
   // The corners of a large triangle are only known as well as numbers are.
   let whole = max(distance(world[0], point), max(distance(world[1], point), distance(world[2], point)));
-  return Own(world, point, normalize(out), rough + 1e-6 * whole, min(wide.x, min(wide.y, wide.z)), min(far.x, min(far.y, far.z)));
+  return Own(world, point, across, rough + 1e-6 * whole, min(wide.x, min(wide.y, wide.z)), min(far.x, min(far.y, far.z)));
 }
 // By how much more the share of each corner is, for each metre along the axes of the world.
 fn more_of(world: mat3x3<f32>) -> mat3x3<f32> {
@@ -211,7 +226,7 @@ fn beside_an_edge(it: Sixteen, own: Reach, grazed: bool, exact: f32, slack: f32)
   return some_of(a, it, 0u, counts, loose, exact, slack) + some_of(b, it, 1u, counts, loose, exact, slack)
     + some_of(c, it, 2u, counts, loose, exact, slack) + some_of(d, it, 3u, counts, loose, exact, slack);
 }
-// Which of the two it takes: a triangle that is small is a piece of something round, and its neighbours are as good as it is; and of one
+// Which of the two it takes: a triangle that is small, or a piece of something round, has neighbours that are as good as it is; and of one
 // that goes far enough to all sides none lies beyond.
 const LARGE = 8.0;
 fn is_edged(own: Own, texel: f32, steep: f32) -> bool {
@@ -388,6 +403,45 @@ fn lamplight(k: u32, lamp: Lamp, way: vec3<f32>, own: Own, pixel: f32) -> f32 {
   return 1.0;
 }
 
+// The light that falls on a pixel from all around, as the tiles around it know it, those the more that lie on the same surface.
+fn told_by_tile(c: vec2<i32>, share: f32, place: vec3<f32>, normal: vec3<f32>, wide: f32) -> vec4<f32> {
+  if (any(c < vec2<i32>(0)) || any(c >= vec2<i32>(view.tiles))) {
+    return vec4<f32>(0.0);
+  }
+  let told = textureLoad(known, c, 0);
+  if (told.w == 0u) {
+    return vec4<f32>(0.0);
+  }
+  let it = opened_out(told.x);
+  let off = abs(dot(it, place - view.eye) - bitcast<f32>(told.y)) / wide;
+  let agree = max(dot(it, normal), 0.0);
+  let a2 = agree * agree;
+  let a4 = a2 * a2;
+  let own = (share + 1e-3) * (max(1.0 - off, 0.0) + 1e-4) * (a4 * a4 + 1e-3);
+  return vec4<f32>(falling_from(told, it, normal), 1.0) * own;
+}
+fn from_around(at: vec2<f32>, place: vec3<f32>, normal: vec3<f32>, otherwise: vec3<f32>) -> vec3<f32> {
+  let t = at / f32(view.tile) - 0.5;
+  let wide = 0.5 * distance(place, view.eye) * pixel_wide() * f32(view.tile);
+  var sum = vec4<f32>(0.0);
+  if ((view.flags & STEADY) != 0u) {
+    // One tile by chance, as often as it is near: from many frames that comes to the same.
+    let c = at + 5.588238 * f32(view.count % 64u);
+    let u = fract(52.9829189 * fract(vec2<f32>(dot(c, vec2<f32>(0.06711056, 0.00583715)), dot(c.yx + 31.0, vec2<f32>(0.06711056, 0.00583715)))));
+    sum = told_by_tile(vec2<i32>(floor(t + u)), 1.0, place, normal, wide);
+  }
+  if (sum.w <= 0.25) {
+    // It lies elsewhere, or a single frame has to do: all four around.
+    sum = vec4<f32>(0.0);
+    for (var k = 0u; k < 4u; k++) {
+      let off = vec2<f32>(vec2<u32>(k & 1u, k >> 1u));
+      let near_ = 1.0 - abs(floor(t) + off - t);
+      sum += told_by_tile(vec2<i32>(floor(t) + off), near_.x * near_.y, place, normal, wide);
+    }
+  }
+  return select(sum.rgb / max(sum.w, 1e-20), otherwise, sum.w == 0.0);
+}
+
 // What is seen, how far on the screen it has gone since the frame before, and how much of the sun gets there, with whether something
 // moved in its way.
 struct Told {
@@ -445,14 +499,20 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
   let turned = max(right, up);
   let matter = matters[things[it.thing].matter + (words[mesh.clusters + 16u * it.cluster + 14u] & 0xffffu)];
   let told = surface_of(matter, normal, eye, max(turned.x, max(turned.y, turned.z)), agree);
-  let sky = mix(view.below.rgb, view.above.rgb, 0.5 * agree * normal.y + 0.5);
+  var sky = mix(view.below.rgb, view.above.rgb, 0.5 * agree * normal.y + 0.5);
+  if ((view.flags & BOUNCED) != 0u) {
+    sky = from_around(at.xy, point, normal, sky);
+  }
   // What stands in the way of the light comes last, when all that tells of the triangle is of no more use but where its corners are.
-  let seen_as = own_of(face.world, point, part, off_by(mesh.step, mesh.rough) * things[it.thing].scale);
+  let seen_as = own_of(face.world, point, part, face.normal, off_by(mesh.step, mesh.rough) * things[it.thing].scale);
   let slant = lit_by(normal, eye, view.sun.xyz, agree);
   var lit = vec2<f32>(1.0, 0.0);
   if (slant > 0.0 && (view.flags & BRIGHT) == 0u) {
     let deep = textureLoad(depth, vec2<u32>(at.xy), 0);
     lit = vec2<f32>(sunshine(at.xy, deep, seen_as), select(0.0, 1.0, is_stirred(at.xy, deep)));
+  }
+  if (view.show == 4u) {
+    return Told(vec4<f32>(sky / PI, 1.0), moved, lit);
   }
   if (view.show != 0u) {
     let told = select(chance(select(who, it.cluster * 31u + it.thing, view.show == 1u)) * (0.35 + 0.65 * slant * lit.x), normal * 0.5 + 0.5, view.show == 3u);

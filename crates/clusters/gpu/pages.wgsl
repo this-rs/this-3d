@@ -23,6 +23,8 @@ struct Book {
   fresh: array<atomic<u32>, 1536>,
   // Which page of the atlas each is in, from one on.
   held: array<atomic<u32>, 49152>,
+  // A bit for each page that light on its way asked for in the frame before.
+  asked: array<atomic<u32>, 1536>,
 }
 // After who has each page of the atlas, a list of those that nobody has, and one of those that nobody looks at.
 struct Pages {
@@ -59,7 +61,7 @@ fn wipe(@builtin(global_invocation_id) id: vec3<u32>) {
     atomicStore(&book.held[id.x], 0u);
   }
   if (id.x < 1536u) {
-    atomicStore(&book.wanted[id.x], 0u);
+    atomicStore(&book.wanted[id.x], atomicExchange(&book.asked[id.x], 0u));
     atomicStore(&book.stirred[id.x], 0u);
     atomicStore(&book.fresh[id.x], 0u);
   }
@@ -293,7 +295,12 @@ fn take(@builtin(global_invocation_id) id: vec3<u32>) {
 fn wipe_lamps(@builtin(global_invocation_id) id: vec3<u32>) {
   let k = id.x / HELD;
   if (k < lamp_count()) {
-    atomicStore(&lamps[block_of(k) + id.x % HELD], 0u);
+    let own = id.x % HELD;
+    var asked = 0u;
+    if (own < ROWS_OF_LAMP) {
+      asked = atomicExchange(&lamps[block_of(k) + ASKED + own], 0u);
+    }
+    atomicStore(&lamps[block_of(k) + own], asked);
   }
 }
 

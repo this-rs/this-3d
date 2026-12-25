@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import * as GPU from 'three/webgpu';
 import {CSM} from 'three/addons/csm/CSM.js';
 import {CSMShadowNode} from 'three/addons/csm/CSMShadowNode.js';
-import {CASCADES, FAR, FOV, NEAR, SHADOWS, TEXELS, fence, lights} from './scene.js';
+import {CASCADES, FAR, FOV, NEAR, SHADOWS, TEXELS, lights} from './scene.js';
+import {fence} from './support.js';
 
 /** Three, through WebGL or through WebGPU: one instanced mesh for each level of each surface, and its own cascades for the shadow. */
 export async function open(canvas, {surfaces}, batches, {webgpu, shadow, sunlight, bias = 0.06, slope = 0}) {
