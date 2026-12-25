@@ -26199,12 +26199,12 @@
    ]
   },
   {
-   "id": "shadow-held-to-how-it-is-lit",
+   "id": "shadow-loose-where-it-is-lit-as-round",
    "issue": 391,
-   "why": "A place is held to the plane that its light goes by, and not to that of the face that is there.",
+   "why": "A wall that is lit as if it were round is taken for a small piece of something round, and its shadow is as loose.",
    "file": "crates/clusters/gpu/shade.wgsl",
    "find": "  let seen_as = own_of(face.world, point, part, off_by(mesh.step, mesh.rough) * things[it.thing].scale);",
-   "replace": "  var seen_as = own_of(face.world, point, part, off_by(mesh.step, mesh.rough) * things[it.thing].scale);\n  seen_as.across = normal;",
+   "replace": "  var seen_as = own_of(face.world, point, part, off_by(mesh.step, mesh.rough) * things[it.thing].scale);\n  if (dot(normal, seen_as.across) < 0.9999) {\n    seen_as.narrow = 0.0;\n  }",
    "command": [
     "cargo",
     "test",
