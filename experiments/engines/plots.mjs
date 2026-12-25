@@ -21,6 +21,8 @@ const [width, height] = (told('size') ?? (gpu ? '1920x1080' : '480x270')).split(
 const sizes = (told('sizes')?.split(',').map(Number) ?? plot.sizes).slice().sort((a, b) => a - b), many = Number(told('many') ?? 64), apis = [true, false].filter(webgpu => (told('api') ?? (webgpu ? 'webgpu' : 'webgl')) === (webgpu ? 'webgpu' : 'webgl'));
 await build({entryPoints: [resolve(root, 'page.js')], bundle: true, format: 'esm', splitting: true, outdir: resolve(root, 'build'), minify: true, logLevel: 'error'});
 const types = {html: 'text/html', js: 'text/javascript', json: 'application/json', jpg: 'image/jpeg'};
+// What is asked for is in memory: how fast a disk is does not count, for any of them.
+const held = new Map(), whole = path => held.get(path) ?? (held.set(path, readFileSync(path)), held.get(path));
 const server = createServer((req, res) => {
   const {pathname} = new URL(req.url, 'http://127.0.0.1');
   if (req.method === 'POST' && pathname.startsWith('/look/')) {
@@ -35,7 +37,8 @@ const server = createServer((req, res) => {
     const [, from, to] = /^bytes=(\d+)-(\d+)$/.exec(req.headers.range ?? '')?.map(Number) ?? [];
     if (from === undefined) res.writeHead(200, {...head, 'Content-Length': long});
     else res.writeHead(206, {...head, 'Content-Length': Math.min(to + 1, long) - from, 'Content-Range': `bytes ${from}-${Math.min(to + 1, long) - 1}/${long}`});
-    createReadStream(path, from === undefined ? {} : {start: from, end: to}).pipe(res);
+    if (path.startsWith(folder)) res.end(from === undefined ? whole(path) : whole(path).subarray(from, to + 1));
+    else createReadStream(path).pipe(res);
   } catch { res.writeHead(404).end(); }
 });
 await new Promise(done => server.listen(0, '127.0.0.1', done));
@@ -58,11 +61,11 @@ async function ask(what) {
 let failed = 0;
 const lines = [], line = (name, side, {bytes, whole, ms, without, main, jump, perSecond, failed: why}) => lines.push(why ? `| ${name} | ${side} | ${why} | | | | | |`
   : `| ${name} | ${side} | ${Math.round(bytes / 1e6).toLocaleString('en')} | ${(whole / 1000).toFixed(1)} | ${jump === undefined ? '' : `${Math.round(jump)}`} | ${main === undefined ? '' : main.toFixed(2)} | ${perSecond ?? ''} | ${ms} (${without}) |`);
-const tunes = {own: {}, twice: {hang: {most: 256, words: 1 << 21}}, hasty: {calm: 1}, few: {hang: {most: 64}, calm: 0.5}};
+const tunes = {own: {}, twice: {hang: {most: 256, words: 1 << 21}}};
 for (let round = 0; round < Number(told('rounds') ?? 2); round++) for (const [name, tune] of Object.entries(tunes)) {
   const report = await ask({stream: true, side: Math.max(...sizes), tune: {...tune, timed: gpu, wait: !gpu}, ...gpu ? {} : {seconds: 3, leaps: 3}});
-  console.log(JSON.stringify({tune: name, round, ...report, line: undefined}));
-  if (round === 0) console.log(JSON.stringify({tune: name, line: report.line}));
+  console.log(JSON.stringify({tune: name, round, ...report, lines: undefined}));
+  for (const [k, line] of (report.lines ?? []).entries()) console.log(JSON.stringify({tune: name, leap: k, line}));
 }
 server.close();
 process.exit(failed ? 1 : 0);

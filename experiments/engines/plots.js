@@ -166,5 +166,5 @@ export async function measureStream({side, many, folder, width, height, tune, se
   for (let k = 0; k < leaps; k++) jumps.push(await still(look((0.37 + 0.618 * (k + 1)) % 1)));
   const hung = globalThis.HUNG, by = {};
   for (const [n, , ms] of hung) { const own = by[Math.ceil(n / 32) * 32] ??= [0, 0, 0]; own[0]++; own[1] += n; own[2] += ms; }
-  return {begun: begun.whole, walk, jumps: jumps.map(({whole}) => whole), line: jumps[2].line.filter(([, , lacking, away, waits]) => lacking || away || waits), gpu: Object.fromEntries(Object.entries(by).map(([n, [many, pages, ms]]) => [n, `${many} frames, ${(pages / many).toFixed(0)} pages, ${(ms / many).toFixed(2)} ms`]))};
+  return {begun: begun.whole, walk, jumps: jumps.map(({whole}) => whole), lines: jumps.map(({line}) => line.filter(([, , lacking, away, waits], k) => (lacking || away || waits) && k % 2 === 0).map(own => own.join(' '))), gpu: Object.fromEntries(Object.entries(by).map(([n, [many, pages, ms]]) => [n, `${many} frames, ${(pages / many).toFixed(0)} pages, ${(ms / many).toFixed(2)} ms`]))};
 }
