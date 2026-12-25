@@ -1,6 +1,7 @@
 // The lamps: where they are, which parts of the view each may light, and the pages of their shadows. Around a lamp the world is told
 // on the six faces of a cube, each in nine levels: the finest has 32 pages across, the sixth is one page, and the last ones a part of
-// one. Whoever uses this says by `lamp_word` how the buffer is read.
+// one. Whoever uses this says by `lamp_word` how the buffer is read, and by `lamp_four` how four words are at once, that begin where a
+// fourth does.
 
 struct Lamp {
   at: vec3<f32>,
@@ -59,8 +60,11 @@ fn lamp_triple(at: u32) -> vec3<f32> {
 }
 fn lamp_of(k: u32) -> Lamp {
   let at = 16u + 16u * k;
-  return Lamp(lamp_triple(at), lamp_number(at + 3u), lamp_triple(at + 4u), lamp_number(at + 7u), lamp_triple(at + 8u),
-    lamp_number(at + 11u), lamp_number(at + 12u), lamp_number(at + 13u), lamp_word(at + 14u), 0u);
+  let place = bitcast<vec4<f32>>(lamp_four(at));
+  let light = bitcast<vec4<f32>>(lamp_four(at + 4u));
+  let along = bitcast<vec4<f32>>(lamp_four(at + 8u));
+  let more = lamp_four(at + 12u);
+  return Lamp(place.xyz, place.w, light.xyz, light.w, along.xyz, along.w, bitcast<f32>(more.x), bitcast<f32>(more.y), more.z, 0u);
 }
 // Where the bits of a part of the view begin: one for each lamp that may light something in it.
 fn part_at(part: u32) -> u32 {
@@ -68,6 +72,19 @@ fn part_at(part: u32) -> u32 {
 }
 fn block_of(k: u32) -> u32 {
   return 16u + lamp_room() * 124u + k * BLOCK;
+}
+// How much of each lamp gets to what a block of pixels shows, as far as the frames before found out: a byte for each lamp and block, all
+// lamps of a block one after the other. The blocks are as many pixels wide as it takes for so many of them to cover the view.
+const MOST_BLOCKS = 8192u;
+fn side_of_block() -> u32 {
+  return lamp_word(2u);
+}
+fn guesses_at(block: vec2<u32>) -> u32 {
+  return 16u + lamp_room() * (124u + BLOCK) + (block.y * lamp_word(3u) + block.x) * (lamp_room() / 4u);
+}
+// A lamp that a pixel looked for, and how much of it gets there, in thirtieths, as a number that sixteen bits tell exactly.
+fn told_as(which: u32, got: f32) -> f32 {
+  return bitcast<f32>(((u32(got * 29.0 + 0.5) + 113u) << 23u) | (which << 13u));
 }
 // The word of a page's bit, counted from the first of its lamp.
 fn lamp_row(face: u32, level: u32, y: u32) -> u32 {

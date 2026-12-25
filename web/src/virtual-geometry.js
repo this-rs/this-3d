@@ -384,9 +384,10 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
       binding, resource: {buffer: buffers[name]}}))});
     groups ??= [0, 1, 2, 3].map(k => frame.passes.map(pass => pass.compute ? pass.compute.map(step => bound(step.program, step.binds, k % 2, k >> 1))
       : bound(pass.render.program, pass.render.binds, k % 2, k >> 1)));
-    const when = {lamps: lamps > 0, all: !fewer(), fewer: fewer(), bounced: view.bounced === true, near: told?.begins === true, unfold: told !== null};
-    // Of a program that was also made without what this frame has nothing of, that one.
-    const has = {LAMPS: lamps > 0, SHOWS: whole[41] > 0};
+    const when = {lamps: lamps > 0, all: !fewer(), fewer: fewer(), bounced: view.bounced === true, near: told?.begins === true, unfold: told !== null, tried: lamps > 0 && view.steady === true};
+    // Of a program that was also made without what this frame has nothing of, that one. The shadow of each lamp is looked for at each pixel
+    // where no frame came before that knew of what this one shows: later ones look for one of them.
+    const has = {LAMPS: lamps > 0, EACH: (whole[40] & 112) !== 96, SHOWS: whole[41] > 0};
     const pipelineOf = name => (programs[name].fewer.find(({without}) => !without.some(what => has[what])) ?? programs[name]).pipeline;
     const asked = only => !only || when[only], stays = name => Object.entries(frame.seldom).some(([only, names]) => !when[only] && names.includes(name));
     for (const {name, at, size: bytes} of begins) if (!stays(name)) encoder.copyBufferToBuffer(beginning, at, buffers[name], 0, bytes);

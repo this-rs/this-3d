@@ -1189,6 +1189,8 @@ impl Drawing {
             | (u32::from(!view.shadow) << 4)
             | (u32::from(view.steady) << 5)
             | (u32::from(view.bounced) << 7);
+        // A frame that comes after others that knew of what it shows looks for the shadow of one lamp at each pixel, and no other does.
+        let by_each = words[40] & 0x70 != 0x60;
         words[41] = view.show;
         words[42..44].copy_from_slice(&screen.outer);
         self.last = Some((clip, aside));
@@ -1222,6 +1224,7 @@ impl Drawing {
             "fewer" => screen.size != screen.outer,
             "near" => telling.is_some_and(|own| own.begins),
             "unfold" => telling.is_some(),
+            "tried" => lamps > 0 && view.steady,
             _ => goes_on,
         };
         for (name, at, size) in &self.begins {
@@ -1248,6 +1251,7 @@ impl Drawing {
         // Of a program that was also made without what this frame has nothing of, that one.
         let has = |what: &str| match what {
             "LAMPS" => lamps > 0,
+            "EACH" => by_each,
             "SHOWS" => view.show > 0,
             _ => true,
         };

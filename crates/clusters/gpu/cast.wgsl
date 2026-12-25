@@ -35,6 +35,9 @@ struct Cast {
 fn lamp_word(at: u32) -> u32 {
   return lamps[at];
 }
+fn lamp_four(at: u32) -> vec4<u32> {
+  return vec4<u32>(lamp_word(at), lamp_word(at + 1u), lamp_word(at + 2u), lamp_word(at + 3u));
+}
 
 // Of the first number of a pair, the lower bits are the thing, and those above them who looks at it: a level of the sun, or a level of
 // a face of a lamp.

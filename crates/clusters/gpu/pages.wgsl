@@ -53,6 +53,9 @@ struct Tally {
 fn lamp_word(at: u32) -> u32 {
   return atomicLoad(&lamps[at]);
 }
+fn lamp_four(at: u32) -> vec4<u32> {
+  return vec4<u32>(lamp_word(at), lamp_word(at + 1u), lamp_word(at + 2u), lamp_word(at + 3u));
+}
 
 // All that a frame begins with.
 @compute @workgroup_size(256)
