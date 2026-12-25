@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, mpsc};
 use this_3d_clusters::pictures::{Beyond, Held, Index};
 use this_3d_clusters::waves::is_whole;
 
@@ -183,6 +183,53 @@ fn told(square: u32) -> u32 {
     (square / LAYER) << 8 | (own / ACROSS) << 4 | (own % ACROSS + 1)
 }
 
+/// Which pages are to be read, and in which frame each was asked for, those first that were asked for first; and whether nobody asks any more.
+#[derive(Default)]
+struct Queue {
+    own: Mutex<(VecDeque<(u32, u32)>, bool)>,
+    more: Condvar,
+}
+impl Queue {
+    fn own(&self) -> MutexGuard<'_, (VecDeque<(u32, u32)>, bool)> {
+        self.own.lock().expect("those who read them")
+    }
+    /// The next one, as soon as there is one; or none, once nobody asks any more.
+    fn next(&self) -> Option<(u32, u32)> {
+        let mut own = (self.more)
+            .wait_while(self.own(), |(waits, over)| waits.is_empty() && !*over)
+            .expect("those who read them");
+        if own.1 { None } else { own.0.pop_front() }
+    }
+}
+/// Whoever asks for pages: with it end all that read them.
+struct Asks(Arc<Queue>);
+impl Asks {
+    fn ask(&self, which: u32, frame: u32) {
+        self.0.own().0.push_back((which, frame));
+        self.0.more.notify_one();
+    }
+    /// Calls back those that nobody has begun to read, but for those of which `stays` says that they are still of use; and says which.
+    fn forget(&self, stays: impl Fn(u32) -> bool) -> Vec<u32> {
+        let mut gone = Vec::new();
+        self.0.own().0.retain(|&(which, _)| {
+            let kept = stays(which);
+            if !kept {
+                gone.push(which);
+            }
+            kept
+        });
+        gone
+    }
+}
+impl Drop for Asks {
+    fn drop(&mut self) {
+        if let Ok(mut own) = self.0.own.lock() {
+            own.1 = true;
+        }
+        self.0.more.notify_all();
+    }
+}
+
 pub(super) struct Gallery {
     source: Arc<dyn Pages>,
     hang: Hang,
@@ -202,7 +249,7 @@ pub(super) struct Gallery {
     torn: Vec<bool>,
     /// Which page hangs on each square, or none.
     squares: Vec<u32>,
-    asks: Option<mpsc::Sender<(u32, u32)>>,
+    asks: Asks,
     comes: mpsc::Receiver<(u32, u32, Result<Vec<u8>, String>)>,
     /// Those that have come and wait for a square; and how many are on their way.
     waits: VecDeque<(u32, Vec<u8>)>,
@@ -311,15 +358,13 @@ impl Gallery {
                     .map(|k| own.first + own.shelf.above(k).unwrap_or(own.shelf.pages() - 1))
             })
             .collect();
-        let (asks, asked) = mpsc::channel::<(u32, u32)>();
+        let asked = Arc::<Queue>::default();
         let (told, comes) = mpsc::channel();
-        let asked = Arc::new(Mutex::new(asked));
         let threads = std::thread::available_parallelism().map_or(2, |n| n.get().clamp(2, 8));
         for _ in 0..threads {
             let (asked, told, source) = (asked.clone(), told.clone(), source.clone());
-            // Each ends when nobody can ask any more.
             std::thread::spawn(move || {
-                while let Ok((which, frame)) = { asked.lock().expect("one that asks").recv() } {
+                while let Some((which, frame)) = asked.next() {
                     let page = source.page(which).and_then(|page| {
                         let whole = is_whole(&page);
                         (whole.then_some(page))
@@ -359,7 +404,7 @@ impl Gallery {
             above,
             torn: vec![false; many],
             squares: vec![NOBODY; squares.next_multiple_of(LAYER) as usize],
-            asks: Some(asks),
+            asks: Asks(asked),
             comes,
             waits: VecDeque::new(),
             away: 0,
@@ -398,8 +443,7 @@ impl Gallery {
     fn ask(&mut self, which: u32) {
         self.coming[which as usize] = true;
         self.away += 1;
-        let asks = self.asks.as_ref().expect("somebody who reads them");
-        (asks.send((which, self.frame))).expect("somebody who reads them");
+        self.asks.ask(which, self.frame);
     }
     /// How many pages are on their way, or have come and do not hang yet.
     pub(super) fn waiting(&self) -> usize {
@@ -484,6 +528,14 @@ impl Gallery {
                 self.moved = 2;
             }
             self.elsewhere = lacks > if self.elsewhere { SAME } else { NEW };
+            if self.elsewhere {
+                // What was asked for before and is not looked at there would only stand in the way.
+                let seen = &self.seen;
+                for which in self.asks.forget(|which| seen[which as usize] >= count) {
+                    self.coming[which as usize] = false;
+                    self.away -= 1;
+                }
+            }
             // They may come back in another order than they went.
             if count >= self.heard {
                 (self.looked, self.heard) = (all, count);

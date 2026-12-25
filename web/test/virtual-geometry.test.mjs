@@ -129,12 +129,12 @@ test('of a file of pictures only its index is read, and then the pages that are 
 test('a file is read a part at a time, and what nobody has begun to read is called back', async () => {
   // Two files, each with a picture whose pages lie so far apart that each is read by itself.
   const shelf = shelfOf([2048, 2048]), pages = shelf.pages.length, table = 13, reads = [], one = new Uint8Array(new Uint32Array([256 << 16, 0, 0, 0, 0, 0]).buffer);
-  const index = new Uint32Array(table + 2 * pages), at = k => 1e6 + 50_000 * k;
+  const index = new Uint32Array(table + 2 * pages), at = k => 1e6 + 100_000 * k;
   index.set([0x53434950, 1, 1, pages, table, 0, 0, 0, 2048, 2048, 0, 0, 0xffffffff]);
   for (let k = 0; k < pages; k++) index.set([at(k) / 4, 24], table + 2 * k);
   const file = name => async (from, to) => {
     if (from === 0) return index.slice(0, to / 4).buffer;
-    await new Promise(good => { reads.push([name, (from - 1e6) / 50_000, good]); });
+    await new Promise(good => { reads.push([name, (from - 1e6) / 100_000, good]); });
     return one.slice().buffer;
   };
   const source = await openPictures([file('a'), file('b')]), came = [], settle = () => new Promise(done => { setImmediate(done); });
