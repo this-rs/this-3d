@@ -144,7 +144,7 @@ const sheets = {shadows: {format: 'r32uint', wide: 128, across: 32, each: 'pages
  * a program lays them out in a buffer; and from there each of `parts` goes to the square of its sheet: where it begins, of the
  * `bytes` that one takes, how long a row is, and how wide it is in texels.
  */
-const hang = {most: 16, wide: 432, high: 144, program: 'lay_out', groups: [18, 18], binds: {0: 'arrived', 1: 'laid'}, bytes: 313344, parts: [
+const hang = {most: 32, wide: 432, high: 144, program: 'lay_out', groups: [18, 18], binds: {0: 'arrived', 1: 'laid'}, bytes: 313344, parts: [
   {sheet: 'colors', level: 0, at: 0, row: 768, wide: 144}, {sheet: 'bumps', level: 0, at: 110592, row: 768, wide: 144},
   {sheet: 'colors', level: 1, at: 221184, row: 512, wide: 72}, {sheet: 'bumps', level: 1, at: 258048, row: 512, wide: 72},
   {sheet: 'hollows', level: 0, at: 294912, row: 256, wide: 72}]};

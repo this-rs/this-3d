@@ -158,10 +158,9 @@ jobs:
         if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'plots')) }}
         run: |
           cargo run --release --locked --quiet -p this-3d-clusters --example plots -- experiments/engines/plots
-          (cd web && node scripts/glb-pictures-browser.mjs --gpu)
           cd experiments/engines
           npm ci --ignore-scripts
-          node plots.mjs --gpu
+          node plots.mjs --gpu '--variants=four|four-0.7|row-0.7|one-0.7|one-1.0|row-1.0'
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'load')) }}
         with:

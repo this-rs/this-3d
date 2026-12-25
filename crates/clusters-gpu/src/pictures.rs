@@ -109,14 +109,19 @@ pub(super) fn sides(held: &Held) -> u32 {
 
 /// How many pages are on their way at once at the most, and for how many frames one is of use that nobody looks at: each pixel is asked
 /// every sixteen frames, and what it says takes some more to come back.
-const COMING: usize = 64;
+const COMING: usize = 128;
 const KEPT: u32 = 24;
 const NOBODY: u32 = u32::MAX;
-/// How much finer than a pixel is wide pictures are looked at, as a share of it, while there is room for all pages of it; how much coarser
-/// it gets where there is not, and by how much each time; and after how many frames it is tried again.
+/// How much finer than a pixel is wide they are looked at, as a share of it, while there is room for all pages of it, and how much coarser
+/// at the most where there is not.
 pub(super) const FINEST: f32 = 0.4;
 const COARSEST: f32 = 8.;
-const STEP: f32 = 1.1;
+/// How many of the squares may be looked at in one frame; how many should be, whenever it is told how fine all is; and when there is room
+/// for more. The others are for what comes and what goes.
+const FULL: f32 = 0.9;
+const GOOD: f32 = 0.75;
+const ROOMY: f32 = 0.6;
+/// For how many frames it stays as fine as it is: what a frame looks at is known some frames later.
 const TRIED: u32 = 30;
 
 /// What a frame said of the pages that it looks at, on its way back.
@@ -178,6 +183,9 @@ pub(super) struct Gallery {
     /// How many of those that the last look asked for did not hang, and whether there were more than there are squares.
     pub(super) lacking: usize,
     pub(super) crowded: bool,
+    /// How many pages the last frame looked at of which that is known, and which one that was.
+    looked: usize,
+    heard: u32,
     /// How much finer than a pixel is wide they are looked at, and since which frame.
     pub(super) finer: f32,
     since: u32,
@@ -312,6 +320,8 @@ impl Gallery {
             lost: Vec::new(),
             lacking: 0,
             crowded: false,
+            looked: 0,
+            heard: 0,
             finer: FINEST,
             since: 0,
         }
@@ -372,6 +382,7 @@ impl Gallery {
             }
             let count = self.looks[k].count;
             let mut wanted = Vec::new();
+            let mut all = 0;
             {
                 let told = self.looks[k]
                     .buffer
@@ -389,6 +400,7 @@ impl Gallery {
                         while self.torn[which] && self.above[which] as usize != which {
                             which = self.above[which] as usize;
                         }
+                        all += 1;
                         self.seen[which] = self.seen[which].max(count);
                         if self.hangs[which] == NOBODY && !self.torn[which] {
                             wanted.push(which);
@@ -402,6 +414,10 @@ impl Gallery {
             wanted.sort_by_key(|&which| (std::cmp::Reverse(self.level[which]), which));
             wanted.dedup();
             self.lacking = wanted.len();
+            // They may come back in another order than they went.
+            if count >= self.heard {
+                (self.looked, self.heard) = (all, count);
+            }
             for which in wanted {
                 if self.waiting() >= COMING {
                     break;
@@ -429,8 +445,9 @@ impl Gallery {
                 break;
             }
             let (which, page) = self.waits.pop_front().expect("one that waits");
-            // Nobody has looked at it since it was asked for: another one is of more use.
-            if self.is_idle(which, count) {
+            // Nobody has looked at it since it was asked for, or since all is told more coarsely: another one is of more use.
+            let late = self.heard > self.since && self.seen[which as usize] <= self.since;
+            if late || self.is_idle(which, count) {
                 self.coming[which as usize] = false;
                 continue;
             }
@@ -536,21 +553,19 @@ impl Gallery {
     fn is_idle(&self, which: u32, count: u32) -> bool {
         self.seen[which as usize].saturating_add(KEPT) < count
     }
-    /// Where there is no room for all that is looked at, all of it is looked at more coarsely; and where there is, more finely again.
+    /// Where there is no room for all that is looked at, all of it is looked at as much more coarsely as that takes; and where there is, as
+    /// much more finely again. Half as fine, a picture has a quarter of the pages.
     fn make_room(&mut self, count: u32) {
-        let gone = count.wrapping_sub(self.since);
-        if self.crowded && gone > 8 {
-            self.finer = (self.finer * STEP).min(COARSEST);
-            self.since = count;
-        } else if !self.crowded && gone > TRIED && self.finer > FINEST {
-            self.since = count;
-            let used = self.squares.iter();
-            let used = used.filter(|&&own| own != NOBODY && !self.is_idle(own, count));
-            // Twice as fine takes four times as many.
-            if used.count() as f32 * STEP * STEP < 0.9 * self.squares.len() as f32 {
-                self.finer = (self.finer / STEP).max(FINEST);
-            }
+        let share = self.looked as f32 / self.squares.len() as f32;
+        let tried = count.wrapping_sub(self.since) > TRIED;
+        if self.heard > self.since && share > FULL && self.finer < COARSEST {
+            self.crowded = true;
+        } else if !(tried && (self.crowded || share < ROOMY && self.finer > FINEST)) {
+            return;
         }
+        let least = if self.crowded { 1.2 * GOOD } else { 0. };
+        self.finer = (self.finer * (share.max(least) / GOOD).sqrt()).clamp(FINEST, COARSEST);
+        self.since = count;
     }
 
     /// What this frame looks at is sent back, if one of those that carry it is here.

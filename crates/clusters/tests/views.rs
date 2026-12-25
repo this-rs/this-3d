@@ -40,7 +40,7 @@ fn from_wherever_it_is_seen_the_surface_is_closed() {
             .collect::<Vec<_>>(),
     );
     let mut mixed = 0;
-    for _ in 0..200 {
+    for _ in 0..300 {
         // From inside, from against it, and from far away.
         let far = dice.between(-1.5, 4.).exp2();
         let (a, z) = (

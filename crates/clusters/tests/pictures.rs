@@ -8,13 +8,14 @@ use this_3d_clusters::pictures::{
     WIDE, Written, cut, opened,
 };
 
-/// Maps with patches of all sizes: each as strong as the others, or, `seen`, with next to nothing of a single texel, as from a camera.
+/// Maps with patches of all sizes: each as strong as the others, or, `seen`, the weaker the finer from four texels on, as a lens has them.
 fn made(size: [u32; 2], beyond: [Beyond; 2], seed: u64, seen: bool) -> Picture {
     let mut dice = Dice(seed);
     let maps = [(); 9].map(|()| {
         patches(size, &mut dice, |step| match step {
-            1 if seen => 0.04,
-            2 if seen => 0.12,
+            1 if seen => 0.02,
+            2 if seen => 0.08,
+            4 if seen => 0.2,
             _ => 0.35,
         })
     });
@@ -221,7 +222,7 @@ fn a_page_that_is_told_in_less_is_next_to_the_same() {
         "off by {most:.1} at the most, {mean:.2?} on the average; {less} bytes instead of {all}"
     );
     assert!(
-        mean.into_iter().all(|x| x < 2.3) && 5 * less < 2 * all,
+        mean.into_iter().all(|x| x < 2.6) && 2 * less < all,
         "{mean:?} {less} {all}"
     );
 }

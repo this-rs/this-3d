@@ -19,7 +19,9 @@ const root = fileURLToPath(new URL('.', import.meta.url)), told = name => proces
 const gpu = process.argv.includes('--gpu'), folder = resolve(told('plots') ?? resolve(root, 'plots')), pictures = told('picture'), plot = JSON.parse(readFileSync(resolve(folder, 'plot.json'), 'utf8'));
 const [width, height] = (told('size') ?? (gpu ? '1920x1080' : '480x270')).split('x').map(Number), only = told('only')?.split(',') ?? ['this-3d', 'three', 'babylon', 'playcanvas'];
 const sizes = (told('sizes')?.split(',').map(Number) ?? plot.sizes).slice().sort((a, b) => a - b), many = Number(told('many') ?? 64), apis = [true, false].filter(webgpu => (told('api') ?? (webgpu ? 'webgpu' : 'webgl')) === (webgpu ? 'webgpu' : 'webgl'));
-await build({entryPoints: [resolve(root, 'page.js')], bundle: true, format: 'esm', splitting: true, outdir: resolve(root, 'build'), minify: true, logLevel: 'error'});
+const made = variant => build({entryPoints: [resolve(root, 'page.js')], bundle: true, format: 'esm', splitting: true, outdir: resolve(root, 'build'), minify: true, logLevel: 'error', plugins: [{name: 'variant', setup(own) {
+  own.onResolve({filter: /virtual-geometry-(program|pictures)\.js$/}, ({path}) => ({path: resolve(root, 'variants', variant, path.split('/').pop())}));
+}}]});
 const types = {html: 'text/html', js: 'text/javascript', json: 'application/json', jpg: 'image/jpeg'};
 const server = createServer((req, res) => {
   const {pathname} = new URL(req.url, 'http://127.0.0.1');
@@ -58,17 +60,10 @@ async function ask(what) {
 let failed = 0;
 const lines = [], line = (name, side, {bytes, whole, ms, without, main, jump, perSecond, failed: why}) => lines.push(why ? `| ${name} | ${side} | ${why} | | | | | |`
   : `| ${name} | ${side} | ${Math.round(bytes / 1e6).toLocaleString('en')} | ${(whole / 1000).toFixed(1)} | ${jump === undefined ? '' : `${Math.round(jump)}`} | ${main === undefined ? '' : main.toFixed(2)} | ${perSecond ?? ''} | ${ms} (${without}) |`);
-for (let round = 0; round < Number(told('rounds') ?? 1); round++) for (const engine of only) for (const webgpu of engine === 'this-3d' ? [true] : apis) {
-  const bare = await ask({engine, webgpu, side: 0});
-  if (bare.failed) { failed++; console.log(`${engine}: ${bare.failed}`); continue; }
-  for (const side of engine === 'this-3d' ? [Math.max(...sizes)] : sizes) {
-    const own = await ask({engine, webgpu, side});
-    console.log(JSON.stringify({engine, webgpu, side, round, ...own}));
-    line(bare.name, side, {...own, bytes: own.bytes - bare.bytes, without: bare.ms});
-    // What it has no room for it will have no more room for when it is larger.
-    if (own.failed) { if (engine === 'this-3d') failed++; break; }
-  }
+for (const variant of told('variants').split('|')) {
+  await made(variant);
+  const bare = await ask({engine: 'this-3d', webgpu: true, side: 0}), own = await ask({engine: 'this-3d', webgpu: true, side: 8192});
+  console.log(JSON.stringify({variant, without: bare.ms, ...own}));
 }
-console.log(`\n| | pictures of so many texels a side | MB of the graphics processor for them | s until all is there | ms after a leap, at the most | ms of the page's own thread, in 95 % of the frames | pictures a second | ms a frame (without them) |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n${lines.join('\n')}`);
 server.close();
 process.exit(failed ? 1 : 0);

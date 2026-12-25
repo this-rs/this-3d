@@ -101,7 +101,8 @@ impl Stage {
     /// Frames until nothing is on its way that they look at. Each pixel is asked in sixteen of them.
     fn until_all_hang(&mut self, view: &View) -> Told {
         let mut calm = 0;
-        for _ in 0..4000 {
+        let begun = std::time::Instant::now();
+        while begun.elapsed().as_secs() < 60 {
             let told = self.draw(view);
             calm = if told.pictures[1..] == [0, 0] && told.coarser <= self.coarser {
                 calm + 1
@@ -362,12 +363,12 @@ fn a_picture_is_what_many_rays_see_of_it() {
     let near = 8. / 2048. * SIZE[1] as f32 / 2. / (FOV / 2.).to_radians().tan();
     let grazed = 80_f32.to_radians();
     let eyes = [
-        ("a texel to a pixel", [0.3, near, 0.2], [0.3, 0., 0.2], 2.),
+        ("a texel to a pixel", [0.3, near, 0.2], [0.3, 0., 0.2], 1.),
         (
             "a texel and a half",
             [0.3, 1.5 * near, 0.2],
             [0.3, 0., 0.2],
-            2.,
+            1.,
         ),
         (
             "twenty times as far",
@@ -379,7 +380,7 @@ fn a_picture_is_what_many_rays_see_of_it() {
             "from the side",
             [0., 1.5 * grazed.cos(), 1.5 * grazed.sin()],
             [0., 0., 0.],
-            4.,
+            0.8,
         ),
     ];
     for (name, at, to, most) in eyes {
@@ -922,21 +923,25 @@ fn what_has_not_come_yet_is_shown_more_coarsely() {
         Eye::new([x, high, z], [x, 0., z - 0.1])
     };
     let (frames, mut behind, mut worst, mut coarsest) = (48, 0, 0_f32, 1_f32);
+    let mut in_all = 0.;
     for k in 0..frames {
         let eye = walk(k as f32 / (frames - 1) as f32);
         own.look(&eye.view());
         let told = own.stage.draw(&eye.view());
         behind += u32::from(told.pictures[1] + told.pictures[2] > 0);
         coarsest = coarsest.max(told.coarser);
-        let (_, many, blue) = own.off(&Tiled::meant(&eye));
+        let (off, many, blue) = own.off(&Tiled::meant(&eye));
+        in_all += off / frames as f32;
         // The bytes of a picture are off by a half, and what is looked up between them by as much again.
         assert!(many > 20_000 && blue < 1.6, "frame {k}: {many} {blue}");
         worst = worst.max(blue);
     }
     println!(
-        "blue by {worst:.2} at the most, pages missing in {behind} of {frames} frames, {coarsest:.2} times as coarse for want of room"
+        "blue by {worst:.2} at the most, off by {in_all:.2} on the average, pages missing in {behind} of {frames} frames, {coarsest:.2} times as coarse for want of room"
     );
     assert!(behind > frames / 2, "it was no race: {behind}");
+    // One colour for a whole picture is off by 8.
+    assert!(in_all < 5., "{in_all}");
     let last = walk(1.);
     let here = |own: &mut Tiled| {
         own.look(&last.view());
@@ -956,8 +961,8 @@ fn what_has_not_come_yet_is_shown_more_coarsely() {
         own.stage.drawing.lost().len()
     );
     assert!(
-        apart == 0 && !own.stage.drawing.lost().is_empty(),
-        "{apart}"
+        off < 1.5 && apart == 0 && !own.stage.drawing.lost().is_empty(),
+        "{off} {apart}"
     );
 }
 
