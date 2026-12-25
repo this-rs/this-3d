@@ -2274,31 +2274,69 @@ fn more_room_than_there_can_be_is_refused() {
     assert_eq!(refused(Rooms { pages, ..own }), Some(Refused::Pages(pages)));
 }
 
-#[test]
-fn nothing_shines_through_where_walls_meet() {
-    let Some((mut stage, ..)) = built(&WALLS.map(slab), [1280, 720]) else {
-        return;
-    };
-    let dark = View {
+/// The corridor, seen from one end of it to the other, and nothing that shines.
+fn in_the_dark(stage: &Stage) -> View {
+    View {
         shadow: true,
         above: [0.; 4],
         below: [0.; 4],
         sunlight: [0.; 4],
         ..stage.view([0., 1.6, 0.5], [0., 1.2, 8.])
+    }
+}
+/// How many pixels are not black, and how bright the brightest of them is.
+fn lit(stage: &mut Stage, view: View) -> (usize, u8) {
+    stage.draw(view);
+    let drawn = stage.whole(view);
+    let all = (drawn.colour.iter()).map(|c| c.iter().copied().max().unwrap_or(0));
+    let many = all.clone().filter(|c| *c > 0).count();
+    (many, all.max().unwrap_or(0))
+}
+
+/// The same walls, but lit as if they were round: at each corner by the mean of all faces that meet there, the larger the more.
+#[test]
+fn nothing_shines_through_where_walls_meet_that_are_lit_as_if_they_were_round() {
+    let round = |(low, high): (P, P)| {
+        let half = [0, 1, 2].map(|k| (high[k] - low[k]) / 2.);
+        let (p, t) = block([0.; 3], half);
+        let normals = (p.iter())
+            .map(|p| unit([0, 1, 2].map(|k| p[k].signum() * half[(k + 1) % 3] * half[(k + 2) % 3])))
+            .collect();
+        let middle = [0, 1, 2].map(|k| (low[k] + high[k]) / 2.);
+        ((p, normals, t), middle)
     };
-    // How many pixels are not black, and how bright the brightest of them is.
-    let lit = |stage: &mut Stage, view: View| {
-        stage.draw(view);
-        let drawn = stage.whole(view);
-        let all = drawn
-            .colour
-            .iter()
-            .map(|c| c.iter().copied().max().unwrap_or(0));
-        (
-            all.clone().filter(|c| *c > 0).count(),
-            all.max().unwrap_or(0),
-        )
+    let Some((mut stage, ..)) = built(&WALLS.map(round), [1280, 720]) else {
+        return;
     };
+    let dark = in_the_dark(&stage);
+    let mut dice = Dice(4);
+    let mut most = (0, 0);
+    for _ in 0..12 {
+        let sun = unit([
+            dice.between(-1., 1.),
+            dice.between(0.1, 1.),
+            dice.between(-1., 1.),
+        ]);
+        let own = lit(
+            &mut stage,
+            View {
+                sun: [sun[0], sun[1], sun[2], 0.],
+                sunlight: [9.; 4],
+                ..dark
+            },
+        );
+        most = (most.0 + own.0, most.1.max(own.1));
+    }
+    println!("of 12 pictures, pixels that something shines on, and how bright: {most:?}");
+    assert!(most.0 <= 20, "{most:?}");
+}
+
+#[test]
+fn nothing_shines_through_where_walls_meet() {
+    let Some((mut stage, ..)) = built(&WALLS.map(slab), [1280, 720]) else {
+        return;
+    };
+    let dark = in_the_dark(&stage);
     let mut dice = Dice(3);
     let (mut sharp, mut wide) = ((0, 0), (0, 0));
     let more = |sum: &mut (usize, u8), own: (usize, u8)| *sum = (sum.0 + own.0, sum.1.max(own.1));
