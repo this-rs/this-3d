@@ -1410,7 +1410,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     fn export_bitmap_three_background_witness() {
         let input = std::fs::read(
-            std::env::var_os("THIS3D_BITMAP_WITNESS_OUT").expect("original native receipt required"),
+            std::env::var_os("THIS3D_BITMAP_WITNESS_OUT")
+                .expect("original native receipt required"),
         )
         .unwrap();
         assert!(input.len() <= 8 * 1024 * 1024);
