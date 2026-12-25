@@ -1078,7 +1078,7 @@ impl Drawing {
                             compute.dispatch_workgroups(
                                 w.div_ceil(apart(0)),
                                 h.div_ceil(apart(1)),
-                                1,
+                                step.get("deep").map_or(1, whole) as u32,
                             );
                         } else if by_lamps("times") {
                             let each = whole(&step["each"]) as u32;
