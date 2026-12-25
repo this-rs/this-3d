@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#070c13">
+<title>Orbite · this-3d</title>
+<style>
+:root{color-scheme:dark;font:15px system-ui,sans-serif;background:#070c13;color:#eff4fc;--soft:#aab8ca;--mint:#9aefdc}
+*{box-sizing:border-box}
+body{margin:0;min-height:100svh;display:grid;place-items:center}
+main{width:min(1360px,94vw,calc((100svh - 190px) * 1.7778));min-width:min(94vw,520px)}
+header,nav,.transport,footer,.brand{display:flex;align-items:center}
+header,footer{justify-content:space-between}
+header{margin-bottom:13px;gap:12px}
+.brand{gap:12px}
+.brand svg{height:36px;width:42px}
+h1{font-size:20px;letter-spacing:.2em;text-transform:uppercase;font-weight:600;margin:0}
+small,output,span{font:12px ui-monospace,monospace;font-variant-numeric:tabular-nums}
+small{color:var(--soft);letter-spacing:.15em}
+nav{gap:6px;justify-content:center}
+button{color:#dfeafa;background:#111b27;border:1px solid #273344;border-radius:9px;font:inherit;font-size:14px;cursor:pointer;min-height:40px;padding:0 15px;display:inline-flex;align-items:center;justify-content:center;gap:9px}
+button:hover{background:#1b2b3c}
+button:disabled{opacity:.52}
+button:focus-visible,canvas:focus-visible,input:focus-visible{outline:2px solid #c9fff3;outline-offset:3px}
+button[aria-pressed=true]{color:var(--mint);border-color:#53877e;background:#112829}
+button span{font-size:11px;color:var(--soft)}
+.stage{position:relative;background:#02050a;border-radius:12px;overflow:hidden}
+canvas{display:block;width:100%;aspect-ratio:16/9;cursor:grab;touch-action:none}
+canvas:active{cursor:grabbing}
+#status{position:absolute;inset:0;display:grid;place-items:center;color:var(--soft);text-align:center;pointer-events:none}
+#status:empty{display:none}
+.transport{gap:16px;margin:14px 0}
+#play{background:var(--mint);color:#08241f;border:0;min-width:98px;font-weight:650}
+input{accent-color:var(--mint);flex:1;min-width:36px;height:30px;cursor:pointer}
+output{color:#d4e5f6}
+footer{color:var(--soft);gap:10px;font-size:13px}
+footer p{margin:0}
+.tools{display:flex;gap:6px}
+svg{fill:none;stroke:currentColor;stroke-width:1.55;stroke-linecap:round;stroke-linejoin:round;width:18px;height:18px}
+@media(max-width:750px){
+  header{flex-wrap:wrap;margin-bottom:10px}
+  nav{order:2;width:100%;gap:5px}
+  nav button{flex:1;padding:0 5px}
+  .transport{gap:8px;margin:8px 0}
+  footer{flex-direction:column-reverse}
+  .tools,.tools button{flex:1;width:100%;white-space:nowrap}
+  .tools button{padding:0 6px;gap:4px}
+  footer p{margin:5px 0 0;text-align:center}
+  #play{min-width:73px;padding:0 8px}
+  button span{display:none}
+  small{font-size:10px}
+  h1{font-size:17px}
+}
+@media(max-height:500px) and (orientation:landscape){
+  main{min-width:0;width:96vw;display:grid;grid-template-columns:1fr 132px;gap:4px 12px;align-items:center}
+  .stage{grid-area:1/1/3/2;width:min(100%,calc((100svh - 68px) * 1.7778));justify-self:center}
+  .transport{grid-area:3/1/4/3;margin:0}
+  .brand,small,footer p,button span{display:none}
+  header{margin:0;align-self:end}
+  footer{align-self:start}
+  nav,.tools{flex-direction:column;gap:4px;width:100%}
+  button{width:100%;padding:0 6px;min-height:36px}
+  #play{width:auto}
+}
+</style>
+<script type="importmap">{"imports":{"three":"../../node_modules/three/build/three.module.js","three/addons/":"../../node_modules/three/examples/jsm/"}}</script>
+</head>
+<body>
+<main>
+<header>
+ <div class="brand"><svg aria-hidden="true" viewBox="0 0 48 40" style="color:var(--mint)"><circle cx="24" cy="20" r="13"/><ellipse cx="24" cy="20" rx="24" ry="5" transform="rotate(-30 24 20)"/><circle cx="40" cy="6" r="2" fill="currentColor"/></svg><h1>Orbite</h1></div>
+ <nav aria-label="Plans">
+  <button disabled><span>01</span>Anneaux</button><button disabled><span>02</span>Survol</button><button disabled><span>03</span>Éclipse</button>
+ </nav>
+ <small>THIS-3D / WEBGL</small>
+</header>
+<div class="stage">
+ <canvas tabindex="0" aria-label="Survol d’une planète à anneaux. Faites glisser ou utilisez les flèches pour tourner autour de la sonde."></canvas>
+ <div id="status" role="status">Création de la sonde et des reliefs…</div>
+</div>
+<div class="transport">
+ <button id="play" disabled>Lecture</button>
+ <input id="seek" type="range" min="0" max="900" step="1" value="0" aria-label="Temps du film" disabled>
+ <output id="time" for="seek">00:00 / 00:15</output>
+</div>
+<footer>
+ <p>Fais glisser la vue pour tourner autour de la sonde.</p>
+ <div class="tools">
+  <button id="inspect" aria-pressed="false" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6M10 7v6M7 10h6"/></svg>Gros plan</button>
+  <button id="home" disabled>Recentrer</button>
+  <button id="save" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 16v4h16v-4M12 3v12m-5-5 5 5 5-5"/></svg>PNG</button>
+ </div>
+</footer>
+</main>
+<script type="module" src="./player.js"></script>
+</body>
+</html>

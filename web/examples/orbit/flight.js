@@ -1,0 +1,122 @@
+import * as THREE from 'three';
+import {createCinematic} from '../../presentation/cinematic.js';
+import sequence from './sequence.json' with {type:'json'};
+import {createProbe} from './probe.js';
+import {createMoonTexture} from './moon.js';
+import {noiseTable,ringProfile,screenVertex,bakeClouds} from './textures.js';
+import {skyFragment} from './sky.js';
+
+export const flight = createCinematic(sequence);
+export const cuts = sequence.shots.map(({id},i)=>({id,start:i?sequence.shots[i-1].end:0}));
+
+// The probe uses metres in a local tracking frame. Distant ray intersections
+// use planet radii to avoid subtracting astronomical distances in float32.
+// These are three authored encounters, not an integration of Keplerian orbits.
+function encounter(shot,u){
+  if(shot==='Anneaux') return {
+    planet:[.75,.21,-4.21], pole:[-.31,.92,.236], sun:[-.89,.23,.33],
+    moon:[-.57+.055*u,.233, -1.55, .082],
+    position:[-6.1+1.6*u,-3.05+.6*u,0], rotation:[.24,-.62+.23*u,-.27+.11*u]
+  };
+  if(shot==='Survol') return {
+    planet:[-1.6,.72,-7.76], pole:[.191,.96,.29], sun:[-.96,.16,.18],
+    moon:[.25-.49*u,-.876+.038*u,-1.56,.815],
+    position:[3.2-.55*u,1.75+.76*u,0], rotation:[.28,-.85+.36*u,.39-.68*u]
+  };
+  return {
+    planet:[-.629-.318*u,-.08,-2.62], pole:[.19,.96,.29], sun:[.053,.168,-1],
+    moon:[.54,.18,-1.44,.05],
+    position:[3.4+1.86*u,-1.18-.26*u,0], rotation:[-.54,-.54-.37*u,.2+.14*u]
+  };
+}
+
+export function createFlight(canvas,{fine=true}={}){
+  const renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:false});
+  renderer.toneMapping=THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure=1.07;
+  renderer.shadowMap.enabled=true;
+  renderer.shadowMap.type=THREE.PCFShadowMap;
+  const camera=new THREE.PerspectiveCamera(38,16/9,.1,120);
+  const scene=new THREE.Scene();
+  const lattice=noiseTable(), rings=ringProfile(), rock=createMoonTexture();
+  const clouds=bakeClouds(renderer,lattice,fine?3072:1536);
+  const uniforms={
+    orientation:{value:new THREE.Matrix3()},lens:{value:new THREE.Vector2()},
+    planet:{value:new THREE.Vector3()},pole:{value:new THREE.Vector3()},
+    sun:{value:new THREE.Vector3()},moon:{value:new THREE.Vector4()},
+    lattice:{value:lattice},clouds:{value:clouds.texture},rings:{value:rings},rock:{value:rock},
+    spin:{value:0}, pixel:{value:0}
+  };
+  const backdrop=new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.ShaderMaterial({
+    vertexShader:screenVertex,fragmentShader:skyFragment,uniforms,depthWrite:false,depthTest:false
+  }));
+  backdrop.frustumCulled=false;
+  backdrop.renderOrder=-10;
+  const probe=createProbe();
+  const light=new THREE.DirectionalLight(0xffeed9,4.2);
+  light.castShadow=true;
+  light.shadow.mapSize.setScalar(fine?1024:512);
+  Object.assign(light.shadow.camera,{left:-8,right:8,bottom:-8,top:8,near:1,far:48});
+  light.shadow.camera.updateProjectionMatrix();
+  light.shadow.normalBias=.012;
+  light.shadow.bias=-.00015;
+  light.shadow.radius=1.35;
+  const fill=new THREE.HemisphereLight(0xc5deff,0x516697,.89);
+  const rim=new THREE.DirectionalLight(0x9bc7ff,1.1);
+  scene.add(backdrop,probe,light,light.target,fill,rim);
+
+  function draw(tick,yaw=0,pitch=0,inspect=false){
+    const sample=flight.sample(tick);
+    const start=cuts.find(c=>c.id===sample.shot).start;
+    const frame=encounter(sample.shot,(tick-start)/300);
+    probe.position.fromArray(frame.position);
+    probe.rotation.fromArray(frame.rotation);
+    const planet=uniforms.planet.value.fromArray(frame.planet);
+    const sun=uniforms.sun.value.fromArray(frame.sun).normalize();
+    uniforms.moon.value.fromArray(frame.moon);
+    uniforms.pole.value.fromArray(frame.pole).normalize();
+    uniforms.spin.value=tick/110000;
+
+    const dist=Math.sqrt(Math.max(0,planet.lengthSq()-Math.max(0,planet.dot(sun))**2));
+    light.intensity=4.2*THREE.MathUtils.smoothstep(dist,.982,1.018);
+    light.target.position.copy(probe.position);
+    light.position.copy(probe.position).addScaledVector(sun,24);
+    rim.position.copy(planet);
+    rim.intensity=sample.shot==='Eclipse' ? .66 : 1.55;
+    camera.position.fromArray(sample.position);
+    camera.quaternion.fromArray(sample.rotation);
+    if(inspect){
+      const center=new THREE.Vector3(0,0,-.55).applyQuaternion(probe.quaternion).add(probe.position);
+      camera.position.set(1.7,1.8,7.35).applyQuaternion(probe.quaternion).add(center);
+      camera.position.sub(center).applyEuler(new THREE.Euler(pitch,yaw,0,'YXZ')).add(center);
+      camera.lookAt(center);
+    }else if(yaw || pitch){
+      const orbit=new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch,yaw,0,'YXZ'));
+      camera.position.sub(probe.position).applyQuaternion(orbit).add(probe.position);
+      camera.quaternion.premultiply(orbit);
+    }
+    camera.fov=sample.fov;
+    camera.aspect=canvas.width/canvas.height;
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld();
+    const halfHeight=Math.tan(sample.fov*Math.PI/360);
+    uniforms.orientation.value.setFromMatrix4(camera.matrixWorld);
+    uniforms.lens.value.set(camera.aspect*halfHeight,halfHeight);
+    uniforms.pixel.value=2*halfHeight/canvas.height;
+    renderer.render(scene,camera);
+    return sample.shot;
+  }
+  return {
+    draw, resize:(width,height)=>renderer.setSize(width,height,false),
+    dispose(){
+      for(const resource of [lattice,rings,rock,clouds,light.shadow])resource.dispose();
+      scene.traverse(node=>{
+        if(!node.isMesh)return;
+        node.geometry.dispose();
+        node.material.map?.dispose();
+        node.material.dispose();
+      });
+      renderer.dispose();
+    }
+  };
+}
