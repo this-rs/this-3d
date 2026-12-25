@@ -8,9 +8,18 @@ fn near_four(at: u32) -> vec4<u32> {
 fn near_word(at: u32) -> u32 {
   return near[at >> 2u][at & 3u];
 }
-@group(1) @binding(4) var<storage, read_write> glow: array<u32>;
+@group(1) @binding(4) var<storage, read_write> glow: array<vec4<u32>>;
+fn glow_four(at: u32) -> vec4<u32> {
+  return glow[at >> 2u];
+}
 fn glow_word(at: u32) -> u32 {
-  return glow[at];
+  return glow[at >> 2u][at & 3u];
+}
+fn put_four(at: u32, v: vec4<u32>) {
+  glow[at >> 2u] = v;
+}
+fn put_word(at: u32, x: u32) {
+  glow[at >> 2u][at & 3u] = x;
 }
 @group(1) @binding(5) var<storage, read_write> cells: array<atomic<u32>>;
 
@@ -175,24 +184,18 @@ const NOT_GONE = 4u;
 const NOT_DONE = 8u;
 // Straight out counts for more, and is more often: each counts the same.
 fn bring(tile: u32, way: vec3<f32>, light: vec3<f32>, many: f32) {
-  let to = soft_of(tile, 0u);
-  let lean = way * brightness(light);
-  glow[to + 4u] = pack2x16float(min(light.xy, vec2<f32>(6e4)));
-  glow[to + 5u] = pack2x16float(vec2<f32>(min(light.z, 6e4), clamp(lean.x, -6e4, 6e4)));
-  glow[to + 6u] = pack2x16float(clamp(lean.yz, vec2<f32>(-6e4), vec2<f32>(6e4)));
-  glow[to + 7u] = bitcast<u32>(many);
+  let lean = clamp(way * brightness(light), vec3<f32>(-6e4), vec3<f32>(6e4));
+  put_four(soft_of(tile, 0u) + 4u, vec4<u32>(pack2x16float(min(light.xy, vec2<f32>(6e4))), pack2x16float(vec2<f32>(min(light.z, 6e4), lean.x)), pack2x16float(lean.yz), bitcast<u32>(many)));
 }
-fn put_triple(at: u32, v: vec3<f32>) {
-  glow[at] = bitcast<u32>(v.x);
-  glow[at + 1u] = bitcast<u32>(v.y);
-  glow[at + 2u] = bitcast<u32>(v.z);
+// Three numbers and a word.
+fn put_with(at: u32, v: vec3<f32>, x: u32) {
+  put_four(at, vec4<u32>(bitcast<vec3<u32>>(v), x));
 }
-fn put_color(at: u32, c: vec3<f32>) {
-  glow[at] = pack2x16float(min(c.xy, vec2<f32>(6e4)));
-  glow[at + 1u] = pack2x16float(vec2<f32>(min(c.z, 6e4), 0.0));
+fn color_told(c: vec3<f32>) -> vec2<u32> {
+  return vec2<u32>(pack2x16float(min(c.xy, vec2<f32>(6e4))), pack2x16float(vec2<f32>(min(c.z, 6e4), 0.0)));
 }
-fn color_at(at: u32) -> vec3<f32> {
-  return vec3<f32>(unpack2x16float(glow_word(at)), unpack2x16float(glow_word(at + 1u)).x);
+fn color_of(told: vec2<u32>) -> vec3<f32> {
+  return vec3<f32>(unpack2x16float(told.x), unpack2x16float(told.y).x);
 }
 
 

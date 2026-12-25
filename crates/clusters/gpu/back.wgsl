@@ -115,37 +115,35 @@ fn tell_walk(id: u32, bare: vec3<f32>, color: vec3<f32>, around: vec4<f32>, plac
   let walk = walk_of(id);
   let come = glow_word(walk + 4u);
   let first = stop_of(id, come);
-  put_triple(first, glow_triple(walk));
-  glow[first + 3u] = glow_word(walk + 3u);
-  put_triple(first + 4u, vec3<f32>(0.0));
-  put_color(first + 7u, vec3<f32>(1.0));
-  glow[first + 9u] = bitcast<u32>(far);
+  put_four(first, glow_four(walk));
+  put_with(first + 4u, vec3<f32>(0.0), bitcast<u32>(far));
+  put_four(first + 8u, vec4<u32>(color_told(vec3<f32>(1.0)), 0u, 0u));
   let over = !there || come + 1u >= LONGEST_WALK;
   for (var k = 0u; k < STOPS; k++) {
     if (k <= come) {
       let stop = stop_of(id, come - k);
-      let sent_on = color_at(stop + 7u);
-      let sum = glow_triple(stop + 4u) + sent_on * bare;
+      let sent_on = color_of(glow_four(stop + 8u).xy);
+      let told = glow_four(stop + 4u);
+      let sum = bitcast<vec3<f32>>(told.xyz) + sent_on * bare;
       let rest = sent_on * color;
       if (over || k + 1u == STOPS) {
-        learn(glow_triple(stop), opened_out(glow_word(stop + 3u)), sum + rest * around.rgb, glow_number(stop + 9u), select(1u, 8u, !there || around.a > 0.0));
+        learn(glow_triple(stop), opened_out(glow_word(stop + 3u)), sum + rest * around.rgb, bitcast<f32>(told.w), select(1u, 8u, !there || around.a > 0.0));
       } else {
-        put_triple(stop + 4u, sum);
-        put_color(stop + 7u, rest);
+        put_with(stop + 4u, sum, told.w);
+        put_four(stop + 8u, vec4<u32>(color_told(rest), 0u, 0u));
       }
     }
   }
-  put_triple(walk, place);
-  glow[walk + 3u] = select(folded(face) | 1u, 0u, over);
-  glow[walk + 4u] = come + 1u;
+  put_with(walk, place, select(folded(face) | 1u, 0u, over));
+  put_word(walk + 4u, come + 1u);
 }
 
 @compute @workgroup_size(64)
 fn back(@builtin(global_invocation_id) index: vec3<u32>) {
-  let told = glow_word(MET_AT + index.x);
-  let id = told & 0xffffu;
+  let told = glow_four(MET_AT + MET * index.x);
+  let id = told.x & 0xffffu;
   let ways = ways_of_frame();
-  if ((told >> 16u) != (view.count & 0xffffu) || id >= ways.all) {
+  if ((told.x >> 16u) != (view.count & 0xffffu) || id >= ways.all) {
     return;
   }
   let walks = id < ways.walkers;
@@ -170,8 +168,8 @@ fn back(@builtin(global_invocation_id) index: vec3<u32>) {
     start = glow_triple(kept);
     way = opened_out(glow_word(kept + 3u));
   }
-  let far = glow_number(MEET_AT + 2u * id);
-  let which = glow_word(MEET_AT + 2u * id + 1u);
+  let far = bitcast<f32>(told.y);
+  let which = told.z;
   let there = which < GAVE_UP;
   let lump = select(0u, which >> 8u, there);
   let place = start + way * far;
@@ -198,7 +196,7 @@ fn back(@builtin(global_invocation_id) index: vec3<u32>) {
   let counts = select(UNKNOWN_COUNTS, 1.0, around.a > 0.0);
   if (walks) {
     if (which == GAVE_UP) {
-      glow[walk + 3u] = 0u;
+      put_word(walk + 3u, 0u);
       return;
     }
     if (which == MET_NOBODY) {
@@ -208,17 +206,14 @@ fn back(@builtin(global_invocation_id) index: vec3<u32>) {
     if (tile != 0u && there) {
       // Whoever met the place that it set out from did not know what lights it: now it is told, as if its tile had its turn again.
       let from_ = kept_of(tile - 1u);
-      bring(tile - 1u, opened_out(glow_word(from_ + 3u)), color_at(from_ + 7u) + color_at(from_ + 13u) * falls, counts);
+      bring(tile - 1u, opened_out(glow_word(from_ + 3u)), color_of(glow_four(from_ + 12u).xy) + color_of(glow_four(from_ + 12u).zw) * falls, counts);
     }
     tell_walk(id, bare, color, around, place, face, far, there);
     return;
   }
   bring(tile_at(vec2<i32>(t)), way, falls, counts);
-  glow[kept + 5u] = bitcast<u32>(brightness(bare));
-  glow[kept + 6u] = select(NEW_THERE, KNOWN_THERE, around.a > 0.0);
-  put_color(kept + 7u, falls);
-  put_triple(kept + 9u, place);
-  glow[kept + 12u] = folded(face);
-  put_color(kept + 13u, color);
+  put_four(kept + 4u, vec4<u32>(glow_word(kept + 4u), bitcast<u32>(brightness(bare)), select(NEW_THERE, KNOWN_THERE, around.a > 0.0), 0u));
+  put_with(kept + 8u, place, folded(face));
+  put_four(kept + 12u, vec4<u32>(color_told(falls), color_told(color)));
 }
 const UNKNOWN_COUNTS = 0.125;

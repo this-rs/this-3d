@@ -2685,8 +2685,13 @@ impl Lit {
         {
             // PROVISOIRE
             let (device, queue) = (&self.stage.device, &self.stage.queue);
-            let glow = read(device, queue, self.stage.drawing.buffer("glow").expect("it"));
-            let word = |at: usize| u32::from_le_bytes(glow[4 * at..4 * at + 4].try_into().expect("four"));
+            let glow = read(
+                device,
+                queue,
+                self.stage.drawing.buffer("glow").expect("it"),
+            );
+            let word =
+                |at: usize| u32::from_le_bytes(glow[4 * at..4 * at + 4].try_into().expect("four"));
             let number = |at: usize| f32::from_bits(word(at));
             let mut many: Vec<f32> = [0, 1]
                 .into_iter()
@@ -2700,8 +2705,15 @@ impl Lit {
             let at = |list: &[f32], p: f32| list[((list.len() - 1) as f32 * p) as usize];
             println!(
                 "    many {:.0} {:.0} {:.0} {:.0}, changed {:.4} {:.4} {:.4} {:.4}, unrest {:.4}",
-                at(&many, 0.05), at(&many, 0.5), at(&many, 0.95), at(&many, 1.),
-                at(&stir, 0.5), at(&stir, 0.8), at(&stir, 0.95), at(&stir, 1.), number(2_885_632)
+                at(&many, 0.05),
+                at(&many, 0.5),
+                at(&many, 0.95),
+                at(&many, 1.),
+                at(&stir, 0.5),
+                at(&stir, 0.8),
+                at(&stir, 0.95),
+                at(&stir, 1.),
+                number(2_885_632)
             );
         }
         let flat = |all: &[P]| all.iter().flatten().copied().collect::<Vec<f32>>();
@@ -2715,6 +2727,43 @@ impl Lit {
             now.iter().sum::<f32>() / all - 1.,
             apart(&now, &last),
         ]
+    }
+    /// By how much the light of what many frames make of it is another from one to the next, as a share of it: the mean of eight.
+    fn trembles(&mut self) -> f32 {
+        let view = View {
+            steady: true,
+            ..self.view
+        };
+        let mut look = || {
+            self.stage.whole(view);
+            let (device, queue) = (&self.stage.device, &self.stage.queue);
+            let from = self.stage.drawing.texture("steady").expect("a picture");
+            let light = pixels(device, queue, from);
+            let half = |b: &[u8; 2]| {
+                let x = u32::from(u16::from_le_bytes(*b));
+                // Of a number in sixteen bits that is not below nothing.
+                f32::from_bits(((x & 0x7fff) << 13) + if x & 0x7c00 == 0 { 0 } else { 112 << 23 })
+            };
+            (light.as_chunks::<8>().0.iter())
+                .flat_map(|c| {
+                    c.as_chunks::<2>().0[..3]
+                        .iter()
+                        .map(half)
+                        .collect::<Vec<_>>()
+                })
+                .collect::<Vec<f32>>()
+        };
+        for _ in 0..32 {
+            look();
+        }
+        let (mut last, mut sum) = (look(), 0.);
+        for _ in 0..8 {
+            let now = look();
+            let apart: f32 = now.iter().zip(&last).map(|(a, b)| (a - b).abs()).sum();
+            sum += apart / now.iter().sum::<f32>() / 8.;
+            last = now;
+        }
+        sum
     }
     fn picture(&mut self, name: &str) {
         for (show, name) in [(0, name.to_owned()), (4, format!("{name}-around"))] {
@@ -2824,6 +2873,7 @@ fn light_goes_on_in_a_room() {
                 100. * change
             );
         }
+        println!("  it trembles by {:.2} %", 100. * own.trembles());
         own.picture(&name.replace(' ', "-"));
     };
     told(&mut own, "at first");

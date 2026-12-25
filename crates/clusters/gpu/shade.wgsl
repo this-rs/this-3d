@@ -29,9 +29,12 @@ fn lamp_word(at: u32) -> u32 {
   return lamps[at];
 }
 
-@group(1) @binding(9) var<storage, read> glow: array<u32>;
+@group(1) @binding(9) var<storage, read> glow: array<vec4<u32>>;
+fn glow_four(at: u32) -> vec4<u32> {
+  return glow[at >> 2u];
+}
 fn glow_word(at: u32) -> u32 {
-  return glow[at];
+  return glow[at >> 2u][at & 3u];
 }
 
 @vertex

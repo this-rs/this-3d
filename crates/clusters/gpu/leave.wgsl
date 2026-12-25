@@ -3,9 +3,18 @@
 @group(1) @binding(0) var<storage, read> drawn: array<Drawn>;
 @group(1) @binding(1) var seen: texture_2d<u32>;
 @group(1) @binding(2) var depth: texture_depth_2d;
-@group(1) @binding(3) var<storage, read_write> glow: array<u32>;
+@group(1) @binding(3) var<storage, read_write> glow: array<vec4<u32>>;
+fn glow_four(at: u32) -> vec4<u32> {
+  return glow[at >> 2u];
+}
 fn glow_word(at: u32) -> u32 {
-  return glow[at];
+  return glow[at >> 2u][at & 3u];
+}
+fn put_four(at: u32, v: vec4<u32>) {
+  glow[at >> 2u] = v;
+}
+fn put_word(at: u32, x: u32) {
+  glow[at >> 2u][at & 3u] = x;
 }
 
 fn told_normal(it: Drawn, across: mat3x3<f32>, first: u32, looks: u32, v: u32) -> vec4<f32> {
@@ -22,12 +31,12 @@ fn leave(@builtin(global_invocation_id) id: vec3<u32>) {
   let tile = tile_at(vec2<i32>(id.xy));
   let to = spot_of(tile);
   // Nothing came yet.
-  glow[soft_of(tile, 0u) + 7u] = 0u;
+  put_word(soft_of(tile, 0u) + 7u, 0u);
   let pixel = pixel_of(id.xy);
   let who = textureLoad(seen, pixel, 0).x;
   if (who == 0xffffffffu) {
-    glow[to + 3u] = 0u;
-    glow[to + 11u] = 0u;
+    put_word(to + 3u, 0u);
+    put_word(to + 11u, 0u);
     return;
   }
   let it = drawn[who >> 7u];
@@ -62,15 +71,8 @@ fn leave(@builtin(global_invocation_id) id: vec3<u32>) {
   let before = put(things[it.thing].before, a * part.x + b * part.y + c * part.z);
   let then_ = view.before * vec4<f32>(before, 1.0);
   let uv = then_.xy / max(then_.w, 1e-6) * vec2<f32>(0.5, -0.5) + 0.5;
-  glow[to] = bitcast<u32>(place.x);
-  glow[to + 1u] = bitcast<u32>(place.y);
-  glow[to + 2u] = bitcast<u32>(place.z);
-  glow[to + 3u] = folded(normal);
-  glow[to + 4u] = bitcast<u32>(before.x);
-  glow[to + 5u] = bitcast<u32>(before.y);
-  glow[to + 6u] = bitcast<u32>(before.z);
-  glow[to + 7u] = folded(face);
-  glow[to + 8u] = pack2x16float(select(vec2<f32>(-1.0), uv, then_.w > 0.0));
-  // How far away, or nothing where nobody is seen.
-  glow[to + 11u] = bitcast<u32>(max(far * length(way), 1e-3));
+  put_four(to, vec4<u32>(bitcast<vec3<u32>>(place), folded(normal)));
+  put_four(to + 4u, vec4<u32>(bitcast<vec3<u32>>(before), folded(face)));
+  // Where it was on the screen, and how far away it is, or nothing where nobody is seen.
+  put_four(to + 8u, vec4<u32>(pack2x16float(select(vec2<f32>(-1.0), uv, then_.w > 0.0)), 0u, 0u, bitcast<u32>(max(far * length(way), 1e-3))));
 }

@@ -1255,6 +1255,11 @@ impl Drawing {
     pub fn depth(&self) -> Option<&wgpu::Texture> {
         self.screen.as_ref().map(|s| &s.textures["depth"][0])
     }
+    /// What the last frame drew on, by the name that it has there.
+    pub fn texture(&self, name: &str) -> Option<&wgpu::Texture> {
+        let own = self.screen.as_ref()?.textures.get(name)?;
+        own.get(self.count.wrapping_sub(1) as usize % own.len())
+    }
 
     /// The clusters that the last frame drew, each by its thing and by its number: `told` is what was counted of it. They are in
     /// order, for in which one they were chosen is not said.
@@ -1522,10 +1527,11 @@ pub fn read(device: &wgpu::Device, queue: &wgpu::Queue, from: &wgpu::Buffer) -> 
     mapped(device, &copy)
 }
 
-/// What a texture of four bytes a pixel holds.
+/// What a texture holds, pixel after pixel.
 pub fn pixels(device: &wgpu::Device, queue: &wgpu::Queue, from: &wgpu::Texture) -> Vec<u8> {
     let (width, height) = (from.width(), from.height());
-    let row = (4 * width).next_multiple_of(256);
+    let each = from.format().block_copy_size(None).unwrap_or(4);
+    let row = (each * width).next_multiple_of(256);
     let copy = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("pixels"),
         size: u64::from(row * height),
@@ -1557,7 +1563,7 @@ pub fn pixels(device: &wgpu::Device, queue: &wgpu::Queue, from: &wgpu::Texture) 
     queue.submit([encoder.finish()]);
     mapped(device, &copy)
         .chunks_exact(row as usize)
-        .flat_map(|line| line[..4 * width as usize].to_vec())
+        .flat_map(|line| line[..(each * width) as usize].to_vec())
         .collect()
 }
 

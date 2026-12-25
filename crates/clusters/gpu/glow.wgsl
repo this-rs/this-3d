@@ -1,5 +1,6 @@
 // The light that goes on from what it falls on. It changes slowly from one place to the next: one way is gone for each tile of some
-// pixels, and a frame goes on from those before it. Whoever uses this says by `glow_word` how the buffer is read.
+// pixels, and a frame goes on from those before it. Whoever uses this says by `glow_word` how the buffer is read, and by `glow_four` how
+// four words are at once, that begin where a fourth does: all that belongs together does so, for each four of them are written by one.
 
 // How many tiles there is room for, and how many words are told of each: where light is looked for in this frame; what is known of it,
 // twice, for this frame and the one before; and what comes of that, twice, for whoever makes it smoother.
@@ -14,10 +15,10 @@ const STIR_AT = 2883584u;
 const BLOCKS_ROOM = 2048u;
 // And, in a word, how much has changed of late in all that is seen: 1 is all of it.
 const UNREST_AT = 2885632u;
-// And of each tile that had its turn what became of its way, for the frame after: where it began, which way it went, and from how far
-// on something counted; how bright the place is that it met, and whether anything is known of what lights that; what came along it;
-// that place itself, what it is across there, and what of the light that falls there it sends on; and how far the way had come, if it was
-// not done.
+// And of each tile that had its turn what became of its way, for the frame after: where it began, and which way it went; from how far on
+// something counted, how bright the place is that it met, whether anything is known of what lights that, and how far the way had come,
+// if it was not done; that place itself, and what it is across there; and what came along the way, and what of the light that falls there
+// it sends on.
 const KEPT_AT = 2885636u;
 const KEPT = 16u;
 // And of each block of eight by four tiles some walkers, that go on from frame to frame: where one is, and what it is across there, or
@@ -28,11 +29,12 @@ const WALKERS = 4u;
 // And the last places that each went on from: where that is, what it is across there; what has come back to it from further on, and how
 // much of what else falls on the last place would; and how near what it met first there was.
 const STOPS_AT = 3999748u;
-const STOP = 10u;
+const STOP = 12u;
 const STOPS = 4u;
-// And what each way of a frame met: how far on, and which triangle, or one of these. And a list of those that have something to tell.
-const MEET_AT = 4327428u;
-const MET_AT = 4458500u;
+// And a list of the ways of a frame that have something to tell: which one and of which frame, how far on it met something, and which
+// triangle that is, or one of these.
+const MET_AT = 4392964u;
+const MET = 4u;
 const MET_NOBODY = 0xffffffffu;
 const MET_INSIDE = 0xfffffffeu;
 const GAVE_UP = 0xfffffffdu;
@@ -41,7 +43,7 @@ fn glow_number(at: u32) -> f32 {
   return bitcast<f32>(glow_word(at));
 }
 fn glow_triple(at: u32) -> vec3<f32> {
-  return vec3<f32>(glow_number(at), glow_number(at + 1u), glow_number(at + 2u));
+  return bitcast<vec3<f32>>(glow_four(at).xyz);
 }
 fn tile_at(t: vec2<i32>) -> u32 {
   return u32(t.y) * view.tiles.x + u32(t.x);
@@ -100,10 +102,12 @@ struct Glow {
   many: f32,
 }
 fn glow_at(at: u32) -> Glow {
-  let a = unpack2x16float(glow_word(at + 4u));
-  let b = unpack2x16float(glow_word(at + 5u));
-  let c = unpack2x16float(glow_word(at + 6u));
-  return Glow(glow_triple(at), opened_out(glow_word(at + 3u)), vec3<f32>(a, b.x), vec3<f32>(b.y, c), glow_number(at + 7u));
+  let place = glow_four(at);
+  let told = glow_four(at + 4u);
+  let a = unpack2x16float(told.x);
+  let b = unpack2x16float(told.y);
+  let c = unpack2x16float(told.z);
+  return Glow(bitcast<vec3<f32>>(place.xyz), opened_out(place.w), vec3<f32>(a, b.x), vec3<f32>(b.y, c), bitcast<f32>(told.w));
 }
 fn brightness(c: vec3<f32>) -> f32 {
   return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
