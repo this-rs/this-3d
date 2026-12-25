@@ -32,6 +32,17 @@ fn note(at: u32, x: f32) {
 var<workgroup> spots: array<vec3<f32>, 128>;
 var<workgroup> low: array<vec3<f32>, 16>;
 var<workgroup> high: array<vec3<f32>, 16>;
+// And the box of each triangle.
+var<workgroup> lower_of: array<vec3<f32>, 128>;
+var<workgroup> upper_of: array<vec3<f32>, 128>;
+
+// The bits of a box of pieces, from one corner to the other: rows of four, four rows to a slice, two slices to a word.
+fn pieces_of(a: vec3<u32>, b: vec3<u32>) -> vec2<u32> {
+  let row = (2u << b.x) - (1u << a.x);
+  let slice = row * (((1u << (4u * b.y + 4u)) - (1u << (4u * a.y))) & 0x1111u);
+  let slices = (2u << b.z) - (1u << a.z);
+  return slice * vec2<u32>((slices & 1u) | ((slices & 2u) << 15u), ((slices >> 2u) & 1u) | ((slices & 8u) << 13u));
+}
 
 @compute @workgroup_size(128)
 fn unfold(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) local: u32) {
@@ -70,7 +81,12 @@ fn unfold(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_ind
   if (there) {
     let faces = faces_at(group.x);
     for (var t = local; t < many; t += 128u) {
-      let told = face_told(vec3<u32>(spots[corner_of(it, t, 0u)]), vec3<u32>(spots[corner_of(it, t, 1u)]), vec3<u32>(spots[corner_of(it, t, 2u)]));
+      let a = spots[corner_of(it, t, 0u)];
+      let b = spots[corner_of(it, t, 1u)];
+      let c = spots[corner_of(it, t, 2u)];
+      lower_of[t] = min(a, min(b, c));
+      upper_of[t] = max(a, max(b, c));
+      let told = face_told(vec3<u32>(a), vec3<u32>(b), vec3<u32>(c));
       for (var i = 0u; i < 4u; i++) {
         atomicStore(&near[faces + 4u * t + i], told[i]);
       }
@@ -117,7 +133,7 @@ fn unfold(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_ind
     atomicMax(&near[NEAR_HIGH + local], u32(ceil((to[local] + FAR_UNDER) * 64.0)));
   }
   let eye = near_triple(NEAR_EYE);
-  let room = near_word(NEAR_ROOM) * NOTES / 2u;
+  let room = near_word(NEAR_ROOM) * NOTES / NOTE;
   for (var level = 0u; level < NEAR_LEVELS; level++) {
     let cell = cell_size(level);
     let first = first_cell(level, eye);
@@ -153,6 +169,23 @@ fn unfold(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_ind
       if (parts == 0u) {
         continue;
       }
+      // Which pieces of the cell the triangles of these parts may be in.
+      let fine = 4.0 * size / (cell * FINE_STEPS);
+      let zero = lower + 1e-3 * cell / size * FINE_STEPS;
+      var pieces = vec2<u32>(0u);
+      for (var left = parts; left != 0u; left &= left - 1u) {
+        let r = 8u * countTrailingZeros(left);
+        for (var t = r; t < min(r + 8u, many); t++) {
+          let first_ = floor((lower_of[t] - zero) * fine - 2e-3);
+          let last_ = floor((upper_of[t] - zero) * fine + 2e-3);
+          if (all(last_ >= vec3<f32>(0.0)) && all(first_ < vec3<f32>(4.0))) {
+            pieces |= pieces_of(vec3<u32>(max(first_, vec3<f32>(0.0))), vec3<u32>(min(last_, vec3<f32>(3.0))));
+          }
+        }
+      }
+      if (all(pieces == vec2<u32>(0u))) {
+        continue;
+      }
       let k = atomicAdd(&near[NEAR_NOTES], 1u);
       if (k >= room) {
         continue;
@@ -160,6 +193,8 @@ fn unfold(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_ind
       let at = note_at(k);
       atomicStore(&near[at], atomicExchange(&near[cell_at(level, c)], k + 1u));
       atomicStore(&near[at + 1u], group.x | (parts << 16u));
+      atomicStore(&near[at + 2u], pieces.x);
+      atomicStore(&near[at + 3u], pieces.y);
       let bit = bit_in_block(c);
       atomicOr(&near[block_at(level, c) + (bit >> 5u)], 1u << (bit & 31u));
     }

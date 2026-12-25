@@ -1300,7 +1300,11 @@ impl Drawing {
         for (name, _, _) in self.begins.iter().filter(|(name, _, _)| name != "never") {
             for (own, begins) in slots(name).iter().zip(list(&self.frame["tallies"][name])) {
                 let (many, room) = if name == "drawing" { (5, 6) } else { (3, 5) };
-                let of = room_of(&self.frame, text(&begins[room]["room"])).to_string();
+                // What has room for all that there can be has none that anybody says.
+                let Some(of) = begins[room].get("room") else {
+                    continue;
+                };
+                let of = room_of(&self.frame, text(of)).to_string();
                 if own[many] > own[room] && !short.contains(&of) {
                     short.push(of);
                 }

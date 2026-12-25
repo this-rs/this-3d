@@ -43,121 +43,194 @@ fn nearer(before: Meeting, told: vec4<u32>, o: vec3<f32>, d: vec3<f32>, least: f
   return before;
 }
 
-// Everybody goes one way each, and many go side by side: they do the same thing at a time, or wait for one another. And to wait for what
-// is read takes longer than all else. So a turn has a step to the next cell for those who are done with theirs, a cluster for those who
-// have none, and eight triangles for those who have some that lie on their way; and each of these reads all that it needs at once.
+// Everybody goes a way, and many go side by side: they do the same thing at a time, or wait for one another. So what there is to do is told
+// in four pieces, each of which reads all that it needs at once, for to wait for what is read takes longer than all else: a step to the
+// next cell; a look at who is noted there; a closer one at a cluster; and eight of its triangles.
 //
 // `least` is how far from the start something begins to count; what is met from behind counts from four times as far on, for a start may
 // lie a little under what is told more coarsely.
-fn meets(start: vec3<f32>, to: vec3<f32>, least: f32, most: f32) -> Meeting {
-  let way = select(to, vec3<f32>(1e-7), abs(to) < vec3<f32>(1e-7));
-  let over = 1.0 / way;
-  let eye = bitcast<vec3<f32>>(near_four(NEAR_EYE).xyz);
+struct Going {
+  start: vec3<f32>,
+  least: f32,
+  way: vec3<f32>,
+  // How far it has come, where the last cell with anybody in it began, and in which level of cells that is.
+  t: f32,
+  from_: f32,
+  level: u32,
+  // What is left of the list of its cell, and which pieces of that the way goes through.
+  next: u32,
+  pieces: vec2<u32>,
+  // The cluster that it had from there: those of its parts that are to be looked at, or to be met; which it is; and the way as the steps of
+  // its triangles have it.
+  closer: u32,
+  parts: u32,
+  lump: u32,
+  o: vec3<f32>,
+  d: vec3<f32>,
+  // The last ones that were looked at: a cluster is in several cells, one after the other.
+  known: vec4<u32>,
+  done: bool,
+}
+var<private> going: Going;
+var<private> best: Meeting;
+// Where the lists begin, where the triangles do, and where the eye was.
+var<private> notes_from: u32;
+var<private> faces_from: u32;
+var<private> told_from: vec3<f32>;
+
+fn find_world() {
   let room = near_word(NEAR_ROOM);
-  let notes = LUMPS + LUMP * room;
-  let triangles = notes + NOTES * room;
+  notes_from = LUMPS + LUMP * room;
+  faces_from = notes_from + NOTES * room;
+  told_from = bitcast<vec3<f32>>(near_four(NEAR_EYE).xyz);
+}
+fn set_out(start: vec3<f32>, to: vec3<f32>, least: f32, most: f32, t: f32) {
+  let way = select(to, vec3<f32>(1e-7), abs(to) < vec3<f32>(1e-7));
   // Beyond the box that holds all there is nothing.
   let low = vec3<f32>(near_four(NEAR_LOW).xyz) / 64.0 - FAR_UNDER;
   let high = vec3<f32>(near_four(NEAR_HIGH).xyz) / 64.0 - FAR_UNDER;
-  let ends = max((low - start) * over, (high - start) * over);
-  var best = Meeting(min(most, min(ends.x, min(ends.y, ends.z)) + 0.01), NOBODY, 0u, true, 0u);
-  // How far it has come, and in which level that is; what is left of the list of its cell; and of the cluster that it had from there the
-  // parts that it goes through and that are left, and the way as the steps of its triangles have it.
-  var t = 0.0;
-  var level = 0u;
-  var next = 0u;
-  var parts = 0u;
-  var lump = 0u;
-  var o = vec3<f32>(0.0);
-  var d = vec3<f32>(1.0);
-  // The last ones that were looked at: a cluster is in several cells, one after the other.
-  var known = vec4<u32>(NOBODY);
-  for (var turn = 0u; turn < 4096u; turn++) {
-    if ((parts | next) == 0u) {
-      // What was met further on than the last cell may have something before it.
-      if (t >= best.far) {
+  let ends = max((low - start) / way, (high - start) / way);
+  best = Meeting(min(most, min(ends.x, min(ends.y, ends.z)) + 0.01), NOBODY, 0u, true, 0u);
+  going = Going(start, least, way, t, t, 0u, 0u, vec2<u32>(0u), 0u, 0u, 0u, vec3<f32>(0.0), vec3<f32>(1.0), vec4<u32>(NOBODY), false);
+}
+fn may_step() -> bool {
+  return !going.done && (going.next | going.closer | going.parts) == 0u;
+}
+fn step_on() {
+  // What was met further on than the last cell may have something before it.
+  if (going.t >= best.far) {
+    going.done = true;
+    return;
+  }
+  let over = 1.0 / going.way;
+  let p = going.start + going.way * going.t;
+  // The finest level that has the place: from one step to the next it is mostly the same.
+  let finer = max(going.level, 1u) - 1u;
+  let c_ = vec3<i32>(floor(p / cell_size(finer))) - first_cell(finer, told_from);
+  if (going.level > 0u && all(c_ >= vec3<i32>(0)) && all(c_ < vec3<i32>(CELLS))) {
+    going.level--;
+    return;
+  }
+  let size = cell_size(going.level);
+  let first = first_cell(going.level, told_from);
+  let c = vec3<i32>(floor(p / size)) - first;
+  if (any(c < vec3<i32>(0)) || any(c >= vec3<i32>(CELLS))) {
+    going.level++;
+    going.done = going.level == NEAR_LEVELS;
+    return;
+  }
+  best.steps++;
+  let block = near_four(block_at(going.level, c));
+  let head = near_word(cell_at(going.level, c));
+  let filled = select(block.xy, block.zw, (block_at(going.level, c) & 2u) != 0u);
+  let alone = (filled.x | filled.y) != 0u;
+  let from_ = vec3<f32>(first + select(c & vec3<i32>(-4), c, alone)) * size;
+  let wide = select(4.0 * size, size, alone);
+  let out = max((from_ - going.start) * over, (from_ + wide - going.start) * over);
+  let until = min(out.x, min(out.y, out.z));
+  if (head != 0u) {
+    // Which of the four by four by four pieces of the cell it goes through, one after the other. A triangle is noted a hair beyond
+    // where it is, so that none is missed where one ends and the next one begins.
+    let fine = 0.25 * size;
+    let begin = going.start + going.way * max(going.t, going.least);
+    var at = clamp(vec3<i32>(floor((begin - from_) / fine)), vec3<i32>(0), vec3<i32>(3));
+    let ahead = select(vec3<i32>(-1), vec3<i32>(1), going.way > vec3<f32>(0.0));
+    var border = (from_ + vec3<f32>(at + max(ahead, vec3<i32>(0))) * fine - going.start) * over;
+    let apart = fine * abs(over);
+    var pieces = vec2<u32>(0u);
+    for (var k = 0u; k < 10u; k++) {
+      let bit = 1u << u32(((at.z & 1) * 4 + at.y) * 4 + at.x);
+      pieces |= select(vec2<u32>(bit, 0u), vec2<u32>(0u, bit), at.z >= 2);
+      let nearest = min(border.x, min(border.y, border.z));
+      let along = select(select(vec3<i32>(0, 0, 1), vec3<i32>(0, 1, 0), border.y <= border.z), vec3<i32>(1, 0, 0), border.x <= min(border.y, border.z));
+      at += along * ahead;
+      border += vec3<f32>(along) * apart;
+      if (nearest >= until || any(at < vec3<i32>(0)) || any(at > vec3<i32>(3))) {
         break;
       }
-      let p = start + way * t;
-      // The finest level that has the place: from one step to the next it is mostly the same.
-      let finer = max(level, 1u) - 1u;
-      let first_ = first_cell(finer, eye);
-      let c_ = vec3<i32>(floor(p / cell_size(finer))) - first_;
-      if (level > 0u && all(c_ >= vec3<i32>(0)) && all(c_ < vec3<i32>(CELLS))) {
-        level--;
-        continue;
-      }
-      let size = cell_size(level);
-      let first = first_cell(level, eye);
-      let c = vec3<i32>(floor(p / size)) - first;
-      if (any(c < vec3<i32>(0)) || any(c >= vec3<i32>(CELLS))) {
-        level++;
-        if (level == NEAR_LEVELS) {
-          break;
-        }
-        continue;
-      }
-      best.steps++;
-      let block = near_four(block_at(level, c));
-      let head = near_word(cell_at(level, c));
-      let filled = select(block.xy, block.zw, (block_at(level, c) & 2u) != 0u);
-      let alone = (filled.x | filled.y) != 0u;
-      let from_ = vec3<f32>(first + select(c & vec3<i32>(-4), c, alone)) * size;
-      let wide = select(4.0 * size, size, alone);
-      let out = max((from_ - start) * over, (from_ + wide - start) * over);
-      t = max(t, min(out.x, min(out.y, out.z))) + 5e-4 * size;
-      next = head;
     }
-    if (parts == 0u && next != 0u) {
-      let at = notes + 2u * (next - 1u);
-      let two = near_four(at);
-      let note = select(two.xy, two.zw, (at & 2u) != 0u);
-      next = note.x;
-      if (all(known != vec4<u32>(note.y))) {
-        known = vec4<u32>(note.y, known.xyz);
-        lump = note.y & 0xffffu;
-        let own = LUMPS + LUMP * lump;
-        let corner = near_four(own);
-        let size = near_four(own + 4u);
-        let a = near_four(own + LUMP_BOXES);
-        let a_ = near_four(own + LUMP_BOXES + 4u);
-        let b = near_four(own + LUMP_BOXES + 8u);
-        let b_ = near_four(own + LUMP_BOXES + 12u);
-        let c = near_four(own + LUMP_BOXES + 16u);
-        let c_ = near_four(own + LUMP_BOXES + 20u);
-        let e = near_four(own + LUMP_BOXES + 24u);
-        let e_ = near_four(own + LUMP_BOXES + 28u);
-        o = (start - bitcast<vec3<f32>>(corner.xyz)) / bitcast<vec3<f32>>(size.xyz);
-        d = way / bitcast<vec3<f32>>(size.xyz);
-        let back = 1.0 / d;
-        parts = (note.y >> 16u) & (boxes_met(a, a_, o, back, least, best.far) | (boxes_met(b, b_, o, back, least, best.far) << 4u)
-          | (boxes_met(c, c_, o, back, least, best.far) << 8u) | (boxes_met(e, e_, o, back, least, best.far) << 12u));
-        o *= FINE_STEPS;
-        d *= FINE_STEPS;
-      }
-    }
-    if (parts != 0u) {
-      let r = 8u * countTrailingZeros(parts);
-      parts &= parts - 1u;
-      // Those that a part has no more of were never told, or are nothing.
-      let faces = triangles + FACES * lump + 4u * r;
-      let a = near_four(faces);
-      let b = near_four(faces + 4u);
-      let c = near_four(faces + 8u);
-      let e = near_four(faces + 12u);
-      let f = near_four(faces + 16u);
-      let g = near_four(faces + 20u);
-      let h = near_four(faces + 24u);
-      let i = near_four(faces + 28u);
-      best = nearer(best, a, o, d, least, lump, r);
-      best = nearer(best, b, o, d, least, lump, r + 1u);
-      best = nearer(best, c, o, d, least, lump, r + 2u);
-      best = nearer(best, e, o, d, least, lump, r + 3u);
-      best = nearer(best, f, o, d, least, lump, r + 4u);
-      best = nearer(best, g, o, d, least, lump, r + 5u);
-      best = nearer(best, h, o, d, least, lump, r + 6u);
-      best = nearer(best, i, o, d, least, lump, r + 7u);
-    }
+    going.next = head;
+    going.pieces = pieces;
+    going.from_ = going.t;
+  }
+  going.t = max(going.t, until) + 5e-4 * size;
+}
+fn may_look() -> bool {
+  return going.next != 0u && (going.closer | going.parts) == 0u;
+}
+fn look_up() {
+  let note = near_four(notes_from + NOTE * (going.next - 1u));
+  going.next = note.x;
+  if (((note.z & going.pieces.x) | (note.w & going.pieces.y)) != 0u && all(going.known != vec4<u32>(note.y))) {
+    going.known = vec4<u32>(note.y, going.known.xyz);
+    going.lump = note.y & 0xffffu;
+    going.closer = note.y >> 16u;
+  }
+}
+fn look_closer() {
+  let own = LUMPS + LUMP * going.lump;
+  let corner = near_four(own);
+  let size = near_four(own + 4u);
+  let a = near_four(own + LUMP_BOXES);
+  let a_ = near_four(own + LUMP_BOXES + 4u);
+  let b = near_four(own + LUMP_BOXES + 8u);
+  let b_ = near_four(own + LUMP_BOXES + 12u);
+  let c = near_four(own + LUMP_BOXES + 16u);
+  let c_ = near_four(own + LUMP_BOXES + 20u);
+  let e = near_four(own + LUMP_BOXES + 24u);
+  let e_ = near_four(own + LUMP_BOXES + 28u);
+  let o = (going.start - bitcast<vec3<f32>>(corner.xyz)) / bitcast<vec3<f32>>(size.xyz);
+  let d = going.way / bitcast<vec3<f32>>(size.xyz);
+  let back = 1.0 / d;
+  going.parts = going.closer & (boxes_met(a, a_, o, back, going.least, best.far) | (boxes_met(b, b_, o, back, going.least, best.far) << 4u)
+    | (boxes_met(c, c_, o, back, going.least, best.far) << 8u) | (boxes_met(e, e_, o, back, going.least, best.far) << 12u));
+  going.closer = 0u;
+  going.o = o * FINE_STEPS;
+  going.d = d * FINE_STEPS;
+}
+fn try_eight() {
+  let r = 8u * countTrailingZeros(going.parts);
+  going.parts &= going.parts - 1u;
+  // Those that a part has no more of were never told, or are nothing.
+  let faces = faces_from + FACES * going.lump + 4u * r;
+  let a = near_four(faces);
+  let b = near_four(faces + 4u);
+  let c = near_four(faces + 8u);
+  let e = near_four(faces + 12u);
+  let f = near_four(faces + 16u);
+  let g = near_four(faces + 20u);
+  let h = near_four(faces + 24u);
+  let i = near_four(faces + 28u);
+  best = nearer(best, a, going.o, going.d, going.least, going.lump, r);
+  best = nearer(best, b, going.o, going.d, going.least, going.lump, r + 1u);
+  best = nearer(best, c, going.o, going.d, going.least, going.lump, r + 2u);
+  best = nearer(best, e, going.o, going.d, going.least, going.lump, r + 3u);
+  best = nearer(best, f, going.o, going.d, going.least, going.lump, r + 4u);
+  best = nearer(best, g, going.o, going.d, going.least, going.lump, r + 5u);
+  best = nearer(best, h, going.o, going.d, going.least, going.lump, r + 6u);
+  best = nearer(best, i, going.o, going.d, going.least, going.lump, r + 7u);
+}
+// About as much of each as a way needs of it: whoever has no use for one waits for the others.
+fn go_on_together() {
+  for (var k = 0u; k < 6u && may_step(); k++) {
+    step_on();
+  }
+  for (var k = 0u; k < 8u && may_look(); k++) {
+    look_up();
+  }
+  if (going.closer != 0u) {
+    look_closer();
+  }
+  for (var k = 0u; k < 2u && going.parts != 0u; k++) {
+    try_eight();
+  }
+}
+// All of a way.
+fn meets(start: vec3<f32>, to: vec3<f32>, least: f32, most: f32) -> Meeting {
+  find_world();
+  set_out(start, to, least, most, 0.0);
+  for (var k = 0u; k < 4096u && !going.done; k++) {
+    go_on_together();
   }
   return best;
 }
