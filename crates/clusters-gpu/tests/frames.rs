@@ -2598,6 +2598,59 @@ fn light_goes_on_the_same_way_whoever_comes_first() {
     }
 }
 
+/// Under a sky that is as bright everywhere a thing that stands alone sends back what its matter does of it, whether that shines or not.
+#[test]
+fn what_shines_takes_the_light_that_is_around_it() {
+    let ball = Part(round(stone(24, 0)), [0.; 3], 0., [1.; 3]);
+    let Some(mut own) = Lit::new(&[ball], [0., 1., 0.], [0., 0., 3.4], [0.; 3]) else {
+        return;
+    };
+    own.view = View {
+        show: 0,
+        sunlight: [0.; 4],
+        above: [std::f32::consts::PI; 4],
+        below: [std::f32::consts::PI; 4],
+        behind: [0.; 4],
+        ..own.view
+    };
+    let matter = |base_color, roughness, metallic| Matter {
+        base_color,
+        roughness,
+        metallic,
+        ..Matter::default()
+    };
+    // What is dull sends back what its body does, and its facets a little of what they do not let in; a white metal all there is, and
+    // one with a colour not quite that much: what goes from one facet to another is coloured twice.
+    for (matter, least, most) in [
+        (
+            matter([0.5, 0.4, 0.3], 0.6, 0.),
+            [0.5, 0.4, 0.3],
+            [0.54, 0.45, 0.35],
+        ),
+        (matter([1.; 3], 0.8, 1.), [0.98; 3], [1.02; 3]),
+        (matter([1.; 3], 0.2, 1.), [0.98; 3], [1.02; 3]),
+        (
+            matter([0.9, 0.6, 0.3], 0.5, 1.),
+            [0.86, 0.55, 0.27],
+            [0.92, 0.63, 0.35],
+        ),
+    ] {
+        let stage = &mut own.stage;
+        (stage.drawing).make(&stage.device, &stage.queue, &[matter]);
+        for _ in 0..24 {
+            own.stage.whole(own.view);
+        }
+        let light = own.told("light");
+        let seen: Vec<P> = (light.into_iter()).filter(|c| c[0] > 0.).collect();
+        let many = seen.len() as f32;
+        let mean = [0, 1, 2].map(|k| seen.iter().map(|c| c[k]).sum::<f32>() / many);
+        println!("{matter:?}: {many} pixels, {mean:?}");
+        assert!(many > 50_000.);
+        let within = (0..3).all(|k| (least[k]..=most[k]).contains(&mean[k]));
+        assert!(within, "{mean:?} is not between {least:?} and {most:?}");
+    }
+}
+
 #[test]
 fn no_light_gets_into_a_closed_room() {
     let (eye, at) = ([1.7, 1.6, 1.7], [-1., 0.9, -1.4]);

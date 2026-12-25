@@ -290,8 +290,10 @@ leave or come to are within 10 of 255 of what they would be if it had always sto
 - **What stands still in itself.** A thing may move, turn and grow, not bend. Leaves with holes in
   them, glass, and what is seen from both sides are not drawn here: from its back a triangle is not there.
 - **A colour for a matter, no pictures yet.** Places in a picture are kept in the file.
-- **Light goes on as from something dull.** What shines sends its light on all around as well, and shows the sun and the lamps, not
-  what is around it. Without `bounced` nothing lights its neighbour, and the sky is in nobody's shade.
+- **What shines is no mirror.** It shows the sun and the lamps as they are, and of all else around it how bright and of which colour that
+  is on the side that it mirrors, as if it were as rough as can be; and it sends light on all around. Under a sky that is as
+  bright everywhere it sends back all that it should. Without `bounced` nothing lights its neighbour, the sky is in nobody's shade,
+  and a metal is black where neither the sun nor a lamp shows in it.
 - **The light that goes on takes its time.** At first sight of a place it is told from few ways, and smooth rather than right; the
   numbers above are for a second of it. What is smaller than two pixels does not stand in its way.
 - **What moves is drawn again** wherever its box stands in the light, and with the sun or a lamp itself all that it lights.

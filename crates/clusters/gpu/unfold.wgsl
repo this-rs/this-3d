@@ -102,8 +102,8 @@ fn unfold(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_ind
       for (var i = 0u; i < 3u; i++) {
         note(own + i, corner[i]);
         note(own + 4u + i, size[i]);
-        // What it sends back all around of what falls on it.
-        note(own + 8u + i, matter.color[i] * (1.0 - matter.metal));
+        // What it sends back of what falls on it, a metal like all else: all around.
+        note(own + 8u + i, matter.color[i]);
         note(own + 12u + i, matter.emission[i]);
       }
       atomicStore(&near[own + 3u], many);

@@ -396,14 +396,25 @@ fn lamplight(k: u32, lamp: Lamp, way: vec3<f32>, own: Own, pixel: f32) -> f32 {
   return 1.0;
 }
 
-// The light that falls on a pixel from all around, as the tiles around it know it, those the more that lie on the same surface.
-fn told_by_tile(c: vec2<i32>, share: f32, place: vec3<f32>, normal: vec3<f32>, wide: f32) -> vec4<f32> {
+// The light that falls on a pixel from all around, as the tiles around it know it, those the more that lie on the same surface; what would
+// fall on it if it looked to where it mirrors the eye, which is what facets send back, as if they were as rough as can be; and how much of
+// a tile that is from.
+struct Around {
+  light: vec3<f32>,
+  mirrored: vec3<f32>,
+  share: f32,
+}
+fn both(a: Around, b: Around) -> Around {
+  return Around(a.light + b.light, a.mirrored + b.mirrored, a.share + b.share);
+}
+fn told_by_tile(c: vec2<i32>, share: f32, place: vec3<f32>, normal: vec3<f32>, mirror: vec3<f32>, wide: f32) -> Around {
+  let nobody = Around(vec3<f32>(0.0), vec3<f32>(0.0), 0.0);
   if (any(c < vec2<i32>(0)) || any(c >= vec2<i32>(view.tiles))) {
-    return vec4<f32>(0.0);
+    return nobody;
   }
   let told = textureLoad(known, c, 0);
   if (told.w == 0u) {
-    return vec4<f32>(0.0);
+    return nobody;
   }
   let it = opened_out(told.x);
   let off = abs(dot(it, place - view.eye) - bitcast<f32>(told.y)) / wide;
@@ -411,28 +422,32 @@ fn told_by_tile(c: vec2<i32>, share: f32, place: vec3<f32>, normal: vec3<f32>, w
   let a2 = agree * agree;
   let a4 = a2 * a2;
   let own = (share + 1e-3) * (max(1.0 - off, 0.0) + 1e-4) * (a4 * a4 + 1e-3);
-  return vec4<f32>(falling_from(told, it, normal), 1.0) * own;
+  let falls = falling_from(told, it, normal, mirror);
+  return Around(falls.light * own, falls.mirrored * own, own);
 }
-fn from_around(at: vec2<f32>, place: vec3<f32>, normal: vec3<f32>, otherwise: vec3<f32>) -> vec3<f32> {
+fn from_around(at: vec2<f32>, place: vec3<f32>, normal: vec3<f32>, mirror: vec3<f32>, otherwise: vec3<f32>) -> Around {
   let t = at / f32(view.tile) - 0.5;
   let wide = 0.5 * distance(place, view.eye) * pixel_wide() * f32(view.tile);
-  var sum = vec4<f32>(0.0);
+  var sum = Around(vec3<f32>(0.0), vec3<f32>(0.0), 0.0);
   if ((view.flags & STEADY) != 0u) {
     // One tile by chance, as often as it is near: from many frames that comes to the same.
     let c = at + 5.588238 * f32(view.count % 64u);
     let u = fract(52.9829189 * fract(vec2<f32>(dot(c, vec2<f32>(0.06711056, 0.00583715)), dot(c.yx + 31.0, vec2<f32>(0.06711056, 0.00583715)))));
-    sum = told_by_tile(vec2<i32>(floor(t + u)), 1.0, place, normal, wide);
+    sum = told_by_tile(vec2<i32>(floor(t + u)), 1.0, place, normal, mirror, wide);
   }
-  if (sum.w <= 0.25) {
+  if (sum.share <= 0.25) {
     // It lies elsewhere, or a single frame has to do: all four around.
-    sum = vec4<f32>(0.0);
+    sum = Around(vec3<f32>(0.0), vec3<f32>(0.0), 0.0);
     for (var k = 0u; k < 4u; k++) {
       let off = vec2<f32>(vec2<u32>(k & 1u, k >> 1u));
       let near_ = 1.0 - abs(floor(t) + off - t);
-      sum += told_by_tile(vec2<i32>(floor(t) + off), near_.x * near_.y, place, normal, wide);
+      sum = both(sum, told_by_tile(vec2<i32>(floor(t) + off), near_.x * near_.y, place, normal, mirror, wide));
     }
   }
-  return select(sum.rgb / max(sum.w, 1e-20), otherwise, sum.w == 0.0);
+  if (sum.share == 0.0) {
+    return Around(otherwise, otherwise, 0.0);
+  }
+  return Around(sum.light / sum.share, sum.mirrored / sum.share, 1.0);
 }
 
 // What is seen, how far on the screen it has gone since the frame before, and how much of the sun gets there, with whether something
@@ -493,8 +508,11 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
   let matter = matters[things[it.thing].matter + (words[mesh.clusters + 16u * it.cluster + 14u] & 0xffffu)];
   let told = surface_of(matter, normal, eye, max(turned.x, max(turned.y, turned.z)), agree);
   var sky = mix(view.below.rgb, view.above.rgb, 0.5 * agree * normal.y + 0.5);
+  var mirrored = vec3<f32>(0.0);
   if ((view.flags & BOUNCED) != 0u) {
-    sky = from_around(at.xy, point, normal, sky);
+    let around = from_around(at.xy, point, normal, reflect(-eye, normal), sky);
+    sky = around.light;
+    mirrored = around.mirrored;
   }
   // What stands in the way of the light comes last, when all that tells of the triangle is of no more use but where its corners are.
   let seen_as = own_of(face.world, point, part, off_by(mesh.step, mesh.rough) * things[it.thing].scale);
@@ -511,7 +529,7 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
     let told = select(chance(select(who, it.cluster * 31u + it.thing, view.show == 1u)) * (0.35 + 0.65 * slant * lit.x), normal * 0.5 + 0.5, view.show == 3u);
     return Told(vec4<f32>(decoded(told), 1.0), moved, lit);
   }
-  var sum = reflected(told, view.sun.xyz, slant) * view.sunlight.rgb * slant * lit.x + sky * told.ambient + matter.emission;
+  var sum = reflected(told, view.sun.xyz, slant) * view.sunlight.rgb * slant * lit.x + sky * told.ambient + mirrored / PI * told.shine + matter.emission;
   if (lamp_count() > 0u) {
     let deep = textureLoad(depth, vec2<u32>(at.xy), 0);
     // Where the shadows are looked for is where they were asked for: from how deep it is.
