@@ -120,6 +120,7 @@ export async function measurePlots({engine, webgpu, side, many, folder, width, h
 /** Une marche, puis des sauts, comme une application les dessine : une image par rafraîchissement, sans attendre la carte. */
 export async function measureStream({side, many, folder, width, height, tune, seconds = 6, leaps = 8}) {
   globalThis.TUNE = tune;
+  globalThis.HUNG = [];
   const canvas = Object.assign(document.createElement('canvas'), {width, height});
   document.body.replaceChildren(canvas);
   if (tune.wait) aside(canvas);

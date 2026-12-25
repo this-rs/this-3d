@@ -7,10 +7,17 @@
 const MAGIC = 0x53434950, EDITION = 1, HEAD = 8, PICTURE = 5, OWN = 7, SMALL = 6, LARGEST = 1 << 15;
 /** What there is beyond the sides of a picture, by the number that a file has for it. */
 const BEYOND = ['again', 'mirrored', 'last'];
-/** How many are on their way at once at the most, and for how many frames one is of use that nobody looks at. */
-const COMING = globalThis.TUNE?.coming ?? 384, KEPT = 24;
+/**
+ * How many are on their way at once: as many as come within so many frames, from the fewest to the most of them, and so many at first. More
+ * than that would only stand in the way of those that are asked for next.
+ */
+const COMING = {least: 128, first: globalThis.TUNE?.first ?? 1024, most: 3072, within: 8};
+/** For how many frames one that came is of use though nobody looks at it; and for how many it hangs at the least: from then on that is taken down first which nobody has looked at for the longest. */
+const KEPT = 24, HANGS = 4;
+/** What share of all that a frame looks at is not there where one sees another place altogether. */
+const NEW = 0.3;
 /** How much finer than a pixel is wide they are looked at, as a share of it, while there is room for all pages of it, and how much coarser at the most where there is not. */
-const FINEST = 0.4, COARSEST = 8;
+const FINEST = Math.fround(0.4), COARSEST = 8;
 /** How many of the squares may be looked at in one frame; how many should be, whenever it is told how fine all is; and when there is room for more. The others are for what comes and what goes. */
 const FULL = 0.9, GOOD = 0.75, ROOMY = 0.6;
 /** For how many frames it stays as fine as it is: what a frame looks at is known some frames later. */
@@ -93,7 +100,7 @@ export function isWhole(bytes) {
 }
 
 /** Pages that lie no further apart in a file than so many bytes are read at once, some at a time. */
-const APART = 1 << 14, AT_ONCE = globalThis.TUNE?.atOnce ?? 16;
+const APART = 1 << 14, AT_ONCE = 64;
 /** A thread that reads files, so that nothing of it is on the one that draws: a part of a file at an address, or of a `Blob`. */
 const HAND = `onmessage = async ({data: {id, from, begins, ends}}) => {
   try {
@@ -199,10 +206,7 @@ const told = square => { const own = square % ACROSS ** 2; return Math.floor(squ
  * buffers that say where each page hangs and which are asked for. `how` says how they are laid out there.
  */
 export function createGallery(device, {hang: hang_, how, wall, squares: many, source}) {
-  const TUNE = globalThis.TUNE ?? {}, hang = {...hang_, ...TUNE.hang};
-  const timed = device.features.has('timestamp-query'), set = timed && device.createQuerySet({type: 'timestamp', count: 2}), out = timed && device.createBuffer({size: 16, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC});
-  const stages = [];
-  globalThis.HUNG = [];
+  const hang = {...hang_, ...globalThis.TUNE?.hang};
   const usage = GPUBufferUsage, {pictures} = source, level = [], above = [];
   // Which page has the same places half as fine: where one is not to be had, that one is of use in its stead.
   for (const {pages, large, first} of pictures) {
@@ -214,7 +218,9 @@ export function createGallery(device, {hang: hang_, how, wall, squares: many, so
     }
   }
   const hangs = new Uint32Array(level.length).fill(NOBODY), seen = new Uint32Array(level.length), coming = new Uint8Array(level.length), torn = new Uint8Array(level.length);
-  const squares = new Uint32Array(Math.ceil(many / ACROSS ** 2) * ACROSS ** 2).fill(NOBODY), lost = [], waits = [];
+  const squares = new Uint32Array(Math.ceil(many / ACROSS ** 2) * ACROSS ** 2).fill(NOBODY), idle = new Float64Array(squares.length), lost = [], waits = [];
+  // What the last frame lacked of which that is known, by how fine it is.
+  const lacked = Array.from({length: Math.max(0, ...pictures.map(({large}) => large)) + 1}, () => []);
   const buffer = (label, size, own) => device.createBuffer({label, size, usage: own | usage.COPY_DST});
   const arrived = buffer('arrived', 4 * hang.words, usage.STORAGE), planes = buffer('planes', 4 * hang.planes * hang.together, usage.STORAGE);
   const group = (layout, held) => device.createBindGroup({label: 'hang', layout, entries: held.map((buffer, binding) => ({binding, resource: {buffer}}))});
@@ -224,21 +230,26 @@ export function createGallery(device, {hang: hang_, how, wall, squares: many, so
     return own;
   });
   const turns = firsts.map(own => group(wall.open.group, [arrived, planes, wall.leaves, own])), lay = group(wall.lay.group, [planes, wall.laid]);
-  const table = new Uint32Array(hang.table * (hang.most + 1));
+  // All that comes in a frame is put together here, and written at once: a hundred times a little takes this thread ten times as long.
+  const load = new Uint32Array(hang.words), loaded = new Uint8Array(load.buffer), table = load.subarray(0, hang.table * (hang.most + 1));
   const looks = Array.from({length: 3}, () => ({buffer: device.createBuffer({label: 'what is looked at', size: wall.asked.size, usage: usage.MAP_READ | usage.COPY_DST}), state: 'free', count: 0}));
   // How many pages the last frame looked at of which that is known, and which one that was.
   let away = 0, lacking = 0, looked = 0, heard = 0, crowded = false, finer = FINEST, since = 0, gone = false;
+  // Which frame it is; how many may be on their way, by how long those took that came; and whether one sees another place than before.
+  let frame = 0, coming_ = COMING.first, elsewhere = false;
   // As fine as all may be told, and for how many frames that stays so; as fine as it was when there last was room for a while; and how many pages
   // were looked at then.
-  let least = FINEST, patience = TRIED, good = 0, calm = null;
+  let least = FINEST, patience = TRIED, good = 0, calm = null, moved = 0;
 
-  const isIdle = (which, count) => seen[which] + KEPT < count;
+  const isIdle = (which, long) => seen[which] + long < heard;
   function ask(which) {
+    const asked = frame;
     coming[which] = 1;
     away++;
     Promise.resolve().then(() => source.page(which)).then(page => {
       if (gone) return;
       if (!isWhole(page)) throw new Error('it is not whole');
+      coming_ = Math.min(Math.max(coming_ + (frame - asked <= COMING.within ? 1 : -1), COMING.least), COMING.most);
       waits.push([which, page]);
     }).catch(error => {
       // It is not asked for again: what is coarser stays in its place.
@@ -255,25 +266,36 @@ export function createGallery(device, {hang: hang_, how, wall, squares: many, so
 
   /** What a frame said that it looked at: the coarser first, for there are few of them, and they are of use to many. */
   function hear({buffer, count}) {
-    const told = new Uint32Array(buffer.getMappedRange()), lacked = new Set();
+    const told = new Uint32Array(buffer.getMappedRange());
     let all = 0;
-    told.forEach((left, word) => {
+    lacking = 0;
+    for (const own of lacked) own.length = 0;
+    for (let word = 0; word < told.length; word++) {
+      let left = told[word];
       while (left) {
-        let which = 32 * word + bits(left & -left);
+        const own = 32 * word + bits(left & -left);
         left &= left - 1;
-        if (which >= hangs.length) continue;
+        if (own >= hangs.length) continue;
+        let which = own;
         while (torn[which] && above[which] !== which) which = above[which];
         all++;
-        seen[which] = Math.max(seen[which], count);
-        if (hangs[which] === NOBODY && !torn[which]) lacked.add(which);
+        if (seen[which] < count) seen[which] = count;
+        if (hangs[which] !== NOBODY || torn[which]) continue;
+        const some = lacked[level[which]];
+        // Several that are torn may have the same one in their stead.
+        if (which !== own && some.includes(which)) continue;
+        some.push(which);
+        lacking++;
       }
-    });
-    lacking = lacked.size;
+    }
+    // Another place, and not the same one that is looked at as finely as it was not before.
+    const other = lacking > NEW * all;
+    if (other && !elsewhere && (heard > since || !heard)) moved = 2;
+    elsewhere = other;
     // They may come back in another order than they went.
     if (count >= heard) [looked, heard] = [all, count];
-    const wanted = [...lacked].sort((a, b) => level[b] - level[a] || a - b);
-    for (const which of wanted) {
-      if (away + waits.length >= COMING) break;
+    for (let own = lacked.length - 1; own >= 0; own--) for (const which of lacked[own]) {
+      if (away + waits.length >= coming_) return;
       if (!coming[which]) ask(which);
     }
   }
@@ -291,7 +313,13 @@ export function createGallery(device, {hang: hang_, how, wall, squares: many, so
     if (calm !== null && Math.abs(looked - calm) > calm / 4 + 16) [least, calm, patience, good] = [FINEST, looked, TRIED, 0];
     if (count - since > patience) least = FINEST;
     let next = finer;
-    if (crowded && (full || tried)) {
+    if (moved && heard > since) {
+      // Another place: how many pages it has is known by the first frame that looks at it, and about how many there are if it is told more
+      // coarsely or more finely; and by the next one whether that is so.
+      moved--;
+      [least, patience, good] = [FINEST, TRIED, 0];
+      if (share > FULL || share < ROOMY) next = finer * Math.sqrt(share / GOOD);
+    } else if (crowded && (full || tried)) {
       patience = Math.min(2 * patience, PATIENCE);
       if (good > finer) least = next = good;
       else [least, next] = [1.1 * finer, finer * Math.sqrt(Math.max(share, 1.2 * GOOD) / GOOD)];
@@ -301,11 +329,14 @@ export function createGallery(device, {hang: hang_, how, wall, squares: many, so
     [finer, since, calm] = [next, count, null];
   }
 
-  /** The squares that are free, or that nobody has looked at for a while, those last that are of the least use. */
-  function freeOf(count) {
-    const last = square => squares[square] === NOBODY ? 0 : seen[squares[square]], free = [];
-    squares.forEach((own, square) => { if (own === NOBODY || isIdle(own, count)) free.push(square); });
-    return free.sort((a, b) => last(b) - last(a) || b - a);
+  /** The squares that are free, or that nobody has looked at for a while, those first that are of the least use: each as a number that is less the longer that is. */
+  function freeOf() {
+    let many = 0;
+    for (let square = 0; square < squares.length; square++) {
+      const own = squares[square];
+      if (own === NOBODY || isIdle(own, HANGS)) idle[many++] = (own === NOBODY ? 0 : seen[own] + 1) * squares.length + square;
+    }
+    return idle.subarray(0, many).sort();
   }
 
   return {
@@ -315,27 +346,27 @@ export function createGallery(device, {hang: hang_, how, wall, squares: many, so
     told: () => ({hanging: squares.reduce((sum, own) => sum + (own !== NOBODY), 0), waiting: away + waits.length, lacking, coarser: finer / FINEST}),
     /** Hangs what has come: some pages at once are opened by a program, laid out by another one, and copied from there to their squares. */
     hang(encoder, common, count) {
+      frame = count;
       for (const look of looks) if (look.state === 'written') {
         // The frame that wrote it is on its way by now.
         look.state = 'mapped';
         look.buffer.mapAsync(GPUMapMode.READ).then(() => { hear(look); look.buffer.unmap(); look.state = 'free'; }, () => {});
       }
-      const to = [], loads = [];
-      let at = table.length, free = null;
-      const room = TUNE.carry === 'ring' ? stages.find(own => own.mapped) ?? (stages.length < 4 ? (stages.push({buffer: device.createBuffer({size: 4 * hang.words, usage: GPUBufferUsage.MAP_WRITE | GPUBufferUsage.COPY_SRC, mappedAtCreation: true}), mapped: true}), stages.at(-1)) : null) : null;
-      if (TUNE.carry === 'ring' && !room) { crowded = false; return; }
+      const to = [];
+      let at = table.length, free = null, taken = 0;
       crowded = false;
       while (waits.length && to.length < hang.most) {
         const [which, page] = waits[0], ends = at + page.length / 4;
         // Nobody has looked at it since it was asked for, or since all is told more coarsely: another one is of more use.
-        if (isIdle(which, count) || heard > since && seen[which] <= since) {
+        if (isIdle(which, KEPT) || heard > since && seen[which] <= since) {
           coming[which] = 0;
           waits.shift();
           continue;
         }
         if (ends > hang.words) break;
-        const square = (free ??= freeOf(count)).pop();
-        if (square === undefined) { crowded = true; break; }
+        free ??= freeOf();
+        if (taken === free.length) { crowded = true; break; }
+        const square = free[taken++] % squares.length;
         waits.shift();
         const old = squares[square];
         if (old !== NOBODY) hangs[old] = NOBODY;
@@ -343,7 +374,7 @@ export function createGallery(device, {hang: hang_, how, wall, squares: many, so
         hangs[which] = square;
         coming[which] = 0;
         seen[which] = Math.max(seen[which], count);
-        if (TUNE.carry) loads.push([at, page]); else device.queue.writeBuffer(arrived, 4 * at, page.buffer, page.byteOffset, page.length);
+        loaded.set(page, 4 * at);
         table.set([at, ends, which, told(square), old], hang.table * to.length);
         at = ends;
         to.push(square);
@@ -352,24 +383,9 @@ export function createGallery(device, {hang: hang_, how, wall, squares: many, so
       if (!to.length) return;
       // One that begins nowhere comes last.
       table.fill(0, hang.table * to.length, hang.table * (to.length + 1));
-      if (TUNE.carry === 'once') {
-        const began = performance.now(), all = globalThis.SCRATCH ??= new Uint8Array(4 * hang.words);
-        all.set(new Uint8Array(table.buffer, 0, 4 * hang.table * (to.length + 1)));
-        for (const [first, page] of loads) all.set(page, 4 * first);
-        device.queue.writeBuffer(arrived, 0, all, 0, 4 * at);
-        globalThis.CARRIED = (globalThis.CARRIED ?? 0) + performance.now() - began;
-      } else if (TUNE.carry) {
-        const began = performance.now(), own = room?.buffer ?? device.createBuffer({size: 4 * at, usage: GPUBufferUsage.MAP_WRITE | GPUBufferUsage.COPY_SRC, mappedAtCreation: true}), all = new Uint8Array(own.getMappedRange(0, 4 * at));
-        all.set(new Uint8Array(table.buffer, 0, 4 * hang.table * (to.length + 1)));
-        for (const [first, page] of loads) all.set(page, 4 * first);
-        own.unmap();
-        encoder.copyBufferToBuffer(own, 0, arrived, 0, 4 * at);
-        if (room) { room.mapped = false; queueMicrotask(() => own.mapAsync(GPUMapMode.WRITE).then(() => { room.mapped = true; }, () => {})); } else queueMicrotask(() => own.destroy());
-        globalThis.CARRIED = (globalThis.CARRIED ?? 0) + performance.now() - began;
-      } else device.queue.writeBuffer(arrived, 0, table, 0, hang.table * (to.length + 1));
-      const last = Math.ceil(to.length / hang.together) - 1;
+      device.queue.writeBuffer(arrived, 0, load, 0, at);
       for (let first = 0; first < to.length; first += hang.together) {
-        const some = to.slice(first, first + hang.together), pass = encoder.beginComputePass({label: 'pictures, hang', ...timed && {timestampWrites: {querySet: set, ...first === 0 && {beginningOfPassWriteIndex: 0}, ...first / hang.together === last && {endOfPassWriteIndex: 1}}}});
+        const some = to.slice(first, first + hang.together), pass = encoder.beginComputePass({label: 'pictures, hang'});
         pass.setBindGroup(0, common);
         pass.setPipeline(wall.open.pipeline);
         pass.setBindGroup(1, turns[first / hang.together]);
@@ -384,16 +400,10 @@ export function createGallery(device, {hang: hang_, how, wall, squares: many, so
             {texture: wall.sheets[sheet], origin: [x * wide, y * wide, layer]}, [wide, wide]);
         });
       }
-      if (timed) {
-        const back = device.createBuffer({size: 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST}), many = to.length, bytes = 4 * at;
-        encoder.resolveQuerySet(set, 0, 2, out, 0);
-        encoder.copyBufferToBuffer(out, 0, back, 0, 16);
-        queueMicrotask(() => back.mapAsync(GPUMapMode.READ).then(() => { const [a, b] = new BigUint64Array(back.getMappedRange()); globalThis.HUNG.push([many, bytes, Number(b - a) / 1e6]); back.destroy(); }, () => {}));
-      }
     },
     /** What this frame looks at is sent back, if one of those that carry it is here. */
     look(encoder, count) {
-      globalThis.PEEK = () => ({away, waits: waits.length, lacking, looked, finer: finer / FINEST, crowded});
+      globalThis.PEEK = () => ({away, waits: waits.length, lacking, looked, finer: finer / FINEST, crowded, window: coming_});
       const own = looks.find(({state}) => state === 'free');
       if (!own) return;
       encoder.copyBufferToBuffer(wall.asked, 0, own.buffer, 0, wall.asked.size);
