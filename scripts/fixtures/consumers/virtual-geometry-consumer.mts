@@ -21,12 +21,15 @@ assert.throws(() => readClusters(file().subarray(0, 100)), /not as long as it sa
 // A device that keeps what it was asked for, by the names of WebGPU.
 Object.assign(globalThis, {GPUBufferUsage: {STORAGE: 128, COPY_DST: 8, COPY_SRC: 4, INDEX: 16, INDIRECT: 256, UNIFORM: 64, MAP_READ: 1}, GPUMapMode: {READ: 1},
   GPUShaderStage: {VERTEX: 1, FRAGMENT: 2, COMPUTE: 4}, GPUTextureUsage: {RENDER_ATTACHMENT: 16, TEXTURE_BINDING: 4, COPY_SRC: 1}});
-const asked: string[] = [], alive = new Set<string>();
+const asked: string[] = [], alive = new Set<string>(), written = new Map<string, ArrayBuffer>();
 const held = (label: string, size = 0) => { alive.add(label); return {label, size, destroy() { alive.delete(label); }, createView: () => ({}), mapAsync: async () => {}, getMappedRange: () => new ArrayBuffer(size)}; };
 const pass = (label: string) => ({setPipeline() {}, setBindGroup() {}, setIndexBuffer() {}, dispatchWorkgroups(x: number, y = 1) { asked.push(`${label}: ${x} × ${y}`); }, dispatchWorkgroupsIndirect() {}, drawIndexedIndirect() { asked.push(label); }, draw(corners: number) { asked.push(`${label}: ${corners}`); }, end() {}});
 const encoder = {beginRenderPass: ({label}: {label: string}) => pass(label), beginComputePass: ({label}: {label: string}) => pass(label), copyBufferToBuffer() {}, finish: () => ({})};
 const device = {
-  queue: {writeBuffer() {}, submit() {}}, createBuffer: ({label, size}: {label: string, size: number}) => held(label ?? 'copy', size), createTexture: ({label}: {label: string}) => held(label),
+  queue: {writeBuffer(target: {label: string}, _offset: number, data: ArrayBuffer | ArrayBufferView) {
+    const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    written.set(target.label, bytes.slice().buffer);
+  }, submit(_buffers?: unknown[]) {}}, createBuffer: ({label, size}: {label: string, size: number}) => held(label ?? 'copy', size), createTexture: ({label}: {label: string}) => held(label),
   createSampler: () => ({}), createShaderModule: ({code}: {code: string}) => { assert.match(code, /@group\(0\) @binding\(0\) var<uniform> view: View;/); return {}; }, createCommandEncoder: () => encoder,
   createBindGroupLayout: () => ({}), createPipelineLayout: () => ({}), createBindGroup: () => ({}), createRenderPipelineAsync: async () => ({}), createComputePipelineAsync: async () => ({}),
 };
@@ -38,6 +41,7 @@ const torch: Lamp = {position: [1, 2, 1], color: [1, .8, .5], intensity: 4, dist
 drawing.make([slate]); drawing.stand(things); drawing.shine([torch, {position: [0, 3, 0]}]);
 const lights: Lights = {sun: [0, 1, 0, 0], sunlight: [2, 2, 2, 0], above: [.4, .5, .7, 0], below: [.2, .2, .2, 0]}, view: View = {...lights, ...virtualView({eye: [0, 1, 5], at: [0, 0, 0]}, 640, 360)};
 drawing.draw(encoder, view, {});
+device.queue.submit([encoder.finish()]);
 // 70 things in groups of 64; what is drawn; its depths in boxes of 32 pixels, then of 1024; what was hidden; which pages of the shadows
 // of a sun and a torch a pixel looks at, and what stands in their light; the light of a screen, and what is shown of it with what is
 // known from before.
@@ -46,6 +50,19 @@ assert.deepEqual(asked, ['choose: 2 × 1', 'draw', 'pyramid: 20 × 12', 'pyramid
   'shadow, choose: 2 × 12', 'shadow, choose: 2 × 2', 'shade: 3', 'steady: 3']);
 const told: Told = await drawing.tell();
 assert.deepEqual([told.visible, told.triangles, told.short], [[0, 0], [0, 0], []]);
+// First thing has moved in the host buffer: compare the previous matrix to the last encoded frame, not the last stand.
+const pose = (x: number) => things.map((thing, k) => k ? thing : {...thing, rows: [1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0]});
+const pair = () => { const f = new Float32Array(written.get('things')!); return [f[3], f[15]]; };
+const flags = () => new Uint32Array(written.get('view')!)[40];
+const frame = () => { drawing.draw(encoder, view, {}); device.queue.submit([encoder.finish()]); };
+drawing.stand(pose(1)); drawing.stand(pose(1)); assert.deepEqual(pair(), [1, 0]); frame(); assert.equal(flags() & 8, 0);
+drawing.stand(pose(2)); drawing.stand(pose(3)); assert.deepEqual(pair(), [3, 1]); frame(); assert.equal(flags() & 8, 0);
+drawing.stand(pose(4)); assert.deepEqual(pair(), [4, 3]);
+assert.throws(() => drawing.stand(Array(2 ** 17 + 1).fill(things[0])), /no room/);
+assert.deepEqual(pair(), [4, 3]); frame(); assert.equal(flags() & 8, 0);
+frame(); assert.deepEqual(pair(), [4, 4]);
+// A changed identity/list size must stay conservative, even if restored before a draw.
+drawing.stand(pose(5).slice(1)); drawing.stand(pose(6)); frame(); assert.equal(flags() & 8, 8);
 drawing.dispose();
 assert.deepEqual([...alive].filter(label => label !== 'copy'), [], 'nothing is kept');
 console.log('Virtual geometry consumer: a file was read, and a frame of 70 things in the light of a sun and a torch was asked of a device in ' + asked.length + ' steps.');

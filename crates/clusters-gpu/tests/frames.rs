@@ -1022,6 +1022,22 @@ fn a_shadow_goes_with_what_casts_it_and_is_drawn_again_nowhere_else() {
         let anew = other.whole(view);
         assert!(moved.colour == anew.colour, "at {k}");
     }
+    // Several declarations can precede one draw. Keep the original single-stand tests above.
+    let mut previous = stage.whole(view);
+    for (middle, end) in [(60., 60.), (11., 25.)] {
+        stand(&mut stage, middle);
+        stand(&mut stage, end);
+        let moved = stage.whole(view);
+        let mut other = Stage::new(&files, size, Rooms::default()).expect("the same device");
+        stand(&mut other, end);
+        let cold = other.whole(view);
+        assert!(cold.colour != previous.colour, "the move must be visible");
+        assert!(
+            moved.colour == cold.colour,
+            "after undrawn {middle}, at {end}"
+        );
+        previous = moved;
+    }
     // It has come to rest, without anybody telling so.
     assert_eq!(stage.whole(view).shadow, [0; 2]);
     // The eye goes on, and has most of what it needs.
@@ -1932,6 +1948,27 @@ fn the_shadows_of_lamps_go_with_them_and_with_what_moves() {
         );
         assert_eq!(stage.whole(view).shadow, [0; 2]);
     }
+    // Do not move any lamp: the only change is the sequence of thing declarations.
+    let mut previous = stage.whole(view);
+    for (middle, end) in [(1., 1.), (40., 8.)] {
+        stage
+            .drawing
+            .stand(&stage.device, &stage.queue, &things(middle));
+        stage
+            .drawing
+            .stand(&stage.device, &stage.queue, &things(end));
+        let moved = stage.whole(view);
+        let mut other = Stage::new(&files, size, Rooms::default()).expect("the same device");
+        tell(&mut other, end, 3.);
+        let cold = other.whole(view);
+        assert!(cold.colour != previous.colour, "the move must be visible");
+        assert!(
+            moved.colour == cold.colour,
+            "after undrawn {middle}, at {end}"
+        );
+        previous = moved;
+    }
+    assert_eq!(stage.whole(view).shadow, [0; 2]);
 }
 
 #[test]
