@@ -507,3 +507,29 @@ impl Dice {
         a + (b - a) * self.next()
     }
 }
+
+/// Patches of all sizes, from 128 texels down to one, each size as strong as `strong` says of it and one going over into the next, around a
+/// half: with all of them alike it is as what a camera sees (Field 1987). It goes on where it ends.
+pub fn patches([wide, high]: [u32; 2], dice: &mut Dice, strong: impl Fn(u32) -> f32) -> Vec<f32> {
+    let mut all = vec![0.5; (wide * high) as usize];
+    for step in (0..8).map(|k| 1 << k) {
+        let [w, h] = [wide, high].map(|side: u32| (side / step).max(1));
+        let own: Vec<f32> = (0..w * h).map(|_| dice.between(-0.5, 0.5)).collect();
+        let by = strong(step);
+        for (k, to) in all.iter_mut().enumerate() {
+            let at = [k as u32 % wide, k as u32 / wide];
+            let [u, v] = at.map(|x| x / step);
+            let [s, t] = at.map(|x| (x % step) as f32 / step as f32);
+            let one = |a: u32, b: u32| own[((v + b) % h * w + (u + a) % w) as usize];
+            let row = |b: u32| one(0, b) * (1. - s) + one(1, b) * s;
+            *to += by * (row(0) * (1. - t) + row(1) * t);
+        }
+    }
+    all
+}
+/// Three of them as the bytes of a map.
+pub fn three(maps: [&[f32]; 3]) -> Vec<[u8; 3]> {
+    (0..maps[0].len())
+        .map(|k| maps.map(|map| (map[k].clamp(0., 1.) * 255. + 0.5) as u8))
+        .collect()
+}

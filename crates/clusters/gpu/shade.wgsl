@@ -48,19 +48,22 @@ fn chance(k: u32) -> vec3<f32> {
   return vec3<f32>(vec3<u32>(h, h >> 8u, h >> 16u) & vec3<u32>(255u)) / 255.0;
 }
 
-// The corners of the triangle that is seen, one to a column: x, y and w on the screen, and how it is lit there. They are told
+// The corners of the triangle that is seen, one to a column: x, y and w on the screen, and where they are in the world. They are told
 // one by one, here and wherever a pixel looks at several things: a loop that nobody can undo keeps them in memory, and takes ten times
 // as long.
 struct Face {
   clip: mat3x3<f32>,
+  world: mat3x3<f32>,
   normal: mat3x3<f32>,
   agree: vec3<f32>,
+  // Where they are in the surface itself.
+  own: mat3x3<f32>,
 }
 struct Corner {
   clip: vec3<f32>,
+  world: vec3<f32>,
   normal: vec3<f32>,
   agree: f32,
-  // Where it is in the surface itself.
   own: vec3<f32>,
 }
 fn corner_told(it: Drawn, step: f32, rows: mat3x4<f32>, front: mat3x4<f32>, across: mat3x3<f32>, first: u32, looks: u32, v: u32) -> Corner {
@@ -68,13 +71,13 @@ fn corner_told(it: Drawn, step: f32, rows: mat3x4<f32>, front: mat3x4<f32>, acro
   let own = spot * step;
   let look = first + v * looks;
   let agree = select(words[look] >> 22u, words[look + 1u] >> 24u, looks == 2u) & 255u;
-  return Corner(vec4<f32>(spot, 1.0) * front, normalize(across * unfolded(words[look])), f32(agree) / 255.0, own);
+  return Corner(vec4<f32>(spot, 1.0) * front, put(rows, own), normalize(across * unfolded(words[look])), f32(agree) / 255.0, own);
 }
 // The share that each corner has in a place of the screen, from where they are around it.
-fn shares(clip: mat3x3<f32>, at: vec2<f32>) -> vec3<f32> {
-  let a = clip[0].xy - at * clip[0].z;
-  let b = clip[1].xy - at * clip[1].z;
-  let c = clip[2].xy - at * clip[2].z;
+fn shares(face: Face, at: vec2<f32>) -> vec3<f32> {
+  let a = face.clip[0].xy - at * face.clip[0].z;
+  let b = face.clip[1].xy - at * face.clip[1].z;
+  let c = face.clip[2].xy - at * face.clip[2].z;
   let part = vec3<f32>(b.x * c.y - b.y * c.x, c.x * a.y - c.y * a.x, a.x * b.y - a.y * b.x);
   return part / (part.x + part.y + part.z);
 }
@@ -165,9 +168,13 @@ fn weighed(above: vec4<f32>, weight: vec4<f32>, slack: vec4<f32>) -> vec3<f32> {
   let dark = select(vec4<f32>(0.0), weight, above > slack);
   return vec3<f32>(dot(weight - dark, vec4<f32>(1.0)), dot(dark, vec4<f32>(1.0)), dot(dark, above));
 }
-fn all_of(it: Sixteen, slack: f32) -> vec3<f32> {
-  return weighed(above_of(it, 0u), weight_of(it, 0u), vec4<f32>(slack)) + weighed(above_of(it, 1u), weight_of(it, 1u), vec4<f32>(slack))
-    + weighed(above_of(it, 2u), weight_of(it, 2u), vec4<f32>(slack)) + weighed(above_of(it, 3u), weight_of(it, 3u), vec4<f32>(slack));
+fn all_of(it: Sixteen, above: mat4x4<f32>, slack: f32) -> vec3<f32> {
+  return weighed(above[0], weight_of(it, 0u), vec4<f32>(slack)) + weighed(above[1], weight_of(it, 1u), vec4<f32>(slack))
+    + weighed(above[2], weight_of(it, 2u), vec4<f32>(slack)) + weighed(above[3], weight_of(it, 3u), vec4<f32>(slack));
+}
+// Most places have nothing above them that could be in the way, and that is all there is to know of them.
+fn are_all_under(above: mat4x4<f32>, slack: f32) -> bool {
+  return all(max(max(above[0], above[1]), max(above[2], above[3])) <= vec4<f32>(slack));
 }
 
 // The share that each corner of the triangle has at the first of the texels, and by how much more for each to the right and down.
@@ -202,11 +209,11 @@ fn some_of(above: vec4<f32>, it: Sixteen, k: u32, counts: u32, loose: u32, exact
 // out on top of it, and the wall does not. So if none that lies on the triangle is in the light, the others count only as a piece of
 // the same surface: where they lie in its plane, two by two and not along a line, where another one comes through it. In a corner that
 // no texel lies on its neighbours are as good as it is, unless the light only grazes it.
-fn beside_an_edge(it: Sixteen, own: Reach, grazed: bool, exact: f32, slack: f32) -> vec3<f32> {
-  let a = above_of(it, 0u);
-  let b = above_of(it, 1u);
-  let c = above_of(it, 2u);
-  let d = above_of(it, 3u);
+fn beside_an_edge(it: Sixteen, above: mat4x4<f32>, own: Reach, grazed: bool, exact: f32, slack: f32) -> vec3<f32> {
+  let a = above[0];
+  let b = above[1];
+  let c = above[2];
+  let d = above[3];
   let marks = marks_of(a, own, exact, 0u) | marks_of(b, own, exact, 1u) | marks_of(c, own, exact, 2u) | marks_of(d, own, exact, 3u);
   let lit = (marks.x & marks.y) != 0u || (marks.x == 0u && !grazed);
   let others = marks.z & ~marks.x;
@@ -250,12 +257,17 @@ fn looked_at(sun: Sun, level: u32, spot: Spot, own: Own) -> vec4<f32> {
   let it = sixteen(held - 1u, first, false, place - first, spot.high, spot.slope * texel);
   let exact = slack_of(texel, own.rough) * spot.steep;
   let slack = 1.5 * texel * spot.steep;
-  if (is_edged(own, texel, spot.steep)) {
+  let above = mat4x4<f32>(above_of(it, 0u), above_of(it, 1u), above_of(it, 2u), above_of(it, 3u));
+  let edged = is_edged(own, texel, spot.steep);
+  if (are_all_under(above, exact) && !(edged && spot.steep > 12.5)) {
+    return vec4<f32>(1.0, 0.0, 0.0, 1.0);
+  }
+  if (edged) {
     let more = more_of(own.world);
     let reach = reach_of(share_of(own, more), (sun.right + sun.toward * spot.slope.x) * texel * more, (sun.up + sun.toward * spot.slope.y) * texel * more, it.part);
-    return vec4<f32>(beside_an_edge(it, reach, spot.steep > 12.5, exact, slack), 1.0);
+    return vec4<f32>(beside_an_edge(it, above, reach, spot.steep > 12.5, exact, slack), 1.0);
   }
-  return vec4<f32>(all_of(it, select(slack, exact, own.narrow >= LARGE * texel)), 1.0);
+  return vec4<f32>(all_of(it, above, select(slack, exact, own.narrow >= LARGE * texel)), 1.0);
 }
 
 // How much of the sun gets to a pixel, past all that stands in its way.
@@ -334,7 +346,12 @@ fn looked_at_by(nook: Nook, level: u32, way: vec3<f32>, own: Own) -> vec4<f32> {
   let texel = 2.0 * nook.at.z / wide;
   let exact = nook.near * nook.near * slack_of(texel, own.rough) * nook.steep;
   let slack = nook.near * nook.near * 1.5 * texel * nook.steep;
-  if (is_edged(own, texel, nook.steep)) {
+  let above = mat4x4<f32>(above_of(it, 0u), above_of(it, 1u), above_of(it, 2u), above_of(it, 3u));
+  let edged = is_edged(own, texel, nook.steep);
+  if (are_all_under(above, exact) && !(edged && nook.steep > 12.5)) {
+    return vec4<f32>(1.0, 0.0, 0.0, 1.0);
+  }
+  if (edged) {
     // On the face of the cube a share, divided by how far, goes with x and y as straight as one divided by how far does.
     let more = more_of(own.world);
     let share = share_of(own, more);
@@ -343,9 +360,9 @@ fn looked_at_by(nook: Nook, level: u32, way: vec3<f32>, own: Own) -> vec4<f32> {
     let b = on_face(nook.face, more[1]).xy + rest.y * nook.plane;
     let c = on_face(nook.face, more[2]).xy + rest.z * nook.plane;
     let reach = reach_of(share / nook.at.z, vec3<f32>(a.x, b.x, c.x) * 2.0 / wide, vec3<f32>(a.y, b.y, c.y) * 2.0 / wide, it.part);
-    return vec4<f32>(beside_an_edge(it, reach, nook.steep > 12.5, exact, slack), 1.0);
+    return vec4<f32>(beside_an_edge(it, above, reach, nook.steep > 12.5, exact, slack), 1.0);
   }
-  return vec4<f32>(all_of(it, select(slack, exact, own.narrow >= LARGE * texel)), 1.0);
+  return vec4<f32>(all_of(it, above, select(slack, exact, own.narrow >= LARGE * texel)), 1.0);
 }
 
 // How much of a lamp gets to a pixel, past all that stands in its way. `way` leads there from the lamp, and `pixel` is how large a
@@ -462,45 +479,6 @@ fn gone(at: vec2<f32>, before: vec4<f32>) -> vec2<f32> {
   return (at - view.aside.xy) / vec2<f32>(view.size) - then_;
 }
 
-// The place of a pixel on the triangle that is seen there: where it is and how large the triangle is, for whoever looks past what stands
-// in its light.
-fn own_at(it: Drawn, mesh: Mesh, v: vec3<u32>, place: vec2<f32>) -> Own {
-  let rows = things[it.thing].now;
-  let front = fronts[it.thing];
-  let a = place_of(it, v.x);
-  let b = place_of(it, v.y);
-  let c = place_of(it, v.z);
-  let world = mat3x3<f32>(put(rows, a * mesh.step), put(rows, b * mesh.step), put(rows, c * mesh.step));
-  let part = shares(mat3x3<f32>(vec4<f32>(a, 1.0) * front, vec4<f32>(b, 1.0) * front, vec4<f32>(c, 1.0) * front), place);
-  return own_of(world, world * part, part, off_by(mesh.step, mesh.rough) * things[it.thing].scale);
-}
-
-// The lamps that may light a pixel, one after the other: which 32 of them, and those of these that are left.
-struct Turn {
-  part: u32,
-  w: u32,
-  bits: u32,
-}
-fn first_turn(part: u32) -> Turn {
-  return Turn(part, 0u, select(0u, lamps[part], lamp_count() > 0u));
-}
-// The next one, or `NO_LAMP`.
-const NO_LAMP = 0xffffffffu;
-fn next_lamp(turn: ptr<function, Turn>) -> u32 {
-  while ((*turn).bits == 0u) {
-    (*turn).w++;
-    if ((*turn).w * 32u >= lamp_count()) {
-      return NO_LAMP;
-    }
-    (*turn).bits = lamps[(*turn).part + (*turn).w];
-  }
-  let k = (*turn).w * 32u + countTrailingZeros((*turn).bits);
-  (*turn).bits &= (*turn).bits - 1u;
-  return k;
-}
-// How many lamps are looked at before what they light is.
-const TOGETHER = 32u;
-
 @fragment
 fn shade(@builtin(position) at: vec4<f32>) -> Told {
   let who = textureLoad(seen, vec2<u32>(at.xy), 0).x;
@@ -509,125 +487,110 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
   }
   let it = drawn[who >> 7u];
   let mesh = mesh_of(things[it.thing].mesh);
+  let rows = things[it.thing].now;
+  let front = fronts[it.thing];
+  // A normal goes with the planes that it is across, not with the ways along them.
+  let x = vec3<f32>(rows[0].x, rows[1].x, rows[2].x);
+  let y = vec3<f32>(rows[0].y, rows[1].y, rows[2].y);
+  let z = vec3<f32>(rows[0].z, rows[1].z, rows[2].z);
+  let across = mat3x3<f32>(cross(y, z), cross(z, x), cross(x, y));
+  let looks = select(1u, 2u, mesh.uv_step > 0.0);
+  let first = looks_of(it);
   let v = vec3<u32>(corner_of(it, who & 127u, 0u), corner_of(it, who & 127u, 1u), corner_of(it, who & 127u, 2u));
+  let a = corner_told(it, mesh.step, rows, front, across, first, looks, v.x);
+  let b = corner_told(it, mesh.step, rows, front, across, first, looks, v.y);
+  let c = corner_told(it, mesh.step, rows, front, across, first, looks, v.z);
+  let face = Face(mat3x3<f32>(a.clip, b.clip, c.clip), mat3x3<f32>(a.world, b.world, c.world), mat3x3<f32>(a.normal, b.normal, c.normal),
+    vec3<f32>(a.agree, b.agree, c.agree), mat3x3<f32>(a.own, b.own, c.own));
   let step = 2.0 / vec2<f32>(view.size);
   let place = at.xy * vec2<f32>(step.x, -step.y) + vec2<f32>(-1.0, 1.0);
-  let deep = textureLoad(depth, vec2<u32>(at.xy), 0);
-  // How much of each light gets there comes first, and what the surface makes of it after that. To look past what stands in the way takes
-  // more room than all else: while nothing else is known of a pixel, a graphics processor has many of them on their way at once.
-  var out: Told;
-  var turn = first_turn(select(0u, part_at(part_of(at.xy, deep)), lamp_count() > 0u));
-  for (var round = 0u; round < 32u; round++) {
-    let begun = turn;
-    var gets: array<u32, 8>;
-    var many = 0u;
-    {
-      let own = own_at(it, mesh, v, place);
-      if (round == 0u) {
-        out.lit = vec2<f32>(1.0, 0.0);
-        if (dot(own.across, view.sun.xyz) > 0.0 && (view.flags & BRIGHT) == 0u) {
-          out.lit = vec2<f32>(sunshine(at.xy, deep, own), select(0.0, 1.0, is_stirred(at.xy, deep)));
-        }
-      }
-      // Where the shadows of lamps are looked for is where they were asked for: from how deep it is.
-      let spot = spot_at(at.xy, deep);
-      while (many < TOGETHER && view.show == 0u) {
-        let k = next_lamp(&turn);
-        if (k == NO_LAMP) {
-          break;
-        }
+  let part = shares(face, place);
+  let point = face.world[0] * part.x + face.world[1] * part.y + face.world[2] * part.z;
+  let round_ = normal_at(face, part);
+  let own = face.own[0] * part.x + face.own[1] * part.y + face.own[2] * part.z;
+  let moved = gone(at.xy, view.before * vec4<f32>(put(things[it.thing].before, own), 1.0));
+  let eye = normalize(view.eye - point);
+  // By how much it turns from this pixel to those beside it, along the axes of the view.
+  let axes = mat3x3<f32>(normalize(vec3<f32>(view.clip[0].x, view.clip[1].x, view.clip[2].x)),
+    normalize(vec3<f32>(view.clip[0].y, view.clip[1].y, view.clip[2].y)), normalize(vec3<f32>(view.clip[0].w, view.clip[1].w, view.clip[2].w)));
+  let beside = beside_pixel(vec2<u32>(at.xy));
+  let part_x = shares(face, place + vec2<f32>(beside.x, 0.0));
+  let part_y = shares(face, place + vec2<f32>(0.0, beside.y));
+  let right = abs((normal_at(face, part_x) - round_) * axes);
+  let up = abs((normal_at(face, part_y) - round_) * axes);
+  let turns = max(right, up);
+  let plain = matters[things[it.thing].matter + (words[mesh.clusters + 16u * it.cluster + 14u] & 0xffffu)];
+  // What the picture that lies on it says of this place, if there is one.
+  var worn = Dressed(plain, vec3<f32>(0.0, 0.0, 1.0), 1.0, 1.0);
+  var normal = round_;
+  if (is_dressed(plain.sides) && looks == 2u) {
+    let at_a = corner_laid(it, mesh, v.x);
+    let at_b = corner_laid(it, mesh, v.y);
+    let at_c = corner_laid(it, mesh, v.z);
+    worn = dressed(plain, laid_at(mat3x2<f32>(at_a, at_b, at_c), part, part_x, part_y));
+    normal = leaning(round_, worn.lean, turned(rows, b.own - a.own), turned(rows, c.own - a.own), at_b - at_a, at_c - at_a);
+  }
+  let agree = clamp(dot(face.agree, part), 0.0, 1.0) * worn.agree;
+  let matter = worn.matter;
+  let told = surface_of(matter, normal, eye, max(turns.x, max(turns.y, turns.z)), agree);
+  var sky = mix(view.below.rgb, view.above.rgb, 0.5 * agree * normal.y + 0.5);
+  var mirrored = vec3<f32>(0.0);
+  if ((view.flags & BOUNCED) != 0u) {
+    let around = from_around(at.xy, point, normal, reflect(-eye, normal), sky);
+    sky = around.light;
+    mirrored = around.mirrored;
+  }
+  // What stands in the way of the light comes last, when all that tells of the triangle is of no more use but where its corners are.
+  let seen_as = own_of(face.world, point, part, off_by(mesh.step, mesh.rough) * things[it.thing].scale);
+  let slant = lit_by(normal, eye, view.sun.xyz, agree);
+  var lit = vec2<f32>(1.0, 0.0);
+  if (slant > 0.0 && (view.flags & BRIGHT) == 0u) {
+    let deep = textureLoad(depth, vec2<u32>(at.xy), 0);
+    lit = vec2<f32>(sunshine(at.xy, deep, seen_as), select(0.0, 1.0, is_stirred(at.xy, deep)));
+  }
+  if (view.show == 4u) {
+    return Told(vec4<f32>(sky / PI, 1.0), moved, lit);
+  }
+  if (view.show != 0u) {
+    let told = select(chance(select(who, it.cluster * 31u + it.thing, view.show == 1u)) * (0.35 + 0.65 * slant * lit.x), normal * 0.5 + 0.5, view.show == 3u);
+    return Told(vec4<f32>(decoded(told), 1.0), moved, lit);
+  }
+  var sum = reflected(told, view.sun.xyz, slant) * view.sunlight.rgb * slant * lit.x + (sky * told.ambient + mirrored / PI * told.shine) * worn.hollow + matter.emission;
+  if (lamp_count() > 0u) {
+    let deep = textureLoad(depth, vec2<u32>(at.xy), 0);
+    // Where the shadows are looked for is where they were asked for: from how deep it is.
+    let place = spot_at(at.xy, deep);
+    let part = part_at(part_of(at.xy, deep));
+    for (var w = 0u; w * 32u < lamp_count(); w++) {
+      var bits = lamps[part + w];
+      while (bits != 0u) {
+        let k = w * 32u + countTrailingZeros(bits);
+        bits &= bits - 1u;
         let lamp = lamp_of(k);
-        let way = spot - lamp.at;
-        var part = 1.0;
+        let way = place - lamp.at;
+        let far = length(way);
+        var share = sent(lamp, -way, far);
+        if (share <= 0.0) {
+          continue;
+        }
+        let to = -way / far;
+        let slant = lit_by(normal, eye, to, agree);
+        if (slant <= 0.0) {
+          continue;
+        }
         if ((lamp.flags & CASTS) != 0u && (view.flags & BRIGHT) == 0u) {
-          // What looks away from a lamp is in its own shadow, and what is beyond its reach in none.
-          part = 0.0;
-          if (dot(own.across, way) < 0.0 && sent(lamp, -way, length(way)) > 0.0) {
-            part = lamplight(k, lamp, way, own, pixel_at(deep));
+          // What looks away from a lamp is in its own shadow.
+          if (dot(seen_as.across, to) <= 0.0) {
+            continue;
+          }
+          share *= lamplight(k, lamp, way, seen_as, pixel_at(deep));
+          if (share <= 0.0) {
+            continue;
           }
         }
-        gets[many >> 2u] |= u32(part * 255.0 + 0.5) << (8u * (many & 3u));
-        many++;
+        sum += reflected(told, to, slant) * lamp.light * share * slant;
       }
-    }
-    if (round > 0u && many == 0u) {
-      break;
-    }
-    let rows = things[it.thing].now;
-    let front = fronts[it.thing];
-    // A normal goes with the planes that it is across, not with the ways along them.
-    let x = vec3<f32>(rows[0].x, rows[1].x, rows[2].x);
-    let y = vec3<f32>(rows[0].y, rows[1].y, rows[2].y);
-    let z = vec3<f32>(rows[0].z, rows[1].z, rows[2].z);
-    let across = mat3x3<f32>(cross(y, z), cross(z, x), cross(x, y));
-    let looks = select(1u, 2u, mesh.uv_step > 0.0);
-    let first = looks_of(it);
-    let a = corner_told(it, mesh.step, rows, front, across, first, looks, v.x);
-    let b = corner_told(it, mesh.step, rows, front, across, first, looks, v.y);
-    let c = corner_told(it, mesh.step, rows, front, across, first, looks, v.z);
-    let face = Face(mat3x3<f32>(a.clip, b.clip, c.clip), mat3x3<f32>(a.normal, b.normal, c.normal), vec3<f32>(a.agree, b.agree, c.agree));
-    let part = shares(face.clip, place);
-    let own = a.own * part.x + b.own * part.y + c.own * part.z;
-    let point = put(rows, own);
-    let round_ = normal_at(face, part);
-    let agree_ = clamp(dot(face.agree, part), 0.0, 1.0);
-    let eye = normalize(view.eye - point);
-    // By how much it turns from this pixel to those beside it, along the axes of the view.
-    let axes = mat3x3<f32>(normalize(vec3<f32>(view.clip[0].x, view.clip[1].x, view.clip[2].x)),
-      normalize(vec3<f32>(view.clip[0].y, view.clip[1].y, view.clip[2].y)), normalize(vec3<f32>(view.clip[0].w, view.clip[1].w, view.clip[2].w)));
-    let beside = beside_pixel(vec2<u32>(at.xy));
-    let part_x = shares(face.clip, place + vec2<f32>(beside.x, 0.0));
-    let part_y = shares(face.clip, place + vec2<f32>(0.0, beside.y));
-    let right = abs((normal_at(face, part_x) - round_) * axes);
-    let up = abs((normal_at(face, part_y) - round_) * axes);
-    let turns = max(right, up);
-    let plain = matters[things[it.thing].matter + (words[mesh.clusters + 16u * it.cluster + 14u] & 0xffffu)];
-    // What the picture that lies on it says of this place, if there is one.
-    var worn = Dressed(plain, vec3<f32>(0.0, 0.0, 1.0), 1.0, 1.0);
-    var normal = round_;
-    if (is_dressed(plain.sides) && looks == 2u) {
-      let at_a = corner_laid(it, mesh, v.x);
-      let at_b = corner_laid(it, mesh, v.y);
-      let at_c = corner_laid(it, mesh, v.z);
-      worn = dressed(plain, laid_at(mat3x2<f32>(at_a, at_b, at_c), part, part_x, part_y));
-      normal = leaning(round_, worn.lean, turned(rows, b.own - a.own), turned(rows, c.own - a.own), at_b - at_a, at_c - at_a);
-    }
-    let agree = agree_ * worn.agree;
-    let matter = worn.matter;
-    let told = surface_of(matter, normal, eye, max(turns.x, max(turns.y, turns.z)), agree);
-    if (round == 0u) {
-      out.moved = gone(at.xy, view.before * vec4<f32>(put(things[it.thing].before, own), 1.0));
-      let slant = lit_by(normal, eye, view.sun.xyz, agree);
-      var sky = mix(view.below.rgb, view.above.rgb, 0.5 * agree * normal.y + 0.5);
-      var mirrored = vec3<f32>(0.0);
-      if ((view.flags & BOUNCED) != 0u) {
-        let around = from_around(at.xy, point, normal, reflect(-eye, normal), sky);
-        sky = around.light;
-        mirrored = around.mirrored;
-      }
-      if (view.show != 0u) {
-        let shown = select(chance(select(who, it.cluster * 31u + it.thing, view.show == 1u)) * (0.35 + 0.65 * slant * out.lit.x), normal * 0.5 + 0.5, view.show == 3u);
-        out.light = vec4<f32>(select(decoded(shown), sky / PI, view.show == 4u), 1.0);
-        return out;
-      }
-      out.light = vec4<f32>(reflected(told, view.sun.xyz, slant) * view.sunlight.rgb * slant * out.lit.x + (sky * told.ambient + mirrored / PI * told.shine) * worn.hollow + matter.emission, 1.0);
-    }
-    let spot = spot_at(at.xy, deep);
-    var again = begun;
-    for (var k = 0u; k < many; k++) {
-      let lamp = lamp_of(next_lamp(&again));
-      let gets_there = f32((gets[k >> 2u] >> (8u * (k & 3u))) & 255u) / 255.0;
-      let way = spot - lamp.at;
-      let far = length(way);
-      let slant = lit_by(normal, eye, -way / far, agree);
-      if (gets_there > 0.0 && slant > 0.0) {
-        out.light += vec4<f32>(reflected(told, -way / far, slant) * lamp.light * (sent(lamp, -way, far) * gets_there * slant), 0.0);
-      }
-    }
-    if (many < TOGETHER) {
-      break;
     }
   }
-  out.light = vec4<f32>(past_fog(out.light.rgb, view.near / deep), 1.0);
-  return out;
+  return Told(vec4<f32>(past_fog(sum, view.near / textureLoad(depth, vec2<u32>(at.xy), 0)), 1.0), moved, lit);
 }

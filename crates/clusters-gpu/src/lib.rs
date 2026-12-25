@@ -1600,8 +1600,14 @@ fn matters(
                 panic!("there are {} pictures, and none of number {k}", all.len())
             })
         });
-        let told = picture.map_or([0; 2], |held| [held.first, pictures::sides(held)]);
-        for word in [told[0], told[1], 0] {
+        let told = picture.map_or([0; 3], |held| {
+            [
+                held.first,
+                pictures::sides(held),
+                u32::from_le_bytes(held.mean),
+            ]
+        });
+        for word in told {
             bytes.extend(word.to_le_bytes());
         }
     }

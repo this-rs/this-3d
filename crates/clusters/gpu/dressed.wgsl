@@ -35,6 +35,10 @@ fn dressed(plain: Matter, laid: Laid) -> Dressed {
     held = leaves[plain.leaf + spot.leaf];
   }
   if (held == 0u) {
+    // Nothing of it has come yet.
+    let mean = unpack4x8unorm(plain.mean);
+    out.matter.color *= decoded(mean.rgb);
+    out.matter.metal *= mean.a;
     return out;
   }
   // Four to a layer, two by two.

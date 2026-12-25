@@ -1,66 +1,33 @@
 //! Pictures that are cut into pages: each texel of each level is where it is said to be, and is the mean of what it stands for.
+mod support;
+
 use std::io::Cursor;
+use support::{Dice, patches, three};
 use this_3d_clusters::pictures::{
     Beyond, CutError, Index, NOOKS, OWN, Options, Picture, RIM, Refused, SHEETS, SMALL, Shelf,
     WIDE, Written, cut, opened,
 };
 
-/// Numbers by chance, that are the same each time.
-struct Dice(u64);
-impl Dice {
-    fn next(&mut self) -> f64 {
-        self.0 = self
-            .0
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        (self.0 >> 33) as f64 / (1_u64 << 31) as f64
-    }
-}
-/// Patches of all sizes, down to a texel: each as strong as the others, or, as a camera sees them, the smaller the weaker, and one going
-/// over into the next.
+/// Maps with patches of all sizes: each as strong as the others, or, `seen`, with next to nothing of a single texel, as from a camera.
 fn made(size: [u32; 2], beyond: [Beyond; 2], seed: u64, seen: bool) -> Picture {
     let mut dice = Dice(seed);
-    let many = (size[0] * size[1]) as usize;
-    let mut maps = [(); 9].map(|()| vec![0.5; many]);
-    for map in &mut maps {
-        for step in [1_u32, 2, 4, 8, 16, 32, 64] {
-            let [wide, high] = size.map(|side| side.div_ceil(step) + 1);
-            let own: Vec<f64> = (0..wide * high).map(|_| dice.next() - 0.5).collect();
-            let strong = if seen {
-                1.2 * (f64::from(step) / 64.).powf(0.9)
-            } else {
-                0.35
-            };
-            for (k, x) in map.iter_mut().enumerate() {
-                let at = [k as u32 % size[0], k as u32 / size[0]];
-                let [u, v] = at.map(|x| x / step);
-                let [s, t] = at.map(|x| {
-                    if seen {
-                        f64::from(x % step) / f64::from(step)
-                    } else {
-                        0.
-                    }
-                });
-                let one = |i: u32, j: u32| own[((v + j) * wide + u + i) as usize];
-                let row = |j: u32| one(0, j) * (1. - s) + one(1, j) * s;
-                *x += strong * (row(0) * (1. - t) + row(1) * t);
-            }
-        }
-    }
-    let three = |from: usize| -> Vec<[u8; 3]> {
-        (0..many)
-            .map(|k| [0, 1, 2].map(|i| (maps[from + i][k].clamp(0., 1.) * 255.) as u8))
-            .collect()
-    };
-    let mut bumps = three(3);
+    let maps = [(); 9].map(|()| {
+        patches(size, &mut dice, |step| match step {
+            1 if seen => 0.04,
+            2 if seen => 0.12,
+            _ => 0.35,
+        })
+    });
+    let map = |k: usize| three([&maps[k], &maps[k + 1], &maps[k + 2]]);
+    let mut bumps = map(3);
     // What leans out of it, and not into it.
     bumps.iter_mut().for_each(|n| n[2] = 128 + n[2] / 2);
     Picture {
         size,
         beyond,
-        color: three(0),
+        color: map(0),
         bumps,
-        grain: three(6),
+        grain: map(6),
     }
 }
 

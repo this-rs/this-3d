@@ -3,7 +3,7 @@
  * opened beside it, hung where the next frames find them, and taken down again for others when nobody has looked at them for a while.
  * The native twin of this is `crates/clusters-gpu/src/pictures.rs`, and what cuts them into pages `crates/clusters/src/pictures.rs`.
  */
-const MAGIC = 0x53434950, EDITION = 1, HEAD = 8, PICTURE = 4, OWN = 7, SMALL = 6, LARGEST = 1 << 15;
+const MAGIC = 0x53434950, EDITION = 1, HEAD = 8, PICTURE = 5, OWN = 7, SMALL = 6, LARGEST = 1 << 15;
 /** What there is beyond the sides of a picture, by the number that a file has for it. */
 const BEYOND = ['again', 'mirrored', 'last'];
 /** How many are on their way at once at the most, and for how many frames one is of use that nobody looks at. */
@@ -37,9 +37,9 @@ export function indexOf(bytes) {
   if (view.byteLength < long) return {long};
   let first = 0;
   const pictures = Array.from({length: many}, (_, k) => {
-    const [wide, high, from, told] = [0, 1, 2, 3].map(i => word(HEAD + PICTURE * k + i)), beyond = [told & 3, told >> 2 & 3].map(kind => BEYOND[kind] ?? fail('what is beyond a picture is not known'));
+    const [wide, high, from, told, mean] = [0, 1, 2, 3, 4].map(i => word(HEAD + PICTURE * k + i)), beyond = [told & 3, told >> 2 & 3].map(kind => BEYOND[kind] ?? fail('what is beyond a picture is not known'));
     if (from !== first) fail('the pages of a picture do not follow those of the one before');
-    const own = {...shelfOf([wide, high]), beyond, first};
+    const own = {...shelfOf([wide, high]), beyond, first, mean: [0, 8, 16, 24].map(by => mean >>> by & 255)};
     first += own.pages.length;
     return own;
   });
@@ -79,8 +79,9 @@ export async function openPictures(from) {
   };
 }
 
-/** What a matter says of its picture: the sides as powers of two, what is beyond them, and that there is one. */
-export const toldSides = ({sides: [wide, high], beyond}) => wide | high << 4 | BEYOND.indexOf(beyond[0]) << 8 | BEYOND.indexOf(beyond[1]) << 10 | 1 << 16;
+/** What a matter says of its picture: which page is its first one; the sides as powers of two, what is beyond them, and that there is one; and its mean. */
+export const toldOf = ({first, sides: [wide, high], beyond, mean}) => [first, wide | high << 4 | BEYOND.indexOf(beyond[0]) << 8 | BEYOND.indexOf(beyond[1]) << 10 | 1 << 16,
+  mean.reduce((all, x, k) => all + x * 2 ** (8 * k), 0)];
 
 /**
  * Hangs the pages of `source` (`{pictures, page(which)}`) on `squares` squares. `wall` has what they are hung with: the program that lays

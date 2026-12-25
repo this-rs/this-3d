@@ -3,8 +3,8 @@
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 use this_3d_clusters_gpu::{
-    Cone, Drawing, Environment, Fog, Lamp, Matter, Rooms, Sky, Thing, Tone, View, pixels, read,
-    wait,
+    Album, Cone, Drawing, Environment, Fog, Lamp, Matter, Rooms, Sky, Thing, Tone, View, pixels,
+    read, wait,
 };
 
 fn numbers<const N: usize>(from: &Value) -> [f32; N] {
@@ -94,6 +94,7 @@ fn main() {
     let rooms = Rooms {
         clusters: room("clusters", none.clusters),
         near: room("near", none.near),
+        leaves: room("leaves", none.leaves),
         ..none
     };
     let mut drawing = Drawing::new(&device, &queue, &list, format, rooms).expect("surfaces");
@@ -125,9 +126,14 @@ fn main() {
                 metallic: one("metallic", none.metallic),
                 ior: one("ior", none.ior),
                 emissive: own.get("emissive").map_or(none.emissive, numbers),
+                picture: own["picture"].as_u64().map(|k| k as u32),
             }
         })
         .collect();
+    if let Some(name) = scene["pictures"].as_str() {
+        let album = Album::open(folder.join(name)).expect("a file of pictures");
+        drawing.dress(&device, &queue, album);
+    }
     if !matters.is_empty() {
         drawing.make(&device, &queue, &matters);
     }
@@ -203,10 +209,23 @@ fn main() {
                     .unwrap_or(&scene["light"]["environment"]),
             ),
         };
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        drawing.draw(&device, &queue, &mut encoder, &own, &target, |_| None);
-        queue.submit([encoder.finish()]);
-        let counted = drawing.tell(&device, &queue);
+        let mut draw = || {
+            let mut encoder =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            drawing.draw(&device, &queue, &mut encoder, &own, &target, |_| None);
+            queue.submit([encoder.finish()]);
+            drawing.tell(&device, &queue)
+        };
+        // Until each page of a picture hangs that it looks at: a pixel is asked in every sixteenth frame.
+        let mut calm = if view["calm"] == true { 0 } else { 24 };
+        while calm < 24 {
+            calm = if draw().pictures[1..] == [0, 0] {
+                calm + 1
+            } else {
+                0
+            };
+        }
+        let counted = draw();
         fs::write(
             to.join(format!("{k}.rgba")),
             pixels(&device, &queue, &screen),
@@ -243,7 +262,7 @@ fn main() {
         fs::write(to.join(format!("{k}.drawn")), chosen).expect("a place to write");
         told.push(
             json!({"nodes": counted.nodes, "clusters": counted.clusters, "late": counted.late,
-            "visible": counted.visible, "triangles": counted.triangles, "shadow": counted.shadow, "waiting": counted.waiting, "short": counted.short}),
+            "visible": counted.visible, "triangles": counted.triangles, "shadow": counted.shadow, "waiting": counted.waiting, "pictures": counted.pictures, "short": counted.short}),
         );
     }
     let told = json!({"name": name, "views": told});

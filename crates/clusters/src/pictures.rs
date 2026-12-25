@@ -29,7 +29,7 @@ pub const MAGIC: u32 = 0x5343_4950;
 pub const EDITION: u32 = 1;
 /// How many words come first, and how many are told of each picture and of each page.
 pub const HEAD: usize = 8;
-pub const PICTURE: usize = 4;
+pub const PICTURE: usize = 5;
 pub const PAGE: usize = 2;
 
 /// What there is beyond the sides of a picture.
@@ -429,7 +429,8 @@ pub fn cut(
                 return Err(Refused::Map(name).into());
             }
         }
-        head.extend([own.size[0], own.size[1], first, told_beyond(own.beyond)]);
+        // The mean of it is told once it is known.
+        head.extend([own.size[0], own.size[1], first, told_beyond(own.beyond), 0]);
         first = first.checked_add(shelf.pages()).ok_or(Refused::TooMany)?;
         shelves.push(shelf);
     }
@@ -438,7 +439,7 @@ pub fn cut(
     let mut at = (4 * (table + PAGE * first as usize)) as u64;
     let mut pages = Vec::with_capacity(PAGE * first as usize);
     to.seek(SeekFrom::Start(begin + at))?;
-    for (own, shelf) in pictures.iter().zip(&shelves) {
+    for (which, (own, shelf)) in pictures.iter().zip(&shelves).enumerate() {
         let mut level = Level::Finest(Finest {
             of: own,
             light: Box::new(std::array::from_fn(|k| light_of(k as u8))),
@@ -479,6 +480,10 @@ pub fn cut(
                 nook,
                 (1 << small) + 2 * RIM,
             );
+            if small == 0 {
+                head[HEAD + PICTURE * which + 4] = u32::from_le_bytes(mean_of(level.texel(0, 0)));
+                break;
+            }
             level = level.halved(size, 1);
         }
         lay(to, &mut at, &mut pages, &written(&all, options.written)?)?;
@@ -503,6 +508,10 @@ pub fn cut(
         pages: first,
         bytes: at,
     })
+}
+fn mean_of([r, g, b, metal, ..]: Texel) -> [u8; 4] {
+    let [r, g, b] = [r, g, b].map(|x| byte(told_of(x)));
+    [r, g, b, byte(metal)]
 }
 fn told_beyond(beyond: [Beyond; 2]) -> u32 {
     beyond[0] as u32 | (beyond[1] as u32) << 2
@@ -560,6 +569,8 @@ pub struct Held {
     pub beyond: [Beyond; 2],
     /// Which page of the file is its first.
     pub first: u32,
+    /// Its colour on the whole, as a screen is told of it, and how much of a metal it is: what is seen of it before any page has come.
+    pub mean: [u8; 4],
 }
 impl Index {
     /// How many bytes of a file it is in, by the first 32 of them.
@@ -612,6 +623,7 @@ impl Index {
                 shelf,
                 beyond: [kind(0)?, kind(2)?],
                 first,
+                mean: own[4].to_le_bytes(),
             });
             first = (first.checked_add(shelf.pages()))
                 .ok_or("it has more pages than there are numbers for")?;

@@ -2,8 +2,11 @@
 //! whole of them.
 //!
 //! Without a graphics processor nothing of this can be run; `THIS_3D_GPU=1` makes that a failure. A software one will do.
+#[path = "../../clusters/tests/support/mod.rs"]
+mod support;
+
 use std::io::Cursor;
-use std::sync::Arc;
+use support::{Dice, P, patches, three};
 use this_3d_clusters::pictures::{
     Beyond, Held, NOOKS, OWN, Options, Picture, RIM, SHEETS, SMALL, Shelf, WIDE, Written, cut,
 };
@@ -12,7 +15,6 @@ use this_3d_clusters_gpu::{
     Album, Drawing, Environment, Matter, Pages, Rooms, Thing, Told, View, pixels, wait,
 };
 
-type P = [f32; 3];
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const SIZE: [u32; 2] = [640, 360];
 const FOV: f32 = 50.;
@@ -205,44 +207,12 @@ impl Eye {
     }
 }
 
-/// Numbers by chance, that are the same each time.
-struct Dice(u64);
-impl Dice {
-    fn next(&mut self) -> f32 {
-        self.0 = self
-            .0
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        (self.0 >> 40) as f32 / (1_u64 << 24) as f32
-    }
-}
-/// Patches of all sizes, each as strong as the others but those of a single texel, one going over into the next: as what a camera sees
-/// (Field 1987). It goes on where it ends.
+/// As what a camera sees, with next to nothing of a single texel.
 fn made(size: [u32; 2], seed: u64) -> Vec<[u8; 3]> {
     let mut dice = Dice(seed);
-    let many = (size[0] * size[1]) as usize;
-    let mut all = vec![[0.45_f32; 3]; many];
-    for step in [1_u32, 2, 4, 8, 16, 32, 64, 128] {
-        let [wide, high] = size.map(|side| side / step);
-        let own: Vec<P> = (0..wide * high)
-            .map(|_| [(); 3].map(|()| dice.next() - 0.5))
-            .collect();
-        let strong = if step == 1 { 0.12 } else { 0.28 };
-        for (k, to) in all.iter_mut().enumerate() {
-            let at = [k as u32 % size[0], k as u32 / size[0]];
-            let [u, v] = at.map(|x| x / step);
-            let [s, t] = at.map(|x| (x % step) as f32 / step as f32);
-            for i in 0..3 {
-                let one =
-                    |a: u32, b: u32| own[((v + b) % high * wide + (u + a) % wide) as usize][i];
-                let row = |b: u32| one(0, b) * (1. - s) + one(1, b) * s;
-                to[i] += strong * (row(0) * (1. - t) + row(1) * t);
-            }
-        }
-    }
-    all.into_iter()
-        .map(|c| c.map(|x| (x.clamp(0., 1.) * 255.) as u8))
-        .collect()
+    let maps =
+        [(); 3].map(|()| patches(size, &mut dice, |step| if step == 1 { 0.12 } else { 0.28 }));
+    three([&maps[0], &maps[1], &maps[2]])
 }
 fn light_of(told: u8) -> f32 {
     let x = f32::from(told) / 255.;
@@ -665,6 +635,8 @@ struct Waves {
     held: Vec<Held>,
     /// How long it takes to open a page.
     slow: std::time::Duration,
+    /// Of so many finer pages one is not to be had; or all are, with 0.
+    torn: u32,
 }
 /// How often each goes across and down, how strong it is, and in which of the first two colours.
 const WAVES: [([f32; 2], f32, usize); 8] = [
@@ -700,10 +672,24 @@ impl Waves {
             shelf,
             beyond: [Beyond::Again; 2],
             first: k * shelf.pages(),
+            mean: waves(k as usize, [0.; 2], [[1., 0.], [0., 1.]])
+                .map(|x| (told_of(x) + 0.5) as u8)
+                .into_iter()
+                .chain([0])
+                .collect::<Vec<_>>()
+                .try_into()
+                .expect("four of them"),
         });
         Self {
             held: held.collect(),
             slow: std::time::Duration::from_millis(slow),
+            torn: 0,
+        }
+    }
+    fn is_torn(&self, which: u32) -> bool {
+        self.torn > 0 && which % self.torn == 1 && {
+            let one = self.held[0].shelf;
+            one.page(which % one.pages()).0 < one.large()
         }
     }
 }
@@ -713,6 +699,9 @@ impl Pages for Waves {
     }
     fn page(&self, which: u32) -> Result<Vec<u8>, String> {
         std::thread::sleep(self.slow);
+        if self.is_torn(which) {
+            return Err(format!("page {which} is torn"));
+        }
         let picture = (which / self.held[0].shelf.pages()) as usize;
         let own = self.held[picture];
         let (level, at) = own.shelf.page(which - own.first);
@@ -902,4 +891,105 @@ fn there_is_no_end_to_pictures() {
         );
         assert!(told.short.is_empty() && told.pictures[0] <= 676);
     }
+}
+
+/// One goes over the pictures faster than their pages come, and some never do. In no frame there is a hole, or another picture than the one
+/// that is there: what has not come yet is shown more coarsely. And once all is there that one looks at, it is the same to the last bit as
+/// where another way was gone, with room for more.
+#[test]
+fn what_has_not_come_yet_is_shown_more_coarsely() {
+    let rooms = |leaves| Rooms {
+        leaves,
+        ..Rooms::default()
+    };
+    let torn = || Waves {
+        torn: 7,
+        ..Waves::new(64, 8192, 4)
+    };
+    let Some(mut own) = Tiled::new(rooms(400), torn()) else {
+        return;
+    };
+    let close = 4. / 8192. * SIZE[1] as f32 / 2. / (FOV / 2.).to_radians().tan();
+    let walk = |t: f32| {
+        let (x, z, high) = (
+            14. * t - 7.,
+            9. - 16. * t,
+            30. * (1. - t).powi(3) + 3. * close,
+        );
+        Eye::new([x, high, z], [x, 0., z - 0.1])
+    };
+    let (frames, mut behind, mut worst) = (48, 0, 0_f32);
+    for k in 0..frames {
+        let eye = walk(k as f32 / (frames - 1) as f32);
+        own.look(&eye.view());
+        let told = own.stage.draw(&eye.view());
+        behind += u32::from(told.pictures[1] + told.pictures[2] > 0);
+        let (_, many, blue) = own.off(&Tiled::meant(&eye));
+        // The bytes of a picture are off by a half, and what is looked up between them by as much again.
+        assert!(many > 20_000 && blue < 1.6, "frame {k}: {many} {blue}");
+        worst = worst.max(blue);
+    }
+    println!("blue by {worst:.2} at the most, pages missing in {behind} of {frames} frames");
+    assert!(behind > frames / 2, "it was no race: {behind}");
+    let last = walk(1.);
+    let here = |own: &mut Tiled| {
+        own.look(&last.view());
+        for _ in 0..4000 {
+            let told = own.stage.draw(&last.view());
+            if told.pictures[1] == 0 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        (0..80).for_each(|_| {
+            own.stage.draw(&last.view());
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        });
+        own.stage.picture()
+    };
+    let one = here(&mut own);
+    let (off, _, _) = own.off(&Tiled::meant(&last));
+    let mut other = Tiled::new(rooms(1024), torn()).expect("a processor");
+    let from_ = Eye::new([9., 5., 9.], [8., 0., 8.]);
+    other.look(&from_.view());
+    (0..40).for_each(|_| _ = other.stage.draw(&from_.view()));
+    let two = here(&mut other);
+    let apart = one.iter().zip(&two).filter(|(a, b)| a != b).count();
+    println!(
+        "where it stops it is off by {off:.2} of 255, with {} pages lost; {apart} pixels are another colour than by the other way",
+        own.stage.drawing.lost().len()
+    );
+    assert!(
+        apart == 0 && !own.stage.drawing.lost().is_empty(),
+        "{apart}"
+    );
+}
+
+/// Less room than what is looked at takes: all of it is told more coarsely, and nothing of it is lost.
+#[test]
+fn a_room_that_is_too_small_shows_all_more_coarsely() {
+    let rooms = Rooms {
+        leaves: 160,
+        ..Rooms::default()
+    };
+    let Some(mut own) = Tiled::new(rooms, Waves::new(64, 8192, 0)) else {
+        return;
+    };
+    let eye = Eye::new([0., 36., 0.1], [0., 0., 0.]);
+    own.look(&eye.view());
+    let meant = Tiled::meant(&eye);
+    let mut short = 0;
+    for _ in 0..200 {
+        let told = own.stage.draw(&eye.view());
+        short += usize::from(told.short == ["leaves"]);
+        let (_, many, blue) = own.off(&meant);
+        assert!(many > 50_000 && blue < 1.6, "{many} {blue}");
+    }
+    let told = own.stage.until_all_hang(&eye.view());
+    let (off, _, blue) = own.off(&meant);
+    println!(
+        "{} squares, short of room in {short} frames; off by {off:.2} of 255 in the end, blue by {blue:.2}",
+        told.pictures[0]
+    );
+    assert!(short > 0 && told.short.is_empty() && off < 6.);
 }
