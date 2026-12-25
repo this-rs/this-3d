@@ -1022,22 +1022,6 @@ fn a_shadow_goes_with_what_casts_it_and_is_drawn_again_nowhere_else() {
         let anew = other.whole(view);
         assert!(moved.colour == anew.colour, "at {k}");
     }
-    // Several declarations can precede one draw. Keep the original single-stand tests above.
-    let mut previous = stage.whole(view);
-    for (middle, end) in [(60., 60.), (11., 25.)] {
-        stand(&mut stage, middle);
-        stand(&mut stage, end);
-        let moved = stage.whole(view);
-        let mut other = Stage::new(&files, size, Rooms::default()).expect("the same device");
-        stand(&mut other, end);
-        let cold = other.whole(view);
-        assert!(cold.colour != previous.colour, "the move must be visible");
-        assert!(
-            moved.colour == cold.colour,
-            "after undrawn {middle}, at {end}"
-        );
-        previous = moved;
-    }
     // It has come to rest, without anybody telling so.
     assert_eq!(stage.whole(view).shadow, [0; 2]);
     // The eye goes on, and has most of what it needs.
@@ -1055,6 +1039,26 @@ fn a_shadow_goes_with_what_casts_it_and_is_drawn_again_nowhere_else() {
         "{:?}",
         walked.shadow
     );
+    drop(stage);
+    // Several declarations can precede one draw; use a separate stage so the camera witness above keeps its original history.
+    let mut multiple = Stage::new(&files, size, Rooms::default()).expect("the same device");
+    stand(&mut multiple, 11.);
+    let mut previous = multiple.whole(view);
+    for (middle, end) in [(60., 60.), (11., 25.)] {
+        stand(&mut multiple, middle);
+        stand(&mut multiple, end);
+        let moved = multiple.whole(view);
+        let mut other = Stage::new(&files, size, Rooms::default()).expect("the same device");
+        stand(&mut other, end);
+        let cold = other.whole(view);
+        assert!(cold.colour != previous.colour, "the move must be visible");
+        assert!(
+            moved.colour == cold.colour,
+            "after undrawn {middle}, at {end}"
+        );
+        previous = moved;
+    }
+    assert_eq!(multiple.whole(view).shadow, [0; 2]);
 }
 
 /// A block, by its middle and half its size.

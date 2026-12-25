@@ -53,7 +53,15 @@ assert.deepEqual([told.visible, told.triangles, told.short], [[0, 0], [0, 0], []
 // First thing has moved in the host buffer: compare the previous matrix to the last encoded frame, not the last stand.
 const pose = (x: number) => things.map((thing, k) => k ? thing : {...thing, rows: [1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0]});
 const pair = () => { const f = new Float32Array(written.get('things')!); return [f[3], f[15]]; };
-const flags = () => new Uint32Array(written.get('view')!)[40];
+const flagWord = (bytes: ArrayBuffer | undefined) => {
+  assert.ok(bytes && bytes.byteLength >= 41 * 4, 'view flags word is missing');
+  const flag = new Uint32Array(bytes)[40];
+  assert.ok(flag !== undefined, 'view flags word is missing');
+  return flag;
+};
+const flags = () => flagWord(written.get('view'));
+assert.throws(() => flagWord(undefined), /view flags word is missing/);
+assert.throws(() => flagWord(new ArrayBuffer(40 * 4)), /view flags word is missing/);
 const frame = () => { drawing.draw(encoder, view, {}); device.queue.submit([encoder.finish()]); };
 drawing.stand(pose(1)); drawing.stand(pose(1)); assert.deepEqual(pair(), [1, 0]); frame(); assert.equal(flags() & 8, 0);
 drawing.stand(pose(2)); drawing.stand(pose(3)); assert.deepEqual(pair(), [3, 1]); frame(); assert.equal(flags() & 8, 0);
