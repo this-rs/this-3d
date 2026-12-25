@@ -2,9 +2,8 @@ export default /* glsl */ `
 uniform mat4 eyeToWorld, projection;
 uniform sampler2D noiseMap;
 uniform float carFront;
-float grit(vec2 p){return textureLod(noiseMap,p/256.,0.).r;}
 vec3 hoodPaint(vec2 uv,vec3 background){
-  vec3 rayCam=vec3((uv-.5)*vec2(1.5092,-.84895),-1.);
+  vec3 rayCam=vec3((uv-.5)*sensor*vec2(1.,-1.),-1.);
   vec3 d=mat3(eyeToWorld)*rayCam;
   vec3 o=eyeToWorld[3].xyz;
   // Intersect a crowned hood in car space. The front and the rounded
@@ -23,14 +22,24 @@ vec3 hoodPaint(vec2 uv,vec3 background){
   float mask=smoothstep(-.037,.037,limit+P.z)*(1.-smoothstep(.88,.96,edge));
   if(mask<.001)return background;
   vec2 q=P.xz;
-  // Stable water lenses and a pitted clear coat, with the surface attached to the car.
+  // The paint is composed at output resolution. Project one sensor pixel
+  // and the aperture onto this grazing surface, in metres. The analytic
+  // footprint stays valid where adjacent pixels miss the edge of the hood.
+  float px=1./float(textureSize(cabin,0).x);
+  float coc=radius*abs(1.-focus/max(.1,s));
+  float footprint=s*sensor.x*length(vec2(px,1.4*coc))/max(.055,abs(dot(normalize(N),d)));
+  float coatLod=log2(max(1.,footprint*256.));
+  // The normal contribution from a water lens averages away when the
+  // projected footprint exceeds its diameter. Keep its position on the car.
   vec2 k=q*103.;
-  float maskDrop=grit(floor(k)+.5);
-  vec2 f=fract(k)-.5;
-  float wet=step(.73,maskDrop)*(1.-smoothstep(.0,.11,dot(f,f)));
-  vec2 g=textureLod(noiseMap,q*1.36,0.).gb-.5;
-  vec2 h=textureLod(noiseMap,q*.152,0.).rg-.5;
-  N.xz+=.004*g+.002*h+wet*.19*f;
+  vec3 drop=textureLod(noiseMap,(floor(k)+.5)/256.,0.).rgb;
+  vec2 f=fract(k)-.5+.28*(drop.gb-.5);
+  float size=mix(.16,.33,smoothstep(.70,1.,drop.r));
+  float wet=smoothstep(.68,.77,drop.r)*(1.-smoothstep(.0,size*size,dot(f,f)));
+  wet*=1.-smoothstep(.4,1.6,footprint*103./(2.*size));
+  vec2 g=textureLod(noiseMap,q*1.36,coatLod+.44).gb-.5;
+  vec2 h=textureLod(noiseMap,q*.152,max(0.,coatLod-2.72)).rg-.5;
+  N.xz+=.004*g+.002*h+wet*.16*f;
   N=normalize(N);
   vec3 r=reflect(normalize(d),N);
   // Parallax on the lead vehicle, with a shorter hit distance for the near facades.

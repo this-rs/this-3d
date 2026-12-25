@@ -15,9 +15,9 @@ float hash(vec2 p){
 float filmLod(){return log2(float(textureSize(street,0).x)/1280.);}
 vec3 world(vec2 p,float lod){return textureLod(street,vec2(p.x,1.-p.y),max(0.,lod+filmLod())).rgb;}
 ${windshieldOptics}
+uniform float focus,radius;
 ${hood}
 uniform sampler2D depth;
-uniform float focus,radius;
 uniform vec2 clipPlanes;
 // HDR aperture integration before display conversion. Depth comes only from
 // the outdoor pass. The windshield and dashboard occupy separate focal planes.

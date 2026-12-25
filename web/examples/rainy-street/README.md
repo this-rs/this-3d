@@ -119,5 +119,6 @@ ffmpeg -framerate 24 -i frames/%03d.jpg -vf "scale=in_range=full:out_range=tv:in
 - The cockpit combines shaped meshes and procedural textures. A rear-facing
   camera draws passing cars in the mirror using the same vehicle transforms.
   The static background reuses the street geometry in a cached projection.
-  Reflections on the curved hood use screen-space samples and can miss
-  off-screen objects. Camera yaw is limited.
+  The hood shader projects the sensor pixel and aperture onto the curved
+  paint to filter water beads as focus shifts to the street. Hood reflections
+  use screen-space samples and can miss off-screen objects. Camera yaw is limited.
