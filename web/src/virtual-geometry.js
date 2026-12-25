@@ -162,6 +162,17 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
   let until = Infinity;
   // What stands there as the device has it, whether any of it moves, whether a frame has been drawn of it, and whether it is all another than before.
   let stood = null, moved = false, drawn = false, anew = true;
+  // The world as light meets it on its way from one surface to another: where the eye was when it was told, how large something looked
+  // then, in which frame that was, and how many times it has been told; or nothing, once anything in it is another.
+  let near = null;
+  /** Whether a frame tells it anew: when it is another, when the eye has gone on, and now and then, for it makes the best of its room. */
+  function isTold(view) {
+    const eye = view.eye.map(Math.fround), focal = Math.fround(view.focal);
+    if (near && near.many >= 8 && count - near.count < 8 && Math.abs(focal - near.focal) < 0.1 * near.focal
+      && [0, 1, 2].map(k => eye[k] - near.eye[k]).reduce((sum, x) => sum + x * x, 0) < 0.0625) return false;
+    near = {eye, focal, count, many: (near?.many ?? 0) + 1};
+    return true;
+  }
   const uniform = new ArrayBuffer(VIEW), floats = new Float32Array(uniform), whole = new Uint32Array(uniform);
 
   const release = () => { if (textures) for (const texture of Object.values(textures).flat()) texture.destroy(); };
@@ -221,6 +232,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
       shared = groups = null;
     }
     device.queue.writeBuffer(buffers.things, 0, data);
+    if (anew || moved) near = null;
     stood = data;
     things = list.length;
     drawn = false;
@@ -247,6 +259,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
       groups = null;
     }
     device.queue.writeBuffer(buffers.matters, 0, data);
+    near = null;
   }
   make([{}]);
 
@@ -334,8 +347,9 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
       binding, resource: {buffer: buffers[name]}}))});
     groups ??= [0, 1].map(turn => frame.passes.map(pass => pass.compute ? pass.compute.map(step => bound(step.program, step.binds, turn))
       : bound(pass.render.program, pass.render.binds, turn)));
-    for (const {name, at, size: bytes} of begins) encoder.copyBufferToBuffer(beginning, at, buffers[name], 0, bytes);
-    const asked = only => !only || {lamps: lamps > 0, all: !fewer(), fewer: fewer(), bounced: view.bounced === true && held.near > 0}[only];
+    const goesOn = view.bounced === true && held.near > 0, when = {lamps: lamps > 0, all: !fewer(), fewer: fewer(), bounced: goesOn, near: goesOn && isTold(view)};
+    const asked = only => !only || when[only], stays = name => Object.entries(frame.seldom).some(([only, names]) => !when[only] && names.includes(name));
+    for (const {name, at, size: bytes} of begins) if (!stays(name)) encoder.copyBufferToBuffer(beginning, at, buffers[name], 0, bytes);
     frame.passes.slice(0, until).forEach((pass, k) => {
       if (!asked(pass.if)) return;
       const timestampWrites = times?.(pass.name) ?? undefined;
@@ -401,7 +415,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
       shadow: {pages: Math.min(sum('fresh pages', 3), held.pages), clusters: sum('casting', 3), waiting: sum('fresh pages', 7)}, short: [...short].sort()};
   }
 
-  return {ready, resize, make, stand, shine, draw, tell, buffers, first, passes: frame.passes.map(pass => pass.name), only(many = Infinity) { until = many; }, get textures() { return textures && Object.fromEntries(Object.entries(textures).map(([name, own]) => [name, own[0]])); },
+  return {ready, resize, make, stand, shine, draw, tell, buffers, first, passes: frame.passes.map(pass => pass.name), only(many = Infinity) { until = many; near = null; }, get textures() { return textures && Object.fromEntries(Object.entries(textures).map(([name, own]) => [name, own[0]])); },
     dispose() {
       for (const own of [...Object.values(buffers), beginning, reading]) own?.destroy();
       release();

@@ -11,8 +11,9 @@ const CELLS = 32;
 const RUNS = 16u;
 
 // The words of the buffer. How many clusters there is room for; how many places in cells were taken; how many clusters the last frame
-// chose; and how many pixels off this world may be. Then where the eye is, that all levels lie around; and the box that holds all, from
-// its lowest corner to its highest, in 64ths of a metre from a place that is under everything.
+// chose; and how many pixels off this world may be. Then where the eye was when it was told, that all levels lie around, and how many
+// pixels something was that is as large as it is far; and the box that holds all, from its lowest corner to its highest, in 64ths of a
+// metre from a place that is under everything.
 const NEAR_ROOM = 0u;
 const NEAR_NOTES = 1u;
 const NEAR_LAST = 2u;

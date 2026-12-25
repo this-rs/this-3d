@@ -2892,8 +2892,19 @@ fn light_goes_on_among_stones() {
     let mut frames = 0;
     for next in [4, 8, 16, 32, 64, 128] {
         let [off, more, change] = own.after(next - frames, &truth);
-        let glow = read(&own.stage.device, &own.stage.queue, own.stage.drawing.buffer("glow").expect("light"));
-        println!("   unrest {} told {:?}", f32::from_le_bytes(glow[4 * 2_885_632..][..4].try_into().expect("four")), own.stage.drawing.tell(&own.stage.device, &own.stage.queue).shadow);
+        let glow = read(
+            &own.stage.device,
+            &own.stage.queue,
+            own.stage.drawing.buffer("glow").expect("light"),
+        );
+        println!(
+            "   unrest {} told {:?}",
+            f32::from_le_bytes(glow[4 * 2_885_632..][..4].try_into().expect("four")),
+            own.stage
+                .drawing
+                .tell(&own.stage.device, &own.stage.queue)
+                .shadow
+        );
         frames = next;
         println!(
             "  {frames} frames later {:.1} % off, {:+.1} % in all, {:.2} % from the last one",

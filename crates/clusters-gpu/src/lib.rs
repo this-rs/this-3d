@@ -455,7 +455,18 @@ pub struct Drawing {
     room_for_lamps: u32,
     room_for_pages: u32,
     room_for_near: u32,
+    /// The world as light meets it on its way from one surface to another, or nothing, once anything in it is another.
+    near: Option<Near>,
     until: usize,
+}
+
+/// Where the eye was when that world was told, how large something looked then, in which frame that was, and how many times it has
+/// been told.
+struct Near {
+    eye: [f64; 3],
+    focal: f64,
+    count: u32,
+    many: u32,
 }
 
 fn bytes(words: &[u32]) -> Vec<u8> {
@@ -695,6 +706,7 @@ impl Drawing {
             room_for_lamps,
             room_for_pages: rooms.pages,
             room_for_near: rooms.near,
+            near: None,
             until: usize::MAX,
             frame,
         })
@@ -705,6 +717,7 @@ impl Drawing {
     pub fn make(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, list: &[Matter]) {
         self.buffers
             .insert("matters".to_string(), matters(device, queue, list));
+        self.near = None;
         self.bind(device);
     }
 
@@ -870,6 +883,9 @@ impl Drawing {
             self.shared = None;
             self.bind(device);
         }
+        if self.anew || self.moved {
+            self.near = None;
+        }
         self.stood = stood;
         self.drawn = false;
         self.tell_things(queue);
@@ -910,6 +926,31 @@ impl Drawing {
             words.extend(lamp.words(lamp.stands(before.get(k))));
         }
         queue.write_buffer(&self.buffers["lamps"], 0, &bytes(&words));
+    }
+
+    /// Whether a frame tells the world anew as light meets it on its way from one surface to another: when anything in it is another,
+    /// when the eye has gone on, and now and then, for it makes the best of its room.
+    fn is_told(near: &mut Option<Near>, view: &View, count: u32) -> bool {
+        let eye = view.eye.map(f64::from);
+        let focal = f64::from(view.focal);
+        if let Some(own) = near
+            && own.many >= 8
+            && count.wrapping_sub(own.count) < 8
+            && (focal - own.focal).abs() < 0.1 * own.focal
+            && (0..3)
+                .map(|k| eye[k] - own.eye[k])
+                .fold(0., |sum, x| sum + x * x)
+                < 0.0625
+        {
+            return false;
+        }
+        *near = Some(Near {
+            eye,
+            focal,
+            count,
+            many: near.as_ref().map_or(0, |own| own.many) + 1,
+        });
+        true
     }
 
     /// Writes a frame of `view` into `encoder`, that ends on `screen`. `times` says where a pass writes when it began and ended.
@@ -1010,7 +1051,23 @@ impl Drawing {
                 entries: &entries,
             })
         });
+        let lamps = self.shining.len() as u32;
+        let goes_on = view.bounced && self.room_for_near > 0;
+        let told_near = goes_on && Self::is_told(&mut self.near, view, self.count);
+        let asked = |only: &str| match only {
+            "lamps" => lamps > 0,
+            "all" => screen.size == screen.outer,
+            "fewer" => screen.size != screen.outer,
+            "near" => told_near,
+            _ => goes_on,
+        };
         for (name, at, size) in &self.begins {
+            // What only some frames count stays as it was in the others.
+            if pairs(&self.frame["seldom"])
+                .any(|(only, names)| !asked(only) && list(names).iter().any(|of| text(of) == name))
+            {
+                continue;
+            }
             encoder.copy_buffer_to_buffer(
                 &self.beginning,
                 *at,
@@ -1020,17 +1077,9 @@ impl Drawing {
             );
         }
         let passes = list(&self.frame["passes"]).iter().zip(&screen.groups[turn]);
-        let lamps = self.shining.len() as u32;
-        let asked = |of: &Value| {
-            of.get("if").is_none_or(|only| match text(only) {
-                "lamps" => lamps > 0,
-                "all" => screen.size == screen.outer,
-                "fewer" => screen.size != screen.outer,
-                _ => view.bounced && self.room_for_near > 0,
-            })
-        };
+        let wanted = |of: &Value| of.get("if").is_none_or(|only| asked(text(only)));
         for (pass, groups) in passes.take(self.until) {
-            if !asked(pass) {
+            if !wanted(pass) {
                 continue;
             }
             let name = text(&pass["name"]);
@@ -1048,7 +1097,7 @@ impl Drawing {
                 for (step, group) in list(steps).iter().zip(groups) {
                     let by_lamps =
                         |key: &str| step.get(key).and_then(Value::as_str) == Some("lamps");
-                    if !asked(step) || lamps == 0 && ["times", "high"].into_iter().any(by_lamps) {
+                    if !wanted(step) || lamps == 0 && ["times", "high"].into_iter().any(by_lamps) {
                         continue;
                     }
                     let Pipeline::Compute(pipeline) =
@@ -1193,6 +1242,7 @@ impl Drawing {
     /// Carries out the first so many passes of a frame and no more, for whoever measures what each of them takes.
     pub fn only(&mut self, passes: usize) {
         self.until = passes;
+        self.near = None;
     }
 
     /// The buffers and textures of a frame, for whoever wants to look at them.
