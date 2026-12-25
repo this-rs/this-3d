@@ -12,7 +12,7 @@ export async function open(canvas, field, {webgpu, side, lights}) {
   app.autoRender = false;
   const color = ([r, g, b]) => new pc.Color(r, g, b);
   // It has no light from above and from below: the mean of both, from everywhere.
-  app.scene.ambientLight = color(over(lights.above.map((x, k) => (x + lights.below[k]) / 2)));
+  app.scene.ambientLight = color(lights.above.map((x, k) => (x + lights.below[k]) / 2));
   const camera = new pc.Entity('eye');
   camera.addComponent('camera', {fov: FOV, nearClip: NEAR, farClip: FAR, clearColor: color(shown(lights.above))});
   app.root.addChild(camera);
