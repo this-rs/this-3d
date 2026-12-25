@@ -65,7 +65,7 @@ for (const engine of names.length ? names : ['blink']) {
       '720, triangles not sifted': {more: {fine: false}}, '720, half a pixel': {more: {error: 0.5}}, '720, a quarter of a pixel': {more: {error: 0.25}}}).filter(([label]) => !words || words.some(word => label.includes(word)));
     // All of them again and again: what else the machine does falls on each alike, and the quickest was the least disturbed. On the
     // screen, which takes its time, once. Firefox tells ten times a second what is done: there, what is on the screen has to do.
-    const told = new Map(asked.map(([label]) => [label, []])), rounds = study && engine === 'blink' ? 3 : 1;
+    const told = new Map(asked.map(([label]) => [label, []])), rounds = argv.includes('--whole') ? 6 : study && engine === 'blink' ? 3 : 1;
     for (let round = 0; round < rounds; round++) for (const [label, options] of asked) {
       const own = await browser.evaluate(async options => ({...await window.billion.measure(window.own, options), errors: window.own.errors.splice(0)}), {...options, ...quick, ...round && {shown: false}});
       told.get(label).push(own);
@@ -79,7 +79,7 @@ for (const engine of names.length ? names : ['blink']) {
       }
       // What each pass takes, where the graphics processor does not tell: how much longer a frame is with it than without it and all
       // that come after.
-      const names = engine === 'blink' ? await browser.evaluate(() => window.own.drawing.passes) : [];
+      const names = engine === 'blink' && !argv.includes('--whole') ? await browser.evaluate(() => window.own.drawing.passes) : [];
       if (names.length) console.log(`\n| | ${names.join(' | ')} |\n| --- |${' --- |'.repeat(names.length)}`);
       if (names.length) for (const [label, options] of asked.filter(([label]) => ['720, as one walks', '720, light goes on', '1080, from many frames', '1080, light goes on, from many frames', '2160, a quarter drawn'].includes(label))) {
         const took = Array(names.length + 1).fill(Infinity);
