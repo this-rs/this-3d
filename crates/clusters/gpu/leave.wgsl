@@ -82,7 +82,7 @@ fn leave(@builtin(global_invocation_id) id: vec3<u32>) {
   var goes = vec4<f32>(0.0);
   if (((id.x ^ (id.y + view.count)) & 1u) == 0u) {
     let at = vec2<f32>(id.xy);
-    goes = way_from(place, normal, fract(vec2<f32>(scattered(at), scattered(at.yx + 47.0)) + f32(view.count % 4096u) * vec2<f32>(0.7548776662, 0.5698402910)));
+    goes = way_from(place, normal, fract(vec2<f32>(scattered(at), scattered(at.yx + 47.0)) + f32((view.count >> 1u) % 4096u) * vec2<f32>(0.7548776662, 0.5698402910)));
     let below = dot(goes.xyz, face);
     if (below < 0.0) {
       goes = vec4<f32>(goes.xyz - 2.0 * below * face, goes.w);

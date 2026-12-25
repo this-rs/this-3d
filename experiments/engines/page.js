@@ -1,31 +1,10 @@
+import {measureRoom} from './room.js';
 import {chooser, lights, load, step} from './scene.js';
+import {aside, sorted} from './support.js';
 
 const next = () => new Promise(requestAnimationFrame);
-const sorted = list => list.slice().sort((a, b) => a - b), at = (list, p) => sorted(list)[Math.min(list.length - 1, Math.floor(list.length * p))];
+const at = (list, p) => sorted(list)[Math.min(list.length - 1, Math.floor(list.length * p))];
 const round = x => Math.round(x * 100) / 100;
-
-/** A canvas of WebGPU does not come on a screen that is drawn in software: there, an engine draws on a texture instead, that can be read. */
-function aside(canvas) {
-  let own = null, texture = null;
-  const real = canvas.getContext.bind(canvas), context = {canvas, getConfiguration: () => own, configure(how) { own = how; texture = null; }, unconfigure() { own = null; },
-    getCurrentTexture() {
-      if (texture?.width !== canvas.width || texture.height !== canvas.height) texture = own.device.createTexture({size: [canvas.width, canvas.height], format: own.format, viewFormats: own.viewFormats ?? [],
-        usage: (own.usage ?? GPUTextureUsage.RENDER_ATTACHMENT) | GPUTextureUsage.COPY_SRC});
-      return texture;
-    }};
-  canvas.getContext = (kind, ...rest) => kind === 'webgpu' ? context : real(kind, ...rest);
-  return async () => {
-    const {device, format} = own, {width, height} = texture, row = Math.ceil(width / 64) * 64, encoder = device.createCommandEncoder();
-    const copy = device.createBuffer({size: 4 * row * height, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ}), out = new Uint8Array(4 * width * height), of = format.startsWith('bgra') ? [2, 1, 0, 3] : [0, 1, 2, 3];
-    encoder.copyTextureToBuffer({texture}, {buffer: copy, bytesPerRow: 4 * row}, [width, height]);
-    device.queue.submit([encoder.finish()]);
-    await copy.mapAsync(GPUMapMode.READ);
-    const from = new Uint8Array(copy.getMappedRange());
-    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) for (let c = 0; c < 4; c++) out[4 * (y * width + x) + c] = from[4 * (y * row + x) + of[c]];
-    copy.destroy();
-    return out;
-  };
-}
 
 /**
  * The walk, on the screen for some seconds; then one frame at a time, from asking for it until it is done; then with two on the way.
@@ -95,4 +74,4 @@ export async function measure({engine, webgpu, whole = false, folder, width = 12
     through: round(through), alone: {middle: round(at(times, 0.5)), p95: round(at(times, 0.95))}, triangles: Math.round(triangles.reduce((a, b) => a + b, 0) / triangles.length),
     unique: data.field.unique, inPlace: data.field.inPlace};
 }
-globalThis.engines = {measure};
+globalThis.engines = {measure, measureRoom};

@@ -2,9 +2,13 @@
 //! without a short cut, and the tracer, that follows a ray through the middle of each pixel to the surface as it was given.
 //!
 //! Without a graphics processor nothing of this can be run; `THIS_3D_GPU=1` makes that a failure. A software one will do.
+mod around;
 #[path = "../../clusters/tests/support/mod.rs"]
 mod support;
 
+use around::{
+    Given, Part, Ways, World, block, closed, corridor, cross, dot, flat, room, stones, unit,
+};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use support::{Dice, P, stone};
@@ -14,21 +18,6 @@ use this_3d_clusters_gpu::{
     wait,
 };
 use this_3d_optics::{PreparedStaticAssets, Renderer, StaticAsset};
-
-fn dot(a: P, b: P) -> f32 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-fn cross(a: P, b: P) -> P {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-fn unit(a: P) -> P {
-    let long = dot(a, a).sqrt();
-    a.map(|x| x / long)
-}
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const FOV: f32 = 50.;
@@ -190,9 +179,6 @@ struct Drawn {
     colour: Vec<[u8; 3]>,
 }
 
-/// A surface as it is given: its places, how it is lit there, and its triangles.
-type Given = (Vec<P>, Vec<P>, Vec<[u32; 3]>);
-
 /// Lit as if it were round where it is: by the triangles around each place, whichever vertex tells of it.
 fn round((p, t): (Vec<P>, Vec<[u32; 3]>)) -> Given {
     let mut sum = std::collections::HashMap::new();
@@ -210,18 +196,6 @@ fn round((p, t): (Vec<P>, Vec<[u32; 3]>)) -> Given {
     }
     let normals = p.iter().map(|p| unit(sum[&key(*p)])).collect();
     (p, normals, t)
-}
-/// Lit as flat as it is: each triangle has corners of its own.
-fn flat((p, t): (Vec<P>, Vec<[u32; 3]>)) -> Given {
-    let (mut places, mut normals) = (Vec::new(), Vec::new());
-    for corners in &t {
-        let own = corners.map(|v| p[v as usize]);
-        let [x, y] = [1, 2].map(|c: usize| [0, 1, 2].map(|k| own[c][k] - own[0][k]));
-        places.extend(own);
-        normals.extend([unit(cross(x, y)); 3]);
-    }
-    let faces = (0..t.len() as u32).map(|k| [3 * k, 3 * k + 1, 3 * k + 2]);
-    (places, normals, faces.collect())
 }
 fn cooked(given: &Given) -> Vec<u32> {
     cooked_on(given, 0.)
@@ -1042,27 +1016,6 @@ fn a_shadow_goes_with_what_casts_it_and_is_drawn_again_nowhere_else() {
     );
 }
 
-/// A block, by its middle and half its size.
-fn block(middle: P, half: P) -> (Vec<P>, Vec<[u32; 3]>) {
-    let (mut p, mut t) = (Vec::new(), Vec::new());
-    for axis in 0..3 {
-        for side in [-1., 1.] {
-            let from = p.len() as u32;
-            let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
-            for (a, b) in [(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)] {
-                let mut at = middle;
-                at[axis] += side * half[axis];
-                at[u] += side * a * half[u];
-                at[v] += b * half[v];
-                p.push(at);
-            }
-            t.push([from, from + 1, from + 2]);
-            t.push([from, from + 2, from + 3]);
-        }
-    }
-    (p, t)
-}
-
 #[test]
 fn the_edge_of_a_shadow_is_as_soft_as_the_sun_is_wide() {
     // A stone and a slab over a level ground: far from what casts it an edge is wider.
@@ -1438,128 +1391,6 @@ fn what_goes_by_leaves_nothing_behind() {
         println!("{speed} a frame, itself: {single:?}, steady {after:?}");
         assert!(after.0 < single.0, "{single:?} {after:?}");
         assert!(after.1 < 0.4 * single.1, "{single:?} {after:?}");
-    }
-}
-
-/// Whether a way is free, by a tree of boxes over triangles: a reference of its own, that has nothing of what it is held to.
-struct Ways {
-    /// With the place that each had in the list that was given.
-    triangles: Vec<([P; 3], usize)>,
-    /// The corners of a box, and what is in it: two boxes that follow, or, if the second is not nothing, so many triangles.
-    boxes: Vec<(P, P, usize, usize)>,
-}
-impl Ways {
-    fn new(p: &[P], t: &[[u32; 3]]) -> Self {
-        let triangles = (t.iter().enumerate())
-            .map(|(k, t)| (t.map(|v| p[v as usize]), k))
-            .collect();
-        let mut own = Self {
-            triangles,
-            boxes: vec![([0.; 3], [0.; 3], 0, 0)],
-        };
-        own.split(0, 0, t.len());
-        own
-    }
-    fn split(&mut self, at: usize, from: usize, many: usize) {
-        let own = &mut self.triangles[from..from + many];
-        let all = || own.iter().flat_map(|t| t.0.iter());
-        let low = [0, 1, 2].map(|k| all().map(|p| p[k]).fold(f32::MAX, f32::min));
-        let high = [0, 1, 2].map(|k| all().map(|p| p[k]).fold(f32::MIN, f32::max));
-        if many <= 4 {
-            self.boxes[at] = (low, high, from, many);
-            return;
-        }
-        let k = (0..3)
-            .max_by(|a, b| (high[*a] - low[*a]).total_cmp(&(high[*b] - low[*b])))
-            .unwrap_or(0);
-        let middle = |(t, _): &([P; 3], usize)| t[0][k] + t[1][k] + t[2][k];
-        own.select_nth_unstable_by(many / 2, |a, b| middle(a).total_cmp(&middle(b)));
-        let next = self.boxes.len();
-        self.boxes[at] = (low, high, next, 0);
-        self.boxes.extend([([0.; 3], [0.; 3], 0, 0); 2]);
-        self.split(next, from, many / 2);
-        self.split(next + 1, from + many / 2, many - many / 2);
-    }
-    /// How far along a way, one long, something is met first, what that is across there, and which triangle it is; nothing within
-    /// `slack` counts.
-    fn first(&self, from: P, way: P, slack: f32) -> Option<(f32, P, usize)> {
-        let mut best: Option<(f32, P, usize)> = None;
-        let mut left = vec![0];
-        while let Some(at) = left.pop() {
-            let (low, high, first, many) = self.boxes[at];
-            let (mut enter, mut leave) = (slack, best.map_or(f32::MAX, |b| b.0));
-            for k in 0..3 {
-                let (a, b) = ((low[k] - from[k]) / way[k], (high[k] - from[k]) / way[k]);
-                enter = enter.max(a.min(b));
-                leave = leave.min(a.max(b));
-            }
-            if enter > leave {
-                continue;
-            }
-            if many == 0 {
-                left.extend([first, first + 1]);
-                continue;
-            }
-            for ([a, b, c], own) in &self.triangles[first..first + many] {
-                let x = [0, 1, 2].map(|k| b[k] - a[k]);
-                let y = [0, 1, 2].map(|k| c[k] - a[k]);
-                let across = cross(way, y);
-                let det = dot(x, across);
-                let off = [0, 1, 2].map(|k| from[k] - a[k]);
-                let u = dot(off, across) / det;
-                let other = cross(off, x);
-                let v = dot(way, other) / det;
-                let far = dot(y, other) / det;
-                if u >= 0.
-                    && v >= 0.
-                    && u + v <= 1.
-                    && far > slack
-                    && best.is_none_or(|b| far < b.0)
-                {
-                    best = Some((far, unit(cross(x, y)), *own));
-                }
-            }
-        }
-        best
-    }
-    /// From one place to another, but for `slack` at the beginning.
-    fn free(&self, from: P, to: P, slack: f32) -> bool {
-        let way = [0, 1, 2].map(|k| to[k] - from[k]);
-        let begin = slack / dot(way, way).sqrt();
-        let mut left = vec![0];
-        while let Some(at) = left.pop() {
-            let (low, high, first, many) = self.boxes[at];
-            let (mut enter, mut leave) = (begin, 1_f32);
-            for k in 0..3 {
-                let (a, b) = ((low[k] - from[k]) / way[k], (high[k] - from[k]) / way[k]);
-                enter = enter.max(a.min(b));
-                leave = leave.min(a.max(b));
-            }
-            if enter > leave {
-                continue;
-            }
-            if many == 0 {
-                left.extend([first, first + 1]);
-                continue;
-            }
-            for ([a, b, c], _) in &self.triangles[first..first + many] {
-                let (x, y) = (
-                    [0, 1, 2].map(|k| b[k] - a[k]),
-                    [0, 1, 2].map(|k| c[k] - a[k]),
-                );
-                let across = cross(way, y);
-                let det = dot(x, across);
-                let off = [0, 1, 2].map(|k| from[k] - a[k]);
-                let u = dot(off, across) / det;
-                let other = cross(off, x);
-                let v = dot(way, other) / det;
-                let far = dot(y, other) / det;
-                if u >= 0. && v >= 0. && u + v <= 1. && far > begin && far < 1. {
-                    return false;
-                }
-            }
-        }
-        true
     }
 }
 
@@ -2410,25 +2241,14 @@ fn what_light_meets_on_its_way_is_what_stands_there() {
     }
 }
 
-/// One of the things that a world is made of: a surface, flat as each of its triangles is; where it stands; how far it is turned; and
-/// its colour.
-struct Part(Given, P, f32, P);
-fn stood(middle: P, half: P, turn: f32, colour: P) -> Part {
-    Part(flat(block([0.; 3], half)), middle, turn, colour)
-}
-
-/// A world of such parts and what lights it. The light that goes from one to another is worked out here along many ways, that go on
-/// until chance ends them, and has nothing of what it is held to.
+/// A world of parts and what lights it, drawn and worked out: the light that goes from one to another is held to `World`.
 struct Lit {
     stage: Stage,
-    ways: Ways,
-    colours: Vec<P>,
-    lamps: Vec<Lamp>,
+    world: World,
     view: View,
 }
 /// What falls from all around on what a pixel shows: which one, by many ways from there, and how far off that may be.
 type Asked = Vec<(usize, P, P)>;
-const NONE: P = [0.; 3];
 impl Lit {
     fn new(parts: &[Part], sun: P, eye: P, at: P) -> Option<Self> {
         let files: Vec<Vec<u32>> = parts.iter().map(|part| cooked_on(&part.0, 0.002)).collect();
@@ -2457,9 +2277,7 @@ impl Lit {
         };
         let mut own = Self {
             stage,
-            ways: Ways::new(&[NONE; 3], &[[0, 1, 2]]),
-            colours: Vec::new(),
-            lamps: Vec::new(),
+            world: World::new(&[]),
             view,
         };
         own.stand(parts);
@@ -2467,299 +2285,91 @@ impl Lit {
     }
     /// Where all parts are now.
     fn stand(&mut self, parts: &[Part]) {
-        let (mut p, mut t, mut things) = (Vec::new(), Vec::new(), Vec::new());
-        self.colours.clear();
-        for (k, Part(shape, at, turn, colour)) in parts.iter().enumerate() {
-            let (s, c) = turn.sin_cos();
-            let rows = [c, 0., s, at[0], 0., 1., 0., at[1], -s, 0., c, at[2]];
-            let from = p.len() as u32;
-            p.extend(shape.0.iter().map(|p| {
-                [0, 1, 2].map(|k| {
-                    rows[4 * k] * p[0]
-                        + rows[4 * k + 1] * p[1]
-                        + rows[4 * k + 2] * p[2]
-                        + rows[4 * k + 3]
-                })
-            }));
-            t.extend(shape.2.iter().map(|t| t.map(|v| v + from)));
-            self.colours.resize(t.len(), *colour);
-            things.push(Thing {
+        let lamps = std::mem::take(&mut self.world.lamps);
+        self.world = World {
+            lamps,
+            ..World::new(parts)
+        };
+        let things: Vec<Thing> = (self.world.rows.iter().enumerate())
+            .map(|(k, rows)| Thing {
                 surface: k as u32,
-                rows,
+                rows: *rows,
                 before: None,
                 scale: 1.,
                 matter: k as u32,
-            });
-        }
-        self.ways = Ways::new(&p, &t);
+            })
+            .collect();
         (self.stage.drawing).stand(&self.stage.device, &self.stage.queue, &things);
     }
     fn shine(&mut self, lamps: Vec<Lamp>) {
         self.stage.drawing.shine(&self.stage.queue, &lamps);
-        self.lamps = lamps;
+        self.world.lamps = lamps;
+    }
+    fn look(&mut self, eye: P, at: P) {
+        let view = self.stage.view(eye, at);
+        self.view = View {
+            clip: view.clip,
+            eye: view.eye,
+            focal: view.focal,
+            ..self.view
+        };
     }
 
-    /// The light that falls on a place from the sun and the lamps.
-    fn straight(&self, place: P, across: P) -> P {
-        let mut sum = NONE;
-        let from = [0, 1, 2].map(|k| place[k] + 1e-3 * across[k]);
-        let sun = [0, 1, 2].map(|k| self.view.sun[k]);
-        let slant = dot(across, sun);
-        if slant > 0.
-            && self
-                .ways
-                .free(from, [0, 1, 2].map(|k| from[k] + 100. * sun[k]), 0.)
-        {
-            sum = [0, 1, 2].map(|k| self.view.sunlight[k] * slant);
-        }
-        for lamp in &self.lamps {
-            let to = [0, 1, 2].map(|k| lamp.position[k] - from[k]);
-            let d2 = dot(to, to);
-            let slant = dot(across, to) / d2.sqrt();
-            if slant > 0. && self.ways.free(from, lamp.position, 0.) {
-                sum = [0, 1, 2]
-                    .map(|k| sum[k] + lamp.color[k] * lamp.intensity * slant / d2.max(0.01));
-            }
-        }
-        sum
-    }
-    fn beyond(&self, way: P) -> P {
-        [0, 1, 2].map(|k| {
-            let all = (self.view.above[k] + self.view.below[k]) / std::f32::consts::TAU;
-            let more = (self.view.above[k] - self.view.below[k]) * 1.5 / std::f32::consts::TAU;
-            (all + more * way[1]).max(0.)
-        })
-    }
-    /// What one way brings that leaves a place by these two numbers: straight out is likelier, by as much as it counts for more.
-    fn along(&self, mut place: P, mut across: P, first: [f32; 2], dice: &mut Dice) -> P {
-        let (mut sum, mut left, mut chance) = (NONE, [1.; 3], first);
-        for leg in 0.. {
-            let side = unit(cross(
-                across,
-                if across[0].abs() < 0.5 {
-                    [1., 0., 0.]
-                } else {
-                    [0., 1., 0.]
-                },
-            ));
-            let other = cross(across, side);
-            let (r, (s, c)) = (
-                chance[0].sqrt(),
-                (chance[1] * std::f32::consts::TAU).sin_cos(),
-            );
-            let up = (1. - chance[0]).max(0.).sqrt();
-            let way = unit([0, 1, 2].map(|i| side[i] * r * c + other[i] * r * s + across[i] * up));
-            let from = [0, 1, 2].map(|i| place[i] + 1e-3 * across[i]);
-            let Some((far, face, which)) = self.ways.first(from, way, 0.) else {
-                let light = self.beyond(way);
-                return [0, 1, 2].map(|i| sum[i] + left[i] * light[i] * std::f32::consts::PI);
-            };
-            if dot(face, way) > 0. {
-                return sum;
-            }
-            place = [0, 1, 2].map(|i| from[i] + far * way[i]);
-            across = face;
-            let light = self.straight(place, across);
-            left = [0, 1, 2].map(|i| left[i] * self.colours[which][i]);
-            sum = [0, 1, 2].map(|i| sum[i] + left[i] * light[i]);
-            if leg > 2 {
-                let on = left.iter().copied().fold(0., f32::max).min(0.95);
-                if dice.between(0., 1.) >= on {
-                    return sum;
-                }
-                left = left.map(|x| x / on);
-            }
-            chance = [dice.between(0., 1.), dice.between(0., 1.)];
-        }
-        sum
-    }
-    /// What falls on every `apart`-th pixel across and down.
-    fn truth(&self, apart: usize, many: usize) -> Asked {
-        // PROVISOIRE : gardé d'une fois à l'autre.
-        let key = {
-            let mut h = Sha256::new();
-            for (t, k) in &self.ways.triangles {
-                h.update(
-                    t.iter()
-                        .flatten()
-                        .flat_map(|x| x.to_le_bytes())
-                        .collect::<Vec<u8>>(),
-                );
-                h.update(k.to_le_bytes());
-            }
-            h.update(format!(
-                "{:?}{:?}{:?}{:?}{:?}{:?}{:?}{apart} {many}",
-                self.colours,
-                self.lamps,
-                self.view.eye,
-                self.view.clip,
-                self.view.sun,
-                self.view.sunlight,
-                self.view.above
-            ));
-            format!(
-                "/tmp/best/truths/{:x}",
-                h.finalize()[0..12]
-                    .iter()
-                    .fold(0u128, |a, b| a << 8 | u128::from(*b))
-            )
-        };
-        if let Ok(told) = std::fs::read_to_string(&key) {
-            return told
-                .lines()
-                .map(|l| {
-                    let v: Vec<f32> = l.split(' ').map(|x| x.parse().expect("a number")).collect();
-                    (v[0] as usize, [v[1], v[2], v[3]], [v[4], v[5], v[6]])
-                })
-                .collect();
-        }
-        let told = self.truth_(apart, many);
-        let text: Vec<String> = told
-            .iter()
-            .map(|(at, l, o)| format!("{at} {} {} {} {} {} {}", l[0], l[1], l[2], o[0], o[1], o[2]))
-            .collect();
-        std::fs::create_dir_all("/tmp/best/truths").expect("a folder");
-        std::fs::write(&key, text.join("\n")).expect("a file");
-        told
-    }
-    fn truth_(&self, apart: usize, many: usize) -> Asked {
+    /// Every `apart`-th pixel across and down that shows something: which one, where that is, and what it is across there.
+    fn shown(&self, apart: usize) -> Vec<(usize, P, P)> {
         let size = self.stage.size;
-        let asked: Vec<usize> = (apart / 2..size[1] as usize)
-            .step_by(apart)
-            .flat_map(|y| {
-                (apart / 2..size[0] as usize)
-                    .step_by(apart)
-                    .map(move |x| y * size[0] as usize + x)
-            })
-            .collect();
-        let tell = |at: usize| {
-            let mut dice = Dice(at as u64);
+        let [wide, high] = size.map(|side| side as usize);
+        let all = (apart / 2..high).step_by(apart).flat_map(|y| {
+            let row = (apart / 2..wide).step_by(apart);
+            row.map(move |x| y * wide + x)
+        });
+        all.filter_map(|at| {
             let to = place_of(&self.view, size, at, self.view.near);
             let way = unit([0, 1, 2].map(|k| to[k] - self.view.eye[k]));
-            let (far, across, _) = self.ways.first(self.view.eye, way, 0.)?;
-            let place = [0, 1, 2].map(|k| self.view.eye[k] + far * way[k]);
-            // Two halves by themselves: how far they are apart tells how well it is known.
-            let [a, b] = [0, 1].map(|half| {
-                let mut sum = NONE;
-                for k in 0..many / 2 {
-                    let first = [
-                        (k as f32 + dice.between(0., 1.)) * 2. / many as f32,
-                        (k as f32 * 0.618_034 + 0.5 * half as f32).fract(),
-                    ];
-                    let light = self.along(place, across, first, &mut dice);
-                    sum = [0, 1, 2].map(|i| sum[i] + light[i] * 2. / many as f32);
-                }
-                sum
-            });
+            let (far, across, _) = self.world.ways.first(self.view.eye, way, 0.)?;
             Some((
                 at,
-                [0, 1, 2].map(|k| (a[k] + b[k]) / 2.),
-                [0, 1, 2].map(|k| (a[k] - b[k]).abs() / 2.),
+                [0, 1, 2].map(|k| self.view.eye[k] + far * way[k]),
+                across,
             ))
+        })
+        .collect()
+    }
+    /// What falls on them, each by so many ways.
+    fn truth(&mut self, apart: usize, many: usize) -> Asked {
+        self.world.lit_by(&self.view);
+        let (shown, world) = (self.shown(apart), &self.world);
+        let tell = |&(at, place, across): &(usize, P, P)| {
+            let (light, off) = world.around(place, across, many, &mut Dice(at as u64));
+            (at, light, off)
         };
         std::thread::scope(|scope| {
             let threads: Vec<_> = (0..4)
-                .map(|k| (asked.iter().copied().skip(k).step_by(4), &tell))
-                .map(|(asked, tell)| {
-                    scope.spawn(move || asked.filter_map(tell).collect::<Vec<_>>())
-                })
+                .map(|k| (shown.iter().skip(k).step_by(4), &tell))
+                .map(|(shown, tell)| scope.spawn(move || shown.map(tell).collect::<Vec<_>>()))
                 .collect();
             (threads.into_iter())
                 .flat_map(|t| t.join().expect("a thread"))
                 .collect()
         })
     }
-    /// So many frames, and of the last one how much of that light is not as it should be; how much more of it there is than there should be;
-    /// and how much of it is another than in the frame before.
-    fn after(&mut self, frames: usize, truth: &Asked) -> [f32; 3] {
-        let (mut last, mut now) = (Vec::new(), Vec::new());
-        for k in 0..frames {
+    /// So many frames, and how much of that light is not as it should be in the last one, as a share of it; and how much more of it there
+    /// is than there should be.
+    fn after(&mut self, frames: usize, truth: &Asked) -> [f32; 2] {
+        for _ in 0..frames {
             self.stage.whole(self.view);
-            if k + 2 < frames {
-                continue;
-            }
-            let light = self.told("light");
-            last = std::mem::replace(
-                &mut now,
-                (truth.iter())
-                    .map(|(at, ..)| light[*at].map(|x| x * std::f32::consts::PI))
-                    .collect::<Vec<P>>(),
-            );
         }
-        {
-            // PROVISOIRE
-            let (device, queue) = (&self.stage.device, &self.stage.queue);
-            let glow = read(
-                device,
-                queue,
-                self.stage.drawing.buffer("glow").expect("it"),
-            );
-            let word =
-                |at: usize| u32::from_le_bytes(glow[4 * at..4 * at + 4].try_into().expect("four"));
-            let number = |at: usize| f32::from_bits(word(at));
-            // PROVISOIRE : ce qui n'est pas un nombre, ou est trop grand
-            if std::env::var_os("ODD").is_some() {
-                let half = |x: u32| {
-                    let e = (x >> 10) & 31;
-                    let m = (x & 1023) as f32 / 1024.;
-                    if e == 31 { if m > 0. { f32::NAN } else { f32::INFINITY } } else if e == 0 { m * 2f32.powi(-14) } else { (1. + m) * 2f32.powi(e as i32 - 15) }
-                };
-                let two = |at: usize| [half(word(at) & 0xffff), half(word(at) >> 16)];
-                let mut worst = [(0f32, 0usize); 6];
-                let mut see = |k: usize, at: usize, x: f32| {
-                    let x = if x.is_nan() { f32::INFINITY } else { x };
-                    if x > worst[k].0 { worst[k] = (x, at); }
-                };
-                for at in (786_432..1_835_008).step_by(8) { for x in two(at + 4) { see(0, at, x); } }
-                for t in 0..65536 { let at = 2_885_636 + 16 * t; for w in [12, 14] { for x in two(at + w) { see(1, at, x); } } see(1, at, two(at + 13)[1]); }
-                for w in 0..16384 { let at = 3_934_212 + 8 * w; see(2, at, number(at + 7)); }
-                for w in 0..65536 { let at = 4_065_284 + 12 * w; for k in 4..7 { see(3, at, number(at + k)); } for x in two(at + 8) { see(3, at, x); } }
-                for at in 5_113_860..5_376_004 { for x in two(at) { see(4, at, x); } }
-                let cells = read(device, queue, self.stage.drawing.buffer("cells").expect("it"));
-                for c in 0..65536 { for k in 1..4 { let at = 4 * (11 * c + k); see(5, c, f32::from_bits(u32::from_le_bytes(cells[at..at + 4].try_into().expect("four")))); } }
-                let mut shown = 0;
-                for w in 0..16384 { for q in 0..4 { let at = 4_065_284 + 48 * w + 12 * q;
-                    if shown < 6 && ((4..7).any(|k| !number(at + k).is_finite()) || two(at + 8).iter().chain(&two(at + 9)).any(|x| !x.is_finite())) { shown += 1;
-                        let walk = 3_934_212 + 8 * w;
-                        println!("      walker {w} stop {q}: place {:?} across {:08x} sum {:?} far {} sent {:?} {:?} words {:08x} {:08x}; walk {:?} {:08x} come {} mends {} way {:08x} worth {}",
-                            [0, 1, 2].map(|k| number(at + k)), word(at + 3), [4, 5, 6].map(|k| number(at + k)), number(at + 7), two(at + 8), two(at + 9), word(at + 8), word(at + 9),
-                            [0, 1, 2].map(|k| number(walk + k)), word(walk + 3), word(walk + 4), word(walk + 5), word(walk + 6), number(walk + 7)); } } }
-                println!("    worst: past {:?}, kept {:?}, walk {:?}, stops {:?}, guide {:?}, cells {:?}", worst[0], worst[1], worst[2], worst[3], worst[4], worst[5]);
+        let light = self.told("light");
+        let (mut all, mut more, mut off) = (0., 0., 0.);
+        for (at, truth, _) in truth {
+            for (now, truth) in light[*at].iter().zip(truth) {
+                let now = now * std::f32::consts::PI;
+                all += truth;
+                more += now - truth;
+                off += (now - truth).abs();
             }
-            let mut many: Vec<f32> = [0, 1]
-                .into_iter()
-                .flat_map(|t| (0..57600).map(move |k| 786_432 + 8 * (65536 * t + k) + 7))
-                .map(number)
-                .filter(|x| *x >= 0.)
-                .collect();
-            many.sort_by(f32::total_cmp);
-            let mut stir: Vec<f32> = (0..1035).map(|k| number(2_883_584 + k)).collect();
-            stir.sort_by(f32::total_cmp);
-            let at = |list: &[f32], p: f32| list[((list.len() - 1) as f32 * p) as usize];
-            println!(
-                "    many {:.0} {:.0} {:.0} {:.0}, changed {:.4} {:.4} {:.4} {:.4}, unrest {:.4}",
-                at(&many, 0.05),
-                at(&many, 0.5),
-                at(&many, 0.95),
-                at(&many, 1.),
-                at(&stir, 0.5),
-                at(&stir, 0.8),
-                at(&stir, 0.95),
-                at(&stir, 1.),
-                number(2_885_632)
-            );
         }
-        let flat = |all: &[P]| all.iter().flatten().copied().collect::<Vec<f32>>();
-        let (last, now) = (flat(&last), flat(&now));
-        let truth: Vec<f32> = truth.iter().flat_map(|(_, light, _)| *light).collect();
-        let all: f32 = truth.iter().sum();
-        let apart =
-            |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(a, b)| (a - b).abs()).sum::<f32>() / all;
-        [
-            apart(&now, &truth),
-            now.iter().sum::<f32>() / all - 1.,
-            apart(&now, &last),
-        ]
+        [off / all, more / all]
     }
     /// A picture of the last frame as the light that it is, pixel by pixel.
     fn told(&self, name: &str) -> Vec<P> {
@@ -2800,92 +2410,11 @@ impl Lit {
         }
         sum
     }
-    fn picture(&mut self, name: &str) {
-        for (show, name) in [(0, name.to_owned()), (4, format!("{name}-around"))] {
-            let drawn = self.stage.draw(View { show, ..self.view });
-            let mut file = Vec::from(
-                format!("P6 {} {} 255\n", self.stage.size[0], self.stage.size[1]).as_bytes(),
-            );
-            file.extend(drawn.colour.iter().flatten());
-            std::fs::write(format!("/tmp/best/{name}.ppm"), file).expect("a file");
-        }
-    }
 }
 /// How far what is held to be true may itself be off, as a share of it.
 fn unsure(truth: &Asked) -> f32 {
     let all: f32 = truth.iter().flat_map(|(_, light, _)| light).sum();
     truth.iter().flat_map(|(.., off)| off).sum::<f32>() / all
-}
-
-const WHITE: P = [0.7, 0.68, 0.64];
-/// A room that is open towards the eye, with a red wall and a green one, two blocks in it, and a gap in its ceiling for the sun.
-fn room() -> Vec<Part> {
-    vec![
-        stood([0., -0.1, 0.], [2.2, 0.1, 2.2], 0., WHITE),
-        stood([-1.2, 3.1, 0.], [1., 0.1, 2.2], 0., WHITE),
-        stood([1.3, 3.1, 0.], [0.9, 0.1, 2.2], 0., WHITE),
-        stood([0., 1.5, -2.1], [2.2, 1.7, 0.1], 0., WHITE),
-        stood([-2.1, 1.5, 0.], [0.1, 1.7, 2.2], 0., [0.63, 0.06, 0.05]),
-        stood([2.1, 1.5, 0.], [0.1, 1.7, 2.2], 0., [0.14, 0.45, 0.09]),
-        stood([-0.7, 0.9, -0.7], [0.45, 0.9, 0.45], 0.3, WHITE),
-        stood([0.8, 0.45, 0.6], [0.45, 0.45, 0.45], -0.3, WHITE),
-    ]
-}
-/// A corridor that is closed at both ends, and beside it a room with the sun in it: there is a door between them, a little open.
-fn corridor(open: f32) -> Vec<Part> {
-    let wall = |low: P, high: P| {
-        stood(
-            [0, 1, 2].map(|k| (low[k] + high[k]) / 2.),
-            [0, 1, 2].map(|k| (high[k] - low[k]) / 2.),
-            0.,
-            WHITE,
-        )
-    };
-    let (s, c) = open.to_radians().sin_cos();
-    let mut all = vec![
-        wall([-0.9, 2.5, -0.1], [5., 2.6, 8.1]),
-        wall([-0.9, 0., -0.1], [-0.8, 2.5, 8.1]),
-        wall([-0.8, 0., -0.1], [0.8, 2.5, 0.]),
-        wall([-0.8, 0., 8.], [0.8, 2.5, 8.1]),
-        wall([0.8, 0., -0.1], [0.9, 2.5, 5.]),
-        wall([0.8, 0., 5.9], [0.9, 2.5, 8.1]),
-        wall([0.8, 2.1, 5.], [0.9, 2.5, 5.9]),
-        wall([4.9, 0., 3.9], [5., 2.5, 8.1]),
-        wall([0.9, 0., 3.9], [4.9, 2.5, 4.]),
-        wall([0.9, 0., 8.], [1.8, 2.5, 8.1]),
-        wall([4.5, 0., 8.], [4.9, 2.5, 8.1]),
-        wall([1.8, 0., 8.], [4.5, 0.5, 8.1]),
-        wall([1.8, 2.3, 8.], [4.5, 2.5, 8.1]),
-        wall([-0.9, -0.1, -0.1], [5., 0., 8.1]),
-        stood(
-            [0.92 + 0.45 * s, 1.05, 5.88 - 0.45 * c],
-            [0.02, 1.04, 0.44],
-            -open.to_radians(),
-            [0.6, 0.35, 0.15],
-        ),
-    ];
-    all[7].3 = [0.15, 0.3, 0.6];
-    all[13].3 = [0.45, 0.33, 0.22];
-    all
-}
-/// Stones that lie about on a ground, under the sky.
-fn stones() -> Vec<Part> {
-    let mut dice = Dice(5);
-    let mut all = vec![stood(
-        [0., -0.1, 0.],
-        [30., 0.1, 30.],
-        0.,
-        [0.35, 0.31, 0.2],
-    )];
-    for k in 0..14 {
-        let (mut p, t) = stone(12, 3 + k % 3);
-        let size = dice.between(0.4, 1.3);
-        p.iter_mut().for_each(|p| *p = p.map(|x| x * size));
-        let at = [dice.between(-4., 4.), 0.6 * size, dice.between(-5., 3.)];
-        let colour = [[0.55, 0.5, 0.45], [0.62, 0.3, 0.2], [0.7, 0.68, 0.6]][k as usize % 3];
-        all.push(Part(flat((p, t)), at, dice.between(0., 6.), colour));
-    }
-    all
 }
 
 #[test]
@@ -2894,24 +2423,19 @@ fn light_goes_on_in_a_room() {
     let Some(mut own) = Lit::new(&parts, [0.1, 1., 0.25], [0., 1.6, 6.2], [0., 1.45, 0.]) else {
         return;
     };
-    let told = |own: &mut Lit, name: &str| {
-        let truth = own.truth(36, 1600);
-        println!("{name}: the truth to {:.1} %", 100. * unsure(&truth));
-        let mut frames = 0;
-        for next in [4, 8, 16, 32, 64, 96] {
-            let [off, more, change] = own.after(next - frames, &truth);
-            frames = next;
-            println!(
-                "  {frames} frames later {:.1} % off, {:+.1} % in all, {:.2} % from the last one",
-                100. * off,
-                100. * more,
-                100. * change
-            );
-        }
-        println!("  it trembles by {:.2} %", 100. * own.trembles());
-        own.picture(&name.replace(' ', "-"));
+    let held = |own: &mut Lit, name: &str, frames: usize| {
+        let truth = own.truth(48, 1600);
+        let [off, more] = own.after(frames, &truth);
+        let [off, more, unsure] = [off, more, unsure(&truth)].map(|x| 100. * x);
+        println!(
+            "{name}, {frames} frames later: {off:.1} % off, {more:+.1} % in all; the truth to {unsure:.1} %"
+        );
+        assert!(off < 10., "{name}: {off} %");
     };
-    told(&mut own, "at first");
+    held(&mut own, "at first", 64);
+    let trembles = own.trembles();
+    println!("it trembles by {:.2} % a frame", 100. * trembles);
+    assert!(trembles < 0.003, "{trembles}");
     let lamp = Lamp {
         position: [1.2, 2.4, 0.9],
         color: [1., 0.6, 0.3],
@@ -2920,118 +2444,121 @@ fn light_goes_on_in_a_room() {
         ..Lamp::default()
     };
     own.shine(vec![lamp]);
-    told(&mut own, "a lamp is lit");
+    held(&mut own, "a lamp is lit", 16);
+    for _ in 0..48 {
+        own.stage.whole(own.view);
+    }
     own.shine(vec![Lamp {
         position: [-1.2, 1.2, 1.2],
         ..lamp
     }]);
-    told(&mut own, "it is elsewhere");
+    held(&mut own, "it is elsewhere", 16);
+    for _ in 0..48 {
+        own.stage.whole(own.view);
+    }
     // The red wall goes aside: more light gets in from there.
     parts[4].1 = [-2.1, 1.5, -3.2];
     own.stand(&parts);
-    told(&mut own, "a wall has gone aside");
+    held(&mut own, "a wall has gone aside", 16);
 }
 
 #[test]
 fn light_goes_on_as_one_walks() {
-    let parts = room();
-    let sun = [0.1, 1., 0.25];
-    let ways = [
-        ([-1.4, 1.1, 3.4], [-0.2, 0.9, -1.], [1.2, 1.3, 2.9], [0.2, 0.9, -1.]),
-        ([0.4, 1.7, 5.9], [0., 1.4, 0.], [-0.3, 1.5, 3.4], [-0.6, 1., -1.]),
-    ];
-    for (eye, at, to, there) in ways {
-        let Some(mut own) = Lit::new(&parts, sun, eye, at) else {
+    // Half a second: past a block, and from the door into the room.
+    for (eye, at, to, there) in [
+        (
+            [-1.4, 1.1, 3.4],
+            [-0.2, 0.9, -1.],
+            [1.2, 1.3, 2.9],
+            [0.2, 0.9, -1.],
+        ),
+        (
+            [0.4, 1.7, 5.9],
+            [0., 1.4, 0.],
+            [-0.3, 1.5, 3.4],
+            [-0.6, 1., -1.],
+        ),
+    ] {
+        let Some(mut own) = Lit::new(&room(), [0.1, 1., 0.25], eye, at) else {
             return;
-        };
-        let look = |own: &mut Lit, share: f32| {
-            let between = |a: P, b: P| [0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * share);
-            let view = own.stage.view(between(eye, to), between(at, there));
-            own.view = View {
-                clip: view.clip,
-                eye: view.eye,
-                focal: view.focal,
-                ..own.view
-            };
         };
         for _ in 0..64 {
             own.stage.whole(own.view);
         }
+        let between = |a: P, b: P, share: f32| [0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * share);
         for k in 1..30 {
-            look(&mut own, k as f32 / 30.);
+            let share = k as f32 / 30.;
+            own.look(between(eye, to, share), between(at, there, share));
             own.stage.whole(own.view);
         }
-        look(&mut own, 1.);
-        let truth = own.truth(36, 1600);
-        let [off, more, _] = own.after(1, &truth);
-        println!("half a second later {:.1} % off, {:+.1} % in all", 100. * off, 100. * more);
-        own.picture("walked");
-        assert!(off < 0.1, "{off}");
+        own.look(to, there);
+        let truth = own.truth(48, 1600);
+        let [off, more] = own.after(1, &truth).map(|x| 100. * x);
+        println!("half a second later {off:.1} % off, {more:+.1} % in all");
+        assert!(off < 10., "{off} %");
     }
 }
 
-#[test]
-fn light_goes_on_round_a_corner() {
-    let Some(mut own) = Lit::new(
-        &corridor(65.),
-        [0.35, 0.8, 0.9],
-        [0., 1.6, 0.5],
-        [0., 1.2, 8.],
-    ) else {
-        return;
-    };
-    // As an eye would that has been there for some time.
-    for light in [
-        &mut own.view.sunlight,
-        &mut own.view.above,
-        &mut own.view.below,
-    ] {
+/// The corridor, with the light of a day outside, as an eye would have it that has been there for some time.
+fn dark_corridor() -> Option<Lit> {
+    let (sun, eye, at) = ([0.35, 0.8, 0.9], [0., 1.6, 0.5], [0., 1.2, 8.]);
+    let mut own = Lit::new(&corridor(65.), sun, eye, at)?;
+    let view = &mut own.view;
+    for light in [&mut view.sunlight, &mut view.above, &mut view.below] {
         *light = light.map(|x| 12. * x);
     }
-    let many = std::env::var("MANY").map_or(6400, |x| x.parse().expect("a number"));
-    let truth = own.truth(48, many);
-    let bright = truth
-        .iter()
-        .map(|(_, light, _)| light[0] / std::f32::consts::PI)
-        .fold(0., f32::max);
-    println!(
-        "at most {bright}, {} in the middle",
-        truth[truth.len() / 2].1[0] / std::f32::consts::PI
-    );
-    println!("the truth to {:.1} %", 100. * unsure(&truth));
-    let mut frames = 0;
-    for next in [4, 8, 16, 32, 64, 128, 256] {
-        let [off, more, change] = own.after(next - frames, &truth);
-        frames = next;
-        {
-            // PROVISOIRE
-            let light = own.told("light");
-            let text: String = truth.iter().map(|(at, t, _)| { let c = light[*at].map(|x| x * std::f32::consts::PI); format!("{at} {} {} {} {} {} {}\n", t[0], t[1], t[2], c[0], c[1], c[2]) }).collect();
-            std::fs::write(format!("/tmp/best/corr-{next}.txt"), text).expect("a file");
+    Some(own)
+}
+/// What falls on every 48th pixel of it across and down, by 400,000 ways from each: less would not tell it well enough, and that takes a
+/// processor a quarter of an hour. `THIS_3D_TRUTH=1` works it out again, and writes it.
+fn dark_truth(own: &mut Lit) -> Asked {
+    const TOLD: &str = include_str!("corridor.txt");
+    if std::env::var_os("THIS_3D_TRUTH").is_some() {
+        let truth = own.truth(48, 400_000);
+        let mut text = String::new();
+        for (at, light, off) in &truth {
+            text += &format!("{at}");
+            for x in light.iter().chain(off) {
+                text += &format!(" {x:.6}");
+            }
+            text += "\n";
         }
-        println!(
-            "  {frames} frames later {:.1} % off, {:+.1} % in all, {:.2} % from the last one",
-            100. * off,
-            100. * more,
-            100. * change
-        );
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/corridor.txt");
+        std::fs::write(path, text).expect("a file");
+        return truth;
     }
-    own.picture("corridor");
-    own.stage.whole(own.view);
-    let light_ = own.told("light");
-    let mut text = String::new();
-    for (at, light, _) in &truth {
-        let to = place_of(&own.view, own.stage.size, *at, own.view.near);
-        let way = unit([0, 1, 2].map(|k| to[k] - own.view.eye[k]));
-        let (far, n, _) = own.ways.first(own.view.eye, way, 0.).expect("something");
-        let p = [0, 1, 2].map(|k| own.view.eye[k] + far * way[k]);
-        let c = light_[*at].map(|x| x * std::f32::consts::PI);
-        text += &format!(
-            "{at} {} {} {} {} {} {} {} {} {} {} {} {}\n",
-            p[0], p[1], p[2], n[0], n[1], n[2], light[0], light[1], light[2], c[0], c[1], c[2]
-        );
-    }
-    std::fs::write("/tmp/best/corridor.txt", text).expect("a file");
+    TOLD.lines()
+        .map(|line| {
+            let own: Vec<f32> = (line.split(' '))
+                .map(|x| x.parse().expect("a number"))
+                .collect();
+            (
+                own[0] as usize,
+                [own[1], own[2], own[3]],
+                [own[4], own[5], own[6]],
+            )
+        })
+        .collect()
+}
+#[test]
+fn light_goes_on_round_a_corner() {
+    let Some(mut own) = dark_corridor() else {
+        return;
+    };
+    let truth = dark_truth(&mut own);
+    // What was worked out once is what fewer ways say now.
+    let again = own.truth(48, 3200);
+    let sum = |truth: &Asked| -> f32 { truth.iter().flat_map(|(_, light, _)| light).sum() };
+    let (once, now) = (sum(&truth), sum(&again));
+    println!(
+        "the truth to {:.1} %; {once} in all, and {now} by fewer ways",
+        100. * unsure(&truth)
+    );
+    assert!((once / now - 1.).abs() < 0.05, "{once} {now}");
+    assert_eq!(truth.len(), again.len());
+    let [off, more] = own.after(64, &truth).map(|x| 100. * x);
+    println!("64 frames later {off:.1} % off, {more:+.1} % in all");
+    assert!(off < 10., "{off} %");
 }
 
 #[test]
@@ -3039,87 +2566,31 @@ fn light_goes_on_among_stones() {
     let Some(mut own) = Lit::new(&stones(), [0.5, 0.7, 0.3], [1., 1.7, 8.], [0., 0.3, 0.]) else {
         return;
     };
-    let truth = own.truth(36, 1600);
-    println!("the truth to {:.1} %", 100. * unsure(&truth));
-    let mut frames = 0;
-    for next in [4, 8, 16, 32, 64, 128] {
-        let [off, more, change] = own.after(next - frames, &truth);
-        let glow = read(
-            &own.stage.device,
-            &own.stage.queue,
-            own.stage.drawing.buffer("glow").expect("light"),
-        );
-        println!(
-            "   unrest {} told {:?}",
-            f32::from_le_bytes(glow[4 * 2_885_632..][..4].try_into().expect("four")),
-            own.stage
-                .drawing
-                .tell(&own.stage.device, &own.stage.queue)
-                .shadow
-        );
-        frames = next;
-        println!(
-            "  {frames} frames later {:.1} % off, {:+.1} % in all, {:.2} % from the last one",
-            100. * off,
-            100. * more,
-            100. * change
-        );
-    }
-    own.picture("stones");
-}
-
-/// A room with walls of ten centimetres, that nothing gets into, with a few things in it.
-fn closed() -> Vec<Part> {
-    vec![
-        stood([0., -0.05, 0.], [2.1, 0.05, 2.1], 0., WHITE),
-        stood([0., 2.55, 0.], [2.1, 0.05, 2.1], 0., WHITE),
-        stood([0., 1.25, -2.05], [2.1, 1.25, 0.05], 0., WHITE),
-        stood([0., 1.25, 2.05], [2.1, 1.25, 0.05], 0., WHITE),
-        stood([-2.05, 1.25, 0.], [0.05, 1.25, 2.], 0., WHITE),
-        stood([2.05, 1.25, 0.], [0.05, 1.25, 2.], 0., WHITE),
-        stood([-0.9, 0.5, -1.], [0.4, 0.5, 0.4], 0.4, WHITE),
-    ]
+    let truth = own.truth(48, 1600);
+    let [off, more] = own.after(64, &truth).map(|x| 100. * x);
+    println!("64 frames later {off:.1} % off, {more:+.1} % in all");
+    assert!(off < 10., "{off} %");
 }
 
 #[test]
 fn no_light_gets_into_a_closed_room() {
-    let Some(mut own) = Lit::new(&closed(), [0.5, 0.8, 0.4], [1.7, 1.6, 1.7], [-1., 0.9, -1.4])
-    else {
+    let (eye, at) = ([1.7, 1.6, 1.7], [-1., 0.9, -1.4]);
+    let Some(mut own) = Lit::new(&closed(), [0.5, 0.8, 0.4], eye, at) else {
         return;
     };
-    let mut most = 0f32;
     for turn in 0..3 {
-        let a = turn as f32 * 2.1;
-        let sun = unit([a.cos(), 0.7, a.sin()]);
+        let turn = 2.1 * turn as f32;
+        let sun = unit([turn.cos(), 0.7, turn.sin()]);
         own.view.sun = [sun[0], sun[1], sun[2], 0.];
         for _ in 0..24 {
             own.stage.whole(own.view);
         }
-        // What the light all around would be, by which a pixel is told.
-        let (device, queue) = (&own.stage.device, &own.stage.queue);
-        let glow = read(device, queue, own.stage.drawing.buffer("glow").expect("light"));
-        let number =
-            |at: usize| f32::from_le_bytes(glow[4 * at..4 * at + 4].try_into().expect("four"));
-        let word =
-            |at: usize| u32::from_le_bytes(glow[4 * at..4 * at + 4].try_into().expect("four"));
-        let half = |x: u32| {
-            let x = x & 0xffff;
-            f32::from_bits(((x & 0x7fff) << 13) + if x & 0x7c00 == 0 { 0 } else { 112 << 23 })
-        };
-        let (mut sum, mut many, mut worst) = (0., 0., 0f32);
-        for k in 0..57_600 {
-            let at = 1_835_008 + 8 * k;
-            if number(at + 7) > 0. {
-                let light = half(word(at + 4));
-                sum += light;
-                many += 1.;
-                worst = worst.max(light);
-            }
-        }
-        println!("{turn}: {} on the average, {worst} at the most, of {}", sum / many, own.view.sunlight[0]);
-        most = most.max(sum / many);
+        let light = own.told("light");
+        let sum: f32 = light.iter().flatten().sum();
+        let mean = sum / (3 * light.len()) as f32 * std::f32::consts::PI;
+        println!("{mean} on the average, of {} outside", own.view.sunlight[0]);
+        assert!(mean < 1e-3 * own.view.sunlight[0], "{mean}");
     }
-    assert!(most < 1e-3 * own.view.sunlight[0], "{most}");
 }
 
 /// Walls of ten centimetres: a corridor, closed at both ends, and beside it a room with a window. The parts of it, from corner to

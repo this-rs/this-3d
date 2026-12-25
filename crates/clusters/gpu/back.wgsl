@@ -217,13 +217,13 @@ fn back(@builtin(global_invocation_id) index: vec3<u32>) {
       // Whoever met the place that it set out from did not know what lights it: now it is told, as if its tile had its turn again.
       let from_ = kept_of(tile - 1u);
       let two = glow_four(from_ + 12u);
-      bring(tile - 1u, opened_out(glow_word(from_ + 3u)), (color_of(two.xy) + color_of(two.zw) * falls * worth) * worth_of(from_), counts);
+      bring(tile - 1u, opened_out(glow_word(from_ + 3u)), (color_of(two.xy) + color_of(two.zw) * falls * worth) * worth_of(from_), counts, distance(glow_triple(from_), glow_triple(from_ + 8u)));
     }
     tell_walk(id, bare, color, around, worth, place, face, far, there);
     return;
   }
   let worth = worth_of(kept);
-  bring(tile_at(vec2<i32>(t)), way, falls * worth, counts);
+  bring(tile_at(vec2<i32>(t)), way, falls * worth, counts, far);
   put_four(kept + 4u, vec4<u32>(glow_word(kept + 4u), bitcast<u32>(brightness(bare)), select(select(NEW_THERE, KNOWN_THERE, around.a > 0.0), NOBODY_THERE, !there), 0u));
   put_with(kept + 8u, place, folded(face));
   put_four(kept + 12u, vec4<u32>(color_told(falls) + vec2<u32>(0u, pack2x16float(vec2<f32>(0.0, worth))), color_told(color)));

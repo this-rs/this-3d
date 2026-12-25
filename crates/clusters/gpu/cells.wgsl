@@ -167,9 +167,9 @@ const NOT_DONE = 8u;
 fn worth_of(kept: u32) -> f32 {
   return unpack2x16float(glow_word(kept + 13u)).y;
 }
-fn bring(tile: u32, way: vec3<f32>, light: vec3<f32>, many: f32) {
+fn bring(tile: u32, way: vec3<f32>, light: vec3<f32>, many: f32, far: f32) {
   let lean = clamp(way * brightness(light), vec3<f32>(-6e4), vec3<f32>(6e4));
-  put_four(soft_of(tile, 0u) + 4u, vec4<u32>(pack2x16float(min(light.xy, vec2<f32>(6e4))), pack2x16float(vec2<f32>(min(light.z, 6e4), lean.x)), pack2x16float(lean.yz), bitcast<u32>(many)));
+  put_four(soft_of(tile, 0u) + 4u, vec4<u32>(pack2x16float(min(light.xy, vec2<f32>(6e4))), pack2x16float(vec2<f32>(min(light.z, 6e4), lean.x)), pack2x16float(lean.yz), pack2x16float(vec2<f32>(many, 1.0 / max(far, 1e-3)))));
 }
 // Three numbers and a word.
 fn put_with(at: u32, v: vec3<f32>, x: u32) {
