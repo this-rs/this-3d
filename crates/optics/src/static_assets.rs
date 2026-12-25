@@ -1235,6 +1235,15 @@ mod tests {
         pbr_maps_tangent(hand, normal_sample, [1., 0., 0.])
     }
     fn pbr_maps_tangent(hand: f32, normal_sample: Option<[u8; 4]>, tangent: [f32; 3]) -> Row {
+        pbr_maps_tangent_mr(hand, normal_sample, tangent, [13, 64, 192, 255])
+    }
+
+    fn pbr_maps_tangent_mr(
+        hand: f32,
+        normal_sample: Option<[u8; 4]>,
+        tangent: [f32; 3],
+        mr: [u8; 4],
+    ) -> Row {
         let row = bitmap_quad(&[
             255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255,
         ]);
@@ -1260,7 +1269,7 @@ mod tests {
                 .push(json!({"bufferView":view,"componentType":5126,"count":4,"type":"VEC4"}));
             doc["meshes"][0]["primitives"][0]["attributes"]["TANGENT"] = tangent.into();
         }
-        for (i, pixel) in std::iter::once([13, 64, 192, 255])
+        for (i, pixel) in std::iter::once(mr)
             .chain(normal_sample)
             .enumerate()
         {
@@ -1315,6 +1324,87 @@ mod tests {
         out.extend(0x004e_4942_u32.to_le_bytes());
         out.extend(bin);
         ("bitmap".to_string(), Sha256::digest(&out).into(), out)
+    }
+
+    // Opt-in exporter: no stored image or new asset; the existing fixture helpers
+    // are the sole producer of the bytes used by both render paths.
+    #[test]
+    #[ignore = "explicit diagnostic export for the native/Three bitmap witness"]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn export_bitmap_three_witness() {
+        let out = std::path::PathBuf::from(
+            std::env::var_os("THIS3D_BITMAP_WITNESS_OUT").expect("output path required"),
+        );
+        assert!(!out.exists(), "refuse an existing export");
+        let frames = [
+            (
+                "base",
+                bitmap_quad(&[
+                    255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 128, 128, 128, 255,
+                ]),
+            ),
+            (
+                "base-flat",
+                bitmap_quad(&[
+                    128, 128, 128, 255, 128, 128, 128, 255, 128, 128, 128, 255, 128, 128,
+                    128, 255,
+                ]),
+            ),
+            ("mr", pbr_maps(-1., None)),
+            (
+                "mr-swapped",
+                pbr_maps_tangent_mr(-1., None, [1., 0., 0.], [13, 192, 64, 255]),
+            ),
+            (
+                "mr-r",
+                pbr_maps_tangent_mr(-1., None, [1., 0., 0.], [231, 64, 192, 255]),
+            ),
+            ("normal-minus", pbr_quad(-1., [191, 159, 255, 255])),
+            ("normal-plus", pbr_quad(1., [191, 159, 255, 255])),
+            ("normal-flat", pbr_quad(-1., [128, 128, 255, 255])),
+        ];
+        let hex = |bytes: &[u8]| {
+            use std::fmt::Write as _;
+            let mut out = String::with_capacity(bytes.len() * 2);
+            for b in bytes {
+                write!(out, "{b:02x}").unwrap();
+            }
+            out
+        };
+        let mut rows = Vec::new();
+        let mut pictures = Vec::new();
+        for (name, mut row) in frames {
+            row.0 = name.to_owned();
+            rows.push(json!({"id":name,"sha256":hex(&row.1),"bytes":&row.2}));
+            let assets = PreparedStaticAssets::new(&records(&[row])).unwrap();
+            for (view, position, direction) in [
+                ("front", [0., 0., 4.], [-1., 0.4, -1.]),
+                ("left", [-1.4, 0.6, 4.], [-1., -0.4, -1.]),
+                ("right", [1.4, -0.6, 4.], [1., 0.4, -1.]),
+            ] {
+                let mut doc: Value =
+                    serde_json::from_str(&source(json!([{"id":"photo","asset":name}]))).unwrap();
+                doc["camera"]["position"] = json!(position);
+                if !name.starts_with("base") {
+                    doc["lights"] = json!([{"kind":"ambient","color":"#ffffff","intensity":0.1},
+                        {"kind":"directional","direction":direction,"intensity":2.}]);
+                }
+                let input = doc.to_string();
+                let mut renderer = ColorRenderer::default();
+                let pixels = renderer
+                    .render_with_assets(&input, 64, 64, 1, &assets)
+                    .unwrap()
+                    .to_vec();
+                let surface = guides(&input, Some(&assets));
+                pictures.push(json!({"asset":name,"view":view,"scene":doc,
+                    "sceneText":input,"sceneSha256":hex(&Sha256::digest(input.as_bytes())),
+                    "rgba":pixels,"ids":surface.iter().map(|&(id,_)|id).collect::<Vec<_>>(),
+                    "depth":surface.iter().map(|&(_,bits)|f32::from_bits(bits)).collect::<Vec<_>>() }));
+            }
+        }
+        let output = json!({"contract":"bitmap-native-three-witness/v1","width":64,"height":64,
+            "samples":1,"fixtures":rows,"frames":pictures});
+        std::fs::write(&out, serde_json::to_vec(&output).unwrap()).unwrap();
     }
 
     #[cfg(not(target_arch = "wasm32"))]
