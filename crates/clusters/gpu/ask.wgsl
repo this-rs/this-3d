@@ -1,5 +1,5 @@
 // Which pages of the pictures that lie on surfaces are looked at: a bit for each. Of every sixteen pixels one is asked in a frame, another
-// one each time.
+// one each time; or all of them, for whoever waits until all is there.
 
 @group(1) @binding(0) var<storage, read> drawn: array<Drawn>;
 @group(1) @binding(1) var seen: texture_2d<u32>;
@@ -16,8 +16,14 @@ fn shares_of(a: vec3<f32>, b: vec3<f32>, c: vec3<f32>, at: vec2<f32>) -> vec3<f3
 
 @compute @workgroup_size(8, 8)
 fn ask(@builtin(global_invocation_id) id: vec3<u32>) {
-  let turn = (view.count * 7u + id.x * 5u + id.y * 11u) % 16u;
-  let pixel = 4u * id.xy + vec2<u32>(turn & 3u, turn >> 2u);
+  let first = view.count * 7u + id.x * 5u + id.y * 11u;
+  let many = select(1u, 16u, (view.flags & WHOLE) != 0u);
+  for (var k = 0u; k < many; k++) {
+    let turn = (first + k) % 16u;
+    asked_by(4u * id.xy + vec2<u32>(turn & 3u, turn >> 2u));
+  }
+}
+fn asked_by(pixel: vec2<u32>) {
   if (any(pixel >= view.size)) {
     return;
   }

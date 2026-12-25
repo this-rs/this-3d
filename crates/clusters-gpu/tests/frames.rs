@@ -106,6 +106,7 @@ impl Stage {
             shadow: false,
             steady: false,
             bounced: false,
+            whole: false,
             cut: false,
             show: 0,
             sun: [sun[0], sun[1], sun[2], 0.],

@@ -6,6 +6,8 @@
 mod support;
 
 use std::io::Cursor;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use support::{Dice, P, patches, three};
 use this_3d_clusters::pictures::{
     Beyond, Held, NOOKS, OWN, Options, Picture, RIM, SMALL, Shelf, WIDE, cut,
@@ -105,11 +107,12 @@ impl Stage {
         self.queue.submit([encoder.finish()]);
         self.drawing.tell(&self.device, &self.queue)
     }
-    /// Frames until nothing is on its way that they look at. Each pixel is asked in sixteen of them.
+    /// Frames until nothing is on its way that they look at: what they say of that takes some more to come back.
     fn until_all_hang(&mut self, view: &View) -> Told {
         // One look for each pixel is enough for that.
         let quick = View {
             steady: true,
+            whole: true,
             ..*view
         };
         let mut calm = 0;
@@ -121,7 +124,7 @@ impl Stage {
             } else {
                 0
             };
-            if calm > 24 {
+            if calm > 8 {
                 return self.draw(view);
             }
             if told.pictures[1] > 0 {
@@ -205,6 +208,7 @@ impl Eye {
             shadow: false,
             steady: false,
             bounced: false,
+            whole: false,
             cut: false,
             show: 0,
             sun: [0., 1., 0., 0.],
@@ -698,6 +702,8 @@ struct Waves {
     slow: std::time::Duration,
     /// Of so many finer pages one is not to be had; or all are, with 0.
     torn: u32,
+    /// Whether any is given yet.
+    given: Arc<AtomicBool>,
 }
 /// How often each goes across and down, how strong it is, and in which of the first two colours.
 const WAVES: [([f32; 2], f32, usize); 8] = [
@@ -745,6 +751,7 @@ impl Waves {
             held: held.collect(),
             slow: std::time::Duration::from_millis(slow),
             torn: 0,
+            given: Arc::new(AtomicBool::new(true)),
         }
     }
     fn is_torn(&self, which: u32) -> bool {
@@ -759,6 +766,9 @@ impl Pages for Waves {
         &self.held
     }
     fn page(&self, which: u32) -> Result<Vec<u8>, String> {
+        while !self.given.load(Ordering::Relaxed) {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
         std::thread::sleep(self.slow);
         if self.is_torn(which) {
             return Err(format!("page {which} is torn"));
@@ -963,7 +973,13 @@ fn what_has_not_come_yet_is_shown_more_coarsely() {
         torn: 7,
         ..Waves::new(64, 8192, 4)
     };
-    let Some(mut own) = Tiled::new(rooms(8 * 49), torn()) else {
+    let given = Arc::new(AtomicBool::new(false));
+    let late = Waves {
+        given: given.clone(),
+        ..torn()
+    };
+    let Some(mut own) = Tiled::new(rooms(8 * 49), late) else {
+        given.store(true, Ordering::Relaxed);
         return;
     };
     let close = 4. / 8192. * SIZE[1] as f32 / 2. / (FOV / 2.).to_radians().tan();
@@ -975,6 +991,17 @@ fn what_has_not_come_yet_is_shown_more_coarsely() {
         );
         Eye::new([x, high, z], [x, 0., z - 0.1])
     };
+    // As long as nothing of it has come, a picture has the colour that it has on the whole.
+    let first = walk(0.);
+    own.look(&first.view());
+    let told = own.stage.draw(&first.view());
+    let (_, many, blue) = own.off(&Tiled::meant(&first));
+    println!("before any page has come: {many} pixels, blue by {blue:.2} at the most");
+    given.store(true, Ordering::Relaxed);
+    assert!(
+        told.pictures[0] == 0 && many > 20_000 && blue < 1.6,
+        "{told:?} {many} {blue}"
+    );
     let (frames, mut behind, mut worst, mut coarsest) = (48, 0, 0_f32, 1_f32);
     let mut in_all = 0.;
     for k in 0..frames {

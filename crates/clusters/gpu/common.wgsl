@@ -13,7 +13,8 @@ struct View {
   things: u32,
   // Of the bits, 1: what the frame before hid is looked at last, behind what is drawn. 2: triangles are looked at one by one.
   // 4: it does not matter how anything is lit. 8: other things stand there than in the frame before. 16: nothing casts a shadow.
-  // 32: what was seen in the frames before is seen still. 64: there was a frame before, of the same. 128: light goes on.
+  // 32: what was seen in the frames before is seen still. 64: there was a frame before, of the same. 128: light goes on. 256: every pixel says
+  // which pages of pictures it looks at.
   flags: u32,
   show: u32,
   // How large the screen is that the picture is told to: `size` is what is drawn.
@@ -73,6 +74,7 @@ const BRIGHT = 16u;
 const STEADY = 32u;
 const KNOWN = 64u;
 const BOUNCED = 128u;
+const WHOLE = 256u;
 
 fn number(at: u32) -> f32 {
   return bitcast<f32>(words[at]);

@@ -205,6 +205,7 @@ fn main() {
                 .get("bounced")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
+            whole: false,
             cut: view.get("cut").and_then(Value::as_bool).unwrap_or(false),
             show: view.get("show").and_then(Value::as_u64).unwrap_or(0) as u32,
             sun: numbers(&scene["light"]["sun"]),
@@ -217,16 +218,17 @@ fn main() {
                     .unwrap_or(&scene["light"]["environment"]),
             ),
         };
-        let draw = |drawing: &mut Drawing| {
+        let draw = |drawing: &mut Drawing, whole: bool| {
+            let own = View { whole, ..own };
             let mut encoder =
                 device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
             drawing.draw(&device, &queue, &mut encoder, &own, &target, |_| None);
             queue.submit([encoder.finish()]);
             drawing.tell(&device, &queue)
         };
-        // Until each page of a picture hangs that it looks at: a pixel is asked in every sixteenth frame. What comes after that is of no use
-        // here. How many frames that took is told: whoever draws the same after this has to draw as many, for what chance has in a frame
-        // goes by its number.
+        // Until each page of a picture hangs that it looks at: every pixel is asked, and what it says takes some frames to come back. What comes
+        // after that is of no use here. How many frames that took is told: whoever draws the same after this has to draw as many, for what chance
+        // has in a frame goes by its number.
         let mut frames = 0;
         if view["calm"] == true {
             let asks = drawing
@@ -235,9 +237,9 @@ fn main() {
                 .position(|&own| own == "pictures, ask");
             drawing.only(1 + asks.expect("a pass that asks"));
             let mut calm = 0;
-            while calm < 32 {
+            while calm < 12 {
                 frames += 1;
-                calm = if draw(&mut drawing).pictures[1..] == [0, 0] {
+                calm = if draw(&mut drawing, true).pictures[1..] == [0, 0] {
                     calm + 1
                 } else {
                     0
@@ -245,7 +247,7 @@ fn main() {
             }
             drawing.only(usize::MAX);
         }
-        let counted = draw(&mut drawing);
+        let counted = draw(&mut drawing, false);
         fs::write(
             to.join(format!("{k}.rgba")),
             pixels(&device, &queue, &screen),
