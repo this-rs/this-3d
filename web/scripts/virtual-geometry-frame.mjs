@@ -10,6 +10,8 @@ import {fileURLToPath} from 'node:url';
 const DEEPEST = 12, TIMES = 2;
 /** Where a binding may begin. */
 const APART = 256;
+/** How many ways light is followed along in a frame, or a little more. */
+const WAYS = 57600;
 
 const lists = [['nodes, even steps', 'nodes'], ['nodes, odd steps', 'nodes'], ['nodes, later', 'nodes'],
   ['clusters', 'clusters'], ['clusters, later', 'clusters']];
@@ -45,6 +47,9 @@ const early = steps(false), again = [off.nodes, ...steps(true).slice(0, -1)];
 // The shadow goes down the same trees, with counts of its own, in the lists that the eye has done with.
 const castSteps = Array.from({length: TIMES + 1}, (_, k) => count(k % 2 ? 'cast, odd' : 'cast, even', k % 2 ? 'nodes, odd steps' : 'nodes, even steps', {last: Number(k === TIMES - 1)}));
 const castClusters = count('cast, clusters', 'clusters'), casting = tally('casting', [64, 0, 1, 0, 0, room('casts'), 0, 0]);
+// So does the light that goes on from one surface to another.
+const nearSteps = Array.from({length: TIMES + 1}, (_, k) => count(k % 2 ? 'near, odd' : 'near, even', k % 2 ? 'nodes, odd steps' : 'nodes, even steps', {last: Number(k === TIMES - 1)}));
+const nearClusters = count('near, clusters', 'clusters'), lumps = tally('lumps', [0, 1, 1, 0, 0, room('near'), 0, 0]), near = {buffer: 'near'}, glow = {buffer: 'glow'}, cells = {buffer: 'cells'}, matters = {buffer: 'matters'};
 const freshPages = tally('fresh pages', [64, 0, 1, 0, 0, room('pages'), 0, 0]), book = {buffer: 'book'}, pages = {buffer: 'pages'}, casts = {buffer: 'casts'}, atlas = {buffer: 'atlas'}, lamps = {buffer: 'lamps'};
 const lists_ = {buffer: 'lists'}, pyramid = {buffer: 'pyramid'}, corners = {buffer: 'corners'};
 const fronts = {buffer: 'fronts'}, drawn_ = {buffer: 'drawn'};
@@ -91,8 +96,19 @@ passes.push(
   {name: 'shadow, draw', compute: [
     {program: 'scrub', indirect: freshPages, binds: {2: pages, 3: atlas}},
     {program: 'burn', indirect: casting, binds: {0: casts, 1: casting, 3: atlas}}]},
+  {name: 'near, choose', if: 'bounced', compute: [
+    {program: 'begin_near', groups: [925], binds: {4: near}},
+    {program: 'stand_near', times: 'things', by: 64, binds: {0: lists_, 2: nearSteps[0], 4: near}},
+    ...nearSteps.slice(0, -1).map((now, step) => ({program: 'descend_near', indirect: now, binds: {0: lists_, 1: now, 2: nearSteps[step + 1], 3: nearClusters, 4: near}})),
+    {program: 'choose_near', indirect: nearClusters, binds: {0: lists_, 1: nearClusters, 2: lumps, 4: near}}]},
+  {name: 'near, unfold', if: 'bounced', compute: [{program: 'unfold', indirect: lumps, binds: {0: near, 1: lumps, 2: matters}}]},
+  {name: 'light, follow', if: 'bounced', compute: [
+    {program: 'leave', times: 'tiles', by: 8, binds: {0: drawn_, 1: {texture: 'seen'}, 2: {texture: 'depth'}, 3: glow}},
+    {program: 'follow', times: 'tiles', by: 8, binds: {0: near, 1: book, 2: atlas, 3: lamps, 4: glow, 5: cells}},
+    {program: 'settle_cells', groups: [1024], binds: {5: cells}}]},
+  {name: 'light, settle', if: 'bounced', compute: ['go_on_from', 'smooth_one', 'smooth_two', 'smooth_four'].map(program => ({program, times: 'tiles', by: 8, binds: {0: glow}}))},
   {name: 'shade', render: {program: 'shade', corners: 3, binds: {0: drawn_, 1: {texture: 'seen'}, 2: {buffer: 'table'},
-    3: {buffer: 'matters'}, 4: fronts, 5: book, 6: atlas, 7: {texture: 'depth'}, 8: lamps}, color: ['light', 'moved', 'lit']}},
+    3: matters, 4: fronts, 5: book, 6: atlas, 7: {texture: 'depth'}, 8: lamps, 9: glow}, color: ['light', 'moved', 'lit']}},
   // As many pixels as the screen has, or fewer: only one of the two is done, as `if` says.
   {name: 'steady', if: 'all', render: {program: 'steady', corners: 3, binds: {0: {texture: 'light'}, 1: {texture: 'moved'}, 2: {texture: 'depth'}, ...seen}, color: ['steady']}},
   {name: 'around', if: 'fewer', render: {program: 'around', corners: 3, binds: {0: {texture: 'light'}, 1: {texture: 'moved'}, 2: {texture: 'depth'}}, color: ['mean', 'spread']}},
@@ -107,8 +123,9 @@ const program = (files, entry, binds) => ({modules: ['common.wgsl', ...files.spl
 const textures = {seen: {format: 'r32uint'}, depth: {format: 'depth32float'}, light: {format: 'rgba16float'}, moved: {format: 'rg16float'},
   lit: {format: 'rg8unorm', twice: true}, steady: {format: 'rgba16float', outer: true, twice: true}, mean: {format: 'rgba16float', if: 'fewer'}, spread: {format: 'rgba16float', if: 'fewer'}};
 /** Buffers that are the same whatever is drawn, or go by one of `rooms`: how many words, or how many for each and how many before them. */
-const buffers = {book: {words: 53784}, pages: {words: 28672}, atlas: {words: 16384, each: 'pages'}, casts: {words: 20, each: 'casts'},
-  lamps: {words: 14044, each: 'lamps', head: 16}};
+const buffers = {book: {words: 55320}, pages: {words: 28672}, atlas: {words: 16384, each: 'pages'}, casts: {words: 20, each: 'casts'},
+  lamps: {words: 14440, each: 'lamps', head: 16}, near: {words: 736, each: 'near', head: 236608},
+  glow: {words: 2883584, if: 'near'}, cells: {words: 655360, if: 'near'}};
 
 /**
  * Of the light that falls along the view on facets that reflect it all, by their roughness and by the slant of the view: the
@@ -139,6 +156,7 @@ const some = keys => Object.fromEntries(keys.map(key => [key, culls[key]]));
 export const frame = {
   edition: 1,
   apart: APART,
+  ways: WAYS,
   deepest: DEEPEST,
   lists: Object.fromEntries(lists),
   drawn: Object.fromEntries(drawn),
@@ -146,9 +164,9 @@ export const frame = {
   buffers,
   textures,
   programs: {
-    stand: program('cull.wgsl', 'stand', some([0, 2, 4, 5, 6])),
-    descend: program('cull.wgsl', 'descend', some([0, 1, 2, 3, 4, 5])),
-    choose: program('cull.wgsl', 'choose', some([0, 1, 2, 4, 5, 7])),
+    stand: program('down.wgsl cull.wgsl', 'stand', some([0, 2, 4, 5, 6])),
+    descend: program('down.wgsl cull.wgsl', 'descend', some([0, 1, 2, 3, 4, 5])),
+    choose: program('down.wgsl cull.wgsl', 'choose', some([0, 1, 2, 4, 5, 7])),
     sift: program('triangles.wgsl', 'sift', {0: 'read', 1: 'read', 2: 'write', 3: 'write', 4: 'read'}),
     fine: program('pyramid.wgsl', 'fine', {0: 'depth', 1: 'write'}),
     coarse: program('pyramid.wgsl', 'coarse', {1: 'write'}),
@@ -158,10 +176,17 @@ export const frame = {
       keep: [0, 1, 3, 4], take: [0, 1, 3, 4], take_lamps: [0, 1, 3, 4]}).map(([name, keys]) => [name,
       program('sun.wgsl lamps.wgsl pages.wgsl', name, Object.fromEntries(keys.map(key => [key, key === 2 ? 'depth' : 'write'])))])),
     ...Object.fromEntries(Object.entries({stand_cast: [0, 2, 4, 6], stand_lamps: [0, 2, 4, 6], descend_cast: [0, 1, 2, 3, 4, 6], choose_cast: [0, 1, 2, 4, 5, 6]}).map(([name, keys]) => [name,
-      program('sun.wgsl lamps.wgsl cast.wgsl', name, Object.fromEntries(keys.map(key => [key, key === 1 || key === 6 ? 'read' : 'write'])))])),
+      program('sun.wgsl lamps.wgsl down.wgsl cast.wgsl', name === 'descend_cast' ? 'descend' : name, Object.fromEntries(keys.map(key => [key, key === 1 || key === 6 ? 'read' : 'write'])))])),
+    ...Object.fromEntries(Object.entries({begin_near: [4], stand_near: [0, 2, 4], descend_near: [0, 1, 2, 3, 4], choose_near: [0, 1, 2, 4]}).map(([name, keys]) => [name,
+      {...program('near.wgsl down.wgsl gather.wgsl', name === 'descend_near' ? 'descend' : name, Object.fromEntries(keys.map(key => [key, key === 1 ? 'read' : 'write']))), room: 'near'}])),
+    leave: {...program('glow.wgsl leave.wgsl', 'leave', {0: 'read', 1: 'numbers', 2: 'depth', 3: 'write'}), room: 'near'},
+    follow: {...program('sun.wgsl lamps.wgsl near.wgsl meet.wgsl glow.wgsl follow.wgsl', 'follow', {0: 'read', 1: 'write', 2: 'read', 3: 'write', 4: 'write', 5: 'write'}), room: 'near'},
+    settle_cells: {...program('sun.wgsl lamps.wgsl near.wgsl meet.wgsl glow.wgsl follow.wgsl', 'settle_cells', {5: 'write'}), room: 'near'},
+    ...Object.fromEntries(['go_on_from', 'smooth_one', 'smooth_two', 'smooth_four'].map(name => [name, {...program('glow.wgsl settle.wgsl', name, {0: 'write'}), room: 'near'}])),
+    unfold: {...program('near.wgsl unfold.wgsl', 'unfold', {0: 'write', 1: 'read', 2: 'read'}), room: 'near'},
     scrub: program('sun.wgsl burn.wgsl', 'scrub', {2: 'read', 3: 'write'}),
     burn: program('sun.wgsl burn.wgsl', 'burn', {0: 'read', 1: 'read', 3: 'write'}),
-    shade: {...program('light.wgsl air.wgsl sun.wgsl lamps.wgsl shade.wgsl', ['whole', 'shade'], {0: 'read', 1: 'numbers', 2: 'uniform', 3: 'read', 4: 'read', 5: 'read', 6: 'read', 7: 'depth', 8: 'read'}), color: ['light', 'moved', 'lit']},
+    shade: {...program('light.wgsl air.wgsl sun.wgsl lamps.wgsl glow.wgsl shade.wgsl', ['whole', 'shade'], {0: 'read', 1: 'numbers', 2: 'uniform', 3: 'read', 4: 'read', 5: 'read', 6: 'read', 7: 'depth', 8: 'read', 9: 'read'}), color: ['light', 'moved', 'lit']},
     steady: {...program('nine.wgsl steady.wgsl', ['whole', 'steady'], {0: 'light', 1: 'light', 2: 'depth', 3: 'light', 4: 'sampler', 5: 'light', 6: 'light'}), color: ['steady']},
     around: {...program('nine.wgsl around.wgsl', ['whole', 'around'], {0: 'light', 1: 'light', 2: 'depth'}), color: ['mean', 'spread']},
     steady_of_fewer: {...program('nine.wgsl steady.wgsl', ['whole', 'steady_of_fewer'], {0: 'light', 2: 'depth', 3: 'light', 4: 'sampler', 5: 'light', 6: 'light', 7: 'light', 8: 'light'}), color: ['steady']},

@@ -8,7 +8,7 @@ mod support;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use support::{Dice, P, stone};
-use this_3d_clusters::{Options, Source, cook};
+use this_3d_clusters::{Options, Source, cook, gpu::MODULES};
 use this_3d_clusters_gpu::{
     Cone, Drawing, Environment, Fog, Lamp, Matter, Rooms, Sky, Thing, Tone, View, pixels, read,
     wait,
@@ -116,6 +116,7 @@ impl Stage {
             fine: true,
             shadow: false,
             steady: false,
+            bounced: false,
             cut: false,
             show: 0,
             sun: [sun[0], sun[1], sun[2], 0.],
@@ -1430,13 +1431,16 @@ fn what_goes_by_leaves_nothing_behind() {
 
 /// Whether a way is free, by a tree of boxes over triangles: a reference of its own, that has nothing of what it is held to.
 struct Ways {
-    triangles: Vec<[P; 3]>,
+    /// With the place that each had in the list that was given.
+    triangles: Vec<([P; 3], usize)>,
     /// The corners of a box, and what is in it: two boxes that follow, or, if the second is not nothing, so many triangles.
     boxes: Vec<(P, P, usize, usize)>,
 }
 impl Ways {
     fn new(p: &[P], t: &[[u32; 3]]) -> Self {
-        let triangles = t.iter().map(|t| t.map(|v| p[v as usize])).collect();
+        let triangles = (t.iter().enumerate())
+            .map(|(k, t)| (t.map(|v| p[v as usize]), k))
+            .collect();
         let mut own = Self {
             triangles,
             boxes: vec![([0.; 3], [0.; 3], 0, 0)],
@@ -1446,7 +1450,7 @@ impl Ways {
     }
     fn split(&mut self, at: usize, from: usize, many: usize) {
         let own = &mut self.triangles[from..from + many];
-        let all = || own.iter().flatten();
+        let all = || own.iter().flat_map(|t| t.0.iter());
         let low = [0, 1, 2].map(|k| all().map(|p| p[k]).fold(f32::MAX, f32::min));
         let high = [0, 1, 2].map(|k| all().map(|p| p[k]).fold(f32::MIN, f32::max));
         if many <= 4 {
@@ -1456,13 +1460,55 @@ impl Ways {
         let k = (0..3)
             .max_by(|a, b| (high[*a] - low[*a]).total_cmp(&(high[*b] - low[*b])))
             .unwrap_or(0);
-        let middle = |t: &[P; 3]| t[0][k] + t[1][k] + t[2][k];
+        let middle = |(t, _): &([P; 3], usize)| t[0][k] + t[1][k] + t[2][k];
         own.select_nth_unstable_by(many / 2, |a, b| middle(a).total_cmp(&middle(b)));
         let next = self.boxes.len();
         self.boxes[at] = (low, high, next, 0);
         self.boxes.extend([([0.; 3], [0.; 3], 0, 0); 2]);
         self.split(next, from, many / 2);
         self.split(next + 1, from + many / 2, many - many / 2);
+    }
+    /// How far along a way, one long, something is met first, what that is across there, and which triangle it is; nothing within
+    /// `slack` counts.
+    fn first(&self, from: P, way: P, slack: f32) -> Option<(f32, P, usize)> {
+        let mut best: Option<(f32, P, usize)> = None;
+        let mut left = vec![0];
+        while let Some(at) = left.pop() {
+            let (low, high, first, many) = self.boxes[at];
+            let (mut enter, mut leave) = (slack, best.map_or(f32::MAX, |b| b.0));
+            for k in 0..3 {
+                let (a, b) = ((low[k] - from[k]) / way[k], (high[k] - from[k]) / way[k]);
+                enter = enter.max(a.min(b));
+                leave = leave.min(a.max(b));
+            }
+            if enter > leave {
+                continue;
+            }
+            if many == 0 {
+                left.extend([first, first + 1]);
+                continue;
+            }
+            for ([a, b, c], own) in &self.triangles[first..first + many] {
+                let x = [0, 1, 2].map(|k| b[k] - a[k]);
+                let y = [0, 1, 2].map(|k| c[k] - a[k]);
+                let across = cross(way, y);
+                let det = dot(x, across);
+                let off = [0, 1, 2].map(|k| from[k] - a[k]);
+                let u = dot(off, across) / det;
+                let other = cross(off, x);
+                let v = dot(way, other) / det;
+                let far = dot(y, other) / det;
+                if u >= 0.
+                    && v >= 0.
+                    && u + v <= 1.
+                    && far > slack
+                    && best.is_none_or(|b| far < b.0)
+                {
+                    best = Some((far, unit(cross(x, y)), *own));
+                }
+            }
+        }
+        best
     }
     /// From one place to another, but for `slack` at the beginning.
     fn free(&self, from: P, to: P, slack: f32) -> bool {
@@ -1484,7 +1530,7 @@ impl Ways {
                 left.extend([first, first + 1]);
                 continue;
             }
-            for [a, b, c] in &self.triangles[first..first + many] {
+            for ([a, b, c], _) in &self.triangles[first..first + many] {
                 let (x, y) = (
                     [0, 1, 2].map(|k| b[k] - a[k]),
                     [0, 1, 2].map(|k| c[k] - a[k]),
@@ -2148,4 +2194,448 @@ fn what_is_too_much_for_a_frame_is_there_after_some() {
         pictures.push(last.colour.clone());
     }
     assert!(pictures[0] == pictures[1]);
+}
+
+/// Runs a program of the tests over the world that light meets: so many words in, so many out.
+fn probe(stage: &Stage, code: &str, given: &[u32], out: u64) -> Vec<u32> {
+    let modules = ["near.wgsl", "meet.wgsl"].map(|name| {
+        let (_, code) = MODULES.iter().find(|m| m.0 == name).expect("a module");
+        *code
+    });
+    let (device, queue) = (&stage.device, &stage.queue);
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("probe"),
+        source: wgpu::ShaderSource::Wgsl(format!("{}\n{code}", modules.join("\n")).into()),
+    });
+    let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some("probe"),
+        layout: None,
+        module: &module,
+        entry_point: Some("probe"),
+        compilation_options: Default::default(),
+        cache: None,
+    });
+    let make = |size: u64| {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        })
+    };
+    let (ask, tell) = (make(4 * given.len() as u64), make(4 * out));
+    let bytes: Vec<u8> = given.iter().flat_map(|w| w.to_le_bytes()).collect();
+    queue.write_buffer(&ask, 0, &bytes);
+    let near = stage.drawing.buffer("near").expect("a world");
+    let entry = |binding, buffer: &wgpu::Buffer| (binding, buffer.clone());
+    let held = [entry(0, near), entry(1, &ask), entry(2, &tell)];
+    let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout: &pipeline.get_bind_group_layout(0),
+        entries: &held
+            .each_ref()
+            .map(|(binding, buffer)| wgpu::BindGroupEntry {
+                binding: *binding,
+                resource: buffer.as_entire_binding(),
+            }),
+    });
+    let mut encoder = device.create_command_encoder(&Default::default());
+    {
+        let mut pass = encoder.begin_compute_pass(&Default::default());
+        pass.set_pipeline(&pipeline);
+        pass.set_bind_group(0, &group, &[]);
+        pass.dispatch_workgroups((given.len() as u32 / 8).div_ceil(64), 1, 1);
+    }
+    queue.submit([encoder.finish()]);
+    read(device, queue, &tell)
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| u32::from_le_bytes(*b))
+        .collect()
+}
+
+#[test]
+fn what_light_meets_on_its_way_is_what_stands_there() {
+    // Stones here and there over a ground, some of them large, and a wall of two triangles that is longer than all.
+    let ground = round(sheet(64, |x, z| {
+        0.3 * (x as f32 / 9.).sin() * (z as f32 / 7.).cos()
+    }));
+    let (rock, wall) = (
+        round(stone(24, 5)),
+        round(block([0., 1., 0.], [30., 1.2, 0.05])),
+    );
+    let files = [
+        cooked_on(&ground, 0.0002),
+        cooked_on(&rock, 0.0002),
+        cooked_on(&wall, 0.002),
+    ];
+    let files = files.each_ref().map(Vec::as_slice);
+    let mut dice = Dice(5);
+    let mut things = vec![(0, 6., [0.; 3], 0.), (2, 1., [0.5, 0., -7.], 0.6)];
+    for _ in 0..120 {
+        let at = [
+            dice.between(-18., 18.),
+            dice.between(-0.5, 2.),
+            dice.between(-18., 18.),
+        ];
+        things.push((1, dice.between(0.2, 1.6), at, dice.between(0., 6.)));
+    }
+    let (mut p, mut t) = (Vec::new(), Vec::new());
+    let things: Vec<Thing> = (things.iter())
+        .map(|&(surface, scale, at, turn): &(u32, f32, P, f32)| {
+            let (s, c) = turn.sin_cos();
+            let rows = [
+                scale * c,
+                0.,
+                scale * s,
+                at[0],
+                0.,
+                scale,
+                0.,
+                at[1],
+                -scale * s,
+                0.,
+                scale * c,
+                at[2],
+            ];
+            let (places, _, faces) = [&ground, &rock, &wall][surface as usize];
+            let from = p.len() as u32;
+            p.extend(places.iter().map(|p| {
+                [0, 1, 2].map(|k| {
+                    rows[4 * k] * p[0]
+                        + rows[4 * k + 1] * p[1]
+                        + rows[4 * k + 2] * p[2]
+                        + rows[4 * k + 3]
+                })
+            }));
+            t.extend(faces.iter().map(|t| t.map(|v| v + from)));
+            Thing {
+                surface,
+                rows,
+                before: None,
+                scale,
+                matter: 0,
+            }
+        })
+        .collect();
+    let ways = Ways::new(&p, &t);
+    let rooms = Rooms {
+        near: 1 << 13,
+        ..Rooms::default()
+    };
+    let Some(mut stage) = Stage::new(&files, [320, 180], rooms) else {
+        return;
+    };
+    (stage.drawing).stand(&stage.device, &stage.queue, &things);
+    let many = 4000;
+    let mut asked = Vec::new();
+    for _ in 0..many {
+        let from = [
+            dice.between(-12., 12.),
+            dice.between(0.2, 6.),
+            dice.between(-12., 12.),
+        ];
+        let to = unit([
+            dice.between(-1., 1.),
+            dice.between(-1., 0.6),
+            dice.between(-1., 1.),
+        ]);
+        asked
+            .extend([from[0], from[1], from[2], 0.001, to[0], to[1], to[2], 1e9].map(f32::to_bits));
+    }
+    for (off, slack) in [(1000., 0.01), (1., 0.2)] {
+        let mut view = View {
+            bounced: true,
+            ..stage.view([3., 2.5, 9.], [0., 0.5, 0.])
+        };
+        view.focal *= off;
+        stage.draw(view);
+        let told = stage.drawing.tell(&stage.device, &stage.queue);
+        let met = probe(&stage, include_str!("probe.wgsl"), &asked, 4 * many);
+        let (mut hits, mut wrong, mut worst, mut steps) = (0, 0, 0_f32, 0);
+        for (own, told) in asked.as_chunks::<8>().0.iter().zip(met.as_chunks::<4>().0) {
+            let own = own.map(f32::from_bits);
+            let truth = ways.first([own[0], own[1], own[2]], [own[4], own[5], own[6]], own[3]);
+            steps += told[2];
+            match (truth, told[1] != u32::MAX) {
+                (Some((far, ..)), true) => {
+                    hits += 1;
+                    let away = (f32::from_bits(told[0]) - far).abs();
+                    if away > slack * (1. + 0.05 * far) {
+                        wrong += 1;
+                        if wrong < 12 {
+                            println!(
+                                "{own:?}: {far} and not {}, front {}",
+                                f32::from_bits(told[0]),
+                                told[3]
+                            );
+                        }
+                    } else {
+                        worst = worst.max(away);
+                    }
+                }
+                (None, false) => {}
+                (truth, _) => {
+                    wrong += 1;
+                    if wrong < 12 {
+                        println!("{own:?}: {truth:?} and not {}", f32::from_bits(told[0]));
+                    }
+                }
+            }
+        }
+        println!(
+            "{off}: {:?} clusters, {hits} of {many} meet something, {wrong} of them something else, the others up to {worst} m off; {:.1} steps each",
+            told.near,
+            steps as f32 / many as f32
+        );
+        assert!(wrong * 200 < hits, "{wrong} of {hits}");
+    }
+}
+
+/// What stands in a world of blocks, each of one colour, and what lights it: the light that goes from one to another is worked out
+/// here by going along many ways, as far as six of them go on, and has nothing of what it is held to.
+struct Blocks {
+    ways: Ways,
+    colours: Vec<P>,
+    sun: P,
+    sunlight: P,
+    above: P,
+    below: P,
+    lamps: Vec<Lamp>,
+}
+impl Blocks {
+    fn new(list: &[(P, P, f32, P)]) -> (Self, Vec<Given>, Vec<Thing>, Vec<Matter>) {
+        let (mut p, mut t, mut colours) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut given, mut things, mut matters) = (Vec::new(), Vec::new(), Vec::new());
+        for (k, &(middle, half, turn, colour)) in list.iter().enumerate() {
+            let own = round(block([0.; 3], half));
+            let (s, c) = turn.sin_cos();
+            let rows = [
+                c, 0., s, middle[0], 0., 1., 0., middle[1], -s, 0., c, middle[2],
+            ];
+            let from = p.len() as u32;
+            p.extend(own.0.iter().map(|p| {
+                [0, 1, 2].map(|k| {
+                    rows[4 * k] * p[0]
+                        + rows[4 * k + 1] * p[1]
+                        + rows[4 * k + 2] * p[2]
+                        + rows[4 * k + 3]
+                })
+            }));
+            t.extend(own.2.iter().map(|t| t.map(|v| v + from)));
+            colours.resize(t.len(), colour);
+            given.push(own);
+            things.push(Thing {
+                surface: k as u32,
+                rows,
+                before: None,
+                scale: 1.,
+                matter: k as u32,
+            });
+            matters.push(Matter {
+                base_color: colour,
+                ..Matter::default()
+            });
+        }
+        let ways = Ways::new(&p, &t);
+        let own = Self {
+            ways,
+            colours,
+            sun: unit([0.1, 1., 0.25]),
+            sunlight: [6., 5.6, 5.],
+            above: [0.5, 0.6, 0.8],
+            below: [0.3, 0.25, 0.2],
+            lamps: Vec::new(),
+        };
+        (own, given, things, matters)
+    }
+    /// The light that falls on a place from the sun and the lamps.
+    fn straight(&self, place: P, across: P) -> P {
+        let mut sum = [0.; 3];
+        let from = [0, 1, 2].map(|k| place[k] + 1e-3 * across[k]);
+        let slant = dot(across, self.sun);
+        let far = [0, 1, 2].map(|k| from[k] + 100. * self.sun[k]);
+        if slant > 0. && self.ways.free(from, far, 0.) {
+            sum = self.sunlight.map(|x| x * slant);
+        }
+        for lamp in &self.lamps {
+            let to = [0, 1, 2].map(|k| lamp.position[k] - from[k]);
+            let d2 = dot(to, to);
+            let slant = dot(across, to) / d2.sqrt();
+            if slant > 0. && self.ways.free(from, lamp.position, 0.) {
+                sum = [0, 1, 2]
+                    .map(|k| sum[k] + lamp.color[k] * lamp.intensity * slant / d2.max(0.01));
+            }
+        }
+        sum
+    }
+    fn beyond(&self, way: P) -> P {
+        [0, 1, 2].map(|k| {
+            let all = (self.above[k] + self.below[k]) / std::f32::consts::TAU;
+            let more = (self.above[k] - self.below[k]) * 1.5 / std::f32::consts::TAU;
+            (all + more * way[1]).max(0.)
+        })
+    }
+    /// The light that falls on a place from all around, but for that of the sun and the lamps themselves.
+    fn around(&self, place: P, across: P, many: usize, dice: &mut Dice) -> P {
+        let mut sum = [0.; 3];
+        for k in 0..many {
+            let (mut place, mut across, mut left) = (place, across, [1.; 3]);
+            let mut first = Some((
+                (k as f32 + dice.between(0., 1.)) / many as f32,
+                (k as f32 * 0.618_034).fract(),
+            ));
+            for _ in 0..7 {
+                let (u, v) = first
+                    .take()
+                    .unwrap_or((dice.between(0., 1.), dice.between(0., 1.)));
+                let side = if across[0].abs() < 0.5 {
+                    [1., 0., 0.]
+                } else {
+                    [0., 1., 0.]
+                };
+                let side = unit(cross(across, side));
+                let other = cross(across, side);
+                let (r, (s, c)) = (u.sqrt(), (v * std::f32::consts::TAU).sin_cos());
+                let up = (1. - u).max(0.).sqrt();
+                let way =
+                    unit([0, 1, 2].map(|i| side[i] * r * c + other[i] * r * s + across[i] * up));
+                let from = [0, 1, 2].map(|i| place[i] + 1e-3 * across[i]);
+                let Some((far, n, which)) = self.ways.first(from, way, 0.) else {
+                    let light = self.beyond(way);
+                    sum = [0, 1, 2].map(|i| sum[i] + left[i] * light[i] * std::f32::consts::PI);
+                    break;
+                };
+                if dot(n, way) > 0. {
+                    break;
+                }
+                let colour = self.colours[which];
+                place = [0, 1, 2].map(|i| from[i] + far * way[i]);
+                across = n;
+                let light = self.straight(place, across);
+                left = [0, 1, 2].map(|i| left[i] * colour[i]);
+                sum = [0, 1, 2].map(|i| sum[i] + left[i] * light[i]);
+            }
+        }
+        sum.map(|x| x / many as f32)
+    }
+}
+
+/// A room that is open towards the eye, with a red wall and a green one, two blocks in it, and a gap in its ceiling for the sun.
+fn room() -> Vec<(P, P, f32, P)> {
+    let white = [0.7, 0.68, 0.64];
+    vec![
+        ([0., -0.1, 0.], [2.2, 0.1, 2.2], 0., white),
+        ([-1.2, 3.1, 0.], [1., 0.1, 2.2], 0., white),
+        ([1.3, 3.1, 0.], [0.9, 0.1, 2.2], 0., white),
+        ([0., 1.5, -2.1], [2.2, 1.7, 0.1], 0., white),
+        ([-2.1, 1.5, 0.], [0.1, 1.7, 2.2], 0., [0.63, 0.06, 0.05]),
+        ([2.1, 1.5, 0.], [0.1, 1.7, 2.2], 0., [0.14, 0.45, 0.09]),
+        ([-0.7, 0.9, -0.7], [0.45, 0.9, 0.45], 0.3, white),
+        ([0.8, 0.45, 0.6], [0.45, 0.45, 0.45], -0.3, white),
+    ]
+}
+
+#[test]
+fn light_goes_on_as_it_does_along_many_ways() {
+    let (own, given, things, matters) = Blocks::new(&room());
+    let files: Vec<Vec<u32>> = given.iter().map(|g| cooked_on(g, 0.002)).collect();
+    let files: Vec<&[u32]> = files.iter().map(Vec::as_slice).collect();
+    let size = [320, 180];
+    let rooms = Rooms {
+        near: 1 << 10,
+        ..Rooms::default()
+    };
+    let Some(mut stage) = Stage::new(&files, size, rooms) else {
+        return;
+    };
+    (stage.drawing).stand(&stage.device, &stage.queue, &things);
+    (stage.drawing).make(&stage.device, &stage.queue, &matters);
+    let four = |v: P| [v[0], v[1], v[2], 0.];
+    let eye = [0., 1.6, 6.2];
+    let view = View {
+        bounced: true,
+        shadow: true,
+        show: 4,
+        sun: four(own.sun),
+        sunlight: four(own.sunlight),
+        above: four(own.above),
+        below: four(own.below),
+        ..stage.view(eye, [0., 1.45, 0.])
+    };
+    let names: Vec<String> = stage.drawing.passes().into_iter().map(String::from).collect();
+    for (k, name) in names.iter().enumerate() {
+        eprintln!("{name}");
+        stage.drawing.only(k + 1);
+        stage.draw(view);
+    }
+    stage.drawing.only(usize::MAX);
+    // What it is at some of the pixels.
+    let first = stage.draw(view);
+    let wide = size[0] as usize;
+    let mut asked = Vec::new();
+    for y in (3..size[1] as usize).step_by(6) {
+        for x in (3..wide).step_by(6) {
+            let at = y * wide + x;
+            if first.who[at].is_some() {
+                asked.push(at);
+            }
+        }
+    }
+    let truth: Vec<P> = std::thread::scope(|scope| {
+        let threads: Vec<_> = (asked.chunks(asked.len().div_ceil(2)).enumerate())
+            .map(|(k, asked)| {
+                let (own, first, view) = (&own, &first, &view);
+                scope.spawn(move || {
+                    let mut dice = Dice(k as u64 + 1);
+                    let mut tell = |at: &usize| {
+                        let to = place_of(view, size, *at, first.depth[*at]);
+                        let way = unit([0, 1, 2].map(|k| to[k] - eye[k]));
+                        let (far, across, _) = own.ways.first(eye, way, 0.).expect("something");
+                        own.around(
+                            [0, 1, 2].map(|k| eye[k] + far * way[k]),
+                            across,
+                            400,
+                            &mut dice,
+                        )
+                    };
+                    asked.iter().map(&mut tell).collect::<Vec<P>>()
+                })
+            })
+            .collect();
+        (threads.into_iter())
+            .flat_map(|t| t.join().expect("a thread"))
+            .collect()
+    });
+    for frames in [1, 7, 24, 32, 64] {
+        let mut drawn = stage.draw(view);
+        for _ in 1..frames {
+            drawn = stage.draw(view);
+        }
+        let (mut off, mut all, mut more) = (0., 0., [0.; 3]);
+        for (at, truth) in asked.iter().zip(&truth) {
+            let own = drawn.colour[*at].map(|c| linear(c) * std::f32::consts::PI);
+            for k in 0..3 {
+                off += (own[k] - truth[k]).abs();
+                all += truth[k];
+                more[k] += own[k] - truth[k];
+            }
+        }
+        let many = asked.len() as f32;
+        println!(
+            "{frames} frames more: {:.1} % off on the average, {:?} more than it should be, of {:.3}; {} of {}",
+            100. * off / all,
+            more.map(|x| x / many),
+            all / many / 3.,
+            drawn.shadow[0],
+            drawn.waiting
+        );
+    }
+    let mut file = Vec::from(format!("P6 {} {} 255\n", size[0], size[1]).as_bytes());
+    let drawn = stage.draw(View { show: 0, ..view });
+    file.extend(drawn.colour.iter().flatten());
+    std::fs::write("/tmp/best/room.ppm", file).expect("a file");
 }

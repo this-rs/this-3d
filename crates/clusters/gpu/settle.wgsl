@@ -1,0 +1,143 @@
+// What came along the ways of this frame, with what is known from those before it, and then with what the tiles around know.
+
+@group(1) @binding(0) var<storage, read_write> glow: array<u32>;
+fn glow_word(at: u32) -> u32 {
+  return glow[at];
+}
+fn tell(at: u32, it: Glow) {
+  glow[at] = bitcast<u32>(it.place.x);
+  glow[at + 1u] = bitcast<u32>(it.place.y);
+  glow[at + 2u] = bitcast<u32>(it.place.z);
+  glow[at + 3u] = folded(it.normal);
+  glow[at + 4u] = pack2x16float(it.light.xy);
+  glow[at + 5u] = pack2x16float(vec2<f32>(it.light.z, it.lean.x));
+  glow[at + 6u] = pack2x16float(it.lean.yz);
+  glow[at + 7u] = bitcast<u32>(it.many);
+}
+
+// From how many ways something is known at the most.
+const LONGEST = 32.0;
+// How far off the plane of a place another one may lie and still have the same light, for each metre between them on the screen.
+fn alike(place: vec3<f32>, normal: vec3<f32>, other: Glow, wide: f32) -> f32 {
+  let off = abs(dot(other.place - place, normal)) / wide;
+  let agree = clamp(dot(normal, other.normal), 0.0, 1.0);
+  let a2 = agree * agree;
+  return max(1.0 - off, 0.0) * a2 * a2 * a2 * a2;
+}
+
+@compute @workgroup_size(8, 8)
+fn go_on_from(@builtin(global_invocation_id) id: vec3<u32>) {
+  if (any(id.xy >= view.tiles)) {
+    return;
+  }
+  let tile = tile_at(vec2<i32>(id.xy));
+  let spot = spot_of(tile);
+  let to = past_of(tile, 0u);
+  let far = glow_number(spot + 11u);
+  if (far == 0.0) {
+    glow[to + 7u] = 0u;
+    return;
+  }
+  let came = glow_at(soft_of(tile, 0u));
+  let place = glow_triple(spot);
+  let normal = opened_out(glow_word(spot + 3u));
+  var sum = Glow(place, normal, vec3<f32>(0.0), vec3<f32>(0.0), 0.0);
+  let uv = unpack2x16float(glow_word(spot + 8u));
+  if ((view.flags & KNOWN) != 0u && all(uv > vec2<f32>(0.0)) && all(uv < vec2<f32>(1.0))) {
+    let before = glow_triple(spot + 4u);
+    let at = uv * vec2<f32>(view.size) / f32(view.tile) - 0.5;
+    let first = floor(at);
+    let part = at - first;
+    let wide = 2.0 * far * pixel_wide() * f32(view.tile);
+    var all_ = 0.0;
+    for (var k = 0u; k < 4u; k++) {
+      let c = vec2<i32>(first) + vec2<i32>(i32(k & 1u), i32(k >> 1u));
+      if (any(c < vec2<i32>(0)) || any(c >= vec2<i32>(view.tiles))) {
+        continue;
+      }
+      let old = glow_at(past_of(tile_at(c), 1u));
+      if (old.many == 0.0) {
+        continue;
+      }
+      let near_ = select(1.0 - part, part, vec2<bool>((k & 1u) != 0u, (k >> 1u) != 0u));
+      let share = near_.x * near_.y * alike(before, normal, old, wide);
+      sum.light += old.light * share;
+      sum.lean += old.lean * share;
+      sum.many += old.many * share;
+      all_ += share;
+    }
+    if (all_ > 0.02) {
+      sum.light /= all_;
+      sum.lean /= all_;
+      sum.many = min(sum.many / all_, LONGEST) * min(4.0 * all_, 1.0);
+    } else {
+      sum.light = vec3<f32>(0.0);
+      sum.lean = vec3<f32>(0.0);
+      sum.many = 0.0;
+    }
+  }
+  let share = 1.0 / (sum.many + 1.0);
+  sum.light = mix(sum.light, came.light, share);
+  sum.lean = mix(sum.lean, came.lean, share);
+  sum.many += 1.0;
+  tell(to, sum);
+}
+
+// Tiles that lie on the same surface and look the same way have next to the same light: three times over nine of them, each time twice
+// as far apart.
+fn smoother(t: vec2<i32>, step: i32, which: u32) {
+  if (any(vec2<u32>(t) >= view.tiles)) {
+    return;
+  }
+  let tile = tile_at(t);
+  var own: Glow;
+  if (which == 2u) {
+    own = glow_at(past_of(tile, 0u));
+  } else {
+    own = glow_at(soft_of(tile, which));
+  }
+  let to = soft_of(tile, select(1u - which, 0u, which == 2u));
+  if (own.many == 0.0) {
+    glow[to + 7u] = 0u;
+    return;
+  }
+  let wide = 2.0 * distance(own.place, view.eye) * pixel_wide() * f32(view.tile) * f32(step);
+  var light = vec3<f32>(0.0);
+  var lean = vec3<f32>(0.0);
+  var all_ = 0.0;
+  for (var k = 0; k < 9; k++) {
+    let off = vec2<i32>(k % 3, k / 3) - 1;
+    let c = t + off * step;
+    if (any(c < vec2<i32>(0)) || any(c >= vec2<i32>(view.tiles))) {
+      continue;
+    }
+    var other: Glow;
+    if (which == 2u) {
+      other = glow_at(past_of(tile_at(c), 0u));
+    } else {
+      other = glow_at(soft_of(tile_at(c), which));
+    }
+    if (other.many == 0.0) {
+      continue;
+    }
+    let near_ = 1.0 / f32(1 + abs(off.x)) / f32(1 + abs(off.y));
+    // What is known from many ways counts for more.
+    let share = near_ * alike(own.place, own.normal, other, wide) * other.many;
+    light += other.light * share;
+    lean += other.lean * share;
+    all_ += share;
+  }
+  tell(to, Glow(own.place, own.normal, light / all_, lean / all_, own.many));
+}
+@compute @workgroup_size(8, 8)
+fn smooth_one(@builtin(global_invocation_id) id: vec3<u32>) {
+  smoother(vec2<i32>(id.xy), 1, 2u);
+}
+@compute @workgroup_size(8, 8)
+fn smooth_two(@builtin(global_invocation_id) id: vec3<u32>) {
+  smoother(vec2<i32>(id.xy), 2, 0u);
+}
+@compute @workgroup_size(8, 8)
+fn smooth_four(@builtin(global_invocation_id) id: vec3<u32>) {
+  smoother(vec2<i32>(id.xy), 4, 1u);
+}

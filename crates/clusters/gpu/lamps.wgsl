@@ -29,13 +29,15 @@ const ROWS_OF_FACE = 66u;
 const ROWS_OF_LAMP = 396u;
 const VIEWS_OF_LAMP = 54u;
 // What takes the numbers of a lamp's pages: a bit for each that is asked for, one for each that something moved in, one for each that
-// is to be drawn; how many are to be drawn of each level of each face; and which page of the atlas each is in, from one on.
+// is to be drawn; how many are to be drawn of each level of each face; which page of the atlas each is in, from one on; and a bit for
+// each that light on its way asked for in the frame before.
 const WANTED = 0u;
 const STIRRED = 396u;
 const FRESH = 792u;
 const MANY = 1188u;
 const HELD = 1248u;
-const BLOCK = 13920u;
+const ASKED = 13920u;
+const BLOCK = 14316u;
 
 fn lamp_room() -> u32 {
   return lamp_word(0u);

@@ -6,7 +6,7 @@ use std::fmt;
 use this_3d_clusters::{DEEPEST, EDITION, MAGIC, gpu};
 
 /// Bytes of a view and of a thing, as `common.wgsl` lays them out.
-const VIEW: u64 = 368;
+const VIEW: u64 = 384;
 const THING: usize = 112;
 const MATTER: usize = 48;
 const DRAWN: u64 = 32;
@@ -63,6 +63,8 @@ pub struct Rooms {
     pub casts: u32,
     /// Lamps, by thirty-twos.
     pub lamps: u32,
+    /// Clusters that light meets on its way from one surface to another, 3 KB each. None: it does not go on, whatever a view asks.
+    pub near: u32,
 }
 impl Default for Rooms {
     fn default() -> Self {
@@ -74,6 +76,7 @@ impl Default for Rooms {
             pages: 1 << 10,
             casts: 1 << 17,
             lamps: 256,
+            near: 0,
         }
     }
 }
@@ -86,6 +89,7 @@ impl Rooms {
             "pages" => self.pages,
             "casts" => self.casts,
             "lamps" => self.lamps.next_multiple_of(32),
+            "near" => self.near,
             _ => self.triangles,
         }
     }
@@ -118,6 +122,8 @@ pub struct View {
     pub shadow: bool,
     /// Whether the picture is told from many frames, each of which looks at another place within a pixel.
     pub steady: bool,
+    /// Whether light goes on from what it falls on, as far as there is room for `near`.
+    pub bounced: bool,
     /// Whether the frame before looked at something else altogether: nothing that was seen in it is of use.
     pub cut: bool,
     pub show: u32,
@@ -375,6 +381,8 @@ pub struct Told {
     pub shadow: [u32; 2],
     /// Pages that wait for another frame, which has room for them: until then a coarser one is looked at, if there is any.
     pub waiting: u32,
+    /// Clusters that light meets on its way from one surface to another.
+    pub near: u32,
     /// Which of `Rooms` was too small, by its name: such a frame lacks something.
     pub short: Vec<String>,
 }
@@ -392,11 +400,14 @@ struct Screen {
     /// What is drawn, and the screen that it is told to.
     size: [u32; 2],
     outer: [u32; 2],
+    /// How many pixels wide the tiles are that light which goes on is looked for in, and how many there are.
+    tile: u32,
+    tiles: [u32; 2],
     /// Of some there are two: a frame draws on one and looks at the other.
     textures: BTreeMap<String, Vec<wgpu::Texture>>,
     pyramid: wgpu::Buffer,
     /// The bindings of each step of each pass, for even frames and for odd ones.
-    groups: [Vec<Vec<wgpu::BindGroup>>; 2],
+    groups: [Vec<Vec<Option<wgpu::BindGroup>>>; 2],
 }
 impl Screen {
     fn texture(&self, name: &str, turn: usize) -> wgpu::TextureView {
@@ -443,6 +454,7 @@ pub struct Drawing {
     turned: bool,
     room_for_lamps: u32,
     room_for_pages: u32,
+    room_for_near: u32,
     until: usize,
 }
 
@@ -563,7 +575,12 @@ impl Drawing {
         for (name, own) in pairs(&frame["buffers"]) {
             let each = own.get("each").map_or(1, |of| rooms.of(text(of)));
             let head = own.get("head").map_or(0, whole);
-            let size = 4 * (head + whole(&own["words"]) * u64::from(each));
+            let lacks = own.get("if").is_some_and(|only| rooms.of(text(only)) == 0);
+            let size = if each == 0 || lacks {
+                0
+            } else {
+                4 * (head + whole(&own["words"]) * u64::from(each))
+            };
             buffers.insert(name.clone(), buffer(device, name, size, storage));
         }
 
@@ -630,7 +647,9 @@ impl Drawing {
             "screen" => format,
             _ => format_of(&frame["textures"][name]),
         };
+        // What there is no room for is never carried out.
         let programs = pairs(&frame["programs"])
+            .filter(|(_, told)| (told.get("room")).is_none_or(|own| rooms.of(text(own)) > 0))
             .map(|(name, told)| (name.clone(), program(device, name, told, &common, formats)))
             .collect();
         let smooth = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -641,6 +660,7 @@ impl Drawing {
         });
         let room_for_lamps = rooms.of("lamps");
         queue.write_buffer(&buffers["lamps"], 0, &bytes(&[room_for_lamps, 0]));
+        queue.write_buffer(&buffers["near"], 0, &bytes(&[rooms.near]));
         Ok(Self {
             programs,
             smooth,
@@ -663,6 +683,7 @@ impl Drawing {
             turned: false,
             room_for_lamps,
             room_for_pages: rooms.pages,
+            room_for_near: rooms.near,
             until: usize::MAX,
             frame,
         })
@@ -720,9 +741,14 @@ impl Drawing {
         let boxes: u64 = (1..=10)
             .map(|k| u64::from(width.div_ceil(1 << k)) * u64::from(height.div_ceil(1 << k)))
             .sum();
+        // As many ways are gone whatever is drawn: a tile is as large as that makes it.
+        let ways = whole(&self.frame["ways"]) as f64;
+        let tile = (f64::from(width) * f64::from(height) / ways).sqrt().ceil() as u32;
         let screen = Screen {
             size,
             outer,
+            tile,
+            tiles: size.map(|side| side.div_ceil(tile)),
             textures,
             pyramid: buffer(device, "pyramid", 4 * boxes, wgpu::BufferUsages::STORAGE),
             groups: [Vec::new(), Vec::new()],
@@ -758,8 +784,9 @@ impl Drawing {
         screen: &Screen,
         step: &Value,
         turn: usize,
-    ) -> wgpu::BindGroup {
+    ) -> Option<wgpu::BindGroup> {
         let name = text(&step["program"]);
+        let program = self.programs.get(name)?;
         let views: BTreeMap<&String, wgpu::TextureView> = pairs(&step["binds"])
             .filter_map(|(binding, what)| {
                 let before = what.get("before").is_some();
@@ -791,11 +818,11 @@ impl Drawing {
                 },
             })
             .collect();
-        device.create_bind_group(&wgpu::BindGroupDescriptor {
+        Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some(name),
-            layout: &self.programs[name].group,
+            layout: &program.group,
             entries: &entries,
-        })
+        }))
     }
 
     /// What stands in the world from now on. A thing is known by its place in the list: where it was before is where it was told to
@@ -945,11 +972,14 @@ impl Drawing {
             | (u32::from(view.fine) << 1)
             | (u32::from(self.anew) << 3)
             | (u32::from(!view.shadow) << 4)
-            | (u32::from(view.steady) << 5);
+            | (u32::from(view.steady) << 5)
+            | (u32::from(view.bounced && self.room_for_near > 0) << 7);
         words[41] = view.show;
         words[42..44].copy_from_slice(&screen.outer);
         self.last = Some((clip, aside));
         self.count += 1;
+        words[92..94].copy_from_slice(&screen.tiles);
+        words[94..96].copy_from_slice(&[screen.tile, self.count as u32]);
         self.fresh = false;
         self.anew = false;
         let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
@@ -979,13 +1009,17 @@ impl Drawing {
             );
         }
         let passes = list(&self.frame["passes"]).iter().zip(&screen.groups[turn]);
-        let other = if screen.size == screen.outer {
-            "fewer"
-        } else {
-            "all"
+        let lamps = self.shining.len() as u32;
+        let asked = |of: &Value| {
+            of.get("if").is_none_or(|only| match text(only) {
+                "lamps" => lamps > 0,
+                "all" => screen.size == screen.outer,
+                "fewer" => screen.size != screen.outer,
+                _ => view.bounced && self.room_for_near > 0,
+            })
         };
         for (pass, groups) in passes.take(self.until) {
-            if pass.get("if").is_some_and(|only| only == other) {
+            if !asked(pass) {
                 continue;
             }
             let name = text(&pass["name"]);
@@ -1001,10 +1035,9 @@ impl Drawing {
                 });
                 compute.set_bind_group(0, &*shared, &[]);
                 for (step, group) in list(steps).iter().zip(groups) {
-                    let lamps = self.shining.len() as u32;
                     let by_lamps =
                         |key: &str| step.get(key).and_then(Value::as_str) == Some("lamps");
-                    if lamps == 0 && ["if", "times", "high"].into_iter().any(by_lamps) {
+                    if !asked(step) || lamps == 0 && ["times", "high"].into_iter().any(by_lamps) {
                         continue;
                     }
                     let Pipeline::Compute(pipeline) =
@@ -1013,7 +1046,7 @@ impl Drawing {
                         unreachable!("a program that computes");
                     };
                     compute.set_pipeline(pipeline);
-                    compute.set_bind_group(1, group, &[]);
+                    compute.set_bind_group(1, group.as_ref(), &[]);
                     if let Some(indirect) = step.get("indirect") {
                         let from = &self.buffers[text(&indirect["buffer"])];
                         compute.dispatch_workgroups_indirect(from, whole(&indirect["offset"]));
@@ -1021,8 +1054,13 @@ impl Drawing {
                         compute.dispatch_workgroups(whole(&groups[0]) as u32, 1, 1);
                     } else {
                         let by = whole(&step["by"]) as u32;
-                        if text(&step["times"]) == "pixels" {
-                            let [w, h] = screen.size;
+                        let times = text(&step["times"]);
+                        if times == "pixels" || times == "tiles" {
+                            let [w, h] = if times == "tiles" {
+                                screen.tiles
+                            } else {
+                                screen.size
+                            };
                             compute.dispatch_workgroups(w.div_ceil(by), h.div_ceil(by), 1);
                         } else if by_lamps("times") {
                             let each = whole(&step["each"]) as u32;
@@ -1111,7 +1149,7 @@ impl Drawing {
             };
             render.set_pipeline(pipeline);
             render.set_bind_group(0, &*shared, &[]);
-            render.set_bind_group(1, &groups[0], &[]);
+            render.set_bind_group(1, groups[0].as_ref(), &[]);
             if let Some(indirect) = told.get("indirect") {
                 let corners = &self.buffers[text(&told["indices"]["buffer"])];
                 render.set_index_buffer(corners.slice(..), wgpu::IndexFormat::Uint32);
@@ -1209,6 +1247,7 @@ impl Drawing {
             triangles: [drawing[0][0] / 3, drawing[1][0] / 3],
             shadow: [sum("fresh pages").min(self.room_for_pages), sum("casting")],
             waiting: slots("fresh pages")[0][7],
+            near: slots("lumps")[0][3],
             short,
         }
     }

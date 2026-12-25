@@ -29,6 +29,11 @@ fn lamp_word(at: u32) -> u32 {
   return lamps[at];
 }
 
+@group(1) @binding(9) var<storage, read> glow: array<u32>;
+fn glow_word(at: u32) -> u32 {
+  return glow[at];
+}
+
 @vertex
 fn whole(@builtin(vertex_index) k: u32) -> @builtin(position) vec4<f32> {
   return vec4<f32>(f32(k & 1u) * 4.0 - 1.0, f32(k >> 1u) * 4.0 - 1.0, 0.0, 1.0);
@@ -249,6 +254,33 @@ fn lamplight(k: u32, lamp: Lamp, way: vec3<f32>, face: vec3<f32>, pixel: f32) ->
   return 1.0;
 }
 
+// The light that falls on a pixel from all around, as the tiles around it know it, those the more that lie on the same surface.
+fn told_by_tile(c: vec2<i32>, share: f32, place: vec3<f32>, normal: vec3<f32>, wide: f32) -> vec4<f32> {
+  if (any(c < vec2<i32>(0)) || any(c >= vec2<i32>(view.tiles))) {
+    return vec4<f32>(0.0);
+  }
+  let it = glow_at(soft_of(tile_at(c), 0u));
+  if (it.many == 0.0) {
+    return vec4<f32>(0.0);
+  }
+  let off = abs(dot(it.place - place, normal)) / wide;
+  let agree = max(dot(it.normal, normal), 0.0);
+  let own = (share + 1e-3) * (max(1.0 - off, 0.0) + 1e-4) * (agree * agree + 1e-3);
+  return vec4<f32>(falling(it, normal), 1.0) * own;
+}
+fn from_around(at: vec2<f32>, place: vec3<f32>, normal: vec3<f32>, otherwise: vec3<f32>) -> vec3<f32> {
+  let t = at / f32(view.tile) - 0.5;
+  let c = vec2<i32>(floor(t));
+  let part = t - floor(t);
+  let wide = 2.0 * distance(place, view.eye) * pixel_wide() * f32(view.tile);
+  let sum = told_by_tile(c, (1.0 - part.x) * (1.0 - part.y), place, normal, wide) + told_by_tile(c + vec2<i32>(1, 0), part.x * (1.0 - part.y), place, normal, wide)
+    + told_by_tile(c + vec2<i32>(0, 1), (1.0 - part.x) * part.y, place, normal, wide) + told_by_tile(c + vec2<i32>(1, 1), part.x * part.y, place, normal, wide);
+  if (sum.w == 0.0) {
+    return otherwise;
+  }
+  return sum.rgb / sum.w;
+}
+
 // What is seen, how far on the screen it has gone since the frame before, and how much of the sun gets there, with whether something
 // moved in its way.
 struct Told {
@@ -303,7 +335,7 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
     lit = vec2<f32>(sunshine(at.xy, deep, normalize(across)), select(0.0, 1.0, is_stirred(at.xy, deep)));
     light *= lit.x;
   }
-  if (view.show != 0u) {
+  if (view.show != 0u && view.show != 4u) {
     let told = select(chance(select(who, it.cluster * 31u + it.thing, view.show == 1u)) * (0.35 + 0.65 * light), normal * 0.5 + 0.5, view.show == 3u);
     return Told(vec4<f32>(decoded(told), 1.0), moved, lit);
   }
@@ -318,7 +350,13 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
   let turned = max(right, up);
   let matter = matters[things[it.thing].matter + (words[mesh.clusters + 16u * it.cluster + 14u] & 0xffffu)];
   let told = surface_of(matter, normal, eye, max(turned.x, max(turned.y, turned.z)), agree);
-  let sky = mix(view.below.rgb, view.above.rgb, 0.5 * agree * normal.y + 0.5);
+  var sky = mix(view.below.rgb, view.above.rgb, 0.5 * agree * normal.y + 0.5);
+  if ((view.flags & BOUNCED) != 0u) {
+    sky = from_around(at.xy, point, normal, sky);
+  }
+  if (view.show == 4u) {
+    return Told(vec4<f32>(sky / PI, 1.0), moved, lit);
+  }
   var sum = reflected(told, view.sun.xyz, light) * view.sunlight.rgb * light + sky * told.ambient + matter.emission;
   if (lamp_count() > 0u) {
     let deep = textureLoad(depth, vec2<u32>(at.xy), 0);
