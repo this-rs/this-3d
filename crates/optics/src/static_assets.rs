@@ -55,6 +55,7 @@ pub struct PreparedCpuHighDetailAssets {
 #[cfg(not(target_arch = "wasm32"))]
 impl PreparedCpuHighDetailAssets {
     /// Logical RGBA8 bytes admitted by this catalogue, not RSS.
+    /// Each ID is counted even when it shares decoded images with another ID.
     pub fn decoded_texture_bytes(&self) -> usize {
         self.decoded_bytes
     }

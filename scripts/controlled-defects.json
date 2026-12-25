@@ -26222,6 +26222,29 @@
    ]
   },
   {
+   "id": "shadow-that-ends-before-the-horizon",
+   "issue": 391,
+   "why": "What is far away asks for a level so fine that it does not go so far, and has no shadow.",
+   "file": "crates/clusters/gpu/sun.wgsl",
+   "find": "f32(coarser), 0.0, f32(LEVELS) - 1.0));",
+   "replace": "f32(coarser), 0.0, 1.0));",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "up_to_the_horizon_the_shadow_of_the_sun_is_what_many_rays_see"
+   ],
+   "fails": [
+    "up_to_the_horizon_the_shadow_of_the_sun_is_what_many_rays_see"
+   ]
+  },
+  {
    "id": "bitmap-base-not-linear",
    "issue": 381,
    "why": "A colour byte is treated as linear, although the GLB gives sRGB.",
