@@ -13,7 +13,7 @@ jobs:
     # Apple silicon. The runner is a virtual machine whose graphics are done by the processor of its host, through Metal;
     # the witness refuses a software rasteriser. Safari is the second engine, Firefox the third.
     if: ${{ !contains(inputs.only, 'windows') && inputs.only != 'cook' }}
-    runs-on: macos-26
+    runs-on: ${{ contains(inputs.only, 'older') && 'macos-15' || 'macos-26' }}
     timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
