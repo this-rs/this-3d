@@ -1,8 +1,8 @@
 import * as pc from 'playcanvas';
-import {CASCADES, FAR, FOV, NEAR, SHADOWS, TEXELS, fence, lights} from './scene.js';
+import {CASCADES, FAR, FOV, NEAR, SHADOWS, TEXELS, box, fence, lights} from './scene.js';
 
 /** PlayCanvas, through WebGL or through WebGPU: one hardware-instanced mesh for each level of each surface, and its own cascades. */
-export async function open(canvas, {surfaces}, batches, {webgpu, shadow, sunlight, bias = 0.05, slope = 0.1}) {
+export async function open(canvas, {surfaces, field}, batches, {webgpu, shadow, sunlight, bias = 0.02, slope = 0.3}) {
   const device = await pc.createGraphicsDevice(canvas, {deviceTypes: [webgpu ? 'webgpu' : 'webgl2'], antialias: false, powerPreference: 'high-performance'});
   if (device.isWebGPU !== webgpu) throw new Error('PlayCanvas has no WebGPU here');
   const app = new pc.Application(canvas, {graphicsDevice: device});
@@ -27,13 +27,14 @@ export async function open(canvas, {surfaces}, batches, {webgpu, shadow, sunligh
   const format = new pc.VertexFormat(device, [
     {semantic: pc.SEMANTIC_POSITION, components: 3, type: pc.TYPE_FLOAT32},
     {semantic: pc.SEMANTIC_NORMAL, components: 4, type: pc.TYPE_INT8, normalize: true}]);
-  const each = pc.VertexFormat.getDefaultInstancingFormat(device);
+  const each = pc.VertexFormat.getDefaultInstancingFormat(device), [low, high] = box({surfaces, field});
   const meshes = surfaces.map((surface, s) => surface.levels.map((level, k) => {
     const mesh = new pc.Mesh(device), {matrices} = batches[s][k];
     mesh.vertexBuffer = new pc.VertexBuffer(device, format, level.vertices, {data: level.vertexBytes.slice().buffer});
     mesh.indexBuffer[0] = new pc.IndexBuffer(device, pc.INDEXFORMAT_UINT32, level.indices.length, pc.BUFFER_STATIC, level.indices.slice().buffer);
     mesh.primitive[0] = {type: pc.PRIMITIVE_TRIANGLES, base: 0, count: level.indices.length, indexed: true};
-    mesh.aabb = new pc.BoundingBox(new pc.Vec3(), new pc.Vec3(1, 1, 1));
+    // How deep the light has to look goes by where the meshes are, and these do not know where their instances stand.
+    mesh.aabb = new pc.BoundingBox(new pc.Vec3(...low.map((x, i) => (x + high[i]) / 2)), new pc.Vec3(...low.map((x, i) => (high[i] - x) / 2)));
     const own = new pc.MeshInstance(mesh, material);
     own.cull = false;
     const buffer = new pc.VertexBuffer(device, each, matrices.length / 16, {usage: pc.BUFFER_DYNAMIC, data: new ArrayBuffer(4 * matrices.length)});

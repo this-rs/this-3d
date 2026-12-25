@@ -157,7 +157,7 @@ for (const engine of names.length ? names : ['blink']) {
       if (steady) {
         if (!scene.views[k + 1]?.steady || scene.views[k + 1].share !== scene.views[k].share) console.log(`${browser.version} (${name}), frame ${(k - 2 * looks.length) % 10 + 1} of a walk, ${scene.views[k].share} of each side drawn: `
           + `${steady.mean.toFixed(3)} of 255 apart on the average, more than 16 at ${(100 * steady.over).toFixed(3)} % of the pixels`);
-        if (steady.mean > 0.3 || steady.over > 0.003) wrong.push(`view ${k}: another picture after some frames: ${word(steady)}`);
+        if (steady.mean > 0.15 || steady.over > 0.0005) wrong.push(`view ${k}: another picture after some frames: ${word(steady)}`);
         continue;
       }
       const own = rust.views[k], all = scene.views[k].fast === false, many = counts.visible[0] + counts.visible[1];
