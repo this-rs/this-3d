@@ -89,6 +89,8 @@ fn end(ways: Ways, id: u32) {
       atomicAdd(&met.x, 1u);
     }
   } else if (id < ways.walkers) {
+    // By the time it is done its tile has had its turn again, and is no longer to be mended.
+    put_word(walk_of(id) + 4u, glow_word(walk_of(id) + 4u) & ~MENDS);
     put_word(walk_of(id) + 5u, bitcast<u32>(going.t));
   } else if (id >= ways.before_tiles) {
     put_four(kept_of(tile_at(vec2<i32>(tile_first(ways, id)))) + 4u, vec4<u32>(bitcast<u32>(going.least), 0u, NOT_DONE, bitcast<u32>(going.t)));

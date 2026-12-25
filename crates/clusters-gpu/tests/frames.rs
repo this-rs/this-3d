@@ -2572,6 +2572,32 @@ fn light_goes_on_among_stones() {
     assert!(off < 10., "{off} %");
 }
 
+/// Many work on a frame at once, and never twice in the same order: what comes of it is the same light, to the last bit.
+#[test]
+fn light_goes_on_the_same_way_whoever_comes_first() {
+    let walk = || {
+        let sun = [0.5, 0.7, 0.3];
+        let mut own = Lit::new(&stones(), sun, [1., 1.7, 8.], [0., 0.3, 0.])?;
+        let steps = (0..16).map(|k| {
+            let x = 1. + 0.05 * k as f32;
+            own.look([x, 1.7, 8. - 0.5 * x], [0., 0.3, 0.]);
+            own.stage.whole(own.view);
+            own.told("light")
+        });
+        Some(steps.collect::<Vec<_>>())
+    };
+    let Some(once) = walk() else {
+        return;
+    };
+    for _ in 0..2 {
+        let again = walk().expect("the same");
+        for (k, (a, b)) in once.iter().zip(&again).enumerate() {
+            let other = a.iter().zip(b).filter(|(a, b)| a != b).count();
+            assert_eq!(other, 0, "pixels that are lit otherwise in frame {k}");
+        }
+    }
+}
+
 #[test]
 fn no_light_gets_into_a_closed_room() {
     let (eye, at) = ([1.7, 1.6, 1.7], [-1., 0.9, -1.4]);
