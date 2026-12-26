@@ -262,9 +262,6 @@ fn main() {
         )
         .expect("a place to write");
         let seen = pixels(&device, &queue, drawing.seen().expect("a screen"));
-        if std::env::var_os("DEEP").is_some() {
-            fs::write(to.join(format!("{k}.deep")), pixels(&device, &queue, drawing.depth().expect("a screen"))).expect("a place to write");
-        }
         // Who is seen: the thing, the cluster and the triangle, whatever the order in which they were chosen.
         let drawn = read(&device, &queue, drawing.buffer("drawn").expect("a list"));
         let word = |at: usize| {
