@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: 'Some of: contract pass country lattice liquid light picture scene sight sand levels figure load billion engines, or cost, or windows, or cook; all of the first if left out'
+        description: 'Some of: contract pass country lattice liquid light picture scene sight sand levels figure load billion engines room, or cost, or glow, or windows, or cook; all of the first if left out'
         default: ''
 permissions:
   contents: read
@@ -132,6 +132,13 @@ jobs:
           (cd crates/clusters-gpu && cargo run --release --locked --quiet --example field_cost -- ../../web/examples/billion/field)
           cd web
           node scripts/billion-browser.mjs blink --gpu --study
+      - name: What light that goes on costs, natively and in Chrome
+        if: ${{ !cancelled() && contains(inputs.only, 'glow') }}
+        run: |
+          cargo run --release --locked --quiet -p this-3d-clusters --example field -- web/examples/billion/field
+          (cd crates/clusters-gpu && cargo run --release --locked --quiet --example field_cost -- ../../web/examples/billion/field 180 'light goes on')
+          cd web
+          node scripts/billion-browser.mjs blink --gpu --study '--ways=light goes on|720, as one walks'
       - name: The same field in this engine, in Three, in Babylon and in PlayCanvas, by one clock
         if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'billion') || contains(inputs.only, 'engines')) }}
         run: |
@@ -140,6 +147,13 @@ jobs:
           cd experiments/engines
           npm ci --ignore-scripts
           node run.mjs --gpu --rounds=3
+      - name: A room lit by what the sun falls on, in this engine, in Three and in Babylon, against sixteen hundred ways from each place
+        if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'room')) }}
+        run: |
+          (cd crates/clusters-gpu && cargo run --release --locked --quiet --example room -- ../../experiments/engines/room 1920 1080)
+          cd experiments/engines
+          npm ci --ignore-scripts
+          node room.mjs --gpu
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'load')) }}
         with:

@@ -13,7 +13,7 @@ struct View {
   things: u32,
   // Of the bits, 1: what the frame before hid is looked at last, behind what is drawn. 2: triangles are looked at one by one.
   // 4: it does not matter how anything is lit. 8: other things stand there than in the frame before. 16: nothing casts a shadow.
-  // 32: what was seen in the frames before is seen still. 64: there was a frame before, of the same.
+  // 32: what was seen in the frames before is seen still. 64: there was a frame before, of the same. 128: light goes on.
   flags: u32,
   show: u32,
   // How large the screen is that the picture is told to: `size` is what is drawn.
@@ -38,9 +38,14 @@ struct View {
   zenith: vec4<f32>,
   horizon: vec4<f32>,
   ground: vec4<f32>,
-  // The colour of the fog, and where it begins or how dense it is; and where it is whole.
+  // The colour of the fog, and where it begins or how dense it is; and where it is whole. In how many parts the world is told that light
+  // meets, and which one comes in this frame.
   mist: vec4<f32>,
   limits: vec4<f32>,
+  // The light that goes on is looked for in tiles of so many pixels on each side, so many across and down; and which frame this is.
+  tiles: vec2<u32>,
+  tile: u32,
+  count: u32,
 }
 
 // A thing in the world: the rows that put it there, now and in the frame before; what it is, how much larger it makes things,
@@ -66,6 +71,7 @@ const ANEW = 8u;
 const BRIGHT = 16u;
 const STEADY = 32u;
 const KNOWN = 64u;
+const BOUNCED = 128u;
 
 fn number(at: u32) -> f32 {
   return bitcast<f32>(words[at]);

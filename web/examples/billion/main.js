@@ -51,7 +51,7 @@ async function start() {
   const field = await (await fetch(folder + 'field.json')).json();
   const surfaces = await Promise.all(field.files.map(async file => (await fetch(folder + file)).arrayBuffer()));
   const loaded = performance.now(), format = navigator.gpu.getPreferredCanvasFormat();
-  const drawing = createVirtualGeometry(device, {surfaces, format});
+  const drawing = createVirtualGeometry(device, {surfaces, format, rooms: {near: 1 << 13}});
   await drawing.ready();
   drawing.stand(field.things);
   const context = canvas.getContext('webgpu');
@@ -82,12 +82,18 @@ const next = () => new Promise(requestAnimationFrame);
  * What the walk costs: how regularly its frames come on the screen; how many the graphics processor does when none waits for a
  * screen; and what each pass takes, where that can be asked.
  */
-async function measure(own, {width = 1280, height = 720, share: part = 1, seconds = 6, from: start = 0, to: end = 1, more = {}, lamps = 0, swing = 0, steps = 180, shown = true, until = Infinity} = {}) {
+async function measure(own, {width = 1280, height = 720, share: part = 1, seconds = 6, from: start = 0, to: end = 1, more = {}, lamps = 0, swing = 0, heave = 0, steps = 180, shown = true, until = Infinity} = {}) {
   const {device, drawing, context, format, timed} = own;
   own.size(width, height, part);
   drawing.only(until);
   drawing.shine(lampsOf(own.field.walk, lamps));
-  const moving = k => { if (swing) drawing.shine(lampsOf(own.field.walk, lamps, swing, k / 60)); };
+  const {things} = own.field, high = (rows, by) => rows.map((x, i) => i === 7 ? x + by : x);
+  drawing.stand(things);
+  // Some lamps go to and fro, and some things up and down.
+  const moving = k => {
+    if (swing) drawing.shine(lampsOf(own.field.walk, lamps, swing, k / 60));
+    if (heave) drawing.stand(things.map((thing, i) => i >= things.length - heave ? {...thing, rows: high(thing.rows, 0.2 * Math.sin(k / 30 + i))} : thing));
+  };
   // Where one is after so many seconds, from one share of the walk to another.
   const at = time => own.walk(start + (end - start) * Math.min(1, time / seconds));
   // On the screen.
@@ -164,23 +170,24 @@ if (!options.has('bench')) {
     const fit = () => own.size(Math.round(innerWidth * devicePixelRatio), Math.round(innerHeight * devicePixelRatio));
     fit();
     addEventListener('resize', fit);
-    let show = 0, dark = options.has('night'), shown = 0, since = performance.now(), frames = 0, words = '';
+    let show = 0, dark = options.has('night'), bounced = options.has('bounced'), shown = 0, since = performance.now(), frames = 0, words = '';
     const turn = () => own.drawing.shine(dark ? lampsOf(field.walk, 256) : []);
     turn();
     addEventListener('keydown', event => {
       if ('0123'.includes(event.key)) show = Number(event.key);
       if (event.key === 'n') { dark = !dark; turn(); }
+      if (event.key === 'b') bounced = !bounced;
     });
     for (;;) {
       const now = await next(), share = (now / 60_000) % 2;
-      own.device.queue.submit([own.frame(own.walk(share < 1 ? share : 2 - share), own.context.getCurrentTexture(), {show, steady: !show, night: dark}).finish()]);
+      own.device.queue.submit([own.frame(own.walk(share < 1 ? share : 2 - share), own.context.getCurrentTexture(), {show, steady: !show, night: dark, bounced}).finish()]);
       frames++;
       if (now - since > 1000) {
         const {triangles, visible} = await own.drawing.tell();
         shown = triangles[0] + triangles[1];
         words = `<b>${count(field.inPlace)}</b> triangles in place, ${count(field.unique)} unlike one another<br>`
           + `<b>${count(shown)}</b> drawn, in ${count(visible[0] + visible[1])} clusters<br><b>${Math.round(frames * 1000 / (now - since))}</b> frames a second<br>`
-          + '<small>1: clusters, 2: triangles, 3: normals, 0: light, n: night</small>';
+          + '<small>1: clusters, 2: triangles, 3: normals, 0: light, n: night, b: light goes on</small>';
         told.innerHTML = words + (own.errors.length ? `<br>${own.errors[0]}` : '');
         since = await next();
         frames = 0;

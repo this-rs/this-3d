@@ -21,7 +21,7 @@ const device = await adapter.requestDevice({requiredLimits: {maxStorageBufferBin
 const format = navigator.gpu.getPreferredCanvasFormat(), context = canvas.getContext('webgpu');
 context.configure({device, format});
 const cliff = await (await fetch('cliff.clus')).arrayBuffer();
-const drawing = createVirtualGeometry(device, {surfaces: [cliff], format});
+const drawing = createVirtualGeometry(device, {surfaces: [cliff], format, rooms: {near: 8192}});      // `near`: for the light that goes on
 await drawing.ready();
 drawing.resize(canvas.width, canvas.height);
 drawing.make([{baseColor: [0.42, 0.38, 0.34], roughness: 0.9}]);
@@ -32,7 +32,7 @@ const lights = {sun: [0.48, 0.64, 0.6, 0], sunlight: [2.4, 2.2, 1.9, 0], above: 
 const view = virtualView({eye: [0, 2, 8], at: [0, 1, 0]}, canvas.width, canvas.height);
 const encoder = device.createCommandEncoder();
 const environment = {sky: {mode: 'procedural', sunDirection: [0.48, 0.64, 0.6]}, fog: {mode: 'exp2', color: [0.6, 0.7, 0.85], density: 0.004}, toneMapping: 'agx'};
-drawing.draw(encoder, {...lights, ...view, environment, steady: true}, context.getCurrentTexture().createView());
+drawing.draw(encoder, {...lights, ...view, environment, steady: true, bounced: true}, context.getCurrentTexture().createView());
 device.queue.submit([encoder.finish()]);                                                // and so for each frame
 ```
 
@@ -79,6 +79,14 @@ writes them, and any server of files shows the page.
   smaller than a pixel stays where it is, and what goes by leaves nothing behind: neither of itself nor
   of its shadow. `resize(width, height, 0.5)` draws a quarter of the pixels, and the others are told by
   the frames before. `cut: true` says that a frame looks at another place altogether.
+- **Light goes on from what it falls on**, if a view is `bounced` and `rooms.near` has room for the world around the
+  eye. What the sun, the lamps, the sky and what shines by itself light, lights what is around it in its turn, as many
+  times as it goes on. Nothing is made beforehand: things, lamps and walls may come and go. What falls on a place from all around is within ten
+  percent of what many ways from there bring, in a room, in a corridor that has no light but that of the next room through a door ajar,
+  and among stones; and again sixteen frames after a lamp was lit or a wall went aside. Into a closed room with walls
+  of ten centimetres nothing gets, at any of its pixels.
+- **It does not matter who comes first.** Thousands of ways are followed at once, in an order that is never the same: the light that comes of
+  it is, to the last bit.
 - **What there is no room for is named.** Buffers have the size that `rooms` says. What goes over
   one is not drawn, and `tell()` says which `rooms` is too small.
 - **A file is whole or refused**, and so is a GLB that says what clusters cannot: bones, other
@@ -132,6 +140,19 @@ passes it. What reaches a place is looked up at the level whose texels are as la
 and, for a lamp that is no point, first four texels wide how far off what stands in the way is, and then as wide
 as its edge is there.
 
+**The light that goes on**. Ways are followed through a world of its own (`near`): the clusters around the eye, seen or not, no more than
+two pixels off, or more where there is no room, as triangles in seven grids, each with cells twice as large as the one before. It is told
+anew when the eye has gone a metre, while something moves, and now and then: 1,024 clusters in a frame, and light meets the one before until
+the new one is whole. The screen is cut in some 46,000 tiles, 4 pixels wide at
+1280 × 720 and 7 at 1920 × 1080; every other one sends a way out in a frame, from another pixel each time. What a way meets is lit by the sun and the lamps, past what stands in their light, and by all else as far as that is known:
+for that, the light on places that nobody has to see is kept in cells of the world, by where they are and which way they look. Eight
+walkers for each 32 tiles go on from what the ways of the tiles met, up to eight stretches further, and tell it to the cells. Half of all ways go
+where light came from of late, as each part of the world has found out, and count by as much less as they are likelier; that finds the gap of
+a door. A tile takes what is known from the frames before from where its place was, and then from the tiles around that lie in its plane, as far as
+half of the way to what lights it. Where two surfaces share it, a post and what is behind it, it shows now one and now the other, and keeps
+what it knows of each. Where a way that is gone again brings another light than a frame ago, what is known around there counts for less by
+as much. A pixel takes the light of the tiles beside it that lie on the same surface.
+
 **The air**. What is behind all things is looked up by the way that a pixel looks; a fog is mixed in by how far
 the thing is, before the picture is smoothed; and exposure and curve come last, as the picture is shown.
 
@@ -173,16 +194,19 @@ The same as one walks, a tenth of that way in as many seconds, and what else a f
 | 1920 × 1080, the shadow of the sun | 60 | 7.5 to 7.6 |
 | 1920 × 1080, and the picture told from many frames | 60 | 8.9 to 9.0 |
 | 1920 × 1080, the same, a quarter of the pixels drawn | 60 | 4.2 to 4.4 |
+| 1920 × 1080, told from many frames, and light that goes on | 59 | 12.8 to 13.5 |
+| 1920 × 1080, the same, and eight of the things move | 58 | 14.2 to 14.4 |
 | 3840 × 2160, told from many frames, a quarter of the pixels drawn | 58 | 12.9 to 13.2 |
 
 What each part of it takes, in ms, by drawing with it and without:
 
-| | what is chosen and drawn | the shadows | each pixel lit | over time | shown |
-| --- | --- | --- | --- | --- | --- |
-| 1280 × 720, as one walks | 1.7 | 0.8 | 1.0 | | 0.1 |
-| 1280 × 720, by 256 lamps | 1.7 | 1.8 | 18.8 | | 0.1 |
-| 1920 × 1080, from many frames | 1.7 | 1.5 | 3.8 | 1.5 | 0.2 |
-| 3840 × 2160, a quarter of the pixels drawn | 2.0 | 1.0 | 4.7 | 4.7 | 0.5 |
+| | what is chosen and drawn | the shadows | the light that goes on | each pixel lit | over time | shown |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1280 × 720, as one walks | 1.7 | 0.8 | | 1.0 | | 0.1 |
+| 1280 × 720, by 256 lamps | 1.7 | 1.8 | | 18.8 | | 0.1 |
+| 1920 × 1080, from many frames | 1.7 | 1.5 | | 3.8 | 1.5 | 0.2 |
+| 1920 × 1080, the same, and light that goes on | 2.5 | 0.9 | 1.9 | 5.5 | 1.9 | 0.2 |
+| 3840 × 2160, a quarter of the pixels drawn | 2.0 | 1.0 | | 4.7 | 4.7 | 0.5 |
 
 **Lamps are what is dear**: each pixel looks up the shadow of every lamp that reaches it. Natively, through Metal, the
 same frames take about twice as long: 8.8 to 17.9 ms at 1280 × 720.
@@ -257,6 +281,51 @@ On a walk around it, what is wrong with a picture changes from one frame to the 
 1.74. Where a stone and its shadow go over a ground, at 0.3, 1 and 4 pixels a frame, the places that they
 leave or come to are within 10 of 255 of what they would be if it had always stood there.
 
+**The light that goes on**, against 1,600 ways from each place that is asked, every one gone to its end: what is off in each place,
+added up, as a share of all that comes there from around, and what is off in all of it together.
+
+| | in each place | in all |
+| --- | --- | --- |
+| A room that the sun shines into by a window, a second after it is first seen | 3.1 % | −0.4 % |
+| A corridor that has no light but that of the next room, through a door ajar | 8.9 % | +1.3 % |
+| Stones on the ground, under the sky and in the sun | 2.2 % | −0.7 % |
+| The room, 16 frames after a lamp was lit | 6.8 % | −5.9 % |
+| 16 frames after that lamp went elsewhere | 4.7 % | −0.9 % |
+| 16 frames after a wall went aside | 7.0 % | +0.9 % |
+| At the end of a walk of half a second, past a block and in by the door | 5.1 %, 3.4 % | −0.5 %, 0.0 % |
+
+This is at 1280 × 720. The corridor is the hardest of them: from one run to another, that differ by nothing but chance, it is 8.9 to 9.3 %
+off after a second and 7.4 to 8.1 % after two; and at 1920 × 1080, where a tile is larger as well, 10.6 to 11.8 % and 9.2 to 9.7 %.
+
+How soon it follows, in the same room, and how that is spread over it. The first columns are what is off in each place added up, as above,
+so many frames after the change; the last ones by how much most of the places are off in the end, as a share of what falls on a place on
+the average.
+
+| | 1 frame | 2 | 4 | 8 | 16 | half of them | nine of ten | all |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| First seen (64 frames: 3.1 %) | 45 % | 39 % | 13 % | 7.4 % | 5.4 % | 2.1 % | 5.7 % | 73 % |
+| A lamp is lit | 26 % | 18 % | 14 % | 10 % | 6.8 % | 6.0 % | 13 % | 58 % |
+| That lamp is elsewhere | 12 % | 9.3 % | 8.2 % | 6.1 % | 4.7 % | 3.7 % | 8.5 % | 76 % |
+| A wall has gone aside | 13 % | 12 % | 10 % | 8.8 % | 7.0 % | 6.0 % | 14 % | 27 % |
+
+Of these 400 places one is off by the most in the first three rows: on a wall, 18 millimetres over the floor that the sun shines on
+there, where four times as much falls as on the average, and a fifth of it is missing. No other is off by more than 28 %.
+
+Where nothing changes it goes up and down by 0.15 % from a frame to the next. The truth itself is known to 1.3 to 1.7 %.
+
+**The same room in other engines**, in Chrome at 1920 × 1080 on that M1 (`experiments/engines/room.mjs`), each with what it has for that
+light when nothing is made beforehand. How strong it is and how far it looks is for others to choose, and no rule says how: of 27 and of 18
+ways to have it, the one is told here that comes nearest. What is off is that of the places where no light falls straight.
+
+| | with | off by, with that light | without it | ms a frame, with it | without it |
+| --- | --- | --- | --- | --- | --- |
+| this-3d | ways through the world around the eye | **4.8 %** | 49.7 % | 11.8 | 13.0 |
+| Three 188, WebGPU | what the screen shows, looked at again (SSGI) | 28.9 % | 50.2 % | 37.7 | 2.0 |
+| Babylon 9.40, WebGPU | what the sun sees, once (RSM) | 25.5 % | 49.4 % | 202.4 | 3.7 |
+
+PlayCanvas 2.25 has nothing of the kind without baking. A room of a hundred triangles is little to do, and an M1 that has little to do goes
+slowly: that this engine took no longer with that light than without says nothing but that, and what it costs is in the tables above.
+
 **The cut**, on four processors of a Xeon 6975P-C:
 
 | Triangles | Time | Memory at the most, the source with it | File |
@@ -272,9 +341,13 @@ leave or come to are within 10 of 255 of what they would be if it had always sto
 - **What stands still in itself.** A thing may move, turn and grow, not bend. Leaves with holes in
   them, glass, and what is seen from both sides are not drawn here: from its back a triangle is not there.
 - **A colour for a matter, no pictures yet.** Places in a picture are kept in the file.
-- **Light does not go on.** Nothing lights its neighbour, and the sky is in nobody's shade: what it gives goes by which way
-  a surface looks. What moves is drawn again wherever its box stands in the light, and with the sun or a lamp itself
-  all that it lights.
+- **What shines is no mirror.** It shows the sun and the lamps as they are, and of all else around it how bright and of which colour that
+  is on the side that it mirrors, as if it were as rough as can be; and it sends light on all around. Under a sky that is as
+  bright everywhere it sends back all that it should. Without `bounced` nothing lights its neighbour, the sky is in nobody's shade,
+  and a metal is black where neither the sun nor a lamp shows in it.
+- **The light that goes on takes its time.** At first sight of a place it is told from few ways, and smooth rather than right; the
+  numbers above are for a second of it. What is smaller than two pixels does not stand in its way.
+- **What moves is drawn again** wherever its box stands in the light, and with the sun or a lamp itself all that it lights.
 - **Lamps are points and cones.** `radius` makes the edge of a shadow soft, and not the light itself: nothing is
   lit from the side by a long tube. What is nearer to a lamp than a centimetre casts no shadow.
 - **What changes without moving** is only known for the shadows. A lamp that goes out, or a

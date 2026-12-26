@@ -1,24 +1,6 @@
 // From what stands in the world to the clusters that stand in the light of a page that is to be drawn: as `cull.wgsl` does for the
 // eye, for all levels of the sun and all faces of the lamps at once.
 
-struct Count {
-  groups: vec3<u32>,
-  many: u32,
-  first: u32,
-  room: u32,
-  late: u32,
-  last: u32,
-}
-struct Tally {
-  x: atomic<u32>,
-  y: atomic<u32>,
-  z: u32,
-  many: atomic<u32>,
-  first: u32,
-  room: u32,
-  late: u32,
-  spare: u32,
-}
 struct Book {
   sun: vec4<f32>,
   anew: u32,
@@ -47,10 +29,6 @@ struct Cast {
   kind: u32,
   front: mat3x4<f32>,
 }
-@group(1) @binding(0) var<storage, read_write> lists: array<vec2<u32>>;
-@group(1) @binding(1) var<storage, read> now: Count;
-@group(1) @binding(2) var<storage, read_write> next: Tally;
-@group(1) @binding(3) var<storage, read_write> found: Tally;
 @group(1) @binding(4) var<storage, read_write> book: Book;
 @group(1) @binding(5) var<storage, read_write> casts: array<Cast>;
 @group(1) @binding(6) var<storage, read> lamps: array<u32>;
@@ -58,8 +36,6 @@ fn lamp_word(at: u32) -> u32 {
   return lamps[at];
 }
 
-const NODES = 16u;
-const CLUSTERS = 64u;
 // Of the first number of a pair, the lower bits are the thing, and those above them who looks at it: a level of the sun, or a level of
 // a face of a lamp.
 const THING = 0x1ffffu;
@@ -105,16 +81,8 @@ fn is_lit(viewer: Viewer, thing: u32, center: vec3<f32>, half: vec3<f32>) -> boo
   return false;
 }
 
-fn go_on(item: vec2<u32>) {
-  let at = atomicAdd(&next.many, 1u);
-  if (at < next.room) {
-    lists[next.first + at] = item;
-    if (at % NODES == 0u) {
-      atomicAdd(&next.x, 1u);
-    }
-  } else {
-    atomicStore(&book.doubt, 1u);
-  }
+fn lacking() {
+  atomicStore(&book.doubt, 1u);
 }
 
 // How far places are off, as a distance in the surface itself: how anything is lit has nothing to do with its shadow.
@@ -158,12 +126,6 @@ fn stand_lamps(@builtin(global_invocation_id) id: vec3<u32>) {
   }
 }
 
-// As in `cull.wgsl`: a group goes down by itself, and leaves to others what is more than enough.
-var<workgroup> left: array<vec2<u32>, 1360>;
-var<workgroup> top: atomic<u32>;
-var<workgroup> turn: vec2<u32>;
-const ENOUGH = 64u;
-
 fn look_into(item: vec2<u32>, child: u32, alone: bool) {
   let viewer = viewer_of(item.x >> VIEWS);
   let thing = item.x & THING;
@@ -174,57 +136,10 @@ fn look_into(item: vec2<u32>, child: u32, alone: bool) {
     return;
   }
   let what = words[at + 7u];
-  if ((what >> 31u) == 0u) {
-    if (alone) {
-      left[atomicAdd(&top, 1u)] = vec2<u32>(item.x, what);
-    } else {
-      go_on(vec2<u32>(item.x, what));
-    }
-    return;
-  }
-  let first = what & 0x7ffffffu;
-  let many = ((what >> 27u) & 15u) + 1u;
-  let to = atomicAdd(&found.many, many);
-  for (var k = 0u; k < many; k++) {
-    if (to + k < found.room) {
-      lists[found.first + to + k] = vec2<u32>(item.x, first + k);
-      if ((to + k) % CLUSTERS == 0u) {
-        atomicAdd(&found.x, 1u);
-      }
-    } else {
-      atomicStore(&book.doubt, 1u);
-    }
-  }
-}
-@compute @workgroup_size(128)
-fn descend_cast(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) local: u32) {
-  let index = group.x * NODES + local;
-  if (local < NODES && index < min(now.many, now.room)) {
-    left[local] = lists[now.first + index];
-    atomicAdd(&top, 1u);
-  }
-  // More turns than any tree takes, so that it ends whatever a file says.
-  for (var k = 0u; k < 65536u; k++) {
-    workgroupBarrier();
-    if (local == 0u) {
-      let held = atomicLoad(&top);
-      let many = min(held, NODES);
-      turn = vec2<u32>(held - many, many);
-      atomicStore(&top, held - many);
-    }
-    let own = workgroupUniformLoad(&turn);
-    if (own.y == 0u) {
-      break;
-    }
-    let there = local / 8u < own.y;
-    var item = vec2<u32>(0u);
-    if (there) {
-      item = left[own.x + local / 8u];
-    }
-    workgroupBarrier();
-    if (there) {
-      look_into(item, local % 8u, now.last == 1u || own.x < ENOUGH);
-    }
+  if ((what >> 31u) == 1u) {
+    take_all(item.x, what);
+  } else {
+    go_down(vec2<u32>(item.x, what), alone);
   }
 }
 

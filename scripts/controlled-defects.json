@@ -25511,8 +25511,8 @@
    "issue": 392,
    "why": "A page puts a frame aside upwards where Rust puts it downwards.",
    "file": "web/src/virtual-geometry.js",
-   "find": "own.clip[4 * c + 1] -= 2 * aside[1]",
-   "replace": "own.clip[4 * c + 1] += 2 * aside[1]",
+   "find": "own.clip[4 * c + 1] -= Math.fround(dy * own.clip[4 * c + 3])",
+   "replace": "own.clip[4 * c + 1] += Math.fround(dy * own.clip[4 * c + 3])",
    "command": [
     "node",
     "scripts/virtual-geometry-browser.mjs",
@@ -26336,6 +26336,368 @@
    ]
   },
   {
+   "id": "light-of-what-stood-there-before",
+   "issue": 394,
+   "why": "Where a cluster has fewer triangles than the one that was told there before, the rest of that one still stands in the way of light.",
+   "file": "crates/clusters/gpu/unfold.wgsl",
+   "find": "    if (local >= many && local < ((many + 7u) & ~7u)) {",
+   "replace": "    if (local >= many && local < 0u) {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "light_goes_on_the_same_way_whoever_comes_first"
+   ],
+   "fails": [
+    "light_goes_on_the_same_way_whoever_comes_first"
+   ]
+  },
+  {
+   "id": "light-by-who-came-first",
+   "issue": 394,
+   "why": "That something stands in a cell is gone by at once, by whoever comes after the one that found it.",
+   "file": "crates/clusters/gpu/cells.wgsl",
+   "find": "    atomicOr(&cells[at + 10u], 2u);",
+   "replace": "    atomicOr(&cells[at + 10u], 3u);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "light_goes_on_the_same_way_whoever_comes_first"
+   ],
+   "fails": [
+    "light_goes_on_the_same_way_whoever_comes_first"
+   ]
+  },
+  {
+   "id": "light-mended-too-late",
+   "issue": 394,
+   "why": "A walker that was not done with its way mends a tile that has gone another way since.",
+   "file": "crates/clusters/gpu/follow.wgsl",
+   "find": "    put_word(walk_of(id) + 4u, glow_word(walk_of(id) + 4u) & ~MENDS);\n",
+   "replace": "",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "light_goes_on_the_same_way_whoever_comes_first"
+   ],
+   "fails": [
+    "light_goes_on_the_same_way_whoever_comes_first"
+   ]
+  },
+  {
+   "id": "light-of-likely-ways",
+   "issue": 394,
+   "why": "A way that is gone more often than others counts as much as they do.",
+   "file": "crates/clusters/gpu/guide.wgsl",
+   "find": "even / (ANYWHERE * even + (1.0 - ANYWHERE) * likely));",
+   "replace": "1.0);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "light_goes_on_round_a_corner"
+   ],
+   "fails": [
+    "light_goes_on_round_a_corner"
+   ]
+  },
+  {
+   "id": "light-in-no-shadow",
+   "issue": 394,
+   "why": "What light meets on its way is lit by the sun whatever stands before it.",
+   "file": "crates/clusters/gpu/back.wgsl",
+   "find": "    return select(slant, 0.0, high > own);",
+   "replace": "    return slant;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "no_light_gets_into_a_closed_room"
+   ],
+   "fails": [
+    "no_light_gets_into_a_closed_room"
+   ]
+  },
+  {
+   "id": "light-through-thin-walls",
+   "issue": 394,
+   "why": "What stands closer behind a wall than a texel is wide is taken for the wall itself.",
+   "file": "crates/clusters/gpu/back.wgsl",
+   "find": "  return min(foot + texel, 2.0 * rough + 0.02 * texel + 1e-3);",
+   "replace": "  return foot + texel;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "light_goes_on_round_a_corner"
+   ],
+   "fails": [
+    "light_goes_on_round_a_corner"
+   ]
+  },
+  {
+   "id": "light-that-goes-on-once",
+   "issue": 394,
+   "why": "What lights the places that light meets first is left out: it goes on once, and no more.",
+   "file": "crates/clusters/gpu/back.wgsl",
+   "find": "      around = known_at(place, face);",
+   "replace": "      around = vec4<f32>(0.0, 0.0, 0.0, 1.0);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "light_goes_on_round_a_corner"
+   ],
+   "fails": [
+    "light_goes_on_round_a_corner"
+   ]
+  },
+  {
+   "id": "light-that-is-never-another",
+   "issue": 394,
+   "why": "Where light has changed, what is known from before counts as much as ever.",
+   "file": "crates/clusters/gpu/settle.wgsl",
+   "find": "  sum.many = min(sum.many, 0.2 / max(changed, 1e-6));\n",
+   "replace": "",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "light_goes_on_in_a_room"
+   ],
+   "fails": [
+    "light_goes_on_in_a_room"
+   ]
+  },
+  {
+   "id": "light-that-is-not-kept",
+   "issue": 394,
+   "why": "Nothing is known of the light from the frames before.",
+   "file": "crates/clusters/gpu/settle.wgsl",
+   "find": "    if (all_ > 0.02) {",
+   "replace": "    if (all_ > 2.0) {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "light_goes_on_in_a_room"
+   ],
+   "fails": [
+    "light_goes_on_in_a_room"
+   ]
+  },
+  {
+   "id": "light-stained-in-a-corner",
+   "issue": 394,
+   "why": "Near a corner a tile takes the light of others from next to nowhere, and what each knows by chance is seen.",
+   "file": "crates/clusters/gpu/settle.wgsl",
+   "find": "const REACH = 1.5;",
+   "replace": "const REACH = 0.3;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "light_goes_on_into_a_corner_without_a_stain"
+   ],
+   "fails": [
+    "light_goes_on_into_a_corner_without_a_stain"
+   ]
+  },
+  {
+   "id": "light-drawn-over-an-edge",
+   "issue": 394,
+   "why": "Where a surface ends, a tile takes the light of those on its one side, and lacks that of the other.",
+   "file": "crates/clusters/gpu/settle.wgsl",
+   "find": "  let sure = clamp(own.many / 64.0, 0.0, 1.0);",
+   "replace": "  let sure = 0.0;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "light_goes_on_into_a_corner_without_a_stain"
+   ],
+   "fails": [
+    "light_goes_on_into_a_corner_without_a_stain"
+   ]
+  },
+  {
+   "id": "light-of-an-upturned-sky",
+   "issue": 394,
+   "why": "What comes from beyond all things comes from below as it should from above.",
+   "file": "crates/clusters/gpu/cells.wgsl",
+   "find": "(1.5 / TURN * way.y)",
+   "replace": "(-1.5 / TURN * way.y)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "light_goes_on_among_stones"
+   ],
+   "fails": [
+    "light_goes_on_among_stones"
+   ]
+  },
+  {
+   "id": "light-that-stays-on-the-screen",
+   "issue": 394,
+   "why": "A tile goes on from what was known where it is on the screen, and not from where its place was.",
+   "file": "crates/clusters/gpu/settle.wgsl",
+   "find": "    let at = vec2<f32>(id.xy) - moved / f32(view.tile);",
+   "replace": "    let at = vec2<f32>(id.xy);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "light_goes_on_as_one_walks"
+   ],
+   "fails": [
+    "light_goes_on_as_one_walks"
+   ]
+  },
+  {
+   "id": "light-that-no-metal-shows",
+   "issue": 394,
+   "why": "A metal shows the sun and the lamps, and nothing of the light that is around it.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": " + mirrored / PI * told.shine",
+   "replace": "",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_shines_takes_the_light_that_is_around_it"
+   ],
+   "fails": [
+    "what_shines_takes_the_light_that_is_around_it"
+   ]
+  },
+  {
+   "id": "light-that-leaves-a-metal-pale",
+   "issue": 394,
+   "why": "A metal sends the light around it back without its own colour.",
+   "file": "crates/clusters/gpu/light.wgsl",
+   "find": "(tinted * (kept - told.y) + told.y) * again",
+   "replace": "vec3<f32>(kept) * again",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_shines_takes_the_light_that_is_around_it"
+   ],
+   "fails": [
+    "what_shines_takes_the_light_that_is_around_it"
+   ]
+  },
+  {
+   "id": "light-of-another-frame",
+   "issue": 394,
+   "why": "A page tells the world that light meets once, and never again.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "      if (!all && !due) return null;",
+   "replace": "      return null;",
+   "command": [
+    "node",
+    "scripts/virtual-geometry-browser.mjs",
+    "blink",
+    "--few"
+   ],
+   "fails": [
+    "light meets a world of"
+   ]
+  },
+  {
    "id": "shadow-that-ends-before-the-horizon",
    "issue": 391,
    "why": "What is far away asks for a level so fine that it does not go so far, and has no shadow.",
@@ -26461,6 +26823,149 @@
    ],
    "fails": [
     "real_visibility_budget_replay_and_refusal"
+   ]
+  },
+  {
+   "id": "light-of-the-surface-before",
+   "issue": 394,
+   "why": "What a tile knew of the light on a surface is lost as soon as it shows another that shares it.",
+   "file": "crates/clusters/gpu/settle.wgsl",
+   "find": "  tell(aside_of(tile, 0u), other);",
+   "replace": "  tell(aside_of(tile, 0u), nothing);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_is_known_of_the_light_on_narrow_things_is_kept"
+   ],
+   "fails": [
+    "what_is_known_of_the_light_on_narrow_things_is_kept"
+   ]
+  },
+  {
+   "id": "light-that-spreads-at-rest",
+   "issue": 394,
+   "why": "A tile that stands still goes on from those beside it too, a little more in each frame.",
+   "file": "crates/clusters/gpu/settle.wgsl",
+   "find": "    let part = max(at - first, vec2<f32>(0.0));",
+   "replace": "    let part = max(at - first, vec2<f32>(0.08));",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_is_known_of_the_light_on_narrow_things_is_kept"
+   ],
+   "fails": [
+    "what_is_known_of_the_light_on_narrow_things_is_kept"
+   ]
+  },
+  {
+   "id": "light-of-half-a-world",
+   "issue": 394,
+   "why": "Light meets the world that is being told before it is whole: most of what stands there is missing for some frames.",
+   "file": "crates/clusters-gpu/src/lib.rs",
+   "find": "                if name == \"near, unfold\" && telling.is_some_and(|own| own.ends) {",
+   "replace": "                if name == \"near, unfold\" {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_moves_is_where_it_was_some_frames_ago_and_nothing_is_missing"
+   ],
+   "fails": [
+    "what_moves_is_where_it_was_some_frames_ago_and_nothing_is_missing"
+   ]
+  },
+  {
+   "id": "light-of-a-world-that-stays",
+   "issue": 394,
+   "why": "What moves is told to the picture and its shadows, and not to the world that light meets.",
+   "file": "crates/clusters-gpu/src/lib.rs",
+   "find": "            near.stale = true;",
+   "replace": "            near.stale = false;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_moves_is_where_it_was_some_frames_ago_and_nothing_is_missing"
+   ],
+   "fails": [
+    "what_moves_is_where_it_was_some_frames_ago_and_nothing_is_missing"
+   ]
+  },
+  {
+   "id": "light-of-the-same-part",
+   "issue": 394,
+   "why": "Of the world that light meets a frame tells the first part each time.",
+   "file": "crates/clusters/gpu/unfold.wgsl",
+   "find": "u32(view.limits.z) + u32(view.limits.w) + group.z;",
+   "replace": "u32(view.limits.z) + group.z;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_moves_is_where_it_was_some_frames_ago_and_nothing_is_missing"
+   ],
+   "fails": [
+    "what_moves_is_where_it_was_some_frames_ago_and_nothing_is_missing"
+   ]
+  },
+  {
+   "id": "page-of-half-a-world",
+   "issue": 394,
+   "why": "A page lets light meet the world that is being told before it is whole.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "if (pass.name === 'near, unfold' && told.ends) {",
+   "replace": "if (pass.name === 'near, unfold') {",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "while something moves the world that light meets is told a part in each frame, and is met once it is whole"
+   ]
+  },
+  {
+   "id": "page-that-tells-all-each-time",
+   "issue": 394,
+   "why": "While something moves a page tells all of the world that light meets in each frame.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "far || near.stale && !near.next && calm >= CALM;",
+   "replace": "far || near.stale;",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "while something moves the world that light meets is told a part in each frame, and is met once it is whole"
    ]
   },
   {

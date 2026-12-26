@@ -1,5 +1,6 @@
 import * as pc from 'playcanvas';
-import {CASCADES, FAR, FOV, NEAR, SHADOWS, TEXELS, box, fence, lights} from './scene.js';
+import {CASCADES, FAR, FOV, NEAR, SHADOWS, TEXELS, box, lights} from './scene.js';
+import {fence} from './support.js';
 
 /** PlayCanvas, through WebGL or through WebGPU: one hardware-instanced mesh for each level of each surface, and its own cascades. */
 export async function open(canvas, {surfaces, field}, batches, {webgpu, shadow, sunlight, bias = 0.02, slope = 0.3}) {

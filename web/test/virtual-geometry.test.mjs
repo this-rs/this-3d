@@ -69,7 +69,66 @@ test('a file that is none, is cut short or is of another edition is refused by i
 });
 
 test('more room than there can be is refused before any of the device is touched', () => {
-  for (const [rooms, why] of [[{lamps: 577}, /more than 576 lamps/], [{pages: 2049}, /more than 2048 pages/]]) {
+  for (const [rooms, why] of [[{lamps: 577}, /more than 576 lamps/], [{pages: 2049}, /more than 2048 pages/], [{near: 32769}, /more than 32768 clusters around the eye/]]) {
     assert.throws(() => createVirtualGeometry({}, {surfaces: [file()], format: 'rgba8unorm', rooms}), error => error instanceof TypeError && why.test(error.message), String(why));
   }
+});
+
+test('while something moves the world that light meets is told a part in each frame, and is met once it is whole', async () => {
+  // A device that keeps what it was asked for.
+  const names = {GPUBufferUsage: {STORAGE: 128, COPY_DST: 8, COPY_SRC: 4, INDEX: 16, INDIRECT: 256, UNIFORM: 64, MAP_READ: 1}, GPUShaderStage: {VERTEX: 1, FRAGMENT: 2, COMPUTE: 4},
+    GPUTextureUsage: {RENDER_ATTACHMENT: 16, TEXTURE_BINDING: 4, COPY_SRC: 1, STORAGE_BINDING: 8}};
+  const before = Object.keys(names).map(name => [name, globalThis[name]]), seen = [], held = own => ({...own, destroy() {}, createView: () => ({})});
+  Object.assign(globalThis, names);
+  try {
+    const pass = ({label}) => ({setPipeline() {}, setIndexBuffer() {}, dispatchWorkgroupsIndirect() {}, drawIndexedIndirect() {}, draw() {}, end() {},
+      dispatchWorkgroups(x, y = 1, z = 1) { if (label === 'near, unfold') seen.push(x * y * z); },
+      setBindGroup(k, own) { if (k === 1 && own.label === 'follow') seen.push(own.entries.find(({binding}) => binding === 0).resource.buffer.label); }});
+    let view;
+    const device = {queue: {writeBuffer: ({label}, _, data) => { if (label === 'view') view = new Float32Array(data.slice(0)); }}, createBuffer: held, createTexture: held, createSampler: () => ({}), createShaderModule: () => ({}), createBindGroupLayout: () => ({}),
+      createPipelineLayout: () => ({}), createBindGroup: own => own, createRenderPipelineAsync: async () => ({}), createComputePipelineAsync: async () => ({})};
+    const encoder = {beginRenderPass: pass, beginComputePass: pass, copyBufferToBuffer(from, _, to) { if (/^near(, next)?$/.test(to.label ?? '')) seen.push(`after ${from.label}`); }};
+    const drawing = createVirtualGeometry(device, {surfaces: [file()], format: 'rgba8unorm', rooms: {near: 3000}});
+    await drawing.ready();
+    drawing.resize(64, 64);
+    drawing.make([{}, {emissive: [1, 0, 0]}]);
+    const look = eye => ({sun: [0, 1, 0, 0], sunlight: [1, 1, 1, 0], above: [1, 1, 1, 0], below: [1, 1, 1, 0], ...virtualView({eye, at: [0, 0, 0]}, 64, 64), bounced: true});
+    const frame = (x, eye = [0, 1, 5], matter = 0, scale = 1) => {
+      seen.length = 0;
+      if (x !== null) drawing.stand([{surface: 0, rows: [1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0], matter, scale}]);
+      drawing.draw(encoder, look(eye), {});
+      return [...seen, ...seen.length > 1 ? [`${view[91]} of ${view[90]}`] : []].join(', ').replaceAll('near, next', 'one').replaceAll('near', 'other');
+    };
+    // The first eight are told at once, one time into the one and one into the other.
+    for (let k = 0; k < 8; k++) assert.equal(frame(0.1 * k), k % 2 ? 'after one, 3000, other, 0 of 3' : 'after other, 3000, one, 0 of 3', `frame ${k}`);
+    const parts = [0, 1].flatMap(k => k ? ['after one, 1000, one, 0 of 3', '1000, one, 1 of 3', '1000, other, 2 of 3'] : ['after other, 1000, other, 0 of 3', '1000, other, 1 of 3', '1000, one, 2 of 3']);
+    assert.deepEqual(parts.map((_, k) => frame(1 + 0.1 * k)), parts, 'and the next ones a part in each frame');
+    // What stands still again is told once more, for it moved while it was told; and then no more.
+    assert.deepEqual(Array.from({length: 24}, () => frame(1.5)), [...parts.slice(0, 3), ...Array(21).fill('one')]);
+    // What changes then is told at once; so is what is seen from quite another place. A walk is not.
+    assert.equal(frame(3), 'after one, 3000, other, 0 of 3');
+    assert.equal(frame(3), 'other');
+    assert.equal(frame(null, [20, 1, 5]), 'after other, 3000, one, 0 of 3');
+    assert.deepEqual([1.5, 1.6, 1.7, 1.8].map(x => frame(null, [20 + x, 1, 5])), [...parts.slice(3), 'other']);
+    // Even at rest the surface can start emitting or its declared scale can change.
+    const eye = [21.8, 1, 5];
+    for (let k = 0; k < 24; k++) assert.equal(frame(3, eye), 'other');
+    assert.equal(frame(3, eye, 1), 'after other, 3000, one, 0 of 3');
+    for (let k = 0; k < 24; k++) assert.equal(frame(3, eye, 1), 'one');
+    assert.equal(frame(3, eye, 1, 2), 'after one, 3000, other, 0 of 3');
+    assert.equal(frame(3, eye, 1, 2), 'other');
+    // Native (halton(k, 3) - 0.5f32).to_bits(), in phase with the x samples.
+    // The full period catches differences lost in an averaged image comparison.
+    const vertical = [3190467242, 1042983596, 3200719986, 3177418296, 1049508068, 3196991716, 1029934656, 1053236338,
+      3203205499, 3187981728, 1045469108, 3199477229, 3164058656, 1050750824, 3195438270, 1035837744];
+    const horizontal = [0, -.25, .25, -.375, .125, -.125, .375, -.4375, .0625, -.1875, .3125, -.3125, .1875, -.0625, .4375, -.46875];
+    const phases = new Set();
+    for (let i = 0; i < 16; i++) {
+      drawing.draw(encoder, {...look(eye), steady: true}, {});
+      const k = horizontal.indexOf(view[64]);
+      assert.equal(new Uint32Array(view.buffer)[65], vertical[k]);
+      phases.add(k);
+    }
+    assert.equal(phases.size, 16);
+  } finally { for (const [name, own] of before) if (own === undefined) delete globalThis[name]; else globalThis[name] = own; }
 });
