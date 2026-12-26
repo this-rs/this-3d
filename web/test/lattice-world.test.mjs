@@ -1,7 +1,7 @@
 import test from 'node:test';
 import {deepEqual,equal,ok,throws} from 'node:assert/strict';
 import {createWorld} from '@this-rs/3d/world';
-import {createLatticeWorld,rigidPiece} from '@this-rs/3d/lattice-world';
+import {bodiesOnLattice,createLatticeWorld,rigidPiece} from '@this-rs/3d/lattice-world';
 import {LATTICE_FORMAT,ropeLattice,sheetLattice} from '@this-rs/3d/spring-lattice';
 
 const G=9.81;
@@ -284,4 +284,22 @@ test('what is kept goes on to the bit, a step that is refused moves nobody, and 
   world.step();throws(()=>host.step(),/stepped by someone else/);
   for(const [bad,why] of [[{lattices:[]},/lattices/],[{steps:0,lattices:config.lattices},/steps/],[{steps:4,lattices:config.lattices},/steps every/],[{steps:8,lattices:[config.lattices[0],config.lattices[0]]},/two of them/],
     [{steps:8,lattices:[{...config.lattices[1],spec:{...config.lattices[1].spec,links:config.lattices[1].spec.links.map(link=>({...link,stiffness:60000}))}}]},/it needs \d+/],[{steps:8,lattices:[{...config.lattices[1],radius:-1}]},/contact/],[{steps:8,lattices:[{...config.lattices[1],attach:[{node:0,body:'load'}]}]},/attachment/]])throws(()=>createLatticeWorld(world,bad),why,JSON.stringify(why.source));
+});
+
+test('a body that no longer receives a normal impulse takes no friction either',()=>{
+  // A fixed obstacle turns a bead away from a dynamic sphere. Observe only
+  // the body's channel, independently of the pushes taken by fixed scenery.
+  const bodies=[[.18,0,0],[.1,.08,0]].map((position,i)=>({kind:'body',id:'s'+i,shape:ball(.05),rotation:[0,0,0,1],
+    position,velocity:[0,0,0],center:position,mass:1,spin:[0,0,0],inverse:[[1000,0,0],[0,1000,0],[0,0,1000]]}));
+  const net={mass:[1],nodes:1,pinned:[0],gone:[0],position:[0,0,0],ahead:[10,4,0]};
+  for(const blocked of [false,true]){
+    const world={since:0,left:.01,areas:new Map(),around:()=>bodies.slice(0,blocked?2:1),find:id=>id==='s0'?0:-1,body:k=>bodies[k]};
+    const bank=()=>({momentum:new Float64Array(3*257),'angular momentum':new Float64Array(3*257)});
+    const onBody=bank();
+    bodiesOnLattice({radius:.05,friction:.5}).exchange(net,world,.01,bank(),onBody);
+    const [normal,tangent]=onBody.momentum;
+    near(normal,blocked?0:1,1e-12);
+    ok(Math.abs(tangent)<=.5*normal+1e-12,'friction must stay inside the final Coulomb cone');
+    if(!blocked)ok(tangent>0);
+  }
 });

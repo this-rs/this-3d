@@ -137,7 +137,9 @@ export function createShallowWater2D(options){
       const port=ports[face];
       const head=port?Math.max(0,H[i]-Math.max(0,port.crest-(authoredBed?.[i]??0))):0;
       // Critical crest flow is bounded by the donor's h*sqrt(g*h).
-      const q=port?port.coefficient*Math.sqrt(gravity)*(2*head/3)**1.5:0;
+      // Use the same rounded operations as the second-order and native solvers.
+      const critical=2*head/3;
+      const q=port?port.coefficient*Math.sqrt(gravity)*critical*Math.sqrt(critical):0;
       if(q===0){
         wallMass=wallTangent=0;
         wallNormal=normal*velocity+p[i]+sign*(Math.abs(velocity)+c[i])*normal;
