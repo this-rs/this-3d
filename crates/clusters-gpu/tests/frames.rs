@@ -2126,7 +2126,7 @@ fn what_lamps_ask_for_takes_nothing_from_the_sun() {
         assert!((last.iter()).all(|own| own.short.is_empty() && own.waiting == 0));
         // Hardly a page is drawn again where nothing moves: there is room for all that anybody looks at.
         let again: u32 = last.iter().map(|own| own.shadow[0]).sum();
-        assert!(again <= 24, "{again} pages in 16 frames");
+        assert!(again <= 4, "{again} pages drawn again in 16 frames");
         last[15].coarser
     };
     // They shine too faintly to be seen, and have their shadows all the same: what is seen is that of the sun, which stands low.
@@ -2136,19 +2136,36 @@ fn what_lamps_ask_for_takes_nothing_from_the_sun() {
             ..*lamp
         })
         .collect();
-    let (off, told) = look(48, &faint, day);
+    let (off, told) = look(64, &faint, day);
     let coarser = is_calm(&told);
     println!(
         "the shadow of the sun is {off:.4} of 255 off, those of the lamps are {coarser:?} levels coarser"
     );
     assert!(off < 0.01 && coarser[0] == 0. && coarser[1] > 0.5);
-    let (off, told) = look(48, &lamps, night);
+    let (off, told) = look(64, &lamps, night);
     let coarser = is_calm(&told);
     println!("by night all is {off:.3} of 255 off, {coarser:?} levels coarser");
     assert!(off < 1. && coarser[1] < 4., "{off} {coarser:?}");
     // They are out, and lit again one by one: there is room for the shadows of some.
     let (_, told) = look(96, &lamps[..6], night);
     assert_eq!(is_calm(&told), [0.; 2]);
+    // No more is asked for what they were asked for before all got coarser: that would take the room, and all would get coarser still.
+    let Some((mut few, things, lamps, night)) = by_night_with(24, [640, 360], 320) else {
+        return;
+    };
+    (few.drawing).stand(&few.device, &few.queue, &things);
+    few.drawing.shine(&few.queue, &lamps);
+    let told: Vec<Drawn> = (0..64)
+        .map(|k| {
+            few.draw(View {
+                cut: k == 0,
+                ..night
+            })
+        })
+        .collect();
+    let coarser = is_calm(&told);
+    println!("{coarser:?} levels coarser with room for 320");
+    assert!(coarser[1] < 4.7, "{coarser:?}");
 }
 
 #[test]
