@@ -18,13 +18,32 @@ jobs:
           node-version: '24'
       - run: npm ci --ignore-scripts
         working-directory: web
-      - name: What each pass of a frame takes, with a hundred figures and without
+      - name: What the shadow of a hundred figures is made of
         run: |
           cargo run --release --locked --quiet -p this-3d-clusters --example figure -- experiments/engines/crowd
           cargo run --release --locked --quiet -p this-3d-clusters --example levels -- experiments/engines/crowd figure
-          cd experiments/engines
-          npm ci --ignore-scripts
+          (cd experiments/engines && npm ci --ignore-scripts)
+          cat > /tmp/swap.mjs <<'JS'
+          import {readFileSync, writeFileSync} from 'node:fs';
+          const [file, find, put] = process.argv.slice(2);
+          const text = readFileSync(file, 'utf8');
+          if (!text.includes(find)) throw new Error('not found in ' + file + ': ' + find);
+          writeFileSync(file, text.replace(find, () => put));
+          JS
+          g=crates/clusters/gpu
+          swap() { node /tmp/swap.mjs "$g/$1" "$2" "$3"; }
           for round in 1 2 3; do
-            echo "=== round $round"
-            node crowd.mjs --gpu --parts
+            for v in base nobones nofill nocast nosoft coarse; do
+              git checkout -q -- $g
+              case $v in
+                nobones) swap burn.wgsl 'spots[v] = vec4<f32>(carried(own, v), 1.0) * cast_.front;' 'spots[v] = vec4<f32>(place_of(own, v), 1.0) * cast_.front;' ;;
+                nofill) swap burn.wgsl 'let span = span_of(it, row);' 'if (true) { return; } let span = span_of(it, row);' ;;
+                nocast) swap burn.wgsl 'let there = index < min(now.many, now.room);' 'let there = false && index < min(now.many, now.room);' ;;
+                nosoft) swap shade.wgsl 'if (view.sun.w > 0.0) {' 'if (view.sun.w > 1000.0) {' ;;
+                coarse) swap cast.wgsl 'return error * scale > texel_of(viewer.level);' 'return error * scale > 2.0 * texel_of(viewer.level);' ;;
+              esac
+              node web/scripts/virtual-geometry-frame.mjs
+              echo "=== $round $v"
+              (cd experiments/engines && node crowd.mjs --gpu --only=this-3d --api=webgpu --rounds=3) | grep -v '^$' || echo "failed $v"
+            done
           done
