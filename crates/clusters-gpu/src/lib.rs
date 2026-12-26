@@ -426,7 +426,7 @@ pub struct Told {
     /// Pages that wait for another frame, which has room for them: until then a coarser one is looked at, if there is any.
     pub waiting: u32,
     /// By how many levels the shadow of the sun is coarser than it should be, and those of the lamps are, for there is no room for more pages.
-    pub coarser: [f32; 2],
+    pub shadow_coarser: [f32; 2],
     /// Clusters around the eye that light met on its way, when they were told last.
     pub near: u32,
     /// Pages of pictures that hang, and those that are on their way; and how many of those that the last frame looked at whose answer is
@@ -1771,7 +1771,8 @@ impl Drawing {
             triangles: [drawing[0][0] / 3, drawing[1][0] / 3],
             shadow: [sum("fresh pages").min(self.room_for_pages), sum("casting")],
             waiting: slots("fresh pages")[0][7],
-            coarser: [0, 16].map(|by| (slots("fresh pages")[0][6] >> by & 0xffff) as f32 / 256.),
+            shadow_coarser: [0, 16]
+                .map(|by| (slots("fresh pages")[0][6] >> by & 0xffff) as f32 / 256.),
             near: slots("lumps")[0][3],
             pictures: (self.gallery.as_ref()).map_or([0; 3], |own| {
                 [own.hanging(), own.waiting(), own.lacking].map(|many| many as u32)
