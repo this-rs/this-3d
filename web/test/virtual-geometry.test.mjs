@@ -444,7 +444,8 @@ test('the bones of what bends are told behind all things, with where they were i
   const before = Object.keys(names).map(name => [name, globalThis[name]]), held = own => ({...own, destroy() {}, createView: () => ({})}), made = [];
   Object.assign(globalThis, names);
   try {
-    const pass = () => ({setPipeline() {}, setIndexBuffer() {}, dispatchWorkgroupsIndirect() {}, drawIndexedIndirect() {}, draw() {}, end() {}, dispatchWorkgroups() {}, setBindGroup() {}});
+    const lit = [], pass = () => ({setPipeline() {}, setIndexBuffer() {}, dispatchWorkgroupsIndirect() {}, drawIndexedIndirect() {}, draw() {}, end() {}, dispatchWorkgroups() {}, setBindGroup() {},
+      setVertexBuffer: (_, own, at, long) => lit.push(at / long), drawIndirect: (own, at) => lit.push(at / 256)});
     let told;
     const device = {queue: {writeBuffer: ({label}, _, data) => { if (label === 'things') told = {numbers: new Float32Array(data.slice(0)), words: new Uint32Array(data.slice(0))}; }}, createBuffer: held, createTexture: held, createSampler: () => ({}), createShaderModule: () => ({}), createBindGroupLayout: () => ({}),
       createPipelineLayout: () => ({}), createBindGroup: own => own, createRenderPipelineAsync: async own => { made.push(own.fragment.constants); return {}; }, createComputePipelineAsync: async own => { made.push(own.compute.constants); return {}; }};
@@ -484,6 +485,7 @@ test('the bones of what bends are told behind all things, with where they were i
     near([all.now[3]], [2.0002 * Math.hypot(0.75 + step, 0.6875 + step, 0.25 + step)], 'how large the ball is');
     assert.equal(all.now[7], 0, 'none of them has moved yet');
     drawing.draw(encoder, look, {});
+    assert.deepEqual(lit, [0, 0, 2, 2], 'pixels that show what has bones are lit where they are, by a program of their own');
     stand(0.3);
     near(entry(5).now, meant(0.3, 1), 'a bone that turns');
     near(entry(5).before, meant(0, 1), 'and where it was in the last frame');
