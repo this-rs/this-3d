@@ -7,7 +7,7 @@
 //   node scripts/virtual-geometry-browser.mjs [blink] [gecko] [webkit] [--gpu] [--few] [--native=frames] [--surfaces=folder]
 //
 // Rust draws first, natively (`crates/clusters-gpu/examples/frames.rs`), and the page is given what came of it. `--gpu` refuses a
-// software rasteriser; without it a software one does, on both sides. `--few` looks from two places, and goes on one walk.
+// software rasteriser; without it a software one does, on both sides. `--few` looks from two places, and goes on two walks.
 import {execFileSync} from 'node:child_process';
 import {createReadStream, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -40,12 +40,12 @@ const lamps = Array.from({length: 40}, (_, k) => ({position: [chance(-26, 26), c
   intensity: 30, distance: chance(4, 8), castsShadow: k > 0, radius: k % 4 ? 0 : 0.2, ...k % 3 === 0 && {direction: [chance(-0.5, 0.5), -1, chance(-0.5, 0.5)], angle: 50, penumbra: 0.5}}));
 // As much room as every view needs at once, seen from high above as well: with less, some pages of the shadows wait for the next frame, and
 // which goes by chance.
-const scene = {width: SIZE[0], height: SIZE[1], rooms: {clusters: 1 << 19}, files: ['stone.clus', 'ground.clus'], things, matters, lamps, light: lights, 
+const scene = {width: SIZE[0], height: SIZE[1], rooms: {clusters: 1 << 19, near: 1 << 13}, files: ['stone.clus', 'ground.clus'], things, matters, lamps, light: lights,
   views: looks.map(look => virtualView(look, ...SIZE)).flatMap(view => [{...view, fast: false}, view])};
-// And a walk, of which each frame goes on from the one before.
-for (const share of few ? [0.5] : [1, 0.5]) for (let k = 0; k < 10; k++) {
+// And walks, of which each frame goes on from the one before; in the last one light goes on from what it falls on.
+for (const [share, bounced] of few ? [[0.5, false], [0.5, true]] : [[1, false], [0.5, false], [1, true]]) for (let k = 0; k < 10; k++) {
   const turn = 0.4 + 0.003 * k;
-  scene.views.push({...virtualView({eye: [14 * Math.cos(turn), 2.5, 14 * Math.sin(turn)], at: [0, 0, 0]}, ...SIZE), steady: true, share, environment: {sky: {mode: 'procedural', sunDirection: [0.48, 0.64, 0.6], turbidity: 12},
+  scene.views.push({...virtualView({eye: [14 * Math.cos(turn), 2.5, 14 * Math.sin(turn)], at: [0, 0, 0]}, ...SIZE), steady: true, share, bounced, cut: k === 0, environment: {sky: {mode: 'procedural', sunDirection: [0.48, 0.64, 0.6], turbidity: 12},
     fog: {mode: 'exp2', color: [0.4, 0.45, 0.55], density: 0.02}, exposure: 0.7, toneMapping: share < 1 ? 'aces' : 'agx'}});
 }
 
@@ -156,12 +156,17 @@ for (const engine of names.length ? names : ['blink']) {
     if (gpu && SOFTWARE.test(name)) throw new Error('a graphics processor was asked for: ' + name);
     const wrong = [], word = JSON.stringify;
     for (const [k, {counts, steady, twice, only, covered, same, most, over}] of told.entries()) {
-      const {short, waiting} = rust.views[k];
+      const {short, waiting, near} = rust.views[k];
       if (counts.short.length || short.length || counts.shadow.waiting || waiting) wrong.push(`view ${k}: no room for ${word(counts.short)} here, ${word(short)} natively; ${counts.shadow.waiting} and ${waiting} pages wait`);
       if (steady) {
-        if (!scene.views[k + 1]?.steady || scene.views[k + 1].share !== scene.views[k].share) console.log(`${browser.version} (${name}), frame ${(k - 2 * looks.length) % 10 + 1} of a walk, ${scene.views[k].share} of each side drawn: `
+        // Light that goes on is looked for by chance: where two processors round a number otherwise a way goes elsewhere, and what it finds is
+        // seen for some frames around where it began.
+        const {share, bounced} = scene.views[k], last = (k - 2 * looks.length) % 10 === 9, [most, apart] = bounced ? [last ? 0.3 : 0.4, 0.004] : [0.15, 0.0005];
+        if (last) console.log(`${browser.version} (${name}), frame 10 of a walk, ${share} of each side drawn${bounced ? ', light goes on' : ''}: `
           + `${steady.mean.toFixed(3)} of 255 apart on the average, more than 16 at ${(100 * steady.over).toFixed(3)} % of the pixels`);
-        if (steady.mean > 0.15 || steady.over > 0.0005) wrong.push(`view ${k}: another picture after some frames: ${word(steady)}`);
+        // The world that it meets is made of the same clusters, but for one that a number rounded otherwise lets in or leaves out.
+        if (Math.abs(counts.near - near) > 4) wrong.push(`view ${k}: light meets a world of ${counts.near} clusters here, and of ${near} natively`);
+        if (steady.mean > most || steady.over > apart) wrong.push(`view ${k}: another picture after some frames: ${word(steady)}`);
         continue;
       }
       const own = rust.views[k], all = scene.views[k].fast === false, many = counts.visible[0] + counts.visible[1];

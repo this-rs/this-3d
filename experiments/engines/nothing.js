@@ -1,4 +1,4 @@
-import {fence} from './scene.js';
+import {fence} from './support.js';
 
 /** A screen of one colour: what the clock tells of a frame in which there is nothing to do. */
 export async function open(canvas, data, batches, {webgpu}) {

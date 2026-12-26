@@ -66,8 +66,9 @@ struct Surface {
   clear: vec3<f32>,
   tinted: vec3<f32>,
   again: vec3<f32>,
-  // Of light from all around.
+  // Of light from all around: what the body scatters of it, and what the facets send back.
   ambient: vec3<f32>,
+  shine: vec3<f32>,
   a2: f32,
 }
 
@@ -88,7 +89,8 @@ fn surface_of(matter: Matter, normal: vec3<f32>, eye: vec3<f32>, bend: f32, agre
   let mean = clear + (1.0 - clear) / 21.0;
   let more = once * mean / (1.0 - told.x * mean) * told.x;
   let alpha = roughness * roughness;
-  return Surface(normal, eye, seen, body, clear, tinted, 1.0 + tinted * (told.x / kept), body * (1.0 - once - more), alpha * alpha);
+  let again = 1.0 + tinted * (told.x / kept);
+  return Surface(normal, eye, seen, body, clear, tinted, again, body * (1.0 - once - more), (tinted * (kept - told.y) + told.y) * again, alpha * alpha);
 }
 
 // What is sent to the eye for each unit that falls from `light`, to which the surface has a slant of `nl`.

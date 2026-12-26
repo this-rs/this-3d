@@ -90,8 +90,10 @@ fn main() {
     let list: Vec<&[u32]> = surfaces.iter().map(Vec::as_slice).collect();
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let none = Rooms::default();
+    let room = |name: &str, none: u32| (scene["rooms"][name].as_u64()).map_or(none, |x| x as u32);
     let rooms = Rooms {
-        clusters: (scene["rooms"]["clusters"].as_u64()).map_or(none.clusters, |x| x as u32),
+        clusters: room("clusters", none.clusters),
+        near: room("near", none.near),
         ..none
     };
     let mut drawing = Drawing::new(&device, &queue, &list, format, rooms).expect("surfaces");
@@ -185,6 +187,10 @@ fn main() {
             fine: view.get("fine").and_then(Value::as_bool).unwrap_or(true),
             shadow: view.get("shadow").and_then(Value::as_bool).unwrap_or(true),
             steady: view.get("steady").and_then(Value::as_bool).unwrap_or(false),
+            bounced: view
+                .get("bounced")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
             cut: view.get("cut").and_then(Value::as_bool).unwrap_or(false),
             show: view.get("show").and_then(Value::as_u64).unwrap_or(0) as u32,
             sun: numbers(&scene["light"]["sun"]),
@@ -237,7 +243,7 @@ fn main() {
         fs::write(to.join(format!("{k}.drawn")), chosen).expect("a place to write");
         told.push(
             json!({"nodes": counted.nodes, "clusters": counted.clusters, "late": counted.late,
-            "visible": counted.visible, "triangles": counted.triangles, "shadow": counted.shadow, "waiting": counted.waiting, "short": counted.short}),
+            "visible": counted.visible, "triangles": counted.triangles, "shadow": counted.shadow, "waiting": counted.waiting, "near": counted.near, "short": counted.short}),
         );
     }
     let told = json!({"name": name, "views": told});

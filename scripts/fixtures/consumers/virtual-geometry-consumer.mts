@@ -23,7 +23,7 @@ Object.assign(globalThis, {GPUBufferUsage: {STORAGE: 128, COPY_DST: 8, COPY_SRC:
   GPUShaderStage: {VERTEX: 1, FRAGMENT: 2, COMPUTE: 4}, GPUTextureUsage: {RENDER_ATTACHMENT: 16, TEXTURE_BINDING: 4, COPY_SRC: 1}});
 const asked: string[] = [], alive = new Set<string>(), written = new Map<string, ArrayBuffer>();
 const held = (label: string, size = 0) => { alive.add(label); return {label, size, destroy() { alive.delete(label); }, createView: () => ({}), mapAsync: async () => {}, getMappedRange: () => new ArrayBuffer(size)}; };
-const pass = (label: string) => ({setPipeline() {}, setBindGroup() {}, setIndexBuffer() {}, dispatchWorkgroups(x: number, y = 1) { asked.push(`${label}: ${x} × ${y}`); }, dispatchWorkgroupsIndirect() {}, drawIndexedIndirect() { asked.push(label); }, draw(corners: number) { asked.push(`${label}: ${corners}`); }, end() {}});
+const pass = (label: string) => ({setPipeline() {}, setBindGroup() {}, setIndexBuffer() {}, dispatchWorkgroups(x: number, y = 1, z = 1) { asked.push(`${label}: ${x} × ${y}${z > 1 ? ` × ${z}` : ''}`); }, dispatchWorkgroupsIndirect() {}, drawIndexedIndirect() { asked.push(label); }, draw(corners: number) { asked.push(`${label}: ${corners}`); }, end() {}});
 const encoder = {beginRenderPass: ({label}: {label: string}) => pass(label), beginComputePass: ({label}: {label: string}) => pass(label), copyBufferToBuffer() {}, finish: () => ({})};
 const device = {
   queue: {writeBuffer(target: {label: string}, _offset: number, data: ArrayBuffer | ArrayBufferView) {
@@ -33,7 +33,7 @@ const device = {
   createSampler: () => ({}), createShaderModule: ({code}: {code: string}) => { assert.match(code, /@group\(0\) @binding\(0\) var<uniform> view: View;/); return {}; }, createCommandEncoder: () => encoder,
   createBindGroupLayout: () => ({}), createPipelineLayout: () => ({}), createBindGroup: () => ({}), createRenderPipelineAsync: async () => ({}), createComputePipelineAsync: async () => ({}),
 };
-const drawing: VirtualGeometry = createVirtualGeometry(device, {surfaces: [file()], format: 'rgba8unorm', rooms: {triangles: 1 << 12}});
+const drawing: VirtualGeometry = createVirtualGeometry(device, {surfaces: [file()], format: 'rgba8unorm', rooms: {triangles: 1 << 12, near: 64}});
 await drawing.ready();
 drawing.resize(640, 360);
 const slate: Matter = {baseColor: [.2, .22, .25], roughness: .7}, things: Thing[] = Array.from({length: 70}, (_, k) => ({surface: 0, rows: [1, 0, 0, k, 0, 1, 0, 0, 0, 0, 1, 0]}));
@@ -48,8 +48,19 @@ device.queue.submit([encoder.finish()]);
 assert.deepEqual(asked, ['choose: 2 × 1', 'draw', 'pyramid: 20 × 12', 'pyramid: 1 × 1', 'draw, later', 'pyramid, later: 20 × 12', 'pyramid, later: 1 × 1',
   ...['54 × 1', '192 × 1', '10 × 1', '2 × 12', '2 × 2', '80 × 45', '80 × 45', '64 × 1', '24 × 1', '13 × 1'].map(many => `shadow, pages: ${many}`),
   'shadow, choose: 2 × 12', 'shadow, choose: 2 × 2', 'shade: 3', 'steady: 3']);
+// And light that goes on from what it falls on: the world around the eye, told anew; and the ways from every other one of 320 by 180 tiles,
+// with what comes back along them.
+const first = asked.length;
+drawing.draw(encoder, {...view, steady: true, bounced: true}, {});
+const own = asked.splice(first).filter(step => /^near|^light/.test(step));
+assert.deepEqual(own, ['near, choose: 925 × 1', 'near, choose: 2 × 1', 'near, unfold: 64 × 1', 'light, follow: 40 × 23', 'light, follow: 40 × 45', 'light, follow: 64 × 1', 'light, follow: 1024 × 1', 'light, follow: 4096 × 1',
+  ...Array(4).fill('light, settle: 40 × 23')]);
 const told: Told = await drawing.tell();
-assert.deepEqual([told.visible, told.triangles, told.short], [[0, 0], [0, 0], []]);
+assert.deepEqual([told.visible, told.triangles, told.near, told.short], [[0, 0], [0, 0], 0, []]);
+const small = createVirtualGeometry(device, {surfaces: [file()], format: 'rgba8unorm'});
+await small.ready(); small.resize(64, 64); small.stand([]);
+assert.throws(() => small.draw(encoder, {...view, bounced: true}, {}), /`rooms.near` has no room/);
+small.dispose();
 // First thing has moved in the host buffer: compare the previous matrix to the last encoded frame, not the last stand.
 const pose = (x: number) => things.map((thing, k) => k ? thing : {...thing, rows: [1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0]});
 const pair = () => { const f = new Float32Array(written.get('things')!); return [f[3], f[15]]; };
@@ -73,4 +84,4 @@ frame(); assert.deepEqual(pair(), [4, 4]);
 drawing.stand(pose(5).slice(1)); drawing.stand(pose(6)); frame(); assert.equal(flags() & 8, 8);
 drawing.dispose();
 assert.deepEqual([...alive].filter(label => label !== 'copy'), [], 'nothing is kept');
-console.log('Virtual geometry consumer: a file was read, and a frame of 70 things in the light of a sun and a torch was asked of a device in ' + asked.length + ' steps.');
+console.log('Virtual geometry consumer: a file was read, and a frame of 70 things in the light of a sun and a torch was asked of a device in ' + first + ' steps, and ' + own.length + ' more for light that goes on.');

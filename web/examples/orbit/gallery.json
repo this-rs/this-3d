@@ -1,0 +1,26 @@
+{
+  "chromium": "156.0.8078.79",
+  "three": "0.187.0",
+  "width": 1600,
+  "height": 900,
+  "quality": 0.925,
+  "frames": [
+    {
+      "file": "anneaux.jpg",
+      "tick": 165,
+      "sha256": "9c50bde92af7ca9806f2bd8c5081ba4f4a6ffd1fc84174004e8fbe63d01c8957"
+    },
+    {
+      "file": "survol.jpg",
+      "tick": 360,
+      "sha256": "e2e59edfd004e2cd32e72fd9e432c8b4b1b9ac1e99ecd23c552d0c6a19e109da"
+    },
+    {
+      "file": "eclipse.jpg",
+      "tick": 692,
+      "sha256": "7ac5e8f52ef9f0211c082b3b98ad959655a554394c03ab377346ce8a3c907f86"
+    }
+  ],
+  "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+  "samples": 4
+}
