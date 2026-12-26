@@ -13,20 +13,23 @@ export function assembledLimits(input){
 }
 
 // Count allocation identity, not draw calls or GPU residency.
-export function assembledResources(scene,ownedMaterials,ownedTextures){
+export function assembledResources(scene,ownedMaterials,ownedTextures,ownedGeometries=[]){
   const buffers=new Set(),geometries=new Set(),materials=new Set(ownedMaterials),textures=new Set(ownedTextures),images=new Set();
   const add=attribute=>{
     const buffer=(attribute?.data??attribute)?.array?.buffer;
     if(buffer)buffers.add(buffer);
   };
-  scene.traverse(object=>{
-    const g=object.geometry;
+  const addGeometry=g=>{
     if(g&&!geometries.has(g)){
       geometries.add(g);
       add(g.index);
       for(const attribute of Object.values(g.attributes))add(attribute);
       for(const attributes of Object.values(g.morphAttributes))for(const attribute of attributes)add(attribute);
     }
+  };
+  for(const geometry of ownedGeometries)addGeometry(geometry);
+  scene.traverse(object=>{
+    addGeometry(object.geometry);
     add(object.instanceMatrix);
     if(object.material)for(const m of [object.material].flat())materials.add(m);
   });
