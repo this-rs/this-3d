@@ -21,7 +21,7 @@ pub use cluster::{MOST_TRIANGLES, MOST_VERTICES};
 pub use cook::{Options, Told, cook};
 pub use geometry::{P, Sphere};
 pub use pack::{
-    CHILD, CLUSTER, DEEPEST, EDITION, EDITION_BENT, HEAD, LEAF, MAGIC, Packed, Parts, WIDE, fold,
+    CHILD, CLUSTER, DEEPEST, EDITION, HEAD, LEAF, MAGIC, Packed, Parts, WIDE, fold,
     unfold,
 };
 pub use skin::{Bone, Skin};

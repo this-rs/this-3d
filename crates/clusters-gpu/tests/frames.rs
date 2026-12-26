@@ -139,7 +139,7 @@ impl Stage {
             .iter()
             .map(|b| {
                 let who = word(b);
-                let at = (who >> 7) as usize * 32;
+                let at = (who >> 7) as usize * 64;
                 (who != u32::MAX)
                     .then(|| [word(&drawn[at + 24..]), word(&drawn[at + 28..]), who & 127])
             })

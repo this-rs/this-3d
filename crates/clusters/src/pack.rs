@@ -7,17 +7,16 @@ use crate::skin::Skin;
 use crate::weld::FACETS;
 use std::collections::BTreeMap;
 
-/// `CLUS`, and the edition of what follows.
+/// `CLUS`, and the edition of what follows. Whatever is read together lies on a line of four numbers: a graphics processor reads four in the time of
+/// one, and most of what a picture costs is reading.
 pub const MAGIC: u32 = u32::from_le_bytes(*b"CLUS");
-pub const EDITION: u32 = 1;
-/// That of a surface that bends: who only knows the one before would draw it as if it did not.
-pub const EDITION_BENT: u32 = 2;
+pub const EDITION: u32 = 3;
 /// How many children a node has.
 pub const WIDE: usize = 8;
 /// In numbers of 32 bits: what stands before all, a child of a node, and what is known of a cluster.
 pub const HEAD: usize = 32;
 pub const CHILD: usize = 12;
-pub const CLUSTER: usize = 16;
+pub const CLUSTER: usize = 20;
 /// How deep the tree may be: a view goes down one step after the other, so many at the most.
 pub const DEEPEST: u32 = 12;
 
@@ -165,6 +164,10 @@ pub struct Cluster {
     /// How many times its steps in the picture are doubled, and how many of its vertices no triangle begins with.
     coarser: u32,
     unled: u32,
+    /// Where its vertices are in the picture: the least of them, in its steps.
+    uv_low: [i32; 2],
+    /// Of what bends, on how many bones it hangs, and with the highest bit that each of its triangles is seen as it is, flat.
+    hangs: u32,
     geometry: Box<[u32]>,
     /// Of what bends, which bones carry some of it, and where at rest that is.
     bones: Vec<(u16, Box3)>,
@@ -252,7 +255,10 @@ fn led(triangles: &[[u32; 3]]) -> (Vec<u32>, Vec<[u8; 3]>, u32) {
 /// it, if it bends.
 pub type Vertex = (P, P, [f32; 2], P, Option<Skin>);
 
-/// The corners, the places and the looks of a cluster, one after the other.
+/// How many bits a place may take that shares two numbers with its look, or four; one that takes more goes on in four of its own.
+const SHORT: u32 = 34;
+const LONG: u32 = 48;
+/// The vertices of a cluster and its corners, one after the other, and what carries them, if it bends.
 pub fn tell(
     triangles: &[[u32; 3]],
     vertex: impl Fn(u32) -> Vertex,
@@ -261,13 +267,13 @@ pub fn tell(
     (own, parent, level, material): (Told, Told, u32, u16),
 ) -> Cluster {
     let (names, local, unled) = led(triangles);
-    let mut bytes: Vec<u8> = local.iter().flatten().copied().collect();
     let told: Vec<_> = names.iter().map(|&v| vertex(v)).collect();
     let bounds = told.iter().fold(Box3::NONE, |held, v| held.point(v.0));
     let place = |p: P| [0, 1, 2].map(|k| ((p[k] - bounds.low[k]) / step).round() as u32);
     let wide = place(bounds.high).map(bits);
-    let long = wide.iter().sum::<u32>() > 32;
-    let mut out = Vec::with_capacity(3 * 128 / 4 + 4 * names.len() + 2);
+    let all: u32 = wide.iter().sum();
+    let long = textured || all > SHORT;
+    let mut out = Vec::with_capacity(5 * names.len() + triangles.len() + 8);
     let (mut low, mut coarser) = ([0; 2], 0);
     let uv = |v: [f32; 2], coarser: u32| {
         v.map(|x| (x / (UV_STEP * (1_u32 << coarser) as f32)).round() as i32)
@@ -288,24 +294,42 @@ pub fn tell(
             }
             coarser += 1;
         }
-        out.extend(low.map(|x| x as u32));
     }
-    bytes.resize(bytes.len().next_multiple_of(4), 0);
-    out.extend(
-        bytes
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|b| u32::from_le_bytes(*b)),
-    );
+    // Which way its picture goes at each vertex, if that is told of all of them.
+    let laid = textured && told.iter().all(|v| v.3 != [0.; 3]);
     for v in &told {
         let p = place(v.0).map(u64::from);
-        let told = p[0] | (p[1] << wide[0]) | (p[2] << (wide[0] + wide[1]));
-        out.push(told as u32);
-        if long {
-            out.push((told >> 32) as u32);
+        let spot = p[0] | (p[1] << wide[0]) | (p[2] << (wide[0] + wide[1]));
+        let agree = (v.1.iter().map(|x| x * x).sum::<f32>().sqrt().min(1.) * 255.).round() as u32;
+        let look = fold(v.1);
+        out.push(spot as u32);
+        if !long {
+            out.push((spot >> 32) as u32 | (look << 2) | (agree << 24));
+            continue;
+        }
+        // Which way the picture goes there lies between where that is and how it is lit.
+        let way = if laid { turn(unfold(look), v.3) } else { 0 };
+        out.push(((spot >> 32) & 0xffff) as u32 | (way << 16));
+        let more = if textured {
+            let t = uv(v.2, coarser);
+            let [a, b] = [0, 1].map(|k| {
+                let off = t[k].wrapping_sub(low[k]) as u32;
+                u64::from(off.min((1 << UV_BITS) - 1))
+            });
+            (a << 22) | (b << (22 + UV_BITS))
+        } else {
+            0
+        };
+        let look = u64::from(look) | more | (u64::from(agree) << 56);
+        out.extend([look as u32, (look >> 32) as u32]);
+        if all > LONG {
+            out.extend([(spot >> LONG) as u32, 0, 0, 0]);
         }
     }
+    let line = |out: &mut Vec<u32>| out.resize(out.len().next_multiple_of(4), 0);
+    line(&mut out);
+    out.extend(local.iter().map(|&[a, b, c]| u32::from_le_bytes([a, b, c, 0])));
+    line(&mut out);
     // What carries each vertex: four bones, two to a word, and how much of it each.
     let bent = told.iter().all(|v| v.4.is_some());
     let mut bones: BTreeMap<u16, Box3> = BTreeMap::new();
@@ -316,6 +340,7 @@ pub fn tell(
                 a | (b << 16),
                 c | (d << 16),
                 u32::from_le_bytes(skin.weights),
+                0,
             ]);
             for (bone, _) in skin.held() {
                 let own = bones.entry(bone).or_insert(Box3::NONE);
@@ -323,41 +348,15 @@ pub fn tell(
             }
         }
     }
-    for v in &told {
-        let long = (v.1.iter().map(|x| x * x).sum::<f32>().sqrt().min(1.) * 255.).round() as u32;
-        let look = fold(v.1);
-        if textured {
-            let t = uv(v.2, coarser);
-            let [a, b] = [0, 1].map(|k| {
-                let off = t[k].wrapping_sub(low[k]) as u32;
-                u64::from(off.min((1 << UV_BITS) - 1))
-            });
-            let told =
-                u64::from(look) | (a << 22) | (b << (22 + UV_BITS)) | (u64::from(long) << 56);
-            out.push(told as u32);
-            out.push((told >> 32) as u32);
-        } else {
-            out.push(look | (long << 22));
-        }
-    }
-    // Which way its picture goes at each vertex, if that is told of all of them: two to a word.
-    let laid = textured && told.iter().all(|v| v.3 != [0.; 3]);
-    if laid {
-        for two in told.chunks(2) {
-            let one = |v: Option<&Vertex>| v.map_or(0, |v| turn(unfold(fold(v.1)), v.3));
-            out.push(one(two.first()) | (one(two.get(1)) << 16));
-        }
-    }
     // Where what each of them carries is at rest: a cluster is within all that these boxes become, wherever its bones go. And whether each of its
     // triangles is seen as it is: coarser levels are lit as the mean of theirs.
-    if bent {
-        let facets = level == 0 && material & FACETS != 0;
-        out.push(bones.len() as u32 | u32::from(facets) << 31);
-        for (bone, own) in &bones {
-            let (center, half) = own.middle();
-            out.push(u32::from(*bone));
-            out.extend(center.iter().chain(&half).map(|x| x.to_bits()));
-        }
+    let facets = bent && level == 0 && material & FACETS != 0;
+    for (bone, own) in &bones {
+        let (center, half) = own.middle();
+        out.extend(center.map(f32::to_bits));
+        out.push(u32::from(*bone));
+        out.extend(half.map(f32::to_bits));
+        out.push(0);
     }
     let faces: Vec<P> = local
         .iter()
@@ -385,6 +384,8 @@ pub fn tell(
         cone: cone_bits(axis, cut),
         coarser,
         unled,
+        uv_low: low,
+        hangs: bones.len() as u32 | u32::from(facets) << 31,
         geometry: out.into(),
         bones: bones.into_iter().collect(),
     }
@@ -501,7 +502,7 @@ pub fn assemble(
     words.resize(HEAD, 0);
     words[..16].copy_from_slice(&[
         MAGIC,
-        if bones > 0 { EDITION_BENT } else { EDITION },
+        EDITION,
         HEAD as u32,
         nodes.len() as u32,
         clusters as u32,
@@ -563,6 +564,8 @@ pub fn assemble(
                 | (cluster.unled << 25),
             leaf,
         ]);
+        words.extend(cluster.uv_low.map(|x| x as u32));
+        words.extend([cluster.hangs, 0]);
         offset += cluster.geometry.len() as u32;
     }
     // What is written is let go: it is never held twice.

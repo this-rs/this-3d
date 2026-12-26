@@ -86,11 +86,9 @@ fn sift(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
   if (there) {
     let front = front_of(it.thing);
     if (hangs(it)) {
-      let looks = looks_of(it);
-      let wide = select(1u, 2u, mesh_of(things[it.thing].mesh).uv_step > 0.0);
       let to = 4u * borne_first() + 8u * begins;
       for (var v = local; v < vertices_of(it.how); v += 64u) {
-        let at = vertex_of(it, v, things[it.thing].bones, unfolded(words[looks + v * wide]));
+        let at = hung(it, v, things[it.thing].bones);
         spots[v] = vec4<f32>(at.spot, 1.0) * front;
         let spot = bitcast<vec3<u32>>(at.spot);
         let was = bitcast<vec3<u32>>(at.was);
@@ -114,10 +112,8 @@ fn sift(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
   workgroupBarrier();
   if (there) {
     for (var t = local; t < triangles_of(it.how); t += 64u) {
-      let a = spots[corner_of(it, t, 0u)];
-      let b = spots[corner_of(it, t, 1u)];
-      let c = spots[corner_of(it, t, 2u)];
-      if ((view.flags & FINE) == 0u || can_be_seen(a, b, c)) {
+      let v = corners_of(it, t);
+      if ((view.flags & FINE) == 0u || can_be_seen(spots[v.x], spots[v.y], spots[v.z])) {
         chosen[atomicAdd(&kept, 1u)] = t;
       }
     }
@@ -134,17 +130,15 @@ fn sift(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
   // A drawing works a corner out once for all triangles that name it alike. The first one says which triangle it is, and is
   // named by that; the others are named by the triangle that begins with them, if there is one: that has the number of the
   // vertex. Those that begin none come last.
-  let told = words[mesh_of(things[it.thing].mesh).clusters + 16u * it.cluster + 14u];
-  let led = vertices_of(it.how) - (told >> 25u);
+  let led = it.led & 255u;
   for (var k = local; k < many; k += 64u) {
     if (to + k < drawing.room) {
       let t = chosen[k];
-      let b = corner_of(it, t, 1u);
-      let c = corner_of(it, t, 2u);
+      let v = corners_of(it, t);
       let at = 3u * (to + k);
       corners[at] = (own << 8u) | t;
-      corners[at + 1u] = (own << 8u) | select(128u + b, b, b < led);
-      corners[at + 2u] = (own << 8u) | select(128u + c, c, c < led);
+      corners[at + 1u] = (own << 8u) | select(128u + v.y, v.y, v.y < led);
+      corners[at + 2u] = (own << 8u) | select(128u + v.z, v.z, v.z < led);
     }
   }
 }

@@ -47,7 +47,7 @@ fn it_is_whole_in_every_pose_and_no_further_off_than_it_says() {
     let poses: Vec<_> = (0..16).map(|_| pose(&mut dice, 1.6)).collect();
     let (positions, skins, packed) = cooked(&poses);
     let read = Read::new(&packed.words);
-    assert_eq!((packed.words[1], packed.words[24]), (2, 5));
+    assert_eq!((packed.words[1], packed.words[24]), (3, 5));
     let others: Vec<_> = (0..200).map(|_| pose(&mut dice, 1.6)).collect();
     let mut levels = Vec::new();
     for most in [0., 0.0004, 0.001, 0.0025, 0.006, 0.015, 0.04] {

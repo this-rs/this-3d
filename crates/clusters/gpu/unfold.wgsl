@@ -45,7 +45,7 @@ fn unfold(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_ind
   let cluster = select(0u, near_word(own + LUMP_CLUSTER), there);
   let rows = things[thing].now;
   let mesh = mesh_of(things[thing].mesh);
-  let source = mesh.clusters + 16u * cluster;
+  let source = cluster_at(mesh, cluster);
   let it = opened(mesh, thing, cluster);
   let box_ = box_of_cluster(it, mesh, source, false);
   let half = box_.half;
@@ -63,11 +63,9 @@ fn unfold(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_ind
     var a = vec3<f32>(65536.0);
     var b = vec3<f32>(-1.0);
     for (var t = 8u * local; t < min(8u * local + 8u, many); t++) {
-      for (var c = 0u; c < 3u; c++) {
-        let p = spots[corner_of(it, t, c)];
-        a = min(a, p);
-        b = max(b, p);
-      }
+      let v = corners_of(it, t);
+      a = min(a, min(spots[v.x], min(spots[v.y], spots[v.z])));
+      b = max(b, max(spots[v.x], max(spots[v.y], spots[v.z])));
     }
     low[local] = a;
     high[local] = b;
@@ -75,9 +73,10 @@ fn unfold(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_ind
   if (there) {
     let faces = faces_at(which);
     for (var t = local; t < many; t += 128u) {
-      let a = spots[corner_of(it, t, 0u)];
-      let b = spots[corner_of(it, t, 1u)];
-      let c = spots[corner_of(it, t, 2u)];
+      let v = corners_of(it, t);
+      let a = spots[v.x];
+      let b = spots[v.y];
+      let c = spots[v.z];
       lower_of[t] = min(a, min(b, c));
       upper_of[t] = max(a, max(b, c));
       let told = face_told(vec3<u32>(a), vec3<u32>(b), vec3<u32>(c));
@@ -92,7 +91,7 @@ fn unfold(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_ind
       }
     }
     if (local == 0u) {
-      let matter = matters[things[thing].matter + (words[source + 14u] & 0xffffu)];
+      let matter = matters[it.matter];
       // What it sends back of what falls on it, a metal like all else: all around. Of a picture that lies on it the page is told that has all
       // its small levels; and until that hangs, its mean.
       var color = matter.color;
@@ -112,7 +111,7 @@ fn unfold(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_ind
       atomicStore(&near[own + LUMP_COLOR + 1u], pack2x16float(vec2<f32>(color.z, 0.0)));
       atomicStore(&near[own + LUMP_COLOR + 2u], laid);
       atomicStore(&near[own + 3u], many);
-      note(own + LUMP_OFF, off_by(mesh.step, mesh.rough) * things[thing].scale + max(size.x, max(size.y, size.z)) / FINE_STEPS);
+      note(own + LUMP_OFF, it.rough + max(size.x, max(size.y, size.z)) / FINE_STEPS);
     }
   }
   workgroupBarrier();

@@ -4,9 +4,9 @@ import {frame, modules} from './virtual-geometry-program.js';
 export {openPictures, shelfOf} from './virtual-geometry-pictures.js';
 
 /** What a file of clusters begins with, the second edition being of what bends; and how many words of 32 bits its nodes, its clusters and its head are. */
-const MAGIC = 0x53554c43, EDITION = 1, EDITION_BENT = 2, HEAD = 32, NODE = 96, CLUSTER = 16;
+const MAGIC = 0x53554c43, EDITION = 3, HEAD = 32, NODE = 96, CLUSTER = 20, TABLE = 16;
 /** Bytes of a view, of a thing and of the rest, as the programs lay them out; and of how many a pair of numbers has the bits to tell. */
-const VIEW = 384, THING = 112, WORDS = THING / 4, MATTER = 48, DRAWN = 32, FRONT = 48, LAMP = 64, MOST_THINGS = 2 ** 17, MOST_LAMPS = 576, MOST_PAGES = 2048, MOST_NEAR = 2 ** 15, MOST_LEAVES = 6223;
+const VIEW = 384, THING = 112, WORDS = THING / 4, MATTER = 48, DRAWN = 64, FRONT = 48, LAMP = 64, MOST_THINGS = 2 ** 17, MOST_LAMPS = 576, MOST_PAGES = 2048, MOST_NEAR = 2 ** 15, MOST_LEAVES = 6223;
 /** The world as light will meet it once it is told to its end; how many clusters of it a frame tells at the most, if it has time; and for how many frames nothing has to have changed in it, for what changes then to be told at once. */
 const NEXT = 'near, next', TOLD_AT_ONCE = 1024, CALM = 16;
 
@@ -118,8 +118,8 @@ export function readClusters(file) {
   if (bytes.byteOffset % 4 || bytes.byteLength % 4 || bytes.byteLength < 4 * HEAD) fail('this is no file of clusters');
   const words = new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4), numbers = new Float32Array(bytes.buffer, bytes.byteOffset, HEAD);
   if (words[0] !== MAGIC) fail('this is no file of clusters');
-  if (words[1] !== EDITION && words[1] !== EDITION_BENT) fail(`it is of edition ${words[1]}, and up to edition ${EDITION_BENT} is read here`);
-  const [nodes, many, clusters, count, geometry, long] = words.subarray(2, 8), depth = words[11], bones = words[1] === EDITION_BENT ? words[24] : 0;
+  if (words[1] !== EDITION) fail(`it is of edition ${words[1]}, and edition ${EDITION} is read here`);
+  const [nodes, many, clusters, count, geometry, long] = words.subarray(2, 8), depth = words[11], bones = words[24];
   if (nodes !== HEAD || clusters !== nodes + NODE * many || geometry !== clusters + CLUSTER * count || words.length !== geometry + long + 6 * bones || bones && words[25] !== geometry + long) fail('it is not as long as it says');
   if (!many || !count || !depth) fail('there is nothing in it');
   if (depth > frame.deepest) fail(`its tree is ${depth} steps deep, and a frame goes down ${frame.deepest}`);
@@ -137,13 +137,16 @@ export function readClusters(file) {
  * the native twin; here it is carried out by WebGPU.
  */
 export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pictures = null}) {
-  // All surfaces in one buffer, after a table that says where each begins, and how far its coarsest clusters are off.
-  const files = surfaces.map(readClusters), table = new Uint32Array(2 * files.length);
+  // All surfaces in one buffer, after a table that says of each what is asked most often, where its parts begin, and how far its coarsest clusters
+  // are off. Each begins where four numbers do: what is read together is read as one.
+  const files = surfaces.map(readClusters), table = new Uint32Array(TABLE * files.length), begin = [];
   let words = table.length;
-  files.forEach((file, k) => {
-    table[2 * k] = words;
-    words += file.words.length;
-    for (let at = file.words[4] + 3; at < file.words[6]; at += CLUSTER) table[2 * k + 1] = Math.max(table[2 * k + 1], file.words[at] & 0xffff);
+  files.forEach(({words: own}, k) => {
+    let rough = 0;
+    for (let at = own[4] + 3; at < own[6]; at += CLUSTER) rough = Math.max(rough, own[at] & 0xffff);
+    table.set([words + own[2], words + own[4], words + own[6], own[8], own[10], rough, own[23], 0, own[16], own[17], own[18], 0, own[20], own[21], own[22], 0], TABLE * k);
+    begin.push(words);
+    words += Math.ceil(own.length / 4) * 4;
   });
   // Textures are a third as long where the device reads them in blocks.
   const pressed = device.features?.has('texture-compression-bc') === true, how = pressed ? 'pressed' : 'plain';
@@ -178,7 +181,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
   device.queue.writeBuffer(buffers.table, 0, new Float32Array(frame.table));
   for (const name of ['near', NEXT]) device.queue.writeBuffer(buffers[name], 0, new Uint32Array([held.near]));
   device.queue.writeBuffer(buffers.words, 0, table);
-  files.forEach((file, k) => device.queue.writeBuffer(buffers.words, 4 * table[2 * k], file.words));
+  files.forEach((file, k) => device.queue.writeBuffer(buffers.words, 4 * begin[k], file.words));
 
   // The lists, one after the other in one buffer; what counts them, and what each count begins with.
   const first = {};

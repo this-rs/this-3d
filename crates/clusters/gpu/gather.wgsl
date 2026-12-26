@@ -73,14 +73,14 @@ fn stand_near(@builtin(global_invocation_id) id: vec3<u32>) {
 fn look_into(item: vec2<u32>, child: u32, alone: bool) {
   let mesh = mesh_of(things[item.x].mesh);
   let at = mesh.nodes + (item.y * 8u + child) * 12u;
-  if (!shows(item.x, at + 8u, error_of(mesh.step, words[at + 3u]) * 1.0001)) {
+  if (!shows(item.x, at + 8u, error_of(mesh.step, word(at + 3u)) * 1.0001)) {
     return;
   }
   // Where a part of what bends is, only its clusters say.
   if (things[item.x].bones == 0u && !counts(item.x, triple(at), triple(at + 4u))) {
     return;
   }
-  let what = words[at + 7u];
+  let what = word(at + 7u);
   if ((what >> 31u) == 1u) {
     take_all(item.x, what);
   } else {
@@ -94,9 +94,9 @@ fn choose_near(@builtin(global_invocation_id) id: vec3<u32>) {
   }
   let item = lists[now.first + id.x];
   let mesh = mesh_of(things[item.x].mesh);
-  let at = mesh.clusters + 16u * item.y;
-  let leaf = mesh.nodes + words[at + 15u];
-  if (shows(item.x, at + 8u, error_of(mesh.step, words[at + 3u])) || !shows(item.x, leaf + 8u, error_of(mesh.step, words[leaf + 3u]))) {
+  let at = cluster_at(mesh, item.y);
+  let leaf = mesh.nodes + word(at + 15u);
+  if (shows(item.x, at + 8u, error_of(mesh.step, word(at + 3u))) || !shows(item.x, leaf + 8u, error_of(mesh.step, word(leaf + 3u)))) {
     return;
   }
   let own = box_of_cluster(opened(mesh, item.x, item.y), mesh, at, false);

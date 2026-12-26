@@ -129,10 +129,10 @@ fn look_into(item: vec2<u32>, child: u32, alone: bool) {
   let mesh = mesh_of(things[item.x].mesh);
   let at = mesh.nodes + (item.y * 8u + child) * 12u;
   // Where a cluster is chosen is said in one place only, further down: here a little more than that is let through.
-  if (!shows(item.x, at + 8u, error_of(mesh.step, words[at + 3u]) * 1.0001)) {
+  if (!shows(item.x, at + 8u, error_of(mesh.step, word(at + 3u)) * 1.0001)) {
     return;
   }
-  let what = words[at + 7u];
+  let what = word(at + 7u);
   var seen = IN;
   // Where a part of what bends is, only its clusters say.
   if (things[item.x].bones == 0u) {
@@ -160,11 +160,11 @@ fn choose(@builtin(global_invocation_id) id: vec3<u32>) {
   }
   let item = lists[now.first + id.x];
   let mesh = mesh_of(things[item.x].mesh);
-  let at = mesh.clusters + 16u * item.y;
+  let at = cluster_at(mesh, item.y);
   // Both are asked in the same words, for what is asked of one is what is asked of others that take its place.
-  let leaf = mesh.nodes + words[at + 15u];
+  let leaf = mesh.nodes + word(at + 15u);
   var told = vec2<u32>(at + 8u, leaf + 8u);
-  var error = vec2<f32>(error_of(mesh.step, words[at + 3u]), error_of(mesh.step, words[leaf + 3u]));
+  var error = vec2<f32>(error_of(mesh.step, word(at + 3u)), error_of(mesh.step, word(leaf + 3u)));
   var show = vec2<bool>(false);
   for (var k = 0u; k < 2u; k++) {
     show[k] = shows(item.x, told[k], error[k]);
@@ -174,7 +174,7 @@ fn choose(@builtin(global_invocation_id) id: vec3<u32>) {
   }
   let center = triple(at);
   let half = triple(at + 4u);
-  let cone = unpack4x8snorm(words[at + 13u]);
+  let cone = unpack4x8snorm(word(at + 13u));
   if (cone.w < 1.0) {
     // From here, none of its triangles shows its face.
     let rows = things[item.x].now;

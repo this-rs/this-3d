@@ -464,11 +464,12 @@ and by 1.2 without. The light of a ground whose bumps are told by a picture is o
 ## The file
 
 Numbers of 32 bits, little end first, loaded as they stand. Offsets are in such words, from the
-start of the file.
+start of the file. Whatever is read together lies on a line of four: a graphics processor reads
+four in the time of one, and most of what a pixel costs is reading.
 
 | Words | |
 | --- | --- |
-| 0, 1 | `CLUS`, edition 1; or 2, if it bends |
+| 0, 1 | `CLUS`, edition 3 |
 | 2, 3 | nodes: where, how many |
 | 4, 5 | clusters: where, how many |
 | 6, 7 | geometry: where, how many words |
@@ -484,26 +485,33 @@ A **node** has eight children of twelve words: the centre of its box, its errors
 it is, and the ball that its errors are judged from. What it is: a node by its number, or, with the
 highest bit, 1 to 16 clusters (4 bits, less one) from a first one on (27 bits).
 
-A **cluster** has sixteen words: the centre of its box, its errors, half the box, where its geometry
-is, the ball; then how many triangles and vertices it has (7 bits each, less one), in how many bits
-each axis is told (5 each), whether a vertex takes one word or two (bit 29), whether it is told which way its pictures go (bit 30), and whether it bends (bit 31); a cone that holds what
-its triangles face (three axes and a cut, in eighths of a word, 127 for none); its matter (16 bits),
-level (5), by how much its picture places are coarser (4), and how many vertices begin no triangle
-(7); and where in the nodes it is said what takes its place.
+A **cluster** has twenty words, on five lines: the centre of its box, and its errors; half the box,
+and where its geometry is; the ball; then how many triangles and vertices it has (7 bits each, less
+one), in how many bits each axis is told (5 each), whether there is more to tell of a vertex than two
+words hold (bit 29), whether it is told which way its pictures go (bit 30), and whether it bends
+(bit 31), with a cone that holds what its triangles face (three axes and a cut, in eighths of a word,
+127 for none), its matter (16 bits), level (5), by how much its picture places are coarser (4), and
+how many vertices begin no triangle (7), and where in the nodes it is said what takes its place; and
+on the last its lowest place in a picture (two words), and on how many bones it hangs, with the
+highest bit where its triangles are facets, so that each faces where its corners have it in the pose.
 
 **Errors** are two halves of a word: how far places are off, and how far light is off as a distance.
 Each is a number of 32 bits in steps of the grid, less its lowest twelve bits, rounded up, less
 256,000. 0 is none and 65,535 is more than any.
 
-**Geometry** of a cluster: its lowest place in a picture (two words, if there are any); three bytes for
-each triangle, that name its corners, the triangle `k` beginning with the vertex `k` as long as there
-is one; for each vertex its place, in steps of the grid from the corner of the box; if bit 31 says so, three words for each, the numbers of four
-bones in 16 bits and how many 255ths each carries in 8; and for each
-how it is lit: a normal on an unfolded diamond in 22 bits, how far those that it stands for agree in 8,
-and, in a second word, its place in a picture (17 and 17). Then, if bit 30 says so, two vertices to a word, which way its pictures go there from their
-left to their right: turned around the normal *n* by so many 65,536ths of a whole turn, from (0, −*n*z, *n*y), or from (−*n*y, *n*x, 0) where *n*x is a half or more.
-And, of what bends, at the end how many bones the cluster hangs on, and for each its number and the box of what it carries at rest, the middle and half of it;
-the highest bit of how many they are says that its triangles are facets, and that each faces where its corners have it in the pose.
+**Geometry** of a cluster begins on a line, and has first of all its vertices. Two words tell a
+place in steps of the grid from the corner of the box, x first, in up to 34 bits, how it is lit there,
+a normal on an unfolded diamond, in 22, and how far those that it stands for agree in the last 8.
+Where a picture lies on it, or a place takes more than 34 bits, they are four: 48 bits of the place;
+which way its pictures go there from their left to their right, turned around the normal *n* by so
+many 65,536ths of a whole turn, from (0, −*n*z, *n*y), or from (−*n*y, *n*x, 0) where *n*x is a half or
+more; the normal in 22, the place in a picture (17 and 17), and how far they agree in 8. And where a
+place takes more than 48 bits, four more, of which the first has the rest of it. On the next line
+begin its triangles, a word for each, that names its corners in a byte each, the triangle `k`
+beginning with the vertex `k` as long as there is one. And on the next one again, of what bends, a line
+for each vertex: the numbers of four bones in 16 bits, and how many 255ths each carries in 8; and for
+each bone that the cluster hangs on two lines with the box of what it carries at rest: the middle and
+the number of the bone, and half of it.
 
 ## The file of pictures
 
