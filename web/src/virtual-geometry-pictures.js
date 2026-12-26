@@ -103,7 +103,7 @@ export function isWhole(bytes) {
  * Pages that lie no further apart in a file than so many bytes are read at once, some at a time; and so many reads are on their way at once. A
  * browser has six from one server, and what waits for these with it can not be called back.
  */
-const APART = 1 << 16, AT_ONCE = 64, READS = 8;
+const APART = 1 << 17, AT_ONCE = 64, READS = 8;
 /** What is to be read of all files, those parts first that have what was asked for first; how many reads are on their way; and how often a page was asked for. */
 const queue = {runs: [], reads: 0, asks: 0};
 function read() {

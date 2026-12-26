@@ -176,6 +176,11 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
   const sheets = Object.fromEntries(Object.entries(frame.sheets).map(([label, {format, wide, across, of, each, ...own}]) => [label, device.createTexture({label, format: own[how] ?? format,
     size: of ? [of, of, Math.max(1, Math.ceil(held[each] / across ** 2))] : [wide * across, wide * Math.ceil(held[each] / across)],
     usage: GPUTextureUsage.TEXTURE_BINDING | (of ? GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC : GPUTextureUsage.STORAGE_BINDING)})]));
+  // What this drawing may have of what takes its time in a program wherever that is told of, whether there is any of it or not; and the sorts of
+  // pixels that there may be by it, each as the bits of what they have.
+  const knows = {PICTURES: held.leaves > 0};
+  const sorts = Array.from({length: 2 ** frame.sorts.of.length}, (_, k) => k).filter(k => frame.sorts.of.every((what, bit) => !(k >> bit & 1) || knows[what]));
+  held.sorts = sorts.length > 1 ? sorts.length : 0;
   // What there is no room for is never carried out.
   const programs = Object.fromEntries(Object.entries(frame.programs).filter(([, {room, if: only = how}]) => (!room || held[room]) && only === how).map(([name, program]) => {
     const draws = Array.isArray(program.entry);
@@ -183,17 +188,23 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
     const group = device.createBindGroupLayout({label: name, entries: Object.entries(program.binds).map(([binding, kind]) => ({
       binding: Number(binding), visibility: draws ? stage.VERTEX | stage.FRAGMENT : stage.COMPUTE, ...kinds[kind]}))});
     const layout = device.createPipelineLayout({bindGroupLayouts: [common, group]});
-    // As it stands, and without what a frame may have nothing of; and never with what this drawing has nothing of.
-    const made = (without = []) => {
-      const constants = {PICTURES: held.leaves > 0 ? 1 : 0, ...Object.fromEntries(without.map(what => [what, 0]))};
+    // As it stands, and without what a frame may have nothing of; and never with what this drawing has nothing of. For one sort of pixels alone,
+    // with what they have and nothing else, and tile by tile.
+    const made = (without = [], sort = null) => {
+      const constants = {...Object.fromEntries(Object.entries(knows).map(([what, own]) => [what, own ? 1 : 0])),
+        ...sort !== null && {SORTED: 1, ...Object.fromEntries(frame.sorts.of.map((what, bit) => [what, sort >> bit & 1]))}, ...Object.fromEntries(without.map(what => [what, 0]))};
       return draws ? device.createRenderPipelineAsync({label: name, layout,
-        vertex: {module, entryPoint: program.entry[0], constants},
+        vertex: {module, entryPoint: sort === null ? program.entry[0] : program.sorted, constants,
+          ...sort !== null && {buffers: [{arrayStride: 4, stepMode: 'instance', attributes: [{format: 'uint32', offset: 0, shaderLocation: 0}]}]}},
         fragment: {module, entryPoint: program.entry[1], constants, targets: program.color.map(name => ({format: formatOf(name)}))},
         primitive: {topology: 'triangle-list', cullMode: program.depth ? 'back' : 'none'},
         ...program.depth && {depthStencil: {format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater'}}})
         : device.createComputePipelineAsync({label: name, layout, compute: {module, entryPoint: program.entry, constants}});
     };
-    return [name, {group, pipeline: made(), fewer: (program.without ?? []).map(without => ({without, pipeline: made(without)}))}];
+    const each = sort => (program.without ?? []).map(without => ({without, pipeline: made(without, sort)}));
+    // Of those that light sorted pixels only the one that does for all is made for whoever wants to see what no picture shows.
+    const own = program.sorted && held.sorts ? sorts.map(sort => ({sort, fewer: each(sort)})) : null;
+    return [name, {group, pipeline: made(), fewer: own ? [] : each(null), sorts: own}];
   }));
 
   let tile = 1, tiles = [0, 0], blocks = null, size = [0, 0], outer = [0, 0], textures = null, count = 0, last = null, things = 0, groups = null, shared = null, fresh = true;
@@ -233,6 +244,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
 
   const release = () => { if (textures) for (const texture of Object.values(textures).flat()) texture.destroy(); };
 
+  const tilesOfSorts = () => size.reduce((many, side) => many * Math.ceil(side / frame.sorts.wide), 1);
   /** In pixels of the screen. Of each side of it, `share` is drawn: the rest is told by the frames before, if a view is steady. */
   const fewer = () => size[0] < outer[0] || size[1] < outer[1];
   function resize(width, height, share = 1) {
@@ -256,6 +268,9 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
     for (let k = 1; k <= 10; k++) boxes += Math.ceil(size[0] / 2 ** k) * Math.ceil(size[1] / 2 ** k);
     buffers.pyramid?.destroy();
     buffers.pyramid = buffer('pyramid', 4 * boxes);
+    // Which tiles have pixels of each sort.
+    buffers.sorted?.destroy();
+    buffers.sorted = buffer('sorted', held.sorts ? 4 * 2 ** frame.sorts.of.length * tilesOfSorts() : 0, GPUBufferUsage.VERTEX);
     groups = null;
     fresh = true;
     last = null;
@@ -371,7 +386,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
 
   let gallery = null;
   async function ready() {
-    for (const own of Object.values(programs)) for (const one of [own, ...own.fewer]) one.pipeline = await one.pipeline;
+    for (const own of Object.values(programs)) for (const one of [own, ...own.fewer, ...(own.sorts ?? []).flatMap(({fewer}) => fewer)]) one.pipeline = await one.pipeline;
     if (pictures) gallery ??= createGallery(device, {hang: frame.hang, how: frame.hang[how], squares: held.leaves, source: pictures,
       wall: {open: programs.open, lay: programs[frame.hang[how].program], laid: buffers.laid, sheets, leaves: buffers.leaves, asked: buffers.asked}});
   }
@@ -432,10 +447,10 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
     // The shadow of each lamp is looked for at each pixel where no frame came before that knew of what this one shows: later ones look for one of
     // them.
     const byEach = (whole[40] & 368) !== 96;
-    const when = {lamps: lamps > 0, each: lamps > 0 && byEach, one: lamps > 0 && !byEach, moved, all: !fewer(), fewer: fewer(), bounced: view.bounced === true, near: told?.begins === true, unfold: told !== null, dressed: gallery !== null, tried: lamps > 0 && view.steady === true};
+    const when = {lamps: lamps > 0, each: lamps > 0 && byEach, one: lamps > 0 && !byEach, moved, all: !fewer(), fewer: fewer(), bounced: view.bounced === true, near: told?.begins === true, unfold: told !== null, dressed: gallery !== null, tried: lamps > 0 && view.steady === true, sorted: held.sorts > 0 && !(whole[41] > 0)};
     // Of a program that was also made without what this frame has nothing of, that one.
     const has = {LAMPS: lamps > 0, EACH: byEach, SHOWS: whole[41] > 0};
-    const pipelineOf = name => (programs[name].fewer.find(({without}) => !without.some(what => has[what])) ?? programs[name]).pipeline;
+    const without = list => list.find(({without}) => !without.some(what => has[what]))?.pipeline, pipelineOf = name => without(programs[name].fewer) ?? programs[name].pipeline;
     const asked = only => !only || when[only], stays = name => Object.entries(frame.seldom).some(([only, names]) => !when[only] && names.includes(name));
     for (const {name, at, size: bytes} of begins) if (!stays(name)) encoder.copyBufferToBuffer(beginning, at, buffers[name], 0, bytes);
     // How much coarser the world has to be for its room is learnt from one to the next.
@@ -469,15 +484,26 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
           [buffers.near, buffers[NEXT]] = [buffers[NEXT], buffers.near];
         }
       } else {
-        const {program, indirect, indices, corners, color, depth, load} = pass.render;
+        const {program, indirect, indices, corners, color, depth, load, sorted} = pass.render;
         const render = encoder.beginRenderPass({label: pass.name, timestampWrites,
           colorAttachments: color.map(name => ({view: name === 'screen' ? screen : textureOf(name, turn).createView(), loadOp: load ? 'load' : 'clear',
             clearValue: name === 'seen' ? [0xffffffff, 0, 0, 0] : [0, 0, 0, 1], storeOp: 'store'})),
           ...depth && {depthStencilAttachment: {view: textureOf(depth, turn).createView(), depthClearValue: 0,
             depthLoadOp: load ? 'load' : 'clear', depthStoreOp: 'store'}}});
-        render.setPipeline(pipelineOf(program));
         render.setBindGroup(0, shared);
         render.setBindGroup(1, own);
+        if (sorted && when.sorted) {
+          // Each sort of pixels by a program of its own, in those tiles that have some of it.
+          const long = 4 * tilesOfSorts();
+          for (const {sort, fewer} of programs[program].sorts) {
+            render.setPipeline(without(fewer));
+            render.setVertexBuffer(0, buffers[sorted.tiles], sort * long, long);
+            render.drawIndirect(buffers[sorted.counts], sort * frame.apart);
+          }
+          render.end();
+          return;
+        }
+        render.setPipeline(pipelineOf(program));
         if (indirect) {
           render.setIndexBuffer(buffers[indices.buffer], 'uint32');
           render.drawIndexedIndirect(buffers[indirect.buffer], indirect.offset);

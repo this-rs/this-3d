@@ -17,6 +17,12 @@ const APART = 256;
 const WAYS = 46000;
 /** In how many blocks at the most, whose pixels find out together how much of each lamp gets there, and how many pixels wide they are at the least. */
 const BLOCKS = {most: 8192, least: 8};
+/**
+ * What only some surfaces have, and what takes its time in a program at each pixel, whether there is any of it there or not. Where a drawing may have
+ * some of it the pixels are sorted by it, in tiles of so many pixels on each side: those of each sort are lit by a program that was made with what they
+ * have, and with nothing else. `sorts.wgsl` has the same.
+ */
+const SORTS = {wide: 8, of: ['PICTURES']};
 
 const lists = [['nodes, even steps', 'nodes'], ['nodes, odd steps', 'nodes'], ['nodes, later', 'nodes'],
   ['clusters', 'clusters'], ['clusters, later', 'clusters']];
@@ -56,6 +62,9 @@ const castClusters = count('cast, clusters', 'clusters'), casting = tally('casti
 const nearSteps = Array.from({length: TIMES + 1}, (_, k) => count(k % 2 ? 'near, odd' : 'near, even', k % 2 ? 'nodes, odd steps' : 'nodes, even steps', {last: Number(k === TIMES - 1)}));
 const nearClusters = count('near, clusters', 'clusters'), lumps = tally('lumps', [0, 1, 1, 0, 0, room('near'), 0, 0]), met = tally('met', [0, 1, 1, 0, 0, 65536, 0, 0]), near = {buffer: 'near'}, nearNext = {buffer: 'near', next: true}, glow = {buffer: 'glow'}, cells = {buffer: 'cells'}, matters = {buffer: 'matters'};
 const freshPages = tally('fresh pages', [64, 0, 1, 0, 0, room('pages'), 0, 0]), book = {buffer: 'book'}, pages = {buffer: 'pages'}, casts = {buffer: 'casts'}, atlas = {buffer: 'atlas'}, lamps = {buffer: 'lamps'};
+// How many tiles have pixels of each sort, as a draw is told: two triangles for each.
+for (let k = 0; k < 2 ** SORTS.of.length; k++) tally('sorts', [6, 0, 0, 0, 0, 0, 0, 0]);
+const sorted = {counts: 'sorts', tiles: 'sorted'};
 const lists_ = {buffer: 'lists'}, pyramid = {buffer: 'pyramid'}, corners = {buffer: 'corners'};
 const fronts = {buffer: 'fronts'}, drawn_ = {buffer: 'drawn'};
 // The pictures that lie on surfaces: where each of their pages hangs, and the sheets that they hang on.
@@ -122,7 +131,8 @@ passes.push(
     {program: 'settle_guides', groups: [4096], binds: {4: glow, 5: cells}}]},
   {name: 'light, settle', if: 'bounced', compute: ['go_on_from', 'smooth_one', 'smooth_two', 'smooth_four'].map(program => ({program, times: 'tiles', by: 8,
     binds: {0: glow, ...program === 'smooth_four' && {1: {texture: 'known'}}}}))},
-  {name: 'shade', render: {program: 'shade', corners: 3, binds: {...hung, 0: drawn_, 1: {texture: 'seen'}, 2: {buffer: 'table'},
+  {name: 'sort', if: 'sorted', compute: [{program: 'sort', times: 'pixels', by: SORTS.wide, binds: {0: drawn_, 1: {texture: 'seen'}, 2: matters, 3: {buffer: sorted.counts}, 4: {buffer: sorted.tiles}}}]},
+  {name: 'shade', render: {program: 'shade', corners: 3, sorted, binds: {...hung, 0: drawn_, 1: {texture: 'seen'}, 2: {buffer: 'table'},
     3: matters, 4: fronts, 5: book, 6: {sheet: 'shadows'}, 7: {texture: 'depth'}, 8: lamps, 9: {texture: 'known'}, 10: {sampler: 'nearest'}}, color: ['light', 'moved', 'lit']}},
   {name: 'lamps, learn', if: 'tried', compute: [{program: 'learn', times: 'blocks', binds: {0: {texture: 'light'}, 1: lamps}}]},
   // As many pixels as the screen has, or fewer: only one of the two is done, as `if` says.
@@ -132,7 +142,7 @@ passes.push(
 
 /**
  * `without`, if it is told: of what the program is also made without, for frames that have nothing of it. The first that will do is carried
- * out; the program as it stands does for all of them.
+ * out; the program as it stands does for all of them. `sorted`: where it begins to draw the tiles of one sort of pixels alone.
  */
 const program = (files, entry, binds) => ({modules: ['common.wgsl', ...files.split(' ')], entry, binds});
 /**
@@ -200,12 +210,13 @@ export const frame = {
   apart: APART,
   ways: WAYS,
   blocks: BLOCKS,
+  sorts: SORTS,
   deepest: DEEPEST,
   lists: Object.fromEntries(lists),
   drawn: Object.fromEntries(drawn),
   tallies,
   // What only some frames count: in the others it stays as it was.
-  seldom: {near: ['near, even', 'near, odd', 'near, clusters', 'lumps']},
+  seldom: {near: ['near, even', 'near, odd', 'near, clusters', 'lumps'], sorted: ['sorts']},
   buffers,
   sheets,
   hang,
@@ -241,7 +252,8 @@ export const frame = {
     scrub: program('sun.wgsl burn.wgsl', 'scrub', {2: 'read', 3: 'write'}),
     lay: program('sun.wgsl burn.wgsl', 'lay', {2: 'read', 3: 'write', 4: 'laid'}),
     burn: program('sun.wgsl burn.wgsl', 'burn', {0: 'read', 1: 'read', 3: 'write'}),
-    shade: {...program('matter.wgsl light.wgsl air.wgsl sun.wgsl lamps.wgsl glow.wgsl pictures.wgsl dressed.wgsl shade.wgsl', ['whole', 'shade'], {11: 'read', 12: 'layers', 13: 'layers', 14: 'layers', 15: 'layers', 16: 'sampler', 0: 'read', 1: 'numbers', 2: 'uniform', 3: 'read', 4: 'read', 5: 'read', 6: 'numbers', 7: 'depth', 8: 'read', 9: 'numbers', 10: 'nearest'}), color: ['light', 'moved', 'lit'], without: [['LAMPS', 'SHOWS'], ['EACH', 'SHOWS'], ['SHOWS']]},
+    shade: {...program('matter.wgsl light.wgsl air.wgsl sun.wgsl lamps.wgsl glow.wgsl pictures.wgsl dressed.wgsl sorts.wgsl shade.wgsl', ['whole', 'shade'], {11: 'read', 12: 'layers', 13: 'layers', 14: 'layers', 15: 'layers', 16: 'sampler', 0: 'read', 1: 'numbers', 2: 'uniform', 3: 'read', 4: 'read', 5: 'read', 6: 'numbers', 7: 'depth', 8: 'read', 9: 'numbers', 10: 'nearest'}), color: ['light', 'moved', 'lit'], without: [['LAMPS', 'SHOWS'], ['EACH', 'SHOWS'], ['SHOWS']], sorted: 'tile'},
+    sort: {...program('matter.wgsl pictures.wgsl sorts.wgsl sort.wgsl', 'sort', {0: 'read', 1: 'numbers', 2: 'read', 3: 'write', 4: 'write'}), room: 'sorts'},
     learn: program('sun.wgsl lamps.wgsl guess.wgsl', 'learn', {0: 'light', 1: 'write'}),
     steady: {...program('nine.wgsl show.wgsl steady.wgsl', ['whole', 'steady'], {0: 'light', 1: 'light', 2: 'depth', 3: 'light', 4: 'sampler', 5: 'light', 6: 'light'}), color: ['steady', 'screen']},
     around: {...program('nine.wgsl around.wgsl', ['whole', 'around'], {0: 'light', 1: 'light', 2: 'depth'}), color: ['mean', 'spread']},

@@ -45,6 +45,14 @@ fn glow_word(at: u32) -> u32 {
 fn whole(@builtin(vertex_index) k: u32) -> @builtin(position) vec4<f32> {
   return vec4<f32>(f32(k & 1u) * 4.0 - 1.0, f32(k >> 1u) * 4.0 - 1.0, 0.0, 1.0);
 }
+// Or one of the tiles that `sort.wgsl` found something in for this program: two triangles.
+@vertex
+fn tile(@builtin(vertex_index) k: u32, @location(0) which: u32) -> @builtin(position) vec4<f32> {
+  let corner = SORT_WIDE * (vec2<u32>(which & 0xffffu, which >> 16u) + ((vec2<u32>(50u, 44u) >> vec2<u32>(k)) & vec2<u32>(1u)));
+  return vec4<f32>((vec2<f32>(corner) / vec2<f32>(view.size) * 2.0 - 1.0) * vec2<f32>(1.0, -1.0), 0.0, 1.0);
+}
+// Whether a program lights the pixels of one sort alone, those that have what it was made with, and leaves the others of its tiles to theirs.
+override SORTED: bool = false;
 
 fn chance(k: u32) -> vec3<f32> {
   let h = (k ^ (k >> 15u)) * 0x9e3779b1u;
@@ -535,10 +543,18 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
   let show = select(0u, view.show, SHOWS);
   let who = textureLoad(seen, vec2<u32>(at.xy), 0).x;
   if (who == 0xffffffffu) {
+    if (SORTED && PICTURES) {
+      discard;
+    }
     return Told(vec4<f32>(select(sky_light(normalize(way_of(at.xy)), 1.0), decoded(view.behind.rgb), show != 0u), 1.0), gone(at.xy, view.before * vec4<f32>(way_of(at.xy), 0.0)), vec2<f32>(1.0, 0.0));
   }
   let it = drawn[who >> 7u];
   let mesh = mesh_of(things[it.thing].mesh);
+  let plain = matters[things[it.thing].matter + (words[mesh.clusters + 16u * it.cluster + 14u] & 0xffffu)];
+  if (SORTED && (wears(plain.sides) && mesh.uv_step > 0.0) != PICTURES) {
+    discard;
+    return Told(vec4<f32>(0.0), vec2<f32>(0.0), vec2<f32>(0.0));
+  }
   let rows = things[it.thing].now;
   let front = fronts[it.thing];
   // A normal goes with the planes that it is across, not with the ways along them.
@@ -571,7 +587,6 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
   let right = abs((normal_at(face, part_x) - round_) * axes);
   let up = abs((normal_at(face, part_y) - round_) * axes);
   let turns = max(right, up);
-  let plain = matters[things[it.thing].matter + (words[mesh.clusters + 16u * it.cluster + 14u] & 0xffffu)];
   // What the picture that lies on it says of this place, if there is one.
   var worn = Dressed(plain, vec3<f32>(0.0, 0.0, 1.0), 1.0, 1.0);
   var normal = round_;
