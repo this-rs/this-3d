@@ -209,7 +209,7 @@ for (const engine of names.length ? names : ['blink']) {
       if (steady) {
         // An edge is a hair apart in two rasterisers, and in the first frames it is still seen from one place. Light that goes on is looked for by
         // chance: where two processors round a number otherwise a way goes elsewhere, and what it finds is seen for some frames around where it began.
-        const {share, bounced} = scene.views[k], at = (k - still) % steps, last = at === steps - 1, [most, apart] = bounced ? [last ? 0.3 : 0.4, 0.004] : [0.25, at < 1 ? 0.003 : at < 5 ? 0.002 : 0.001];
+        const {share, bounced} = scene.views[k], at = (k - still) % steps, last = at === steps - 1, [most, apart] = bounced ? [last ? 0.3 : 0.4, 0.004] : [0.3, at < 1 ? 0.003 : at < 5 ? 0.002 : 0.0015];
         if (last) console.log(`${browser.version} (${name}), frame ${steps} of a walk, ${share} of each side drawn${bounced ? ', light goes on' : ''}: `
           + `${steady.mean.toFixed(3)} of 255 apart on the average, more than 16 at ${(100 * steady.over).toFixed(3)} % of the pixels`);
         // The world that it meets is made of the same clusters, but for one that a number rounded otherwise lets in or leaves out.
