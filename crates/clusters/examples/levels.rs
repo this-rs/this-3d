@@ -98,7 +98,7 @@ fn main() {
             ball(17),
             ball(18),
             ball(19),
-            if words[1] == 2 { words[24] } else { 0 },
+            words[24],
             levels.join(",")
         ));
     }
