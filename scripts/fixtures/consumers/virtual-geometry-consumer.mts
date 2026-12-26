@@ -53,7 +53,7 @@ assert.deepEqual(asked, ['choose: 2 × 1', 'draw', 'pyramid: 20 × 12', 'pyramid
 const first = asked.length;
 drawing.draw(encoder, {...view, steady: true, bounced: true}, {});
 const own = asked.splice(first).filter(step => /^near|^light/.test(step));
-assert.deepEqual(own, ['near, choose: 925 × 1', 'near, choose: 2 × 1', 'near, unfold: 64 × 1', 'light, follow: 40 × 23', 'light, follow: 40 × 45', 'light, follow: 64 × 1', 'light, follow: 1024 × 1', 'light, follow: 4096 × 1',
+assert.deepEqual(own, ['near, choose: 925 × 1', 'near, choose: 2 × 1', 'near, unfold: 64 × 1', 'light, follow: 40 × 23', 'light, follow: 40 × 45', 'light, follow: 64 × 1', 'light, follow: 2048 × 1', 'light, follow: 16384 × 1',
   ...Array(4).fill('light, settle: 40 × 23')]);
 const told: Told = await drawing.tell();
 assert.deepEqual([told.visible, told.triangles, told.near, told.short], [[0, 0], [0, 0], 0, []]);
