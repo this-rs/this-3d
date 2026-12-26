@@ -94,6 +94,11 @@ export interface View extends Seen, Lights {
    * times as it does, through the world around the eye, for which `rooms.near` has to have room.
    */
   bounced?: boolean;
+  /**
+   * Whether nothing is left to chance that later frames would make good (default false): every pixel looks for the shadow of each lamp. For
+   * whoever takes a picture of it.
+   */
+  whole?: boolean;
   /** Whether the frame before looked at another place altogether (default false): nothing that was seen in it is of use. */
   cut?: boolean;
   /** Whether what the frame before hid is looked at last, behind what is drawn (default true). The picture is the same without. */
@@ -165,10 +170,11 @@ export interface Told {
   visible: [number, number];
   triangles: [number, number];
   /**
-   * Pages of the shadow that were drawn, and how many clusters stood in their light; and those that wait for another frame, which
-   * has room for them: until then a coarser one is looked at, if there is any.
+   * Pages of the shadow that were drawn, and how many clusters stood in their light; those that wait for another frame, which
+   * has room for them: until then a coarser one is looked at, if there is any; and by how many levels the shadow of the sun is coarser than
+   * it should be, and those of the lamps are, for there is no room for more pages.
    */
-  shadow: {pages: number; clusters: number; waiting: number};
+  shadow: {pages: number; clusters: number; waiting: number; coarser: {sun: number; lamps: number}};
   /** How many clusters around the eye light met on its way, when they were told last. */
   near: number;
   /** Which of `rooms` was too small. Such a frame lacks something. */

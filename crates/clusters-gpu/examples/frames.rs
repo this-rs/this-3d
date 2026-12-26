@@ -94,6 +94,7 @@ fn main() {
     let rooms = Rooms {
         clusters: room("clusters", none.clusters),
         near: room("near", none.near),
+        pages: room("pages", none.pages),
         ..none
     };
     let mut drawing = Drawing::new(&device, &queue, &list, format, rooms).expect("surfaces");
@@ -191,6 +192,7 @@ fn main() {
                 .get("bounced")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
+            whole: view.get("whole").and_then(Value::as_bool).unwrap_or(false),
             cut: view.get("cut").and_then(Value::as_bool).unwrap_or(false),
             show: view.get("show").and_then(Value::as_u64).unwrap_or(0) as u32,
             sun: numbers(&scene["light"]["sun"]),
@@ -243,7 +245,7 @@ fn main() {
         fs::write(to.join(format!("{k}.drawn")), chosen).expect("a place to write");
         told.push(
             json!({"nodes": counted.nodes, "clusters": counted.clusters, "late": counted.late,
-            "visible": counted.visible, "triangles": counted.triangles, "shadow": counted.shadow, "waiting": counted.waiting, "near": counted.near, "short": counted.short}),
+            "visible": counted.visible, "triangles": counted.triangles, "shadow": counted.shadow, "waiting": counted.waiting, "coarser": counted.shadow_coarser, "near": counted.near, "short": counted.short}),
         );
     }
     let told = json!({"name": name, "views": told});

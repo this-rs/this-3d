@@ -4,11 +4,15 @@
 struct Book {
   sun: vec4<f32>,
   anew: u32,
-  coarser: u32,
+  coarser: f32,
+  lamps_coarser: f32,
+  by_sun: u32,
   free: u32,
   idle: u32,
   used: u32,
   taken: u32,
+  young: u32,
+  since: u32,
   // Told where there was no room for something: what is drawn lacks it, and is not to be kept.
   doubt: atomic<u32>,
   most: u32,
@@ -34,6 +38,9 @@ struct Cast {
 @group(1) @binding(6) var<storage, read> lamps: array<u32>;
 fn lamp_word(at: u32) -> u32 {
   return lamps[at];
+}
+fn lamp_four(at: u32) -> vec4<u32> {
+  return vec4<u32>(lamp_word(at), lamp_word(at + 1u), lamp_word(at + 2u), lamp_word(at + 3u));
 }
 
 // Of the first number of a pair, the lower bits are the thing, and those above them who looks at it: a level of the sun, or a level of
@@ -113,8 +120,11 @@ fn stand_lamps(@builtin(global_invocation_id) id: vec3<u32>) {
   if (id.x >= view.things || id.y >= lamp_count()) {
     return;
   }
-  let mesh = mesh_of(things[id.x].mesh);
   let many = block_of(id.y) + MANY;
+  if (lamps[many + VIEWS_OF_LAMP] == 0u) {
+    return;
+  }
+  let mesh = mesh_of(things[id.x].mesh);
   for (var k = 0u; k < VIEWS_OF_LAMP; k++) {
     if (lamps[many + k] == 0u) {
       continue;

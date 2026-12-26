@@ -101,7 +101,10 @@ struct Kept {
   @location(0) steady: vec4<f32>,
   @location(1) screen: vec4<f32>,
 }
-fn kept_as(light: vec3<f32>, long: f32) -> Kept {
+// Of a single frame a pixel may have less than nothing: what a lamp was thought to bring there and does not (`shade.wgsl`). All frames together
+// have not.
+fn kept_as(told: vec3<f32>, long: f32) -> Kept {
+  let light = max(told, vec3<f32>(0.0));
   return Kept(vec4<f32>(light, long), shown(light));
 }
 
