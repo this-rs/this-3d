@@ -152,7 +152,7 @@ impl Stage {
             late: told.visible[1],
             shadow: told.shadow,
             waiting: told.waiting,
-            coarser: told.coarser,
+            coarser: told.shadow_coarser,
             who,
             depth: depth
                 .as_chunks::<4>()
