@@ -21,10 +21,17 @@ struct Book {
   stirred: array<u32, 1536>,
   fresh: array<u32, 1536>,
   held: array<u32, 49152>,
+  asked: array<u32, 1536>,
+  busy: array<u32, 1536>,
+  over: array<u32, 1536>,
+  parted: array<u32, 1536>,
+  many_parted: array<u32, 12>,
+  rest: array<u32, 131072>,
 }
 // A cluster in the light of a page: its geometry, and what takes a step of its grid to the texels of the page, and to how high it is;
-// or, for a lamp, to those texels as often as it is far, and to how far. `kind` has 1 for what has an inside, 2 for a lamp, and above that
-// which thing it is of.
+// or, for a lamp, to those texels as often as it is far, and to how far. `page` is the one that it is drawn on, or, with the highest bit, the one
+// that it is laid over, and above its lower thirteen bits the one that what moves is drawn on for that. `kind` has 1 for what has an inside, 2
+// for a lamp, and above that which thing it is of.
 struct Cast {
   low: vec3<f32>,
   how: u32,
@@ -49,6 +56,8 @@ fn lamp_four(at: u32) -> vec4<u32> {
 const THING = 0x1ffffu;
 const VIEWS = 17u;
 const SUN = 0xffffffffu;
+// That what is drawn lies on a page that is laid over another one.
+const PARTED_ONE = 0x80000000u;
 struct Viewer {
   lamp: u32,
   face: u32,
@@ -70,19 +79,24 @@ fn span_for(viewer: Viewer, thing: u32, center: vec3<f32>, half: vec3<f32>) -> v
   }
   return reach_of_lamp(lamp_of(viewer.lamp), viewer.face, viewer.level, rows, center, half);
 }
-fn fresh_in(viewer: Viewer, span: vec4<i32>, row: i32, k: i32) -> u32 {
+// What moves is drawn on the pages that are for that, and what stands on those that are drawn anew.
+fn moves(thing: u32) -> bool {
+  return book.rest[thing] << 1u != 0u;
+}
+fn fresh_in(viewer: Viewer, thing: u32, span: vec4<i32>, row: i32, k: i32) -> u32 {
   if (viewer.lamp == SUN) {
-    return book.fresh[viewer.level * BITS + u32(2 * row + k)] & within(span, k);
+    let word = viewer.level * BITS + u32(2 * row + k);
+    return select(book.fresh[word], book.parted[word], moves(thing)) & within(span, k);
   }
   if (k > 0) {
     return 0u;
   }
-  return lamps[block_of(viewer.lamp) + FRESH + lamp_row(viewer.face, viewer.level, u32(row))] & within(span, 0);
+  return lamps[block_of(viewer.lamp) + select(FRESH, PARTED, moves(thing)) + lamp_row(viewer.face, viewer.level, u32(row))] & within(span, 0);
 }
 fn is_lit(viewer: Viewer, thing: u32, center: vec3<f32>, half: vec3<f32>) -> bool {
   let span = span_for(viewer, thing, center, half);
   for (var y = span.y; y <= span.w; y++) {
-    if ((fresh_in(viewer, span, y, 0) | fresh_in(viewer, span, y, 1)) != 0u) {
+    if ((fresh_in(viewer, thing, span, y, 0) | fresh_in(viewer, thing, span, y, 1)) != 0u) {
       return true;
     }
   }
@@ -108,7 +122,7 @@ fn shows(viewer: Viewer, thing: u32, at: u32, error: f32) -> bool {
 @compute @workgroup_size(64)
 fn stand_cast(@builtin(global_invocation_id) id: vec3<u32>) {
   let level = id.y;
-  if (id.x >= view.things || book.many[level] == 0u) {
+  if (id.x >= view.things || select(book.many[level], book.many_parted[level], moves(id.x)) == 0u) {
     return;
   }
   let mesh = mesh_of(things[id.x].mesh);
@@ -122,7 +136,7 @@ fn stand_lamps(@builtin(global_invocation_id) id: vec3<u32>) {
   if (id.x >= view.things || id.y >= lamp_count()) {
     return;
   }
-  let many = block_of(id.y) + MANY;
+  let many = block_of(id.y) + select(MANY, MANY_PARTED, moves(id.x));
   if (lamps[many + VIEWS_OF_LAMP] == 0u) {
     return;
   }
@@ -228,7 +242,7 @@ fn choose_cast(@builtin(global_invocation_id) id: vec3<u32>) {
   let kind = select(0u, 1u, mesh.closed) + select(2u, 0u, viewer.lamp == SUN) + (thing << 2u);
   for (var row = span.y; row <= span.w; row++) {
     for (var k = 0; k < 2; k++) {
-      var bits = fresh_in(viewer, span, row, k);
+      var bits = fresh_in(viewer, thing, span, row, k);
       while (bits != 0u) {
         let x = countTrailingZeros(bits);
         bits &= bits - 1u;
@@ -252,7 +266,9 @@ fn choose_cast(@builtin(global_invocation_id) id: vec3<u32>) {
           moved[0] += begin.x * front[2];
           moved[1] += begin.y * front[2];
         }
-        casts[next.first + to] = Cast(own.low, own.how, own.corners, own.places, there - 1u, kind, moved);
+        let own_page = (there & 0xffffu) - 1u;
+        let on = select(own_page, PARTED_ONE | (((there >> 16u) - 1u) << 13u) | own_page, moves(thing));
+        casts[next.first + to] = Cast(own.low, own.how, own.corners, own.places, on, kind, moved);
         if (to % CLUSTERS == 0u) {
           atomicAdd(&next.y, 1u);
         }

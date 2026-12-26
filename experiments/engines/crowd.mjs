@@ -57,14 +57,20 @@ async function ask(what) {
 }
 let failed = 0;
 const reports = [];
-if (process.argv.includes('--probe')) {
-  const tried = what => Promise.race([ask(what), new Promise(done => setTimeout(() => done({all: 'trop long'}), 150_000))]).catch(error => ({all: String(error).slice(0, 200)}));
-  for (const patched of [[], ['rest'], ['was'], ['early'], ['first'], ['third'], ['noburn'], ['still'], ['still', 'rest'], ['rest', 'third'], ['turns'], ['sun', 'rest'], []]) {
-    const told = await tried({engine: 'this-3d', webgpu: true, many: 100, seconds: 1, through: 200, tune: {patched}});
-    console.log(`ESSAI cent ${patched.join('+') || 'tel quel'} : ${told?.all} ${told?.none}`);
+/**
+ * The same, as long as the machine goes as fast as it was ever seen to: one that is shared with others may be half as fast for minutes. What was measured then is
+ * measured again, up to four times; and what is told says how fast it was.
+ */
+let quickest = Infinity;
+async function fair(what) {
+  for (let turn = 0; ; turn++) {
+    const report = await ask(what);
+    if (!report?.pace) return report;
+    quickest = Math.min(quickest, report.pace);
+    if (report.pace <= 1.12 * quickest || turn === 3) return report;
+    console.log(`${report.name}: ${report.all} ms while the machine took ${report.pace} ms for what it does in ${quickest}: once more`);
+    if (gpu) await new Promise(done => setTimeout(done, 20_000));
   }
-  server.close();
-  process.exit(0);
 }
 if (process.argv.includes('--parts')) {
   // As it is; without a shadow; and, for the floor alone, by programs that know nothing of what bends.
@@ -79,10 +85,16 @@ if (process.argv.includes('--parts')) {
 }
 for (let round = 0; round < rounds; round++) for (const engine of only) for (const webgpu of apis) {
   if (engine === 'this-3d' && !webgpu) continue;
-  const report = await ask({engine, webgpu});
+  const report = await fair({engine, webgpu});
   if (!report) { failed++; continue; }
-  reports.push(report);
+  reports.push({...report, what: {engine, webgpu}});
   console.log(JSON.stringify({round, ...report}));
+}
+// And what was measured before anybody knew that the machine can go faster.
+for (const [k, {pace, what}] of reports.entries()) if (pace > 1.12 * quickest) {
+  const report = await fair(what);
+  if (report) reports[k] = {...report, what};
+  console.log(JSON.stringify({again: true, ...report}));
 }
 if (pictures) for (const engine of only) for (const webgpu of apis) if (engine !== 'this-3d' || webgpu) {
   const report = await ask({engine, webgpu, look: 0.35});
@@ -91,8 +103,8 @@ if (pictures) for (const engine of only) for (const webgpu of apis) if (engine !
 }
 const line = name => {
   const own = reports.filter(report => report.name === name), spread = key => { const all = own.map(report => report[key]).sort((a, b) => a - b); return all.length > 1 ? `${all[0]} to ${all.at(-1)}` : `${all[0]}`; };
-  return `| ${name} | ${spread('perSecond')} | ${spread('main')} | ${spread('main95')} | ${spread('all')} | ${spread('none')} | ${spread('more')} |`;
+  return `| ${name} | ${spread('perSecond')} | ${spread('main')} | ${spread('main95')} | ${spread('all')} | ${spread('none')} | ${spread('more')} | ${spread('pace')} |`;
 };
-console.log(`\n| | pictures a second | ms of the thread that draws | in 95 % of the frames | ms a frame, two on the way | with none of them | what they cost |\n| --- | --- | --- | --- | --- | --- | --- |\n${[...new Set(reports.map(({name}) => name))].map(line).join('\n')}`);
+console.log(`\n| | pictures a second | ms of the thread that draws | in 95 % of the frames | ms a frame, two on the way | with none of them | what they cost | ms that the machine took for what is always the same |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n${[...new Set(reports.map(({name}) => name))].map(line).join('\n')}`);
 server.close();
 process.exit(failed ? 1 : 0);

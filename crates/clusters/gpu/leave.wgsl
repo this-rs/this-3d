@@ -5,6 +5,10 @@
 @group(1) @binding(2) var depth: texture_depth_2d;
 @group(1) @binding(3) var<storage, read_write> glow: array<vec4<u32>>;
 @group(1) @binding(4) var<storage, read_write> cells: array<atomic<u32>>;
+@group(1) @binding(5) var<storage, read> fronts: array<vec4<u32>>;
+fn front_four(at: u32) -> vec4<u32> {
+  return fronts[at];
+}
 fn glow_four(at: u32) -> vec4<u32> {
   return glow[at >> 2u];
 }
@@ -20,13 +24,17 @@ fn put_word(at: u32, x: u32) {
 
 // A corner of the triangle that is seen, and how far the bumps agree that are too small to be drawn there.
 struct Corner {
-  at: Vertex,
+  at: Borne,
   agree: f32,
 }
-fn corner_told(it: Drawn, base: u32, first: u32, looks: u32, v: u32) -> Corner {
+fn corner_told(it: Drawn, who: u32, first: u32, looks: u32, v: u32) -> Corner {
   let look = first + v * looks;
-  let agree = select(words[look] >> 22u, words[look + 1u] >> 24u, looks == 2u) & 255u;
-  return Corner(vertex_of(it, v, base, unfolded(words[look])), f32(agree) / 255.0);
+  let agree = f32(select(words[look] >> 22u, words[look + 1u] >> 24u, looks == 2u) & 255u) / 255.0;
+  if (hangs(it)) {
+    return Corner(borne(borne_of(who), v), agree);
+  }
+  let place = place_of(it, v);
+  return Corner(Borne(place, place, unfolded(words[look]), vec3<f32>(0.0)), agree);
 }
 
 // Numbers that lie as far as can be from those of the tiles beside it (Jimenez 2014).
@@ -56,12 +64,11 @@ fn leave(@builtin(global_invocation_id) id: vec3<u32>) {
   let p = vec2<f32>(pixel) + 0.5;
   let way = way_of(p);
   // The place itself, on the triangle that is seen: from how deep it is, it would be off by as much as a pixel is wide.
-  let base = bones_of(it);
   let looks = select(1u, 2u, mesh.uv_step > 0.0);
   let first = looks_of(it);
-  let a = corner_told(it, base, first, looks, corner_of(it, who & 127u, 0u));
-  let b = corner_told(it, base, first, looks, corner_of(it, who & 127u, 1u));
-  let c = corner_told(it, base, first, looks, corner_of(it, who & 127u, 2u));
+  let a = corner_told(it, who >> 7u, first, looks, corner_of(it, who & 127u, 0u));
+  let b = corner_told(it, who >> 7u, first, looks, corner_of(it, who & 127u, 1u));
+  let c = corner_told(it, who >> 7u, first, looks, corner_of(it, who & 127u, 2u));
   let wa = put(rows, a.at.spot * mesh.step);
   let wb = put(rows, b.at.spot * mesh.step);
   let wc = put(rows, c.at.spot * mesh.step);
