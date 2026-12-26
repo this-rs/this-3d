@@ -1,0 +1,106 @@
+name: Native bitmap versus Three diagnostic
+
+on:
+  pull_request:
+    branches: [feat/optics-bitmap-basecolor, main]
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+    paths:
+      - '.github/workflows/bitmap-native-three.yml'
+      - 'crates/optics/src/static_assets.rs'
+      - 'web/examples/render-contract/stage.mjs'
+      - 'web/scripts/bitmap-native-three*.mjs'
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  bitmap-native-three:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      RECEIPT: ${{ github.workspace }}/bitmap-diagnostic-receipt
+      THIS3D_BITMAP_WITNESS_OUT: ${{ github.workspace }}/bitmap-diagnostic-receipt/native.json
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Exact source and toolchain
+        shell: bash
+        env:
+          EXPECTED_MERGE: ${{ github.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          mkdir "$RECEIPT"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_MERGE"
+          {
+            printf 'event_head=%s\nevent_base=%s\n' "$PR_HEAD" "$PR_BASE"
+            git show -s --format='commit=%H%ntree=%T%nparents=%P' HEAD
+            rustc --version
+            cargo --version
+            node --version
+            sha256sum crates/optics/src/static_assets.rs web/examples/render-contract/stage.mjs web/scripts/bitmap-native-three*.mjs web/package-lock.json Cargo.lock
+          } | tee "$RECEIPT/provenance.log"
+      - name: Fixed schedule and negative controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --test web/scripts/bitmap-native-three-schedule.test.mjs | tee "$RECEIPT/schedule.log"
+          node --check web/examples/render-contract/stage.mjs
+          node --check web/scripts/bitmap-native-three.mjs
+      - name: Export a real native CPU frame for every scheduled fixture and camera
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p this-3d-optics --features gpu --lib export_bitmap_three_witness -- --ignored --nocapture 2>&1 | tee "$RECEIPT/native.log"
+          grep -Fx 'running 1 test' "$RECEIPT/native.log"
+          test -s "$THIS3D_BITMAP_WITNESS_OUT"
+      - name: Install locked Three and browser driver
+        shell: bash
+        working-directory: web
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          if command -v google-chrome >/dev/null; then
+            chrome="$(command -v google-chrome)"
+          else
+            npx playwright-core install --with-deps chromium
+            chrome="$(node -p "require('playwright-core').chromium.executablePath()")"
+          fi
+          test -x "$chrome"
+          printf 'CHROME_PATH=%s\n' "$chrome" >> "$GITHUB_ENV"
+          "$chrome" --version | tee "$RECEIPT/browser.log"
+      - name: The engine's actual Three screen, with the separate ID and depth pass
+        shell: bash
+        working-directory: web
+        run: |
+          set -euo pipefail
+          status=0
+          node scripts/bitmap-native-three.mjs "$THIS3D_BITMAP_WITNESS_OUT" "$RECEIPT/three.json" blink 2>&1 | tee "$RECEIPT/three.log" || status=$?
+          if ! test -s "$RECEIPT/three.json"; then
+            # This explicitly records the absence of a renderer receipt; never count it as a comparison.
+            printf '{"contract":"bitmap-native-three-runner-failure/v1","qualified":false,"receiptMissing":true,"exit":%s}\n' "$status" > "$RECEIPT/three.json"
+            exit 1
+          fi
+          test "$status" -eq 0
+          node -e 'const r = require(process.argv[1]); if (r.contract !== "bitmap-native-three-witness-result/v1" || r.qualified !== true || r.frames.length !== 24 || r.negative.length !== 15) process.exit(1)' "$RECEIPT/three.json"
+      - name: Rust formatting gate (not a substitute for the comparison)
+        if: ${{ always() }}
+        shell: bash
+        run: cargo fmt -p this-3d-optics -- --check
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: bitmap-native-three-${{ github.sha }}
+          path: bitmap-diagnostic-receipt/
+          if-no-files-found: error
+          retention-days: 7

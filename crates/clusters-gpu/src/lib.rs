@@ -161,8 +161,8 @@ pub struct View {
     pub steady: bool,
     /// Whether light goes on from what it falls on, through the world around the eye: `Rooms::near` has to have room for it.
     pub bounced: bool,
-    /// Whether every pixel says in this frame which pages of pictures it looks at, and not one of sixteen: for whoever waits until all is there,
-    /// as to take a picture of it.
+    /// Whether nothing is left to chance or to later frames: every pixel looks for the shadow of each lamp, and says which pages of pictures it
+    /// looks at. For whoever takes a picture of it.
     pub whole: bool,
     /// Whether the frame before looked at something else altogether: nothing that was seen in it is of use.
     pub cut: bool,
@@ -439,6 +439,15 @@ pub struct Told {
 struct Program {
     group: wgpu::BindGroupLayout,
     pipeline: Pipeline,
+    /// The same without what a frame may have nothing of, and what that is.
+    fewer: Vec<(Vec<String>, Pipeline)>,
+}
+impl Program {
+    /// The one for a frame that `has` this and that: the first that was made without nothing of it.
+    fn of(&self, has: impl Fn(&str) -> bool) -> &Pipeline {
+        let own = (self.fewer.iter()).find(|(without, _)| !without.iter().any(|what| has(what)));
+        own.map_or(&self.pipeline, |(_, pipeline)| pipeline)
+    }
 }
 enum Pipeline {
     Compute(wgpu::ComputePipeline),
@@ -452,6 +461,9 @@ struct Screen {
     /// How many pixels wide the tiles are that light which goes on is looked for in, and how many there are.
     tile: u32,
     tiles: [u32; 2],
+    /// The same of the blocks whose pixels find out together how much of each lamp gets there.
+    block: u32,
+    blocks: [u32; 2],
     /// Of some there are two: a frame draws on one and looks at the other.
     textures: BTreeMap<String, Vec<wgpu::Texture>>,
     pyramid: wgpu::Buffer,
@@ -966,6 +978,11 @@ impl Drawing {
         let side = |ways: f64| (f64::from(width) * f64::from(height) / ways).sqrt();
         let tile = side(ways).round().max(side(1.3 * ways).ceil()) as u32;
         let tiles = size.map(|side| side.div_ceil(tile));
+        let [mut block, most] = ["least", "most"].map(|of| whole(&self.frame["blocks"][of]) as u32);
+        while width.div_ceil(block) * height.div_ceil(block) > most {
+            block *= 2;
+        }
+        let blocks = size.map(|side| side.div_ceil(block));
         let textures = pairs(&self.frame["textures"]).map(|(name, told)| {
             let is = |what: &str| told.get(what).is_some_and(|own| own == true);
             let [width, height] =
@@ -1012,6 +1029,8 @@ impl Drawing {
             outer,
             tile,
             tiles,
+            block,
+            blocks,
             textures,
             pyramid: buffer(device, "pyramid", 4 * boxes, wgpu::BufferUsages::STORAGE),
             groups: [const { Vec::new() }; 4],
@@ -1113,12 +1132,16 @@ impl Drawing {
         );
         self.anew |= self.stood.len() != things.len();
         self.moved = false;
+        let mut changed = false;
         let mut stood = Vec::with_capacity(things.len());
         for (k, thing) in things.iter().enumerate() {
             let last = self
                 .stood
                 .get(k)
                 .filter(|last| last.surface == thing.surface);
+            // Unfold stores the material's colour, emission and scaled error even at rest.
+            changed |=
+                last.is_some_and(|old| old.matter != thing.matter || old.scale != thing.scale);
             // A pending declaration still carries the pose of the last encoded frame.
             let last = last.filter(|_| !self.anew).map(|last| {
                 if self.drawn {
@@ -1146,7 +1169,7 @@ impl Drawing {
             self.bind(device);
         }
         if let Some(near) = &mut self.near
-            && (self.anew || self.moved)
+            && (self.anew || self.moved || changed)
         {
             near.stale = true;
         }
@@ -1336,6 +1359,8 @@ impl Drawing {
             | (u32::from(view.steady) << 5)
             | (u32::from(view.bounced) << 7)
             | (u32::from(view.whole) << 8);
+        // A frame that comes after others that knew of what it shows looks for the shadow of one lamp at each pixel, and no other does.
+        let by_each = words[40] & 0x170 != 0x60;
         words[41] = view.show;
         words[42..44].copy_from_slice(&screen.outer);
         self.last = Some((clip, aside));
@@ -1344,8 +1369,8 @@ impl Drawing {
         words[94..96].copy_from_slice(&[screen.tile, self.count]);
         self.fresh = false;
         self.anew = false;
-        let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
-        queue.write_buffer(&self.buffers["view"], 0, &bytes);
+        let told = bytes(&words);
+        queue.write_buffer(&self.buffers["view"], 0, &told);
         let shared = self.shared.get_or_insert_with(|| {
             let entries: Vec<_> = ["view", "words", "things"]
                 .iter()
@@ -1367,6 +1392,11 @@ impl Drawing {
         }
         let dressed = self.gallery.is_some();
         let lamps = self.shining.len() as u32;
+        if lamps > 0 {
+            // What pixels find out about them they tell by blocks: as small ones as there is room for.
+            let told = bytes(&[screen.block, screen.blocks[0]]);
+            queue.write_buffer(&self.buffers["lamps"], 8, &told);
+        }
         let goes_on = view.bounced;
         let asked = |only: &str| match only {
             "lamps" => lamps > 0,
@@ -1375,6 +1405,10 @@ impl Drawing {
             "near" => telling.is_some_and(|own| own.begins),
             "unfold" => telling.is_some(),
             "dressed" => dressed,
+            "tried" => lamps > 0 && view.steady,
+            "each" => lamps > 0 && by_each,
+            "one" => lamps > 0 && !by_each,
+            "moved" => self.moved,
             _ => goes_on,
         };
         for (name, at, size) in &self.begins {
@@ -1398,6 +1432,13 @@ impl Drawing {
             encoder.copy_buffer_to_buffer(from, 0, to, 0, Some(64));
         }
         let wanted = |of: &Value| of.get("if").is_none_or(|only| asked(text(only)));
+        // Of a program that was also made without what this frame has nothing of, that one.
+        let has = |what: &str| match what {
+            "LAMPS" => lamps > 0,
+            "EACH" => by_each,
+            "SHOWS" => view.show > 0,
+            _ => true,
+        };
         let passes = list(&self.frame["passes"]).iter().enumerate();
         for (k, pass) in passes.take(self.until) {
             if !wanted(pass) {
@@ -1422,8 +1463,7 @@ impl Drawing {
                     if !wanted(step) || lamps == 0 && ["times", "high"].into_iter().any(by_lamps) {
                         continue;
                     }
-                    let Pipeline::Compute(pipeline) =
-                        &self.programs[text(&step["program"])].pipeline
+                    let Pipeline::Compute(pipeline) = self.programs[text(&step["program"])].of(has)
                     else {
                         unreachable!("a program that computes");
                     };
@@ -1438,6 +1478,9 @@ impl Drawing {
                         let all = telling.is_some_and(|own| own.all);
                         let each = self.room_for_near.div_ceil(parts);
                         compute.dispatch_workgroups(each, 1, if all { parts } else { 1 });
+                    } else if step["times"] == "blocks" {
+                        let [across, down] = screen.blocks;
+                        compute.dispatch_workgroups(across, down, 1);
                     } else {
                         let by = step["by"].as_u64().unwrap_or(1) as u32;
                         let times = text(&step["times"]);
@@ -1548,7 +1591,7 @@ impl Drawing {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            let Pipeline::Render(pipeline) = &self.programs[text(&told["program"])].pipeline else {
+            let Pipeline::Render(pipeline) = self.programs[text(&told["program"])].of(has) else {
                 unreachable!("a program that draws");
             };
             render.set_pipeline(pipeline);
@@ -1835,57 +1878,79 @@ fn program(
         bind_group_layouts: &[Some(common), Some(&group)],
         immediate_size: 0,
     });
-    let pipeline = if draws {
-        let deep = told.get("depth").is_some();
-        let targets: Vec<_> = list(&told["color"])
-            .iter()
-            .map(|name| Some(formats(text(name)).into()))
-            .collect();
-        Pipeline::Render(
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(name),
-                layout: Some(&layout),
-                vertex: wgpu::VertexState {
-                    module: &module,
-                    entry_point: Some(text(&entry[0])),
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    buffers: &[],
-                },
-                primitive: wgpu::PrimitiveState {
-                    cull_mode: deep.then_some(wgpu::Face::Back),
-                    ..wgpu::PrimitiveState::default()
-                },
-                depth_stencil: deep.then(|| wgpu::DepthStencilState {
-                    format: wgpu::TextureFormat::Depth32Float,
-                    depth_write_enabled: Some(true),
-                    depth_compare: Some(wgpu::CompareFunction::Greater),
-                    stencil: wgpu::StencilState::default(),
-                    bias: wgpu::DepthBiasState::default(),
+    // As it stands, and without what a frame may have nothing of.
+    let made = |without: &[String]| {
+        let constants: Vec<_> = without.iter().map(|what| (what.as_str(), 0.)).collect();
+        let compilation_options = wgpu::PipelineCompilationOptions {
+            constants: &constants,
+            ..wgpu::PipelineCompilationOptions::default()
+        };
+        if draws {
+            let deep = told.get("depth").is_some();
+            let targets: Vec<_> = list(&told["color"])
+                .iter()
+                .map(|name| Some(formats(text(name)).into()))
+                .collect();
+            Pipeline::Render(
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some(name),
+                    layout: Some(&layout),
+                    vertex: wgpu::VertexState {
+                        module: &module,
+                        entry_point: Some(text(&entry[0])),
+                        compilation_options: wgpu::PipelineCompilationOptions::default(),
+                        buffers: &[],
+                    },
+                    primitive: wgpu::PrimitiveState {
+                        cull_mode: deep.then_some(wgpu::Face::Back),
+                        ..wgpu::PrimitiveState::default()
+                    },
+                    depth_stencil: deep.then(|| wgpu::DepthStencilState {
+                        format: wgpu::TextureFormat::Depth32Float,
+                        depth_write_enabled: Some(true),
+                        depth_compare: Some(wgpu::CompareFunction::Greater),
+                        stencil: wgpu::StencilState::default(),
+                        bias: wgpu::DepthBiasState::default(),
+                    }),
+                    multisample: wgpu::MultisampleState::default(),
+                    fragment: Some(wgpu::FragmentState {
+                        module: &module,
+                        entry_point: Some(text(&entry[1])),
+                        compilation_options,
+                        targets: &targets,
+                    }),
+                    multiview_mask: None,
+                    cache: None,
                 }),
-                multisample: wgpu::MultisampleState::default(),
-                fragment: Some(wgpu::FragmentState {
+            )
+        } else {
+            Pipeline::Compute(
+                device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                    label: Some(name),
+                    layout: Some(&layout),
                     module: &module,
-                    entry_point: Some(text(&entry[1])),
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    targets: &targets,
+                    entry_point: Some(text(entry)),
+                    compilation_options,
+                    cache: None,
                 }),
-                multiview_mask: None,
-                cache: None,
-            }),
-        )
-    } else {
-        Pipeline::Compute(
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some(name),
-                layout: Some(&layout),
-                module: &module,
-                entry_point: Some(text(entry)),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                cache: None,
-            }),
-        )
+            )
+        }
     };
-    Program { group, pipeline }
+    let fewer = (told.get("without").into_iter().flat_map(list))
+        .map(|own| {
+            let without: Vec<_> = list(own)
+                .iter()
+                .map(|what| text(what).to_string())
+                .collect();
+            let pipeline = made(&without);
+            (without, pipeline)
+        })
+        .collect();
+    Program {
+        group,
+        pipeline: made(&[]),
+        fewer,
+    }
 }
 
 /// What a buffer holds, once everything that was asked before is done.

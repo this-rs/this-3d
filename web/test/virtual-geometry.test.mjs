@@ -357,10 +357,11 @@ test('while something moves the world that light meets is told a part in each fr
     const drawing = createVirtualGeometry(device, {surfaces: [file()], format: 'rgba8unorm', rooms: {near: 3000}});
     await drawing.ready();
     drawing.resize(64, 64);
+    drawing.make([{}, {emissive: [1, 0, 0]}]);
     const look = eye => ({sun: [0, 1, 0, 0], sunlight: [1, 1, 1, 0], above: [1, 1, 1, 0], below: [1, 1, 1, 0], ...virtualView({eye, at: [0, 0, 0]}, 64, 64), bounced: true});
-    const frame = (x, eye = [0, 1, 5]) => {
+    const frame = (x, eye = [0, 1, 5], matter = 0, scale = 1) => {
       seen.length = 0;
-      if (x !== null) drawing.stand([{surface: 0, rows: [1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0]}]);
+      if (x !== null) drawing.stand([{surface: 0, rows: [1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0], matter, scale}]);
       drawing.draw(encoder, look(eye), {});
       return [...seen, ...seen.length > 1 ? [`${view[91]} of ${view[90]}`] : []].join(', ').replaceAll('near, next', 'one').replaceAll('near', 'other');
     };
@@ -375,5 +376,25 @@ test('while something moves the world that light meets is told a part in each fr
     assert.equal(frame(3), 'other');
     assert.equal(frame(null, [20, 1, 5]), 'after other, 3000, one, 0 of 3');
     assert.deepEqual([1.5, 1.6, 1.7, 1.8].map(x => frame(null, [20 + x, 1, 5])), [...parts.slice(3), 'other']);
+    // Even at rest the surface can start emitting or its declared scale can change.
+    const eye = [21.8, 1, 5];
+    for (let k = 0; k < 24; k++) assert.equal(frame(3, eye), 'other');
+    assert.equal(frame(3, eye, 1), 'after other, 3000, one, 0 of 3');
+    for (let k = 0; k < 24; k++) assert.equal(frame(3, eye, 1), 'one');
+    assert.equal(frame(3, eye, 1, 2), 'after one, 3000, other, 0 of 3');
+    assert.equal(frame(3, eye, 1, 2), 'other');
+    // Native (halton(k, 3) - 0.5f32).to_bits(), in phase with the x samples.
+    // The full period catches differences lost in an averaged image comparison.
+    const vertical = [3190467242, 1042983596, 3200719986, 3177418296, 1049508068, 3196991716, 1029934656, 1053236338,
+      3203205499, 3187981728, 1045469108, 3199477229, 3164058656, 1050750824, 3195438270, 1035837744];
+    const horizontal = [0, -.25, .25, -.375, .125, -.125, .375, -.4375, .0625, -.1875, .3125, -.3125, .1875, -.0625, .4375, -.46875];
+    const phases = new Set();
+    for (let i = 0; i < 16; i++) {
+      drawing.draw(encoder, {...look(eye), steady: true}, {});
+      const k = horizontal.indexOf(view[64]);
+      assert.equal(new Uint32Array(view.buffer)[65], vertical[k]);
+      phases.add(k);
+    }
+    assert.equal(phases.size, 16);
   } finally { for (const [name, own] of before) if (own === undefined) delete globalThis[name]; else globalThis[name] = own; }
 });

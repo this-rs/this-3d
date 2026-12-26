@@ -7,7 +7,7 @@
 //   node scripts/virtual-geometry-browser.mjs [blink] [gecko] [webkit] [--gpu] [--few] [--native=frames] [--surfaces=folder]
 //
 // Rust draws first, natively (`crates/clusters-gpu/examples/frames.rs`), and the page is given what came of it. `--gpu` refuses a
-// software rasteriser; without it a software one does, on both sides. `--few` looks from two places, and goes on one short walk.
+// software rasteriser; without it a software one does, on both sides. `--few` looks from two places, and goes on two walks.
 import {execFileSync} from 'node:child_process';
 import {createReadStream, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -46,7 +46,7 @@ const scene = {width: SIZE[0], height: SIZE[1], rooms: {clusters: 1 << 19, near:
 // And walks, of which each frame goes on from the one before; in the last one light goes on from what it falls on. The pages of the pictures
 // hang there before one begins, at both ends of it: when each of them comes goes by chance.
 const along = k => virtualView({eye: [-6 - 0.04 * k, 0, 12 - 0.02 * k], at: [-9 - 0.04 * k, -3.5, 7 - 0.02 * k]}, ...SIZE);
-const walks = few ? [[0.5, true]] : [[1, false], [0.5, false], [1, true]], steps = few ? 6 : 10, still = scene.views.length + 2;
+const walks = few ? [[0.5, false], [0.5, true]] : [[1, false], [0.5, false], [1, true]], steps = 10, still = scene.views.length + 2;
 scene.views.push(...[0, steps - 1].map(k => ({...along(k), fast: false, calm: true})));
 for (const [share, bounced] of walks) for (let k = 0; k < steps; k++) {
   scene.views.push({...along(k), steady: true, share, bounced, cut: k === 0, environment: {sky: {mode: 'procedural', sunDirection: [0.48, 0.64, 0.6], turbidity: 12},
@@ -181,14 +181,17 @@ for (const engine of names.length ? names : ['blink']) {
     if (gpu && SOFTWARE.test(name)) throw new Error('a graphics processor was asked for: ' + name);
     const wrong = [], word = JSON.stringify;
     for (const [k, {counts, steady, twice, only, covered, same, most, over}] of told.entries()) {
-      const {short, waiting} = rust.views[k];
+      const {short, waiting, near} = rust.views[k];
       if (counts.short.length || short.length || counts.shadow.waiting || waiting) wrong.push(`view ${k}: no room for ${word(counts.short)} here, ${word(short)} natively; ${counts.shadow.waiting} and ${waiting} pages wait`);
       if (steady) {
-        // An edge is a hair apart in two rasterisers, and in the first frames it is still seen from one place.
-        const {share, bounced} = scene.views[k], at = (k - still) % steps, most = bounced ? 0.4 : 0.25;
-        if (at === steps - 1) console.log(`${browser.version} (${name}), frame ${steps} of a walk, ${share} of each side drawn${bounced ? ', light goes on' : ''}: `
+        // An edge is a hair apart in two rasterisers, and in the first frames it is still seen from one place. Light that goes on is looked for by
+        // chance: where two processors round a number otherwise a way goes elsewhere, and what it finds is seen for some frames around where it began.
+        const {share, bounced} = scene.views[k], at = (k - still) % steps, last = at === steps - 1, [most, apart] = bounced ? [last ? 0.3 : 0.4, 0.004] : [0.25, at < 5 ? 0.002 : 0.001];
+        if (last) console.log(`${browser.version} (${name}), frame ${steps} of a walk, ${share} of each side drawn${bounced ? ', light goes on' : ''}: `
           + `${steady.mean.toFixed(3)} of 255 apart on the average, more than 16 at ${(100 * steady.over).toFixed(3)} % of the pixels`);
-        if (steady.mean > most || steady.over > (at < 5 ? 0.002 : 0.001)) wrong.push(`view ${k}: another picture after some frames: ${word(steady)}`);
+        // The world that it meets is made of the same clusters, but for one that a number rounded otherwise lets in or leaves out.
+        if (Math.abs(counts.near - near) > 4) wrong.push(`view ${k}: light meets a world of ${counts.near} clusters here, and of ${near} natively`);
+        if (steady.mean > most || steady.over > apart) wrong.push(`view ${k}: another picture after some frames: ${word(steady)}`);
         continue;
       }
       const own = rust.views[k], all = scene.views[k].fast === false, many = counts.visible[0] + counts.visible[1];

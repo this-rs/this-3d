@@ -4,6 +4,9 @@
 fn lamp_word(at: u32) -> u32 {
   return lamps[at];
 }
+fn lamp_four(at: u32) -> vec4<u32> {
+  return vec4<u32>(lamp_word(at), lamp_word(at + 1u), lamp_word(at + 2u), lamp_word(at + 3u));
+}
 
 @compute @workgroup_size(64)
 fn share_lamps(@builtin(global_invocation_id) id: vec3<u32>) {

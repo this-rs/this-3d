@@ -1,0 +1,3 @@
+use std::{fs,path::Path};
+use sha2::{Digest,Sha256};use this_3d_optics::{PreparedStaticAssets,StaticAsset,ColorRenderer};
+fn main(){let args:Vec<String>=std::env::args().collect();let p=Path::new(&args[1]);let src=fs::read_to_string(p.join("scene.json")).unwrap();let glb=fs::read(p.join("rock09-mikk-linear-clean.glb")).unwrap();let assets=PreparedStaticAssets::new(&[StaticAsset{id:"rock",sha256:Sha256::digest(&glb).into(),glb:&glb}]).unwrap();let mut r=ColorRenderer::default();let t=std::time::Instant::now();let bytes=r.render_with_assets(&src,720,540,4,&assets).unwrap();fs::write(p.join("render-full.rgba"),bytes).unwrap();println!("elapsed {:?}, unrendered {:?}",t.elapsed(),r.unrendered());}

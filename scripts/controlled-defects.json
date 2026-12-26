@@ -2,6 +2,26 @@
  "about": "Deliberate defects and the witness tests that must fail on each. Run with node scripts/check-controlled-defects.mjs.",
  "defects": [
   {
+   "id": "swell-ignores-the-bottom",
+   "issue": 14,
+   "why": "the spectrum uses deep-water dispersion even in the shallows",
+   "file": "web/presentation/swell.js",
+   "find": "const omega=root(9.81*k*depthFactor(k*depth));",
+   "replace": "const omega=root(9.81*k);",
+   "tests": ["test/swell.test.mjs"],
+   "fails": ["finite-depth modes disperse, respect the bottom and cannot overturn"]
+  },
+  {
+   "id": "wet-fuel-skips-drying",
+   "issue": 14,
+   "why": "the fire delivers all the fuel energy while the water in the charge evaporates for free",
+   "file": "web/presentation/combustion.js",
+   "find": "netJ:releasedJ-dryingJ",
+   "replace": "netJ:releasedJ",
+   "tests": ["test/combustion.test.mjs"],
+   "fails": ["limited air leaves wet wood in reserve and only the evaporated moisture consumes heat"]
+  },
+  {
    "id": "geo-cylinder-half-height-contract",
    "issue": 168,
    "why": "the contract takes a cylinder's height for its half height",
@@ -25397,8 +25417,8 @@
    "issue": 392,
    "why": "A page puts a frame aside upwards where Rust puts it downwards.",
    "file": "web/src/virtual-geometry.js",
-   "find": "own.clip[4 * c + 1] -= 2 * aside[1]",
-   "replace": "own.clip[4 * c + 1] += 2 * aside[1]",
+   "find": "own.clip[4 * c + 1] -= Math.fround(dy * own.clip[4 * c + 3])",
+   "replace": "own.clip[4 * c + 1] += Math.fround(dy * own.clip[4 * c + 3])",
    "command": [
     "node",
     "scripts/virtual-geometry-browser.mjs",
@@ -26580,7 +26600,7 @@
     "--few"
    ],
    "fails": [
-    "another picture after some frames"
+    "light meets a world of"
    ]
   },
   {
@@ -26604,6 +26624,111 @@
    ],
    "fails": [
     "up_to_the_horizon_the_shadow_of_the_sun_is_what_many_rays_see"
+   ]
+  },
+  {
+   "id": "bitmap-mip-footprint-ignored",
+   "issue": 381,
+   "why": "A receding checkerboard always samples the base level regardless of the projected footprint.",
+   "file": "crates/optics/src/texture/mipmap.rs",
+   "find": "self.at(uv.x, uv.y, radii[0].max(radii[1]))",
+   "replace": "self.at(uv.x, uv.y, 1.)",
+   "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "cpu_primary_mip_"
+   ],
+   "fails": [
+    "cpu_primary_mip_renderer_checkerboard_at_real_camera_footprint"
+   ]
+  },
+  {
+   "id": "bitmap-mip-retained-budget-ignored",
+   "issue": 381,
+   "why": "The pyramid always gets the maximum allowed bytes even when the caller supplied a smaller budget.",
+   "file": "crates/optics/src/static_assets.rs",
+   "find": "MipPyramid::build(base, retained_mip_budget_bytes)?",
+   "replace": "MipPyramid::build(base, 64 * 1024 * 1024)?",
+   "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "cpu_primary_mip_"
+   ],
+   "fails": [
+    "cpu_primary_mip_npot_budget_refusals_and_transaction"
+   ]
+  },
+  {
+   "id": "emissive-hemisphere-missing-pi",
+   "issue": 383,
+   "why": "The cosine-weighted hemisphere estimator loses its inverse density factor of pi.",
+   "file": "crates/optics/src/trace.rs",
+   "find": "sum * (std::f64::consts::PI / f64::from(samples))",
+   "replace": "sum / f64::from(samples)",
+   "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "trace::emissive"
+   ],
+   "fails": [
+    "actual_renderer_textured_brdf_integral_and_legacy"
+   ]
+  },
+  {
+   "id": "emissive-half-cell-area",
+   "issue": 383,
+   "why": "The quadrature assigns half the physical area to each cell of a luminous rectangle.",
+   "file": "crates/optics/src/trace.rs",
+   "find": "let cell = area / f64::from(samples);",
+   "replace": "let cell = 0.5 * area / f64::from(samples);",
+   "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "trace::emissive"
+   ],
+   "fails": [
+    "actual_renderer_area_matches_dense_area_oracle_and_reduces_misses"
+   ]
+  },
+  {
+   "id": "emissive-budget-first-panel-only",
+   "issue": 383,
+   "why": "A second emitting panel costs no rays in the admission check.",
+   "file": "crates/optics/src/lib.rs",
+   "find": "* emitters.len() as u64;",
+   "replace": "* emitters.len().min(1) as u64;",
+   "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "trace::emissive"
+   ],
+   "fails": [
+    "real_visibility_budget_replay_and_refusal"
    ]
   },
   {
@@ -26875,6 +27000,161 @@
    ],
    "fails": [
     "bitmap_catalogue_budget_counts_aliases_even_when_revision_reuses_pixels"
+   ]
+  },
+  {
+   "id": "lamp-put-right-by-nothing",
+   "issue": 391,
+   "why": "What is found of the one lamp that a pixel looks for counts for itself alone, however unlikely it was.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "((got - one.guess) * one.all_ / one.own)",
+   "replace": "(got - one.guess)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "one_look_a_frame_comes_to_the_shadows_of_all_lamps"
+   ],
+   "fails": [
+    "one_look_a_frame_comes_to_the_shadows_of_all_lamps"
+   ]
+  },
+  {
+   "id": "lamp-guessed-of-another",
+   "issue": 391,
+   "why": "A pixel takes what was found out of the next lamp for what is known of this one.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": ">> (8u * (k & 3u))) & 255u) / 255.0",
+   "replace": ">> (8u * ((k + 1u) & 3u))) & 255u) / 255.0",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "one_look_a_frame_comes_to_the_shadows_of_all_lamps"
+   ],
+   "fails": [
+    "one_look_a_frame_comes_to_the_shadows_of_all_lamps"
+   ]
+  },
+  {
+   "id": "lamp-that-is-never-forgotten",
+   "issue": 391,
+   "why": "What was known of a lamp counts for as much as two hundred looks.",
+   "file": "crates/clusters/gpu/guess.wgsl",
+   "find": "const KEPT = 4.0;",
+   "replace": "const KEPT = 200.0;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "one_look_a_frame_comes_to_the_shadows_of_all_lamps"
+   ],
+   "fails": [
+    "one_look_a_frame_comes_to_the_shadows_of_all_lamps"
+   ]
+  },
+  {
+   "id": "lamp-the-same-each-frame",
+   "issue": 391,
+   "why": "A pixel looks for the shadow of the same lamp in every frame.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "f32(view.count % 4096u) * vec3<f32>",
+   "replace": "0.0 * vec3<f32>",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "one_look_a_frame_comes_to_the_shadows_of_all_lamps"
+   ],
+   "fails": [
+    "one_look_a_frame_comes_to_the_shadows_of_all_lamps"
+   ]
+  },
+  {
+   "id": "lamp-program-without-lamps",
+   "issue": 391,
+   "why": "A frame that has lamps is drawn by the program that was made without them.",
+   "file": "crates/clusters-gpu/src/lib.rs",
+   "find": "            \"LAMPS\" => lamps > 0,",
+   "replace": "            \"LAMPS\" => lamps > 1 << 20,",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_lamp_lights_as_that_of_the_tracer"
+   ],
+   "fails": [
+    "a_lamp_lights_as_that_of_the_tracer"
+   ]
+  },
+  {
+   "id": "page-program-without-lamps",
+   "issue": 391,
+   "why": "A page draws a frame that has lamps by the program that was made without them.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "{LAMPS: lamps > 0,",
+   "replace": "{LAMPS: false,",
+   "command": [
+    "node",
+    "scripts/virtual-geometry-browser.mjs",
+    "blink",
+    "--few"
+   ],
+   "fails": [
+    "has another light"
+   ]
+  },
+  {
+   "id": "lamp-by-chance-at-first-sight",
+   "issue": 391,
+   "why": "A pixel looks for one lamp in the first frame as well, where nothing is known of them yet.",
+   "file": "crates/clusters-gpu/src/lib.rs",
+   "find": "            \"EACH\" => by_each,",
+   "replace": "            \"EACH\" => false,",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "one_look_a_frame_comes_to_the_shadows_of_all_lamps"
+   ],
+   "fails": [
+    "one_look_a_frame_comes_to_the_shadows_of_all_lamps"
    ]
   }
  ]

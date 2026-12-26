@@ -95,8 +95,8 @@ export interface View extends Seen, Lights {
    */
   bounced?: boolean;
   /**
-   * Whether every pixel says in this frame which pages of pictures it looks at, and not one of sixteen (default false): for whoever waits until
-   * all is there, as to take a picture of it.
+   * Whether nothing is left to chance or to later frames (default false): every pixel looks for the shadow of each lamp, and says which pages of
+   * pictures it looks at. For whoever takes a picture of it.
    */
   whole?: boolean;
   /** Whether the frame before looked at another place altogether (default false): nothing that was seen in it is of use. */

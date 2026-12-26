@@ -53,6 +53,9 @@ struct Tally {
 fn lamp_word(at: u32) -> u32 {
   return atomicLoad(&lamps[at]);
 }
+fn lamp_four(at: u32) -> vec4<u32> {
+  return vec4<u32>(lamp_word(at), lamp_word(at + 1u), lamp_word(at + 2u), lamp_word(at + 3u));
+}
 
 // All that a frame begins with.
 @compute @workgroup_size(256)
@@ -333,14 +336,17 @@ fn stir_lamps(@builtin(global_invocation_id) id: vec3<u32>) {
 
 @compute @workgroup_size(8, 8)
 fn want_lamps(@builtin(global_invocation_id) id: vec3<u32>) {
-  if (any(id.xy >= view.size)) {
+  // All pixels; or, where each looks for one lamp by chance, one of sixteen, and another one each time.
+  let turn = view.count * 7u % 16u;
+  let own_ = select(4u * id.xy + vec2<u32>(turn % 4u, turn / 4u), id.xy, looks_for_all());
+  if (any(own_ >= view.size)) {
     return;
   }
-  let deep = textureLoad(depth, id.xy, 0);
+  let deep = textureLoad(depth, own_, 0);
   if (deep <= 0.0) {
     return;
   }
-  let pixel = vec2<f32>(id.xy) + 0.5;
+  let pixel = vec2<f32>(own_) + 0.5;
   let place = spot_at(pixel, deep);
   let part = part_at(part_of(pixel, deep));
   for (var w = 0u; w * 32u < lamp_count(); w++) {
@@ -397,6 +403,10 @@ fn take_lamps(@builtin(global_invocation_id) id: vec3<u32>) {
       atomicStore(&lamps[block + HELD + row * 32u + x], spot + 1u);
       atomicOr(&lamps[block + FRESH + row], 1u << x);
       atomicAdd(&lamps[block + MANY + STEPS_OF_LAMP * face + level], 1u);
+      atomicAdd(&lamps[block + MANY + VIEWS_OF_LAMP], 1u);
+    } else if (!looks_for_all()) {
+      // Whoever looks at it may only say so again after a while.
+      atomicOr(&lamps[block + ASKED + row], 1u << x);
     }
   }
 }

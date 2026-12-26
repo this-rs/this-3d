@@ -25,9 +25,12 @@ struct Book {
 @group(1) @binding(6) var sheet: texture_2d<u32>;
 @group(1) @binding(10) var nearest: sampler;
 @group(1) @binding(7) var depth: texture_depth_2d;
-@group(1) @binding(8) var<storage, read> lamps: array<u32>;
+@group(1) @binding(8) var<storage, read> lamps: array<vec4<u32>>;
 fn lamp_word(at: u32) -> u32 {
-  return lamps[at];
+  return lamps[at >> 2u][at & 3u];
+}
+fn lamp_four(at: u32) -> vec4<u32> {
+  return lamps[at >> 2u];
 }
 
 @group(1) @binding(9) var known: texture_2d<u32>;
@@ -336,7 +339,7 @@ fn looked_at_by(nook: Nook, level: u32, way: vec3<f32>, own: Own) -> vec4<f32> {
   let wide = texels_of_lamp(level);
   let spot = clamp((nook.at.xy / nook.at.z * 0.5 + 0.5) * wide, vec2<f32>(0.0), vec2<f32>(wide - 0.01));
   let page = min(vec2<u32>(spot / f32(OWN)), vec2<u32>(pages_of_lamp(level) - 1u));
-  let held = lamps[block_of(nook.lamp) + HELD + lamp_row(nook.face, level, page.y) * 32u + page.x];
+  let held = lamp_word(block_of(nook.lamp) + HELD + lamp_row(nook.face, level, page.y) * 32u + page.x);
   if (held == 0u) {
     return vec4<f32>(0.0);
   }
@@ -410,6 +413,50 @@ fn lamplight(k: u32, lamp: Lamp, way: vec3<f32>, own: Own, pixel: f32) -> f32 {
   return 1.0;
 }
 
+// Where many lamps reach a place, to look for what stands in the way of each of them is what takes the time. In a picture told from many
+// frames a pixel looks for one of them, by chance, and the likelier the less is known of it; for all of them it takes what the frames
+// before found out around it. What was found of that one is put right by as much as it was unlikely: on the average that is what
+// all of them would say, and where each lamp is all there or not at all, as it is nearly everywhere, so is every single frame.
+struct Looked {
+  // How heavy all of them weigh; which one it is that is looked for, how heavy that one weighs, and how much of it is there as far as is
+  // known; and what is left of the chance.
+  all_: f32,
+  which: u32,
+  own: f32,
+  guess: f32,
+  chance: f32,
+}
+// However well a lamp is known, it is looked for now and then.
+const SURE = 0.1;
+fn or_this(before: Looked, which: u32, light: vec3<f32>, guess: f32) -> Looked {
+  let own = dot(light, vec3<f32>(0.2126, 0.7152, 0.0722)) * max(2.0 * sqrt(guess * (1.0 - guess)), SURE);
+  let all_ = before.all_ + own;
+  let at = before.chance * all_;
+  if (at < own) {
+    return Looked(all_, which, own, guess, at / own);
+  }
+  return Looked(all_, before.which, before.own, before.guess, (at - own) / max(before.all_, 1e-30));
+}
+// What a lamp brings to a place, before anything of it is sent on from there; and which way it comes from, and how steeply.
+struct Brought {
+  light: vec3<f32>,
+  slant: f32,
+  to: vec3<f32>,
+}
+fn brought(lamp: Lamp, place: vec3<f32>, normal: vec3<f32>, eye: vec3<f32>, agree: f32) -> Brought {
+  let way = lamp.at - place;
+  let far = length(way);
+  let share = sent(lamp, way, far);
+  if (share <= 0.0) {
+    return Brought(vec3<f32>(0.0), 0.0, way);
+  }
+  let to = way / far;
+  let slant = lit_by(normal, eye, to, agree);
+  return Brought(lamp.light * share * slant, slant, to);
+}
+// Whether a program looks for the shadow of each lamp at each pixel: that is what a frame does that none comes before.
+override EACH: bool = true;
+
 // The light that falls on a pixel from all around, as the tiles around it know it, those the more that lie on the same surface; what would
 // fall on it if it looked to where it mirrors the eye, which is what facets send back, as if they were as rough as can be; and how much of
 // a tile that is from.
@@ -452,11 +499,12 @@ fn from_around(at: vec2<f32>, place: vec3<f32>, normal: vec3<f32>, mirror: vec3<
   if (sum.share <= 0.25) {
     // It lies elsewhere, or a single frame has to do: all four around.
     sum = Around(vec3<f32>(0.0), vec3<f32>(0.0), 0.0);
-    for (var k = 0u; k < 4u; k++) {
-      let off = vec2<f32>(vec2<u32>(k & 1u, k >> 1u));
-      let near_ = 1.0 - abs(floor(t) + off - t);
-      sum = both(sum, told_by_tile(vec2<i32>(floor(t) + off), near_.x * near_.y, place, normal, mirror, wide));
-    }
+    let first = vec2<i32>(floor(t));
+    let part = t - floor(t);
+    sum = told_by_tile(first, (1.0 - part.x) * (1.0 - part.y), place, normal, mirror, wide);
+    sum = both(sum, told_by_tile(first + vec2<i32>(1, 0), part.x * (1.0 - part.y), place, normal, mirror, wide));
+    sum = both(sum, told_by_tile(first + vec2<i32>(0, 1), (1.0 - part.x) * part.y, place, normal, mirror, wide));
+    sum = both(sum, told_by_tile(first + vec2<i32>(1, 1), part.x * part.y, place, normal, mirror, wide));
   }
   if (sum.share == 0.0) {
     return Around(otherwise, otherwise, 0.0);
@@ -479,11 +527,15 @@ fn gone(at: vec2<f32>, before: vec4<f32>) -> vec2<f32> {
   return (at - view.aside.xy) / vec2<f32>(view.size) - then_;
 }
 
+// Whether a program can show something else than what is seen: which triangles there are, how fine they are, and the like.
+override SHOWS: bool = true;
+
 @fragment
 fn shade(@builtin(position) at: vec4<f32>) -> Told {
+  let show = select(0u, view.show, SHOWS);
   let who = textureLoad(seen, vec2<u32>(at.xy), 0).x;
   if (who == 0xffffffffu) {
-    return Told(vec4<f32>(select(sky_light(normalize(way_of(at.xy)), 1.0), decoded(view.behind.rgb), view.show != 0u), 1.0), gone(at.xy, view.before * vec4<f32>(way_of(at.xy), 0.0)), vec2<f32>(1.0, 0.0));
+    return Told(vec4<f32>(select(sky_light(normalize(way_of(at.xy)), 1.0), decoded(view.behind.rgb), show != 0u), 1.0), gone(at.xy, view.before * vec4<f32>(way_of(at.xy), 0.0)), vec2<f32>(1.0, 0.0));
   }
   let it = drawn[who >> 7u];
   let mesh = mesh_of(things[it.thing].mesh);
@@ -555,49 +607,78 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
     let deep = textureLoad(depth, vec2<u32>(at.xy), 0);
     lit = vec2<f32>(sunshine(at.xy, deep, seen_as), select(0.0, 1.0, is_stirred(at.xy, deep)));
   }
-  if (view.show == 4u) {
+  if (show == 4u) {
     return Told(vec4<f32>(sky / PI, 1.0), moved, lit);
   }
-  if (view.show != 0u) {
-    let told = select(chance(select(who, it.cluster * 31u + it.thing, view.show == 1u)) * (0.35 + 0.65 * slant * lit.x), normal * 0.5 + 0.5, view.show == 3u);
+  if (show != 0u) {
+    let told = select(chance(select(who, it.cluster * 31u + it.thing, show == 1u)) * (0.35 + 0.65 * slant * lit.x), normal * 0.5 + 0.5, show == 3u);
     return Told(vec4<f32>(decoded(told), 1.0), moved, lit);
   }
   var sum = reflected(told, view.sun.xyz, slant) * view.sunlight.rgb * slant * lit.x + (sky * told.ambient + mirrored / PI * told.shine) * worn.hollow + matter.emission;
+  var found = 0.0;
   if (lamp_count() > 0u) {
     let deep = textureLoad(depth, vec2<u32>(at.xy), 0);
+    let by_chance = !EACH || !looks_for_all();
+    // Another one for each pixel beside it, and for each of them one after the other as evenly as can be.
+    let c = at.xy;
+    let u = fract(52.9829189 * fract(vec3<f32>(dot(c, vec2<f32>(0.06711056, 0.00583715)), dot(c.yx + 31.0, vec2<f32>(0.06711056, 0.00583715)), dot(c + 57.0, vec2<f32>(0.00583715, 0.06711056))))
+      + f32(view.count % 4096u) * vec3<f32>(0.6180339887, 0.7548776662, 0.5698402910));
+    let side = f32(side_of_block());
+    let guesses = guesses_at(vec2<u32>(clamp(at.xy / side + u.yz - 0.5, vec2<f32>(0.0), vec2<f32>((view.size - 1u) / side_of_block()))));
+    var one = Looked(0.0, 0u, 0.0, 0.0, u.x);
+    var by_lamps = vec3<f32>(0.0);
     // Where the shadows are looked for is where they were asked for: from how deep it is.
     let place = spot_at(at.xy, deep);
     let part = part_at(part_of(at.xy, deep));
     for (var w = 0u; w * 32u < lamp_count(); w++) {
-      var bits = lamps[part + w];
+      var bits = lamp_word(part + w);
       while (bits != 0u) {
         let k = w * 32u + countTrailingZeros(bits);
         bits &= bits - 1u;
+        // Where it is comes first: the rest is only of use where it gets.
+        let there = bitcast<vec4<f32>>(lamp_four(16u + 16u * k));
+        let off = there.xyz - place;
+        if (dot(off, off) >= there.w * there.w) {
+          continue;
+        }
         let lamp = lamp_of(k);
-        let way = place - lamp.at;
-        let far = length(way);
-        var share = sent(lamp, -way, far);
-        if (share <= 0.0) {
+        let own = brought(lamp, place, normal, eye, agree);
+        if (own.slant <= 0.0) {
           continue;
         }
-        let to = -way / far;
-        let slant = lit_by(normal, eye, to, agree);
-        if (slant <= 0.0) {
+        if ((lamp.flags & CASTS) == 0u || (view.flags & BRIGHT) != 0u) {
+          sum += reflected(told, own.to, own.slant) * own.light;
           continue;
         }
-        if ((lamp.flags & CASTS) != 0u && (view.flags & BRIGHT) == 0u) {
-          // What looks away from a lamp is in its own shadow.
-          if (dot(seen_as.across, to) <= 0.0) {
-            continue;
-          }
-          share *= lamplight(k, lamp, way, seen_as, pixel_at(deep));
-          if (share <= 0.0) {
-            continue;
-          }
+        // What looks away from a lamp is in its own shadow.
+        if (dot(seen_as.across, own.to) <= 0.0) {
+          continue;
         }
-        sum += reflected(told, to, slant) * lamp.light * share * slant;
+        var guess = 0.0;
+        if (by_chance) {
+          guess = f32((lamp_word(guesses + (k >> 2u)) >> (8u * (k & 3u))) & 255u) / 255.0;
+        } else if (EACH) {
+          guess = lamplight(k, lamp, place - lamp.at, seen_as, pixel_at(deep));
+        }
+        if (guess > 0.0) {
+          by_lamps += reflected(told, own.to, own.slant) * own.light * guess;
+        }
+        one = or_this(one, k, own.light, guess);
       }
     }
+    if (one.all_ > 0.0) {
+      var got = one.guess;
+      if (by_chance) {
+        let lamp = lamp_of(one.which);
+        got = lamplight(one.which, lamp, place - lamp.at, seen_as, pixel_at(deep));
+        if (got != one.guess) {
+          let own = brought(lamp, place, normal, eye, agree);
+          by_lamps += reflected(told, own.to, own.slant) * own.light * ((got - one.guess) * one.all_ / one.own);
+        }
+      }
+      found = told_as(one.which, got);
+    }
+    sum += by_lamps;
   }
-  return Told(vec4<f32>(past_fog(sum, view.near / textureLoad(depth, vec2<u32>(at.xy), 0)), 1.0), moved, lit);
+  return Told(vec4<f32>(past_fog(sum, view.near / textureLoad(depth, vec2<u32>(at.xy), 0)), found), moved, lit);
 }

@@ -12,6 +12,7 @@ a document it names, field by field: see
 | --- | --- |
 | Camera, place, solids, meshes, instances, hierarchy | the same surfaces at the same depth: [render-contract.md](render-contract.md) |
 | `baseColor`, `roughness`, `emissive`, `ior`, `metallic`, and every lamp | the same within a byte: [below](#surfaces) and [the law](render-contract.md#matter-and-light). A metal of the tracer mirrors the scene besides, which Three's does not |
+| Light from an emissive surface falling on a matte neighbour | [optional on the native CPU](#direct-light-from-emissive-surfaces). The default renderer and Three's screen materials show the emitter without this extra light |
 | Textures, reliefs, projections, colours of a mesh, varnish, cloth, holes, veils | the same within a byte: [below](#surfaces) |
 | `environment`: exposure and tones, fogs, skies, the light of a sky | the same within a byte: [below](#air) |
 | What a metal mirrors of the scene; clear bodies, whatever stands around them, one behind another or one in another; the edge of a shadow where it is sharp | the same within a byte where the page follows rays (`light: 'traced'`, `mountGpuOptics`, `Backend::RustGpu`): [below](#by-the-law-of-rays). Not by the materials of Three |
@@ -19,7 +20,7 @@ a document it names, field by field: see
 | Caustics | the same within a few bytes: [clear-bodies.md](clear-bodies.md#what-is-verified). `Backend::RustGpu` refuses them |
 | `post`: occlusion, focus, bloom, trails, outline, grading, vignette, grain | the same within a byte: [below](#what-comes-after) |
 | `effects`: particles, decals, trails, signs, water, mist, rims | the same within a byte, 8 on the rim of something round by the materials of Three: [below](#effects). The letters of a sign are drawn by a page with Three alone; the others name them |
-| `asset`: a body by reference | the same within a byte, for all that this project cooks (`cookStaticMeshGlb`): [below](#bodies-by-reference). A model with pictures, joints or morphs is drawn by a page with Three alone; the others refuse it |
+| `asset` | [Cooked meshes](#bodies-by-reference) and a [bounded profile of static textured GLBs](bitmap-optics-pbr.md#same-glb-in-rust-and-threejs). Assets with joints or morphs still require Three. |
 | `castsShadow`, `shadowExtent`, `shadow.softness`, `shadow.mapSize` | the same within a byte, 4 on what is hollow and leans by the materials of Three: [below](#the-shadow-of-the-lamp) |
 
 A page has four ways to draw a document with its graphics processor:
@@ -33,6 +34,34 @@ A page has four ways to draw a document with its graphics processor:
 
 The first two hold from Three r186 on: before, Three drew by [another law](render-contract.md#engines-and-machines).
 The last two do not depend on it.
+
+## Direct light from emissive surfaces
+
+A red panel can illuminate a nearby receiver even in a scene with no lamps.
+The native Rust `Renderer` offers two ways to compute this direct light.
+`render_with_direct_emissive` samples the hemisphere at the receiver and
+reads the emission of the first surface each ray reaches. Small emitters can
+fall between samples. `render_with_direct_emissive_area` instead samples each
+emitting rectangle and checks visibility. It refuses other emitter shapes.
+Both preserve the existing lighting when quality is zero.
+
+The last three arguments are colour samples per pixel (1 or 4), quality
+(32, 64, 128, 256 or 512 when enabled) and the maximum number of secondary
+rays. Budget for width × height × colour samples × quality. For the area
+method multiply that by the number of emitting rectangles. For example,
+at 320 × 180 with one colour sample, quality 64 and two panels, the area
+method needs a budget of 7,372,800 rays. The limit is 16,777,216 per frame.
+
+The enabled paths require opaque, uncoated, nonmetallic materials of
+roughness at least 0.25. They permit colour and emission textures and
+refuse relief, roughness and metallic maps, fog, effects and postprocessing.
+They add no indirect bounces. Neighbouring pixels use the same sampling
+pattern, so partial shadows can show bands or steps. Three's screen
+renderer, WebAssembly and GPU rendering omit this extra lighting.
+
+Run `cargo test --locked -p this-3d-optics --lib trace::emissive` to
+compare both estimators with dense numerical integration and check
+occlusion, replay, rejection and the ray budget for multiple panels.
 
 ## Surfaces
 
@@ -327,6 +356,11 @@ A node that shows an `asset` has none of its points in the document: a catalogue
 approved by the digest of their bytes. A page decodes them with Three's own loader, and the
 tracer with a reader of its own (`crates/optics/src/static_assets.rs`), which takes what the
 [cooker](mesh-authoring.md) writes and refuses the rest by name.
+
+The [bitmap comparison](bitmap-optics-pbr.md#same-glb-in-rust-and-threejs)
+also checks the opaque PBR material of the GLB itself. In the Three screen
+path a textured metal can reflect a uniform background. A nearby object
+visible in that metal still requires rays.
 
 | What a node says | What is drawn |
 | --- | --- |
