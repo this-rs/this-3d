@@ -28468,6 +28468,29 @@
    ]
   },
   {
+   "id": "bent-shadow-of-rest-against-ways",
+   "issue": 407,
+   "why": "The shadow of what bends is that of it at rest: a pixel is then lit where a way from it to the light meets the arm.",
+   "file": "crates/clusters/gpu/burn.wgsl",
+   "find": "      spots[v] = vec4<f32>(carried(own, v), 1.0) * cast_.front;",
+   "replace": "      spots[v] = vec4<f32>(place_of(own, v), 1.0) * cast_.front;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "the_shadows_of_what_bends_are_where_no_way_leads_to_the_light"
+   ],
+   "fails": [
+    "the_shadows_of_what_bends_are_where_no_way_leads_to_the_light"
+   ]
+  },
+  {
    "id": "bent-shadow-that-stays",
    "issue": 407,
    "why": "Bones may go elsewhere, and the shadow stays: only a thing that goes has its shadow drawn again.",

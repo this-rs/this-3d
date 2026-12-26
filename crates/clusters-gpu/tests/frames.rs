@@ -4634,6 +4634,123 @@ fn what_bends_where_it_stands_takes_its_shadow_along() {
     }
 }
 
+/// Away from the edges of what is seen and of the shadows, a pixel of an arm that its bones have, or of the floor under it, is in the light of a sun
+/// or of a lamp just where no way leads from there to it: the ways are followed to the triangles of the arm as if it had been made so.
+#[test]
+fn the_shadows_of_what_bends_are_where_no_way_leads_to_the_light() {
+    let size = [480, 270];
+    let mut dice = Dice(41);
+    let bent = Bent::new(&mut dice);
+    for pose_of in 0..2 {
+        let bones = pose(&mut dice, 1.4);
+        let posed = bent.borne(&bones);
+        let at = middle(&posed);
+        let low = posed.0.iter().fold(f32::MAX, |low, p| low.min(p[1]));
+        let mut floor = round(sheet(48, |x, z| {
+            0.02 * (x as f32 / 9.).sin() * (z as f32 / 7.).cos()
+        }));
+        for p in &mut floor.0 {
+            *p = [4. * p[0] + at[0], p[1] + low - 0.1, 4. * p[2] + at[2]];
+        }
+        // What casts the shadows and receives them, all of it where it stands.
+        let mut places = posed.0.clone();
+        places.extend_from_slice(&floor.0);
+        let from = posed.0.len() as u32;
+        let mut triangles = posed.2.clone();
+        triangles.extend(floor.2.iter().map(|t| t.map(|v| v + from)));
+        let ways = Ways::new(&places, &triangles);
+        let ground = cooked(&floor);
+        let mut stage =
+            Stage::new(&[&bent.words, &ground], size, Rooms::default()).expect("a stage");
+        stage
+            .drawing
+            .make(&stage.device, &stage.queue, &[Matter::default()]);
+        let things = [
+            bending(ONE, 0),
+            Thing {
+                surface: 1,
+                bones: None,
+                ..bending(ONE, 0)
+            },
+        ];
+        (stage.drawing).stand_so(&stage.device, &stage.queue, &things, &bones);
+        let eye = [at[0] + 0.6, at[1] + 1.6, at[2] + 2.8];
+        for (name, sun, lamp) in [
+            ("a high sun", Some([0.6, 0.7, 0.4]), None),
+            ("a low sun", Some([-0.7, 0.45, 0.3]), None),
+            ("a lamp beside it", None, Some([-0.9, 0.8, 0.8])),
+            ("a lamp over it", None, Some([0.2, 1.8, -0.1])),
+        ] {
+            let lamp = lamp.map(|aside: P| [0, 1, 2].map(|k| at[k] + aside[k]));
+            let sun = sun.map(unit);
+            let lamps: Vec<Lamp> = (lamp.iter())
+                .map(|&position| Lamp {
+                    position,
+                    intensity: 8.,
+                    casts_shadow: true,
+                    ..Lamp::default()
+                })
+                .collect();
+            stage.drawing.shine(&stage.queue, &lamps);
+            let mut view = View {
+                above: [0.; 4],
+                below: [0.; 4],
+                shadow: true,
+                ..stage.view(eye, at)
+            };
+            match sun {
+                Some(sun) => view.sun = [sun[0], sun[1], sun[2], 0.],
+                None => view.sunlight = [0.; 4],
+            }
+            let open = stage.whole(View {
+                shadow: false,
+                ..view
+            });
+            let drawn = stage.whole(view);
+            let share = |k: usize| {
+                let light = |own: &Drawn| own.colour[k].iter().map(|c| linear(*c)).sum::<f32>();
+                (light(&open) > 0.02).then(|| light(&drawn) / light(&open))
+            };
+            let free: Vec<Option<bool>> = (0..open.who.len())
+                .map(|k| {
+                    share(k)?;
+                    let here = place_of(&view, size, k, open.depth[k]);
+                    let to = lamp.unwrap_or_else(|| {
+                        let sun = sun.expect("a sun or a lamp");
+                        [0, 1, 2].map(|i| here[i] + 100. * sun[i])
+                    });
+                    Some(ways.free(here, to, 0.004))
+                })
+                .collect();
+            let wide = size[0] as usize;
+            let (mut edge, mut inside, mut dark, mut wrong) = (0, 0, 0, 0);
+            for y in 2..size[1] as usize - 2 {
+                for x in 2..wide - 2 {
+                    let k = y * wide + x;
+                    let (Some(own), Some(lit)) = (share(k), free[k]) else {
+                        continue;
+                    };
+                    if (0..25).any(|i| free[k + (i / 5) * wide + i % 5 - 2 * wide - 2] != Some(lit))
+                    {
+                        edge += 1;
+                        continue;
+                    }
+                    inside += 1;
+                    dark += usize::from(!lit);
+                    wrong += usize::from((own > 0.5) != lit);
+                }
+            }
+            println!(
+                "pose {pose_of}, {name}: {inside} pixels, {dark} of them in the shadow, {wrong} otherwise, and {edge} near an edge"
+            );
+            assert!(
+                wrong * 1000 <= 3 * inside && dark > 500,
+                "pose {pose_of}, {name}: {wrong} of {inside}, {dark} in the shadow"
+            );
+        }
+    }
+}
+
 /// What all bones do together is what a thing does that goes there as a whole: where it is, where it was, its shadow, and what of that is drawn
 /// again.
 #[test]
