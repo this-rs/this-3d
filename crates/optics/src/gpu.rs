@@ -12,7 +12,7 @@ use crate::{
     facets,
     layers::{Item, Kind, Memory},
     scene::{Geometry, Light, MeshCache, Object, Scene, Shape, Skin, Surface},
-    texture::{SIZE, Texels},
+    texture::{MAX_BITMAP_PIXELS, MAX_BITMAP_SIDE, SIZE, Texels},
     tree, validate_canvas,
 };
 use glam::DVec3 as V;
@@ -40,6 +40,7 @@ const HOLES: u32 = 2;
 const PAINTED: u32 = 4;
 const ACROSS: u32 = 8;
 const CHARTED: u32 = 16;
+const BITMAP_FRAMED: u32 = 32;
 
 /// A shader that a page declares, embedded at build time: the very same text.
 fn glsl(source: &'static str, name: &str) -> &'static str {
@@ -215,6 +216,74 @@ impl Sheet {
     }
 }
 
+const BITMAP_TAG: usize = 1 << 20;
+/// Contiguous RGBA8 source pixels, in square array pages. Each image keeps its exact
+/// rectangle, even across a page boundary. Only final allocation padding is zero.
+#[derive(Default)]
+struct BitmapAtlas {
+    side: usize,
+    count: usize,
+    bytes: Vec<u8>,
+    /// Two exact integer rows per image: width,height,first page,offset in that page;
+    /// usage (colour=0,data=1,normal=2), sampler (nearest/repeat=0, linear/repeat=1), reserved.
+    descriptors: Vec<[f64; 4]>,
+}
+impl BitmapAtlas {
+    fn pack(sources: &[&Arc<Texels>], max_side: usize) -> Result<Self, String> {
+        if sources.is_empty() {
+            return Ok(Self::default());
+        }
+        let total = sources
+            .iter()
+            .try_fold(0usize, |n, s| n.checked_add(s.pixels()))
+            .ok_or("bitmap atlas size overflow")?;
+        if total > MAX_BITMAP_PIXELS || total == 0 {
+            return Err("bitmap atlas pixel budget".into());
+        }
+        // Choose the smallest square power-of-two page large enough, up to 2048.
+        // With the fixed 8Mi cap, there are at most two production pages.
+        let mut side = 1;
+        while side * side < total && side < max_side {
+            side *= 2;
+        }
+        let page = side * side;
+        let count = total.div_ceil(page);
+        let padded = count * page;
+        if padded > MAX_BITMAP_PIXELS {
+            return Err("bitmap atlas allocation pixel budget".into());
+        }
+        let mut bytes = Vec::with_capacity(4 * padded);
+        let mut descriptors = Vec::with_capacity(2 * sources.len());
+        let mut offset = 0;
+        for t in sources {
+            let [w, h, usage, sampler] = t.bitmap_descriptor();
+            if !t.is_bitmap()
+                || !(1..=MAX_BITMAP_SIDE).contains(&w)
+                || !(1..=MAX_BITMAP_SIDE).contains(&h)
+                || w * h != t.pixels()
+            {
+                return Err("bitmap atlas descriptor mismatch".into());
+            }
+            descriptors.push([
+                w as f64,
+                h as f64,
+                (offset / page) as f64,
+                (offset % page) as f64,
+            ]);
+            descriptors.push([usage as f64, sampler as f64, 0., 0.]);
+            bytes.extend_from_slice(t.bytes().as_flattened());
+            offset += w * h;
+        }
+        bytes.resize(4 * padded, 0);
+        Ok(Self {
+            side,
+            count,
+            bytes,
+            descriptors,
+        })
+    }
+}
+
 /// A scene as a graphics processor has it. It is told by the document alone.
 pub struct GpuScene {
     scene: Scene,
@@ -225,6 +294,8 @@ pub struct GpuScene {
     solids: Sheet,
     meshes: Sheet,
     patterns: Vec<u8>,
+    bitmaps: BitmapAtlas,
+    bitmap_info: i32,
     from: [i32; 4],
     clear: i32,
     many: [i32; 3],
@@ -278,16 +349,37 @@ impl GpuScene {
             return Err("WebGL optics does not gather the light of clear bodies (shadow.caustics); use the CPU tracer".into());
         }
         scene.moment(seconds, &mut places.0);
-        Ok(Self::write(scene, width, height, samples))
+        Self::write(scene, width, height, samples)
     }
 
-    fn write(scene: Scene, width: u32, height: u32, samples: u32) -> Self {
+    fn write(scene: Scene, width: u32, height: u32, samples: u32) -> Result<Self, String> {
         let (mut solids, mut meshes) = (Sheet::default(), Sheet::default());
         // The texels of the skins, a layer for each: a texture that two materials wear the same way is one.
         let mut worn: Vec<*const Texels> = Vec::new();
         let mut patterns = Vec::new();
+        let mut bitmap_sources: Vec<&Arc<Texels>> = Vec::new();
+        for skin in &scene.skins {
+            for t in [&skin.base, &skin.emissive, &skin.roughness, &skin.metallic]
+                .into_iter()
+                .filter_map(Option::as_ref)
+                .chain(skin.relief.as_ref().map(|(t, _)| t))
+                .filter(|t| t.is_bitmap())
+            {
+                if !bitmap_sources.iter().any(|a| Arc::ptr_eq(a, t)) {
+                    bitmap_sources.push(t);
+                }
+            }
+        }
+        let bitmaps = BitmapAtlas::pack(&bitmap_sources, MAX_BITMAP_SIDE)?;
         let mut layer = |t: Option<&Arc<Texels>>| {
             let Some(t) = t else { return -1. };
+            if t.is_bitmap() {
+                let i = bitmap_sources
+                    .iter()
+                    .position(|a| Arc::ptr_eq(a, t))
+                    .expect("bitmap in atlas");
+                return (BITMAP_TAG + i) as f64;
+            }
             let at = Arc::as_ptr(t);
             let found = worn.iter().position(|&w| w == at);
             found.unwrap_or_else(|| {
@@ -298,7 +390,11 @@ impl GpuScene {
         };
         let mut matters: Vec<(Surface, u32)> = Vec::new();
         let mut said = Vec::new();
-        let mut cut: Vec<(Geometry, usize)> = Vec::new();
+        // Mesh geometry alone is not the identity of a bitmap tangent frame.
+        type Tangents = Arc<Vec<[f64; 4]>>;
+        type PackedMesh = (Geometry, Option<Tangents>, usize);
+        let mut cut: Vec<PackedMesh> = Vec::new();
+        let mut has_frames = false;
         // The shell that a rim is seen on is a shape like the others, and no solid.
         let shells: Vec<_> = (scene.effects.iter())
             .filter_map(|effect| match &effect.kind {
@@ -326,14 +422,36 @@ impl GpuScene {
                     flags |= if on { flag } else { 0 };
                 }
             }
-            let root = o.mesh.as_ref().map_or(0, |mesh| {
-                let known = cut.iter().find(|(kept, _)| kept.shares(mesh));
-                known.map(|&(_, root)| root).unwrap_or_else(|| {
-                    let root = pieces(&mut meshes, mesh);
-                    cut.push((mesh.clone(), root));
+            let tangents = if k < count {
+                o.surface
+                    .skin
+                    .and_then(|i| scene.skins[usize::from(i)].bitmap_tangents.as_ref())
+            } else {
+                None
+            };
+            has_frames |= tangents.is_some();
+            let root = if let Some(mesh) = o.mesh.as_ref() {
+                let known = cut.iter().find(|(kept, frame, _)| {
+                    kept.shares(mesh)
+                        && match (frame.as_ref(), tangents) {
+                            (None, None) => true,
+                            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                            _ => false,
+                        }
+                });
+                if let Some((_, _, root)) = known {
+                    *root
+                } else {
+                    let root = pieces(&mut meshes, mesh, tangents.map(|t| t.as_slice()))?;
+                    cut.push((mesh.clone(), tangents.cloned(), root));
                     root
-                })
-            });
+                }
+            } else {
+                if tangents.is_some() {
+                    return Err("bitmap frame requires an authored mesh".into());
+                }
+                0
+            };
             let (shape, cap) = match o.shape {
                 Shape::Sphere => (0., 0.),
                 Shape::Box => (1., 0.),
@@ -375,12 +493,25 @@ impl GpuScene {
         let turns = !scene.media.is_empty() || matters.iter().any(|(m, _)| m.metal > 0.);
         let through = layers(&mut solids, &scene, turns);
         let places = placed(&mut solids, &scene, [width, height]);
+        let bitmap_info = solids.take(bitmaps.descriptors.len());
+        for (i, &row) in bitmaps.descriptors.iter().enumerate() {
+            solids.put(bitmap_info + i, row);
+        }
         let mut defines = format!("#define RA_FACETS {}\n", scene.facets);
         let has = |shape: Shape| scene.objects.iter().any(|o| o.shape == shape);
         for (name, on) in [
             ("RA_MESHES", has(Shape::Mesh)),
             ("RA_ARROWS", has(Shape::Arrow)),
-            ("RA_PATTERNS", !patterns.is_empty()),
+            (
+                "RA_PATTERNS",
+                !patterns.is_empty() || !bitmaps.bytes.is_empty(),
+            ),
+            ("RA_BITMAPS", !bitmaps.bytes.is_empty()),
+            ("RA_BITMAP_FRAMES", has_frames),
+            (
+                "RA_BITMAP_ONLY",
+                patterns.is_empty() && !bitmaps.bytes.is_empty(),
+            ),
             ("RA_CLEAR", !scene.media.is_empty()),
             ("RA_SKY", !matches!(scene.air.sky, Sky::Plain(_))),
             ("RA_FOG", scene.air.fog.is_some()),
@@ -397,7 +528,11 @@ impl GpuScene {
                 writeln!(defines, "#define {name}").expect("a string");
             }
         }
-        Self {
+        // All triangle/frame pointers travel as exact single-precision integers.
+        if meshes.len() > (1usize << 24) {
+            return Err("WebGL mesh/frame address budget exceeded".into());
+        }
+        Ok(Self {
             width,
             height,
             samples,
@@ -410,8 +545,15 @@ impl GpuScene {
             solids: solids.whole(),
             meshes: meshes.whole(),
             patterns,
+            bitmaps,
+            bitmap_info: bitmap_info as i32,
             scene,
-        }
+        })
+    }
+
+    /// Whether this scene needs explicit authored bitmap tangent frames.
+    pub fn uses_bitmap_frames(&self) -> bool {
+        self.defines.contains("#define RA_BITMAP_FRAMES\n")
     }
 
     /// Authored fields that are not drawn: those of [`crate::unrendered`].
@@ -632,6 +774,16 @@ impl GpuScene {
             };
             send("raPatterns", layers);
         }
+        if !self.bitmaps.bytes.is_empty() {
+            send(
+                "raBitmaps",
+                Texture::Layers {
+                    side: self.bitmaps.side as u32,
+                    count: self.bitmaps.count as u32,
+                    data: &self.bitmaps.bytes,
+                },
+            );
+        }
     }
 
     pub fn uniforms(&self, mut send: impl FnMut(&'static str, Uniform<'_>)) {
@@ -639,6 +791,9 @@ impl GpuScene {
         let (s, c) = (&self.scene, &self.scene.camera);
         let triple = |v: V| Vec3(v.as_vec3().to_array());
         send("raFrom", Ints(&self.from));
+        if !self.bitmaps.bytes.is_empty() {
+            send("raBitmapInfo", Int(self.bitmap_info));
+        }
         send("raMany", Ints(&self.many));
         // The one lamp that casts shadows, if there is one.
         let shades = |l: &Light| matches!(l, Light::Directional { shade: Some(_), .. });
@@ -760,8 +915,13 @@ impl Around<'_> {
 }
 
 /// The triangles of a mesh, in the order of the leaves of its tree: where that starts.
-fn pieces(out: &mut Sheet, mesh: &Geometry) -> usize {
+fn pieces(
+    out: &mut Sheet,
+    mesh: &Geometry,
+    tangents: Option<&[[f64; 4]]>,
+) -> Result<usize, String> {
     let (nodes, order) = mesh.tree(DEEP);
+    let mut unqualified = false;
     let leaf = |out: &mut Sheet, items: &[u32]| {
         let first = out.take(PIECE * items.len());
         for (k, &item) in items.iter().enumerate() {
@@ -772,10 +932,32 @@ fn pieces(out: &mut Sheet, mesh: &Geometry) -> usize {
                 out.row(at + 3 + e, normals[e], wraps[3 + e]);
                 out.row(at + 6 + e, paint[e], 0.);
             }
+            if let Some(t) = tangents
+                && !unqualified
+            {
+                if let Some(frames) = mesh.bitmap_gpu_frames(item, t) {
+                    // Only the otherwise-unused W of the first vertex colour changes;
+                    // preserve the 9-texel main triangle stride and BVH leaf links.
+                    let pointer = out.take(9);
+                    out.row(at + 6, paint[0], pointer as f64);
+                    for (corner, frame) in frames.into_iter().enumerate() {
+                        for (column, v) in frame.into_iter().enumerate() {
+                            out.row(pointer + 3 * corner + column, v, 0.);
+                        }
+                    }
+                } else {
+                    unqualified = true;
+                }
+            }
         }
         first
     };
-    out.tree(&nodes, leaf, &order)
+    let root = out.tree(&nodes, leaf, &order);
+    if unqualified {
+        Err("WebGL bitmap frame lacks single-precision certificate; use the CPU tracer".into())
+    } else {
+        Ok(root)
+    }
 }
 
 /// What a surface says, and how its solids are flagged for it.
@@ -810,6 +992,10 @@ fn matter(
         (PAINTED, painted),
         (ACROSS, textured && across.is_some()),
         (CHARTED, textured && across.is_none()),
+        (
+            BITMAP_FRAMED,
+            skin.is_some_and(|s| s.bitmap_tangents.is_some()),
+        ),
     ]);
     let flags = of(&[
         (BOTH, m.two_sided),
@@ -1232,6 +1418,146 @@ mod tests {
                 met += through.len();
             }
             assert!(met > 300, "{met}");
+        }
+    }
+
+    #[test]
+    fn native_bitmap_atlas_preserves_rectangles_channels_and_cross_page_addresses() {
+        use crate::texture::Usage;
+        let a = Arc::new(Texels::bitmap(
+            3,
+            2,
+            (0..6).map(|k| [k, 20 + k, 40 + k, 255]).collect(),
+            Usage::Color,
+            crate::texture::Sampler::NearestRepeat,
+        ));
+        let b = Arc::new(Texels::bitmap(
+            2,
+            3,
+            (0..6).map(|k| [60 + k, 80 + k, 100 + k, 255]).collect(),
+            Usage::Data,
+            crate::texture::Sampler::NearestRepeat,
+        ));
+        // Same packing function as production, deliberately tiny pages to exercise crossings.
+        let atlas = BitmapAtlas::pack(&[&a, &b], 2).unwrap();
+        assert_eq!((atlas.side, atlas.count, atlas.bytes.len()), (2, 3, 48));
+        assert_eq!(
+            atlas.descriptors,
+            vec![
+                [3., 2., 0., 0.],
+                [0., 0., 0., 0.],
+                [2., 3., 1., 2.],
+                [1., 0., 0., 0.]
+            ]
+        );
+        assert_eq!(&atlas.bytes[..24], a.bytes().as_flattened());
+        assert_eq!(&atlas.bytes[24..], b.bytes().as_flattened());
+        let oracle = |image: usize, u: f64, v: f64| {
+            let d = atlas.descriptors[2 * image].map(|x| x as usize);
+            let xy = [
+                ((u - u.floor()) * d[0] as f64) as usize,
+                ((v - v.floor()) * d[1] as f64) as usize,
+            ];
+            let i = d[3] + xy[1] * d[0] + xy[0];
+            let page = d[2] + i / (atlas.side * atlas.side);
+            let k = i % (atlas.side * atlas.side);
+            let at = 4 * (page * atlas.side * atlas.side + k);
+            &atlas.bytes[at..at + 4]
+        };
+        for (i, t) in [&a, &b].into_iter().enumerate() {
+            let dims = t.bitmap_descriptor();
+            for y in 0..dims[1] {
+                for x in 0..dims[0] {
+                    let u = (x as f64 + 0.5) / dims[0] as f64;
+                    let v = (y as f64 + 0.5) / dims[1] as f64;
+                    assert_eq!(oracle(i, u, v), &t.bytes()[y * dims[0] + x]);
+                    assert_eq!(oracle(i, u - 2., v + 1.), oracle(i, u, v));
+                }
+            }
+        }
+        let production = BitmapAtlas::pack(&[&a, &b], MAX_BITMAP_SIDE).unwrap();
+        assert_eq!((production.side, production.count), (4, 1));
+        assert_eq!(&production.bytes[..48], &atlas.bytes[..]);
+        assert!(production.bytes[48..].iter().all(|&b| b == 0));
+    }
+
+    #[test]
+    fn native_bitmap_linear_taps_wrap_in_each_rectangle_across_pages() {
+        use crate::texture::{Sampler, Usage};
+        let colour = Arc::new(Texels::bitmap(
+            3,
+            2,
+            vec![
+                [0, 0, 0, 255],
+                [255, 255, 255, 255],
+                [32, 64, 128, 255],
+                [255, 0, 0, 255],
+                [0, 255, 0, 255],
+                [0, 0, 255, 255],
+            ],
+            Usage::Color,
+            Sampler::LinearRepeat,
+        ));
+        let data = Arc::new(Texels::bitmap(
+            2,
+            3,
+            (0..6).map(|k| [20 + k, 60 + k, 100 + k, 255]).collect(),
+            Usage::Data,
+            Sampler::LinearRepeat,
+        ));
+        let atlas = BitmapAtlas::pack(&[&colour, &data], 2).unwrap();
+        assert_eq!(
+            atlas.descriptors,
+            vec![
+                [3., 2., 0., 0.],
+                [0., 1., 0., 0.],
+                [2., 3., 1., 2.],
+                [1., 1., 0., 0.]
+            ]
+        );
+        let expected = |image: usize, u: f64, v: f64| {
+            let d = atlas.descriptors[2 * image].map(|x| x as usize);
+            let tap = |x: isize, y: isize| {
+                let x = x.rem_euclid(d[0] as isize) as usize;
+                let y = y.rem_euclid(d[1] as isize) as usize;
+                let offset = d[3] + y * d[0] + x;
+                let page = d[2] + offset / (atlas.side * atlas.side);
+                let k = offset % (atlas.side * atlas.side);
+                let i = 4 * (page * atlas.side * atlas.side + k);
+                let v = |byte: u8| {
+                    let x = f64::from(byte) / 255.;
+                    if image != 0 {
+                        x
+                    } else if x <= 0.04045 {
+                        x / 12.92
+                    } else {
+                        ((x + 0.055) / 1.055).powf(2.4)
+                    }
+                };
+                V::new(
+                    v(atlas.bytes[i]),
+                    v(atlas.bytes[i + 1]),
+                    v(atlas.bytes[i + 2]),
+                )
+            };
+            let x = (u - u.floor()) * d[0] as f64 - 0.5;
+            let y = (v - v.floor()) * d[1] as f64 - 0.5;
+            let x0 = x.floor() as isize;
+            let y0 = y.floor() as isize;
+            let fx = x - x.floor();
+            let fy = y - y.floor();
+            // Independently weighted four samples, including the opposite image seam.
+            tap(x0, y0) * (1. - fx) * (1. - fy)
+                + tap(x0 + 1, y0) * fx * (1. - fy)
+                + tap(x0, y0 + 1) * (1. - fx) * fy
+                + tap(x0 + 1, y0 + 1) * fx * fy
+        };
+        for (i, t) in [&colour, &data].into_iter().enumerate() {
+            for u in [-1., -0.1, 0., 0.1, 0.5, 0.9, 1., 2.] {
+                for v in [-1.25, 0., 0.25, 0.5, 0.75, 1.] {
+                    assert!((expected(i, u, v) - t.at(u, v).0).length() < 1e-12);
+                }
+            }
         }
     }
 

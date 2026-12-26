@@ -51,14 +51,14 @@ struct View {
 }
 
 // A thing in the world: the rows that put it there, now and in the frame before; what it is, how much larger it makes things,
-// and what it is made of.
+// and what it is made of; and, if it bends, where its bones are told among the things, behind all that stand there.
 struct Thing {
   now: mat3x4<f32>,
   before: mat3x4<f32>,
   mesh: u32,
   scale: f32,
   matter: u32,
-  spare: u32,
+  bones: u32,
 }
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -75,6 +75,10 @@ const STEADY = 32u;
 const KNOWN = 64u;
 const BOUNCED = 128u;
 const WHOLE = 256u;
+
+// Whether a program knows of pictures: a drawing that has no room for any has programs that were made without. What a program could have to do takes
+// its time on some graphics processors, whether it ever has to or not.
+override PICTURES: bool = true;
 
 fn number(at: u32) -> f32 {
   return bitcast<f32>(words[at]);
@@ -124,6 +128,8 @@ fn turned(rows: mat3x4<f32>, v: vec3<f32>) -> vec3<f32> {
   return vec4<f32>(v, 0.0) * rows;
 }
 
+// Whether it is told which way a cluster's picture goes at each vertex.
+const LAID_SO = 1u << 30u;
 // A cluster that is drawn: the corner of its box, in steps of the grid; in how many bits it is told, and where its corners and
 // its places are; of which thing it is, and which cluster of its surface.
 struct Drawn {
@@ -171,8 +177,129 @@ fn place_of(it: Drawn, vertex: u32) -> vec3<f32> {
   let high = words[at + 1u];
   return it.low + vec3<f32>(vec3<u32>(some(low, high, 0u, bits.x), some(low, high, bits.x, bits.y), some(low, high, bits.x + bits.y, bits.z)));
 }
-fn looks_of(it: Drawn) -> u32 {
+// Where it is told what carries the vertices of a cluster that bends: three words for each, four bones and how much of it each of them carries.
+const BENT = 1u << 31u;
+fn skins_of(it: Drawn) -> u32 {
   return it.places + (vertices_of(it.how) << ((it.how >> 29u) & 1u));
+}
+fn looks_of(it: Drawn) -> u32 {
+  return skins_of(it) + select(0u, 3u * vertices_of(it.how), (it.how & BENT) != 0u);
+}
+
+// Bones are told as things are: where each carries what is at rest, in steps of the grid of its surface, now and in the frame before. Before
+// the first of them it is told where all is that they carry: a ball around it in the world, and the middle of a box and half of it along
+// the axes of the surface.
+fn bone(k: u32, then_: bool) -> mat3x4<f32> {
+  if (then_) {
+    return things[k].before;
+  }
+  return things[k].now;
+}
+// What all bones of a vertex do with it together. Of most vertices the first one carries all.
+fn carrying(it: Drawn, vertex: u32, base: u32, then_: bool) -> mat3x4<f32> {
+  let at = skins_of(it) + 3u * vertex;
+  let a = words[at];
+  let share = unpack4x8unorm(words[at + 2u]);
+  var rows = bone(base + 1u + (a & 0xffffu), then_);
+  if (share.y > 0.0) {
+    rows = rows * share.x + bone(base + 1u + (a >> 16u), then_) * share.y;
+    if (share.z > 0.0) {
+      let b = words[at + 1u];
+      rows += bone(base + 1u + (b & 0xffffu), then_) * share.z;
+      if (share.w > 0.0) {
+        rows += bone(base + 1u + (b >> 16u), then_) * share.w;
+      }
+    }
+  }
+  return rows;
+}
+// What a normal becomes where places become this: it goes with the planes that it is across, not with the ways along them.
+fn across_of(rows: mat3x4<f32>) -> mat3x3<f32> {
+  let x = vec3<f32>(rows[0].x, rows[1].x, rows[2].x);
+  let y = vec3<f32>(rows[0].y, rows[1].y, rows[2].y);
+  let z = vec3<f32>(rows[0].z, rows[1].z, rows[2].z);
+  return mat3x3<f32>(cross(y, z), cross(z, x), cross(x, y));
+}
+// Whether a program knows of what bends: a drawing that has nothing of it has programs that were made without.
+override BENDS: bool = true;
+// Which bones a cluster hangs on: none, if it does not bend, or if nobody says where they are.
+fn bones_of(it: Drawn) -> u32 {
+  if (!BENDS || (it.how & BENT) == 0u) {
+    return 0u;
+  }
+  return things[it.thing].bones;
+}
+// Where a vertex is in steps of the grid, as its bones have it.
+fn carried(it: Drawn, vertex: u32) -> vec3<f32> {
+  let place = place_of(it, vertex);
+  let base = bones_of(it);
+  if (base == 0u) {
+    return place;
+  }
+  return vec4<f32>(place, 1.0) * carrying(it, vertex, base, false);
+}
+
+// A box along the axes of a surface.
+struct Box {
+  center: vec3<f32>,
+  half: vec3<f32>,
+}
+// Where all of a thing is, and where a cluster of it is: within all that the boxes become that each bone carries.
+fn box_of(thing: u32, mesh: Mesh, then_: bool) -> Box {
+  let base = things[thing].bones;
+  if (base == 0u) {
+    return Box(mesh.center, mesh.half);
+  }
+  let told = bone(base, then_);
+  return Box(told[1].xyz, told[2].xyz);
+}
+// Where a cluster that bends says how many bones it hangs on, and with the highest bit that each of its triangles is seen as it is, flat; and then what
+// each of them carries.
+fn hanging(it: Drawn, mesh: Mesh) -> u32 {
+  let many = vertices_of(it.how);
+  return looks_of(it) + (many << select(0u, 1u, mesh.uv_step > 0.0)) + select(0u, (many + 1u) / 2u, (it.how & LAID_SO) != 0u);
+}
+fn box_of_cluster(it: Drawn, mesh: Mesh, at: u32, then_: bool) -> Box {
+  let base = bones_of(it);
+  if (base == 0u) {
+    return Box(triple(at), triple(at + 4u));
+  }
+  let from_ = hanging(it, mesh);
+  var low = vec3<f32>(1e30);
+  var high = vec3<f32>(-1e30);
+  for (var k = 0u; k < (words[from_] & 0xffffu); k++) {
+    let own = from_ + 1u + 7u * k;
+    let rows = bone(base + 1u + words[own], then_);
+    let center = vec4<f32>(triple(own + 1u), mesh.step) * rows;
+    let half = triple(own + 4u);
+    let wide = vec3<f32>(dot(abs(rows[0].xyz), half), dot(abs(rows[1].xyz), half), dot(abs(rows[2].xyz), half)) + 0.01 * mesh.step;
+    low = min(low, center - wide);
+    high = max(high, center + wide);
+  }
+  return Box(0.5 * (low + high), 0.5 * (high - low));
+}
+// A vertex of a cluster: where it is now and where it was in the frame before, in steps of the grid; and the way out there, as long as it may be.
+struct Vertex {
+  spot: vec3<f32>,
+  was: vec3<f32>,
+  out: vec3<f32>,
+}
+fn vertex_of(it: Drawn, vertex: u32, base: u32, out: vec3<f32>) -> Vertex {
+  let place = place_of(it, vertex);
+  if (base == 0u) {
+    return Vertex(place, place, out);
+  }
+  let now_ = carrying(it, vertex, base, false);
+  return Vertex(vec4<f32>(place, 1.0) * now_, vec4<f32>(place, 1.0) * carrying(it, vertex, base, true), across_of(now_) * out);
+}
+// The ball that it is judged by how far something is: its own, that is told at `at`; or, of what bends, that around all of it, so that
+// all that meets is judged alike.
+fn ball_of(thing: u32, at: u32) -> vec4<f32> {
+  let base = things[thing].bones;
+  if (base != 0u) {
+    return things[base].now[0];
+  }
+  return vec4<f32>(put(things[thing].now, triple(at)), number(at + 3u) * things[thing].scale);
 }
 fn unfolded(code: u32) -> vec3<f32> {
   let p = vec2<f32>(vec2<u32>(code, code >> 11u) & vec2<u32>(2047u)) / 1023.0 - 1.0;

@@ -40,6 +40,8 @@ pub(crate) struct Skin {
     pub metallic: Option<Arc<Texels>>,
     /// Slopes, and how much of them is taken.
     pub relief: Option<(Arc<Texels>, f64)>,
+    /// Explicit glTF tangent frames; absent on procedural relief.
+    pub bitmap_tangents: Option<Arc<Vec<[f64; 4]>>>,
     /// Tiles a metre along the axes of the object, in place of its texture coordinates.
     pub triplanar: Option<f64>,
     pub vertex_colors: bool,
@@ -80,6 +82,18 @@ impl Skin {
     }
     /// The surface of a node at a place, seen along `d`. Nothing where a texture leaves a hole.
     pub fn seen(&self, object: &Object, c: &Contact, point: V, d: V) -> Option<Seen> {
+        self.seen_with_base(object, c, point, d, None)
+    }
+    /// The checked primary mip path provides the exact sampled base colour.
+    /// Other slots and all ordinary material lookups retain their old logic.
+    pub(crate) fn seen_with_base(
+        &self,
+        object: &Object,
+        c: &Contact,
+        point: V,
+        d: V,
+        base: Option<(V, f64)>,
+    ) -> Option<Seen> {
         let mut m = object.surface;
         let back = d.dot(c.outward) > 0.;
         let smooth = if back { -c.shading } else { c.shading };
@@ -107,7 +121,7 @@ impl Skin {
             _ => (V::ONE, 1.),
         };
         let mut alpha = m.opacity;
-        if let Some((rgb, a)) = self.base.as_ref().map(read) {
+        if let Some((rgb, a)) = base.or_else(|| self.base.as_ref().map(read)) {
             m.color *= rgb;
             alpha *= a;
         }
@@ -129,43 +143,66 @@ impl Skin {
         if let Some(t) = &self.emissive {
             m.emission *= read(t).0;
         }
-        let shading = self.relief.as_ref().map_or(smooth, |(t, strength)| {
-            let slopes = |t: (V, f64)| {
-                let n = t.0 * 2. - 1.;
-                V::new(n.x * strength, n.y * strength, n.z)
+        let shading = if let Some(tangents) = &self.bitmap_tangents {
+            // The profile requires a certified non-singular authored glTF frame, uniform scale,
+            // UV0 and an opaque front side. No normal generation or derivative approximation.
+            let bitmap = || {
+                let (t, strength) = self.relief.as_ref()?;
+                let uv = chart.as_ref()?.uv;
+                let frame =
+                    object
+                        .mesh
+                        .as_ref()?
+                        .bitmap_frame(c.patch, tangents, object.rotation)?;
+                let n = t.at(uv.x, uv.y).0 * 2. - 1.;
+                let side = if back { -1. } else { 1. };
+                let tangent = frame[0] * (n.x * strength);
+                let bitangent = frame[1] * (n.y * strength);
+                (side * (tangent + bitangent + frame[2] * n.z)).try_normalize()
             };
-            match (&across, &chart) {
-                (Some((p, n, w)), _) => {
-                    // The slopes of each projection over the normal that it is of ("whiteout").
-                    let (x, y, z) = (
-                        slopes(t.at(p.z, p.y)),
-                        slopes(t.at(p.x, p.z)),
-                        slopes(t.at(p.x, p.y)),
-                    );
-                    let x = V::new(x.x + n.z, x.y + n.y, x.z.abs() * n.x);
-                    let y = V::new(y.x + n.x, y.y + n.z, y.z.abs() * n.y);
-                    let z = V::new(z.x + n.x, z.y + n.y, z.z.abs() * n.z);
-                    let sum = V::new(x.z, x.y, x.x) * w.x + V::new(y.x, y.z, y.y) * w.y + z * w.z;
-                    let turned = object.turned(sum.normalize_or_zero());
-                    if back { -turned } else { turned }
-                }
-                (_, Some(chart)) => {
-                    // Along the texture, across the normal: the longer of the two is of length one.
-                    let flat = |v: V| v - smooth * v.dot(smooth);
-                    let (du, dv) = (flat(chart.du), flat(chart.dv));
-                    let long = du.length_squared().max(dv.length_squared()).sqrt();
-                    if long == 0. {
-                        return smooth;
+            // Only alpha admission may remove the face. The other sampled
+            // material properties remain valid if its normal cannot be made.
+            bitmap().unwrap_or(smooth)
+        } else {
+            self.relief.as_ref().map_or(smooth, |(t, strength)| {
+                let slopes = |t: (V, f64)| {
+                    let n = t.0 * 2. - 1.;
+                    V::new(n.x * strength, n.y * strength, n.z)
+                };
+                match (&across, &chart) {
+                    (Some((p, n, w)), _) => {
+                        // The slopes of each projection over the normal that it is of ("whiteout").
+                        let (x, y, z) = (
+                            slopes(t.at(p.z, p.y)),
+                            slopes(t.at(p.x, p.z)),
+                            slopes(t.at(p.x, p.y)),
+                        );
+                        let x = V::new(x.x + n.z, x.y + n.y, x.z.abs() * n.x);
+                        let y = V::new(y.x + n.x, y.y + n.z, y.z.abs() * n.y);
+                        let z = V::new(z.x + n.x, z.y + n.y, z.z.abs() * n.z);
+                        let sum =
+                            V::new(x.z, x.y, x.x) * w.x + V::new(y.x, y.z, y.y) * w.y + z * w.z;
+                        let turned = object.turned(sum.normalize_or_zero());
+                        if back { -turned } else { turned }
                     }
-                    let n = slopes(t.at(chart.uv.x, chart.uv.y));
-                    let side = if back { -1. } else { 1. };
-                    ((du * n.x + dv * n.y) * (side / long) + smooth * n.z)
-                        .try_normalize()
-                        .unwrap_or(smooth)
+                    (_, Some(chart)) => {
+                        // Along the texture, across the normal: the longer of the two is of length one.
+                        let flat = |v: V| v - smooth * v.dot(smooth);
+                        let (du, dv) = (flat(chart.du), flat(chart.dv));
+                        let long = du.length_squared().max(dv.length_squared()).sqrt();
+                        if long == 0. {
+                            return smooth;
+                        }
+                        let n = slopes(t.at(chart.uv.x, chart.uv.y));
+                        let side = if back { -1. } else { 1. };
+                        ((du * n.x + dv * n.y) * (side / long) + smooth * n.z)
+                            .try_normalize()
+                            .unwrap_or(smooth)
+                    }
+                    _ => smooth,
                 }
-                _ => smooth,
-            }
-        });
+            })
+        };
         Some(Seen {
             surface: m,
             shading,
@@ -369,6 +406,7 @@ impl Surface {
                 roughness: take("roughnessTexture"),
                 metallic: take("metallicTexture"),
                 relief: take("normalTexture").map(|t| (t, m["normalScale"].as_f64().unwrap_or(1.))),
+                bitmap_tangents: None,
                 triplanar: triplanar.then(|| m["mappingScale"].as_f64().unwrap_or(1.)),
                 vertex_colors,
                 cutoff,

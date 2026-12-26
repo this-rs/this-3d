@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: 'Some of: contract pass country lattice liquid light picture scene sight sand levels figure load billion engines room plots, or cost, or glow, or windows, or cook; all of the first if left out'
+        description: 'Some of: contract pass country lattice liquid light picture scene sight sand levels figure load billion engines room plots crowd, or cost, or glow, or windows, or cook; all of the first if left out'
         default: ''
 permissions:
   contents: read
@@ -158,9 +158,19 @@ jobs:
         if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'plots')) }}
         run: |
           cargo run --release --locked --quiet -p this-3d-clusters --example plots -- experiments/engines/plots
+          (cd web && node scripts/glb-pictures-browser.mjs --gpu)
           cd experiments/engines
           npm ci --ignore-scripts
           node plots.mjs --gpu
+      - name: A hundred figures that hang on bones and walk, in this engine and in three others
+        if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'crowd')) }}
+        run: |
+          cargo run --release --locked --quiet -p this-3d-clusters --example figure -- experiments/engines/crowd
+          cargo run --release --locked --quiet -p this-3d-clusters --example levels -- experiments/engines/crowd figure
+          cd experiments/engines
+          npm ci --ignore-scripts
+          node crowd.mjs --gpu --parts
+          node crowd.mjs --gpu --only=this-3d
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'load')) }}
         with:

@@ -31,8 +31,12 @@ pub(crate) use material::{Layers, Seen};
 pub(crate) use mesh::{Geometry, MeshCache, Patch};
 #[path = "static_assets.rs"]
 mod static_assets;
+#[path = "static_texture_budget.rs"]
+mod static_texture_budget;
 #[path = "unrendered.rs"]
 mod unrendered;
+#[cfg(not(target_arch = "wasm32"))]
+pub use static_assets::{PreparedCpuHighDetailAssets, PreparedCpuMipAssets};
 pub use static_assets::{PreparedStaticAssets, StaticAsset};
 
 /// Traceable objects: every node (256) or, for an instanced node, each of its
@@ -321,7 +325,45 @@ impl Object {
             )?;
             budget.admit(asset)?;
             // Where the scene says nothing of it, it wears what its own file says.
-            let used = *surface.get_or_insert(budget.cooked[usize::from(asset.colors)]);
+            let used = if let Some(bitmap) = &asset.bitmap {
+                check(
+                    surface.is_none(),
+                    "bitmap asset does not support a scene material override",
+                )?;
+                let mut m = budget.cooked[usize::from(asset.colors)];
+                m.metal = bitmap.metallic;
+                m.roughness = bitmap.roughness;
+                check(
+                    bitmap.normal.is_none()
+                        || (world.scale.x > 0.
+                            && world.scale.x == world.scale.y
+                            && world.scale.x == world.scale.z),
+                    "bitmap normal frame requires uniform positive scale",
+                )?;
+                let skin = material::Skin {
+                    base: Some(bitmap.base.clone()),
+                    emissive: None,
+                    roughness: bitmap.metallic_roughness.clone(),
+                    metallic: bitmap.metallic_roughness.clone(),
+                    relief: bitmap
+                        .normal
+                        .as_ref()
+                        .map(|t| (t.clone(), bitmap.normal_scale)),
+                    bitmap_tangents: bitmap.tangents.clone(),
+                    triplanar: None,
+                    vertex_colors: asset.colors,
+                    cutoff: 0.,
+                    fades: false,
+                    layers: material::Layers::NONE,
+                };
+                m.skin = Some(u16::try_from(budget.skins.len()).map_err(|_| "skin limit")?);
+                m.textured = true;
+                budget.skins.push(skin);
+                surface = Some(m);
+                m
+            } else {
+                *surface.get_or_insert(budget.cooked[usize::from(asset.colors)])
+            };
             check(
                 asset.uvs || !used.textured || used.triplanar,
                 "a textured material needs an asset that has texture coordinates",
@@ -466,6 +508,7 @@ struct Budget<'a> {
     shown: [usize; 3],
     /// The material that the cooker gives to every slot, and the same over colours of its own.
     cooked: [Surface; 2],
+    skins: &'a mut Vec<material::Skin>,
 }
 impl Budget<'_> {
     fn admit(&mut self, asset: &static_assets::Entry) -> Result<()> {
@@ -719,6 +762,11 @@ pub(crate) struct Scene {
     pub unrendered: Vec<String>,
     /// Facets of a rough clear body that each sample looks through.
     pub facets: u32,
+    /// Direct surface-emission integration quality; zero is the historical path.
+    pub direct_emissive_samples: u32,
+    /// Some: integrate each admitted rectangular emitter once, by area.
+    /// None: preserve the hemisphere estimator (or zero-quality legacy).
+    pub direct_emissive_planes: Option<Vec<usize>>,
     /// Where in each pixel the centre ray goes, from its middle.
     pub aside: [f64; 2],
     /// The light that clear bodies bend, followed once it is asked for.
@@ -818,6 +866,7 @@ impl Scene {
             assets,
             shown: [0; 3],
             cooked,
+            skins: &mut skins,
         };
         // Where each node is, whether it shows, and what it draws, without its instances: what effects are attached to.
         let mut hosts = BTreeMap::new();
@@ -883,6 +932,8 @@ impl Scene {
             crossed: Crossed::default(),
             post,
             facets: crate::facets::FACETS,
+            direct_emissive_samples: 0,
+            direct_emissive_planes: None,
             aside: [0.; 2],
             beams: OnceLock::new(),
             beams_across: crate::caustics::ACROSS,

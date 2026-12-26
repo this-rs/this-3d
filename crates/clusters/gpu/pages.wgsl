@@ -53,6 +53,9 @@ struct Tally {
 fn lamp_word(at: u32) -> u32 {
   return atomicLoad(&lamps[at]);
 }
+fn lamp_four(at: u32) -> vec4<u32> {
+  return vec4<u32>(lamp_word(at), lamp_word(at + 1u), lamp_word(at + 2u), lamp_word(at + 3u));
+}
 
 // All that a frame begins with.
 @compute @workgroup_size(256)
@@ -105,8 +108,9 @@ fn stir_in(level: u32, span: vec4<i32>) {
     }
   }
 }
+// Whether it is where it was; and of what bends, whether its bones are, which is told with the box around it.
 fn stands(own: Thing) -> bool {
-  return all(own.now[0] == own.before[0]) && all(own.now[1] == own.before[1]) && all(own.now[2] == own.before[2]);
+  return all(own.now[0] == own.before[0]) && all(own.now[1] == own.before[1]) && all(own.now[2] == own.before[2]) && (own.bones == 0u || things[own.bones].now[1].w == 0.0);
 }
 @compute @workgroup_size(64)
 fn stir(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -119,8 +123,10 @@ fn stir(@builtin(global_invocation_id) id: vec3<u32>) {
   }
   let mesh = mesh_of(own.mesh);
   let sun = the_sun();
-  stir_in(id.y, reach(sun, id.y, own.now, mesh.center, mesh.half));
-  stir_in(id.y, reach(sun, id.y, own.before, mesh.center, mesh.half));
+  let now_ = box_of(id.x, mesh, false);
+  let then_ = box_of(id.x, mesh, true);
+  stir_in(id.y, reach(sun, id.y, own.now, now_.center, now_.half));
+  stir_in(id.y, reach(sun, id.y, own.before, then_.center, then_.half));
 }
 
 @compute @workgroup_size(8, 8)
@@ -323,24 +329,29 @@ fn stir_lamps(@builtin(global_invocation_id) id: vec3<u32>) {
     return;
   }
   let mesh = mesh_of(own.mesh);
+  let now_ = box_of(id.x, mesh, false);
+  let then_ = box_of(id.x, mesh, true);
   for (var k = 0u; k < VIEWS_OF_LAMP; k++) {
     let face = k / STEPS_OF_LAMP;
     let level = k % STEPS_OF_LAMP;
-    stir_of_lamp(block_of(id.y), face, level, reach_of_lamp(lamp, face, level, own.now, mesh.center, mesh.half));
-    stir_of_lamp(block_of(id.y), face, level, reach_of_lamp(lamp, face, level, own.before, mesh.center, mesh.half));
+    stir_of_lamp(block_of(id.y), face, level, reach_of_lamp(lamp, face, level, own.now, now_.center, now_.half));
+    stir_of_lamp(block_of(id.y), face, level, reach_of_lamp(lamp, face, level, own.before, then_.center, then_.half));
   }
 }
 
 @compute @workgroup_size(8, 8)
 fn want_lamps(@builtin(global_invocation_id) id: vec3<u32>) {
-  if (any(id.xy >= view.size)) {
+  // All pixels; or, where each looks for one lamp by chance, one of sixteen, and another one each time.
+  let turn = view.count * 7u % 16u;
+  let own_ = select(4u * id.xy + vec2<u32>(turn % 4u, turn / 4u), id.xy, looks_for_all());
+  if (any(own_ >= view.size)) {
     return;
   }
-  let deep = textureLoad(depth, id.xy, 0);
+  let deep = textureLoad(depth, own_, 0);
   if (deep <= 0.0) {
     return;
   }
-  let pixel = vec2<f32>(id.xy) + 0.5;
+  let pixel = vec2<f32>(own_) + 0.5;
   let place = spot_at(pixel, deep);
   let part = part_at(part_of(pixel, deep));
   for (var w = 0u; w * 32u < lamp_count(); w++) {
@@ -397,6 +408,10 @@ fn take_lamps(@builtin(global_invocation_id) id: vec3<u32>) {
       atomicStore(&lamps[block + HELD + row * 32u + x], spot + 1u);
       atomicOr(&lamps[block + FRESH + row], 1u << x);
       atomicAdd(&lamps[block + MANY + STEPS_OF_LAMP * face + level], 1u);
+      atomicAdd(&lamps[block + MANY + VIEWS_OF_LAMP], 1u);
+    } else if (!looks_for_all()) {
+      // Whoever looks at it may only say so again after a while.
+      atomicOr(&lamps[block + ASKED + row], 1u << x);
     }
   }
 }

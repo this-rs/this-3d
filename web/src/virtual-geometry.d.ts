@@ -29,6 +29,11 @@ export interface Clusters {
   readonly center: number[];
   readonly radius: number;
   readonly half: number[];
+  /** How many bones it hangs on, or 0 if it does not bend; and where what each of them carries is at rest, the middle of a box and half of it. */
+  readonly bones: number;
+  readonly boxes: Float32Array;
+  /** The step of the grid that all its places are on, in metres. */
+  readonly step: number;
 }
 /** Refuses, by a `TypeError` that says why, what is no file of clusters, is cut short, or is of another edition. */
 export function readClusters(file: ArrayBuffer | ArrayBufferView): Clusters;
@@ -95,8 +100,8 @@ export interface View extends Seen, Lights {
    */
   bounced?: boolean;
   /**
-   * Whether every pixel says in this frame which pages of pictures it looks at, and not one of sixteen (default false): for whoever waits until
-   * all is there, as to take a picture of it.
+   * Whether nothing is left to chance or to later frames (default false): every pixel looks for the shadow of each lamp, and says which pages of
+   * pictures it looks at. For whoever takes a picture of it.
    */
   whole?: boolean;
   /** Whether the frame before looked at another place altogether (default false): nothing that was seen in it is of use. */
@@ -122,7 +127,17 @@ export interface Thing {
   scale?: number;
   /** Where its matters begin in the list of `make` (default 0). */
   matter?: number;
+  /**
+   * If its surface bends: where each of its bones carries what is at rest, the first three rows of a matrix for each, one after the other, along
+   * the axes of the surface (`carriedBy`). Without them all of it stays at rest. Where they were is known, as it is of `rows`.
+   */
+  bones?: ArrayLike<number>;
 }
+/**
+ * The `bones` of a thing: `nodes` are the matrices of where its bones are, column after column, and `offsets` those that lead from the surface at rest
+ * to each of them, in the order of the file (the command that cuts a GLB into clusters tells both, as `bones`). Written to `out`, if it is given.
+ */
+export function carriedBy(nodes: ArrayLike<ArrayLike<number>>, offsets: ReadonlyArray<ArrayLike<number>>, out?: Float32Array): Float32Array;
 /**
  * As the material of a scene; and with a `picture`, one of those that the drawing was made with by its number, that says by how much of its
  * colour, its roughness and its metal there is at a place, which way the surface leans there and how much light from all around gets to it.
@@ -156,6 +171,11 @@ export interface Picture extends Shelf {
 export interface Pictures {
   readonly pictures: readonly Picture[];
   page(which: number): Promise<Uint8Array> | Uint8Array;
+  /**
+   * If it can: calls back those pages that were asked for and that nobody has begun to read, but for those of which `stays` says that they are still of
+   * use. It returns which ones; what was promised of these never comes, and they may be asked for again.
+   */
+  forget?(stays: (which: number) => boolean): number[];
 }
 /**
  * Pictures out of a file that the command `clusters` wrote: at an address, of which only the parts are read that are looked at, if whoever

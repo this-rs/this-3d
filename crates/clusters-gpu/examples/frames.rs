@@ -111,9 +111,9 @@ fn main() {
             before: thing.get("before").map(numbers),
             scale: thing["scale"].as_f64().unwrap_or(1.) as f32,
             matter: thing["matter"].as_u64().unwrap_or(0) as u32,
+            bones: thing["bones"].as_u64().map(|k| k as u32),
         })
         .collect();
-    drawing.stand(&device, &queue, &things);
     let matters: Vec<Matter> = scene["matters"]
         .as_array()
         .map_or(&[][..], Vec::as_slice)
@@ -190,6 +190,13 @@ fn main() {
     for (k, view) in scene["views"].as_array().expect("views").iter().enumerate() {
         let share = view.get("share").and_then(Value::as_f64).unwrap_or(1.);
         drawing.resize(&device, width, height, share);
+        // Those that bend are held otherwise in each view.
+        let bones: Vec<[f32; 12]> = (view["bones"].as_array())
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .map(numbers)
+            .collect();
+        drawing.stand_so(&device, &queue, &things, &bones);
         let clip = numbers(&view["clip"]);
         let own = View {
             clip,
@@ -205,7 +212,7 @@ fn main() {
                 .get("bounced")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
-            whole: false,
+            whole: view.get("whole").and_then(Value::as_bool).unwrap_or(false),
             cut: view.get("cut").and_then(Value::as_bool).unwrap_or(false),
             show: view.get("show").and_then(Value::as_u64).unwrap_or(0) as u32,
             sun: numbers(&scene["light"]["sun"]),
@@ -237,7 +244,7 @@ fn main() {
                 .position(|&own| own == "pictures, ask");
             drawing.only(1 + asks.expect("a pass that asks"));
             let mut calm = 0;
-            while calm < 12 {
+            while calm < 4 {
                 frames += 1;
                 calm = if draw(&mut drawing, true).pictures[1..] == [0, 0] {
                     calm + 1
@@ -247,7 +254,7 @@ fn main() {
             }
             drawing.only(usize::MAX);
         }
-        let counted = draw(&mut drawing, false);
+        let counted = draw(&mut drawing, own.whole);
         fs::write(
             to.join(format!("{k}.rgba")),
             pixels(&device, &queue, &screen),
@@ -284,7 +291,7 @@ fn main() {
         fs::write(to.join(format!("{k}.drawn")), chosen).expect("a place to write");
         told.push(
             json!({"nodes": counted.nodes, "clusters": counted.clusters, "late": counted.late,
-            "visible": counted.visible, "triangles": counted.triangles, "shadow": counted.shadow, "waiting": counted.waiting, "pictures": counted.pictures, "frames": frames, "short": counted.short}),
+            "visible": counted.visible, "triangles": counted.triangles, "shadow": counted.shadow, "waiting": counted.waiting, "pictures": counted.pictures, "frames": frames, "near": counted.near, "short": counted.short}),
         );
     }
     let told = json!({"name": name, "views": told});

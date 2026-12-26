@@ -51,8 +51,12 @@ fn sides_of(told: u32) -> Sides {
   let bits = vec2<u32>(told, told >> 4u) & vec2<u32>(15u);
   return Sides(bits, vec2<f32>(vec2<u32>(1u) << bits), vec2<u32>(told >> 8u, told >> 10u) & vec2<u32>(3u));
 }
-fn is_dressed(told: u32) -> bool {
+// Whether a matter has a picture; and whether a program has to do with it.
+fn wears(told: u32) -> bool {
   return (told >> 16u) != 0u;
+}
+fn is_dressed(told: u32) -> bool {
+  return PICTURES && wears(told);
 }
 // How many levels have pages of their own.
 fn large_levels(sides: Sides) -> u32 {

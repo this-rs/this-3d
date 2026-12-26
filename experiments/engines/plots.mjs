@@ -21,8 +21,6 @@ const [width, height] = (told('size') ?? (gpu ? '1920x1080' : '480x270')).split(
 const sizes = (told('sizes')?.split(',').map(Number) ?? plot.sizes).slice().sort((a, b) => a - b), many = Number(told('many') ?? 64), apis = [true, false].filter(webgpu => (told('api') ?? (webgpu ? 'webgpu' : 'webgl')) === (webgpu ? 'webgpu' : 'webgl'));
 await build({entryPoints: [resolve(root, 'page.js')], bundle: true, format: 'esm', splitting: true, outdir: resolve(root, 'build'), minify: true, logLevel: 'error'});
 const types = {html: 'text/html', js: 'text/javascript', json: 'application/json', jpg: 'image/jpeg'};
-// What is asked for is in memory: how fast a disk is does not count, for any of them.
-const held = new Map(), whole = path => held.get(path) ?? (held.set(path, readFileSync(path)), held.get(path));
 const server = createServer((req, res) => {
   const {pathname} = new URL(req.url, 'http://127.0.0.1');
   if (req.method === 'POST' && pathname.startsWith('/look/')) {
@@ -37,8 +35,7 @@ const server = createServer((req, res) => {
     const [, from, to] = /^bytes=(\d+)-(\d+)$/.exec(req.headers.range ?? '')?.map(Number) ?? [];
     if (from === undefined) res.writeHead(200, {...head, 'Content-Length': long});
     else res.writeHead(206, {...head, 'Content-Length': Math.min(to + 1, long) - from, 'Content-Range': `bytes ${from}-${Math.min(to + 1, long) - 1}/${long}`});
-    if (path.startsWith(folder)) res.end(from === undefined ? whole(path) : whole(path).subarray(from, to + 1));
-    else createReadStream(path).pipe(res);
+    createReadStream(path, from === undefined ? {} : {start: from, end: to}).pipe(res);
   } catch { res.writeHead(404).end(); }
 });
 await new Promise(done => server.listen(0, '127.0.0.1', done));
@@ -51,7 +48,7 @@ async function ask(what) {
   try {
     await browser.goto(`http://127.0.0.1:${server.address().port}/`);
     const asked = {folder: '/plots/', width, height, many, shown: gpu, ...gpu ? {} : {seconds: 0, through: 2}, ...what};
-    const answer = browser.evaluate(async asked => { while (!window.engines) await new Promise(done => setTimeout(done, 50)); globalThis.TUNE = asked.tune; return window.engines[asked.stream ? 'measureStream' : 'measurePlots'](asked); }, asked);
+    const answer = browser.evaluate(async asked => { while (!window.engines) await new Promise(done => setTimeout(done, 50)); return window.engines.measurePlots(asked); }, asked);
     // One that has no more room may say nothing at all.
     const report = await Promise.race([answer, new Promise((_, no) => { late = setTimeout(() => no(new Error('it said nothing for five minutes')), 300_000); })]);
     if (pictures) { mkdirSync(pictures, {recursive: true}); writeFileSync(resolve(pictures, `${what.engine}-${what.webgpu ? 'webgpu' : 'webgl'}-${what.side ?? 0}.png`), await browser.screenshot()); }
@@ -61,11 +58,20 @@ async function ask(what) {
 let failed = 0;
 const lines = [], line = (name, side, {bytes, whole, ms, without, main, jump, perSecond, failed: why}) => lines.push(why ? `| ${name} | ${side} | ${why} | | | | | |`
   : `| ${name} | ${side} | ${Math.round(bytes / 1e6).toLocaleString('en')} | ${(whole / 1000).toFixed(1)} | ${jump === undefined ? '' : `${Math.round(jump)}`} | ${main === undefined ? '' : main.toFixed(2)} | ${perSecond ?? ''} | ${ms} (${without}) |`);
-const tunes = {own: {room: 1470}, near: {room: 1470, apart: 1 << 14}, far: {room: 1470, apart: 1 << 17}, large: {}};
-for (let round = 0; round < Number(told('rounds') ?? 2); round++) for (const [name, tune] of Object.entries(tunes)) {
-  const report = await ask({stream: true, side: Math.max(...sizes), tune: {...tune, timed: gpu, wait: !gpu}, ...gpu ? {} : {seconds: 3, leaps: 3}});
-  console.log(JSON.stringify({tune: name, round, ...report, lines: undefined}));
-  for (const [k, line] of (report.lines ?? []).entries()) console.log(JSON.stringify({tune: name, leap: k, line}));
+for (let round = 0; round < Number(told('rounds') ?? 1); round++) for (const engine of only) for (const webgpu of engine === 'this-3d' ? [true] : apis) {
+  const bare = await ask({engine, webgpu, side: 0});
+  if (bare.failed) { failed++; console.log(`${engine}: ${bare.failed}`); continue; }
+  for (const side of engine === 'this-3d' ? [Math.max(...sizes)] : sizes) {
+    // Four bytes for each texel of three maps, with a third more for their levels. What does not even go into the memory of the whole
+    // machine is not tried: a browser that ran out of it leaves the next one little.
+    const all = many * 3 * 4 * side * side * 4 / 3, room = machine().memoryGB * 2 ** 30;
+    const own = engine !== 'this-3d' && all > 0.8 * room ? {failed: `${Math.round(all / 1e9)} GB, and the machine has ${Math.round(room / 1e9)}`} : await ask({engine, webgpu, side});
+    console.log(JSON.stringify({engine, webgpu, side, round, without: bare.ms, ...own}));
+    line(bare.name, side, {...own, bytes: own.bytes - bare.bytes, without: bare.ms});
+    // What it has no room for it will have no more room for when it is larger.
+    if (own.failed) { if (engine === 'this-3d') failed++; break; }
+  }
 }
+console.log(`\n| | pictures of so many texels a side | MB of the graphics processor for them | s until all is there | ms after a leap, at the most | ms of the page's own thread, in 95 % of the frames | pictures a second | ms a frame (without them) |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n${lines.join('\n')}`);
 server.close();
 process.exit(failed ? 1 : 0);

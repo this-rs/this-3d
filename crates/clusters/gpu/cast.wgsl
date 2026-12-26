@@ -19,7 +19,8 @@ struct Book {
   held: array<u32, 49152>,
 }
 // A cluster in the light of a page: its geometry, and what takes a step of its grid to the texels of the page, and to how high it is;
-// or, for a lamp, to those texels as often as it is far, and to how far. `kind` has 1 for what has an inside, and 2 for a lamp.
+// or, for a lamp, to those texels as often as it is far, and to how far. `kind` has 1 for what has an inside, 2 for a lamp, and above that
+// which thing it is of.
 struct Cast {
   low: vec3<f32>,
   how: u32,
@@ -34,6 +35,9 @@ struct Cast {
 @group(1) @binding(6) var<storage, read> lamps: array<u32>;
 fn lamp_word(at: u32) -> u32 {
   return lamps[at];
+}
+fn lamp_four(at: u32) -> vec4<u32> {
+  return vec4<u32>(lamp_word(at), lamp_word(at + 1u), lamp_word(at + 2u), lamp_word(at + 3u));
 }
 
 // Of the first number of a pair, the lower bits are the thing, and those above them who looks at it: a level of the sun, or a level of
@@ -92,8 +96,8 @@ fn shows(viewer: Viewer, thing: u32, at: u32, error: f32) -> bool {
   if (viewer.lamp == SUN) {
     return error * scale > texel_of(viewer.level);
   }
-  let to = put(things[thing].now, triple(at)) - lamp_of(viewer.lamp).at;
-  let far = max(length(to) - number(at + 3u) * scale, TOO_NEAR);
+  let ball = ball_of(thing, at);
+  let far = max(distance(ball.xyz, lamp_of(viewer.lamp).at) - ball.w, TOO_NEAR);
   return error * scale * texels_of_lamp(viewer.level) > 2.0 * far;
 }
 
@@ -104,7 +108,8 @@ fn stand_cast(@builtin(global_invocation_id) id: vec3<u32>) {
     return;
   }
   let mesh = mesh_of(things[id.x].mesh);
-  if (is_lit(viewer_of(level), id.x, mesh.center, mesh.half)) {
+  let own = box_of(id.x, mesh, false);
+  if (is_lit(viewer_of(level), id.x, own.center, own.half)) {
     go_on(vec2<u32>(id.x | (level << VIEWS), 0u));
   }
 }
@@ -113,14 +118,18 @@ fn stand_lamps(@builtin(global_invocation_id) id: vec3<u32>) {
   if (id.x >= view.things || id.y >= lamp_count()) {
     return;
   }
-  let mesh = mesh_of(things[id.x].mesh);
   let many = block_of(id.y) + MANY;
+  if (lamps[many + VIEWS_OF_LAMP] == 0u) {
+    return;
+  }
+  let mesh = mesh_of(things[id.x].mesh);
+  let box_ = box_of(id.x, mesh, false);
   for (var k = 0u; k < VIEWS_OF_LAMP; k++) {
     if (lamps[many + k] == 0u) {
       continue;
     }
     let own = LEVELS + VIEWS_OF_LAMP * id.y + k;
-    if (is_lit(viewer_of(own), id.x, mesh.center, mesh.half)) {
+    if (is_lit(viewer_of(own), id.x, box_.center, box_.half)) {
       go_on(vec2<u32>(id.x | (own << VIEWS), 0u));
     }
   }
@@ -132,7 +141,11 @@ fn look_into(item: vec2<u32>, child: u32, alone: bool) {
   let mesh = mesh_of(things[thing].mesh);
   let at = mesh.nodes + (item.y * 8u + child) * 12u;
   // Where a cluster is chosen is said in one place only, further down: here a little more than that is let through.
-  if (!shows(viewer, thing, at + 8u, off_by(mesh.step, words[at + 3u]) * 1.0001) || !is_lit(viewer, thing, triple(at), triple(at + 4u))) {
+  if (!shows(viewer, thing, at + 8u, off_by(mesh.step, words[at + 3u]) * 1.0001)) {
+    return;
+  }
+  // Where a part of what bends is, only its clusters say.
+  if (things[thing].bones == 0u && !is_lit(viewer, thing, triple(at), triple(at + 4u))) {
     return;
   }
   let what = words[at + 7u];
@@ -204,10 +217,11 @@ fn choose_cast(@builtin(global_invocation_id) id: vec3<u32>) {
       }
     }
   }
-  let span = span_for(viewer, thing, triple(at), triple(at + 4u));
   let own = opened(mesh, thing, item.y);
+  let box_ = box_of_cluster(own, mesh, at, false);
+  let span = span_for(viewer, thing, box_.center, box_.half);
   let front = front_for(viewer, thing, mesh.step);
-  let kind = select(0u, 1u, mesh.closed) + select(2u, 0u, viewer.lamp == SUN);
+  let kind = select(0u, 1u, mesh.closed) + select(2u, 0u, viewer.lamp == SUN) + (thing << 2u);
   for (var row = span.y; row <= span.w; row++) {
     for (var k = 0; k < 2; k++) {
       var bits = fresh_in(viewer, span, row, k);

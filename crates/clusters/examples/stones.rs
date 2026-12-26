@@ -1,5 +1,8 @@
-//! The surfaces that a page and the native host are compared on: a bumpy stone; and a hilly ground that is made of two matters, with a
-//! picture for each. `cargo run --release --example stones -- folder`.
+//! The surfaces that a page and the native host are compared on: a bumpy stone; a hilly ground that is made of two matters, with a picture
+//! for each; and an arm that bends. `cargo run --release --example stones -- folder`.
+#[path = "../tests/support/arm.rs"]
+#[allow(dead_code)]
+mod arm;
 #[path = "../tests/support/mod.rs"]
 mod support;
 
@@ -28,6 +31,16 @@ fn main() {
             positions: &positions,
             tangents: &[],
             triangles: &triangles,
+            ..Source::default()
+        },
+    );
+    let (positions, triangles, skins) = arm::arm(48, 160);
+    write(
+        "arm.clus",
+        Source {
+            positions: &positions,
+            triangles: &triangles,
+            skins: &skins,
             ..Source::default()
         },
     );

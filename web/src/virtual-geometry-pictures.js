@@ -15,7 +15,7 @@ const COMING = {least: 512, first: 1024, most: 3072, within: 30};
 /** For how many frames one that came is of use though nobody looks at it; and for how many it hangs at the least: from then on that is taken down first which nobody has looked at for the longest. */
 const KEPT = 24, HANGS = 4;
 /** What share of all that a frame looks at is not there where one sees another place altogether, and until when it is another one; and what part of those that may hang in a frame do where it is not: each takes some of the time that others need. */
-const NEW = 0.3, SAME = 0.02;
+const NEW = 0.3, SAME = 0.02, CALM = 3 / 8;
 /** How much finer than a pixel is wide they are looked at, as a share of it, while there is room for all pages of it, and how much coarser at the most where there is not. */
 const FINEST = Math.fround(0.4), COARSEST = 8;
 /** How many of the squares may be looked at in one frame; how many should be, whenever it is told how fine all is; and when there is room for more. The others are for what comes and what goes. */
@@ -103,7 +103,7 @@ export function isWhole(bytes) {
  * Pages that lie no further apart in a file than so many bytes are read at once, some at a time; and so many reads are on their way at once. A
  * browser has six from one server, and what waits for these with it can not be called back.
  */
-const APART = globalThis.TUNE?.apart ?? 1 << 16, AT_ONCE = globalThis.TUNE?.together ?? 64, READS = globalThis.TUNE?.reads ?? 8;
+const APART = 1 << 17, AT_ONCE = 64, READS = 8;
 /** What is to be read of all files, those parts first that have what was asked for first; how many reads are on their way; and how often a page was asked for. */
 const queue = {runs: [], reads: 0, asks: 0};
 function read() {
@@ -120,7 +120,7 @@ const HAND = `onmessage = async ({data: {id, from, begins, ends}}) => {
   try {
     let bytes;
     if (typeof from === 'string') {
-      const answer = await fetch(from, {cache: 'CACHE', headers: {Range: 'bytes=' + begins + '-' + (ends - 1)}});
+      const answer = await fetch(from, {cache: 'no-store', headers: {Range: 'bytes=' + begins + '-' + (ends - 1)}});
       if (answer.status !== 206) throw new Error(from + ' is not to be had (' + answer.status + ')');
       bytes = await answer.arrayBuffer();
     } else bytes = await from.slice(begins, ends).arrayBuffer();
@@ -135,7 +135,7 @@ function handOf() {
   if (typeof Worker === 'undefined' || typeof document === 'undefined') return null;
   const {waits} = hand;
   try {
-    hand.thread = new Worker(URL.createObjectURL(new Blob([HAND.replace('CACHE', globalThis.TUNE?.cache ?? 'no-store')], {type: 'text/javascript'})));
+    hand.thread = new Worker(URL.createObjectURL(new Blob([HAND], {type: 'text/javascript'})));
     hand.thread.onmessage = ({data: {id, bytes, failed}}) => {
       const {good, bad} = waits.get(id);
       waits.delete(id);
@@ -199,8 +199,7 @@ export async function openPictures(from) {
   }
   async function give(some) {
     try {
-      const asked = performance.now(), begins = some[0].at, bytes = await bytesOf(begins, some.reduce((last, {at, many}) => Math.max(last, at + many), 0));
-      (globalThis.RUNS ??= []).push([some.length, bytes.byteLength, performance.now() - asked]);
+      const begins = some[0].at, bytes = await bytesOf(begins, some.reduce((last, {at, many}) => Math.max(last, at + many), 0));
       for (const {which, at, many, good, bad} of some) {
         const page = at - begins + many <= bytes.byteLength ? new Uint8Array(bytes, at - begins, many) : null;
         if (page && isWhole(page)) good(page);
@@ -237,9 +236,7 @@ const told = square => { const own = square % ACROSS ** 2; return Math.floor(squ
  * programs that open them and that lay them out, and what these are given; the buffer that they are copied from; the sheets; and the
  * buffers that say where each page hangs and which are asked for. `how` says how they are laid out there.
  */
-export function createGallery(device, {hang: hang_, how, wall, squares: many, source}) {
-  const hang = {...hang_, ...globalThis.TUNE?.hang}, CALM = globalThis.TUNE?.calm ?? 3 / 8;
-  globalThis.PAGES = [];
+export function createGallery(device, {hang, how, wall, squares: many, source}) {
   const usage = GPUBufferUsage, {pictures} = source, level = [], above = [];
   // Which page has the same places half as fine: where one is not to be had, that one is of use in its stead.
   for (const {pages, large, first} of pictures) {
@@ -421,7 +418,6 @@ export function createGallery(device, {hang: hang_, how, wall, squares: many, so
         at = ends;
         to.push(square);
       }
-      globalThis.PAGES.push(to.length);
       makeRoom(count);
       if (!to.length) return;
       // One that begins nowhere comes last.
@@ -446,7 +442,6 @@ export function createGallery(device, {hang: hang_, how, wall, squares: many, so
     },
     /** What this frame looks at is sent back, if one of those that carry it is here. */
     look(encoder, count) {
-      globalThis.PEEK = () => ({away, waits: waits.length, lacking, looked, finer: finer / FINEST, crowded, window: coming_, lag: count - heard});
       const own = looks.find(({state}) => state === 'free');
       if (own) {
         encoder.copyBufferToBuffer(wall.asked, 0, own.buffer, 0, wall.asked.size);
