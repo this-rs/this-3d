@@ -1,7 +1,7 @@
 import {assertWorldCheckpointProducer, WORLD_SNAPSHOT_FORMAT} from './world-checkpoint.js';
 import {samplePointSpring,validatePointSpring} from './point-spring.js';
 import {DYNAMIC_POSITION_LIMIT,ORIGIN_LIMIT,PhysicsWorld,STATIC_POSITION_LIMIT,isOrigin,resizeBox} from './physics.js';
-import {enclosingRadius,readSolid,validateAngularVelocity,validateLinearVelocity} from './rigid-admission.js';
+import {enclosingRadius,readSolid,rotate,validateAngularVelocity,validateLinearVelocity} from './rigid-admission.js';
 import {MOTION_STEP} from './motion.js';
 import {isSceneId} from './scene-schema.js';
 import {BODY_MODES,MAX_BIRTHS,MAX_BODIES,MAX_COLLIDERS,MAX_PUBLISHED,MAX_PUBLISHED_COLLIDERS,MAX_TICK,MAX_WRENCH_MAGNITUDE,WORLD_FORMAT,boxExtents,finite,int,list,normalizeWorldDocument,object,quaternion,validateJoint,
@@ -59,7 +59,7 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
   if(profile!==undefined&&typeof profile!=='function')throw new TypeError('profile is a clock: a function that tells milliseconds');
   if(snapshot!==undefined&&visible!==undefined)throw new TypeError('A world starts from a snapshot or from a visible state, not both');
   const document=detached(source,'world document'), cfg=normalizeWorldDocument(document,assetCatalog);
-  const {sceneNodes,actors,bodies,paths,joints,gravity,belowWorld,terrain,surfaces,reserved,streamed,assemblies,authoredPose,colliderCount}=cfg;
+  const {sceneNodes,actors,bodies,paths,joints,gravity,solver,belowWorld,terrain,surfaces,reserved,streamed,assemblies,authoredPose,colliderCount}=cfg;
   // Canonical source remains an ordinary versioned JSON document; the Rapier
   // checkpoint is a same-build optimization, not the durable event protocol.
   const assetIds=[...new Set(document.scene.nodes.flatMap(n=>n.asset===undefined?[]:[n.asset]))].sort();
@@ -74,6 +74,14 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
   }
   const world=snapshot?await PhysicsWorld.restore(snapshot.physics,{belowWorld},{checkpointMigration}):await PhysicsWorld.create({gravity:pt(gravity),terrain,belowWorld});
   try {
+    // Refine rigid-body integration inside a tick. The host clock, wrenches,
+    // paths, actors and event journal still advance exactly once at 60 Hz.
+    if(solver==='precision'){
+      const params=world.world.integrationParameters;
+      params.numSolverIterations=12;
+      params.numInternalPgsIterations=2;
+      params.contact_natural_frequency=120;
+    }
     let rng=(document.seed??0)||0x9e3779b9;
     const random=()=>{rng^=rng<<13;rng^=rng>>>17;rng^=rng<<5;return (rng>>>0)/4294967296};
     const byActor=new Map(actors.map(a=>[a.id,a])), velocities=new Map(), tombstones=new Map(), births=new Map();
@@ -402,6 +410,21 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
       const {m11,m12,m13,m22,m23,m33}=body.effectiveWorldInvInertia();
       return {id,tick:tickNow(),mass,centerOfMass,linearVelocity,angularVelocity,
         worldInverseInertia:[[m11,m12,m13],[m12,m22,m23],[m13,m23,m33]]};
+    };
+    // Work in the principal frame. Inverting the rounded world inverse
+    // inertia can erase a long, thin body's two large principal moments.
+    const rigidBodySpin=id=>{
+      live();
+      const body=dynamicBodies.has(id)&&world.props.get(id)?.body;
+      if(!body)return undefined;
+      const velocity=xyz(body.angvel());
+      if(velocity.every(v=>v===0))return {rotationJ:0,angularMomentum:[0,0,0]};
+      const frame=({x,y,z,w})=>[x,y,z,w], inverse=([x,y,z,w])=>[-x,-y,-z,w];
+      const pose=frame(body.rotation()), axes=frame(body.principalInertiaLocalFrame());
+      const omega=rotate(rotate(velocity,inverse(pose)),inverse(axes));
+      const spin=xyz(body.principalInertia()).map((moment,k)=>moment*omega[k]);
+      return {rotationJ:.5*(spin[0]*omega[0]+spin[1]*omega[1]+spin[2]*omega[2]),
+        angularMomentum:rotate(rotate(spin,axes),pose)};
     };
     const pointSpring=spec=>{
       live();
@@ -834,7 +857,7 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
       pose,boxGeometry,visible:tellVisible,
       // Identities the document does not name, by ID, while the world holds them.
       admitted(){live();return [...admitted.keys()].sort().map(id=>({id,like:admitted.get(id),generation:rigidBodyGeneration(id)}));},
-      rigidBodyReference,rigidBodyKinematics,jointState,pointSpring,raycast:queries.raycast,overlapSphere:queries.overlapSphere,sweepSphere:queries.sweepSphere,overlapBox:queries.overlapBox,overlapCapsule:queries.overlapCapsule,
+      rigidBodyReference,rigidBodyKinematics,rigidBodySpin,jointState,pointSpring,raycast:queries.raycast,overlapSphere:queries.overlapSphere,sweepSphere:queries.sweepSphere,overlapBox:queries.overlapBox,overlapCapsule:queries.overlapCapsule,
       sweepBox:queries.sweepBox,sweepCapsule:queries.sweepCapsule,overlap:queries.overlap,sweep:queries.sweep,sweepAll:queries.sweepAll,touching:queries.touching,around:queries.around,contacts:contactsOf,step,
       // The breakdown of the last step, in milliseconds; null before any, or without a clock.
       profile(){live();return lastProfile&&structuredClone(lastProfile);},

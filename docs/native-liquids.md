@@ -57,7 +57,55 @@ Exponentials, logarithms, powers and sines are worked out by the package itself
 
 ## Limits
 
-- Water with waves, a tank resolved in every direction and what joins them to a
-  film are in the web package alone.
+- The [shallow-water solvers](#shallow-water-and-viscous-flow) run in both
+  languages. The web free-surface model and the coupling of a film to a
+  tank are outside the native parity corpus. The [3D MAC kernel](fluid3d-web.md)
+  treats a fully filled domain.
 - [What it costs](liquid-costs.md) is measured on two machines, an Apple M1 and a
   server's Xeon.
+
+## Shallow water and viscous flow
+
+The Rust crate includes the following typed solvers. They accept SI units and
+keep the committed state unchanged on a failed advance.
+
+| Rust | Web | Shared computations |
+| --- | --- | --- |
+| `water::Water` with `Grid::reach` | [Shallow water 1D](shallow-water-1d.md) | Wet and dry fronts, friction, bed slopes, impulses, volume transfers, moving bed with loads and work |
+| `water::Water` with `Grid::new` | [Shallow water 2D](shallow-water-2d.md) | Non-square cells, all four outlet sides, wetting and drying, volume transfers and momentum budgets |
+| `channel::Channel` | [Viscous channel](viscous-channel-1d.md) | Plane flow with constant acceleration, diffusion, stationary no-slip walls |
+
+```rust
+use this_3d_liquid::water::{Grid, State, Water};
+
+let mut grid = Grid::new(32, 16, 0.25, 0.25);
+grid.reflect = true;
+grid.order = 2;
+let initial = State { h: vec![0.6; 512], x: vec![], z: vec![] };
+let mut basin = Water::new(grid, initial).unwrap();
+let balance = basin.advance(1. / 60., &[(24, 0.001)]).unwrap();
+assert!(balance.substeps > 0);
+```
+
+The example adds one litre at index 24 before advancing. Cell index is
+`x + nx*z`. The two discharge arrays are depth times velocity. Passing empty
+vectors supplies zeros. The default order is 1 (Rusanov). Order 2 uses
+MUSCL reconstruction, HLL fluxes and Heun time integration, with optional
+Manning, Darcy or laminar drag. A prescribed moving bed requires a closed,
+strictly wet reach at order 1. Its vertical offsets ramp linearly. Supplying
+density enables `hydrostatics()`. Each momentum entry in the balance covers
+one call and is divided by density. Outlet volumes accumulate across calls.
+
+Run `node scripts/check-water-parity.mjs` from the root. The corpus compares
+307 cases, 1,546 states and 517 refusals, including retries. Finite doubles
+must match exactly after JSON normalizes signed zero. This compares the
+numerical solvers on shared typed inputs. Web document parsing, checkpoint
+migration and rigid-body coupling remain separate contracts. Independent
+Rust tests cover a stationary lake, Ritter's dam break, outlet widths,
+momentum, hydrostatic work and the Poiseuille profile.
+
+Both first-order outlet implementations now use a product and a square root
+for critical flow, as order 2 does. This can change the last bit relative to
+earlier web builds. The web checkpoint producer has changed. Use the
+[checkpoint migration procedure](checkpoint-producer.md) for trusted old
+snapshots.
