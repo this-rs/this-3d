@@ -139,6 +139,18 @@ checkpoint continuation during a push reproduces the receipts and coast
 exactly. Capsule parts were refused there for a one-frame difference of 0.65 mm;
 they no longer are ([at random](#actors-families-and-surfaces), below).
 
+## Precision profile
+
+Both adapters accept `simulation.solver` (`standard` by default, or
+`precision`) and dynamic bodies with initial `spin`, `linearDamping`
+and `angularDamping`. See [rigid mechanics](rigid-mechanics.md#precision-and-damping)
+for units, bounds and cost. The precision test in
+`web/test/native-rigid-battery.test.mjs` compared 3,884 poses over eight
+scenes, covering damping, flight, stacking, sliding, rolling, a thin wall,
+a two-body collision and a bounce. The largest position difference and
+quaternion chord were both zero in this run. Other builds and inputs
+remain subject to the fixture tolerances.
+
 ## What a fixture may hold
 
 `{format: 'this-3d.native-conformance/1', ticks, world, intents?, wrenches?}`
@@ -385,6 +397,12 @@ and finds them as the Web build does: of 480 worlds of such bodies thrown about,
 31 parted before, and none does now. The feature `system-math` puts the system
 back, for the witness that tells one from the other
 (`web/test/native-families.test.mjs`).
+
+Cargo unifies features of shared dependencies when building several packages.
+The optics crate selects portable `libm` for `glam` so building it alongside
+Rapier preserves that choice. CI builds the two together before running the
+rigid replay comparisons. Changing the math library may affect the last
+decimal places of the renderer's motion vectors.
 
 **This is what was measured**, on Linux x86-64 with Node 22 and in CI with Node
 24, for the pinned versions of the two backends: not a promise for every

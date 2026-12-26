@@ -37,6 +37,19 @@ export function validateAngularVelocity(spin){
   return spin;
 }
 export const tupleIn=(a,n,min,max)=>Array.isArray(a)&&a.length===n&&Array.from(a).every(v=>Number.isFinite(v)&&v>=min&&v<=max);
+// Shared by editor preflight and insertion (including bodies published later).
+export function validateMaterial({density=1,friction=.6,restitution=0}){
+  if(!tupleIn([density],1,.01,25000)||!tupleIn([friction,restitution],2,0,1))
+    throw new TypeError('Invalid body parameters');
+}
+export function validateBodyMotion({velocity,spin,linearDamping,angularDamping},dynamic){
+  if(velocity!==undefined)validateLinearVelocity(velocity);
+  if(spin!==undefined){validateAngularVelocity(spin);if(!dynamic)throw new TypeError('body `spin` is that of a dynamic body');}
+  for(const rate of [linearDamping,angularDamping]){
+    if(rate!==undefined&&(!dynamic||!Number.isFinite(rate)||rate<0||rate>1000))
+      throw new TypeError('Expected dynamic body damping in 0..1000 per second');
+  }
+}
 export const isRotation=a=>tupleIn(a,4,-1,1)&&Math.abs(Math.hypot(...a)-1)<=1e-4;
 // Rapier preserves the f32 magnitude it is given here, so normalize validated
 // authored quaternions before handing either body or local collider poses to it.

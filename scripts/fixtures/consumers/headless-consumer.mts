@@ -6,6 +6,8 @@ import {applyDelta, solveAimIk, solveChainIk, solveTwoBoneIk, worldDeltaToLocal,
 import assert from 'node:assert/strict';
 import {createCoupledWorld, type CoupledDocument} from '@this-rs/3d/coupled-world';
 import {createDecisionScheduler} from '@this-rs/3d/decisions';
+import {createFluid3D} from '@this-rs/3d/fluid3d';
+import {beamResponse, beamSection} from '@this-rs/3d/structures';
 import {createOpticsRenderer} from '@this-rs/3d/optics';
 import {createTerrainTiles, defaultReliefRecipe, terrainTileTransferList,
   type TerrainTile, type TerrainTileRequest} from '@this-rs/3d/terrain';
@@ -43,6 +45,18 @@ assert.deepEqual(digitalInput.sample(2, [{type: 'focus', focused: false}]).relea
 if (false) {
   // @ts-expect-error Raw digital reports must carry their captured focus epoch.
   digitalInput.sample(3, [{type: 'digital', kind: 'keyboard', device: 'local', control: 'Space', down: true}]);
+}
+
+// The caller supplies the WASM kernel. Grid limits apply before the kernel is loaded.
+await assert.rejects(createFluid3D(new Uint8Array(), {size:[32,32,33],spacing:1}), /cell budget/);
+await assert.rejects(createFluid3D(new Uint8Array(), {size:[4,4,4],spacing:1}), WebAssembly.CompileError);
+{
+  const beam = {spanM:2,widthM:.1,heightM:.2,densityKgM3:700}, loads = [{positionM:1,forceN:981}];
+  const {leftReactionN,rightReactionN} = beamResponse(beam,loads,11e9);
+  assert.equal(leftReactionN,rightReactionN);
+  assert.ok(Math.abs(leftReactionN-627.84) < 1e-10);
+  const mid = beamSection(beam,loads,11e9,1);
+  assert.ok(Math.abs(mid.shearLeftN-mid.shearRightN-981) < 1e-10);
 }
 
 await assert.rejects(createOpticsRenderer(Uint8Array.of(0,1,2,3)));
