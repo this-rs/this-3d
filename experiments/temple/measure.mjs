@@ -18,6 +18,27 @@ const server = createServer(async (req, res) => {
 });
 await new Promise(ok => server.listen(0, '127.0.0.1', ok));
 const browser = await openEngine('blink', {gpu: true, width: 900, height: 700}), address = `http://127.0.0.1:${server.address().port}/`;
+if (more.includes('--tries')) {
+  const at = (hour, more = {}) => ({size: [1920, 1080], share: 1, hour, place: 4, ...more}), one = async (essai, tries) => {
+    const own = await openEngine('blink', {gpu: true, width: 900, height: 700});
+    try {
+      await own.goto(address + `index.html${essai ? '?essai=' + essai : ''}#mesure`);
+      const said = await Promise.race([own.evaluate(async asks => {
+        globalThis.templeAsks = asks;
+        globalThis.templeSays = line => fetch('/says', {method: 'POST', body: 'TEMPLE ' + JSON.stringify(line)});
+        try { await globalThis.temple; return 'done'; } catch (error) { return String(error?.stack ?? error); }
+      }, {tries}), new Promise(ok => setTimeout(ok, 180_000, 'late'))]);
+      if (said !== 'done') console.log('TEMPLE', essai, said);
+    } finally { await own.close().catch(() => {}); }
+  };
+  await browser.close();
+  for (let round = 0; round < 2; round++) {
+    for (const essai of ['', 'first', 'corners', 'early', 'nopict', 'nosun', 'nostir', 'noaround', 'nosun+noaround', 'nopict+nosun+noaround', '']) await one(essai, [at('day'), ...essai ? [] : [at('day', {hard: true})]]);
+    for (const essai of ['', 'nolamps', 'noloop', 'nolook', 'noaround', 'nolamps+noaround', '']) await one(essai, [at('night')]);
+  }
+  server.close();
+  process.exit(0);
+}
 const asks = parts ? {sizes: [], places: [], hours: [], frames: 60, picture: [1920, 1080], looks: ['day', 'dusk', 'night'].flatMap(hour => [0, 6].map(place => ({hour, place}))),
     parts: [{size: [1920, 1080], share: 1, hour: 'day', place: 4}, {size: [1280, 720], share: 1, hour: 'day', place: 4}, {size: [1920, 1080], share: 1, hour: 'night', place: 4}, {size: [1920, 1080], share: 1, hour: 'day', place: 15}]}
   : few ? {sizes: [[1280, 720, 1]], places: [0], hours: ['day', 'night'], frames: 60, picture: [1280, 720], looks: [{hour: 'day', place: 0}]}

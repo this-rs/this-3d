@@ -1,5 +1,7 @@
 import {createVirtualGeometry, openPictures, virtualView} from './engine/virtual-geometry.js';
 import {frame} from './engine/virtual-geometry-program.js';
+// What a piece of a program takes: it is cut out before anything is made of it.
+if (location.search.includes('essai=')) await import('./probe.js');
 // To see what each step of a frame takes, each is a pass of its own.
 if (location.hash === '#mesure-pas') frame.passes = frame.passes.flatMap(pass => pass.compute ? pass.compute.map(step => ({...pass, name: `${pass.name}: ${step.program}`, compute: [step]})) : [pass]);
 
