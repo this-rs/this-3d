@@ -23,7 +23,7 @@ test('what happens in a frame is written once, and a page has the very programs 
   for (const [name, text] of Object.entries(modules)) assert.equal(text, readFileSync(new URL('../../crates/clusters/gpu/' + name, import.meta.url), 'utf8'), name);
   assert.deepEqual(JSON.parse(readFileSync(new URL('../../crates/clusters/gpu/frame.json', import.meta.url), 'utf8')), frame);
   // Each buffer that a step is given is one that the frame knows of, and each count is one of its own.
-  const known = new Set(['lists', 'drawn', 'corners', 'fronts', 'matters', 'pyramid', 'table', 'leaves', 'asked', 'laid', ...Object.keys(frame.buffers), ...Object.keys(frame.tallies)]);
+  const known = new Set(['lists', 'drawn', 'corners', 'fronts', 'matters', 'pyramid', 'table', 'leaves', 'asked', 'laid', 'sorted', ...Object.keys(frame.buffers), ...Object.keys(frame.tallies)]);
   const steps = frame.passes.flatMap(pass => pass.compute ?? [pass.render]);
   for (const {program, binds, indirect} of steps) {
     assert.deepEqual(Object.keys(binds), Object.keys(frame.programs[program].binds), program);
@@ -130,12 +130,12 @@ test('of a file of pictures only its index is read, and then the pages that are 
 test('a file is read a part at a time, and what nobody has begun to read is called back', async () => {
   // Two files, each with a picture whose pages lie so far apart that each is read by itself.
   const shelf = shelfOf([2048, 2048]), pages = shelf.pages.length, table = 13, reads = [], one = new Uint8Array(new Uint32Array([256 << 16, 0, 0, 0, 0, 0]).buffer);
-  const index = new Uint32Array(table + 2 * pages), at = k => 1e6 + 100_000 * k;
+  const index = new Uint32Array(table + 2 * pages), at = k => 1e6 + 200_000 * k;
   index.set([0x53434950, 1, 1, pages, table, 0, 0, 0, 2048, 2048, 0, 0, 0xffffffff]);
   for (let k = 0; k < pages; k++) index.set([at(k) / 4, 24], table + 2 * k);
   const file = name => async (from, to) => {
     if (from === 0) return index.slice(0, to / 4).buffer;
-    await new Promise(good => { reads.push([name, (from - 1e6) / 100_000, good]); });
+    await new Promise(good => { reads.push([name, (from - 1e6) / 200_000, good]); });
     return one.slice().buffer;
   };
   const source = await openPictures([file('a'), file('b')]), came = [], settle = () => new Promise(done => { setImmediate(done); });
@@ -420,7 +420,8 @@ test('the bones of what bends are told behind all things, with where they were i
     assert.throws(() => readClusters(whole.subarray(0, -1)), /not as long as it says/);
     const drawing = createVirtualGeometry(device, {surfaces: [file(), whole], format: 'rgba8unorm'});
     await drawing.ready();
-    assert.ok(made.length > 20 && made.every(own => own.BENDS === 1), 'programs that know of bones');
+    assert.ok(made.length > 20 && made.every(own => own.SORTED || own.BENDS === 1), 'programs that know of bones');
+    assert.deepEqual(made.filter(own => own.SORTED && own.LAMPS === 0 && own.SHOWS === 0).map(({BENDS, PICTURES}) => [BENDS, PICTURES]).sort(), [[0, 0], [1, 0]], 'and for pixels without any one that does not');
     drawing.resize(64, 64);
     const look = {sun: [0, 1, 0, 0], sunlight: [1, 1, 1, 0], above: [1, 1, 1, 0], below: [1, 1, 1, 0], ...virtualView({eye: [0, 1, 5], at: [0, 0, 0]}, 64, 64)};
     const near = (a, b, why) => { assert.equal(a.length, b.length, why); a.forEach((x, k) => assert.ok(Math.abs(x - b[k]) < 1e-5 * (1 + Math.abs(b[k])), `${why}: ${x} and not ${b[k]}`)); };
