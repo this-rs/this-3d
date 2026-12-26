@@ -3287,6 +3287,116 @@ fn light_goes_on_the_same_way_whoever_comes_first() {
     }
 }
 
+/// What a constant of the programs says, by its name.
+fn said(name: &str) -> usize {
+    let line = format!("const {name} = ");
+    let (_, rest) = MODULES
+        .iter()
+        .find_map(|(_, code)| code.split_once(&line))
+        .expect("said");
+    let (value, _) = rest.split_once('u').expect("a number");
+    value.parse().expect("a number")
+}
+/// The walk among stones that the light is told by: to and fro, far enough that what was noted at first is forgotten again.
+fn stroll(own: &mut Lit, frames: usize, mut after: impl FnMut(usize, &Lit)) {
+    for k in 0..frames {
+        let x = 3. * (k as f32 * 0.03).sin();
+        own.look([x, 1.7, 8. - 0.5 * x], [0., 0.3, 0.]);
+        own.stage.whole(own.view);
+        after(k, own);
+    }
+}
+fn words_of(own: &Lit, name: &str) -> Vec<u32> {
+    let buffer = own.stage.drawing.buffer(name).expect("a buffer");
+    let bytes = read(&own.stage.device, &own.stage.queue, buffer);
+    (bytes.as_chunks::<4>().0.iter())
+        .map(|&b| u32::from_le_bytes(b))
+        .collect()
+}
+
+/// Who finds no room in a table is told nothing, and who that is goes by who came first: so everybody has to find room. Nobody
+/// is refused as long as fewer places in a row are taken than are asked, in whatever order they are asked for.
+#[test]
+fn every_place_of_the_light_finds_room_in_a_walk() {
+    let Some(mut own) = Lit::new(&stones(), [0.5, 0.7, 0.3], [0., 1.7, 8.], [0., 0.3, 0.]) else {
+        return;
+    };
+    let guide_names = said("GUIDE_NAMES");
+    let tables = [
+        (
+            "cells",
+            0,
+            said("CELLS_ROOM"),
+            said("OF_CELL"),
+            said("CELL_TRIES"),
+        ),
+        (
+            "guides",
+            guide_names,
+            said("GUIDES_ROOM"),
+            2,
+            said("GUIDE_TRIES"),
+        ),
+    ];
+    let mut most_taken = [0; 2];
+    stroll(&mut own, 64, |k, own| {
+        if ![1, 2, 7, 15, 31, 47, 59, 63].contains(&k) {
+            return;
+        }
+        let words = words_of(own, "cells");
+        for (which, &(what, from, room, stride, tries)) in tables.iter().enumerate() {
+            let (mut run, mut longest, mut taken) = (0, 0, 0);
+            // Around the table twice: a row of taken places may go over its end.
+            for at in 0..2 * room {
+                let there = words[from + stride * (at % room)] != 0;
+                run = if there { run + 1 } else { 0 };
+                longest = longest.max(run);
+                taken += usize::from(there && at < room);
+            }
+            most_taken[which] = most_taken[which].max(taken);
+            assert!(
+                longest < tries,
+                "frame {k}: {longest} {what} in a row are taken, and {tries} are asked: somebody may be refused"
+            );
+        }
+    });
+    // It is a walk that fills them: what a table of a quarter of the size would not hold.
+    assert!(
+        most_taken[0] > 16_000 && most_taken[1] > 4_000,
+        "{most_taken:?}"
+    );
+}
+
+/// A walker that is not done with its way has its tile's turn pass before it ends: what it brings then is for the places it
+/// goes by alone, and no longer for the tile, which others write to in that frame.
+#[test]
+fn a_walker_that_is_still_on_its_way_mends_no_tile() {
+    let Some(mut own) = Lit::new(&stones(), [0.5, 0.7, 0.3], [0., 1.7, 8.], [0., 0.3, 0.]) else {
+        return;
+    };
+    let (from, to, each, mends) = (
+        said("WALK_AT"),
+        said("STOPS_AT"),
+        said("WALK"),
+        said("MENDS") as u32,
+    );
+    let mut on_their_way = 0;
+    stroll(&mut own, 8, |k, own| {
+        let words = words_of(own, "glow");
+        let wrong = words[from..to]
+            .chunks_exact(each)
+            .filter(|walk| walk[5] != 0)
+            .inspect(|_| on_their_way += 1)
+            .filter(|walk| walk[4] & mends != 0)
+            .count();
+        assert_eq!(
+            wrong, 0,
+            "frame {k}: walkers on their way that would still mend"
+        );
+    });
+    assert!(on_their_way > 0, "no way takes more than a frame here");
+}
+
 /// Under a sky that is as bright everywhere a thing that stands alone sends back what its matter does of it, whether that shines or not.
 #[test]
 fn what_shines_takes_the_light_that_is_around_it() {
