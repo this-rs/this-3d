@@ -69,7 +69,7 @@ export function levelsFor({figures, center, radius, levels}, eye, height) {
  * On the screen for some seconds, with how much of it is on the thread that draws; then as fast as they go, with two on the way, with all figures and
  * with none: what they cost is what is between.
  */
-export async function measureCrowd({engine, webgpu, folder, width, height, many = 100, seconds = 8, through = 240, rounds = 3, shown = true, shadow = true, look: from = null, tune = {}}) {
+export async function measureCrowd({engine, webgpu, folder, width, height, many = 100, seconds = 8, through = 240, rounds = 3, shown = true, shadow = true, look: from = null, parts = false, tune = {}}) {
   const canvas = Object.assign(document.createElement('canvas'), {width, height});
   document.body.replaceChildren(canvas);
   const pixels = webgpu && !shown ? aside(canvas) : null, crowd = await load(folder, many);
@@ -98,16 +98,32 @@ export async function measureCrowd({engine, webgpu, folder, width, height, many 
     share = (now - begun) / 1000 / seconds;
   }
   const times = {all: [], none: []}, triangles = await own.triangles?.();
-  for (let round = 0; round < rounds; round++) for (const [name, count] of [['all', many], ['none', 0]]) {
+  const took = async (count, frames) => {
     const way = [], started = performance.now();
-    for (let k = 0; k < through; k++) {
-      draw(k / through, k / 60, count);
+    for (let k = 0; k < frames; k++) {
+      draw(k / frames, k / 60, count);
       way.push(own.done());
       if (way.length > 2) await way.shift();
     }
     await Promise.all(way);
-    times[name].push((performance.now() - started) / through);
+    return (performance.now() - started) / frames;
+  };
+  // What each pass takes, where the graphics processor does not tell: how much longer a frame is with it than without it and all that come after.
+  if (parts) {
+    const told = {name: own.name, many, triangles, passes: own.passes};
+    for (const [name, count] of [['all', many], ['none', 0]]) {
+      const least = Array(own.passes.length + 1).fill(Infinity);
+      for (let round = 0; round < rounds; round++) for (let until = 0; until <= own.passes.length; until++) {
+        own.only(until);
+        least[until] = Math.min(least[until], await took(count, Math.max(through >> 2, 1)));
+      }
+      own.only(Infinity);
+      told[name] = least.slice(1).map((all, k) => Number((all - least[k]).toFixed(2)));
+      told[name + 'All'] = Number(least.at(-1).toFixed(2));
+    }
+    return told;
   }
+  for (let round = 0; round < rounds; round++) for (const [name, count] of [['all', many], ['none', 0]]) times[name].push(await took(count, through));
   const middle = list => sorted(list)[list.length >> 1], short = x => Number(x.toFixed(2));
   return {name: own.name, shadow, many, perSecond: Math.round(1000 * gaps.length / gaps.reduce((a, b) => a + b, 0)), main: short(middle(main)), main95: short(sorted(main)[Math.floor(0.95 * main.length)]),
     all: short(middle(times.all)), none: short(middle(times.none)), more: short(middle(times.all) - middle(times.none)), triangles};

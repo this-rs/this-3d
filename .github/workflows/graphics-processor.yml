@@ -169,7 +169,8 @@ jobs:
           cargo run --release --locked --quiet -p this-3d-clusters --example levels -- experiments/engines/crowd figure
           cd experiments/engines
           npm ci --ignore-scripts
-          node crowd.mjs --gpu
+          node crowd.mjs --gpu --parts
+          node crowd.mjs --gpu --only=this-3d
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'load')) }}
         with:

@@ -100,8 +100,8 @@ export interface View extends Seen, Lights {
    */
   bounced?: boolean;
   /**
-   * Whether every pixel says in this frame which pages of pictures it looks at, and not one of sixteen (default false): for whoever waits until
-   * all is there, as to take a picture of it.
+   * Whether nothing is left to chance or to later frames (default false): every pixel looks for the shadow of each lamp, and says which pages of
+   * pictures it looks at. For whoever takes a picture of it.
    */
   whole?: boolean;
   /** Whether the frame before looked at another place altogether (default false): nothing that was seen in it is of use. */
@@ -171,6 +171,11 @@ export interface Picture extends Shelf {
 export interface Pictures {
   readonly pictures: readonly Picture[];
   page(which: number): Promise<Uint8Array> | Uint8Array;
+  /**
+   * If it can: calls back those pages that were asked for and that nobody has begun to read, but for those of which `stays` says that they are still of
+   * use. It returns which ones; what was promised of these never comes, and they may be asked for again.
+   */
+  forget?(stays: (which: number) => boolean): number[];
 }
 /**
  * Pictures out of a file that the command `clusters` wrote: at an address, of which only the parts are read that are looked at, if whoever

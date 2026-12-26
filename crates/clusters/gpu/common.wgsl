@@ -76,6 +76,10 @@ const KNOWN = 64u;
 const BOUNCED = 128u;
 const WHOLE = 256u;
 
+// Whether a program knows of pictures: a drawing that has no room for any has programs that were made without. What a program could have to do takes
+// its time on some graphics processors, whether it ever has to or not.
+override PICTURES: bool = true;
+
 fn number(at: u32) -> f32 {
   return bitcast<f32>(words[at]);
 }
@@ -249,16 +253,21 @@ fn box_of(thing: u32, mesh: Mesh, then_: bool) -> Box {
   let told = bone(base, then_);
   return Box(told[1].xyz, told[2].xyz);
 }
+// Where a cluster that bends says how many bones it hangs on, and with the highest bit that each of its triangles is seen as it is, flat; and then what
+// each of them carries.
+fn hanging(it: Drawn, mesh: Mesh) -> u32 {
+  let many = vertices_of(it.how);
+  return looks_of(it) + (many << select(0u, 1u, mesh.uv_step > 0.0)) + select(0u, (many + 1u) / 2u, (it.how & LAID_SO) != 0u);
+}
 fn box_of_cluster(it: Drawn, mesh: Mesh, at: u32, then_: bool) -> Box {
   let base = bones_of(it);
   if (base == 0u) {
     return Box(triple(at), triple(at + 4u));
   }
-  let many = vertices_of(it.how);
-  let from_ = looks_of(it) + (many << select(0u, 1u, mesh.uv_step > 0.0)) + select(0u, (many + 1u) / 2u, (it.how & LAID_SO) != 0u);
+  let from_ = hanging(it, mesh);
   var low = vec3<f32>(1e30);
   var high = vec3<f32>(-1e30);
-  for (var k = 0u; k < words[from_]; k++) {
+  for (var k = 0u; k < (words[from_] & 0xffffu); k++) {
     let own = from_ + 1u + 7u * k;
     let rows = bone(base + 1u + words[own], then_);
     let center = vec4<f32>(triple(own + 1u), mesh.step) * rows;

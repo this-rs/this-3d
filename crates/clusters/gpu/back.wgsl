@@ -23,6 +23,9 @@ struct Book {
 fn lamp_word(at: u32) -> u32 {
   return atomicLoad(&lamps[at]);
 }
+fn lamp_four(at: u32) -> vec4<u32> {
+  return vec4<u32>(lamp_word(at), lamp_word(at + 1u), lamp_word(at + 2u), lamp_word(at + 3u));
+}
 
 // How far over the plane of a surface something has to be to stand in its light: where all is told exactly next to nothing, or what
 // stands behind a thin wall would be before it; and where it is not, as much as the place and the page may be off.
@@ -37,7 +40,7 @@ fn color_there(lump: u32, triangle: u32, place: vec3<f32>, wide: f32) -> vec3<f3
   let own = lump_at(lump);
   let told = near_four(own + LUMP_COLOR);
   let plain = vec3<f32>(unpack2x16float(told.x), unpack2x16float(told.y).x);
-  if (told.z == 0u) {
+  if (!PICTURES || told.z == 0u) {
     return plain;
   }
   let thing = near_word(own + LUMP_THING);

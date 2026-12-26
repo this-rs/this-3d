@@ -2,13 +2,14 @@ import {createVirtualGeometry, virtualView} from '../../web/src/virtual-geometry
 import {FIGURE, FLOOR, FOV, NEAR, lights} from './crowd.js';
 
 /** This engine: a surface that bends, a hundred times over, and a picture that is told from many frames. */
-export async function open(canvas, {figures, folder, rowsOf}, {shadow, steady = true, share = 1}) {
+export async function open(canvas, {figures, folder, rowsOf}, {shadow, steady = true, share = 1, bends = true}) {
   const adapter = await navigator.gpu.requestAdapter({powerPreference: 'high-performance'});
   const {maxStorageBufferBindingSize, maxBufferSize, maxStorageBuffersPerShaderStage} = adapter.limits;
   const device = await adapter.requestDevice({requiredLimits: {maxStorageBufferBindingSize, maxBufferSize, maxStorageBuffersPerShaderStage}});
   const format = navigator.gpu.getPreferredCanvasFormat(), context = canvas.getContext('webgpu');
   context.configure({device, format, alphaMode: 'opaque'});
-  const surfaces = await Promise.all(['floor.clus', 'figure.clus'].map(async file => (await fetch(folder + file)).arrayBuffer()));
+  // Without the figure its programs know nothing of what bends.
+  const surfaces = await Promise.all(['floor.clus', ...bends ? ['figure.clus'] : []].map(async file => (await fetch(folder + file)).arrayBuffer()));
   const drawing = createVirtualGeometry(device, {surfaces, format});
   await drawing.ready();
   drawing.resize(canvas.width, canvas.height, share);
@@ -25,6 +26,8 @@ export async function open(canvas, {figures, folder, rowsOf}, {shadow, steady = 
       device.queue.submit([encoder.finish()]);
     },
     done: () => device.queue.onSubmittedWorkDone(),
+    passes: drawing.passes,
+    only: many => drawing.only(many),
     triangles: async () => (await drawing.tell()).triangles.reduce((a, b) => a + b, 0),
   };
 }

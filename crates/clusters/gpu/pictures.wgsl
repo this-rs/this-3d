@@ -52,7 +52,7 @@ fn sides_of(told: u32) -> Sides {
   return Sides(bits, vec2<f32>(vec2<u32>(1u) << bits), vec2<u32>(told >> 8u, told >> 10u) & vec2<u32>(3u));
 }
 fn is_dressed(told: u32) -> bool {
-  return (told >> 16u) != 0u;
+  return PICTURES && (told >> 16u) != 0u;
 }
 // How many levels have pages of their own.
 fn large_levels(sides: Sides) -> u32 {

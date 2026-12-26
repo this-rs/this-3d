@@ -5,7 +5,9 @@
 //   cargo run --release -p this-3d-clusters --example figure -- experiments/engines/crowd
 //   cargo run --release -p this-3d-clusters --example levels -- experiments/engines/crowd figure
 //   cd experiments/engines && npm install && node crowd.mjs [--gpu] [--crowd=folder] [--only=this-3d,three,babylon,playcanvas] [--api=webgl|webgpu]
-//     [--many=100] [--size=1920x1080] [--rounds=3] [--picture=folder] [--tune={"steady":false}]
+//     [--many=100] [--size=1920x1080] [--rounds=3] [--picture=folder] [--tune={"steady":false}] [--parts]
+//
+// With `--parts` it is told of this engine what each pass of a frame takes, with the figures and without.
 import {build} from 'esbuild';
 import {createReadStream, mkdirSync, statSync, writeFileSync} from 'node:fs';
 import {createServer} from 'node:http';
@@ -55,6 +57,17 @@ async function ask(what) {
 }
 let failed = 0;
 const reports = [];
+if (process.argv.includes('--parts')) {
+  // As it is; without a shadow; and, for the floor alone, by programs that know nothing of what bends.
+  for (const [name, more] of [['as it is', {}], ['no shadow', {shadow: false}], ['a floor alone', {many: 0, tune: {bends: false}}]]) {
+    const report = await ask({engine: 'this-3d', webgpu: true, parts: true, ...more});
+    if (!report) { failed++; continue; }
+    console.log(`\n${name}: ${report.triangles.toLocaleString('en-US')} triangles\n| | all | ${report.passes.join(' | ')} |\n| --- |${' --- |'.repeat(report.passes.length + 1)}`);
+    for (const [label, key] of [['with them', 'all'], ['with none of them', 'none']]) console.log(`| ${label} | ${report[key + 'All']} | ${report[key].join(' | ')} |`);
+  }
+  server.close();
+  process.exit(failed ? 1 : 0);
+}
 for (let round = 0; round < rounds; round++) for (const engine of only) for (const webgpu of apis) {
   if (engine === 'this-3d' && !webgpu) continue;
   const report = await ask({engine, webgpu});

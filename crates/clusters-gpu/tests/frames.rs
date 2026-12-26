@@ -9,13 +9,14 @@ mod support;
 mod the_arm;
 
 use around::{
-    Given, Part, Ways, World, block, closed, corridor, cross, dot, flat, room, stones, unit,
+    Given, NONE, Part, Ways, World, block, closed, corridor, cross, dot, flat, room, stones, stood,
+    unit,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use support::{Dice, P, stone};
 use the_arm::{arm, pose};
-use this_3d_clusters::{Bone, Options, Skin, Source, cook, gpu::MODULES};
+use this_3d_clusters::{Bone, FACETS, Options, Skin, Source, cook, gpu::MODULES};
 use this_3d_clusters_gpu::{
     Cone, Drawing, Environment, Fog, Lamp, Matter, Refused, Rooms, Sky, Thing, Tone, View, pixels,
     read, wait,
@@ -1440,41 +1441,21 @@ fn a_picture_shimmers_less_on_a_walk() {
     assert!(steady.1.1 < 0.85 * once.1.1, "{once:?} {steady:?}");
 }
 
-#[test]
-fn what_goes_by_leaves_nothing_behind() {
-    let ground = round(sheet(64, |x, z| {
-        0.1 * (x as f32 / 9.).sin() * (z as f32 / 7.).cos()
-    }));
-    let files = [cooked(&ground), cooked(&round(stone(40, 5)))];
-    let files = [&files[0][..], &files[1][..]];
-    let size = [480, 270];
-    let place = |scale: f32, at: P| {
-        [
-            scale, 0., 0., at[0], 0., scale, 0., at[1], 0., 0., scale, at[2],
-        ]
-    };
-    let things = |k: f32| {
-        let thing = |surface, rows, scale| Thing {
-            surface,
-            rows,
-            before: None,
-            scale,
-            matter: 0,
-            bones: None,
-        };
-        [
-            thing(0, place(3., [0.; 3]), 3.),
-            thing(1, place(0.4, [-1.4 + 0.08 * k, 0.9, 0.3]), 0.4),
-        ]
-    };
+/// Something goes over a ground, so many times eight centimetres in each frame, as `stand` puts both there at a moment: behind it, and behind its shadow,
+/// nothing stays of it, a tenth off at no more than `most` of the pixels, and what glares of it glares less than by a single look. How far off it is
+/// itself at each speed, by a single look and by many, and how much of it glares.
+fn gone_by(
+    files: &[&[u32]],
+    speeds: &[f32],
+    most: f32,
+    stand: &dyn Fn(&mut Stage, f32),
+) -> Option<Vec<[(f32, f32); 2]>> {
     let open = || {
-        let mut stage = Stage::new(&files, size, Rooms::default())?;
-        (stage.drawing).stand(&stage.device, &stage.queue, &things(0.));
+        let mut stage = Stage::new(files, [480, 270], Rooms::default())?;
+        stand(&mut stage, 0.);
         Some(stage)
     };
-    let Some(stage) = open() else {
-        return;
-    };
+    let stage = open()?;
     let low = unit([0.7, 0.45, 0.35]);
     let view = View {
         shadow: true,
@@ -1486,20 +1467,19 @@ fn what_goes_by_leaves_nothing_behind() {
         steady: false,
         ..view
     };
-    let mut glaring = [0.; 2];
-    for speed in [0.005_f32, 0.02, 0.08] {
+    let mut all = Vec::new();
+    for &speed in speeds {
         let (mut other, mut third) = (open().expect("a stage"), open().expect("a stage"));
         let mut stage = open().expect("a stage");
         let mut frames = Vec::new();
         for k in 0..24 {
             for stage in [&mut stage, &mut other] {
-                let things = things(k as f32 * speed / 0.08);
-                (stage.drawing).stand(&stage.device, &stage.queue, &things);
+                stand(stage, k as f32 * speed / 0.08);
             }
             frames.push([stage.whole(view), other.whole(bare)]);
         }
         // What it would be if it had long stood there.
-        (third.drawing).stand(&third.device, &third.queue, &things(23. * speed / 0.08));
+        stand(&mut third, 23. * speed / 0.08);
         let mut settled = third.whole(view);
         for _ in 0..40 {
             settled = third.whole(view);
@@ -1509,7 +1489,7 @@ fn what_goes_by_leaves_nothing_behind() {
             .collect();
         let [steady, once] = frames.last().expect("a frame");
         for back in [1, 4, 23] {
-            // Where the stone or its shadow was so many frames ago, and is no more, or is now, and was not.
+            // Where it or its shadow was so many frames ago, and is no more, or is now, and was not.
             let earlier = &frames[23 - back][1];
             let other = |at: usize| {
                 (0..3).any(|k| earlier.colour[at][k].abs_diff(once.colour[at][k]) > 40)
@@ -1520,19 +1500,82 @@ fn what_goes_by_leaves_nothing_behind() {
             let after = away(&steady.colour, &settled, other);
             println!("{speed} a frame, {back} ago: {many} pixels, {single:?}, steady {after:?}");
             assert!(many > 5, "{many}");
-            assert!(after.0 < 12. && after.1 < 0.08, "{after:?}");
+            assert!(after.0 < 12. && after.1 < most, "{after:?}");
         }
-        // And what goes by is seen better than by a single look.
         let itself = |at: usize| once.who[at].is_some_and(|[thing, ..]| thing == 1);
         let single = away(&once.colour, &settled, itself);
         let after = away(&steady.colour, &settled, itself);
         println!("{speed} a frame, itself: {single:?}, steady {after:?}");
-        assert!(after.0 < single.0, "{single:?} {after:?}");
-        assert!(after.1 < 0.6 * single.1, "{single:?} {after:?}");
-        glaring = [glaring[0] + single.1, glaring[1] + after.1];
+        assert!(after.0 < 12. && after.1 < single.1, "{single:?} {after:?}");
+        all.push([single, after]);
     }
-    // What glares is a dozen pixels of a frame: it is counted over the three.
+    Some(all)
+}
+fn hills() -> Vec<u32> {
+    cooked(&round(sheet(64, |x, z| {
+        0.1 * (x as f32 / 9.).sin() * (z as f32 / 7.).cos()
+    })))
+}
+fn put_at(scale: f32, at: P) -> [f32; 12] {
+    [
+        scale, 0., 0., at[0], 0., scale, 0., at[1], 0., 0., scale, at[2],
+    ]
+}
+
+#[test]
+fn what_goes_by_leaves_nothing_behind() {
+    let files = [hills(), cooked(&round(stone(40, 5)))];
+    let stand = |stage: &mut Stage, k: f32| {
+        let thing = |surface, rows, scale| Thing {
+            surface,
+            rows,
+            before: None,
+            scale,
+            matter: 0,
+            bones: None,
+        };
+        let things = [
+            thing(0, put_at(3., [0.; 3]), 3.),
+            thing(1, put_at(0.4, [-1.4 + 0.08 * k, 0.9, 0.3]), 0.4),
+        ];
+        (stage.drawing).stand(&stage.device, &stage.queue, &things);
+    };
+    let Some(all) = gone_by(&[&files[0], &files[1]], &[0.005, 0.02, 0.08], 0.08, &stand) else {
+        return;
+    };
+    // It is seen better itself than by a single look. What glares is a dozen pixels of a frame: it is counted over the three.
+    assert!(
+        (all.iter()).all(|[single, after]| after.0 < single.0 && after.1 < 0.6 * single.1),
+        "{all:?}"
+    );
+    let glaring = [0, 1].map(|k| all.iter().map(|own| own[k].1).sum::<f32>());
     assert!(glaring[1] < 0.35 * glaring[0], "{glaring:?}");
+}
+
+/// The same of an arm that swings as it goes, from one pose to another and back.
+#[test]
+fn what_bends_as_it_goes_by_leaves_nothing_behind() {
+    let mut dice = Dice(33);
+    let (ground, bent) = (hills(), Bent::new(&mut dice));
+    let ends = [pose(&mut dice, 0.8), pose(&mut dice, 0.8)];
+    let stand = |stage: &mut Stage, k: f32| {
+        let t = 0.5 - 0.5 * (0.4 * k).cos();
+        let bones: Vec<Bone> = (ends[0].iter().zip(&ends[1]))
+            .map(|(a, b)| std::array::from_fn(|i| a[i] + t * (b[i] - a[i])))
+            .collect();
+        let ground = Thing {
+            surface: 0,
+            scale: 3.,
+            bones: None,
+            ..bending(put_at(3., [0.; 3]), 0)
+        };
+        let arm = Thing {
+            surface: 1,
+            ..bending(put_at(1., [-2. + 0.08 * k, 0.9, 0.3]), 0)
+        };
+        (stage.drawing).stand_so(&stage.device, &stage.queue, &[ground, arm], &bones);
+    };
+    gone_by(&[&ground, &bent.words], &[0.02, 0.08], 0.12, &stand);
 }
 
 /// A stone over a ground with hills, one surface of two pieces.
@@ -1928,6 +1971,167 @@ fn the_shadows_of_lamps_go_with_them_and_with_what_moves() {
         previous = moved;
     }
     assert_eq!(stage.whole(view).shadow, [0; 2]);
+}
+
+/// Stones on the ground at night, by so many lamps that each have a shadow.
+fn by_night(many: usize, size: [u32; 2]) -> Option<(Stage, Vec<Thing>, Vec<Lamp>, View)> {
+    let ground = cooked(&round(sheet(64, |x, z| {
+        0.012 * (x as f32 / 6.).sin() * (z as f32 / 5.).cos()
+    })));
+    let rock = cooked(&round(stone(30, 4)));
+    let rooms = Rooms {
+        pages: 2048,
+        ..Rooms::default()
+    };
+    let mut stage = Stage::new(&[&ground, &rock], size, rooms)?;
+    let mut dice = Dice(11);
+    let put = |surface, scale: f32, [x, y, z]: P| Thing {
+        surface,
+        rows: [scale, 0., 0., x, 0., scale, 0., y, 0., 0., scale, z],
+        before: None,
+        scale,
+        matter: 0,
+        bones: None,
+    };
+    let mut things = vec![put(0, 9., [0.; 3])];
+    for _ in 0..50 {
+        let scale = dice.between(0.12, 0.6);
+        let [x, z] = [(); 2].map(|()| dice.between(-8., 8.));
+        things.push(put(1, scale, [x, scale * 0.8, z]));
+    }
+    let lamps = (0..many)
+        .map(|k| Lamp {
+            position: [
+                dice.between(-8., 8.),
+                dice.between(0.5, 2.4),
+                dice.between(-8., 8.),
+            ],
+            color: [[1., 0.6, 0.28], [0.45, 0.68, 1.], [0.5, 1., 0.75]][k % 3],
+            intensity: dice.between(0.6, 1.4),
+            distance: dice.between(5., 8.),
+            radius: 0.03,
+            casts_shadow: true,
+            ..Lamp::default()
+        })
+        .collect();
+    let view = View {
+        shadow: true,
+        steady: true,
+        sunlight: [0.012, 0.016, 0.03, 0.],
+        above: [0.006, 0.009, 0.018, 0.],
+        below: [0.002, 0.002, 0.003, 0.],
+        ..stage.view([0.4, 1.7, 7.], [0., 0.4, 0.])
+    };
+    let matter = Matter {
+        base_color: [0.5, 0.48, 0.45],
+        roughness: 0.5,
+        ..Matter::default()
+    };
+    stage.drawing.make(&stage.device, &stage.queue, &[matter]);
+    (stage.drawing).stand(&stage.device, &stage.queue, &things);
+    Some((stage, things, lamps, view))
+}
+
+/// In a picture told from many frames a pixel looks for the shadow of one lamp in each of them, by chance: that comes to what it is if it looks
+/// for all of them each time.
+#[test]
+fn one_look_a_frame_comes_to_the_shadows_of_all_lamps() {
+    let size = [320, 180];
+    let open = || by_night(96, size);
+    let (Some((mut one, mut things, mut lamps, view)), Some((mut all, ..))) = (open(), open())
+    else {
+        return;
+    };
+    let each = View {
+        whole: true,
+        ..view
+    };
+    // How far the two are apart on the average, of 255, at how many of 1,000 pixels by more than eight, and by how much the one is brighter.
+    let apart = |a: &Drawn, b: &Drawn| {
+        let (mut mean, mut over, mut more) = (0., 0., 0.);
+        for (a, b) in a.colour.iter().zip(&b.colour) {
+            let off = [0, 1, 2].map(|k| f32::from(a[k]) - f32::from(b[k]));
+            mean += off.iter().map(|x| x.abs()).sum::<f32>() / 3.;
+            more += off.iter().sum::<f32>() / 3.;
+            over += f32::from(u8::from(off.iter().any(|x| x.abs() > 8.)));
+        }
+        [mean, 1000. * over, more].map(|x| x / a.colour.len() as f32)
+    };
+    // Both look from there for so many frames, the first of which go on from nothing; and the last two frames of each.
+    let mut frames =
+        |many: usize, cut: usize, stood: (&[Thing], &[Lamp]), look: &dyn Fn(usize) -> P| {
+            let mut last = Vec::new();
+            for k in 0..many {
+                let eye = look(k);
+                for (stage, view) in [(&mut one, view), (&mut all, each)] {
+                    (stage.drawing).stand(&stage.device, &stage.queue, stood.0);
+                    stage.drawing.shine(&stage.queue, stood.1);
+                    let from = stage.view(eye, [0., 0.4, eye[2] - 7.]);
+                    let view = View {
+                        clip: from.clip,
+                        eye: from.eye,
+                        cut: k < cut,
+                        ..view
+                    };
+                    last.push(stage.draw(view));
+                }
+            }
+            let last = last.split_off(last.len() - 4);
+            assert!((last.iter()).all(|own| own.short.is_empty() && own.waiting == 0));
+            last
+        };
+    let told = |name: &str, last: &[Drawn], most: [f32; 3]| {
+        let off = apart(&last[2], &last[3]);
+        println!(
+            "{name}: {:.3} of 255 apart, more than 8 at {:.2} of 1,000, {:+.3} brighter",
+            off[0], off[1], off[2]
+        );
+        assert!(
+            off[0] < most[0] && off[1] < most[1] && off[2].abs() < most[2],
+            "{name}: {off:?}"
+        );
+    };
+    let still = |_: usize| [0.4, 1.7, 7.];
+    // At first sight nothing is known yet: all of them are looked for.
+    let last = frames(9, 9, (&things, &lamps), &still);
+    assert_eq!(apart(&last[2], &last[3]), [0.; 3]);
+    // All shadows are there before it begins.
+    let last = frames(64, 9, (&things, &lamps), &still);
+    told("at rest", &last, [0.5, 9., 0.12]);
+    let (own, exact) = (apart(&last[0], &last[2]), apart(&last[1], &last[3]));
+    println!(
+        "it trembles by {:.3} of 255 a frame, and by {:.3} with a look for each",
+        own[0], exact[0]
+    );
+    assert!(own[0] < 0.1, "{own:?}");
+    // Two metres a second.
+    let walk = |k: usize| [0.4, 1.7, 7. - 0.033 * (k + 1) as f32];
+    let last = frames(24, 0, (&things, &lamps), &walk);
+    told("on a walk", &last, [0.8, 18., 0.12]);
+    let there = |_: usize| [0.4, 1.7, 7. - 0.033 * 24.];
+    frames(32, 0, (&things, &lamps), &there);
+    // Some of the stones go elsewhere, and some of the lamps, and one goes out.
+    for thing in things.iter_mut().skip(1).step_by(7) {
+        thing.rows[3] += 0.5;
+    }
+    for lamp in lamps.iter_mut().step_by(9) {
+        lamp.position[0] += 0.7;
+    }
+    lamps[4].intensity = 0.;
+    let last = frames(8, 0, (&things, &lamps), &there);
+    let most = [0.85, 20., 0.2];
+    told("8 frames after some of them went elsewhere", &last, most);
+    let last = frames(24, 0, (&things, &lamps), &there);
+    told("32 frames after", &last, [0.55, 9., 0.12]);
+    // And while they go on, a metre and more a second, the pages that they stand in the light of are drawn again whoever looks at them.
+    let mut last = last;
+    for _ in 0..12 {
+        for thing in things.iter_mut().skip(1).step_by(7) {
+            thing.rows[3] -= 0.04;
+        }
+        last = frames(2, 0, (&things, &lamps), &there);
+    }
+    told("while they go about", &last, [0.85, 20., 0.2]);
 }
 
 #[test]
@@ -2407,6 +2611,55 @@ fn what_light_meets_on_its_way_is_what_stands_there() {
     }
 }
 
+#[test]
+fn a_stationary_surface_can_start_emitting_without_moving() {
+    let file = cooked(&flat(block([0.; 3], [1.; 3])));
+    let rooms = Rooms {
+        near: 64,
+        ..Rooms::default()
+    };
+    let Some(mut stage) = Stage::new(&[&file], [64, 64], rooms) else {
+        return;
+    };
+    let red = Matter {
+        emissive: [1., 0., 0.],
+        ..Matter::default()
+    };
+    stage
+        .drawing
+        .make(&stage.device, &stage.queue, &[Matter::default(), red]);
+    let view = View {
+        bounced: true,
+        ..stage.view([0., 1., 4.], [0.; 3])
+    };
+    // The active buffer changes only after a complete rebuild. Warm both
+    // buffers and wait until the scene is considered stationary.
+    let mut draw = |matter, scale| {
+        let thing = Thing {
+            surface: 0,
+            rows: ONE,
+            before: None,
+            scale,
+            matter,
+            bones: None,
+        };
+        stage.drawing.stand(&stage.device, &stage.queue, &[thing]);
+        stage.whole(view);
+        stage.drawing.buffer("near").unwrap().clone()
+    };
+    for _ in 0..24 {
+        draw(0, 1.);
+    }
+    let dark = draw(0, 1.);
+    assert_eq!(draw(0, 1.), dark);
+    let bright = draw(1, 1.);
+    assert_ne!(bright, dark);
+    assert_eq!(draw(1, 1.), bright);
+    let scaled = draw(1, 2.);
+    assert_ne!(scaled, bright);
+    assert_eq!(draw(1, 2.), scaled);
+}
+
 /// While something moves the world that light meets is told again a part in each frame, and until it is whole light meets the one before: in no
 /// frame is there a hole in it. What stands still is always there, and what moves is where it was some frames ago.
 #[test]
@@ -2466,10 +2719,33 @@ fn what_moves_is_where_it_was_some_frames_ago_and_nothing_is_missing() {
     assert!(worst < 10 && late > 10, "{worst} {late}");
 }
 
-/// A number in sixteen bits.
+/// A number in sixteen bits. No light is without end, and none is no number at all.
 fn half(x: u32) -> f32 {
-    let own = f32::from_bits(((x & 0x7fff) << 13) + if x & 0x7c00 == 0 { 0 } else { 112 << 23 });
+    assert!(x & 0x7c00 != 0x7c00, "{x:#06x} is no light");
+    // With the steps of a number of thirty-two bits, and then as much less as those that it counts from are apart: that is exact, down to
+    // the smallest.
+    let own = f32::from_bits((x & 0x7fff) << 13) * 2_f32.powi(112);
     if x & 0x8000 == 0 { own } else { -own }
+}
+
+/// By what the bits stand for, one after the other.
+#[test]
+fn a_number_in_sixteen_bits_is_read_as_what_it_is() {
+    for x in 0..1_u32 << 16 {
+        let (high, low) = ((x >> 10 & 31) as i32, f64::from(x & 1023));
+        if high == 31 {
+            let read = std::panic::catch_unwind(|| half(x));
+            assert!(read.is_err(), "{x:#06x}");
+            continue;
+        }
+        let size = if high == 0 {
+            low * 2_f64.powi(-24)
+        } else {
+            (1024. + low) * 2_f64.powi(high - 25)
+        };
+        let meant = if x >> 15 == 0 { size } else { -size };
+        assert_eq!(f64::from(half(x)), meant, "{x:#06x}");
+    }
 }
 
 /// A world of parts and what lights it, drawn and worked out: the light that goes from one to another is held to `World`.
@@ -2606,6 +2882,24 @@ impl Lit {
         }
         [off / all, more / all]
     }
+    /// By how much the last frame is off at each of these places, as a share of what falls on them on the average, those first that it is
+    /// off by the least.
+    fn apart(&self, truth: &Asked) -> Vec<f32> {
+        let light = self.told("light");
+        let all: f32 = truth.iter().flat_map(|(_, light, _)| light).sum();
+        let many = truth.len() as f32;
+        let mut off: Vec<f32> = (truth.iter())
+            .map(|(at, truth, _)| {
+                let pairs = light[*at].iter().zip(truth);
+                let own: f32 = pairs
+                    .map(|(a, b)| (a * std::f32::consts::PI - b).abs())
+                    .sum();
+                own * many / all
+            })
+            .collect();
+        off.sort_by(f32::total_cmp);
+        off
+    }
     /// A picture of the last frame as the light that it is, pixel by pixel.
     fn told(&self, name: &str) -> Vec<P> {
         let from = self.stage.drawing.texture(name).expect("a picture");
@@ -2656,10 +2950,23 @@ fn light_goes_on_in_a_room() {
     };
     let held = |own: &mut Lit, name: &str, frames: usize| {
         let truth = own.truth(48, 1600);
-        let [off, more] = own.after(frames, &truth);
-        let [off, more, unsure] = [off, more, unsure(&truth)].map(|x| 100. * x);
+        // How soon it gets there, and by how much it is off where it is off by the most.
+        let (mut drawn, mut told) = (0, Vec::new());
+        let [mut off, mut more] = [0.; 2];
+        while drawn < frames {
+            let some = drawn.max(1);
+            [off, more] = own.after(some, &truth).map(|x| 100. * x);
+            drawn += some;
+            told.push(format!("{off:.1} after {drawn}"));
+        }
+        let (apart, unsure) = (own.apart(&truth), 100. * unsure(&truth));
+        let [half, most, worst] = [0.5, 0.9, 1.].map(|share| {
+            let at = (share * (apart.len() - 1) as f32) as usize;
+            100. * apart[at]
+        });
         println!(
-            "{name}, {frames} frames later: {off:.1} % off, {more:+.1} % in all; the truth to {unsure:.1} %"
+            "{name}: % off, {} frames; {more:+.1} % in all; half of the places by {half:.1} % at the most, nine of ten by {most:.1}, all by {worst:.1}; the truth to {unsure:.1} %",
+            told.join(", ")
         );
         assert!(off < 10., "{name}: {off} %");
     };
@@ -2691,6 +2998,36 @@ fn light_goes_on_in_a_room() {
     parts[4].1 = [-2.1, 1.5, -3.2];
     own.stand(&parts);
     held(&mut own, "a wall has gone aside", 16);
+}
+
+/// A frame that has no lamps is drawn by programs that know of none, and one that has a lamp by those that do: what they have in common they
+/// tell alike.
+#[test]
+fn a_lamp_that_is_out_changes_nothing() {
+    let seen = |lamps: Vec<Lamp>| {
+        let mut own = Lit::new(&room(), [0.1, 1., 0.25], [0., 1.6, 6.2], [0., 1.45, 0.])?;
+        own.view.show = 0;
+        own.view.steady = true;
+        own.shine(lamps);
+        for _ in 0..24 {
+            own.stage.whole(own.view);
+        }
+        Some(own.told("steady"))
+    };
+    let Some(without) = seen(Vec::new()) else {
+        return;
+    };
+    let out = Lamp {
+        position: [1.2, 2.4, 0.9],
+        intensity: 0.,
+        casts_shadow: true,
+        ..Lamp::default()
+    };
+    let with = seen(vec![out]).expect("the same");
+    let off = |(a, b): (&P, &P)| (0..3).map(|k| (a[k] - b[k]).abs()).fold(0., f32::max);
+    let worst = with.iter().zip(&without).map(off).fold(0., f32::max);
+    println!("a lamp that is out changes a pixel by {worst} at the most");
+    assert!(worst < 0.01, "{worst}");
 }
 
 #[test]
@@ -2984,8 +3321,11 @@ fn no_light_gets_into_a_closed_room() {
         let light = own.told("light");
         let sum: f32 = light.iter().flatten().sum();
         let mean = sum / (3 * light.len()) as f32 * std::f32::consts::PI;
-        println!("{mean} on the average, of {} outside", own.view.sunlight[0]);
-        assert!(mean < 1e-3 * own.view.sunlight[0], "{mean}");
+        // Nowhere, however small a place it is: a mean would not say so.
+        let most = light.iter().flatten().fold(0_f32, |a, b| a.max(*b)) * std::f32::consts::PI;
+        let outside = own.view.sunlight[0];
+        println!("{mean} on the average and {most} at the most, of {outside} outside");
+        assert!(most < 1e-4 * outside, "{most}");
     }
 }
 
@@ -3509,6 +3849,62 @@ fn what_bends_looks_as_the_tracer_sees_it_in_each_pose() {
     }
 }
 
+/// An arm of some large triangles, each of which is seen as it is, flat: so it is wherever its bones have it, as if it had been made there.
+#[test]
+fn what_is_seen_in_facets_is_so_in_each_pose() {
+    let mut dice = Dice(21);
+    let (places, triangles, skins) = arm(9, 22);
+    let corners = triangles.as_flattened();
+    let places: Vec<P> = corners.iter().map(|&v| places[v as usize]).collect();
+    let skins: Vec<Skin> = corners.iter().map(|&v| skins[v as usize]).collect();
+    let triangles: Vec<[u32; 3]> = (0..triangles.len() as u32)
+        .map(|t| [0, 1, 2].map(|k| 3 * t + k))
+        .collect();
+    let flat = |places: &[P]| -> Vec<P> {
+        (places.as_chunks::<3>().0.iter())
+            .flat_map(|[a, b, c]| {
+                let [u, v] = [b, c].map(|to| [0, 1, 2].map(|k| to[k] - a[k]));
+                [unit(cross(u, v)); 3]
+            })
+            .collect()
+    };
+    let poses: Vec<_> = (0..12).map(|_| pose(&mut dice, 1.6)).collect();
+    let source = Source {
+        positions: &places,
+        normals: &flat(&places),
+        triangles: &triangles,
+        materials: &vec![FACETS; triangles.len()],
+        skins: &skins,
+        poses: &poses,
+        ..Source::default()
+    };
+    let words = cook(&source, Options::default()).expect("a surface").words;
+    for _ in 0..3 {
+        let bones = pose(&mut dice, 1.6);
+        let there: Vec<P> = (places.iter().zip(&skins))
+            .map(|(p, skin)| skin.carries(&bones, *p))
+            .collect();
+        let given = (there.clone(), flat(&there), triangles.clone());
+        let at = middle(&given);
+        let seen = |arm: &[u32]| {
+            let mut stage = Stage::new(&[arm], [480, 270], Rooms::default())?;
+            (stage.drawing).stand_so(&stage.device, &stage.queue, &[bending(ONE, 0)], &bones);
+            let view = stage.view([at[0] + 0.9, at[1] + 0.8, at[2] + 1.8], at);
+            Some(stage.whole(View {
+                focal: view.focal * 1e3,
+                ..view
+            }))
+        };
+        let (Some(own), Some(whole)) = (seen(&words), seen(&cooked(&given))) else {
+            return;
+        };
+        let (mean, far) = apart_by(&own.colour, &whole.colour);
+        let shown = own.who.iter().flatten().count();
+        println!("{shown} pixels: {mean:.4} of 255 apart, more than 8 at {far}");
+        assert!(shown > 5_000 && mean < 0.05 && far < 60, "{mean} {far}");
+    }
+}
+
 /// Forty of them among one another, each bent another way in each frame: what is left out for being hidden, or for being turned away, is
 /// what no pixel shows.
 #[test]
@@ -3745,6 +4141,79 @@ fn what_bends_is_in_the_light_as_what_was_made_so() {
         println!("{mean:.3} of 255 apart, more than 8 at {far} pixels");
         assert!(mean < 0.5 && far < 400, "{mean} {far}");
     }
+}
+/// An arm comes to stand otherwise over a floor and beside a wall, both in the sun: sixteen frames later the light that falls from all around on it and on
+/// what is around it is what many ways bring.
+#[test]
+fn light_goes_on_from_what_bends_and_to_it() {
+    let mut dice = Dice(27);
+    let bent = Bent::new(&mut dice);
+    let ends = [pose(&mut dice, 1.2), pose(&mut dice, 1.2)];
+    let there = bent.borne(&ends[1]);
+    let at = middle(&there);
+    let low = there.0.iter().fold(f32::MAX, |low, p| low.min(p[1]));
+    let parts = [
+        stood(
+            [at[0], low - 0.25, at[2]],
+            [2.5, 0.1, 2.5],
+            0.,
+            [0.7, 0.3, 0.2],
+        ),
+        stood(
+            [at[0] - 1.6, low + 0.8, at[2]],
+            [0.1, 1., 2.],
+            0.,
+            [0.2, 0.5, 0.7],
+        ),
+        Part(there, NONE, 0., [0.7; 3]),
+    ];
+    let eye = [at[0] + 0.9, at[1] + 0.9, at[2] + 3.2];
+    let Some(mut own) = Lit::new(&parts, [0.5, 0.7, 0.35], eye, at) else {
+        return;
+    };
+    let truth = own.truth(48, 1600);
+    // The same things, but that the last of them hangs on its bones.
+    let files = [
+        cooked_on(&parts[0].0, 0.002),
+        cooked_on(&parts[1].0, 0.002),
+        bent.words.clone(),
+    ];
+    let rooms = Rooms {
+        near: 1 << 12,
+        ..Rooms::default()
+    };
+    let mut stage =
+        Stage::new(&files.each_ref().map(Vec::as_slice), own.stage.size, rooms).expect("a stage");
+    let matters = [0, 1, 2].map(|k| Matter {
+        base_color: parts[k].3,
+        ..Matter::default()
+    });
+    stage.drawing.make(&stage.device, &stage.queue, &matters);
+    let things = [0, 1, 2].map(|k| Thing {
+        surface: k,
+        matter: k,
+        bones: (k == 2).then_some(0),
+        ..bending(own.world.rows[k as usize], 0)
+    });
+    own.stage = stage;
+    let hold = |own: &mut Lit, bones: &[Bone], frames| {
+        let stage = &mut own.stage;
+        (stage.drawing).stand_so(&stage.device, &stage.queue, &things, bones);
+        own.after(frames, &truth).map(|x| 100. * x)
+    };
+    let before = hold(&mut own, &ends[0], 48);
+    let after = hold(&mut own, &ends[1], 16);
+    println!(
+        "{:.1} % off as it stood before, and {:.1} % sixteen frames after, {:+.1} % in all; the truth to {:.1} %",
+        before[0],
+        after[0],
+        after[1],
+        100. * unsure(&truth)
+    );
+    assert!(
+        before[0] > 1.5 * after[0] && after[0] < 10.,
+        "{before:?} {after:?}"
+    );
 }
 /// How far two pictures are apart on the average, of 255, and at how many pixels by more than eight.
 fn apart_by(a: &[[u8; 3]], b: &[[u8; 3]]) -> (f32, usize) {

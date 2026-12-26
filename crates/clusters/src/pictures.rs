@@ -391,8 +391,10 @@ pub fn cut(
     let table = head.len();
     let begin = to.stream_position()?;
     let mut at = (4 * (table + PAGE * first as usize)) as u64;
-    let mut pages = Vec::with_capacity(PAGE * first as usize);
+    let mut pages = vec![0; PAGE * first as usize];
     to.seek(SeekFrom::Start(begin + at))?;
+    // The first page of the level that is told.
+    let mut held = 0;
     for (which, (own, shelf)) in pictures.iter().zip(&shelves).enumerate() {
         let mut level = Level::Finest(Finest {
             of: own,
@@ -400,21 +402,27 @@ pub fn cut(
         });
         for k in 0..shelf.large() {
             let (size, [wide, high]) = (shelf.size_of(k), shelf.pages_of(k));
-            // Some rows of pages at a time: what is written down is not held any longer.
+            // Some pages at a time: what is written down is not held any longer.
             let mut from = 0;
             while from < wide * high {
                 let many = (wide * high - from).min(32 * threads as u32);
                 let mut some = vec![Vec::new(); many as usize];
                 in_rows(&mut some, 1, threads, |i, one| {
-                    let which = from + i as u32;
-                    let page = page_of(&level, size, own.beyond, [which % wide, which / wide]);
+                    let page = page_of(
+                        &level,
+                        size,
+                        own.beyond,
+                        laid_at(from + i as u32, [wide, high]),
+                    );
                     one[0] = waves::written(&page, options.step());
                 });
-                for one in some {
-                    lay(to, &mut at, &mut pages, &one)?;
+                for (place, one) in (from..).zip(some) {
+                    let [x, y] = laid_at(place, [wide, high]);
+                    lay(to, &mut at, &mut pages, held + y * wide + x, &one)?;
                 }
                 from += many;
             }
+            held += wide * high;
             level = level.halved(size, threads);
         }
         // And all that are small on one.
@@ -441,8 +449,10 @@ pub fn cut(
             to,
             &mut at,
             &mut pages,
+            held,
             &waves::written(&all, options.step()),
         )?;
+        held += 1;
     }
     head[..HEAD].copy_from_slice(&[
         MAGIC,
@@ -472,15 +482,32 @@ fn mean_of([r, g, b, metal, ..]: Texel) -> [u8; 4] {
 fn told_beyond(beyond: [Beyond; 2]) -> u32 {
     beyond[0] as u32 | (beyond[1] as u32) << 2
 }
-/// One page more: where it begins, in words of the file, and how many bytes it has.
+/// Which page of a level is at a place in the file: by blocks of 4 × 4, and in each of them what lies together together. Whoever looks at a part of
+/// a picture so has fewer parts of the file to ask for than if they went row after row.
+fn laid_at(place: u32, [wide, high]: [u32; 2]) -> [u32; 2] {
+    let block = [wide.min(4), high.min(4)];
+    let (which, own) = (place / (block[0] * block[1]), place % (block[0] * block[1]));
+    let [x, y] = if block == [4, 4] {
+        [own & 1 | own >> 1 & 2, own >> 1 & 1 | own >> 2 & 2]
+    } else {
+        [own % block[0], own / block[0]]
+    };
+    let across = wide / block[0];
+    [which % across * block[0] + x, which / across * block[1] + y]
+}
+/// A page more: which one it is, where it begins, in words of the file, and how many bytes it has.
 fn lay(
     to: &mut impl Write,
     at: &mut u64,
-    pages: &mut Vec<u32>,
+    pages: &mut [u32],
+    which: u32,
     own: &[u8],
 ) -> Result<(), CutError> {
-    pages.push(u32::try_from(*at / 4).map_err(|_| Refused::TooMany)?);
-    pages.push(own.len() as u32);
+    let told = &mut pages[PAGE * which as usize..][..PAGE];
+    told.copy_from_slice(&[
+        u32::try_from(*at / 4).map_err(|_| Refused::TooMany)?,
+        own.len() as u32,
+    ]);
     to.write_all(own)?;
     *at += own.len() as u64;
     Ok(())

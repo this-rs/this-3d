@@ -2,7 +2,7 @@
 //! refused by name, for a surface that is not what was drawn is worse than none.
 use crate::geometry::{P, cross};
 use crate::skin::{Bone, Skin};
-use crate::weld::Source;
+use crate::weld::{FACETS, Source};
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -622,8 +622,15 @@ mod dressed {
     }
 }
 
-/// The surface that stands in the scene of a GLB.
+/// The surface that stands in the scene of a GLB. A part of it that has no normals is seen in facets, as the format has it.
 pub fn read(bytes: &[u8]) -> Result<Surface, String> {
+    read_as(bytes, false)
+}
+/// The same, but what has no normals is lit as if it were round: a scan of many small triangles, say, that was not made to be seen in facets.
+pub fn read_smooth(bytes: &[u8]) -> Result<Surface, String> {
+    read_as(bytes, true)
+}
+fn read_as(bytes: &[u8], round: bool) -> Result<Surface, String> {
     let file = File::open(bytes)?;
     let mut out = Surface {
         matters: list(&file.json, "materials")
@@ -688,7 +695,8 @@ pub fn read(bytes: &[u8]) -> Result<Surface, String> {
                     at as u16
                 }
             };
-            lit |= own.get("NORMAL").is_some();
+            let facets = own.get("NORMAL").is_none() && !round;
+            lit |= own.get("NORMAL").is_some() || facets;
             dressed |= own.get("TEXCOORD_0").is_some();
             let first = out.positions.len();
             let places = file.held(&own["POSITION"], "VEC3")?;
@@ -754,7 +762,7 @@ pub fn read(bytes: &[u8]) -> Result<Surface, String> {
                 out.uvs.resize(out.positions.len(), [0.; 2]);
             }
             // A way along the surface goes with it. To which side its bumps go follows from its triangles.
-            if own.get("TANGENT").is_some() && own.get("TEXCOORD_0").is_some() {
+            if own.get("TANGENT").is_some() && own.get("TEXCOORD_0").is_some() && !facets {
                 let ways = file.held(&own["TANGENT"], "VEC4")?;
                 if ways.many != places.many {
                     return Err("there are not as many tangents as there are places".into());
@@ -796,9 +804,17 @@ pub fn read(bytes: &[u8]) -> Result<Surface, String> {
                 let [a, b, c] = [corners[0], corners[1], corners[2]].map(|v| from + v);
                 out.triangles
                     .push(if turned_over { [a, c, b] } else { [a, b, c] });
-                out.materials.push(matter);
+                // What bends has other normals in each pose.
+                let own = if facets && hung.is_some() {
+                    FACETS
+                } else {
+                    0
+                };
+                out.materials.push(matter | own);
             }
-            if own.get("NORMAL").is_none() {
+            if facets {
+                cut_apart(&mut out, first, named.len() / 3)?;
+            } else if own.get("NORMAL").is_none() {
                 smooth(&mut out, first, named.len() / 3);
             }
         }
@@ -816,7 +832,7 @@ pub fn read(bytes: &[u8]) -> Result<Surface, String> {
     if !turns {
         out.tangents.clear();
     }
-    if out.materials.contains(&plain) {
+    if out.materials.iter().any(|own| own & !FACETS == plain) {
         out.matters.push(Matter::default());
     }
     if let Some(frame) = frame {
@@ -1210,6 +1226,39 @@ impl<'a> File<'a> {
         }
         Ok(())
     }
+}
+
+/// Gives each triangle of a part corners of its own, all of which look as it does.
+fn cut_apart(out: &mut Surface, first: usize, many: usize) -> Result<(), String> {
+    if first + 3 * many > u32::MAX as usize {
+        return Err("it has more vertices than there are numbers for".into());
+    }
+    let from = out.triangles.len() - many;
+    let corners = out.triangles[from..].as_flattened().to_vec();
+    fn each<T: Copy>(list: &mut Vec<T>, first: usize, corners: &[u32]) {
+        if list.len() > first {
+            let own: Vec<T> = corners.iter().map(|&v| list[v as usize]).collect();
+            list.truncate(first);
+            list.extend(own);
+        }
+    }
+    each(&mut out.positions, first, &corners);
+    each(&mut out.uvs, first, &corners);
+    each(&mut out.tangents, first, &corners);
+    each(&mut out.skins, first, &corners);
+    out.normals.truncate(first);
+    for (k, own) in out.triangles[from..].iter_mut().enumerate() {
+        *own = [0, 1, 2].map(|c| (first + 3 * k + c) as u32);
+        let [a, b, c] = own.map(|v| out.positions[v as usize]);
+        let n = cross(
+            [0, 1, 2].map(|k| b[k] - a[k]),
+            [0, 1, 2].map(|k| c[k] - a[k]),
+        );
+        let long = n.iter().map(|x| x * x).sum::<f32>().sqrt();
+        out.normals
+            .extend([n.map(|x| if long > 0. { x / long } else { 0. }); 3]);
+    }
+    Ok(())
 }
 
 /// Normals for a part that has none among others that do: the mean of its triangles around each vertex, by how large they are.
