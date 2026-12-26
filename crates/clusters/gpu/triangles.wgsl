@@ -61,7 +61,7 @@ fn sift(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
   if (there) {
     let front = fronts[it.thing];
     for (var v = local; v < vertices_of(it.how); v += 64u) {
-      spots[v] = vec4<f32>(place_of(it, v), 1.0) * front;
+      spots[v] = vec4<f32>(carried(it, v), 1.0) * front;
     }
   }
   workgroupBarrier();

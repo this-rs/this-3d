@@ -1,0 +1,10 @@
+[package]
+name = "ruins"
+version = "0.0.0"
+edition = "2024"
+[dependencies]
+this-3d-clusters = {path = "../../crates/clusters"}
+serde_json = "1"
+[workspace]
+[profile.release]
+debug = false

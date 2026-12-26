@@ -3,7 +3,7 @@
  "apart": 256,
  "ways": 46000,
  "blocks": {"most":8192,"least":8},
- "sorts": {"wide":8,"of":["PICTURES"]},
+ "sorts": {"wide":64,"of":["PICTURES","BENDS"]},
  "deepest": 12,
  "lists": {"nodes, even steps":"nodes","nodes, odd steps":"nodes","nodes, later":"nodes","clusters":"clusters","clusters, later":"clusters"},
  "drawn": {"drawn":"visible","drawn, later":"visible"},
@@ -26,10 +26,10 @@
   "lumps": [[0,1,1,0,0,{"room":"near"},0,0]],
   "met": [[0,1,1,0,0,65536,0,0]],
   "fresh pages": [[64,0,1,0,0,{"room":"pages"},0,0]],
-  "sorts": [[6,0,0,0,0,0,0,0],[6,0,0,0,0,0,0,0]]},
+  "sorts": [[6,0,0,0,0,0,0,0],[6,0,0,0,0,0,0,0],[6,0,0,0,0,0,0,0],[6,0,0,0,0,0,0,0]]},
  "seldom": {"near":["near, even","near, odd","near, clusters","lumps"],"sorted":["sorts"]},
  "buffers": {
-  "book": {"words":55320},
+  "book": {"words":55324},
   "pages": {"words":28672},
   "atlas": {"words":16384,"each":"pages"},
   "casts": {"words":20,"each":"casts"},
@@ -59,7 +59,7 @@
   "draw": {"modules":["common.wgsl","draw.wgsl"],"entry":["corner","who"],"binds":{"0":"read","1":"read"},"color":["seen"],"depth":true},
   "share_lamps": {"modules":["common.wgsl","sun.wgsl","lamps.wgsl","share.wgsl"],"entry":"share_lamps","binds":{"0":"write"}},
   "wipe": {"modules":["common.wgsl","sun.wgsl","lamps.wgsl","pages.wgsl"],"entry":"wipe","binds":{"0":"write","3":"write"}},
-  "wipe_lamps": {"modules":["common.wgsl","sun.wgsl","lamps.wgsl","pages.wgsl"],"entry":"wipe_lamps","binds":{"4":"write"}},
+  "wipe_lamps": {"modules":["common.wgsl","sun.wgsl","lamps.wgsl","pages.wgsl"],"entry":"wipe_lamps","binds":{"0":"write","4":"write"}},
   "stir": {"modules":["common.wgsl","sun.wgsl","lamps.wgsl","pages.wgsl"],"entry":"stir","binds":{"0":"write"}},
   "stir_lamps": {"modules":["common.wgsl","sun.wgsl","lamps.wgsl","pages.wgsl"],"entry":"stir_lamps","binds":{"0":"write","4":"write"}},
   "want": {"modules":["common.wgsl","sun.wgsl","lamps.wgsl","pages.wgsl"],"entry":"want","binds":{"0":"write","2":"depth"}},
@@ -125,7 +125,7 @@
   {"name": "shadow, pages", "compute": [
    {"program":"share_lamps","groups":[54],"if":"lamps","binds":{"0":{"buffer":"lamps"}}},
    {"program":"wipe","groups":[192],"binds":{"0":{"buffer":"book"},"3":{"buffer":"fresh pages","offset":0,"size":32}}},
-   {"program":"wipe_lamps","times":"lamps","each":1248,"by":256,"binds":{"4":{"buffer":"lamps"}}},
+   {"program":"wipe_lamps","times":"lamps","each":1248,"by":256,"binds":{"0":{"buffer":"book"},"4":{"buffer":"lamps"}}},
    {"program":"stir","times":"things","by":64,"high":12,"if":"moved","binds":{"0":{"buffer":"book"}}},
    {"program":"stir_lamps","times":"things","by":64,"high":"lamps","if":"moved","binds":{"0":{"buffer":"book"},"4":{"buffer":"lamps"}}},
    {"program":"want","times":"pixels","by":8,"binds":{"0":{"buffer":"book"},"2":{"texture":"depth"}}},
@@ -165,7 +165,7 @@
    {"program":"smooth_two","times":"tiles","by":8,"binds":{"0":{"buffer":"glow"}}},
    {"program":"smooth_four","times":"tiles","by":8,"binds":{"0":{"buffer":"glow"},"1":{"texture":"known"}}}]},
   {"name": "sort", "if": "sorted", "compute": [
-   {"program":"sort","times":"pixels","by":8,"binds":{"0":{"buffer":"drawn"},"1":{"texture":"seen"},"2":{"buffer":"matters"},"3":{"buffer":"sorts"},"4":{"buffer":"sorted"}}}]},
+   {"program":"sort","times":"pixels","by":64,"binds":{"0":{"buffer":"drawn"},"1":{"texture":"seen"},"2":{"buffer":"matters"},"3":{"buffer":"sorts"},"4":{"buffer":"sorted"}}}]},
   {"name":"shade","render":{"program":"shade","corners":3,"sorted":{"counts":"sorts","tiles":"sorted"},"binds":{"0":{"buffer":"drawn"},"1":{"texture":"seen"},"2":{"buffer":"table"},"3":{"buffer":"matters"},"4":{"buffer":"fronts"},"5":{"buffer":"book"},"6":{"sheet":"shadows"},"7":{"texture":"depth"},"8":{"buffer":"lamps"},"9":{"texture":"known"},"10":{"sampler":"nearest"},"11":{"buffer":"leaves"},"12":{"sheet":"colors"},"13":{"sheet":"leans"},"14":{"sheet":"grains"},"15":{"sheet":"hollows"},"16":{"sampler":"levels"}},"color":["light","moved","lit"]}},
   {"name": "lamps, learn", "if": "tried", "compute": [
    {"program":"learn","times":"blocks","binds":{"0":{"texture":"light"},"1":{"buffer":"lamps"}}}]},

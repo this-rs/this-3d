@@ -1,0 +1,35 @@
+// What the temple takes on this machine's own graphics processor, in Chrome: `node measure.mjs FOLDER OUT [--few]`.
+import {createServer} from 'node:http';
+import {createReadStream, mkdirSync, readFileSync, statSync, writeFileSync} from 'node:fs';
+import {extname, join} from 'node:path';
+const {openEngine} = await import(process.env.ENGINES ?? '../../web/scripts/support/engines.mjs');
+const [, , folder, out, ...more] = process.argv, few = more.includes('--few'), kinds = {'.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json'};
+mkdirSync(out, {recursive: true});
+const server = createServer(async (req, res) => {
+  const path = new URL(req.url, 'http://x').pathname;
+  if (req.method === 'POST') {
+    const parts = []; for await (const part of req) parts.push(part);
+    const bytes = Buffer.concat(parts);
+    if (path.startsWith('/shows/')) writeFileSync(join(out, path.slice(7) + '.jpg'), bytes); else console.log(bytes.toString());
+    res.end(); return;
+  }
+  const file = join(folder, path === '/' ? 'index.html' : decodeURIComponent(path));
+  try { const {size} = statSync(file); res.writeHead(200, {'content-type': kinds[extname(file)] ?? 'application/octet-stream', 'content-length': size}); createReadStream(file).pipe(res); } catch { res.writeHead(404); res.end(); }
+});
+await new Promise(ok => server.listen(0, '127.0.0.1', ok));
+const browser = await openEngine('blink', {gpu: true, width: 900, height: 700}), address = `http://127.0.0.1:${server.address().port}/`;
+await browser.goto(address + 'data/nothing');
+const asks = few ? {sizes: [[1280, 720, 1]], places: [0], hours: ['day', 'night'], frames: 60, picture: [1280, 720], looks: [{hour: 'day', place: 0}]}
+  : {sizes: [[1280, 720, 1], [1920, 1080, 1], [2560, 1440, 0.6]], places: [0, 4, 6, 15], hours: ['day', 'dusk', 'night'], frames: 160, picture: [1920, 1080],
+    looks: ['day', 'dusk', 'night'].flatMap(hour => [0, 6, 14, 28].map(place => ({hour, place}))).concat([{hour: 'day', place: 0, show: 1}, {hour: 'day', place: 0, show: 2}])};
+await browser.goto(address + 'index.html#mesure');
+// The page waits for what it is asked: it is told before its files are there.
+const told = await browser.evaluate(async asks => {
+  globalThis.templeAsks = asks;
+  globalThis.templeSays = line => fetch('/says', {method: 'POST', body: 'TEMPLE ' + JSON.stringify(line)});
+  globalThis.templeShows = (name, blob) => fetch('/shows/' + name, {method: 'POST', body: blob});
+  try { await globalThis.temple; return 'done'; } catch (error) { return String(error?.stack ?? error); }
+}, asks);
+console.log('TEMPLE', told);
+await browser.close(); server.close();
+process.exit(told === 'done' ? 0 : 1);

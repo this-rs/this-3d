@@ -3,15 +3,21 @@
 struct Book {
   // The sun that the pages were drawn for.
   sun: vec4<f32>,
-  // 1: none of the sun's pages is of use. 2: nor is any of a lamp.
+  // 1: none of the sun's pages is of use. 2: nor is any of a lamp. 4: nor what the last frame drew. 8: all gets coarser.
   anew: u32,
-  // By how many levels all is coarser than it should be: that many pages there is room for.
-  coarser: u32,
+  // By how many levels the shadow of the sun is coarser than it should be, and those of the lamps are: that many pages there is room for.
+  coarser: f32,
+  lamps_coarser: f32,
+  // How many pages of the sun something looks at, there or not.
+  by_sun: atomic<u32>,
   // Pages that nobody has; those that nobody looks at; those that a pixel looks at and that are there; and those that are not.
   free: atomic<u32>,
   idle: atomic<u32>,
   used: atomic<u32>,
   taken: atomic<u32>,
+  // Those that nobody looks at in this frame and somebody did a moment ago; and for how many frames all was as coarse as now.
+  young: atomic<u32>,
+  since: u32,
   // Whether the frame before had no room for something that casts a shadow; and how many pages a frame draws at the most.
   doubt: atomic<u32>,
   most: u32,
@@ -26,7 +32,8 @@ struct Book {
   // A bit for each page that light on its way asked for in the frame before.
   asked: array<atomic<u32>, 1536>,
 }
-// After who has each page of the atlas, a list of those that nobody has, and one of those that nobody looks at.
+// After who has each page of the atlas, a list of those that nobody has, and one of those that nobody looks at: from its end on those that
+// somebody looked at a moment ago.
 struct Pages {
   owners: array<Owner, 4096>,
   free: array<u32, 4096>,
@@ -40,9 +47,22 @@ struct Tally {
   many: atomic<u32>,
   first: u32,
   room: u32,
+  // By how much all is coarser, in steps of a 256th of a level: the sun, and above that the lamps.
   late: u32,
   // Pages that are asked for and wait for another frame.
   wait: atomic<u32>,
+}
+// How much of the room is filled where there is too little for all, how much of it the sun has then if it needs that, and how much is
+// not used where all gets finer again: a step of so many levels at a time, which never asks for all that is left.
+const FULL = 0.8;
+const OF_SUN = 0.5;
+const SPARE = 0.5;
+const FINER = 0.05;
+// Where a pixel does not ask for all that it looks at in each frame, it has in so many of them.
+const MOMENT = 16u;
+// By how many levels something is to be coarser that asks for so many pages: one makes a page of four.
+fn over(asked: f32, room: f32) -> f32 {
+  return clamp(0.5 * log2(max(asked, 1.0) / max(room, 1.0)), 0.0, 1.0);
 }
 @group(1) @binding(0) var<storage, read_write> book: Book;
 @group(1) @binding(1) var<storage, read_write> pages: Pages;
@@ -83,13 +103,26 @@ fn wipe(@builtin(global_invocation_id) id: vec3<u32>) {
       book.most = next.room;
     }
     book.sun = view.sun;
-    // By what the frame before asked for: a level more makes four pages of one.
-    let asked = atomicLoad(&book.used) + atomicLoad(&book.taken);
-    if (asked > next.room && book.coarser < 6u) {
-      book.coarser += 1u;
-    } else if (asked * 5u < next.room && book.coarser > 0u) {
-      book.coarser -= 1u;
+    // By what the frame before asked for; and by what those of the last moment did, as long as nothing got coarser meanwhile, for each may
+    // ask for something else. The sun is seen everywhere: what the lamps ask for never takes its half.
+    let room = f32(next.room);
+    var asked = f32(atomicLoad(&book.used) + atomicLoad(&book.taken));
+    let sun = f32(atomicExchange(&book.by_sun, 0u));
+    let young = f32(atomicExchange(&book.young, 0u));
+    book.since += 1u;
+    if (asked > room || (book.since >= MOMENT && asked + young > room)) {
+      if (asked <= room) {
+        asked += young;
+      }
+      book.since = 0u;
+      book.coarser = min(book.coarser + over(sun, max(FULL * room - (asked - sun), OF_SUN * room)), f32(LEVELS) - 1.0);
+      book.lamps_coarser = min(book.lamps_coarser + over(asked - sun, max(FULL * room - sun, (FULL - OF_SUN) * room)), f32(STEPS_OF_LAMP) - 1.0);
+      book.anew |= 8u;
+    } else if (asked + young < SPARE * room) {
+      book.coarser = max(book.coarser - FINER, 0.0);
+      book.lamps_coarser = max(book.lamps_coarser - FINER, 0.0);
     }
+    next.late = u32(256.0 * book.coarser + 0.5) | (u32(256.0 * book.lamps_coarser + 0.5) << 16u);
     atomicStore(&book.used, 0u);
     atomicStore(&book.free, 0u);
     atomicStore(&book.idle, 0u);
@@ -108,8 +141,9 @@ fn stir_in(level: u32, span: vec4<i32>) {
     }
   }
 }
+// Whether it is where it was; and of what bends, whether its bones are, which is told with the box around it.
 fn stands(own: Thing) -> bool {
-  return all(own.now[0] == own.before[0]) && all(own.now[1] == own.before[1]) && all(own.now[2] == own.before[2]);
+  return all(own.now[0] == own.before[0]) && all(own.now[1] == own.before[1]) && all(own.now[2] == own.before[2]) && (own.bones == 0u || things[own.bones].now[1].w == 0.0);
 }
 @compute @workgroup_size(64)
 fn stir(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -122,8 +156,10 @@ fn stir(@builtin(global_invocation_id) id: vec3<u32>) {
   }
   let mesh = mesh_of(own.mesh);
   let sun = the_sun();
-  stir_in(id.y, reach(sun, id.y, own.now, mesh.center, mesh.half));
-  stir_in(id.y, reach(sun, id.y, own.before, mesh.center, mesh.half));
+  let now_ = box_of(id.x, mesh, false);
+  let then_ = box_of(id.x, mesh, true);
+  stir_in(id.y, reach(sun, id.y, own.now, now_.center, now_.half));
+  stir_in(id.y, reach(sun, id.y, own.before, then_.center, then_.half));
 }
 
 @compute @workgroup_size(8, 8)
@@ -188,10 +224,10 @@ fn keep(@builtin(global_invocation_id) id: vec3<u32>) {
         if (asked) {
           atomicAnd(&book.wanted[word], ~bit);
           atomicAdd(&book.used, 1u);
+          atomicAdd(&book.by_sun, 1u);
           pages.owners[id.x].age = 0u;
         } else {
-          pages.owners[id.x].age = own.age + 1u;
-          pages.idle[atomicAdd(&book.idle, 1u)] = id.x;
+          rest(id.x, own.age);
         }
         return;
       }
@@ -199,6 +235,16 @@ fn keep(@builtin(global_invocation_id) id: vec3<u32>) {
   }
   pages.owners[id.x].level = 0u;
   pages.free[atomicAdd(&book.free, 1u)] = id.x;
+}
+// Nobody looks at it in this frame. Where all is asked for by all, nobody will in the next.
+fn rest(spot: u32, age: u32) {
+  let old = select(age + 1u, max(age + 1u, MOMENT), looks_for_all());
+  pages.owners[spot].age = old;
+  if (old < MOMENT) {
+    pages.idle[4095u - atomicAdd(&book.young, 1u)] = spot;
+  } else {
+    pages.idle[atomicAdd(&book.idle, 1u)] = spot;
+  }
 }
 fn drop(spot: u32, own: Owner) {
   if (own.level > LEVELS) {
@@ -223,8 +269,7 @@ fn keep_of_lamp(spot: u32, own: Owner) {
         atomicAdd(&book.used, 1u);
         pages.owners[spot].age = 0u;
       } else {
-        pages.owners[spot].age = own.age + 1u;
-        pages.idle[atomicAdd(&book.idle, 1u)] = spot;
+        rest(spot, own.age);
       }
       return;
     }
@@ -243,7 +288,8 @@ fn forget(old: Owner) {
   }
 }
 
-// Each that is asked for and not there takes a page: one that nobody has, or one that nobody looks at. None, where there is no room.
+// Each that is asked for and not there takes a page: one that nobody has, one that nobody looks at, or one that nobody does just now. None,
+// where there is no room.
 const NONE = 0xffffffffu;
 fn taken(own: Owner) -> u32 {
   let free = atomicLoad(&book.free);
@@ -252,7 +298,8 @@ fn taken(own: Owner) -> u32 {
     atomicAdd(&next.wait, 1u);
     return NONE;
   }
-  if (order >= free + atomicLoad(&book.idle)) {
+  let idle = atomicLoad(&book.idle);
+  if (order >= free + idle + atomicLoad(&book.young)) {
     // More than there is room for in all, which is what is said of it.
     atomicAdd(&next.many, next.room);
     return NONE;
@@ -262,7 +309,7 @@ fn taken(own: Owner) -> u32 {
   if (order < free) {
     spot = pages.free[order];
   } else {
-    spot = pages.idle[order - free];
+    spot = pages.idle[select(4095u - (order - free - idle), order - free, order < free + idle)];
     forget(pages.owners[spot]);
   }
   pages.owners[spot] = own;
@@ -284,6 +331,7 @@ fn take(@builtin(global_invocation_id) id: vec3<u32>) {
     bits &= bits - 1u;
     let page = vec2<u32>((row & 1u) * 32u + bit, row >> 1u);
     let at = corner + vec2<i32>(page);
+    atomicAdd(&book.by_sun, 1u);
     let spot = taken(Owner(level + 1u, at.x, at.y, NEW));
     if (spot != NONE) {
       atomicStore(&book.held[entry_of(level, page)], spot + 1u);
@@ -302,6 +350,10 @@ fn wipe_lamps(@builtin(global_invocation_id) id: vec3<u32>) {
     var asked = 0u;
     if (own < ROWS_OF_LAMP) {
       asked = atomicExchange(&lamps[block_of(k) + ASKED + own], 0u);
+      if ((book.anew & 8u) != 0u) {
+        // Those are finer than any that there is room for: whoever looks at one asks for a coarser one now.
+        asked = 0u;
+      }
     }
     atomicStore(&lamps[block_of(k) + own], asked);
   }
@@ -326,11 +378,13 @@ fn stir_lamps(@builtin(global_invocation_id) id: vec3<u32>) {
     return;
   }
   let mesh = mesh_of(own.mesh);
+  let now_ = box_of(id.x, mesh, false);
+  let then_ = box_of(id.x, mesh, true);
   for (var k = 0u; k < VIEWS_OF_LAMP; k++) {
     let face = k / STEPS_OF_LAMP;
     let level = k % STEPS_OF_LAMP;
-    stir_of_lamp(block_of(id.y), face, level, reach_of_lamp(lamp, face, level, own.now, mesh.center, mesh.half));
-    stir_of_lamp(block_of(id.y), face, level, reach_of_lamp(lamp, face, level, own.before, mesh.center, mesh.half));
+    stir_of_lamp(block_of(id.y), face, level, reach_of_lamp(lamp, face, level, own.now, now_.center, now_.half));
+    stir_of_lamp(block_of(id.y), face, level, reach_of_lamp(lamp, face, level, own.before, then_.center, then_.half));
   }
 }
 
@@ -361,7 +415,7 @@ fn want_lamps(@builtin(global_invocation_id) id: vec3<u32>) {
       }
       let face = face_of(way);
       let own = on_face(face, way);
-      let first = level_of_lamp(own.z, pixel_at(deep), book.coarser);
+      let first = level_of_lamp(own.z, pixel_at(deep), book.lamps_coarser);
       // What shines is no point: the edge of its shadow is soft, and is looked for in coarser levels too.
       var last = first;
       if (lamp.size > 0.0) {

@@ -265,6 +265,7 @@ fn main() {
                 before: None,
                 scale: thing["scale"].as_f64().expect("a scale") as f32,
                 matter: 0,
+                bones: None,
             }
         })
         .collect();
@@ -316,6 +317,12 @@ fn main() {
         Asked {
             name: "1280 × 720, by 256 lamps",
             lamps: 256,
+            ..walked
+        },
+        Asked {
+            name: "1280 × 720, by 256 lamps, from many frames",
+            lamps: 256,
+            steady: true,
             ..walked
         },
         Asked {
@@ -517,7 +524,7 @@ fn main() {
     );
     let each = [
         "1280 × 720",
-        "1280 × 720, by 256 lamps",
+        "1280 × 720, by 256 lamps, from many frames",
         "1280 × 720, light goes on",
         "1920 × 1080, from many frames",
         "1920 × 1080, light goes on, from many frames",

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: 'Some of: contract pass country lattice liquid light picture scene sight sand levels figure load billion engines room plots, or cost, or glow, or windows, or cook; all of the first if left out'
+        description: 'Some of: contract pass country lattice liquid light picture scene sight sand levels figure load billion engines room plots crowd, or cost, or glow, or windows, or cook; all of the first if left out'
         default: ''
 permissions:
   contents: read
@@ -162,8 +162,16 @@ jobs:
           cd experiments/engines
           npm ci --ignore-scripts
           node plots.mjs --gpu
+      - name: A hundred figures that hang on bones and walk, in this engine and in three others
+        if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'crowd')) }}
+        run: |
+          mkdir -p experiments/temple/page/data experiments/temple/page/engine web/load
+          cargo run --release --locked --quiet --manifest-path experiments/temple/Cargo.toml -- experiments/temple/page/data 9
+          cp web/src/virtual-geometry.js web/src/virtual-geometry-pictures.js web/src/virtual-geometry-program.js experiments/temple/page/engine/
+          cd experiments/temple
+          node measure.mjs page ../../web/load
       - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'load')) }}
+        if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'crowd')) }}
         with:
           name: load-budgets
           path: web/load
