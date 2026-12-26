@@ -207,6 +207,21 @@ impl Grid {
 }
 
 /// What a view needs of a packed surface, read by what `docs/virtual-geometry.md` says of it.
+/// Which four bones carry a vertex, and how much of it each, of 255.
+pub type Hung = ([u16; 4], [u8; 4]);
+/// Where bones carry a place: three rows of a matrix for each of them.
+pub fn carried((bones, weights): &Hung, pose: &[[f32; 12]], p: P) -> P {
+    let mut out = [0.; 3];
+    for (bone, weight) in bones.iter().zip(weights).filter(|(_, weight)| **weight > 0) {
+        let m = &pose[usize::from(*bone)];
+        for (k, x) in out.iter_mut().enumerate() {
+            let own = m[4 * k] * p[0] + m[4 * k + 1] * p[1] + m[4 * k + 2] * p[2] + m[4 * k + 3];
+            *x += f32::from(*weight) / 255. * own;
+        }
+    }
+    out
+}
+
 pub struct Read<'a> {
     pub words: &'a [u32],
     pub step: f32,
@@ -231,6 +246,11 @@ pub struct Drawn {
     /// How far those agree that each stands for.
     pub lengths: Vec<f32>,
     pub uvs: Vec<[f32; 2]>,
+    /// Which way its picture goes at each vertex, or nothing.
+    pub ways: Vec<P>,
+    /// What carries each vertex, if it bends; and where at rest is what each of its bones carries.
+    pub skins: Vec<Hung>,
+    pub bones: Vec<(u32, P, P)>,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Child {
@@ -260,8 +280,9 @@ pub fn seen(eye: P, focal: f32, sphere: (P, f32), error: f32) -> f32 {
 impl<'a> Read<'a> {
     pub fn new(words: &'a [u32]) -> Self {
         assert_eq!(words[0], u32::from_le_bytes(*b"CLUS"));
-        assert_eq!(words[1], 1);
-        assert_eq!(words.len() as u32, words[6] + words[7]);
+        // A surface that bends has a box for each of its bones, after all else.
+        assert_eq!(words[1], if words[24] > 0 { 2 } else { 1 });
+        assert_eq!(words.len() as u32, words[6] + words[7] + 6 * words[24]);
         Self {
             words,
             step: f32::from_bits(words[8]),
@@ -351,6 +372,17 @@ impl<'a> Read<'a> {
             })
             .collect();
         from += many * vertices as usize;
+        let mut skins = Vec::new();
+        if w[12] >> 31 == 1 {
+            for own in self.words[from..from + 3 * vertices as usize]
+                .as_chunks::<3>()
+                .0
+            {
+                let of = [own[0], own[0] >> 16, own[1], own[1] >> 16];
+                skins.push((of.map(|bone| bone as u16), own[2].to_le_bytes()));
+            }
+            from += 3 * vertices as usize;
+        }
         let many = if self.uv_step > 0. { 2 } else { 1 };
         let (mut normals, mut lengths, mut uvs) = (Vec::new(), Vec::new(), Vec::new());
         for v in 0..vertices as usize {
@@ -383,6 +415,36 @@ impl<'a> Read<'a> {
                 ]);
             }
         }
+        from += many * vertices as usize;
+        let laid = if (w[12] >> 30) & 1 == 1 {
+            vertices as usize
+        } else {
+            0
+        };
+        let ways = (0..laid)
+            .map(|v| {
+                let n = normals[v];
+                let side = if n[0].abs() < 0.5 {
+                    [0., -n[2], n[1]]
+                } else {
+                    [-n[1], n[0], 0.]
+                };
+                let long = dot(side, side).sqrt();
+                let side = side.map(|x| x / long);
+                let told = (self.words[from + v / 2] >> (16 * (v % 2))) & 0xffff;
+                let (sin, cos) = (told as f32 / 65536. * std::f32::consts::TAU).sin_cos();
+                let over = cross(n, side);
+                [0, 1, 2].map(|k| side[k] * cos + over[k] * sin)
+            })
+            .collect();
+        from += laid.div_ceil(2);
+        let mut bones = Vec::new();
+        if w[12] >> 31 == 1 {
+            for k in 0..self.words[from] as usize {
+                let at = from + 1 + 7 * k;
+                bones.push((self.words[at], self.p(at + 1), self.p(at + 4)));
+            }
+        }
         let byte = |k: u32| ((w[13] >> k) & 255) as u8 as i8 as f32 / 127.;
         Drawn {
             center,
@@ -399,6 +461,9 @@ impl<'a> Read<'a> {
             normals,
             lengths,
             uvs,
+            ways,
+            skins,
+            bones,
         }
     }
     /// What would take the place of each cluster, by the leaf that has it.
@@ -506,4 +571,30 @@ impl Dice {
     pub fn between(&mut self, a: f32, b: f32) -> f32 {
         a + (b - a) * self.next()
     }
+}
+
+/// Patches of all sizes, from 128 texels down to one, each size as strong as `strong` says of it and one going over into the next, around a
+/// half: with all of them alike it is as what a camera sees (Field 1987). It goes on where it ends.
+pub fn patches([wide, high]: [u32; 2], dice: &mut Dice, strong: impl Fn(u32) -> f32) -> Vec<f32> {
+    let mut all = vec![0.5; (wide * high) as usize];
+    for step in (0..8).map(|k| 1 << k) {
+        let [w, h] = [wide, high].map(|side: u32| (side / step).max(1));
+        let own: Vec<f32> = (0..w * h).map(|_| dice.between(-0.5, 0.5)).collect();
+        let by = strong(step);
+        for (k, to) in all.iter_mut().enumerate() {
+            let at = [k as u32 % wide, k as u32 / wide];
+            let [u, v] = at.map(|x| x / step);
+            let [s, t] = at.map(|x| (x % step) as f32 / step as f32);
+            let one = |a: u32, b: u32| own[((v + b) % h * w + (u + a) % w) as usize];
+            let row = |b: u32| one(0, b) * (1. - s) + one(1, b) * s;
+            *to += by * (row(0) * (1. - t) + row(1) * t);
+        }
+    }
+    all
+}
+/// Three of them as the bytes of a map.
+pub fn three(maps: [&[f32]; 3]) -> Vec<[u8; 3]> {
+    (0..maps[0].len())
+        .map(|k| maps.map(|map| (map[k].clamp(0., 1.) * 255. + 0.5) as u8))
+        .collect()
 }

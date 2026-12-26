@@ -5,6 +5,7 @@ use crate::cluster::{MOST_TRIANGLES, edge, gather, groups, morton};
 use crate::geometry::{Box3, P, Sphere};
 use crate::pack::{Cluster, Packed, assemble, tell};
 use crate::simplify::{Made, Points, reduce};
+use crate::skin::Bone;
 use crate::weld::{Refused, Source, Vertices, Welded, weld};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -13,7 +14,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 #[derive(Clone, Copy, Debug)]
 pub struct Options {
     /// The grid that every place is on, as a length; it is brought down to a power of two. 0 is a thirty-second of the edge that
-    /// the source has on the average.
+    /// the source has on the average, and no more than one part in 8,192 of the whole.
     pub step: f32,
     /// How many clusters are told together with half their triangles.
     pub group: u32,
@@ -97,8 +98,10 @@ fn work<T: Send, R: Send>(threads: usize, items: Vec<T>, each: impl Fn(T) -> R +
 /// How many triangles are first put together by where they are.
 const CHUNK: usize = 1 << 14;
 
-struct Kitchen {
+struct Kitchen<'a> {
     vertices: Vertices,
+    /// Of what bends, the poses that it is looked at in, and how many bones they have.
+    poses: &'a [Vec<Bone>],
     /// How many of the vertices are of the source; the others were made for the level that is worked on.
     source: u32,
     step: f32,
@@ -125,6 +128,11 @@ pub fn cook(source: &Source<'_>, options: Options) -> Result<Packed, Refused> {
         source: vertices.positions.len() as u32,
         textured: vertices.uvs.iter().any(|uv| *uv != [0.; 2]),
         vertices,
+        poses: if source.skins.is_empty() {
+            &[]
+        } else {
+            source.poses
+        },
         step,
         rounded,
         threads,
@@ -157,13 +165,22 @@ pub fn cook(source: &Source<'_>, options: Options) -> Result<Packed, Refused> {
         vertices, textured, ..
     } = kitchen;
     drop(vertices);
+    let bones = (source.skins.iter().flat_map(|skin| skin.held()))
+        .map(|(bone, _)| u32::from(bone) + 1)
+        .max()
+        .unwrap_or(0)
+        .max(if source.skins.is_empty() {
+            0
+        } else {
+            source.poses.first().map_or(0, Vec::len) as u32
+        });
     Ok(assemble(
         done,
         step,
         rounded,
-        textured,
-        closed,
+        (textured, closed),
         source.triangles.len(),
+        bones,
     ))
 }
 
@@ -190,7 +207,7 @@ fn closed(triangles: &[[u32; 3]], place: &[u32]) -> bool {
     sum == 0
 }
 
-impl Kitchen {
+impl Kitchen<'_> {
     fn open(
         spot: impl Fn(u32) -> P + Copy,
         triangles: Vec<[u32; 3]>,
@@ -219,7 +236,9 @@ impl Kitchen {
             &held.triangles,
             |v| {
                 let v = v as usize;
-                (own.positions[v], own.normals[v], own.uvs[v])
+                let way = own.tangents.get(v).copied().unwrap_or_default();
+                let skin = own.skins.get(v).copied();
+                (own.positions[v], own.normals[v], own.uvs[v], way, skin)
             },
             self.step,
             self.textured,
@@ -330,6 +349,7 @@ impl Kitchen {
             done.push(coarse.done);
             // What a group made is numbered after what the others did.
             let own = &mut self.vertices;
+            let told_ways = !own.tangents.is_empty();
             let from = own.positions.len() as u32;
             for vertex in coarse.made {
                 own.place.push(own.positions.len() as u32);
@@ -337,7 +357,13 @@ impl Kitchen {
                 own.normals.push(vertex.normal);
                 own.areas.push(vertex.area);
                 own.uvs.push(vertex.uv);
+                if told_ways {
+                    own.tangents.push(vertex.tangent);
+                }
                 own.materials.push(vertex.material);
+                if let Some(skin) = vertex.skin {
+                    own.skins.push(skin);
+                }
             }
             for mut cluster in coarse.open {
                 for v in cluster.triangles.iter_mut().flatten() {
@@ -370,7 +396,13 @@ impl Kitchen {
                 own.normals[next] = own.normals[source + k];
                 own.areas[next] = own.areas[source + k];
                 own.uvs[next] = own.uvs[source + k];
+                if !own.tangents.is_empty() {
+                    own.tangents[next] = own.tangents[source + k];
+                }
                 own.materials[next] = own.materials[source + k];
+                if !own.skins.is_empty() {
+                    own.skins[next] = own.skins[source + k];
+                }
                 own.place[next] = next as u32;
                 next += 1;
             }
@@ -379,7 +411,9 @@ impl Kitchen {
         own.normals.truncate(next);
         own.areas.truncate(next);
         own.uvs.truncate(next);
+        own.tangents.truncate(next);
         own.materials.truncate(next);
+        own.skins.truncate(next);
         own.place.truncate(next);
         for v in open.iter_mut().flat_map(|c| &mut c.triangles).flatten() {
             if *v >= self.source {
@@ -402,6 +436,7 @@ impl Kitchen {
             vertices: own,
             source: self.source,
             step: self.step,
+            poses: self.poses,
         };
         let reduced = reduce(&points, &triangles, &hung, locked, triangles.len() / 2);
         // Less than a fifth less is not worth a level.

@@ -12,6 +12,8 @@ This file starts on 24 December 2026. What came before is told by the
 
 ### Added
 
+- **Bounded native bitmap optics** ([docs/bitmap-optics-pbr.md](docs/bitmap-optics-pbr.md)): approved opaque static GLBs with base-colour, metallic/roughness and certified tangent-normal PNGs, explicit repeat filtering and native atlas packing. A CPU-only high-detail texture envelope is explicit, never the default. General GLB materials, mipmaps, high-detail GPU/WASM and same-asset Three parity remain unqualified.
+
 - **The card of an asset** (`./assets`): `metadata(id)` says how large it is at rest, how long each of
   its clips lasts and how many bones carry it. A record may declare a `collider` and a `lod`;
   `placeAsset` gives the node and the body of an asset by its ID, `assetLevels` its levels by distance.
@@ -42,8 +44,12 @@ This file starts on 24 December 2026. What came before is told by the
   crate `this-3d-clusters-gpu` natively, with the same frame. What is drawn goes by the pixels: a billion triangles
   in place at 60 pictures a second on an Apple M1. The sun and each of hundreds of lamps cast a shadow as fine as
   the pixels, soft where what casts it is far. A picture that is told from many frames has smooth edges, and is as
-  good with a quarter of its pixels drawn. Skies, fogs and tones are those of a scene. Experimental: no pictures on
-  surfaces yet, and nothing lights its neighbour.
+  good with a quarter of its pixels drawn. Skies, fogs and tones are those of a scene. With `bounced`, what light
+  falls on lights what is around it, with nothing worked out beforehand: a room is within 5 % of what following
+  sixteen hundred ways from each place says. Pictures of any size lie on surfaces, colour, bumps, roughness, metal
+  and shade: the command cuts those of a GLB into pages, and only those are read that somebody looks at, so that 64
+  pictures of 8192 × 8192 texels take 154 MB of the graphics processor. Experimental: what bends, what has
+  holes and what lets light through are not drawn this way.
 - **Grains, and bodies on them** ([docs/granular.md](docs/granular.md)): `./granular` is sand that is poured, heaps
   up, slides and comes to rest; `./soft-ground` puts the bodies of a world on it, which sink, plough, roll and
   leave their mark; `./ground-skin` is its surface as numbers.

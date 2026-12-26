@@ -6,6 +6,8 @@ pub mod gpu;
 #[cfg(feature = "gpu")]
 mod scissor;
 pub use color::{ColorRenderer, render_json_with_samples};
+#[cfg(not(target_arch = "wasm32"))]
+pub use scene::PreparedCpuHighDetailAssets;
 pub use scene::{PreparedStaticAssets, StaticAsset};
 pub use this_3d_cinematic::{check_cinematic, validate_cinematic};
 mod air;

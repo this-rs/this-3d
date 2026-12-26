@@ -17,7 +17,7 @@ fn corner(@builtin(vertex_index) name: u32) -> Corner {
   if (k < 128u) {
     v = corner_of(it, k, 0u);
   }
-  let p = vec4<f32>(place_of(it, v), 1.0) * fronts[it.thing];
+  let p = vec4<f32>(carried(it, v), 1.0) * fronts[it.thing];
   return Corner(vec4<f32>(p.xy, view.near, p.z), ((name >> 8u) << 7u) | (k & 127u));
 }
 

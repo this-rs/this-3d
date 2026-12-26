@@ -8,19 +8,10 @@ struct Count {
   late: u32,
   spare: u32,
 }
-struct Matter {
-  color: vec3<f32>,
-  roughness: f32,
-  emission: vec3<f32>,
-  metal: f32,
-  ior: f32,
-  spare0: f32,
-  spare1: f32,
-  spare2: f32,
-}
 @group(1) @binding(0) var<storage, read_write> near: array<atomic<u32>>;
 @group(1) @binding(1) var<storage, read> now: Count;
 @group(1) @binding(2) var<storage, read> matters: array<Matter>;
+@group(1) @binding(3) var<storage, read> leaves: array<u32>;
 fn near_word(at: u32) -> u32 {
   return atomicLoad(&near[at]);
 }
@@ -46,21 +37,24 @@ fn pieces_of(a: vec3<u32>, b: vec3<u32>) -> vec2<u32> {
 
 @compute @workgroup_size(128)
 fn unfold(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) local: u32) {
-  let there = group.x < min(now.many, now.room);
-  let own = lump_at(select(0u, group.x, there));
+  // A frame does one of so many parts of them, or all.
+  let which = group.x * u32(view.limits.z) + u32(view.limits.w) + group.z;
+  let there = which < min(now.many, now.room);
+  let own = lump_at(select(0u, which, there));
   let thing = select(0u, near_word(own + LUMP_THING), there);
   let cluster = select(0u, near_word(own + LUMP_CLUSTER), there);
   let rows = things[thing].now;
   let mesh = mesh_of(things[thing].mesh);
   let source = mesh.clusters + 16u * cluster;
   let it = opened(mesh, thing, cluster);
-  let half = triple(source + 4u);
+  let box_ = box_of_cluster(it, mesh, source, false);
+  let half = box_.half;
   let wide = abs(turned(rows, vec3<f32>(half.x, 0.0, 0.0))) + abs(turned(rows, vec3<f32>(0.0, half.y, 0.0))) + abs(turned(rows, vec3<f32>(0.0, 0.0, half.z)));
   let size = max(2.001 * wide, vec3<f32>(1e-4));
-  let corner = put(rows, triple(source)) - 0.5 * size;
+  let corner = put(rows, box_.center) - 0.5 * size;
   if (there) {
     for (var v = local; v < vertices_of(it.how); v += 128u) {
-      spots[v] = round(clamp((put(rows, place_of(it, v) * mesh.step) - corner) / size, vec3<f32>(0.0), vec3<f32>(1.0)) * FINE_STEPS);
+      spots[v] = round(clamp((put(rows, carried(it, v) * mesh.step) - corner) / size, vec3<f32>(0.0), vec3<f32>(1.0)) * FINE_STEPS);
     }
   }
   workgroupBarrier();
@@ -79,7 +73,7 @@ fn unfold(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_ind
     high[local] = b;
   }
   if (there) {
-    let faces = faces_at(group.x);
+    let faces = faces_at(which);
     for (var t = local; t < many; t += 128u) {
       let a = spots[corner_of(it, t, 0u)];
       let b = spots[corner_of(it, t, 1u)];
@@ -91,15 +85,32 @@ fn unfold(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_ind
         atomicStore(&near[faces + 4u * t + i], told[i]);
       }
     }
+    // A part that has less than eight is looked at as a whole: what stood there before is of another cluster.
+    if (local >= many && local < ((many + 7u) & ~7u)) {
+      for (var i = 0u; i < 4u; i++) {
+        atomicStore(&near[faces + 4u * local + i], 0u);
+      }
+    }
     if (local == 0u) {
       let matter = matters[things[thing].matter + (words[source + 14u] & 0xffffu)];
+      // What it sends back of what falls on it, a metal like all else: all around. Of a picture that lies on it the page is told that has all
+      // its small levels; and until that hangs, its mean.
+      var color = matter.color;
+      var laid = 0u;
+      if (is_dressed(matter.sides) && mesh.uv_step > 0.0) {
+        let sides = sides_of(matter.sides);
+        let held = leaves[matter.leaf + leaf_of(sides, large_levels(sides), vec2<u32>(0u))];
+        color *= select(vec3<f32>(1.0), decoded(unpack4x8unorm(matter.mean).rgb), held == 0u);
+        laid = select(matter.sides | (held << 17u), 0u, held == 0u);
+      }
       for (var i = 0u; i < 3u; i++) {
         note(own + i, corner[i]);
         note(own + 4u + i, size[i]);
-        // What it sends back all around of what falls on it.
-        note(own + 8u + i, matter.color[i] * (1.0 - matter.metal));
         note(own + 12u + i, matter.emission[i]);
       }
+      atomicStore(&near[own + LUMP_COLOR], pack2x16float(color.xy));
+      atomicStore(&near[own + LUMP_COLOR + 1u], pack2x16float(vec2<f32>(color.z, 0.0)));
+      atomicStore(&near[own + LUMP_COLOR + 2u], laid);
       atomicStore(&near[own + 3u], many);
       note(own + LUMP_OFF, off_by(mesh.step, mesh.rough) * things[thing].scale + max(size.x, max(size.y, size.z)) / FINE_STEPS);
     }
@@ -193,7 +204,7 @@ fn unfold(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_ind
       }
       let at = note_at(k);
       atomicStore(&near[at], atomicExchange(&near[cell_at(level, c)], k + 1u));
-      atomicStore(&near[at + 1u], group.x | (parts << 16u));
+      atomicStore(&near[at + 1u], which | (parts << 16u));
       atomicStore(&near[at + 2u], pieces.x);
       atomicStore(&near[at + 3u], pieces.y);
       let bit = bit_in_block(c);

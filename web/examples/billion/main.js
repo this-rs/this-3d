@@ -1,5 +1,4 @@
-const variant = new URLSearchParams(location.search).get('variant');
-const {createVirtualGeometry, virtualView} = await import(`../../src/virtual-geometry${variant ? '-v-' + variant : ''}.js`);
+import {createVirtualGeometry, virtualView} from '../../src/virtual-geometry.js';
 
 const told = document.querySelector('#told'), canvas = document.querySelector('canvas');
 const options = new URLSearchParams(location.search), folder = options.get('field') ?? './field/';
@@ -83,12 +82,18 @@ const next = () => new Promise(requestAnimationFrame);
  * What the walk costs: how regularly its frames come on the screen; how many the graphics processor does when none waits for a
  * screen; and what each pass takes, where that can be asked.
  */
-async function measure(own, {width = 1280, height = 720, share: part = 1, seconds = 6, from: start = 0, to: end = 1, more = {}, lamps = 0, swing = 0, steps = 180, shown = true, until = Infinity} = {}) {
+async function measure(own, {width = 1280, height = 720, share: part = 1, seconds = 6, from: start = 0, to: end = 1, more = {}, lamps = 0, swing = 0, heave = 0, steps = 180, shown = true, until = Infinity} = {}) {
   const {device, drawing, context, format, timed} = own;
   own.size(width, height, part);
   drawing.only(until);
   drawing.shine(lampsOf(own.field.walk, lamps));
-  const moving = k => { if (swing) drawing.shine(lampsOf(own.field.walk, lamps, swing, k / 60)); };
+  const {things} = own.field, high = (rows, by) => rows.map((x, i) => i === 7 ? x + by : x);
+  drawing.stand(things);
+  // Some lamps go to and fro, and some things up and down.
+  const moving = k => {
+    if (swing) drawing.shine(lampsOf(own.field.walk, lamps, swing, k / 60));
+    if (heave) drawing.stand(things.map((thing, i) => i >= things.length - heave ? {...thing, rows: high(thing.rows, 0.2 * Math.sin(k / 30 + i))} : thing));
+  };
   // Where one is after so many seconds, from one share of the walk to another.
   const at = time => own.walk(start + (end - start) * Math.min(1, time / seconds));
   // On the screen.

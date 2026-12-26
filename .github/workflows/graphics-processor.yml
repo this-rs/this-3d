@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: 'Some of: contract pass country lattice liquid light picture scene sight sand levels figure load billion engines, or cost, or windows, or cook; all of the first if left out'
+        description: 'Some of: contract pass country lattice liquid light picture scene sight sand levels figure load billion engines room plots crowd, or cost, or glow, or windows, or cook; all of the first if left out'
         default: ''
 permissions:
   contents: read
@@ -136,14 +136,9 @@ jobs:
         if: ${{ !cancelled() && contains(inputs.only, 'glow') }}
         run: |
           cargo run --release --locked --quiet -p this-3d-clusters --example field -- web/examples/billion/field
+          (cd crates/clusters-gpu && cargo run --release --locked --quiet --example field_cost -- ../../web/examples/billion/field 180 'light goes on')
           cd web
-          node scripts/billion-browser.mjs blink --gpu --study --whole '--ways=1080, from many frames|1080, light goes on, from many frames' '--variants=base|now|flat|w36|base|now|flat|w36|base|now|flat|w36|base'
-      - name: What lamps cost, with their shadows and without
-        if: ${{ !cancelled() && contains(inputs.only, 'dark') }}
-        run: |
-          cargo run --release --locked --quiet -p this-3d-clusters --example field -- web/examples/billion/field
-          cd web
-          node scripts/billion-browser.mjs blink --gpu --study --whole '--ways=720, 256 lamps, from many frames|720, 256 lamps, a quarter drawn' '--variants=now|lazy|few|nostir|nostand|nowipe|all|now|lazy|few|nostir|nostand|nowipe|all|now|lazy|few|nostir|nostand|nowipe|all'
+          node scripts/billion-browser.mjs blink --gpu --study '--ways=light goes on|720, as one walks'
       - name: The same field in this engine, in Three, in Babylon and in PlayCanvas, by one clock
         if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'billion') || contains(inputs.only, 'engines')) }}
         run: |
@@ -152,6 +147,29 @@ jobs:
           cd experiments/engines
           npm ci --ignore-scripts
           node run.mjs --gpu --rounds=3
+      - name: A room lit by what the sun falls on, in this engine, in Three and in Babylon, against sixteen hundred ways from each place
+        if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'room')) }}
+        run: |
+          (cd crates/clusters-gpu && cargo run --release --locked --quiet --example room -- ../../experiments/engines/room 1920 1080)
+          cd experiments/engines
+          npm ci --ignore-scripts
+          node room.mjs --gpu
+      - name: Pictures of any size on the ground, in this engine and in three others, and a real file beside the same out of Three
+        if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'plots')) }}
+        run: |
+          cargo run --release --locked --quiet -p this-3d-clusters --example plots -- experiments/engines/plots
+          (cd web && node scripts/glb-pictures-browser.mjs --gpu)
+          cd experiments/engines
+          npm ci --ignore-scripts
+          node plots.mjs --gpu
+      - name: A hundred figures that hang on bones and walk, in this engine and in three others
+        if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'crowd')) }}
+        run: |
+          cargo run --release --locked --quiet -p this-3d-clusters --example figure -- experiments/engines/crowd
+          cargo run --release --locked --quiet -p this-3d-clusters --example levels -- experiments/engines/crowd figure
+          cd experiments/engines
+          npm ci --ignore-scripts
+          node crowd.mjs --gpu
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'load')) }}
         with:

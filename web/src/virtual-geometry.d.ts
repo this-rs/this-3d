@@ -29,6 +29,11 @@ export interface Clusters {
   readonly center: number[];
   readonly radius: number;
   readonly half: number[];
+  /** How many bones it hangs on, or 0 if it does not bend; and where what each of them carries is at rest, the middle of a box and half of it. */
+  readonly bones: number;
+  readonly boxes: Float32Array;
+  /** The step of the grid that all its places are on, in metres. */
+  readonly step: number;
 }
 /** Refuses, by a `TypeError` that says why, what is no file of clusters, is cut short, or is of another edition. */
 export function readClusters(file: ArrayBuffer | ArrayBufferView): Clusters;
@@ -89,6 +94,16 @@ export interface View extends Seen, Lights {
    * smooth, and what is smaller than a pixel stays where it is.
    */
   steady?: boolean;
+  /**
+   * Whether light goes on from what it falls on (default false): from the sun, the lamps, the sky and what shines by itself, as many
+   * times as it does, through the world around the eye, for which `rooms.near` has to have room.
+   */
+  bounced?: boolean;
+  /**
+   * Whether every pixel says in this frame which pages of pictures it looks at, and not one of sixteen (default false): for whoever waits until
+   * all is there, as to take a picture of it.
+   */
+  whole?: boolean;
   /** Whether the frame before looked at another place altogether (default false): nothing that was seen in it is of use. */
   cut?: boolean;
   /** Whether what the frame before hid is looked at last, behind what is drawn (default true). The picture is the same without. */
@@ -97,8 +112,8 @@ export interface View extends Seen, Lights {
   fine?: boolean;
   /** Whether what stands in the way of the sun casts a shadow (default true). */
   shadow?: boolean;
-  /** 0 light, 1 clusters, 2 triangles, 3 normals. */
-  show?: 0 | 1 | 2 | 3;
+  /** 0 light, 1 clusters, 2 triangles, 3 normals, 4 what falls from all around, whatever it falls on. */
+  show?: 0 | 1 | 2 | 3 | 4;
 }
 
 export interface Thing {
@@ -106,15 +121,65 @@ export interface Thing {
   surface: number;
   /** The first three rows of its matrix: a turn and a scale that is the same all ways, and in the fourth of each where it is. */
   rows: ArrayLike<number>;
-  /** The same in the frame before. Default: what this thing of the list was told to be last. */
+  /** The same in the frame before. Default: where this thing stood in the last encoded frame. */
   before?: ArrayLike<number>;
   /** The scale of `rows` (default 1). */
   scale?: number;
   /** Where its matters begin in the list of `make` (default 0). */
   matter?: number;
+  /**
+   * If its surface bends: where each of its bones carries what is at rest, the first three rows of a matrix for each, one after the other, along
+   * the axes of the surface (`carriedBy`). Without them all of it stays at rest. Where they were is known, as it is of `rows`.
+   */
+  bones?: ArrayLike<number>;
 }
-/** As the material of a scene, without its pictures. */
-export interface Matter {baseColor?: Triple; roughness?: number; metallic?: number; ior?: number; emissive?: Triple}
+/**
+ * The `bones` of a thing: `nodes` are the matrices of where its bones are, column after column, and `offsets` those that lead from the surface at rest
+ * to each of them, in the order of the file (the command that cuts a GLB into clusters tells both, as `bones`). Written to `out`, if it is given.
+ */
+export function carriedBy(nodes: ArrayLike<ArrayLike<number>>, offsets: ReadonlyArray<ArrayLike<number>>, out?: Float32Array): Float32Array;
+/**
+ * As the material of a scene; and with a `picture`, one of those that the drawing was made with by its number, that says by how much of its
+ * colour, its roughness and its metal there is at a place, which way the surface leans there and how much light from all around gets to it.
+ */
+export interface Matter {baseColor?: Triple; roughness?: number; metallic?: number; ior?: number; emissive?: Triple; picture?: number | null}
+
+/** Where the pages of a picture are among its own: level after level from the finest, each row after row; and last the one that all small levels share. */
+export interface Shelf {
+  /** Across and down, each a power of two. */
+  readonly size: readonly [number, number];
+  readonly sides: readonly number[];
+  /** How many levels there are down to a single texel, and how many of them have pages of their own. */
+  readonly levels: number;
+  readonly large: number;
+  readonly pages: readonly {readonly level: number; readonly at: readonly [number, number]}[];
+}
+/** Refuses, by a `TypeError`, sides that are no powers of two up to 32,768. */
+export function shelfOf(size: readonly [number, number]): Shelf;
+export interface Picture extends Shelf {
+  /** What there is beyond its sides, across and down. */
+  readonly beyond: readonly ('again' | 'mirrored' | 'last')[];
+  /** Which of all pages is its first one: those of each picture follow those of the one before. */
+  readonly first: number;
+  /** Red, green and blue of it on the whole, as a screen is told of them, and how much of a metal it is, each up to 255: what is seen of it before any page has come. */
+  readonly mean: readonly number[];
+}
+/**
+ * Pictures that lie on surfaces, of any size and as many as one likes, told by pages: only those are asked for that somebody looks at. A
+ * page is its bytes as `docs/virtual-geometry.md` has them, which the graphics processor opens by itself.
+ */
+export interface Pictures {
+  readonly pictures: readonly Picture[];
+  page(which: number): Promise<Uint8Array> | Uint8Array;
+}
+/**
+ * Pictures out of a file that the command `clusters` wrote: at an address, of which only the parts are read that are looked at, if whoever
+ * has it gives parts; as a `Blob` or as its bytes; or by whoever gives the part of it from one byte up to another. Refuses, by a
+ * `TypeError` that says why, what is no file of pictures, is cut short, or is of another edition. Of a list of files the pictures of the
+ * second come after those of the first, and so on.
+ */
+export type PictureFile = string | URL | Blob | ArrayBuffer | ArrayBufferView | ((from: number, to: number) => Promise<ArrayBuffer>);
+export function openPictures(from: PictureFile | readonly PictureFile[]): Promise<Pictures>;
 
 /**
  * What shines besides the sun, named as in a scene: a point, or, with a `direction`, a cone. Colours are light as it is, which
@@ -139,12 +204,22 @@ export interface Lamp {
 /** How many of each there is room for in a frame. What there is no room for is not drawn, and `tell` names it. */
 export interface Rooms {
   nodes?: number; clusters?: number; visible?: number; triangles?: number;
-  /** Pages of the shadow, of 64 KB each (default 1,024). */
+  /** Pages of the shadow, of 128 KB each (default 1,024, and 2,048 at the most). */
   pages?: number;
   /** Clusters that stand in the light of the pages that a frame draws. */
   casts?: number;
   /** Lamps, by thirty-twos (default 256, and 576 at the most). */
   lamps?: number;
+  /**
+   * Clusters around the eye, seen or not, that light meets on its way from one surface to another, 2.5 KB each (default 0, and 32,768 at
+   * the most). Where there are more, that world is told more coarsely.
+   */
+  near?: number;
+  /**
+   * Pages of pictures that hang at once, by forty-nines, and 6,223 at the most. With `pictures` there are 1,470 if the device has the feature
+   * `texture-compression-bc`, by which one takes 67 KB; and otherwise 490 of 177 KB. Where more are looked at, all are looked at more coarsely.
+   */
+  leaves?: number;
 }
 
 export interface Told {
@@ -159,6 +234,14 @@ export interface Told {
    * has room for them: until then a coarser one is looked at, if there is any.
    */
   shadow: {pages: number; clusters: number; waiting: number};
+  /** How many clusters around the eye light met on its way, when they were told last. */
+  near: number;
+  /**
+   * Pages of pictures that hang, and that are on their way; and how many of those that a frame looked at, the last one that is known of,
+   * did not hang: something coarser was looked at instead. `coarser` is how many times as coarsely as they should be all of them are looked
+   * at, for want of room (`rooms.leaves`): 1 is as finely as that.
+   */
+  pictures: {hanging: number; waiting: number; lacking: number; coarser: number};
   /** Which of `rooms` was too small. Such a frame lacks something. */
   short: Exclude<keyof Rooms, 'lamps'>[];
 }
@@ -177,6 +260,8 @@ export interface VirtualGeometry {
   shine(lamps: readonly Lamp[]): void;
   /** Writes a frame into `encoder`, that ends on `screen`, a `GPUTextureView`. `times` gives the `timestampWrites` of a pass by its name. */
   draw(encoder: Encoder, view: View, screen: object, times?: ((pass: string) => object | null) | null): void;
+  /** Pages of pictures that could not be read, and why: something coarser stays in their place. */
+  readonly lost: readonly (readonly [number, string])[];
   /** What the last frame counted. It waits for the frame. */
   tell(): Promise<Told>;
   readonly passes: string[];
@@ -194,5 +279,7 @@ export interface VirtualGeometryOptions {
   /** Of the screen that is drawn on. */
   format: string;
   rooms?: Rooms;
+  /** What may lie on them (default none). `ready` begins to read them. */
+  pictures?: Pictures | null;
 }
 export function createVirtualGeometry(device: Device, options: VirtualGeometryOptions): VirtualGeometry;

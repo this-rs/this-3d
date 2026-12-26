@@ -2,6 +2,7 @@
 //! stand at one place known, and triangles without an area gone.
 use crate::cluster::Mix;
 use crate::geometry::{P, cross, length, sub, unit};
+use crate::skin::{Bone, Skin};
 use std::collections::HashMap;
 use std::hash::Hasher;
 
@@ -11,9 +12,16 @@ pub struct Source<'a> {
     pub positions: &'a [P],
     pub normals: &'a [P],
     pub uvs: &'a [[f32; 2]],
+    /// Which way its pictures go at a vertex, from their left to their right, for bumps that were made for it: else that goes by the
+    /// triangles.
+    pub tangents: &'a [P],
     pub triangles: &'a [[u32; 3]],
     /// What each triangle is made of.
     pub materials: &'a [u16],
+    /// Of a surface that bends, what carries each vertex; and poses that its bones take, all with the same bones: how far a level is from
+    /// what was given is measured in each of them, and not only as it is at rest.
+    pub skins: &'a [Skin],
+    pub poses: &'a [Vec<Bone>],
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -28,6 +36,8 @@ pub enum Refused {
     Empty,
     /// A grid that is no length.
     Step,
+    /// A vertex that hangs on a bone that a pose does not have.
+    Bone(usize),
 }
 impl std::fmt::Display for Refused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -37,6 +47,7 @@ impl std::fmt::Display for Refused {
             Self::Length(of) => write!(f, "there are not as many {of} as there should be"),
             Self::Empty => write!(f, "there is no triangle that has an area"),
             Self::Step => write!(f, "the step of the grid is not a length"),
+            Self::Bone(v) => write!(f, "vertex {v} hangs on a bone that is not there"),
         }
     }
 }
@@ -51,10 +62,14 @@ pub struct Vertices {
     /// How much of the surface that is.
     pub areas: Vec<f32>,
     pub uvs: Vec<[f32; 2]>,
+    /// Which way its pictures go there, as the normals are, or nothing for all of them.
+    pub tangents: Vec<P>,
     /// The first vertex that stands where each does.
     pub place: Vec<u32>,
     /// What the triangles are made of that have it: it is of one matter only.
     pub materials: Vec<u16>,
+    /// What carries it, or nothing for all of them.
+    pub skins: Vec<Skin>,
 }
 
 impl Vertices {
@@ -64,8 +79,10 @@ impl Vertices {
             normals: Vec::with_capacity(many),
             areas: Vec::with_capacity(many),
             uvs: Vec::with_capacity(many),
+            tangents: Vec::new(),
             place: Vec::with_capacity(many),
             materials: Vec::with_capacity(many),
+            skins: Vec::new(),
         }
     }
     /// Room for as many more, and no more than that.
@@ -74,8 +91,14 @@ impl Vertices {
         self.normals.reserve_exact(many);
         self.areas.reserve_exact(many);
         self.uvs.reserve_exact(many);
+        if !self.tangents.is_empty() {
+            self.tangents.reserve_exact(many);
+        }
         self.place.reserve_exact(many);
         self.materials.reserve_exact(many);
+        if !self.skins.is_empty() {
+            self.skins.reserve_exact(many);
+        }
     }
 }
 
@@ -110,7 +133,13 @@ fn grid(source: &Source<'_>, asked: f32) -> Result<f32, Refused> {
         return Err(Refused::Empty);
     }
     let mean = (edges / (3 * source.triangles.len()) as f64) as f32;
-    let asked = if asked > 0. { asked } else { mean / 32. };
+    // What has few triangles is looked at from as near as what has many: its corners are put no further off than one part in sixteen
+    // thousand of the whole.
+    let asked = if asked > 0. {
+        asked
+    } else {
+        (mean / 32.).min(across / 8192.)
+    };
     let least = (across / (1 << 20) as f32).max(most / (1 << 22) as f32);
     // Down to a power of two, but not under the least, which goes up to one.
     let down = |x: f32| f32::from_bits(x.max(f32::MIN_POSITIVE).to_bits() & 0x7f80_0000);
@@ -123,6 +152,8 @@ pub fn weld(source: &Source<'_>, asked: f32) -> Result<Welded, Refused> {
     for (list, of) in [
         (source.normals.len(), "normals"),
         (source.uvs.len(), "texture coordinates"),
+        (source.tangents.len(), "tangents"),
+        (source.skins.len(), "skins"),
     ] {
         if list != 0 && list != many {
             return Err(Refused::Length(of));
@@ -143,11 +174,21 @@ pub fn weld(source: &Source<'_>, asked: f32) -> Result<Welded, Refused> {
         !finite(&source.positions[v])
             || source.normals.get(v).is_some_and(|n| !finite(n))
             || source.uvs.get(v).is_some_and(|u| !finite(u))
+            || source.tangents.get(v).is_some_and(|t| !finite(t))
     }) {
         return Err(Refused::NotANumber(v));
     }
     if source.triangles.is_empty() {
         return Err(Refused::Empty);
+    }
+    if let Some(first) = source.poses.first() {
+        if source.poses.iter().any(|pose| pose.len() != first.len()) {
+            return Err(Refused::Length("bones"));
+        }
+        let there = |skin: &Skin| skin.held().all(|(bone, _)| usize::from(bone) < first.len());
+        if let Some(v) = source.skins.iter().position(|skin| !there(skin)) {
+            return Err(Refused::Bone(v));
+        }
     }
     let step = grid(source, asked)?;
     let mut rounded = 0_f32;
@@ -161,12 +202,25 @@ pub fn weld(source: &Source<'_>, asked: f32) -> Result<Welded, Refused> {
             q
         })
         .collect();
-    let bits = |v: u32| positions[v as usize].map(f32::to_bits);
+    // Two that bones carry elsewhere are not at one place, however near they are at rest.
+    let skin = |v: u32| source.skins.get(v as usize).copied().unwrap_or_default();
+    let bits = |v: u32| (positions[v as usize].map(f32::to_bits), skin(v));
     // Those of one place side by side, by a number that they have in common; others may have it too.
     let mut order: Vec<(u64, u32)> = (0..many as u32)
         .map(|v| {
             let mut mix = Mix::default();
-            bits(v).into_iter().for_each(|x| mix.write_u32(x));
+            let (at, skin) = bits(v);
+            at.into_iter().for_each(|x| mix.write_u32(x));
+            let [a, b, c, d] = skin.bones.map(u32::from);
+            if !source.skins.is_empty() {
+                [
+                    a | (b << 16),
+                    c | (d << 16),
+                    u32::from_le_bytes(skin.weights),
+                ]
+                .into_iter()
+                .for_each(|x| mix.write_u32(x));
+            }
             (mix.finish(), v)
         })
         .collect();
@@ -189,7 +243,9 @@ pub fn weld(source: &Source<'_>, asked: f32) -> Result<Welded, Refused> {
     let look = |v: u32| {
         let n = unit(normals[v as usize]).map(|x| (x + 0.).to_bits());
         let uv = source.uvs.get(v as usize).copied().unwrap_or([0.; 2]);
-        (n, uv.map(|x| (x + 0.).to_bits()))
+        let way = source.tangents.get(v as usize).copied().unwrap_or([0.; 3]);
+        let bits = |x: f32| (x + 0.).to_bits();
+        (n, uv.map(bits), unit(way).map(bits))
     };
     let mut same = spot.clone();
     for held in order
@@ -231,7 +287,13 @@ pub fn weld(source: &Source<'_>, asked: f32) -> Result<Welded, Refused> {
                 out.areas.push(0.);
                 out.uvs
                     .push(source.uvs.get(c as usize).copied().unwrap_or([0.; 2]));
+                if let Some(way) = source.tangents.get(c as usize) {
+                    out.tangents.push(unit(*way));
+                }
                 out.materials.push(material);
+                if let Some(skin) = source.skins.get(c as usize) {
+                    out.skins.push(*skin);
+                }
                 if home[here] == u32::MAX {
                     home[here] = name;
                 }

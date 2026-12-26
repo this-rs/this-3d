@@ -22,10 +22,12 @@ const UNREST_AT = 2885632u;
 const KEPT_AT = 2885636u;
 const KEPT = 16u;
 // And of each block of eight by four tiles some walkers, that go on from frame to frame: where one is, and what it is across there, or
-// nothing; how many stretches it has come; for which tile it set out, or none; and which way it goes in this frame.
+// nothing; how many stretches it has come, whether it mends the tile that it set out from, and which one that is; how far it has come on the
+// way that it goes, if it is not done with it; which way that is; and by how much it counts.
 const WALK_AT = 3934212u;
 const WALK = 8u;
 const WALKERS = 8u;
+const MENDS = 128u;
 // And the last places that each went on from: where that is, what it is across there; what has come back to it from further on, and how
 // much of what else falls on the last place would; how near what it met first there was; and by how much the way there counted.
 const STOPS_AT = 4065284u;
@@ -42,6 +44,9 @@ const MET_INSIDE = 0xfffffffeu;
 const GUIDE_AT = 5113860u;
 const GUIDES_ROOM = 4096u;
 const GUIDE = 64u;
+// And of each tile, twice as well, what is known of the light on the other surface that it has shown: two may share it, and it shows
+// now one and now the other.
+const ASIDE_AT = 5376004u;
 // All ways there are, in eight bands from under to over, each as high as the others, and each band in eight sectors: so each of these
 // fields is as wide as any other. Which one a way lies in, and a way in a field, so far up it and so far along.
 fn field_of(way: vec3<f32>) -> u32 {
@@ -77,6 +82,9 @@ fn spot_of(tile: u32) -> u32 {
 // Of this frame, or, with 1, of the one before.
 fn past_of(tile: u32, before: u32) -> u32 {
   return PAST_AT + PAST * (TILES * ((view.count + before) & 1u) + tile);
+}
+fn aside_of(tile: u32, before: u32) -> u32 {
+  return ASIDE_AT + PAST * (TILES * ((view.count + before) & 1u) + tile);
 }
 // Of the tiles every other one has its turn, like the fields of a chessboard: the `k`-th of a row, in a frame.
 fn turn_of(k: vec2<u32>, count: u32) -> vec2<u32> {
@@ -152,15 +160,26 @@ fn told_in_four(it: Glow) -> vec4<u32> {
   return vec4<u32>(folded(it.normal), bitcast<u32>(dot(it.place - view.eye, it.normal)),
     light.x | (light.y << 9u) | (light.z << 18u) | (u32(steps + 15.0) << 27u), lean.x | (lean.y << 10u) | (lean.z << 20u) | (1u << 30u));
 }
-// The same light on a surface that looks another way.
-fn falling_from(told: vec4<u32>, own: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
+// The same light on a surface that looks another way; and, in `mirrored`, that which comes from around another way, of which nothing is
+// lost to the ground.
+struct Fall {
+  light: vec3<f32>,
+  mirrored: vec3<f32>,
+}
+fn falling_from(told: vec4<u32>, own: vec3<f32>, normal: vec3<f32>, mirror: vec3<f32>) -> Fall {
   let light = vec3<f32>(vec3<u32>(told.z, told.z >> 9u, told.z >> 18u) & vec3<u32>(511u)) * exp2(f32(told.z >> 27u) - 24.0);
   let lean = (vec3<f32>(vec3<u32>(told.w, told.w >> 10u, told.w >> 20u) & vec3<u32>(1023u)) - 511.5) / 511.0;
   let same = dot(normal, own);
-  return light * max(0.75 + 0.25 * same + 8.0 / 3.0 * (dot(lean, normal) - dot(lean, own) * same), 0.0);
+  let out = dot(lean, own);
+  return Fall(light * max(0.75 + 0.25 * same + 8.0 / 3.0 * (dot(lean, normal) - out * same), 0.0),
+    light * max(1.0 + 8.0 / 3.0 * (dot(lean, mirror) - out * dot(mirror, own)), 0.0));
 }
 // How large a pixel is at a place, in metres for each metre that it is away.
 fn pixel_wide() -> f32 {
   let tall = length(vec3<f32>(view.clip[0].y, view.clip[1].y, view.clip[2].y));
   return 2.0 / (tall * f32(view.size.y));
+}
+// And a tile, so far away.
+fn tile_wide(far: f32) -> f32 {
+  return far * pixel_wide() * f32(view.tile);
 }

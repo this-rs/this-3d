@@ -4,6 +4,7 @@
 //! triangle that stands for them: how far the surface is from where it was is measured at them, not guessed.
 use crate::cluster::{Table, edge};
 use crate::geometry::{P, add, by, cross, dot, length, nearest, sub, unit};
+use crate::skin::{Bone, Skin, apart};
 use crate::weld::Vertices;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -14,6 +15,8 @@ pub struct Points<'a> {
     /// The first so many are of the source; the others were made.
     pub source: u32,
     pub step: f32,
+    /// Of what bends, the poses in which it is measured how far off it is, besides as it is at rest.
+    pub poses: &'a [Vec<Bone>],
 }
 
 /// A vertex that was made, for those that it stands for.
@@ -23,7 +26,9 @@ pub struct Made {
     pub normal: P,
     pub area: f32,
     pub uv: [f32; 2],
+    pub tangent: P,
     pub material: u16,
+    pub skin: Option<Skin>,
 }
 
 /// How much light that falls otherwise than on the source counts, as a distance: how far normals turn, as an angle, times how
@@ -32,6 +37,8 @@ pub struct Made {
 const LIT: f32 = 2.;
 /// And how much it weighs in which two vertices become one.
 const BENT: f32 = 0.5;
+/// And how much, that bones carry the one and the other to different places: what that really makes of it is measured when its turn comes.
+const TORN: f32 = 0.05;
 pub struct Reduced {
     /// Vertices of before, and those of `made` after them.
     pub triangles: Vec<[u32; 3]>,
@@ -116,7 +123,11 @@ struct Piece<'a> {
     lit: Vec<P>,
     area: Vec<f32>,
     uv: Vec<[f32; 2]>,
+    /// Which way its picture goes there, or nothing for all.
+    way: Vec<P>,
     material: Vec<u16>,
+    /// What carries it, or nothing for all.
+    skin: Vec<Skin>,
     /// The places: where, from `zero` on, and what is known of them.
     zero: P,
     p: Vec<P>,
@@ -135,6 +146,9 @@ struct Piece<'a> {
     next: Vec<u32>,
     hung: Vec<u32>,
     spots: Vec<P>,
+    /// Where each place is in each pose, one pose after the other for each of them, and where each witness is.
+    posed: Vec<P>,
+    borne: Vec<P>,
 }
 
 /// Two places that become one: `u` goes onto `v`, and both to `to`.
@@ -152,6 +166,9 @@ struct Pair {
 struct Bench {
     faces: Vec<[P; 3]>,
     fours: Vec<Four>,
+    /// The places that the corners of each are at, or nobody's for the one that two are to become; and where that one is in each pose.
+    spots: Vec<[u32; 3]>,
+    new: Vec<P>,
 }
 type F = [f32; 4];
 /// Three sides, each from where it starts, along, and one over the square of its length; and the plane.
@@ -337,9 +354,19 @@ impl<'a> Piece<'a> {
                 .iter()
                 .map(|&v| points.vertices.uvs[v as usize])
                 .collect(),
+            way: if points.vertices.tangents.is_empty() {
+                Vec::new()
+            } else {
+                (who.iter())
+                    .map(|&v| points.vertices.tangents[v as usize])
+                    .collect()
+            },
             material: who
                 .iter()
                 .map(|&v| points.vertices.materials[v as usize])
+                .collect(),
+            skin: (who.iter())
+                .filter_map(|&v| points.vertices.skins.get(v as usize).copied())
                 .collect(),
             who,
             at,
@@ -356,9 +383,12 @@ impl<'a> Piece<'a> {
             next: Vec::new(),
             hung: Vec::new(),
             spots: Vec::new(),
+            posed: Vec::new(),
+            borne: Vec::new(),
             corners,
         };
         piece.look();
+        piece.stand_in_poses();
         piece.take(hung);
         piece
     }
@@ -433,9 +463,61 @@ impl<'a> Piece<'a> {
     fn witness(&mut self, v: u32) -> u32 {
         self.next.push(NONE);
         self.hung.push(v);
-        self.spots
-            .push(sub(self.points.vertices.positions[v as usize], self.zero));
+        let at = self.points.vertices.positions[v as usize];
+        self.spots.push(sub(at, self.zero));
+        if let Some(skin) = self.points.vertices.skins.get(v as usize) {
+            let poses = self.points.poses.iter();
+            self.borne.extend(poses.map(|pose| skin.carries(pose, at)));
+        }
         self.next.len() as u32 - 1
+    }
+
+    /// Where each place is in each pose.
+    fn stand_in_poses(&mut self) {
+        if self.skin.is_empty() || self.points.poses.is_empty() {
+            return;
+        }
+        let many = self.points.poses.len();
+        self.posed = vec![[0.; 3]; many * self.p.len()];
+        for (skin, &at) in self.skin.iter().zip(&self.at) {
+            let place = add(self.p[at as usize], self.zero);
+            for (k, pose) in self.points.poses.iter().enumerate() {
+                self.posed[at as usize * many + k] = skin.carries(pose, place);
+            }
+        }
+    }
+    /// Where a place of a triangle is in a pose, as far as its corners say: `share` of each. A corner that is nobody's is at `new`.
+    fn stands_in(&self, pose: usize, corners: [u32; 3], share: [f32; 3], new: P) -> P {
+        let many = self.points.poses.len();
+        let mut out = [0.; 3];
+        for (corner, share) in corners.into_iter().zip(share) {
+            let at = if corner == NONE {
+                new
+            } else {
+                self.posed[corner as usize * many + pose]
+            };
+            for (to, x) in out.iter_mut().zip(at) {
+                *to += share * x;
+            }
+        }
+        out
+    }
+    /// The vertex of the piece that some face has at a place.
+    fn vertex_at(&self, place: u32) -> Option<u32> {
+        let f = self.faces(place).next()?;
+        (self.corners[f as usize].into_iter()).find(|&c| self.at[c as usize] == place)
+    }
+    /// What carries the place that two become, and as much as which part of the second.
+    fn both(&self, u: u32, pair: &Pair) -> Option<Skin> {
+        let (a, b) = (self.vertex_at(u)?, self.vertex_at(pair.v)?);
+        let t = self.along(u, pair);
+        Some(self.skin[a as usize].between(&self.skin[b as usize], t))
+    }
+    /// How far the place that `u` and `v` become is from the one to the other.
+    fn along(&self, u: u32, pair: &Pair) -> f32 {
+        let (from, to) = (self.p[u as usize], self.p[pair.v as usize]);
+        let along = sub(to, from);
+        (dot(sub(pair.to, from), along) / dot(along, along)).clamp(0., 1.)
     }
 
     /// Notes who is beside a place.
@@ -594,7 +676,23 @@ impl<'a> Piece<'a> {
             };
             (2. * (1. - dot(unit(lit(u)), unit(lit(v)))).max(0.)).sqrt()
         };
-        let told = |at: P| both.off(at) + BENT * 0.5 * turn * long + 0.002 * long;
+        // And how far bones carry them apart, that are to be one.
+        let torn = match (self.posed.is_empty(), self.vertex_at(u), self.vertex_at(v)) {
+            (false, Some(a), Some(b)) if self.skin[a as usize] != self.skin[b as usize] => {
+                let (own, at) = (&self.skin[b as usize], add(from, self.zero));
+                let many = self.points.poses.len();
+                let worst =
+                    (self.points.poses.iter().enumerate()).fold(0_f32, |worst, (k, pose)| {
+                        worst.max(apart(
+                            own.carries(pose, at),
+                            self.posed[u as usize * many + k],
+                        ))
+                    });
+                worst.sqrt()
+            }
+            _ => 0.,
+        };
+        let told = |at: P| both.off(at) + BENT * 0.5 * turn * long + 0.002 * long + TORN * torn;
         let mut out = Pair {
             v,
             to,
@@ -628,6 +726,7 @@ impl<'a> Piece<'a> {
     /// The furthest that any witness of `u` and `v` would be, if they were put together, or `most` if none is further than that.
     fn trial(&self, u: u32, pair: &Pair, most: f32, under: &mut Bench) -> f32 {
         under.faces.clear();
+        under.spots.clear();
         let v = pair.v;
         for (place, other) in [(u, v), (v, u)] {
             if place == v && !pair.moves {
@@ -642,6 +741,12 @@ impl<'a> Piece<'a> {
                             self.spot(c)
                         }
                     }));
+                    if !self.posed.is_empty() {
+                        under.spots.push(self.corners[f as usize].map(|c| {
+                            let at = self.at[c as usize];
+                            if at == place { NONE } else { at }
+                        }));
+                    }
                 }
             }
         }
@@ -649,6 +754,9 @@ impl<'a> Piece<'a> {
             return most;
         }
         under.set();
+        if !self.posed.is_empty() {
+            return self.trial_in_poses(u, pair, most, under);
+        }
         let mut worst = under.worst(self.p[u as usize], most * most);
         if pair.moves {
             worst = under.worst(self.p[v as usize], worst);
@@ -665,6 +773,55 @@ impl<'a> Piece<'a> {
                 while w != NONE {
                     worst = under.worst(self.spots[w as usize], worst);
                     w = self.next[w as usize];
+                }
+            }
+        }
+        worst.sqrt()
+    }
+
+    /// The same for what bends: in no pose, nor at rest.
+    fn trial_in_poses(&self, u: u32, pair: &Pair, most: f32, under: &mut Bench) -> f32 {
+        let v = pair.v;
+        let many = self.points.poses.len();
+        under.new.clear();
+        if pair.moves {
+            let Some(skin) = self.both(u, pair) else {
+                return most;
+            };
+            let at = add(pair.to, self.zero);
+            (under.new).extend(self.points.poses.iter().map(|pose| skin.carries(pose, at)));
+        } else {
+            let from = v as usize * many;
+            under.new.extend_from_slice(&self.posed[from..from + many]);
+        }
+        let mut worst = most * most;
+        let mut look = |p: P, borne: &[P]| {
+            let (face, off) = under.nearest(p);
+            let (share, _) = nearest(p, under.faces[face]);
+            worst = worst.max(off);
+            for (k, (at, new)) in borne.iter().zip(&under.new).enumerate() {
+                let stands = self.stands_in(k, under.spots[face], share, *new);
+                worst = worst.max(apart(stands, *at));
+            }
+        };
+        let of = |place: u32| &self.posed[place as usize * many..][..many];
+        look(self.p[u as usize], of(u));
+        if pair.moves {
+            look(self.p[v as usize], of(v));
+        }
+        for (place, other) in [(u, NONE), (v, u)] {
+            if place == v && !pair.moves {
+                break;
+            }
+            for f in self.faces(place) {
+                if other != NONE && self.has(f, other) {
+                    continue;
+                }
+                let mut w = self.first[f as usize];
+                while w != NONE {
+                    let own = w as usize;
+                    look(self.spots[own], &self.borne[own * many..][..many]);
+                    w = self.next[own];
                 }
             }
         }
@@ -750,9 +907,7 @@ impl<'a> Piece<'a> {
         }
         if pair.moves {
             let (a, b) = scratch.map[0];
-            let (from, to) = (self.p[u as usize], self.p[v as usize]);
-            let along = sub(to, from);
-            let t = (dot(sub(pair.to, from), along) / dot(along, along)).clamp(0., 1.);
+            let t = self.along(u, pair);
             let (a, b) = (a as usize, b as usize);
             // It is lit as all that it stands for is, on the average.
             let whole = self.area[a] + self.area[b];
@@ -765,6 +920,17 @@ impl<'a> Piece<'a> {
             self.area[b] = whole;
             let uv = [0, 1].map(|k| self.uv[a][k] * (1. - t) + self.uv[b][k] * t);
             self.uv[b] = uv;
+            if !self.way.is_empty() {
+                self.way[b] = add(by(self.way[a], part), by(self.way[b], 1. - part));
+            }
+            if !self.skin.is_empty() {
+                let skin = self.skin[a].between(&self.skin[b], t);
+                let (at, many) = (add(pair.to, self.zero), self.points.poses.len());
+                for (k, pose) in self.points.poses.iter().enumerate() {
+                    self.posed[v as usize * many + k] = skin.carries(pose, at);
+                }
+                self.skin[b] = skin;
+            }
             self.who[b] = NONE;
             self.p[v as usize] = pair.to;
         }
@@ -906,7 +1072,9 @@ fn finish(piece: &Piece<'_>) -> Reduced {
                     normal: piece.lit[k],
                     area: piece.area[k],
                     uv: piece.uv[k],
+                    tangent: piece.way.get(k).copied().unwrap_or_default(),
                     material: piece.material[k],
+                    skin: piece.skin.get(k).copied(),
                 });
             }
             names[k]
@@ -920,6 +1088,14 @@ fn finish(piece: &Piece<'_>) -> Reduced {
             out.hung.push((to, v));
             let (share, off) = nearest(piece.spots[w as usize], face);
             out.far = out.far.max(off);
+            if !piece.posed.is_empty() {
+                let (own, many) = (w as usize, piece.points.poses.len());
+                let at = corners.map(|c| piece.at[c as usize]);
+                for (k, borne) in piece.borne[own * many..][..many].iter().enumerate() {
+                    let stands = piece.stands_in(k, at, share, [0.; 3]);
+                    out.far = out.far.max(apart(stands, *borne));
+                }
+            }
             let normal = unit(
                 [0, 1, 2]
                     .map(|k| lit[0][k] * share[0] + lit[1][k] * share[1] + lit[2][k] * share[2]),

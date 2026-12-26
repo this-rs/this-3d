@@ -1,12 +1,5 @@
 // From light to the colours of a screen, by the curves of a scene, as the tracer has them (`crates/optics/src/air.rs`).
 
-@group(1) @binding(0) var steady: texture_2d<f32>;
-
-@vertex
-fn whole(@builtin(vertex_index) k: u32) -> @builtin(position) vec4<f32> {
-  return vec4<f32>(f32(k & 1u) * 4.0 - 1.0, f32(k >> 1u) * 4.0 - 1.0, 0.0, 1.0);
-}
-
 // Stephen Hill's fit of the reference rendering and output transforms, 1/0.6 brighter.
 fn aces(c: vec3<f32>) -> vec3<f32> {
   let v = c / 0.6 * mat3x3<f32>(0.59719, 0.35458, 0.04823, 0.07600, 0.90834, 0.01566, 0.02840, 0.13383, 0.83777);
@@ -54,8 +47,7 @@ fn toned(light: vec3<f32>) -> vec3<f32> {
   }
 }
 
-@fragment
-fn show(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
-  let light = textureLoad(steady, vec2<u32>(at.xy), 0).rgb;
+// What a pixel of the screen shows.
+fn shown(light: vec3<f32>) -> vec4<f32> {
   return vec4<f32>(encoded(select(toned(light), light, view.show != 0u)), 1.0);
 }

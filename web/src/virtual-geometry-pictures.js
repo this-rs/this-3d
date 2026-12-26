@@ -220,7 +220,8 @@ export function createGallery(device, {hang, how, wall, squares: many, source}) 
     return own;
   });
   const turns = firsts.map(own => group(wall.open.group, [arrived, planes, wall.leaves, own])), lay = group(wall.lay.group, [planes, wall.laid]);
-  const table = new Uint32Array(hang.table * (hang.most + 1));
+  // All that comes in a frame is put together here, and written at once: a hundred times a little takes this thread ten times as long.
+  const load = new Uint32Array(hang.words), loaded = new Uint8Array(load.buffer), table = load.subarray(0, hang.table * (hang.most + 1));
   const looks = Array.from({length: 3}, () => ({buffer: device.createBuffer({label: 'what is looked at', size: wall.asked.size, usage: usage.MAP_READ | usage.COPY_DST}), state: 'free', count: 0}));
   // How many pages the last frame looked at of which that is known, and which one that was.
   let away = 0, lacking = 0, looked = 0, heard = 0, crowded = false, finer = FINEST, since = 0, gone = false;
@@ -337,7 +338,7 @@ export function createGallery(device, {hang, how, wall, squares: many, source}) 
         hangs[which] = square;
         coming[which] = 0;
         seen[which] = Math.max(seen[which], count);
-        device.queue.writeBuffer(arrived, 4 * at, page.buffer, page.byteOffset, page.length);
+        loaded.set(page, 4 * at);
         table.set([at, ends, which, told(square), old], hang.table * to.length);
         at = ends;
         to.push(square);
@@ -346,7 +347,7 @@ export function createGallery(device, {hang, how, wall, squares: many, source}) 
       if (!to.length) return;
       // One that begins nowhere comes last.
       table.fill(0, hang.table * to.length, hang.table * (to.length + 1));
-      device.queue.writeBuffer(arrived, 0, table, 0, hang.table * (to.length + 1));
+      device.queue.writeBuffer(arrived, 0, load, 0, at);
       for (let first = 0; first < to.length; first += hang.together) {
         const some = to.slice(first, first + hang.together), pass = encoder.beginComputePass({label: 'pictures, hang'});
         pass.setBindGroup(0, common);

@@ -18,10 +18,15 @@ fn put_word(at: u32, x: u32) {
   glow[at >> 2u][at & 3u] = x;
 }
 
-fn told_normal(it: Drawn, across: mat3x3<f32>, first: u32, looks: u32, v: u32) -> vec4<f32> {
+// A corner of the triangle that is seen, and how far the bumps agree that are too small to be drawn there.
+struct Corner {
+  at: Vertex,
+  agree: f32,
+}
+fn corner_told(it: Drawn, base: u32, first: u32, looks: u32, v: u32) -> Corner {
   let look = first + v * looks;
   let agree = select(words[look] >> 22u, words[look + 1u] >> 24u, looks == 2u) & 255u;
-  return vec4<f32>(normalize(across * unfolded(words[look])), f32(agree) / 255.0);
+  return Corner(vertex_of(it, v, base, unfolded(words[look])), f32(agree) / 255.0);
 }
 
 // Numbers that lie as far as can be from those of the tiles beside it (Jimenez 2014).
@@ -51,12 +56,15 @@ fn leave(@builtin(global_invocation_id) id: vec3<u32>) {
   let p = vec2<f32>(pixel) + 0.5;
   let way = way_of(p);
   // The place itself, on the triangle that is seen: from how deep it is, it would be off by as much as a pixel is wide.
-  let a = place_of(it, corner_of(it, who & 127u, 0u)) * mesh.step;
-  let b = place_of(it, corner_of(it, who & 127u, 1u)) * mesh.step;
-  let c = place_of(it, corner_of(it, who & 127u, 2u)) * mesh.step;
-  let wa = put(rows, a);
-  let wb = put(rows, b);
-  let wc = put(rows, c);
+  let base = bones_of(it);
+  let looks = select(1u, 2u, mesh.uv_step > 0.0);
+  let first = looks_of(it);
+  let a = corner_told(it, base, first, looks, corner_of(it, who & 127u, 0u));
+  let b = corner_told(it, base, first, looks, corner_of(it, who & 127u, 1u));
+  let c = corner_told(it, base, first, looks, corner_of(it, who & 127u, 2u));
+  let wa = put(rows, a.at.spot * mesh.step);
+  let wb = put(rows, b.at.spot * mesh.step);
+  let wc = put(rows, c.at.spot * mesh.step);
   let n = cross(wb - wa, wc - wa);
   let face = normalize(n);
   let far = clamp(dot(wa - view.eye, n) / dot(way, n), 0.0, 1e6);
@@ -64,31 +72,28 @@ fn leave(@builtin(global_invocation_id) id: vec3<u32>) {
   // The share that each corner has in it.
   let whole = dot(n, n);
   let part = vec3<f32>(dot(cross(wb - place, wc - place), n), dot(cross(wc - place, wa - place), n), dot(cross(wa - place, wb - place), n)) / whole;
-  let x = vec3<f32>(rows[0].x, rows[1].x, rows[2].x);
-  let y = vec3<f32>(rows[0].y, rows[1].y, rows[2].y);
-  let z = vec3<f32>(rows[0].z, rows[1].z, rows[2].z);
-  let across = mat3x3<f32>(cross(y, z), cross(z, x), cross(x, y));
-  let looks = select(1u, 2u, mesh.uv_step > 0.0);
-  let first = looks_of(it);
-  let na = told_normal(it, across, first, looks, corner_of(it, who & 127u, 0u));
-  let nb = told_normal(it, across, first, looks, corner_of(it, who & 127u, 1u));
-  let nc = told_normal(it, across, first, looks, corner_of(it, who & 127u, 2u));
-  let normal = normalize(na.xyz * na.w * part.x + nb.xyz * nb.w * part.y + nc.xyz * nc.w * part.z + 1e-6 * face);
-  let before = put(things[it.thing].before, a * part.x + b * part.y + c * part.z);
+  let across = across_of(rows);
+  let normal = normalize(normalize(across * a.at.out) * a.agree * part.x + normalize(across * b.at.out) * b.agree * part.y
+    + normalize(across * c.at.out) * c.agree * part.z + 1e-6 * face);
+  let before = put(things[it.thing].before, (a.at.was * part.x + b.at.was * part.y + c.at.was * part.z) * mesh.step);
   let then_ = view.before * vec4<f32>(before, 1.0);
-  let uv = then_.xy / max(then_.w, 1e-6) * vec2<f32>(0.5, -0.5) + 0.5;
+  // How many pixels it has gone since. That a frame was put aside is no way that anything went: at rest it is nothing, to the last bit but
+  // a few, and a tile goes on from itself alone.
+  let was = (then_.xy / max(then_.w, 1e-6) * vec2<f32>(0.5, -0.5) + 0.5) * vec2<f32>(view.size) - view.aside.zw;
+  let moved = clamp(p - view.aside.xy - was, vec2<f32>(-6e4), vec2<f32>(6e4));
   put_four(to, vec4<u32>(bitcast<vec3<u32>>(place), folded(normal)));
   put_four(to + 4u, vec4<u32>(bitcast<vec3<u32>>(before), folded(face)));
   var goes = vec4<f32>(0.0);
   if (((id.x ^ (id.y + view.count)) & 1u) == 0u) {
     let at = vec2<f32>(id.xy);
+    seed = mixed(tile + mixed(view.count));
     goes = way_from(place, normal, fract(vec2<f32>(scattered(at), scattered(at.yx + 47.0)) + f32((view.count >> 1u) % 4096u) * vec2<f32>(0.7548776662, 0.5698402910)));
     let below = dot(goes.xyz, face);
     if (below < 0.0) {
       goes = vec4<f32>(goes.xyz - 2.0 * below * face, goes.w);
     }
   }
-  // Where it was on the screen; which way light is looked for from there, if the tile has its turn, and by how much that counts; and how
+  // How far it has gone on the screen; which way light is looked for from there, if the tile has its turn, and by how much that counts; and how
   // far away it is, or nothing where nobody is seen.
-  put_four(to + 8u, vec4<u32>(pack2x16float(select(vec2<f32>(-1.0), uv, then_.w > 0.0)), folded(goes.xyz), bitcast<u32>(goes.w), bitcast<u32>(max(far * length(way), 1e-3))));
+  put_four(to + 8u, vec4<u32>(pack2x16float(select(vec2<f32>(6e4), moved, then_.w > 0.0)), folded(goes.xyz), bitcast<u32>(goes.w), bitcast<u32>(max(far * length(way), 1e-3))));
 }

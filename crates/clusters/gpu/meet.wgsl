@@ -53,9 +53,8 @@ struct Going {
   start: vec3<f32>,
   least: f32,
   way: vec3<f32>,
-  // How far it has come, where the last cell with anybody in it began, and in which level of cells that is.
+  // How far it has come, and in which level of cells that is.
   t: f32,
-  from_: f32,
   level: u32,
   // What is left of the list of its cell, and which pieces of that the way goes through.
   next: u32,
@@ -69,6 +68,8 @@ struct Going {
   d: vec3<f32>,
   // The last ones that were looked at: a cluster is in several cells, one after the other.
   known: vec4<u32>,
+  // How many cells it went through and how many clusters of these it had to look at: as many whoever comes first in a list.
+  spent: u32,
   done: bool,
 }
 var<private> going: Going;
@@ -91,12 +92,14 @@ fn set_out(start: vec3<f32>, to: vec3<f32>, least: f32, most: f32, t: f32) {
   let high = vec3<f32>(near_four(NEAR_HIGH).xyz) / 64.0 - FAR_UNDER;
   let ends = max((low - start) / way, (high - start) / way);
   best = Meeting(min(most, min(ends.x, min(ends.y, ends.z)) + 0.01), NOBODY, 0u, true, 0u);
-  going = Going(start, least, way, t, t, 0u, 0u, vec2<u32>(0u), 0u, 0u, 0u, vec3<f32>(0.0), vec3<f32>(1.0), vec4<u32>(NOBODY), false);
+  going = Going(start, least, way, t, 0u, 0u, vec2<u32>(0u), 0u, 0u, 0u, vec3<f32>(0.0), vec3<f32>(1.0), vec4<u32>(NOBODY), 0u, false);
 }
+// Whether it is through with its cell, and has another one before it.
 fn may_step() -> bool {
   return !going.done && (going.next | going.closer | going.parts) == 0u;
 }
 fn step_on() {
+  going.spent++;
   // What was met further on than the last cell may have something before it.
   if (going.t >= best.far) {
     going.done = true;
@@ -151,7 +154,6 @@ fn step_on() {
     }
     going.next = head;
     going.pieces = pieces;
-    going.from_ = going.t;
   }
   going.t = max(going.t, until) + 5e-4 * size;
 }
@@ -161,7 +163,11 @@ fn may_look() -> bool {
 fn look_up() {
   let note = near_four(notes_from + NOTE * (going.next - 1u));
   going.next = note.x;
-  if (((note.z & going.pieces.x) | (note.w & going.pieces.y)) != 0u && all(going.known != vec4<u32>(note.y))) {
+  if (((note.z & going.pieces.x) | (note.w & going.pieces.y)) == 0u) {
+    return;
+  }
+  going.spent++;
+  if (all(going.known != vec4<u32>(note.y))) {
     going.known = vec4<u32>(note.y, going.known.xyz);
     going.lump = note.y & 0xffffu;
     going.closer = note.y >> 16u;
@@ -191,7 +197,7 @@ fn look_closer() {
 fn try_eight() {
   let r = 8u * countTrailingZeros(going.parts);
   going.parts &= going.parts - 1u;
-  // Those that a part has no more of were never told, or are nothing.
+  // Where a part has less than eight, the others are nothing.
   let faces = faces_from + FACES * going.lump + 4u * r;
   let a = near_four(faces);
   let b = near_four(faces + 4u);
@@ -210,9 +216,9 @@ fn try_eight() {
   best = nearer(best, h, going.o, going.d, going.least, going.lump, r + 6u);
   best = nearer(best, i, going.o, going.d, going.least, going.lump, r + 7u);
 }
-// About as much of each as a way needs of it: whoever has no use for one waits for the others.
-fn go_on_together() {
-  for (var k = 0u; k < 6u && may_step(); k++) {
+// About as much of each as a way needs of it: whoever has no use for one waits for the others. `most` is how much it may spend.
+fn go_on_together(most: u32) {
+  for (var k = 0u; k < 6u && may_step() && going.spent < most; k++) {
     step_on();
   }
   for (var k = 0u; k < 8u && may_look(); k++) {
@@ -230,7 +236,7 @@ fn meets(start: vec3<f32>, to: vec3<f32>, least: f32, most: f32) -> Meeting {
   find_world();
   set_out(start, to, least, most, 0.0);
   for (var k = 0u; k < 4096u && !going.done; k++) {
-    go_on_together();
+    go_on_together(0xffffffffu);
   }
   return best;
 }

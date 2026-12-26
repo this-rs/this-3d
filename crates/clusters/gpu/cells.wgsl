@@ -24,7 +24,8 @@ fn put_word(at: u32, x: u32) {
 @group(1) @binding(5) var<storage, read_write> cells: array<atomic<u32>>;
 
 // The cells: how many there is room for, and what is told of each. Its name; the light that falls there and how
-// many ways that is from; when it was last of use; what came of this frame, in steps of 1/4096; and whether something stands in it.
+// many ways that is from; when it was last of use; what came of this frame, in steps of 1/4096; and whether something stands in it, with
+// whether that was found in this frame: the others go by it from the next one on, so that it does not matter who came first.
 const CELLS_ROOM = 65536u;
 const OF_CELL = 11u;
 // What a way from there meets nearer than so much of a cell stands in it.
@@ -52,22 +53,28 @@ fn cell_of(name: vec2<u32>, make: bool) -> u32 {
   if (there == name.y) {
     return first;
   }
-  var empty = select(NOWHERE, first, there == 0u);
+  var empty = select(8u, 0u, there == 0u);
   for (var k = 1u; k < 8u; k++) {
     let at = OF_CELL * ((name.x + k) % CELLS_ROOM);
     let who = atomicLoad(&cells[at]);
     if (who == name.y) {
       return at;
     }
-    if (who == 0u && empty == NOWHERE) {
-      empty = at;
+    if (who == 0u) {
+      empty = min(empty, k);
     }
   }
-  if (!make || empty == NOWHERE) {
+  if (!make) {
     return NOWHERE;
   }
-  let old = atomicCompareExchangeWeak(&cells[empty], 0u, name.y);
-  return select(NOWHERE, empty, old.exchanged || old.old_value == name.y);
+  // Somebody else may take the room first: then it goes on to the next one.
+  for (var k = empty; k < 8u; k++) {
+    let at = OF_CELL * ((name.x + k) % CELLS_ROOM);
+    if (taken_at(at, name.y)) {
+      return at;
+    }
+  }
+  return NOWHERE;
 }
 // Where the cell of a place is, or nowhere, and how large it is. One that something stands in is told by smaller ones, down to the
 // smallest: what is on the other side of a wall, or under a stone, has another light.
@@ -80,7 +87,7 @@ fn cell_here(p: vec3<f32>, n: vec3<f32>, make: bool) -> Cell {
   var at = cell_of(name_of(p, n, level), make);
   for (var k = 0u; k < 16u; k++) {
     let own = select(0u, at, at != NOWHERE);
-    if (level == 0u || at == NOWHERE || atomicLoad(&cells[own + 10u]) == 0u) {
+    if (level == 0u || at == NOWHERE || (atomicLoad(&cells[own + 10u]) & 1u) == 0u) {
       break;
     }
     atomicStore(&cells[own + 5u], view.count);
@@ -98,7 +105,7 @@ fn known_in(at: u32) -> vec4<f32> {
   if (there) {
     atomicStore(&cells[own + 5u], view.count);
   }
-  return select(vec4<f32>(0.0), vec4<f32>(bitcast<vec3<f32>>(light), many), there && many > 0.0 && atomicLoad(&cells[own + 10u]) == 0u);
+  return select(vec4<f32>(0.0), vec4<f32>(bitcast<vec3<f32>>(light), many), there && many > 0.0 && (atomicLoad(&cells[own + 10u]) & 1u) == 0u);
 }
 // The light that falls on a place from others, and from how many ways that is known, or none.
 fn known_at(p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
@@ -121,7 +128,7 @@ fn learn(p: vec3<f32>, n: vec3<f32>, light: vec3<f32>, far: f32, counts: f32) {
   }
   if (own.level > 0u && far < NARROW * GRAIN * f32(1u << own.level)) {
     atomicStore(&cells[at + 5u], view.count);
-    atomicStore(&cells[at + 10u], 1u);
+    atomicOr(&cells[at + 10u], 2u);
     at = cell_of(name_of(p, n, own.level - 1u), true);
     if (at == NOWHERE) {
       return;
@@ -167,9 +174,12 @@ const NOT_DONE = 8u;
 fn worth_of(kept: u32) -> f32 {
   return unpack2x16float(glow_word(kept + 13u)).y;
 }
+// How close it is that sends the light is one part of how far that is and two tiles more: what next to touches a tile does not outweigh all
+// that is further off.
 fn bring(tile: u32, way: vec3<f32>, light: vec3<f32>, many: f32, far: f32) {
   let lean = clamp(way * brightness(light), vec3<f32>(-6e4), vec3<f32>(6e4));
-  put_four(soft_of(tile, 0u) + 4u, vec4<u32>(pack2x16float(min(light.xy, vec2<f32>(6e4))), pack2x16float(vec2<f32>(min(light.z, 6e4), lean.x)), pack2x16float(lean.yz), pack2x16float(vec2<f32>(many, 1.0 / max(far, 1e-3)))));
+  let close = 1.0 / max(far + 2.0 * tile_wide(glow_number(spot_of(tile) + 11u)), 1e-3);
+  put_four(soft_of(tile, 0u) + 4u, vec4<u32>(pack2x16float(min(light.xy, vec2<f32>(6e4))), pack2x16float(vec2<f32>(min(light.z, 6e4), lean.x)), pack2x16float(lean.yz), pack2x16float(vec2<f32>(many, close))));
 }
 // Three numbers and a word.
 fn put_with(at: u32, v: vec3<f32>, x: u32) {

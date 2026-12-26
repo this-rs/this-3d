@@ -6,13 +6,14 @@
 pub const FRAME: &str = include_str!("../gpu/frame.json");
 
 /// The WGSL that the programs of the frame are made of, by name.
-pub const MODULES: [(&str, &str); 32] = [
+pub const MODULES: [(&str, &str); 40] = [
     ("common.wgsl", include_str!("../gpu/common.wgsl")),
     ("down.wgsl", include_str!("../gpu/down.wgsl")),
     ("cull.wgsl", include_str!("../gpu/cull.wgsl")),
     ("triangles.wgsl", include_str!("../gpu/triangles.wgsl")),
     ("pyramid.wgsl", include_str!("../gpu/pyramid.wgsl")),
     ("draw.wgsl", include_str!("../gpu/draw.wgsl")),
+    ("matter.wgsl", include_str!("../gpu/matter.wgsl")),
     ("light.wgsl", include_str!("../gpu/light.wgsl")),
     ("air.wgsl", include_str!("../gpu/air.wgsl")),
     ("sun.wgsl", include_str!("../gpu/sun.wgsl")),
@@ -21,6 +22,13 @@ pub const MODULES: [(&str, &str); 32] = [
     ("pages.wgsl", include_str!("../gpu/pages.wgsl")),
     ("cast.wgsl", include_str!("../gpu/cast.wgsl")),
     ("burn.wgsl", include_str!("../gpu/burn.wgsl")),
+    ("pictures.wgsl", include_str!("../gpu/pictures.wgsl")),
+    ("ask.wgsl", include_str!("../gpu/ask.wgsl")),
+    ("open.wgsl", include_str!("../gpu/open.wgsl")),
+    ("plain.wgsl", include_str!("../gpu/plain.wgsl")),
+    ("press.wgsl", include_str!("../gpu/press.wgsl")),
+    ("spread.wgsl", include_str!("../gpu/spread.wgsl")),
+    ("dressed.wgsl", include_str!("../gpu/dressed.wgsl")),
     ("shade.wgsl", include_str!("../gpu/shade.wgsl")),
     ("near.wgsl", include_str!("../gpu/near.wgsl")),
     ("gather.wgsl", include_str!("../gpu/gather.wgsl")),

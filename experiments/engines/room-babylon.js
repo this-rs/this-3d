@@ -26,24 +26,27 @@ export async function open(canvas, room, {webgpu, bounced, samples = 512, radius
     await engine.initAsync();
   } else engine = new Engine(canvas, false, {powerPreference: 'high-performance'});
   const scene = new Scene(engine), color = ([r, g, b]) => new Color3(r, g, b);
-  scene.useRightHandedSystem = true;
   scene.clearColor = new Color4(0, 0, 0, 1);
-  const camera = new FreeCamera('eye', new Vector3(...room.eye), scene);
+  // Its own way round, in which this light was made: the room as a mirror has it, seen in that mirror.
+  const there = ([x, y, z]) => new Vector3(x, y, -z), turned = list => list.map((x, k) => k % 3 === 2 ? -x : x);
+  const camera = new FreeCamera('eye', there(room.eye), scene);
   Object.assign(camera, {fov: room.fov * Math.PI / 180, minZ: room.near, maxZ: 100});
-  camera.setTarget(new Vector3(...room.at));
-  const sun = new DirectionalLight('sun', new Vector3(...room.sun.map(x => -x)), scene);
-  sun.position = new Vector3(...room.sun).scale(12);
+  camera.setTarget(there(room.at));
+  const sun = new DirectionalLight('sun', there(room.sun).scale(-1), scene);
+  sun.position = there(room.sun).scale(12);
   sun.diffuse = color(room.sunlight);
   const sky = new HemisphericLight('sky', new Vector3(0, 1, 0), scene);
   sky.diffuse = color(room.above);
   sky.groundColor = color(room.below);
+  // A sky of the same colours lights a physical matter here π times as much as it does in Three.
+  sky.intensity = 1 / Math.PI;
   const shadows = new ShadowGenerator(2048, sun);
   Object.assign(shadows, {usePercentageCloserFiltering: true, bias});
   const meshes = room.parts.map(({positions, normals, rows: r, color: own}, k) => {
     const mesh = new Mesh('part ' + k, scene), data = new VertexData(), material = new PBRMaterial('matter ' + k, scene);
-    Object.assign(data, {positions, normals, indices: positions.slice(0, positions.length / 3).map((_, i) => i)});
+    Object.assign(data, {positions: turned(positions), normals: turned(normals), indices: positions.slice(0, positions.length / 3).map((_, i) => i)});
     data.applyToMesh(mesh);
-    mesh.freezeWorldMatrix(Matrix.FromValues(r[0], r[4], r[8], 0, r[1], r[5], r[9], 0, r[2], r[6], r[10], 0, r[3], r[7], r[11], 1));
+    mesh.freezeWorldMatrix(Matrix.FromValues(r[0], r[4], -r[8], 0, r[1], r[5], -r[9], 0, -r[2], -r[6], r[10], 0, r[3], r[7], -r[11], 1));
     Object.assign(material, {albedoColor: color(own), roughness: 1, metallic: 0, sideOrientation: 1});
     mesh.material = material;
     mesh.receiveShadows = true;
