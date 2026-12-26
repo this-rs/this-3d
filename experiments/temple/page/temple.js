@@ -108,7 +108,7 @@ async function begin() {
   const matters = lamps => [{roughness: 1, picture: 0}, ...tints.map(baseColor => ({baseColor, roughness: 1, picture: 1})), {baseColor: [0.03, 0.027, 0.025], roughness: 0.95},
     ...[[0.5, 0.05, 0.004], [1.7, 0.30, 0.02], [3.2, 0.85, 0.07]].map(own => ({baseColor: [0.03, 0.025, 0.02], roughness: 0.95, emissive: own.map(x => x * (lamps ? 0.55 + 0.45 * lamps : 0.15))}))];
   drawing.stand(yard.things.map(own => ({surface: own[0], matter: own[1], scale: own[9], rows: rowsOf(own)})));
-  return {device, adapter, context, drawing, matters};
+  return {device, adapter, context, format, drawing, matters};
 }
 
 /** As many pixels as the machine draws in time: the picture is told from fewer where it does not. */
@@ -255,8 +255,9 @@ function fail(error) {
   $('cover').classList.remove('gone');
 }
 /** As fast as it goes, with two frames on the way, along the way round: what a frame takes at each hour, for a script that looks on (`#mesure`). */
-async function measured({device, drawing, matters}) {
-  const out = {sizes: [], pictures: []}, target = (width, height) => device.createTexture({size: [width, height], format: 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC});
+async function measured({device, format, drawing, matters}) {
+  device.addEventListener('uncapturederror', ({error}) => { globalThis.templeSays?.({error: error.message.slice(0, 900)}); });
+  const out = {sizes: [], pictures: []}, target = (width, height) => device.createTexture({size: [width, height], format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC});
   const from = (k, t) => { const [x, z] = onTheWay(k, t, [0, 2]), to = onTheWay(k, t, [2, 5]); return {eye: [x, heightAt(x, z) + 1.68, z], at: to}; };
   const draw = (own, view, width, height, more) => { const encoder = device.createCommandEncoder(); drawing.draw(encoder, {...lightOf(more.hour), ...virtualView({...view, fov: fovOf(width, height), near: 0.05}, width, height), show: more.show ?? 0, cut: !!more.cut}, own.createView()); device.queue.submit([encoder.finish()]); };
   const done = () => device.queue.onSubmittedWorkDone();
@@ -295,7 +296,7 @@ async function measured({device, drawing, matters}) {
     await copy.mapAsync(GPUMapMode.READ);
     const bytes = new Uint8Array(copy.getMappedRange()), sheet = new OffscreenCanvas(width, height), data = new ImageData(width, height);
     for (let y = 0; y < height; y++) data.data.set(bytes.subarray(y * row, y * row + 4 * width), 4 * width * y);
-    for (let i = 3; i < data.data.length; i += 4) data.data[i] = 255;
+    for (let i = 0; i < data.data.length; i += 4) { if (format.startsWith('bgra')) [data.data[i], data.data[i + 2]] = [data.data[i + 2], data.data[i]]; data.data[i + 3] = 255; }
     copy.destroy();
     sheet.getContext('2d').putImageData(data, 0, 0);
     await globalThis.templeShows?.(`${name}-${place}-${show ?? 0}`, await sheet.convertToBlob({type: 'image/jpeg', quality: 0.92}));

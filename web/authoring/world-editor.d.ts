@@ -64,7 +64,7 @@ export type WorldEditCommand =
   | {kind: 'setSurface'; surface: WorldSurface}
   | {kind: 'removeSurface'; id: string}
   /** `null` removes a field. */
-  | {kind: 'setWorld'; seed?: number | null; gravity?: Simulation['gravity'] | null; terrain?: Simulation['terrain'] | null}
+  | {kind: 'setWorld'; solver?: Simulation['solver'] | null; seed?: number | null; gravity?: Simulation['gravity'] | null; terrain?: Simulation['terrain'] | null}
   | {kind: 'setScene'; title?: string | null; caption?: string | null; camera?: SceneV2['camera'] | null; environment?: SceneV2['environment'] | null;
     post?: SceneV2['post'] | null; effectLimits?: SceneV2['effectLimits'] | null};
 

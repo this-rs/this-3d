@@ -4,6 +4,8 @@
 // here imports the physics or a renderer, and a capture that cannot be taken
 // is reported, never thrown into the run.
 import {axesOf} from '../src/convex-distance.js';
+import {sampleRigidEnergy} from './rigid-energy.js';
+export {rigidEnergyChange} from './rigid-energy.js';
 import {describeEntities} from '../src/entities.js';
 import {boundsOf} from '../src/pair-sweep.js';
 
@@ -176,7 +178,7 @@ export function createWorldInspector(world,document,options={}){
       let tick=null;
       try{
         tick=world.tick;
-        if(!plain(request)||Object.keys(request).some(key=>!['entities','bounds','contacts','solver','joints','probes','resources'].includes(key)))throw new Error('invalid request');
+        if(!plain(request)||Object.keys(request).some(key=>!['entities','bounds','contacts','solver','joints','probes','resources','energy'].includes(key)))throw new Error('invalid request');
         const {probes=[]}=request;
         if(!Array.isArray(probes)||probes.length>MAX_PROBES)throw new Error('invalid request: at most '+MAX_PROBES+' probes');
         const started=now(), out={status:'ok',tick};
@@ -194,6 +196,10 @@ export function createWorldInspector(world,document,options={}){
         check();
         if(request.solver)out.solver=read('contacts');
         if(request.joints)out.joints=joints();
+        if(request.energy){
+          check();
+          out.energy=sampleRigidEnergy(world,check);
+        }
         if(probes.length)out.probes=probes.map((probe,i)=>{
           check();
           if(!plain(probe)||typeof probe.id!=='string'||!PROBE_KINDS.includes(probe.kind))throw new Error('invalid request: probe '+i);

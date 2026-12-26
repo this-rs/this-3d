@@ -9,9 +9,76 @@ Hinges, stops, motors and braking with a work budget have their own page:
 [world-hinge-motor.md](world-hinge-motor.md). Springs:
 [world-point-spring.md](world-point-spring.md).
 
+## Precision and damping
+
+Set `document.simulation.solver = 'precision'` before creating a World.
+Omitting the field keeps the standard profile. Both profiles run paths,
+actors, host commands and receipts once per 60 Hz tick. The Rust and Web
+adapters use the same rigid solver settings.
+
+| Rapier parameter | standard | precision |
+| --- | ---: | ---: |
+| Substeps per tick | 4 | 12 |
+| Internal PGS iterations | 1 | 2 |
+| Dynamic contact natural frequency (Hz) | 30 | 120 |
+| Static contact natural frequency (Hz) | 60 | 60 |
+
+Measurements from `node web/scripts/rigid-precision.mjs` on an AMD EPYC
+9V45 with Node 24.22.3 and the Web physics backend are below. Flight and
+sliding errors use continuous motion from rest as the reference. The stack
+has ten 50 cm cubes. Settlement and lateral drift refer to the top cube.
+
+| Measurement | standard | precision |
+| --- | ---: | ---: |
+| Free fall error after 1 s | 20.45 mm | 6.83 mm |
+| Slide error after 1 s (20°, μ = 0.2) | 6.84 mm | 1.71 mm |
+| Settlement after 10 s | 23.90 mm | 2.23 mm |
+| Lateral drift after 10 s | 9.58 mm | 0.17 mm |
+| 96 awake cubes, median ms/tick | 0.239 | 0.564 |
+| 96 awake cubes, p95 ms/tick | 0.350 | 0.764 |
+
+Timings cover simulation alone on sixteen stacks of six cubes. Each
+sample averages 30 steps. The script alternates the order, warms up for
+eight blocks per profile and measures 32 more. Costs depend on hardware,
+contact count and scene. More substeps can make rounding worse for slow
+motion far from the origin. At 1 cm/s and x = 500 m a precision substep
+can round a displacement to zero in f32. Use a [nearby origin](world-origin.md)
+to keep that motion, e.g. `world.step([], {origin: [500, 0, 0]})`.
+
+On a dynamic body, `spin` sets initial angular velocity about world axes
+in rad/s (each component from −1000 to 1000). `linearDamping` and
+`angularDamping` are separate rates in s⁻¹ from 0 to 1000. All default
+to zero. In free motion each rate scales its velocity by
+`1 / (1 + rate / 60)` per tick. This simple damping law does not model
+aerodynamic drag. Rapier also limits large rotations within a step.
+
+Use the [inspector](world-tools.md#rigid-energy) to follow changes in
+mechanical energy. Checkpoints bind to the document and producer. Restore
+with the same profile and use [explicit migration](checkpoint-producer.md)
+for trusted state from an earlier build.
+
+## Off-centre collision
+
+`cd web && node --test test/rigid-energy.test.mjs` includes two spheres
+of 4 and 12 kg at 3 and −2 m/s, with no gravity. At impact their centres
+are 0.16 m apart horizontally and 0.12 m vertically. The normal speed is
+4 m/s, the tangential speed 3 m/s, the reduced mass 3 kg. With zero
+friction and restitution `e`, the expected loss is `24 (1 − e²)` J.
+In both profiles the energy error was below 0.0002 J at `e = 0, 0.5, 1`.
+Linear momentum drift stayed below 0.000002 kg·m/s over 60 ticks.
+
+Angular momentum exposes a limitation. Without bounce, including a run
+with friction 0.5 that transferred 2.76 J into spin, drift stayed below
+0.00006 kg·m²/s. With a frictionless elastic bounce it reached
+0.60012 kg·m²/s. Rapier applies the restitution impulse at the end of the
+step. Here the tangential displacement during one tick is 0.05 m and the
+additional normal impulse is `12e` N·s. This accounts for a discrepancy of
+`0.6e` kg·m²/s. Extra internal solver passes leave the outer tick unchanged.
+The [inspector](world-tools.md#rigid-energy) reports the drift directly.
+
 ## The integrator, and where it is valid
 
-Each tick is integrated in **four sub-steps**, velocity before position.
+In the standard profile each tick has **four sub-steps**, velocity before position.
 Under a constant acceleration `a`, after `n` ticks of `dt`, a body has moved
 
     a · h² · N(N + 1) / 2     with h = dt / 4 and N = 4n
@@ -25,7 +92,7 @@ Valid for: free flight, forces applied by the host, a body sliding without
 friction. Not a law for: friction, stacks, restitution at grazing angles,
 anything with a contact that changes during a tick.
 
-## Measured
+## Measured with the standard profile
 
 `cd web && node --test test/world-rigid-battery.test.mjs` (6 tests).
 
