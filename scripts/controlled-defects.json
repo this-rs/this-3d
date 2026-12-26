@@ -28040,6 +28040,103 @@
    "fails": [
     "what_lies_together_on_a_picture_does_so_in_the_file"
    ]
+  },
+  {
+   "id": "sort-all-of-one-kind",
+   "issue": 398,
+   "why": "All pixels are taken to have no picture: those that have one are lit by nobody.",
+   "file": "crates/clusters/gpu/sort.wgsl",
+   "find": "    atomicOr(&here, 1u << sort_of(own));",
+   "replace": "    atomicOr(&here, 1u << min(sort_of(own), 0u));",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "pictures",
+    "each_pixel_is_lit_by_the_program_that_it_needs"
+   ],
+   "fails": [
+    "each_pixel_is_lit_by_the_program_that_it_needs"
+   ]
+  },
+  {
+   "id": "sort-by-the-first-pixel",
+   "issue": 398,
+   "why": "What a tile has is told by its first pixel alone.",
+   "file": "crates/clusters/gpu/sort.wgsl",
+   "find": "(k == 0u || shown[k - 1u] != own)",
+   "replace": "k == 0u",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "pictures",
+    "each_pixel_is_lit_by_the_program_that_it_needs"
+   ],
+   "fails": [
+    "each_pixel_is_lit_by_the_program_that_it_needs"
+   ]
+  },
+  {
+   "id": "sort-in-the-tiles-of-another",
+   "issue": 398,
+   "why": "The native host draws the tiles of one sort by the program of the other.",
+   "file": "crates/clusters-gpu/src/lib.rs",
+   "find": "                    let from = *sort as u64 * long;",
+   "replace": "                    let from = 0 * *sort as u64 * long;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "pictures",
+    "each_pixel_is_lit_by_the_program_that_it_needs"
+   ],
+   "fails": [
+    "each_pixel_is_lit_by_the_program_that_it_needs"
+   ]
+  },
+  {
+   "id": "sort-in-the-tiles-of-another-in-a-page",
+   "issue": 398,
+   "why": "A page draws the tiles of one sort by the program of the other.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "render.setVertexBuffer(0, buffers[sorted.tiles], sort * long, long);",
+   "replace": "render.setVertexBuffer(0, buffers[sorted.tiles], 0, long);",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "where only some surfaces may have a picture the pixels are lit sort by sort, each by a program of its own in the tiles that have some of it"
+   ]
+  },
+  {
+   "id": "sort-counted-by-another",
+   "issue": 398,
+   "why": "A page draws as many tiles of one sort as there are of the other.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "render.drawIndirect(buffers[sorted.counts], sort * frame.apart);",
+   "replace": "render.drawIndirect(buffers[sorted.counts], 0);",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "where only some surfaces may have a picture the pixels are lit sort by sort, each by a program of its own in the tiles that have some of it"
+   ]
   }
  ]
 }
