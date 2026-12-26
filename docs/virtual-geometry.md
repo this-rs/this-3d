@@ -178,45 +178,49 @@ and after the virtual shadow maps that go with it.
 ## What was measured
 
 **A field of a billion triangles** (`web/examples/billion`: 501 things, 1,001,157,120 triangles in
-place, 9,998,272 of them unlike one another, 185 MB), in the shadow of its sun, on an Apple M1 of GitHub (macOS 26.7.3,
-a virtual machine), along a walk of six seconds:
+place, 9,998,272 of them unlike one another, 185 MB), in the shadow of its sun, on an Apple M1 of GitHub (a virtual
+machine; macOS 15.8.3 under Chrome, and 26.7.3 under Firefox), along a walk of six seconds:
 
 | | 1280 × 720 | 1920 × 1080 | 3840 × 2160 |
 | --- | --- | --- | --- |
-| Chrome 159: pictures a second on the screen | 60 | 60 | 29 |
+| Chrome 159: pictures a second on the screen | 58 | 60 | 35 |
 | Firefox 162: pictures a second on the screen | 60 | 53 | 26 |
-| Chrome: ms a frame, with two on the way | 4.4 to 4.6 | 8.3 to 8.4 | 26.1 to 26.3 |
-| Chrome: ms from asking for a frame until it is done, one at a time | 9.0 to 9.7 | 11.4 to 12.4 | 29.4 to 31.9 |
+| Chrome: ms a frame, with two on the way | 5.3 to 5.9 | 7.4 to 7.5 | 22.1 to 22.5 |
+| Chrome: ms from asking for a frame until it is done, one at a time | 9.0 to 9.3 | 11.2 to 12.3 | 26.9 to 27.2 |
 | Triangles that are drawn, on the average | 215,000 | 330,000 | 652,000 |
 
 The same as one walks, a tenth of that way in as many seconds, and what else a frame may have to do, in Chrome:
 
 | | pictures a second | ms a frame, with two on the way |
 | --- | --- | --- |
-| 1280 × 720, no shadow | 60 | 3.2 to 3.3 |
-| 1280 × 720, the shadow of the sun | 60 | 4.0 to 4.6 |
-| 1280 × 720, and the picture told from many frames | 60 | 4.6 to 4.7 |
-| 1280 × 720, at night, by 256 lamps that each cast a shadow | 36 | 23.2 to 23.6 |
-| 1280 × 720, the same, and 32 of them move | 37 | 22.7 to 23.5 |
-| 1920 × 1080, the shadow of the sun | 60 | 7.5 to 7.6 |
-| 1920 × 1080, and the picture told from many frames | 60 | 8.9 to 9.0 |
-| 1920 × 1080, the same, a quarter of the pixels drawn | 60 | 4.2 to 4.4 |
-| 1920 × 1080, told from many frames, and light that goes on | 59 | 12.8 to 13.5 |
-| 1920 × 1080, the same, and eight of the things move | 58 | 14.2 to 14.4 |
-| 3840 × 2160, told from many frames, a quarter of the pixels drawn | 58 | 12.9 to 13.2 |
+| 1280 × 720, no shadow | 60 | 5.1 to 5.2 |
+| 1280 × 720, the shadow of the sun | 60 | 5.1 to 5.3 |
+| 1280 × 720, and the picture told from many frames | 60 | 5.2 to 6.2 |
+| 1280 × 720, at night, by 256 lamps that each cast a shadow, each picture told alone | 34 | 22.5 to 22.7 |
+| 1280 × 720, the same, told from many frames | 57 | 8.9 to 9.1 |
+| 1280 × 720, the same, and 32 of them move | 60 | 8.9 to 9.0 |
+| 1920 × 1080, the shadow of the sun | 60 | 6.6 to 6.7 |
+| 1920 × 1080, and the picture told from many frames | 60 | 7.9 to 8.0 |
+| 1920 × 1080, the same, a quarter of the pixels drawn | 60 | 5.3 to 6.4 |
+| 1920 × 1080, told from many frames, and light that goes on | 60 | 12.0 to 12.5 |
+| 1920 × 1080, the same, and eight of the things move | 60 | 13.1 to 13.3 |
+| 1920 × 1080, by those 256 lamps, told from many frames | 48 | 17.7 to 18.0 |
+| 1920 × 1080, the same, a quarter of the pixels drawn | 59 | 6.7 to 7.8 |
+| 3840 × 2160, told from many frames, a quarter of the pixels drawn | 57 | 11.9 to 12.0 |
 
 What each part of it takes, in ms, by drawing with it and without:
 
 | | what is chosen and drawn | the shadows | the light that goes on | each pixel lit | over time | shown |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1280 × 720, as one walks | 1.7 | 0.8 | | 1.0 | | 0.1 |
-| 1280 × 720, by 256 lamps | 1.7 | 1.8 | | 18.8 | | 0.1 |
-| 1920 × 1080, from many frames | 1.7 | 1.5 | | 3.8 | 1.5 | 0.2 |
-| 1920 × 1080, the same, and light that goes on | 2.5 | 0.9 | 1.9 | 5.5 | 1.9 | 0.2 |
-| 3840 × 2160, a quarter of the pixels drawn | 2.0 | 1.0 | | 4.7 | 4.7 | 0.5 |
+| 1280 × 720, as one walks | 2.7 | 1.4 | | 0.7 | | 0.2 |
+| 1280 × 720, by 256 lamps, from many frames | 2.8 | 1.4 | | 3.6 | 0.7 | |
+| 1920 × 1080, from many frames | 2.9 | 1.4 | | 1.8 | 1.8 | |
+| 1920 × 1080, the same, and light that goes on | 2.9 | 1.6 | 1.3 | 4.2 | 1.8 | |
+| 3840 × 2160, a quarter of the pixels drawn | 3.0 | 1.3 | | 2.3 | 5.6 | |
 
-**Lamps are what is dear**: each pixel looks up the shadow of every lamp that reaches it. Natively, through Metal, the
-same frames take about twice as long: 8.8 to 17.9 ms at 1280 × 720.
+**Lamps are what is dear** where each pixel looks up the shadow of every one that reaches it: that takes 18 ms of a frame at 1280 × 720. Told from many
+frames a pixel looks for one of them, and all of it takes 3.6 ms. Natively, through Metal, the same frames take up to twice as long: 7.4 to
+15.6 ms at 1280 × 720, and 14.3 to 18.6 by the lamps.
 
 With an error of a quarter of a pixel, 575,000 triangles are drawn at 1280 × 720, in 5.6 ms, and the walk
 keeps 60 pictures a second in Chrome. Loading and making ready took 4.2 s in Chrome from this
@@ -288,6 +292,19 @@ On a walk around it, what is wrong with a picture changes from one frame to the 
 1.74. Where a stone and its shadow go over a ground, at 0.3, 1 and 4 pixels a frame, the places that they
 leave or come to are within 10 of 255 of what they would be if it had always stood there.
 
+**One lamp looked for at each pixel**, against the same frames in which each pixel looks for all of 96, among stones and walls: how far a pixel is off on the
+average, of 255, and how many of 1,000 are off by more than eight.
+
+| | off by | more than eight |
+| --- | --- | --- |
+| The first frame at a place | nothing | none |
+| Nothing moves, after 64 frames | 0.37 | 5.8 |
+| As one walks, at two metres a second | 0.61 | 14 |
+| 8 frames after stones and lamps went elsewhere, and 32 after | 0.65, 0.41 | 15, 5.9 |
+| While stones go about | 0.61 | 14 |
+
+Where nothing moves a pixel changes by 0.09 of 255 from a frame to the next, and by 0.05 where all are looked for.
+
 **The light that goes on**, against 1,600 ways from each place that is asked, every one gone to its end: what is off in each place,
 added up, as a share of all that comes there from around, and what is off in all of it together.
 
@@ -355,6 +372,8 @@ slowly: that this engine took no longer with that light than without says nothin
 - **The light that goes on takes its time.** At first sight of a place it is told from few ways, and smooth rather than right; the
   numbers above are for a second of it. What is smaller than two pixels does not stand in its way.
 - **What moves is drawn again** wherever its box stands in the light, and with the sun or a lamp itself all that it lights.
+- **Where hundreds of lamps meet, a picture told from many frames is somewhat restless**: each pixel looks for the shadow of one of them in a frame. `whole`
+  has it look for all, for whoever takes a picture of it.
 - **Lamps are points and cones.** `radius` makes the edge of a shadow soft, and not the light itself: nothing is
   lit from the side by a long tube. What is nearer to a lamp than a centimetre casts no shadow.
 - **What changes without moving** is only known for the shadows. A lamp that goes out, or a
