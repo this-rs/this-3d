@@ -46,7 +46,7 @@ device.queue.submit([encoder.finish()]);
 // of a sun and a torch a pixel looks at, and what stands in their light; the light of a screen, and what is shown of it with what is
 // known from before.
 assert.deepEqual(asked, ['choose: 2 × 1', 'draw', 'pyramid: 20 × 12', 'pyramid: 1 × 1', 'draw, later', 'pyramid, later: 20 × 12', 'pyramid, later: 1 × 1',
-  ...['54 × 1', '192 × 1', '10 × 1', '2 × 12', '2 × 2', '80 × 45', '80 × 45', '64 × 1', '24 × 1', '13 × 1'].map(many => `shadow, pages: ${many}`),
+  ...['54 × 1', '192 × 1', '10 × 1', '80 × 45', '80 × 45', '64 × 1', '24 × 1', '13 × 1'].map(many => `shadow, pages: ${many}`),
   'shadow, choose: 2 × 12', 'shadow, choose: 2 × 2', 'shade: 3', 'steady: 3']);
 // And light that goes on from what it falls on: the world around the eye, told anew; and the ways from every other one of 320 by 180 tiles,
 // with what comes back along them.
@@ -74,7 +74,10 @@ const flags = () => flagWord(written.get('view'));
 assert.throws(() => flagWord(undefined), /view flags word is missing/);
 assert.throws(() => flagWord(new ArrayBuffer(40 * 4)), /view flags word is missing/);
 const frame = () => { drawing.draw(encoder, view, {}); device.queue.submit([encoder.finish()]); };
-drawing.stand(pose(1)); drawing.stand(pose(1)); assert.deepEqual(pair(), [1, 0]); frame(); assert.equal(flags() & 8, 0);
+// And only where something moved is it looked for which pages of the shadows it stood and stands in the light of.
+const stirred = () => asked.splice(0).filter(step => ['shadow, pages: 2 × 12', 'shadow, pages: 2 × 2'].includes(step)).length;
+stirred(); frame(); assert.equal(stirred(), 0);
+drawing.stand(pose(1)); drawing.stand(pose(1)); assert.deepEqual(pair(), [1, 0]); frame(); assert.equal(flags() & 8, 0); assert.equal(stirred(), 2);
 drawing.stand(pose(2)); drawing.stand(pose(3)); assert.deepEqual(pair(), [3, 1]); frame(); assert.equal(flags() & 8, 0);
 drawing.stand(pose(4)); assert.deepEqual(pair(), [4, 3]);
 assert.throws(() => drawing.stand(Array(2 ** 17 + 1).fill(things[0])), /no room/);
