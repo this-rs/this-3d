@@ -863,6 +863,57 @@ fn a_triangle_as_large_as_the_screen_is_lit_as_the_tracer_lights_it() {
     }
 }
 
+/// Where the places of a cluster take more bits than there are beside what else is told of a vertex, they go on behind it: small things that are far
+/// from one another, on the finest grid that there can be.
+#[test]
+fn what_lies_far_apart_on_the_finest_grid_is_where_it_was_given() {
+    let mut dice = Dice(12);
+    let (mut p, mut n, mut t) = (Vec::new(), Vec::new(), Vec::new());
+    for _ in 0..90 {
+        let at = [2.4, 1.2, 2.4].map(|wide| dice.between(-wide, wide));
+        let mut size = || dice.between(0.12, 0.3);
+        let (a, b, c) = (size(), size(), size());
+        let corners = [[0.; 3], [a, 0., 0.], [0., b, 0.], [0., 0., c]]
+            .map(|own| [0, 1, 2].map(|k| own[k] + at[k]));
+        for own in [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]] {
+            let [a, b, c] = own.map(|k: usize| corners[k]);
+            let from = p.len() as u32;
+            let side = |to: P| [0, 1, 2].map(|k| to[k] - a[k]);
+            p.extend([a, b, c]);
+            n.extend([unit(cross(side(b), side(c))); 3]);
+            t.push([from, from + 1, from + 2]);
+        }
+    }
+    let given = (p, n, t);
+    let words = cooked_on(&given, 5.4 / (1 << 20) as f32);
+    let (first, many) = (words[4] as usize, words[5] as usize);
+    for how in (0..many).map(|c| words[first + 20 * c + 12]) {
+        let bits: u32 = [14, 19, 24].iter().map(|k| (how >> k) & 31).sum();
+        assert!(bits > 48, "{bits} bits tell a place");
+    }
+    let size = [480, 270];
+    let Some(mut stage) = Stage::new(&[&words], size, Rooms::default()) else {
+        return;
+    };
+    let thing = Thing {
+        surface: 0,
+        rows: ONE,
+        before: None,
+        scale: 1.,
+        matter: 0,
+        bones: None,
+    };
+    stage.drawing.stand(&stage.device, &stage.queue, &[thing]);
+    let mut alone = Alone::on(stage);
+    alone.trace(&given);
+    let eye = [3.1, 2.2, 3.6];
+    let view = alone.stage.view(eye, [0.; 3]);
+    let truth = alone.truth(&view, eye, [0.; 3]);
+    let off = off(&alone.stage.whole(view), &truth, size);
+    assert!(off.pixels > 10_000 && off.stray == 0, "{off:?}");
+    assert!(off.other * 150 <= off.pixels, "{off:?}");
+}
+
 #[test]
 fn bumps_that_are_too_small_to_be_drawn_are_lit_as_what_they_are() {
     // Points as high as they are apart, wherever chance put them: from afar, twenty of them to a pixel.
