@@ -41,6 +41,9 @@ const server = createServer((req, res) => {
 await new Promise(done => server.listen(0, '127.0.0.1', done));
 console.log(JSON.stringify({machine: machine(), size: [width, height], many, sizes}));
 
+// A browser that goes down in the middle of a word is heard of here and nowhere else.
+let fell = null;
+process.on('uncaughtException', error => { if (!fell) throw error; fell(new Error('the browser went down')); });
 /** One engine, with pictures of this size or none, in a browser of its own: none has to live with what another left. */
 async function ask(what) {
   const browser = await openEngine('blink', {headless: !gpu, gpu, width: width + 60, height: height + 140, args: gpu ? [] : ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader']});
@@ -50,10 +53,10 @@ async function ask(what) {
     const asked = {folder: '/plots/', width, height, many, shown: gpu, ...gpu ? {} : {seconds: 0, through: 2}, ...what};
     const answer = browser.evaluate(async asked => { while (!window.engines) await new Promise(done => setTimeout(done, 50)); return window.engines.measurePlots(asked); }, asked);
     // One that has no more room may say nothing at all.
-    const report = await Promise.race([answer, new Promise((_, no) => { late = setTimeout(() => no(new Error('it said nothing for five minutes')), 300_000); })]);
+    const report = await Promise.race([answer, new Promise((_, no) => { fell = no; late = setTimeout(() => no(new Error('it said nothing for five minutes')), 300_000); })]);
     if (pictures) { mkdirSync(pictures, {recursive: true}); writeFileSync(resolve(pictures, `${what.engine}-${what.webgpu ? 'webgpu' : 'webgl'}-${what.side ?? 0}.png`), await browser.screenshot()); }
     return report;
-  } catch (error) { return {failed: String(error.message).split('\n')[0].slice(0, 200)}; } finally { clearTimeout(late); await browser.close().catch(() => {}); }
+  } catch (error) { return {failed: String(error.message).split('\n')[0].slice(0, 200)}; } finally { clearTimeout(late); await Promise.race([browser.close().catch(() => {}), new Promise(done => setTimeout(done, 20_000))]); fell = null; }
 }
 let failed = 0;
 const lines = [], line = (name, side, {bytes, whole, ms, without, main, jump, perSecond, failed: why}) => lines.push(why ? `| ${name} | ${side} | ${why} | | | | | |`

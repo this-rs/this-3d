@@ -1,0 +1,37 @@
+name: Orbit rendering
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/orbit.yml'
+      - 'web/examples/orbit/**'
+      - 'web/package*.json'
+      - 'web/scripts/support/engines.mjs'
+      - 'web/presentation/cinematic.js'
+      - 'crates/cinematic/**'
+      - 'Cargo.lock'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --prefix web --ignore-scripts --no-audit --no-fund
+      - name: Find Chromium for the offline WebGL tests
+        run: echo "CHROME_PATH=$(command -v google-chrome || command -v chromium)" >> "$GITHUB_ENV"
+      - name: Camera parity with the Rust sequencer
+        shell: bash
+        run: |
+          cargo build --locked -p this-3d-cinematic --example sample_batch
+          node web/examples/orbit/compare.mjs --input | target/debug/examples/sample_batch | node web/examples/orbit/compare.mjs
+      - name: Probe geometry, gallery and offline WebGL player
+        run: node web/examples/orbit/check.mjs

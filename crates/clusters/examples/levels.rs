@@ -7,6 +7,9 @@ mod support;
 use std::{collections::HashMap, fs, path::Path};
 use support::{Hung, Read, bits};
 
+/// What makes a corner another one: where it is, how it is lit, and what carries it.
+type Corner = ([u32; 3], [i8; 3], Option<Hung>);
+
 fn main() {
     let mut names = std::env::args().skip(1);
     let folder = names.next().expect("the folder of a field");
@@ -51,7 +54,7 @@ fn main() {
                 .partition_point(|&e| size(e) > aim)
                 .min(errors.len() - 1);
             let e = if levels.is_empty() { 0. } else { errors[k] };
-            let mut names: HashMap<([u32; 3], [i8; 3], Option<Hung>), u32> = HashMap::new();
+            let mut names: HashMap<Corner, u32> = HashMap::new();
             let (mut vertices, mut indices) = (Vec::<u8>::new(), Vec::<u8>::new());
             for own in cut(e) {
                 for &v in own.triangles.iter().flatten() {
