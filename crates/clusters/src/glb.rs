@@ -805,11 +805,7 @@ fn read_as(bytes: &[u8], round: bool) -> Result<Surface, String> {
                 out.triangles
                     .push(if turned_over { [a, c, b] } else { [a, b, c] });
                 // What bends has other normals in each pose.
-                let own = if facets && hung.is_some() {
-                    FACETS
-                } else {
-                    0
-                };
+                let own = if facets && hung.is_some() { FACETS } else { 0 };
                 out.materials.push(matter | own);
             }
             if facets {
