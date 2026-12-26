@@ -72,6 +72,7 @@ const BRIGHT = 16u;
 const STEADY = 32u;
 const KNOWN = 64u;
 const BOUNCED = 128u;
+const WHOLE = 256u;
 
 fn number(at: u32) -> f32 {
   return bitcast<f32>(words[at]);

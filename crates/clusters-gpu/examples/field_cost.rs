@@ -46,6 +46,7 @@ fn view(eye: P, at: P, width: u32, height: u32) -> View {
         shadow: true,
         steady: false,
         bounced: false,
+        whole: false,
         cut: false,
         show: 0,
         sun: [0.42, 0.62, 0.66, 0.],
@@ -318,6 +319,12 @@ fn main() {
             ..walked
         },
         Asked {
+            name: "1280 × 720, by 256 lamps, from many frames",
+            lamps: 256,
+            steady: true,
+            ..walked
+        },
+        Asked {
             name: "1280 × 720, light goes on",
             bounced: true,
             ..walked
@@ -516,7 +523,7 @@ fn main() {
     );
     let each = [
         "1280 × 720",
-        "1280 × 720, by 256 lamps",
+        "1280 × 720, by 256 lamps, from many frames",
         "1280 × 720, light goes on",
         "1920 × 1080, from many frames",
         "1920 × 1080, light goes on, from many frames",

@@ -3,7 +3,7 @@
 // Mixed as they are, one place that is a hundred times as bright as those beside it would be all that is seen: what is bright is
 // brought nearer to the rest first, and put back at the end.
 fn nearer(c: vec3<f32>) -> vec3<f32> {
-  return c / (1.0 + 0.25 * max(c.x, max(c.y, c.z)));
+  return c / (1.0 + 0.25 * max(max(c.x, max(c.y, c.z)), 0.0));
 }
 fn back(c: vec3<f32>) -> vec3<f32> {
   return c / max(1.0 - 0.25 * max(c.x, max(c.y, c.z)), 1e-3);

@@ -1,6 +1,7 @@
 // The lamps: where they are, which parts of the view each may light, and the pages of their shadows. Around a lamp the world is told
 // on the six faces of a cube, each in nine levels: the finest has 32 pages across, the sixth is one page, and the last ones a part of
-// one. Whoever uses this says by `lamp_word` how the buffer is read.
+// one. Whoever uses this says by `lamp_word` how the buffer is read, and by `lamp_four` how four words are at once, that begin where a
+// fourth does.
 
 struct Lamp {
   at: vec3<f32>,
@@ -29,8 +30,8 @@ const ROWS_OF_FACE = 66u;
 const ROWS_OF_LAMP = 396u;
 const VIEWS_OF_LAMP = 54u;
 // What takes the numbers of a lamp's pages: a bit for each that is asked for, one for each that something moved in, one for each that
-// is to be drawn; how many are to be drawn of each level of each face; which page of the atlas each is in, from one on; and a bit for
-// each that light on its way asked for in the frame before.
+// is to be drawn; how many are to be drawn of each level of each face, and of all of them; which page of the atlas each is in, from one on;
+// and a bit for each that is asked for in the next frame, by light on its way or for want of room.
 const WANTED = 0u;
 const STIRRED = 396u;
 const FRESH = 792u;
@@ -42,7 +43,13 @@ const BLOCK = 14316u;
 fn lamp_room() -> u32 {
   return lamp_word(0u);
 }
+// Whether a program knows of lamps. What is never done takes its time all the same where a program has it: a frame that has no lamps is
+// drawn by one that was made without them.
+override LAMPS: bool = true;
 fn lamp_count() -> u32 {
+  if (!LAMPS) {
+    return 0u;
+  }
   return lamp_word(1u);
 }
 fn lamp_number(at: u32) -> f32 {
@@ -53,8 +60,11 @@ fn lamp_triple(at: u32) -> vec3<f32> {
 }
 fn lamp_of(k: u32) -> Lamp {
   let at = 16u + 16u * k;
-  return Lamp(lamp_triple(at), lamp_number(at + 3u), lamp_triple(at + 4u), lamp_number(at + 7u), lamp_triple(at + 8u),
-    lamp_number(at + 11u), lamp_number(at + 12u), lamp_number(at + 13u), lamp_word(at + 14u), 0u);
+  let place = bitcast<vec4<f32>>(lamp_four(at));
+  let light = bitcast<vec4<f32>>(lamp_four(at + 4u));
+  let along = bitcast<vec4<f32>>(lamp_four(at + 8u));
+  let more = lamp_four(at + 12u);
+  return Lamp(place.xyz, place.w, light.xyz, light.w, along.xyz, along.w, bitcast<f32>(more.x), bitcast<f32>(more.y), more.z, 0u);
 }
 // Where the bits of a part of the view begin: one for each lamp that may light something in it.
 fn part_at(part: u32) -> u32 {
@@ -62,6 +72,23 @@ fn part_at(part: u32) -> u32 {
 }
 fn block_of(k: u32) -> u32 {
   return 16u + lamp_room() * 124u + k * BLOCK;
+}
+// How much of each lamp gets to what a block of pixels shows, as far as the frames before found out: a byte for each lamp and block, all
+// lamps of a block one after the other. How many pixels a block is wide, and how many there are across, is told by whoever draws.
+// Whether each pixel looks for the shadow of each lamp in this frame, and not of one by chance (`shade.wgsl`): then none came before that knew
+// of what it shows, or all is asked of it.
+fn looks_for_all() -> bool {
+  return (view.flags & (STEADY | KNOWN | BRIGHT | WHOLE)) != (STEADY | KNOWN);
+}
+fn side_of_block() -> u32 {
+  return lamp_word(2u);
+}
+fn guesses_at(block: vec2<u32>) -> u32 {
+  return 16u + lamp_room() * (124u + BLOCK) + (block.y * lamp_word(3u) + block.x) * (lamp_room() / 4u);
+}
+// A lamp that a pixel looked for, and how much of it gets there, in thirtieths, as a number that sixteen bits tell exactly.
+fn told_as(which: u32, got: f32) -> f32 {
+  return bitcast<f32>(((u32(got * 29.0 + 0.5) + 113u) << 23u) | (which << 13u));
 }
 // The word of a page's bit, counted from the first of its lamp.
 fn lamp_row(face: u32, level: u32, y: u32) -> u32 {
@@ -128,10 +155,10 @@ fn on_face(face: u32, way: vec3<f32>) -> vec3<f32> {
     default: { return vec3<f32>(way.x, way.y, -way.z); }
   }
 }
-// The level whose texels are no larger, so far from the lamp, than a pixel is there, or one that is so much coarser.
-fn level_of_lamp(far: f32, pixel: f32, coarser: u32) -> u32 {
+// The level whose texels are no larger, so far from the lamp, than a pixel is there, or so many times twice as large.
+fn level_of_lamp(far: f32, pixel: f32, coarser: f32) -> u32 {
   let finest = 2.0 * far / texels_of_lamp(0u);
-  return u32(clamp(floor(log2(pixel / finest)) + f32(coarser), 0.0, f32(STEPS_OF_LAMP) - 1.0));
+  return u32(clamp(floor(log2(pixel / finest) + coarser), 0.0, f32(STEPS_OF_LAMP) - 1.0));
 }
 // The level, between two of them, where what may stand between a place and a part of what shines is four texels wide, as long as it is
 // no nearer to the lamp than a third of the way.
