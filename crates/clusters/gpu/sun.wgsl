@@ -93,11 +93,11 @@ fn within(span: vec4<i32>, word: i32) -> u32 {
 fn spot_at(pixel: vec2<f32>, depth: f32) -> vec3<f32> {
   return view.eye + way_of(pixel) * (view.near / depth);
 }
-// The level whose texels are no larger than a pixel is there, or one that is so much coarser.
-fn level_at(depth: f32, coarser: u32) -> u32 {
+// The level whose texels are no larger than a pixel is there, or so many times twice as large.
+fn level_at(depth: f32, coarser: f32) -> u32 {
   let tall = length(vec3<f32>(view.clip[0].y, view.clip[1].y, view.clip[2].y));
   let pixel = 2.0 * view.near / (depth * tall * f32(view.size.y));
-  return u32(clamp(floor(log2(pixel / FINEST)) + f32(coarser), 0.0, f32(LEVELS) - 1.0));
+  return u32(clamp(floor(log2(pixel / FINEST) + coarser), 0.0, f32(LEVELS) - 1.0));
 }
 
 // How high something is towards the sun, in steps of 2⁻¹⁷ m: whole numbers, of which the highest wins.
