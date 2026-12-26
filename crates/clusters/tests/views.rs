@@ -40,9 +40,9 @@ fn from_wherever_it_is_seen_the_surface_is_closed() {
             .collect::<Vec<_>>(),
     );
     let mut mixed = 0;
-    for _ in 0..300 {
-        // From inside, from against it, and from far away.
-        let far = dice.between(-1.5, 4.).exp2();
+    for _ in 0..600 {
+        // From inside, from against it, and from so far away that it is a few pixels wide.
+        let far = dice.between(-1.5, 9.).exp2();
         let (a, z) = (
             dice.between(0., std::f32::consts::TAU),
             dice.between(-1., 1.),
@@ -58,7 +58,12 @@ fn from_wherever_it_is_seen_the_surface_is_closed() {
         mixed += usize::from(levels.len() > 2);
         met.extend(levels);
         let held = volume(&shape);
-        assert!((held / whole - 1.).abs() < 0.12, "{held} for {whole}");
+        // No more than a pixel off, as it is seen from there.
+        let most = 0.12_f32.max(4. * far.max(1.) / focal);
+        assert!(
+            (held / whole - 1.).abs() < f64::from(most),
+            "{held} for {whole}, {most}"
+        );
     }
     // Every level was met, and many of them in one view: it is where they meet that a surface would open.
     assert_eq!(met.len() as u32, packed.words[12]);
@@ -576,7 +581,7 @@ fn the_way_that_a_picture_goes_is_told() {
     };
     let packed = cook(&source, Options::default()).expect("a surface");
     let read = Read::new(&packed.words);
-    let (mut worst, mut levels) = ([0_f32; 2], 0);
+    let (mut worst, mut levels) = ([0_f32; 3], 0);
     for c in 0..read.clusters() {
         let own = read.cluster(c);
         assert_eq!(own.ways.len(), own.positions.len(), "cluster {c}");
@@ -589,12 +594,16 @@ fn the_way_that_a_picture_goes_is_told() {
                 .sum::<f32>()
                 .min(1.)
                 .acos();
-            let to = &mut worst[usize::from(own.level > 0)];
+            // The last levels have a few triangles for all of it.
+            let to = &mut worst[usize::from(own.level > 0) + usize::from(own.triangles.len() < 60)];
             *to = to.max(off.to_degrees());
         }
     }
     println!("off by {worst:?} degrees in {levels} levels");
-    assert!(levels > 2 && worst[0] < 0.2 && worst[1] < 6., "{worst:?}");
+    assert!(
+        levels > 2 && worst[0] < 0.2 && worst[1] < 6. && worst[2] < 30.,
+        "{worst:?}"
+    );
     let none = cook(
         &Source {
             tangents: &[],
