@@ -45,6 +45,8 @@ export type WorldDocument = {
   format: typeof WORLD_FORMAT; seed?: number; scene: SceneV2;
   simulation?: {
     gravity?: Vec3Array;
+    /** Precision runs 12 rigid substeps, 2 solver sweeps and 120 Hz dynamic contacts. Default standard. */
+    solver?: 'standard'|'precision';
     /** A body that moves is taken out once it is below this height of the document, −1e6..0 m (default −4). */
     belowWorld?: number;
     terrain?: {vertices: number[]; triangles: number[]};
@@ -52,14 +54,18 @@ export type WorldDocument = {
     surfaces?: WorldSurface[];
     actors?: {id: string; radius?: number; /** Half the straight part of its upright capsule, 0.02..2 m (default 0.2). */ halfHeight?: number;
       speed?: number; sight?: number; spawnJitter?: number; jumpSpeed?: number; /** At most 16. */ limbs?: WorldLimb[]}[];
-    bodies?: (({id: string; mode: 'fixed'|'dynamic'|'kinematic'; shape: RigidShape;
+    bodies?: (({id: string; shape: RigidShape;
       activation?: never; resizeBox?: never; velocity?: Vec3Array; density?: number; friction?: number; restitution?: number;
-      /**
-       * Dynamic bodies only. A body slower than 0.1 m/s for half a second is put to sleep until something touches it,
-       * even on a slope it should slide down; `false` keeps it awake, at the price of a body that never costs nothing.
-       */
-      canSleep?: false;
       collisionGroups?: CollisionGroups} & (
+        {mode: 'dynamic';
+          /** Initial world angular velocity in rad/s. */
+          spin?: Vec3Array;
+          /** Ambient linear and angular damping rates, each in 0..1000 per second. */
+          linearDamping?: number; angularDamping?: number;
+          /** A body slower than 0.1 m/s for half a second may sleep, even on a shallow slope. False keeps it awake. */
+          canSleep?: false} |
+        {mode: 'fixed'|'kinematic'; canSleep?: never; spin?: never; linearDamping?: never; angularDamping?: never}
+      ) & (
         {sensor?: never; transit?: never} |
         {sensor: true; mode: 'fixed'; shape: Exclude<RigidShape,{kind:'compound'}>; transit?: never} |
         {sensor: true; mode: 'fixed'; shape: {kind:'sphere';radius:number}; transit:'kinematic-sphere'}
@@ -380,6 +386,8 @@ export function createWorld(source: WorldDocument, options?: SceneAssetOptions &
   /** Resolve the live dynamic body's generation (authored = 0, hosted = birth tick). */
   rigidBodyReference(id: string): RigidBodyReference | undefined;
   rigidBodyKinematics(id: string): RigidBodyKinematics | undefined;
+  /** Rotational kinetic energy and spin angular momentum about the centre of mass, in world axes (kg·m²/s). */
+  rigidBodySpin(id: string): {rotationJ: number; angularMomentum: Vec3Array} | undefined;
   /** Revolute joints only, by index in `simulation.joints`; undefined once an endpoint has left the world. */
   jointState(index: number): WorldJointState | undefined;
   /** Sample a detached current-tick soft point handle; applies nothing. */

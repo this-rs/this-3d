@@ -3,6 +3,7 @@ import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {readFileSync} from 'node:fs';
 import {cinematic as opening} from '../web/examples/cinematic-sequencer/opening.js';
+import {document3d as rainyStreet} from '../web/examples/rainy-street/traffic.mjs';
 import {sampleCinematic, eventsBetween, validateCinematic} from '../web/src/cinematic.js';
 
 const fixture = JSON.parse(readFileSync(new URL('../web/test/support/cinematic-cases.json',import.meta.url)));
@@ -28,12 +29,16 @@ const focused={format:'this.cinematic/1', duration:6, tracks:[
   {type:'events',events:[{at:0,name:'begin'}, {at:2,name:'gate.open',data:{ok:true}},{at:2,name:'same'}]},
   {type:'events',events:[{at:2,name:'second.track'},{at:6,name:'finish',data:null}]},
 ]};
-const docs=[opening,focused,...fixture.filter(f=>!f.errors.length).map(f=>f.doc)];
+const docs=[opening,focused,rainyStreet,...fixture.filter(f=>!f.errors.length).map(f=>f.doc)];
 const eps=1e-10;
 const cases=docs.map(doc=>{
   const anchors=[...new Set([0,doc.duration,...doc.tracks.flatMap(tr=>(tr.keys??tr.events).map(k=>k.at))])].sort((a,b)=>a-b);
   const samples=[-1,doc.duration+1,...anchors.flatMap(t=>[t-eps,t,t+eps]),
     ...Array.from({length:121},(_,i)=>doc.duration*i/120)];
+  if(doc===rainyStreet){
+    // Cover every exported video frame and every fixed simulation tick.
+    for(const hz of [24,60])for(let i=0;i<doc.duration*hz;i++)samples.push(i/hz);
+  }
   const windows=anchors.flatMap((t,i)=>[[t,t,false],[t,t,true],[t-eps,t+eps,false],
     [t,anchors[i+1]??t,false]]);
   windows.push([-1,doc.duration+1,false],[doc.duration,0,true],[0,doc.duration,true]);
