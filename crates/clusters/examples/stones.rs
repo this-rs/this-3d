@@ -1,10 +1,11 @@
-//! The surfaces that a page and the native host are compared on: a bumpy stone; and a hilly ground that has places in a picture and
-//! is made of two matters. `cargo run --release --example stones -- folder`.
+//! The surfaces that a page and the native host are compared on: a bumpy stone; and a hilly ground that is made of two matters, with a
+//! picture for each. `cargo run --release --example stones -- folder`.
 #[path = "../tests/support/mod.rs"]
 mod support;
 
 use std::{env, fs, path::Path};
-use support::{P, stone};
+use support::{Dice, P, patches, stone, three};
+use this_3d_clusters::pictures::{self, Picture};
 use this_3d_clusters::{Options, Source, cook};
 
 fn main() {
@@ -25,6 +26,7 @@ fn main() {
         "stone.clus",
         Source {
             positions: &positions,
+            tangents: &[],
             triangles: &triangles,
             ..Source::default()
         },
@@ -56,9 +58,54 @@ fn main() {
         Source {
             positions: &positions,
             uvs: &uvs,
+            tangents: &[],
             triangles: &triangles,
             materials: &materials,
             ..Source::default()
         },
     );
+    // One with everything that a picture can tell, and one of a colour that goes on for ever.
+    let mut dice = Dice(8);
+    let mut map = |side: u32, by: f32| {
+        patches(
+            [side; 2],
+            &mut dice,
+            |step| if step == 1 { 0.1 } else { by },
+        )
+    };
+    let side = 1024;
+    let high = map(side, 0.3);
+    let bumps = (0..high.len())
+        .map(|k| {
+            let one = |by: usize| high[(k + by) % high.len()] - high[k];
+            let (x, y) = (-4. * one(1), 4. * one(side as usize));
+            let long = (x * x + y * y + 1.).sqrt();
+            [x / long, y / long, 1. / long].map(|n| ((n * 0.5 + 0.5) * 255. + 0.5) as u8)
+        })
+        .collect();
+    let colour = |own: &[f32], [r, g, b]: P| {
+        let one = |by: f32| own.iter().map(|x| x * by).collect::<Vec<_>>();
+        three([&one(r), &one(g), &one(b)])
+    };
+    let grain = [map(side, 0.2), map(side, 0.3), map(side, 0.1)];
+    let own = [
+        Picture {
+            size: [side; 2],
+            color: colour(&map(side, 0.35), [0.9, 1.1, 0.7]),
+            bumps,
+            grain: three([&grain[0], &grain[1], &grain[2]]),
+            ..Picture::default()
+        },
+        Picture {
+            size: [512, 256],
+            color: colour(
+                &patches([512, 256], &mut Dice(9), |_| 0.25),
+                [1.3, 1.1, 0.9],
+            ),
+            ..Picture::default()
+        },
+    ];
+    let mut to = fs::File::create(folder.join("ground.pics")).expect("a place to write");
+    let told = pictures::cut(&own, pictures::Options::default(), &mut to).expect("a file");
+    println!("ground.pics: {} pages in {} bytes", told.pages, told.bytes);
 }

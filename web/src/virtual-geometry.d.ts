@@ -95,8 +95,8 @@ export interface View extends Seen, Lights {
    */
   bounced?: boolean;
   /**
-   * Whether nothing is left to chance that later frames would make good (default false): every pixel looks for the shadow of each lamp. For
-   * whoever takes a picture of it.
+   * Whether nothing is left to chance or to later frames (default false): every pixel looks for the shadow of each lamp, and says which pages of
+   * pictures it looks at. For whoever takes a picture of it.
    */
   whole?: boolean;
   /** Whether the frame before looked at another place altogether (default false): nothing that was seen in it is of use. */
@@ -123,8 +123,53 @@ export interface Thing {
   /** Where its matters begin in the list of `make` (default 0). */
   matter?: number;
 }
-/** As the material of a scene, without its pictures. */
-export interface Matter {baseColor?: Triple; roughness?: number; metallic?: number; ior?: number; emissive?: Triple}
+/**
+ * As the material of a scene; and with a `picture`, one of those that the drawing was made with by its number, that says by how much of its
+ * colour, its roughness and its metal there is at a place, which way the surface leans there and how much light from all around gets to it.
+ */
+export interface Matter {baseColor?: Triple; roughness?: number; metallic?: number; ior?: number; emissive?: Triple; picture?: number | null}
+
+/** Where the pages of a picture are among its own: level after level from the finest, each row after row; and last the one that all small levels share. */
+export interface Shelf {
+  /** Across and down, each a power of two. */
+  readonly size: readonly [number, number];
+  readonly sides: readonly number[];
+  /** How many levels there are down to a single texel, and how many of them have pages of their own. */
+  readonly levels: number;
+  readonly large: number;
+  readonly pages: readonly {readonly level: number; readonly at: readonly [number, number]}[];
+}
+/** Refuses, by a `TypeError`, sides that are no powers of two up to 32,768. */
+export function shelfOf(size: readonly [number, number]): Shelf;
+export interface Picture extends Shelf {
+  /** What there is beyond its sides, across and down. */
+  readonly beyond: readonly ('again' | 'mirrored' | 'last')[];
+  /** Which of all pages is its first one: those of each picture follow those of the one before. */
+  readonly first: number;
+  /** Red, green and blue of it on the whole, as a screen is told of them, and how much of a metal it is, each up to 255: what is seen of it before any page has come. */
+  readonly mean: readonly number[];
+}
+/**
+ * Pictures that lie on surfaces, of any size and as many as one likes, told by pages: only those are asked for that somebody looks at. A
+ * page is its bytes as `docs/virtual-geometry.md` has them, which the graphics processor opens by itself.
+ */
+export interface Pictures {
+  readonly pictures: readonly Picture[];
+  page(which: number): Promise<Uint8Array> | Uint8Array;
+  /**
+   * If it can: calls back those pages that were asked for and that nobody has begun to read, but for those of which `stays` says that they are still of
+   * use. It returns which ones; what was promised of these never comes, and they may be asked for again.
+   */
+  forget?(stays: (which: number) => boolean): number[];
+}
+/**
+ * Pictures out of a file that the command `clusters` wrote: at an address, of which only the parts are read that are looked at, if whoever
+ * has it gives parts; as a `Blob` or as its bytes; or by whoever gives the part of it from one byte up to another. Refuses, by a
+ * `TypeError` that says why, what is no file of pictures, is cut short, or is of another edition. Of a list of files the pictures of the
+ * second come after those of the first, and so on.
+ */
+export type PictureFile = string | URL | Blob | ArrayBuffer | ArrayBufferView | ((from: number, to: number) => Promise<ArrayBuffer>);
+export function openPictures(from: PictureFile | readonly PictureFile[]): Promise<Pictures>;
 
 /**
  * What shines besides the sun, named as in a scene: a point, or, with a `direction`, a cone. Colours are light as it is, which
@@ -160,6 +205,11 @@ export interface Rooms {
    * the most). Where there are more, that world is told more coarsely.
    */
   near?: number;
+  /**
+   * Pages of pictures that hang at once, by forty-nines, and 6,223 at the most. With `pictures` there are 1,470 if the device has the feature
+   * `texture-compression-bc`, by which one takes 67 KB; and otherwise 490 of 177 KB. Where more are looked at, all are looked at more coarsely.
+   */
+  leaves?: number;
 }
 
 export interface Told {
@@ -177,6 +227,12 @@ export interface Told {
   shadow: {pages: number; clusters: number; waiting: number; coarser: {sun: number; lamps: number}};
   /** How many clusters around the eye light met on its way, when they were told last. */
   near: number;
+  /**
+   * Pages of pictures that hang, and that are on their way; and how many of those that a frame looked at, the last one that is known of,
+   * did not hang: something coarser was looked at instead. `coarser` is how many times as coarsely as they should be all of them are looked
+   * at, for want of room (`rooms.leaves`): 1 is as finely as that.
+   */
+  pictures: {hanging: number; waiting: number; lacking: number; coarser: number};
   /** Which of `rooms` was too small. Such a frame lacks something. */
   short: Exclude<keyof Rooms, 'lamps'>[];
 }
@@ -195,6 +251,8 @@ export interface VirtualGeometry {
   shine(lamps: readonly Lamp[]): void;
   /** Writes a frame into `encoder`, that ends on `screen`, a `GPUTextureView`. `times` gives the `timestampWrites` of a pass by its name. */
   draw(encoder: Encoder, view: View, screen: object, times?: ((pass: string) => object | null) | null): void;
+  /** Pages of pictures that could not be read, and why: something coarser stays in their place. */
+  readonly lost: readonly (readonly [number, string])[];
   /** What the last frame counted. It waits for the frame. */
   tell(): Promise<Told>;
   readonly passes: string[];
@@ -212,5 +270,7 @@ export interface VirtualGeometryOptions {
   /** Of the screen that is drawn on. */
   format: string;
   rooms?: Rooms;
+  /** What may lie on them (default none). `ready` begins to read them. */
+  pictures?: Pictures | null;
 }
 export function createVirtualGeometry(device: Device, options: VirtualGeometryOptions): VirtualGeometry;

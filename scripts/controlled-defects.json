@@ -24187,7 +24187,7 @@
     "views"
    ],
    "fails": [
-    "borders_seams_and_matters_stay_where_they_were"
+    "from_near_everything_is_what_was_given"
    ]
   },
   {
@@ -27163,6 +27163,979 @@
    ],
    "fails": [
     "one_look_a_frame_comes_to_the_shadows_of_all_lamps"
+   ]
+  },
+  {
+   "id": "picture-one-of-four",
+   "issue": 398,
+   "why": "A coarser level has one texel of the four that it stands for, and not their mean.",
+   "file": "crates/clusters/src/pictures.rs",
+   "find": "                        *to += x * 0.25;",
+   "replace": "                        *to = x;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "pictures"
+   ],
+   "fails": [
+    "each_texel_of_each_level_is_on_the_page_that_should_have_it"
+   ]
+  },
+  {
+   "id": "picture-page-without-its-rim",
+   "issue": 398,
+   "why": "What lies beside a page is not on its rim: whoever looks at its border finds its last texel again.",
+   "file": "crates/clusters/src/pictures.rs",
+   "find": "beyond[k].at(first[k] + i64::from(i) - i64::from(RIM), i64::from(size[k]))",
+   "replace": "beyond[k].at(first[k] + (i64::from(i) - i64::from(RIM)).clamp(0, i64::from(OWN) - 1), i64::from(size[k]))",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "pictures"
+   ],
+   "fails": [
+    "each_texel_of_each_level_is_on_the_page_that_should_have_it"
+   ]
+  },
+  {
+   "id": "picture-mirror-as-it-is",
+   "issue": 398,
+   "why": "Beyond its sides a picture that is to be seen as in a mirror begins again.",
+   "file": "crates/clusters/src/pictures.rs",
+   "find": "                twice.min(2 * wide - 1 - twice)",
+   "replace": "                twice % wide",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "pictures"
+   ],
+   "fails": [
+    "each_texel_of_each_level_is_on_the_page_that_should_have_it"
+   ]
+  },
+  {
+   "id": "picture-page-by-another-step",
+   "issue": 398,
+   "why": "A page is told by other steps than it says.",
+   "file": "crates/clusters/src/waves.rs",
+   "find": "    head[1] = (step * PARTS) as u16;",
+   "replace": "    head[1] = (1.1 * step * PARTS) as u16;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "pictures"
+   ],
+   "fails": [
+    "each_texel_of_each_level_is_on_the_page_that_should_have_it"
+   ]
+  },
+  {
+   "id": "picture-page-whole-or-not",
+   "issue": 398,
+   "why": "Whether the rows of a page begin on it is not asked.",
+   "file": "crates/clusters/src/waves.rs",
+   "find": "            let good = half(k) >= last && 2 * half(k) < page.len();",
+   "replace": "            let good = half(k) >= last;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "pictures"
+   ],
+   "fails": [
+    "of_a_page_is_known_whether_it_is_whole"
+   ]
+  },
+  {
+   "id": "picture-bumps-that-agree",
+   "issue": 398,
+   "why": "Bumps that are too small for a pixel are taken to lean one way: what shines far away shines as if it were smooth.",
+   "file": "crates/clusters/gpu/dressed.wgsl",
+   "find": "  out.agree = min(length(bump.xyz), 1.0);",
+   "replace": "  out.agree = 1.0;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "pictures",
+    "bumps_of_a_picture_are_lit_as_many_rays_see_them"
+   ],
+   "fails": [
+    "bumps_of_a_picture_are_lit_as_many_rays_see_them"
+   ]
+  },
+  {
+   "id": "picture-bumps-the-other-way",
+   "issue": 398,
+   "why": "What leans up a picture leans down it.",
+   "file": "crates/clusters/gpu/dressed.wgsl",
+   "find": "  return normalize(u * (most * lean.x) - v * (most * lean.y) + normal * lean.z);",
+   "replace": "  return normalize(u * (most * lean.x) + v * (most * lean.y) + normal * lean.z);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "pictures",
+    "bumps_of_a_picture_are_lit_as_many_rays_see_them"
+   ],
+   "fails": [
+    "bumps_of_a_picture_are_lit_as_many_rays_see_them"
+   ]
+  },
+  {
+   "id": "picture-steps-in-a-row",
+   "issue": 398,
+   "why": "Of the eight steps that a texel in a block may be on, the two ends are taken to be the first and the last.",
+   "file": "crates/clusters/gpu/press.wgsl",
+   "find": "    let own = select(select(step + 1u, 1u, step == 7u), 0u, step == 0u);",
+   "replace": "    let own = step;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "pictures",
+    "bumps_of_a_picture_are_lit_as_many_rays_see_them"
+   ],
+   "fails": [
+    "bumps_of_a_picture_are_lit_as_many_rays_see_them"
+   ]
+  },
+  {
+   "id": "picture-one-look",
+   "issue": 398,
+   "why": "A pixel looks at one place of a picture for all that lies on it.",
+   "file": "crates/clusters/gpu/dressed.wgsl",
+   "find": "    let across = u32(clamp(ceil(narrow / APART_), 2.0, 4.0));\n    let along = u32(clamp(ceil(long / APART_), 2.0, 4.0 * MOST_ALONG));",
+   "replace": "    let across = 1u;\n    let along = 1u;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "pictures",
+    "a_picture_is_what_many_rays_see_of_it"
+   ],
+   "fails": [
+    "a_picture_is_what_many_rays_see_of_it"
+   ]
+  },
+  {
+   "id": "picture-second-look-aside",
+   "issue": 398,
+   "why": "The second look of a frame of many goes out of its pixel.",
+   "file": "crates/clusters/gpu/dressed.wgsl",
+   "find": "    let goes = sign(beside_pixel(pixel)) * vec2<f32>(1.0, -1.0);",
+   "replace": "    let goes = vec2<f32>(1.0, -1.0);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "pictures",
+    "a_picture_is_what_many_rays_see_of_it"
+   ],
+   "fails": [
+    "a_picture_is_what_many_rays_see_of_it"
+   ]
+  },
+  {
+   "id": "picture-as-fine-as-can-be",
+   "issue": 398,
+   "why": "From however far away a pixel looks at the finest level.",
+   "file": "crates/clusters/gpu/pictures.wgsl",
+   "find": "  return u32(clamp(floor(log2(max(least, 1.0))), 0.0, f32(max(sides.bits.x, sides.bits.y))));",
+   "replace": "  return 0u;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "pictures",
+    "a_picture_is_what_many_rays_see_of_it"
+   ],
+   "fails": [
+    "a_picture_is_what_many_rays_see_of_it"
+   ]
+  },
+  {
+   "id": "picture-first-texel-too-far",
+   "issue": 398,
+   "why": "The first texel of a block is told by a bit less than it takes, on whichever side of the block it is.",
+   "file": "crates/clusters/gpu/press.wgsl",
+   "find": "  if (dot(color[0] - first, line) > 0.5 * dot(line, line)) {",
+   "replace": "  if (dot(color[0] - first, line) < 0.0) {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "pictures",
+    "what_is_pressed_is_next_to_what_is_not"
+   ],
+   "fails": [
+    "what_is_pressed_is_next_to_what_is_not"
+   ]
+  },
+  {
+   "id": "picture-waves-the-other-way",
+   "issue": 398,
+   "why": "Waves that go across are taken to go down.",
+   "file": "crates/clusters/gpu/open.wgsl",
+   "find": "  let own = vec2<u32>(across, row - across);",
+   "replace": "  let own = vec2<u32>(row - across, across);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "pictures",
+    "what_is_pressed_is_next_to_what_is_not"
+   ],
+   "fails": [
+    "what_is_pressed_is_next_to_what_is_not"
+   ]
+  },
+  {
+   "id": "picture-waves-alike",
+   "issue": 398,
+   "why": "The higher waves are taken to be told as finely as the lower.",
+   "file": "crates/clusters/gpu/open.wgsl",
+   "find": " * (1.0 + f32(is.x + is.y) / 8.0);",
+   "replace": ";",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "pictures",
+    "what_is_pressed_is_next_to_what_is_not"
+   ],
+   "fails": [
+    "what_is_pressed_is_next_to_what_is_not"
+   ]
+  },
+  {
+   "id": "picture-blocks-on-their-own",
+   "issue": 398,
+   "why": "A block is taken to tell how bright it is, and not how far from the one before.",
+   "file": "crates/clusters/gpu/open.wgsl",
+   "find": "    mean += select(",
+   "replace": "    mean = select(",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "pictures",
+    "what_is_pressed_is_next_to_what_is_not"
+   ],
+   "fails": [
+    "what_is_pressed_is_next_to_what_is_not"
+   ]
+  },
+  {
+   "id": "picture-numbers-out-of-step",
+   "issue": 398,
+   "why": "How high the first wave of a block is makes no difference to how the next one is read.",
+   "file": "crates/clusters/gpu/open.wgsl",
+   "find": "        first_high = high;\n",
+   "replace": "",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "pictures",
+    "what_is_pressed_is_next_to_what_is_not"
+   ],
+   "fails": [
+    "what_is_pressed_is_next_to_what_is_not"
+   ]
+  },
+  {
+   "id": "picture-long-numbers-cut",
+   "issue": 398,
+   "why": "After a number that is told as it is one bit is read twice.",
+   "file": "crates/clusters/gpu/open.wgsl",
+   "find": "    bit += ONES + 16u;",
+   "replace": "    bit += ONES + 15u;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "pictures",
+    "there_is_no_end_to_pictures"
+   ],
+   "fails": [
+    "there_is_no_end_to_pictures"
+   ]
+  },
+  {
+   "id": "picture-of-the-next-page",
+   "issue": 398,
+   "why": "A page is looked up on the square beside its own.",
+   "file": "crates/clusters/gpu/pictures.wgsl",
+   "find": "(vec2<u32>((held & 15u) - 1u, ",
+   "replace": "(vec2<u32>(held & 15u, ",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "pictures",
+    "there_is_no_end_to_pictures"
+   ],
+   "fails": [
+    "there_is_no_end_to_pictures"
+   ]
+  },
+  {
+   "id": "picture-a-layer-each-row",
+   "issue": 398,
+   "why": "Each row of squares has a layer of its own, that would hold seven.",
+   "file": "crates/clusters-gpu/src/lib.rs",
+   "find": "                    Some(of) => [of, of, many.div_ceil(across * across)],",
+   "replace": "                    Some(of) => [of, of, many.div_ceil(across)],",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "pictures",
+    "there_is_no_end_to_pictures"
+   ],
+   "fails": [
+    "there_is_no_end_to_pictures"
+   ]
+  },
+  {
+   "id": "picture-with-a-hole",
+   "issue": 398,
+   "why": "Of what has not come yet nothing is said: a surface is white until it has.",
+   "file": "crates/clusters/gpu/dressed.wgsl",
+   "find": "    out.matter.color *= decoded(mean.rgb);\n",
+   "replace": "",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "pictures",
+    "what_has_not_come_yet_is_shown_more_coarsely"
+   ],
+   "fails": [
+    "what_has_not_come_yet_is_shown_more_coarsely"
+   ]
+  },
+  {
+   "id": "picture-hole-for-a-while",
+   "issue": 398,
+   "why": "What hangs that is coarser is not looked at while the page is not there that a pixel wants.",
+   "file": "crates/clusters/gpu/dressed.wgsl",
+   "find": "  for (; held == 0u && level < large; level++) {",
+   "replace": "  for (; held == 0u && level < 0u; level++) {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "pictures",
+    "what_has_not_come_yet_is_shown_more_coarsely"
+   ],
+   "fails": [
+    "what_has_not_come_yet_is_shown_more_coarsely"
+   ]
+  },
+  {
+   "id": "picture-lost-for-good",
+   "issue": 398,
+   "why": "Where a page is not to be had nobody asks for the coarser one: what is seen there goes by what came before.",
+   "file": "crates/clusters-gpu/src/pictures.rs",
+   "find": "                        while self.torn[which] && self.above[which] as usize != which {",
+   "replace": "                        while false && self.above[which] as usize != which {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "pictures",
+    "what_has_not_come_yet_is_shown_more_coarsely"
+   ],
+   "fails": [
+    "what_has_not_come_yet_is_shown_more_coarsely"
+   ]
+  },
+  {
+   "id": "picture-never-coarser",
+   "issue": 398,
+   "why": "Where there is no room for all pages, all is not looked at more coarsely: some never hang.",
+   "file": "crates/clusters-gpu/src/pictures.rs",
+   "find": "        (self.finer, self.since, self.calm) = (next, count, None);",
+   "replace": "        (self.since, self.calm) = (count, None);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "pictures",
+    "a_room_that_is_too_small_shows_all_more_coarsely"
+   ],
+   "fails": [
+    "a_room_that_is_too_small_shows_all_more_coarsely"
+   ]
+  },
+  {
+   "id": "picture-in-no-light",
+   "issue": 398,
+   "why": "Light that goes on takes no colour from a picture.",
+   "file": "crates/clusters/gpu/back.wgsl",
+   "find": "  if (!PICTURES || told.z == 0u) {\n    return plain;\n  }",
+   "replace": "  if (!PICTURES || told.z == 0u || view.count > 0u) {\n    return plain;\n  }",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "pictures",
+    "light_goes_on_from_what_a_picture_shows"
+   ],
+   "fails": [
+    "light_goes_on_from_what_a_picture_shows"
+   ]
+  },
+  {
+   "id": "picture-way-unheard",
+   "issue": 398,
+   "why": "Which way a picture goes at a vertex is not told, though the file says it.",
+   "file": "crates/clusters/src/pack.rs",
+   "find": "            | (u32::from(laid) << 30),",
+   "replace": "            | (u32::from(false) << 30),",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "views"
+   ],
+   "fails": [
+    "the_way_that_a_picture_goes_is_told"
+   ]
+  },
+  {
+   "id": "picture-way-forgotten",
+   "issue": 398,
+   "why": "Where two vertices become one, which way the picture goes there is forgotten.",
+   "file": "crates/clusters/src/simplify.rs",
+   "find": "                self.way[b] = add(by(self.way[a], part), by(self.way[b], 1. - part));",
+   "replace": "                self.way[b] = [1., 0., 0.];",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "views"
+   ],
+   "fails": [
+    "the_way_that_a_picture_goes_is_told"
+   ]
+  },
+  {
+   "id": "picture-laid-as-it-was",
+   "issue": 398,
+   "why": "How a file turns and moves a picture on its surface is not looked at.",
+   "file": "crates/clusters/src/glb.rs",
+   "find": "                turn: laid[\"rotation\"].as_f64().unwrap_or(0.),",
+   "replace": "                turn: 0. * laid[\"rotation\"].as_f64().unwrap_or(0.),",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "glb"
+   ],
+   "fails": [
+    "what_lies_on_a_surface_is_told_by_its_pictures"
+   ]
+  },
+  {
+   "id": "picture-shade-at-its-strongest",
+   "issue": 398,
+   "why": "How strong the shade of a file is meant to be is not looked at.",
+   "file": "crates/clusters/src/glb.rs",
+   "find": "                own[\"occlusionTexture\"][\"strength\"].as_f64().unwrap_or(1.),",
+   "replace": "                own[\"occlusionTexture\"][\"strength_\"].as_f64().unwrap_or(1.),",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "glb"
+   ],
+   "fails": [
+    "what_lies_on_a_surface_is_told_by_its_pictures"
+   ]
+  },
+  {
+   "id": "picture-file-of-another-edition",
+   "issue": 398,
+   "why": "A page reads a file of pictures of another edition as if it were of this one.",
+   "file": "web/src/virtual-geometry-pictures.js",
+   "find": "  if (word(1) !== EDITION) fail(",
+   "replace": "  if (word(1) < EDITION) fail(",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "of a file of pictures only its index is read, and then the pages that are asked for"
+   ]
+  },
+  {
+   "id": "picture-file-read-whole",
+   "issue": 398,
+   "why": "A page asks for more of a file of pictures than its index.",
+   "file": "web/src/virtual-geometry-pictures.js",
+   "find": "index = indexOf(new Uint8Array(await part(0, long)));",
+   "replace": "index = indexOf(new Uint8Array(await part(0, long + 64)));",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "of a file of pictures only its index is read, and then the pages that are asked for"
+   ]
+  },
+  {
+   "id": "picture-of-the-file-before",
+   "issue": 398,
+   "why": "Of several files a page asks the first for the pages of all.",
+   "file": "web/src/virtual-geometry-pictures.js",
+   "find": "const k = begins.findIndex((_, i) => which < begins[i + 1]);",
+   "replace": "const k = 0;",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "of a file of pictures only its index is read, and then the pages that are asked for"
+   ]
+  },
+  {
+   "id": "picture-pages-one-by-one",
+   "issue": 398,
+   "why": "Pages that lie side by side in a file are read one by one.",
+   "file": "web/src/virtual-geometry-pictures.js",
+   "find": "k - first < AT_ONCE && all[k].at - ends <= APART",
+   "replace": "k - first < 1",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "of a file of pictures only its index is read, and then the pages that are asked for"
+   ]
+  },
+  {
+   "id": "picture-matter-of-the-first",
+   "issue": 398,
+   "why": "A page of the browser lays the first picture on every matter.",
+   "file": "web/src/virtual-geometry-pictures.js",
+   "find": "=> [first, wide | high << 4",
+   "replace": "=> [0 * first, wide | high << 4",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "of a file of pictures only its index is read, and then the pages that are asked for"
+   ]
+  },
+  {
+   "id": "picture-page-of-the-browser-whole-or-not",
+   "issue": 398,
+   "why": "A page of the browser gives the graphics processor what ends before its rows begin.",
+   "file": "web/src/virtual-geometry-pictures.js",
+   "find": "    if (begins < last || begins >= long) return false;",
+   "replace": "    if (begins < last) return false;",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "of a page is known whether it is whole before it is given to the graphics processor"
+   ]
+  },
+  {
+   "id": "picture-shelf-turned-over",
+   "issue": 398,
+   "why": "A page has the last page of a picture before the others.",
+   "file": "web/src/virtual-geometry-pictures.js",
+   "find": "  pages.push({level: large, at: [0, 0]});\n",
+   "replace": "  pages.unshift({level: large, at: [0, 0]});\n",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "the pages of a picture go from the finest level to the last page, that has all the small ones"
+   ]
+  },
+  {
+   "id": "picture-page-hung-aside",
+   "issue": 398,
+   "why": "A page of the browser says of what has come that it hangs on the square beside its own.",
+   "file": "web/src/virtual-geometry-pictures.js",
+   "find": "| own % ACROSS + 1; };",
+   "replace": "| own % ACROSS + 2; };",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "pages that have come are opened and hung where there is room, some at once, and what nobody looks at makes place"
+   ]
+  },
+  {
+   "id": "picture-taken-down-by-the-browser",
+   "issue": 398,
+   "why": "A page of the browser takes down what is looked at, for what has just come.",
+   "file": "web/src/virtual-geometry-pictures.js",
+   "find": "      if (own === NOBODY || isIdle(own, HANGS)) idle[many++] =",
+   "replace": "      idle[many++] =",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "pages that have come are opened and hung where there is room, some at once, and what nobody looks at makes place"
+   ]
+  },
+  {
+   "id": "picture-more-than-fit",
+   "issue": 398,
+   "why": "A page of the browser gives the graphics processor more in a frame than there is room for on the way.",
+   "file": "web/src/virtual-geometry-pictures.js",
+   "find": "        if (ends > hang.words) break;\n",
+   "replace": "",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "in a frame no more pages are hung than there is room for on their way, and what was too much is tried again ever more seldom"
+   ]
+  },
+  {
+   "id": "picture-tried-without-end",
+   "issue": 398,
+   "why": "What was too much is tried again as soon as before, each time.",
+   "file": "web/src/virtual-geometry-pictures.js",
+   "find": "      patience = Math.min(2 * patience, PATIENCE);",
+   "replace": "      patience = 2 * TRIED;",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "in a frame no more pages are hung than there is room for on their way, and what was too much is tried again ever more seldom"
+   ]
+  },
+  {
+   "id": "picture-reads-all-at-once",
+   "issue": 398,
+   "why": "A page asks for all parts of a file at once: what waits with the browser can not be called back any more.",
+   "file": "web/src/virtual-geometry-pictures.js",
+   "find": "  while (queue.reads < READS && queue.runs.length) {",
+   "replace": "  while (queue.runs.length) {",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "a file is read a part at a time, and what nobody has begun to read is called back"
+   ]
+  },
+  {
+   "id": "picture-nobody-calls-back",
+   "issue": 398,
+   "why": "Where one sees another place, what was asked for at the one before is read first all the same.",
+   "file": "web/src/virtual-geometry-pictures.js",
+   "find": "    if (elsewhere) for (const which of source.forget?.(",
+   "replace": "    if (false) for (const which of source.forget?.(",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "where one sees another place altogether all of it is there some frames later, and no more is asked for at once than comes soon"
+   ]
+  },
+  {
+   "id": "picture-called-back-for-good",
+   "issue": 398,
+   "why": "What was called back is taken to be on its way still: nobody asks for it again.",
+   "file": "web/src/virtual-geometry-pictures.js",
+   "find": "{ coming[which] = 0; away--; }",
+   "replace": "{ away--; }",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "where one sees another place altogether all of it is there some frames later, and no more is asked for at once than comes soon"
+   ]
+  },
+  {
+   "id": "picture-nobody-calls-back-natively",
+   "issue": 398,
+   "why": "The native host reads first what was asked for at the place before.",
+   "file": "crates/clusters-gpu/src/pictures.rs",
+   "find": "                for which in self.asks.forget(|which| seen[which as usize] >= count) {",
+   "replace": "                for which in self.asks.forget(|which| seen[which as usize] < u32::MAX) {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "pictures",
+    "what_one_has_left_is_not_read_any_more"
+   ],
+   "fails": [
+    "what_one_has_left_is_not_read_any_more"
+   ]
+  },
+  {
+   "id": "picture-row-after-row",
+   "issue": 398,
+   "why": "The pages of a level lie in the file row after row: what one looks at together lies far apart.",
+   "file": "crates/clusters/src/pictures.rs",
+   "find": "    let block = [wide.min(4), high.min(4)];",
+   "replace": "    let block = [wide, 1];",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "pictures"
+   ],
+   "fails": [
+    "what_lies_together_on_a_picture_does_so_in_the_file"
+   ]
+  },
+  {
+   "id": "sort-all-of-one-kind",
+   "issue": 398,
+   "why": "All pixels are taken to have no picture: those that have one are lit by nobody.",
+   "file": "crates/clusters/gpu/sort.wgsl",
+   "find": "      bits |= 1u << sort_of(own);",
+   "replace": "      bits |= 1u << min(sort_of(own), 0u);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "pictures",
+    "each_pixel_is_lit_by_the_program_that_it_needs"
+   ],
+   "fails": [
+    "each_pixel_is_lit_by_the_program_that_it_needs"
+   ]
+  },
+  {
+   "id": "sort-by-the-first-pixel",
+   "issue": 398,
+   "why": "What a tile has is told by a quarter of its pixels, those at its first corner.",
+   "file": "crates/clusters/gpu/sort.wgsl",
+   "find": "  let first = SORT_WIDE * tile.xy + 4u * local.xy;",
+   "replace": "  let first = SORT_WIDE * tile.xy + 2u * local.xy;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "pictures",
+    "each_pixel_is_lit_by_the_program_that_it_needs"
+   ],
+   "fails": [
+    "each_pixel_is_lit_by_the_program_that_it_needs"
+   ]
+  },
+  {
+   "id": "sort-in-the-tiles-of-another",
+   "issue": 398,
+   "why": "The native host draws the tiles of one sort by the program of the other.",
+   "file": "crates/clusters-gpu/src/lib.rs",
+   "find": "                    let from = *sort as u64 * long;",
+   "replace": "                    let from = 0 * *sort as u64 * long;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "pictures",
+    "each_pixel_is_lit_by_the_program_that_it_needs"
+   ],
+   "fails": [
+    "each_pixel_is_lit_by_the_program_that_it_needs"
+   ]
+  },
+  {
+   "id": "sort-in-the-tiles-of-another-in-a-page",
+   "issue": 398,
+   "why": "A page draws the tiles of one sort by the program of the other.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "render.setVertexBuffer(0, buffers[sorted.tiles], sort * long, long);",
+   "replace": "render.setVertexBuffer(0, buffers[sorted.tiles], 0, long);",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "where only some surfaces may have a picture the pixels are lit sort by sort, each by a program of its own in the tiles that have some of it"
+   ]
+  },
+  {
+   "id": "sort-counted-by-another",
+   "issue": 398,
+   "why": "A page draws as many tiles of one sort as there are of the other.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "render.drawIndirect(buffers[sorted.counts], sort * frame.apart);",
+   "replace": "render.drawIndirect(buffers[sorted.counts], 0);",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "where only some surfaces may have a picture the pixels are lit sort by sort, each by a program of its own in the tiles that have some of it"
    ]
   },
   {
