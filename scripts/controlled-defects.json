@@ -28137,6 +28137,98 @@
    "fails": [
     "where only some surfaces may have a picture the pixels are lit sort by sort, each by a program of its own in the tiles that have some of it"
    ]
+  },
+  {
+   "id": "lamps-ask-for-ever",
+   "issue": 391,
+   "why": "Pages of lamps that there was no room for are asked for again and again, though all is to be coarser since.",
+   "file": "crates/clusters/gpu/pages.wgsl",
+   "find": "      if ((book.anew & 8u) != 0u) {",
+   "replace": "      if ((book.anew & 8u) > 8u) {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_lamps_ask_for_takes_nothing_from_the_sun"
+   ],
+   "fails": [
+    "what_lamps_ask_for_takes_nothing_from_the_sun"
+   ]
+  },
+  {
+   "id": "sun-pays-for-the-lamps",
+   "issue": 391,
+   "why": "Where the lamps ask for more pages than there are, the shadow of the sun gets coarser with theirs.",
+   "file": "crates/clusters/gpu/pages.wgsl",
+   "find": "over(sun, max(FULL * room - (asked - sun), OF_SUN * room))",
+   "replace": "over(asked, FULL * room)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_lamps_ask_for_takes_nothing_from_the_sun"
+   ],
+   "fails": [
+    "what_lamps_ask_for_takes_nothing_from_the_sun"
+   ]
+  },
+  {
+   "id": "shadow-never-finer-again",
+   "issue": 391,
+   "why": "What got coarser for lack of room stays so when there is room again.",
+   "file": "crates/clusters/gpu/pages.wgsl",
+   "find": "      book.lamps_coarser = max(book.lamps_coarser - FINER, 0.0);",
+   "replace": "      book.lamps_coarser = max(book.lamps_coarser, 0.0);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_lamps_ask_for_takes_nothing_from_the_sun"
+   ],
+   "fails": [
+    "what_lamps_ask_for_takes_nothing_from_the_sun"
+   ]
+  },
+  {
+   "id": "shadow-looked-at-a-moment-ago",
+   "issue": 391,
+   "why": "Pages that pixels look at in one frame of some, by chance, are given to others in between, and are drawn again and again.",
+   "file": "crates/clusters/gpu/pages.wgsl",
+   "find": "book.since >= MOMENT && asked + young > room",
+   "replace": "book.since >= MOMENT && asked > room",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_lamps_ask_for_takes_nothing_from_the_sun"
+   ],
+   "fails": [
+    "what_lamps_ask_for_takes_nothing_from_the_sun"
+   ]
   }
  ]
 }
