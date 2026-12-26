@@ -1181,6 +1181,16 @@ fn what_goes_by_leaves_the_shadow_of_what_stands_alone() {
     for k in 1..12 {
         assert_eq!(go(&mut stage, k as f32, view).short, ["moving"]);
     }
+    // It stops: each page that had none has its turn, long before it is one of those that stand.
+    for _ in 0..16 {
+        stage.draw(view);
+    }
+    is_the_same(
+        &stage.draw(view),
+        11.,
+        view,
+        "once all had their turn, where there was too little room",
+    );
     for _ in 0..34 {
         stage.draw(view);
     }
@@ -4157,18 +4167,22 @@ fn nothing_is_left_out_of_what_bends_that_is_seen() {
         return;
     };
     let many = 60;
+    // Their bones carry them forty metres away from where they stand: where they are at rest there is nothing, and nobody looks.
+    const AWAY: f32 = 40.;
     let things: Vec<Thing> = (0..many)
         .map(|k| {
             let (s, c) = dice.between(0., 6.).sin_cos();
             let at = [6., 1.2, 6.].map(|half| dice.between(-half, half));
-            bending(
-                [c, 0., s, at[0], 0., 1., 0., at[1], -s, 0., c, at[2]],
-                5 * k,
-            )
+            let [x, z] = [at[0] - s * AWAY, at[2] - c * AWAY];
+            bending([c, 0., s, x, 0., 1., 0., at[1], -s, 0., c, z], 5 * k)
         })
         .collect();
+    let away = |mut bones: Vec<Bone>| {
+        bones.iter_mut().for_each(|bone| bone[11] += AWAY);
+        bones
+    };
     let ends: Vec<[Vec<Bone>; 2]> = (0..many)
-        .map(|_| [pose(&mut dice, 1.2), pose(&mut dice, 1.2)])
+        .map(|_| [away(pose(&mut dice, 1.2)), away(pose(&mut dice, 1.2))])
         .collect();
     let (mut spared, mut late) = (0, 0);
     for k in 0..12 {
@@ -4193,6 +4207,8 @@ fn nothing_is_left_out_of_what_bends_that_is_seen() {
             quick.triangles, all.triangles
         );
         assert!(shown > 20_000, "{shown}");
+        // As finely as they are near, and not as their place at rest is.
+        assert!(all.triangles > 40_000, "{}", all.triangles);
         for (at, (a, b)) in quick.who.iter().zip(&all.who).enumerate() {
             assert_eq!(
                 quick.depth[at].to_bits(),
@@ -4231,6 +4247,73 @@ fn nothing_is_left_out_of_what_bends_that_is_seen() {
     });
     println!("{there} pixels with room for 6,000 vertices, {nearer} of them before all");
     assert!(there > 2000 && nearer == 0, "{there} {nearer}");
+}
+
+/// What stands where it stood, and bends: its shadow goes with it, that of the sun and that of a lamp, to the last bit as if all were drawn anew.
+#[test]
+fn what_bends_where_it_stands_takes_its_shadow_along() {
+    let mut dice = Dice(31);
+    let bent = Bent::new(&mut dice);
+    let ground = cooked(&round(sheet(48, |x, z| {
+        0.02 * (x as f32 / 9.).sin() * (z as f32 / 7.).cos()
+    })));
+    let ends = [pose(&mut dice, 1.2), pose(&mut dice, 1.2)];
+    let given = ends.each_ref().map(|bones| bent.borne(bones));
+    let at = middle(&given[0]);
+    let low = (given.iter().flat_map(|given| &given.0)).fold(f32::MAX, |low, p| low.min(p[1]));
+    let floor = Thing {
+        surface: 1,
+        scale: 4.,
+        bones: None,
+        ..bending(
+            [4., 0., 0., at[0], 0., 4., 0., low - 0.1, 0., 0., 4., at[2]],
+            0,
+        )
+    };
+    let things = [bending(ONE, 0), floor];
+    let lamp = Lamp {
+        position: [at[0] - 0.9, at[1] + 1., at[2] + 0.8],
+        color: [1., 0.7, 0.4],
+        intensity: 3.,
+        casts_shadow: true,
+        ..Lamp::default()
+    };
+    let open = || {
+        let mut stage = Stage::new(&[&bent.words, &ground], [480, 270], Rooms::default())?;
+        stage.drawing.shine(&stage.queue, &[lamp]);
+        Some(stage)
+    };
+    let hold = |stage: &mut Stage, k: usize| {
+        let t = k as f32 / 8.;
+        let bones: Vec<Bone> = (ends[0].iter().zip(&ends[1]))
+            .map(|(a, b)| std::array::from_fn(|i| a[i] + t * (b[i] - a[i])))
+            .collect();
+        (stage.drawing).stand_so(&stage.device, &stage.queue, &things, &bones);
+    };
+    let Some(mut stage) = open() else {
+        return;
+    };
+    let sun = unit([0.6, 0.5, 0.4]);
+    let view = View {
+        shadow: true,
+        sun: [sun[0], sun[1], sun[2], 0.],
+        ..stage.view([at[0] + 0.6, at[1] + 1.1, at[2] + 2.8], at)
+    };
+    hold(&mut stage, 0);
+    let first = stage.whole(view);
+    let mut before = first.colour.clone();
+    for k in 1..=8 {
+        hold(&mut stage, k);
+        let own = stage.draw(view);
+        let mut anew = open().expect("the same device");
+        hold(&mut anew, k);
+        let anew = anew.whole(view);
+        let off = (own.colour.iter().zip(&anew.colour)).filter(|(a, b)| a != b);
+        let (off, (_, gone)) = (off.count(), apart_by(&own.colour, &before));
+        println!("as it is held {k}: {off} pixels otherwise, {gone} are not what they were");
+        assert!(off == 0 && gone > 500, "{off} {gone}");
+        before = own.colour;
+    }
 }
 
 /// What all bones do together is what a thing does that goes there as a whole: where it is, where it was, its shadow, and what of that is drawn
@@ -4475,7 +4558,7 @@ fn light_goes_on_from_what_bends_and_to_it() {
         100. * unsure(&truth)
     );
     assert!(
-        before[0] > 1.5 * after[0] && after[0] < 10.,
+        before[0] > 2.5 * after[0] && after[0] < 3.,
         "{before:?} {after:?}"
     );
 }
