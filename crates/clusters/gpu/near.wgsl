@@ -24,8 +24,8 @@ const NEAR_HIGH = 16u;
 const FAR_UNDER = 1048576.0;
 // Where the list of each cell begins, from one on. A bit for each cell that has one, block after block. What is known of each cluster:
 // its box, by its lowest corner and how large it is, how many triangles it has, and which one of which thing it is; the light that it
-// sends back and that it gives, and how far off its surface may be, in metres; and the boxes of its parts, four by four, in 255ths of
-// its own. Then the lists: the next of it, from one
+// sends back, with the picture that lies on it, and that it gives, and how far off its surface may be, in metres; and the boxes of its
+// parts, four by four, in 255ths of its own. Then the lists: the next of it, from one
 // on; which cluster is there with which of its parts; and a bit for each of the four by four by four pieces of the cell that a triangle of
 // it may be in. And the triangles, each corner in 14 bits an axis. All of it goes by four words, that a graphics processor reads at once.
 const HEADS = 64u;
@@ -36,8 +36,9 @@ const NOTES = 64u;
 const NOTE = 4u;
 const FACES = 512u;
 const FINE_STEPS = 16383.0;
-// Which words of a cluster tell the thing that it is of, its own number, and how far off it may be; and where its boxes begin.
+// Which words of a cluster tell the thing that it is of, its colour, its own number, and how far off it may be; and where its boxes begin.
 const LUMP_THING = 7u;
+const LUMP_COLOR = 8u;
 const LUMP_CLUSTER = 11u;
 const LUMP_OFF = 15u;
 const LUMP_BOXES = 16u;

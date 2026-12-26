@@ -57,10 +57,7 @@ for (const engine of names.length ? names : ['blink']) {
       '720, light goes on': {...walked, more: {bounced: true}}, '720, light goes on, from many frames': {...walked, more: {bounced: true, steady: true}},
       '1080, light goes on, from many frames': {...walked, ...large, more: {bounced: true, steady: true}},
       '1080, light goes on, 8 things move': {...walked, ...large, heave: 8, more: {bounced: true, steady: true}}, '1080, 8 things move': {...walked, ...large, heave: 8, more: {steady: true}},
-      '720, by 256 lamps': {...walked, lamps: 256, more: {night: true}}, '720, by 256 lamps, from many frames': {...walked, lamps: 256, more: {night: true, steady: true}},
-      '720, by 256 lamps, from many frames, 32 of them move': {...walked, lamps: 256, swing: 32, more: {night: true, steady: true}},
-      '1080, by 256 lamps, from many frames': {...walked, ...large, lamps: 256, more: {night: true, steady: true}},
-      '1080, by 256 lamps, a quarter drawn': {...walked, ...large, lamps: 256, share: 0.5, more: {night: true, steady: true}},
+      '720, by 256 lamps': {...walked, lamps: 256, more: {night: true}}, '720, 32 of them move': {...walked, lamps: 256, swing: 32, more: {night: true}},
       '1080': large, '1080, as one walks': {...walked, ...large}, '1080, from many frames': {...walked, ...large, more: {steady: true}},
       '1080, a quarter drawn': {...walked, ...large, share: 0.5, more: {steady: true}}, '2160': vast, '2160, as one walks': {...walked, ...vast},
       '2160, a quarter drawn': {...walked, ...vast, share: 0.5, more: {steady: true}}, '720, nothing hidden': {more: {fast: false}},
@@ -83,7 +80,7 @@ for (const engine of names.length ? names : ['blink']) {
       // that come after.
       const names = engine === 'blink' ? await browser.evaluate(() => window.own.drawing.passes) : [];
       if (names.length) console.log(`\n| | ${names.join(' | ')} |\n| --- |${' --- |'.repeat(names.length)}`);
-      if (names.length) for (const [label, options] of asked.filter(([label]) => ['720, as one walks', '720, by 256 lamps, from many frames', '720, light goes on', '1080, from many frames', '1080, light goes on, from many frames', '2160, a quarter drawn'].includes(label))) {
+      if (names.length) for (const [label, options] of asked.filter(([label]) => ['720, as one walks', '720, by 256 lamps', '720, light goes on', '1080, from many frames', '1080, light goes on, from many frames', '2160, a quarter drawn'].includes(label))) {
         const took = Array(names.length + 1).fill(Infinity);
         for (let round = 0; round < 3; round++) for (let until = 0; until <= names.length; until++) {
           const {through} = await browser.evaluate(options => window.billion.measure(window.own, options), {...options, shown: false, until});

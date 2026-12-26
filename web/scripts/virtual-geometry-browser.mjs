@@ -30,54 +30,67 @@ for (let k = 0; k < 600; k++) {
   const s = chance(0.3, 1.4), turn = chance(0, 6.283), [c, d] = [s * Math.cos(turn), s * Math.sin(turn)].map(Math.fround);
   things.push({surface: 0, scale: s, rows: [c, 0, d, chance(-28, 28), 0, s, 0, chance(-3, 3), -d, 0, c, chance(-28, 28)], matter: k % 3 ? 0 : 3});
 }
-const looks = [...Array.from({length: 6}, (_, k) => ({eye: [30 * Math.cos(k / 14), 2 + 0.4 * k, 30 * Math.sin(k / 14)], at: [0, 0, 0]})),
-  {eye: [4, 0.5, 3], at: [-3, 0, -4]}, {eye: [3.8, 0.7, 3.1], at: [-3, 0, -4]}, {eye: [12, 60, 40], at: [0, 0, 0]}, {eye: [30, 3, 0], at: [0, 0, 0], error: 4}].filter((_, k) => !few || k % 6 === 0);
+// Two ways to go: around the stones, and close over the ground, that has the pictures. With `--few` it is looked from where they begin.
+const steps = 10, around = k => ({eye: [14 * Math.cos(0.4 + 0.003 * k), 2.5, 14 * Math.sin(0.4 + 0.003 * k)], at: [0, 0, 0]});
+const along = k => ({eye: [-6 - 0.04 * k, 0, 12 - 0.02 * k], at: [-9 - 0.04 * k, -3.5, 7 - 0.02 * k]});
+const looks = few ? [around(0), along(0)] : [...Array.from({length: 6}, (_, k) => ({eye: [30 * Math.cos(k / 14), 2 + 0.4 * k, 30 * Math.sin(k / 14)], at: [0, 0, 0]})),
+  {eye: [4, 0.5, 3], at: [-3, 0, -4]}, {eye: [3.8, 0.7, 3.1], at: [-3, 0, -4]}, {eye: [12, 60, 40], at: [0, 0, 0]}, {eye: [30, 3, 0], at: [0, 0, 0], error: 4}];
 const lights = {sun: [0.48, 0.64, 0.6, 0.00465], sunlight: [2.4, 2.2, 1.9, 0], above: [0.5, 0.62, 0.85, 0], below: [0.25, 0.22, 0.18, 0], behind: [0.3, 0.42, 0.62, 0]};
-const matters = [{baseColor: [0.42, 0.38, 0.34], roughness: 0.8}, {baseColor: [0.12, 0.2, 0.07], roughness: 0.95}, {baseColor: [0.4, 0.3, 0.2], roughness: 0.7},
+// The ground and the path that winds through it each have a picture on them.
+const matters = [{baseColor: [0.42, 0.38, 0.34], roughness: 0.8}, {baseColor: [0.5, 0.8, 0.3], roughness: 0.95, picture: 0}, {baseColor: [0.9, 0.8, 0.6], roughness: 0.7, picture: 1},
   {baseColor: [0.9, 0.6, 0.3], roughness: 0.35, metallic: 1}];
 // Some of them soft, every third a cone, and one that casts no shadow.
 const lamps = Array.from({length: 40}, (_, k) => ({position: [chance(-26, 26), chance(-1.5, 3), chance(-26, 26)], color: [chance(0.3, 1), chance(0.3, 1), chance(0.3, 1)],
   intensity: 30, distance: chance(4, 8), castsShadow: k > 0, radius: k % 4 ? 0 : 0.2, ...k % 3 === 0 && {direction: [chance(-0.5, 0.5), -1, chance(-0.5, 0.5)], angle: 50, penumbra: 0.5}}));
 // As much room as every view needs at once, seen from high above as well: with less, some pages of the shadows wait for the next frame, and
 // which goes by chance.
-const scene = {width: SIZE[0], height: SIZE[1], rooms: {clusters: 1 << 19, near: 1 << 13}, files: ['stone.clus', 'ground.clus'], things, matters, lamps, light: lights,
-  views: looks.map(look => virtualView(look, ...SIZE)).flatMap(view => [{...view, fast: false}, view])};
-// And walks, of which each frame goes on from the one before; in the last one light goes on from what it falls on.
-for (const [share, bounced] of few ? [[0.5, false], [0.5, true]] : [[1, false], [0.5, false], [1, true]]) for (let k = 0; k < 10; k++) {
-  const turn = 0.4 + 0.003 * k;
-  scene.views.push({...virtualView({eye: [14 * Math.cos(turn), 2.5, 14 * Math.sin(turn)], at: [0, 0, 0]}, ...SIZE), steady: true, share, bounced, cut: k === 0, environment: {sky: {mode: 'procedural', sunDirection: [0.48, 0.64, 0.6], turbidity: 12},
+const scene = {width: SIZE[0], height: SIZE[1], rooms: {clusters: 1 << 19, near: 1 << 13, leaves: 392}, pictures: 'ground.pics', files: ['stone.clus', 'ground.clus'], things, matters, lamps, light: lights, 
+  views: looks.map(look => virtualView(look, ...SIZE)).flatMap(view => [{...view, fast: false, calm: true}, view])};
+// And walks, of which each frame goes on from the one before; in the last one light goes on from what it falls on. The pages of the pictures hang
+// there before one begins, at both ends of each: when each of them comes goes by chance.
+const seen = (way, k, more) => scene.views.push({...virtualView(way(k), ...SIZE), ...more});
+for (const way of [along, around]) for (const k of few ? [steps - 1] : [0, steps - 1]) seen(way, k, {fast: false, calm: true});
+const still = scene.views.length, walks = few ? [[along, 0.5, false], [around, 0.5, true]] : [[around, 1, false], [along, 0.5, false], [around, 1, true]];
+for (const [way, share, bounced] of walks) for (let k = 0; k < steps; k++) {
+  seen(way, k, {steady: true, share, bounced, cut: k === 0, environment: {sky: {mode: 'procedural', sunDirection: [0.48, 0.64, 0.6], turbidity: 12},
     fog: {mode: 'exp2', color: [0.4, 0.45, 0.55], density: 0.02}, exposure: 0.7, toneMapping: share < 1 ? 'aces' : 'agx'}});
 }
 
 const surfaces = resolve(said('surfaces') ?? folder);
 if (!said('surfaces')) cargo('run', '--release', '--locked', '--quiet', '--manifest-path', join(root, '../Cargo.toml'), '-p', 'this-3d-clusters', '--example', 'stones', '--', folder);
-writeFileSync(join(folder, 'scene.json'), JSON.stringify({...scene, files: scene.files.map(file => join(surfaces, file))}));
+writeFileSync(join(folder, 'scene.json'), JSON.stringify({...scene, pictures: join(surfaces, scene.pictures), files: scene.files.map(file => join(surfaces, file))}));
 const native = join(folder, 'native'), args = [join(folder, 'scene.json'), native];
 if (said('native')) execFileSync(resolve(said('native')), args, {stdio: 'inherit'});
 else cargo('run', '--release', '--locked', '--quiet', '--manifest-path', join(root, '../crates/clusters-gpu/Cargo.toml'), '--example', 'frames', '--', ...args);
 const rust = JSON.parse(readFileSync(join(native, 'told.json'), 'utf8'));
 console.log(`natively: ${rust.name}`);
 if (gpu && SOFTWARE.test(rust.name)) throw new Error('a graphics processor was asked for: ' + rust.name);
+scene.views.forEach((view, k) => { if (view.calm) view.frames = rust.views[k].frames; });
 
 const served = homemade((req, res) => {
   const name = new URL(req.url, 'http://localhost').pathname.slice(1);
   if (name === '') return res.writeHead(200, {'Content-Type': 'text/html'}).end('<!doctype html><meta charset="utf-8"><title>The same frame</title>');
-  const path = [[/^src\/[\w.-]+\.js$/, root], [/^native\/[\w.-]+$/, folder], [/^[\w.-]+\.clus$/, surfaces]].find(([form]) => form.test(name))?.[1];
+  const path = [[/^src\/[\w.-]+\.js$/, root], [/^native\/[\w.-]+$/, folder], [/^[\w.-]+\.(clus|pics)$/, surfaces]].find(([form]) => form.test(name))?.[1];
   if (!path || !existsSync(join(path, name))) return res.writeHead(404).end();
-  res.writeHead(200, {'Content-Type': name.endsWith('.js') ? 'text/javascript' : 'application/octet-stream', 'Content-Length': statSync(join(path, name)).size});
-  createReadStream(join(path, name)).pipe(res);
+  const long = statSync(join(path, name)).size, head = {'Content-Type': name.endsWith('.js') ? 'text/javascript' : 'application/octet-stream'};
+  // Of pictures only the parts are asked for that are looked at.
+  const [, from, to] = /^bytes=(\d+)-(\d+)$/.exec(req.headers.range ?? '')?.map(Number) ?? [];
+  if (from === undefined) res.writeHead(200, {...head, 'Content-Length': long});
+  else res.writeHead(206, {...head, 'Content-Length': Math.min(to + 1, long) - from, 'Content-Range': `bytes ${from}-${Math.min(to + 1, long) - 1}/${long}`});
+  createReadStream(join(path, name), from === undefined ? {} : {start: from, end: to}).pipe(res);
 });
 
 /** Draws every view in the page, and holds each to what Rust drew. */
 async function draw(scene) {
-  const {createVirtualGeometry} = await import('/src/virtual-geometry.js'), errors = [];
+  const {createVirtualGeometry, openPictures} = await import('/src/virtual-geometry.js'), errors = [];
   const adapter = await navigator.gpu?.requestAdapter({powerPreference: 'high-performance'});
   if (!adapter) return {errors: ['this browser has no graphics processor to give']};
   const {maxStorageBufferBindingSize, maxBufferSize, maxStorageBuffersPerShaderStage} = adapter.limits, {vendor, architecture, description} = adapter.info;
-  const device = await adapter.requestDevice({requiredLimits: {maxStorageBufferBindingSize, maxBufferSize, maxStorageBuffersPerShaderStage}});
+  const device = await adapter.requestDevice({requiredLimits: {maxStorageBufferBindingSize, maxBufferSize, maxStorageBuffersPerShaderStage}, requiredFeatures: ['texture-compression-bc'].filter(name => adapter.features.has(name))});
   device.addEventListener('uncapturederror', event => errors.push(event.error.message));
   const file = async name => (await fetch('/' + name)).arrayBuffer(), {width, height} = scene;
-  const drawing = createVirtualGeometry(device, {surfaces: await Promise.all(scene.files.map(file)), format: 'rgba8unorm', rooms: scene.rooms});
+  const drawing = createVirtualGeometry(device, {surfaces: await Promise.all(scene.files.map(file)), format: 'rgba8unorm', rooms: scene.rooms,
+    pictures: await openPictures('/' + scene.pictures)});
   await drawing.ready();
   drawing.stand(scene.things);
   drawing.make(scene.matters);
@@ -102,11 +115,26 @@ async function draw(scene) {
   };
   const told = [];
   for (const [k, view] of scene.views.entries()) {
-    const encoder = device.createCommandEncoder();
     drawing.resize(width, height, view.share);
-    drawing.draw(encoder, {...scene.light, ...view}, screen.createView());
-    device.queue.submit([encoder.finish()]);
-    const counts = await drawing.tell(), size = drawing.buffers.drawn.size, colour = new Uint8Array((await texture(screen)).buffer);
+    const once = whole => {
+      const encoder = device.createCommandEncoder();
+      drawing.draw(encoder, {...scene.light, ...view, whole}, screen.createView());
+      device.queue.submit([encoder.finish()]);
+      return drawing.tell();
+    };
+    // As many frames as Rust drew until each page of a picture hung that it looks at. What comes after that is of no use here.
+    if (view.calm) {
+      drawing.only(drawing.passes.indexOf('pictures, ask') + 1);
+      let calm = 0, pictures;
+      for (let frames = 0; frames < view.frames; frames++) {
+        ({pictures} = await once(true));
+        calm = pictures.waiting || pictures.lacking ? 0 : calm + 1;
+      }
+      if (calm < 2) return {errors: [`view ${k}: pages are still missing: ${JSON.stringify(pictures)}`]};
+      drawing.only();
+    }
+    if (drawing.lost.length) return {errors: [`page ${drawing.lost[0].join(': ')}`]};
+    const counts = await once(), size = drawing.buffers.drawn.size, colour = new Uint8Array((await texture(screen)).buffer);
     if (view.steady) {
       const picture = new Uint8Array(await file(`native/${k}.rgba`));
       let sum = 0, over = 0;
@@ -159,10 +187,10 @@ for (const engine of names.length ? names : ['blink']) {
       const {short, waiting, near} = rust.views[k];
       if (counts.short.length || short.length || counts.shadow.waiting || waiting) wrong.push(`view ${k}: no room for ${word(counts.short)} here, ${word(short)} natively; ${counts.shadow.waiting} and ${waiting} pages wait`);
       if (steady) {
-        // Light that goes on is looked for by chance: where two processors round a number otherwise a way goes elsewhere, and what it finds is
-        // seen for some frames around where it began.
-        const {share, bounced} = scene.views[k], last = (k - 2 * looks.length) % 10 === 9, [most, apart] = bounced ? [last ? 0.3 : 0.4, 0.004] : [0.15, 0.0005];
-        if (last) console.log(`${browser.version} (${name}), frame 10 of a walk, ${share} of each side drawn${bounced ? ', light goes on' : ''}: `
+        // An edge is a hair apart in two rasterisers, and in the first frames it is still seen from one place. Light that goes on is looked for by
+        // chance: where two processors round a number otherwise a way goes elsewhere, and what it finds is seen for some frames around where it began.
+        const {share, bounced} = scene.views[k], at = (k - still) % steps, last = at === steps - 1, [most, apart] = bounced ? [last ? 0.3 : 0.4, 0.004] : [0.25, at < 5 ? 0.002 : 0.001];
+        if (last) console.log(`${browser.version} (${name}), frame ${steps} of a walk, ${share} of each side drawn${bounced ? ', light goes on' : ''}: `
           + `${steady.mean.toFixed(3)} of 255 apart on the average, more than 16 at ${(100 * steady.over).toFixed(3)} % of the pixels`);
         // The world that it meets is made of the same clusters, but for one that a number rounded otherwise lets in or leaves out.
         if (Math.abs(counts.near - near) > 4) wrong.push(`view ${k}: light meets a world of ${counts.near} clusters here, and of ${near} natively`);

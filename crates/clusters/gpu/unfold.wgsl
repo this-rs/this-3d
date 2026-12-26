@@ -8,19 +8,10 @@ struct Count {
   late: u32,
   spare: u32,
 }
-struct Matter {
-  color: vec3<f32>,
-  roughness: f32,
-  emission: vec3<f32>,
-  metal: f32,
-  ior: f32,
-  spare0: f32,
-  spare1: f32,
-  spare2: f32,
-}
 @group(1) @binding(0) var<storage, read_write> near: array<atomic<u32>>;
 @group(1) @binding(1) var<storage, read> now: Count;
 @group(1) @binding(2) var<storage, read> matters: array<Matter>;
+@group(1) @binding(3) var<storage, read> leaves: array<u32>;
 fn near_word(at: u32) -> u32 {
   return atomicLoad(&near[at]);
 }
@@ -101,13 +92,24 @@ fn unfold(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_ind
     }
     if (local == 0u) {
       let matter = matters[things[thing].matter + (words[source + 14u] & 0xffffu)];
+      // What it sends back of what falls on it, a metal like all else: all around. Of a picture that lies on it the page is told that has all
+      // its small levels; and until that hangs, its mean.
+      var color = matter.color;
+      var laid = 0u;
+      if (is_dressed(matter.sides) && mesh.uv_step > 0.0) {
+        let sides = sides_of(matter.sides);
+        let held = leaves[matter.leaf + leaf_of(sides, large_levels(sides), vec2<u32>(0u))];
+        color *= select(vec3<f32>(1.0), decoded(unpack4x8unorm(matter.mean).rgb), held == 0u);
+        laid = select(matter.sides | (held << 17u), 0u, held == 0u);
+      }
       for (var i = 0u; i < 3u; i++) {
         note(own + i, corner[i]);
         note(own + 4u + i, size[i]);
-        // What it sends back of what falls on it, a metal like all else: all around.
-        note(own + 8u + i, matter.color[i]);
         note(own + 12u + i, matter.emission[i]);
       }
+      atomicStore(&near[own + LUMP_COLOR], pack2x16float(color.xy));
+      atomicStore(&near[own + LUMP_COLOR + 1u], pack2x16float(vec2<f32>(color.z, 0.0)));
+      atomicStore(&near[own + LUMP_COLOR + 2u], laid);
       atomicStore(&near[own + 3u], many);
       note(own + LUMP_OFF, off_by(mesh.step, mesh.rough) * things[thing].scale + max(size.x, max(size.y, size.z)) / FINE_STEPS);
     }

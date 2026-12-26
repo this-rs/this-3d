@@ -7,6 +7,7 @@ use this_3d_clusters::{Options, Packed, Refused, Source, cook};
 fn cooked(positions: &[P], triangles: &[[u32; 3]]) -> Packed {
     let source = Source {
         positions,
+        tangents: &[],
         triangles,
         ..Source::default()
     };
@@ -39,7 +40,7 @@ fn from_wherever_it_is_seen_the_surface_is_closed() {
             .collect::<Vec<_>>(),
     );
     let mut mixed = 0;
-    for _ in 0..200 {
+    for _ in 0..300 {
         // From inside, from against it, and from far away.
         let far = dice.between(-1.5, 4.).exp2();
         let (a, z) = (
@@ -174,6 +175,7 @@ fn from_near_everything_is_what_was_given() {
         positions: &p,
         normals: &normals,
         uvs: &uvs,
+        tangents: &[],
         triangles: &t,
         materials: &materials,
     };
@@ -294,6 +296,7 @@ fn borders_seams_and_matters_stay_where_they_were() {
     let source = Source {
         positions: &p,
         uvs: &uv,
+        tangents: &[],
         triangles: &t,
         materials: &m,
         ..Source::default()
@@ -398,6 +401,7 @@ fn the_same_whatever_works_on_it() {
     let (p, t) = stone(40, 6);
     let source = Source {
         positions: &p,
+        tangents: &[],
         triangles: &t,
         ..Source::default()
     };
@@ -457,6 +461,7 @@ fn what_is_no_surface_is_refused_by_name() {
     };
     let good = Source {
         positions: &p,
+        tangents: &[],
         triangles: &[[0, 1, 2]],
         ..Source::default()
     };
@@ -535,4 +540,68 @@ fn what_is_no_surface_is_refused_by_name() {
         )
         .is_err()
     );
+}
+
+/// Which way a picture goes at a vertex comes back out of the clusters, from the finest to the coarsest: to a hundredth of a degree or so
+/// where the vertex is one of the source, and nearly so where it stands for many. Without it a cluster has none.
+#[test]
+fn the_way_that_a_picture_goes_is_told() {
+    let (across, down) = (96_u32, 48_u32);
+    let turn = |k: u32, of: u32| std::f32::consts::PI * (0.15 + 0.7 * k as f32 / of as f32);
+    let (mut p, mut n, mut uv, mut way, mut t) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for y in 0..=down {
+        for x in 0..=across {
+            let ((a, b), (c, d)) = ((2. * turn(x, across)).sin_cos(), turn(y, down).sin_cos());
+            let out = [b * c, d, a * c];
+            n.push(out);
+            p.push(out.map(|x| 2. * x));
+            uv.push([3. * x as f32 / across as f32, y as f32 / down as f32]);
+            way.push([-a, 0., b]);
+            if x < across && y < down {
+                let k = y * (across + 1) + x;
+                t.push([k, k + across + 2, k + across + 1]);
+                t.push([k, k + 1, k + across + 2]);
+            }
+        }
+    }
+    let source = Source {
+        positions: &p,
+        normals: &n,
+        uvs: &uv,
+        tangents: &way,
+        triangles: &t,
+        materials: &[],
+    };
+    let packed = cook(&source, Options::default()).expect("a surface");
+    let read = Read::new(&packed.words);
+    let (mut worst, mut levels) = ([0_f32; 2], 0);
+    for c in 0..read.clusters() {
+        let own = read.cluster(c);
+        assert_eq!(own.ways.len(), own.positions.len(), "cluster {c}");
+        levels = levels.max(own.level);
+        for (at, told) in own.positions.iter().zip(&own.ways) {
+            let long = at[0].hypot(at[2]);
+            let truth = [-at[2] / long, 0., at[0] / long];
+            let off = (0..3)
+                .map(|k| told[k] * truth[k])
+                .sum::<f32>()
+                .min(1.)
+                .acos();
+            let to = &mut worst[usize::from(own.level > 0)];
+            *to = to.max(off.to_degrees());
+        }
+    }
+    println!("off by {worst:?} degrees in {levels} levels");
+    assert!(levels > 2 && worst[0] < 0.2 && worst[1] < 6., "{worst:?}");
+    let none = cook(
+        &Source {
+            tangents: &[],
+            ..source
+        },
+        Options::default(),
+    )
+    .expect("a surface");
+    let read = Read::new(&none.words);
+    assert!((0..read.clusters()).all(|c| read.cluster(c).ways.is_empty()));
 }

@@ -323,6 +323,174 @@ fn what_cannot_be_told_in_clusters_is_refused_by_name() {
     }
 }
 
+#[cfg(feature = "pictures")]
+mod pictures {
+    use super::*;
+    use this_3d_clusters::pictures::Beyond;
+
+    fn png(size: [u32; 2], kind: png::ColorType, bytes: &[u8]) -> Vec<u8> {
+        let mut to = Vec::new();
+        let mut own = png::Encoder::new(&mut to, size[0], size[1]);
+        own.set_color(kind);
+        own.set_depth(png::BitDepth::Eight);
+        let mut own = own.write_header().expect("a file");
+        own.write_image_data(bytes).expect("a file");
+        own.finish().expect("a file");
+        to
+    }
+    impl Glb {
+        /// A texture of an image, with what is beyond its sides.
+        fn texture(&mut self, image: &[u8], beyond: [u32; 2]) -> usize {
+            for name in ["images", "textures", "samplers"] {
+                if self.json.get(name).is_none() {
+                    self.json[name] = json!([]);
+                }
+            }
+            self.bin.resize(self.bin.len().next_multiple_of(4), 0);
+            let from = self.bin.len();
+            self.bin.extend(image);
+            let view = json!({"buffer": 0, "byteOffset": from, "byteLength": image.len()});
+            let view = self.push("bufferViews", view);
+            let source = self.push(
+                "images",
+                json!({"bufferView": view, "mimeType": "image/png"}),
+            );
+            let sampler = json!({"wrapS": beyond[0], "wrapT": beyond[1]});
+            let sampler = self.push("samplers", sampler);
+            self.push("textures", json!({"source": source, "sampler": sampler}))
+        }
+        fn dressed(&mut self) {
+            let places = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
+            let places = self.floats("VEC2", &places, None);
+            let part = &mut self.json["meshes"][0]["primitives"][0];
+            part["attributes"]["TEXCOORD_0"] = json!(places);
+            part["material"] = json!(0);
+            self.stand(json!({"mesh": 0}));
+        }
+    }
+
+    #[test]
+    fn what_lies_on_a_surface_is_told_by_its_pictures() {
+        let mut file = square();
+        // Three wide, so that it is made four wide; and maps of half that size, one of them grey.
+        let color = png(
+            [3, 2],
+            png::ColorType::Rgb,
+            &[
+                255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 9, 9, 9,
+            ],
+        );
+        let bumps = png([1, 1], png::ColorType::Rgba, &[128, 255, 128, 7]);
+        let grain = png([1, 1], png::ColorType::Rgb, &[1, 100, 200]);
+        let hollow = png([1, 1], png::ColorType::Grayscale, &[55]);
+        let beyond = [33071, 33648];
+        let [color, bumps, grain, hollow] =
+            [color, bumps, grain, hollow].map(|image| file.texture(&image, beyond));
+        let laid = json!({"KHR_texture_transform": {"offset": [10, 0], "rotation": std::f64::consts::FRAC_PI_2, "scale": [2, 2]}});
+        let map = |index: usize| json!({"index": index, "extensions": laid});
+        let mut occlusion = map(hollow);
+        occlusion["strength"] = json!(0.5);
+        let mut normal = map(bumps);
+        normal["scale"] = json!(0.5);
+        let own = json!({"pbrMetallicRoughness": {"baseColorTexture": map(color), "metallicRoughnessTexture": map(grain), "metallicFactor": 0.5},
+            "normalTexture": normal, "occlusionTexture": occlusion, "emissiveTexture": {"index": 0}, "alphaMode": "MASK"});
+        file.push("materials", own.clone());
+        file.push("materials", json!({"name": "plain"}));
+        file.push("materials", own);
+        file.dressed();
+        let read = read(&file.bytes()).expect("a surface");
+        assert_eq!(
+            read.pictures.len(),
+            1,
+            "one that two materials have is there once"
+        );
+        assert_eq!(
+            [0, 1, 2].map(|k| read.matters[k].picture),
+            [Some(0), None, Some(0)]
+        );
+        assert_eq!(read.matters[0].left_out, ["emissiveTexture", "alphaMode"]);
+        assert_eq!(read.matters[0].metallic, 0.5);
+        let picture = &read.pictures[0];
+        assert_eq!(
+            (picture.size, picture.beyond),
+            ([4, 2], [Beyond::Last, Beyond::Mirrored])
+        );
+        // The middle of the second of four texels is five eighths of a texel on from the middle of the first of three, as light.
+        let half = |share: f64| (255. * (1.055 * share.powf(1. / 2.4) - 0.055)).round() as u8;
+        assert_eq!(picture.color[1], [half(0.375), half(0.625), 0]);
+        // Up by all, and half as much: a slope of one half where it was one without end.
+        let long = 0.5_f64.hypot(0.00392 / 2.).hypot(0.00392);
+        let [u, v, out] = picture.bumps[7].map(|x| f64::from(x) / 127.5 - 1.);
+        assert!(
+            (v - 0.5 / long).abs() < 0.01 && u.abs() < 0.01 && out.abs() < 0.012,
+            "{u} {v} {out}"
+        );
+        assert_eq!(picture.grain[0], [(255. - 100.) as u8, 100, 200]);
+        // A quarter around, twice as fast, ten to the side: as Three lays it.
+        for (uv, meant) in read
+            .uvs
+            .iter()
+            .zip([[10., 0.], [10., -2.], [12., -2.], [12., 0.]])
+        {
+            assert!(
+                (0..2).all(|k| (uv[k] - meant[k] as f32).abs() < 1e-5),
+                "{uv:?} {meant:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_picture_that_cannot_be_told_is_refused_by_name() {
+        type Break = fn(&mut Glb);
+        let cases: [(&str, Break); 8] = [
+            ("do not lie alike", |f| {
+                f.json["materials"][0]["normalTexture"]["extensions"] =
+                    json!({"KHR_texture_transform": {"scale": [2, 2]}})
+            }),
+            ("do not lie alike", |f| {
+                f.json["samplers"][1]["wrapS"] = json!(33071)
+            }),
+            ("places of its own", |f| {
+                f.json["materials"][0]["normalTexture"]["texCoord"] = json!(1)
+            }),
+            ("in another file", |f| {
+                f.json["images"][0] = json!({"uri": "elsewhere.png"})
+            }),
+            ("image 7 is not there", |f| {
+                f.json["textures"][0]["source"] = json!(7)
+            }),
+            (
+                "no image that is known",
+                |f| {
+                    f.json["textures"][0] =
+                        json!({"extensions": {"KHR_texture_basisu": {"source": 0}}})
+                },
+            ),
+            ("past the end", |f| {
+                f.json["bufferViews"][4]["byteLength"] = json!(1_u64 << 40)
+            }),
+            ("not a PNG or a JPEG", |f| {
+                f.json["bufferViews"][4]["byteLength"] = json!(3)
+            }),
+        ];
+        let made = || {
+            let mut file = square();
+            let one = png([1, 1], png::ColorType::Rgb, &[1, 2, 3]);
+            let [a, b] = [(); 2].map(|()| file.texture(&one, [10497; 2]));
+            file.push("materials", json!({"pbrMetallicRoughness": {"baseColorTexture": {"index": a}}, "normalTexture": {"index": b}}));
+            file.dressed();
+            file
+        };
+        assert_eq!(read(&made().bytes()).expect("a surface").pictures.len(), 1);
+        for (k, (named, broken)) in cases.into_iter().enumerate() {
+            let mut file = made();
+            broken(&mut file);
+            let error = read(&file.bytes()).expect_err(named);
+            assert!(error.contains(named), "case {k}: {error}");
+        }
+    }
+}
+
 #[test]
 fn a_stone_goes_through_a_file_and_is_the_same() {
     let (p, t) = stone(20, 4);
@@ -338,6 +506,7 @@ fn a_stone_goes_through_a_file_and_is_the_same() {
     assert_eq!((&read.positions, &read.triangles), (&p, &t));
     let source = this_3d_clusters::Source {
         positions: &p,
+        tangents: &[],
         triangles: &t,
         ..Default::default()
     };
