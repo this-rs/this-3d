@@ -59,7 +59,7 @@
   "./navigation": {"names":["followPath","frameOf","jumpReach","planPath","steerAlong","validatePath"],"types":["FramePose","LinkKind","NavigationWorld","PathCell","PathQuery","PathResult","PathValidation","PathWaypoint","RouteWaypoint","Steering","Walker","WalkerState","WalkerStep"]},
   "./navmesh": {"names":["NAVMESH_FORMAT","buildNavmesh","findPath","nearestOnNavmesh","validateRoute"],"types":["Navmesh","NavmeshCell","NavmeshOptions","NavmeshPlace","NavmeshPortal","NavmeshQuery","NavmeshRoute","RouteValidation"]},
   "./ocean": {"names":["createOceanView"],"types":["OceanFrame","OceanView"]},
-  "./optics": {"names":["createOpticsRenderer","encodeSrgbByte"],"types":["OpticsGuides","OpticsOptions","OpticsRenderer"]},
+  "./optics": {"names":["createOpticsRenderer","encodeSrgbByte"],"types":["OpticsEmissive","OpticsGuides","OpticsOptions","OpticsRenderer"]},
   "./optics/gpu": {"names":["mountGpuOptics","unrenderedByGpuOptics","validateGpuOpticsScene"],"types":["GpuOpticsRenderer"]},
   "./optics/three": {"names":["captureOpticsScene","mountOpticsDisplay","mountThreeOptics"],"types":["OpticsDisplay"]},
   "./physics": {"names":["ACCEPT_PHYSICS_CHANGE","PhysicsWorld","advanceFrame","migrateTrustedCheckpoint","planCheckpointMigration"],"types":["ActorId","Checkpoint","CheckpointMigrationMode","CheckpointMigrationReport","Command","CompoundColliderPart","FixedConvexBodySpec","FixedConvexShape","Movement","PrimitiveRigidShape","QuaternionArray","RigidBodySpec","RigidShape","Vec3Array","Vector","WorldOptions"]},

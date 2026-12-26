@@ -28352,6 +28352,68 @@
    "fails": [
     "what_a_glowing_panel_throws_on_a_wall_is_what_the_tracer_says"
    ]
+  },
+  {
+   "id": "glow-in-a-page-not-counted",
+   "issue": 383,
+   "why": "A page that asks for the light of glowing surfaces is drawn the ordinary picture.",
+   "file": "web/src/optics.js",
+   "find": "      const rgba = glow\n",
+   "replace": "      const rgba = false\n",
+   "tests": [
+    "test/optics-emissive-wasm.test.mjs"
+   ],
+   "fails": [
+    "a page draws the light of glowing surfaces as the native tracer does"
+   ]
+  },
+  {
+   "id": "glow-in-a-page-one-way",
+   "issue": 383,
+   "why": "A page that asks to count on the glowing surfaces is counted over the hemisphere.",
+   "file": "web/src/optics.js",
+   "find": "Number(glow.area))",
+   "replace": "0)",
+   "tests": [
+    "test/optics-emissive-wasm.test.mjs"
+   ],
+   "fails": [
+    "a page draws the light of glowing surfaces as the native tracer does"
+   ]
+  },
+  {
+   "id": "glow-in-a-page-with-history",
+   "issue": 383,
+   "why": "The mode takes a history that it was never qualified with.",
+   "file": "web/src/optics.js",
+   "find": "if (glow && historyWeight !== 0)",
+   "replace": "if (glow && historyWeight < 0)",
+   "tests": [
+    "test/optics-emissive-wasm.test.mjs"
+   ],
+   "fails": [
+    "the mode is asked for, takes no history, and refuses what it cannot count"
+   ]
+  },
+  {
+   "id": "glowing-panels-counted-short",
+   "issue": 383,
+   "why": "Each cell of a glowing rectangle counts for a little less than its area.",
+   "file": "crates/optics/src/trace.rs",
+   "find": "let cell = area / f64::from(samples);",
+   "replace": "let cell = area / f64::from(samples + 1);",
+   "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "glowing_hall"
+   ],
+   "fails": [
+    "the_hall_of_glowing_panels_is_the_picture_that_is_stored ... FAILED"
+   ]
   }
  ]
 }

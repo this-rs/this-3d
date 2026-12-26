@@ -23,6 +23,17 @@ const required = [
   'optics_color', 'optics_depth', 'optics_ids', 'optics_motion', 'optics_previous_depth', 'optics_clear',
 ];
 
+// What `emissive` asks: how finely the light of glowing surfaces is counted, on how many rays at most, and which way.
+function glowing(asked) {
+  if (!asked || Object.getPrototypeOf(asked) !== Object.prototype ||
+      Object.keys(asked).some(k => !['quality', 'maxSecondaryRays', 'area'].includes(k)))
+    throw new TypeError('Invalid optics emissive options');
+  const {quality, maxSecondaryRays, area = false} = asked;
+  if (![32, 64, 128, 256, 512].includes(quality) || !Number.isInteger(maxSecondaryRays) || maxSecondaryRays < 1 ||
+      maxSecondaryRays > 16_777_216 || typeof area !== 'boolean') throw new RangeError('Invalid optics emissive options');
+  return {quality, maxSecondaryRays, area};
+}
+
 // Each instance owns one temporal history. The caller supplies a trusted
 // binary. No imports, scene-selected code, automatic fetch or fallback.
 export async function createOpticsRenderer(wasm) {
@@ -70,9 +81,9 @@ export async function createOpticsRenderer(wasm) {
       if (![width,height].every(x => Number.isInteger(x) && x >= 1 && x <= 4096) ||
           width * height > 1048576) throw new RangeError('Invalid optics dimensions');
       if (!options || Object.getPrototypeOf(options) !== Object.prototype ||
-          Object.keys(options).some(k => !['historyWeight', 'reset', 'samples', 'time', 'assetCatalog'].includes(k)))
+          Object.keys(options).some(k => !['historyWeight', 'reset', 'samples', 'time', 'assetCatalog', 'emissive'].includes(k)))
         throw new TypeError('Invalid optics options');
-      const {historyWeight = 0, reset = false, samples = 1, time = 0, assetCatalog} = options;
+      const {historyWeight = 0, reset = false, samples = 1, time = 0, assetCatalog, emissive} = options;
       if (samples !== 1 && samples !== 4) throw new RangeError('Optics samples must be 1 or 4');
       if (samples === 4 && typeof api.optics_render_samples_v1 !== 'function')
         throw new Error('Optics WASM lacks 4× sampling support. Rebuild optics.wasm.');
@@ -80,6 +91,11 @@ export async function createOpticsRenderer(wasm) {
           typeof reset !== 'boolean') throw new RangeError('Invalid optics history parameters');
       if (!Number.isFinite(time)) throw new RangeError('Invalid optics time');
       if (time !== 0 && typeof api.optics_time !== 'function') throw new Error('Optics WASM lacks a clock. Rebuild optics.wasm.');
+
+      const glow = emissive === undefined ? null : glowing(emissive);
+      if (glow && historyWeight !== 0) throw new RangeError('Optics light from emitting surfaces takes no history');
+      if (glow && typeof api.optics_render_emissive_v1 !== 'function')
+        throw new Error('Optics WASM lacks light from emitting surfaces. Rebuild optics.wasm.');
 
       // Capture host getters once so validation and rendering see identical data.
       const source = validateSceneV2(detached(scene, 'scene'), {assetCatalog});
@@ -90,7 +106,9 @@ export async function createOpticsRenderer(wasm) {
       if (!ptr) failed();
       new Uint8Array(api.memory.buffer, ptr, bytes.length).set(bytes);
       api.optics_time?.(time);
-      const rgba = samples === 1
+      const rgba = glow
+        ? api.optics_render_emissive_v1(width, height, samples, glow.quality, glow.maxSecondaryRays, Number(glow.area))
+        : samples === 1
         ? api.optics_render(width, height, historyWeight, Number(reset))
         : api.optics_render_samples_v1(width, height, historyWeight, Number(reset), samples);
       if (!rgba) failed();
