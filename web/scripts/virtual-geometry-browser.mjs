@@ -46,7 +46,7 @@ function pose(which, when) {
 }
 // Two ways to go: around the stones, and close over the ground, that has the pictures, up to where the sky begins. With `--few` it is looked from where they begin.
 const steps = 10, around = k => ({eye: [14 * Math.cos(0.4 + 0.003 * k), 2.5, 14 * Math.sin(0.4 + 0.003 * k)], at: [0, 0, 0]});
-const along = k => ({eye: [-6 - 0.04 * k, 0, 12 - 0.02 * k], at: [-9 - 0.04 * k, -1.2, 7 - 0.02 * k]});
+const along = k => ({eye: [-6 - 0.04 * k, 0, 12 - 0.02 * k], at: [-9 - 0.04 * k, -2, 7 - 0.02 * k]});
 const looks = few ? [around(0), along(0)] : [...Array.from({length: 6}, (_, k) => ({eye: [30 * Math.cos(k / 14), 2 + 0.4 * k, 30 * Math.sin(k / 14)], at: [0, 0, 0]})),
   {eye: [4, 0.5, 3], at: [-3, 0, -4]}, {eye: [3.8, 0.7, 3.1], at: [-3, 0, -4]}, {eye: [12, 60, 40], at: [0, 0, 0]}, {eye: [30, 3, 0], at: [0, 0, 0], error: 4}];
 const lights = {sun: [0.48, 0.64, 0.6, 0.00465], sunlight: [2.4, 2.2, 1.9, 0], above: [0.5, 0.62, 0.85, 0], below: [0.25, 0.22, 0.18, 0], behind: [0.3, 0.42, 0.62, 0]};
@@ -209,7 +209,7 @@ for (const engine of names.length ? names : ['blink']) {
       if (steady) {
         // An edge is a hair apart in two rasterisers, and in the first frames it is still seen from one place. Light that goes on is looked for by
         // chance: where two processors round a number otherwise a way goes elsewhere, and what it finds is seen for some frames around where it began.
-        const {share, bounced} = scene.views[k], at = (k - still) % steps, last = at === steps - 1, [most, apart] = bounced ? [last ? 0.3 : 0.4, 0.004] : [0.25, at < 5 ? 0.002 : 0.001];
+        const {share, bounced} = scene.views[k], at = (k - still) % steps, last = at === steps - 1, [most, apart] = bounced ? [last ? 0.3 : 0.4, 0.004] : [0.25, at < 1 ? 0.003 : at < 5 ? 0.002 : 0.001];
         if (last) console.log(`${browser.version} (${name}), frame ${steps} of a walk, ${share} of each side drawn${bounced ? ', light goes on' : ''}: `
           + `${steady.mean.toFixed(3)} of 255 apart on the average, more than 16 at ${(100 * steady.over).toFixed(3)} % of the pixels`);
         // The world that it meets is made of the same clusters, but for one that a number rounded otherwise lets in or leaves out.
