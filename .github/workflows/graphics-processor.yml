@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: 'Some of: contract pass country lattice liquid light picture scene sight sand levels figure load billion engines room, or cost, or glow, or windows, or cook; all of the first if left out'
+        description: 'Some of: contract pass country lattice liquid light picture scene sight sand levels figure load billion engines room plots, or cost, or glow, or windows, or cook; all of the first if left out'
         default: ''
 permissions:
   contents: read
@@ -129,10 +129,9 @@ jobs:
         if: ${{ !cancelled() && contains(inputs.only, 'cost') }}
         run: |
           cargo run --release --locked --quiet -p this-3d-clusters --example field -- web/examples/billion/field
-          cd crates/clusters-gpu && cargo build --release --locked --quiet --example field_cost
-          for round in 1 2 3; do for checks in all none; do echo "NATIF $checks"; THIS_3D_CHECKS=$checks ./target/release/examples/field_cost ../../web/examples/billion/field 120 'from many frames|, no shadow'; done; done
-          cd ../../web
-          node scripts/billion-browser.mjs blink --gpu --study '--ways=from many frames|no shadow'
+          (cd crates/clusters-gpu && cargo run --release --locked --quiet --example field_cost -- ../../web/examples/billion/field)
+          cd web
+          node scripts/billion-browser.mjs blink --gpu --study
       - name: What light that goes on costs, natively and in Chrome
         if: ${{ !cancelled() && contains(inputs.only, 'glow') }}
         run: |
@@ -155,6 +154,13 @@ jobs:
           cd experiments/engines
           npm ci --ignore-scripts
           node room.mjs --gpu
+      - name: Pictures of any size on the ground, in this engine and in three others, and a real file beside the same out of Three
+        if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'plots')) }}
+        run: |
+          cargo run --release --locked --quiet -p this-3d-clusters --example plots -- experiments/engines/plots
+          cd experiments/engines
+          npm ci --ignore-scripts
+          node plots.mjs --gpu --only=this-3d --probe
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'load')) }}
         with:

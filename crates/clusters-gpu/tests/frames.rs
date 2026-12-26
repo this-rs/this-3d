@@ -209,6 +209,7 @@ fn cooked_on((p, n, t): &Given, step: f32) -> Vec<u32> {
     let source = Source {
         positions: p,
         normals: n,
+        tangents: &[],
         triangles: t,
         ..Source::default()
     };
@@ -1472,6 +1473,7 @@ fn what_goes_by_leaves_nothing_behind() {
         steady: false,
         ..view
     };
+    let mut glaring = [0.; 2];
     for speed in [0.005_f32, 0.02, 0.08] {
         let (mut other, mut third) = (open().expect("a stage"), open().expect("a stage"));
         let mut stage = open().expect("a stage");
@@ -1513,8 +1515,11 @@ fn what_goes_by_leaves_nothing_behind() {
         let after = away(&steady.colour, &settled, itself);
         println!("{speed} a frame, itself: {single:?}, steady {after:?}");
         assert!(after.0 < single.0, "{single:?} {after:?}");
-        assert!(after.1 < 0.4 * single.1, "{single:?} {after:?}");
+        assert!(after.1 < 0.6 * single.1, "{single:?} {after:?}");
+        glaring = [glaring[0] + single.1, glaring[1] + after.1];
     }
+    // What glares is a dozen pixels of a frame: it is counted over the three.
+    assert!(glaring[1] < 0.35 * glaring[0], "{glaring:?}");
 }
 
 /// A stone over a ground with hills, one surface of two pieces.

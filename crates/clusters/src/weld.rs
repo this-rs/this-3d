@@ -11,6 +11,9 @@ pub struct Source<'a> {
     pub positions: &'a [P],
     pub normals: &'a [P],
     pub uvs: &'a [[f32; 2]],
+    /// Which way its pictures go at a vertex, from their left to their right, for bumps that were made for it: else that goes by the
+    /// triangles.
+    pub tangents: &'a [P],
     pub triangles: &'a [[u32; 3]],
     /// What each triangle is made of.
     pub materials: &'a [u16],
@@ -51,6 +54,8 @@ pub struct Vertices {
     /// How much of the surface that is.
     pub areas: Vec<f32>,
     pub uvs: Vec<[f32; 2]>,
+    /// Which way its pictures go there, as the normals are, or nothing for all of them.
+    pub tangents: Vec<P>,
     /// The first vertex that stands where each does.
     pub place: Vec<u32>,
     /// What the triangles are made of that have it: it is of one matter only.
@@ -64,6 +69,7 @@ impl Vertices {
             normals: Vec::with_capacity(many),
             areas: Vec::with_capacity(many),
             uvs: Vec::with_capacity(many),
+            tangents: Vec::new(),
             place: Vec::with_capacity(many),
             materials: Vec::with_capacity(many),
         }
@@ -74,6 +80,9 @@ impl Vertices {
         self.normals.reserve_exact(many);
         self.areas.reserve_exact(many);
         self.uvs.reserve_exact(many);
+        if !self.tangents.is_empty() {
+            self.tangents.reserve_exact(many);
+        }
         self.place.reserve_exact(many);
         self.materials.reserve_exact(many);
     }
@@ -110,7 +119,13 @@ fn grid(source: &Source<'_>, asked: f32) -> Result<f32, Refused> {
         return Err(Refused::Empty);
     }
     let mean = (edges / (3 * source.triangles.len()) as f64) as f32;
-    let asked = if asked > 0. { asked } else { mean / 32. };
+    // What has few triangles is looked at from as near as what has many: its corners are put no further off than one part in sixteen
+    // thousand of the whole.
+    let asked = if asked > 0. {
+        asked
+    } else {
+        (mean / 32.).min(across / 8192.)
+    };
     let least = (across / (1 << 20) as f32).max(most / (1 << 22) as f32);
     // Down to a power of two, but not under the least, which goes up to one.
     let down = |x: f32| f32::from_bits(x.max(f32::MIN_POSITIVE).to_bits() & 0x7f80_0000);
@@ -123,6 +138,7 @@ pub fn weld(source: &Source<'_>, asked: f32) -> Result<Welded, Refused> {
     for (list, of) in [
         (source.normals.len(), "normals"),
         (source.uvs.len(), "texture coordinates"),
+        (source.tangents.len(), "tangents"),
     ] {
         if list != 0 && list != many {
             return Err(Refused::Length(of));
@@ -143,6 +159,7 @@ pub fn weld(source: &Source<'_>, asked: f32) -> Result<Welded, Refused> {
         !finite(&source.positions[v])
             || source.normals.get(v).is_some_and(|n| !finite(n))
             || source.uvs.get(v).is_some_and(|u| !finite(u))
+            || source.tangents.get(v).is_some_and(|t| !finite(t))
     }) {
         return Err(Refused::NotANumber(v));
     }
@@ -189,7 +206,9 @@ pub fn weld(source: &Source<'_>, asked: f32) -> Result<Welded, Refused> {
     let look = |v: u32| {
         let n = unit(normals[v as usize]).map(|x| (x + 0.).to_bits());
         let uv = source.uvs.get(v as usize).copied().unwrap_or([0.; 2]);
-        (n, uv.map(|x| (x + 0.).to_bits()))
+        let way = source.tangents.get(v as usize).copied().unwrap_or([0.; 3]);
+        let bits = |x: f32| (x + 0.).to_bits();
+        (n, uv.map(bits), unit(way).map(bits))
     };
     let mut same = spot.clone();
     for held in order
@@ -231,6 +250,9 @@ pub fn weld(source: &Source<'_>, asked: f32) -> Result<Welded, Refused> {
                 out.areas.push(0.);
                 out.uvs
                     .push(source.uvs.get(c as usize).copied().unwrap_or([0.; 2]));
+                if let Some(way) = source.tangents.get(c as usize) {
+                    out.tangents.push(unit(*way));
+                }
                 out.materials.push(material);
                 if home[here] == u32::MAX {
                     home[here] = name;

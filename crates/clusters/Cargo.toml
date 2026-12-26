@@ -6,13 +6,19 @@ description = "A surface of any number of triangles, cut into clusters and level
 publish = false
 
 [features]
-# Reads a surface out of a GLB; the cook itself needs nothing.
-default = ["glb"]
+# Reads a surface out of a GLB, and the pictures that lie on it; what cuts them into clusters and into pages needs nothing.
+default = ["glb", "pictures"]
 glb = ["dep:serde_json"]
+pictures = ["dep:png", "dep:zune-jpeg"]
 
 [dependencies]
+png = { version = "0.18.1", optional = true }
 serde_json = { version = "1.0", optional = true }
+zune-jpeg = { version = "0.5.19", optional = true }
+
+[dev-dependencies]
+jpeg-encoder = "0.7.1"
 
 [[bin]]
 name = "clusters"
-required-features = ["glb"]
+required-features = ["glb", "pictures"]
