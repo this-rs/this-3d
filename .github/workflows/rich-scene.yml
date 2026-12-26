@@ -1,0 +1,125 @@
+name: Rich scene witness
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/rich-scene.yml'
+      - 'web/scripts/rich-scene/**'
+  pull_request:
+    paths:
+      - '.github/workflows/rich-scene.yml'
+      - 'web/scripts/rich-scene/**'
+  workflow_dispatch:
+    inputs:
+      full_gpu:
+        type: boolean
+        description: 'Also require 1600×900 nonsoftware WebGPU on the hosted Mac'
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: rich-scene-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+jobs:
+  admission:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: "python3 -m pip install --only-binary=:all: numpy==2.3.5 Pillow==13.0.0"
+      - run: npm ci --ignore-scripts
+        working-directory: web
+      - name: Software admission, two fixed scenes
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/rich"
+          bash web/scripts/rich-scene/qualify.sh "$GITHUB_WORKSPACE" "$GITHUB_SHA" admission "$RUNNER_TEMP/rich" 2>&1 | tee "$RUNNER_TEMP/rich/admission.log"
+      - uses: actions/upload-artifact@v4
+        if: ${{ success() }}
+        with:
+          name: rich-inputs-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/rich/checkout.json
+            ${{ runner.temp }}/rich/scene-*/admission.receipt.json
+            ${{ runner.temp }}/rich/prepared/*.glb
+            ${{ runner.temp }}/rich/prepared/prepared.json
+            ${{ runner.temp }}/rich/scene-*/*.clus
+            ${{ runner.temp }}/rich/scene-*/*.pics
+            ${{ runner.temp }}/rich/scene-*/*.cook.json
+            ${{ runner.temp }}/rich/scene-*/cooked.sha256
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: rich-admission-evidence-${{ github.sha }}
+          compression-level: 9
+          path: |
+            ${{ runner.temp }}/rich/admission.log
+            ${{ runner.temp }}/rich/checkout.json
+            ${{ runner.temp }}/rich/prepared/prepared.json
+            ${{ runner.temp }}/rich/scene-*/*.cook.json
+            ${{ runner.temp }}/rich/scene-*/cooked.sha256
+            ${{ runner.temp }}/rich/scene-*/*.receipt.json
+            ${{ runner.temp }}/rich/scene-*/*.rgba
+            ${{ runner.temp }}/rich/scene-*/*.seen.u32
+            ${{ runner.temp }}/rich/scene-*/*.depth.f32
+            ${{ runner.temp }}/rich/scene-*/*.drawn.u32
+            ${{ runner.temp }}/rich/scene-*/*.png
+          retention-days: 14
+          if-no-files-found: warn
+  full-gpu:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_gpu }}
+    needs: admission
+    runs-on: macos-14
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: "python3 -m pip install --only-binary=:all: numpy==2.3.5 Pillow==13.0.0"
+      - run: npm ci --ignore-scripts
+        working-directory: web
+      - uses: actions/download-artifact@v4
+        with:
+          name: rich-inputs-${{ github.sha }}
+          path: ${{ runner.temp }}/rich
+      - name: Require actual fixed-resolution WebGPU, no software fallback
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/rich"
+          bash web/scripts/rich-scene/qualify.sh "$GITHUB_WORKSPACE" "$GITHUB_SHA" full-gpu "$RUNNER_TEMP/rich" 2>&1 | tee "$RUNNER_TEMP/rich/full-gpu.log"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: rich-gpu-evidence-${{ github.sha }}
+          compression-level: 9
+          path: |
+            ${{ runner.temp }}/rich/full-gpu.log
+            ${{ runner.temp }}/rich/checkout.json
+            ${{ runner.temp }}/rich/scene-*/effects.json
+            ${{ runner.temp }}/rich/scene-*/*.receipt.json
+            ${{ runner.temp }}/rich/scene-*/*.rgba
+            ${{ runner.temp }}/rich/scene-*/*.seen.u32
+            ${{ runner.temp }}/rich/scene-*/*.depth.f32
+            ${{ runner.temp }}/rich/scene-*/*.drawn.u32
+            ${{ runner.temp }}/rich/scene-*/*.png
+          retention-days: 14
+          if-no-files-found: warn
