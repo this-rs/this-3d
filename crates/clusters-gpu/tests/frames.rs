@@ -4205,6 +4205,32 @@ fn nothing_is_left_out_of_what_bends_that_is_seen() {
     }
     println!("{spared} triangles spared, {late} clusters found late");
     assert!(spared > 12 * 20_000 && late > 0, "{spared} {late}");
+    // Where there is no room for all that bones carry, that is told, and what is drawn is where it is: with holes in it, and nothing before it.
+    let view = stage.view([8., 0.8, 0.], [0.; 3]);
+    let whole = stage.whole(view);
+    assert!(whole.short.is_empty(), "{:?}", whole.short);
+    let small = Rooms {
+        borne: 6000,
+        ..rooms
+    };
+    let mut stage = Stage::new(&[&bent.words], [640, 360], small).expect("the same device");
+    let bones: Vec<Bone> = (ends.iter())
+        .flat_map(|[a, b]| a.iter().zip(b))
+        .map(|(a, b)| {
+            let t = 0.5 - 0.5 * (0.7 * 11_f32).cos();
+            std::array::from_fn(|i| a[i] + t * (b[i] - a[i]))
+        })
+        .collect();
+    (stage.drawing).stand_so(&stage.device, &stage.queue, &things, &bones);
+    let some = stage.draw(view);
+    assert_eq!(some.short, ["borne"]);
+    let [there, nearer] = [0, 1].map(|what| {
+        (some.depth.iter().zip(&whole.depth))
+            .filter(|(a, b)| if what == 0 { **a > 0. } else { a > b })
+            .count()
+    });
+    println!("{there} pixels with room for 6,000 vertices, {nearer} of them before all");
+    assert!(there > 2000 && nearer == 0, "{there} {nearer}");
 }
 
 /// What all bones do together is what a thing does that goes there as a whole: where it is, where it was, its shadow, and what of that is drawn
