@@ -222,7 +222,7 @@ for (const engine of names.length ? names : ['blink']) {
       }
       const own = rust.views[k], all = scene.views[k].fast === false, many = counts.visible[0] + counts.visible[1];
       console.log(`${browser.version} (${name}), view ${k >> 1}${all ? '' : ', what is hidden left out'}: ${many} clusters, ${counts.triangles[0] + counts.triangles[1]} triangles, `
-        + `${(100 * covered).toFixed(1)} % of the screen; the same triangle on ${(100 * same).toFixed(2)} % of that, at most ${most} of 255 apart, more than 2 at ${over} of ${Math.round(covered * same * scene.width * scene.height)}`);
+        + `${(100 * covered).toFixed(1)} % of the screen; the same triangle on ${(100 * same).toFixed(2)} % of that, at most ${most} of 255 apart, more than 2 at ${over} of ${Math.round(covered * same * scene.width * scene.height)}; clusters that one of the two alone chose: ${only[0] + only[1]}`);
       if (Math.max(...only) > (all ? 0 : many / 200) || twice) wrong.push(`view ${k}: ${only[0]} clusters that Rust did not choose, ${only[1]} that only Rust did, ${twice} twice`);
       if (all && word([counts.visible, counts.clusters, counts.nodes]) !== word([own.visible, own.clusters, own.nodes])) wrong.push(`view ${k}: ${word(counts)} and not ${word(own)}`);
       if (covered < 0.3) wrong.push(`view ${k}: next to nothing is seen`);
