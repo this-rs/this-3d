@@ -19,7 +19,7 @@ const MAX_EVENTS: usize = 65_536;
 const DYNAMIC_REACH: f64 = 1000.;
 const STATIC_REACH: f64 = 32_768.;
 /// How fast a body may turn as it is born, in rad/s, about each axis.
-const MAX_SPIN: f64 = 1000.;
+pub(super) const MAX_SPIN: f64 = 1000.;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

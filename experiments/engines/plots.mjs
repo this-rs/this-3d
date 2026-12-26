@@ -57,13 +57,21 @@ async function ask(what) {
 }
 if (process.argv.includes('--probe')) {
   const biggest = Math.max(...sizes);
-  for (const side of [0, biggest]) { const told = await ask({engine: 'this-3d', webgpu: true, side, parts: true, tune: {steps: true}}); console.log(`PAS ${side ? 'avec' : 'sans'} ${told.all ?? told.failed} : ${(told.passes ?? []).map((name, k) => name + ' ' + told.ms[k]).join(' ; ')}`); }
-  for (const patched of [[], ['looks'], ['hollow'], ['looks', 'hollow'], ['held'], ['level'], ['lean'], ['corner'], ['sun'], ['corner', 'sun'], ['early'], ['corner', 'early'], ['first'], []]) {
-    const told = await ask({engine: 'this-3d', webgpu: true, side: biggest, seconds: 0.5, rounds: 3, tune: {patched}});
-    console.log(`ESSAI images ${patched.join('+') || 'tel quel'} : ${told.ms ?? told.failed}`);
+  const say = async (name, what) => { const told = await ask({engine: 'this-3d', webgpu: true, side: biggest, seconds: 0.5, rounds: 3, ...what}); console.log(`ESSAI ${name} : ${told.ms ?? told.failed} ${JSON.stringify(told.told ?? '')}`); };
+  for (let k = 0; k < 2; k++) {
+    await say('comme avant', {settled: false});
+    await say('repos avant', {});
+    await say('repos avant, rien ne vient', {still: true});
+    await say('first, repos avant', {tune: {patched: ['first']}});
+    await say('first, rien ne vient', {still: true, tune: {patched: ['first']}});
+    await say('rien ne vient, quatre demandes de plus', {still: true, tune: {asks: 4}});
+    await say('rien ne vient, looks', {still: true, tune: {patched: ['looks', 'hollow']}});
+    await say('rien ne vient, corner', {still: true, tune: {patched: ['corner']}});
+    await say('rien ne vient, place 980', {still: true, tune: {room: 980}});
+    await say('rien ne vient, place 6223', {still: true, tune: {room: 6223}});
+    await say('nu', {side: 0});
+    await say('nu, first', {side: 0, tune: {patched: ['first']}});
   }
-  for (const room of [980, 1470, 4900, 6223]) { const told = await ask({engine: 'this-3d', webgpu: true, side: biggest, seconds: 0.5, rounds: 3, tune: {room}}); console.log(`ESSAI place ${room} : ${told.ms ?? told.failed} ${JSON.stringify(told.told)}`); }
-  for (const patched of [[], ['sun'], ['early'], ['first']]) { const told = await ask({engine: 'this-3d', webgpu: true, side: 0, seconds: 0.5, rounds: 3, tune: {patched}}); console.log(`ESSAI nu ${patched.join('+') || 'tel quel'} : ${told.ms ?? told.failed}`); }
   server.close();
   process.exit(0);
 }

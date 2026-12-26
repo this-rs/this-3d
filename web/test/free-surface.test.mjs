@@ -301,3 +301,22 @@ test('its skin is a body that holds what the cells hold', () => {
   const w=breaker(32);w.advance(.9);const torn=measure(w.surface({closed:true}));
   assert.ok(torn.open===0&&Math.abs(torn.volume/w.ledger().volume-1)<.02,JSON.stringify(torn));
 });
+
+test('closed compartments keep their individual volumes beside a vented room', () => {
+  const nx=19, ny=8, nz=5;
+  const solids=[4,9,14].map(i=>({from:[i,0,0],to:[i+1,ny,nz]}));
+  const water=createFreeSurface({format:FREE_SURFACE_FORMAT,nx,ny,nz,cell:.015,slip:['+y','-y'],
+    wrap:['z'], open:['+x'], solids, liquid:{density:1000,viscosity:.001},
+    fill:Float64Array.from({length:nx*ny*nz},(_,i)=>Number(i%nx%5<3 && Math.floor(i/nx)%ny<6))});
+  const totals=()=>{
+    const rooms=[0,0,0,0];
+    water.fraction().forEach((value,i)=>{rooms[Math.floor((i%nx)/5)]+=value;});
+    return rooms;
+  };
+  const start=totals();
+  for (let i=0;i<10;i++) water.advance(.01);
+  const end=totals();
+  for (let i=0;i<3;i++) assert.ok(Math.abs(end[i]-start[i])<1e-9);
+  assert.ok(end[3]<start[3]);
+  water.dispose();
+});

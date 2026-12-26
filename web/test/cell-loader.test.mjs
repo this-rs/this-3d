@@ -162,19 +162,25 @@ test('the main thread does other things meanwhile',async t=>{
     equal(localReads-before,1-workers,'a worker must not call the local reader');
     loader.close();
   }
-  const busy=async workers=>{
+  const loaders=[0,1].map(workers=>{
     const loader=createCellLoader({urlOf:inFolder(dir),workers});
-    // Its worker is there and warm.
-    await Promise.all(cells.slice(0,6).map(cell=>loader.load(cell,{heights:true,mesh:true})));
+    t.after(()=>loader.close());
+    return loader;
+  });
+  const run=loader=>Promise.all(cells.map(cell=>loader.load(cell,{heights:true,mesh:true})));
+  // Warm both file caches. Each pass still decodes and meshes all 24 tiles.
+  for(const loader of loaders)await run(loader);
+  // An isolated scheduling pause can dominate a short event loop reading.
+  // Alternate which loader runs first and compare their median busy times.
+  const samples=[[],[]];
+  for(let pass=0;pass<5;pass++)for(const k of (pass%2?[1,0]:[0,1])){
     const before=performance.eventLoopUtilization();
-    await Promise.all(cells.map(cell=>loader.load(cell,{heights:true,mesh:true})));
-    const {active}=performance.eventLoopUtilization(before), {ms}=loader.stats();
-    loader.close();
-    return {active,work:ms.decode+ms.mesh};
-  };
-  const here=await busy(0), there=await busy(1);
-  t.diagnostic('24 tiles of 128 by 128 cells: the main thread is busy '+here.active.toFixed(1)+' ms without a worker, '+there.active.toFixed(1)+' ms with one');
-  ok(there.active<.5*here.active,JSON.stringify({here,there}));
+    await run(loaders[k]);
+    samples[k].push(performance.eventLoopUtilization(before).active);
+  }
+  const [here,there]=samples.map(times=>times.toSorted((a,b)=>a-b)[2]);
+  t.diagnostic('24 tiles of 128 by 128 cells: median main thread busy time '+here.toFixed(1)+' ms without a worker, '+there.toFixed(1)+' ms with one');
+  ok(there<.5*here,JSON.stringify({samples,here,there}));
 });
 
 test('every array of an answer is handed over, none is copied',async()=>{

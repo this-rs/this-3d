@@ -463,12 +463,18 @@ export function bodiesOnLattice(options={}){
         const {out}=row, pushed=Math.max(0,row.pushed+row.weight*(row.least-slip[0]*out[0]-slip[1]*out[1]-slip[2]*out[2])), more=pushed-row.pushed;
         row.pushed=pushed;
         if(more!==0)give(row,out[0]*more,out[1]*more,out[2]*more);
-        if(!(friction>0)||!(pushed>0))continue;
+        if(!(friction>0))continue;
+        if(pushed===0){
+          // Release the tangential impulse if another row took the load.
+          if(more<0)give(row,-row.got[0],-row.got[1],-row.got[2]);
+          continue;
+        }
         speed(row);
         const along=slip[0]*out[0]+slip[1]*out[1]+slip[2]*out[2], sx=slip[0]-out[0]*along, sy=slip[1]-out[1]*along, sz=slip[2]-out[2]*along, fast=Math.sqrt(sx*sx+sy*sy+sz*sz);
-        if(fast<1e-12)continue;
+        // Static friction also has to fit a smaller normal force.
+        if(fast<1e-12&&more>=0)continue;
         // What it rubs with so far, and what would stop it, no more than friction holds.
-        const {got}=row, weight=1/(row.w+(row.own?light(row.own,row.r,[sx/fast,sy/fast,sz/fast]):0)), hx=got[0]-out[0]*pushed, hy=got[1]-out[1]*pushed, hz=got[2]-out[2]*pushed;
+        const {got}=row, weight=fast<1e-12?0:1/(row.w+(row.own?light(row.own,row.r,[sx/fast,sy/fast,sz/fast]):0)), hx=got[0]-out[0]*pushed, hy=got[1]-out[1]*pushed, hz=got[2]-out[2]*pushed;
         let nx=hx-weight*sx, ny=hy-weight*sy, nz=hz-weight*sz;
         const long=Math.sqrt(nx*nx+ny*ny+nz*nz), most=friction*pushed;
         if(long>most){const s=most/long;nx*=s;ny*=s;nz*=s;}

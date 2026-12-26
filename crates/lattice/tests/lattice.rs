@@ -3,8 +3,8 @@
 use this_3d_json::Value;
 use this_3d_lattice::{
     Air, Banks, Common, Config, Contact, Error, Figures, Input, Lattice, LatticeSide, Law,
-    LinkSpec, Network, Plane, PointSide, Quantity, Scheme, Side, Spec, Strut, View, rope, sheet,
-    stable_step,
+    LinkSpec, Network, Node, Plane, PointSide, Quantity, Scheme, Side, Spec, Strut, View, rope,
+    sheet, stable_step,
 };
 
 const G: f64 = 9.81;
@@ -318,4 +318,52 @@ fn what_is_refused_changes_nothing() {
     });
     assert!(alone.is_err());
     assert!(Spec::read(&Value::Null).is_err());
+}
+
+#[test]
+fn bead_contacts_follow_the_impulse_and_release_friction_when_unloaded() {
+    let bead = |x, y, vx, vy, pinned| Node {
+        mass: 1.,
+        position: [x, y, 0.],
+        velocity: [vx, vy, 0.],
+        pinned,
+    };
+    let spec = |nodes| Spec {
+        dt: 0.01,
+        gravity: [0.; 3],
+        verlet: true,
+        nodes,
+        links: vec![],
+        bends: vec![],
+        faces: vec![],
+        air: None,
+        contact: Some(Contact {
+            radius: 0.05,
+            friction: 0.5,
+        }),
+    };
+    let mut lattice = Lattice::new(spec(vec![
+        bead(0., 0., 0., 0., false),
+        bead(0.2, 0., 0., 0., false),
+    ]));
+    let input = Input {
+        impulses: vec![(0, [30., 0., 0.])],
+        ..Input::default()
+    };
+    assert_eq!(lattice.ahead(&input).unwrap(), [0.; 6]);
+    lattice.step(&input).unwrap();
+    let x = lattice.positions();
+    assert!((x[3] - x[0] - 0.1).abs() < 1e-14);
+    assert!((lattice.ledger().collided - 200.).abs() < 1e-12);
+    assert!(lattice.account().abs() < 1e-12);
+
+    let mut lattice = Lattice::new(spec(vec![
+        bead(0., 0., 10., 4., false),
+        bead(0.18, 0., 0., 0., false),
+        bead(0.1, 0.08, 0., 0., true),
+    ]));
+    let energy = lattice.account();
+    lattice.step(&Input::default()).unwrap();
+    assert_eq!(lattice.velocities()[3..6], [0.; 3]);
+    assert!((lattice.account() - energy).abs() < 1e-12);
 }

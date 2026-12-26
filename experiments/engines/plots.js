@@ -64,7 +64,7 @@ function overheard() {
  * Loads all, and says how long it was until what is seen first is whole. Then the walk, on the screen, `seconds` long; leaps to eight other
  * places, and how long it was until all was there that is seen from them; and frames as fast as they go, with two on the way.
  */
-export async function measurePlots({engine, webgpu, side, many, folder, width, height, seconds = 8, through = 200, shown = true, tune = {}, parts = false, rounds = 5}) {
+export async function measurePlots({engine, webgpu, side, many, folder, width, height, seconds = 8, through = 200, shown = true, tune = {}, parts = false, rounds = 5, settled = true, still = false}) {
   const canvas = Object.assign(document.createElement('canvas'), {width, height});
   document.body.replaceChildren(canvas);
   const pixels = webgpu && !shown ? aside(canvas) : null;
@@ -112,6 +112,8 @@ export async function measurePlots({engine, webgpu, side, many, folder, width, h
   if (engine === 'this-3d' && side) for (let k = 0; k < (shown ? 8 : 1); k++) jump = Math.max(jump, await settle(look((0.37 + 0.618 * (k + 1)) % 1)) - own.calm());
   const times = [];
   for (let round = 0; round < (shown ? rounds : 1); round++) {
+    // What a leap brings was looked at above: a walk begins where all is there.
+    if (settled) { own.freeze?.(false); await settle(look(0.2 + 0.1 * round)); own.freeze?.(still); }
     const way = [], started = performance.now();
     for (let k = 0; k < through; k++) {
       own.draw(look(0.2 + 0.1 * round + 0.0002 * k));

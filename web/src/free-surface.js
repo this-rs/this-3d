@@ -136,7 +136,7 @@ export function createFreeSurface(source,options={}){
     return Int32Array.from(list);
   }));
   // Cells of a block that are near the liquid look like what is beside them: the surface meets a wall at a right angle.
-  {
+  if(count<nx*ny*nz){
     const known=new Uint8Array(total), inside=c=>c>=0&&c<total;
     each(c=>{if(!solid[c])known[c]=1;});
     for(let layer=0;layer<EDGE;layer++){
@@ -155,19 +155,26 @@ export function createFreeSurface(source,options={}){
     }
   }
   // Rooms that nothing joins: where one has no way out, no volume can be brought into it.
-  const room=new Int32Array(total).fill(-1), rooms=[];
-  for(const first of cells){
-    if(room[first]>=0)continue;
-    const own=[first];room[first]=rooms.length;
-    for(let q=0;q<own.length;q++)for(const d of axes){
-      const c=own[q], s=stride[d];
-      for(const [face,next] of [[c,c-s],[c+s,c+s]]){
-        const other=wrapOf(next,d);
-        if(shareOf(face,d)>0&&other>=0&&!solid[other]&&room[other]<0){room[other]=rooms.length;own.push(other);}
+  const room=new Int32Array(total), rooms=[];
+  // Without blocked cells the whole box is connected, including any openings.
+  if(count===nx*ny*nz){
+    rooms.push({cells:count,vented:false});
+  }else{
+    room.fill(-1);
+    for(const first of cells){
+      if(room[first]>=0)continue;
+      const own=[first];room[first]=rooms.length;
+      for(let q=0;q<own.length;q++)for(const d of axes){
+        const c=own[q], s=stride[d];
+        for(const [face,next] of [[c,c-s],[c+s,c+s]]){
+          const other=wrapOf(next,d);
+          if(shareOf(face,d)>0&&other>=0&&!solid[other]&&room[other]<0){room[other]=rooms.length;own.push(other);}
+        }
       }
+      rooms.push({cells:own.length,vented:false});
     }
-    rooms.push({cells:own.length,vented:own.some(c=>vents.some(({cell})=>cell===c))});
   }
+  for(const {cell} of vents)rooms[room[cell]].vented=true;
   function placeOf(c){const x=c%wide[0], y=Math.floor(c/wide[0])%wide[1], z=Math.floor(c/(wide[0]*wide[1]));return [x-off[0],y-off[1],z-off[2]];}
   function wrapOf(c,d){const p=placeOf(c);if(p[d]>=0&&p[d]<size[d])return c;return wrapped[d]?c+(p[d]<0?size[d]:-size[d])*stride[d]:-1;}
   function shareOf(face,d){const p=placeOf(face);return p[d]===size[d]&&wrapped[d]?A[d][face-size[d]*stride[d]]:A[d][face];}
@@ -185,11 +192,15 @@ export function createFreeSurface(source,options={}){
       kind[c]=one?(two?BOTH:WALL):two?OTHER:FREE;
     }
     // At a side that is open to the room nothing rubs; nor at one that is smooth.
-    each((c,...place)=>{for(const axis of [e,d])for(const [end,side,o] of [[place[axis]===0,2*axis,c],[place[axis]===size[axis]-1,2*axis+1,c+stride[axis]]]){
-      if(!end||wrapped[axis])continue;
-      const loose=spec.open.includes(FREE_SIDES[side])||spec.smooth.includes(FREE_SIDES[side]);
-      if(loose)for(const more of [0,stride[axis===e?d:e]])kind[o+more]=NONE;
-    }});
+    for(const axis of [e,d])if(!wrapped[axis])for(const end of [0,1]){
+      const side=FREE_SIDES[2*axis+end];
+      if(!spec.open.includes(side)&&!spec.smooth.includes(side))continue;
+      const [a,b]=BESIDE[axis], start=at(0,0,0)+end*size[axis]*stride[axis], more=stride[axis===e?d:e];
+      for(let j=0;j<size[b];j++)for(let i=0;i<size[a];i++){
+        const o=start+i*stride[a]+j*stride[b];
+        kind[o]=kind[o+more]=NONE;
+      }
+    }
     if(spec.slip)for(let c=0;c<total;c++)if(kind[c]!==FREE)kind[c]=NONE;
     return kind;
   });
@@ -212,23 +223,27 @@ export function createFreeSurface(source,options={}){
   const alive=()=>{if(disposed)throw new Error('free surface is disposed');};
 
   // --- The frame: behind a wall is what is before it, seen in a mirror, and a speed into it the other way round.
-  function frame(values,into=-1){
+  // The interface looks four cells away. Velocities need two for the limited
+  // slope in transport and one for the viscosity stencil.
+  function frame(values,into=-1,layers=EDGE){
+    const beyond=Math.min(layers,EDGE-1); // The last normal face already occupies a layer.
     for(const d of axes){
       const s=stride[d], n=size[d], a=d===0?1:0, b=d===2?1:2, sa=a===0?1:wide[0], sb=b===1?wide[0]:wide[0]*wide[1], first=off[d]*s, last=first+(n-1)*s, round=wrapped[d];
       for(let y=0;y<wide[b];y++)for(let x=0;x<wide[a];x++){
         const base=x*sa+y*sb, low=base+first, high=base+last;
-        if(round)for(let t=1;t<=EDGE;t++){values[low-t*s]=values[high-(t-1)*s];values[high+t*s]=values[low+(t-1)*s];}
-        else if(into===d){for(let t=1;t<=EDGE;t++)values[low-t*s]=-values[low+t*s];for(let t=1;t<EDGE;t++)values[high+s+t*s]=-values[high+s-t*s];}
-        else for(let t=1;t<=EDGE;t++){values[low-t*s]=values[low+(t-1)*s];values[high+t*s]=values[high-(t-1)*s];}
+        if(round)for(let t=1;t<=layers;t++){values[low-t*s]=values[high-(t-1)*s];values[high+t*s]=values[low+(t-1)*s];}
+        else if(into===d){for(let t=1;t<=layers;t++)values[low-t*s]=-values[low+t*s];for(let t=1;t<=beyond;t++)values[high+s+t*s]=-values[high+s-t*s];}
+        else for(let t=1;t<=layers;t++){values[low-t*s]=values[low+(t-1)*s];values[high+t*s]=values[high-(t-1)*s];}
       }
     }
     // Beyond a side that is open, a speed goes on as it is.
-    if(into>=0)for(const {d,face,out} of vents)if(d===into)for(let t=1;t<EDGE;t++)values[face+out*t*stride[d]]=values[face];
+    if(into>=0)for(const {d,face,out} of vents)if(d===into)for(let t=1;t<=beyond;t++)values[face+out*t*stride[d]]=values[face];
   }
   // What comes in from the room has no speed: beyond an open side all is still.
   function still(values,into){
-    frame(values,into);
-    for(const {d,cell,face,out} of vents)for(let t=1;t<EDGE;t++)values[d===into?face+out*t*stride[d]:cell+out*t*stride[d]]=0;
+    const layers=2;
+    frame(values,into,layers);
+    for(const {d,cell,face,out} of vents)for(let t=1;t<=layers;t++)values[d===into?face+out*t*stride[d]:cell+out*t*stride[d]]=0;
   }
   // How much of each cell is liquid, seen from its neighbours: what is little under a ceiling does not hang there.
   function shown(values){
@@ -283,13 +298,14 @@ export function createFreeSurface(source,options={}){
   }
 
   // --- One step of `dt`: `V`, that starts from U, is what the speeds become; all goes with what goes through the faces.
-  const a=three(), F=three(), M=three(), B=three(), next=field(), spread=field(), slope=field(), passed=field(), full=new Uint8Array(total);
+  const a=three(), F=three(), M=three(), B=three(), spread=field(), slope=field(), passed=field(), full=new Uint8Array(total);
+  let next=field();
   // Faces that a law passes liquid through: which way is in, and how much is still to pass.
   let feeds=[];
   const clear=v=>v<0?0:v>1?1:v;
   function carry(V,dt,by,mid){
     for(let q=0;q<count;q++){const c=cells[q];full[c]=f[c]>.5?1:0;spread[c]=0;}
-    shown(f);
+    // The incoming fraction includes its frame, also when restored from first.
     // Each axis in its turn; as many times first as last.
     for(const d of TURNS[turn])if(d<dims){
       const s=stride[d], list=faces[d], speed=by[d], open=A[d], w=a[d], lit=F[d], mass=M[d];
@@ -309,33 +325,38 @@ export function createFreeSurface(source,options={}){
       pair(w,d);pair(lit,d);
       for(let q=0;q<list.length;q++){const c=list[q];mass[c]=airy*w[c]+heavy*lit[c];}
       for(const {d:e,face} of feeds)if(e===d)mass[face]=airy*w[face]+heavy*lit[face];
-      frame(mass,d);
+      frame(mass,d,1);
       for(let q=0;q<count;q++){
         const c=cells[q], gain=w[c+s]-w[c];
         next[c]=f[c]+((full[c]?gain:0)-(lit[c+s]-lit[c]));
         spread[c]+=gain;slope[c]=gain*(airy+(full[c]?heavy:0));
       }
-      shown(next);frame(slope);
+      shown(next);frame(slope,-1,1);
       for(const e of axes){
         const v=V[e], t=mid?mid[e]:v, z=stride[e], own=faces[e], seam=seams[e][d], along=e===d;
         still(v,e);
+        // Each face exchanges momentum through seams at these two offsets.
+        const offset=along?s:-z, low=along?-s:0, high=along?0:s;
         for(let q=0;q<seam.length;q++){
           // Through the middle of a cell, or between two faces that are beside each other.
-          const o=seam[q], other=along?o+s:o-z, m=(mass[o]+mass[other])/2;
+          const o=seam[q], other=o+offset, m=(mass[o]+mass[other])/2;
           if(m===0){passed[o]=0;continue;}
-          const move=Math.abs(w[o]+w[other])/2, before=along?o:o-s, up=m>0?before:before+s, lean=limited(t[up]-t[up-s],t[up+s]-t[up]);
+          const up=m>0?o-high:o-low, centre=t[up];
+          const lean=limited(centre-t[up-s],t[up+s]-centre);
           // As fast as it is half a step later, on a straight line through the one that it comes from; but where most of what
           // weighs there goes, no faster or slower than the little that stays can make up for.
           const goes=m>0?m:-m, stays=airy+heavy*(f[up]+f[up-z])/2-goes, part=stays<goes?(stays>0?stays/goes:0):1;
-          passed[o]=m*(v[up]+part*(t[up]-v[up]+(m>0?.5:-.5)*(mid?1:1-(move<1?move:1))*lean));
+          const move=mid?0:Math.abs(w[o]+w[other])/2;
+          passed[o]=m*(v[up]+part*(centre-v[up]+(m>0?.5:-.5)*(1-(move<1?move:1))*lean));
         }
         for(let q=0;q<own.length;q++){
           const c=own[q], was=airy+heavy*(f[c]+f[c-z])/2, now=airy+heavy*(next[c]+next[c-z])/2;
-          v[c]=(was*v[c]-(along?passed[c]-passed[c-s]:passed[c+s]-passed[c])+(slope[c]+slope[c-z])/2*t[c])/now;
+          v[c]=(was*v[c]-(passed[c+high]-passed[c+low])+(slope[c]+slope[c-z])/2*t[c])/now;
         }
       }
-      for(let q=0;q<count;q++){const c=cells[q];f[c]=next[c];}
-      shown(f);
+      // The new fraction already includes the wall and frame values from shown(next).
+      // Swap the fields only once all momentum components have read the old one.
+      const previous=f;f=next;next=previous;
     }
     // What the speeds did not quite balance would be liquid made or lost where all is liquid: the surface makes up for it.
     for(const own of rooms)own.owed=own.width=0;
@@ -499,29 +520,30 @@ export function createFreeSurface(source,options={}){
   // --- What liquid and gas rub with, over the whole step: (ρ − dt ∇·μ(∇ + ∇ᵀ)) V = ρ V*, by conjugate gradients.
   const mu=field(), rim=couples.map(()=>field()), weight=three(), left=three(), way=three(), pushed=three(), guide=three();
   function rubbed(V,out,share){
-    for(const e of axes){frame(V[e],e);const w=weight[e], v=V[e], o=out[e], list=faces[e];for(let q=0;q<list.length;q++){const c=list[q];o[c]=w[c]*v[c];}}
     for(const e of axes){
-      const v=V[e], o=out[e], s=stride[e], list=faces[e];
-      for(let q=0;q<list.length;q++){const c=list[q];o[c]-=2*share*(mu[c]*(v[c+s]-v[c])-mu[c-s]*(v[c]-v[c-s]));}
+      const v=V[e], o=out[e], s=stride[e], list=faces[e], w=weight[e];
+      frame(v,e,1);
+      for(let q=0;q<list.length;q++){const c=list[q];o[c]=w[c]*v[c]-2*share*(mu[c]*(v[c+s]-v[c])-mu[c-s]*(v[c]-v[c-s]));}
     }
-    couples.forEach(([e,d],n)=>{
-      const kind=meets[n], eta=rim[n], v=V[e], u=V[d], se=stride[e], sd=stride[d], mine=out[e], hers=out[d];
-      for(let q=0;q<faces[e].length;q++){
-        const c=faces[e][q], g=c+sd;let push=0;
+    for(let n=0;n<couples.length;n++){
+      const [e,d]=couples[n];
+      const along=faces[e], across=faces[d], kind=meets[n], eta=rim[n], v=V[e], u=V[d], se=stride[e], sd=stride[d], mine=out[e], hers=out[d];
+      for(let q=0;q<along.length;q++){
+        const c=along[q], g=c+sd;let push=0;
         // Before it along d, then after it: what the two directions do to each other, or what a wall holds back.
         const low=kind[c], high=kind[g];
         if(low===FREE)push-=eta[c]*(v[c]-v[c-sd]+u[c]-u[c-se]);else if(low===WALL||low===BOTH)push-=(mu[c]+mu[c-se])*v[c];
         if(high===FREE)push+=eta[g]*(v[g]-v[c]+u[g]-u[g-se]);else if(high===WALL||high===BOTH)push-=(mu[c]+mu[c-se])*v[c];
         mine[c]-=share*push;
       }
-      for(let q=0;q<faces[d].length;q++){
-        const c=faces[d][q], g=c+se;let push=0;
+      for(let q=0;q<across.length;q++){
+        const c=across[q], g=c+se;let push=0;
         const low=kind[c], high=kind[g];
         if(low===FREE)push-=eta[c]*(u[c]-u[c-se]+v[c]-v[c-sd]);else if(low===OTHER||low===BOTH)push-=(mu[c]+mu[c-sd])*u[c];
         if(high===FREE)push+=eta[g]*(u[g]-u[c]+v[g]-v[g-sd]);else if(high===OTHER||high===BOTH)push-=(mu[c]+mu[c-sd])*u[c];
         hers[c]-=share*push;
       }
-    });
+    }
   }
   function rub(V,dt){
     const thick=liquid.viscosity-gas.viscosity, share=dt/(h*h);
@@ -533,11 +555,21 @@ export function createFreeSurface(source,options={}){
       for(let q=0;q<list.length;q++){const c=list[q];w[c]=airy+heavy*(f[c]+f[c-s])/2;g[c]=w[c]+2*share*(mu[c]+mu[c-s]);}
     }
     // What each speed is held by itself with.
-    couples.forEach(([e,d],n)=>{
-      const kind=meets[n], eta=rim[n], se=stride[e], sd=stride[d];
-      for(let q=0;q<faces[e].length;q++){const c=faces[e][q], g=c+sd;guide[e][c]+=share*((kind[c]===FREE?eta[c]:kind[c]===WALL||kind[c]===BOTH?mu[c]+mu[c-se]:0)+(kind[g]===FREE?eta[g]:kind[g]===WALL||kind[g]===BOTH?mu[c]+mu[c-se]:0));}
-      for(let q=0;q<faces[d].length;q++){const c=faces[d][q], g=c+se;guide[d][c]+=share*((kind[c]===FREE?eta[c]:kind[c]===OTHER||kind[c]===BOTH?mu[c]+mu[c-sd]:0)+(kind[g]===FREE?eta[g]:kind[g]===OTHER||kind[g]===BOTH?mu[c]+mu[c-sd]:0));}
-    });
+    for(let n=0;n<couples.length;n++){
+      const [e,d]=couples[n];
+      const along=faces[e], across=faces[d], kind=meets[n], eta=rim[n], se=stride[e], sd=stride[d];
+      const ge=guide[e], gd=guide[d];
+      for(let q=0;q<along.length;q++){
+        const c=along[q], g=c+sd;
+        ge[c]+=share*((kind[c]===FREE?eta[c]:kind[c]===WALL||kind[c]===BOTH?mu[c]+mu[c-se]:0)+
+                      (kind[g]===FREE?eta[g]:kind[g]===WALL||kind[g]===BOTH?mu[c]+mu[c-se]:0));
+      }
+      for(let q=0;q<across.length;q++){
+        const c=across[q], g=c+se;
+        gd[c]+=share*((kind[c]===FREE?eta[c]:kind[c]===OTHER||kind[c]===BOTH?mu[c]+mu[c-sd]:0)+
+                      (kind[g]===FREE?eta[g]:kind[g]===OTHER||kind[g]===BOTH?mu[c]+mu[c-sd]:0));
+      }
+    }
     rubbed(V,pushed,share);
     let rho=0, first=0;
     for(const e of axes){const list=faces[e], r=left[e], w=weight[e], v=V[e], o=pushed[e], g=guide[e], y=way[e];for(let q=0;q<list.length;q++){const c=list[q];r[c]=w[c]*v[c]-o[c];y[c]=r[c]/g[c];rho+=r[c]*y[c];first+=w[c]*v[c]*v[c]*w[c]/g[c];}}
@@ -559,30 +591,38 @@ export function createFreeSurface(source,options={}){
   }
 
   // --- The pressure that lets no volume be made.
-  const ease=three(), pressure=createBoxPressure({size,dims,wide,stride,first:at(0,0,0),wrapped,cells});
+  const means=new Float64Array(rooms.length), ease=three(), pressure=createBoxPressure({size,dims,wide,stride,first:at(0,0,0),wrapped,cells});
   // `V` loses what makes volume, by the pressure `p` over a step of `dt`; for what is carried over `over` with it. `pulled`:
   // under what weighs, and not on the way only.
   function project(V,p,dt,{pulled=true,over=dt}={}){
     const {w:light,b}=pressure;
     for(const d of axes){
-      const s=stride[d], list=faces[d], w=light[d], e=ease[d];
+      const s=stride[d], list=faces[d], w=light[d], e=ease[d], open=A[d];
       for(let q=0;q<list.length;q++){const c=list[q];e[c]=1/(airy+heavy*(f[c]+f[c-s])/2);}
       // At a side that is open the room is half a cell away.
       for(const vent of vents)if(vent.d===d)e[vent.face]*=2;
-      for(let q=0;q<list.length;q++){const c=list[q];w[c]=A[d][c]*e[c];}
+      for(let q=0;q<list.length;q++){const c=list[q];w[c]=open[c]*e[c];}
       pair(w,d);pair(V[d],d);
     }
-    const scale=h/dt;
+    const scale=h/dt, bx=B[0], by=B[1], bz=B[2], x=V[0], y=V[1], z=V[2];
     for(let q=0;q<count;q++){
       const c=cells[q];
-      let gives=B[0][c+1]*V[0][c+1]-B[0][c]*V[0][c]+B[1][c+sy]*V[1][c+sy]-B[1][c]*V[1][c];
-      if(!flat)gives+=B[2][c+sz]*V[2][c+sz]-B[2][c]*V[2][c];
+      let gives=bx[c+1]*x[c+1]-bx[c]*x[c]+by[c+sy]*y[c+sy]-by[c]*y[c];
+      if(!flat)gives+=bz[c+sz]*z[c+sz]-bz[c]*z[c];
       b[c]=-gives*scale;
     }
     // A room without a way out can take no more than it gives; the rest is rounding.
-    for(let n=0;n<rooms.length;n++)if(!rooms[n].vented){
-      let mean=0;for(let q=0;q<count;q++){const c=cells[q];if(room[c]===n)mean+=b[c];}
-      mean/=rooms[n].cells;for(let q=0;q<count;q++){const c=cells[q];if(room[c]===n)b[c]-=mean;}
+    if(rooms.length===1){
+      if(!rooms[0].vented){
+        const mean=sum(b)/count;
+        for(let q=0;q<count;q++)b[cells[q]]-=mean;
+      }
+    }else{
+      // One sum per room in cell order, even when walls split the box into many rooms.
+      means.fill(0);
+      for(let q=0;q<count;q++){const c=cells[q];means[room[c]]+=b[c];}
+      for(let n=0;n<rooms.length;n++)if(!rooms[n].vented)means[n]/=rooms[n].cells;
+      for(let q=0;q<count;q++){const c=cells[q], r=room[c];if(!rooms[r].vented)b[c]-=means[r];}
     }
     for(const {cell,out,d,lies} of vents)p[cell+out*stride[d]]=pulled?-heavy*f[cell]*lies:0;
     // As much of a cell as may be made or lost in this step.
@@ -597,11 +637,16 @@ export function createFreeSurface(source,options={}){
 
   // --- How long a step may be: nothing crosses more than a part of a cell, no wave of a cell's length outruns it.
   const fall=Math.max(...gravity.map(Math.abs)), rest=Math.min(fall>0?.5*Math.sqrt(h/fall):Infinity,tension>0?Math.sqrt((liquid.density+gas.density)*h*h*h/(4*Math.PI*tension)):Infinity);
+  function span(b,u,c,s){
+    const v=Math.abs(b[c]*u[c]), w=Math.abs(b[c+s]*u[c+s]);
+    return v>w?v:w;
+  }
   function longest(){
     let most=0;
     for(let q=0;q<count;q++){
-      const c=cells[q];let all=0;
-      for(const d of axes){const s=stride[d], v=Math.abs(B[d][c]*U[d][c]), w=Math.abs(B[d][c+s]*U[d][c+s]);all+=v>w?v:w;}
+      const c=cells[q];
+      let all=span(B[0],U[0],c,1)+span(B[1],U[1],c,sy);
+      if(!flat)all+=span(B[2],U[2],c,sz);
       if(all>most)most=all;
     }
     if(!Number.isFinite(most))fail('the speeds have no bound');
@@ -671,8 +716,20 @@ export function createFreeSurface(source,options={}){
     for(const own of list){own.rate=own.amount/seconds;B[own.d][own.face]=1;U[own.d][own.face]=own.into*own.rate/(h*h);}
     feeds=list;
   }
-  const kept=()=>({f:f.slice(),U:U.map(v=>v.slice()),drawn:drawn.map(v=>v.slice()),p:p.slice(),q:early.slice(),pace,turn,tick,time,told:{...told}});
-  function put(state){f.set(state.f);p.set(state.p);early.set(state.q);U.forEach((v,d)=>v.set(state.U[d]));drawn.forEach((v,d)=>v.set(state.drawn[d]));({pace,turn,tick,time}=state);Object.assign(told,state.told);}
+  // Reserve the rollback fields once. Keep them out of reach while a step is in progress.
+  let spare=null;
+  function kept(){
+    const state=spare??{f:field(),U:axes.map(field),drawn:axes.map(field),p:field(),q:field()};
+    spare=null;
+    state.f.set(f);state.p.set(p);state.q.set(early);
+    for(const d of axes){state.U[d].set(U[d]);state.drawn[d].set(drawn[d]);}
+    return Object.assign(state,{pace,turn,tick,time,told:{...told}});
+  }
+  function put(state){
+    f.set(state.f);p.set(state.p);early.set(state.q);
+    for(const d of axes){U[d].set(state.U[d]);drawn[d].set(state.drawn[d]);}
+    ({pace,turn,tick,time}=state);Object.assign(told,state.told);
+  }
   // Which cells the faces of the walls that can be asked for liquid reach: up to the first that is not full.
   let reached=null;
   function walk({side,d,cell},visit){const into=(side%2?-1:1)*stride[d];for(let t=0, c=cell;t<size[d]&&!solid[c];t++,c+=into){visit(c);if(f[c]<1-WISP)break;}}
@@ -721,7 +778,10 @@ export function createFreeSurface(source,options={}){
       told.came+=came;told.gone+=gone;tick++;time+=seconds;
       return {tick,time,...last,came,gone,out,...ledger()};
     }catch(error){put(before);shown(f);throw error;}
-    finally{for(const {d,face} of feeds)B[d][face]=U[d][face]=a[d][face]=F[d][face]=M[d][face]=0;feeds=[];reached=null;}
+    finally{
+      for(const {d,face} of feeds)B[d][face]=U[d][face]=a[d][face]=F[d][face]=M[d][face]=0;
+      feeds=[];reached=null;spare=before;
+    }
   }
   function ledger(){
     const held=sum(f)*volume;
@@ -828,7 +888,7 @@ export function createFreeSurface(source,options={}){
         fraction:all(f,cells),pressure:all(p,cells),early:all(early,cells),speed:axes.map(d=>all(U[d],faces[d])),drawn:axes.map(d=>all(drawn[d],faces[d]))};
     },
     restore(saved,restoreOptions={}){alive();only(restoreOptions,['checkpointMigration'],'restore options');restore(saved,restoreOptions.checkpointMigration);},
-    dispose(){disposed=true;},
+    dispose(){disposed=true;spare=null;},
   };
   function restore(saved,mode){
     only(saved,['format','producer','stateCodec','surface','tick','time','pace','turn','came','gone','slack','initial','fraction','pressure','early','speed','drawn'],'checkpoint');

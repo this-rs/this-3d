@@ -10,7 +10,9 @@ crate-type = ["rlib", "cdylib"]
 
 [dependencies]
 this-3d-cinematic = { path = "../cinematic" }
-glam = "0.33"
+# Cargo unifies glam features with Rapier in a workspace build. Enabling
+# glam/std here changes inertia axes and breaks exact Web/native rigid replay.
+glam = { version = "0.33", default-features = false, features = ["libm", "f64", "i32"] }
 serde_json = "1.0"
 sha2 = "0.11"
 png = "=0.18.1"

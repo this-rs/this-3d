@@ -50,5 +50,5 @@ export async function openStage(engine, {gpu = false, embeddedPictures = false} 
     try { return await browser.evaluate((name, list) => window.renderContract[name](...list), method, args); }
     catch (error) { throw new Error(`${engine}, asked to ${method}: ${error.message}`, {cause: error}); }
   };
-  return {call, version: browser.version, close};
+  return {call, evaluate: browser.evaluate, version: browser.version, close};
 }

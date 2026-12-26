@@ -75,7 +75,7 @@ test('a level that is not one, a witness of what is not there, and a consumer th
   throws(changed('grip', row => { row.levels = {node: 'verified'}; }), /a level for each/);
   throws(changed('grip', row => { row.levels.native = 'verified'; }), /native is verified and nothing shows it/);
   throws(changed('sessions', row => { row.levels.browser = 'untested'; }), /browser is untested and has a witness/);
-  throws(changed('incompressible-flow', row => { row.levels.native = 'untested'; row.witnesses = {}; }), /verified nowhere/);
+  throws(changed('incompressible-flow', row => { for (const backend of Object.keys(row.levels)) row.levels[backend] = 'untested'; row.witnesses = {}; }), /verified nowhere/);
   throws(changed('grip', row => { row.consumers = []; }), /nobody who installed the package uses it/);
   throws(changed('grip', row => { row.consumers = ['scripts/fixtures/consumers/country-consumer.mts']; }), /does not use it/);
 });

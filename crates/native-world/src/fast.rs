@@ -33,8 +33,8 @@ pub fn sweep(world: &mut PhysicsWorld, handle: RigidBodyHandle, again: bool) {
     if !body.is_dynamic() {
         return;
     }
-    let parts = body.colliders().to_vec();
-    let thin = parts
+    let thin = body
+        .colliders()
         .iter()
         .filter_map(|part| world.colliders.get(*part))
         .map(|collider| thin(collider.shape()))
@@ -57,7 +57,7 @@ pub fn sweep(world: &mut PhysicsWorld, handle: RigidBodyHandle, again: bool) {
         // end of its last step. One that has just become fast has them
         // recomputed now: rewriting the place of a collider on its body does
         // it, and the place itself does not change.
-        for part in parts {
+        for &part in world.bodies[handle].colliders() {
             let Some(collider) = world.colliders.get_mut(part) else {
                 continue;
             };
@@ -78,9 +78,10 @@ pub fn sweep_all(
     fresh: &mut Vec<RigidBodyHandle>,
     again: bool,
 ) {
-    let awake: Vec<_> = world.islands.active_bodies().collect();
+    // Keep scratch capacity for the next tick and preserve visitation order.
+    fresh.extend(world.islands.active_bodies());
     fields.start();
-    for handle in fresh.drain(..).chain(awake) {
+    for handle in fresh.drain(..) {
         // One added since the last step may be gone already.
         if world.bodies.get(handle).is_none() {
             continue;
