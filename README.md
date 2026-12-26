@@ -295,6 +295,14 @@ binding.apply(player.advanceTo(tick / 60));
 See the [format and host contract](docs/cinematics.md), `/examples/cinematic-sequencer/`
 and `node web/examples/cinematic.mjs`.
 
+The [rainy street example](web/examples/rainy-street/README.md) shows a
+single traffic timeline from the driver’s seat and from the curb. Run
+`npm --prefix web run rain:offline -- "$PWD/rainy-street.html"` after installing
+the web dependencies. Three.js renders the scene. The native
+`this_3d_liquid::windshield` module simulates the rain on the glass.
+Run `node scripts/check-windshield-parity.mjs` to compare both simulations
+at the precision of the data uploaded to the GPU.
+
 ## Inverse kinematics
 
 `@this-rs/3d/inverse-kinematics` and the `this-3d-kinematics` crate solve the
@@ -563,6 +571,43 @@ restore, keep the original authored options (including initial `depth` and
 `discharge`), and pass the retained state as `snapshot`. Prefer structured
 clone; for JSON, explicitly encode its water typed arrays as arrays and
 rehydrate them. See the [plate model and checkpoint notes](docs/hydrostatic-plate-1d.md).
+
+## Ocean studio
+
+The [ocean studio](web/examples/ocean-studio/index.html) shows a directional sea
+under three skies. Select **Vedette** to follow a motorboat and drag
+horizontally to orbit it. Choose **Arrêt progressif** to slow from 8 m/s
+to rest on calm water. At four seconds the boat stops. Watch the waves
+spread and the propeller wash drain. Rewind to replay the change or use
+**Vitesse** to set your own speed. **Crêtes** shows
+wind-driven waves. **Déferlement** marks foam production and **Écume**
+shows the patches left behind. Compare **Hauts-fonds** with **Fond** to see
+the same seabed through the water and exposed. **Sans brume** clears the haze.
+With dependencies installed in `web/`, run
+`npm --prefix web run ocean:offline -- "$PWD/ocean.html"` to create a standalone copy.
+
+Rust and JavaScript share the [swell model](docs/ocean.md), including
+particle motion, surface normals, compression, wind-driven foam and the
+steady wake profile. Both reconstruct free gravity waves, a trail of bubbles
+and local surface displacement from the boat's speed history. Use the
+[free-surface tank](docs/free-surface.md) for liquid impacts and splashes.
+
+## Combustion
+
+[The combustion model](docs/combustion.md) measures oxygen demand, dry fuel
+consumption, carbon dioxide, water vapour and energy from a finite stock of
+wood, charcoal, ethanol, methane, propane or paraffin. Rust
+(`this_3d::combustion`) and JavaScript (`@this-rs/3d/combustion`) use the same
+elemental balance. The dry delivery rate and air supply come from the caller.
+The [Three.js studio](web/examples/fire-studio/index.html) lets you compare
+loads, adjust air or moisture, rotate the view and export a CSV. In the wood
+scene, hot gas rises between split logs, the light follows the plume and
+the bed of embers sinks as the remaining charge shrinks.
+
+With dependencies installed in `web/`, run
+`npm --prefix web run fire:offline -- "$PWD/fire-studio.html"` to make a
+standalone file. The flame volume responds to power. Its appearance is
+illustrative, and the model does not simulate fire spread or smoke toxicity.
 
 ## Chimie
 

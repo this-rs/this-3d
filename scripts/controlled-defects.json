@@ -2,6 +2,26 @@
  "about": "Deliberate defects and the witness tests that must fail on each. Run with node scripts/check-controlled-defects.mjs.",
  "defects": [
   {
+   "id": "swell-ignores-the-bottom",
+   "issue": 14,
+   "why": "the spectrum uses deep-water dispersion even in the shallows",
+   "file": "web/presentation/swell.js",
+   "find": "const omega=root(9.81*k*depthFactor(k*depth));",
+   "replace": "const omega=root(9.81*k);",
+   "tests": ["test/swell.test.mjs"],
+   "fails": ["finite-depth modes disperse, respect the bottom and cannot overturn"]
+  },
+  {
+   "id": "wet-fuel-skips-drying",
+   "issue": 14,
+   "why": "the fire delivers all the fuel energy while the water in the charge evaporates for free",
+   "file": "web/presentation/combustion.js",
+   "find": "netJ:releasedJ-dryingJ",
+   "replace": "netJ:releasedJ",
+   "tests": ["test/combustion.test.mjs"],
+   "fails": ["limited air leaves wet wood in reserve and only the evaporated moisture consumes heat"]
+  },
+  {
    "id": "geo-cylinder-half-height-contract",
    "issue": 168,
    "why": "the contract takes a cylinder's height for its half height",
@@ -15775,8 +15795,8 @@
    "issue": 364,
    "why": "The tracer reads across the texture what goes along it.",
    "file": "crates/optics/src/texture.rs",
-   "find": "self.bytes[index(v) * SIZE + index(u)];",
-   "replace": "self.bytes[index(u) * SIZE + index(v)];",
+   "find": "return self.read(index(u, self.width), index(v, self.height));",
+   "replace": "return self.read(index(v, self.width), index(u, self.height));",
    "command": [
     "cargo",
     "test",
@@ -15795,8 +15815,8 @@
    "issue": 364,
    "why": "Beyond the edge of its tile a texture does not start again.",
    "file": "crates/optics/src/texture.rs",
-   "find": "((x - x.floor()) * SIZE as f64) as usize % SIZE;",
-   "replace": "(x.clamp(0., 1.) * SIZE as f64) as usize % SIZE;",
+   "find": "((x - x.floor()) * size as f64) as usize % size;",
+   "replace": "(x.clamp(0., 1.) * size as f64) as usize % size;",
    "command": [
     "cargo",
     "test",
@@ -26242,6 +26262,239 @@
    ],
    "fails": [
     "up_to_the_horizon_the_shadow_of_the_sun_is_what_many_rays_see"
+   ]
+  },
+  {
+   "id": "bitmap-mip-footprint-ignored",
+   "issue": 381,
+   "why": "A receding checkerboard always samples the base level regardless of the projected footprint.",
+   "file": "crates/optics/src/texture/mipmap.rs",
+   "find": "self.at(uv.x, uv.y, radii[0].max(radii[1]))",
+   "replace": "self.at(uv.x, uv.y, 1.)",
+   "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "cpu_primary_mip_"
+   ],
+   "fails": [
+    "cpu_primary_mip_renderer_checkerboard_at_real_camera_footprint"
+   ]
+  },
+  {
+   "id": "bitmap-mip-retained-budget-ignored",
+   "issue": 381,
+   "why": "The pyramid always gets the maximum allowed bytes even when the caller supplied a smaller budget.",
+   "file": "crates/optics/src/static_assets.rs",
+   "find": "MipPyramid::build(base, retained_mip_budget_bytes)?",
+   "replace": "MipPyramid::build(base, 64 * 1024 * 1024)?",
+   "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "cpu_primary_mip_"
+   ],
+   "fails": [
+    "cpu_primary_mip_npot_budget_refusals_and_transaction"
+   ]
+  },
+  {
+   "id": "emissive-hemisphere-missing-pi",
+   "issue": 383,
+   "why": "The cosine-weighted hemisphere estimator loses its inverse density factor of pi.",
+   "file": "crates/optics/src/trace.rs",
+   "find": "sum * (std::f64::consts::PI / f64::from(samples))",
+   "replace": "sum / f64::from(samples)",
+   "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "trace::emissive"
+   ],
+   "fails": [
+    "actual_renderer_textured_brdf_integral_and_legacy"
+   ]
+  },
+  {
+   "id": "emissive-half-cell-area",
+   "issue": 383,
+   "why": "The quadrature assigns half the physical area to each cell of a luminous rectangle.",
+   "file": "crates/optics/src/trace.rs",
+   "find": "let cell = area / f64::from(samples);",
+   "replace": "let cell = 0.5 * area / f64::from(samples);",
+   "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "trace::emissive"
+   ],
+   "fails": [
+    "actual_renderer_area_matches_dense_area_oracle_and_reduces_misses"
+   ]
+  },
+  {
+   "id": "emissive-budget-first-panel-only",
+   "issue": 383,
+   "why": "A second emitting panel costs no rays in the admission check.",
+   "file": "crates/optics/src/lib.rs",
+   "find": "* emitters.len() as u64;",
+   "replace": "* emitters.len().min(1) as u64;",
+   "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "trace::emissive"
+   ],
+   "fails": [
+    "real_visibility_budget_replay_and_refusal"
+   ]
+  },
+  {
+   "id": "bitmap-base-not-linear",
+   "issue": 381,
+   "why": "A colour byte is treated as linear, although the GLB gives sRGB.",
+   "file": "crates/optics/src/texture.rs",
+   "find": "Usage::Color => ((v + 0.055) / 1.055).powf(2.4),",
+   "replace": "Usage::Color => v,",
+   "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "bitmap_preserves_uv_channels"
+   ],
+   "fails": [
+    "bitmap_preserves_uv_channels_and_matches_four_constant_pbr_surfaces"
+   ]
+  },
+  {
+   "id": "bitmap-g-b-exchanged",
+   "issue": 381,
+   "why": "The material reads roughness from the metallic channel.",
+   "file": "crates/optics/src/scene_material.rs",
+   "find": "m.roughness *= read(t).0.y;",
+   "replace": "m.roughness *= read(t).0.z;",
+   "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "bitmap_pbr_uses_linear_g_b"
+   ],
+   "fails": [
+    "bitmap_pbr_uses_linear_g_b_and_signed_authored_tangent_frame"
+   ]
+  },
+  {
+   "id": "bitmap-tangent-sign-ignored",
+   "issue": 381,
+   "why": "The signed bitangent is drawn with the wrong orientation.",
+   "file": "crates/optics/src/mesh.rs",
+   "find": "(n.cross(t) * q[3]).try_normalize()?;",
+   "replace": "n.cross(t).try_normalize()?;",
+   "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "bitmap_pbr_uses_linear_g_b"
+   ],
+   "fails": [
+    "bitmap_pbr_uses_linear_g_b_and_signed_authored_tangent_frame"
+   ]
+  },
+  {
+   "id": "bitmap-atlas-page-forgotten",
+   "issue": 381,
+   "why": "The native atlas descriptor points a later image at the first page.",
+   "file": "crates/optics/src/gpu.rs",
+   "find": "(offset / page) as f64,",
+   "replace": "0.,",
+   "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--features",
+    "gpu",
+    "--lib",
+    "native_bitmap_atlas_preserves"
+   ],
+   "fails": [
+    "native_bitmap_atlas_preserves_rectangles_channels_and_cross_page_addresses"
+   ]
+  },
+  {
+   "id": "bitmap-refused-frame-erases-skin",
+   "issue": 381,
+   "why": "Failure to make a normal discards the whole sampled material.",
+   "file": "crates/optics/src/scene_material.rs",
+   "find": "bitmap().unwrap_or(smooth)",
+   "replace": "bitmap()?",
+   "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "bitmap_refused_frame_preserves"
+   ],
+   "fails": [
+    "bitmap_refused_frame_preserves_material_and_opaque_contact"
+   ]
+  },
+  {
+   "id": "bitmap-revision-budget-forgets-id",
+   "issue": 381,
+   "why": "A retained bitmap alias no longer counts against the documented per-ID budget.",
+   "file": "crates/optics/src/static_assets.rs",
+   "find": ".checked_add(entry.bitmap.as_ref().map_or(0, BitmapMaterial::pixels))",
+   "replace": ".checked_add(if known.is_some() { 0 } else { entry.bitmap.as_ref().map_or(0, BitmapMaterial::pixels) })",
+   "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "bitmap_catalogue_budget_counts_aliases"
+   ],
+   "fails": [
+    "bitmap_catalogue_budget_counts_aliases_even_when_revision_reuses_pixels"
    ]
   }
  ]

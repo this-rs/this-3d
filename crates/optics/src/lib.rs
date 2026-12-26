@@ -6,6 +6,8 @@ pub mod gpu;
 #[cfg(feature = "gpu")]
 mod scissor;
 pub use color::{ColorRenderer, render_json_with_samples};
+#[cfg(not(target_arch = "wasm32"))]
+pub use scene::{PreparedCpuHighDetailAssets, PreparedCpuMipAssets};
 pub use scene::{PreparedStaticAssets, StaticAsset};
 pub use this_3d_cinematic::{check_cinematic, validate_cinematic};
 mod air;
@@ -34,6 +36,22 @@ mod approved;
 
 use scene::Scene;
 use trace::Ray;
+
+// Internal admission probe on the exact primary sample; no secondary-path claim.
+type PrimaryCheck<'a> = dyn FnMut(&Scene, trace::Hit, [Ray; 2]) -> Result<(), String> + 'a;
+
+// Only one opt-in renderer path can be active. A mip catalogue cannot
+// accidentally enable emitter sampling or bypass its own admission checks.
+enum RenderPath<'a, 'b> {
+    Primary(Option<&'a mut PrimaryCheck<'b>>),
+    #[cfg(not(target_arch = "wasm32"))]
+    Mip(&'a texture::mipmap::MipPyramid),
+    Direct {
+        quality: u32,
+        area: bool,
+        max_secondary_rays: u64,
+    },
+}
 
 /// Raw, unfiltered primary-surface evidence, row-major from the top left.
 /// Linear RGB is the spatial sample average and can exceed one. Depth, IDs
@@ -280,7 +298,9 @@ impl Scene {
         height: u32,
         previous: Option<&Self>,
         samples: u32,
-    ) -> (Frame, Vec<f32>) {
+        mut check: Option<&mut PrimaryCheck<'_>>,
+        bindings: Option<&trace::PrimaryMipBindings<'_>>,
+    ) -> Result<(Frame, Vec<f32>), String> {
         let n = (width * height) as usize;
         let mut frame = Frame::empty(width, height);
         let mut history_mask = vec![0.; n];
@@ -288,6 +308,32 @@ impl Scene {
         let cy = f64::from(height) * 0.5;
         let view = self.view(width, height);
         let primary = |px, py| self.primary(px, py, view);
+        let mut sees = |ray: Ray, hit: Option<trace::Hit>, place: [u32; 3], px, py| {
+            let beside = || self.beside(px, py, [place[0], place[1]], view);
+            // Evaluate the same native neighbours at most once for this checked sample.
+            let mip = match (hit, bindings) {
+                (Some(h), Some(bindings)) => bindings.select(self, h)?,
+                _ => None,
+            };
+            if let Some(h) = hit.filter(|_| check.is_some() || mip.is_some()) {
+                let neighbours = beside();
+                if let Some(probe) = check.as_deref_mut() {
+                    probe(self, h, neighbours)?;
+                }
+                let primary = mip
+                    .map(|m| self.primary_mip_seen(h, ray.direction, neighbours, m))
+                    .transpose()?;
+                Ok::<_, String>(self.sees_with_primary_surface(
+                    ray,
+                    hit,
+                    place,
+                    || neighbours,
+                    primary,
+                ))
+            } else {
+                Ok(self.sees(ray, hit, place, beside))
+            }
+        };
         for y in 0..height {
             for x in 0..width {
                 let px = f64::from(x) + 0.5 - cx + self.aside[0];
@@ -303,15 +349,12 @@ impl Scene {
                         let (subray, _, subhit) = primary(px + dx, py + dy);
                         uniform &= hit.map(|h| h.object) == subhit.map(|h| h.object);
                         let place = [x, y, k as u32 + 1];
-                        sum += self.sees(subray, subhit, place, || {
-                            self.beside(px + dx, py + dy, [x, y], view)
-                        });
+                        sum += sees(subray, subhit, place, px + dx, py + dy)?;
                     }
                     frame.color[i] = (sum * 0.25).as_vec3().to_array();
                 }
                 if samples == 1 {
-                    let beside = || self.beside(px, py, [x, y], view);
-                    let light = self.sees(ray, hit, [x, y, 0], beside);
+                    let light = sees(ray, hit, [x, y, 0], px, py)?;
                     frame.color[i] = light.as_vec3().to_array();
                 }
                 let Some(hit) = hit else {
@@ -319,7 +362,11 @@ impl Scene {
                 };
                 // Secondary paths and mixed coverage do not track a single
                 // surface. Exclude these pixels from both halves of reprojection.
-                if uniform && self.crossed.none() && !self.relies(hit.object) {
+                if self.direct_emissive_samples == 0
+                    && uniform
+                    && self.crossed.none()
+                    && !self.relies(hit.object)
+                {
                     history_mask[i] = 1.;
                 }
                 frame.depth[i] = (hit.t * cosine) as f32;
@@ -346,7 +393,7 @@ impl Scene {
                 }
             }
         }
-        (frame, history_mask)
+        Ok((frame, history_mask))
     }
 }
 
@@ -509,6 +556,166 @@ impl Renderer {
         reset: bool,
         samples: u32,
     ) -> Result<Vec<u8>, String> {
+        self.render_with_primary_check(source, width, height, history_weight, reset, samples, None)
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "internal checked renderer entry, same parameters and one probe"
+    )]
+    fn render_with_primary_check(
+        &mut self,
+        source: &str,
+        width: u32,
+        height: u32,
+        history_weight: f32,
+        reset: bool,
+        samples: u32,
+        check: Option<&mut PrimaryCheck<'_>>,
+    ) -> Result<Vec<u8>, String> {
+        self.render_primary_impl(
+            source,
+            width,
+            height,
+            history_weight,
+            reset,
+            samples,
+            RenderPath::Primary(check),
+        )
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn render_with_primary_mip(
+        &mut self,
+        source: &str,
+        width: u32,
+        height: u32,
+        samples: u32,
+        mip: &texture::mipmap::MipPyramid,
+    ) -> Result<Vec<u8>, String> {
+        // A fresh prepared catalogue renderer is the only public caller.
+        self.render_primary_impl(
+            source,
+            width,
+            height,
+            0.,
+            true,
+            samples,
+            RenderPath::Mip(mip),
+        )
+    }
+
+    /// Native CPU direct illumination by visible emitting surfaces. Opt-in
+    /// only; zero selects the historical renderer, including on WASM.
+    /// `quality`: 32,64,128,256 or 512 hemisphere samples per colour sample.
+    /// `max_secondary_rays`: caller's worst-case additional nearest-hit budget,
+    /// at most 16,777,216 per frame. Nonzero quality never selects GPU/WASM.
+    /// Temporal reuse and post effects are not qualified for this mode.
+    pub fn render_with_direct_emissive(
+        &mut self,
+        source: &str,
+        width: u32,
+        height: u32,
+        samples: u32,
+        quality: u32,
+        max_secondary_rays: u64,
+    ) -> Result<Vec<u8>, String> {
+        self.render_direct_emissive_options(
+            source,
+            width,
+            height,
+            samples,
+            quality,
+            max_secondary_rays,
+            false,
+        )
+    }
+
+    /// Native CPU direct illumination by rectangular surface emitters.
+    /// Same receiving BRDF and renderer; area quadrature replaces hemisphere
+    /// sampling. Quality is the number of cells PER emitting rectangle per
+    /// colour sample. Other emitting shapes are refused, not silently lost.
+    pub fn render_with_direct_emissive_area(
+        &mut self,
+        source: &str,
+        width: u32,
+        height: u32,
+        samples: u32,
+        quality: u32,
+        max_secondary_rays: u64,
+    ) -> Result<Vec<u8>, String> {
+        self.render_direct_emissive_options(
+            source,
+            width,
+            height,
+            samples,
+            quality,
+            max_secondary_rays,
+            true,
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "explicit sampling mode and budget"
+    )]
+    fn render_direct_emissive_options(
+        &mut self,
+        source: &str,
+        width: u32,
+        height: u32,
+        samples: u32,
+        quality: u32,
+        max_secondary_rays: u64,
+        area: bool,
+    ) -> Result<Vec<u8>, String> {
+        validate_canvas(width, height)?;
+        if !matches!(samples, 1 | 4) {
+            return Err("samples must be 1 or 4".into());
+        }
+        if quality != 0 {
+            if cfg!(target_arch = "wasm32") {
+                return Err("direct emissive mode is native CPU only".into());
+            }
+            let cost =
+                u64::from(width) * u64::from(height) * u64::from(samples) * u64::from(quality);
+            if !(32..=512).contains(&quality)
+                || !quality.is_power_of_two()
+                || max_secondary_rays > 16_777_216
+                || (!area && cost > max_secondary_rays)
+            {
+                return Err("direct emissive quality/ray budget exceeded".into());
+            }
+        }
+        self.render_primary_impl(
+            source,
+            width,
+            height,
+            0.,
+            false,
+            samples,
+            RenderPath::Direct {
+                quality,
+                area: area && quality != 0,
+                max_secondary_rays,
+            },
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "same native renderer options and primary checks"
+    )]
+    fn render_primary_impl(
+        &mut self,
+        source: &str,
+        width: u32,
+        height: u32,
+        history_weight: f32,
+        reset: bool,
+        samples: u32,
+        path: RenderPath<'_, '_>,
+    ) -> Result<Vec<u8>, String> {
         validate_canvas(width, height)?;
         if !matches!(samples, 1 | 4) {
             return Err("samples must be 1 or 4".into());
@@ -517,12 +724,102 @@ impl Renderer {
             return Err("invalid history weight".into());
         }
         let mut scene = Scene::parse_with_assets(source, &mut self.meshes, self.assets.as_ref())?;
+        let (check, mip, direct_emissive_samples, direct_emissive_area, max_secondary_rays) =
+            match path {
+                RenderPath::Primary(check) => {
+                    (check, None::<&texture::mipmap::MipPyramid>, 0, false, 0)
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                RenderPath::Mip(mip) => (None, Some(mip), 0, false, 0),
+                RenderPath::Direct {
+                    quality,
+                    area,
+                    max_secondary_rays,
+                } => (None, None, quality, area, max_secondary_rays),
+            };
+        if direct_emissive_samples != 0 {
+            // Exclude paths for which the new BRDF integral would overlap
+            // an existing reflected/refracted secondary path or a coating.
+            // Opaque base/emissive textures keep the ordinary material path.
+            if !scene.unrendered.is_empty()
+                || scene.air.fog.is_some()
+                || !scene.effects.is_empty()
+                || scene.post.draws()
+                || scene.objects.iter().any(|o| {
+                    let m = &o.surface;
+                    m.transmit != 0.
+                        || m.opacity != 1.
+                        || m.metal != 0.
+                        || m.roughness < 0.25
+                        || m.skin.is_some_and(|k| {
+                            let skin = &scene.skins[usize::from(k)];
+                            skin.holed()
+                                || skin.fades()
+                                || skin.relief.is_some()
+                                || skin.metallic.is_some()
+                                || skin.roughness.is_some()
+                                || skin.layers.coat.is_some()
+                                || skin.layers.sheen.is_some()
+                        })
+                })
+            {
+                return Err("direct emissive mode requires opaque rough uncoated dielectric surfaces, no normal/roughness/metal textures, fog, effects or post".into());
+            }
+        }
+        if direct_emissive_area {
+            let emitters: Vec<usize> = scene
+                .objects
+                .iter()
+                .enumerate()
+                // Texture emission multiplies the base term; a zero base
+                // cannot create an emitter by itself.
+                .filter(|(_, o)| o.surface.emission != glam::DVec3::ZERO)
+                .map(|(i, _)| i)
+                .collect();
+            if emitters
+                .iter()
+                .any(|&i| scene.objects[i].shape != scene::Shape::Plane)
+            {
+                return Err("direct emissive area mode requires rectangular emitters".into());
+            }
+            let cost = u64::from(width)
+                * u64::from(height)
+                * u64::from(samples)
+                * u64::from(direct_emissive_samples)
+                * emitters.len() as u64;
+            if cost > max_secondary_rays {
+                return Err("direct emissive area total ray budget exceeded".into());
+            }
+            scene.direct_emissive_planes = Some(emitters);
+        }
+        // Switching quality invalidates old motion/colour history; while
+        // enabled, any moving external occluder can change any pixel.
+        let reset = reset
+            || self.scene.as_ref().is_some_and(|s| {
+                s.direct_emissive_samples != direct_emissive_samples
+                    || s.direct_emissive_planes.is_some() != direct_emissive_area
+            });
+        scene.direct_emissive_samples = direct_emissive_samples;
         scene.facets = self.facets.unwrap_or(scene.facets);
         scene.aside = self.aside;
-        if reset {
-            self.memory.clear();
+        let bindings = mip.map(|m| scene.admit_primary_mip(m)).transpose()?;
+        // Only a checked path can refuse within trace. Stage effects memory so
+        // that a rejected sample cannot partially commit a trail or reset.
+        let mut staged = (check.is_some() || mip.is_some()).then(|| {
+            if reset {
+                layers::Memory::default()
+            } else {
+                self.memory.clone()
+            }
+        });
+        if let Some(memory) = &mut staged {
+            scene.moment(self.seconds, memory);
+        } else {
+            if reset {
+                self.memory.clear();
+            }
+            scene.moment(self.seconds, &mut self.memory);
         }
-        scene.moment(self.seconds, &mut self.memory);
         let same_size = self
             .last
             .as_ref()
@@ -531,8 +828,12 @@ impl Renderer {
             .scene
             .as_ref()
             .filter(|s| !reset && same_size && self.last_samples == samples && scene.compatible(s));
-        let (frame, mask) = scene.trace(width, height, previous, samples);
+        let (frame, mask) =
+            scene.trace(width, height, previous, samples, check, bindings.as_ref())?;
         let resolved = self.history.resolve(&frame, history_weight, Some(&mask))?;
+        if let Some(memory) = staged {
+            self.memory = memory;
+        }
         self.last_samples = samples;
         let look = scene.air.look;
         let bytes = if scene.post.draws() {
@@ -550,3 +851,6 @@ impl Renderer {
         Ok(bytes)
     }
 }
+
+#[cfg(test)]
+mod primary_footprint_tests;

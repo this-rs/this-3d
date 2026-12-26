@@ -12,6 +12,14 @@ This file starts on 24 December 2026. What came before is told by the
 
 ### Added
 
+- **[Native primary-ray mipmaps](docs/bitmap-primary-mip.md)**. Opt into trilinear filtering with
+  `PreparedStaticAssets::prepare_cpu_primary_mip`. Several meshes can share one opaque base-colour PNG.
+  The caller sets separate limits for decoding the image and retaining its mip levels.
+- **[Bounded native bitmap optics](docs/bitmap-optics-pbr.md)** supports approved opaque static GLBs with base-colour, metallic/roughness and certified tangent-normal PNGs, explicit repeat filtering and native atlas packing. A CPU-only high-detail texture envelope is explicit, never the default. General GLB materials, mipmaps in these two profiles, high-detail GPU/WASM and same-asset Three parity remain unqualified.
+
+- **Direct light from emissive surfaces** on the native CPU. The Rust optics renderer
+  can sample the hemisphere or individual rectangular panels within a caller-supplied
+  ray budget. Existing calls keep their lighting. See the [limits and examples](docs/same-picture.md#direct-light-from-emissive-surfaces).
 - **The card of an asset** (`./assets`): `metadata(id)` says how large it is at rest, how long each of
   its clips lasts and how many bones carry it. A record may declare a `collider` and a `lod`;
   `placeAsset` gives the node and the body of an asset by its ID, `assetLevels` its levels by distance.
@@ -30,6 +38,12 @@ This file starts on 24 December 2026. What came before is told by the
 - **`boundMeshes`** (`./three`): meshes that bones carry, that take other shapes or that are turned inside
   something longer one way are drawn, shaded and found where they are. The nodes of a scene, the assets
   of a catalogue and the batches of `instanceScenery` have it by themselves.
+- **[Fire studio](docs/combustion.md)** measures the mass and energy of six metered fuels with
+  `./combustion` and `this_3d::combustion`. The Three.js view `./fire` renders the flame, sparks
+  and rising gas at the computed power.
+- **[Ocean studio](docs/ocean.md)** adds wind-driven waves, persistent foam and a motorboat
+  wake to `./ocean` for Three.js. The `./swell` and `this_3d::swell` models follow the water
+  displaced by the propeller and the waves that spread as the boat slows.
 - **Figures that move are edited** ([docs/moving-figure.md](docs/moving-figure.md)): `./figure-asset` takes a GLB
   with bones, shapes and clips apart, gives its surface to the editor and makes the same figure of what comes
   back. The editor keeps `shapes`, makes what a new point carries by the rule that makes its place, and
@@ -70,6 +84,12 @@ This file starts on 24 December 2026. What came before is told by the
 
 ### Fixed
 
+- Opaque textured GLB materials with a base map and a normal or metallic map
+  on the Three screen path use the same Schlick term and sRGB exponent as
+  the native tracer. Metals also reflect a flat background when no environment
+  map is active. The [comparison](docs/bitmap-optics-pbr.md#same-glb-in-rust-and-threejs)
+  covers eight assets from three angles. Reflections of neighbouring geometry
+  still require rays.
 - A figure whose clip took it away from where it was first drawn vanished from the picture, from the
   shadows and from what a pointer finds, as soon as that first place was out of sight.
 - A figure whose points are written in centimetres was framed a hundred times too far.

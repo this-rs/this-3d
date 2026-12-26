@@ -749,9 +749,27 @@
    "witnesses": {"node": [{"file": "web/test/optics-gpu.test.mjs", "name": "what it would draw otherwise is refused, and what it leaves out is told by its path"}], "browser": [{"file": "web/scripts/same-picture-browser.mjs", "name": "Same picture browser check: OK"}, {"file": "web/scripts/optics.cjs", "name": "Optics, Three.js + Rust/WASM OK"}], "native": [{"file": "crates/optics/tests/matter_reference.rs", "name": "fn lamps_shadows_gloss_and_metals_follow_the_law_worked_out_apart"}, {"file": "crates/optics/tests/color.rs", "name": "fn gpu_diagnostics_match_the_full_tracer"}], "leptos": [{"file": "crates/leptos/tests/browser.cjs", "name": "Leptos, every document by each of its ways to draw: OK"}]},
    "negative": ["tracer-fresnel-one-polarisation", "gpu-takes-a-clear-sheet"],
    "consumers": ["scripts/fixtures/consumers/visual-consumer.mts", "scripts/fixtures/consumers/headless-consumer.mts"],
-   "limits": "one lamp casts shadows; nothing that is diffuse lights its neighbour",
+   "limits": "one lamp casts shadows by default. Direct lighting from emissive surfaces requires the separate native CPU mode",
    "result": "one picture whatever draws it, within a byte",
    "doc": "hybrid-optics"},
+  {"id": "direct-emissive",
+   "axis": 15,
+   "entries": [],
+   "crates": ["this-3d-optics"],
+   "takes": "an opaque scene with emitting surfaces, a sample count and a secondary ray budget",
+   "gives": "direct illumination of rough dielectrics from visible emitters, sampled over the hemisphere or over rectangular panels",
+   "formats": [],
+   "stability": "bounded",
+   "levels": {"node": "absent", "browser": "absent", "native": "verified", "leptos": "absent"},
+   "witnesses": {"native": [
+    {"file": "crates/optics/src/emissive_integration_tests.rs", "name": "fn actual_renderer_textured_brdf_integral_and_legacy"},
+    {"file": "crates/optics/src/emissive_area_tests.rs", "name": "fn actual_renderer_area_matches_dense_area_oracle_and_reduces_misses"},
+    {"file": "crates/optics/src/emissive_area_tests.rs", "name": "fn real_visibility_budget_replay_and_refusal"}]},
+   "negative": ["emissive-hemisphere-missing-pi", "emissive-half-cell-area", "emissive-budget-first-panel-only"],
+   "consumers": [],
+   "limits": "native CPU only, up to 16,777,216 secondary rays per frame. Fixed sampling can produce bands in partial shadow. No indirect bounces",
+   "result": "At seven receiver positions, 64 samples over the panel give less than 0.0002 absolute error in linear red against dense integration of the same rectangle.",
+   "doc": "same-picture"},
   {"id": "clear-light",
    "axis": 15,
    "entries": ["./clear-bodies", "./caustics"],
@@ -872,6 +890,36 @@
    "limits": "one screen reader, on Linux",
    "result": "the reader says the names in the order of the page, in three browsers",
    "doc": "ui-anchors"},
+  {"id": "combustion",
+   "axis": 14,
+   "entries": ["./combustion", "./fire"],
+   "crates": ["this-3d"],
+   "takes": "fuel, moisture, a finite charge and metered flows of fuel and air",
+   "gives": "remaining mass, gases, drying losses and heat in Rust and JavaScript, and a Three.js flame driven by power",
+   "formats": [],
+   "stability": "experimental",
+   "levels": {"node": "verified", "browser": "isolated", "native": "verified", "leptos": "absent"},
+   "witnesses": {"node": [{"file": "web/test/combustion.test.mjs", "name": "limited air leaves wet wood in reserve and only the evaporated moisture consumes heat"}], "browser": [{"file": "web/scripts/fire-studio-browser.mjs", "name": "Fire studio OK"}], "native": [{"file": "tests/combustion.rs", "name": "fn one_mole_of_each_dry_fuel"}, {"file": "tests/combustion.rs", "name": "fn wet_wood_short_of_air_leaves_a_proportionally_wet_reserve"}]},
+   "negative": ["wet-fuel-skips-drying"],
+   "consumers": ["scripts/fixtures/consumers/capabilities-consumer.mts"],
+   "limits": "complete combustion of the consumed fraction, prescribed feed, illustrative flames and no spread",
+   "result": "six fuels with matched mass and energy balances at each step",
+   "doc": "combustion"},
+  {"id": "ocean",
+   "axis": 14,
+   "entries": ["./swell", "./ocean"],
+   "crates": ["this-3d"],
+   "takes": "wind, depth, time, a repeatable spectrum and a boat speed log",
+   "gives": "surface motion, normals, foam, hull wave and propeller wash in Rust and JavaScript, and a Three.js seascape",
+   "formats": [],
+   "stability": "experimental",
+   "levels": {"node": "verified", "browser": "isolated", "native": "verified", "leptos": "absent"},
+   "witnesses": {"node": [{"file": "web/test/swell.test.mjs", "name": "finite-depth modes disperse, respect the bottom and cannot overturn"}, {"file": "web/test/sea-release.test.mjs", "name": "each transverse Fourier mode follows deep-water dispersion after a stop"}], "browser": [{"file": "web/scripts/ocean-studio-browser.mjs", "name": "Ocean studio OK"}], "native": [{"file": "tests/swell.rs", "name": "fn frequency_obeys_dispersion_and_the_surface_stays_above_the_bottom"}, {"file": "tests/swell.rs", "name": "fn released_waves_preserve_the_change_of_elevation_then_propagate"}]},
+   "negative": ["swell-ignores-the-bottom"],
+   "consumers": ["scripts/fixtures/consumers/capabilities-consumer.mts"],
+   "limits": "parametric waves, straight tracks and one modelled hull, with no boat dynamics",
+   "result": "matching predicted surface motion and byte-identical wash and residual wave maps on the parity corpus",
+   "doc": "ocean"},
   {"id": "virtual-geometry",
    "axis": 15,
    "entries": ["./virtual-geometry"],
@@ -886,6 +934,90 @@
    "consumers": ["scripts/fixtures/consumers/virtual-geometry-consumer.mts"],
    "limits": "WebGPU; what stands still in itself, seen from its front; a colour for a matter, no picture; light does not go on from what it falls on; a file is loaded whole",
    "result": "a billion triangles in place, ten million of them unlike one another, at 60 pictures a second on an Apple M1",
-   "doc": "virtual-geometry"}
+   "doc": "virtual-geometry"},
+  {"id": "bitmap-primary-mip",
+   "axis": 6,
+   "entries": [],
+   "crates": ["this-3d-optics"],
+   "takes": "one approved opaque GLB with a repeating base-colour PNG and separate decode and storage limits",
+   "gives": "native RGBA8 pixels with trilinear filtering from the primary ray footprint, or a named refusal",
+   "formats": ["glTF 2.0"],
+   "stability": "bounded",
+   "levels": {"node": "absent", "browser": "absent", "native": "verified", "leptos": "absent"},
+   "witnesses": {"native": [
+    {"file": "crates/optics/src/primary_footprint_tests.rs", "name": "fn primary_footprint_from_actual_renderer_camera_and_mesh"},
+    {"file": "crates/optics/src/texture/mipmap.rs", "name": "fn mipmap_npot_levels_integrate_the_original_box"},
+    {"file": "crates/optics/src/static_assets.rs", "name": "fn cpu_primary_mip_renderer_checkerboard_at_real_camera_footprint"},
+    {"file": "crates/optics/src/static_assets.rs", "name": "fn cpu_primary_mip_multi_object_bindings_keep_real_mips_and_plain_shading"},
+    {"file": "crates/optics/src/static_assets.rs", "name": "fn cpu_primary_mip_npot_budget_refusals_and_transaction"}]},
+   "negative": ["bitmap-mip-footprint-ignored", "bitmap-mip-retained-budget-ignored"],
+   "consumers": [],
+   "limits": "native CPU only, one shared image up to 2048 per side, opaque matte geometry and primary rays only",
+   "result": "an 8 × 8 checkerboard gives 0.5 in linear light under two camera projections, and a 3 × 1 image keeps its mean of 1/3",
+   "doc": "bitmap-primary-mip"},
+  {
+    "id": "bitmap-optics-pbr",
+    "axis": 6,
+    "entries": [],
+    "crates": [
+      "this-3d-optics"
+    ],
+    "takes": "a host-approved static GLB with embedded PNGs, UV0 and certified authored tangents",
+    "gives": "bounded native PBR material sampling, native atlas packing, or a named refusal",
+    "formats": [
+      "glTF 2.0"
+    ],
+    "stability": "bounded",
+    "levels": {
+      "node": "untested",
+      "browser": "untested",
+      "native": "verified",
+      "leptos": "untested"
+    },
+    "witnesses": {
+      "native": [
+        {
+          "file": "crates/optics/src/static_assets.rs",
+          "name": "fn bitmap_preserves_uv_channels_and_matches_four_constant_pbr_surfaces"
+        },
+        {
+          "file": "crates/optics/src/static_assets.rs",
+          "name": "fn bitmap_pbr_uses_linear_g_b_and_signed_authored_tangent_frame"
+        },
+        {
+          "file": "crates/optics/src/static_assets.rs",
+          "name": "fn bitmap_refused_frame_preserves_material_and_opaque_contact"
+        },
+        {
+          "file": "crates/optics/src/static_assets.rs",
+          "name": "fn bitmap_catalogue_budget_counts_aliases_even_when_revision_reuses_pixels"
+        },
+        {
+          "file": "crates/optics/src/static_assets.rs",
+          "name": "fn native_cpu_high_detail_is_explicit_bounded_and_keeps_source_texels"
+        },
+        {
+          "file": "crates/optics/src/texture.rs",
+          "name": "fn bitmap_linear_repeat_filters_colour_in_linear_space_and_data_unchanged"
+        },
+        {
+          "file": "crates/optics/src/gpu.rs",
+          "name": "fn native_bitmap_atlas_preserves_rectangles_channels_and_cross_page_addresses"
+        }
+      ]
+    },
+    "negative": [
+      "bitmap-base-not-linear",
+      "bitmap-g-b-exchanged",
+      "bitmap-tangent-sign-ignored",
+      "bitmap-atlas-page-forgotten",
+      "bitmap-refused-frame-erases-skin",
+      "bitmap-revision-budget-forgets-id"
+    ],
+    "consumers": [],
+    "limits": "opaque single-slot PNG profile with a per-ID budget, no mipmaps in the standard or high-detail profile, high detail on CPU only, arbitrary GLB roles and same-asset Three parity unqualified",
+    "result": "Seven named native bitmap witnesses and six controlled defects held on #382 preview 34b38f7; the new tree must requalify them.",
+    "doc": "bitmap-optics-pbr"
+  }
  ]
 }
