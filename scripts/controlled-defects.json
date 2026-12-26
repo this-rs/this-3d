@@ -27694,8 +27694,8 @@
    "issue": 398,
    "why": "Light that goes on takes no colour from a picture.",
    "file": "crates/clusters/gpu/back.wgsl",
-   "find": "  if (told.z == 0u) {\n    return plain;\n  }",
-   "replace": "  if (told.z == 0u || view.count > 0u) {\n    return plain;\n  }",
+   "find": "  if (!PICTURES || told.z == 0u) {\n    return plain;\n  }",
+   "replace": "  if (!PICTURES || told.z == 0u || view.count > 0u) {\n    return plain;\n  }",
    "command": [
     "cargo",
     "test",
