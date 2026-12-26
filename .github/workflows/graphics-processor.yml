@@ -10,7 +10,7 @@ permissions:
 jobs:
   graphics-processor:
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -18,32 +18,15 @@ jobs:
           node-version: '24'
       - run: npm ci --ignore-scripts
         working-directory: web
-      - name: A hundred figures, on main and here, turn by turn
+      - name: A hundred figures, several variants in turn in one page
         run: |
           cargo run --release --locked --quiet -p this-3d-clusters --example figure -- experiments/engines/crowd
           cargo run --release --locked --quiet -p this-3d-clusters --example levels -- experiments/engines/crowd figure
-          (cd experiments/engines && npm ci --ignore-scripts)
           git fetch -q --depth=1 origin main
-          g="crates/clusters/gpu web/src/virtual-geometry-program.js"
-          for round in 1 2 3; do
-            for v in main tight peek; do
-              case $v in
-                main) git checkout -q FETCH_HEAD -- $g ;;
-                *) git checkout -q HEAD -- $g ;;
-              esac
-              if [ $v = peek ]; then
-                node -e '
-                  const fs = require("fs"), f = "crates/clusters/gpu/burn.wgsl";
-                  let t = fs.readFileSync(f, "utf8");
-                  for (const own of ["aside", "atlas"]) {
-                    const find = `atomicMax(&${own}[first + u32(x)], told);`;
-                    if (!t.includes(find)) throw new Error(find);
-                    t = t.replace(find, `if (atomicLoad(&${own}[first + u32(x)]) < told) { ${find} }`);
-                  }
-                  fs.writeFileSync(f, t);'
-                node web/scripts/virtual-geometry-frame.mjs
-              fi
-              echo "=== $round $v"
-              (cd experiments/engines && node crowd.mjs --gpu --only=this-3d --api=webgpu --rounds=3) | grep -v '^$' || echo "failed $v"
-            done
+          node experiments/engines/ab-make.mjs
+          cd experiments/engines
+          npm ci --ignore-scripts
+          for turn in 1 2 3; do
+            echo "=== $turn"
+            node ab.mjs --gpu --reps=20 --frames=60 | grep -v '^$' || echo failed
           done
