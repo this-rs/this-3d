@@ -8,7 +8,7 @@ import {createCoupledWorld, type CoupledDocument} from '@this-rs/3d/coupled-worl
 import {createDecisionScheduler} from '@this-rs/3d/decisions';
 import {createFluid3D} from '@this-rs/3d/fluid3d';
 import {beamResponse, beamSection} from '@this-rs/3d/structures';
-import {createOpticsRenderer} from '@this-rs/3d/optics';
+import {createOpticsRenderer, type OpticsOptions} from '@this-rs/3d/optics';
 import {createTerrainTiles, defaultReliefRecipe, terrainTileTransferList,
   type TerrainTile, type TerrainTileRequest} from '@this-rs/3d/terrain';
 import {createGrip} from '@this-rs/3d/grip';
@@ -60,6 +60,9 @@ await assert.rejects(createFluid3D(new Uint8Array(), {size:[4,4,4],spacing:1}), 
 }
 
 await assert.rejects(createOpticsRenderer(Uint8Array.of(0,1,2,3)));
+// The light of glowing surfaces is asked for by an option of a render, with the most rays that it may cost.
+const glow: OpticsOptions = {emissive: {quality: 64, maxSecondaryRays: 1_327_104, area: true}};
+assert.equal(glow.emissive?.quality, 64);
 await assert.rejects(createTerrainTiles(Uint8Array.of(0,1,2,3)));
 const tileRequest: TerrainTileRequest = {recipe: {...defaultReliefRecipe, seed: 7n, ridge: 0.5},
   x: -3, z: 5, cells: 128, cellSize: 2, lod: 1, heightOrder: 'column-major'};
