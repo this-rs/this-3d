@@ -18,7 +18,6 @@ const server = createServer(async (req, res) => {
 });
 await new Promise(ok => server.listen(0, '127.0.0.1', ok));
 const browser = await openEngine('blink', {gpu: true, width: 900, height: 700}), address = `http://127.0.0.1:${server.address().port}/`;
-await browser.goto(address + 'data/nothing');
 const asks = few ? {sizes: [[1280, 720, 1]], places: [0], hours: ['day', 'night'], frames: 60, picture: [1280, 720], looks: [{hour: 'day', place: 0}]}
   : {sizes: [[1280, 720, 1], [1920, 1080, 1], [2560, 1440, 0.6]], places: [0, 4, 6, 15], hours: ['day', 'dusk', 'night'], frames: 160, picture: [1920, 1080],
     looks: ['day', 'dusk', 'night'].flatMap(hour => [0, 6, 14, 28].map(place => ({hour, place}))).concat([{hour: 'day', place: 0, show: 1}, {hour: 'day', place: 0, show: 2}])};
