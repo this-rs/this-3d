@@ -75,7 +75,11 @@ for (let round = 0; round < rounds; round++) for (const engine of only) for (con
   reports.push(report);
   console.log(JSON.stringify({round, ...report}));
 }
-if (pictures) for (const engine of only) for (const webgpu of apis) if (engine !== 'this-3d' || webgpu) if (!await ask({engine, webgpu, look: 0.35})) failed++;
+if (pictures) for (const engine of only) for (const webgpu of apis) if (engine !== 'this-3d' || webgpu) {
+  const report = await ask({engine, webgpu, look: 0.35});
+  if (report) console.log(JSON.stringify(report));
+  else failed++;
+}
 const line = name => {
   const own = reports.filter(report => report.name === name), spread = key => { const all = own.map(report => report[key]).sort((a, b) => a - b); return all.length > 1 ? `${all[0]} to ${all.at(-1)}` : `${all[0]}`; };
   return `| ${name} | ${spread('perSecond')} | ${spread('main')} | ${spread('main95')} | ${spread('all')} | ${spread('none')} | ${spread('more')} |`;

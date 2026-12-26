@@ -82,9 +82,9 @@ export async function measureCrowd({engine, webgpu, folder, width, height, many 
   do { draw(0, 0); await own.done(); await next(); } while (!await own.ready?.() && performance.now() - began < 60_000);
   for (let k = 0; k < (shown ? 40 : 3); k++) { draw(0, k / 60); await own.done(); await next(); }
   if (from !== null) {
-    for (let k = 0; k < (shown ? 40 : 3); k++) { draw(from, 1); await own.done(); if (shown) await next(); }
+    for (let k = shown ? 39 : 2; k >= 0; k--) { draw(from, 1 - k / 60); await own.done(); if (shown) await next(); }
     if (pixels) await fetch(`/look/${engine}-webgpu`, {method: 'POST', body: await pixels()});
-    return {name: own.name, triangles: await own.triangles?.()};
+    return {name: own.name, triangles: await own.triangles?.(), told: await own.told?.()};
   }
   const gaps = [], main = [];
   let last = await next();

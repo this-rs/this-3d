@@ -26,6 +26,7 @@ export async function open(canvas, {figures, folder, rowsOf}, {shadow, steady = 
       device.queue.submit([encoder.finish()]);
     },
     done: () => device.queue.onSubmittedWorkDone(),
+    told: () => drawing.tell(),
     passes: drawing.passes,
     only: many => drawing.only(many),
     triangles: async () => (await drawing.tell()).triangles.reduce((a, b) => a + b, 0),
