@@ -112,9 +112,9 @@ fn main() {
             before: thing.get("before").map(numbers),
             scale: thing["scale"].as_f64().unwrap_or(1.) as f32,
             matter: thing["matter"].as_u64().unwrap_or(0) as u32,
+            bones: thing["bones"].as_u64().map(|k| k as u32),
         })
         .collect();
-    drawing.stand(&device, &queue, &things);
     let matters: Vec<Matter> = scene["matters"]
         .as_array()
         .map_or(&[][..], Vec::as_slice)
@@ -191,6 +191,13 @@ fn main() {
     for (k, view) in scene["views"].as_array().expect("views").iter().enumerate() {
         let share = view.get("share").and_then(Value::as_f64).unwrap_or(1.);
         drawing.resize(&device, width, height, share);
+        // Those that bend are held otherwise in each view.
+        let bones: Vec<[f32; 12]> = (view["bones"].as_array())
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .map(numbers)
+            .collect();
+        drawing.stand_so(&device, &queue, &things, &bones);
         let clip = numbers(&view["clip"]);
         let own = View {
             clip,

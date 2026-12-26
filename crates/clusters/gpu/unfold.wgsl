@@ -47,13 +47,14 @@ fn unfold(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_ind
   let mesh = mesh_of(things[thing].mesh);
   let source = mesh.clusters + 16u * cluster;
   let it = opened(mesh, thing, cluster);
-  let half = triple(source + 4u);
+  let box_ = box_of_cluster(it, mesh, source, false);
+  let half = box_.half;
   let wide = abs(turned(rows, vec3<f32>(half.x, 0.0, 0.0))) + abs(turned(rows, vec3<f32>(0.0, half.y, 0.0))) + abs(turned(rows, vec3<f32>(0.0, 0.0, half.z)));
   let size = max(2.001 * wide, vec3<f32>(1e-4));
-  let corner = put(rows, triple(source)) - 0.5 * size;
+  let corner = put(rows, box_.center) - 0.5 * size;
   if (there) {
     for (var v = local; v < vertices_of(it.how); v += 128u) {
-      spots[v] = round(clamp((put(rows, place_of(it, v) * mesh.step) - corner) / size, vec3<f32>(0.0), vec3<f32>(1.0)) * FINE_STEPS);
+      spots[v] = round(clamp((put(rows, carried(it, v) * mesh.step) - corner) / size, vec3<f32>(0.0), vec3<f32>(1.0)) * FINE_STEPS);
     }
   }
   workgroupBarrier();

@@ -1,8 +1,10 @@
 //! A surface out of a GLB: what stands in its scene, put where its nodes have it, as one. What cannot be told in clusters is
 //! refused by name, for a surface that is not what was drawn is worse than none.
 use crate::geometry::{P, cross};
-use crate::weld::Source;
+use crate::skin::{Bone, Skin};
+use crate::weld::{FACETS, Source};
 use serde_json::Value;
+use std::collections::HashMap;
 
 /// What a part of a surface is made of, by the factors that the file has of it.
 #[derive(Clone, Debug, PartialEq)]
@@ -50,6 +52,20 @@ pub struct Surface {
     pub pictures: Vec<crate::pictures::Picture>,
     /// Triangles that the file has shown from both sides: here they are seen from their front.
     pub two_sided: usize,
+    /// Of what bends, what carries each vertex, by the number that it has among `bones`; and poses that these take in its clips, and others
+    /// that are put together from parts of them, for how far a level is from it.
+    pub skins: Vec<Skin>,
+    pub bones: Vec<Carrier>,
+    pub poses: Vec<Vec<Bone>>,
+}
+/// A bone: a node of the file, and what brings a place of the surface at rest into its axes. Where the node stands, times that, is what it
+/// does with the surface.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Carrier {
+    pub node: usize,
+    pub name: String,
+    /// Column after column, as the file has matrices.
+    pub offset: [f32; 16],
 }
 impl Surface {
     pub fn source(&self) -> Source<'_> {
@@ -60,6 +76,8 @@ impl Surface {
             tangents: &self.tangents,
             triangles: &self.triangles,
             materials: &self.materials,
+            skins: &self.skins,
+            poses: &self.poses,
         }
     }
 }
@@ -71,10 +89,42 @@ const STILL: Matrix = [
 fn times(a: &Matrix, b: &Matrix) -> Matrix {
     std::array::from_fn(|k| (0..4).map(|i| a[4 * i + k % 4] * b[k / 4 * 4 + i]).sum())
 }
+/// What undoes a matrix whose last row says nothing; none if it leaves nothing to undo.
+fn undone(m: &Matrix) -> Option<Matrix> {
+    let at = |row: usize, column: usize| m[4 * (column % 3) + row % 3];
+    let over = |row: usize, column: usize| {
+        at(column + 1, row + 1) * at(column + 2, row + 2)
+            - at(column + 1, row + 2) * at(column + 2, row + 1)
+    };
+    let whole: f64 = (0..3).map(|k| at(0, k) * over(k, 0)).sum();
+    if whole == 0. || !whole.is_finite() {
+        return None;
+    }
+    let mut out = STILL;
+    for row in 0..3 {
+        for column in 0..3 {
+            out[4 * column + row] = over(row, column) / whole;
+        }
+    }
+    for row in 0..3 {
+        out[12 + row] = -(0..3).map(|k| out[4 * k + row] * m[12 + k]).sum::<f64>();
+    }
+    Some(out)
+}
 
 /// How deep nodes may hang from one another, and how many may stand in a scene.
 const DEEPEST: usize = 256;
 const MOST_NODES: usize = 1 << 20;
+
+/// A mesh that stands in the scene: which node has it, the bones that it hangs on, and where it is if there are none.
+struct Stands {
+    node: usize,
+    mesh: usize,
+    skin: Option<usize>,
+    place: Matrix,
+}
+/// Nodes, each with the one that it hangs from.
+type Tree = Vec<(usize, Option<usize>)>;
 
 struct File<'a> {
     json: Value,
@@ -93,6 +143,54 @@ fn numbers<const N: usize>(of: &Value, what: &str) -> Result<[f64; N], String> {
     let all: Option<Vec<f64>> = all.and_then(|all| all.iter().map(Value::as_f64).collect());
     let all = all.and_then(|all| all.try_into().ok());
     all.ok_or_else(|| format!("{what} is not {N} numbers"))
+}
+
+/// Where a node is by itself, as clips move it: how far it goes, how it turns and how large it is.
+#[derive(Clone, Copy, Debug)]
+struct Local {
+    to: [f64; 3],
+    turn: [f64; 4],
+    scale: [f64; 3],
+}
+impl Local {
+    fn of(node: &Value) -> Result<Self, String> {
+        let or = |name: &str, none: &[f64]| {
+            node.get(name)
+                .cloned()
+                .unwrap_or_else(|| Value::from(none.to_vec()))
+        };
+        Ok(Self {
+            turn: numbers(&or("rotation", &[0., 0., 0., 1.]), "a rotation")?,
+            scale: numbers(&or("scale", &[1.; 3]), "a scale")?,
+            to: numbers(&or("translation", &[0.; 3]), "a translation")?,
+        })
+    }
+    fn matrix(&self) -> Matrix {
+        let [x, y, z, w] = self.turn;
+        let turned = [
+            [
+                1. - 2. * (y * y + z * z),
+                2. * (x * y + z * w),
+                2. * (x * z - y * w),
+            ],
+            [
+                2. * (x * y - z * w),
+                1. - 2. * (x * x + z * z),
+                2. * (y * z + x * w),
+            ],
+            [
+                2. * (x * z + y * w),
+                2. * (y * z - x * w),
+                1. - 2. * (x * x + y * y),
+            ],
+        ];
+        std::array::from_fn(|k| match (k / 4, k % 4) {
+            (3, 3) => 1.,
+            (3, row) => self.to[row],
+            (_, 3) => 0.,
+            (column, row) => turned[column][row] * self.scale[column],
+        })
+    }
 }
 
 /// Numbers of a buffer, one, two or three for each of `many`.
@@ -199,6 +297,7 @@ impl<'a> File<'a> {
             "SCALAR" => 1,
             "VEC2" => 2,
             "VEC4" => 4,
+            "MAT4" => 16,
             _ => 3,
         };
         let kind = own["componentType"].as_u64().unwrap_or(0);
@@ -254,41 +353,11 @@ impl<'a> File<'a> {
         if let Some(matrix) = node.get("matrix") {
             return numbers::<16>(matrix, "a matrix");
         }
-        let or = |name: &str, none: &[f64]| {
-            node.get(name)
-                .cloned()
-                .unwrap_or_else(|| Value::from(none.to_vec()))
-        };
-        let [x, y, z, w] = numbers::<4>(&or("rotation", &[0., 0., 0., 1.]), "a rotation")?;
-        let scale = numbers::<3>(&or("scale", &[1.; 3]), "a scale")?;
-        let to = numbers::<3>(&or("translation", &[0.; 3]), "a translation")?;
-        let turned = [
-            [
-                1. - 2. * (y * y + z * z),
-                2. * (x * y + z * w),
-                2. * (x * z - y * w),
-            ],
-            [
-                2. * (x * y - z * w),
-                1. - 2. * (x * x + z * z),
-                2. * (y * z + x * w),
-            ],
-            [
-                2. * (x * z + y * w),
-                2. * (y * z - x * w),
-                1. - 2. * (x * x + y * y),
-            ],
-        ];
-        Ok(std::array::from_fn(|k| match (k / 4, k % 4) {
-            (3, 3) => 1.,
-            (3, row) => to[row],
-            (_, 3) => 0.,
-            (column, row) => turned[column][row] * scale[column],
-        }))
+        Ok(Local::of(node)?.matrix())
     }
 
-    /// Every mesh that stands in the scene, and where.
-    fn standing(&self) -> Result<Vec<(usize, Matrix)>, String> {
+    /// Every mesh that stands in the scene, and where; and the nodes of it, each after the one that it hangs from.
+    fn standing(&self) -> Result<(Vec<Stands>, Tree), String> {
         let nodes = list(&self.json, "nodes");
         let scene = self
             .json
@@ -299,10 +368,10 @@ impl<'a> File<'a> {
             .ok_or("it has no scene")?;
         let mut open = Vec::new();
         for root in list(scene, "nodes").iter().rev() {
-            open.push((index(root, "a node")?, STILL, 0));
+            open.push((index(root, "a node")?, STILL, 0, None));
         }
-        let (mut found, mut met) = (Vec::new(), 0);
-        while let Some((at, above, deep)) = open.pop() {
+        let (mut found, mut tree, mut met) = (Vec::new(), Vec::new(), 0);
+        while let Some((at, above, deep, from)) = open.pop() {
             let node = nodes
                 .get(at)
                 .ok_or_else(|| format!("node {at} is not there"))?;
@@ -311,19 +380,21 @@ impl<'a> File<'a> {
                 return Err("its nodes hang from one another without an end".into());
             }
             let here = times(&above, &Self::placed(node)?);
-            if node.get("skin").is_some() {
-                return Err(format!(
-                    "node {at} has bones: what bends is not told in clusters"
-                ));
-            }
+            tree.push((at, from));
             if let Some(mesh) = node.get("mesh") {
-                found.push((index(mesh, "a mesh")?, here));
+                found.push(Stands {
+                    node: at,
+                    mesh: index(mesh, "a mesh")?,
+                    skin: (node.get("skin"))
+                        .map_or(Ok(None), |of| index(of, "a skin").map(Some))?,
+                    place: here,
+                });
             }
             for child in list(node, "children").iter().rev() {
-                open.push((index(child, "a node")?, here, deep + 1));
+                open.push((index(child, "a node")?, here, deep + 1, Some(at)));
             }
         }
-        Ok(found)
+        Ok((found, tree))
     }
 
     fn matter(own: &Value) -> Matter {
@@ -551,8 +622,15 @@ mod dressed {
     }
 }
 
-/// The surface that stands in the scene of a GLB.
+/// The surface that stands in the scene of a GLB. A part of it that has no normals is seen in facets, as the format has it.
 pub fn read(bytes: &[u8]) -> Result<Surface, String> {
+    read_as(bytes, false)
+}
+/// The same, but what has no normals is lit as if it were round: a scan of many small triangles, say, that was not made to be seen in facets.
+pub fn read_smooth(bytes: &[u8]) -> Result<Surface, String> {
+    read_as(bytes, true)
+}
+fn read_as(bytes: &[u8], round: bool) -> Result<Surface, String> {
     let file = File::open(bytes)?;
     let mut out = Surface {
         matters: list(&file.json, "materials")
@@ -582,18 +660,26 @@ pub fn read(bytes: &[u8]) -> Result<Surface, String> {
         .map(|own| own["doubleSided"] == true)
         .collect();
     let (mut lit, mut dressed, mut turns) = (false, false, false);
-    let standing = file.standing()?;
+    let (standing, tree) = file.standing()?;
     let meshes = list(&file.json, "meshes");
-    for (mesh, place) in &standing {
-        let mesh = meshes
-            .get(*mesh)
-            .ok_or_else(|| format!("mesh {mesh} is not there"))?;
+    let mut frame = if standing.iter().any(|own| own.skin.is_some()) {
+        Some(Skeleton::new(&file, &tree)?)
+    } else {
+        None
+    };
+    for own in &standing {
+        let mesh =
+            (meshes.get(own.mesh)).ok_or_else(|| format!("mesh {} is not there", own.mesh))?;
+        let hung = match &mut frame {
+            None => None,
+            Some(frame) => Some(frame.hangs(&file, own)?),
+        };
+        let place = hung.as_ref().map_or(&own.place, |hung| &hung.place);
         for part in list(mesh, "primitives") {
             let own = &part["attributes"];
             if part.get("targets").is_some() {
                 return Err(
-                    "a mesh of it has other shapes to take: what bends is not told in clusters"
-                        .into(),
+                    "a mesh of it has other shapes to take, which is not told in clusters".into(),
                 );
             }
             if part.get("mode").is_some_and(|mode| *mode != 4) {
@@ -609,7 +695,8 @@ pub fn read(bytes: &[u8]) -> Result<Surface, String> {
                     at as u16
                 }
             };
-            lit |= own.get("NORMAL").is_some();
+            let facets = own.get("NORMAL").is_none() && !round;
+            lit |= own.get("NORMAL").is_some() || facets;
             dressed |= own.get("TEXCOORD_0").is_some();
             let first = out.positions.len();
             let places = file.held(&own["POSITION"], "VEC3")?;
@@ -675,7 +762,7 @@ pub fn read(bytes: &[u8]) -> Result<Surface, String> {
                 out.uvs.resize(out.positions.len(), [0.; 2]);
             }
             // A way along the surface goes with it. To which side its bumps go follows from its triangles.
-            if own.get("TANGENT").is_some() && own.get("TEXCOORD_0").is_some() {
+            if own.get("TANGENT").is_some() && own.get("TEXCOORD_0").is_some() && !facets {
                 let ways = file.held(&own["TANGENT"], "VEC4")?;
                 if ways.many != places.many {
                     return Err("there are not as many tangents as there are places".into());
@@ -709,14 +796,21 @@ pub fn read(bytes: &[u8]) -> Result<Surface, String> {
             if two_sided.get(usize::from(matter)) == Some(&true) {
                 out.two_sided += named.len() / 3;
             }
+            if let Some(hung) = &hung {
+                file.carried(own, hung, places.many, &mut out.skins)?;
+            }
             let from = first as u32;
             for corners in named.as_chunks::<3>().0 {
                 let [a, b, c] = [corners[0], corners[1], corners[2]].map(|v| from + v);
                 out.triangles
                     .push(if turned_over { [a, c, b] } else { [a, b, c] });
-                out.materials.push(matter);
+                // What bends has other normals in each pose.
+                let own = if facets && hung.is_some() { FACETS } else { 0 };
+                out.materials.push(matter | own);
             }
-            if own.get("NORMAL").is_none() {
+            if facets {
+                cut_apart(&mut out, first, named.len() / 3)?;
+            } else if own.get("NORMAL").is_none() {
                 smooth(&mut out, first, named.len() / 3);
             }
         }
@@ -734,10 +828,433 @@ pub fn read(bytes: &[u8]) -> Result<Surface, String> {
     if !turns {
         out.tangents.clear();
     }
-    if out.materials.contains(&plain) {
+    if out.materials.iter().any(|own| own & !FACETS == plain) {
         out.matters.push(Matter::default());
     }
+    if let Some(frame) = frame {
+        out.poses = frame.poses(&file, &tree, &out)?;
+        out.bones = frame.bones;
+    }
     Ok(out)
+}
+
+/// What of a surface that bends is known while it is read: where each node of it stands, and the bones that were met so far.
+struct Skeleton {
+    worlds: HashMap<usize, Matrix>,
+    bones: Vec<Carrier>,
+    named: HashMap<(usize, [u32; 16]), u16>,
+}
+/// What a mesh hangs on: the bones of it, in the order in which the file names them, and where it is put for its place at rest.
+struct Hangs {
+    bones: Vec<u16>,
+    skinned: bool,
+    place: Matrix,
+}
+impl Skeleton {
+    fn new(file: &File<'_>, tree: &Tree) -> Result<Self, String> {
+        let nodes = list(&file.json, "nodes");
+        let locals: Result<HashMap<usize, Matrix>, String> = (tree.iter())
+            .map(|&(at, _)| Ok((at, File::placed(&nodes[at])?)))
+            .collect();
+        Ok(Self {
+            worlds: worlds(tree, &locals?),
+            bones: Vec::new(),
+            named: HashMap::new(),
+        })
+    }
+    /// The number of a bone.
+    fn bone(&mut self, file: &File<'_>, node: usize, offset: &Matrix) -> Result<u16, String> {
+        let offset = offset.map(|x| x as f32);
+        let key = (node, offset.map(f32::to_bits));
+        if let Some(known) = self.named.get(&key) {
+            return Ok(*known);
+        }
+        let own = u16::try_from(self.bones.len()).map_err(|_| "it has too many bones")?;
+        let name = list(&file.json, "nodes")[node]["name"].as_str();
+        self.bones.push(Carrier {
+            node,
+            name: name.unwrap_or_default().to_owned(),
+            offset,
+        });
+        self.named.insert(key, own);
+        Ok(own)
+    }
+    fn hangs(&mut self, file: &File<'_>, own: &Stands) -> Result<Hangs, String> {
+        const FLAT: &str = "a node of it leaves nothing of what hangs from it";
+        let Some(skin) = own.skin else {
+            // What has no bones goes with its node.
+            let back = undone(&own.place).ok_or(FLAT)?;
+            return Ok(Hangs {
+                bones: vec![self.bone(file, own.node, &back)?],
+                skinned: false,
+                place: own.place,
+            });
+        };
+        let skin = list(&file.json, "skins").get(skin);
+        let skin =
+            skin.ok_or_else(|| format!("node {} hangs on bones that are not there", own.node))?;
+        let joints: Result<Vec<usize>, String> = (list(skin, "joints").iter())
+            .map(|of| index(of, "a joint"))
+            .collect();
+        let joints = joints?;
+        let binds = match skin.get("inverseBindMatrices") {
+            None => vec![STILL; joints.len()],
+            Some(of) => {
+                let held = file.held(of, "MAT4")?;
+                if held.many < joints.len() {
+                    return Err("there are not as many matrices as there are bones".into());
+                }
+                (0..joints.len()).map(|k| held.tuple(k)).collect()
+            }
+        };
+        let world = |joint: usize| {
+            (self.worlds.get(&joint))
+                .ok_or_else(|| format!("bone {joint} does not stand in the scene"))
+        };
+        // At rest it is as it was hung on its bones, and stands where the first of them has it: all of them do, if the scene is as it was then.
+        let (Some(&first), Some(bind)) = (joints.first(), binds.first()) else {
+            return Err("a mesh of it hangs on no bones".into());
+        };
+        let place = times(world(first)?, bind);
+        let back = undone(&place).ok_or(FLAT)?;
+        for &joint in &joints {
+            world(joint)?;
+        }
+        let bones: Result<Vec<u16>, String> = (joints.iter().zip(&binds))
+            .map(|(&joint, bind)| self.bone(file, joint, &times(bind, &back)))
+            .collect();
+        Ok(Hangs {
+            bones: bones?,
+            skinned: true,
+            place,
+        })
+    }
+
+    /// What the bones do with the surface where the nodes stand so.
+    fn pose(&self, worlds: &HashMap<usize, Matrix>) -> Vec<Bone> {
+        (self.bones.iter())
+            .map(|bone| {
+                let own = times(&worlds[&bone.node], &bone.offset.map(f64::from));
+                std::array::from_fn(|k| own[4 * (k % 4) + k / 4] as f32)
+            })
+            .collect()
+    }
+
+    /// Poses that it takes: those of its clips that differ the most, and others in which each node is as it is at some moment of any of
+    /// them, for whoever moves it otherwise. Of a file without clips, its nodes turned by chance.
+    fn poses(
+        &self,
+        file: &File<'_>,
+        tree: &Tree,
+        surface: &Surface,
+    ) -> Result<Vec<Vec<Bone>>, String> {
+        /// How many of each.
+        const EACH: usize = 12;
+        const MOMENTS: usize = 24;
+        let nodes = list(&file.json, "nodes");
+        let mut rest: HashMap<usize, Result<Local, Matrix>> = HashMap::new();
+        for &(at, _) in tree {
+            let own = match nodes[at].get("matrix") {
+                Some(own) => Err(numbers::<16>(own, "a matrix")?),
+                None => Ok(Local::of(&nodes[at])?),
+            };
+            rest.insert(at, own);
+        }
+        let matrix = |own: &Result<Local, Matrix>| match own {
+            Ok(own) => own.matrix(),
+            Err(own) => *own,
+        };
+        let still: HashMap<usize, Matrix> =
+            rest.iter().map(|(at, own)| (*at, matrix(own))).collect();
+        // Which nodes stand elsewhere, at each moment.
+        let mut moments: Vec<HashMap<usize, Local>> = Vec::new();
+        for clip in list(&file.json, "animations") {
+            let clip = file.clip(clip)?;
+            for k in 0..MOMENTS {
+                let at = clip.0 + (clip.1 - clip.0) * k as f64 / (MOMENTS - 1) as f64;
+                let mut own = HashMap::new();
+                for channel in &clip.2 {
+                    if let Some(Ok(local)) = rest.get(&channel.node) {
+                        channel.tell(at, own.entry(channel.node).or_insert(*local));
+                    }
+                }
+                moments.push(own);
+            }
+        }
+        let pose = |moved: &HashMap<usize, Local>| {
+            let mut locals = still.clone();
+            locals.extend(moved.iter().map(|(at, own)| (*at, own.matrix())));
+            self.pose(&worlds(tree, &locals))
+        };
+        // Where the middle is of what each bone carries: how far these go is how much two poses differ.
+        let mut spots = vec![([0_f64; 3], 0_f64); self.bones.len()];
+        for (skin, at) in surface.skins.iter().zip(&surface.positions) {
+            for (bone, weight) in skin.held() {
+                let spot = &mut spots[usize::from(bone)];
+                for (sum, x) in spot.0.iter_mut().zip(at) {
+                    *sum += f64::from(weight * x);
+                }
+                spot.1 += f64::from(weight);
+            }
+        }
+        let spots: Vec<Option<P>> = (spots.iter())
+            .map(|(sum, all)| (*all > 0.).then(|| sum.map(|x| (x / all) as f32)))
+            .collect();
+        let apart = |a: &[Bone], b: &[Bone]| {
+            (a.iter().zip(b).zip(&spots))
+                .filter_map(|((a, b), spot)| {
+                    let spot = (*spot)?;
+                    Some(crate::skin::apart(
+                        crate::skin::moved(a, spot),
+                        crate::skin::moved(b, spot),
+                    ))
+                })
+                .fold(0_f32, f32::max)
+        };
+        let mut left: Vec<Vec<Bone>> = moments.iter().map(&pose).collect();
+        let mut out: Vec<Vec<Bone>> = Vec::new();
+        let base = self.pose(&self.worlds);
+        let mut far: Vec<f32> = left.iter().map(|own| apart(own, &base)).collect();
+        while out.len() < EACH {
+            let Some(best) =
+                (0..left.len()).max_by(|&a, &b| far[a].total_cmp(&far[b]).then(b.cmp(&a)))
+            else {
+                break;
+            };
+            if far[best] == 0. {
+                break;
+            }
+            far.swap_remove(best);
+            let own = left.swap_remove(best);
+            for (far, other) in far.iter_mut().zip(&left) {
+                *far = far.min(apart(other, &own));
+            }
+            out.push(own);
+        }
+        // By chance, but always by the same.
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut chance = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 11) as f64 / (1_u64 << 53) as f64
+        };
+        let mut moving: Vec<usize> = moments.iter().flat_map(|own| own.keys().copied()).collect();
+        let turned = moving.is_empty();
+        if turned {
+            moving.extend(self.bones.iter().map(|bone| bone.node));
+        }
+        moving.sort_unstable();
+        moving.dedup();
+        for _ in 0..EACH {
+            let mut own = HashMap::new();
+            for &at in &moving {
+                if turned {
+                    // Up to two thirds of a right angle, about any axis.
+                    let Some(Ok(local)) = rest.get(&at) else {
+                        continue;
+                    };
+                    let axis = [0; 3].map(|_| 2. * chance() - 1.);
+                    let long = axis.iter().map(|x| x * x).sum::<f64>().sqrt().max(1e-6);
+                    let half = chance() * std::f64::consts::FRAC_PI_6;
+                    let [a, b, c] = axis.map(|x| x / long * half.sin());
+                    let (w, [x, y, z, s]) = (half.cos(), local.turn);
+                    let turn = [
+                        s * a + x * w + y * c - z * b,
+                        s * b - x * c + y * w + z * a,
+                        s * c + x * b - y * a + z * w,
+                        s * w - x * a - y * b - z * c,
+                    ];
+                    own.insert(at, Local { turn, ..*local });
+                } else {
+                    let k = (chance() * moments.len() as f64) as usize;
+                    if let Some(local) = moments[k.min(moments.len() - 1)].get(&at) {
+                        own.insert(at, *local);
+                    }
+                }
+            }
+            out.push(pose(&own));
+        }
+        Ok(out)
+    }
+}
+
+/// Where each node stands, by where it is from the one that it hangs from.
+fn worlds(tree: &Tree, locals: &HashMap<usize, Matrix>) -> HashMap<usize, Matrix> {
+    let mut out: HashMap<usize, Matrix> = HashMap::with_capacity(tree.len());
+    for (at, from) in tree {
+        let own = &locals[at];
+        let here = from.as_ref().map_or(*own, |from| times(&out[from], own));
+        out.insert(*at, here);
+    }
+    out
+}
+
+/// How one node goes, turns or grows in a clip: 0, 1 and 2.
+struct Channel<'a> {
+    node: usize,
+    what: u8,
+    times: Held<'a>,
+    values: Held<'a>,
+    /// Whether it leaps from one moment to the next, and how many values there are for each, of which that in the middle counts.
+    leaps: bool,
+    each: usize,
+}
+impl Channel<'_> {
+    fn tell(&self, at: f64, local: &mut Local) {
+        let many = self.times.many;
+        let time = |k: usize| self.times.number(k, 0);
+        let next = (0..many).find(|&k| time(k) > at).unwrap_or(many);
+        let (a, b) = (next.saturating_sub(1), next.min(many - 1));
+        let part = if a == b || self.leaps {
+            0.
+        } else {
+            ((at - time(a)) / (time(b) - time(a))).clamp(0., 1.)
+        };
+        let place = |k: usize| k * self.each + self.each / 2;
+        if self.what == 1 {
+            let (from, to): ([f64; 4], [f64; 4]) =
+                (self.values.tuple(place(a)), self.values.tuple(place(b)));
+            let along: f64 = (0..4).map(|k| from[k] * to[k]).sum();
+            let turn: [f64; 4] =
+                std::array::from_fn(|k| from[k] * (1. - part) + to[k] * part * along.signum());
+            let long = turn.iter().map(|x| x * x).sum::<f64>().sqrt();
+            if long > 0. {
+                local.turn = turn.map(|x| x / long);
+            }
+        } else {
+            let (from, to): ([f64; 3], [f64; 3]) =
+                (self.values.tuple(place(a)), self.values.tuple(place(b)));
+            let own = std::array::from_fn(|k| from[k] * (1. - part) + to[k] * part);
+            if self.what == 0 {
+                local.to = own;
+            } else {
+                local.scale = own;
+            }
+        }
+    }
+}
+impl<'a> File<'a> {
+    /// When a clip begins and ends, and what it moves.
+    fn clip(&self, clip: &Value) -> Result<(f64, f64, Vec<Channel<'a>>), String> {
+        let (mut from, mut to, mut channels) = (f64::INFINITY, f64::NEG_INFINITY, Vec::new());
+        for own in list(clip, "channels") {
+            let what = match own["target"]["path"].as_str() {
+                Some("translation") => 0,
+                Some("rotation") => 1,
+                Some("scale") => 2,
+                _ => continue,
+            };
+            let Some(node) = own["target"].get("node") else {
+                continue;
+            };
+            let sampler = list(clip, "samplers").get(index(&own["sampler"], "a sampler")?);
+            let sampler = sampler.ok_or("a sampler of a clip is not there")?;
+            let times = self.held(&sampler["input"], "SCALAR")?;
+            let values = self.held(&sampler["output"], if what == 1 { "VEC4" } else { "VEC3" })?;
+            let each = if sampler["interpolation"] == "CUBICSPLINE" {
+                3
+            } else {
+                1
+            };
+            if times.many == 0 || values.many < each * times.many {
+                return Err("a clip of it has not a value for each moment".into());
+            }
+            from = from.min(times.number(0, 0));
+            to = to.max(times.number(times.many - 1, 0));
+            channels.push(Channel {
+                node: index(node, "a node")?,
+                what,
+                leaps: sampler["interpolation"] == "STEP",
+                times,
+                values,
+                each,
+            });
+        }
+        if channels.is_empty() {
+            (from, to) = (0., 0.);
+        }
+        Ok((from, to, channels))
+    }
+
+    /// What carries each vertex of a part.
+    fn carried(
+        &self,
+        part: &Value,
+        hung: &Hangs,
+        many: usize,
+        out: &mut Vec<Skin>,
+    ) -> Result<(), String> {
+        if !hung.skinned || part.get("JOINTS_0").is_none() {
+            let own = Skin::new([(hung.bones[0], 1.)]);
+            out.extend(std::iter::repeat_n(own, many));
+            return Ok(());
+        }
+        let mut sets = Vec::new();
+        for set in 0..8 {
+            let (Some(joints), Some(weights)) = (
+                part.get(format!("JOINTS_{set}")),
+                part.get(format!("WEIGHTS_{set}")),
+            ) else {
+                break;
+            };
+            let (joints, weights) = (self.held(joints, "VEC4")?, self.held(weights, "VEC4")?);
+            if joints.many != many || weights.many != many {
+                return Err("there are not as many bones told as there are places".into());
+            }
+            sets.push((joints, weights));
+        }
+        for v in 0..many {
+            let mut held = Vec::with_capacity(4 * sets.len());
+            for (joints, weights) in &sets {
+                let (bones, weights): ([f64; 4], [f64; 4]) = (joints.tuple(v), weights.tuple(v));
+                for (bone, weight) in bones.iter().zip(weights) {
+                    if weight > 0. {
+                        let bone = hung.bones.get(*bone as usize);
+                        held.push((
+                            *bone.ok_or("a vertex hangs on a bone that is not there")?,
+                            weight as f32,
+                        ));
+                    }
+                }
+            }
+            out.push(Skin::new(held));
+        }
+        Ok(())
+    }
+}
+
+/// Gives each triangle of a part corners of its own, all of which look as it does.
+fn cut_apart(out: &mut Surface, first: usize, many: usize) -> Result<(), String> {
+    if first + 3 * many > u32::MAX as usize {
+        return Err("it has more vertices than there are numbers for".into());
+    }
+    let from = out.triangles.len() - many;
+    let corners = out.triangles[from..].as_flattened().to_vec();
+    fn each<T: Copy>(list: &mut Vec<T>, first: usize, corners: &[u32]) {
+        if list.len() > first {
+            let own: Vec<T> = corners.iter().map(|&v| list[v as usize]).collect();
+            list.truncate(first);
+            list.extend(own);
+        }
+    }
+    each(&mut out.positions, first, &corners);
+    each(&mut out.uvs, first, &corners);
+    each(&mut out.tangents, first, &corners);
+    each(&mut out.skins, first, &corners);
+    out.normals.truncate(first);
+    for (k, own) in out.triangles[from..].iter_mut().enumerate() {
+        *own = [0, 1, 2].map(|c| (first + 3 * k + c) as u32);
+        let [a, b, c] = own.map(|v| out.positions[v as usize]);
+        let n = cross(
+            [0, 1, 2].map(|k| b[k] - a[k]),
+            [0, 1, 2].map(|k| c[k] - a[k]),
+        );
+        let long = n.iter().map(|x| x * x).sum::<f32>().sqrt();
+        out.normals
+            .extend([n.map(|x| if long > 0. { x / long } else { 0. }); 3]);
+    }
+    Ok(())
 }
 
 /// Normals for a part that has none among others that do: the mean of its triangles around each vertex, by how large they are.

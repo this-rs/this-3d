@@ -23,7 +23,20 @@ struct Drawing {
 @group(1) @binding(1) var<storage, read> now: Count;
 @group(1) @binding(2) var<storage, read_write> drawing: Drawing;
 @group(1) @binding(3) var<storage, read_write> corners: array<u32>;
-@group(1) @binding(4) var<storage, read> fronts: array<mat3x4<f32>>;
+@group(1) @binding(4) var<storage, read_write> fronts: array<u32>;
+fn front_four(at: u32) -> vec4<u32> {
+  return vec4<u32>(fronts[4u * at], fronts[4u * at + 1u], fronts[4u * at + 2u], fronts[4u * at + 3u]);
+}
+// How many vertices that bones carry are drawn in this frame, and how many there is room for.
+struct Load {
+  groups: vec3<u32>,
+  many: atomic<u32>,
+  first: u32,
+  room: u32,
+  late: u32,
+  spare: u32,
+}
+@group(1) @binding(5) var<storage, read_write> load: Load;
 
 // How far a corner may be put off when it is drawn, in pixels: it goes to the nearest of a grid, and the coarsest that there is
 // has sixteen steps to a pixel.
@@ -51,17 +64,51 @@ var<workgroup> spots: array<vec3<f32>, 128>;
 var<workgroup> kept: atomic<u32>;
 var<workgroup> chosen: array<u32, 128>;
 var<workgroup> start: u32;
+var<workgroup> begins: u32;
+// That there was no room for the vertices of a cluster: then it is not drawn.
+const NOWHERE = 0xffffffffu;
 
 @compute @workgroup_size(64)
 fn sift(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) local: u32) {
   let index = group.y * 64u + group.x;
-  let there = index < min(now.many, now.room);
+  var there = index < min(now.many, now.room);
   let own = now.first + select(0u, index, there);
   let it = drawn[own];
+  if (BENDS) {
+    if (local == 0u && there && hangs(it)) {
+      let many = vertices_of(it.how);
+      let to = atomicAdd(&load.many, many);
+      begins = select(NOWHERE, to, to + many <= load.room);
+      fronts[4u * borne_table() + own] = begins;
+    }
+    there = there && workgroupUniformLoad(&begins) != NOWHERE;
+  }
   if (there) {
-    let front = fronts[it.thing];
-    for (var v = local; v < vertices_of(it.how); v += 64u) {
-      spots[v] = vec4<f32>(place_of(it, v), 1.0) * front;
+    let front = front_of(it.thing);
+    if (hangs(it)) {
+      let looks = looks_of(it);
+      let wide = select(1u, 2u, mesh_of(things[it.thing].mesh).uv_step > 0.0);
+      let to = 4u * borne_first() + 8u * begins;
+      for (var v = local; v < vertices_of(it.how); v += 64u) {
+        let at = vertex_of(it, v, things[it.thing].bones, unfolded(words[looks + v * wide]));
+        spots[v] = vec4<f32>(at.spot, 1.0) * front;
+        let spot = bitcast<vec3<u32>>(at.spot);
+        let was = bitcast<vec3<u32>>(at.was);
+        fronts[to + 8u * v] = spot.x;
+        fronts[to + 8u * v + 1u] = spot.y;
+        fronts[to + 8u * v + 2u] = spot.z;
+        fronts[to + 8u * v + 3u] = turned_in(at.out);
+        fronts[to + 8u * v + 4u] = was.x;
+        fronts[to + 8u * v + 5u] = was.y;
+        fronts[to + 8u * v + 6u] = was.z;
+        if ((it.how & LAID_SO) != 0u) {
+          fronts[to + 8u * v + 7u] = turned_in(way_carried(it, things[it.thing].bones, v));
+        }
+      }
+    } else {
+      for (var v = local; v < vertices_of(it.how); v += 64u) {
+        spots[v] = vec4<f32>(place_of(it, v), 1.0) * front;
+      }
     }
   }
   workgroupBarrier();

@@ -64,12 +64,12 @@ fn look(clip: mat4x4<f32>, rows: mat3x4<f32>, center: vec3<f32>, half: vec3<f32>
 }
 
 // What is seen of a box: behind what this frame has drawn, or, as long as it has drawn nothing, where the frame before had it.
-fn watch(thing: u32, center: vec3<f32>, half: vec3<f32>) -> u32 {
-  let seen = look(view.clip, things[thing].now, center, half, later.late == 1u);
+fn watch(thing: u32, now_: Box, then_: Box) -> u32 {
+  let seen = look(view.clip, things[thing].now, now_.center, now_.half, later.late == 1u);
   if (seen != IN || later.late == 1u || (view.flags & FAST) == 0u) {
     return seen;
   }
-  return select(IN, HIDDEN, look(view.before, things[thing].before, center, half, true) == HIDDEN);
+  return select(IN, HIDDEN, look(view.before, things[thing].before, then_.center, then_.half, true) == HIDDEN);
 }
 
 fn put_off(item: vec2<u32>, each: u32) {
@@ -93,7 +93,7 @@ fn stand(@builtin(global_invocation_id) id: vec3<u32>) {
     return;
   }
   let mesh = mesh_of(things[id.x].mesh);
-  let seen = watch(id.x, mesh.center, mesh.half);
+  let seen = watch(id.x, box_of(id.x, mesh, false), box_of(id.x, mesh, true));
   if (seen == OUT) {
     return;
   }
@@ -118,10 +118,9 @@ fn error_of(step: f32, told: u32) -> f32 {
 
 // Whether an error that is judged from a ball shows from here: whether it is more than a pixel.
 fn shows(thing: u32, at: u32, error: f32) -> bool {
-  let scale = things[thing].scale;
-  let center = put(things[thing].now, triple(at));
-  let far = max(distance(center, view.eye) - number(at + 3u) * scale, view.near);
-  return error * scale * view.focal > far;
+  let ball = ball_of(thing, at);
+  let far = max(distance(ball.xyz, view.eye) - ball.w, view.near);
+  return error * things[thing].scale * view.focal > far;
 }
 
 fn look_into(item: vec2<u32>, child: u32, alone: bool) {
@@ -132,7 +131,12 @@ fn look_into(item: vec2<u32>, child: u32, alone: bool) {
     return;
   }
   let what = words[at + 7u];
-  let seen = watch(item.x, triple(at), triple(at + 4u));
+  var seen = IN;
+  // Where a part of what bends is, only its clusters say.
+  if (things[item.x].bones == 0u) {
+    let own = Box(triple(at), triple(at + 4u));
+    seen = watch(item.x, own, own);
+  }
   if (seen == OUT) {
     return;
   }
@@ -179,11 +183,12 @@ fn choose(@builtin(global_invocation_id) id: vec3<u32>) {
       return;
     }
   }
-  let seen = watch(item.x, center, half);
+  let own = opened(mesh, item.x, item.y);
+  let seen = watch(item.x, box_of_cluster(own, mesh, at, false), box_of_cluster(own, mesh, at, true));
   if (seen == IN) {
     let to = atomicAdd(&next.many, 1u);
     if (to < next.room) {
-      drawn[next.first + to] = opened(mesh, item.x, item.y);
+      drawn[next.first + to] = own;
       if (to % CLUSTERS == 0u) {
         atomicAdd(&next.y, 1u);
       }

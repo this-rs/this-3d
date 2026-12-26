@@ -1,4 +1,5 @@
 import {measurePlots} from './plots.js';
+import {measureCrowd} from './crowd.js';
 import {measureRoom} from './room.js';
 import {chooser, lights, load, step} from './scene.js';
 import {aside, sorted} from './support.js';
@@ -75,4 +76,4 @@ export async function measure({engine, webgpu, whole = false, folder, width = 12
     through: round(through), alone: {middle: round(at(times, 0.5)), p95: round(at(times, 0.95))}, triangles: Math.round(triangles.reduce((a, b) => a + b, 0) / triangles.length),
     unique: data.field.unique, inPlace: data.field.inPlace};
 }
-globalThis.engines = {measure, measurePlots, measureRoom};
+globalThis.engines = {measure, measureCrowd, measurePlots, measureRoom};

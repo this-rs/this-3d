@@ -24389,28 +24389,6 @@
    ]
   },
   {
-   "id": "glb-bones-unsaid",
-   "issue": 390,
-   "why": "A mesh with bones is taken for one that stands still.",
-   "file": "crates/clusters/src/glb.rs",
-   "find": "if node.get(\"skin\").is_some() {",
-   "replace": "if node.get(\"skin\").is_some_and(|skin| skin.is_string()) {",
-   "command": [
-    "cargo",
-    "test",
-    "-q",
-    "--release",
-    "--locked",
-    "-p",
-    "this-3d-clusters",
-    "--test",
-    "glb"
-   ],
-   "fails": [
-    "what_cannot_be_told_in_clusters_is_refused_by_name"
-   ]
-  },
-  {
    "id": "glb-past-the-end",
    "issue": 390,
    "why": "An accessor that goes past the end of its view is read.",
@@ -24505,8 +24483,8 @@
    "issue": 390,
    "why": "What the frame before hid is looked for where things are now, by what was seen from there: a pyramid of another view.",
    "file": "crates/clusters/gpu/cull.wgsl",
-   "find": "return select(IN, HIDDEN, look(view.before, things[thing].before, center, half, true) == HIDDEN);",
-   "replace": "return look(view.before, things[thing].before, center, half, true);",
+   "find": "return select(IN, HIDDEN, look(view.before, things[thing].before, then_.center, then_.half, true) == HIDDEN);",
+   "replace": "return look(view.before, things[thing].before, then_.center, then_.half, true);",
    "command": [
     "cargo",
     "test",
@@ -24574,8 +24552,8 @@
    "issue": 390,
    "why": "An error may be of three pixels where one was asked for.",
    "file": "crates/clusters/gpu/cull.wgsl",
-   "find": "return error * scale * view.focal > far;",
-   "replace": "return error * scale * view.focal > far * 3.0;",
+   "find": "return error * things[thing].scale * view.focal > far;",
+   "replace": "return error * things[thing].scale * view.focal > far * 3.0;",
    "command": [
     "cargo",
     "test",
@@ -24814,7 +24792,7 @@
    "issue": 390,
    "why": "A file of another edition is drawn as if it were of this one.",
    "file": "web/src/virtual-geometry.js",
-   "find": "if (words[1] !== EDITION) fail(",
+   "find": "if (words[1] !== EDITION && words[1] !== EDITION_BENT) fail(",
    "replace": "if (words[1] < EDITION) fail(",
    "tests": [
     "test/virtual-geometry.test.mjs"
@@ -24828,7 +24806,7 @@
    "issue": 390,
    "why": "A file that lacks its end is taken for whole.",
    "file": "web/src/virtual-geometry.js",
-   "find": " || words.length !== geometry + long) fail(",
+   "find": " || words.length !== geometry + long + 6 * bones || bones && words[25] !== geometry + long) fail(",
    "replace": ") fail(",
    "tests": [
     "test/virtual-geometry.test.mjs"
@@ -24856,7 +24834,7 @@
    "issue": 391,
    "why": "A thing that moved leaves the shadow that it had where it stood before.",
    "file": "crates/clusters/gpu/pages.wgsl",
-   "find": "  stir_in(id.y, reach(sun, id.y, own.before, mesh.center, mesh.half));\n",
+   "find": "  stir_in(id.y, reach(sun, id.y, own.before, then_.center, then_.half), marks & ~IS_OVER);\n",
    "replace": "",
    "command": [
     "cargo",
@@ -24879,7 +24857,7 @@
    "issue": 391,
    "why": "Where a thing has come to stand it has no shadow.",
    "file": "crates/clusters/gpu/pages.wgsl",
-   "find": "  stir_in(id.y, reach(sun, id.y, own.now, mesh.center, mesh.half));\n",
+   "find": "  stir_in(id.y, reach(sun, id.y, own.now, now_.center, now_.half), marks);\n",
    "replace": "",
    "command": [
     "cargo",
@@ -24994,8 +24972,8 @@
    "issue": 391,
    "why": "Of a texel the last that was drawn is kept, and not the highest.",
    "file": "crates/clusters/gpu/burn.wgsl",
-   "find": "atomicMax(&atlas[page * TEXELS + u32(row) * WIDE + u32(x)], select(height_of(h), bitcast<u32>(h), (kind & 2u) != 0u));",
-   "replace": "atomicStore(&atlas[page * TEXELS + u32(row) * WIDE + u32(x)], select(height_of(h), bitcast<u32>(h), (kind & 2u) != 0u));",
+   "find": "      atomicMax(&atlas[first + u32(x)], told);",
+   "replace": "      atomicStore(&atlas[first + u32(x)], told);",
    "command": [
     "cargo",
     "test",
@@ -25316,8 +25294,8 @@
    "issue": 392,
    "why": "A thing that moves is looked for where it is, and not where it was.",
    "file": "crates/clusters/gpu/shade.wgsl",
-   "find": "let moved = gone(at.xy, view.before * vec4<f32>(put(things[it.thing].before, own), 1.0));",
-   "replace": "let moved = gone(at.xy, view.before * vec4<f32>(put(things[it.thing].now, own), 1.0));",
+   "find": "let moved = gone(at.xy, view.before * vec4<f32>(put(things[it.thing].before, was), 1.0));",
+   "replace": "let moved = gone(at.xy, view.before * vec4<f32>(put(things[it.thing].now, was), 1.0));",
    "command": [
     "cargo",
     "test",
@@ -25580,7 +25558,7 @@
    "issue": 391,
    "why": "A thing goes on, and the shadow that a lamp gave it stays where it was.",
    "file": "crates/clusters/gpu/pages.wgsl",
-   "find": "reach_of_lamp(lamp, face, level, own.before, mesh.center, mesh.half)",
+   "find": "reach_of_lamp(lamp, face, level, own.before, then_.center, then_.half)",
    "replace": "vec4<i32>(1, 1, 0, 0)",
    "command": [
     "cargo",
@@ -26005,8 +25983,8 @@
    "issue": 390,
    "why": "A page tells a thing without how much larger it is.",
    "file": "web/src/virtual-geometry.js",
-   "find": "f[25] = thing.scale ?? 1;",
-   "replace": "f[25] = 1;",
+   "find": "f[at + 25] = thing.scale ?? 1;",
+   "replace": "f[at + 25] = 1;",
    "command": [
     "node",
     "scripts/virtual-geometry-browser.mjs",
@@ -26022,8 +26000,8 @@
    "issue": 390,
    "why": "A page makes everything of the first matter.",
    "file": "web/src/virtual-geometry.js",
-   "find": "u[26] = thing.matter ?? 0;",
-   "replace": "u[26] = 0;",
+   "find": "u[at + 26] = thing.matter ?? 0;",
+   "replace": "u[at + 26] = 0;",
    "command": [
     "node",
     "scripts/virtual-geometry-browser.mjs",
@@ -27717,8 +27695,8 @@
    "issue": 398,
    "why": "Which way a picture goes at a vertex is not told, though the file says it.",
    "file": "crates/clusters/src/pack.rs",
-   "find": "            | (u32::from(laid) << 30),",
-   "replace": "            | (u32::from(false) << 30),",
+   "find": "            | (u32::from(laid) << 30)",
+   "replace": "            | (u32::from(false) << 30)",
    "command": [
     "cargo",
     "test",
@@ -28328,6 +28306,748 @@
    ],
    "fails": [
     "each component averages the two faces on its own staggered axis"
+   ]
+  },
+  {
+   "id": "bent-measured-at-rest",
+   "issue": 407,
+   "why": "How far a level is off is measured as the surface is at rest, and not in the poses that it takes.",
+   "file": "crates/clusters/src/simplify.rs",
+   "find": "                let stands = self.stands_in(k, under.spots[face], share, *new);\n                worst = worst.max(apart(stands, *at));",
+   "replace": "                let stands = self.stands_in(k, under.spots[face], share, *new);\n                worst = worst.max(0. * apart(stands, *at));",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "bent"
+   ],
+   "fails": [
+    "it_is_whole_in_every_pose_and_no_further_off_than_it_says"
+   ]
+  },
+  {
+   "id": "bent-hangs-on-the-one-before",
+   "issue": 407,
+   "why": "Where two vertices become one, that hangs on what carried the second of them, and not on both.",
+   "file": "crates/clusters/src/simplify.rs",
+   "find": "                self.skin[b] = skin;",
+   "replace": "                let _ = skin;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "bent"
+   ],
+   "fails": [
+    "it_is_whole_in_every_pose_and_no_further_off_than_it_says"
+   ]
+  },
+  {
+   "id": "bent-second-bone-forgotten",
+   "issue": 407,
+   "why": "Of the bones that carry a vertex only the first is looked at.",
+   "file": "crates/clusters/gpu/common.wgsl",
+   "find": "  if (share.y > 0.0) {",
+   "replace": "  if (share.y > 2.0) {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_bends_looks_as_the_tracer_sees_it_in_each_pose"
+   ],
+   "fails": [
+    "what_bends_looks_as_the_tracer_sees_it_in_each_pose"
+   ]
+  },
+  {
+   "id": "bent-normal-along-the-ways",
+   "issue": 407,
+   "why": "A normal goes with the ways along a surface, and not with the planes that it is across.",
+   "file": "crates/clusters/gpu/common.wgsl",
+   "find": "  return mat3x3<f32>(cross(y, z), cross(z, x), cross(x, y));",
+   "replace": "  return mat3x3<f32>(x, y, z);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_bends_looks_as_the_tracer_sees_it_in_each_pose"
+   ],
+   "fails": [
+    "what_bends_looks_as_the_tracer_sees_it_in_each_pose"
+   ]
+  },
+  {
+   "id": "bent-box-of-rest",
+   "issue": 407,
+   "why": "Where a cluster is, is told as if its bones had never moved: it is left out where it is seen.",
+   "file": "crates/clusters/gpu/common.wgsl",
+   "find": "    let center = vec4<f32>(triple(own + 1u), mesh.step) * rows;",
+   "replace": "    let center = triple(own + 1u);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "nothing_is_left_out_of_what_bends_that_is_seen"
+   ],
+   "fails": [
+    "nothing_is_left_out_of_what_bends_that_is_seen"
+   ]
+  },
+  {
+   "id": "bent-ball-of-each",
+   "issue": 407,
+   "why": "What bends is judged by where it was at rest: far from there it is told as if it were far away.",
+   "file": "crates/clusters/gpu/common.wgsl",
+   "find": "  if (base != 0u) {\n    return things[base].now[0];\n  }\n",
+   "replace": "",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "nothing_is_left_out_of_what_bends_that_is_seen"
+   ],
+   "fails": [
+    "nothing_is_left_out_of_what_bends_that_is_seen"
+   ]
+  },
+  {
+   "id": "bent-shadow-of-rest",
+   "issue": 407,
+   "why": "The shadow of what bends is that of it at rest.",
+   "file": "crates/clusters/gpu/burn.wgsl",
+   "find": "      spots[v] = vec4<f32>(carried(own, v), 1.0) * cast_.front;",
+   "replace": "      spots[v] = vec4<f32>(place_of(own, v), 1.0) * cast_.front;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_bends_is_in_the_light_as_what_was_made_so"
+   ],
+   "fails": [
+    "what_bends_is_in_the_light_as_what_was_made_so"
+   ]
+  },
+  {
+   "id": "bent-shadow-that-stays",
+   "issue": 407,
+   "why": "Bones may go elsewhere, and the shadow stays: only a thing that goes has its shadow drawn again.",
+   "file": "crates/clusters/gpu/pages.wgsl",
+   "find": " && (own.bones == 0u || things[own.bones].now[1].w == 0.0);",
+   "replace": ";",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_bends_where_it_stands_takes_its_shadow_along"
+   ],
+   "fails": [
+    "what_bends_where_it_stands_takes_its_shadow_along"
+   ]
+  },
+  {
+   "id": "bent-where-it-was-is-where-it-is",
+   "issue": 407,
+   "why": "A pixel is looked for in the frame before where its bones have it now.",
+   "file": "crates/clusters/gpu/common.wgsl",
+   "find": "vec4<f32>(place, 1.0) * carrying(it, vertex, base, true)",
+   "replace": "vec4<f32>(place, 1.0) * now_",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_bends_as_it_goes_by_leaves_nothing_behind"
+   ],
+   "fails": [
+    "what_bends_as_it_goes_by_leaves_nothing_behind"
+   ]
+  },
+  {
+   "id": "bent-light-of-rest",
+   "issue": 407,
+   "why": "Light that goes on meets what bends as it is at rest.",
+   "file": "crates/clusters/gpu/unfold.wgsl",
+   "find": "carried(it, v) * mesh.step",
+   "replace": "place_of(it, v) * mesh.step",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "light_goes_on_from_what_bends_and_to_it"
+   ],
+   "fails": [
+    "light_goes_on_from_what_bends_and_to_it"
+   ]
+  },
+  {
+   "id": "facets-made-round",
+   "issue": 407,
+   "why": "What a file has no normals for is made round, though nobody asked.",
+   "file": "crates/clusters/src/glb.rs",
+   "find": "            if facets {\n                cut_apart(",
+   "replace": "            if facets && turned_over {\n                cut_apart(",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "glb"
+   ],
+   "fails": [
+    "what_has_no_normals_is_seen_in_facets_unless_it_is_to_be_smooth"
+   ]
+  },
+  {
+   "id": "bent-moved-unheard",
+   "issue": 407,
+   "why": "The native host does not hear that bones moved: what they carry is taken to be at rest.",
+   "file": "crates/clusters-gpu/src/stood.rs",
+   "find": "            self.moved |= bent;\n",
+   "replace": "",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_bends_where_it_stands_takes_its_shadow_along"
+   ],
+   "fails": [
+    "what_bends_where_it_stands_takes_its_shadow_along"
+   ]
+  },
+  {
+   "id": "bent-page-moved-unheard",
+   "issue": 407,
+   "why": "A page does not say that bones moved: the shadow of what they carry stays.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "  f[to + 7] = moved ? 1 : 0;",
+   "replace": "  f[to + 7] = 0;",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "the bones of what bends are told behind all things, with where they were in the last frame, and with where all is that they carry"
+   ]
+  },
+  {
+   "id": "bent-page-in-metres",
+   "issue": 407,
+   "why": "A page tells how far a bone moves what it carries in metres, and the programs take it for steps of the grid.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "i % 4 === 3 ? bones[from + i] / step : bones[from + i]",
+   "replace": "bones[from + i]",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "the bones of what bends are told behind all things, with where they were in the last frame, and with where all is that they carry"
+   ]
+  },
+  {
+   "id": "bent-page-from-the-hip",
+   "issue": 407,
+   "why": "A page takes a bone to carry what is at the bone, and not what is at rest.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "a[r] * b[4 * c] + a[4 + r] * b[4 * c + 1] + a[8 + r] * b[4 * c + 2] + a[12 + r] * b[4 * c + 3]",
+   "replace": "(c < 3 ? a[4 * c + r] : a[12 + r]) + 0 * b[4 * c]",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "the bones of what bends are told behind all things, with where they were in the last frame, and with where all is that they carry"
+   ]
+  },
+  {
+   "id": "bent-page-never-at-rest",
+   "issue": 407,
+   "why": "In a page what came to rest is taken to be where it was before it did.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "    for (const head of bent) f[head * WORDS + 7] = f[head * WORDS + 19] = 0;\n",
+   "replace": "",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "the bones of what bends are told behind all things, with where they were in the last frame, and with where all is that they carry"
+   ]
+  },
+  {
+   "id": "facets-as-at-rest",
+   "issue": 407,
+   "why": "A facet of what bends faces where it did at rest.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "  if (borne_at != NOT_BORNE && (words[hanging(it, mesh)] >> 31u) != 0u) {",
+   "replace": "  if (borne_at == 0xfffffffeu) {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_is_seen_in_facets_is_so_in_each_pose"
+   ],
+   "fails": [
+    "what_is_seen_in_facets_is_so_in_each_pose"
+   ]
+  },
+  {
+   "id": "parted-not-drawn",
+   "issue": 407,
+   "why": "What moves is not drawn on the pages that are for that: it has no shadow until it rests.",
+   "file": "crates/clusters/gpu/cast.wgsl",
+   "find": "  return book.rest[thing] << 1u != 0u;",
+   "replace": "  return false && book.rest[thing] != 0u;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_goes_by_leaves_the_shadow_of_what_stands_alone"
+   ],
+   "fails": [
+    "what_goes_by_leaves_the_shadow_of_what_stands_alone"
+   ]
+  },
+  {
+   "id": "parted-what-stands-goes",
+   "issue": 407,
+   "why": "What moves takes the place of what stands behind it, and is not laid over it.",
+   "file": "crates/clusters/gpu/burn.wgsl",
+   "find": "    told = max(told, atomicExchange(&aside[(pages.parts[group.y] >> 16u) * TEXELS + at.y * WIDE + at.x], 0u));",
+   "replace": "    told = atomicExchange(&aside[(pages.parts[group.y] >> 16u) * TEXELS + at.y * WIDE + at.x], 0u);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_goes_by_leaves_the_shadow_of_what_stands_alone"
+   ],
+   "fails": [
+    "what_goes_by_leaves_the_shadow_of_what_stands_alone"
+   ]
+  },
+  {
+   "id": "parted-page-left-as-it-was",
+   "issue": 407,
+   "why": "What a page had on it that something moved over is still there for the next one that takes it.",
+   "file": "crates/clusters/gpu/burn.wgsl",
+   "find": "atomicExchange(&aside[(pages.parts[group.y] >> 16u) * TEXELS + at.y * WIDE + at.x], 0u)",
+   "replace": "atomicLoad(&aside[(pages.parts[group.y] >> 16u) * TEXELS + at.y * WIDE + at.x])",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_goes_by_leaves_the_shadow_of_what_stands_alone"
+   ],
+   "fails": [
+    "what_goes_by_leaves_the_shadow_of_what_stands_alone"
+   ]
+  },
+  {
+   "id": "parted-square-forgotten",
+   "issue": 407,
+   "why": "Of the squares that a triangle touches the last of each row is not told.",
+   "file": "crates/clusters/gpu/burn.wgsl",
+   "find": "  let row = (2u << high.x) - (1u << low.x);",
+   "replace": "  let row = max((1u << high.x) - (1u << low.x), 1u << low.x);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_goes_by_leaves_the_shadow_of_what_stands_alone"
+   ],
+   "fails": [
+    "what_goes_by_leaves_the_shadow_of_what_stands_alone"
+   ]
+  },
+  {
+   "id": "parted-leaves-a-trace",
+   "issue": 407,
+   "why": "Where something was a frame ago and is no longer, what stands there is not shown again.",
+   "file": "crates/clusters/gpu/burn.wgsl",
+   "find": "  if (!is_here && (atomicLoad(&aside[marks + 2u]) & bit) == 0u) {",
+   "replace": "  if (!is_here) {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_goes_by_leaves_the_shadow_of_what_stands_alone"
+   ],
+   "fails": [
+    "what_goes_by_leaves_the_shadow_of_what_stands_alone"
+   ]
+  },
+  {
+   "id": "parted-never-at-rest",
+   "issue": 407,
+   "why": "What came to rest is never taken to be one of those that stand.",
+   "file": "crates/clusters/gpu/pages.wgsl",
+   "find": "  let more = select(max(left, 1u) - 1u, REST, !stands(things[id.x]));",
+   "replace": "  let more = select(left, REST, !stands(things[id.x]));",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_goes_by_leaves_the_shadow_of_what_stands_alone"
+   ],
+   "fails": [
+    "what_goes_by_leaves_the_shadow_of_what_stands_alone"
+   ]
+  },
+  {
+   "id": "parted-told-when-nobody-looked",
+   "issue": 407,
+   "why": "A page that nobody looked at while something went over it is taken to be true when somebody does.",
+   "file": "crates/clusters/gpu/pages.wgsl",
+   "find": "      forget(own);\n      pages.owners[spot].level = 0u;\n      return;\n    }\n    var apart",
+   "replace": "      return;\n    }\n    var apart",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_goes_by_leaves_the_shadow_of_what_stands_alone"
+   ],
+   "fails": [
+    "what_goes_by_leaves_the_shadow_of_what_stands_alone"
+   ]
+  },
+  {
+   "id": "parted-that-never-has-its-turn",
+   "issue": 407,
+   "why": "Where there is no room for all that moves, what had none does not ask again.",
+   "file": "crates/clusters/gpu/pages.wgsl",
+   "find": "        pages.states[spot] = WAITS;\n",
+   "replace": "        pages.states[spot] = HAD;\n",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_goes_by_leaves_the_shadow_of_what_stands_alone"
+   ],
+   "fails": [
+    "what_goes_by_leaves_the_shadow_of_what_stands_alone"
+   ]
+  },
+  {
+   "id": "parted-from-the-start-in-a-page",
+   "issue": 407,
+   "why": "A page makes room for what moves though nothing ever does.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "  let calm = Infinity;",
+   "replace": "  let calm = 0;",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "what moves has its shadow apart from that of what stands, from when it begins until a while after it came to rest"
+   ]
+  },
+  {
+   "id": "parted-for-ever-in-a-page",
+   "issue": 407,
+   "why": "A page looks for what moves in every frame, however long ago the last did.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "    calm = moved ? 0 : calm + Number(full);",
+   "replace": "    calm = moved ? 0 : Math.min(calm + 1, 9);",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "what moves has its shadow apart from that of what stands, from when it begins until a while after it came to rest"
+   ]
+  },
+  {
+   "id": "borne-of-the-first-of-four",
+   "issue": 407,
+   "why": "Of four clusters that are told together where their vertices begin, all take those of the first.",
+   "file": "crates/clusters/gpu/borne.wgsl",
+   "find": "front_four(borne_table() + (who >> 2u))[who & 3u]",
+   "replace": "front_four(borne_table() + (who >> 2u))[0u]",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_bends_looks_as_the_tracer_sees_it_in_each_pose"
+   ],
+   "fails": [
+    "what_bends_looks_as_the_tracer_sees_it_in_each_pose"
+   ]
+  },
+  {
+   "id": "borne-where-it-is-now",
+   "issue": 407,
+   "why": "What bones carried in the frame before is told to be where they carry it now.",
+   "file": "crates/clusters/gpu/triangles.wgsl",
+   "find": "        let was = bitcast<vec3<u32>>(at.was);",
+   "replace": "        let was = bitcast<vec3<u32>>(at.spot);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_bends_as_it_goes_by_leaves_nothing_behind"
+   ],
+   "fails": [
+    "what_bends_as_it_goes_by_leaves_nothing_behind"
+   ]
+  },
+  {
+   "id": "borne-without-room-unheard",
+   "issue": 407,
+   "why": "That there was no room for all that bones carry is not told.",
+   "file": "crates/clusters/gpu/triangles.wgsl",
+   "find": "      let to = atomicAdd(&load.many, many);",
+   "replace": "      let to = atomicAdd(&load.many, select(0u, many, atomicLoad(&load.many) + many <= load.room));",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "nothing_is_left_out_of_what_bends_that_is_seen"
+   ],
+   "fails": [
+    "nothing_is_left_out_of_what_bends_that_is_seen"
+   ]
+  },
+  {
+   "id": "parted-where-it-was-forgotten",
+   "issue": 407,
+   "why": "Only where it is now is looked at of what begins to go: its shadow stays where it stood.",
+   "file": "crates/clusters/gpu/pages.wgsl",
+   "find": "  stir_in(id.y, reach(sun, id.y, own.before, then_.center, then_.half), marks & ~IS_OVER);\n",
+   "replace": "",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_goes_by_leaves_the_shadow_of_what_stands_alone"
+   ],
+   "fails": [
+    "what_goes_by_leaves_the_shadow_of_what_stands_alone"
+   ]
+  },
+  {
+   "id": "part-frame-counts-as-whole",
+   "issue": 407,
+   "why": "A frame that is cut short lets what has moved come to rest before any shadow has seen it move.",
+   "file": "crates/clusters-gpu/src/lib.rs",
+   "find": "let full = self.until >= list(&self.frame[\"passes\"]).len();",
+   "replace": "let full = true;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_moved_while_frames_were_cut_short_casts_its_shadow_where_it_is_now"
+   ],
+   "fails": [
+    "what_moved_while_frames_were_cut_short_casts_its_shadow_where_it_is_now"
+   ]
+  },
+  {
+   "id": "part-frame-forgets-lamps",
+   "issue": 407,
+   "why": "A frame that is cut short takes the lamps it was told of for those that the shadows have seen.",
+   "file": "crates/clusters-gpu/src/lib.rs",
+   "find": "if full {\n            if self.turned",
+   "replace": "if true {\n            if self.turned",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_moved_while_frames_were_cut_short_casts_its_shadow_where_it_is_now"
+   ],
+   "fails": [
+    "what_moved_while_frames_were_cut_short_casts_its_shadow_where_it_is_now"
+   ]
+  },
+  {
+   "id": "part-frame-forgets-that-all-is-another",
+   "issue": 407,
+   "why": "A frame that is cut short takes what is all another than before for seen, and the pages of before stay.",
+   "file": "crates/clusters-gpu/src/lib.rs",
+   "find": "if full {\n            self.fresh = false;",
+   "replace": "if true {\n            self.fresh = false;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_moved_while_frames_were_cut_short_casts_its_shadow_where_it_is_now"
+   ],
+   "fails": [
+    "what_moved_while_frames_were_cut_short_casts_its_shadow_where_it_is_now"
+   ]
+  },
+  {
+   "id": "part-frame-counts-as-whole-in-a-page",
+   "issue": 407,
+   "why": "In a page, a frame that is cut short lets what has moved come to rest before any shadow has seen it move.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "const full = until >= frame.passes.length;",
+   "replace": "const full = true;",
+   "command": [
+    "node",
+    "scripts/virtual-geometry-browser.mjs",
+    "blink",
+    "--few"
+   ],
+   "fails": [
+    "the same triangle has another light"
    ]
   },
   {
