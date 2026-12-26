@@ -1992,6 +1992,7 @@ fn by_night_with(
     let rock = cooked(&round(stone(30, 4)));
     let rooms = Rooms {
         pages,
+        moving: 1536,
         ..Rooms::default()
     };
     let mut stage = Stage::new(&[&ground, &rock], size, rooms)?;
@@ -2088,7 +2089,11 @@ fn one_look_a_frame_comes_to_the_shadows_of_all_lamps() {
                 }
             }
             let last = last.split_off(last.len() - 4);
-            assert!((last.iter()).all(|own| own.short.is_empty() && own.waiting == 0));
+            let lacks: Vec<_> = (last.iter()).map(|own| (&own.short, own.waiting)).collect();
+            assert!(
+                lacks.iter().all(|own| own.0.is_empty() && own.1 == 0),
+                "{lacks:?}"
+            );
             last
         };
     let told = |name: &str, last: &[Drawn], most: [f32; 3]| {

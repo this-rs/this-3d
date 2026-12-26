@@ -24,6 +24,8 @@ struct Book {
   stirred: array<u32, 1536>,
   fresh: array<u32, 1536>,
   held: array<u32, 49152>,
+  asked: array<u32, 1536>,
+  busy: array<u32, 1536>,
 }
 @group(1) @binding(5) var<storage, read> book: Book;
 @group(1) @binding(6) var sheet: texture_2d<u32>;
@@ -265,7 +267,7 @@ fn looked_at(sun: Sun, level: u32, spot: Spot, own: Own) -> vec4<f32> {
   if (any(page < vec2<i32>(0)) || any(page >= vec2<i32>(i32(ACROSS)))) {
     return vec4<f32>(0.0);
   }
-  let held = book.held[entry_of(level, vec2<u32>(page))];
+  let held = book.held[entry_of(level, vec2<u32>(page))] & 0xffffu;
   if (held == 0u) {
     return vec4<f32>(0.0);
   }
@@ -335,7 +337,7 @@ fn is_stirred(pixel: vec2<f32>, deep: f32) -> bool {
   if ((book.anew & 1u) != 0u || any(page < vec2<i32>(0)) || any(page >= vec2<i32>(i32(ACROSS)))) {
     return true;
   }
-  return (book.stirred[word_of(level, vec2<u32>(page))] & bit_of(vec2<u32>(page))) != 0u;
+  return (book.busy[word_of(level, vec2<u32>(page))] & bit_of(vec2<u32>(page))) != 0u;
 }
 
 // A place that a lamp may light, as a face of the cube around it has it: from the middle of the face, in halves of it, and straight out;
@@ -353,7 +355,7 @@ fn looked_at_by(nook: Nook, level: u32, way: vec3<f32>, own: Own) -> vec4<f32> {
   let wide = texels_of_lamp(level);
   let spot = clamp((nook.at.xy / nook.at.z * 0.5 + 0.5) * wide, vec2<f32>(0.0), vec2<f32>(wide - 0.01));
   let page = min(vec2<u32>(spot / f32(OWN)), vec2<u32>(pages_of_lamp(level) - 1u));
-  let held = lamp_word(block_of(nook.lamp) + HELD + lamp_row(nook.face, level, page.y) * 32u + page.x);
+  let held = lamp_word(block_of(nook.lamp) + HELD + lamp_row(nook.face, level, page.y) * 32u + page.x) & 0xffffu;
   if (held == 0u) {
     return vec4<f32>(0.0);
   }

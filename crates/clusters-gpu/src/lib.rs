@@ -92,6 +92,8 @@ pub struct Rooms {
     pub triangles: u32,
     /// Pages of the shadow, of 128 KB each.
     pub pages: u32,
+    /// Of these, those that something that moves is laid over in a frame: each takes 64 KB more, from when anything moves first.
+    pub moving: u32,
     /// Clusters that stand in the light of a page that is to be drawn.
     pub casts: u32,
     /// Lamps, by thirty-twos.
@@ -111,6 +113,7 @@ impl Default for Rooms {
             visible: 1 << 16,
             triangles: 1 << 21,
             pages: 1 << 10,
+            moving: 768,
             casts: 1 << 17,
             lamps: 256,
             near: 0,
@@ -125,6 +128,7 @@ impl Rooms {
             "clusters" => self.clusters,
             "visible" => self.visible,
             "pages" => self.pages,
+            "moving" => self.moving,
             "casts" => self.casts,
             "lamps" => self.lamps.next_multiple_of(32),
             "near" => self.near,
@@ -539,6 +543,9 @@ pub struct Drawing {
     turned: bool,
     room_for_lamps: u32,
     room_for_pages: u32,
+    room_for_moving: u32,
+    /// For how many frames nothing has moved.
+    calm: u32,
     room_for_near: u32,
     /// Whether pixels are sorted by what their surfaces have: where a drawing may have what only some of them have.
     sorted: bool,
@@ -733,7 +740,9 @@ impl Drawing {
         for (name, own) in pairs(&frame["buffers"]) {
             let each = own.get("each").map_or(1, |of| rooms.of(text(of)));
             let head = own.get("head").map_or(0, whole);
-            let lacks = own.get("if").is_some_and(|only| rooms.of(text(only)) == 0);
+            // What only some frames have to do with comes with the first of them.
+            let lacks = (own.get("if"))
+                .is_some_and(|only| text(only) == "restless" || rooms.of(text(only)) == 0);
             let size = if each == 0 || lacks {
                 0
             } else {
@@ -913,6 +922,8 @@ impl Drawing {
             turned: false,
             room_for_lamps,
             room_for_pages: rooms.pages,
+            room_for_moving: rooms.moving,
+            calm: u32::MAX,
             room_for_near: rooms.near,
             sorted,
             room_for_leaves: rooms.leaves,
@@ -1084,6 +1095,11 @@ impl Drawing {
         self.bind(device);
         self.fresh = true;
         self.last = None;
+    }
+
+    /// Whether anything moves or did of late: then its shadow is apart from that of what stands. One frame more, to see that nothing does.
+    fn is_restless(&self) -> bool {
+        u64::from(self.calm) < whole(&self.frame["rest"]) + 2
     }
 
     /// Gives each step what it is to be given, once all of it is there.
@@ -1311,6 +1327,20 @@ impl Drawing {
             queue.write_buffer(&self.buffers["things"], 0, &self.stood.bytes());
         }
         self.stood.drawn = true;
+        self.calm = if self.stood.moved {
+            0
+        } else {
+            self.calm.saturating_add(1)
+        };
+        let restless = self.is_restless();
+        if restless && self.buffers["aside"].size() < 1 << 16 {
+            let own = &self.frame["buffers"]["aside"];
+            let each = u64::from(self.room_for_moving);
+            let size = 4 * (whole(&own["head"]) + whole(&own["words"]) * each);
+            let own = buffer(device, "aside", size, wgpu::BufferUsages::STORAGE);
+            self.buffers.insert("aside".to_string(), own);
+            self.bind(device);
+        }
         // So have the lamps.
         if self.turned && self.seen == self.shining {
             self.turned = false;
@@ -1427,7 +1457,7 @@ impl Drawing {
             "tried" => lamps > 0 && view.steady,
             "each" => lamps > 0 && by_each,
             "one" => lamps > 0 && !by_each,
-            "moved" => self.stood.moved,
+            "restless" => restless,
             _ => goes_on,
         };
         for (name, at, size) in &self.begins {
@@ -1741,7 +1771,10 @@ impl Drawing {
             late: [sum("later nodes"), sum("later clusters")],
             visible: [chosen[0][3], chosen[1][3]],
             triangles: [drawing[0][0] / 3, drawing[1][0] / 3],
-            shadow: [sum("fresh pages").min(self.room_for_pages), sum("casting")],
+            shadow: [
+                sum("fresh pages").min(self.room_for_pages) + slots("parted pages")[0][1],
+                sum("casting"),
+            ],
             waiting: slots("fresh pages")[0][7],
             shadow_coarser: [0, 16]
                 .map(|by| (slots("fresh pages")[0][6] >> by & 0xffff) as f32 / 256.),
