@@ -26290,10 +26290,10 @@
     "../crates/clusters-gpu/Cargo.toml",
     "--test",
     "frames",
-    "light_goes_on_the_same_way_whoever_comes_first"
+    "a_walker_that_is_still_on_its_way_mends_no_tile"
    ],
    "fails": [
-    "light_goes_on_the_same_way_whoever_comes_first"
+    "a_walker_that_is_still_on_its_way_mends_no_tile"
    ]
   },
   {
@@ -29071,6 +29071,114 @@
    ],
    "fails": [
     "what_a_glowing_panel_throws_on_a_wall_is_what_the_tracer_says"
+   ]
+  },
+  {
+   "id": "glow-in-a-page-not-counted",
+   "issue": 383,
+   "why": "A page that asks for the light of glowing surfaces is drawn the ordinary picture.",
+   "file": "web/src/optics.js",
+   "find": "      const rgba = glow\n",
+   "replace": "      const rgba = false\n",
+   "tests": [
+    "test/optics-emissive-wasm.test.mjs"
+   ],
+   "fails": [
+    "a page draws the light of glowing surfaces as the native tracer does"
+   ]
+  },
+  {
+   "id": "glow-in-a-page-one-way",
+   "issue": 383,
+   "why": "A page that asks to count on the glowing surfaces is counted over the hemisphere.",
+   "file": "web/src/optics.js",
+   "find": "Number(glow.area))",
+   "replace": "0)",
+   "tests": [
+    "test/optics-emissive-wasm.test.mjs"
+   ],
+   "fails": [
+    "a page draws the light of glowing surfaces as the native tracer does"
+   ]
+  },
+  {
+   "id": "glow-in-a-page-with-history",
+   "issue": 383,
+   "why": "The mode takes a history that it was never qualified with.",
+   "file": "web/src/optics.js",
+   "find": "if (glow && historyWeight !== 0)",
+   "replace": "if (glow && historyWeight < 0)",
+   "tests": [
+    "test/optics-emissive-wasm.test.mjs"
+   ],
+   "fails": [
+    "the mode is asked for, takes no history, and refuses what it cannot count"
+   ]
+  },
+  {
+   "id": "glowing-panels-counted-short",
+   "issue": 383,
+   "why": "Each cell of a glowing rectangle counts for a little less than its area.",
+   "file": "crates/optics/src/trace.rs",
+   "find": "let cell = area / f64::from(samples);",
+   "replace": "let cell = area / f64::from(samples + 1);",
+   "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "glowing_hall"
+   ],
+   "fails": [
+    "the_hall_of_glowing_panels_is_the_picture_that_is_stored ... FAILED"
+   ]
+  },
+  {
+   "id": "light-guides-too-few",
+   "issue": 411,
+   "why": "The table of where light came from has no room for all who ask: who is told depends on who came first.",
+   "file": "crates/clusters/gpu/glow.wgsl",
+   "find": "const GUIDES_ROOM = 16384u;",
+   "replace": "const GUIDES_ROOM = 4096u;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "every_place_of_the_light_finds_room_in_a_walk"
+   ],
+   "fails": [
+    "every_place_of_the_light_finds_room_in_a_walk"
+   ]
+  },
+  {
+   "id": "light-cells-too-few",
+   "issue": 411,
+   "why": "The table of the light that is known of places has no room for all who ask in a walk.",
+   "file": "crates/clusters/gpu/cells.wgsl",
+   "find": "const CELLS_ROOM = 131072u;",
+   "replace": "const CELLS_ROOM = 65536u;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "every_place_of_the_light_finds_room_in_a_walk"
+   ],
+   "fails": [
+    "every_place_of_the_light_finds_room_in_a_walk"
    ]
   }
  ]

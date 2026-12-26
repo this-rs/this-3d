@@ -15,6 +15,20 @@ export type OpticsOptions = {
   time?: number;
   /** What the `asset` nodes of the scene show. Those of its assets that are the same as in the last picture are not read again. */
   assetCatalog?: AssetCatalog;
+  /**
+   * Add the light that emitting surfaces throw on matte ones, which the tracer counts on the processor. Off by default.
+   * It takes no `historyWeight`, and refuses what it cannot count: see `docs/same-picture.md`.
+   */
+  emissive?: OpticsEmissive;
+};
+
+export type OpticsEmissive = {
+  /** Rays for each sample of a pixel: over the hemisphere, or with `area` on each glowing rectangle. */
+  quality: 32 | 64 | 128 | 256 | 512;
+  /** The most rays that one picture may cost, at most 16,777,216. A picture that would cost more is refused. */
+  maxSecondaryRays: number;
+  /** Count on the glowing surfaces themselves, which must all be rectangles. Far less noise for small ones. */
+  area?: boolean;
 };
 
 export type OpticsGuides = {
