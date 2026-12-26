@@ -1,7 +1,9 @@
 import test from 'node:test';
 import {deepEqual,equal,notDeepEqual,ok,throws} from 'node:assert/strict';
-import {Matrix4,NoColorSpace,Quaternion,RepeatWrapping,SRGBColorSpace,ShaderLib,Vector3} from 'three';
+import {LinearSRGBColorSpace,Matrix4,MeshPhysicalMaterial,MeshStandardMaterial,NoColorSpace,Quaternion,RepeatWrapping,
+  SRGBColorSpace,ShaderLib,Texture,Vector3} from 'three';
 import {buildSceneV2} from '../src/scene-v2.js';
+import {lightBitmap} from '../src/scene-assets.js';
 import {proceduralPixels,proceduralTexture,TEXTURE_SIZE} from '../src/procedural-texture.js';
 import {applyTriplanar,TRIPLANAR_PATCHES} from '../src/scene-material.js';
 import {SCENE_TABLE} from '../src/scene-table.js';
@@ -11,6 +13,49 @@ const make=(extra={})=>({version:'2',textures:[{id:'t',kind:'procedural',procedu
   {id:'n',kind:'procedural',procedural:{type:'noise',seed:3}}],materials:[{id:'m',...extra}],
   nodes:[{id:'a',primitive:{kind:'box'},material:'m'}]});
 const build=(t,source,options)=>{const b=buildSceneV2(source,options);t.after(()=>b.dispose());return b};
+
+test('bitmap PBR keeps the background linear and independent of the output transform',t=>{
+  const map=new Texture(),mr=new Texture();
+  t.after(()=>{map.dispose();mr.dispose();});
+  const compile=(env,outputColorSpace)=>{
+    const m=new MeshStandardMaterial({map,metalnessMap:mr,roughnessMap:mr});
+    t.after(()=>m.dispose());
+    const shader={fragmentShader:ShaderLib.standard.fragmentShader,uniforms:{},outputColorSpace};
+    lightBitmap(m,env);
+    const installed=m.onBeforeCompile;
+    lightBitmap(m,env);
+    equal(m.onBeforeCompile,installed);
+    m.onBeforeCompile(shader);
+    return {...shader,key:m.customProgramCacheKey()};
+  };
+  const sky={mode:'color',zenith:[.2,.3,.4]};
+  const linear=compile({sky},LinearSRGBColorSpace),display=compile(undefined,SRGBColorSpace);
+  deepEqual(linear.uniforms.bitmapSky.value.toArray(),sky.zenith);
+  equal(display.uniforms.bitmapSky.value.getHex(),0x101827);
+  equal(linear.key,display.key);
+  ok(linear.fragmentShader.includes('#include <colorspace_fragment>'));
+  ok(!display.fragmentShader.includes('#include <colorspace_fragment>'));
+  ok(display.fragmentShader.includes('#ifndef USE_ENVMAP'));
+  for(const env of [{sky,environmentLighting:{source:'sky'}},{sky:{mode:'gradient'}},{sky:{mode:'procedural'}}]){
+    const baked=compile(env,SRGBColorSpace);
+    equal(baked.uniforms.bitmapSky,undefined);
+    ok(!baked.fragmentShader.includes('bitmapSky'));
+    notDeepEqual(baked.key,display.key);
+  }
+});
+
+test('bitmap PBR leaves base-only, untextured, coated and alpha materials alone',t=>{
+  const map=new Texture(),normalMap=new Texture();
+  t.after(()=>{map.dispose();normalMap.dispose();});
+  for(const m of [new MeshStandardMaterial(),new MeshStandardMaterial({map}),
+    new MeshStandardMaterial({map,normalMap,transparent:true}),new MeshStandardMaterial({map,normalMap,alphaTest:.5}),
+    new MeshPhysicalMaterial({map,normalMap,clearcoat:1})]){
+    t.after(()=>m.dispose());
+    const original=m.onBeforeCompile;
+    lightBitmap(m);
+    equal(m.onBeforeCompile,original);
+  }
+});
 
 test('every procedural type is deterministic, seeded and varies across the tile',()=>{
   for(const type of types){

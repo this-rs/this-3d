@@ -23,6 +23,9 @@ struct Book {
 fn lamp_word(at: u32) -> u32 {
   return atomicLoad(&lamps[at]);
 }
+fn lamp_four(at: u32) -> vec4<u32> {
+  return vec4<u32>(lamp_word(at), lamp_word(at + 1u), lamp_word(at + 2u), lamp_word(at + 3u));
+}
 
 // How far over the plane of a surface something has to be to stand in its light: where all is told exactly next to nothing, or what
 // stands behind a thin wall would be before it; and where it is not, as much as the place and the page may be off.

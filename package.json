@@ -413,6 +413,22 @@
     "./optics/gpu": {
       "types": "./web/src/optics-gpu.d.ts",
       "import": "./web/src/optics-gpu.js"
+    },
+    "./combustion": {
+      "types": "./web/presentation/combustion.d.ts",
+      "import": "./web/presentation/combustion.js"
+    },
+    "./fire": {
+      "types": "./web/presentation/fire.d.ts",
+      "import": "./web/presentation/fire.js"
+    },
+    "./swell": {
+      "types": "./web/presentation/swell.d.ts",
+      "import": "./web/presentation/swell.js"
+    },
+    "./ocean": {
+      "types": "./web/presentation/ocean.d.ts",
+      "import": "./web/presentation/ocean.js"
     }
   }
 }

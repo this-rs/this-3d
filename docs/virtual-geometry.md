@@ -86,7 +86,7 @@ writes them, and any server of files shows the page.
   times as it goes on. Nothing is made beforehand: things, lamps and walls may come and go. What falls on a place from all around is within ten
   percent of what many ways from there bring, in a room, in a corridor that has no light but that of the next room through a door ajar,
   and among stones; and again sixteen frames after a lamp was lit or a wall went aside. Into a closed room with walls
-  of ten centimetres nothing gets.
+  of ten centimetres nothing gets, at any of its pixels.
 - **It does not matter who comes first.** Thousands of ways are followed at once, in an order that is never the same: the light that comes of
   it is, to the last bit.
 - **Pictures lie on surfaces, of any size and as many as one likes**: what colour a place has, which way it leans, how rough it is, how
@@ -173,10 +173,18 @@ agree, and of roughness as what the slopes of its facets scatter by. A page is t
 blocks on its own and without a table ([below](#the-file-of-pictures)): so a graphics processor reads all 153 rows of it at once. Another program makes
 textures of them in which 4 × 4 texels take 50 bytes and not 132 (BC7, BC5 and BC4), and each goes to a square that is free, 49 to a layer.
 A frame says which pages it looks at, for one pixel out of sixteen; those are read beside it, the coarser first, and stay as long as somebody looks
-at them. The last page of each picture, that has all its levels of 64 texels and less, never goes. So many are looked at as go on three quarters of the
+at them. What lies within 64 KB of one another in a file is read at once, and eight such parts at a time, by a thread of its own; where one suddenly sees another place, what nobody
+has begun to read of the one before is called back. A browser keeps nothing of what is read so: whoever wants it to gives the parts himself, as a function. The last page of each picture, that has all its levels of 64 texels and less, never goes. So many are looked at as go on three quarters of the
 squares: where that is too few, all is looked at as much more coarsely. A frame that is told alone looks at a place of the picture for each texel that its
 pixel shows, or nearly; of a picture that is told from many frames each one looks at one, or at two where the patch is long. Bumps lie by the tangents of the
 file, where it has any, and else by the triangles. Light that goes on takes the colour of a picture where it meets it, from that last page.
+
+To look up the shadow of each lamp at each pixel is what takes the time where there are many. In a picture that is told from many frames a pixel looks
+for one of its lamps in a frame, by chance: the likelier the more light that lamp would bring there, and the less sure it is whether it does. Of
+the others it takes what the frames before found out around it (`guess.wgsl`): a byte for each lamp and block, a block being 8 pixels wide or more,
+so that there are at most 8,192 of them. What it finds of the one lamp is put right by as much as it was unlikely, so that over some
+frames all of them have been looked for; and where a lamp is either all there or not at all, as it is nearly everywhere, each single frame is right.
+One pixel of sixteen says in such a frame which pages it looks at, another one each time: there are far more pixels that look at a page than that. The first frame at another place looks for all lamps at each pixel, and so does one that is told alone.
 
 **The light that goes on**. Ways are followed through a world of its own (`near`): the clusters around the eye, seen or not, no more than
 two pixels off, or more where there is no room, as triangles in seven grids, each with cells twice as large as the one before. It is told
@@ -335,6 +343,20 @@ added up, as a share of all that comes there from around, and what is off in all
 This is at 1280 × 720. The corridor is the hardest of them: from one run to another, that differ by nothing but chance, it is 8.9 to 9.3 %
 off after a second and 7.4 to 8.1 % after two; and at 1920 × 1080, where a tile is larger as well, 10.6 to 11.8 % and 9.2 to 9.7 %.
 
+How soon it follows, in the same room, and how that is spread over it. The first columns are what is off in each place added up, as above,
+so many frames after the change; the last ones by how much most of the places are off in the end, as a share of what falls on a place on
+the average.
+
+| | 1 frame | 2 | 4 | 8 | 16 | half of them | nine of ten | all |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| First seen (64 frames: 3.1 %) | 45 % | 39 % | 13 % | 7.4 % | 5.4 % | 2.1 % | 5.7 % | 73 % |
+| A lamp is lit | 26 % | 18 % | 14 % | 10 % | 6.8 % | 6.0 % | 13 % | 58 % |
+| That lamp is elsewhere | 12 % | 9.3 % | 8.2 % | 6.1 % | 4.7 % | 3.7 % | 8.5 % | 76 % |
+| A wall has gone aside | 13 % | 12 % | 10 % | 8.8 % | 7.0 % | 6.0 % | 14 % | 27 % |
+
+Of these 400 places one is off by the most in the first three rows: on a wall, 18 millimetres over the floor that the sun shines on
+there, where four times as much falls as on the average, and a fifth of it is missing. No other is off by more than 28 %.
+
 Where nothing changes it goes up and down by 0.15 % from a frame to the next. The truth itself is known to 1.3 to 1.7 %.
 
 **The same room in other engines**, in Chrome at 1920 × 1080 on that M1 (`experiments/engines/room.mjs`), each with what it has for that
@@ -468,7 +490,8 @@ Numbers of 32 bits, little end first; the pages after them, each from a whole nu
 
 The **pages** of a picture go from its finest level to the one that is 128 texels long, each row after row; and then comes the one that has
 all smaller levels, each with its rim: that of 64 texels begins at (0, 0), and those of 32, 16, 8, 4, 2 and 1 at (80, 0), (80, 48), (112, 48), (112, 72), (80, 80)
-and (98, 92).
+and (98, 92). Where each of them lies the table says: the command lays those of a level by blocks of 4 × 4, one block after the other, and in each of them those of a
+square of two side by side, so that whoever looks at a part of a picture has few parts of the file to ask for.
 
 A **page** has 144 × 144 texels, 128 × 128 of its own with eight more of what is beside them on each side. Of each it tells nine numbers from 0 to 255:
 red, green and blue, as a screen is told of them; how much of a metal it is; which way it leans, along the picture and up it, as a normal map has

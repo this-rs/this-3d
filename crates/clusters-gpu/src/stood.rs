@@ -36,9 +36,11 @@ pub(crate) struct Stood {
     /// How many of them are things, and where the bones of each that bends begin: with what holds for all of them together.
     things: usize,
     heads: Vec<usize>,
-    /// Whether other things stand there than in the last frame, whether any of them moves, and whether a frame was drawn of them.
+    /// Whether other things stand there than in the last frame, whether any of them moves, whether any is of another matter or size since it
+    /// was told, and whether a frame was drawn of them.
     pub(crate) anew: bool,
     pub(crate) moved: bool,
+    pub(crate) changed: bool,
     pub(crate) drawn: bool,
 }
 
@@ -107,7 +109,7 @@ impl Stood {
             })
             .collect();
         self.anew |= self.entries.len() != many || self.things != things.len();
-        self.moved = false;
+        (self.moved, self.changed) = (false, false);
         // A pending declaration still carries the pose of the last encoded frame.
         let (last, drawn) = (std::mem::take(&mut self.entries), self.drawn);
         let last = |at: usize| {
@@ -117,11 +119,19 @@ impl Stood {
         let mut entries = Vec::with_capacity(many);
         let mut known = Vec::with_capacity(things.len());
         for (k, (thing, &head)) in things.iter().zip(&heads).enumerate() {
+            let more = [
+                thing.surface,
+                thing.scale.to_bits(),
+                thing.matter,
+                head as u32,
+            ];
             let old = last(k)
-                .filter(|(_, more)| {
-                    !self.anew && more[0] == thing.surface && more[3] == head as u32
-                })
-                .map(|(rows, _)| rows);
+                .filter(|(_, was)| !self.anew && was[0] == more[0] && was[3] == more[3])
+                .map(|(rows, was)| {
+                    // Unfold stores the material's colour, emission and scaled error even at rest.
+                    self.changed |= was != more;
+                    rows
+                });
             let before = thing.before.or(old).unwrap_or(thing.rows);
             self.anew |= old != Some(before);
             self.moved |= before != thing.rows;
@@ -129,12 +139,7 @@ impl Stood {
             entries.push(Entry {
                 now: thing.rows,
                 before,
-                more: [
-                    thing.surface,
-                    thing.scale.to_bits(),
-                    thing.matter,
-                    head as u32,
-                ],
+                more,
             });
         }
         for ((thing, &head), known) in things.iter().zip(&heads).zip(known) {

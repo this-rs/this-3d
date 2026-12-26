@@ -225,6 +225,41 @@ fn each_texel_of_each_level_is_on_the_page_that_should_have_it() {
     );
 }
 
+/// Whoever looks at a part of a picture has few parts of the file to ask for: a square of two, or of four, pages on each side is one of them.
+#[test]
+fn what_lies_together_on_a_picture_does_so_in_the_file() {
+    let (_, index) = cut_to(&[made([1024, 1024], [Beyond::Again; 2], 9, false)], 20.);
+    let mut order: Vec<usize> = (0..index.pages.len()).collect();
+    order.sort_by_key(|&which| index.pages[which].0);
+    // Nothing lies between two of them.
+    assert!(order.is_sorted_by(|&a, &b| {
+        let ((at, long), (next, _)) = (index.pages[a], index.pages[b]);
+        next == at + u64::from(long)
+    }));
+    let mut rank = vec![0; order.len()];
+    for (k, which) in order.into_iter().enumerate() {
+        rank[which] = k;
+    }
+    // Eight pages by eight, then four by four, two by two, and one.
+    let mut first = 0;
+    for side in [8, 4, 2, 1] {
+        for square in [2, 4] {
+            for from in (0..side * side).filter(|k| k % side % square + k / side % square == 0) {
+                let own = (0..square.min(side) * square.min(side)).map(|k| {
+                    rank[first + from + k / square.min(side) * side + k % square.min(side)]
+                });
+                let (least, most) = own.fold((usize::MAX, 0), |(a, b), k| (a.min(k), b.max(k)));
+                assert_eq!(
+                    most - least + 1,
+                    square.min(side) * square.min(side),
+                    "{side}: {from}"
+                );
+            }
+        }
+        first += side * side;
+    }
+}
+
 #[test]
 fn a_page_that_is_told_in_less_is_next_to_the_same() {
     let own = made([256, 256], [Beyond::Again; 2], 7, true);
