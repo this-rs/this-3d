@@ -18,11 +18,11 @@ jobs:
           node-version: '24'
       - run: npm ci --ignore-scripts
         working-directory: web
-      - name: What light that goes on costs at 1080, with and without, three rounds
+      - name: Lamps and smoothing on main, two rounds
         run: |
           cargo run --release --locked --quiet -p this-3d-clusters --example field -- web/examples/billion/field
           cd web
-          for round in 1 2 3; do
+          for round in 1 2; do
             echo "=== round $round"
-            node scripts/billion-browser.mjs blink --gpu --study '--ways=1080, from many frames|1080, light goes on, from many frames'
+            node scripts/billion-browser.mjs blink --gpu --study '--ways=720, as one walks|720, by 256 lamps, from many frames|1080, as one walks|1080, from many frames|2160, as one walks|2160, a quarter drawn'
           done
