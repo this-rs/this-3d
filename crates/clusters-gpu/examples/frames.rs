@@ -96,6 +96,7 @@ fn main() {
         clusters: room("clusters", none.clusters),
         near: room("near", none.near),
         leaves: room("leaves", none.leaves),
+        pages: room("pages", none.pages),
         ..none
     };
     let mut drawing = Drawing::new(&device, &queue, &list, format, rooms).expect("surfaces");
