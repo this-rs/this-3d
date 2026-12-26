@@ -2292,6 +2292,28 @@ fn by_night_with(
     Some((stage, things, lamps, view))
 }
 
+/// In a picture told from many frames one pixel of sixteen says which pages of the shadows it looks at, and another one each time: after a while all are
+/// there that any pixel looks at, and where each of them says so next to none comes on top.
+#[test]
+fn each_page_that_is_seen_is_there_after_some_frames() {
+    let Some((mut stage, _, lamps, view)) = by_night(24, [480, 270]) else {
+        return;
+    };
+    stage.drawing.shine(&stage.queue, &lamps);
+    let drawn: u32 = (0..48).map(|_| stage.whole(view).shadow[0]).sum();
+    let more = stage.whole(View {
+        whole: true,
+        ..view
+    });
+    println!("{drawn} pages in 48 frames, {} on top", more.shadow[0]);
+    assert!(
+        drawn > 400 && more.waiting == 0,
+        "{drawn}, {}",
+        more.waiting
+    );
+    assert!(more.shadow[0] * 50 < drawn, "{} on top", more.shadow[0]);
+}
+
 /// In a picture told from many frames a pixel looks for the shadow of one lamp in each of them, by chance: that comes to what it is if it looks
 /// for all of them each time.
 #[test]

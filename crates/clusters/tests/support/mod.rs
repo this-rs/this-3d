@@ -405,8 +405,7 @@ impl<'a> Read<'a> {
                     [-n[1], n[0], 0.]
                 };
                 let side = side.map(|x| x / dot(side, side).sqrt());
-                let (sin, cos) =
-                    ((own[1] >> 16) as f32 / 65536. * std::f32::consts::TAU).sin_cos();
+                let (sin, cos) = ((own[1] >> 16) as f32 / 65536. * std::f32::consts::TAU).sin_cos();
                 let over = cross(n, side);
                 ways.push([0, 1, 2].map(|k| side[k] * cos + over[k] * sin));
             }

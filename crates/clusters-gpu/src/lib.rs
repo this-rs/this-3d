@@ -693,11 +693,7 @@ impl Drawing {
         for (surface, at) in surfaces.iter().zip(&begins) {
             // In parts, so that a copy of it is never held twice.
             for (k, part) in surface.chunks(1 << 22).enumerate() {
-                queue.write_buffer(
-                    &held,
-                    4 * (at + ((k as u64) << 22)),
-                    &bytes(part),
-                );
+                queue.write_buffer(&held, 4 * (at + ((k as u64) << 22)), &bytes(part));
             }
         }
         buffers.insert("words".to_string(), held);

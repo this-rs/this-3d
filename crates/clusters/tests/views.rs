@@ -68,6 +68,9 @@ fn from_wherever_it_is_seen_the_surface_is_closed() {
     // Every level was met, and many of them in one view: it is where they meet that a surface would open.
     assert_eq!(met.len() as u32, packed.words[12]);
     assert!(mixed > 20, "{mixed} views of more than two levels");
+    // From where it is less than a pixel wide it has a few triangles, and not as many as a cluster has room for.
+    let last = shape(&read, &read.view([0., 0., 4000.], 1000.)).len();
+    assert!(last <= 16, "{last} triangles for a dot");
 }
 
 #[test]
@@ -245,7 +248,10 @@ fn a_cluster_keeps_to_its_box_and_to_its_cone() {
         let around = |some: &mut dyn Iterator<Item = u32>| {
             let all = some.flat_map(|t| faces[t as usize]);
             let ends = all.fold([[f32::MAX; 3], [f32::MIN; 3]], |[low, high], p| {
-                [[0, 1, 2].map(|k| low[k].min(p[k])), [0, 1, 2].map(|k| high[k].max(p[k]))]
+                [
+                    [0, 1, 2].map(|k| low[k].min(p[k])),
+                    [0, 1, 2].map(|k| high[k].max(p[k])),
+                ]
             });
             let [x, y, z] = [0, 1, 2].map(|k| ends[1][k] - ends[0][k]);
             x * y + y * z + z * x
