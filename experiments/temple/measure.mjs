@@ -18,6 +18,42 @@ const server = createServer(async (req, res) => {
 });
 await new Promise(ok => server.listen(0, '127.0.0.1', ok));
 const browser = await openEngine('blink', process.env.TINY ? {headless: true, width: 900, height: 700} : {gpu: true, width: 900, height: 700}), address = `http://127.0.0.1:${server.address().port}/`;
+if (more.includes('--without')) {
+  const tiny = process.env.TINY, shadow = ['shadow, pages', 'shadow, choose', 'shadow, draw'], near = ['near, choose', 'near, unfold'], light = ['light, follow', 'light, settle'], rest = [...shadow, ...near, ...light, 'pictures, ask', 'sort', 'shade', 'lamps, learn', 'steady', 'around', 'steady, of fewer'];
+  const without = [[], ['pictures, ask'], shadow, ['shadow, pages'], near, ['light, follow'], ['light, settle'], light, ['pyramid'], ['pyramid, later'], ['sort'], ['steady', 'around', 'steady, of fewer'], ['shade'], ['shade', 'steady', 'around', 'steady, of fewer'], rest,
+    [...rest, 'draw, later', 'choose, later', 'pyramid, later'], [...rest, 'draw, later', 'choose, later', 'pyramid, later', 'pyramid', 'draw'], []];
+  await browser.close();
+  const own = await openEngine('blink', tiny ? {headless: true, args: ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader'], width: 900, height: 700} : {gpu: true, width: 900, height: 700});
+  try {
+    await own.goto(address + `index.html#mesure${tiny ? '-petit' : ''}`);
+    console.log('TEMPLE', await own.evaluate(async asks => {
+      globalThis.templeAsks = asks;
+      globalThis.templeSays = line => fetch('/says', {method: 'POST', body: 'TEMPLE ' + JSON.stringify(line)});
+      try { await globalThis.temple; return 'done'; } catch (error) { return String(error?.stack ?? error); }
+    }, {dropped: tiny ? [{size: [160, 90], share: 1, hour: 'day', place: 4, calm: 2, many: 1, without: without.slice(0, 3)}]
+      : [['day', 4, 1920, 1080, 1], ['night', 4, 1920, 1080, 1], ['day', 4, 1280, 720, 1], ['day', 15, 1920, 1080, 1], ['day', 4, 1920, 1080, 0.6]].map(([hour, place, w, h, share]) => ({size: [w, h], share, hour, place, without}))}));
+  } finally { await own.close().catch(() => {}); }
+  server.close();
+  process.exit(0);
+}
+if (more.includes('--clock')) {
+  await browser.close();
+  const tiny = process.env.TINY, args = ['--enable-webgpu-developer-features', ...tiny ? ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader'] : []];
+  for (const steps of [false, true]) {
+    const own = await openEngine('blink', {...tiny ? {headless: true} : {gpu: true}, args, width: 900, height: 700});
+    try {
+      await own.goto(address + `index.html#mesure${steps ? '-pas' : ''}${tiny ? '-petit' : ''}`);
+      const what = tiny ? {size: [160, 90], calm: 2, many: 2} : {size: [1920, 1080]};
+      console.log('TEMPLE', await own.evaluate(async asks => {
+        globalThis.templeAsks = asks;
+        globalThis.templeSays = line => fetch('/says', {method: 'POST', body: 'TEMPLE ' + JSON.stringify(line)});
+        try { await globalThis.temple; return 'done'; } catch (error) { return String(error?.stack ?? error); }
+      }, {timed: tiny ? [{share: 1, hour: 'day', place: 4, ...what}] : ['day', 'night'].flatMap(hour => [4, 15].map(place => ({share: 1, hour, place, ...what}))).concat([{share: 1, hour: 'day', place: 4, size: [1280, 720]}, {share: 1, hour: 'night', place: 4, size: [1280, 720]}])}));
+    } finally { await own.close().catch(() => {}); }
+  }
+  server.close();
+  process.exit(0);
+}
 if (more.includes('--tries')) {
   const tiny = process.env.TINY, at = (hour, more = {}) => ({size: tiny ? [160, 90] : [1920, 1080], share: 1, hour, place: 4, ...tiny && {calm: 2, many: 1}, ...more}), one = async (essai, trials) => {
     const own = await openEngine('blink', tiny ? {headless: true, args: ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader'], width: 900, height: 700} : {gpu: true, width: 900, height: 700});
