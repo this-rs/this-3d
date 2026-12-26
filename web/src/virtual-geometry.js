@@ -495,9 +495,11 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
     floats.set([parts, told?.part ?? 0], 90);
     whole.set([...tiles, tile, count], 92);
     device.queue.writeBuffer(buffers.view, 0, uniform);
+    // A frame that is not carried out whole (see `only`) leaves what the next one has to know as it was: its shadows have seen nothing move.
+    const full = until >= frame.passes.length;
     if (moved && drawn) settle();
     // What moves or did of late has its shadow apart from that of what stands: in one frame more, to see that nothing does.
-    calm = moved ? 0 : calm + 1;
+    calm = moved ? 0 : calm + Number(full);
     const restless = calm < frame.rest + 2;
     if (restless && buffers.aside.size < 1 << 16) {
       const {words: long, head} = frame.buffers.aside;
@@ -505,16 +507,16 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
       buffers.aside = buffer('aside', 4 * (head + long * held.moving));
       groups = null;
     }
-    if (seen !== shining) seen = shining;
-    else if (turned) {
+    if (full && seen !== shining) seen = shining;
+    else if (full && turned) {
       // Those that stood elsewhere in the last frame stand still now.
       const flags = new Uint32Array(shining);
       for (let at = 14; at < flags.length; at += LAMP / 4) flags[at] &= ~2;
       device.queue.writeBuffer(buffers.lamps, 64, shining);
       turned = false;
     }
-    fresh = anew = false;
-    drawn = true;
+    if (full) fresh = anew = false;
+    drawn = full;
     shared ??= device.createBindGroup({layout: common, entries: ['view', 'words', 'things'].map((name, binding) => ({
       binding, resource: {buffer: buffers[name]}}))});
     groups ??= [0, 1, 2, 3].map(k => frame.passes.map(pass => pass.compute ? pass.compute.map(step => bound(step.program, step.binds, k % 2, k >> 1))

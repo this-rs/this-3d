@@ -1339,16 +1339,18 @@ impl Drawing {
             !view.bounced || self.room_for_near > 0,
             "light goes on through the world around the eye, and `Rooms::near` has no room for it"
         );
+        // A frame that is not carried out whole (see `only`) leaves what the next one has to know as it was: its shadows have seen nothing move.
+        let full = self.until >= list(&self.frame["passes"]).len();
         // What moved in the last frame has come to rest, unless it was told to move on.
         if self.stood.moved && self.stood.drawn {
             self.stood.settle();
             queue.write_buffer(&self.buffers["things"], 0, &self.stood.bytes());
         }
-        self.stood.drawn = true;
+        self.stood.drawn = full;
         self.calm = if self.stood.moved {
             0
         } else {
-            self.calm.saturating_add(1)
+            self.calm.saturating_add(u32::from(full))
         };
         let restless = self.is_restless();
         if restless && self.buffers["aside"].size() < 1 << 16 {
@@ -1360,11 +1362,13 @@ impl Drawing {
             self.bind(device);
         }
         // So have the lamps.
-        if self.turned && self.seen == self.shining {
-            self.turned = false;
-            self.tell_lamps(queue, &self.seen);
+        if full {
+            if self.turned && self.seen == self.shining {
+                self.turned = false;
+                self.tell_lamps(queue, &self.seen);
+            }
+            self.seen.clone_from(&self.shining);
         }
-        self.seen.clone_from(&self.shining);
         let parts = self.parts();
         let telling = if view.bounced {
             self.telling(view, self.count + 1)
@@ -1431,8 +1435,10 @@ impl Drawing {
         self.count += 1;
         words[92..94].copy_from_slice(&screen.tiles);
         words[94..96].copy_from_slice(&[screen.tile, self.count]);
-        self.fresh = false;
-        self.stood.anew = false;
+        if full {
+            self.fresh = false;
+            self.stood.anew = false;
+        }
         let told = bytes(&words);
         queue.write_buffer(&self.buffers["view"], 0, &told);
         let shared = self.shared.get_or_insert_with(|| {

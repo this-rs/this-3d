@@ -1061,6 +1061,86 @@ fn a_shadow_goes_with_what_casts_it_and_is_drawn_again_nowhere_else() {
     assert_eq!(multiple.whole(view).shadow, [0; 2]);
 }
 
+/// A frame that is cut short, for whoever measures what its passes take, comes to no shadow: what has moved meanwhile, things and lamps, is still
+/// to be seen by the next whole one, however many such frames went by.
+#[test]
+fn what_moved_while_frames_were_cut_short_casts_its_shadow_where_it_is_now() {
+    let ground = round(sheet(64, |x, z| {
+        0.1 * (x as f32 / 9.).sin() * (z as f32 / 7.).cos()
+    }));
+    let files = [cooked(&ground), cooked(&round(stone(40, 5)))];
+    let files = [&files[0][..], &files[1][..]];
+    let size = [480, 270];
+    let things = |k: f32| {
+        let thing = |surface, scale: f32, at: P| Thing {
+            surface,
+            rows: [
+                scale, 0., 0., at[0], 0., scale, 0., at[1], 0., 0., scale, at[2],
+            ],
+            before: None,
+            scale,
+            matter: 0,
+            bones: None,
+        };
+        let mut things = vec![
+            thing(0, 3., [0.; 3]),
+            thing(1, 0.4, [-2. + 0.05 * k, 0.9, 0.3]),
+            thing(1, 0.5, [2.2, 0.7, -1.2]),
+        ];
+        // At last one of them is gone, and all is another than before.
+        if k == 40. {
+            things.pop();
+        }
+        things
+    };
+    let lamps = |k: f32| {
+        let mut lamps = lamps_about(6, 4., &mut Dice(9));
+        lamps[0] = Lamp {
+            position: [-1.6 + 0.05 * k, 2.2, 0.9],
+            distance: 4.,
+            cone: None,
+            ..lamps[0]
+        };
+        lamps
+    };
+    let Some(mut stage) = Stage::new(&files, size, Rooms::default()) else {
+        return;
+    };
+    let low = unit([0.7, 0.45, 0.35]);
+    let view = View {
+        shadow: true,
+        sun: [low[0], low[1], low[2], 0.],
+        ..stage.view([1., 2.6, 5.5], [0., 0.2, 0.])
+    };
+    let tell = |stage: &mut Stage, k: f32| {
+        stage.drawing.stand(&stage.device, &stage.queue, &things(k));
+        stage.drawing.shine(&stage.queue, &lamps(k));
+    };
+    tell(&mut stage, 0.);
+    let mut before = stage.whole(view);
+    let shadows = (stage.drawing.passes().iter()).position(|&own| own == "shadow, pages");
+    let shadows = shadows.expect("shadows");
+    for k in [60., 25., 40.] {
+        tell(&mut stage, k);
+        stage.drawing.only(shadows);
+        // More than it takes for what has moved to be at rest.
+        for _ in 0..12 {
+            stage.draw(view);
+        }
+        stage.drawing.only(usize::MAX);
+        let moved = stage.whole(view);
+        let mut other = Stage::new(&files, size, Rooms::default()).expect("the same device");
+        tell(&mut other, k);
+        let anew = other.whole(view);
+        assert!(anew.colour != before.colour, "the move must be seen");
+        let off = (moved.colour.iter().zip(&anew.colour))
+            .filter(|(a, b)| a != b)
+            .count();
+        assert_eq!(off, 0, "{off} pixels keep something of before, at {k}");
+        before = moved;
+    }
+}
+
 /// What goes by among many things that stand: only its own shadow is drawn again, frame after frame, and that of the others stays. The picture is
 /// what it is where all of them have always stood there, to the last bit, while it goes, once it has come to rest, and for an eye that looked elsewhere
 /// meanwhile; and where there is too little room for that, as soon as it rests.
