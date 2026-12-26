@@ -251,6 +251,40 @@ fn led(triangles: &[[u32; 3]]) -> (Vec<u32>, Vec<[u8; 3]>, u32) {
     (out, own, last.len() as u32)
 }
 
+/// The triangles of a cluster in an order where eight that follow one another lie as close together as can be: whoever looks for what a straight way meets first looks at
+/// the box around eight of them, and at these only if it goes through that. Halves again and again, across the side where the two boxes come out the smallest.
+fn by_eight(triangles: &[[P; 3]]) -> Vec<u8> {
+    fn size(triangles: &[[P; 3]], some: &[u8]) -> f32 {
+        let all = some.iter().flat_map(|&t| triangles[usize::from(t)]);
+        let (_, [x, y, z]) = all.fold(Box3::NONE, |held, p| held.point(p)).middle();
+        (x * y + y * z + z * x) * some.len() as f32
+    }
+    fn halve(triangles: &[[P; 3]], some: &mut [u8]) {
+        if some.len() <= 8 {
+            return;
+        }
+        let half = some.len().div_ceil(8).div_ceil(2) * 8;
+        let sort = |some: &mut [u8], k: usize| {
+            let at = |t: u8| triangles[usize::from(t)].iter().map(|p| p[k]).sum::<f32>();
+            some.sort_unstable_by(|&a, &b| at(a).total_cmp(&at(b)).then(a.cmp(&b)));
+        };
+        let whole = |some: &mut [u8], k: usize| {
+            sort(some, k);
+            let (a, b) = some.split_at(half);
+            size(triangles, a) + size(triangles, b)
+        };
+        let sizes = [0, 1, 2].map(|k| whole(some, k));
+        let best = (1..3).fold(0, |best, k| if sizes[k] < sizes[best] { k } else { best });
+        sort(some, best);
+        let (a, b) = some.split_at_mut(half);
+        halve(triangles, a);
+        halve(triangles, b);
+    }
+    let mut out: Vec<u8> = (0..triangles.len() as u8).collect();
+    halve(triangles, &mut out);
+    out
+}
+
 /// What a cluster is told of a vertex: where it is, how it is lit, where it is in its picture and which way that goes there, and what carries
 /// it, if it bends.
 pub type Vertex = (P, P, [f32; 2], P, Option<Skin>);
@@ -328,7 +362,13 @@ pub fn tell(
     }
     let line = |out: &mut Vec<u32>| out.resize(out.len().next_multiple_of(4), 0);
     line(&mut out);
-    out.extend(local.iter().map(|&[a, b, c]| u32::from_le_bytes([a, b, c, 0])));
+    let spots: Vec<[P; 3]> = (local.iter())
+        .map(|corners| corners.map(|v| told[usize::from(v)].0))
+        .collect();
+    let by_eight = by_eight(&spots);
+    out.extend(
+        (local.iter().zip(&by_eight)).map(|(&[a, b, c], &k)| u32::from_le_bytes([a, b, c, k])),
+    );
     line(&mut out);
     // What carries each vertex: four bones, two to a word, and how much of it each.
     let bent = told.iter().all(|v| v.4.is_some());
@@ -358,12 +398,8 @@ pub fn tell(
         out.extend(half.map(f32::to_bits));
         out.push(0);
     }
-    let faces: Vec<P> = local
-        .iter()
-        .map(|corners| {
-            let [a, b, c] = corners.map(|v| told[usize::from(v)].0);
-            unit(cross(sub(b, a), sub(c, a)))
-        })
+    let faces: Vec<P> = (spots.iter())
+        .map(|&[a, b, c]| unit(cross(sub(b, a), sub(c, a))))
         .collect();
     // The faces of what bends go every way.
     let (axis, cut) = if bent { ([0.; 3], 1.) } else { cone(&faces) };

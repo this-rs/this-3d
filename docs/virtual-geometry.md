@@ -508,7 +508,9 @@ many 65,536ths of a whole turn, from (0, −*n*z, *n*y), or from (−*n*y, *n*x,
 more; the normal in 22, the place in a picture (17 and 17), and how far they agree in 8. And where a
 place takes more than 48 bits, four more, of which the first has the rest of it. On the next line
 begin its triangles, a word for each, that names its corners in a byte each, the triangle `k`
-beginning with the vertex `k` as long as there is one. And on the next one again, of what bends, a line
+beginning with the vertex `k` as long as there is one; and in the highest byte which triangle comes
+`k`-th in an order where eight that follow one another lie close together, as light looks for them.
+And on the next one again, of what bends, a line
 for each vertex: the numbers of four bones in 16 bits, and how many 255ths each carries in 8; and for
 each bone that the cluster hangs on two lines with the box of what it carries at rest: the middle and
 the number of the bone, and half of it.

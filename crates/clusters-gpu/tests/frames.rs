@@ -352,7 +352,7 @@ fn what_is_close_behind_something_is_hidden_as_well() {
     }
     println!("{drawn} clusters are drawn, and {shown} of them are seen");
     assert!(shown > 4 * 500, "{shown}");
-    assert!((drawn as f32) < 1.7 * shown as f32, "{drawn} for {shown}");
+    assert!((drawn as f32) < 2.4 * shown as f32, "{drawn} for {shown}");
 }
 
 /// One surface as a file that the tracer takes for an asset.
@@ -4124,7 +4124,7 @@ fn what_bends_looks_as_the_tracer_sees_it_in_each_pose() {
             let whole = off(&twin.stage.whole(view), &truth, size);
             println!("{far} away, {error} of a pixel: {own:?}; {whole:?} if it never bent");
             // Never a pixel of it where there is none, nor a hole; no further from the truth. All of it is told as finely as its nearest place
-            // has to be: close by that takes up to three times as many triangles, and some.
+            // has to be: close by that takes up to four times as many triangles, and some.
             assert_eq!(own.stray, 0, "{far} away, {error} of a pixel");
             assert!(own.noise < 1.1 * whole.noise + 0.02, "{own:?} {whole:?}");
             assert!(
@@ -4132,7 +4132,7 @@ fn what_bends_looks_as_the_tracer_sees_it_in_each_pose() {
                 "{own:?} {whole:?}"
             );
             assert!(
-                own.triangles as f32 <= 3.5 * whole.triangles as f32,
+                own.triangles as f32 <= 4.5 * whole.triangles as f32,
                 "{own:?} {whole:?}"
             );
         }

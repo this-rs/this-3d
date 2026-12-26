@@ -63,7 +63,7 @@ fn unfold(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_ind
     var a = vec3<f32>(65536.0);
     var b = vec3<f32>(-1.0);
     for (var t = 8u * local; t < min(8u * local + 8u, many); t++) {
-      let v = corners_of(it, t);
+      let v = corners_of(it, by_eight(it, t));
       a = min(a, min(spots[v.x], min(spots[v.y], spots[v.z])));
       b = max(b, max(spots[v.x], max(spots[v.y], spots[v.z])));
     }
@@ -73,7 +73,7 @@ fn unfold(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_ind
   if (there) {
     let faces = faces_at(which);
     for (var t = local; t < many; t += 128u) {
-      let v = corners_of(it, t);
+      let v = corners_of(it, by_eight(it, t));
       let a = spots[v.x];
       let b = spots[v.y];
       let c = spots[v.z];
