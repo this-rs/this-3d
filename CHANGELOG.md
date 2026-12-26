@@ -32,6 +32,11 @@ This file starts on 24 December 2026. What came before is told by the
   four times a load, against limits that were fixed before the first run; worlds in threads of their own.
 - **One scene, everywhere** ([docs/one-scene.md](docs/one-scene.md)): the same document through Node,
   Rust, Chrome, Firefox and WebKit, the same numbers to the bit and the same picture to a byte.
+- **Fluid fields** (`./fluid3d`) expose velocities and a transported fraction to Three.js through a
+  WebAssembly build of the native grid solver. Rust also provides shallow water and viscous channels.
+- **Rigid diagnostics** (`./world-inspect`) report kinetic and potential energy and momentum. A world
+  document can select `solver: "precision"` at the same tick rate. The new `./structures` entry
+  computes static beam responses.
 - **The inspector says more** (`./world-inspect`): `capture({bounds: true})` gives the box around each body and
   actor, `capture({joints: true})` where each joint holds, how far its two ends are from there, and how
   far it has turned or slid.

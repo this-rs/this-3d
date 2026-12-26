@@ -394,3 +394,38 @@ test('what makes no sense is refused by name, and a damaged state is not believe
   const early=structuredClone(saved);for(const name of ['wind','folded','collided','handed','scheme'])delete early.ledger[name];
   lattice.restore(early);equal(lattice.state().ledger.wind,0);
 });
+
+test('a mid-step impulse cannot send a bead through another, even after a preview',()=>{
+  const input={impulses:[{node:0,impulse:[30,0,0]}]};
+  for(const integrator of ['verlet','euler'])for(const pinned of [false,true]){
+    const spec={format:'this.spring-lattice/1',dt:.01,integrator,links:[],contact:{radius:.05},
+      nodes:[{position:[0,0,0],mass:1},{position:[.2,0,0],mass:1,pinned}]};
+    const lattice=createSpringLattice(spec), direct=createSpringLattice(spec), saved=lattice.checkpoint();
+    deepEqual([...lattice.ahead(input)],[0,0,0,0,0,0]);
+    deepEqual(lattice.checkpoint(),saved);
+    lattice.step(input);direct.step(input);
+    deepEqual(lattice.checkpoint(),direct.checkpoint());
+    const {positions:[a,b],velocities:[u,v],ledger}=lattice.state();
+    near(b[0]-a[0],.1,1e-14);
+    near(u[0],pinned?10:20,1e-12);near(v[0],pinned?0:10,1e-12);
+    near(ledger.external,450,1e-12);
+    near(ledger.collided,pinned?400:200,1e-12);
+    near(ledger.impulse[0],pinned?-20:0,1e-12);
+    near(lattice.account(),0,1e-12);
+    lattice.restore(saved);lattice.step(input);
+    deepEqual(lattice.checkpoint(),direct.checkpoint());
+  }
+});
+
+test('friction disappears when a second bead unloads a speculative contact',()=>{
+  // The moving bead initially aims at the second, but the pin deflects it first.
+  const nodes=[{mass:1,position:[0,0,0],velocity:[10,4,0]},
+    {mass:1,position:[.18,0,0]}, {mass:1,position:[.10,.08,0],pinned:true}];
+  const lattice=createSpringLattice({format:'this.spring-lattice/1',dt:.01,nodes,links:[],contact:{radius:.05,friction:.5}});
+  const energy=lattice.account();
+  lattice.step();
+  const {positions:[a,b],velocities}=lattice.state();
+  ok(b[0]-a[0]>.1);
+  near(size(velocities[1]),0,1e-13);
+  near(lattice.account(),energy,1e-12);
+});

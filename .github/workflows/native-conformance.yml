@@ -26,7 +26,8 @@ jobs:
           node-version: '24'
       - run: cargo test --locked -p this-3d-native-world
       - run: cargo clippy --locked -p this-3d-native-world --all-targets -- -D warnings
-      - run: cargo build --locked -p this-3d-native-world
+      # Exercise feature unification across the renderer and the physics backend.
+      - run: cargo build --locked -p this-3d-native-world -p this-3d-optics
       - run: |
           cargo fmt -p this-3d-session -- --check
           cargo test --locked -p this-3d-session

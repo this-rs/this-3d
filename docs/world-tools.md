@@ -48,7 +48,7 @@ firstDivergence(traceA, traceB, {ignore: ['cost'], tolerance: 1e-9});   // {tick
 | Entities | `addEntity`, `removeEntity`, `setBody`, `setActor`, `setPath` (`null` removes the component) |
 | Joints, lights | `addJoint`, `setJoint`, `removeJoint`, `addLight`, `setLight`, `removeLight` |
 | Resources | `setMaterial`, `removeMaterial`, `setTexture`, `removeTexture`, `setEffect`, `removeEffect`, `setSurface`, `removeSurface` |
-| World, scene | `setWorld` (seed, gravity, terrain), `setScene` (title, caption, camera, environment, post, effect limits) |
+| World, scene | `setWorld` (seed, gravity, terrain, solver), `setScene` (title, caption, camera, environment, post, effect limits) |
 
 - **`reparent` keeps the node where it is** in the world, or keeps its numbers
   (`keep: 'local'`). When a stretched and turned parent would skew it, no
@@ -86,7 +86,7 @@ reads the world through its read-only calls. It needs `tick` and `pose`; a
 read that the world does not offer makes the captures that need it
 unavailable, so it also works on a restricted view.
 
-- **`capture({entities, contacts, solver, probes, resources})`** returns
+- **`capture({entities, contacts, solver, probes, resources, energy})`** returns
   `{status: 'ok', tick, …, cost: {bytes, millis}}` or
   `{status: 'unavailable', tick, reason}`. It does not throw for anything that
   happens while reading: a missing read, a read that fails, a request out of
@@ -133,6 +133,42 @@ unavailable, so it also works on a restricted view.
   It returns the tick, the index, the path and both values, or null.
   `tolerance` lets numbers differ that little, for engines that round
   differently.
+
+### Rigid energy
+
+Request `energy` for translation, rotation and gravitational potential in
+joules, summed and per live dynamic body. Each sample also carries
+`linearMomentum` (kg·m/s) and `angularMomentum` (kg·m²/s), both as
+three-component vectors in world axes. Angular momentum includes the
+orbital term about the document origin, even across a physics rebase.
+These totals include spawned copies. A fixed support can transfer momentum
+to the bodies without appearing in the totals.
+
+For just one dynamic body, `world.rigidBodySpin(id)` returns
+`{rotationJ, angularMomentum}` about its centre of mass, or `undefined`
+if absent. The calculation uses the backend's principal axes and moments
+directly. This avoids inverting a poorly conditioned single-precision
+world matrix on slender rotating parts.
+
+```js
+import {createWorldInspector, rigidEnergyChange} from '@this-rs/3d/world-inspect';
+const inspector = createWorldInspector(world, document);
+const before = inspector.capture({energy: true});
+const receipt = world.step();
+const after = inspector.capture({energy: true});
+if (before.status === 'ok' && after.status === 'ok') {
+  const balance = rigidEnergyChange(before.energy, receipt, after.energy);
+  console.log(balance.changeJ, balance.forceWorkJ, balance.motorWorkJ, balance.residualJ);
+}
+```
+
+Use adjacent samples from the same world and the receipt between them.
+The helper subtracts applied force work (force dotted with centre displacement)
+and reported motor work from the change in mechanical energy. The signed
+residual can include friction, damping, work by moving surfaces, contact
+corrections, other solvers and numerical error. It cannot isolate heat loss.
+The comparison rejects changed body populations or generations, skipped
+ticks and external torques whose work is unavailable.
 
 ## Where the time and the memory go
 
