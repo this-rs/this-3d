@@ -145,7 +145,7 @@ jobs:
   virtual-geometry:
     # Surfaces that were cut into clusters, drawn natively on a Vulkan in software and by a page on Chrome's own: the same frame.
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 45
     # Each witness that is run says what became of it; the last steps read that for the matrix of capabilities.
     defaults:
       run:
@@ -182,10 +182,6 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: web
         run: node scripts/virtual-geometry-browser.mjs blink
-      - name: A real file with the pictures of a thing, through the command and beside the same out of Three
-        if: ${{ !cancelled() }}
-        working-directory: web
-        run: node scripts/glb-pictures-browser.mjs
       - name: What the witnesses of the matrix of capabilities said of themselves here
         if: ${{ !cancelled() }}
         run: node scripts/check-capabilities.mjs --ran "$WITNESSES" witnesses.json

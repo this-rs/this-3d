@@ -194,7 +194,6 @@ fn main() {
         let source = Source {
             positions: &p,
             normals: &normals,
-            tangents: &[],
             triangles: &t,
             ..Source::default()
         };

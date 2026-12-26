@@ -21,7 +21,6 @@ fn one(millions: f64) {
     let given = peak();
     let source = Source {
         positions: &positions,
-        tangents: &[],
         triangles: &triangles,
         ..Source::default()
     };

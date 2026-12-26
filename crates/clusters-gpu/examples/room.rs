@@ -33,7 +33,6 @@ fn main() {
         let source = Source {
             positions: p,
             normals: n,
-            tangents: &[],
             triangles: t,
             ..Source::default()
         };

@@ -94,21 +94,6 @@ pub fn unfold(code: u32) -> P {
     unit([x, y, z])
 }
 
-/// A way across a normal, that whoever has the normal finds too; and how far another one is turned from it around that normal, in 65,536ths
-/// of a whole turn.
-fn aside(n: P) -> P {
-    unit(if n[0].abs() < 0.5 {
-        [0., -n[2], n[1]]
-    } else {
-        [-n[1], n[0], 0.]
-    })
-}
-fn turn(n: P, way: P) -> u32 {
-    let side = aside(n);
-    let angle = dot(way, cross(n, side)).atan2(dot(way, side)) / std::f32::consts::TAU;
-    (angle * 65536.).round() as i32 as u32 & 0xffff
-}
-
 /// The directions that the triangles of a cluster face: around which, and from how much of it on none is seen.
 fn cone(normals: &[P]) -> (P, f32) {
     let axis = unit(
@@ -244,14 +229,14 @@ fn led(triangles: &[[u32; 3]]) -> (Vec<u32>, Vec<[u8; 3]>, u32) {
 /// The corners, the places and the looks of a cluster, one after the other.
 pub fn tell(
     triangles: &[[u32; 3]],
-    vertex: impl Fn(u32) -> (P, P, [f32; 2], P),
+    vertex: impl Fn(u32) -> (P, P, [f32; 2]),
     step: f32,
     textured: bool,
     (own, parent, level, material): (Told, Told, u32, u16),
 ) -> Cluster {
     let (names, local, unled) = led(triangles);
     let mut bytes: Vec<u8> = local.iter().flatten().copied().collect();
-    let told: Vec<_> = names.iter().map(|&v| vertex(v)).collect();
+    let told: Vec<(P, P, [f32; 2])> = names.iter().map(|&v| vertex(v)).collect();
     let bounds = told.iter().fold(Box3::NONE, |held, v| held.point(v.0));
     let place = |p: P| [0, 1, 2].map(|k| ((p[k] - bounds.low[k]) / step).round() as u32);
     let wide = place(bounds.high).map(bits);
@@ -312,15 +297,6 @@ pub fn tell(
             out.push(look | (long << 22));
         }
     }
-    // Which way its picture goes at each vertex, if that is told of all of them: two to a word.
-    let laid = textured && told.iter().all(|v| v.3 != [0.; 3]);
-    if laid {
-        for two in told.chunks(2) {
-            let one =
-                |v: Option<&(P, P, [f32; 2], P)>| v.map_or(0, |v| turn(unfold(fold(v.1)), v.3));
-            out.push(one(two.first()) | (one(two.get(1)) << 16));
-        }
-    }
     let faces: Vec<P> = local
         .iter()
         .map(|corners| {
@@ -340,8 +316,7 @@ pub fn tell(
             | (wide[0] << 14)
             | (wide[1] << 19)
             | (wide[2] << 24)
-            | (u32::from(long) << 29)
-            | (u32::from(laid) << 30),
+            | (u32::from(long) << 29),
         cone: cone_bits(axis, cut),
         coarser,
         unled,

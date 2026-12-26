@@ -1,6 +1,17 @@
 // What a surface sends to the eye of the light that falls on it: the laws of the tracer (`crates/optics/src/interface.rs`), which
 // are those of Three. Rough facets over a body that scatters, and the light that goes from one facet to another comes out too.
 
+struct Matter {
+  color: vec3<f32>,
+  roughness: f32,
+  emission: vec3<f32>,
+  metal: f32,
+  ior: f32,
+  spare0: f32,
+  spare1: f32,
+  spare2: f32,
+}
+
 const PI = 3.141592653589793;
 // Smoother than this, a face would show no lamp.
 const SMOOTHEST = 0.045;

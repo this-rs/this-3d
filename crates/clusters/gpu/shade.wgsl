@@ -49,14 +49,6 @@ fn glow_word(at: u32) -> u32 {
 fn whole(@builtin(vertex_index) k: u32) -> @builtin(position) vec4<f32> {
   return vec4<f32>(f32(k & 1u) * 4.0 - 1.0, f32(k >> 1u) * 4.0 - 1.0, 0.0, 1.0);
 }
-// Or one of the tiles that `sort.wgsl` found something in for this program: two triangles.
-@vertex
-fn tile(@builtin(vertex_index) k: u32, @location(0) which: u32) -> @builtin(position) vec4<f32> {
-  let corner = SORT_WIDE * (vec2<u32>(which & 0xffffu, which >> 16u) + ((vec2<u32>(50u, 44u) >> vec2<u32>(k)) & vec2<u32>(1u)));
-  return vec4<f32>((vec2<f32>(corner) / vec2<f32>(view.size) * 2.0 - 1.0) * vec2<f32>(1.0, -1.0), 0.0, 1.0);
-}
-// Whether a program lights the pixels of one sort alone, those that have what it was made with, and leaves the others of its tiles to theirs.
-override SORTED: bool = false;
 
 fn chance(k: u32) -> vec3<f32> {
   let h = (k ^ (k >> 15u)) * 0x9e3779b1u;
@@ -547,18 +539,10 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
   let show = select(0u, view.show, SHOWS);
   let who = textureLoad(seen, vec2<u32>(at.xy), 0).x;
   if (who == 0xffffffffu) {
-    if (SORTED && PICTURES) {
-      discard;
-    }
     return Told(vec4<f32>(select(sky_light(normalize(way_of(at.xy)), 1.0), decoded(view.behind.rgb), show != 0u), 1.0), gone(at.xy, view.before * vec4<f32>(way_of(at.xy), 0.0)), vec2<f32>(1.0, 0.0));
   }
   let it = drawn[who >> 7u];
   let mesh = mesh_of(things[it.thing].mesh);
-  let plain = matters[things[it.thing].matter + (words[mesh.clusters + 16u * it.cluster + 14u] & 0xffffu)];
-  if (SORTED && (wears(plain.sides) && mesh.uv_step > 0.0) != PICTURES) {
-    discard;
-    return Told(vec4<f32>(0.0), vec2<f32>(0.0), vec2<f32>(0.0));
-  }
   let rows = things[it.thing].now;
   let front = fronts[it.thing];
   // A normal goes with the planes that it is across, not with the ways along them.
@@ -568,49 +552,31 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
   let across = mat3x3<f32>(cross(y, z), cross(z, x), cross(x, y));
   let looks = select(1u, 2u, mesh.uv_step > 0.0);
   let first = looks_of(it);
-  let v = vec3<u32>(corner_of(it, who & 127u, 0u), corner_of(it, who & 127u, 1u), corner_of(it, who & 127u, 2u));
-  let a = corner_told(it, mesh.step, rows, front, across, first, looks, v.x);
-  let b = corner_told(it, mesh.step, rows, front, across, first, looks, v.y);
-  let c = corner_told(it, mesh.step, rows, front, across, first, looks, v.z);
+  let a = corner_told(it, mesh.step, rows, front, across, first, looks, corner_of(it, who & 127u, 0u));
+  let b = corner_told(it, mesh.step, rows, front, across, first, looks, corner_of(it, who & 127u, 1u));
+  let c = corner_told(it, mesh.step, rows, front, across, first, looks, corner_of(it, who & 127u, 2u));
   let face = Face(mat3x3<f32>(a.clip, b.clip, c.clip), mat3x3<f32>(a.world, b.world, c.world), mat3x3<f32>(a.normal, b.normal, c.normal),
     vec3<f32>(a.agree, b.agree, c.agree), mat3x3<f32>(a.own, b.own, c.own));
   let step = 2.0 / vec2<f32>(view.size);
   let place = at.xy * vec2<f32>(step.x, -step.y) + vec2<f32>(-1.0, 1.0);
   let part = shares(face, place);
   let point = face.world[0] * part.x + face.world[1] * part.y + face.world[2] * part.z;
-  let round_ = normal_at(face, part);
+  let normal = normal_at(face, part);
+  let agree = clamp(dot(face.agree, part), 0.0, 1.0);
   let own = face.own[0] * part.x + face.own[1] * part.y + face.own[2] * part.z;
   let moved = gone(at.xy, view.before * vec4<f32>(put(things[it.thing].before, own), 1.0));
   let eye = normalize(view.eye - point);
   // By how much it turns from this pixel to those beside it, along the axes of the view.
   let axes = mat3x3<f32>(normalize(vec3<f32>(view.clip[0].x, view.clip[1].x, view.clip[2].x)),
     normalize(vec3<f32>(view.clip[0].y, view.clip[1].y, view.clip[2].y)), normalize(vec3<f32>(view.clip[0].w, view.clip[1].w, view.clip[2].w)));
-  let beside = beside_pixel(vec2<u32>(at.xy));
-  let part_x = shares(face, place + vec2<f32>(beside.x, 0.0));
-  let part_y = shares(face, place + vec2<f32>(0.0, beside.y));
-  let right = abs((normal_at(face, part_x) - round_) * axes);
-  let up = abs((normal_at(face, part_y) - round_) * axes);
-  let turns = max(right, up);
-  // What the picture that lies on it says of this place, if there is one.
-  var worn = Dressed(plain, vec3<f32>(0.0, 0.0, 1.0), 1.0, 1.0);
-  var normal = round_;
-  if (is_dressed(plain.sides) && looks == 2u) {
-    let at_a = corner_laid(it, mesh, v.x);
-    let at_b = corner_laid(it, mesh, v.y);
-    let at_c = corner_laid(it, mesh, v.z);
-    worn = dressed(plain, laid_at(mat3x2<f32>(at_a, at_b, at_c), part, part_x, part_y), vec2<u32>(at.xy));
-    let edge_b = turned(rows, b.own - a.own);
-    let edge_c = turned(rows, c.own - a.own);
-    if ((it.how & LAID_SO) != 0u) {
-      let ways = mat3x3<f32>(normalize(turned(rows, way_laid(it, v.x))), normalize(turned(rows, way_laid(it, v.y))), normalize(turned(rows, way_laid(it, v.z))));
-      normal = leaning_so(round_, worn.lean, ways, face.normal, part, is_mirrored(round_, edge_b, edge_c, at_b - at_a, at_c - at_a));
-    } else {
-      normal = leaning(round_, worn.lean, edge_b, edge_c, at_b - at_a, at_c - at_a);
-    }
-  }
-  let agree = clamp(dot(face.agree, part), 0.0, 1.0) * worn.agree;
-  let matter = worn.matter;
-  let told = surface_of(matter, normal, eye, max(turns.x, max(turns.y, turns.z)), agree);
+  // Pixels go two by two, from the bottom left: that is how a graphics processor compares them, and the tracer with it.
+  let pixel = vec2<u32>(u32(at.x), view.size.y - 1u - u32(at.y));
+  let beside = select(-step, step, (pixel & vec2<u32>(1u)) == vec2<u32>(0u));
+  let right = abs((normal_at(face, shares(face, place + vec2<f32>(beside.x, 0.0))) - normal) * axes);
+  let up = abs((normal_at(face, shares(face, place + vec2<f32>(0.0, beside.y))) - normal) * axes);
+  let turned = max(right, up);
+  let matter = matters[things[it.thing].matter + (words[mesh.clusters + 16u * it.cluster + 14u] & 0xffffu)];
+  let told = surface_of(matter, normal, eye, max(turned.x, max(turned.y, turned.z)), agree);
   var sky = mix(view.below.rgb, view.above.rgb, 0.5 * agree * normal.y + 0.5);
   var mirrored = vec3<f32>(0.0);
   if ((view.flags & BOUNCED) != 0u) {
@@ -633,7 +599,7 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
     let told = select(chance(select(who, it.cluster * 31u + it.thing, show == 1u)) * (0.35 + 0.65 * slant * lit.x), normal * 0.5 + 0.5, show == 3u);
     return Told(vec4<f32>(decoded(told), 1.0), moved, lit);
   }
-  var sum = reflected(told, view.sun.xyz, slant) * view.sunlight.rgb * slant * lit.x + (sky * told.ambient + mirrored / PI * told.shine) * worn.hollow + matter.emission;
+  var sum = reflected(told, view.sun.xyz, slant) * view.sunlight.rgb * slant * lit.x + sky * told.ambient + mirrored / PI * told.shine + matter.emission;
   var found = 0.0;
   if (lamp_count() > 0u) {
     let deep = textureLoad(depth, vec2<u32>(at.xy), 0);

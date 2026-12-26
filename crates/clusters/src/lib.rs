@@ -7,13 +7,9 @@ mod geometry;
 #[cfg(feature = "glb")]
 pub mod glb;
 pub mod gpu;
-#[cfg(all(feature = "glb", feature = "pictures"))]
-mod images;
 mod pack;
 mod partition;
-pub mod pictures;
 mod simplify;
-pub mod waves;
 mod weld;
 
 pub use cluster::{MOST_TRIANGLES, MOST_VERTICES};

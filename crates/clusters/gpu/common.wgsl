@@ -13,8 +13,7 @@ struct View {
   things: u32,
   // Of the bits, 1: what the frame before hid is looked at last, behind what is drawn. 2: triangles are looked at one by one.
   // 4: it does not matter how anything is lit. 8: other things stand there than in the frame before. 16: nothing casts a shadow.
-  // 32: what was seen in the frames before is seen still. 64: there was a frame before, of the same. 128: light goes on. 256: every pixel says
-  // which pages of pictures it looks at.
+  // 32: what was seen in the frames before is seen still. 64: there was a frame before, of the same. 128: light goes on.
   flags: u32,
   show: u32,
   // How large the screen is that the picture is told to: `size` is what is drawn.
@@ -39,9 +38,8 @@ struct View {
   zenith: vec4<f32>,
   horizon: vec4<f32>,
   ground: vec4<f32>,
-  // The colour of the fog, and where it begins or how dense it is; and where it is whole. Then how much finer the pictures on surfaces are
-  // looked at than a pixel is wide, as a share of it: as fine as there is room for their pages.
-  // And in how many parts the world is told that light meets, and which one comes in this frame.
+  // The colour of the fog, and where it begins or how dense it is; and where it is whole. In how many parts the world is told that light
+  // meets, and which one comes in this frame.
   mist: vec4<f32>,
   limits: vec4<f32>,
   // The light that goes on is looked for in tiles of so many pixels on each side, so many across and down; and which frame this is.
@@ -75,10 +73,6 @@ const STEADY = 32u;
 const KNOWN = 64u;
 const BOUNCED = 128u;
 const WHOLE = 256u;
-
-// Whether a program knows of pictures: a drawing that has no room for any has programs that were made without. What a program could have to do takes
-// its time on some graphics processors, whether it ever has to or not.
-override PICTURES: bool = true;
 
 fn number(at: u32) -> f32 {
   return bitcast<f32>(words[at]);

@@ -2,7 +2,7 @@
 // docs/virtual-geometry.md, read, looked at from a camera, and drawn on a device that writes down what it is asked. Node has no
 // graphics processor: what comes on a screen is for a page (web/scripts/virtual-geometry-browser.mjs).
 import assert from 'node:assert/strict';
-import {createVirtualGeometry, openPictures, readClusters, shelfOf, virtualView, type Clusters, type Lamp, type Lights, type Matter, type Pictures, type Thing, type Told, type View, type VirtualGeometry} from '@this-rs/3d/virtual-geometry';
+import {createVirtualGeometry, readClusters, virtualView, type Clusters, type Lamp, type Lights, type Matter, type Thing, type Told, type View, type VirtualGeometry} from '@this-rs/3d/virtual-geometry';
 
 /** One triangle in one cluster under one node: 32 words of head, 96 of nodes, 16 of a cluster, then its geometry. */
 function file(): Uint32Array {
@@ -20,16 +20,16 @@ assert.throws(() => readClusters(file().subarray(0, 100)), /not as long as it sa
 
 // A device that keeps what it was asked for, by the names of WebGPU.
 Object.assign(globalThis, {GPUBufferUsage: {STORAGE: 128, COPY_DST: 8, COPY_SRC: 4, INDEX: 16, INDIRECT: 256, UNIFORM: 64, MAP_READ: 1}, GPUMapMode: {READ: 1},
-  GPUShaderStage: {VERTEX: 1, FRAGMENT: 2, COMPUTE: 4}, GPUTextureUsage: {RENDER_ATTACHMENT: 16, TEXTURE_BINDING: 4, COPY_SRC: 1, COPY_DST: 2}});
+  GPUShaderStage: {VERTEX: 1, FRAGMENT: 2, COMPUTE: 4}, GPUTextureUsage: {RENDER_ATTACHMENT: 16, TEXTURE_BINDING: 4, COPY_SRC: 1}});
 const asked: string[] = [], alive = new Set<string>(), written = new Map<string, ArrayBuffer>();
 const held = (label: string, size = 0) => { alive.add(label); return {label, size, destroy() { alive.delete(label); }, createView: () => ({}), mapAsync: async () => {}, getMappedRange: () => new ArrayBuffer(size)}; };
-const pass = (label: string) => ({setPipeline() {}, setBindGroup() {}, setIndexBuffer() {}, setVertexBuffer() {}, drawIndirect() { asked.push(`${label}: by tiles`); }, dispatchWorkgroups(x: number, y = 1, z = 1) { asked.push(`${label}: ${x} × ${y}${z > 1 ? ` × ${z}` : ''}`); }, dispatchWorkgroupsIndirect() {}, drawIndexedIndirect() { asked.push(label); }, draw(corners: number) { asked.push(`${label}: ${corners}`); }, end() {}});
-const encoder = {beginRenderPass: ({label}: {label: string}) => pass(label), beginComputePass: ({label}: {label: string}) => pass(label), copyBufferToBuffer() {}, copyBufferToTexture() {}, clearBuffer() {}, finish: () => ({})};
+const pass = (label: string) => ({setPipeline() {}, setBindGroup() {}, setIndexBuffer() {}, dispatchWorkgroups(x: number, y = 1, z = 1) { asked.push(`${label}: ${x} × ${y}${z > 1 ? ` × ${z}` : ''}`); }, dispatchWorkgroupsIndirect() {}, drawIndexedIndirect() { asked.push(label); }, draw(corners: number) { asked.push(`${label}: ${corners}`); }, end() {}});
+const encoder = {beginRenderPass: ({label}: {label: string}) => pass(label), beginComputePass: ({label}: {label: string}) => pass(label), copyBufferToBuffer() {}, finish: () => ({})};
 const device = {
   queue: {writeBuffer(target: {label: string}, _offset: number, data: ArrayBuffer | ArrayBufferView) {
     const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
     written.set(target.label, bytes.slice().buffer);
-  }, writeTexture() {}, submit(_buffers?: unknown[]) {}}, createBuffer: ({label, size}: {label: string, size: number}) => held(label ?? 'copy', size), createTexture: ({label}: {label: string}) => held(label),
+  }, submit(_buffers?: unknown[]) {}}, createBuffer: ({label, size}: {label: string, size: number}) => held(label ?? 'copy', size), createTexture: ({label}: {label: string}) => held(label),
   createSampler: () => ({}), createShaderModule: ({code}: {code: string}) => { assert.match(code, /@group\(0\) @binding\(0\) var<uniform> view: View;/); return {}; }, createCommandEncoder: () => encoder,
   createBindGroupLayout: () => ({}), createPipelineLayout: () => ({}), createBindGroup: () => ({}), createRenderPipelineAsync: async () => ({}), createComputePipelineAsync: async () => ({}),
 };
@@ -61,20 +61,6 @@ const small = createVirtualGeometry(device, {surfaces: [file()], format: 'rgba8u
 await small.ready(); small.resize(64, 64); small.stand([]);
 assert.throws(() => small.draw(encoder, {...view, bounced: true}, {}), /`rooms.near` has no room/);
 small.dispose();
-// With a picture on it, out of a source of one's own: of twelve pages the last one is asked for at once, for it has all its small levels. It
-// hangs as soon as it is here, and each frame says which others it looks at.
-const shelf = shelfOf([512, 256]), pages: number[] = [], bark: Pictures = {pictures: [{...shelf, beyond: ['again', 'mirrored'], first: 0, mean: [90, 70, 50, 0]}], page(which) { pages.push(which); return new Uint8Array(new Uint32Array([256 << 16, 0, 0, 0, 0, 0]).buffer); }};
-assert.deepEqual([shelf.pages.length, shelf.large, shelf.levels], [12, 3, 10]);
-const dressed = createVirtualGeometry(device, {surfaces: [file()], format: 'rgba8unorm', pictures: bark, rooms: {leaves: 16}});
-await dressed.ready();
-dressed.resize(640, 360); dressed.stand([{surface: 0, rows: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]}]); dressed.make([{picture: 0}]);
-assert.throws(() => dressed.make([{picture: 1}]), /none of number 1/);
-await new Promise(done => setTimeout(done));
-const until = asked.length;
-dressed.draw(encoder, view, {});
-assert.deepEqual([pages, asked.slice(until).filter(step => /^pictures/.test(step)), (await dressed.tell()).pictures, dressed.lost], [[11], ['pictures, hang: 5 × 1', 'pictures, hang: 6 × 6', 'pictures, ask: 20 × 12'], {hanging: 1, waiting: 0, lacking: 0, coarser: 1}, []]);
-await assert.rejects(openPictures(new Uint8Array(40)), /no file of pictures/);
-dressed.dispose();
 // First thing has moved in the host buffer: compare the previous matrix to the last encoded frame, not the last stand.
 const pose = (x: number) => things.map((thing, k) => k ? thing : {...thing, rows: [1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0]});
 const pair = () => { const f = new Float32Array(written.get('things')!); return [f[3], f[15]]; };
@@ -101,4 +87,4 @@ frame(); assert.deepEqual(pair(), [4, 4]);
 drawing.stand(pose(5).slice(1)); drawing.stand(pose(6)); frame(); assert.equal(flags() & 8, 8);
 drawing.dispose();
 assert.deepEqual([...alive].filter(label => label !== 'copy'), [], 'nothing is kept');
-console.log('Virtual geometry consumer: a file was read, and a frame of 70 things in the light of a sun and a torch was asked of a device in ' + first + ' steps, and ' + own.length + ' more for light that goes on; and a picture was hung.');
+console.log('Virtual geometry consumer: a file was read, and a frame of 70 things in the light of a sun and a torch was asked of a device in ' + first + ' steps, and ' + own.length + ' more for light that goes on.');

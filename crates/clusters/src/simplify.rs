@@ -23,7 +23,6 @@ pub struct Made {
     pub normal: P,
     pub area: f32,
     pub uv: [f32; 2],
-    pub tangent: P,
     pub material: u16,
 }
 
@@ -117,8 +116,6 @@ struct Piece<'a> {
     lit: Vec<P>,
     area: Vec<f32>,
     uv: Vec<[f32; 2]>,
-    /// Which way its picture goes there, or nothing for all.
-    way: Vec<P>,
     material: Vec<u16>,
     /// The places: where, from `zero` on, and what is known of them.
     zero: P,
@@ -340,13 +337,6 @@ impl<'a> Piece<'a> {
                 .iter()
                 .map(|&v| points.vertices.uvs[v as usize])
                 .collect(),
-            way: if points.vertices.tangents.is_empty() {
-                Vec::new()
-            } else {
-                (who.iter())
-                    .map(|&v| points.vertices.tangents[v as usize])
-                    .collect()
-            },
             material: who
                 .iter()
                 .map(|&v| points.vertices.materials[v as usize])
@@ -775,9 +765,6 @@ impl<'a> Piece<'a> {
             self.area[b] = whole;
             let uv = [0, 1].map(|k| self.uv[a][k] * (1. - t) + self.uv[b][k] * t);
             self.uv[b] = uv;
-            if !self.way.is_empty() {
-                self.way[b] = add(by(self.way[a], part), by(self.way[b], 1. - part));
-            }
             self.who[b] = NONE;
             self.p[v as usize] = pair.to;
         }
@@ -919,7 +906,6 @@ fn finish(piece: &Piece<'_>) -> Reduced {
                     normal: piece.lit[k],
                     area: piece.area[k],
                     uv: piece.uv[k],
-                    tangent: piece.way.get(k).copied().unwrap_or_default(),
                     material: piece.material[k],
                 });
             }
