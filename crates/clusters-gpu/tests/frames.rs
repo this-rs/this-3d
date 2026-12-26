@@ -3766,3 +3766,113 @@ fn a_shadow_is_that_of_what_casts_it_whichever_surface_that_is() {
         parts.rotate_left(1);
     }
 }
+
+/// Two engines that share no line of what works light out, the frames of this renderer and the tracer's direct light from emitting
+/// surfaces, say the same of what a glowing panel throws on a white wall. Nothing else is lit and the panel is black besides, so that no
+/// light goes a second time from anywhere.
+#[test]
+fn what_a_glowing_panel_throws_on_a_wall_is_what_the_tracer_says() {
+    let quad = |half: f32, z: f32, front: bool| {
+        let places = vec![
+            [-half, -half, z],
+            [half, -half, z],
+            [half, half, z],
+            [-half, half, z],
+        ];
+        let faces = if front {
+            vec![[0, 1, 2], [0, 2, 3]]
+        } else {
+            vec![[0, 2, 1], [0, 3, 2]]
+        };
+        Part(flat((places, faces)), [0.; 3], 0., [1.; 3])
+    };
+    let parts = [quad(2., 0., true), quad(0.5, 1., false)];
+    let Some(mut own) = Lit::new(&parts, [0., 0., 1.], [3., 0., 3.], [0.; 3]) else {
+        return;
+    };
+    let matter = |base_color, emissive| Matter {
+        base_color,
+        emissive,
+        roughness: 1.,
+        ..Matter::default()
+    };
+    let stage = &mut own.stage;
+    (stage.drawing).make(
+        &stage.device,
+        &stage.queue,
+        &[matter([1.; 3], [0.; 3]), matter([0.; 3], [1., 0., 0.])],
+    );
+    own.view.sunlight = [0.; 4];
+    own.view.above = [0.; 4];
+    own.view.below = [0.; 4];
+    own.view.behind = [0.; 4];
+    for _ in 0..96 {
+        own.stage.whole(own.view);
+    }
+    let light = own.told("light");
+    // Places on the wall that are seen past the panel.
+    let places: Vec<(usize, P)> = (own.shown(16).into_iter())
+        .filter(|(_, p, _)| p[2].abs() < 1e-3 && p[0] > -0.6 && p[0] < 1.6 && p[1].abs() < 1.2)
+        .map(|(at, p, _)| (at, p))
+        .collect();
+    assert!(places.len() > 100, "{} places", places.len());
+    // What falls there, counted apart from both: the panel cut in so many squares each way.
+    let falls = |p: P| {
+        let (many, mut sum) = (64, 0.);
+        for i in 0..many {
+            for j in 0..many {
+                let at = |k: u32| (k as f32 + 0.5) / many as f32 - 0.5;
+                let to = [at(i) - p[0], at(j) - p[1], 1.];
+                let far: f32 = to.iter().map(|x| x * x).sum();
+                sum += 1. / (far * far * (many * many) as f32);
+            }
+        }
+        sum
+    };
+    let mut tracer = Renderer::default();
+    let [
+        mut counted,
+        mut frames,
+        mut rays,
+        mut frames_off,
+        mut rays_off,
+    ] = [0.0_f32; 5];
+    for &(at, p) in &places {
+        let source = format!(
+            r##"{{"version":"2","camera":{{"position":[{x},{y},0.25],"target":[{x},{y},0]}},"lights":[],
+              "materials":[{{"id":"white","baseColor":[1,1,1],"roughness":1}},{{"id":"lamp","baseColor":[0,0,0],"emissive":"#ff0000"}}],
+              "nodes":[{{"id":"wall","primitive":{{"kind":"quad","width":4,"height":4}},"material":"white"}},
+              {{"id":"panel","position":[0,0,1],"rotation":[0,180,0],"primitive":{{"kind":"quad","width":1,"height":1}},"material":"lamp"}}]}}"##,
+            x = p[0],
+            y = p[1],
+        );
+        tracer
+            .render_with_direct_emissive_area(&source, 1, 1, 1, 64, 64)
+            .expect("within the budget");
+        let traced = tracer.guides().expect("drawn").color[0][0] * std::f32::consts::PI;
+        let (ours, truth) = (light[at][0] * std::f32::consts::PI, falls(p));
+        assert!(
+            light[at][1] < 1e-3 && light[at][2] < 1e-3,
+            "{:?}",
+            light[at]
+        );
+        counted += truth;
+        frames += ours;
+        rays += traced;
+        frames_off += (ours - truth).abs();
+        rays_off += (traced - truth).abs();
+    }
+    let apart = (frames - rays).abs() / counted;
+    println!(
+        "{} places: the frames have {:.4} of what is counted, the tracer {:.4}; place by place they are off by {:.4} and {:.4} of it",
+        places.len(),
+        frames / counted,
+        rays / counted,
+        frames_off / counted,
+        rays_off / counted
+    );
+    assert!(apart < 0.08, "the two are {apart} of the light apart");
+    assert!((frames / counted - 1.).abs() < 0.06 && frames_off < 0.1 * counted);
+    // The tracer lights the wall by the whole of its matter, which has a little shine besides what is dull.
+    assert!((rays / counted - 1.).abs() < 0.08 && rays_off < 0.1 * counted);
+}

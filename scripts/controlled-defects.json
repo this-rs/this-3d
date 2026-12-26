@@ -28329,6 +28329,29 @@
    "fails": [
     "each component averages the two faces on its own staggered axis"
    ]
+  },
+  {
+   "id": "emissive-panel-dimmer-in-the-frames",
+   "issue": 383,
+   "why": "What a way meets of an emitting surface counts for less than the surface gives off: the frames and the tracer tell another light.",
+   "file": "crates/clusters/gpu/back.wgsl",
+   "find": "near_triple(lump_at(lump) + 12u) * (0.5 * TURN);",
+   "replace": "near_triple(lump_at(lump) + 12u) * (0.35 * TURN);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_a_glowing_panel_throws_on_a_wall_is_what_the_tracer_says"
+   ],
+   "fails": [
+    "what_a_glowing_panel_throws_on_a_wall_is_what_the_tracer_says"
+   ]
   }
  ]
 }
