@@ -115,13 +115,8 @@ fn spot_on(sides: Sides, level: u32, at: vec2<f32>) -> Spot_ {
 }
 
 // Where a corner of a cluster is in the pictures of its surface.
-fn corner_laid(it: Drawn, mesh: Mesh, v: u32) -> vec2<f32> {
-  let at = mesh.clusters + 16u * it.cluster;
-  let first = mesh.geometry + words[at + 7u];
-  let low = vec2<i32>(bitcast<i32>(words[first]), bitcast<i32>(words[first + 1u]));
-  let look = looks_of(it) + 2u * v;
-  let own = vec2<u32>((words[look] >> 22u) | ((words[look + 1u] & 127u) << 10u), (words[look + 1u] >> 7u) & 0x1ffffu);
-  return vec2<f32>(low + vec2<i32>(own)) * (mesh.uv_step * f32(1u << ((words[at + 14u] >> 21u) & 15u)));
+fn corner_laid(it: Drawn, corner: Vertex) -> vec2<f32> {
+  return vec2<f32>(it.uv_low + vec2<i32>(corner.laid)) * it.uv_step;
 }
 // How far the pixels are on the screen that one is compared with, across and up: they go two by two, from the bottom left; that is how a
 // graphics processor compares them, and the tracer with it.

@@ -91,18 +91,16 @@ struct Corner {
 }
 // `borne_at` is where its vertices begin among those that bones carry, or nothing, if none does.
 const NOT_BORNE = 0u;
-fn corner_told(it: Drawn, borne_at: u32, step: f32, rows: mat3x4<f32>, front: mat3x4<f32>, across: mat3x3<f32>, first: u32, looks: u32, v: u32) -> Corner {
-  let look = first + v * looks;
-  let agree = select(words[look] >> 22u, words[look + 1u] >> 24u, looks == 2u) & 255u;
-  var at = Borne(vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0));
+fn corner_told(it: Drawn, borne_at: u32, rows: mat3x4<f32>, across: mat3x3<f32>, told: Vertex, v: u32) -> Corner {
+  var at = Borne(told.place, told.place, vec3<f32>(0.0), vec3<f32>(0.0));
   if (borne_at != NOT_BORNE) {
     at = borne(borne_at, v);
   } else {
-    let place = place_of(it, v);
-    at = Borne(place, place, unfolded(words[look]), vec3<f32>(0.0));
+    at.out = unfolded(told.look);
   }
-  let own = at.spot * step;
-  return Corner(vec4<f32>(at.spot, 1.0) * front, put(rows, own), normalize(across * at.out), f32(agree) / 255.0, own, at.was * step, at.way);
+  let own = at.spot * it.step;
+  let world = put(rows, own);
+  return Corner((view.clip * vec4<f32>(world, 1.0)).xyw, world, normalize(across * at.out), told.agree, own, at.was * it.step, at.way);
 }
 // The share that each corner has in a place of the screen, from where they are around it.
 fn shares(face: Face, at: vec2<f32>) -> vec3<f32> {
@@ -569,27 +567,26 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
     return Told(vec4<f32>(select(sky_light(normalize(way_of(at.xy)), 1.0), decoded(view.behind.rgb), show != 0u), 1.0), gone(at.xy, view.before * vec4<f32>(way_of(at.xy), 0.0)), vec2<f32>(1.0, 0.0));
   }
   let it = drawn[who >> 7u];
-  let mesh = mesh_of(things[it.thing].mesh);
-  let plain = matters[things[it.thing].matter + (words[mesh.clusters + 16u * it.cluster + 14u] & 0xffffu)];
-  if (SORTED && (wears(plain.sides) && mesh.uv_step > 0.0) != PICTURES) {
+  let plain = matters[it.matter];
+  if (SORTED && (wears(plain.sides) && it.uv_step > 0.0) != PICTURES) {
     discard;
     return Told(vec4<f32>(0.0), vec2<f32>(0.0), vec2<f32>(0.0));
   }
   let rows = things[it.thing].now;
-  let front = front_of(it.thing);
   let across = across_of(rows);
   var borne_at = NOT_BORNE;
   if (hangs(it)) {
     borne_at = borne_of(who >> 7u);
   }
-  let looks = select(1u, 2u, mesh.uv_step > 0.0);
-  let first = looks_of(it);
-  let v = vec3<u32>(corner_of(it, who & 127u, 0u), corner_of(it, who & 127u, 1u), corner_of(it, who & 127u, 2u));
-  let a = corner_told(it, borne_at, mesh.step, rows, front, across, first, looks, v.x);
-  let b = corner_told(it, borne_at, mesh.step, rows, front, across, first, looks, v.y);
-  let c = corner_told(it, borne_at, mesh.step, rows, front, across, first, looks, v.z);
+  let v = corners_of(it, who & 127u);
+  let told_a = vertex_told(it, v.x);
+  let told_b = vertex_told(it, v.y);
+  let told_c = vertex_told(it, v.z);
+  let a = corner_told(it, borne_at, rows, across, told_a, v.x);
+  let b = corner_told(it, borne_at, rows, across, told_b, v.y);
+  let c = corner_told(it, borne_at, rows, across, told_c, v.z);
   var normals = mat3x3<f32>(a.normal, b.normal, c.normal);
-  if (borne_at != NOT_BORNE && (words[hanging(it, mesh)] >> 31u) != 0u) {
+  if (borne_at != NOT_BORNE && (it.led & FACETED) != 0u) {
     let flat_ = normalize(cross(b.world - a.world, c.world - a.world));
     normals = mat3x3<f32>(flat_, flat_, flat_);
   }
@@ -600,8 +597,11 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
   let part = shares(face, place);
   let point = face.world[0] * part.x + face.world[1] * part.y + face.world[2] * part.z;
   let round_ = normal_at(face, part);
-  let was = face.was[0] * part.x + face.was[1] * part.y + face.was[2] * part.z;
-  let moved = gone(at.xy, view.before * vec4<f32>(put(things[it.thing].before, was), 1.0));
+  var before = point;
+  if ((it.led & STANDS) == 0u) {
+    before = put(things[it.thing].before, face.was[0] * part.x + face.was[1] * part.y + face.was[2] * part.z);
+  }
+  let moved = gone(at.xy, view.before * vec4<f32>(before, 1.0));
   let eye = normalize(view.eye - point);
   // By how much it turns from this pixel to those beside it, along the axes of the view.
   let axes = mat3x3<f32>(normalize(vec3<f32>(view.clip[0].x, view.clip[1].x, view.clip[2].x)),
@@ -615,17 +615,17 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
   // What the picture that lies on it says of this place, if there is one.
   var worn = Dressed(plain, vec3<f32>(0.0, 0.0, 1.0), 1.0, 1.0);
   var normal = round_;
-  if (is_dressed(plain.sides) && looks == 2u) {
-    let at_a = corner_laid(it, mesh, v.x);
-    let at_b = corner_laid(it, mesh, v.y);
-    let at_c = corner_laid(it, mesh, v.z);
+  if (is_dressed(plain.sides) && it.uv_step > 0.0) {
+    let at_a = corner_laid(it, told_a);
+    let at_b = corner_laid(it, told_b);
+    let at_c = corner_laid(it, told_c);
     worn = dressed(plain, laid_at(mat3x2<f32>(at_a, at_b, at_c), part, part_x, part_y), vec2<u32>(at.xy));
     let edge_b = turned(rows, b.own - a.own);
     let edge_c = turned(rows, c.own - a.own);
     if ((it.how & LAID_SO) != 0u) {
       var ways = mat3x3<f32>(a.way, b.way, c.way);
       if (borne_at == NOT_BORNE) {
-        ways = mat3x3<f32>(way_laid(it, v.x), way_laid(it, v.y), way_laid(it, v.z));
+        ways = mat3x3<f32>(way_laid(told_a), way_laid(told_b), way_laid(told_c));
       }
       ways = mat3x3<f32>(normalize(turned(rows, ways[0])), normalize(turned(rows, ways[1])), normalize(turned(rows, ways[2])));
       normal = leaning_so(round_, worn.lean, ways, face.normal, part, is_mirrored(round_, edge_b, edge_c, at_b - at_a, at_c - at_a));
@@ -644,7 +644,7 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
     mirrored = around.mirrored;
   }
   // What stands in the way of the light comes last, when all that tells of the triangle is of no more use but where its corners are.
-  let seen_as = own_of(face.world, point, part, off_by(mesh.step, mesh.rough) * things[it.thing].scale);
+  let seen_as = own_of(face.world, point, part, it.rough);
   let slant = lit_by(normal, eye, view.sun.xyz, agree);
   var lit = vec2<f32>(1.0, 0.0);
   if (slant > 0.0 && (view.flags & BRIGHT) == 0u) {

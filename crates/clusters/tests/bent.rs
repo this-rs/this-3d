@@ -47,8 +47,10 @@ fn it_is_whole_in_every_pose_and_no_further_off_than_it_says() {
     let poses: Vec<_> = (0..16).map(|_| pose(&mut dice, 1.6)).collect();
     let (positions, skins, packed) = cooked(&poses);
     let read = Read::new(&packed.words);
-    assert_eq!((packed.words[1], packed.words[24]), (2, 5));
+    assert_eq!((packed.words[1], packed.words[24]), (3, 5));
     let others: Vec<_> = (0..200).map(|_| pose(&mut dice, 1.6)).collect();
+    // Each bone where it was bound.
+    let rest = vec![[1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0.]; poses[0].len()];
     let mut levels = Vec::new();
     for most in [0., 0.0004, 0.001, 0.0025, 0.006, 0.015, 0.04] {
         let (drawn, off) = cut(&read, most);
@@ -68,8 +70,10 @@ fn it_is_whole_in_every_pose_and_no_further_off_than_it_says() {
         assert!(edges.values().all(|way| *way == 0), "open at {most}");
         let many: usize = drawn.iter().map(|c| c.triangles.len()).sum();
         let mut worst = [0_f32; 2];
-        for (which, pose) in
-            (poses.iter().map(|pose| (0, pose))).chain(others.iter().map(|pose| (1, pose)))
+        // As it is at rest, in the poses that it was given, and in others.
+        for (which, pose) in (std::iter::once((0, &rest)))
+            .chain(poses.iter().map(|pose| (0, pose)))
+            .chain(others.iter().map(|pose| (1, pose)))
         {
             let shape = drawn.iter().flat_map(|own| {
                 (own.triangles.iter()).map(|t| {

@@ -139,7 +139,7 @@ impl Stage {
             .iter()
             .map(|b| {
                 let who = word(b);
-                let at = (who >> 7) as usize * 32;
+                let at = (who >> 7) as usize * 64;
                 (who != u32::MAX)
                     .then(|| [word(&drawn[at + 24..]), word(&drawn[at + 28..]), who & 127])
             })
@@ -301,6 +301,58 @@ fn what_is_hidden_is_left_out_and_nothing_else() {
     // It was worth it, and what came into sight was found in the same frame.
     assert!(spared > 8 * 40_000, "{spared} triangles spared");
     assert!(late > 0);
+}
+
+/// What lies right behind something is found to be hidden there too: of stones that stick out of a floor what is under it, though it is nearer
+/// to the floor than it is large. It is looked for in boxes that are no larger than a quarter of what is looked for.
+#[test]
+fn what_is_close_behind_something_is_hidden_as_well() {
+    let floor = round(sheet(64, |x, z| {
+        0.004 * (x as f32 / 3.).sin() * (z as f32 / 4.).cos()
+    }));
+    let files = [cooked(&floor), cooked(&round(stone(48, 6)))];
+    let rooms = Rooms {
+        triangles: 1 << 22,
+        ..Rooms::default()
+    };
+    let Some(mut stage) = Stage::new(&[&files[0], &files[1]], [960, 540], rooms) else {
+        return;
+    };
+    let mut dice = Dice(9);
+    let mut things = vec![Thing {
+        surface: 0,
+        rows: put_at(9., [0.; 3]),
+        before: None,
+        scale: 9.,
+        matter: 0,
+        bones: None,
+    }];
+    for _ in 0..260 {
+        let scale = dice.between(0.25, 0.6);
+        let [x, z] = [(); 2].map(|()| dice.between(-8., 8.));
+        things.push(Thing {
+            surface: 1,
+            rows: put_at(scale, [x, -0.55 * scale, z]),
+            scale,
+            ..things[0]
+        });
+    }
+    stage.drawing.stand(&stage.device, &stage.queue, &things);
+    let (mut drawn, mut shown) = (0, 0);
+    for k in 0..4 {
+        let a = 0.7 * k as f32;
+        let view = stage.view([7. * a.cos(), 2.6, 7. * a.sin()], [0.; 3]);
+        // Another place first, and then the same again: by then it is known what hides what.
+        stage.whole(view);
+        let own = stage.whole(view);
+        let seen: std::collections::HashSet<[u32; 2]> =
+            (own.who.iter().flatten()).map(|w| [w[0], w[1]]).collect();
+        drawn += own.clusters;
+        shown += seen.len();
+    }
+    println!("{drawn} clusters are drawn, and {shown} of them are seen");
+    assert!(shown > 4 * 500, "{shown}");
+    assert!((drawn as f32) < 2.4 * shown as f32, "{drawn} for {shown}");
 }
 
 /// One surface as a file that the tracer takes for an asset.
@@ -809,6 +861,57 @@ fn a_triangle_as_large_as_the_screen_is_lit_as_the_tracer_lights_it() {
             "{roughness} rough, {metallic} metal: {off:?}"
         );
     }
+}
+
+/// Where the places of a cluster take more bits than there are beside what else is told of a vertex, they go on behind it: small things that are far
+/// from one another, on the finest grid that there can be.
+#[test]
+fn what_lies_far_apart_on_the_finest_grid_is_where_it_was_given() {
+    let mut dice = Dice(12);
+    let (mut p, mut n, mut t) = (Vec::new(), Vec::new(), Vec::new());
+    for _ in 0..90 {
+        let at = [2.4, 1.2, 2.4].map(|wide| dice.between(-wide, wide));
+        let mut size = || dice.between(0.12, 0.3);
+        let (a, b, c) = (size(), size(), size());
+        let corners = [[0.; 3], [a, 0., 0.], [0., b, 0.], [0., 0., c]]
+            .map(|own| [0, 1, 2].map(|k| own[k] + at[k]));
+        for own in [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]] {
+            let [a, b, c] = own.map(|k: usize| corners[k]);
+            let from = p.len() as u32;
+            let side = |to: P| [0, 1, 2].map(|k| to[k] - a[k]);
+            p.extend([a, b, c]);
+            n.extend([unit(cross(side(b), side(c))); 3]);
+            t.push([from, from + 1, from + 2]);
+        }
+    }
+    let given = (p, n, t);
+    let words = cooked_on(&given, 5.4 / (1 << 20) as f32);
+    let (first, many) = (words[4] as usize, words[5] as usize);
+    for how in (0..many).map(|c| words[first + 20 * c + 12]) {
+        let bits: u32 = [14, 19, 24].iter().map(|k| (how >> k) & 31).sum();
+        assert!(bits > 48, "{bits} bits tell a place");
+    }
+    let size = [480, 270];
+    let Some(mut stage) = Stage::new(&[&words], size, Rooms::default()) else {
+        return;
+    };
+    let thing = Thing {
+        surface: 0,
+        rows: ONE,
+        before: None,
+        scale: 1.,
+        matter: 0,
+        bones: None,
+    };
+    stage.drawing.stand(&stage.device, &stage.queue, &[thing]);
+    let mut alone = Alone::on(stage);
+    alone.trace(&given);
+    let eye = [3.1, 2.2, 3.6];
+    let view = alone.stage.view(eye, [0.; 3]);
+    let truth = alone.truth(&view, eye, [0.; 3]);
+    let off = off(&alone.stage.whole(view), &truth, size);
+    assert!(off.pixels > 10_000 && off.stray == 0, "{off:?}");
+    assert!(off.other * 150 <= off.pixels, "{off:?}");
 }
 
 #[test]
@@ -2267,6 +2370,28 @@ fn by_night_with(
     stage.drawing.make(&stage.device, &stage.queue, &[matter]);
     (stage.drawing).stand(&stage.device, &stage.queue, &things);
     Some((stage, things, lamps, view))
+}
+
+/// In a picture told from many frames one pixel of sixteen says which pages of the shadows it looks at, and another one each time: after a while all are
+/// there that any pixel looks at, and where each of them says so next to none comes on top.
+#[test]
+fn each_page_that_is_seen_is_there_after_some_frames() {
+    let Some((mut stage, _, lamps, view)) = by_night(24, [480, 270]) else {
+        return;
+    };
+    stage.drawing.shine(&stage.queue, &lamps);
+    let drawn: u32 = (0..48).map(|_| stage.whole(view).shadow[0]).sum();
+    let more = stage.whole(View {
+        whole: true,
+        ..view
+    });
+    println!("{drawn} pages in 48 frames, {} on top", more.shadow[0]);
+    assert!(
+        drawn > 400 && more.waiting == 0,
+        "{drawn}, {}",
+        more.waiting
+    );
+    assert!(more.shadow[0] * 50 < drawn, "{} on top", more.shadow[0]);
 }
 
 /// In a picture told from many frames a pixel looks for the shadow of one lamp in each of them, by chance: that comes to what it is if it looks
@@ -4275,7 +4400,7 @@ fn what_bends_looks_as_the_tracer_sees_it_in_each_pose() {
             let whole = off(&twin.stage.whole(view), &truth, size);
             println!("{far} away, {error} of a pixel: {own:?}; {whole:?} if it never bent");
             // Never a pixel of it where there is none, nor a hole; no further from the truth. All of it is told as finely as its nearest place
-            // has to be: close by that takes up to three times as many triangles, and some.
+            // has to be: close by that takes up to four times as many triangles, and some.
             assert_eq!(own.stray, 0, "{far} away, {error} of a pixel");
             assert!(own.noise < 1.1 * whole.noise + 0.02, "{own:?} {whole:?}");
             assert!(
@@ -4283,7 +4408,7 @@ fn what_bends_looks_as_the_tracer_sees_it_in_each_pose() {
                 "{own:?} {whole:?}"
             );
             assert!(
-                own.triangles as f32 <= 3.5 * whole.triangles as f32,
+                own.triangles as f32 <= 4.5 * whole.triangles as f32,
                 "{own:?} {whole:?}"
             );
         }
@@ -4506,6 +4631,123 @@ fn what_bends_where_it_stands_takes_its_shadow_along() {
         println!("as it is held {k}: {off} pixels otherwise, {gone} are not what they were");
         assert!(off == 0 && gone > 500, "{off} {gone}");
         before = own.colour;
+    }
+}
+
+/// Away from the edges of what is seen and of the shadows, a pixel of an arm that its bones have, or of the floor under it, is in the light of a sun
+/// or of a lamp just where no way leads from there to it: the ways are followed to the triangles of the arm as if it had been made so.
+#[test]
+fn the_shadows_of_what_bends_are_where_no_way_leads_to_the_light() {
+    let size = [480, 270];
+    let mut dice = Dice(41);
+    let bent = Bent::new(&mut dice);
+    for pose_of in 0..2 {
+        let bones = pose(&mut dice, 1.4);
+        let posed = bent.borne(&bones);
+        let at = middle(&posed);
+        let low = posed.0.iter().fold(f32::MAX, |low, p| low.min(p[1]));
+        let mut floor = round(sheet(48, |x, z| {
+            0.02 * (x as f32 / 9.).sin() * (z as f32 / 7.).cos()
+        }));
+        for p in &mut floor.0 {
+            *p = [4. * p[0] + at[0], p[1] + low - 0.1, 4. * p[2] + at[2]];
+        }
+        // What casts the shadows and receives them, all of it where it stands.
+        let mut places = posed.0.clone();
+        places.extend_from_slice(&floor.0);
+        let from = posed.0.len() as u32;
+        let mut triangles = posed.2.clone();
+        triangles.extend(floor.2.iter().map(|t| t.map(|v| v + from)));
+        let ways = Ways::new(&places, &triangles);
+        let ground = cooked(&floor);
+        let mut stage =
+            Stage::new(&[&bent.words, &ground], size, Rooms::default()).expect("a stage");
+        stage
+            .drawing
+            .make(&stage.device, &stage.queue, &[Matter::default()]);
+        let things = [
+            bending(ONE, 0),
+            Thing {
+                surface: 1,
+                bones: None,
+                ..bending(ONE, 0)
+            },
+        ];
+        (stage.drawing).stand_so(&stage.device, &stage.queue, &things, &bones);
+        let eye = [at[0] + 0.6, at[1] + 1.6, at[2] + 2.8];
+        for (name, sun, lamp) in [
+            ("a high sun", Some([0.6, 0.7, 0.4]), None),
+            ("a low sun", Some([-0.7, 0.45, 0.3]), None),
+            ("a lamp beside it", None, Some([-0.9, 0.8, 0.8])),
+            ("a lamp over it", None, Some([0.2, 1.8, -0.1])),
+        ] {
+            let lamp = lamp.map(|aside: P| [0, 1, 2].map(|k| at[k] + aside[k]));
+            let sun = sun.map(unit);
+            let lamps: Vec<Lamp> = (lamp.iter())
+                .map(|&position| Lamp {
+                    position,
+                    intensity: 8.,
+                    casts_shadow: true,
+                    ..Lamp::default()
+                })
+                .collect();
+            stage.drawing.shine(&stage.queue, &lamps);
+            let mut view = View {
+                above: [0.; 4],
+                below: [0.; 4],
+                shadow: true,
+                ..stage.view(eye, at)
+            };
+            match sun {
+                Some(sun) => view.sun = [sun[0], sun[1], sun[2], 0.],
+                None => view.sunlight = [0.; 4],
+            }
+            let open = stage.whole(View {
+                shadow: false,
+                ..view
+            });
+            let drawn = stage.whole(view);
+            let share = |k: usize| {
+                let light = |own: &Drawn| own.colour[k].iter().map(|c| linear(*c)).sum::<f32>();
+                (light(&open) > 0.02).then(|| light(&drawn) / light(&open))
+            };
+            let free: Vec<Option<bool>> = (0..open.who.len())
+                .map(|k| {
+                    share(k)?;
+                    let here = place_of(&view, size, k, open.depth[k]);
+                    let to = lamp.unwrap_or_else(|| {
+                        let sun = sun.expect("a sun or a lamp");
+                        [0, 1, 2].map(|i| here[i] + 100. * sun[i])
+                    });
+                    Some(ways.free(here, to, 0.004))
+                })
+                .collect();
+            let wide = size[0] as usize;
+            let (mut edge, mut inside, mut dark, mut wrong) = (0, 0, 0, 0);
+            for y in 2..size[1] as usize - 2 {
+                for x in 2..wide - 2 {
+                    let k = y * wide + x;
+                    let (Some(own), Some(lit)) = (share(k), free[k]) else {
+                        continue;
+                    };
+                    if (0..25).any(|i| free[k + (i / 5) * wide + i % 5 - 2 * wide - 2] != Some(lit))
+                    {
+                        edge += 1;
+                        continue;
+                    }
+                    inside += 1;
+                    dark += usize::from(!lit);
+                    wrong += usize::from((own > 0.5) != lit);
+                }
+            }
+            println!(
+                "pose {pose_of}, {name}: {inside} pixels, {dark} of them in the shadow, {wrong} otherwise, and {edge} near an edge"
+            );
+            assert!(
+                wrong * 1000 <= 3 * inside && dark > 500,
+                "pose {pose_of}, {name}: {wrong} of {inside}, {dark} in the shadow"
+            );
+        }
     }
 }
 

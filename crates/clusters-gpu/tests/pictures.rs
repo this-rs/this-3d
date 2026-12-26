@@ -942,6 +942,12 @@ fn there_is_no_end_to_pictures() {
         bytes as f32 / 1e6
     );
     assert!(bytes <= 160_000_000, "{bytes}");
+    // What is set aside for texels goes by the room, and not by the pictures: beside one alone, the others add only what is told of
+    // where their pages are.
+    let alone = Tiled::new(rooms, Waves::new(1, 8192, 0)).expect("the same machine");
+    let index = bytes - alone.stage.drawing.bytes_of_pictures();
+    println!("{:.1} MB more than for one of them", index as f32 / 1e6);
+    assert!(index < 2_000_000, "{index}");
     let close = 4. / 8192. * SIZE[1] as f32 / 2. / (FOV / 2.).to_radians().tan();
     let eyes = [
         ("all of them", [0., 36., 0.1], [0., 0., 0.]),

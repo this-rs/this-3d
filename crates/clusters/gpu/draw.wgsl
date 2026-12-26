@@ -18,7 +18,7 @@ fn corner(@builtin(vertex_index) name: u32) -> Corner {
   let k = name & 255u;
   var v = k - 128u;
   if (k < 128u) {
-    v = corner_of(it, k, 0u);
+    v = corners_of(it, k).x;
   }
   var spot = vec3<f32>(0.0);
   if (hangs(it)) {

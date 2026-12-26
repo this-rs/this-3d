@@ -97,6 +97,8 @@ fn work<T: Send, R: Send>(threads: usize, items: Vec<T>, each: impl Fn(T) -> R +
 
 /// How many triangles are first put together by where they are.
 const CHUNK: usize = 1 << 14;
+/// Of how few triangles nothing coarser is made.
+const FEWEST: usize = 8;
 
 struct Kitchen<'a> {
     vertices: Vertices,
@@ -139,11 +141,15 @@ pub fn cook(source: &Source<'_>, options: Options) -> Result<Packed, Refused> {
     };
     let mut open = kitchen.first(triangles);
     let mut done: Vec<Vec<Cluster>> = Vec::new();
-    while open.len() > 1 {
-        let before = open.len();
+    // Down to a cluster, and that further down to a few triangles, for whoever sees thousands of them from afar. What is no more than a cluster
+    // from the outset stays as it is: walls and boxes are told exactly.
+    let few = |open: &[Open]| open.iter().map(|c| c.triangles.len()).sum::<usize>();
+    let small = open.len() == 1;
+    while !small && few(&open) > FEWEST {
+        let before = (open.len(), few(&open));
         open = kitchen.coarser(open, &mut done, options.group.max(2));
         // What is left cannot be told with less: pieces that nothing holds together, or borders that may not move.
-        if open.len() >= before {
+        if (open.len(), few(&open)) >= before {
             break;
         }
     }

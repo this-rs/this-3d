@@ -169,7 +169,7 @@ async function draw(scene) {
     const seen = await texture(drawing.textures.seen);
     const drawn = new Uint32Array(await read(size, (encoder, buffer) => encoder.copyBufferToBuffer(drawing.buffers.drawn, 0, buffer, 0, size)));
     // A cluster by its thing and by its number: in which order they were chosen is not said.
-    const name = at => drawn[8 * at + 6] * 2 ** 26 + drawn[8 * at + 7], chosen = [];
+    const name = at => drawn[16 * at + 6] * 2 ** 26 + drawn[16 * at + 7], chosen = [];
     for (const [list, many] of [['drawn', counts.visible[0]], ['drawn, later', counts.visible[1]]]) for (let i = 0; i < many; i++) chosen.push(name(drawing.first[list] + i));
     const [theirs, picture, who] = [new Uint32Array(await file(`native/${k}.drawn`)), new Uint8Array(await file(`native/${k}.rgba`)), new Uint32Array(await file(`native/${k}.seen`))];
     const named = new Set(), own = new Set(chosen);
