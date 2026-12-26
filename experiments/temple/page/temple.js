@@ -1,6 +1,6 @@
 import {createVirtualGeometry, openPictures, virtualView} from './engine/virtual-geometry.js';
 import {frame} from './engine/virtual-geometry-program.js';
-// What a piece of a program takes: it is cut out before anything is made of it.
+// Only for whoever measures: pieces of a program are cut out before anything is made of it.
 if (location.search.includes('essai=')) await import('./probe.js');
 // To see what each step of a frame takes, each is a pass of its own.
 if (location.hash.startsWith('#mesure-pas')) frame.passes = frame.passes.flatMap(pass => pass.compute ? pass.compute.map(step => ({...pass, name: `${pass.name}: ${step.program}`, compute: [step]})) : [pass]);
@@ -131,7 +131,9 @@ function sized(drawing) {
   cut = true;
 }
 
-function run({device, adapter, context, drawing, matters}) {
+function run(own) {
+  const {device, adapter, context, drawing, matters} = own;
+  let measuring = false;
   const setHour = name => {
     hour = name;
     drawing.make(matters(HOURS[name].lamps));
@@ -143,6 +145,21 @@ function run({device, adapter, context, drawing, matters}) {
   $('shows').onclick = ({target}) => { if (target.dataset.show) { show = Number(target.dataset.show); for (const button of $('shows').children) button.setAttribute('aria-pressed', String(button === target)); } };
   const walk = on => { walking = on; $('walk').setAttribute('aria-pressed', String(on)); if (on) { aside = [0, 0]; cut = true; } };
   $('walk').onclick = () => walk(!walking);
+  $('measure').onclick = async () => {
+    if (measuring) return;
+    measuring = true;
+    const list = $('measured'), names = {day: 'Jour', dusk: 'Soir', night: 'Nuit'};
+    const show = own => { list.replaceChildren(...own.map(line => { const row = document.createElement('li'), ms = line.ms.reduce((a, b) => a + b) / line.ms.length; row.textContent = `${names[line.hour]} : ${ms.toFixed(1).replace('.', ',')} ms par image`; return row; })); };
+    $('result').hidden = false; $('about').textContent = 'Mesure en cours, une dizaine de secondes…'; list.replaceChildren();
+    try {
+      const lines = await measured(own, show);
+      const kept = await report({lines});
+      $('about').textContent = 'Dessiné en 1920 × 1080, sans agrandissement.' + (kept ? ' Noté pour le projet, avec le nom de la carte graphique et du navigateur.' : '');
+    } catch (error) { $('about').textContent = `La mesure a échoué : ${error.message}`; }
+    measuring = false; sized.again = true; pace.busy = []; pace.since = performance.now();
+    setHour(hour);
+  };
+  $('close').onclick = () => { $('result').hidden = true; };
 
   // A drag turns the head; on a screen that is touched the left half of it walks.
   const fingers = new Map(), stick = $('stick');
@@ -189,7 +206,7 @@ function run({device, adapter, context, drawing, matters}) {
     const seconds = Math.min((now - last) / 1000, 0.1);
     last = now;
     if (document.hidden) return;
-    if (under > 2) return;
+    if (under > 2 || measuring) return;
     sized(drawing);
     let eye, to;
     if (walking) {
@@ -232,7 +249,7 @@ function run({device, adapter, context, drawing, matters}) {
     else if (wait > 9000 && pace.ms < 8.5 && pace.rate > 56 && pace.step > 0 && now - (pace.fell ?? -1e9) > 40_000) { pace.step--; pace.since = now; sized.again = true; pace.busy = []; }
     if (!pace.asking) {
       pace.asking = true;
-      drawing.tell().then(own => { tell = own; shown(); if (pace.frames > 600 && !pace.reported) { pace.reported = true; report({}); } }, () => {}).finally(() => { pace.asking = false; });
+      drawing.tell().then(own => { tell = own; shown(); }, () => {}).finally(() => { pace.asking = false; });
     }
   }
   function shown() {
@@ -247,9 +264,9 @@ function run({device, adapter, context, drawing, matters}) {
 
   /** What this machine says of itself, for whoever made the page. */
   function report(more) {
-    const info = adapter.info ?? {}, own = {at: new Date().toISOString(), agent: navigator.userAgent, gpu: [info.vendor, info.architecture, info.device, info.description].filter(Boolean).join(' '), screen: screen_, share: SHARES[pace.step], rate: pace.rate, ms: pace.ms, main: pace.main, hour, show, tell, ...more};
-    globalThis.temple = own;
-    globalThis.templeReport?.(own);
+    const info = adapter.info ?? {}, said = {at: new Date().toISOString(), agent: navigator.userAgent, gpu: [info.vendor, info.architecture, info.device, info.description].filter(Boolean).join(' '), screen: screen_, share: SHARES[pace.step], rate: pace.rate, ms: pace.ms, main: pace.main, hour, show, tell, ...more};
+    globalThis.temple = said;
+    return globalThis.templeReport?.(said) ?? false;
   }
 }
 
@@ -259,106 +276,34 @@ function fail(error) {
   $('bar').parentElement.style.display = 'none';
   $('cover').classList.remove('gone');
 }
-/** As fast as it goes, with two frames on the way, along the way round: what a frame takes at each hour, for a script that looks on (`#mesure`). */
-async function measured({device, format, drawing, matters}) {
-  device.addEventListener('uncapturederror', ({error}) => { globalThis.templeSays?.({error: error.message.slice(0, 900)}); });
-  const out = {sizes: [], pictures: []}, target = (width, height) => device.createTexture({size: [width, height], format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC});
-  const from = (k, t) => { const [x, z] = onTheWay(k, t, [0, 2]), to = onTheWay(k, t, [2, 5]); return {eye: [x, heightAt(x, z) + 1.68, z], at: to}; };
-  const draw = (own, view, width, height, more) => { const encoder = device.createCommandEncoder(); drawing.draw(encoder, {...lightOf(more.hour), ...more.hard && {sun: [...HOURS[more.hour].sun, 0]}, ...virtualView({...view, fov: fovOf(width, height), near: 0.05}, width, height), show: more.show ?? 0, cut: !!more.cut}, own.createView()); device.queue.submit([encoder.finish()]); };
-  const done = () => device.queue.onSubmittedWorkDone();
-  const {sizes, places, frames, hours, parts = [], trials = [], timed = []} = globalThis.templeAsks;
-  for (const {size: [width, height], share, hour: name, place, hard, calm = 90, many = 40} of trials) {
-    drawing.resize(width, height, share);
-    const own = target(width, height), all = [];
-    drawing.make(matters(HOURS[name].lamps)); drawing.shine(lampsOf(name));
-    for (let n = 0; n < calm; n++) { draw(own, from(place, 0), width, height, {hour: name, hard, cut: n === 0}); await done(); }
-    for (let round = 0; round < 4; round++) all.push((await time(() => draw(own, from(place, 0), width, height, {hour: name, hard}), many)).ms);
-    await globalThis.templeSays?.({tried: location.search, all, size: `${width}x${height}`, hour: name, place, hard});
-    own.destroy();
-  }
-  // Where the graphics processor says when it began and ended: each pass of a frame, in a frame as it is.
-  if (timed.length) await globalThis.templeSays?.({features: [...device.features]});
-  if (timed.length && device.features.has('timestamp-query')) for (const {size: [width, height], share, hour: name, place, calm = 90, many = 60} of timed) {
-    drawing.resize(width, height, share);
-    const own = target(width, height), most = 256, clock = device.createQuerySet({type: 'timestamp', count: most}), told = device.createBuffer({size: 8 * most, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC}), sums = new Map();
-    drawing.make(matters(HOURS[name].lamps)); drawing.shine(lampsOf(name));
-    for (let n = 0; n < calm; n++) { draw(own, from(place, 0), width, height, {hour: name, cut: n === 0}); await done(); }
-    const wholes = [];
-    for (let n = 0; n < many; n++) {
-      const encoder = device.createCommandEncoder(), names = [], stamp = how => { const k = names.push(how.label ?? '?') - 1; return {...how, timestampWrites: {querySet: clock, beginningOfPassWriteIndex: 2 * k, endOfPassWriteIndex: 2 * k + 1}}; };
-      const wrapped = new Proxy(encoder, {get: (of, key) => key === 'beginRenderPass' || key === 'beginComputePass' ? how => of[key](stamp(how)) : typeof of[key] === 'function' ? of[key].bind(of) : of[key]});
-      drawing.draw(wrapped, {...lightOf(name), ...virtualView({...from(place, 0), fov: fovOf(width, height), near: 0.05}, width, height), show: 0, cut: false}, own.createView());
-      const copy = device.createBuffer({size: 16 * names.length, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ});
-      encoder.resolveQuerySet(clock, 0, 2 * names.length, told, 0);
-      encoder.copyBufferToBuffer(told, 0, copy, 0, 16 * names.length);
-      device.queue.submit([encoder.finish()]);
-      await copy.mapAsync(GPUMapMode.READ);
-      const at = new BigUint64Array(copy.getMappedRange());
-      names.forEach((label, k) => { const list = sums.get(label) ?? sums.set(label, []).get(label); list.push(Number(at[2 * k + 1] - at[2 * k]) / 1e6); });
-      wholes.push(Number(at.reduce((a, b) => a > b ? a : b) - at.reduce((a, b) => a < b ? a : b)) / 1e6);
-      copy.destroy();
-    }
-    const middle = list => +[...list].sort((a, b) => a - b)[list.length >> 1].toFixed(3);
-    await globalThis.templeSays?.({clocked: [...sums].map(([label, list]) => [label, middle(list), list.length / many]), whole: middle(wholes), size: `${width}x${height}`, share, hour: name, place});
-    own.destroy(); told.destroy(); clock.destroy();
-  }
-  if (trials.length || timed.length) return out;
-  // One pass more each time: what it takes is what is between.
-  for (const {size: [width, height], share, hour: name, place} of parts) {
-    drawing.resize(width, height, share);
-    const own = target(width, height), all = [];
-    drawing.make(matters(HOURS[name].lamps)); drawing.shine(lampsOf(name));
-    for (let n = 0; n < 90; n++) { draw(own, from(place, 0), width, height, {hour: name, cut: n === 0}); await done(); }
-    for (let round = 0; round < 3; round++) for (let k = 1; k <= drawing.passes.length; k++) {
-      drawing.only(k);
-      (all[k - 1] ??= []).push((await time(() => draw(own, from(place, 0), width, height, {hour: name}), 50)).ms);
-    }
-    drawing.only();
-    const ms = all.map(own => own.sort((a, b) => a - b)[1]);
-    await globalThis.templeSays?.({parts: drawing.passes.map((pass, k) => [pass, +(ms[k] - (ms[k - 1] ?? 0)).toFixed(2)]), all: ms.at(-1), size: `${width}x${height}`, share, hour: name, place});
-    own.destroy();
-  }
-  for (const [width, height, share] of sizes) {
-    drawing.resize(width, height, share);
-    const own = target(width, height);
-    for (const name of hours) {
-      drawing.make(matters(HOURS[name].lamps)); drawing.shine(lampsOf(name));
-      for (const k of places) {
-        for (let n = 0; n < 60; n++) { draw(own, from(k, 0), width, height, {hour: name, cut: n === 0}); await done(); }
-        const still = await time(n => draw(own, from(k, 0), width, height, {hour: name}), frames);
-        const goes = await time(n => draw(own, from(k, n * PACE / 60 / legs[k]), width, height, {hour: name}), frames), tell = await drawing.tell();
-        const line = {size: `${width}x${height}`, share, hour: name, place: k, still, goes, triangles: tell.triangles, shadow: tell.shadow, short: tell.short, pictures: tell.pictures};
-        out.sizes.push(line); await globalThis.templeSays?.(line);
-      }
-    }
-    own.destroy();
-  }
-  async function time(draw, many) {
-    const way = [], main = [];
-    await done();
-    const began = performance.now();
-    for (let n = 0; n < many; n++) { const at = performance.now(); draw(n); main.push(performance.now() - at); way.push(done()); if (way.length > 2) await way.shift(); }
-    await Promise.all(way);
-    return {ms: +((performance.now() - began) / many).toFixed(2), main: +main.sort((a, b) => a - b)[Math.floor(0.95 * many)].toFixed(2)};
-  }
-  const {picture: [width, height], looks} = globalThis.templeAsks, own = target(width, height);
+/** What a frame takes here at each hour: at one size on every machine, as fast as it goes, with two frames on the way, from two places and on the way from there. */
+async function measured({device, format, drawing, matters}, heard) {
+  const [width, height] = [1920, 1080], target = device.createTexture({size: [width, height], format, usage: GPUTextureUsage.RENDER_ATTACHMENT}), out = [];
   drawing.resize(width, height, 1);
-  for (const {hour: name, place, show} of looks) {
-    drawing.make(matters(HOURS[name].lamps)); drawing.shine(lampsOf(name));
-    for (let n = 0; n < 90; n++) { draw(own, from(place, 0), width, height, {hour: name, cut: n === 0, show}); await done(); }
-    const row = Math.ceil(width / 64) * 256, copy = device.createBuffer({size: row * height, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ}), encoder = device.createCommandEncoder();
-    encoder.copyTextureToBuffer({texture: own}, {buffer: copy, bytesPerRow: row}, [width, height]);
+  const done = () => device.queue.onSubmittedWorkDone(), draw = (hour, place, t, first) => {
+    const [x, z] = onTheWay(place, t, [0, 2]), encoder = device.createCommandEncoder();
+    drawing.draw(encoder, {...lightOf(hour), ...virtualView({eye: [x, heightAt(x, z) + 1.68, z], at: onTheWay(place, t, [2, 5]), fov: fovOf(width, height), near: 0.05}, width, height), show: 0, cut: first}, target.createView());
     device.queue.submit([encoder.finish()]);
-    await copy.mapAsync(GPUMapMode.READ);
-    const bytes = new Uint8Array(copy.getMappedRange()), sheet = new OffscreenCanvas(width, height), data = new ImageData(width, height);
-    for (let y = 0; y < height; y++) data.data.set(bytes.subarray(y * row, y * row + 4 * width), 4 * width * y);
-    for (let i = 0; i < data.data.length; i += 4) { if (format.startsWith('bgra')) [data.data[i], data.data[i + 2]] = [data.data[i + 2], data.data[i]]; data.data[i + 3] = 255; }
-    copy.destroy();
-    sheet.getContext('2d').putImageData(data, 0, 0);
-    await globalThis.templeShows?.(`${name}-${place}-${show ?? 0}`, await sheet.convertToBlob({type: 'image/jpeg', quality: 0.92}));
+  };
+  for (const hour of Object.keys(HOURS)) {
+    drawing.make(matters(HOURS[hour].lamps)); drawing.shine(lampsOf(hour));
+    const all = [];
+    for (const place of [4, 15]) {
+      for (let n = 0; n < 60; n++) { draw(hour, place, 0, n === 0); await done(); }
+      const way = [], began = performance.now(), many = 120;
+      for (let n = 0; n < many; n++) { draw(hour, place, n * PACE / 60 / legs[place], false); way.push(done()); if (way.length > 2) await way.shift(); }
+      await Promise.all(way);
+      all.push((performance.now() - began) / many);
+    }
+    out.push({hour, ms: all.map(x => +x.toFixed(2))});
+    heard(out);
   }
+  target.destroy();
   return out;
 }
 
-if (location.hash.startsWith('#mesure')) globalThis.temple = begin().then(measured);
+if (location.hash.startsWith('#mesure')) {
+  const {measured: tried} = await import('./mesure.js');
+  globalThis.temple = begin().then(own => tried(own, {HOURS, lightOf, lampsOf, fovOf, onTheWay, heightAt, legs, PACE, virtualView}));
+}
 else begin().then(run).catch(fail);
