@@ -2,7 +2,7 @@
 // docs/virtual-geometry.md, read, looked at from a camera, and drawn on a device that writes down what it is asked. Node has no
 // graphics processor: what comes on a screen is for a page (web/scripts/virtual-geometry-browser.mjs).
 import assert from 'node:assert/strict';
-import {createVirtualGeometry, openPictures, readClusters, shelfOf, virtualView, type Clusters, type Lamp, type Lights, type Matter, type Pictures, type Thing, type Told, type View, type VirtualGeometry} from '@this-rs/3d/virtual-geometry';
+import {carriedBy, createVirtualGeometry, openPictures, readClusters, shelfOf, virtualView, type Clusters, type Lamp, type Lights, type Matter, type Pictures, type Thing, type Told, type View, type VirtualGeometry} from '@this-rs/3d/virtual-geometry';
 
 /** One triangle in one cluster under one node: 32 words of head, 96 of nodes, 16 of a cluster, then its geometry. */
 function file(): Uint32Array {
@@ -46,7 +46,7 @@ device.queue.submit([encoder.finish()]);
 // of a sun and a torch a pixel looks at, and what stands in their light; the light of a screen, and what is shown of it with what is
 // known from before.
 assert.deepEqual(asked, ['choose: 2 × 1', 'draw', 'pyramid: 20 × 12', 'pyramid: 1 × 1', 'draw, later', 'pyramid, later: 20 × 12', 'pyramid, later: 1 × 1',
-  ...['54 × 1', '192 × 1', '10 × 1', '80 × 45', '80 × 45', '64 × 1', '24 × 1', '13 × 1'].map(many => `shadow, pages: ${many}`),
+  ...['54 × 1', '192 × 1', '20 × 1', '80 × 45', '80 × 45', '64 × 1', '24 × 1', '13 × 1'].map(many => `shadow, pages: ${many}`),
   'shadow, choose: 2 × 12', 'shadow, choose: 2 × 2', 'shade: 3', 'steady: 3']);
 // And light that goes on from what it falls on: the world around the eye, told anew; and the ways from every other one of 320 by 180 tiles,
 // with what comes back along them.
@@ -100,5 +100,20 @@ frame(); assert.deepEqual(pair(), [4, 4]);
 // A changed identity/list size must stay conservative, even if restored before a draw.
 drawing.stand(pose(5).slice(1)); drawing.stand(pose(6)); frame(); assert.equal(flags() & 8, 8);
 drawing.dispose();
+// The same triangle, hanging on two bones: the file is of the second edition, and says at its end what each of them carries at rest. A thing says where they
+// have it, as a scene has them, and that is told behind all things: 28 words for each, and before the first bone 28 for all of them.
+const plain = file(), hangs = new Uint32Array(plain.length + 12), boxes = [.25, .5, 0, .25, .5, .01, .75, .5, 0, .25, .5, .01];
+hangs.set(plain); hangs[1] = 2; hangs.set([2, plain.length], 24); new Float32Array(hangs.buffer).set(boxes, plain.length);
+assert.deepEqual([readClusters(hangs).bones, [...readClusters(hangs).boxes].map(x => Math.round(1000 * x) / 1000)], [2, boxes]);
+const put = (x: number, y: number) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, 0, 1], arm = createVirtualGeometry(device, {surfaces: [hangs], format: 'rgba8unorm', rooms: {borne: 1 << 10, moving: 8}});
+await arm.ready(); arm.resize(640, 360);
+const lifted = (y: number) => { arm.stand([{surface: 0, rows: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0], bones: carriedBy([put(0, 0), put(1, y)], [put(0, 0), put(-1, 0)])}]); arm.draw(encoder, view, {}); return new Float32Array(written.get('things')!); };
+// In steps of the grid, 1/64: the second bone carries it as high as it has gone, and where that was a frame ago.
+const bone = (all: Float32Array) => [all[28 * 3 + 7], all[28 * 3 + 19]];
+lifted(0); asked.length = 0;
+assert.deepEqual([bone(lifted(.5)), bone(lifted(.75))], [[32, 0], [48, 32]]);
+// What moves is looked for in each frame, and its shadow is apart from that of what stands.
+assert.equal(asked.filter(step => step === 'shadow, pages: 1 × 1').length >= 2, true);
+arm.dispose();
 assert.deepEqual([...alive].filter(label => label !== 'copy'), [], 'nothing is kept');
-console.log('Virtual geometry consumer: a file was read, and a frame of 70 things in the light of a sun and a torch was asked of a device in ' + first + ' steps, and ' + own.length + ' more for light that goes on; and a picture was hung.');
+console.log('Virtual geometry consumer: a file was read, and a frame of 70 things in the light of a sun and a torch was asked of a device in ' + first + ' steps, and ' + own.length + ' more for light that goes on; a picture was hung, and a bone carried what hangs on it.');

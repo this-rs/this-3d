@@ -38,3 +38,43 @@ export function aside(canvas) {
     return out;
   };
 }
+
+const WORK = `
+@group(0) @binding(0) var<storage, read> from_: array<u32>;
+@group(0) @binding(1) var<storage, read_write> to: array<u32>;
+@compute @workgroup_size(64) fn work(@builtin(global_invocation_id) id: vec3<u32>) {
+  let own = id.y * 65536u + id.x;
+  var x = own * 0x9e3779b1u;
+  var y = f32(own & 1023u);
+  for (var k = 0u; k < 40u; k++) {
+    x = from_[(x ^ (x >> 15u)) & 0xfffffu] * 0x85ebca6bu + k;
+    y = sqrt(y * y + f32(x & 255u)) * 0.98 + fract(y * 0.31);
+  }
+  to[own] = x ^ bitcast<u32>(y);
+}`;
+/**
+ * How long the graphics processor takes just now for work that is always the same, in ms: numbers that are looked up all over a buffer, and worked with. A virtual
+ * machine shares it with others, and for minutes whatever is measured there may take twice as long: what was measured beside such a number is not to be
+ * held to what was not. Null where a page has no WebGPU.
+ */
+export async function gauge() {
+  const adapter = await navigator.gpu?.requestAdapter({powerPreference: 'high-performance'}), device = await adapter?.requestDevice();
+  if (!device) return null;
+  const long = 1 << 20, buffers = [0, 1].map(() => device.createBuffer({size: 4 * long, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST}));
+  device.queue.writeBuffer(buffers[0], 0, Uint32Array.from({length: long}, (_, k) => Math.imul(k ^ k >>> 7, 0x9e3779b1)));
+  const pipeline = await device.createComputePipelineAsync({layout: 'auto', compute: {module: device.createShaderModule({code: WORK}), entryPoint: 'work'}});
+  const group = device.createBindGroup({layout: pipeline.getBindGroupLayout(0), entries: buffers.map((buffer, binding) => ({binding, resource: {buffer}}))}), times = [];
+  for (let k = 0; k < 24; k++) {
+    const encoder = device.createCommandEncoder(), pass = encoder.beginComputePass(), began = performance.now();
+    pass.setPipeline(pipeline);
+    pass.setBindGroup(0, group);
+    pass.dispatchWorkgroups(1024, long / 65536);
+    pass.end();
+    device.queue.submit([encoder.finish()]);
+    await device.queue.onSubmittedWorkDone();
+    // It takes some of them until it goes as fast as it can.
+    if (k >= 8) times.push(performance.now() - began);
+  }
+  device.destroy();
+  return Number(sorted(times)[times.length >> 1].toFixed(2));
+}

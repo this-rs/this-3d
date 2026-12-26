@@ -3,10 +3,10 @@ import {frame, modules} from './virtual-geometry-program.js';
 
 export {openPictures, shelfOf} from './virtual-geometry-pictures.js';
 
-/** What a file of clusters begins with, and how many words of 32 bits its nodes, its clusters and its head are. */
-const MAGIC = 0x53554c43, EDITION = 1, HEAD = 32, NODE = 96, CLUSTER = 16;
+/** What a file of clusters begins with, the second edition being of what bends; and how many words of 32 bits its nodes, its clusters and its head are. */
+const MAGIC = 0x53554c43, EDITION = 1, EDITION_BENT = 2, HEAD = 32, NODE = 96, CLUSTER = 16;
 /** Bytes of a view, of a thing and of the rest, as the programs lay them out; and of how many a pair of numbers has the bits to tell. */
-const VIEW = 384, THING = 112, MATTER = 48, DRAWN = 32, FRONT = 48, LAMP = 64, MOST_THINGS = 2 ** 17, MOST_LAMPS = 576, MOST_PAGES = 2048, MOST_NEAR = 2 ** 15, MOST_LEAVES = 6223;
+const VIEW = 384, THING = 112, WORDS = THING / 4, MATTER = 48, DRAWN = 32, FRONT = 48, LAMP = 64, MOST_THINGS = 2 ** 17, MOST_LAMPS = 576, MOST_PAGES = 2048, MOST_NEAR = 2 ** 15, MOST_LEAVES = 6223;
 /** The world as light will meet it once it is told to its end; how many clusters of it a frame tells at the most, if it has time; and for how many frames nothing has to have changed in it, for what changes then to be told at once. */
 const NEXT = 'near, next', TOLD_AT_ONCE = 1024, CALM = 16;
 
@@ -69,6 +69,47 @@ export function virtualView({eye, at, up = [0, 1, 0], fov = 50, near = 0.05, err
 }
 
 /**
+ * Where the bones of a surface that bends carry what is at rest: twelve numbers for each, as `stand` takes them. `nodes` are the matrices of
+ * where its bones are, column after column as a scene has them; `offsets` those that lead from the surface at rest to each bone, as the
+ * command that cooked it tells them.
+ */
+export function carriedBy(nodes, offsets, out = new Float32Array(12 * offsets.length)) {
+  offsets.forEach((b, k) => {
+    const a = nodes[k];
+    for (let r = 0; r < 3; r++) for (let c = 0; c < 4; c++) out[12 * k + 4 * r + c] = a[r] * b[4 * c] + a[4 + r] * b[4 * c + 1] + a[8 + r] * b[4 * c + 2] + a[12 + r] * b[4 * c + 3];
+  });
+  return out;
+}
+
+/**
+ * Tells the bones of what stands at `at`, from `to` on: each as the programs have it, in steps of the grid of its surface; and before them
+ * where all is that they carry, a ball around it in the world and a box along the axes of the surface, and whether any of them moved.
+ */
+function bend(f, at, to, bones, {boxes, step}, known, tellBefore) {
+  let moved = false, lowX = Infinity, lowY = Infinity, lowZ = Infinity, highX = -Infinity, highY = -Infinity, highZ = -Infinity;
+  for (let b = 0; b < bones.length / 12; b++) {
+    const own = to + (b + 1) * WORDS, from = 12 * b, box = 6 * b;
+    for (let i = 0; i < 12; i++) f[own + i] = i % 4 === 3 ? bones[from + i] / step : bones[from + i];
+    if (tellBefore(own, known)) moved = true;
+    // Nothing hangs on it.
+    if (!(boxes[box + 3] >= 0)) continue;
+    const x = boxes[box], y = boxes[box + 1], z = boxes[box + 2], wide = boxes[box + 3], high = boxes[box + 4], deep = boxes[box + 5];
+    const middle = i => bones[from + i] * x + bones[from + i + 1] * y + bones[from + i + 2] * z + bones[from + i + 3];
+    const half = i => Math.abs(bones[from + i]) * wide + Math.abs(bones[from + i + 1]) * high + Math.abs(bones[from + i + 2]) * deep;
+    const a = middle(0), b_ = middle(4), c = middle(8), p = half(0), q = half(4), r = half(8);
+    lowX = Math.min(lowX, a - p); highX = Math.max(highX, a + p);
+    lowY = Math.min(lowY, b_ - q); highY = Math.max(highY, b_ + q);
+    lowZ = Math.min(lowZ, c - r); highZ = Math.max(highZ, c + r);
+  }
+  const x = (lowX + highX) / 2, y = (lowY + highY) / 2, z = (lowZ + highZ) / 2, wide = (highX - lowX) / 2 + step, high = (highY - lowY) / 2 + step, deep = (highZ - lowZ) / 2 + step;
+  const put = i => f[at + i] * x + f[at + i + 1] * y + f[at + i + 2] * z + f[at + i + 3];
+  f.set([put(0), put(4), put(8), 1.0001 * Math.hypot(wide, high, deep) * f[at + 25], x, y, z, 0, wide, high, deep, 0], to);
+  tellBefore(to, known);
+  f[to + 7] = moved ? 1 : 0;
+  return moved;
+}
+
+/**
  * What a file of clusters says of itself, or a refusal by name: whole, and made for a frame that this edition draws. What its
  * clusters hold is not looked at; a graphics processor reads nothing beyond the buffer that they are in.
  */
@@ -77,14 +118,16 @@ export function readClusters(file) {
   if (bytes.byteOffset % 4 || bytes.byteLength % 4 || bytes.byteLength < 4 * HEAD) fail('this is no file of clusters');
   const words = new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4), numbers = new Float32Array(bytes.buffer, bytes.byteOffset, HEAD);
   if (words[0] !== MAGIC) fail('this is no file of clusters');
-  if (words[1] !== EDITION) fail(`it is of edition ${words[1]}, and edition ${EDITION} is read here`);
-  const [nodes, many, clusters, count, geometry, long] = words.subarray(2, 8), depth = words[11];
-  if (nodes !== HEAD || clusters !== nodes + NODE * many || geometry !== clusters + CLUSTER * count || words.length !== geometry + long) fail('it is not as long as it says');
+  if (words[1] !== EDITION && words[1] !== EDITION_BENT) fail(`it is of edition ${words[1]}, and up to edition ${EDITION_BENT} is read here`);
+  const [nodes, many, clusters, count, geometry, long] = words.subarray(2, 8), depth = words[11], bones = words[1] === EDITION_BENT ? words[24] : 0;
+  if (nodes !== HEAD || clusters !== nodes + NODE * many || geometry !== clusters + CLUSTER * count || words.length !== geometry + long + 6 * bones || bones && words[25] !== geometry + long) fail('it is not as long as it says');
   if (!many || !count || !depth) fail('there is nothing in it');
   if (depth > frame.deepest) fail(`its tree is ${depth} steps deep, and a frame goes down ${frame.deepest}`);
   const real = numbers.subarray(8, 23);
   if (!real.subarray(0, 3).every(Number.isFinite) || !real.subarray(8).every(Number.isFinite) || !(numbers[8] > 0)) fail('its measures are not numbers');
-  return {words, triangles: words[13], clusters: count, levels: words[12], depth, bytes: words.byteLength, materials: words[15], closed: words[23] === 1,
+  return {words, triangles: words[13], clusters: count, levels: words[12], depth, bytes: words.byteLength, materials: words[15], closed: words[23] === 1, bones, step: numbers[8],
+    // Where what each bone carries is at rest: the middle of a box and half of it, that is less than nothing where a bone carries nothing.
+    boxes: new Float32Array(bytes.buffer, bytes.byteOffset + 4 * (geometry + long), 6 * bones),
     center: [...numbers.subarray(16, 19)], radius: numbers[19], half: [...numbers.subarray(20, 23)]};
 }
 
@@ -104,7 +147,8 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
   });
   // Textures are a third as long where the device reads them in blocks.
   const pressed = device.features?.has('texture-compression-bc') === true, how = pressed ? 'pressed' : 'plain';
-  const held = {nodes: 1 << 16, clusters: 1 << 18, visible: 1 << 16, triangles: 1 << 21, pages: 1 << 10, casts: 1 << 17, lamps: 256, near: 0, leaves: pictures ? pressed ? 1470 : 490 : 0, ...rooms};
+  const held = {nodes: 1 << 16, clusters: 1 << 18, visible: 1 << 16, triangles: 1 << 21, pages: 1 << 10, moving: 768, casts: 1 << 17, lamps: 256, near: 0, borne: 1 << 20, leaves: pictures ? pressed ? 1470 : 490 : 0, ...rooms};
+  if (!files.some(({bones}) => bones > 0)) held.borne = 0;
   // A word has a bit for each of thirty-two lamps, and a pair of numbers has so many bits to say which lamp it is of.
   held.lamps = Math.ceil(held.lamps / 32) * 32;
   if (held.lamps > MOST_LAMPS) throw new TypeError(`Virtual geometry: there is no room for more than ${MOST_LAMPS} lamps`);
@@ -178,7 +222,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
     usage: GPUTextureUsage.TEXTURE_BINDING | (of ? GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC : GPUTextureUsage.STORAGE_BINDING)})]));
   // What this drawing may have of what takes its time in a program wherever that is told of, whether there is any of it or not; and the sorts of
   // pixels that there may be by it, each as the bits of what they have.
-  const knows = {PICTURES: held.leaves > 0};
+  const knows = {PICTURES: held.leaves > 0, BENDS: held.borne > 0};
   const sorts = Array.from({length: 2 ** frame.sorts.of.length}, (_, k) => k).filter(k => frame.sorts.of.every((what, bit) => !(k >> bit & 1) || knows[what]));
   held.sorts = sorts.length > 1 ? sorts.length : 0;
   // What there is no room for is never carried out.
@@ -212,6 +256,10 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
   let until = Infinity;
   // What stands there as the device has it, whether any of it moves, whether a frame has been drawn of it, and whether it is all another than before.
   let stood = null, moved = false, drawn = false, anew = true;
+  // For how many frames nothing has moved.
+  let calm = Infinity;
+  // Where the bones of each thing that bends are told.
+  let bent = [];
   // The world as light meets it on its way from one surface to another: where the eye was when it was last told, how large something looked
   // then, in which frame that was, and how many times it has been told; which part of it comes next, if it is not told to its end; and
   // whether anything in it stands elsewhere since. And which of its two buffers is the one that light meets: the other is told meanwhile.
@@ -277,49 +325,70 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
   }
 
   /**
-   * What stands in the world: `{surface, rows, before?, scale, matter}`, the rows being the first three of a matrix. A thing is
-   * known by its place in the list: where it was before is where it stood in the last encoded frame, unless `before` says otherwise.
+   * What stands in the world: `{surface, rows, before?, scale, matter, bones?}`, the rows being the first three of a matrix. A thing is
+   * known by its place in the list: where it was before is where it stood in the last encoded frame, unless `before` says otherwise. Of a
+   * surface that bends `bones` has twelve numbers for each of its bones, the rows of a matrix as well: where that carries what is at rest,
+   * along the axes of the surface (`carriedBy` works them out). Without them it stays at rest.
    */
   function stand(list) {
     if (list.length > MOST_THINGS) throw new TypeError(`Virtual geometry: there is no room for more than ${MOST_THINGS} things`);
-    const data = new ArrayBuffer(THING * Math.max(1, list.length)), before = stood && new Float32Array(stood), kinds = stood && new Uint32Array(stood);
+    // Behind all things come the bones of each: first what holds for all of them together, and then one by one.
+    let many = list.length;
+    const heads = list.map(({surface, bones}) => {
+      const own = files[surface]?.bones;
+      if (!own || !bones) return 0;
+      if (bones.length !== 12 * own) throw new TypeError(`Virtual geometry: what surface ${surface} is hangs on ${own} bones, and ${bones.length / 12} are told`);
+      many += 1 + own;
+      return many - own - 1;
+    });
+    const data = new ArrayBuffer(THING * Math.max(1, many)), f = new Float32Array(data), u = new Uint32Array(data), before = stood && new Float32Array(stood), kinds = stood && new Uint32Array(stood);
     if (!stood || stood.byteLength !== data.byteLength || list.length !== things) anew = true;
     moved = false;
     let changed = false;
-    list.forEach((thing, k) => {
-      const at = k * THING / 4, f = new Float32Array(data, k * THING, THING / 4), u = new Uint32Array(data, k * THING, THING / 4);
-      const known = !anew && kinds[at + 24] === thing.surface;
-      // A pending declaration still carries the pose of the last encoded frame.
-      const previous = at + (drawn ? 0 : 12);
-      f.set(thing.rows, 0);
-      f.set(thing.before ?? (known ? before.subarray(previous, previous + 12) : thing.rows), 12);
-      u[24] = thing.surface;
-      f[25] = thing.scale ?? 1;
-      u[26] = thing.matter ?? 0;
-      // Unfold stores the material's colour, emission and scaled error even for a stationary thing.
-      if (known && (before[at + 25] !== f[25] || kinds[at + 26] !== u[26])) changed = true;
+    // A pending declaration still carries the pose of the last encoded frame.
+    const previous = drawn ? 0 : 12;
+    /** Beside where something is it is told where it was in the last encoded frame, as far as that is known. Whether that is elsewhere. */
+    const tellBefore = (at, known, told) => {
+      f.set(told ?? (known ? before.subarray(at + previous, at + previous + 12) : f.subarray(at, at + 12)), at + 12);
+      let other = false;
       for (let i = 0; i < 12; i++) {
-        if (f[i] !== f[12 + i]) moved = true;
-        if (!known || before[previous + i] !== f[12 + i]) anew = true;
+        if (f[at + i] !== f[at + 12 + i]) other = true;
+        if (!known || before[at + previous + i] !== f[at + 12 + i]) anew = true;
       }
+      return other;
+    };
+    list.forEach((thing, k) => {
+      const at = k * WORDS, head = heads[k], known = !anew && kinds[at + 24] === thing.surface && kinds[at + 27] === head;
+      f.set(thing.rows, at);
+      u[at + 24] = thing.surface;
+      f[at + 25] = thing.scale ?? 1;
+      u[at + 26] = thing.matter ?? 0;
+      u[at + 27] = head;
+      // Unfold stores the material's colour, emission and scaled error even for a stationary thing.
+      if (known && (before[at + 25] !== f[at + 25] || kinds[at + 26] !== u[at + 26])) changed = true;
+      if (tellBefore(at, known, thing.before)) moved = true;
+      if (head && bend(f, at, head * WORDS, thing.bones, files[thing.surface], known, tellBefore)) moved = true;
     });
     if (!buffers.things || buffers.things.size < data.byteLength) {
       buffers.things?.destroy();
       buffers.things = buffer('things', data.byteLength);
       buffers.fronts?.destroy();
-      buffers.fronts = buffer('fronts', FRONT * Math.max(1, list.length));
+      // And behind them what bones carry, of all that is drawn: where the vertices of each cluster begin, and where each of them is and was.
+      buffers.fronts = buffer('fronts', FRONT * Math.max(1, many) + (held.borne ? 16 * Math.ceil(buffers.drawn.size / DRAWN / 4) + 32 * held.borne : 0));
       shared = groups = null;
     }
     device.queue.writeBuffer(buffers.things, 0, data);
     if (near && (anew || moved || changed)) near.stale = true;
     stood = data;
+    bent = heads.filter(head => head > 0);
     things = list.length;
     drawn = false;
   }
   /** What moved in the last frame has come to rest, unless it is told to move on. */
   function settle() {
     const f = new Float32Array(stood);
-    for (let at = 0; at < f.length; at += THING / 4) f.copyWithin(at + 12, at, at + 12);
+    for (let at = 0; at < f.length; at += WORDS) f.copyWithin(at + 12, at, at + 12);
+    for (const head of bent) f[head * WORDS + 7] = f[head * WORDS + 19] = 0;
     device.queue.writeBuffer(buffers.things, 0, stood);
     moved = false;
   }
@@ -426,17 +495,28 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
     floats.set([parts, told?.part ?? 0], 90);
     whole.set([...tiles, tile, count], 92);
     device.queue.writeBuffer(buffers.view, 0, uniform);
+    // A frame that is not carried out whole (see `only`) leaves what the next one has to know as it was: its shadows have seen nothing move.
+    const full = until >= frame.passes.length;
     if (moved && drawn) settle();
-    if (seen !== shining) seen = shining;
-    else if (turned) {
+    // What moves or did of late has its shadow apart from that of what stands: in one frame more, to see that nothing does.
+    calm = moved ? 0 : calm + Number(full);
+    const restless = calm < frame.rest + 2;
+    if (restless && buffers.aside.size < 1 << 16) {
+      const {words: long, head} = frame.buffers.aside;
+      buffers.aside.destroy();
+      buffers.aside = buffer('aside', 4 * (head + long * held.moving));
+      groups = null;
+    }
+    if (full && seen !== shining) seen = shining;
+    else if (full && turned) {
       // Those that stood elsewhere in the last frame stand still now.
       const flags = new Uint32Array(shining);
       for (let at = 14; at < flags.length; at += LAMP / 4) flags[at] &= ~2;
       device.queue.writeBuffer(buffers.lamps, 64, shining);
       turned = false;
     }
-    fresh = anew = false;
-    drawn = true;
+    if (full) fresh = anew = false;
+    drawn = full;
     shared ??= device.createBindGroup({layout: common, entries: ['view', 'words', 'things'].map((name, binding) => ({
       binding, resource: {buffer: buffers[name]}}))});
     groups ??= [0, 1, 2, 3].map(k => frame.passes.map(pass => pass.compute ? pass.compute.map(step => bound(step.program, step.binds, k % 2, k >> 1))
@@ -447,7 +527,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
     // The shadow of each lamp is looked for at each pixel where no frame came before that knew of what this one shows: later ones look for one of
     // them.
     const byEach = (whole[40] & 368) !== 96;
-    const when = {lamps: lamps > 0, each: lamps > 0 && byEach, one: lamps > 0 && !byEach, moved, all: !fewer(), fewer: fewer(), bounced: view.bounced === true, near: told?.begins === true, unfold: told !== null, dressed: gallery !== null, tried: lamps > 0 && view.steady === true, sorted: held.sorts > 0 && !(whole[41] > 0)};
+    const when = {lamps: lamps > 0, each: lamps > 0 && byEach, one: lamps > 0 && !byEach, restless, all: !fewer(), fewer: fewer(), bounced: view.bounced === true, near: told?.begins === true, unfold: told !== null, dressed: gallery !== null, tried: lamps > 0 && view.steady === true, sorted: held.sorts > 0 && !(whole[41] > 0)};
     // Of a program that was also made without what this frame has nothing of, that one.
     const has = {LAMPS: lamps > 0, EACH: byEach, SHOWS: whole[41] > 0};
     const without = list => list.find(({without}) => !without.some(what => has[what]))?.pipeline, pipelineOf = name => without(programs[name].fewer) ?? programs[name].pipeline;
@@ -538,7 +618,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
     return {nodes: sum('even', 3) + sum('odd', 3), clusters: sum('clusters', 3) + sum('later clusters', 3),
       late: {nodes: sum('later nodes', 3), clusters: sum('later clusters', 3)},
       visible: [slot('chosen', 0)[3], slot('chosen', 1)[3]], triangles: [slot('drawing', 0)[0] / 3, slot('drawing', 1)[0] / 3],
-      shadow: {pages: Math.min(sum('fresh pages', 3), held.pages), clusters: sum('casting', 3), waiting: sum('fresh pages', 7), coarser: {sun: (slot('fresh pages', 0)[6] & 0xffff) / 256, lamps: (slot('fresh pages', 0)[6] >>> 16) / 256}}, near: sum('lumps', 3),
+      shadow: {pages: Math.min(sum('fresh pages', 3), held.pages) + slot('parted pages', 0)[1], clusters: sum('casting', 3), waiting: sum('fresh pages', 7), coarser: {sun: (slot('fresh pages', 0)[6] & 0xffff) / 256, lamps: (slot('fresh pages', 0)[6] >>> 16) / 256}}, near: sum('lumps', 3),
       pictures: gallery?.told() ?? {hanging: 0, waiting: 0, lacking: 0, coarser: 1}, short: [...short].sort()};
   }
 

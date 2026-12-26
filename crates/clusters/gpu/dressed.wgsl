@@ -97,16 +97,6 @@ fn dressed(plain: Matter, laid: Laid, pixel: vec2<u32>) -> Dressed {
   out.hollow = textureSampleLevel(hollows, levels, on_sheet(square, spot.at), square.layer, 0.0).x;
   return out;
 }
-// Which way the picture goes at a corner of a cluster, from its left to its right, where a file says so: bumps that were made of a finer
-// surface were made for that. `crates/clusters/src/pack.rs` has the same.
-const LAID_SO = 1u << 30u;
-fn way_laid(it: Drawn, v: u32) -> vec3<f32> {
-  let looks = looks_of(it);
-  let n = unfolded(words[looks + 2u * v]);
-  let side = normalize(select(vec3<f32>(-n.y, n.x, 0.0), vec3<f32>(0.0, -n.z, n.y), abs(n.x) < 0.5));
-  let turn = f32((words[looks + 2u * vertices_of(it.how) + (v >> 1u)] >> (16u * (v & 1u))) & 0xffffu) * 9.587379924285257e-5;
-  return side * cos(turn) + cross(n, side) * sin(turn);
-}
 // The normal of a surface that leans so where those ways are told, one to a column, as the normals of the corners are; `mirrored` is whether
 // the picture lies on it as in a mirror.
 fn leaning_so(normal: vec3<f32>, lean: vec3<f32>, ways: mat3x3<f32>, normals: mat3x3<f32>, part: vec3<f32>, mirrored: bool) -> vec3<f32> {

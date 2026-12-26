@@ -29,6 +29,11 @@ export interface Clusters {
   readonly center: number[];
   readonly radius: number;
   readonly half: number[];
+  /** How many bones it hangs on, or 0 if it does not bend; and where what each of them carries is at rest, the middle of a box and half of it. */
+  readonly bones: number;
+  readonly boxes: Float32Array;
+  /** The step of the grid that all its places are on, in metres. */
+  readonly step: number;
 }
 /** Refuses, by a `TypeError` that says why, what is no file of clusters, is cut short, or is of another edition. */
 export function readClusters(file: ArrayBuffer | ArrayBufferView): Clusters;
@@ -122,7 +127,17 @@ export interface Thing {
   scale?: number;
   /** Where its matters begin in the list of `make` (default 0). */
   matter?: number;
+  /**
+   * If its surface bends: where each of its bones carries what is at rest, the first three rows of a matrix for each, one after the other, along
+   * the axes of the surface (`carriedBy`). Without them all of it stays at rest. Where they were is known, as it is of `rows`.
+   */
+  bones?: ArrayLike<number>;
 }
+/**
+ * The `bones` of a thing: `nodes` are the matrices of where its bones are, column after column, and `offsets` those that lead from the surface at rest
+ * to each of them, in the order of the file (the command that cuts a GLB into clusters tells both, as `bones`). Written to `out`, if it is given.
+ */
+export function carriedBy(nodes: ArrayLike<ArrayLike<number>>, offsets: ReadonlyArray<ArrayLike<number>>, out?: Float32Array): Float32Array;
 /**
  * As the material of a scene; and with a `picture`, one of those that the drawing was made with by its number, that says by how much of its
  * colour, its roughness and its metal there is at a place, which way the surface leans there and how much light from all around gets to it.
@@ -196,6 +211,10 @@ export interface Rooms {
   nodes?: number; clusters?: number; visible?: number; triangles?: number;
   /** Pages of the shadow, of 128 KB each (default 1,024, and 2,048 at the most). */
   pages?: number;
+  /** How many of these something that moves may be laid over in a frame, for 64 KB more each, from when anything moves first (default 768). */
+  moving?: number;
+  /** Vertices that bones carry, of all clusters that are drawn in a frame, 32 bytes each (default 1,048,576; and 0 if no surface bends). */
+  borne?: number;
   /** Clusters that stand in the light of the pages that a frame draws. */
   casts?: number;
   /** Lamps, by thirty-twos (default 256, and 576 at the most). */
