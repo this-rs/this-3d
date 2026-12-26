@@ -1548,7 +1548,8 @@ impl Drawing {
                         let each = self.room_for_near.div_ceil(parts);
                         compute.dispatch_workgroups(each, 1, if all { parts } else { 1 });
                     } else if step["times"] == "blocks" {
-                        let [across, down] = screen.blocks;
+                        let by = step["by"].as_u64().unwrap_or(1) as u32;
+                        let [across, down] = screen.blocks.map(|many| many.div_ceil(by));
                         compute.dispatch_workgroups(across, down, 1);
                     } else {
                         let by = step["by"].as_u64().unwrap_or(1) as u32;

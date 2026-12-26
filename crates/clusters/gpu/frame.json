@@ -37,7 +37,7 @@
   "atlas": {"words":16384,"each":"pages"},
   "aside": {"words":16384,"each":"moving","head":16384,"if":"restless"},
   "casts": {"words":20,"each":"casts"},
-  "lamps": {"words":17736,"each":"lamps","head":16},
+  "lamps": {"words":17736,"each":"lamps","head":262160},
   "near": {"words":624,"each":"near","head":236608,"twice":true},
   "glow": {"words":6424580,"if":"near"},
   "cells": {"words":1257476,"if":"near"}},
@@ -102,6 +102,7 @@
   "burn": {"modules":["common.wgsl","sun.wgsl","burn.wgsl"],"entry":"burn","binds":{"0":"read","1":"read","3":"write","5":"write"}},
   "shade": {"modules":["common.wgsl","matter.wgsl","light.wgsl","air.wgsl","sun.wgsl","lamps.wgsl","glow.wgsl","pictures.wgsl","dressed.wgsl","sorts.wgsl","borne.wgsl","shade.wgsl"],"entry":["whole","shade"],"binds":{"0":"read","1":"numbers","2":"uniform","3":"read","4":"read","5":"read","6":"numbers","7":"depth","8":"read","9":"numbers","10":"nearest","11":"read","12":"layers","13":"layers","14":"layers","15":"layers","16":"sampler"},"color":["light","moved","lit"],"without":[["LAMPS","SHOWS"],["EACH","SHOWS"],["SHOWS"]],"sorted":"tile"},
   "sort": {"modules":["common.wgsl","matter.wgsl","pictures.wgsl","sorts.wgsl","sort.wgsl"],"entry":"sort","binds":{"0":"read","1":"numbers","2":"read","3":"write","4":"write"},"room":"sorts"},
+  "heed": {"modules":["common.wgsl","sun.wgsl","lamps.wgsl","heed.wgsl"],"entry":"heed","binds":{"0":"write","1":"depth"}},
   "learn": {"modules":["common.wgsl","sun.wgsl","lamps.wgsl","guess.wgsl"],"entry":"learn","binds":{"0":"light","1":"write"}},
   "steady": {"modules":["common.wgsl","nine.wgsl","show.wgsl","steady.wgsl"],"entry":["whole","steady"],"binds":{"0":"light","1":"light","2":"depth","3":"light","4":"sampler","5":"light","6":"light"},"color":["steady","screen"]},
   "around": {"modules":["common.wgsl","nine.wgsl","around.wgsl"],"entry":["whole","around"],"binds":{"0":"light","1":"light","2":"depth"},"color":["mean","spread"]},
@@ -175,6 +176,8 @@
    {"program":"smooth_one","times":"tiles","by":8,"binds":{"0":{"buffer":"glow"}}},
    {"program":"smooth_two","times":"tiles","by":8,"binds":{"0":{"buffer":"glow"}}},
    {"program":"smooth_four","times":"tiles","by":8,"binds":{"0":{"buffer":"glow"},"1":{"texture":"known"}}}]},
+  {"name": "lamps, heed", "if": "one", "compute": [
+   {"program":"heed","times":"blocks","by":8,"binds":{"0":{"buffer":"lamps"},"1":{"texture":"depth"}}}]},
   {"name": "sort", "if": "sorted", "compute": [
    {"program":"sort","times":"pixels","by":64,"binds":{"0":{"buffer":"drawn"},"1":{"texture":"seen"},"2":{"buffer":"matters"},"3":{"buffer":"sorts"},"4":{"buffer":"sorted"}}}]},
   {"name":"shade","render":{"program":"shade","corners":3,"sorted":{"counts":"sorts","tiles":"sorted"},"binds":{"0":{"buffer":"drawn"},"1":{"texture":"seen"},"2":{"buffer":"table"},"3":{"buffer":"matters"},"4":{"buffer":"fronts"},"5":{"buffer":"book"},"6":{"sheet":"shadows"},"7":{"texture":"depth"},"8":{"buffer":"lamps"},"9":{"texture":"known"},"10":{"sampler":"nearest"},"11":{"buffer":"leaves"},"12":{"sheet":"colors"},"13":{"sheet":"leans"},"14":{"sheet":"grains"},"15":{"sheet":"hollows"},"16":{"sampler":"levels"}},"color":["light","moved","lit"]}},

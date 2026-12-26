@@ -17,7 +17,7 @@ const APART = 256;
 const WAYS = 46000;
 /** For how many frames after it last moved a thing has its shadow apart from that of what stands. `pages.wgsl` has the same. */
 const REST = 30;
-/** In how many blocks at the most, whose pixels find out together how much of each lamp gets there, and how many pixels wide they are at the least. */
+/** In how many blocks at the most, whose pixels find out together how much of each lamp gets there, and how many pixels wide they are at the least. `lamps.wgsl` has the same. */
 const BLOCKS = {most: 8192, least: 8};
 /**
  * What only some surfaces have, a picture or bones, and what takes its time in a program at each pixel, whether there is any of it there or not. Where a drawing may have
@@ -139,6 +139,7 @@ passes.push(
     {program: 'settle_guides', groups: [4096], binds: {4: glow, 5: cells}}]},
   {name: 'light, settle', if: 'bounced', compute: ['go_on_from', 'smooth_one', 'smooth_two', 'smooth_four'].map(program => ({program, times: 'tiles', by: 8,
     binds: {0: glow, ...program === 'smooth_four' && {1: {texture: 'known'}}}}))},
+  {name: 'lamps, heed', if: 'one', compute: [{program: 'heed', times: 'blocks', by: 8, binds: {0: lamps, 1: {texture: 'depth'}}}]},
   {name: 'sort', if: 'sorted', compute: [{program: 'sort', times: 'pixels', by: SORTS.wide, binds: {0: drawn_, 1: {texture: 'seen'}, 2: matters, 3: {buffer: sorted.counts}, 4: {buffer: sorted.tiles}}}]},
   {name: 'shade', render: {program: 'shade', corners: 3, sorted, binds: {...hung, 0: drawn_, 1: {texture: 'seen'}, 2: {buffer: 'table'},
     3: matters, 4: fronts, 5: book, 6: {sheet: 'shadows'}, 7: {texture: 'depth'}, 8: lamps, 9: {texture: 'known'}, 10: {sampler: 'nearest'}}, color: ['light', 'moved', 'lit']}},
@@ -184,7 +185,7 @@ const hang = {most: 128, words: 1 << 20, table: 5, together: 8, rows: 153, by: 3
     {sheet: 'grains', at: 55296, row: 768, wide: 144}, {sheet: 'hollows', at: 82944, row: 256, wide: 72}]}};
 /** Buffers that are the same whatever is drawn, or go by one of `rooms`: how many words, or how many for each and how many before them. */
 const buffers = {book: {words: 191016}, pages: {words: 36864}, atlas: {words: 16384, each: 'pages'}, aside: {words: 16384, each: 'moving', head: 16384, if: 'restless'}, casts: {words: 20, each: 'casts'},
-  lamps: {words: 15688 + BLOCKS.most / 4, each: 'lamps', head: 16}, near: {words: 624, each: 'near', head: 236608, twice: true},
+  lamps: {words: 15688 + BLOCKS.most / 4, each: 'lamps', head: 16 + 32 * BLOCKS.most}, near: {words: 624, each: 'near', head: 236608, twice: true},
   glow: {words: 6424580, if: 'near'}, cells: {words: 1257476, if: 'near'}};
 
 /**
@@ -265,6 +266,7 @@ export const frame = {
     burn: program('sun.wgsl burn.wgsl', 'burn', {0: 'read', 1: 'read', 3: 'write', 5: 'write'}),
     shade: {...program('matter.wgsl light.wgsl air.wgsl sun.wgsl lamps.wgsl glow.wgsl pictures.wgsl dressed.wgsl sorts.wgsl borne.wgsl shade.wgsl', ['whole', 'shade'], {11: 'read', 12: 'layers', 13: 'layers', 14: 'layers', 15: 'layers', 16: 'sampler', 0: 'read', 1: 'numbers', 2: 'uniform', 3: 'read', 4: 'read', 5: 'read', 6: 'numbers', 7: 'depth', 8: 'read', 9: 'numbers', 10: 'nearest'}), color: ['light', 'moved', 'lit'], without: [['LAMPS', 'SHOWS'], ['EACH', 'SHOWS'], ['SHOWS']], sorted: 'tile'},
     sort: {...program('matter.wgsl pictures.wgsl sorts.wgsl sort.wgsl', 'sort', {0: 'read', 1: 'numbers', 2: 'read', 3: 'write', 4: 'write'}), room: 'sorts'},
+    heed: program('sun.wgsl lamps.wgsl heed.wgsl', 'heed', {0: 'write', 1: 'depth'}),
     learn: program('sun.wgsl lamps.wgsl guess.wgsl', 'learn', {0: 'light', 1: 'write'}),
     steady: {...program('nine.wgsl show.wgsl steady.wgsl', ['whole', 'steady'], {0: 'light', 1: 'light', 2: 'depth', 3: 'light', 4: 'sampler', 5: 'light', 6: 'light'}), color: ['steady', 'screen']},
     around: {...program('nine.wgsl around.wgsl', ['whole', 'around'], {0: 'light', 1: 'light', 2: 'depth'}), color: ['mean', 'spread']},

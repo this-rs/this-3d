@@ -554,7 +554,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
           else if (step.times === 'lumps') compute.dispatchWorkgroups(Math.ceil(held.near / parts), 1, told.all ? parts : 1);
           else if (step.times === 'tiles') compute.dispatchWorkgroups(...tiles.map((many, k) => Math.ceil(many / (step.by[k] ?? step.by))), step.deep ?? 1);
           else if (step.times === 'pixels') compute.dispatchWorkgroups(Math.ceil(size[0] / step.by), Math.ceil(size[1] / step.by));
-          else if (step.times === 'blocks') compute.dispatchWorkgroups(...blocks.many);
+          else if (step.times === 'blocks') compute.dispatchWorkgroups(...blocks.many.map(many => Math.ceil(many / (step.by ?? 1))));
           else if (step.times === 'lamps') compute.dispatchWorkgroups(Math.ceil(lamps * step.each / step.by));
           else compute.dispatchWorkgroups(Math.ceil(things / step.by), step.high === 'lamps' ? lamps : step.high ?? 1);
         });

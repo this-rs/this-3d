@@ -91,6 +91,16 @@ fn side_of_block() -> u32 {
 fn guesses_at(block: vec2<u32>) -> u32 {
   return 16u + lamp_room() * (124u + BLOCK) + (block.y * lamp_word(3u) + block.x) * (lamp_room() / 4u);
 }
+// Which lamps the pixels of a block heed (`heed.wgsl`), behind all that they know of them, on eight lines. First a bit for each distance that the block was looked at. On
+// the next two the ways to take some of them, a word for each: which ones, four bits for each that is taken, and all ones for none. Then who they are, a word for
+// each: the lamp in ten bits, how much of it gets there as far as is known in six, and by how much more it counts than it is, half as long as a number.
+const MOST_BLOCKS = 8192u;
+const HEEDED = 13u;
+const TAKEN = 6u;
+const WAYS_TO_TAKE = 8u;
+fn heeded_at(block: vec2<u32>) -> u32 {
+  return 16u + lamp_room() * (124u + BLOCK + MOST_BLOCKS / 4u) + (block.y * lamp_word(3u) + block.x) * 32u;
+}
 // A lamp that a pixel looked for, and how much of it gets there, in thirtieths, as a number that sixteen bits tell exactly.
 fn told_as(which: u32, got: f32) -> f32 {
   return bitcast<f32>(((u32(got * 29.0 + 0.5) + 113u) << 23u) | (which << 13u));
