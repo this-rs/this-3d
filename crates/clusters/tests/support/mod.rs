@@ -440,7 +440,7 @@ impl<'a> Read<'a> {
         from += laid.div_ceil(2);
         let mut bones = Vec::new();
         if w[12] >> 31 == 1 {
-            for k in 0..self.words[from] as usize {
+            for k in 0..(self.words[from] & 0xffff) as usize {
                 let at = from + 1 + 7 * k;
                 bones.push((self.words[at], self.p(at + 1), self.p(at + 4)));
             }

@@ -1,4 +1,4 @@
-//! `clusters IN.glb OUT.clus [--step=LENGTH] [--threads=N] [--quality=1..100]`: cuts what stands in the scene of a GLB into
+//! `clusters IN.glb OUT.clus [--step=LENGTH] [--threads=N] [--quality=1..100] [--smooth]`: cuts what stands in the scene of a GLB into
 //! clusters, in a file that a page and a native host draw from (`docs/virtual-geometry.md`), and the pictures that lie on it into pages,
 //! in a second one beside it, `OUT.pics`, if there are any. It tells what came of it in one line of JSON, with what each part is made
 //! of, as `make` of a drawing takes it, and the bones of one that bends: the node of the file that each is, and what brings a place of the
@@ -7,7 +7,8 @@ use serde_json::json;
 use std::{env, fs, io, path::Path, process::ExitCode, time::Instant};
 use this_3d_clusters::{Options, cook, glb, pictures};
 
-const USE: &str = "clusters IN.glb OUT.clus [--step=LENGTH] [--threads=N] [--quality=1..100]";
+const USE: &str =
+    "clusters IN.glb OUT.clus [--step=LENGTH] [--threads=N] [--quality=1..100] [--smooth]";
 
 fn run() -> Result<String, String> {
     let (options, names): (Vec<String>, Vec<String>) =
@@ -17,6 +18,7 @@ fn run() -> Result<String, String> {
     };
     let mut asked = Options::default();
     let mut written = pictures::Options::default();
+    let mut read = glb::read as fn(&[u8]) -> Result<glb::Surface, String>;
     for option in &options {
         let (name, value) = option.split_once('=').unwrap_or((option, ""));
         let wrong = |_| format!("{name} is told by a number, and not by \"{value}\"");
@@ -27,11 +29,12 @@ fn run() -> Result<String, String> {
                 let quality = value.parse().ok().filter(|x| (1. ..=100.).contains(x));
                 written.quality = quality.ok_or_else(|| wrong(()))?;
             }
+            "--smooth" => read = glb::read_smooth,
             _ => return Err(format!("{name} is not an option of this")),
         }
     }
     let bytes = fs::read(from).map_err(|error| format!("{from}: {error}"))?;
-    let read = glb::read(&bytes).map_err(|error| format!("{from}: {error}"))?;
+    let read = read(&bytes).map_err(|error| format!("{from}: {error}"))?;
     drop(bytes);
     let start = Instant::now();
     let packed = cook(&read.source(), asked).map_err(|error| format!("{from}: {error}"))?;

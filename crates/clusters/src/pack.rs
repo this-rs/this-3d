@@ -4,6 +4,7 @@ use crate::cluster::{Table, morton};
 use crate::cook::Told;
 use crate::geometry::{Box3, P, Sphere, cross, dot, sub, unit};
 use crate::skin::Skin;
+use crate::weld::FACETS;
 use std::collections::BTreeMap;
 
 /// `CLUS`, and the edition of what follows.
@@ -347,9 +348,11 @@ pub fn tell(
             out.push(one(two.first()) | (one(two.get(1)) << 16));
         }
     }
-    // Where what each of them carries is at rest: a cluster is within all that these boxes become, wherever its bones go.
+    // Where what each of them carries is at rest: a cluster is within all that these boxes become, wherever its bones go. And whether each of its
+    // triangles is seen as it is: coarser levels are lit as the mean of theirs.
     if bent {
-        out.push(bones.len() as u32);
+        let facets = level == 0 && material & FACETS != 0;
+        out.push(bones.len() as u32 | u32::from(facets) << 31);
         for (bone, own) in &bones {
             let (center, half) = own.middle();
             out.push(u32::from(*bone));
@@ -370,7 +373,7 @@ pub fn tell(
         own,
         parent,
         level,
-        material,
+        material: material & !FACETS,
         how: (triangles.len() as u32 - 1)
             | ((names.len() as u32 - 1) << 7)
             | (wide[0] << 14)

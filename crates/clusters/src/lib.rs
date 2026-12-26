@@ -25,4 +25,4 @@ pub use pack::{
     unfold,
 };
 pub use skin::{Bone, Skin};
-pub use weld::{Refused, Source};
+pub use weld::{FACETS, Refused, Source};

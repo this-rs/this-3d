@@ -16,13 +16,17 @@ pub struct Source<'a> {
     /// triangles.
     pub tangents: &'a [P],
     pub triangles: &'a [[u32; 3]],
-    /// What each triangle is made of.
+    /// What each triangle is made of; and `FACETS` more where it is seen as it is.
     pub materials: &'a [u16],
     /// Of a surface that bends, what carries each vertex; and poses that its bones take, all with the same bones: how far a level is from
     /// what was given is measured in each of them, and not only as it is at rest.
     pub skins: &'a [Skin],
     pub poses: &'a [Vec<Bone>],
 }
+
+/// Added to the number of a matter: a triangle of it is seen as it is, flat, wherever the bones have it that its corners hang on. Of what does not bend
+/// the normals of its corners say so by themselves.
+pub const FACETS: u16 = 1 << 15;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refused {

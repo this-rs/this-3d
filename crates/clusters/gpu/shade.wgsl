@@ -499,7 +499,12 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
   let a = corner_told(it, base, mesh.step, rows, front, across, first, looks, v.x);
   let b = corner_told(it, base, mesh.step, rows, front, across, first, looks, v.y);
   let c = corner_told(it, base, mesh.step, rows, front, across, first, looks, v.z);
-  let face = Face(mat3x3<f32>(a.clip, b.clip, c.clip), mat3x3<f32>(a.world, b.world, c.world), mat3x3<f32>(a.normal, b.normal, c.normal),
+  var normals = mat3x3<f32>(a.normal, b.normal, c.normal);
+  if (base != 0u && (words[hanging(it, mesh)] >> 31u) != 0u) {
+    let flat_ = normalize(cross(b.world - a.world, c.world - a.world));
+    normals = mat3x3<f32>(flat_, flat_, flat_);
+  }
+  let face = Face(mat3x3<f32>(a.clip, b.clip, c.clip), mat3x3<f32>(a.world, b.world, c.world), normals,
     vec3<f32>(a.agree, b.agree, c.agree), mat3x3<f32>(a.was, b.was, c.was));
   let step = 2.0 / vec2<f32>(view.size);
   let place = at.xy * vec2<f32>(step.x, -step.y) + vec2<f32>(-1.0, 1.0);
