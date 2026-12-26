@@ -205,17 +205,24 @@ fn stir(@builtin(global_invocation_id) id: vec3<u32>) {
   stir_in(id.y, reach(sun, id.y, own.before, then_.center, then_.half), marks & ~IS_OVER);
 }
 
+// All pixels say which pages they look at; or, where a picture is told from many frames, one of sixteen, and another one each time: a page that
+// it has not come to yet is shown more coarsely until then.
+fn who_asks(id: vec2<u32>) -> vec2<u32> {
+  let turn = view.count * 7u % 16u;
+  return select(4u * id + vec2<u32>(turn % 4u, turn / 4u), id, looks_for_all());
+}
 @compute @workgroup_size(8, 8)
 fn want(@builtin(global_invocation_id) id: vec3<u32>) {
-  if (any(id.xy >= view.size)) {
+  let pixel = who_asks(id.xy);
+  if (any(pixel >= view.size)) {
     return;
   }
-  let deep = textureLoad(depth, id.xy, 0);
+  let deep = textureLoad(depth, pixel, 0);
   if (deep <= 0.0) {
     return;
   }
   let sun = the_sun();
-  let at = from_sun(sun, spot_at(vec2<f32>(id.xy) + 0.5, deep)).xy;
+  let at = from_sun(sun, spot_at(vec2<f32>(pixel) + 0.5, deep)).xy;
   // A sun that is no point has a shadow with a soft edge, which is looked for in coarser levels too.
   let first = level_at(deep, book.coarser);
   let last = min(first + select(0u, SOFTER, view.sun.w > 0.0), LEVELS - 1u);
@@ -443,9 +450,7 @@ fn stir_lamps(@builtin(global_invocation_id) id: vec3<u32>) {
 
 @compute @workgroup_size(8, 8)
 fn want_lamps(@builtin(global_invocation_id) id: vec3<u32>) {
-  // All pixels; or, where each looks for one lamp by chance, one of sixteen, and another one each time.
-  let turn = view.count * 7u % 16u;
-  let own_ = select(4u * id.xy + vec2<u32>(turn % 4u, turn / 4u), id.xy, looks_for_all());
+  let own_ = who_asks(id.xy);
   if (any(own_ >= view.size)) {
     return;
   }

@@ -1473,6 +1473,8 @@ impl Drawing {
             "dressed" => dressed,
             "sorted" => by_sort,
             "tried" => lamps > 0 && view.steady,
+            "every" => by_each,
+            "some" => !by_each,
             "each" => lamps > 0 && by_each,
             "one" => lamps > 0 && !by_each,
             "restless" => restless,

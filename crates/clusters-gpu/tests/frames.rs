@@ -303,6 +303,58 @@ fn what_is_hidden_is_left_out_and_nothing_else() {
     assert!(late > 0);
 }
 
+/// What lies right behind something is found to be hidden there too: of stones that stick out of a floor what is under it, though it is nearer
+/// to the floor than it is large. It is looked for in boxes that are no larger than a quarter of what is looked for.
+#[test]
+fn what_is_close_behind_something_is_hidden_as_well() {
+    let floor = round(sheet(64, |x, z| {
+        0.004 * (x as f32 / 3.).sin() * (z as f32 / 4.).cos()
+    }));
+    let files = [cooked(&floor), cooked(&round(stone(48, 6)))];
+    let rooms = Rooms {
+        triangles: 1 << 22,
+        ..Rooms::default()
+    };
+    let Some(mut stage) = Stage::new(&[&files[0], &files[1]], [960, 540], rooms) else {
+        return;
+    };
+    let mut dice = Dice(9);
+    let mut things = vec![Thing {
+        surface: 0,
+        rows: put_at(9., [0.; 3]),
+        before: None,
+        scale: 9.,
+        matter: 0,
+        bones: None,
+    }];
+    for _ in 0..260 {
+        let scale = dice.between(0.25, 0.6);
+        let [x, z] = [(); 2].map(|()| dice.between(-8., 8.));
+        things.push(Thing {
+            surface: 1,
+            rows: put_at(scale, [x, -0.55 * scale, z]),
+            scale,
+            ..things[0]
+        });
+    }
+    stage.drawing.stand(&stage.device, &stage.queue, &things);
+    let (mut drawn, mut shown) = (0, 0);
+    for k in 0..4 {
+        let a = 0.7 * k as f32;
+        let view = stage.view([7. * a.cos(), 2.6, 7. * a.sin()], [0.; 3]);
+        // Another place first, and then the same again: by then it is known what hides what.
+        stage.whole(view);
+        let own = stage.whole(view);
+        let seen: std::collections::HashSet<[u32; 2]> =
+            (own.who.iter().flatten()).map(|w| [w[0], w[1]]).collect();
+        drawn += own.clusters;
+        shown += seen.len();
+    }
+    println!("{drawn} clusters are drawn, and {shown} of them are seen");
+    assert!(shown > 4 * 500, "{shown}");
+    assert!((drawn as f32) < 1.7 * shown as f32, "{drawn} for {shown}");
+}
+
 /// One surface as a file that the tracer takes for an asset.
 fn glb((p, n, t): &Given) -> Vec<u8> {
     let mut bin = Vec::new();
