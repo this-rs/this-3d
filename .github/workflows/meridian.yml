@@ -1,0 +1,47 @@
+name: Meridian rendering
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/meridian.yml'
+      - 'web/examples/meridian/**'
+      - 'web/package*.json'
+      - 'web/scripts/support/engines.mjs'
+      - 'web/presentation/cinematic.js'
+      - 'crates/cinematic/**'
+      - 'Cargo.lock'
+      - 'src/clockwork.rs'
+      - 'examples/clockwork_trace.rs'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --prefix web --ignore-scripts --no-audit --no-fund
+      - name: Find Chromium for the offline WebGL tests
+        run: echo "CHROME_PATH=$(command -v google-chrome || command -v chromium)" >> "$GITHUB_ENV"
+      - name: Clockwork, gear clearance and spring geometry
+        run: |
+          cargo test --locked -p this-3d --lib clockwork
+          node web/examples/meridian/train.test.mjs
+          node web/examples/meridian/spring.test.mjs
+      - name: Rust, WebAssembly and camera parity
+        run: |
+          node web/examples/meridian/mechanics.test.mjs
+          node web/examples/meridian/compare.mjs
+      - name: Sapphire, cached shadows and interactive workshop
+        run: |
+          node web/examples/meridian/optics.test.mjs
+          node web/examples/meridian/check.mjs

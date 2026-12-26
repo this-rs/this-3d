@@ -3,6 +3,9 @@
 
 use core::f64::consts::PI;
 
+mod beam;
+pub use beam::{BeamResponse, BeamSection, PointLoad, beam_response, beam_section};
+
 /// Constant downward acceleration used for beam self-weight (m/s²).
 pub const GRAVITY_M_S2: f64 = 9.81;
 

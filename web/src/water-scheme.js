@@ -204,7 +204,8 @@ export function createWaterScheme({nx,nz,dx,dz,gravity,reflect,bed,ports,sides,r
       const area=flat?dx:dx*dz;
       let H=Float64Array.from(h), X=Float64Array.from(x), Z=Float64Array.from(z), elapsed=0, substeps=0, courant=COURANT;
       const book={walls:[0,0],bed:[0,0],film:[0,0],drag:[0,0],pull:[0,0],spilt:new Float64Array(ports.length)};
-      const h1=new Float64Array(n), x1=new Float64Array(n), z1=new Float64Array(n), X0=new Float64Array(n), Z0=new Float64Array(n), spilt=new Float64Array(ports.length);
+      let h1=new Float64Array(n), x1=new Float64Array(n), z1=new Float64Array(n);
+      const X0=new Float64Array(n), Z0=new Float64Array(n), spilt=new Float64Array(ports.length);
       while(elapsed<seconds){
         need(substeps<MAX_SUBSTEPS,'CFL substep budget');
         let ax=0, az=0;
@@ -225,21 +226,22 @@ export function createWaterScheme({nx,nz,dx,dz,gravity,reflect,bed,ports,sides,r
         for(let i=0;i<n;i++){h1[i]=H[i]+dt*rateH[i];x1[i]=X0[i]+dt*rateX[i];z1[i]=Z0[i]+dt*rateZ[i];if(h1[i]<0&&h1[i]>-1e-18)h1[i]=0;}
         rest(h1,x1,z1,.5);
         if(h1.some(value=>value<0)||rates(h1,x1,z1,second)*dt>MOST_COURANT){shorter();continue;}
-        const nextH=new Float64Array(n), nextX=new Float64Array(n), nextZ=new Float64Array(n);
+        // After the second flux sweep each predictor is read just once, by
+        // its own cell. Correct it in place and swap only on acceptance.
         for(let i=0;i<n;i++){
-          nextH[i]=(H[i]+(h1[i]+dt*rateH[i]))/2;nextX[i]=(X0[i]+(x1[i]+dt*rateX[i]))/2;nextZ[i]=(Z0[i]+(z1[i]+dt*rateZ[i]))/2;
-          if(nextH[i]<0&&nextH[i]>-1e-18)nextH[i]=0;
+          h1[i]=(H[i]+(h1[i]+dt*rateH[i]))/2;x1[i]=(X0[i]+(x1[i]+dt*rateX[i]))/2;z1[i]=(Z0[i]+(z1[i]+dt*rateZ[i]))/2;
+          if(h1[i]<0&&h1[i]>-1e-18)h1[i]=0;
         }
-        if(nextH.some(value=>value<0)){shorter();continue;}
-        rest(nextH,nextX,nextZ,1);
-        drag(nextH,nextX,nextZ,dt/2,rubbed);
-        for(let i=0;i<n;i++)validate(nextH[i],nextX[i],nextZ[i]);
+        if(h1.some(value=>value<0)){shorter();continue;}
+        rest(h1,x1,z1,1);
+        drag(h1,x1,z1,dt/2,rubbed);
+        for(let i=0;i<n;i++)validate(h1[i],x1[i],z1[i]);
         for(let k=0;k<2;k++){
           book.walls[k]+=dt/2*(first.walls[k]+second.walls[k]);book.bed[k]+=dt/2*(first.bed[k]+second.bed[k]);
           book.film[k]+=film[k];book.drag[k]+=rubbed[k];book.pull[k]+=dt/2*area*pull[k]*(first.weight+second.weight);
         }
         for(let k=0;k<ports.length;k++)book.spilt[k]+=dt/2*(spilt[k]+out[k]);
-        H=nextH;X=nextX;Z=nextZ;courant=COURANT;
+        [H,h1]=[h1,H];[X,x1]=[x1,X];[Z,z1]=[z1,Z];courant=COURANT;
         const next=dt===remaining?seconds:elapsed+dt;
         need(next>elapsed,'substep clock');
         elapsed=next;substeps++;
