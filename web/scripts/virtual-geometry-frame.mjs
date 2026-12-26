@@ -22,7 +22,7 @@ const BLOCKS = {most: 8192, least: 8};
  * some of it the pixels are sorted by it, in tiles of so many pixels on each side: those of each sort are lit by a program that was made with what they
  * have, and with nothing else. `sorts.wgsl` has the same.
  */
-const SORTS = {wide: 8, of: ['PICTURES']};
+const SORTS = {wide: 64, of: ['PICTURES']};
 
 const lists = [['nodes, even steps', 'nodes'], ['nodes, odd steps', 'nodes'], ['nodes, later', 'nodes'],
   ['clusters', 'clusters'], ['clusters, later', 'clusters']];

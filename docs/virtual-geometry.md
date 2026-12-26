@@ -129,7 +129,7 @@ far. Then each pixel is lit once, from the triangle itself. A normal is the mean
 a vertex stands for, as long as it is: where it is short, there are bumps too small to be drawn,
 and they are lit as the mean of what they are. What a program could have to do takes its time on some graphics processors whether
 it has to or not: so it is made without what a frame has nothing of, and where only some surfaces have a picture the pixels are sorted by that, in tiles of
-8 × 8, and those with one are lit by a program that knows of pictures and the others by one that does not.
+64 × 64, and those with one are lit by a program that knows of pictures and the others by one that does not.
 
 **The shadow**. From the sun the world is told in twelve levels, each with texels twice as large as
 the one before, from half a millimetre on, each around the eye. A level is cut into pages of 128

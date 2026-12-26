@@ -3,7 +3,7 @@
  "apart": 256,
  "ways": 46000,
  "blocks": {"most":8192,"least":8},
- "sorts": {"wide":8,"of":["PICTURES"]},
+ "sorts": {"wide":64,"of":["PICTURES"]},
  "deepest": 12,
  "lists": {"nodes, even steps":"nodes","nodes, odd steps":"nodes","nodes, later":"nodes","clusters":"clusters","clusters, later":"clusters"},
  "drawn": {"drawn":"visible","drawn, later":"visible"},
@@ -165,7 +165,7 @@
    {"program":"smooth_two","times":"tiles","by":8,"binds":{"0":{"buffer":"glow"}}},
    {"program":"smooth_four","times":"tiles","by":8,"binds":{"0":{"buffer":"glow"},"1":{"texture":"known"}}}]},
   {"name": "sort", "if": "sorted", "compute": [
-   {"program":"sort","times":"pixels","by":8,"binds":{"0":{"buffer":"drawn"},"1":{"texture":"seen"},"2":{"buffer":"matters"},"3":{"buffer":"sorts"},"4":{"buffer":"sorted"}}}]},
+   {"program":"sort","times":"pixels","by":64,"binds":{"0":{"buffer":"drawn"},"1":{"texture":"seen"},"2":{"buffer":"matters"},"3":{"buffer":"sorts"},"4":{"buffer":"sorted"}}}]},
   {"name":"shade","render":{"program":"shade","corners":3,"sorted":{"counts":"sorts","tiles":"sorted"},"binds":{"0":{"buffer":"drawn"},"1":{"texture":"seen"},"2":{"buffer":"table"},"3":{"buffer":"matters"},"4":{"buffer":"fronts"},"5":{"buffer":"book"},"6":{"sheet":"shadows"},"7":{"texture":"depth"},"8":{"buffer":"lamps"},"9":{"texture":"known"},"10":{"sampler":"nearest"},"11":{"buffer":"leaves"},"12":{"sheet":"colors"},"13":{"sheet":"leans"},"14":{"sheet":"grains"},"15":{"sheet":"hollows"},"16":{"sampler":"levels"}},"color":["light","moved","lit"]}},
   {"name": "lamps, learn", "if": "tried", "compute": [
    {"program":"learn","times":"blocks","binds":{"0":{"texture":"light"},"1":{"buffer":"lamps"}}}]},
