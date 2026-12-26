@@ -1,5 +1,6 @@
 #![no_std]
 //! Fixed-tick simulation timing and allocation-free 3D pose sampling.
+pub mod clockwork;
 pub mod combustion;
 pub mod field;
 pub mod fluid;
