@@ -791,11 +791,18 @@ impl Drawing {
             "screen" => format,
             _ => format_of(&frame["textures"][name]["format"]),
         };
+        // What this drawing may have of what takes its time in a program wherever that is told of, whether there is any of it or not.
+        let knows = [("PICTURES", rooms.leaves > 0)];
         // What there is no room for is never carried out.
         let programs = pairs(&frame["programs"])
             .filter(|(_, told)| (told.get("room")).is_none_or(|own| rooms.of(text(own)) > 0))
             .filter(|(_, told)| told.get("if").is_none_or(|own| text(own) == how))
-            .map(|(name, told)| (name.clone(), program(device, name, told, &common, formats)))
+            .map(|(name, told)| {
+                (
+                    name.clone(),
+                    program(device, name, told, &common, formats, &knows),
+                )
+            })
             .collect();
         let smooth = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("smooth"),
@@ -1802,6 +1809,7 @@ fn program(
     told: &Value,
     common: &wgpu::BindGroupLayout,
     formats: impl Fn(&str) -> wgpu::TextureFormat,
+    knows: &[(&str, bool)],
 ) -> Program {
     let code: Vec<&str> = list(&told["modules"])
         .iter()
@@ -1878,9 +1886,13 @@ fn program(
         bind_group_layouts: &[Some(common), Some(&group)],
         immediate_size: 0,
     });
-    // As it stands, and without what a frame may have nothing of.
+    // As it stands, and without what a frame may have nothing of; and never with what this drawing has nothing of.
     let made = |without: &[String]| {
-        let constants: Vec<_> = without.iter().map(|what| (what.as_str(), 0.)).collect();
+        let constants: Vec<_> = (knows
+            .iter()
+            .map(|&(what, own)| (what, f64::from(u8::from(own)))))
+        .chain(without.iter().map(|what| (what.as_str(), 0.)))
+        .collect();
         let compilation_options = wgpu::PipelineCompilationOptions {
             constants: &constants,
             ..wgpu::PipelineCompilationOptions::default()
@@ -1898,7 +1910,7 @@ fn program(
                     vertex: wgpu::VertexState {
                         module: &module,
                         entry_point: Some(text(&entry[0])),
-                        compilation_options: wgpu::PipelineCompilationOptions::default(),
+                        compilation_options: compilation_options.clone(),
                         buffers: &[],
                     },
                     primitive: wgpu::PrimitiveState {

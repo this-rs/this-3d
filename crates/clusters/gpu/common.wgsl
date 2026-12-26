@@ -76,6 +76,10 @@ const KNOWN = 64u;
 const BOUNCED = 128u;
 const WHOLE = 256u;
 
+// Whether a program knows of pictures: a drawing that has no room for any has programs that were made without. What a program could have to do takes
+// its time on some graphics processors, whether it ever has to or not.
+override PICTURES: bool = true;
+
 fn number(at: u32) -> f32 {
   return bitcast<f32>(words[at]);
 }

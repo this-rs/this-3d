@@ -183,11 +183,11 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
     const group = device.createBindGroupLayout({label: name, entries: Object.entries(program.binds).map(([binding, kind]) => ({
       binding: Number(binding), visibility: draws ? stage.VERTEX | stage.FRAGMENT : stage.COMPUTE, ...kinds[kind]}))});
     const layout = device.createPipelineLayout({bindGroupLayouts: [common, group]});
-    // As it stands, and without what a frame may have nothing of.
+    // As it stands, and without what a frame may have nothing of; and never with what this drawing has nothing of.
     const made = (without = []) => {
-      const constants = Object.fromEntries(without.map(what => [what, 0]));
+      const constants = {PICTURES: held.leaves > 0 ? 1 : 0, ...Object.fromEntries(without.map(what => [what, 0]))};
       return draws ? device.createRenderPipelineAsync({label: name, layout,
-        vertex: {module, entryPoint: program.entry[0]},
+        vertex: {module, entryPoint: program.entry[0], constants},
         fragment: {module, entryPoint: program.entry[1], constants, targets: program.color.map(name => ({format: formatOf(name)}))},
         primitive: {topology: 'triangle-list', cullMode: program.depth ? 'back' : 'none'},
         ...program.depth && {depthStencil: {format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater'}}})

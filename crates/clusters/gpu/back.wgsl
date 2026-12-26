@@ -40,7 +40,7 @@ fn color_there(lump: u32, triangle: u32, place: vec3<f32>, wide: f32) -> vec3<f3
   let own = lump_at(lump);
   let told = near_four(own + LUMP_COLOR);
   let plain = vec3<f32>(unpack2x16float(told.x), unpack2x16float(told.y).x);
-  if (told.z == 0u) {
+  if (!PICTURES || told.z == 0u) {
     return plain;
   }
   let thing = near_word(own + LUMP_THING);
