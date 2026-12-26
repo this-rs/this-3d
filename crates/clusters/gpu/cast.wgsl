@@ -205,6 +205,38 @@ fn front_for(viewer: Viewer, thing: u32, step: f32) -> mat3x4<f32> {
   return mat3x4<f32>(vec4<f32>(x.x, y.x, z.x, o.x), vec4<f32>(x.y, y.y, z.y, o.y), vec4<f32>(x.z, y.z, z.z, o.z));
 }
 
+// The pages of a level of the sun that a cluster that bends is in the light of. What each bone carries is a box, turned as the bone
+// is and as the thing stands: it is laid straight across the light. A box along the axes of the surface around all of them, and then
+// one across the light around that one, would take in pages that nothing of the cluster is near.
+fn reach_of_bent(sun: Sun, level: u32, it: Drawn, mesh: Mesh, at: u32) -> vec4<i32> {
+  let rows = things[it.thing].now;
+  let base = bones_of(it);
+  // The two ways across the light, along the axes of the surface.
+  let x = turned(rows, vec3<f32>(1.0, 0.0, 0.0));
+  let y = turned(rows, vec3<f32>(0.0, 1.0, 0.0));
+  let z = turned(rows, vec3<f32>(0.0, 0.0, 1.0));
+  let right = vec3<f32>(dot(sun.right, x), dot(sun.right, y), dot(sun.right, z));
+  let up = vec3<f32>(dot(sun.up, x), dot(sun.up, y), dot(sun.up, z));
+  let first = skins_of(it) + 4u * vertices_of(it.how);
+  var low = vec2<f32>(1e30);
+  var high = vec2<f32>(-1e30);
+  for (var k = 0u; k < (word(at + 18u) & 0xffffu); k++) {
+    let own = line(first + 8u * k);
+    let half = triple(first + 8u * k + 4u);
+    let bent = bone(base + 1u + own.w, false);
+    let center = vec4<f32>(bitcast<vec3<f32>>(own.xyz), mesh.step) * bent;
+    let middle = vec2<f32>(dot(right, center), dot(up, center));
+    let wide = vec2<f32>(dot(abs(right.x * bent[0].xyz + right.y * bent[1].xyz + right.z * bent[2].xyz), half),
+      dot(abs(up.x * bent[0].xyz + up.y * bent[1].xyz + up.z * bent[2].xyz), half));
+    low = min(low, middle - wide);
+    high = max(high, middle + wide);
+  }
+  // Next to nothing, as around the boxes of what bends elsewhere, and what a page tells of its neighbours.
+  let slack = 0.01 * mesh.step * vec2<f32>(dot(abs(right), vec3<f32>(1.0)), dot(abs(up), vec3<f32>(1.0))) + texel_of(level) * f32(RIM);
+  let origin = from_sun(sun, put(rows, vec3<f32>(0.0))).xy;
+  return pages_within(sun, level, origin + low - slack, origin + high + slack);
+}
+
 @compute @workgroup_size(64)
 fn choose_cast(@builtin(global_invocation_id) id: vec3<u32>) {
   if (id.x >= min(now.many, now.room)) {
@@ -236,8 +268,13 @@ fn choose_cast(@builtin(global_invocation_id) id: vec3<u32>) {
     }
   }
   let own = opened(mesh, thing, item.y);
-  let box_ = box_of_cluster(own, mesh, at, false);
-  let span = span_for(viewer, thing, box_.center, box_.half);
+  var span: vec4<i32>;
+  if (viewer.lamp == SUN && bones_of(own) != 0u) {
+    span = reach_of_bent(the_sun(), viewer.level, own, mesh, at);
+  } else {
+    let box_ = box_of_cluster(own, mesh, at, false);
+    span = span_for(viewer, thing, box_.center, box_.half);
+  }
   let front = front_for(viewer, thing, mesh.step);
   let kind = select(0u, 1u, mesh.closed) + select(2u, 0u, viewer.lamp == SUN) + (thing << 2u);
   for (var row = span.y; row <= span.w; row++) {

@@ -68,15 +68,19 @@ fn entry_of(level: u32, page: vec2<u32>) -> u32 {
 
 // Which pages of a level a box is in the light of, from the first to the last: `z` and `w` are less than `x` and `y` if none.
 fn reach(sun: Sun, level: u32, rows: mat3x4<f32>, center: vec3<f32>, half: vec3<f32>) -> vec4<i32> {
-  let size = f32(OWN) * texel_of(level);
   let middle = from_sun(sun, put(rows, center)).xy;
   let x = from_sun(sun, turned(rows, vec3<f32>(half.x, 0.0, 0.0))).xy;
   let y = from_sun(sun, turned(rows, vec3<f32>(0.0, half.y, 0.0))).xy;
   let z = from_sun(sun, turned(rows, vec3<f32>(0.0, 0.0, half.z))).xy;
   let wide = abs(x) + abs(y) + abs(z) + texel_of(level) * f32(RIM);
+  return pages_within(sun, level, middle - wide, middle + wide);
+}
+// The same for what is told straight across the light, from its lowest corner to its highest.
+fn pages_within(sun: Sun, level: u32, from: vec2<f32>, to: vec2<f32>) -> vec4<i32> {
+  let size = f32(OWN) * texel_of(level);
   let corner = corner_page(sun, level);
-  let low = vec2<i32>(floor((middle - wide) / size)) - corner;
-  let high = vec2<i32>(floor((middle + wide) / size)) - corner;
+  let low = vec2<i32>(floor(from / size)) - corner;
+  let high = vec2<i32>(floor(to / size)) - corner;
   return vec4<i32>(max(low, vec2<i32>(0)), min(high, vec2<i32>(i32(ACROSS) - 1)));
 }
 // Of a word of a row, the bits from the first page to the last.
