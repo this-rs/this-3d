@@ -219,8 +219,8 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
   const sheets = Object.fromEntries(Object.entries(frame.sheets).map(([label, {format, wide, across, of, each, ...own}]) => [label, device.createTexture({label, format: own[how] ?? format,
     size: of ? [of, of, Math.max(1, Math.ceil(held[each] / across ** 2))] : [wide * across, wide * Math.ceil(held[each] / across)],
     usage: GPUTextureUsage.TEXTURE_BINDING | (of ? GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC : GPUTextureUsage.STORAGE_BINDING)})]));
-  // What bends takes its time in a program wherever that is, whether there is any of it or not.
-  const constants = {BENDS: files.some(({bones}) => bones > 0) ? 1 : 0};
+  // What this drawing may have of what takes its time in a program wherever that is told of, whether there is any of it or not.
+  const constants = {PICTURES: held.leaves > 0 ? 1 : 0, BENDS: files.some(({bones}) => bones > 0) ? 1 : 0};
   // What there is no room for is never carried out.
   const programs = Object.fromEntries(Object.entries(frame.programs).filter(([, {room, if: only = how}]) => (!room || held[room]) && only === how).map(([name, program]) => {
     const draws = Array.isArray(program.entry);
@@ -228,7 +228,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
     const group = device.createBindGroupLayout({label: name, entries: Object.entries(program.binds).map(([binding, kind]) => ({
       binding: Number(binding), visibility: draws ? stage.VERTEX | stage.FRAGMENT : stage.COMPUTE, ...kinds[kind]}))});
     const layout = device.createPipelineLayout({bindGroupLayouts: [common, group]});
-    // As it stands, and without what a frame may have nothing of.
+    // As it stands, and without what a frame may have nothing of; and never with what this drawing has nothing of.
     const made = (without = []) => {
       const own = {...constants, ...Object.fromEntries(without.map(what => [what, 0]))};
       return draws ? device.createRenderPipelineAsync({label: name, layout,

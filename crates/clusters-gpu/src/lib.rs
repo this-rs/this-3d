@@ -795,7 +795,9 @@ impl Drawing {
             "screen" => format,
             _ => format_of(&frame["textures"][name]["format"]),
         };
+        // What this drawing may have of what takes its time in a program wherever that is told of, whether there is any of it or not.
         let bends = surfaces.iter().any(|own| own[1] == EDITION_BENT);
+        let knows = [("PICTURES", rooms.leaves > 0), ("BENDS", bends)];
         // What there is no room for is never carried out.
         let programs = pairs(&frame["programs"])
             .filter(|(_, told)| (told.get("room")).is_none_or(|own| rooms.of(text(own)) > 0))
@@ -803,7 +805,7 @@ impl Drawing {
             .map(|(name, told)| {
                 (
                     name.clone(),
-                    program(device, name, told, &common, formats, bends),
+                    program(device, name, told, &common, formats, &knows),
                 )
             })
             .collect();
@@ -1776,7 +1778,7 @@ fn program(
     told: &Value,
     common: &wgpu::BindGroupLayout,
     formats: impl Fn(&str) -> wgpu::TextureFormat,
-    bends: bool,
+    knows: &[(&str, bool)],
 ) -> Program {
     let code: Vec<&str> = list(&told["modules"])
         .iter()
@@ -1853,11 +1855,13 @@ fn program(
         bind_group_layouts: &[Some(common), Some(&group)],
         immediate_size: 0,
     });
-    // As it stands, and without what a frame may have nothing of. And without what bends where nothing of it is there: that takes its time in a
-    // program whether there is any or not.
+    // As it stands, and without what a frame may have nothing of; and never with what this drawing has nothing of.
     let made = |without: &[String]| {
-        let mut constants = vec![("BENDS", f64::from(u8::from(bends)))];
-        constants.extend(without.iter().map(|what| (what.as_str(), 0.)));
+        let constants: Vec<_> = (knows
+            .iter()
+            .map(|&(what, own)| (what, f64::from(u8::from(own)))))
+        .chain(without.iter().map(|what| (what.as_str(), 0.)))
+        .collect();
         let compilation_options = wgpu::PipelineCompilationOptions {
             constants: &constants,
             ..wgpu::PipelineCompilationOptions::default()
