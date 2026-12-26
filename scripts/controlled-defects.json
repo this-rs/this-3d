@@ -26312,10 +26312,10 @@
     "../crates/clusters-gpu/Cargo.toml",
     "--test",
     "frames",
-    "light_goes_on_the_same_way_whoever_comes_first"
+    "a_walker_that_is_still_on_its_way_mends_no_tile"
    ],
    "fails": [
-    "light_goes_on_the_same_way_whoever_comes_first"
+    "a_walker_that_is_still_on_its_way_mends_no_tile"
    ]
   },
   {
@@ -28351,6 +28351,52 @@
    ],
    "fails": [
     "what_a_glowing_panel_throws_on_a_wall_is_what_the_tracer_says"
+   ]
+  },
+  {
+   "id": "light-guides-too-few",
+   "issue": 411,
+   "why": "The table of where light came from has no room for all who ask: who is told depends on who came first.",
+   "file": "crates/clusters/gpu/glow.wgsl",
+   "find": "const GUIDES_ROOM = 16384u;",
+   "replace": "const GUIDES_ROOM = 4096u;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "every_place_of_the_light_finds_room_in_a_walk"
+   ],
+   "fails": [
+    "every_place_of_the_light_finds_room_in_a_walk"
+   ]
+  },
+  {
+   "id": "light-cells-too-few",
+   "issue": 411,
+   "why": "The table of the light that is known of places has no room for all who ask in a walk.",
+   "file": "crates/clusters/gpu/cells.wgsl",
+   "find": "const CELLS_ROOM = 131072u;",
+   "replace": "const CELLS_ROOM = 65536u;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "every_place_of_the_light_finds_room_in_a_walk"
+   ],
+   "fails": [
+    "every_place_of_the_light_finds_room_in_a_walk"
    ]
   }
  ]

@@ -127,8 +127,8 @@ passes.push(
     {program: 'set_walks', times: 'tiles', by: [8, 4], binds: {0: near, 4: glow, 5: cells}},
     {program: 'follow', groups: [64], binds: {0: near, 4: glow, 5: cells, 6: met}},
     {program: 'back', indirect: met, binds: {0: near, 1: book, 2: atlas, 3: lamps, 4: glow, 5: cells, 6: hung[12], 7: hung[16]}},
-    {program: 'settle_cells', groups: [1024], binds: {4: glow, 5: cells}},
-    {program: 'settle_guides', groups: [4096], binds: {4: glow, 5: cells}}]},
+    {program: 'settle_cells', groups: [2048], binds: {4: glow, 5: cells}},
+    {program: 'settle_guides', groups: [16384], binds: {4: glow, 5: cells}}]},
   {name: 'light, settle', if: 'bounced', compute: ['go_on_from', 'smooth_one', 'smooth_two', 'smooth_four'].map(program => ({program, times: 'tiles', by: 8,
     binds: {0: glow, ...program === 'smooth_four' && {1: {texture: 'known'}}}}))},
   {name: 'sort', if: 'sorted', compute: [{program: 'sort', times: 'pixels', by: SORTS.wide, binds: {0: drawn_, 1: {texture: 'seen'}, 2: matters, 3: {buffer: sorted.counts}, 4: {buffer: sorted.tiles}}}]},
@@ -177,7 +177,7 @@ const hang = {most: 128, words: 1 << 20, table: 5, together: 8, rows: 153, by: 3
 /** Buffers that are the same whatever is drawn, or go by one of `rooms`: how many words, or how many for each and how many before them. */
 const buffers = {book: {words: 55324}, pages: {words: 28672}, atlas: {words: 16384, each: 'pages'}, casts: {words: 20, each: 'casts'},
   lamps: {words: 14440 + BLOCKS.most / 4, each: 'lamps', head: 16}, near: {words: 624, each: 'near', head: 236608, twice: true},
-  glow: {words: 6424580, if: 'near'}, cells: {words: 1257476, if: 'near'}};
+  glow: {words: 7211012, if: 'near'}, cells: {words: 3575812, if: 'near'}};
 
 /**
  * Of the light that falls along the view on facets that reflect it all, by their roughness and by the slant of the view: the

@@ -88,7 +88,10 @@ writes them, and any server of files shows the page.
   and among stones; and again sixteen frames after a lamp was lit or a wall went aside. Into a closed room with walls
   of ten centimetres nothing gets, at any of its pixels.
 - **It does not matter who comes first.** Thousands of ways are followed at once, in an order that is never the same: the light that comes of
-  it is, to the last bit.
+  it is, to the last bit. That holds as long as all that they note finds room: what is known of 131,072 places and, of 16,384
+  parts of the world, from where light came to them. A walk of two hundred frames among stones takes a fifth of the first and
+  a third of the second, and none is refused; a world that asks for more than there is room for tells some of them nothing,
+  and which they are may change from one run to the next. The two tables, and what is summed up in them, take 14 MiB.
 - **Pictures lie on surfaces, of any size and as many as one likes**: what colour a place has, which way it leans, how rough it is, how
   much of a metal, and how much of the light from all around gets there. They are told by pages of 128 × 128 texels, and only those are
   read, and held, that some pixel looks at: 64 pictures of 8192 × 8192 texels take 157 MB of the graphics processor, as one
