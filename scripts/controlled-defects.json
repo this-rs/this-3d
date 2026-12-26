@@ -24437,8 +24437,8 @@
    "issue": 390,
    "why": "What is a little nearer than what hides it is taken to be hidden.",
    "file": "crates/clusters/gpu/cull.wgsl",
-   "find": "return select(IN, HIDDEN, view.near < far * nearest);",
-   "replace": "return select(IN, HIDDEN, view.near < far * nearest * 1.6);",
+   "find": "if (!(view.near < pyramid[start + v * wide.x + u] * nearest)) {",
+   "replace": "if (!(view.near < pyramid[start + v * wide.x + u] * nearest * 1.6)) {",
    "command": [
     "cargo",
     "test",
@@ -24689,9 +24689,9 @@
    "id": "frame-corner-of-another",
    "issue": 390,
    "why": "A vertex that begins no triangle is named as if it began one.",
-   "file": "crates/clusters/gpu/triangles.wgsl",
-   "find": "let led = vertices_of(it.how) - (told >> 25u);",
-   "replace": "let led = vertices_of(it.how);",
+   "file": "crates/clusters/gpu/common.wgsl",
+   "find": "(vertices_of(told.x) - (told.z >> 25u)) |",
+   "replace": "vertices_of(told.x) |",
    "command": [
     "cargo",
     "test",
@@ -24792,7 +24792,7 @@
    "issue": 390,
    "why": "A file of another edition is drawn as if it were of this one.",
    "file": "web/src/virtual-geometry.js",
-   "find": "if (words[1] !== EDITION && words[1] !== EDITION_BENT) fail(",
+   "find": "if (words[1] !== EDITION) fail(",
    "replace": "if (words[1] < EDITION) fail(",
    "tests": [
     "test/virtual-geometry.test.mjs"
@@ -25294,8 +25294,8 @@
    "issue": 392,
    "why": "A thing that moves is looked for where it is, and not where it was.",
    "file": "crates/clusters/gpu/shade.wgsl",
-   "find": "let moved = gone(at.xy, view.before * vec4<f32>(put(things[it.thing].before, was), 1.0));",
-   "replace": "let moved = gone(at.xy, view.before * vec4<f32>(put(things[it.thing].now, was), 1.0));",
+   "find": "before = put(things[it.thing].before, face.was[0]",
+   "replace": "before = put(things[it.thing].now, face.was[0]",
    "command": [
     "cargo",
     "test",
@@ -25966,8 +25966,8 @@
    "issue": 391,
    "why": "A page takes every surface as if none of its clusters were off.",
    "file": "web/src/virtual-geometry.js",
-   "find": "table[2 * k + 1] = Math.max(table[2 * k + 1], file.words[at] & 0xffff);",
-   "replace": "table[2 * k + 1] = 0;",
+   "find": "rough = Math.max(rough, own[at] & 0xffff);",
+   "replace": "rough = 0;",
    "command": [
     "node",
     "scripts/virtual-geometry-browser.mjs",
@@ -26034,8 +26034,8 @@
    "issue": 391,
    "why": "Whether a surface has an inside is read where another word of the table is.",
    "file": "crates/clusters/gpu/common.wgsl",
-   "find": "words[at + 23u] == 1u);",
-   "replace": "words[words[k] + 23u] == 1u);",
+   "find": "b.y, b.z == 1u);",
+   "replace": "b.y, words[1u].z == 1u);",
    "command": [
     "cargo",
     "test",
@@ -26209,8 +26209,8 @@
    "issue": 391,
    "why": "A wall that is lit as if it were round is taken for a small piece of something round, and its shadow is as loose.",
    "file": "crates/clusters/gpu/shade.wgsl",
-   "find": "  let seen_as = own_of(face.world, point, part, off_by(mesh.step, mesh.rough) * things[it.thing].scale);",
-   "replace": "  var seen_as = own_of(face.world, point, part, off_by(mesh.step, mesh.rough) * things[it.thing].scale);\n  if (dot(normal, seen_as.across) < 0.9999) {\n    seen_as.narrow = 0.0;\n  }",
+   "find": "  let seen_as = own_of(face.world, point, part, it.rough);",
+   "replace": "  var seen_as = own_of(face.world, point, part, it.rough);\n  if (dot(normal, seen_as.across) < 0.9999) {\n    seen_as.narrow = 0.0;\n  }",
    "command": [
     "cargo",
     "test",
@@ -28403,8 +28403,8 @@
    "issue": 407,
    "why": "Where a cluster is, is told as if its bones had never moved: it is left out where it is seen.",
    "file": "crates/clusters/gpu/common.wgsl",
-   "find": "    let center = vec4<f32>(triple(own + 1u), mesh.step) * rows;",
-   "replace": "    let center = triple(own + 1u);",
+   "find": "    let center = vec4<f32>(bitcast<vec3<f32>>(own.xyz), mesh.step) * rows;",
+   "replace": "    let center = bitcast<vec3<f32>>(own.xyz);",
    "command": [
     "cargo",
     "test",
@@ -28495,8 +28495,8 @@
    "issue": 407,
    "why": "A pixel is looked for in the frame before where its bones have it now.",
    "file": "crates/clusters/gpu/common.wgsl",
-   "find": "vec4<f32>(place, 1.0) * carrying(it, vertex, base, true)",
-   "replace": "vec4<f32>(place, 1.0) * now_",
+   "find": "vec4<f32>(own.place, 1.0) * carrying(it, vertex, base, true)",
+   "replace": "vec4<f32>(own.place, 1.0) * now_",
    "command": [
     "cargo",
     "test",
@@ -28642,7 +28642,7 @@
    "issue": 407,
    "why": "A facet of what bends faces where it did at rest.",
    "file": "crates/clusters/gpu/shade.wgsl",
-   "find": "  if (borne_at != NOT_BORNE && (words[hanging(it, mesh)] >> 31u) != 0u) {",
+   "find": "  if (borne_at != NOT_BORNE && (it.led & FACETED) != 0u) {",
    "replace": "  if (borne_at == 0xfffffffeu) {",
    "command": [
     "cargo",
