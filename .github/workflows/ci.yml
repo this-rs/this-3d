@@ -92,6 +92,7 @@ jobs:
           cargo test --locked -p this-3d-liquid
           cargo clippy --locked -p this-3d-liquid --all-targets -- -D warnings
           cargo check --locked -p this-3d-liquid --target wasm32-unknown-unknown
+          node scripts/check-windshield-parity.mjs
           node scripts/check-liquid-parity.mjs
           cargo run --release --locked --quiet -p this-3d-liquid --example liquid_cost
       - name: Static mesh authoring Rust and WebAssembly

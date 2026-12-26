@@ -295,6 +295,14 @@ binding.apply(player.advanceTo(tick / 60));
 See the [format and host contract](docs/cinematics.md), `/examples/cinematic-sequencer/`
 and `node web/examples/cinematic.mjs`.
 
+The [rainy street example](web/examples/rainy-street/README.md) shows a
+single traffic timeline from the driver’s seat and from the curb. Run
+`npm --prefix web run rain:offline -- "$PWD/rainy-street.html"` after installing
+the web dependencies. Three.js renders the scene. The native
+`this_3d_liquid::windshield` module simulates the rain on the glass.
+Run `node scripts/check-windshield-parity.mjs` to compare both simulations
+at the precision of the data uploaded to the GPU.
+
 ## Inverse kinematics
 
 `@this-rs/3d/inverse-kinematics` and the `this-3d-kinematics` crate solve the
