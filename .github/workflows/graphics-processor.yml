@@ -10,7 +10,7 @@ permissions:
 jobs:
   graphics-processor:
     runs-on: macos-26
-    timeout-minutes: 90
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -18,15 +18,13 @@ jobs:
           node-version: '24'
       - run: npm ci --ignore-scripts
         working-directory: web
-      - name: Light that goes on, lamps and smoothing on main
+      - name: What each pass of a frame takes, with a hundred figures and without
         run: |
-          cargo run --release --locked --quiet -p this-3d-clusters --example field -- web/examples/billion/field
-          cd web
+          cargo run --release --locked --quiet -p this-3d-clusters --example figure -- experiments/engines/crowd
+          cargo run --release --locked --quiet -p this-3d-clusters --example levels -- experiments/engines/crowd figure
+          cd experiments/engines
+          npm ci --ignore-scripts
           for round in 1 2 3; do
-            echo "=== glow round $round"
-            node scripts/billion-browser.mjs blink --gpu --study '--ways=1080, from many frames|1080, light goes on, from many frames'
-          done
-          for round in 1 2; do
-            echo "=== lamps and smoothing round $round"
-            node scripts/billion-browser.mjs blink --gpu --study '--ways=720, as one walks|720, by 256 lamps, from many frames|1080, as one walks|2160, as one walks|2160, a quarter drawn'
+            echo "=== round $round"
+            node crowd.mjs --gpu --parts
           done
