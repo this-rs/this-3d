@@ -17,7 +17,9 @@ float getShadow( sampler2DShadow shadowMap, vec2 shadowMapSize, float shadowInte
   vec3 p = shadowCoord.xyz / shadowCoord.w, x = dFdx( p ), y = dFdy( p );
   float turned = x.x * y.y - x.y * y.x, sum = 0.;
   if ( turned == 0. ) turned = 1e-30;
-  if ( p.z < 0. || p.z > 1. ) return 1.;
+  #if SH_PLACES < 64
+    if ( p.z < 0. || p.z > 1. ) return 1.;
+  #endif
   vec2 slope = vec2( x.z * y.y - y.z * x.y, y.z * x.x - x.z * y.x ) / turned, way = vec2( 1., 0. );
   slope *= shRise.x / max( length( slope ), shRise.x );
   #if SH_PLACES < 64
@@ -30,6 +32,11 @@ float getShadow( sampler2DShadow shadowMap, vec2 shadowMapSize, float shadowInte
     float far = shadowRadius / shadowMapSize.x * sqrt( ( float( k ) + .5 ) / float( SH_PLACES ) );
     vec2 at = ( floor( ( p.xy + far * way ) * shadowMapSize ) + .5 ) / shadowMapSize;
     bool within = all( greaterThanEqual( at, vec2( 0. ) ) ) && all( lessThanEqual( at, vec2( 1. ) ) );
+    #if SH_PLACES == 64
+      // Admission is at the place asked for, before the map's texel-centre correction and bias. The tracer checks each place.
+      float askedDepth = p.z + dot( slope, far * way ) - shRise.y * far - shRise.z;
+      within = within && askedDepth >= 0. && askedDepth <= 1.;
+    #endif
     sum += within ? textureLod( shadowMap, vec3( at, p.z + shadowBias + dot( slope, at - p.xy ) - shRise.y * far - shRise.z ), 0. ) : 1.;
     way = mat2( -.7373688781, .6754902942, -.6754902942, -.7373688781 ) * way;
   }
@@ -37,22 +44,23 @@ float getShadow( sampler2DShadow shadowMap, vec2 shadowMapSize, float shadowInte
 }
 `;
 
-const given = new WeakMap();
+const given = new WeakMap(), shaded = new WeakSet();
 /** How a material has its program changed, but for the shadows that it receives here: they are those of any other. */
 export const changesOf = ({onBeforeCompile}) => given.get(onBeforeCompile) ?? onBeforeCompile;
 
 /**
- * Has every material of a scene that receives shadows look for those of a lamp so, whose square is `extent` metres each way from
+ * Has every material of a scene, or of what was added to it since, that receives shadows look for those of a lamp so, whose square is `extent` metres each way from
  * the origin. How wide their edge is is told by its `shadow.radius`, in parts of its map: what a document asks for, at 64 places
  * (`userData.soft`), or else the part of a map that its sharp edge is worth, at sixteen.
  */
 export function castShadows(scene, {userData: {soft}}, extent) {
-  const places = soft ? 64 : 16, map = 2 * extent, deep = 2 * deepOf(extent), rise = {value: [20 * map / deep, map / deep / 16, 4e-6]}, dressed = new Set();
+  const places = soft ? 64 : 16, map = 2 * extent, deep = 2 * deepOf(extent), rise = {value: [20 * map / deep, map / deep / 16, 4e-6]};
   scene.traverse(mesh => {
     if (!mesh.isMesh || !mesh.receiveShadow) return;
     for (const material of [mesh.material].flat()) {
-      if (dressed.has(material) || !material.isMeshStandardMaterial) continue;
-      dressed.add(material);
+      // Once, whatever else changed its program since.
+      if (shaded.has(material) || !material.isMeshStandardMaterial) continue;
+      shaded.add(material);
       const {onBeforeCompile, customProgramCacheKey} = material, key = customProgramCacheKey.call(material);
       material.onBeforeCompile = (shader, ...rest) => {
         onBeforeCompile.call(material, shader, ...rest);

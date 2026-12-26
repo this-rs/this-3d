@@ -33,6 +33,10 @@ At most 16 fixed sensors are allowed. The ordinary 256-body and
 1,024-collider caps also apply, bounding sampling to 16,384 collider
 checks per tick before masks, liveness, and first-hit short-circuiting.
 This is a fixed-cost upper bound, not a real-time throughput guarantee.
+The backend is asked about a body only when the ball that encloses it, whichever way it is
+turned, comes within 5 cm of the one that encloses the zone. All the others cost one read
+of where they are, whatever the number of zones: with 8 zones and 96 bodies some thirty
+questions a tick, where there were 768.
 
 ## Optional complete transit for a path-following sphere
 

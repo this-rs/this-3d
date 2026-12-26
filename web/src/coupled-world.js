@@ -1,10 +1,11 @@
-import {createWorld} from './world.js';
+import {createWorld, validateWorldDocument} from './world.js';
 import {assertWorldCheckpointProducer} from './world-checkpoint.js';
 import {createFieldGrid, record} from './field-grid.js';
 import {MOTION_STEP} from './motion.js';
 import {createSchool} from './school.js';
 import {createCouplingNetwork} from './coupling-network.js';
 import {worldSide} from './lattice-world.js';
+import {detached} from './detached.js';
 
 export const COUPLED_FORMAT = 'this.coupled/1';
 const SNAPSHOT = 'this.coupled.snapshot/1';
@@ -33,7 +34,7 @@ function bindSchool(school, bodies) {
 // A single authority owns both clocks. No public reference can advance only
 // the rigid world, or alter the field behind an actor's back.
 export async function createCoupledWorld(source, {wasm, snapshot, journalLimit, assetCatalog, checkpointMigration} = {}) {
-  const document = structuredClone(source);
+  const document = detached(source, 'coupled document');
   record(document, ['format', 'world', 'field', 'school'], 'coupled document');
   if (document.format !== COUPLED_FORMAT) throw new TypeError('Invalid coupled format');
   const {world: scene, field, school} = document;
@@ -43,8 +44,10 @@ export async function createCoupledWorld(source, {wasm, snapshot, journalLimit, 
     assertWorldCheckpointProducer(snapshot.world,checkpointMigration);
     if (snapshot.source !== sourceKey || snapshot.tick !== snapshot.world.physics.tick)
       throw new TypeError('Coupled snapshot source or tick mismatch');
-    snapshot = structuredClone(snapshot);
+    snapshot = detached(snapshot, 'coupled snapshot');
   }
+  // Looked at before anything of it is read: what follows takes its bodies and its actors as they should be.
+  validateWorldDocument(scene, {assetCatalog});
   const {bodies = [], actors = []} = scene.simulation ?? {};
   const steer = bindSchool(school, bodies);
   const entities = new Set([...bodies, ...actors].map(e => e.id));

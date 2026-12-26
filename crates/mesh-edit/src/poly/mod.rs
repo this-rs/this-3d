@@ -38,6 +38,7 @@ pub mod selection;
 pub mod shrinkwrap;
 pub mod surface;
 pub mod symmetry;
+pub mod transfer;
 pub mod tri;
 pub mod uv;
 
@@ -105,7 +106,7 @@ pub struct Maillage {
     /// Les arêtes marquées vives : netteté de 1 à 254 (niveaux de subdivision pendant lesquels
     /// l'arête reste vive) ou [`VIVE_INFINIE`]. Elles coupent aussi le lissage des normales.
     pub vives: BTreeMap<Arete, u8>,
-    /// Couleurs, groupes de sommets, normales figées (voir [`attrs`]).
+    /// Couleurs, groupes de sommets, formes, normales figées (voir [`attrs`]).
     pub attrs: attrs::Attributes,
 }
 

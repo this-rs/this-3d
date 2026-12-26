@@ -225,6 +225,14 @@
       "types": "./authoring/mesh-asset.d.ts",
       "import": "./authoring/mesh-asset.js"
     },
+    "./sculpt": {
+      "types": "./authoring/sculpt.d.ts",
+      "import": "./authoring/sculpt.js"
+    },
+    "./figure-asset": {
+      "types": "./authoring/figure-asset.d.ts",
+      "import": "./authoring/figure-asset.js"
+    },
     "./assets/three": {
       "types": "./src/asset-three.d.ts",
       "import": "./src/asset-three.js"
@@ -289,6 +297,10 @@
       "types": "./src/lattice-world.d.ts",
       "import": "./src/lattice-world.js"
     },
+    "./ground-skin": {
+      "types": "./presentation/ground-skin.d.ts",
+      "import": "./presentation/ground-skin.js"
+    },
     "./lattice-skin": {
       "types": "./presentation/lattice-skin.d.ts",
       "import": "./presentation/lattice-skin.js"
@@ -304,6 +316,14 @@
     "./coupling-sides": {
       "types": "./src/coupling-sides.d.ts",
       "import": "./src/coupling-sides.js"
+    },
+    "./granular": {
+      "types": "./src/granular.d.ts",
+      "import": "./src/granular.js"
+    },
+    "./soft-ground": {
+      "types": "./src/soft-ground.d.ts",
+      "import": "./src/soft-ground.js"
     },
     "./thin-film": {
       "types": "./src/thin-film.d.ts",
@@ -357,6 +377,10 @@
       "types": "./src/optics.d.ts",
       "import": "./src/optics.js"
     },
+    "./virtual-geometry": {
+      "types": "./src/virtual-geometry.d.ts",
+      "import": "./src/virtual-geometry.js"
+    },
     "./optics/three": {
       "types": "./src/optics-three.d.ts",
       "import": "./src/optics-three.js"
@@ -364,6 +388,22 @@
     "./optics/gpu": {
       "types": "./src/optics-gpu.d.ts",
       "import": "./src/optics-gpu.js"
+    },
+    "./combustion": {
+      "types": "./presentation/combustion.d.ts",
+      "import": "./presentation/combustion.js"
+    },
+    "./fire": {
+      "types": "./presentation/fire.d.ts",
+      "import": "./presentation/fire.js"
+    },
+    "./swell": {
+      "types": "./presentation/swell.d.ts",
+      "import": "./presentation/swell.js"
+    },
+    "./ocean": {
+      "types": "./presentation/ocean.d.ts",
+      "import": "./presentation/ocean.js"
     }
   },
   "engines": {
@@ -371,9 +411,13 @@
   },
   "scripts": {
     "test": "bash ../wasm/build.sh && bash ../wasm/build.sh --field && bash ../wasm/build.sh --optics && bash ../wasm/build.sh --terrain && node --test test/*.test.mjs",
+    "fire:offline": "node examples/fire-studio/offline.mjs",
+    "test:fire": "node scripts/fire-studio-browser.mjs",
+    "ocean:offline": "node examples/ocean-studio/offline.mjs",
+    "test:ocean": "node scripts/ocean-studio-browser.mjs",
     "vivarium": "bash ../wasm/build.sh --field && python3 -m http.server 8030 --bind 127.0.0.1",
     "example": "node examples/scene.mjs",
-    "test:browser": "bash ../wasm/build.sh --field && bash ../wasm/build.sh --optics && bash ../crates/leptos/build.sh && node scripts/browser-world.cjs && node scripts/box-contact-browser.cjs && node scripts/optics-offline.mjs && node scripts/optics.cjs && node scripts/optics-quad.mjs && node scripts/optics-orthographic.mjs && node scripts/cinematic-browser.mjs && node scripts/triplanar-instancing.cjs && node scripts/post-host-time.cjs && node scripts/particle-upload.cjs && node scripts/position-morph-browser.cjs && node scripts/primitive-display-browser.cjs && node scripts/ui-anchors-browser.cjs && node scripts/devices-browser.cjs && node scripts/audio-output.mjs --render && node scripts/render-colour-browser.mjs && node scripts/liquid-light-browser.mjs && node scripts/same-picture-browser.mjs && node scripts/level-pack-browser.mjs && node scripts/module-sandbox-browser.mjs && node scripts/world-studio-browser.mjs && node scripts/cell-streaming-browser.cjs && node scripts/open-country-browser.mjs && node scripts/lattice-browser.mjs && node scripts/film-optics-browser.cjs",
+    "test:browser": "bash ../wasm/build.sh --field && bash ../wasm/build.sh --optics && bash ../crates/leptos/build.sh && node scripts/browser-world.cjs && node scripts/box-contact-browser.cjs && node scripts/optics-offline.mjs && node scripts/optics.cjs && node scripts/optics-quad.mjs && node scripts/optics-orthographic.mjs && node scripts/cinematic-browser.mjs && node scripts/triplanar-instancing.cjs && node scripts/post-host-time.cjs && node scripts/particle-upload.cjs && node scripts/position-morph-browser.cjs && node scripts/primitive-display-browser.cjs && node scripts/ui-anchors-browser.cjs && node scripts/devices-browser.cjs && node scripts/audio-output.mjs --render && node scripts/render-colour-browser.mjs && node scripts/liquid-light-browser.mjs && node scripts/same-picture-browser.mjs && node scripts/shadow-depth-browser.mjs && node scripts/level-pack-browser.mjs && node scripts/module-sandbox-browser.mjs && node scripts/world-studio-browser.mjs && node scripts/cell-streaming-browser.cjs && node scripts/open-country-browser.mjs && node scripts/lattice-browser.mjs && node scripts/film-optics-browser.cjs",
     "optics": "bash ../wasm/build.sh --optics && bash ../crates/leptos/build.sh && python3 -m http.server 8031 --bind 127.0.0.1",
     "optics:offline": "bash ../wasm/build.sh --optics && bash ../crates/leptos/build.sh && node scripts/optics-offline.mjs && node scripts/leptos-offline.mjs"
   },

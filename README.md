@@ -87,7 +87,9 @@ Python 3 to serve the checkout on loopback. Node 22+ and WebGL 2 are required.
 | [coupled-world](docs/coupled-world.md) | Coordinate World, the Rust WASM field, moving emitters and replay at 60 Hz. |
 | [coupling-network](docs/coupling-network.md) | Join solvers that exchange what is conserved: one clock, one publication, every account closed. |
 | [free-surface](docs/free-surface.md) | A liquid and the gas over it, resolved in two directions or three: waves that turn over, jets, drops, bubbles; its surface as triangles. |
+| [granular](docs/granular.md) | Sand that is poured, heaps up and slides, and the bodies of a World that sink into it, roll over it and leave their mark. |
 | [same-picture](docs/same-picture.md) | One document, the same picture from Three and from the Rust tracer: what is held to the byte, and what is not yet. |
+| [virtual-geometry](docs/virtual-geometry.md) | Surfaces of many millions of triangles, cut beforehand in Rust and drawn on a graphics processor with no more than a pixel can show, with the shadows of the sun and of hundreds of lamps and the light that goes on from what it falls on, the same in a page and natively. |
 | [clear-bodies](docs/clear-bodies.md) | Liquid and glass drawn by following the light through them, and the light they gather behind them, the same in Three as in the Rust tracer. |
 | [liquid-costs](docs/liquid-costs.md) | What liquids cost to work out and to draw, on an Apple M1 and a server's Xeon. |
 | [this_3d_liquid](docs/native-liquids.md) | The tray natively: film, porous coupon, the law that joins them and the scene of it, bit for bit those of the web package. |
@@ -501,10 +503,15 @@ configuration when running or replaying a lab trial too.
 
 For asset-aware rendering, `buildSceneV2WithAssets` and
 `mountSceneV2WithAssets` are asynchronous. Each asset node gets an independent
-visual subtree with its own materials. `objects.get(nodeId)` is the authoritative
+visual subtree with its own materials, or in the `material` of the document that
+the node names. `objects.get(nodeId)` is the authoritative
 transform root; `assets.get(nodeId)` gives the separate visual root and decoded
 clips for an optional host animator. The existing primitive/inline-mesh
-`buildSceneV2` and `mountSceneV2` remain synchronous. For a browser without a
+`buildSceneV2` and `mountSceneV2` remain synchronous. They show assets that were
+decoded before, `{assets: await prepareSceneAssets(assetCatalog)}`, for models that
+never move by themselves: those share their geometry, whatever the number of nodes
+and of scenes. The Rust tracer and its shader draw the same picture of what this
+project cooks: see [bodies by reference](docs/same-picture.md#bodies-by-reference). For a browser without a
 bundler, add a `three/addons/` import-map prefix for asset loading only.
 
 A scene may reference up to 32 assets, charging each instance to aggregate
@@ -518,7 +525,10 @@ Subdivide or apply a bounded displacement brush in Rust/WASM, then cook the
 static candidate into approved GLB assets. The scene retains references, not
 inline geometry; the collider stays independent. See
 [the mesh authoring workflow](docs/mesh-authoring.md) for the API, budgets and
-browser witness.
+browser witness, and [a detailed figure](docs/detailed-figure.md) that goes from 2,006
+triangles to 200,832 by strokes, in a page whose world does not stop.
+[A figure that moves](docs/moving-figure.md) is stroked while it looks about: its
+bones, its shapes and its clips follow its surface.
 
 ## Paired experiments
 
@@ -553,6 +563,43 @@ restore, keep the original authored options (including initial `depth` and
 `discharge`), and pass the retained state as `snapshot`. Prefer structured
 clone; for JSON, explicitly encode its water typed arrays as arrays and
 rehydrate them. See the [plate model and checkpoint notes](docs/hydrostatic-plate-1d.md).
+
+## Ocean studio
+
+The [ocean studio](web/examples/ocean-studio/index.html) shows a directional sea
+under three skies. Select **Vedette** to follow a motorboat and drag
+horizontally to orbit it. Choose **Arrêt progressif** to slow from 8 m/s
+to rest on calm water. At four seconds the boat stops. Watch the waves
+spread and the propeller wash drain. Rewind to replay the change or use
+**Vitesse** to set your own speed. **Crêtes** shows
+wind-driven waves. **Déferlement** marks foam production and **Écume**
+shows the patches left behind. Compare **Hauts-fonds** with **Fond** to see
+the same seabed through the water and exposed. **Sans brume** clears the haze.
+With dependencies installed in `web/`, run
+`npm --prefix web run ocean:offline -- "$PWD/ocean.html"` to create a standalone copy.
+
+Rust and JavaScript share the [swell model](docs/ocean.md), including
+particle motion, surface normals, compression, wind-driven foam and the
+steady wake profile. Both reconstruct free gravity waves, a trail of bubbles
+and local surface displacement from the boat's speed history. Use the
+[free-surface tank](docs/free-surface.md) for liquid impacts and splashes.
+
+## Combustion
+
+[The combustion model](docs/combustion.md) measures oxygen demand, dry fuel
+consumption, carbon dioxide, water vapour and energy from a finite stock of
+wood, charcoal, ethanol, methane, propane or paraffin. Rust
+(`this_3d::combustion`) and JavaScript (`@this-rs/3d/combustion`) use the same
+elemental balance. The dry delivery rate and air supply come from the caller.
+The [Three.js studio](web/examples/fire-studio/index.html) lets you compare
+loads, adjust air or moisture, rotate the view and export a CSV. In the wood
+scene, hot gas rises between split logs, the light follows the plume and
+the bed of embers sinks as the remaining charge shrinks.
+
+With dependencies installed in `web/`, run
+`npm --prefix web run fire:offline -- "$PWD/fire-studio.html"` to make a
+standalone file. The flame volume responds to power. Its appearance is
+illustrative, and the model does not simulate fire spread or smoke toxicity.
 
 ## Chimie
 

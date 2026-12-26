@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>A box of sand · This 3D</title>
+<link rel="icon" href="data:,">
+<style>:root {color-scheme:dark; background:#10151b} body {margin:0; height:100vh} canvas {display:block; width:100%; height:100%}</style>
+<canvas></canvas>
+<script type="module">
+// The names of the package are given by who serves the page. By itself it plays the scene, again and again; with `?held` it waits
+// for whoever drives it (`web/scripts/sandbox-browser.mjs`).
+import {open} from './page.mjs';
+const canvas = document.querySelector('canvas'), held = new URLSearchParams(location.search).has('held');
+window.sandbox = {ready: true, page: null, async open(options) { window.sandbox.page = await open(canvas, options); }};
+if (!held) {
+  let page = await open(canvas, {}), late = 0, before = performance.now();
+  const frame = async now => {
+    late = Math.min(late + (now - before) / 1000, .1); before = now;
+    for (; late >= 1 / 60; late -= 1 / 60) page.step();
+    page.resize(innerWidth, innerHeight, Math.min(2, devicePixelRatio)); page.show();
+    if (page.tick >= 600) { page.close(); page = await open(canvas, {}); before = performance.now(); }
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+}
+</script>

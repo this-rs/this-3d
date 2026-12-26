@@ -1,4 +1,5 @@
 name: Private phase ledger certificate
+# A branch is run by its pull request, once for a commit, and no longer when another commit has come; each commit of main is.
 on:
   pull_request:
     paths: &inputs
@@ -18,7 +19,11 @@ on:
       - 'Cargo.*'
       - '.github/workflows/private-phase-ledger.yml'
   push:
+    branches: [main]
     paths: *inputs
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:

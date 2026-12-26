@@ -7,7 +7,7 @@
 <pre id="result">waiting</pre>
 <script type="module">
 import {WebGLRenderer} from 'three';
-import {buildSceneV2} from '/src/scene-v2.js';
+import {buildSceneV2, mountSceneV2} from '/src/scene-v2.js';
 import {mountGpuOptics} from '/src/optics-gpu.js';
 
 // Three metres across 300 pixels: one pixel is one centimetre, as in
@@ -66,6 +66,17 @@ window.opticsShading = ({primitive, quaternion, position, up, direction}) => {
     materials: [{id: 'm', baseColor: '#fff', roughness: 1}],
     lights: [{kind: 'directional', direction, intensity: Math.PI}]}), SIZE, SIZE);
   return Array.from(optics.readPixels().filter((byte, i) => i % 4 === 0));
+};
+/** A document is mounted, and then written in by whoever wrote it: by how many pixels the view changes when it is drawn again, and how many a view of the new one has apart. */
+window.heldDocument = () => {
+  const drawn = [], written = view({kind: 'box'}, undefined, [3, 2, 4], [0, 1, 0], {environment: {sky: {mode: 'color', zenith: '#204060'}}, materials: [{id: 'm', baseColor: '#c84'}]});
+  const mounted = canvas => { const shown = mountSceneV2(canvas, written), own = canvas.getContext('webgl2'); return {draw() { shown.resize(SIZE / 2, SIZE, 1); shown.resize(SIZE, SIZE, 1); shown.render(0); const seen = new Uint8Array(4 * SIZE * SIZE); own.readPixels(0, 0, SIZE, SIZE, own.RGBA, own.UNSIGNED_BYTE, seen); drawn.push(seen); }, close: () => shown.dispose()}; };
+  const make = () => Object.assign(document.createElement('canvas'), {width: SIZE, height: SIZE}), first = mounted(make());
+  first.draw();
+  Object.assign(written.camera, {left: -3, right: 3, bottom: -3, top: 3}); written.environment.sky.zenith = '#fff'; written.materials[0].baseColor = '#00f'; written.nodes.push({id: 'other', position: [1, 0, 0], primitive: {kind: 'sphere'}});
+  first.draw(); const other = mounted(make()); other.draw(); first.close(); other.close();
+  const apart = (a, b) => { let count = 0; for (let k = 0; k < a.length; k += 4) count += a[k] !== b[k] || a[k + 1] !== b[k + 1] || a[k + 2] !== b[k + 2]; return count; };
+  return {before: apart(drawn[0], drawn[1]), after: apart(drawn[0], drawn[2])};
 };
 window.primitiveDisplay = (cases, by = 'three') => {
   const draw = {three: byThree, optics: byOptics}[by];

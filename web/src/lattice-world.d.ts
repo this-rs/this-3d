@@ -56,6 +56,8 @@ export function worldSide(world: World, options?: {
   turns?: boolean;
   /** Other quantities that its bodies give off or take in, and that it keeps no account of. */
   gives?: readonly string[];
+  /** What the host pushes a body with in a step is known from the start of it, not guessed from the step before; false by default. */
+  foretold?: boolean;
 }): NetworkSide;
 export function bodiesOnLattice(options?: LatticeContact): NetworkLaw;
 

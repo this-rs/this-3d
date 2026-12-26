@@ -13,7 +13,8 @@ function noOpaqueReads(header,counter){
 test('direct authored checkpoint binds before an incompatible opaque read, including the JS constructor',async t=>{
   const original=await PhysicsWorld.create();
   t.after(()=>original.dispose());
-  original.attachActorAtFeet('pilot',0,0,0);
+  original.attachActorAtFeet('pilot',0,0,0,.35);
+  for(const place of [[0,0,0],[0,0,0,0],[0,NaN,0,.35],[0,0,0,.35,-1]])throws(()=>original.attachActorAtFeet('other',...place),/Invalid actor place or size/);
   advanceFrame(original,[{id:'pilot',dx:.03,dy:-.003,dz:0}]);
   const saved=original.checkpoint();
   equal(saved.format,'metagochi.physics/2');

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>One scene · This 3D</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {color-scheme:dark; font:14px/1.5 system-ui,sans-serif; background:#0b141c; color:#f6f7ee}
+  body {margin:0; padding:12px}
+  canvas {display:block; image-rendering:pixelated}
+  button {padding:.5em .8em; border:1px solid #3e586c; border-radius:7px; color:inherit; background:#182d3b; font:inherit; cursor:pointer}
+</style>
+<canvas width="48" height="36"></canvas>
+<p><button value="screen">By the materials of Three</button> <button value="traced">By rays</button> <button value="view">By rays, without Three</button> <span role="status"></span></p>
+<script type="module">
+// The names of the package are given by who serves the page: an import map, or a bundler.
+import {run} from './page.mjs';
+import {TICKS, fixture} from './scene.mjs';
+const bytes = new Uint8Array(await (await fetch('./bust.glb')).arrayBuffer());
+/** A canvas for each run: one that was drawn on by one renderer is not handed to another. */
+const fresh = () => { const old = document.querySelector('canvas'), canvas = old.cloneNode(); old.replaceWith(canvas); return canvas; };
+window.one = {ready: true, run: options => run(fresh(), fixture(), bytes, options), drawnBy: () => { const gl = document.querySelector('canvas').getContext('webgl2'), info = gl.getExtension('WEBGL_debug_renderer_info'); return info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER); }};
+for (const button of document.querySelectorAll('button')) button.onclick = async () => {
+  const status = document.querySelector('[role=status]'), {handed, refusals: [{tick, why}]} = await (status.textContent = '…', window.one.run({way: button.value, size: [960, 720]}));
+  status.textContent = `${TICKS} ticks in ${handed.frames} frames. At tick ${tick} nothing came of what was asked: ${why}`;
+};
+</script>

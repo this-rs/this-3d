@@ -1,0 +1,114 @@
+# Changelog
+
+What somebody who uses the package or the crates has to know of a change. What was measured, and
+how, is in the page of each capability ([docs/capabilities.md](docs/capabilities.md)) and in the
+pull request that brought it. [docs/versioning.md](docs/versioning.md) says what a version
+promises.
+
+This file starts on 24 December 2026. What came before is told by the
+[merged pull requests](https://github.com/this-rs/this-3d/pulls?q=is%3Apr+is%3Amerged).
+
+## Unreleased
+
+### Added
+
+- **[Native primary-ray mipmaps](docs/bitmap-primary-mip.md)**. Opt into trilinear filtering with
+  `PreparedStaticAssets::prepare_cpu_primary_mip`. Several meshes can share one opaque base-colour PNG.
+  The caller sets separate limits for decoding the image and retaining its mip levels.
+- **[Bounded native bitmap optics](docs/bitmap-optics-pbr.md)** supports approved opaque static GLBs with base-colour, metallic/roughness and certified tangent-normal PNGs, explicit repeat filtering and native atlas packing. A CPU-only high-detail texture envelope is explicit, never the default. General GLB materials, mipmaps in these two profiles, high-detail GPU/WASM and same-asset Three parity remain unqualified.
+
+- **Direct light from emissive surfaces** on the native CPU. The Rust optics renderer
+  can sample the hemisphere or individual rectangular panels within a caller-supplied
+  ray budget. Existing calls keep their lighting. See the [limits and examples](docs/same-picture.md#direct-light-from-emissive-surfaces).
+- **The card of an asset** (`./assets`): `metadata(id)` says how large it is at rest, how long each of
+  its clips lasts and how many bones carry it. A record may declare a `collider` and a `lod`;
+  `placeAsset` gives the node and the body of an asset by its ID, `assetLevels` its levels by distance.
+  A [level pack](docs/level-pack.md) carries both under the digest of its level.
+- **Whole scenes in Rust**: `this_3d_native_world::run_admitted` runs a world document whose scene has
+  parts under parts, assets, matter and lamps, once whoever draws it has admitted it
+  (`this_3d_optics::Renderer::admit`). `"refusals": "told"` in a fixture makes a run say which batch it
+  refused, and go on.
+- **Load budgets** (`web/examples/load-budget`): a server, a page and an application at one, two and
+  four times a load, against limits that were fixed before the first run; worlds in threads of their own.
+- **One scene, everywhere** ([docs/one-scene.md](docs/one-scene.md)): the same document through Node,
+  Rust, Chrome, Firefox and WebKit, the same numbers to the bit and the same picture to a byte.
+- **The inspector says more** (`./world-inspect`): `capture({bounds: true})` gives the box around each body and
+  actor, `capture({joints: true})` where each joint holds, how far its two ends are from there, and how
+  far it has turned or slid.
+- **`boundMeshes`** (`./three`): meshes that bones carry, that take other shapes or that are turned inside
+  something longer one way are drawn, shaded and found where they are. The nodes of a scene, the assets
+  of a catalogue and the batches of `instanceScenery` have it by themselves.
+- **[Fire studio](docs/combustion.md)** measures the mass and energy of six metered fuels with
+  `./combustion` and `this_3d::combustion`. The Three.js view `./fire` renders the flame, sparks
+  and rising gas at the computed power.
+- **[Ocean studio](docs/ocean.md)** adds wind-driven waves, persistent foam and a motorboat
+  wake to `./ocean` for Three.js. The `./swell` and `this_3d::swell` models follow the water
+  displaced by the propeller and the waves that spread as the boat slows.
+- **Figures that move are edited** ([docs/moving-figure.md](docs/moving-figure.md)): `./figure-asset` takes a GLB
+  with bones, shapes and clips apart, gives its surface to the editor and makes the same figure of what comes
+  back. The editor keeps `shapes`, makes what a new point carries by the rule that makes its place, and
+  has `transfer` for a surface that was made again.
+- **Revisions of figures that move**: `createAssetRevisions` takes `animators`, and
+  `createAssetAnimator`, `createGraphAnimator` and `bindPose` have `prepare` and `moveTo`: each goes on at the same
+  moment on another root. The levels that a catalogue declares for a figure that moves are to move as it does.
+- **Surfaces of any number of triangles** ([docs/virtual-geometry.md](docs/virtual-geometry.md)): the crate
+  `this-3d-clusters` and its command cut a GLB into clusters, `./virtual-geometry` draws them through WebGPU and the
+  crate `this-3d-clusters-gpu` natively, with the same frame. What is drawn goes by the pixels: a billion triangles
+  in place at 60 pictures a second on an Apple M1. The sun and each of hundreds of lamps cast a shadow as fine as
+  the pixels, soft where what casts it is far. A picture that is told from many frames has smooth edges, and is as
+  good with a quarter of its pixels drawn. Skies, fogs and tones are those of a scene. With `bounced`, what light
+  falls on lights what is around it, with nothing worked out beforehand: a room is within 5 % of what following
+  sixteen hundred ways from each place says. Experimental: no pictures on surfaces yet.
+- **Grains, and bodies on them** ([docs/granular.md](docs/granular.md)): `./granular` is sand that is poured, heaps
+  up, slides and comes to rest; `./soft-ground` puts the bodies of a world on it, which sink, plough, roll and
+  leave their mark; `./ground-skin` is its surface as numbers.
+- `worldSide` (`./lattice-world`) takes `foretold`: what the host pushes a body with in a step is known from
+  the start of it.
+- **The matrix of capabilities** and this file, both held to the tree by CI.
+
+### Changed
+
+- **The state of the physics has a seal.** A checkpoint of this build that was damaged, or that lost its
+  `physics.seal`, is refused; it used to be taken, two times out of three. A host that stores one keeps every
+  field of it, in any order.
+- A catalogue refuses a clip that moves nothing, `PhysicsWorld` an actor without a size, and the editor
+  commands that are in one another more than 32 times.
+- Ticks are shorter, and not one bit of what they do is another: a zone asks only about what is within its
+  reach, an actor does not ask twice about one place, and the small objects of the physics backend are
+  given back by hand alone. 96 bodies, 2 zones and 8 walkers on an M1 under Node: 4.4 ms at the
+  95th in a hundred before, 0.8 after.
+- A document that is in itself more than 64 times is refused with words of ours, before it is copied.
+- A body on ropes or cloth turns by sines that are the same in every engine: the last bits of a scene that has
+  them are not those of the build before.
+- A level pack whose assets declare nothing is byte for byte what it was. One whose assets declare a
+  collider or levels is refused by a reader that does not know them.
+
+### Fixed
+
+- Opaque textured GLB materials with a base map and a normal or metallic map
+  on the Three screen path use the same Schlick term and sRGB exponent as
+  the native tracer. Metals also reflect a flat background when no environment
+  map is active. The [comparison](docs/bitmap-optics-pbr.md#same-glb-in-rust-and-threejs)
+  covers eight assets from three angles. Reflections of neighbouring geometry
+  still require rays.
+- A figure whose clip took it away from where it was first drawn vanished from the picture, from the
+  shadows and from what a pointer finds, as soon as that first place was out of sight.
+- A figure whose points are written in centimetres was framed a hundred times too far.
+- The light that a clear body gathers fell, away from it, on the floor around it, whatever was there: on
+  a floor 40 cm lower a page drew four and a half times what there is. Each floor has its own now,
+  near and far, as the tracer has it.
+- `buildSceneV2` and `mountSceneV2` went on reading the document of whoever called them: what was written
+  in it afterwards changed the view. They have a copy, as those that wait for assets always had, and so
+  has `createAssetRevisions`.
+- `shadow.caustics` on a graphics processor that draws no half floats drew into a picture that was not
+  there; it is refused by name.
+- A journal, compositions, a story, a trial or an effect that is in itself without end, and a mesh or a figure
+  with a face that is none, were refused in the words of the JavaScript engine. They are told what is wrong.
+- `./scene-v2` declared `alphaMode` and did not give it.
+- A world restored from a checkpoint left two kilobytes in the memory of the physics backend, and a box
+  that changes size a vector.
+
+## 0.1.0
+
+The version that the package and the crates bear since they are there. It was never published on a
+registry: whoever used it had a commit.

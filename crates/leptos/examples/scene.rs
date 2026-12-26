@@ -3,6 +3,7 @@ use leptos::{mount::mount_to, prelude::*};
 use this_3d_leptos::{Backend, SceneView};
 use wasm_bindgen::prelude::*;
 
+mod assets;
 #[cfg(feature = "lattice")]
 mod lattice;
 mod liquid;

@@ -4,7 +4,9 @@
 // happens. A defect nobody notices, or one whose `find` text is gone, fails
 // this script.
 //
-//   node scripts/check-controlled-defects.mjs [--issue 168] [--id geo-...]
+//   node scripts/check-controlled-defects.mjs [--issue 168] [--id geo-...] [--part 1/6]
+//
+// One after the other they take an hour and a half: `--part` gives each of several machines its share.
 import {spawnSync} from 'node:child_process';
 import {readFileSync, writeFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
@@ -34,9 +36,11 @@ export function validate(defects) {
 // Names of the top-level tests that failed, from node's TAP output.
 export const failed = output => [...output.matchAll(/^not ok \d+ - (.*)$/gm)].map(match => match[1]);
 
+// What is run here is broken on purpose: it is a witness of nothing (`witness.mjs`). And it is run as from a shell, whoever asks.
+const ALONE = {...process.env, NODE_TEST_CONTEXT: undefined, NODE_OPTIONS: undefined, WITNESSES: undefined, CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: undefined};
 function runWitness({tests, command}, only) {
   if (tests) return runTests(tests, only);
-  const done = spawnSync(command[0] === 'node' ? process.execPath : command[0], command.slice(1), {cwd: root + 'web', encoding: 'utf8', timeout: 300_000});
+  const done = spawnSync(command[0] === 'node' ? process.execPath : command[0], command.slice(1), {cwd: root + 'web', encoding: 'utf8', timeout: 300_000, env: ALONE});
   if (done.error) throw done.error;
   // A command has no test names: `fails` is looked for in what it printed.
   return {status: done.status, failures: [(done.stdout ?? '') + (done.stderr ?? '')]};
@@ -49,9 +53,31 @@ function runTests(tests, only = []) {
   // And run as from a shell: called from a test, node would skip the files.
   // A defect may leave its witness waiting for ever, which is a failure like another; without one, only the whole is limited.
   const limits = only.length ? ['--test-timeout=60000', '--test-force-exit'] : [];
-  const done = spawnSync(process.execPath, ['--test', '--test-reporter=tap', ...limits, ...named, ...tests], {cwd: root + 'web', encoding: 'utf8', timeout: 300_000, env: {...process.env, NODE_TEST_CONTEXT: undefined}});
+  const done = spawnSync(process.execPath, ['--test', '--test-reporter=tap', ...limits, ...named, ...tests], {cwd: root + 'web', encoding: 'utf8', timeout: 300_000, env: ALONE});
   if (done.error) throw done.error;
   return {status: done.status, failures: failed(done.stdout ?? '')};
+}
+
+/**
+ * What the part `which` of `many` runs, from one on: a witness goes to one part with all of its defects, for it is run once without
+ * any. A command takes some ten times as long as a file of tests, and what cargo builds twice that. The heaviest go first, each to
+ * the part that has the least to do.
+ */
+export function shared(defects, which, many) {
+  if (!Number.isInteger(many) || many < 1 || !Number.isInteger(which) || which < 1 || which > many) throw new TypeError(`no part ${which} of ${many}`);
+  const witnesses = new Map(), parts = Array.from({length: many}, () => ({load: 0, defects: new Set()}));
+  for (const defect of defects) {
+    const key = (defect.tests ?? defect.command).join(' ');
+    if (!witnesses.has(key)) witnesses.set(key, {key, defects: [], each: defect.tests ? 1 : key.includes('cargo') ? 20 : 8});
+    witnesses.get(key).defects.push(defect);
+  }
+  const load = ({defects, each}) => (defects.length + 1) * each;
+  for (const witness of [...witnesses.values()].sort((a, b) => load(b) - load(a) || (a.key < b.key ? -1 : 1))) {
+    const least = parts.reduce((a, b) => b.load < a.load ? b : a);
+    least.load += load(witness);
+    for (const defect of witness.defects) least.defects.add(defect);
+  }
+  return defects.filter(defect => parts[which - 1].defects.has(defect));
 }
 
 export function check(defects, {log = () => {}} = {}) {
@@ -83,8 +109,9 @@ export function check(defects, {log = () => {}} = {}) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const option = name => { const at = process.argv.indexOf(name); return at < 0 ? undefined : process.argv[at + 1]; };
-  const issue = option('--issue'), id = option('--id');
-  const selected = validate(manifest.defects).filter(defect => (issue === undefined || defect.issue === Number(issue)) && (id === undefined || defect.id === id));
+  const issue = option('--issue'), id = option('--id'), part = option('--part')?.split('/').map(Number);
+  const asked = validate(manifest.defects).filter(defect => (issue === undefined || defect.issue === Number(issue)) && (id === undefined || defect.id === id));
+  const selected = part ? shared(asked, ...part) : asked;
   if (!selected.length) { console.error('no controlled defect selected'); process.exit(1); }
   const results = check(selected, {log: line => console.log(line)});
   const survived = results.filter(result => !result.detected);

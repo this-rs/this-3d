@@ -1,15 +1,26 @@
-// Inspection of a running world from outside it: entities, touching pairs,
-// contacts of the solver, named probes, resources and cost, plus the first
-// tick at which two traces part. Everything is read through the world's own read-only calls; nothing
+// Inspection of a running world from outside it: entities, the boxes they are
+// in, touching pairs, contacts of the solver, joints, named probes, resources
+// and cost, plus the first tick at which two traces part. Everything is read through the world's own read-only calls; nothing
 // here imports the physics or a renderer, and a capture that cannot be taken
 // is reported, never thrown into the run.
+import {axesOf} from '../src/convex-distance.js';
 import {describeEntities} from '../src/entities.js';
+import {boundsOf} from '../src/pair-sweep.js';
 
 export const PROBE_KINDS=Object.freeze(['raycast','overlapSphere','overlapBox','overlapCapsule','sweepSphere','sweepBox','sweepCapsule','overlap','sweep','sweepAll']);
 export const MAX_PROBES=64, MAX_MARGIN=.1, DEFAULT_MARGIN=.002, DEFAULT_CAPTURE_BYTES=262144, MAX_TRACE=65536;
 
 const plain=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
 const finite=(v,min,max)=>typeof v==='number'&&Number.isFinite(v)&&v>=min&&v<=max;
+
+// As far as the queries of a world go, and as many triangles as one of them gives.
+const REACH=[10_000,10_000,10_000], MOST_TRIANGLES=1_048_576;
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+/** A direction, or a point about the origin, of a frame turned by `rotation`. */
+const turned=(rotation,v)=>{const axes=axesOf(rotation);return [0,1,2].map(k=>axes[0][k]*v[0]+axes[1][k]*v[1]+axes[2][k]*v[2]);};
+const unit=v=>v.map(x=>x/Math.hypot(...v));
+/** The angle between two unit vectors; unlike an arc cosine, it tells a microradian from none. */
+const between=(u,v)=>2*Math.atan2(Math.hypot(...u.map((x,k)=>x-v[k])),Math.hypot(...u.map((x,k)=>x+v[k])));
 
 // Lowest point of a primitive collider at a pose, for the implicit ground at y = 0.
 function lowest(shape,pose){
@@ -104,6 +115,35 @@ export function createWorldInspector(world,document,options={}){
       return out;
     });
   }
+  // The box around all that each is made of, in the frame of the world: told by one read of it, so of one tick, and whatever
+  // its shape. Who was admitted since is there, and who has left is not.
+  function bounds(){
+    const boxes=new Map();
+    for(const {id,shape,position,rotation,triangles} of read('around',{center:[0,0,0],halfExtents:REACH,targets:['bodies','actors'],maxTriangles:MOST_TRIANGLES}).solids){
+      if(!boxes.has(id))boxes.set(id,{id,min:[Infinity,Infinity,Infinity],max:[-Infinity,-Infinity,-Infinity]});
+      const {min,max}=boxes.get(id), grow=(low,high)=>{for(let k=0;k<3;k++){min[k]=Math.min(min[k],low[k]);max[k]=Math.max(max[k],high[k]);}};
+      if(shape)grow(...boundsOf(shape,position,rotation));
+      else for(let i=0;i<triangles.length;i+=3){const at=triangles.subarray(i,i+3);grow(at,at);}
+    }
+    return [...boxes.values()];
+  }
+  // What the joints of the document hold: where, how far its two ends are from where it has them, and how far it has gone.
+  function joints(){
+    return (simulation.joints??[]).map((joint,index)=>{
+      const {a,b,kind='spherical'}=joint, first=read('pose',a), second=read('pose',b), named={joint:index,kind,a,b};
+      if(!first||!second)return {...named,present:false};
+      const [at,end]=[[first,joint.anchorA],[second,joint.anchorB]].map(([{position,rotation},anchor])=>turned(rotation,anchor).map((v,k)=>v+position[k])), gap=end.map((v,k)=>v-at[k]), out={...named,present:true,at,apart:Math.hypot(...gap)};
+      if(kind==='prismatic'){
+        const axis=turned(first.rotation,unit(joint.axis)), travel=dot(gap,axis), from=axesOf(first.rotation), to=axesOf(second.rotation);
+        return {...out,axis,apart:Math.hypot(...gap.map((v,k)=>v-travel*axis[k])),lean:Math.max(...from.map((v,k)=>between(v,to[k]))),travel,limits:[...joint.limits]};
+      }
+      if(kind==='revolute'){
+        const axis=turned(first.rotation,unit(joint.axisA)), {joint:_,tick,...state}=read('jointState',index);
+        return {...out,axis,lean:between(axis,turned(second.rotation,unit(joint.axisB))),...state};
+      }
+      return out;
+    });
+  }
   function resources(){
     const present=records.filter(record=>read('pose',record.id)!==undefined).length;
     const modes={fixed:0,dynamic:0,kinematic:0};
@@ -136,7 +176,7 @@ export function createWorldInspector(world,document,options={}){
       let tick=null;
       try{
         tick=world.tick;
-        if(!plain(request)||Object.keys(request).some(key=>!['entities','contacts','solver','probes','resources'].includes(key)))throw new Error('invalid request');
+        if(!plain(request)||Object.keys(request).some(key=>!['entities','bounds','contacts','solver','joints','probes','resources'].includes(key)))throw new Error('invalid request');
         const {probes=[]}=request;
         if(!Array.isArray(probes)||probes.length>MAX_PROBES)throw new Error('invalid request: at most '+MAX_PROBES+' probes');
         const started=now(), out={status:'ok',tick};
@@ -148,9 +188,12 @@ export function createWorldInspector(world,document,options={}){
         };
         if(request.entities)out.entities=entities(check);
         check();
+        if(request.bounds)out.bounds=bounds();
+        check();
         if(request.contacts)out.contacts=touching();
         check();
         if(request.solver)out.solver=read('contacts');
+        if(request.joints)out.joints=joints();
         if(probes.length)out.probes=probes.map((probe,i)=>{
           check();
           if(!plain(probe)||typeof probe.id!=='string'||!PROBE_KINDS.includes(probe.kind))throw new Error('invalid request: probe '+i);

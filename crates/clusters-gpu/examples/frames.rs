@@ -1,0 +1,252 @@
+//! Draws the views of a scene that is told in JSON, natively, and writes what came of each: the picture, who is seen at each
+//! pixel, which clusters were drawn, and what was counted. `cargo run --release --example frames -- scene.json folder`.
+use serde_json::{Value, json};
+use std::{fs, path::Path};
+use this_3d_clusters_gpu::{
+    Cone, Drawing, Environment, Fog, Lamp, Matter, Rooms, Sky, Thing, Tone, View, pixels, read,
+    wait,
+};
+
+fn numbers<const N: usize>(from: &Value) -> [f32; N] {
+    let list = from.as_array().expect("a list of numbers");
+    std::array::from_fn(|k| list[k].as_f64().expect("a number") as f32)
+}
+
+/// As a scene has it, with colours that are light as it is.
+fn environment(told: &Value) -> Environment {
+    let one = |from: &Value, none: f32| from.as_f64().map_or(none, |x| x as f32);
+    let (sky, fog) = (&told["sky"], &told["fog"]);
+    Environment {
+        sky: match sky["mode"].as_str() {
+            Some("gradient") => Sky::Gradient {
+                zenith: numbers(&sky["zenith"]),
+                horizon: numbers(&sky["horizon"]),
+                ground: numbers(sky.get("ground").unwrap_or(&sky["horizon"])),
+            },
+            Some("procedural") => Sky::Day {
+                sun_direction: numbers(&sky["sunDirection"]),
+                sun_intensity: one(&sky["sunIntensity"], 1.),
+                turbidity: one(&sky["turbidity"], 2.),
+            },
+            _ => Sky::Behind,
+        },
+        fog: match fog["mode"].as_str() {
+            Some("linear") => Fog::Linear {
+                color: numbers(&fog["color"]),
+                near: one(&fog["near"], 0.),
+                far: one(&fog["far"], 1.),
+            },
+            Some("exp2") => Fog::Dense {
+                color: numbers(&fog["color"]),
+                density: one(&fog["density"], 0.),
+            },
+            _ => Fog::None,
+        },
+        exposure: one(&told["exposure"], 1.),
+        tone: match told["toneMapping"].as_str() {
+            Some("linear") => Tone::Linear,
+            Some("reinhard") => Tone::Reinhard,
+            Some("aces") => Tone::Aces,
+            Some("neutral") => Tone::Neutral,
+            Some("agx") => Tone::Agx,
+            _ => Tone::None,
+        },
+    }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let (from, to) = (Path::new(&args[0]), Path::new(&args[1]));
+    let scene: Value = serde_json::from_slice(&fs::read(from).expect("a scene")).expect("JSON");
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let adapter = wait(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        ..Default::default()
+    }))
+    .expect("a graphics processor");
+    let info = adapter.get_info();
+    let name = format!("{} ({:?})", info.name, info.backend);
+    let (device, queue) = wait(adapter.request_device(&wgpu::DeviceDescriptor {
+        required_limits: adapter.limits(),
+        ..Default::default()
+    }))
+    .expect("a device");
+    let folder = from.parent().unwrap_or(Path::new("."));
+    let surfaces: Vec<Vec<u32>> = scene["files"]
+        .as_array()
+        .expect("files")
+        .iter()
+        .map(|file| {
+            let bytes =
+                fs::read(folder.join(file.as_str().expect("a name"))).expect("a file of clusters");
+            bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| u32::from_le_bytes(*b))
+                .collect()
+        })
+        .collect();
+    let list: Vec<&[u32]> = surfaces.iter().map(Vec::as_slice).collect();
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let none = Rooms::default();
+    let room = |name: &str, none: u32| (scene["rooms"][name].as_u64()).map_or(none, |x| x as u32);
+    let rooms = Rooms {
+        clusters: room("clusters", none.clusters),
+        near: room("near", none.near),
+        ..none
+    };
+    let mut drawing = Drawing::new(&device, &queue, &list, format, rooms).expect("surfaces");
+    let size = |name: &str| scene[name].as_u64().expect("a size") as u32;
+    let (width, height) = (size("width"), size("height"));
+    let things: Vec<Thing> = scene["things"]
+        .as_array()
+        .expect("things")
+        .iter()
+        .map(|thing| Thing {
+            surface: thing["surface"].as_u64().expect("a surface") as u32,
+            rows: numbers(&thing["rows"]),
+            before: thing.get("before").map(numbers),
+            scale: thing["scale"].as_f64().unwrap_or(1.) as f32,
+            matter: thing["matter"].as_u64().unwrap_or(0) as u32,
+        })
+        .collect();
+    drawing.stand(&device, &queue, &things);
+    let matters: Vec<Matter> = scene["matters"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .map(|own| {
+            let one = |name: &str, none: f32| own[name].as_f64().map_or(none, |x| x as f32);
+            let none = Matter::default();
+            Matter {
+                base_color: numbers(&own["baseColor"]),
+                roughness: one("roughness", none.roughness),
+                metallic: one("metallic", none.metallic),
+                ior: one("ior", none.ior),
+                emissive: own.get("emissive").map_or(none.emissive, numbers),
+            }
+        })
+        .collect();
+    if !matters.is_empty() {
+        drawing.make(&device, &queue, &matters);
+    }
+    let lamps: Vec<Lamp> = scene["lamps"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .map(|own| {
+            let one = |name: &str, none: f32| own[name].as_f64().map_or(none, |x| x as f32);
+            let none = Lamp::default();
+            Lamp {
+                position: numbers(&own["position"]),
+                color: own.get("color").map_or(none.color, numbers),
+                intensity: one("intensity", none.intensity),
+                distance: one("distance", none.distance),
+                decay: one("decay", none.decay),
+                cone: own.get("direction").map(|direction| Cone {
+                    direction: numbers(direction),
+                    angle: one("angle", 45.),
+                    penumbra: one("penumbra", 0.),
+                }),
+                radius: one("radius", none.radius),
+                casts_shadow: own["castsShadow"].as_bool().unwrap_or(none.casts_shadow),
+            }
+        })
+        .collect();
+    drawing.shine(&queue, &lamps);
+    let screen = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("screen"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    let target = screen.create_view(&wgpu::TextureViewDescriptor::default());
+    let mut told = Vec::new();
+    fs::create_dir_all(to).expect("a folder");
+    for (k, view) in scene["views"].as_array().expect("views").iter().enumerate() {
+        let share = view.get("share").and_then(Value::as_f64).unwrap_or(1.);
+        drawing.resize(&device, width, height, share);
+        let clip = numbers(&view["clip"]);
+        let own = View {
+            clip,
+            before: None,
+            eye: numbers(&view["eye"]),
+            focal: view["focal"].as_f64().expect("a focal") as f32,
+            near: view["near"].as_f64().expect("a near") as f32,
+            fast: view.get("fast").and_then(Value::as_bool).unwrap_or(true),
+            fine: view.get("fine").and_then(Value::as_bool).unwrap_or(true),
+            shadow: view.get("shadow").and_then(Value::as_bool).unwrap_or(true),
+            steady: view.get("steady").and_then(Value::as_bool).unwrap_or(false),
+            bounced: view
+                .get("bounced")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            whole: view.get("whole").and_then(Value::as_bool).unwrap_or(false),
+            cut: view.get("cut").and_then(Value::as_bool).unwrap_or(false),
+            show: view.get("show").and_then(Value::as_u64).unwrap_or(0) as u32,
+            sun: numbers(&scene["light"]["sun"]),
+            sunlight: numbers(&scene["light"]["sunlight"]),
+            above: numbers(&scene["light"]["above"]),
+            below: numbers(&scene["light"]["below"]),
+            behind: numbers(&scene["light"]["behind"]),
+            environment: environment(
+                view.get("environment")
+                    .unwrap_or(&scene["light"]["environment"]),
+            ),
+        };
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        drawing.draw(&device, &queue, &mut encoder, &own, &target, |_| None);
+        queue.submit([encoder.finish()]);
+        let counted = drawing.tell(&device, &queue);
+        fs::write(
+            to.join(format!("{k}.rgba")),
+            pixels(&device, &queue, &screen),
+        )
+        .expect("a place to write");
+        let seen = pixels(&device, &queue, drawing.seen().expect("a screen"));
+        // Who is seen: the thing, the cluster and the triangle, whatever the order in which they were chosen.
+        let drawn = read(&device, &queue, drawing.buffer("drawn").expect("a list"));
+        let word = |at: usize| {
+            u32::from_le_bytes([drawn[at], drawn[at + 1], drawn[at + 2], drawn[at + 3]])
+        };
+        let named: Vec<u8> = seen
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|b| {
+                let who = u32::from_le_bytes(*b);
+                let name = if who == u32::MAX {
+                    [u32::MAX; 3]
+                } else {
+                    let at = (who >> 7) as usize * 32;
+                    [word(at + 24), word(at + 28), who & 127]
+                };
+                name.into_iter().flat_map(u32::to_le_bytes)
+            })
+            .collect();
+        fs::write(to.join(format!("{k}.seen")), named).expect("a place to write");
+        let chosen = drawing.chosen(&device, &queue, &counted);
+        let chosen: Vec<u8> = chosen
+            .iter()
+            .flatten()
+            .flat_map(|x| x.to_le_bytes())
+            .collect();
+        fs::write(to.join(format!("{k}.drawn")), chosen).expect("a place to write");
+        told.push(
+            json!({"nodes": counted.nodes, "clusters": counted.clusters, "late": counted.late,
+            "visible": counted.visible, "triangles": counted.triangles, "shadow": counted.shadow, "waiting": counted.waiting, "near": counted.near, "short": counted.short}),
+        );
+    }
+    let told = json!({"name": name, "views": told});
+    fs::write(to.join("told.json"), told.to_string()).expect("a place to write");
+}

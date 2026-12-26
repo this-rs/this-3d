@@ -5,6 +5,7 @@ import {isRotation,validateCollisionGroups,validatePrismaticJoint,validateRevolu
 import {placed} from './document-place.js';
 import {isSceneId,validateSceneV2} from './scene-schema.js';
 import {MAX_SURFACES,readSurface} from './surfaces.js';
+import {detached} from './detached.js';
 
 export const WORLD_FORMAT='this.world/1';
 export const MAX_TICK=1_000_000;
@@ -224,5 +225,5 @@ export function quaternion(node){
  * the source is not modified.
  */
 export function validateWorldDocument(source,{assetCatalog}={}){
-  normalizeWorldDocument(structuredClone(source),assetCatalog);
+  normalizeWorldDocument(detached(source,'world document'),assetCatalog);
 }

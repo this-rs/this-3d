@@ -90,6 +90,7 @@ async function main(){
     assert.equal(r.falseDistance,3.5,'visual-only control cannot change physical bounds');
     assert.equal(r.returned+r.stalePixels+r.replayPixels,0);
     console.log(JSON.stringify({rendersWithoutPhysics,...r}));
+    console.log('Boxes in contact, drawn from what was committed: OK');
   }finally{await browser?.close();await new Promise(ok=>server.close(ok));}
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

@@ -81,25 +81,14 @@ function bindTrack(track, visual, root, account) {
   return {node, field, size, lastTime: times[times.length - 1], interpolant};
 }
 
-/**
- * Animation operates on a dedicated visual subtree, not on simulated poses.
- * With `graph`, the approved clips are played by a pose graph: its states,
- * transitions and fades, and its state kept by the host, instead of `play`
- * and `crossfade`.
- */
-export function createAssetAnimator(visualRoot, clips, {approvedNames, ticksPerSecond = DEFAULT_TICK_RATE, graph} = {}) {
-  if (visualRoot?.isObject3D !== true || !Array.isArray(clips) || clips.length > MAX_CLIPS ||
-      !Array.isArray(approvedNames) || !approvedNames.length || approvedNames.length > MAX_CLIPS ||
-      !approvedNames.every(validName) || new Set(approvedNames).size !== approvedNames.length ||
-      !Number.isInteger(ticksPerSecond) || ticksPerSecond < 1 || ticksPerSecond > 1000) {
-    throw new TypeError('Invalid asset animation configuration');
-  }
+/** The approved clips, each track on the node that it moves below `visualRoot`. */
+function bankOf(visualRoot, clips, approvedNames) {
+  if (visualRoot?.isObject3D !== true || !Array.isArray(clips) || clips.length > MAX_CLIPS) throw new TypeError('Invalid asset animation configuration');
   const byName = new Map();
   for (const clip of clips) {
     if (byName.has(clip?.name)) throw new TypeError('Duplicate clip name: ' + clip.name);
     byName.set(clip?.name, clip);
   }
-
   const visual = owners(visualRoot), bank = new Map();
   let total = 0;
   const account = amount => {
@@ -117,17 +106,59 @@ export function createAssetAnimator(visualRoot, clips, {approvedNames, ticksPerS
       const slot = row.node.uuid + '.' + row.field;
       if (slots.has(slot) || row.lastTime > clip.duration) throw new TypeError('Invalid track extent or duplicate track: ' + track.name);
       slots.add(slot);
-      return row;
+      // By what it is found again below another root.
+      return Object.assign(row, {clip: name, called: (row.node.name || slot) + '.' + row.field});
     });
-    bank.set(name, {duration: clip.duration, tracks});
+    bank.set(name, {duration: clip.duration, tracks, named: new Map(tracks.map(track => [track.called, track]))});
+  }
+  return bank;
+}
+
+// Two assets move alike when no number of a pose is further apart than that: metres, or parts of a turn, of a size, of a shape.
+const ALIKE = 1e-5;
+/** Refuses clips that do not put the same nodes in the same places at each tick, by the first thing that is not the same. */
+function requireAlike(bank, other, ticksPerSecond) {
+  const wrong = message => { throw new TypeError('Animation is not the same: ' + message); };
+  for (const [name, clip] of bank) {
+    const theirs = other.get(name), left = new Set(theirs.named.keys());
+    if (Math.abs(theirs.duration - clip.duration) > 1e-6) wrong(`clip ${name} lasts ${theirs.duration} s, not ${clip.duration}`);
+    for (const track of clip.tracks) {
+      const twin = theirs.named.get(track.called);
+      if (!twin || twin.size !== track.size) wrong(`clip ${name} does not move ${track.called}`);
+      left.delete(track.called);
+      for (let tick = 0, last = Math.ceil(clip.duration * ticksPerSecond); tick <= last; tick++) {
+        const time = Math.min(tick / ticksPerSecond, clip.duration), a = Float64Array.from(track.interpolant.evaluate(time)), b = twin.interpolant.evaluate(time);
+        const apart = sign => a.reduce((most, value, k) => Math.max(most, Math.abs(value - sign * b[k])), 0);
+        // A turn and its opposite are one.
+        if (!(Math.min(apart(1), track.field === 'quaternion' ? apart(-1) : Infinity) <= ALIKE)) wrong(`clip ${name} has ${track.called} elsewhere at tick ${tick}`);
+      }
+    }
+    if (left.size) wrong(`clip ${name} moves ${[...left][0]} too`);
+  }
+}
+
+/**
+ * Animation operates on a dedicated visual subtree, not on simulated poses.
+ * With `graph`, the approved clips are played by a pose graph: its states,
+ * transitions and fades, and its state kept by the host, instead of `play`
+ * and `crossfade`.
+ */
+export function createAssetAnimator(visualRoot, clips, {approvedNames, ticksPerSecond = DEFAULT_TICK_RATE, graph} = {}) {
+  if (visualRoot?.isObject3D !== true || !Array.isArray(clips) || clips.length > MAX_CLIPS ||
+      !Array.isArray(approvedNames) || !approvedNames.length || approvedNames.length > MAX_CLIPS ||
+      !approvedNames.every(validName) || new Set(approvedNames).size !== approvedNames.length ||
+      !Number.isInteger(ticksPerSecond) || ticksPerSecond < 1 || ticksPerSecond > 1000) {
+    throw new TypeError('Invalid asset animation configuration');
   }
   if (graph !== undefined) {
-    const {clips: options = {}, ...document} = graph ?? {};
+    const {clips: options = {}, ...document} = graph ?? {}, bank = bankOf(visualRoot, clips, approvedNames);
     for (const name of Object.keys(options)) if (!bank.has(name)) throw new RangeError('Unapproved animation clip: ' + name);
-    return createGraphAnimator(visualRoot, approvedNames.map(name => byName.get(name)),
+    return createGraphAnimator(visualRoot, approvedNames.map(name => clips.find(clip => clip.name === name)),
       {...document, ticksPerSecond, clips: Object.fromEntries(approvedNames.map(name => [name, options[name] ?? {}]))});
   }
-
+  let bank = bankOf(visualRoot, clips, approvedNames);
+  // What was prepared to be played on, and by this animator alone.
+  const prepared = new WeakMap(), hold = held => { const kept = Object.freeze({}); prepared.set(kept, held); return kept; };
   let playing, fade, lastSampledTick;
   const rotation = new Quaternion(), otherRotation = new Quaternion();
   function verify(track) {
@@ -243,6 +274,34 @@ export function createAssetAnimator(visualRoot, clips, {approvedNames, ticksPerS
       return to;
     },
     stop,
+    /**
+     * What it takes to play the same clips below another root. Refused when they are not the same: other nodes, or elsewhere at
+     * some tick. Nothing is written there.
+     */
+    prepare(root, otherClips) {
+      const other = bankOf(root, otherClips, approvedNames);
+      requireAlike(bank, other, ticksPerSecond);
+      return hold({root, bank: other});
+    },
+    /**
+     * Plays below what was prepared from now on, at the same moment of the same clips, and has it stand as what is left does. That
+     * is returned, prepared to go back to.
+     */
+    moveTo(kept) {
+      const next = prepared.get(kept);
+      if (!next) throw new TypeError('An animation moves to what it prepared');
+      if (next.root === visualRoot) return kept;
+      const left = hold({root: visualRoot, bank}), over = track => track && next.bank.get(track.clip).named.get(track.called), moved = new Set();
+      for (const {tracks} of bank.values()) for (const track of tracks) {
+        if (moved.has(track.called) || !scopeIncludes(visualRoot, track.node)) continue;
+        moved.add(track.called); apply(over(track).node, track.field, read(track.node, track.field), track.size);
+      }
+      const carried = ({clip, rest, ...row}) => { const at = new Map(clip.tracks.map((track, i) => [over(track), rest[i]])), other = next.bank.get(row.name); return {...row, clip: other, rest: other.tracks.map(track => at.get(track))}; };
+      if (fade) fade = {...fade, from: carried(fade.from), slots: fade.slots.map(row => ({...row, track: over(row.track), from: over(row.from), to: over(row.to)}))};
+      if (playing) playing = carried(playing);
+      ({root: visualRoot, bank} = next);
+      return left;
+    },
   };
 }
 

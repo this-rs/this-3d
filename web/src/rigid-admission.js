@@ -55,6 +55,15 @@ function checkPrimitive(shape,strict=false){
   throw new TypeError('Invalid body shape: expected box, sphere, capsule or cylinder');
 }
 
+/** How far from the place of its body a solid reaches at most, whichever way it is turned. */
+export function enclosingRadius(shape){
+  if(shape.kind==='compound')return shape.parts.reduce((most,part)=>Math.max(most,Math.hypot(...(part.position??[0,0,0]))+enclosingRadius(part.shape)),0);
+  if(shape.kind==='box')return Math.hypot(...shape.halfExtents);
+  if(shape.kind==='capsule')return shape.radius+shape.halfHeight;
+  if(shape.kind==='cylinder')return Math.hypot(shape.radius,shape.halfHeight);
+  return shape.kind==='sphere'?shape.radius:Infinity;
+}
+
 /** The solid that a body is born with, when it is not that of its model: its shape, and what it is made of. */
 export function readSolid(solid){
   if(!hasFields(solid,['shape','density','friction','restitution']))throw new TypeError('A solid of its own is a shape, a density, a friction and a restitution');
@@ -78,19 +87,14 @@ export function validateRigidShape(shape,{fixedConvex=false}={}){
   if(shape?.kind!=='compound')return {parts:[{shape}],radius:checkPrimitive(shape)};
   if(!hasFields(shape,['kind','parts'])||!Array.isArray(shape.parts)||!shape.parts.length||shape.parts.length>MAX_COMPOUND_PARTS)
     throw new TypeError('Invalid compound shape: expected 1–16 parts');
-  let radius=0;
   const parts=Array.from(shape.parts,part=>{
     if(!hasFields(part,['shape','position','rotation'])||
        (part.position!==undefined&&!tupleIn(part.position,3,-100,100))||
        (part.rotation!==undefined&&!isRotation(part.rotation)))throw new TypeError('Invalid compound part transform');
-    const extent=checkPrimitive(part.shape,true);
-    let enclosingRadius=extent;
-    if(part.shape.kind==='box')enclosingRadius=Math.hypot(...part.shape.halfExtents);
-    if(part.shape.kind==='capsule')enclosingRadius+=part.shape.halfHeight;
-    radius=Math.max(radius,Math.hypot(...(part.position??[0,0,0]))+enclosingRadius);
+    checkPrimitive(part.shape,true);
     return part;
   });
-  return {parts,radius};
+  return {parts,radius:enclosingRadius({kind:'compound',parts})};
 }
 
 export function xyz({x,y,z}){return [x,y,z];}

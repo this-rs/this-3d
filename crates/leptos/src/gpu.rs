@@ -3,6 +3,7 @@
 //! back or uploaded here.
 use js_sys::Float32Array;
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+use this_3d_optics::PreparedStaticAssets;
 use this_3d_optics::gpu::{Around, GpuScene, Pass, Places, Texture, Uniform};
 use wasm_bindgen::{JsCast, closure::Closure};
 use web_sys::{
@@ -106,7 +107,9 @@ struct Held {
     handle: WebGlTexture,
     // What it holds. Often only one of them changes while dragging a lens or editing a surface.
     numbers: Vec<f32>,
+    numbers_layout: Option<(u32, u32)>,
     bytes: Vec<u8>,
+    layers_layout: Option<(u32, u32)>,
 }
 impl Held {
     fn new(gl: &Gl) -> Result<Self, String> {
@@ -114,7 +117,9 @@ impl Held {
             gl: gl.clone(),
             handle: gl.create_texture().ok_or("Texture WebGL indisponible.")?,
             numbers: Vec::new(),
+            numbers_layout: None,
             bytes: Vec::new(),
+            layers_layout: None,
         })
     }
 
@@ -140,7 +145,20 @@ impl Held {
                 width,
                 height,
                 data,
-            } if self.numbers != data => {
+            } if self.numbers != data || self.numbers_layout != Some((width, height)) => {
+                let max = gl
+                    .get_parameter(Gl::MAX_TEXTURE_SIZE)
+                    .ok()
+                    .and_then(|v| v.as_f64())
+                    .ok_or("Limite WebGL indisponible.")?;
+                if f64::from(width) > max
+                    || f64::from(height) > max
+                    || u64::from(width) * u64::from(height) * 4 != data.len() as u64
+                {
+                    return Err(
+                        "Dimensions de texture de nombres non prises en charge par WebGL.".into(),
+                    );
+                }
                 gl.tex_image_2d_with_i32_and_i32_and_i32_and_format_and_type_and_opt_array_buffer_view(
                     target,
                     0,
@@ -153,10 +171,32 @@ impl Held {
                     Some(&Float32Array::from(data)),
                 )
                 .map_err(|_| "Texture de nombres refusée par WebGL.")?;
+                if gl.get_error() != Gl::NO_ERROR {
+                    return Err("Téléversement de texture de nombres refusé par WebGL.".into());
+                }
                 self.numbers.clear();
                 self.numbers.extend_from_slice(data);
+                self.numbers_layout = Some((width, height));
             }
-            Texture::Layers { side, count, data } if self.bytes != data => {
+            Texture::Layers { side, count, data }
+                if self.bytes != data || self.layers_layout != Some((side, count)) =>
+            {
+                let max = |kind| {
+                    gl.get_parameter(kind)
+                        .ok()
+                        .and_then(|v| v.as_f64())
+                        .ok_or("Limite WebGL indisponible.")
+                };
+                if f64::from(side) > max(Gl::MAX_TEXTURE_SIZE)?
+                    || f64::from(count) > max(Gl::MAX_ARRAY_TEXTURE_LAYERS)?
+                {
+                    return Err(
+                        "Dimensions de texture en couches non prises en charge par WebGL.".into(),
+                    );
+                }
+                if u64::from(side) * u64::from(side) * u64::from(count) * 4 != data.len() as u64 {
+                    return Err("Taille de texture en couches incohérente.".into());
+                }
                 gl.tex_image_3d_with_opt_u8_array(
                     target,
                     0,
@@ -170,8 +210,12 @@ impl Held {
                     Some(data),
                 )
                 .map_err(|_| "Texture en couches refusée par WebGL.")?;
+                if gl.get_error() != Gl::NO_ERROR {
+                    return Err("Téléversement de texture en couches refusé par WebGL.".into());
+                }
                 self.bytes.clear();
                 self.bytes.extend_from_slice(data);
+                self.layers_layout = Some((side, count));
             }
             _ => {}
         }
@@ -418,6 +462,18 @@ impl Drawing {
         if self.gl.drawing_buffer_width() != width || self.gl.drawing_buffer_height() != height {
             return Err("Dimensions du tampon WebGL incompatibles.".into());
         }
+        if scene.uses_bitmap_frames() {
+            let precision = self
+                .gl
+                .get_shader_precision_format(Gl::FRAGMENT_SHADER, Gl::HIGH_FLOAT)
+                .ok_or("Précision WebGL indisponible pour les repères bitmap.")?;
+            if precision.precision() < 23
+                || precision.range_min() < 126
+                || precision.range_max() < 127
+            {
+                return Err("Précision highp 32 bits requise pour les repères bitmap.".into());
+            }
+        }
         let regions = scene.regions(previous);
         if regions.is_empty() && !(scene.finished() && time[0] != time[1]) {
             return Ok(());
@@ -614,13 +670,13 @@ impl GpuView {
     pub(crate) fn render(
         &mut self,
         source: &str,
-        width: u32,
-        height: u32,
-        samples: u32,
+        (width, height, samples): (u32, u32, u32),
         time: f64,
+        assets: &PreparedStaticAssets,
     ) -> Result<(), String> {
         let mut state = self.state.borrow_mut();
-        let scene = GpuScene::at(source, width, height, samples, time, &mut state.places)?;
+        let (places, assets) = (&mut state.places, Some(assets));
+        let scene = GpuScene::with_assets(source, width, height, samples, time, places, assets)?;
         state.render(scene, (width, height), time)
     }
 }

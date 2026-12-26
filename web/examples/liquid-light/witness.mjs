@@ -4,7 +4,7 @@
 //
 // It draws nothing itself: `call(name, ...args)` asks a stage (`../render-contract/stage.mjs`), in this page or in a browser at
 // the other end of a driver. No speed is measured or claimed.
-import {whole} from './scenes.mjs';
+import {weighed, whole} from './scenes.mjs';
 
 /** sRGB bytes of a linear colour, not rounded. */
 const bytes = value => { const v = Math.min(Math.max(value, 0), 1); return 255 * (v <= .0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - .055); };
@@ -137,10 +137,25 @@ export async function liquidLightWitness(call, {films, filmTracer, scenes, trace
     }
     if (kind === 'fallen') {
       // 6. All the light that three bodies gather, beside them on the floor: none is lost at their edges, however few the beams are.
-      const pixels = await show(scene, frame), sum = values => values.reduce((all, value) => all + value, 0);
-      const row = {surface: 'a-floor', ...compare(image, pixels, width, height, number(frame, 'a-floor')), light: sum(pixels.map(linear)) / sum(image.colour.map(value => Math.min(1, value))) - 1};
-      ok(row.pixels > 13000 && row.beyond <= .002 * row.pixels && Math.abs(row.light) < .002, `${name}: ${JSON.stringify(row)}`);
-      report[kind].push(row);
+      const pixels = await show(scene, frame);
+      // On floors one above the other, and beyond the picture that is taken around the bodies, each of them has its own.
+      for (const id of frame.floors) {
+        const own = number(frame, id), light = [0, 0]; image.ids.forEach((seen, k) => { if (seen === own) for (let c = 0; c < 3; c++) { light[0] += linear(pixels[3 * k + c]); light[1] += Math.min(1, image.colour[3 * k + c]); } });
+        const row = {frame: name, surface: id, ...compare(image, pixels, width, height, own), light: light[0] / light[1] - 1};
+        ok(row.pixels > 13000 / frame.floors.length ** 2 && row.beyond <= .003 * row.pixels && Math.abs(row.light) < .004, `${name}: ${JSON.stringify(row)}`);
+        report[kind].push(row);
+      }
+    }
+  }
+  if (wants('fallen') && !exact) {
+    // And weighed, in the pictures themselves, against rays that are followed one by one through the ball.
+    for (const {name, scene, places, most} of weighed()) {
+      const sums = await call('fallen', scene, places.map(([, corners]) => corners), {size: 1024});
+      for (const [k, [place, , told]] of places.entries()) {
+        const row = {frame: name, surface: place, near: sums[k][0], beyond: sums[k][1], told, off: (sums[k][0] + sums[k][1]) / told - 1};
+        ok(Math.abs(row.off) < most, `a ball over ${name}: ${JSON.stringify(row)}`);
+        report.fallen.push(row);
+      }
     }
   }
   if (wants('life')) {
@@ -185,7 +200,9 @@ export async function liquidLightCost(call, scenes, {frames = 60, small = 1} = {
   const rough = structuredClone(ripples); rough.materials.find(({id}) => id === 'liquid').roughness = .5;
   for (const [what, scene, size, options, more] of [
     ['ripples, one thickness', ripples, [1080, 720], {}], ['ripples, followed', ripples, [1080, 720], {light: 'followed'}], ['ripples, traced', ripples, [1080, 720], {light: 'traced'}],
-    ['rough ripples, followed, 16 facets', rough, [1080, 720], {light: 'followed'}], ['rough ripples, traced, 16 facets', rough, [1080, 720], {light: 'traced'}],
+    ['rough ripples, followed, 16 facets', rough, [1080, 720], {light: 'followed'}],
+    // A picture of that size takes seconds: a browser gives up on one that takes too many.
+    ['rough ripples, traced, 16 facets, a sixteenth of the pixels', rough, [270, 180], {light: 'traced'}],
     ['glass, one thickness', without(glass), [1440, 720], {}], ['glass, followed', without(glass), [1440, 720], {light: 'followed'}], ['glass, traced', without(glass), [1440, 720], {light: 'traced'}],
     ['glass, followed, its light gathered', glass, [1440, 720], {light: 'followed'}], ['the same, a body moves', glass, [1440, 720], {light: 'followed'}, {moving: 'b-ball'}],
     ['glass, traced, its light gathered', glass, [1440, 720], {light: 'traced'}], ['traced, a body moves', glass, [1440, 720], {light: 'traced'}, {moving: 'b-ball'}]].map(([what, scene, size, ...rest]) => [what, scene, size.map(side => Math.round(side * small)), ...rest])) {

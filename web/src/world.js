@@ -1,7 +1,7 @@
 import {assertWorldCheckpointProducer, WORLD_SNAPSHOT_FORMAT} from './world-checkpoint.js';
 import {samplePointSpring,validatePointSpring} from './point-spring.js';
-import {DYNAMIC_POSITION_LIMIT,ORIGIN_LIMIT,PhysicsWorld,STATIC_POSITION_LIMIT,isOrigin} from './physics.js';
-import {readSolid,validateAngularVelocity,validateLinearVelocity} from './rigid-admission.js';
+import {DYNAMIC_POSITION_LIMIT,ORIGIN_LIMIT,PhysicsWorld,STATIC_POSITION_LIMIT,isOrigin,resizeBox} from './physics.js';
+import {enclosingRadius,readSolid,validateAngularVelocity,validateLinearVelocity} from './rigid-admission.js';
 import {MOTION_STEP} from './motion.js';
 import {isSceneId} from './scene-schema.js';
 import {BODY_MODES,MAX_BIRTHS,MAX_BODIES,MAX_COLLIDERS,MAX_PUBLISHED,MAX_PUBLISHED_COLLIDERS,MAX_TICK,MAX_WRENCH_MAGNITUDE,WORLD_FORMAT,boxExtents,finite,int,list,normalizeWorldDocument,object,quaternion,validateJoint,
@@ -9,6 +9,7 @@ import {BODY_MODES,MAX_BIRTHS,MAX_BODIES,MAX_COLLIDERS,MAX_PUBLISHED,MAX_PUBLISH
 import {registerCommittedBoxWorld} from './committed-box-state.js';
 import {createWorldQueries} from './world-queries.js';
 import {plainSurface,readSurface,sizeOf} from './surfaces.js';
+import {detached} from './detached.js';
 
 export {ORIGIN_LIMIT,WORLD_FORMAT,validateWorldDocument};
 export const VISIBLE_FORMAT='this.visible/1';
@@ -19,6 +20,14 @@ const MAX_CARRIED_TRIANGLES=4_194_304;
 const pt=([x,y,z])=>({x,y,z});
 const xyz=({x,y,z})=>[x,y,z];
 const wrenchVector=v=>vec(v,3,-MAX_WRENCH_MAGNITUDE,MAX_WRENCH_MAGNITUDE)&&Math.hypot(...v)<=MAX_WRENCH_MAGNITUDE;
+// A receipt is plain data under names that are written here: copied by hand, it takes a sixth of a structured clone.
+const copied=value=>{
+  if(value===null||typeof value!=='object')return value;
+  if(Array.isArray(value))return value.map(copied);
+  const out={};
+  for(const key in value)out[key]=copied(value[key]);
+  return out;
+};
 // JSON has no negative zero: a state told in text must not hold one.
 const told=values=>values.map(v=>v||0);
 
@@ -49,7 +58,7 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
   if(typeof contacts!=='boolean')throw new TypeError('contacts is true or false');
   if(profile!==undefined&&typeof profile!=='function')throw new TypeError('profile is a clock: a function that tells milliseconds');
   if(snapshot!==undefined&&visible!==undefined)throw new TypeError('A world starts from a snapshot or from a visible state, not both');
-  const document=structuredClone(source), cfg=normalizeWorldDocument(document,assetCatalog);
+  const document=detached(source,'world document'), cfg=normalizeWorldDocument(document,assetCatalog);
   const {sceneNodes,actors,bodies,paths,joints,gravity,belowWorld,terrain,surfaces,reserved,streamed,assemblies,authoredPose,colliderCount}=cfg;
   // Canonical source remains an ordinary versioned JSON document; the Rapier
   // checkpoint is a same-build optimization, not the durable event protocol.
@@ -185,7 +194,7 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
       for(const row of visible.boxes??[]){
         object(row,['id','halfExtents'],'visible box');
         if(!boxExtents(row.halfExtents))throw new TypeError('Invalid visible box');
-        world.props.get(row.id).body.collider(0).setHalfExtents(pt(row.halfExtents));
+        resizeBox(world.props.get(row.id).body.collider(0),pt(row.halfExtents));
       }
       world.queriesStale=true;
       world.refreshQueries();
@@ -210,7 +219,7 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
         if(solid!==undefined&&!solids.has(row.id))endow(row.id,readSolid(solid));
       }
       for(const row of saved.actorVelocity){
-        if(!Array.isArray(row)||row.length!==2||!byActor.has(row[0])||velocities.has(row[0])||!Number.isFinite(row[1]))throw new TypeError('Invalid actor snapshot');
+        if(!Array.isArray(row)||row.length!==2||!byActor.has(row[0])||velocities.has(row[0])||!finite(row[1],-1e6,1e6))throw new TypeError('Invalid actor snapshot');
         velocities.set(row[0],row[1]);
       }
       for(const row of list(saved.despawned??[],bodies.length,'snapshot tombstones')){
@@ -288,23 +297,38 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
     compilePairs();
     const transitBodies=new Set(pairs.filter(pair=>pair.transit).map(pair=>pair.body));
     const volumes=new WeakMap();
+    // Where each body is, read once for all the pairs that ask about it in one look.
+    const places=new Map(); let look=0;
+    const placed=(id,body)=>{
+      let at=places.get(id);
+      if(!at)places.set(id,at={look:0,x:0,y:0,z:0});
+      if(at.look!==look){body.translation(at);at.look=look;}
+      return at;
+    };
     function overlaps(pair){
       const target=world.props.get(pair.body)?.body;
-      const zone=world.props.get(pair.sensor)?.body.collider(0);
+      const zone=world.props.get(pair.sensor)?.body;
       if(!target||!zone)return false;
       const {shape}=authoredBodies.get(pair.body);
       if(pair.shape!==shape){
         if(!volumes.has(shape))volumes.set(shape,solidParts(shape));
         pair.shape=shape;pair.parts=volumes.get(shape);
+        // Five centimetres more than both reach: the backend rounds, by a millimetre at ten kilometres.
+        pair.reach=enclosingRadius(shape)+enclosingRadius(authoredBodies.get(pair.sensor).shape)+.05;
       }
+      // Nearly all pairs are of two that are nowhere near each other: the backend is asked about the others.
+      const a=placed(pair.body,target), b=placed(pair.sensor,zone);
+      if((a.x-b.x)**2+(a.y-b.y)**2+(a.z-b.z)**2>pair.reach**2)return false;
+      const area=zone.collider(0);
       for(let i=0;i<target.numColliders();i++){
         const part=target.collider(i);
-        if(zone.intersectsShape(pair.parts[i]??part.shape,part.translation(),part.rotation()))return true;
+        if(area.intersectsShape(pair.parts[i]??part.shape,part.translation(),part.rotation()))return true;
       }
       return false;
     }
     // A checkpoint after tick 0 already emitted any initial entries. Recover
     // its baseline from saved Rapier poses without snapshotting a second cache.
+    look++;
     for(const pair of pairs)pair.inside=world.tickCount>0&&overlaps(pair);
 
     const getBody=id=>world.pets.get(id)?.body??world.props.get(id)?.body;
@@ -638,6 +662,7 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
         if(body)transitStarts.set(id,xyz(body.translation()));
       }
       for(const p of paths)getBody(p.id)?.setNextKinematicTranslation(pt(from(pathPosition(p.keys,current+1))));
+      const crowd=world.petPlaces();
       const planned=ordered.map(id=>{
         const actor=byActor.get(id), command=input.get(id);
         const scale=(actor.speed??2)*MOTION_STEP, [x,z]=command?.move??[0,0];
@@ -648,7 +673,7 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
           else if(priorVy>0||!world.hasSupport(id))jump='unsupported';
           else{vy=actor.jumpSpeed;jump='launched';}
         }
-        const movement=world.movePetDelta(id,x*scale,vy*MOTION_STEP,z*scale);
+        const movement=world.movePetDelta(id,x*scale,vy*MOTION_STEP,z*scale,{places:crowd});
         const grounded=vy<=0&&movement.grounded;
         velocities.set(id,(grounded||movement.ceilingHit)?0:vy);
         return {id,blocked:movement.blocked,grounded,
@@ -680,7 +705,7 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
           if(hasTorque)body.addTorque(pt(torque),true);
         }
         for(const {collider,halfExtents} of boxResizes)
-          collider.setHalfExtents(pt(halfExtents));
+          resizeBox(collider,pt(halfExtents));
         removed=world.step();
         // Read now: a birth makes the backend run again, for no duration.
         if(profile){
@@ -739,6 +764,7 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
       const events=planned.map(p=>({...p,position:pose(p.id).position}));
       const receipt={tick:tickNow(),...(options.origin!==undefined||world.origin.some(Boolean)?{origin:[...world.origin]}:{}),commands:ordered.filter(id=>input.has(id)).map(actor=>({actor,observedAt:current,...input.get(actor)})),events,despawned};
       if(pairs.length){
+        look++;
         const sensorEvents=[];
         for(const pair of pairs){
           const {sensor,body,transit}=pair, inside=overlaps(pair);
@@ -757,6 +783,7 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
       // its name is free again, and its next life has another generation.
       if(gone.length){
         for(const id of gone){admitted.delete(id);authoredBodies.delete(id);sceneNodes.delete(id);dynamicBodies.delete(id);published.delete(id);births.delete(id);}
+        for(const id of gone)places.delete(id);
         listBodies();
         const left=new Set(gone);
         pairs=pairs.filter(pair=>!left.has(pair.body));
@@ -776,7 +803,7 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
         receipt.spawns=spawns;
         receipt.spawned=spawns.map(({body:id})=>{const {at,...birth}=births.get(id);return {...birth,position:pose(id).position};});
       }
-      if(journalLimit)reports[receiptCount%journalLimit]=structuredClone(receipt);
+      if(journalLimit)reports[receiptCount%journalLimit]=copied(receipt);
       receiptCount++;
       if(profile){
         lap('report');

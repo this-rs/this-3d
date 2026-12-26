@@ -6,8 +6,8 @@ contracts in [#15](https://github.com/this-rs/this-3d/issues/15), assets in
 [#6](https://github.com/this-rs/this-3d/issues/6), and physics and coupling in
 [#14](https://github.com/this-rs/this-3d/issues/14). Keep implementation PRs
 separate and report which gate was actually executed.
-The [21-issue qualification snapshot](engine-backlog-qualification.md)
-records bounded witnesses, prerequisites and remaining checks.
+[What is left of the issues](engine-backlog-qualification.md), and
+[what the engine does](capabilities.md), with the proof of each and its limits.
 
 The shared kernel owns time, state, geometry, simulation and replay contracts.
 Editor UI, build farms, platform renderers, network services, game rules,

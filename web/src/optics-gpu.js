@@ -9,19 +9,20 @@ import {RAYS} from './rays-shader.js';
 import {AROUND, HEAD, VIEW, finishesOf, toldOf} from './rays-view.js';
 import {FINISH_PROGRAMS, postPlan} from './finish.js';
 import {SCREEN} from './finish-shader.js';
+import {catalogOf, meshesOf} from './scene-assets.js';
 import {validateSceneV2} from './scene-schema.js';
 import {buildSceneV2} from './scene-v2.js';
 import {lawOf, mapsOf} from './sky-maps.js';
 import {skyOf} from './sky.js';
+import {detached} from './detached.js';
 
 const FACETS = 16;
 
-/** Admits what this path draws, which is what the tracer draws but for the light that clear bodies gather, and detaches it. */
-export function validateGpuOpticsScene(source) {
-  const scene = validateSceneV2(structuredClone(source)), materials = new Map((scene.materials ?? []).map(m => [m.id, m]));
+/** Admits what this path draws, which is what the tracer draws but for the light that clear bodies gather, and detaches it. `assets` are those that its nodes show, if they do (`prepareSceneAssets`). */
+export function validateGpuOpticsScene(source, {assets} = {}) {
+  const scene = validateSceneV2(detached(source, 'scene'), {assetCatalog: catalogOf(assets)}), materials = new Map((scene.materials ?? []).map(m => [m.id, m]));
   if (scene.lights?.some(light => light.shadow?.caustics)) throw new TypeError('GPU optics does not gather the light of clear bodies: shadow.caustics is for the Rust tracer and for Three');
-  for (const {id, asset, primitive, mesh, material} of scene.nodes) {
-    if (asset !== undefined) throw new TypeError(`GPU optics does not draw catalog assets: node ${id}`);
+  for (const {id, primitive, mesh, material} of scene.nodes) {
     if (materials.get(material ?? mesh?.material)?.transmission > 0 && ['plane', 'quad'].includes(primitive?.kind)) throw new TypeError(`Glass requires a closed primitive: node ${id}`);
   }
   return scene;
@@ -120,11 +121,11 @@ export function mountGpuOptics(canvas) {
   function render(source, width, height, options = {}) {
     alive();
     if (![width, height].every(x => Number.isInteger(x) && x >= 1 && x <= 4096) || width * height > 1048576) throw new RangeError('Invalid GPU optics dimensions');
-    if (!options || Object.getPrototypeOf(options) !== Object.prototype || Object.keys(options).some(k => !['samples', 'time', 'reset'].includes(k))) throw new TypeError('Invalid GPU optics options');
-    const {samples = 1, time = 0, reset = false} = options;
+    if (!options || Object.getPrototypeOf(options) !== Object.prototype || Object.keys(options).some(k => !['samples', 'time', 'reset', 'assets'].includes(k))) throw new TypeError('Invalid GPU optics options');
+    const {samples = 1, time = 0, reset = false, assets} = options;
     if (samples !== 1 && samples !== 4) throw new RangeError('Expected 1 or 4 samples');
     if (!Number.isFinite(time) || typeof reset !== 'boolean') throw new TypeError('Invalid GPU optics options');
-    const scene = validateGpuOpticsScene(source), built = buildSceneV2(scene);
+    const scene = validateGpuOpticsScene(source, {assets}), built = buildSceneV2(scene, {assets});
     let rays = null;
     try {
       // Its camera has the shape of the picture: where an effect is in that is told by it.
@@ -136,6 +137,8 @@ export function mountGpuOptics(canvas) {
       built.effects?.remember(places); built.effects?.update(time, built.camera);
       built.scene.updateMatrixWorld(true);
       rays = createRays(scene, built.objects, built.scene, {effects: built.effects});
+      const seen = new Set(rays.visuals), {id} = scene.nodes.find(({id}) => meshesOf(built.objects.get(id)).some(mesh => !seen.has(mesh))) ?? {};
+      if (id !== undefined) throw new TypeError(`GPU optics does not draw the pictures of an asset: node ${id}`);
       const environment = scene.environment ?? {}, features = rays.update().split(' ').filter(Boolean), sky = skyOf(environment.sky), {fog, background} = built.scene, around = environment.environmentLighting?.source === 'sky' && environment.sky, finished = postPlan(scene.post).length > 0;
       const defines = ['RA_FACETS ' + FACETS, ...features, ...(sky ? ['RA_SKY'] : []), ...(fog ? ['RA_FOG'] : []), ...(around ? ['RA_AROUND'] : []), ...(finished ? ['RA_LIGHT'] : [])].map(name => `#define ${name}\n`).join(''), law = lawOf(sky);
       if (compiled !== defines + law) {

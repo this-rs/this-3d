@@ -12,6 +12,7 @@ a document it names, field by field: see
 | --- | --- |
 | Camera, place, solids, meshes, instances, hierarchy | the same surfaces at the same depth: [render-contract.md](render-contract.md) |
 | `baseColor`, `roughness`, `emissive`, `ior`, `metallic`, and every lamp | the same within a byte: [below](#surfaces) and [the law](render-contract.md#matter-and-light). A metal of the tracer mirrors the scene besides, which Three's does not |
+| Light from an emissive surface falling on a matte neighbour | [optional on the native CPU](#direct-light-from-emissive-surfaces). The default renderer and Three's screen materials show the emitter without this extra light |
 | Textures, reliefs, projections, colours of a mesh, varnish, cloth, holes, veils | the same within a byte: [below](#surfaces) |
 | `environment`: exposure and tones, fogs, skies, the light of a sky | the same within a byte: [below](#air) |
 | What a metal mirrors of the scene; clear bodies, whatever stands around them, one behind another or one in another; the edge of a shadow where it is sharp | the same within a byte where the page follows rays (`light: 'traced'`, `mountGpuOptics`, `Backend::RustGpu`): [below](#by-the-law-of-rays). Not by the materials of Three |
@@ -19,6 +20,7 @@ a document it names, field by field: see
 | Caustics | the same within a few bytes: [clear-bodies.md](clear-bodies.md#what-is-verified). `Backend::RustGpu` refuses them |
 | `post`: occlusion, focus, bloom, trails, outline, grading, vignette, grain | the same within a byte: [below](#what-comes-after) |
 | `effects`: particles, decals, trails, signs, water, mist, rims | the same within a byte, 8 on the rim of something round by the materials of Three: [below](#effects). The letters of a sign are drawn by a page with Three alone; the others name them |
+| `asset` | [Cooked meshes](#bodies-by-reference) and a [bounded profile of static textured GLBs](bitmap-optics-pbr.md#same-glb-in-rust-and-threejs). Assets with joints or morphs still require Three. |
 | `castsShadow`, `shadowExtent`, `shadow.softness`, `shadow.mapSize` | the same within a byte, 4 on what is hollow and leans by the materials of Three: [below](#the-shadow-of-the-lamp) |
 
 A page has four ways to draw a document with its graphics processor:
@@ -27,11 +29,39 @@ A page has four ways to draw a document with its graphics processor:
 | --- | --- | --- |
 | `mountSceneV2(canvas, scene)` | the materials of Three, a shadow map, what a rasteriser sees: the way that costs the least | the scene in a metal; a clear body otherwise than by one thickness; what stands behind two of them; an effect in a mirror or behind glass |
 | `{light: 'followed'}` | the same, and each pixel of a clear body followed through pictures of the scene | what those pictures do not show: [clear-bodies.md](clear-bodies.md#limits) |
-| `{light: 'traced'}` | the law of the tracer, in a shader, on the surfaces that Three rasterises | letters, catalogue assets and what a host adds are drawn by Three over it: no ray sees them |
+| `{light: 'traced'}` | the law of the tracer, in a shader, on the surfaces that Three rasterises | letters, what a host adds, and an asset that moves by itself or has pictures and wears no material of the document are drawn by Three over it: no ray sees them |
 | `mountGpuOptics(canvas)`; `Backend::RustGpu` from Rust | the same shader over the whole picture, without Three | the light that clear bodies gather, which it refuses |
 
 The first two hold from Three r186 on: before, Three drew by [another law](render-contract.md#engines-and-machines).
 The last two do not depend on it.
+
+## Direct light from emissive surfaces
+
+A red panel can illuminate a nearby receiver even in a scene with no lamps.
+The native Rust `Renderer` offers two ways to compute this direct light.
+`render_with_direct_emissive` samples the hemisphere at the receiver and
+reads the emission of the first surface each ray reaches. Small emitters can
+fall between samples. `render_with_direct_emissive_area` instead samples each
+emitting rectangle and checks visibility. It refuses other emitter shapes.
+Both preserve the existing lighting when quality is zero.
+
+The last three arguments are colour samples per pixel (1 or 4), quality
+(32, 64, 128, 256 or 512 when enabled) and the maximum number of secondary
+rays. Budget for width × height × colour samples × quality. For the area
+method multiply that by the number of emitting rectangles. For example,
+at 320 × 180 with one colour sample, quality 64 and two panels, the area
+method needs a budget of 7,372,800 rays. The limit is 16,777,216 per frame.
+
+The enabled paths require opaque, uncoated, nonmetallic materials of
+roughness at least 0.25. They permit colour and emission textures and
+refuse relief, roughness and metallic maps, fog, effects and postprocessing.
+They add no indirect bounces. Neighbouring pixels use the same sampling
+pattern, so partial shadows can show bands or steps. Three's screen
+renderer, WebAssembly and GPU rendering omit this extra lighting.
+
+Run `cargo test --locked -p this-3d-optics --lib trace::emissive` to
+compare both estimators with dense numerical integration and check
+occlusion, replay, rejection and the ray budget for multiple panels.
 
 ## Surfaces
 
@@ -189,7 +219,7 @@ law, which the tracer has in Rust (`crates/optics/src/shade.rs`), the rays of a 
 
 - **It casts in a box** around the origin, turned to it: `shadowExtent` metres each way
   across its light (8 where that is not said), and four times that and 10 along it, up and
-  down. What is out of the box gets all of its light.
+  down. For a sharp shadow, a point outside the box gets all of its light. For a wider edge, each of the 64 places outside the box gets all of it.
 - **Without `softness` the edge is sharp.** The tracer has it where it is; the map of a
   page has it in parts of `2 × shadowExtent / mapSize` metres, and the materials of Three
   mix it over one of them each way.
@@ -320,6 +350,51 @@ On the materials of Three a smoke in a mist costs more than both do: 12 ms for t
 alone in Chrome, 8 for the mist, 31 for the two, since each puff is told how much of the mist
 stands before it and is drawn over the others.
 
+## Bodies by reference
+
+A node that shows an `asset` has none of its points in the document: a catalogue has them,
+approved by the digest of their bytes. A page decodes them with Three's own loader, and the
+tracer with a reader of its own (`crates/optics/src/static_assets.rs`), which takes what the
+[cooker](mesh-authoring.md) writes and refuses the rest by name.
+
+The [bitmap comparison](bitmap-optics-pbr.md#same-glb-in-rust-and-threejs)
+also checks the opaque PBR material of the GLB itself. In the Three screen
+path a textured metal can reflect a uniform background. A nearby object
+visible in that metal still requires rays.
+
+| What a node says | What is drawn |
+| --- | --- |
+| `asset` alone | the asset in the material of its file: for a cooked one white, as rough as may be, under the colours of its corners if it has any |
+| `asset` and `material` | all of it in that material of the document, whatever slots it is made of, varnish, cloth and glass included. One with textures needs an asset that has coordinates, or `mapping: 'triplanar'`; `vertexColors` one that has colours |
+| `instances` | refused: several nodes show one asset |
+
+| Path | Where it is given the catalogue |
+| --- | --- |
+| Three, waiting for the models | `mountSceneV2WithAssets(canvas, scene, {assetCatalog})` |
+| Three, at once | `mountSceneV2(canvas, scene, {assets})`, with `assets = await prepareSceneAssets(assetCatalog)`: decoded once, whatever is built of it |
+| The tracer's shader | `mountGpuOptics(canvas).render(scene, w, h, {assets})` |
+| The tracer in WebAssembly | `renderer.render(scene, w, h, {assetCatalog})` |
+| The tracer in Rust | `Renderer::set_assets`, `ColorRenderer::render_with_assets`, `GpuScene::with_assets` |
+| [Leptos](../crates/leptos/README.md#bodies-by-reference) | `<SceneView assets=…>`, for its three backends |
+
+Six scenes hold them to one picture: `asset-several` (as it comes, in colours, in a material
+and stretched), `asset-worn` (by coordinates, projected, varnished over its colours),
+`asset-seen` (in a mirror, and as one), `asset-clear` (as clear bodies, one of two slots),
+`asset-parented` and `asset-rims`. Their three bodies are what an editor would have made of a
+ball, 520 triangles each, and a box whose edges are sharp.
+
+| sRGB bytes, of 255 | Held to | Measured in Chrome, Firefox and WebKit over llvmpipe |
+| --- | --- | --- |
+| Where rays are followed, inside a face: 8,459 pixels | 1 | 0.6 at most |
+| where faces meet, over a whole picture: 1,909 pixels | 1 | 0.5 |
+| By the materials of Three, inside a face | 2, and 8 on a rim | 0.8; 2.7 on a rim over SwiftShader |
+| The same body with its points in the document, by each way of a page | 2 | 0 |
+
+The same documents are accepted and refused by both, to the thirty-third node that shows
+one: `crates/optics/tests/fixtures/scene-parity.json`. A [revision](asset-revisions.md) of
+an asset wears what its node does, under the same shadows, in the same light that glass
+gathers, and with its rim around it.
+
 ## What had to change
 
 - **The tracer samples textures.** It took each for its mean, and left reliefs,
@@ -394,6 +469,10 @@ stands before it and is drawn over the others.
 - **Light fades out round a ball of few sides, for the tracer too.** It stopped at the edge
   of the faces that look away from the lamp: up to 35 bytes from the page, on a mesh with
   smooth normals and under a relief.
+- **An asset is a body like another.** The tracer drew one in the colour of a scene that says
+  nothing, a pale blue, and a page in the white of its file; a page refused it a material,
+  which the tracer took; no ray of a page met one; and only native Rust had them at all. A
+  model of 200,000 triangles was too much for the tracer: it now admits what a page does.
 - **A scene that looks at one place of a pixel does so on any canvas.** A canvas keeps what
   it was first asked for: `samples: 1` was not heard on one that had served with four.
 
@@ -407,6 +486,9 @@ stands before it and is drawn over the others.
 - A finish knows one distance for a pixel: that of what shows first there, a veil or a clear
   body included. What is behind those is shaded and focused as if it were where they are.
 - A trail belongs to a renderer: it starts again when the size of the picture changes.
+- Of an asset, the tracer reads what the cooker writes: one mesh, slots that all wear the same,
+  no picture, joint, morph or node of its own. A page shows such models by Three, unless they
+  wear a material of the document; and one that moves by itself is still for every ray.
 - `quality: 'standard'`, whose textures are read at the nearest texel. `high` filters
   them, and draws rounder solids; the tracer does not filter.
 - Round solids are polyhedra in Three. Patterns on them are wide here: a fine one is
@@ -417,6 +499,11 @@ stands before it and is drawn over the others.
 - A sharp edge of a shadow is mixed over a part of its map each way on a page: at the
   default, 1.6 centimetres. What is nearer to a surface than half of that casts nothing on
   it. A finer `mapSize`, a smaller `shadowExtent` or rays make it sharper.
+- A line of light, a pixel wide and broken, may run along the foot of a wall that keeps the
+  lamp from the floor before it. A browser that smooths its edges takes the colour of a pixel
+  at its middle: where the wall already covers that middle, it is that of the floor *under*
+  the wall, and what is inside a solid is not in its shade. Rays do the same there, and so do
+  the plain shadows of Three. A darker floor, or a lamp on the other side, and it is gone.
 - The 64 places of a soft edge are the same for every pixel: at some angle three of them
   come at once, a step of a twentieth of the light.
 - What a sky lights is not shaded by what stands around: no occlusion, in both.

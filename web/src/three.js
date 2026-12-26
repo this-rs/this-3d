@@ -1,6 +1,8 @@
 import {Box3, BufferAttribute, BufferGeometry, Group, InstancedMesh, Mesh, Raycaster, Sphere, Vector2, Vector3, Vector4, WebGLCoordinateSystem} from 'three';
 import {insidePickScene,pickRegistryState,transferPickBatch} from './scene-pick-registry.js';
+import {boundMeshes,plainRay} from './figure-bounds.js';
 export {createScenePickRegistry} from './scene-pick-registry.js';
+export {boundMeshes};
 
 /**
  * Replace explicitly opted-in static, single-material direct children by
@@ -19,7 +21,7 @@ export function instanceScenery(scene, objects, cellSize=24, {pickRegistry}={}) 
         object.children.length || !object.visible || !object.material || Array.isArray(object.material) ||
         object.material.transparent ||
         object.morphTargetInfluences?.length || object.onBeforeRender !== Mesh.prototype.onBeforeRender ||
-        object.onAfterRender !== Mesh.prototype.onAfterRender || object.raycast !== Mesh.prototype.raycast) continue;
+        object.onAfterRender !== Mesh.prototype.onAfterRender || !plainRay(object)) continue;
     if (object.matrixAutoUpdate) object.updateMatrix();
     if (object.matrix.determinant() <= 0) continue; // Three.js instances cannot mirror a child.
     const {elements} = object.matrix;
@@ -31,7 +33,7 @@ export function instanceScenery(scene, objects, cellSize=24, {pickRegistry}={}) 
   }
   for (const group of cells.values()) {
     if (group.length < 2) continue;
-    const first = group[0], batch = new InstancedMesh(first.geometry, first.material, group.length);
+    const first = group[0], batch = boundMeshes(new InstancedMesh(first.geometry, first.material, group.length));
     batch.castShadow = first.castShadow;
     batch.receiveShadow = first.receiveShadow;
     batch.layers.mask = first.layers.mask;

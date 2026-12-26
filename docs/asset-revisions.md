@@ -1,7 +1,8 @@
 # Asset revisions: replace a mounted visual asset between two ticks
 
-`@this-rs/3d/asset-revisions` moves the static visual assets of a built Three
-scene from one approved catalog revision to another, and back. It is the last
+`@this-rs/3d/asset-revisions` moves the visual assets of a built Three scene,
+those that move by themselves included, from one approved catalog revision to
+another, and back. It is the last
 step of the mesh chain: edit → cook → approve in a catalog → **show the new
 revision in a world that is already running**, then undo.
 
@@ -28,19 +29,33 @@ view.undo(world.tick);                            // the kept roots come back, n
 - **Identity.** An asset keeps its ID; a revision is the SHA-256 of its
   approved GLB. `stage` compares each asset in use with the mounted hash:
   equal hashes are listed in `unchanged` and are neither decoded nor touched.
-- **Preview before commit.** The cost is the catalog's declared triangles and
+- **Preview before commit.** A document that would be refused with the next revision,
+  because its material needs coordinates that this one has not or because it holds too
+  much, is refused before anything is decoded. The cost is the catalog's declared triangles and
   vertices multiplied by the number of nodes showing the asset. An optional
   budget refuses a stage on that declaration alone, before any decode. The
   staged roots are resident next to the mounted ones.
-- **Nothing visible until `commit`.** A stage that fails (missing asset,
-  animated asset, budget, decode error, abort, or an `undo` that overtook
-  it) frees what it decoded and leaves the scene as it was. One stage at a
+- **A figure goes on.** An asset that has bones, shapes or clips is replaced by
+  one that moves the same way: the same bones, hung and at rest alike, and the
+  same clips, as long and with each node in the same place at every key and
+  half-way between two (to 1e-5). What is not is refused by its name before
+  anything is decoded. `animators: {node: animator}` says who moves a node, a
+  `createAssetAnimator`, a `createGraphAnimator` or a `bindPose`: the commit
+  has the new root stand as the old one does and sends the animator there, at
+  the same tick of the same clip, fade or transition. `null` says that nobody
+  does; a node of such an asset that nothing is said of is refused. See
+  [a figure that moves](moving-figure.md).
+- **Nothing visible until `commit`.** A stage that fails (missing asset, another
+  movement, budget, decode error, abort, or an `undo` that overtook it) frees
+  what it decoded and leaves the scene as it was. One stage at a
   time; a new stage replaces the previous one; `discard()` frees it.
 - **One synchronous swap.** `commit(tick)` replaces the root under every node
   of every changed asset in one pass. The node's own object — the one the
   host positions from world poses — is kept, so the pose, the parent and the
-  authored shadow flags carry over. `tick` is the world tick just committed;
-  it is recorded and never goes backwards. A refused commit keeps the stage.
+  authored shadow flags carry over. So do the
+  [material](same-picture.md#bodies-by-reference) that the document gives the node,
+  the way it receives shadows, and a rim around it. `tick` is the world tick just
+  committed; it is recorded and never goes backwards. A refused commit keeps the stage.
 - **One undo.** The roots replaced by the last commit stay resident. `undo`
   puts those very objects back without decoding, frees the undone revision
   and drops a pending stage. A second commit frees the generation that can
@@ -50,7 +65,8 @@ view.undo(world.tick);                            // the kept roots come back, n
 
 ## Verified
 
-`cd web && node --test test/asset-revisions.test.mjs` (3 tests). The assets
+`cd web && node --test test/asset-revisions.test.mjs` (3 tests), and
+`test/asset-alike.test.mjs` for what a revision wears. The assets
 are cooked by `cookStaticMeshGlb` from a flat 32-triangle plate and from
 edited plates with a relief (512 triangles, 0.4 m; 128 triangles, 0.7 m).
 
@@ -80,19 +96,20 @@ what the scene owns.
 
 ## Limits
 
-- Static meshes only. An asset with clips, on either side, is refused: a
-  skinned or morphed revision needs its animator rebound, which is a separate
-  lot.
-- Three adapter only. The Rust tracer takes a newly prepared host catalogue
-  per revision; showing the same revision on both adapters at the same tick
-  is not covered here.
+- A figure is replaced by one that has its bones and its clips. One that has
+  others is another asset: give it another ID and mount it.
+- This view is of Three. The Rust tracer takes a newly prepared host catalogue per
+  revision, which decodes what changed (`PreparedStaticAssets::revised`), and a Leptos
+  `SceneView` one for its three backends: see
+  [bodies by reference](same-picture.md#bodies-by-reference).
+- A node whose material lets light through is refused: the light that is followed through a
+  body goes by the sides that it had at the mount. Mount its scene again.
 - The view does not own a tick: the host calls `commit` between two steps
   and passes the tick. Nothing prevents a host from calling it mid-frame.
 - `built.footprint` and a residency admission taken at build time are not
   updated; the preview cost is the only accounting this view does.
 - One level of undo, no redo. During the undo window two revisions are
   resident.
-- No pixels: verified on geometry, object identity and disposal in Node, not
-  in a browser. No frame-time or GPU-memory measurement.
-- Editing is not part of this module, and the edited plates of the test are
-  built by formula, not by the Rust/WASM editor.
+- Editing is not part of this module. In a page, with the editor, its pixels and
+  what a frame takes: [a detailed figure](detailed-figure.md) and
+  [one that moves](moving-figure.md).

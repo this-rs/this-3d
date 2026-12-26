@@ -152,6 +152,11 @@ smoothing of 3,600 ticks, 4 nested fades, 65,536 journal entries.
 - `bindPose(root, bones)` binds named descendants once and fails before the
   first frame when one is missing or ambiguous; `apply(pose, morphs)` writes,
   `read()` returns the current local pose.
+- An animator, of whichever kind, plays on another copy of its asset, or on
+  another level of it: `const other = animator.prepare(root, animations)` finds
+  the same bones and the same clips there, and refuses by name one that does not
+  move the same way; `const back = animator.moveTo(other)` has it stand as the one
+  that is left does, and goes on there. `back` goes back.
 - `createGraphAnimator(root, animations, {clips, states, …})` plays the
   animations of an asset through a graph. What a clip leaves alone rests,
   during that clip, as the asset stood. `createAssetAnimator(root, clips,

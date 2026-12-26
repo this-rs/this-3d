@@ -1,12 +1,15 @@
 import {ACTOR_SKIN,isSupported,resolveActorMotion} from './actor-motion.js';
+import {watchAgain} from './unwatched.js';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {DYNAMIC_POSITION_LIMIT,LINEAR_VELOCITY_LIMIT,STATIC_POSITION_LIMIT,hasFields,isRotation,point,rotate,tupleIn,unitRotation,validateCollisionGroups,validateLinearVelocity,
   validatePrismaticJoint,validateRevoluteJoint,validateRevoluteLimits,validateAngularVelocity,validateRigidShape,validateSphericalJoint,xyz} from './rigid-admission.js';
-import {assertPhysicsCheckpointProducer, bindCheckpoint, capturePhysics} from './physics-checkpoint.js';
+import {assertPhysicsCheckpointProducer, bindCheckpoint, capturePhysics, readPhysicsCheckpoint} from './physics-checkpoint.js';
 import {CHECKPOINT_RAPIER_VERSION} from './checkpoint-producer-generated.js';
 import {createCylinderHold} from './cylinder-hold.js';
 import {createHeightFields} from './height-fields.js';
 import {MAX_APRON,reachOf} from './surfaces.js';
+
+watchAgain();
 
 // The admission of plain data lives apart from the backend; it is named here
 // for the hosts that import it from this module.
@@ -174,6 +177,23 @@ function assertRapierVersion() {
     throw new Error('Physics checkpoint requires Rapier '+CHECKPOINT_RAPIER_VERSION+'; loaded '+actual);
 }
 
+// What a saved state is read into is given back as soon as a world is made of it: two kilobytes, each time that a client goes back
+// to correct what it foresaw. Rapier's own `restoreSnapshot` leaves them to the garbage collector.
+function restored(bytes){
+  const pipeline=new RAPIER.SerializationPipeline();
+  try{
+    const raw=pipeline.raw.deserializeAll(bytes);
+    if(!raw)throw new TypeError('Damaged physics checkpoint: its bytes cannot be read');
+    try{return RAPIER.World.fromRaw(raw);}finally{raw.free();}
+  }finally{pipeline.free();}
+}
+
+/** Another size for the box of a collider. Rapier's own `setHalfExtents` never gives back the vector that it is handed. */
+export function resizeBox(collider,halfExtents){
+  const raw=RAPIER.VectorOps.intoRaw(halfExtents);
+  try{collider.colliderSet.raw.coSetHalfExtents(collider.handle,raw);}finally{raw.free();}
+}
+
 // Only the checked static factory can authorize decoding a legacy snapshot.
 const migratedCheckpoint=Symbol('migrated checkpoint');
 // Rapier's loader instantiates its WebAssembly module again for every call
@@ -249,9 +269,8 @@ export class PhysicsWorld{
       // Check again after initialization and guard the direct JS constructor.
       assertPhysicsCheckpointProducer(checkpoint,migration?.token===migratedCheckpoint?migration.mode:undefined);
       assertRapierVersion();
-      const bytes=checkpoint.bytes;
-      if(!(bytes instanceof Uint8Array))throw new TypeError('Expected Uint8Array physics checkpoint bytes');
-      this.world=RAPIER.World.restoreSnapshot(bytes);
+      readPhysicsCheckpoint(checkpoint);
+      this.world=restored(checkpoint.bytes);
     }else this.world=new RAPIER.World(gravity);
     this.#fields=createHeightFields(this.world,RAPIER);
     this.#cylinders=createCylinderHold(this.world,RAPIER,this.#fields);
@@ -614,6 +633,7 @@ export class PhysicsWorld{
   }
   attachPetAtFeet(id,x,y,z,radius,halfHeight=.2){
     if(this.pets.has(id))throw new RangeError('Duplicate actor ID');
+    if(![x,y,z,radius,halfHeight].every(Number.isFinite)||radius<=0||halfHeight<0)throw new RangeError('Invalid actor place or size');
     const height=(.02+halfHeight)+radius;
     const body=this.world.createRigidBody(this.R.RigidBodyDesc.kinematicPositionBased().setTranslation(x,y+height,z));
     const collider=this.world.createCollider(this.R.ColliderDesc.capsule(halfHeight,radius).setFriction(.9),body);
@@ -658,10 +678,12 @@ export class PhysicsWorld{
   movePet(id,dx,dz,elevation=0,underground=false){
     this.resolvePetMovement(id,dx,dz,{elevation,underground});
   }
-  movePetDelta(id,dx,dy,dz,{terrainPermeable=false}={}){
-    return this.resolvePetMovement(id,dx,dz,{dy,underground:terrainPermeable===true});
+  /** Where each actor is: read once for all those that move in one tick, since none is anywhere else before the step. */
+  petPlaces(){return Array.from(this.pets,([id,pet])=>({id,pet,at:pet.body.translation()}));}
+  movePetDelta(id,dx,dy,dz,{terrainPermeable=false,places}={}){
+    return this.resolvePetMovement(id,dx,dz,{dy,underground:terrainPermeable===true,places});
   }
-  resolvePetMovement(id,dx,dz,{dy,elevation,underground=false}){
+  resolvePetMovement(id,dx,dz,{dy,elevation,underground=false,places=this.petPlaces()}){
     const o=this.pets.get(id);if(!o)return;
     const p=o.body.translation(),[ox,,oz]=this.origin,mag=Math.hypot(p.x+ox+dx,p.z+oz+dz);
     if(mag>this.radius){const m=this.radius/mag;dx=(p.x+ox+dx)*m-ox-p.x;dz=(p.z+oz+dz)*m-oz-p.z}
@@ -670,9 +692,9 @@ export class PhysicsWorld{
     // Existing overlaps can occur on old saves or a simultaneous realm arrival.
     // Allow only separating motion against those capsules, while keeping every other solid.
     let separating=null;
-    for(const [otherId,peer] of this.pets){
+    for(const {id:otherId,pet:peer,at:q} of places){
       if(id===otherId)continue;
-      const q=peer.body.translation(),x=p.x-q.x,z=p.z-q.z;
+      const x=p.x-q.x,z=p.z-q.z;
       const vertical=Math.max(0,Math.abs(p.y-q.y)-(o.height-o.radius+peer.height-peer.radius-.04)),d2=x*x+z*z+vertical*vertical;
       if(d2>=(o.radius+peer.radius)**2||!((x*dx+z*dz)>0||d2<1e-8&&(dx||dz)))continue;
       (separating??=new Set()).add(peer.collider.handle);

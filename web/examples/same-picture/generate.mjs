@@ -4,18 +4,23 @@
 // `THIS_3D_BLESS=1 cargo test -p this-3d-optics --test same_picture`.
 import {readFileSync, writeFileSync} from 'node:fs';
 import {proceduralPixels} from '../../src/procedural-texture.js';
+import {createAssetCatalog} from '../../src/asset-catalog.js';
 import {createRays} from '../../src/rays-scene.js';
 import {finishesOf, toldOf} from '../../src/rays-view.js';
 import {orthographicFrustum} from '../../src/camera.js';
-import {buildSceneV2} from '../../src/scene-v2.js';
+import {buildSceneV2, prepareSceneAssets} from '../../src/scene-v2.js';
 import {skyLight, skyOf, sunLamp} from '../../src/sky.js';
 import {toneCurve} from '../../src/tone-curve.js';
+import {assets} from './assets.mjs';
 import {HEIGHT, PATTERNS, UNIT, USAGES, WIDTH, frames, sum} from './scenes.mjs';
 
 const fixture = name => new URL('../../../crates/optics/tests/fixtures/' + name, import.meta.url);
 export const scenesUrl = fixture('same-picture-scenes.json'), airUrl = fixture('air-reference.json'), raysUrl = fixture('rays-reference.json');
-export const scenesText = () => JSON.stringify({width: WIDTH, height: HEIGHT, unit: UNIT, frames: frames(),
+export const scenesText = () => JSON.stringify({width: WIDTH, height: HEIGHT, unit: UNIT, assets: assets(), frames: frames(),
   textures: PATTERNS.map(procedural => ({procedural, sums: Object.fromEntries(USAGES.map(usage => [usage, sum(proceduralPixels(procedural, usage))]))}))}) + '\n';
+
+/** What their asset nodes show. */
+export const catalogue = () => createAssetCatalog(assets().map(({glb, ...row}) => ({...row, license: 'CC0-1.0', provenance: 'this-3d', bytes: new Uint8Array(Buffer.from(glb, 'base64'))})));
 
 /** The skies and the tones of those scenes: light by its way, with the disc of the sun and without, and light as it is shown. */
 export function airText() {
@@ -32,10 +37,11 @@ export function airText() {
 
 /** Some of those scenes as `rays-shader.js` reads them: every solid, every matter, every lamp and all that a ray goes through, four numbers a row, what a view of them is told, and each pass of their finishes. */
 const WRITTEN = ['matters', 'wrapped-ahead', 'embossed-above', 'projected-ahead', 'layered', 'painted-front', 'cut', 'fog-between', 'lit-by-day', 'clear-rough', 'placed', 'glass-within', 'glass-shapes', 'level-solids', 'lit-by-one-colour', 'fog-dense', 'finish-all', 'finish-trail', 'finish-occlusion-level',
-  'effect-sparks', 'effect-puffs', 'effect-beads-level', 'effect-laid', 'effect-signs', 'effect-water', 'effect-mist', 'effect-shells', 'effect-trail', 'effect-budget', 'effect-finished', 'effect-mirrored', 'effect-through-glass', 'shade-soft', 'shade-within-hard'];
-export function raysText() {
+  'effect-sparks', 'effect-puffs', 'effect-beads-level', 'effect-laid', 'effect-signs', 'effect-water', 'effect-mist', 'effect-shells', 'effect-trail', 'effect-budget', 'effect-finished', 'effect-mirrored', 'effect-through-glass', 'shade-soft', 'shade-within-hard', 'asset-worn'];
+export async function raysText() {
+  const prepared = await prepareSceneAssets(await catalogue());
   const written = ({name, scene, time = 0, before = []}) => {
-    const built = buildSceneV2(scene), {camera} = built, moment = then => { built.scene.updateMatrixWorld(true); built.effects?.update(then, built.camera); };
+    const built = buildSceneV2(scene, {assets: prepared}), {camera} = built, moment = then => { built.scene.updateMatrixWorld(true); built.effects?.update(then, built.camera); };
     if (camera.isPerspectiveCamera) camera.aspect = WIDTH / HEIGHT; else Object.assign(camera, orthographicFrustum(scene.camera, WIDTH, HEIGHT));
     camera.updateProjectionMatrix(); camera.updateMatrixWorld(true);
     for (const {id, position, time: then = time} of [before].flat()) { const {position: place} = built.objects.get(id), was = place.toArray(); place.fromArray(position); moment(then); place.fromArray(was); }
@@ -61,7 +67,7 @@ export function raysText() {
 
 if (process.argv[1] && import.meta.url === new URL('file://' + process.argv[1]).href) {
   const check = process.argv.includes('--check');
-  for (const [url, text] of [[scenesUrl, scenesText()], [airUrl, airText()], [raysUrl, raysText()]]) {
+  for (const [url, text] of [[scenesUrl, scenesText()], [airUrl, airText()], [raysUrl, await raysText()]]) {
     if (!check) writeFileSync(url, text);
     else if (readFileSync(url, 'utf8') !== text) { console.error(url.pathname + ' is stale'); process.exit(1); }
   }

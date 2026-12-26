@@ -19,10 +19,10 @@
 // side is turned away, at the very place where triangles stand for it: up to eight. A soft shadow on what is hollow and leans is
 // cut as the parts of its map are: up to four.
 const CLOUDS = {strict: 4}, FACETS = {strict: 8}, STEPS = {strict: 2}, RIMS = {strict: 8}, PARTS = {strict: 4};
-const SINCE_186 = {strict: 2, edge: 24, stray: .01, middle: .5, on: {'sky-day': CLOUDS, 'sky-day-away': CLOUDS, 'sky-evening': CLOUDS, 'clear-rough': FACETS, 'clear-rough-capsule': FACETS, 'effect-rims': RIMS, 'effect-rims-level': RIMS, 'effect-shells': RIMS, 'effect-shell-of-an-arrow': RIMS, 'shade-soft-leans': PARTS}};
+const SINCE_186 = {strict: 2, edge: 24, stray: .01, middle: .5, on: {'sky-day': CLOUDS, 'sky-day-away': CLOUDS, 'sky-evening': CLOUDS, 'clear-rough': FACETS, 'clear-rough-capsule': FACETS, 'effect-rims': RIMS, 'effect-rims-level': RIMS, 'effect-shells': RIMS, 'effect-shell-of-an-arrow': RIMS, 'asset-rims': RIMS, 'shade-soft-leans': PARTS}};
 // Before its version 186 Three diffused what a surface mirrors, and lost what the facets of a rough metal send one another:
 // it did not draw the same picture, and what follows is declared, not wanted. A rim is out by that and by its own eight.
-const RIMS_BEFORE = {strict: 12}, BEFORE_186 = {strict: 8, edge: 24, stray: .01, middle: 4, on: {matters: {strict: 38}, 'lit-by-day': {strict: 12}, 'lit-metal': {strict: 18}, 'lit-metal-by-day': {strict: 26}, 'effect-rims': RIMS_BEFORE, 'effect-rims-level': RIMS_BEFORE, 'effect-shells': RIMS_BEFORE, 'effect-shell-of-an-arrow': RIMS_BEFORE}};
+const RIMS_BEFORE = {strict: 12}, BEFORE_186 = {strict: 8, edge: 24, stray: .01, middle: 4, on: {matters: {strict: 38}, 'lit-by-day': {strict: 12}, 'lit-metal': {strict: 18}, 'lit-metal-by-day': {strict: 26}, 'effect-rims': RIMS_BEFORE, 'effect-rims-level': RIMS_BEFORE, 'effect-shells': RIMS_BEFORE, 'effect-shell-of-an-arrow': RIMS_BEFORE, 'asset-rims': RIMS_BEFORE}};
 // The law of rays is the tracer's own, whatever the version of Three: a byte of rounding. Where triangles stand for a round
 // side they stop before it, as above; a view has none, and its edges are where the tracer's are.
 const TRACED = {strict: 1, edge: 24, stray: .01, middle: .5, on: {'sky-day': CLOUDS, 'sky-day-away': CLOUDS, 'sky-evening': CLOUDS, 'finish-contour': STEPS, 'finish-all': STEPS}}, VIEWED = {...TRACED, edge: 1, stray: 0};
@@ -71,16 +71,17 @@ export function hold(three, traced, scene, pixels, way, {width, name = traced.na
 export const steps = ({scene, time = 0, before}) => [...[before ?? []].flat().map(({time: then = time, ...was}) => ({time: then, scene: {...scene, nodes: scene.nodes.map(node => node.id === was.id ? {...node, ...was} : node)}})), {time, scene}];
 
 /**
- * `scenes` and `tracer` are the two files of `crates/optics/tests/fixtures`, and `changed` what `scenes.mjs` says of a scene that
- * a host changes. `only` asks for the frames whose names start so, and `samples` for how many places of a pixel are looked at; `ways` for some of the ways: `screen`, that of the materials
+ * `scenes` and `tracer` are the two files of `crates/optics/tests/fixtures`, `changed` what `scenes.mjs` says of a scene that
+ * a host changes, and `inlined` a document that shows assets and the same with their points in it (`assets.mjs`). `only` asks for the frames whose names start so, and `samples` for how many places of a pixel are looked at; `ways` for some of the ways: `screen`, that of the materials
  * of Three, `traced` and `view`. `gpu` refuses a software rasteriser. Throws at the first frame beyond its limits; returns what
  * each measured.
  */
-export async function samePictureWitness(ask, {scenes, tracer, changed}, {only, ways = ['screen', 'traced', 'view'], gpu = false} = {}) {
+export async function samePictureWitness(ask, {scenes, tracer, changed, inlined}, {only, ways = ['screen', 'traced', 'view'], gpu = false} = {}) {
   // What goes wrong in a page is told by the scene that was drawn.
   let drawing = 'before any scene';
   const call = async (...asked) => { try { return await ask(...asked); } catch (error) { throw new Error(`${drawing}: ${error.message}`, {cause: error}); } };
   const three = await call('three'), {width, height, unit} = scenes, report = {three, frames: []};
+  if (scenes.assets) await call('assets', scenes.assets);
   const drawn = [];
   const held = (traced, scene, pixels, way, name = traced.name) => report.frames.push(hold(three, traced, scene, pixels, way, {width, name}));
   for (const [index, frame] of scenes.frames.entries()) {
@@ -138,6 +139,17 @@ export async function samePictureWitness(ask, {scenes, tracer, changed}, {only, 
       ok(far <= .02 && report.theirs.worst <= 16, `${name} is the sky of Three: ${JSON.stringify(report.theirs)}`);
     }
     if (again) held(traced, scene, await mount(way, {post: NOTHING}), way, name + ', finished');
+  }
+  if (inlined && (!only || only.some(asked => 'asset-inlined'.startsWith(asked)))) {
+    // A body by reference is drawn as the one whose points are in the document, by every way that a page has: to the byte, or
+    // to two where a graphics processor does not draw one picture twice.
+    report.inlined = {};
+    for (const light of ['screen', 'followed', 'traced']) {
+      drawing = 'asset-inlined, ' + light;
+      const [shown, said] = [(await call('mount', inlined[0], width, height, {light})).pixels, (await call('mount', inlined[1], width, height, {light})).pixels], apart = shown.map((value, at) => Math.abs(value - said[at]));
+      report.inlined[light] = {bytes: apart.filter(value => value > 0).length, most: Math.max(...apart)};
+      ok(report.inlined[light].most <= 2, `${drawing}: ${JSON.stringify(report.inlined[light])}`);
+    }
   }
   // The measure tells one picture from another, and one that is a pixel aside.
   for (const [k, {traced, pixels}] of drawn.entries()) {

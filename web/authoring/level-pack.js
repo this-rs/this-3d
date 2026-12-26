@@ -7,7 +7,7 @@ import {createWorld} from '../src/world.js';
 
 import {
   LEVEL_PACK_FORMAT, POSITION_MORPH_LEVEL_PACK_FORMAT, SHARED_TEXTURE_LEVEL_PACK_FORMAT, MAX_LEVELS, MAX_DOCUMENT_BYTES,
-  MAX_ASSET_BYTES, MAX_PACK_BYTES, MAX_TEXTURES, assetProfile, canonical, dependencyIds, exactKeys, identify, levelDigestText,
+  MAX_ASSET_BYTES, MAX_PACK_BYTES, MAX_TEXTURES, assetProfile, canonical, closureIds, declaredOf, exactKeys, identify, levelDigestText,
   loadPackedLevel, require,
 } from './level-pack-reader.js';
 
@@ -106,14 +106,14 @@ async function prepareLevelPack(levels, {assetCatalog, format = LEVEL_PACK_FORMA
   for (const level of staged) {
     // Resolve the current closure against this request before looking at the cache.
     validateSceneV2(level.document.scene, {assetCatalog});
-    level.assetIds = dependencyIds(level.document.scene);
+    level.assetIds = closureIds(level.document.scene, assetCatalog);
     const closure = level.assetIds.map(id => {
       if (!assets.has(id)) {
-        const {sha256, license, provenance, bytes} = assetCatalog.metadata(id);
+        const {sha256, license, provenance, bytes, ...card} = assetCatalog.metadata(id), told = declaredOf(card);
         assetBytes += bytes;
         require(assetBytes <= MAX_ASSET_BYTES, 'asset byte budget exceeded');
-        assets.set(id, shared ? {id, sha256, license, provenance, parts: split(id, sha256)}
-          : {id, sha256, license, provenance, base64: Buffer.from(assetCatalog.read(id)).toString('base64')});
+        assets.set(id, shared ? {id, sha256, license, provenance, ...told, parts: split(id, sha256)}
+          : {id, sha256, license, provenance, ...told, base64: Buffer.from(assetCatalog.read(id)).toString('base64')});
       }
       return assets.get(id);
     });

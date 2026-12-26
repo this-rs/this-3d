@@ -105,6 +105,7 @@ async function main(){
     assert.deepEqual(errors,[]);assert.deepEqual(resourceFailures,[]);assert.deepEqual(external,[]);
     verify(result);
     console.log(JSON.stringify({version:browser.version(),glBackend:backend,...result},null,2));
+    console.log('Animation crossfade over a transition: OK');
   }finally{await browser?.close();server.close();}
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

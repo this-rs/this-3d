@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: 'Some of: contract pass country lattice liquid light picture, or windows; all of the first if left out'
+        description: 'Some of: contract pass country lattice liquid light picture scene sight sand levels figure load billion engines room, or cost, or glow, or windows, or cook; all of the first if left out'
         default: ''
 permissions:
   contents: read
@@ -12,9 +12,9 @@ jobs:
   graphics-processor:
     # Apple silicon. The runner is a virtual machine whose graphics are done by the processor of its host, through Metal;
     # the witness refuses a software rasteriser. Safari is the second engine, Firefox the third.
-    if: ${{ !contains(inputs.only, 'windows') }}
-    runs-on: macos-26
-    timeout-minutes: 45
+    if: ${{ !contains(inputs.only, 'windows') && inputs.only != 'cook' }}
+    runs-on: ${{ contains(inputs.only, 'older') && 'macos-15' || 'macos-26' }}
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -60,6 +60,105 @@ jobs:
         if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'picture')) }}
         working-directory: web
         run: node scripts/same-picture-browser.mjs blink gecko webkit --gpu --cost
+      - name: One scene from end to end, natively and in three engines, under load and once everything was lost
+        if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'scene')) }}
+        run: |
+          cargo build --locked --quiet -p this-3d-native-world --example one-scene
+          cd web
+          THIS_3D_NATIVE_HOST="$PWD/../target/debug/examples/one-scene" node scripts/one-scene-browser.mjs blink gecko webkit --gpu
+      - name: What is out of sight is not drawn, and nothing that is in sight is left out
+        if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'sight')) }}
+        working-directory: web
+        run: node scripts/out-of-sight-browser.mjs blink gecko webkit --gpu
+      - name: A box of sand and what falls on it, and what a step of it takes
+        if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'sand')) }}
+        working-directory: web
+        run: |
+          node support/granular-study.mjs speed
+          node support/soft-ground-study.mjs speed
+          node scripts/sandbox-browser.mjs blink gecko webkit --gpu
+      - name: From how far a coarser level may stand for a model, and what a row of them costs with its levels and without
+        if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'levels')) }}
+        working-directory: web
+        run: node scripts/level-distances.mjs blink gecko webkit --gpu
+      - uses: dtolnay/rust-toolchain@stable
+        if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'figure')) }}
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: taiki-e/install-action@v2
+        if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'figure')) }}
+        with:
+          tool: wasm-bindgen-cli@0.2.130
+      - name: A figure sculpted from 2,006 triangles to 200,832 while its world runs, in three engines, and what that costs
+        if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'figure')) }}
+        run: |
+          bash scripts/build-mesh-authoring.sh
+          bash wasm/build.sh --optics
+          cd web
+          node scripts/detailed-figure-browser.mjs blink gecko webkit --gpu
+      - name: A bust sculpted while it looks about, in three engines, and what that costs
+        if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'figure')) }}
+        working-directory: web
+        run: node scripts/moving-figure-browser.mjs blink gecko webkit --gpu
+      - name: Load budgets of a server, of a page in three engines and of an application, held by a consumer that installed the package
+        if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'load')) }}
+        working-directory: web
+        run: |
+          failed=0
+          node scripts/load-profiles.mjs headless --profile=headless-m1 --out=load || failed=1
+          node scripts/load-profiles.mjs web blink --gpu --profile=web-m1-chrome --out=load || failed=1
+          node scripts/load-profiles.mjs web gecko --gpu --profile=web-m1-firefox --out=load || failed=1
+          node scripts/load-profiles.mjs web webkit --gpu --profile=web-m1-safari --out=load || failed=1
+          node scripts/load-profiles.mjs desktop --profile=desktop-m1 --out=load || failed=1
+          # A gate that passes everything would be worth nothing: a slow tick, and what is not released.
+          node scripts/load-profiles.mjs web blink --gpu --profile=web-m1-chrome --axis=bodies --rounds=1 --fault=slow --expect=fail > /dev/null || failed=1
+          node scripts/load-profiles.mjs web blink --gpu --profile=web-m1-chrome --axis=none --fault=kept --expect=fail > /dev/null || failed=1
+          exit $failed
+      - name: The same frame in a page of three engines and natively, cluster by cluster
+        if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'billion')) }}
+        working-directory: web
+        run: node scripts/virtual-geometry-browser.mjs blink webkit gecko --gpu
+      - name: A billion triangles in place, natively and in three engines, and what a walk through them costs
+        if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'billion')) }}
+        run: |
+          cargo run --release --locked --quiet -p this-3d-clusters --example field -- web/examples/billion/field
+          (cd crates/clusters-gpu && cargo run --release --locked --quiet --example field_cost -- ../../web/examples/billion/field)
+          cd web
+          node scripts/billion-browser.mjs blink webkit gecko --gpu --study
+      - name: What each part of a frame costs on the way through it, natively and in Chrome
+        if: ${{ !cancelled() && contains(inputs.only, 'cost') }}
+        run: |
+          cargo run --release --locked --quiet -p this-3d-clusters --example field -- web/examples/billion/field
+          (cd crates/clusters-gpu && cargo run --release --locked --quiet --example field_cost -- ../../web/examples/billion/field)
+          cd web
+          node scripts/billion-browser.mjs blink --gpu --study
+      - name: What light that goes on costs, natively and in Chrome
+        if: ${{ !cancelled() && contains(inputs.only, 'glow') }}
+        run: |
+          cargo run --release --locked --quiet -p this-3d-clusters --example field -- web/examples/billion/field
+          (cd crates/clusters-gpu && cargo run --release --locked --quiet --example field_cost -- ../../web/examples/billion/field 180 'light goes on')
+          cd web
+          node scripts/billion-browser.mjs blink --gpu --study '--ways=light goes on|720, as one walks'
+      - name: The same field in this engine, in Three, in Babylon and in PlayCanvas, by one clock
+        if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'billion') || contains(inputs.only, 'engines')) }}
+        run: |
+          [ -e web/examples/billion/field/field.json ] || cargo run --release --locked --quiet -p this-3d-clusters --example field -- web/examples/billion/field
+          cargo run --release --locked --quiet -p this-3d-clusters --example levels -- web/examples/billion/field
+          cd experiments/engines
+          npm ci --ignore-scripts
+          node run.mjs --gpu --rounds=3
+      - name: A room lit by what the sun falls on, in this engine, in Three and in Babylon, against sixteen hundred ways from each place
+        if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'room')) }}
+        run: |
+          (cd crates/clusters-gpu && cargo run --release --locked --quiet --example room -- ../../experiments/engines/room 1920 1080)
+          cd experiments/engines
+          npm ci --ignore-scripts
+          node room.mjs --gpu
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'load')) }}
+        with:
+          name: load-budgets
+          path: web/load
   direct3d:
     # What the shader compiler of Windows makes of the longest shaders: Chrome through Direct3D 11, whose rasteriser is in
     # software here (WARP). The time until a first picture is that of the compiler; that of a frame is not a graphics processor's.
@@ -73,11 +172,23 @@ jobs:
           node-version: '24'
       - run: npm ci --ignore-scripts
         working-directory: web
-      - name: The probe
+      - name: The same picture of a document from a page and from the Rust tracer, through Direct3D 11
         working-directory: web
         shell: bash
         env:
           CHROME_PATH: 'C:\Program Files\Google\Chrome\Application\chrome.exe'
           CHROME_ARGS: '--use-angle=d3d11-warp --enable-unsafe-swiftshader --ignore-gpu-blocklist'
         run: |
-          node scripts/liquid-light-browser.mjs blink
+          node scripts/same-picture-browser.mjs blink --only=none --cost
+          node scripts/same-picture-browser.mjs blink
+  cook:
+    # What it takes to cut a surface of fifty million triangles needs more memory than a small machine has.
+    if: ${{ inputs.only == 'cook' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: |
+          grep -m1 'model name' /proc/cpuinfo; nproc; free -g | head -2
+          cargo run --release --locked --quiet -p this-3d-clusters --example cost -- 1 10 50

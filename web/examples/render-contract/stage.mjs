@@ -1,9 +1,11 @@
 // The page's side of the render contract: scenes mounted by the engine on a
 // canvas and read back, surfaces drawn with their numbers, picking, a context
 // lost for real, and every WebGL object counted. It judges nothing.
-import {FloatType, NearestFilter, REVISION, RGBAFormat, ShaderMaterial, WebGLRenderer, WebGLRenderTarget} from 'three';
+import {DataUtils, FloatType, NearestFilter, REVISION, RGBAFormat, ShaderMaterial, Vector3, WebGLRenderer, WebGLRenderTarget} from 'three';
+import {createCaustics} from '../../src/caustics.js';
 import {mountGpuOptics} from '../../src/optics-gpu.js';
-import {buildSceneV2, mountSceneV2} from '../../src/scene-v2.js';
+import {createAssetCatalog} from '../../src/asset-catalog.js';
+import {buildSceneV2, mountSceneV2, prepareSceneAssets} from '../../src/scene-v2.js';
 import {pickSceneObject} from '../../src/three.js';
 
 // Every WebGL object created and deleted, per context: what is still alive is counted, not inferred.
@@ -32,7 +34,16 @@ for (const [kind, create, destroy] of [['buffers', 'createBuffer', 'deleteBuffer
 
 /** `view` shows what the engine mounts; `second` is drawn on for surfaces. Numbers and lists only go in and out. */
 export function createStage(view, second) {
-  let mounted = null, size = null, traced = null;
+  let mounted = null, size = null, traced = null, prepared;
+  // Read-only identity tokens for the additional prepared-asset reuse witness.
+  const bitmapTokens=new WeakMap(); let nextBitmapToken=1;
+  const bitmapToken=o=>{
+    if(!o)return null;
+    if(!bitmapTokens.has(o))bitmapTokens.set(o,nextBitmapToken++);
+    return bitmapTokens.get(o);
+  };
+  // A document that shows none is mounted as one that has never heard of any.
+  const shown = scene => scene.nodes.some(node => node.asset !== undefined) ? prepared : undefined;
   // All that were drawn on: one that has never served can be asked for.
   const views = [view];
   // The canvas of the view that has no Three, once it is asked for.
@@ -54,11 +65,15 @@ export function createStage(view, second) {
   return {
     /** The version of Three that draws. */
     three: () => Number.parseInt(REVISION, 10),
+    /** What the asset nodes of the scenes to come show: rows of an ID, the digest that was approved, and a GLB as text. */
+    async assets(rows) {
+      prepared = await prepareSceneAssets(await createAssetCatalog(rows.map(({glb, ...row}) => ({...row, license: 'CC0-1.0', provenance: 'this-3d', bytes: Uint8Array.from(atob(glb), letter => letter.charCodeAt(0))}))));
+    },
     /** Mount through the engine's own path and read the drawing buffer back: sRGB bytes, three per pixel. `fresh` asks for a canvas that has not served. */
     mount(scene, width, height, {fresh = false, ...options} = {}, seconds = 0) {
       mounted?.dispose();
       if (fresh) views.push(view = document.createElement('canvas'));
-      mounted = mountSceneV2(view, scene, options);
+      mounted = mountSceneV2(view, scene, {...options, assets: shown(scene)});
       mounted.resize(width, height, 1);
       size = [width, height];
       return this.capture(seconds);
@@ -74,10 +89,28 @@ export function createStage(view, second) {
       return {pixels, lost: gl.isContextLost(), ...info(gl)};
     },
     dispose() { mounted?.dispose(); traced?.dispose(); mounted = traced = null; },
+    /**
+     * The light that the clear bodies of a scene bring to each of `places`, flat pieces of it by their corners: how much of what the
+     * lamp sends in a square metre across its light, by the picture around the bodies and by the wider one beyond it.
+     */
+    fallen(scene, places, options = {}) {
+      this.leave();
+      const canvas = document.createElement('canvas'), renderer = new WebGLRenderer({canvas}), built = buildSceneV2(scene), bodies = scene.nodes.map(({id}) => built.objects.get(id)).filter(({material}) => material.transmission > 0);
+      let lamp; built.scene.traverse(object => { if (object.isDirectionalLight) lamp ??= object; });
+      const caustics = createCaustics(renderer, built.scene, lamp, bodies, options); caustics.update();
+      const {cbGathered: {value: near}, cbFarther: {value: far}, cbLamp: {value: seen}} = caustics.set, wide = [0, 1].map(row => 2 / Math.hypot(...[0, 4, 8].map(at => seen.elements[at + row]))), corner = new Vector3();
+      const read = ({renderTarget}) => { const {width, height} = renderTarget, halves = new Uint16Array(4 * width * height); renderer.readRenderTargetPixels(renderTarget, 0, 0, width, height, halves); return {width, height, at: (x, y) => DataUtils.fromHalfFloat(halves[4 * (y * width + x) + 1])}; };
+      const pictures = [[read(near), 1], [read(far), 4]], sums = places.map(corners => {
+        const flat = corners.map(p => corner.fromArray(p).applyMatrix4(seen).toArray().slice(0, 2)), [low, high] = [Math.min, Math.max].map(pick => [0, 1].map(k => pick(...flat.map(p => p[k])))), inside = p => p.every((v, k) => v > low[k] && v < high[k]);
+        return pictures.map(([{width, height, at}, over]) => { let sum = 0; for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) { const p = [2 * (x + .5) / width - 1, 2 * (y + .5) / height - 1].map(v => v * over); if (inside(p) && !(over > 1 && p.every(v => Math.abs(v) < 1))) sum += at(x, y); } return sum * wide[0] * wide[1] * over ** 2 / (width * height); });
+      });
+      caustics.dispose(); built.dispose(); renderer.dispose(); renderer.forceContextLoss();
+      return sums;
+    },
     /** The same document by the view that has no Three, `samples` rays for each pixel, at a moment; `reset` forgets the picture before. */
     trace(scene, width, height, samples = 1, time = 0, reset = true) {
       traced ??= mountGpuOptics(own);
-      traced.render(scene, width, height, {samples, time, reset});
+      traced.render(scene, width, height, {samples, time, reset, assets: shown(scene)});
       const seen = traced.readPixels();
       return {pixels: Array.from({length: 3 * width * height}, (_, k) => seen[4 * (k / 3 | 0) + k % 3])};
     },
@@ -160,6 +193,73 @@ export function createStage(view, second) {
         }
         return {ids, depth, ...(picks ? {picks: found} : {})};
       } finally { for (const material of owned) material.dispose(); target.dispose(); renderer.dispose(); built.dispose(); }
+    },
+    /** A separate ID/depth pass for the single, opaque static asset witness.
+     * Never substitute its pixels for the real screen colour capture above. */
+    bitmapSurfaces(scene, width, height) {
+      if (scene.nodes.length !== 1 || !scene.nodes[0].asset || scene.nodes[0].material || scene.nodes[0].instances)
+        throw new Error('one unoverridden static asset required');
+      const built = buildSceneV2(scene, {assets: shown(scene)});
+      const root = built.objects.get(scene.nodes[0].id), meshes = [];
+      root?.traverse(object => { if (object.isMesh) meshes.push(object); });
+      if (meshes.length !== 1 || Array.isArray(meshes[0].material)) {
+        built.dispose(); throw new Error('one mesh and slot required');
+      }
+      const mesh = meshes[0], original = mesh.material;
+      if (original.transparent || original.alphaTest || original.opacity !== 1) {
+        built.dispose(); throw new Error('opaque asset required');
+      }
+      const renderer = new WebGLRenderer({canvas: second, antialias: false});
+      const target = new WebGLRenderTarget(width, height, {type: FloatType, format: RGBAFormat,
+        minFilter: NearestFilter, magFilter: NearestFilter});
+      const mat = new ShaderMaterial({side: original.side,
+        vertexShader: `varying float along; void main(){vec4 eye=modelViewMatrix*vec4(position,1.0); along=-eye.z; gl_Position=projectionMatrix*eye;}`,
+        fragmentShader: 'varying float along; void main(){gl_FragColor=vec4(1.,along,0.,1.);}'});
+      try {
+        mesh.material = mat;
+        renderer.setPixelRatio(1); renderer.setSize(width, height, false);
+        if (!built.camera.isOrthographicCamera || width !== height) throw new Error('square ortho witness only');
+        built.camera.updateProjectionMatrix(); built.scene.background = null;
+        renderer.setRenderTarget(target); renderer.setClearColor(0x000000, 1); renderer.clear();
+        renderer.render(built.scene,built.camera);
+        const raw = new Float32Array(width*height*4), ids=[], depth=[];
+        renderer.readRenderTargetPixels(target,0,0,width,height,raw);
+        const gl = renderer.getContext();
+        if (gl.getError() !== gl.NO_ERROR || gl.isContextLost()) throw new Error('bitmap guides WebGL failure');
+        for (let y=0;y<height;y++) for(let x=0;x<width;x++){
+          const from=4*((height-1-y)*width+x);
+          ids.push(raw[from]); depth.push(raw[from+1]);
+        }
+        if (ids.some(v=>v!==0&&v!==1) || depth.some(v=>!Number.isFinite(v)))
+          throw new Error('invalid guide buffers');
+        const maps={};
+        for(const key of ['map','metalnessMap','roughnessMap','normalMap']){
+          const t=original[key];
+          maps[key]=t?{width:t.image?.width,height:t.image?.height,colorSpace:t.colorSpace,
+            magFilter:t.magFilter,minFilter:t.minFilter,wrapS:t.wrapS,wrapT:t.wrapT,flipY:t.flipY}:null;
+        }
+        return {ids,depth, material:{maps,metalness:original.metalness,roughness:original.roughness,
+          normalScale:original.normalScale?.toArray(),side:original.side}, ...info(gl)};
+      } finally { mesh.material=original; mat.dispose(); target.dispose(); renderer.dispose(); built.dispose(); }
+    },
+    // Read-only companion diagnostic: no material or shader replacement.
+    bitmapBackgroundProfile() {
+      if (!mounted) throw new Error('no real screen mounted');
+      const scene=mounted.scene, lights=[];
+      scene.traverse(o=>{ if(o.isLight)lights.push({kind:o.type,intensity:o.intensity,color:o.color.toArray(),position:o.position.toArray()}); });
+      const meshes=[];
+      mounted.objects.get('photo')?.traverse(o=>{if(o.isMesh)meshes.push(o);});
+      if(meshes.length!==1||Array.isArray(meshes[0].material))throw new Error('one mounted bitmap mesh required');
+      const mesh=meshes[0],m=mesh.material;
+      const pictures=Object.fromEntries(['map','metalnessMap','roughnessMap','normalMap'].map(k=>[k,bitmapToken(m[k]?.source)]));
+      return {background:scene.background?.isColor?scene.background.toArray():null,
+        environment:scene.environment!==null,lights,identity:{prepared:bitmapToken(prepared),geometry:bitmapToken(mesh.geometry),
+          material:bitmapToken(m),pictures}};
+    },
+    bitmapScreenProfile() {
+      const gl=view.getContext('webgl2'), a=gl.getContextAttributes();
+      return {antialias:a.antialias,width:gl.drawingBufferWidth,height:gl.drawingBufferHeight,
+        actualSamples:gl.getParameter(gl.SAMPLES), ...info(gl)};
     },
     /** WebGL objects of the contexts drawn on that were created and not deleted. */
     live() { const all = {}; for (const canvas of [...views, own]) for (const [kind, count] of Object.entries(counts(canvas.getContext('webgl2')))) all[kind] = (all[kind] ?? 0) + count; return all; },

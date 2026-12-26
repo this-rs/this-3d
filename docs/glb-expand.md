@@ -15,9 +15,9 @@ const {bytes, report} = await expandGlb(packedBytes);
 const catalog = await createAssetCatalog([{id: 'wave', bytes, sha256: sha256(bytes), license, provenance}]);
 ```
 
-Bytes in, bytes out: no file, no network. The codec stays out of the page:
-what a pack carries and a browser loads is the plain GLB, approved by its own
-digest and judged by the same admission as any other.
+Bytes in, bytes out: no file, no network. What a pack carries and a browser
+draws is the plain GLB, approved by its own digest and judged by the same
+admission as any other.
 
 ## What it does
 
@@ -58,6 +58,38 @@ Nothing comes back from a refusal, and nothing here approves anything. An
 extension that is not in the table is carried through, and refused at
 admission like the external files, the bounds and the budgets of any GLB.
 
+## What it saves
+
+The plain file first, then what compresses it. `node web/scripts/compression-cost.mjs`,
+sizes in kB, times in milliseconds on one core of an Intel Xeon at 2.10 GHz under Node 22;
+14 bits for a position and 8 for a normal, by both tools:
+
+| | Relief, 12,544 triangles | Relief, 50,176 triangles | Cloth of eight bones, a clip and a texture, 6,144 |
+| --- | --- | --- | --- |
+| **Plain** | 227 | 904 | 208 |
+| gzip, brotli, as a server sends it | 178, 143 | 713, 569 | 40.6, 15.9 |
+| meshopt (`gltfpack -cc`) | 52.9 | 193 | 30.4 |
+| the same, sent through gzip | 29.6 | 115 | 6.3 |
+| Draco | 20.6 | 62.9 | – |
+| *Undone:* gzip, brotli | 1.0, 2.4 | 3.5, 8.9 | 0.5, 0.8 |
+| *Undone:* meshopt, by `expandGlb`, plain file and all | 3.9 | 14 | 3.9 |
+| *Undone:* Draco, its arrays alone | 4.2 | 16 | – |
+| *Admitted,* whatever it came in | 0.7 | 2.1 | 2.4 |
+
+What was chosen from there:
+
+- **A pack carries the plain file.** What the approver signs is what is drawn, and its
+  digest does not depend on a codec.
+- **A download can still be small.** The same packed file gives the same plain bytes in
+  Node, Chrome, Firefox and WebKit (`node scripts/level-pack-browser.mjs`): a host may send
+  the packed one, an eighth of the plain or less once it is through gzip, undo it in the page and
+  admit what comes out under the digest that was approved. The decoder is the one that Three
+  ships, served from where the page is.
+- **No Draco.** It takes another third or half off a still model, for the time that meshopt takes. It
+  is a second decoder to ship, it puts the vertices in an order of its own, and it knows nothing
+  of clips, skins and morphs. The day that a page downloads tens of megabytes of
+  still models it is worth another look.
+
 ## Verified
 
 `cd web && node --test test/glb-expand.test.mjs` (6 tests):
@@ -94,5 +126,4 @@ gltfpack packed it: the same parallelogram at each of 14 ticks.
   digest of the approved bytes that tells.
 - Draco, KTX2, WebP, FBX and USD have no adapter: such a file is refused at
   admission.
-- A pack carries the plain file. What a compressed transport would save, an
-  HTTP encoding of the pack's text recovers in part; no measure is given.
+- A pack carries the plain file: [what that costs](#what-it-saves).

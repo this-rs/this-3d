@@ -1,10 +1,21 @@
 name: CI
-on: [push, pull_request]
+# A branch is run by its pull request, once for a commit, and no longer when another commit has come; each commit of main is.
+on:
+  push:
+    branches: [main]
+  pull_request:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   runtime:
     runs-on: ubuntu-latest
+    # Each witness that is run says what became of it; the last steps read that for the matrix of capabilities.
+    defaults:
+      run:
+        shell: bash ${{ github.workspace }}/scripts/witness.sh {0}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -17,6 +28,12 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: wasm-bindgen-cli@0.2.130
+      - name: The matrix of capabilities, each line held to its witness and to a defect that its witness has seen
+        run: |
+          node scripts/check-capabilities.mjs
+          node --test scripts/check-capabilities.test.mjs
+      - name: What the package gives by name, and a changelog that tells what goes
+        run: node scripts/check-surface.mjs
       - name: Engine backlog qualification snapshot
         run: |
           node scripts/check-engine-backlog-qualification.mjs
@@ -49,6 +66,10 @@ jobs:
           cargo test --locked --release -p this-3d-kinematics --test budget -- --nocapture
           cargo run --quiet --locked -p this-3d-kinematics --example foot_on_slope
           node scripts/check-kinematics-parity.mjs
+      - name: Combustion mass and energy balances in Rust and JavaScript
+        run: node scripts/check-combustion-parity.mjs
+      - name: Directional wave spectra, foam and hull motion in Rust and JavaScript
+        run: node scripts/check-swell-parity.mjs
       - name: Pose and animation graph Rust and JavaScript contract
         run: |
           cargo fmt -p this-3d-json -p this-3d-pose -- --check
@@ -102,6 +123,8 @@ jobs:
       - run: node scripts/checkpoint-producer.mjs --check && node --test scripts/checkpoint-producer.test.mjs
       - run: npm ci --ignore-scripts && npm test && npm run example
         working-directory: web
+      - name: Every name that an entry declares is there when it is opened
+        run: node --test scripts/check-surface.test.mjs
       - name: Cost of capturing and restoring a world, against a budget fixed in advance
         run: node scripts/checkpoint-cost.mjs --budget
         working-directory: web
@@ -123,6 +146,13 @@ jobs:
       - name: Cost of following an authority, against a budget fixed in advance
         run: node scripts/session-cost.mjs --budget
         working-directory: web
+      - name: The load budgets of a server, held by a consumer that installed the package, and a gate that sees what is slow and what is kept
+        run: |
+          node scripts/load-profiles.mjs headless --profile=headless-ci
+          node scripts/load-profiles.mjs headless --profile=headless-ci --axis=bodies --rounds=1 --fault=slow --expect=fail > /dev/null
+          node scripts/load-profiles.mjs headless --profile=headless-ci --axis=bodies --rounds=1 --fault=kept --expect=fail > /dev/null
+          node scripts/load-profiles.mjs headless --profile=headless-ci --axis=worlds --rounds=1 --fault=waiting --expect=fail > /dev/null
+        working-directory: web
       - name: Cost of a pose, in Node and in a browser, against a budget fixed in advance
         run: |
           if command -v google-chrome >/dev/null; then export CHROME_PATH="$(command -v google-chrome)"; node scripts/pose-cost.mjs blink --budget; else node scripts/pose-cost.mjs --budget; fi
@@ -131,15 +161,8 @@ jobs:
         run: |
           if command -v google-chrome >/dev/null; then export CHROME_PATH="$(command -v google-chrome)"; node scripts/world-tools-browser.mjs blink --budget; else node scripts/world-tools-browser.mjs --budget; fi
         working-directory: web
-      - name: Controlled defects must be detected by their witnesses
-        run: |
-          if command -v google-chrome >/dev/null; then
-            export CHROME_PATH="$(command -v google-chrome)"
-          else
-            (cd web && npx playwright-core install --with-deps chromium)
-          fi
-          node --test scripts/check-controlled-defects.test.mjs
-          node scripts/check-controlled-defects.mjs
+      - name: What runs the controlled defects
+        run: node --test scripts/check-controlled-defects.test.mjs
       - name: Mesh budget and native digest of the optics tracer under WebAssembly
         run: node web/scripts/optics-mesh-budget.mjs
       - run: |
@@ -160,6 +183,8 @@ jobs:
           fi
           node scripts/authored-play.mjs
           node scripts/mesh-authoring-browser.cjs
+          npm run test:fire
+          npm run test:ocean
           node scripts/asset-variant-lod.cjs
           node scripts/asset-partial-cleanup.cjs
           node scripts/asset-residency.cjs
@@ -230,6 +255,53 @@ jobs:
             exit 1
           fi
         working-directory: web
+      - name: What the witnesses of the matrix of capabilities said of themselves here
+        if: ${{ !cancelled() }}
+        run: node scripts/check-capabilities.mjs --ran "$WITNESSES" witnesses.json
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: witnesses-${{ github.job }}
+          path: witnesses.json
+          retention-days: 90
+  # One after the other they take an hour and a half: each of these machines has its share of them.
+  defects:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6]
+    env:
+      # What is drawn on a graphics processor is drawn on a Vulkan in software: without one its witnesses are to fail.
+      THIS_3D_GPU: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@0.2.130
+      - name: What the witnesses are made of
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends mesa-vulkan-drivers
+          npm ci --prefix web --ignore-scripts --no-audit --no-fund
+          for what in "" --field --optics --terrain; do bash wasm/build.sh $what; done
+          bash scripts/build-mesh-authoring.sh
+          cargo build --locked -p this-3d-mesh-edit --bin mesh-edit
+      - name: Controlled defects must be detected by their witnesses
+        run: |
+          if command -v google-chrome >/dev/null; then
+            export CHROME_PATH="$(command -v google-chrome)"
+          else
+            (cd web && npx playwright-core install --with-deps chromium)
+          fi
+          node scripts/check-controlled-defects.mjs --part ${{ matrix.part }}/6
+
   lab:
     runs-on: ubuntu-latest
     steps:
@@ -248,6 +320,10 @@ jobs:
         working-directory: lab
   leptos:
     runs-on: ubuntu-latest
+    # Each witness that is run says what became of it; the last steps read that for the matrix of capabilities.
+    defaults:
+      run:
+        shell: bash ${{ github.workspace }}/scripts/witness.sh {0}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -267,6 +343,7 @@ jobs:
           else
             (cd web && npx playwright-core install --with-deps chromium)
           fi
+          bash scripts/build-mesh-authoring.sh
           bash crates/leptos/smoke.sh
           cargo build --locked --target wasm32-unknown-unknown --manifest-path examples/terrain-budget-consumer/Cargo.toml
           TERRAIN_WITNESS=lod-iso node web/scripts/terrain-union.cjs
@@ -281,3 +358,12 @@ jobs:
             web/build/Leptos.html
           if-no-files-found: error
           retention-days: 14
+      - name: What the witnesses of the matrix of capabilities said of themselves here
+        if: ${{ !cancelled() }}
+        run: node scripts/check-capabilities.mjs --ran "$WITNESSES" witnesses.json
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: witnesses-${{ github.job }}
+          path: witnesses.json
+          retention-days: 90

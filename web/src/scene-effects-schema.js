@@ -49,8 +49,8 @@ const REQUIRED={particles:['rate','lifetime'],trails:['attach'],glow:['attach'],
 function validateEffect(e,i,nodeIds){
   const p='effects['+i+']';
   req(e!==null&&typeof e==='object'&&!Array.isArray(e),p,'expected object');
-  const fields=EFFECT_FIELDS[e.kind];
   req(typeof e.kind==='string'&&Object.hasOwn(EFFECT_FIELDS,e.kind),p+'.kind','unsupported effect kind');
+  const fields=EFFECT_FIELDS[e.kind];
   for(const k of Object.keys(e))req(EFFECT_COMMON.includes(k)||Object.hasOwn(fields,k),p+'.'+k,'unsupported field');
   req(typeof e.id==='string'&&e.id.length<=64&&ID.test(e.id),p+'.id','invalid id');
   if(e.enabled!==undefined)req(bool(e.enabled),p+'.enabled','invalid value');

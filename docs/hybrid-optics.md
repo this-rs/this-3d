@@ -127,8 +127,8 @@ The WebGL 2 fragment program is the law of the Rust tracer (`web/src/rays-shader
 its intersections, matters, textures, shadows, mirrors, clear bodies, skies and fogs, in
 single precision. No Rust runtime or CPU image is needed. It draws the tracer's
 picture within a byte, on every pixel of 56 scenes
-([same-picture.md](same-picture.md#by-the-law-of-rays)). It refuses `shadow.caustics`,
-catalogue assets and clear sheets, and uses no temporal history or hardware
+([same-picture.md](same-picture.md#by-the-law-of-rays)). It refuses `shadow.caustics`
+and clear sheets, and uses no temporal history or hardware
 ray-tracing extensions. The same law draws the surfaces that Three rasterises, with
 `mountSceneV2(canvas, scene, {light: 'traced'})`.
 The GPU comparison runs the common ray shader in two WebGL 2 contexts.
@@ -157,8 +157,9 @@ width on X and height on Y; a plane is XZ/+Y. Positions and distances are metres
 quaternions are XYZW, and nonuniform scales transform both rays and normals.
 The camera is in perspective or orthographic ([scene-camera.md](scene-camera.md)).
 Colours are hex sRGB or linear RGB triples. Only one directional light
-can cast shadows. Labels are metadata. Catalogue assets, custom geometry and clear
-planes return errors. What the tracer draws of each field, and what it leaves to
+can cast shadows. Labels are metadata. `asset` nodes show what a host's catalogue
+has of them ([same-picture.md](same-picture.md#bodies-by-reference)); without one, and
+for custom geometry and clear planes, there is an error. What the tracer draws of each field, and what it leaves to
 Three, is in [scene-materials.md](scene-materials.md).
 
 * The default casts a ray through the centre. Set `samples:4` in JavaScript

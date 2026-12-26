@@ -92,6 +92,11 @@ async function main() {
     assert.equal(near(short.straight.half, cases.find(c => c.name === 'cylinder').half), false, 'a half height taken for a height is seen');
     assert.equal(near(lying.straight.half, cases.find(c => c.name === 'quad').half), false, 'a plane is not a quad');
 
+    // What is mounted has a document of its own: whoever wrote it goes on writing in it, and the view stays what it was.
+    const held = await page.evaluate(() => window.heldDocument());
+    assert.deepEqual(errors, []);
+    assert.ok(held.before === 0 && held.after > 5000, 'a document that was written in after it was mounted: ' + JSON.stringify(held));
+
     // The optics shader draws the same shapes from its own analytic solids.
     const traced = await page.evaluate(input => window.primitiveDisplay(input, 'optics'), cases.map(({name, primitive}) => ({name, primitive})));
     assert.deepEqual(errors, []);
@@ -128,7 +133,8 @@ async function main() {
       }
     console.log(JSON.stringify({browser: browser.version(), webgl: report.version, renderer: report.renderer,
       cases: report.rows.length, orientations: 2, worstCentimetres: +(worst * 100).toFixed(2), toleranceCentimetres: TOLERANCE * 100,
-      opticsShader: {worstCentimetres: +(tracedWorst * 100).toFixed(2), shadedPixels: shaded.pixels, worstByte: +shaded.worstByte.toFixed(2)}}));
+      heldDocument: held, opticsShader: {worstCentimetres: +(tracedWorst * 100).toFixed(2), shadedPixels: shaded.pixels, worstByte: +shaded.worstByte.toFixed(2)}}));
+    console.log('Primitives of a scene, by Three and by the shader of the tracer: OK');
   } finally {
     await browser?.close();
     await new Promise(done => server.close(done));

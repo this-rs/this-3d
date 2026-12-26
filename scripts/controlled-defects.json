@@ -2,6 +2,26 @@
  "about": "Deliberate defects and the witness tests that must fail on each. Run with node scripts/check-controlled-defects.mjs.",
  "defects": [
   {
+   "id": "swell-ignores-the-bottom",
+   "issue": 14,
+   "why": "the spectrum uses deep-water dispersion even in the shallows",
+   "file": "web/presentation/swell.js",
+   "find": "const omega=root(9.81*k*depthFactor(k*depth));",
+   "replace": "const omega=root(9.81*k);",
+   "tests": ["test/swell.test.mjs"],
+   "fails": ["finite-depth modes disperse, respect the bottom and cannot overturn"]
+  },
+  {
+   "id": "wet-fuel-skips-drying",
+   "issue": 14,
+   "why": "the fire delivers all the fuel energy while the water in the charge evaporates for free",
+   "file": "web/presentation/combustion.js",
+   "find": "netJ:releasedJ-dryingJ",
+   "replace": "netJ:releasedJ",
+   "tests": ["test/combustion.test.mjs"],
+   "fails": ["limited air leaves wet wood in reserve and only the evaporated moisture consumes heat"]
+  },
+  {
    "id": "geo-cylinder-half-height-contract",
    "issue": 168,
    "why": "the contract takes a cylinder's height for its half height",
@@ -1716,7 +1736,7 @@
    "issue": 179,
    "why": "The document admission offered to tools checks nothing.",
    "file": "web/src/world-document.js",
-   "find": "  normalizeWorldDocument(structuredClone(source),assetCatalog);\n}",
+   "find": "  normalizeWorldDocument(detached(source,'world document'),assetCatalog);\n}",
    "replace": "}",
    "tests": [
     "test/world-tools.test.mjs"
@@ -9152,7 +9172,7 @@
    "id": "expand-fractions-left-whole",
    "issue": 319,
    "why": "A normalized integer is written as the integer and not as the fraction it stands for.",
-   "file": "web/authoring/glb-expand.js",
+   "file": "web/authoring/glb-file.js",
    "find": "out[i*width+k]=normalized?Math.max(value/whole,-1):value;",
    "replace": "out[i*width+k]=value;",
    "tests": [
@@ -9210,9 +9230,9 @@
    "id": "expand-reads-past-its-view",
    "issue": 319,
    "why": "An accessor is read without checking that it stays in its view.",
-   "file": "web/authoring/glb-expand.js",
-   "find": "||!int(count,1,view.data.length)||stride<size*width||byteOffset+(count-1)*stride+size*width>view.data.length)",
-   "replace": "||!int(count,1,view.data.length))",
+   "file": "web/authoring/glb-file.js",
+   "find": "||stride<size*width||byteOffset+(count-1)*stride+size*width>view.data.length)fail(",
+   "replace": ")fail(",
    "tests": [
     "test/glb-expand.test.mjs"
    ],
@@ -9590,8 +9610,8 @@
    "issue": 323,
    "why": "Stopping puts back a bone that now belongs to something else.",
    "file": "web/presentation/pose-three.js",
-   "find": "apply(pick(rest,bone=>inside(root,bound.get(bone))),",
-   "replace": "apply(rest,",
+   "find": "at.apply(pick(at.rest,bone=>inside(at.root,at.bound.get(bone))),",
+   "replace": "at.apply(at.rest,",
    "tests": [
     "test/pose-three.test.mjs"
    ],
@@ -15775,8 +15795,8 @@
    "issue": 364,
    "why": "The tracer reads across the texture what goes along it.",
    "file": "crates/optics/src/texture.rs",
-   "find": "self.bytes[index(v) * SIZE + index(u)];",
-   "replace": "self.bytes[index(u) * SIZE + index(v)];",
+   "find": "return self.read(index(u, self.width), index(v, self.height));",
+   "replace": "return self.read(index(v, self.width), index(u, self.height));",
    "command": [
     "cargo",
     "test",
@@ -15795,8 +15815,8 @@
    "issue": 364,
    "why": "Beyond the edge of its tile a texture does not start again.",
    "file": "crates/optics/src/texture.rs",
-   "find": "((x - x.floor()) * SIZE as f64) as usize % SIZE;",
-   "replace": "(x.clamp(0., 1.) * SIZE as f64) as usize % SIZE;",
+   "find": "((x - x.floor()) * size as f64) as usize % size;",
+   "replace": "(x.clamp(0., 1.) * size as f64) as usize % size;",
    "command": [
     "cargo",
     "test",
@@ -20671,24 +20691,7 @@
     "--light=traced"
    ],
    "fails": [
-    "glass-held: {\"surface\""
-   ]
-  },
-  {
-   "id": "gathered-light-across-an-edge",
-   "issue": 364,
-   "why": "A beam whose corners came by different faces is one, spread between them.",
-   "file": "web/src/caustics.js",
-   "find": "return dot(cbUnfold(p.xy), cbUnfold(q.xy)) > .94 && dot(cbUnfold(p.zw), cbUnfold(q.zw)) > .94;",
-   "replace": "return true;",
-   "command": [
-    "node",
-    "scripts/liquid-light-browser.mjs",
-    "--only=fallen",
-    "--light=traced"
-   ],
-   "fails": [
-    "glass-held: {\"surface\""
+    "glass-held: {\"frame\":\"glass-held\",\"surface\":\"a-floor\""
    ]
   },
   {
@@ -20756,7 +20759,7 @@
     "--light=traced"
    ],
    "fails": [
-    "glass-held: {\"surface\""
+    "glass-held: {\"frame\":\"glass-held\",\"surface\":\"a-floor\""
    ]
   },
   {
@@ -20777,6 +20780,6381 @@
    ],
    "fails": [
     "the_stored_image_of_the_liquid_is_what_the_tracer_draws"
+   ]
+  },
+  {
+   "id": "asset-in-the-colour-of-a-scene",
+   "issue": 209,
+   "why": "The tracer draws an asset in the colour of a scene that says none, and not in that of its file.",
+   "file": "crates/optics/src/scene.rs",
+   "find": "surface.get_or_insert(budget.cooked[usize::from(asset.colors)])",
+   "replace": "surface.get_or_insert(fallback)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "cooked_glb_matches_inline"
+   ],
+   "fails": [
+    "cooked_glb_matches_inline_and_two_parts_preserve_depth_and_coverage"
+   ]
+  },
+  {
+   "id": "asset-slots-over-one-another",
+   "issue": 209,
+   "why": "The triangles of a second slot take the corners of the first.",
+   "file": "crates/optics/src/static_assets.rs",
+   "find": ".extend(read.into_iter().map(|i| i + before as u32));",
+   "replace": ".extend(read);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "the_slots_of_a_body"
+   ],
+   "fails": [
+    "the_slots_of_a_body_are_one_closed_surface_that_keeps_what_all_of_them_have"
+   ]
+  },
+  {
+   "id": "asset-approved-by-no-digest",
+   "issue": 209,
+   "why": "A catalogue takes bytes that are not those that were approved.",
+   "file": "crates/optics/src/static_assets.rs",
+   "find": "Sha256::digest(record.glb).as_slice() == record.sha256,",
+   "replace": "!record.glb.is_empty(),",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "revision_is_revalidated"
+   ],
+   "fails": [
+    "revision_is_revalidated_and_default_path_stays_fail_closed"
+   ]
+  },
+  {
+   "id": "asset-revision-by-its-name",
+   "issue": 209,
+   "why": "A body that keeps its name keeps its shape, whatever its bytes are.",
+   "file": "crates/optics/src/static_assets.rs",
+   "find": "let known = (self.0.values()).find(|entry| entry.sha256 == record.sha256);",
+   "replace": "let known = self.0.get(id);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "a_revision_decodes"
+   ],
+   "fails": [
+    "a_revision_decodes_what_changed_and_a_page_writes_the_same_catalogue"
+   ]
+  },
+  {
+   "id": "asset-revision-decoded-whole",
+   "issue": 209,
+   "why": "A revision decodes again what did not change.",
+   "file": "crates/optics/src/static_assets.rs",
+   "find": "let known = (self.0.values()).find(|entry| entry.sha256 == record.sha256);",
+   "replace": "let known: Option<&Entry> = None;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "a_revision_decodes"
+   ],
+   "fails": [
+    "a_revision_decodes_what_changed_and_a_page_writes_the_same_catalogue"
+   ]
+  },
+  {
+   "id": "asset-catalogue-cut-short",
+   "issue": 209,
+   "why": "A catalogue that a page did not write to the end is taken for a shorter one.",
+   "file": "crates/optics/src/static_assets.rs",
+   "find": "ensure(rest.is_empty(), \"truncated catalogue\")?;",
+   "replace": "let _ = rest;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "a_revision_decodes"
+   ],
+   "fails": [
+    "a_revision_decodes_what_changed_and_a_page_writes_the_same_catalogue"
+   ]
+  },
+  {
+   "id": "asset-in-a-material-that-is-not-told",
+   "issue": 209,
+   "why": "A slot that has a colour of its own is drawn white, and nothing says so.",
+   "file": "crates/optics/src/static_assets.rs",
+   "find": "&& slot[\"pbrMetallicRoughness\"] == plain,",
+   "replace": "&& slot[\"pbrMetallicRoughness\"][\"metallicFactor\"] == plain[\"metallicFactor\"],",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "a_glb_that_says_more"
+   ],
+   "fails": [
+    "a_glb_that_says_more_than_the_cooker_does_is_refused"
+   ]
+  },
+  {
+   "id": "asset-budget-by-body",
+   "issue": 209,
+   "why": "The tracer counts a body once, however many nodes show it.",
+   "file": "crates/optics/src/scene.rs",
+   "find": "            *all += more;",
+   "replace": "            *all = more;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "a_scene_has_as_many"
+   ],
+   "fails": [
+    "a_scene_has_as_many_assets_vertices_and_triangles_as_a_page_admits"
+   ]
+  },
+  {
+   "id": "asset-instances-in-the-tracer",
+   "issue": 209,
+   "why": "The tracer takes instances of an asset, which a page refuses.",
+   "file": "crates/optics/src/scene.rs",
+   "find": "node.get(\"instances\").is_none(),",
+   "replace": "true,",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "scene_parity",
+    "optics_gives"
+   ],
+   "fails": [
+    "optics_gives_the_documented_verdict_for_every_shared_document"
+   ]
+  },
+  {
+   "id": "asset-textured-without-coordinates-in-the-tracer",
+   "issue": 209,
+   "why": "The tracer wraps a texture around an asset that has no coordinates.",
+   "file": "crates/optics/src/scene.rs",
+   "find": "asset.uvs || !used.textured || used.triplanar,",
+   "replace": "true,",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "scene_parity",
+    "optics_gives"
+   ],
+   "fails": [
+    "optics_gives_the_documented_verdict_for_every_shared_document"
+   ]
+  },
+  {
+   "id": "asset-textured-without-coordinates-on-a-page",
+   "issue": 209,
+   "why": "A page wraps a texture around an asset that has no coordinates.",
+   "file": "web/src/scene-schema.js",
+   "find": "!material||metadata.uvs||material.mapping==='triplanar'||!textureSlots(material).length,\n        'node.material'",
+   "replace": "true,\n        'node.material'",
+   "tests": [
+    "test/scene-parity.test.mjs"
+   ],
+   "fails": [
+    "every parity document gets the expected verdict from the web validator"
+   ]
+  },
+  {
+   "id": "asset-colours-that-are-not-there",
+   "issue": 209,
+   "why": "A page looks for colours that an asset has not.",
+   "file": "web/src/scene-schema.js",
+   "find": "!material?.vertexColors||metadata.colors",
+   "replace": "true",
+   "tests": [
+    "test/scene-parity.test.mjs"
+   ],
+   "fails": [
+    "every parity document gets the expected verdict from the web validator"
+   ]
+  },
+  {
+   "id": "asset-coordinates-of-one-slot",
+   "issue": 209,
+   "why": "An asset is said to have the coordinates that one of its slots has.",
+   "file": "web/src/asset-catalog.js",
+   "find": "uvs&&=p.uvs;",
+   "replace": "uvs=p.uvs;",
+   "tests": [
+    "test/asset-alike.test.mjs"
+   ],
+   "fails": [
+    "a catalogue says what an asset can wear, and whether it ever moves by itself"
+   ]
+  },
+  {
+   "id": "asset-worn-slot-by-slot",
+   "issue": 209,
+   "why": "A body that takes one material stays in as many pieces as it had slots.",
+   "file": "web/src/scene-assets.js",
+   "find": "if(meshes.length>1&&meshes.every(stays)){",
+   "replace": "if(false){",
+   "tests": [
+    "test/asset-alike.test.mjs"
+   ],
+   "fails": [
+    "a node has its asset wear its material; without one it wears what its own file says",
+    "what an asset wore is released as it takes a material that is not its own, which it never disposes of"
+   ]
+  },
+  {
+   "id": "asset-inside-out-in-a-mirror",
+   "issue": 209,
+   "why": "What a node has in a mirror is inside out once it is of one piece.",
+   "file": "web/src/scene-assets.js",
+   "find": ".determinant()<0;",
+   "replace": ".determinant()<-1e9;",
+   "tests": [
+    "test/asset-alike.test.mjs"
+   ],
+   "fails": [
+    "several meshes are one where their nodes have them, and look out as before"
+   ]
+  },
+  {
+   "id": "asset-normals-that-stay-behind",
+   "issue": 209,
+   "why": "The normals of a part do not turn with it.",
+   "file": "web/src/scene-assets.js",
+   "find": "v.applyMatrix3(covector).normalize();",
+   "replace": "v.normalize();",
+   "tests": [
+    "test/asset-alike.test.mjs"
+   ],
+   "fails": [
+    "several meshes are one where their nodes have them, and look out as before"
+   ]
+  },
+  {
+   "id": "asset-materials-of-another-scene",
+   "issue": 209,
+   "why": "Two scenes of one prepared catalogue share the materials of its assets.",
+   "file": "web/src/scene-assets.js",
+   "find": "own.set(material,material.clone());return own.get(material);",
+   "replace": "own.set(material,material);return own.get(material);",
+   "tests": [
+    "test/asset-alike.test.mjs"
+   ],
+   "fails": [
+    "a catalogue that is prepared is decoded once, and what is built of it leaves that to it"
+   ]
+  },
+  {
+   "id": "asset-geometry-that-goes-with-a-scene",
+   "issue": 209,
+   "why": "A scene that ends takes away the geometry that others show.",
+   "file": "web/src/asset-scene-resources.js",
+   "find": "if(item&&!lent.has(item))disposables.add(item);",
+   "replace": "if(item)disposables.add(item);",
+   "tests": [
+    "test/asset-alike.test.mjs"
+   ],
+   "fails": [
+    "a catalogue that is prepared is decoded once, and what is built of it leaves that to it"
+   ]
+  },
+  {
+   "id": "asset-that-leaves-what-it-wore",
+   "issue": 209,
+   "why": "What an asset wore stays on the graphics processor once it wears something else.",
+   "file": "web/src/asset-scene-resources.js",
+   "find": "  release([root],new Set());\n  lent.add(material);",
+   "replace": "  lent.add(material);",
+   "tests": [
+    "test/asset-alike.test.mjs"
+   ],
+   "fails": [
+    "what an asset wore is released as it takes a material that is not its own, which it never disposes of"
+   ]
+  },
+  {
+   "id": "asset-that-disposes-of-what-it-was-lent",
+   "issue": 209,
+   "why": "An asset that ends takes the material of its document with it.",
+   "file": "web/src/asset-scene-resources.js",
+   "find": "  lent.add(material);\n",
+   "replace": "",
+   "tests": [
+    "test/asset-alike.test.mjs"
+   ],
+   "fails": [
+    "what an asset wore is released as it takes a material that is not its own, which it never disposes of"
+   ]
+  },
+  {
+   "id": "asset-revision-that-the-document-refuses",
+   "issue": 209,
+   "why": "A revision without coordinates is staged for a node whose material needs them.",
+   "file": "web/presentation/asset-revisions.js",
+   "find": "if (changes.length && isAssetCatalog(nextCatalog)) validateSceneV2(scene, {assetCatalog: nextCatalog});",
+   "replace": "",
+   "tests": [
+    "test/asset-alike.test.mjs"
+   ],
+   "fails": [
+    "a revision wears what its node does, under the same lamp and with the rim around it"
+   ]
+  },
+  {
+   "id": "asset-that-no-ray-meets",
+   "issue": 209,
+   "why": "A mirror shows nothing of an asset.",
+   "file": "web/src/rays-scene.js",
+   "find": "drawn = () => assets.flatMap(node => meshesOf(objects.get(node.id)).map(mesh => [node, mesh]));",
+   "replace": "drawn = () => [];",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "blink",
+    "--only=asset-seen",
+    "--ways=traced"
+   ],
+   "fails": [
+    "{\"frame\":\"asset-seen\""
+   ]
+  },
+  {
+   "id": "asset-clear-as-three-has-it",
+   "issue": 209,
+   "why": "The light that goes through a clear asset is not followed.",
+   "file": "web/src/scene-v2.js",
+   "find": "const clear=source.nodes.flatMap(node=>meshesOf(built.objects.get(node.id))).filter(mesh=>mesh.material.transmission>0);",
+   "replace": "const clear=source.nodes.map(node=>built.objects.get(node.id)).filter(mesh=>mesh?.isMesh&&mesh.material.transmission>0);",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "blink",
+    "--only=asset-inlined",
+    "--ways=screen"
+   ],
+   "fails": [
+    "asset-inlined, followed"
+   ]
+  },
+  {
+   "id": "asset-veil-that-is-not-one",
+   "issue": 209,
+   "why": "An effect is drawn before the veil of an asset, whatever stands before the other.",
+   "file": "web/src/scene-effects.js",
+   "find": "[...objects.values()].flatMap(meshesOf).filter(",
+   "replace": "[...objects.values()].filter(",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "blink",
+    "--only=asset-rims",
+    "--ways=screen"
+   ],
+   "fails": [
+    "{\"frame\":\"asset-rims\""
+   ]
+  },
+  {
+   "id": "asset-rim-around-its-first-slot",
+   "issue": 209,
+   "why": "A rim goes round the first slot of an asset.",
+   "file": "web/src/scene-assets.js",
+   "find": "return meshes.length===1||!meshes.every(stays)?",
+   "replace": "return true?",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "blink",
+    "--only=asset-rims",
+    "--ways=traced"
+   ],
+   "fails": [
+    "{\"frame\":\"asset-rims"
+   ]
+  },
+  {
+   "id": "gathered-light-of-the-first-day",
+   "issue": 209,
+   "why": "What comes into a scene later is in the shadow of its glass, which gathers nothing there.",
+   "file": "web/src/caustics.js",
+   "find": "last=now;dress();",
+   "replace": "last=now;",
+   "tests": [
+    "test/clear-bodies.test.mjs"
+   ],
+   "fails": [
+    "what comes into a scene later is lit by what glass gathers too, once, and has its own program back when it leaves"
+   ]
+  },
+  {
+   "id": "gathered-light-that-goes-away-with-it",
+   "issue": 209,
+   "why": "A material keeps the light that glass gathers in a scene that it left.",
+   "file": "web/src/caustics.js",
+   "find": "if(!worn.has(material)){undress(material,own);dressed.delete(material);}",
+   "replace": ";",
+   "tests": [
+    "test/clear-bodies.test.mjs"
+   ],
+   "fails": [
+    "what comes into a scene later is lit by what glass gathers too, once, and has its own program back when it leaves"
+   ]
+  },
+  {
+   "id": "shadows-looked-for-twice",
+   "issue": 209,
+   "why": "A material that glass lights looks for its shadows twice once a revision wears it, and its program is refused.",
+   "file": "web/src/shade.js",
+   "find": "if (shaded.has(material) || !material",
+   "replace": "if (!material",
+   "tests": [
+    "test/clear-bodies.test.mjs"
+   ],
+   "fails": [
+    "what comes into a scene later is lit by what glass gathers too, once, and has its own program back when it leaves"
+   ]
+  },
+  {
+   "id": "asset-revision-under-shadows-of-three",
+   "issue": 209,
+   "why": "A revision looks its shadows up as Three does, and not as its scene.",
+   "file": "web/src/scene-v2.js",
+   "find": "if(shade)castShadows(root,...shade);",
+   "replace": "",
+   "tests": [
+    "test/asset-alike.test.mjs"
+   ],
+   "fails": [
+    "a revision wears what its node does, under the same lamp and with the rim around it"
+   ]
+  },
+  {
+   "id": "asset-revision-without-its-rim",
+   "issue": 209,
+   "why": "A rim stays around what a node no longer shows.",
+   "file": "web/src/scene-v2.js",
+   "find": "effects?.rehost(visual);",
+   "replace": "",
+   "tests": [
+    "test/asset-alike.test.mjs"
+   ],
+   "fails": [
+    "a revision wears what its node does, under the same lamp and with the rim around it"
+   ]
+  },
+  {
+   "id": "asset-revision-that-no-ray-meets",
+   "issue": 209,
+   "why": "Rays go on meeting what a node no longer shows.",
+   "file": "web/src/rays-scene.js",
+   "find": "now.every(([, mesh], k) => mesh === shows[k][1])",
+   "replace": "true",
+   "tests": [
+    "test/asset-alike.test.mjs"
+   ],
+   "fails": [
+    "a revision wears what its node does, under the same lamp and with the rim around it"
+   ]
+  },
+  {
+   "id": "edge-cut-twice",
+   "issue": 209,
+   "why": "Two faces that share an edge each have a middle of their own for it: the surface comes apart.",
+   "file": "crates/mesh-edit/src/lib.rs",
+   "find": "            let [ab, bc, ca] = [ids[&key(a, b)], ids[&key(b, c)], ids[&key(c, a)]];",
+   "replace": "            let [ab, bc, ca] = [ids[&key(a, b)], ids[&key(b, c)], ids[&key(c, a)]].map(|id| {\n                out.positions.push(out.positions[id as usize]);\n                out.positions.len() as u32 - 1\n            });",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-mesh-edit",
+    "--test",
+    "editing"
+   ],
+   "fails": [
+    "shared_geometric_midpoint_keeps_both_uv_charts"
+   ]
+  },
+  {
+   "id": "sharp-edge-smoothed",
+   "issue": 209,
+   "why": "An edge that was declared sharp is smoothed as any other.",
+   "file": "crates/mesh-edit/src/lib.rs",
+   "find": "(Scheme::Loop, Some(d)) if !self.sharp.contains(&(a, b)) => {",
+   "replace": "(Scheme::Loop, Some(d)) => {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-mesh-edit",
+    "--test",
+    "loop"
+   ],
+   "fails": [
+    "boundary_crease_corner_and_two_stage_reentry"
+   ]
+  },
+  {
+   "id": "cut-refused-once-it-is-made",
+   "issue": 209,
+   "why": "A cut that goes beyond the budget is made level by level until it does.",
+   "file": "crates/mesh-edit/src/lib.rs",
+   "find": "        faces = faces.checked_mul(4).ok_or(Error::Budget)?;\n        budget(vertices, faces, limits)?;",
+   "replace": "        faces = faces.checked_mul(4).ok_or(Error::Budget)?;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-mesh-edit",
+    "--test",
+    "allocation"
+   ],
+   "fails": [
+    "what_is_beyond_the_budget_is_refused_before_its_memory_is_asked_for"
+   ]
+  },
+  {
+   "id": "smooth-cut-refused-once-it-is-made",
+   "issue": 209,
+   "why": "The same for the smooth cut of polygons, whose last level alone is too much.",
+   "file": "crates/mesh-edit/src/poly/surface.rs",
+   "find": "    for niveau in 1..=niveaux {\n",
+   "replace": "    for niveau in 1..=niveaux.min(2) {\n",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-mesh-edit",
+    "--test",
+    "allocation"
+   ],
+   "fails": [
+    "what_is_beyond_the_budget_is_refused_before_its_memory_is_asked_for"
+   ]
+  },
+  {
+   "id": "stroke-on-some-levels",
+   "issue": 209,
+   "why": "A stroke that is refused on the finest level stays on the others.",
+   "file": "web/authoring/sculpt.js",
+   "find": "for (const document of documents) next.push({...document, positions: (await run([stroke], bare(document))).mesh.positions});",
+   "replace": "for (const [k, document] of documents.entries()) next.push(documents[k] = {...document, positions: (await run([stroke], bare(document))).mesh.positions});",
+   "tests": [
+    "test/sculpt.test.mjs"
+   ],
+   "fails": [
+    "a stroke is made on every level or on none"
+   ]
+  },
+  {
+   "id": "undo-that-keeps-the-points",
+   "issue": 209,
+   "why": "A stroke is taken off the list, and the figure stays as it made it.",
+   "file": "web/authoring/sculpt.js",
+   "find": "documents.map((document, k) => ({...document, positions: before[k]}))",
+   "replace": "documents",
+   "tests": [
+    "test/sculpt.test.mjs"
+   ],
+   "fails": [
+    "a stroke that is taken back leaves the bytes of before, made again those of after, however far one goes"
+   ]
+  },
+  {
+   "id": "undo-that-makes-it-again",
+   "issue": 209,
+   "why": "Beyond what is held, a stroke that is taken back is made again with the others.",
+   "file": "web/authoring/sculpt.js",
+   "find": "await whole(past.slice(0, -1).map(({stroke}) => stroke))",
+   "replace": "await whole(past.map(({stroke}) => stroke))",
+   "tests": [
+    "test/sculpt.test.mjs"
+   ],
+   "fails": [
+    "a stroke that is taken back leaves the bytes of before, made again those of after, however far one goes"
+   ]
+  },
+  {
+   "id": "redo-over-another-stroke",
+   "issue": 209,
+   "why": "A stroke that was taken back can be made again after another one took its place.",
+   "file": "web/authoring/sculpt.js",
+   "find": "await make(strokeOf(value)); future = []; }",
+   "replace": "await make(strokeOf(value)); }",
+   "tests": [
+    "test/sculpt.test.mjs"
+   ],
+   "fails": [
+    "a stroke that is taken back leaves the bytes of before, made again those of after, however far one goes"
+   ]
+  },
+  {
+   "id": "journal-of-any-source",
+   "issue": 209,
+   "why": "A journal is made again on a figure that is not its own.",
+   "file": "web/authoring/sculpt.js",
+   "find": "    if (journal.source !== first) fail('this journal is of another source');\n",
+   "replace": "",
+   "tests": [
+    "test/sculpt.test.mjs"
+   ],
+   "fails": [
+    "a journal makes the same figure again, at any level, from the same source and no other"
+   ]
+  },
+  {
+   "id": "journal-of-one-request",
+   "issue": 209,
+   "why": "What does not fit one request of the editor is left out of a figure that is made again.",
+   "file": "web/authoring/sculpt.js",
+   "find": "at < ops.length; at += STACK",
+   "replace": "at < STACK; at += STACK",
+   "tests": [
+    "test/sculpt.test.mjs"
+   ],
+   "fails": [
+    "a journal makes the same figure again, at any level, from the same source and no other"
+   ]
+  },
+  {
+   "id": "sculpt-without-its-sharp-edges",
+   "issue": 209,
+   "why": "The edges that stay sharp are not told to the editor.",
+   "file": "web/authoring/sculpt.js",
+   "find": "sharp_edges: creases.map(([a, b]) => [a, b, 255])",
+   "replace": "sharp_edges: []",
+   "tests": [
+    "test/sculpt.test.mjs"
+   ],
+   "fails": [
+    "a journal makes the same figure again, at any level, from the same source and no other"
+   ]
+  },
+  {
+   "id": "two-strokes-at-once",
+   "issue": 209,
+   "why": "A second stroke is made on what the first has not finished.",
+   "file": "web/authoring/sculpt.js",
+   "find": "    if (busy) fail('a stroke is under way');\n",
+   "replace": "",
+   "tests": [
+    "test/sculpt.test.mjs"
+   ],
+   "fails": [
+    "one thing at a time, and nothing that is not a stroke"
+   ]
+  },
+  {
+   "id": "load-cells-that-stay",
+   "issue": 178,
+   "why": "The cells of a country outlive it.",
+   "file": "web/examples/load-budget/loads.mjs",
+   "find": "streams.close(); world.dispose();",
+   "replace": "world.dispose();",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "each axis multiplies one thing, opens the same each time and leaves nothing"
+   ]
+  },
+  {
+   "id": "load-worlds-that-stay",
+   "issue": 178,
+   "why": "Of several worlds at a time, one is closed.",
+   "file": "web/examples/load-budget/loads.mjs",
+   "find": "for (const one of worlds) one.dispose();",
+   "replace": "worlds[0].dispose();",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "each axis multiplies one thing, opens the same each time and leaves nothing"
+   ]
+  },
+  {
+   "id": "load-worlds-all-alike",
+   "issue": 178,
+   "why": "Several worlds are one, several times.",
+   "file": "web/examples/load-budget/loads.mjs",
+   "find": "loadCorpus(1, 0x10ad + k)",
+   "replace": "loadCorpus(1)",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "each axis multiplies one thing, opens the same each time and leaves nothing"
+   ]
+  },
+  {
+   "id": "budget-start-in-the-steady-state",
+   "issue": 178,
+   "why": "What a runtime takes to compile counts among what a load goes on costing.",
+   "file": "web/examples/load-budget/measure.mjs",
+   "find": "const steady=samples.slice(warmup)",
+   "replace": "const steady=samples",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "what a runtime takes to compile is told apart from what it goes on costing"
+   ]
+  },
+  {
+   "id": "budget-load-left-open",
+   "issue": 178,
+   "why": "A load that is measured is not closed.",
+   "file": "web/examples/load-budget/measure.mjs",
+   "find": "  }finally{await load.dispose();}",
+   "replace": "  }finally{}",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "what a runtime takes to compile is told apart from what it goes on costing"
+   ]
+  },
+  {
+   "id": "budget-missing-is-within",
+   "issue": 178,
+   "why": "What was not measured passes.",
+   "file": "web/examples/load-budget/measure.mjs",
+   "find": "typeof value!=='number'?'not-measured'",
+   "replace": "typeof value!=='number'?'within'",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "a profile fails on one limit, and claims nothing that it has not measured or on another machine"
+   ]
+  },
+  {
+   "id": "budget-passes-anywhere",
+   "issue": 178,
+   "why": "A budget is passed on a machine that its profile does not name.",
+   "file": "web/examples/load-budget/measure.mjs",
+   "find": "missing.length||matches!==true?'unqualified'",
+   "replace": "missing.length?'unqualified'",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "a profile fails on one limit, and claims nothing that it has not measured or on another machine"
+   ]
+  },
+  {
+   "id": "budget-exceeded-elsewhere",
+   "issue": 178,
+   "why": "A limit that is exceeded on another machine is not a failure.",
+   "file": "web/examples/load-budget/measure.mjs",
+   "find": "verdict:exceeded.length||invalid.length?'fail'",
+   "replace": "verdict:(exceeded.length||invalid.length)&&matches?'fail'",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "a profile fails on one limit, and claims nothing that it has not measured or on another machine"
+   ]
+  },
+  {
+   "id": "budget-growth-of-the-first-times",
+   "issue": 178,
+   "why": "What is filled once, the first times, is told as what every cycle leaves.",
+   "file": "web/examples/load-budget/measure.mjs",
+   "find": "const half=readings.slice(Math.floor(readings.length/2))",
+   "replace": "const half=readings",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "a profile fails on one limit, and claims nothing that it has not measured or on another machine"
+   ]
+  },
+  {
+   "id": "more-ticks-in-a-frame",
+   "issue": 178,
+   "why": "A page that was asleep, or is asked too much, runs more ticks in a frame than the engine says it does.",
+   "file": "web/src/motion.js",
+   "find": "const MAX_STEPS = 5;",
+   "replace": "const MAX_STEPS = 8;",
+   "command": [
+    "node",
+    "scripts/load-profiles.mjs",
+    "web",
+    "blink",
+    "--profile=web-ci",
+    "--axis=none",
+    "--elsewhere"
+   ],
+   "fails": [
+    "trouble.sleep.first 8 > 5"
+   ]
+  },
+  {
+   "id": "zone-reach-of-a-capsule-is-its-radius",
+   "issue": 178,
+   "why": "A capsule reaches a zone by its radius alone: one that lies towards it goes in unseen.",
+   "file": "web/src/rigid-admission.js",
+   "find": "if(shape.kind==='capsule')return shape.radius+shape.halfHeight;",
+   "replace": "if(shape.kind==='capsule')return shape.radius;",
+   "tests": [
+    "test/sensors.test.mjs"
+   ],
+   "fails": [
+    "nobody asks about what is out of reach of a zone, and all that touches one is told, however it is turned"
+   ]
+  },
+  {
+   "id": "zone-reach-forgets-where-a-part-is",
+   "issue": 178,
+   "why": "A body reaches a zone as if its parts were all in its middle.",
+   "file": "web/src/rigid-admission.js",
+   "find": "Math.max(most,Math.hypot(...(part.position??[0,0,0]))+enclosingRadius(part.shape))",
+   "replace": "Math.max(most,enclosingRadius(part.shape))",
+   "tests": [
+    "test/sensors.test.mjs"
+   ],
+   "fails": [
+    "nobody asks about what is out of reach of a zone, and all that touches one is told, however it is turned"
+   ]
+  },
+  {
+   "id": "zone-asks-about-everybody",
+   "issue": 178,
+   "why": "Every zone asks the backend about every body, at every tick.",
+   "file": "web/src/world.js",
+   "find": ">pair.reach**2)return false;",
+   "replace": ">Infinity)return false;",
+   "tests": [
+    "test/sensors.test.mjs"
+   ],
+   "fails": [
+    "nobody asks about what is out of reach of a zone, and all that touches one is told, however it is turned"
+   ]
+  },
+  {
+   "id": "zone-looks-where-a-body-was",
+   "issue": 178,
+   "why": "Where a body is, for a zone, is read once for all.",
+   "file": "web/src/world.js",
+   "find": "if(at.look!==look){body.translation(at);at.look=look;}",
+   "replace": "if(!at.look){body.translation(at);at.look=look;}",
+   "tests": [
+    "test/sensors.test.mjs"
+   ],
+   "fails": [
+    "sensor is traversable and reports only matched committed overlaps, with exact journal and replay"
+   ]
+  },
+  {
+   "id": "backend-size-kept",
+   "issue": 178,
+   "why": "The backend keeps the vector of each new size of a box.",
+   "file": "web/src/physics.js",
+   "find": "coSetHalfExtents(collider.handle,raw);}finally{raw.free();}",
+   "replace": "coSetHalfExtents(collider.handle,raw);}finally{}",
+   "tests": [
+    "test/backend-objects.test.mjs"
+   ],
+   "fails": [
+    "whatever is asked of the physics backend is given back: ticks, questions, sizes, states restored fifteen hundred times"
+   ]
+  },
+  {
+   "id": "backend-every-vector-watched",
+   "issue": 178,
+   "why": "The garbage collector is told of every vector that goes to the backend.",
+   "file": "web/src/unwatched.js",
+   "find": "SMALL.test(String(release))?unwatched:new Registry(release)",
+   "replace": "new Registry(release)",
+   "tests": [
+    "test/backend-objects.test.mjs"
+   ],
+   "fails": [
+    "what is made at every tick is not told to the garbage collector; what holds a world is; the page keeps its own registry"
+   ]
+  },
+  {
+   "id": "backend-registry-not-given-back",
+   "issue": 178,
+   "why": "The page is left with the registry that watches nothing small.",
+   "file": "web/src/physics.js",
+   "find": "\nwatchAgain();\n",
+   "replace": "\n",
+   "tests": [
+    "test/backend-objects.test.mjs"
+   ],
+   "fails": [
+    "what is made at every tick is not told to the garbage collector; what holds a world is; the page keeps its own registry"
+   ]
+  },
+  {
+   "id": "actor-closest-point-of-another-height",
+   "issue": 178,
+   "why": "An actor takes the closest point to a place for that of the place above it.",
+   "file": "web/src/actor-motion.js",
+   "find": "if(Object.is(one.y,y)&&Object.is(one.x,x)&&Object.is(one.z,z))return one;",
+   "replace": "if(Object.is(one.x,x)&&Object.is(one.z,z))return one;",
+   "tests": [
+    "test/actor-locomotion.test.mjs"
+   ],
+   "fails": [
+    "slopes: held to 45°, climbed to 60°, and only what stops a walk is reported as blocked"
+   ]
+  },
+  {
+   "id": "actor-asks-again",
+   "issue": 178,
+   "why": "An actor asks the backend about the same place each time that it looks from there.",
+   "file": "web/src/actor-motion.js",
+   "find": "  asked.push(one);\n",
+   "replace": "",
+   "tests": [
+    "test/actor-locomotion.test.mjs"
+   ],
+   "fails": [
+    "while it looks for its way an actor asks the backend about a place once, whatever stands around it"
+   ]
+  },
+  {
+   "id": "actors-seen-where-they-were-born",
+   "issue": 178,
+   "why": "Where the others are is read once for all, not once a tick.",
+   "file": "web/src/physics.js",
+   "find": "petPlaces(){return Array.from(this.pets,([id,pet])=>({id,pet,at:pet.body.translation()}));}",
+   "replace": "petPlaces(){return this.seen??=Array.from(this.pets,([id,pet])=>({id,pet,at:pet.body.translation()}));}",
+   "tests": [
+    "test/actor-locomotion.test.mjs"
+   ],
+   "fails": [
+    "an actor that has left the place where it was born is met where it is now, and not where it was"
+   ]
+  },
+  {
+   "id": "clock-loses-what-is-left",
+   "issue": 15,
+   "why": "What is left of a frame is lost instead of being kept for the next.",
+   "file": "web/src/motion.js",
+   "find": "  const remainder = Math.max(0, total - steps * MOTION_STEP);",
+   "replace": "  const remainder = 0;",
+   "tests": [
+    "test/simulation.test.mjs"
+   ],
+   "fails": [
+    "fixed simulation ticks and interpolated poses are different responsibilities"
+   ]
+  },
+  {
+   "id": "decision-out-of-date-taken",
+   "issue": 15,
+   "why": "An answer that comes after its time is taken as if it were fresh.",
+   "file": "web/src/decision-scheduler.js",
+   "find": "if(initial&&world.tick-row.observation.tick>maxAgeTicks)return 'expired';",
+   "replace": "",
+   "tests": [
+    "test/decisions.test.mjs"
+   ],
+   "fails": [
+    "stale, overridden, target-changed and duplicate decisions do not issue commands"
+   ]
+  },
+  {
+   "id": "trial-both-arms-treated",
+   "issue": 15,
+   "why": "The control of a paired experiment is given the treatment.",
+   "file": "web/src/lab.js",
+   "find": "runTrial({...config,seed,observe:control},{capture,signal})",
+   "replace": "runTrial({...config,seed,observe:treatment},{capture,signal})",
+   "tests": [
+    "test/lab.test.mjs"
+   ],
+   "fails": [
+    "seed-paired experiment changes only the supplied sensor and records matched replay"
+   ]
+  },
+  {
+   "id": "simulation-without-the-tick-before",
+   "issue": 15,
+   "why": "Between two ticks a scene shows the later one.",
+   "file": "web/src/simulation.js",
+   "find": "t.prior=t.current;t.current=pose;",
+   "replace": "t.prior=pose;t.current=pose;",
+   "tests": [
+    "test/simulation.test.mjs"
+   ],
+   "fails": [
+    "fixed simulation ticks and interpolated poses are different responsibilities"
+   ]
+  },
+  {
+   "id": "grip-of-any-strength",
+   "issue": 15,
+   "why": "What is carried is pulled with any force.",
+   "file": "web/src/grip.js",
+   "find": "norm?spring.maxForce/norm:1",
+   "replace": "1",
+   "tests": [
+    "test/grip.test.mjs"
+   ],
+   "fails": [
+    "off-centre grip caps the combined force and moment without changing the lever"
+   ]
+  },
+  {
+   "id": "motor-of-any-torque",
+   "issue": 14,
+   "why": "A motor gives whatever torque its law asks, beyond its own.",
+   "file": "web/src/world.js",
+   "find": "torque=Math.max(-maxForce,Math.min(maxForce,law));",
+   "replace": "torque=law;",
+   "tests": [
+    "test/world-hinge-motor.test.mjs"
+   ],
+   "fails": [
+    "a velocity motor follows its stated law: implicit ramp, torque cap, both directions and axes"
+   ]
+  },
+  {
+   "id": "drag-that-pushes",
+   "issue": 14,
+   "why": "The drag of a fluid pushes a body the way it goes.",
+   "file": "web/src/prescribed-fluid.js",
+   "find": "scale(relativeVelocity,-dragMagnitude/speed)",
+   "replace": "scale(relativeVelocity,dragMagnitude/speed)",
+   "tests": [
+    "test/prescribed-fluid.test.mjs"
+   ],
+   "fails": [
+    "drag responds to point velocity, current and submerged fraction; cap bounds magnitude"
+   ]
+  },
+  {
+   "id": "projection-of-half-a-gradient",
+   "issue": 14,
+   "why": "The projection takes half of the gradient of pressure from a velocity.",
+   "file": "src/fluid3d.rs",
+   "find": "input[self.face_index(axis, pos)] - (p[c] - p[prev]) / self.h;",
+   "replace": "input[self.face_index(axis, pos)] - 0.5 * (p[c] - p[prev]) / self.h;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--locked",
+    "-p",
+    "this-3d",
+    "--test",
+    "fluid3d_projection"
+   ],
+   "fails": [
+    "periodic_projection_reduces_divergence_and_preserves_mean_momentum"
+   ]
+  },
+  {
+   "id": "beam-without-its-own-weight",
+   "issue": 14,
+   "why": "A beam is loaded by what stands on it and not by its own weight.",
+   "file": "src/structures.rs",
+   "find": "let moment = (weight / 8.0 + midspan_load.0 / 4.0) * beam.span_m;",
+   "replace": "let moment = (0.0 * weight + midspan_load.0 / 4.0) * beam.span_m;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--locked",
+    "-p",
+    "this-3d",
+    "--test",
+    "structures"
+   ],
+   "fails": [
+    "bending_includes_self_weight_and_midspan_force"
+   ]
+  },
+  {
+   "id": "school-that-one-half-hears",
+   "issue": 14,
+   "why": "Of two that swim together one alone follows the other.",
+   "file": "web/src/school.js",
+   "find": "a.relative[k]+=response;b.relative[k]-=response;",
+   "replace": "a.relative[k]+=response;",
+   "tests": [
+    "test/school.test.mjs"
+   ],
+   "fails": [
+    "pairs separate, cohere and match velocities in 3D, ignoring distant neighbours"
+   ]
+  },
+  {
+   "id": "terrain-coarse-tile-unsewn",
+   "issue": 15,
+   "why": "A coarse tile leaves out the points of its border that a fine neighbour has.",
+   "file": "crates/world/src/terrain_lod.rs",
+   "find": "                if x == 0 {\n                    push(point(x, z + 1));\n                }\n",
+   "replace": "",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--locked",
+    "-p",
+    "this-3d-world",
+    "--test",
+    "terrain_lod"
+   ],
+   "fails": [
+    "sewn_coarse_indices_are_manifold_and_preserve_every_fine_boundary_edge"
+   ]
+  },
+  {
+   "id": "replacement-late-candidate-kept",
+   "issue": 15,
+   "why": "A candidate that comes too late is refused and never released.",
+   "file": "web/support/staged-replacement.js",
+   "find": "}catch(error){stage.candidate.dispose();throw error;}",
+   "replace": "}catch(error){throw error;}",
+   "tests": [
+    "test/terrain-replacement.test.mjs"
+   ],
+   "fails": [
+    "pending rollback and stale commit dispose candidate only, exactly once"
+   ]
+  },
+  {
+   "id": "catalog-takes-any-bytes",
+   "issue": 6,
+   "why": "An asset is admitted whatever its bytes are, under the digest that was approved.",
+   "file": "web/src/asset-catalog.js",
+   "find": "    if(actual!==sha256)fail('asset hash mismatch');\n",
+   "replace": "",
+   "tests": [
+    "test/assets.test.mjs"
+   ],
+   "fails": [
+    "rejects a wrong digest before deep parsing but applies byte budgets before hashing"
+   ]
+  },
+  {
+   "id": "lod-without-its-band",
+   "issue": 6,
+   "why": "A level of detail is left at the very distance where it was taken: it flickers there.",
+   "file": "web/src/asset-lod.js",
+   "find": "distance<rows[next].from-hysteresis",
+   "replace": "distance<rows[next].from",
+   "tests": [
+    "test/asset-lod.test.mjs"
+   ],
+   "fails": [
+    "view LOD uses a hysteresis band and never changes identity or world transform"
+   ]
+  },
+  {
+   "id": "cinematic-event-told-twice",
+   "issue": 15,
+   "why": "What happens at the end of a window is told again at the start of the next.",
+   "file": "web/src/cinematic.js",
+   "find": "if ((event.at > t0 ||",
+   "replace": "if ((event.at >= t0 ||",
+   "tests": [
+    "test/cinematic-sequencer.test.mjs"
+   ],
+   "fails": [
+    "eventsBetween is half-open on the left and ordered by time, track, then position"
+   ]
+  },
+  {
+   "id": "refused-batch-lets-one-leave",
+   "issue": 165,
+   "why": "Nobody is born of a refused batch, and who was to leave leaves.",
+   "file": "crates/native-world/src/lib.rs",
+   "find": "(Vec::new(), origin, Vec::new())",
+   "replace": "(Vec::new(), origin, despawns)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--locked",
+    "-p",
+    "this-3d-native-world",
+    "--test",
+    "one_scene"
+   ],
+   "fails": [
+    "a_batch_that_is_refused_leaves_nothing_behind"
+   ]
+  },
+  {
+   "id": "refused-batch-moves-the-frame",
+   "issue": 165,
+   "why": "A refused batch still puts the frame of the world elsewhere.",
+   "file": "crates/native-world/src/lib.rs",
+   "find": "(Vec::new(), origin, Vec::new())",
+   "replace": "(Vec::new(), frame, Vec::new())",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--locked",
+    "-p",
+    "this-3d-native-world",
+    "--test",
+    "one_scene"
+   ],
+   "fails": [
+    "a_batch_that_is_refused_leaves_nothing_behind"
+   ]
+  },
+  {
+   "id": "refused-batch-not-told",
+   "issue": 165,
+   "why": "A tick of which nothing came is not told from the others.",
+   "file": "crates/native-world/src/lib.rs",
+   "find": "let refused = admitted.is_err() && told;",
+   "replace": "let refused = false && admitted.is_err() && told;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--locked",
+    "-p",
+    "this-3d-native-world",
+    "--test",
+    "one_scene"
+   ],
+   "fails": [
+    "a_batch_that_is_refused_leaves_nothing_behind"
+   ]
+  },
+  {
+   "id": "refused-batch-of-one-name-taken",
+   "issue": 165,
+   "why": "Two births, or two departures, of one name in a tick are taken.",
+   "file": "crates/native-world/src/host.rs",
+   "find": "if names_twice(self.spawns, self.despawns) || !self.retired.iter().all(known) {",
+   "replace": "if !self.retired.iter().all(known) {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--locked",
+    "-p",
+    "this-3d-native-world",
+    "--test",
+    "one_scene"
+   ],
+   "fails": [
+    "a_batch_that_is_refused_leaves_nothing_behind"
+   ]
+  },
+  {
+   "id": "refused-batch-of-any-size-taken",
+   "issue": 165,
+   "why": "As many are born in a tick as are asked for.",
+   "file": "crates/native-world/src/lib.rs",
+   "find": "let crowded = order.spawns.len() > host::MAX_BIRTHS;",
+   "replace": "let crowded = false;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--locked",
+    "-p",
+    "this-3d-native-world",
+    "--test",
+    "one_scene"
+   ],
+   "fails": [
+    "a_batch_that_is_refused_leaves_nothing_behind"
+   ]
+  },
+  {
+   "id": "whole-scene-that-nobody-admitted",
+   "issue": 165,
+   "why": "A scene that whoever draws it refuses is run all the same.",
+   "file": "crates/native-world/src/lib.rs",
+   "find": "    admit(&scene.to_string()).map_err(invalid)?;\n",
+   "replace": "    let _ = (admit, &scene);\n",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--locked",
+    "-p",
+    "this-3d-native-world",
+    "--test",
+    "one_scene"
+   ],
+   "fails": [
+    "a_scene_is_read_whole_only_when_somebody_admits_it"
+   ]
+  },
+  {
+   "id": "whole-scene-with-parts-for-roots",
+   "issue": 165,
+   "why": "What hangs from a body is taken for a place of its own.",
+   "file": "crates/native-world/src/lib.rs",
+   "find": "let roots = nodes.iter().filter(|node| node.get(\"parent\").is_none());",
+   "replace": "let roots = nodes.iter();",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--locked",
+    "-p",
+    "this-3d-native-world",
+    "--test",
+    "one_scene"
+   ],
+   "fails": [
+    "a_native_program_reads_runs_and_draws_what_a_page_does"
+   ]
+  },
+  {
+   "id": "scene-admitted-without-its-assets",
+   "issue": 165,
+   "why": "A renderer says that it can draw a scene whose assets it does not have.",
+   "file": "crates/optics/src/lib.rs",
+   "find": "        Scene::parse_with_assets(source, &mut meshes, self.assets.as_ref()).map(drop)",
+   "replace": "        let _ = (source, &mut meshes);\n        Ok(())",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--locked",
+    "-p",
+    "this-3d-native-world",
+    "--test",
+    "one_scene"
+   ],
+   "fails": [
+    "it_is_the_same_beside_others_and_once_its_assets_are_given_back"
+   ]
+  },
+  {
+   "id": "part-that-does-not-turn-with-its-post",
+   "issue": 165,
+   "why": "What hangs from a node goes where the node goes, and is not turned by it.",
+   "file": "crates/optics/src/scene_graph.rs",
+   "find": "                    p.world.then(locals[i]),\n",
+   "replace": "                    Trs { rotation: locals[i].rotation, ..p.world.then(locals[i]) },\n",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--locked",
+    "-p",
+    "this-3d-native-world",
+    "--test",
+    "one_scene"
+   ],
+   "fails": [
+    "a_native_program_reads_runs_and_draws_what_a_page_does"
+   ]
+  },
+  {
+   "id": "part-of-someone-who-is-not-there",
+   "issue": 165,
+   "why": "The lid of a crate that is not born yet is drawn.",
+   "file": "web/examples/one-scene/scene.mjs",
+   "find": "if (node.parent !== undefined ? !kept.has(node.parent) :",
+   "replace": "if (node.parent !== undefined ? false :",
+   "tests": [
+    "test/one-scene.test.mjs"
+   ],
+   "fails": [
+    "what others read of the scene is what it is"
+   ]
+  },
+  {
+   "id": "card-forgets-the-nodes-above",
+   "issue": 6,
+   "why": "What hangs from a node is measured as if the node stood at the origin.",
+   "file": "web/src/asset-card.js",
+   "find": "pending.push([child,here])",
+   "replace": "pending.push([child,IDENTITY])",
+   "tests": [
+    "test/asset-card.test.mjs"
+   ],
+   "fails": [
+    "the size at rest and the length of the clips are those that Three finds in the same bytes"
+   ]
+  },
+  {
+   "id": "card-without-the-bones",
+   "issue": 6,
+   "why": "A mesh that bones carry is measured where its node is.",
+   "file": "web/src/asset-card.js",
+   "find": "        if(carried){\n",
+   "replace": "        if(!carried){\n",
+   "tests": [
+    "test/asset-card.test.mjs"
+   ],
+   "fails": [
+    "the size at rest and the length of the clips are those that Three finds in the same bytes"
+   ]
+  },
+  {
+   "id": "card-without-the-shape-at-rest",
+   "issue": 6,
+   "why": "A file that rests in a morph is measured without it.",
+   "file": "web/src/asset-card.js",
+   "find": "const by=weights[k]??0;",
+   "replace": "const by=0;",
+   "tests": [
+    "test/asset-card.test.mjs"
+   ],
+   "fails": [
+    "the size at rest and the length of the clips are those that Three finds in the same bytes"
+   ]
+  },
+  {
+   "id": "card-clip-as-long-as-its-first-channel",
+   "issue": 6,
+   "why": "A clip lasts as long as the first thing that it moves.",
+   "file": "web/src/asset-card.js",
+   "find": "seconds=Math.max(seconds,times.at(-1));",
+   "replace": "seconds=seconds||times.at(-1);",
+   "tests": [
+    "test/asset-card.test.mjs"
+   ],
+   "fails": [
+    "the size at rest and the length of the clips are those that Three finds in the same bytes"
+   ]
+  },
+  {
+   "id": "card-clip-that-always-closes",
+   "issue": 6,
+   "why": "A clip that ends elsewhere than it began is said to loop without a jump.",
+   "file": "web/src/asset-card.js",
+   "find": "<=1e-4;",
+   "replace": "<=1e9;",
+   "tests": [
+    "test/asset-card.test.mjs"
+   ],
+   "fails": [
+    "the size at rest and the length of the clips are those that Three finds in the same bytes"
+   ]
+  },
+  {
+   "id": "card-turn-of-another-sign",
+   "issue": 6,
+   "why": "A turn written with the other sign is taken for another turn.",
+   "file": "web/src/asset-card.js",
+   "find": "target.path==='rotation'?apart(-1):Infinity",
+   "replace": "Infinity",
+   "tests": [
+    "test/asset-card.test.mjs"
+   ],
+   "fails": [
+    "the size at rest and the length of the clips are those that Three finds in the same bytes"
+   ]
+  },
+  {
+   "id": "card-level-of-any-weight",
+   "issue": 6,
+   "why": "What stands for an asset from far away may be heavier than it.",
+   "file": "web/src/asset-card.js",
+   "find": "if(level.triangles>=above)fail(",
+   "replace": "if(false)fail(",
+   "tests": [
+    "test/asset-card.test.mjs"
+   ],
+   "fails": [
+    "what stands for an asset from further away is declared with it, and is lighter"
+   ]
+  },
+  {
+   "id": "placed-asset-of-any-field",
+   "issue": 6,
+   "why": "An address said of a placed asset is taken without a word.",
+   "file": "web/src/asset-card.js",
+   "find": "fail('unknown field of a placed asset');",
+   "replace": "{}",
+   "tests": [
+    "test/asset-card.test.mjs"
+   ],
+   "fails": [
+    "an asset is placed by its ID: the world has the solid that was approved with it, and the picture is nobody to it"
+   ]
+  },
+  {
+   "id": "placed-asset-without-a-solid",
+   "issue": 6,
+   "why": "An asset that was approved without a collider is given a body that has none.",
+   "file": "web/src/asset-card.js",
+   "find": "if(!card.collider)fail(asset+' was approved without a collider: place it with mode none, or give it one');",
+   "replace": "",
+   "tests": [
+    "test/asset-card.test.mjs"
+   ],
+   "fails": [
+    "an asset is placed by its ID: the world has the solid that was approved with it, and the picture is nobody to it"
+   ]
+  },
+  {
+   "id": "placed-hull-that-moves",
+   "issue": 6,
+   "why": "A hull is given to a body that moves.",
+   "file": "web/src/asset-card.js",
+   "find": "if(mode!=='fixed'&&card.collider.kind==='convexHull')",
+   "replace": "if(false)",
+   "tests": [
+    "test/asset-card.test.mjs"
+   ],
+   "fails": [
+    "an asset is placed by its ID: the world has the solid that was approved with it, and the picture is nobody to it"
+   ]
+  },
+  {
+   "id": "pack-leaves-the-far-level-behind",
+   "issue": 6,
+   "why": "A pack does not hold what stands for its assets from further away.",
+   "file": "web/authoring/level-pack-reader.js",
+   "find": ".lod?.levels ?? []) ids.add(asset);",
+   "replace": ".lod?.levels ?? []) ids.has(asset);",
+   "tests": [
+    "test/asset-card.test.mjs"
+   ],
+   "fails": [
+    "a pack of levels carries the card, and what stands for an asset that its nodes name"
+   ]
+  },
+  {
+   "id": "pack-digest-forgets-the-card",
+   "issue": 6,
+   "why": "A collider that is changed in a pack is taken for the one that was approved.",
+   "file": "web/authoring/level-pack-reader.js",
+   "find": "({id, sha256, license, provenance, ...declaredOf(asset)}))",
+   "replace": "({id, sha256, license, provenance}))",
+   "tests": [
+    "test/asset-card.test.mjs"
+   ],
+   "fails": [
+    "a pack of levels carries the card, and what stands for an asset that its nodes name"
+   ]
+  },
+  {
+   "id": "surface-lets-anything-go",
+   "issue": 15,
+   "why": "A name may go without the changelog saying so.",
+   "file": "scripts/check-surface.mjs",
+   "find": "  return gone.filter(one => !one.split(' ').some(name => told.has(name)));",
+   "replace": "  return [];",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "../scripts/check-surface.test.mjs"
+   ],
+   "fails": [
+    "what goes is seen, whether a name, a type, an entry or the version of a format, and has to be told"
+   ]
+  },
+  {
+   "id": "surface-told-in-an-old-version",
+   "issue": 15,
+   "why": "What the changelog said of a version that is out counts for what goes now.",
+   "file": "scripts/check-surface.mjs",
+   "find": "told = new Set([...part.matchAll(",
+   "replace": "told = new Set([...changelog.matchAll(",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "../scripts/check-surface.test.mjs"
+   ],
+   "fails": [
+    "what goes is seen, whether a name, a type, an entry or the version of a format, and has to be told"
+   ]
+  },
+  {
+   "id": "surface-without-types",
+   "issue": 15,
+   "why": "A type that goes is not seen.",
+   "file": "scripts/check-surface.mjs",
+   "find": "...types.map(name => `${entry} ${name}`)]), ...formats]",
+   "replace": "]), ...formats]",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "../scripts/check-surface.test.mjs"
+   ],
+   "fails": [
+    "what goes is seen, whether a name, a type, an entry or the version of a format, and has to be told"
+   ]
+  },
+  {
+   "id": "surface-of-one-file",
+   "issue": 15,
+   "why": "What a declaration file passes on from another is not counted.",
+   "file": "scripts/check-surface.mjs",
+   "find": "for (const name of other.names) names.add(name); for (const name of other.types) types.add(name);",
+   "replace": "",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "../scripts/check-surface.test.mjs"
+   ],
+   "fails": [
+    "a declaration file gives what a compiler finds in it, and in those that it passes on"
+   ]
+  },
+  {
+   "id": "declared-name-that-is-not-given",
+   "issue": 15,
+   "why": "An entry declares a name and does not give it.",
+   "file": "web/src/scene-v2.js",
+   "find": "\nexport {alphaMode} from './scene-schema.js';",
+   "replace": "",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "../scripts/check-surface.test.mjs"
+   ],
+   "fails": [
+    "the names that are written down are there when an entry is opened"
+   ]
+  },
+  {
+   "id": "budget-qualified-by-default",
+   "issue": 178,
+   "why": "A run is that of the machine that is named unless somebody says that it is not.",
+   "file": "web/examples/load-budget/measure.mjs",
+   "find": "budget},{matches=false}={}",
+   "replace": "budget},{matches=true}={}",
+   "tests": [
+    "test/load-qualification.test.mjs"
+   ],
+   "fails": [
+    "a qualification needs positive explicit identity and a real date, not just a label"
+   ]
+  },
+  {
+   "id": "budget-day-that-is-not",
+   "issue": 178,
+   "why": "The limits were fixed on the 31st of February.",
+   "file": "web/examples/load-budget/measure.mjs",
+   "find": "new Date(value).toISOString().slice(0,10)===value",
+   "replace": "true",
+   "tests": [
+    "test/load-qualification.test.mjs"
+   ],
+   "fails": [
+    "a qualification needs positive explicit identity and a real date, not just a label"
+   ]
+  },
+  {
+   "id": "budget-less-than-nothing",
+   "issue": 178,
+   "why": "A tick that took less than nothing is within its limit.",
+   "file": "web/examples/load-budget/measure.mjs",
+   "find": "!Number.isFinite(value)||value<0&&!SLOPES.has(path)?'invalid':null",
+   "replace": "null",
+   "tests": [
+    "test/load-qualification.test.mjs"
+   ],
+   "fails": [
+    "missing and nonfinite durations are distinct; signed growth is allowed only on known paths"
+   ]
+  },
+  {
+   "id": "budget-green-when-unqualified",
+   "issue": 178,
+   "why": "A command that has qualified nothing ends as one that has.",
+   "file": "web/examples/load-budget/measure.mjs",
+   "find": "verdict==='pass'))?0:2",
+   "replace": "verdict==='pass'))?0:0",
+   "tests": [
+    "test/load-qualification.test.mjs"
+   ],
+   "fails": [
+    "command success requires all profiles pass; controlled failure needs its own cause"
+   ]
+  },
+  {
+   "id": "budget-fault-seen-elsewhere",
+   "issue": 178,
+   "why": "A gate has seen a fault when it fails for something else.",
+   "file": "web/examples/load-budget/measure.mjs",
+   "find": "exceeded.some(({path})=>its.test(path))",
+   "replace": "exceeded.length>0",
+   "tests": [
+    "test/load-qualification.test.mjs"
+   ],
+   "fails": [
+    "command success requires all profiles pass; controlled failure needs its own cause"
+   ]
+  },
+  {
+   "id": "profile-of-another-browser",
+   "issue": 178,
+   "why": "The figures of one browser qualify another.",
+   "file": "web/examples/load-budget/profiles.mjs",
+   "find": " && is(row.engine, engine)",
+   "replace": "",
+   "tests": [
+    "test/load-qualification.test.mjs"
+   ],
+   "fails": [
+    "host and engine identity are checked, not inferred from requested profile"
+   ]
+  },
+  {
+   "id": "profile-of-another-mac",
+   "issue": 178,
+   "why": "Any Mac is the one that is named.",
+   "file": "web/examples/load-budget/profiles.mjs",
+   "find": " && row.cpu === 'Apple M1 (Virtual)'",
+   "replace": "",
+   "tests": [
+    "test/load-qualification.test.mjs"
+   ],
+   "fails": [
+    "host and engine identity are checked, not inferred from requested profile"
+   ]
+  },
+  {
+   "id": "profile-webkit-in-software",
+   "issue": 178,
+   "why": "WebKit, which hides who draws, is not known where there is nobody but the processor to draw.",
+   "file": "web/examples/load-budget/profiles.mjs",
+   "find": " || is(row.engine, /^(?:webkit(?:gtk)?|minibrowser) /i) && is(row.drawnBy, /^Apple GPU$|swiftshader|llvmpipe|software/i)",
+   "replace": "",
+   "tests": [
+    "test/load-qualification.test.mjs"
+   ],
+   "fails": [
+    "host and engine identity are checked, not inferred from requested profile"
+   ]
+  },
+  {
+   "id": "ledger-deleted-twice",
+   "issue": 178,
+   "why": "What is given back twice makes up for what is kept.",
+   "file": "web/test/fixtures/webgl-ledger.mjs",
+   "find": "&&row.kind===kind&&row.alive?row",
+   "replace": "&&row.kind===kind?row",
+   "tests": [
+    "test/webgl-ledger.test.mjs"
+   ],
+   "fails": [
+    "duplicate or foreign deletes cannot compensate for a retained object"
+   ]
+  },
+  {
+   "id": "ledger-given-back-by-another",
+   "issue": 178,
+   "why": "What another context gives back is counted.",
+   "file": "web/test/fixtures/webgl-ledger.mjs",
+   "find": "row?.gl===gl&&row.kind",
+   "replace": "row&&row.kind",
+   "tests": [
+    "test/webgl-ledger.test.mjs"
+   ],
+   "fails": [
+    "duplicate or foreign deletes cannot compensate for a retained object"
+   ]
+  },
+  {
+   "id": "ledger-one-list-of-triangles",
+   "issue": 178,
+   "why": "The list of triangles of every vertex array is one.",
+   "file": "web/test/fixtures/webgl-ledger.mjs",
+   "find": "buffer=target===ELEMENT?(s.vao?s.elements.get(s.vao):s.defaultElement):",
+   "replace": "buffer=target===ELEMENT?s.defaultElement:",
+   "tests": [
+    "test/webgl-ledger.test.mjs"
+   ],
+   "fails": [
+    "separate contexts and VAOs keep the correct bindings and byte counts"
+   ]
+  },
+  {
+   "id": "ledger-all-of-the-array",
+   "issue": 178,
+   "why": "A part of an array is counted as all of it.",
+   "file": "web/test/fixtures/webgl-ledger.mjs",
+   "find": "bytes=(length||available-offset)*unit;",
+   "replace": "",
+   "tests": [
+    "test/webgl-ledger.test.mjs"
+   ],
+   "fails": [
+    "separate contexts and VAOs keep the correct bindings and byte counts"
+   ]
+  },
+  {
+   "id": "figure-looked-for-where-it-was",
+   "issue": 15,
+   "why": "A figure of a catalogue is looked for where it was when it was first drawn.",
+   "file": "web/src/asset-three.js",
+   "find": "holdPictures(boundMeshes(root))",
+   "replace": "holdPictures(root)",
+   "command": [
+    "node",
+    "scripts/out-of-sight-browser.mjs",
+    "blink"
+   ],
+   "fails": [
+    "pixels are missing towards"
+   ]
+  },
+  {
+   "id": "figure-without-its-shapes",
+   "issue": 15,
+   "why": "The shapes that a mesh takes are not counted in how far it goes.",
+   "file": "web/src/figure-bounds.js",
+   "find": "    for (let t = 0; t < each; t++) far += Math.abs(taken?.[t] ?? 0) * shifts[k * each + t];\n",
+   "replace": "",
+   "tests": [
+    "test/figure-bounds.test.mjs"
+   ],
+   "fails": [
+    "the sphere goes round every point, wherever bones and shapes have it, and not much further"
+   ]
+  },
+  {
+   "id": "figure-bones-that-do-not-stretch",
+   "issue": 15,
+   "why": "A bone that stretches what it carries is taken for one that turns it.",
+   "file": "web/src/figure-bounds.js",
+   "find": "far *= bound * stretch(inverse) * stretch(now);",
+   "replace": "",
+   "tests": [
+    "test/figure-bounds.test.mjs"
+   ],
+   "fails": [
+    "the sphere goes round every point, wherever bones and shapes have it, and not much further"
+   ]
+  },
+  {
+   "id": "figure-bones-that-do-not-lean",
+   "issue": 15,
+   "why": "Axes that are not square to one another are taken for square.",
+   "file": "web/src/figure-bounds.js",
+   "find": "return Math.sqrt(Math.max(a * a + b * b + c * c + ab + ac, d * d + e * e + f * f + ab + bc, g * g + h * h + i * i + ac + bc));",
+   "replace": "return Math.sqrt(Math.max(a * a + b * b + c * c, d * d + e * e + f * f, g * g + h * h + i * i));",
+   "tests": [
+    "test/figure-bounds.test.mjs"
+   ],
+   "fails": [
+    "the sphere goes round every point, wherever bones and shapes have it, and not much further"
+   ]
+  },
+  {
+   "id": "figure-first-bone-alone",
+   "issue": 15,
+   "why": "Only the first of the bones that carry a point counts.",
+   "file": "web/src/figure-bounds.js",
+   "find": "for (let c = 0; c < 4; c++) {\n        const weight",
+   "replace": "for (let c = 0; c < 1; c++) {\n        const weight",
+   "tests": [
+    "test/figure-bounds.test.mjs"
+   ],
+   "fails": [
+    "the sphere goes round every point, wherever bones and shapes have it, and not much further"
+   ]
+  },
+  {
+   "id": "figure-measured-once",
+   "issue": 15,
+   "why": "The sphere is worked out once.",
+   "file": "web/src/figure-bounds.js",
+   "find": "updateMatrixWorld(force) { super.updateMatrixWorld(force); moved(this); }",
+   "replace": "updateMatrixWorld(force) { super.updateMatrixWorld(force); }",
+   "tests": [
+    "test/figure-bounds.test.mjs"
+   ],
+   "fails": [
+    "one whose clip takes it away is drawn, shaded and found where it has gone, and no longer where it was"
+   ]
+  },
+  {
+   "id": "figure-node-moved-between-frames",
+   "issue": 15,
+   "why": "A pointer looks for a figure where its node was at the last frame.",
+   "file": "web/src/figure-bounds.js",
+   "find": "    if (this.bindMode === AttachedBindMode) this.bindMatrixInverse.copy(this.matrixWorld).invert();\n",
+   "replace": "",
+   "tests": [
+    "test/figure-bounds.test.mjs"
+   ],
+   "fails": [
+    "one whose clip takes it away is drawn, shaded and found where it has gone, and no longer where it was"
+   ]
+  },
+  {
+   "id": "figure-box-that-stays",
+   "issue": 15,
+   "why": "A box that was asked for once bounds what a pointer finds from then on.",
+   "file": "web/src/figure-bounds.js",
+   "find": "row.stale = true; row.box = null;",
+   "replace": "row.stale = true;",
+   "tests": [
+    "test/figure-bounds.test.mjs"
+   ],
+   "fails": [
+    "the box that a host asked for once is not the one that a pointer goes by later"
+   ]
+  },
+  {
+   "id": "figure-one-shape-at-a-time",
+   "issue": 15,
+   "why": "A pointer goes by one shape at a time.",
+   "file": "web/src/figure-bounds.js",
+   "find": "  raycast(raycaster, intersects) { within(this.geometry, this.boundingSphere, () => super.raycast(raycaster, intersects)); }",
+   "replace": "",
+   "tests": [
+    "test/figure-bounds.test.mjs"
+   ],
+   "fails": [
+    "shapes that are taken together, and further than whole, are found"
+   ]
+  },
+  {
+   "id": "figure-of-a-class-of-the-host",
+   "issue": 15,
+   "why": "A mesh of a class of the host is made one of ours.",
+   "file": "web/src/figure-bounds.js",
+   "find": "    if (Object.getPrototypeOf(mesh) !== plain.prototype) return;\n",
+   "replace": "",
+   "tests": [
+    "test/figure-bounds.test.mjs"
+   ],
+   "fails": [
+    "a class of the host is left as it is, and what nothing stretches has the very sphere of its geometry"
+   ]
+  },
+  {
+   "id": "figure-framed-by-its-points",
+   "issue": 15,
+   "why": "A figure is framed by its points as they are written, whatever its bones make of them.",
+   "file": "web/src/camera.js",
+   "find": "    if(node.isSkinnedMesh){node.computeBoundingBox();box.union(part.copy(node.boundingBox).applyMatrix4(node.matrixWorld));return;}\n",
+   "replace": "",
+   "tests": [
+    "test/figure-bounds.test.mjs"
+   ],
+   "fails": [
+    "a figure whose points are in centimetres is framed as large as it is"
+   ]
+  },
+  {
+   "id": "inspect-box-of-the-first-part",
+   "issue": 15,
+   "why": "The box of a solid of several parts is that of the last.",
+   "file": "web/authoring/world-inspect.js",
+   "find": "      if(!boxes.has(id))boxes.set(id,",
+   "replace": "      boxes.set(id,",
+   "tests": [
+    "test/world-bounds-joints.test.mjs"
+   ],
+   "fails": [
+    "the box that each solid is in, whatever it is made of, where the world has it at that tick"
+   ]
+  },
+  {
+   "id": "inspect-box-without-the-walkers",
+   "issue": 15,
+   "why": "Who walks has no box.",
+   "file": "web/authoring/world-inspect.js",
+   "find": "targets:['bodies','actors'],maxTriangles",
+   "replace": "targets:['bodies'],maxTriangles",
+   "tests": [
+    "test/world-bounds-joints.test.mjs"
+   ],
+   "fails": [
+    "the box that each solid is in, whatever it is made of, where the world has it at that tick"
+   ]
+  },
+  {
+   "id": "inspect-joint-in-its-own-frame",
+   "issue": 15,
+   "why": "A joint is told to hold where its body would have it if it had never turned.",
+   "file": "web/authoring/world-inspect.js",
+   "find": "turned(rotation,anchor).map((v,k)=>v+position[k])",
+   "replace": "anchor.map((v,k)=>v+position[k])",
+   "tests": [
+    "test/world-bounds-joints.test.mjs"
+   ],
+   "fails": [
+    "where each joint holds, how far its two ends are from there, and how far it has gone"
+   ]
+  },
+  {
+   "id": "inspect-slide-told-as-a-gap",
+   "issue": 15,
+   "why": "What slides along its axis is told to be off its joint.",
+   "file": "web/authoring/world-inspect.js",
+   "find": "apart:Math.hypot(...gap.map((v,k)=>v-travel*axis[k]))",
+   "replace": "apart:Math.hypot(...gap)",
+   "tests": [
+    "test/world-bounds-joints.test.mjs"
+   ],
+   "fails": [
+    "where each joint holds, how far its two ends are from there, and how far it has gone"
+   ]
+  },
+  {
+   "id": "inspect-joint-of-one-body",
+   "issue": 15,
+   "why": "A joint whose body has left is told to hold.",
+   "file": "web/authoring/world-inspect.js",
+   "find": "if(!first||!second)return {...named,present:false};",
+   "replace": "if(!first)return {...named,present:false};",
+   "tests": [
+    "test/world-bounds-joints.test.mjs"
+   ],
+   "fails": [
+    "where each joint holds, how far its two ends are from there, and how far it has gone"
+   ]
+  },
+  {
+   "id": "checkpoint-seal-not-looked-at",
+   "issue": 15,
+   "why": "A checkpoint whose bytes were damaged is taken.",
+   "file": "web/src/physics-checkpoint.js",
+   "find": "saved.seal !== sealOf(saved.bytes, rowsOf(saved))",
+   "replace": "false",
+   "tests": [
+    "test/malformed-input.test.mjs"
+   ],
+   "fails": [
+    "a checkpoint that was damaged on its way is refused whole, whatever was damaged, and nobody beside it notices"
+   ]
+  },
+  {
+   "id": "checkpoint-seal-that-may-be-missing",
+   "issue": 15,
+   "why": "A checkpoint of this build that lost its seal is taken.",
+   "file": "web/src/physics-checkpoint.js",
+   "find": "saved.seal === undefined ? saved.producer === CHECKPOINT_PRODUCER :",
+   "replace": "saved.seal === undefined ? false :",
+   "tests": [
+    "test/malformed-input.test.mjs"
+   ],
+   "fails": [
+    "a checkpoint that was damaged on its way is refused whole, whatever was damaged, and nobody beside it notices"
+   ]
+  },
+  {
+   "id": "checkpoint-seal-of-the-bytes-alone",
+   "issue": 15,
+   "why": "What binds the bytes to the world is not under the seal.",
+   "file": "web/src/physics-checkpoint.js",
+   "find": "  return {...saved, seal: sealOf(saved.bytes, rowsOf(saved))};",
+   "replace": "  return {...saved, seal: sealOf(saved.bytes, '')};",
+   "tests": [
+    "test/malformed-input.test.mjs"
+   ],
+   "fails": [
+    "a checkpoint that was damaged on its way is refused whole, whatever was damaged, and nobody beside it notices"
+   ]
+  },
+  {
+   "id": "checkpoint-seal-by-the-order-of-names",
+   "issue": 15,
+   "why": "A checkpoint that was stored with its names in another order is told to be damaged.",
+   "file": "web/src/physics-checkpoint.js",
+   "find": "  pets.map(({key, body, collider, radius, height}) => [key, body, collider, radius, height]), props",
+   "replace": "  pets, props",
+   "tests": [
+    "test/malformed-input.test.mjs"
+   ],
+   "fails": [
+    "a checkpoint that was damaged on its way is refused whole, whatever was damaged, and nobody beside it notices"
+   ]
+  },
+  {
+   "id": "checkpoint-seal-that-forgets-its-start",
+   "issue": 15,
+   "why": "The first words of a state are not under its seal.",
+   "file": "web/src/seal.js",
+   "find": "for (let k = 0; k < whole; k++) take(words[k]);",
+   "replace": "for (let k = whole >> 1; k < whole; k++) take(words[k]);",
+   "tests": [
+    "test/malformed-input.test.mjs"
+   ],
+   "fails": [
+    "a checkpoint that was damaged on its way is refused whole, whatever was damaged, and nobody beside it notices"
+   ]
+  },
+  {
+   "id": "checkpoint-rows-taken-as-they-come",
+   "issue": 15,
+   "why": "The rows of a checkpoint are read before anybody looks at them.",
+   "file": "web/src/physics.js",
+   "find": "      readPhysicsCheckpoint(checkpoint);\n",
+   "replace": "",
+   "tests": [
+    "test/malformed-input.test.mjs"
+   ],
+   "fails": [
+    "a checkpoint: taken as it is, and refused by somebody who looked when it is not"
+   ]
+  },
+  {
+   "id": "edits-nested-without-end",
+   "issue": 15,
+   "why": "A batch that is nested without end is followed to its end.",
+   "file": "web/authoring/world-editor.js",
+   "find": "const MAX_DEPTH=32,",
+   "replace": "const MAX_DEPTH=1e9,",
+   "tests": [
+    "test/world-editor.test.mjs"
+   ],
+   "fails": [
+    "commands refuse what they can see for themselves, and name the field"
+   ]
+  },
+  {
+   "id": "actor-without-a-size",
+   "issue": 15,
+   "why": "An actor that has no size is put in a world.",
+   "file": "web/src/physics.js",
+   "find": "    if(![x,y,z,radius,halfHeight].every(Number.isFinite)||radius<=0||halfHeight<0)throw new RangeError('Invalid actor place or size');\n",
+   "replace": "",
+   "tests": [
+    "test/checkpoint-producer.test.mjs"
+   ],
+   "fails": [
+    "direct authored checkpoint binds before an incompatible opaque read, including the JS constructor"
+   ]
+  },
+  {
+   "id": "backend-state-kept",
+   "issue": 178,
+   "why": "The backend keeps what each saved state was read into.",
+   "file": "web/src/physics.js",
+   "find": "try{return RAPIER.World.fromRaw(raw);}finally{raw.free();}",
+   "replace": "return RAPIER.World.fromRaw(raw);",
+   "tests": [
+    "test/backend-objects.test.mjs"
+   ],
+   "fails": [
+    "whatever is asked of the physics backend is given back: ticks, questions, sizes, states restored fifteen hundred times"
+   ]
+  },
+  {
+   "id": "document-copied-before-its-depth-is-seen",
+   "issue": 15,
+   "why": "A document that is in itself a hundred thousand times has the copy run out of stack.",
+   "file": "web/src/detached.js",
+   "find": "if (depth > DEEPEST) throw",
+   "replace": "if (depth > DEEPEST && depth < 0) throw",
+   "tests": [
+    "test/malformed-input.test.mjs"
+   ],
+   "fails": [
+    "a world: taken as it is, and refused by somebody who looked when it is not"
+   ]
+  },
+  {
+   "id": "checkpoint-body-named-by-a-number",
+   "issue": 15,
+   "why": "A state whose host named its bodies with numbers cannot be read again.",
+   "file": "web/src/physics-checkpoint.js",
+   "find": "keyed = value => named(value) || finite(value)",
+   "replace": "keyed = value => named(value)",
+   "tests": [
+    "test/scene.test.mjs"
+   ],
+   "fails": [
+    "custom ground, collisions and checkpoint replay use real Rapier"
+   ]
+  },
+  {
+   "id": "grains-lean-along-the-cells-alone",
+   "issue": 14,
+   "why": "A heap is steeper across the cells than along them.",
+   "file": "web/src/granular.js",
+   "find": "const across = near(fa, thickX, urgeX, first ? -1 : fa + 1, fb, last ? -1 : fb + 1), all",
+   "replace": "const across = 0, all",
+   "tests": [
+    "test/granular.test.mjs"
+   ],
+   "fails": [
+    "grains poured slowly at one place stand as the cone of their angle, as wide along the cells as across them"
+   ]
+  },
+  {
+   "id": "grains-creep-for-ever",
+   "issue": 14,
+   "why": "A heap never quite comes to rest, and is worked on for ever.",
+   "file": "web/src/granular.js",
+   "find": "HOLDS = 1 + 1e-6",
+   "replace": "HOLDS = 1",
+   "tests": [
+    "test/granular.test.mjs"
+   ],
+   "fails": [
+    "grains poured slowly at one place stand as the cone of their angle, as wide along the cells as across them"
+   ]
+  },
+  {
+   "id": "grains-that-do-not-rub-as-they-slide",
+   "issue": 14,
+   "why": "Grains that move are held back by nothing.",
+   "file": "web/src/granular.js",
+   "find": "let speed = all <= hold * HOLDS ? 0 : tau * gravity * along * (1 - hold / all);\n      if (speed > 0 ? first || !last && !(bed[a] + h[a] > bed[b] && h[a] > 0) : speed < 0 && (last || !first && !(bed[b] + h[b] > bed[a] && h[b] > 0))) speed = 0;\n      u[f] = speed;",
+   "replace": "let speed = all <= hold * HOLDS ? 0 : tau * gravity * along;\n      if (speed > 0 ? first || !last && !(bed[a] + h[a] > bed[b] && h[a] > 0) : speed < 0 && (last || !first && !(bed[b] + h[b] > bed[a] && h[b] > 0))) speed = 0;\n      u[f] = speed;",
+   "tests": [
+    "test/granular.test.mjs"
+   ],
+   "fails": [
+    "a sheet of grains goes down a plane as a block does, and stops as one"
+   ]
+  },
+  {
+   "id": "grains-lost-over-the-edge",
+   "issue": 14,
+   "why": "What falls over an open side is not counted.",
+   "file": "web/src/granular.js",
+   "find": "gone[1] += carryX[k * row + nx];",
+   "replace": "gone[1] += 0;",
+   "tests": [
+    "test/granular.test.mjs"
+   ],
+   "fails": [
+    "over an open side grains fall, and are counted; a wall holds them"
+   ]
+  },
+  {
+   "id": "grains-poured-on-a-layer-asleep",
+   "issue": 14,
+   "why": "Grains poured on a layer at rest hang where they were poured.",
+   "file": "web/src/granular.js",
+   "find": "work = join(work, trade(exchange, h, u, w)); }",
+   "replace": "trade(exchange, h, u, w); }",
+   "tests": [
+    "test/granular.test.mjs"
+   ],
+   "fails": [
+    "grains are given and taken, whole or not at all"
+   ]
+  },
+  {
+   "id": "grains-dug-that-are-not-there",
+   "issue": 14,
+   "why": "A cell gives more than it has.",
+   "file": "web/src/granular.js",
+   "find": "need(has >= -4 * Number.EPSILON * h[cell] && has <= 1e4,",
+   "replace": "need(has <= 1e4,",
+   "tests": [
+    "test/granular.test.mjs"
+   ],
+   "fails": [
+    "grains are given and taken, whole or not at all"
+   ]
+  },
+  {
+   "id": "grains-slip-under-a-lid",
+   "issue": 14,
+   "why": "Those who were on their way under a lid when it came down get there.",
+   "file": "web/src/granular.js",
+   "find": "    if (covered) for (let c = 0; c < n; c++) if (shut[c]) {\n",
+   "replace": "    if (covered) for (let c = 0; c < 0; c++) if (shut[c]) {\n",
+   "tests": [
+    "test/granular.test.mjs"
+   ],
+   "fails": [
+    "no grain goes under a lid; what had been on its way there is told; and it comes out from under one"
+   ]
+  },
+  {
+   "id": "grains-left-behind-by-their-momentum",
+   "issue": 14,
+   "why": "Speed goes with the cells and not with the grains.",
+   "file": "web/src/granular.js",
+   "find": "let has = before * speed - east * (east > 0 || last ? speed : u[f + 1]) + west * (west > 0 && !first ? u[f - 1] : speed);",
+   "replace": "let has = thick * speed;",
+   "tests": [
+    "test/granular.test.mjs"
+   ],
+   "fails": [
+    "a dam that breaks on a slope: nearer to the exact solution as the cells get smaller"
+   ]
+  },
+  {
+   "id": "ground-that-bears-anything",
+   "issue": 14,
+   "why": "The ground gives way under nothing.",
+   "file": "web/src/soft-ground.js",
+   "find": "R[o + MOST] = share * bearing * load; R[o + TRY]",
+   "replace": "R[o + MOST] = 1e6 * load; R[o + TRY]",
+   "tests": [
+    "test/soft-ground.test.mjs"
+   ],
+   "fails": [
+    "a crate that is let down goes as deep as its weight asks; one that is let go goes twice as deep, and both stay"
+   ]
+  },
+  {
+   "id": "ground-bears-along-as-down",
+   "issue": 14,
+   "why": "What goes along the ground is borne as what comes straight down.",
+   "file": "web/src/soft-ground.js",
+   "find": "const SIDEWAYS = .37,",
+   "replace": "const SIDEWAYS = 1,",
+   "tests": [
+    "test/soft-ground.test.mjs"
+   ],
+   "fails": [
+    "ground bears less what goes along it: a slab that is drawn sinks until it is borne again"
+   ]
+  },
+  {
+   "id": "ground-forgets-what-it-bore",
+   "issue": 14,
+   "why": "A cell that was pressed bears as if it had not been.",
+   "file": "web/src/soft-ground.js",
+   "find": "level[c] = bed[c] + Math.max(0, grains.h[c] + more[c]) + sunk[c]; }",
+   "replace": "level[c] = bed[c] + Math.max(0, grains.h[c] + more[c]); }",
+   "tests": [
+    "test/soft-ground.test.mjs"
+   ],
+   "fails": [
+    "a crate that is let down goes as deep as its weight asks; one that is let go goes twice as deep, and both stay"
+   ]
+  },
+  {
+   "id": "grains-gone-under-a-body",
+   "issue": 14,
+   "why": "What a body takes the place of is not there any more.",
+   "file": "web/src/soft-ground.js",
+   "find": "if (round > 0) for (const c of rim) more[c] += round / rim.size;",
+   "replace": "",
+   "tests": [
+    "test/soft-ground.test.mjs"
+   ],
+   "fails": [
+    "a wheel that is drawn along sinks and holds back as a rigid wheel does on paper, and the ground keeps its volume"
+   ]
+  },
+  {
+   "id": "grains-in-the-way-weigh-nothing",
+   "issue": 14,
+   "why": "A body that comes fast is slowed as one that comes slowly.",
+   "file": "web/src/soft-ground.js",
+   "find": "R[o + TRY] = stir * into * dt;",
+   "replace": "R[o + TRY] = 0;",
+   "tests": [
+    "test/soft-ground.test.mjs"
+   ],
+   "fails": [
+    "balls let fall go as deep as in the laboratory, four sizes and three heights of them, and nothing was fitted"
+   ]
+  },
+  {
+   "id": "ground-keeps-what-it-stopped",
+   "issue": 14,
+   "why": "What slides against a body pushes it with nothing.",
+   "file": "web/src/soft-ground.js",
+   "find": "const push = [density * stopped[2 * c] * dt / period, 0,",
+   "replace": "const push = [0 * dt / period, 0,",
+   "tests": [
+    "test/soft-ground.test.mjs"
+   ],
+   "fails": [
+    "what slides against a crate pushes it on; behind a wall it does not"
+   ]
+  },
+  {
+   "id": "ground-never-closes",
+   "issue": 14,
+   "why": "A shaft stays open over what has gone under.",
+   "file": "web/src/soft-ground.js",
+   "find": "met[1] - at[1] < bed[c] + grains.h[c] + pressed[c] || met[0]",
+   "replace": "met[0]",
+   "tests": [
+    "test/soft-ground.test.mjs"
+   ],
+   "fails": [
+    "grains close over what goes under them, and it is not borne less for that"
+   ]
+  },
+  {
+   "id": "ground-saved-without-its-hollows",
+   "issue": 14,
+   "why": "A state that is brought back has forgotten where it was pressed.",
+   "file": "web/src/soft-ground.js",
+   "find": "pressed: Array.from(pressed), stopped",
+   "replace": "pressed: Array.from(pressed, () => 0), stopped",
+   "tests": [
+    "test/soft-ground.test.mjs"
+   ],
+   "fails": [
+    "what one gets the other gives; the pair goes on from text to the last bit, and a World that refuses leaves the ground alone"
+   ]
+  },
+  {
+   "id": "skin-of-a-ball-that-does-not-bulge",
+   "issue": 14,
+   "why": "A ball is borne as if it were cut flat.",
+   "file": "web/src/skins.js",
+   "find": "const bend = radius * area * all / (4 * Math.PI), place",
+   "replace": "const bend = 0, place",
+   "tests": [
+    "test/soft-ground.test.mjs"
+   ],
+   "fails": [
+    "what bears a ball is what the grains would weigh that are in its place, so many times (Kang and others 2018)"
+   ]
+  },
+  {
+   "id": "column-through-a-ball-of-another-size",
+   "issue": 14,
+   "why": "The columns through a solid are those of another one.",
+   "file": "web/src/skins.js",
+   "find": "root = f * f - dot(p, p) + shape.radius * shape.radius;",
+   "replace": "root = f * f - dot(p, p) + 1.05 * shape.radius * shape.radius;",
+   "tests": [
+    "test/soft-ground.test.mjs"
+   ],
+   "fails": [
+    "a solid is as large by the pieces of its skin as by the columns that go through it, however it is turned"
+   ]
+  },
+  {
+   "id": "ground-skin-over-a-bare-bed",
+   "issue": 14,
+   "why": "Ground is drawn where there is none.",
+   "file": "web/presentation/ground-skin.js",
+   "find": "if (covered) if (",
+   "replace": "if (covered || true) if (",
+   "tests": [
+    "test/ground-skin.test.mjs"
+   ],
+   "fails": [
+    "where nothing lies on the bed nothing is drawn, and it is drawn again when something does"
+   ]
+  },
+  {
+   "id": "ground-skin-that-does-not-tell",
+   "issue": 14,
+   "why": "Whoever draws is not told that there are other triangles.",
+   "file": "web/presentation/ground-skin.js",
+   "find": "      return other;",
+   "replace": "      return false;",
+   "tests": [
+    "test/ground-skin.test.mjs"
+   ],
+   "fails": [
+    "where nothing lies on the bed nothing is drawn, and it is drawn again when something does"
+   ]
+  },
+  {
+   "id": "load-report-kept-rounded",
+   "issue": 178,
+   "why": "A report that was kept passes for what it failed for.",
+   "file": "web/examples/load-budget/measure.mjs",
+   "find": "export const written=report=>JSON.stringify(report,(_,value)=>typeof value==='number'&&!Number.isFinite(value)?String(value):value,1);",
+   "replace": "export const written=report=>readable(report);",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "a report that was kept is judged again as it was, to the last figure"
+   ]
+  },
+  {
+   "id": "load-figure-that-is-no-number-not-told",
+   "issue": 178,
+   "why": "A figure that cannot be is taken for one that was not measured, once it was written.",
+   "file": "web/examples/load-budget/measure.mjs",
+   "find": "typeof value==='string'&&NO_NUMBER.test(value)?'invalid':typeof value!=='number'",
+   "replace": "typeof value!=='number'",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "a report that was kept is judged again as it was, to the last figure"
+   ]
+  },
+  {
+   "id": "load-threads-not-held-to-the-machine",
+   "issue": 178,
+   "why": "Worlds that wait for one another are within the budget of a server.",
+   "file": "web/examples/load-budget/profiles.mjs",
+   "find": "share: {2: .8, 4: .8}, beyond: {2: 1.5, 4: 1.5}, swell:",
+   "replace": "share: {2: .8, 4: .8}, swell:",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "worlds in threads of their own are to the bit what each is alone, whoever stops or throws beside them"
+   ]
+  },
+  {
+   "id": "bounds-by-the-longest-side",
+   "issue": 15,
+   "why": "A corner of what is turned inside something longer one way is not drawn: its sphere is carried as Three does, by the longest side of a matrix.",
+   "file": "web/src/figure-bounds.js",
+   "find": "  return more > 1 + 1e-9 ? more : 1;",
+   "replace": "  return 1;",
+   "tests": [
+    "test/figure-bounds.test.mjs"
+   ],
+   "fails": [
+    "what is turned inside something longer one way than the other is in sight as far as it goes, and found there",
+    "so are the nodes of a scene, alone or many, those of an asset and a batch of scenery",
+    "no point is out of its sphere under nodes that stretch and turn one another, and the sphere is not much too wide"
+   ]
+  },
+  {
+   "id": "bounds-of-many-by-the-longest-side",
+   "issue": 15,
+   "why": "The sphere round many of a mesh is that of its node, whatever that node is turned in.",
+   "file": "web/src/figure-bounds.js",
+   "find": "  get boundingSphere() { const {all} = of(this); return all ? wide(this, all) : null; }",
+   "replace": "  get boundingSphere() { return of(this).all ?? null; }",
+   "tests": [
+    "test/figure-bounds.test.mjs"
+   ],
+   "fails": [
+    "what is turned inside something longer one way than the other is in sight as far as it goes, and found there",
+    "so are the nodes of a scene, alone or many, those of an asset and a batch of scenery",
+    "no point is out of its sphere under nodes that stretch and turn one another, and the sphere is not much too wide"
+   ]
+  },
+  {
+   "id": "bounds-pointer-in-a-ball-too-small",
+   "issue": 15,
+   "why": "A corner is drawn and no pointer finds it: Three looks for it in the ball of its geometry.",
+   "file": "web/src/figure-bounds.js",
+   "find": "    if (sphere === this.geometry.boundingSphere) super.raycast(raycaster, intersects); else within(this.geometry, sphere, () => super.raycast(raycaster, intersects));",
+   "replace": "    if (sphere) super.raycast(raycaster, intersects);",
+   "tests": [
+    "test/figure-bounds.test.mjs"
+   ],
+   "fails": [
+    "what is turned inside something longer one way than the other is in sight as far as it goes, and found there",
+    "so are the nodes of a scene, alone or many, those of an asset and a batch of scenery"
+   ]
+  },
+  {
+   "id": "bounds-pointer-one-of-many",
+   "issue": 15,
+   "why": "Of many that a long node turns, a pointer finds none by its corner.",
+   "file": "web/src/figure-bounds.js",
+   "find": "    if (more === 1) { super.raycast(raycaster, intersects); return; }",
+   "replace": "    if (more) { super.raycast(raycaster, intersects); return; }",
+   "tests": [
+    "test/figure-bounds.test.mjs"
+   ],
+   "fails": [
+    "what is turned inside something longer one way than the other is in sight as far as it goes, and found there",
+    "so are the nodes of a scene, alone or many, those of an asset and a batch of scenery"
+   ]
+  },
+  {
+   "id": "bounds-too-wide-for-anything",
+   "issue": 15,
+   "why": "Every sphere is ten times as wide as it is: nothing is left out of a picture.",
+   "file": "web/src/figure-bounds.js",
+   "find": "  const {wide: other} = of(mesh); other.copy(sphere).radius *= more;",
+   "replace": "  const {wide: other} = of(mesh); other.copy(sphere).radius *= 10 * more;",
+   "tests": [
+    "test/figure-bounds.test.mjs"
+   ],
+   "fails": [
+    "no point is out of its sphere under nodes that stretch and turn one another, and the sphere is not much too wide"
+   ]
+  },
+  {
+   "id": "scene-nodes-in-the-ball-of-three",
+   "issue": 15,
+   "why": "The nodes of a scene are left out as Three does it, corner by corner.",
+   "file": "web/src/scene-v2.js",
+   "find": "visual=boundMeshes(spec.instances?createInstancedMesh(geometry,material,spec.instances):new Mesh(geometry,material));",
+   "replace": "visual=(spec.instances?createInstancedMesh(geometry,material,spec.instances):new Mesh(geometry,material));",
+   "tests": [
+    "test/figure-bounds.test.mjs"
+   ],
+   "fails": [
+    "so are the nodes of a scene, alone or many, those of an asset and a batch of scenery"
+   ]
+  },
+  {
+   "id": "scenery-in-the-ball-of-three",
+   "issue": 15,
+   "why": "A batch of scenery is left out as Three does it, corner by corner.",
+   "file": "web/src/three.js",
+   "find": "batch = boundMeshes(new InstancedMesh(first.geometry, first.material, group.length));",
+   "replace": "batch = new InstancedMesh(first.geometry, first.material, group.length);",
+   "tests": [
+    "test/figure-bounds.test.mjs"
+   ],
+   "fails": [
+    "so are the nodes of a scene, alone or many, those of an asset and a batch of scenery"
+   ]
+  },
+  {
+   "id": "scene-read-in-the-document-of-its-author",
+   "issue": 15,
+   "why": "What is built without waiting goes on reading the document of who wrote it, and changes with it.",
+   "file": "web/src/scene-v2.js",
+   "find": "export const buildSceneV2=(document,options)=>build(detached(document,'scene'),options);",
+   "replace": "export const buildSceneV2=(document,options)=>build(document,options);",
+   "tests": [
+    "test/asset-revisions.test.mjs"
+   ],
+   "fails": [
+    "what is shown stays that of the document as it was, awaited or not, whatever is written in it afterwards"
+   ]
+  },
+  {
+   "id": "revisions-read-in-the-document-of-its-author",
+   "issue": 15,
+   "why": "A revision is held to a document that was written in since the scene was built.",
+   "file": "web/presentation/asset-revisions.js",
+   "find": "  scene = detached(scene, 'scene');\n",
+   "replace": "",
+   "tests": [
+    "test/asset-revisions.test.mjs"
+   ],
+   "fails": [
+    "what is shown stays that of the document as it was, awaited or not, whatever is written in it afterwards"
+   ]
+  },
+  {
+   "id": "caustics-without-half-floats",
+   "issue": 14,
+   "why": "Without half floats to draw in, the light of a clear body is followed into a picture that is not there.",
+   "file": "web/src/caustics.js",
+   "find": "if(!renderer.extensions.has('EXT_color_buffer_float')&&!renderer.extensions.has('EXT_color_buffer_half_float'))fail(",
+   "replace": "if(!renderer.extensions)fail(",
+   "tests": [
+    "test/clear-bodies.test.mjs"
+   ],
+   "fails": [
+    "a graphics processor that draws no half floats is refused by name, before anything of the scene is touched"
+   ]
+  },
+  {
+   "id": "capability-shown-by-a-comment",
+   "issue": 165,
+   "why": "A witness that was taken away still holds its line, by a comment that names it.",
+   "file": "scripts/check-capabilities.mjs",
+   "find": "text.replace(/\\/\\*[\\s\\S]*?\\*\\//g, '').replace(/(^|\\s)\\/\\/.*$/gm, '$1')",
+   "replace": "text",
+   "tests": [
+    "../scripts/check-capabilities.test.mjs"
+   ],
+   "fails": [
+    "a name that only a comment has, or another text, is declared by nobody"
+   ]
+  },
+  {
+   "id": "capability-shown-by-a-test-that-was-skipped",
+   "issue": 165,
+   "why": "A test that was skipped counts as one that was run and held.",
+   "file": "scripts/witness.mjs",
+   "find": "data.skip !== undefined || data.todo !== undefined ? 'skipped' : 'held'",
+   "replace": "'held'",
+   "tests": [
+    "../scripts/check-capabilities.test.mjs"
+   ],
+   "fails": [
+    "a test, a script and a crate each tell what became of them, and nobody does who was not asked"
+   ]
+  },
+  {
+   "id": "capability-shown-by-a-script-that-failed",
+   "issue": 165,
+   "why": "A script that said its line, and then failed, holds up its capability.",
+   "file": "scripts/check-capabilities.mjs",
+   "find": "code === 0 && said.includes(name) ? 'held' : code === 0 ? 'skipped' : 'failed'",
+   "replace": "said.includes(name) ? 'held' : code === 0 ? 'skipped' : 'failed'",
+   "tests": [
+    "../scripts/check-capabilities.test.mjs"
+   ],
+   "fails": [
+    "what was run tells for itself: held, failed or not there, and what was skipped was not run"
+   ]
+  },
+  {
+   "id": "gathered-light-across-an-edge",
+   "issue": 364,
+   "why": "A beam whose corners came by different faces is one, spread between them.",
+   "file": "web/src/caustics.js",
+   "find": "  if (dot(cbUnfold(p.xy), cbUnfold(q.xy)) <= .94 || dot(cbUnfold(p.zw), cbUnfold(q.zw)) <= .94) return false;\n",
+   "replace": "",
+   "command": [
+    "node",
+    "scripts/liquid-light-browser.mjs",
+    "--only=fallen",
+    "--light=traced"
+   ],
+   "fails": [
+    "glass-held: {\"frame\""
+   ]
+  },
+  {
+   "id": "gathered-light-on-the-floor-around",
+   "issue": 14,
+   "why": "What falls away from a clear body falls on the plane of the floor around it, whatever is there.",
+   "file": "web/src/caustics.js",
+   "find": "      met = cbFall(here, bent, plane);",
+   "replace": "      met = cbGroundMeet(here, bent, at, look); cbPlane((cbMap * vec4(here + bent * max(met, 0.), 1.)).xy, plane);",
+   "command": [
+    "node",
+    "scripts/liquid-light-browser.mjs",
+    "--only=fallen",
+    "--light=followed"
+   ],
+   "fails": [
+    "glass-over-floors: {\"frame\""
+   ]
+  },
+  {
+   "id": "gathered-light-between-two-floors",
+   "issue": 14,
+   "why": "A beam whose corners fall on two floors is spread over what is between them.",
+   "file": "web/src/caustics.js",
+   "find": "  return min(abs(down - dot(p.zw, way)), abs(down - dot(q.zw, way))) < .3 * length(way) + 1e-3 * cbReach.z;",
+   "replace": "  return true;",
+   "command": [
+    "node",
+    "scripts/liquid-light-browser.mjs",
+    "--only=fallen",
+    "--light=followed"
+   ],
+   "fails": [
+    "glass-over-floors: {\"frame\""
+   ]
+  },
+  {
+   "id": "gathered-light-seen-from-close-only",
+   "issue": 14,
+   "why": "What the lamp sees far from the bodies is that of the edge of the picture around them.",
+   "file": "web/src/caustics.js",
+   "find": "bool cbFine(vec2 p) { return max(abs(p.x), abs(p.y)) < 1. - 3. / cbSize; }",
+   "replace": "bool cbFine(vec2 p) { return true; }",
+   "command": [
+    "node",
+    "scripts/liquid-light-browser.mjs",
+    "--only=fallen",
+    "--light=followed"
+   ],
+   "fails": [
+    "glass-over-floors: {\"frame\""
+   ]
+  },
+  {
+   "id": "weights-cut-another-way-than-places",
+   "issue": 374,
+   "why": "What a point carries is cut by its middles where its place is smoothed: a figure bends beside its bones.",
+   "file": "crates/mesh-edit/src/lib.rs",
+   "find": "            out.push(match (self.scheme, edge.second_opposite) {",
+   "replace": "            out.push(match (if N == 3 { self.scheme } else { Scheme::Middle }, edge.second_opposite) {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-mesh-edit",
+    "--test",
+    "attributes"
+   ],
+   "fails": [
+    "what_points_carry_is_cut_as_their_places_are"
+   ]
+  },
+  {
+   "id": "weights-from-the-back-of-another-face",
+   "issue": 374,
+   "why": "A point takes its bones from the nearest face, even one that looks the other way: two fingers that touch are one.",
+   "file": "crates/mesh-edit/src/poly/transfer.rs",
+   "find": "                    .nearest(p, Some(normal).filter(|n| *n != [0.0; 3]))\n                    .or_else(|| faces.nearest(p, None))?;",
+   "replace": "                    .nearest(p, None)?;\n                let _ = normal;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-mesh-edit",
+    "--test",
+    "attributes"
+   ],
+   "fails": [
+    "nothing_is_taken_from_a_face_that_looks_the_other_way"
+   ]
+  },
+  {
+   "id": "numbers-read-in-a-hurry",
+   "issue": 374,
+   "why": "A number that the editor wrote is read by it as another one, by its last digit.",
+   "file": "crates/mesh-edit/Cargo.toml",
+   "find": "serde_json = { version = \"1\", features = [\"float_roundtrip\"] }",
+   "replace": "serde_json = \"1\"",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-mesh-edit",
+    "--test",
+    "wire"
+   ],
+   "fails": [
+    "a_number_that_the_editor_was_told_is_told_again_as_it_was"
+   ]
+  },
+  {
+   "id": "figure-with-the-first-four-bones",
+   "issue": 374,
+   "why": "A point keeps four of its bones, and not those that weigh the most.",
+   "file": "web/authoring/figure-asset.js",
+   "find": "    else found.sort(([i, v], [j, w]) => w - v || i - j);\n",
+   "replace": "",
+   "tests": [
+    "test/figure-asset.test.mjs"
+   ],
+   "fails": [
+    "a point goes with the four bones that weigh the most, which weigh one together, and what it loses is told"
+   ]
+  },
+  {
+   "id": "figure-lighter-than-one",
+   "issue": 374,
+   "why": "What is left of the bones of a point does not weigh one together: it shrinks towards the origin.",
+   "file": "web/authoring/figure-asset.js",
+   "find": "weights[4 * point + k] = w / whole;",
+   "replace": "weights[4 * point + k] = w;",
+   "tests": [
+    "test/figure-asset.test.mjs"
+   ],
+   "fails": [
+    "a point goes with the four bones that weigh the most, which weigh one together, and what it loses is told"
+   ]
+  },
+  {
+   "id": "figure-open-at-its-seams",
+   "issue": 374,
+   "why": "Points that a file has twice stay two: a figure opens where its texture or its material changes.",
+   "file": "web/authoring/figure-asset.js",
+   "find": "      for (const [p, q] of ends) join(3 * one.f + p, 3 * other.f + q);\n",
+   "replace": "",
+   "tests": [
+    "test/figure-asset.test.mjs"
+   ],
+   "fails": [
+    "its parts and the seams of its texture stay closed however it bends, cut, stroked or made coarser"
+   ]
+  },
+  {
+   "id": "motion-whatever-the-rest",
+   "issue": 374,
+   "why": "A figure whose bones rest elsewhere takes the place of another.",
+   "file": "web/src/asset-motion.js",
+   "find": "    if (!rest.every((v, k) => Math.abs(v - other.rest[k]) <= ALIKE)) fail(`${name} does not rest where it did`);\n",
+   "replace": "",
+   "tests": [
+    "test/figure-revisions.test.mjs"
+   ],
+   "fails": [
+    "what would not stand the same way is refused by name before it is decoded, and nothing has moved"
+   ]
+  },
+  {
+   "id": "motion-by-the-names-of-its-clips",
+   "issue": 374,
+   "why": "Two clips of one name are one, whatever they do.",
+   "file": "web/src/asset-motion.js",
+   "find": "        if (!a.every((v, k) => Math.abs(v - sign * b[k]) <= ALIKE)) fail(`clip ${name} has ${track} elsewhere at ${Number(time.toFixed(4))} s`);\n",
+   "replace": "",
+   "tests": [
+    "test/figure-revisions.test.mjs"
+   ],
+   "fails": [
+    "what would not stand the same way is refused by name before it is decoded, and nothing has moved"
+   ]
+  },
+  {
+   "id": "revision-that-starts-again",
+   "issue": 374,
+   "why": "A figure that is replaced stands as it rests until its animator is asked again.",
+   "file": "web/presentation/asset-revisions.js",
+   "find": "        if (change.moving) stand(shown, root, clips);\n",
+   "replace": "",
+   "tests": [
+    "test/figure-revisions.test.mjs"
+   ],
+   "fails": [
+    "who moves a node has to be told, and what stands still by itself keeps the pose that it was given"
+   ]
+  },
+  {
+   "id": "revision-that-leaves-its-animator",
+   "issue": 374,
+   "why": "The animator of a figure that was replaced goes on moving the one that is gone.",
+   "file": "web/presentation/asset-revisions.js",
+   "find": "        if (prepared) back.prepared.set(node, movers.get(node).moveTo(prepared));\n",
+   "replace": "        if (prepared) back.prepared.set(node, prepared);\n",
+   "tests": [
+    "test/figure-revisions.test.mjs"
+   ],
+   "fails": [
+    "replaced between two ticks, a figure goes on where it was, whoever moves it; undone, it is the one of before and goes on still"
+   ]
+  },
+  {
+   "id": "animator-that-forgets-its-fade",
+   "issue": 374,
+   "why": "An animator that goes to another root ends the fade that it was in.",
+   "file": "web/src/asset-animation.js",
+   "find": "      if (fade) fade = {...fade, from: carried(fade.from),",
+   "replace": "      if (fade) fade = false && {...fade, from: carried(fade.from),",
+   "tests": [
+    "test/figure-revisions.test.mjs"
+   ],
+   "fails": [
+    "replaced between two ticks, a figure goes on where it was, whoever moves it; undone, it is the one of before and goes on still"
+   ]
+  },
+  {
+   "id": "level-that-plays-another-clip",
+   "issue": 374,
+   "why": "A catalogue takes for a level of a figure one that moves in another way.",
+   "file": "web/src/asset-catalog.js",
+   "find": "  for(const [id,{metadata:{still,lod}}] of assets)if(lod&&!still)for(const {asset} of lod.levels){",
+   "replace": "  for(const [id,{metadata:{still,lod}}] of assets)if(lod&&still===null)for(const {asset} of lod.levels){",
+   "tests": [
+    "test/figure-revisions.test.mjs"
+   ],
+   "fails": [
+    "a level of a figure that moves is one that moves as it does, or its catalogue is refused"
+   ]
+  },
+  {
+   "id": "sculptor-with-a-level-nobody-looked-at",
+   "issue": 374,
+   "why": "A level that is neither cut nor stroked is held to no limit.",
+   "file": "web/authoring/sculpt.js",
+   "find": "    if (!ops.length) await run([{op: 'transform', translate: [0, 0, 0]}], root, true);\n",
+   "replace": "",
+   "tests": [
+    "test/sculpt.test.mjs"
+   ],
+   "fails": [
+    "a level that is neither cut nor stroked is held to the limits as any other"
+   ]
+  },
+  {
+   "id": "press-where-it-is-seen",
+   "issue": 374,
+   "why": "A press on a figure that has moved is a stroke where it is seen, and not where its file has it.",
+   "file": "web/examples/moving-figure/play.mjs",
+   "find": "    place.addScaledVector(corner.fromBufferAttribute(position, vertex), share);",
+   "replace": "    place.addScaledVector(mesh.getVertexPosition(vertex, corner), share);",
+   "tests": [
+    "test/moving-figure.test.mjs"
+   ],
+   "fails": [
+    "a place that is pressed on a figure that has moved is where its file has it, and so is the way of a pull"
+   ]
+  },
+  {
+   "id": "budget-sleep-told-by-the-last",
+   "issue": 178,
+   "why": "What the frame after a sleep takes is that of the last sleep.",
+   "file": "web/examples/load-budget/plan.mjs",
+   "find": "{...middleOf(slept), first",
+   "replace": "{...slept.at(-1), first",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "the one frame that follows a sleep is told by the middle one of three sleeps, and what has to hold every time by the worst"
+   ]
+  },
+  {
+   "id": "budget-rush-once-forgiven",
+   "issue": 178,
+   "why": "A page that ran after its time once in three sleeps passes.",
+   "file": "web/examples/load-budget/plan.mjs",
+   "find": "first: worst('first'), rush: worst('rush'), ",
+   "replace": "",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "the one frame that follows a sleep is told by the middle one of three sleeps, and what has to hold every time by the worst"
+   ]
+  },
+  {
+   "id": "figure-clip-cut-at-its-last-key",
+   "issue": 374,
+   "why": "A clip that is held after its last key ends with it in the file.",
+   "file": "web/authoring/figure-asset.js",
+   "find": "    if (keys.at(-1).tick < length) keys.push({...keys.at(-1), tick: length});\n",
+   "replace": "",
+   "tests": [
+    "test/figure-asset.test.mjs"
+   ],
+   "fails": [
+    "a clip lasts as long as it is said to, with its last pose held, and has a key wherever it was given one"
+   ]
+  },
+  {
+   "id": "stroke-that-its-host-still-holds",
+   "issue": 209,
+   "why": "A stroke changes once it is made, as its host changes the object that it gave.",
+   "file": "web/authoring/sculpt.js",
+   "find": "  return detached(value, 'stroke');\n}",
+   "replace": "  return value;\n}",
+   "tests": [
+    "test/sculpt.test.mjs"
+   ],
+   "fails": [
+    "a journal makes the same figure again, at any level, from the same source and no other"
+   ]
+  },
+  {
+   "id": "sculptor-with-the-list-of-its-caller",
+   "issue": 374,
+   "why": "What a caller does with its own list of levels changes what an undo makes.",
+   "file": "web/authoring/sculpt.js",
+   "find": "  ({levels, limits, journal} = detached({levels, limits, journal}, 'options of a sculptor'));\n",
+   "replace": "",
+   "tests": [
+    "test/sculpt.test.mjs"
+   ],
+   "fails": [
+    "a figure stays at the levels and within the limits that it was opened with, whatever becomes of what said them"
+   ]
+  },
+  {
+   "id": "figure-of-few-faces",
+   "issue": 374,
+   "why": "The parts of a figure are counted with as many arguments as it has faces.",
+   "file": "web/authoring/figure-asset.js",
+   "find": "const slots = (Array.isArray(mesh?.faces) ? mesh.faces : []).reduce((most, face) => Number.isInteger(face?.material) ? Math.max(most, face.material) : most, 0) + 1;",
+   "replace": "const slots = Math.max(0, ...(Array.isArray(mesh?.faces) ? mesh.faces : []).map(face => Number.isInteger(face?.material) ? face.material : 0)) + 1;",
+   "tests": [
+    "test/figure-asset.test.mjs"
+   ],
+   "fails": [
+    "a figure of as many triangles as an asset may have is made, taken apart and put together"
+   ]
+  },
+  {
+   "id": "figure-coordinates-looked-at-too-late",
+   "issue": 374,
+   "why": "The texture coordinates of a figure are read before anybody looked whether they are any.",
+   "file": "web/authoring/figure-asset.js",
+   "find": "    if (uv !== undefined && !(Array.isArray(uv) && uv.length === 3 && uv.every(pair => tuple(pair, 2)))) fail(`${name}: texture coordinates are two numbers a corner`);\n",
+   "replace": "",
+   "tests": [
+    "test/malformed-input.test.mjs"
+   ],
+   "fails": [
+    "the surface of a figure: taken as it is, and refused by somebody who looked when it is not"
+   ]
+  },
+  {
+   "id": "journal-copied-without-end",
+   "issue": 15,
+   "why": "A journal that is in itself without end is copied until the stack is gone.",
+   "file": "web/src/world-journal.js",
+   "find": "  journal=detached(journal,'journal');\n",
+   "replace": "  journal=structuredClone(journal);\n",
+   "tests": [
+    "test/malformed-input.test.mjs"
+   ],
+   "fails": [
+    "a journal: taken as it is, and refused by somebody who looked when it is not"
+   ]
+  },
+  {
+   "id": "story-read-without-end",
+   "issue": 15,
+   "why": "A story that is in itself without end is said back until the stack is gone.",
+   "file": "web/src/narrative.js",
+   "find": "  source=detached(source,'story');\n",
+   "replace": "",
+   "tests": [
+    "test/malformed-input.test.mjs"
+   ],
+   "fails": [
+    "a story: taken as it is, and refused by somebody who looked when it is not"
+   ]
+  },
+  {
+   "id": "script-that-nobody-read",
+   "issue": 165,
+   "why": "A script that only a browser runs declares a name twice, and is no script.",
+   "file": "web/scripts/open-country-browser.mjs",
+   "find": "const {memory} = report, [first] = memory,",
+   "replace": "const {memory} = report, [first] = memory, first = memory[0],",
+   "tests": [
+    "test/scripts-parse.test.mjs"
+   ],
+   "fails": [
+    "every module of the package, of its examples and of its scripts reads as one, whoever runs it"
+   ]
+  },
+  {
+   "id": "clusters-border-that-moves",
+   "issue": 390,
+   "why": "A place that two groups have is moved by one of them, now and then: they no longer meet.",
+   "file": "crates/clusters/src/cook.rs",
+   "find": "self.told(&held, |place| locks[place as usize] == SHARED)",
+   "replace": "self.told(&held, |place| locks[place as usize] == SHARED && place % 61 != 0)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "views"
+   ],
+   "fails": [
+    "from_wherever_it_is_seen_the_surface_is_closed"
+   ]
+  },
+  {
+   "id": "clusters-ball-of-one-child",
+   "issue": 390,
+   "why": "The distance to a group is judged from one of its clusters, and not from all: from between them a view takes both levels.",
+   "file": "crates/clusters/src/cook.rs",
+   "find": "let sphere = held.iter().map(|c| c.own.sphere).reduce(Sphere::with)?;",
+   "replace": "let sphere = held[0].own.sphere;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "views"
+   ],
+   "fails": [
+    "from_wherever_it_is_seen_the_surface_is_closed"
+   ]
+  },
+  {
+   "id": "clusters-error-told-short",
+   "issue": 390,
+   "why": "How far a level is from the source is told as a third of what it is.",
+   "file": "crates/clusters/src/simplify.rs",
+   "find": "    out.far = out.far.sqrt();",
+   "replace": "    out.far = out.far.sqrt() / 3.;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "views"
+   ],
+   "fails": [
+    "no_vertex_of_the_source_is_further_than_is_said"
+   ]
+  },
+  {
+   "id": "clusters-witnesses-of-one-level",
+   "issue": 390,
+   "why": "What a level is measured by is the level before, and not the source: the errors add up, and nobody says so.",
+   "file": "crates/clusters/src/simplify.rs",
+   "find": "        piece.take(hung);",
+   "replace": "        piece.take(&hung[..0]);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "views"
+   ],
+   "fails": [
+    "no_vertex_of_the_source_is_further_than_is_said"
+   ]
+  },
+  {
+   "id": "clusters-rounding-untold",
+   "issue": 390,
+   "why": "That each place went to a grid is not part of the error.",
+   "file": "crates/clusters/src/cook.rs",
+   "find": "reduced.far + self.rounded),",
+   "replace": "reduced.far * 0.98),",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "views"
+   ],
+   "fails": [
+    "no_vertex_of_the_source_is_further_than_is_said"
+   ]
+  },
+  {
+   "id": "clusters-node-ball-of-itself",
+   "issue": 390,
+   "why": "A node is judged from the middle of what it holds, and not from the balls of its children: it is passed over while one of them would be drawn.",
+   "file": "crates/clusters/src/pack.rs",
+   "find": "        .map(|c| c.told.sphere)\n        .reduce(Sphere::with)\n        .expect(\"a node that has a child\");",
+   "replace": "        .map(|c| c.told.sphere)\n        .next()\n        .expect(\"a node that has a child\");",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "views"
+   ],
+   "fails": [
+    "going_down_the_tree_finds_what_looking_at_all_does"
+   ]
+  },
+  {
+   "id": "clusters-turned-triangle-unseen",
+   "issue": 390,
+   "why": "Whether a surface is closed is told by how many edges it has, and not by which way they are gone along.",
+   "file": "crates/clusters/src/cook.rs",
+   "find": "                sum.wrapping_sub(number(a, b))",
+   "replace": "                sum.wrapping_add(number(a, b)) & 0",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "views"
+   ],
+   "fails": [
+    "a_surface_with_an_inside_is_known_for_it"
+   ]
+  },
+  {
+   "id": "clusters-cone-as-it-was",
+   "issue": 390,
+   "why": "What is lost where the axis of a cone is told in seven bits is not given to the cone.",
+   "file": "crates/clusters/src/pack.rs",
+   "find": "let cut = ((cut + off) * 127.).ceil();",
+   "replace": "let cut = (cut * 127.).floor();",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "views"
+   ],
+   "fails": [
+    "a_cluster_keeps_to_its_box_and_to_its_cone"
+   ]
+  },
+  {
+   "id": "clusters-seam-that-opens",
+   "issue": 390,
+   "why": "That two vertices stand at one place is not known: along a seam of its picture a surface comes open.",
+   "file": "crates/clusters/src/simplify.rs",
+   "find": "                        let place = points.vertices.place[v as usize];",
+   "replace": "                        let place = v;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "views"
+   ],
+   "fails": [
+    "borders_seams_and_matters_stay_where_they_were"
+   ]
+  },
+  {
+   "id": "clusters-border-without-a-wall",
+   "issue": 390,
+   "why": "Nothing holds the border of an open surface in its line: it draws back.",
+   "file": "crates/clusters/src/simplify.rs",
+   "find": "                let weight = f64::from(dot(along, along)) * 2.;",
+   "replace": "                let weight = 0.;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "views"
+   ],
+   "fails": [
+    "borders_seams_and_matters_stay_where_they_were"
+   ]
+  },
+  {
+   "id": "clusters-matters-mixed",
+   "issue": 390,
+   "why": "Triangles are put together by where they are alone, whatever they are made of.",
+   "file": "crates/clusters/src/cook.rs",
+   "find": "                (material << 48 | place, t)",
+   "replace": "                (place, t)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "views"
+   ],
+   "fails": [
+    "borders_seams_and_matters_stay_where_they_were"
+   ]
+  },
+  {
+   "id": "clusters-order-of-the-hands",
+   "issue": 390,
+   "why": "What comes of a piece of work is kept in the order in which it was done.",
+   "file": "crates/clusters/src/cook.rs",
+   "find": "        out[k] = Some(result);",
+   "replace": "        let k = out.iter().position(Option::is_none).unwrap_or(k);\n        out[k] = Some(result);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "views"
+   ],
+   "fails": [
+    "the_same_whatever_works_on_it"
+   ]
+  },
+  {
+   "id": "clusters-corner-not-there",
+   "issue": 390,
+   "why": "A triangle that names a vertex that is not there is worked on.",
+   "file": "crates/clusters/src/weld.rs",
+   "find": "return Err(Refused::Corner(",
+   "replace": "let _ = (Refused::Corner(",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "views"
+   ],
+   "fails": [
+    "what_is_no_surface_is_refused_by_name"
+   ]
+  },
+  {
+   "id": "clusters-last-level-ends",
+   "issue": 390,
+   "why": "Even the last clusters are told to give way from some distance on: from far nothing is drawn.",
+   "file": "crates/clusters/src/cook.rs",
+   "find": "        far: f32::INFINITY,\n        lit: f32::INFINITY,",
+   "replace": "        far: 1e-3,\n        lit: 1e-3,",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "views"
+   ],
+   "fails": [
+    "from_wherever_it_is_seen_the_surface_is_closed"
+   ]
+  },
+  {
+   "id": "glb-mirror-inside-out",
+   "issue": 390,
+   "why": "What a node shows in a mirror keeps the order of its corners: it is seen from its back.",
+   "file": "crates/clusters/src/glb.rs",
+   "find": ".push(if turned_over { [a, c, b] } else { [a, b, c] });",
+   "replace": ".push([a, b, c]);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "glb"
+   ],
+   "fails": [
+    "what_stands_in_a_scene_is_where_its_nodes_have_it"
+   ]
+  },
+  {
+   "id": "glb-normal-as-a-way",
+   "issue": 390,
+   "why": "A normal goes with the ways along a node, and not with the planes that it is across.",
+   "file": "crates/clusters/src/glb.rs",
+   "find": "let n = put(across, normals.tuple(v), [0.; 3]);",
+   "replace": "let n = put(along, normals.tuple(v), [0.; 3]);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "glb"
+   ],
+   "fails": [
+    "what_stands_in_a_scene_is_where_its_nodes_have_it"
+   ]
+  },
+  {
+   "id": "glb-node-alone",
+   "issue": 390,
+   "why": "Where a node hangs is not looked at.",
+   "file": "crates/clusters/src/glb.rs",
+   "find": "let here = times(&above, &Self::placed(node)?);",
+   "replace": "let here = Self::placed(node)?;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "glb"
+   ],
+   "fails": [
+    "what_stands_in_a_scene_is_where_its_nodes_have_it"
+   ]
+  },
+  {
+   "id": "glb-share-as-a-number",
+   "issue": 390,
+   "why": "Whole numbers that stand for shares of one are taken as they are.",
+   "file": "crates/clusters/src/glb.rs",
+   "find": "if self.share { (x / most).max(-1.) } else { x }",
+   "replace": "if self.share && most < 200. { (x / most).max(-1.) } else { x }",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "glb"
+   ],
+   "fails": [
+    "whole_numbers_and_names_of_matters_are_read_as_they_are_meant"
+   ]
+  },
+  {
+   "id": "glb-stride-unread",
+   "issue": 390,
+   "why": "Numbers that stand apart are read as if they stood close.",
+   "file": "crates/clusters/src/glb.rs",
+   "find": "            .map_or(Ok(tight), |of| index(of, \"a stride\"))?;",
+   "replace": "            .map_or(Ok(tight), |of| index(of, \"a stride\").map(|_| tight))?;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "glb"
+   ],
+   "fails": [
+    "what_stands_in_a_scene_is_where_its_nodes_have_it"
+   ]
+  },
+  {
+   "id": "glb-glow-without-strength",
+   "issue": 390,
+   "why": "How strongly something glows is left out.",
+   "file": "crates/clusters/src/glb.rs",
+   "find": "map(|x| x * strength)",
+   "replace": "map(|x| x * strength.min(1.))",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "glb"
+   ],
+   "fails": [
+    "whole_numbers_and_names_of_matters_are_read_as_they_are_meant"
+   ]
+  },
+  {
+   "id": "glb-bones-unsaid",
+   "issue": 390,
+   "why": "A mesh with bones is taken for one that stands still.",
+   "file": "crates/clusters/src/glb.rs",
+   "find": "if node.get(\"skin\").is_some() {",
+   "replace": "if node.get(\"skin\").is_some_and(|skin| skin.is_string()) {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "glb"
+   ],
+   "fails": [
+    "what_cannot_be_told_in_clusters_is_refused_by_name"
+   ]
+  },
+  {
+   "id": "glb-past-the-end",
+   "issue": 390,
+   "why": "An accessor that goes past the end of its view is read.",
+   "file": "crates/clusters/src/glb.rs",
+   "find": "if apart < tight || last.is_none_or(|last| last > bytes.len()) {",
+   "replace": "if apart < tight || last.is_none() {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "glb"
+   ],
+   "fails": [
+    "what_cannot_be_told_in_clusters_is_refused_by_name"
+   ]
+  },
+  {
+   "id": "glb-part-in-the-dark",
+   "issue": 390,
+   "why": "A part without normals beside one that has them is lit by nothing.",
+   "file": "crates/clusters/src/glb.rs",
+   "find": "                smooth(&mut out, first, named.len() / 3);\n",
+   "replace": "",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "glb"
+   ],
+   "fails": [
+    "a_part_without_normals_takes_its_own_beside_one_that_has_them"
+   ]
+  },
+  {
+   "id": "frame-hides-what-is-seen",
+   "issue": 390,
+   "why": "What is a little nearer than what hides it is taken to be hidden.",
+   "file": "crates/clusters/gpu/cull.wgsl",
+   "find": "return select(IN, HIDDEN, view.near < far * nearest);",
+   "replace": "return select(IN, HIDDEN, view.near < far * nearest * 1.6);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_is_hidden_is_left_out_and_nothing_else"
+   ],
+   "fails": [
+    "what_is_hidden_is_left_out_and_nothing_else"
+   ]
+  },
+  {
+   "id": "frame-looks-once",
+   "issue": 390,
+   "why": "What the frame before hid is not looked at again.",
+   "file": "crates/clusters/gpu/cull.wgsl",
+   "find": "  } else if (seen == HIDDEN) {\n    put_off(item, CLUSTERS);\n  }",
+   "replace": "  }",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_is_hidden_is_left_out_and_nothing_else"
+   ],
+   "fails": [
+    "what_is_hidden_is_left_out_and_nothing_else"
+   ]
+  },
+  {
+   "id": "frame-by-the-moment-before",
+   "issue": 390,
+   "why": "What the frame before hid is looked for where things are now, by what was seen from there: a pyramid of another view.",
+   "file": "crates/clusters/gpu/cull.wgsl",
+   "find": "return select(IN, HIDDEN, look(view.before, things[thing].before, center, half, true) == HIDDEN);",
+   "replace": "return look(view.before, things[thing].before, center, half, true);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_is_hidden_is_left_out_and_nothing_else"
+   ],
+   "fails": [
+    "what_is_hidden_is_left_out_and_nothing_else"
+   ]
+  },
+  {
+   "id": "frame-pyramid-of-the-nearest",
+   "issue": 390,
+   "why": "A box of the pyramid tells of the nearest that was drawn in it, and hides what is seen beside that.",
+   "file": "crates/clusters/gpu/pyramid.wgsl",
+   "find": "      let least = min(min(own[i], own[i + apart]), min(own[i + 16u * apart], own[i + 17u * apart]));",
+   "replace": "      let least = max(max(own[i], own[i + apart]), max(own[i + 16u * apart], own[i + 17u * apart]));",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_is_hidden_is_left_out_and_nothing_else"
+   ],
+   "fails": [
+    "what_is_hidden_is_left_out_and_nothing_else"
+   ]
+  },
+  {
+   "id": "frame-edge-off-the-grid",
+   "issue": 390,
+   "why": "A triangle that just touches the middle of a pixel is left out: a rasteriser puts its corners on a grid.",
+   "file": "crates/clusters/gpu/triangles.wgsl",
+   "find": "const OFF = 0.04;",
+   "replace": "const OFF = -0.02;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_is_hidden_is_left_out_and_nothing_else"
+   ],
+   "fails": [
+    "what_is_hidden_is_left_out_and_nothing_else"
+   ]
+  },
+  {
+   "id": "frame-coarser-than-said",
+   "issue": 390,
+   "why": "An error may be of three pixels where one was asked for.",
+   "file": "crates/clusters/gpu/cull.wgsl",
+   "find": "return error * scale * view.focal > far;",
+   "replace": "return error * scale * view.focal > far * 3.0;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "it_looks_as_the_tracer_sees_the_whole_of_it"
+   ],
+   "fails": [
+    "it_looks_as_the_tracer_sees_the_whole_of_it"
+   ]
+  },
+  {
+   "id": "frame-light-of-no-matter",
+   "issue": 390,
+   "why": "How far the light of a level is off is not looked at: a stone goes smooth as one walks away.",
+   "file": "crates/clusters/gpu/cull.wgsl",
+   "find": "select(max(told & 0xffffu, told >> 16u), told & 0xffffu, (view.flags & BARE) != 0u)",
+   "replace": "(told & 0xffffu)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "it_looks_as_the_tracer_sees_the_whole_of_it"
+   ],
+   "fails": [
+    "it_looks_as_the_tracer_sees_the_whole_of_it"
+   ]
+  },
+  {
+   "id": "frame-bumps-seen-from-nowhere",
+   "issue": 390,
+   "why": "Of bumps that are too small to be drawn an eye sees as many that lean away as towards it: from the side of the sun they are too dark.",
+   "file": "crates/clusters/gpu/light.wgsl",
+   "find": "return min(facing(slant + lean, agree), 1.0);",
+   "replace": "return min(facing(slant, agree), 1.0);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "bumps_that_are_too_small_to_be_drawn_are_lit_as_what_they_are"
+   ],
+   "fails": [
+    "bumps_that_are_too_small_to_be_drawn_are_lit_as_what_they_are"
+   ]
+  },
+  {
+   "id": "frame-one-bounce",
+   "issue": 390,
+   "why": "Light that goes from one facet to another does not come out again.",
+   "file": "crates/clusters/gpu/light.wgsl",
+   "find": "1.0 + tinted * (told.x / kept)",
+   "replace": "vec3<f32>(1.0)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_triangle_as_large_as_the_screen_is_lit_as_the_tracer_lights_it"
+   ],
+   "fails": [
+    "a_triangle_as_large_as_the_screen_is_lit_as_the_tracer_lights_it"
+   ]
+  },
+  {
+   "id": "frame-share-of-the-screen",
+   "issue": 390,
+   "why": "The share of each corner is taken as it is on the screen, and not in the world.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "  return part / (part.x + part.y + part.z);",
+   "replace": "  let screen_ = part * vec3<f32>(face.clip[0].z, face.clip[1].z, face.clip[2].z);\n  return screen_ / (screen_.x + screen_.y + screen_.z);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_triangle_as_large_as_the_screen_is_lit_as_the_tracer_lights_it"
+   ],
+   "fails": [
+    "a_triangle_as_large_as_the_screen_is_lit_as_the_tracer_lights_it"
+   ]
+  },
+  {
+   "id": "frame-table-turned-over",
+   "issue": 390,
+   "why": "The table of what one bounce loses is read with the slant for the roughness.",
+   "file": "crates/clusters/gpu/light.wgsl",
+   "find": "clamp(vec2<f32>(roughness, slant) * STEPS - 0.5",
+   "replace": "clamp(vec2<f32>(slant, roughness) * STEPS - 0.5",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_triangle_as_large_as_the_screen_is_lit_as_the_tracer_lights_it"
+   ],
+   "fails": [
+    "a_triangle_as_large_as_the_screen_is_lit_as_the_tracer_lights_it"
+   ]
+  },
+  {
+   "id": "frame-corner-of-another",
+   "issue": 390,
+   "why": "A vertex that begins no triangle is named as if it began one.",
+   "file": "crates/clusters/gpu/triangles.wgsl",
+   "find": "let led = vertices_of(it.how) - (told >> 25u);",
+   "replace": "let led = vertices_of(it.how);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "it_looks_as_the_tracer_sees_the_whole_of_it"
+   ],
+   "fails": [
+    "it_looks_as_the_tracer_sees_the_whole_of_it"
+   ]
+  },
+  {
+   "id": "frame-room-by-another-name",
+   "issue": 390,
+   "why": "Where there is no room for something, another room is named.",
+   "file": "crates/clusters-gpu/src/lib.rs",
+   "find": "let (many, room) = if name == \"drawing\" { (5, 6) } else { (3, 5) };",
+   "replace": "let (many, room) = if name == \"drawing\" { (3, 6) } else { (3, 5) };",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_there_is_no_room_for_is_named_and_the_rest_is_drawn"
+   ],
+   "fails": [
+    "what_there_is_no_room_for_is_named_and_the_rest_is_drawn"
+   ]
+  },
+  {
+   "id": "frame-program-of-its-own",
+   "issue": 390,
+   "why": "A page has a program that is not that of Rust any more.",
+   "file": "web/src/virtual-geometry-program.js",
+   "find": "const NEAREST = 1.0;",
+   "replace": "const NEAREST = 1.5;",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "what happens in a frame is written once, and a page has the very programs that Rust has"
+   ]
+  },
+  {
+   "id": "frame-data-of-its-own",
+   "issue": 390,
+   "why": "What Rust carries out is not what the script writes any more.",
+   "file": "crates/clusters/gpu/frame.json",
+   "find": "\"deepest\": 12,",
+   "replace": "\"deepest\": 11,",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "what happens in a frame is written once, and a page has the very programs that Rust has"
+   ]
+  },
+  {
+   "id": "view-as-wide-as-tall",
+   "issue": 390,
+   "why": "A view is as wide as it is tall, whatever the screen.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "wide = tall * height / width;",
+   "replace": "wide = tall;",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "a view shows what a camera of Three shows, and more finely what is nearer"
+   ]
+  },
+  {
+   "id": "view-error-unread",
+   "issue": 390,
+   "why": "How much a view may be off by is not looked at.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "focal: tall * height / 2 / error};",
+   "replace": "focal: tall * height / 2};",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "a view shows what a camera of Three shows, and more finely what is nearer"
+   ]
+  },
+  {
+   "id": "file-of-another-edition",
+   "issue": 390,
+   "why": "A file of another edition is drawn as if it were of this one.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "if (words[1] !== EDITION) fail(",
+   "replace": "if (words[1] < EDITION) fail(",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "a file that is none, is cut short or is of another edition is refused by its name"
+   ]
+  },
+  {
+   "id": "file-cut-short",
+   "issue": 390,
+   "why": "A file that lacks its end is taken for whole.",
+   "file": "web/src/virtual-geometry.js",
+   "find": " || words.length !== geometry + long) fail(",
+   "replace": ") fail(",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "a file that is none, is cut short or is of another edition is refused by its name"
+   ]
+  },
+  {
+   "id": "file-deeper-than-a-frame",
+   "issue": 390,
+   "why": "A tree that no frame goes down to the end of is drawn as far as it goes.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "if (depth > frame.deepest) fail(",
+   "replace": "if (depth > 4096) fail(",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "a file that is none, is cut short or is of another edition is refused by its name"
+   ]
+  },
+  {
+   "id": "shadow-of-where-it-was",
+   "issue": 391,
+   "why": "A thing that moved leaves the shadow that it had where it stood before.",
+   "file": "crates/clusters/gpu/pages.wgsl",
+   "find": "  stir_in(id.y, reach(sun, id.y, own.before, mesh.center, mesh.half));\n",
+   "replace": "",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_shadow_goes_with_what_casts_it_and_is_drawn_again_nowhere_else"
+   ],
+   "fails": [
+    "a_shadow_goes_with_what_casts_it_and_is_drawn_again_nowhere_else"
+   ]
+  },
+  {
+   "id": "shadow-of-where-it-is",
+   "issue": 391,
+   "why": "Where a thing has come to stand it has no shadow.",
+   "file": "crates/clusters/gpu/pages.wgsl",
+   "find": "  stir_in(id.y, reach(sun, id.y, own.now, mesh.center, mesh.half));\n",
+   "replace": "",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_shadow_goes_with_what_casts_it_and_is_drawn_again_nowhere_else"
+   ],
+   "fails": [
+    "a_shadow_goes_with_what_casts_it_and_is_drawn_again_nowhere_else"
+   ]
+  },
+  {
+   "id": "shadow-of-another-sun",
+   "issue": 391,
+   "why": "The pages are kept when the sun goes on.",
+   "file": "crates/clusters/gpu/pages.wgsl",
+   "find": "select(1u, 0u, all(book.sun == view.sun))",
+   "replace": "select(1u, 0u, all(book.sun.w == view.sun.w))",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "the_shadow_of_the_sun_is_where_the_tracer_has_it"
+   ],
+   "fails": [
+    "the_shadow_of_the_sun_is_where_the_tracer_has_it"
+   ]
+  },
+  {
+   "id": "shadow-on-what-casts-it",
+   "issue": 391,
+   "why": "A place is held to the height of its own surface with no slack for the texel: it lies in its own shadow.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "let slack = 1.5 * texel * spot.steep;",
+   "replace": "let slack = 0.0;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "the_shadow_of_the_sun_is_where_the_tracer_has_it"
+   ],
+   "fails": [
+    "the_shadow_of_the_sun_is_where_the_tracer_has_it"
+   ]
+  },
+  {
+   "id": "shadow-that-begins-late",
+   "issue": 391,
+   "why": "A shadow only begins far behind what casts it.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "let slack = 1.5 * texel * spot.steep;",
+   "replace": "let slack = 40.0 * texel * spot.steep;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "the_shadow_of_the_sun_is_where_the_tracer_has_it"
+   ],
+   "fails": [
+    "the_shadow_of_the_sun_is_where_the_tracer_has_it"
+   ]
+  },
+  {
+   "id": "shadow-of-large-texels",
+   "issue": 391,
+   "why": "A pixel looks at a level whose texels are eight times as large as it is.",
+   "file": "crates/clusters/gpu/sun.wgsl",
+   "find": "return u32(clamp(floor(log2(pixel / FINEST)) + f32(coarser)",
+   "replace": "return u32(clamp(floor(log2(pixel / FINEST)) + 3.0 + f32(coarser)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "the_shadow_of_the_sun_is_where_the_tracer_has_it"
+   ],
+   "fails": [
+    "the_shadow_of_the_sun_is_where_the_tracer_has_it"
+   ]
+  },
+  {
+   "id": "shadow-of-the-last-drawn",
+   "issue": 391,
+   "why": "Of a texel the last that was drawn is kept, and not the highest.",
+   "file": "crates/clusters/gpu/burn.wgsl",
+   "find": "atomicMax(&atlas[page * TEXELS + u32(row) * WIDE + u32(x)], select(height_of(h), bitcast<u32>(h), (kind & 2u) != 0u));",
+   "replace": "atomicStore(&atlas[page * TEXELS + u32(row) * WIDE + u32(x)], select(height_of(h), bitcast<u32>(h), (kind & 2u) != 0u));",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "the_shadow_of_the_sun_is_where_the_tracer_has_it"
+   ],
+   "fails": [
+    "the_shadow_of_the_sun_is_where_the_tracer_has_it"
+   ]
+  },
+  {
+   "id": "shadow-over-the-old-one",
+   "issue": 391,
+   "why": "A page is drawn over what was in it before.",
+   "file": "crates/clusters/gpu/burn.wgsl",
+   "find": "atomicStore(&atlas[pages.fresh[group.y] * TEXELS + group.x * 256u + local], 0u);",
+   "replace": "if (group.x > 200u) {\n    atomicStore(&atlas[pages.fresh[group.y] * TEXELS + group.x * 256u + local], 0u);\n  }",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_shadow_goes_with_what_casts_it_and_is_drawn_again_nowhere_else"
+   ],
+   "fails": [
+    "a_shadow_goes_with_what_casts_it_and_is_drawn_again_nowhere_else"
+   ]
+  },
+  {
+   "id": "shadow-with-gaps-in-it",
+   "issue": 391,
+   "why": "A triangle of many rows is left out: a large face casts no shadow.",
+   "file": "crates/clusters/gpu/burn.wgsl",
+   "find": "          large[atomicAdd(&many_large, 1u)] = vec2<u32>(t, half);\n",
+   "replace": "",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "the_edge_of_a_shadow_is_as_soft_as_the_sun_is_wide"
+   ],
+   "fails": [
+    "the_edge_of_a_shadow_is_as_soft_as_the_sun_is_wide"
+   ]
+  },
+  {
+   "id": "shadow-of-half-a-cluster",
+   "issue": 391,
+   "why": "Of a cluster, only the first sixty-four triangles cast a shadow.",
+   "file": "crates/clusters/gpu/burn.wgsl",
+   "find": "for (var t = local; t < triangles_of(own.how); t += 64u) {",
+   "replace": "for (var t = local; t < min(64u, triangles_of(own.how)); t += 64u) {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "the_shadow_of_the_sun_is_where_the_tracer_has_it"
+   ],
+   "fails": [
+    "the_shadow_of_the_sun_is_where_the_tracer_has_it"
+   ]
+  },
+  {
+   "id": "shadow-with-a-sharp-edge",
+   "issue": 391,
+   "why": "The edge of a shadow is sharp, however wide the sun is.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "      soft = clamp(log2(max(wide / (2.0 * texel_of(level)), 1.0)), 0.0, f32(SOFTER));\n",
+   "replace": "",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "the_edge_of_a_shadow_is_as_soft_as_the_sun_is_wide"
+   ],
+   "fails": [
+    "the_edge_of_a_shadow_is_as_soft_as_the_sun_is_wide"
+   ]
+  },
+  {
+   "id": "shadow-as-soft-everywhere",
+   "issue": 391,
+   "why": "An edge is as soft next to what casts it as far from it.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "let wide = view.sun.w * around.z / around.y;",
+   "replace": "let wide = view.sun.w * 1.0;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "the_edge_of_a_shadow_is_as_soft_as_the_sun_is_wide"
+   ],
+   "fails": [
+    "the_edge_of_a_shadow_is_as_soft_as_the_sun_is_wide"
+   ]
+  },
+  {
+   "id": "shadow-lacking-something-kept",
+   "issue": 391,
+   "why": "A page that there was no room to draw whole is kept as it is.",
+   "file": "crates/clusters/gpu/cast.wgsl",
+   "find": "          atomicStore(&book.doubt, 1u);\n          continue;\n",
+   "replace": "          continue;\n",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_there_is_no_room_for_is_named_and_the_rest_is_drawn"
+   ],
+   "fails": [
+    "what_there_is_no_room_for_is_named_and_the_rest_is_drawn"
+   ]
+  },
+  {
+   "id": "shadow-never-coarser",
+   "issue": 391,
+   "why": "Where there is no room for all pages, all is not told coarser: some are never there.",
+   "file": "crates/clusters/gpu/pages.wgsl",
+   "find": "      book.coarser += 1u;",
+   "replace": "      book.coarser += 0u;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_there_is_no_room_for_is_named_and_the_rest_is_drawn"
+   ],
+   "fails": [
+    "what_there_is_no_room_for_is_named_and_the_rest_is_drawn"
+   ]
+  },
+  {
+   "id": "shadow-drawn-each-time",
+   "issue": 391,
+   "why": "What nobody moved is drawn again in each frame.",
+   "file": "crates/clusters/gpu/pages.wgsl",
+   "find": "  if (own.level > 0u && (book.anew & 1u) == 0u) {",
+   "replace": "  if (own.level > 90u && (book.anew & 1u) == 0u) {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_shadow_goes_with_what_casts_it_and_is_drawn_again_nowhere_else"
+   ],
+   "fails": [
+    "a_shadow_goes_with_what_casts_it_and_is_drawn_again_nowhere_else"
+   ]
+  },
+  {
+   "id": "steady-one-place",
+   "issue": 392,
+   "why": "Each frame looks at the middle of its pixels: many of them tell no more than one.",
+   "file": "crates/clusters-gpu/src/lib.rs",
+   "find": "            [halton(place, 2) - 0.5, halton(place, 3) - 0.5]",
+   "replace": "            [0. * halton(place, 2), 0. * halton(place, 3)]",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "after_a_while_a_picture_is_what_many_rays_see"
+   ],
+   "fails": [
+    "after_a_while_a_picture_is_what_many_rays_see"
+   ]
+  },
+  {
+   "id": "steady-short-memory",
+   "issue": 392,
+   "why": "After three frames what was seen is forgotten.",
+   "file": "crates/clusters/gpu/steady.wgsl",
+   "find": "const LONGEST = 32.0;",
+   "replace": "const LONGEST = 2.0;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "after_a_while_a_picture_is_what_many_rays_see"
+   ],
+   "fails": [
+    "after_a_while_a_picture_is_what_many_rays_see"
+   ]
+  },
+  {
+   "id": "steady-aside-not-taken-off",
+   "issue": 392,
+   "why": "That a frame was put aside is taken for a way that everything went.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "  return (at - view.aside.xy) / vec2<f32>(view.size) - then_;",
+   "replace": "  return at / vec2<f32>(view.size) - then_;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "after_a_while_a_picture_is_what_many_rays_see"
+   ],
+   "fails": [
+    "after_a_while_a_picture_is_what_many_rays_see"
+   ]
+  },
+  {
+   "id": "steady-believes-all",
+   "issue": 392,
+   "why": "What was seen before is believed, whatever is seen now.",
+   "file": "crates/clusters/gpu/steady.wgsl",
+   "find": "max(abs(away.z) / half.z, 1.0));",
+   "replace": "max(abs(away.z) / half.z, 1.0)) * 0.0 + 1.0;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_goes_by_leaves_nothing_behind"
+   ],
+   "fails": [
+    "what_goes_by_leaves_nothing_behind"
+   ]
+  },
+  {
+   "id": "steady-shadow-that-lags",
+   "issue": 392,
+   "why": "A shadow that goes on is smoothed as what stands still: it comes too late.",
+   "file": "crates/clusters/gpu/steady.wgsl",
+   "find": "  if (textureLoad(lit, own_, 0).y > 0.0) {",
+   "replace": "  if (textureLoad(lit, own_, 0).y > 2.0) {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_goes_by_leaves_nothing_behind"
+   ],
+   "fails": [
+    "what_goes_by_leaves_nothing_behind"
+   ]
+  },
+  {
+   "id": "steady-thing-that-stands",
+   "issue": 392,
+   "why": "A thing that moves is looked for where it is, and not where it was.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "let moved = gone(at.xy, view.before * vec4<f32>(put(things[it.thing].before, own), 1.0));",
+   "replace": "let moved = gone(at.xy, view.before * vec4<f32>(put(things[it.thing].now, own), 1.0));",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_goes_by_leaves_nothing_behind"
+   ],
+   "fails": [
+    "what_goes_by_leaves_nothing_behind"
+   ]
+  },
+  {
+   "id": "steady-long-on-a-walk",
+   "issue": 392,
+   "why": "On a walk as many frames are kept as where one stands, and each time they are looked up they get softer.",
+   "file": "crates/clusters/gpu/steady.wgsl",
+   "find": "const PASSING = 5.0;",
+   "replace": "const PASSING = 200.0;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_picture_shimmers_less_on_a_walk"
+   ],
+   "fails": [
+    "a_picture_shimmers_less_on_a_walk"
+   ]
+  },
+  {
+   "id": "steady-large-pixels",
+   "issue": 392,
+   "why": "Where less is drawn than the screen has pixels, a pixel stands for all places around it alike.",
+   "file": "crates/clusters/gpu/steady.wgsl",
+   "find": "  return clamp(2.0 - 2.0 * max(off.x, off.y), 0.1, 1.0);",
+   "replace": "  return 1.0;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "after_a_while_a_picture_is_what_many_rays_see"
+   ],
+   "fails": [
+    "after_a_while_a_picture_is_what_many_rays_see"
+   ]
+  },
+  {
+   "id": "steady-through-a-cut",
+   "issue": 392,
+   "why": "That another place is looked at is not heard.",
+   "file": "crates/clusters-gpu/src/lib.rs",
+   "find": "(u32::from(!view.cut && !self.fresh) << 6)",
+   "replace": "(u32::from(!self.fresh) << 6)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "another_place_is_looked_at_anew"
+   ],
+   "fails": [
+    "another_place_is_looked_at_anew"
+   ]
+  },
+  {
+   "id": "steady-past-that-is-never-there",
+   "issue": 392,
+   "why": "A page draws on the same of two each time: the other one, where it looks for what was seen before, stays empty.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "turn = count % 2,",
+   "replace": "turn = 0 * count,",
+   "command": [
+    "node",
+    "scripts/virtual-geometry-browser.mjs",
+    "blink",
+    "--few"
+   ],
+   "fails": [
+    "another picture after some frames"
+   ]
+  },
+  {
+   "id": "steady-aside-upside-down",
+   "issue": 392,
+   "why": "A page puts a frame aside upwards where Rust puts it downwards.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "own.clip[4 * c + 1] -= Math.fround(dy * own.clip[4 * c + 3])",
+   "replace": "own.clip[4 * c + 1] += Math.fround(dy * own.clip[4 * c + 3])",
+   "command": [
+    "node",
+    "scripts/virtual-geometry-browser.mjs",
+    "blink",
+    "--few"
+   ],
+   "fails": [
+    "another picture after some frames"
+   ]
+  },
+  {
+   "id": "lamp-that-ends-at-once",
+   "issue": 391,
+   "why": "A lamp shines as brightly as ever up to where it ends, and there no more.",
+   "file": "crates/clusters/gpu/lamps.wgsl",
+   "find": "  let end = 1.0 - near * near * near * near;",
+   "replace": "  let end = 1.0;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_lamp_lights_as_that_of_the_tracer"
+   ],
+   "fails": [
+    "a_lamp_lights_as_that_of_the_tracer"
+   ]
+  },
+  {
+   "id": "lamp-cone-with-a-sharp-edge",
+   "issue": 391,
+   "why": "A cone is as bright at its edge as in its middle.",
+   "file": "crates/clusters/gpu/lamps.wgsl",
+   "find": "    share = x * x * (3.0 - 2.0 * x);",
+   "replace": "    share = 1.0;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_lamp_lights_as_that_of_the_tracer"
+   ],
+   "fails": [
+    "a_lamp_lights_as_that_of_the_tracer"
+   ]
+  },
+  {
+   "id": "lamp-that-fades-by-the-square",
+   "issue": 391,
+   "why": "How a lamp fades is not asked: it is by the square of how far.",
+   "file": "crates/clusters/gpu/lamps.wgsl",
+   "find": "max(pow(far, lamp.decay), 0.01)",
+   "replace": "max(pow(far, 2.0), 0.01)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_lamp_lights_as_that_of_the_tracer"
+   ],
+   "fails": [
+    "a_lamp_lights_as_that_of_the_tracer"
+   ]
+  },
+  {
+   "id": "lamp-left-out-near-its-end",
+   "issue": 391,
+   "why": "A part of the view that a lamp only just reaches is told that it does not.",
+   "file": "crates/clusters/gpu/share.wgsl",
+   "find": "if (dot(off, off) <= lamp.reach * lamp.reach) {",
+   "replace": "if (dot(off, off) <= 0.7 * lamp.reach * lamp.reach) {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "no_lamp_that_reaches_a_place_is_left_out"
+   ],
+   "fails": [
+    "no_lamp_that_reaches_a_place_is_left_out"
+   ]
+  },
+  {
+   "id": "lamps-of-the-first-word",
+   "issue": 391,
+   "why": "Only the first thirty-two lamps are looked at where something is lit.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "    for (var w = 0u; w * 32u < lamp_count(); w++) {",
+   "replace": "    for (var w = 0u; w < 1u; w++) {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "no_lamp_that_reaches_a_place_is_left_out"
+   ],
+   "fails": [
+    "no_lamp_that_reaches_a_place_is_left_out"
+   ]
+  },
+  {
+   "id": "lamp-shadow-that-stays",
+   "issue": 391,
+   "why": "A lamp goes on, and its shadow is kept from where it stood.",
+   "file": "crates/clusters/gpu/pages.wgsl",
+   "find": "(lamp_of(k).flags & (CASTS | MOVED)) == CASTS) {\n    let block",
+   "replace": "(lamp_of(k).flags & CASTS) == CASTS) {\n    let block",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "the_shadows_of_lamps_go_with_them_and_with_what_moves"
+   ],
+   "fails": [
+    "the_shadows_of_lamps_go_with_them_and_with_what_moves"
+   ]
+  },
+  {
+   "id": "lamp-shadow-of-what-has-gone",
+   "issue": 391,
+   "why": "A thing goes on, and the shadow that a lamp gave it stays where it was.",
+   "file": "crates/clusters/gpu/pages.wgsl",
+   "find": "reach_of_lamp(lamp, face, level, own.before, mesh.center, mesh.half)",
+   "replace": "vec4<i32>(1, 1, 0, 0)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "the_shadows_of_lamps_go_with_them_and_with_what_moves"
+   ],
+   "fails": [
+    "the_shadows_of_lamps_go_with_them_and_with_what_moves"
+   ]
+  },
+  {
+   "id": "lamp-shadow-on-what-casts-it",
+   "issue": 391,
+   "why": "A place is held to the depth of its own surface with no slack for the texel.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "let slack = nook.near * nook.near * 1.5 * texel * nook.steep;",
+   "replace": "let slack = 0.0;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "the_shadow_of_a_lamp_is_where_no_way_leads_to_it"
+   ],
+   "fails": [
+    "the_shadow_of_a_lamp_is_where_no_way_leads_to_it"
+   ]
+  },
+  {
+   "id": "lamp-shadow-of-the-wrong-face",
+   "issue": 391,
+   "why": "What a lamp sees behind it is looked for in front of it.",
+   "file": "crates/clusters/gpu/lamps.wgsl",
+   "find": "  return select(5u, 4u, way.z > 0.0);",
+   "replace": "  return 4u;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "the_shadow_of_a_lamp_is_where_no_way_leads_to_it"
+   ],
+   "fails": [
+    "the_shadow_of_a_lamp_is_where_no_way_leads_to_it"
+   ]
+  },
+  {
+   "id": "lamp-triangle-behind-it",
+   "issue": 391,
+   "why": "Of a triangle that begins behind a lamp nothing is drawn.",
+   "file": "crates/clusters/gpu/burn.wgsl",
+   "find": "    if (all(near)) {",
+   "replace": "    if (any(near)) {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_floor_of_two_triangles_lies_all_around_a_lamp"
+   ],
+   "fails": [
+    "a_floor_of_two_triangles_lies_all_around_a_lamp"
+   ]
+  },
+  {
+   "id": "lamp-half-a-triangle",
+   "issue": 391,
+   "why": "Of what is left of a triangle with one corner behind a lamp only the first half is drawn.",
+   "file": "crates/clusters/gpu/burn.wgsl",
+   "find": "half < select(1u, 2u, is_cut(own, cast_.kind, t))",
+   "replace": "half < 1u",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_floor_of_two_triangles_lies_all_around_a_lamp"
+   ],
+   "fails": [
+    "a_floor_of_two_triangles_lies_all_around_a_lamp"
+   ]
+  },
+  {
+   "id": "lamp-shadow-with-a-sharp-edge",
+   "issue": 391,
+   "why": "The edge of a shadow is sharp, however wide what shines is.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "      soft = clamp(log2(max(wide * texels_of_lamp(level) / (4.0 * at.z), 1.0)), 0.0, search - f32(level));\n",
+   "replace": "",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_floor_of_two_triangles_lies_all_around_a_lamp"
+   ],
+   "fails": [
+    "a_floor_of_two_triangles_lies_all_around_a_lamp"
+   ]
+  },
+  {
+   "id": "shadow-too-much-each-time",
+   "issue": 391,
+   "why": "What a frame had no room for is asked of the next one as a whole, again and again.",
+   "file": "crates/clusters/gpu/pages.wgsl",
+   "find": "max(min(atomicLoad(&book.taken), book.most) / 2u, 1u), short);",
+   "replace": "next.room, short);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_is_too_much_for_a_frame_is_there_after_some"
+   ],
+   "fails": [
+    "what_is_too_much_for_a_frame_is_there_after_some"
+   ]
+  },
+  {
+   "id": "shadow-torn-and-kept",
+   "issue": 391,
+   "why": "A page that a frame had no room to draw whole is kept as it is.",
+   "file": "crates/clusters/gpu/pages.wgsl",
+   "find": "    if ((book.anew & 4u) != 0u && own.level > 0u) {",
+   "replace": "    if ((book.anew & 8u) != 0u && own.level > 0u) {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_is_too_much_for_a_frame_is_there_after_some"
+   ],
+   "fails": [
+    "what_is_too_much_for_a_frame_is_there_after_some"
+   ]
+  },
+  {
+   "id": "air-fog-before-the-sky",
+   "issue": 392,
+   "why": "The fog lies before the sky too.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "select(sky_light(normalize(way_of(at.xy)), 1.0),",
+   "replace": "select(past_fog(sky_light(normalize(way_of(at.xy)), 1.0), 100.0),",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_is_beyond_and_before_things_is_as_the_tracer_has_it"
+   ],
+   "fails": [
+    "what_is_beyond_and_before_things_is_as_the_tracer_has_it"
+   ]
+  },
+  {
+   "id": "air-sky-of-one-way",
+   "issue": 392,
+   "why": "The sky is looked at straight ahead, wherever a pixel is.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "select(sky_light(normalize(way_of(at.xy)), 1.0),",
+   "replace": "select(sky_light(normalize(way_of(0.5 * vec2<f32>(view.size))), 1.0),",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_is_beyond_and_before_things_is_as_the_tracer_has_it"
+   ],
+   "fails": [
+    "what_is_beyond_and_before_things_is_as_the_tracer_has_it"
+   ]
+  },
+  {
+   "id": "air-fog-by-the-distance",
+   "issue": 392,
+   "why": "A fog thickens by how far something is, and not by the square of that.",
+   "file": "crates/clusters/gpu/air.wgsl",
+   "find": "1.0 - exp(-thick * thick)",
+   "replace": "1.0 - exp(-thick)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_is_beyond_and_before_things_is_as_the_tracer_has_it"
+   ],
+   "fails": [
+    "what_is_beyond_and_before_things_is_as_the_tracer_has_it"
+   ]
+  },
+  {
+   "id": "air-tone-as-dark-as-its-source",
+   "issue": 392,
+   "why": "The curve of the film is not made as bright as the page has it.",
+   "file": "crates/clusters/gpu/show.wgsl",
+   "find": "  let v = c / 0.6 * mat3x3",
+   "replace": "  let v = c * mat3x3",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_is_beyond_and_before_things_is_as_the_tracer_has_it"
+   ],
+   "fails": [
+    "what_is_beyond_and_before_things_is_as_the_tracer_has_it"
+   ]
+  },
+  {
+   "id": "air-haze-of-a-clear-day",
+   "issue": 392,
+   "why": "A page tells of no haze in the sky, whatever is asked.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "(sky.turbidity ?? 2)",
+   "replace": "2",
+   "command": [
+    "node",
+    "scripts/virtual-geometry-browser.mjs",
+    "blink",
+    "--few"
+   ],
+   "fails": [
+    "another picture after some frames"
+   ]
+  },
+  {
+   "id": "steady-nine-of-another-place",
+   "issue": 392,
+   "why": "Where fewer pixels are drawn, what nine of them tell is asked of the wrong ones.",
+   "file": "crates/clusters/gpu/around.wgsl",
+   "find": "  let own = vec2<i32>(at.xy);",
+   "replace": "  let own = vec2<i32>(at.xy) + vec2<i32>(4, 0);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "after_a_while_a_picture_is_what_many_rays_see"
+   ],
+   "fails": [
+    "after_a_while_a_picture_is_what_many_rays_see"
+   ]
+  },
+  {
+   "id": "shadow-with-light-where-walls-meet",
+   "issue": 391,
+   "why": "Where two walls meet, what lies beyond one of them counts as if it were more of it.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "  let lit = (marks.x & marks.y) != 0u || (marks.x == 0u && !grazed);",
+   "replace": "  let lit = true;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "nothing_shines_through_where_walls_meet"
+   ],
+   "fails": [
+    "nothing_shines_through_where_walls_meet"
+   ]
+  },
+  {
+   "id": "shadow-with-light-along-a-line",
+   "issue": 391,
+   "why": "Where the top of a ceiling comes through the plane of a wall, that line counts as more of the wall.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "select(0u, others, (pairs & (pairs >> 4u)) != 0u)",
+   "replace": "others",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "nothing_shines_through_where_walls_meet"
+   ],
+   "fails": [
+    "nothing_shines_through_where_walls_meet"
+   ]
+  },
+  {
+   "id": "shadow-as-loose-on-a-wall-as-on-a-hill",
+   "issue": 391,
+   "why": "What is told exactly is held to its shadow as loosely as what is told by coarser clusters.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "  return min(1.5 * texel, 2.0 * rough + 0.01 * texel + 2e-5);",
+   "replace": "  return 1.5 * texel;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "nothing_shines_through_where_walls_meet"
+   ],
+   "fails": [
+    "nothing_shines_through_where_walls_meet"
+   ]
+  },
+  {
+   "id": "shadow-held-too-tightly-beside-a-face",
+   "issue": 391,
+   "why": "What stands up beside a face in the light darkens it.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "  let loose = select(0u, ~marks.x, lit);",
+   "replace": "  let loose = 0u;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_has_few_triangles_is_in_the_light_where_nothing_stands_in_its_way"
+   ],
+   "fails": [
+    "what_has_few_triangles_is_in_the_light_where_nothing_stands_in_its_way"
+   ]
+  },
+  {
+   "id": "page-where-all-is-exact",
+   "issue": 391,
+   "why": "A page takes every surface as if none of its clusters were off.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "table[2 * k + 1] = Math.max(table[2 * k + 1], file.words[at] & 0xffff);",
+   "replace": "table[2 * k + 1] = 0;",
+   "command": [
+    "node",
+    "scripts/virtual-geometry-browser.mjs",
+    "blink",
+    "--few"
+   ],
+   "fails": [
+    "the same triangle has another light at"
+   ]
+  },
+  {
+   "id": "frame-scale-of-one",
+   "issue": 390,
+   "why": "A page tells a thing without how much larger it is.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "f[25] = thing.scale ?? 1;",
+   "replace": "f[25] = 1;",
+   "command": [
+    "node",
+    "scripts/virtual-geometry-browser.mjs",
+    "blink",
+    "--few"
+   ],
+   "fails": [
+    "clusters that Rust did not choose"
+   ]
+  },
+  {
+   "id": "frame-matter-of-the-first",
+   "issue": 390,
+   "why": "A page makes everything of the first matter.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "u[26] = thing.matter ?? 0;",
+   "replace": "u[26] = 0;",
+   "command": [
+    "node",
+    "scripts/virtual-geometry-browser.mjs",
+    "blink",
+    "--few"
+   ],
+   "fails": [
+    "has another light at"
+   ]
+  },
+  {
+   "id": "frame-half-a-second-pass",
+   "issue": 390,
+   "why": "A page does not go through what is hidden again to the last pixel.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "else if (step.times === 'pixels') compute.dispatchWorkgroups(Math.ceil(size[0] / step.by), Math.ceil(size[1] / step.by));",
+   "replace": "else if (step.times === 'pixels') compute.dispatchWorkgroups(Math.floor(size[0] / step.by), Math.floor(size[1] / step.by));",
+   "command": [
+    "node",
+    "scripts/virtual-geometry-browser.mjs",
+    "blink",
+    "--few"
+   ],
+   "fails": [
+    "blink: view"
+   ]
+  },
+  {
+   "id": "shadow-of-an-inside-that-another-has",
+   "issue": 391,
+   "why": "Whether a surface has an inside is read where another word of the table is.",
+   "file": "crates/clusters/gpu/common.wgsl",
+   "find": "words[at + 23u] == 1u);",
+   "replace": "words[words[k] + 23u] == 1u);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_shadow_is_that_of_what_casts_it_whichever_surface_that_is"
+   ],
+   "fails": [
+    "a_shadow_is_that_of_what_casts_it_whichever_surface_that_is"
+   ]
+  },
+  {
+   "id": "shadow-of-a-card-from-its-front-alone",
+   "issue": 391,
+   "why": "A card casts no shadow when its back is to what shines.",
+   "file": "crates/clusters/gpu/cast.wgsl",
+   "find": "let kind = select(0u, 1u, mesh.closed)",
+   "replace": "let kind = 1u",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_shadow_is_that_of_what_casts_it_whichever_surface_that_is"
+   ],
+   "fails": [
+    "a_shadow_is_that_of_what_casts_it_whichever_surface_that_is"
+   ]
+  },
+  {
+   "id": "shadow-of-a-card-left-out-from-behind",
+   "issue": 391,
+   "why": "What has no inside is left out of a shadow when it looks away from what shines.",
+   "file": "crates/clusters/gpu/cast.wgsl",
+   "find": "if (mesh.closed && cone.w < 1.0)",
+   "replace": "if (cone.w < 1.0)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_shadow_is_that_of_what_casts_it_whichever_surface_that_is"
+   ],
+   "fails": [
+    "a_shadow_is_that_of_what_casts_it_whichever_surface_that_is"
+   ]
+  },
+  {
+   "id": "shadow-pages-over-one-another",
+   "issue": 391,
+   "why": "From the thirty-third on, the pages of the shadows lie where the first ones do.",
+   "file": "crates/clusters/gpu/sun.wgsl",
+   "find": "  return vec2<u32>(page % SHEET, page / SHEET) * WIDE;",
+   "replace": "  return vec2<u32>(page % SHEET, 0u) * WIDE;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_shadow_is_that_of_what_casts_it_whichever_surface_that_is"
+   ],
+   "fails": [
+    "a_shadow_is_that_of_what_casts_it_whichever_surface_that_is"
+   ]
+  },
+  {
+   "id": "shadow-square-upside-down",
+   "issue": 391,
+   "why": "Four texels that are read at once are taken in another order than they come in.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "  return vec4<f32>(1.0, 1.0, 0.0, 0.0) + f32(2u * (k >> 1u));",
+   "replace": "  return vec4<f32>(0.0, 0.0, 1.0, 1.0) + f32(2u * (k >> 1u));",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_has_few_triangles_is_in_the_light_where_nothing_stands_in_its_way"
+   ],
+   "fails": [
+    "what_has_few_triangles_is_in_the_light_where_nothing_stands_in_its_way"
+   ]
+  },
+  {
+   "id": "shadow-pages-that-stay-behind",
+   "issue": 391,
+   "why": "What is drawn afresh does not get to where a pixel looks it up.",
+   "file": "crates/clusters/gpu/burn.wgsl",
+   "find": "  let page = pages.fresh[group.y];\n  let at = group.x * 256u + local;\n",
+   "replace": "  let page = pages.fresh[group.y];\n  let at = group.x * 256u + local;\n  if (view.count > 1u) {\n    return;\n  }\n",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "the_shadows_of_lamps_go_with_them_and_with_what_moves"
+   ],
+   "fails": [
+    "the_shadows_of_lamps_go_with_them_and_with_what_moves"
+   ]
+  },
+  {
+   "id": "page-more-pages-than-a-texture-holds",
+   "issue": 391,
+   "why": "A page asks for more pages of the shadow than one texture holds, and finds out from the device.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "  if (held.pages > MOST_PAGES) throw",
+   "replace": "  if (held.pages > 1e9) throw",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "more room than there can be is refused before any of the device is touched"
+   ]
+  },
+  {
+   "id": "more-pages-than-a-texture-holds",
+   "issue": 391,
+   "why": "More pages of the shadow are asked for than one texture holds, and only the device says so.",
+   "file": "crates/clusters-gpu/src/lib.rs",
+   "find": "        if rooms.pages > MOST_PAGES {",
+   "replace": "        if rooms.pages > 1 << 30 {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "more_room_than_there_can_be_is_refused"
+   ],
+   "fails": [
+    "more_room_than_there_can_be_is_refused"
+   ]
+  },
+  {
+   "id": "shadow-loose-where-it-is-lit-as-round",
+   "issue": 391,
+   "why": "A wall that is lit as if it were round is taken for a small piece of something round, and its shadow is as loose.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "  let seen_as = own_of(face.world, point, part, off_by(mesh.step, mesh.rough) * things[it.thing].scale);",
+   "replace": "  var seen_as = own_of(face.world, point, part, off_by(mesh.step, mesh.rough) * things[it.thing].scale);\n  if (dot(normal, seen_as.across) < 0.9999) {\n    seen_as.narrow = 0.0;\n  }",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "nothing_shines_through_where_walls_meet_that_are_lit_as_if_they_were_round"
+   ],
+   "fails": [
+    "nothing_shines_through_where_walls_meet_that_are_lit_as_if_they_were_round"
+   ]
+  },
+  {
+   "id": "light-of-what-stood-there-before",
+   "issue": 394,
+   "why": "Where a cluster has fewer triangles than the one that was told there before, the rest of that one still stands in the way of light.",
+   "file": "crates/clusters/gpu/unfold.wgsl",
+   "find": "    if (local >= many && local < ((many + 7u) & ~7u)) {",
+   "replace": "    if (local >= many && local < 0u) {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "light_goes_on_the_same_way_whoever_comes_first"
+   ],
+   "fails": [
+    "light_goes_on_the_same_way_whoever_comes_first"
+   ]
+  },
+  {
+   "id": "light-by-who-came-first",
+   "issue": 394,
+   "why": "That something stands in a cell is gone by at once, by whoever comes after the one that found it.",
+   "file": "crates/clusters/gpu/cells.wgsl",
+   "find": "    atomicOr(&cells[at + 10u], 2u);",
+   "replace": "    atomicOr(&cells[at + 10u], 3u);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "light_goes_on_the_same_way_whoever_comes_first"
+   ],
+   "fails": [
+    "light_goes_on_the_same_way_whoever_comes_first"
+   ]
+  },
+  {
+   "id": "light-mended-too-late",
+   "issue": 394,
+   "why": "A walker that was not done with its way mends a tile that has gone another way since.",
+   "file": "crates/clusters/gpu/follow.wgsl",
+   "find": "    put_word(walk_of(id) + 4u, glow_word(walk_of(id) + 4u) & ~MENDS);\n",
+   "replace": "",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "light_goes_on_the_same_way_whoever_comes_first"
+   ],
+   "fails": [
+    "light_goes_on_the_same_way_whoever_comes_first"
+   ]
+  },
+  {
+   "id": "light-of-likely-ways",
+   "issue": 394,
+   "why": "A way that is gone more often than others counts as much as they do.",
+   "file": "crates/clusters/gpu/guide.wgsl",
+   "find": "even / (ANYWHERE * even + (1.0 - ANYWHERE) * likely));",
+   "replace": "1.0);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "light_goes_on_round_a_corner"
+   ],
+   "fails": [
+    "light_goes_on_round_a_corner"
+   ]
+  },
+  {
+   "id": "light-in-no-shadow",
+   "issue": 394,
+   "why": "What light meets on its way is lit by the sun whatever stands before it.",
+   "file": "crates/clusters/gpu/back.wgsl",
+   "find": "    return select(slant, 0.0, high > own);",
+   "replace": "    return slant;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "no_light_gets_into_a_closed_room"
+   ],
+   "fails": [
+    "no_light_gets_into_a_closed_room"
+   ]
+  },
+  {
+   "id": "light-through-thin-walls",
+   "issue": 394,
+   "why": "What stands closer behind a wall than a texel is wide is taken for the wall itself.",
+   "file": "crates/clusters/gpu/back.wgsl",
+   "find": "  return min(foot + texel, 2.0 * rough + 0.02 * texel + 1e-3);",
+   "replace": "  return foot + texel;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "light_goes_on_round_a_corner"
+   ],
+   "fails": [
+    "light_goes_on_round_a_corner"
+   ]
+  },
+  {
+   "id": "light-that-goes-on-once",
+   "issue": 394,
+   "why": "What lights the places that light meets first is left out: it goes on once, and no more.",
+   "file": "crates/clusters/gpu/back.wgsl",
+   "find": "      around = known_at(place, face);",
+   "replace": "      around = vec4<f32>(0.0, 0.0, 0.0, 1.0);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "light_goes_on_round_a_corner"
+   ],
+   "fails": [
+    "light_goes_on_round_a_corner"
+   ]
+  },
+  {
+   "id": "light-that-is-never-another",
+   "issue": 394,
+   "why": "Where light has changed, what is known from before counts as much as ever.",
+   "file": "crates/clusters/gpu/settle.wgsl",
+   "find": "  sum.many = min(sum.many, 0.2 / max(changed, 1e-6));\n",
+   "replace": "",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "light_goes_on_in_a_room"
+   ],
+   "fails": [
+    "light_goes_on_in_a_room"
+   ]
+  },
+  {
+   "id": "light-that-is-not-kept",
+   "issue": 394,
+   "why": "Nothing is known of the light from the frames before.",
+   "file": "crates/clusters/gpu/settle.wgsl",
+   "find": "    if (all_ > 0.02) {",
+   "replace": "    if (all_ > 2.0) {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "light_goes_on_in_a_room"
+   ],
+   "fails": [
+    "light_goes_on_in_a_room"
+   ]
+  },
+  {
+   "id": "light-stained-in-a-corner",
+   "issue": 394,
+   "why": "Near a corner a tile takes the light of others from next to nowhere, and what each knows by chance is seen.",
+   "file": "crates/clusters/gpu/settle.wgsl",
+   "find": "const REACH = 1.5;",
+   "replace": "const REACH = 0.3;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "light_goes_on_into_a_corner_without_a_stain"
+   ],
+   "fails": [
+    "light_goes_on_into_a_corner_without_a_stain"
+   ]
+  },
+  {
+   "id": "light-drawn-over-an-edge",
+   "issue": 394,
+   "why": "Where a surface ends, a tile takes the light of those on its one side, and lacks that of the other.",
+   "file": "crates/clusters/gpu/settle.wgsl",
+   "find": "  let sure = clamp(own.many / 64.0, 0.0, 1.0);",
+   "replace": "  let sure = 0.0;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "light_goes_on_into_a_corner_without_a_stain"
+   ],
+   "fails": [
+    "light_goes_on_into_a_corner_without_a_stain"
+   ]
+  },
+  {
+   "id": "light-of-an-upturned-sky",
+   "issue": 394,
+   "why": "What comes from beyond all things comes from below as it should from above.",
+   "file": "crates/clusters/gpu/cells.wgsl",
+   "find": "(1.5 / TURN * way.y)",
+   "replace": "(-1.5 / TURN * way.y)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "light_goes_on_among_stones"
+   ],
+   "fails": [
+    "light_goes_on_among_stones"
+   ]
+  },
+  {
+   "id": "light-that-stays-on-the-screen",
+   "issue": 394,
+   "why": "A tile goes on from what was known where it is on the screen, and not from where its place was.",
+   "file": "crates/clusters/gpu/settle.wgsl",
+   "find": "    let at = vec2<f32>(id.xy) - moved / f32(view.tile);",
+   "replace": "    let at = vec2<f32>(id.xy);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "light_goes_on_as_one_walks"
+   ],
+   "fails": [
+    "light_goes_on_as_one_walks"
+   ]
+  },
+  {
+   "id": "light-that-no-metal-shows",
+   "issue": 394,
+   "why": "A metal shows the sun and the lamps, and nothing of the light that is around it.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": " + mirrored / PI * told.shine",
+   "replace": "",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_shines_takes_the_light_that_is_around_it"
+   ],
+   "fails": [
+    "what_shines_takes_the_light_that_is_around_it"
+   ]
+  },
+  {
+   "id": "light-that-leaves-a-metal-pale",
+   "issue": 394,
+   "why": "A metal sends the light around it back without its own colour.",
+   "file": "crates/clusters/gpu/light.wgsl",
+   "find": "(tinted * (kept - told.y) + told.y) * again",
+   "replace": "vec3<f32>(kept) * again",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_shines_takes_the_light_that_is_around_it"
+   ],
+   "fails": [
+    "what_shines_takes_the_light_that_is_around_it"
+   ]
+  },
+  {
+   "id": "light-of-another-frame",
+   "issue": 394,
+   "why": "A page tells the world that light meets once, and never again.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "      if (!all && !due) return null;",
+   "replace": "      return null;",
+   "command": [
+    "node",
+    "scripts/virtual-geometry-browser.mjs",
+    "blink",
+    "--few"
+   ],
+   "fails": [
+    "light meets a world of"
+   ]
+  },
+  {
+   "id": "shadow-that-ends-before-the-horizon",
+   "issue": 391,
+   "why": "What is far away asks for a level so fine that it does not go so far, and has no shadow.",
+   "file": "crates/clusters/gpu/sun.wgsl",
+   "find": "f32(coarser), 0.0, f32(LEVELS) - 1.0));",
+   "replace": "f32(coarser), 0.0, 1.0));",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "up_to_the_horizon_the_shadow_of_the_sun_is_what_many_rays_see"
+   ],
+   "fails": [
+    "up_to_the_horizon_the_shadow_of_the_sun_is_what_many_rays_see"
+   ]
+  },
+  {
+   "id": "bitmap-mip-footprint-ignored",
+   "issue": 381,
+   "why": "A receding checkerboard always samples the base level regardless of the projected footprint.",
+   "file": "crates/optics/src/texture/mipmap.rs",
+   "find": "self.at(uv.x, uv.y, radii[0].max(radii[1]))",
+   "replace": "self.at(uv.x, uv.y, 1.)",
+   "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "cpu_primary_mip_"
+   ],
+   "fails": [
+    "cpu_primary_mip_renderer_checkerboard_at_real_camera_footprint"
+   ]
+  },
+  {
+   "id": "bitmap-mip-retained-budget-ignored",
+   "issue": 381,
+   "why": "The pyramid always gets the maximum allowed bytes even when the caller supplied a smaller budget.",
+   "file": "crates/optics/src/static_assets.rs",
+   "find": "MipPyramid::build(base, retained_mip_budget_bytes)?",
+   "replace": "MipPyramid::build(base, 64 * 1024 * 1024)?",
+   "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "cpu_primary_mip_"
+   ],
+   "fails": [
+    "cpu_primary_mip_npot_budget_refusals_and_transaction"
+   ]
+  },
+  {
+   "id": "emissive-hemisphere-missing-pi",
+   "issue": 383,
+   "why": "The cosine-weighted hemisphere estimator loses its inverse density factor of pi.",
+   "file": "crates/optics/src/trace.rs",
+   "find": "sum * (std::f64::consts::PI / f64::from(samples))",
+   "replace": "sum / f64::from(samples)",
+   "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "trace::emissive"
+   ],
+   "fails": [
+    "actual_renderer_textured_brdf_integral_and_legacy"
+   ]
+  },
+  {
+   "id": "emissive-half-cell-area",
+   "issue": 383,
+   "why": "The quadrature assigns half the physical area to each cell of a luminous rectangle.",
+   "file": "crates/optics/src/trace.rs",
+   "find": "let cell = area / f64::from(samples);",
+   "replace": "let cell = 0.5 * area / f64::from(samples);",
+   "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "trace::emissive"
+   ],
+   "fails": [
+    "actual_renderer_area_matches_dense_area_oracle_and_reduces_misses"
+   ]
+  },
+  {
+   "id": "emissive-budget-first-panel-only",
+   "issue": 383,
+   "why": "A second emitting panel costs no rays in the admission check.",
+   "file": "crates/optics/src/lib.rs",
+   "find": "* emitters.len() as u64;",
+   "replace": "* emitters.len().min(1) as u64;",
+   "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "trace::emissive"
+   ],
+   "fails": [
+    "real_visibility_budget_replay_and_refusal"
+   ]
+  },
+  {
+   "id": "light-of-the-surface-before",
+   "issue": 394,
+   "why": "What a tile knew of the light on a surface is lost as soon as it shows another that shares it.",
+   "file": "crates/clusters/gpu/settle.wgsl",
+   "find": "  tell(aside_of(tile, 0u), other);",
+   "replace": "  tell(aside_of(tile, 0u), nothing);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_is_known_of_the_light_on_narrow_things_is_kept"
+   ],
+   "fails": [
+    "what_is_known_of_the_light_on_narrow_things_is_kept"
+   ]
+  },
+  {
+   "id": "light-that-spreads-at-rest",
+   "issue": 394,
+   "why": "A tile that stands still goes on from those beside it too, a little more in each frame.",
+   "file": "crates/clusters/gpu/settle.wgsl",
+   "find": "    let part = max(at - first, vec2<f32>(0.0));",
+   "replace": "    let part = max(at - first, vec2<f32>(0.08));",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_is_known_of_the_light_on_narrow_things_is_kept"
+   ],
+   "fails": [
+    "what_is_known_of_the_light_on_narrow_things_is_kept"
+   ]
+  },
+  {
+   "id": "light-of-half-a-world",
+   "issue": 394,
+   "why": "Light meets the world that is being told before it is whole: most of what stands there is missing for some frames.",
+   "file": "crates/clusters-gpu/src/lib.rs",
+   "find": "                if name == \"near, unfold\" && telling.is_some_and(|own| own.ends) {",
+   "replace": "                if name == \"near, unfold\" {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_moves_is_where_it_was_some_frames_ago_and_nothing_is_missing"
+   ],
+   "fails": [
+    "what_moves_is_where_it_was_some_frames_ago_and_nothing_is_missing"
+   ]
+  },
+  {
+   "id": "light-of-a-world-that-stays",
+   "issue": 394,
+   "why": "What moves is told to the picture and its shadows, and not to the world that light meets.",
+   "file": "crates/clusters-gpu/src/lib.rs",
+   "find": "            near.stale = true;",
+   "replace": "            near.stale = false;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_moves_is_where_it_was_some_frames_ago_and_nothing_is_missing"
+   ],
+   "fails": [
+    "what_moves_is_where_it_was_some_frames_ago_and_nothing_is_missing"
+   ]
+  },
+  {
+   "id": "light-of-the-same-part",
+   "issue": 394,
+   "why": "Of the world that light meets a frame tells the first part each time.",
+   "file": "crates/clusters/gpu/unfold.wgsl",
+   "find": "u32(view.limits.z) + u32(view.limits.w) + group.z;",
+   "replace": "u32(view.limits.z) + group.z;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_moves_is_where_it_was_some_frames_ago_and_nothing_is_missing"
+   ],
+   "fails": [
+    "what_moves_is_where_it_was_some_frames_ago_and_nothing_is_missing"
+   ]
+  },
+  {
+   "id": "page-of-half-a-world",
+   "issue": 394,
+   "why": "A page lets light meet the world that is being told before it is whole.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "if (pass.name === 'near, unfold' && told.ends) {",
+   "replace": "if (pass.name === 'near, unfold') {",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "while something moves the world that light meets is told a part in each frame, and is met once it is whole"
+   ]
+  },
+  {
+   "id": "page-that-tells-all-each-time",
+   "issue": 394,
+   "why": "While something moves a page tells all of the world that light meets in each frame.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "far || near.stale && !near.next && calm >= CALM;",
+   "replace": "far || near.stale;",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "while something moves the world that light meets is told a part in each frame, and is met once it is whole"
+   ]
+  },
+  {
+   "id": "bitmap-base-not-linear",
+   "issue": 381,
+   "why": "A colour byte is treated as linear, although the GLB gives sRGB.",
+   "file": "crates/optics/src/texture.rs",
+   "find": "Usage::Color => ((v + 0.055) / 1.055).powf(2.4),",
+   "replace": "Usage::Color => v,",
+   "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "bitmap_preserves_uv_channels"
+   ],
+   "fails": [
+    "bitmap_preserves_uv_channels_and_matches_four_constant_pbr_surfaces"
+   ]
+  },
+  {
+   "id": "bitmap-g-b-exchanged",
+   "issue": 381,
+   "why": "The material reads roughness from the metallic channel.",
+   "file": "crates/optics/src/scene_material.rs",
+   "find": "m.roughness *= read(t).0.y;",
+   "replace": "m.roughness *= read(t).0.z;",
+   "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "bitmap_pbr_uses_linear_g_b"
+   ],
+   "fails": [
+    "bitmap_pbr_uses_linear_g_b_and_signed_authored_tangent_frame"
+   ]
+  },
+  {
+   "id": "bitmap-tangent-sign-ignored",
+   "issue": 381,
+   "why": "The signed bitangent is drawn with the wrong orientation.",
+   "file": "crates/optics/src/mesh.rs",
+   "find": "(n.cross(t) * q[3]).try_normalize()?;",
+   "replace": "n.cross(t).try_normalize()?;",
+   "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "bitmap_pbr_uses_linear_g_b"
+   ],
+   "fails": [
+    "bitmap_pbr_uses_linear_g_b_and_signed_authored_tangent_frame"
+   ]
+  },
+  {
+   "id": "bitmap-atlas-page-forgotten",
+   "issue": 381,
+   "why": "The native atlas descriptor points a later image at the first page.",
+   "file": "crates/optics/src/gpu.rs",
+   "find": "(offset / page) as f64,",
+   "replace": "0.,",
+   "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--features",
+    "gpu",
+    "--lib",
+    "native_bitmap_atlas_preserves"
+   ],
+   "fails": [
+    "native_bitmap_atlas_preserves_rectangles_channels_and_cross_page_addresses"
+   ]
+  },
+  {
+   "id": "bitmap-refused-frame-erases-skin",
+   "issue": 381,
+   "why": "Failure to make a normal discards the whole sampled material.",
+   "file": "crates/optics/src/scene_material.rs",
+   "find": "bitmap().unwrap_or(smooth)",
+   "replace": "bitmap()?",
+   "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "bitmap_refused_frame_preserves"
+   ],
+   "fails": [
+    "bitmap_refused_frame_preserves_material_and_opaque_contact"
+   ]
+  },
+  {
+   "id": "bitmap-revision-budget-forgets-id",
+   "issue": 381,
+   "why": "A retained bitmap alias no longer counts against the documented per-ID budget.",
+   "file": "crates/optics/src/static_assets.rs",
+   "find": ".checked_add(entry.bitmap.as_ref().map_or(0, BitmapMaterial::pixels))",
+   "replace": ".checked_add(if known.is_some() { 0 } else { entry.bitmap.as_ref().map_or(0, BitmapMaterial::pixels) })",
+   "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "bitmap_catalogue_budget_counts_aliases"
+   ],
+   "fails": [
+    "bitmap_catalogue_budget_counts_aliases_even_when_revision_reuses_pixels"
+   ]
+  },
+  {
+   "id": "lamp-put-right-by-nothing",
+   "issue": 391,
+   "why": "What is found of the one lamp that a pixel looks for counts for itself alone, however unlikely it was.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "((got - one.guess) * one.all_ / one.own)",
+   "replace": "(got - one.guess)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "one_look_a_frame_comes_to_the_shadows_of_all_lamps"
+   ],
+   "fails": [
+    "one_look_a_frame_comes_to_the_shadows_of_all_lamps"
+   ]
+  },
+  {
+   "id": "lamp-guessed-of-another",
+   "issue": 391,
+   "why": "A pixel takes what was found out of the next lamp for what is known of this one.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": ">> (8u * (k & 3u))) & 255u) / 255.0",
+   "replace": ">> (8u * ((k + 1u) & 3u))) & 255u) / 255.0",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "one_look_a_frame_comes_to_the_shadows_of_all_lamps"
+   ],
+   "fails": [
+    "one_look_a_frame_comes_to_the_shadows_of_all_lamps"
+   ]
+  },
+  {
+   "id": "lamp-that-is-never-forgotten",
+   "issue": 391,
+   "why": "What was known of a lamp counts for as much as two hundred looks.",
+   "file": "crates/clusters/gpu/guess.wgsl",
+   "find": "const KEPT = 4.0;",
+   "replace": "const KEPT = 200.0;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "one_look_a_frame_comes_to_the_shadows_of_all_lamps"
+   ],
+   "fails": [
+    "one_look_a_frame_comes_to_the_shadows_of_all_lamps"
+   ]
+  },
+  {
+   "id": "lamp-the-same-each-frame",
+   "issue": 391,
+   "why": "A pixel looks for the shadow of the same lamp in every frame.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "f32(view.count % 4096u) * vec3<f32>",
+   "replace": "0.0 * vec3<f32>",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "one_look_a_frame_comes_to_the_shadows_of_all_lamps"
+   ],
+   "fails": [
+    "one_look_a_frame_comes_to_the_shadows_of_all_lamps"
+   ]
+  },
+  {
+   "id": "lamp-program-without-lamps",
+   "issue": 391,
+   "why": "A frame that has lamps is drawn by the program that was made without them.",
+   "file": "crates/clusters-gpu/src/lib.rs",
+   "find": "            \"LAMPS\" => lamps > 0,",
+   "replace": "            \"LAMPS\" => lamps > 1 << 20,",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_lamp_lights_as_that_of_the_tracer"
+   ],
+   "fails": [
+    "a_lamp_lights_as_that_of_the_tracer"
+   ]
+  },
+  {
+   "id": "page-program-without-lamps",
+   "issue": 391,
+   "why": "A page draws a frame that has lamps by the program that was made without them.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "{LAMPS: lamps > 0,",
+   "replace": "{LAMPS: false,",
+   "command": [
+    "node",
+    "scripts/virtual-geometry-browser.mjs",
+    "blink",
+    "--few"
+   ],
+   "fails": [
+    "has another light"
+   ]
+  },
+  {
+   "id": "lamp-by-chance-at-first-sight",
+   "issue": 391,
+   "why": "A pixel looks for one lamp in the first frame as well, where nothing is known of them yet.",
+   "file": "crates/clusters-gpu/src/lib.rs",
+   "find": "            \"EACH\" => by_each,",
+   "replace": "            \"EACH\" => false,",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "one_look_a_frame_comes_to_the_shadows_of_all_lamps"
+   ],
+   "fails": [
+    "one_look_a_frame_comes_to_the_shadows_of_all_lamps"
    ]
   }
  ]

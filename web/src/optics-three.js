@@ -3,6 +3,7 @@ import {
   RawShaderMaterial, Scene, WebGLRenderer,
 } from 'three';
 import {captureOpticsScene} from './optics-three-scene.js';
+import {detached} from './detached.js';
 export {captureOpticsScene};
 
 // Byte-exact presentation of a scene that is already display-encoded.
@@ -80,7 +81,7 @@ export function mountOpticsDisplay(canvas) {
 
 /** A synchronous Three host. Supply a dedicated optics renderer for this camera. */
 export function mountThreeOptics(canvas,built,source,renderer) {
-  const authored=structuredClone(source);
+  const authored=detached(source,'scene');
   const display=mountOpticsDisplay(canvas);
   return {
     render(width,height,options){

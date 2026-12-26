@@ -1,4 +1,5 @@
 import {validateSceneV2} from './scene-schema.js';
+import {detached} from './detached.js';
 
 // Match Rust's inverse half-byte thresholds on the Float32 colour guides.
 const thresholds = Float64Array.from({length:255}, (_,i) => {
@@ -31,7 +32,7 @@ export async function createOpticsRenderer(wasm) {
       required.some(name => typeof api[name] !== 'function') || api.optics_abi() !== 1)
     throw new TypeError('Unsupported optics WASM ABI');
 
-  let pixels = 0, busy = false;
+  let pixels = 0, busy = false, admitted = '';
   function idle() {
     if (busy) throw new Error('Optics render in progress');
     if (!api) throw new Error('Optics renderer disposed');
@@ -41,6 +42,27 @@ export async function createOpticsRenderer(wasm) {
     const message = n && ptr && new TextDecoder().decode(new Uint8Array(api.memory.buffer, ptr, n));
     throw new Error(message || 'Optics render failed');
   }
+  // The tracer looks up what the asset nodes show in the catalogue that it was given last: those of the scene, by their digests.
+  function admit(scene, catalog) {
+    const ids = [...new Set(scene.nodes.map(node => node.asset).filter(id => id !== undefined))].sort();
+    if (!ids.length) return;
+    if (typeof api.optics_assets_input !== 'function') throw new Error('Optics WASM lacks catalog assets. Rebuild optics.wasm.');
+    const digests = ids.map(id => catalog.metadata(id).sha256), key = ids.map((id, k) => id + ' ' + digests[k]).join();
+    if (key === admitted) return;
+    const encoder = new TextEncoder(), rows = ids.map((id, k) => [encoder.encode(id), digests[k], new Uint8Array(catalog.read(id))]);
+    const length = rows.reduce((sum, [id, , glb]) => sum + 40 + id.length + glb.length, 0), ptr = api.optics_assets_input(length);
+    if (!ptr) failed();
+    const view = new DataView(api.memory.buffer, ptr, length), into = new Uint8Array(api.memory.buffer, ptr, length);
+    let at = 0;
+    for (const [id, digest, glb] of rows) {
+      view.setUint32(at, id.length, true); view.setUint32(at + 4, glb.length, true);
+      for (let k = 0; k < 32; k++) into[at + 8 + k] = Number.parseInt(digest.slice(2 * k, 2 * k + 2), 16);
+      into.set(id, at + 40); into.set(glb, at + 40 + id.length);
+      at += 40 + id.length + glb.length;
+    }
+    if (!api.optics_assets_commit()) failed();
+    admitted = key;
+  }
   function render(scene, width, height, options = {}) {
     idle();
     busy = true;
@@ -48,9 +70,9 @@ export async function createOpticsRenderer(wasm) {
       if (![width,height].every(x => Number.isInteger(x) && x >= 1 && x <= 4096) ||
           width * height > 1048576) throw new RangeError('Invalid optics dimensions');
       if (!options || Object.getPrototypeOf(options) !== Object.prototype ||
-          Object.keys(options).some(k => !['historyWeight', 'reset', 'samples', 'time'].includes(k)))
+          Object.keys(options).some(k => !['historyWeight', 'reset', 'samples', 'time', 'assetCatalog'].includes(k)))
         throw new TypeError('Invalid optics options');
-      const {historyWeight = 0, reset = false, samples = 1, time = 0} = options;
+      const {historyWeight = 0, reset = false, samples = 1, time = 0, assetCatalog} = options;
       if (samples !== 1 && samples !== 4) throw new RangeError('Optics samples must be 1 or 4');
       if (samples === 4 && typeof api.optics_render_samples_v1 !== 'function')
         throw new Error('Optics WASM lacks 4× sampling support. Rebuild optics.wasm.');
@@ -60,9 +82,10 @@ export async function createOpticsRenderer(wasm) {
       if (time !== 0 && typeof api.optics_time !== 'function') throw new Error('Optics WASM lacks a clock. Rebuild optics.wasm.');
 
       // Capture host getters once so validation and rendering see identical data.
-      const source = validateSceneV2(structuredClone(scene));
+      const source = validateSceneV2(detached(scene, 'scene'), {assetCatalog});
       const bytes = new TextEncoder().encode(JSON.stringify(source));
       if (bytes.length > 524288) throw new RangeError('Optics scene exceeds 512 KiB');
+      admit(source, assetCatalog);
       const ptr = api.optics_input(bytes.length);
       if (!ptr) failed();
       new Uint8Array(api.memory.buffer, ptr, bytes.length).set(bytes);

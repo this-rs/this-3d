@@ -1,4 +1,8 @@
 /** Host-only, network-free GLB profile. See Khronos' glTF 2.0 binary format. */
+import {declared,levelsAreThere,measureAsset} from './asset-card.js';
+import {motionOf,requireSameMotion} from './asset-motion.js';
+export {assetLevels,placeAsset} from './asset-card.js';
+
 export const ASSET_LIMITS=Object.freeze({
   bytes:8*1024*1024,jsonBytes:256*1024,assets:128,catalogBytes:32*1024*1024,
   nodes:512,accessors:1024,bufferViews:1024,vertices:120_000,triangles:160_000,
@@ -215,10 +219,13 @@ function inspect(bytes,limits,allowMorph){
       }
       if(indexCount%3||indexCount<3)fail('invalid triangle count');
       const jointSets=Object.entries(attributes).filter(([name])=>/^JOINTS_\d+$/.test(name));
-      return {vertices:pos.count,triangles:indexCount/3,morphBytes:12*pos.count*count,jointSets};
+      return {vertices:pos.count,triangles:indexCount/3,morphBytes:12*pos.count*count,jointSets,
+        uvs:attributes.TEXCOORD_0!==undefined,colors:attributes.COLOR_0!==undefined,still:!jointSets.length&&!count};
     });
   });
   const nodes=list(doc.nodes,limits.nodes,'nodes'), parents=new Map();
+  // Whether all that shows has texture coordinates, and colours; and whether nothing of it ever moves by itself.
+  let uvs=true,colors=true,still=true;
   for(const [index,node] of nodes.entries()){
     object(node,'node');
     for(const [key,n] of [['matrix',16],['translation',3],['rotation',4],['scale',3]])numberArray(node[key],n,key);
@@ -227,6 +234,7 @@ function inspect(bytes,limits,allowMorph){
       for(const p of item(meshes,node.mesh,'node mesh')){
         vertices+=p.vertices;triangles+=p.triangles;primitives++;
         morphBytes+=p.morphBytes;
+        uvs&&=p.uvs;colors&&=p.colors;still&&=p.still;
         if(morphBytes>limits.decodedBytes)fail('instantiated POSITION morph budget');
         if(vertices>limits.vertices||triangles>limits.triangles)fail('instantiated geometry budget');
       }
@@ -304,6 +312,7 @@ function inspect(bytes,limits,allowMorph){
       fail('clips must be named and unique');
     names.add(animation.name);
     const samplers=list(animation.samplers,256,'animation samplers');
+    if(!list(animation.channels,256,'animation channels').length)fail('a clip that moves nothing');
     for(const channel of list(animation.channels,256,'animation channels')){
       const s=item(samplers,channel?.sampler,'animation sampler');
       const a=item(accessors,s?.input,'animation input'), b=item(accessors,s?.output,'animation output');
@@ -335,7 +344,7 @@ function inspect(bytes,limits,allowMorph){
       }
     }
   }
-  return {bytes:bytes.byteLength,vertices,triangles,decodedBytes,texturePixels,clips:[...names]};
+  return {bytes:bytes.byteLength,vertices,triangles,decodedBytes,texturePixels,clips:[...names],uvs,colors,still:still&&!names.size,...measureAsset({doc,nodes,roots,accessors,reader})};
 }
 
 export function inspectLocalGlb(input, limits={},profile){
@@ -347,7 +356,7 @@ export async function createAssetCatalog(records,limits={},profile){
   const bounded=options(limits),assets=new Map(),allowMorph=morphProfile(profile);
   let total=0;
   for(const record of list(records,bounded.assets,'assets')){
-    const {id,sha256,license,provenance,bytes}=object(record,'asset record');
+    const {id,sha256,license,provenance,bytes,collider,lod}=object(record,'asset record');
     if(!isAssetId(id)||assets.has(id)||typeof sha256!=='string'||!HEX.test(sha256)||
        typeof license!=='string'||!license.trim()||license.length>128||
        typeof provenance!=='string'||!provenance.trim()||provenance.length>512)fail('invalid asset manifest');
@@ -360,7 +369,14 @@ export async function createAssetCatalog(records,limits={},profile){
     const actual=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',owned)),b=>b.toString(16).padStart(2,'0')).join('');
     if(actual!==sha256)fail('asset hash mismatch');
     const statistics=inspect(owned,bounded,allowMorph);
-    assets.set(id,{owned,metadata:{id,sha256,license,provenance,...statistics}});
+    assets.set(id,{owned,metadata:{id,sha256,license,provenance,...statistics,...declared(id,{collider,lod})}});
+  }
+  levelsAreThere(new Map([...assets].map(([id,{metadata}])=>[id,metadata])));
+  // What stands for one that moves is to move as it does: from further away it is the same play.
+  const motion=id=>motionOf(assets.get(id).owned.slice().buffer);
+  for(const [id,{metadata:{still,lod}}] of assets)if(lod&&!still)for(const {asset} of lod.levels){
+    try{requireSameMotion(motion(id),motion(asset));}
+    catch(error){fail('levels of '+id+': '+asset+' does not move as it does: '+error.message.replace(/^asset motion: /,''));}
   }
   const catalog=Object.freeze({
     list:()=>[...assets.values()].map(({metadata:{id,clips}})=>({id,clips:[...clips]})),

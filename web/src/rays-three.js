@@ -133,7 +133,7 @@ void main() {
  */
 export function createTraced(source, objects, scene, camera, {facets = 16, sky = null, caustics = null, effects = null, empty, renderer, deep = false} = {}) {
   if (!Number.isInteger(facets) || facets < 1 || facets > 256 || facets & (facets - 1)) fail('facets is a power of two up to 256');
-  const rays = createRays(source, objects, scene, {gathers: caustics !== null, effects}), layered = effects?.traced.length > 0, visuals = source.nodes.map(node => objects.get(node.id)).filter(visual => visual?.isMesh), worn = new Map();
+  const rays = createRays(source, objects, scene, {gathers: caustics !== null, effects}), layered = effects?.traced.length > 0, worn = new Map();
   const uniforms = {...rays.set, ...sky?.material.uniforms, ...caustics?.set, raOnly: {value: 0}, raEmpty: {value: empty.clone()}, raEven: {value: evenly(facets)}, raEye: {value: new Vector3()}, raRight: {value: new Vector3()}, raUp: {value: new Vector3()}, raFront: {value: new Vector3()},
     raPort: {value: new Vector4()}, raLens: {value: new Vector4()}, raClip: {value: new Vector2()}, raFogColour: {value: null}, raFogBy: {value: new Vector2()}, raSky: {value: null}, raSkyLast: {value: 0}, raLit: {value: 1}};
   // Both sides of everything are drawn, and the shader drops those that do not show: one program for all.
@@ -179,7 +179,7 @@ export function createTraced(source, objects, scene, camera, {facets = 16, sky =
       if (key !== compiled) { compiled = key; material.defines = defines; material.needsUpdate = true; }
     },
     wear() {
-      for (const visual of visuals) {
+      for (const visual of rays.visuals) {
         const first = rays.first(visual);
         // One that does not show, or lets everything by, is not drawn whatever it wears.
         if (first < 0) continue;

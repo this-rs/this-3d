@@ -12,7 +12,10 @@ export const SCENE_TABLE=deepFreeze({
   "parentDepth": 32,
   "meshPositions": 196608,
   "meshIndices": 393216,
-  "meshTotal": 900000
+  "meshTotal": 900000,
+  "assets": 32,
+  "assetVertices": 240000,
+  "assetTriangles": 320000
  },
  "fields": {
   "node": "id parent position rotation quaternion scale mesh primitive asset instances label material visible castsShadow receivesShadow",

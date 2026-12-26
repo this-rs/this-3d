@@ -14,7 +14,9 @@ This is the engine-side implementation of the static path in #209.
    any polygon for the stack), with optional per-corner `uv` and numeric
    `material` slot. Coordinates are metres, Y up. The same document also
    carries optional `sharp_edges` (`[a, b, sharpness]`), `colors`, `groups`,
-   `normals` and per-face `marks` (see the stack below). Ops:
+   `shapes` (`{name: [dx, dy, dz] for each point}`), `normals` and per-face
+   `marks` (see the stack below). A number is read back as it was written, to
+   the last bit. Ops:
    - `{"kind":"inspect"}`: validate and return vertex/triangle counts.
    - `{"kind":"subdivide","levels":1}`: four triangles per source triangle,
      preserving geometry and winding with one midpoint per topological edge.
@@ -96,6 +98,40 @@ Use a host-selected `revision` compatible with the catalog ID grammar. For
 repeat placement and LODs, use a stable visual parent in the scene consumer;
 the geometry may be replaced without recreating the world.
 
+## Strokes: several levels at once, a way back and a journal
+
+`createSculpt` (`@this-rs/3d/sculpt`) keeps a figure that is edited by hand. It asks the
+editor, wherever that is, holds what comes back, and shows nothing.
+
+```js
+import {createSculpt} from '@this-rs/3d/sculpt';
+
+const figure = await createSculpt({mesh, creases}, {edit, levels: [1, 2]});   // cut in four once, and twice
+await figure.stroke({op: 'sculpt', brush: 'grab', center: [.25, .57, .19], radius: .12, direction: [.09, .08, .03]});
+const [{bytes, sha256}] = await figure.cook(1);                              // for createAssetCatalog
+await figure.undo();                                                          // and redo()
+localStorage.figure = JSON.stringify(figure.journal());                       // {version, source, strokes}
+```
+
+`edit` takes a request, a string of JSON, and gives the answer: `editMesh` in a Worker, or
+the `mesh-edit` binary behind a server. A stroke is one of the `sculpt` brushes of the
+stack below. It moves points and makes none, so the faces and what they carry are those
+of the source, cut.
+
+- **All levels or none.** Each level is cut from the source and gets the same strokes. One
+  that is refused on the finest is made on none of them.
+- **Undo gives the bytes of before.** The points of the last eight strokes are held
+  (`keep`); before them, those that stay are made again from the source.
+- **The journal makes the figure again**, at the same levels or at others: the finest one
+  may be made once, at the end. It names its source by the SHA-256 of its points, faces
+  and creases, and is refused on another. Seventy strokes are 8 kB.
+- One thing at a time: a second stroke while one is under way is refused.
+
+[A detailed figure](detailed-figure.md) goes the whole way with it, from 2,006 triangles to
+200,832, in a page whose world does not stop. With `cook: mesh => bytes` a level is made a
+file in another way than that of a still mesh: that is how
+[a figure that moves](moving-figure.md) keeps its bones, its shapes and its clips.
+
 ## One editor: the operation stack
 
 `crates/mesh-edit` is the only mesh editor. Its model is the polygonal mesh
@@ -116,10 +152,16 @@ error is an `Erreur {code, motif}` whose `kind()` is the matching `Error`. The
 stack refuses non-manifold edges **and pinched vertices**, uses the engine
 `Limits` (triangles count against `max_faces`) and stops at 64 operations.
 
-Attributes (colours, groups, frozen normals) survive only operations that keep
-the vertex/face indexing (`pile::CONSERVENT`: transform, deformations, sculpt,
-paint, normals, shrinkwrap, uv, tag, material, crease, symmetrize…); any other
-operation drops them and says so in the journal. Paint and freeze normals last.
+What points carry (colours, groups, shapes) follows three kinds of operation.
+Those that keep the vertex/face indexing leave it as it was (`pile::CONSERVENT`:
+transform, deformations, sculpt, paint, normals, shrinkwrap, uv, tag, material,
+crease, symmetrize…); a transform turns the shapes with it. `subdivide` makes it
+for each new point by the rule that makes its place, whatever the scheme. Any
+other drops it and says so in the journal; `transfer`, after one that did
+(`decimate`, `remesh`, `boolean`…), gives each point what the nearest place of
+the surface before had, among the faces that look the same way, and says how far
+the furthest was. `max_distance` refuses one that is further than that. Frozen
+normals are kept by the first kind only: paint and freeze normals last.
 
 ### Audit, operation by operation
 
@@ -198,9 +240,10 @@ crosses only partly (or concave faces cut several times). Voxel remesh needs a c
 volume and rounds sharp features (no feature snapping); isotropic remesh drops UVs and
 reprojects by brute force (skipped above 80 million tests); `retopo` is decimation plus
 greedy quad pairing, not a field-aligned quad remesher. Shrinkwrap refuses above 60 million
-vertex×triangle tests. No arbitrary model-to-editable mesh conversion, skinned/morphed retopology, runtime streaming, or Leptos render
-parity is implied. The Rust kernel and WASM binding share code, and Three.js
-is the exercised renderer. The host (e.g. this-game) owns the persistent
+vertex×triangle tests. No arbitrary model-to-editable mesh conversion, skinned/morphed
+retopology or runtime streaming is implied. The Rust kernel and WASM binding share code;
+Three and the Rust renderers, in a Leptos view too, draw one picture of what is cooked
+([bodies by reference](same-picture.md#bodies-by-reference)). The host (e.g. this-game) owns the persistent
 asset registry, camera-driven policy, permission to read source files, and
 any this-harness tools or approval UI. This does not install those tools in
 an application.

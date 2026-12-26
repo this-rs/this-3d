@@ -95,6 +95,15 @@ unavailable, so it also works on a restricted view.
 - **Entities**: one record per root of the document, with its lifetime, the
   names of its components, whether the world holds it, its pose and, for a
   dynamic body, kinematics and generation.
+- **Bounds** (`bounds`): the box, along the axes of the world, around all that each body
+  and each actor touches the others with, whatever its shape and however it is turned, by
+  one read of the world. Whoever was admitted since is there; whoever has left is not, nor
+  is a sensor, which holds nothing off.
+- **Joints** (`joints`): for each joint of the document, where it holds (`at`), along
+  which `axis`, and how far its other end is from there: `apart` in metres, `lean` in
+  radians. The solver lets both be a hair, more under a load: this is how much. A hinge
+  adds its angle, its limits and its motor, as `world.jointState` has them; what slides,
+  its `travel`. With a body missing, `present` is false.
 - **Touching pairs** (`contacts`) come from poses: every two solids no further
   apart than `margin` (0 to 0.1 m, default 2 mm), by `world.touching`, in one
   pass for the whole world and for every shape. `grounded` lists what touches
@@ -190,6 +199,12 @@ test/world-profile.test.mjs test/world-studio.test.mjs`
 - **Read-only.** 150 ticks unwatched, watched with a full capture every tick,
   and watched with every capture refused: the same receipts and the same
   final checkpoint. Two watched runs give the same captures, cost aside.
+- **Bounds and joints** are those that Three finds from the pose of each body, with the
+  points of each shape and the ends of each joint: within 3 µm for a ball, a box, a
+  capsule, a cylinder, a hull, a compound, a relief and an actor, thrown and turning for
+  90 ticks; and within 1 µm for a pendulum, two hinges and a lift in a leaning shaft, over
+  240 ticks in which no end is more than 0.13 mm from its place. The lift goes down as
+  far as paper says (`cd web && node --test test/world-bounds-joints.test.mjs`).
 - **Unavailable captures.** Over the byte budget, over the time budget, a
   world without the read, a read that throws, requests out of contract and a
   broken clock: each is returned as `unavailable` with its reason, and the next

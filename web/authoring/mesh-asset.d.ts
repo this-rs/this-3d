@@ -28,7 +28,10 @@ export interface MeshEditDocument {
   /** `[a, b, sharpness]`, 1..254 levels or 255 for always. */
   readonly sharp_edges?: readonly (readonly [number, number, number])[];
   readonly colors?: readonly (readonly [number, number, number, number])[];
+  /** Named weights, one a point: those of a skeleton have the names of its bones. */
   readonly groups?: Readonly<Record<string, readonly number[]>>;
+  /** Named shapes: how far each point goes when one weighs one. */
+  readonly shapes?: Readonly<Record<string, readonly (readonly [number, number, number])[]>>;
   readonly normals?: readonly (readonly (readonly [number, number, number])[])[];
 }
 export interface MeshEditOptions { readonly mesh?: MeshEditDocument | StaticMeshAsset; readonly limits?: { readonly max_vertices: number; readonly max_faces: number } }

@@ -85,9 +85,16 @@ beam that falls in it, to the thousandth: a beam is about as wide as a texel, an
 that was only drawn where it held the middle of one left a tenth of them more than 10 %
 off, some a hundred times too bright, and others from one graphics processor to the
 next. Where the four corners of a beam came by different faces, each answers for the
-quarter that is next to it. A lit material asks that picture what comes from the lamp,
-and a coarser one, four times as wide, what falls far from the bodies. Both are made
-again only when the lamp, a body or what they light has moved.
+quarter that is next to it, and so where two of them fall on two floors, one above the
+other. A lit material asks that picture what comes from the lamp, and a coarser one, four
+times as wide, what falls far from the bodies. Both are made again only when the lamp, a
+body or what they light has moved.
+
+What a beam can fall on is what the lamp sees, in a picture around the bodies and in one
+four times as wide. The beam is followed to the plane of what it is over at first, in 64
+steps for what stands in that way or ends before it; from there on, if it met nothing, as
+far as the lamp sees. So a floor that is higher or lower, near the body or far, has its own
+light, and a gap between two lets it through.
 
 In the tracer (`crates/optics/src/caustics.rs`) the beams, 256 along the longer side of
 a body, are kept with how wide they are where they fall; a point that is lit asks which
@@ -96,7 +103,7 @@ of them pass through it.
 ## What is verified
 
 ```sh
-node web/examples/liquid-light/generate.mjs --check          # thirteen frames, and what the laws say of them
+node web/examples/liquid-light/generate.mjs --check          # fourteen frames, and what the laws say of them
 cargo test --locked -p this-3d-optics --test liquid_light    # the tracer against the laws, on finer ones too
 cd web && node --test test/clear-bodies.test.mjs             # the laws against closed forms
 cd web && node --test test/film-optics-wasm.test.mjs         # the tracer in WebAssembly against the native one
@@ -131,10 +138,22 @@ but for the film, 3.5 at most, the block, 98 beyond, and the rod, 8.
 | A rough film on two plates, or held over them | 1,316 each | 0.24 to 0.32 | 2 at most | |
 | Glass: a ball; a block; a rod | 657; 821; 869 | 0.4; 0.4; 0.3 | 16; 92; 5 | 2.8; 14.4; 11.8 and 376; 580; 683 |
 | The floor they stand on, with the light they gather | 8,296 | 0.35 | 1 | |
-| The floor beside the same three, held high under a lamp at 45°, by a map of 256 texels | 13,906 | 0.35 | 19 | |
+| The floor beside the same three, held high under a lamp at 45°, by a map of 256 texels | 13,906 | 0.35 | 20 | |
+| The same over three floors: one 30 cm higher, and beyond a gap one 40 cm lower | 5,056; 2,596; 2,950 | 0.31; 0.38; 0.29 | 13; 4; none | |
 
-On that last floor all the light is there: what the pixels hold is what those of the
-tracer do, within 0.06 %.
+On these floors all the light is there: what the pixels hold is what those of the tracer
+do, within 0.08 % on the first and 0.3 % on the last.
+
+**Weighed, against rays followed one by one** (`throughBall`): what a ball of glass sends to
+each of a few places, summed in the two pictures of 1024 and 256 texels.
+
+| | By the pictures, next to the rays |
+| --- | --- |
+| Under a lamp at 45°: the first floor; one 30 cm higher; the side of that one; one 40 cm lower, beyond a gap | + 0.3; − 1.5; − 0.9; − 2.3 % |
+| Straight down, on a floor at the focus of the ball, where thousands of beams are added up in one texel | − 0.3 %; − 1.1 where a device rounds each sum of half floats down (llvmpipe) |
+
+Until 24 December 2026 the floor around the bodies was taken for what lies beyond it too: that
+last floor had four and a half times its light, and 653 of its pixels were beyond.
 
 With nothing around such a body but a sky, none is beyond and the worst is 0.6 byte
 off, for a box, a ball, a cylinder and a capsule, smooth or rough: see
@@ -159,15 +178,18 @@ scenes are mounted and taken down: the picture is the same, and nothing is left
 alive.
 
 **On a graphics processor**, that of an Apple M1 through Metal, all of it passed on
-2026-12-23 with the same thresholds in Chrome 159, Firefox 162 and Safari 27.2, and
-one engine's figures are the next one's: the film 0.14, 0.11 and 0.31 in the middle
-and 2.9 at most; 26 pixels of the ripples beyond; 32, 205 and 91 of the ball, the
-block and the rod; the gathered light 0.4 to 0.9 % in the middle, 4.2 % at most.
-[What a frame costs](liquid-costs.md#to-draw-it) there: 12 ms of graphics for ripples
-that fill 1080 × 720, where one thickness takes 4; 15 for three bodies of glass, for
-4.5.
+2026-12-24 with the same thresholds in Chrome 159, Firefox 162 and Safari 27.2, and in
+Chrome through Direct3D 11 on Windows, by its software device (WARP). One engine's
+figures are the next one's: the film 0.14, 0.11 and 0.31 in the middle and 2.9 at most;
+26 or 27 pixels of the ripples beyond; 17 of the ball, 92 to 98 of the block and 6 to 11
+of the rod; one of their floor, and 19 of the other; the gathered light 0.4 to 0.8 % in
+the middle, 2.5 % at most. Firefox on that Mac does not draw a view twice to the last
+byte, whether its context was lost meanwhile or not: a few pixels are out by one or two.
+[What a frame costs](liquid-costs.md#to-draw-it) there: 10 ms of graphics for ripples
+that fill 1080 × 720, where one thickness takes 5.5; 12 for three bodies of glass and the
+light that they gather, for 6.4; 57 while one of them moves.
 
-37 controlled defects are kept with this page
+106 controlled defects are kept with this page
 (`node scripts/check-controlled-defects.mjs --issue 336`): a face that bends
 nothing, a grain upside down, a beam as bright however wide it falls, a light that
 stays behind when its body moves.
@@ -192,6 +214,12 @@ document, which the tracer draws in WebAssembly, then Three.
 - `Backend::RustGpu` and `mountGpuOptics`, the tracer's shader without Three, gather no
   light: they refuse `shadow.caustics`.
 - One lamp gathers: the directional one that casts the shadows.
+- What hides a floor from that lamp is taken for solid down to it: the light that a body sends
+  in under a table is lost, where the tracer lights the floor there. What stands in the way of a
+  beam and is narrower than a sixty-fourth of its way may be missed.
+- A place far from the bodies is told in texels sixteen times as wide as beside them.
+- A graphics processor that draws no half floats (`EXT_color_buffer_float` or
+  `EXT_color_buffer_half_float`) is refused by name, before anything of the scene is touched.
 - No light that is scattered in the liquid, no foam, no colours split by a prism,
   no interference.
 - With Three before r186, a lit floor is about 3 bytes brighter: see the

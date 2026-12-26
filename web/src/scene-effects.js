@@ -3,6 +3,7 @@ import {
   InterleavedBufferAttribute, LinearFilter, Matrix4, Mesh, Object3D, PlaneGeometry, Quaternion, RedFormat, RepeatWrapping, Scene, ShaderMaterial, SRGBColorSpace, Vector2, Vector3, Vector4, WebGLRenderTarget,
 } from 'three';
 import {EFFECTS, FAINT, MARKS, lattice} from './effects-shader.js';
+import {meshesOf, wholeOf} from './scene-assets.js';
 import {sorter} from './rays-sheet.js';
 import {TrailHistory, allocateParticleQuota, fillParticles, normalizeParticles, parseColor, rand} from './scene-effects-sim.js';
 
@@ -348,11 +349,9 @@ function createWaters(shared, waters) {
   };
 }
 
-/** A shell around the first mesh of a node, that shows where it turns away from the eye. */
+/** A shell around what a node is drawn by, that shows where it turns away from the eye. */
 function glow(spec, {shared, target}) {
-  let source = null;
-  target.traverse(child => { if (!source && child.isMesh) source = child; });
-  if (!source) return null;
+  if (!meshesOf(target).length) return null;
   // The shell of something flat is where that is: it is drawn a hair before it, a part of how far it is that no depth is too
   // coarse for, on the same place of the picture.
   const m = material(shared, `varying vec3 vNormal, vAway;
@@ -365,7 +364,12 @@ function glow(spec, {shared, target}) {
     'uniform vec3 uColor; uniform float uStrength, uPower; varying vec3 vNormal, vAway; void main() { sent = fxRim(uColor, uStrength, uPower, dot(normalize(vNormal), normalize(vAway))); adds = true; }',
     {polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: -4, uniforms: {uColor: {value: lightOf(spec.color ?? '#66ccff')}, uStrength: {value: spec.intensity ?? 1}, uPower: {value: spec.power ?? 2}}});
   const handle = new Object3D(); handle.scale.setScalar(spec.scale ?? 1.08);
-  return {handle, mesh: new Mesh(source.geometry, m), geometries: [], materials: [m], host: source, layers(put) { const {uColor, uStrength, uPower} = m.uniforms; put.rim(handle, {color: uColor.value.toArray(), strength: uStrength.value, power: uPower.value}); }};
+  return {handle, mesh: new Mesh(undefined, m), geometries: [], materials: [m], around() {
+    for (const one of this.geometries.splice(0)) one.dispose();
+    Object.assign(this, wholeOf(target)); this.host.add(handle);
+    if (this.own) this.geometries.push(this.geometry);
+    this.mesh.geometry = this.geometry;
+  }, layers(put) { const {uColor, uStrength, uPower} = m.uniforms; put.rim(handle, {color: uColor.value.toArray(), strength: uStrength.value, power: uPower.value}); }};
 }
 
 const BUILD = {particles, decals: decal, billboards: billboard, trails: trail, water, volume, glow};
@@ -376,7 +380,7 @@ const BUILD = {particles, decals: decal, billboards: billboard, trails: trail, w
  * `update(time, camera)` advances to an explicit time in seconds; before a picture that goes into a target, `ready(renderer,
  * target)` lets mist end at the surfaces that stand in it, and what is under water be seen through it. `layers(put)` says what
  * each that shows is there and then, in the order of the document, for the rays that go through it; `traced` are the objects that
- * draw those here, `shells` where the rims are, each in the mesh that it is around, and `remember(places)` has the trails keep
+ * draw those here, `shells` where the rims are, each in what it is around (`host`) and of that shape, and `remember(places)` has the trails keep
  * where their nodes were in a map, for as long as that one is.
  * With `maxParticles`, the enabled emitters share that many: by priority, then
  * by ID; one that gets less emits more slowly, one that gets nothing is empty.
@@ -405,7 +409,7 @@ export function createSceneEffects(effects, objects, scene, {maxParticles} = {})
     const target = spec.attach ? objects.get(spec.attach) : undefined, item = BUILD[spec.kind](spec, {shared, target, glance, sim: shares?.get(spec.id)?.sim});
     if (!item) continue;
     Object.assign(item, {spec, target}); Object.assign(item.handle, {name: spec.id, visible: spec.enabled !== false});
-    (item.host ?? (!item.world && target ? target : root)).add(item.handle);
+    if (item.around) item.around(); else (!item.world && target ? target : root).add(item.handle);
     for (const mesh of [item.first, item.mesh]) if (mesh) {
       Object.assign(mesh, {name: spec.id, frustumCulled: false, matrixAutoUpdate: false});
       if (spec.kind !== 'volume') shared.told(mesh);
@@ -424,7 +428,7 @@ export function createSceneEffects(effects, objects, scene, {maxParticles} = {})
     const e = camera.matrixWorldInverse.elements, depth = (x, y, z) => -(e[2] * x + e[6] * y + e[10] * z + e[14]), far = object => { place.setFromMatrixPosition(object.matrixWorld); return depth(place.x, place.y, place.z); };
     const here = items.filter(item => item.shows), fogs = here.filter(item => item.says).sort((a, b) => far(b.handle) - far(a.handle)), seas = here.filter(item => item.alone), others = here.filter(item => item.mesh && !item.says && !item.alone);
     // What else lets through is drawn by Three in its turn, the furthest first, and all of this has to be in that order then.
-    const veils = [...objects.values()].filter(object => [object.material].flat().some(m => m?.transparent) && shown(object)).map(object => { object.updateWorldMatrix(true, false); return far(object); }), {uniforms} = shared;
+    const veils = [...objects.values()].flatMap(meshesOf).filter(object => [object.material].flat().some(m => m?.transparent) && shown(object)).map(object => { object.updateWorldMatrix(true, false); return far(object); }), {uniforms} = shared;
     for (const [k, {handle, says, mesh}] of fogs.entries()) {
       uniforms.uInto.value[k].copy(handle.matrixWorld).invert(); uniforms.uHalf.value[k].set(...says.half, says.dense); uniforms.uFalls.value[k].set(...says.light, says.noise); uniforms.uTint.value[k].set(...says.color, says.shafts); uniforms.uWhen.value[k].set(says.seed, moment);
       mesh.material.uniforms.uWhich.value = k;
@@ -452,7 +456,9 @@ export function createSceneEffects(effects, objects, scene, {maxParticles} = {})
     /** The kinds of those that a ray may go through. */
     kinds,
     traced: [drawn],
-    shells: items.filter(item => item.host).map(item => item.handle),
+    get shells() { return items.filter(item => item.around).map(({handle, host, geometry}) => ({handle, host, geometry})); },
+    /** Has the rims of a node go round what it is drawn by now. */
+    rehost(visual) { for (const item of items) if (item.around && item.target === visual) item.around(); },
     get moment() { return moment; },
     /** Who looked at the last `update`. */
     get eye() { return seen; },
