@@ -44,8 +44,8 @@ function pose(which, when) {
     return [0, 1, 2].flatMap(i => [turn[3 * i], turn[3 * i + 1], turn[3 * i + 2], at[i] - turn[3 * i] * joint]).map(Math.fround);
   });
 }
-// Two ways to go: around the stones, and close over the ground, that has the pictures. With `--few` it is looked from where they begin.
-const steps = 10, around = k => ({eye: [14 * Math.cos(0.4 + 0.003 * k), 2.5, 14 * Math.sin(0.4 + 0.003 * k)], at: [0, 0, 0]});
+// Two ways to go: around the stones, with the sky behind them, and close over the ground, that has the pictures. With `--few` it is looked from where they begin.
+const steps = 10, around = k => ({eye: [14 * Math.cos(2.1 + 0.003 * k), 2.5, 14 * Math.sin(2.1 + 0.003 * k)], at: [0, 3, 0]});
 const along = k => ({eye: [-6 - 0.04 * k, 0, 12 - 0.02 * k], at: [-9 - 0.04 * k, -3.5, 7 - 0.02 * k]});
 const looks = few ? [around(0), along(0)] : [...Array.from({length: 6}, (_, k) => ({eye: [30 * Math.cos(k / 14), 2 + 0.4 * k, 30 * Math.sin(k / 14)], at: [0, 0, 0]})),
   {eye: [4, 0.5, 3], at: [-3, 0, -4]}, {eye: [3.8, 0.7, 3.1], at: [-3, 0, -4]}, {eye: [12, 60, 40], at: [0, 0, 0]}, {eye: [30, 3, 0], at: [0, 0, 0], error: 4}];
