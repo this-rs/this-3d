@@ -18,7 +18,14 @@ const S = 'shade.wgsl', PATCH = {
   pone: [[S, 'if (sum.share <= 0.25) {', 'if (sum.share <= 0.0) {']],
   noloop: [[S, '        if (dot(off, off) >= there.w * there.w) {', '        if (dot(off, off) >= there.w * there.w || view.count > 0u) {']],
 };
-for (const name of (new URLSearchParams(location.search).get('essai') ?? '').split('+').filter(Boolean)) for (const [file, a, b] of PATCH[name]) {
+// How many go side by side along the ways of light, and how much each may spend.
+const groups = many => () => { for (const pass of frame.passes) for (const step of pass.compute ?? []) if (step.program === 'follow') step.groups = [many]; };
+Object.assign(PATCH, {g32: [groups(32)], g128: [groups(128)], g192: [groups(192)], g256: [groups(256)], g512: [groups(512)],
+  p20: [['follow.wgsl', 'const PATIENCE = 40u;', 'const PATIENCE = 20u;']], p80: [['follow.wgsl', 'const PATIENCE = 40u;', 'const PATIENCE = 80u;']],
+  w32: [['follow.wgsl', '@compute @workgroup_size(64)\nfn follow()', '@compute @workgroup_size(32)\nfn follow()'], groups(256)]});
+for (const name of (new URLSearchParams(location.search).get('essai') ?? '').split('+').filter(Boolean)) for (const cut of PATCH[name]) {
+  if (typeof cut === 'function') { cut(); continue; }
+  const [file, a, b] = cut;
   if (modules[file].split(a).length !== 2) throw new Error(`${name}: ${modules[file].split(a).length - 1}`);
   modules[file] = modules[file].replace(a, () => b);
 }

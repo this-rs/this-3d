@@ -204,6 +204,10 @@ fn lines_of(how: u32) -> u32 {
 fn corners_of(it: Drawn, triangle: u32) -> vec3<u32> {
   return (vec3<u32>(word(it.corners + triangle)) >> vec3<u32>(0u, 8u, 16u)) & vec3<u32>(255u);
 }
+// Which one comes so far on in the order in which eight that follow one another lie close together.
+fn by_eight(it: Drawn, k: u32) -> u32 {
+  return word(it.corners + k) >> 24u;
+}
 // `many` bits of a number of 64, from `at` on.
 fn some(low: u32, high: u32, at: u32, many: u32) -> u32 {
   let lower = select(low >> (at & 31u), 0u, at >= 32u);

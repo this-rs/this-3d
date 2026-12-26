@@ -233,9 +233,27 @@ fn a_cluster_keeps_to_its_box_and_to_its_cone() {
     let packed = cooked(&p, &t);
     let read = Read::new(&packed.words);
     let (mut cones, mut unled, mut all) = (0, 0, 0);
+    // How large the boxes around eight triangles are that follow one another, as they are told and as they are to be taken.
+    let (mut apart, mut close) = (0., 0.);
     for c in 0..read.clusters() {
         let own = read.cluster(c);
         assert!(own.triangles.len() <= 128 && own.positions.len() <= 128);
+        let mut each = own.by_eight.clone();
+        each.sort_unstable();
+        assert!(each.iter().copied().eq(0..own.triangles.len() as u32));
+        let faces: Vec<_> = own.faces().collect();
+        let around = |some: &mut dyn Iterator<Item = u32>| {
+            let all = some.flat_map(|t| faces[t as usize]);
+            let ends = all.fold([[f32::MAX; 3], [f32::MIN; 3]], |[low, high], p| {
+                [[0, 1, 2].map(|k| low[k].min(p[k])), [0, 1, 2].map(|k| high[k].max(p[k]))]
+            });
+            let [x, y, z] = [0, 1, 2].map(|k| ends[1][k] - ends[0][k]);
+            x * y + y * z + z * x
+        };
+        for (k, eight) in own.by_eight.chunks(8).enumerate() {
+            close += around(&mut eight.iter().copied());
+            apart += around(&mut (8 * k as u32..(8 * k + eight.len()) as u32));
+        }
         assert!((0..own.led).all(|k| own.triangles[k as usize][0] == k));
         unled += own.positions.len() as u32 - own.led;
         all += own.positions.len() as u32;
@@ -261,6 +279,7 @@ fn a_cluster_keeps_to_its_box_and_to_its_cone() {
         unled * 200 < all,
         "no triangle begins with {unled} of {all} vertices"
     );
+    assert!(close < 0.5 * apart, "{close} for {apart}");
     assert!(
         cones * 2 > read.clusters(),
         "{cones} cones of {}",
