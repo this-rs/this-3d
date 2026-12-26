@@ -337,6 +337,10 @@
       "types": "./src/thin-film.d.ts",
       "import": "./src/thin-film.js"
     },
+    "./scalar-surface": {
+      "types": "./src/scalar-surface.d.ts",
+      "import": "./src/scalar-surface.js"
+    },
     "./free-surface": {
       "types": "./src/free-surface.d.ts",
       "import": "./src/free-surface.js"
