@@ -1,12 +1,10 @@
-// Real files, with the pictures that somebody took of a thing or painted for a figure, and with its bones and its walk: through the command
-// `clusters` and out of this engine, beside the same file out of Three. What Three sees with sixteen looks at each pixel is what both are held to:
-// this engine has to be as near to that as Three is itself with one look, or nearer. One that bends is looked at in the midst of its first clip,
-// at another moment from each place.
+// A real file, with the pictures that somebody took of a thing: through the command `clusters` and out of this engine, beside the same
+// file out of Three. What Three sees with sixteen looks at each pixel is what both are held to: this engine has to be as near to that
+// as Three is itself with one look, or nearer.
 //
-//   node scripts/glb-pictures-browser.mjs [--gpu] [--glb=file.glb | --real=avocado,man,fox] [--quality=90] [--error=1] [--keep=folder]
+//   node scripts/glb-pictures-browser.mjs [--gpu] [--glb=file.glb] [--error=1] [--keep=folder]
 //
-// Without `--glb` they are of Khronos, fetched from there and known by their hashes: an avocado (CC0), a man who walks (© 2017 Cesium, CC BY 4.0)
-// and a fox (PixelMannen, CC0; its bones and clips © 2014 tomkranis, CC BY 4.0).
+// Without `--glb` it is the avocado of Khronos (CC0), fetched from there and known by its hash.
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync} from 'node:fs';
@@ -18,16 +16,16 @@ import {homemade} from './support/homemade.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url)), gpu = process.argv.includes('--gpu'), said = name => process.argv.find(own => own.startsWith(`--${name}=`))?.slice(name.length + 3);
 const folder = mkdtempSync(join(tmpdir(), 'this-3d-')), SOFTWARE = /swiftshader|llvmpipe|software|basic render/i;
-const REAL = {avocado: ['Avocado', 'ccc9c3ce56423720b09399c2351537207cd5a65f859f9e6e2f30922762f3abd4'], man: ['CesiumMan', 'b7001eaeea8254bd44773bcd247e78696d94169388fbb2a1800fc69434e777d9'],
-  fox: ['Fox', 'd97044e701822bac5a62696459b27d7b375aada5de8574ed4362edbba94771f7']};
-async function real(which) {
-  const [name, known] = REAL[which], url = `https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/${name}/glTF-Binary/${name}.glb`;
-  const bytes = Buffer.from(await (await fetch(url)).arrayBuffer()), hash = createHash('sha256').update(bytes).digest('hex');
-  if (hash !== known) throw new Error('the file at ' + url + ' is another one: ' + hash);
-  return bytes;
+const REAL = {url: 'https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/6927e3f720516e33929f0361d564a2c075f4b3d2/Models/Avocado/glTF-Binary/Avocado.glb', hash: 'ccc9c3ce56423720b09399c2351537207cd5a65f859f9e6e2f30922762f3abd4'};
+async function real() {
+  const bytes = Buffer.from(await (await fetch(REAL.url)).arrayBuffer()), hash = createHash('sha256').update(bytes).digest('hex');
+  if (hash !== REAL.hash) throw new Error('the file at ' + REAL.url + ' is another one: ' + hash);
+  writeFileSync(join(folder, 'real.glb'), bytes);
 }
-const cut = quality => JSON.parse(execFileSync('cargo', ['run', '--release', '--locked', '--quiet', '--manifest-path', join(root, '../Cargo.toml'), '-p', 'this-3d-clusters', '--bin', 'clusters', '--',
-  join(folder, 'real.glb'), join(folder, 'real.clus'), '--quality=' + quality], {stdio: ['ignore', 'pipe', 'inherit']}).toString());
+if (said('glb')) writeFileSync(join(folder, 'real.glb'), readFileSync(resolve(said('glb')))); else await real();
+const told = JSON.parse(execFileSync('cargo', ['run', '--release', '--locked', '--quiet', '--manifest-path', join(root, '../Cargo.toml'), '-p', 'this-3d-clusters', '--bin', 'clusters', '--',
+  join(folder, 'real.glb'), join(folder, 'real.clus')], {stdio: ['ignore', 'pipe', 'inherit']}).toString());
+console.log(`${told.triangles} triangles, ${told.pictures.many} pictures in ${told.pictures.pages} pages, ${told.pictures.bytes} bytes; left out: ${told.matters.flatMap(({leftOut}) => leftOut).join(', ') || 'nothing'}`);
 
 const page = `<!doctype html><meta charset="utf-8"><title>A real file</title><script type="importmap">{"imports":{"three":"/three/build/three.module.js","three/addons/":"/three/examples/jsm/"}}</script>`;
 const served = homemade((req, res) => {
@@ -42,8 +40,8 @@ const served = homemade((req, res) => {
 });
 
 /** From each of these places: this engine, Three with one look at a pixel, and Three with sixteen. */
-async function draw({matters, center, radius, bones, size, FINE, error}) {
-  const THREE = await import('three'), {GLTFLoader} = await import('three/addons/loaders/GLTFLoader.js'), {carriedBy, createVirtualGeometry, openPictures, virtualView} = await import('/src/virtual-geometry.js');
+async function draw({matters, center, radius, size, FINE, error}) {
+  const THREE = await import('three'), {GLTFLoader} = await import('three/addons/loaders/GLTFLoader.js'), {createVirtualGeometry, openPictures, virtualView} = await import('/src/virtual-geometry.js');
   const sun = [0.45, 0.6, 0.66].map((x, _, a) => x / Math.hypot(...a)), sunlight = [2.6, 2.4, 2.1], above = [0.7, 0.8, 1], below = [0.35, 0.3, 0.25], behind = [0.2, 0.25, 0.3], errors = [], fov = 40;
   const eyes = [[0.3, 0.25, 1], [-0.9, 0.4, 0.5], [0.2, 1, -0.7]].map(way => center.map((c, k) => c + way[k] / Math.hypot(...way) * radius * 3.1)), at = center, near = radius / 50;
   const adapter = await navigator.gpu?.requestAdapter({powerPreference: 'high-performance'});
@@ -52,21 +50,12 @@ async function draw({matters, center, radius, bones, size, FINE, error}) {
   device.addEventListener('uncapturederror', event => errors.push(event.error.message));
   const drawing = createVirtualGeometry(device, {surfaces: [await (await fetch('/real.clus')).arrayBuffer()], format: 'rgba8unorm', pictures: await openPictures('/real.pics'), rooms: {leaves: 392}});
   await drawing.ready();
-  const thing = {surface: 0, rows: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]}, file = await new GLTFLoader().loadAsync('/real.glb'), nodes = await Promise.all(bones.map(({node}) => file.parser.getDependency('node', node)));
-  const mixer = new THREE.AnimationMixer(file.scene), [clip] = file.animations;
-  if (clip) mixer.clipAction(clip).play();
-  /** Both hold it as its clip has it at one of some moments. */
-  const pose = k => {
-    if (clip) mixer.setTime([0.17, 0.44, 0.81][k] * clip.duration);
-    file.scene.updateMatrixWorld(true);
-    return bones.length ? {...thing, bones: carriedBy(nodes.map(({matrixWorld}) => matrixWorld.elements), bones.map(({offset}) => offset))} : thing;
-  };
+  drawing.stand([{surface: 0, rows: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]}]);
   drawing.make(matters);
   drawing.resize(size, size);
   const screen = device.createTexture({size: [size, size], format: 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC}), four = v => [...v, 0];
   const own = [];
-  for (const [k, eye] of eyes.entries()) {
-    drawing.stand([pose(k)]);
+  for (const eye of eyes) {
     const view = {...virtualView({eye, at, fov, near, error}, size, size), sun: four(sun), sunlight: four(sunlight), above: four(above), below: four(below), behind: four(behind), shadow: false};
     for (let calm = 0, frames = 0; calm < 24; frames++) {
       const encoder = device.createCommandEncoder();
@@ -91,9 +80,8 @@ async function draw({matters, center, radius, bones, size, FINE, error}) {
   scene.background = color(behind);
   const light = new THREE.DirectionalLight(color(sunlight), 1);
   light.position.set(...sun);
-  scene.add(light, new THREE.HemisphereLight(color(above), color(below), 1), file.scene);
-  const theirs = [1, FINE].map(fine => eyes.map((eye, k) => {
-    pose(k);
+  scene.add(light, new THREE.HemisphereLight(color(above), color(below), 1), (await new GLTFLoader().loadAsync('/real.glb')).scene);
+  const theirs = [1, FINE].map(fine => eyes.map(eye => {
     renderer.setSize(size * fine, size * fine, false);
     camera.position.set(...eye);
     camera.lookAt(...at);
@@ -107,50 +95,41 @@ async function draw({matters, center, radius, bones, size, FINE, error}) {
 }
 
 const size = 480, FINE = 4, linear = Float32Array.from({length: 256}, (_, k) => k / 255 <= 0.04045 ? k / 255 / 12.92 : ((k / 255 + 0.055) / 1.055) ** 2.4), shown = x => 255 * (x <= 0.0031308 ? 12.92 * x : 1.055 * x ** (1 / 2.4) - 0.055);
-let failed = 0;
-for (const which of said('glb') ? ['glb'] : said('real')?.split(',') ?? Object.keys(REAL)) {
-  let browser;
-  try {
-    writeFileSync(join(folder, 'real.glb'), which === 'glb' ? readFileSync(resolve(said('glb'))) : await real(which));
-    const told = cut(said('quality') ?? 90);
-    console.log(`${which === 'glb' ? said('glb') : `the ${which} of Khronos`}: ${told.triangles} triangles, ${told.bones.length ? `${told.bones.length} bones, ` : ''}${told.pictures.many} pictures in ${told.pictures.pages} pages, ${told.pictures.bytes} bytes; left out: ${told.matters.flatMap(({leftOut}) => leftOut).join(', ') || 'nothing'}`);
-    browser = await openEngine('blink', {headless: !gpu, gpu, width: 1000, height: 700, args: gpu ? [] : ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader', '--enable-unsafe-swiftshader'], homemade: true});
-    await browser.goto(await served.address());
-    const matters = told.matters.map(({baseColor, emissive, metallic, roughness, ior, picture}) => ({baseColor, emissive, metallic, roughness, ior, picture})), {center, radius, bones} = told;
-    const {name, errors, told: pages, own, theirs} = await browser.evaluate(draw, {matters, center, radius, bones, size, FINE, error: Number(said('error') ?? 1)});
-    if (errors.length) throw new Error(errors[0]);
-    if (gpu && SOFTWARE.test(name)) throw new Error('a graphics processor was asked for: ' + name);
-    own.forEach((data, k) => {
-      // Theirs begins at the bottom. The mean of what sixteen looks see, as light.
-      const ours = Buffer.from(data, 'base64'), [once, many] = theirs.map(list => Buffer.from(list[k], 'base64')), truth = new Float32Array(3 * size * size), flat = (x, y) => 4 * ((size - 1 - y) * size + x);
-      for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) for (let c = 0; c < 3; c++) {
-        let sum = 0;
-        for (let j = 0; j < FINE; j++) for (let i = 0; i < FINE; i++) sum += linear[many[4 * (((size - 1 - y) * FINE + j) * size * FINE + x * FINE + i) + c]];
-        truth[3 * (y * size + x) + c] = shown(sum / FINE ** 2);
+let failed = 0, browser;
+try {
+  browser = await openEngine('blink', {headless: !gpu, gpu, width: 1000, height: 700, args: gpu ? [] : ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader', '--enable-unsafe-swiftshader'], homemade: true});
+  await browser.goto(await served.address());
+  const matters = told.matters.map(({baseColor, emissive, metallic, roughness, ior, picture}) => ({baseColor, emissive, metallic, roughness, ior, picture})), {center, radius} = told;
+  const {name, errors, told: pages, own, theirs} = await browser.evaluate(draw, {matters, center, radius, size, FINE, error: Number(said('error') ?? 1)});
+  if (errors.length) throw new Error(errors[0]);
+  if (gpu && SOFTWARE.test(name)) throw new Error('a graphics processor was asked for: ' + name);
+  own.forEach((data, k) => {
+    // Theirs begins at the bottom. The mean of what sixteen looks see, as light.
+    const ours = Buffer.from(data, 'base64'), [once, many] = theirs.map(list => Buffer.from(list[k], 'base64')), truth = new Float32Array(3 * size * size), flat = (x, y) => 4 * ((size - 1 - y) * size + x);
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) for (let c = 0; c < 3; c++) {
+      let sum = 0;
+      for (let j = 0; j < FINE; j++) for (let i = 0; i < FINE; i++) sum += linear[many[4 * (((size - 1 - y) * FINE + j) * size * FINE + x * FINE + i) + c]];
+      truth[3 * (y * size + x) + c] = shown(sum / FINE ** 2);
+    }
+    const back = [0.2, 0.25, 0.3].map(shown), off = pick => {
+      let sum = 0, wrong = 0, there = 0;
+      for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+        const at = y * size + x;
+        if ([0, 1, 2].every(c => Math.abs(truth[3 * at + c] - back[c]) < 1.5)) continue;
+        const away = [0, 1, 2].map(c => Math.abs(pick(x, y, c) - truth[3 * at + c]));
+        there++;
+        sum += (away[0] + away[1] + away[2]) / 3;
+        wrong += Math.max(...away) > 25.5;
       }
-      const back = [0.2, 0.25, 0.3].map(shown), off = pick => {
-        let sum = 0, wrong = 0, there = 0;
-        for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
-          const at = y * size + x;
-          if ([0, 1, 2].every(c => Math.abs(truth[3 * at + c] - back[c]) < 1.5)) continue;
-          const away = [0, 1, 2].map(c => Math.abs(pick(x, y, c) - truth[3 * at + c]));
-          there++;
-          sum += (away[0] + away[1] + away[2]) / 3;
-          wrong += Math.max(...away) > 25.5;
-        }
-        return {mean: sum / there, wrong: wrong / there, there};
-      };
-      const [a, b] = [off((x, y, c) => ours[4 * (y * size + x) + c]), off((x, y, c) => once[flat(x, y) + c])];
-      console.log(`${name}, view ${k}: ${a.there} pixels; this engine ${a.mean.toFixed(2)} of 255 from what Three sees with ${FINE ** 2} looks, ${(100 * a.wrong).toFixed(2)} % of them by a tenth or more; Three with one ${b.mean.toFixed(2)}, ${(100 * b.wrong).toFixed(2)} %`);
-      // Those are along the edges, where each has one look at what sixteen see: a few more or less say nothing. And the colour of a picture is told in
-      // whole numbers of its own, which is off by up to one of 255 where all of a facet has one colour.
-      if (!(a.there > 10_000 && a.mean <= b.mean + 0.25 && a.wrong <= 1.05 * b.wrong)) { failed++; console.log(`view ${k}: this engine is further away than Three itself`); }
-      if (said('keep')) { mkdirSync(said('keep'), {recursive: true}); writeFileSync(join(said('keep'), `${which}-own-${k}.rgba`), ours); writeFileSync(join(said('keep'), `${which}-once-${k}.rgba`), once); writeFileSync(join(said('keep'), `${which}-truth-${k}.f32`), Buffer.from(truth.buffer)); }
-    });
-    console.log(`${pages.hanging} pages hang`);
-  } catch (error) { failed++; console.log(error.message.split('\n')[0]); } finally { await browser?.close(); }
-}
-served.close();
-rmSync(folder, {recursive: true, force: true});
-if (!failed) console.log('Real files are drawn as Three draws them: OK');
+      return {mean: sum / there, wrong: wrong / there, there};
+    };
+    const [a, b] = [off((x, y, c) => ours[4 * (y * size + x) + c]), off((x, y, c) => once[flat(x, y) + c])];
+    console.log(`${name}, view ${k}: ${a.there} pixels; this engine ${a.mean.toFixed(2)} of 255 from what Three sees with ${FINE ** 2} looks, ${(100 * a.wrong).toFixed(2)} % of them by a tenth or more; Three with one ${b.mean.toFixed(2)}, ${(100 * b.wrong).toFixed(2)} %`);
+    // Those are along the edges, where each has one look at what sixteen see: a few more or less say nothing.
+    if (!(a.there > 10_000 && a.mean <= b.mean && a.wrong <= 1.05 * b.wrong)) { failed++; console.log(`view ${k}: this engine is further away than Three itself`); }
+    if (said('keep')) { mkdirSync(said('keep'), {recursive: true}); writeFileSync(join(said('keep'), `own-${k}.rgba`), ours); writeFileSync(join(said('keep'), `once-${k}.rgba`), once); writeFileSync(join(said('keep'), `truth-${k}.f32`), Buffer.from(truth.buffer)); }
+  });
+  console.log(`${pages.hanging} pages hang`);
+  if (!failed) console.log('A real file is drawn as Three draws it: OK');
+} catch (error) { failed++; console.log(error.message.split('\n')[0]); } finally { await browser?.close(); served.close(); rmSync(folder, {recursive: true, force: true}); }
 process.exit(failed ? 1 : 0);

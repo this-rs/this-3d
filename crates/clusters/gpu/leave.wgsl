@@ -18,15 +18,10 @@ fn put_word(at: u32, x: u32) {
   glow[at >> 2u][at & 3u] = x;
 }
 
-// A corner of the triangle that is seen, and how far the bumps agree that are too small to be drawn there.
-struct Corner {
-  at: Vertex,
-  agree: f32,
-}
-fn corner_told(it: Drawn, base: u32, first: u32, looks: u32, v: u32) -> Corner {
+fn told_normal(it: Drawn, across: mat3x3<f32>, first: u32, looks: u32, v: u32) -> vec4<f32> {
   let look = first + v * looks;
   let agree = select(words[look] >> 22u, words[look + 1u] >> 24u, looks == 2u) & 255u;
-  return Corner(vertex_of(it, v, base, unfolded(words[look])), f32(agree) / 255.0);
+  return vec4<f32>(normalize(across * unfolded(words[look])), f32(agree) / 255.0);
 }
 
 // Numbers that lie as far as can be from those of the tiles beside it (Jimenez 2014).
@@ -56,15 +51,12 @@ fn leave(@builtin(global_invocation_id) id: vec3<u32>) {
   let p = vec2<f32>(pixel) + 0.5;
   let way = way_of(p);
   // The place itself, on the triangle that is seen: from how deep it is, it would be off by as much as a pixel is wide.
-  let base = bones_of(it);
-  let looks = select(1u, 2u, mesh.uv_step > 0.0);
-  let first = looks_of(it);
-  let a = corner_told(it, base, first, looks, corner_of(it, who & 127u, 0u));
-  let b = corner_told(it, base, first, looks, corner_of(it, who & 127u, 1u));
-  let c = corner_told(it, base, first, looks, corner_of(it, who & 127u, 2u));
-  let wa = put(rows, a.at.spot * mesh.step);
-  let wb = put(rows, b.at.spot * mesh.step);
-  let wc = put(rows, c.at.spot * mesh.step);
+  let a = place_of(it, corner_of(it, who & 127u, 0u)) * mesh.step;
+  let b = place_of(it, corner_of(it, who & 127u, 1u)) * mesh.step;
+  let c = place_of(it, corner_of(it, who & 127u, 2u)) * mesh.step;
+  let wa = put(rows, a);
+  let wb = put(rows, b);
+  let wc = put(rows, c);
   let n = cross(wb - wa, wc - wa);
   let face = normalize(n);
   let far = clamp(dot(wa - view.eye, n) / dot(way, n), 0.0, 1e6);
@@ -72,10 +64,17 @@ fn leave(@builtin(global_invocation_id) id: vec3<u32>) {
   // The share that each corner has in it.
   let whole = dot(n, n);
   let part = vec3<f32>(dot(cross(wb - place, wc - place), n), dot(cross(wc - place, wa - place), n), dot(cross(wa - place, wb - place), n)) / whole;
-  let across = across_of(rows);
-  let normal = normalize(normalize(across * a.at.out) * a.agree * part.x + normalize(across * b.at.out) * b.agree * part.y
-    + normalize(across * c.at.out) * c.agree * part.z + 1e-6 * face);
-  let before = put(things[it.thing].before, (a.at.was * part.x + b.at.was * part.y + c.at.was * part.z) * mesh.step);
+  let x = vec3<f32>(rows[0].x, rows[1].x, rows[2].x);
+  let y = vec3<f32>(rows[0].y, rows[1].y, rows[2].y);
+  let z = vec3<f32>(rows[0].z, rows[1].z, rows[2].z);
+  let across = mat3x3<f32>(cross(y, z), cross(z, x), cross(x, y));
+  let looks = select(1u, 2u, mesh.uv_step > 0.0);
+  let first = looks_of(it);
+  let na = told_normal(it, across, first, looks, corner_of(it, who & 127u, 0u));
+  let nb = told_normal(it, across, first, looks, corner_of(it, who & 127u, 1u));
+  let nc = told_normal(it, across, first, looks, corner_of(it, who & 127u, 2u));
+  let normal = normalize(na.xyz * na.w * part.x + nb.xyz * nb.w * part.y + nc.xyz * nc.w * part.z + 1e-6 * face);
+  let before = put(things[it.thing].before, a * part.x + b * part.y + c * part.z);
   let then_ = view.before * vec4<f32>(before, 1.0);
   // How many pixels it has gone since. That a frame was put aside is no way that anything went: at rest it is nothing, to the last bit but
   // a few, and a tile goes on from itself alone.

@@ -48,9 +48,9 @@ fn error_of(step: f32, told: u32) -> f32 {
   return select(select(bitcast<f32>((most + 256000u) << 12u) * step, 1e30, most == 0xffffu), 0.0, most == 0u);
 }
 fn shows(thing: u32, at: u32, error: f32) -> bool {
-  let ball = ball_of(thing, at);
-  let far = max(distance(ball.xyz, view.eye) - ball.w, view.near);
-  return error * things[thing].scale * view.focal > far * near_number(NEAR_OFF);
+  let scale = things[thing].scale;
+  let far = max(distance(put(things[thing].now, triple(at)), view.eye) - number(at + 3u) * scale, view.near);
+  return error * scale * view.focal > far * near_number(NEAR_OFF);
 }
 // Whether light that comes from a box could be seen from here.
 fn counts(thing: u32, center: vec3<f32>, half: vec3<f32>) -> bool {
@@ -65,19 +65,14 @@ fn stand_near(@builtin(global_invocation_id) id: vec3<u32>) {
     return;
   }
   let mesh = mesh_of(things[id.x].mesh);
-  let own = box_of(id.x, mesh, false);
-  if (counts(id.x, own.center, own.half)) {
+  if (counts(id.x, mesh.center, mesh.half)) {
     go_on(vec2<u32>(id.x, 0u));
   }
 }
 fn look_into(item: vec2<u32>, child: u32, alone: bool) {
   let mesh = mesh_of(things[item.x].mesh);
   let at = mesh.nodes + (item.y * 8u + child) * 12u;
-  if (!shows(item.x, at + 8u, error_of(mesh.step, words[at + 3u]) * 1.0001)) {
-    return;
-  }
-  // Where a part of what bends is, only its clusters say.
-  if (things[item.x].bones == 0u && !counts(item.x, triple(at), triple(at + 4u))) {
+  if (!shows(item.x, at + 8u, error_of(mesh.step, words[at + 3u]) * 1.0001) || !counts(item.x, triple(at), triple(at + 4u))) {
     return;
   }
   let what = words[at + 7u];
@@ -96,19 +91,16 @@ fn choose_near(@builtin(global_invocation_id) id: vec3<u32>) {
   let mesh = mesh_of(things[item.x].mesh);
   let at = mesh.clusters + 16u * item.y;
   let leaf = mesh.nodes + words[at + 15u];
-  if (shows(item.x, at + 8u, error_of(mesh.step, words[at + 3u])) || !shows(item.x, leaf + 8u, error_of(mesh.step, words[leaf + 3u]))) {
-    return;
-  }
-  let own = box_of_cluster(opened(mesh, item.x, item.y), mesh, at, false);
-  if (!counts(item.x, own.center, own.half)) {
+  if (shows(item.x, at + 8u, error_of(mesh.step, words[at + 3u])) || !shows(item.x, leaf + 8u, error_of(mesh.step, words[leaf + 3u]))
+    || !counts(item.x, triple(at), triple(at + 4u))) {
     return;
   }
   atomicAdd(&near[NEAR_LAST], 1u);
   let to = atomicAdd(&next.many, 1u);
   if (to < next.room) {
-    let lump = lump_at(to);
-    atomicStore(&near[lump + LUMP_THING], item.x);
-    atomicStore(&near[lump + LUMP_CLUSTER], item.y);
+    let own = lump_at(to);
+    atomicStore(&near[own + LUMP_THING], item.x);
+    atomicStore(&near[own + LUMP_CLUSTER], item.y);
     atomicAdd(&next.x, 1u);
   }
 }

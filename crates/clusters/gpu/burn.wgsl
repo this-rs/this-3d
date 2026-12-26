@@ -188,10 +188,10 @@ fn burn(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
   let index = group.y * 64u + group.x;
   let there = index < min(now.many, now.room);
   let cast_ = casts[now.first + select(0u, index, there)];
-  let own = Drawn(cast_.low, cast_.how, cast_.corners, cast_.places, cast_.kind >> 2u, 0u);
+  let own = Drawn(cast_.low, cast_.how, cast_.corners, cast_.places, 0u, 0u);
   if (there) {
     for (var v = local; v < vertices_of(own.how); v += 64u) {
-      spots[v] = vec4<f32>(carried(own, v), 1.0) * cast_.front;
+      spots[v] = vec4<f32>(place_of(own, v), 1.0) * cast_.front;
     }
   }
   workgroupBarrier();

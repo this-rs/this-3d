@@ -24971,8 +24971,8 @@
    "issue": 391,
    "why": "A pixel looks at a level whose texels are eight times as large as it is.",
    "file": "crates/clusters/gpu/sun.wgsl",
-   "find": "return u32(clamp(floor(log2(pixel / FINEST)) + f32(coarser)",
-   "replace": "return u32(clamp(floor(log2(pixel / FINEST)) + 3.0 + f32(coarser)",
+   "find": "return u32(clamp(floor(log2(pixel / FINEST) + coarser)",
+   "replace": "return u32(clamp(floor(log2(pixel / FINEST) + 3.0 + coarser)",
    "command": [
     "cargo",
     "test",
@@ -25155,8 +25155,8 @@
    "issue": 391,
    "why": "Where there is no room for all pages, all is not told coarser: some are never there.",
    "file": "crates/clusters/gpu/pages.wgsl",
-   "find": "      book.coarser += 1u;",
-   "replace": "      book.coarser += 0u;",
+   "find": "      book.coarser = min(book.coarser + ",
+   "replace": "      book.coarser = min(0.0 * ",
    "command": [
     "cargo",
     "test",
@@ -26616,8 +26616,8 @@
    "issue": 391,
    "why": "What is far away asks for a level so fine that it does not go so far, and has no shadow.",
    "file": "crates/clusters/gpu/sun.wgsl",
-   "find": "f32(coarser), 0.0, f32(LEVELS) - 1.0));",
-   "replace": "f32(coarser), 0.0, 1.0));",
+   "find": "coarser), 0.0, f32(LEVELS) - 1.0));",
+   "replace": "coarser), 0.0, 1.0));",
    "command": [
     "cargo",
     "test",
@@ -28039,6 +28039,195 @@
    ],
    "fails": [
     "what_lies_together_on_a_picture_does_so_in_the_file"
+   ]
+  },
+  {
+   "id": "sort-all-of-one-kind",
+   "issue": 398,
+   "why": "All pixels are taken to have no picture: those that have one are lit by nobody.",
+   "file": "crates/clusters/gpu/sort.wgsl",
+   "find": "      bits |= 1u << sort_of(own);",
+   "replace": "      bits |= 1u << min(sort_of(own), 0u);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "pictures",
+    "each_pixel_is_lit_by_the_program_that_it_needs"
+   ],
+   "fails": [
+    "each_pixel_is_lit_by_the_program_that_it_needs"
+   ]
+  },
+  {
+   "id": "sort-by-the-first-pixel",
+   "issue": 398,
+   "why": "Of sixteen pixels only the first tells what a tile has.",
+   "file": "crates/clusters/gpu/sort.wgsl",
+   "find": "    if (own != last) {\n      last = own;",
+   "replace": "    if (last == BEYOND) {\n      last = own;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "pictures",
+    "each_pixel_is_lit_by_the_program_that_it_needs"
+   ],
+   "fails": [
+    "each_pixel_is_lit_by_the_program_that_it_needs"
+   ]
+  },
+  {
+   "id": "sort-in-the-tiles-of-another",
+   "issue": 398,
+   "why": "The native host draws the tiles of one sort by the program of the other.",
+   "file": "crates/clusters-gpu/src/lib.rs",
+   "find": "                    let from = *sort as u64 * long;",
+   "replace": "                    let from = 0 * *sort as u64 * long;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "pictures",
+    "each_pixel_is_lit_by_the_program_that_it_needs"
+   ],
+   "fails": [
+    "each_pixel_is_lit_by_the_program_that_it_needs"
+   ]
+  },
+  {
+   "id": "sort-in-the-tiles-of-another-in-a-page",
+   "issue": 398,
+   "why": "A page draws the tiles of one sort by the program of the other.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "render.setVertexBuffer(0, buffers[sorted.tiles], sort * long, long);",
+   "replace": "render.setVertexBuffer(0, buffers[sorted.tiles], 0, long);",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "where only some surfaces may have a picture the pixels are lit sort by sort, each by a program of its own in the tiles that have some of it"
+   ]
+  },
+  {
+   "id": "sort-counted-by-another",
+   "issue": 398,
+   "why": "A page draws as many tiles of one sort as there are of the other.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "render.drawIndirect(buffers[sorted.counts], sort * frame.apart);",
+   "replace": "render.drawIndirect(buffers[sorted.counts], 0);",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "where only some surfaces may have a picture the pixels are lit sort by sort, each by a program of its own in the tiles that have some of it"
+   ]
+  },
+  {
+   "id": "lamps-ask-for-ever",
+   "issue": 391,
+   "why": "Pages of lamps that there was no room for are asked for again and again, though all is to be coarser since.",
+   "file": "crates/clusters/gpu/pages.wgsl",
+   "find": "      if ((book.anew & 8u) != 0u) {",
+   "replace": "      if ((book.anew & 8u) > 8u) {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_lamps_ask_for_takes_nothing_from_the_sun"
+   ],
+   "fails": [
+    "what_lamps_ask_for_takes_nothing_from_the_sun"
+   ]
+  },
+  {
+   "id": "sun-pays-for-the-lamps",
+   "issue": 391,
+   "why": "Where the lamps ask for more pages than there are, the shadow of the sun gets coarser with theirs.",
+   "file": "crates/clusters/gpu/pages.wgsl",
+   "find": "over(sun, max(FULL * room - (asked - sun), OF_SUN * room))",
+   "replace": "over(asked, FULL * room)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_lamps_ask_for_takes_nothing_from_the_sun"
+   ],
+   "fails": [
+    "what_lamps_ask_for_takes_nothing_from_the_sun"
+   ]
+  },
+  {
+   "id": "shadow-never-finer-again",
+   "issue": 391,
+   "why": "What got coarser for lack of room stays so when there is room again.",
+   "file": "crates/clusters/gpu/pages.wgsl",
+   "find": "      book.lamps_coarser = max(book.lamps_coarser - FINER, 0.0);",
+   "replace": "      book.lamps_coarser = max(book.lamps_coarser, 0.0);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_lamps_ask_for_takes_nothing_from_the_sun"
+   ],
+   "fails": [
+    "what_lamps_ask_for_takes_nothing_from_the_sun"
+   ]
+  },
+  {
+   "id": "shadow-looked-at-a-moment-ago",
+   "issue": 391,
+   "why": "Pages that pixels look at in one frame of some, by chance, are given to others in between, and are drawn again and again.",
+   "file": "crates/clusters/gpu/pages.wgsl",
+   "find": "book.since >= MOMENT && asked + young > room",
+   "replace": "book.since >= MOMENT && asked > room",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_lamps_ask_for_takes_nothing_from_the_sun"
+   ],
+   "fails": [
+    "what_lamps_ask_for_takes_nothing_from_the_sun"
    ]
   }
  ]

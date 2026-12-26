@@ -39,9 +39,9 @@ fn asked_by(pixel: vec2<u32>) {
   }
   let v = vec3<u32>(corner_of(it, who & 127u, 0u), corner_of(it, who & 127u, 1u), corner_of(it, who & 127u, 2u));
   let rows = things[it.thing].now;
-  let a = on_screen(put(rows, carried(it, v.x) * mesh.step));
-  let b = on_screen(put(rows, carried(it, v.y) * mesh.step));
-  let c = on_screen(put(rows, carried(it, v.z) * mesh.step));
+  let a = on_screen(put(rows, place_of(it, v.x) * mesh.step));
+  let b = on_screen(put(rows, place_of(it, v.y) * mesh.step));
+  let c = on_screen(put(rows, place_of(it, v.z) * mesh.step));
   let step = 2.0 / vec2<f32>(view.size);
   let at = (vec2<f32>(pixel) + 0.5) * vec2<f32>(step.x, -step.y) + vec2<f32>(-1.0, 1.0);
   let beside = beside_pixel(pixel);

@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {Matrix4, PerspectiveCamera, Quaternion, Vector3} from 'three';
-import {carriedBy, createVirtualGeometry, openPictures, readClusters, shelfOf, virtualView} from '../src/virtual-geometry.js';
+import {PerspectiveCamera, Vector3} from 'three';
+import {createVirtualGeometry, openPictures, readClusters, shelfOf, virtualView} from '../src/virtual-geometry.js';
 import {createGallery, isWhole, toldOf} from '../src/virtual-geometry-pictures.js';
 import {frame, modules} from '../src/virtual-geometry-program.js';
 import {written} from '../scripts/virtual-geometry-frame.mjs';
@@ -55,12 +55,11 @@ test('a view shows what a camera of Three shows, and more finely what is nearer'
 
 test('a file that is none, is cut short or is of another edition is refused by its name', () => {
   const told = readClusters(file().buffer);
-  assert.deepEqual({...told, words: null}, {words: null, triangles: 1, clusters: 1, levels: 1, depth: 1, bytes: 580, materials: 1, closed: false, center: [1, 2, 3], radius: 4, half: [1, 2, 3],
-    bones: 0, boxes: new Float32Array(0), step: 1 / 64});
+  assert.deepEqual({...told, words: null}, {words: null, triangles: 1, clusters: 1, levels: 1, depth: 1, bytes: 580, materials: 1, closed: false, center: [1, 2, 3], radius: 4, half: [1, 2, 3]});
   assert.equal(readClusters(new Uint8Array(file().buffer)).clusters, 1);
   for (const [why, broken] of [
     [/no file of clusters/, new ArrayBuffer(16)], [/no file of clusters/, new Uint8Array(581)], [/no file of clusters/, file(w => { w[0] = 0x46546c67; })],
-    [/edition 7, and up to edition 2 is read/, file(w => { w[1] = 7; })], [/not as long as it says/, file(w => { w[1] = 2; w[24] = 1; w[25] = w.length; })], [/not as long as it says/, file().subarray(0, 140)], [/not as long as it says/, file(w => { w[5] = 2; })],
+    [/edition 7, and edition 1 is read/, file(w => { w[1] = 7; })], [/not as long as it says/, file().subarray(0, 140)], [/not as long as it says/, file(w => { w[5] = 2; })],
     [/not as long as it says/, file(w => { w[6] = 100; })], [/nothing in it/, file(w => { w[11] = 0; })], [/40 steps deep/, file(w => { w[11] = 40; })],
     [/not numbers/, file((w, n) => { n[8] = 0; })], [/not numbers/, file((w, n) => { n[19] = NaN; })], [/not numbers/, file((w, n) => { n[21] = Infinity; })],
   ]) {
@@ -368,11 +367,11 @@ test('where only some surfaces may have a picture the pixels are lit sort by sor
     };
     assert.deepEqual(await frame({}), ['whole ', 'all'], 'one program for all, that knows of no picture');
     assert.equal(sorted, 0);
-    // Thirteen by eight tiles of eight by eight pixels; and where a draw is told of each sort.
-    const sorts = (own, long = 4 * 13 * 8) => [`tile ${own}`.trim(), ['sorted', 0, long], ['sorts', 0], `tile PICTURES ${own}`.trim(), ['sorted', long, long], ['sorts', 256]];
+    // Two tiles of 64 by 64 pixels; and where a draw is told of each sort.
+    const sorts = (own, long = 4 * 2) => [`tile ${own}`.trim(), ['sorted', 0, long], ['sorts', 0], `tile PICTURES ${own}`.trim(), ['sorted', long, long], ['sorts', 256]];
     const told = list => list.map(own => typeof own === 'string' ? own.trim() : own);
     assert.deepEqual(told(await frame({leaves: 49})), sorts(''));
-    assert.equal(sorted, 13 * 8);
+    assert.equal(sorted, 2);
     assert.deepEqual(told(await frame({leaves: 49}, {}, [{position: [0, 1, 0]}])), sorts('LAMPS'));
     assert.deepEqual(told(await frame({leaves: 49}, {show: 1})), ['whole PICTURES LAMPS SHOWS', 'all'], 'for whoever wants to see what no picture shows');
     assert.equal(sorted, 0);
@@ -435,73 +434,5 @@ test('while something moves the world that light meets is told a part in each fr
       phases.add(k);
     }
     assert.equal(phases.size, 16);
-  } finally { for (const [name, own] of before) if (own === undefined) delete globalThis[name]; else globalThis[name] = own; }
-});
-
-test('the bones of what bends are told behind all things, with where they were in the last frame, and with where all is that they carry', async () => {
-  const names = {GPUBufferUsage: {STORAGE: 128, COPY_DST: 8, COPY_SRC: 4, INDEX: 16, INDIRECT: 256, UNIFORM: 64, MAP_READ: 1}, GPUShaderStage: {VERTEX: 1, FRAGMENT: 2, COMPUTE: 4},
-    GPUTextureUsage: {RENDER_ATTACHMENT: 16, TEXTURE_BINDING: 4, COPY_SRC: 1, STORAGE_BINDING: 8}};
-  const before = Object.keys(names).map(name => [name, globalThis[name]]), held = own => ({...own, destroy() {}, createView: () => ({})}), made = [];
-  Object.assign(globalThis, names);
-  try {
-    const lit = [], pass = () => ({setPipeline() {}, setIndexBuffer() {}, dispatchWorkgroupsIndirect() {}, drawIndexedIndirect() {}, draw() {}, end() {}, dispatchWorkgroups() {}, setBindGroup() {},
-      setVertexBuffer: (_, own, at, long) => lit.push(at / long), drawIndirect: (own, at) => lit.push(at / 256)});
-    let told;
-    const device = {queue: {writeBuffer: ({label}, _, data) => { if (label === 'things') told = {numbers: new Float32Array(data.slice(0)), words: new Uint32Array(data.slice(0))}; }}, createBuffer: held, createTexture: held, createSampler: () => ({}), createShaderModule: () => ({}), createBindGroupLayout: () => ({}),
-      createPipelineLayout: () => ({}), createBindGroup: own => own, createRenderPipelineAsync: async own => { made.push(own.fragment.constants); return {}; }, createComputePipelineAsync: async own => { made.push(own.compute.constants); return {}; }};
-    const encoder = {beginRenderPass: pass, beginComputePass: pass, copyBufferToBuffer() {}};
-    // Three bones, the last of which carries nothing. A step of its grid is 1/64 of a metre.
-    const boxes = [1, 0, 0, 0.5, 0.25, 0.25, 2, 0, 0, 0.5, 0.125, 0.125, 0, 0, 0, -1, -1, -1], step = 1 / 64;
-    const bent = file((words, numbers) => { words[1] = 2; words[24] = 3; words[25] = words.length; }), whole = new Uint32Array(bent.length + boxes.length);
-    whole.set(bent);
-    new Float32Array(whole.buffer).set(boxes, bent.length);
-    assert.deepEqual([readClusters(whole).bones, [...readClusters(whole).boxes]], [3, boxes]);
-    assert.throws(() => readClusters(whole.subarray(0, -1)), /not as long as it says/);
-    const drawing = createVirtualGeometry(device, {surfaces: [file(), whole], format: 'rgba8unorm'});
-    await drawing.ready();
-    assert.ok(made.length > 20 && made.every(own => own.SORTED || own.BENDS === 1), 'programs that know of bones');
-    assert.deepEqual(made.filter(own => own.SORTED && own.LAMPS === 0 && own.SHOWS === 0).map(({BENDS, PICTURES}) => [BENDS, PICTURES]).sort(), [[0, 0], [1, 0]], 'and for pixels without any one that does not');
-    drawing.resize(64, 64);
-    const look = {sun: [0, 1, 0, 0], sunlight: [1, 1, 1, 0], above: [1, 1, 1, 0], below: [1, 1, 1, 0], ...virtualView({eye: [0, 1, 5], at: [0, 0, 0]}, 64, 64)};
-    const near = (a, b, why) => { assert.equal(a.length, b.length, why); a.forEach((x, k) => assert.ok(Math.abs(x - b[k]) < 1e-5 * (1 + Math.abs(b[k])), `${why}: ${x} and not ${b[k]}`)); };
-    // As a scene has them: matrices, column after column. The nodes turn, and what leads to them from the surface at rest stays.
-    const offsets = [[-1, 0, 0], [-2, 0, 0], [0, 0, 0]].map(at => new Matrix4().makeTranslation(...at).toArray());
-    const nodes = turn => [[1, 0, 0], [1.5, 1, 0], [0, 0, 0]].map((at, k) => new Matrix4().compose(new Vector3(...at), new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), k * turn), new Vector3(1, 1, 1)));
-    const pose = turn => carriedBy(nodes(turn).map(own => own.toArray()), offsets);
-    const meant = (turn, k) => { const [a, b, c, d, e, f, g, h, i, j, l, m] = nodes(turn)[k].clone().multiply(new Matrix4().fromArray(offsets[k])).transpose().elements; return [a, b, c, d / step, e, f, g, h / step, i, j, l, m / step]; };
-    // A thing of the one surface, and two of the other: one that bends, twice as large and elsewhere, and one that nobody bends.
-    const at = [2, 0, 0, 10, 0, 2, 0, 0, 0, 0, 2, 0], one = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
-    const stand = turn => drawing.stand([{surface: 0, rows: one}, {surface: 1, rows: at, scale: 2, bones: pose(turn)}, {surface: 1, rows: one}]);
-    const entry = k => ({now: [...told.numbers.subarray(28 * k, 28 * k + 12)], before: [...told.numbers.subarray(28 * k + 12, 28 * k + 24)], bones: told.words[28 * k + 27]});
-    stand(0);
-    assert.equal(told.words.length, 28 * (3 + 1 + 3));
-    assert.deepEqual([0, 1, 2].map(k => entry(k).bones), [0, 3, 0], 'where the bones of each begin');
-    for (let k = 0; k < 3; k++) { near(entry(4 + k).now, meant(0, k), `bone ${k}`); near(entry(4 + k).before, meant(0, k), `bone ${k} before`); }
-    // From 0.5 to 1.5 the first one carries it nowhere, and the second one has it a half to the left and one up.
-    const all = entry(3);
-    near(all.now.slice(4, 7), [1.25, 0.4375, 0], 'the middle of the box');
-    near(all.now.slice(8, 11), [0.75 + step, 0.6875 + step, 0.25 + step], 'half of the box');
-    near(all.now.slice(0, 3), [12.5, 0.875, 0], 'the middle of the ball, in the world');
-    near([all.now[3]], [2.0002 * Math.hypot(0.75 + step, 0.6875 + step, 0.25 + step)], 'how large the ball is');
-    assert.equal(all.now[7], 0, 'none of them has moved yet');
-    drawing.draw(encoder, look, {});
-    assert.deepEqual(lit, [0, 0, 2, 2], 'pixels that show what has bones are lit where they are, by a program of their own');
-    stand(0.3);
-    near(entry(5).now, meant(0.3, 1), 'a bone that turns');
-    near(entry(5).before, meant(0, 1), 'and where it was in the last frame');
-    assert.deepEqual([entry(3).now[7], entry(1).now, entry(1).before], [1, at, at], 'they have moved, and the thing has not');
-    // Told twice before a frame is drawn, it still goes on from the last one that was.
-    stand(0.5);
-    near(entry(5).before, meant(0, 1), 'what no frame was drawn of is nothing that was');
-    drawing.draw(encoder, look, {});
-    // Nobody says more of it: the next frame has it at rest.
-    drawing.draw(encoder, look, {});
-    for (let k = 0; k < 7; k++) assert.deepEqual(entry(k).before.slice(0, 7), entry(k).now.slice(0, 7), `what stands at ${k} rests`);
-    assert.equal(entry(3).now[7], 0);
-    assert.throws(() => drawing.stand([{surface: 1, rows: one, bones: new Float32Array(24)}]), /hangs on 3 bones, and 2 are told/);
-    // A drawing of nothing that bends has programs that were made without it.
-    made.length = 0;
-    await createVirtualGeometry(device, {surfaces: [file()], format: 'rgba8unorm'}).ready();
-    assert.ok(made.length > 20 && made.every(own => own.BENDS === 0));
   } finally { for (const [name, own] of before) if (own === undefined) delete globalThis[name]; else globalThis[name] = own; }
 });

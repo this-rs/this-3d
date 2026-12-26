@@ -207,21 +207,6 @@ impl Grid {
 }
 
 /// What a view needs of a packed surface, read by what `docs/virtual-geometry.md` says of it.
-/// Which four bones carry a vertex, and how much of it each, of 255.
-pub type Hung = ([u16; 4], [u8; 4]);
-/// Where bones carry a place: three rows of a matrix for each of them.
-pub fn carried((bones, weights): &Hung, pose: &[[f32; 12]], p: P) -> P {
-    let mut out = [0.; 3];
-    for (bone, weight) in bones.iter().zip(weights).filter(|(_, weight)| **weight > 0) {
-        let m = &pose[usize::from(*bone)];
-        for (k, x) in out.iter_mut().enumerate() {
-            let own = m[4 * k] * p[0] + m[4 * k + 1] * p[1] + m[4 * k + 2] * p[2] + m[4 * k + 3];
-            *x += f32::from(*weight) / 255. * own;
-        }
-    }
-    out
-}
-
 pub struct Read<'a> {
     pub words: &'a [u32],
     pub step: f32,
@@ -248,9 +233,6 @@ pub struct Drawn {
     pub uvs: Vec<[f32; 2]>,
     /// Which way its picture goes at each vertex, or nothing.
     pub ways: Vec<P>,
-    /// What carries each vertex, if it bends; and where at rest is what each of its bones carries.
-    pub skins: Vec<Hung>,
-    pub bones: Vec<(u32, P, P)>,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Child {
@@ -280,9 +262,8 @@ pub fn seen(eye: P, focal: f32, sphere: (P, f32), error: f32) -> f32 {
 impl<'a> Read<'a> {
     pub fn new(words: &'a [u32]) -> Self {
         assert_eq!(words[0], u32::from_le_bytes(*b"CLUS"));
-        // A surface that bends has a box for each of its bones, after all else.
-        assert_eq!(words[1], if words[24] > 0 { 2 } else { 1 });
-        assert_eq!(words.len() as u32, words[6] + words[7] + 6 * words[24]);
+        assert_eq!(words[1], 1);
+        assert_eq!(words.len() as u32, words[6] + words[7]);
         Self {
             words,
             step: f32::from_bits(words[8]),
@@ -372,17 +353,6 @@ impl<'a> Read<'a> {
             })
             .collect();
         from += many * vertices as usize;
-        let mut skins = Vec::new();
-        if w[12] >> 31 == 1 {
-            for own in self.words[from..from + 3 * vertices as usize]
-                .as_chunks::<3>()
-                .0
-            {
-                let of = [own[0], own[0] >> 16, own[1], own[1] >> 16];
-                skins.push((of.map(|bone| bone as u16), own[2].to_le_bytes()));
-            }
-            from += 3 * vertices as usize;
-        }
         let many = if self.uv_step > 0. { 2 } else { 1 };
         let (mut normals, mut lengths, mut uvs) = (Vec::new(), Vec::new(), Vec::new());
         for v in 0..vertices as usize {
@@ -416,12 +386,11 @@ impl<'a> Read<'a> {
             }
         }
         from += many * vertices as usize;
-        let laid = if (w[12] >> 30) & 1 == 1 {
+        let ways = (0..if (w[12] >> 30) & 1 == 1 {
             vertices as usize
         } else {
             0
-        };
-        let ways = (0..laid)
+        })
             .map(|v| {
                 let n = normals[v];
                 let side = if n[0].abs() < 0.5 {
@@ -437,14 +406,6 @@ impl<'a> Read<'a> {
                 [0, 1, 2].map(|k| side[k] * cos + over[k] * sin)
             })
             .collect();
-        from += laid.div_ceil(2);
-        let mut bones = Vec::new();
-        if w[12] >> 31 == 1 {
-            for k in 0..(self.words[from] & 0xffff) as usize {
-                let at = from + 1 + 7 * k;
-                bones.push((self.words[at], self.p(at + 1), self.p(at + 4)));
-            }
-        }
         let byte = |k: u32| ((w[13] >> k) & 255) as u8 as i8 as f32 / 127.;
         Drawn {
             center,
@@ -462,8 +423,6 @@ impl<'a> Read<'a> {
             lengths,
             uvs,
             ways,
-            skins,
-            bones,
         }
     }
     /// What would take the place of each cluster, by the leaf that has it.

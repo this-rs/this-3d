@@ -64,7 +64,6 @@ fn main() {
         tangents: &[],
         triangles: &triangles,
         materials: &[],
-        ..Source::default()
     };
     let cooked = cook(&source, Options::default()).expect("a surface");
     fs::write(folder.join("plot.clus"), cooked.bytes()).expect("a place to write");

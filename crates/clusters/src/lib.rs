@@ -13,7 +13,6 @@ mod pack;
 mod partition;
 pub mod pictures;
 mod simplify;
-mod skin;
 pub mod waves;
 mod weld;
 
@@ -21,8 +20,6 @@ pub use cluster::{MOST_TRIANGLES, MOST_VERTICES};
 pub use cook::{Options, Told, cook};
 pub use geometry::{P, Sphere};
 pub use pack::{
-    CHILD, CLUSTER, DEEPEST, EDITION, EDITION_BENT, HEAD, LEAF, MAGIC, Packed, Parts, WIDE, fold,
-    unfold,
+    CHILD, CLUSTER, DEEPEST, EDITION, HEAD, LEAF, MAGIC, Packed, Parts, WIDE, fold, unfold,
 };
-pub use skin::{Bone, Skin};
-pub use weld::{FACETS, Refused, Source};
+pub use weld::{Refused, Source};

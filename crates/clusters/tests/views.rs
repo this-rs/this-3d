@@ -178,7 +178,6 @@ fn from_near_everything_is_what_was_given() {
         tangents: &[],
         triangles: &t,
         materials: &materials,
-        ..Source::default()
     };
     let packed = cook(&source, Options::default()).expect("a surface");
     let read = Read::new(&packed.words);
@@ -572,7 +571,7 @@ fn the_way_that_a_picture_goes_is_told() {
         uvs: &uv,
         tangents: &way,
         triangles: &t,
-        ..Source::default()
+        materials: &[],
     };
     let packed = cook(&source, Options::default()).expect("a surface");
     let read = Read::new(&packed.words);

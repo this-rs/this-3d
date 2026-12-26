@@ -64,7 +64,7 @@ function overheard() {
  * Loads all, and says how long it was until what is seen first is whole. Then the walk, on the screen, `seconds` long; leaps to eight other
  * places, and how long it was until all was there that is seen from them; and frames as fast as they go, with two on the way.
  */
-export async function measurePlots({engine, webgpu, side, many, folder, width, height, seconds = 8, through = 200, shown = true}) {
+export async function measurePlots({engine, webgpu, side, many, folder, width, height, seconds = 8, through = 200, shown = true, tune = {}, parts = false, rounds = 5}) {
   const canvas = Object.assign(document.createElement('canvas'), {width, height});
   document.body.replaceChildren(canvas);
   const pixels = webgpu && !shown ? aside(canvas) : null;
@@ -77,7 +77,7 @@ export async function measurePlots({engine, webgpu, side, many, folder, width, h
     const to = [a[0] - x, a[1] - z], long = Math.hypot(...to);
     return {eye: [x, 1.9, z], at: [x + 8 * to[0] / long, 0.4, z + 8 * to[1] / long]};
   };
-  const {open} = await modules[engine](), began = performance.now(), own = await open(canvas, field, {webgpu, side, lights});
+  const {open} = await modules[engine](), began = performance.now(), own = await open(canvas, field, {webgpu, side, lights, ...tune});
   const settle = async view => {
     const from = performance.now();
     do { own.draw(view); await own.done(); if (shown) await next(); if (performance.now() - from > 240_000) throw new Error('it is not whole after four minutes'); } while (!await own.whole());
@@ -85,6 +85,18 @@ export async function measurePlots({engine, webgpu, side, many, folder, width, h
   };
   await settle(look(0));
   const whole = performance.now() - began;
+  if (parts) {
+    const ways = [];
+    for (let round = 0; round < 3; round++) for (let k = 1; k <= own.passes.length; k++) {
+      own.only(k);
+      const way = [], started = performance.now();
+      for (let n = 0; n < 120; n++) { own.draw(look(0.2 + 0.1 * round + 0.0002 * n)); way.push(own.done()); if (way.length > 2) await way.shift(); }
+      await Promise.all(way);
+      (ways[k - 1] ??= []).push((performance.now() - started) / 120);
+    }
+    const all = ways.map(own => sorted(own)[own.length >> 1]);
+    return {passes: own.passes, ms: all.map((ms, k) => +(ms - (all[k - 1] ?? 0)).toFixed(2)), all: all.at(-1).toFixed(2)};
+  }
   const frames = [], gaps = [];
   called();
   if (shown) for (let share = 0, last = await next(), from = last; share < 1;) {
@@ -99,7 +111,7 @@ export async function measurePlots({engine, webgpu, side, many, folder, width, h
   let jump = 0;
   if (engine === 'this-3d' && side) for (let k = 0; k < (shown ? 8 : 1); k++) jump = Math.max(jump, await settle(look((0.37 + 0.618 * (k + 1)) % 1)) - own.calm());
   const times = [];
-  for (let round = 0; round < (shown ? 5 : 1); round++) {
+  for (let round = 0; round < (shown ? rounds : 1); round++) {
     const way = [], started = performance.now();
     for (let k = 0; k < through; k++) {
       own.draw(look(0.2 + 0.1 * round + 0.0002 * k));

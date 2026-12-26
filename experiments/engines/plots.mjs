@@ -55,6 +55,18 @@ async function ask(what) {
     return report;
   } catch (error) { return {failed: String(error.message).split('\n')[0].slice(0, 200)}; } finally { clearTimeout(late); await browser.close().catch(() => {}); }
 }
+if (process.argv.includes('--probe')) {
+  const biggest = Math.max(...sizes);
+  for (const side of [0, biggest]) { const told = await ask({engine: 'this-3d', webgpu: true, side, parts: true, tune: {steps: true}}); console.log(`PAS ${side ? 'avec' : 'sans'} ${told.all ?? told.failed} : ${(told.passes ?? []).map((name, k) => name + ' ' + told.ms[k]).join(' ; ')}`); }
+  for (const patched of [[], ['looks'], ['hollow'], ['looks', 'hollow'], ['held'], ['level'], ['lean'], ['corner'], ['sun'], ['corner', 'sun'], ['early'], ['corner', 'early'], ['first'], []]) {
+    const told = await ask({engine: 'this-3d', webgpu: true, side: biggest, seconds: 0.5, rounds: 3, tune: {patched}});
+    console.log(`ESSAI images ${patched.join('+') || 'tel quel'} : ${told.ms ?? told.failed}`);
+  }
+  for (const room of [980, 1470, 4900, 6223]) { const told = await ask({engine: 'this-3d', webgpu: true, side: biggest, seconds: 0.5, rounds: 3, tune: {room}}); console.log(`ESSAI place ${room} : ${told.ms ?? told.failed} ${JSON.stringify(told.told)}`); }
+  for (const patched of [[], ['sun'], ['early'], ['first']]) { const told = await ask({engine: 'this-3d', webgpu: true, side: 0, seconds: 0.5, rounds: 3, tune: {patched}}); console.log(`ESSAI nu ${patched.join('+') || 'tel quel'} : ${told.ms ?? told.failed}`); }
+  server.close();
+  process.exit(0);
+}
 let failed = 0;
 const lines = [], line = (name, side, {bytes, whole, ms, without, main, jump, perSecond, failed: why}) => lines.push(why ? `| ${name} | ${side} | ${why} | | | | | |`
   : `| ${name} | ${side} | ${Math.round(bytes / 1e6).toLocaleString('en')} | ${(whole / 1000).toFixed(1)} | ${jump === undefined ? '' : `${Math.round(jump)}`} | ${main === undefined ? '' : main.toFixed(2)} | ${perSecond ?? ''} | ${ms} (${without}) |`);
