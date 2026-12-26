@@ -35,8 +35,8 @@
   "casts": {"words":20,"each":"casts"},
   "lamps": {"words":16488,"each":"lamps","head":16},
   "near": {"words":624,"each":"near","head":236608,"twice":true},
-  "glow": {"words":6424580,"if":"near"},
-  "cells": {"words":1257476,"if":"near"}},
+  "glow": {"words":7211012,"if":"near"},
+  "cells": {"words":3575812,"if":"near"}},
  "sheets": {"shadows":{"format":"r32uint","wide":128,"across":32,"each":"pages"},"colors":{"format":"rgba8unorm-srgb","pressed":"bc7-rgba-unorm-srgb","wide":144,"across":7,"of":1024,"each":"leaves"},"leans":{"format":"rg8unorm","pressed":"bc5-rg-unorm","wide":144,"across":7,"of":1024,"each":"leaves"},"grains":{"format":"rg8unorm","pressed":"bc5-rg-unorm","wide":144,"across":7,"of":1024,"each":"leaves"},"hollows":{"format":"r8unorm","pressed":"bc4-r-unorm","wide":72,"across":7,"of":512,"each":"leaves"}},
  "hang": {"most":128,"words":1048576,"table":5,"together":8,"rows":153,"by":32,"planes":85536,"groups":[6,6],"plain":{"program":"spread_out","bytes":276480,"parts":[{"sheet":"colors","at":0,"row":768,"wide":144},{"sheet":"leans","at":110592,"row":512,"wide":144},{"sheet":"grains","at":184320,"row":512,"wide":144},{"sheet":"hollows","at":258048,"row":256,"wide":72}]},"pressed":{"program":"press","bytes":87552,"parts":[{"sheet":"colors","at":0,"row":768,"wide":144},{"sheet":"leans","at":27648,"row":768,"wide":144},{"sheet":"grains","at":55296,"row":768,"wide":144},{"sheet":"hollows","at":82944,"row":256,"wide":72}]}},
  "textures": {
@@ -157,8 +157,8 @@
    {"program":"set_walks","times":"tiles","by":[8,4],"binds":{"0":{"buffer":"near"},"4":{"buffer":"glow"},"5":{"buffer":"cells"}}},
    {"program":"follow","groups":[64],"binds":{"0":{"buffer":"near"},"4":{"buffer":"glow"},"5":{"buffer":"cells"},"6":{"buffer":"met","offset":0,"size":32}}},
    {"program":"back","indirect":{"buffer":"met","offset":0,"size":32},"binds":{"0":{"buffer":"near"},"1":{"buffer":"book"},"2":{"buffer":"atlas"},"3":{"buffer":"lamps"},"4":{"buffer":"glow"},"5":{"buffer":"cells"},"6":{"sheet":"colors"},"7":{"sampler":"levels"}}},
-   {"program":"settle_cells","groups":[1024],"binds":{"4":{"buffer":"glow"},"5":{"buffer":"cells"}}},
-   {"program":"settle_guides","groups":[4096],"binds":{"4":{"buffer":"glow"},"5":{"buffer":"cells"}}}]},
+   {"program":"settle_cells","groups":[2048],"binds":{"4":{"buffer":"glow"},"5":{"buffer":"cells"}}},
+   {"program":"settle_guides","groups":[16384],"binds":{"4":{"buffer":"glow"},"5":{"buffer":"cells"}}}]},
   {"name": "light, settle", "if": "bounced", "compute": [
    {"program":"go_on_from","times":"tiles","by":8,"binds":{"0":{"buffer":"glow"}}},
    {"program":"smooth_one","times":"tiles","by":8,"binds":{"0":{"buffer":"glow"}}},

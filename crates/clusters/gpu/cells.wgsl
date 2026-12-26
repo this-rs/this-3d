@@ -26,13 +26,16 @@ fn put_word(at: u32, x: u32) {
 // The cells: how many there is room for, and what is told of each. Its name; the light that falls there and how
 // many ways that is from; when it was last of use; what came of this frame, in steps of 1/4096; and whether something stands in it, with
 // whether that was found in this frame: the others go by it from the next one on, so that it does not matter who came first.
-const CELLS_ROOM = 65536u;
+const CELLS_ROOM = 131072u;
 const OF_CELL = 11u;
+// In how many places a cell is looked for, and given room. Who finds none is told nothing, and who that is goes by who came first:
+// there is room for so many that it happens to nobody, as long as fewer places in a row are taken than are asked.
+const CELL_TRIES = 16u;
 // What a way from there meets nearer than so much of a cell stands in it.
 const NARROW = 0.5;
 // After them, how much has changed in each block of tiles.
-const STIR = 720896u;
-const STIR_ALL = 724992u;
+const STIR = 1441792u;
+const STIR_ALL = 1445888u;
 // Which cell a place is in, for whoever looks to that side. The further away, the larger; and some of the way in between, one or the
 // other.
 fn cell_level(p: vec3<f32>) -> u32 {
@@ -53,8 +56,8 @@ fn cell_of(name: vec2<u32>, make: bool) -> u32 {
   if (there == name.y) {
     return first;
   }
-  var empty = select(8u, 0u, there == 0u);
-  for (var k = 1u; k < 8u; k++) {
+  var empty = select(CELL_TRIES, 0u, there == 0u);
+  for (var k = 1u; k < CELL_TRIES; k++) {
     let at = OF_CELL * ((name.x + k) % CELLS_ROOM);
     let who = atomicLoad(&cells[at]);
     if (who == name.y) {
@@ -68,7 +71,7 @@ fn cell_of(name: vec2<u32>, make: bool) -> u32 {
     return NOWHERE;
   }
   // Somebody else may take the room first: then it goes on to the next one.
-  for (var k = empty; k < 8u; k++) {
+  for (var k = empty; k < CELL_TRIES; k++) {
     let at = OF_CELL * ((name.x + k) % CELLS_ROOM);
     if (taken_at(at, name.y)) {
       return at;

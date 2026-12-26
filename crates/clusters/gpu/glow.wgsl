@@ -42,11 +42,11 @@ const MET_INSIDE = 0xfffffffeu;
 // And of each part of the world that ways set out from, from where light came there of late: for each of so many ways into the world how
 // bright it is, and from how many that is known.
 const GUIDE_AT = 5113860u;
-const GUIDES_ROOM = 4096u;
+const GUIDES_ROOM = 16384u;
 const GUIDE = 64u;
 // And of each tile, twice as well, what is known of the light on the other surface that it has shown: two may share it, and it shows
 // now one and now the other.
-const ASIDE_AT = 5376004u;
+const ASIDE_AT = 6162436u;
 // All ways there are, in eight bands from under to over, each as high as the others, and each band in eight sectors: so each of these
 // fields is as wide as any other. Which one a way lies in, and a way in a field, so far up it and so far along.
 fn field_of(way: vec3<f32>) -> u32 {
