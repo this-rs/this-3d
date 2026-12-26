@@ -37,7 +37,7 @@
   "atlas": {"words":16384,"each":"pages"},
   "aside": {"words":16384,"each":"moving","head":16384,"if":"restless"},
   "casts": {"words":20,"each":"casts"},
-  "lamps": {"words":17736,"each":"lamps","head":262160},
+  "lamps": {"words":17736,"each":"lamps","head":393232},
   "near": {"words":624,"each":"near","head":236608,"twice":true},
   "glow": {"words":6424580,"if":"near"},
   "cells": {"words":1257476,"if":"near"}},

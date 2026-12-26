@@ -1,4 +1,4 @@
-// Which lamps the pixels of a block heed, in a frame that looks for the shadow of one of them at each pixel (`shade.wgsl`): thirteen of them, those that bring the
+// Which lamps the pixels of a block heed, in a frame that looks for the shadow of one of them at each pixel (`shade.wgsl`): thirty-one of them, those that bring the
 // block the most, one after the other. Where more may reach it, the last one is drawn by lot out of all that are left, the likelier the more it brings, and counts for as
 // much more as it was unlikely. A pixel takes six. The first ones bring so much that each of the pixels takes them; and of the others some take these and some take those,
 // each as often as it brings much, and as often as it is taken seldom it counts as much the more. So on the average all are there. There are eight ways to take them, that
@@ -34,17 +34,11 @@ fn place_told(pixel: vec2<u32>, deep: f32) -> Place {
   let long = length(out);
   return Place(own, select(vec3<f32>(0.0), out / long, long > 0.0));
 }
-// What a lamp would bring to a place that faces it if it shone all around; and what it does bring to one. Where its cone ends may go through the block, and what looks
-// away from it may have bumps that do not: that counts a little as well.
-fn brings_at_most(lamp: Lamp, far: f32) -> f32 {
-  let near = min(far / lamp.reach, 1.0);
-  let end = 1.0 - near * near * near * near;
-  return end * end / max(pow(far, lamp.decay), 0.01);
-}
+// What a lamp brings to a place. Where its cone ends may go through the block, and what looks away from it may have bumps that do not: that counts a little as well.
 fn brings(lamp: Lamp, place: Place) -> f32 {
   let way = lamp.at - place.at;
   let far = max(length(way), 1e-4);
-  return max(sent(lamp, way, far), 0.1 * brings_at_most(lamp, far)) * max(dot(place.across, way) / far, 0.05);
+  return max(sent(lamp, way, far), 0.1 * left_of(lamp, far)) * max(dot(place.across, way) / far, 0.05);
 }
 
 // By how much what may lie between them counts, as a share of what one of them does.
@@ -103,7 +97,7 @@ fn heed(@builtin(global_invocation_id) id: vec3<u32>) {
       let lamp = lamp_of(k);
       let off = lamp.at - view.eye;
       let nearest = ahead * clamp(dot(off, ahead) / dot(ahead, ahead), from_, until);
-      var sum = BETWEEN * brings_at_most(lamp, max(distance(off, nearest), 1e-4));
+      var sum = BETWEEN * left_of(lamp, max(distance(off, nearest), 1e-4));
       for (var i = 0u; i < 4u; i++) {
         if (there[i]) {
           sum += brings(lamp, places[i]);
@@ -165,13 +159,13 @@ fn heed(@builtin(global_invocation_id) id: vec3<u32>) {
   }
   let to = heeded_at(id.xy);
   let each = rest / f32(max(TAKEN - sure, 1u));
-  var told: array<vec4<u32>, 4>;
+  var told: array<vec4<u32>, 8>;
   for (var i = 0u; i < many; i++) {
     let counts = select(1.0, each / much[i], i >= sure) * select(1.0, left / own_stands, i == HEEDED - 1u);
     told[i >> 2u][i & 3u] = who[i] | (pack2x16float(vec2<f32>(0.0, min(counts, 60000.0))) & 0xffff0000u);
   }
   lamps[to >> 2u] = vec4<u32>(slices, many, sure, 0u);
-  for (var i = 0u; i < 4u; i++) {
+  for (var i = 0u; i < 8u; i++) {
     lamps[(to >> 2u) + 3u + i] = told[i];
   }
   // The eight ways, as steps along all that is not sure.
@@ -180,7 +174,7 @@ fn heed(@builtin(global_invocation_id) id: vec3<u32>) {
   for (var h = 0u; h < WAYS_TO_TAKE; h++) {
     var hand = 0xffffffffu;
     for (var i = 0u; i < sure; i++) {
-      hand ^= (15u ^ i) << (4u * i);
+      hand ^= (31u ^ i) << (5u * i);
     }
     if (many > sure) {
       var next = (f32(h) + begins) / f32(WAYS_TO_TAKE) * each;
@@ -191,7 +185,7 @@ fn heed(@builtin(global_invocation_id) id: vec3<u32>) {
           e++;
           until += much[e];
         }
-        hand ^= (15u ^ e) << (4u * i);
+        hand ^= (31u ^ e) << (5u * i);
         next += each;
       }
     }

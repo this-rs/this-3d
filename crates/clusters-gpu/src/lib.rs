@@ -387,43 +387,51 @@ impl Lamp {
     }
     /// As `lamps.wgsl` lays it out.
     fn words(&self, stands: bool) -> [u32; 16] {
-        let (along, ends, full) = self.cone.map_or(([0.; 3], -2., -2.), |cone| {
-            let long = cone.direction.iter().map(|x| x * x).sum::<f32>().sqrt();
+        let (along, ends, full) = self.cone.map_or(([0., 0., 1.], -1., -1.), |cone| {
             let cos = |degrees: f32| degrees.to_radians().cos();
             (
-                cone.direction.map(|x| x / long),
+                cone.direction,
                 cos(cone.angle),
                 cos(cone.angle * (1. - cone.penumbra)),
             )
         });
+        let halves = |a: f32, b: f32| {
+            let half = |x: f32| (x.clamp(-1., 1.) * 32767.).round() as i16 as u16;
+            u32::from(half(a)) | (u32::from(half(b)) << 16)
+        };
+        // On an octahedron that is laid flat.
+        let sum: f32 = along.iter().map(|x| x.abs()).sum();
+        let [x, y, z] = along.map(|x| x / sum);
+        let over = |x: f32, y: f32| (1. - y.abs()) * if x < 0. { -1. } else { 1. };
+        let way = if z < 0. {
+            halves(over(x, y), over(y, x))
+        } else {
+            halves(x, y)
+        };
         let far = if self.distance > 0. {
             self.distance
         } else {
             1e18
         };
-        let [x, y, z] = self.position;
-        let [r, g, b] = self.color.map(|c| c * self.intensity);
-        let numbers = [
-            x,
-            y,
-            z,
-            far,
-            r,
-            g,
-            b,
-            self.decay,
-            along[0],
-            along[1],
-            along[2],
-            ends,
-            full,
-            self.radius,
-        ];
+        let light = self.color.map(|c| c * self.intensity);
+        let most = light.into_iter().fold(0., f32::max);
+        let share = |x: f32, all: f32| {
+            let whole = if most > 0. { x / most } else { 0. };
+            (whole * all).round() as u32
+        };
+        let flags = u32::from(self.casts_shadow)
+            | (u32::from(!stands) << 1)
+            | (u32::from(self.cone.is_some()) << 2)
+            | (u32::from(self.decay != 2.) << 3);
+        let colors =
+            share(light[0], 1023.) | (share(light[1], 511.) << 10) | (share(light[2], 511.) << 19);
+        let [x, y, z] = self.position.map(f32::to_bits);
+        let (far, most) = (far.to_bits(), most.to_bits());
+        let (decay, radius) = (self.decay.to_bits(), self.radius.to_bits());
         let mut words = [0; 16];
-        for (word, x) in words.iter_mut().zip(numbers) {
-            *word = x.to_bits();
-        }
-        words[14] = u32::from(self.casts_shadow) | (u32::from(!stands) << 1);
+        words[..4].copy_from_slice(&[x, y, z, far]);
+        words[4..8].copy_from_slice(&[most, colors | (flags << 28), way, halves(ends, full)]);
+        words[8..10].copy_from_slice(&[decay, radius]);
         words
     }
 }

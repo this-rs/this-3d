@@ -299,8 +299,9 @@ fn looked_at(sun: Sun, level: u32, spot: Spot, own: Own) -> vec4<f32> {
   return vec4<f32>(all_of(it, above, select(slack, exact, own.narrow >= LARGE * texel)), 1.0);
 }
 
-// How much of the sun gets to a pixel, past all that stands in its way.
-fn sunshine(pixel: vec2<f32>, deep: f32, own: Own) -> f32 {
+// How much of the sun gets to a pixel, past all that stands in its way. Where the edge of a shadow is as soft as something between two levels, both are looked at; or in a
+// picture that is told from many frames one of them, as often as it is near: by lot, and `luck` is a number from nought to one.
+fn sunshine(pixel: vec2<f32>, deep: f32, own: Own, luck: f32) -> f32 {
   let sun = the_sun();
   let across = from_sun(sun, own.across);
   if (across.z <= 0.0) {
@@ -323,12 +324,16 @@ fn sunshine(pixel: vec2<f32>, deep: f32, own: Own) -> f32 {
     }
   }
   level += u32(soft);
+  var part = fract(soft);
+  if ((view.flags & STEADY) != 0u) {
+    level = min(level + select(0u, 1u, luck < part), LEVELS - 1u);
+    part = 0.0;
+  }
   for (; level < LEVELS; level++) {
     let seen = looked_at(sun, level, spot, own);
     if (seen.w == 0.0) {
       continue;
     }
-    let part = fract(soft);
     if (part == 0.0 || level + 1u >= LEVELS) {
       return seen.x;
     }
@@ -395,8 +400,8 @@ fn looked_at_by(nook: Nook, level: u32, way: vec3<f32>, own: Own) -> vec4<f32> {
 }
 
 // How much of a lamp gets to a pixel, past all that stands in its way. `way` leads there from the lamp, and `pixel` is how large a
-// pixel is there.
-fn lamplight(k: u32, lamp: Lamp, way: vec3<f32>, own: Own, pixel: f32) -> f32 {
+// pixel is there. Between two levels it looks as `sunshine` does.
+fn lamplight(k: u32, lamp: Lamp, way: vec3<f32>, own: Own, pixel: f32, luck: f32) -> f32 {
   let face = own.across;
   let which = face_of(way);
   let at = on_face(which, way);
@@ -412,24 +417,35 @@ fn lamplight(k: u32, lamp: Lamp, way: vec3<f32>, own: Own, pixel: f32) -> f32 {
   let told = on_face(which, point);
   let near = 1.0 / told.z + dot(plane.xy, at.xy / at.z - told.xy / told.z);
   let nook = Nook(k, which, at, near, plane.xy, far / abs(over));
+  let by_lot = (view.flags & STEADY) != 0u;
   var soft = 0.0;
-  if (lamp.size > 0.0) {
+  let size = size_of_lamp(k);
+  if (size > 0.0) {
     // As wide as what shines is, seen from there past what is in its way.
-    let search = search_of_lamp(lamp, at.z, level);
+    let search = search_of_lamp(size, at.z, level);
     let last = min(u32(search) + 1u, STEPS_OF_LAMP - 1u);
-    let around = mix(looked_at_by(nook, u32(search), way, own), looked_at_by(nook, last, way, own), fract(search));
+    var around = vec4<f32>(0.0);
+    if (by_lot) {
+      around = looked_at_by(nook, select(u32(search), last, luck < fract(search)), way, own);
+    } else {
+      around = mix(looked_at_by(nook, u32(search), way, own), looked_at_by(nook, last, way, own), fract(search));
+    }
     if (around.y > 0.0) {
-      let wide = lamp.size * around.z / around.y * at.z;
+      let wide = size * around.z / around.y * at.z;
       soft = clamp(log2(max(wide * texels_of_lamp(level) / (4.0 * at.z), 1.0)), 0.0, search - f32(level));
     }
   }
   level += u32(soft);
+  var part = fract(soft);
+  if (by_lot) {
+    level = min(level + select(0u, 1u, fract(luck * 61.0) < part), STEPS_OF_LAMP - 1u);
+    part = 0.0;
+  }
   for (; level < STEPS_OF_LAMP; level++) {
     let seen = looked_at_by(nook, level, way, own);
     if (seen.w == 0.0) {
       continue;
     }
-    let part = fract(soft);
     if (part == 0.0 || level + 1u >= STEPS_OF_LAMP) {
       return seen.x;
     }
@@ -651,7 +667,8 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
   var lit = vec2<f32>(1.0, 0.0);
   if (slant > 0.0 && (view.flags & BRIGHT) == 0u) {
     let deep = textureLoad(depth, vec2<u32>(at.xy), 0);
-    lit = vec2<f32>(sunshine(at.xy, deep, seen_as), select(0.0, 1.0, is_stirred(at.xy, deep)));
+    let luck = fract(52.9829189 * fract(dot(at.xy, vec2<f32>(0.06711056, 0.00583715))) + f32(view.count % 4096u) * 0.6180339887);
+    lit = vec2<f32>(sunshine(at.xy, deep, seen_as, luck), select(0.0, 1.0, is_stirred(at.xy, deep)));
   }
   if (show == 4u) {
     return Told(vec4<f32>(sky / PI, 1.0), moved, lit);
@@ -697,12 +714,12 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
       var guess = 0.0;
       var much = 1.0;
       if (listed) {
-        if (n == TAKEN || (bits & 15u) == 15u) {
+        if (n == TAKEN || (bits & 31u) == 31u) {
           break;
         }
-        let own = lamp_word(heeded + 12u + (bits & 15u));
+        let own = lamp_word(heeded + 12u + (bits & 31u));
         n++;
-        bits >>= 4u;
+        bits >>= 5u;
         k = own & 1023u;
         guess = f32((own >> 10u) & 63u) / 63.0;
         much = unpack2x16float(own).y;
@@ -743,7 +760,7 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
           guess = f32((lamp_word(guesses + (k >> 2u)) >> (8u * (k & 3u))) & 255u) / 255.0;
         }
       } else if (EACH) {
-        guess = lamplight(k, lamp, place - lamp.at, seen_as, pixel_at(deep));
+        guess = lamplight(k, lamp, place - lamp.at, seen_as, pixel_at(deep), fract(u.y + f32(k) * 0.6180339887));
       }
       if (guess > 0.0) {
         by_lamps += reflected(told, own.to, own.slant) * own.light * guess;
@@ -754,7 +771,7 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
       var got = one.guess;
       if (by_chance) {
         let lamp = lamp_of(one.which);
-        got = lamplight(one.which, lamp, place - lamp.at, seen_as, pixel_at(deep));
+        got = lamplight(one.which, lamp, place - lamp.at, seen_as, pixel_at(deep), one.chance);
         if (got != one.guess) {
           let own = brought(lamp, place, normal, eye, agree);
           by_lamps += reflected(told, own.to, own.slant) * own.light * ((got - one.guess) * one.much * one.all_ / one.own);

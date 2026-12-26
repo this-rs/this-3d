@@ -476,8 +476,9 @@ fn want_lamps(@builtin(global_invocation_id) id: vec3<u32>) {
       let first = level_of_lamp(own.z, pixel_at(deep), book.lamps_coarser);
       // What shines is no point: the edge of its shadow is soft, and is looked for in coarser levels too.
       var last = first;
-      if (lamp.size > 0.0) {
-        last = min(u32(search_of_lamp(lamp, own.z, first)) + 1u, STEPS_OF_LAMP - 1u);
+      let size = size_of_lamp(k);
+      if (size > 0.0) {
+        last = min(u32(search_of_lamp(size, own.z, first)) + 1u, STEPS_OF_LAMP - 1u);
       }
       for (var level = first; level <= last; level++) {
         let spot = (own.xy / own.z * 0.5 + 0.5) * texels_of_lamp(level) / f32(OWN);

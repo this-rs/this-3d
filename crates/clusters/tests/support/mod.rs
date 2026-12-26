@@ -241,6 +241,8 @@ pub struct Drawn {
     /// How many of the vertices have a triangle that begins with them, and their number.
     pub led: u32,
     pub triangles: Vec<[u32; 3]>,
+    /// Which of them comes when they are taken eight by eight.
+    pub by_eight: Vec<u32>,
     pub positions: Vec<P>,
     pub normals: Vec<P>,
     /// How far those agree that each stands for.
@@ -344,13 +346,11 @@ impl<'a> Read<'a> {
         let geometry = (self.words[6] + w[7]) as usize;
         assert_eq!(geometry % 4, 0, "what is read together lies on a line");
         let mut from = line(geometry + each * vertices as usize);
-        let corners = self.words[from..from + triangles as usize]
-            .iter()
-            .map(|own| {
-                assert_eq!(own >> 24, 0);
-                [0, 8, 16].map(|k| (own >> k) & 255)
-            })
+        let told = &self.words[from..from + triangles as usize];
+        let corners = (told.iter())
+            .map(|own| [0, 8, 16].map(|k| (own >> k) & 255))
             .collect();
+        let by_eight = told.iter().map(|own| own >> 24).collect();
         from = line(from + triangles as usize);
         // The box was let out a little: its corner is the whole number that is nearest.
         let low = [0, 1, 2].map(|k| ((center[k] - half[k]) / self.step).round());
@@ -434,6 +434,7 @@ impl<'a> Read<'a> {
             level: (w[14] >> 16) & 31,
             led: vertices - (w[14] >> 25),
             triangles: corners,
+            by_eight,
             positions,
             normals,
             lengths,

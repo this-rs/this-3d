@@ -433,12 +433,18 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
     turned = false;
     list.forEach(({position, color = [1, 1, 1], intensity = 1, distance = 0, decay = 2, direction, angle = 45, penumbra = 0, radius = 0, castsShadow = false}, k) => {
       const f = new Float32Array(data, k * LAMP, LAMP / 4), u = new Uint32Array(data, k * LAMP, LAMP / 4), at = k * LAMP / 4, turn = Math.PI / 180;
-      f.set([...position, distance || 1e18, ...color.map(x => x * intensity), decay], 0);
-      f.set(direction ? [...unit(direction), Math.cos(angle * turn), Math.cos(angle * (1 - penumbra) * turn)] : [0, 0, 0, -2, -2], 8);
-      f[13] = radius;
+      f.set([...position, distance || 1e18], 0);
       // Its shadow is another if it stands elsewhere, reaches as far as it did not, or casts one only now.
-      const same = at < old.length && [0, 1, 2, 3].every(i => f[i] === old[at + i]) && !!(flags[at + 14] & 1) === castsShadow;
-      u[14] = (castsShadow ? 1 : 0) | (same ? 0 : 2);
+      const same = at < old.length && [0, 1, 2, 3].every(i => f[i] === old[at + i]) && !!(flags[at + 5] >>> 28 & 1) === castsShadow;
+      // As `lamps.wgsl` lays it out: the strongest of the three colours, and what share of it each has; which way it shines, on an octahedron that is laid flat.
+      const most = Math.max(0, ...color) * intensity, share = (x, all) => Math.round(most > 0 ? x * intensity / most * all : 0), half = x => Math.round(Math.min(Math.max(x, -1), 1) * 32767) & 0xffff;
+      const way = direction ?? [0, 0, 1], sum = Math.abs(way[0]) + Math.abs(way[1]) + Math.abs(way[2]), [x, y, z] = way.map(own => own / sum), over = (a, b) => (1 - Math.abs(b)) * (a < 0 ? -1 : 1);
+      const [across, up] = z < 0 ? [over(x, y), over(y, x)] : [x, y], [ends, full] = direction ? [Math.cos(angle * turn), Math.cos(angle * (1 - penumbra) * turn)] : [-1, -1];
+      f[4] = most;
+      u[5] = share(color[0], 1023) | share(color[1], 511) << 10 | share(color[2], 511) << 19 | (Number(castsShadow) | Number(!same) << 1 | Number(!!direction) << 2 | Number(decay !== 2) << 3) << 28;
+      u[6] = half(across) | half(up) << 16;
+      u[7] = half(ends) | half(full) << 16;
+      f.set([decay, radius], 8);
       if (!same) turned = true;
     });
     lamps = list.length;

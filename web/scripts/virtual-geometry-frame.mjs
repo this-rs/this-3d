@@ -185,7 +185,7 @@ const hang = {most: 128, words: 1 << 20, table: 5, together: 8, rows: 153, by: 3
     {sheet: 'grains', at: 55296, row: 768, wide: 144}, {sheet: 'hollows', at: 82944, row: 256, wide: 72}]}};
 /** Buffers that are the same whatever is drawn, or go by one of `rooms`: how many words, or how many for each and how many before them. */
 const buffers = {book: {words: 191016}, pages: {words: 36864}, atlas: {words: 16384, each: 'pages'}, aside: {words: 16384, each: 'moving', head: 16384, if: 'restless'}, casts: {words: 20, each: 'casts'},
-  lamps: {words: 15688 + BLOCKS.most / 4, each: 'lamps', head: 16 + 32 * BLOCKS.most}, near: {words: 624, each: 'near', head: 236608, twice: true},
+  lamps: {words: 15688 + BLOCKS.most / 4, each: 'lamps', head: 16 + 48 * BLOCKS.most}, near: {words: 624, each: 'near', head: 236608, twice: true},
   glow: {words: 6424580, if: 'near'}, cells: {words: 1257476, if: 'near'}};
 
 /**
