@@ -1150,6 +1150,9 @@ fn what_goes_by_leaves_the_shadow_of_what_stands_alone() {
     let rest: Vec<_> = (0..34).map(|_| stage.draw(view)).collect();
     is_the_same(&rest[5], 19., view, "as it rests");
     is_the_same(&rest[33], 19., view, "once it is one of those that stand");
+    // At once it is elsewhere, more than two metres from there: no shadow is left where it stood.
+    let leapt = go(&mut stage, 58., view);
+    is_the_same(&leapt, 58., view, "as soon as it stands elsewhere");
     let again: Vec<_> = (rest.iter().enumerate())
         .filter(|(_, own)| own.shadow[0] > 0)
         .collect();
