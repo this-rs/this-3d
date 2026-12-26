@@ -103,7 +103,8 @@ writes them, and any server of files shows the page.
 - **What bends is where its bones have it.** A surface that hangs on bones is bent in the frame itself, to any pose: as it is seen, in its
   shadows, and in the light that goes on. Whatever the pose and whatever levels meet, it is closed. How far a level is off is measured at
   rest and in poses of its clips, and in two hundred others that it was not given an arm was no further off than it says. Bones that all go
-  one way are, to the last bit, a thing that goes that way.
+  one way are, to the last bit, a thing that goes that way. What was made without normals is seen in facets, as glTF has it, and each of
+  them faces where it does in that pose; `clusters --smooth` takes it as round instead.
 - **What there is no room for is named.** Buffers have the size that `rooms` says. What goes over
   one is not drawn, and `tell()` says which `rooms` is too small.
 - **A file is whole or refused**, and so is a GLB that says what clusters cannot: other
@@ -131,7 +132,8 @@ one, and those that no pixel can show are left out before the rasteriser has the
 **What bends**. A vertex hangs on four bones at the most, each of which carries some 255ths of it. No two vertices become one in the grid that
 hang otherwise, and where a level tells two of them as one, that hangs on what carried both; what it moves is measured with each witness carried
 along, at rest and in 24 poses at once: the 12 of its clips that differ the most, and 12 in which each part is as it is at some
-moment of any of them. In a frame every program that looks at a triangle carries its corners first, as the bones are now, and, for the way that a
+moment of any of them. Where a surface is seen in facets no vertex belongs to two of them, and a level that is not the surface itself is lit as round: there
+the facets are smaller than a pixel. In a frame every program that looks at a triangle carries its corners first, as the bones are now, and, for the way that a
 pixel has gone, as they were in the frame before; a normal goes with the planes that it is across. A cluster says of each of its bones in which box lies what
 it carries at rest: the cluster is within what these boxes become. And one ball around all of the thing says how fine it is told, so
 that all that meets in it is judged alike. Where nothing bends the programs are made without a word of it, and take no longer.
@@ -449,7 +451,8 @@ bones in 16 bits and how many 255ths each carries in 8; and for each
 how it is lit: a normal on an unfolded diamond in 22 bits, how far those that it stands for agree in 8,
 and, in a second word, its place in a picture (17 and 17). Then, if bit 30 says so, two vertices to a word, which way its pictures go there from their
 left to their right: turned around the normal *n* by so many 65,536ths of a whole turn, from (0, −*n*z, *n*y), or from (−*n*y, *n*x, 0) where *n*x is a half or more.
-And, of what bends, at the end how many bones the cluster hangs on, and for each its number and the box of what it carries at rest, the middle and half of it.
+And, of what bends, at the end how many bones the cluster hangs on, and for each its number and the box of what it carries at rest, the middle and half of it;
+the highest bit of how many they are says that its triangles are facets, and that each faces where its corners have it in the pose.
 
 ## The file of pictures
 
