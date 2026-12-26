@@ -12,8 +12,8 @@ struct Count {
 struct Cast {
   low: vec3<f32>,
   how: u32,
+  at: u32,
   corners: u32,
-  places: u32,
   page: u32,
   kind: u32,
   front: mat3x4<f32>,
@@ -23,11 +23,15 @@ struct Pages {
   free: array<u32, 4096>,
   idle: array<u32, 4096>,
   fresh: array<u32, 4096>,
+  parts: array<u32, 4096>,
 }
 @group(1) @binding(0) var<storage, read> casts: array<Cast>;
 @group(1) @binding(1) var<storage, read> now: Count;
 @group(1) @binding(2) var<storage, read> pages: Pages;
 @group(1) @binding(3) var<storage, read_write> atlas: array<atomic<u32>>;
+// What moves is drawn on pages of its own, that are laid over the others in each frame. Before them it is told for each page of the atlas where
+// that is: a bit for each square of sixteen by sixteen texels that something of it touches, and the same as it was before this frame.
+@group(1) @binding(5) var<storage, read_write> aside: array<atomic<u32>>;
 
 const TEXELS = 16384u;
 
@@ -45,10 +49,31 @@ fn lay(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index)
   textureStore(sheet, sheet_at(page) + vec2<u32>(at % WIDE, at / WIDE), vec4<u32>(atomicLoad(&atlas[page * TEXELS + at])));
 }
 
+// What moves goes over what stands: whichever is higher, or nearer to the lamp. Only where it is and where it was a frame ago is there anything to do;
+// and what it was drawn on is left as it was found, with nothing on it.
+@compute @workgroup_size(256)
+fn lay_over(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) local: u32) {
+  let page = pages.parts[group.y] & 0xffffu;
+  let marks = 4u * page + (group.x >> 5u);
+  let bit = 1u << (group.x & 31u);
+  let is_here = (atomicLoad(&aside[marks]) & bit) != 0u;
+  if (!is_here && (atomicLoad(&aside[marks + 2u]) & bit) == 0u) {
+    return;
+  }
+  let at = 16u * vec2<u32>(group.x & 7u, group.x >> 3u) + vec2<u32>(local & 15u, local >> 4u);
+  var told = atomicLoad(&atlas[page * TEXELS + at.y * WIDE + at.x]);
+  if (is_here) {
+    told = max(told, atomicExchange(&aside[(pages.parts[group.y] >> 16u) * TEXELS + at.y * WIDE + at.x], 0u));
+  }
+  textureStore(sheet, sheet_at(page) + at, vec4<u32>(told));
+}
+
 // Where the corners of a cluster are: x, y and how high they are, or, for a lamp, x and y as often as they are far, and how far.
 var<workgroup> spots: array<vec3<f32>, 128>;
 var<workgroup> large: array<vec2<u32>, 256>;
 var<workgroup> many_large: atomic<u32>;
+// The squares that a cluster touches, of what moves.
+var<workgroup> touched: array<atomic<u32>, 2>;
 
 // A triangle on the texels of a page: its corners, which texels it can touch, and how its height goes across them, from one place on.
 struct Patch {
@@ -73,7 +98,8 @@ fn cut_off(a: vec3<f32>, b: vec3<f32>) -> vec3<f32> {
 // A triangle, or, where a part of it is too near to a lamp, one of the two that the rest of it is made of.
 fn patch_of(own: Drawn, kind: u32, t: u32, half: u32) -> Patch {
   var it: Patch;
-  var p = array<vec3<f32>, 3>(spots[corner_of(own, t, 0u)], spots[corner_of(own, t, 1u)], spots[corner_of(own, t, 2u)]);
+  let v = corners_of(own, t);
+  var p = array<vec3<f32>, 3>(spots[v.x], spots[v.y], spots[v.z]);
   if ((kind & 2u) == 0u) {
     it.a = p[0];
     it.b = p[1];
@@ -168,11 +194,33 @@ fn span_of(it: Patch, row: i32) -> vec2<i32> {
 }
 fn fill(it: Patch, kind: u32, page: u32, row: i32) {
   let span = span_of(it, row);
+  let is_parted = (page >> 31u) != 0u;
+  let first = select(page, ((page >> 13u) & 0x3ffffu) + 1u, is_parted) * TEXELS + u32(row) * WIDE;
   for (var x = span.x; x <= span.y; x++) {
     let h = clamp(it.start.z + dot(it.slope, vec2<f32>(f32(x), f32(row)) + 0.5 - it.start.xy), it.least, it.most);
     // Of numbers that are more than nothing, the larger one is the larger in its bits too.
-    atomicMax(&atlas[page * TEXELS + u32(row) * WIDE + u32(x)], select(height_of(h), bitcast<u32>(h), (kind & 2u) != 0u));
+    let told = select(height_of(h), bitcast<u32>(h), (kind & 2u) != 0u);
+    if (is_parted) {
+      atomicMax(&aside[first + u32(x)], told);
+    } else {
+      atomicMax(&atlas[first + u32(x)], told);
+    }
   }
+}
+// The squares that a triangle can touch: a bit for each, eight to a row.
+fn squares_of(it: Patch) -> vec2<u32> {
+  let low = vec2<u32>(it.low) >> vec2<u32>(4u);
+  let high = vec2<u32>(it.high) >> vec2<u32>(4u);
+  let row = (2u << high.x) - (1u << low.x);
+  var out = vec2<u32>(0u);
+  for (var y = low.y; y <= high.y; y++) {
+    if (y < 4u) {
+      out.x |= row << (8u * y);
+    } else {
+      out.y |= row << (8u * (y - 4u));
+    }
+  }
+  return out;
 }
 
 // Whether one corner of a triangle, and one alone, is too near to a lamp: what is left has four.
@@ -180,7 +228,8 @@ fn is_cut(own: Drawn, kind: u32, t: u32) -> bool {
   if ((kind & 2u) == 0u) {
     return false;
   }
-  return u32(spots[corner_of(own, t, 0u)].z < TOO_NEAR) + u32(spots[corner_of(own, t, 1u)].z < TOO_NEAR) + u32(spots[corner_of(own, t, 2u)].z < TOO_NEAR) == 1u;
+  let v = corners_of(own, t);
+  return u32(spots[v.x].z < TOO_NEAR) + u32(spots[v.y].z < TOO_NEAR) + u32(spots[v.z].z < TOO_NEAR) == 1u;
 }
 
 @compute @workgroup_size(64)
@@ -188,19 +237,24 @@ fn burn(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
   let index = group.y * 64u + group.x;
   let there = index < min(now.many, now.room);
   let cast_ = casts[now.first + select(0u, index, there)];
-  let own = Drawn(cast_.low, cast_.how, cast_.corners, cast_.places, 0u, 0u);
+  let own = Drawn(cast_.low, cast_.how, cast_.at, cast_.corners, cast_.kind >> 2u, 0u, 0.0, 0.0, vec2<i32>(0), 0.0, 0u, 0u, 0u);
   if (there) {
     for (var v = local; v < vertices_of(own.how); v += 64u) {
-      spots[v] = vec4<f32>(place_of(own, v), 1.0) * cast_.front;
+      spots[v] = vec4<f32>(carried(own, v), 1.0) * cast_.front;
     }
   }
   workgroupBarrier();
+  let is_parted = (cast_.page >> 31u) != 0u;
+  var squares = vec2<u32>(0u);
   if (there) {
     for (var t = local; t < triangles_of(own.how); t += 64u) {
       for (var half = 0u; half < select(1u, 2u, is_cut(own, cast_.kind, t)); half++) {
         let it = patch_of(own, cast_.kind, t, half);
         if (!it.there) {
           continue;
+        }
+        if (is_parted) {
+          squares |= squares_of(it);
         }
         // Those that have many rows are done by all together.
         if (it.high.y - it.low.y > 7) {
@@ -213,7 +267,17 @@ fn burn(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
       }
     }
   }
+  if (any(squares != vec2<u32>(0u))) {
+    atomicOr(&touched[0], squares.x);
+    atomicOr(&touched[1], squares.y);
+  }
   workgroupBarrier();
+  if (is_parted && local < 2u) {
+    let own_squares = atomicLoad(&touched[local]);
+    if (own_squares != 0u) {
+      atomicOr(&aside[4u * (cast_.page & 0x1fffu) + local], own_squares);
+    }
+  }
   let many = atomicLoad(&many_large);
   for (var k = 0u; k < many; k++) {
     let it = patch_of(own, cast_.kind, large[k].x, large[k].y);

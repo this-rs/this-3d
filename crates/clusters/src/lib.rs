@@ -13,6 +13,7 @@ mod pack;
 mod partition;
 pub mod pictures;
 mod simplify;
+mod skin;
 pub mod waves;
 mod weld;
 
@@ -22,4 +23,5 @@ pub use geometry::{P, Sphere};
 pub use pack::{
     CHILD, CLUSTER, DEEPEST, EDITION, HEAD, LEAF, MAGIC, Packed, Parts, WIDE, fold, unfold,
 };
-pub use weld::{Refused, Source};
+pub use skin::{Bone, Skin};
+pub use weld::{FACETS, Refused, Source};

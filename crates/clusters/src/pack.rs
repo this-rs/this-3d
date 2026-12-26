@@ -3,16 +3,20 @@
 use crate::cluster::{Table, morton};
 use crate::cook::Told;
 use crate::geometry::{Box3, P, Sphere, cross, dot, sub, unit};
+use crate::skin::Skin;
+use crate::weld::FACETS;
+use std::collections::BTreeMap;
 
-/// `CLUS`, and the edition of what follows.
+/// `CLUS`, and the edition of what follows. Whatever is read together lies on a line of four numbers: a graphics processor reads four in the time of
+/// one, and most of what a picture costs is reading.
 pub const MAGIC: u32 = u32::from_le_bytes(*b"CLUS");
-pub const EDITION: u32 = 1;
+pub const EDITION: u32 = 3;
 /// How many children a node has.
 pub const WIDE: usize = 8;
 /// In numbers of 32 bits: what stands before all, a child of a node, and what is known of a cluster.
 pub const HEAD: usize = 32;
 pub const CHILD: usize = 12;
-pub const CLUSTER: usize = 16;
+pub const CLUSTER: usize = 20;
 /// How deep the tree may be: a view goes down one step after the other, so many at the most.
 pub const DEEPEST: u32 = 12;
 
@@ -160,7 +164,13 @@ pub struct Cluster {
     /// How many times its steps in the picture are doubled, and how many of its vertices no triangle begins with.
     coarser: u32,
     unled: u32,
+    /// Where its vertices are in the picture: the least of them, in its steps.
+    uv_low: [i32; 2],
+    /// Of what bends, on how many bones it hangs, and with the highest bit that each of its triangles is seen as it is, flat.
+    hangs: u32,
     geometry: Box<[u32]>,
+    /// Of what bends, which bones carry some of it, and where at rest that is.
+    bones: Vec<(u16, Box3)>,
 }
 
 /// The finest that a picture of 4096 across needs: a quarter of its points. A cluster over which it is repeated many times has
@@ -241,22 +251,63 @@ fn led(triangles: &[[u32; 3]]) -> (Vec<u32>, Vec<[u8; 3]>, u32) {
     (out, own, last.len() as u32)
 }
 
-/// The corners, the places and the looks of a cluster, one after the other.
+/// The triangles of a cluster in an order where eight that follow one another lie as close together as can be: whoever looks for what a straight way meets first looks at
+/// the box around eight of them, and at these only if it goes through that. Halves again and again, across the side where the two boxes come out the smallest.
+fn by_eight(triangles: &[[P; 3]]) -> Vec<u8> {
+    fn size(triangles: &[[P; 3]], some: &[u8]) -> f32 {
+        let all = some.iter().flat_map(|&t| triangles[usize::from(t)]);
+        let (_, [x, y, z]) = all.fold(Box3::NONE, |held, p| held.point(p)).middle();
+        (x * y + y * z + z * x) * some.len() as f32
+    }
+    fn halve(triangles: &[[P; 3]], some: &mut [u8]) {
+        if some.len() <= 8 {
+            return;
+        }
+        let half = some.len().div_ceil(8).div_ceil(2) * 8;
+        let sort = |some: &mut [u8], k: usize| {
+            let at = |t: u8| triangles[usize::from(t)].iter().map(|p| p[k]).sum::<f32>();
+            some.sort_unstable_by(|&a, &b| at(a).total_cmp(&at(b)).then(a.cmp(&b)));
+        };
+        let whole = |some: &mut [u8], k: usize| {
+            sort(some, k);
+            let (a, b) = some.split_at(half);
+            size(triangles, a) + size(triangles, b)
+        };
+        let sizes = [0, 1, 2].map(|k| whole(some, k));
+        let best = (1..3).fold(0, |best, k| if sizes[k] < sizes[best] { k } else { best });
+        sort(some, best);
+        let (a, b) = some.split_at_mut(half);
+        halve(triangles, a);
+        halve(triangles, b);
+    }
+    let mut out: Vec<u8> = (0..triangles.len() as u8).collect();
+    halve(triangles, &mut out);
+    out
+}
+
+/// What a cluster is told of a vertex: where it is, how it is lit, where it is in its picture and which way that goes there, and what carries
+/// it, if it bends.
+pub type Vertex = (P, P, [f32; 2], P, Option<Skin>);
+
+/// How many bits a place may take that shares two numbers with its look, or four; one that takes more goes on in four of its own.
+const SHORT: u32 = 34;
+const LONG: u32 = 48;
+/// The vertices of a cluster and its corners, one after the other, and what carries them, if it bends.
 pub fn tell(
     triangles: &[[u32; 3]],
-    vertex: impl Fn(u32) -> (P, P, [f32; 2], P),
+    vertex: impl Fn(u32) -> Vertex,
     step: f32,
     textured: bool,
     (own, parent, level, material): (Told, Told, u32, u16),
 ) -> Cluster {
     let (names, local, unled) = led(triangles);
-    let mut bytes: Vec<u8> = local.iter().flatten().copied().collect();
     let told: Vec<_> = names.iter().map(|&v| vertex(v)).collect();
     let bounds = told.iter().fold(Box3::NONE, |held, v| held.point(v.0));
     let place = |p: P| [0, 1, 2].map(|k| ((p[k] - bounds.low[k]) / step).round() as u32);
     let wide = place(bounds.high).map(bits);
-    let long = wide.iter().sum::<u32>() > 32;
-    let mut out = Vec::with_capacity(3 * 128 / 4 + 4 * names.len() + 2);
+    let all: u32 = wide.iter().sum();
+    let long = textured || all > SHORT;
+    let mut out = Vec::with_capacity(5 * names.len() + triangles.len() + 8);
     let (mut low, mut coarser) = ([0; 2], 0);
     let uv = |v: [f32; 2], coarser: u32| {
         v.map(|x| (x / (UV_STEP * (1_u32 << coarser) as f32)).round() as i32)
@@ -277,75 +328,102 @@ pub fn tell(
             }
             coarser += 1;
         }
-        out.extend(low.map(|x| x as u32));
     }
-    bytes.resize(bytes.len().next_multiple_of(4), 0);
-    out.extend(
-        bytes
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|b| u32::from_le_bytes(*b)),
-    );
+    // Which way its picture goes at each vertex, if that is told of all of them.
+    let laid = textured && told.iter().all(|v| v.3 != [0.; 3]);
     for v in &told {
         let p = place(v.0).map(u64::from);
-        let told = p[0] | (p[1] << wide[0]) | (p[2] << (wide[0] + wide[1]));
-        out.push(told as u32);
-        if long {
-            out.push((told >> 32) as u32);
-        }
-    }
-    for v in &told {
-        let long = (v.1.iter().map(|x| x * x).sum::<f32>().sqrt().min(1.) * 255.).round() as u32;
+        let spot = p[0] | (p[1] << wide[0]) | (p[2] << (wide[0] + wide[1]));
+        let agree = (v.1.iter().map(|x| x * x).sum::<f32>().sqrt().min(1.) * 255.).round() as u32;
         let look = fold(v.1);
-        if textured {
+        out.push(spot as u32);
+        if !long {
+            out.push((spot >> 32) as u32 | (look << 2) | (agree << 24));
+            continue;
+        }
+        // Which way the picture goes there lies between where that is and how it is lit.
+        let way = if laid { turn(unfold(look), v.3) } else { 0 };
+        out.push(((spot >> 32) & 0xffff) as u32 | (way << 16));
+        let more = if textured {
             let t = uv(v.2, coarser);
             let [a, b] = [0, 1].map(|k| {
                 let off = t[k].wrapping_sub(low[k]) as u32;
                 u64::from(off.min((1 << UV_BITS) - 1))
             });
-            let told =
-                u64::from(look) | (a << 22) | (b << (22 + UV_BITS)) | (u64::from(long) << 56);
-            out.push(told as u32);
-            out.push((told >> 32) as u32);
+            (a << 22) | (b << (22 + UV_BITS))
         } else {
-            out.push(look | (long << 22));
+            0
+        };
+        let look = u64::from(look) | more | (u64::from(agree) << 56);
+        out.extend([look as u32, (look >> 32) as u32]);
+        if all > LONG {
+            out.extend([(spot >> LONG) as u32, 0, 0, 0]);
         }
     }
-    // Which way its picture goes at each vertex, if that is told of all of them: two to a word.
-    let laid = textured && told.iter().all(|v| v.3 != [0.; 3]);
-    if laid {
-        for two in told.chunks(2) {
-            let one =
-                |v: Option<&(P, P, [f32; 2], P)>| v.map_or(0, |v| turn(unfold(fold(v.1)), v.3));
-            out.push(one(two.first()) | (one(two.get(1)) << 16));
-        }
-    }
-    let faces: Vec<P> = local
-        .iter()
-        .map(|corners| {
-            let [a, b, c] = corners.map(|v| told[usize::from(v)].0);
-            unit(cross(sub(b, a), sub(c, a)))
-        })
+    let line = |out: &mut Vec<u32>| out.resize(out.len().next_multiple_of(4), 0);
+    line(&mut out);
+    let spots: Vec<[P; 3]> = (local.iter())
+        .map(|corners| corners.map(|v| told[usize::from(v)].0))
         .collect();
-    let (axis, cut) = cone(&faces);
+    let by_eight = by_eight(&spots);
+    out.extend(
+        (local.iter().zip(&by_eight)).map(|(&[a, b, c], &k)| u32::from_le_bytes([a, b, c, k])),
+    );
+    line(&mut out);
+    // What carries each vertex: four bones, two to a word, and how much of it each.
+    let bent = told.iter().all(|v| v.4.is_some());
+    let mut bones: BTreeMap<u16, Box3> = BTreeMap::new();
+    if bent {
+        for (skin, at) in told.iter().filter_map(|v| Some((v.4?, v.0))) {
+            let [a, b, c, d] = skin.bones.map(u32::from);
+            out.extend([
+                a | (b << 16),
+                c | (d << 16),
+                u32::from_le_bytes(skin.weights),
+                0,
+            ]);
+            for (bone, _) in skin.held() {
+                let own = bones.entry(bone).or_insert(Box3::NONE);
+                *own = own.point(at);
+            }
+        }
+    }
+    // Where what each of them carries is at rest: a cluster is within all that these boxes become, wherever its bones go. And whether each of its
+    // triangles is seen as it is: coarser levels are lit as the mean of theirs.
+    let facets = bent && level == 0 && material & FACETS != 0;
+    for (bone, own) in &bones {
+        let (center, half) = own.middle();
+        out.extend(center.map(f32::to_bits));
+        out.push(u32::from(*bone));
+        out.extend(half.map(f32::to_bits));
+        out.push(0);
+    }
+    let faces: Vec<P> = (spots.iter())
+        .map(|&[a, b, c]| unit(cross(sub(b, a), sub(c, a))))
+        .collect();
+    // The faces of what bends go every way.
+    let (axis, cut) = if bent { ([0.; 3], 1.) } else { cone(&faces) };
     Cluster {
         bounds,
         own,
         parent,
         level,
-        material,
+        material: material & !FACETS,
         how: (triangles.len() as u32 - 1)
             | ((names.len() as u32 - 1) << 7)
             | (wide[0] << 14)
             | (wide[1] << 19)
             | (wide[2] << 24)
             | (u32::from(long) << 29)
-            | (u32::from(laid) << 30),
+            | (u32::from(laid) << 30)
+            | (u32::from(bent) << 31),
         cone: cone_bits(axis, cut),
         coarser,
         unled,
+        uv_low: low,
+        hangs: bones.len() as u32 | u32::from(facets) << 31,
         geometry: out.into(),
+        bones: bones.into_iter().collect(),
     }
 }
 
@@ -377,14 +455,15 @@ impl Packed {
     }
 }
 
-/// Everything in its place: a tree over the groups, the clusters, group after group, and their geometry.
+/// Everything in its place: a tree over the groups, the clusters, group after group, and their geometry; and of a surface that bends, where
+/// what each of its bones carries is at rest.
 pub fn assemble(
     mut groups: Vec<Vec<Cluster>>,
     step: f32,
     rounded: f32,
-    textured: bool,
-    closed: bool,
+    (textured, closed): (bool, bool),
     given: usize,
+    bones: u32,
 ) -> Packed {
     groups.retain(|held| !held.is_empty());
     let bounds = |held: &[Cluster]| held.iter().fold(Box3::NONE, |b, c| b.and(&c.bounds));
@@ -481,6 +560,17 @@ pub fn assemble(
     words[19] = radius.to_bits();
     words[20..23].copy_from_slice(&half.map(f32::to_bits));
     words[23] = u32::from(closed);
+    words[24] = bones;
+    words[25] = if bones > 0 {
+        (clusters + many * CLUSTER + geometry) as u32
+    } else {
+        0
+    };
+    let mut carried = vec![Box3::NONE; bones as usize];
+    for (bone, own) in all().flat_map(|c| &c.bones) {
+        let held = &mut carried[usize::from(*bone)];
+        *held = held.and(own);
+    }
     for held in &nodes {
         for child in held {
             child.write(step, &mut words);
@@ -510,6 +600,8 @@ pub fn assemble(
                 | (cluster.unled << 25),
             leaf,
         ]);
+        words.extend(cluster.uv_low.map(|x| x as u32));
+        words.extend([cluster.hangs, 0]);
         offset += cluster.geometry.len() as u32;
     }
     // What is written is let go: it is never held twice.
@@ -517,6 +609,15 @@ pub fn assemble(
         for cluster in std::mem::take(&mut groups[g as usize]) {
             words.extend_from_slice(&cluster.geometry);
         }
+    }
+    for own in carried {
+        // One that carries nothing is half as wide as less than nothing.
+        let (center, half) = if own.low[0] <= own.high[0] {
+            own.middle()
+        } else {
+            ([0.; 3], [-1.; 3])
+        };
+        words.extend(center.iter().chain(&half).map(|x| x.to_bits()));
     }
     Packed { words }
 }
