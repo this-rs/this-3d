@@ -57,13 +57,15 @@ const lamps = Array.from({length: 40}, (_, k) => ({position: [chance(-26, 26), c
 // which goes by chance.
 const scene = {width: SIZE[0], height: SIZE[1], joints: JOINTS.length, rooms: {clusters: 1 << 19, near: 1 << 13, leaves: 392}, pictures: 'ground.pics', files: ['stone.clus', 'ground.clus', 'arm.clus'], things, matters, lamps, light: lights, 
   views: looks.map(look => virtualView(look, ...SIZE)).flatMap(view => [{...view, fast: false, calm: true}, view])};
-// And walks, of which each frame goes on from the one before; in the last one light goes on from what it falls on. The pages of the pictures
-// hang there before one begins, at both ends of it: when each of them comes goes by chance.
+// And walks, of which each frame goes on from the one before: around the stones, and close over the ground, that has the pictures. In the last one
+// light goes on from what it falls on. The pages of the pictures hang there before one begins, at both ends of each: when each of them comes goes
+// by chance.
+const steps = 10, around = k => virtualView({eye: [14 * Math.cos(0.4 + 0.003 * k), 2.5, 14 * Math.sin(0.4 + 0.003 * k)], at: [0, 0, 0]}, ...SIZE);
 const along = k => virtualView({eye: [-6 - 0.04 * k, 0, 12 - 0.02 * k], at: [-9 - 0.04 * k, -3.5, 7 - 0.02 * k]}, ...SIZE);
-const walks = few ? [[0.5, false], [0.5, true]] : [[1, false], [0.5, false], [1, true]], steps = 10, still = scene.views.length + 2;
-scene.views.push(...[0, steps - 1].map(k => ({...along(k), when: k, fast: false, calm: true})));
-for (const [share, bounced] of walks) for (let k = 0; k < steps; k++) {
-  scene.views.push({...along(k), when: k, steady: true, share, bounced, cut: k === 0, environment: {sky: {mode: 'procedural', sunDirection: [0.48, 0.64, 0.6], turbidity: 12},
+const walks = few ? [[along, 0.5, false], [around, 0.5, true]] : [[around, 1, false], [along, 0.5, false], [around, 1, true]], still = scene.views.length + 4;
+scene.views.push(...[along, around].flatMap(way => [0, steps - 1].map(k => ({...way(k), when: k, fast: false, calm: true}))));
+for (const [way, share, bounced] of walks) for (let k = 0; k < steps; k++) {
+  scene.views.push({...way(k), when: k, steady: true, share, bounced, cut: k === 0, environment: {sky: {mode: 'procedural', sunDirection: [0.48, 0.64, 0.6], turbidity: 12},
     fog: {mode: 'exp2', color: [0.4, 0.45, 0.55], density: 0.02}, exposure: 0.7, toneMapping: share < 1 ? 'aces' : 'agx'}});
 }
 scene.views.forEach((view, k) => { view.bones = ARMS.flatMap((_, which) => pose(which, view.when ?? k >> 1)); });
