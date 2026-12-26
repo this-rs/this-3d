@@ -76,11 +76,11 @@ fn reach(sun: Sun, level: u32, rows: mat3x4<f32>, center: vec3<f32>, half: vec3<
   return pages_within(sun, level, middle - wide, middle + wide);
 }
 // The same for what is told straight across the light, from its lowest corner to its highest.
-fn pages_within(sun: Sun, level: u32, from: vec2<f32>, to: vec2<f32>) -> vec4<i32> {
+fn pages_within(sun: Sun, level: u32, least: vec2<f32>, most: vec2<f32>) -> vec4<i32> {
   let size = f32(OWN) * texel_of(level);
   let corner = corner_page(sun, level);
-  let low = vec2<i32>(floor(from / size)) - corner;
-  let high = vec2<i32>(floor(to / size)) - corner;
+  let low = vec2<i32>(floor(least / size)) - corner;
+  let high = vec2<i32>(floor(most / size)) - corner;
   return vec4<i32>(max(low, vec2<i32>(0)), min(high, vec2<i32>(i32(ACROSS) - 1)));
 }
 // Of a word of a row, the bits from the first page to the last.
