@@ -26,7 +26,7 @@ jobs:
           node experiments/engines/ab-make.mjs
           cd experiments/engines
           npm ci --ignore-scripts
-          for turn in 1 2 3; do
+          for turn in 1 2; do
             echo "=== $turn"
-            node ab.mjs --gpu --reps=20 --frames=60 | grep -v '^$' || echo failed
+            node ab.mjs --gpu --only=main,tight,burn2,raster --reps=24 --frames=60 | grep -v '^$' || echo failed
           done

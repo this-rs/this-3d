@@ -22,14 +22,21 @@ const changes = {
     swap(script, '    lay_over: program(', '    lay_peek: program(\'sun.wgsl burn.wgsl\', \'lay_peek\', {2: \'read\', 3: \'write\', 4: \'laid\', 5: \'write\'}),\n    lay_over: program(');
   },
   coarse: () => swap(`${gpu}/cast.wgsl`, 'return error * scale > texel_of(viewer.level);', 'return error * scale > select(1.0, 2.0, things[thing].bones != 0u) * texel_of(viewer.level);'),
+  // All that casts, drawn once more by the drawing circuit: what that costs beside what `burn2` does.
+  raster: () => file => {
+    swap(file, '  /** Writes a frame of `view` into `encoder`, that ends on `screen`.', readFileSync('experiments/engines/raster-patch.js', 'utf8').trim());
+    swap(file, "        compute.end();\n", "        compute.end();\n        if (pass.name === 'shadow, draw') byHardware(encoder);\n");
+    swap(file, 'return {ready, resize,', 'return {probeHard, ready, resize,');
+  },
 };
 const list = [];
 for (const [name, change] of Object.entries(changes)) {
-  change();
+  const after = change();
   execFileSync('node', [script], {stdio: 'inherit'});
   copyFileSync('web/src/virtual-geometry-program.js', `web/src/virtual-geometry-program-${name}.js`);
   copyFileSync('web/src/virtual-geometry.js', `web/src/virtual-geometry-${name}.js`);
   swap(`web/src/virtual-geometry-${name}.js`, './virtual-geometry-program.js', `./virtual-geometry-program-${name}.js`);
+  if (name === 'raster') after(`web/src/virtual-geometry-${name}.js`);
   list.push(`  ${name}: () => import('../../web/src/virtual-geometry-${name}.js'),`);
   git('checkout', '-q', 'HEAD', '--', gpu, script, 'web/src/virtual-geometry-program.js', `${gpu}/frame.json`);
 }

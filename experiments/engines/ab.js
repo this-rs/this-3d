@@ -37,6 +37,7 @@ export async function measureAB({folder, width, height, many = 100, reps = 16, f
       device.queue.submit([encoder.finish()]);
     };
     own[name].told = () => drawing.tell();
+    own[name].probe = drawing.probeHard;
     for (let k = 0; k < 30; k++) { own[name](0, k / 60); await device.queue.onSubmittedWorkDone(); await next(); }
   }
   const took = async (draw, count, from) => {
@@ -56,7 +57,7 @@ export async function measureAB({folder, width, height, many = 100, reps = 16, f
       const name = names[(rep % 2 ? names.length - 1 - k : k + rep / 2) % names.length];
       await took(own[name], warm, rep * frames);
       times[name].push(await took(own[name], frames, rep * frames));
-      if (rep === reps - 1) { const told = await own[name].told(); counted[name] = {casts: told.shadow.clusters, pages: told.shadow.pages, short: told.short}; }
+      if (rep === reps - 1) { const told = await own[name].told(); counted[name] = {casts: told.shadow.clusters, pages: told.shadow.pages, short: told.short, ...own[name].probe && {lit: await own[name].probe()}}; }
     }
     await next();
   }
