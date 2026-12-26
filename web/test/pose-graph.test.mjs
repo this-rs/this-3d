@@ -92,6 +92,35 @@ test('a clip is exact on its keys, linear between them, and held or looped by wh
   deepEqual(samplePoseClip(rig,clips.walk,10).pose,pose(rows.walk[1]));
 });
 
+test('characters sharing a graph keep independent blends, including after a loop, a seek and a fractional phase',()=>{
+  const clip=direction=>({length:256,loop:true,keys:[0,256].map(tick=>({
+    tick,pose:{arm:{rotation:z(direction*tick/256),position:[direction*tick,0,0]}},morphs:{smile:tick/256},
+  }))});
+  const a=clip(1), b=clip(-1), blend={parameter:'weight',samples:[{at:0,clip:'a'},{at:1,clip:'b'}]};
+  const graph=admitPoseGraph({format:GRAPH_FORMAT,rig,clips:{a,b},parameters:{weight:{min:0,max:1,default:0}},
+    states:{free:{blend},matched:{blend:{...blend,sync:true}}},initial:'free'});
+  const start=initialGraphState(graph), at=(tick,weight)=>poseOf(graph,{...start,tick},{weight});
+  // More distinct ticks than the sample cache can hold. Seek back and ask for
+  // each clip alone after using the first one as the destination of a blend.
+  const first=at(3,.25), original=structuredClone(first);
+  for(let tick=1;tick<=260;tick++)at(tick,.5);
+  deepEqual(first,original);
+  for(const tick of [3,67,131,195,259,3]){
+    const mixed=at(tick,.25), left=samplePoseClip(rig,a,tick), right=samplePoseClip(rig,b,tick);
+    deepEqual(mixed.pose,blendPoses(left.pose,[{pose:right.pose,weight:.25}]));
+    mixed.pose.arm.rotation[2]=9;
+    mixed.morphs.smile=9;
+    for(const [weight,expected] of [[0,left],[1,right]]){
+      const {pose,morphs}=at(tick,weight);
+      deepEqual({pose,morphs},expected);
+    }
+  }
+  const fractional=poseOf(graph,{...start,state:'matched',phase:3.5/256});
+  equal(fractional.pose.arm.position[0],3.5);
+  equal(fractional.morphs.smile,3.5/256);
+  deepEqual(at(3,.25),original);
+});
+
 test('transitions: exact at both ends, the analytic blend in between, document order, a cut and an end of clip',()=>{
   const graph=admitPoseGraph(locomotion);
   const states=run(graph,()=>({speed:1}),30);

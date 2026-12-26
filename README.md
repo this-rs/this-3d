@@ -278,6 +278,13 @@ With the web dependencies installed, serve `web/` locally and open
 `/examples/scene-v2/`. For a headless integration or custom renderer use
 `buildSceneV2(sceneJson)`; it produces Three.js scene data without touching the DOM.
 
+For dense scenery, `{quality: 'high', instanceLod: true}` adapts the detail of
+instanced spheres, cylinders and capsules to their size on screen. If the light
+and shadow casters are static, add `shadowUpdates: 'manual'` to reuse the
+directional shadow map when the camera moves. Call `view.invalidateShadows()`
+after editing a caster or the light. See [instance detail and shadows](docs/scene-materials.md#instance-detail-and-shadows)
+for the memory cost, a working example and a WebGL comparison.
+
 ## Cinematics (web)
 
 `@this-rs/3d/cinematic` validates, samples and plays `this.cinematic/1`: a
