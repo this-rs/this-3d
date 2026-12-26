@@ -97,7 +97,7 @@ const scratch=(compiled,k)=>compiled.scratch[k]??=new Float64Array(compiled.layo
 /** The row of a state `elapsed` ticks after it began, or at `phase` of a cycle when its clips are matched. */
 function sampleState(compiled,state,elapsed,phase,values,out,depth,used){
   const {turns}=compiled.layout;
-  const clip=(id,into)=>{const each=compiled.clips.get(id);used.add(each);sampleRows(into,each,state.sync?phase*each.length:localTick(each,elapsed),turns);};
+  const clip=(id,into)=>{const each=compiled.clips.get(id);used?.add(each);sampleRows(into,each,state.sync?phase*each.length:localTick(each,elapsed),turns);};
   const other=scratch(compiled,depth);
   if(state.kind==='clip')return clip(state.clip,out);
   if(state.kind==='blend'){
@@ -129,14 +129,15 @@ function sampleLevel(compiled,level,tick,values,out,depth,used){
   if(!fading)return own(out);
   const {from,frozen}=level.fade, before=progress<=0?out:scratch(compiled,depth+2);
   if(from)sampleLevel(compiled,from,tick,values,before,depth+3,used);
-  else{before.set(rowOf(compiled.layout,frozen.pose,frozen.morphs));used.add({morphs:Object.keys(frozen.morphs)});}
+  else{before.set(rowOf(compiled.layout,frozen.pose,frozen.morphs));used?.add({morphs:Object.keys(frozen.morphs)});}
   // On its first tick a fade is what it leaves, and nothing of the state it goes to.
   if(progress>0){own(out);mixRows(out,before,out,progress,compiled.layout.turns);}
 }
 function sample(compiled,level,tick,values){
-  const row=new Float64Array(compiled.layout.width), used=new Set();
-  sampleLevel(compiled,level,tick,values,row,0,used);
-  const {layout}=compiled, weighed=new Set([...used].flatMap(clip=>clip.morphs));
+  const {layout}=compiled, row=scratch(compiled,0), used=layout.morphs.length?new Set():null;
+  sampleLevel(compiled,level,tick,values,row,1,used);
+  if(!used)return {pose:poseOfRow(layout,row),morphs:{}};
+  const weighed=new Set([...used].flatMap(clip=>clip.morphs));
   return {pose:poseOfRow(layout,row),morphs:Object.fromEntries(layout.morphs.flatMap((name,i)=>weighed.has(name)?[[name,row[layout.size+i]]]:[]))};
 }
 
@@ -287,7 +288,10 @@ export function admitPoseGraph(document){
   const played=new Set([...graph.states.values()].flatMap(state=>state.clips)), first=graph.clips.get([...played][0]);
   graph.layout=layoutOf(bones,first.keys[0].pose,[...new Set([...played].flatMap(id=>Object.keys(graph.clips.get(id).keys[0].morphs)))]);
   graph.shape=first.shape;
-  for(const id of [...graph.clips.keys()])if(played.has(id))graph.clips.set(id,compileClip(graph.clips.get(id),graph.layout));
+  // Characters sharing the graph can ask for the same clip at the same tick.
+  // Split at most 128 rows and 1 MiB of sample data between the played clips.
+  const slots=graph.layout.turns?Math.floor(Math.min(128,1024*1024/(8*graph.layout.width))/played.size):0;
+  for(const id of played)graph.clips.set(id,compileClip(graph.clips.get(id),graph.layout,slots));
   compiledGraphs.set(handle,graph);
   return handle;
 }

@@ -159,19 +159,29 @@ export function mixRows(out,a,b,weight,turns){
 }
 
 /** A read clip as rows of one layout. */
-export const compileClip=(clip,layout)=>({length:clip.length,loop:clip.loop,ticks:clip.keys.map(key=>key.tick),
+export const compileClip=(clip,layout,slots=0)=>({length:clip.length,loop:clip.loop,ticks:clip.keys.map(key=>key.tick),samples:new Array(Math.min(slots,clip.length)),
   rows:clip.keys.map(key=>rowOf(layout,key.pose,key.morphs)),morphs:Object.keys(clip.keys[0].morphs)});
 /** The pose is held after the last key; a looping clip starts again every `length` ticks. */
 export const localTick=(clip,elapsed)=>clip.loop?elapsed%clip.length:Math.min(elapsed,clip.length);
 /** The row of a compiled clip at a place inside it, whole ticks or not. */
-export function sampleRows(out,{ticks,rows},local,turns){
+export function sampleRows(out,{ticks,rows,samples},local,turns){
   let low=0, high=rows.length-1;
   while(low<high){
     const middle=(low+high+1)>>1;
     if(ticks[middle]<=local)low=middle;else high=middle-1;
   }
-  if(ticks[low]===local||low===rows.length-1)out.set(rows[low]);
-  else mixRows(out,rows[low],rows[low+1],(local-ticks[low])/(ticks[low+1]-ticks[low]),turns);
+  if(ticks[low]===local||low===rows.length-1)return out.set(rows[low]);
+  // Only keep interpolations at whole ticks. A synchronized gait can use
+  // fractional ticks, which must never be rounded to an adjacent sample.
+  // A blend writes in place, so always copy between the cache and its output.
+  let slot;
+  if(samples.length&&Number.isInteger(local)){
+    const index=local%samples.length;
+    slot=samples[index]??={tick:-1,row:new Float64Array(out.length)};
+    if(slot.tick===local)return out.set(slot.row);
+  }
+  mixRows(out,rows[low],rows[low+1],(local-ticks[low])/(ticks[low+1]-ticks[low]),turns);
+  if(slot){slot.row.set(out);slot.tick=local;}
 }
 
 /** Sample one clip at an integer number of ticks since it began. */
