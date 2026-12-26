@@ -340,6 +340,44 @@ test('a picture that there is not, or has no room, is refused', async () => {
   assert.throws(() => createVirtualGeometry({}, {surfaces: [file()], format: 'rgba8unorm', pictures, rooms: {leaves: 0}}), error => error instanceof TypeError && /has no room for them/.test(error.message));
 });
 
+test('where only some surfaces may have a picture the pixels are lit sort by sort, each by a program of its own in the tiles that have some of it', async () => {
+  const names = {GPUBufferUsage: {STORAGE: 128, COPY_DST: 8, COPY_SRC: 4, INDEX: 16, INDIRECT: 256, UNIFORM: 64, MAP_READ: 1, VERTEX: 32}, GPUShaderStage: {VERTEX: 1, FRAGMENT: 2, COMPUTE: 4},
+    GPUTextureUsage: {RENDER_ATTACHMENT: 16, TEXTURE_BINDING: 4, COPY_SRC: 1, STORAGE_BINDING: 8, COPY_DST: 2}};
+  const before = Object.keys(names).map(name => [name, globalThis[name]]), held = own => ({...own, destroy() {}, createView: () => ({})});
+  Object.assign(globalThis, names);
+  try {
+    let drawn = [], sorted = 0;
+    const pass = ({label}) => ({setIndexBuffer() {}, dispatchWorkgroupsIndirect() {}, drawIndexedIndirect() {}, end() {}, setBindGroup() {},
+      setPipeline(own) { if (label === 'shade') drawn.push(own); }, dispatchWorkgroups(x, y) { if (label === 'sort') sorted = x * y; }, draw() { if (label === 'shade') drawn.push('all'); },
+      setVertexBuffer: (_, own, at, long) => drawn.push([own.label, at, long]), drawIndirect: (own, at) => drawn.push([own.label, at])});
+    const made = async ({vertex, fragment}) => `${vertex.entryPoint} ${['PICTURES', 'LAMPS', 'SHOWS'].filter(what => fragment.constants[what] !== 0).join(' ')}`;
+    const device = {queue: {writeBuffer() {}}, features: new Set(), createBuffer: held, createTexture: held, createSampler: () => ({}), createShaderModule: () => ({}), createBindGroupLayout: () => ({}),
+      createPipelineLayout: () => ({}), createBindGroup: own => own, createRenderPipelineAsync: made, createComputePipelineAsync: async () => ({})};
+    const encoder = {beginRenderPass: pass, beginComputePass: pass, copyBufferToBuffer() {}};
+    const frame = async (rooms, more = {}, lamps = []) => {
+      const drawing = createVirtualGeometry(device, {surfaces: [file()], format: 'rgba8unorm', rooms});
+      await drawing.ready();
+      drawing.resize(100, 60);
+      drawing.make([{}]);
+      drawing.stand([{surface: 0, rows: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]}]);
+      drawing.shine(lamps);
+      [drawn, sorted] = [[], 0];
+      drawing.draw(encoder, {sun: [0, 1, 0, 0], sunlight: [1, 1, 1, 0], above: [1, 1, 1, 0], below: [1, 1, 1, 0], ...virtualView({eye: [0, 1, 5], at: [0, 0, 0]}, 100, 60), ...more}, {});
+      return drawn;
+    };
+    assert.deepEqual(await frame({}), ['whole ', 'all'], 'one program for all, that knows of no picture');
+    assert.equal(sorted, 0);
+    // Thirteen by eight tiles of eight by eight pixels; and where a draw is told of each sort.
+    const sorts = (own, long = 4 * 13 * 8) => [`tile ${own}`.trim(), ['sorted', 0, long], ['sorts', 0], `tile PICTURES ${own}`.trim(), ['sorted', long, long], ['sorts', 256]];
+    const told = list => list.map(own => typeof own === 'string' ? own.trim() : own);
+    assert.deepEqual(told(await frame({leaves: 49})), sorts(''));
+    assert.equal(sorted, 13 * 8);
+    assert.deepEqual(told(await frame({leaves: 49}, {}, [{position: [0, 1, 0]}])), sorts('LAMPS'));
+    assert.deepEqual(told(await frame({leaves: 49}, {show: 1})), ['whole PICTURES LAMPS SHOWS', 'all'], 'for whoever wants to see what no picture shows');
+    assert.equal(sorted, 0);
+  } finally { for (const [name, own] of before) if (own === undefined) delete globalThis[name]; else globalThis[name] = own; }
+});
+
 test('while something moves the world that light meets is told a part in each frame, and is met once it is whole', async () => {
   // A device that keeps what it was asked for.
   const names = {GPUBufferUsage: {STORAGE: 128, COPY_DST: 8, COPY_SRC: 4, INDEX: 16, INDIRECT: 256, UNIFORM: 64, MAP_READ: 1}, GPUShaderStage: {VERTEX: 1, FRAGMENT: 2, COMPUTE: 4},
