@@ -129,6 +129,32 @@ async function main() {
     await page.evaluate(([list, matrix]) => window.uiAnchors.show(list, matrix), [anchors.map(anchor => anchor.id === 'mute' ? {...anchor, disabled: true} : anchor), Array.from(viewProjection)]);
     state = await page.evaluate(() => window.uiAnchors.state());
     assert.deepEqual([state.active, state.focused, state.log.at(-1)], ['stage', null, {type: 'focus', from: 'mute', to: null, cause: 'unavailable'}]);
+    // 8. An aborted real touch does not move the ring, or swallow a following non-pointer focus.
+    // Re-enable mute; choose a fresh target by genuine DOM focus, not a click.
+    await page.evaluate(([list, matrix]) => { window.uiAnchors.show(list, matrix); document.getElementById('g00').focus(); }, [anchors, Array.from(viewProjection)]);
+    const beforeCancel = await page.evaluate(() => window.uiAnchors.state());
+    assert.equal(beforeCancel.active, 'g00');
+    await client.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [{x: target.x, y: target.y}]});
+    await client.send('Input.dispatchTouchEvent', {type: 'touchCancel', touchPoints: []});
+    state = await page.evaluate(() => window.uiAnchors.state());
+    assert.deepEqual([state.log, state.focused, state.active], [beforeCancel.log, 'g00', 'g00'], 'cancelled touch has no choice');
+    await page.evaluate(() => document.getElementById('g21').focus());
+    state = await page.evaluate(() => window.uiAnchors.state());
+    assert.deepEqual(state.log.slice(beforeCancel.log.length), [{type: 'focus', from: 'g00', to: 'g21', cause: 'direct'}], 'direct focus is not swallowed after a cancelled touch');
+    assert.equal(state.active, 'g21');
+    const beforeMouse = state.log.length, mouse = description.focusOrder.find(item => item.id === 'g00');
+    await page.mouse.click(mouse.x, mouse.y);
+    state = await page.evaluate(() => window.uiAnchors.state());
+    assert.deepEqual(state.log.slice(beforeMouse), [{type: 'focus', from: 'g21', to: 'g00', cause: 'pointer'}, {type: 'activate', id: 'g00'}]);
+    assert.equal(state.active, 'g00');
+    // Dragging off a target is not a click on either target or background.
+    const beforeDrag = state.log;
+    await page.mouse.move(target.x, target.y);
+    await page.mouse.down();
+    await page.mouse.move(target.x + 60, target.y + 60);
+    await page.mouse.up();
+    state = await page.evaluate(() => window.uiAnchors.state());
+    assert.deepEqual([state.log, state.focused, state.active], [beforeDrag, 'g00', 'g00']);
     assert.deepEqual(errors, []);
     console.log('UI anchors browser check: OK (' + browser.version() + '; ' + description.focusOrder.length + ' targets, ' + state.log.length + ' events)');
   } finally {

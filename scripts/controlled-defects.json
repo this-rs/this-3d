@@ -8200,8 +8200,8 @@
    "issue": 315,
    "why": "The focus that a pointer gives before its click counts as a choice of its own.",
    "file": "web/presentation/ui-mirror.js",
-   "find": "if(!moving&&event.timeStamp-pointed>POINTED&&id!==undefined",
-   "replace": "if(!moving&&id!==undefined",
+   "find": "if(event.button===0&&event.isPrimary!==false&&['button','link','checkbox'].includes(held.get(owner(event))?.role))event.preventDefault();",
+   "replace": "/* allow native pointer focus before click */",
    "command": [
     "node",
     "scripts/ui-anchors-browser.cjs"

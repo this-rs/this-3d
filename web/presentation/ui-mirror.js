@@ -1,7 +1,6 @@
 // The elements a focus ring is mirrored into, so that it can be used without
 // being seen. An element stays the same as long as its anchor does: a screen
 // reader says what has changed, and nothing else.
-const POINTED=500; // milliseconds
 const TAGS={button:'button',link:'a',checkbox:'input',status:'span',label:'span'};
 
 /**
@@ -37,11 +36,15 @@ export function createAnchorMirror(stage,{label,position=(at,of)=>`${at} of ${of
     // Beside the targets, or on one that was refused, the browser has taken the focus away.
     settle();
   };
-  // A pointer that lands on an element makes the browser focus it first, up to half a second before the click.
-  let pointed=-Infinity;
-  const pointer=event=>{pointed=event.timeStamp;};
-  const focusin=event=>{const id=owner(event);if(!moving&&event.timeStamp-pointed>POINTED&&id!==undefined&&id!==focused)onFocus?.(id);};
-  const listeners={click,focusin,pointerdown:pointer,pointerup:pointer};
+  // A primary pointer chooses at click, not at the earlier native focus default.
+  // Cancelling that default leaves click available; the mirror settles focus after
+  // onChoose. Compatibility mousedown covers browsers which focus on that event.
+  // No timer or pending pointer can suppress keyboard or programmatic focus.
+  const pointer=event=>{
+    if(event.button===0&&event.isPrimary!==false&&['button','link','checkbox'].includes(held.get(owner(event))?.role))event.preventDefault();
+  };
+  const focusin=event=>{const id=owner(event);if(!moving&&id!==undefined&&id!==focused)onFocus?.(id);};
+  const listeners={click,focusin,pointerdown:pointer,mousedown:pointer};
   for(const [name,heard] of Object.entries(listeners))stage.addEventListener(name,heard);
   const set=(element,name,value)=>{
     if(value===undefined||value===false)element.removeAttribute(name);
