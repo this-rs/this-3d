@@ -48,16 +48,15 @@ fn turned_in(way: vec3<f32>) -> u32 {
 
 // Which way the picture goes at a corner of a cluster, from its left to its right, where a file says so: bumps that were made of a finer
 // surface were made for that. `crates/clusters/src/pack.rs` has the same.
-fn way_laid(it: Drawn, v: u32) -> vec3<f32> {
-  let looks = looks_of(it);
-  let n = unfolded(words[looks + 2u * v]);
+fn way_laid(corner: Vertex) -> vec3<f32> {
+  let n = unfolded(corner.look);
   let side = normalize(select(vec3<f32>(-n.y, n.x, 0.0), vec3<f32>(0.0, -n.z, n.y), abs(n.x) < 0.5));
-  let turn = f32((words[looks + 2u * vertices_of(it.how) + (v >> 1u)] >> (16u * (v & 1u))) & 0xffffu) * 9.587379924285257e-5;
+  let turn = f32(corner.turn) * 9.587379924285257e-5;
   return side * cos(turn) + cross(n, side) * sin(turn);
 }
 // And as its bones have it.
 fn way_carried(it: Drawn, base: u32, v: u32) -> vec3<f32> {
-  let way = way_laid(it, v);
+  let way = way_laid(vertex_told(it, v));
   if (base == 0u) {
     return way;
   }

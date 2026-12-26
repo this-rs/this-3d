@@ -19,6 +19,13 @@ export async function measured({device, format, drawing, matters}, {HOURS, light
   // Where the graphics processor says when it began and ended: each pass of a frame, in a frame as it is.
   // Without some of the passes, once all that they bring is there: what is gone of the time is what they take.
   const nothing = new Proxy({}, {get: () => () => {}});
+  // And without some of the programs of a pass, by their names.
+  const spared = (pass, names) => {
+    if (!names.some(name => name.startsWith('program '))) return pass;
+    let label = '';
+    return new Proxy(pass, {get: (own, key) => key === 'setPipeline' ? pipeline => { ({label} = pipeline); own.setPipeline(pipeline); }
+      : /^dispatch|^draw/.test(String(key)) && names.includes('program ' + label) ? () => {} : typeof own[key] === 'function' ? own[key].bind(own) : own[key]});
+  };
   for (const {size: [width, height], share, hour: name, place, calm = 90, many = 40, without} of dropped) {
     drawing.resize(width, height, share);
     const own = target(width, height), out = without.map(() => []);
@@ -26,7 +33,7 @@ export async function measured({device, format, drawing, matters}, {HOURS, light
     for (let n = 0; n < calm; n++) { draw(own, from(place, 0), width, height, {hour: name, cut: n === 0}); await done(); }
     for (let round = 0; round < 3; round++) for (const [k, names] of without.entries()) {
       out[k].push((await time(() => {
-        const encoder = device.createCommandEncoder(), wrapped = new Proxy(encoder, {get: (of, key) => key === 'beginRenderPass' || key === 'beginComputePass' ? how => names.includes(how.label) ? nothing : of[key](how) : typeof of[key] === 'function' ? of[key].bind(of) : of[key]});
+        const encoder = device.createCommandEncoder(), wrapped = new Proxy(encoder, {get: (of, key) => key === 'beginRenderPass' || key === 'beginComputePass' ? how => names.includes(how.label) ? nothing : spared(of[key](how), names) : typeof of[key] === 'function' ? of[key].bind(of) : of[key]});
         drawing.draw(wrapped, {...lightOf(name), ...virtualView({...from(place, 0), fov: fovOf(width, height), near: 0.05}, width, height), show: 0, cut: false}, own.createView());
         device.queue.submit([encoder.finish()]);
       }, many)).ms);

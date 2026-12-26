@@ -62,8 +62,11 @@ struct Thing {
 }
 
 @group(0) @binding(0) var<uniform> view: View;
-// All surfaces, one after the other, after a table that says where each begins, and how far its coarsest clusters are off.
-@group(0) @binding(1) var<storage, read> words: array<u32>;
+// All surfaces, one after the other, after a table that says of each what is asked most often, on four lines: where its nodes begin, its clusters
+// and their geometry, and how long a step of its grid is; how long one of its pictures is, if any lies on it, how far its coarsest clusters are
+// off, and whether it is closed; and the box around it. A line has four words, that a graphics processor reads in the time of one: whatever is
+// read together lies on one.
+@group(0) @binding(1) var<storage, read> words: array<vec4<u32>>;
 @group(0) @binding(2) var<storage, read> things: array<Thing>;
 
 const FAST = 1u;
@@ -80,11 +83,15 @@ const WHOLE = 256u;
 // its time on some graphics processors, whether it ever has to or not.
 override PICTURES: bool = true;
 
-fn number(at: u32) -> f32 {
-  return bitcast<f32>(words[at]);
+fn word(at: u32) -> u32 {
+  return words[at >> 2u][at & 3u];
+}
+// Four words that begin on a line, and the first three of them as what they are of a place.
+fn line(at: u32) -> vec4<u32> {
+  return words[at >> 2u];
 }
 fn triple(at: u32) -> vec3<f32> {
-  return vec3<f32>(number(at), number(at + 1u), number(at + 2u));
+  return bitcast<vec3<f32>>(words[at >> 2u].xyz);
 }
 
 struct Mesh {
@@ -101,9 +108,15 @@ struct Mesh {
   closed: bool,
 }
 fn mesh_of(k: u32) -> Mesh {
-  let at = words[2u * k];
-  return Mesh(at + words[at + 2u], at + words[at + 4u], at + words[at + 6u], number(at + 8u), number(at + 10u),
-    triple(at + 16u), triple(at + 20u), words[2u * k + 1u], words[at + 23u] == 1u);
+  let a = words[4u * k];
+  let b = words[4u * k + 1u];
+  return Mesh(a.x, a.y, a.z, bitcast<f32>(a.w), bitcast<f32>(b.x), triple(16u * k + 8u), triple(16u * k + 12u), b.y, b.z == 1u);
+}
+// Where it is told of a cluster what is known of it, on five lines: the middle of its box, and how far it is off; half of the box, and where its
+// geometry begins; the ball that it is judged from; how it is told, which way it looks, what it is made of with more that is packed beside it,
+// and which leaf has it; and where it is in its picture, and on how many bones it hangs.
+fn cluster_at(mesh: Mesh, k: u32) -> u32 {
+  return mesh.clusters + 20u * k;
 }
 // How far places are off, of the two errors that a word tells.
 fn off_by(step: f32, told: u32) -> f32 {
@@ -128,25 +141,44 @@ fn turned(rows: mat3x4<f32>, v: vec3<f32>) -> vec3<f32> {
   return vec4<f32>(v, 0.0) * rows;
 }
 
-// Whether it is told which way a cluster's picture goes at each vertex.
+// Whether it is told which way a cluster's picture goes at each vertex; and whether it bends.
 const LAID_SO = 1u << 30u;
-// A cluster that is drawn: the corner of its box, in steps of the grid; in how many bits it is told, and where its corners and
-// its places are; of which thing it is, and which cluster of its surface.
+const BENT = 1u << 31u;
+// A cluster that is drawn: the corner of its box, in steps of the grid, and in how many bits it is told; where its vertices begin and its
+// corners, of which thing it is, and which cluster of its surface; how long a step of the grid is, and one of its picture, if any lies on it, and
+// where in that it begins; and, in metres, how far any cluster of that surface may be off, which of all matters it is made of, and by how
+// many of its vertices a triangle is named, with the bits that follow. All that a pixel asks of it, so that nothing else is to be read for that.
 struct Drawn {
   low: vec3<f32>,
   how: u32,
+  at: u32,
   corners: u32,
-  places: u32,
   thing: u32,
   cluster: u32,
+  step: f32,
+  uv_step: f32,
+  uv_low: vec2<i32>,
+  rough: f32,
+  matter: u32,
+  led: u32,
+  spare: u32,
 }
+// Whether each triangle of it is seen as it is, flat; and whether the thing stands where it stood in the frame before.
+const FACETED = 1u << 31u;
+const STANDS = 1u << 30u;
 fn opened(mesh: Mesh, thing: u32, k: u32) -> Drawn {
-  let at = mesh.clusters + 16u * k;
-  let how = words[at + 12u];
-  let corners = mesh.geometry + words[at + 7u] + select(0u, 2u, mesh.uv_step > 0.0);
+  let at = cluster_at(mesh, k);
+  let half = line(at + 4u);
+  let told = line(at + 12u);
+  let more = line(at + 16u);
+  let own = things[thing];
   // The box was let out by next to nothing: its corner is the whole number that is nearest.
-  let low = round((triple(at) - triple(at + 4u)) / mesh.step);
-  return Drawn(low, how, corners, corners + (3u * triangles_of(how) + 3u) / 4u, thing, k);
+  let low = round((triple(at) - bitcast<vec3<f32>>(half.xyz)) / mesh.step);
+  let first = mesh.geometry + half.w;
+  let stands = own.bones == 0u && all(own.now[0] == own.before[0]) && all(own.now[1] == own.before[1]) && all(own.now[2] == own.before[2]);
+  return Drawn(low, told.x, first, first + 4u * lines_of(told.x), thing, k, mesh.step, mesh.uv_step * f32(1u << ((told.z >> 21u) & 15u)),
+    bitcast<vec2<i32>>(more.xy), off_by(mesh.step, mesh.rough) * own.scale, own.matter + (told.z & 0xffffu),
+    (vertices_of(told.x) - (told.z >> 25u)) | (more.z & FACETED) | select(0u, STANDS, stands), 0u);
 }
 fn triangles_of(how: u32) -> u32 {
   return (how & 127u) + 1u;
@@ -154,9 +186,23 @@ fn triangles_of(how: u32) -> u32 {
 fn vertices_of(how: u32) -> u32 {
   return ((how >> 7u) & 127u) + 1u;
 }
-fn corner_of(it: Drawn, triangle: u32, k: u32) -> u32 {
-  let byte = 3u * triangle + k;
-  return (words[it.corners + byte / 4u] >> (8u * (byte % 4u))) & 255u;
+// Two vertices of a cluster lie on a line; or one, if there is more to tell of them; and one takes two lines where its place takes more than 48 bits.
+fn bits_of_place(how: u32) -> vec3<u32> {
+  return (vec3<u32>(how) >> vec3<u32>(14u, 19u, 24u)) & vec3<u32>(31u);
+}
+fn is_long(how: u32) -> bool {
+  return ((how >> 29u) & 1u) != 0u;
+}
+fn is_longer(bits: vec3<u32>) -> bool {
+  return bits.x + bits.y + bits.z > 48u;
+}
+fn lines_of(how: u32) -> u32 {
+  let many = vertices_of(how);
+  return select((many + 1u) >> 1u, select(many, 2u * many, is_longer(bits_of_place(how))), is_long(how));
+}
+// Which vertices are the corners of a triangle.
+fn corners_of(it: Drawn, triangle: u32) -> vec3<u32> {
+  return (vec3<u32>(word(it.corners + triangle)) >> vec3<u32>(0u, 8u, 16u)) & vec3<u32>(255u);
 }
 // `many` bits of a number of 64, from `at` on.
 fn some(low: u32, high: u32, at: u32, many: u32) -> u32 {
@@ -164,26 +210,52 @@ fn some(low: u32, high: u32, at: u32, many: u32) -> u32 {
   let upper = select(select(0u, high << ((32u - at) & 31u), at > 0u), high >> (at & 31u), at >= 32u);
   return (lower | upper) & ((1u << many) - 1u);
 }
-// Where a vertex is, in steps of the grid. That is a whole number, the same for all clusters that have it: they meet.
-fn place_of(it: Drawn, vertex: u32) -> vec3<f32> {
-  let long = (it.how >> 29u) & 1u;
-  let bits = (vec3<u32>(it.how) >> vec3<u32>(14u, 19u, 24u)) & vec3<u32>(31u);
-  let at = it.places + (vertex << long);
-  let low = words[at];
-  if (long == 0u) {
-    let mask = (vec3<u32>(1u) << bits) - 1u;
-    return it.low + vec3<f32>((vec3<u32>(low) >> vec3<u32>(0u, bits.x, (bits.x + bits.y) & 31u)) & mask);
+// What is told of a vertex. Where it is, in steps of the grid: that is a whole number, the same for all clusters that have it, so that they meet. Then
+// how it is lit, as `unfolded` has it, and how far the bumps agree there that are too small to be drawn; where it is in its picture, in steps from
+// where that of its cluster begins, and which way it goes there.
+struct Vertex {
+  place: vec3<f32>,
+  look: u32,
+  agree: f32,
+  laid: vec2<u32>,
+  turn: u32,
+}
+fn vertex_told(it: Drawn, vertex: u32) -> Vertex {
+  let bits = bits_of_place(it.how);
+  var low = 0u;
+  var high = 0u;
+  var own = Vertex(vec3<f32>(0.0), 0u, 0.0, vec2<u32>(0u), 0u);
+  if (is_long(it.how)) {
+    let longer = is_longer(bits);
+    let at = (it.at >> 2u) + select(vertex, 2u * vertex, longer);
+    let told = words[at];
+    low = told.x;
+    high = told.y & 0xffffu;
+    if (longer) {
+      high |= words[at + 1u].x << 16u;
+    }
+    own.look = told.z;
+    own.agree = f32(told.w >> 24u) / 255.0;
+    own.laid = vec2<u32>((told.z >> 22u) | ((told.w & 127u) << 10u), (told.w >> 7u) & 0x1ffffu);
+    own.turn = told.y >> 16u;
+  } else {
+    let two = words[(it.at >> 2u) + (vertex >> 1u)];
+    let told = select(two.xy, two.zw, (vertex & 1u) != 0u);
+    low = told.x;
+    high = told.y & 3u;
+    own.look = told.y >> 2u;
+    own.agree = f32(told.y >> 24u) / 255.0;
   }
-  let high = words[at + 1u];
-  return it.low + vec3<f32>(vec3<u32>(some(low, high, 0u, bits.x), some(low, high, bits.x, bits.y), some(low, high, bits.x + bits.y, bits.z)));
+  own.place = it.low + vec3<f32>(vec3<u32>(some(low, high, 0u, bits.x), some(low, high, bits.x, bits.y), some(low, high, bits.x + bits.y, bits.z)));
+  return own;
 }
-// Where it is told what carries the vertices of a cluster that bends: three words for each, four bones and how much of it each of them carries.
-const BENT = 1u << 31u;
+fn place_of(it: Drawn, vertex: u32) -> vec3<f32> {
+  return vertex_told(it, vertex).place;
+}
+// Where it is told what carries the vertices of a cluster that bends: a line for each, four bones and how much of it each of them carries. After them
+// come the boxes of what each bone carries, on two lines for each.
 fn skins_of(it: Drawn) -> u32 {
-  return it.places + (vertices_of(it.how) << ((it.how >> 29u) & 1u));
-}
-fn looks_of(it: Drawn) -> u32 {
-  return skins_of(it) + select(0u, 3u * vertices_of(it.how), (it.how & BENT) != 0u);
+  return it.corners + ((triangles_of(it.how) + 3u) & ~3u);
 }
 
 // Bones are told as things are: where each carries what is at rest, in steps of the grid of its surface, now and in the frame before. Before
@@ -197,17 +269,15 @@ fn bone(k: u32, then_: bool) -> mat3x4<f32> {
 }
 // What all bones of a vertex do with it together. Of most vertices the first one carries all.
 fn carrying(it: Drawn, vertex: u32, base: u32, then_: bool) -> mat3x4<f32> {
-  let at = skins_of(it) + 3u * vertex;
-  let a = words[at];
-  let share = unpack4x8unorm(words[at + 2u]);
-  var rows = bone(base + 1u + (a & 0xffffu), then_);
+  let told = line(skins_of(it) + 4u * vertex);
+  let share = unpack4x8unorm(told.z);
+  var rows = bone(base + 1u + (told.x & 0xffffu), then_);
   if (share.y > 0.0) {
-    rows = rows * share.x + bone(base + 1u + (a >> 16u), then_) * share.y;
+    rows = rows * share.x + bone(base + 1u + (told.x >> 16u), then_) * share.y;
     if (share.z > 0.0) {
-      let b = words[at + 1u];
-      rows += bone(base + 1u + (b & 0xffffu), then_) * share.z;
+      rows += bone(base + 1u + (told.y & 0xffffu), then_) * share.z;
       if (share.w > 0.0) {
-        rows += bone(base + 1u + (b >> 16u), then_) * share.w;
+        rows += bone(base + 1u + (told.y >> 16u), then_) * share.w;
       }
     }
   }
@@ -253,44 +323,40 @@ fn box_of(thing: u32, mesh: Mesh, then_: bool) -> Box {
   let told = bone(base, then_);
   return Box(told[1].xyz, told[2].xyz);
 }
-// Where a cluster that bends says how many bones it hangs on, and with the highest bit that each of its triangles is seen as it is, flat; and then what
-// each of them carries.
-fn hanging(it: Drawn, mesh: Mesh) -> u32 {
-  let many = vertices_of(it.how);
-  return looks_of(it) + (many << select(0u, 1u, mesh.uv_step > 0.0)) + select(0u, (many + 1u) / 2u, (it.how & LAID_SO) != 0u);
-}
 fn box_of_cluster(it: Drawn, mesh: Mesh, at: u32, then_: bool) -> Box {
   let base = bones_of(it);
   if (base == 0u) {
     return Box(triple(at), triple(at + 4u));
   }
-  let from_ = hanging(it, mesh);
+  let first = skins_of(it) + 4u * vertices_of(it.how);
   var low = vec3<f32>(1e30);
   var high = vec3<f32>(-1e30);
-  for (var k = 0u; k < (words[from_] & 0xffffu); k++) {
-    let own = from_ + 1u + 7u * k;
-    let rows = bone(base + 1u + words[own], then_);
-    let center = vec4<f32>(triple(own + 1u), mesh.step) * rows;
-    let half = triple(own + 4u);
+  for (var k = 0u; k < (word(at + 18u) & 0xffffu); k++) {
+    let own = line(first + 8u * k);
+    let half = triple(first + 8u * k + 4u);
+    let rows = bone(base + 1u + own.w, then_);
+    let center = vec4<f32>(bitcast<vec3<f32>>(own.xyz), mesh.step) * rows;
     let wide = vec3<f32>(dot(abs(rows[0].xyz), half), dot(abs(rows[1].xyz), half), dot(abs(rows[2].xyz), half)) + 0.01 * mesh.step;
     low = min(low, center - wide);
     high = max(high, center + wide);
   }
   return Box(0.5 * (low + high), 0.5 * (high - low));
 }
-// A vertex of a cluster: where it is now and where it was in the frame before, in steps of the grid; and the way out there, as long as it may be.
-struct Vertex {
+// A vertex of a cluster as its bones have it: where it is now and where it was in the frame before, in steps of the grid; and the way out there, as
+// long as it may be.
+struct Hung {
   spot: vec3<f32>,
   was: vec3<f32>,
   out: vec3<f32>,
 }
-fn vertex_of(it: Drawn, vertex: u32, base: u32, out: vec3<f32>) -> Vertex {
-  let place = place_of(it, vertex);
+fn hung(it: Drawn, vertex: u32, base: u32) -> Hung {
+  let own = vertex_told(it, vertex);
+  let out = unfolded(own.look);
   if (base == 0u) {
-    return Vertex(place, place, out);
+    return Hung(own.place, own.place, out);
   }
   let now_ = carrying(it, vertex, base, false);
-  return Vertex(vec4<f32>(place, 1.0) * now_, vec4<f32>(place, 1.0) * carrying(it, vertex, base, true), across_of(now_) * out);
+  return Hung(vec4<f32>(own.place, 1.0) * now_, vec4<f32>(own.place, 1.0) * carrying(it, vertex, base, true), across_of(now_) * out);
 }
 // The ball that it is judged by how far something is: its own, that is told at `at`; or, of what bends, that around all of it, so that
 // all that meets is judged alike.
@@ -299,7 +365,8 @@ fn ball_of(thing: u32, at: u32) -> vec4<f32> {
   if (base != 0u) {
     return things[base].now[0];
   }
-  return vec4<f32>(put(things[thing].now, triple(at)), number(at + 3u) * things[thing].scale);
+  let own = bitcast<vec4<f32>>(line(at));
+  return vec4<f32>(put(things[thing].now, own.xyz), own.w * things[thing].scale);
 }
 fn unfolded(code: u32) -> vec3<f32> {
   let p = vec2<f32>(vec2<u32>(code, code >> 11u) & vec2<u32>(2047u)) / 1023.0 - 1.0;

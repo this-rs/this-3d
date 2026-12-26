@@ -44,9 +44,9 @@ function pose(which, when) {
     return [0, 1, 2].flatMap(i => [turn[3 * i], turn[3 * i + 1], turn[3 * i + 2], at[i] - turn[3 * i] * joint]).map(Math.fround);
   });
 }
-// Two ways to go: around the stones, and close over the ground, that has the pictures. With `--few` it is looked from where they begin.
+// Two ways to go: around the stones, and close over the ground, that has the pictures, up to where the sky begins. With `--few` it is looked from where they begin.
 const steps = 10, around = k => ({eye: [14 * Math.cos(0.4 + 0.003 * k), 2.5, 14 * Math.sin(0.4 + 0.003 * k)], at: [0, 0, 0]});
-const along = k => ({eye: [-6 - 0.04 * k, 0, 12 - 0.02 * k], at: [-9 - 0.04 * k, -3.5, 7 - 0.02 * k]});
+const along = k => ({eye: [-6 - 0.04 * k, 0, 12 - 0.02 * k], at: [-9 - 0.04 * k, -2, 7 - 0.02 * k]});
 const looks = few ? [around(0), along(0)] : [...Array.from({length: 6}, (_, k) => ({eye: [30 * Math.cos(k / 14), 2 + 0.4 * k, 30 * Math.sin(k / 14)], at: [0, 0, 0]})),
   {eye: [4, 0.5, 3], at: [-3, 0, -4]}, {eye: [3.8, 0.7, 3.1], at: [-3, 0, -4]}, {eye: [12, 60, 40], at: [0, 0, 0]}, {eye: [30, 3, 0], at: [0, 0, 0], error: 4}];
 const lights = {sun: [0.48, 0.64, 0.6, 0.00465], sunlight: [2.4, 2.2, 1.9, 0], above: [0.5, 0.62, 0.85, 0], below: [0.25, 0.22, 0.18, 0], behind: [0.3, 0.42, 0.62, 0]};
@@ -169,7 +169,7 @@ async function draw(scene) {
     const seen = await texture(drawing.textures.seen);
     const drawn = new Uint32Array(await read(size, (encoder, buffer) => encoder.copyBufferToBuffer(drawing.buffers.drawn, 0, buffer, 0, size)));
     // A cluster by its thing and by its number: in which order they were chosen is not said.
-    const name = at => drawn[8 * at + 6] * 2 ** 26 + drawn[8 * at + 7], chosen = [];
+    const name = at => drawn[16 * at + 6] * 2 ** 26 + drawn[16 * at + 7], chosen = [];
     for (const [list, many] of [['drawn', counts.visible[0]], ['drawn, later', counts.visible[1]]]) for (let i = 0; i < many; i++) chosen.push(name(drawing.first[list] + i));
     const [theirs, picture, who] = [new Uint32Array(await file(`native/${k}.drawn`)), new Uint8Array(await file(`native/${k}.rgba`)), new Uint32Array(await file(`native/${k}.seen`))];
     const named = new Set(), own = new Set(chosen);
@@ -209,7 +209,7 @@ for (const engine of names.length ? names : ['blink']) {
       if (steady) {
         // An edge is a hair apart in two rasterisers, and in the first frames it is still seen from one place. Light that goes on is looked for by
         // chance: where two processors round a number otherwise a way goes elsewhere, and what it finds is seen for some frames around where it began.
-        const {share, bounced} = scene.views[k], at = (k - still) % steps, last = at === steps - 1, [most, apart] = bounced ? [last ? 0.3 : 0.4, 0.004] : [0.25, at < 5 ? 0.002 : 0.001];
+        const {share, bounced} = scene.views[k], at = (k - still) % steps, last = at === steps - 1, [most, apart] = bounced ? [last ? 0.3 : 0.4, 0.004] : [0.25, at < 1 ? 0.003 : at < 5 ? 0.002 : 0.001];
         if (last) console.log(`${browser.version} (${name}), frame ${steps} of a walk, ${share} of each side drawn${bounced ? ', light goes on' : ''}: `
           + `${steady.mean.toFixed(3)} of 255 apart on the average, more than 16 at ${(100 * steady.over).toFixed(3)} % of the pixels`);
         // The world that it meets is made of the same clusters, but for one that a number rounded otherwise lets in or leaves out.

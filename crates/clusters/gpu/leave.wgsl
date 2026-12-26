@@ -27,14 +27,12 @@ struct Corner {
   at: Borne,
   agree: f32,
 }
-fn corner_told(it: Drawn, who: u32, first: u32, looks: u32, v: u32) -> Corner {
-  let look = first + v * looks;
-  let agree = f32(select(words[look] >> 22u, words[look + 1u] >> 24u, looks == 2u) & 255u) / 255.0;
+fn corner_told(it: Drawn, who: u32, v: u32) -> Corner {
+  let own = vertex_told(it, v);
   if (hangs(it)) {
-    return Corner(borne(borne_of(who), v), agree);
+    return Corner(borne(borne_of(who), v), own.agree);
   }
-  let place = place_of(it, v);
-  return Corner(Borne(place, place, unfolded(words[look]), vec3<f32>(0.0)), agree);
+  return Corner(Borne(own.place, own.place, unfolded(own.look), vec3<f32>(0.0)), own.agree);
 }
 
 // Numbers that lie as far as can be from those of the tiles beside it (Jimenez 2014).
@@ -59,19 +57,17 @@ fn leave(@builtin(global_invocation_id) id: vec3<u32>) {
     return;
   }
   let it = drawn[who >> 7u];
-  let mesh = mesh_of(things[it.thing].mesh);
   let rows = things[it.thing].now;
   let p = vec2<f32>(pixel) + 0.5;
   let way = way_of(p);
   // The place itself, on the triangle that is seen: from how deep it is, it would be off by as much as a pixel is wide.
-  let looks = select(1u, 2u, mesh.uv_step > 0.0);
-  let first = looks_of(it);
-  let a = corner_told(it, who >> 7u, first, looks, corner_of(it, who & 127u, 0u));
-  let b = corner_told(it, who >> 7u, first, looks, corner_of(it, who & 127u, 1u));
-  let c = corner_told(it, who >> 7u, first, looks, corner_of(it, who & 127u, 2u));
-  let wa = put(rows, a.at.spot * mesh.step);
-  let wb = put(rows, b.at.spot * mesh.step);
-  let wc = put(rows, c.at.spot * mesh.step);
+  let v = corners_of(it, who & 127u);
+  let a = corner_told(it, who >> 7u, v.x);
+  let b = corner_told(it, who >> 7u, v.y);
+  let c = corner_told(it, who >> 7u, v.z);
+  let wa = put(rows, a.at.spot * it.step);
+  let wb = put(rows, b.at.spot * it.step);
+  let wc = put(rows, c.at.spot * it.step);
   let n = cross(wb - wa, wc - wa);
   let face = normalize(n);
   let far = clamp(dot(wa - view.eye, n) / dot(way, n), 0.0, 1e6);
@@ -82,7 +78,7 @@ fn leave(@builtin(global_invocation_id) id: vec3<u32>) {
   let across = across_of(rows);
   let normal = normalize(normalize(across * a.at.out) * a.agree * part.x + normalize(across * b.at.out) * b.agree * part.y
     + normalize(across * c.at.out) * c.agree * part.z + 1e-6 * face);
-  let before = put(things[it.thing].before, (a.at.was * part.x + b.at.was * part.y + c.at.was * part.z) * mesh.step);
+  let before = put(things[it.thing].before, (a.at.was * part.x + b.at.was * part.y + c.at.was * part.z) * it.step);
   let then_ = view.before * vec4<f32>(before, 1.0);
   // How many pixels it has gone since. That a frame was put aside is no way that anything went: at rest it is nothing, to the last bit but
   // a few, and a tile goes on from itself alone.

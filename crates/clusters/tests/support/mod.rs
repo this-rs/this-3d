@@ -280,8 +280,8 @@ pub fn seen(eye: P, focal: f32, sphere: (P, f32), error: f32) -> f32 {
 impl<'a> Read<'a> {
     pub fn new(words: &'a [u32]) -> Self {
         assert_eq!(words[0], u32::from_le_bytes(*b"CLUS"));
+        assert_eq!(words[1], 3);
         // A surface that bends has a box for each of its bones, after all else.
-        assert_eq!(words[1], if words[24] > 0 { 2 } else { 1 });
         assert_eq!(words.len() as u32, words[6] + words[7] + 6 * words[24]);
         Self {
             words,
@@ -329,71 +329,57 @@ impl<'a> Read<'a> {
         self.words[5]
     }
     pub fn cluster(&self, c: u32) -> Drawn {
-        let at = self.words[4] as usize + c as usize * 16;
-        let w = &self.words[at..at + 16];
+        let at = self.words[4] as usize + c as usize * 20;
+        let w = &self.words[at..at + 20];
         let (center, half) = (self.p(at), self.p(at + 4));
         let (triangles, vertices) = ((w[12] & 127) + 1, ((w[12] >> 7) & 127) + 1);
         let bits = [(w[12] >> 14) & 31, (w[12] >> 19) & 31, (w[12] >> 24) & 31];
-        let long = (w[12] >> 29) & 1 == 1;
-        let mut from = (self.words[6] + w[7]) as usize;
-        let mut uv_low = [0; 2];
-        if self.uv_step > 0. {
-            uv_low = [self.words[from] as i32, self.words[from + 1] as i32];
-            from += 2;
-        }
-        let corners = (0..triangles)
-            .map(|t| {
-                [0, 1, 2].map(|k| {
-                    let byte = (3 * t + k) as usize;
-                    (self.words[from + byte / 4] >> (8 * (byte % 4))) & 255
-                })
+        // Two numbers a vertex, or four, or eight where a place takes more than 48 bits; and on a line of four what comes next.
+        let line = |at: usize| at.next_multiple_of(4);
+        let each = match ((w[12] >> 29) & 1, bits.iter().sum::<u32>() > 48) {
+            (0, _) => 2,
+            (_, false) => 4,
+            _ => 8,
+        };
+        let geometry = (self.words[6] + w[7]) as usize;
+        assert_eq!(geometry % 4, 0, "what is read together lies on a line");
+        let mut from = line(geometry + each * vertices as usize);
+        let corners = self.words[from..from + triangles as usize]
+            .iter()
+            .map(|own| {
+                assert_eq!(own >> 24, 0);
+                [0, 8, 16].map(|k| (own >> k) & 255)
             })
             .collect();
-        from += (3 * triangles as usize).div_ceil(4);
-        let many = if long { 2 } else { 1 };
+        from = line(from + triangles as usize);
         // The box was let out a little: its corner is the whole number that is nearest.
         let low = [0, 1, 2].map(|k| ((center[k] - half[k]) / self.step).round());
-        let positions = (0..vertices as usize)
-            .map(|v| {
-                let told = u64::from(self.words[from + many * v])
-                    | if long {
-                        u64::from(self.words[from + many * v + 1]) << 32
-                    } else {
-                        0
-                    };
-                let x = told & ((1 << bits[0]) - 1);
-                let y = (told >> bits[0]) & ((1 << bits[1]) - 1);
-                let z = (told >> (bits[0] + bits[1])) & ((1 << bits[2]) - 1);
-                [
-                    (low[0] + x as f32) * self.step,
-                    (low[1] + y as f32) * self.step,
-                    (low[2] + z as f32) * self.step,
-                ]
-            })
-            .collect();
-        from += many * vertices as usize;
-        let mut skins = Vec::new();
-        if w[12] >> 31 == 1 {
-            for own in self.words[from..from + 3 * vertices as usize]
-                .as_chunks::<3>()
-                .0
-            {
-                let of = [own[0], own[0] >> 16, own[1], own[1] >> 16];
-                skins.push((of.map(|bone| bone as u16), own[2].to_le_bytes()));
-            }
-            from += 3 * vertices as usize;
-        }
-        let many = if self.uv_step > 0. { 2 } else { 1 };
-        let (mut normals, mut lengths, mut uvs) = (Vec::new(), Vec::new(), Vec::new());
-        for v in 0..vertices as usize {
-            let told = u64::from(self.words[from + many * v])
-                | if many == 2 {
-                    u64::from(self.words[from + 2 * v + 1]) << 32
-                } else {
-                    0
-                };
+        let laid = (w[12] >> 30) & 1 == 1;
+        let (mut positions, mut normals, mut lengths) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut uvs, mut ways) = (Vec::new(), Vec::new());
+        for own in self.words[geometry..].chunks(each).take(vertices as usize) {
+            let mut told = u64::from(own[0]) | u64::from(own[1]) << 32;
+            let (look, agree) = if each == 2 {
+                told &= (1 << 34) - 1;
+                (u64::from(own[1] >> 2), own[1] >> 24)
+            } else {
+                told &= (1 << 48) - 1;
+                if each == 8 {
+                    told |= u64::from(own[4]) << 48;
+                    assert_eq!(own[5..], [0; 3]);
+                }
+                (u64::from(own[2]) | u64::from(own[3]) << 32, own[3] >> 24)
+            };
+            let x = told & ((1 << bits[0]) - 1);
+            let y = (told >> bits[0]) & ((1 << bits[1]) - 1);
+            let z = (told >> (bits[0] + bits[1])) & ((1 << bits[2]) - 1);
+            positions.push([
+                (low[0] + x as f32) * self.step,
+                (low[1] + y as f32) * self.step,
+                (low[2] + z as f32) * self.step,
+            ]);
             let back = |c: u64| (c & 2047) as f32 / 1023. - 1.;
-            let (x, y) = (back(told), back(told >> 11));
+            let (x, y) = (back(look), back(look >> 11));
             let z = 1. - x.abs() - y.abs();
             let n = if z >= 0. {
                 [x, y, z]
@@ -401,48 +387,39 @@ impl<'a> Read<'a> {
                 let sign = |v: f32| if v < 0. { -1. } else { 1. };
                 [(1. - y.abs()) * sign(x), (1. - x.abs()) * sign(y), z]
             };
-            let long = dot(n, n).sqrt();
-            normals.push(n.map(|c| c / long));
-            let at = if many == 2 { 56 } else { 22 };
-            lengths.push((told >> at) as u8 as f32 / 255.);
-            if many == 2 {
+            let n = n.map(|c| c / dot(n, n).sqrt());
+            normals.push(n);
+            lengths.push(agree as f32 / 255.);
+            if self.uv_step > 0. {
                 let of = (1 << 17) - 1;
-                let (a, b) = ((told >> 22) & of, (told >> 39) & of);
                 let step = self.uv_step * (1 << ((w[14] >> 21) & 15)) as f32;
                 uvs.push([
-                    (uv_low[0] as f32 + a as f32) * step,
-                    (uv_low[1] as f32 + b as f32) * step,
+                    (w[16] as i32 as f32 + ((look >> 22) & of) as f32) * step,
+                    (w[17] as i32 as f32 + ((look >> 39) & of) as f32) * step,
                 ]);
             }
-        }
-        from += many * vertices as usize;
-        let laid = if (w[12] >> 30) & 1 == 1 {
-            vertices as usize
-        } else {
-            0
-        };
-        let ways = (0..laid)
-            .map(|v| {
-                let n = normals[v];
+            if laid {
                 let side = if n[0].abs() < 0.5 {
                     [0., -n[2], n[1]]
                 } else {
                     [-n[1], n[0], 0.]
                 };
-                let long = dot(side, side).sqrt();
-                let side = side.map(|x| x / long);
-                let told = (self.words[from + v / 2] >> (16 * (v % 2))) & 0xffff;
-                let (sin, cos) = (told as f32 / 65536. * std::f32::consts::TAU).sin_cos();
+                let side = side.map(|x| x / dot(side, side).sqrt());
+                let (sin, cos) =
+                    ((own[1] >> 16) as f32 / 65536. * std::f32::consts::TAU).sin_cos();
                 let over = cross(n, side);
-                [0, 1, 2].map(|k| side[k] * cos + over[k] * sin)
-            })
-            .collect();
-        from += laid.div_ceil(2);
-        let mut bones = Vec::new();
+                ways.push([0, 1, 2].map(|k| side[k] * cos + over[k] * sin));
+            }
+        }
+        let (mut skins, mut bones) = (Vec::new(), Vec::new());
         if w[12] >> 31 == 1 {
-            for k in 0..(self.words[from] & 0xffff) as usize {
-                let at = from + 1 + 7 * k;
-                bones.push((self.words[at], self.p(at + 1), self.p(at + 4)));
+            for own in self.words[from..].chunks(4).take(vertices as usize) {
+                let of = [own[0], own[0] >> 16, own[1], own[1] >> 16];
+                skins.push((of.map(|bone| bone as u16), own[2].to_le_bytes()));
+            }
+            from += 4 * vertices as usize;
+            for at in (from..).step_by(8).take((w[18] & 0xffff) as usize) {
+                bones.push((self.words[at + 3], self.p(at), self.p(at + 4)));
             }
         }
         let byte = |k: u32| ((w[13] >> k) & 255) as u8 as i8 as f32 / 127.;
@@ -480,7 +457,7 @@ impl<'a> Read<'a> {
                                 out[c as usize].replace((child.sphere, child.far, child.lit));
                             assert!(told.is_none(), "a cluster that is in two leaves");
                             // The cluster names the leaf too.
-                            let leaf = self.words[self.words[4] as usize + c as usize * 16 + 15];
+                            let leaf = self.words[self.words[4] as usize + c as usize * 20 + 15];
                             let at = (self.words[2] + leaf) as usize;
                             assert_eq!(self.off(at + 3), (child.far, child.lit));
                             assert_eq!(self.words[at + 7] & ((1 << 27) - 1), first);
@@ -510,7 +487,7 @@ impl<'a> Read<'a> {
                     match child.what {
                         Err(node) => next.push(node),
                         Ok((first, many)) => out.extend((first..first + many).filter(|&c| {
-                            let at = self.words[4] as usize + c as usize * 16;
+                            let at = self.words[4] as usize + c as usize * 20;
                             let (far, lit) = self.off(at + 3);
                             seen(eye, focal, (self.p(at + 8), self.f(at + 11)), far.max(lit)) <= 1.
                         })),

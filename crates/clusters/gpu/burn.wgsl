@@ -12,8 +12,8 @@ struct Count {
 struct Cast {
   low: vec3<f32>,
   how: u32,
+  at: u32,
   corners: u32,
-  places: u32,
   page: u32,
   kind: u32,
   front: mat3x4<f32>,
@@ -98,7 +98,8 @@ fn cut_off(a: vec3<f32>, b: vec3<f32>) -> vec3<f32> {
 // A triangle, or, where a part of it is too near to a lamp, one of the two that the rest of it is made of.
 fn patch_of(own: Drawn, kind: u32, t: u32, half: u32) -> Patch {
   var it: Patch;
-  var p = array<vec3<f32>, 3>(spots[corner_of(own, t, 0u)], spots[corner_of(own, t, 1u)], spots[corner_of(own, t, 2u)]);
+  let v = corners_of(own, t);
+  var p = array<vec3<f32>, 3>(spots[v.x], spots[v.y], spots[v.z]);
   if ((kind & 2u) == 0u) {
     it.a = p[0];
     it.b = p[1];
@@ -227,7 +228,8 @@ fn is_cut(own: Drawn, kind: u32, t: u32) -> bool {
   if ((kind & 2u) == 0u) {
     return false;
   }
-  return u32(spots[corner_of(own, t, 0u)].z < TOO_NEAR) + u32(spots[corner_of(own, t, 1u)].z < TOO_NEAR) + u32(spots[corner_of(own, t, 2u)].z < TOO_NEAR) == 1u;
+  let v = corners_of(own, t);
+  return u32(spots[v.x].z < TOO_NEAR) + u32(spots[v.y].z < TOO_NEAR) + u32(spots[v.z].z < TOO_NEAR) == 1u;
 }
 
 @compute @workgroup_size(64)
@@ -235,7 +237,7 @@ fn burn(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
   let index = group.y * 64u + group.x;
   let there = index < min(now.many, now.room);
   let cast_ = casts[now.first + select(0u, index, there)];
-  let own = Drawn(cast_.low, cast_.how, cast_.corners, cast_.places, cast_.kind >> 2u, 0u);
+  let own = Drawn(cast_.low, cast_.how, cast_.at, cast_.corners, cast_.kind >> 2u, 0u, 0.0, 0.0, vec2<i32>(0), 0.0, 0u, 0u, 0u);
   if (there) {
     for (var v = local; v < vertices_of(own.how); v += 64u) {
       spots[v] = vec4<f32>(carried(own, v), 1.0) * cast_.front;

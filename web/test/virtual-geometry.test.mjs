@@ -9,8 +9,8 @@ import {written} from '../scripts/virtual-geometry-frame.mjs';
 
 /** The smallest file: a node, a cluster and a word of geometry, by the numbers of docs/virtual-geometry.md. */
 function file(change = () => {}) {
-  const words = new Uint32Array(32 + 96 + 16 + 1), numbers = new Float32Array(words.buffer);
-  words.set([0x53554c43, 1, 32, 1, 128, 1, 144, 1], 0);
+  const words = new Uint32Array(32 + 96 + 20 + 1), numbers = new Float32Array(words.buffer);
+  words.set([0x53554c43, 3, 32, 1, 128, 1, 148, 1], 0);
   numbers.set([1 / 64, 0, 0], 8);
   words.set([1, 1, 1, 1, 1], 11);
   numbers.set([1, 2, 3, 4, 1, 2, 3], 16);
@@ -55,12 +55,12 @@ test('a view shows what a camera of Three shows, and more finely what is nearer'
 
 test('a file that is none, is cut short or is of another edition is refused by its name', () => {
   const told = readClusters(file().buffer);
-  assert.deepEqual({...told, words: null}, {words: null, triangles: 1, clusters: 1, levels: 1, depth: 1, bytes: 580, materials: 1, closed: false, center: [1, 2, 3], radius: 4, half: [1, 2, 3],
+  assert.deepEqual({...told, words: null}, {words: null, triangles: 1, clusters: 1, levels: 1, depth: 1, bytes: 596, materials: 1, closed: false, center: [1, 2, 3], radius: 4, half: [1, 2, 3],
     bones: 0, boxes: new Float32Array(0), step: 1 / 64});
   assert.equal(readClusters(new Uint8Array(file().buffer)).clusters, 1);
   for (const [why, broken] of [
     [/no file of clusters/, new ArrayBuffer(16)], [/no file of clusters/, new Uint8Array(581)], [/no file of clusters/, file(w => { w[0] = 0x46546c67; })],
-    [/edition 7, and up to edition 2 is read/, file(w => { w[1] = 7; })], [/not as long as it says/, file(w => { w[1] = 2; w[24] = 1; w[25] = w.length; })], [/not as long as it says/, file().subarray(0, 140)], [/not as long as it says/, file(w => { w[5] = 2; })],
+    [/edition 7, and edition 3 is read/, file(w => { w[1] = 7; })], [/not as long as it says/, file(w => { w[24] = 1; w[25] = w.length; })], [/not as long as it says/, file().subarray(0, 140)], [/not as long as it says/, file(w => { w[5] = 2; })],
     [/not as long as it says/, file(w => { w[6] = 100; })], [/nothing in it/, file(w => { w[11] = 0; })], [/40 steps deep/, file(w => { w[11] = 40; })],
     [/not numbers/, file((w, n) => { n[8] = 0; })], [/not numbers/, file((w, n) => { n[19] = NaN; })], [/not numbers/, file((w, n) => { n[21] = Infinity; })],
   ]) {
@@ -451,7 +451,7 @@ test('the bones of what bends are told behind all things, with where they were i
     const encoder = {beginRenderPass: pass, beginComputePass: pass, copyBufferToBuffer() {}};
     // Three bones, the last of which carries nothing. A step of its grid is 1/64 of a metre.
     const boxes = [1, 0, 0, 0.5, 0.25, 0.25, 2, 0, 0, 0.5, 0.125, 0.125, 0, 0, 0, -1, -1, -1], step = 1 / 64;
-    const bent = file((words, numbers) => { words[1] = 2; words[24] = 3; words[25] = words.length; }), whole = new Uint32Array(bent.length + boxes.length);
+    const bent = file((words, numbers) => { words[24] = 3; words[25] = words.length; }), whole = new Uint32Array(bent.length + boxes.length);
     whole.set(bent);
     new Float32Array(whole.buffer).set(boxes, bent.length);
     assert.deepEqual([readClusters(whole).bones, [...readClusters(whole).boxes]], [3, boxes]);

@@ -9,11 +9,11 @@
 fn front_four(at: u32) -> vec4<u32> {
   return fronts[at];
 }
-fn spot_told(it: Drawn, who: u32, v: u32) -> vec3<f32> {
+fn spot_told(it: Drawn, who: u32, v: u32, corner: Vertex) -> vec3<f32> {
   if (hangs(it)) {
     return bitcast<vec3<f32>>(front_four(borne_of(who) + 2u * v).xyz);
   }
-  return place_of(it, v);
+  return corner.place;
 }
 
 fn shares_of(a: vec3<f32>, b: vec3<f32>, c: vec3<f32>, at: vec2<f32>) -> vec3<f32> {
@@ -42,20 +42,22 @@ fn asked_by(pixel: vec2<u32>) {
     return;
   }
   let it = drawn[who >> 7u];
-  let mesh = mesh_of(things[it.thing].mesh);
-  let matter = matters[things[it.thing].matter + (words[mesh.clusters + 16u * it.cluster + 14u] & 0xffffu)];
-  if (!is_dressed(matter.sides) || !(mesh.uv_step > 0.0)) {
+  let matter = matters[it.matter];
+  if (!is_dressed(matter.sides) || !(it.uv_step > 0.0)) {
     return;
   }
-  let v = vec3<u32>(corner_of(it, who & 127u, 0u), corner_of(it, who & 127u, 1u), corner_of(it, who & 127u, 2u));
+  let v = corners_of(it, who & 127u);
+  let own_a = vertex_told(it, v.x);
+  let own_b = vertex_told(it, v.y);
+  let own_c = vertex_told(it, v.z);
   let rows = things[it.thing].now;
-  let a = on_screen(put(rows, spot_told(it, who >> 7u, v.x) * mesh.step));
-  let b = on_screen(put(rows, spot_told(it, who >> 7u, v.y) * mesh.step));
-  let c = on_screen(put(rows, spot_told(it, who >> 7u, v.z) * mesh.step));
+  let a = on_screen(put(rows, spot_told(it, who >> 7u, v.x, own_a) * it.step));
+  let b = on_screen(put(rows, spot_told(it, who >> 7u, v.y, own_b) * it.step));
+  let c = on_screen(put(rows, spot_told(it, who >> 7u, v.z, own_c) * it.step));
   let step = 2.0 / vec2<f32>(view.size);
   let at = (vec2<f32>(pixel) + 0.5) * vec2<f32>(step.x, -step.y) + vec2<f32>(-1.0, 1.0);
   let beside = beside_pixel(pixel);
-  let laid = laid_at(mat3x2<f32>(corner_laid(it, mesh, v.x), corner_laid(it, mesh, v.y), corner_laid(it, mesh, v.z)),
+  let laid = laid_at(mat3x2<f32>(corner_laid(it, own_a), corner_laid(it, own_b), corner_laid(it, own_c)),
     shares_of(a, b, c, at), shares_of(a, b, c, at + vec2<f32>(beside.x, 0.0)), shares_of(a, b, c, at + vec2<f32>(0.0, beside.y)));
   let sides = sides_of(matter.sides);
   let level = level_wanted(sides, laid.right, laid.down);

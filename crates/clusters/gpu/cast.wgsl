@@ -35,8 +35,8 @@ struct Book {
 struct Cast {
   low: vec3<f32>,
   how: u32,
+  at: u32,
   corners: u32,
-  places: u32,
   page: u32,
   kind: u32,
   front: mat3x4<f32>,
@@ -159,14 +159,14 @@ fn look_into(item: vec2<u32>, child: u32, alone: bool) {
   let mesh = mesh_of(things[thing].mesh);
   let at = mesh.nodes + (item.y * 8u + child) * 12u;
   // Where a cluster is chosen is said in one place only, further down: here a little more than that is let through.
-  if (!shows(viewer, thing, at + 8u, off_by(mesh.step, words[at + 3u]) * 1.0001)) {
+  if (!shows(viewer, thing, at + 8u, off_by(mesh.step, word(at + 3u)) * 1.0001)) {
     return;
   }
   // Where a part of what bends is, only its clusters say.
   if (things[thing].bones == 0u && !is_lit(viewer, thing, triple(at), triple(at + 4u))) {
     return;
   }
-  let what = words[at + 7u];
+  let what = word(at + 7u);
   if ((what >> 31u) == 1u) {
     take_all(item.x, what);
   } else {
@@ -214,13 +214,13 @@ fn choose_cast(@builtin(global_invocation_id) id: vec3<u32>) {
   let viewer = viewer_of(item.x >> VIEWS);
   let thing = item.x & THING;
   let mesh = mesh_of(things[thing].mesh);
-  let at = mesh.clusters + 16u * item.y;
-  let leaf = mesh.nodes + words[at + 15u];
-  if (shows(viewer, thing, at + 8u, off_by(mesh.step, words[at + 3u])) || !shows(viewer, thing, leaf + 8u, off_by(mesh.step, words[leaf + 3u]))) {
+  let at = cluster_at(mesh, item.y);
+  let leaf = mesh.nodes + word(at + 15u);
+  if (shows(viewer, thing, at + 8u, off_by(mesh.step, word(at + 3u))) || !shows(viewer, thing, leaf + 8u, off_by(mesh.step, word(leaf + 3u)))) {
     return;
   }
   let rows = things[thing].now;
-  let cone = unpack4x8snorm(words[at + 13u]);
+  let cone = unpack4x8snorm(word(at + 13u));
   // Of what has an inside, the side that the light does not see is behind the one that it does.
   if (mesh.closed && cone.w < 1.0) {
     let axis = normalize(turned(rows, cone.xyz));
@@ -268,7 +268,7 @@ fn choose_cast(@builtin(global_invocation_id) id: vec3<u32>) {
         }
         let own_page = (there & 0xffffu) - 1u;
         let on = select(own_page, PARTED_ONE | (((there >> 16u) - 1u) << 13u) | own_page, moves(thing));
-        casts[next.first + to] = Cast(own.low, own.how, own.corners, own.places, on, kind, moved);
+        casts[next.first + to] = Cast(own.low, own.how, own.at, own.corners, on, kind, moved);
         if (to % CLUSTERS == 0u) {
           atomicAdd(&next.y, 1u);
         }
