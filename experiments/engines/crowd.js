@@ -1,7 +1,7 @@
 // A hundred figures of 50,000 triangles that hang on nineteen bones, each of them walking at a moment of its own, in every engine. This one chooses
 // by itself what it draws of each; the others are given whole meshes of it from fine to coarse, and for each frame which of them stands for
 // each figure: the coarsest that is no more than a pixel off. Where the bones are comes from one table for all: none has to work it out.
-import {aside, sorted} from './support.js';
+import {aside, gauge, sorted} from './support.js';
 
 const next = () => new Promise(requestAnimationFrame), unit = a => a.map(x => x / Math.hypot(...a));
 export const lights = {sun: unit([0.5, 0.62, 0.6]), sunlight: [2.6, 2.4, 2.1], above: [0.5, 0.6, 0.8], below: [0.25, 0.22, 0.18]};
@@ -123,8 +123,11 @@ export async function measureCrowd({engine, webgpu, folder, width, height, many 
     }
     return told;
   }
+  const paces = [], pace = async () => { if (shown) paces.push(await gauge()); };
+  await pace();
   for (let round = 0; round < rounds; round++) for (const [name, count] of [['all', many], ['none', 0]]) times[name].push(await took(count, through));
+  await pace();
   const middle = list => sorted(list)[list.length >> 1], short = x => Number(x.toFixed(2));
-  return {name: own.name, shadow, many, perSecond: Math.round(1000 * gaps.length / gaps.reduce((a, b) => a + b, 0)), main: short(middle(main)), main95: short(sorted(main)[Math.floor(0.95 * main.length)]),
+  return {name: own.name, shadow, many, pace: paces.length ? Math.max(...paces) : null, perSecond: Math.round(1000 * gaps.length / gaps.reduce((a, b) => a + b, 0)), main: short(middle(main)), main95: short(sorted(main)[Math.floor(0.95 * main.length)]),
     all: short(middle(times.all)), none: short(middle(times.none)), more: short(middle(times.all) - middle(times.none)), triangles};
 }
