@@ -40,13 +40,13 @@ fn look(clip: mat4x4<f32>, rows: mat3x4<f32>, center: vec3<f32>, half: vec3<f32>
   if (!behind || close > 0u) {
     return IN;
   }
-  // The pixels that it can touch, and the level where they are five boxes by five at the most: with less, what is looked at around it is so much
+  // The pixels that it can touch, and the level where they are nine boxes by nine at the most: with fewer, what is looked at around it is so much
   // more than itself that hardly anything is ever found hidden behind something that is not far in front of it.
   let size = vec2<f32>(view.size);
   let a = vec2<u32>(clamp((vec2<f32>(low.x, -high.y) * 0.5 + 0.5) * size, vec2<f32>(0.0), size - 1.0));
   let b = vec2<u32>(clamp((vec2<f32>(high.x, -low.y) * 0.5 + 0.5) * size, vec2<f32>(0.0), size - 1.0));
   let span = max(b.x - a.x, b.y - a.y);
-  let level = clamp(32u - countLeadingZeros(span), 3u, 12u) - 2u;
+  let level = clamp(32u - countLeadingZeros(span), 4u, 13u) - 3u;
   var start = 0u;
   var wide = (view.size + 1u) / 2u;
   for (var k = 1u; k < level; k++) {

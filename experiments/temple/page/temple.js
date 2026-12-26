@@ -264,9 +264,19 @@ async function measured({device, format, drawing, matters}) {
   device.addEventListener('uncapturederror', ({error}) => { globalThis.templeSays?.({error: error.message.slice(0, 900)}); });
   const out = {sizes: [], pictures: []}, target = (width, height) => device.createTexture({size: [width, height], format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC});
   const from = (k, t) => { const [x, z] = onTheWay(k, t, [0, 2]), to = onTheWay(k, t, [2, 5]); return {eye: [x, heightAt(x, z) + 1.68, z], at: to}; };
-  const draw = (own, view, width, height, more) => { const encoder = device.createCommandEncoder(); drawing.draw(encoder, {...lightOf(more.hour), ...virtualView({...view, fov: fovOf(width, height), near: 0.05}, width, height), show: more.show ?? 0, cut: !!more.cut}, own.createView()); device.queue.submit([encoder.finish()]); };
+  const draw = (own, view, width, height, more) => { const encoder = device.createCommandEncoder(); drawing.draw(encoder, {...lightOf(more.hour), ...more.hard && {sun: [...HOURS[more.hour].sun, 0]}, ...virtualView({...view, fov: fovOf(width, height), near: 0.05}, width, height), show: more.show ?? 0, cut: !!more.cut}, own.createView()); device.queue.submit([encoder.finish()]); };
   const done = () => device.queue.onSubmittedWorkDone();
-  const {sizes, places, frames, hours, parts = []} = globalThis.templeAsks;
+  const {sizes, places, frames, hours, parts = [], trials = []} = globalThis.templeAsks;
+  for (const {size: [width, height], share, hour: name, place, hard, calm = 90, many = 40} of trials) {
+    drawing.resize(width, height, share);
+    const own = target(width, height), all = [];
+    drawing.make(matters(HOURS[name].lamps)); drawing.shine(lampsOf(name));
+    for (let n = 0; n < calm; n++) { draw(own, from(place, 0), width, height, {hour: name, hard, cut: n === 0}); await done(); }
+    for (let round = 0; round < 4; round++) all.push((await time(() => draw(own, from(place, 0), width, height, {hour: name, hard}), many)).ms);
+    await globalThis.templeSays?.({tried: location.search, all, size: `${width}x${height}`, hour: name, place, hard});
+    own.destroy();
+  }
+  if (trials.length) return out;
   // One pass more each time: what it takes is what is between.
   for (const {size: [width, height], share, hour: name, place} of parts) {
     drawing.resize(width, height, share);

@@ -17,21 +17,22 @@ const server = createServer(async (req, res) => {
   try { const {size} = statSync(file); res.writeHead(200, {'content-type': kinds[extname(file)] ?? 'application/octet-stream', 'content-length': size}); createReadStream(file).pipe(res); } catch { res.writeHead(404); res.end(); }
 });
 await new Promise(ok => server.listen(0, '127.0.0.1', ok));
-const browser = await openEngine('blink', {gpu: true, width: 900, height: 700}), address = `http://127.0.0.1:${server.address().port}/`;
+const browser = await openEngine('blink', process.env.TINY ? {headless: true, width: 900, height: 700} : {gpu: true, width: 900, height: 700}), address = `http://127.0.0.1:${server.address().port}/`;
 if (more.includes('--tries')) {
-  const at = (hour, more = {}) => ({size: [1920, 1080], share: 1, hour, place: 4, ...more}), one = async (essai, tries) => {
-    const own = await openEngine('blink', {gpu: true, width: 900, height: 700});
+  const tiny = process.env.TINY, at = (hour, more = {}) => ({size: tiny ? [160, 90] : [1920, 1080], share: 1, hour, place: 4, ...tiny && {calm: 2, many: 1}, ...more}), one = async (essai, trials) => {
+    const own = await openEngine('blink', tiny ? {headless: true, args: ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader'], width: 900, height: 700} : {gpu: true, width: 900, height: 700});
     try {
-      await own.goto(address + `index.html${essai ? '?essai=' + essai : ''}#mesure`);
+      await own.goto(address + `index.html${essai ? '?essai=' + essai : ''}#mesure${tiny ? '-petit' : ''}`);
       const said = await Promise.race([own.evaluate(async asks => {
         globalThis.templeAsks = asks;
         globalThis.templeSays = line => fetch('/says', {method: 'POST', body: 'TEMPLE ' + JSON.stringify(line)});
         try { await globalThis.temple; return 'done'; } catch (error) { return String(error?.stack ?? error); }
-      }, {tries}), new Promise(ok => setTimeout(ok, 180_000, 'late'))]);
+      }, {trials}), new Promise(ok => setTimeout(ok, 180_000, 'late'))]);
       if (said !== 'done') console.log('TEMPLE', essai, said);
     } finally { await own.close().catch(() => {}); }
   };
   await browser.close();
+  if (tiny) { await one('', [at('day'), at('day', {hard: true})]); await one('nosun+noaround', [at('day')]); await one('nolook', [at('night')]); server.close(); process.exit(0); }
   for (let round = 0; round < 2; round++) {
     for (const essai of ['', 'first', 'corners', 'early', 'nopict', 'nosun', 'nostir', 'noaround', 'nosun+noaround', 'nopict+nosun+noaround', '']) await one(essai, [at('day'), ...essai ? [] : [at('day', {hard: true})]]);
     for (const essai of ['', 'nolamps', 'noloop', 'nolook', 'noaround', 'nolamps+noaround', '']) await one(essai, [at('night')]);
