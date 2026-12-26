@@ -167,6 +167,8 @@ What moves, and what did in the last thirty frames, has its shadow apart from th
 only what moves is drawn again, on a page of its own for each that it is over or was (`rooms.moving`), and laid over that one where it is and where it was a frame
 ago, in squares of 16 texels: of the two, whatever is higher. So a figure that walks among a hundred million triangles has only its own drawn again. What stands is drawn again
 where something begins to move, once without it, and where it has come to rest, once with it.
+A frame that is cut short, for whoever measures what its passes take (`only`), comes to no shadow: what has moved meanwhile, things and lamps, is left to the
+next whole frame to see.
 
 **The lamps**. The view is cut in 16 × 9 × 24 parts, that get longer the further they are, and each has a bit
 for each lamp that may light something in it: a pixel only looks at those of its own part. Around a

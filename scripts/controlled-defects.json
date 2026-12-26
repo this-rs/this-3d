@@ -28863,7 +28863,7 @@
    "issue": 407,
    "why": "A page looks for what moves in every frame, however long ago the last did.",
    "file": "web/src/virtual-geometry.js",
-   "find": "    calm = moved ? 0 : calm + 1;",
+   "find": "    calm = moved ? 0 : calm + Number(full);",
    "replace": "    calm = moved ? 0 : Math.min(calm + 1, 9);",
    "tests": [
     "test/virtual-geometry.test.mjs"
@@ -28962,6 +28962,92 @@
    ],
    "fails": [
     "what_goes_by_leaves_the_shadow_of_what_stands_alone"
+   ]
+  },
+  {
+   "id": "part-frame-counts-as-whole",
+   "issue": 407,
+   "why": "A frame that is cut short lets what has moved come to rest before any shadow has seen it move.",
+   "file": "crates/clusters-gpu/src/lib.rs",
+   "find": "let full = self.until >= list(&self.frame[\"passes\"]).len();",
+   "replace": "let full = true;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_moved_while_frames_were_cut_short_casts_its_shadow_where_it_is_now"
+   ],
+   "fails": [
+    "what_moved_while_frames_were_cut_short_casts_its_shadow_where_it_is_now"
+   ]
+  },
+  {
+   "id": "part-frame-forgets-lamps",
+   "issue": 407,
+   "why": "A frame that is cut short takes the lamps it was told of for those that the shadows have seen.",
+   "file": "crates/clusters-gpu/src/lib.rs",
+   "find": "if full {\n            if self.turned",
+   "replace": "if true {\n            if self.turned",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_moved_while_frames_were_cut_short_casts_its_shadow_where_it_is_now"
+   ],
+   "fails": [
+    "what_moved_while_frames_were_cut_short_casts_its_shadow_where_it_is_now"
+   ]
+  },
+  {
+   "id": "part-frame-forgets-that-all-is-another",
+   "issue": 407,
+   "why": "A frame that is cut short takes what is all another than before for seen, and the pages of before stay.",
+   "file": "crates/clusters-gpu/src/lib.rs",
+   "find": "if full {\n            self.fresh = false;",
+   "replace": "if true {\n            self.fresh = false;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_moved_while_frames_were_cut_short_casts_its_shadow_where_it_is_now"
+   ],
+   "fails": [
+    "what_moved_while_frames_were_cut_short_casts_its_shadow_where_it_is_now"
+   ]
+  },
+  {
+   "id": "part-frame-counts-as-whole-in-a-page",
+   "issue": 407,
+   "why": "In a page, a frame that is cut short lets what has moved come to rest before any shadow has seen it move.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "const full = until >= frame.passes.length;",
+   "replace": "const full = true;",
+   "command": [
+    "node",
+    "scripts/virtual-geometry-browser.mjs",
+    "blink",
+    "--few"
+   ],
+   "fails": [
+    "the same triangle has another light"
    ]
   }
  ]

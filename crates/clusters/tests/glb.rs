@@ -252,6 +252,9 @@ fn a_part_without_normals_takes_its_own_beside_one_that_has_them() {
     // Each of its two triangles by itself.
     assert_eq!(read.normals[4..], [[0., 0., 1.]; 6]);
     assert_eq!(read.triangles[2..], [[4, 5, 6], [7, 8, 9]]);
+    // And where what has no normals is to be round, it is given those of its own surface: none is left in the dark.
+    let round = read_smooth(&file.bytes()).expect("a surface");
+    assert_eq!(round.normals, [[0., 0., 1.]; 8]);
 }
 
 /// Two triangles that meet at an edge, and a file that does not say how to light them.
