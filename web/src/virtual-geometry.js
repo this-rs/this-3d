@@ -147,7 +147,8 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
   });
   // Textures are a third as long where the device reads them in blocks.
   const pressed = device.features?.has('texture-compression-bc') === true, how = pressed ? 'pressed' : 'plain';
-  const held = {nodes: 1 << 16, clusters: 1 << 18, visible: 1 << 16, triangles: 1 << 21, pages: 1 << 10, casts: 1 << 17, lamps: 256, near: 0, leaves: pictures ? pressed ? 1470 : 490 : 0, ...rooms};
+  const held = {nodes: 1 << 16, clusters: 1 << 18, visible: 1 << 16, triangles: 1 << 21, pages: 1 << 10, moving: 768, casts: 1 << 17, lamps: 256, near: 0, borne: 1 << 20, leaves: pictures ? pressed ? 1470 : 490 : 0, ...rooms};
+  if (!files.some(({bones}) => bones > 0)) held.borne = 0;
   // A word has a bit for each of thirty-two lamps, and a pair of numbers has so many bits to say which lamp it is of.
   held.lamps = Math.ceil(held.lamps / 32) * 32;
   if (held.lamps > MOST_LAMPS) throw new TypeError(`Virtual geometry: there is no room for more than ${MOST_LAMPS} lamps`);
@@ -221,7 +222,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
     usage: GPUTextureUsage.TEXTURE_BINDING | (of ? GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC : GPUTextureUsage.STORAGE_BINDING)})]));
   // What this drawing may have of what takes its time in a program wherever that is told of, whether there is any of it or not; and the sorts of
   // pixels that there may be by it, each as the bits of what they have.
-  const knows = {PICTURES: held.leaves > 0, BENDS: files.some(({bones}) => bones > 0)};
+  const knows = {PICTURES: held.leaves > 0, BENDS: held.borne > 0};
   const sorts = Array.from({length: 2 ** frame.sorts.of.length}, (_, k) => k).filter(k => frame.sorts.of.every((what, bit) => !(k >> bit & 1) || knows[what]));
   held.sorts = sorts.length > 1 ? sorts.length : 0;
   // What there is no room for is never carried out.
@@ -255,6 +256,8 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
   let until = Infinity;
   // What stands there as the device has it, whether any of it moves, whether a frame has been drawn of it, and whether it is all another than before.
   let stood = null, moved = false, drawn = false, anew = true;
+  // For how many frames nothing has moved.
+  let calm = Infinity;
   // Where the bones of each thing that bends are told.
   let bent = [];
   // The world as light meets it on its way from one surface to another: where the eye was when it was last told, how large something looked
@@ -370,7 +373,8 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
       buffers.things?.destroy();
       buffers.things = buffer('things', data.byteLength);
       buffers.fronts?.destroy();
-      buffers.fronts = buffer('fronts', FRONT * Math.max(1, many));
+      // And behind them what bones carry, of all that is drawn: where the vertices of each cluster begin, and where each of them is and was.
+      buffers.fronts = buffer('fronts', FRONT * Math.max(1, many) + (held.borne ? 16 * Math.ceil(buffers.drawn.size / DRAWN / 4) + 32 * held.borne : 0));
       shared = groups = null;
     }
     device.queue.writeBuffer(buffers.things, 0, data);
@@ -492,6 +496,15 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
     whole.set([...tiles, tile, count], 92);
     device.queue.writeBuffer(buffers.view, 0, uniform);
     if (moved && drawn) settle();
+    // What moves or did of late has its shadow apart from that of what stands: in one frame more, to see that nothing does.
+    calm = moved ? 0 : calm + 1;
+    const restless = calm < frame.rest + 2;
+    if (restless && buffers.aside.size < 1 << 16) {
+      const {words: long, head} = frame.buffers.aside;
+      buffers.aside.destroy();
+      buffers.aside = buffer('aside', 4 * (head + long * held.moving));
+      groups = null;
+    }
     if (seen !== shining) seen = shining;
     else if (turned) {
       // Those that stood elsewhere in the last frame stand still now.
@@ -512,7 +525,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
     // The shadow of each lamp is looked for at each pixel where no frame came before that knew of what this one shows: later ones look for one of
     // them.
     const byEach = (whole[40] & 368) !== 96;
-    const when = {lamps: lamps > 0, each: lamps > 0 && byEach, one: lamps > 0 && !byEach, moved, all: !fewer(), fewer: fewer(), bounced: view.bounced === true, near: told?.begins === true, unfold: told !== null, dressed: gallery !== null, tried: lamps > 0 && view.steady === true, sorted: held.sorts > 0 && !(whole[41] > 0)};
+    const when = {lamps: lamps > 0, each: lamps > 0 && byEach, one: lamps > 0 && !byEach, restless, all: !fewer(), fewer: fewer(), bounced: view.bounced === true, near: told?.begins === true, unfold: told !== null, dressed: gallery !== null, tried: lamps > 0 && view.steady === true, sorted: held.sorts > 0 && !(whole[41] > 0)};
     // Of a program that was also made without what this frame has nothing of, that one.
     const has = {LAMPS: lamps > 0, EACH: byEach, SHOWS: whole[41] > 0};
     const without = list => list.find(({without}) => !without.some(what => has[what]))?.pipeline, pipelineOf = name => without(programs[name].fewer) ?? programs[name].pipeline;
@@ -603,7 +616,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
     return {nodes: sum('even', 3) + sum('odd', 3), clusters: sum('clusters', 3) + sum('later clusters', 3),
       late: {nodes: sum('later nodes', 3), clusters: sum('later clusters', 3)},
       visible: [slot('chosen', 0)[3], slot('chosen', 1)[3]], triangles: [slot('drawing', 0)[0] / 3, slot('drawing', 1)[0] / 3],
-      shadow: {pages: Math.min(sum('fresh pages', 3), held.pages), clusters: sum('casting', 3), waiting: sum('fresh pages', 7), coarser: {sun: (slot('fresh pages', 0)[6] & 0xffff) / 256, lamps: (slot('fresh pages', 0)[6] >>> 16) / 256}}, near: sum('lumps', 3),
+      shadow: {pages: Math.min(sum('fresh pages', 3), held.pages) + slot('parted pages', 0)[1], clusters: sum('casting', 3), waiting: sum('fresh pages', 7), coarser: {sun: (slot('fresh pages', 0)[6] & 0xffff) / 256, lamps: (slot('fresh pages', 0)[6] >>> 16) / 256}}, near: sum('lumps', 3),
       pictures: gallery?.told() ?? {hanging: 0, waiting: 0, lacking: 0, coarser: 1}, short: [...short].sort()};
   }
 

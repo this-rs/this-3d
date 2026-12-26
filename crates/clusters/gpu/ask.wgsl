@@ -5,6 +5,16 @@
 @group(1) @binding(1) var seen: texture_2d<u32>;
 @group(1) @binding(2) var<storage, read> matters: array<Matter>;
 @group(1) @binding(3) var<storage, read_write> asked: array<atomic<u32>>;
+@group(1) @binding(4) var<storage, read> fronts: array<vec4<u32>>;
+fn front_four(at: u32) -> vec4<u32> {
+  return fronts[at];
+}
+fn spot_told(it: Drawn, who: u32, v: u32) -> vec3<f32> {
+  if (hangs(it)) {
+    return bitcast<vec3<f32>>(front_four(borne_of(who) + 2u * v).xyz);
+  }
+  return place_of(it, v);
+}
 
 fn shares_of(a: vec3<f32>, b: vec3<f32>, c: vec3<f32>, at: vec2<f32>) -> vec3<f32> {
   let p = a.xy - at * a.z;
@@ -39,9 +49,9 @@ fn asked_by(pixel: vec2<u32>) {
   }
   let v = vec3<u32>(corner_of(it, who & 127u, 0u), corner_of(it, who & 127u, 1u), corner_of(it, who & 127u, 2u));
   let rows = things[it.thing].now;
-  let a = on_screen(put(rows, carried(it, v.x) * mesh.step));
-  let b = on_screen(put(rows, carried(it, v.y) * mesh.step));
-  let c = on_screen(put(rows, carried(it, v.z) * mesh.step));
+  let a = on_screen(put(rows, spot_told(it, who >> 7u, v.x) * mesh.step));
+  let b = on_screen(put(rows, spot_told(it, who >> 7u, v.y) * mesh.step));
+  let c = on_screen(put(rows, spot_told(it, who >> 7u, v.z) * mesh.step));
   let step = 2.0 / vec2<f32>(view.size);
   let at = (vec2<f32>(pixel) + 0.5) * vec2<f32>(step.x, -step.y) + vec2<f32>(-1.0, 1.0);
   let beside = beside_pixel(pixel);

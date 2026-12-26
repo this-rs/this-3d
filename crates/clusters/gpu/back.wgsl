@@ -22,7 +22,7 @@ struct Book {
   asked: array<atomic<u32>, 1536>,
 }
 @group(1) @binding(1) var<storage, read_write> book: Book;
-@group(1) @binding(2) var<storage, read> atlas: array<u32>;
+@group(1) @binding(2) var sheet: texture_2d<u32>;
 @group(1) @binding(3) var<storage, read_write> lamps: array<atomic<u32>>;
 fn lamp_word(at: u32) -> u32 {
   return atomicLoad(&lamps[at]);
@@ -95,12 +95,12 @@ fn sun_on(p: vec3<f32>, face: vec3<f32>, foot: f32, rough: f32) -> f32 {
     if (level == first) {
       atomicOr(&book.asked[word_of(level, vec2<u32>(page))], bit_of(vec2<u32>(page)));
     }
-    let held = book.held[entry_of(level, vec2<u32>(page))];
+    let held = book.held[entry_of(level, vec2<u32>(page))] & 0xffffu;
     if (held == 0u) {
       continue;
     }
     let place = vec2<u32>(at - whole * f32(OWN) + f32(RIM));
-    let high = high_of(atlas[(held - 1u) * WIDE * WIDE + place.y * WIDE + place.x]);
+    let high = high_of(textureLoad(sheet, sheet_at(held - 1u) + place, 0).x);
     // The surface itself, in the middle of that texel, as high as it may be: what is higher is in the way.
     let off = (floor(at) + 0.5 - at) * texel;
     let own = here.z + (slack_of(foot, texel, rough) - dot(face, sun.right) * off.x - dot(face, sun.up) * off.y) / max(slant, 0.05);
@@ -139,12 +139,12 @@ fn lamps_on(p: vec3<f32>, face: vec3<f32>, foot: f32, rough: f32) -> vec3<f32> {
       if (level == first) {
         atomicOr(&lamps[block_of(k) + ASKED + row], 1u << page.x);
       }
-      let held = lamp_word(block_of(k) + HELD + row * 32u + page.x);
+      let held = lamp_word(block_of(k) + HELD + row * 32u + page.x) & 0xffffu;
       if (held == 0u) {
         continue;
       }
       let place = vec2<u32>(spot - vec2<f32>(page * OWN) + f32(RIM));
-      let nearest = bitcast<f32>(atlas[(held - 1u) * WIDE * WIDE + place.y * WIDE + place.x]);
+      let nearest = bitcast<f32>(textureLoad(sheet, sheet_at(held - 1u) + place, 0).x);
       // The surface itself, in the middle of that texel, as near as it may be: what is nearer is in the way.
       let plane = dot(face, way) + slack_of(foot, 2.0 * on.z / wide, rough);
       let toward = dot(on_face(which, face), vec3<f32>((floor(spot) + 0.5) / wide * 2.0 - 1.0, 1.0));
@@ -201,7 +201,7 @@ fn back(@builtin(global_invocation_id) index: vec3<u32>) {
   let id = told.x & 0xffffu;
   let ways = ways_of_frame();
   // Read once by all before some go on alone, for the reason that `follow.wgsl` gives.
-  let begun = atomicLoad(&cells[0]) + near_word(0u) + book.anew + atlas[0] + lamp_word(0u);
+  let begun = atomicLoad(&cells[0]) + near_word(0u) + book.anew + lamp_word(0u);
   if ((told.x >> 16u) != (view.count & 0xffffu) || id >= ways.all || (begun == 0x7fffffffu && view.count == 0u)) {
     return;
   }

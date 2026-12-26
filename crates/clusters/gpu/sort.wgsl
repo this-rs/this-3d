@@ -1,5 +1,5 @@
-// Which programs light the pixels of a tile. What only some surfaces have, a picture that lies on them or bones that carry them, takes its time in a
-// program at every pixel, whether there is any of it there or not: so a pixel is lit by one that was made with what is there, and with nothing else (`shade.wgsl`).
+// Which programs light the pixels of a tile. What only some surfaces have, a picture that lies on them, takes its time in a program at every pixel,
+// whether there is any of it there or not: so a pixel is lit by one that was made with what is there, and with nothing else (`shade.wgsl`).
 
 @group(1) @binding(0) var<storage, read> drawn: array<Drawn>;
 @group(1) @binding(1) var seen: texture_2d<u32>;
@@ -20,7 +20,7 @@ fn sort_of(k: u32) -> u32 {
   let own = things[it.thing];
   let at = words[2u * own.mesh];
   let matter = own.matter + (words[at + words[at + 4u] + 16u * it.cluster + 14u] & 0xffffu);
-  return sort_named(wears(matters[matter].sides) && number(at + 10u) > 0.0, hangs(it));
+  return sort_named(wears(matters[matter].sides) && number(at + 10u) > 0.0);
 }
 
 // Each looks at four by four pixels. A tile has as many as there are: small ones have more of their pixels at a border, where two of its triangles meet or

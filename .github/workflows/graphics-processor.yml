@@ -169,7 +169,7 @@ jobs:
           cargo run --release --locked --quiet --manifest-path experiments/temple/Cargo.toml -- experiments/temple/page/data 9
           cp web/src/virtual-geometry.js web/src/virtual-geometry-pictures.js web/src/virtual-geometry-program.js experiments/temple/page/engine/
           cd experiments/temple
-          node measure.mjs page ../../web/load
+          node measure.mjs page ../../web/load --parts --print
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'crowd')) }}
         with:

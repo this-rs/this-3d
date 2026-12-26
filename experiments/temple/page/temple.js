@@ -1,4 +1,7 @@
 import {createVirtualGeometry, openPictures, virtualView} from './engine/virtual-geometry.js';
+import {frame} from './engine/virtual-geometry-program.js';
+// To see what each step of a frame takes, each is a pass of its own.
+if (location.hash === '#mesure-pas') frame.passes = frame.passes.flatMap(pass => pass.compute ? pass.compute.map(step => ({...pass, name: `${pass.name}: ${step.program}`, compute: [step]})) : [pass]);
 
 const $ = id => document.getElementById(id), says = text => { $('says').textContent = text; };
 const canvas = $('view'), told = $('told'), unit = v => { const l = Math.hypot(...v); return v.map(x => x / l); }, clamp = (x, a, b) => Math.min(Math.max(x, a), b), mix = (a, b, t) => a + (b - a) * t;
@@ -261,7 +264,22 @@ async function measured({device, format, drawing, matters}) {
   const from = (k, t) => { const [x, z] = onTheWay(k, t, [0, 2]), to = onTheWay(k, t, [2, 5]); return {eye: [x, heightAt(x, z) + 1.68, z], at: to}; };
   const draw = (own, view, width, height, more) => { const encoder = device.createCommandEncoder(); drawing.draw(encoder, {...lightOf(more.hour), ...virtualView({...view, fov: fovOf(width, height), near: 0.05}, width, height), show: more.show ?? 0, cut: !!more.cut}, own.createView()); device.queue.submit([encoder.finish()]); };
   const done = () => device.queue.onSubmittedWorkDone();
-  const {sizes, places, frames, hours} = globalThis.templeAsks;
+  const {sizes, places, frames, hours, parts = []} = globalThis.templeAsks;
+  // One pass more each time: what it takes is what is between.
+  for (const {size: [width, height], share, hour: name, place} of parts) {
+    drawing.resize(width, height, share);
+    const own = target(width, height), all = [];
+    drawing.make(matters(HOURS[name].lamps)); drawing.shine(lampsOf(name));
+    for (let n = 0; n < 90; n++) { draw(own, from(place, 0), width, height, {hour: name, cut: n === 0}); await done(); }
+    for (let round = 0; round < 3; round++) for (let k = 1; k <= drawing.passes.length; k++) {
+      drawing.only(k);
+      (all[k - 1] ??= []).push((await time(() => draw(own, from(place, 0), width, height, {hour: name}), 50)).ms);
+    }
+    drawing.only();
+    const ms = all.map(own => own.sort((a, b) => a - b)[1]);
+    await globalThis.templeSays?.({parts: drawing.passes.map((pass, k) => [pass, +(ms[k] - (ms[k - 1] ?? 0)).toFixed(2)]), all: ms.at(-1), size: `${width}x${height}`, share, hour: name, place});
+    own.destroy();
+  }
   for (const [width, height, share] of sizes) {
     drawing.resize(width, height, share);
     const own = target(width, height);
@@ -304,5 +322,5 @@ async function measured({device, format, drawing, matters}) {
   return out;
 }
 
-if (location.hash === '#mesure') globalThis.temple = begin().then(measured);
+if (location.hash.startsWith('#mesure')) globalThis.temple = begin().then(measured);
 else begin().then(run).catch(fail);

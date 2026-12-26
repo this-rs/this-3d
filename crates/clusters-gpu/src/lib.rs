@@ -92,10 +92,15 @@ pub struct Rooms {
     pub triangles: u32,
     /// Pages of the shadow, of 128 KB each.
     pub pages: u32,
+    /// Of these, those that something that moves is laid over in a frame: each takes 64 KB more, from when anything moves first.
+    pub moving: u32,
     /// Clusters that stand in the light of a page that is to be drawn.
     pub casts: u32,
     /// Lamps, by thirty-twos.
     pub lamps: u32,
+    /// Vertices that bones carry, of all clusters that are drawn in a frame, 32 bytes each: they are carried once for whoever looks at them. Nothing
+    /// is held for them if no surface bends.
+    pub borne: u32,
     /// Clusters around the eye that light meets on its way from one surface to another, 2.5 KB each. Where there are more, that world is told
     /// more coarsely.
     pub near: u32,
@@ -111,8 +116,10 @@ impl Default for Rooms {
             visible: 1 << 16,
             triangles: 1 << 21,
             pages: 1 << 10,
+            moving: 768,
             casts: 1 << 17,
             lamps: 256,
+            borne: 1 << 20,
             near: 0,
             leaves: 0,
         }
@@ -125,8 +132,10 @@ impl Rooms {
             "clusters" => self.clusters,
             "visible" => self.visible,
             "pages" => self.pages,
+            "moving" => self.moving,
             "casts" => self.casts,
             "lamps" => self.lamps.next_multiple_of(32),
+            "borne" => self.borne,
             "near" => self.near,
             "leaves" => self.leaves,
             _ => self.triangles,
@@ -539,6 +548,10 @@ pub struct Drawing {
     turned: bool,
     room_for_lamps: u32,
     room_for_pages: u32,
+    room_for_moving: u32,
+    room_for_borne: u32,
+    /// For how many frames nothing has moved.
+    calm: u32,
     room_for_near: u32,
     /// Whether pixels are sorted by what their surfaces have: where a drawing may have what only some of them have.
     sorted: bool,
@@ -649,6 +662,11 @@ impl Drawing {
             );
             words += surface.len() as u64;
         }
+        let bends = surfaces.iter().any(|own| own[1] == EDITION_BENT);
+        let rooms = Rooms {
+            borne: if bends { rooms.borne } else { 0 },
+            ..rooms
+        };
         let most = device.limits().max_storage_buffer_binding_size;
         if 4 * words > most {
             return Err(Refused::Large {
@@ -733,7 +751,9 @@ impl Drawing {
         for (name, own) in pairs(&frame["buffers"]) {
             let each = own.get("each").map_or(1, |of| rooms.of(text(of)));
             let head = own.get("head").map_or(0, whole);
-            let lacks = own.get("if").is_some_and(|only| rooms.of(text(only)) == 0);
+            // What only some frames have to do with comes with the first of them.
+            let lacks = (own.get("if"))
+                .is_some_and(|only| text(only) == "restless" || rooms.of(text(only)) == 0);
             let size = if each == 0 || lacks {
                 0
             } else {
@@ -808,7 +828,6 @@ impl Drawing {
             "screen" => format,
             _ => format_of(&frame["textures"][name]["format"]),
         };
-        let bends = surfaces.iter().any(|own| own[1] == EDITION_BENT);
         let knows = Knows::new(
             &frame,
             vec![("PICTURES", rooms.leaves > 0), ("BENDS", bends)],
@@ -913,6 +932,9 @@ impl Drawing {
             turned: false,
             room_for_lamps,
             room_for_pages: rooms.pages,
+            room_for_moving: rooms.moving,
+            room_for_borne: rooms.borne,
+            calm: u32::MAX,
             room_for_near: rooms.near,
             sorted,
             room_for_leaves: rooms.leaves,
@@ -1086,6 +1108,11 @@ impl Drawing {
         self.last = None;
     }
 
+    /// Whether anything moves or did of late: then its shadow is apart from that of what stands. One frame more, to see that nothing does.
+    fn is_restless(&self) -> bool {
+        u64::from(self.calm) < whole(&self.frame["rest"]) + 2
+    }
+
     /// Gives each step what it is to be given, once all of it is there.
     fn bind(&mut self, device: &wgpu::Device) {
         let Some(mut screen) = self.screen.take() else {
@@ -1197,7 +1224,14 @@ impl Drawing {
                 wgpu::BufferUsages::STORAGE,
             );
             self.buffers.insert("things".to_string(), held);
-            let fronts = FRONT * (told.len() / THING) as u64;
+            // And behind them what bones carry, of all that is drawn: where the vertices of each cluster begin, and where each of them is and was.
+            let borne = if self.room_for_borne > 0 {
+                let drawn = self.buffers["drawn"].size() / DRAWN;
+                16 * drawn.div_ceil(4) + 32 * u64::from(self.room_for_borne)
+            } else {
+                0
+            };
+            let fronts = FRONT * (told.len() / THING) as u64 + borne;
             let held = buffer(device, "fronts", fronts, wgpu::BufferUsages::STORAGE);
             self.buffers.insert("fronts".to_string(), held);
             self.shared = None;
@@ -1311,6 +1345,20 @@ impl Drawing {
             queue.write_buffer(&self.buffers["things"], 0, &self.stood.bytes());
         }
         self.stood.drawn = true;
+        self.calm = if self.stood.moved {
+            0
+        } else {
+            self.calm.saturating_add(1)
+        };
+        let restless = self.is_restless();
+        if restless && self.buffers["aside"].size() < 1 << 16 {
+            let own = &self.frame["buffers"]["aside"];
+            let each = u64::from(self.room_for_moving);
+            let size = 4 * (whole(&own["head"]) + whole(&own["words"]) * each);
+            let own = buffer(device, "aside", size, wgpu::BufferUsages::STORAGE);
+            self.buffers.insert("aside".to_string(), own);
+            self.bind(device);
+        }
         // So have the lamps.
         if self.turned && self.seen == self.shining {
             self.turned = false;
@@ -1427,7 +1475,7 @@ impl Drawing {
             "tried" => lamps > 0 && view.steady,
             "each" => lamps > 0 && by_each,
             "one" => lamps > 0 && !by_each,
-            "moved" => self.stood.moved,
+            "restless" => restless,
             _ => goes_on,
         };
         for (name, at, size) in &self.begins {
@@ -1741,7 +1789,10 @@ impl Drawing {
             late: [sum("later nodes"), sum("later clusters")],
             visible: [chosen[0][3], chosen[1][3]],
             triangles: [drawing[0][0] / 3, drawing[1][0] / 3],
-            shadow: [sum("fresh pages").min(self.room_for_pages), sum("casting")],
+            shadow: [
+                sum("fresh pages").min(self.room_for_pages) + slots("parted pages")[0][1],
+                sum("casting"),
+            ],
             waiting: slots("fresh pages")[0][7],
             shadow_coarser: [0, 16]
                 .map(|by| (slots("fresh pages")[0][6] >> by & 0xffff) as f32 / 256.),

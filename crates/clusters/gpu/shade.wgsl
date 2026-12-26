@@ -4,7 +4,10 @@
 @group(1) @binding(1) var seen: texture_2d<u32>;
 @group(1) @binding(2) var<uniform> table: array<vec4<f32>, 128>;
 @group(1) @binding(3) var<storage, read> matters: array<Matter>;
-@group(1) @binding(4) var<storage, read> fronts: array<mat3x4<f32>>;
+@group(1) @binding(4) var<storage, read> fronts: array<vec4<u32>>;
+fn front_four(at: u32) -> vec4<u32> {
+  return fronts[at];
+}
 struct Book {
   sun: vec4<f32>,
   anew: u32,
@@ -24,6 +27,8 @@ struct Book {
   stirred: array<u32, 1536>,
   fresh: array<u32, 1536>,
   held: array<u32, 49152>,
+  asked: array<u32, 1536>,
+  busy: array<u32, 1536>,
 }
 @group(1) @binding(5) var<storage, read> book: Book;
 @group(1) @binding(6) var sheet: texture_2d<u32>;
@@ -79,16 +84,25 @@ struct Corner {
   world: vec3<f32>,
   normal: vec3<f32>,
   agree: f32,
-  // Along the axes of its surface, and where it was there in the frame before.
+  // Along the axes of its surface, where it was there in the frame before, and which way its picture goes, of what bends.
   own: vec3<f32>,
   was: vec3<f32>,
+  way: vec3<f32>,
 }
-fn corner_told(it: Drawn, base: u32, step: f32, rows: mat3x4<f32>, front: mat3x4<f32>, across: mat3x3<f32>, first: u32, looks: u32, v: u32) -> Corner {
+// `borne_at` is where its vertices begin among those that bones carry, or nothing, if none does.
+const NOT_BORNE = 0u;
+fn corner_told(it: Drawn, borne_at: u32, step: f32, rows: mat3x4<f32>, front: mat3x4<f32>, across: mat3x3<f32>, first: u32, looks: u32, v: u32) -> Corner {
   let look = first + v * looks;
   let agree = select(words[look] >> 22u, words[look + 1u] >> 24u, looks == 2u) & 255u;
-  let at = vertex_of(it, v, base, unfolded(words[look]));
+  var at = Borne(vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0));
+  if (borne_at != NOT_BORNE) {
+    at = borne(borne_at, v);
+  } else {
+    let place = place_of(it, v);
+    at = Borne(place, place, unfolded(words[look]), vec3<f32>(0.0));
+  }
   let own = at.spot * step;
-  return Corner(vec4<f32>(at.spot, 1.0) * front, put(rows, own), normalize(across * at.out), f32(agree) / 255.0, own, at.was * step);
+  return Corner(vec4<f32>(at.spot, 1.0) * front, put(rows, own), normalize(across * at.out), f32(agree) / 255.0, own, at.was * step, at.way);
 }
 // The share that each corner has in a place of the screen, from where they are around it.
 fn shares(face: Face, at: vec2<f32>) -> vec3<f32> {
@@ -265,7 +279,7 @@ fn looked_at(sun: Sun, level: u32, spot: Spot, own: Own) -> vec4<f32> {
   if (any(page < vec2<i32>(0)) || any(page >= vec2<i32>(i32(ACROSS)))) {
     return vec4<f32>(0.0);
   }
-  let held = book.held[entry_of(level, vec2<u32>(page))];
+  let held = book.held[entry_of(level, vec2<u32>(page))] & 0xffffu;
   if (held == 0u) {
     return vec4<f32>(0.0);
   }
@@ -335,7 +349,7 @@ fn is_stirred(pixel: vec2<f32>, deep: f32) -> bool {
   if ((book.anew & 1u) != 0u || any(page < vec2<i32>(0)) || any(page >= vec2<i32>(i32(ACROSS)))) {
     return true;
   }
-  return (book.stirred[word_of(level, vec2<u32>(page))] & bit_of(vec2<u32>(page))) != 0u;
+  return (book.busy[word_of(level, vec2<u32>(page))] & bit_of(vec2<u32>(page))) != 0u;
 }
 
 // A place that a lamp may light, as a face of the cube around it has it: from the middle of the face, in halves of it, and straight out;
@@ -353,7 +367,7 @@ fn looked_at_by(nook: Nook, level: u32, way: vec3<f32>, own: Own) -> vec4<f32> {
   let wide = texels_of_lamp(level);
   let spot = clamp((nook.at.xy / nook.at.z * 0.5 + 0.5) * wide, vec2<f32>(0.0), vec2<f32>(wide - 0.01));
   let page = min(vec2<u32>(spot / f32(OWN)), vec2<u32>(pages_of_lamp(level) - 1u));
-  let held = lamp_word(block_of(nook.lamp) + HELD + lamp_row(nook.face, level, page.y) * 32u + page.x);
+  let held = lamp_word(block_of(nook.lamp) + HELD + lamp_row(nook.face, level, page.y) * 32u + page.x) & 0xffffu;
   if (held == 0u) {
     return vec4<f32>(0.0);
   }
@@ -549,7 +563,7 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
   let show = select(0u, view.show, SHOWS);
   let who = textureLoad(seen, vec2<u32>(at.xy), 0).x;
   if (who == 0xffffffffu) {
-    if (SORTED && (PICTURES || BENDS)) {
+    if (SORTED && PICTURES) {
       discard;
     }
     return Told(vec4<f32>(select(sky_light(normalize(way_of(at.xy)), 1.0), decoded(view.behind.rgb), show != 0u), 1.0), gone(at.xy, view.before * vec4<f32>(way_of(at.xy), 0.0)), vec2<f32>(1.0, 0.0));
@@ -557,22 +571,25 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
   let it = drawn[who >> 7u];
   let mesh = mesh_of(things[it.thing].mesh);
   let plain = matters[things[it.thing].matter + (words[mesh.clusters + 16u * it.cluster + 14u] & 0xffffu)];
-  if (SORTED && ((wears(plain.sides) && mesh.uv_step > 0.0) != PICTURES || hangs(it) != BENDS)) {
+  if (SORTED && (wears(plain.sides) && mesh.uv_step > 0.0) != PICTURES) {
     discard;
     return Told(vec4<f32>(0.0), vec2<f32>(0.0), vec2<f32>(0.0));
   }
   let rows = things[it.thing].now;
-  let front = fronts[it.thing];
+  let front = front_of(it.thing);
   let across = across_of(rows);
-  let base = bones_of(it);
+  var borne_at = NOT_BORNE;
+  if (hangs(it)) {
+    borne_at = borne_of(who >> 7u);
+  }
   let looks = select(1u, 2u, mesh.uv_step > 0.0);
   let first = looks_of(it);
   let v = vec3<u32>(corner_of(it, who & 127u, 0u), corner_of(it, who & 127u, 1u), corner_of(it, who & 127u, 2u));
-  let a = corner_told(it, base, mesh.step, rows, front, across, first, looks, v.x);
-  let b = corner_told(it, base, mesh.step, rows, front, across, first, looks, v.y);
-  let c = corner_told(it, base, mesh.step, rows, front, across, first, looks, v.z);
+  let a = corner_told(it, borne_at, mesh.step, rows, front, across, first, looks, v.x);
+  let b = corner_told(it, borne_at, mesh.step, rows, front, across, first, looks, v.y);
+  let c = corner_told(it, borne_at, mesh.step, rows, front, across, first, looks, v.z);
   var normals = mat3x3<f32>(a.normal, b.normal, c.normal);
-  if (base != 0u && (words[hanging(it, mesh)] >> 31u) != 0u) {
+  if (borne_at != NOT_BORNE && (words[hanging(it, mesh)] >> 31u) != 0u) {
     let flat_ = normalize(cross(b.world - a.world, c.world - a.world));
     normals = mat3x3<f32>(flat_, flat_, flat_);
   }
@@ -606,7 +623,11 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
     let edge_b = turned(rows, b.own - a.own);
     let edge_c = turned(rows, c.own - a.own);
     if ((it.how & LAID_SO) != 0u) {
-      let ways = mat3x3<f32>(normalize(turned(rows, way_carried(it, base, v.x))), normalize(turned(rows, way_carried(it, base, v.y))), normalize(turned(rows, way_carried(it, base, v.z))));
+      var ways = mat3x3<f32>(a.way, b.way, c.way);
+      if (borne_at == NOT_BORNE) {
+        ways = mat3x3<f32>(way_laid(it, v.x), way_laid(it, v.y), way_laid(it, v.z));
+      }
+      ways = mat3x3<f32>(normalize(turned(rows, ways[0])), normalize(turned(rows, ways[1])), normalize(turned(rows, ways[2])));
       normal = leaning_so(round_, worn.lean, ways, face.normal, part, is_mirrored(round_, edge_b, edge_c, at_b - at_a, at_c - at_a));
     } else {
       normal = leaning(round_, worn.lean, edge_b, edge_c, at_b - at_a, at_c - at_a);
