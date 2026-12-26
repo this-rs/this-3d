@@ -39,11 +39,13 @@ fn way_out(n: vec3<f32>, u: vec2<f32>) -> vec3<f32> {
 // is told where light comes from; and where their names are: for each, which one it is, and when it was last of use.
 const GRAIN = 0.0625;
 const WIDER = 1u;
-const GUIDE_NAMES = 724996u;
+const GUIDE_NAMES = 1445892u;
 // And what came of this frame, for each way: how bright, in steps of 1/4096, and how many eighths of a way that is.
-const GUIDE_SUMS = 733188u;
+const GUIDE_SUMS = 1478660u;
 // From how many ways one is known at the most: what came long ago is forgotten.
 const LATELY = 32.0;
+// In how many places the part of the world is looked for, and given room.
+const GUIDE_TRIES = 32u;
 const ANYWHERE = 0.5;
 
 // Whether there is room at a place for whoever has that name: it is empty, or it is there already.
@@ -61,12 +63,13 @@ fn guide_here(p: vec3<f32>, make: bool) -> u32 {
   let c = bitcast<vec3<u32>>(vec3<i32>(floor(p / (GRAIN * f32(1u << level)))));
   let h = mixed(c.x + mixed(c.y + mixed(c.z + mixed(level + 77u))));
   let name = mixed(h ^ (c.x * 73856093u) ^ (c.y * 19349663u) ^ (c.z * 83492791u) ^ level) | 1u;
-  // Looked for in eight places, and then, if it is in none of them, given the first that is free.
-  for (var k = 0u; k < select(8u, 16u, make); k++) {
-    let own = (h + (k & 7u)) % GUIDES_ROOM;
+  // Looked for in all the places where it may be, and then, if it is in none of them, given the first that is free. Who finds
+  // none is told nothing, and who that is goes by who came first: the table is large enough that it happens to nobody.
+  for (var k = 0u; k < select(GUIDE_TRIES, 2u * GUIDE_TRIES, make); k++) {
+    let own = (h + k % GUIDE_TRIES) % GUIDES_ROOM;
     let at = GUIDE_NAMES + 2u * own;
     var there = atomicLoad(&cells[at]) == name;
-    if (!there && k >= 8u) {
+    if (!there && k >= GUIDE_TRIES) {
       there = taken_at(at, name);
     }
     if (there) {
