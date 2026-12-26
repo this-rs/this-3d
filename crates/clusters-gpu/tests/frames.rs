@@ -1061,6 +1061,138 @@ fn a_shadow_goes_with_what_casts_it_and_is_drawn_again_nowhere_else() {
     assert_eq!(multiple.whole(view).shadow, [0; 2]);
 }
 
+/// What goes by among many things that stand: only its own shadow is drawn again, frame after frame, and that of the others stays. The picture is
+/// what it is where all of them have always stood there, to the last bit, while it goes, once it has come to rest, and for an eye that looked elsewhere
+/// meanwhile; and where there is too little room for that, as soon as it rests.
+#[test]
+fn what_goes_by_leaves_the_shadow_of_what_stands_alone() {
+    let ground = round(sheet(64, |x, z| {
+        0.012 * (x as f32 / 6.).sin() * (z as f32 / 5.).cos()
+    }));
+    let files = [cooked(&ground), cooked(&round(stone(40, 5)))];
+    let files = [&files[0][..], &files[1][..]];
+    let size = [480, 270];
+    let put = |surface, scale: f32, [x, y, z]: P| Thing {
+        surface,
+        rows: put_at(scale, [x, y, z]),
+        before: None,
+        scale,
+        matter: 0,
+        bones: None,
+    };
+    let mut dice = Dice(5);
+    let mut stands = vec![put(0, 4., [0.; 3])];
+    for _ in 0..60 {
+        let scale = dice.between(0.12, 0.4);
+        let [x, z] = [(); 2].map(|()| dice.between(-5., 5.));
+        stands.push(put(1, scale, [x, 0.8 * scale, z]));
+    }
+    let things = |k: f32| {
+        let mut all = stands.clone();
+        all.push(put(1, 0.25, [-1.6 + 0.06 * k, 1.1, 0.4]));
+        all
+    };
+    let lamps = [[-1.5, 2.2, 1.2], [1.8, 1.9, -0.6]].map(|position| Lamp {
+        position,
+        color: [1., 0.7, 0.4],
+        intensity: 6.,
+        distance: 7.,
+        casts_shadow: true,
+        ..Lamp::default()
+    });
+    let open = |rooms: Rooms, k: f32| {
+        let mut stage = Stage::new(&files, size, rooms)?;
+        stage.drawing.shine(&stage.queue, &lamps);
+        (stage.drawing).stand(&stage.device, &stage.queue, &things(k));
+        Some(stage)
+    };
+    let whole = Rooms::default();
+    let Some(mut stage) = open(whole, 0.) else {
+        return;
+    };
+    let low = unit([0.6, 0.6, 0.35]);
+    let view = View {
+        shadow: true,
+        sun: [low[0], low[1], low[2], 0.],
+        ..stage.view([0.6, 2.4, 5.2], [0., 0.2, 0.])
+    };
+    let aside = View {
+        shadow: true,
+        sun: view.sun,
+        ..stage.view([0.6, 2.4, 5.2], [3., 1.6, 9.])
+    };
+    let go = |stage: &mut Stage, k: f32, view: View| {
+        (stage.drawing).stand(&stage.device, &stage.queue, &things(k));
+        stage.draw(view)
+    };
+    let is_the_same = |own: &Drawn, k: f32, view: View, when: &str| {
+        let anew = open(whole, k).expect("the same device").whole(view);
+        let off = (own.colour.iter().zip(&anew.colour)).filter(|(a, b)| a != b);
+        assert_eq!(off.count(), 0, "pixels are otherwise {when}, at {k}");
+    };
+    let first = stage.whole(view).shadow;
+    let begins = go(&mut stage, 1., view).shadow;
+    // From the second one on nothing is drawn but what goes.
+    let mut most = [0; 2];
+    for k in 2..20 {
+        let own = go(&mut stage, k as f32, view);
+        assert!(own.short.is_empty() && own.waiting == 0, "{:?}", own.short);
+        most = [0, 1].map(|i| most[i].max(own.shadow[i]));
+        if k % 7 == 2 {
+            is_the_same(&own, k as f32, view, "while it goes");
+        }
+    }
+    println!(
+        "{first:?} pages and clusters at first, {begins:?} as it begins to go, and {most:?} at the most while it goes"
+    );
+    assert!(most[1] * 25 < first[1] && most[1] > 0 && begins[1] > 4 * most[1]);
+    // It rests: once more all is drawn that stands there, for now it is one of them.
+    let rest: Vec<_> = (0..34).map(|_| stage.draw(view)).collect();
+    is_the_same(&rest[5], 19., view, "as it rests");
+    is_the_same(&rest[33], 19., view, "once it is one of those that stand");
+    let again: Vec<_> = (rest.iter().enumerate())
+        .filter(|(_, own)| own.shadow[0] > 0)
+        .collect();
+    assert_eq!(again.len(), 1, "it is drawn again once");
+    assert!(
+        again[0].0 == 29 && again[0].1.shadow[1] > 4 * most[1],
+        "{}",
+        again[0].0
+    );
+    // Nobody looks where it goes on, and then somebody does.
+    for k in 20..30 {
+        go(&mut stage, k as f32, aside);
+    }
+    let back = stage.whole(view);
+    is_the_same(&back, 29., view, "for an eye that comes back");
+    for _ in 0..40 {
+        stage.draw(aside);
+    }
+    is_the_same(
+        &stage.whole(view),
+        29.,
+        view,
+        "for one that comes back later",
+    );
+    // With room for three pages of it in a frame.
+    let small = Rooms { moving: 3, ..whole };
+    let mut stage = open(small, 0.).expect("the same device");
+    stage.whole(view);
+    for k in 1..12 {
+        assert_eq!(go(&mut stage, k as f32, view).short, ["moving"]);
+    }
+    for _ in 0..34 {
+        stage.draw(view);
+    }
+    let own = stage.whole(view);
+    assert!(
+        own.short.is_empty() && own.shadow == [0; 2],
+        "{:?}",
+        own.short
+    );
+    is_the_same(&own, 11., view, "where there was too little room");
+}
+
 #[test]
 fn the_edge_of_a_shadow_is_as_soft_as_the_sun_is_wide() {
     // A stone and a slab over a level ground: far from what casts it an edge is wider.

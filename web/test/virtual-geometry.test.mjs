@@ -444,11 +444,10 @@ test('the bones of what bends are told behind all things, with where they were i
   const before = Object.keys(names).map(name => [name, globalThis[name]]), held = own => ({...own, destroy() {}, createView: () => ({})}), made = [];
   Object.assign(globalThis, names);
   try {
-    const lit = [], pass = () => ({setPipeline() {}, setIndexBuffer() {}, dispatchWorkgroupsIndirect() {}, drawIndexedIndirect() {}, draw() {}, end() {}, dispatchWorkgroups() {}, setBindGroup() {},
-      setVertexBuffer: (_, own, at, long) => lit.push(at / long), drawIndirect: (own, at) => lit.push(at / 256)});
+    const sizes = {}, done = [], pass = () => ({setPipeline: ({label}) => done.push(label), setIndexBuffer() {}, dispatchWorkgroupsIndirect() {}, drawIndexedIndirect() {}, draw() {}, end() {}, dispatchWorkgroups() {}, setBindGroup() {}});
     let told;
-    const device = {queue: {writeBuffer: ({label}, _, data) => { if (label === 'things') told = {numbers: new Float32Array(data.slice(0)), words: new Uint32Array(data.slice(0))}; }}, createBuffer: held, createTexture: held, createSampler: () => ({}), createShaderModule: () => ({}), createBindGroupLayout: () => ({}),
-      createPipelineLayout: () => ({}), createBindGroup: own => own, createRenderPipelineAsync: async own => { made.push(own.fragment.constants); return {}; }, createComputePipelineAsync: async own => { made.push(own.compute.constants); return {}; }};
+    const device = {queue: {writeBuffer: ({label}, _, data) => { if (label === 'things') told = {numbers: new Float32Array(data.slice(0)), words: new Uint32Array(data.slice(0))}; }}, createBuffer: own => { sizes[own.label] = own.size; return held(own); }, createTexture: held, createSampler: () => ({}), createShaderModule: () => ({}), createBindGroupLayout: () => ({}),
+      createPipelineLayout: () => ({}), createBindGroup: own => own, createRenderPipelineAsync: async own => { made.push(own.fragment.constants); return own; }, createComputePipelineAsync: async own => { made.push(own.compute.constants); return own; }};
     const encoder = {beginRenderPass: pass, beginComputePass: pass, copyBufferToBuffer() {}};
     // Three bones, the last of which carries nothing. A step of its grid is 1/64 of a metre.
     const boxes = [1, 0, 0, 0.5, 0.25, 0.25, 2, 0, 0, 0.5, 0.125, 0.125, 0, 0, 0, -1, -1, -1], step = 1 / 64;
@@ -459,8 +458,7 @@ test('the bones of what bends are told behind all things, with where they were i
     assert.throws(() => readClusters(whole.subarray(0, -1)), /not as long as it says/);
     const drawing = createVirtualGeometry(device, {surfaces: [file(), whole], format: 'rgba8unorm'});
     await drawing.ready();
-    assert.ok(made.length > 20 && made.every(own => own.SORTED || own.BENDS === 1), 'programs that know of bones');
-    assert.deepEqual(made.filter(own => own.SORTED && own.LAMPS === 0 && own.SHOWS === 0).map(({BENDS, PICTURES}) => [BENDS, PICTURES]).sort(), [[0, 0], [1, 0]], 'and for pixels without any one that does not');
+    assert.ok(made.length > 20 && made.every(own => own.BENDS === 1), 'programs that know of bones');
     drawing.resize(64, 64);
     const look = {sun: [0, 1, 0, 0], sunlight: [1, 1, 1, 0], above: [1, 1, 1, 0], below: [1, 1, 1, 0], ...virtualView({eye: [0, 1, 5], at: [0, 0, 0]}, 64, 64)};
     const near = (a, b, why) => { assert.equal(a.length, b.length, why); a.forEach((x, k) => assert.ok(Math.abs(x - b[k]) < 1e-5 * (1 + Math.abs(b[k])), `${why}: ${x} and not ${b[k]}`)); };
@@ -475,6 +473,8 @@ test('the bones of what bends are told behind all things, with where they were i
     const entry = k => ({now: [...told.numbers.subarray(28 * k, 28 * k + 12)], before: [...told.numbers.subarray(28 * k + 12, 28 * k + 24)], bones: told.words[28 * k + 27]});
     stand(0);
     assert.equal(told.words.length, 28 * (3 + 1 + 3));
+    // Behind the matrices of all things: where the vertices of each cluster begin that may be drawn, and where each of them is and was.
+    assert.equal(sizes.fronts, 48 * (3 + 1 + 3) + 4 * 2 * 65536 + 32 * 2 ** 20, 'room for what bones carry');
     assert.deepEqual([0, 1, 2].map(k => entry(k).bones), [0, 3, 0], 'where the bones of each begin');
     for (let k = 0; k < 3; k++) { near(entry(4 + k).now, meant(0, k), `bone ${k}`); near(entry(4 + k).before, meant(0, k), `bone ${k} before`); }
     // From 0.5 to 1.5 the first one carries it nowhere, and the second one has it a half to the left and one up.
@@ -485,7 +485,6 @@ test('the bones of what bends are told behind all things, with where they were i
     near([all.now[3]], [2.0002 * Math.hypot(0.75 + step, 0.6875 + step, 0.25 + step)], 'how large the ball is');
     assert.equal(all.now[7], 0, 'none of them has moved yet');
     drawing.draw(encoder, look, {});
-    assert.deepEqual(lit, [0, 0, 2, 2], 'pixels that show what has bones are lit where they are, by a program of their own');
     stand(0.3);
     near(entry(5).now, meant(0.3, 1), 'a bone that turns');
     near(entry(5).before, meant(0, 1), 'and where it was in the last frame');
@@ -503,5 +502,41 @@ test('the bones of what bends are told behind all things, with where they were i
     made.length = 0;
     await createVirtualGeometry(device, {surfaces: [file()], format: 'rgba8unorm'}).ready();
     assert.ok(made.length > 20 && made.every(own => own.BENDS === 0));
+  } finally { for (const [name, own] of before) if (own === undefined) delete globalThis[name]; else globalThis[name] = own; }
+});
+
+test('what moves has its shadow apart from that of what stands, from when it begins until a while after it came to rest', async () => {
+  const names = {GPUBufferUsage: {STORAGE: 128, COPY_DST: 8, COPY_SRC: 4, INDEX: 16, INDIRECT: 256, UNIFORM: 64, MAP_READ: 1}, GPUShaderStage: {VERTEX: 1, FRAGMENT: 2, COMPUTE: 4},
+    GPUTextureUsage: {RENDER_ATTACHMENT: 16, TEXTURE_BINDING: 4, COPY_SRC: 1, STORAGE_BINDING: 8}};
+  const before = Object.keys(names).map(name => [name, globalThis[name]]);
+  Object.assign(globalThis, names);
+  try {
+    const sizes = {}, gone = [], held = own => ({...own, destroy() { gone.push(own.label); }, createView: () => ({})});
+    let done = [], bound = 0;
+    const pass = () => ({setPipeline: ({label}) => done.push(label), setIndexBuffer() {}, dispatchWorkgroupsIndirect() {}, drawIndexedIndirect() {}, draw() {}, end() {}, dispatchWorkgroups() {}, setBindGroup() {}});
+    const device = {queue: {writeBuffer() {}}, createBuffer: own => { sizes[own.label] = own.size; return held(own); }, createTexture: held, createSampler: () => ({}), createShaderModule: () => ({}), createBindGroupLayout: () => ({}),
+      createPipelineLayout: () => ({}), createBindGroup: own => { bound++; return own; }, createRenderPipelineAsync: async own => own, createComputePipelineAsync: async own => own};
+    const encoder = {beginRenderPass: pass, beginComputePass: pass, copyBufferToBuffer() {}};
+    const drawing = createVirtualGeometry(device, {surfaces: [file()], format: 'rgba8unorm', rooms: {moving: 100}});
+    await drawing.ready();
+    drawing.resize(64, 64);
+    const look = {sun: [0, 1, 0, 0], sunlight: [1, 1, 1, 0], above: [1, 1, 1, 0], below: [1, 1, 1, 0], ...virtualView({eye: [0, 1, 5], at: [0, 0, 0]}, 64, 64)};
+    const stand = x => drawing.stand([{surface: 0, rows: [1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0]}]);
+    const apart = ['rouse', 'stir', 'part', 'lay_over'], draw = () => { done = []; drawing.draw(encoder, look, {}); return apart.filter(name => done.includes(name)); };
+    stand(0);
+    assert.deepEqual(draw(), [], 'nothing has moved');
+    assert.equal(sizes.aside, 16, 'and nothing is held for what does');
+    stand(1);
+    assert.deepEqual(draw(), apart);
+    assert.deepEqual([sizes.aside, gone.filter(name => name === 'aside').length], [4 * 16384 * 101, 1], 'a page for each that there is room for, and one that says where something is');
+    // The programs count as many frames of rest as the hosts do, and one more shows that nothing moves.
+    assert.match(modules['pages.wgsl'], new RegExp(`const REST = ${frame.rest}u;`));
+    const known = bound;
+    let many = 0;
+    while (draw().length) many++;
+    assert.equal(many, frame.rest + 1);
+    assert.deepEqual([draw(), bound], [[], known], 'and what is bound stays');
+    stand(2);
+    assert.deepEqual([draw(), sizes.aside, bound], [apart, 4 * 16384 * 101, known]);
   } finally { for (const [name, own] of before) if (own === undefined) delete globalThis[name]; else globalThis[name] = own; }
 });

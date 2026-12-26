@@ -24,7 +24,7 @@ const BLOCKS = {most: 8192, least: 8};
  * some of it the pixels are sorted by it, in tiles of so many pixels on each side: those of each sort are lit by a program that was made with what they
  * have, and with nothing else. `sorts.wgsl` has the same.
  */
-const SORTS = {wide: 64, of: ['PICTURES', 'BENDS']};
+const SORTS = {wide: 64, of: ['PICTURES']};
 
 const lists = [['nodes, even steps', 'nodes'], ['nodes, odd steps', 'nodes'], ['nodes, later', 'nodes'],
   ['clusters', 'clusters'], ['clusters, later', 'clusters']];
@@ -76,7 +76,9 @@ const hung = {11: {buffer: 'leaves'}, 12: {sheet: 'colors'}, 13: {sheet: 'leans'
 const descend = (held, found, later) => held.slice(0, -1).map((now, step) => ({
   program: 'descend', indirect: now, binds: {0: lists_, 1: now, 2: held[step + 1], 3: found, 4: later, 5: pyramid}}));
 const choose = (now, next, later) => ({program: 'choose', indirect: now, binds: {0: lists_, 1: now, 2: next, 4: later, 5: pyramid, 7: drawn_}});
-const sift = k => ({program: 'sift', indirect: chosen[k], binds: {0: drawn_, 1: chosen[k], 2: drawing[k], 3: corners, 4: fronts}});
+// How many vertices that bones carry are drawn, at once and later.
+const load = tally('borne', [0, 0, 0, 0, 0, room('borne'), 0, 0]);
+const sift = k => ({program: 'sift', indirect: chosen[k], binds: {0: drawn_, 1: chosen[k], 2: drawing[k], 3: corners, 4: fronts, 5: load}});
 const draw = (name, k) => ({name, render: {program: 'draw', indirect: drawing[k], indices: corners, binds: {0: drawn_, 1: fronts},
   color: ['seen'], depth: 'depth', load: k > 0}});
 const levels = name => ({name, compute: [
@@ -95,7 +97,7 @@ passes.push(
     ...descend(again, off.clusters, off.never), choose(off.clusters, chosen[1], off.never), sift(1)]},
   draw('draw, later', 1),
   levels('pyramid, later'),
-  {name: 'pictures, ask', if: 'dressed', compute: [{program: 'ask', times: 'pixels', by: 32, binds: {0: drawn_, 1: {texture: 'seen'}, 2: matters, 3: {buffer: 'asked'}}}]},
+  {name: 'pictures, ask', if: 'dressed', compute: [{program: 'ask', times: 'pixels', by: 32, binds: {0: drawn_, 1: {texture: 'seen'}, 2: matters, 3: {buffer: 'asked'}, 4: fronts}}]},
   {name: 'shadow, pages', compute: [
     {program: 'share_lamps', groups: [54], if: 'lamps', binds: {0: lamps}},
     {program: 'wipe', groups: [192], binds: {0: book, 3: freshPages}},
@@ -128,7 +130,7 @@ passes.push(
   // A part of them in a frame: the world that light meets meanwhile is the one before.
   {name: 'near, unfold', if: 'unfold', compute: [{program: 'unfold', times: 'lumps', binds: {0: nearNext, 1: lumps, 2: matters, 3: hung[11]}}]},
   {name: 'light, follow', if: 'bounced', compute: [
-    {program: 'leave', times: 'tiles', by: 8, binds: {0: drawn_, 1: {texture: 'seen'}, 2: {texture: 'depth'}, 3: glow, 4: cells}},
+    {program: 'leave', times: 'tiles', by: 8, binds: {0: drawn_, 1: {texture: 'seen'}, 2: {texture: 'depth'}, 3: glow, 4: cells, 5: fronts}},
     {program: 'set_walks', times: 'tiles', by: [8, 4], binds: {0: near, 4: glow, 5: cells}},
     {program: 'follow', groups: [64], binds: {0: near, 4: glow, 5: cells, 6: met}},
     {program: 'back', indirect: met, binds: {0: near, 1: book, 2: {sheet: 'shadows'}, 3: lamps, 4: glow, 5: cells, 6: hung[12], 7: hung[16]}},
@@ -232,10 +234,10 @@ export const frame = {
     stand: program('down.wgsl cull.wgsl', 'stand', some([0, 2, 4, 5, 6])),
     descend: program('down.wgsl cull.wgsl', 'descend', some([0, 1, 2, 3, 4, 5])),
     choose: program('down.wgsl cull.wgsl', 'choose', some([0, 1, 2, 4, 5, 7])),
-    sift: program('triangles.wgsl', 'sift', {0: 'read', 1: 'read', 2: 'write', 3: 'write', 4: 'read'}),
+    sift: program('borne.wgsl triangles.wgsl', 'sift', {0: 'read', 1: 'read', 2: 'write', 3: 'write', 4: 'write', 5: 'write'}),
     fine: program('pyramid.wgsl', 'fine', {0: 'depth', 1: 'write'}),
     coarse: program('pyramid.wgsl', 'coarse', {1: 'write'}),
-    draw: {...program('draw.wgsl', ['corner', 'who'], {0: 'read', 1: 'read'}), color: ['seen'], depth: true},
+    draw: {...program('borne.wgsl draw.wgsl', ['corner', 'who'], {0: 'read', 1: 'read'}), color: ['seen'], depth: true},
     share_lamps: program('sun.wgsl lamps.wgsl share.wgsl', 'share_lamps', {0: 'write'}),
     ...Object.fromEntries(Object.entries({wipe: [0, 3], wipe_lamps: [0, 4], rouse: [0], stir: [0], stir_lamps: [0, 4], want: [0, 2], want_lamps: [0, 2, 4],
       keep: [0, 1, 3, 4], take: [0, 1, 3, 4], take_lamps: [0, 1, 3, 4], part: [0, 1, 3, 4, 5, 6]}).map(([name, keys]) => [name,
@@ -244,14 +246,14 @@ export const frame = {
       program('sun.wgsl lamps.wgsl down.wgsl cast.wgsl', name === 'descend_cast' ? 'descend' : name, Object.fromEntries(keys.map(key => [key, key === 1 || key === 6 ? 'read' : 'write'])))])),
     ...Object.fromEntries(Object.entries({begin_near: [4], stand_near: [0, 2, 4], descend_near: [0, 1, 2, 3, 4], choose_near: [0, 1, 2, 4]}).map(([name, keys]) => [name,
       {...program('near.wgsl down.wgsl gather.wgsl', name === 'descend_near' ? 'descend' : name, Object.fromEntries(keys.map(key => [key, key === 1 ? 'read' : 'write']))), room: 'near'}])),
-    leave: {...program('glow.wgsl guide.wgsl leave.wgsl', 'leave', {0: 'read', 1: 'numbers', 2: 'depth', 3: 'write', 4: 'write'}), room: 'near'},
+    leave: {...program('glow.wgsl guide.wgsl borne.wgsl leave.wgsl', 'leave', {0: 'read', 1: 'numbers', 2: 'depth', 3: 'write', 4: 'write', 5: 'read'}), room: 'near'},
     set_walks: {...program('near.wgsl glow.wgsl guide.wgsl cells.wgsl walk.wgsl', 'set_walks', {0: 'read', 4: 'write', 5: 'write'}), room: 'near'},
     follow: {...program('near.wgsl meet.wgsl glow.wgsl guide.wgsl cells.wgsl follow.wgsl', 'follow', {0: 'read', 4: 'write', 5: 'write', 6: 'write'}), room: 'near'},
     back: {...program('sun.wgsl lamps.wgsl near.wgsl meet.wgsl glow.wgsl guide.wgsl cells.wgsl pictures.wgsl back.wgsl', 'back', {0: 'read', 1: 'write', 2: 'numbers', 3: 'write', 4: 'write', 5: 'write', 6: 'layers', 7: 'sampler'}), room: 'near', without: [['LAMPS']]},
     settle_cells: {...program('near.wgsl glow.wgsl guide.wgsl cells.wgsl forget.wgsl', 'settle_cells', {4: 'write', 5: 'write'}), room: 'near'},
     settle_guides: {...program('near.wgsl glow.wgsl guide.wgsl cells.wgsl forget.wgsl', 'settle_guides', {4: 'write', 5: 'write'}), room: 'near'},
     ...Object.fromEntries(['go_on_from', 'smooth_one', 'smooth_two', 'smooth_four'].map(name => [name, {...program('glow.wgsl settle.wgsl', name, {0: 'write', ...name === 'smooth_four' && {1: 'told'}}), room: 'near'}])),
-    ask: {...program('matter.wgsl pictures.wgsl ask.wgsl', 'ask', {0: 'read', 1: 'numbers', 2: 'read', 3: 'write'}), room: 'leaves'},
+    ask: {...program('matter.wgsl pictures.wgsl borne.wgsl ask.wgsl', 'ask', {0: 'read', 1: 'numbers', 2: 'read', 3: 'write', 4: 'read'}), room: 'leaves'},
     open: {...program('open.wgsl', 'open', {0: 'read', 1: 'write', 2: 'write', 3: 'uniform'}), room: 'leaves'},
     spread_out: {...program('plain.wgsl spread.wgsl', 'spread_out', {0: 'read', 1: 'write'}), room: 'leaves', if: 'plain'},
     press: {...program('plain.wgsl press.wgsl', 'press', {0: 'read', 1: 'write'}), room: 'leaves', if: 'pressed'},
@@ -260,7 +262,7 @@ export const frame = {
     lay: program('sun.wgsl burn.wgsl', 'lay', {2: 'read', 3: 'write', 4: 'laid'}),
     lay_over: program('sun.wgsl burn.wgsl', 'lay_over', {2: 'read', 3: 'write', 4: 'laid', 5: 'write'}),
     burn: program('sun.wgsl burn.wgsl', 'burn', {0: 'read', 1: 'read', 3: 'write', 5: 'write'}),
-    shade: {...program('matter.wgsl light.wgsl air.wgsl sun.wgsl lamps.wgsl glow.wgsl pictures.wgsl dressed.wgsl sorts.wgsl shade.wgsl', ['whole', 'shade'], {11: 'read', 12: 'layers', 13: 'layers', 14: 'layers', 15: 'layers', 16: 'sampler', 0: 'read', 1: 'numbers', 2: 'uniform', 3: 'read', 4: 'read', 5: 'read', 6: 'numbers', 7: 'depth', 8: 'read', 9: 'numbers', 10: 'nearest'}), color: ['light', 'moved', 'lit'], without: [['LAMPS', 'SHOWS'], ['EACH', 'SHOWS'], ['SHOWS']], sorted: 'tile'},
+    shade: {...program('matter.wgsl light.wgsl air.wgsl sun.wgsl lamps.wgsl glow.wgsl pictures.wgsl dressed.wgsl sorts.wgsl borne.wgsl shade.wgsl', ['whole', 'shade'], {11: 'read', 12: 'layers', 13: 'layers', 14: 'layers', 15: 'layers', 16: 'sampler', 0: 'read', 1: 'numbers', 2: 'uniform', 3: 'read', 4: 'read', 5: 'read', 6: 'numbers', 7: 'depth', 8: 'read', 9: 'numbers', 10: 'nearest'}), color: ['light', 'moved', 'lit'], without: [['LAMPS', 'SHOWS'], ['EACH', 'SHOWS'], ['SHOWS']], sorted: 'tile'},
     sort: {...program('matter.wgsl pictures.wgsl sorts.wgsl sort.wgsl', 'sort', {0: 'read', 1: 'numbers', 2: 'read', 3: 'write', 4: 'write'}), room: 'sorts'},
     learn: program('sun.wgsl lamps.wgsl guess.wgsl', 'learn', {0: 'light', 1: 'write'}),
     steady: {...program('nine.wgsl show.wgsl steady.wgsl', ['whole', 'steady'], {0: 'light', 1: 'light', 2: 'depth', 3: 'light', 4: 'sampler', 5: 'light', 6: 'light'}), color: ['steady', 'screen']},

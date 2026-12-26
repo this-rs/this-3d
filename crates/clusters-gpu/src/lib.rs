@@ -98,6 +98,9 @@ pub struct Rooms {
     pub casts: u32,
     /// Lamps, by thirty-twos.
     pub lamps: u32,
+    /// Vertices that bones carry, of all clusters that are drawn in a frame, 32 bytes each: they are carried once for whoever looks at them. Nothing
+    /// is held for them if no surface bends.
+    pub borne: u32,
     /// Clusters around the eye that light meets on its way from one surface to another, 2.5 KB each. Where there are more, that world is told
     /// more coarsely.
     pub near: u32,
@@ -116,6 +119,7 @@ impl Default for Rooms {
             moving: 768,
             casts: 1 << 17,
             lamps: 256,
+            borne: 1 << 20,
             near: 0,
             leaves: 0,
         }
@@ -131,6 +135,7 @@ impl Rooms {
             "moving" => self.moving,
             "casts" => self.casts,
             "lamps" => self.lamps.next_multiple_of(32),
+            "borne" => self.borne,
             "near" => self.near,
             "leaves" => self.leaves,
             _ => self.triangles,
@@ -544,6 +549,7 @@ pub struct Drawing {
     room_for_lamps: u32,
     room_for_pages: u32,
     room_for_moving: u32,
+    room_for_borne: u32,
     /// For how many frames nothing has moved.
     calm: u32,
     room_for_near: u32,
@@ -656,6 +662,11 @@ impl Drawing {
             );
             words += surface.len() as u64;
         }
+        let bends = surfaces.iter().any(|own| own[1] == EDITION_BENT);
+        let rooms = Rooms {
+            borne: if bends { rooms.borne } else { 0 },
+            ..rooms
+        };
         let most = device.limits().max_storage_buffer_binding_size;
         if 4 * words > most {
             return Err(Refused::Large {
@@ -817,7 +828,6 @@ impl Drawing {
             "screen" => format,
             _ => format_of(&frame["textures"][name]["format"]),
         };
-        let bends = surfaces.iter().any(|own| own[1] == EDITION_BENT);
         let knows = Knows::new(
             &frame,
             vec![("PICTURES", rooms.leaves > 0), ("BENDS", bends)],
@@ -923,6 +933,7 @@ impl Drawing {
             room_for_lamps,
             room_for_pages: rooms.pages,
             room_for_moving: rooms.moving,
+            room_for_borne: rooms.borne,
             calm: u32::MAX,
             room_for_near: rooms.near,
             sorted,
@@ -1213,7 +1224,14 @@ impl Drawing {
                 wgpu::BufferUsages::STORAGE,
             );
             self.buffers.insert("things".to_string(), held);
-            let fronts = FRONT * (told.len() / THING) as u64;
+            // And behind them what bones carry, of all that is drawn: where the vertices of each cluster begin, and where each of them is and was.
+            let borne = if self.room_for_borne > 0 {
+                let drawn = self.buffers["drawn"].size() / DRAWN;
+                16 * drawn.div_ceil(4) + 32 * u64::from(self.room_for_borne)
+            } else {
+                0
+            };
+            let fronts = FRONT * (told.len() / THING) as u64 + borne;
             let held = buffer(device, "fronts", fronts, wgpu::BufferUsages::STORAGE);
             self.buffers.insert("fronts".to_string(), held);
             self.shared = None;

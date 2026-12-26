@@ -147,7 +147,8 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
   });
   // Textures are a third as long where the device reads them in blocks.
   const pressed = device.features?.has('texture-compression-bc') === true, how = pressed ? 'pressed' : 'plain';
-  const held = {nodes: 1 << 16, clusters: 1 << 18, visible: 1 << 16, triangles: 1 << 21, pages: 1 << 10, moving: 768, casts: 1 << 17, lamps: 256, near: 0, leaves: pictures ? pressed ? 1470 : 490 : 0, ...rooms};
+  const held = {nodes: 1 << 16, clusters: 1 << 18, visible: 1 << 16, triangles: 1 << 21, pages: 1 << 10, moving: 768, casts: 1 << 17, lamps: 256, near: 0, borne: 1 << 20, leaves: pictures ? pressed ? 1470 : 490 : 0, ...rooms};
+  if (!files.some(({bones}) => bones > 0)) held.borne = 0;
   // A word has a bit for each of thirty-two lamps, and a pair of numbers has so many bits to say which lamp it is of.
   held.lamps = Math.ceil(held.lamps / 32) * 32;
   if (held.lamps > MOST_LAMPS) throw new TypeError(`Virtual geometry: there is no room for more than ${MOST_LAMPS} lamps`);
@@ -221,7 +222,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
     usage: GPUTextureUsage.TEXTURE_BINDING | (of ? GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC : GPUTextureUsage.STORAGE_BINDING)})]));
   // What this drawing may have of what takes its time in a program wherever that is told of, whether there is any of it or not; and the sorts of
   // pixels that there may be by it, each as the bits of what they have.
-  const knows = {PICTURES: held.leaves > 0, BENDS: files.some(({bones}) => bones > 0)};
+  const knows = {PICTURES: held.leaves > 0, BENDS: held.borne > 0};
   const sorts = Array.from({length: 2 ** frame.sorts.of.length}, (_, k) => k).filter(k => frame.sorts.of.every((what, bit) => !(k >> bit & 1) || knows[what]));
   held.sorts = sorts.length > 1 ? sorts.length : 0;
   // What there is no room for is never carried out.
@@ -372,7 +373,8 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
       buffers.things?.destroy();
       buffers.things = buffer('things', data.byteLength);
       buffers.fronts?.destroy();
-      buffers.fronts = buffer('fronts', FRONT * Math.max(1, many));
+      // And behind them what bones carry, of all that is drawn: where the vertices of each cluster begin, and where each of them is and was.
+      buffers.fronts = buffer('fronts', FRONT * Math.max(1, many) + (held.borne ? 16 * Math.ceil(buffers.drawn.size / DRAWN / 4) + 32 * held.borne : 0));
       shared = groups = null;
     }
     device.queue.writeBuffer(buffers.things, 0, data);

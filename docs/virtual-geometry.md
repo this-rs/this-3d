@@ -133,8 +133,9 @@ one, and those that no pixel can show are left out before the rasteriser has the
 hang otherwise, and where a level tells two of them as one, that hangs on what carried both; what it moves is measured with each witness carried
 along, at rest and in 24 poses at once: the 12 of its clips that differ the most, and 12 in which each part is as it is at some
 moment of any of them. Where a surface is seen in facets no vertex belongs to two of them, and a level that is not the surface itself is lit as round: there
-the facets are smaller than a pixel. In a frame every program that looks at a triangle carries its corners first, as the bones are now, and, for the way that a
-pixel has gone, as they were in the frame before; a normal goes with the planes that it is across. A cluster says of each of its bones in which box lies what
+the facets are smaller than a pixel. In a frame the vertices of each cluster that is drawn are carried once, where its triangles are looked at one by one: as the bones
+are now, and, for the way that a pixel has gone, as they were in the frame before; a normal goes with the planes that it is across. Whoever draws them, lights them
+or looks up their pictures reads what came of that (`borne.wgsl`), 32 bytes for each, of which `rooms.borne` has room for so many. A cluster says of each of its bones in which box lies what
 it carries at rest: the cluster is within what these boxes become. And one ball around all of the thing says how fine it is told, so
 that all that meets in it is judged alike. Where nothing bends the programs are made without a word of it, and take no longer.
 
@@ -161,6 +162,11 @@ in the way, and then at the level where the edge is four texels wide. Where the 
 for all pages that pixels look at, or did in the last sixteen frames, the shadows get coarser by parts of a level, until these fill four fifths of
 it: those of the lamps, and that of the sun only once it takes half of the atlas by itself. Where half of it is left over they
 get finer again, a twentieth of a level in a frame. `tell()` says how much coarser each of the two is.
+
+What moves, and what did in the last thirty frames, has its shadow apart from that of what stands: the pages hold the shadow of what stands, and stay. Each frame
+only what moves is drawn again, on a page of its own for each that it is over or was (`rooms.moving`), and laid over that one where it is and where it was a frame
+ago, in squares of 16 texels: of the two, whatever is higher. So a figure that walks among a hundred million triangles has only its own drawn again. What stands is drawn again
+where something begins to move, once without it, and where it has come to rest, once with it.
 
 **The lamps**. The view is cut in 16 × 9 × 24 parts, that get longer the further they are, and each has a bit
 for each lamp that may light something in it: a pixel only looks at those of its own part. Around a

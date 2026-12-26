@@ -211,6 +211,10 @@ export interface Rooms {
   nodes?: number; clusters?: number; visible?: number; triangles?: number;
   /** Pages of the shadow, of 128 KB each (default 1,024, and 2,048 at the most). */
   pages?: number;
+  /** How many of these something that moves may be laid over in a frame, for 64 KB more each, from when anything moves first (default 768). */
+  moving?: number;
+  /** Vertices that bones carry, of all clusters that are drawn in a frame, 32 bytes each (default 1,048,576; and 0 if no surface bends). */
+  borne?: number;
   /** Clusters that stand in the light of the pages that a frame draws. */
   casts?: number;
   /** Lamps, by thirty-twos (default 256, and 576 at the most). */
