@@ -97,7 +97,7 @@ passes.push(
   {name: 'shadow, pages', compute: [
     {program: 'share_lamps', groups: [54], if: 'lamps', binds: {0: lamps}},
     {program: 'wipe', groups: [192], binds: {0: book, 3: freshPages}},
-    {program: 'wipe_lamps', times: 'lamps', each: 1248, by: 256, binds: {4: lamps}},
+    {program: 'wipe_lamps', times: 'lamps', each: 1248, by: 256, binds: {0: book, 4: lamps}},
     {program: 'stir', times: 'things', by: 64, high: 12, if: 'moved', binds: {0: book}},
     {program: 'stir_lamps', times: 'things', by: 64, high: 'lamps', if: 'moved', binds: {0: book, 4: lamps}},
     {program: 'want', times: 'pixels', by: 8, binds: {0: book, 2: {texture: 'depth'}}},
@@ -175,7 +175,7 @@ const hang = {most: 128, words: 1 << 20, table: 5, together: 8, rows: 153, by: 3
   pressed: {program: 'press', bytes: 87552, parts: [{sheet: 'colors', at: 0, row: 768, wide: 144}, {sheet: 'leans', at: 27648, row: 768, wide: 144},
     {sheet: 'grains', at: 55296, row: 768, wide: 144}, {sheet: 'hollows', at: 82944, row: 256, wide: 72}]}};
 /** Buffers that are the same whatever is drawn, or go by one of `rooms`: how many words, or how many for each and how many before them. */
-const buffers = {book: {words: 55320}, pages: {words: 28672}, atlas: {words: 16384, each: 'pages'}, casts: {words: 20, each: 'casts'},
+const buffers = {book: {words: 55324}, pages: {words: 28672}, atlas: {words: 16384, each: 'pages'}, casts: {words: 20, each: 'casts'},
   lamps: {words: 14440 + BLOCKS.most / 4, each: 'lamps', head: 16}, near: {words: 624, each: 'near', head: 236608, twice: true},
   glow: {words: 6424580, if: 'near'}, cells: {words: 1257476, if: 'near'}};
 
@@ -230,7 +230,7 @@ export const frame = {
     coarse: program('pyramid.wgsl', 'coarse', {1: 'write'}),
     draw: {...program('draw.wgsl', ['corner', 'who'], {0: 'read', 1: 'read'}), color: ['seen'], depth: true},
     share_lamps: program('sun.wgsl lamps.wgsl share.wgsl', 'share_lamps', {0: 'write'}),
-    ...Object.fromEntries(Object.entries({wipe: [0, 3], wipe_lamps: [4], stir: [0], stir_lamps: [0, 4], want: [0, 2], want_lamps: [0, 2, 4],
+    ...Object.fromEntries(Object.entries({wipe: [0, 3], wipe_lamps: [0, 4], stir: [0], stir_lamps: [0, 4], want: [0, 2], want_lamps: [0, 2, 4],
       keep: [0, 1, 3, 4], take: [0, 1, 3, 4], take_lamps: [0, 1, 3, 4]}).map(([name, keys]) => [name,
       program('sun.wgsl lamps.wgsl pages.wgsl', name, Object.fromEntries(keys.map(key => [key, key === 2 ? 'depth' : 'write'])))])),
     ...Object.fromEntries(Object.entries({stand_cast: [0, 2, 4, 6], stand_lamps: [0, 2, 4, 6], descend_cast: [0, 1, 2, 3, 4, 6], choose_cast: [0, 1, 2, 4, 5, 6]}).map(([name, keys]) => [name,
