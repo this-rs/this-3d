@@ -422,6 +422,29 @@ and by 1.2 without. The light of a ground whose bumps are told by a picture is o
 | Avocado | 4.7 KB | 9.0 KB |
 | What a texel of all of them is off by, of 255: its colour, its way, how rough it is, how much of a metal | 1.0, 1.0, 1.3, 1.0 | 1.0, 1.3, 1.9, 1.3 |
 
+**The same ground in other engines**, in Chrome at 1920 × 1080 on that M1 (`experiments/engines/plots.mjs`): sixty-four plots, each with pictures
+of its own of its colour, its bumps and how rough it is, and somebody who walks over them. The others are given a JPEG for each, which they hold whole.
+
+| | each picture | held by the graphics processor | until all is there | ms a frame, with two on the way | the same ground without a picture | pictures a second |
+| --- | --- | --- | --- | --- | --- | --- |
+| this-3d | 8192 × 8192 | **298 MB** | 6.5 s | 13.5 | 7.0 | 60 |
+| Three 188, WebGPU | 1024 × 1024 | 789 MB | 2.9 s | 3.3 | 2.3 | 59 |
+| | 2048 × 2048 | 3,155 MB | 14 s | 6.5 | | 29 |
+| Three 188, WebGL | 1024 × 1024 | 1,051 MB | 2.5 s | 3.2 | 1.1 | 60 |
+| | 2048 × 2048 | 4,116 MB | 12.8 s | 6.9 | | 23 |
+| Babylon 9.40, WebGPU | 1024 × 1024 | 1,107 MB | 2.3 s | 4.2 | 2.4 | 60 |
+| | 2048 × 2048 | 4,329 MB | 41.9 s | 9.0 | | 0 |
+| Babylon 9.40, WebGL | 1024 × 1024 | 805 MB | 5.0 s | 3.0 | 1.4 | 60 |
+| | 2048 × 2048 | 3,221 MB | 27.4 s | 5.1 | | 40 |
+| PlayCanvas 2.25, WebGPU | 1024 × 1024 | 1,075 MB | 4.2 s | 3.4 | 2.1 | 59 |
+| | 2048 × 2048 | 4,296 MB | 33.8 s | 4.9 | | 27 |
+| PlayCanvas 2.25, WebGL | 1024 × 1024 | 1,074 MB | 3.4 s | **2.8** | 1.2 | 60 |
+| | 2048 × 2048 | the browser goes down | | | | |
+
+Of 4096 × 4096 sixty-four would take 17 GB, and the machine has 8. What it takes is lost to all of them where the pictures are small: 6.5 ms of a frame go to pictures
+here, and 1 to 2 there. What is seen here is looked at 1.9 times as coarsely as a pixel would have it, for want of room. A step brings some twelve pages in every frame, that are opened in it. The thread that draws has 2.2 ms to do in 95 of 100 frames, and a view of which
+nothing is there takes up to 1.75 s until it is whole.
+
 **What bends**: an arm two metres long, of 24,886 triangles that hang on five bones, cooked with sixteen poses. How far its surface is from where the source has it,
 at the most, in millimetres:
 

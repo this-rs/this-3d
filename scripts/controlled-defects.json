@@ -28045,10 +28045,10 @@
   {
    "id": "sort-by-the-first-pixel",
    "issue": 398,
-   "why": "Of sixteen pixels only the first tells what a tile has.",
+   "why": "What a tile has is told by a quarter of its pixels, those at its first corner.",
    "file": "crates/clusters/gpu/sort.wgsl",
-   "find": "    if (own != last) {\n      last = own;",
-   "replace": "    if (last == BEYOND) {\n      last = own;",
+   "find": "  let first = SORT_WIDE * tile.xy + 4u * local.xy;",
+   "replace": "  let first = SORT_WIDE * tile.xy + 2u * local.xy;",
    "command": [
     "cargo",
     "test",
