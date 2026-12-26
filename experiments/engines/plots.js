@@ -110,10 +110,11 @@ export async function measurePlots({engine, webgpu, side, many, folder, width, h
   }
   let jump = 0;
   if (engine === 'this-3d' && side) for (let k = 0; k < (shown ? 8 : 1); k++) jump = Math.max(jump, await settle(look((0.37 + 0.618 * (k + 1)) % 1)) - own.calm());
-  const times = [];
+  const times = [], came = [];
   for (let round = 0; round < (shown ? rounds : 1); round++) {
     // What a leap brings was looked at above: a walk begins where all is there.
     if (settled) { own.freeze?.(false); await settle(look(0.2 + 0.1 * round)); own.freeze?.(still); }
+    own.asked?.();
     const way = [], started = performance.now();
     for (let k = 0; k < through; k++) {
       own.draw(look(0.2 + 0.1 * round + 0.0002 * k));
@@ -122,11 +123,12 @@ export async function measurePlots({engine, webgpu, side, many, folder, width, h
     }
     await Promise.all(way);
     times.push((performance.now() - started) / through);
+    came.push((own.asked?.() ?? 0) / through);
   }
   // One that stays, for who looks.
   await settle(look(0.3));
   if (pixels) await fetch(`/look/${engine}-${side}`, {method: 'POST', body: await pixels()});
   await next();
   return {name: own.name, bytes: bytes(), whole: Math.round(whole), ...engine === 'this-3d' && side && {jump: Math.round(jump), told: await own.told()},
-    ...frames.length && {main: sorted(frames)[Math.floor(0.95 * frames.length)], perSecond: Math.round(gaps.length * 1000 / gaps.reduce((a, b) => a + b, 0))}, ms: sorted(times)[times.length >> 1].toFixed(2)};
+    ...frames.length && {main: sorted(frames)[Math.floor(0.95 * frames.length)], perSecond: Math.round(gaps.length * 1000 / gaps.reduce((a, b) => a + b, 0))}, ms: sorted(times)[times.length >> 1].toFixed(2), times: times.map(x => +x.toFixed(2)), came: came.map(x => +x.toFixed(2))};
 }

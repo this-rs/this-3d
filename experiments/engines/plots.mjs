@@ -57,8 +57,8 @@ async function ask(what) {
 }
 if (process.argv.includes('--probe')) {
   const biggest = Math.max(...sizes);
-  const say = async (name, what) => { const told = await ask({engine: 'this-3d', webgpu: true, side: biggest, seconds: 0.5, rounds: 3, ...what}); console.log(`ESSAI ${name} : ${told.ms ?? told.failed} ${JSON.stringify(told.told ?? '')}`); };
-  for (let k = 0; k < 2; k++) {
+  const say = async (name, what) => { const told = await ask({engine: 'this-3d', webgpu: true, side: biggest, seconds: 0.5, rounds: 3, ...what}); console.log(`ESSAI ${name} : ${told.ms ?? told.failed} ${JSON.stringify([told.times, told.came, told.told ?? ''])}`); };
+  for (let k = 0; k < 1; k++) {
     await say('comme avant', {settled: false});
     await say('repos avant', {});
     await say('repos avant, rien ne vient', {still: true});

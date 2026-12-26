@@ -32,9 +32,11 @@ export async function open(canvas, {places, folder}, {side, lights, patched = []
   const format = navigator.gpu.getPreferredCanvasFormat(), context = canvas.getContext('webgpu');
   context.configure({device, format, alphaMode: 'opaque'});
   let pictures = null, frozen = false;
+  const waits = [];
+  let asked = 0;
   if (side) {
     const file = await openPictures(folder + 'plot.pics'), [one] = file.pictures, long = one.pages.length;
-    pictures = {pictures: places.map((_, k) => ({...one, first: k * long})), page: which => frozen ? new Promise(() => {}) : file.page(which % long)};
+    pictures = {pictures: places.map((_, k) => ({...one, first: k * long})), page: which => ++asked && frozen ? new Promise(done => waits.push(done)).then(() => file.page(which % long)) : file.page(which % long)};
   }
   const drawing = createVirtualGeometry(device, {surfaces: [await (await fetch(folder + 'plot.clus')).arrayBuffer()], format, pictures, rooms: {leaves: side ? room : 0}});
   await drawing.ready();
@@ -50,7 +52,7 @@ export async function open(canvas, {places, folder}, {side, lights, patched = []
       drawing.draw(encoder, {...light, ...virtualView({eye, at, fov: FOV, near: NEAR}, canvas.width, canvas.height)}, context.getCurrentTexture().createView());
       device.queue.submit([encoder.finish()]);
     },
-    freeze: own => { frozen = own; },
+    freeze: own => { frozen = own; if (!own) for (const done of waits.splice(0)) done(); },
     done: () => device.queue.onSubmittedWorkDone(),
     passes: drawing.passes, only: many => drawing.only(many),
     // Each pixel is asked what it looks at in every sixteenth frame, and what it says takes some more to come back.
@@ -65,5 +67,6 @@ export async function open(canvas, {places, folder}, {side, lights, patched = []
     },
     calm: () => performance.now() - since,
     told: async () => (await drawing.tell()).pictures,
+    asked: () => { const own = asked; asked = 0; return own; },
   };
 }
