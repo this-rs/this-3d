@@ -605,11 +605,12 @@ impl Renderer {
         )
     }
 
-    /// Native CPU direct illumination by visible emitting surfaces. Opt-in
-    /// only; zero selects the historical renderer, including on WASM.
+    /// Direct illumination by visible emitting surfaces, counted on the
+    /// processor, natively or under WebAssembly. Opt-in only; zero selects
+    /// the historical renderer.
     /// `quality`: 32,64,128,256 or 512 hemisphere samples per colour sample.
     /// `max_secondary_rays`: caller's worst-case additional nearest-hit budget,
-    /// at most 16,777,216 per frame. Nonzero quality never selects GPU/WASM.
+    /// at most 16,777,216 per frame. The WebGL path does not have this mode.
     /// Temporal reuse and post effects are not qualified for this mode.
     pub fn render_with_direct_emissive(
         &mut self,
@@ -674,9 +675,6 @@ impl Renderer {
             return Err("samples must be 1 or 4".into());
         }
         if quality != 0 {
-            if cfg!(target_arch = "wasm32") {
-                return Err("direct emissive mode is native CPU only".into());
-            }
             let cost =
                 u64::from(width) * u64::from(height) * u64::from(samples) * u64::from(quality);
             if !(32..=512).contains(&quality)

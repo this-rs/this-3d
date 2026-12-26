@@ -12,7 +12,7 @@ a document it names, field by field: see
 | --- | --- |
 | Camera, place, solids, meshes, instances, hierarchy | the same surfaces at the same depth: [render-contract.md](render-contract.md) |
 | `baseColor`, `roughness`, `emissive`, `ior`, `metallic`, and every lamp | the same within a byte: [below](#surfaces) and [the law](render-contract.md#matter-and-light). A metal of the tracer mirrors the scene besides, which Three's does not |
-| Light from an emissive surface falling on a matte neighbour | [optional on the native CPU](#direct-light-from-emissive-surfaces). The default renderer and Three's screen materials show the emitter without this extra light |
+| Light from an emissive surface falling on a matte neighbour | [optional, counted on the processor](#direct-light-from-emissive-surfaces), natively or in WebAssembly. The default renderer and Three's screen materials show the emitter without this extra light |
 | Textures, reliefs, projections, colours of a mesh, varnish, cloth, holes, veils | the same within a byte: [below](#surfaces) |
 | `environment`: exposure and tones, fogs, skies, the light of a sky | the same within a byte: [below](#air) |
 | What a metal mirrors of the scene; clear bodies, whatever stands around them, one behind another or one in another; the edge of a shadow where it is sharp | the same within a byte where the page follows rays (`light: 'traced'`, `mountGpuOptics`, `Backend::RustGpu`): [below](#by-the-law-of-rays). Not by the materials of Three |
@@ -38,7 +38,8 @@ The last two do not depend on it.
 ## Direct light from emissive surfaces
 
 A red panel can illuminate a nearby receiver even in a scene with no lamps.
-The native Rust `Renderer` offers two ways to compute this direct light.
+The tracer offers two ways to compute this direct light, natively and in
+WebAssembly.
 `render_with_direct_emissive` samples the hemisphere at the receiver and
 reads the emission of the first surface each ray reaches. Small emitters can
 fall between samples. `render_with_direct_emissive_area` instead samples each
@@ -57,11 +58,29 @@ roughness at least 0.25. They permit colour and emission textures and
 refuse relief, roughness and metallic maps, fog, effects and postprocessing.
 They add no indirect bounces. Neighbouring pixels use the same sampling
 pattern, so partial shadows can show bands or steps. Three's screen
-renderer, WebAssembly and GPU rendering omit this extra lighting.
+materials and the WebGL path omit this extra lighting, and the latter
+refuses the option that asks for it.
 
 Run `cargo test --locked -p this-3d-optics --lib trace::emissive` to
 compare both estimators with dense numerical integration and check
 occlusion, replay, rejection and the ray budget for multiple panels.
+
+### In a page
+
+```js
+const rgba = optics.render(scene, 320, 180, {emissive: {quality: 64, maxSecondaryRays: 7_372_800, area: true}});
+```
+
+The option takes no `historyWeight`, and without it the picture is the one of
+before. `mountThreeOptics` passes it on and shows the bytes as they are.
+
+The two targets are held to each other on a hall that only four glowing panels
+light, among forty things, at 96 × 54 and quality 64: the native tracer stores
+its two pictures in `crates/optics/tests/fixtures`, and
+`web/test/optics-emissive-wasm.test.mjs` draws them again in WebAssembly. The
+panel pictures are the same byte for byte. The hemisphere has sines and
+cosines, which two libraries may not round alike: there a value may be one
+level off, at most one in a thousand.
 
 ### What it costs and how far off it is
 

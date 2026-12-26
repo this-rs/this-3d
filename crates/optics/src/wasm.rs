@@ -48,13 +48,39 @@ pub extern "C" fn optics_render_samples_v1(
     reset: u32,
     samples: u32,
 ) -> *const u8 {
+    picture(|renderer, source| {
+        renderer.render_with_samples(source, w, h, weight, reset != 0, samples)
+    })
+}
+
+/// Optional extension of ABI 1: a picture with the light that emitting surfaces
+/// throw, as [`Renderer::render_with_direct_emissive`] draws it, or with `area`
+/// as [`Renderer::render_with_direct_emissive_area`] does. It takes no history.
+#[unsafe(no_mangle)]
+pub extern "C" fn optics_render_emissive_v1(
+    w: u32,
+    h: u32,
+    samples: u32,
+    quality: u32,
+    max_secondary_rays: u32,
+    area: u32,
+) -> *const u8 {
+    picture(|renderer, source| {
+        let rays = u64::from(max_secondary_rays);
+        if area != 0 {
+            renderer.render_with_direct_emissive_area(source, w, h, samples, quality, rays)
+        } else {
+            renderer.render_with_direct_emissive(source, w, h, samples, quality, rays)
+        }
+    })
+}
+
+/// What the scene that was written draws, kept until the next picture; null and why, where it is refused.
+fn picture(draw: impl FnOnce(&mut Renderer, &str) -> Result<Vec<u8>, String>) -> *const u8 {
     STATE.with_borrow_mut(|s| {
         let result = std::str::from_utf8(&s.input)
             .map_err(|e| e.to_string())
-            .and_then(|source| {
-                s.renderer
-                    .render_with_samples(source, w, h, weight, reset != 0, samples)
-            });
+            .and_then(|source| draw(&mut s.renderer, source));
         match result {
             Ok(pixels) => {
                 s.unrendered = s.renderer.unrendered().join("\n");
