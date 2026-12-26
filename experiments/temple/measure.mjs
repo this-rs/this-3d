@@ -29,7 +29,7 @@ if (more.includes('--without')) {
     console.log('TEMPLE', await own.evaluate(async asks => {
       globalThis.templeAsks = asks;
       globalThis.templeSays = line => fetch('/says', {method: 'POST', body: 'TEMPLE ' + JSON.stringify(line)});
-      try { await globalThis.temple; return 'done'; } catch (error) { return String(error?.stack ?? error); }
+      try { while (!globalThis.temple) await new Promise(ok => setTimeout(ok, 50)); await globalThis.temple; return 'done'; } catch (error) { return String(error?.stack ?? error); }
     }, {dropped: tiny ? [{size: [160, 90], share: 1, hour: 'day', place: 4, calm: 2, many: 1, without: without.slice(0, 3)}]
       : [['day', 4, 1920, 1080, 1], ['night', 4, 1920, 1080, 1], ['day', 4, 1280, 720, 1], ['day', 15, 1920, 1080, 1], ['day', 4, 1920, 1080, 0.6]].map(([hour, place, w, h, share]) => ({size: [w, h], share, hour, place, without}))}));
   } finally { await own.close().catch(() => {}); }
@@ -47,7 +47,7 @@ if (more.includes('--clock')) {
       console.log('TEMPLE', await own.evaluate(async asks => {
         globalThis.templeAsks = asks;
         globalThis.templeSays = line => fetch('/says', {method: 'POST', body: 'TEMPLE ' + JSON.stringify(line)});
-        try { await globalThis.temple; return 'done'; } catch (error) { return String(error?.stack ?? error); }
+        try { while (!globalThis.temple) await new Promise(ok => setTimeout(ok, 50)); await globalThis.temple; return 'done'; } catch (error) { return String(error?.stack ?? error); }
       }, {timed: tiny ? [{share: 1, hour: 'day', place: 4, ...what}] : ['day', 'night'].flatMap(hour => [4, 15].map(place => ({share: 1, hour, place, ...what}))).concat([{share: 1, hour: 'day', place: 4, size: [1280, 720]}, {share: 1, hour: 'night', place: 4, size: [1280, 720]}])}));
     } finally { await own.close().catch(() => {}); }
   }
@@ -62,7 +62,7 @@ if (more.includes('--tries')) {
       const said = await Promise.race([own.evaluate(async asks => {
         globalThis.templeAsks = asks;
         globalThis.templeSays = line => fetch('/says', {method: 'POST', body: 'TEMPLE ' + JSON.stringify(line)});
-        try { await globalThis.temple; return 'done'; } catch (error) { return String(error?.stack ?? error); }
+        try { while (!globalThis.temple) await new Promise(ok => setTimeout(ok, 50)); await globalThis.temple; return 'done'; } catch (error) { return String(error?.stack ?? error); }
       }, {trials}), new Promise(ok => setTimeout(ok, 180_000, 'late'))]);
       if (said !== 'done') console.log('TEMPLE', essai, said);
     } finally { await own.close().catch(() => {}); }
@@ -70,8 +70,9 @@ if (more.includes('--tries')) {
   await browser.close();
   if (tiny) { await one('', [at('day'), at('day', {hard: true})]); await one('nosun+noaround', [at('day')]); await one('nolook', [at('night')]); server.close(); process.exit(0); }
   for (let round = 0; round < 2; round++) {
-    for (const essai of ['', 'first', 'corners', 'early', 'nopict', 'nosun', 'nostir', 'noaround', 'nosun+noaround', 'nopict+nosun+noaround', '']) await one(essai, [at('day'), ...essai ? [] : [at('day', {hard: true})]]);
-    for (const essai of ['', 'nolamps', 'noloop', 'nolook', 'noaround', 'nolamps+noaround', '']) await one(essai, [at('night')]);
+    const told = name => more.find(own => own.startsWith(`--${name}=`))?.slice(name.length + 3).split(',') ?? [];
+    for (const essai of told('day')) await one(essai, [at('day')]);
+    for (const essai of told('night')) await one(essai, [at('night')]);
   }
   server.close();
   process.exit(0);
@@ -87,7 +88,7 @@ const told = await browser.evaluate(async asks => {
   globalThis.templeAsks = asks;
   globalThis.templeSays = line => fetch('/says', {method: 'POST', body: 'TEMPLE ' + JSON.stringify(line)});
   globalThis.templeShows = (name, blob) => fetch('/shows/' + name, {method: 'POST', body: blob});
-  try { await globalThis.temple; return 'done'; } catch (error) { return String(error?.stack ?? error); }
+  try { while (!globalThis.temple) await new Promise(ok => setTimeout(ok, 50)); await globalThis.temple; return 'done'; } catch (error) { return String(error?.stack ?? error); }
 }, asks);
 console.log('TEMPLE', told);
 await browser.close(); server.close();

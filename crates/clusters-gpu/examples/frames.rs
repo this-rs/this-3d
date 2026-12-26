@@ -279,7 +279,7 @@ fn main() {
                 let name = if who == u32::MAX {
                     [u32::MAX; 3]
                 } else {
-                    let at = (who >> 7) as usize * 32;
+                    let at = (who >> 7) as usize * 64;
                     [word(at + 24), word(at + 28), who & 127]
                 };
                 name.into_iter().flat_map(u32::to_le_bytes)

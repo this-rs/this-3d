@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 use stood::{Bones, Stood};
-use this_3d_clusters::{DEEPEST, EDITION, EDITION_BENT, MAGIC, gpu};
+use this_3d_clusters::{CLUSTER, DEEPEST, EDITION, MAGIC, gpu};
 
 /// Bytes of a view and of a thing, as `common.wgsl` lays them out.
 const VIEW: u64 = 384;
@@ -18,7 +18,9 @@ const VIEW: u64 = 384;
 const NEXT: &str = "near, next";
 const THING: usize = 112;
 const MATTER: usize = 48;
-const DRAWN: u64 = 32;
+const DRAWN: u64 = 64;
+/// How many numbers the table has for a surface.
+const TABLE: usize = 16;
 const FRONT: u64 = 48;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -635,34 +637,32 @@ impl Drawing {
         let frame: Value =
             serde_json::from_str(gpu::FRAME).expect("the frame that this crate was built with");
         let apart = whole(&frame["apart"]);
-        // All surfaces in one buffer, after a table that says where each begins, and how far its coarsest clusters are off.
-        let mut table = Vec::with_capacity(2 * surfaces.len());
-        let mut words = 2 * surfaces.len() as u64;
+        // All surfaces in one buffer, after a table that says of each what is asked most often, where its parts begin, and how far its coarsest
+        // clusters are off. Each begins where four numbers do: what is read together is read as one.
+        let mut table = Vec::with_capacity(TABLE * surfaces.len());
+        let mut begins = Vec::with_capacity(surfaces.len());
+        let mut words = (TABLE * surfaces.len()) as u64;
         for (k, surface) in surfaces.iter().enumerate() {
-            if surface.len() < 32
-                || surface[0] != MAGIC
-                || ![EDITION, EDITION_BENT].contains(&surface[1])
-            {
+            if surface.len() < 32 || surface[0] != MAGIC || surface[1] != EDITION {
                 return Err(Refused::File(k));
             }
             if surface[11] > DEEPEST {
                 return Err(Refused::Deep(k));
             }
-            table.push(words as u32);
             let Some(clusters) = surface.get(surface[4] as usize..surface[6] as usize) else {
                 return Err(Refused::File(k));
             };
-            let clusters = clusters.as_chunks::<16>().0;
-            table.push(
-                clusters
-                    .iter()
-                    .map(|own| own[3] & 0xffff)
-                    .max()
-                    .unwrap_or(0),
-            );
-            words += surface.len() as u64;
+            let clusters = clusters.as_chunks::<CLUSTER>().0;
+            let rough = clusters.iter().map(|own| own[3] & 0xffff).max();
+            let at = words as u32;
+            begins.push(words);
+            table.extend([2, 4, 6].map(|part| at.wrapping_add(surface[part])));
+            table.extend([surface[8], surface[10], rough.unwrap_or(0), surface[23], 0]);
+            table.extend([surface[16], surface[17], surface[18], 0]);
+            table.extend([surface[20], surface[21], surface[22], 0]);
+            words += (surface.len() as u64).next_multiple_of(4);
         }
-        let bends = surfaces.iter().any(|own| own[1] == EDITION_BENT);
+        let bends = surfaces.iter().any(|own| own[24] > 0);
         let rooms = Rooms {
             borne: if bends { rooms.borne } else { 0 },
             ..rooms
@@ -690,12 +690,12 @@ impl Drawing {
         let mut buffers = BTreeMap::new();
         let held = buffer(device, "words", 4 * words, storage);
         queue.write_buffer(&held, 0, &bytes(&table));
-        for (surface, at) in surfaces.iter().zip(table.iter().step_by(2)) {
+        for (surface, at) in surfaces.iter().zip(&begins) {
             // In parts, so that a copy of it is never held twice.
             for (k, part) in surface.chunks(1 << 22).enumerate() {
                 queue.write_buffer(
                     &held,
-                    4 * (u64::from(*at) + ((k as u64) << 22)),
+                    4 * (at + ((k as u64) << 22)),
                     &bytes(part),
                 );
             }

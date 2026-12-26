@@ -58,9 +58,10 @@ fn color_there(lump: u32, triangle: u32, place: vec3<f32>, wide: f32) -> vec3<f3
   let c = (face.c - face.a) * size;
   let n = cross(b, c);
   let share = vec2<f32>(dot(cross(place - a, c), n), dot(cross(b, place - a), n)) / max(dot(n, n), 1e-30);
-  let from_ = corner_laid(it, mesh, corner_of(it, triangle, 0u));
-  let right = corner_laid(it, mesh, corner_of(it, triangle, 1u)) - from_;
-  let down = corner_laid(it, mesh, corner_of(it, triangle, 2u)) - from_;
+  let v = corners_of(it, triangle);
+  let from_ = corner_laid(it, vertex_told(it, v.x));
+  let right = corner_laid(it, vertex_told(it, v.y)) - from_;
+  let down = corner_laid(it, vertex_told(it, v.z)) - from_;
   let sides = sides_of(told.z);
   let large = large_levels(sides);
   let texels = sides.size * exp2(-f32(large));

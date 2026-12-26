@@ -4,14 +4,15 @@
 import assert from 'node:assert/strict';
 import {createVirtualGeometry, openPictures, readClusters, shelfOf, virtualView, type Clusters, type Lamp, type Lights, type Matter, type Pictures, type Thing, type Told, type View, type VirtualGeometry} from '@this-rs/3d/virtual-geometry';
 
-/** One triangle in one cluster under one node: 32 words of head, 96 of nodes, 16 of a cluster, then its geometry. */
+/** One triangle in one cluster under one node: 32 words of head, 96 of nodes, 20 of a cluster, then its geometry: a vertex in two, that look up and agree with all
+ * that they stand for, and which three the triangle has. */
 function file(): Uint32Array {
-  const geometry = [0x020100, 0, 1 << 6, 1 << 12, 0, 0, 0], words = new Uint32Array(144 + geometry.length), numbers = new Float32Array(words.buffer);
-  words.set([0x53554c43, 1, 32, 1, 128, 1, 144, geometry.length]);
+  const up = 255 * 2 ** 24 + (1023 << 11 | 1023) * 4, geometry = [0, up, 1 << 6, up, 1 << 12, up, 0, 0, 0x020100, 0, 0, 0], words = new Uint32Array(148 + geometry.length), numbers = new Float32Array(words.buffer);
+  words.set([0x53554c43, 3, 32, 1, 128, 1, 148, geometry.length]);
   numbers.set([1 / 64, 0, 0], 8); words.set([1, 1, 1, 1, 1], 11); numbers.set([.5, .5, 0, 1, .5, .5, .01], 16);
   numbers.set([.5, .5, 0], 32); numbers.set([.5, .5, .01], 36); words[39] = 2 ** 31; numbers.set([.5, .5, 0, 1], 40);
   numbers.set([.5, .5, 0], 128); numbers.set([.5, .5, .01], 132); words[140] = 2 << 7 | 7 << 14 | 7 << 19 | 1 << 24; words[141] = 127 << 24;
-  words.set(geometry, 144);
+  words.set(geometry, 148);
   return words;
 }
 const surface: Clusters = readClusters(file().buffer as ArrayBuffer);
