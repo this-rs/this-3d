@@ -152,6 +152,7 @@ impl Stage {
             late: told.visible[1],
             shadow: told.shadow,
             waiting: told.waiting,
+            coarser: told.shadow_coarser,
             who,
             depth: depth
                 .as_chunks::<4>()
@@ -178,6 +179,8 @@ struct Drawn {
     /// Pages of the shadow that were drawn, and clusters in them; and those that wait.
     shadow: [u32; 2],
     waiting: u32,
+    /// By how many levels the shadow of the sun is coarser than it should be, and those of the lamps are.
+    coarser: [f32; 2],
     /// The thing, the cluster and the triangle that is seen at each pixel.
     who: Vec<Option<[u32; 3]>>,
     depth: Vec<f32>,
@@ -751,7 +754,7 @@ fn what_there_is_no_room_for_is_named_and_the_rest_is_drawn() {
             assert!(name != "casts" || drawn.shadow[0] > 0);
         }
         if name == "pages" {
-            let last = (0..8).map(|_| stage.draw(view).short).last();
+            let last = (0..16).map(|_| stage.draw(view).short).last();
             assert_eq!(last, Some(Vec::new()), "pages in the end");
         }
     }
@@ -1975,12 +1978,20 @@ fn the_shadows_of_lamps_go_with_them_and_with_what_moves() {
 
 /// Stones on the ground at night, by so many lamps that each have a shadow.
 fn by_night(many: usize, size: [u32; 2]) -> Option<(Stage, Vec<Thing>, Vec<Lamp>, View)> {
+    by_night_with(many, size, 2048)
+}
+/// The same with room for so many pages of shadows.
+fn by_night_with(
+    many: usize,
+    size: [u32; 2],
+    pages: u32,
+) -> Option<(Stage, Vec<Thing>, Vec<Lamp>, View)> {
     let ground = cooked(&round(sheet(64, |x, z| {
         0.012 * (x as f32 / 6.).sin() * (z as f32 / 5.).cos()
     })));
     let rock = cooked(&round(stone(30, 4)));
     let rooms = Rooms {
-        pages: 2048,
+        pages,
         ..Rooms::default()
     };
     let mut stage = Stage::new(&[&ground, &rock], size, rooms)?;
@@ -2132,6 +2143,96 @@ fn one_look_a_frame_comes_to_the_shadows_of_all_lamps() {
         last = frames(2, 0, (&things, &lamps), &there);
     }
     told("while they go about", &last, [0.85, 20., 0.2]);
+}
+
+/// Where there is too little room for the shadows of many lamps they get coarser, little by little, and that of the sun does not; and all is
+/// as fine as it was when there is room again.
+#[test]
+fn what_lamps_ask_for_takes_nothing_from_the_sun() {
+    let size = [320, 180];
+    let (Some((mut few, things, lamps, night)), Some((mut all, ..))) =
+        (by_night_with(40, size, 512), by_night_with(40, size, 2048))
+    else {
+        return;
+    };
+    let toward = unit([0.75, 0.3, 0.35]);
+    let day = View {
+        sun: [toward[0], toward[1], toward[2], 0.00465],
+        sunlight: [3., 2.6, 2.1, 0.],
+        above: [0.12, 0.16, 0.24, 0.],
+        below: [0.06, 0.05, 0.04, 0.],
+        ..night
+    };
+    for stage in [&mut few, &mut all] {
+        (stage.drawing).stand(&stage.device, &stage.queue, &things);
+    }
+    // How far the picture is off, of 255, after so many frames, and what each of them told where there is little room.
+    let mut look = |many: usize, lamps: &[Lamp], view: View| {
+        let mut told = Vec::new();
+        let mut off = 0.;
+        for k in 0..many {
+            let view = View {
+                cut: k == 0,
+                ..view
+            };
+            let [own, whole] = [&mut few, &mut all].map(|stage| {
+                stage.drawing.shine(&stage.queue, lamps);
+                stage.draw(view)
+            });
+            assert!(whole.short.is_empty() && whole.waiting == 0 && whole.coarser == [0.; 2]);
+            let sum: f32 = (own.colour.iter().zip(&whole.colour))
+                .map(|(a, b)| (0..3).map(|k| f32::from(a[k].abs_diff(b[k]))).sum::<f32>())
+                .sum();
+            off = sum / 3. / own.colour.len() as f32;
+            told.push(own);
+        }
+        (off, told)
+    };
+    let is_calm = |told: &[Drawn]| {
+        let last = &told[told.len() - 16..];
+        assert!((last.iter()).all(|own| own.short.is_empty() && own.waiting == 0));
+        // Hardly a page is drawn again where nothing moves: there is room for all that anybody looks at.
+        let again: u32 = last.iter().map(|own| own.shadow[0]).sum();
+        assert!(again <= 4, "{again} pages drawn again in 16 frames");
+        last[15].coarser
+    };
+    // They shine too faintly to be seen, and have their shadows all the same: what is seen is that of the sun, which stands low.
+    let faint: Vec<Lamp> = (lamps.iter())
+        .map(|lamp| Lamp {
+            intensity: lamp.intensity * 1e-5,
+            ..*lamp
+        })
+        .collect();
+    let (off, told) = look(64, &faint, day);
+    let coarser = is_calm(&told);
+    println!(
+        "the shadow of the sun is {off:.4} of 255 off, those of the lamps are {coarser:?} levels coarser"
+    );
+    assert!(off < 0.01 && coarser[0] == 0. && coarser[1] > 0.5);
+    let (off, told) = look(64, &lamps, night);
+    let coarser = is_calm(&told);
+    println!("by night all is {off:.3} of 255 off, {coarser:?} levels coarser");
+    assert!(off < 1. && coarser[1] < 4., "{off} {coarser:?}");
+    // They are out, and lit again one by one: there is room for the shadows of some.
+    let (_, told) = look(96, &lamps[..6], night);
+    assert_eq!(is_calm(&told), [0.; 2]);
+    // No more is asked for what they were asked for before all got coarser: that would take the room, and all would get coarser still.
+    let Some((mut few, things, lamps, night)) = by_night_with(24, [640, 360], 320) else {
+        return;
+    };
+    (few.drawing).stand(&few.device, &few.queue, &things);
+    few.drawing.shine(&few.queue, &lamps);
+    let told: Vec<Drawn> = (0..64)
+        .map(|k| {
+            few.draw(View {
+                cut: k == 0,
+                ..night
+            })
+        })
+        .collect();
+    let coarser = is_calm(&told);
+    println!("{coarser:?} levels coarser with room for 320");
+    assert!(coarser[1] < 4.7, "{coarser:?}");
 }
 
 #[test]

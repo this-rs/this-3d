@@ -2,7 +2,7 @@ import {ACTOR_SKIN,isSupported,resolveActorMotion} from './actor-motion.js';
 import {watchAgain} from './unwatched.js';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {DYNAMIC_POSITION_LIMIT,LINEAR_VELOCITY_LIMIT,STATIC_POSITION_LIMIT,hasFields,isRotation,point,rotate,tupleIn,unitRotation,validateCollisionGroups,validateLinearVelocity,
-  validatePrismaticJoint,validateRevoluteJoint,validateRevoluteLimits,validateAngularVelocity,validateRigidShape,validateSphericalJoint,xyz} from './rigid-admission.js';
+  validatePrismaticJoint,validateRevoluteJoint,validateRevoluteLimits,validateBodyMotion,validateMaterial,validateRigidShape,validateSphericalJoint,xyz} from './rigid-admission.js';
 import {assertPhysicsCheckpointProducer, bindCheckpoint, capturePhysics, readPhysicsCheckpoint} from './physics-checkpoint.js';
 import {CHECKPOINT_RAPIER_VERSION} from './checkpoint-producer-generated.js';
 import {createCylinderHold} from './cylinder-hold.js';
@@ -726,13 +726,12 @@ export class PhysicsWorld{
       density=1, friction=.6, restitution=0, collisionGroups, sensor, contactEvents, canSleep}=spec;
     const velocity=authoredVelocity===undefined?[0,0,0]:authoredVelocity;
     const reach=fixed===true||kinematic===true?STATIC_POSITION_LIMIT:DYNAMIC_POSITION_LIMIT;
-    validateLinearVelocity(velocity);
-    if(spin!==undefined){validateAngularVelocity(spin);if(fixed||kinematic)throw new TypeError('body `spin` is that of a dynamic body');}
+    validateBodyMotion(spec,!fixed&&!kinematic);
+    validateMaterial(spec);
     if(contactEvents!==undefined&&contactEvents!==true)throw new TypeError('body `contactEvents` must be true when present');
     if(canSleep!==undefined&&(canSleep!==false||fixed||kinematic))throw new TypeError('body `canSleep` is false on a dynamic body, or absent');
     if(!tupleIn(position,3,-reach,reach)||!isRotation(rotation)||
-       typeof fixed!=='boolean'||typeof kinematic!=='boolean'||(fixed&&kinematic)||
-       !tupleIn([density],1,.01,25000)||!tupleIn([friction],1,0,1)||!tupleIn([restitution],1,0,1)){
+       typeof fixed!=='boolean'||typeof kinematic!=='boolean'||(fixed&&kinematic)){
       throw new TypeError('Invalid body parameters');
     }
     const groups=validateCollisionGroups(collisionGroups);
@@ -760,7 +759,12 @@ export class PhysicsWorld{
     });
     let desc=(fixed?R.RigidBodyDesc.fixed():kinematic?R.RigidBodyDesc.kinematicPositionBased():R.RigidBodyDesc.dynamic())
       .setTranslation(...position).setRotation(unitRotation(rotation));
-    if(!fixed&&!kinematic)desc=(spin===undefined?desc:desc.setAngvel({x:spin[0],y:spin[1],z:spin[2]})).setLinvel(...velocity).setCcdEnabled(true).setCanSleep(canSleep!==false);
+    if(!fixed&&!kinematic){
+      if(spin!==undefined)desc.setAngvel({x:spin[0],y:spin[1],z:spin[2]});
+      desc.setLinvel(...velocity).setCcdEnabled(true).setCanSleep(canSleep!==false);
+      if(spec.linearDamping!==undefined)desc.setLinearDamping(spec.linearDamping);
+      if(spec.angularDamping!==undefined)desc.setAngularDamping(spec.angularDamping);
+    }
     const body=this.world.createRigidBody(desc);
     try{
       for(const collider of colliders)this.world.createCollider(collider,body);

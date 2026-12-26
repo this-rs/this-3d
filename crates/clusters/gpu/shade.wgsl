@@ -8,11 +8,15 @@
 struct Book {
   sun: vec4<f32>,
   anew: u32,
-  coarser: u32,
+  coarser: f32,
+  lamps_coarser: f32,
+  by_sun: u32,
   free: u32,
   idle: u32,
   used: u32,
   taken: u32,
+  young: u32,
+  since: u32,
   doubt: u32,
   most: u32,
   many: array<u32, 12>,
@@ -386,7 +390,7 @@ fn lamplight(k: u32, lamp: Lamp, way: vec3<f32>, own: Own, pixel: f32) -> f32 {
   let at = on_face(which, way);
   let turned_ = on_face(which, face);
   let far = length(way);
-  var level = level_of_lamp(at.z, pixel, book.coarser);
+  var level = level_of_lamp(at.z, pixel, book.lamps_coarser);
   // How far the lamp is over the plane of what is seen: next to nothing where its light only grazes it.
   let point = own.point - lamp.at;
   let straight = dot(point, face);

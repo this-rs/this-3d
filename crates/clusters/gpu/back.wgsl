@@ -3,11 +3,15 @@
 struct Book {
   sun: vec4<f32>,
   anew: u32,
-  coarser: u32,
+  coarser: f32,
+  lamps_coarser: f32,
+  by_sun: u32,
   free: u32,
   idle: u32,
   used: u32,
   taken: u32,
+  young: u32,
+  since: u32,
   doubt: u32,
   most: u32,
   many: array<u32, 12>,
@@ -78,7 +82,7 @@ fn sun_on(p: vec3<f32>, face: vec3<f32>, foot: f32, rough: f32) -> f32 {
   if ((view.flags & BRIGHT) != 0u) {
     return slant;
   }
-  let first = u32(clamp(ceil(log2(foot / FINEST)), 0.0, f32(LEVELS) - 1.0));
+  let first = u32(clamp(ceil(log2(foot / FINEST) + book.coarser), 0.0, f32(LEVELS) - 1.0));
   for (var level = first; level < LEVELS; level++) {
     let texel = texel_of(level);
     let here = from_sun(sun, p);
@@ -124,7 +128,7 @@ fn lamps_on(p: vec3<f32>, face: vec3<f32>, foot: f32, rough: f32) -> vec3<f32> {
       sum += lamp.light * share;
       continue;
     }
-    let first = u32(clamp(ceil(log2(foot * texels_of_lamp(0u) / (2.0 * far))), 0.0, f32(STEPS_OF_LAMP) - 1.0));
+    let first = u32(clamp(ceil(log2(foot * texels_of_lamp(0u) / (2.0 * far)) + book.lamps_coarser), 0.0, f32(STEPS_OF_LAMP) - 1.0));
     for (var level = first; level < STEPS_OF_LAMP; level++) {
       let wide = texels_of_lamp(level);
       let which = face_of(way);
@@ -197,7 +201,7 @@ fn back(@builtin(global_invocation_id) index: vec3<u32>) {
   let id = told.x & 0xffffu;
   let ways = ways_of_frame();
   // Read once by all before some go on alone, for the reason that `follow.wgsl` gives.
-  let begun = atomicLoad(&cells[0]) + near_word(0u) + book.coarser + atlas[0] + lamp_word(0u);
+  let begun = atomicLoad(&cells[0]) + near_word(0u) + book.anew + atlas[0] + lamp_word(0u);
   if ((told.x >> 16u) != (view.count & 0xffffu) || id >= ways.all || (begun == 0x7fffffffu && view.count == 0u)) {
     return;
   }

@@ -69,7 +69,28 @@ export type InspectedJoint = {joint: number; kind: 'spherical' | 'revolute' | 'p
     travel?: number;
   } & Partial<Omit<WorldJointState, 'joint' | 'tick'>>);
 
+export type RigidMomentum = {
+  /** Linear momentum in kg·m/s, in world axes. */
+  linearMomentum: [number,number,number];
+  /** Spin plus orbital angular momentum about the document origin, kg·m²/s. */
+  angularMomentum: [number,number,number];
+};
+/** Joules for all live dynamic bodies, including host copies. Centres use document coordinates. */
+export type RigidEnergy = RigidMomentum & {
+  tick: number;
+  translationJ: number;
+  rotationJ: number;
+  potentialJ: number;
+  totalJ: number;
+  bodies: (RigidMomentum & {id:string; generation:number; center:[number,number,number]; translationJ:number; rotationJ:number; potentialJ:number})[];
+};
+/** Same population on adjacent ticks. Throws for external torques. Residual includes unmeasured work. */
+export function rigidEnergyChange(before:RigidEnergy,receipt:TickReceipt,after:RigidEnergy): {
+  changeJ:number;forceWorkJ:number;motorWorkJ:number;residualJ:number;
+};
+
 export type CaptureRequest = {
+  energy?: boolean;
   entities?: boolean;
   /** One box for each body and actor that the world holds, whoever was admitted since included; sensors have none. */
   bounds?: boolean;
@@ -84,6 +105,7 @@ export type CaptureRequest = {
 export type Capture = {
   status: 'ok';
   tick: number;
+  energy?: RigidEnergy;
   entities?: InspectedEntity[];
   bounds?: InspectedBounds[];
   contacts?: TouchingPairs;

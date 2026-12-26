@@ -368,11 +368,11 @@ test('where only some surfaces may have a picture the pixels are lit sort by sor
     };
     assert.deepEqual(await frame({}), ['whole ', 'all'], 'one program for all, that knows of no picture');
     assert.equal(sorted, 0);
-    // Thirteen by eight tiles of eight by eight pixels; and where a draw is told of each sort.
-    const sorts = (own, long = 4 * 13 * 8) => [`tile ${own}`.trim(), ['sorted', 0, long], ['sorts', 0], `tile PICTURES ${own}`.trim(), ['sorted', long, long], ['sorts', 256]];
+    // Two tiles of 64 by 64 pixels; and where a draw is told of each sort.
+    const sorts = (own, long = 4 * 2) => [`tile ${own}`.trim(), ['sorted', 0, long], ['sorts', 0], `tile PICTURES ${own}`.trim(), ['sorted', long, long], ['sorts', 256]];
     const told = list => list.map(own => typeof own === 'string' ? own.trim() : own);
     assert.deepEqual(told(await frame({leaves: 49})), sorts(''));
-    assert.equal(sorted, 13 * 8);
+    assert.equal(sorted, 2);
     assert.deepEqual(told(await frame({leaves: 49}, {}, [{position: [0, 1, 0]}])), sorts('LAMPS'));
     assert.deepEqual(told(await frame({leaves: 49}, {show: 1})), ['whole PICTURES LAMPS SHOWS', 'all'], 'for whoever wants to see what no picture shows');
     assert.equal(sorted, 0);

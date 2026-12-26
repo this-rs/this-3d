@@ -14577,8 +14577,8 @@
    "issue": 336,
    "why": "A step ends where the first of its two stages does.",
    "file": "web/src/water-scheme.js",
-   "find": "          nextH[i]=(H[i]+(h1[i]+dt*rateH[i]))/2;nextX[i]=(X0[i]+(x1[i]+dt*rateX[i]))/2;nextZ[i]=(Z0[i]+(z1[i]+dt*rateZ[i]))/2;\n",
-   "replace": "          nextH[i]=h1[i];nextX[i]=x1[i];nextZ[i]=z1[i];\n",
+   "find": "          h1[i]=(H[i]+(h1[i]+dt*rateH[i]))/2;x1[i]=(X0[i]+(x1[i]+dt*rateX[i]))/2;z1[i]=(Z0[i]+(z1[i]+dt*rateZ[i]))/2;\n",
+   "replace": "          // Accept the predictor without applying the corrector.\n",
    "command": [
     "node",
     "--test",
@@ -24389,28 +24389,6 @@
    ]
   },
   {
-   "id": "glb-bones-unsaid",
-   "issue": 390,
-   "why": "A mesh with bones is taken for one that stands still.",
-   "file": "crates/clusters/src/glb.rs",
-   "find": "if node.get(\"skin\").is_some() {",
-   "replace": "if node.get(\"skin\").is_some_and(|skin| skin.is_string()) {",
-   "command": [
-    "cargo",
-    "test",
-    "-q",
-    "--release",
-    "--locked",
-    "-p",
-    "this-3d-clusters",
-    "--test",
-    "glb"
-   ],
-   "fails": [
-    "what_cannot_be_told_in_clusters_is_refused_by_name"
-   ]
-  },
-  {
    "id": "glb-past-the-end",
    "issue": 390,
    "why": "An accessor that goes past the end of its view is read.",
@@ -24505,8 +24483,8 @@
    "issue": 390,
    "why": "What the frame before hid is looked for where things are now, by what was seen from there: a pyramid of another view.",
    "file": "crates/clusters/gpu/cull.wgsl",
-   "find": "return select(IN, HIDDEN, look(view.before, things[thing].before, center, half, true) == HIDDEN);",
-   "replace": "return look(view.before, things[thing].before, center, half, true);",
+   "find": "return select(IN, HIDDEN, look(view.before, things[thing].before, then_.center, then_.half, true) == HIDDEN);",
+   "replace": "return look(view.before, things[thing].before, then_.center, then_.half, true);",
    "command": [
     "cargo",
     "test",
@@ -24574,8 +24552,8 @@
    "issue": 390,
    "why": "An error may be of three pixels where one was asked for.",
    "file": "crates/clusters/gpu/cull.wgsl",
-   "find": "return error * scale * view.focal > far;",
-   "replace": "return error * scale * view.focal > far * 3.0;",
+   "find": "return error * things[thing].scale * view.focal > far;",
+   "replace": "return error * things[thing].scale * view.focal > far * 3.0;",
    "command": [
     "cargo",
     "test",
@@ -24814,7 +24792,7 @@
    "issue": 390,
    "why": "A file of another edition is drawn as if it were of this one.",
    "file": "web/src/virtual-geometry.js",
-   "find": "if (words[1] !== EDITION) fail(",
+   "find": "if (words[1] !== EDITION && words[1] !== EDITION_BENT) fail(",
    "replace": "if (words[1] < EDITION) fail(",
    "tests": [
     "test/virtual-geometry.test.mjs"
@@ -24828,7 +24806,7 @@
    "issue": 390,
    "why": "A file that lacks its end is taken for whole.",
    "file": "web/src/virtual-geometry.js",
-   "find": " || words.length !== geometry + long) fail(",
+   "find": " || words.length !== geometry + long + 6 * bones || bones && words[25] !== geometry + long) fail(",
    "replace": ") fail(",
    "tests": [
     "test/virtual-geometry.test.mjs"
@@ -24856,7 +24834,7 @@
    "issue": 391,
    "why": "A thing that moved leaves the shadow that it had where it stood before.",
    "file": "crates/clusters/gpu/pages.wgsl",
-   "find": "  stir_in(id.y, reach(sun, id.y, own.before, mesh.center, mesh.half));\n",
+   "find": "  stir_in(id.y, reach(sun, id.y, own.before, then_.center, then_.half));\n",
    "replace": "",
    "command": [
     "cargo",
@@ -24879,7 +24857,7 @@
    "issue": 391,
    "why": "Where a thing has come to stand it has no shadow.",
    "file": "crates/clusters/gpu/pages.wgsl",
-   "find": "  stir_in(id.y, reach(sun, id.y, own.now, mesh.center, mesh.half));\n",
+   "find": "  stir_in(id.y, reach(sun, id.y, own.now, now_.center, now_.half));\n",
    "replace": "",
    "command": [
     "cargo",
@@ -24971,8 +24949,8 @@
    "issue": 391,
    "why": "A pixel looks at a level whose texels are eight times as large as it is.",
    "file": "crates/clusters/gpu/sun.wgsl",
-   "find": "return u32(clamp(floor(log2(pixel / FINEST)) + f32(coarser)",
-   "replace": "return u32(clamp(floor(log2(pixel / FINEST)) + 3.0 + f32(coarser)",
+   "find": "return u32(clamp(floor(log2(pixel / FINEST) + coarser)",
+   "replace": "return u32(clamp(floor(log2(pixel / FINEST) + 3.0 + coarser)",
    "command": [
     "cargo",
     "test",
@@ -25155,8 +25133,8 @@
    "issue": 391,
    "why": "Where there is no room for all pages, all is not told coarser: some are never there.",
    "file": "crates/clusters/gpu/pages.wgsl",
-   "find": "      book.coarser += 1u;",
-   "replace": "      book.coarser += 0u;",
+   "find": "      book.coarser = min(book.coarser + ",
+   "replace": "      book.coarser = min(0.0 * ",
    "command": [
     "cargo",
     "test",
@@ -25316,8 +25294,8 @@
    "issue": 392,
    "why": "A thing that moves is looked for where it is, and not where it was.",
    "file": "crates/clusters/gpu/shade.wgsl",
-   "find": "let moved = gone(at.xy, view.before * vec4<f32>(put(things[it.thing].before, own), 1.0));",
-   "replace": "let moved = gone(at.xy, view.before * vec4<f32>(put(things[it.thing].now, own), 1.0));",
+   "find": "let moved = gone(at.xy, view.before * vec4<f32>(put(things[it.thing].before, was), 1.0));",
+   "replace": "let moved = gone(at.xy, view.before * vec4<f32>(put(things[it.thing].now, was), 1.0));",
    "command": [
     "cargo",
     "test",
@@ -25580,7 +25558,7 @@
    "issue": 391,
    "why": "A thing goes on, and the shadow that a lamp gave it stays where it was.",
    "file": "crates/clusters/gpu/pages.wgsl",
-   "find": "reach_of_lamp(lamp, face, level, own.before, mesh.center, mesh.half)",
+   "find": "reach_of_lamp(lamp, face, level, own.before, then_.center, then_.half)",
    "replace": "vec4<i32>(1, 1, 0, 0)",
    "command": [
     "cargo",
@@ -26005,8 +25983,8 @@
    "issue": 390,
    "why": "A page tells a thing without how much larger it is.",
    "file": "web/src/virtual-geometry.js",
-   "find": "f[25] = thing.scale ?? 1;",
-   "replace": "f[25] = 1;",
+   "find": "f[at + 25] = thing.scale ?? 1;",
+   "replace": "f[at + 25] = 1;",
    "command": [
     "node",
     "scripts/virtual-geometry-browser.mjs",
@@ -26022,8 +26000,8 @@
    "issue": 390,
    "why": "A page makes everything of the first matter.",
    "file": "web/src/virtual-geometry.js",
-   "find": "u[26] = thing.matter ?? 0;",
-   "replace": "u[26] = 0;",
+   "find": "u[at + 26] = thing.matter ?? 0;",
+   "replace": "u[at + 26] = 0;",
    "command": [
     "node",
     "scripts/virtual-geometry-browser.mjs",
@@ -26616,8 +26594,8 @@
    "issue": 391,
    "why": "What is far away asks for a level so fine that it does not go so far, and has no shadow.",
    "file": "crates/clusters/gpu/sun.wgsl",
-   "find": "f32(coarser), 0.0, f32(LEVELS) - 1.0));",
-   "replace": "f32(coarser), 0.0, 1.0));",
+   "find": "coarser), 0.0, f32(LEVELS) - 1.0));",
+   "replace": "coarser), 0.0, 1.0));",
    "command": [
     "cargo",
     "test",
@@ -27717,8 +27695,8 @@
    "issue": 398,
    "why": "Which way a picture goes at a vertex is not told, though the file says it.",
    "file": "crates/clusters/src/pack.rs",
-   "find": "            | (u32::from(laid) << 30),",
-   "replace": "            | (u32::from(false) << 30),",
+   "find": "            | (u32::from(laid) << 30)",
+   "replace": "            | (u32::from(false) << 30)",
    "command": [
     "cargo",
     "test",
@@ -28039,6 +28017,295 @@
    ],
    "fails": [
     "what_lies_together_on_a_picture_does_so_in_the_file"
+   ]
+  },
+  {
+   "id": "sort-all-of-one-kind",
+   "issue": 398,
+   "why": "All pixels are taken to have no picture: those that have one are lit by nobody.",
+   "file": "crates/clusters/gpu/sort.wgsl",
+   "find": "      bits |= 1u << sort_of(own);",
+   "replace": "      bits |= 1u << min(sort_of(own), 0u);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "pictures",
+    "each_pixel_is_lit_by_the_program_that_it_needs"
+   ],
+   "fails": [
+    "each_pixel_is_lit_by_the_program_that_it_needs"
+   ]
+  },
+  {
+   "id": "sort-by-the-first-pixel",
+   "issue": 398,
+   "why": "Of sixteen pixels only the first tells what a tile has.",
+   "file": "crates/clusters/gpu/sort.wgsl",
+   "find": "    if (own != last) {\n      last = own;",
+   "replace": "    if (last == BEYOND) {\n      last = own;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "pictures",
+    "each_pixel_is_lit_by_the_program_that_it_needs"
+   ],
+   "fails": [
+    "each_pixel_is_lit_by_the_program_that_it_needs"
+   ]
+  },
+  {
+   "id": "sort-in-the-tiles-of-another",
+   "issue": 398,
+   "why": "The native host draws the tiles of one sort by the program of the other.",
+   "file": "crates/clusters-gpu/src/lib.rs",
+   "find": "                    let from = *sort as u64 * long;",
+   "replace": "                    let from = 0 * *sort as u64 * long;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "pictures",
+    "each_pixel_is_lit_by_the_program_that_it_needs"
+   ],
+   "fails": [
+    "each_pixel_is_lit_by_the_program_that_it_needs"
+   ]
+  },
+  {
+   "id": "sort-in-the-tiles-of-another-in-a-page",
+   "issue": 398,
+   "why": "A page draws the tiles of one sort by the program of the other.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "render.setVertexBuffer(0, buffers[sorted.tiles], sort * long, long);",
+   "replace": "render.setVertexBuffer(0, buffers[sorted.tiles], 0, long);",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "where only some surfaces may have a picture the pixels are lit sort by sort, each by a program of its own in the tiles that have some of it"
+   ]
+  },
+  {
+   "id": "sort-counted-by-another",
+   "issue": 398,
+   "why": "A page draws as many tiles of one sort as there are of the other.",
+   "file": "web/src/virtual-geometry.js",
+   "find": "render.drawIndirect(buffers[sorted.counts], sort * frame.apart);",
+   "replace": "render.drawIndirect(buffers[sorted.counts], 0);",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "where only some surfaces may have a picture the pixels are lit sort by sort, each by a program of its own in the tiles that have some of it"
+   ]
+  },
+  {
+   "id": "lamps-ask-for-ever",
+   "issue": 391,
+   "why": "Pages of lamps that there was no room for are asked for again and again, though all is to be coarser since.",
+   "file": "crates/clusters/gpu/pages.wgsl",
+   "find": "      if ((book.anew & 8u) != 0u) {",
+   "replace": "      if ((book.anew & 8u) > 8u) {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_lamps_ask_for_takes_nothing_from_the_sun"
+   ],
+   "fails": [
+    "what_lamps_ask_for_takes_nothing_from_the_sun"
+   ]
+  },
+  {
+   "id": "sun-pays-for-the-lamps",
+   "issue": 391,
+   "why": "Where the lamps ask for more pages than there are, the shadow of the sun gets coarser with theirs.",
+   "file": "crates/clusters/gpu/pages.wgsl",
+   "find": "over(sun, max(FULL * room - (asked - sun), OF_SUN * room))",
+   "replace": "over(asked, FULL * room)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_lamps_ask_for_takes_nothing_from_the_sun"
+   ],
+   "fails": [
+    "what_lamps_ask_for_takes_nothing_from_the_sun"
+   ]
+  },
+  {
+   "id": "shadow-never-finer-again",
+   "issue": 391,
+   "why": "What got coarser for lack of room stays so when there is room again.",
+   "file": "crates/clusters/gpu/pages.wgsl",
+   "find": "      book.lamps_coarser = max(book.lamps_coarser - FINER, 0.0);",
+   "replace": "      book.lamps_coarser = max(book.lamps_coarser, 0.0);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_lamps_ask_for_takes_nothing_from_the_sun"
+   ],
+   "fails": [
+    "what_lamps_ask_for_takes_nothing_from_the_sun"
+   ]
+  },
+  {
+   "id": "shadow-looked-at-a-moment-ago",
+   "issue": 391,
+   "why": "Pages that pixels look at in one frame of some, by chance, are given to others in between, and are drawn again and again.",
+   "file": "crates/clusters/gpu/pages.wgsl",
+   "find": "book.since >= MOMENT && asked + young > room",
+   "replace": "book.since >= MOMENT && asked > room",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_lamps_ask_for_takes_nothing_from_the_sun"
+   ],
+   "fails": [
+    "what_lamps_ask_for_takes_nothing_from_the_sun"
+   ]
+  },
+  {
+   "id": "precision-keeps-four-substeps",
+   "issue": 321,
+   "why": "Precision silently leaves the standard integrator in place.",
+   "file": "web/src/world.js",
+   "find": "params.numSolverIterations=12;",
+   "replace": "params.numSolverIterations=4;",
+   "tests": [
+    "test/world-precision.test.mjs"
+   ],
+   "fails": [
+    "precision reduces errors in free flight and sliding at the same tick rate"
+   ]
+  },
+  {
+   "id": "spin-uses-wrong-principal-axes",
+   "issue": 14,
+   "why": "A rotating slender body is measured as though aligned with world axes.",
+   "file": "web/src/world.js",
+   "find": "const omega=rotate(rotate(velocity,inverse(pose)),inverse(axes));",
+   "replace": "const omega=velocity;",
+   "tests": [
+    "test/rigid-energy.test.mjs"
+   ],
+   "fails": [
+    "a slender rotating box retains both large principal moments after an arbitrary rotation"
+   ]
+  },
+  {
+   "id": "mechanics-drops-spin-momentum",
+   "issue": 14,
+   "why": "Orbital angular momentum omits spin generated by tangential friction.",
+   "file": "web/authoring/rigid-energy.js",
+   "find": "const h=[spin[0]+(y*pz-z*py),spin[1]+(z*px-x*pz),spin[2]+(x*py-y*px)];",
+   "replace": "const h=[y*pz-z*py,z*px-x*pz,x*py-y*px];",
+   "tests": [
+    "test/rigid-energy.test.mjs"
+   ],
+   "fails": [
+    "off-centre impacts conserve linear momentum and transfer orbital motion into spin"
+   ]
+  },
+  {
+   "id": "lattice-skips-new-contacts",
+   "issue": 177,
+   "why": "Only the bead speeds from before the mid-step impulse are checked for collisions.",
+   "file": "web/src/spring-lattice.js",
+   "find": "if(contact&&impulses.some(({impulse})=>impulse.some(part=>part!==0)))collide(booked);",
+   "replace": "",
+   "tests": [
+    "test/lattice-cloth.test.mjs"
+   ],
+   "fails": [
+    "a mid-step impulse cannot send a bead through another, even after a preview"
+   ]
+  },
+  {
+   "id": "lattice-keeps-unloaded-grip",
+   "issue": 177,
+   "why": "Tangential impulse remains after a different bead takes the load.",
+   "file": "web/src/spring-lattice.js",
+   "find": "if(more<0){give(row,-row.tx,-row.ty,-row.tz);row.tx=row.ty=row.tz=0;}",
+   "replace": "",
+   "tests": [
+    "test/lattice-cloth.test.mjs"
+   ],
+   "fails": [
+    "friction disappears when a second bead unloads a speculative contact"
+   ]
+  },
+  {
+   "id": "beam-point-load-compliance",
+   "issue": 14,
+   "why": "The bending deflection due to point loads is counted twice.",
+   "file": "web/src/structures.js",
+   "find": "deflection.add(force*(arm*shape/6));",
+   "replace": "deflection.add(force*(arm*shape/3));",
+   "tests": [
+    "test/structures.test.mjs"
+   ],
+   "fails": [
+    "the 2 m beam recovers closed-form midspan and support values"
+   ]
+  },
+  {
+   "id": "fluid3d-missing-face-average",
+   "issue": 14,
+   "why": "The stored x velocity is taken from a single face instead of the cell centre.",
+   "file": "web/src/fluid3d.js",
+   "find": "out[3*cell] = .5*x[a] + .5*x[a+1];",
+   "replace": "out[3*cell] = x[a];",
+   "command": [
+    "bash",
+    "-c",
+    "bash ../wasm/build.sh --fluid3d && node --test test/fluid3d.test.mjs"
+   ],
+   "fails": [
+    "each component averages the two faces on its own staggered axis"
    ]
   }
  ]

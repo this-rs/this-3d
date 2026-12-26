@@ -58,13 +58,10 @@ async function ask(what) {
 let failed = 0;
 const reports = [];
 if (process.argv.includes('--probe')) {
-  const report = await ask({engine: 'this-3d', webgpu: true, parts: true, tune: {steps: true}});
-  if (report) for (const [label, key] of [['with them', 'all'], ['with none of them', 'none']]) console.log(`PAS ${label} ${report[key + 'All']} : ${report.passes.map((name, k) => name + ' ' + report[key][k]).join(' ; ')}`);
-  const all = ['soft', 'edged', 'stirred', 'around', 'fog', 'sky', 'turns'];
-  for (const bends of [false, true]) for (const patched of [[], ['sun'], ['soft'], ['edged'], ['soft', 'edged'], ['stirred'], ['around'], ['fog'], ['sky'], ['turns'], all, [...all, 'sun'], ['early'], ['first'], []]) {
-    if (bends && ![0, 11, 1, 12].includes(patched.length) && !['early', 'first'].includes(patched[0])) continue;
-    const told = await ask({engine: 'this-3d', webgpu: true, many: bends ? 100 : 0, seconds: 1, through: 200, tune: {bends, patched}});
-    console.log(`ESSAI ${bends ? 'cent' : 'sol'} ${patched.join('+') || 'tel quel'} : ${told?.all} ${told?.none}`);
+  const tried = what => Promise.race([ask(what), new Promise(done => setTimeout(() => done({all: 'trop long'}), 150_000))]).catch(error => ({all: String(error).slice(0, 200)}));
+  for (const patched of [[], ['rest'], ['was'], ['early'], ['first'], ['third'], ['noburn'], ['still'], ['still', 'rest'], ['rest', 'third'], ['turns'], ['sun', 'rest'], []]) {
+    const told = await tried({engine: 'this-3d', webgpu: true, many: 100, seconds: 1, through: 200, tune: {patched}});
+    console.log(`ESSAI cent ${patched.join('+') || 'tel quel'} : ${told?.all} ${told?.none}`);
   }
   server.close();
   process.exit(0);
