@@ -443,14 +443,20 @@ pub struct Told {
 struct Program {
     group: wgpu::BindGroupLayout,
     pipeline: Pipeline,
-    /// The same without what a frame may have nothing of, and what that is.
-    fewer: Vec<(Vec<String>, Pipeline)>,
+    fewer: Fewer,
+    /// And for each sort of pixels alone, if they are sorted: which sort that is, and the programs that light it.
+    sorts: Vec<(usize, Fewer)>,
+}
+/// A program without what a frame may have nothing of, and what that is.
+type Fewer = Vec<(Vec<String>, Pipeline)>;
+/// The one for a frame that `has` this and that: the first that was made without nothing of it.
+fn first_without(fewer: &Fewer, has: impl Fn(&str) -> bool) -> Option<&Pipeline> {
+    let own = (fewer.iter()).find(|(without, _)| !without.iter().any(|what| has(what)));
+    own.map(|(_, pipeline)| pipeline)
 }
 impl Program {
-    /// The one for a frame that `has` this and that: the first that was made without nothing of it.
     fn of(&self, has: impl Fn(&str) -> bool) -> &Pipeline {
-        let own = (self.fewer.iter()).find(|(without, _)| !without.iter().any(|what| has(what)));
-        own.map_or(&self.pipeline, |(_, pipeline)| pipeline)
+        first_without(&self.fewer, has).unwrap_or(&self.pipeline)
     }
 }
 enum Pipeline {
@@ -471,6 +477,9 @@ struct Screen {
     /// Of some there are two: a frame draws on one and looks at the other.
     textures: BTreeMap<String, Vec<wgpu::Texture>>,
     pyramid: wgpu::Buffer,
+    /// Which tiles have pixels of each sort, and how many tiles there are.
+    sorted: wgpu::Buffer,
+    sorted_tiles: u64,
     /// The bindings of each step of each pass, for even frames and for odd ones.
     groups: [Vec<Vec<Option<wgpu::BindGroup>>>; 4],
 }
@@ -529,6 +538,8 @@ pub struct Drawing {
     room_for_lamps: u32,
     room_for_pages: u32,
     room_for_near: u32,
+    /// Whether pixels are sorted by what their surfaces have: where a drawing may have what only some of them have.
+    sorted: bool,
     room_for_leaves: u32,
     /// What things are made of, and the pictures that lie on them.
     made: Vec<Matter>,
@@ -795,12 +806,19 @@ impl Drawing {
             "screen" => format,
             _ => format_of(&frame["textures"][name]["format"]),
         };
-        // What this drawing may have of what takes its time in a program wherever that is told of, whether there is any of it or not.
         let bends = surfaces.iter().any(|own| own[1] == EDITION_BENT);
-        let knows = [("PICTURES", rooms.leaves > 0), ("BENDS", bends)];
+        let knows = Knows::new(
+            &frame,
+            vec![("PICTURES", rooms.leaves > 0), ("BENDS", bends)],
+        );
+        let sorted = !knows.sorts.is_empty();
+        let has_room = |own: &str| match own {
+            "sorts" => sorted,
+            own => rooms.of(own) > 0,
+        };
         // What there is no room for is never carried out.
         let programs = pairs(&frame["programs"])
-            .filter(|(_, told)| (told.get("room")).is_none_or(|own| rooms.of(text(own)) > 0))
+            .filter(|(_, told)| (told.get("room")).is_none_or(|own| has_room(text(own))))
             .filter(|(_, told)| told.get("if").is_none_or(|own| text(own) == how))
             .map(|(name, told)| {
                 (
@@ -894,6 +912,7 @@ impl Drawing {
             room_for_lamps,
             room_for_pages: rooms.pages,
             room_for_near: rooms.near,
+            sorted,
             room_for_leaves: rooms.leaves,
             made: vec![Matter::default()],
             gallery: None,
@@ -1034,6 +1053,13 @@ impl Drawing {
         let boxes: u64 = (1..=10)
             .map(|k| u64::from(width.div_ceil(1 << k)) * u64::from(height.div_ceil(1 << k)))
             .sum();
+        let wide = whole(&self.frame["sorts"]["wide"]) as u32;
+        let sorted_tiles = u64::from(width.div_ceil(wide) * height.div_ceil(wide));
+        let sorts = if self.sorted {
+            1 << list(&self.frame["sorts"]["of"]).len()
+        } else {
+            0
+        };
         let screen = Screen {
             size,
             outer,
@@ -1043,6 +1069,13 @@ impl Drawing {
             blocks,
             textures,
             pyramid: buffer(device, "pyramid", 4 * boxes, wgpu::BufferUsages::STORAGE),
+            sorted: buffer(
+                device,
+                "sorted",
+                4 * sorts * sorted_tiles,
+                wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::VERTEX,
+            ),
+            sorted_tiles,
             groups: [const { Vec::new() }; 4],
         };
         self.screen = Some(screen);
@@ -1112,6 +1145,7 @@ impl Drawing {
                     wgpu::BindingResource::Buffer(wgpu::BufferBinding {
                         buffer: match name {
                             "pyramid" => &screen.pyramid,
+                            "sorted" => &screen.sorted,
                             // The two change places each time that the one that is told is whole.
                             "near" if what.get("next").is_some() == (self.world == world) => {
                                 &self.buffers[NEXT]
@@ -1378,6 +1412,8 @@ impl Drawing {
             queue.write_buffer(&self.buffers["lamps"], 8, &told);
         }
         let goes_on = view.bounced;
+        // Whoever wants to see what no picture shows has it from the program that does for all pixels.
+        let by_sort = self.sorted && view.show == 0;
         let asked = |only: &str| match only {
             "lamps" => lamps > 0,
             "all" => screen.size == screen.outer,
@@ -1385,6 +1421,7 @@ impl Drawing {
             "near" => telling.is_some_and(|own| own.begins),
             "unfold" => telling.is_some(),
             "dressed" => dressed,
+            "sorted" => by_sort,
             "tried" => lamps > 0 && view.steady,
             "each" => lamps > 0 && by_each,
             "one" => lamps > 0 && !by_each,
@@ -1567,12 +1604,30 @@ impl Drawing {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            let Pipeline::Render(pipeline) = self.programs[text(&told["program"])].of(has) else {
+            render.set_bind_group(0, &*shared, &[]);
+            render.set_bind_group(1, groups[0].as_ref(), &[]);
+            let program = &self.programs[text(&told["program"])];
+            if let Some(sorted) = told.get("sorted").filter(|_| by_sort) {
+                // Each sort of pixels by a program of its own, in those tiles that have some of it.
+                let long = 4 * screen.sorted_tiles;
+                for (sort, fewer) in &program.sorts {
+                    let Some(Pipeline::Render(pipeline)) = first_without(fewer, has) else {
+                        unreachable!("a program for each sort");
+                    };
+                    let from = *sort as u64 * long;
+                    render.set_pipeline(pipeline);
+                    render.set_vertex_buffer(0, screen.sorted.slice(from..from + long));
+                    render.draw_indirect(
+                        &self.buffers[text(&sorted["counts"])],
+                        *sort as u64 * whole(&self.frame["apart"]),
+                    );
+                }
+                continue;
+            }
+            let Pipeline::Render(pipeline) = program.of(has) else {
                 unreachable!("a program that draws");
             };
             render.set_pipeline(pipeline);
-            render.set_bind_group(0, &*shared, &[]);
-            render.set_bind_group(1, groups[0].as_ref(), &[]);
             if let Some(indirect) = told.get("indirect") {
                 let corners = &self.buffers[text(&told["indices"]["buffer"])];
                 render.set_index_buffer(corners.slice(..), wgpu::IndexFormat::Uint32);
@@ -1772,13 +1827,48 @@ const LISTS: [&str; 5] = [
 ];
 const DRAWINGS: [&str; 2] = ["drawn", "drawn, later"];
 
+/// What a drawing may have of what takes its time in a program wherever that is told of, whether there is any of it or not; and the sorts of
+/// pixels that there may be by it, each as the bits of what they have: none, where all are of one.
+struct Knows<'a> {
+    of: Vec<(&'a str, bool)>,
+    by: Vec<&'a str>,
+    sorts: Vec<usize>,
+}
+impl<'a> Knows<'a> {
+    fn new(frame: &'a Value, of: Vec<(&'a str, bool)>) -> Self {
+        let by: Vec<_> = list(&frame["sorts"]["of"]).iter().map(text).collect();
+        let is_known = |what: &str| of.iter().any(|&(own, known)| own == what && known);
+        let may_be = |sort: &usize| {
+            (by.iter().enumerate()).all(|(bit, what)| sort >> bit & 1 == 0 || is_known(what))
+        };
+        let sorts: Vec<_> = (0..1 << by.len()).filter(may_be).collect();
+        let sorts = if sorts.len() > 1 { sorts } else { Vec::new() };
+        Self { of, by, sorts }
+    }
+    /// What a program is made with: all of it that there may be, or what one sort of pixels has; and without this and that.
+    fn told<'b>(&'b self, sort: Option<usize>, without: &'b [String]) -> Vec<(&'b str, f64)> {
+        let own = |&(what, known): &(&'b str, bool)| {
+            let bit = self.by.iter().position(|own| *own == what);
+            let is_there = match (sort, bit) {
+                (Some(sort), Some(bit)) => sort >> bit & 1 == 1,
+                _ => known,
+            };
+            (what, f64::from(u8::from(is_there)))
+        };
+        (self.of.iter().map(own))
+            .chain(sort.map(|_| ("SORTED", 1.)))
+            .chain(without.iter().map(|what| (what.as_str(), 0.)))
+            .collect()
+    }
+}
+
 fn program(
     device: &wgpu::Device,
     name: &str,
     told: &Value,
     common: &wgpu::BindGroupLayout,
     formats: impl Fn(&str) -> wgpu::TextureFormat,
-    knows: &[(&str, bool)],
+    knows: &Knows<'_>,
 ) -> Program {
     let code: Vec<&str> = list(&told["modules"])
         .iter()
@@ -1855,13 +1945,15 @@ fn program(
         bind_group_layouts: &[Some(common), Some(&group)],
         immediate_size: 0,
     });
-    // As it stands, and without what a frame may have nothing of; and never with what this drawing has nothing of.
-    let made = |without: &[String]| {
-        let constants: Vec<_> = (knows
-            .iter()
-            .map(|&(what, own)| (what, f64::from(u8::from(own)))))
-        .chain(without.iter().map(|what| (what.as_str(), 0.)))
-        .collect();
+    // As it stands, and without what a frame may have nothing of; and never with what this drawing has nothing of. For one sort of pixels
+    // alone, with what they have and nothing else, and tile by tile.
+    let which = [Some(wgpu::VertexBufferLayout {
+        array_stride: 4,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &wgpu::vertex_attr_array![0 => Uint32],
+    })];
+    let made = |without: &[String], sort: Option<usize>| {
+        let constants = knows.told(sort, without);
         let compilation_options = wgpu::PipelineCompilationOptions {
             constants: &constants,
             ..wgpu::PipelineCompilationOptions::default()
@@ -1878,9 +1970,9 @@ fn program(
                     layout: Some(&layout),
                     vertex: wgpu::VertexState {
                         module: &module,
-                        entry_point: Some(text(&entry[0])),
+                        entry_point: Some(text(sort.map_or(&entry[0], |_| &told["sorted"]))),
                         compilation_options: compilation_options.clone(),
-                        buffers: &[],
+                        buffers: if sort.is_some() { &which } else { &[] },
                     },
                     primitive: wgpu::PrimitiveState {
                         cull_mode: deep.then_some(wgpu::Face::Back),
@@ -1917,20 +2009,26 @@ fn program(
             )
         }
     };
-    let fewer = (told.get("without").into_iter().flat_map(list))
-        .map(|own| {
-            let without: Vec<_> = list(own)
-                .iter()
-                .map(|what| text(what).to_string())
-                .collect();
-            let pipeline = made(&without);
-            (without, pipeline)
-        })
-        .collect();
+    let each = |sort| -> Fewer {
+        (told.get("without").into_iter().flat_map(list))
+            .map(|own| {
+                let own = list(own).iter();
+                let without: Vec<_> = own.map(|what| text(what).to_string()).collect();
+                let pipeline = made(&without, sort);
+                (without, pipeline)
+            })
+            .collect()
+    };
+    // Of those that light sorted pixels only the one that does for all is made for whoever wants to see what no picture shows.
+    let by_sort = told.get("sorted").is_some() && !knows.sorts.is_empty();
+    let sorts = if by_sort { &knows.sorts[..] } else { &[] };
     Program {
         group,
-        pipeline: made(&[]),
-        fewer,
+        pipeline: made(&[], None),
+        fewer: if by_sort { Vec::new() } else { each(None) },
+        sorts: (sorts.iter())
+            .map(|&sort| (sort, each(Some(sort))))
+            .collect(),
     }
 }
 

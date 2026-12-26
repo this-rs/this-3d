@@ -44,8 +44,11 @@ function pose(which, when) {
     return [0, 1, 2].flatMap(i => [turn[3 * i], turn[3 * i + 1], turn[3 * i + 2], at[i] - turn[3 * i] * joint]).map(Math.fround);
   });
 }
-const looks = [...Array.from({length: 6}, (_, k) => ({eye: [30 * Math.cos(k / 14), 2 + 0.4 * k, 30 * Math.sin(k / 14)], at: [0, 0, 0]})),
-  {eye: [4, 0.5, 3], at: [-3, 0, -4]}, {eye: [3.8, 0.7, 3.1], at: [-3, 0, -4]}, {eye: [12, 60, 40], at: [0, 0, 0]}, {eye: [30, 3, 0], at: [0, 0, 0], error: 4}].filter((_, k) => !few || k % 6 === 0);
+// Two ways to go: around the stones, and close over the ground, that has the pictures. With `--few` it is looked from where they begin.
+const steps = 10, around = k => ({eye: [14 * Math.cos(0.4 + 0.003 * k), 2.5, 14 * Math.sin(0.4 + 0.003 * k)], at: [0, 0, 0]});
+const along = k => ({eye: [-6 - 0.04 * k, 0, 12 - 0.02 * k], at: [-9 - 0.04 * k, -3.5, 7 - 0.02 * k]});
+const looks = few ? [around(0), along(0)] : [...Array.from({length: 6}, (_, k) => ({eye: [30 * Math.cos(k / 14), 2 + 0.4 * k, 30 * Math.sin(k / 14)], at: [0, 0, 0]})),
+  {eye: [4, 0.5, 3], at: [-3, 0, -4]}, {eye: [3.8, 0.7, 3.1], at: [-3, 0, -4]}, {eye: [12, 60, 40], at: [0, 0, 0]}, {eye: [30, 3, 0], at: [0, 0, 0], error: 4}];
 const lights = {sun: [0.48, 0.64, 0.6, 0.00465], sunlight: [2.4, 2.2, 1.9, 0], above: [0.5, 0.62, 0.85, 0], below: [0.25, 0.22, 0.18, 0], behind: [0.3, 0.42, 0.62, 0]};
 // The ground and the path that winds through it each have a picture on them.
 const matters = [{baseColor: [0.42, 0.38, 0.34], roughness: 0.8}, {baseColor: [0.5, 0.8, 0.3], roughness: 0.95, picture: 0}, {baseColor: [0.9, 0.8, 0.6], roughness: 0.7, picture: 1},
@@ -57,15 +60,13 @@ const lamps = Array.from({length: 40}, (_, k) => ({position: [chance(-26, 26), c
 // which goes by chance.
 const scene = {width: SIZE[0], height: SIZE[1], joints: JOINTS.length, rooms: {clusters: 1 << 19, near: 1 << 13, leaves: 392}, pictures: 'ground.pics', files: ['stone.clus', 'ground.clus', 'arm.clus'], things, matters, lamps, light: lights, 
   views: looks.map(look => virtualView(look, ...SIZE)).flatMap(view => [{...view, fast: false, calm: true}, view])};
-// And walks, of which each frame goes on from the one before: around the stones, and close over the ground, that has the pictures. In the last one
-// light goes on from what it falls on. The pages of the pictures hang there before one begins, at both ends of each: when each of them comes goes
-// by chance.
-const steps = 10, around = k => virtualView({eye: [14 * Math.cos(0.4 + 0.003 * k), 2.5, 14 * Math.sin(0.4 + 0.003 * k)], at: [0, 0, 0]}, ...SIZE);
-const along = k => virtualView({eye: [-6 - 0.04 * k, 0, 12 - 0.02 * k], at: [-9 - 0.04 * k, -3.5, 7 - 0.02 * k]}, ...SIZE);
-const walks = few ? [[along, 0.5, false], [around, 0.5, true]] : [[around, 1, false], [along, 0.5, false], [around, 1, true]], still = scene.views.length + 4;
-scene.views.push(...[along, around].flatMap(way => [0, steps - 1].map(k => ({...way(k), when: k, fast: false, calm: true}))));
+// And walks, of which each frame goes on from the one before; in the last one light goes on from what it falls on. The pages of the pictures hang
+// there before one begins, at both ends of each: when each of them comes goes by chance.
+const seen = (way, k, more) => scene.views.push({...virtualView(way(k), ...SIZE), when: k, ...more});
+for (const way of [along, around]) for (const k of few ? [steps - 1] : [0, steps - 1]) seen(way, k, {fast: false, calm: true});
+const still = scene.views.length, walks = few ? [[along, 0.5, false], [around, 0.5, true]] : [[around, 1, false], [along, 0.5, false], [around, 1, true]];
 for (const [way, share, bounced] of walks) for (let k = 0; k < steps; k++) {
-  scene.views.push({...way(k), when: k, steady: true, share, bounced, cut: k === 0, environment: {sky: {mode: 'procedural', sunDirection: [0.48, 0.64, 0.6], turbidity: 12},
+  seen(way, k, {steady: true, share, bounced, cut: k === 0, environment: {sky: {mode: 'procedural', sunDirection: [0.48, 0.64, 0.6], turbidity: 12},
     fog: {mode: 'exp2', color: [0.4, 0.45, 0.55], density: 0.02}, exposure: 0.7, toneMapping: share < 1 ? 'aces' : 'agx'}});
 }
 scene.views.forEach((view, k) => { view.bones = ARMS.flatMap((_, which) => pose(which, view.when ?? k >> 1)); });

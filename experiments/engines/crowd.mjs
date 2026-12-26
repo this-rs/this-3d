@@ -57,6 +57,18 @@ async function ask(what) {
 }
 let failed = 0;
 const reports = [];
+if (process.argv.includes('--probe')) {
+  const report = await ask({engine: 'this-3d', webgpu: true, parts: true, tune: {steps: true}});
+  if (report) for (const [label, key] of [['with them', 'all'], ['with none of them', 'none']]) console.log(`PAS ${label} ${report[key + 'All']} : ${report.passes.map((name, k) => name + ' ' + report[key][k]).join(' ; ')}`);
+  const all = ['soft', 'edged', 'stirred', 'around', 'fog', 'sky', 'turns'];
+  for (const bends of [false, true]) for (const patched of [[], ['sun'], ['soft'], ['edged'], ['soft', 'edged'], ['stirred'], ['around'], ['fog'], ['sky'], ['turns'], all, [...all, 'sun'], ['early'], ['first'], []]) {
+    if (bends && ![0, 11, 1, 12].includes(patched.length) && !['early', 'first'].includes(patched[0])) continue;
+    const told = await ask({engine: 'this-3d', webgpu: true, many: bends ? 100 : 0, seconds: 1, through: 200, tune: {bends, patched}});
+    console.log(`ESSAI ${bends ? 'cent' : 'sol'} ${patched.join('+') || 'tel quel'} : ${told?.all} ${told?.none}`);
+  }
+  server.close();
+  process.exit(0);
+}
 if (process.argv.includes('--parts')) {
   // As it is; without a shadow; and, for the floor alone, by programs that know nothing of what bends.
   for (const [name, more] of [['as it is', {}], ['no shadow', {shadow: false}], ['a floor alone', {many: 0, tune: {bends: false}}]]) {
@@ -75,7 +87,11 @@ for (let round = 0; round < rounds; round++) for (const engine of only) for (con
   reports.push(report);
   console.log(JSON.stringify({round, ...report}));
 }
-if (pictures) for (const engine of only) for (const webgpu of apis) if (engine !== 'this-3d' || webgpu) if (!await ask({engine, webgpu, look: 0.35})) failed++;
+if (pictures) for (const engine of only) for (const webgpu of apis) if (engine !== 'this-3d' || webgpu) {
+  const report = await ask({engine, webgpu, look: 0.35});
+  if (report) console.log(JSON.stringify(report));
+  else failed++;
+}
 const line = name => {
   const own = reports.filter(report => report.name === name), spread = key => { const all = own.map(report => report[key]).sort((a, b) => a - b); return all.length > 1 ? `${all[0]} to ${all.at(-1)}` : `${all[0]}`; };
   return `| ${name} | ${spread('perSecond')} | ${spread('main')} | ${spread('main95')} | ${spread('all')} | ${spread('none')} | ${spread('more')} |`;

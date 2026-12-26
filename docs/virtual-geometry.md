@@ -141,7 +141,9 @@ that all that meets in it is judged alike. Where nothing bends the programs are 
 **The picture**. The rasteriser writes who is seen, a cluster and a triangle in 32 bits, and how
 far. Then each pixel is lit once, from the triangle itself. A normal is the mean of those that
 a vertex stands for, as long as it is: where it is short, there are bumps too small to be drawn,
-and they are lit as the mean of what they are.
+and they are lit as the mean of what they are. What a program could have to do takes its time on some graphics processors whether
+it has to or not: so it is made without what a frame has nothing of, and where only some surfaces have a picture the pixels are sorted by that, in tiles of
+8 × 8, and those with one are lit by a program that knows of pictures and the others by one that does not.
 
 **The shadow**. From the sun the world is told in twelve levels, each with texels twice as large as
 the one before, from half a millimetre on, each around the eye. A level is cut into pages of 128
@@ -173,7 +175,7 @@ agree, and of roughness as what the slopes of its facets scatter by. A page is t
 blocks on its own and without a table ([below](#the-file-of-pictures)): so a graphics processor reads all 153 rows of it at once. Another program makes
 textures of them in which 4 × 4 texels take 50 bytes and not 132 (BC7, BC5 and BC4), and each goes to a square that is free, 49 to a layer.
 A frame says which pages it looks at, for one pixel out of sixteen; those are read beside it, the coarser first, and stay as long as somebody looks
-at them. What lies within 64 KB of one another in a file is read at once, and eight such parts at a time, by a thread of its own; where one suddenly sees another place, what nobody
+at them. What lies within 128 KB of one another in a file is read at once, and eight such parts at a time, by a thread of its own; where one suddenly sees another place, what nobody
 has begun to read of the one before is called back. A browser keeps nothing of what is read so: whoever wants it to gives the parts himself, as a function. The last page of each picture, that has all its levels of 64 texels and less, never goes. So many are looked at as go on three quarters of the
 squares: where that is too few, all is looked at as much more coarsely. A frame that is told alone looks at a place of the picture for each texel that its
 pixel shows, or nearly; of a picture that is told from many frames each one looks at one, or at two where the patch is long. Bumps lie by the tangents of the

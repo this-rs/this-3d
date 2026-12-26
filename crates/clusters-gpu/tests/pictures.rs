@@ -1103,6 +1103,82 @@ fn what_one_has_left_is_not_read_any_more() {
     assert!(of(34) > 60 && of(20) <= 8, "{} {}", of(34), of(20));
 }
 
+/// Pixels are sorted by whether there is a picture on what they show, and each sort is lit by a program of its own. Two hundred boards that stand every
+/// way before one another, every other of which has a picture that is white all over: they look as if none of them had any. And as long as none has,
+/// that is so to the last bit.
+#[test]
+fn each_pixel_is_lit_by_the_program_that_it_needs() {
+    let board = ground(1., 1.);
+    let rooms = |leaves| Rooms {
+        leaves,
+        ..Rooms::default()
+    };
+    let mut dice = Dice(8);
+    let mut any = |least, most| dice.between(least, most);
+    let boards: Vec<Thing> = (0..200)
+        .map(|k| {
+            let across = unit([any(-1., 1.), any(-1., 1.), any(0.2, 1.)]);
+            let right = unit(cross([0., 1., 0.], across));
+            let (top, scale) = (cross(across, right), any(0.1, 0.9));
+            let at = [any(-2.5, 2.5), any(-1.5, 1.5), any(-3., 1.)];
+            Thing {
+                surface: 0,
+                rows: std::array::from_fn(|i| match i % 4 {
+                    0 => scale * right[i / 4],
+                    1 => scale * across[i / 4],
+                    2 => -scale * top[i / 4],
+                    _ => at[i / 4],
+                }),
+                before: None,
+                scale,
+                matter: k % 6,
+                bones: None,
+            }
+        })
+        .collect();
+    let seen = |leaves, with_picture: bool| -> Option<Vec<P>> {
+        let mut own = Stage::new(&[&board], rooms(leaves))?;
+        own.drawing.stand(&own.device, &own.queue, &boards);
+        if leaves > 0 {
+            let white = Picture {
+                size: [256; 2],
+                beyond: [Beyond::Again; 2],
+                color: vec![[255; 3]; 256 * 256],
+                bumps: Vec::new(),
+                grain: Vec::new(),
+            };
+            let pages = album(&[white], Options::default().quality);
+            own.drawing.dress(&own.device, &own.queue, pages);
+        }
+        let matters = [0, 1, 2, 3, 4, 5].map(|k| Matter {
+            base_color: [0.2 + 0.1 * k as f32, 0.7 - 0.1 * k as f32, 0.4],
+            roughness: 0.6,
+            picture: (with_picture && k % 2 == 0).then_some(0),
+            ..Matter::default()
+        });
+        own.drawing.make(&own.device, &own.queue, &matters);
+        let view = View {
+            sun: [0.48, 0.64, 0.6, 0.],
+            sunlight: [2.; 4],
+            above: [1.; 4],
+            below: [0.4; 4],
+            behind: [0.1, 0.3, 0.6, 0.],
+            shadow: true,
+            ..Eye::new([0., 0., 4.], [0.; 3]).view()
+        };
+        own.until_all_hang(&view);
+        Some(own.light())
+    };
+    let Some(plain) = seen(0, false) else { return };
+    assert_eq!(seen(49, false).expect("a stage"), plain, "none has one");
+    let dressed = seen(49, true).expect("a stage");
+    let off =
+        |(a, b): (&P, &P)| (0..3).fold(0_f32, |m, k| m.max((told_of(a[k]) - told_of(b[k])).abs()));
+    let worst = dressed.iter().zip(&plain).map(off).fold(0., f32::max);
+    println!("every other one with a picture that is white: {worst:.2} of 255 at the most");
+    assert!(worst < 2., "{worst}");
+}
+
 /// Less room than what is looked at takes: all of it is told more coarsely, and nothing of it is lost.
 #[test]
 fn a_room_that_is_too_small_shows_all_more_coarsely() {
