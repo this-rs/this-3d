@@ -148,6 +148,8 @@ async function draw(scene) {
       let calm = 0, pictures;
       for (let frames = 0; frames < view.frames; frames++) {
         ({pictures} = await once(true));
+        // What is asked for comes over the network, and a graphics processor draws frames faster than that.
+        if (pictures.waiting) await new Promise(done => setTimeout(done, 100));
         calm = pictures.waiting || pictures.lacking ? 0 : calm + 1;
       }
       if (calm < 2) return {errors: [`view ${k}: pages are still missing: ${JSON.stringify(pictures)}`]};
@@ -220,7 +222,7 @@ for (const engine of names.length ? names : ['blink']) {
       }
       const own = rust.views[k], all = scene.views[k].fast === false, many = counts.visible[0] + counts.visible[1];
       console.log(`${browser.version} (${name}), view ${k >> 1}${all ? '' : ', what is hidden left out'}: ${many} clusters, ${counts.triangles[0] + counts.triangles[1]} triangles, `
-        + `${(100 * covered).toFixed(1)} % of the screen; the same triangle on ${(100 * same).toFixed(2)} % of that, at most ${most} of 255 apart`);
+        + `${(100 * covered).toFixed(1)} % of the screen; the same triangle on ${(100 * same).toFixed(2)} % of that, at most ${most} of 255 apart, more than 2 at ${over} of ${Math.round(covered * same * scene.width * scene.height)}; clusters that one of the two alone chose: ${only[0] + only[1]}`);
       if (Math.max(...only) > (all ? 0 : many / 200) || twice) wrong.push(`view ${k}: ${only[0]} clusters that Rust did not choose, ${only[1]} that only Rust did, ${twice} twice`);
       if (all && word([counts.visible, counts.clusters, counts.nodes]) !== word([own.visible, own.clusters, own.nodes])) wrong.push(`view ${k}: ${word(counts)} and not ${word(own)}`);
       if (covered < 0.3) wrong.push(`view ${k}: next to nothing is seen`);
