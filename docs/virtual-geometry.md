@@ -129,7 +129,9 @@ of the sixteen may lie beyond it. If none of its own is in the light, they count
 same surface: next to a wall that covers it, the plane of a face goes on through the wall and comes out in the light, and
 the face does not. For a sun that is no point it first looks three levels coarser at how far above it is what stands
 in the way, and then at the level where the edge is four texels wide. Where the atlas is too small
-for all pages, all is told a level coarser, until it is large enough.
+for all pages that pixels look at, or did in the last sixteen frames, the shadows get coarser by parts of a level, until these fill four fifths of
+it: those of the lamps, and that of the sun only once it takes half of the atlas by itself. Where half of it is left over they
+get finer again, a twentieth of a level in a frame. `tell()` says how much coarser each of the two is.
 
 **The lamps**. The view is cut in 16 × 9 × 24 parts, that get longer the further they are, and each has a bit
 for each lamp that may light something in it: a pixel only looks at those of its own part. Around a

@@ -4,11 +4,15 @@
 struct Book {
   sun: vec4<f32>,
   anew: u32,
-  coarser: u32,
+  coarser: f32,
+  lamps_coarser: f32,
+  by_sun: u32,
   free: u32,
   idle: u32,
   used: u32,
   taken: u32,
+  young: u32,
+  since: u32,
   // Told where there was no room for something: what is drawn lacks it, and is not to be kept.
   doubt: atomic<u32>,
   most: u32,

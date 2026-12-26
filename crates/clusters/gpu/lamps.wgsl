@@ -155,10 +155,10 @@ fn on_face(face: u32, way: vec3<f32>) -> vec3<f32> {
     default: { return vec3<f32>(way.x, way.y, -way.z); }
   }
 }
-// The level whose texels are no larger, so far from the lamp, than a pixel is there, or one that is so much coarser.
-fn level_of_lamp(far: f32, pixel: f32, coarser: u32) -> u32 {
+// The level whose texels are no larger, so far from the lamp, than a pixel is there, or so many times twice as large.
+fn level_of_lamp(far: f32, pixel: f32, coarser: f32) -> u32 {
   let finest = 2.0 * far / texels_of_lamp(0u);
-  return u32(clamp(floor(log2(pixel / finest)) + f32(coarser), 0.0, f32(STEPS_OF_LAMP) - 1.0));
+  return u32(clamp(floor(log2(pixel / finest) + coarser), 0.0, f32(STEPS_OF_LAMP) - 1.0));
 }
 // The level, between two of them, where what may stand between a place and a part of what shines is four texels wide, as long as it is
 // no nearer to the lamp than a third of the way.

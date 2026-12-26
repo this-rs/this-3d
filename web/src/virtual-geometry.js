@@ -483,7 +483,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
     return {nodes: sum('even', 3) + sum('odd', 3), clusters: sum('clusters', 3) + sum('later clusters', 3),
       late: {nodes: sum('later nodes', 3), clusters: sum('later clusters', 3)},
       visible: [slot('chosen', 0)[3], slot('chosen', 1)[3]], triangles: [slot('drawing', 0)[0] / 3, slot('drawing', 1)[0] / 3],
-      shadow: {pages: Math.min(sum('fresh pages', 3), held.pages), clusters: sum('casting', 3), waiting: sum('fresh pages', 7)}, near: sum('lumps', 3), short: [...short].sort()};
+      shadow: {pages: Math.min(sum('fresh pages', 3), held.pages), clusters: sum('casting', 3), waiting: sum('fresh pages', 7), coarser: {sun: (slot('fresh pages', 0)[6] & 0xffff) / 256, lamps: (slot('fresh pages', 0)[6] >>> 16) / 256}}, near: sum('lumps', 3), short: [...short].sort()};
   }
 
   return {ready, resize, make, stand, shine, draw, tell, buffers, first, passes: frame.passes.map(pass => pass.name), only(many = Infinity) { until = many; near = null; }, get textures() { return textures && Object.fromEntries(Object.entries(textures).map(([name, own]) => [name, own[0]])); },

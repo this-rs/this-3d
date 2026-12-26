@@ -24963,8 +24963,8 @@
    "issue": 391,
    "why": "A pixel looks at a level whose texels are eight times as large as it is.",
    "file": "crates/clusters/gpu/sun.wgsl",
-   "find": "return u32(clamp(floor(log2(pixel / FINEST)) + f32(coarser)",
-   "replace": "return u32(clamp(floor(log2(pixel / FINEST)) + 3.0 + f32(coarser)",
+   "find": "return u32(clamp(floor(log2(pixel / FINEST) + coarser)",
+   "replace": "return u32(clamp(floor(log2(pixel / FINEST) + 3.0 + coarser)",
    "command": [
     "cargo",
     "test",
@@ -25147,8 +25147,8 @@
    "issue": 391,
    "why": "Where there is no room for all pages, all is not told coarser: some are never there.",
    "file": "crates/clusters/gpu/pages.wgsl",
-   "find": "      book.coarser += 1u;",
-   "replace": "      book.coarser += 0u;",
+   "find": "      book.coarser = min(book.coarser + ",
+   "replace": "      book.coarser = min(0.0 * ",
    "command": [
     "cargo",
     "test",
@@ -26608,8 +26608,8 @@
    "issue": 391,
    "why": "What is far away asks for a level so fine that it does not go so far, and has no shadow.",
    "file": "crates/clusters/gpu/sun.wgsl",
-   "find": "f32(coarser), 0.0, f32(LEVELS) - 1.0));",
-   "replace": "f32(coarser), 0.0, 1.0));",
+   "find": "coarser), 0.0, f32(LEVELS) - 1.0));",
+   "replace": "coarser), 0.0, 1.0));",
    "command": [
     "cargo",
     "test",

@@ -27,7 +27,7 @@
   "fresh pages": [[64,0,1,0,0,{"room":"pages"},0,0]]},
  "seldom": {"near":["near, even","near, odd","near, clusters","lumps"]},
  "buffers": {
-  "book": {"words":55320},
+  "book": {"words":55324},
   "pages": {"words":28672},
   "atlas": {"words":16384,"each":"pages"},
   "casts": {"words":20,"each":"casts"},
@@ -56,7 +56,7 @@
   "draw": {"modules":["common.wgsl","draw.wgsl"],"entry":["corner","who"],"binds":{"0":"read","1":"read"},"color":["seen"],"depth":true},
   "share_lamps": {"modules":["common.wgsl","sun.wgsl","lamps.wgsl","share.wgsl"],"entry":"share_lamps","binds":{"0":"write"}},
   "wipe": {"modules":["common.wgsl","sun.wgsl","lamps.wgsl","pages.wgsl"],"entry":"wipe","binds":{"0":"write","3":"write"}},
-  "wipe_lamps": {"modules":["common.wgsl","sun.wgsl","lamps.wgsl","pages.wgsl"],"entry":"wipe_lamps","binds":{"4":"write"}},
+  "wipe_lamps": {"modules":["common.wgsl","sun.wgsl","lamps.wgsl","pages.wgsl"],"entry":"wipe_lamps","binds":{"0":"write","4":"write"}},
   "stir": {"modules":["common.wgsl","sun.wgsl","lamps.wgsl","pages.wgsl"],"entry":"stir","binds":{"0":"write"}},
   "stir_lamps": {"modules":["common.wgsl","sun.wgsl","lamps.wgsl","pages.wgsl"],"entry":"stir_lamps","binds":{"0":"write","4":"write"}},
   "want": {"modules":["common.wgsl","sun.wgsl","lamps.wgsl","pages.wgsl"],"entry":"want","binds":{"0":"write","2":"depth"}},
@@ -115,7 +115,7 @@
   {"name": "shadow, pages", "compute": [
    {"program":"share_lamps","groups":[54],"if":"lamps","binds":{"0":{"buffer":"lamps"}}},
    {"program":"wipe","groups":[192],"binds":{"0":{"buffer":"book"},"3":{"buffer":"fresh pages","offset":0,"size":32}}},
-   {"program":"wipe_lamps","times":"lamps","each":1248,"by":256,"binds":{"4":{"buffer":"lamps"}}},
+   {"program":"wipe_lamps","times":"lamps","each":1248,"by":256,"binds":{"0":{"buffer":"book"},"4":{"buffer":"lamps"}}},
    {"program":"stir","times":"things","by":64,"high":12,"if":"moved","binds":{"0":{"buffer":"book"}}},
    {"program":"stir_lamps","times":"things","by":64,"high":"lamps","if":"moved","binds":{"0":{"buffer":"book"},"4":{"buffer":"lamps"}}},
    {"program":"want","times":"pixels","by":8,"binds":{"0":{"buffer":"book"},"2":{"texture":"depth"}}},
