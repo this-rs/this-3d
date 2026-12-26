@@ -101,10 +101,10 @@ frame(); assert.deepEqual(pair(), [4, 4]);
 // A changed identity/list size must stay conservative, even if restored before a draw.
 drawing.stand(pose(5).slice(1)); drawing.stand(pose(6)); frame(); assert.equal(flags() & 8, 8);
 drawing.dispose();
-// The same triangle, hanging on two bones: the file is of the second edition, and says at its end what each of them carries at rest. A thing says where they
+// The same triangle, hanging on two bones: the file says at its end what each of them carries at rest. A thing says where they
 // have it, as a scene has them, and that is told behind all things: 28 words for each, and before the first bone 28 for all of them.
 const plain = file(), hangs = new Uint32Array(plain.length + 12), boxes = [.25, .5, 0, .25, .5, .01, .75, .5, 0, .25, .5, .01];
-hangs.set(plain); hangs[1] = 2; hangs.set([2, plain.length], 24); new Float32Array(hangs.buffer).set(boxes, plain.length);
+hangs.set(plain); hangs.set([2, plain.length], 24); new Float32Array(hangs.buffer).set(boxes, plain.length);
 assert.deepEqual([readClusters(hangs).bones, [...readClusters(hangs).boxes].map(x => Math.round(1000 * x) / 1000)], [2, boxes]);
 const put = (x: number, y: number) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, 0, 1], arm = createVirtualGeometry(device, {surfaces: [hangs], format: 'rgba8unorm', rooms: {borne: 1 << 10, moving: 8}});
 await arm.ready(); arm.resize(640, 360);

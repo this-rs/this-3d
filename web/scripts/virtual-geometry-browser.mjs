@@ -148,6 +148,8 @@ async function draw(scene) {
       let calm = 0, pictures;
       for (let frames = 0; frames < view.frames; frames++) {
         ({pictures} = await once(true));
+        // What is asked for comes over the network, and a graphics processor draws frames faster than that.
+        if (pictures.waiting) await new Promise(done => setTimeout(done, 100));
         calm = pictures.waiting || pictures.lacking ? 0 : calm + 1;
       }
       if (calm < 2) return {errors: [`view ${k}: pages are still missing: ${JSON.stringify(pictures)}`]};

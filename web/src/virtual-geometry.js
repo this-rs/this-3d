@@ -3,7 +3,7 @@ import {frame, modules} from './virtual-geometry-program.js';
 
 export {openPictures, shelfOf} from './virtual-geometry-pictures.js';
 
-/** What a file of clusters begins with, the second edition being of what bends; and how many words of 32 bits its nodes, its clusters and its head are. */
+/** What a file of clusters begins with, and its edition; and how many words of 32 bits its nodes, its clusters and its head are. */
 const MAGIC = 0x53554c43, EDITION = 3, HEAD = 32, NODE = 96, CLUSTER = 20, TABLE = 16;
 /** Bytes of a view, of a thing and of the rest, as the programs lay them out; and of how many a pair of numbers has the bits to tell. */
 const VIEW = 384, THING = 112, WORDS = THING / 4, MATTER = 48, DRAWN = 64, FRONT = 48, LAMP = 64, MOST_THINGS = 2 ** 17, MOST_LAMPS = 576, MOST_PAGES = 2048, MOST_NEAR = 2 ** 15, MOST_LEAVES = 6223;
