@@ -88,7 +88,10 @@ writes them, and any server of files shows the page.
   and among stones; and again sixteen frames after a lamp was lit or a wall went aside. Into a closed room with walls
   of ten centimetres nothing gets, at any of its pixels.
 - **It does not matter who comes first.** Thousands of ways are followed at once, in an order that is never the same: the light that comes of
-  it is, to the last bit.
+  it is, to the last bit. That holds as long as all that they note finds room: what is known of 131,072 places and, of 16,384
+  parts of the world, from where light came to them. A walk of two hundred frames among stones takes a fifth of the first and
+  a third of the second, and none is refused; a world that asks for more than there is room for tells some of them nothing,
+  and which they are may change from one run to the next. The two tables, and what is summed up in them, take 14 MiB.
 - **Pictures lie on surfaces, of any size and as many as one likes**: what colour a place has, which way it leans, how rough it is, how
   much of a metal, and how much of the light from all around gets there. They are told by pages of 128 × 128 texels, and only those are
   read, and held, that some pixel looks at: 64 pictures of 8192 × 8192 texels take 157 MB of the graphics processor, as one
@@ -100,14 +103,9 @@ writes them, and any server of files shows the page.
 - **There is no hole, and no wrong picture.** A page that has not come yet is shown more coarsely, from what there is of that picture; from the
   first frame on its mean is known. Once all has come that one looks at, the picture is, to the last bit, what it would be if
   all had always been there. Where there is no room for all that is looked at, all of it is looked at more coarsely, and `tell()` says so.
-- **What bends is where its bones have it.** A surface that hangs on bones is bent in the frame itself, to any pose: as it is seen, in its
-  shadows, and in the light that goes on. Whatever the pose and whatever levels meet, it is closed. How far a level is off is measured at
-  rest and in poses of its clips, and in two hundred others that it was not given an arm was no further off than it says. Bones that all go
-  one way are, to the last bit, a thing that goes that way. What was made without normals is seen in facets, as glTF has it, and each of
-  them faces where it does in that pose; `clusters --smooth` takes it as round instead.
 - **What there is no room for is named.** Buffers have the size that `rooms` says. What goes over
   one is not drawn, and `tell()` says which `rooms` is too small.
-- **A file is whole or refused**, and so is a GLB that says what clusters cannot: other
+- **A file is whole or refused**, and so is a GLB that says what clusters cannot: bones, other
   shapes to take, compression that was not undone (`./glb-expand` undoes it), lines, points.
 
 ## How it goes
@@ -128,16 +126,6 @@ whose parents' does. All clusters of a group are judged by the same numbers, so 
 What the frame before hid is put off; the rest is drawn; a pyramid of its depths tells what of
 the rest is hidden, and what is not is drawn too. The triangles of a cluster are looked at one by
 one, and those that no pixel can show are left out before the rasteriser has them.
-
-**What bends**. A vertex hangs on four bones at the most, each of which carries some 255ths of it. No two vertices become one in the grid that
-hang otherwise, and where a level tells two of them as one, that hangs on what carried both; what it moves is measured with each witness carried
-along, at rest and in 24 poses at once: the 12 of its clips that differ the most, and 12 in which each part is as it is at some
-moment of any of them. Where a surface is seen in facets no vertex belongs to two of them, and a level that is not the surface itself is lit as round: there
-the facets are smaller than a pixel. In a frame the vertices of each cluster that is drawn are carried once, where its triangles are looked at one by one: as the bones
-are now, and, for the way that a pixel has gone, as they were in the frame before; a normal goes with the planes that it is across. Whoever draws them, lights them
-or looks up their pictures reads what came of that (`borne.wgsl`), 32 bytes for each, of which `rooms.borne` has room for so many. A cluster says of each of its bones in which box lies what
-it carries at rest: the cluster is within what these boxes become. And one ball around all of the thing says how fine it is told, so
-that all that meets in it is judged alike. Where nothing bends the programs are made without a word of it, and take no longer.
 
 **The picture**. The rasteriser writes who is seen, a cluster and a triangle in 32 bits, and how
 far. Then each pixel is lit once, from the triangle itself. A normal is the mean of those that
@@ -162,11 +150,6 @@ in the way, and then at the level where the edge is four texels wide. Where the 
 for all pages that pixels look at, or did in the last sixteen frames, the shadows get coarser by parts of a level, until these fill four fifths of
 it: those of the lamps, and that of the sun only once it takes half of the atlas by itself. Where half of it is left over they
 get finer again, a twentieth of a level in a frame. `tell()` says how much coarser each of the two is.
-
-What moves, and what did in the last thirty frames, has its shadow apart from that of what stands: the pages hold the shadow of what stands, and stay. Each frame
-only what moves is drawn again, on a page of its own for each that it is over or was (`rooms.moving`), and laid over that one where it is and where it was a frame
-ago, in squares of 16 texels: of the two, whatever is higher. So a figure that walks among a hundred million triangles has only its own drawn again. What stands is drawn again
-where something begins to move, once without it, and where it has come to rest, once with it.
 
 **The lamps**. The view is cut in 16 × 9 × 24 parts, that get longer the further they are, and each has a bit
 for each lamp that may light something in it: a pixel only looks at those of its own part. Around a
@@ -422,6 +405,29 @@ and by 1.2 without. The light of a ground whose bumps are told by a picture is o
 | Avocado | 4.7 KB | 9.0 KB |
 | What a texel of all of them is off by, of 255: its colour, its way, how rough it is, how much of a metal | 1.0, 1.0, 1.3, 1.0 | 1.0, 1.3, 1.9, 1.3 |
 
+**The same ground in other engines**, in Chrome at 1920 × 1080 on that M1 (`experiments/engines/plots.mjs`): sixty-four plots, each with pictures
+of its own of its colour, its bumps and how rough it is, and somebody who walks over them. The others are given a JPEG for each, which they hold whole.
+
+| | each picture | held by the graphics processor | until all is there | ms a frame, with two on the way | the same ground without a picture | pictures a second |
+| --- | --- | --- | --- | --- | --- | --- |
+| this-3d | 8192 × 8192 | **298 MB** | 6.5 s | 13.5 | 7.0 | 60 |
+| Three 188, WebGPU | 1024 × 1024 | 789 MB | 2.9 s | 3.3 | 2.3 | 59 |
+| | 2048 × 2048 | 3,155 MB | 14 s | 6.5 | | 29 |
+| Three 188, WebGL | 1024 × 1024 | 1,051 MB | 2.5 s | 3.2 | 1.1 | 60 |
+| | 2048 × 2048 | 4,116 MB | 12.8 s | 6.9 | | 23 |
+| Babylon 9.40, WebGPU | 1024 × 1024 | 1,107 MB | 2.3 s | 4.2 | 2.4 | 60 |
+| | 2048 × 2048 | 4,329 MB | 41.9 s | 9.0 | | 0 |
+| Babylon 9.40, WebGL | 1024 × 1024 | 805 MB | 5.0 s | 3.0 | 1.4 | 60 |
+| | 2048 × 2048 | 3,221 MB | 27.4 s | 5.1 | | 40 |
+| PlayCanvas 2.25, WebGPU | 1024 × 1024 | 1,075 MB | 4.2 s | 3.4 | 2.1 | 59 |
+| | 2048 × 2048 | 4,296 MB | 33.8 s | 4.9 | | 27 |
+| PlayCanvas 2.25, WebGL | 1024 × 1024 | 1,074 MB | 3.4 s | **2.8** | 1.2 | 60 |
+| | 2048 × 2048 | the browser goes down | | | | |
+
+Of 4096 × 4096 sixty-four would take 17 GB, and the machine has 8. What it takes is lost to all of them where the pictures are small: 6.5 ms of a frame go to pictures
+here, and 1 to 2 there. What is seen here is looked at 1.9 times as coarsely as a pixel would have it, for want of room. A step brings some twelve pages in every frame, that are opened in it. The thread that draws has 2.2 ms to do in 95 of 100 frames, and a view of which
+nothing is there takes up to 1.75 s until it is whole.
+
 **The cut**, on four processors of a Xeon 6975P-C:
 
 | Triangles | Time | Memory at the most, the source with it | File |
@@ -434,9 +440,8 @@ and by 1.2 without. The light of a ground whose bumps are told by a picture is o
 
 - **WebGPU only**, with eight storage buffers to a program. Where there is none, a scene of Three
   stays what there is.
-- **No leaves.** Leaves with holes in them, glass, and what is seen from both sides are not drawn here: from its back a triangle is not there.
-- **What bends hangs on bones**, four to a vertex. A face that goes from one shape to another, cloth and hair are not told. All of one thing is told
-  as finely as its nearest place has to be.
+- **What stands still in itself.** A thing may move, turn and grow, not bend. Leaves with holes in
+  them, glass, and what is seen from both sides are not drawn here: from its back a triangle is not there.
 - **Of a picture what shines by itself is not told**, nor what lets light through: the command says of a GLB what it leaves out. All maps of
   a matter lie by the same places, and as finely as the finest of them.
 - **From the side what shines in many small bumps is somewhat too dull**: five percent less light of it at sixty degrees. Which
@@ -464,12 +469,11 @@ and by 1.2 without. The light of a ground whose bumps are told by a picture is o
 ## The file
 
 Numbers of 32 bits, little end first, loaded as they stand. Offsets are in such words, from the
-start of the file. Whatever is read together lies on a line of four: a graphics processor reads
-four in the time of one, and most of what a pixel costs is reading.
+start of the file.
 
 | Words | |
 | --- | --- |
-| 0, 1 | `CLUS`, edition 3 |
+| 0, 1 | `CLUS`, edition 1 |
 | 2, 3 | nodes: where, how many |
 | 4, 5 | clusters: where, how many |
 | 6, 7 | geometry: where, how many words |
@@ -479,41 +483,28 @@ four in the time of one, and most of what a pixel costs is reading.
 | 13, 14, 15 | triangles of the source, of all clusters; matters |
 | 16–19, 20–22 | the ball that holds all: centre, radius; half its box |
 | 23 | 1 where it is closed: each edge is gone along as often one way as the other |
-| 24, 25 | how many bones it hangs on; where what each of them carries at rest is told: six words, the middle of a box and half of it |
 
 A **node** has eight children of twelve words: the centre of its box, its errors, half the box, what
 it is, and the ball that its errors are judged from. What it is: a node by its number, or, with the
 highest bit, 1 to 16 clusters (4 bits, less one) from a first one on (27 bits).
 
-A **cluster** has twenty words, on five lines: the centre of its box, and its errors; half the box,
-and where its geometry is; the ball; then how many triangles and vertices it has (7 bits each, less
-one), in how many bits each axis is told (5 each), whether there is more to tell of a vertex than two
-words hold (bit 29), whether it is told which way its pictures go (bit 30), and whether it bends
-(bit 31), with a cone that holds what its triangles face (three axes and a cut, in eighths of a word,
-127 for none), its matter (16 bits), level (5), by how much its picture places are coarser (4), and
-how many vertices begin no triangle (7), and where in the nodes it is said what takes its place; and
-on the last its lowest place in a picture (two words), and on how many bones it hangs, with the
-highest bit where its triangles are facets, so that each faces where its corners have it in the pose.
+A **cluster** has sixteen words: the centre of its box, its errors, half the box, where its geometry
+is, the ball; then how many triangles and vertices it has (7 bits each, less one), in how many bits
+each axis is told (5 each), whether a vertex takes one word or two (bit 29), and whether it is told which way its pictures go (bit 30); a cone that holds what
+its triangles face (three axes and a cut, in eighths of a word, 127 for none); its matter (16 bits),
+level (5), by how much its picture places are coarser (4), and how many vertices begin no triangle
+(7); and where in the nodes it is said what takes its place.
 
 **Errors** are two halves of a word: how far places are off, and how far light is off as a distance.
 Each is a number of 32 bits in steps of the grid, less its lowest twelve bits, rounded up, less
 256,000. 0 is none and 65,535 is more than any.
 
-**Geometry** of a cluster begins on a line, and has first of all its vertices. Two words tell a
-place in steps of the grid from the corner of the box, x first, in up to 34 bits, how it is lit there,
-a normal on an unfolded diamond, in 22, and how far those that it stands for agree in the last 8.
-Where a picture lies on it, or a place takes more than 34 bits, they are four: 48 bits of the place;
-which way its pictures go there from their left to their right, turned around the normal *n* by so
-many 65,536ths of a whole turn, from (0, −*n*z, *n*y), or from (−*n*y, *n*x, 0) where *n*x is a half or
-more; the normal in 22, the place in a picture (17 and 17), and how far they agree in 8. And where a
-place takes more than 48 bits, four more, of which the first has the rest of it. On the next line
-begin its triangles, a word for each, that names its corners in a byte each, the triangle `k`
-beginning with the vertex `k` as long as there is one; and in the highest byte which triangle comes
-`k`-th in an order where eight that follow one another lie close together, as light looks for them.
-And on the next one again, of what bends, a line
-for each vertex: the numbers of four bones in 16 bits, and how many 255ths each carries in 8; and for
-each bone that the cluster hangs on two lines with the box of what it carries at rest: the middle and
-the number of the bone, and half of it.
+**Geometry** of a cluster: its lowest place in a picture (two words, if there are any); three bytes for
+each triangle, that name its corners, the triangle `k` beginning with the vertex `k` as long as there
+is one; for each vertex its place, in steps of the grid from the corner of the box; and for each
+how it is lit: a normal on an unfolded diamond in 22 bits, how far those that it stands for agree in 8,
+and, in a second word, its place in a picture (17 and 17). Then, if bit 30 says so, two vertices to a word, which way its pictures go there from their
+left to their right: turned around the normal *n* by so many 65,536ths of a whole turn, from (0, −*n*z, *n*y), or from (−*n*y, *n*x, 0) where *n*x is a half or more.
 
 ## The file of pictures
 

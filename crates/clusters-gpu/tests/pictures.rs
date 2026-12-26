@@ -283,7 +283,6 @@ fn ground(wide: f32, times: f32) -> Vec<u32> {
         tangents: &[],
         triangles: &[[0, 1, 2], [0, 2, 3]],
         materials: &[],
-        ..Source::default()
     };
     cook(&source, Cook::default()).expect("a surface").words
 }
@@ -372,7 +371,6 @@ fn off_on_the_ground(picture: Picture, fars: &[f32], features: wgpu::Features) -
         before: None,
         scale: 1.,
         matter: 0,
-        bones: None,
     };
     (stage.drawing).stand(&stage.device, &stage.queue, &[ground]);
     let pages = album(std::slice::from_ref(&picture), Options::default().quality);
@@ -580,7 +578,6 @@ fn bumps_of_a_picture_are_lit_as_many_rays_see_them() {
             before: None,
             scale: 1.,
             matter: 0,
-            bones: None,
         }],
     );
     stage.drawing.dress(
@@ -833,7 +830,6 @@ impl Tiled {
                     before: None,
                     scale: 1.,
                     matter: k,
-                    bones: None,
                 }
             })
             .collect();
@@ -1132,7 +1128,6 @@ fn each_pixel_is_lit_by_the_program_that_it_needs() {
                 before: None,
                 scale,
                 matter: k % 6,
-                bones: None,
             }
         })
         .collect();
@@ -1223,7 +1218,6 @@ fn wall([left, right]: [f32; 2], high: f32, times: f32) -> Vec<u32> {
         tangents: &[],
         triangles: &[[0, 1, 2], [0, 2, 3]],
         materials: &[],
-        ..Source::default()
     };
     cook(&source, Cook::default()).expect("a surface").words
 }
@@ -1287,7 +1281,6 @@ fn light_goes_on_from_what_a_picture_shows() {
                 before: None,
                 scale: 1.,
                 matter: surface as u32,
-                bones: None,
             })
             .collect();
         let Stage {

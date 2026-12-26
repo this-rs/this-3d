@@ -4,15 +4,14 @@
 import assert from 'node:assert/strict';
 import {createVirtualGeometry, openPictures, readClusters, shelfOf, virtualView, type Clusters, type Lamp, type Lights, type Matter, type Pictures, type Thing, type Told, type View, type VirtualGeometry} from '@this-rs/3d/virtual-geometry';
 
-/** One triangle in one cluster under one node: 32 words of head, 96 of nodes, 20 of a cluster, then its geometry: a vertex in two, that look up and agree with all
- * that they stand for, and which three the triangle has. */
+/** One triangle in one cluster under one node: 32 words of head, 96 of nodes, 16 of a cluster, then its geometry. */
 function file(): Uint32Array {
-  const up = 255 * 2 ** 24 + (1023 << 11 | 1023) * 4, geometry = [0, up, 1 << 6, up, 1 << 12, up, 0, 0, 0x020100, 0, 0, 0], words = new Uint32Array(148 + geometry.length), numbers = new Float32Array(words.buffer);
-  words.set([0x53554c43, 3, 32, 1, 128, 1, 148, geometry.length]);
+  const geometry = [0x020100, 0, 1 << 6, 1 << 12, 0, 0, 0], words = new Uint32Array(144 + geometry.length), numbers = new Float32Array(words.buffer);
+  words.set([0x53554c43, 1, 32, 1, 128, 1, 144, geometry.length]);
   numbers.set([1 / 64, 0, 0], 8); words.set([1, 1, 1, 1, 1], 11); numbers.set([.5, .5, 0, 1, .5, .5, .01], 16);
   numbers.set([.5, .5, 0], 32); numbers.set([.5, .5, .01], 36); words[39] = 2 ** 31; numbers.set([.5, .5, 0, 1], 40);
   numbers.set([.5, .5, 0], 128); numbers.set([.5, .5, .01], 132); words[140] = 2 << 7 | 7 << 14 | 7 << 19 | 1 << 24; words[141] = 127 << 24;
-  words.set(geometry, 148);
+  words.set(geometry, 144);
   return words;
 }
 const surface: Clusters = readClusters(file().buffer as ArrayBuffer);
@@ -24,7 +23,7 @@ Object.assign(globalThis, {GPUBufferUsage: {STORAGE: 128, COPY_DST: 8, COPY_SRC:
   GPUShaderStage: {VERTEX: 1, FRAGMENT: 2, COMPUTE: 4}, GPUTextureUsage: {RENDER_ATTACHMENT: 16, TEXTURE_BINDING: 4, COPY_SRC: 1, COPY_DST: 2}});
 const asked: string[] = [], alive = new Set<string>(), written = new Map<string, ArrayBuffer>();
 const held = (label: string, size = 0) => { alive.add(label); return {label, size, destroy() { alive.delete(label); }, createView: () => ({}), mapAsync: async () => {}, getMappedRange: () => new ArrayBuffer(size)}; };
-const pass = (label: string) => ({setPipeline() {}, setBindGroup() {}, setIndexBuffer() {}, dispatchWorkgroups(x: number, y = 1, z = 1) { asked.push(`${label}: ${x} × ${y}${z > 1 ? ` × ${z}` : ''}`); }, dispatchWorkgroupsIndirect() {}, drawIndexedIndirect() { asked.push(label); }, draw(corners: number) { asked.push(`${label}: ${corners}`); }, end() {}});
+const pass = (label: string) => ({setPipeline() {}, setBindGroup() {}, setIndexBuffer() {}, setVertexBuffer() {}, drawIndirect() { asked.push(`${label}: by tiles`); }, dispatchWorkgroups(x: number, y = 1, z = 1) { asked.push(`${label}: ${x} × ${y}${z > 1 ? ` × ${z}` : ''}`); }, dispatchWorkgroupsIndirect() {}, drawIndexedIndirect() { asked.push(label); }, draw(corners: number) { asked.push(`${label}: ${corners}`); }, end() {}});
 const encoder = {beginRenderPass: ({label}: {label: string}) => pass(label), beginComputePass: ({label}: {label: string}) => pass(label), copyBufferToBuffer() {}, copyBufferToTexture() {}, clearBuffer() {}, finish: () => ({})};
 const device = {
   queue: {writeBuffer(target: {label: string}, _offset: number, data: ArrayBuffer | ArrayBufferView) {
@@ -54,7 +53,7 @@ assert.deepEqual(asked, ['choose: 2 × 1', 'draw', 'pyramid: 20 × 12', 'pyramid
 const first = asked.length;
 drawing.draw(encoder, {...view, steady: true, bounced: true}, {});
 const own = asked.splice(first).filter(step => /^near|^light/.test(step));
-assert.deepEqual(own, ['near, choose: 925 × 1', 'near, choose: 2 × 1', 'near, unfold: 64 × 1', 'light, follow: 40 × 23', 'light, follow: 40 × 45', 'light, follow: 64 × 1', 'light, follow: 1024 × 1', 'light, follow: 4096 × 1',
+assert.deepEqual(own, ['near, choose: 925 × 1', 'near, choose: 2 × 1', 'near, unfold: 64 × 1', 'light, follow: 40 × 23', 'light, follow: 40 × 45', 'light, follow: 64 × 1', 'light, follow: 2048 × 1', 'light, follow: 16384 × 1',
   ...Array(4).fill('light, settle: 40 × 23')]);
 const told: Told = await drawing.tell();
 assert.deepEqual([told.visible, told.triangles, told.near, told.short], [[0, 0], [0, 0], 0, []]);

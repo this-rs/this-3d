@@ -8,18 +8,19 @@ struct Lamp {
   // Beyond this there is nothing of it.
   reach: f32,
   light: vec3<f32>,
-  // Which way it shines, if not all around, with the cosine where its cone ends, and that where it is full.
+  decay: f32,
+  // Which way it shines, with the cosine where its cone ends, or -2 for one that shines all around, and that where it is full.
   along: vec3<f32>,
   cone: f32,
   inner: f32,
-  // 1: it casts a shadow. 2: it stands elsewhere than in the frame before. 4: it shines in a cone. 8: it decays otherwise than with the square of the distance.
+  // Half as wide as what shines.
+  size: f32,
+  // 1: it casts a shadow. 2: it stands elsewhere than in the frame before.
   flags: u32,
-  which: u32,
+  spare: u32,
 }
 const CASTS = 1u;
 const MOVED = 2u;
-const CONE = 4u;
-const DECAYS = 8u;
 
 // How many parts the view is cut in: across, up and down, and away from the eye.
 const PARTS = vec3<u32>(16u, 9u, 24u);
@@ -29,20 +30,15 @@ const ROWS_OF_FACE = 66u;
 const ROWS_OF_LAMP = 396u;
 const VIEWS_OF_LAMP = 54u;
 // What takes the numbers of a lamp's pages: a bit for each that is asked for, one for each that something moved in, one for each that
-// is to be drawn; and of what moves one for each that something went over, that something of it is over, and that has one page more for it; how
-// many are to be drawn of each level of each face, and of all of them, and how many have one more; which page of the atlas each is in, from one
-// on; and a bit for each that is asked for in the next frame, by light on its way or for want of room.
+// is to be drawn; how many are to be drawn of each level of each face, and of all of them; which page of the atlas each is in, from one on;
+// and a bit for each that is asked for in the next frame, by light on its way or for want of room.
 const WANTED = 0u;
 const STIRRED = 396u;
 const FRESH = 792u;
-const BUSY = 1188u;
-const OVER = 1584u;
-const PARTED = 1980u;
-const MANY = 2376u;
-const MANY_PARTED = 2436u;
-const HELD = 2496u;
-const ASKED = 15168u;
-const BLOCK = 15564u;
+const MANY = 1188u;
+const HELD = 1248u;
+const ASKED = 13920u;
+const BLOCK = 14316u;
 
 fn lamp_room() -> u32 {
   return lamp_word(0u);
@@ -62,32 +58,13 @@ fn lamp_number(at: u32) -> f32 {
 fn lamp_triple(at: u32) -> vec3<f32> {
   return vec3<f32>(lamp_number(at), lamp_number(at + 1u), lamp_number(at + 2u));
 }
-// Of the four lines that a lamp has, what lights a place is on two: where it is and how far it reaches; and how strong the strongest of its three colours is, what
-// share of that each has, in ten bits, nine and nine, with its flags above them, which way it shines, on an octahedron that is laid flat, and the two cosines. On the
-// third one are how it decays, and half of how wide it is.
 fn lamp_of(k: u32) -> Lamp {
-  let place = bitcast<vec4<f32>>(lamp_four(16u + 16u * k));
-  let told = lamp_four(20u + 16u * k);
-  let light = vec3<f32>(vec3<u32>(told.y, told.y >> 10u, told.y >> 19u) & vec3<u32>(1023u, 511u, 511u)) * (bitcast<f32>(told.x) / vec3<f32>(1023.0, 511.0, 511.0));
-  let p = unpack2x16snorm(told.z);
-  let z = 1.0 - abs(p.x) - abs(p.y);
-  let over = max(-z, 0.0);
-  let along = normalize(vec3<f32>(p + select(vec2<f32>(over), vec2<f32>(-over), p >= vec2<f32>(0.0)), z));
-  let ends = unpack2x16snorm(told.w);
-  return Lamp(place.xyz, place.w, light, along, ends.x, ends.y, told.y >> 28u, k);
-}
-fn size_of_lamp(k: u32) -> f32 {
-  return lamp_number(25u + 16u * k);
-}
-// What a lamp has left so far away.
-fn left_of(lamp: Lamp, far: f32) -> f32 {
-  let near = min(far / lamp.reach, 1.0);
-  let end = 1.0 - near * near * near * near;
-  var less = far * far;
-  if ((lamp.flags & DECAYS) != 0u) {
-    less = pow(far, lamp_number(24u + 16u * lamp.which));
-  }
-  return end * end / max(less, 0.01);
+  let at = 16u + 16u * k;
+  let place = bitcast<vec4<f32>>(lamp_four(at));
+  let light = bitcast<vec4<f32>>(lamp_four(at + 4u));
+  let along = bitcast<vec4<f32>>(lamp_four(at + 8u));
+  let more = lamp_four(at + 12u);
+  return Lamp(place.xyz, place.w, light.xyz, light.w, along.xyz, along.w, bitcast<f32>(more.x), bitcast<f32>(more.y), more.z, 0u);
 }
 // Where the bits of a part of the view begin: one for each lamp that may light something in it.
 fn part_at(part: u32) -> u32 {
@@ -108,16 +85,6 @@ fn side_of_block() -> u32 {
 }
 fn guesses_at(block: vec2<u32>) -> u32 {
   return 16u + lamp_room() * (124u + BLOCK) + (block.y * lamp_word(3u) + block.x) * (lamp_room() / 4u);
-}
-// Which lamps the pixels of a block heed (`heed.wgsl`), behind all that they know of them, on eleven lines. First a bit for each distance that the block was looked at. On
-// the next two the ways to take some of them, a word for each: which ones, five bits for each that is taken, and all ones for none. Then who they are, a word for
-// each: the lamp in ten bits, how much of it gets there as far as is known in six, and by how much more it counts than it is, half as long as a number.
-const MOST_BLOCKS = 8192u;
-const HEEDED = 31u;
-const TAKEN = 6u;
-const WAYS_TO_TAKE = 8u;
-fn heeded_at(block: vec2<u32>) -> u32 {
-  return 16u + lamp_room() * (124u + BLOCK + MOST_BLOCKS / 4u) + (block.y * lamp_word(3u) + block.x) * 48u;
 }
 // A lamp that a pixel looked for, and how much of it gets there, in thirtieths, as a number that sixteen bits tell exactly.
 fn told_as(which: u32, got: f32) -> f32 {
@@ -152,18 +119,18 @@ fn sent(lamp: Lamp, to: vec3<f32>, far: f32) -> f32 {
   if (far >= lamp.reach || far <= 0.0) {
     return 0.0;
   }
-  var share = 1.0;
-  if ((lamp.flags & CONE) != 0u) {
-    let along = -dot(to, lamp.along) / far;
-    if (along <= lamp.cone) {
-      return 0.0;
-    }
-    if (lamp.inner > lamp.cone) {
-      let x = min((along - lamp.cone) / (lamp.inner - lamp.cone), 1.0);
-      share = x * x * (3.0 - 2.0 * x);
-    }
+  let along = -dot(to, lamp.along) / far;
+  if (along <= lamp.cone) {
+    return 0.0;
   }
-  return share * left_of(lamp, far);
+  var share = 1.0;
+  if (lamp.inner > lamp.cone) {
+    let x = min((along - lamp.cone) / (lamp.inner - lamp.cone), 1.0);
+    share = x * x * (3.0 - 2.0 * x);
+  }
+  let near = far / lamp.reach;
+  let end = 1.0 - near * near * near * near;
+  return share * end * end / max(pow(far, lamp.decay), 0.01);
 }
 
 // The face of the cube that a way from a lamp goes through, and the way in the axes of that face: `z` is how far, straight out. They
@@ -195,8 +162,8 @@ fn level_of_lamp(far: f32, pixel: f32, coarser: f32) -> u32 {
 }
 // The level, between two of them, where what may stand between a place and a part of what shines is four texels wide, as long as it is
 // no nearer to the lamp than a third of the way.
-fn search_of_lamp(size: f32, far: f32, first: u32) -> f32 {
-  return clamp(log2(texels_of_lamp(0u) * size / (2.0 * far)), f32(first), f32(STEPS_OF_LAMP) - 1.0);
+fn search_of_lamp(lamp: Lamp, far: f32, first: u32) -> f32 {
+  return clamp(log2(texels_of_lamp(0u) * lamp.size / (2.0 * far)), f32(first), f32(STEPS_OF_LAMP) - 1.0);
 }
 // How large a pixel is where something is so deep.
 fn pixel_at(deep: f32) -> f32 {

@@ -12,7 +12,7 @@ a document it names, field by field: see
 | --- | --- |
 | Camera, place, solids, meshes, instances, hierarchy | the same surfaces at the same depth: [render-contract.md](render-contract.md) |
 | `baseColor`, `roughness`, `emissive`, `ior`, `metallic`, and every lamp | the same within a byte: [below](#surfaces) and [the law](render-contract.md#matter-and-light). A metal of the tracer mirrors the scene besides, which Three's does not |
-| Light from an emissive surface falling on a matte neighbour | [optional on the native CPU](#direct-light-from-emissive-surfaces). The default renderer and Three's screen materials show the emitter without this extra light |
+| Light from an emissive surface falling on a matte neighbour | [optional, counted on the processor](#direct-light-from-emissive-surfaces), natively or in WebAssembly. The default renderer and Three's screen materials show the emitter without this extra light |
 | Textures, reliefs, projections, colours of a mesh, varnish, cloth, holes, veils | the same within a byte: [below](#surfaces) |
 | `environment`: exposure and tones, fogs, skies, the light of a sky | the same within a byte: [below](#air) |
 | What a metal mirrors of the scene; clear bodies, whatever stands around them, one behind another or one in another; the edge of a shadow where it is sharp | the same within a byte where the page follows rays (`light: 'traced'`, `mountGpuOptics`, `Backend::RustGpu`): [below](#by-the-law-of-rays). Not by the materials of Three |
@@ -38,7 +38,8 @@ The last two do not depend on it.
 ## Direct light from emissive surfaces
 
 A red panel can illuminate a nearby receiver even in a scene with no lamps.
-The native Rust `Renderer` offers two ways to compute this direct light.
+The tracer offers two ways to compute this direct light, natively and in
+WebAssembly.
 `render_with_direct_emissive` samples the hemisphere at the receiver and
 reads the emission of the first surface each ray reaches. Small emitters can
 fall between samples. `render_with_direct_emissive_area` instead samples each
@@ -57,11 +58,70 @@ roughness at least 0.25. They permit colour and emission textures and
 refuse relief, roughness and metallic maps, fog, effects and postprocessing.
 They add no indirect bounces. Neighbouring pixels use the same sampling
 pattern, so partial shadows can show bands or steps. Three's screen
-renderer, WebAssembly and GPU rendering omit this extra lighting.
+materials and the WebGL path omit this extra lighting, and the latter
+refuses the option that asks for it.
 
 Run `cargo test --locked -p this-3d-optics --lib trace::emissive` to
 compare both estimators with dense numerical integration and check
 occlusion, replay, rejection and the ray budget for multiple panels.
+
+### In a page
+
+```js
+const rgba = optics.render(scene, 320, 180, {emissive: {quality: 64, maxSecondaryRays: 7_372_800, area: true}});
+```
+
+The option takes no `historyWeight`, and without it the picture is the one of
+before. `mountThreeOptics` passes it on and shows the bytes as they are.
+
+The two targets are held to each other on a hall that only four glowing panels
+light, among forty things, at 96 × 54 and quality 64: the native tracer stores
+its two pictures in `crates/optics/tests/fixtures`, and
+`web/test/optics-emissive-wasm.test.mjs` draws them again in WebAssembly. The
+panel pictures are the same byte for byte. The hemisphere has sines and
+cosines, which two libraries may not round alike: there a value may be one
+level off, at most one in a thousand.
+
+### What it costs and how far off it is
+
+`cargo run --release --locked -p this-3d-optics --example emissive_cost`
+draws a room with forty things that stand between each other and four panels,
+at 96 × 54 with one colour sample, and holds each quality to the densest
+count, 512 cells of each panel. "Off" is the root mean square, over the
+pixels, of the largest difference of a colour in linear light, as a share of
+the mean light of the picture. Times are of one run on two cores of a
+2.1 GHz Xeon.
+
+| Sampled | Each | Secondary rays | Time | Off | Worst pixel |
+| --- | --- | --- | --- | --- | --- |
+| Panels | 32 | 663,552 | 116 ms | 2.7 % | 0.009 |
+| Panels | 64 | 1,327,104 | 230 ms | 2.0 % | 0.006 |
+| Panels | 128 | 2,654,208 | 455 ms | 1.5 % | 0.005 |
+| Panels | 256 | 5,308,416 | 0.92 s | 1.1 % | 0.004 |
+| Panels | 512 | 10,616,832 | 1.8 s | reference | reference |
+| Hemisphere | 32 | 165,888 | 32 ms | 273 % | 0.290 |
+| Hemisphere | 64 | 331,776 | 61 ms | 168 % | 0.209 |
+| Hemisphere | 128 | 663,552 | 118 ms | 97 % | 0.103 |
+| Hemisphere | 256 | 1,327,104 | 235 ms | 60 % | 0.062 |
+| Hemisphere | 512 | 2,654,208 | 459 ms | 36 % | 0.037 |
+
+Panels are sampled where they are: what is left of the error is at the
+edges of shadows, and it goes down slowly with the number of cells. The
+hemisphere misses emitters that are small as seen from the receiver, and
+is still far off at 512 rays. Time grows with the rays and there is
+nothing that keeps this mode at the pace of a screen. The whole run,
+every row of the table, peaks at 14 MiB of resident memory: the rays are
+not kept, and what one frame may cost is bounded by the budget that is
+told with it. This is the native CPU path only: there is no such mode to
+ask for in a browser or on a graphics processor.
+
+The frames of the [real-time renderer](virtual-geometry.md), which work light
+out by another way altogether, say the same of a glowing panel before a white
+wall where nothing else is lit: at 688 places of the wall they give 101 % of
+what is counted apart from both, this mode 97 %, and place by place each is
+off by 3 % (`what_a_glowing_panel_throws_on_a_wall_is_what_the_tracer_says`).
+That is one panel and one wall: it says nothing of what goes a second time
+from one surface to another, which this mode leaves out.
 
 ## Surfaces
 

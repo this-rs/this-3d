@@ -265,7 +265,6 @@ fn main() {
                 before: None,
                 scale: thing["scale"].as_f64().expect("a scale") as f32,
                 matter: 0,
-                bones: None,
             }
         })
         .collect();

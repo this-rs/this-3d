@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: 'Some of: contract pass country lattice liquid light picture scene sight sand levels figure load billion engines room plots crowd, or cost, or glow, or windows, or cook; all of the first if left out'
+        description: 'Some of: contract pass country lattice liquid light picture scene sight sand levels figure load billion engines room plots, or cost, or glow, or windows, or cook; all of the first if left out'
         default: ''
 permissions:
   contents: read
@@ -13,7 +13,7 @@ jobs:
     # Apple silicon. The runner is a virtual machine whose graphics are done by the processor of its host, through Metal;
     # the witness refuses a software rasteriser. Safari is the second engine, Firefox the third.
     if: ${{ !contains(inputs.only, 'windows') && inputs.only != 'cook' }}
-    runs-on: ${{ contains(inputs.only, 'older') && 'macos-15' || 'macos-26' }}
+    runs-on: macos-26
     timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
@@ -138,7 +138,7 @@ jobs:
           cargo run --release --locked --quiet -p this-3d-clusters --example field -- web/examples/billion/field
           (cd crates/clusters-gpu && cargo run --release --locked --quiet --example field_cost -- ../../web/examples/billion/field 180 'light goes on')
           cd web
-          node scripts/billion-browser.mjs blink --gpu --study '--ways=light goes on|720, as one walks'
+          node scripts/billion-browser.mjs blink --gpu --study '--ways=1080, from many frames|1080, light goes on, from many frames'
       - name: The same field in this engine, in Three, in Babylon and in PlayCanvas, by one clock
         if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'billion') || contains(inputs.only, 'engines')) }}
         run: |
@@ -162,16 +162,8 @@ jobs:
           cd experiments/engines
           npm ci --ignore-scripts
           node plots.mjs --gpu
-      - name: A hundred figures that hang on bones and walk, in this engine and in three others
-        if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'crowd')) }}
-        run: |
-          mkdir -p experiments/temple/page/data experiments/temple/page/engine web/load
-          cargo run --release --locked --quiet --manifest-path experiments/temple/Cargo.toml -- experiments/temple/page/data 24
-          cp web/src/virtual-geometry.js web/src/virtual-geometry-pictures.js web/src/virtual-geometry-program.js experiments/temple/page/engine/
-          cd experiments/temple
-          node measure.mjs page ../../web/load --tries --day= --night=,sameway+sameluck+sameblock,noblock,nolook,nolamps,t4,t8
       - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'crowd')) }}
+        if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'load')) }}
         with:
           name: load-budgets
           path: web/load

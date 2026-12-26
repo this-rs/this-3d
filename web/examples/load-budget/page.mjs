@@ -10,27 +10,17 @@ import {mountSceneV2, mountSceneV2WithAssets} from '@this-rs/3d/scene-v2';
 import {createWorld} from '@this-rs/3d/world';
 import {createGpuTimer, readHeap, watchWasmMemory} from '@this-rs/3d/world-profile';
 import {makeProfileRig} from '../loaded-glb-profile/rig.mjs';
-import {loadCorpus} from './corpus.mjs';
+import {field, LIGHTS, loadCorpus, MATERIALS} from './corpus.mjs';
 import {COUNT, SIZE, countryFiles, countryOf, heightAt, openLoad} from './loads.mjs';
 import {ledger as worldLedger} from './measure.mjs';
 
 const wasm = watchWasmMemory(), book = worldLedger(createWorld), next = () => new Promise(requestAnimationFrame), wait = ms => new Promise(done => setTimeout(done, ms));
-const LIGHTS = extent => [{kind: 'hemisphere', skyColor: '#dfe8ff', groundColor: '#6a5a48', intensity: .8}, {kind: 'directional', direction: [-.5, -1, -.6], intensity: 2.2, ...(extent ? {castsShadow: true, shadowExtent: extent} : {})}];
-const MATERIALS = [{id: 'ground', baseColor: [.32, .38, .42], roughness: .95}, {id: 'one', baseColor: [.76, .42, .24], roughness: .6}, {id: 'two', baseColor: [.3, .55, .62], roughness: .5}];
 
 /** The corpus of falling bodies, lit and seen whole. */
 function yard(source) {
   const nodes = source.scene.nodes, floor = nodes.filter(({id}) => id.startsWith('floor')), wide = Math.max(...floor.map(({position: [x]}) => x)) + 2, middle = wide / 2 - 1;
   return {version: '2', camera: {position: [middle, 5 + .55 * wide, 6 + .8 * wide], target: [middle, .4, 1.5], fov: 45}, lights: LIGHTS(Math.min(48, wide)), materials: MATERIALS,
     nodes: nodes.filter(({id}) => !id.startsWith('zone')).map((node, k) => ({...node, material: node.id.startsWith('floor') ? 'ground' : k % 2 ? 'one' : 'two', castsShadow: !node.id.startsWith('floor'), receivesShadow: true}))};
-}
-/** As many solids, of four kinds in equal parts at any scale, on a field that is seen whole. */
-function field(count) {
-  const step = .8, kinds = [{kind: 'box', width: .5, height: .5, depth: .5}, {kind: 'sphere', radius: .3}, {kind: 'cylinder', radius: .25, height: .6}, {kind: 'capsule', radius: .2, halfHeight: .2}], wide = count > 1024 ? 64 : 32, deep = count / wide;
-  const places = Array.from({length: count}, (_, k) => ({x: k % wide, z: Math.floor(k / wide), k}));
-  return {version: '2', camera: {position: [0, 26, 40], target: [0, 0, 0], fov: 50}, lights: LIGHTS(40), materials: MATERIALS, nodes: [{id: 'ground', material: 'ground', receivesShadow: true, primitive: {kind: 'plane', width: 70, depth: 70}},
-    ...kinds.map((primitive, kind) => ({id: primitive.kind, material: kind % 2 ? 'one' : 'two', castsShadow: true, receivesShadow: true, primitive,
-      instances: places.filter(({x, z}) => x % 2 + 2 * (z % 2) === kind).map(({x, z, k}) => ({position: [(x - wide / 2 + .5) * step, .4, (z - deep / 2 + .5) * step], rotation: [0, k * 37 % 360, 0]}))}))]};
 }
 let rig;
 async function cloths(count) {

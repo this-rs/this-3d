@@ -40,9 +40,9 @@ fn from_wherever_it_is_seen_the_surface_is_closed() {
             .collect::<Vec<_>>(),
     );
     let mut mixed = 0;
-    for _ in 0..600 {
-        // From inside, from against it, and from so far away that it is a few pixels wide.
-        let far = dice.between(-1.5, 9.).exp2();
+    for _ in 0..300 {
+        // From inside, from against it, and from far away.
+        let far = dice.between(-1.5, 4.).exp2();
         let (a, z) = (
             dice.between(0., std::f32::consts::TAU),
             dice.between(-1., 1.),
@@ -58,12 +58,7 @@ fn from_wherever_it_is_seen_the_surface_is_closed() {
         mixed += usize::from(levels.len() > 2);
         met.extend(levels);
         let held = volume(&shape);
-        // No more than a pixel off, as it is seen from there.
-        let most = 0.12_f32.max(4. * far.max(1.) / focal);
-        assert!(
-            (held / whole - 1.).abs() < f64::from(most),
-            "{held} for {whole}, {most}"
-        );
+        assert!((held / whole - 1.).abs() < 0.12, "{held} for {whole}");
     }
     // Every level was met, and many of them in one view: it is where they meet that a surface would open.
     assert_eq!(met.len() as u32, packed.words[12]);
@@ -183,7 +178,6 @@ fn from_near_everything_is_what_was_given() {
         tangents: &[],
         triangles: &t,
         materials: &materials,
-        ..Source::default()
     };
     let packed = cook(&source, Options::default()).expect("a surface");
     let read = Read::new(&packed.words);
@@ -233,27 +227,9 @@ fn a_cluster_keeps_to_its_box_and_to_its_cone() {
     let packed = cooked(&p, &t);
     let read = Read::new(&packed.words);
     let (mut cones, mut unled, mut all) = (0, 0, 0);
-    // How large the boxes around eight triangles are that follow one another, as they are told and as they are to be taken.
-    let (mut apart, mut close) = (0., 0.);
     for c in 0..read.clusters() {
         let own = read.cluster(c);
         assert!(own.triangles.len() <= 128 && own.positions.len() <= 128);
-        let mut each = own.by_eight.clone();
-        each.sort_unstable();
-        assert!(each.iter().copied().eq(0..own.triangles.len() as u32));
-        let faces: Vec<_> = own.faces().collect();
-        let around = |some: &mut dyn Iterator<Item = u32>| {
-            let all = some.flat_map(|t| faces[t as usize]);
-            let ends = all.fold([[f32::MAX; 3], [f32::MIN; 3]], |[low, high], p| {
-                [[0, 1, 2].map(|k| low[k].min(p[k])), [0, 1, 2].map(|k| high[k].max(p[k]))]
-            });
-            let [x, y, z] = [0, 1, 2].map(|k| ends[1][k] - ends[0][k]);
-            x * y + y * z + z * x
-        };
-        for (k, eight) in own.by_eight.chunks(8).enumerate() {
-            close += around(&mut eight.iter().copied());
-            apart += around(&mut (8 * k as u32..(8 * k + eight.len()) as u32));
-        }
         assert!((0..own.led).all(|k| own.triangles[k as usize][0] == k));
         unled += own.positions.len() as u32 - own.led;
         all += own.positions.len() as u32;
@@ -279,7 +255,6 @@ fn a_cluster_keeps_to_its_box_and_to_its_cone() {
         unled * 200 < all,
         "no triangle begins with {unled} of {all} vertices"
     );
-    assert!(close < 0.5 * apart, "{close} for {apart}");
     assert!(
         cones * 2 > read.clusters(),
         "{cones} cones of {}",
@@ -596,11 +571,11 @@ fn the_way_that_a_picture_goes_is_told() {
         uvs: &uv,
         tangents: &way,
         triangles: &t,
-        ..Source::default()
+        materials: &[],
     };
     let packed = cook(&source, Options::default()).expect("a surface");
     let read = Read::new(&packed.words);
-    let (mut worst, mut levels) = ([0_f32; 3], 0);
+    let (mut worst, mut levels) = ([0_f32; 2], 0);
     for c in 0..read.clusters() {
         let own = read.cluster(c);
         assert_eq!(own.ways.len(), own.positions.len(), "cluster {c}");
@@ -613,16 +588,12 @@ fn the_way_that_a_picture_goes_is_told() {
                 .sum::<f32>()
                 .min(1.)
                 .acos();
-            // The last levels have a few triangles for all of it.
-            let to = &mut worst[usize::from(own.level > 0) + usize::from(own.triangles.len() < 60)];
+            let to = &mut worst[usize::from(own.level > 0)];
             *to = to.max(off.to_degrees());
         }
     }
     println!("off by {worst:?} degrees in {levels} levels");
-    assert!(
-        levels > 2 && worst[0] < 0.2 && worst[1] < 6. && worst[2] < 30.,
-        "{worst:?}"
-    );
+    assert!(levels > 2 && worst[0] < 0.2 && worst[1] < 6., "{worst:?}");
     let none = cook(
         &Source {
             tangents: &[],

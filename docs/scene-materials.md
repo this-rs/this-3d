@@ -228,3 +228,66 @@ whose `count` equals the number of rows; the matrices are written directly
 because they are known, whereas `instanceScenery` in `web/src/three.js` batches
 already built static meshes. `[]` renders nothing. The instance matrix buffer is
 counted in the assembled footprint. Picking registries do not index instances.
+
+### Instance detail and shadows
+
+The default is fixed geometry and a fresh shadow map on every frame. For a
+static field of repeated objects, the host can enable both optimizations.
+
+```js
+import {mountSceneV2} from '@this-rs/3d/scene-v2';
+
+const view = mountSceneV2(canvas, sceneJson, {
+  quality: 'high',
+  instanceLod: true,
+  shadowUpdates: 'manual',
+});
+view.resize(1920, 1080, 1);
+view.render(0);
+view.camera.position.x += 1;
+view.camera.lookAt(view.target);
+view.render(1); // Reuses the shadow map while caster detail stays the same.
+view.dispose();
+```
+
+**Geometry.** Each group of instanced spheres, cylinders or capsules uses
+one geometry. The largest visible placement sets the group's detail. Object
+identity, instance order, transforms and materials stay fixed. A close object
+can keep its whole group at full detail. For a wide landscape, group nearby
+placements together. A shadow caster also budgets for its size on the
+directional map, even outside the camera frustum.
+
+| Estimated diameter in drawing buffer pixels or shadow texels | Sphere segments | Cylinder sides | Capsule sides × segments per cap |
+| --- | --- | --- | --- |
+| Up to 12 | 12 × 8 | 12 | 12 × 4 |
+| Up to 48 | 24 × 16 | 24 | 24 × 8 |
+| Up to 192 | 48 × 32 | 48 | 48 × 12 |
+| Larger | 128 × 80 | 96 | 64 × 16 |
+
+The `standard` ceiling is the second row, `high` the last. Detail drops
+only once the estimated diameter falls 20% below a threshold. A change
+can affect silhouettes, highlights and picking at a surface edge. All
+levels are built once, counted in `geometryBufferBytes` and released on
+disposal. The selection step scans up to one matrix per placement per frame.
+With `buildSceneV2` or `buildSceneV2WithAssets`, call
+`view.updateInstanceLod(width, height)` after updating the camera projection
+and before drawing. Use physical pixels. The method reports whether any
+batch changed. Both mount functions do this automatically.
+
+**Shadows.** The `manual` option applies to the directional shadow map.
+The first render, context restoration, camera layer changes and changes
+of caster detail request a fresh map. Call `view.invalidateShadows()` before
+the next render after moving the light, editing a caster, changing visibility
+or replacing assets. Keep `'auto'` for animated casters. Ray-traced lighting
+has its own shadow calculations.
+
+**Reproduce the comparison.** Run `node web/scripts/instance-lod-browser.mjs --field`
+from the repository root with Chromium installed. The test counts triangles
+in indexed instanced draws for the [4,096-object field](load-budget.md) at
+1920 × 1080, including shadows and excluding the two ground triangles.
+On Chromium 156 with SwiftShader and Three.js 0.187.0, fixed high detail
+submitted 50,880,512 triangles, adaptive detail submitted 3,366,912, and
+the next frame with the shadow map cached submitted 1,683,456. Mean absolute
+RGB difference from fixed high was 0.296 on a 0–255 scale for this view.
+Reusing the map gave identical pixels to recomputing it at the same detail.
+These are geometry and image measurements. Frame times depend on the GPU.

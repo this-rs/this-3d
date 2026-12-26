@@ -17,7 +17,10 @@ fn sort_of(k: u32) -> u32 {
     return 0u;
   }
   let it = drawn[k];
-  return sort_named(it.uv_step > 0.0 && wears(matters[it.matter].sides));
+  let own = things[it.thing];
+  let at = words[2u * own.mesh];
+  let matter = own.matter + (words[at + words[at + 4u] + 16u * it.cluster + 14u] & 0xffffu);
+  return sort_named(wears(matters[matter].sides) && number(at + 10u) > 0.0);
 }
 
 // Each looks at four by four pixels. A tile has as many as there are: small ones have more of their pixels at a border, where two of its triangles meet or

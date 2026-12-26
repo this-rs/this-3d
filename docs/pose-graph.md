@@ -4,8 +4,8 @@
 by integer ticks through states, conditioned transitions and blends along one
 or two axes. It builds on [pose blending](pose-blend.md) and runs before the
 [inverse-kinematics](inverse-kinematics.md) solvers. It has no renderer, no
-clock of its own and no hidden memory: everything the graph remembers is one
-small JSON value that the host keeps.
+clock of its own or hidden playback state. The host keeps all playback state
+in one small JSON value.
 
 ```js
 import {admitPoseGraph, initialGraphState, advanceGraph, poseOf} from '@this-rs/3d/pose-graph';
@@ -264,6 +264,20 @@ test/pose-retarget.test.mjs test/pose-three.test.mjs`
   a state of another graph; inputs out of contract.
 
 ### Cost
+
+Characters that share an admitted JavaScript graph can reuse the same
+interpolated clip at the same whole tick. The graph allocates sample rows on
+demand, up to 128 rows and 1 MiB of sample data across its played clips.
+Fractional phases are computed directly. Each blend and returned pose has
+its own values. Cache contents have no effect on replay or saved state.
+
+Run `node --expose-gc examples/load-budget/run.mjs --axis=rigs --ticks=1200 --rounds=5`
+from `web/` to measure a crowd. On a shared AMD EPYC 9V45 with Node
+24.22.3, the median steady tick for 32 characters of 64 bones went from
+0.607 ms on `8574598` to 0.270 ms with sample reuse and reusable scratch
+space. This measures the headless animation workload, excluding skinning
+and drawing. The comparison used the same five rounds on each revision
+with other jobs running on the machine.
 
 `node scripts/pose-cost.mjs blink --budget` (from `web/`), in CI on every push:
 a chain of bones, three looping clips that pose every one of them, and a blend

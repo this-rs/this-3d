@@ -100,6 +100,8 @@ export async function measurePlots({engine, webgpu, side, many, folder, width, h
   if (engine === 'this-3d' && side) for (let k = 0; k < (shown ? 8 : 1); k++) jump = Math.max(jump, await settle(look((0.37 + 0.618 * (k + 1)) % 1)) - own.calm());
   const times = [];
   for (let round = 0; round < (shown ? 5 : 1); round++) {
+    // From where all is there: what comes meanwhile is what a walk brings, and what a leap brings was looked at above.
+    await settle(look(0.2 + 0.1 * round));
     const way = [], started = performance.now();
     for (let k = 0; k < through; k++) {
       own.draw(look(0.2 + 0.1 * round + 0.0002 * k));

@@ -24187,7 +24187,7 @@
     "views"
    ],
    "fails": [
-    "borders_seams_and_matters_stay_where_they_were"
+    "from_near_everything_is_what_was_given"
    ]
   },
   {
@@ -24389,6 +24389,28 @@
    ]
   },
   {
+   "id": "glb-bones-unsaid",
+   "issue": 390,
+   "why": "A mesh with bones is taken for one that stands still.",
+   "file": "crates/clusters/src/glb.rs",
+   "find": "if node.get(\"skin\").is_some() {",
+   "replace": "if node.get(\"skin\").is_some_and(|skin| skin.is_string()) {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "glb"
+   ],
+   "fails": [
+    "what_cannot_be_told_in_clusters_is_refused_by_name"
+   ]
+  },
+  {
    "id": "glb-past-the-end",
    "issue": 390,
    "why": "An accessor that goes past the end of its view is read.",
@@ -24483,8 +24505,8 @@
    "issue": 390,
    "why": "What the frame before hid is looked for where things are now, by what was seen from there: a pyramid of another view.",
    "file": "crates/clusters/gpu/cull.wgsl",
-   "find": "return select(IN, HIDDEN, look(view.before, things[thing].before, then_.center, then_.half, true) == HIDDEN);",
-   "replace": "return look(view.before, things[thing].before, then_.center, then_.half, true);",
+   "find": "return select(IN, HIDDEN, look(view.before, things[thing].before, center, half, true) == HIDDEN);",
+   "replace": "return look(view.before, things[thing].before, center, half, true);",
    "command": [
     "cargo",
     "test",
@@ -24552,8 +24574,8 @@
    "issue": 390,
    "why": "An error may be of three pixels where one was asked for.",
    "file": "crates/clusters/gpu/cull.wgsl",
-   "find": "return error * things[thing].scale * view.focal > far;",
-   "replace": "return error * things[thing].scale * view.focal > far * 3.0;",
+   "find": "return error * scale * view.focal > far;",
+   "replace": "return error * scale * view.focal > far * 3.0;",
    "command": [
     "cargo",
     "test",
@@ -24792,7 +24814,7 @@
    "issue": 390,
    "why": "A file of another edition is drawn as if it were of this one.",
    "file": "web/src/virtual-geometry.js",
-   "find": "if (words[1] !== EDITION && words[1] !== EDITION_BENT) fail(",
+   "find": "if (words[1] !== EDITION) fail(",
    "replace": "if (words[1] < EDITION) fail(",
    "tests": [
     "test/virtual-geometry.test.mjs"
@@ -24806,7 +24828,7 @@
    "issue": 390,
    "why": "A file that lacks its end is taken for whole.",
    "file": "web/src/virtual-geometry.js",
-   "find": " || words.length !== geometry + long + 6 * bones || bones && words[25] !== geometry + long) fail(",
+   "find": " || words.length !== geometry + long) fail(",
    "replace": ") fail(",
    "tests": [
     "test/virtual-geometry.test.mjs"
@@ -24834,7 +24856,7 @@
    "issue": 391,
    "why": "A thing that moved leaves the shadow that it had where it stood before.",
    "file": "crates/clusters/gpu/pages.wgsl",
-   "find": "  stir_in(id.y, reach(sun, id.y, own.before, then_.center, then_.half));\n",
+   "find": "  stir_in(id.y, reach(sun, id.y, own.before, mesh.center, mesh.half));\n",
    "replace": "",
    "command": [
     "cargo",
@@ -24857,7 +24879,7 @@
    "issue": 391,
    "why": "Where a thing has come to stand it has no shadow.",
    "file": "crates/clusters/gpu/pages.wgsl",
-   "find": "  stir_in(id.y, reach(sun, id.y, own.now, now_.center, now_.half));\n",
+   "find": "  stir_in(id.y, reach(sun, id.y, own.now, mesh.center, mesh.half));\n",
    "replace": "",
    "command": [
     "cargo",
@@ -25294,8 +25316,8 @@
    "issue": 392,
    "why": "A thing that moves is looked for where it is, and not where it was.",
    "file": "crates/clusters/gpu/shade.wgsl",
-   "find": "let moved = gone(at.xy, view.before * vec4<f32>(put(things[it.thing].before, was), 1.0));",
-   "replace": "let moved = gone(at.xy, view.before * vec4<f32>(put(things[it.thing].now, was), 1.0));",
+   "find": "let moved = gone(at.xy, view.before * vec4<f32>(put(things[it.thing].before, own), 1.0));",
+   "replace": "let moved = gone(at.xy, view.before * vec4<f32>(put(things[it.thing].now, own), 1.0));",
    "command": [
     "cargo",
     "test",
@@ -25558,7 +25580,7 @@
    "issue": 391,
    "why": "A thing goes on, and the shadow that a lamp gave it stays where it was.",
    "file": "crates/clusters/gpu/pages.wgsl",
-   "find": "reach_of_lamp(lamp, face, level, own.before, then_.center, then_.half)",
+   "find": "reach_of_lamp(lamp, face, level, own.before, mesh.center, mesh.half)",
    "replace": "vec4<i32>(1, 1, 0, 0)",
    "command": [
     "cargo",
@@ -25983,8 +26005,8 @@
    "issue": 390,
    "why": "A page tells a thing without how much larger it is.",
    "file": "web/src/virtual-geometry.js",
-   "find": "f[at + 25] = thing.scale ?? 1;",
-   "replace": "f[at + 25] = 1;",
+   "find": "f[25] = thing.scale ?? 1;",
+   "replace": "f[25] = 1;",
    "command": [
     "node",
     "scripts/virtual-geometry-browser.mjs",
@@ -26000,8 +26022,8 @@
    "issue": 390,
    "why": "A page makes everything of the first matter.",
    "file": "web/src/virtual-geometry.js",
-   "find": "u[at + 26] = thing.matter ?? 0;",
-   "replace": "u[at + 26] = 0;",
+   "find": "u[26] = thing.matter ?? 0;",
+   "replace": "u[26] = 0;",
    "command": [
     "node",
     "scripts/virtual-geometry-browser.mjs",
@@ -26290,10 +26312,10 @@
     "../crates/clusters-gpu/Cargo.toml",
     "--test",
     "frames",
-    "light_goes_on_the_same_way_whoever_comes_first"
+    "a_walker_that_is_still_on_its_way_mends_no_tile"
    ],
    "fails": [
-    "light_goes_on_the_same_way_whoever_comes_first"
+    "a_walker_that_is_still_on_its_way_mends_no_tile"
    ]
   },
   {
@@ -27695,8 +27717,8 @@
    "issue": 398,
    "why": "Which way a picture goes at a vertex is not told, though the file says it.",
    "file": "crates/clusters/src/pack.rs",
-   "find": "            | (u32::from(laid) << 30)",
-   "replace": "            | (u32::from(false) << 30)",
+   "find": "            | (u32::from(laid) << 30),",
+   "replace": "            | (u32::from(false) << 30),",
    "command": [
     "cargo",
     "test",
@@ -28045,10 +28067,10 @@
   {
    "id": "sort-by-the-first-pixel",
    "issue": 398,
-   "why": "Of sixteen pixels only the first tells what a tile has.",
+   "why": "What a tile has is told by a quarter of its pixels, those at its first corner.",
    "file": "crates/clusters/gpu/sort.wgsl",
-   "find": "    if (own != last) {\n      last = own;",
-   "replace": "    if (last == BEYOND) {\n      last = own;",
+   "find": "  let first = SORT_WIDE * tile.xy + 4u * local.xy;",
+   "replace": "  let first = SORT_WIDE * tile.xy + 2u * local.xy;",
    "command": [
     "cargo",
     "test",
@@ -28306,6 +28328,137 @@
    ],
    "fails": [
     "each component averages the two faces on its own staggered axis"
+   ]
+  },
+  {
+   "id": "emissive-panel-dimmer-in-the-frames",
+   "issue": 383,
+   "why": "What a way meets of an emitting surface counts for less than the surface gives off: the frames and the tracer tell another light.",
+   "file": "crates/clusters/gpu/back.wgsl",
+   "find": "near_triple(lump_at(lump) + 12u) * (0.5 * TURN);",
+   "replace": "near_triple(lump_at(lump) + 12u) * (0.35 * TURN);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_a_glowing_panel_throws_on_a_wall_is_what_the_tracer_says"
+   ],
+   "fails": [
+    "what_a_glowing_panel_throws_on_a_wall_is_what_the_tracer_says"
+   ]
+  },
+  {
+   "id": "glow-in-a-page-not-counted",
+   "issue": 383,
+   "why": "A page that asks for the light of glowing surfaces is drawn the ordinary picture.",
+   "file": "web/src/optics.js",
+   "find": "      const rgba = glow\n",
+   "replace": "      const rgba = false\n",
+   "tests": [
+    "test/optics-emissive-wasm.test.mjs"
+   ],
+   "fails": [
+    "a page draws the light of glowing surfaces as the native tracer does"
+   ]
+  },
+  {
+   "id": "glow-in-a-page-one-way",
+   "issue": 383,
+   "why": "A page that asks to count on the glowing surfaces is counted over the hemisphere.",
+   "file": "web/src/optics.js",
+   "find": "Number(glow.area))",
+   "replace": "0)",
+   "tests": [
+    "test/optics-emissive-wasm.test.mjs"
+   ],
+   "fails": [
+    "a page draws the light of glowing surfaces as the native tracer does"
+   ]
+  },
+  {
+   "id": "glow-in-a-page-with-history",
+   "issue": 383,
+   "why": "The mode takes a history that it was never qualified with.",
+   "file": "web/src/optics.js",
+   "find": "if (glow && historyWeight !== 0)",
+   "replace": "if (glow && historyWeight < 0)",
+   "tests": [
+    "test/optics-emissive-wasm.test.mjs"
+   ],
+   "fails": [
+    "the mode is asked for, takes no history, and refuses what it cannot count"
+   ]
+  },
+  {
+   "id": "glowing-panels-counted-short",
+   "issue": 383,
+   "why": "Each cell of a glowing rectangle counts for a little less than its area.",
+   "file": "crates/optics/src/trace.rs",
+   "find": "let cell = area / f64::from(samples);",
+   "replace": "let cell = area / f64::from(samples + 1);",
+   "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "glowing_hall"
+   ],
+   "fails": [
+    "the_hall_of_glowing_panels_is_the_picture_that_is_stored ... FAILED"
+   ]
+  },
+  {
+   "id": "light-guides-too-few",
+   "issue": 411,
+   "why": "The table of where light came from has no room for all who ask: who is told depends on who came first.",
+   "file": "crates/clusters/gpu/glow.wgsl",
+   "find": "const GUIDES_ROOM = 16384u;",
+   "replace": "const GUIDES_ROOM = 4096u;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "every_place_of_the_light_finds_room_in_a_walk"
+   ],
+   "fails": [
+    "every_place_of_the_light_finds_room_in_a_walk"
+   ]
+  },
+  {
+   "id": "light-cells-too-few",
+   "issue": 411,
+   "why": "The table of the light that is known of places has no room for all who ask in a walk.",
+   "file": "crates/clusters/gpu/cells.wgsl",
+   "find": "const CELLS_ROOM = 131072u;",
+   "replace": "const CELLS_ROOM = 65536u;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "every_place_of_the_light_finds_room_in_a_walk"
+   ],
+   "fails": [
+    "every_place_of_the_light_finds_room_in_a_walk"
    ]
   }
  ]

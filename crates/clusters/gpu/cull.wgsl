@@ -40,13 +40,12 @@ fn look(clip: mat4x4<f32>, rows: mat3x4<f32>, center: vec3<f32>, half: vec3<f32>
   if (!behind || close > 0u) {
     return IN;
   }
-  // The pixels that it can touch, and the level where they are nine boxes by nine at the most: with fewer, what is looked at around it is so much
-  // more than itself that hardly anything is ever found hidden behind something that is not far in front of it.
+  // The pixels that it can touch, and the level where they are two boxes by two at the most.
   let size = vec2<f32>(view.size);
   let a = vec2<u32>(clamp((vec2<f32>(low.x, -high.y) * 0.5 + 0.5) * size, vec2<f32>(0.0), size - 1.0));
   let b = vec2<u32>(clamp((vec2<f32>(high.x, -low.y) * 0.5 + 0.5) * size, vec2<f32>(0.0), size - 1.0));
   let span = max(b.x - a.x, b.y - a.y);
-  let level = clamp(32u - countLeadingZeros(span), 4u, 13u) - 3u;
+  let level = clamp(32u - countLeadingZeros(span), 1u, 10u);
   var start = 0u;
   var wide = (view.size + 1u) / 2u;
   for (var k = 1u; k < level; k++) {
@@ -55,23 +54,22 @@ fn look(clip: mat4x4<f32>, rows: mat3x4<f32>, center: vec3<f32>, half: vec3<f32>
   }
   let lower = a >> vec2<u32>(level);
   let upper = b >> vec2<u32>(level);
+  var far = 1e30;
   for (var v = lower.y; v <= upper.y; v++) {
     for (var u = lower.x; u <= upper.x; u++) {
-      if (!(view.near < pyramid[start + v * wide.x + u] * nearest)) {
-        return IN;
-      }
+      far = min(far, pyramid[start + v * wide.x + u]);
     }
   }
-  return HIDDEN;
+  return select(IN, HIDDEN, view.near < far * nearest);
 }
 
 // What is seen of a box: behind what this frame has drawn, or, as long as it has drawn nothing, where the frame before had it.
-fn watch(thing: u32, now_: Box, then_: Box) -> u32 {
-  let seen = look(view.clip, things[thing].now, now_.center, now_.half, later.late == 1u);
+fn watch(thing: u32, center: vec3<f32>, half: vec3<f32>) -> u32 {
+  let seen = look(view.clip, things[thing].now, center, half, later.late == 1u);
   if (seen != IN || later.late == 1u || (view.flags & FAST) == 0u) {
     return seen;
   }
-  return select(IN, HIDDEN, look(view.before, things[thing].before, then_.center, then_.half, true) == HIDDEN);
+  return select(IN, HIDDEN, look(view.before, things[thing].before, center, half, true) == HIDDEN);
 }
 
 fn put_off(item: vec2<u32>, each: u32) {
@@ -95,7 +93,7 @@ fn stand(@builtin(global_invocation_id) id: vec3<u32>) {
     return;
   }
   let mesh = mesh_of(things[id.x].mesh);
-  let seen = watch(id.x, box_of(id.x, mesh, false), box_of(id.x, mesh, true));
+  let seen = watch(id.x, mesh.center, mesh.half);
   if (seen == OUT) {
     return;
   }
@@ -120,25 +118,21 @@ fn error_of(step: f32, told: u32) -> f32 {
 
 // Whether an error that is judged from a ball shows from here: whether it is more than a pixel.
 fn shows(thing: u32, at: u32, error: f32) -> bool {
-  let ball = ball_of(thing, at);
-  let far = max(distance(ball.xyz, view.eye) - ball.w, view.near);
-  return error * things[thing].scale * view.focal > far;
+  let scale = things[thing].scale;
+  let center = put(things[thing].now, triple(at));
+  let far = max(distance(center, view.eye) - number(at + 3u) * scale, view.near);
+  return error * scale * view.focal > far;
 }
 
 fn look_into(item: vec2<u32>, child: u32, alone: bool) {
   let mesh = mesh_of(things[item.x].mesh);
   let at = mesh.nodes + (item.y * 8u + child) * 12u;
   // Where a cluster is chosen is said in one place only, further down: here a little more than that is let through.
-  if (!shows(item.x, at + 8u, error_of(mesh.step, word(at + 3u)) * 1.0001)) {
+  if (!shows(item.x, at + 8u, error_of(mesh.step, words[at + 3u]) * 1.0001)) {
     return;
   }
-  let what = word(at + 7u);
-  var seen = IN;
-  // Where a part of what bends is, only its clusters say.
-  if (things[item.x].bones == 0u) {
-    let own = Box(triple(at), triple(at + 4u));
-    seen = watch(item.x, own, own);
-  }
+  let what = words[at + 7u];
+  let seen = watch(item.x, triple(at), triple(at + 4u));
   if (seen == OUT) {
     return;
   }
@@ -160,11 +154,11 @@ fn choose(@builtin(global_invocation_id) id: vec3<u32>) {
   }
   let item = lists[now.first + id.x];
   let mesh = mesh_of(things[item.x].mesh);
-  let at = cluster_at(mesh, item.y);
+  let at = mesh.clusters + 16u * item.y;
   // Both are asked in the same words, for what is asked of one is what is asked of others that take its place.
-  let leaf = mesh.nodes + word(at + 15u);
+  let leaf = mesh.nodes + words[at + 15u];
   var told = vec2<u32>(at + 8u, leaf + 8u);
-  var error = vec2<f32>(error_of(mesh.step, word(at + 3u)), error_of(mesh.step, word(leaf + 3u)));
+  var error = vec2<f32>(error_of(mesh.step, words[at + 3u]), error_of(mesh.step, words[leaf + 3u]));
   var show = vec2<bool>(false);
   for (var k = 0u; k < 2u; k++) {
     show[k] = shows(item.x, told[k], error[k]);
@@ -174,7 +168,7 @@ fn choose(@builtin(global_invocation_id) id: vec3<u32>) {
   }
   let center = triple(at);
   let half = triple(at + 4u);
-  let cone = unpack4x8snorm(word(at + 13u));
+  let cone = unpack4x8snorm(words[at + 13u]);
   if (cone.w < 1.0) {
     // From here, none of its triangles shows its face.
     let rows = things[item.x].now;
@@ -185,12 +179,11 @@ fn choose(@builtin(global_invocation_id) id: vec3<u32>) {
       return;
     }
   }
-  let own = opened(mesh, item.x, item.y);
-  let seen = watch(item.x, box_of_cluster(own, mesh, at, false), box_of_cluster(own, mesh, at, true));
+  let seen = watch(item.x, center, half);
   if (seen == IN) {
     let to = atomicAdd(&next.many, 1u);
     if (to < next.room) {
-      drawn[next.first + to] = own;
+      drawn[next.first + to] = opened(mesh, item.x, item.y);
       if (to % CLUSTERS == 0u) {
         atomicAdd(&next.y, 1u);
       }

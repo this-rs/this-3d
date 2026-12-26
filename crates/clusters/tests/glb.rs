@@ -4,7 +4,7 @@ mod support;
 
 use serde_json::{Value, json};
 use support::{P, stone};
-use this_3d_clusters::glb::{read, read_smooth};
+use this_3d_clusters::glb::read;
 use this_3d_clusters::{Options, cook};
 
 /// A file under construction: its JSON, and the numbers that it speaks of.
@@ -204,15 +204,14 @@ fn whole_numbers_and_names_of_matters_are_read_as_they_are_meant() {
     file.json["meshes"][0]["primitives"][1]["indices"] = json!(corners);
     let read = read(&file.bytes()).expect("a surface");
     assert_eq!(read.positions[1], [1., 0., 0.]);
-    // It has no normals: each corner of each triangle is told by itself.
-    assert!(off(read.positions[5], [0., 16384. / 32767., -1.]) < 1e-6);
+    assert!(off(read.positions[3], [0., 16384. / 32767., -1.]) < 1e-6);
     assert_eq!(read.uvs[2], [1., 0.2]);
     assert_eq!(read.uvs[6], [0., 0.]);
     assert_eq!(
         (read.materials.as_slice(), read.two_sided),
         (&[0, 0, 1, 1][..], 2)
     );
-    assert_eq!(read.normals.len(), 12);
+    assert!(read.normals.is_empty());
     let moss = &read.matters[0];
     assert_eq!(
         (
@@ -249,32 +248,7 @@ fn a_part_without_normals_takes_its_own_beside_one_that_has_them() {
         .push(part);
     file.stand(json!({"mesh": 0}));
     let read = read(&file.bytes()).expect("a surface");
-    // Each of its two triangles by itself.
-    assert_eq!(read.normals[4..], [[0., 0., 1.]; 6]);
-    assert_eq!(read.triangles[2..], [[4, 5, 6], [7, 8, 9]]);
-}
-
-/// Two triangles that meet at an edge, and a file that does not say how to light them.
-#[test]
-fn what_has_no_normals_is_seen_in_facets_unless_it_is_to_be_smooth() {
-    let mut file = square();
-    file.json["meshes"][0]["primitives"][0]["attributes"]
-        .as_object_mut()
-        .expect("attributes")
-        .remove("NORMAL");
-    // How high its second corner is: sixteen bytes a place, of which these are the third number.
-    file.bin[24..28].copy_from_slice(&0.5_f32.to_le_bytes());
-    file.stand(json!({"mesh": 0}));
-    let facets = read(&file.bytes()).expect("a surface");
-    let side = |k: usize| facets.normals[3 * k];
-    assert_eq!((facets.positions.len(), facets.normals.len()), (6, 6));
-    assert!(
-        (0..6).all(|v| facets.normals[v] == side(v / 3)) && side(0) != side(1),
-        "{:?}",
-        facets.normals
-    );
-    let round = read_smooth(&file.bytes()).expect("a surface");
-    assert_eq!((round.positions.len(), round.normals.len()), (4, 0));
+    assert_eq!(read.normals[4..], [[0., 0., 1.]; 4]);
 }
 
 #[test]
@@ -284,9 +258,7 @@ fn what_cannot_be_told_in_clusters_is_refused_by_name() {
         ("KHR_draco_mesh_compression", |f| {
             f.json["extensionsRequired"] = json!(["KHR_draco_mesh_compression"])
         }),
-        ("bones that are not there", |f| {
-            f.json["nodes"][0]["skin"] = json!(0)
-        }),
+        ("has bones", |f| f.json["nodes"][0]["skin"] = json!(0)),
         ("other shapes", |f| {
             f.json["meshes"][0]["primitives"][0]["targets"] = json!([{"POSITION": 0}])
         }),
@@ -530,7 +502,7 @@ fn a_stone_goes_through_a_file_and_is_the_same() {
         json!({"primitives": [{"attributes": {"POSITION": places}, "indices": corners}]}),
     );
     file.stand(json!({"mesh": 0}));
-    let read = read_smooth(&file.bytes()).expect("a surface");
+    let read = read(&file.bytes()).expect("a surface");
     assert_eq!((&read.positions, &read.triangles), (&p, &t));
     let source = this_3d_clusters::Source {
         positions: &p,

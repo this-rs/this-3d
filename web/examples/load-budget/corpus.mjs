@@ -37,3 +37,15 @@ export const corpusCounts=source=>({
   sensors:source.simulation.bodies.filter(body=>body.sensor).length,
   actors:source.simulation.actors.length,
 });
+
+export const LIGHTS = extent => [{kind: 'hemisphere', skyColor: '#dfe8ff', groundColor: '#6a5a48', intensity: .8}, {kind: 'directional', direction: [-.5, -1, -.6], intensity: 2.2, ...(extent ? {castsShadow: true, shadowExtent: extent} : {})}];
+export const MATERIALS = [{id: 'ground', baseColor: [.32, .38, .42], roughness: .95}, {id: 'one', baseColor: [.76, .42, .24], roughness: .6}, {id: 'two', baseColor: [.3, .55, .62], roughness: .5}];
+
+/** As many solids, of four kinds in equal parts at any scale, on a field that is seen whole. */
+export function field(count) {
+  const step = .8, kinds = [{kind: 'box', width: .5, height: .5, depth: .5}, {kind: 'sphere', radius: .3}, {kind: 'cylinder', radius: .25, height: .6}, {kind: 'capsule', radius: .2, halfHeight: .2}], wide = count > 1024 ? 64 : 32, deep = count / wide;
+  const places = Array.from({length: count}, (_, k) => ({x: k % wide, z: Math.floor(k / wide), k}));
+  return {version: '2', camera: {position: [0, 26, 40], target: [0, 0, 0], fov: 50}, lights: LIGHTS(40), materials: MATERIALS, nodes: [{id: 'ground', material: 'ground', receivesShadow: true, primitive: {kind: 'plane', width: 70, depth: 70}},
+    ...kinds.map((primitive, kind) => ({id: primitive.kind, material: kind % 2 ? 'one' : 'two', castsShadow: true, receivesShadow: true, primitive,
+      instances: places.filter(({x, z}) => x % 2 + 2 * (z % 2) === kind).map(({x, z, k}) => ({position: [(x - wide / 2 + .5) * step, .4, (z - deep / 2 + .5) * step], rotation: [0, k * 37 % 360, 0]}))}))]};
+}
