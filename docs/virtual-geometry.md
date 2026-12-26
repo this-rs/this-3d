@@ -422,6 +422,45 @@ and by 1.2 without. The light of a ground whose bumps are told by a picture is o
 | Avocado | 4.7 KB | 9.0 KB |
 | What a texel of all of them is off by, of 255: its colour, its way, how rough it is, how much of a metal | 1.0, 1.0, 1.3, 1.0 | 1.0, 1.3, 1.9, 1.3 |
 
+**What bends**: an arm two metres long, of 24,886 triangles that hang on five bones, cooked with sixteen poses. How far its surface is from where the source has it,
+at the most, in millimetres:
+
+| Triangles | as it says | in the poses that it was given | in two hundred others |
+| --- | --- | --- | --- |
+| 17,212 | 0.97 | 0.72 | 0.58 |
+| 8,030 | 2.50 | 2.05 | 1.81 |
+| 3,306 | 5.99 | 5.21 | 4.99 |
+| 1,542 | 11.3 | 7.9 | 8.8 |
+| 384 | 39.2 | 28.4 | 31.3 |
+
+And two files of Khronos, the walking man (CesiumMan) and the fox, in three poses of their clips each, beside Three 0.188 that looks sixteen times at each pixel (`web/scripts/glb-pictures-browser.mjs`).
+What a pixel of them is off by on the average, of 255, and that of Three where it looks once:
+
+| | here | Three, one look |
+| --- | --- | --- |
+| The man | 2.04, 2.01, 1.85 | 3.75, 3.40, 2.86 |
+| The fox | 2.27, 1.50, 1.92 | 2.42, 1.54, 1.72 |
+
+What goes by among sixty stones, in the sun and beside two lamps, has 23 pages of shadow and 203 clusters drawn again in a frame, at the most, where all that stands there
+took 165 and 5,915 at first; and each picture is, to the last bit, what it is where all is drawn anew.
+
+**A hundred figures that walk, in other engines**, in Chrome at 1920 × 1080 on that M1 (`experiments/engines/crowd.mjs`), in the shadow of the sun: 50,000 triangles each, on nineteen
+bones, each at a moment of its own. The others are given what is of most use to them: the levels that were cut here as whole meshes, and for each figure the coarsest one that is no more than a pixel off.
+Twice each; how long the machine took meanwhile for what is always the same says that it went as fast for all of them, 17.8 to 19.4 ms:
+
+| | pictures a second | ms of the thread that draws, in 95 % of the frames | ms a frame, with two on the way | with none of them | what they cost |
+| --- | --- | --- | --- | --- | --- |
+| this engine | 59 to 60 | 1.3 to 1.5 | 14.4 to 14.9 | 7.7 to 8.2 | 6.7 |
+| Three 0.188, WebGPU | 60 | 3.3 to 3.5 | 2.6 to 2.7 | 1.5 to 1.6 | 1.1 |
+| Three 0.188, WebGL | 60 | 1.7 to 2.9 | 7.6 to 9.3 | 2.0 to 2.3 | 5.7 to 7.0 |
+| Babylon 9.40, WebGPU | 60 | 2.7 to 4.2 | 5.5 to 6.2 | 1.6 to 2.3 | 3.9 to 4.0 |
+| Babylon 9.40, WebGL | 60 | 3.9 to 4.8 | 7.9 to 9.3 | 1.0 to 1.3 | 6.9 to 8.0 |
+| PlayCanvas 2.25, WebGPU | 60 | 1.4 | 3.2 | 1.0 to 1.1 | 2.1 to 2.2 |
+| PlayCanvas 2.25, WebGL | 60 | 0.7 | 6.3 | 0.6 to 0.7 | 5.6 |
+
+So a hundred figures alone are drawn faster by all of them through WebGPU: here a frame looks at what each pixel shows, and what is hidden, before it lights anything, which pays where there is
+much more than a hundred of them, and costs 8 ms where there is a floor. The thread that draws has the least to do here but for PlayCanvas.
+
 **The cut**, on four processors of a Xeon 6975P-C:
 
 | Triangles | Time | Memory at the most, the source with it | File |
@@ -448,7 +487,7 @@ and by 1.2 without. The light of a ground whose bumps are told by a picture is o
   and a metal is black where neither the sun nor a lamp shows in it.
 - **The light that goes on takes its time.** At first sight of a place it is told from few ways, and smooth rather than right; the
   numbers above are for a second of it. What is smaller than two pixels does not stand in its way.
-- **What moves is drawn again** wherever its box stands in the light, and with the sun or a lamp itself all that it lights.
+- **What moves is drawn again** in the light, itself and nothing of what is around it; but with the sun or a lamp that goes all that it lights is.
 - **Where hundreds of lamps meet, a picture told from many frames is somewhat restless**: each pixel looks for the shadow of one of them in a frame. `whole`
   has it look for all, for whoever takes a picture of it.
 - **Lamps are points and cones.** `radius` makes the edge of a shadow soft, and not the light itself: nothing is
