@@ -21,20 +21,15 @@ jobs:
         with:
           node-version: '24'
       - run: npm ci --ignore-scripts
-        working-directory: web
-      - run: npm ci --ignore-scripts
         working-directory: branch/web
-      - name: A view after a leap, main and the branch in turn, as the bench measures it
+      - name: What limits a leap as the bench measures it
         run: |
-          plots="$PWD/plots"
-          cargo run --release --locked --quiet -p this-3d-clusters --example plots -- "$plots"
-          python3 -I probe/leaps.py . branch
-          (cd experiments/engines && npm ci --ignore-scripts)
-          (cd branch/experiments/engines && npm ci --ignore-scripts)
-          for turn in 1 2 3; do
-            order=". branch"; [ "$turn" = 2 ] && order="branch ."
-            for tree in $order; do
-              echo "=== $turn $tree"
-              (cd "$tree/experiments/engines" && node plots.mjs --gpu --only=this-3d --sizes=8192 --plots="$plots" | grep -E '^\{|^\|') || echo failed
-            done
+          cd branch
+          cargo run --release --locked --quiet -p this-3d-clusters --example plots -- experiments/engines/plots
+          python3 -I ../probe/jumps.py
+          cd experiments/engines
+          npm ci --ignore-scripts
+          for turn in 1 2; do
+            echo "=== $turn"
+            node plots.mjs --gpu --only=this-3d --sizes=8192 | grep '^{' || echo failed
           done
