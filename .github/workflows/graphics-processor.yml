@@ -9,7 +9,7 @@ permissions:
   contents: read
 jobs:
   graphics-processor:
-    runs-on: macos-26
+    runs-on: ${{ inputs.only || 'macos-26' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
