@@ -24,9 +24,9 @@ jobs:
           cargo run --release --locked --quiet -p this-3d-clusters --example levels -- experiments/engines/crowd figure
           cd experiments/engines
           npm ci --ignore-scripts
-          for turn in 1 2; do
+          for turn in 1; do
             echo "=== walking $turn"
-            node ab.mjs --gpu --reps=16 --frames=60 | grep -v '^$' || echo failed
+            node ab.mjs --gpu --reps=12 --frames=60 | grep -v '^$' || echo failed
             echo "=== turning sun $turn"
-            node ab.mjs --gpu --reps=12 --frames=60 --turning | grep -v '^$' || echo failed
+            node ab.mjs --gpu --reps=10 --frames=60 --turning | grep -v '^$' || echo failed
           done
