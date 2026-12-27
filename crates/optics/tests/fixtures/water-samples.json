@@ -1,0 +1,8 @@
+[
+  {"water":{"id":"lake","kind":"water"},"x":0.14,"z":-0.38,"time":1.75,"height":0.01919156969027091,"verticalVelocity":-0.6916736965870687,"normal":[0.1682084313690531,0.9627811773090557,-0.21156164169279632]},
+  {"water":{"id":"lake","kind":"water"},"x":-1.03,"z":1.89,"time":2.1,"height":0.05410644754618285,"verticalVelocity":-0.21225964367974787,"normal":[0.0829051971489839,0.9958641144519143,0.03716710686336599]},
+  {"water":{"id":"lake","kind":"water","segments":8},"x":0.14,"z":-0.38,"time":1.75,"height":-0.17802047871911886,"verticalVelocity":-0.5759987383410536,"normal":[0.23253222506761578,0.9718065331978798,-0.03899777351365308]},
+  {"water":{"id":"lake","kind":"water","seed":11,"size":[14,8],"segments":38,"waveHeight":0.12,"waveSpeed":1.6,"windDirection":45,"waveLength":3.1},"x":0.14,"z":-0.38,"time":1.75,"height":-0.12443753461908294,"verticalVelocity":0.8053915208441318,"normal":[-0.1772712020399664,0.9751112612279695,-0.13316511988393825]},
+  {"water":{"id":"lake","kind":"water","seed":721,"size":[28,28],"waveLength":5.7,"waveSpeed":0,"windDirection":-30},"x":14,"z":14,"time":53,"height":0.08356562547649989,"verticalVelocity":0,"normal":[0.06449296402137511,0.9977907290200583,-0.015947371989078515]},
+  {"water":{"id":"lake","kind":"water","waveHeight":0},"x":10,"z":-10,"time":12,"height":0,"verticalVelocity":0,"normal":[0,1,0]}
+]

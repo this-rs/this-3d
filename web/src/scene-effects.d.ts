@@ -21,6 +21,10 @@ export type SceneEffects={
   update(time:number,camera:Camera,options?:{viewportHeight?:number}):void;
   /** Whether one of them has to know how far what it is drawn over is, and whether any of them showed at the last `update`. */
   readonly misty:boolean;readonly shows:boolean;
+  /** Sample the last updated water mesh in the effect's local frame, in metres and seconds.
+   * Height above the local plane, vertical speed and interpolated unit shading normal.
+   * Null before update, after disposal, outside the rectangle or for a missing/hidden water. */
+  sampleWater(id:string,x:number,z:number):{height:number; verticalVelocity:number; normal:[number,number,number]}|null;
   /** Before a picture that goes into that target, whose depth is of floats: mist ends at the surfaces that stand in it, and what is under water is seen through it. */
   ready(renderer:WebGLRenderer,target:WebGLRenderTarget):void;
   /** Says what each that shows is, as of the last `update`, in the order of the document. Letters are a picture that only a page has. */

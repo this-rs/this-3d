@@ -30,7 +30,7 @@ pub(crate) struct Sea {
     pub size: [f64; 2],
     pub segments: u32,
     /// For each train of waves: how many radians a metre is along x and z, how high it is, and where it starts.
-    pub waves: [[f64; 4]; 3],
+    pub waves: Vec<[f64; 4]>,
     pub speed: f64,
     pub color: V,
     pub deep: V,
@@ -203,6 +203,44 @@ impl Sea {
                 .sum()
         };
         V::new(-slope(0), 1., -slope(1))
+    }
+    // Same diagonal as meets() and Three's PlaneGeometry. The shading
+    // normal is a blend of unit vertex normals, not a triangle normal.
+    pub fn sample(&self, x: f64, z: f64, time: f64) -> Option<crate::WaterSample> {
+        let [width, length] = self.size;
+        if !x.is_finite() || !z.is_finite() || x.abs() > width / 2. || z.abs() > length / 2. {
+            return None;
+        }
+        let n = f64::from(self.segments);
+        let (dx, dz) = (width / n, length / n);
+        let u = ((x + width / 2.) / dx).min(n);
+        let v = ((z + length / 2.) / dz).min(n);
+        let (i, j) = (u.floor().min(n - 1.), v.floor().min(n - 1.));
+        let (a, b) = (u - i, v - j);
+        let mut height = 0.;
+        let mut vertical_velocity = 0.;
+        let mut normal = V::ZERO;
+        let mut corner = |ix: f64, iz: f64, weight: f64| {
+            let (px, pz) = (ix * dx - width / 2., iz * dz - length / 2.);
+            height += weight * self.high(px, pz, time);
+            normal += weight * self.up(px, pz, time).normalize();
+            for w in &self.waves {
+                let rate = self.speed * (9.81 * w[0].hypot(w[1])).sqrt();
+                vertical_velocity += weight * rate * w[2] * self.turn(w, px, pz, time).cos();
+            }
+        };
+        if a + b <= 1. {
+            corner(i, j, 1. - a - b);
+        } else {
+            corner(i + 1., j + 1., a + b - 1.);
+        }
+        corner(i + 1., j, a.min(1. - b));
+        corner(i, j + 1., b.min(1. - a));
+        Some(crate::WaterSample {
+            height,
+            vertical_velocity,
+            normal: normal.normalize().to_array(),
+        })
     }
     /// Where a ray of its own frame first meets it from above: how far, and the shares of the corners of the triangle that is
     /// there. Its triangles are those of a page: cells from corner to corner, cut the same way.
