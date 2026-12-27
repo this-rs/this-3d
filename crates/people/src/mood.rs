@@ -1,6 +1,7 @@
 //! What a face feels, as the expressions that show it. A smile that is meant lifts the cheeks and narrows the eyes; fear raises the brows and draws them together; no
 //! feeling is quite the same on both sides.
 
+use crate::genes::lisse;
 use crate::speech::{Play, Pose};
 
 /// The feelings a face knows, by name, each at its fullest.
@@ -24,14 +25,17 @@ pub fn feeling(name: &str) -> Option<Pose> { FEELINGS.iter().find(|f| f.0 == nam
 /// Several feelings at once, each more or less: what they share does not go past its end.
 pub fn mixed(feelings: &[(&str, f32)]) -> Vec<(&'static str, f32)> {
     let mut out: Vec<(&'static str, f32)> = Vec::new();
-    for (name, much) in feelings { for (e, w) in feeling(name).unwrap_or_default() { let v = w * much.clamp(0.0, 1.0); match out.iter_mut().find(|x| x.0 == *e) { Some(x) => x.1 = (x.1 + v).min(1.0), None => out.push((e, v)) } } }
+    for (name, much) in feelings { for (e, w) in feeling(name).unwrap_or_default() { let much = much.clamp(0.0, 1.0);
+        // (A slight feeling keeps the lips together: they part when it grows.)
+        let v = w * if e.starts_with("mouthUpperUp") || e.starts_with("mouthLowerDown") || *e == "jawOpen" { much * lisse(0.2, 0.75, much) } else { much };
+        match out.iter_mut().find(|x| x.0 == *e) { Some(x) => x.1 = (x.1 + v).min(1.0), None => out.push((e, v)) } } }
     out
 }
 
 /// A face that holds these expressions.
 pub fn held(names: &[String], pose: &[(&str, f32)]) -> Play {
     let w: Vec<f32> = names.iter().map(|n| pose.iter().filter(|(e, _)| e == n).map(|x| x.1).sum()).collect();
-    Play { times: vec![0.0, 1.0], weights: vec![w.clone(), w], gaze: vec![[0.0; 2]; 2] }
+    Play { times: vec![0.0, 1.0], weights: vec![w.clone(), w], gaze: vec![[0.0; 2]; 2], head: vec![[0.0; 3]; 2] }
 }
 
 #[cfg(test)]

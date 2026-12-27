@@ -3,6 +3,7 @@
 
 use crate::hair::Strand;
 use crate::locks::{Long, NODES};
+use crate::neck;
 use crate::person::{Mesh, Moved, Person};
 use crate::speech::Play;
 use glam::Vec3;
@@ -16,24 +17,42 @@ fn numbers(v: impl Iterator<Item = f32>) -> Vec<u8> { v.flat_map(f32::to_le_byte
 fn bounds(v: impl Iterator<Item = Vec3>) -> (Vec3, Vec3) { v.fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(p), b.max(p))) }
 
 impl File {
-    fn put(&mut self, bytes: Vec<u8>) -> usize { while self.bin.len() % 4 != 0 { self.bin.push(0); } self.views.push(json!({"buffer": 0, "byteOffset": self.bin.len(), "byteLength": bytes.len()})); self.bin.extend(bytes); self.views.len() - 1 }
+    fn put(&mut self, bytes: Vec<u8>) -> usize { while !self.bin.len().is_multiple_of(4) { self.bin.push(0); } self.views.push(json!({"buffer": 0, "byteOffset": self.bin.len(), "byteLength": bytes.len()})); self.bin.extend(bytes); self.views.len() - 1 }
     fn read(&mut self, bytes: Vec<u8>, kind: u32, many: usize, of: &str) -> usize { let v = self.put(bytes); self.reads.push(json!({"bufferView": v, "componentType": kind, "count": many, "type": of})); self.reads.len() - 1 }
     fn places(&mut self, p: &[Vec3]) -> usize { let (a, b) = bounds(p.iter().copied()); let i = self.read(numbers(p.iter().flat_map(|p| p.to_array())), 5126, p.len(), "VEC3"); self.reads[i]["min"] = json!(a.to_array()); self.reads[i]["max"] = json!(b.to_array()); i }
     fn vectors(&mut self, p: &[Vec3]) -> usize { self.read(numbers(p.iter().flat_map(|p| p.to_array())), 5126, p.len(), "VEC3") }
     fn indices(&mut self, v: &[u32]) -> usize { self.read(v.iter().flat_map(|i| i.to_le_bytes()).collect(), 5125, v.len(), "SCALAR") }
-    /// Values for a few vertices out of `many`; the others have none.
-    fn few(&mut self, at: &[u32], v: &[Vec3], many: usize) -> usize {
-        let (a, b) = bounds(v.iter().copied().chain([Vec3::ZERO]));
-        let mut r = json!({"componentType": 5126, "count": many, "type": "VEC3", "min": a.to_array(), "max": b.to_array()});
-        if !at.is_empty() { let i = self.put(at.iter().flat_map(|i| i.to_le_bytes()).collect()); let w = self.put(numbers(v.iter().flat_map(|p| p.to_array()))); r["sparse"] = json!({"count": at.len(), "indices": {"bufferView": i, "componentType": 5125}, "values": {"bufferView": w}}); }
-        self.reads.push(r);
-        self.reads.len() - 1
+    /// What each expression adds to a few vertices out of `many`; the others have nothing. In whole steps (`KHR_mesh_quantization`): places in parts of a metre by 32767 (three
+    /// hundredths of a millimetre), slopes by 127. A face has sixty expressions, and most of the file is here.
+    fn targets(&mut self, shapes: &[Moved], many: usize) -> Vec<Value> {
+        shapes.iter().map(|s| {
+            let at = (!s.at.is_empty()).then(|| self.put(s.at.iter().flat_map(|i| i.to_le_bytes()).collect()));
+            let mut few = |kind: u32, most: f32, v: &[Vec3]| {
+                let steps: Vec<[i32; 3]> = v.iter().map(|p| p.to_array().map(|x| (x.clamp(-1.0, 1.0) * most).round() as i32)).collect();
+                let (low, high) = steps.iter().fold(([0i32; 3], [0i32; 3]), |(a, b), p| (std::array::from_fn(|k| a[k].min(p[k])), std::array::from_fn(|k| b[k].max(p[k]))));
+                let mut r = json!({"componentType": kind, "normalized": true, "count": many, "type": "VEC3", "min": low, "max": high});
+                if let Some(i) = at { let w = self.put(steps.iter().flatten().flat_map(|x| if kind == 5122 { (*x as i16).to_le_bytes().to_vec() } else { vec![*x as i8 as u8] }).collect()); r["sparse"] = json!({"count": v.len(), "indices": {"bufferView": i, "componentType": 5125}, "values": {"bufferView": w}}); }
+                self.reads.push(r);
+                self.reads.len() - 1
+            };
+            let (p, n) = (few(5122, 32767.0, &s.places), few(5120, 127.0, &s.normals));
+            json!({"POSITION": p, "NORMAL": n})
+        }).collect()
     }
-    fn targets(&mut self, shapes: &[Moved], many: usize) -> Vec<Value> { shapes.iter().map(|s| { let (p, n) = (self.few(&s.at, &s.places, many), self.few(&s.at, &s.normals, many)); json!({"POSITION": p, "NORMAL": n}) }).collect() }
     fn mesh(&mut self, m: &Mesh, material: usize) -> Value {
         let mut a = json!({"POSITION": self.places(&m.places), "NORMAL": self.vectors(&m.normals), "TEXCOORD_0": self.read(numbers(m.uv.iter().flat_map(|u| u.to_array())), 5126, m.uv.len(), "VEC2")});
         if !m.colours.is_empty() { a["COLOR_0"] = json!(self.read(numbers(m.colours.iter().flatten().copied()), 5126, m.colours.len(), "VEC4")); }
         let mut p = json!({"attributes": a, "indices": self.indices(&m.indices), "material": material});
+        let (mut bones, mut much) = (Vec::with_capacity(4 * m.places.len()), Vec::with_capacity(4 * m.places.len()));
+        for i in 0..m.places.len() {
+            // (The head first: it is what most of them follow. Their sum stays 255.)
+            let [chest, neck, _] = m.follows.get(i).copied().unwrap_or([0.0, 0.0, 1.0]).map(|x| (x * 255.0).round() as u8);
+            bones.extend([2, 1, 0, 0]); much.extend([255 - neck.saturating_add(chest), neck, chest, 0]);
+        }
+        p["attributes"]["JOINTS_0"] = json!(self.read(bones, 5121, m.places.len(), "VEC4"));
+        let w = self.read(much, 5121, m.places.len(), "VEC4");
+        self.reads[w]["normalized"] = json!(true);
+        p["attributes"]["WEIGHTS_0"] = json!(w);
         if !m.shapes.is_empty() { p["targets"] = json!(self.targets(&m.shapes, m.places.len())); }
         p
     }
@@ -67,7 +86,11 @@ pub fn write(p: &Person, plays: &[(&str, Play)]) -> Result<Vec<u8>, String> {
     let mut primitives = vec![f.mesh(&p.skins[0].0, 0), f.mesh(&p.skins[1].0, 1), f.mesh(&p.mouth, 2)];
     for (k, (_, _, s)) in p.skins.iter().enumerate() { if !s.is_empty() { primitives.push(f.hair(s, 3, k)); } }
     for (k, l) in p.locks.iter().enumerate() { if !l.is_empty() { primitives.push(f.locks(l, 3, k)); } }
-    let mut nodes = vec![json!({"name": "person", "mesh": 0, "children": [1, 2]})];
+    // The person, its eyes, then its joints, each in the frame of the one that bears it; the eyes are in the head.
+    let [chest, neck, head] = p.joints;
+    let mut nodes = vec![json!({"name": "person", "mesh": 0, "skin": 0})];
+    let unbound: Vec<f32> = p.joints.iter().flat_map(|j| glam::Mat4::from_translation(-*j).to_cols_array()).collect();
+    let unbound = f.read(numbers(unbound.into_iter()), 5126, 3, "MAT4");
     let mut meshes = vec![json!({"primitives": primitives, "weights": vec![0.0; p.names.len()], "extras": {"targetNames": p.names}})];
     for (k, (centre, b)) in p.eyes.iter().enumerate() {
         let places: Vec<Vec3> = b.places.iter().map(|q| *q - *centre).collect();
@@ -75,8 +98,9 @@ pub fn write(p: &Person, plays: &[(&str, Play)]) -> Result<Vec<u8>, String> {
             // (What it sees of the outside, in the place of a colour: whereto, then how much.)
             "COLOR_0": f.read(numbers(b.seen.iter().flat_map(|[x, y, z, w]| [x * 0.5 + 0.5, y * 0.5 + 0.5, z * 0.5 + 0.5, *w])), 5126, b.seen.len(), "VEC4")});
         meshes.push(json!({"primitives": [{"attributes": a, "indices": f.indices(&b.indices), "material": 4}]}));
-        nodes.push(json!({"name": (if k == 0 { "eye_left" } else { "eye_right" }), "mesh": meshes.len() - 1, "translation": centre.to_array()}));
+        nodes.push(json!({"name": (if k == 0 { "eye_left" } else { "eye_right" }), "mesh": meshes.len() - 1, "translation": (*centre - head).to_array()}));
     }
+    for (k, (place, holds)) in [(chest, vec![4]), (neck - chest, vec![5]), (head - neck, vec![1, 2])].into_iter().enumerate() { nodes.push(json!({"name": neck::NAMES[k], "translation": place.to_array(), "children": holds})); }
     let mut animations = Vec::new();
     for (name, play) in plays.iter().filter(|(_, p)| p.times.len() > 1) {
         let t = f.read(numbers(play.times.iter().copied()), 5126, play.times.len(), "SCALAR");
@@ -84,7 +108,9 @@ pub fn write(p: &Person, plays: &[(&str, Play)]) -> Result<Vec<u8>, String> {
         f.reads[t]["max"] = json!([play.times[play.times.len() - 1]]);
         let w = f.read(numbers(play.weights.iter().flatten().copied()), 5126, play.times.len() * p.names.len(), "SCALAR");
         let q = f.read(numbers(play.gaze.iter().flat_map(|[side, up]| glam::Quat::from_euler(glam::EulerRot::YXZ, *side, -*up, 0.0).to_array())), 5126, play.times.len(), "VEC4");
-        animations.push(json!({"name": name, "samplers": [{"input": t, "output": w}, {"input": t, "output": q}], "channels": [{"sampler": 0, "target": {"node": 0, "path": "weights"}}, {"sampler": 1, "target": {"node": 1, "path": "rotation"}}, {"sampler": 1, "target": {"node": 2, "path": "rotation"}}]}));
+        // (A head that turns does it with its neck as much as with itself.)
+        let turns = neck::SHARES.map(|s| f.read(numbers(play.head.iter().flat_map(|[side, up, lean]| glam::Quat::from_euler(glam::EulerRot::YXZ, side * s, -up * s, lean * s).to_array())), 5126, play.times.len(), "VEC4"));
+        animations.push(json!({"name": name, "samplers": [{"input": t, "output": w}, {"input": t, "output": q}, {"input": t, "output": turns[0]}, {"input": t, "output": turns[1]}], "channels": [{"sampler": 2, "target": {"node": 4, "path": "rotation"}}, {"sampler": 3, "target": {"node": 5, "path": "rotation"}}, {"sampler": 0, "target": {"node": 0, "path": "weights"}}, {"sampler": 1, "target": {"node": 1, "path": "rotation"}}, {"sampler": 1, "target": {"node": 2, "path": "rotation"}}]}));
     }
     let mut images = Vec::new();
     for (_, m, _) in &p.skins { for (i, q) in [(&m.colour, 92), (&m.normal, 92), (&m.sheet, 90), (&m.flesh, 88)] { let v = f.put(jpeg(i, q)?); images.push(json!({"bufferView": v, "mimeType": "image/jpeg"})); } }
@@ -92,7 +118,8 @@ pub fn write(p: &Person, plays: &[(&str, Play)]) -> Result<Vec<u8>, String> {
     let skin = |name: &str, k: usize| json!({"name": name, "pbrMetallicRoughness": {"baseColorTexture": {"index": k}, "metallicFactor": 0.0, "metallicRoughnessTexture": {"index": k + 2}}, "normalTexture": {"index": k + 1}, "occlusionTexture": {"index": k + 2}, "emissiveTexture": {"index": k + 3}, "extras": {"this": {"corps": true, "teint": true, "age": g.age}}});
     let mut doc = json!({
         "asset": {"version": "2.0", "generator": "this-3d people", "copyright": "Face shapes: ICT-FaceKit, (c) 2020 USC Institute for Creative Technologies, MIT"},
-        "scene": 0, "scenes": [{"nodes": [0]}], "nodes": nodes, "meshes": meshes, "animations": animations,
+        "extensionsUsed": ["KHR_mesh_quantization"], "extensionsRequired": ["KHR_mesh_quantization"],
+        "scene": 0, "scenes": [{"nodes": [0, 3]}], "nodes": nodes, "skins": [{"joints": [3, 4, 5], "skeleton": 3, "inverseBindMatrices": unbound}], "meshes": meshes, "animations": animations,
         "accessors": f.reads, "images": images, "textures": (0..8).map(|i| json!({"source": i})).collect::<Vec<_>>(),
         "materials": [skin("face", 0), skin("head", 4), {"name": "mouth", "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.3}, "extras": {"this": {"bouche": true}}},
             {"name": "hair", "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.4}, "extras": {"this": {"fil": true}}},
@@ -101,8 +128,8 @@ pub fn write(p: &Person, plays: &[(&str, Play)]) -> Result<Vec<u8>, String> {
     });
     if animations.is_empty() { doc.as_object_mut().map(|o| o.remove("animations")); }
     let mut text = serde_json::to_vec(&doc).map_err(|e| e.to_string())?;
-    while text.len() % 4 != 0 { text.push(b' '); }
-    while f.bin.len() % 4 != 0 { f.bin.push(0); }
+    while !text.len().is_multiple_of(4) { text.push(b' '); }
+    while !f.bin.len().is_multiple_of(4) { f.bin.push(0); }
     let mut s = Vec::with_capacity(28 + text.len() + f.bin.len());
     for x in [0x4654_6C67u32, 2, (28 + text.len() + f.bin.len()) as u32, text.len() as u32, 0x4E4F_534A] { s.extend(x.to_le_bytes()); }
     s.extend(&text);

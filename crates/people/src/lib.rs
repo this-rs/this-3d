@@ -31,6 +31,8 @@ pub mod mood;
 #[cfg(feature = "make")]
 pub mod mouth;
 #[cfg(feature = "make")]
+pub mod neck;
+#[cfg(feature = "make")]
 pub mod noise;
 #[cfg(feature = "make")]
 pub mod person;

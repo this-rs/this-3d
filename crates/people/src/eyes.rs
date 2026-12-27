@@ -53,7 +53,7 @@ impl Ball {
         // (A point hidden under a lid sees nothing, and its black would run over what shows of its triangles: it takes the word of the others.)
         for _ in 0..3 {
             let mut s = vec![[0.0f32; 5]; self.seen.len()];
-            for t in self.indices.chunks_exact(3) { for k in 0..3 { let (a, b) = (t[k] as usize, t[(k + 1) % 3] as usize); for (a, b) in [(a, b), (b, a)] { if self.seen[b][3] > 0.09 { for q in 0..4 { s[a][q] += self.seen[b][q]; } s[a][4] += 1.0; } } } }
+            for t in self.indices.chunks_exact(3) { for k in 0..3 { let (a, b) = (t[k] as usize, t[(k + 1) % 3] as usize); for (a, b) in [(a, b), (b, a)] { if self.seen[b][3] > 0.09 { for (x, y) in s[a].iter_mut().zip(self.seen[b].iter().chain([&1.0])) { *x += y; } } } } }
             for (v, s) in self.seen.iter_mut().zip(s) { if v[3] <= 0.09 && s[4] > 0.0 { *v = std::array::from_fn(|q| s[q] / s[4] * if q == 3 { 0.8 } else { 1.0 }); } }
         }
     }

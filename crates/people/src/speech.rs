@@ -3,6 +3,7 @@
 
 use crate::genes::{Dice, lisse};
 use crate::tongue;
+use std::f32::consts::TAU;
 
 /// The shapes of a mouth that speaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -51,16 +52,16 @@ impl Sound {
             Self::Shut => (&[("mouthClose", 0.03), ("jawOpen", 0.03), ("mouthPress_L", 0.35), ("mouthPress_R", 0.35), ("mouthRollLower", 0.18), ("mouthRollUpper", 0.15)], &[], 0.085, 1.6),
             Self::Bite => (&[("jawOpen", 0.05), ("mouthRollLower", 0.62), ("mouthUpperUp_L", 0.28), ("mouthUpperUp_R", 0.28), ("mouthShrugLower", 0.25)], &[], 0.095, 1.35),
             Self::Tip => (&[("jawOpen", 0.13), ("mouthLowerDown_L", 0.28), ("mouthLowerDown_R", 0.28), ("mouthUpperUp_L", 0.16), ("mouthUpperUp_R", 0.16), ("mouthStretch_L", 0.1), ("mouthStretch_R", 0.1)], &[("tongueTipUp", 1.0)], 0.075, 0.75),
-            Self::Between => (&[("jawOpen", 0.14), ("mouthLowerDown_L", 0.32), ("mouthLowerDown_R", 0.32), ("mouthUpperUp_L", 0.18), ("mouthUpperUp_R", 0.18)], &[("tongueOut", 0.55)], 0.095, 1.0),
+            Self::Between => (&[("jawOpen", 0.14), ("mouthLowerDown_L", 0.32), ("mouthLowerDown_R", 0.32), ("mouthUpperUp_L", 0.18), ("mouthUpperUp_R", 0.18)], &[("tongueOut", 0.85)], 0.095, 1.0),
             Self::Hiss => (&[("jawOpen", 0.05), ("mouthLowerDown_L", 0.42), ("mouthLowerDown_R", 0.42), ("mouthUpperUp_L", 0.24), ("mouthUpperUp_R", 0.24), ("mouthStretch_L", 0.25), ("mouthStretch_R", 0.25), ("mouthSmile_L", 0.12), ("mouthSmile_R", 0.12)], &[("tongueBlade", 0.55), ("tongueTipUp", 0.2)], 0.1, 1.0),
             Self::Hush => (&[("jawOpen", 0.08), ("mouthFunnel", 0.6), ("mouthPucker", 0.18), ("mouthLowerDown_L", 0.15), ("mouthLowerDown_R", 0.15)], &[("tongueBlade", 0.6), ("tongueBack", 0.15)], 0.105, 1.0),
             Self::Back => (&[("jawOpen", 0.17), ("mouthLowerDown_L", 0.18), ("mouthLowerDown_R", 0.18), ("mouthUpperUp_L", 0.1), ("mouthUpperUp_R", 0.1)], &[("tongueBack", 1.0)], 0.08, 0.5),
             Self::Open => (&[("jawOpen", 0.36), ("mouthLowerDown_L", 0.3), ("mouthLowerDown_R", 0.3), ("mouthUpperUp_L", 0.2), ("mouthUpperUp_R", 0.2), ("mouthStretch_L", 0.08), ("mouthStretch_R", 0.08)], &[("tongueFlat", 1.0)], 0.135, 1.1),
             Self::Half => (&[("jawOpen", 0.21), ("mouthLowerDown_L", 0.28), ("mouthLowerDown_R", 0.28), ("mouthUpperUp_L", 0.2), ("mouthUpperUp_R", 0.2), ("mouthStretch_L", 0.15), ("mouthStretch_R", 0.15)], &[("tongueBlade", 0.35)], 0.115, 0.9),
             Self::Wide => (&[("jawOpen", 0.08), ("mouthSmile_L", 0.32), ("mouthSmile_R", 0.32), ("mouthStretch_L", 0.25), ("mouthStretch_R", 0.25), ("mouthLowerDown_L", 0.3), ("mouthLowerDown_R", 0.3), ("mouthUpperUp_L", 0.18), ("mouthUpperUp_R", 0.18)], &[("tongueBlade", 0.8)], 0.105, 1.0),
-            Self::Round => (&[("jawOpen", 0.2), ("mouthFunnel", 0.5), ("mouthPucker", 0.3)], &[("tongueBack", 0.35)], 0.125, 1.1),
-            Self::Pout => (&[("jawOpen", 0.09), ("mouthPucker", 0.78), ("mouthFunnel", 0.25)], &[("tongueBack", 0.5)], 0.115, 1.15),
-            Self::Thin => (&[("jawOpen", 0.07), ("mouthPucker", 0.85), ("mouthFunnel", 0.18)], &[("tongueBlade", 0.75)], 0.11, 1.15),
+            Self::Round => (&[("jawOpen", 0.2), ("mouthFunnel", 0.55), ("mouthPucker", 0.4)], &[("tongueBack", 0.35)], 0.13, 1.3),
+            Self::Pout => (&[("jawOpen", 0.09), ("mouthPucker", 0.95), ("mouthFunnel", 0.3)], &[("tongueBack", 0.5)], 0.12, 1.5),
+            Self::Thin => (&[("jawOpen", 0.07), ("mouthPucker", 1.0), ("mouthFunnel", 0.2)], &[("tongueBlade", 0.75)], 0.115, 1.5),
             Self::Nasal => (&[("jawOpen", 0.27), ("mouthFunnel", 0.28), ("mouthLowerDown_L", 0.15), ("mouthLowerDown_R", 0.15)], &[("tongueBack", 0.4), ("tongueFlat", 0.3)], 0.14, 1.0),
         }
     }
@@ -134,11 +135,15 @@ pub fn paced(text: &str, reads: Reads, seed: u64) -> Vec<Said> {
     sounds(text, reads).into_iter().map(|sound| { let lasts = sound.shape().2 * d.within(0.85, 1.2); at += lasts; Said { sound, at: at - lasts, lasts } }).collect()
 }
 
-/// Curves: for each instant, how much of each expression (in the order of `names`), and where the eyes turn (radians: to their left, up).
+/// Curves: for each instant, how much of each expression (in the order of `names`), where the eyes turn in the head (radians: to their left, up), and how the head turns (to its
+/// left, up, leaning to its right).
 #[derive(Debug, Clone, Default)]
-pub struct Play { pub times: Vec<f32>, pub weights: Vec<Vec<f32>>, pub gaze: Vec<[f32; 2]> }
+pub struct Play { pub times: Vec<f32>, pub weights: Vec<Vec<f32>>, pub gaze: Vec<[f32; 2]>, pub head: Vec<[f32; 3]> }
 
 const RATE: f32 = 30.0;
+/// How long before the middle of a p the lips begin to close, and how long before it they have met (seconds).
+const LEAVES: f32 = 0.1;
+const MEETS: f32 = 0.02;
 
 /// A face that says this. `spirit`: what it feels while it speaks, as expressions that stay.
 pub fn speak(text: &str, reads: Reads, names: &[String], spirit: &[(&str, f32)], seed: u64) -> Play { say(&paced(text, reads, seed), names, spirit, seed) }
@@ -149,20 +154,27 @@ pub fn say(said: &[Said], names: &[String], spirit: &[(&str, f32)], seed: u64) -
     let find = |n: &str| names.iter().position(|x| x == n);
     // The lips and the jaw on one side, the tongue on the other: each leans towards the next sound that asks something of it. (While lips close on a p, the tongue is
     // already where the vowel wants it.)
-    struct Pull { middle: f32, reach: f32, holds: f32, what: Vec<(usize, f32)> }
+    struct Pull { middle: f32, reach: f32, holds: f32, what: Vec<(usize, f32)>, shuts: bool }
     let (mut lips, mut tongue) = (Vec::new(), Vec::new());
     for s in said {
         let (shape, of_tongue, _, holds) = s.sound.shape();
         let force = d.within(0.85, 1.15);
-        let pull = |pose: Pose, force: f32, wide: f32| Pull { middle: s.at + s.lasts * 0.5, reach: s.lasts * wide, holds, what: pose.iter().filter_map(|(n, w)| Some((find(n)?, w * force))).collect() };
+        let pull = |pose: Pose, force: f32, wide: f32| Pull { middle: s.at + s.lasts * 0.5, reach: s.lasts * wide, holds, what: pose.iter().filter_map(|(n, w)| Some((find(n)?, w * force))).collect(), shuts: s.sound == Sound::Shut };
         lips.push(pull(shape, force, 0.62));
         // (What must touch touches, however loud.)
         if !of_tongue.is_empty() { tongue.push(pull(of_tongue, 1.0, 0.55)); }
     }
     let end = said.last().map_or(0.3, |s| s.at + s.lasts);
     let mut p = live(end + 0.5, names, spirit, seed);
-    let jaw = find("jawOpen");
+    // It marks what it says: a small nod on the vowels that carry the voice, one in two or three.
+    let mut beats: Vec<(f32, f32)> = Vec::new();
+    for s in said { if matches!(s.sound, Sound::Open | Sound::Nasal | Sound::Round | Sound::Half) && beats.last().is_none_or(|b| s.at - b.0 > 0.38) { beats.push((s.at, d.within(0.018, 0.05))); } }
+    for (t, (head, gaze)) in p.times.iter().zip(p.head.iter_mut().zip(&mut p.gaze)) { let nod: f32 = beats.iter().map(|(at, deep)| deep * lisse(-0.12, 0.06, t - at) * lisse(0.42, 0.08, t - at)).sum(); head[1] -= nod; gaze[1] += 0.85 * nod; }
+    let (jaw, closes) = (find("jawOpen"), find("mouthClose"));
     let reaches: Vec<(usize, &str)> = tongue::NAMES.iter().filter_map(|n| Some((find(n)?, *n))).collect();
+    // What parts the lips, and what a rounded mouth does not do.
+    let sides = |n: &[&str]| -> Vec<usize> { n.iter().flat_map(|n| [find(&format!("{n}_L")), find(&format!("{n}_R"))]).flatten().collect() };
+    let (parts, pulls, puckers) = (sides(&["mouthUpperUp", "mouthLowerDown", "noseSneer"]), sides(&["mouthSmile", "mouthStretch", "mouthDimple"]), [find("mouthPucker"), find("mouthFunnel")]);
     for (t, w) in p.times.iter().zip(&mut p.weights) {
         for (group, floor) in [(&lips, 0.35f32), (&tongue, 0.12)] {
             let (mut sum, mut shape) = (floor, vec![0.0f32; names.len()]);
@@ -174,6 +186,12 @@ pub fn say(said: &[Said], names: &[String], spirit: &[(&str, f32)], seed: u64) -
             }
             for (a, b) in w.iter_mut().zip(shape) { *a += b / sum; }
         }
+        // (On a p, lips meet, whatever the face feels; and a mouth that rounds lets go of its smile.)
+        let shut = lips.iter().filter(|g| g.shuts).map(|g| lisse(LEAVES, MEETS, (t - g.middle).abs())).fold(0.0f32, f32::max);
+        for k in &parts { w[*k] *= 1.0 - shut; }
+        if let Some(k) = jaw { w[k] *= 1.0 - 0.6 * shut; if let Some(c) = closes { w[c] += 0.85 * w[k] * shut; } }
+        let round = puckers.iter().flatten().map(|k| w[*k]).sum::<f32>().clamp(0.0, 1.0);
+        for k in &pulls { w[*k] *= 1.0 - 0.75 * round; }
         // (The jaw takes the tongue down with it: to touch, it goes further.)
         let open = jaw.map_or(0.0, |k| w[k]);
         for (k, n) in &reaches { w[*k] *= tongue::reach(n, open); }
@@ -186,7 +204,11 @@ pub fn live(lasts: f32, names: &[String], spirit: &[(&str, f32)], seed: u64) -> 
     let mut d = Dice(seed ^ 0x11FE);
     let find = |n: &str| names.iter().position(|x| x == n);
     let n = (lasts * RATE).ceil() as usize + 1;
-    let mut p = Play { times: (0..n).map(|i| i as f32 / RATE).collect(), weights: vec![vec![0.0; names.len()]; n], gaze: vec![[0.0; 2]; n] };
+    let mut p = Play { times: (0..n).map(|i| i as f32 / RATE).collect(), weights: vec![vec![0.0; names.len()]; n], gaze: vec![[0.0; 2]; n], head: vec![[0.0; 3]; n] };
+    // Its head is never quite still: it settles one way, then another, slowly.
+    let mut turns = Dice(seed ^ 0x4EAD);
+    let (mut leaves, mut lasting, mut was, mut goes) = (0.0f32, 1.0f32, [0.0f32; 3], [0.0f32; 3]);
+    let mut then = turns.within(0.2, 0.9);
     // Its gaze jumps, holds, and jumps again; its lids go with it.
     let (mut next, mut from, mut to) = (d.within(0.6, 1.6), [0.0f32; 2], [0.0f32; 2]);
     let mut left = 0.0f32;
@@ -194,16 +216,23 @@ pub fn live(lasts: f32, names: &[String], spirit: &[(&str, f32)], seed: u64) -> 
         if *t >= next { from = to; left = *t; to = if d.one() < 0.45 { [0.0, 0.0] } else { [0.14 * d.both(), 0.07 * d.both()] }; next = t + d.within(0.5, 2.4); }
         let k = lisse(0.0, 0.05, t - left);
         p.gaze[i] = [from[0] + (to[0] - from[0]) * k, from[1] + (to[1] - from[1]) * k];
+        if *t >= then { was = goes; leaves = *t; lasting = turns.within(0.45, 1.1); goes = [0.55 * to[0] + 0.07 * turns.both(), 0.5 * to[1] + 0.03 * turns.both() - 0.01, 0.035 * turns.both()]; then = t + lasting + turns.within(0.3, 1.8); }
+        let k = lisse(leaves, leaves + lasting, *t);
+        // (It must come back to where it began: it is played in a loop. And it breathes.)
+        let calm = lisse(0.0, 0.3, *t) * lisse(lasts, lasts - 0.45, *t);
+        p.head[i] = std::array::from_fn(|a| (was[a] + (goes[a] - was[a]) * k + [0.0, 0.006 * (t * 1.55).sin(), 0.004 * (t * 0.9).sin()][a]) * calm);
+        // (What it looks at does not turn with it.)
+        for a in 0..2 { p.gaze[i][a] -= 0.85 * p.head[i][a]; }
     }
     let mut blinks = Vec::new();
     let mut t = d.within(0.7, 2.2);
     while t < lasts - 0.3 { blinks.push(t); t += if d.one() < 0.12 { 0.32 } else { d.within(1.6, 4.6) }; }
-    let phases: Vec<f32> = (0..8).map(|_| d.one() * 6.28).collect();
+    let phases: Vec<f32> = (0..8).map(|_| d.one() * TAU).collect();
     for i in 0..n {
         let t = p.times[i];
         // (It must come back to where it began: it is played in a loop.)
         let calm = lisse(0.0, 0.25, t) * lisse(lasts, lasts - 0.25, t);
-        let wave = |k: usize, f: f32| (t * f * 6.28 + phases[k]).sin();
+        let wave = |k: usize, f: f32| (t * f * TAU + phases[k]).sin();
         let mut set = |name: &str, v: f32| if let Some(k) = find(name) { p.weights[i][k] += v; };
         for (name, v) in spirit { set(name, *v); }
         // A blink: down in eight hundredths of a second, up in fifteen.
@@ -247,7 +276,24 @@ mod tests {
         let jaw: Vec<f32> = p.weights.iter().map(|w| w[0]).collect();
         let (most, least) = (jaw.iter().fold(0.0f32, |a, b| a.max(*b)), jaw[jaw.len() / 2 - 12..jaw.len() / 2 + 12].iter().fold(9.0f32, |a, b| a.min(*b)));
         assert!(most > 0.2 && least < 0.6 * most, "the jaw opens and closes: {most} {least}");
-        assert!(jaw.windows(2).all(|w| (w[0] - w[1]).abs() < 0.12), "without a jerk");
+        assert!(jaw.windows(2).all(|w| (w[0] - w[1]).abs() < 0.13), "without a jerk");
         assert!(live(12.0, &names, &[], 5).weights.iter().any(|w| w[2] > 0.9), "it blinks");
+    }
+
+    #[test]
+    fn lips_meet_on_a_p_even_in_a_smile() {
+        let m = crate::model::Model::shipped();
+        let names: Vec<String> = m.expressions.iter().map(|e| e.0.clone()).collect();
+        let spirit = crate::mood::mixed(&[("joy", 0.8)]);
+        let said = [Sound::Open, Sound::Shut, Sound::Open].iter().enumerate().map(|(i, s)| Said { sound: *s, at: 0.4 + 0.12 * i as f32, lasts: 0.12 }).collect::<Vec<_>>();
+        let p = say(&said, &names, &spirit, 1);
+        // How far apart the lips are, inside, at this instant.
+        let apart = |t: f32| -> f32 {
+            let w = &p.weights[(t * RATE).round() as usize];
+            let y = |i: u32| m.neutral[i as usize].y + m.expressions.iter().zip(w).filter(|(_, w)| **w != 0.0).filter_map(|((_, s), w)| s.at.iter().position(|a| *a == i).map(|k| s.by[k].y * w)).sum::<f32>();
+            [(61, 67), (62, 66), (63, 65)].iter().map(|(a, b)| y(crate::model::LANDMARKS[*a]) - y(crate::model::LANDMARKS[*b])).fold(f32::MIN, f32::max)
+        };
+        assert!(apart(0.46) > 0.006, "open on the a: {}", apart(0.46));
+        assert!(apart(0.58).abs() < 0.0012, "shut on the p: {}", apart(0.58));
     }
 }

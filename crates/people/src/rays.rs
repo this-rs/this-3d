@@ -67,6 +67,8 @@ pub fn each<T: Send + Clone + Default>(n: usize, f: impl Fn(usize) -> T + Sync) 
     // (By small shares: a corner of a picture may cost far more than another.)
     let share = (n / 256).max(1);
     let next = std::sync::Mutex::new(s.chunks_mut(share).enumerate());
+    // (A `while let` would hold the lock while it works.)
+    #[allow(clippy::while_let_loop)]
     std::thread::scope(|t| for _ in 0..std::thread::available_parallelism().map_or(2, |c| c.get()) { t.spawn(|| loop {
         let Some((k, part)) = next.lock().ok().and_then(|mut n| n.next()) else { break };
         for (i, x) in part.iter_mut().enumerate() { *x = f(k * share + i); }

@@ -21901,6 +21901,48 @@
    ]
   },
   {
+   "id": "lips-that-do-not-meet-on-a-p",
+   "issue": 0,
+   "why": "A face that smiles while it speaks keeps its lips apart on a p.",
+   "file": "crates/people/src/speech.rs",
+   "find": "for k in &parts { w[*k] *= 1.0 - shut; }",
+   "replace": "for k in &parts { w[*k] *= 1.0 - 0.0 * shut; }",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--lib"
+   ],
+   "fails": [
+    "lips_meet_on_a_p_even_in_a_smile"
+   ]
+  },
+  {
+   "id": "tongue-that-forgets-the-jaw",
+   "issue": 0,
+   "why": "The tip of the tongue rises as if the jaw were shut, and does not reach the ridge behind the teeth.",
+   "file": "crates/people/src/tongue.rs",
+   "find": "1.0 + jaw * JAW / RISES[0]",
+   "replace": "1.0 + 0.0 * jaw * JAW / RISES[0]",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--lib"
+   ],
+   "fails": [
+    "its_tip_touches_the_ridge_and_never_goes_through"
+   ]
+  },
+  {
    "id": "beam-without-its-own-weight",
    "issue": 14,
    "why": "A beam is loaded by what stands on it and not by its own weight.",

@@ -31,8 +31,8 @@ impl Folds {
     pub fn of(g: &Genes) -> Self {
         let mut d = Dice(g.seed ^ 0x0EA5);
         let mut some = |a: f32, b: f32| d.within(a, b);
-        let (groove, fold, upper, lower, pit) = (some(0.7, 1.5), some(0.0, 1.0), some(0.7, 1.35), some(0.6, 1.25), some(0.85, 1.4));
-        let (root, bowl, bump, lobe) = (some(0.6, 1.3), some(0.85, 1.12), some(0.4, 1.7), some(0.3, 1.2));
+        let (groove, fold, upper, lower, pit) = (some(0.7, 1.5), some(0.15, 1.0), some(0.7, 1.35), some(0.6, 1.25), some(0.85, 1.4));
+        let (root, bowl, bump, lobe) = (some(0.6, 1.3), some(0.85, 1.12), some(0.75, 1.7), some(0.3, 1.2));
         let (fork, lean, waist) = (Vec2::new(some(-1.2, 1.2), some(-2.2, 1.8)), some(-1.6, 1.6), some(-1.0, 1.0));
         // Each line, crest or valley: forwards, up, and its height. What is near the fork follows it.
         let crest = 1.7 + 2.3 * fold;

@@ -46,15 +46,34 @@ fn a_mouth_is_shut_at_rest_and_opens_on_its_teeth() {
 }
 
 #[test]
+fn whatever_it_says_a_tongue_stays_behind_the_teeth() {
+    use speech::Sound::*;
+    let p = someone(9, 1.0);
+    let tongue: Vec<usize> = (0..p.mouth.places.len()).filter(|i| (2.0..3.0).contains(&p.mouth.colours[*i][3])).collect();
+    // (The front teeth: the furthest out.)
+    let front = |v: &[Vec3]| (0..v.len()).filter(|i| p.mouth.colours[*i][3] >= 3.0 && v[*i].y < v[tongue[0]].y + 0.03).map(|i| v[i].z).fold(f32::MIN, f32::max);
+    for s in [Shut, Bite, Tip, Hiss, Hush, Back, Open, Half, Wide, Round, Pout, Thin, Nasal, Between] {
+        let (lips, of_tongue, _, _) = s.shape();
+        let jaw = lips.iter().find(|x| x.0 == "jawOpen").map_or(0.0, |x| x.1);
+        let mut what: Vec<(&str, f32)> = lips.to_vec();
+        what.extend(of_tongue.iter().map(|(n, w)| (*n, w * this_3d_people::tongue::reach(n, jaw))));
+        let v = posed(&p, &p.mouth, &what);
+        let (tip, teeth) = (tongue.iter().map(|i| v[*i].z).fold(f32::MIN, f32::max), front(&v));
+        assert!(if s == Between { tip > teeth - 0.004 } else { tip < teeth }, "{s:?}: the tip of the tongue at {tip}, the teeth at {teeth}");
+    }
+}
+
+#[test]
 fn the_same_genes_make_the_same_file_and_others_another() {
-    let file = |seed| { let p = someone(seed, 1.0); glb::write(&p, &[("say", speech::speak("Bonjour.", &p.names, &[], 1))]).unwrap() };
+    let file = |seed| { let p = someone(seed, 1.0); glb::write(&p, &[("say", speech::speak("Bonjour.", speech::Reads::French, &p.names, &[], 1))]).unwrap() };
     let (a, b, c) = (file(7), file(7), file(8));
     assert!(a == b, "{} {} {:?}", a.len(), b.len(), a.iter().zip(&b).position(|(x, y)| x != y));
     assert!(a != c);
     let n = u32::from_le_bytes([a[12], a[13], a[14], a[15]]) as usize;
     let doc: serde_json::Value = serde_json::from_slice(&a[20..20 + n]).unwrap();
-    assert_eq!(doc["meshes"][0]["extras"]["targetNames"].as_array().unwrap().len(), 55);
-    assert_eq!(doc["animations"][0]["channels"][0]["target"]["path"], "weights");
+    assert_eq!(doc["meshes"][0]["extras"]["targetNames"].as_array().unwrap().len(), 60);
+    assert_eq!(doc["animations"][0]["channels"].as_array().unwrap().iter().filter(|c| c["target"]["path"] == "weights").count(), 1);
+    assert_eq!(doc["skins"][0]["joints"].as_array().unwrap().len(), 3);
     // Every target of the skin has a normal and a place, on as many vertices as the skin.
     let many = &doc["accessors"][doc["meshes"][0]["primitives"][0]["attributes"]["POSITION"].as_u64().unwrap() as usize]["count"];
     for t in doc["meshes"][0]["primitives"][0]["targets"].as_array().unwrap() { for k in ["POSITION", "NORMAL"] { assert_eq!(&doc["accessors"][t[k].as_u64().unwrap() as usize]["count"], many); } }

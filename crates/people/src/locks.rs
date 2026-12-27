@@ -1,6 +1,7 @@
 //! Long hair. It leaves the head from a parting, falls, and rests on what it meets — the skull, the neck, the shoulders —, by locks: a few hundred of them find their way, and
 //! the hairs of each follow it, spread at the root, gathered at the tip, curled as they are.
 
+use std::f32::consts::TAU;
 use crate::genes::{Dice, Genes, lisse};
 use crate::hair::{Ground, dye};
 use crate::noise::{cloud, draw};
@@ -61,6 +62,7 @@ impl Around {
 struct Style { part: f32, back: f32, full: f32 }
 
 /// The way a lock takes, from its root. `q`: where the root is on the neutral head, in centimetres.
+#[allow(clippy::too_many_arguments)]
 fn fall(around: &Around, style: &Style, g: &Genes, root: Vec3, normal: Vec3, q: Vec3, length: f32, own: IVec3) -> [Vec3; NODES] {
     let step = length / (NODES - 1) as f32;
     // From the parting to the side it falls on, and backwards: the more so near the brow.
@@ -125,9 +127,11 @@ pub fn grow(g: &Genes, ground: &Ground, kept: &[bool], salt: u64) -> Vec<Long> {
         }
     }
     // Each lock's way: from the middle of its roots.
-    let mut locks: HashMap<IVec3, (Vec3, Vec3, Vec3, f32, f32)> = HashMap::new();
+    // (Of each lock: the sums of the places, the normals, the places on the neutral head and the lengths of its hairs, and how many they are.)
+    type Sums = (Vec3, Vec3, Vec3, f32, f32);
+    let mut locks: HashMap<IVec3, Sums> = HashMap::new();
     for r in &roots { let l = locks.entry(r.lock).or_default(); l.0 += r.place; l.1 += r.normal; l.2 += r.q; l.3 += r.length; l.4 += 1.0; }
-    let mut keys: Vec<(IVec3, (Vec3, Vec3, Vec3, f32, f32))> = locks.into_iter().collect();
+    let mut keys: Vec<(IVec3, Sums)> = locks.into_iter().collect();
     keys.sort_by_key(|k| k.0.to_array());
     let ways: Vec<Vec<Vec3>> = each(keys.len(), |i| { let (own, l) = &keys[i]; fall(&around, &style, g, l.0 / l.4, l.1.normalize_or(Vec3::Y), l.2 / l.4, l.3 / l.4 * (0.82 + 0.3 * draw(*own, 2)), *own).to_vec() });
     let rank: HashMap<IVec3, usize> = keys.iter().enumerate().map(|(i, k)| (k.0, i)).collect();
@@ -142,7 +146,7 @@ pub fn grow(g: &Genes, ground: &Ground, kept: &[bool], salt: u64) -> Vec<Long> {
         let stray = if d.one() < 0.07 { 1.0 } else { 0.0 };
         let gather = 0.62 * (1.0 - stray);
         let shorter = 1.0 - 0.22 * d.one().powi(2) - 0.2 * stray;
-        let (radius, turns, phase) = (g.hair.curl.powf(1.4) * 0.0062 * d.within(0.7, 1.3), (0.55 + 2.6 * g.hair.curl) * way[0].distance(way[NODES - 1]).max(0.05) / 0.04, draw(r.lock, 3) * 6.28 + 0.9 * d.both());
+        let (radius, turns, phase) = (g.hair.curl.powf(1.4) * 0.0062 * d.within(0.7, 1.3), (0.55 + 2.6 * g.hair.curl) * way[0].distance(way[NODES - 1]).max(0.05) / 0.04, draw(r.lock, 3) * TAU + 0.9 * d.both());
         let wild = Vec3::new(d.both(), d.both(), d.both()) * (0.0022 + 0.010 * stray);
         let nodes = std::array::from_fn(|n| {
             let t = n as f32 / (NODES - 1) as f32;
@@ -151,7 +155,7 @@ pub fn grow(g: &Genes, ground: &Ground, kept: &[bool], salt: u64) -> Vec<Long> {
             let (j, f) = ((x as usize).min(NODES - 2), x - (x as usize).min(NODES - 2) as f32);
             let along = (way[j + 1] - way[j]).normalize_or(Vec3::NEG_Y);
             let side = along.cross(Vec3::new(0.3, 0.2, 0.93)).normalize_or(Vec3::X);
-            let (s, c) = (phase + turns * t * 6.28).sin_cos();
+            let (s, c) = (phase + turns * t * TAU).sin_cos();
             let coil = (side * c + along.cross(side) * s) * radius * lisse(0.02, 0.3, t);
             let p = way[j].lerp(way[j + 1], f) + off * (1.0 - gather * lisse(0.0, 0.85, t)) * (1.0 + 0.5 * lisse(0.0, 0.5, t)) + coil + wild * t.powf(1.3);
             // (Never under the skin.)

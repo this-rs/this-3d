@@ -6,6 +6,7 @@ use crate::hair::{self, Ground, Strand};
 use crate::locks::{self, Long};
 use crate::model::{LANDMARKS, Model, Part, Quad};
 use crate::mouth::{self, Matter};
+use crate::neck;
 use crate::rays::{Tree, each, flesh, sky};
 use crate::relief::{self, Ring};
 use crate::skin::{Body, Maps, paint};
@@ -20,7 +21,8 @@ const THICK: f32 = 0.02;
 
 /// A mesh as it is drawn: each vertex a point of the surface and a place on its picture.
 #[derive(Debug, Clone, Default)]
-pub struct Mesh { pub places: Vec<Vec3>, pub normals: Vec<Vec3>, pub uv: Vec<Vec2>, pub colours: Vec<[f32; 4]>, pub indices: Vec<u32>, pub shapes: Vec<Moved> }
+/// (`follows`: how much each vertex follows each joint of `neck`; empty: the head alone.)
+pub struct Mesh { pub places: Vec<Vec3>, pub normals: Vec<Vec3>, pub uv: Vec<Vec2>, pub colours: Vec<[f32; 4]>, pub indices: Vec<u32>, pub shapes: Vec<Moved>, pub follows: Vec<[f32; 3]> }
 /// What an expression, done fully, adds to a mesh: to these vertices, so much to their place and to their normal.
 #[derive(Debug, Clone, Default)]
 pub struct Moved { pub at: Vec<u32>, pub places: Vec<Vec3>, pub normals: Vec<Vec3> }
@@ -28,7 +30,9 @@ pub struct Moved { pub at: Vec<u32>, pub places: Vec<Vec3>, pub normals: Vec<Vec
 /// A person ready to be drawn. The two skins are the face and the rest of the head; each carries its hair.
 pub struct Person { pub genes: Genes, pub names: Vec<String>, pub skins: [(Mesh, Maps, Vec<Strand>); 2],
     /// The long hair of each skin.
-    pub locks: [Vec<Long>; 2], pub mouth: Mesh, pub eyes: [(Vec3, Ball); 2] }
+    pub locks: [Vec<Long>; 2], pub mouth: Mesh, pub eyes: [(Vec3, Ball); 2],
+    /// Where the joints of its neck are (`neck::NAMES`).
+    pub joints: [Vec3; 3] }
 
 /// How fine a person is made: the side of the picture of its face (a power of two), how many times its surface is rounded, the part of its hair that is kept.
 #[derive(Debug, Clone, Copy)]
@@ -133,7 +137,7 @@ pub fn make(g: &Genes, finish: Finish) -> Person {
         let mut q = p.clone();
         for (i, d) in &moves[k] { q[*i as usize] += *d; }
         let to = normals(&q, &s.quads);
-        (0..p.len()).filter_map(|i| { let (d, t) = (q[i] - p[i], to[i] - n[i]); (d.length() > 1.2e-5 || t.length() > 0.01).then_some((i as u32, d, t)) }).collect()
+        (0..p.len()).filter_map(|i| { let (d, t) = (q[i] - p[i], to[i] - n[i]); (d.length() > 3e-5 || t.length() > 0.03).then_some((i as u32, d, t)) }).collect()
     });
 
     let mut balls = centres.map(eyes::ball);
@@ -161,7 +165,8 @@ pub fn make(g: &Genes, finish: Finish) -> Person {
     let dyes = hair::dye(g.hair.brown, g.hair.red);
     let mut dice = Dice(g.seed ^ 0x1A5);
     let skin = |part: Part, side: usize, dice: &mut Dice| -> ((Mesh, Maps, Vec<Strand>), Vec<Long>) {
-        let (mesh, _, _) = mesh(&[part]);
+        let (mut mesh, who, _) = mesh(&[part]);
+        mesh.follows = who.iter().map(|a| neck::follows(neutral[*a as usize])).collect();
         let quads: Vec<Quad> = s.quads.iter().filter(|q| q.part == part).copied().collect();
         let of: Vec<[[usize; 2]; 3]> = triangles(&quads).collect();
         let (corners, uv): (Vec<[u32; 3]>, Vec<[Vec2; 3]>) = of.iter().map(|t| (t.map(|v| v[0] as u32), t.map(|v| s.uv[v[1]]))).unzip();
@@ -230,7 +235,9 @@ pub fn make(g: &Genes, finish: Finish) -> Person {
         for j in 0..RINGS { for i in 0..TURNS { let (a, b) = (first + j * TURNS + i, first + j * TURNS + (i + 1) % TURNS); inner.indices.extend([a, b, a + TURNS, b, b + TURNS, a + TURNS]); } }
     }
     let [left, right] = balls;
-    Person { genes: g.clone(), names: m.expressions.iter().map(|e| e.0.clone()).collect(), skins, locks, mouth: inner, eyes: [(centres[0], left), (centres[1], right)] }
+    // (Its joints are where this head and this neck are: off the neutral ones by as much as the skin around them.)
+    let joints = std::array::from_fn(|k| { let near: Vec<Vec3> = (0..m.neutral.len()).filter(|i| (m.neutral[*i].y - neck::JOINTS[k].y).abs() < 0.02 && m.neutral[*i].z < 0.05).map(|i| base[i] - m.neutral[i]).collect(); neck::JOINTS[k] + near.iter().sum::<Vec3>() / near.len().max(1) as f32 * Vec3::new(0.0, 1.0, 1.0) });
+    Person { genes: g.clone(), names: m.expressions.iter().map(|e| e.0.clone()).collect(), skins, locks, mouth: inner, eyes: [(centres[0], left), (centres[1], right)], joints }
 }
 
 /// For each point of a tooth: how high it is (0 at the gum, 1 at its edge), how far back its tooth sits, and what its tooth drew.
@@ -238,7 +245,7 @@ fn teeth(s: &Surface, p: &[Vec3], points: usize) -> HashMap<usize, (f32, f32, f3
     let mut of = vec![usize::MAX; points];
     for (k, (a, b, _)) in mouth::TEETH.iter().enumerate() { for i in *a..=*b { of[i as usize] = k; } }
     let mut on: HashMap<usize, usize> = HashMap::new();
-    for q in s.quads.iter().filter(|q| q.part == Part::Teeth) { for a in q.at { let a = a as usize; if let Some((w, _)) = s.sums.row(a).next() { if of[w as usize] != usize::MAX { on.insert(a, of[w as usize]); } } } }
+    for q in s.quads.iter().filter(|q| q.part == Part::Teeth) { for a in q.at { let a = a as usize; if let Some((w, _)) = s.sums.row(a).next() && of[w as usize] != usize::MAX { on.insert(a, of[w as usize]); } } }
     let mut reach = vec![(f32::MAX, f32::MIN); mouth::TEETH.len()];
     for (a, k) in &on { let r = &mut reach[*k]; *r = (r.0.min(p[*a].y), r.1.max(p[*a].y)); }
     on.into_iter().map(|(a, k)| {
