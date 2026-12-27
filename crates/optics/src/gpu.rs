@@ -1149,9 +1149,10 @@ fn layers(out: &mut Sheet, scene: &Scene, turns: bool) -> [usize; 4] {
                     continue;
                 };
                 let axes = effect.frame.matrix3;
-                let each = |k: usize| V::from_array(sea.waves.map(|w| w[k]));
-                let turned =
-                    V::from_array(sea.waves.each_ref().map(|w| sea.turned(w, crossed.time)));
+                let each = |k: usize| V::from_array(std::array::from_fn(|i| sea.waves[i][k]));
+                let phases = std::array::from_fn(|i| sea.turned(&sea.waves[i], crossed.time));
+                let extra = &sea.waves[3..];
+                let bound = extra.iter().map(|w| w[2].abs()).sum();
                 let mut rows = into();
                 rows.extend([
                     row(axes.x_axis, sea.size[0]),
@@ -1160,9 +1161,15 @@ fn layers(out: &mut Sheet, scene: &Scene, turns: bool) -> [usize; 4] {
                     row(each(0), sea.depth),
                     row(each(1), sea.opacity),
                     row(each(2), sea.foam),
-                    row(turned, sea.tall),
+                    row(V::from_array(phases), sea.tall),
+                    row(sea.color, bound),
+                    row(sea.deep, 0.),
+                    row(sea.sky, 0.),
+                    row(sea.horizon, 0.),
                 ]);
-                rows.extend([sea.color, sea.deep, sea.sky, sea.horizon].map(|c| row(c, 0.)));
+                for w in extra {
+                    rows.push([w[0], w[1], w[2], sea.turned(w, crossed.time)]);
+                }
                 parts.push((at, 3., rows));
                 continue;
             }

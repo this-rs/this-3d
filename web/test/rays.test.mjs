@@ -258,3 +258,20 @@ test('the shaders are whole: what is told is asked, and the skies are those of t
   assert.deepEqual([...asked].sort(), [...told].sort());
   for (const sky of [{mode: 'gradient', zenith: '#fff'}, {mode: 'procedural'}]) { const mesh = createSky(skyOf(sky)), text = sky.mode === 'gradient' ? SLOPE : DAY; assert.ok(mesh.material.fragmentShader.includes(text)); for (const name of Object.keys(mesh.material.uniforms).filter(name => name.startsWith('sky'))) assert.ok(text.includes(name), name); mesh.geometry.dispose(); mesh.material.dispose(); }
 });
+
+test('resolved water packs the same phases and bound as the rasterised mesh', () => {
+  const effects = [{id: 'lake', kind: 'water'}];
+  const {built, rays, texel, update, close} = written({nodes: [{id: 'rock', primitive: {kind: 'box'}}], effects});
+  for (const time of [0, 4.7, 1.05]) {
+    built.effects.update(time, built.camera);
+    update();
+    const part = texel(rays.set.raOver.value[0])[0];
+    const waves = [];
+    built.effects.layers({sea(matrix, info) { waves.push(...info.waves); }});
+    assert.equal(waves.length, 8);
+    for (let i = 0; i < 3; i++) near([6, 7, 8, 9].map(k => texel(part + k)[i]), waves[i]);
+    for (let i = 3; i < 8; i++) near(texel(part + 11 + i), waves[i]);
+    near([texel(part + 10)[3]], [waves.slice(3).reduce((s, w) => s + Math.abs(w[2]), 0)]);
+  }
+  close();
+});
