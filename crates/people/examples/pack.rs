@@ -23,7 +23,8 @@ fn centre(p: &[Vec3]) -> Vec3 {
     for i in 0..4 {
         let k = (i..4).max_by(|a, b| m[*a][i].abs().total_cmp(&m[*b][i].abs())).unwrap();
         m.swap(i, k);
-        for j in 0..4 { if j != i { let f = m[j][i] / m[i][i]; for c in i..5 { m[j][c] -= f * m[i][c]; } } }
+        let row = m[i];
+        for (j, r) in m.iter_mut().enumerate() { if j != i { let f = r[i] / row[i]; for (x, y) in r.iter_mut().zip(row).skip(i) { *x -= f * y; } } }
     }
     Vec3::new((m[0][4] / m[0][0]) as f32, (m[1][4] / m[1][1]) as f32, (m[2][4] / m[2][2]) as f32)
 }
