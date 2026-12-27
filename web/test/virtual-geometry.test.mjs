@@ -141,19 +141,22 @@ test('a file is read a part at a time, and what nobody has begun to read is call
   const source = await openPictures([file('a'), file('b')]), came = [], settle = () => new Promise(done => { setImmediate(done); });
   const ask = (...some) => some.forEach(which => source.page(which).then(page => { assert.equal(page.length, 24); came.push(which); }));
   const waiting = () => reads.map(([name, k]) => name + k).join(' '), answer = async many => { for (const [, , good] of reads.splice(0, many)) good(); await settle(); };
-  ask(20, 19, 18, 17, 16, pages + 3, 15, 14, 13, 12, 11, 10, 9);
+  // As many as are read at once, and then those that have to wait.
+  const first = Array.from({length: 32}, (_, k) => 40 + k), names = first.map(k => 'a' + k);
+  ask(...first, 20, 19, 18, pages + 3, 11, 10, 9);
   await settle();
-  assert.equal(waiting(), 'a20 a19 a18 a17 a16 b3 a15 a14', 'eight at once of all files, those first that were asked for first');
+  assert.equal(waiting(), names.join(' '), 'thirty-two at once of all files, those first that were asked for first');
   await answer(2);
-  assert.deepEqual([came, waiting()], [[20, 19], 'a18 a17 a16 b3 a15 a14 a13 a12']);
-  // Somewhere else 10 is still looked at, and 9 and 11 are not; what is on its way comes, looked at or not.
-  assert.deepEqual(source.forget(which => which === 10), [11, 9]);
+  assert.deepEqual([came, waiting()], [[40, 41], [...names.slice(2), 'a20', 'a19'].join(' ')]);
+  // Somewhere else 10 is still looked at, and 9 and 11 are not; what is on its way comes, looked at or not: what a function of one's own reads
+  // cannot be broken off.
+  assert.deepEqual(source.forget(which => which !== 11 && which !== 9, true), [11, 9]);
   ask(100, 9);
   await settle();
   await answer(Infinity);
-  assert.equal(waiting(), 'a10 a100 a9');
+  assert.equal(waiting(), 'a18 b3 a10 a100 a9');
   await answer(Infinity);
-  assert.deepEqual(came.sort((a, b) => a - b), [9, 10, 12, 13, 14, 15, 16, 17, 18, 19, 20, 100, pages + 3]);
+  assert.deepEqual(came.sort((a, b) => a - b), [9, 10, 18, 19, 20, ...first, 100, pages + 3].sort((a, b) => a - b));
   assert.deepEqual(source.forget(() => false), []);
 });
 
@@ -315,8 +318,9 @@ test('where one sees another place altogether all of it is there some frames lat
     assert.ok(most <= 560, `${most} on their way at once`);
     gallery.dispose();
     // Whoever reads has 96 pages in hand, each for three frames, and the others wait: what was asked for at a place that one has left is called back.
-    const waits = [], hands = [];
-    gallery = open({pictures, page: which => new Promise(good => { waits.push([which, good]); }), forget: stays => {
+    const waits = [], hands = [], turns = [];
+    gallery = open({pictures, page: which => new Promise(good => { waits.push([which, good]); }), forget: (stays, anew) => {
+      turns.push(anew);
       const gone = waits.filter(([which]) => !stays(which));
       for (const own of gone) waits.splice(waits.indexOf(own), 1);
       return gone.map(([which]) => which);
@@ -332,6 +336,10 @@ test('where one sees another place altogether all of it is there some frames lat
     assert.ok(after <= alone + 4, `after ${after} frames, and after ${alone} where nobody looked elsewhere before`);
     // And what was called back is asked for again.
     assert.ok(await whole(32, 0.2) < 60);
+    // That one has just turned away is said once for each time, and not again while the new place is still coming.
+    turns.length = 0;
+    await whole(0, 0.2);
+    assert.deepEqual([turns.filter(Boolean).length, turns[0], turns.length > 1], [1, true, true], `${turns}`);
     gallery.dispose();
   } finally { for (const [name, own] of before) if (own === undefined) delete globalThis[name]; else globalThis[name] = own; }
 });

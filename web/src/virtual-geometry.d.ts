@@ -173,9 +173,10 @@ export interface Pictures {
   page(which: number): Promise<Uint8Array> | Uint8Array;
   /**
    * If it can: calls back those pages that were asked for and that nobody has begun to read, but for those of which `stays` says that they are still of
-   * use. It returns which ones; what was promised of these never comes, and they may be asked for again.
+   * use. With `anew`, one has just turned to another place: what is on its way and of no use there may be called back too. It returns which ones; what
+   * was promised of these never comes, and they may be asked for again.
    */
-  forget?(stays: (which: number) => boolean): number[];
+  forget?(stays: (which: number) => boolean, anew?: boolean): number[];
 }
 /**
  * Pictures out of a file that the command `clusters` wrote: at an address, of which only the parts are read that are looked at, if whoever
