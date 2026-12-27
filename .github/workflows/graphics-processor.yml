@@ -18,14 +18,8 @@ jobs:
           node-version: '24'
       - run: npm ci --ignore-scripts
         working-directory: web
-      - name: A hundred figures, several variants in turn in one page
-        run: |
-          cargo run --release --locked --quiet -p this-3d-clusters --example figure -- experiments/engines/crowd
-          cargo run --release --locked --quiet -p this-3d-clusters --example levels -- experiments/engines/crowd figure
-          node experiments/engines/ab-make3.mjs
-          cd experiments/engines
-          npm ci --ignore-scripts
-          for turn in 1 2; do
-            echo "=== $turn"
-            node ab.mjs --gpu --reps=24 --frames=60 | grep -v '^$' || echo failed
-          done
+      - run: npm ci --ignore-scripts
+        working-directory: experiments/engines
+      - run: cargo run --release --locked --quiet -p this-3d-clusters --example plots -- experiments/engines/plots
+      - name: Where the time of the page's own thread goes
+        run: cd experiments/engines && for round in 1 2 3; do echo "=== gathered"; FRAMES=480 node thread-probe.mjs; node direct.mjs; echo "=== direct"; FRAMES=480 node thread-probe.mjs; git checkout -q ../../web/src; done
