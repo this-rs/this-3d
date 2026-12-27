@@ -6,7 +6,11 @@ use glam::Vec3;
 pub const NAMES: [&str; 3] = ["chest", "neck", "head"];
 
 /// Where they are on the neutral head: the last vertebra of the neck, its middle one, and the first, under the skull.
-pub const JOINTS: [Vec3; 3] = [Vec3::new(0.0, -0.140, -0.058), Vec3::new(0.0, -0.080, -0.034), Vec3::new(0.0, -0.018, -0.014)];
+pub const JOINTS: [Vec3; 3] = [
+    Vec3::new(0.0, -0.140, -0.058),
+    Vec3::new(0.0, -0.080, -0.034),
+    Vec3::new(0.0, -0.018, -0.014),
+];
 
 /// How much this point of the neutral skin follows the chest, the neck and the head (their sum is one).
 pub fn follows(p: Vec3) -> [f32; 3] {
@@ -28,8 +32,19 @@ mod tests {
 
     #[test]
     fn a_jaw_follows_the_head_and_the_shoulders_stay() {
-        for (p, k) in [(Vec3::new(0.0, -0.076, 0.104), 2), (Vec3::new(0.069, -0.005, 0.045), 2), (Vec3::new(0.0, 0.05, -0.08), 2), (Vec3::new(0.11, -0.16, 0.0), 0), (Vec3::new(0.0, -0.18, 0.05), 0)] { assert!(follows(p)[k] > 0.95, "{p}: {:?}", follows(p)); }
+        for (p, k) in [
+            (Vec3::new(0.0, -0.076, 0.104), 2),
+            (Vec3::new(0.069, -0.005, 0.045), 2),
+            (Vec3::new(0.0, 0.05, -0.08), 2),
+            (Vec3::new(0.11, -0.16, 0.0), 0),
+            (Vec3::new(0.0, -0.18, 0.05), 0),
+        ] {
+            assert!(follows(p)[k] > 0.95, "{p}: {:?}", follows(p));
+        }
         assert!(follows(Vec3::new(0.055, -0.10, 0.02))[1] > 0.4);
-        for i in 0..200 { let f = follows(Vec3::new(0.05, 0.05 - 0.0013 * i as f32, 0.02)); assert!((f.iter().sum::<f32>() - 1.0).abs() < 1e-5 && f.iter().all(|x| *x >= -1e-6)); }
+        for i in 0..200 {
+            let f = follows(Vec3::new(0.05, 0.05 - 0.0013 * i as f32, 0.02));
+            assert!((f.iter().sum::<f32>() - 1.0).abs() < 1e-5 && f.iter().all(|x| *x >= -1e-6));
+        }
     }
 }

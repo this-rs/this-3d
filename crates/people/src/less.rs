@@ -12,7 +12,21 @@ struct Planes([f64; 10]);
 impl Planes {
     fn of(n: DVec3, through: DVec3, weight: f64) -> Self {
         let d = -n.dot(through);
-        Self([n.x * n.x, n.x * n.y, n.x * n.z, n.x * d, n.y * n.y, n.y * n.z, n.y * d, n.z * n.z, n.z * d, d * d].map(|v| v * weight))
+        Self(
+            [
+                n.x * n.x,
+                n.x * n.y,
+                n.x * n.z,
+                n.x * d,
+                n.y * n.y,
+                n.y * n.z,
+                n.y * d,
+                n.z * n.z,
+                n.z * d,
+                d * d,
+            ]
+            .map(|v| v * weight),
+        )
     }
     fn add(&mut self, o: &Self) {
         for (a, b) in self.0.iter_mut().zip(o.0) {
@@ -22,7 +36,13 @@ impl Planes {
     fn at(&self, p: DVec3) -> f64 {
         let q = &self.0;
         let (x, y, z) = (p.x, p.y, p.z);
-        q[0] * x * x + 2.0 * (q[1] * x * y + q[2] * x * z + q[3] * x) + q[4] * y * y + 2.0 * (q[5] * y * z + q[6] * y) + q[7] * z * z + 2.0 * q[8] * z + q[9]
+        q[0] * x * x
+            + 2.0 * (q[1] * x * y + q[2] * x * z + q[3] * x)
+            + q[4] * y * y
+            + 2.0 * (q[5] * y * z + q[6] * y)
+            + q[7] * z * z
+            + 2.0 * q[8] * z
+            + q[9]
     }
 }
 
@@ -41,13 +61,21 @@ struct Mesh<'a> {
 
 impl Mesh<'_> {
     fn neighbours(&self, u: u32) -> Vec<u32> {
-        let mut n: Vec<u32> = self.around[u as usize].iter().flat_map(|f| self.faces[*f as usize]).filter(|v| *v != u).collect();
+        let mut n: Vec<u32> = self.around[u as usize]
+            .iter()
+            .flat_map(|f| self.faces[*f as usize])
+            .filter(|v| *v != u)
+            .collect();
         n.sort_unstable();
         n.dedup();
         n
     }
     fn shared(&self, u: u32, v: u32) -> Vec<u32> {
-        self.around[u as usize].iter().copied().filter(|f| self.faces[*f as usize].contains(&v)).collect()
+        self.around[u as usize]
+            .iter()
+            .copied()
+            .filter(|f| self.faces[*f as usize].contains(&v))
+            .collect()
     }
     /// What folding `u` onto `v` would cost, if it may be done at all.
     fn cost(&self, u: u32, v: u32) -> Option<f64> {
@@ -61,32 +89,50 @@ impl Mesh<'_> {
         }
         // (Those that are beside both are those across the faces that go: otherwise the surface would pinch.)
         let (mine, theirs) = (self.neighbours(u), self.neighbours(v));
-        if mine.iter().filter(|n| theirs.binary_search(n).is_ok()).count() != shared.len() {
+        if mine
+            .iter()
+            .filter(|n| theirs.binary_search(n).is_ok())
+            .count()
+            != shared.len()
+        {
             return None;
         }
         for f in self.around[a].iter().filter(|f| !shared.contains(f)) {
             let t = self.faces[*f as usize];
             let was = t.map(|i| self.p[i as usize]);
             let is = t.map(|i| self.p[if i == u { b } else { i as usize }]);
-            let (n, m) = ((was[1] - was[0]).cross(was[2] - was[0]), (is[1] - is[0]).cross(is[2] - is[0]));
+            let (n, m) = (
+                (was[1] - was[0]).cross(was[2] - was[0]),
+                (is[1] - is[0]).cross(is[2] - is[0]),
+            );
             if m.length() < 1e-14 || n.normalize_or_zero().dot(m.normalize_or_zero()) < 0.2 {
                 return None;
             }
         }
-        let torn: f64 = self.moves.iter().map(|m| f64::from((m[a] - m[b]).length_squared())).sum();
+        let torn: f64 = self
+            .moves
+            .iter()
+            .map(|m| f64::from((m[a] - m[b]).length_squared()))
+            .sum();
         let far = (self.p[a] - self.p[b]).length_squared();
         let mut both = self.planes[a];
         both.add(&self.planes[b]);
         Some(both.at(self.p[b]).max(0.0) + self.grain * (torn + 2e-3 * far))
     }
     fn best(&self, u: u32) -> Option<(f64, u32)> {
-        self.neighbours(u).into_iter().filter_map(|v| self.cost(u, v).map(|c| (c, v))).min_by(|a, b| a.0.total_cmp(&b.0))
+        self.neighbours(u)
+            .into_iter()
+            .filter_map(|v| self.cost(u, v).map(|c| (c, v)))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
     }
 }
 
 /// `indices` with about `aim` triangles, or with as few as it can: over the same vertices.
 pub fn fewer(places: &[Vec3], indices: &[u32], moves: &[Vec<Vec3>], aim: usize) -> Vec<u32> {
-    let faces: Vec<[u32; 3]> = indices.chunks_exact(3).map(|t| [t[0], t[1], t[2]]).collect();
+    let faces: Vec<[u32; 3]> = indices
+        .chunks_exact(3)
+        .map(|t| [t[0], t[1], t[2]])
+        .collect();
     if faces.len() <= aim {
         return indices.to_vec();
     }
@@ -122,12 +168,25 @@ pub fn fewer(places: &[Vec3], indices: &[u32], moves: &[Vec<Vec3>], aim: usize) 
     }
     let grain = whole / faces.len() as f64;
     let many = faces.len();
-    let mut mesh = Mesh { p, moves, alive: vec![true; many], faces, around, planes, locked, grain };
+    let mut mesh = Mesh {
+        p,
+        moves,
+        alive: vec![true; many],
+        faces,
+        around,
+        planes,
+        locked,
+        grain,
+    };
     let mut left = many;
     let mut told = vec![0u32; places.len()];
-    let mut heap: BinaryHeap<Reverse<(u64, u32, u32, u32)>> = (0..places.len() as u32).filter_map(|u| mesh.best(u).map(|(c, v)| Reverse((c.to_bits(), u, v, 0)))).collect();
+    let mut heap: BinaryHeap<Reverse<(u64, u32, u32, u32)>> = (0..places.len() as u32)
+        .filter_map(|u| mesh.best(u).map(|(c, v)| Reverse((c.to_bits(), u, v, 0))))
+        .collect();
     while left > aim {
-        let Some(Reverse((_, u, v, stamp))) = heap.pop() else { break };
+        let Some(Reverse((_, u, v, stamp))) = heap.pop() else {
+            break;
+        };
         if stamp != told[u as usize] || mesh.around[u as usize].is_empty() {
             continue;
         }
@@ -166,7 +225,12 @@ pub fn fewer(places: &[Vec3], indices: &[u32], moves: &[Vec<Vec3>], aim: usize) 
             }
         }
     }
-    mesh.faces.iter().zip(&mesh.alive).filter(|(_, a)| **a).flat_map(|(f, _)| *f).collect()
+    mesh.faces
+        .iter()
+        .zip(&mesh.alive)
+        .filter(|(_, a)| **a)
+        .flat_map(|(f, _)| *f)
+        .collect()
 }
 
 #[cfg(test)]
@@ -178,7 +242,13 @@ mod tests {
     fn keeps_the_outline_and_the_shape() {
         const N: u32 = 20;
         let height = |x: f32, y: f32| 0.1 * (-((x - 0.5).powi(2) + (y - 0.5).powi(2)) * 20.0).exp();
-        let places: Vec<Vec3> = (0..=N).flat_map(|j| (0..=N).map(move |i| (i, j))).map(|(i, j)| { let (x, y) = (i as f32 / N as f32, j as f32 / N as f32); Vec3::new(x, y, height(x, y)) }).collect();
+        let places: Vec<Vec3> = (0..=N)
+            .flat_map(|j| (0..=N).map(move |i| (i, j)))
+            .map(|(i, j)| {
+                let (x, y) = (i as f32 / N as f32, j as f32 / N as f32);
+                Vec3::new(x, y, height(x, y))
+            })
+            .collect();
         let mut indices = Vec::new();
         for j in 0..N {
             for i in 0..N {
@@ -187,11 +257,28 @@ mod tests {
             }
         }
         let less = fewer(&places, &indices, &[], 200);
-        assert!(less.len() / 3 <= 200 && less.len() / 3 > 150, "{} triangles of {}", less.len() / 3, indices.len() / 3);
+        assert!(
+            less.len() / 3 <= 200 && less.len() / 3 > 150,
+            "{} triangles of {}",
+            less.len() / 3,
+            indices.len() / 3
+        );
         // Seen from above, what is left still covers the whole square, without overlap: the areas in the plane add up to it.
-        let area: f32 = less.chunks_exact(3).map(|t| { let [a, b, c] = [t[0], t[1], t[2]].map(|i| places[i as usize].truncate()); (b - a).perp_dot(c - a) / 2.0 }).sum();
+        let area: f32 = less
+            .chunks_exact(3)
+            .map(|t| {
+                let [a, b, c] = [t[0], t[1], t[2]].map(|i| places[i as usize].truncate());
+                (b - a).perp_dot(c - a) / 2.0
+            })
+            .sum();
         assert!((area - 1.0).abs() < 1e-4, "{area}");
-        let far = less.chunks_exact(3).map(|t| { let m = t.iter().map(|i| places[*i as usize]).sum::<Vec3>() / 3.0; (m.z - height(m.x, m.y)).abs() }).fold(0.0f32, f32::max);
+        let far = less
+            .chunks_exact(3)
+            .map(|t| {
+                let m = t.iter().map(|i| places[*i as usize]).sum::<Vec3>() / 3.0;
+                (m.z - height(m.x, m.y)).abs()
+            })
+            .fold(0.0f32, f32::max);
         assert!(far < 0.012, "{far}");
     }
 }
