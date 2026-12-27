@@ -12,7 +12,7 @@ use image::{Rgb, RgbImage};
 
 /// The colour of the skin (in light) from the fairest to the darkest, as the pigment thickens.
 const TONES: [Vec3; 7] = [
-    Vec3::new(0.655, 0.44, 0.352), Vec3::new(0.565, 0.345, 0.252), Vec3::new(0.462, 0.255, 0.167), Vec3::new(0.335, 0.172, 0.104), Vec3::new(0.205, 0.1, 0.059), Vec3::new(0.108, 0.053, 0.033), Vec3::new(0.056, 0.0295, 0.0205),
+    Vec3::new(0.62, 0.385, 0.28), Vec3::new(0.555, 0.31, 0.2), Vec3::new(0.46, 0.235, 0.137), Vec3::new(0.345, 0.163, 0.087), Vec3::new(0.215, 0.096, 0.05), Vec3::new(0.115, 0.053, 0.03), Vec3::new(0.058, 0.0295, 0.0195),
 ];
 
 /// The colour of a skin with this much melanin (0 to 1) and this much blood (1 is ordinary).
@@ -35,7 +35,7 @@ pub struct Flat { pub side: usize, who: Vec<u32>, at: Vec<Vec2>, corners: Vec<[u
 
 /// What a point of the skin is.
 #[derive(Debug, Clone, Copy, Default)]
-pub struct Point { pub neutral: Vec3, pub place: Vec3, pub normal: Vec3, pub seen: f32, pub flesh: f32 }
+pub struct Point { pub neutral: Vec3, pub place: Vec3, pub normal: Vec3, pub seen: f32, pub flesh: f32, pub stands: f32 }
 
 impl Flat {
     /// The pictures of the faces of this part, `side` pixels wide.
@@ -65,7 +65,9 @@ impl Flat {
 }
 
 /// The points of the drawn surface, and what each sees.
-pub struct Body<'a> { pub neutral: &'a [Vec3], pub places: &'a [Vec3], pub normals: &'a [Vec3], pub seen: &'a [f32], pub flesh: &'a [f32] }
+pub struct Body<'a> { pub neutral: &'a [Vec3], pub places: &'a [Vec3], pub normals: &'a [Vec3], pub seen: &'a [f32], pub flesh: &'a [f32],
+    /// How much each stands out of what surrounds it (millimetres).
+    pub stands: &'a [f32] }
 
 /// The pictures an engine reads: the colour, the slopes, what hides light with how rough it is, and the depth of the flesh with where pores and lines go on.
 pub struct Maps { pub colour: RgbImage, pub normal: RgbImage, pub sheet: RgbImage, pub flesh: RgbImage }
@@ -118,23 +120,28 @@ fn height(g: &Genes, part: Part, p: Vec2, at: &Point, z: &Place, metres: f32) ->
     let old = ((g.age - 25.0) / 45.0).clamp(0.0, 1.2);
     let still = 1.0 - z.lips;
     // The pores: wide on the nose, round on the cheeks, small elsewhere; deeper with age.
-    let (size, deep) = { let nose = z.nose * (1.0 - z.lid); let t = nose.max(0.75 * z.cheek).max(0.5 * z.chin).max(0.4 * z.forehead); (0.000_72 + 0.000_3 * t, (0.000_006 + 0.000_034 * t) * (0.8 + 0.6 * old)) };
+    let (size, deep) = { let nose = z.nose * (1.0 - z.lid); let t = nose.max(0.75 * z.cheek).max(0.5 * z.chin).max(0.4 * z.forehead); (0.000_72 + 0.000_3 * t, (0.000_012 + 0.000_052 * t) * (0.8 + 0.6 * old)) };
     let mut h = 0.0;
     if still > 0.0 {
         let (a, _, who) = cells(q, size, 301);
         h -= deep * still * (1.0 - 0.8 * z.lid) * (1.0 - 0.7 * z.ear) * (0.35 + 0.65 * who) * lisse(0.36, 0.05, a);
         // The fine net: two sizes of plates, whose seams are the lines.
         let net = |size: f32, s: u32| { let (a, b, _) = cells(q + Vec3::splat(cloud(q, size * 3.0, s + 9) * size * 0.3), size, s); (-((b - a) / 0.16).powi(2)).exp() };
-        h -= (0.000_004 + 0.000_010 * old + 0.000_006 * z.lid + 0.000_006 * z.neck) * still * net(0.000_95, 311);
-        h -= 0.000_004 * still * net(0.000_5, 321);
+        h -= (0.000_009 + 0.000_014 * old + 0.000_008 * z.lid + 0.000_010 * z.neck) * still * (0.6 + 0.4 * cloud(q, 0.004, 309)) * net(0.001_05, 311);
+        h -= 0.000_007 * still * net(0.000_55, 321);
         // Its waves, and what age slackens.
-        h += (0.000_012 + 0.000_03 * old) * cloud(q, 0.0021, 330) + (0.000_02 + 0.000_05 * old) * cloud(q, 0.0055, 331) * (1.0 - z.lid);
+        // (And small bumps: a clogged pore, a mark.)
+        h += 0.000_06 * spots(q, 0.0085, 0.10 + 0.05 * z.cheek + 0.05 * z.forehead, [0.000_4, 0.000_9], 335) * (1.0 - z.lid);
+        h += (0.000_016 + 0.000_034 * old) * cloud(q, 0.0021, 330) + 0.000_007 * cloud(q, 0.000_8, 332) + (0.000_02 + 0.000_05 * old) * cloud(q, 0.0055, 331) * (1.0 - z.lid);
     }
     // The lips: fine furrows across them.
     if z.lips > 0.0 {
         let x = p.x + 5.0 * cloud(q, 0.004, 341) + 2.0 * cloud(q, 0.0014, 342);
         let across = |step: f32, s: u32| { let k = x / step; let c = k.floor(); let w = |c: f32| crate::noise::draw(glam::IVec3::new(c as i32, 0, 0), s); let t = k - c; let d = (t - 0.25 - 0.5 * w(c)).abs(); (0.35 + 0.65 * w(c + 77.0)) * (-(d / 0.16).powi(2)).exp() };
-        h -= z.lips * (0.000_055 * across(8.0, 343) + 0.000_03 * across(3.7, 344)) * (1.0 + 0.8 * old);
+        h -= z.lips * (0.000_055 * across(8.0, 343) + 0.000_032 * across(3.7, 344)) * (1.0 + 0.8 * old);
+        // (And, across those, the plates of a lip that dries.)
+        let (a, b, _) = cells(q * Vec3::new(1.0, 1.8, 1.4), 0.001_35, 346);
+        h -= z.lips * 0.000_022 * (-((b - a) / 0.12).powi(2)).exp();
         h += z.lips * 0.000_012 * cloud(q, 0.000_7, 345);
     }
     if part == Part::Face {
@@ -143,18 +150,19 @@ fn height(g: &Genes, part: Part, p: Vec2, at: &Point, z: &Place, metres: f32) ->
         // The folds. (Each side has its own.)
         let left = p.x > SIDE * 0.5;
         let m = Vec2::new(if left { SIDE - p.x } else { p.x }, p.y);
-        let own = if left { 500 } else { 600 };
-        let wander = Vec2::new(cloud(q, 0.011, own), cloud(q, 0.009, own + 1)) * (0.0014 / metres.max(1e-6)) + Vec2::new(cloud(q, 0.0033, own + 2), cloud(q, 0.003, own + 3)) * (0.000_35 / metres.max(1e-6));
+        let middle = lisse(512.0, 470.0, m.x);
+        let wander = (Vec2::new(cloud(q, 0.011, 500) * middle, cloud(q, 0.009, 501)) * 0.0014 + Vec2::new(cloud(q, 0.0033, 502) * middle, cloud(q, 0.003, 503)) * 0.000_4) / metres.max(1e-6);
         for (k, f) in FOLDS.iter().enumerate() {
             // (A fold begins a little earlier for some.)
-            let begins = f.from + 9.0 * (crate::noise::draw(glam::IVec3::new(k as i32, g.seed as i32, left as i32), 9) - 0.5);
+            let whole = f.line[f.line.len() - 1].0 > 511.0;
+            let begins = f.from + 9.0 * (crate::noise::draw(glam::IVec3::new(k as i32, g.seed as i32, (left && !whole) as i32), 9) - 0.5);
             let life = ((g.age - begins) / 45.0).clamp(0.0, 1.1).powf(0.8);
             if life <= 0.0 { continue; }
             let (d, t) = from_line(m + wander, f.line);
             let d = d * metres;
             if d > f.wide * 5.0 { continue; }
-            let ends = lisse(0.0, 0.16, t) * (if f.line[f.line.len() - 1].0 > 511.0 { 1.0 } else { lisse(1.0, 0.8, t) });
-            let broken = 0.72 + 0.28 * cloud(q, 0.006, 700 + k as u32);
+            let ends = lisse(0.0, 0.16, t) * (if whole { 1.0 } else { lisse(1.0, 0.8, t) });
+            let broken = 0.66 + 0.34 * cloud(q, 0.006, 700 + k as u32);
             h += f.deep * life * ends * broken * (-(-(d / f.wide).powf(1.5)).exp() + 0.3 * (-((d - 2.2 * f.wide) / (1.3 * f.wide)).powi(2)).exp());
         }
     }
@@ -172,19 +180,25 @@ fn colour(g: &Genes, p: Vec2, at: &Point, z: &Place) -> Vec3 {
     let mut m = g.melanin;
     let deep = 0.25 + g.melanin;
     m += deep * (0.05 * (sun - 0.5) + 0.075 * z.hollow + 0.05 * z.lid + 0.04 * z.forehead - 0.045 * z.cheek * (1.0 - z.beard) - 0.05 * z.neck);
-    m += 0.022 * deep * (cloud(q, 0.009, own + 1) + 0.8 * cloud(q, 0.0034, own + 2) + 0.8 * cloud(q, 0.0013, own + 3) + 1.4 * cloud(q, 0.03, own + 4));
+    m += 0.028 * deep * (cloud(q, 0.009, own + 1) + 0.9 * cloud(q, 0.0034, own + 2) + 1.1 * cloud(q, 0.0013, own + 3) + 1.0 * cloud(q, 0.000_55, own + 5) + 1.4 * cloud(q, 0.03, own + 4));
     let freckles = g.freckles * fair * sun * lisse(0.25, 0.9, z.cheek.max(z.nose).max(0.5 * z.forehead) + 0.2);
     m += 0.34 * freckles * spots(q, 0.0034, 0.72 * freckles.sqrt(), [0.000_35, 0.001_1], own + 10);
-    m += sun * 0.11 * spots(q, 0.0036, 0.05 + 0.05 * old, [0.000_3, 0.000_9], own + 20) + sun * 0.13 * old * spots(q, 0.012, 0.03 + 0.12 * old, [0.0009, 0.003], own + 30);
+    m += sun * 0.11 * spots(q, 0.0036, 0.07 + 0.06 * old, [0.000_3, 0.000_9], own + 20) + sun * 0.13 * old * spots(q, 0.012, 0.03 + 0.12 * old, [0.0009, 0.003], own + 30);
     let mole = spots(q, 0.027, 0.03, [0.000_45, 0.001_3], own + 40);
     // Its blood.
     let mut b = g.blood;
-    b += 0.55 * z.nose + 0.6 * z.cheek + 0.85 * z.ear * (0.5 + 0.5 * (1.0 - at.seen)) + 0.3 * z.chin + 0.35 * z.lid + 0.9 * z.canthus - 0.25 * z.forehead - 0.2 * z.neck - 0.25 * z.beard;
-    b += 0.16 * cloud(q, 0.0065, own + 50) + 0.15 * cloud(q, 0.0022, own + 51) + 0.2 * cloud(q, 0.018, own + 52) + 0.1 * cloud(q, 0.000_9, own + 53);
+    b += 0.55 * z.nose + 0.6 * z.cheek + z.ear * (0.75 + 0.55 * lisse(0.85, 0.25, at.seen)) + 0.3 * z.chin + 0.35 * z.lid + 0.9 * z.canthus - 0.25 * z.forehead - 0.2 * z.neck - 0.25 * z.beard;
+    b += 0.2 * cloud(q, 0.0065, own + 50) + 0.24 * cloud(q, 0.0022, own + 51) + 0.22 * cloud(q, 0.018, own + 52) + 0.24 * cloud(q, 0.000_9, own + 53) + 0.14 * cloud(q, 0.000_45, own + 54);
+    b += 0.8 * spots(q, 0.0085, 0.10 + 0.05 * z.cheek + 0.05 * z.forehead, [0.000_4, 0.000_9], 335) * (1.0 - z.lid);
     b += 1.3 * spots(q, 0.02, 0.05 + 0.05 * old, [0.000_4, 0.000_9], own + 60) * (1.0 - z.scalp);
     // (Small vessels, on a nose and cheeks that have lived.)
     let vessel = { let (a, c, _) = cells(q + Vec3::splat(0.0009 * cloud(q, 0.0016, own + 71)), 0.0042, own + 70); (-((c - a) / 0.028).powi(2)).exp() };
     b += 0.9 * vessel * old * fair * z.nose.max(z.cheek) * lisse(0.0, 0.5, cloud(q, 0.011, own + 72));
+    // Where it is drawn over a ridge — the cartilage of an ear, the bridge of a nose, a cheekbone — the blood is pressed out of it, and it is paler and yellower; it
+    // gathers in the hollows.
+    let ridge = lisse(0.05, 0.7, at.stands) - lisse(-0.05, -0.7, at.stands);
+    b -= (0.32 + 0.3 * z.ear) * ridge * (1.0 - z.lips);
+    m -= 0.02 * ridge * (0.4 + g.melanin) * (1.0 - z.lips);
     let mut c = tone(m.clamp(0.0, 1.0), b);
     // Under thin skin, the veins: blue, and faint.
     let vein = { let (a, d, _) = cells(q * Vec3::new(1.0, 0.7, 1.0) + Vec3::splat(0.004 * cloud(q, 0.008, own + 81)), 0.021, own + 80); (-((d - a) / 0.05).powi(2)).exp() };
@@ -192,12 +206,12 @@ fn colour(g: &Genes, p: Vec2, at: &Point, z: &Place) -> Vec3 {
     c *= Vec3::ONE.lerp(Vec3::new(0.9, 0.93, 1.0), 0.55 * z.hollow * fair);
     // Lips: blood under a skin that has almost no pigment; on dark people, brown above and rose inside.
     if z.lips > 0.0 {
-        let inner = lisse(8.0, 34.0, zones::lips(p));
-        let rose = tone((g.melanin * (0.86 - 0.3 * inner * z.lower) + 0.015).clamp(0.0, 1.0), 1.0 + (1.25 + 0.3 * z.lower + 0.5 * inner) * (1.0 - 0.25 * old));
+        let inner = lisse(6.0, 40.0, zones::lips(p));
+        let rose = tone((g.melanin * (0.86 - 0.3 * inner * z.lower) + 0.015).clamp(0.0, 1.0), 1.0 + (1.35 + 0.45 * z.lower + 1.9 * inner) * (1.0 - 0.25 * old));
         let patch = 1.0 + 0.09 * cloud(q, 0.0028, own + 90) + 0.07 * cloud(q, 0.000_9, own + 91);
-        let ripe = rose * Vec3::new(0.86, 0.82, 0.86) * patch;
+        let ripe = rose * Vec3::new(0.86, 0.74, 0.84) * patch;
         // (The rim is not a line: it fades over a millimetre, unevenly.)
-        c = c.lerp(ripe, lisse(0.0, 1.0, z.lips + 0.18 * cloud(q, 0.0011, own + 92)));
+        c = c.lerp(ripe, lisse(0.0, 1.0, z.lips + 0.18 * cloud(q, 0.0011, own + 92)) * (0.62 + 0.38 * lisse(0.0, 14.0, zones::lips(p))));
     }
     c = c.lerp(tone((g.melanin * 0.55 + 0.52).min(1.0), 1.0), 0.8 * mole);
     // What was shaved is still there, under the skin: a blue shadow, and a dark point to each hair.
@@ -209,14 +223,14 @@ fn colour(g: &Genes, p: Vec2, at: &Point, z: &Place) -> Vec3 {
     }
     // The bottom of a pore holds shadow and grease.
     let (a, _, who) = cells(at.place, 0.000_72 + 0.000_3 * z.nose.max(0.75 * z.cheek).max(0.5 * z.chin).max(0.4 * z.forehead), 301);
-    c * (1.0 - (0.05 + 0.2 * z.nose + 0.1 * z.cheek) * who * (1.0 - z.lips) * lisse(0.24, 0.04, a))
+    c * (1.0 - (0.12 + 0.36 * z.nose + 0.3 * z.cheek + 0.12 * z.forehead) * who * (1.0 - z.lips) * lisse(0.24, 0.04, a))
 }
 
 /// The pictures of one part of the skin of this person, `side` pixels wide.
 pub fn paint(g: &Genes, part: Part, quads: &[Quad], uv: &[Vec2], body: &Body, side: usize) -> Maps {
     let flat = Flat::of(part, quads, uv, side);
     let unit = side as f32 / SIDE;
-    let point = |i: usize| Point { neutral: flat.read(i, body.neutral), place: flat.read(i, body.places), normal: flat.read(i, body.normals).normalize_or(Vec3::Y), seen: flat.read(i, body.seen).clamp(0.0, 1.0), flesh: flat.read(i, body.flesh).clamp(0.0, 1.0) };
+    let point = |i: usize| Point { neutral: flat.read(i, body.neutral), place: flat.read(i, body.places), normal: flat.read(i, body.normals).normalize_or(Vec3::Y), seen: flat.read(i, body.seen).clamp(0.0, 1.0), flesh: flat.read(i, body.flesh).clamp(0.0, 1.0), stands: flat.read(i, body.stands) };
     let on = |i: usize| Vec2::new((i % side) as f32 + 0.5, (i / side) as f32 + 0.5) / unit;
     // What a unit of the picture is worth on the body, along each of its sides.
     let step = (unit * 2.0).max(1.0) as usize;
@@ -232,9 +246,9 @@ pub fn paint(g: &Genes, part: Part, quads: &[Quad], uv: &[Vec2], body: &Body, si
         let c = colour(g, p, &at, &z);
         // How it shines: oily in the middle of the face, dry on the cheeks; the lips are moist.
         let oil = (z.nose + 0.7 * z.forehead + 0.35 * z.chin).min(1.0);
-        let rough = (0.54 - 0.12 * oil + 0.05 * z.neck + 0.03 * cloud(at.place, 0.0016, 880)) * (1.0 - z.lips) + 0.4 * z.lips;
+        let rough = (0.5 - 0.12 * oil + 0.06 * z.neck + 0.05 * cloud(at.place, 0.0016, 880) + 0.04 * cloud(at.place, 0.007, 881)) * (1.0 - z.lips) + (0.36 + 0.05 * cloud(at.place, 0.0012, 882)) * z.lips;
         let keeps = 1.0 - z.lips;
-        Texel { colour: c.to_array().map(|x| byte(to_picture(x))), high: height(g, part, p, &at, &z, metres), sheet: [byte(at.seen), byte(rough), 255], flesh: [at.flesh, 0.0, (0.35 + 0.3 * z.neck).max(0.4 * z.lid) * keeps].map(|x| byte(to_picture(x))) }
+        Texel { colour: c.to_array().map(|x| byte(to_picture(x))), high: height(g, part, p, &at, &z, metres), sheet: [byte(at.seen * (1.0 - 0.85 * z.ear * lisse(0.3, 0.08, at.seen))), byte(rough), 255], flesh: [at.flesh, 0.0, (0.62 + 0.25 * oil + 0.15 * z.cheek + 0.2 * z.neck - 0.25 * z.lid) * keeps].map(|x| byte(to_picture(x))) }
     });
     let slope = |i: usize, by: usize| -> f32 {
         let (x, y) = (i % side, i / side);

@@ -67,10 +67,11 @@ impl Genes {
         let grey = (lisse(32.0, 74.0, age + 9.0 * d.normal()) * 1.05).clamp(0.0, 1.0);
         let man = lisse(-0.2, 0.4, sex);
         let gone = man * (lisse(24.0, 78.0, age) * d.one().powf(0.7) * 1.3).min(1.0);
-        let short = d.within(0.004, 0.03);
+        let short = d.within(0.004, 0.028);
+        let long = d.within(0.14, 0.36);
         let hair = Hair {
-            top: if man > 0.5 { if gone > 0.6 { 0.004 } else { short } } else { d.within(0.12, 0.3) },
-            sides: if man > 0.5 { short.min(0.012) * d.within(0.4, 1.0) } else { 0.2 },
+            top: if man > 0.5 { if gone > 0.6 { 0.004 } else { short } } else { long },
+            sides: if man > 0.5 { short.min(0.012) * d.within(0.4, 1.0) } else { long * 0.92 },
             beard: man * match (d.one() * 4.0) as u32 { 0 => 0.0, 1 => 0.0007, 2 => 0.0022, _ => d.within(0.004, 0.014) },
             curl: (dark * 0.9 + (1.0 - dark) * d.one().powi(3) * 0.6).clamp(0.0, 1.0), gone, grey, brown, red, brows: d.within(0.75, 1.2) * if man > 0.5 { 1.15 } else { 0.85 },
         };

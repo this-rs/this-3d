@@ -10,6 +10,9 @@ use glam::{Vec2, Vec3};
 #[derive(Debug, Clone, Copy)]
 pub struct Strand { pub root: Vec3, pub normal: Vec3, pub towards: Vec3, pub length: f32, pub wide: f32, pub colour: Vec3, pub on: u32 }
 
+/// The length from which hair falls instead of standing (metres).
+pub const LONG: f32 = 0.032;
+
 /// The colour of hair with this much brown and this much red pigment (each 0 to 1).
 pub fn dye(brown: f32, red: f32) -> Vec3 {
     const BROWNS: [Vec3; 5] = [Vec3::new(0.55, 0.43, 0.27), Vec3::new(0.34, 0.22, 0.115), Vec3::new(0.14, 0.078, 0.04), Vec3::new(0.05, 0.028, 0.016), Vec3::new(0.013, 0.0105, 0.0095)];
@@ -44,8 +47,9 @@ pub fn grow(g: &Genes, ground: &Ground, eyes: &[Vec3; 2], salt: u64) -> Vec<Stra
         // A point on it.
         let sow = |d: &mut Dice| { let (mut u, mut w) = (d.one(), d.one()); if u + w > 1.0 { (u, w) = (1.0 - u, 1.0 - w); } (u, w) };
         let many = |d: &mut Dice, x: f32| x.floor() as usize + usize::from(d.one() < x.fract());
-        let (scalp, beard) = (if g.hair.top > 0.0 { z.scalp } else { 0.0 }, if g.sex > 0.0 && g.hair.beard > 0.0 { z.beard } else { 0.0 });
-        let busy = scalp.max(beard).max(z.brow);
+        // (Long hair grows elsewhere: `locks`.)
+        let (scalp, beard) = (if g.hair.top > 0.0 && g.hair.top < LONG { z.scalp } else { 0.0 }, if g.sex > 0.0 && g.hair.beard > 0.0 { z.beard } else { 0.0 });
+        let busy = z.scalp.max(beard).max(z.brow);
         if busy < 0.12 && seen > 0.25 {
             // The down: a millimetre or two, almost without colour, that only a grazing light shows.
             for _ in 0..many(&mut d, area * 22.0 * (1.0 - z.lips) * (1.0 - 0.6 * z.ear) * lisse(1.0, 1.4, near_eye)) {
@@ -53,10 +57,10 @@ pub fn grow(g: &Genes, ground: &Ground, eyes: &[Vec3; 2], salt: u64) -> Vec<Stra
                 let flows = Vec3::NEG_Y * (0.6 + d.one()) + Vec3::X * q.x.signum() * 0.7 + Vec3::new(d.both(), d.both(), d.both()) * 0.5;
                 let towards = ((flows - normal * flows.dot(normal)).normalize_or(Vec3::NEG_Y) + normal * 0.45).normalize();
                 let pale = tone(g.melanin, 1.0);
-                v.push(Strand { root: pa + (pb - pa) * u + (pc - pa) * w - normal * 0.000_2, normal, towards, length: 0.0011 + 0.0012 * d.one(), wide: 0.000_028, colour: pale.lerp(of_head, 0.35) * 1.15, on: 0 });
+                v.push(Strand { root: pa + (pb - pa) * u + (pc - pa) * w - normal * 0.000_2, normal, towards, length: (0.0011 + 0.0012 * d.one()) * (1.0 + 0.9 * z.ear), wide: 0.000_028, colour: pale.lerp(of_head, 0.35) * 1.15, on: 0 });
             }
         }
-        for (kind, thick, much, length) in [(0, scalp, 215.0 * (1.0 - 0.35 * g.hair.gone), g.hair.sides + (g.hair.top - g.hair.sides) * lisse(6.5, 11.0, q.y)), (1, beard, 95.0, g.hair.beard * (0.45 + 0.55 * lisse(-10.0, -7.0, q.y)) * (1.0 - 0.45 * lisse(5.0, 7.5, q.x.abs()))), (2, z.brow, 170.0 * g.hair.brows, 0.0072 * g.hair.brows)] {
+        for (kind, thick, much, length) in [(0, scalp, 215.0 * (1.0 - 0.35 * g.hair.gone), (g.hair.sides + (g.hair.top - g.hair.sides) * lisse(6.5, 11.0, q.y)) * (1.0 - 0.72 * lisse(6.2, 4.6, q.y) * lisse(6.2, 7.0, q.x.abs()) * lisse(-3.5, -1.0, q.z))), (1, beard, 130.0, g.hair.beard * (0.45 + 0.55 * lisse(-10.0, -7.0, q.y)) * (1.0 - 0.45 * lisse(5.0, 7.5, q.x.abs()))), (2, z.brow, 170.0 * g.hair.brows, 0.0072 * g.hair.brows)] {
             if thick <= 0.02 || length <= 0.0 { continue; }
             // (A head plants them by follicles: a root, one to three hairs.)
             let per = if kind == 0 { 1.85 } else { 1.0 };
@@ -78,18 +82,18 @@ pub fn grow(g: &Genes, ground: &Ground, eyes: &[Vec3; 2], salt: u64) -> Vec<Stra
                     let lock = (p / lock_size).floor();
                     let mut of_lock = Dice((lock.x as i64 as u64).wrapping_mul(73_856_093) ^ (lock.y as i64 as u64).wrapping_mul(19_349_663) ^ (lock.z as i64 as u64).wrapping_mul(83_492_791) ^ g.seed);
                     let gathers = (lock + Vec3::new(of_lock.one(), of_lock.one(), of_lock.one())) * lock_size - p;
-                    let (shade, longer) = (0.75 + 0.5 * of_lock.one(), 0.8 + 0.4 * of_lock.one());
+                    let (shade, longer) = (0.78 + 0.44 * of_lock.one(), 0.86 + 0.28 * of_lock.one());
                     let chance = chance * 0.7 + gathers * match kind { 0 => 110.0, 1 => 90.0, _ => 40.0 } + Vec3::new(of_lock.both(), of_lock.both(), of_lock.both()) * 0.3;
-                    let loose = match kind { 1 => 0.5, 0 => 0.3 + 0.6 * g.hair.curl, _ => 0.16 };
+                    let loose = match kind { 1 => 0.5, 0 => 0.24 + 0.6 * g.hair.curl, _ => 0.14 };
                     let lies = (flows + chance * loose) - normal * (flows + chance * loose).dot(normal);
-                    let stands = match kind { 0 => 0.75 - 0.35 * lisse(0.006, 0.03, length), 1 => 0.55, _ => 0.24 } * (1.0 + 0.35 * d.both());
+                    let stands = match kind { 0 => 0.75 - 0.45 * lisse(0.006, 0.024, length), 1 => 0.55, _ => 0.24 } * (1.0 + if kind == 0 { 0.16 } else { 0.35 } * d.both());
                     let towards = (lies.normalize_or(Vec3::NEG_Y) + normal * stands).normalize();
                     let grey = d.one() < match kind { 1 => (g.hair.grey * 1.25).min(1.0), 0 => g.hair.grey, _ => g.hair.grey * 0.45 };
                     // (A beard is often redder than the head, brows darker.)
                     let own = match kind { 1 => dye(g.hair.brown * 0.92, (g.hair.red + 0.2).min(1.0)), 2 => dye((g.hair.brown * 1.05 + 0.08).min(1.0), g.hair.red * 0.8), _ => of_head };
                     let colour = if grey { Vec3::new(0.5, 0.49, 0.47) * (0.75 + 0.4 * d.one()) } else { own * shade * (0.7 + 0.6 * d.one()) };
                     let edge = if kind == 2 { 1.0 } else { lisse(0.05, 0.8, thick) };
-                    v.push(Strand { root: root - normal * 0.000_3, normal, towards, length: length * (0.55 + 0.45 * edge) * longer * (0.6 + 0.7 * d.one()), wide: match kind { 1 => 0.000_1, 0 => 0.000_078, _ => 0.000_085 }, colour, on: 0 });
+                    v.push(Strand { root: root - normal * 0.000_3, normal, towards, length: length * (0.55 + 0.45 * edge) * longer * if kind == 0 { 1.08 - 0.3 * d.one().powi(2) } else { 0.6 + 0.7 * d.one() }, wide: match kind { 1 => 0.000_085, 0 => 0.000_075, _ => 0.000_08 }, colour, on: 0 });
                 }
             }
         }

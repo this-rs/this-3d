@@ -3,9 +3,11 @@
 use crate::eyes::{self, Ball};
 use crate::genes::{Dice, Genes};
 use crate::hair::{self, Ground, Strand};
+use crate::locks::{self, Long};
 use crate::model::{LANDMARKS, Model, Part, Quad};
 use crate::mouth::{self, Matter};
 use crate::rays::{Tree, each, flesh, sky};
+use crate::relief::{self, Ring};
 use crate::skin::{Body, Maps, paint};
 use crate::surface::{Surface, normals, rounded};
 use glam::{Vec2, Vec3};
@@ -23,7 +25,9 @@ pub struct Mesh { pub places: Vec<Vec3>, pub normals: Vec<Vec3>, pub uv: Vec<Vec
 pub struct Moved { pub at: Vec<u32>, pub places: Vec<Vec3>, pub normals: Vec<Vec3> }
 
 /// A person ready to be drawn. The two skins are the face and the rest of the head; each carries its hair.
-pub struct Person { pub genes: Genes, pub names: Vec<String>, pub skins: [(Mesh, Maps, Vec<Strand>); 2], pub mouth: Mesh, pub eyes: [(Vec3, Ball); 2] }
+pub struct Person { pub genes: Genes, pub names: Vec<String>, pub skins: [(Mesh, Maps, Vec<Strand>); 2],
+    /// The long hair of each skin.
+    pub locks: [Vec<Long>; 2], pub mouth: Mesh, pub eyes: [(Vec3, Ball); 2] }
 
 /// How fine a person is made: the side of the picture of its face (a power of two), how many times its surface is rounded, the part of its hair that is kept.
 #[derive(Debug, Clone, Copy)]
@@ -44,7 +48,8 @@ fn triangles(q: &[Quad]) -> impl Iterator<Item = [[usize; 2]; 3]> + '_ { q.iter(
 
 /// The edge of a lid, from the nose to the temple: in each half millimetre of the opening, the lowest point of the lid above, or the highest of the one below. (The skin goes
 /// on behind it, folded in, and ends where it is not seen.)
-fn rim(s: &Surface, side: f32, above: bool) -> Vec<u32> {
+/// (`front`: its front edge, where the lashes are, a millimetre before the one that touches the ball.)
+fn rim(s: &Surface, side: f32, above: bool, front: bool) -> Vec<u32> {
     let m = Model::shipped();
     let corner = |k: usize| m.neutral[LANDMARKS[k] as usize];
     let (nose, temple) = if side < 0.0 { (corner(39), corner(36)) } else { (corner(42), corner(45)) };
@@ -57,7 +62,8 @@ fn rim(s: &Surface, side: f32, above: bool) -> Vec<u32> {
         let over = q.y - (nose.y + (temple.y - nose.y) * t);
         if !(0.0..1.0).contains(&t) || over.abs() > 0.012 || (over > 0.0) != above || q.z < nose.z - 0.012 { continue; }
         let b = &mut best[(t * COLUMNS as f32) as usize];
-        if b.is_none_or(|(o, k)| (over.abs(), a) < (o, k)) { *b = Some((over.abs(), a)); }
+        let far = over.abs() - if front { 1.1 * q.z } else { 0.0 };
+        if b.is_none_or(|(o, k)| (far, a) < (o, k)) { *b = Some((far, a)); }
     }
     best.into_iter().flatten().map(|b| b.1).collect()
 }
@@ -85,6 +91,8 @@ pub fn make(g: &Genes, finish: Finish) -> Person {
     let centres = m.eyes().map(|i| { let p = base[i]; Vec3::new(p.x, p.y, p.z - 0.002_1) });
     let mut p = s.sums.apply(&base);
     let neutral = neutral(s);
+    let ring = Ring::of(&s.quads, p.len());
+    relief::carve(g, s, &ring, &neutral, &mut p);
     // The skin rests on the balls: never inside, wherever a lid goes.
     let near = |i: usize| centres.iter().enumerate().find(|(_, c)| { let d = p_of(&neutral, i) - (**c - (base_eye(&base, m, **c) - base_eye(&m.neutral, m, **c))); d.x.abs() < 0.021 && d.y.abs() < 0.017 && d.z > -0.003 }).map(|(k, _)| k);
     fn p_of(p: &[Vec3], i: usize) -> Vec3 { p[i] }
@@ -99,7 +107,7 @@ pub fn make(g: &Genes, finish: Finish) -> Person {
         let side = if name.ends_with("_L") { 1.0 } else { -1.0 };
         // A lid that closes meets the other one, whatever the eye.
         if name.starts_with("eyeBlink") {
-            let (above, below) = (rim(s, side, true), rim(s, side, false));
+            let (above, below) = (rim(s, side, true, false), rim(s, side, false, false));
             let by: HashMap<u32, Vec3> = moves[k].iter().copied().collect();
             let to = |i: u32| p[i as usize] + by.get(&i).copied().unwrap_or_default();
             let mut low: Vec<Vec3> = below.iter().map(|i| to(*i)).collect();
@@ -146,10 +154,10 @@ pub fn make(g: &Genes, finish: Finish) -> Person {
         out.shapes = bent.iter().map(|b| { let mut v: Vec<(u32, Vec3, Vec3)> = b.iter().flat_map(|(a, d, t)| copies.get(a).into_iter().flatten().map(move |r| (*r, *d, *t))).collect(); v.sort_by_key(|x| x.0); Moved { at: v.iter().map(|x| x.0).collect(), places: v.iter().map(|x| x.1).collect(), normals: v.iter().map(|x| x.2).collect() } }).collect();
         (out, who, copies)
     };
-    let body = Body { neutral: &neutral, places: &p, normals: &n, seen: &seen, flesh: &depth };
+    let body = Body { neutral: &neutral, places: &p, normals: &n, seen: &seen, flesh: &depth, stands: &relief::stands(&ring, &p, &n) };
     let dyes = hair::dye(g.hair.brown, g.hair.red);
     let mut dice = Dice(g.seed ^ 0x1A5);
-    let skin = |part: Part, side: usize, dice: &mut Dice| -> (Mesh, Maps, Vec<Strand>) {
+    let skin = |part: Part, side: usize, dice: &mut Dice| -> ((Mesh, Maps, Vec<Strand>), Vec<Long>) {
         let (mesh, _, _) = mesh(&[part]);
         let quads: Vec<Quad> = s.quads.iter().filter(|q| q.part == part).copied().collect();
         let of: Vec<[[usize; 2]; 3]> = triangles(&quads).collect();
@@ -162,23 +170,31 @@ pub fn make(g: &Genes, finish: Finish) -> Person {
             for (k, t) in corners.iter().enumerate() { for a in t { on.entry(*a).or_insert(k as u32); } }
             let dark = dyes * 0.35 + Vec3::new(0.006, 0.004, 0.003);
             for side in [1.0, -1.0] { for above in [true, false] {
-                let line: Vec<(Vec3, u32)> = rim(s, side, above).into_iter().filter_map(|i| Some((p[i as usize], *on.get(&i)?))).collect();
+                let line: Vec<(Vec3, u32)> = rim(s, side, above, true).into_iter().filter_map(|i| Some((p[i as usize], *on.get(&i)?))).collect();
                 strands.extend(eyes::lashes(&line, above, side, dark.min(Vec3::splat(0.05)), if g.sex < 0.0 { 1.12 } else { 0.92 }, dice));
             } }
         }
         // (In any order: a part of them, taken from the start, is a part of them everywhere.)
         for i in (1..strands.len()).rev() { let j = (dice.one() * (i + 1) as f32) as usize; strands.swap(i, j.min(i)); }
-        (mesh, paint(g, part, &quads, &s.uv, &body, side), strands)
+        let mut long = if g.hair.top >= hair::LONG { locks::grow(g, &ground, &is_skin, part as u64) } else { Vec::new() };
+        if finish.hair < 1.0 { let mut d = Dice(9); long.retain(|_| d.one() < finish.hair); for l in &mut long { l.wide *= finish.hair.powf(-0.5); } }
+        ((mesh, paint(g, part, &quads, &s.uv, &body, side), strands), long)
     };
-    let skins = [skin(Part::Face, finish.side, &mut dice), skin(Part::Scalp, finish.side / 2, &mut dice)];
+    let ((face, over_face), (head, over_head)) = (skin(Part::Face, finish.side, &mut dice), skin(Part::Scalp, finish.side / 2, &mut dice));
+    let (skins, locks) = ([face, head], [over_face, over_head]);
 
     // The mouth: what each point of it sees of the outside when it is open.
     let (mut inner, who, _) = mesh(&[Part::Mouth, Part::Gums, Part::Teeth]);
-    let open = posed(&[("jawOpen", 0.42), ("mouthLowerDown_L", 0.35), ("mouthLowerDown_R", 0.35), ("mouthUpperUp_L", 0.35), ("mouthUpperUp_R", 0.35)]);
-    let (tree, turned) = (Tree::new(of(&[Part::Face, Part::Scalp, Part::Mouth, Part::Gums, Part::Teeth], &open)), normals(&open, &s.quads));
     let kinds = { let mut k = vec![Matter::Lining; p.len()]; for q in &s.quads { for c in 0..4 { let w = mouth::matter(q.part, s.uv[q.uv[c] as usize]); let a = q.at[c] as usize; if (w as u8) > (k[a] as u8) { k[a] = w; } } } k };
     let in_mouth = { let mut k = vec![false; p.len()]; for q in &s.quads { if matches!(q.part, Part::Mouth | Part::Gums | Part::Teeth) { for a in q.at { k[a as usize] = true; } } } k };
-    let shows: Vec<f32> = each(p.len(), |i| if in_mouth[i] { sky(&tree, open[i], turned[i], 96, 0.09, i as f32 * 1.3).0 } else { 0.1 });
+    // (Wide open, and in a smile: what either shows is what it can show.)
+    let mut shows = vec![0.05f32; p.len()];
+    for pose in [&[("jawOpen", 0.42), ("mouthLowerDown_L", 0.35), ("mouthLowerDown_R", 0.35), ("mouthUpperUp_L", 0.35), ("mouthUpperUp_R", 0.35)][..], &[("mouthSmile_L", 0.9), ("mouthSmile_R", 0.9), ("mouthUpperUp_L", 0.45), ("mouthUpperUp_R", 0.45), ("mouthLowerDown_L", 0.45), ("mouthLowerDown_R", 0.45), ("jawOpen", 0.08)][..]] {
+        let open = posed(pose);
+        let (tree, turned) = (Tree::new(of(&[Part::Face, Part::Scalp, Part::Mouth, Part::Gums, Part::Teeth], &open)), normals(&open, &s.quads));
+        let now: Vec<f32> = each(p.len(), |i| if in_mouth[i] { sky(&tree, open[i], turned[i], 96, 0.09, i as f32 * 1.3).0 } else { 0.0 });
+        for (a, b) in shows.iter_mut().zip(now) { *a = a.max(b); }
+    }
     // Each tooth: how high each of its points is, from the gum to its edge.
     let teeth = teeth(s, &p, m.neutral.len());
     let near: Vec<f32> = { let t: Vec<Vec3> = mouth::TEETH.iter().map(|(a, b, _)| (*a..=*b).map(|i| base[i as usize]).sum::<Vec3>() / (b - a + 1) as f32).collect(); each(p.len(), |i| if kinds[i] == Matter::Gum { t.iter().map(|c| 1.0 - ((p[i] - *c).length() - 0.004) / 0.006).fold(0.0f32, f32::max).clamp(0.0, 1.0) } else { 0.0 }) };
@@ -187,8 +203,29 @@ pub fn make(g: &Genes, finish: Finish) -> Person {
         let c = match (kinds[i], teeth.get(&i)) { (Matter::Tooth, Some((up, back, own))) => mouth::tooth(g, *up, *back, *own, neutral[i]), (k, _) => mouth::soft(g, k, near[i], neutral[i]) };
         [c.x, c.y, c.z, kinds[i] as u8 as f32 + 0.02 + 0.95 * shows[i].clamp(0.0, 1.0)]
     }).collect();
+    // In the corner of each eye, by the nose: a small pink mound, wet, that the lids close around.
+    for (e, side) in [(0usize, 1.0f32), (1, -1.0)] {
+        let c = centres[e];
+        let corner = { let i = LANDMARKS[if side > 0.0 { 42 } else { 39 }] as usize; base[i] };
+        let to = (c - corner) * Vec3::new(1.0, 1.0, 0.0);
+        let at = corner + to.normalize_or(Vec3::X) * 0.0021 + Vec3::NEG_Z * 0.0022;
+        let first = inner.places.len() as u32;
+        const RINGS: u32 = 9;
+        const TURNS: u32 = 18;
+        for j in 0..=RINGS { for i in 0..TURNS {
+            let (a, b) = (i as f32 / TURNS as f32 * std::f32::consts::TAU, j as f32 / RINGS as f32 * std::f32::consts::PI);
+            let d = Vec3::new(b.sin() * a.cos(), b.cos(), b.sin() * a.sin());
+            // (It spreads towards the ball, in a fold.)
+            let spread = 1.0 + 0.9 * (d.x * side).max(0.0);
+            inner.places.push(at + d * Vec3::new(0.0024 * spread, 0.0019, 0.0021) * (1.0 + 0.10 * crate::noise::cloud(d, 0.7, g.seed as u32 + e as u32)));
+            inner.normals.push((d / Vec3::new(0.0024, 0.0019, 0.0021)).normalize());
+            inner.uv.push(Vec2::new(0.7 + 0.02 * d.x, 0.2 + 0.02 * d.y));
+            inner.colours.push([0.47, 0.215, 0.18, 0.02 + 0.95 * 0.8]);
+        } }
+        for j in 0..RINGS { for i in 0..TURNS { let (a, b) = (first + j * TURNS + i, first + j * TURNS + (i + 1) % TURNS); inner.indices.extend([a, b, a + TURNS, b, b + TURNS, a + TURNS]); } }
+    }
     let [left, right] = balls;
-    Person { genes: g.clone(), names: m.expressions.iter().map(|e| e.0.clone()).collect(), skins, mouth: inner, eyes: [(centres[0], left), (centres[1], right)] }
+    Person { genes: g.clone(), names: m.expressions.iter().map(|e| e.0.clone()).collect(), skins, locks, mouth: inner, eyes: [(centres[0], left), (centres[1], right)] }
 }
 
 /// For each point of a tooth: how high it is (0 at the gum, 1 at its edge), how far back its tooth sits, and what its tooth drew.

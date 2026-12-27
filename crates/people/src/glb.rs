@@ -2,6 +2,7 @@
 //! what an engine that knows it can do more with, under `extras.this`: hair as points with a direction, what an eye sees, what a mouth is made of.
 
 use crate::hair::Strand;
+use crate::locks::{Long, NODES};
 use crate::person::{Mesh, Moved, Person};
 use crate::speech::Play;
 use glam::Vec3;
@@ -48,6 +49,15 @@ impl File {
         let t = self.read(s.iter().flat_map(|s| s.on.to_le_bytes()).collect(), 5125, s.len(), "SCALAR");
         json!({"mode": 0, "attributes": {"POSITION": self.places(&roots), "_NORMALE": n, "_VERS": d, "_COULEUR": c, "_TRIANGLE": t}, "material": material, "extras": {"this": {"sur": on}}})
     }
+    /// Long hair: `NODES` points each, one after the other — their place, their colour and width —, and, for each of them, the triangle that holds the hair.
+    fn locks(&mut self, s: &[Long], material: usize, on: usize) -> Value {
+        let nodes: Vec<Vec3> = s.iter().flat_map(|l| l.nodes).collect();
+        // (Its colour by its square root; its width in parts of four tenths of a millimetre. It thins towards its tip.)
+        let c = self.read(s.iter().flat_map(|l| (0..NODES).flat_map(move |k| { let t = k as f32 / (NODES - 1) as f32; [l.colour.x.sqrt(), l.colour.y.sqrt(), l.colour.z.sqrt(), l.wide * (1.0 - 0.55 * t.powi(3)) / 0.0004] }).map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8)).collect(), 5121, nodes.len(), "VEC4");
+        self.reads[c]["normalized"] = json!(true);
+        let t = self.read(s.iter().flat_map(|l| l.on.to_le_bytes()).collect(), 5125, s.len(), "SCALAR");
+        json!({"mode": 0, "attributes": {"POSITION": self.places(&nodes), "_COULEUR": c}, "material": material, "extras": {"this": {"sur": on, "noeuds": NODES, "triangles": t}}})
+    }
 }
 
 /// Writes it. `plays`: what it can play, by name.
@@ -56,6 +66,7 @@ pub fn write(p: &Person, plays: &[(&str, Play)]) -> Result<Vec<u8>, String> {
     let mut f = File::default();
     let mut primitives = vec![f.mesh(&p.skins[0].0, 0), f.mesh(&p.skins[1].0, 1), f.mesh(&p.mouth, 2)];
     for (k, (_, _, s)) in p.skins.iter().enumerate() { if !s.is_empty() { primitives.push(f.hair(s, 3, k)); } }
+    for (k, l) in p.locks.iter().enumerate() { if !l.is_empty() { primitives.push(f.locks(l, 3, k)); } }
     let mut nodes = vec![json!({"name": "person", "mesh": 0, "children": [1, 2]})];
     let mut meshes = vec![json!({"primitives": primitives, "weights": vec![0.0; p.names.len()], "extras": {"targetNames": p.names}})];
     for (k, (centre, b)) in p.eyes.iter().enumerate() {
