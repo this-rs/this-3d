@@ -14,3 +14,7 @@ identity, its 53 expressions): the same shapes, in metres, rounded to a thousand
 > THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
 > PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
 > OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+`body.bin` is made by `examples/pack_body.rs` from [Momentum Human Rig](https://github.com/facebookresearch/MHR) (its mean body at the second level of detail, the first twenty of
+its ways of differing for the body and its five for the hands, its skin weights brought onto 53 joints): the same shapes, in metres, without the head. Copyright (c) Meta
+Platforms, Inc. and affiliates, licensed under the Apache License, Version 2.0: `LICENSE-Apache-2.0.txt`. The shapes were cut, rounded and re-rigged as said above.
