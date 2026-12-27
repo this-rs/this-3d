@@ -19,6 +19,7 @@ else
 fi
 if [[ "$mode" == admission ]]; then
  python3 "$fixture/prepare_scene.py" "$out/prepared"
+ python3 "$fixture/check_reconstruction.py" "$out/prepared"
  for scene in 1 2; do
   d="$out/scene-$scene"; mkdir -p "$d"
   stem="courtyard-$scene"

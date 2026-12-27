@@ -3,6 +3,19 @@ import concurrent.futures as cf, hashlib as h, json, math, pathlib as p, struct,
 from collections import Counter
 import numpy as np
 from PIL import Image
+from fractions import Fraction
+
+# Authoring math is part of the content-addressed fixture, not the renderer.
+# np.dot / np.linalg.norm dispatch to CPU-specific BLAS implementations; the
+# same orthogonal vectors can differ by a nonzero binary64 FMA residual.
+# Define the reference three-term dot as rounded product followed by two
+# correctly rounded fused steps, independently of BLAS or libm FMA availability.
+# Fraction is standard-library exact arithmetic; float rounds to binary64.
+def fma(a,b,c):
+ return float(Fraction(float(a))*Fraction(float(b))+Fraction(float(c)))
+def dot3(a,b):
+ return fma(a[2],b[2],fma(a[1],b[1],float(a[0])*float(b[0])))
+
 LOCK = p.Path(__file__).with_name('manifest.json')
 if len(sys.argv)!=2: raise SystemExit('prepare_scene.py OUTPUT')
 ROOT = p.Path(sys.argv[1]).resolve(); ROOT.mkdir(parents=True,exist_ok=True)
@@ -69,14 +82,14 @@ class Mesh:
  def __init__(self):self.p=[];self.n=[];self.uv=[];self.i=[]
  def quad(self,points,normal_hint=None,uv_scale=2):
   a,b,c,d=map(lambda x:np.asarray(x,float),points)
-  e=b-a; f=d-a; n=np.cross(e,f); n/=np.linalg.norm(n)
-  if normal_hint is not None and np.dot(n,normal_hint)<0:
-   a,b,c,d=a,d,c,b; e=b-a; f=d-a; n=np.cross(e,f);n/=np.linalg.norm(n)
-  t=e/np.linalg.norm(e); s=np.cross(n,t)
+  e=b-a; f=d-a; n=np.cross(e,f); n/=math.sqrt(dot3(n,n))
+  if normal_hint is not None and dot3(n,normal_hint)<0:
+   a,b,c,d=a,d,c,b; e=b-a; f=d-a; n=np.cross(e,f);n/=math.sqrt(dot3(n,n))
+  t=e/math.sqrt(dot3(e,e)); s=np.cross(n,t)
   begin=len(self.p)
   for z in (a,b,c,d):
    self.p.append(z.tolist()); self.n.append(n.tolist())
-   self.uv.append([float(np.dot(z-a,t)/uv_scale),float(np.dot(z-a,s)/uv_scale)])
+   self.uv.append([float(dot3(z-a,t)/uv_scale),float(dot3(z-a,s)/uv_scale)])
   self.i += [begin,begin+1,begin+2,begin,begin+2,begin+3]
  def box(self,x0,x1,y0,y1,z0,z1):
   a,b,c,d=(x0,y0,z0),(x1,y0,z0),(x1,y1,z0),(x0,y1,z0)
