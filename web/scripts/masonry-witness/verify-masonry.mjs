@@ -39,6 +39,8 @@ const groups={};for(const p of pieces){const g=groups[p.group]||{lo:[Infinity,In
 console.log(JSON.stringify({partitionPairs:pairCount,maxCapErrorM2:maxCapError,adjacentCellComparisons:comparisons,maxOverlapM2:maxOverlap,sectionAreasM2:sectionAreas,expectedM2:expected,totalStoneAreaM2:totalStoneArea,totalMortarAreaM2:totalMortarArea,disjointGroupBounds:groups},null,2));
 // The previous authored fixture used 13 wedge blocks with 0.008 rad gaps.
 // Preserve 39 center-of-stone controls in addition to the 108 seam probes.
+function boundaryRays(pieces){
+const stones=pieces.filter(p=>p.kind==='voussoir'),foundations=pieces.filter(p=>p.kind==='foundation');
 let stoneControls=0;for(let i=0;i<13;i++)for(const r of [1.33,1.415,1.50]){const a=Math.PI*(i+.5)/13;assert(zray(stones,...pt(r,a))!==null);stoneControls++}
 let cornerRays=0,cornerMutantMisses=0,sideSeamRays=0,baseRays=0;
 for(const side of [-1,1]){
@@ -55,3 +57,9 @@ for(const side of [-1,1]){
 }
 for(let k=0;k<101;k++)for(const y of [-.06,-.02]){const x=-4.234+8.468*k/100;const f=foundations.filter(p=>p.lo[2]>-4.686&&p.hi[2]<-4.3149);assert(zray(f,x,y)!==null,'open rear foundation');baseRays++;}
 console.log(JSON.stringify({stoneControls,cornerRays,cornerMutantMisses,sideSeamRays,baseRays,foundationPieces:foundations.length},null,2));
+}
+boundaryRays(pieces);
+// Independent application to the exact public cooker lattice, whose oriented
+// triangle/material multiset is separately checked by the Rust auditor.
+const grid=1/16384;const quantized=pieces.map(p=>{const tris=p.tris.map(t=>t.map(v=>v.map(x=>Math.sign(x)*Math.round(Math.abs(x)/grid)*grid))),lo=[Infinity,Infinity,Infinity],hi=[-Infinity,-Infinity,-Infinity];for(const v of tris.flat())for(let i=0;i<3;i++){lo[i]=Math.min(lo[i],v[i]);hi[i]=Math.max(hi[i],v[i]);}return {...p,tris,lo,hi};});
+console.log("QUANTIZED COOKER-LATTICE BOUNDARY RAYS");boundaryRays(quantized);

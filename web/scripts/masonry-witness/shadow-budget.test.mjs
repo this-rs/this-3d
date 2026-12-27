@@ -5,9 +5,9 @@ import {auditShadowTree,planShadowRooms,shadowTallyReport} from './shadow-budget
 const [repo,clus]=process.argv.slice(2);assert(repo&&clus);
 const frame=JSON.parse(fs.readFileSync(path.join(repo,'crates/clusters/gpu/frame.json')));
 const raw=fs.readFileSync(clus);assert.equal(raw.length%4,0);const words=new Uint32Array(raw.buffer.slice(raw.byteOffset,raw.byteOffset+raw.length));
-const tree=auditShadowTree(words);assert.deepEqual(tree,{nodes:71,clusters:6793,leafRanges:463,triangles:271316});
+const tree=auditShadowTree(words);assert.deepEqual(tree,{nodes:63,clusters:6765,leafRanges:423,triangles:277520});
 const limits={maxStorageBufferBindingSize:128*1024*1024,maxBufferSize:256*1024*1024,maxComputeWorkgroupsPerDimension:65535};
-const plan=planShadowRooms(tree,frame,limits);assert.equal(plan.viewers,120);assert.equal(plan.clusterBound,815160);assert.equal(plan.castUpperBound,6793*1024);assert.deepEqual(plan.rooms,{near:8192,pages:1024,clusters:815168,casts:1677696});assert.equal(plan.memory.castBytes,134215680);assert.equal(plan.memory.listBytes,14615552);assert.equal(plan.memory.additionalBytes,132578304);assert.equal(plan.castUpperBoundFullyReserved,false);
+const plan=planShadowRooms(tree,frame,limits);assert.equal(plan.viewers,120);assert.equal(plan.clusterBound,811800);assert.equal(plan.castUpperBound,6765*1024);assert.deepEqual(plan.rooms,{near:8192,pages:1024,clusters:811840,casts:1677696});assert.equal(plan.memory.castBytes,134215680);assert.equal(plan.memory.listBytes,14562304);assert.equal(plan.memory.additionalBytes,132525056);assert.equal(plan.castUpperBoundFullyReserved,false);
 const smaller=planShadowRooms(tree,frame,{...limits,maxStorageBufferBindingSize:64*1024*1024});assert(smaller.rooms.casts<plan.rooms.casts&&smaller.rooms.casts>=1<<17&&smaller.memory.castBytes<=64*1024*1024);assert.equal(smaller.rooms.clusters,plan.rooms.clusters);
 assert.throws(()=>planShadowRooms(tree,frame,{...limits,maxStorageBufferBindingSize:8*1024*1024}),/exceeds storage|smaller than/);
 assert.throws(()=>planShadowRooms(tree,frame,{...limits,maxComputeWorkgroupsPerDimension:1024}),/dispatch limit/);

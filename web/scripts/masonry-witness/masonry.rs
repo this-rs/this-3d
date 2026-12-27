@@ -174,101 +174,49 @@ fn joint_ring(name: String, group: &'static str, outer: &[P], inner: &[P], half:
             );
         }
     }
-    let center = [
-        inner.iter().map(|p| p[0]).sum::<f64>() / n as f64,
-        inner.iter().map(|p| p[1]).sum::<f64>() / n as f64,
-    ];
-    let mut perimeter: Vec<(f64, P, Option<usize>)> = outer
-        .iter()
-        .enumerate()
-        .map(|(i, &q)| (i as f64, q, None))
-        .collect();
-    for (i, &q) in inner.iter().enumerate() {
-        let ray = sub2(q, center);
-        let mut hit = None;
-        for e in 0..m {
-            let a = outer[e];
-            let edge = sub2(outer[(e + 1) % m], a);
-            let d = cross2(ray, edge);
-            if d.abs() < 1e-13 {
-                continue;
-            }
-            let rel = sub2(a, center);
-            let lambda = cross2(rel, edge) / d;
-            let t = cross2(rel, ray) / d;
-            if lambda > 1.0 && t >= -1e-10 && t <= 1.0 + 1e-10 {
-                let t = t.clamp(0., 1.);
-                let mut u = e as f64 + t;
-                let pt = if t < 1e-10 {
-                    u = e as f64;
-                    outer[e]
-                } else if 1. - t < 1e-10 {
-                    u = ((e + 1) % m) as f64;
-                    outer[(e + 1) % m]
-                } else {
-                    [a[0] + t * edge[0], a[1] + t * edge[1]]
-                };
-                hit = Some((u, pt, Some(i)));
-                break;
-            }
-        }
-        perimeter.push(hit.expect("inner ray misses cell"));
-    }
-    perimeter.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut boundary = Vec::<P>::new();
-    let mut map = vec![0usize; n];
-    let mut prev = -10.;
-    for (u, q, i) in perimeter {
-        let k = if (u - prev).abs() < 1e-10 {
-            boundary.len() - 1
-        } else {
-            boundary.push(q);
-            prev = u;
-            boundary.len() - 1
-        };
-        if let Some(i) = i {
-            map[i] = k;
-        }
-    }
-    let o = boundary.len();
-    assert!(map.iter().enumerate().all(|(i, &k)| k != map[(i + 1) % n]));
-    let layer = o + n;
+    // Rectangular clipped profiles have two inner vertices per side; the
+    // annular arch sectors have one per outer corner. The planar strips and
+    // corner triangles cover the same region without artificial projected
+    // subdivisions on cell boundaries. Real neighboring cuts are added later.
+    assert_eq!(m, 4);
+    assert!(n == m || n == 2 * m);
+    let layer = m + n;
     let mut p = Piece::new(name, "mortar", group, 0);
     for z in [-half, half] {
-        for &[x, y] in boundary.iter().chain(inner) {
+        for &[x, y] in outer.iter().chain(inner) {
             p.vertices.push([x, y, z]);
         }
     }
-    for i in 0..o {
-        let j = (i + 1) % o;
-        p.quad(i, j, j + layer, i + layer)
+    let mut cap = Vec::new();
+    for i in 0..m {
+        let j = (i + 1) % m;
+        p.quad(i, j, j + layer, i + layer);
+        if n == 2 * m {
+            let a = m + 2 * i;
+            let b = a + 1;
+            let before = m + (2 * i + n - 1) % n;
+            cap.extend([[i, j, b], [i, b, a], [i, a, before]]);
+        } else {
+            let a = m + i;
+            let b = m + j;
+            cap.extend([[i, j, b], [i, b, a]]);
+        }
     }
     for i in 0..n {
         let j = (i + 1) % n;
-        p.quad(o + i, o + i + layer, o + j + layer, o + j);
-        let mut poly = vec![o + i, map[i]];
-        let mut k = map[i];
-        while k != map[j] {
-            k = (k + 1) % o;
-            poly.push(k);
-            assert!(poly.len() <= o + 2);
-        }
-        poly.push(o + j);
-        for t in 1..poly.len() - 1 {
-            let [a, b, c] = [poly[0], poly[t], poly[t + 1]];
-            let va = p.vertices[a];
-            let vb = p.vertices[b];
-            let vc = p.vertices[c];
-            assert!(
-                cross2(
-                    [vb[0] - va[0], vb[1] - va[1]],
-                    [vc[0] - va[0], vc[1] - va[1]]
-                ) > 1e-12,
-                "bad ring sector"
-            );
-            p.triangles.push([a, c, b]);
-            p.triangles.push([a + layer, b + layer, c + layer]);
-        }
+        p.quad(m + i, m + i + layer, m + j + layer, m + j);
+    }
+    for [a, b, c] in cap {
+        let q = [p.vertices[a], p.vertices[b], p.vertices[c]];
+        assert!(
+            cross2(
+                [q[1][0] - q[0][0], q[1][1] - q[0][1]],
+                [q[2][0] - q[0][0], q[2][1] - q[0][1]]
+            ) > 1e-12,
+            "annular strip winding"
+        );
+        p.triangles.push([a, c, b]);
+        p.triangles.push([a + layer, b + layer, c + layer]);
     }
     let volume = p.audit().0;
     let expected = (area2(outer) - area2(inner)) * 2. * half;
@@ -755,6 +703,143 @@ fn scene() -> Vec<Piece> {
     out
 }
 // Pure orthogonal-ray oracle: independent of the mesh's nominal bounds, no images.
+// A test-only explicit cooker grid. Source geometry is never snapped to it;
+// every segment must survive the requested cooker precision.
+const GRID: f64 = 1. / 16384.;
+type Line = (usize, u64, u64);
+fn axis_edge(a: V, b: V) -> Option<(Line, f64, f64)> {
+    let axes: Vec<_> = (0..3).filter(|&i| a[i] != b[i]).collect();
+    if axes.len() != 1 {
+        return None;
+    }
+    let i = axes[0];
+    let other: Vec<_> = (0..3).filter(|&j| j != i).collect();
+    Some((
+        (i, a[other[0]].to_bits(), a[other[1]].to_bits()),
+        a[i].min(b[i]),
+        a[i].max(b[i]),
+    ))
+}
+fn canonical_export(p: &mut Piece) {
+    for v in &mut p.vertices {
+        for x in v {
+            *x = (*x as f32) as f64;
+            if *x == 0. {
+                *x = 0.;
+            }
+        }
+    }
+}
+fn area_total(p: &Piece) -> f64 {
+    p.triangles
+        .iter()
+        .map(|&[a, b, c]| {
+            let n = cross(
+                sub(p.vertices[b], p.vertices[a]),
+                sub(p.vertices[c], p.vertices[a]),
+            );
+            dot(n, n).sqrt() * 0.5
+        })
+        .sum()
+}
+fn grid_check(p: &Piece) {
+    let mut q = p.clone();
+    for v in &mut q.vertices {
+        for x in v {
+            *x = (*x / GRID).round() * GRID;
+        }
+    }
+    q.audit();
+}
+fn conform_axis(pieces: &mut [Piece]) {
+    let mut lines = BTreeMap::<Line, Vec<f64>>::new();
+    for p in &mut *pieces {
+        canonical_export(p);
+        for &[a, b, c] in &p.triangles {
+            for (u, v) in [(a, b), (b, c), (c, a)] {
+                if let Some((line, lo, hi)) = axis_edge(p.vertices[u], p.vertices[v]) {
+                    lines.entry(line).or_default().extend([lo, hi]);
+                }
+            }
+        }
+    }
+    for v in lines.values_mut() {
+        v.sort_by(f64::total_cmp);
+        v.dedup();
+    }
+    let mut inserted = 0usize;
+    for p in &mut *pieces {
+        let old_vol = p.audit().0;
+        let old_area = area_total(p);
+        let before = p.triangles.len();
+        let original = std::mem::take(&mut p.triangles);
+        let mut points = BTreeMap::<[u64; 3], usize>::new();
+        for (i, v) in p.vertices.iter().enumerate() {
+            points.insert(v.map(f64::to_bits), i);
+        }
+        for t in original {
+            let mut work = vec![t];
+            for (u, v) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                let Some((line, lo, hi)) = axis_edge(p.vertices[u], p.vertices[v]) else {
+                    continue;
+                };
+                let coords = &lines[&line];
+                let lo_i = coords.partition_point(|&x| x <= lo);
+                let hi_i = coords.partition_point(|&x| x < hi);
+                let mut last = (lo / GRID).round();
+                for &x in &coords[lo_i..hi_i] {
+                    let gx = (x / GRID).round();
+                    assert!(
+                        gx > last && gx < (hi / GRID).round(),
+                        "unrepresentable shared boundary {} {:?} {} {}",
+                        p.name,
+                        line,
+                        lo,
+                        hi
+                    );
+                    last = gx;
+                    let mut q = p.vertices[u];
+                    q[line.0] = x;
+                    let key = q.map(f64::to_bits);
+                    let w = *points.entry(key).or_insert_with(|| {
+                        let k = p.vertices.len();
+                        p.vertices.push(q);
+                        k
+                    });
+                    let mut hit = None;
+                    for (n, f) in work.iter().enumerate() {
+                        for k in 0..3 {
+                            let a = f[k];
+                            let b = f[(k + 1) % 3];
+                            let c = f[(k + 2) % 3];
+                            if let Some((l, x0, x1)) = axis_edge(p.vertices[a], p.vertices[b]) {
+                                if l == line && x0 < x && x < x1 {
+                                    assert!(hit.is_none());
+                                    hit = Some((n, a, b, c));
+                                }
+                            }
+                        }
+                    }
+                    let (n, a, b, c) = hit.expect("shared endpoint not inside original edge");
+                    work[n] = [a, w, c];
+                    work.push([w, b, c]);
+                }
+            }
+            p.triangles.extend(work);
+        }
+        let after = p.triangles.len();
+        inserted += after - before;
+        let new_vol = p.audit().0;
+        let new_area = area_total(p);
+        assert!(
+            (new_vol - old_vol).abs() < 1e-9 && (new_area - old_area).abs() < 1e-9,
+            "refinement changed shape {}",
+            p.name
+        );
+        grid_check(p);
+    }
+    eprintln!("conforming axis refinement: {inserted} added boundary triangles at grid {GRID}m");
+}
 fn ray_z<'a>(pieces: impl Iterator<Item = &'a Piece>, x: f64, y: f64) -> Option<f64> {
     let mut high: Option<f64> = None;
     for p in pieces {
@@ -775,6 +860,9 @@ fn ray_z<'a>(pieces: impl Iterator<Item = &'a Piece>, x: f64, y: f64) -> Option<
     high
 }
 fn check(pieces: &[Piece], verbose: bool) {
+    check_at_core(pieces, verbose, HALF_CORE);
+}
+fn check_at_core(pieces: &[Piece], verbose: bool, core: f64) {
     let mut min_area = f64::INFINITY;
     let mut triangles = 0usize;
     let mut counts = BTreeMap::new();
@@ -843,8 +931,8 @@ fn check(pieces: &[Piece], verbose: bool) {
     let mut flat: Vec<_> = front.iter().map(|p| (*p).clone()).collect();
     for p in &mut flat {
         for v in &mut p.vertices {
-            if v[2] > HALF_CORE {
-                v[2] = HALF_CORE
+            if v[2] > core {
+                v[2] = core
             }
         }
     }
@@ -949,11 +1037,13 @@ fn write_glb(path: &Path, pieces: &[Piece]) {
 fn main() {
     let args: Vec<_> = std::env::args().collect();
     assert!(
-        args.len() == 2 || (args.len() == 3 && args[2] == "--overlap-mutant"),
-        "usage: masonry OUTPUT.glb [--overlap-mutant]"
+        args.len() == 2
+            || (args.len() == 3
+                && ["--overlap-mutant", "--nonconforming-mutant"].contains(&args[2].as_str())),
+        "usage: masonry OUTPUT.glb [--overlap-mutant|--nonconforming-mutant]"
     );
     let mut pieces = scene();
-    if args.len() == 3 {
+    if args.get(2).map(String::as_str) == Some("--overlap-mutant") {
         // Negative fixture: shrink the first mortar cavity but leave its paired
         // stone unchanged. Both pieces remain closed; interstitial partition is false.
         let x0 = -3.8;
@@ -979,12 +1069,95 @@ fn main() {
         );
         eprintln!("NEGATIVE FIXTURE: deliberate local stone/mortar overlap");
     }
+    if args.get(2).map(String::as_str) == Some("--nonconforming-mutant") {
+        eprintln!("NEGATIVE FIXTURE: omit shared boundary refinement");
+    } else {
+        conform_axis(&mut pieces);
+    }
     check(&pieces, true);
+    if args.len() == 2 {
+        let mut q = pieces.clone();
+        for p in &mut q {
+            for v in &mut p.vertices {
+                for x in v {
+                    *x = (*x / GRID).round() * GRID;
+                }
+            }
+        }
+        println!("QUANTIZED GEOMETRY RAYS");
+        check_at_core(&q, true, (HALF_CORE / GRID).round() * GRID);
+    }
     write_glb(Path::new(&args[1]), &pieces);
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shared_boundary_subdivision_preserves_volume() {
+        let mut p = vec![
+            prism("a".into(), "mortar", "test", 0, &rect(0., 2., 0., 1.), 0.2),
+            prism(
+                "b".into(),
+                "mortar",
+                "test",
+                0,
+                &rect(0.5, 2.5, 1., 2.),
+                0.2,
+            ),
+        ];
+        for q in &mut p {
+            canonical_export(q);
+        }
+        let before: Vec<_> = p
+            .iter()
+            .map(|q| (q.audit().0, area_total(q), q.triangles.len()))
+            .collect();
+        conform_axis(&mut p);
+        for (q, (v, a, n)) in p.iter().zip(before) {
+            assert!((q.audit().0 - v).abs() < 1e-10);
+            assert!((area_total(q) - a).abs() < 1e-10);
+            assert!(q.triangles.len() > n);
+        }
+        let span = |q: &Piece| {
+            q.triangles
+                .iter()
+                .flat_map(|t| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])])
+                .filter_map(|(a, b)| {
+                    let a = q.vertices[a];
+                    let b = q.vertices[b];
+                    if a[1] == 1.
+                        && b[1] == 1.
+                        && a[2] == b[2]
+                        && a[0].min(b[0]) >= 0.5
+                        && a[0].max(b[0]) <= 2.
+                        && a[0] != b[0]
+                    {
+                        Some([a[0].min(b[0]), a[0].max(b[0])])
+                    } else {
+                        None
+                    }
+                })
+                .collect::<Vec<_>>()
+        };
+        assert!(!span(&p[0]).is_empty());
+        assert!(span(&p[0]).iter().all(|e| span(&p[1]).contains(e)));
+    }
+    #[test]
+    #[should_panic(expected = "unrepresentable shared boundary")]
+    fn subgrid_shared_boundary_refused() {
+        let mut p = vec![
+            prism("a".into(), "mortar", "test", 0, &rect(0., 2., 0., 1.), 0.2),
+            prism(
+                "b".into(),
+                "mortar",
+                "test",
+                0,
+                &rect(GRID / 4., 2.5, 1., 2.),
+                0.2,
+            ),
+        ];
+        conform_axis(&mut p);
+    }
     #[test]
     fn solid_scene() {
         check(&scene(), false)

@@ -5,11 +5,13 @@ on:
     paths:
       - '.github/workflows/masonry-witness.yml'
       - 'web/scripts/masonry-witness/**'
+      - 'crates/clusters/examples/masonry-audit.rs'
   pull_request:
     types: [opened, synchronize, reopened, labeled, unlabeled]
     paths:
       - '.github/workflows/masonry-witness.yml'
       - 'web/scripts/masonry-witness/**'
+      - 'crates/clusters/examples/masonry-audit.rs'
   workflow_dispatch:
     inputs:
       full_gpu:
@@ -60,6 +62,15 @@ jobs:
             ${{ runner.temp }}/masonry/mutant-verification.log
             ${{ runner.temp }}/masonry/stable-controls.log
             ${{ runner.temp }}/masonry/shadow-budget.log
+            ${{ runner.temp }}/masonry/replay.clus
+            ${{ runner.temp }}/masonry/replay.cook.json
+            ${{ runner.temp }}/masonry/nonconforming.glb
+            ${{ runner.temp }}/masonry/nonconforming.clus
+            ${{ runner.temp }}/masonry/nonconforming.cook.json
+            ${{ runner.temp }}/masonry/nonconforming-generate.log
+            ${{ runner.temp }}/masonry/conforming-audit.log
+            ${{ runner.temp }}/masonry/nonconforming-audit.log
+            ${{ runner.temp }}/masonry/jitter-controls.log
           retention-days: 14
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
