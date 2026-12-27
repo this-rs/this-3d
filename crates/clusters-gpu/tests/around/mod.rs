@@ -353,7 +353,7 @@ impl World {
         sum
     }
     /// What comes from beyond all things: as much, on what has nothing before it, as `above` and `below` say.
-    fn beyond(&self, way: P) -> P {
+    pub fn beyond(&self, way: P) -> P {
         [0, 1, 2].map(|k| {
             let all = (self.above[k] + self.below[k]) / std::f32::consts::TAU;
             let more = (self.above[k] - self.below[k]) * 1.5 / std::f32::consts::TAU;

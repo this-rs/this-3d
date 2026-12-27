@@ -486,7 +486,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
     whole.set(size, 36);
     floats[38] = view.near;
     whole[39] = things;
-    whole[40] = (view.fast !== false && !fresh ? 1 : 0) | (view.fine !== false ? 2 : 0) | (anew ? 8 : 0) | (view.shadow === false ? 16 : 0) | (still ? 0 : 32) | (view.cut !== true && !fresh ? 64 : 0) | (view.bounced === true ? 128 : 0) | (view.whole === true ? 256 : 0) | (view.bounced === true && view.reflections === true ? 512 : 0);
+    whole[40] = (view.fast !== false && !fresh ? 1 : 0) | (view.fine !== false ? 2 : 0) | (anew ? 8 : 0) | (view.shadow === false ? 16 : 0) | (still ? 0 : 32) | (view.cut !== true && !fresh ? 64 : 0) | (view.bounced === true ? 128 : 0) | (view.whole === true ? 256 : 0) | (view.bounced === true && view.reflections === true ? 512 : 0) | ((view.probe ?? 0) << 16);
     whole[41] = view.show ?? 0;
     whole.set(outer, 42);
     floats.set(view.sun, 44);

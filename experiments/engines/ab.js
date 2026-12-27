@@ -6,7 +6,8 @@ import {aside} from './support.js';
 
 const next = () => new Promise(requestAnimationFrame);
 // What differs between the variants is only what a view asks for: the same programs, the same things.
-export const variants = {bounced: {bounced: true}, reflected: {bounced: true, reflections: true}, alone: {}};
+export const variants = {bounced: {bounced: true}, reflected: {bounced: true, reflections: true}, half: {bounced: true, reflections: true, probe: 1},
+  unlit: {bounced: true, reflections: true, probe: 2}, untraced: {bounced: true, reflections: true, probe: 4}};
 export async function measureAB({folder, width, height, many = 100, reps = 16, frames = 90, warm = 12, only = null, shown = true, turning = false}) {
   const canvas = Object.assign(document.createElement('canvas'), {width, height});
   document.body.replaceChildren(canvas);

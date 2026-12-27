@@ -25,6 +25,8 @@ fn shine(@builtin(global_invocation_id) id: vec3<u32>) {
     } else {
       light = sky_light(way, 0.0);
     }
+  } else if ((view.flags & 131072u) != 0u) {
+    light = vec3<f32>(0.5);
   } else {
     let lump = met.w >> 8u;
     let place = bitcast<vec3<f32>>(met.xyz);

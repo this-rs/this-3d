@@ -27,7 +27,7 @@ fn glance(@builtin(global_invocation_id) id: vec3<u32>) {
   var went = vec2<u32>(0u, bitcast<u32>(-1.0));
   let pixel = min(2u * id.xy + turn_in_block(), view.size - 1u);
   let who = textureLoad(seen, pixel, 0).x;
-  if (who != 0xffffffffu) {
+  if (who != 0xffffffffu && ((view.flags & 65536u) == 0u || ((id.x + id.y + view.count) & 1u) == 0u)) {
     let it = drawn[who >> 7u];
     let matter = matters[it.matter];
     // What a picture tells of how smooth a place is, is not looked at yet.
@@ -63,7 +63,7 @@ fn glance(@builtin(global_invocation_id) id: vec3<u32>) {
       // As the clusters that it meets are told more coarsely, it begins as far over the surface as they may be off.
       let foot = foot_at(place);
       let start = place + face * foot;
-      let found = meets(start, goes, 0.25 * foot, 1e9);
+      let found = meets(start, goes, 0.25 * foot, select(1e9, 0.0, (view.flags & 262144u) != 0u));
       if (found.lump != NOBODY) {
         met = vec4<u32>(bitcast<vec3<u32>>(start + goes * found.far), (found.lump << 8u) | found.triangle);
       }

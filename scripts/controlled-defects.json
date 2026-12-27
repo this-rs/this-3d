@@ -29459,6 +29459,52 @@
    "fails": [
     "strict phase below grid coordinate precision refuses even beside a representable component"
    ]
+  },
+  {
+   "id": "reflection-that-stops-short",
+   "issue": 426,
+   "why": "The way that a mirror sends the eye ends after three metres: what stands further off, or out of sight above, is missing from the floor.",
+   "file": "crates/clusters/gpu/glance.wgsl",
+   "find": "let found = meets(start, goes, 0.25 * foot, 1e9);",
+   "replace": "let found = meets(start, goes, 0.25 * foot, 3.0);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_polished_floor_shows_what_stands_around_it"
+   ],
+   "fails": [
+    "a_polished_floor_shows_what_stands_around_it"
+   ]
+  },
+  {
+   "id": "reflection-without-the-sun",
+   "issue": 426,
+   "why": "What a mirror shows is lit by all but the sun.",
+   "file": "crates/clusters/gpu/shine.wgsl",
+   "find": "var falls = view.sunlight.rgb * sun_on(place, face, foot, rough) + lamps_on(place, face, foot, rough);",
+   "replace": "var falls = lamps_on(place, face, foot, rough);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_polished_floor_shows_what_stands_around_it"
+   ],
+   "fails": [
+    "a_polished_floor_shows_what_stands_around_it"
+   ]
   }
  ]
 }
