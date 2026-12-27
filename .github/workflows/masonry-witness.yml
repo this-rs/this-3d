@@ -59,6 +59,7 @@ jobs:
             ${{ runner.temp }}/masonry/mutant-generate.log
             ${{ runner.temp }}/masonry/mutant-verification.log
             ${{ runner.temp }}/masonry/stable-controls.log
+            ${{ runner.temp }}/masonry/shadow-budget.log
           retention-days: 14
           if-no-files-found: error
       - uses: actions/upload-artifact@v4

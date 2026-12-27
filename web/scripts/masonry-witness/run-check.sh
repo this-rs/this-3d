@@ -27,4 +27,5 @@ grep -q 'AssertionError.*west-jamb-course-00-stone-00' "$out/mutant-verification
 (cd "$root" && cargo run --release --locked -p this-3d-clusters --bin clusters -- "$out/masonry.glb" "$out/masonry.clus" --quality=90 --smooth --threads=2) > "$out/masonry.cook.json"
 [[ ! -e "$out/masonry.pics" ]] || { echo 'Unexpected pictures in the geometry-only fixture' >&2; exit 2; }
 node "$fixture/verify-cooked.mjs" "$out/masonry.glb" "$out/masonry.clus" "$out/masonry.cook.json" > "$out/render-recipe.json"
+node "$fixture/shadow-budget.test.mjs" "$root" "$out/masonry.clus" | tee "$out/shadow-budget.log"
 node "$fixture/preflight-receipt.mjs" --write "$root" "$expected" "$out"
