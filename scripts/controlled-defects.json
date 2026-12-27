@@ -29394,6 +29394,48 @@
    "fails": [
     "the_shadows_of_what_bends_are_where_no_way_leads_to_the_light"
    ]
+  },
+  {
+   "id": "scalar-normals-before-translation",
+   "issue": 6,
+   "why": "The normals are not recomputed from the rounded metric positions.",
+   "file": "web/src/scalar-surface.js",
+   "find": " recomputeGridNormals(mesh.positions,mesh.normals,mesh.indices,h);",
+   "replace": " // Reuse the grid normals after translation.",
+   "tests": [
+    "test/scalar-surface.test.mjs"
+   ],
+   "fails": [
+    "large metric origin: normals describe the rounded positions actually returned"
+   ]
+  },
+  {
+   "id": "scalar-disconnected-vertex-link",
+   "issue": 6,
+   "why": "Two pieces that touch only at a vertex are admitted as manifold.",
+   "file": "web/src/scalar-surface.js",
+   "find": "  if(seen.size!==fan.size)fail('disconnected vertex link');",
+   "replace": "  // Ignore disconnected fans at a welded vertex.",
+   "tests": [
+    "test/scalar-surface.test.mjs"
+   ],
+   "fails": [
+    "invalid grids, nonfinite data, bounds, ambiguous topology, and undeclared internal feature inputs refuse"
+   ]
+  },
+  {
+   "id": "scalar-omits-strict-crossing",
+   "issue": 6,
+   "why": "A crossing too small to represent is silently dropped beside a larger phase.",
+   "file": "web/src/scalar-surface.js",
+   "find": "maxTriangles,strictInside}));",
+   "replace": "maxTriangles}));",
+   "tests": [
+    "test/scalar-surface.test.mjs"
+   ],
+   "fails": [
+    "strict phase below grid coordinate precision refuses even beside a representable component"
+   ]
   }
  ]
 }
