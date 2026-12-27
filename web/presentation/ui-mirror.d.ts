@@ -10,10 +10,14 @@ export function createAnchorMirror(stage: HTMLElement, options: {
   /** Words for a place in the focus order, said after the name. Default `3 of 11`; an empty string says nothing. */
   position?(at: number, of: number): string;
   /**
-   * A click, a tap, or a screen reader that activates an element. The click of a pointer has a place and a `detail`
-   * of 1 or more: `ring.pointer`. That of a screen reader has neither: `ring.choose(id)`.
+   * A click, a tap, or a screen reader that activates an element.
+   * For `cause === 'pointer'`, use the coordinates with `ring.pointer`;
+   * for `'direct'`, use `ring.choose(id)`. PointerEvent.pointerType takes
+   * precedence over detail; older MouseEvent clicks use detail as a fallback.
+   * This classifies the event, not the ultimate device: assistive software
+   * may synthesize a complete pointing event.
    */
-  onChoose?(id: string, event: MouseEvent): void;
+  onChoose?(id: string, event: MouseEvent, cause: 'pointer' | 'direct'): void;
   /** Something other than the mirror moved focus there: give it to `ring.choose(id, {activate: false})`. */
   onFocus?(id: string): void;
 }): {

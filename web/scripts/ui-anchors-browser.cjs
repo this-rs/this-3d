@@ -155,6 +155,19 @@ async function main() {
     await page.mouse.up();
     state = await page.evaluate(() => window.uiAnchors.state());
     assert.deepEqual([state.log, state.focused, state.active], [beforeDrag, 'g00', 'g00']);
+    // Positive detail and coordinates are not proof of a pointing device.
+    const beforeDirect = state.log.length;
+    await page.evaluate(([id, x, y]) => document.getElementById(id).dispatchEvent(new PointerEvent('click', {bubbles: true, cancelable: true, pointerType: '', detail: 1, clientX: x, clientY: y})), ['g21', mouse.x, mouse.y]);
+    state = await page.evaluate(() => window.uiAnchors.state());
+    assert.deepEqual(state.log.slice(beforeDirect), [{type: 'focus', from: 'g00', to: 'g21', cause: 'direct'}, {type: 'activate', id: 'g21'}], 'nonpointing positive-detail event is direct by identity');
+    assert.equal(state.active, 'g21');
+    // A real browser's pen event through CDP, not physical pen hardware.
+    const beforePen = state.log.length;
+    await client.send('Input.dispatchMouseEvent', {type: 'mousePressed', x: mouse.x, y: mouse.y, button: 'left', buttons: 1, clickCount: 1, pointerType: 'pen'});
+    await client.send('Input.dispatchMouseEvent', {type: 'mouseReleased', x: mouse.x, y: mouse.y, button: 'left', buttons: 0, clickCount: 1, pointerType: 'pen'});
+    state = await page.evaluate(() => window.uiAnchors.state());
+    assert.deepEqual(state.log.slice(beforePen), [{type: 'focus', from: 'g21', to: 'g00', cause: 'pointer'}, {type: 'activate', id: 'g00'}]);
+    assert.equal(state.active, 'g00');
     assert.deepEqual(errors, []);
     console.log('UI anchors browser check: OK (' + browser.version() + '; ' + description.focusOrder.length + ' targets, ' + state.log.length + ' events)');
   } finally {

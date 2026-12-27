@@ -23,7 +23,7 @@ class Element {
 }
 function fixture(){
   const page={now:0,activeElement:null,createElement(tag){return new Element(this,tag);}}, stage=page.createElement('div'),ring=createFocusRing({wrap:false}), log=[];
-  const mirror=createAnchorMirror(stage,{label:'Board',onChoose:(id,event)=>record(event.detail>0?ring.pointer({x:event.clientX,y:event.clientY}):ring.choose(id)),onFocus:id=>record(ring.choose(id,{activate:false}))});
+  const mirror=createAnchorMirror(stage,{label:'Board',onChoose:(id,event,cause)=>record(cause==='pointer'?ring.pointer({x:event.clientX,y:event.clientY}):ring.choose(id)),onFocus:id=>record(ring.choose(id,{activate:false}))});
   function record(events){log.push(...events);mirror.update(ring.describe());}
   record(ring.update(projectAnchors([{id:'a',label:'A',position:[-.5,0,0],role:'button'},{id:'b',label:'B',position:[.5,0,0],role:'button'},{id:'status',label:'Score',position:[0,.5,0],role:'status'}],{viewProjection:[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],rect:{left:0,top:0,width:400,height:200}})));
   const at=id=>mirror.element(id), point=id=>ring.describe().focusOrder.find(a=>a.id===id);
@@ -72,4 +72,46 @@ test('keyboard and assistive direct click still select once and dispose removes 
   record(ring.apply({pressed:['ui.next']}));assert.equal(page.activeElement,at('b'));assert.equal(log.length,1);
   log.length=0;at('a').fire('click',{detail:0});assert.deepEqual(log,[direct('b','a'),{type:'activate',id:'a'}]);assert.equal(page.activeElement,at('a'));
   mirror.dispose();assert.equal(stage.listeners.size,0);
+});
+
+test('Gecko accessibility action with positive detail and coordinates is direct',()=>{
+  const {log,at,point,page}=fixture(),b=at('b'),p=point('b');
+  primaryDefault(b,'mousedown',{detail:1,buttons:0,mozInputSource:0});
+  b.fire('mouseup',{detail:1,buttons:0,mozInputSource:0});
+  b.fire('click',{detail:1,pointerType:'',pointerId:0,buttons:0,mozInputSource:0,clientX:p.x,clientY:p.y});
+  assert.deepEqual(log,[direct('a','b'),{type:'activate',id:'b'}]);assert.equal(page.activeElement,b);
+});
+test('nonpointing click chooses its named target, even with misleading coordinates',()=>{
+  const {log,at,point}=fixture(),p=point('a');
+  at('b').fire('click',{detail:1,pointerType:'',clientX:p.x,clientY:p.y});
+  assert.deepEqual(log,[direct('a','b'),{type:'activate',id:'b'}]);
+});
+test('pointing mouse, touch and pen use geometry, with or without click count',()=>{
+  for(const pointerType of ['mouse','touch','pen'])for(const detail of [0,1]){
+    const {log,at,point}=fixture(),p=point('b');
+    at('b').fire('click',{pointerType,detail,clientX:p.x,clientY:p.y});
+    assert.deepEqual(log,choice('a','b'),pointerType+' '+detail);
+  }
+});
+test('legacy MouseEvent fallback keeps both the geometric and direct choices',()=>{
+  const {log,at,point}=fixture(),b=at('b'),p=point('b');
+  b.fire('click',{detail:1,clientX:p.x,clientY:p.y});assert.deepEqual(log,choice('a','b'));
+  log.length=0;at('a').fire('click',{detail:0,clientX:p.x,clientY:p.y});
+  assert.deepEqual(log,[direct('b','a'),{type:'activate',id:'a'}]);
+});
+test('Blink accessibility focus first, then synthesized pointing click, activates once',()=>{
+  const {log,at,point}=fixture(),b=at('b'),p=point('b');
+  b.focus();
+  b.fire('pointerdown',{detail:0,pointerType:'mouse',buttons:1});b.fire('pointerup',{detail:0,pointerType:'mouse',buttons:0});
+  b.fire('click',{detail:1,pointerType:'mouse',buttons:1,clientX:p.x,clientY:p.y});
+  assert.deepEqual(log,[direct('a','b'),{type:'activate',id:'b'}]);
+});
+
+test('two-argument callbacks still receive the original id and event',()=>{
+  const {stage,ring,mirror}=fixture();mirror.dispose();
+  const calls=[];
+  const old=createAnchorMirror(stage,{label:'Board',onChoose(id,event){calls.push([id,event]);}});
+  old.update(ring.describe());const event=old.element('b').fire('click',{detail:0});
+  assert.equal(calls.length,1);assert.equal(calls[0][0],'b');assert.equal(calls[0][1],event);
+  old.dispose();
 });

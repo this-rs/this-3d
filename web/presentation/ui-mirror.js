@@ -5,9 +5,10 @@ const TAGS={button:'button',link:'a',checkbox:'input',status:'span',label:'span'
 
 /**
  * `stage` is the element of the drawing area. `label` names it. `position`
- * makes the words for a place in the order, or nothing. `onChoose(id, event)`
- * is called for a click, a tap or a screen reader that activates an element,
- * and `onFocus(id)` when something other than this mirror moved focus to one.
+ * makes the words for a place in the order, or nothing. `onChoose(id, event, cause)`
+ * is called for a click, a tap or a screen reader that activates an element.
+ * `cause` is 'pointer' for a pointing event and 'direct' otherwise.
+ * `onFocus(id)` is called when something other than this mirror moved focus to one.
  */
 export function createAnchorMirror(stage,{label,position=(at,of)=>`${at} of ${of}`,onChoose,onFocus}={}){
   if(typeof stage?.append!=='function'||typeof label!=='string'||!label.trim())throw new TypeError('A mirror needs its stage and a name for it');
@@ -31,7 +32,12 @@ export function createAnchorMirror(stage,{label,position=(at,of)=>`${at} of ${of
     if(id!==undefined){
       // The box is ticked when its anchor says so, and a link leads nowhere by itself.
       event.preventDefault();
-      onChoose?.(id,event);
+      // PointerEvent clicks name their pointing device; with no device identified,
+      // choose the target by identity rather than infer one from coordinates.
+      // Some AT clicks have detail 1 and coordinates (Gecko), so count alone
+      // is only a fallback for older MouseEvent clicks without pointerType.
+      const cause=typeof event.pointerType==='string'?(event.pointerType===''?'direct':'pointer'):(event.detail>0?'pointer':'direct');
+      onChoose?.(id,event,cause);
     }
     // Beside the targets, or on one that was refused, the browser has taken the focus away.
     settle();

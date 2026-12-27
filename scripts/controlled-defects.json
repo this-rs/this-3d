@@ -8496,14 +8496,29 @@
    "issue": 315,
    "why": "A click without a pointer, which is how a screen reader activates, is dropped.",
    "file": "web/presentation/ui-mirror.js",
-   "find": "      onChoose?.(id,event);",
-   "replace": "      if(event.detail)onChoose?.(id,event);",
+   "find": "      onChoose?.(id,event,cause);",
+   "replace": "      if(event.detail)onChoose?.(id,event,cause);",
    "command": [
     "node",
     "scripts/ui-anchors-browser.cjs"
    ],
    "fails": [
     "stops"
+   ]
+  },
+  {
+   "id": "mirror-activation-detail-only",
+   "issue": 315,
+   "why": "A non-pointing PointerEvent with positive detail chooses by geometry instead of its named target.",
+   "file": "web/presentation/ui-mirror.js",
+   "find": "const cause=typeof event.pointerType==='string'?(event.pointerType===''?'direct':'pointer'):(event.detail>0?'pointer':'direct');",
+   "replace": "const cause=event.detail>0?'pointer':'direct';",
+   "command": [
+    "node",
+    "scripts/ui-anchors-browser.cjs"
+   ],
+   "fails": [
+    "nonpointing positive-detail event is direct by identity"
    ]
   },
   {
