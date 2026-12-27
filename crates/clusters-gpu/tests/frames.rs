@@ -5183,3 +5183,142 @@ fn what_a_glowing_panel_throws_on_a_wall_is_what_the_tracer_says() {
     // The tracer lights the wall by the whole of its matter, which has a little shine besides what is dull.
     assert!((rays / counted - 1.).abs() < 0.08 && rays_off < 0.1 * counted);
 }
+
+/// A polished floor with things on it, one of which hangs above all that the eye sees.
+fn polished() -> Vec<Part> {
+    vec![
+        stood([0., -0.1, 0.], [8., 0.1, 8.], 0., [0.8, 0.8, 0.8]),
+        stood([-1.3, 0.5, -1.2], [0.5, 0.5, 0.5], 0.4, [0.7, 0.06, 0.05]),
+        stood([1., 4., -3.], [0.8, 0.8, 0.1], 0., [0.08, 0.6, 0.12]),
+        stood([1.6, 0.9, -1.8], [0.15, 0.9, 0.15], 0., [0.8, 0.6, 0.1]),
+        stood([-3.5, 1.2, -3.5], [2., 1.2, 0.1], 0.5, [0.1, 0.2, 0.7]),
+    ]
+}
+
+#[test]
+fn a_polished_floor_shows_what_stands_around_it() {
+    const SIZE: [u32; 2] = [960, 540];
+    // Those of the part that hangs above.
+    const ABOVE: usize = 2;
+    let parts = polished();
+    let files: Vec<Vec<u32>> = parts.iter().map(|part| cooked_on(&part.0, 0.002)).collect();
+    let files: Vec<&[u32]> = files.iter().map(Vec::as_slice).collect();
+    let rooms = Rooms {
+        near: 1 << 12,
+        ..Rooms::default()
+    };
+    let (eye, at) = ([0., 1.6, 4.], [0., 0.2, -1.]);
+    let mut world = World::new(&parts);
+    let mut drawn = Vec::new();
+    let mut view = None;
+    for reflections in [false, true] {
+        let Some(mut stage) = Stage::new(&files, SIZE, rooms) else {
+            return;
+        };
+        let matters: Vec<Matter> = (parts.iter().enumerate())
+            .map(|(k, part)| Matter {
+                base_color: part.3,
+                roughness: if k == 0 { 0. } else { 0.9 },
+                metallic: if k == 0 { 1. } else { 0. },
+                ..Matter::default()
+            })
+            .collect();
+        stage.drawing.make(&stage.device, &stage.queue, &matters);
+        let things: Vec<Thing> = (world.rows.iter().enumerate())
+            .map(|(k, rows)| Thing {
+                surface: k as u32,
+                rows: *rows,
+                before: None,
+                scale: 1.,
+                matter: k as u32,
+                bones: None,
+            })
+            .collect();
+        stage.drawing.stand(&stage.device, &stage.queue, &things);
+        let own = View {
+            bounced: true,
+            reflections,
+            shadow: true,
+            steady: true,
+            ..stage.view(eye, at)
+        };
+        let mut last = stage.whole(own);
+        for _ in 0..63 {
+            last = stage.whole(own);
+        }
+        drawn.push(last);
+        view = Some(own);
+    }
+    let view = view.expect("a view");
+    world.lit_by(&view);
+    // What each tried pixel of the floor should show: what a ray meets that leaves it as a mirror would send the eye, lit as the reference
+    // of the light that goes on lights it, or what is beyond all things.
+    let mut dice = Dice(7);
+    let [mut all, mut above] = [(0, 0., 0, 0.); 2];
+    let wide = SIZE[0] as usize;
+    for y in (2..SIZE[1] as usize).step_by(5) {
+        for x in (2..wide).step_by(5) {
+            let pixel = y * wide + x;
+            if drawn[1].who[pixel].is_none_or(|who| who[0] != 0) {
+                continue;
+            }
+            let to = place_of(&view, SIZE, pixel, view.near);
+            let way = unit([0, 1, 2].map(|k| to[k] - eye[k]));
+            let Some((far, across, _)) = world.ways.first(eye, way, 0.) else {
+                continue;
+            };
+            let back = [0, 1, 2].map(|k| way[k] - 2. * dot(way, across) * across[k]);
+            // Where it would send the eye into the sun, the sun itself is what is seen.
+            if dot(back, world.sun) > 0.99 {
+                continue;
+            }
+            let from = [0, 1, 2].map(|k| eye[k] + far * way[k] + 1e-3 * across[k]);
+            let met = world.ways.first(from, back, 0.);
+            let light = match met {
+                None => world.beyond(back),
+                Some((far, face, which)) => {
+                    let place = [0, 1, 2].map(|k| from[k] + far * back[k]);
+                    let straight = world.straight(place, face);
+                    let (around, _) = world.around(place, face, 256, &mut dice);
+                    [0, 1, 2].map(|k| {
+                        world.colours[which][k] * (straight[k] + around[k]) / std::f32::consts::PI
+                    })
+                }
+            };
+            // What a metal sends back of it, by how flat it is looked at.
+            let grazing = (1. + dot(way, across)).max(0.).powi(5);
+            let expected = [0, 1, 2].map(|k| {
+                let colour = parts[0].3[k];
+                shown((light[k] * (colour + (1. - colour) * grazing)).min(1.))
+            });
+            let worst = |own: &Drawn| {
+                (0..3)
+                    .map(|k| (f32::from(own.colour[pixel][k]) - expected[k]).abs())
+                    .fold(0., f32::max)
+            };
+            let [without, with] = [worst(&drawn[0]), worst(&drawn[1])];
+            let hangs = met.is_some_and(|(_, _, which)| (12 * ABOVE..12 * (ABOVE + 1)).contains(&which));
+            for (sum, counts) in [(&mut all, true), (&mut above, hangs)] {
+                if counts {
+                    sum.0 += 1;
+                    sum.1 += with;
+                    sum.2 += usize::from(with <= 24.);
+                    sum.3 += without;
+                }
+            }
+        }
+    }
+    for (name, (many, sum, close, without)) in [("floor", all), ("what hangs above", above)] {
+        let many_ = many as f32;
+        println!(
+            "{name}: {many} pixels, {:.1} of 255 off on the average, {:.1} % within 24; without reflections {:.1}",
+            sum / many_,
+            100. * close as f32 / many_,
+            without / many_
+        );
+        assert!(many > 100, "{name}: {many} pixels are too few to say anything");
+        assert!(sum / many_ <= 8., "{name}: {} of 255 off", sum / many_);
+        assert!(close * 100 >= many * 95, "{name}: {close} of {many} are close");
+        assert!(without > 2. * sum, "{name}: reflections make little difference");
+    }
+}
