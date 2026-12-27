@@ -26,7 +26,7 @@ jobs:
         run: |
           cd branch
           cargo run --release --locked --quiet -p this-3d-clusters --example plots -- experiments/engines/plots
-          python3 -I ../probe/jumps.py
+          python3 -I ../probe/jumps.py && node web/scripts/virtual-geometry-frame.mjs
           cd experiments/engines
           npm ci --ignore-scripts
           for turn in 1 2; do
