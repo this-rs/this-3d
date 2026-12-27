@@ -482,16 +482,13 @@ fn colour(g: &Genes, p: Vec2, at: &Point, z: &Place) -> Vec3 {
     let mut m = g.melanin;
     let deep = 0.25 + g.melanin;
     m += deep
-        * (0.05 * (sun - 0.5) + 0.075 * z.hollow + 0.05 * z.lid + 0.04 * z.forehead
+        * (0.05 * (sun - 0.5) + 0.15 * z.hollow + 0.05 * z.lid + 0.04 * z.forehead
             - 0.045 * z.cheek * (1.0 - z.beard)
             - 0.05 * z.neck);
-    m += 0.028
-        * deep
-        * (cloud(q, 0.009, own + 1)
-            + 0.9 * cloud(q, 0.0034, own + 2)
-            + 1.1 * cloud(q, 0.0013, own + 3)
-            + 1.0 * cloud(q, 0.000_55, own + 5)
-            + 1.4 * cloud(q, 0.03, own + 4));
+    // What a real skin was measured to vary by, at each scale: in pigment, in blood, and in how light it is. (`matched`)
+    let [dm, db, dw] = crate::matched::varies(q, z.cheek.max(z.nose).max(0.6 * z.chin), own);
+    // (The pigment follows how much of it there is; it is a dark skin that has the most to lose or gain.)
+    m += dm * (deep / 0.31).min(2.2) + 0.04 * deep * cloud(q, 0.03, own + 4);
     let freckles =
         g.freckles * fair * sun * lisse(0.25, 0.9, z.cheek.max(z.nose).max(0.5 * z.forehead) + 0.2);
     m += 0.5
@@ -529,11 +526,7 @@ fn colour(g: &Genes, p: Vec2, at: &Point, z: &Place) -> Vec3 {
         - 0.25 * z.forehead
         - 0.2 * z.neck
         - 0.25 * z.beard;
-    b += 0.2 * cloud(q, 0.0065, own + 50)
-        + 0.24 * cloud(q, 0.0022, own + 51)
-        + 0.22 * cloud(q, 0.018, own + 52)
-        + 0.24 * cloud(q, 0.000_9, own + 53)
-        + 0.14 * cloud(q, 0.000_45, own + 54);
+    b += db + 0.3 * cloud(q, 0.018, own + 52);
     b +=
         0.8 * spots(
             q,
@@ -564,6 +557,16 @@ fn colour(g: &Genes, p: Vec2, at: &Point, z: &Place) -> Vec3 {
     b -= (0.32 + 0.3 * z.ear) * ridge * (1.0 - z.lips);
     m -= 0.02 * ridge * (0.4 + g.melanin) * (1.0 - z.lips);
     let mut c = tone(m.clamp(0.0, 1.0), b);
+    // How light it is, from one part of a face to another: a forehead is lighter than its temples, the hollow under an eye darker. (The means of the same skin, zone by zone.)
+    c *= (dw + 0.08 * z.forehead
+        - 0.09 * z.hollow
+        - 0.10
+            * lisse(5.2, 7.2, q.x.abs() * 100.0)
+            * lisse(-1.0, 2.0, q.y * 100.0)
+            * (1.0 - z.ear)
+        - 0.07 * z.neck
+        + 0.03 * z.cheek)
+        .exp();
     // Under thin skin, the veins: blue, and faint.
     let vein = {
         let (a, d, _) = cells(

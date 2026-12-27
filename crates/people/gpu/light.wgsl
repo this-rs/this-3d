@@ -49,7 +49,7 @@ fn living_hair_deep(base: vec3f, t: vec3f, n: vec3f, v: vec3f, l: vec3f, open: f
   let lp = l - t * sl; let vp = v - t * sv;
   let cp = dot(lp, vp) * inverseSqrt(max(dot(lp, lp) * dot(vp, vp), 1e-6)); let half = sqrt(clamp(0.5 + 0.5 * cp, 0.0, 1.0));
   // (No two hairs have their scales tilted alike: a head of hair glitters, it does not shine like a sheet.)
-  let tilt = 0.055 + 0.13 * (fract(living_luminance(base) * 4177.0) - 0.5); let wide = 0.075; let sum = sl + sv;
+  let tilt = 0.055 + 0.04 * (fract(living_luminance(base) * 4177.0) - 0.5); let wide = 0.075; let sum = sl + sv;
   let colour = max(base * 1.6, vec3f(0.004));
   let f0 = 0.0465; let edge = 1.0 - sqrt(clamp(0.5 + 0.5 * vl, 0.0, 1.0));
   // Off its scales.

@@ -44,6 +44,8 @@ pub mod limbs;
 #[cfg(feature = "make")]
 pub mod locks;
 #[cfg(feature = "make")]
+pub mod matched;
+#[cfg(feature = "make")]
 pub mod model;
 #[cfg(feature = "make")]
 pub mod mood;
