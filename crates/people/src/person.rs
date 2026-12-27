@@ -781,7 +781,7 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
             base[i]
         };
         let to = (c - corner) * Vec3::new(1.0, 1.0, 0.0);
-        let at = corner + to.normalize_or(Vec3::X) * 0.0021 + Vec3::NEG_Z * 0.0022;
+        let at = corner + to.normalize_or(Vec3::X) * 0.0036 + Vec3::NEG_Z * 0.0026;
         let first = inner.places.len() as u32;
         const RINGS: u32 = 9;
         const TURNS: u32 = 18;

@@ -526,7 +526,7 @@ pub(crate) fn sheet() -> RgbaImage {
             let starts = if tuft { 0.0 } else { 0.07 * d.one() };
             let (wave, phase, half) = (
                 d.within(0.0, 0.03),
-                d.within(0.0, 6.28),
+                d.within(0.0, std::f32::consts::TAU),
                 if tuft {
                     d.within(1.6, 2.6)
                 } else {

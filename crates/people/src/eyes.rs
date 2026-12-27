@@ -125,7 +125,7 @@ impl Ball {
             [to.x, to.y, to.z, v]
         });
         // (A point hidden under a lid sees nothing, and its black would run over what shows of its triangles: it takes the word of the others.)
-        for _ in 0..3 {
+        for _ in 0..12 {
             let mut s = vec![[0.0f32; 5]; self.seen.len()];
             for t in self.indices.chunks_exact(3) {
                 for k in 0..3 {
@@ -188,7 +188,7 @@ pub fn lashes(
         })
         .collect();
     let length = whole[whole.len() - 1];
-    for _ in 0..if above { 230 } else { 75 } {
+    for _ in 0..if above { 150 } else { 60 } {
         let t = 0.09 + 0.87 * dice.one();
         let k = whole
             .iter()
@@ -207,7 +207,7 @@ pub fn lashes(
         let leaves = Vec3::new(apart * 0.7, if above { 0.42 } else { -0.45 }, 1.0).normalize();
         let ends = Vec3::new(apart, if above { 1.6 } else { -0.7 }, 0.7).normalize();
         let normal = (leaves - ends * leaves.dot(ends)).normalize_or(Vec3::Y);
-        let far = if above { 0.0088 } else { 0.0044 } * long;
+        let far = if above { 0.0078 } else { 0.0040 } * long;
         v.push(Strand {
             root,
             normal,
