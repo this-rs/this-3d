@@ -5,7 +5,7 @@
  */
 
 /** What is asked of a `GPUDevice`, for those who have no types of WebGPU. */
-export interface Device {createBuffer: unknown; createTexture: unknown; createShaderModule: unknown; createCommandEncoder: unknown; queue: object}
+export interface Device {readonly limits: {readonly maxStorageBufferBindingSize: number; readonly maxBufferSize: number}; createBuffer: unknown; createTexture: unknown; createShaderModule: unknown; createCommandEncoder: unknown; queue: object}
 /** The same of a `GPUCommandEncoder`. */
 export interface Encoder {beginRenderPass: unknown; beginComputePass: unknown; copyBufferToBuffer: unknown}
 export type Triple = readonly [number, number, number];
