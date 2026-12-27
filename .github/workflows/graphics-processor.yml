@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: 'unused'
+        description: 'the runner'
         default: ''
 permissions:
   contents: read
@@ -19,8 +19,5 @@ jobs:
       - run: npm ci --ignore-scripts
         working-directory: web
       - run: cargo run --release --locked --quiet -p this-3d-clusters --example field -- web/examples/billion/field
-      - name: What each part of the last pass costs
-        run: cd web && node scripts/steady-probe.mjs
-      - name: What the browser does while it stalls
-        if: always()
-        run: cd web && node scripts/stall-probe.mjs
+      - name: What the first frames of another place cost
+        run: cd web && for turn in 1 2; do echo "=== $turn"; node scripts/cut-probe.mjs; done
