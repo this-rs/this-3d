@@ -215,7 +215,7 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
         ((mesh, paint(g, part, &quads, &s.uv, &body, side), strands), long)
     };
     let ((face, over_face), (head, over_head)) = (skin(Part::Face, finish.side, &mut dice), skin(Part::Scalp, finish.side / 2, &mut dice));
-    let (mut skins, locks) = ([face, head], [over_face, over_head]);
+    let (skins, locks) = ([face, head], [over_face, over_head]);
 
     // The mouth: what each point of it sees of the outside when it is open.
     let (mut inner, who, _) = mesh(&[Part::Mouth, Part::Gums, Part::Teeth]);
@@ -271,7 +271,6 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
         let stand = Stand::new(g, &p, &neutral, &skin, top, joints);
         dress(g, wears, &stand, (&p, &skin), [finish.side.min(4096), (finish.side / 2).clamp(512, 2048)])
     });
-    if let Some(d) = &dressed { for (m, _, _) in &mut skins { let low: Vec<usize> = (0..m.places.len()).filter(|i| m.places[*i].y < -0.09).collect(); let gone = d.hides(&low.iter().map(|i| m.places[*i]).collect::<Vec<_>>(), &low.iter().map(|i| m.normals[*i]).collect::<Vec<_>>()); let mut hid = vec![false; m.places.len()]; for (i, g) in low.iter().zip(gone) { hid[*i] = g; } for t in m.indices.chunks_exact_mut(3) { if t.iter().all(|i| hid[*i as usize]) { t.fill(t[0]); } } } }
     Person { genes: g.clone(), names: m.expressions.iter().map(|e| e.0.clone()).collect(), skins, locks, mouth: inner, eyes: [(centres[0], left), (centres[1], right)], joints, body: dressed }
 }
 

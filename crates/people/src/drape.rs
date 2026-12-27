@@ -32,7 +32,7 @@ impl Field {
     pub fn new(solids: &[(&[Vec3], &[[u32; 3]])], cell: f32, reach: f32, low: Vec3, high: Vec3) -> Self {
         let from = low - Vec3::splat(cell);
         let size = ((high - from) / cell).ceil().as_ivec3() + 2;
-        let all: Vec<[Vec3; 3]> = solids.iter().flat_map(|(p, t)| t.iter().map(|t| t.map(|i| p[i as usize]))).filter(|[a, b, c]| (a.max(*b).max(*c) - low).min_element() > -cell && (high - a.min(*b).min(*c)).min_element() > -cell).collect();
+        let all: Vec<[Vec3; 3]> = solids.iter().flat_map(|(p, t)| t.iter().map(|t| t.map(|i| p[i as usize]))).filter(|[a, b, c]| { let (most, least) = (a.max(*b).max(*c) - low, high - a.min(*b).min(*c)); most.y > -cell && most.z > -cell && least.y > -cell && least.z > -cell }).collect();
         let (nx, ny, nz) = (size.x as usize, size.y as usize, size.z as usize);
         let at = |x: i32, y: i32, z: i32| (x as usize) + nx * ((y as usize) + ny * z as usize);
         let place = |x: i32, y: i32, z: i32| from + Vec3::new(x as f32, y as f32, z as f32) * cell;
@@ -227,8 +227,10 @@ impl Drape {
         }
     }
 
+    /// How much it grips what it lies on, from now on.
+    pub fn grips(&mut self, grip: f32) { self.stuff.grip = grip; }
     /// The box it is in, and what it may reach soon.
-    pub fn around(&self) -> (Vec3, Vec3) { let (a, b) = self.cloth.places.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(*p), b.max(*p))); (a - 0.07, b + 0.07) }
+    pub fn around(&self) -> (Vec3, Vec3) { let (a, b) = self.cloth.places.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(*p), b.max(*p))); (a - 0.25, b + 0.25) }
     /// Its folds of now become its own, for this part: it goes back to them.
     pub fn keep(&mut self, part: f32) {
         let p = &self.cloth.places;
@@ -264,6 +266,14 @@ mod tests {
         let (p, t) = ball(0.1);
         let f = Field::new(&[(&p, &t)], 0.01, 0.05, Vec3::splat(-0.17), Vec3::splat(0.17));
         for (q, d) in [(Vec3::new(0.12, 0.0, 0.0), 0.02), (Vec3::new(0.0, 0.08, 0.0), -0.02), (Vec3::new(0.0, 0.0, -0.1), 0.0), (Vec3::new(0.06, 0.06, 0.06), 0.0039)] { let (e, n) = f.at(q); assert!((e - d).abs() < 0.002, "{q}: {e} against {d}"); assert!(n.dot(q.normalize()) > 0.97, "{q}: {n}"); }
+    }
+
+    #[test]
+    fn a_field_cut_through_a_solid_still_knows_its_inside() {
+        // A ball that the box of the field holds only a part of: what is inside it is inside, on either side of the cut.
+        let (p, t) = ball(0.1);
+        let f = Field::new(&[(&p, &t)], 0.01, 0.05, Vec3::new(0.02, -0.05, -0.05), Vec3::new(0.2, 0.05, 0.05));
+        assert!(f.at(Vec3::new(0.06, 0.0, 0.0)).0 < -0.02 && f.at(Vec3::new(0.14, 0.0, 0.0)).0 > 0.02);
     }
 
     #[test]

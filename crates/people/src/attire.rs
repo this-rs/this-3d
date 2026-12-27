@@ -16,7 +16,7 @@ use std::collections::HashMap;
 /// The tops, the trousers and the shoes there are, by name.
 pub const TOPS: [(&str, Top, Weave); 4] = [
     ("t-shirt", Top { ease: 0.13, below: 0.105, sleeve: 0.40, wide: 0.045 }, Weave::Jersey), ("loose t-shirt", Top { ease: 0.22, below: 0.13, sleeve: 0.48, wide: 0.10 }, Weave::Jersey),
-    ("long sleeves", Top { ease: 0.11, below: 0.10, sleeve: 0.985, wide: 0.030 }, Weave::Jersey), ("sweater", Top { ease: 0.18, below: 0.08, sleeve: 1.02, wide: 0.075 }, Weave::Wool),
+    ("long sleeves", Top { ease: 0.11, below: 0.10, sleeve: 0.95, wide: 0.030 }, Weave::Jersey), ("sweater", Top { ease: 0.18, below: 0.08, sleeve: 0.965, wide: 0.075 }, Weave::Wool),
 ];
 pub const BOTTOMS: [(&str, Trousers, Weave); 4] = [
     ("jeans", Trousers { ease: 0.055, end: 0.415, above: 0.034 }, Weave::Denim), ("loose jeans", Trousers { ease: 0.12, end: 0.475, above: 0.030 }, Weave::Denim),
@@ -51,18 +51,6 @@ pub struct Dressed { pub skin: (Mesh, Vec<Follows>, Maps), pub worn: Vec<Worn>, 
 /// Which points of `p` something hides whichever way one looks at them: rays along the normal and aslant all meet it.
 fn hidden(over: &Tree, p: &[Vec3], n: &[Vec3], far: f32) -> Vec<bool> {
     each(p.len(), |i| { let (p, n) = (p[i], n[i]); let t = n.any_orthonormal_vector(); let b = n.cross(t); [(Vec3::ZERO, 0.0), (t, 0.9), (-t, 0.9), (b, 0.9), (-b, 0.9), (t + b, 1.6), (t - b, 1.6), (b - t, 1.6), (-t - b, 1.6), (Vec3::Y, 1.2)].iter().all(|(a, k)| over.hit(p + n * 0.000_4, (n + *a * *k).normalize_or(n), far).is_some()) })
-}
-impl Dressed {
-    /// Which of these points of a skin its clothes hide.
-    pub fn hides(&self, p: &[Vec3], n: &[Vec3]) -> Vec<bool> {
-        let cloth: Vec<&Worn> = self.worn.iter().filter(|w| w.maps.is_some()).collect();
-        let tree = Tree::new(cloth.iter().flat_map(|w| w.mesh.indices.chunks_exact(3).map(|t| [t[0], t[1], t[2]].map(|i| w.mesh.places[i as usize]))).collect());
-        let mut gone = hidden(&tree, p, n, 0.10);
-        let deep: Vec<Vec3> = cloth.iter().flat_map(|w| w.mesh.places.iter().zip(&w.deep).filter(|(_, d)| **d).map(|(p, _)| *p)).collect();
-        let near = each(p.len(), |i| !gone[i] && deep.iter().any(|q| q.distance_squared(p[i]) < 0.011 * 0.011));
-        for (g, n) in gone.iter_mut().zip(near) { *g |= n; }
-        gone
-    }
 }
 fn triangles(p: &[Vec3], t: &[[u32; 3]]) -> Vec<[Vec3; 3]> { t.iter().map(|t| t.map(|i| p[i as usize])).collect() }
 
@@ -123,7 +111,7 @@ pub fn dress(g: &Genes, wears: &Attire, s: &Stand, skin: (&[Vec3], &[[u32; 3]]),
         let thread = match weave { Weave::Denim if colour.max_element() > 0.03 => Vec3::new(0.42, 0.235, 0.085), _ => *colour * 1.25 + Vec3::splat(0.006) };
         let worn_by = match weave { Weave::Denim => dice.within(0.35, 0.95), _ => dice.within(0.1, 0.35) };
         let maps = fabric::dye(&mesh, &own, &sewn, &seen, &faded, Dye { colour: *colour, thread, weave: *weave, worn: worn_by, seed: (g.seed as u32).wrapping_mul(131).wrapping_add(k as u32 * 1000) & 0xffff }, sides[1]);
-        worn.push(Worn { name: if c.name == "top" { TOPS[wears.top.0].0 } else { BOTTOMS[wears.bottom.0].0 }, mesh, follows, maps: Some(maps), weave: *weave, deep: sewn.iter().map(|s| s.hem.0 > 0.03 && c.lines.iter().filter(|l| l.0 == 4).count() * usize::from(s.seam.0 < 0.012 && s.at.y > -0.10) == 0).collect() });
+        worn.push(Worn { name: if c.name == "top" { TOPS[wears.top.0].0 } else { BOTTOMS[wears.bottom.0].0 }, mesh, follows, maps: Some(maps), weave: *weave });
     }
     worn.push(shod(&shoes, wears, &all, reach));
 
@@ -154,5 +142,5 @@ fn shod(h: &Shoes, wears: &Attire, all: &Tree, reach: f32) -> Worn {
     // (Dust gathers low.)
     let floor = h.places.iter().map(|p| p.y).fold(f32::MAX, f32::min);
     let colours = h.places.iter().zip(&h.parts).zip(&seen).map(|((p, part), v)| { let (c, w) = colour(*part); let dirt = 0.30 * lisse(0.022, 0.0, p.y - floor) + 0.10 * lisse(0.05, 0.02, p.y - floor); let c = c.lerp(Vec3::new(0.16, 0.135, 0.105), dirt * (0.7 + 0.5 * crate::noise::cloud(*p, 0.012, 3))); [c.x, c.y, c.z, w as u8 as f32 + 0.02 + 0.95 * v.clamp(0.0, 1.0)] }).collect();
-    Worn { name: SHOES[wears.shoes.0].0, mesh: Mesh { places: h.places.clone(), normals: h.normals.clone(), uv: h.uv.clone(), colours, indices: h.triangles.iter().flatten().copied().collect(), ..Mesh::default() }, follows: h.follows.clone(), maps: None, weave: Weave::Leather, deep: Vec::new() }
+    Worn { name: SHOES[wears.shoes.0].0, mesh: Mesh { places: h.places.clone(), normals: h.normals.clone(), uv: h.uv.clone(), colours, indices: h.triangles.iter().flatten().copied().collect(), ..Mesh::default() }, follows: h.follows.clone(), maps: None, weave: Weave::Leather }
 }

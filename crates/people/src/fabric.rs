@@ -18,9 +18,7 @@ impl Weave { fn rough(self) -> f32 { match self { Self::Jersey => 0.86, Self::De
 
 /// Something worn, ready to be drawn. (`mesh.colours`: when it has no pictures, the colour of each point and, whole, its weave, then how much it sees of the outside.)
 #[derive(Clone)]
-pub struct Worn { pub name: &'static str, pub mesh: Mesh, pub follows: Vec<Follows>, pub maps: Option<Maps>, pub weave: Weave,
-    /// Which of its points are far from its ends: what lies against them is under it.
-    pub deep: Vec<bool> }
+pub struct Worn { pub name: &'static str, pub mesh: Mesh, pub follows: Vec<Follows>, pub maps: Option<Maps>, pub weave: Weave }
 
 fn along(p: Vec2, line: &[Vec2]) -> (f32, f32) {
     let (mut best, mut far, mut at) = (f32::MAX, 0.0, 0.0);
