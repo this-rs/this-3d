@@ -26338,7 +26338,7 @@
    "id": "light-in-no-shadow",
    "issue": 394,
    "why": "What light meets on its way is lit by the sun whatever stands before it.",
-   "file": "crates/clusters/gpu/back.wgsl",
+   "file": "crates/clusters/gpu/hit.wgsl",
    "find": "    return select(slant, 0.0, high > own);",
    "replace": "    return slant;",
    "command": [
@@ -26361,7 +26361,7 @@
    "id": "light-through-thin-walls",
    "issue": 394,
    "why": "What stands closer behind a wall than a texel is wide is taken for the wall itself.",
-   "file": "crates/clusters/gpu/back.wgsl",
+   "file": "crates/clusters/gpu/hit.wgsl",
    "find": "  return min(foot + texel, 2.0 * rough + 0.02 * texel + 1e-3);",
    "replace": "  return foot + texel;",
    "command": [
@@ -26546,7 +26546,7 @@
    "issue": 394,
    "why": "A metal shows the sun and the lamps, and nothing of the light that is around it.",
    "file": "crates/clusters/gpu/shade.wgsl",
-   "find": " + mirrored / PI * told.shine",
+   "find": " + around_ * told.shine",
    "replace": "",
    "command": [
     "cargo",
@@ -27686,7 +27686,7 @@
    "id": "picture-in-no-light",
    "issue": 398,
    "why": "Light that goes on takes no colour from a picture.",
-   "file": "crates/clusters/gpu/back.wgsl",
+   "file": "crates/clusters/gpu/hit.wgsl",
    "find": "  if (!PICTURES || told.z == 0u) {\n    return plain;\n  }",
    "replace": "  if (!PICTURES || told.z == 0u || view.count > 0u) {\n    return plain;\n  }",
    "command": [
