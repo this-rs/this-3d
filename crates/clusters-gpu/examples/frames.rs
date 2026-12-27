@@ -115,23 +115,25 @@ fn main() {
             bones: thing["bones"].as_u64().map(|k| k as u32),
         })
         .collect();
-    let matters: Vec<Matter> = scene["matters"]
-        .as_array()
-        .map_or(&[][..], Vec::as_slice)
-        .iter()
-        .map(|own| {
-            let one = |name: &str, none: f32| own[name].as_f64().map_or(none, |x| x as f32);
-            let none = Matter::default();
-            Matter {
-                base_color: numbers(&own["baseColor"]),
-                roughness: one("roughness", none.roughness),
-                metallic: one("metallic", none.metallic),
-                ior: one("ior", none.ior),
-                emissive: own.get("emissive").map_or(none.emissive, numbers),
-                picture: own["picture"].as_u64().map(|k| k as u32),
-            }
-        })
-        .collect();
+    let matters_of = |told: &Value| -> Vec<Matter> {
+        told.as_array()
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .map(|own| {
+                let one = |name: &str, none: f32| own[name].as_f64().map_or(none, |x| x as f32);
+                let none = Matter::default();
+                Matter {
+                    base_color: numbers(&own["baseColor"]),
+                    roughness: one("roughness", none.roughness),
+                    metallic: one("metallic", none.metallic),
+                    ior: one("ior", none.ior),
+                    emissive: own.get("emissive").map_or(none.emissive, numbers),
+                    picture: own["picture"].as_u64().map(|k| k as u32),
+                }
+            })
+            .collect()
+    };
+    let matters = matters_of(&scene["matters"]);
     // A file of pictures, or several.
     let names = match &scene["pictures"] {
         Value::Array(names) => names.iter().filter_map(Value::as_str).collect(),
@@ -191,6 +193,10 @@ fn main() {
     for (k, view) in scene["views"].as_array().expect("views").iter().enumerate() {
         let share = view.get("share").and_then(Value::as_f64).unwrap_or(1.);
         drawing.resize(&device, width, height, share);
+        // What surfaces are made of may be otherwise from a view on.
+        if view.get("matters").is_some() {
+            drawing.make(&device, &queue, &matters_of(&view["matters"]));
+        }
         // Those that bend are held otherwise in each view.
         let bones: Vec<[f32; 12]> = (view["bones"].as_array())
             .map_or(&[][..], Vec::as_slice)

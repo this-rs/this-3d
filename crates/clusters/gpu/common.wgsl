@@ -399,8 +399,10 @@ fn pixel_wide() -> f32 {
   return 2.0 / (tall * f32(view.size.y));
 }
 // Of the two by two pixels that one way of a reflection stands for, the one that it leaves from: each in its turn, if a view is steady.
+// A block follows its way in every other frame: the turn goes on by one in two frames, so that each block comes to all four of its pixels.
 fn turn_in_block() -> vec2<u32> {
-  return vec2<u32>(((view.count + 1u) >> 1u) & 1u, view.count & 1u) * u32((view.flags & STEADY) != 0u);
+  let turn = view.count >> 1u;
+  return vec2<u32>(((turn + 1u) >> 1u) & 1u, turn & 1u) * u32((view.flags & STEADY) != 0u);
 }
 // Rougher than this, what a surface sends the eye from around is blurred enough that what is known for a tile will do.
 const GLOSSY = 0.25;
