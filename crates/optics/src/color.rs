@@ -4,6 +4,17 @@
 use crate::{Frame, PreparedStaticAssets, QUARTERS, Scene, screen_bytes, validate_canvas};
 use glam::DVec3;
 
+/// Water mesh at a point in the effect's local XZ plane.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WaterSample {
+    /// Metres above the local mean level.
+    pub height: f64,
+    /// Rate of change of the height in metres per second.
+    pub vertical_velocity: f64,
+    /// Unit shading normal in the same frame.
+    pub normal: [f64; 3],
+}
+
 #[derive(Default)]
 pub struct ColorRenderer {
     prior: Option<Scene>,
@@ -20,6 +31,17 @@ pub struct ColorRenderer {
 }
 
 impl ColorRenderer {
+    /// Sample the last successfully rendered frame, before any pending
+    /// time change. Returns None outside the grid or for absent or hidden water.
+    pub fn sample_water(&self, id: &str, x: f64, z: f64) -> Option<WaterSample> {
+        let scene = self.prior.as_ref()?;
+        let effect = scene.effects.iter().find(|e| e.id == id)?;
+        let crate::layers::Kind::Water(sea) = &effect.kind else {
+            return None;
+        };
+        sea.sample(x, z, scene.crossed.time)
+    }
+
     /// The moment that the pictures to come are of, in seconds: a `grain` changes with it, and so do most `effects`.
     pub fn set_time(&mut self, seconds: f64) -> Result<(), String> {
         if !seconds.is_finite() {

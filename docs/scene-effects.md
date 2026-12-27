@@ -18,9 +18,51 @@ Common fields: `id` (unique lowercase id), `kind`, `enabled` (default true),
 | `decals` | `size [w,h]` (required), `position`, `normal`, `rotation`, `pattern` ring/cross/splat/soft, `color`, `opacity`, `blend` | A flat square laid on a surface, seen from both sides. It is not projected onto what is round. |
 | `trails` | `attach` (required), `segments`, `duration`, `width`, `color`, `opacity`, `blend` | A ribbon along where the node has been, its flat side to the eye, thinner and fainter with age until `duration`. |
 | `billboards` | exactly one of `text` (canvas texture, needs a DOM) or `icon` disc/star/ring/cross/arrow, `size`, `position`, `color`, `opacity` | A square that faces the picture. `text` is drawn by a page alone, and by nothing without a DOM. |
-| `water` | `size`, `segments`, `waveHeight`, `waveLength`, `waveSpeed`, `windDirection`, `color`, `absorptionColor`, `depth`, `opacity`, `foam`, `skyColor`, `horizonColor` | Three seeded sine wave trains, Fresnel reflection of a sky gradient of its own, Beer-Lambert style absorption over `depth` metres, crest foam. Procedural: `shallow-water*` and `spatial-water-exchange*` are physics solvers without a render path and are not wired here. |
+| `water` | `size`, `segments`, `waveHeight`, `waveLength`, `waveSpeed`, `windDirection`, `color`, `absorptionColor`, `depth`, `opacity`, `foam`, `skyColor`, `horizonColor` | A seeded directional spectrum, Fresnel reflection of a sky gradient of its own, Beer-Lambert style absorption over `depth` metres, crest foam. Procedural: `shallow-water*` and `spatial-water-exchange*` are physics solvers without a render path and are not wired here. |
 | `volume` | `size`, `density`, `color`, `noise`, `shafts`, `lightDirection`, `position` | A box of fog: what of a ray is in it is cut in 24, each piece as thick as a noise says in its middle, and more so where light shafts fall. |
 | `glow` | `attach` (required), `color`, `intensity`, `power`, `scale` | Light on a shell around the first mesh of the node, where that turns away from the eye. |
+
+## Water shared by the scene and the host
+
+A host can pass this document to `buildSceneV2` or to the Rust viewport. The
+editor can change the water entry and save the ordinary scene again. It owns
+the camera, time and rendering loop. No separate water viewer is needed.
+
+```json
+{
+  "version": "2",
+  "camera": {"position": [0, 2.8, 6], "target": [0, 0, 0]},
+  "nodes": [{"id": "rock", "primitive": {"kind": "box"}}],
+  "effects": [{"id": "lake", "kind": "water", "seed": 11}]
+}
+```
+
+The standard 20 m square has 64 segments per side. Eight directions share
+the wind energy. Their relative speeds follow deep-water gravity dispersion.
+The shortest component needs two grid intervals per cycle. The five extra
+directions enter smoothly between two and five intervals on the coarser
+axis. Coarse grids retain their three original waves. This choice depends
+only on the authored mesh and wavelengths. Moving the eye cannot reshuffle
+the waves. Keep the ratio of `segments` to `size` when extending the lake.
+The same `seed`, `waveLength`, `windDirection`, `waveSpeed` and `waveHeight`
+give the same waves at a given resolution and time in both engines.
+
+```js
+const built = buildSceneV2(document);
+built.effects.update(seconds, built.camera);
+const surface = built.effects.sampleWater('lake', x, z);
+if (surface) followWater(surface.height, surface.verticalVelocity, surface.normal);
+```
+
+After rendering in Rust, call `ColorRenderer::sample_water("lake", x, z)`.
+Use coordinates in the effect's local frame, including when attached to a node.
+Height is measured from its own still level, in metres. Velocity is the rate of
+change of that height in m/s. The normal interpolates the vertex shading normals.
+Both queries use the displayed triangles, including the outer edge. Outside the
+mesh, before the first update or for missing or hidden water, the result is
+`null` on the web and `None` in Rust. This is a geometric query for placing
+objects or measuring immersion. It does not feed impulses into a fluid solver
+or determine whether a solid bank hides the water.
 
 ## What an effect is
 

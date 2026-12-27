@@ -5,7 +5,7 @@ mod color;
 pub mod gpu;
 #[cfg(feature = "gpu")]
 mod scissor;
-pub use color::{ColorRenderer, render_json_with_samples};
+pub use color::{ColorRenderer, WaterSample, render_json_with_samples};
 #[cfg(not(target_arch = "wasm32"))]
 pub use scene::{PreparedCpuHighDetailAssets, PreparedCpuMipAssets};
 pub use scene::{PreparedStaticAssets, StaticAsset};
