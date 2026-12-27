@@ -1,0 +1,132 @@
+name: Disposable masonry material A B C proof
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+    paths:
+      - '.github/workflows/masonry-material-abc.yml'
+      - 'web/scripts/masonry-material-abc/**'
+permissions:
+  contents: read
+concurrency:
+  group: masonry-material-abc-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  preflight:
+    if: ${{ github.event.pull_request.head.ref == 'test/masonry-material-abc-qualification' && github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'rich-scene-full-gpu') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: fa6a7209da09ca87f54980bfbb70a56ccb46e840
+          path: engine
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.101.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Pinned public source, actual Rust double cook and all strict CPU controls
+        env:
+          CARGO_BUILD_JOBS: '2'
+          CARGO_TARGET_DIR: ${{ runner.temp }}/abc-target
+        run: |
+          bash candidate/web/scripts/masonry-material-abc/preflight.sh "$GITHUB_WORKSPACE/engine" "$RUNNER_TEMP/abc-prepared"
+          git -C candidate rev-parse HEAD HEAD^{tree} > "$RUNNER_TEMP/abc-prepared/workflow-checkout.txt"
+          test "$(git -C candidate rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: masonry-material-abc-prepared-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/abc-prepared/checkout.txt
+            ${{ runner.temp }}/abc-prepared/workflow-checkout.txt
+            ${{ runner.temp }}/abc-prepared/masonry-uv.clus
+            ${{ runner.temp }}/abc-prepared/masonry-uv.pics
+            ${{ runner.temp }}/abc-prepared/masonry-uv*.json
+            ${{ runner.temp }}/abc-prepared/masonry-uv-audit.log
+          retention-days: 14
+          if-no-files-found: error
+  apple-materials:
+    needs: preflight
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: fa6a7209da09ca87f54980bfbb70a56ccb46e840
+          path: engine
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: "python3 -m pip install --only-binary=:all: numpy==2.3.5 Pillow==13.0.0"
+      - run: npm ci --ignore-scripts
+        working-directory: engine/web
+      - uses: actions/download-artifact@v4
+        with:
+          name: masonry-material-abc-prepared-${{ github.sha }}
+          path: ${{ runner.temp }}/abc-prepared
+      - name: Verify identical source and workflow checkout from this run
+        run: |
+          test "$(git -C candidate rev-parse HEAD)" = "$GITHUB_SHA"
+          git -C candidate rev-parse HEAD HEAD^{tree} | diff -u "$RUNNER_TEMP/abc-prepared/workflow-checkout.txt" -
+          git -C engine rev-parse HEAD HEAD^{tree} | diff -u "$RUNNER_TEMP/abc-prepared/checkout.txt" -
+      - name: Real nonfallback Apple WebGPU A B C strict all-phase material control
+        run: |
+          node candidate/web/scripts/masonry-material-abc/visual-masonry-abc.mjs "$GITHUB_WORKSPACE/engine" "$RUNNER_TEMP/abc-prepared" "$RUNNER_TEMP/abc-gpu" --gpu
+      - name: Convert only three verified settled actual raw captures into PNG
+        run: |
+          node candidate/web/scripts/masonry-material-abc/select-settled.mjs "$RUNNER_TEMP/abc-gpu" "$RUNNER_TEMP/abc-small"
+          python3 engine/web/scripts/rich-scene/convert.py "$RUNNER_TEMP/abc-small"
+      - uses: actions/upload-artifact@v4
+        if: ${{ success() }}
+        with:
+          name: masonry-material-abc-small-${{ github.sha }}
+          compression-level: 9
+          path: |
+            ${{ runner.temp }}/abc-prepared/checkout.txt
+            ${{ runner.temp }}/abc-prepared/workflow-checkout.txt
+            ${{ runner.temp }}/abc-prepared/masonry-uv*.json
+            ${{ runner.temp }}/abc-gpu/*.receipt.json
+            ${{ runner.temp }}/abc-gpu/abc-effects.json
+            ${{ runner.temp }}/abc-small/*.png
+          retention-days: 14
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: masonry-material-abc-A-raw-${{ github.sha }}
+          compression-level: 9
+          path: ${{ runner.temp }}/abc-gpu/A.*
+          retention-days: 14
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: masonry-material-abc-B-raw-${{ github.sha }}
+          compression-level: 9
+          path: ${{ runner.temp }}/abc-gpu/B.*
+          retention-days: 14
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: masonry-material-abc-C-raw-${{ github.sha }}
+          compression-level: 9
+          path: ${{ runner.temp }}/abc-gpu/C.*
+          retention-days: 14
+          if-no-files-found: warn

@@ -1,0 +1,113 @@
+{
+  "scope": "isolated test-only A/B/C, no render executed",
+  "source": {
+    "repository": "this-rs/this-3d",
+    "commit": "fa6a7209da09ca87f54980bfbb70a56ccb46e840",
+    "tree": "cd7d261fa04384385edc0932285d9bb2348d6aee",
+    "preflightArtifact": 17997760162,
+    "preflightZipSha256": "d972204a8439a214713582729536fe4181a6b067efc1170157c5da079697b3bb",
+    "glbSha256": "40217683248446af460d390470a734fb5857a743c84da8f8306bc8b03130c465",
+    "clusSha256": "a5f0c3362a8fd03c7ab11a625f9e29ca1bce8b01ea1910c6b46d3d37fe1dd1a9"
+  },
+  "texture": {
+    "asset": "rock_01",
+    "authors": {
+      "Rob Tuytel": "All"
+    },
+    "license": "CC0-1.0",
+    "assetPage": "https://polyhaven.com/a/rock_01",
+    "licensePage": "https://polyhaven.com/license",
+    "infoURL": "https://api.polyhaven.com/info/rock_01",
+    "filesURL": "https://api.polyhaven.com/files/rock_01",
+    "infoSHA256": "d47a9c84f2611e88a34fefc562c975ee22aed38aab9efec9bd62d4afe9837d50",
+    "filesSHA256": "1e218f010cf9e828e381fdb5e44cffcb0750a45472294bb6f50920ee1b5739b7",
+    "filesHash": "4b1a673750efae534c749458f29458296f27fa78",
+    "physicalSizeMetres": [
+      1.5,
+      1.5
+    ],
+    "resolution": [
+      2048,
+      2048
+    ],
+    "maps": [
+      {
+        "size": 9625193,
+        "md5": "b421449931c79bb44d0ee7bf12fef011",
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/rock_01/rock_01_diff_2k.png",
+        "name": "rock01/rock_01_diff_2k.png",
+        "sha256": "834706fb42c87ea5f8eabe9d710b98f0d58f081dd4dbe05d91fe15b9333287ae",
+        "space": "sRGB diffuse"
+      },
+      {
+        "size": 7729366,
+        "md5": "b7e29428c370165612cd532b9119fdb6",
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/rock_01/rock_01_rough_2k.png",
+        "name": "rock01/rock_01_rough_2k.png",
+        "sha256": "dfefe640d2e20036100907dcba766531c75759870bee5a3da956d5ed9a1746e3",
+        "space": "linear 16-bit grayscale; existing cooker normalizes to 8-bit, G roughness, metallic factor 0"
+      },
+      {
+        "size": 7379889,
+        "md5": "54248364773ad198e43f6bab4c176371",
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/rock_01/rock_01_nor_gl_2k.png",
+        "name": "rock01/rock_01_nor_gl_2k.png",
+        "sha256": "62334aa81d4779fe5a28ebffc36143063d708aa99cc3530896a6e5414c443686",
+        "space": "linear OpenGL tangent-space normal"
+      }
+    ]
+  },
+  "commonUV": {
+    "sourceSha256": "40217683248446af460d390470a734fb5857a743c84da8f8306bc8b03130c465",
+    "outputSha256": "d210f8b342dc10e9abb1485f70f5e20b7b1a523545b70e665458b9f4ef850362",
+    "sourceBinaryPrefixSha256": "040b363e428058f4c5647bbcc7e060202c2d52270d407bcc5d5a3e887d127c35",
+    "uvSha256": "0208d5595177a486838d96c14c7ced1819e6a3820fdd41a2ebf4736d9840abf5",
+    "triangles": 277520,
+    "vertices": 832560,
+    "meshCount": 3815,
+    "materials": 11,
+    "uvPeriodMetres": 1.5,
+    "minUvDeterminant": 3.0421819019466056e-7,
+    "maxUvDeterminant": 1.2497765702141805,
+    "sourceMaps": [
+      [
+        "rock01/rock_01_diff_2k.png",
+        "834706fb42c87ea5f8eabe9d710b98f0d58f081dd4dbe05d91fe15b9333287ae"
+      ],
+      [
+        "rock01/rock_01_rough_2k.png",
+        "dfefe640d2e20036100907dcba766531c75759870bee5a3da956d5ed9a1746e3"
+      ],
+      [
+        "rock01/rock_01_nor_gl_2k.png",
+        "62334aa81d4779fe5a28ebffc36143063d708aa99cc3530896a6e5414c443686"
+      ]
+    ],
+    "geometry": "Original POSITION, NORMAL, indices, mesh order, node transforms and 9 material definitions exactly unchanged; UVs added. Cooked geometry/IDs not yet qualified.",
+    "script": "prepare-masonry-uv.mjs",
+    "scriptSHA256": "d50b605f5ca4c66ac4ea05f36f2ba44aa29eb3561c765e9614139abe112227e5",
+    "materialsSelection": "Existing material 0 mortar/foundation unchanged; existing 1..8 stone/arch/paver unchanged source binding; material 9 unreferenced neutral normal texture carrier; material 10 unreferenced GL normal carrier",
+    "cookStatus": "not executed; no Rust toolchain in fresh cloud"
+  },
+  "pageBudget": {
+    "publicShelfOfSourceSha256": "fabb34ad43d772aef16cc108b57592c4eeeca2b32863fefe3e8da7a3318d629f",
+    "levels": 12,
+    "pagesByLevel": [
+      256,
+      64,
+      16,
+      4,
+      1,
+      1
+    ],
+    "pagesPerPicture": 342,
+    "pictures": 2,
+    "allPages": 684,
+    "roomsLeaves": 931,
+    "layers": 19,
+    "maxConservativeShare": 0.736275565123789,
+    "approxBC_KB": 62377,
+    "approxNonBC_KB": 164787,
+    "status": "actual public shelf calculation passed; device residency unmeasured"
+  }
+}
