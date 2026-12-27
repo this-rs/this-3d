@@ -29551,8 +29551,8 @@
     "issue": 407,
     "why": "A scene gets a person of a quarter of a million triangles, which its catalogue refuses.",
     "file": "crates/people/src/glb.rs",
-    "find": "low = crate::stage::lighter(p);",
-    "replace": "low = p.clone();",
+    "find": "stage.then(|| crate::stage::lighter(p))",
+    "replace": "stage.then(|| (p.clone().into_owned(), Mesh::default()))",
     "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "person", "for_a_scene"],
     "fails": ["for_a_scene_a_person_is_light_plain_and_still_expressive"]
   },
@@ -29575,6 +29575,9 @@
     "replace": "shape: &[(\"eyeBlink_L\", 0.2), (\"eyeBlink_R\", 0.2)]",
     "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "person", "for_a_scene"],
     "fails": ["for_a_scene_a_person_is_light_plain_and_still_expressive"]
-  }
+  },
+  {"id": "person-for-a-scene-whose-lid-goes-past-the-other", "issue": 407, "why": "Made on the coarse surface, an eyelid that shuts ends in a beak, on the cheek.", "file": "crates/people/src/design.rs", "find": "    rounds: 1,", "replace": "    rounds: 0,", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "person", "for_a_scene"], "fails": ["for_a_scene_a_person_is_light_plain_and_still_expressive"]},
+  {"id": "person-for-a-scene-whose-lashes-stay-up", "issue": 407, "why": "Lashes stay in the air when the eye shuts.", "file": "crates/people/src/stage.rs", "find": "if d != Vec3::ZERO {", "replace": "if false {", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "person", "for_a_scene"], "fails": ["for_a_scene_a_person_is_light_plain_and_still_expressive"]},
+  {"id": "brows-that-are-not-painted", "issue": 407, "why": "At a distance a brow is a few needles, and the skin under it is bare.", "file": "crates/people/src/stage.rs", "find": "                if k > 0.0 {", "replace": "                if k > 9.0 {", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "person", "for_a_scene"], "fails": ["for_a_scene_a_person_is_light_plain_and_still_expressive"]}
 ]
 }

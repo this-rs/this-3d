@@ -20,6 +20,8 @@ use std::sync::OnceLock;
 
 /// The depth of flesh past which nothing goes through.
 const THICK: f32 = 0.02;
+/// How high over the middle of the eye an upper lid rests (metres): the iris goes to 5.8 mm.
+const LID: f32 = 0.004_3;
 
 /// A mesh as it is drawn: each vertex a point of the surface and a place on its picture.
 #[derive(Debug, Clone, Default)]
@@ -334,6 +336,36 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
             }
         }
     }
+    // An eye at rest is not a stare: its upper lid covers the top of the iris. What it goes down for that, a blink has no longer to go.
+    for (k, (name, _)) in m.expressions.iter().enumerate() {
+        if !name.starts_with("eyeBlink") {
+            continue;
+        }
+        let side = if name.ends_with("_L") { 1.0 } else { -1.0 };
+        let centre = centres[usize::from(side < 0.0)];
+        let by: HashMap<u32, Vec3> = moves[k].iter().copied().collect();
+        let (mut high, mut goes, mut many) = (0.0, 0.0, 0.0f32);
+        for i in rim(s, side, true, false) {
+            if (p[i as usize].x - centre.x).abs() < 0.004 {
+                high += p[i as usize].y - centre.y;
+                goes -= by.get(&i).map_or(0.0, |d| d.y);
+                many += 1.0;
+            }
+        }
+        if many == 0.0 || goes <= 0.0 {
+            continue;
+        }
+        let t = ((high / many - LID) / (goes / many)).clamp(0.0, 0.35);
+        for (i, d) in &mut moves[k] {
+            let i = *i as usize;
+            let was = p[i];
+            p[i] += *d * t;
+            if let Some(e) = of_eye[i] {
+                p[i] = rest_on(p[i], e, 0.000_2);
+            }
+            *d -= p[i] - was;
+        }
+    }
     let n = normals(&p, &s.quads);
     let posed = |weights: &[(&str, f32)]| {
         let mut q = p.clone();
@@ -561,9 +593,19 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
                 let dark = dyes * 0.35 + Vec3::new(0.006, 0.004, 0.003);
                 for side in [1.0, -1.0] {
                     for above in [true, false] {
+                        let mut touches: Vec<Vec3> = rim(s, side, above, false)
+                            .into_iter()
+                            .map(|i| p[i as usize])
+                            .collect();
+                        smooth(&mut touches, 6);
+                        // (They leave from the thickness of the lid, not from over it.)
                         let line: Vec<(Vec3, u32)> = rim(s, side, above, true)
                             .into_iter()
-                            .filter_map(|i| Some((p[i as usize], *on.get(&i)?)))
+                            .filter_map(|i| {
+                                let q = p[i as usize];
+                                let low = read(&touches, q.x).unwrap_or(q.y);
+                                Some((Vec3::new(q.x, q.y + (low - q.y) * 0.6, q.z), *on.get(&i)?))
+                            })
                             .collect();
                         strands.extend(eyes::lashes(
                             &line,

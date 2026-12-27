@@ -391,13 +391,8 @@ pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8
     let mut f = File::default();
     // (Whoever has a body stands on the ground; a head alone is where it was made.)
     let p = &raised(p);
-    let low;
-    let p = if stage {
-        low = crate::stage::lighter(p);
-        &low
-    } else {
-        p
-    };
+    let low = stage.then(|| crate::stage::lighter(p));
+    let p = low.as_ref().map_or(&**p, |l| &l.0);
     let to = if p.body.is_some() {
         [frame::NECK as u8 - 1, frame::NECK as u8, frame::HEAD as u8]
     } else {
@@ -413,6 +408,10 @@ pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8
             }
         })
         .into();
+    // (Lashes go with the lids: they are among the skins, and have their expressions.)
+    if let Some((_, lashes)) = &low {
+        primitives.push(f.grouped(lashes, &p.names, 3, to));
+    }
     // Hair as data, among the skins, for an engine that knows it; and, apart, rigid on the head, as any reader draws it.
     let mut hair = Vec::new();
     if stage {
@@ -614,6 +613,18 @@ pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8
             images.push(json!({"bufferView": v, "mimeType": mime}));
         }
     }
+    // (The last picture of a scene: its hair.)
+    let locks = if stage {
+        let mut v = Vec::new();
+        crate::stage::sheet()
+            .write_with_encoder(image::codecs::png::PngEncoder::new(&mut v))
+            .map_err(|e| e.to_string())?;
+        let v = f.put(v);
+        images.push(json!({"bufferView": v, "mimeType": mime}));
+        Some(images.len() - 1)
+    } else {
+        None
+    };
     let g = &p.genes;
     let skin = |name: &str, k: usize| {
         let mut m = json!({"name": name, "pbrMetallicRoughness": {"baseColorTexture": {"index": k}, "metallicFactor": 0.0, "metallicRoughnessTexture": {"index": k + 2}}, "normalTexture": {"index": k + 1}, "occlusionTexture": {"index": k + 2}, "extras": {"this": {"corps": true, "teint": true, "age": g.age, "plis": name == "face"}}});
@@ -626,7 +637,7 @@ pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8
         skin("face", 0),
         skin("head", per),
         json!({"name": "mouth", "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.3}, "extras": {"this": {"bouche": true}}}),
-        json!({"name": "hair", "doubleSided": stage, "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": if stage { 0.6 } else { 0.4 }}, "extras": {"this": {"fil": !stage}}}),
+        json!({"name": "hair", "doubleSided": stage, "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": if stage { 0.78 } else { 0.4 }}, "extras": {"this": {"fil": !stage}}}),
         json!({"name": "eyes", "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.1}, "extras": {"this": {"oeil": {"seen": "_SEEN", "iris": [g.iris.x, g.iris.y, g.iris.z]}}}}),
     ];
     if let Some(b) = &p.body {
@@ -647,6 +658,11 @@ pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8
             }
             materials.push(m);
         }
+    }
+    if let Some(k) = locks {
+        materials[3]["pbrMetallicRoughness"]["baseColorTexture"] = json!({"index": k});
+        materials[3]["alphaMode"] = json!("MASK");
+        materials[3]["alphaCutoff"] = json!(0.4);
     }
     let mut doc = json!({
         "asset": {"version": "2.0", "generator": "this-3d people", "copyright": "Face shapes: ICT-FaceKit, (c) 2020 USC Institute for Creative Technologies, MIT. Body shapes: Momentum Human Rig, (c) Meta Platforms, Inc., Apache 2.0"},

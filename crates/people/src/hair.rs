@@ -19,6 +19,17 @@ pub struct Strand {
     pub wide: f32,
     pub colour: Vec3,
     pub on: u32,
+    pub kind: Kind,
+}
+
+/// What a hair is of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Head,
+    Beard,
+    Brow,
+    Lash,
+    Down,
 }
 
 /// The length from which hair falls instead of standing (metres).
@@ -125,6 +136,7 @@ pub fn grow(g: &Genes, ground: &Ground, eyes: &[Vec3; 2], salt: u64) -> Vec<Stra
                     wide: DOWN,
                     colour: pale.lerp(of_head, 0.35) * 1.15,
                     on: 0,
+                    kind: Kind::Down,
                 });
             }
         }
@@ -273,6 +285,11 @@ pub fn grow(g: &Genes, ground: &Ground, eyes: &[Vec3; 2], salt: u64) -> Vec<Stra
                         },
                         colour,
                         on: 0,
+                        kind: match kind {
+                            0 => Kind::Head,
+                            1 => Kind::Beard,
+                            _ => Kind::Brow,
+                        },
                     });
                 }
             }

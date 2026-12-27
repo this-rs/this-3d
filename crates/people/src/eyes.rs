@@ -68,6 +68,21 @@ pub fn ball_of(centre: Vec3, turns: u32, rings: u32) -> Ball {
             }
         }
     }
+    // Behind its edge it goes on round, out of sight but for the corners of the lids, which open on it from the side.
+    let last = b.places.len() as u32 - turns;
+    for k in 1..=3u32 {
+        let (s, c) = (0.32 - 0.36 * k as f32).sin_cos();
+        for i in 0..turns {
+            let (y, x) = (i as f32 / turns as f32 * std::f32::consts::TAU).sin_cos();
+            let out = Vec3::new(x * c, y * c, s);
+            b.places.push(centre + out * BALL * 0.001);
+            b.normals.push(out);
+            b.plane.push(Vec2::new(x, y) * 0.99);
+            let (here, next) = (last + k * turns + i, last + k * turns + (i + 1) % turns);
+            b.indices
+                .extend([here - turns, here, next, here - turns, next, next - turns]);
+        }
+    }
     b
 }
 
@@ -159,7 +174,7 @@ pub fn lashes(
     }
     // (The points of the mesh zigzag along the edge of a lid; its lashes do not.)
     let mut rim = rim.to_vec();
-    for _ in 0..6 {
+    for _ in 0..30 {
         let a = rim.clone();
         for i in 1..rim.len() - 1 {
             rim[i].0 = a[i].0 * 0.5 + (a[i - 1].0 + a[i + 1].0) * 0.25;
@@ -203,6 +218,7 @@ pub fn lashes(
             wide: 0.000_1,
             colour: colour * (0.7 + 0.5 * dice.one()),
             on: rim[k].1,
+            kind: crate::hair::Kind::Lash,
         });
     }
     v
@@ -216,9 +232,15 @@ mod tests {
     fn a_ball_is_smooth_and_its_cornea_stands_out() {
         let b = ball(Vec3::ZERO);
         assert!((relief(0.0) - APEX).abs() < 1e-3 && relief(5.9).abs() < 0.35);
+        // Its triangles look outwards, those in front and those that go on round behind.
         assert!(
-            b.triangles().all(|[p, q, r]| (q - p).cross(r - p).z > 0.0)
-                && b.normals.iter().all(|n| n.z > 0.2)
+            b.triangles()
+                .all(|[p, q, r]| (q - p).cross(r - p).dot(p + q + r) > 0.0)
+        );
+        assert!(
+            (0..b.places.len())
+                .filter(|i| b.places[*i].z > 0.004)
+                .all(|i| b.normals[i].z > 0.2)
         );
         assert!((b.places[0].z - DEEP).abs() < 1e-6);
         assert!(

@@ -495,7 +495,7 @@ fn for_a_scene_a_person_is_light_plain_and_still_expressive() {
     assert!(
         count(
             &doc["meshes"][nodes[hair]["mesh"].as_u64().unwrap() as usize]["primitives"][0]["indices"]
-        ) > 15_000
+        ) > 9_000
     );
     // The blink still shuts a lid: a centimetre of way, or nearly.
     let blink = names.iter().position(|n| *n == "eye-blink").unwrap();
@@ -508,7 +508,32 @@ fn for_a_scene_a_person_is_light_plain_and_still_expressive() {
         .chunks_exact(3)
         .map(|d| (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt())
         .fold(0.0, f32::max);
-    assert!(most > 0.005, "a lid moves by {most}");
+    assert!(
+        (0.005..0.016).contains(&most),
+        "a lid moves by {most}: it shuts, and does not go past the other one"
+    );
+    // The lashes are on the lids, and go down with them.
+    let on_lids = doc["meshes"][0]["primitives"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|q| q["material"] == 3)
+        .unwrap();
+    let (moved, _) = read(on_lids["targets"][blink]["POSITION"].as_u64().unwrap() as usize);
+    let most = moved.chunks_exact(3).map(|d| -d[1]).fold(0.0, f32::max);
+    assert!(most > 0.005, "lashes go down by {most}");
+    // A brow is painted: under it, the skin of this dark-haired woman is much darker than her forehead.
+    let face = &d.person().unwrap().skins[0];
+    let bare = face.1.colour.clone();
+    let mut painted = face.1.clone();
+    stage::plant(&face.0, &mut painted, &face.2, &[]);
+    let light = |i: &image::RgbImage| i.pixels().filter(|p| p.0[1] < 70).count();
+    assert!(
+        light(&painted.colour) > light(&bare) + 2_000,
+        "{} dark points, {} once her brows are painted",
+        light(&bare),
+        light(&painted.colour)
+    );
     // Each feeling asks something of the face, and no two ask the same.
     let held: Vec<Vec<f32>> = doc["animations"]
         .as_array()

@@ -35,9 +35,10 @@ pub struct Design {
 
 /// What is made for a file that stands in a scene: its pictures and its hair are its own.
 const SCENE: Finish = Finish {
-    side: 512,
-    rounds: 0,
-    hair: 0.06,
+    side: 1024,
+    // (As fine as a lid needs to close well, before triangles are folded away.)
+    rounds: 1,
+    hair: 1.0,
     close: false,
     body: true,
 };
