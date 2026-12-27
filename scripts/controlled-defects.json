@@ -27937,13 +27937,97 @@
    "issue": 398,
    "why": "A page asks for all parts of a file at once: what waits with the browser can not be called back any more.",
    "file": "web/src/virtual-geometry-pictures.js",
-   "find": "  while (queue.reads < READS && queue.runs.length) {",
+   "find": "  while (queue.going.size < READS && queue.runs.length) {",
    "replace": "  while (queue.runs.length) {",
    "tests": [
     "test/virtual-geometry.test.mjs"
    ],
    "fails": [
     "a file is read a part at a time, and what nobody has begun to read is called back"
+   ]
+  },
+  {
+   "id": "picture-eight-reads",
+   "issue": 398,
+   "why": "A page reads eight parts of a file at once: a new view waits for its pages longer than it has to.",
+   "file": "web/src/virtual-geometry-pictures.js",
+   "find": "READS = 32;",
+   "replace": "READS = 8;",
+   "tests": [
+    "test/virtual-geometry-reads.test.mjs"
+   ],
+   "fails": [
+    "many parts of a file are read at once, and at another place those on their way that are of no use there are broken off"
+   ]
+  },
+  {
+   "id": "picture-read-on-its-way-stays",
+   "issue": 398,
+   "why": "At another place a page lets what is on its way of the one before go on: it stands in the way of what is asked for next.",
+   "file": "web/src/virtual-geometry-pictures.js",
+   "find": "      if (anew) for (const run of queue.going)",
+   "replace": "      if (false) for (const run of queue.going)",
+   "tests": [
+    "test/virtual-geometry-reads.test.mjs"
+   ],
+   "fails": [
+    "many parts of a file are read at once, and at another place those on their way that are of no use there are broken off"
+   ]
+  },
+  {
+   "id": "picture-broken-off-at-any-time",
+   "issue": 398,
+   "why": "A page breaks off what is on its way while it only looks on at the same place.",
+   "file": "web/src/virtual-geometry-pictures.js",
+   "find": "      if (anew) for (const run of queue.going)",
+   "replace": "      if (true) for (const run of queue.going)",
+   "tests": [
+    "test/virtual-geometry-reads.test.mjs"
+   ],
+   "fails": [
+    "many parts of a file are read at once, and at another place those on their way that are of no use there are broken off"
+   ]
+  },
+  {
+   "id": "picture-broken-off-though-of-use",
+   "issue": 398,
+   "why": "A page breaks off a read of which something is of use at the new place.",
+   "file": "web/src/virtual-geometry-pictures.js",
+   "find": " && !run.some.some(({which}) => stays(which)) && run.stop?.()",
+   "replace": " && run.stop?.()",
+   "tests": [
+    "test/virtual-geometry-reads.test.mjs"
+   ],
+   "fails": [
+    "many parts of a file are read at once, and at another place those on their way that are of no use there are broken off"
+   ]
+  },
+  {
+   "id": "picture-broken-read-told-as-failed",
+   "issue": 398,
+   "why": "What a page broke off it takes to have failed: it never asks for it again.",
+   "file": "web/src/virtual-geometry-pictures.js",
+   "find": "    } catch (error) { if (!run.broken) for (const {bad} of some) bad(error); }",
+   "replace": "    } catch (error) { for (const {bad} of some) bad(error); }",
+   "tests": [
+    "test/virtual-geometry-reads.test.mjs"
+   ],
+   "fails": [
+    "many parts of a file are read at once, and at another place those on their way that are of no use there are broken off"
+   ]
+  },
+  {
+   "id": "picture-never-said-to-have-turned",
+   "issue": 398,
+   "why": "A page does not say that one has turned to another place: nothing on its way is broken off.",
+   "file": "web/src/virtual-geometry-pictures.js",
+   "find": "seen[which] >= count, turned)",
+   "replace": "seen[which] >= count, false)",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "where one sees another place altogether all of it is there some frames later, and no more is asked for at once than comes soon"
    ]
   },
   {
