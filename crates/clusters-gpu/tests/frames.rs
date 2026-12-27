@@ -5177,3 +5177,477 @@ fn what_a_glowing_panel_throws_on_a_wall_is_what_the_tracer_says() {
     // The tracer lights the wall by the whole of its matter, which has a little shine besides what is dull.
     assert!((rays / counted - 1.).abs() < 0.08 && rays_off < 0.1 * counted);
 }
+
+/// Two exactly coincident objects admit the same nearest depth and must choose
+/// the least canonical identity, even when the dense strategy is not admitted.
+#[test]
+fn canonical_visibility_survives_dense_replay_and_stream_replacement() {
+    let words = cooked(&round(stone(32, 5)));
+    let Some(mut stage) = Stage::new(&[&words], [96, 64], Rooms::default()) else {
+        return;
+    };
+    let make = |x: f32| Thing {
+        surface: 0,
+        rows: [1., 0., 0., x, 0., 1., 0., 0., 0., 0., 1., 0.],
+        before: None,
+        scale: 1.,
+        matter: 0,
+        bones: None,
+    };
+    let mut view = stage.view([2.5, 1.5, 3.], [0.; 3]);
+    // This witness qualifies equal-depth selection among admitted triangles,
+    // not the separate numerical interval contract of HZB occlusion.
+    view.fast = false;
+    stage
+        .drawing
+        .stand(&stage.device, &stage.queue, &[make(0.)]);
+    let single = stage.whole(view);
+    assert!(single.who.iter().flatten().count() > 50);
+    let mode = |stage: &Stage| stage.drawing.tell(&stage.device, &stage.queue).canonical;
+    assert_eq!(
+        mode(&stage).mode,
+        this_3d_clusters_gpu::CanonicalMode::Dense
+    );
+    let same = |other: &Drawn| {
+        assert_eq!(single.who, other.who);
+        assert!(
+            single
+                .depth
+                .iter()
+                .zip(&other.depth)
+                .all(|(a, b)| a.to_bits() == b.to_bits())
+        );
+    };
+    stage
+        .drawing
+        .stand(&stage.device, &stage.queue, &[make(0.), make(0.)]);
+    assert!(stage.drawing.buffer("corners, early").is_none());
+    same(&stage.whole(view));
+    same(&stage.whole(view));
+    assert_eq!(
+        mode(&stage).mode,
+        this_3d_clusters_gpu::CanonicalMode::Dense
+    );
+    let many = (65536 / words[5] + 1).max(3);
+    let things: Vec<_> = (0..many)
+        .map(|i| make(if i < 2 { 0. } else { 10000. + 10. * i as f32 }))
+        .collect();
+    stage.drawing.stand(&stage.device, &stage.queue, &things);
+    assert!(stage.drawing.buffer("corners, early").is_some());
+    same(&stage.whole(view));
+    same(&stage.whole(view));
+    assert_eq!(
+        mode(&stage).mode,
+        this_3d_clusters_gpu::CanonicalMode::ExactReplay
+    );
+    stage
+        .drawing
+        .stand(&stage.device, &stage.queue, &[make(0.), make(0.)]);
+    assert!(stage.drawing.buffer("corners, early").is_none());
+    same(&stage.whole(view));
+    assert_eq!(
+        mode(&stage).mode,
+        this_3d_clusters_gpu::CanonicalMode::Dense
+    );
+    assert_eq!((mode(&stage).rank_faults, mode(&stage).tie_faults), (0, 0));
+}
+
+/// Uses the engine's *actual* emitted indices and vertex/fragment programs,
+/// but partitions the three triangles explicitly to isolate cross-pass equality
+/// from the numerical conditions under which HZB admits them.
+#[test]
+fn canonical_visibility_compares_exact_cross_pass_candidates() {
+    let given = round((
+        vec![[-0.8, -0.8, 0.], [0.8, -0.8, 0.], [0., 0.8, 0.]],
+        vec![[0, 1, 2]],
+    ));
+    let words = cooked(&given);
+    let Some(mut stage) = Stage::new(
+        &[&words],
+        [64, 64],
+        Rooms {
+            nodes: 64,
+            clusters: 64,
+            visible: 64,
+            triangles: 64,
+            pages: 1,
+            moving: 0,
+            casts: 64,
+            lamps: 0,
+            ..Rooms::default()
+        },
+    ) else {
+        return;
+    };
+    let things: Vec<_> = (0..3)
+        .map(|k| {
+            let mut rows = ONE;
+            if k == 2 {
+                rows[11] = 0.25;
+            }
+            Thing {
+                surface: 0,
+                rows,
+                before: None,
+                scale: 1.,
+                matter: 0,
+                bones: None,
+            }
+        })
+        .collect();
+    stage.drawing.stand(&stage.device, &stage.queue, &things);
+    let mut view = stage.view([0., 0., 3.], [0.; 3]);
+    view.fast = false;
+    let first = stage
+        .drawing
+        .passes()
+        .iter()
+        .position(|&x| x == "draw")
+        .unwrap()
+        + 1;
+    stage.drawing.only(first);
+    stage.draw(view);
+    let (device, queue) = (&stage.device, &stage.queue);
+    let told = stage.drawing.tell(device, queue);
+    assert_eq!(told.triangles[0], 3);
+    let draw_bytes = read(device, queue, stage.drawing.buffer("drawn").unwrap());
+    let index_bytes = read(device, queue, stage.drawing.buffer("corners").unwrap());
+    let word = |b: &[u8], i: usize| u32::from_le_bytes(b[4 * i..4 * i + 4].try_into().unwrap());
+    let identity = |seen: u32| word(&draw_bytes, 16 * (seen >> 7) as usize + 6);
+    let mut triplets = [[0u32; 3]; 3];
+    let mut names = [u32::MAX; 3];
+    for i in 0..3 {
+        let tri = [
+            word(&index_bytes, 3 * i),
+            word(&index_bytes, 3 * i + 1),
+            word(&index_bytes, 3 * i + 2),
+        ];
+        let slot = tri[0] >> 8;
+        let id = word(&draw_bytes, 16 * slot as usize + 6) as usize;
+        assert!(id < 3 && names[id] == u32::MAX && tri.iter().all(|v| v >> 8 == slot));
+        names[id] = (slot << 7) | (tri[0] & 127);
+        triplets[id] = tri;
+    }
+    assert!(names.iter().all(|&x| x != u32::MAX));
+    let source = [
+        "common.wgsl",
+        "borne.wgsl",
+        "draw.wgsl",
+        "canonical-ties.wgsl",
+    ]
+    .map(|name| MODULES.iter().find(|x| x.0 == name).unwrap().1)
+    .join("\n");
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("canonical tie witness"),
+        source: wgpu::ShaderSource::Wgsl(source.into()),
+    });
+    let storage = |read_only| wgpu::BindingType::Buffer {
+        ty: wgpu::BufferBindingType::Storage { read_only },
+        has_dynamic_offset: false,
+        min_binding_size: None,
+    };
+    let entry = |binding, ty, visibility| wgpu::BindGroupLayoutEntry {
+        binding,
+        ty,
+        visibility,
+        count: None,
+    };
+    let vf = wgpu::ShaderStages::VERTEX_FRAGMENT;
+    let frag = wgpu::ShaderStages::FRAGMENT;
+    let common = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: None,
+        entries: &[
+            entry(
+                0,
+                wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                vf,
+            ),
+            entry(1, storage(true), vf),
+            entry(2, storage(true), vf),
+        ],
+    });
+    let ordinary = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: None,
+        entries: &[entry(0, storage(true), vf), entry(1, storage(true), vf)],
+    });
+    let tie = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: None,
+        entries: &[
+            entry(0, storage(true), vf),
+            entry(1, storage(true), vf),
+            entry(
+                2,
+                wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Depth,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                frag,
+            ),
+            entry(3, storage(false), frag),
+            entry(4, storage(false), frag),
+        ],
+    });
+    let make_pipe = |other: &wgpu::BindGroupLayout, resolve: bool| {
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[Some(&common), Some(other)],
+            immediate_size: 0,
+        });
+        let constants = [("PICTURES", 0.), ("BENDS", 0.)];
+        let compilation_options = wgpu::PipelineCompilationOptions {
+            constants: &constants,
+            ..Default::default()
+        };
+        let target = [Some(wgpu::TextureFormat::R32Uint.into())];
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: None,
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("corner"),
+                compilation_options: compilation_options.clone(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState {
+                cull_mode: Some(wgpu::Face::Back),
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(!resolve),
+                depth_compare: Some(if resolve {
+                    wgpu::CompareFunction::Equal
+                } else {
+                    wgpu::CompareFunction::Greater
+                }),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some(if resolve { "canonical_tie" } else { "who" }),
+                compilation_options,
+                targets: if resolve { &[] } else { &target },
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
+    };
+    let ordinary_pipe = make_pipe(&ordinary, false);
+    let tie_pipe = make_pipe(&tie, true);
+    let buf = |name: &str| stage.drawing.buffer(name).unwrap();
+    let bind_buf = |binding, name: &str| wgpu::BindGroupEntry {
+        binding,
+        resource: buf(name).as_entire_binding(),
+    };
+    let cg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout: &common,
+        entries: &[
+            bind_buf(0, "view"),
+            bind_buf(1, "words"),
+            bind_buf(2, "things"),
+        ],
+    });
+    let og = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout: &ordinary,
+        entries: &[bind_buf(0, "drawn"), bind_buf(1, "fronts")],
+    });
+    let run = |early: &[usize], later: &[usize]| {
+        let make_tex = |format, usage| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: None,
+                size: wgpu::Extent3d {
+                    width: 64,
+                    height: 64,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            })
+        };
+        let seen = make_tex(
+            wgpu::TextureFormat::R32Uint,
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        );
+        let depth = make_tex(
+            wgpu::TextureFormat::Depth32Float,
+            wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::TEXTURE_BINDING,
+        );
+        let sv = seen.create_view(&Default::default());
+        let dv = depth.create_view(&Default::default());
+        let make_buf = |size, usage| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size,
+                usage,
+                mapped_at_creation: false,
+            })
+        };
+        let indices: Vec<u32> = early
+            .iter()
+            .chain(later)
+            .flat_map(|&k| triplets[k])
+            .collect();
+        let data: Vec<u8> = indices.iter().flat_map(|x| x.to_le_bytes()).collect();
+        let ib = make_buf(
+            data.len() as u64,
+            wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+        );
+        queue.write_buffer(&ib, 0, &data);
+        let winners = make_buf(
+            64 * 64 * 4,
+            wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_SRC
+                | wgpu::BufferUsages::COPY_DST,
+        );
+        let report = make_buf(
+            16,
+            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        );
+        let tg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &tie,
+            entries: &[
+                bind_buf(0, "drawn"),
+                bind_buf(1, "fronts"),
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&dv),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: winners.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: report.as_entire_binding(),
+                },
+            ],
+        });
+        let split = 3 * early.len() as u32;
+        let count = indices.len() as u32;
+        let mut enc = device.create_command_encoder(&Default::default());
+        for (i, range) in [0..split, split..count].into_iter().enumerate() {
+            if range.is_empty() {
+                continue;
+            }
+            let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: None,
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &sv,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: if i == 0 {
+                            wgpu::LoadOp::Clear(wgpu::Color {
+                                r: f64::from(u32::MAX),
+                                g: 0.,
+                                b: 0.,
+                                a: 0.,
+                            })
+                        } else {
+                            wgpu::LoadOp::Load
+                        },
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &dv,
+                    depth_ops: Some(wgpu::Operations {
+                        load: if i == 0 {
+                            wgpu::LoadOp::Clear(0.)
+                        } else {
+                            wgpu::LoadOp::Load
+                        },
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            p.set_pipeline(&ordinary_pipe);
+            p.set_bind_group(0, &cg, &[]);
+            p.set_bind_group(1, &og, &[]);
+            p.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+            p.draw_indexed(range, 0, 0..1);
+        }
+        queue.submit([enc.finish()]);
+        let index = 32 * 64 + 32;
+        let original = word(&pixels(device, queue, &seen), index);
+        let before = pixels(device, queue, &depth);
+        let mut enc = device.create_command_encoder(&Default::default());
+        enc.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &seen,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &winners,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(256),
+                    rows_per_image: None,
+                },
+            },
+            seen.size(),
+        );
+        for range in [0..split, split..count] {
+            if range.is_empty() {
+                continue;
+            }
+            let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: None,
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &dv,
+                    depth_ops: None,
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            p.set_pipeline(&tie_pipe);
+            p.set_bind_group(0, &cg, &[]);
+            p.set_bind_group(1, &tg, &[]);
+            p.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+            p.draw_indexed(range, 0, 0..1);
+        }
+        queue.submit([enc.finish()]);
+        let final_seen = word(&read(device, queue, &winners), index);
+        let after = pixels(device, queue, &depth);
+        assert_eq!(before, after);
+        assert_eq!(word(&read(device, queue, &report), 0), 0);
+        let z = word(&before, index);
+        assert!(z != 0 && original != u32::MAX && final_seen != u32::MAX);
+        (identity(original), identity(final_seen), z)
+    };
+    let a = run(&[0], &[]);
+    let b = run(&[1], &[]);
+    let c = run(&[2], &[]);
+    assert_eq!(a.2, b.2);
+    assert!(c.2 > a.2);
+    assert_eq!(run(&[0], &[1]), (0, 0, a.2));
+    assert_eq!(run(&[1], &[0]), (1, 0, a.2));
+    assert_eq!(run(&[0], &[1, 2]), (2, 2, c.2));
+    assert_eq!(run(&[2, 1], &[0]), (2, 2, c.2));
+}

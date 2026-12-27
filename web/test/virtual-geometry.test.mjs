@@ -23,7 +23,7 @@ test('what happens in a frame is written once, and a page has the very programs 
   for (const [name, text] of Object.entries(modules)) assert.equal(text, readFileSync(new URL('../../crates/clusters/gpu/' + name, import.meta.url), 'utf8'), name);
   assert.deepEqual(JSON.parse(readFileSync(new URL('../../crates/clusters/gpu/frame.json', import.meta.url), 'utf8')), frame);
   // Each buffer that a step is given is one that the frame knows of, and each count is one of its own.
-  const known = new Set(['lists', 'drawn', 'corners', 'fronts', 'matters', 'pyramid', 'table', 'leaves', 'asked', 'laid', 'sorted', ...Object.keys(frame.buffers), ...Object.keys(frame.tallies)]);
+  const known = new Set(['lists', 'drawn', 'corners', 'fronts', 'matters', 'pyramid', 'table', 'leaves', 'asked', 'laid', 'sorted', ...frame.dynamicBuffers, ...Object.keys(frame.buffers), ...Object.keys(frame.tallies)]);
   const steps = frame.passes.flatMap(pass => pass.compute ?? [pass.render]);
   for (const {program, binds, indirect} of steps) {
     assert.deepEqual(Object.keys(binds), Object.keys(frame.programs[program].binds), program);
@@ -360,7 +360,7 @@ test('where only some surfaces may have a picture the pixels are lit sort by sor
       setPipeline(own) { if (label === 'shade') drawn.push(own); }, dispatchWorkgroups(x, y) { if (label === 'sort') sorted = x * y; }, draw() { if (label === 'shade') drawn.push('all'); },
       setVertexBuffer: (_, own, at, long) => drawn.push([own.label, at, long]), drawIndirect: (own, at) => drawn.push([own.label, at])});
     const made = async ({vertex, fragment}) => `${vertex.entryPoint} ${['PICTURES', 'LAMPS', 'SHOWS'].filter(what => fragment.constants[what] !== 0).join(' ')}`;
-    const device = {queue: {writeBuffer() {}}, features: new Set(), createBuffer: held, createTexture: held, createSampler: () => ({}), createShaderModule: () => ({}), createBindGroupLayout: () => ({}),
+    const device = {limits:{maxStorageBufferBindingSize:1<<27,maxBufferSize:1<<28},queue: {writeBuffer() {}}, features: new Set(), createBuffer: held, createTexture: held, createSampler: () => ({}), createShaderModule: () => ({}), createBindGroupLayout: () => ({}),
       createPipelineLayout: () => ({}), createBindGroup: own => own, createRenderPipelineAsync: made, createComputePipelineAsync: async () => ({})};
     const encoder = {beginRenderPass: pass, beginComputePass: pass, copyBufferToBuffer() {}};
     const frame = async (rooms, more = {}, lamps = []) => {
@@ -398,7 +398,7 @@ test('while something moves the world that light meets is told a part in each fr
       dispatchWorkgroups(x, y = 1, z = 1) { if (label === 'near, unfold') seen.push(x * y * z); },
       setBindGroup(k, own) { if (k === 1 && own.label === 'follow') seen.push(own.entries.find(({binding}) => binding === 0).resource.buffer.label); }});
     let view;
-    const device = {queue: {writeBuffer: ({label}, _, data) => { if (label === 'view') view = new Float32Array(data.slice(0)); }}, createBuffer: held, createTexture: held, createSampler: () => ({}), createShaderModule: () => ({}), createBindGroupLayout: () => ({}),
+    const device = {limits:{maxStorageBufferBindingSize:1<<27,maxBufferSize:1<<28},queue: {writeBuffer: ({label}, _, data) => { if (label === 'view') view = new Float32Array(data.slice(0)); }}, createBuffer: held, createTexture: held, createSampler: () => ({}), createShaderModule: () => ({}), createBindGroupLayout: () => ({}),
       createPipelineLayout: () => ({}), createBindGroup: own => own, createRenderPipelineAsync: async () => ({}), createComputePipelineAsync: async () => ({})};
     const encoder = {beginRenderPass: pass, beginComputePass: pass, copyBufferToBuffer(from, _, to) { if (/^near(, next)?$/.test(to.label ?? '')) seen.push(`after ${from.label}`); }};
     const drawing = createVirtualGeometry(device, {surfaces: [file()], format: 'rgba8unorm', rooms: {near: 3000}});
@@ -454,7 +454,7 @@ test('the bones of what bends are told behind all things, with where they were i
   try {
     const sizes = {}, done = [], pass = () => ({setPipeline: ({label}) => done.push(label), setIndexBuffer() {}, dispatchWorkgroupsIndirect() {}, drawIndexedIndirect() {}, draw() {}, end() {}, dispatchWorkgroups() {}, setBindGroup() {}});
     let told;
-    const device = {queue: {writeBuffer: ({label}, _, data) => { if (label === 'things') told = {numbers: new Float32Array(data.slice(0)), words: new Uint32Array(data.slice(0))}; }}, createBuffer: own => { sizes[own.label] = own.size; return held(own); }, createTexture: held, createSampler: () => ({}), createShaderModule: () => ({}), createBindGroupLayout: () => ({}),
+    const device = {limits:{maxStorageBufferBindingSize:1<<27,maxBufferSize:1<<28},queue: {writeBuffer: ({label}, _, data) => { if (label === 'things') told = {numbers: new Float32Array(data.slice(0)), words: new Uint32Array(data.slice(0))}; }}, createBuffer: own => { sizes[own.label] = own.size; return held(own); }, createTexture: held, createSampler: () => ({}), createShaderModule: () => ({}), createBindGroupLayout: () => ({}),
       createPipelineLayout: () => ({}), createBindGroup: own => own, createRenderPipelineAsync: async own => { made.push(own.fragment.constants); return own; }, createComputePipelineAsync: async own => { made.push(own.compute.constants); return own; }};
     const encoder = {beginRenderPass: pass, beginComputePass: pass, copyBufferToBuffer() {}};
     // Three bones, the last of which carries nothing. A step of its grid is 1/64 of a metre.
@@ -522,7 +522,7 @@ test('what moves has its shadow apart from that of what stands, from when it beg
     const sizes = {}, gone = [], held = own => ({...own, destroy() { gone.push(own.label); }, createView: () => ({})});
     let done = [], bound = 0;
     const pass = () => ({setPipeline: ({label}) => done.push(label), setIndexBuffer() {}, dispatchWorkgroupsIndirect() {}, drawIndexedIndirect() {}, draw() {}, end() {}, dispatchWorkgroups() {}, setBindGroup() {}});
-    const device = {queue: {writeBuffer() {}}, createBuffer: own => { sizes[own.label] = own.size; return held(own); }, createTexture: held, createSampler: () => ({}), createShaderModule: () => ({}), createBindGroupLayout: () => ({}),
+    const device = {limits:{maxStorageBufferBindingSize:1<<27,maxBufferSize:1<<28},queue: {writeBuffer() {}}, createBuffer: own => { sizes[own.label] = own.size; return held(own); }, createTexture: held, createSampler: () => ({}), createShaderModule: () => ({}), createBindGroupLayout: () => ({}),
       createPipelineLayout: () => ({}), createBindGroup: own => { bound++; return own; }, createRenderPipelineAsync: async own => own, createComputePipelineAsync: async own => own};
     const encoder = {beginRenderPass: pass, beginComputePass: pass, copyBufferToBuffer() {}};
     const drawing = createVirtualGeometry(device, {surfaces: [file()], format: 'rgba8unorm', rooms: {moving: 100}});

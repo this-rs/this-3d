@@ -1,0 +1,10 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {visibilityAdmission as f} from '../src/visibility-admission.js';
+const limits={maxStorageBufferBindingSize:134217728,maxBufferSize:268435456};
+test('real scene 6765 ranks',()=>assert.deepEqual(f([6765],[0],limits),{mode:'dense',size:8192,total:6765,bases:[0,6765],bytes:[163840,32896,8]}));
+test('canonical instances and distinct mesh sizes',()=>assert.deepEqual(f([10,8],[1,0,1],limits).bases,[0,8,8,10,18,8]));
+test('full dense bound and next fallback',()=>{assert.equal(f([65536],[0],limits).size,65536);assert.equal(f([65536,1],[0,1],limits).mode,'exact-replay')});
+test('huge sparse range no allocation',()=>assert.equal(f([0xffffffff],[0],limits).mode,'exact-replay'));
+test('device limit fallback',()=>assert.equal(f([6765],[0],{...limits,maxStorageBufferBindingSize:163839}).mode,'exact-replay'));
+test('empty scene no invalid log',()=>assert.equal(f([],[],limits).size,256));
+test('stream replacement recalculates bases',()=>{assert.deepEqual(f([10,20],[0,1],limits).bases,[0,10,10,20]);assert.deepEqual(f([10,20],[1,0],limits).bases,[0,20,20,10])});
+test('invalid input not disguised as fallback',()=>{for(const bad of [[0],[NaN],[0x100000000]])assert.throws(()=>f(bad,[0],limits));assert.throws(()=>f([1],[1],limits))});

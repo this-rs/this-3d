@@ -1,4 +1,4 @@
-name: Solid masonry witness
+name: Solid masonry witness — canonical comparison
 on:
   push:
     branches: [main]
@@ -83,7 +83,7 @@ jobs:
           if-no-files-found: warn
   full-gpu:
     # Match the reviewed rich-scene trust/cost gate. Never pull_request_target.
-    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.full_gpu) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'rich-scene-full-gpu')) }}
+    if: ${{ github.head_ref != 'test/canonical-masonry-comparison' && ((github.event_name == 'workflow_dispatch' && inputs.full_gpu) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'rich-scene-full-gpu'))) }}
     needs: preflight
     runs-on: macos-26
     timeout-minutes: 60
@@ -138,5 +138,187 @@ jobs:
             ${{ runner.temp }}/masonry/gpu/*.order.u32
             ${{ runner.temp }}/masonry/gpu/*.probe.u32
             ${{ runner.temp }}/masonry/gpu/*.png
+          retention-days: 14
+          if-no-files-found: warn
+  baseline-preflight:
+    if: ${{ github.event_name == 'pull_request' && github.head_ref == 'test/canonical-masonry-comparison' && github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'rich-scene-full-gpu') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: d3d5d1fd6d6eee78fd980054533ce483d3f6b329
+          fetch-depth: 1
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Real closed geometry, negative overlap and public cooker preflight
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/masonry"
+          bash web/scripts/masonry-witness/run-check.sh "$GITHUB_WORKSPACE" "d3d5d1fd6d6eee78fd980054533ce483d3f6b329" "$RUNNER_TEMP/masonry" 2>&1 | tee "$RUNNER_TEMP/masonry/preflight.log"
+      - uses: actions/upload-artifact@v4
+        if: ${{ success() }}
+        with:
+          name: masonry-preflight-d3d5d1fd6d6eee78fd980054533ce483d3f6b329
+          # Only verified data and receipts, never a compiled executable.
+          path: |
+            ${{ runner.temp }}/masonry/preflight.receipt.json
+            ${{ runner.temp }}/masonry/checkout.txt
+            ${{ runner.temp }}/masonry/masonry.glb
+            ${{ runner.temp }}/masonry/replay.glb
+            ${{ runner.temp }}/masonry/overlap-mutant.glb
+            ${{ runner.temp }}/masonry/masonry.clus
+            ${{ runner.temp }}/masonry/masonry.cook.json
+            ${{ runner.temp }}/masonry/render-recipe.json
+            ${{ runner.temp }}/masonry/rust-tests.log
+            ${{ runner.temp }}/masonry/geometry.log
+            ${{ runner.temp }}/masonry/geometry-verification.log
+            ${{ runner.temp }}/masonry/mutant-generate.log
+            ${{ runner.temp }}/masonry/mutant-verification.log
+            ${{ runner.temp }}/masonry/stable-controls.log
+            ${{ runner.temp }}/masonry/shadow-budget.log
+            ${{ runner.temp }}/masonry/replay.clus
+            ${{ runner.temp }}/masonry/replay.cook.json
+            ${{ runner.temp }}/masonry/nonconforming.glb
+            ${{ runner.temp }}/masonry/nonconforming.clus
+            ${{ runner.temp }}/masonry/nonconforming.cook.json
+            ${{ runner.temp }}/masonry/nonconforming-generate.log
+            ${{ runner.temp }}/masonry/conforming-audit.log
+            ${{ runner.temp }}/masonry/nonconforming-audit.log
+            ${{ runner.temp }}/masonry/jitter-controls.log
+            ${{ runner.temp }}/masonry/visibility-order.log
+          retention-days: 14
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: masonry-preflight-log-d3d5d1fd6d6eee78fd980054533ce483d3f6b329
+          path: ${{ runner.temp }}/masonry/preflight.log
+          retention-days: 14
+          if-no-files-found: warn
+  compare-gpu:
+    if: ${{ github.event_name == 'pull_request' && github.head_ref == 'test/canonical-masonry-comparison' && github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'rich-scene-full-gpu') }}
+    needs: [preflight, baseline-preflight]
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: d3d5d1fd6d6eee78fd980054533ce483d3f6b329
+          path: baseline
+          fetch-depth: 1
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: candidate
+          fetch-depth: 1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: "python3 -m pip install --only-binary=:all: numpy==2.3.5 Pillow==13.0.0"
+      - run: npm ci --ignore-scripts
+        working-directory: baseline/web
+      - run: npm ci --ignore-scripts
+        working-directory: candidate/web
+      - uses: actions/download-artifact@v4
+        with:
+          name: masonry-preflight-d3d5d1fd6d6eee78fd980054533ce483d3f6b329
+          path: ${{ runner.temp }}/comparison/baseline
+      - uses: actions/download-artifact@v4
+        with:
+          name: masonry-preflight-${{ github.sha }}
+          path: ${{ runner.temp }}/comparison/candidate
+      - name: Verify identical source and cooked input on both exact trees
+        run: |
+          set -o pipefail
+          for who in baseline candidate; do
+            sha="$GITHUB_SHA"
+            if [ "$who" = baseline ]; then sha=d3d5d1fd6d6eee78fd980054533ce483d3f6b329; fi
+            node "$GITHUB_WORKSPACE/$who/web/scripts/masonry-witness/preflight-receipt.mjs" --check "$GITHUB_WORKSPACE/$who" "$sha" "$RUNNER_TEMP/comparison/$who"
+          done
+          node --input-type=module <<'JS'
+          import {readFileSync} from 'node:fs';
+          import assert from 'node:assert/strict';
+          const read=w=>JSON.parse(readFileSync(`${process.env.RUNNER_TEMP}/comparison/${w}/preflight.receipt.json`));
+          const a=read('baseline'),b=read('candidate');
+          assert.deepEqual(a.source,b.source);
+          for(const [name,sha] of Object.entries({'masonry.glb':'40217683248446af460d390470a734fb5857a743c84da8f8306bc8b03130c465','masonry.clus':'a5f0c3362a8fd03c7ab11a625f9e29ca1bce8b01ea1910c6b46d3d37fe1dd1a9'})){
+            assert.equal(a.files[name].sha256,sha);assert.deepEqual(a.files[name],b.files[name]);
+          }
+          for(const name of ['replay.glb','replay.clus','overlap-mutant.glb','nonconforming.glb','nonconforming.clus'])assert.deepEqual(a.files[name],b.files[name]);
+          const recipe=w=>JSON.parse(readFileSync(`${process.env.RUNNER_TEMP}/comparison/${w}/render-recipe.json`));
+          const ra=recipe('baseline'),rb=recipe('candidate');delete ra.cooked.receiptSHA256;delete rb.cooked.receiptSHA256;assert.deepEqual(ra,rb);
+          JS
+      - name: Real Apple comparison, same runner and fixture, no fallback
+        run: |
+          set -o pipefail
+          root="$RUNNER_TEMP/comparison"
+          for who in baseline candidate; do
+            sha="$GITHUB_SHA"
+            if [ "$who" = baseline ]; then sha=d3d5d1fd6d6eee78fd980054533ce483d3f6b329; fi
+            rc=0
+            node "$GITHUB_WORKSPACE/$who/web/scripts/masonry-witness/render-masonry.mjs" "$GITHUB_WORKSPACE/$who" "$sha" "$root/$who" --gpu 2>&1 | tee "$root/$who/full-gpu.log" || rc=$?
+            echo "$rc" > "$root/$who/render.exit"
+          done
+          node --input-type=module <<'JS'
+          import {readFileSync,readdirSync,writeFileSync} from 'node:fs';
+          import {createHash} from 'node:crypto';
+          import assert from 'node:assert/strict';
+          const root=`${process.env.RUNNER_TEMP}/comparison`, modes=['masonry-bounced','masonry-direct','masonry-unshadowed','masonry-clay','masonry-grazing'];
+          const read=(who,name)=>JSON.parse(readFileSync(`${root}/${who}/gpu/${name}.json`));
+          const rows=[];let adapter,browser;
+          for(const who of ['baseline','candidate']){
+            const rc=Number(readFileSync(`${root}/${who}/render.exit`,'utf8').trim()),e=read(who,'effects');
+            assert.ok(rc===0||rc===1);assert.equal(rc===0,e.failures.length===0);
+            if(who==='candidate')assert.equal(rc,0);
+            else for(const f of e.failures){
+              const mark='lighting-only control altered coverage, canonical primitive or depth: ';
+              assert.ok(f.includes(mark),f);const r=JSON.parse(f.split(mark)[1]);
+              assert.equal(r.onlyA+r.onlyB+r.differentDepth+r.allDifferentDepth,0);assert.ok(r.differentPrimitive>0);
+            }
+            for(const label of ['indirect','shadow','grazing','shadowAllJitterPhases']){
+              assert.equal(e.effects[label].length,label==='shadowAllJitterPhases'?16:3);
+              for(const r of e.effects[label]){assert.equal(r.onlyA+r.onlyB+r.differentDepth+r.allDifferentDepth,0);assert.ok(r.matched>0&&r.changed>0);if(who==='candidate')assert.equal(r.differentPrimitive,0);}
+            }
+            let count=0;
+            for(const mode of modes){
+              const r=read(who,`${mode}.receipt`);assert.equal(r.width,1600);assert.equal(r.height,900);assert.equal(r.init.adapter.vendor.toLowerCase(),'apple');assert.equal(r.init.adapter.isFallbackAdapter,false);
+              assert.match(r.status,/^full render on attested nonsoftware/);adapter??=r.init.adapter;browser??=r.browser;assert.deepEqual(r.init.adapter,adapter);assert.equal(r.browser,browser);
+              for(const f of r.frames){count++;for(const file of Object.values(f.files)){const raw=readFileSync(`${root}/${who}/gpu/${file.name}`);assert.equal(raw.length,file.bytes);assert.equal(createHash('sha256').update(raw).digest('hex'),file.sha256);}
+                const t=f.telemetry.at(-1);assert.deepEqual(t.short,[]);assert.deepEqual(t.shadowBudget.overflow,[]);if(who==='candidate'){assert.equal(t.canonical.rankFaults,0);assert.equal(t.canonical.tieFaults,0);assert.equal(t.canonical.mode,'dense');}
+                for(const ms of f.submitAndWaitMs.all)assert.ok(Number.isFinite(ms)&&ms>=0);
+                rows.push({who,mode,k:f.k,phase:f.phase,jitter:f.jitterPhase,timing:f.submitAndWaitMs,visible:t.visible,triangles:t.triangles,canonical:t.canonical??null,allocatedRoomBytes:r.init.allocatedRoomBytes});
+              }
+            }assert.equal(count,62);
+          }
+          const pairwise=[];for(const mode of modes){const a=read('baseline',`${mode}.receipt`),b=read('candidate',`${mode}.receipt`);assert.equal(a.frames.length,b.frames.length);assert.deepEqual(a.init.adapterLimits,b.init.adapterLimits);assert.deepEqual(a.init.roomPlan,b.init.roomPlan);for(let i=0;i<a.frames.length;i++){const x=a.frames[i],y=b.frames[i];assert.deepEqual([x.k,x.phase,x.jitterPhase,x.camera],[y.k,y.phase,y.jitterPhase,y.camera]);const raw=(who,f,key)=>readFileSync(`${root}/${who}/gpu/${f.files[key].name}`);assert.ok(raw('baseline',x,'depth.f32').equals(raw('candidate',y,'depth.f32')),`depth changed ${mode} ${x.k} ${x.phase}`);const sa=raw('baseline',x,'seen.u32'),sb=raw('candidate',y,'seen.u32');let changedLocalId=0;for(let p=0;p<sa.length;p+=4){const u=sa.readUInt32LE(p),v=sb.readUInt32LE(p);assert.equal(u===0xffffffff,v===0xffffffff,`coverage changed ${mode} ${x.k} ${x.phase}`);if(u!==v)changedLocalId++;}pairwise.push({mode,k:x.k,phase:x.phase,jitter:x.jitterPhase,depthEqual:true,coverageEqual:true,changedLocalId});}}
+          writeFileSync(`${root}/comparison.json`,JSON.stringify({adapter,browser,rows,pairwise},null,2)+'\n');
+          JS
+      - name: Convert only the qualified candidate raw captures into PNG
+        run: python3 candidate/web/scripts/rich-scene/convert.py "$RUNNER_TEMP/comparison/candidate/gpu"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: canonical-masonry-comparison-${{ github.sha }}
+          compression-level: 9
+          path: |
+            ${{ runner.temp }}/comparison/comparison.json
+            ${{ runner.temp }}/comparison/*/preflight.receipt.json
+            ${{ runner.temp }}/comparison/*/full-gpu.log
+            ${{ runner.temp }}/comparison/*/render.exit
+            ${{ runner.temp }}/comparison/*/gpu/effects.json
+            ${{ runner.temp }}/comparison/*/gpu/*.receipt.json
+            ${{ runner.temp }}/comparison/*/gpu/*.rgba
+            ${{ runner.temp }}/comparison/*/gpu/*.seen.u32
+            ${{ runner.temp }}/comparison/*/gpu/*.depth.f32
+            ${{ runner.temp }}/comparison/*/gpu/*.drawn.u32
+            ${{ runner.temp }}/comparison/*/gpu/*.order.u32
+            ${{ runner.temp }}/comparison/*/gpu/*.probe.u32
+            ${{ runner.temp }}/comparison/*/gpu/*.png
           retention-days: 14
           if-no-files-found: warn
