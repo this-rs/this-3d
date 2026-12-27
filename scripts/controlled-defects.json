@@ -28875,6 +28875,29 @@
    ]
   },
   {
+   "id": "shadow-without-its-left-edge",
+   "issue": 407,
+   "why": "A triangle is drawn into a shadow from the edge of the box around it rather than from its own edge: the shadow is wider than what casts it.",
+   "file": "crates/clusters/gpu/burn.wgsl",
+   "find": "  it.begins = !level & (down < vec3<f32>(0.0));",
+   "replace": "  it.begins = vec3<bool>(false);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "the_shadows_of_what_bends_are_where_no_way_leads_to_the_light"
+   ],
+   "fails": [
+    "the_shadows_of_what_bends_are_where_no_way_leads_to_the_light"
+   ]
+  },
+  {
    "id": "parted-leaves-a-trace",
    "issue": 407,
    "why": "Where something was a frame ago and is no longer, what stands there is not shown again.",
