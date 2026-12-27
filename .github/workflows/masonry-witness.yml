@@ -25,6 +25,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   preflight:
+    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.number == 429 && github.head_ref == 'test/canonical-masonry-comparison') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -141,7 +142,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
   baseline-preflight:
-    if: ${{ github.event_name == 'pull_request' && github.head_ref == 'test/canonical-masonry-comparison' && github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'rich-scene-full-gpu') }}
+    if: ${{ github.event.pull_request.number != 429 && github.event_name == 'pull_request' && github.head_ref == 'test/canonical-masonry-comparison' && github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'rich-scene-full-gpu') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -199,7 +200,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
   compare-gpu:
-    if: ${{ github.event_name == 'pull_request' && github.head_ref == 'test/canonical-masonry-comparison' && github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'rich-scene-full-gpu') }}
+    if: ${{ github.event.pull_request.number != 429 && github.event_name == 'pull_request' && github.head_ref == 'test/canonical-masonry-comparison' && github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'rich-scene-full-gpu') }}
     needs: [preflight, baseline-preflight]
     runs-on: macos-26
     timeout-minutes: 60
@@ -322,3 +323,100 @@ jobs:
             ${{ runner.temp }}/comparison/*/gpu/*.png
           retention-days: 14
           if-no-files-found: warn
+  recover-archived-comparison:
+    # Disposable stack only. This is post-run data verification, not a GPU run.
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.number == 429 && github.head_ref == 'test/canonical-masonry-comparison' && github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'rich-scene-full-gpu') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fa6a7209da09ca87f54980bfbb70a56ccb46e840
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Recover the exact prior Apple evidence (read-only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^{tree})" = cd7d261fa04384385edc0932285d9bb2348d6aee
+          mkdir -p "$RUNNER_TEMP/recovered"
+          gh api repos/this-rs/this-3d/actions/artifacts/17997736483/zip | head -c 647768916 > "$RUNNER_TEMP/comparison.zip"
+          test "$(wc -c < "$RUNNER_TEMP/comparison.zip")" -eq 647768915
+          echo "67f8bbaf6a484d5e86d54b68ff4c32d10a5ef645968a9aed2a1d69f213e913bd  $RUNNER_TEMP/comparison.zip" | sha256sum --check
+      - name: Independently replay archived raw results and publish small evidence
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'JS'
+          import {execFileSync} from 'node:child_process';
+          import {writeFileSync,mkdirSync} from 'node:fs';
+          import {createHash} from 'node:crypto';
+          import assert from 'node:assert/strict';
+          import {validateFrame} from './web/scripts/rich-scene/evidence.mjs';
+          import {compareStableMasonry,requireStableMasonry} from './web/scripts/masonry-witness/stable-controls.mjs';
+          import {settledPhase,sweepPhases,checkFramePhase,checkSweep} from './web/scripts/masonry-witness/jitter-controls.mjs';
+          const zip=`${process.env.RUNNER_TEMP}/comparison.zip`, out=`${process.env.RUNNER_TEMP}/recovered`;
+          const listed=execFileSync('unzip',['-Z1',zip],{encoding:'utf8'}).trim().split('\n');
+          const names=new Set(listed);assert.equal(names.size,listed.length,'Duplicate archive entry');
+          const sha=b=>createHash('sha256').update(b).digest('hex');
+          const get=n=>{assert.match(n,/^[a-zA-Z0-9._/-]+$/);assert.ok(!n.split('/').includes('..')&&!n.startsWith('/')&&names.has(n),n);return execFileSync('unzip',['-p',zip,n],{maxBuffer:48*1024*1024});};
+          const json=n=>JSON.parse(get(n));
+          const keep=(n,b=get(n))=>{const p=`${out}/${n}`;mkdirSync(p.slice(0,p.lastIndexOf('/')),{recursive:true});writeFileSync(p,b);};
+          const modes=['masonry-bounced','masonry-direct','masonry-unshadowed','masonry-clay','masonry-grazing'];
+          const identities={baseline:['d3d5d1fd6d6eee78fd980054533ce483d3f6b329','324db5213c9e77f859394c3dbb1a426fb7f113df'],candidate:['fa6a7209da09ca87f54980bfbb70a56ccb46e840','cd7d261fa04384385edc0932285d9bb2348d6aee']};
+          const original=json('comparison.json');keep('comparison.json');
+          const all={},effects={},preflight={},rawFiles=new Set(),rows=[],pairs=[],pngs=[];
+          const verify=(who,f)=>{assert.match(f.name,/^[a-zA-Z0-9._-]+$/);const n=`${who}/gpu/${f.name}`,b=get(n);assert.equal(b.length,f.bytes,n);assert.equal(sha(b),f.sha256,n);rawFiles.add(n);return b;};
+          const raw=(who,f,key)=>verify(who,f.files[key]);
+          const load=(who,f)=>({width:1600,height:900,rgba:raw(who,f,'rgba'),seen:raw(who,f,'seen.u32'),depth:raw(who,f,'depth.f32'),drawn:raw(who,f,'drawn.u32'),ranges:f.drawnRanges,capacity:f.drawnCapacityBytes});
+          const qt=(a,f)=>{const s=[...a].sort((a,b)=>a-b);return s[Math.min(s.length-1,Math.floor(s.length*f))];};
+          for(const who of ['baseline','candidate']){
+            const p=json(`${who}/preflight.receipt.json`);preflight[who]=p;assert.deepEqual([p.identity.checkout,p.identity.checkoutTree],identities[who]);keep(`${who}/preflight.receipt.json`);
+            const e=json(`${who}/gpu/effects.json`);effects[who]=e;assert.deepEqual([e.identity.checkout,e.identity.checkoutTree],identities[who]);assert.equal(e.preflightHash,sha(get(`${who}/preflight.receipt.json`)));keep(`${who}/gpu/effects.json`);
+            const rc=Number(get(`${who}/render.exit`).toString().trim());assert.equal(rc,who==='candidate'?0:1);assert.equal(rc===0,e.failures.length===0);keep(`${who}/render.exit`);keep(`${who}/full-gpu.log`);
+            if(who==='baseline')for(const f of e.failures){const mark='lighting-only control altered coverage, canonical primitive or depth: ';assert.ok(f.includes(mark),f);const r=JSON.parse(f.split(mark)[1]);assert.equal(r.onlyA+r.onlyB+r.differentDepth+r.allDifferentDepth,0);assert.ok(r.differentPrimitive>0);}
+            all[who]={};let count=0;
+            for(const mode of modes){
+              const n=`${who}/gpu/${mode}.receipt.json`,r=json(n);all[who][mode]=r;keep(n);
+              assert.deepEqual([r.checkout,r.checkoutTree],identities[who]);assert.equal(r.preflightHash,e.preflightHash);assert.equal(r.width,1600);assert.equal(r.height,900);assert.equal(r.init.adapter.vendor.toLowerCase(),'apple');assert.equal(r.init.adapter.isFallbackAdapter,false);assert.deepEqual(r.init.adapter,original.adapter);assert.equal(r.browser,original.browser);assert.match(r.status,/^full render on attested nonsoftware/);
+              assert.equal(r.source.sha256,p.files['masonry.glb'].sha256);assert.equal(r.cooked.sha256,p.files['masonry.clus'].sha256);
+              const expected=[];for(let k=0;k<3;k++)for(const phase of ['arrival','settled',...(k===1&&['masonry-direct','masonry-unshadowed'].includes(mode)?sweepPhases.map(i=>'jitter-'+i):[])])expected.push([k,phase]);assert.deepEqual(r.frames.map(f=>[f.k,f.phase]),expected);
+              for(const f of r.frames){count++;const q=load(who,f),checked=validateFrame(q.width,q.height,q.rgba,q.seen,q.depth,q.drawn,q.ranges,q.capacity);for(const k of ['occupied','badDepth','lit'])assert.equal(checked[k],f[k]);checkFramePhase(f.frameIndex,f.jitterPhase,f.phase==='settled'?settledPhase(f.k):f.phase.startsWith('jitter-')?Number(f.phase.slice(7)):f.k===0?0:(settledPhase(f.k-1)+1)%16);
+                for(const t of f.telemetry){assert.deepEqual(t.short,[]);assert.deepEqual(t.shadowBudget.overflow,[]);if(who==='candidate'){assert.equal(t.canonical.rankFaults,0);assert.equal(t.canonical.tieFaults,0);assert.equal(t.canonical.mode,'dense');}}
+                assert.equal(f.telemetry.length,f.submitAndWaitMs.all.length);for(const ms of f.submitAndWaitMs.all)assert.ok(Number.isFinite(ms)&&ms>=0);assert.equal(f.submitAndWaitMs.p50,qt(f.submitAndWaitMs.all,.5));assert.equal(f.submitAndWaitMs.p95,qt(f.submitAndWaitMs.all,.95));
+                const t=f.telemetry.at(-1);assert.equal(t.frameIndex,f.frameIndex);assert.equal(t.jitterPhase,f.jitterPhase);rows.push({who,mode,k:f.k,phase:f.phase,jitter:f.jitterPhase,timing:f.submitAndWaitMs,visible:t.visible,triangles:t.triangles,canonical:t.canonical??null,allocatedRoomBytes:r.init.allocatedRoomBytes});
+                if(f.diagnostic){assert.ok(!f.diagnostic.error);for(const o of f.diagnostic.order)verify(who,o.file);verify(who,f.diagnostic.probeFile);}
+              }
+              if(['masonry-direct','masonry-unshadowed'].includes(mode))checkSweep(r.frames.filter(f=>f.phase.startsWith('jitter-')));
+              if(mode==='masonry-bounced')for(const v of r.syntheticVisibility)verify(who,v.file);
+            }assert.equal(count,62);
+          }
+          assert.deepEqual(preflight.baseline.source,preflight.candidate.source);for(const n of ['masonry.glb','masonry.clus','replay.glb','replay.clus','overlap-mutant.glb','nonconforming.glb','nonconforming.clus'])assert.deepEqual(preflight.baseline.files[n],preflight.candidate.files[n]);
+          assert.equal(preflight.baseline.files['masonry.glb'].sha256,'40217683248446af460d390470a734fb5857a743c84da8f8306bc8b03130c465');assert.equal(preflight.baseline.files['masonry.clus'].sha256,'a5f0c3362a8fd03c7ab11a625f9e29ca1bce8b01ea1910c6b46d3d37fe1dd1a9');
+          assert.deepEqual(rows,original.rows);
+          const find=(who,mode,k,phase)=>{const f=all[who][mode].frames.find(x=>x.k===k&&x.phase===phase);assert.ok(f);return f;};
+          for(const who of ['baseline','candidate'])for(const [label,left,right] of [['indirect','masonry-bounced','masonry-direct'],['shadow','masonry-direct','masonry-unshadowed'],['grazing','masonry-grazing','masonry-clay'],['shadowAllJitterPhases','masonry-direct','masonry-unshadowed']]){
+            const recorded=effects[who].effects[label];assert.equal(recorded.length,label==='shadowAllJitterPhases'?16:3);
+            for(const [i,old] of recorded.entries()){const jitter=label==='shadowAllJitterPhases',k=jitter?1:i,phase=jitter?'jitter-'+sweepPhases[i]:'settled',a=find(who,left,k,phase),b=find(who,right,k,phase);assert.equal(a.jitterPhase,b.jitterPhase);const checked=compareStableMasonry(load(who,a),load(who,b));const row=jitter?{k,jitterPhase:a.jitterPhase,directFrameIndex:a.frameIndex,unshadowedFrameIndex:b.frameIndex,...checked}:{k,jitterPhase:a.jitterPhase,...checked};assert.deepEqual(row,old);assert.equal(row.onlyA+row.onlyB+row.differentDepth+row.allDifferentDepth,0);assert.ok(row.matched>0&&row.changed>0);if(who==='candidate')requireStableMasonry(label,[row]);}
+          }
+          for(const mode of modes){const a=all.baseline[mode],b=all.candidate[mode];assert.deepEqual(a.init.adapterLimits,b.init.adapterLimits);assert.deepEqual(a.init.roomPlan,b.init.roomPlan);for(let i=0;i<a.frames.length;i++){const x=a.frames[i],y=b.frames[i];assert.deepEqual([x.k,x.phase,x.jitterPhase,x.camera],[y.k,y.phase,y.jitterPhase,y.camera]);assert.ok(raw('baseline',x,'depth.f32').equals(raw('candidate',y,'depth.f32')));const sa=raw('baseline',x,'seen.u32'),sb=raw('candidate',y,'seen.u32');let changedLocalId=0;for(let p=0;p<sa.length;p+=4){const u=sa.readUInt32LE(p),v=sb.readUInt32LE(p);assert.equal(u===0xffffffff,v===0xffffffff);if(u!==v)changedLocalId++;}pairs.push({mode,k:x.k,phase:x.phase,jitter:x.jitterPhase,depthEqual:true,coverageEqual:true,changedLocalId});}}
+          assert.deepEqual(pairs,original.pairwise);assert.equal(pairs.length,62);assert.equal(rows.length,124);
+          const declared=listed.filter(n=>/\.(rgba|seen\.u32|depth\.f32|drawn\.u32|order\.u32|probe\.u32)$/.test(n));assert.deepEqual([...rawFiles].sort(),declared.sort(),'Undeclared raw inventory');
+          for(const n of ['candidate/gpu/masonry-bounced.0.settled.png','candidate/gpu/masonry-grazing.1.settled.png']){const b=get(n);assert.equal(b.subarray(0,8).toString('hex'),'89504e470d0a1a0a');assert.equal(b.readUInt32BE(16),1600);assert.equal(b.readUInt32BE(20),900);keep(n,b);pngs.push({name:n,bytes:b.length,sha256:sha(b)});}
+          const summary=[];for(const who of ['baseline','candidate'])for(const mode of modes){const r=rows.filter(x=>x.who===who&&x.mode===mode),t=r.flatMap(x=>x.timing.all),s=r.filter(x=>x.phase==='settled').flatMap(x=>x.timing.all);summary.push({who,mode,all:{samples:t.length,p50:qt(t,.5),p95:qt(t,.95)},settled:{samples:s.length,p50:qt(s,.5),p95:qt(s,.95)},allocatedRoomBytes:r[0].allocatedRoomBytes});}
+          writeFileSync(`${out}/recovery.json`,JSON.stringify({status:'Recovered and independently replayed archive; no new GPU run',sourceRun:52160517082,sourceArtifact:17997736483,sourceArchiveSHA256:'67f8bbaf6a484d5e86d54b68ff4c32d10a5ef645968a9aed2a1d69f213e913bd',identities,frames:124,rawFiles:rawFiles.size,pairs:62,adapter:original.adapter,browser:original.browser,summary,pngs},null,2)+'\n');
+          console.log(`Recovered ${rows.length} frames and ${rawFiles.size} raw files; ${pairs.length} exact cross-engine depth/coverage pairs, both 16-phase sets. No new GPU run.`);
+          JS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: recovered-canonical-comparison-52160517082
+          path: ${{ runner.temp }}/recovered/
+          compression-level: 9
+          retention-days: 14
+          if-no-files-found: error
