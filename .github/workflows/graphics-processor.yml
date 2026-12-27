@@ -18,11 +18,13 @@ jobs:
           node-version: '24'
       - run: npm ci --ignore-scripts
         working-directory: web
-      - name: A walk in 4K in turn with a page that draws nothing
+      - name: A view after a leap, as the bench measures it and at the refresh
         run: |
-          cargo run --release --locked --quiet -p this-3d-clusters --example field -- web/examples/billion/field
-          cd web
+          cargo run --release --locked --quiet -p this-3d-clusters --example plots -- experiments/engines/plots
+          python3 -I probe/jumps.py
+          cd experiments/engines
+          npm ci --ignore-scripts
           for turn in 1 2; do
             echo "=== $turn"
-            node scripts/pace-probe.mjs || echo failed
+            node plots.mjs --gpu --only=this-3d --sizes=8192 | grep '^{' || echo failed
           done
