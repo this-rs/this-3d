@@ -110,6 +110,7 @@ impl Stage {
             shadow: false,
             steady: false,
             bounced: false,
+            reflections: false,
             whole: false,
             cut: false,
             show: 0,
@@ -3018,6 +3019,7 @@ fn what_light_meets_on_its_way_is_what_stands_there() {
     for (off, slack) in [(1000., 0.01), (1., 0.2)] {
         let mut view = View {
             bounced: true,
+            reflections: false,
             ..stage.view([3., 2.5, 9.], [0., 0.5, 0.])
         };
         view.focal *= off;
@@ -3086,6 +3088,7 @@ fn a_stationary_surface_can_start_emitting_without_moving() {
         .make(&stage.device, &stage.queue, &[Matter::default(), red]);
     let view = View {
         bounced: true,
+        reflections: false,
         ..stage.view([0., 1., 4.], [0.; 3])
     };
     // The active buffer changes only after a complete rebuild. Warm both
@@ -3232,6 +3235,7 @@ impl Lit {
         let sun = unit(sun);
         let view = View {
             bounced: true,
+            reflections: false,
             shadow: true,
             show: 4,
             sun: [sun[0], sun[1], sun[2], 0.],
@@ -3974,6 +3978,7 @@ fn light_that_has_no_world_to_go_on_through_is_refused() {
     let view = stage.view([0., 1., 4.], [0.; 3]);
     stage.draw(View {
         bounced: true,
+        reflections: false,
         ..view
     });
 }
@@ -4968,6 +4973,7 @@ fn what_bends_is_in_the_light_as_what_was_made_so() {
                 shadow: true,
                 steady: true,
                 bounced: true,
+                reflections: false,
                 sun: [sun[0], sun[1], sun[2], 0.005],
                 ..stage.view([at[0] + 0.6, at[1] + 1.1, at[2] + 2.8], at)
             };

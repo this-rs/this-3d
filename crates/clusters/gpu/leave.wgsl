@@ -22,19 +22,6 @@ fn put_word(at: u32, x: u32) {
   glow[at >> 2u][at & 3u] = x;
 }
 
-// A corner of the triangle that is seen, and how far the bumps agree that are too small to be drawn there.
-struct Corner {
-  at: Borne,
-  agree: f32,
-}
-fn corner_told(it: Drawn, who: u32, v: u32) -> Corner {
-  let own = vertex_told(it, v);
-  if (hangs(it)) {
-    return Corner(borne(borne_of(who), v), own.agree);
-  }
-  return Corner(Borne(own.place, own.place, unfolded(own.look), vec3<f32>(0.0)), own.agree);
-}
-
 // Numbers that lie as far as can be from those of the tiles beside it (Jimenez 2014).
 fn scattered(p: vec2<f32>) -> f32 {
   return fract(52.9829189 * fract(dot(p, vec2<f32>(0.06711056, 0.00583715))));
