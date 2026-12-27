@@ -209,6 +209,7 @@ impl Eye {
             shadow: false,
             steady: false,
             bounced: false,
+            reflections: false,
             whole: false,
             cut: false,
             show: 0,
@@ -1264,6 +1265,7 @@ fn light_goes_on_from_what_a_picture_shows() {
         below: [0.; 4],
         steady: true,
         bounced: true,
+        reflections: false,
         shadow: true,
         show: 4,
         ..eye.view()

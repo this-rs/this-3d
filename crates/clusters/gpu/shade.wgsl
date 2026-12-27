@@ -553,6 +553,39 @@ fn gone(at: vec2<f32>, before: vec4<f32>) -> vec2<f32> {
   return (at - view.aside.xy) / vec2<f32>(view.size) - then_;
 }
 
+// What comes back along the way that a smooth surface sends the eye, one for each two by two pixels, and how far from the eye that way
+// began (`glance.wgsl`, `shine.wgsl`).
+@group(1) @binding(17) var glossy: texture_2d<f32>;
+
+// What the eye sees in a surface, as the four ways around the pixel tell it: of those that left from about as far as the pixel is. The
+// rougher it is, the more of it is what is known for its tile, which all that is rougher shows.
+fn seen_in(at: vec2<f32>, far: f32, roughness: f32, otherwise: vec3<f32>) -> vec3<f32> {
+  let t = (at - 0.5 - vec2<f32>(turn_in_block())) * 0.5;
+  let first = vec2<i32>(floor(t));
+  let part = t - floor(t);
+  let many = vec2<i32>((view.size + 1u) / 2u);
+  var sum = vec3<f32>(0.0);
+  var whole = 0.0;
+  for (var k = 0; k < 4; k++) {
+    let c = first + vec2<i32>(k & 1, k >> 1u);
+    if (any(c < vec2<i32>(0)) || any(c >= many)) {
+      continue;
+    }
+    let told = textureLoad(glossy, c, 0);
+    if (told.a <= 0.0) {
+      continue;
+    }
+    let by = select(1.0 - part, part, vec2<bool>((k & 1) != 0, (k >> 1u) != 0));
+    let own = (by.x * by.y + 1e-3) * max(1.0 - abs(told.a - far) / (0.05 * far), 0.0);
+    sum += told.rgb * own;
+    whole += own;
+  }
+  if (whole <= 0.0) {
+    return otherwise;
+  }
+  return mix(otherwise, sum / whole, clamp((GLOSSY - roughness) / (GLOSSY - 0.1), 0.0, 1.0));
+}
+
 // Whether a program can show something else than what is seen: which triangles there are, how fine they are, and the like.
 override SHOWS: bool = true;
 
@@ -658,7 +691,11 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
     let told = select(chance(select(who, it.cluster * 31u + it.thing, show == 1u)) * (0.35 + 0.65 * slant * lit.x), normal * 0.5 + 0.5, show == 3u);
     return Told(vec4<f32>(decoded(told), 1.0), moved, lit);
   }
-  var sum = reflected(told, view.sun.xyz, slant) * view.sunlight.rgb * slant * lit.x + (sky * told.ambient + mirrored / PI * told.shine) * worn.hollow + matter.emission;
+  var around_ = mirrored / PI;
+  if ((view.flags & MIRRORS) != 0u && matter.roughness < GLOSSY) {
+    around_ = seen_in(at.xy, distance(point, view.eye), matter.roughness, around_);
+  }
+  var sum = reflected(told, view.sun.xyz, slant) * view.sunlight.rgb * slant * lit.x + (sky * told.ambient + around_ * told.shine) * worn.hollow + matter.emission;
   var found = 0.0;
   if (lamp_count() > 0u) {
     let deep = textureLoad(depth, vec2<u32>(at.xy), 0);

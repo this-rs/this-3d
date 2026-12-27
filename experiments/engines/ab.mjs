@@ -33,4 +33,6 @@ try {
     const own = report.times[name], more = own.map((x, k) => x - first[k]).sort((a, b) => a - b);
     console.log(`| ${name} | ${short(middle(own))} | ${short(Math.min(...own))} | ${short(more[more.length >> 1])} | ${short(more[more.length >> 2])} to ${short(more[3 * more.length >> 2])} |`);
   }
+  console.log('ms of each pass on the graphics processor, middle of 60 frames:');
+  for (const [name, own] of Object.entries(report.passes ?? {})) console.log(name, JSON.stringify(own));
 } finally { await browser.close(); server.close(); }

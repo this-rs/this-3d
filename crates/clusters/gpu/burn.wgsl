@@ -87,6 +87,12 @@ struct Patch {
   least: f32,
   most: f32,
   there: bool,
+  // Its three edges, told for any row at once: where each is on the row of texels, and whether the triangle begins there or ends there.
+  from_x: vec3<f32>,
+  from_y: vec3<f32>,
+  step: vec3<f32>,
+  begins: vec3<bool>,
+  ends: vec3<bool>,
 }
 fn straight(p: vec3<f32>) -> vec3<f32> {
   return vec3<f32>(p.xy, 1.0) / p.z;
@@ -165,32 +171,26 @@ fn patch_of(own: Drawn, kind: u32, t: u32, half: u32) -> Patch {
   it.there = all(it.low <= it.high);
   it.least = min(it.a.z, min(it.b.z, it.c.z));
   it.most = max(it.a.z, max(it.b.z, it.c.z));
+  let x = vec3<f32>(it.a.x, it.b.x, it.c.x);
+  let y = vec3<f32>(it.a.y, it.b.y, it.c.y);
+  // Of an edge that lies along a row, which is the first or the last of the triangle, the rows that it has have told all there is.
+  let along = x.yzx - x;
+  let down = y.yzx - y;
+  let level = abs(down) < vec3<f32>(1e-6);
+  it.from_x = x - 0.5;
+  it.from_y = y;
+  it.step = select(along / select(down, vec3<f32>(1.0), level), vec3<f32>(0.0), level);
+  it.begins = !level & (down < vec3<f32>(0.0));
+  it.ends = !level & (down > vec3<f32>(0.0));
   return it;
 }
 // The part of a row that is in it.
 fn span_of(it: Patch, row: i32) -> vec2<i32> {
-  let y = f32(row) + 0.5;
-  var low = f32(it.low.x);
-  var high = f32(it.high.x);
-  var p = array<vec2<f32>, 3>(it.a.xy, it.b.xy, it.c.xy);
-  for (var k = 0u; k < 3u; k++) {
-    let start = p[k];
-    let along = p[(k + 1u) % 3u] - start;
-    // On its left, whoever goes around with the triangle on that side.
-    if (abs(along.y) < 1e-6) {
-      if (along.x * (y - start.y) < -1e-3 * abs(along.x)) {
-        return vec2<i32>(1, 0);
-      }
-      continue;
-    }
-    let x = start.x + along.x * (y - start.y) / along.y - 0.5;
-    if (along.y > 0.0) {
-      high = min(high, floor(x + 1e-3));
-    } else {
-      low = max(low, ceil(x - 1e-3));
-    }
-  }
-  return vec2<i32>(i32(low), i32(high));
+  let x = it.from_x + it.step * (vec3<f32>(f32(row) + 0.5) - it.from_y);
+  let first = select(vec3<f32>(-1e9), x, it.begins);
+  let last = select(vec3<f32>(1e9), x, it.ends);
+  return vec2<i32>(i32(max(f32(it.low.x), ceil(max(first.x, max(first.y, first.z)) - 1e-3))),
+    i32(min(f32(it.high.x), floor(min(last.x, min(last.y, last.z)) + 1e-3))));
 }
 fn fill(it: Patch, kind: u32, page: u32, row: i32) {
   let span = span_of(it, row);
