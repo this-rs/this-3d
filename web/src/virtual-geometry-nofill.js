@@ -1,5 +1,5 @@
 import {createGallery, toldOf} from './virtual-geometry-pictures.js';
-import {frame, modules} from './virtual-geometry-program-spread.js';
+import {frame, modules} from './virtual-geometry-program-nofill.js';
 
 export {openPictures, shelfOf} from './virtual-geometry-pictures.js';
 
@@ -219,10 +219,10 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
   const formatOf = name => name === 'screen' ? format : frame.textures[name].format, samplers = {smooth: device.createSampler({magFilter: 'linear', minFilter: 'linear'}), nearest: device.createSampler(),
     // Between two levels too.
     levels: device.createSampler({magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear'})};
-  // In rows on one layer, or on as many as that takes. What is drawn on is one square, of which nothing is kept.
-  const sheets = Object.fromEntries(Object.entries(frame.sheets).map(([label, {format, wide, across, of, each, drawn, ...own}]) => [label, device.createTexture({label, format: own[how] ?? format,
-    size: drawn ? [wide, wide] : of ? [of, of, Math.max(1, Math.ceil(held[each] / across ** 2))] : [wide * across, wide * Math.ceil(held[each] / across)],
-    usage: drawn ? GPUTextureUsage.RENDER_ATTACHMENT : GPUTextureUsage.TEXTURE_BINDING | (of ? GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC : GPUTextureUsage.STORAGE_BINDING)})]));
+  // In rows on one layer, or on as many as that takes.
+  const sheets = Object.fromEntries(Object.entries(frame.sheets).map(([label, {format, wide, across, of, each, ...own}]) => [label, device.createTexture({label, format: own[how] ?? format,
+    size: of ? [of, of, Math.max(1, Math.ceil(held[each] / across ** 2))] : [wide * across, wide * Math.ceil(held[each] / across)],
+    usage: GPUTextureUsage.TEXTURE_BINDING | (of ? GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC : GPUTextureUsage.STORAGE_BINDING)})]));
   // What this drawing may have of what takes its time in a program wherever that is told of, whether there is any of it or not; and the sorts of
   // pixels that there may be by it, each as the bits of what they have.
   const knows = {PICTURES: held.leaves > 0, BENDS: held.borne > 0};
@@ -233,8 +233,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
     const draws = Array.isArray(program.entry);
     const module = device.createShaderModule({label: name, code: program.modules.map(file => modules[file]).join('\n')});
     const group = device.createBindGroupLayout({label: name, entries: Object.entries(program.binds).map(([binding, kind]) => ({
-      // What is written to in a pass that draws is written to by its pixels.
-      binding: Number(binding), visibility: !draws ? stage.COMPUTE : kind === 'write' ? stage.FRAGMENT : stage.VERTEX | stage.FRAGMENT, ...kinds[kind]}))});
+      binding: Number(binding), visibility: draws ? stage.VERTEX | stage.FRAGMENT : stage.COMPUTE, ...kinds[kind]}))});
     const layout = device.createPipelineLayout({bindGroupLayouts: [common, group]});
     // As it stands, and without what a frame may have nothing of; and never with what this drawing has nothing of. For one sort of pixels alone,
     // with what they have and nothing else, and tile by tile.
@@ -245,10 +244,8 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
         vertex: {module, entryPoint: sort === null ? program.entry[0] : program.sorted, constants,
           ...sort !== null && {buffers: [{arrayStride: 4, stepMode: 'instance', attributes: [{format: 'uint32', offset: 0, shaderLocation: 0}]}]}},
         fragment: {module, entryPoint: program.entry[1], constants, targets: program.color.map(name => ({format: formatOf(name)}))},
-        primitive: {topology: 'triangle-list', cullMode: program.depth ? 'back' : 'none', ...program.kept && {frontFace: 'cw'}},
-        ...program.depth && {depthStencil: {format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater'}},
-        // It keeps nothing where it draws: each of its pixels says itself what is to be kept of it.
-        ...program.kept && {depthStencil: {format: program.kept, depthWriteEnabled: false, depthCompare: 'always'}}})
+        primitive: {topology: 'triangle-list', cullMode: program.depth ? 'back' : 'none'},
+        ...program.depth && {depthStencil: {format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater'}}})
         : device.createComputePipelineAsync({label: name, layout, compute: {module, entryPoint: program.entry, constants}});
     };
     const each = sort => (program.without ?? []).map(without => ({without, pipeline: made(without, sort)}));
@@ -570,13 +567,12 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
           [buffers.near, buffers[NEXT]] = [buffers[NEXT], buffers.near];
         }
       } else {
-        const {program, indirect, indices, corners, color, depth, load, sorted, kept} = pass.render;
+        const {program, indirect, indices, corners, color, depth, load, sorted} = pass.render;
         const render = encoder.beginRenderPass({label: pass.name, timestampWrites,
           colorAttachments: color.map(name => ({view: name === 'screen' ? screen : textureOf(name, turn).createView(), loadOp: load ? 'load' : 'clear',
             clearValue: name === 'seen' ? [0xffffffff, 0, 0, 0] : [0, 0, 0, 1], storeOp: 'store'})),
           ...depth && {depthStencilAttachment: {view: textureOf(depth, turn).createView(), depthClearValue: 0,
-            depthLoadOp: load ? 'load' : 'clear', depthStoreOp: 'store'}},
-          ...kept && {depthStencilAttachment: {view: sheets[kept].createView(), depthClearValue: 0, depthLoadOp: 'clear', depthStoreOp: 'discard'}}});
+            depthLoadOp: load ? 'load' : 'clear', depthStoreOp: 'store'}}});
         render.setBindGroup(0, shared);
         render.setBindGroup(1, own);
         if (sorted && when.sorted) {
@@ -591,11 +587,10 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
           return;
         }
         render.setPipeline(pipelineOf(program));
-        if (indices) {
+        if (indirect) {
           render.setIndexBuffer(buffers[indices.buffer], 'uint32');
           render.drawIndexedIndirect(buffers[indirect.buffer], indirect.offset);
-        } else if (indirect) render.drawIndirect(buffers[indirect.buffer], indirect.offset);
-        else render.draw(corners);
+        } else render.draw(corners);
         render.end();
       }
     });
