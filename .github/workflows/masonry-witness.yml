@@ -1,0 +1,127 @@
+name: Solid masonry witness
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/masonry-witness.yml'
+      - 'web/scripts/masonry-witness/**'
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+    paths:
+      - '.github/workflows/masonry-witness.yml'
+      - 'web/scripts/masonry-witness/**'
+  workflow_dispatch:
+    inputs:
+      full_gpu:
+        type: boolean
+        description: 'Require actual nonsoftware 1600×900 WebGPU on the hosted Mac'
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: masonry-witness-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Real closed geometry, negative overlap and public cooker preflight
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/masonry"
+          bash web/scripts/masonry-witness/run-check.sh "$GITHUB_WORKSPACE" "$GITHUB_SHA" "$RUNNER_TEMP/masonry" 2>&1 | tee "$RUNNER_TEMP/masonry/preflight.log"
+      - uses: actions/upload-artifact@v4
+        if: ${{ success() }}
+        with:
+          name: masonry-preflight-${{ github.sha }}
+          # Only verified data and receipts, never a compiled executable.
+          path: |
+            ${{ runner.temp }}/masonry/preflight.receipt.json
+            ${{ runner.temp }}/masonry/checkout.txt
+            ${{ runner.temp }}/masonry/masonry.glb
+            ${{ runner.temp }}/masonry/replay.glb
+            ${{ runner.temp }}/masonry/overlap-mutant.glb
+            ${{ runner.temp }}/masonry/masonry.clus
+            ${{ runner.temp }}/masonry/masonry.cook.json
+            ${{ runner.temp }}/masonry/render-recipe.json
+            ${{ runner.temp }}/masonry/rust-tests.log
+            ${{ runner.temp }}/masonry/geometry.log
+            ${{ runner.temp }}/masonry/geometry-verification.log
+            ${{ runner.temp }}/masonry/mutant-generate.log
+            ${{ runner.temp }}/masonry/mutant-verification.log
+            ${{ runner.temp }}/masonry/stable-controls.log
+          retention-days: 14
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: masonry-preflight-log-${{ github.sha }}
+          path: ${{ runner.temp }}/masonry/preflight.log
+          retention-days: 14
+          if-no-files-found: warn
+  full-gpu:
+    # Match the reviewed rich-scene trust/cost gate. Never pull_request_target.
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.full_gpu) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'rich-scene-full-gpu')) }}
+    needs: preflight
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      # Reuse the already reviewed lossless PNG converter; no new Python.
+      - run: "python3 -m pip install --only-binary=:all: numpy==2.3.5 Pillow==13.0.0"
+      - run: npm ci --ignore-scripts
+        working-directory: web
+      - uses: actions/download-artifact@v4
+        with:
+          name: masonry-preflight-${{ github.sha }}
+          path: ${{ runner.temp }}/masonry
+      - name: Verify same-run preflight identity and every input byte
+        run: |
+          set -o pipefail
+          node web/scripts/masonry-witness/preflight-receipt.mjs --check "$GITHUB_WORKSPACE" "$GITHUB_SHA" "$RUNNER_TEMP/masonry" 2>&1 | tee "$RUNNER_TEMP/masonry/preflight-replay.log"
+      - name: Actual Apple nonsoftware WebGPU, geometry-only clay and grazing controls
+        run: |
+          set -o pipefail
+          # The renderer also verifies the preflight receipt before opening its real browser.
+          node web/scripts/masonry-witness/render-masonry.mjs "$GITHUB_WORKSPACE" "$GITHUB_SHA" "$RUNNER_TEMP/masonry" --gpu 2>&1 | tee "$RUNNER_TEMP/masonry/full-gpu.log"
+      - name: Convert only verified actual raw captures into PNG
+        run: |
+          set -o pipefail
+          python3 web/scripts/rich-scene/convert.py "$RUNNER_TEMP/masonry/gpu" 2>&1 | tee "$RUNNER_TEMP/masonry/convert.log"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: masonry-gpu-evidence-${{ github.sha }}
+          compression-level: 9
+          path: |
+            ${{ runner.temp }}/masonry/preflight.receipt.json
+            ${{ runner.temp }}/masonry/preflight-replay.log
+            ${{ runner.temp }}/masonry/full-gpu.log
+            ${{ runner.temp }}/masonry/convert.log
+            ${{ runner.temp }}/masonry/gpu/effects.json
+            ${{ runner.temp }}/masonry/gpu/*.receipt.json
+            ${{ runner.temp }}/masonry/gpu/*.rgba
+            ${{ runner.temp }}/masonry/gpu/*.seen.u32
+            ${{ runner.temp }}/masonry/gpu/*.depth.f32
+            ${{ runner.temp }}/masonry/gpu/*.drawn.u32
+            ${{ runner.temp }}/masonry/gpu/*.png
+          retention-days: 14
+          if-no-files-found: warn
