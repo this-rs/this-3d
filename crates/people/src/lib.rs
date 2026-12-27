@@ -1,3 +1,4 @@
+pub mod ear;
 pub mod eyes;
 pub mod fit;
 pub mod genes;

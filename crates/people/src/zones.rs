@@ -79,7 +79,8 @@ pub struct Place { pub lips: f32, pub lower: f32, pub nose: f32, pub cheek: f32,
 /// A place: `p` on the picture, `c` on the neutral head, in centimetres.
 pub fn place(part: Part, p: Vec2, c: Vec3, gone: f32) -> Place {
     let mut z = Place { scalp: scalp(c, gone), neck: lisse(-7.0, -9.5, c.y + 0.35 * (c.z - 6.0).clamp(-3.0, 3.0)), ..Place::default() };
-    if part != Part::Face { z.beard = beard(c); return z; }
+    z.ear = crate::ear::leaf(c * 0.01, (part == Part::Face).then(|| Vec2::new(p.x.min(SIDE - p.x), p.y)));
+    if part != Part::Face { z.beard = beard(c) * (1.0 - z.ear); z.scalp *= 1.0 - z.ear; return z; }
     let inside = lips(p);
     z.lips = lisse(-2.5, 3.0, inside);
     z.lower = lisse(566.0, 582.0, p.y);
@@ -88,7 +89,6 @@ pub fn place(part: Part, p: Vec2, c: Vec3, gone: f32) -> Place {
     z.lid = twice(p, Vec2::new(366.0, 286.0), Vec2::new(92.0, 62.0));
     z.hollow = twice(p, Vec2::new(388.0, 318.0), Vec2::new(82.0, 42.0));
     z.canthus = twice(p, Vec2::new(420.0, 292.0), Vec2::new(22.0, 16.0));
-    z.ear = ear(p);
     z.brow = brow(p).0;
     z.forehead = lisse(215.0, 165.0, p.y) * lisse(180.0, 300.0, p.x.min(SIDE - p.x));
     z.chin = blob(p, Vec2::new(512.0, 712.0), Vec2::new(95.0, 60.0));

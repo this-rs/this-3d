@@ -9,7 +9,8 @@ use crate::mouth::{self, Matter};
 use crate::rays::{Tree, each, flesh, sky};
 use crate::relief::{self, Ring};
 use crate::skin::{Body, Maps, paint};
-use crate::surface::{Surface, normals, rounded};
+use crate::surface::{Surface, finer, normals, rounded};
+use crate::zones::{self, SIDE};
 use glam::{Vec2, Vec3};
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -40,7 +41,9 @@ fn surface(rounds: usize) -> &'static Surface {
     ALL[r].get_or_init(|| {
         let m = Model::shipped();
         // (What lines the socket of an eye does not follow a lid that closes: without it, a lid ends at its edge, on the ball.)
-        rounded(&m.quads.iter().filter(|q| q.part != Part::Socket).copied().collect::<Vec<_>>(), &m.uv, m.neutral.len(), r)
+        let s = rounded(&m.quads.iter().filter(|q| q.part != Part::Socket).copied().collect::<Vec<_>>(), &m.uv, m.neutral.len(), r);
+        // (Finer still where a face is finest: the ears, the lids, the lips, the nostrils.)
+        finer(&s, &|part, at| { let p = at * SIDE; let m = p.x.min(SIDE - p.x); part == Part::Face && (zones::ear(p) > 0.0 || zones::lips(p) > -8.0 || ((m - 366.0) / 62.0).hypot((p.y - 290.0) / 26.0) < 1.0 || ((m - 455.0) / 62.0).hypot((p.y - 452.0) / 34.0) < 1.0) })
     })
 }
 
@@ -92,7 +95,7 @@ pub fn make(g: &Genes, finish: Finish) -> Person {
     let mut p = s.sums.apply(&base);
     let neutral = neutral(s);
     let ring = Ring::of(&s.quads, p.len());
-    relief::carve(g, s, &ring, &neutral, &mut p);
+    let raised = relief::carve(g, s, &ring, &neutral, &mut p);
     // The skin rests on the balls: never inside, wherever a lid goes.
     let near = |i: usize| centres.iter().enumerate().find(|(_, c)| { let d = p_of(&neutral, i) - (**c - (base_eye(&base, m, **c) - base_eye(&m.neutral, m, **c))); d.x.abs() < 0.021 && d.y.abs() < 0.017 && d.z > -0.003 }).map(|(k, _)| k);
     fn p_of(p: &[Vec3], i: usize) -> Vec3 { p[i] }
@@ -154,7 +157,7 @@ pub fn make(g: &Genes, finish: Finish) -> Person {
         out.shapes = bent.iter().map(|b| { let mut v: Vec<(u32, Vec3, Vec3)> = b.iter().flat_map(|(a, d, t)| copies.get(a).into_iter().flatten().map(move |r| (*r, *d, *t))).collect(); v.sort_by_key(|x| x.0); Moved { at: v.iter().map(|x| x.0).collect(), places: v.iter().map(|x| x.1).collect(), normals: v.iter().map(|x| x.2).collect() } }).collect();
         (out, who, copies)
     };
-    let body = Body { neutral: &neutral, places: &p, normals: &n, seen: &seen, flesh: &depth, stands: &relief::stands(&ring, &p, &n) };
+    let body = Body { neutral: &neutral, places: &p, normals: &n, seen: &seen, flesh: &depth, stands: &relief::stands(&ring, &p, &n), raised: &raised };
     let dyes = hair::dye(g.hair.brown, g.hair.red);
     let mut dice = Dice(g.seed ^ 0x1A5);
     let skin = |part: Part, side: usize, dice: &mut Dice| -> ((Mesh, Maps, Vec<Strand>), Vec<Long>) {
@@ -164,7 +167,9 @@ pub fn make(g: &Genes, finish: Finish) -> Person {
         let (corners, uv): (Vec<[u32; 3]>, Vec<[Vec2; 3]>) = of.iter().map(|t| (t.map(|v| v[0] as u32), t.map(|v| s.uv[v[1]]))).unzip();
         let ground = Ground { part, triangles: &corners, uv: &uv, places: &p, normals: &n, neutral: &neutral, seen: &seen };
         let mut strands = hair::grow(g, &ground, &m.eyes().map(|i| m.neutral[i]), part as u64);
-        if finish.hair < 1.0 { let mut d = Dice(7); strands.retain(|_| d.one() < finish.hair); for s in &mut strands { s.wide *= finish.hair.powf(-0.5); } }
+        if finish.hair < 1.0 { let mut d = Dice(7); // (Brows and lashes are too few to be thinned.)
+            let few = |s: &Strand| part == Part::Face && s.on != u32::MAX && neutral[corners[s.on as usize][0] as usize].y > 0.028 && neutral[corners[s.on as usize][0] as usize].z > 0.06;
+            strands.retain(|s| few(s) || d.one() < finish.hair); for s in &mut strands { if !few(s) { s.wide *= finish.hair.powf(-0.5); } } }
         if part == Part::Face {
             let mut on: HashMap<u32, u32> = HashMap::new();
             for (k, t) in corners.iter().enumerate() { for a in t { on.entry(*a).or_insert(k as u32); } }

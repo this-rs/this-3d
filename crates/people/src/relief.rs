@@ -1,11 +1,12 @@
 //! What a mean of many faces wears away: the ridges of an ear, the edge of a nostril, the groove above a lip. The shapes a face is made of are averages, and averages are
 //! smooth. Here each fine part gets its relief back, more or less from one person to another, and an ear its own set, its lobe and its canal.
 
+use crate::ear::{self, Folds};
 use crate::genes::{Dice, Genes, lisse};
 use crate::model::{Part, Quad};
 use crate::surface::Surface;
 use crate::zones::{self, SIDE};
-use glam::{Quat, Vec3};
+use glam::{Quat, Vec2, Vec3};
 
 /// The points around each point of the skin.
 pub struct Ring { first: Vec<u32>, who: Vec<u32> }
@@ -28,7 +29,7 @@ impl Ring {
 }
 
 /// For each point of the surface, where it is on the picture of the face (a point elsewhere has none).
-pub fn on_picture(s: &Surface) -> Vec<Option<glam::Vec2>> {
+pub fn on_picture(s: &Surface) -> Vec<Option<Vec2>> {
     let mut v = vec![None; s.sums.len()];
     for q in s.quads.iter().filter(|q| q.part == Part::Face) { for k in 0..4 { v[q.at[k] as usize] = Some(s.uv[q.uv[k] as usize] * SIDE); } }
     v
@@ -38,15 +39,18 @@ pub fn on_picture(s: &Surface) -> Vec<Option<glam::Vec2>> {
 const CANAL: Vec3 = Vec3::new(-0.0649, 0.0048, 0.0109);
 const ROOT: Vec3 = Vec3::new(-0.0712, 0.008, 0.0165);
 
-/// Gives a skin its fine relief back. `p`: its points; `neutral`: the same on the neutral head.
-pub fn carve(g: &Genes, s: &Surface, ring: &Ring, neutral: &[Vec3], p: &mut [Vec3]) {
+/// Gives a skin its fine relief back. `p`: its points; `neutral`: the same on the neutral head. Says how much the folds of the ears raised each point (metres): what is finer
+/// than the points themselves is for the picture of the slopes.
+pub fn carve(g: &Genes, s: &Surface, ring: &Ring, neutral: &[Vec3], p: &mut [Vec3]) -> Vec<f32> {
+    let folds = Folds::of(g);
     let mut d = Dice(g.seed ^ 0xEA45);
     let at = on_picture(s);
     let old = ((g.age - 25.0) / 45.0).clamp(0.0, 1.2);
     // How much of what is finer than a few millimetres each place gains.
-    let own: [f32; 4] = [d.within(0.5, 1.05), d.within(0.35, 0.8), d.within(0.25, 0.7), d.within(0.15, 0.4)];
-    let gain: Vec<f32> = at.iter().map(|at| at.map_or(0.0, |q| {
-        let ear = zones::ear(q);
+    let own: [f32; 4] = [d.within(0.15, 0.4), d.within(0.35, 0.8), d.within(0.25, 0.7), d.within(0.15, 0.4)];
+    let folded = |q: Vec2| Vec2::new(q.x.min(SIDE - q.x), q.y);
+    let leaf: Vec<f32> = at.iter().zip(neutral).map(|(at, n)| ear::leaf(*n, at.map(folded))).collect();
+    let gain: Vec<f32> = at.iter().zip(&leaf).map(|(at, ear)| at.map_or(own[0] * ear, |q| {
         let m = q.x.min(SIDE - q.x);
         let nose = lisse(1.0, 0.4, ((m - 430.0) / 70.0).hypot((q.y - 445.0) / 50.0));
         let lips = lisse(-34.0, -6.0, zones::lips(q));
@@ -55,6 +59,11 @@ pub fn carve(g: &Genes, s: &Surface, ring: &Ring, neutral: &[Vec3], p: &mut [Vec
     })).collect();
     let (fine, broad) = (ring.smooth(p, 2), ring.smooth(p, 14));
     for (i, x) in p.iter_mut().enumerate() { if gain[i] > 0.0 { let more = (fine[i] - broad[i]) * gain[i]; *x += more * (0.0016 / more.length().max(0.0016)); } }
+    let raised: Vec<f32> = at.iter().zip(neutral).map(|(at, n)| at.map_or(0.0, |q| ear::relief(&folds, Vec3::new(-n.x.abs(), n.y, n.z), folded(q)))).collect();
+    for (i, x) in p.iter_mut().enumerate() { if raised[i] != 0.0 { *x += ear::outwards(neutral[i].x.signum()) * raised[i]; } }
+    // (Where a slope is steeper than the points are close, they settle among their neighbours.)
+    let settled = ring.smooth(p, 2);
+    for (i, x) in p.iter_mut().enumerate() { *x = x.lerp(settled[i], (raised[i].abs() / 0.0015).min(1.0)); }
     // Each ear, its own way.
     let (out, large, lobe, point) = (d.within(-0.07, 0.14), d.within(0.94, 1.07) + 0.05 * old, d.within(-0.002, 0.0035) + 0.003 * old, if d.one() < 0.3 { d.within(0.0008, 0.0018) } else { 0.0 });
     for side in [-1.0f32, 1.0] {
@@ -67,9 +76,8 @@ pub fn carve(g: &Genes, s: &Surface, ring: &Ring, neutral: &[Vec3], p: &mut [Vec
         let way = Vec3::new(-side, -0.05, 0.12).normalize();
         let mouth = p[hole];
         for i in 0..p.len() {
-            let Some(q) = at[i] else { continue };
-            if (q.x > SIDE * 0.5) != (side > 0.0) { continue; }
-            let ear = zones::ear(q);
+            if (neutral[i].x > 0.0) != (side > 0.0) { continue; }
+            let ear = leaf[i];
             if ear <= 0.0 { continue; }
             let c = neutral[i] * flip;
             // How far out of the head it is: the leaf turns, its root does not.
@@ -81,9 +89,10 @@ pub fn carve(g: &Genes, s: &Surface, ring: &Ring, neutral: &[Vec3], p: &mut [Vec
             p[i] += Vec3::new(0.0, 0.2, 1.0) * point * lisse(0.006, 0.0, c.distance(Vec3::new(-0.0915, 0.029, -0.0107))) * free;
             // Its canal: skin that turns in and goes, darker and darker.
             let near = p[i].distance(mouth);
-            p[i] += way * 0.0105 * lisse(0.0056, 0.0014, near) * ear;
+            p[i] += way * 0.0125 * (1.0 - near / 0.0088).max(0.0).powi(2) * lisse(0.0, 0.3, ear);
         }
     }
+    raised
 }
 
 /// How much the skin stands out at each point (positive: a ridge; negative: a hollow), in millimetres over its neighbourhood.

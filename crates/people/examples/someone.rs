@@ -1,5 +1,5 @@
 //! `cargo run --release -p this-3d-people --example someone -- <seed> <out.glb> [key=value…]`: a person in a file. Keys: sex (-1 to 1), age, skin (0 to 1), beard, top, sides
-//! (metres), brown, red, grey, gone, curl, freckles, side (of its picture), say (a text), joy, anger, sorrow, surprise (0 to 1), and any trait, in deviations: « nose width=1.5 ».
+//! (metres), brown, red, grey, gone, curl, freckles, side (of its picture), hair (the part of it that is kept), say (a text), joy, anger, sorrow, surprise (0 to 1), and any trait, in deviations: « nose width=1.5 ».
 use this_3d_people::{fit::Wish, genes::Genes, glb, model::Model, person::{Finish, make}, speech};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -15,7 +15,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let g = g.settled(m, &wishes)?;
     println!("{} of {:.0}, skin {:.2}, hair {:.2}/{:.2}, grey {:.2}", if g.sex > 0.0 { "a man" } else { "a woman" }, g.age, g.melanin, g.hair.brown, g.hair.red, g.hair.grey);
     let t = std::time::Instant::now();
-    let p = make(&g, Finish { side: number("side").unwrap_or(4096.0) as usize, ..Finish::default() });
+    let p = make(&g, Finish { side: number("side").unwrap_or(4096.0) as usize, hair: number("hair").unwrap_or(1.0), ..Finish::default() });
     println!("made in {:?}: {} vertices, {} hairs", t.elapsed(), p.skins.iter().map(|s| s.0.places.len()).sum::<usize>() + p.mouth.places.len(), p.skins.iter().map(|s| s.2.len()).sum::<usize>());
     const FEELS: [(&str, &[(&str, f32)]); 4] = [
         ("joy", &[("mouthSmile_L", 0.8), ("mouthSmile_R", 0.76), ("cheekSquint_L", 0.65), ("cheekSquint_R", 0.65), ("eyeSquint_L", 0.3), ("eyeSquint_R", 0.3), ("mouthUpperUp_L", 0.3), ("mouthUpperUp_R", 0.3), ("mouthLowerDown_L", 0.25), ("mouthLowerDown_R", 0.25), ("jawOpen", 0.06)]),

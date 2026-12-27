@@ -1,7 +1,7 @@
 //! The surface that is drawn: the faces of the model, each cut in four and rounded (Catmull and Clark), as many times as is wished. Every point of it is a sum of a
 //! few points of the model, always the same: what moves the model — a gene, a smile — moves it by the same sums.
 
-use crate::model::{Quad, Shape};
+use crate::model::{Part, Quad, Shape};
 use glam::{Vec2, Vec3};
 use std::collections::HashMap;
 
@@ -33,14 +33,21 @@ pub struct Surface { pub sums: Sums, pub quads: Vec<Quad>, pub uv: Vec<Vec2> }
 /// Cuts and rounds these faces `times` times. `points`: how many points the model has.
 pub fn rounded(quads: &[Quad], uv: &[Vec2], points: usize, times: usize) -> Surface {
     let mut s = Surface { sums: Sums::from((0..points as u32).map(|i| vec![(i, 1.0)]).collect()), quads: quads.to_vec(), uv: uv.to_vec() };
-    for _ in 0..times { s = once(&s); }
+    for _ in 0..times { s = once(&s, &|_, _| true); }
     s
 }
 
+/// Cuts and rounds, once more, the faces that are told of (by their part and the middle of their place on the picture); the others stay, and still join.
+pub fn finer(s: &Surface, which: &dyn Fn(Part, Vec2) -> bool) -> Surface { once(s, which) }
+
 fn corners(q: &Quad) -> usize { if q.at[3] == q.at[2] { 3 } else { 4 } }
 
-fn once(s: &Surface) -> Surface {
+fn once(s: &Surface, which: &dyn Fn(Part, Vec2) -> bool) -> Surface {
     let n = s.sums.len();
+    let cut: Vec<bool> = s.quads.iter().map(|q| { let k = corners(q); which(q.part, q.uv[..k].iter().map(|i| s.uv[*i as usize]).sum::<Vec2>() / k as f32) }).collect();
+    // (A point that a face left whole shares does not move.)
+    let mut held = vec![false; n];
+    for (q, c) in s.quads.iter().zip(&cut) { if !c { for a in q.at { held[a as usize] = true; } } }
     // Each edge: the faces on both sides of it, and its rank.
     let mut edges: HashMap<(u32, u32), (usize, Vec<usize>)> = HashMap::new();
     let mut order: Vec<(u32, u32)> = Vec::new();
@@ -63,7 +70,7 @@ fn once(s: &Surface) -> Surface {
     let mut rows: Vec<Row> = Vec::with_capacity(n + order.len() + s.quads.len());
     for v in 0..n {
         let me = v as u32;
-        rows.push(if across[v].is_empty() { vec![(me, 1.0)] } else if rims[v].len() == 2 { vec![(me, 0.75), (rims[v][0], 0.125), (rims[v][1], 0.125)] } else if !rims[v].is_empty() || around[v].0 < 3 { vec![(me, 1.0)] } else {
+        rows.push(if across[v].is_empty() || held[v] { vec![(me, 1.0)] } else if rims[v].len() == 2 { vec![(me, 0.75), (rims[v][0], 0.125), (rims[v][1], 0.125)] } else if !rims[v].is_empty() || around[v].0 < 3 { vec![(me, 1.0)] } else {
             let k = around[v].0 as f32;
             let mut r: Row = vec![(me, (k - 3.0) / k + 1.0 / k)];
             r.extend(around[v].1.iter().map(|(w, p)| (*w, p / (k * k))));
@@ -73,7 +80,7 @@ fn once(s: &Surface) -> Surface {
     }
     for key in &order {
         let e = &edges[key];
-        rows.push(if e.1.len() == 2 { let mut r = vec![(key.0, 0.25), (key.1, 0.25)]; for f in &e.1 { r.extend(face(*f).into_iter().map(|(w, p)| (w, p * 0.25))); } r } else { vec![(key.0, 0.5), (key.1, 0.5)] });
+        rows.push(if e.1.len() == 2 && e.1.iter().all(|f| cut[*f]) { let mut r = vec![(key.0, 0.25), (key.1, 0.25)]; for f in &e.1 { r.extend(face(*f).into_iter().map(|(w, p)| (w, p * 0.25))); } r } else { vec![(key.0, 0.5), (key.1, 0.5)] });
     }
     for f in 0..s.quads.len() { rows.push(face(f)); }
     // And from there in the points of the model.
@@ -88,6 +95,7 @@ fn once(s: &Surface) -> Surface {
     let mut middle = |uv: &mut Vec<Vec2>, a: u32, b: u32| *middles.entry((a.min(b), a.max(b))).or_insert_with(|| { let m = (uv[a as usize] + uv[b as usize]) * 0.5; uv.push(m); uv.len() as u32 - 1 });
     let mut quads = Vec::with_capacity(s.quads.len() * 4);
     for (f, q) in s.quads.iter().enumerate() {
+        if !cut[f] { quads.push(*q); continue; }
         let k = corners(q);
         let edge = |i: usize| { let (a, b) = (q.at[i % k], q.at[(i + 1) % k]); (n + edges[&(a.min(b), a.max(b))].0) as u32 };
         let mids: Vec<u32> = (0..k).map(|i| middle(&mut uv, q.uv[i], q.uv[(i + 1) % k])).collect();
@@ -96,7 +104,11 @@ fn once(s: &Surface) -> Surface {
         let c = uv.len() as u32 - 1;
         for i in 0..k { let before = (i + k - 1) % k; quads.push(Quad { at: [q.at[i], edge(i), (n + order.len() + f) as u32, edge(before)], uv: [q.uv[i], mids[i], c, mids[before]], part: q.part }); }
     }
-    Surface { sums: Sums::from(to), quads, uv }
+    // (Points that nothing uses are left out.)
+    let mut rank = vec![u32::MAX; to.len()];
+    let mut kept = Vec::with_capacity(to.len());
+    for a in quads.iter_mut().flat_map(|q| &mut q.at) { let r = &mut rank[*a as usize]; if *r == u32::MAX { *r = kept.len() as u32; kept.push(std::mem::take(&mut to[*a as usize])); } *a = *r; }
+    Surface { sums: Sums::from(kept), quads, uv }
 }
 
 /// The normal of every point: the faces around it, by their size.
@@ -109,7 +121,6 @@ pub fn normals(p: &[Vec3], quads: &[Quad]) -> Vec<Vec3> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::Part;
 
     #[test]
     fn a_cube_rounds_towards_a_ball_and_sums_add_up() {
@@ -124,6 +135,12 @@ mod tests {
         for i in 0..s.sums.len() { assert!((s.sums.row(i).map(|x| x.1).sum::<f32>() - 1.0).abs() < 1e-5); }
         assert!(normals(&r, &s.quads).iter().zip(&r).all(|(n, p)| n.dot(p.normalize()) > 0.95));
         // The place in the picture runs straight between the corners it had.
+        // Cut again on one side only: it still joins, point for point.
+        let t = finer(&rounded(&q, &uv, 8, 2), &|_, at| at.x < 0.5);
+        let r = t.sums.apply(&p);
+        let mut edges: HashMap<(u32, u32), u32> = HashMap::new();
+        for q in &t.quads { for i in 0..4 { let (a, b) = (q.at[i], q.at[(i + 1) % 4]); *edges.entry((a.min(b), a.max(b))).or_default() += 1; } }
+        for ((a, b), n) in &edges { if *n == 1 { let (a, b) = (r[*a as usize], r[*b as usize]); assert!(r.iter().any(|m| m.distance((a + b) * 0.5) < 1e-6) || edges.iter().any(|((c, d), _)| { let (c, d) = (r[*c as usize], r[*d as usize]); [c, d].iter().any(|e| e.distance(a) < 1e-6 || e.distance(b) < 1e-6) && ((c + d) * 0.5 - a).length().min(((c + d) * 0.5 - b).length()) < 1e-6 }), "an edge that nothing meets"); } }
         assert!(s.uv.iter().all(|u| (0.0..=1.0).contains(&u.x) && (0.0..=1.0).contains(&u.y)));
     }
 }

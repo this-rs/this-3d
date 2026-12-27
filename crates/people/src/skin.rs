@@ -35,7 +35,7 @@ pub struct Flat { pub side: usize, who: Vec<u32>, at: Vec<Vec2>, corners: Vec<[u
 
 /// What a point of the skin is.
 #[derive(Debug, Clone, Copy, Default)]
-pub struct Point { pub neutral: Vec3, pub place: Vec3, pub normal: Vec3, pub seen: f32, pub flesh: f32, pub stands: f32 }
+pub struct Point { pub neutral: Vec3, pub place: Vec3, pub normal: Vec3, pub seen: f32, pub flesh: f32, pub stands: f32, pub raised: f32 }
 
 impl Flat {
     /// The pictures of the faces of this part, `side` pixels wide.
@@ -67,7 +67,9 @@ impl Flat {
 /// The points of the drawn surface, and what each sees.
 pub struct Body<'a> { pub neutral: &'a [Vec3], pub places: &'a [Vec3], pub normals: &'a [Vec3], pub seen: &'a [f32], pub flesh: &'a [f32],
     /// How much each stands out of what surrounds it (millimetres).
-    pub stands: &'a [f32] }
+    pub stands: &'a [f32],
+    /// How much the folds of an ear raised each already (metres).
+    pub raised: &'a [f32] }
 
 /// The pictures an engine reads: the colour, the slopes, what hides light with how rough it is, and the depth of the flesh with where pores and lines go on.
 pub struct Maps { pub colour: RgbImage, pub normal: RgbImage, pub sheet: RgbImage, pub flesh: RgbImage }
@@ -115,7 +117,7 @@ fn from_line(p: Vec2, line: &[(f32, f32)]) -> (f32, f32) {
 }
 
 /// The height of the skin here, in metres, over its smooth shape. `metres`: what one unit of the picture is worth here.
-fn height(g: &Genes, part: Part, p: Vec2, at: &Point, z: &Place, metres: f32) -> f32 {
+fn height(g: &Genes, folds: &crate::ear::Folds, part: Part, p: Vec2, at: &Point, z: &Place, metres: f32) -> f32 {
     let q = at.place;
     let old = ((g.age - 25.0) / 45.0).clamp(0.0, 1.2);
     let still = 1.0 - z.lips;
@@ -145,6 +147,8 @@ fn height(g: &Genes, part: Part, p: Vec2, at: &Point, z: &Place, metres: f32) ->
         h += z.lips * 0.000_012 * cloud(q, 0.000_7, 345);
     }
     if part == Part::Face {
+        // The folds of an ear, where they are finer than its points.
+        if z.ear > 0.0 { h += (crate::ear::relief(folds, Vec3::new(-at.neutral.x.abs(), at.neutral.y, at.neutral.z), Vec2::new(p.x.min(SIDE - p.x), p.y)) - at.raised).clamp(-0.0006, 0.0006); }
         // The rim of the lips.
         h += 0.000_16 * (-((zones::lips(p) + 2.0) / 5.0).powi(2)).exp();
         // The folds. (Each side has its own.)
@@ -230,14 +234,14 @@ fn colour(g: &Genes, p: Vec2, at: &Point, z: &Place) -> Vec3 {
 pub fn paint(g: &Genes, part: Part, quads: &[Quad], uv: &[Vec2], body: &Body, side: usize) -> Maps {
     let flat = Flat::of(part, quads, uv, side);
     let unit = side as f32 / SIDE;
-    let point = |i: usize| Point { neutral: flat.read(i, body.neutral), place: flat.read(i, body.places), normal: flat.read(i, body.normals).normalize_or(Vec3::Y), seen: flat.read(i, body.seen).clamp(0.0, 1.0), flesh: flat.read(i, body.flesh).clamp(0.0, 1.0), stands: flat.read(i, body.stands) };
+    let point = |i: usize| Point { neutral: flat.read(i, body.neutral), place: flat.read(i, body.places), normal: flat.read(i, body.normals).normalize_or(Vec3::Y), seen: flat.read(i, body.seen).clamp(0.0, 1.0), flesh: flat.read(i, body.flesh).clamp(0.0, 1.0), stands: flat.read(i, body.stands), raised: flat.read(i, body.raised) };
     let on = |i: usize| Vec2::new((i % side) as f32 + 0.5, (i / side) as f32 + 0.5) / unit;
     // What a unit of the picture is worth on the body, along each of its sides.
     let step = (unit * 2.0).max(1.0) as usize;
     let worth = |i: usize, by: usize| -> Option<f32> { let (x, y) = (i % side, i / side); let (a, b) = if by == 1 { (i.wrapping_sub(step), i + step) } else { (i.wrapping_sub(step * side), i + step * side) }; if (by == 1 && (x < step || x + step >= side)) || (by != 1 && (y < step || y + step >= side)) || !flat.covered(a) || !flat.covered(b) { return None; } let d = flat.read(a, body.places).distance(flat.read(b, body.places)) / (2 * step) as f32; (d < 0.0008 / unit * 4.0).then_some(d.max(1e-6)) };
     #[derive(Clone, Copy, Default)]
     struct Texel { colour: [u8; 3], high: f32, sheet: [u8; 3], flesh: [u8; 3] }
-    let gone = g.hair.gone;
+    let (gone, folds) = (g.hair.gone, crate::ear::Folds::of(g));
     let texels: Vec<Texel> = each(side * side, |i| {
         if !flat.covered(i) { return Texel::default(); }
         let (p, at) = (on(i), point(i));
@@ -248,7 +252,7 @@ pub fn paint(g: &Genes, part: Part, quads: &[Quad], uv: &[Vec2], body: &Body, si
         let oil = (z.nose + 0.7 * z.forehead + 0.35 * z.chin).min(1.0);
         let rough = (0.5 - 0.12 * oil + 0.06 * z.neck + 0.05 * cloud(at.place, 0.0016, 880) + 0.04 * cloud(at.place, 0.007, 881)) * (1.0 - z.lips) + (0.36 + 0.05 * cloud(at.place, 0.0012, 882)) * z.lips;
         let keeps = 1.0 - z.lips;
-        Texel { colour: c.to_array().map(|x| byte(to_picture(x))), high: height(g, part, p, &at, &z, metres), sheet: [byte(at.seen * (1.0 - 0.85 * z.ear * lisse(0.3, 0.08, at.seen))), byte(rough), 255], flesh: [at.flesh, 0.0, (0.62 + 0.25 * oil + 0.15 * z.cheek + 0.2 * z.neck - 0.25 * z.lid) * keeps].map(|x| byte(to_picture(x))) }
+        Texel { colour: c.to_array().map(|x| byte(to_picture(x))), high: height(g, &folds, part, p, &at, &z, metres), sheet: [byte(at.seen * (1.0 - 0.85 * z.ear * lisse(0.3, 0.08, at.seen))), byte(rough), 255], flesh: [at.flesh, 0.0, (0.62 + 0.25 * oil + 0.15 * z.cheek + 0.2 * z.neck - 0.25 * z.lid) * keeps].map(|x| byte(to_picture(x))) }
     });
     let slope = |i: usize, by: usize| -> f32 {
         let (x, y) = (i % side, i / side);
