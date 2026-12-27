@@ -1,5 +1,5 @@
 import {createGallery, toldOf} from './virtual-geometry-pictures.js';
-import {frame, modules} from './virtual-geometry-program-nofill.js';
+import {frame, modules} from './virtual-geometry-program-both.js';
 
 export {openPictures, shelfOf} from './virtual-geometry-pictures.js';
 

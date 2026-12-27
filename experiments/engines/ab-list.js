@@ -1,7 +1,7 @@
 export const variants = {
   main: () => import('../../web/src/virtual-geometry-main.js'),
-  noskin: () => import('../../web/src/virtual-geometry-noskin.js'),
-  nofill: () => import('../../web/src/virtual-geometry-nofill.js'),
-  notris: () => import('../../web/src/virtual-geometry-notris.js'),
-  idle: () => import('../../web/src/virtual-geometry-idle.js'),
+  nolay: () => import('../../web/src/virtual-geometry-nolay.js'),
+  early: () => import('../../web/src/virtual-geometry-early.js'),
+  span: () => import('../../web/src/virtual-geometry-span.js'),
+  both: () => import('../../web/src/virtual-geometry-both.js'),
 };
