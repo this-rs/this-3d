@@ -26032,8 +26032,8 @@
    "issue": 390,
    "why": "A page does not go through what is hidden again to the last pixel.",
    "file": "web/src/virtual-geometry.js",
-   "find": "else if (step.times === 'pixels') compute.dispatchWorkgroups(Math.ceil(size[0] / step.by), Math.ceil(size[1] / step.by));",
-   "replace": "else if (step.times === 'pixels') compute.dispatchWorkgroups(Math.floor(size[0] / step.by), Math.floor(size[1] / step.by));",
+   "find": "compute.dispatchWorkgroups(...size.map((many, k) => Math.ceil(many / (step.by[k] ?? step.by))));",
+   "replace": "compute.dispatchWorkgroups(...size.map((many, k) => Math.floor(many / (step.by[k] ?? step.by))));",
    "command": [
     "node",
     "scripts/virtual-geometry-browser.mjs",

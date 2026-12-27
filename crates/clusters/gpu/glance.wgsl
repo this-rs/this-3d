@@ -1,6 +1,9 @@
 // Where a surface that is smooth enough sends the eye: one way for each two by two pixels, to what it meets first, in sight or not. In a
 // picture that is told from frame to frame, every other block follows its way in a frame, and the others take what came back the frame
 // before, from where their place was then.
+//
+// Who goes side by side wait for one another, until the longest way among them is at its end: ways left out here and there would save
+// nothing. So each of those that go here has two blocks, and all of them begin with the one whose turn it is to follow its way.
 
 @group(1) @binding(0) var<storage, read> drawn: array<Drawn>;
 @group(1) @binding(1) var seen: texture_2d<u32>;
@@ -21,16 +24,13 @@ fn near_word(at: u32) -> u32 {
   return near[at >> 2u][at & 3u];
 }
 
-@compute @workgroup_size(8, 8)
-fn glance(@builtin(global_invocation_id) id: vec3<u32>) {
-  if (any(id.xy >= (view.size + 1u) / 2u)) {
-    return;
-  }
+// Of one block. `waits`: it is not its turn, and in a picture that is told from frame to frame it follows no way.
+fn block_of(block: vec2<u32>, waits: bool) {
   // Where the way ends and what is there; which way it goes, and how far from the eye it began: -1 where there is none, -2 where what came
   // back before is kept.
   var met = vec4<u32>(0u, 0u, 0u, NOBODY);
   var went = vec2<u32>(0u, bitcast<u32>(-1.0));
-  let pixel = min(2u * id.xy + turn_in_block(), view.size - 1u);
+  let pixel = min(2u * block + turn_in_block(), view.size - 1u);
   let who = textureLoad(seen, pixel, 0).x;
   if (who != 0xffffffffu) {
     let it = drawn[who >> 7u];
@@ -69,7 +69,8 @@ fn glance(@builtin(global_invocation_id) id: vec3<u32>) {
       var kept = false;
       let own = things[it.thing];
       let stands = own.bones == 0u && all(own.now[0] == own.before[0]) && all(own.now[1] == own.before[1]) && all(own.now[2] == own.before[2]);
-      if (stands && (view.flags & (STEADY | KNOWN)) == (STEADY | KNOWN) && ((id.x + id.y + view.count) & 1u) != 0u) {
+      let leaves = waits && (view.flags & (STEADY | KNOWN)) == (STEADY | KNOWN);
+      if (leaves && stands) {
         let then_ = view.before * vec4<f32>(place, 1.0);
         if (then_.w > 0.0) {
           let spot = vec2<i32>(floor((then_.xy / then_.w * vec2<f32>(0.5, -0.5) + 0.5) * vec2<f32>(view.size) * 0.5));
@@ -81,16 +82,17 @@ fn glance(@builtin(global_invocation_id) id: vec3<u32>) {
               let old = textureLoad(past, c, 0);
               // Less than nothing: taken over itself, and not to be taken over again.
               if (old.a > 0.0 && abs(old.a - then_.w) < 0.05 * then_.w) {
-                textureStore(glossy, id.xy, vec4<f32>(old.rgb, -(view.clip * vec4<f32>(place, 1.0)).w));
+                textureStore(glossy, block, vec4<f32>(old.rgb, -(view.clip * vec4<f32>(place, 1.0)).w));
                 kept = true;
               }
             }
           }
         }
       }
+      // Where nothing is kept, those beside it that followed their ways in this frame stand for it.
       if (kept) {
         went.y = bitcast<u32>(-2.0);
-      } else {
+      } else if (!leaves) {
         find_world();
         // As the clusters that it meets are told more coarsely, it begins as far over the surface as they may be off.
         let foot = foot_at(place);
@@ -103,6 +105,17 @@ fn glance(@builtin(global_invocation_id) id: vec3<u32>) {
       }
     }
   }
-  textureStore(glint, id.xy, met);
-  textureStore(glint_way, id.xy, vec4<u32>(went, 0u, 0u));
+  textureStore(glint, block, met);
+  textureStore(glint_way, block, vec4<u32>(went, 0u, 0u));
+}
+
+@compute @workgroup_size(8, 8)
+fn glance(@builtin(global_invocation_id) id: vec3<u32>) {
+  let many = (view.size + 1u) / 2u;
+  for (var k = 0u; k < 2u; k++) {
+    let block = vec2<u32>(2u * id.x + ((id.y + view.count + k) & 1u), id.y);
+    if (all(block < many)) {
+      block_of(block, k == 1u);
+    }
+  }
 }

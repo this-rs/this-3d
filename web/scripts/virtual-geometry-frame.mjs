@@ -140,7 +140,7 @@ passes.push(
   {name: 'light, settle', if: 'bounced', compute: ['go_on_from', 'smooth_one', 'smooth_two', 'smooth_four'].map(program => ({program, times: 'tiles', by: 8,
     binds: {0: glow, ...program === 'smooth_four' && {1: {texture: 'known'}}}}))},
   {name: 'reflect', if: 'mirrored', compute: [
-    {program: 'glance', times: 'pixels', by: 16, binds: {0: drawn_, 1: {texture: 'seen'}, 3: matters, 4: fronts, 5: near, 8: {texture: 'glint'}, 9: {texture: 'glint_way'}, 10: {texture: 'glossy'}, 11: {texture: 'glossy', before: true}}},
+    {program: 'glance', times: 'pixels', by: [32, 16], binds: {0: drawn_, 1: {texture: 'seen'}, 3: matters, 4: fronts, 5: near, 8: {texture: 'glint'}, 9: {texture: 'glint_way'}, 10: {texture: 'glossy'}, 11: {texture: 'glossy', before: true}}},
     {program: 'shine', times: 'pixels', by: 16, binds: {0: near, 1: book, 2: {sheet: 'shadows'}, 3: lamps, 5: cells, 6: hung[12], 7: hung[16], 8: {texture: 'glint'}, 9: {texture: 'glint_way'}, 10: {texture: 'glossy'}}}]},
   {name: 'sort', if: 'sorted', compute: [{program: 'sort', times: 'pixels', by: SORTS.wide, binds: {0: drawn_, 1: {texture: 'seen'}, 2: matters, 3: {buffer: sorted.counts}, 4: {buffer: sorted.tiles}}}]},
   {name: 'shade', render: {program: 'shade', corners: 3, sorted, binds: {...hung, 0: drawn_, 1: {texture: 'seen'}, 2: {buffer: 'table'},

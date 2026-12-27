@@ -181,7 +181,7 @@
    {"program":"smooth_two","times":"tiles","by":8,"binds":{"0":{"buffer":"glow"}}},
    {"program":"smooth_four","times":"tiles","by":8,"binds":{"0":{"buffer":"glow"},"1":{"texture":"known"}}}]},
   {"name": "reflect", "if": "mirrored", "compute": [
-   {"program":"glance","times":"pixels","by":16,"binds":{"0":{"buffer":"drawn"},"1":{"texture":"seen"},"3":{"buffer":"matters"},"4":{"buffer":"fronts"},"5":{"buffer":"near"},"8":{"texture":"glint"},"9":{"texture":"glint_way"},"10":{"texture":"glossy"},"11":{"texture":"glossy","before":true}}},
+   {"program":"glance","times":"pixels","by":[32,16],"binds":{"0":{"buffer":"drawn"},"1":{"texture":"seen"},"3":{"buffer":"matters"},"4":{"buffer":"fronts"},"5":{"buffer":"near"},"8":{"texture":"glint"},"9":{"texture":"glint_way"},"10":{"texture":"glossy"},"11":{"texture":"glossy","before":true}}},
    {"program":"shine","times":"pixels","by":16,"binds":{"0":{"buffer":"near"},"1":{"buffer":"book"},"2":{"sheet":"shadows"},"3":{"buffer":"lamps"},"5":{"buffer":"cells"},"6":{"sheet":"colors"},"7":{"sampler":"levels"},"8":{"texture":"glint"},"9":{"texture":"glint_way"},"10":{"texture":"glossy"}}}]},
   {"name": "sort", "if": "sorted", "compute": [
    {"program":"sort","times":"pixels","by":64,"binds":{"0":{"buffer":"drawn"},"1":{"texture":"seen"},"2":{"buffer":"matters"},"3":{"buffer":"sorts"},"4":{"buffer":"sorted"}}}]},
