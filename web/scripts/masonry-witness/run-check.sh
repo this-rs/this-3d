@@ -15,6 +15,7 @@ git -C "$root" rev-parse HEAD HEAD^{tree} > "$out/checkout.txt"
 if [[ -n $(git -C "$root" status --porcelain=v1 --untracked-files=all) ]]; then echo 'Engine checkout is not clean' >&2; exit 2; fi
 node "$fixture/stable-controls.mjs" --self-test | tee "$out/stable-controls.log"
 node "$fixture/jitter-controls.mjs" --self-test | tee "$out/jitter-controls.log"
+node "$fixture/visibility-order.test.mjs" | tee "$out/visibility-order.log"
 rustc --edition=2021 --test -O "$fixture/masonry.rs" -o "$out/masonry-tests"
 "$out/masonry-tests" | tee "$out/rust-tests.log"
 rustc --edition=2021 -O "$fixture/masonry.rs" -o "$out/masonry"

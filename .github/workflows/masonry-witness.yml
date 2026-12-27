@@ -71,6 +71,7 @@ jobs:
             ${{ runner.temp }}/masonry/conforming-audit.log
             ${{ runner.temp }}/masonry/nonconforming-audit.log
             ${{ runner.temp }}/masonry/jitter-controls.log
+            ${{ runner.temp }}/masonry/visibility-order.log
           retention-days: 14
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
@@ -134,6 +135,8 @@ jobs:
             ${{ runner.temp }}/masonry/gpu/*.seen.u32
             ${{ runner.temp }}/masonry/gpu/*.depth.f32
             ${{ runner.temp }}/masonry/gpu/*.drawn.u32
+            ${{ runner.temp }}/masonry/gpu/*.order.u32
+            ${{ runner.temp }}/masonry/gpu/*.probe.u32
             ${{ runner.temp }}/masonry/gpu/*.png
           retention-days: 14
           if-no-files-found: warn

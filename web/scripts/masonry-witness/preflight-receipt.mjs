@@ -20,7 +20,7 @@ const receiptPath=path.join(out,'preflight.receipt.json');
 if(mode==='--write'&&fs.existsSync(receiptPath))throw Error('Use a fresh preflight receipt');
 const sha=b=>createHash('sha256').update(b).digest('hex');
 function regular(p){if(!fs.lstatSync(p).isFile())throw Error('Not a regular preflight file: '+p);return fs.readFileSync(p);}
-const names=['checkout.txt','masonry.glb','replay.glb','overlap-mutant.glb','masonry.clus','masonry.cook.json','render-recipe.json','rust-tests.log','geometry.log','geometry-verification.log','mutant-generate.log','mutant-verification.log','stable-controls.log','shadow-budget.log','replay.clus','replay.cook.json','nonconforming.glb','nonconforming.clus','nonconforming.cook.json','nonconforming-generate.log','conforming-audit.log','nonconforming-audit.log','jitter-controls.log'];
+const names=['checkout.txt','masonry.glb','replay.glb','overlap-mutant.glb','masonry.clus','masonry.cook.json','render-recipe.json','rust-tests.log','geometry.log','geometry-verification.log','mutant-generate.log','mutant-verification.log','stable-controls.log','shadow-budget.log','replay.clus','replay.cook.json','nonconforming.glb','nonconforming.clus','nonconforming.cook.json','nonconforming-generate.log','conforming-audit.log','nonconforming-audit.log','jitter-controls.log','visibility-order.log'];
 const bytes=Object.fromEntries(names.map(name=>[name,regular(path.join(out,name))]));
 if(bytes['checkout.txt'].toString()!==identity.checkout+'\n'+identity.checkoutTree+'\n')throw Error('Different preflight checkout identity');
 if(!bytes['masonry.glb'].equals(bytes['replay.glb']))throw Error('GLB replay differs');
@@ -34,7 +34,7 @@ if(bytes['masonry.glb'].equals(bytes['overlap-mutant.glb']))throw Error('Overlap
 assert.match(bytes['rust-tests.log'].toString(),/test result: ok\. 6 passed; 0 failed;/);
 assert.match(bytes['mutant-generate.log'].toString(),/NEGATIVE FIXTURE: deliberate local stone\/mortar overlap/);
 assert.match(bytes['mutant-verification.log'].toString(),/AssertionError \[ERR_ASSERTION\]: west-jamb-course-00-stone-00/);
-const sourceNames=['README.md','masonry.rs','preflight-receipt.mjs','render-masonry.mjs','run-check.sh','verify-cooked.mjs','verify-masonry.mjs','stable-controls.mjs','shadow-budget.mjs','shadow-budget.test.mjs','masonry-manifest.json','jitter-controls.mjs'];
+const sourceNames=['README.md','masonry.rs','preflight-receipt.mjs','render-masonry.mjs','run-check.sh','verify-cooked.mjs','verify-masonry.mjs','stable-controls.mjs','shadow-budget.mjs','shadow-budget.test.mjs','masonry-manifest.json','jitter-controls.mjs','visibility-order-probe.mjs','visibility-order.test.mjs'];
 const source=Object.fromEntries(sourceNames.map(name=>{const b=regular(path.join(fixture,name));return [name,{bytes:b.length,sha256:sha(b)}]}));
 const oracle=regular(path.join(repo,'crates/clusters/examples/masonry-audit.rs'));source['crates/clusters/examples/masonry-audit.rs']={bytes:oracle.length,sha256:sha(oracle)};
 const oracleConfig=regular(path.join(repo,'crates/clusters/Cargo.toml'));source['crates/clusters/Cargo.toml']={bytes:oracleConfig.length,sha256:sha(oracleConfig)};
@@ -43,6 +43,7 @@ const receipt={edition:2,identity,source,workflowSHA256:sha(workflow),files:Obje
 if(mode==='--check'&&JSON.stringify(JSON.parse(regular(receiptPath)))!==JSON.stringify(receipt))throw Error('Preflight receipt differs from actual identity, fixture or artifact bytes');
 const stable=execFileSync(process.execPath,[path.join(fixture,'stable-controls.mjs'),'--self-test']);
 if(!stable.equals(bytes['stable-controls.log']))throw Error('Stabilized comparison self-test log differs');
+const visibilityTest=execFileSync(process.execPath,[path.join(fixture,'visibility-order.test.mjs')]);if(!visibilityTest.equals(bytes['visibility-order.log']))throw Error('Visibility-order self-test log differs');
 const jitterTest=execFileSync(process.execPath,[path.join(fixture,'jitter-controls.mjs'),'--self-test']);if(!jitterTest.equals(bytes['jitter-controls.log']))throw Error('Jitter self-test log differs');
 const budgetTest=execFileSync(process.execPath,[path.join(fixture,'shadow-budget.test.mjs'),repo,path.join(out,'masonry.clus')]);
 if(!budgetTest.equals(bytes['shadow-budget.log']))throw Error('Shadow budget self-test log differs');
