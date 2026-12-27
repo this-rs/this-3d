@@ -4356,6 +4356,15 @@ fn middle(given: &Given) -> P {
     });
     [0, 1, 2].map(|k| 0.5 * (ends[0][k] + ends[1][k]))
 }
+/// The same, as a thing whose `rows` turn it about where it begins has it.
+fn turned_about(given: &Given, rows: [f32; 12]) -> Given {
+    let turned = |p: &P| [0, 1, 2].map(|k| (0..3).map(|c| rows[4 * k + c] * p[c]).sum());
+    (
+        given.0.iter().map(turned).collect(),
+        given.1.iter().map(turned).collect(),
+        given.2.clone(),
+    )
+}
 fn bending(rows: [f32; 12], bones: u32) -> Thing {
     Thing {
         surface: 0,
@@ -4413,6 +4422,49 @@ fn what_bends_looks_as_the_tracer_sees_it_in_each_pose() {
             );
         }
     }
+}
+
+/// What a bone carries lies in a box that turns with the bone and with the thing. The pages that the sun draws it into are told from
+/// those boxes as they lie, not from a box around them that lies along the axes: that one takes in pages that nothing is near. Beside
+/// the same arm that was made as its bones have it, it stands in the light of less than twice as many; told from the box around them
+/// it was more than twice.
+#[test]
+fn what_bends_is_cast_into_few_pages_more_than_it_lies_in() {
+    let size = [480, 270];
+    let mut dice = Dice(41);
+    let bent = Bent::new(&mut dice);
+    let sun = unit([-0.7, 0.45, 0.3]);
+    let mut all = [0_u32; 2];
+    for k in 0..6 {
+        let bones = pose(&mut dice, 1.4);
+        let (sine, cosine) = (0.7 * k as f32 + 0.6).sin_cos();
+        let rows = [cosine, 0., sine, 0., 0., 1., 0., 0., -sine, 0., cosine, 0.];
+        let given = turned_about(&bent.borne(&bones), rows);
+        let at = middle(&given);
+        for far in [1.2_f32, 2.8] {
+            let eye = [at[0] + 0.2 * far, at[1] + 0.5 * far, at[2] + far];
+            let Some(mut stage) = Stage::new(&[&bent.words], size, Rooms::default()) else {
+                return;
+            };
+            stage
+                .drawing
+                .make(&stage.device, &stage.queue, &[Matter::default()]);
+            (stage.drawing).stand_so(&stage.device, &stage.queue, &[bending(rows, 0)], &bones);
+            let mut view = View {
+                shadow: true,
+                ..stage.view(eye, at)
+            };
+            view.sun = [sun[0], sun[1], sun[2], 0.];
+            let mut twin = Alone::new(&given, size, Rooms::default()).expect("a stage");
+            for (many, stage) in all.iter_mut().zip([&mut stage, &mut twin.stage]) {
+                stage.whole(view);
+                *many += stage.drawing.tell(&stage.device, &stage.queue).shadow[1];
+            }
+        }
+    }
+    let [own, made] = all;
+    println!("{own} clusters in the light of pages, {made} of the arm that was made so");
+    assert!(made > 500 && own < 2 * made, "{own} and {made}");
 }
 
 /// An arm of some large triangles, each of which is seen as it is, flat: so it is wherever its bones have it, as if it had been made there.
@@ -4643,7 +4695,10 @@ fn the_shadows_of_what_bends_are_where_no_way_leads_to_the_light() {
     let bent = Bent::new(&mut dice);
     for pose_of in 0..2 {
         let bones = pose(&mut dice, 1.4);
-        let posed = bent.borne(&bones);
+        // The second time it stands turned: which pages it is cast into is told along the axes of its surface.
+        let (sine, cosine) = (2.2 * pose_of as f32).sin_cos();
+        let rows = [cosine, 0., sine, 0., 0., 1., 0., 0., -sine, 0., cosine, 0.];
+        let posed = turned_about(&bent.borne(&bones), rows);
         let at = middle(&posed);
         let low = posed.0.iter().fold(f32::MAX, |low, p| low.min(p[1]));
         let mut floor = round(sheet(48, |x, z| {
@@ -4666,7 +4721,7 @@ fn the_shadows_of_what_bends_are_where_no_way_leads_to_the_light() {
             .drawing
             .make(&stage.device, &stage.queue, &[Matter::default()]);
         let things = [
-            bending(ONE, 0),
+            bending(rows, 0),
             Thing {
                 surface: 1,
                 bones: None,
@@ -4674,13 +4729,18 @@ fn the_shadows_of_what_bends_are_where_no_way_leads_to_the_light() {
             },
         ];
         (stage.drawing).stand_so(&stage.device, &stage.queue, &things, &bones);
-        let eye = [at[0] + 0.6, at[1] + 1.6, at[2] + 2.8];
-        for (name, sun, lamp) in [
+        // And from close by, where the pages are small: what bends lies across several of them.
+        let eyes =
+            [[0.6, 1.6, 2.8], [0.2, 0.7, 0.9]].map(|aside: P| [0, 1, 2].map(|k| at[k] + aside[k]));
+        for ((name, sun, lamp), eye) in [
             ("a high sun", Some([0.6, 0.7, 0.4]), None),
             ("a low sun", Some([-0.7, 0.45, 0.3]), None),
             ("a lamp beside it", None, Some([-0.9, 0.8, 0.8])),
             ("a lamp over it", None, Some([0.2, 1.8, -0.1])),
-        ] {
+        ]
+        .into_iter()
+        .flat_map(|case| eyes.map(|eye| (case, eye)))
+        {
             let lamp = lamp.map(|aside: P| [0, 1, 2].map(|k| at[k] + aside[k]));
             let sun = sun.map(unit);
             let lamps: Vec<Lamp> = (lamp.iter())

@@ -29203,6 +29203,98 @@
    "fails": [
     "every_place_of_the_light_finds_room_in_a_walk"
    ]
+  },
+  {
+   "id": "bent-cast-by-a-box-around-its-boxes",
+   "issue": 407,
+   "why": "The pages of what bends are told from a box along the axes of its surface around all that its bones carry: that takes in pages that nothing of it is near, and each of them is work.",
+   "file": "crates/clusters/gpu/cast.wgsl",
+   "find": "  if (viewer.lamp == SUN && bones_of(own) != 0u) {",
+   "replace": "  if (viewer.lamp == SUN && bones_of(own) > 0x7fffffffu) {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_bends_is_cast_into_few_pages_more_than_it_lies_in"
+   ],
+   "fails": [
+    "what_bends_is_cast_into_few_pages_more_than_it_lies_in"
+   ]
+  },
+  {
+   "id": "bent-cast-by-the-middles-of-its-boxes",
+   "issue": 407,
+   "why": "What bends is cast only into the pages that the middles of what its bones carry lie in: its shadow has holes.",
+   "file": "crates/clusters/gpu/cast.wgsl",
+   "find": "    low = min(low, middle - wide);\n    high = max(high, middle + wide);",
+   "replace": "    low = min(low, middle);\n    high = max(high, middle);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "the_shadows_of_what_bends_are_where_no_way_leads_to_the_light"
+   ],
+   "fails": [
+    "the_shadows_of_what_bends_are_where_no_way_leads_to_the_light"
+   ]
+  },
+  {
+   "id": "bent-cast-as-if-it-stood-unturned",
+   "issue": 407,
+   "why": "Which pages what bends is cast into is told as if it stood as its surface does: of one that is turned, shadows are lacking.",
+   "file": "crates/clusters/gpu/cast.wgsl",
+   "find": "  let right = vec3<f32>(dot(sun.right, x), dot(sun.right, y), dot(sun.right, z));\n  let up = vec3<f32>(dot(sun.up, x), dot(sun.up, y), dot(sun.up, z));",
+   "replace": "  let right = sun.right;\n  let up = sun.up;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "the_shadows_of_what_bends_are_where_no_way_leads_to_the_light"
+   ],
+   "fails": [
+    "the_shadows_of_what_bends_are_where_no_way_leads_to_the_light"
+   ]
+  },
+  {
+   "id": "triangles-beside-half-a-page",
+   "issue": 407,
+   "why": "Triangles are left out that lie on the farther half of a page of the sun.",
+   "file": "crates/clusters/gpu/burn.wgsl",
+   "find": "  return any(max(a, max(b, c)) < vec2<f32>(0.0)) || any(min(a, min(b, c)) > vec2<f32>(128.0));",
+   "replace": "  return any(max(a, max(b, c)) < vec2<f32>(0.0)) || any(min(a, min(b, c)) > vec2<f32>(64.0));",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "the_shadows_of_what_bends_are_where_no_way_leads_to_the_light"
+   ],
+   "fails": [
+    "the_shadows_of_what_bends_are_where_no_way_leads_to_the_light"
+   ]
   }
  ]
 }

@@ -168,7 +168,9 @@ get finer again, a twentieth of a level in a frame. `tell()` says how much coars
 
 What moves, and what did in the last thirty frames, has its shadow apart from that of what stands: the pages hold the shadow of what stands, and stay. Each frame
 only what moves is drawn again, on a page of its own for each that it is over or was (`rooms.moving`), and laid over that one where it is and where it was a frame
-ago, in squares of 16 texels: of the two, whatever is higher. So a figure that walks among a hundred million triangles has only its own drawn again. What stands is drawn again
+ago, in squares of 16 texels: of the two, whatever is higher. So a figure that walks among a hundred million triangles has only its own drawn again. Which pages of the
+sun a cluster of what bends is drawn into is told from the boxes of what its bones carry, each laid across the light as the pose turns it, and a triangle of it that lies
+wholly beside a page is left out before its texels are looked for. What stands is drawn again
 where something begins to move, once without it, and where it has come to rest, once with it.
 A frame that is cut short, for whoever measures what its passes take (`only`), comes to no shadow: what has moved meanwhile, things and lamps, is left to the
 next whole frame to see.
