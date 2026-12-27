@@ -18,6 +18,8 @@ jobs:
           node-version: '24'
       - run: npm ci --ignore-scripts
         working-directory: web
-      - run: cargo run --release --locked --quiet -p this-3d-clusters --example field -- web/examples/billion/field
-      - name: Where the long stops come from
-        run: cd web && node scripts/reset-probe.mjs
+      - run: npm ci --ignore-scripts
+        working-directory: experiments/engines
+      - run: cargo run --release --locked --quiet -p this-3d-clusters --example plots -- experiments/engines/plots
+      - name: Where the time of the page's own thread goes
+        run: cd experiments/engines && for round in 1 2 3; do FRAMES=480 node thread-probe.mjs; done
