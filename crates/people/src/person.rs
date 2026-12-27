@@ -1,5 +1,7 @@
 //! A person, made: the shape its genes give, eyes that fit its lids, lids that close on them, teeth, skin, hair, and all that moves.
 
+use crate::attire::{Attire, dress};
+use crate::body::{self, Stand};
 use crate::eyes::{self, Ball};
 use crate::genes::{Dice, Genes, lisse};
 use crate::hair::{self, Ground, Strand};
@@ -28,17 +30,21 @@ pub struct Mesh { pub places: Vec<Vec3>, pub normals: Vec<Vec3>, pub uv: Vec<Vec
 pub struct Moved { pub at: Vec<u32>, pub places: Vec<Vec3>, pub normals: Vec<Vec3> }
 
 /// A person ready to be drawn. The two skins are the face and the rest of the head; each carries its hair.
+#[derive(Clone)]
 pub struct Person { pub genes: Genes, pub names: Vec<String>, pub skins: [(Mesh, Maps, Vec<Strand>); 2],
     /// The long hair of each skin.
     pub locks: [Vec<Long>; 2], pub mouth: Mesh, pub eyes: [(Vec3, Ball); 2],
     /// Where the joints of its neck are (`neck::NAMES`).
-    pub joints: [Vec3; 3] }
+    pub joints: [Vec3; 3],
+    /// Its body, dressed; none: a head and its shoulders.
+    pub body: Option<crate::attire::Dressed> }
 
 /// How fine a person is made: the side of the picture of its face (a power of two), how many times its surface is rounded, the part of its hair that is kept, and whether its lips,
 /// its lids and its nostrils are cut finer still, to be seen from a hand away (the file then doubles: they are what moves the most).
 #[derive(Debug, Clone, Copy)]
-pub struct Finish { pub side: usize, pub rounds: usize, pub hair: f32, pub close: bool }
-impl Default for Finish { fn default() -> Self { Self { side: 4096, rounds: 1, hair: 1.0, close: true } } }
+/// (`body`: whether it has one, or is a head on its shoulders.)
+pub struct Finish { pub side: usize, pub rounds: usize, pub hair: f32, pub close: bool, pub body: bool }
+impl Default for Finish { fn default() -> Self { Self { side: 4096, rounds: 1, hair: 1.0, close: true, body: true } } }
 
 fn surface(rounds: usize, close: bool) -> &'static Surface {
     static ALL: [OnceLock<Surface>; 6] = [const { OnceLock::new() }; 6];
@@ -93,7 +99,7 @@ fn along(line: &[Vec3], x: f32) -> Option<Vec3> {
 fn read(line: &[Vec3], x: f32) -> Option<f32> { along(line, x).map(|p| p.y) }
 
 /// Makes the person that these genes tell. (They are taken as they are: `Genes::settled` first.)
-pub fn make(g: &Genes, finish: Finish) -> Person {
+pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
     let m = Model::shipped();
     let s = surface(finish.rounds, finish.close);
     let mut base = m.neutral.clone();
@@ -160,10 +166,14 @@ pub fn make(g: &Genes, finish: Finish) -> Person {
 
     let mesh = |parts: &[Part]| -> (Mesh, Vec<u32>, HashMap<u32, Vec<u32>>) {
         let (mut out, mut who, mut ranks, mut copies) = (Mesh::default(), Vec::new(), HashMap::new(), HashMap::<u32, Vec<u32>>::new());
-        for t in triangles(&s.quads.iter().filter(|x| parts.contains(&x.part)).copied().collect::<Vec<_>>()) { for [a, u] in t {
+        for t in triangles(&s.quads.iter().filter(|x| parts.contains(&x.part)).copied().collect::<Vec<_>>()) {
+            // (What a body covers is not drawn, but keeps its rank: hair knows the triangle it grows on by it.)
+            let t = if finish.body && matches!(parts, [Part::Face | Part::Scalp]) && !body::over(&p, t.map(|v| v[0] as u32)) { [t[0]; 3] } else { t };
+            for [a, u] in t {
             let r = *ranks.entry((a, u)).or_insert_with(|| { out.places.push(p[a]); out.normals.push(n[a]); out.uv.push(s.uv[u]); who.push(a as u32); copies.entry(a as u32).or_default().push(who.len() as u32 - 1); who.len() as u32 - 1 });
             out.indices.push(r);
-        } }
+            }
+        }
         out.shapes = bent.iter().map(|b| { let mut v: Vec<(u32, Vec3, Vec3)> = b.iter().flat_map(|(a, d, t)| copies.get(a).into_iter().flatten().map(move |r| (*r, *d, *t))).collect(); v.sort_by_key(|x| x.0); Moved { at: v.iter().map(|x| x.0).collect(), places: v.iter().map(|x| x.1).collect(), normals: v.iter().map(|x| x.2).collect() } }).collect();
         (out, who, copies)
     };
@@ -172,6 +182,14 @@ pub fn make(g: &Genes, finish: Finish) -> Person {
     let mut dice = Dice(g.seed ^ 0x1A5);
     let skin = |part: Part, side: usize, dice: &mut Dice| -> ((Mesh, Maps, Vec<Strand>), Vec<Long>) {
         let (mut mesh, who, _) = mesh(&[part]);
+        // Where it ends, over the body, it ends along a line: each corner past it comes back to it.
+        if finish.body {
+            let far: Vec<f32> = mesh.places.iter().map(|q| body::seam(*q)).collect();
+            let mut to: HashMap<u32, u32> = HashMap::new();
+            for t in mesh.indices.chunks_exact(3).filter(|t| t[0] != t[1]) { for a in t { for b in t { if far[*a as usize] < body::EDGE && far[*b as usize] > body::EDGE && to.get(a).is_none_or(|c| far[*c as usize] < far[*b as usize]) { to.insert(*a, *b); } } } }
+            let was = (mesh.places.clone(), mesh.uv.clone());
+            for (a, b) in to { let (a, b) = (a as usize, b as usize); let (mut low, mut high) = (0.0f32, 1.0f32); for _ in 0..12 { let t = 0.5 * (low + high); if body::seam(was.0[a].lerp(was.0[b], t)) < body::EDGE { low = t; } else { high = t; } } mesh.places[a] = was.0[a].lerp(was.0[b], high); mesh.uv[a] = was.1[a].lerp(was.1[b], high); }
+        }
         mesh.follows = who.iter().map(|a| neck::follows(neutral[*a as usize])).collect();
         let quads: Vec<Quad> = s.quads.iter().filter(|q| q.part == part).copied().collect();
         let of: Vec<[[usize; 2]; 3]> = triangles(&quads).collect();
@@ -197,7 +215,7 @@ pub fn make(g: &Genes, finish: Finish) -> Person {
         ((mesh, paint(g, part, &quads, &s.uv, &body, side), strands), long)
     };
     let ((face, over_face), (head, over_head)) = (skin(Part::Face, finish.side, &mut dice), skin(Part::Scalp, finish.side / 2, &mut dice));
-    let (skins, locks) = ([face, head], [over_face, over_head]);
+    let (mut skins, locks) = ([face, head], [over_face, over_head]);
 
     // The mouth: what each point of it sees of the outside when it is open.
     let (mut inner, who, _) = mesh(&[Part::Mouth, Part::Gums, Part::Teeth]);
@@ -247,7 +265,14 @@ pub fn make(g: &Genes, finish: Finish) -> Person {
     let [left, right] = balls;
     // (Its joints are where this head and this neck are: off the neutral ones by as much as the skin around them.)
     let joints = std::array::from_fn(|k| { let near: Vec<Vec3> = (0..m.neutral.len()).filter(|i| (m.neutral[*i].y - neck::JOINTS[k].y).abs() < 0.02 && m.neutral[*i].z < 0.05).map(|i| base[i] - m.neutral[i]).collect(); neck::JOINTS[k] + near.iter().sum::<Vec3>() / near.len().max(1) as f32 * Vec3::new(0.0, 1.0, 1.0) });
-    Person { genes: g.clone(), names: m.expressions.iter().map(|e| e.0.clone()).collect(), skins, locks, mouth: inner, eyes: [(centres[0], left), (centres[1], right)], joints }
+    let dressed = finish.body.then(|| {
+        let skin: Vec<[u32; 3]> = triangles(&s.quads.iter().filter(|x| matches!(x.part, Part::Face | Part::Scalp)).copied().collect::<Vec<_>>()).map(|t| t.map(|v| v[0] as u32)).collect();
+        let top = skin.iter().flatten().map(|i| p[*i as usize].y).fold(f32::MIN, f32::max);
+        let stand = Stand::new(g, &p, &neutral, &skin, top, joints);
+        dress(g, wears, &stand, (&p, &skin), [finish.side.min(4096), (finish.side / 2).clamp(512, 2048)])
+    });
+    if let Some(d) = &dressed { for (m, _, _) in &mut skins { let low: Vec<usize> = (0..m.places.len()).filter(|i| m.places[*i].y < -0.09).collect(); let gone = d.hides(&low.iter().map(|i| m.places[*i]).collect::<Vec<_>>(), &low.iter().map(|i| m.normals[*i]).collect::<Vec<_>>()); let mut hid = vec![false; m.places.len()]; for (i, g) in low.iter().zip(gone) { hid[*i] = g; } for t in m.indices.chunks_exact_mut(3) { if t.iter().all(|i| hid[*i as usize]) { t.fill(t[0]); } } } }
+    Person { genes: g.clone(), names: m.expressions.iter().map(|e| e.0.clone()).collect(), skins, locks, mouth: inner, eyes: [(centres[0], left), (centres[1], right)], joints, body: dressed }
 }
 
 /// For each point of a tooth: how high it is (0 at the gum, 1 at its edge), how far back its tooth sits, and what its tooth drew.

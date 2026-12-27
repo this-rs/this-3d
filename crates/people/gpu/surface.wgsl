@@ -179,3 +179,65 @@ fn living_folds(at: vec2f, wide: f32, fine: f32, much: vec3f, age: f32) -> vec3f
   g = clamp(-g * deep * 1.024 / wide, vec2f(-1.1), vec2f(1.1));
   return vec3f(select(g.x, -g.x, left), g.y, clamp(low * deep, 0.0, 1.0));
 }
+
+// ---- What is worn.
+
+// A cord that goes up and down, seen from over it: its slope along `x`, and its height (0 to 1). `x` in turns.
+fn living_round(x: f32) -> vec2f { let a = 6.2831853 * x; return vec2f(sin(a), 0.5 + 0.5 * cos(a)); }
+
+// The threads of a cloth. `weave`: 1 a jersey, 2 a denim, 3 a wool, 4 a leather, 5 a rubber, 6 a cord, 7 a twill; `at`: where on its piece, in metres; `fine`: how many metres a pixel
+// covers. xy: minus the gradient of its height, for the normal; z: what its shade and its dye make of its colour (around 1); w: how much rougher it is.
+fn living_cloth(weave: i32, at: vec2f, fine: f32) -> vec4f {
+  let n = living_noise(at / 0.061, fine / 0.061);
+  if (weave == 1 || weave == 3) {
+    // Knitted: columns of loops, each a V in the next.
+    let size = select(vec2f(0.00072, 0.00058), vec2f(0.0041, 0.0033), weave == 3);
+    let see = 1.0 - smoothstep(0.35, 0.95, fine / size.x);
+    var o = vec4f(0.0, 0.0, 1.0 + 0.03 * (n.b - 0.5), 0.0);
+    if (see > 0.0) {
+      let wander = (living_noise(at / (size.x * 40.0), fine / (size.x * 40.0)).ba - 0.5) * 0.5;
+      let q = at / size + wander; let u = fract(q.x) - 0.5; let side = sign(u);
+      // (Each leg of the V is a strand: it leans, and is round.)
+      let along = q.y - 0.9 * abs(u); let strand = living_round(along); let column = living_round(2.0 * abs(u) - 0.5 + 0.0);
+      let gap = smoothstep(0.0, 0.16, abs(u)) * smoothstep(0.5, 0.36, abs(u));
+      let h = (0.35 + 0.65 * strand.y) * gap;
+      let fuzz = living_noise(at / (size.x * 5.0), fine / (size.x * 5.0));
+      o.x = see * (0.55 * strand.x * -0.9 * side * gap - 0.55 * side * column.x * (1.0 - gap * 0.5)) + see * (fuzz.r - 0.5) * 0.35;
+      o.y = see * 0.60 * strand.x * gap + see * (fuzz.g - 0.5) * 0.35;
+      o.z *= mix(1.0, 0.66 + 0.52 * h + 0.16 * (fuzz.a - 0.5), see);
+    }
+    return o;
+  }
+  if (weave == 2 || weave == 7) {
+    // Woven aslant: ribs of dyed threads, and between them, on a denim, the white of the others.
+    let one = select(0.00058, 0.00092, weave == 2);
+    let see = 1.0 - smoothstep(0.35, 0.95, fine / one);
+    // (Threads are not all as thick: a denim shows it from afar, in streaks along them.)
+    let streak = living_noise(vec2f(at.x / 0.0095, at.y / 0.24), fine / 0.0095); let slub = living_noise(vec2f(at.x / 0.0034, at.y / 0.10), fine / 0.0034);
+    let own = select(0.03, 0.10, weave == 2) * (streak.b - 0.5) + select(0.04, 0.20, weave == 2) * (slub.a - 0.5);
+    var o = vec4f(0.0, 0.0, 1.0 + own + 0.03 * (n.b - 0.5), 0.0);
+    if (see > 0.0) {
+      let q = at / one; let r = q.x * 0.62 + q.y; let t = q.x * 1.6 - q.y * 0.4 + 0.37 * floor(r);
+      let rib = living_round(r); let bead = living_round(t);
+      let h = 0.62 * rib.y + 0.38 * bead.y;
+      o.x = see * (0.62 * 0.42 * rib.x + 0.5 * bead.x); o.y = see * (0.62 * rib.x - 0.16 * bead.x);
+      o.z *= mix(1.0, 0.62 + 0.62 * h + select(0.0, 0.75, weave == 2) * smoothstep(0.30, 0.05, rib.y) * smoothstep(0.35, 0.8, bead.y), see);
+    }
+    return o;
+  }
+  if (weave == 4) {
+    // Leather: a grain of small swellings between fine furrows, and creases where it bends.
+    let see = 1.0 - smoothstep(0.0004, 0.0013, fine); let e = 0.004;
+    let a = at / 0.0125; let f = fine / 0.0125;
+    let g0 = living_noise(a, f); let gx = living_noise(a + vec2f(e, 0.0), f); let gy = living_noise(a + vec2f(0.0, e), f);
+    let slope = vec2f(g0.a - gx.a, g0.a - gy.a) * 3.2 + vec2f(g0.b - gx.b, g0.b - gy.b) * 2.0;
+    return vec4f(slope * see, 1.0 + 0.14 * (n.b - 0.5) + 0.20 * (g0.a - 0.5) * see, 0.16 * (n.a - 0.5) + 0.10 * (g0.b - 0.5));
+  }
+  if (weave == 5) { let g0 = living_noise(at / 0.008, fine / 0.008); return vec4f((g0.rg - 0.5) * 0.10, 1.0 + 0.10 * (n.b - 0.5), 0.10 * (n.a - 0.5)); }
+  // A cord: strands that cross.
+  let one = 0.0011; let see = 1.0 - smoothstep(0.35, 0.95, fine / one);
+  let q = at / one; let a = living_round(q.x + q.y); let b = living_round(q.x - q.y); let over = living_over(q);
+  let c = mix(a, b, over);
+  return vec4f(see * 0.6 * c.x, see * 0.6 * c.x * mix(1.0, -1.0, over), mix(1.0, 0.62 + 0.55 * c.y, see), 0.0);
+}
+fn living_over(q: vec2f) -> f32 { return smoothstep(-0.2, 0.2, sin(6.2831853 * q.x) * sin(6.2831853 * q.y * 0.5)); }

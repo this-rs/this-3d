@@ -2,9 +2,9 @@
 use glam::Vec3;
 use this_3d_people::{fit::{Wish, trait_of}, genes::Genes, glb, model::Model, person::{Finish, Mesh, Person, make}, speech};
 
-const SMALL: Finish = Finish { side: 256, rounds: 1, hair: 0.05, close: true };
+const SMALL: Finish = Finish { side: 256, rounds: 1, hair: 0.05, close: true, body: false };
 
-fn someone(seed: u64, sex: f32) -> Person { make(&Genes::drawn(seed, sex, 35.0, 0.3).settled(Model::shipped(), &[]).unwrap(), SMALL) }
+fn someone(seed: u64, sex: f32) -> Person { make(&Genes::drawn(seed, sex, 35.0, 0.3).settled(Model::shipped(), &[]).unwrap(), &this_3d_people::attire::Attire::drawn(seed), SMALL) }
 /// A mesh with these expressions done.
 fn posed(p: &Person, m: &Mesh, what: &[(&str, f32)]) -> Vec<Vec3> {
     let mut v = m.places.clone();

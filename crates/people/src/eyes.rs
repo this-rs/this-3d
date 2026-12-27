@@ -21,6 +21,7 @@ fn relief(r: f32) -> f32 {
 }
 
 /// A ball: its points, turned outwards, and what each sees between the lids (`xyz`: whereto, on average; `w`: how much).
+#[derive(Clone)]
 pub struct Ball { pub places: Vec<Vec3>, pub normals: Vec<Vec3>, pub plane: Vec<Vec2>, pub seen: Vec<[f32; 4]>, pub indices: Vec<u32> }
 
 /// The eye that turns about `centre`.

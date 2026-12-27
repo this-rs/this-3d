@@ -43,7 +43,24 @@ pub struct Genes {
     pub hair: Hair,
     /// The colour of the iris, in light.
     pub iris: Vec3,
+    pub build: Build,
     pub seed: u64,
+}
+
+/// The build of a body: how tall it stands (metres), how heavy it is and how muscular, in deviations from the ordinary, and the other ways it differs from everyone's.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Build { pub height: f32, pub weight: f32, pub muscle: f32, pub ways: [f32; crate::frame::WAYS] }
+
+impl Build {
+    /// Someone's, of this sex and this age: people grow heavier until sixty and lose muscle after.
+    fn drawn(seed: u64, sex: f32, age: f32) -> Self {
+        let mut d = Dice(seed ^ 0xB0D1);
+        let man = 0.5 + 0.5 * sex;
+        let height = (1.652 + 0.128 * man + (0.062 + 0.008 * man) * d.normal().clamp(-2.4, 2.4) - 0.02 * lisse(50.0, 85.0, age)).clamp(1.45, 2.05);
+        let weight = (0.75 * d.normal() + 0.5 * lisse(22.0, 58.0, age) - 0.2 - 0.3 * lisse(65.0, 88.0, age)).clamp(-1.6, 2.4);
+        let muscle = (0.7 * d.normal() - 0.8 * lisse(48.0, 85.0, age)).clamp(-2.0, 2.0);
+        Self { height, weight, muscle, ways: std::array::from_fn(|_| (0.6 * d.normal()).clamp(-1.5, 1.5)) }
+    }
 }
 
 impl Genes {
@@ -77,7 +94,7 @@ impl Genes {
         };
         // An iris is brown but for a third of fair people.
         let iris = if melanin > 0.33 || d.one() < 0.45 { Vec3::new(0.07, 0.03, 0.011) * d.within(0.35, 1.4) } else if d.one() < 0.6 { Vec3::new(0.07, 0.105, 0.14) * d.within(0.6, 1.3) } else { Vec3::new(0.075, 0.085, 0.045) * d.within(0.6, 1.2) };
-        Self { shape, sex, age, melanin, blood: d.within(0.8, 1.25), freckles: (1.0 - lisse(0.05, 0.4, melanin)) * d.one().powi(2), hair, iris, seed }
+        Self { shape, sex, age, melanin, blood: d.within(0.8, 1.25), freckles: (1.0 - lisse(0.05, 0.4, melanin)) * d.one().powi(2), hair, iris, build: Build::drawn(seed, sex, age), seed }
     }
 
     /// The nearest face to this one that is anatomically sound and is all that is wished. Says what cannot be had together.
@@ -96,6 +113,10 @@ impl Genes {
         c.hair.red = if d.one() < 0.5 { a.hair.red } else { b.hair.red };
         c.hair.curl = (a.hair.curl + b.hair.curl) * 0.5;
         c.iris = if d.one() < 0.5 { a.iris } else { b.iris };
+        // (As tall as its parents, each beside the others of their sex.)
+        let own = |g: &Self| g.build.height - 0.064 * g.sex;
+        c.build.height = 0.3 * c.build.height + 0.7 * ((own(a) + own(b)) * 0.5 + 0.064 * sex);
+        for (k, w) in c.build.ways.iter_mut().enumerate() { *w = 0.5 * *w + 0.35 * (a.build.ways[k] + b.build.ways[k]); }
         c
     }
 }

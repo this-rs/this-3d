@@ -40,17 +40,20 @@ pub struct Point { pub neutral: Vec3, pub place: Vec3, pub normal: Vec3, pub see
 impl Flat {
     /// The pictures of the faces of this part, `side` pixels wide.
     pub fn of(part: Part, quads: &[Quad], uv: &[Vec2], side: usize) -> Self {
+        Self::laid(&mut quads.iter().filter(|q| q.part == part).flat_map(|q| [[0usize, 1, 2], [0, 2, 3]].into_iter().filter(|t| q.at[t[1]] != q.at[t[2]]).map(|t| (t.map(|k| q.at[k]), t.map(|k| uv[q.uv[k] as usize]))).collect::<Vec<_>>()), side)
+    }
+    /// The same, of triangles: their points, and where each lies on the picture.
+    pub fn laid(triangles: &mut dyn Iterator<Item = ([u32; 3], [Vec2; 3])>, side: usize) -> Self {
         let mut f = Self { side, who: vec![u32::MAX; side * side], at: vec![Vec2::ZERO; side * side], corners: Vec::new() };
-        for q in quads.iter().filter(|q| q.part == part) {
-            for t in [[0, 1, 2], [0, 2, 3]] {
-                if q.at[t[1]] == q.at[t[2]] { continue; }
-                let [a, b, c] = t.map(|k| uv[q.uv[k] as usize] * side as f32);
+        {
+            for (points, on) in triangles {
+                let [a, b, c] = on.map(|p| p * side as f32);
                 let (e, g) = (b - a, c - a);
                 let det = e.perp_dot(g);
                 if det.abs() < 1e-9 { continue; }
                 let (low, high) = (a.min(b).min(c).floor().max(Vec2::ZERO), a.max(b).max(c).ceil().min(Vec2::splat(side as f32)));
                 let rank = f.corners.len() as u32;
-                f.corners.push(t.map(|k| q.at[k]));
+                f.corners.push(points);
                 for y in low.y as usize..high.y as usize { for x in low.x as usize..high.x as usize {
                     let p = Vec2::new(x as f32 + 0.5, y as f32 + 0.5) - a;
                     let (u, v) = (p.perp_dot(g) / det, e.perp_dot(p) / det);
@@ -61,7 +64,7 @@ impl Flat {
         f
     }
     pub fn covered(&self, i: usize) -> bool { self.who[i] != u32::MAX }
-    fn read<T: Copy + std::ops::Mul<f32, Output = T> + std::ops::Add<Output = T>>(&self, i: usize, v: &[T]) -> T { let c = self.corners[self.who[i] as usize]; let t = self.at[i]; v[c[0] as usize] * (1.0 - t.x - t.y) + v[c[1] as usize] * t.x + v[c[2] as usize] * t.y }
+    pub fn read<T: Copy + std::ops::Mul<f32, Output = T> + std::ops::Add<Output = T>>(&self, i: usize, v: &[T]) -> T { let c = self.corners[self.who[i] as usize]; let t = self.at[i]; v[c[0] as usize] * (1.0 - t.x - t.y) + v[c[1] as usize] * t.x + v[c[2] as usize] * t.y }
 }
 
 /// The points of the drawn surface, and what each sees.
@@ -72,6 +75,7 @@ pub struct Body<'a> { pub neutral: &'a [Vec3], pub places: &'a [Vec3], pub norma
     pub raised: &'a [f32] }
 
 /// The pictures an engine reads: the colour, the slopes, what hides light with how rough it is, and the depth of the flesh with where pores and lines go on.
+#[derive(Clone)]
 pub struct Maps { pub colour: RgbImage, pub normal: RgbImage, pub sheet: RgbImage, pub flesh: RgbImage }
 
 /// A fold: the way it goes on the picture, how wide it is (metres), how deep a life makes it, from which age, and what pulls it.
@@ -241,14 +245,9 @@ pub fn paint(g: &Genes, part: Part, quads: &[Quad], uv: &[Vec2], body: &Body, si
     let unit = side as f32 / SIDE;
     let point = |i: usize| Point { neutral: flat.read(i, body.neutral), place: flat.read(i, body.places), normal: flat.read(i, body.normals).normalize_or(Vec3::Y), seen: flat.read(i, body.seen).clamp(0.0, 1.0), flesh: flat.read(i, body.flesh).clamp(0.0, 1.0), stands: flat.read(i, body.stands), raised: flat.read(i, body.raised) };
     let on = |i: usize| Vec2::new((i % side) as f32 + 0.5, (i / side) as f32 + 0.5) / unit;
-    // What a unit of the picture is worth on the body, along each of its sides.
-    let step = (unit * 2.0).max(1.0) as usize;
-    let worth = |i: usize, by: usize| -> Option<f32> { let (x, y) = (i % side, i / side); let (a, b) = if by == 1 { (i.wrapping_sub(step), i + step) } else { (i.wrapping_sub(step * side), i + step * side) }; if (by == 1 && (x < step || x + step >= side)) || (by != 1 && (y < step || y + step >= side)) || !flat.covered(a) || !flat.covered(b) { return None; } let d = flat.read(a, body.places).distance(flat.read(b, body.places)) / (2 * step) as f32; (d < 0.0008 / unit * 4.0).then_some(d.max(1e-6)) };
-    #[derive(Clone, Copy, Default)]
-    struct Texel { colour: [u8; 3], high: f32, sheet: [u8; 3], flesh: [u8; 3] }
+    let worth = |i: usize, by: usize| worth(&flat, body.places, i, by);
     let (gone, folds) = (g.hair.gone, crate::ear::Folds::of(g));
-    let texels: Vec<Texel> = each(side * side, |i| {
-        if !flat.covered(i) { return Texel::default(); }
+    pictures(&flat, body.places, tone(g.melanin, g.blood), |i| {
         let (p, at) = (on(i), point(i));
         let z = zones::place(part, p, at.neutral * 100.0, gone);
         let metres = worth(i, 1).unwrap_or(0.000_05).max(worth(i, side).unwrap_or(0.000_05)) * unit;
@@ -260,7 +259,38 @@ pub fn paint(g: &Genes, part: Part, quads: &[Quad], uv: &[Vec2], body: &Body, si
         let oil = (z.nose + 0.7 * z.forehead + 0.35 * z.chin).min(1.0);
         let rough = (0.5 - 0.12 * oil + 0.06 * z.neck + 0.05 * cloud(at.place, 0.0016, 880) + 0.04 * cloud(at.place, 0.007, 881)) * (1.0 - z.lips) + (0.36 + 0.05 * cloud(at.place, 0.0012, 882)) * z.lips;
         let keeps = 1.0 - z.lips;
-        Texel { colour: c.to_array().map(|x| byte(to_picture(x))), high: height(g, &folds, part, p, &at, &z, metres), sheet: [byte((at.seen * (1.0 - 0.85 * z.ear * lisse(0.3, 0.08, at.seen))).max(0.2 * nostril)), byte(rough), 255], flesh: [at.flesh, 0.0, (0.62 + 0.25 * oil + 0.15 * z.cheek + 0.2 * z.neck - 0.25 * z.lid) * keeps].map(|x| byte(to_picture(x))) }
+        Texel { colour: c, high: height(g, &folds, part, p, &at, &z, metres), seen: (at.seen * (1.0 - 0.85 * z.ear * lisse(0.3, 0.08, at.seen))).max(0.2 * nostril), rough, flesh: at.flesh, grain: (0.62 + 0.25 * oil + 0.15 * z.cheek + 0.2 * z.neck - 0.25 * z.lid) * keeps }
+    })
+}
+
+/// What a point of a picture is: its colour (in light), its height (metres) over the shape, how much of the outside it sees, how rough it is, how deep the flesh under it is (1:
+/// nothing goes through), and how much of the grain of a skin goes on in it.
+#[derive(Clone, Copy, Default)]
+pub struct Texel { pub colour: Vec3, pub high: f32, pub seen: f32, pub rough: f32, pub flesh: f32, pub grain: f32 }
+
+/// What a pixel of the picture is worth on the body, along each of its sides.
+fn worth(flat: &Flat, places: &[Vec3], i: usize, by: usize) -> Option<f32> {
+    let side = flat.side;
+    let unit = side as f32 / SIDE;
+    let step = (unit * 2.0).max(1.0) as usize;
+    let (x, y) = (i % side, i / side);
+    let (a, b) = if by == 1 { (i.wrapping_sub(step), i + step) } else { (i.wrapping_sub(step * side), i + step * side) };
+    if (by == 1 && (x < step || x + step >= side)) || (by != 1 && (y < step || y + step >= side)) || !flat.covered(a) || !flat.covered(b) { return None; }
+    let d = flat.read(a, places).distance(flat.read(b, places)) / (2 * step) as f32;
+    (d < 0.0032 / unit).then_some(d.max(1e-6))
+}
+
+/// The pictures of a surface laid flat, each of their points made by `make`; what no triangle covers and is far from any is `plain`.
+pub fn pictures(flat: &Flat, places: &[Vec3], plain: Vec3, make: impl Fn(usize) -> Texel + Sync) -> Maps {
+    #[derive(Clone, Copy, Default)]
+    struct Kept { colour: [u8; 3], high: f32, sheet: [u8; 3], flesh: [u8; 3] }
+    let side = flat.side;
+    let unit = side as f32 / SIDE;
+    let worth = |i: usize, by: usize| worth(flat, places, i, by);
+    let texels: Vec<Kept> = each(side * side, |i| {
+        if !flat.covered(i) { return Kept::default(); }
+        let t = make(i);
+        Kept { colour: t.colour.to_array().map(|x| byte(to_picture(x))), high: t.high, sheet: [byte(t.seen), byte(t.rough), 255], flesh: [t.flesh, 0.0, t.grain].map(|x| byte(to_picture(x))) }
     });
     let slope = |i: usize, by: usize| -> f32 {
         let (x, y) = (i % side, i / side);
@@ -274,7 +304,7 @@ pub fn paint(g: &Genes, part: Part, quads: &[Quad], uv: &[Vec2], body: &Body, si
         let was = from.clone();
         for i in 0..side * side { if was[i] == u32::MAX { let (x, y) = (i % side, i / side); let near = [(x > 0).then(|| i - 1), (x + 1 < side).then(|| i + 1), (y > 0).then(|| i - side), (y + 1 < side).then(|| i + side)]; if let Some(k) = near.iter().cycle().skip(turn % 4).take(4).flatten().find(|k| was[**k] != u32::MAX) { from[i] = was[*k]; } } }
     }
-    let plain = tone(g.melanin, g.blood).to_array().map(|x| byte(to_picture(x)));
+    let plain = plain.to_array().map(|x| byte(to_picture(x)));
     let picture = |of: usize, get: &(dyn Fn(usize) -> [u8; 3] + Sync), otherwise: [u8; 3]| { let k = side / of; RgbImage::from_fn(of as u32, of as u32, |x, y| { let (mut s, mut n) = ([0u32; 3], 0); for j in 0..k { for i in 0..k { let f = from[(y as usize * k + j) * side + x as usize * k + i]; if f != u32::MAX { let c = get(f as usize); for q in 0..3 { s[q] += u32::from(c[q]); } n += 1; } } } Rgb(if n == 0 { otherwise } else { s.map(|v| ((v + n / 2) / n) as u8) }) }) };
     Maps { colour: picture(side, &|i| texels[i].colour, plain), normal: picture(side, &|i| normals[i], [128, 128, 255]), sheet: picture(side / 2, &|i| texels[i].sheet, [255, 130, 255]), flesh: picture(side / 4, &|i| texels[i].flesh, [255, 0, 80]) }
 }
