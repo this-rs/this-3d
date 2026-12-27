@@ -70,20 +70,23 @@ fn fall(around: &Around, style: &Style, g: &Genes, root: Vec3, normal: Vec3, q: 
     let front = lisse(1.0, 7.5, q.z);
     let mut way = (normal * 0.55 + Vec3::X * side * (0.9 - 0.5 * style.back) + Vec3::NEG_Z * (0.35 + 0.75 * front + style.back) + Vec3::Y * 0.12 * front).normalize();
     // (Hair on the outside lies on hair on the inside: each lock keeps off the skin by its own depth.)
-    let layer = 0.0035 + style.full * (0.004 + 0.011 * draw(own, 1)) * lisse(-3.0, 9.0, q.y);
+    let layer = 0.003 + style.full * (0.003 + 0.008 * draw(own, 1)) * lisse(-3.0, 9.0, q.y);
     let mut p = root;
     let mut nodes = [root; NODES];
     for (k, n) in nodes.iter_mut().enumerate().skip(1) {
         let t = k as f32 / (NODES - 1) as f32;
         // Its weight, its stiffness, the waves it goes by.
-        let heavy = Vec3::NEG_Y * (0.16 + 0.3 * lisse(0.0, 0.4, t)) * (step / 0.012).min(2.2);
+        let heavy = Vec3::NEG_Y * (0.2 + 0.5 * lisse(0.0, 0.35, t)) * (step / 0.012).min(2.2);
+        // It clings: to the hair under it, and past the jaw to the neck, that hair hides.
+        let far = around.read(p);
+        let clings = if k < 2 { Vec3::ZERO } else if far < REACH * 0.95 { -around.slope(p) * lisse(0.0, 0.012, far - layer) * 0.45 } else { Vec3::new(-p.x, 0.0, -0.02 - p.z).normalize_or_zero() * 0.5 };
         let waves = Vec3::new(cloud(p + own.as_vec3(), 0.045, 5), 0.0, cloud(p + own.as_vec3(), 0.045, 6)) * (0.05 + 0.16 * g.hair.curl);
         // It keeps out of the face.
         let c = p * 100.0;
         let out = lisse(6.0, 9.0, c.z) * lisse(6.4, 4.0, c.x.abs()) * lisse(-9.0, -6.0, c.y);
         let aside = Vec3::new(c.x.signum() * 0.55, 0.0, -0.45) * out;
         let tied = if style.back > 0.5 { (Vec3::new(0.0, 0.045, -0.112) - p).normalize_or_zero() * 0.5 * lisse(0.5, 0.1, t) } else { Vec3::ZERO };
-        way = (way + heavy + waves + aside + tied).normalize();
+        way = (way + heavy + waves + aside + tied + clings).normalize();
         let mut to = p + way * step;
         // On the skin it slides.
         let over = layer * lisse(0.0, 0.12, t) + 0.001;
@@ -164,7 +167,7 @@ pub fn grow(g: &Genes, ground: &Ground, kept: &[bool], salt: u64) -> Vec<Long> {
         });
         let shade = 0.82 + 0.36 * draw(r.lock, 4);
         let grey = d.one() < g.hair.grey;
-        let colour = if grey { Vec3::new(0.52, 0.51, 0.49) * d.within(0.75, 1.1) } else { tone * shade * d.within(0.75, 1.3) };
+        let colour = if grey { Vec3::new(0.40, 0.39, 0.37) * d.within(0.7, 1.1) } else { tone * shade * d.within(0.75, 1.3) };
         Some(Long { nodes, colour, wide: d.within(0.000_1, 0.000_14), on: r.on })
     });
     all.into_iter().flatten().collect()

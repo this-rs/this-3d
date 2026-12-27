@@ -8,6 +8,8 @@
 //! See `docs/people.md`.
 
 #[cfg(feature = "make")]
+pub mod age;
+#[cfg(feature = "make")]
 pub mod design;
 #[cfg(feature = "make")]
 pub mod ear;

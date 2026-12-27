@@ -12,7 +12,7 @@ use image::{Rgb, RgbImage};
 
 /// The colour of the skin (in light) from the fairest to the darkest, as the pigment thickens.
 const TONES: [Vec3; 7] = [
-    Vec3::new(0.62, 0.385, 0.28), Vec3::new(0.555, 0.31, 0.2), Vec3::new(0.46, 0.235, 0.137), Vec3::new(0.345, 0.163, 0.087), Vec3::new(0.215, 0.096, 0.05), Vec3::new(0.115, 0.053, 0.03), Vec3::new(0.058, 0.0295, 0.0195),
+    Vec3::new(0.585, 0.345, 0.25), Vec3::new(0.54, 0.298, 0.194), Vec3::new(0.46, 0.235, 0.137), Vec3::new(0.345, 0.163, 0.087), Vec3::new(0.215, 0.096, 0.05), Vec3::new(0.115, 0.053, 0.03), Vec3::new(0.058, 0.0295, 0.0195),
 ];
 
 /// The colour of a skin with this much melanin (0 to 1) and this much blood (1 is ordinary).
@@ -186,8 +186,8 @@ fn colour(g: &Genes, p: Vec2, at: &Point, z: &Place) -> Vec3 {
     m += deep * (0.05 * (sun - 0.5) + 0.075 * z.hollow + 0.05 * z.lid + 0.04 * z.forehead - 0.045 * z.cheek * (1.0 - z.beard) - 0.05 * z.neck);
     m += 0.028 * deep * (cloud(q, 0.009, own + 1) + 0.9 * cloud(q, 0.0034, own + 2) + 1.1 * cloud(q, 0.0013, own + 3) + 1.0 * cloud(q, 0.000_55, own + 5) + 1.4 * cloud(q, 0.03, own + 4));
     let freckles = g.freckles * fair * sun * lisse(0.25, 0.9, z.cheek.max(z.nose).max(0.5 * z.forehead) + 0.2);
-    m += 0.34 * freckles * spots(q, 0.0034, 0.72 * freckles.sqrt(), [0.000_35, 0.001_1], own + 10);
-    m += sun * 0.11 * spots(q, 0.0036, 0.07 + 0.06 * old, [0.000_3, 0.000_9], own + 20) + sun * 0.13 * old * spots(q, 0.012, 0.03 + 0.12 * old, [0.0009, 0.003], own + 30);
+    m += 0.5 * freckles * spots(q, 0.0034, 0.8 * freckles.sqrt(), [0.000_45, 0.001_5], own + 10) + 0.3 * freckles * spots(q, 0.0021, 0.7 * freckles.sqrt(), [0.000_3, 0.000_8], own + 11);
+    m += sun * 0.11 * spots(q, 0.0036, 0.07 + 0.06 * old, [0.000_3, 0.000_9], own + 20) + sun * old * (0.17 * spots(q, 0.012, 0.03 + 0.2 * old, [0.0009, 0.0032], own + 30) + 0.05 * deep * cloud(q, 0.012, own + 31));
     let mole = spots(q, 0.027, 0.03, [0.000_45, 0.001_3], own + 40);
     // Its blood.
     let mut b = g.blood;
@@ -211,7 +211,8 @@ fn colour(g: &Genes, p: Vec2, at: &Point, z: &Place) -> Vec3 {
     // Lips: blood under a skin that has almost no pigment; on dark people, brown above and rose inside.
     if z.lips > 0.0 {
         let inner = lisse(6.0, 40.0, zones::lips(p));
-        let rose = tone((g.melanin * (0.86 - 0.3 * inner * z.lower) + 0.015).clamp(0.0, 1.0), 1.0 + (1.35 + 0.45 * z.lower + 1.9 * inner) * (1.0 - 0.25 * old));
+        let dark = lisse(0.45, 0.85, g.melanin);
+        let rose = tone((g.melanin * (0.86 + 0.16 * dark - (0.3 - 0.12 * dark) * inner * z.lower) + 0.015).clamp(0.0, 1.0), 1.0 + (1.35 + 0.45 * z.lower + 1.9 * inner) * (1.0 - 0.25 * old) * (1.0 - 0.45 * dark));
         let patch = 1.0 + 0.09 * cloud(q, 0.0028, own + 90) + 0.07 * cloud(q, 0.000_9, own + 91);
         let ripe = rose * Vec3::new(0.86, 0.74, 0.84) * patch;
         // (The rim is not a line: it fades over a millimetre, unevenly.)
@@ -225,6 +226,10 @@ fn colour(g: &Genes, p: Vec2, at: &Point, z: &Place) -> Vec3 {
         let (a, _, who) = cells(q, 0.000_82, own + 100);
         c *= Vec3::ONE.lerp(Vec3::new(0.8, 0.86, 0.9), 0.75 * under) * (1.0 - 0.55 * under * (0.4 + 0.6 * who) * lisse(0.22, 0.08, a));
     }
+    // Under hair that stands, the skin is in the shade of it, and takes its colour.
+    let dye = crate::hair::dye(g.hair.brown, g.hair.red).lerp(Vec3::splat(0.4), g.hair.grey);
+    let shade = (z.scalp * lisse(0.002, 0.016, g.hair.top.min(g.hair.sides * 1.6))).max(0.75 * z.brow * g.hair.brows.min(1.2) * (1.0 - 0.6 * g.hair.grey)).max(if g.sex > 0.0 { z.beard * lisse(0.002, 0.008, g.hair.beard) } else { 0.0 });
+    c = c.lerp(c * (dye * 2.2 + Vec3::splat(0.16)).min(Vec3::ONE), 0.72 * shade);
     // The bottom of a pore holds shadow and grease.
     let (a, _, who) = cells(at.place, 0.000_72 + 0.000_3 * z.nose.max(0.75 * z.cheek).max(0.5 * z.chin).max(0.4 * z.forehead), 301);
     c * (1.0 - (0.12 + 0.36 * z.nose + 0.3 * z.cheek + 0.12 * z.forehead) * who * (1.0 - z.lips) * lisse(0.24, 0.04, a))

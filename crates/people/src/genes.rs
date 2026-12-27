@@ -76,7 +76,7 @@ impl Genes {
             curl: (dark * 0.9 + (1.0 - dark) * d.one().powi(3) * 0.6).clamp(0.0, 1.0), gone, grey, brown, red, brows: d.within(0.75, 1.2) * if man > 0.5 { 1.15 } else { 0.85 },
         };
         // An iris is brown but for a third of fair people.
-        let iris = if melanin > 0.33 || d.one() < 0.45 { Vec3::new(0.085, 0.035, 0.012) * d.within(0.35, 1.5) } else if d.one() < 0.6 { Vec3::new(0.07, 0.105, 0.14) * d.within(0.6, 1.3) } else { Vec3::new(0.075, 0.085, 0.045) * d.within(0.6, 1.2) };
+        let iris = if melanin > 0.33 || d.one() < 0.45 { Vec3::new(0.07, 0.03, 0.011) * d.within(0.35, 1.4) } else if d.one() < 0.6 { Vec3::new(0.07, 0.105, 0.14) * d.within(0.6, 1.3) } else { Vec3::new(0.075, 0.085, 0.045) * d.within(0.6, 1.2) };
         Self { shape, sex, age, melanin, blood: d.within(0.8, 1.25), freckles: (1.0 - lisse(0.05, 0.4, melanin)) * d.one().powi(2), hair, iris, seed }
     }
 

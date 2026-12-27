@@ -6,7 +6,7 @@ use crate::speech::{Play, Pose};
 
 /// The feelings a face knows, by name, each at its fullest.
 pub const FEELINGS: [(&str, Pose); 11] = [
-    ("joy", &[("mouthSmile_L", 0.8), ("mouthSmile_R", 0.76), ("cheekSquint_L", 0.65), ("cheekSquint_R", 0.65), ("eyeSquint_L", 0.3), ("eyeSquint_R", 0.3), ("mouthUpperUp_L", 0.3), ("mouthUpperUp_R", 0.3), ("mouthLowerDown_L", 0.25), ("mouthLowerDown_R", 0.25), ("jawOpen", 0.06)]),
+    ("joy", &[("mouthSmile_L", 0.7), ("mouthSmile_R", 0.66), ("cheekSquint_L", 0.5), ("cheekSquint_R", 0.5), ("eyeSquint_L", 0.55), ("eyeSquint_R", 0.55), ("eyeBlink_L", 0.14), ("eyeBlink_R", 0.14), ("mouthUpperUp_L", 0.26), ("mouthUpperUp_R", 0.26), ("mouthLowerDown_L", 0.18), ("mouthLowerDown_R", 0.18), ("jawOpen", 0.05)]),
     ("tenderness", &[("mouthSmile_L", 0.38), ("mouthSmile_R", 0.34), ("cheekSquint_L", 0.3), ("cheekSquint_R", 0.3), ("browInnerUp_L", 0.35), ("browInnerUp_R", 0.32), ("eyeSquint_L", 0.2), ("eyeSquint_R", 0.2)]),
     ("anger", &[("browDown_L", 0.9), ("browDown_R", 0.95), ("noseSneer_L", 0.5), ("noseSneer_R", 0.55), ("eyeSquint_L", 0.4), ("eyeSquint_R", 0.4), ("mouthPress_L", 0.5), ("mouthPress_R", 0.5), ("mouthFrown_L", 0.3), ("mouthFrown_R", 0.3)]),
     ("sorrow", &[("browInnerUp_L", 0.85), ("browInnerUp_R", 0.85), ("mouthFrown_L", 0.65), ("mouthFrown_R", 0.6), ("eyeSquint_L", 0.25), ("eyeSquint_R", 0.25), ("mouthShrugLower", 0.35)]),

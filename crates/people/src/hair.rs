@@ -91,7 +91,7 @@ pub fn grow(g: &Genes, ground: &Ground, eyes: &[Vec3; 2], salt: u64) -> Vec<Stra
                     let grey = d.one() < match kind { 1 => (g.hair.grey * 1.25).min(1.0), 0 => g.hair.grey, _ => g.hair.grey * 0.45 };
                     // (A beard is often redder than the head, brows darker.)
                     let own = match kind { 1 => dye(g.hair.brown * 0.92, (g.hair.red + 0.2).min(1.0)), 2 => dye((g.hair.brown * 1.05 + 0.08).min(1.0), g.hair.red * 0.8), _ => of_head };
-                    let colour = if grey { Vec3::new(0.5, 0.49, 0.47) * (0.75 + 0.4 * d.one()) } else { own * shade * (0.7 + 0.6 * d.one()) };
+                    let colour = if grey { Vec3::new(0.42, 0.41, 0.39) * (0.7 + 0.45 * d.one()) } else { own * shade * (0.7 + 0.6 * d.one()) };
                     let edge = if kind == 2 { 1.0 } else { lisse(0.05, 0.8, thick) };
                     v.push(Strand { root: root - normal * 0.000_3, normal, towards, length: length * (0.55 + 0.45 * edge) * longer * if kind == 0 { 1.08 - 0.3 * d.one().powi(2) } else { 0.6 + 0.7 * d.one() }, wide: match kind { 1 => 0.000_085, 0 => 0.000_075, _ => 0.000_08 }, colour, on: 0 });
                 }

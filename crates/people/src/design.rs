@@ -70,7 +70,7 @@ impl Design {
             for (k, least, most, v) in [("top", 0.0, 0.6, &mut to.top), ("sides", 0.0, 0.6, &mut to.sides), ("beard", 0.0, 0.05, &mut to.beard), ("curl", 0.0, 1.0, &mut to.curl), ("gone", 0.0, 1.0, &mut to.gone), ("grey", 0.0, 1.0, &mut to.grey), ("brown", 0.0, 1.0, &mut to.brown), ("red", 0.0, 1.0, &mut to.red), ("brows", 0.4, 1.6, &mut to.brows)] { if let Some(x) = number(h, "hair.", k, least, most)? { *v = x; } }
         }
         if let Some(v) = o.get("eyes") {
-            let c = match v.as_str().unwrap_or_default() { "black" => Vec3::new(0.03, 0.012, 0.005), "brown" => Vec3::new(0.085, 0.035, 0.012), "hazel" => Vec3::new(0.115, 0.068, 0.022), "green" => Vec3::new(0.075, 0.09, 0.042), "blue" => Vec3::new(0.07, 0.108, 0.15), "grey" => Vec3::new(0.10, 0.115, 0.125), _ => return Err(format!("eyes: {v} is none of black, brown, hazel, green, blue, grey")) };
+            let c = match v.as_str().unwrap_or_default() { "black" => Vec3::new(0.03, 0.012, 0.005), "brown" => Vec3::new(0.07, 0.03, 0.011), "hazel" => Vec3::new(0.088, 0.054, 0.021), "green" => Vec3::new(0.074, 0.08, 0.044), "blue" => Vec3::new(0.07, 0.108, 0.15), "grey" => Vec3::new(0.10, 0.115, 0.125), _ => return Err(format!("eyes: {v} is none of black, brown, hazel, green, blue, grey")) };
             g.iris = c * Dice(seed ^ 0xE7E).within(0.8, 1.2);
         }
         let mut face = vec![];

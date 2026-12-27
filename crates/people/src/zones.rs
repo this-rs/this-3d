@@ -122,7 +122,7 @@ pub fn beard(c: Vec3) -> f32 {
     let x = c.x.abs();
     if c.z < -0.5 { return 0.0; }
     let cheek = read(&[(0.0, -0.9), (1.9, -0.9), (2.9, -1.9), (4.4, -2.0), (5.8, -0.9), (7.0, 1.6), (9.0, 2.2)], x);
-    let line = lisse(0.35, -0.45, c.y - cheek);
+    let line = lisse(0.55, -1.1, c.y - cheek);
     let throat = lisse(-11.2, -9.4, c.y - 0.12 * (x - 2.0).max(0.0)) * lisse(-0.5, 1.4, c.z);
     line * throat * (1.0 - 0.55 * lisse(-8.6, -10.8, c.y))
 }

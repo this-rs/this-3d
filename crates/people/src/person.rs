@@ -213,6 +213,10 @@ pub fn make(g: &Genes, finish: Finish) -> Person {
     }
     // Each tooth: how high each of its points is, from the gum to its edge.
     let teeth = teeth(s, &p, m.neutral.len());
+    // (Light goes through enamel and comes out all over the tooth: between two of them it is not as dark as what is there sees of the outside.)
+    let mut of_tooth: HashMap<u32, (f32, f32)> = HashMap::new();
+    for (i, (_, _, own)) in &teeth { let t = of_tooth.entry(own.to_bits()).or_default(); t.0 = t.0.max(shows[*i]); t.1 = 1.0; }
+    for (i, (_, _, own)) in &teeth { shows[*i] += (of_tooth[&own.to_bits()].0 * 0.8 - shows[*i]).max(0.0) * 0.6; }
     let near: Vec<f32> = { let t: Vec<Vec3> = mouth::TEETH.iter().map(|(a, b, _)| (*a..=*b).map(|i| base[i as usize]).sum::<Vec3>() / (b - a + 1) as f32).collect(); each(p.len(), |i| if kinds[i] == Matter::Gum { t.iter().map(|c| 1.0 - ((p[i] - *c).length() - 0.004) / 0.006).fold(0.0f32, f32::max).clamp(0.0, 1.0) } else { 0.0 }) };
     inner.colours = who.iter().map(|a| {
         let i = *a as usize;

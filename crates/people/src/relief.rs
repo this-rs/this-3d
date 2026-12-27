@@ -1,10 +1,11 @@
 //! What a mean of many faces wears away: the ridges of an ear, the edge of a nostril, the groove above a lip. The shapes a face is made of are averages, and averages are
 //! smooth. Here each fine part gets its relief back, more or less from one person to another, and an ear its own set, its lobe and its canal.
 
+use crate::age::Aged;
 use crate::ear::{self, Folds};
 use crate::genes::{Dice, Genes, lisse};
 use crate::model::{Part, Quad};
-use crate::surface::Surface;
+use crate::surface::{Surface, normals};
 use crate::zones::{self, SIDE};
 use glam::{Quat, Vec2, Vec3};
 
@@ -59,6 +60,8 @@ pub fn carve(g: &Genes, s: &Surface, ring: &Ring, neutral: &[Vec3], p: &mut [Vec
     })).collect();
     let (fine, broad) = (ring.smooth(p, 2), ring.smooth(p, 14));
     for (i, x) in p.iter_mut().enumerate() { if gain[i] > 0.0 { let more = (fine[i] - broad[i]) * gain[i]; *x += more * (0.0016 / more.length().max(0.0016)); } }
+    let (aged, n) = (Aged::of(g), normals(p, &s.quads));
+    for (i, x) in p.iter_mut().enumerate() { if let Some(q) = at[i] { *x += n[i] * aged.rises(folded(q), usize::from(neutral[i].x > 0.0)); } }
     let raised: Vec<f32> = at.iter().zip(neutral).map(|(at, n)| at.map_or(0.0, |q| ear::relief(&folds, Vec3::new(-n.x.abs(), n.y, n.z), folded(q)))).collect();
     for (i, x) in p.iter_mut().enumerate() { if raised[i] != 0.0 { *x += ear::outwards(neutral[i].x.signum()) * raised[i]; } }
     // (Where a slope is steeper than the points are close, they settle among their neighbours.)
