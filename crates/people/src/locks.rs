@@ -69,6 +69,8 @@ fn fall(around: &Around, style: &Style, g: &Genes, root: Vec3, normal: Vec3, q: 
     let side = if q.x > style.part * 5.0 { 1.0 } else { -1.0 };
     let front = lisse(1.0, 7.5, q.z);
     let mut way = (normal * 0.55 + Vec3::X * side * (0.9 - 0.5 * style.back) + Vec3::NEG_Z * (0.35 + 0.75 * front + style.back) + Vec3::Y * 0.12 * front).normalize();
+    // (At the temples and behind the ears it goes back and down from the root: nothing is parted there.)
+    way = way.lerp((normal * 0.22 + Vec3::NEG_Z * 0.75 * lisse(-2.0, 4.0, q.z) + Vec3::NEG_Y * 0.8).normalize(), 0.92 * lisse(9.5, 6.0, q.y)).normalize_or(way);
     // (Hair on the outside lies on hair on the inside: each lock keeps off the skin by its own depth.)
     let layer = 0.003 + style.full * (0.003 + 0.008 * draw(own, 1)) * lisse(-3.0, 9.0, q.y);
     let mut p = root;

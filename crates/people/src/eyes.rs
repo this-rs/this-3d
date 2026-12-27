@@ -67,20 +67,23 @@ pub fn inside(centre: Vec3, p: Vec3) -> f32 { let d = p - centre; let r = (d.x.h
 pub fn lashes(rim: &[(Vec3, u32)], above: bool, side: f32, colour: Vec3, long: f32, dice: &mut Dice) -> Vec<Strand> {
     let mut v = Vec::new();
     if rim.len() < 4 { return v; }
+    // (The points of the mesh zigzag along the edge of a lid; its lashes do not.)
+    let mut rim = rim.to_vec();
+    for _ in 0..6 { let a = rim.clone(); for i in 1..rim.len() - 1 { rim[i].0 = a[i].0 * 0.5 + (a[i - 1].0 + a[i + 1].0) * 0.25; } }
     let whole: Vec<f32> = rim.windows(2).scan(0.0, |s, w| { *s += w[0].0.distance(w[1].0); Some(*s) }).collect();
     let length = whole[whole.len() - 1];
-    for _ in 0..if above { 190 } else { 90 } {
+    for _ in 0..if above { 230 } else { 75 } {
         let t = 0.09 + 0.87 * dice.one();
         let k = whole.iter().position(|l| *l >= t * length).unwrap_or(whole.len() - 1);
         let from = if k == 0 { 0.0 } else { whole[k - 1] };
         let f = ((t * length - from) / (whole[k] - from).max(1e-9)).clamp(0.0, 1.0);
         // (Two or three rows, on the thickness of the lid.)
         let root = rim[k].0.lerp(rim[k + 1].0, f) + Vec3::new(0.0, if above { 1.0 } else { -1.0 } * 0.000_35 * dice.one(), -0.000_1);
-        let apart = side * (t - 0.35) * 0.9 + 0.16 * dice.both();
-        let leaves = Vec3::new(apart * 0.7, if above { -0.12 } else { -0.35 }, 1.0).normalize();
-        let ends = Vec3::new(apart, if above { 0.85 } else { -0.55 }, 0.75).normalize();
+        let apart = side * (t - 0.35) * 0.9 + 0.22 * dice.both();
+        let leaves = Vec3::new(apart * 0.7, if above { 0.42 } else { -0.45 }, 1.0).normalize();
+        let ends = Vec3::new(apart, if above { 1.6 } else { -0.7 }, 0.7).normalize();
         let normal = (leaves - ends * leaves.dot(ends)).normalize_or(Vec3::Y);
-        let far = if above { 0.0088 } else { 0.0052 } * long;
+        let far = if above { 0.0088 } else { 0.0044 } * long;
         v.push(Strand { root, normal, towards: leaves, length: far * (0.55 + 0.5 * (t * std::f32::consts::PI * 0.62).sin()) * (0.75 + 0.4 * dice.one()), wide: 0.000_1, colour: colour * (0.7 + 0.5 * dice.one()), on: rim[k].1 });
     }
     v

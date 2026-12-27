@@ -179,7 +179,7 @@ pub fn make(g: &Genes, finish: Finish) -> Person {
         let ground = Ground { part, triangles: &corners, uv: &uv, places: &p, normals: &n, neutral: &neutral, seen: &seen };
         let mut strands = hair::grow(g, &ground, &m.eyes().map(|i| m.neutral[i]), part as u64);
         if finish.hair < 1.0 { let mut d = Dice(7); // (Brows and lashes are too few to be thinned.)
-            let few = |s: &Strand| part == Part::Face && s.on != u32::MAX && neutral[corners[s.on as usize][0] as usize].y > 0.028 && neutral[corners[s.on as usize][0] as usize].z > 0.06;
+            let few = |s: &Strand| part == Part::Face && s.on != u32::MAX && neutral[corners[s.on as usize][0] as usize].y > 0.018 && neutral[corners[s.on as usize][0] as usize].z > 0.06;
             strands.retain(|s| few(s) || d.one() < finish.hair); for s in &mut strands { if !few(s) { s.wide *= finish.hair.powf(-0.5); } } }
         if part == Part::Face {
             let mut on: HashMap<u32, u32> = HashMap::new();
