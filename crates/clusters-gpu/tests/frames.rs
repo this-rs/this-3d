@@ -5317,8 +5317,13 @@ fn a_polished_floor_shows_what_stands_around_it() {
                     .fold(0., f32::max)
             };
             let [without, with, after] = [worst(&drawn[0]), worst(&drawn[1]), worst(&drawn[2])];
-            let hangs = met.is_some_and(|(_, _, which)| (12 * ABOVE..12 * (ABOVE + 1)).contains(&which));
-            for (sum, counts, with) in [(&mut all, true, with), (&mut above, hangs, with), (&mut turned, true, after)] {
+            let hangs =
+                met.is_some_and(|(_, _, which)| (12 * ABOVE..12 * (ABOVE + 1)).contains(&which));
+            for (sum, counts, with) in [
+                (&mut all, true, with),
+                (&mut above, hangs, with),
+                (&mut turned, true, after),
+            ] {
                 if counts {
                     sum.0 += 1;
                     sum.1 += with;
@@ -5328,7 +5333,11 @@ fn a_polished_floor_shows_what_stands_around_it() {
             }
         }
     }
-    for (name, (many, sum, close, without)) in [("floor", all), ("what hangs above", above), ("floor, once the head has turned", turned)] {
+    for (name, (many, sum, close, without)) in [
+        ("floor", all),
+        ("what hangs above", above),
+        ("floor, once the head has turned", turned),
+    ] {
         let many_ = many as f32;
         println!(
             "{name}: {many} pixels, {:.1} of 255 off on the average, {:.1} % within 24; without reflections {:.1}",
@@ -5336,9 +5345,18 @@ fn a_polished_floor_shows_what_stands_around_it() {
             100. * close as f32 / many_,
             without / many_
         );
-        assert!(many > 100, "{name}: {many} pixels are too few to say anything");
+        assert!(
+            many > 100,
+            "{name}: {many} pixels are too few to say anything"
+        );
         assert!(sum / many_ <= 8., "{name}: {} of 255 off", sum / many_);
-        assert!(close * 100 >= many * 95, "{name}: {close} of {many} are close");
-        assert!(without > 2. * sum, "{name}: reflections make little difference");
+        assert!(
+            close * 100 >= many * 95,
+            "{name}: {close} of {many} are close"
+        );
+        assert!(
+            without > 2. * sum,
+            "{name}: reflections make little difference"
+        );
     }
 }
