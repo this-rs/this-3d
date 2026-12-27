@@ -84,7 +84,9 @@ pub fn dress(g: &Genes, wears: &Attire, s: &Stand, skin: (&[Vec3], &[[u32; 3]]),
     }
     // (But what is near an opening shows as soon as one moves: an arm in its sleeve, a side under a hem that lifts.)
     let openings: Vec<Vec3> = garments.iter().flat_map(|(c, _, _)| c.free.iter().flatten().map(|i| c.cloth.places[*i as usize])).collect();
-    let shows = each(s.places.len(), |i| gone[i] && openings.iter().any(|e| e.distance_squared(s.places[i]) < 0.09 * 0.09));
+    // (Not what a cloth lies on, a hand's breadth from its edge: the top of a back under a collar would come through it.)
+    let all: Vec<Vec3> = garments.iter().flat_map(|(c, _, _)| c.cloth.places.iter().copied()).collect();
+    let shows = each(s.places.len(), |i| { let p = s.places[i]; gone[i] && openings.iter().any(|e| e.distance_squared(p) < 0.09 * 0.09) && !(all.iter().any(|c| c.distance_squared(p) < 0.008 * 0.008) && openings.iter().all(|e| e.distance_squared(p) > 0.025 * 0.025)) });
     for (g, k) in gone.iter_mut().zip(shows) { *g &= !k; }
     let shown: Vec<usize> = (0..s.triangles.len()).filter(|k| { let t = s.triangles[*k]; body::under(s, t) && !t.iter().all(|i| gone[*i as usize]) && !t.iter().all(|i| s.places[*i as usize].y < s.ground + 0.045) }).collect();
     // (Where neck and head overlap, one would shade the other: each is lit without it.)

@@ -215,7 +215,7 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
         ((mesh, paint(g, part, &quads, &s.uv, &body, side), strands), long)
     };
     let ((face, over_face), (head, over_head)) = (skin(Part::Face, finish.side, &mut dice), skin(Part::Scalp, finish.side / 2, &mut dice));
-    let (skins, locks) = ([face, head], [over_face, over_head]);
+    let (mut skins, locks) = ([face, head], [over_face, over_head]);
 
     // The mouth: what each point of it sees of the outside when it is open.
     let (mut inner, who, _) = mesh(&[Part::Mouth, Part::Gums, Part::Teeth]);
@@ -271,6 +271,15 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
         let stand = Stand::new(g, &p, &neutral, &skin, top, joints);
         dress(g, wears, &stand, (&p, &skin), [finish.side.min(4096), (finish.side / 2).clamp(512, 2048)])
     });
+    // Under a collar, the skin of the neck gives way: it is the cloth that is seen, and nothing of the skin comes through it.
+    if let Some(d) = &dressed {
+        let cloth: Vec<Vec3> = d.worn.iter().filter(|w| w.maps.is_some()).flat_map(|w| w.mesh.places.iter().copied()).filter(|q| q.y > -0.26).collect();
+        for (m, _, _) in &mut skins {
+            let low: Vec<usize> = (0..m.places.len()).filter(|i| m.places[*i].y < -0.085).collect();
+            let under = each(low.len(), |k| { let q = m.places[low[k]]; cloth.iter().any(|c| c.distance_squared(q) < 0.010 * 0.010) });
+            for (k, i) in low.iter().enumerate() { if under[k] { let n = m.normals[*i]; m.places[*i] -= n * 0.006; } }
+        }
+    }
     Person { genes: g.clone(), names: m.expressions.iter().map(|e| e.0.clone()).collect(), skins, locks, mouth: inner, eyes: [(centres[0], left), (centres[1], right)], joints, body: dressed }
 }
 

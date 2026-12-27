@@ -439,7 +439,7 @@ fn lived(t: f32, legs: f32) -> Vec<(usize, Quat)> {
     let (a, b) = (1.0 - (t - 1.0).abs(), (t - 1.0).max(0.0).min(1.0));
     let (a, b) = (a.max(0.0), (std::f32::consts::PI * b).sin().max(0.0));
     let of = |n: &str, [x, y, z]: [f32; 3], [u, v, w]: [f32; 3]| { let k = if n.contains("leg") { legs } else { 1.0 }; (joint(n), Quat::from_rotation_z((z * a + w * b) * k) * Quat::from_rotation_y((y * a + v * b) * k) * Quat::from_rotation_x((x * a + u * b) * k)) };
-    vec![of("spine0", [0.10, 0.12, 0.04], [-0.04, -0.12, -0.07]), of("spine1", [0.16, 0.14, 0.06], [-0.05, -0.14, -0.09]), of("spine2", [0.12, 0.14, 0.05], [-0.05, -0.14, -0.08]),
+    vec![of("spine0", [0.10, 0.06, 0.0], [-0.04, -0.06, 0.0]), of("spine1", [0.16, 0.07, 0.0], [-0.05, -0.07, 0.0]), of("spine2", [0.12, 0.07, 0.0], [-0.05, -0.07, 0.0]),
         of("l_upleg", [-0.75, 0.0, 0.10], [0.0, 0.0, 0.0]), of("r_upleg", [-0.60, 0.0, -0.08], [-0.2, 0.0, 0.0]), of("l_lowleg", [0.80, 0.0, 0.0], [0.05, 0.0, 0.0]), of("r_lowleg", [0.70, 0.0, 0.0], [0.3, 0.0, 0.0]),
         of("l_uparm", [-0.7, 0.0, 0.35], [0.0, 0.0, 0.35]), of("r_uparm", [-0.45, 0.0, -0.3], [-0.4, 0.0, -0.30]), of("l_lowarm", [-1.1, 0.0, 0.0], [-0.3, 0.0, 0.0]), of("r_lowarm", [-1.25, 0.0, 0.0], [-0.9, 0.0, 0.0])]
 }
@@ -477,17 +477,21 @@ pub fn wear(mut g: Garment, s: &Stand, head: (&[Vec3], &[[u32; 3]]), shoes: &Sho
     g.spread = d.cloth.places.clone();
     const TURNS: usize = 24;
     for k in 1..=TURNS { let t = k as f32 / TURNS as f32; pin(&mut d, t, 0.0); let f = field(t, 0.0, d.around()); d.run(&f, 3, 1.0, 0.10); }
-    // It has been worn: whoever wears it sat, turned, reached.
-    for k in 1..=TURNS { let t = k as f32 / TURNS as f32; pin(&mut d, 1.0, t); let f = field(1.0, t, d.around()); d.run(&f, 3, 1.0, 0.12); }
-    for k in 1..=2 * TURNS { let t = 1.0 + k as f32 / (2 * TURNS) as f32; pin(&mut d, 1.0, t); let f = field(1.0, t, d.around()); d.run(&f, 2, 1.0, 0.10); }
-    pin(&mut d, 1.0, 0.0);
+    // Trousers have been sat in, and keep it at the knees and the hips. What hangs from the shoulders is only let fall: moved in, it rides up and stays askew, and no one leaves it so.
+    if g.name != "top" {
+        for k in 1..=TURNS { let t = k as f32 / TURNS as f32; pin(&mut d, 1.0, t); let f = field(1.0, t, d.around()); d.run(&f, 3, 1.0, 0.12); }
+        for k in 1..=2 * TURNS { let t = 1.0 + k as f32 / (2 * TURNS) as f32; pin(&mut d, 1.0, t); let f = field(1.0, t, d.around()); d.run(&f, 2, 1.0, 0.10); }
+        pin(&mut d, 1.0, 0.0);
+        let last = field(1.0, 0.0, d.around());
+        // What it keeps of all that is what is left of it once its wearer stands again: creases, not the pose.
+        // Whoever stands up again pulls their clothes straight: they slide back to where they hang from.
+        let grip = g.stuff.grip;
+        d.grips(0.03);
+        d.run(&last, 90, 1.0, 0.06);
+        d.grips(grip);
+        d.run(&last, 20, 1.0, 0.08);
+    }
     let last = field(1.0, 0.0, d.around());
-    // What it keeps of all that is what is left of it once its wearer stands again: creases, not the pose.
-    // Whoever stands up again pulls their clothes straight: they slide back to where they hang from.
-    let grip = g.stuff.grip;
-    d.grips(0.10);
-    d.run(&last, 50, 1.0, 0.06);
-    d.grips(grip);
     d.run(&last, 20, 1.0, 0.08);
     d.keep(g.stuff.keeps);
     d.run(&last, 90, 1.0, 0.03);
