@@ -18,8 +18,15 @@ jobs:
           node-version: '24'
       - run: npm ci --ignore-scripts
         working-directory: web
-      - run: npm ci --ignore-scripts
-        working-directory: experiments/engines
-      - run: cargo run --release --locked --quiet -p this-3d-clusters --example plots -- experiments/engines/plots
-      - name: Where the time of the page's own thread goes
-        run: cd experiments/engines && for round in 1 2 3; do echo "=== gathered"; FRAMES=480 node thread-probe.mjs; node direct.mjs; echo "=== direct"; FRAMES=480 node thread-probe.mjs; git checkout -q ../../web/src; done
+      - name: Shadows drawn by the circuit against shadows drawn by hand
+        run: |
+          cargo run --release --locked --quiet -p this-3d-clusters --example figure -- experiments/engines/crowd
+          cargo run --release --locked --quiet -p this-3d-clusters --example levels -- experiments/engines/crowd figure
+          cd experiments/engines
+          npm ci --ignore-scripts
+          for turn in 1 2; do
+            echo "=== walking $turn"
+            node ab.mjs --gpu --reps=16 --frames=60 | grep -v '^$' || echo failed
+            echo "=== turning sun $turn"
+            node ab.mjs --gpu --reps=12 --frames=60 --turning | grep -v '^$' || echo failed
+          done

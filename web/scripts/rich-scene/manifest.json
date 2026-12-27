@@ -1,0 +1,219 @@
+{
+  "targetCommit": "9b19416aa65e8585e33afd57d9702201dbc39cb4",
+  "origin": "Poly Haven CC0, https://polyhaven.com/license",
+  "sourcePages": [
+    "https://polyhaven.com/a/rock_09",
+    "https://polyhaven.com/a/stone_wall"
+  ],
+  "sources": {
+    "rock.gltf": {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/rock_09/rock_09_1k.gltf",
+      "bytes": 2745,
+      "md5": "d12ac6e8433fe1346fe6945154269f66",
+      "sha256": "636e57eb0090889627da18edaec202ff9f65f83101b94f91b7da4d21dc080ab9"
+    },
+    "rock.bin": {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/8k/rock_09/rock_09.bin",
+      "bytes": 286592,
+      "md5": "6f2f71c9ca594566c1a3b29da27293a1",
+      "sha256": "780c37d6fc11ca3a01c3763535ef883908b6007271a46bd446d2289ded820751"
+    },
+    "rock_normal.jpg": {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/rock_09/rock_09_nor_gl_1k.jpg",
+      "bytes": 757031,
+      "md5": "dc1a208133a23006582f792a309c2dcc",
+      "sha256": "2195b5c7da3a23af2a5f93dbb20f38bc069028509b106397bc8d2aee0bc55729",
+      "imageSize": [
+        1024,
+        1024
+      ],
+      "mode": "RGB"
+    },
+    "rock_base.jpg": {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/rock_09/rock_09_diff_1k.jpg",
+      "bytes": 595103,
+      "md5": "07f92b23d6e05fbd28cbabecdd98b321",
+      "sha256": "afb7ae5ae82238d304aba589391ac6bc87f7cf1dbfe50980c21f762cfdd87efd",
+      "imageSize": [
+        1024,
+        1024
+      ],
+      "mode": "RGB"
+    },
+    "rock_arm.jpg": {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/rock_09/rock_09_arm_1k.jpg",
+      "bytes": 322950,
+      "md5": "323d7cca17cd87656e7f80230a372368",
+      "sha256": "594e2cec49e6bb40bd9bab2649e37dcc261079456cf4d6f680f56770c19db5ea",
+      "imageSize": [
+        1024,
+        1024
+      ],
+      "mode": "RGB"
+    },
+    "wall_base.jpg": {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/stone_wall/stone_wall_diff_1k.jpg",
+      "bytes": 836975,
+      "md5": "451e4c5e2309af341fcdc1f1d637b1d6",
+      "sha256": "390969aead48d9a10ac731a5e0af8761cc4ed89faa02ba775b913930b4398d87",
+      "imageSize": [
+        1024,
+        1024
+      ],
+      "mode": "RGB"
+    },
+    "wall_normal.jpg": {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/stone_wall/stone_wall_nor_gl_1k.jpg",
+      "bytes": 1172420,
+      "md5": "5c686c6c907ae2a1bb5c438ad96da055",
+      "sha256": "801d7ff8bc472e5ad95872546c19a4c63cc776060b4ced629fece2d08591964e",
+      "imageSize": [
+        1024,
+        1024
+      ],
+      "mode": "RGB"
+    },
+    "wall_arm.jpg": {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/stone_wall/stone_wall_arm_1k.jpg",
+      "bytes": 586703,
+      "md5": "d5d55c2e68c56448e4af54791da47a6d",
+      "sha256": "649dda525fe8d683f17f69bdebe211d30013ee7232919a740bbd534f9c177a48",
+      "imageSize": [
+        1024,
+        1024
+      ],
+      "mode": "RGB"
+    }
+  },
+  "scanAudit": {
+    "vertices": 6628,
+    "triangles": 12416,
+    "weldedVertices": 6210,
+    "boundaryEdges": 0,
+    "nonmanifoldEdges": 0,
+    "oppositeEdgePairs": 18624,
+    "normalAgreement": 1.0,
+    "degenerateFaces": 0,
+    "signedVolume": 0.0001353772822767496,
+    "sourceDoubleSided": true
+  },
+  "scenes": [
+    {
+      "file": "courtyard-1.glb",
+      "bytes": 4593776,
+      "sha256": "8990a117fabb5f11997855720246f2e51acac56fbd2efabd3a9c2f4d338313ad",
+      "trianglesPerScan": 12416,
+      "scanPlacements": 12,
+      "masonryTriangles": 408,
+      "totalTriangles": 149400,
+      "scene": {
+        "archZ": 0.3,
+        "physicalUVScaleM": 2
+      },
+      "sourceChanges": [
+        "doubleSided true -> false on exterior variant; source geometry/index/normal/UV byte-identical; source open base (if any) buried",
+        "scene placement/scale explicitly authored; no hidden substitute"
+      ],
+      "camera": [
+        {
+          "eye": [
+            3.5,
+            2.15,
+            5.5
+          ],
+          "at": [
+            -0.15,
+            1.55,
+            -1.8
+          ],
+          "fov": 56
+        },
+        {
+          "eye": [
+            0.1,
+            1.7,
+            2.7
+          ],
+          "at": [
+            0.0,
+            1.45,
+            -3.3
+          ],
+          "fov": 58
+        },
+        {
+          "eye": [
+            0.05,
+            1.7,
+            -1.9
+          ],
+          "at": [
+            -0.65,
+            1.45,
+            -4.4
+          ],
+          "fov": 63
+        }
+      ]
+    },
+    {
+      "file": "courtyard-2.glb",
+      "bytes": 4593816,
+      "sha256": "4d83a79cc762a3824402d0ccf8158f69764b261a77c8ecc456a5cc6aed52e9f9",
+      "trianglesPerScan": 12416,
+      "scanPlacements": 12,
+      "masonryTriangles": 408,
+      "totalTriangles": 149400,
+      "scene": {
+        "archZ": -0.9,
+        "physicalUVScaleM": 2
+      },
+      "sourceChanges": [
+        "doubleSided true -> false on exterior variant; source geometry/index/normal/UV byte-identical; source open base (if any) buried",
+        "scene placement/scale explicitly authored; no hidden substitute"
+      ],
+      "camera": [
+        {
+          "eye": [
+            3.5,
+            2.15,
+            5.5
+          ],
+          "at": [
+            -0.15,
+            1.55,
+            -1.8
+          ],
+          "fov": 56
+        },
+        {
+          "eye": [
+            0.1,
+            1.7,
+            2.7
+          ],
+          "at": [
+            0.0,
+            1.45,
+            -3.3
+          ],
+          "fov": 58
+        },
+        {
+          "eye": [
+            0.05,
+            1.7,
+            -1.9
+          ],
+          "at": [
+            -0.65,
+            1.45,
+            -4.4
+          ],
+          "fov": 63
+        }
+      ]
+    }
+  ],
+  "status": "GLB structural audit only; clusters cooker and GPU not executed"
+}
