@@ -18,6 +18,14 @@ jobs:
           node-version: '24'
       - run: npm ci --ignore-scripts
         working-directory: web
-      - run: cargo run --release --locked --quiet -p this-3d-clusters --example field -- web/examples/billion/field
-      - name: Where the long stops come from
-        run: cd web && node scripts/reset-probe.mjs
+      - name: A hundred figures, several variants in turn in one page
+        run: |
+          cargo run --release --locked --quiet -p this-3d-clusters --example figure -- experiments/engines/crowd
+          cargo run --release --locked --quiet -p this-3d-clusters --example levels -- experiments/engines/crowd figure
+          node experiments/engines/ab-make2.mjs
+          cd experiments/engines
+          npm ci --ignore-scripts
+          for turn in 1 2; do
+            echo "=== $turn"
+            node ab.mjs --gpu --reps=24 --frames=60 | grep -v '^$' || echo failed
+          done
