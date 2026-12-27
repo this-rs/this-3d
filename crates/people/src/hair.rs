@@ -1,0 +1,112 @@
+//! Hair, one by one: on the head, the jaw and the brows, and the down that covers all skin. Each has a root on a triangle of the skin, and goes with it.
+
+use crate::genes::{Dice, Genes, lisse};
+use crate::model::Part;
+use crate::skin::tone;
+use crate::zones::{self, SIDE};
+use glam::{Vec2, Vec3};
+
+/// A hair: its root, the skin it stands on, which way it leaves, how long and how wide it is (metres), its colour (in light), and the triangle that holds it.
+#[derive(Debug, Clone, Copy)]
+pub struct Strand { pub root: Vec3, pub normal: Vec3, pub towards: Vec3, pub length: f32, pub wide: f32, pub colour: Vec3, pub on: u32 }
+
+/// The colour of hair with this much brown and this much red pigment (each 0 to 1).
+pub fn dye(brown: f32, red: f32) -> Vec3 {
+    const BROWNS: [Vec3; 5] = [Vec3::new(0.55, 0.43, 0.27), Vec3::new(0.34, 0.22, 0.115), Vec3::new(0.14, 0.078, 0.04), Vec3::new(0.05, 0.028, 0.016), Vec3::new(0.013, 0.0105, 0.0095)];
+    let x = brown.clamp(0.0, 1.0) * 4.0;
+    let i = (x as usize).min(3);
+    let t = x - i as f32;
+    let c = Vec3::from_array(std::array::from_fn(|k| (BROWNS[i][k].ln() * (1.0 - t) + BROWNS[i + 1][k].ln() * t).exp()));
+    c * Vec3::ONE.lerp(Vec3::new(1.05, 0.5, 0.28), red * (1.0 - brown * brown))
+}
+
+/// A stretch of skin where hair grows: its triangles, in the points of the drawn surface.
+pub struct Ground<'a> { pub part: Part, pub triangles: &'a [[u32; 3]], pub uv: &'a [[Vec2; 3]], pub places: &'a [Vec3], pub normals: &'a [Vec3], pub neutral: &'a [Vec3], pub seen: &'a [f32] }
+
+/// Everything that grows on it. `eyes`: where nothing does.
+pub fn grow(g: &Genes, ground: &Ground, eyes: &[Vec3; 2], salt: u64) -> Vec<Strand> {
+    let mut d = Dice(g.seed ^ 0x4A17 ^ salt);
+    let mut v = Vec::new();
+    let of_head = dye(g.hair.brown, g.hair.red);
+    let whorl = Vec3::new(-0.4, 13.2, -4.5);
+    for (rank, (t, uv)) in ground.triangles.iter().zip(ground.uv).enumerate() {
+        let first = v.len();
+        let [a, b, c] = t.map(|i| i as usize);
+        let (pa, pb, pc) = (ground.places[a], ground.places[b], ground.places[c]);
+        let q = (ground.neutral[a] + ground.neutral[b] + ground.neutral[c]) / 3.0 * 100.0;
+        let on = (uv[0] + uv[1] + uv[2]) / 3.0 * SIDE;
+        let area = (pb - pa).cross(pc - pa).length() * 0.5 * 1e4;
+        let normal = (ground.normals[a] + ground.normals[b] + ground.normals[c]).normalize_or(Vec3::Y);
+        let seen = (ground.seen[a] + ground.seen[b] + ground.seen[c]) / 3.0;
+        let z = zones::place(ground.part, on, q, g.hair.gone);
+        let near_eye = eyes.iter().map(|e| { let p = q * 0.01 - *e; (p.x / 0.0165).hypot(p.y / 0.0095) }).fold(9.0, f32::min);
+        if near_eye < 1.0 || z.lips > 0.4 { continue; }
+        // A point on it.
+        let sow = |d: &mut Dice| { let (mut u, mut w) = (d.one(), d.one()); if u + w > 1.0 { (u, w) = (1.0 - u, 1.0 - w); } (u, w) };
+        let many = |d: &mut Dice, x: f32| x.floor() as usize + usize::from(d.one() < x.fract());
+        let (scalp, beard) = (if g.hair.top > 0.0 { z.scalp } else { 0.0 }, if g.sex > 0.0 && g.hair.beard > 0.0 { z.beard } else { 0.0 });
+        let busy = scalp.max(beard).max(z.brow);
+        if busy < 0.12 && seen > 0.25 {
+            // The down: a millimetre or two, almost without colour, that only a grazing light shows.
+            for _ in 0..many(&mut d, area * 22.0 * (1.0 - z.lips) * (1.0 - 0.6 * z.ear) * lisse(1.0, 1.4, near_eye)) {
+                let (u, w) = sow(&mut d);
+                let flows = Vec3::NEG_Y * (0.6 + d.one()) + Vec3::X * q.x.signum() * 0.7 + Vec3::new(d.both(), d.both(), d.both()) * 0.5;
+                let towards = ((flows - normal * flows.dot(normal)).normalize_or(Vec3::NEG_Y) + normal * 0.45).normalize();
+                let pale = tone(g.melanin, 1.0);
+                v.push(Strand { root: pa + (pb - pa) * u + (pc - pa) * w - normal * 0.000_2, normal, towards, length: 0.0011 + 0.0012 * d.one(), wide: 0.000_028, colour: pale.lerp(of_head, 0.35) * 1.15, on: 0 });
+            }
+        }
+        for (kind, thick, much, length) in [(0, scalp, 215.0 * (1.0 - 0.35 * g.hair.gone), g.hair.sides + (g.hair.top - g.hair.sides) * lisse(6.5, 11.0, q.y)), (1, beard, 95.0, g.hair.beard * (0.45 + 0.55 * lisse(-10.0, -7.0, q.y)) * (1.0 - 0.45 * lisse(5.0, 7.5, q.x.abs()))), (2, z.brow, 170.0 * g.hair.brows, 0.0072 * g.hair.brows)] {
+            if thick <= 0.02 || length <= 0.0 { continue; }
+            // (A head plants them by follicles: a root, one to three hairs.)
+            let per = if kind == 0 { 1.85 } else { 1.0 };
+            for _ in 0..many(&mut d, area * much * thick / per) {
+                let (u, w) = sow(&mut d);
+                let root = pa + (pb - pa) * u + (pc - pa) * w;
+                let p = q * 0.01 + (root - (pa + pb + pc) / 3.0);
+                let flows = match kind {
+                    0 => { let low = lisse(9.5, 4.0, q.y); ((p * 100.0 - whorl).normalize_or_zero() * (1.2 - low) + Vec3::NEG_Y * (0.25 + low) + Vec3::Z * 0.3).normalize_or(Vec3::NEG_Y) }
+                    1 => (Vec3::NEG_Y * (1.0 - 0.45 * z.moustache) + Vec3::X * q.x.signum() * (0.12 + 0.75 * z.moustache * lisse(0.2, 1.6, q.x.abs())) + Vec3::Z * 0.3).normalize(),
+                    // On a brow, the way is read on the picture, and brought back to the face.
+                    _ => { let way = zones::brow(on).1; let (e, f) = (uv[1] - uv[0], uv[2] - uv[0]); let det = e.perp_dot(f); if det.abs() < 1e-12 { continue; } let (s, r) = (way.perp_dot(f) / det, e.perp_dot(way) / det); ((pb - pa) * s + (pc - pa) * r).normalize_or(Vec3::X) }
+                };
+                for one in 0..if kind == 0 { 1 + (d.one() * 2.6) as usize } else { 1 } {
+                    let root = if one == 0 { root } else { root + (pb - pa).normalize_or_zero() * (0.000_16 * d.both()) + (pc - pa).normalize_or_zero() * (0.000_16 * d.both()) };
+                    let chance = Vec3::new(d.both(), d.both(), d.both());
+                    // They go by locks of a few millimetres, that close at their end, each a little fairer or longer.
+                    let lock_size = if kind == 0 { 0.0055 } else { 0.0035 };
+                    let lock = (p / lock_size).floor();
+                    let mut of_lock = Dice((lock.x as i64 as u64).wrapping_mul(73_856_093) ^ (lock.y as i64 as u64).wrapping_mul(19_349_663) ^ (lock.z as i64 as u64).wrapping_mul(83_492_791) ^ g.seed);
+                    let gathers = (lock + Vec3::new(of_lock.one(), of_lock.one(), of_lock.one())) * lock_size - p;
+                    let (shade, longer) = (0.75 + 0.5 * of_lock.one(), 0.8 + 0.4 * of_lock.one());
+                    let chance = chance * 0.7 + gathers * match kind { 0 => 110.0, 1 => 90.0, _ => 40.0 } + Vec3::new(of_lock.both(), of_lock.both(), of_lock.both()) * 0.3;
+                    let loose = match kind { 1 => 0.5, 0 => 0.3 + 0.6 * g.hair.curl, _ => 0.16 };
+                    let lies = (flows + chance * loose) - normal * (flows + chance * loose).dot(normal);
+                    let stands = match kind { 0 => 0.75 - 0.35 * lisse(0.006, 0.03, length), 1 => 0.55, _ => 0.24 } * (1.0 + 0.35 * d.both());
+                    let towards = (lies.normalize_or(Vec3::NEG_Y) + normal * stands).normalize();
+                    let grey = d.one() < match kind { 1 => (g.hair.grey * 1.25).min(1.0), 0 => g.hair.grey, _ => g.hair.grey * 0.45 };
+                    // (A beard is often redder than the head, brows darker.)
+                    let own = match kind { 1 => dye(g.hair.brown * 0.92, (g.hair.red + 0.2).min(1.0)), 2 => dye((g.hair.brown * 1.05 + 0.08).min(1.0), g.hair.red * 0.8), _ => of_head };
+                    let colour = if grey { Vec3::new(0.5, 0.49, 0.47) * (0.75 + 0.4 * d.one()) } else { own * shade * (0.7 + 0.6 * d.one()) };
+                    let edge = if kind == 2 { 1.0 } else { lisse(0.05, 0.8, thick) };
+                    v.push(Strand { root: root - normal * 0.000_3, normal, towards, length: length * (0.55 + 0.45 * edge) * longer * (0.6 + 0.7 * d.one()), wide: match kind { 1 => 0.000_1, 0 => 0.000_078, _ => 0.000_085 }, colour, on: 0 });
+                }
+            }
+        }
+        for s in &mut v[first..] { s.on = rank as u32; }
+    }
+    v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hair_goes_from_flaxen_to_black_and_can_be_red() {
+        let l = |c: Vec3| c.dot(Vec3::new(0.21, 0.72, 0.07));
+        let (fair, brown, black, red) = (dye(0.08, 0.1), dye(0.5, 0.2), dye(1.0, 0.0), dye(0.25, 1.0));
+        assert!(l(fair) > 0.25 && l(brown) < 0.6 * l(fair) && l(black) < 0.04, "{fair} {brown} {black}");
+        assert!(red.x / red.y > 1.6 * fair.x / fair.y);
+    }
+}

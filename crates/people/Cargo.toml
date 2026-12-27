@@ -1,0 +1,13 @@
+[package]
+name = "this-3d-people"
+version = "0.1.0"
+edition = "2024"
+description = "Any number of people, each their own face: shape, mouth, eyes, skin and hair from a few genes, on one topology that speaks and shows feeling"
+publish = false
+
+[dependencies]
+glam = { version = "0.33", default-features = false, features = ["libm", "i32"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+miniz_oxide = "0.8"
+serde_json = "1.0"
+

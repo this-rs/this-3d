@@ -1,0 +1,115 @@
+//! What tells one person from another: a few numbers. The same numbers give the same person, down to the last pore.
+
+use crate::fit::{self, Conflict, Wish};
+use crate::model::{MODES, Model};
+use glam::Vec3;
+
+/// Draws that are the same everywhere (splitmix64).
+#[derive(Debug, Clone)]
+pub struct Dice(pub u64);
+impl Dice {
+    pub fn bits(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+    /// From zero up to one.
+    pub fn one(&mut self) -> f32 { (self.bits() >> 40) as f32 / (1u64 << 24) as f32 }
+    /// From minus one to one.
+    pub fn both(&mut self) -> f32 { self.one() * 2.0 - 1.0 }
+    pub fn within(&mut self, a: f32, b: f32) -> f32 { a + (b - a) * self.one() }
+    /// A normal draw.
+    pub fn normal(&mut self) -> f32 { let (a, b) = (self.one().max(1e-7), self.one()); (-2.0 * a.ln()).sqrt() * (b * std::f32::consts::TAU).cos() }
+}
+
+/// The hair of a head: how long (metres) on top, at the temples and in the beard, how curly (0 straight, 1 tight), how far the brow has gained on it, how much
+/// has turned grey, and its two pigments: the brown one and the red one.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Hair { pub top: f32, pub sides: f32, pub beard: f32, pub curl: f32, pub gone: f32, pub grey: f32, pub brown: f32, pub red: f32, pub brows: f32 }
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Genes {
+    /// How far this face goes along each way faces differ, in the measure of how much they do.
+    pub shape: [f32; MODES],
+    /// From minus one, a woman, to one, a man.
+    pub sex: f32,
+    pub age: f32,
+    /// The pigment of the skin, from the fairest (0) to the darkest (1), its blood (1 is ordinary) and how freckled it is.
+    pub melanin: f32,
+    pub blood: f32,
+    pub freckles: f32,
+    pub hair: Hair,
+    /// The colour of the iris, in light.
+    pub iris: Vec3,
+    pub seed: u64,
+}
+
+impl Genes {
+    /// Someone, out of everyone.
+    pub fn anyone(seed: u64) -> Self {
+        let mut d = Dice(seed ^ 0x5EED_FACE);
+        let sex = if d.one() < 0.5 { -1.0 } else { 1.0 };
+        let (age, melanin) = (d.within(19.0, 74.0), d.one().powf(1.25));
+        Self::drawn(seed, sex, age, melanin)
+    }
+
+    /// Someone of this sex, this age and this skin.
+    pub fn drawn(seed: u64, sex: f32, age: f32, melanin: f32) -> Self {
+        let mut d = Dice(seed.wrapping_mul(0x2545_F491_4F6C_DD1D) ^ 0xFACE);
+        let mut shape = std::array::from_fn(|_| (d.normal() * 0.92).clamp(-2.3, 2.3));
+        lean(&mut shape, sex, age, melanin);
+        let dark = lisse(0.28, 0.55, melanin);
+        // Hair: nearly black where skin is dark; anything else elsewhere.
+        let brown = (d.one().powf(0.7) * (1.0 - dark) + dark * d.within(0.9, 1.0)).clamp(0.08, 1.0);
+        let red = (1.0 - dark) * if d.one() < 0.08 { d.within(0.6, 1.0) } else { d.one() * 0.35 };
+        let grey = (lisse(32.0, 74.0, age + 9.0 * d.normal()) * 1.05).clamp(0.0, 1.0);
+        let man = lisse(-0.2, 0.4, sex);
+        let gone = man * (lisse(24.0, 78.0, age) * d.one().powf(0.7) * 1.3).min(1.0);
+        let short = d.within(0.004, 0.03);
+        let hair = Hair {
+            top: if man > 0.5 { if gone > 0.6 { 0.004 } else { short } } else { d.within(0.12, 0.3) },
+            sides: if man > 0.5 { short.min(0.012) * d.within(0.4, 1.0) } else { 0.2 },
+            beard: man * match (d.one() * 4.0) as u32 { 0 => 0.0, 1 => 0.0007, 2 => 0.0022, _ => d.within(0.004, 0.014) },
+            curl: (dark * 0.9 + (1.0 - dark) * d.one().powi(3) * 0.6).clamp(0.0, 1.0), gone, grey, brown, red, brows: d.within(0.75, 1.2) * if man > 0.5 { 1.15 } else { 0.85 },
+        };
+        // An iris is brown but for a third of fair people.
+        let iris = if melanin > 0.33 || d.one() < 0.45 { Vec3::new(0.085, 0.035, 0.012) * d.within(0.35, 1.5) } else if d.one() < 0.6 { Vec3::new(0.07, 0.105, 0.14) * d.within(0.6, 1.3) } else { Vec3::new(0.075, 0.085, 0.045) * d.within(0.6, 1.2) };
+        Self { shape, sex, age, melanin, blood: d.within(0.8, 1.25), freckles: (1.0 - lisse(0.05, 0.4, melanin)) * d.one().powi(2), hair, iris, seed }
+    }
+
+    /// The nearest face to this one that is anatomically sound and is all that is wished. Says what cannot be had together.
+    pub fn settled(mut self, model: &Model, wishes: &[Wish]) -> Result<Self, Conflict> { self.shape = fit::settle(model, &self.shape, wishes)?; Ok(self) }
+
+    /// A child, a brother or a sister of these two: each way of differing from one or the other, or in between.
+    pub fn born_of(a: &Self, b: &Self, seed: u64, sex: f32, age: f32) -> Self {
+        let mut d = Dice(seed ^ 0xB0B0);
+        let mut c = Self::drawn(seed, sex, age, (a.melanin + b.melanin) * 0.5 + 0.06 * d.normal() * a.melanin.max(0.1));
+        // (What a parent's sex and age did to them is not handed down.)
+        let bare = |g: &Self| { let mut s = g.shape; let mut l = [0.0; MODES]; lean(&mut l, g.sex, g.age, g.melanin); for (s, l) in s.iter_mut().zip(l) { *s -= l; } s };
+        let (p, q) = (bare(a), bare(b));
+        for (k, x) in c.shape.iter_mut().enumerate() { let t = d.one(); *x = if t < 0.4 { p[k] } else if t < 0.8 { q[k] } else { (p[k] + q[k]) * 0.5 } + 0.25 * d.normal(); }
+        lean(&mut c.shape, sex, age, c.melanin);
+        c.hair.brown = if d.one() < 0.5 { a.hair.brown } else { b.hair.brown };
+        c.hair.red = if d.one() < 0.5 { a.hair.red } else { b.hair.red };
+        c.hair.curl = (a.hair.curl + b.hair.curl) * 0.5;
+        c.iris = if d.one() < 0.5 { a.iris } else { b.iris };
+        c
+    }
+}
+
+pub(crate) fn lisse(a: f32, b: f32, x: f32) -> f32 { let t = ((x - a) / (b - a)).clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) }
+
+/// What sex, age and origin do to a face, on average, each trait by so many of its own deviations: a man's jaw is wider and longer and his brow comes further
+/// out; a nose and ears keep growing, lips thin and lids come down.
+fn lean(shape: &mut [f32; MODES], sex: f32, age: f32, melanin: f32) {
+    const SEX: [(&str, f32); 10] = [("jaw width", 0.55), ("face height", 0.45), ("nose width", 0.35), ("nose length", 0.3), ("brow height", -0.6), ("eye opening", -0.45), ("upper lip", -0.35), ("lower lip", -0.35), ("chin height", 0.45), ("neck width", 0.75)];
+    const AGE: [(&str, f32); 7] = [("nose length", 0.4), ("nose width", 0.35), ("upper lip", -0.6), ("lower lip", -0.5), ("eye opening", -0.5), ("philtrum", 0.55), ("jaw width", 0.25)];
+    const DARK: [(&str, f32); 4] = [("nose width", 0.9), ("upper lip", 0.7), ("lower lip", 0.75), ("nose length", -0.25)];
+    let model = Model::shipped();
+    let old = ((age - 30.0) / 35.0).clamp(-0.4, 1.4);
+    for (list, by) in [(&SEX[..], sex), (&AGE[..], old), (&DARK[..], lisse(0.25, 0.9, melanin))] {
+        for (name, k) in list { if let Some(t) = fit::trait_of(name) { let row = t.row(model); let n = row.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-9); for (s, r) in shape.iter_mut().zip(row) { *s += k * by * r / n; } } }
+    }
+}
