@@ -1,0 +1,77 @@
+name: Disposable masonry paired pass profile
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+    paths:
+      - '.github/workflows/masonry-pass-profile.yml'
+      - 'web/scripts/masonry-pass-profile/**'
+permissions:
+  contents: read
+concurrency:
+  group: masonry-pass-profile-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  apple-profile:
+    if: ${{ github.event.pull_request.head.ref == 'test/masonry-pass-profile' && github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'rich-scene-full-gpu') }}
+    permissions:
+      contents: read
+      actions: read
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: d3d5d1fd6d6eee78fd980054533ce483d3f6b329
+          path: engine-a
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: fa6a7209da09ca87f54980bfbb70a56ccb46e840
+          path: engine-b
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts
+        working-directory: engine-b/web
+      - name: Recover only pinned original preflight archives (not full render archive)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = this-rs/this-3d
+          test "$(git -C candidate rev-parse HEAD)" = "$GITHUB_SHA"
+          d="$RUNNER_TEMP/paired-inputs"; mkdir "$d"
+          s="$GITHUB_WORKSPACE/candidate/web/scripts/masonry-pass-profile/profile-preflight-zip.mjs"
+          node "$s" --self-test
+          gh api "repos/this-rs/this-3d/actions/artifacts/17996742580/zip" | node "$s" A "$d/A" | tee "$d/receipt-A.json"
+          gh api "repos/this-rs/this-3d/actions/artifacts/17997760162/zip" | node "$s" B "$d/B" | tee "$d/receipt-B.json"
+      - name: Actual same Apple GPU paired profile; no software timing fallback
+        run: |
+          set -euo pipefail
+          s=candidate/web/scripts/masonry-pass-profile
+          node "$s/timing-oracle.mjs" --self-test
+          node "$s/profile-masonry.mjs" "$GITHUB_WORKSPACE/engine-a" "$GITHUB_WORKSPACE/engine-b" "$RUNNER_TEMP/paired-inputs/A" "$RUNNER_TEMP/paired-inputs/B" "$RUNNER_TEMP/paired-output" --gpu
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: masonry-paired-pass-profile-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/paired-output/profile.json
+            ${{ runner.temp }}/paired-inputs/receipt-A.json
+            ${{ runner.temp }}/paired-inputs/receipt-B.json
+          if-no-files-found: warn
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: masonry-paired-essential-raw-${{ github.sha }}
+          compression-level: 9
+          path: ${{ runner.temp }}/paired-output/*.phase1.*
+          if-no-files-found: warn
+          retention-days: 14
