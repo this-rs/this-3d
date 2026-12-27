@@ -29,10 +29,15 @@ pub struct Design {
     pub says: Option<String>,
     pub reads: Reads,
     pub finish: Finish,
+    /// What the file is for: `glb::Form::Scene` is a tenth of the triangles.
+    pub form: glb::Form,
 }
 
+/// What is made for a file that stands in a scene: its pictures and its hair are its own.
+const SCENE: Finish = Finish { side: 512, rounds: 0, hair: 0.06, close: false, body: true };
+
 /// Every key of the sheet, and what it takes.
-pub const KEYS: [(&str, &str); 18] = [
+pub const KEYS: [(&str, &str); 19] = [
     ("seed", "a whole number: who is drawn; the same sheet always gives the same person"), ("sex", "\"woman\", \"man\" or a number from -1 to 1"), ("age", "years, 18 to 95"),
     ("skin", "its pigment, 0 (the fairest) to 1 (the darkest)"), ("blood", "how red it is, 0.5 to 1.6 (1 is ordinary)"), ("freckles", "0 to 1"),
     ("hair", "{ top, sides, beard: metres; curl, gone, grey, brown, red: 0 to 1; brows: 0.4 to 1.6 }"), ("eyes", "\"brown\", \"hazel\", \"green\", \"blue\", \"grey\" or \"black\""),
@@ -40,6 +45,7 @@ pub const KEYS: [(&str, &str); 18] = [
     ("wears", "{ top: \"t-shirt\", \"loose t-shirt\", \"long sleeves\" or \"sweater\"; bottom: \"jeans\", \"loose jeans\", \"trousers\" or \"shorts\"; shoes: \"trainers\" or \"boots\"; top_colour, bottom_colour, shoes_colour: \"#rrggbb\" }"), ("body", "false: a head on its shoulders only, for a portrait"),
     ("face", "{ a trait: deviations from the ordinary, -3 to 3 }"), ("feels", "a feeling, or { a feeling: 0 to 1 }"), ("says", "a text that it speaks"), ("reads", "\"french\" or \"english\": how that text is read"),
     ("picture", "the side of the picture of its face, in points: 512 (a crowd), 2048 (a conversation), 4096 (a hand away) to 8192"), ("strands", "the part of its hair that is drawn, 0.05 to 1"),
+    ("for", "\"portrait\" (the default: all there is, for an engine that knows these people) or \"scene\" (light enough to stand in a scene of this-3d: a tenth of the triangles, eight expressions, plain glTF)"),
 ];
 
 fn number(o: &Map<String, Value>, of: &str, k: &str, least: f32, most: f32) -> Result<Option<f32>, String> {
@@ -56,7 +62,7 @@ fn colour(s: &str) -> Option<Vec3> { let h = s.strip_prefix('#').filter(|h| h.le
 
 impl Design {
     /// Anyone, out of everyone.
-    pub fn anyone(seed: u64) -> Self { Self { genes: Genes::anyone(seed), wears: Attire::drawn(seed), face: vec![], feels: vec![], says: None, reads: Reads::French, finish: Finish::default() } }
+    pub fn anyone(seed: u64) -> Self { Self { genes: Genes::anyone(seed), wears: Attire::drawn(seed), face: vec![], feels: vec![], says: None, reads: Reads::French, finish: Finish::default(), form: glb::Form::Portrait } }
 
     /// Reads a sheet. Whatever is wrong with it is said, with what would be right.
     pub fn read(sheet: &str) -> Result<Self, String> { Self::from_value(&serde_json::from_str(sheet).map_err(|e| format!("this sheet does not read: {e}"))?) }
@@ -111,7 +117,12 @@ impl Design {
         finish.body = match o.get("body") { None => true, Some(Value::Bool(b)) => *b, Some(v) => return Err(format!("body: true or false is expected, not {v}")) };
         // (From further away, half of its long hair, each hair wider, looks the same.)
         finish.hair = number(o, "", "strands", 0.05, 1.0)?.unwrap_or(if finish.close || g.hair.top < crate::hair::LONG { 1.0 } else { 0.5 });
-        Ok(Self { genes: g, wears, face, feels, says, reads, finish })
+        let form = match o.get("for").map(|v| v.as_str().unwrap_or_default()) { None | Some("portrait") => glb::Form::Portrait, Some("scene") => glb::Form::Scene, Some(_) => return Err("for: portrait or scene".into()) };
+        if form == glb::Form::Scene {
+            if let Some(k) = ["picture", "strands"].into_iter().find(|k| o.contains_key(*k)) { return Err(format!("{k}: a person for a scene has its own; leave it out")); }
+            finish = Finish { body: finish.body, ..SCENE };
+        }
+        Ok(Self { genes: g, wears, face, feels, says, reads, finish, form })
     }
 
     /// The person. When no face is all that is asked, says which traits pull against one another, and by how much.
@@ -134,7 +145,7 @@ impl Design {
     /// The person and all it plays, in one binary glTF.
     pub fn file(&self) -> Result<Vec<u8>, String> {
         let p = self.person()?;
-        glb::write(&p, &self.plays(&p).iter().map(|(n, p)| (n.as_str(), p.clone())).collect::<Vec<_>>())
+        glb::write_as(&p, &self.plays(&p).iter().map(|(n, p)| (n.as_str(), p.clone())).collect::<Vec<_>>(), self.form)
     }
 }
 

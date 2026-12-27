@@ -105,6 +105,8 @@ jobs:
           cargo test --locked --release -p this-3d-people
           cargo clippy --locked -p this-3d-people --all-targets -- -D warnings
           cargo check --locked -p this-3d-people --no-default-features --target wasm32-unknown-unknown
+          cargo run --release --locked --quiet -p this-3d-people --example someone -- '{"seed":7,"sex":"woman","age":31,"for":"scene"}' "$RUNNER_TEMP/person-in-scene.glb"
+          node scripts/check-person-in-scene.mjs "$RUNNER_TEMP/person-in-scene.glb"
       - name: Static mesh authoring Rust and WebAssembly
         run: |
           cargo fmt -p this-3d-mesh-edit -- --check

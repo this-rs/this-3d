@@ -118,8 +118,14 @@ fn any_reader_sees_coloured_hair_and_eyes_with_their_whites() {
     };
     let lightness = |c: &Vec3| c.dot(Vec3::new(0.2126, 0.7152, 0.0722));
     let head = doc["meshes"][0]["primitives"].as_array().unwrap();
-    let hairs: Vec<_> = head.iter().filter(|q| q["mode"].as_u64().is_some_and(|m| m < 2)).collect();
-    assert!(hairs.iter().filter(|q| q["mode"] == 1).count() >= 2, "hairs drawn as lines: short and long");
+    // The lines are apart, borne by the head: a reader that knows no roots moves them with it.
+    let nodes = doc["nodes"].as_array().unwrap();
+    let crown = nodes.iter().position(|n| n["name"] == "hair").unwrap();
+    let skull = doc["skins"][0]["joints"].as_array().unwrap().last().unwrap().as_u64().unwrap() as usize;
+    assert!(nodes[crown].get("skin").is_none() && nodes[skull]["children"].as_array().unwrap().iter().any(|c| c.as_u64() == Some(crown as u64)), "the hair is on the head");
+    let lines = doc["meshes"][nodes[crown]["mesh"].as_u64().unwrap() as usize]["primitives"].as_array().unwrap();
+    assert!(lines.len() >= 2 && lines.iter().all(|q| q["mode"] == 1), "hairs drawn as lines: short and long");
+    let hairs: Vec<_> = head.iter().chain(lines).filter(|q| q["mode"].as_u64().is_some_and(|m| m < 2)).collect();
     for q in &hairs {
         assert!(!colours(&q["attributes"]["COLOR_0"]).is_empty());
         if q["mode"] == 0 { assert_eq!(doc["accessors"][q["indices"].as_u64().unwrap() as usize]["count"], 1, "a reader that only knows dots is left one, not a face covered in them"); }
@@ -132,4 +138,79 @@ fn any_reader_sees_coloured_hair_and_eyes_with_their_whites() {
         assert!(q["attributes"]["_SEEN"].is_number(), "what an eye sees is still there, under its own name");
         assert!(doc["materials"][q["material"].as_u64().unwrap() as usize]["pbrMetallicRoughness"].get("baseColorFactor").is_none(), "the colour of an eye is in its points, once");
     }
+}
+
+fn json_of(file: &[u8]) -> (serde_json::Value, &[u8]) {
+    let n = u32::from_le_bytes([file[12], file[13], file[14], file[15]]) as usize;
+    (serde_json::from_slice(&file[20..20 + n]).unwrap(), &file[28 + n..])
+}
+
+/// A person asked for a scene is within what the asset catalogue of `this-3d` admits, in core glTF, and still lives: it blinks, and its feelings differ.
+#[test]
+fn for_a_scene_a_person_is_light_plain_and_still_expressive() {
+    use this_3d_people::{design::Design, mood, stage};
+    let d = Design::read(r#"{ "seed": 7, "sex": "woman", "age": 31, "for": "scene" }"#).unwrap();
+    let p = d.person().unwrap();
+    for g in &stage::GROUPS { for (e, _) in g.shape.iter().chain(g.from) { assert!(p.names.iter().any(|n| n == e), "{}: no expression is called {e}", g.name); } }
+    let feelings: Vec<(&str, speech::Play)> = mood::FEELINGS.iter().map(|(n, pose)| (*n, mood::held(&p.names, pose))).collect();
+    let file = glb::write_as(&p, &feelings, d.form).unwrap();
+    let (doc, bin) = json_of(&file);
+    let read = |a: usize| -> (Vec<f32>, usize) {
+        let a = &doc["accessors"][a];
+        let v = &doc["bufferViews"][a["bufferView"].as_u64().unwrap() as usize];
+        let wide = match a["type"].as_str().unwrap() { "SCALAR" => 1, "VEC3" => 3, "VEC4" => 4, t => panic!("{t}") };
+        let at = v["byteOffset"].as_u64().unwrap() as usize;
+        assert_eq!(a["componentType"], 5126);
+        (bin[at..at + 4 * wide * a["count"].as_u64().unwrap() as usize].chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect(), wide)
+    };
+    // The budgets of `ASSET_LIMITS`, and nothing that its reader refuses.
+    assert!(file.len() <= 8 << 20, "{} bytes", file.len());
+    assert!(doc.get("extensionsUsed").is_none() && doc.get("extensionsRequired").is_none());
+    assert!(doc["images"].as_array().unwrap().len() <= 16 && doc["images"].as_array().unwrap().iter().all(|i| i["mimeType"] == "image/png"));
+    let count = |a: &serde_json::Value| doc["accessors"][a.as_u64().unwrap() as usize]["count"].as_u64().unwrap();
+    let (mut triangles, mut vertices) = (0, 0);
+    for mesh in doc["meshes"].as_array().unwrap() {
+        for q in mesh["primitives"].as_array().unwrap() {
+            assert!(q.get("mode").is_none_or(|m| m == 4));
+            triangles += count(&q["indices"]) / 3;
+            vertices += count(&q["attributes"]["POSITION"]);
+        }
+    }
+    assert!((40_000..=100_000).contains(&triangles) && vertices <= 90_000, "{triangles} triangles, {vertices} vertices");
+    // Eight expressions, told for every vertex of each skin; the hair apart, on the head.
+    let names: Vec<&str> = doc["meshes"][0]["extras"]["targetNames"].as_array().unwrap().iter().map(|n| n.as_str().unwrap()).collect();
+    assert!(names.len() == 8 && names.iter().all(|n| n.bytes().all(|c| c.is_ascii_lowercase() || c == b'-')), "{names:?}");
+    for q in doc["meshes"][0]["primitives"].as_array().unwrap() {
+        for t in q["targets"].as_array().unwrap() { assert_eq!(count(&t["POSITION"]), count(&q["attributes"]["POSITION"])); }
+    }
+    let nodes = doc["nodes"].as_array().unwrap();
+    let hair = nodes.iter().position(|n| n["name"] == "hair").unwrap();
+    let head = nodes.iter().find(|n| n["name"] == "Head").unwrap();
+    assert!(nodes[hair].get("skin").is_none() && head["children"].as_array().unwrap().iter().any(|c| c.as_u64() == Some(hair as u64)));
+    assert!(count(&doc["meshes"][nodes[hair]["mesh"].as_u64().unwrap() as usize]["primitives"][0]["indices"]) > 15_000);
+    // The blink still shuts a lid: a centimetre of way, or nearly.
+    let blink = names.iter().position(|n| *n == "eye-blink").unwrap();
+    let (moved, _) = read(doc["meshes"][0]["primitives"][0]["targets"][blink]["POSITION"].as_u64().unwrap() as usize);
+    let most = moved.chunks_exact(3).map(|d| (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()).fold(0.0, f32::max);
+    assert!(most > 0.005, "a lid moves by {most}");
+    // Each feeling asks something of the face, and no two ask the same.
+    let held: Vec<Vec<f32>> = doc["animations"].as_array().unwrap().iter().map(|a| {
+        let s = a["channels"].as_array().unwrap().iter().find(|c| c["target"]["path"] == "weights").unwrap()["sampler"].as_u64().unwrap() as usize;
+        read(a["samplers"][s]["output"].as_u64().unwrap() as usize).0[..8].to_vec()
+    }).collect();
+    assert_eq!(held.len(), 11);
+    // What a face is read by is there: a smile in joy, lowered brows in anger.
+    for (feeling, name) in [("joy", "mouth-smile"), ("sorrow", "mouth-frown"), ("sorrow", "brow-up"), ("surprise", "brow-up"), ("surprise", "jaw-open"), ("anger", "brow-down"), ("effort", "brow-down")] {
+        let much = held[mood::FEELINGS.iter().position(|f| f.0 == feeling).unwrap()][names.iter().position(|n| *n == name).unwrap()];
+        assert!(much > 0.25, "{feeling}: {name} {much}");
+    }
+    for (i, a) in held.iter().enumerate() {
+        assert!(a.iter().any(|w| *w > 0.15), "{}: {a:?}", mood::FEELINGS[i].0);
+        for (j, b) in held.iter().enumerate().take(i) {
+            assert!(a.iter().zip(b).any(|(x, y)| (x - y).abs() > 0.12), "{} and {}: {a:?} {b:?}", mood::FEELINGS[j].0, mood::FEELINGS[i].0);
+        }
+    }
+    // What a scene has its own of is not asked of it.
+    let e = Design::read(r#"{ "for": "scene", "picture": 2048 }"#).unwrap_err();
+    assert!(e.contains("leave it out"), "{e}");
 }

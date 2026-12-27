@@ -31,6 +31,7 @@ refusal says what would do — a model that writes sheets can mend them.
 | `feels` | one of eleven feelings, or several, each from 0 to 1 (`mood::FEELINGS`) |
 | `says`, `reads` | a text, and the language it is read in: `"french"` or `"english"` |
 | `picture`, `strands` | the side of the picture of its face — 512, 2048, or 4096 to see it from a hand away; the part of its hair that is drawn |
+| `for` | `"portrait"` (the default) or `"scene"`: see below |
 
 `face` is granted by a solver, not by moving points. A face is a point in the space of the ways real faces differ; each trait asked for, and each thing a living face has —
 lips that meet, eyes that are open and do not stare — is a half-space of it; `fit::settle` gives the nearest face that is in all of them, so that a wide nose comes with the
@@ -63,6 +64,43 @@ The topology, the mean head, its hundred ways of differing and fifty-five of its
 - **a tongue** has five shapes of its own, of constant volume or nearly;
 - **hair** grows on triangles: short, a strand each; long, locks that a field of distances keeps out of the head.
 
+## In a scene of this-3d
+
+```json
+{ "seed": 7, "sex": "woman", "age": 31, "for": "scene", "says": "Bonjour." }
+```
+
+`"for": "scene"` writes a person that the [asset catalogue](asset-catalog.md) of this-3d admits as it is, with the profile `three-position-morph`, and that a SceneV2 node
+shows: the same face, body and clothes, made light.
+
+| | close file | for a scene |
+|---|---|---|
+| Triangles | about 280,000 at its lightest | 60,000 to 80,000 |
+| Weight | 21 MB at its lightest | about 6 MB |
+| Expressions | sixty, in whole steps (an extension) | eight, in reals; core glTF only |
+| Hair | points that an engine grows into strands | ribbons of triangles, on the head |
+| Pictures | JPEG | PNG, 512 points |
+
+- Its triangles are folded away an edge at a time (`less`), the cheapest first; the vertices that stay are those that were there, with their own joints and expressions, and
+  the bound of a surface does not move.
+- The eight: `jaw-open`, `mouth-close`, `mouth-round`, `mouth-smile`, `mouth-frown`, `eye-blink`, `brow-up`, `brow-down`. Each clip is told again with them (`stage::GROUPS`).
+- One hair in several is drawn, and wider; stubble is thinned and not widened; the down is left out. Long locks are led over the garment where they would be under it.
+- `picture` and `strands` are refused: it has its own.
+
+```js
+const catalog = await createAssetCatalog([{id: 'someone', sha256, license, provenance, bytes}], {}, POSITION_MORPH_PROFILE);
+const built = await buildSceneV2WithAssets({version: '2', nodes: [{id: 'one', asset: 'someone'}]}, {assetCatalog: catalog});
+const {root, clips} = built.assets.get('one'); // play a clip with a three.js AnimationMixer
+```
+
+What it loses, and what is not there yet:
+
+- **A scene holds three of them** (four with little hair): a SceneV2 admits 240,000 vertices of assets, and charges each node anew. A crowd is not made this way.
+- The two sides move together (a wink closes both eyes a little), the inner and outer brows too, and the tongue does not move: speech reads less well on the lips.
+- Hair is flat ribbons with no transparency: from near, its root and its ends are hard. It does not sway.
+- It is drawn by the Three scene alone. The native renderer and the virtual geometry of this-3d take no expression, no hair and no skin yet.
+- A lit skin is that of glTF: nothing of the light that goes through it, of its pores or of the wet of an eye.
+
 ## Drawing it
 
 The file is a glTF 2.0 binary: a skin (three joints for a head alone, `"body": false`; fifty-three with its body, its clothes and its shoes), morph targets named as those of ARKit, animations. Its expressions are written in whole steps
@@ -78,7 +116,8 @@ begins with `living_`, and they ask for one function, that reads a noise. With `
 ## What it does not do
 
 - Its clothes are not right on everyone: a collar tears on some, trousers swell at the hips, a hem keeps a notch.
-- A file weighs 50 to 75 MB and takes about two minutes on two processor cores to make: nothing yet makes a lighter one for a crowd.
+- A close file weighs 50 to 75 MB and takes about two minutes on two processor cores to make; one for a scene weighs 6 MB and takes about 45 seconds. Nothing yet makes one light
+  enough for a crowd.
 - In a reader that does not know `extras.this`, hair is flat lines one pixel wide, without the down, and an eye is painted: brows and lashes look harder than they should.
 - Nobody under eighteen: the faces of the model are those of adults.
 - Text is read by rules, for lips: a name, an abbreviation or a word that breaks them is read wrong. Two languages.
@@ -88,5 +127,7 @@ begins with `living_`, and they ask for one function, that reads a noise. With `
 | Backend | Level |
 |---|---|
 | Native (Rust) | verified: `cargo test --release -p this-3d-people` |
+| Asset catalogue and SceneV2 rules (Node) | a person for a scene: admitted, checked by CI (`scripts/check-person-in-scene.mjs`) |
+| Drawn by a scene of this-3d | tried by hand in Chromium with a software renderer; no browser test in CI |
 | Graphics processor | the three texts are validated by naga; drawn by `this-game` on Vulkan |
-| Browser, Node | absent |
+| Making one in a browser or in Node | absent |

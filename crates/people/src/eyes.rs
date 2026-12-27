@@ -26,21 +26,24 @@ pub struct Ball { pub places: Vec<Vec3>, pub normals: Vec<Vec3>, pub plane: Vec<
 
 /// The eye that turns about `centre`.
 pub fn ball(centre: Vec3) -> Ball {
-    const TURNS: u32 = 72;
-    const RINGS: u32 = 44;
+    ball_of(centre, 72, 44)
+}
+
+/// The same, cut in `turns` around and `rings` from its front.
+pub fn ball_of(centre: Vec3, turns: u32, rings: u32) -> Ball {
     let front = |r: f32| centre.z + DEEP + (relief(r) - APEX) * 0.001;
     let mut b = Ball { places: vec![Vec3::new(centre.x, centre.y, front(0.0))], normals: vec![Vec3::Z], plane: vec![Vec2::ZERO], seen: Vec::new(), indices: Vec::new() };
-    for k in 1..=RINGS {
-        let r = 11.4 * k as f32 / RINGS as f32;
-        for i in 0..TURNS {
-            let (s, c) = (i as f32 / TURNS as f32 * std::f32::consts::TAU).sin_cos();
+    for k in 1..=rings {
+        let r = 11.4 * k as f32 / rings as f32;
+        for i in 0..turns {
+            let (s, c) = (i as f32 / turns as f32 * std::f32::consts::TAU).sin_cos();
             let q = Vec2::new(c, s) * r;
             let slope = (relief(r + 0.02) - relief(r - 0.02)) / 0.04;
             b.places.push((centre.truncate() + q * 0.001).extend(front(r)));
             b.normals.push(Vec3::new(-c * slope, -s * slope, 1.0).normalize());
             b.plane.push(q / BALL);
-            let (here, next) = (1 + (k - 1) * TURNS + i, 1 + (k - 1) * TURNS + (i + 1) % TURNS);
-            if k == 1 { b.indices.extend([0, here, next]); } else { b.indices.extend([here - TURNS, here, next, here - TURNS, next, next - TURNS]); }
+            let (here, next) = (1 + (k - 1) * turns + i, 1 + (k - 1) * turns + (i + 1) % turns);
+            if k == 1 { b.indices.extend([0, here, next]); } else { b.indices.extend([here - turns, here, next, here - turns, next, next - turns]); }
         }
     }
     b

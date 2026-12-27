@@ -29545,6 +29545,36 @@
   "fails": [
    "any_reader_sees_coloured_hair_and_eyes_with_their_whites"
   ]
- }
+ },
+  {
+    "id": "person-for-a-scene-kept-whole",
+    "issue": 407,
+    "why": "A scene gets a person of a quarter of a million triangles, which its catalogue refuses.",
+    "file": "crates/people/src/glb.rs",
+    "find": "low = crate::stage::lighter(p); &low",
+    "replace": "low = p.clone(); &low",
+    "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "person", "for_a_scene"],
+    "fails": ["for_a_scene_a_person_is_light_plain_and_still_expressive"]
+  },
+  {
+    "id": "person-for-a-scene-whose-anger-says-nothing",
+    "issue": 407,
+    "why": "The frown of the brows is asked of nothing: some feelings cannot be told on the face.",
+    "file": "crates/people/src/stage.rs",
+    "find": "from: &[(\"browDown_L\", 0.5), (\"browDown_R\", 0.5), (\"noseSneer_L\", 0.25), (\"noseSneer_R\", 0.25)]",
+    "replace": "from: &[]",
+    "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "person", "for_a_scene"],
+    "fails": ["for_a_scene_a_person_is_light_plain_and_still_expressive"]
+  },
+  {
+    "id": "person-for-a-scene-that-cannot-blink",
+    "issue": 407,
+    "why": "The blink of a scene moves a lid by a fifth of its way.",
+    "file": "crates/people/src/stage.rs",
+    "find": "shape: &[(\"eyeBlink_L\", 1.0), (\"eyeBlink_R\", 1.0)]",
+    "replace": "shape: &[(\"eyeBlink_L\", 0.2), (\"eyeBlink_R\", 0.2)]",
+    "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "person", "for_a_scene"],
+    "fails": ["for_a_scene_a_person_is_light_plain_and_still_expressive"]
+  }
 ]
 }

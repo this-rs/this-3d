@@ -38,6 +38,8 @@ pub mod gpu;
 #[cfg(feature = "make")]
 pub mod hair;
 #[cfg(feature = "make")]
+pub mod less;
+#[cfg(feature = "make")]
 pub mod limbs;
 #[cfg(feature = "make")]
 pub mod locks;
@@ -63,6 +65,8 @@ pub mod shoe;
 pub mod skin;
 #[cfg(feature = "make")]
 pub mod speech;
+#[cfg(feature = "make")]
+pub mod stage;
 #[cfg(feature = "make")]
 pub mod surface;
 #[cfg(feature = "make")]
