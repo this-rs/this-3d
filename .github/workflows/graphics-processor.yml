@@ -18,7 +18,7 @@ jobs:
           node-version: '24'
       - run: npm ci --ignore-scripts
         working-directory: web
-      - name: A view after a leap, as the bench measures it and at the refresh
+      - name: What limits how fast a new view is whole
         run: |
           cargo run --release --locked --quiet -p this-3d-clusters --example plots -- experiments/engines/plots
           python3 -I probe/jumps.py
