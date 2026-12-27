@@ -29551,8 +29551,8 @@
     "issue": 407,
     "why": "A scene gets a person of a quarter of a million triangles, which its catalogue refuses.",
     "file": "crates/people/src/glb.rs",
-    "find": "low = crate::stage::lighter(p); &low",
-    "replace": "low = p.clone(); &low",
+    "find": "low = crate::stage::lighter(p);",
+    "replace": "low = p.clone();",
     "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "person", "for_a_scene"],
     "fails": ["for_a_scene_a_person_is_light_plain_and_still_expressive"]
   },
@@ -29561,8 +29561,8 @@
     "issue": 407,
     "why": "The frown of the brows is asked of nothing: some feelings cannot be told on the face.",
     "file": "crates/people/src/stage.rs",
-    "find": "from: &[(\"browDown_L\", 0.5), (\"browDown_R\", 0.5), (\"noseSneer_L\", 0.25), (\"noseSneer_R\", 0.25)]",
-    "replace": "from: &[]",
+    "find": "            (\"browDown_L\", 0.5),\n            (\"browDown_R\", 0.5),\n            (\"noseSneer_L\", 0.25),\n            (\"noseSneer_R\", 0.25),\n",
+    "replace": "",
     "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "person", "for_a_scene"],
     "fails": ["for_a_scene_a_person_is_light_plain_and_still_expressive"]
   },
