@@ -223,7 +223,8 @@ as much. A pixel takes the light of the tiles beside it that lie on the same sur
 way is mirrored and followed through `near` to what it meets first (`glance.wgsl`). That is lit by the sun and the lamps, past what stands
 in their light, and by what the cells know of the light around it; where it meets nothing it shows what is behind all things
 (`shine.wgsl`). A pixel takes the four ways around it that left from about as far as it is. A second mirror shows no reflection of its
-own.
+own. Where a picture is `steady`, every other block of two by two follows its way in a frame; the others take what came back to a
+block that did so in the frame before, from where their surface was then. A surface that moves or bends follows its ways in every frame.
 
 **The air**. What is behind all things is looked up by the way that a pixel looks; a fog is mixed in by how far
 the thing is, before the picture is smoothed; and exposure and curve come last, as the picture is shown.

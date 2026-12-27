@@ -29505,6 +29505,29 @@
    "fails": [
     "a_polished_floor_shows_what_stands_around_it"
    ]
+  },
+  {
+   "id": "reflection-kept-where-it-was",
+   "issue": 426,
+   "why": "A reflection taken over from the frame before is taken from the same place of the screen rather than from where the surface was then: once the eye turns, it trails behind.",
+   "file": "crates/clusters/gpu/glance.wgsl",
+   "find": "let spot = vec2<i32>(floor((then_.xy / then_.w * vec2<f32>(0.5, -0.5) + 0.5) * vec2<f32>(view.size) * 0.5));",
+   "replace": "let spot = vec2<i32>(id.xy);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_polished_floor_shows_what_stands_around_it"
+   ],
+   "fails": [
+    "a_polished_floor_shows_what_stands_around_it"
+   ]
   }
  ]
 }

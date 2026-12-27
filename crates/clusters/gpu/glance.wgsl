@@ -1,4 +1,6 @@
-// Where a surface that is smooth enough sends the eye: one way for each two by two pixels, to what it meets first, in sight or not.
+// Where a surface that is smooth enough sends the eye: one way for each two by two pixels, to what it meets first, in sight or not. In a
+// picture that is told from frame to frame, every other block follows its way in a frame, and the others take what came back the frame
+// before, from where their place was then.
 
 @group(1) @binding(0) var<storage, read> drawn: array<Drawn>;
 @group(1) @binding(1) var seen: texture_2d<u32>;
@@ -7,6 +9,8 @@
 @group(1) @binding(5) var<storage, read> near: array<vec4<u32>>;
 @group(1) @binding(8) var glint: texture_storage_2d<rgba32uint, write>;
 @group(1) @binding(9) var glint_way: texture_storage_2d<rg32uint, write>;
+@group(1) @binding(10) var glossy: texture_storage_2d<rgba16float, write>;
+@group(1) @binding(11) var past: texture_2d<f32>;
 fn front_four(at: u32) -> vec4<u32> {
   return fronts[at];
 }
@@ -22,7 +26,8 @@ fn glance(@builtin(global_invocation_id) id: vec3<u32>) {
   if (any(id.xy >= (view.size + 1u) / 2u)) {
     return;
   }
-  // Where the way ends and what is there; which way it goes, and how far from the eye it began, or less than nothing where none did.
+  // Where the way ends and what is there; which way it goes, and how far from the eye it began: -1 where there is none, -2 where what came
+  // back before is kept.
   var met = vec4<u32>(0u, 0u, 0u, NOBODY);
   var went = vec2<u32>(0u, bitcast<u32>(-1.0));
   let pixel = min(2u * id.xy + turn_in_block(), view.size - 1u);
@@ -59,15 +64,43 @@ fn glance(@builtin(global_invocation_id) id: vec3<u32>) {
       if (below < 0.0) {
         goes -= 2.0 * below * face;
       }
-      find_world();
-      // As the clusters that it meets are told more coarsely, it begins as far over the surface as they may be off.
-      let foot = foot_at(place);
-      let start = place + face * foot;
-      let found = meets(start, goes, 0.25 * foot, 1e9);
-      if (found.lump != NOBODY) {
-        met = vec4<u32>(bitcast<vec3<u32>>(start + goes * found.far), (found.lump << 8u) | found.triangle);
+      // What came back to a block that followed its way in the frame before, from a place as far ahead of the eye as this one was then,
+      // does for this one. What moves or bends was elsewhere, and follows its way anew.
+      var kept = false;
+      let own = things[it.thing];
+      let stands = own.bones == 0u && all(own.now[0] == own.before[0]) && all(own.now[1] == own.before[1]) && all(own.now[2] == own.before[2]);
+      if (stands && (view.flags & (STEADY | KNOWN)) == (STEADY | KNOWN) && ((id.x + id.y + view.count) & 1u) != 0u) {
+        let then_ = view.before * vec4<f32>(place, 1.0);
+        if (then_.w > 0.0) {
+          let spot = vec2<i32>(floor((then_.xy / then_.w * vec2<f32>(0.5, -0.5) + 0.5) * vec2<f32>(view.size) * 0.5));
+          let many = vec2<i32>((view.size + 1u) / 2u);
+          var beside = array<vec2<i32>, 5>(vec2<i32>(0, 0), vec2<i32>(1, 0), vec2<i32>(-1, 0), vec2<i32>(0, 1), vec2<i32>(0, -1));
+          for (var k = 0; k < 5 && !kept; k++) {
+            let c = spot + beside[k];
+            if (all(c >= vec2<i32>(0)) && all(c < many)) {
+              let old = textureLoad(past, c, 0);
+              // Less than nothing: taken over itself, and not to be taken over again.
+              if (old.a > 0.0 && abs(old.a - then_.w) < 0.05 * then_.w) {
+                textureStore(glossy, id.xy, vec4<f32>(old.rgb, -(view.clip * vec4<f32>(place, 1.0)).w));
+                kept = true;
+              }
+            }
+          }
+        }
       }
-      went = vec2<u32>(folded(goes), bitcast<u32>(far * length(way)));
+      if (kept) {
+        went.y = bitcast<u32>(-2.0);
+      } else {
+        find_world();
+        // As the clusters that it meets are told more coarsely, it begins as far over the surface as they may be off.
+        let foot = foot_at(place);
+        let start = place + face * foot;
+        let found = meets(start, goes, 0.25 * foot, 1e9);
+        if (found.lump != NOBODY) {
+          met = vec4<u32>(bitcast<vec3<u32>>(start + goes * found.far), (found.lump << 8u) | found.triangle);
+        }
+        went = vec2<u32>(folded(goes), bitcast<u32>(far * length(way)));
+      }
     }
   }
   textureStore(glint, id.xy, met);
