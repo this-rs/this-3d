@@ -54,7 +54,7 @@ import {createAnchorMirror} from '@this-rs/3d/ui-mirror';
 
 const mirror = createAnchorMirror(document.getElementById('stage'), {
   label: 'The board',
-  onChoose(id, event) { event.detail ? ring.pointer({x: event.clientX, y: event.clientY}) : ring.choose(id); },
+  onChoose(id, event, cause) { cause === 'pointer' ? ring.pointer({x: event.clientX, y: event.clientY}) : ring.choose(id); },
   onFocus(id) { ring.choose(id, {activate: false}); },
 });
 mirror.update(ring.describe());          // after every change of the ring
@@ -76,8 +76,19 @@ was found with one running, and is held by a controlled defect:
   itself and the game never sees them.
 - **Tab stops once.** The way in is the target in focus, else the first; from
   there Tab is the ring's. With `wrap: false` it leaves at the last target.
-- **A reader activates without a key or a place.** The click it makes has no
-  coordinates: `ring.pointer` finds nothing there, `ring.choose` does.
+- **Selection by identity and selection by point are different.** The mirror
+  passes `cause` as a third argument to `onChoose`. A `PointerEvent` with
+  nonempty `pointerType` uses coordinates; an empty type selects the named
+  target directly (also the conservative policy for an unidentified device),
+  even when the event has coordinates and positive
+  `detail` (observed for a real Gecko accessibility action). Legacy
+  `MouseEvent` clicks without `pointerType` use positive `detail` as a
+  fallback. This describes the event, not necessarily its human origin:
+  a reader may synthesize a mouse event after bringing the target into
+  focus, as in Blink. The direct focus already reported by the mirror is
+  kept, and a single activation follows. Do not infer the origin from
+  `detail` alone. Existing two-argument callbacks remain callable without
+  changes; use the optional third argument when the host needs this distinction.
 - **Focus that is lost goes to the stage**, which says its name, not to the
   top of the page.
 
