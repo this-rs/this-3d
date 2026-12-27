@@ -2,61 +2,136 @@
 //! already leaning towards the next. And what it does when it does not: it blinks, its gaze wanders, its brows live.
 
 use crate::genes::{Dice, lisse};
+use crate::tongue;
 
-/// The shapes of a mouth that speaks: which expressions make each, and how far the jaw is (0 to 1).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Sound { Rest, Shut, Bite, Tongue, Hiss, Hush, Back, Open, Half, Wide, Round, Pout, Nasal }
+/// The shapes of a mouth that speaks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Sound {
+    /// Between two breaths.
+    Rest,
+    /// The lips closed: p, b, m.
+    Shut,
+    /// The lower lip under the teeth: f, v.
+    Bite,
+    /// The tip of the tongue on the ridge behind the teeth: t, d, n, l.
+    Tip,
+    /// The tongue between the teeth: the th of English.
+    Between,
+    /// s, z.
+    Hiss,
+    /// The ch and the j of French, the sh of English.
+    Hush,
+    /// The back of the tongue against the soft palate: k, g, r.
+    Back,
+    /// a.
+    Open,
+    /// é, è.
+    Half,
+    /// i.
+    Wide,
+    /// o.
+    Round,
+    /// ou, eu.
+    Pout,
+    /// The u of French: the lips of « ou », the tongue of « i ».
+    Thin,
+    /// on.
+    Nasal,
+}
+
+/// Some expressions, each by so much.
+pub type Pose = &'static [(&'static str, f32)];
 
 impl Sound {
-    /// Its expressions; how long it lasts (seconds); how much it holds to its own shape against its neighbours (a p always closes).
-    fn shape(self) -> (&'static [(&'static str, f32)], f32, f32) {
+    /// What it does to the lips and the jaw, then to the tongue (nothing: the tongue is free, and already goes to its next place); how long it lasts (seconds); how much it
+    /// holds to its own shape against its neighbours (a p always closes).
+    pub fn shape(self) -> (Pose, Pose, f32, f32) {
         match self {
-            Self::Rest => (&[], 0.16, 0.6),
-            Self::Shut => (&[("mouthClose", 0.03), ("jawOpen", 0.03), ("mouthPress_L", 0.35), ("mouthPress_R", 0.35), ("mouthRollLower", 0.18), ("mouthRollUpper", 0.15)], 0.085, 1.6),
-            Self::Bite => (&[("jawOpen", 0.05), ("mouthRollLower", 0.62), ("mouthUpperUp_L", 0.28), ("mouthUpperUp_R", 0.28), ("mouthShrugLower", 0.25)], 0.095, 1.35),
-            Self::Tongue => (&[("jawOpen", 0.13), ("mouthLowerDown_L", 0.28), ("mouthLowerDown_R", 0.28), ("mouthUpperUp_L", 0.16), ("mouthUpperUp_R", 0.16), ("mouthStretch_L", 0.1), ("mouthStretch_R", 0.1)], 0.075, 0.75),
-            Self::Hiss => (&[("jawOpen", 0.05), ("mouthLowerDown_L", 0.42), ("mouthLowerDown_R", 0.42), ("mouthUpperUp_L", 0.24), ("mouthUpperUp_R", 0.24), ("mouthStretch_L", 0.25), ("mouthStretch_R", 0.25), ("mouthSmile_L", 0.12), ("mouthSmile_R", 0.12)], 0.1, 1.0),
-            Self::Hush => (&[("jawOpen", 0.08), ("mouthFunnel", 0.6), ("mouthPucker", 0.18), ("mouthLowerDown_L", 0.15), ("mouthLowerDown_R", 0.15)], 0.105, 1.0),
-            Self::Back => (&[("jawOpen", 0.17), ("mouthLowerDown_L", 0.18), ("mouthLowerDown_R", 0.18), ("mouthUpperUp_L", 0.1), ("mouthUpperUp_R", 0.1)], 0.08, 0.5),
-            Self::Open => (&[("jawOpen", 0.36), ("mouthLowerDown_L", 0.3), ("mouthLowerDown_R", 0.3), ("mouthUpperUp_L", 0.2), ("mouthUpperUp_R", 0.2), ("mouthStretch_L", 0.08), ("mouthStretch_R", 0.08)], 0.135, 1.1),
-            Self::Half => (&[("jawOpen", 0.21), ("mouthLowerDown_L", 0.28), ("mouthLowerDown_R", 0.28), ("mouthUpperUp_L", 0.2), ("mouthUpperUp_R", 0.2), ("mouthStretch_L", 0.15), ("mouthStretch_R", 0.15)], 0.115, 0.9),
-            Self::Wide => (&[("jawOpen", 0.08), ("mouthSmile_L", 0.32), ("mouthSmile_R", 0.32), ("mouthStretch_L", 0.25), ("mouthStretch_R", 0.25), ("mouthLowerDown_L", 0.3), ("mouthLowerDown_R", 0.3), ("mouthUpperUp_L", 0.18), ("mouthUpperUp_R", 0.18)], 0.105, 1.0),
-            Self::Round => (&[("jawOpen", 0.2), ("mouthFunnel", 0.5), ("mouthPucker", 0.3)], 0.125, 1.1),
-            Self::Pout => (&[("jawOpen", 0.09), ("mouthPucker", 0.78), ("mouthFunnel", 0.25)], 0.115, 1.15),
-            Self::Nasal => (&[("jawOpen", 0.27), ("mouthFunnel", 0.28), ("mouthLowerDown_L", 0.15), ("mouthLowerDown_R", 0.15)], 0.14, 1.0),
+            Self::Rest => (&[], &[("tongueBlade", 0.2)], 0.16, 0.6),
+            Self::Shut => (&[("mouthClose", 0.03), ("jawOpen", 0.03), ("mouthPress_L", 0.35), ("mouthPress_R", 0.35), ("mouthRollLower", 0.18), ("mouthRollUpper", 0.15)], &[], 0.085, 1.6),
+            Self::Bite => (&[("jawOpen", 0.05), ("mouthRollLower", 0.62), ("mouthUpperUp_L", 0.28), ("mouthUpperUp_R", 0.28), ("mouthShrugLower", 0.25)], &[], 0.095, 1.35),
+            Self::Tip => (&[("jawOpen", 0.13), ("mouthLowerDown_L", 0.28), ("mouthLowerDown_R", 0.28), ("mouthUpperUp_L", 0.16), ("mouthUpperUp_R", 0.16), ("mouthStretch_L", 0.1), ("mouthStretch_R", 0.1)], &[("tongueTipUp", 1.0)], 0.075, 0.75),
+            Self::Between => (&[("jawOpen", 0.14), ("mouthLowerDown_L", 0.32), ("mouthLowerDown_R", 0.32), ("mouthUpperUp_L", 0.18), ("mouthUpperUp_R", 0.18)], &[("tongueOut", 0.55)], 0.095, 1.0),
+            Self::Hiss => (&[("jawOpen", 0.05), ("mouthLowerDown_L", 0.42), ("mouthLowerDown_R", 0.42), ("mouthUpperUp_L", 0.24), ("mouthUpperUp_R", 0.24), ("mouthStretch_L", 0.25), ("mouthStretch_R", 0.25), ("mouthSmile_L", 0.12), ("mouthSmile_R", 0.12)], &[("tongueBlade", 0.55), ("tongueTipUp", 0.2)], 0.1, 1.0),
+            Self::Hush => (&[("jawOpen", 0.08), ("mouthFunnel", 0.6), ("mouthPucker", 0.18), ("mouthLowerDown_L", 0.15), ("mouthLowerDown_R", 0.15)], &[("tongueBlade", 0.6), ("tongueBack", 0.15)], 0.105, 1.0),
+            Self::Back => (&[("jawOpen", 0.17), ("mouthLowerDown_L", 0.18), ("mouthLowerDown_R", 0.18), ("mouthUpperUp_L", 0.1), ("mouthUpperUp_R", 0.1)], &[("tongueBack", 1.0)], 0.08, 0.5),
+            Self::Open => (&[("jawOpen", 0.36), ("mouthLowerDown_L", 0.3), ("mouthLowerDown_R", 0.3), ("mouthUpperUp_L", 0.2), ("mouthUpperUp_R", 0.2), ("mouthStretch_L", 0.08), ("mouthStretch_R", 0.08)], &[("tongueFlat", 1.0)], 0.135, 1.1),
+            Self::Half => (&[("jawOpen", 0.21), ("mouthLowerDown_L", 0.28), ("mouthLowerDown_R", 0.28), ("mouthUpperUp_L", 0.2), ("mouthUpperUp_R", 0.2), ("mouthStretch_L", 0.15), ("mouthStretch_R", 0.15)], &[("tongueBlade", 0.35)], 0.115, 0.9),
+            Self::Wide => (&[("jawOpen", 0.08), ("mouthSmile_L", 0.32), ("mouthSmile_R", 0.32), ("mouthStretch_L", 0.25), ("mouthStretch_R", 0.25), ("mouthLowerDown_L", 0.3), ("mouthLowerDown_R", 0.3), ("mouthUpperUp_L", 0.18), ("mouthUpperUp_R", 0.18)], &[("tongueBlade", 0.8)], 0.105, 1.0),
+            Self::Round => (&[("jawOpen", 0.2), ("mouthFunnel", 0.5), ("mouthPucker", 0.3)], &[("tongueBack", 0.35)], 0.125, 1.1),
+            Self::Pout => (&[("jawOpen", 0.09), ("mouthPucker", 0.78), ("mouthFunnel", 0.25)], &[("tongueBack", 0.5)], 0.115, 1.15),
+            Self::Thin => (&[("jawOpen", 0.07), ("mouthPucker", 0.85), ("mouthFunnel", 0.18)], &[("tongueBlade", 0.75)], 0.11, 1.15),
+            Self::Nasal => (&[("jawOpen", 0.27), ("mouthFunnel", 0.28), ("mouthLowerDown_L", 0.15), ("mouthLowerDown_R", 0.15)], &[("tongueBack", 0.4), ("tongueFlat", 0.3)], 0.14, 1.0),
         }
     }
 }
 
-/// The sounds of a text, as French is read (and near enough for its neighbours): the longest group of letters first.
-pub fn sounds(text: &str) -> Vec<Sound> {
+/// The language a text is read in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Reads { #[default] French, English }
+
+type Letters = &'static [(&'static str, &'static [Sound])];
+/// Groups of letters and their sounds, the longest first.
+const FRENCH: Letters = {
     use Sound::*;
-    const READ: [(&str, &[Sound]); 66] = [
-        ("eaux", &[Round]), ("eau", &[Round]), ("ille", &[Wide, Half]), ("aient", &[Half]), ("oin", &[Pout, Half]), ("ain", &[Half]), ("ein", &[Half]), ("ien", &[Wide, Half]), ("ion", &[Wide, Nasal]), ("oui", &[Pout, Wide]), ("ouill", &[Pout, Wide]),
-        ("oi", &[Pout, Open]), ("ou", &[Pout]), ("où", &[Pout]), ("au", &[Round]), ("ai", &[Half]), ("ei", &[Half]), ("eu", &[Pout]), ("œu", &[Pout]), ("on", &[Nasal]), ("om", &[Nasal]), ("an", &[Open]), ("am", &[Open, Shut]), ("en", &[Open]), ("em", &[Open]), ("in", &[Half]), ("un", &[Half]),
-        ("ch", &[Hush]), ("ph", &[Bite]), ("qu", &[Back]), ("gn", &[Tongue, Wide]), ("ss", &[Hiss]), ("ll", &[Tongue]), ("tt", &[Tongue]), ("nn", &[Tongue]), ("mm", &[Shut]), ("pp", &[Shut]), ("rr", &[Back]), ("ff", &[Bite]),
-        ("a", &[Open]), ("à", &[Open]), ("â", &[Open]), ("é", &[Half]), ("è", &[Half]), ("ê", &[Half]), ("e", &[Pout]), ("i", &[Wide]), ("î", &[Wide]), ("y", &[Wide]), ("o", &[Round]), ("ô", &[Round]), ("u", &[Pout]), ("û", &[Pout]),
-        ("b", &[Shut]), ("p", &[Shut]), ("m", &[Shut]), ("f", &[Bite]), ("v", &[Bite]), ("w", &[Pout]), ("j", &[Hush]), ("s", &[Hiss]), ("z", &[Hiss]), ("x", &[Back, Hiss]), ("ç", &[Hiss]), ("r", &[Back]), ("h", &[]),
-    ];
+    &[
+        ("aient", &[Half]), ("ouill", &[Pout, Wide]), ("eaux", &[Round]), ("ille", &[Wide, Half]), ("eau", &[Round]), ("oin", &[Pout, Half]), ("ain", &[Half]), ("ein", &[Half]), ("ien", &[Wide, Half]), ("ion", &[Wide, Nasal]), ("oui", &[Pout, Wide]),
+        ("oi", &[Pout, Open]), ("ou", &[Pout]), ("où", &[Pout]), ("ui", &[Thin, Wide]), ("au", &[Round]), ("ai", &[Half]), ("ei", &[Half]), ("eu", &[Pout]), ("œu", &[Pout]), ("on", &[Nasal]), ("om", &[Nasal]), ("an", &[Open]), ("am", &[Open, Shut]), ("en", &[Open]), ("em", &[Open]), ("in", &[Half]), ("un", &[Half]),
+        ("ch", &[Hush]), ("ph", &[Bite]), ("qu", &[Back]), ("gn", &[Tip, Wide]), ("ss", &[Hiss]), ("ll", &[Tip]), ("tt", &[Tip]), ("nn", &[Tip]), ("mm", &[Shut]), ("pp", &[Shut]), ("rr", &[Back]), ("ff", &[Bite]), ("cc", &[Back]),
+        ("a", &[Open]), ("à", &[Open]), ("â", &[Open]), ("é", &[Half]), ("è", &[Half]), ("ê", &[Half]), ("ë", &[Half]), ("e", &[Pout]), ("i", &[Wide]), ("î", &[Wide]), ("ï", &[Wide]), ("y", &[Wide]), ("o", &[Round]), ("ô", &[Round]), ("u", &[Thin]), ("û", &[Thin]), ("ù", &[Thin]),
+        ("b", &[Shut]), ("p", &[Shut]), ("m", &[Shut]), ("f", &[Bite]), ("v", &[Bite]), ("w", &[Pout]), ("j", &[Hush]), ("s", &[Hiss]), ("z", &[Hiss]), ("x", &[Back, Hiss]), ("ç", &[Hiss]), ("r", &[Back]), ("k", &[Back]), ("q", &[Back]), ("t", &[Tip]), ("d", &[Tip]), ("n", &[Tip]), ("l", &[Tip]), ("h", &[]),
+    ]
+};
+const ENGLISH: Letters = {
+    use Sound::*;
+    &[
+        ("ought", &[Round, Tip]), ("tion", &[Hush, Tip]), ("igh", &[Open, Wide]), ("tch", &[Tip, Hush]), ("you", &[Wide, Pout]), ("are", &[Open, Back]), ("our", &[Open, Pout]),
+        ("th", &[Between]), ("sh", &[Hush]), ("ch", &[Tip, Hush]), ("ph", &[Bite]), ("ck", &[Back]), ("ng", &[Back]), ("wh", &[Pout]), ("wr", &[Pout]), ("kn", &[Tip]), ("qu", &[Back, Pout]), ("oo", &[Pout]), ("ee", &[Wide]), ("ea", &[Wide]), ("ou", &[Open, Pout]), ("ow", &[Open, Pout]), ("oa", &[Round]), ("oy", &[Round, Wide]), ("oi", &[Round, Wide]), ("ai", &[Half, Wide]), ("ay", &[Half, Wide]), ("ey", &[Half, Wide]), ("aw", &[Round]), ("au", &[Round]), ("er", &[Half, Back]), ("ir", &[Half, Back]), ("ur", &[Half, Back]),
+        ("ss", &[Hiss]), ("ll", &[Tip]), ("tt", &[Tip]), ("dd", &[Tip]), ("nn", &[Tip]), ("mm", &[Shut]), ("pp", &[Shut]), ("bb", &[Shut]), ("rr", &[Pout, Back]), ("ff", &[Bite]), ("gg", &[Back]),
+        ("a", &[Open]), ("e", &[Half]), ("i", &[Wide]), ("o", &[Round]), ("u", &[Half]), ("y", &[Wide]),
+        ("b", &[Shut]), ("p", &[Shut]), ("m", &[Shut]), ("f", &[Bite]), ("v", &[Bite]), ("w", &[Pout]), ("j", &[Tip, Hush]), ("s", &[Hiss]), ("z", &[Hiss]), ("x", &[Back, Hiss]), ("r", &[Back]), ("k", &[Back]), ("q", &[Back]), ("t", &[Tip]), ("d", &[Tip]), ("n", &[Tip]), ("l", &[Tip]), ("h", &[]),
+    ]
+};
+
+/// The sounds of a text, as this language reads it (its rules, not its exceptions: what a face shows, not what an ear would judge).
+pub fn sounds(text: &str, reads: Reads) -> Vec<Sound> {
+    use Sound::*;
+    let table = match reads { Reads::French => FRENCH, Reads::English => ENGLISH };
     let mut out = Vec::new();
     for word in text.to_lowercase().split_inclusive(|c: char| c.is_whitespace() || ",;:.!?…".contains(c)) {
         let mut letters: Vec<char> = word.chars().filter(|c| c.is_alphabetic()).collect();
-        // (The end of a word is often silent.)
-        if letters.len() > 3 { if letters.ends_with(&['e', 's']) || letters.ends_with(&['e', 'n', 't']) { let n = if letters.ends_with(&['e', 's']) { 2 } else { 3 }; letters.truncate(letters.len() - n); } else if matches!(letters.last(), Some('e' | 's' | 't' | 'd' | 'x' | 'p' | 'z')) { letters.pop(); } }
+        // (The end of a word is often silent; an e that is not said still frees the n before it.)
+        let freed = reads == Reads::French && letters.len() > 3 && (letters.ends_with(&['e']) || letters.ends_with(&['e', 's']));
+        match reads {
+            Reads::French if letters.len() > 3 => if letters.ends_with(&['e', 's']) || letters.ends_with(&['e', 'n', 't']) && !letters.ends_with(&['m', 'e', 'n', 't']) { let n = if letters.ends_with(&['e', 's']) { 2 } else { 3 }; letters.truncate(letters.len() - n); } else if matches!(letters.last(), Some('e' | 's' | 't' | 'd' | 'x' | 'p' | 'z')) { letters.pop(); },
+            Reads::English if letters.len() > 3 && letters.last() == Some(&'e') && letters[letters.len() - 2] != 'e' => { letters.pop(); }
+            _ => {}
+        }
         let mut i = 0;
         while i < letters.len() {
             let rest: String = letters[i..].iter().collect();
-            // (A vowel after « on », « an »… takes its n back.)
-            let found = READ.iter().find(|(k, _)| { let n = k.chars().count(); rest.starts_with(k) && !(n > 1 && (k.ends_with('n') || k.ends_with('m')) && letters.get(i + n).is_some_and(|c| "aeiouyéèêàâîôûn".contains(*c))) });
+            // (In French, a vowel after « on », « an »… takes its n back.)
+            let found = table.iter().find(|(k, _)| { let n = k.chars().count(); rest.starts_with(k) && !(reads == Reads::French && n > 1 && (k.ends_with('n') || k.ends_with('m')) && letters.get(i + n).map_or(freed, |c| "aeiouyéèêàâîôûnm".contains(*c)) && k.chars().next().is_some_and(|c| "aeiou".contains(c))) });
             match found {
                 Some((k, s)) => { out.extend_from_slice(s); i += k.chars().count(); }
-                None => { let next = letters.get(i + 1).copied().unwrap_or(' '); match letters[i] { 'c' => out.push(if "eiyéè".contains(next) { Hiss } else { Back }), 'g' => out.push(if "eiyéè".contains(next) { Hush } else { Back }), 'k' | 'q' => out.push(Back), 't' | 'd' | 'n' | 'l' => out.push(Tongue), _ => {} } i += 1; }
+                None => { let soft = letters.get(i + 1).is_some_and(|c| "eiyéèê".contains(*c)); match letters[i] { 'c' => out.push(if soft { Hiss } else { Back }), 'g' => out.push(if soft && reads == Reads::French { Hush } else { Back }), _ => {} } i += 1; }
             }
         }
         if word.ends_with(|c: char| ",;:.!?…".contains(c)) { out.extend([Rest, Rest]); }
     }
     out.dedup_by(|a, b| a == b && *a != Rest);
     out
+}
+
+/// A sound in time: when it begins and how long it lasts (seconds).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Said { pub sound: Sound, pub at: f32, pub lasts: f32 }
+
+/// A text, at the pace of someone who speaks. (Who has a voice already, recorded or synthesized, writes the times of that voice instead.)
+pub fn paced(text: &str, reads: Reads, seed: u64) -> Vec<Said> {
+    let mut d = Dice(seed ^ 0x5A1D);
+    let mut at = 0.3f32;
+    sounds(text, reads).into_iter().map(|sound| { let lasts = sound.shape().2 * d.within(0.85, 1.2); at += lasts; Said { sound, at: at - lasts, lasts } }).collect()
 }
 
 /// Curves: for each instant, how much of each expression (in the order of `names`), and where the eyes turn (radians: to their left, up).
@@ -66,28 +141,42 @@ pub struct Play { pub times: Vec<f32>, pub weights: Vec<Vec<f32>>, pub gaze: Vec
 const RATE: f32 = 30.0;
 
 /// A face that says this. `spirit`: what it feels while it speaks, as expressions that stay.
-pub fn speak(text: &str, names: &[String], spirit: &[(&str, f32)], seed: u64) -> Play {
-    let mut d = Dice(seed ^ 0x5A1D);
-    let mut at = 0.3f32;
-    // Each sound: its middle, how long it reaches on both sides, its shape.
-    let mut said: Vec<(f32, f32, f32, Vec<(usize, f32)>)> = Vec::new();
-    for s in sounds(text) {
-        let (shape, lasts, holds) = s.shape();
-        let lasts = lasts * d.within(0.85, 1.2);
+pub fn speak(text: &str, reads: Reads, names: &[String], spirit: &[(&str, f32)], seed: u64) -> Play { say(&paced(text, reads, seed), names, spirit, seed) }
+
+/// A face that says these sounds, each at its time.
+pub fn say(said: &[Said], names: &[String], spirit: &[(&str, f32)], seed: u64) -> Play {
+    let mut d = Dice(seed ^ 0x5A1E);
+    let find = |n: &str| names.iter().position(|x| x == n);
+    // The lips and the jaw on one side, the tongue on the other: each leans towards the next sound that asks something of it. (While lips close on a p, the tongue is
+    // already where the vowel wants it.)
+    struct Pull { middle: f32, reach: f32, holds: f32, what: Vec<(usize, f32)> }
+    let (mut lips, mut tongue) = (Vec::new(), Vec::new());
+    for s in said {
+        let (shape, of_tongue, _, holds) = s.sound.shape();
         let force = d.within(0.85, 1.15);
-        said.push((at + lasts * 0.5, lasts * 0.62, holds, shape.iter().filter_map(|(n, w)| Some((names.iter().position(|x| x == n)?, w * force))).collect()));
-        at += lasts;
+        let pull = |pose: Pose, force: f32, wide: f32| Pull { middle: s.at + s.lasts * 0.5, reach: s.lasts * wide, holds, what: pose.iter().filter_map(|(n, w)| Some((find(n)?, w * force))).collect() };
+        lips.push(pull(shape, force, 0.62));
+        // (What must touch touches, however loud.)
+        if !of_tongue.is_empty() { tongue.push(pull(of_tongue, 1.0, 0.55)); }
     }
-    let mut p = live(at + 0.5, names, spirit, seed);
+    let end = said.last().map_or(0.3, |s| s.at + s.lasts);
+    let mut p = live(end + 0.5, names, spirit, seed);
+    let jaw = find("jawOpen");
+    let reaches: Vec<(usize, &str)> = tongue::NAMES.iter().filter_map(|n| Some((find(n)?, *n))).collect();
     for (t, w) in p.times.iter().zip(&mut p.weights) {
-        let (mut sum, mut shape) = (0.35f32, vec![0.0f32; names.len()]);
-        for (middle, reach, holds, what) in &said {
-            let k = holds * (-((t - middle) / reach).powi(2)).exp();
-            if k < 1e-3 { continue; }
-            sum += k;
-            for (i, v) in what { shape[*i] += k * v; }
+        for (group, floor) in [(&lips, 0.35f32), (&tongue, 0.12)] {
+            let (mut sum, mut shape) = (floor, vec![0.0f32; names.len()]);
+            for g in group {
+                let k = g.holds * (-((t - g.middle) / g.reach).powi(2)).exp();
+                if k < 1e-3 { continue; }
+                sum += k;
+                for (i, v) in &g.what { shape[*i] += k * v; }
+            }
+            for (a, b) in w.iter_mut().zip(shape) { *a += b / sum; }
         }
-        for (a, b) in w.iter_mut().zip(shape) { *a += b / sum; }
+        // (The jaw takes the tongue down with it: to touch, it goes further.)
+        let open = jaw.map_or(0.0, |k| w[k]);
+        for (k, n) in &reaches { w[*k] *= tongue::reach(n, open); }
     }
     p
 }
@@ -141,13 +230,20 @@ mod tests {
     #[test]
     fn a_text_becomes_shapes_and_a_p_shuts_the_lips() {
         use Sound::*;
-        assert_eq!(sounds("papa"), [Shut, Open, Shut, Open]);
-        assert_eq!(sounds("bonjour"), [Shut, Nasal, Hush, Pout, Back]);
-        assert_eq!(sounds("chaud."), [Hush, Round, Rest, Rest]);
-        assert_eq!(sounds("animal")[0], Open);
-        assert!(sounds("Il fait beau, aujourd'hui !").len() > 10);
-        let names: Vec<String> = ["jawOpen", "mouthPress_L", "eyeBlink_L"].map(String::from).to_vec();
-        let p = speak("papa papa", &names, &[], 3);
+        let fr = |t: &str| sounds(t, Reads::French);
+        assert_eq!(fr("papa"), [Shut, Open, Shut, Open]);
+        assert_eq!(fr("bonjour"), [Shut, Nasal, Hush, Pout, Back]);
+        assert_eq!(fr("chaud."), [Hush, Round, Rest, Rest]);
+        assert_eq!(fr("lune"), [Tip, Thin, Tip]);
+        assert_eq!(fr("animal")[..2], [Open, Tip]);
+        assert_eq!(fr("carte"), [Back, Open, Back, Tip]);
+        assert!(fr("Il fait beau, aujourd'hui !").len() > 10);
+        assert_eq!(sounds("the ship", Reads::English), [Between, Half, Hush, Wide, Shut]);
+        let names: Vec<String> = ["jawOpen", "mouthPress_L", "eyeBlink_L", "tongueTipUp", "tongueBack"].map(String::from).to_vec();
+        // The tip of the tongue goes up on an l, its back on a k; and it is up while the lips say something else.
+        let at = |text: &str, k: usize| speak(text, Reads::French, &names, &[], 3).weights.iter().map(|w| w[k]).fold(0.0f32, f32::max);
+        assert!(at("la la la", 3) > 0.7 && at("la la la", 4) < 0.05 && at("coco", 4) > 0.6);
+        let p = speak("papa papa", Reads::French, &names, &[], 3);
         let jaw: Vec<f32> = p.weights.iter().map(|w| w[0]).collect();
         let (most, least) = (jaw.iter().fold(0.0f32, |a, b| a.max(*b)), jaw[jaw.len() / 2 - 12..jaw.len() / 2 + 12].iter().fold(9.0f32, |a, b| a.min(*b)));
         assert!(most > 0.2 && least < 0.6 * most, "the jaw opens and closes: {most} {least}");

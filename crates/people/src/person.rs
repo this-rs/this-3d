@@ -1,7 +1,7 @@
 //! A person, made: the shape its genes give, eyes that fit its lids, lids that close on them, teeth, skin, hair, and all that moves.
 
 use crate::eyes::{self, Ball};
-use crate::genes::{Dice, Genes};
+use crate::genes::{Dice, Genes, lisse};
 use crate::hair::{self, Ground, Strand};
 use crate::locks::{self, Long};
 use crate::model::{LANDMARKS, Model, Part, Quad};
@@ -205,7 +205,7 @@ pub fn make(g: &Genes, finish: Finish) -> Person {
     let near: Vec<f32> = { let t: Vec<Vec3> = mouth::TEETH.iter().map(|(a, b, _)| (*a..=*b).map(|i| base[i as usize]).sum::<Vec3>() / (b - a + 1) as f32).collect(); each(p.len(), |i| if kinds[i] == Matter::Gum { t.iter().map(|c| 1.0 - ((p[i] - *c).length() - 0.004) / 0.006).fold(0.0f32, f32::max).clamp(0.0, 1.0) } else { 0.0 }) };
     inner.colours = who.iter().map(|a| {
         let i = *a as usize;
-        let c = match (kinds[i], teeth.get(&i)) { (Matter::Tooth, Some((up, back, own))) => mouth::tooth(g, *up, *back, *own, neutral[i]), (k, _) => mouth::soft(g, k, near[i], neutral[i]) };
+        let c = match (kinds[i], teeth.get(&i)) { (Matter::Tooth, Some((up, back, own))) => mouth::tooth(g, *up, *back, *own, neutral[i]), (k, _) => { let c = mouth::soft(g, k, near[i], neutral[i]); if k == Matter::Tongue { c.lerp(mouth::soft(g, Matter::Lining, 0.0, neutral[i]), lisse(0.35, -0.35, n[i].y)) } else { c } } };
         [c.x, c.y, c.z, kinds[i] as u8 as f32 + 0.02 + 0.95 * shows[i].clamp(0.0, 1.0)]
     }).collect();
     // In the corner of each eye, by the nose: a small pink mound, wet, that the lids close around.

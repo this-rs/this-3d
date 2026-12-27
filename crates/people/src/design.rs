@@ -1,0 +1,131 @@
+//! The design of a person: everything someone may ask of it, in one sheet, and nothing they have to. What the sheet leaves out is drawn, what it asks is granted, and what no
+//! living face can be all at once is said. From it, a file any engine reads: the face, its skin, its hair, its eyes, its teeth and its tongue, every expression, and the
+//! performances the sheet asks for.
+//!
+//! ```json
+//! { "seed": 11, "sex": "man", "age": 46, "skin": 0.25, "hair": { "top": 0.03, "grey": 0.4 }, "face": { "nose width": 1.5 }, "feels": { "joy": 0.3 }, "says": "Bonjour !" }
+//! ```
+
+use crate::fit::{TRAITS, Wish};
+use crate::genes::{Dice, Genes};
+use crate::glb;
+use crate::model::Model;
+use crate::mood;
+use crate::person::{Finish, Person, make};
+use crate::speech::{self, Play, Reads};
+use glam::Vec3;
+use serde_json::{Map, Value};
+
+/// A person as it is asked for.
+#[derive(Debug, Clone)]
+pub struct Design {
+    pub genes: Genes,
+    /// Traits of the face, in deviations from the ordinary (−3 to 3).
+    pub face: Vec<(&'static str, f32)>,
+    /// What it feels, more or less (0 to 1).
+    pub feels: Vec<(String, f32)>,
+    pub says: Option<String>,
+    pub reads: Reads,
+    pub finish: Finish,
+}
+
+/// Every key of the sheet, and what it takes.
+pub const KEYS: [(&str, &str); 14] = [
+    ("seed", "a whole number: who is drawn; the same sheet always gives the same person"), ("sex", "\"woman\", \"man\" or a number from -1 to 1"), ("age", "years, 16 to 95"),
+    ("skin", "its pigment, 0 (the fairest) to 1 (the darkest)"), ("blood", "how red it is, 0.5 to 1.6 (1 is ordinary)"), ("freckles", "0 to 1"),
+    ("hair", "{ top, sides, beard: metres; curl, gone, grey, brown, red: 0 to 1; brows: 0.4 to 1.6 }"), ("eyes", "\"brown\", \"hazel\", \"green\", \"blue\", \"grey\" or \"black\""),
+    ("face", "{ a trait: deviations from the ordinary, -3 to 3 }"), ("feels", "a feeling, or { a feeling: 0 to 1 }"), ("says", "a text that it speaks"), ("reads", "\"french\" or \"english\": how that text is read"),
+    ("picture", "the side of the picture of its face, in points: 512 to 8192"), ("strands", "the part of its hair that is drawn, 0.05 to 1"),
+];
+
+fn number(o: &Map<String, Value>, of: &str, k: &str, least: f32, most: f32) -> Result<Option<f32>, String> {
+    let Some(v) = o.get(k) else { return Ok(None) };
+    let v = v.as_f64().ok_or_else(|| format!("{of}{k}: a number is expected, not {v}"))? as f32;
+    if (least..=most).contains(&v) { Ok(Some(v)) } else { Err(format!("{of}{k}: {v} is not between {least} and {most}")) }
+}
+fn known<'a>(o: &Map<String, Value>, of: &str, keys: impl Iterator<Item = &'a str> + Clone) -> Result<(), String> {
+    match o.keys().find(|k| !keys.clone().any(|x| x == *k)) { Some(k) => Err(format!("{of}{k}: not known; known: {}", keys.collect::<Vec<_>>().join(", "))), None => Ok(()) }
+}
+
+impl Design {
+    /// Anyone, out of everyone.
+    pub fn anyone(seed: u64) -> Self { Self { genes: Genes::anyone(seed), face: vec![], feels: vec![], says: None, reads: Reads::French, finish: Finish::default() } }
+
+    /// Reads a sheet. Whatever is wrong with it is said, with what would be right.
+    pub fn read(sheet: &str) -> Result<Self, String> { Self::from_value(&serde_json::from_str(sheet).map_err(|e| format!("this sheet does not read: {e}"))?) }
+
+    pub fn from_value(sheet: &Value) -> Result<Self, String> {
+        let o = sheet.as_object().ok_or("a sheet is an object")?;
+        known(o, "", KEYS.iter().map(|k| k.0))?;
+        let part = |k: &str| -> Result<Option<&Map<String, Value>>, String> { o.get(k).map(|v| v.as_object().ok_or_else(|| format!("{k}: an object is expected, not {v}"))).transpose() };
+        let seed = match o.get("seed") { Some(v) => v.as_u64().ok_or_else(|| format!("seed: a whole number is expected, not {v}"))?, None => 1 };
+        let any = Genes::anyone(seed);
+        let sex = match o.get("sex") { None => any.sex, Some(Value::String(s)) => match s.as_str() { "woman" => -1.0, "man" => 1.0, s => return Err(format!("sex: « {s} » is neither woman nor man, nor a number")) }, Some(_) => number(o, "", "sex", -1.0, 1.0)?.unwrap_or(0.0) };
+        let mut g = Genes::drawn(seed, sex, number(o, "", "age", 16.0, 95.0)?.unwrap_or(any.age), number(o, "", "skin", 0.0, 1.0)?.unwrap_or(any.melanin));
+        if let Some(v) = number(o, "", "blood", 0.5, 1.6)? { g.blood = v; }
+        if let Some(v) = number(o, "", "freckles", 0.0, 1.0)? { g.freckles = v; }
+        if let Some(h) = part("hair")? {
+            known(h, "hair.", ["top", "sides", "beard", "curl", "gone", "grey", "brown", "red", "brows"].into_iter())?;
+            let to = &mut g.hair;
+            for (k, least, most, v) in [("top", 0.0, 0.6, &mut to.top), ("sides", 0.0, 0.6, &mut to.sides), ("beard", 0.0, 0.05, &mut to.beard), ("curl", 0.0, 1.0, &mut to.curl), ("gone", 0.0, 1.0, &mut to.gone), ("grey", 0.0, 1.0, &mut to.grey), ("brown", 0.0, 1.0, &mut to.brown), ("red", 0.0, 1.0, &mut to.red), ("brows", 0.4, 1.6, &mut to.brows)] { if let Some(x) = number(h, "hair.", k, least, most)? { *v = x; } }
+        }
+        if let Some(v) = o.get("eyes") {
+            let c = match v.as_str().unwrap_or_default() { "black" => Vec3::new(0.03, 0.012, 0.005), "brown" => Vec3::new(0.085, 0.035, 0.012), "hazel" => Vec3::new(0.115, 0.068, 0.022), "green" => Vec3::new(0.075, 0.09, 0.042), "blue" => Vec3::new(0.07, 0.108, 0.15), "grey" => Vec3::new(0.10, 0.115, 0.125), _ => return Err(format!("eyes: {v} is none of black, brown, hazel, green, blue, grey")) };
+            g.iris = c * Dice(seed ^ 0xE7E).within(0.8, 1.2);
+        }
+        let mut face = vec![];
+        if let Some(f) = part("face")? { known(f, "face.", TRAITS.iter().map(|t| t.name))?; for t in TRAITS { if let Some(v) = number(f, "face.", t.name, -3.0, 3.0)? { face.push((t.name, v)); } } }
+        let feels = match o.get("feels") {
+            None => vec![],
+            Some(Value::String(s)) => vec![(s.clone(), 1.0)],
+            Some(Value::Object(f)) => f.keys().map(|k| Ok((k.clone(), number(f, "feels.", k, 0.0, 1.0)?.unwrap_or(0.0)))).collect::<Result<_, String>>()?,
+            Some(v) => return Err(format!("feels: a feeling or an object is expected, not {v}")),
+        };
+        if let Some((f, _)) = feels.iter().find(|(f, _)| mood::feeling(f).is_none()) { return Err(format!("feels.{f}: not known; known: {}", mood::FEELINGS.map(|f| f.0).join(", "))); }
+        let says = o.get("says").map(|v| v.as_str().map(str::to_owned).ok_or_else(|| format!("says: a text is expected, not {v}"))).transpose()?;
+        let reads = match o.get("reads").map(|v| v.as_str().unwrap_or_default()) { None | Some("french") => Reads::French, Some("english") => Reads::English, Some(_) => return Err("reads: french or english".into()) };
+        let mut finish = Finish::default();
+        if let Some(v) = number(o, "", "picture", 512.0, 8192.0)? { finish.side = (v as usize).next_power_of_two(); }
+        if let Some(v) = number(o, "", "strands", 0.05, 1.0)? { finish.hair = v; }
+        Ok(Self { genes: g, face, feels, says, reads, finish })
+    }
+
+    /// The person. When no face is all that is asked, says which traits pull against one another, and by how much.
+    pub fn person(&self) -> Result<Person, String> {
+        let m = Model::shipped();
+        let wishes: Vec<Wish> = self.face.iter().filter_map(|(k, v)| Wish::of(m, k, v - 0.15, v + 0.15)).collect();
+        Ok(make(&self.genes.clone().settled(m, &wishes).map_err(|e| e.to_string())?, self.finish))
+    }
+
+    /// What it plays: `rest`, a face that lives; `speak`, what it says; and each feeling, held.
+    pub fn plays(&self, p: &Person) -> Vec<(String, Play)> {
+        let feels: Vec<(&str, f32)> = self.feels.iter().map(|(n, w)| (n.as_str(), *w)).collect();
+        let spirit = mood::mixed(&feels);
+        let mut v = vec![("rest".to_owned(), speech::live(12.0, &p.names, &spirit, self.genes.seed))];
+        if let Some(t) = &self.says { v.push(("speak".into(), speech::speak(t, self.reads, &p.names, &spirit, self.genes.seed))); }
+        v.extend(mood::FEELINGS.iter().map(|(n, s)| ((*n).to_owned(), mood::held(&p.names, s))));
+        v
+    }
+
+    /// The person and all it plays, in one binary glTF.
+    pub fn file(&self) -> Result<Vec<u8>, String> {
+        let p = self.person()?;
+        glb::write(&p, &self.plays(&p).iter().map(|(n, p)| (n.as_str(), p.clone())).collect::<Vec<_>>())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sheet_says_what_it_wants_and_is_told_what_is_wrong() {
+        let d = Design::read(r#"{ "seed": 4, "sex": "woman", "age": 31, "hair": { "top": 0.2, "red": 0.9 }, "eyes": "green", "face": { "nose width": -1.0, "jaw width": 1.0 }, "feels": { "joy": 0.4 }, "says": "Bonjour", "picture": 1024 }"#).unwrap();
+        assert!(d.genes.sex == -1.0 && d.genes.age == 31.0 && d.genes.hair.red == 0.9 && d.face.len() == 2 && d.finish.side == 1024);
+        assert_eq!(d.genes, Design::read(r#"{ "seed": 4, "sex": "woman", "age": 31, "hair": { "top": 0.2, "red": 0.9 }, "eyes": "green" }"#).unwrap().genes);
+        for (sheet, why) in [(r#"{ "nose": 1 }"#, "known: seed"), (r#"{ "age": 900 }"#, "between 16 and 95"), (r#"{ "face": { "ears": 1 } }"#, "known: face width"), (r#"{ "feels": "hunger" }"#, "known: joy"), (r#"{ "eyes": "red" }"#, "none of"), ("[]", "object"), ("{", "does not read")] {
+            let e = Design::read(sheet).unwrap_err();
+            assert!(e.contains(why), "{sheet}: {e}");
+        }
+    }
+}

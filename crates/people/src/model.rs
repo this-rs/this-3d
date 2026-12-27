@@ -44,7 +44,13 @@ impl Model {
     /// The one that ships with this crate.
     pub fn shipped() -> &'static Self {
         static ONE: OnceLock<Model> = OnceLock::new();
-        ONE.get_or_init(|| Self::read(include_bytes!("../data/face.bin")).expect("the face that ships with this crate reads"))
+        ONE.get_or_init(|| {
+            let mut m = Self::read(include_bytes!("../data/face.bin")).expect("the face that ships with this crate reads");
+            // (Its tongue only followed its jaw.)
+            let tongue = crate::tongue::shapes(&m);
+            m.expressions.extend(tongue);
+            m
+        })
     }
 
     pub fn eyes(&self) -> [usize; 2] { [self.neutral.len() - 2, self.neutral.len() - 1] }
