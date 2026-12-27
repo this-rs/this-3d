@@ -23,7 +23,7 @@ refusal says what would do — a model that writes sheets can mend them.
 |---|---|
 | `seed` | a whole number: who is drawn |
 | `sex` | `"woman"`, `"man"`, or a number from −1 to 1 |
-| `age` | 16 to 95 years: folds, spots, grey, lobes that lengthen |
+| `age` | 18 to 95 years: folds, spots, grey, lobes that lengthen |
 | `skin`, `blood`, `freckles` | its pigment (0 to 1), how red it is (0.5 to 1.6), 0 to 1 |
 | `hair` | `top`, `sides`, `beard` in metres; `curl`, `gone`, `grey`, `brown`, `red` from 0 to 1; `brows` |
 | `eyes` | `"black"`, `"brown"`, `"hazel"`, `"green"`, `"blue"`, `"grey"` |
@@ -65,8 +65,10 @@ The topology, the mean head, its hundred ways of differing and fifty-five of its
 
 ## Drawing it
 
-The file is a glTF 2.0 binary: a skin on three joints (`chest`, `neck`, `head`), morph targets named as those of ARKit, animations. Its expressions are written in whole steps
-(`KHR_mesh_quantization`, required). Any reader shows a painted head with it. What only an engine that knows it shows is under `extras.this`.
+The file is a glTF 2.0 binary: a skin (three joints for a head alone, `"body": false`; fifty-three with its body, its clothes and its shoes), morph targets named as those of ARKit, animations. Its expressions are written in whole steps
+(`KHR_mesh_quantization`, required). A reader that knows only glTF is given colours where it looks for them (`COLOR_0`): every hair also as a line (`mode` 1), an eye with its
+white, its iris and its pupil. What only an engine that knows it shows is under `extras.this`: the points from which hair grows (`mode` 0, one index so that a plain reader
+draws a single dot of each set), and, under `extras.this.oeil`, the colour of the iris and the attribute (`_SEEN`) that says what each point of an eye sees.
 
 `gpu::SURFACE` and `gpu::LIGHT` are the functions that make it look alive — the plates and pores of a skin from very near, a cornea that bends the gaze before it meets the iris,
 papillae, enamel, how flesh, wet balls and hairs answer to a light — and `gpu::MOVE` the compute program that moves the skin and its hair. They belong to no engine: every name
@@ -75,8 +77,10 @@ begins with `living_`, and they ask for one function, that reads a noise. With `
 
 ## What it does not do
 
-- A head and its shoulders: no body, no hands, no clothes yet.
-- Nobody under sixteen: the faces of the model are those of adults.
+- Its clothes are not right on everyone: a collar tears on some, trousers swell at the hips, a hem keeps a notch.
+- A file weighs 50 to 75 MB and takes about two minutes on two processor cores to make: nothing yet makes a lighter one for a crowd.
+- In a reader that does not know `extras.this`, hair is flat lines one pixel wide, without the down, and an eye is painted: brows and lashes look harder than they should.
+- Nobody under eighteen: the faces of the model are those of adults.
 - Text is read by rules, for lips: a name, an abbreviation or a word that breaks them is read wrong. Two languages.
 - The folds of an expression are those of its shape: the skin does not wrinkle more finely where it moves.
 - On two processor cores: about 40 MB and a minute and a half for a face seen from a hand away (`picture` 4096), 19 to 24 MB and half a minute for a conversation (2048).

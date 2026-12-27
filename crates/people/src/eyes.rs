@@ -48,6 +48,21 @@ pub fn ball(centre: Vec3) -> Ball {
 
 impl Ball {
     pub fn triangles(&self) -> impl Iterator<Item = [Vec3; 3]> + '_ { self.indices.chunks_exact(3).map(|t| [t[0], t[1], t[2]].map(|i| self.places[i as usize])) }
+    /// The colour of each of its points, for a reader that does not look for the iris behind the cornea: the pupil, the iris with its fibres and its dark rim, the white
+    /// that turns pink towards the corners. What the lids hide is darker.
+    pub fn colours(&self, iris: Vec3) -> Vec<Vec3> {
+        let open = self.seen.iter().map(|s| s[3]).fold(1e-6, f32::max);
+        self.plane.iter().zip(&self.seen).map(|(p, seen)| {
+            let q = *p * BALL;
+            let r = q.length();
+            let turn = q.y.atan2(q.x);
+            let fibres = 0.5 + 0.25 * (turn * 23.0 + 3.0 * (turn * 7.0).sin()).sin() + 0.25 * (turn * 41.0 + r * 1.7).sin();
+            let of_iris = iris * (0.7 + 1.1 * fibres) * (1.35 - 0.5 * lisse(2.6, 5.5, r)) * (1.0 - 0.8 * lisse(4.5, 5.8, r));
+            let of_iris = Vec3::splat(0.0015).lerp(of_iris, lisse(1.55, 1.95, r));
+            let white = Vec3::new(0.51, 0.43, 0.385).lerp(Vec3::new(0.5, 0.29, 0.24), 0.65 * lisse(7.5, 11.0, r));
+            of_iris.lerp(white, lisse(5.3, 6.3, r)) * (0.3 + 0.7 * lisse(0.05, 0.75, seen[3] / open))
+        }).collect()
+    }
     /// What the lids and the brow bone hide from each of its points.
     pub fn look(&mut self, face: &Tree) {
         self.seen = each(self.places.len(), |i| { let (v, to) = sky(face, self.places[i], self.normals[i], 220, 0.05, i as f32); [to.x, to.y, to.z, v] });

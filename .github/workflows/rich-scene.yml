@@ -1,0 +1,163 @@
+name: Rich scene witness
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/rich-scene.yml'
+      - 'web/scripts/rich-scene/**'
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+    paths:
+      - '.github/workflows/rich-scene.yml'
+      - 'web/scripts/rich-scene/**'
+  workflow_dispatch:
+    inputs:
+      full_gpu:
+        type: boolean
+        description: 'Also require 1600×900 nonsoftware WebGPU on the hosted Mac'
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: rich-scene-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+jobs:
+  admission:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: "python3 -m pip install --only-binary=:all: numpy==2.3.5 Pillow==13.0.0"
+      - run: npm ci --ignore-scripts
+        working-directory: web
+      - name: Software admission, two fixed scenes
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/rich"
+          bash web/scripts/rich-scene/qualify.sh "$GITHUB_WORKSPACE" "$GITHUB_SHA" admission "$RUNNER_TEMP/rich" 2>&1 | tee "$RUNNER_TEMP/rich/admission.log"
+      - uses: actions/upload-artifact@v4
+        if: ${{ success() }}
+        with:
+          name: rich-inputs-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/rich/checkout.json
+            ${{ runner.temp }}/rich/scene-*/admission.receipt.json
+            ${{ runner.temp }}/rich/prepared/*.glb
+            ${{ runner.temp }}/rich/prepared/prepared.json
+            ${{ runner.temp }}/rich/scene-*/*.clus
+            ${{ runner.temp }}/rich/scene-*/*.pics
+            ${{ runner.temp }}/rich/scene-*/*.cook.json
+            ${{ runner.temp }}/rich/scene-*/cooked.sha256
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: rich-admission-evidence-${{ github.sha }}
+          compression-level: 9
+          path: |
+            ${{ runner.temp }}/rich/admission.log
+            ${{ runner.temp }}/rich/checkout.json
+            ${{ runner.temp }}/rich/prepared/prepared.json
+            ${{ runner.temp }}/rich/scene-*/*.cook.json
+            ${{ runner.temp }}/rich/scene-*/cooked.sha256
+            ${{ runner.temp }}/rich/scene-*/*.receipt.json
+            ${{ runner.temp }}/rich/scene-*/*.rgba
+            ${{ runner.temp }}/rich/scene-*/*.seen.u32
+            ${{ runner.temp }}/rich/scene-*/*.depth.f32
+            ${{ runner.temp }}/rich/scene-*/*.drawn.u32
+            ${{ runner.temp }}/rich/scene-*/*.png
+          retention-days: 14
+          if-no-files-found: warn
+  full-gpu:
+    # A maintainer's explicit opt-in, only for branches in this repository.
+    # A fork cannot request this expensive job via a label. No pull_request_target.
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.full_gpu) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'rich-scene-full-gpu')) }}
+    needs: admission
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: "python3 -m pip install --only-binary=:all: numpy==2.3.5 Pillow==13.0.0"
+      - run: npm ci --ignore-scripts
+        working-directory: web
+      - uses: actions/download-artifact@v4
+        with:
+          name: rich-inputs-${{ github.sha }}
+          path: ${{ runner.temp }}/rich
+      - uses: actions/download-artifact@v4
+        with:
+          name: rich-admission-evidence-${{ github.sha }}
+          path: ${{ runner.temp }}/rich-admission-evidence
+      - name: Restore only the matching raw admission buffers
+        run: |
+          set -euo pipefail
+          input="$RUNNER_TEMP/rich"
+          evidence="$RUNNER_TEMP/rich-admission-evidence"
+          # Both named artifacts come from admission in THIS run. Never overwrite
+          # its identity/receipt/cooked files with another copy during extraction.
+          same() {
+            cmp -s "$input/$1" "$evidence/$1" || { echo "Admission artifacts disagree: $1" >&2; exit 2; }
+          }
+          same checkout.json
+          same prepared/prepared.json
+          for scene in 1 2; do
+            d="scene-$scene"
+            same "$d/admission.receipt.json"
+            same "$d/cooked.sha256"
+            same "$d/courtyard-$scene.cook.json"
+            # Three fixed views, arrival and settled, four actual raw buffers.
+            for k in 0 1 2; do
+              for phase in arrival settled; do
+                for suffix in rgba seen.u32 depth.f32 drawn.u32; do
+                  file="$d/admission.$k.$phase.$suffix"
+                  [[ -f "$evidence/$file" && ! -e "$input/$file" ]] || { echo "Missing or colliding admission buffer: $file" >&2; exit 2; }
+                  cp "$evidence/$file" "$input/$file"
+                done
+              done
+            done
+            # Verify hashes/occupancy/depth using the existing converter before
+            # the full render. It also reads admission.receipt.json afterwards.
+            python3 web/scripts/rich-scene/convert.py "$input/$d"
+          done
+      - name: Require actual fixed-resolution WebGPU, no software fallback
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/rich"
+          bash web/scripts/rich-scene/qualify.sh "$GITHUB_WORKSPACE" "$GITHUB_SHA" full-gpu "$RUNNER_TEMP/rich" 2>&1 | tee "$RUNNER_TEMP/rich/full-gpu.log"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: rich-gpu-evidence-${{ github.sha }}
+          compression-level: 9
+          path: |
+            ${{ runner.temp }}/rich/full-gpu.log
+            ${{ runner.temp }}/rich/checkout.json
+            ${{ runner.temp }}/rich/scene-*/effects.json
+            ${{ runner.temp }}/rich/scene-*/*.receipt.json
+            ${{ runner.temp }}/rich/scene-*/*.rgba
+            ${{ runner.temp }}/rich/scene-*/*.seen.u32
+            ${{ runner.temp }}/rich/scene-*/*.depth.f32
+            ${{ runner.temp }}/rich/scene-*/*.drawn.u32
+            ${{ runner.temp }}/rich/scene-*/*.png
+          retention-days: 14
+          if-no-files-found: warn

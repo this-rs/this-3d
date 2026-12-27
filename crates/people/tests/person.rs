@@ -100,3 +100,36 @@ fn long_hair_stays_out_of_the_head() {
     let bad = all.iter().step_by(all.len() / 120).flat_map(|l| l.nodes[1..].iter()).filter(|q| { let i = (0..v.len()).min_by(|a, b| v[*a].distance_squared(**q).total_cmp(&v[*b].distance_squared(**q))).unwrap(); let d: Vec3 = **q - v[i]; d.length() < 0.02 && d.dot(n[i]) < -0.001 }).count();
     assert!(bad < 12, "{bad} points of hair under the skin");
 }
+
+/// What a reader that knows nothing of `extras.this` is given: each part has its colour where glTF looks for it, every hair is also a line, and an eye has its white.
+#[test]
+fn any_reader_sees_coloured_hair_and_eyes_with_their_whites() {
+    let p = someone(4, -1.0);
+    let file = glb::write(&p, &[]).unwrap();
+    let long = u32::from_le_bytes(file[12..16].try_into().unwrap()) as usize;
+    let doc: serde_json::Value = serde_json::from_slice(&file[20..20 + long]).unwrap();
+    let bin = &file[28 + long..];
+    let colours = |i: &serde_json::Value| -> Vec<Vec3> {
+        let a = &doc["accessors"][i.as_u64().unwrap() as usize];
+        assert_eq!((a["componentType"].as_u64(), a["type"].as_str(), a["normalized"].as_bool()), (Some(5123), Some("VEC4"), Some(true)), "a colour as glTF takes it");
+        let from = doc["bufferViews"][a["bufferView"].as_u64().unwrap() as usize]["byteOffset"].as_u64().unwrap() as usize;
+        let of = |k: usize| f32::from(u16::from_le_bytes(bin[from + 2 * k..from + 2 * k + 2].try_into().unwrap())) / 65535.0;
+        (0..a["count"].as_u64().unwrap() as usize).map(|k| Vec3::new(of(4 * k), of(4 * k + 1), of(4 * k + 2))).collect()
+    };
+    let lightness = |c: &Vec3| c.dot(Vec3::new(0.2126, 0.7152, 0.0722));
+    let head = doc["meshes"][0]["primitives"].as_array().unwrap();
+    let hairs: Vec<_> = head.iter().filter(|q| q["mode"].as_u64().is_some_and(|m| m < 2)).collect();
+    assert!(hairs.iter().filter(|q| q["mode"] == 1).count() >= 2, "hairs drawn as lines: short and long");
+    for q in &hairs {
+        assert!(!colours(&q["attributes"]["COLOR_0"]).is_empty());
+        if q["mode"] == 0 { assert_eq!(doc["accessors"][q["indices"].as_u64().unwrap() as usize]["count"], 1, "a reader that only knows dots is left one, not a face covered in them"); }
+    }
+    for eye in 1..=2 {
+        let q = &doc["meshes"][eye]["primitives"][0];
+        let seen = colours(&q["attributes"]["COLOR_0"]);
+        let (white, dark) = (seen.iter().filter(|c| lightness(c) > 0.2).count(), seen.iter().filter(|c| lightness(c) < 0.01).count());
+        assert!(white > seen.len() / 20 && dark > 20, "eye {eye}: {white} points of white, {dark} of pupil, of {}", seen.len());
+        assert!(q["attributes"]["_SEEN"].is_number(), "what an eye sees is still there, under its own name");
+        assert!(doc["materials"][q["material"].as_u64().unwrap() as usize]["pbrMetallicRoughness"].get("baseColorFactor").is_none(), "the colour of an eye is in its points, once");
+    }
+}

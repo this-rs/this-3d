@@ -25,7 +25,7 @@ pub struct Follows { pub who: [u8; 4], pub much: [f32; 4] }
 impl Follows {
     /// The four that count the most.
     pub fn of(mut all: Vec<(u8, f32)>) -> Self {
-        all.sort_by(|a, b| a.0.cmp(&b.0));
+        all.sort_by_key(|a| a.0);
         let mut each: Vec<(u8, f32)> = Vec::new();
         for (j, w) in all { match each.last_mut() { Some(l) if l.0 == j => l.1 += w, _ => each.push((j, w)) } }
         each.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));

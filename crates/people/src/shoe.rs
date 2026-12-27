@@ -94,7 +94,7 @@ pub fn shoes(s: &Stand, last: Last) -> Shoes {
         let mut m = Maker { out: Shoes::default(), at: floor, ahead, aside, right, ball: local(s.joints[toe]).z, foot: foot as u8, toe: toe as u8 };
         let around = |i: usize| i as f32 / AROUND as f32 * std::f32::consts::TAU;
         // (Seen from above, from the heel along the outer side to the toe, and back.)
-        let plan = |i: usize, more: f32| -> Vec2 { let a = around(i); let u = 0.5 - 0.5 * a.cos(); let outer = a.sin() >= 0.0; let w = half(u, outer) * wide + more * a.sin().abs().max(0.2).min(1.0); Vec2::new(left + if outer { w } else { -w }, heel + u * long + more * -a.cos()) };
+        let plan = |i: usize, more: f32| -> Vec2 { let a = around(i); let u = 0.5 - 0.5 * a.cos(); let outer = a.sin() >= 0.0; let w = half(u, outer) * wide + more * a.sin().abs().clamp(0.2, 1.0); Vec2::new(left + if outer { w } else { -w }, heel + u * long + more * -a.cos()) };
         let outline: Vec<Vec2> = (0..AROUND).map(|i| plan(i, 0.0)).collect();
         let edge = |p: Vec2| (0..AROUND).map(|i| { let (a, b) = (outline[i], outline[(i + 1) % AROUND]); let e = b - a; p.distance(a + e * ((p - a).dot(e) / e.length_squared().max(1e-12)).clamp(0.0, 1.0)) }).fold(f32::MAX, f32::min);
         // (Its sides go up straight: what is before the ankle runs to the front of the opening, all the rest of it to its sides.)
@@ -163,7 +163,8 @@ pub fn shoes(s: &Stand, last: Last) -> Shoes {
         m.skirt(&rings);
         // (Under it, no one looks: the middle is filled.)
         let first = rings[0].clone();
-        for i in 0..AROUND / 2 { let (a, b, c, d) = (first[i], first[i + 1], first[(AROUND - i) % AROUND], first[AROUND - i - 1]); if i > 0 { m.face([a, b, c]); } if a != d { m.face([b, d, c]); } }
+        for i in 0..AROUND / 2 { let (a, b, c, d) = (first[i], first[i + 1], first[(AROUND - i) % AROUND], first[AROUND - i - 1]); if i > 0 { m.face([a, b, c]); }
+            if a != d { m.face([b, d, c]); } }
 
         // The laces: bars from a flap to the other, over the tongue, and a knot.
         let over = |x: f32, u: f32| -> Vec3 { let z = heel + u * long; let p = Vec2::new(left + x, z); let d = edge(p); let h = half(u, x > 0.0) * wide; let r = 0.013 + (0.86 * h - 0.013).max(0.0) * lisse(0.36, 0.60, u); Vec3::new(p.x, lip + (crown(u) - lip) * (1.0 - (1.0 - (d / r).min(1.0)).powi(2)).max(0.0).sqrt(), z) };
@@ -171,7 +172,7 @@ pub fn shoes(s: &Stand, last: Last) -> Shoes {
             let u = 0.620 - 0.040 * k as f32;
             let w = 0.0150;
             let line: Vec<Vec3> = (0..=10).map(|i| { let t = i as f32 / 5.0 - 1.0; over(w * t, u + 0.004 * t) + Vec3::Y * (0.0036 * (1.0 - t.powi(6)) - 0.0012 * t.powi(6)) }).collect();
-            m.cord(&line, &vec![Vec3::Y; 11], 0.0062);
+            m.cord(&line, &[Vec3::Y; 11], 0.0062);
         }
         let knot = over(0.0, 0.405) + Vec3::new(0.0, 0.0055, 0.0);
         for (sx, reach, drop, lobe) in [(1.0f32, 0.034, 0.018, true), (-1.0, 0.036, 0.016, true), (1.0, 0.045, 0.030, false), (-1.0, 0.042, 0.032, false)] {
@@ -190,7 +191,7 @@ pub fn shoes(s: &Stand, last: Last) -> Shoes {
         let mut follows = Vec::new();
         const RINGS: usize = 9;
         for k in 0..=RINGS { for i in 0..AROUND {
-            let q = if k == 0 { let q = plan(i, 0.005); Vec3::new(q.x, -deep, q.y) } else if k == 1 { let q = plan(i, 0.005); Vec3::new(q.x, 0.010, q.y) } else { let r = before_at(&m.out, &m, (k - 1) * UP / (RINGS - 1), i); r };
+            let q = if k == 0 { let q = plan(i, 0.005); Vec3::new(q.x, -deep, q.y) } else if k == 1 { let q = plan(i, 0.005); Vec3::new(q.x, 0.010, q.y) } else { before_at(&m.out, &m, (k - 1) * UP / (RINGS - 1), i) };
             follows.push(m.follow(q)); p.push(m.world(q));
         } }
         let n = AROUND as u32;

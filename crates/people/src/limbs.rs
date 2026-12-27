@@ -158,7 +158,7 @@ pub fn paint(g: &Genes, s: &Stand, shown: &[usize], seen: &[f32], flesh: &[f32],
             for (at, wide, much) in [(a1 - 0.0008, 0.00050f32, 1.0f32), (a1 + 0.0014, 0.00042, 0.6), (a2, 0.00045, 1.0), (0.021 - 0.004 * f32::from(u8::from(k == 4)), 0.00055, 1.0), (0.0235 - 0.004 * f32::from(u8::from(k == 4)), 0.00040, 0.6)] { if k == 0 && at < 0.024 && at > 0.018 { continue; } fold += 1.5 * much * pad * line(z.far - at - 0.6 * wander, wide); }
             b += 0.45 * lisse(0.016, 0.004, z.tip) * (0.4 + 0.6 * pad);
             // The ridges of its pad.
-            if pad > 0.0 && z.tip < 0.022 { let r = ((z.around.abs() - 3.14) * f.thick).hypot(z.tip - 0.009) + 0.0008 * cloud(q, 0.004, own + 120); high += 0.000_012 * pad * (r / 0.000_48 * std::f32::consts::TAU).sin(); }
+            if pad > 0.0 && z.tip < 0.022 { let r = ((z.around.abs() - std::f32::consts::PI) * f.thick).hypot(z.tip - 0.009) + 0.0008 * cloud(q, 0.004, own + 120); high += 0.000_012 * pad * (r / 0.000_48 * std::f32::consts::TAU).sin(); }
             let (on, up, free, moon, groove) = nail(&z, k);
             if z.tip < 0.022 && z.around.abs() < 1.5 {
                 c_nail = on;

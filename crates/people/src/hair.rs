@@ -6,6 +6,9 @@ use crate::skin::tone;
 use crate::zones::{self, SIDE};
 use glam::{Vec2, Vec3};
 
+/// The width of a hair of the down.
+pub const DOWN: f32 = 0.000_028;
+
 /// A hair: its root, the skin it stands on, which way it leaves, how long and how wide it is (metres), its colour (in light), and the triangle that holds it.
 #[derive(Debug, Clone, Copy)]
 pub struct Strand { pub root: Vec3, pub normal: Vec3, pub towards: Vec3, pub length: f32, pub wide: f32, pub colour: Vec3, pub on: u32 }
@@ -57,7 +60,7 @@ pub fn grow(g: &Genes, ground: &Ground, eyes: &[Vec3; 2], salt: u64) -> Vec<Stra
                 let flows = Vec3::NEG_Y * (0.6 + d.one()) + Vec3::X * q.x.signum() * 0.7 + Vec3::new(d.both(), d.both(), d.both()) * 0.5;
                 let towards = ((flows - normal * flows.dot(normal)).normalize_or(Vec3::NEG_Y) + normal * 0.45).normalize();
                 let pale = tone(g.melanin, 1.0);
-                v.push(Strand { root: pa + (pb - pa) * u + (pc - pa) * w - normal * 0.000_2, normal, towards, length: (0.0011 + 0.0012 * d.one()) * (1.0 + 0.9 * z.ear), wide: 0.000_028, colour: pale.lerp(of_head, 0.35) * 1.15, on: 0 });
+                v.push(Strand { root: pa + (pb - pa) * u + (pc - pa) * w - normal * 0.000_2, normal, towards, length: (0.0011 + 0.0012 * d.one()) * (1.0 + 0.9 * z.ear), wide: DOWN, colour: pale.lerp(of_head, 0.35) * 1.15, on: 0 });
             }
         }
         for (kind, thick, much, length) in [(0, scalp, 215.0 * (1.0 - 0.35 * g.hair.gone), (g.hair.sides + (g.hair.top - g.hair.sides) * lisse(6.5, 11.0, q.y)) * (1.0 - 0.72 * lisse(6.2, 4.6, q.y) * lisse(6.2, 7.0, q.x.abs()) * lisse(-3.5, -1.0, q.z))), (1, beard, 130.0, g.hair.beard * (0.45 + 0.55 * lisse(-10.0, -7.0, q.y)) * (1.0 - 0.45 * lisse(5.0, 7.5, q.x.abs()))), (2, z.brow, 170.0 * g.hair.brows, 0.0072 * g.hair.brows)] {

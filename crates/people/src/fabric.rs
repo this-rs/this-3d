@@ -148,7 +148,7 @@ pub fn dye(mesh: &Mesh, own: &[u32], sewn: &[Sewn], seen: &[f32], faded: &[f32],
         let (hem, ah, seam, as_, inner) = (flat.read(i, &hem), flat.read(i, &along_hem), flat.read(i, &seam), flat.read(i, &along_seam), flat.read(i, &inner));
         let (seen, faded) = (flat.read(i, seen).clamp(0.0, 1.0), flat.read(i, faded).clamp(0.0, 1.0));
         // Its own small creases: a cloth that was washed is never flat.
-        let crumple = |s: f32, k: u32| { let c = cloud(at + Vec3::splat(0.4 * s * cloud(at, s * 1.7, d.seed + k + 7)), s, d.seed + k); c };
+        let crumple = |s: f32, k: u32| { cloud(at + Vec3::splat(0.4 * s * cloud(at, s * 1.7, d.seed + k + 7)), s, d.seed + k) };
         let much = match d.weave { Weave::Denim => 0.55, Weave::Twill => 0.7, Weave::Wool => 0.5, _ => 1.0 };
         let mut high = much * (0.000_75 * crumple(0.036, 1) + 0.000_30 * crumple(0.015, 2) + 0.000_05 * crumple(0.0052, 3));
         let mut c = d.colour;

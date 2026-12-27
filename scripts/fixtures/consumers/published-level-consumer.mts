@@ -411,7 +411,7 @@ assert.ok(first.journal.every(row => row.commands.length === 1));
   assert.equal(description.focusOrder[0]?.checked, true);
   // The mirror and the audio output are typed for a page, and refuse what is not one.
   const inPage = (stage: HTMLElement, context: AudioContext, bell: AudioNode): string[] => {
-    const mirror = createAnchorMirror(stage, {label: 'The board', position: (at, of) => `${at}/${of}`, onChoose: (id, event) => { if (event.detail) ring.pointer({x: event.clientX, y: event.clientY}); else ring.choose(id); }, onFocus: id => { ring.choose(id, {activate: false}); }});
+    const mirror = createAnchorMirror(stage, {label: 'The board', position: (at, of) => `${at}/${of}`, onChoose: (id, event, cause) => { if (cause === 'pointer') ring.pointer({x: event.clientX, y: event.clientY}); else ring.choose(id); }, onFocus: id => { ring.choose(id, {activate: false}); }});
     const output = createAudioOutput(context, {glide: .05});
     output.attach('bell', bell);
     output.apply(sampleSpatialAudio({position: [0, 0, 0], forward: [0, 0, -1], up: [0, 1, 0]}, [{id: 'bell', position: [1, 0, 0]}]));

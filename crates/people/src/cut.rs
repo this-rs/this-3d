@@ -436,7 +436,7 @@ pub fn trousers(m: &Measures, cut: Trousers, ground: f32, stuff: Stuff) -> Optio
 /// What someone does in a day, as poses to go through: `t` from 0 to 1 is one who sits down, turns and reaches; from 1 to 2, one who stands and stretches the other way.
 fn lived(t: f32, legs: f32) -> Vec<(usize, Quat)> {
     if t <= 0.0 { return Vec::new(); }
-    let (a, b) = (1.0 - (t - 1.0).abs(), (t - 1.0).max(0.0).min(1.0));
+    let (a, b) = (1.0 - (t - 1.0).abs(), (t - 1.0).clamp(0.0, 1.0));
     let (a, b) = (a.max(0.0), (std::f32::consts::PI * b).sin().max(0.0));
     let of = |n: &str, [x, y, z]: [f32; 3], [u, v, w]: [f32; 3]| { let k = if n.contains("leg") { legs } else { 1.0 }; (joint(n), Quat::from_rotation_z((z * a + w * b) * k) * Quat::from_rotation_y((y * a + v * b) * k) * Quat::from_rotation_x((x * a + u * b) * k)) };
     vec![of("spine0", [0.10, 0.06, 0.0], [-0.04, -0.06, 0.0]), of("spine1", [0.16, 0.07, 0.0], [-0.05, -0.07, 0.0]), of("spine2", [0.12, 0.07, 0.0], [-0.05, -0.07, 0.0]),

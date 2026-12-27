@@ -24,6 +24,12 @@ impl File {
     fn read(&mut self, bytes: Vec<u8>, kind: u32, many: usize, of: &str) -> usize { let v = self.put(bytes); self.reads.push(json!({"bufferView": v, "componentType": kind, "count": many, "type": of})); self.reads.len() - 1 }
     fn places(&mut self, p: &[Vec3]) -> usize { let (a, b) = bounds(p.iter().copied()); let i = self.read(numbers(p.iter().flat_map(|p| p.to_array())), 5126, p.len(), "VEC3"); self.reads[i]["min"] = json!(a.to_array()); self.reads[i]["max"] = json!(b.to_array()); i }
     fn vectors(&mut self, p: &[Vec3]) -> usize { self.read(numbers(p.iter().flat_map(|p| p.to_array())), 5126, p.len(), "VEC3") }
+    /// Colours as any reader of glTF takes them: linear, in sixteen bits.
+    fn colours(&mut self, c: impl Iterator<Item = Vec3>, many: usize) -> usize {
+        let i = self.read(c.flat_map(|c| [c.x, c.y, c.z, 1.0]).flat_map(|x| ((x.clamp(0.0, 1.0) * 65535.0).round() as u16).to_le_bytes()).collect(), 5123, many, "VEC4");
+        self.reads[i]["normalized"] = json!(true);
+        i
+    }
     fn indices(&mut self, v: &[u32], many: usize) -> usize { let (bytes, kind) = ranks(v, many); self.read(bytes, kind, v.len(), "SCALAR") }
     /// What each expression adds to a few vertices out of `many`; the others have nothing. In whole steps (`KHR_mesh_quantization`): places in parts of a metre by 32767 (three
     /// hundredths of a millimetre), slopes by 127. A face has sixty expressions, and most of the file is here.
@@ -73,7 +79,7 @@ impl File {
         json!({"attributes": a, "indices": self.indices(&m.indices, m.places.len()), "material": material})
     }
     /// Hair: a point each — its root, the skin it stands on, its way and width, its colour and length, the triangle that holds it.
-    fn hair(&mut self, s: &[Strand], material: usize, on: usize) -> Value {
+    fn hair(&mut self, s: &[Strand], material: usize, on: usize) -> Vec<Value> {
         let small = |v: Vec3, w: f32| [v.x, v.y, v.z, w].map(|x| (x.clamp(-1.0, 1.0) * 127.0).round() as i8 as u8);
         let roots: Vec<Vec3> = s.iter().map(|s| s.root).collect();
         let mut signed = |v: Vec<u8>| { let i = self.read(v, 5120, s.len(), "VEC4"); self.reads[i]["normalized"] = json!(true); i };
@@ -82,16 +88,29 @@ impl File {
         let c = self.read(s.iter().flat_map(|s| [s.colour.x, s.colour.y, s.colour.z, s.length / 0.06].map(|x| (x.clamp(0.0, 1.0).sqrt() * 255.0).round() as u8)).collect(), 5121, s.len(), "VEC4");
         self.reads[c]["normalized"] = json!(true);
         let t = self.read(s.iter().flat_map(|s| s.on.to_le_bytes()).collect(), 5125, s.len(), "SCALAR");
-        json!({"mode": 0, "attributes": {"POSITION": self.places(&roots), "_NORMALE": n, "_VERS": d, "_COULEUR": c, "_TRIANGLE": t}, "material": material, "extras": {"this": {"sur": on}}})
+        // (A reader that knows nothing of roots would draw each as a dot: the one index leaves it a single one. One that does reads the attributes, not the indices.)
+        let points = json!({"mode": 0, "attributes": {"POSITION": self.places(&roots), "COLOR_0": self.colours(s.iter().map(|s| s.colour), s.len()), "_NORMALE": n, "_VERS": d, "_COULEUR": c, "_TRIANGLE": t}, "indices": self.indices(&[0], s.len()), "material": material, "extras": {"this": {"sur": on}}});
+        // (For a reader that does not know what a root and a direction are: each hair as a line, lying a little on its skin. One that does skips lines. The down is left
+        // out: thinner than a line can be, it would show as specks on the skin.)
+        let thick: Vec<&Strand> = s.iter().filter(|s| s.wide > crate::hair::DOWN).collect();
+        let ends: Vec<Vec3> = thick.iter().flat_map(|s| { let flat = (s.towards - s.normal * s.towards.dot(s.normal)).normalize_or(s.towards); [s.root, s.root + s.towards.lerp(flat, 0.3).normalize_or(s.towards) * s.length] }).collect();
+        let lines = json!({"mode": 1, "attributes": {"POSITION": self.places(&ends), "COLOR_0": self.colours(thick.iter().flat_map(|s| [s.colour * 0.7, s.colour]), ends.len())}, "material": material});
+        if thick.is_empty() { vec![points] } else { vec![points, lines] }
     }
     /// Long hair: `NODES` points each, one after the other — their place, their colour and width —, and, for each of them, the triangle that holds the hair.
-    fn locks(&mut self, s: &[Long], material: usize, on: usize) -> Value {
+    fn locks(&mut self, s: &[Long], material: usize, on: usize) -> [Value; 2] {
         let nodes: Vec<Vec3> = s.iter().flat_map(|l| l.nodes).collect();
         // (Its colour by its square root; its width in parts of four tenths of a millimetre. It thins towards its tip.)
         let c = self.read(s.iter().flat_map(|l| (0..NODES).flat_map(move |k| { let t = k as f32 / (NODES - 1) as f32; [l.colour.x.sqrt(), l.colour.y.sqrt(), l.colour.z.sqrt(), l.wide * (1.0 - 0.55 * t.powi(3)) / 0.0004] }).map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8)).collect(), 5121, nodes.len(), "VEC4");
         self.reads[c]["normalized"] = json!(true);
         let t = self.read(s.iter().flat_map(|l| l.on.to_le_bytes()).collect(), 5125, s.len(), "SCALAR");
-        json!({"mode": 0, "attributes": {"POSITION": self.places(&nodes), "_COULEUR": c}, "material": material, "extras": {"this": {"sur": on, "noeuds": NODES, "triangles": t}}})
+        let places = self.places(&nodes);
+        let plain = self.colours(s.iter().flat_map(|l| [l.colour; NODES]), nodes.len());
+        let points = json!({"mode": 0, "attributes": {"POSITION": places, "COLOR_0": plain, "_COULEUR": c}, "indices": self.indices(&[0], nodes.len()), "material": material, "extras": {"this": {"sur": on, "noeuds": NODES, "triangles": t}}});
+        // (The same points, joined from the root to the tip, for a reader that only knows lines.)
+        let joined: Vec<u32> = (0..s.len()).flat_map(|i| (0..NODES - 1).flat_map(move |k| { let a = (i * NODES + k) as u32; [a, a + 1] })).collect();
+        let lines = json!({"mode": 1, "attributes": {"POSITION": places, "COLOR_0": plain}, "indices": self.indices(&joined, nodes.len()), "material": material});
+        [points, lines]
     }
 }
 
@@ -131,8 +150,8 @@ pub fn write(p: &Person, plays: &[(&str, Play)]) -> Result<Vec<u8>, String> {
     let p = &raised(p);
     let to = if p.body.is_some() { [frame::NECK as u8 - 1, frame::NECK as u8, frame::HEAD as u8] } else { [0, 1, 2] };
     let mut primitives = vec![f.mesh(&p.skins[0].0, 0, to), f.mesh(&p.skins[1].0, 1, to), f.mesh(&p.mouth, 2, to)];
-    for (k, (_, _, s)) in p.skins.iter().enumerate() { if !s.is_empty() { primitives.push(f.hair(s, 3, k)); } }
-    for (k, l) in p.locks.iter().enumerate() { if !l.is_empty() { primitives.push(f.locks(l, 3, k)); } }
+    for (k, (_, _, s)) in p.skins.iter().enumerate() { if !s.is_empty() { primitives.extend(f.hair(s, 3, k)); } }
+    for (k, l) in p.locks.iter().enumerate() { if !l.is_empty() { primitives.extend(f.locks(l, 3, k)); } }
     // The person, its eyes, then its joints, each in the frame of the one that bears it; the eyes are in the head.
     let bones: Vec<(String, usize, Vec3)> = match &p.body { Some(b) => b.joints.iter().enumerate().map(|(k, at)| (crate::body::name(k), frame::JOINTS[k].1, *at)).collect(), None => p.joints.iter().enumerate().map(|(k, at)| (neck::NAMES[k].to_owned(), k.saturating_sub(1), *at)).collect() };
     let first = if p.body.is_some() { 4 } else { 3 };
@@ -144,8 +163,10 @@ pub fn write(p: &Person, plays: &[(&str, Play)]) -> Result<Vec<u8>, String> {
     for (k, (centre, b)) in p.eyes.iter().enumerate() {
         let places: Vec<Vec3> = b.places.iter().map(|q| *q - *centre).collect();
         let a = json!({"POSITION": f.places(&places), "NORMAL": f.vectors(&b.normals), "TEXCOORD_0": f.read(numbers(b.plane.iter().flat_map(|u| u.to_array())), 5126, b.plane.len(), "VEC2"),
-            // (What it sees of the outside, in the place of a colour: whereto, then how much.)
-            "COLOR_0": f.read(numbers(b.seen.iter().flat_map(|[x, y, z, w]| [x * 0.5 + 0.5, y * 0.5 + 0.5, z * 0.5 + 0.5, *w])), 5126, b.seen.len(), "VEC4")});
+            // (Its colours, for any reader: the white, the iris and the pupil, darkened where the lids are over them.)
+            "COLOR_0": f.colours(b.colours(p.genes.iris).into_iter(), b.places.len()),
+            // (What it sees of the outside, for an engine that draws it live: whereto, then how much.)
+            "_SEEN": f.read(numbers(b.seen.iter().flat_map(|[x, y, z, w]| [x * 0.5 + 0.5, y * 0.5 + 0.5, z * 0.5 + 0.5, *w])), 5126, b.seen.len(), "VEC4")});
         meshes.push(json!({"primitives": [{"attributes": a, "indices": f.indices(&b.indices, b.places.len()), "material": 4}]}));
         nodes.push(json!({"name": (if k == 0 { "eye_left" } else { "eye_right" }), "mesh": meshes.len() - 1, "translation": (*centre - bones[head].2).to_array()}));
     }
@@ -187,7 +208,7 @@ pub fn write(p: &Person, plays: &[(&str, Play)]) -> Result<Vec<u8>, String> {
     let skin = |name: &str, k: usize| json!({"name": name, "pbrMetallicRoughness": {"baseColorTexture": {"index": k}, "metallicFactor": 0.0, "metallicRoughnessTexture": {"index": k + 2}}, "normalTexture": {"index": k + 1}, "occlusionTexture": {"index": k + 2}, "emissiveTexture": {"index": k + 3}, "extras": {"this": {"corps": true, "teint": true, "age": g.age, "plis": name == "face"}}});
     let mut materials = vec![skin("face", 0), skin("head", 4), json!({"name": "mouth", "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.3}, "extras": {"this": {"bouche": true}}}),
         json!({"name": "hair", "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.4}, "extras": {"this": {"fil": true}}}),
-        json!({"name": "eyes", "pbrMetallicRoughness": {"baseColorFactor": [g.iris.x, g.iris.y, g.iris.z, 1.0], "metallicFactor": 0.0, "roughnessFactor": 0.1}, "extras": {"this": {"oeil": true}}})];
+        json!({"name": "eyes", "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.1}, "extras": {"this": {"oeil": {"seen": "_SEEN", "iris": [g.iris.x, g.iris.y, g.iris.z]}}}})];
     if let Some(b) = &p.body {
         materials.push(skin("body", 8));
         let mut k = 12;
