@@ -35,7 +35,7 @@ pub const KEYS: [(&str, &str); 14] = [
     ("skin", "its pigment, 0 (the fairest) to 1 (the darkest)"), ("blood", "how red it is, 0.5 to 1.6 (1 is ordinary)"), ("freckles", "0 to 1"),
     ("hair", "{ top, sides, beard: metres; curl, gone, grey, brown, red: 0 to 1; brows: 0.4 to 1.6 }"), ("eyes", "\"brown\", \"hazel\", \"green\", \"blue\", \"grey\" or \"black\""),
     ("face", "{ a trait: deviations from the ordinary, -3 to 3 }"), ("feels", "a feeling, or { a feeling: 0 to 1 }"), ("says", "a text that it speaks"), ("reads", "\"french\" or \"english\": how that text is read"),
-    ("picture", "the side of the picture of its face, in points: 512 to 8192"), ("strands", "the part of its hair that is drawn, 0.05 to 1"),
+    ("picture", "the side of the picture of its face, in points: 512 (a crowd), 2048 (a conversation), 4096 (a hand away) to 8192"), ("strands", "the part of its hair that is drawn, 0.05 to 1"),
 ];
 
 fn number(o: &Map<String, Value>, of: &str, k: &str, least: f32, most: f32) -> Result<Option<f32>, String> {
@@ -85,8 +85,9 @@ impl Design {
         let says = o.get("says").map(|v| v.as_str().map(str::to_owned).ok_or_else(|| format!("says: a text is expected, not {v}"))).transpose()?;
         let reads = match o.get("reads").map(|v| v.as_str().unwrap_or_default()) { None | Some("french") => Reads::French, Some("english") => Reads::English, Some(_) => return Err("reads: french or english".into()) };
         let mut finish = Finish::default();
-        if let Some(v) = number(o, "", "picture", 512.0, 8192.0)? { finish.side = (v as usize).next_power_of_two(); }
-        if let Some(v) = number(o, "", "strands", 0.05, 1.0)? { finish.hair = v; }
+        if let Some(v) = number(o, "", "picture", 512.0, 8192.0)? { finish.side = (v as usize).next_power_of_two(); finish.close = finish.side >= 4096; }
+        // (From further away, half of its long hair, each hair wider, looks the same.)
+        finish.hair = number(o, "", "strands", 0.05, 1.0)?.unwrap_or(if finish.close || g.hair.top < crate::hair::LONG { 1.0 } else { 0.5 });
         Ok(Self { genes: g, face, feels, says, reads, finish })
     }
 

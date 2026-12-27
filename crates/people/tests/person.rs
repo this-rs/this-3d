@@ -2,7 +2,7 @@
 use glam::Vec3;
 use this_3d_people::{fit::{Wish, trait_of}, genes::Genes, glb, model::Model, person::{Finish, Mesh, Person, make}, speech};
 
-const SMALL: Finish = Finish { side: 256, rounds: 1, hair: 0.05 };
+const SMALL: Finish = Finish { side: 256, rounds: 1, hair: 0.05, close: true };
 
 fn someone(seed: u64, sex: f32) -> Person { make(&Genes::drawn(seed, sex, 35.0, 0.3).settled(Model::shipped(), &[]).unwrap(), SMALL) }
 /// A mesh with these expressions done.

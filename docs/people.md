@@ -30,7 +30,7 @@ refusal says what would do — a model that writes sheets can mend them.
 | `face` | twenty traits (`fit::TRAITS`: `"nose width"`, `"chin forward"`, `"between the eyes"`…), in deviations from the ordinary, −3 to 3 |
 | `feels` | one of eleven feelings, or several, each from 0 to 1 (`mood::FEELINGS`) |
 | `says`, `reads` | a text, and the language it is read in: `"french"` or `"english"` |
-| `picture`, `strands` | the side of the picture of its face; the part of its hair that is drawn |
+| `picture`, `strands` | the side of the picture of its face — 512, 2048, or 4096 to see it from a hand away; the part of its hair that is drawn |
 
 `face` is granted by a solver, not by moving points. A face is a point in the space of the ways real faces differ; each trait asked for, and each thing a living face has —
 lips that meet, eyes that are open and do not stare — is a half-space of it; `fit::settle` gives the nearest face that is in all of them, so that a wide nose comes with the
@@ -79,7 +79,7 @@ begins with `living_`, and they ask for one function, that reads a noise. With `
 - Nobody under sixteen: the faces of the model are those of adults.
 - Text is read by rules, for lips: a name, an abbreviation or a word that breaks them is read wrong. Two languages.
 - The folds of an expression are those of its shape: the skin does not wrinkle more finely where it moves.
-- About 45 MB and a minute and a half of two processor cores for a face with a picture of 4,096 points; 512 and `strands` 0.1 for a crowd.
+- On two processor cores: about 40 MB and a minute and a half for a face seen from a hand away (`picture` 4096), 19 to 24 MB and half a minute for a conversation (2048).
 
 | Backend | Level |
 |---|---|

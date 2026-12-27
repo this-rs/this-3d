@@ -14,6 +14,8 @@ use serde_json::{Value, json};
 struct File { bin: Vec<u8>, views: Vec<Value>, reads: Vec<Value> }
 
 fn numbers(v: impl Iterator<Item = f32>) -> Vec<u8> { v.flat_map(f32::to_le_bytes).collect() }
+/// Ranks among `many`, in two bytes each when they fit.
+fn ranks(v: &[u32], many: usize) -> (Vec<u8>, u32) { if many <= 65_535 { (v.iter().flat_map(|i| (*i as u16).to_le_bytes()).collect(), 5123) } else { (v.iter().flat_map(|i| i.to_le_bytes()).collect(), 5125) } }
 fn bounds(v: impl Iterator<Item = Vec3>) -> (Vec3, Vec3) { v.fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(p), b.max(p))) }
 
 impl File {
@@ -21,17 +23,17 @@ impl File {
     fn read(&mut self, bytes: Vec<u8>, kind: u32, many: usize, of: &str) -> usize { let v = self.put(bytes); self.reads.push(json!({"bufferView": v, "componentType": kind, "count": many, "type": of})); self.reads.len() - 1 }
     fn places(&mut self, p: &[Vec3]) -> usize { let (a, b) = bounds(p.iter().copied()); let i = self.read(numbers(p.iter().flat_map(|p| p.to_array())), 5126, p.len(), "VEC3"); self.reads[i]["min"] = json!(a.to_array()); self.reads[i]["max"] = json!(b.to_array()); i }
     fn vectors(&mut self, p: &[Vec3]) -> usize { self.read(numbers(p.iter().flat_map(|p| p.to_array())), 5126, p.len(), "VEC3") }
-    fn indices(&mut self, v: &[u32]) -> usize { self.read(v.iter().flat_map(|i| i.to_le_bytes()).collect(), 5125, v.len(), "SCALAR") }
+    fn indices(&mut self, v: &[u32], many: usize) -> usize { let (bytes, kind) = ranks(v, many); self.read(bytes, kind, v.len(), "SCALAR") }
     /// What each expression adds to a few vertices out of `many`; the others have nothing. In whole steps (`KHR_mesh_quantization`): places in parts of a metre by 32767 (three
     /// hundredths of a millimetre), slopes by 127. A face has sixty expressions, and most of the file is here.
     fn targets(&mut self, shapes: &[Moved], many: usize) -> Vec<Value> {
         shapes.iter().map(|s| {
-            let at = (!s.at.is_empty()).then(|| self.put(s.at.iter().flat_map(|i| i.to_le_bytes()).collect()));
+            let at = (!s.at.is_empty()).then(|| { let (bytes, kind) = ranks(&s.at, many); (self.put(bytes), kind) });
             let mut few = |kind: u32, most: f32, v: &[Vec3]| {
                 let steps: Vec<[i32; 3]> = v.iter().map(|p| p.to_array().map(|x| (x.clamp(-1.0, 1.0) * most).round() as i32)).collect();
                 let (low, high) = steps.iter().fold(([0i32; 3], [0i32; 3]), |(a, b), p| (std::array::from_fn(|k| a[k].min(p[k])), std::array::from_fn(|k| b[k].max(p[k]))));
                 let mut r = json!({"componentType": kind, "normalized": true, "count": many, "type": "VEC3", "min": low, "max": high});
-                if let Some(i) = at { let w = self.put(steps.iter().flatten().flat_map(|x| if kind == 5122 { (*x as i16).to_le_bytes().to_vec() } else { vec![*x as i8 as u8] }).collect()); r["sparse"] = json!({"count": v.len(), "indices": {"bufferView": i, "componentType": 5125}, "values": {"bufferView": w}}); }
+                if let Some((i, of)) = at { let w = self.put(steps.iter().flatten().flat_map(|x| if kind == 5122 { (*x as i16).to_le_bytes().to_vec() } else { vec![*x as i8 as u8] }).collect()); r["sparse"] = json!({"count": v.len(), "indices": {"bufferView": i, "componentType": of}, "values": {"bufferView": w}}); }
                 self.reads.push(r);
                 self.reads.len() - 1
             };
@@ -42,7 +44,7 @@ impl File {
     fn mesh(&mut self, m: &Mesh, material: usize) -> Value {
         let mut a = json!({"POSITION": self.places(&m.places), "NORMAL": self.vectors(&m.normals), "TEXCOORD_0": self.read(numbers(m.uv.iter().flat_map(|u| u.to_array())), 5126, m.uv.len(), "VEC2")});
         if !m.colours.is_empty() { a["COLOR_0"] = json!(self.read(numbers(m.colours.iter().flatten().copied()), 5126, m.colours.len(), "VEC4")); }
-        let mut p = json!({"attributes": a, "indices": self.indices(&m.indices), "material": material});
+        let mut p = json!({"attributes": a, "indices": self.indices(&m.indices, m.places.len()), "material": material});
         let (mut bones, mut much) = (Vec::with_capacity(4 * m.places.len()), Vec::with_capacity(4 * m.places.len()));
         for i in 0..m.places.len() {
             // (The head first: it is what most of them follow. Their sum stays 255.)
@@ -97,7 +99,7 @@ pub fn write(p: &Person, plays: &[(&str, Play)]) -> Result<Vec<u8>, String> {
         let a = json!({"POSITION": f.places(&places), "NORMAL": f.vectors(&b.normals), "TEXCOORD_0": f.read(numbers(b.plane.iter().flat_map(|u| u.to_array())), 5126, b.plane.len(), "VEC2"),
             // (What it sees of the outside, in the place of a colour: whereto, then how much.)
             "COLOR_0": f.read(numbers(b.seen.iter().flat_map(|[x, y, z, w]| [x * 0.5 + 0.5, y * 0.5 + 0.5, z * 0.5 + 0.5, *w])), 5126, b.seen.len(), "VEC4")});
-        meshes.push(json!({"primitives": [{"attributes": a, "indices": f.indices(&b.indices), "material": 4}]}));
+        meshes.push(json!({"primitives": [{"attributes": a, "indices": f.indices(&b.indices, b.places.len()), "material": 4}]}));
         nodes.push(json!({"name": (if k == 0 { "eye_left" } else { "eye_right" }), "mesh": meshes.len() - 1, "translation": (*centre - head).to_array()}));
     }
     for (k, (place, holds)) in [(chest, vec![4]), (neck - chest, vec![5]), (head - neck, vec![1, 2])].into_iter().enumerate() { nodes.push(json!({"name": neck::NAMES[k], "translation": place.to_array(), "children": holds})); }

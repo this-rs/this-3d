@@ -34,20 +34,23 @@ pub struct Person { pub genes: Genes, pub names: Vec<String>, pub skins: [(Mesh,
     /// Where the joints of its neck are (`neck::NAMES`).
     pub joints: [Vec3; 3] }
 
-/// How fine a person is made: the side of the picture of its face (a power of two), how many times its surface is rounded, the part of its hair that is kept.
+/// How fine a person is made: the side of the picture of its face (a power of two), how many times its surface is rounded, the part of its hair that is kept, and whether its lips,
+/// its lids and its nostrils are cut finer still, to be seen from a hand away (the file then doubles: they are what moves the most).
 #[derive(Debug, Clone, Copy)]
-pub struct Finish { pub side: usize, pub rounds: usize, pub hair: f32 }
-impl Default for Finish { fn default() -> Self { Self { side: 4096, rounds: 1, hair: 1.0 } } }
+pub struct Finish { pub side: usize, pub rounds: usize, pub hair: f32, pub close: bool }
+impl Default for Finish { fn default() -> Self { Self { side: 4096, rounds: 1, hair: 1.0, close: true } } }
 
-fn surface(rounds: usize) -> &'static Surface {
-    static ALL: [OnceLock<Surface>; 3] = [const { OnceLock::new() }; 3];
+fn surface(rounds: usize, close: bool) -> &'static Surface {
+    static ALL: [OnceLock<Surface>; 6] = [const { OnceLock::new() }; 6];
     let r = rounds.min(2);
-    ALL[r].get_or_init(|| {
+    ALL[2 * r + usize::from(close)].get_or_init(|| {
         let m = Model::shipped();
         // (What lines the socket of an eye does not follow a lid that closes: without it, a lid ends at its edge, on the ball.)
-        let s = rounded(&m.quads.iter().filter(|q| q.part != Part::Socket).copied().collect::<Vec<_>>(), &m.uv, m.neutral.len(), r);
+        let s = rounded(&m.quads.iter().filter(|q| q.part != Part::Socket).copied().collect::<Vec<_>>(), &m.uv, m.neutral.len(), if close { r } else { 0 });
+        // (From further away, its teeth are fine as they are.)
+        let s = if close { s } else { (0..r).fold(s, |s, _| finer(&s, &|part, _| !matches!(part, Part::Teeth | Part::Gums))) };
         // (Finer still where a face is finest: the ears, the lids, the lips, the nostrils.)
-        finer(&s, &|part, at| { let p = at * SIDE; let m = p.x.min(SIDE - p.x); part == Part::Face && (zones::ear(p) > 0.0 || zones::lips(p) > -8.0 || ((m - 366.0) / 62.0).hypot((p.y - 290.0) / 26.0) < 1.0 || ((m - 455.0) / 62.0).hypot((p.y - 452.0) / 34.0) < 1.0) })
+        finer(&s, &|part, at| { let p = at * SIDE; let m = p.x.min(SIDE - p.x); part == Part::Face && (zones::ear(p) > 0.0 || close && (zones::lips(p) > -8.0 || ((m - 366.0) / 62.0).hypot((p.y - 290.0) / 26.0) < 1.0 || ((m - 455.0) / 62.0).hypot((p.y - 452.0) / 34.0) < 1.0)) })
     })
 }
 
@@ -92,7 +95,7 @@ fn read(line: &[Vec3], x: f32) -> Option<f32> { along(line, x).map(|p| p.y) }
 /// Makes the person that these genes tell. (They are taken as they are: `Genes::settled` first.)
 pub fn make(g: &Genes, finish: Finish) -> Person {
     let m = Model::shipped();
-    let s = surface(finish.rounds);
+    let s = surface(finish.rounds, finish.close);
     let mut base = m.neutral.clone();
     for (k, x) in g.shape.iter().enumerate() { for (p, d) in base.iter_mut().zip(&m.modes[k]) { *p += *d * *x; } }
     let centres = m.eyes().map(|i| { let p = base[i]; Vec3::new(p.x, p.y, p.z - 0.002_1) });
@@ -110,6 +113,9 @@ pub fn make(g: &Genes, finish: Finish) -> Person {
 
     // What each expression moves, on this face.
     let mut moves: Vec<Vec<(u32, Vec3)>> = m.expressions.iter().map(|(_, shape)| s.sums.shape(shape, m.neutral.len())).collect();
+    // (An ear is cartilage: no expression bends it. The mean of many scans did move it, a little, with everything else.)
+    let still: Vec<f32> = relief::on_picture(s).iter().zip(&neutral).map(|(at, n)| 1.0 - crate::ear::leaf(*n, at.map(|q| Vec2::new(q.x.min(SIDE - q.x), q.y)))).collect();
+    for v in &mut moves { v.retain_mut(|(i, d)| { *d *= still[*i as usize]; d.length_squared() > 1e-10 }); }
     for (k, (name, _)) in m.expressions.iter().enumerate() {
         let side = if name.ends_with("_L") { 1.0 } else { -1.0 };
         // A lid that closes meets the other one, whatever the eye.
@@ -137,7 +143,7 @@ pub fn make(g: &Genes, finish: Finish) -> Person {
         let mut q = p.clone();
         for (i, d) in &moves[k] { q[*i as usize] += *d; }
         let to = normals(&q, &s.quads);
-        (0..p.len()).filter_map(|i| { let (d, t) = (q[i] - p[i], to[i] - n[i]); (d.length() > 3e-5 || t.length() > 0.03).then_some((i as u32, d, t)) }).collect()
+        (0..p.len()).filter_map(|i| { let (d, t) = (q[i] - p[i], to[i] - n[i]); (d.length() > 6e-5 || t.length() > 0.04).then_some((i as u32, d, t)) }).collect()
     });
 
     let mut balls = centres.map(eyes::ball);
