@@ -232,6 +232,14 @@ fn is_cut(own: Drawn, kind: u32, t: u32) -> bool {
   return u32(spots[v.x].z < TOO_NEAR) + u32(spots[v.y].z < TOO_NEAR) + u32(spots[v.z].z < TOO_NEAR) == 1u;
 }
 
+// Whether all corners of a triangle are past the same edge of a page of the sun: none of its texels is in it then.
+fn is_beside(v: vec3<u32>) -> bool {
+  let a = spots[v.x].xy;
+  let b = spots[v.y].xy;
+  let c = spots[v.z].xy;
+  return any(max(a, max(b, c)) < vec2<f32>(0.0)) || any(min(a, min(b, c)) > vec2<f32>(128.0));
+}
+
 @compute @workgroup_size(64)
 fn burn(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) local: u32) {
   let index = group.y * 64u + group.x;
@@ -248,6 +256,10 @@ fn burn(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
   var squares = vec2<u32>(0u);
   if (there) {
     for (var t = local; t < triangles_of(own.how); t += 64u) {
+      // Most triangles of a cluster that lies on several pages are beside this one: nothing else is to be known of them.
+      if ((cast_.kind & 2u) == 0u && is_beside(corners_of(own, t))) {
+        continue;
+      }
       for (var half = 0u; half < select(1u, 2u, is_cut(own, cast_.kind, t)); half++) {
         let it = patch_of(own, cast_.kind, t, half);
         if (!it.there) {
