@@ -21920,8 +21920,8 @@
    "issue": 0,
    "why": "A face that smiles while it speaks keeps its lips apart on a p.",
    "file": "crates/people/src/speech.rs",
-   "find": "for k in &parts { w[*k] *= 1.0 - shut; }",
-   "replace": "for k in &parts { w[*k] *= 1.0 - 0.0 * shut; }",
+   "find": "w[*k] *= 1.0 - shut;",
+   "replace": "w[*k] *= 1.0 - 0.0 * shut;",
    "command": [
     "cargo",
     "test",
