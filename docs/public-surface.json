@@ -71,6 +71,7 @@
   "./prediction": {"names":["createInputHost","createPredictedClient"],"types":["InputCommand","InputStats","InputVerdict","PredictedClientStats"]},
   "./prescribed-fluid": {"names":["samplePrescribedFluid","sampleStablePrescribedFluid"],"types":["FluidWrench","ImmersionSample","PrescribedFluid","StableImmersionSample"]},
   "./reciprocal-drag": {"names":["createReciprocalDrag1D"],"types":["ReciprocalDrag1D","ReciprocalDragCheckpoint","ReciprocalDragOptions","ReciprocalDragReceipt","ReciprocalDragState"]},
+  "./scalar-surface": {"names":["MAX_SCALAR_SURFACE_SAMPLES","MAX_SCALAR_SURFACE_TRIANGLES","extractScalarSurface"],"types":["ScalarSurfaceGrid","ScalarSurfaceMesh"]},
   "./scene": {"names":["SceneMotion"],"types":["MotionEngine","Pose"]},
   "./scene-editor": {"names":["createSceneEditor"],"types":["SceneEditor","SceneTopologyOperation","SceneTransformPatch"]},
   "./scene-effects": {"names":["createSceneEffects"],"types":["EffectLayers","SceneEffects"]},

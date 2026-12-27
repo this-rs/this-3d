@@ -8200,8 +8200,8 @@
    "issue": 315,
    "why": "The focus that a pointer gives before its click counts as a choice of its own.",
    "file": "web/presentation/ui-mirror.js",
-   "find": "if(!moving&&event.timeStamp-pointed>POINTED&&id!==undefined",
-   "replace": "if(!moving&&id!==undefined",
+   "find": "if(event.button===0&&event.isPrimary!==false&&['button','link','checkbox'].includes(held.get(owner(event))?.role))event.preventDefault();",
+   "replace": "/* allow native pointer focus before click */",
    "command": [
     "node",
     "scripts/ui-anchors-browser.cjs"
@@ -8496,14 +8496,29 @@
    "issue": 315,
    "why": "A click without a pointer, which is how a screen reader activates, is dropped.",
    "file": "web/presentation/ui-mirror.js",
-   "find": "      onChoose?.(id,event);",
-   "replace": "      if(event.detail)onChoose?.(id,event);",
+   "find": "      onChoose?.(id,event,cause);",
+   "replace": "      if(event.detail)onChoose?.(id,event,cause);",
    "command": [
     "node",
     "scripts/ui-anchors-browser.cjs"
    ],
    "fails": [
     "stops"
+   ]
+  },
+  {
+   "id": "mirror-activation-detail-only",
+   "issue": 315,
+   "why": "A non-pointing PointerEvent with positive detail chooses by geometry instead of its named target.",
+   "file": "web/presentation/ui-mirror.js",
+   "find": "const cause=typeof event.pointerType==='string'?(event.pointerType===''?'direct':'pointer'):(event.detail>0?'pointer':'direct');",
+   "replace": "const cause=event.detail>0?'pointer':'direct';",
+   "command": [
+    "node",
+    "scripts/ui-anchors-browser.cjs"
+   ],
+   "fails": [
+    "nonpointing positive-detail event is direct by identity"
    ]
   },
   {
@@ -27937,13 +27952,97 @@
    "issue": 398,
    "why": "A page asks for all parts of a file at once: what waits with the browser can not be called back any more.",
    "file": "web/src/virtual-geometry-pictures.js",
-   "find": "  while (queue.reads < READS && queue.runs.length) {",
+   "find": "  while (queue.going.size < READS && queue.runs.length) {",
    "replace": "  while (queue.runs.length) {",
    "tests": [
     "test/virtual-geometry.test.mjs"
    ],
    "fails": [
     "a file is read a part at a time, and what nobody has begun to read is called back"
+   ]
+  },
+  {
+   "id": "picture-eight-reads",
+   "issue": 398,
+   "why": "A page reads eight parts of a file at once: a new view waits for its pages longer than it has to.",
+   "file": "web/src/virtual-geometry-pictures.js",
+   "find": "READS = 32;",
+   "replace": "READS = 8;",
+   "tests": [
+    "test/virtual-geometry-reads.test.mjs"
+   ],
+   "fails": [
+    "many parts of a file are read at once, and at another place those on their way that are of no use there are broken off"
+   ]
+  },
+  {
+   "id": "picture-read-on-its-way-stays",
+   "issue": 398,
+   "why": "At another place a page lets what is on its way of the one before go on: it stands in the way of what is asked for next.",
+   "file": "web/src/virtual-geometry-pictures.js",
+   "find": "      if (anew) for (const run of queue.going)",
+   "replace": "      if (false) for (const run of queue.going)",
+   "tests": [
+    "test/virtual-geometry-reads.test.mjs"
+   ],
+   "fails": [
+    "many parts of a file are read at once, and at another place those on their way that are of no use there are broken off"
+   ]
+  },
+  {
+   "id": "picture-broken-off-at-any-time",
+   "issue": 398,
+   "why": "A page breaks off what is on its way while it only looks on at the same place.",
+   "file": "web/src/virtual-geometry-pictures.js",
+   "find": "      if (anew) for (const run of queue.going)",
+   "replace": "      if (true) for (const run of queue.going)",
+   "tests": [
+    "test/virtual-geometry-reads.test.mjs"
+   ],
+   "fails": [
+    "many parts of a file are read at once, and at another place those on their way that are of no use there are broken off"
+   ]
+  },
+  {
+   "id": "picture-broken-off-though-of-use",
+   "issue": 398,
+   "why": "A page breaks off a read of which something is of use at the new place.",
+   "file": "web/src/virtual-geometry-pictures.js",
+   "find": " && !run.some.some(({which}) => stays(which)) && run.stop?.()",
+   "replace": " && run.stop?.()",
+   "tests": [
+    "test/virtual-geometry-reads.test.mjs"
+   ],
+   "fails": [
+    "many parts of a file are read at once, and at another place those on their way that are of no use there are broken off"
+   ]
+  },
+  {
+   "id": "picture-broken-read-told-as-failed",
+   "issue": 398,
+   "why": "What a page broke off it takes to have failed: it never asks for it again.",
+   "file": "web/src/virtual-geometry-pictures.js",
+   "find": "    } catch (error) { if (!run.broken) for (const {bad} of some) bad(error); }",
+   "replace": "    } catch (error) { for (const {bad} of some) bad(error); }",
+   "tests": [
+    "test/virtual-geometry-reads.test.mjs"
+   ],
+   "fails": [
+    "many parts of a file are read at once, and at another place those on their way that are of no use there are broken off"
+   ]
+  },
+  {
+   "id": "picture-never-said-to-have-turned",
+   "issue": 398,
+   "why": "A page does not say that one has turned to another place: nothing on its way is broken off.",
+   "file": "web/src/virtual-geometry-pictures.js",
+   "find": "seen[which] >= count, turned)",
+   "replace": "seen[which] >= count, false)",
+   "tests": [
+    "test/virtual-geometry.test.mjs"
+   ],
+   "fails": [
+    "where one sees another place altogether all of it is there some frames later, and no more is asked for at once than comes soon"
    ]
   },
   {
@@ -29294,6 +29393,48 @@
    ],
    "fails": [
     "the_shadows_of_what_bends_are_where_no_way_leads_to_the_light"
+   ]
+  },
+  {
+   "id": "scalar-normals-before-translation",
+   "issue": 6,
+   "why": "The normals are not recomputed from the rounded metric positions.",
+   "file": "web/src/scalar-surface.js",
+   "find": " recomputeGridNormals(mesh.positions,mesh.normals,mesh.indices,h);",
+   "replace": " // Reuse the grid normals after translation.",
+   "tests": [
+    "test/scalar-surface.test.mjs"
+   ],
+   "fails": [
+    "large metric origin: normals describe the rounded positions actually returned"
+   ]
+  },
+  {
+   "id": "scalar-disconnected-vertex-link",
+   "issue": 6,
+   "why": "Two pieces that touch only at a vertex are admitted as manifold.",
+   "file": "web/src/scalar-surface.js",
+   "find": "  if(seen.size!==fan.size)fail('disconnected vertex link');",
+   "replace": "  // Ignore disconnected fans at a welded vertex.",
+   "tests": [
+    "test/scalar-surface.test.mjs"
+   ],
+   "fails": [
+    "invalid grids, nonfinite data, bounds, ambiguous topology, and undeclared internal feature inputs refuse"
+   ]
+  },
+  {
+   "id": "scalar-omits-strict-crossing",
+   "issue": 6,
+   "why": "A crossing too small to represent is silently dropped beside a larger phase.",
+   "file": "web/src/scalar-surface.js",
+   "find": "maxTriangles,strictInside}));",
+   "replace": "maxTriangles}));",
+   "tests": [
+    "test/scalar-surface.test.mjs"
+   ],
+   "fails": [
+    "strict phase below grid coordinate precision refuses even beside a representable component"
    ]
   }
  ]

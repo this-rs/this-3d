@@ -10,26 +10,17 @@ permissions:
 jobs:
   graphics-processor:
     runs-on: macos-26
-    timeout-minutes: 40
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
-        with:
-          ref: perf/reads
-          path: branch
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
       - run: npm ci --ignore-scripts
-        working-directory: branch/web
-      - name: What limits a leap as the bench measures it
-        run: |
-          cd branch
-          cargo run --release --locked --quiet -p this-3d-clusters --example plots -- experiments/engines/plots
-          python3 -I ../probe/jumps.py && node web/scripts/virtual-geometry-frame.mjs
-          cd experiments/engines
-          npm ci --ignore-scripts
-          for turn in 1 2; do
-            echo "=== $turn"
-            node plots.mjs --gpu --only=this-3d --sizes=8192 | grep '^{' || echo failed
-          done
+        working-directory: web
+      - run: cargo run --release --locked --quiet -p this-3d-clusters --example field -- web/examples/billion/field
+      - name: What each part of the last pass costs
+        run: cd web && node scripts/steady-probe.mjs
+      - name: What the browser does while it stalls
+        if: always()
+        run: cd web && node scripts/stall-probe.mjs

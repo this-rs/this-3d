@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {createCouplingNetwork, type CouplingNetwork} from '@this-rs/3d/coupling-network';
 import {createFilm, FILM_FORMAT, type Film, type FilmLedger, type FilmReceipt, type FilmSpec} from '@this-rs/3d/film';
 import {createFreeSurface, FREE_SURFACE_FORMAT, type FreePiece, type FreeReceipt, type FreeSurfaceSpec} from '@this-rs/3d/free-surface';
+import {extractScalarSurface, type ScalarSurfaceGrid, type ScalarSurfaceMesh} from '@this-rs/3d/scalar-surface';
 import {alongEdge, alongWall, filmSide, LIQUID, mediumSide, shore, soaking, tankSide} from '@this-rs/3d/liquid-sides';
 import {createPorousMedium, MEDIUM_FORMAT, type MediumLedger, type MediumReceipt, type MediumSpec} from '@this-rs/3d/porous-medium';
 import {basinSide, type Basin} from '@this-rs/3d/water-sides';
@@ -66,3 +67,17 @@ for (let tick = 0; tick < 20; tick++) over.advance(over.tick, {given: {tray: {in
 const sunk = (measured(over)['floor'] as MediumLedger).held;
 assert.ok(sunk > 1e-6 && Math.abs(all() - before) < 1e-15, `${sunk} ${all() - before}`);
 console.log(`Installed liquids: ${(1e6 * inDisc.held).toFixed(2)} mL in the disc, ${(1e6 * on.fallen).toFixed(1)} mL through the hole, ${(1e6 * (inPool.volume + inGround.held)).toFixed(1)} mL at the foot; ${(1e6 * sunk).toFixed(1)} mL out of a tank into its floor; unaccounted for: ${drops.toExponential(1)} m³.`);
+
+// A threshold of a sampled scalar field, not a liquid fraction: an open plane through the centre of a 2 m box.
+const scalar: ScalarSurfaceGrid = {nx: 4, ny: 4, nz: 4, spacingMetres: .5, originMetres: [-1, -1, -1],
+  values: Array.from({length: 64}, (_, i) => i % 4 < 2 ? -2 : 2), valueUnit: '1', threshold: 0, inside: 'above', boundary: 'open'};
+const surface: ScalarSurfaceMesh = extractScalarSurface(scalar);
+assert.equal(surface.closed, false);
+assert.equal(surface.coordinateUnit, 'm');
+assert.ok(surface.indices.length > 0);
+for (let i = 0; i < surface.positions.length; i += 3) {
+  assert.equal(surface.positions[i], 0);
+  assert.deepEqual(Array.from(surface.normals.subarray(i, i + 3)), [-1, 0, 0]);
+}
+assert.throws(() => extractScalarSurface({...scalar, boundary: 'contained'}), RangeError);
+console.log('Installed scalar surface: an open plane in metres, with outward normals and a refused contained boundary.');
