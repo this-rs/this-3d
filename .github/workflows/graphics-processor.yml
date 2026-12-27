@@ -26,7 +26,7 @@ jobs:
           npm ci --ignore-scripts
           for turn in 1; do
             echo "=== walking $turn"
-            node ab.mjs --gpu --reps=20 --frames=60 | grep -v '^$' || echo failed
+            node ab.mjs --gpu --reps=40 --frames=60 | grep -v '^$' || echo failed
             echo "=== turning sun $turn"
-            node ab.mjs --gpu --reps=10 --frames=60 --turning | grep -v '^$' || echo failed
+            node ab.mjs --gpu --reps=24 --frames=60 --turning | grep -v '^$' || echo failed
           done
