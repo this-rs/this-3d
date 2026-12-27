@@ -29459,6 +29459,85 @@
    "fails": [
     "strict phase below grid coordinate precision refuses even beside a representable component"
    ]
+  },
+  {
+   "id": "canonical-depth-not-exact",
+   "issue": 389,
+   "why": "Visibility tie resolution no longer checks the stored depth bit-for-bit.",
+   "file": "web/src/virtual-geometry-program.js",
+   "find": "bitcast<u32>(depth)!=bitcast<u32>(it.at.z)",
+   "replace": "false",
+   "tests": [
+    "test/canonical-frame.test.mjs"
+   ],
+   "fails": [
+    "depth equality and independent canonical tuple, without epsilon or slot-based ordering"
+   ]
+  },
+  {
+   "id": "canonical-cluster-order-reversed",
+   "issue": 389,
+   "why": "Equal depth chooses the greater cluster identity rather than the least canonical tuple.",
+   "file": "web/src/virtual-geometry-program.js",
+   "find": "x.cluster<y.cluster",
+   "replace": "x.cluster>y.cluster",
+   "tests": [
+    "test/canonical-frame.test.mjs"
+   ],
+   "fails": [
+    "depth equality and independent canonical tuple, without epsilon or slot-based ordering"
+   ]
+  },
+  {
+   "id": "canonical-rank-emits-on-error",
+   "issue": 389,
+   "why": "Malformed compaction may overwrite the actual emitted stream.",
+   "file": "web/src/virtual-geometry-program.js",
+   "find": "if(atomicLoad(&drawing[7])!=0u){return;}",
+   "replace": "if(atomicLoad(&drawing[7])==0u){return;}",
+   "tests": [
+    "test/canonical-frame.test.mjs"
+   ],
+   "fails": [
+    "depth equality and independent canonical tuple, without epsilon or slot-based ordering"
+   ]
+  },
+  {
+   "id": "canonical-rank-cap-off-by-one",
+   "issue": 389,
+   "why": "A rank outside the admitted single-block prefix range is silently accepted.",
+   "file": "web/src/visibility-admission.js",
+   "find": "const cap=65536",
+   "replace": "const cap=65537",
+   "tests": [
+    "test/visibility-admission.test.mjs"
+   ],
+   "fails": [
+    "full dense bound and next fallback"
+   ]
+  },
+  {
+   "id": "canonical-replay-chooses-later-object",
+   "issue": 389,
+   "why": "Exact-depth fallback chooses the greater object identity.",
+   "file": "crates/clusters/gpu/canonical-ties.wgsl",
+   "find": "x.thing<y.thing",
+   "replace": "x.thing>y.thing",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "canonical_visibility_survives_dense_replay_and_stream_replacement"
+   ],
+   "fails": [
+    "canonical_visibility_survives_dense_replay_and_stream_replacement"
+   ]
   }
  ]
 }
