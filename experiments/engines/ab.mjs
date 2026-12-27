@@ -27,6 +27,7 @@ try {
     {folder: '/crowd/', shown: gpu, only: told('only')?.split(',') ?? null, width, height, reps: Number(told('reps') ?? 16), frames: Number(told('frames') ?? 90), warm: Number(told('warm') ?? 12), many: Number(told('many') ?? 100)});
   const middle = list => [...list].sort((a, b) => a - b)[list.length >> 1], short = x => x.toFixed(2), names = Object.keys(report.times), first = report.times[names[0]];
   console.log('errors', JSON.stringify(report.errors.slice(0, 5)), 'counted', JSON.stringify(report.counted));
+  console.log('pixels that differ from the first variant, three places:', JSON.stringify(report.differ));
   console.log('| variant | ms a frame, middle | quickest | more than ' + names[0] + ', middle of each turn | from the quarter to three quarters |');
   for (const name of names) {
     const own = report.times[name], more = own.map((x, k) => x - first[k]).sort((a, b) => a - b);

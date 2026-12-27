@@ -28,12 +28,12 @@ export async function measureAB({folder, width, height, many = 100, reps = 16, f
     drawing.resize(width, height, 1);
     drawing.make([FLOOR, FIGURE].map(({color, roughness}) => ({baseColor: color, roughness})));
     const floor = {surface: 0, rows: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0], matter: 0}, things = crowd.figures.map(({rows}) => ({surface: 1, rows, matter: 1, bones: null}));
-    own[name] = (share, time) => {
+    own[name] = (share, time, target = null) => {
       for (let k = 0; k < many; k++) things[k].bones = crowd.rowsOf(k, time);
       drawing.stand([floor, ...things.slice(0, many)]);
       const encoder = device.createCommandEncoder();
       const {eye, at} = look(share);
-      drawing.draw(encoder, {...light, ...virtualView({eye, at, fov: FOV, near: NEAR}, width, height), shadow: true, steady: true}, context.getCurrentTexture().createView());
+      drawing.draw(encoder, {...light, ...virtualView({eye, at, fov: FOV, near: NEAR}, width, height), shadow: true, steady: !target}, target ?? context.getCurrentTexture().createView());
       device.queue.submit([encoder.finish()]);
     };
     own[name].told = () => drawing.tell();
@@ -61,5 +61,31 @@ export async function measureAB({folder, width, height, many = 100, reps = 16, f
     }
     await next();
   }
-  return {times, counted, errors};
+  // The same moments, without what evens one picture out with the ones before: what differs from the first variant, pixel by pixel.
+  const row = Math.ceil(width * 4 / 256) * 256, screen = device.createTexture({size: [width, height], format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC});
+  const pictures = {}, differ = {};
+  for (const name of names) {
+    pictures[name] = [];
+    for (const share of [0.15, 0.5, 0.85]) {
+      for (let k = 0; k < 8; k++) own[name](share, 2 + share + k / 60, screen.createView());
+      const copy = device.createBuffer({size: row * height, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ}), encoder = device.createCommandEncoder();
+      encoder.copyTextureToBuffer({texture: screen}, {buffer: copy, bytesPerRow: row}, [width, height]);
+      device.queue.submit([encoder.finish()]);
+      await copy.mapAsync(GPUMapMode.READ);
+      pictures[name].push(new Uint8Array(copy.getMappedRange().slice(0)));
+      copy.destroy();
+    }
+    differ[name] = pictures[name].map((picture, at) => {
+      const first = pictures[names[0]][at];
+      let some = 0, much = 0, most = 0;
+      for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+        const i = y * row + 4 * x, d = Math.max(Math.abs(picture[i] - first[i]), Math.abs(picture[i + 1] - first[i + 1]), Math.abs(picture[i + 2] - first[i + 2]));
+        if (d > 2) some++;
+        if (d > 16) much++;
+        most = Math.max(most, d);
+      }
+      return {some, much, most};
+    });
+  }
+  return {times, counted, errors, differ};
 }
