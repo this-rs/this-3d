@@ -18,24 +18,11 @@ jobs:
           node-version: '24'
       - run: npm ci --ignore-scripts
         working-directory: web
-      - name: Where the long frames of a walk in 4K are
+      - name: A walk in 4K in turn with a page that draws nothing
         run: |
           cargo run --release --locked --quiet -p this-3d-clusters --example field -- web/examples/billion/field
           cd web
-          python3 -I - <<'PY'
-          def swap(file, find, put):
-              text = open(file).read()
-              assert find in text, (file, find)
-              open(file, 'w').write(text.replace(find, put, 1))
-          swap('examples/billion/main.js', 'gap: {middle: round(middle(gaps)),', 'long: gaps.map((g, i) => [i, Math.round(g)]).filter(([, g]) => g > 25).slice(0, 60), gap: {middle: round(middle(gaps)),')
-          swap('scripts/billion-browser.mjs', '...round && {shown: false}', '')
-          swap('scripts/billion-browser.mjs', "const names = engine === 'blink' ?", 'const names = false ?')
-          PY
-          for turn in 1 2 3; do
+          for turn in 1 2; do
             echo "=== $turn"
-            node scripts/billion-browser.mjs blink --gpu --study '--ways=2160, a quarter drawn|1080, from many frames' | grep -o '"walk.*\|.*a quarter drawn: {\|.*many frames: {' | cut -c1-900
-            node scripts/billion-browser.mjs blink --gpu --study '--ways=2160, a quarter drawn' | grep 'a quarter drawn' | python3 -I -c "import sys,json
-          for line in sys.stdin:
-              if ': {' in line:
-                  d = json.loads(line[line.index(': {')+2:]); print(d.get('perSecond'), d.get('frames'), d.get('gap'), d.get('long'))"
+            node scripts/pace-probe.mjs || echo failed
           done
