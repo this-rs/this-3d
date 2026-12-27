@@ -253,11 +253,14 @@ pub fn paint(g: &Genes, part: Part, quads: &[Quad], uv: &[Vec2], body: &Body, si
         let z = zones::place(part, p, at.neutral * 100.0, gone);
         let metres = worth(i, 1).unwrap_or(0.000_05).max(worth(i, side).unwrap_or(0.000_05)) * unit;
         let c = colour(g, p, &at, &z);
+        // Inside a nostril it is a wet lining, red, and the light that comes through the wing of the nose keeps it from being black.
+        let nostril = z.nose * lisse(0.34, 0.08, at.seen) * (1.0 - z.lips) * lisse(410.0, 430.0, p.y);
+        let c = c.lerp(Vec3::new(0.26, 0.075, 0.05) * (1.0 - 0.45 * g.melanin), 0.85 * nostril);
         // How it shines: oily in the middle of the face, dry on the cheeks; the lips are moist.
         let oil = (z.nose + 0.7 * z.forehead + 0.35 * z.chin).min(1.0);
         let rough = (0.5 - 0.12 * oil + 0.06 * z.neck + 0.05 * cloud(at.place, 0.0016, 880) + 0.04 * cloud(at.place, 0.007, 881)) * (1.0 - z.lips) + (0.36 + 0.05 * cloud(at.place, 0.0012, 882)) * z.lips;
         let keeps = 1.0 - z.lips;
-        Texel { colour: c.to_array().map(|x| byte(to_picture(x))), high: height(g, &folds, part, p, &at, &z, metres), sheet: [byte(at.seen * (1.0 - 0.85 * z.ear * lisse(0.3, 0.08, at.seen))), byte(rough), 255], flesh: [at.flesh, 0.0, (0.62 + 0.25 * oil + 0.15 * z.cheek + 0.2 * z.neck - 0.25 * z.lid) * keeps].map(|x| byte(to_picture(x))) }
+        Texel { colour: c.to_array().map(|x| byte(to_picture(x))), high: height(g, &folds, part, p, &at, &z, metres), sheet: [byte((at.seen * (1.0 - 0.85 * z.ear * lisse(0.3, 0.08, at.seen))).max(0.2 * nostril)), byte(rough), 255], flesh: [at.flesh, 0.0, (0.62 + 0.25 * oil + 0.15 * z.cheek + 0.2 * z.neck - 0.25 * z.lid) * keeps].map(|x| byte(to_picture(x))) }
     });
     let slope = |i: usize, by: usize| -> f32 {
         let (x, y) = (i % side, i / side);

@@ -3,7 +3,7 @@
 
 /// How skin, eyes and hair answer to a light (`living_skin`, `living_through`, `living_spread`, `living_hair`, `living_eye_light`).
 pub const LIGHT: &str = include_str!("../gpu/light.wgsl");
-/// What they are made of (`living_pores`, `living_plates`, `living_eye`, `living_mouth`). It reads a noise that the engine provides: `living_noise`.
+/// What they are made of (`living_pores`, `living_plates`, `living_folds`, `living_eye`, `living_mouth`). It reads a noise that the engine provides: `living_noise`.
 pub const SURFACE: &str = include_str!("../gpu/surface.wgsl");
 /// The program that moves a skin and its hair: entry points `skin` and `hairs`.
 pub const MOVE: &str = include_str!("../gpu/move.wgsl");

@@ -95,3 +95,87 @@ fn living_mouth(kind: i32, colour: vec3f, at: vec2f, across: f32, sees: f32, ope
   else { s.rough = 0.25; s.slope = (coarse.xy - 0.5) * 0.4; }
   return s;
 }
+
+// ——— The folds that a face makes when it moves ———
+// A ridge every `step`, sharp at the bottom and round on top, at `phase` (one from a fold to the next). x: how fast it rises along the phase, for a height of one; y: one at the
+// bottom of a fold.
+fn living_ridge(phase: f32) -> vec2f {
+  let s = sin(LIVING_TURN * 0.5 * phase); let c = cos(LIVING_TURN * 0.5 * phase); let h = sqrt(s * s + 0.045);
+  return vec2f(s * c * LIVING_TURN * 0.5 / h, exp(-s * s / 0.05));
+}
+const LIVING_TURN = 6.2831853;
+// A fold along a line: `d`, the way from it; `wide`, how wide it is. xy: its slope; z: one at its bottom.
+fn living_crease(d: vec2f, wide: f32) -> vec3f { let e = exp(-dot(d, d) / (wide * wide)); return vec3f(2.0 * d / (wide * wide) * e, e); }
+fn living_to_line(p: vec2f, a: vec2f, b: vec2f) -> vec2f { let u = b - a; return p - (a + u * clamp(dot(p - a, u) / dot(u, u), 0.0, 1.0)); }
+fn living_nearest(a: vec2f, b: vec2f) -> vec2f { return select(b, a, dot(a, a) < dot(b, b)); }
+fn living_four(x: f32) -> vec4f { let v = floor(x + 0.5); return vec4f(v % 32.0, floor(v / 32.0) % 32.0, floor(v / 1024.0) % 32.0, floor(v / 32768.0)) / 31.0; }
+
+// `at`: the place on the picture of the face; `wide`: how many metres that picture spreads over; `fine`: metres in a pixel; `much`: how much of each family (`folds::packed`);
+// `age`: years. xy: the slope; z: one at the bottom of a fold, where less light comes.
+fn living_folds(at: vec2f, wide: f32, fine: f32, much: vec3f, age: f32) -> vec3f {
+  if (much.x + much.y + much.z < 0.5) { return vec3f(0.0); }
+  let a = living_four(much.x); let b = living_four(much.y); let c = living_four(much.z);
+  // (All faces have the same picture: places are told on it, in parts of 1024, folded on the right side.)
+  let p = at * 1024.0; let left = p.x > 512.0; let q = vec2f(min(p.x, 1024.0 - p.x), p.y);
+  let warp = living_noise(p * 0.0031, 0.004) - 0.5; let own = living_noise(p * 0.0013 + 0.37, 0.004) - 0.5;
+  var g = vec2f(0.0); var low = 0.0;
+  // The forehead: lines that follow the brows, broken and uneven.
+  let up = select(a.x, a.y, left);
+  if (up > 0.0 && q.y < 200.0) {
+    let r = living_ridge((q.y + 0.00028 * (512.0 - q.x) * (512.0 - q.x) - 5.0 * cos((512.0 - q.x) * 0.021) + 30.0 * warp.x) / 27.0);
+    let k = up * smoothstep(225.0, 300.0, q.x) * exp(-pow((q.y - 116.0) / 47.0, 2.0)) * clamp(0.85 + 1.6 * own.x, 0.25, 1.4);
+    g.y += 0.52 * k * r.x / 27.0; low += k * r.y;
+  }
+  // Between the brows: two lines that stand, and one across the root of the nose.
+  let frown = select(a.z, a.w, left);
+  if (frown > 0.0 && q.x > 430.0 && q.y > 130.0 && q.y < 300.0) {
+    let k = frown * exp(-pow((q.y - 218.0) / 34.0, 2.0));
+    let x1 = living_crease(vec2f(q.x - 490.0 + 0.06 * (q.y - 215.0) + 6.0 * warp.y, 0.0), 6.5); let x2 = living_crease(vec2f(q.x - 468.0 + 0.2 * (q.y - 215.0) + 8.0 * warp.x, 0.0), 7.5);
+    let y1 = living_crease(vec2f(0.0, q.y - 268.0 - 5.0 * warp.z), 6.0);
+    g += 0.42 * k * x1.xy + 0.22 * k * x2.xy + 0.3 * frown * smoothstep(466.0, 492.0, q.x) * y1.xy; low += k * (x1.z + 0.5 * x2.z);
+  }
+  // The corner of the eye: rays; and under it, arcs.
+  let eye = select(b.x, b.y, left);
+  if (eye > 0.0 && q.x < 430.0 && q.y > 200.0 && q.y < 400.0) {
+    let d = q - vec2f(304.0, 291.0); let r2 = max(dot(d, d), 1.0); let r = sqrt(r2); let turn = atan2(d.y, -d.x);
+    let k = eye * smoothstep(8.0, 24.0, r) * smoothstep(92.0, 40.0, r) * smoothstep(1.2, 0.7, abs(turn - 0.12)) * step(d.x, 0.0) * clamp(0.9 + 1.4 * own.y, 0.3, 1.4);
+    let ray = living_ridge(turn / 0.3 + 2.2 * warp.x + 0.5);
+    g += 0.34 * k * ray.x / 0.3 * vec2f(d.y, -d.x) / r2 * smoothstep(0.0, 30.0, r); low += 0.8 * k * ray.y;
+    let e = (q - vec2f(366.0, 268.0)) / vec2f(1.0, 0.62); let l = length(e); let arc = living_ridge(l / 11.5 + 1.2 * warp.y);
+    let m = eye * exp(-pow((q.y - 324.0) / 13.0, 2.0)) * exp(-pow((q.x - 364.0) / 40.0, 2.0));
+    g += 0.12 * m * arc.x / 11.5 * e / max(l, 1.0) / vec2f(1.0, 0.62); low += 0.5 * m * arc.y;
+  }
+  // The side of the nose.
+  let nose = select(b.z, b.w, left);
+  if (nose > 0.0 && abs(q.x - 476.0) < 80.0 && abs(q.y - 334.0) < 90.0) {
+    let way = normalize(vec2f(0.42, 0.9)); let r = living_ridge(dot(q, way) / 13.0 + 1.6 * warp.x);
+    let k = nose * exp(-dot((q - vec2f(480.0, 330.0)) / vec2f(27.0, 34.0), (q - vec2f(480.0, 330.0)) / vec2f(27.0, 34.0)));
+    g += 0.3 * k * r.x / 13.0 * way; low += k * r.y;
+  }
+  // From the nose to the mouth, and, past the corner of the lips, a second one.
+  let smile = select(c.x, c.y, left);
+  if (smile > 0.0 && q.x < 470.0 && q.y > 420.0 && q.y < 680.0) {
+    let w = vec2f(7.0 * warp.x, 0.0);
+    let d = living_nearest(living_nearest(living_to_line(q + w, vec2f(432.0, 456.0), vec2f(404.0, 496.0)), living_to_line(q + w, vec2f(404.0, 496.0), vec2f(378.0, 548.0))), living_to_line(q + w, vec2f(378.0, 548.0), vec2f(370.0, 598.0)));
+    let k1 = smile * smoothstep(620.0, 560.0, q.y); let x1 = living_crease(d, 7.0);
+    let e = living_nearest(living_to_line(q + w, vec2f(362.0, 520.0), vec2f(345.0, 566.0)), living_to_line(q + w, vec2f(345.0, 566.0), vec2f(349.0, 616.0)));
+    let k2 = smile * smile * smoothstep(505.0, 545.0, q.y) * smoothstep(630.0, 590.0, q.y); let x2 = living_crease(e, 8.0);
+    g += 0.55 * k1 * x1.xy + 0.3 * k2 * x2.xy; low += k1 * x1.z + 0.5 * k2 * x2.z;
+  }
+  // Around lips that gather.
+  if (c.z > 0.0 && abs(p.x - 512.0) < 210.0 && abs(p.y - 577.0) < 150.0) {
+    let d = p - vec2f(512.0, 577.0); let rr = length(d / vec2f(118.0, 80.0)); let turn = atan2(d.y, d.x); let r = living_ridge(turn / 0.17 + 1.8 * warp.x);
+    let k = c.z * smoothstep(0.9, 1.08, rr) * smoothstep(1.7, 1.2, rr) * mix(0.25, 1.0, smoothstep(24.0, 60.0, age));
+    let s = 0.26 * k * r.x / 0.17 * vec2f(-d.y, d.x) / max(dot(d, d), 1.0); g += vec2f(select(s.x, -s.x, left), s.y); low += 0.7 * k * r.y;
+  }
+  // A chin that puckers: dimples.
+  if (c.w > 0.0 && abs(p.x - 512.0) < 120.0 && abs(p.y - 695.0) < 80.0) {
+    let k = c.w * exp(-dot((p - vec2f(512.0, 697.0)) / vec2f(56.0, 28.0), (p - vec2f(512.0, 697.0)) / vec2f(56.0, 28.0)));
+    let h = living_noise(p * 0.0125, 0.012).b; let hx = living_noise((p + vec2f(3.0, 0.0)) * 0.0125, 0.012).b; let hy = living_noise((p + vec2f(0.0, 3.0)) * 0.0125, 0.012).b;
+    let s = 1.7 * k * vec2f(hx - h, hy - h) / 3.0; g += vec2f(select(s.x, -s.x, left), s.y); low += k * smoothstep(0.5, 0.35, h);
+  }
+  // (So far in millimetres for a part of the picture; and what a pixel cannot show is not there.)
+  let deep = mix(0.5, 1.7, clamp((age - 18.0) / 50.0, 0.0, 1.0)) * (1.0 - smoothstep(0.0009, 0.003, fine));
+  g = clamp(-g * deep * 1.024 / wide, vec2f(-1.1), vec2f(1.1));
+  return vec3f(select(g.x, -g.x, left), g.y, clamp(low * deep, 0.0, 1.0));
+}

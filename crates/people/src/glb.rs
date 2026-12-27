@@ -117,7 +117,7 @@ pub fn write(p: &Person, plays: &[(&str, Play)]) -> Result<Vec<u8>, String> {
     let mut images = Vec::new();
     for (_, m, _) in &p.skins { for (i, q) in [(&m.colour, 92), (&m.normal, 92), (&m.sheet, 90), (&m.flesh, 88)] { let v = f.put(jpeg(i, q)?); images.push(json!({"bufferView": v, "mimeType": "image/jpeg"})); } }
     let g = &p.genes;
-    let skin = |name: &str, k: usize| json!({"name": name, "pbrMetallicRoughness": {"baseColorTexture": {"index": k}, "metallicFactor": 0.0, "metallicRoughnessTexture": {"index": k + 2}}, "normalTexture": {"index": k + 1}, "occlusionTexture": {"index": k + 2}, "emissiveTexture": {"index": k + 3}, "extras": {"this": {"corps": true, "teint": true, "age": g.age}}});
+    let skin = |name: &str, k: usize| json!({"name": name, "pbrMetallicRoughness": {"baseColorTexture": {"index": k}, "metallicFactor": 0.0, "metallicRoughnessTexture": {"index": k + 2}}, "normalTexture": {"index": k + 1}, "occlusionTexture": {"index": k + 2}, "emissiveTexture": {"index": k + 3}, "extras": {"this": {"corps": true, "teint": true, "age": g.age, "plis": name == "face"}}});
     let mut doc = json!({
         "asset": {"version": "2.0", "generator": "this-3d people", "copyright": "Face shapes: ICT-FaceKit, (c) 2020 USC Institute for Creative Technologies, MIT"},
         "extensionsUsed": ["KHR_mesh_quantization"], "extensionsRequired": ["KHR_mesh_quantization"],

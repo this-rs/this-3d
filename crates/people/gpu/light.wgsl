@@ -43,7 +43,7 @@ fn living_hair(base: vec3f, t: vec3f, n: vec3f, v: vec3f, l: vec3f, open: f32) -
   let t1 = normalize(t + n * 0.1); let t2 = normalize(t - n * 0.12);
   let a = dot(t1, h); let b = dot(t2, h); let c = dot(t, l);
   let y = living_luminance(base);
-  let dye = base / max(y, 0.02); let fair = clamp(0.35 + y * 9.0, 0.35, 1.6);
+  let dye = base / max(y, 0.02); let fair = clamp(0.35 + y * 9.0, 0.35, 1.25);
   let glint = (0.011 * pow(max(1.0 - a * a, 0.0), 70.0) + 0.02 * mix(vec3f(1.0), dye, 0.7) * pow(max(1.0 - b * b, 0.0), 16.0)) * fair * fair;
   return base / LIVING_PI * 0.9 * sqrt(max(1.0 - c * c, 0.0)) * clamp((nl + 0.4) / 1.4, 0.0, 1.0) + glint * smoothstep(-0.25, 0.6, nl) * open;
 }

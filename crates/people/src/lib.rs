@@ -21,6 +21,7 @@ pub mod fit;
 pub mod genes;
 #[cfg(feature = "make")]
 pub mod glb;
+pub mod folds;
 pub mod gpu;
 #[cfg(feature = "make")]
 pub mod hair;
