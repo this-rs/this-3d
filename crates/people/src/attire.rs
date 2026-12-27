@@ -82,6 +82,10 @@ pub fn dress(g: &Genes, wears: &Attire, s: &Stand, skin: (&[Vec3], &[[u32; 3]]),
         let near = each(s.places.len(), |i| !gone[i] && deep.iter().any(|p| p.distance_squared(s.places[i]) < 0.0095 * 0.0095));
         for (g, n) in gone.iter_mut().zip(near) { *g |= n; }
     }
+    // (But what is near an opening shows as soon as one moves: an arm in its sleeve, a side under a hem that lifts.)
+    let openings: Vec<Vec3> = garments.iter().flat_map(|(c, _, _)| c.free.iter().flatten().map(|i| c.cloth.places[*i as usize])).collect();
+    let shows = each(s.places.len(), |i| gone[i] && openings.iter().any(|e| e.distance_squared(s.places[i]) < 0.09 * 0.09));
+    for (g, k) in gone.iter_mut().zip(shows) { *g &= !k; }
     let shown: Vec<usize> = (0..s.triangles.len()).filter(|k| { let t = s.triangles[*k]; body::under(s, t) && !t.iter().all(|i| gone[*i as usize]) && !t.iter().all(|i| s.places[*i as usize].y < s.ground + 0.045) }).collect();
     // (Where neck and head overlap, one would shade the other: each is lit without it.)
     let but_head = Tree::new(cloths.iter().flatten().copied().chain(triangles(&shoes.places, &shoes.triangles)).chain(shown.iter().map(|k| s.triangles[*k].map(|i| s.places[i as usize]))).collect());
@@ -96,7 +100,9 @@ pub fn dress(g: &Genes, wears: &Attire, s: &Stand, skin: (&[Vec3], &[[u32; 3]]),
         if k + 1 < garments.len() {
             let over = Tree::new(cloths[k + 1..].iter().flatten().copied().collect());
             let gone = hidden(&over, &mesh.places, &mesh.normals, 0.10);
-            mesh.indices = mesh.indices.chunks_exact(3).filter(|t| !t.iter().all(|i| gone[*i as usize])).flatten().copied().collect();
+            let ends: Vec<Vec3> = garments[k + 1..].iter().flat_map(|(c, _, _)| c.free.iter().flatten().map(|i| c.cloth.places[*i as usize])).collect();
+            let near: Vec<bool> = each(mesh.places.len(), |i| gone[i] && ends.iter().any(|e| e.distance_squared(mesh.places[i]) < 0.12 * 0.12));
+            mesh.indices = mesh.indices.chunks_exact(3).filter(|t| !t.iter().all(|i| gone[*i as usize] && !near[*i as usize])).flatten().copied().collect();
         }
         let seen = each(mesh.places.len(), |i| sky(&all, mesh.places[i], mesh.normals[i], 72, reach, i as f32 * 1.7).0);
         // Where it rubs: the front of the thighs, the knees, the seat; and every ridge that sticks out.
