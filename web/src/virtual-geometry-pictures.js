@@ -103,29 +103,35 @@ export function isWhole(bytes) {
  * Pages that lie no further apart in a file than so many bytes are read at once, some at a time; and so many reads are on their way at once. A
  * browser has six from one server, and what waits for these with it can not be called back.
  */
-const APART = 1 << 17, AT_ONCE = 64, READS = 8;
-/** What is to be read of all files, those parts first that have what was asked for first; how many reads are on their way; and how often a page was asked for. */
-const queue = {runs: [], reads: 0, asks: 0};
+const APART = 1 << 17, AT_ONCE = 64, READS = 32;
+/** What is to be read of all files, those parts first that have what was asked for first; what is on its way; and how often a page was asked for. */
+const queue = {runs: [], going: new Set(), asks: 0};
 function read() {
-  while (queue.reads < READS && queue.runs.length) {
-    queue.reads++;
-    queue.runs.shift().read().finally(() => { queue.reads--; read(); });
+  while (queue.going.size < READS && queue.runs.length) {
+    const run = queue.runs.shift();
+    queue.going.add(run);
+    run.read().finally(() => { queue.going.delete(run); read(); });
   }
 }
 /**
  * A thread that reads files, so that nothing of it is on the one that draws: a part of a file at an address, or of a `Blob`. It asks past what a
  * browser keeps: there parts of one file wait for each other, and are asked for again all the same.
  */
-const HAND = `onmessage = async ({data: {id, from, begins, ends}}) => {
+const HAND = `const going = new Map();
+onmessage = async ({data: {id, from, begins, ends, stop}}) => {
+  if (stop) return going.get(id)?.abort();
+  const breaker = new AbortController();
+  going.set(id, breaker);
   try {
     let bytes;
     if (typeof from === 'string') {
-      const answer = await fetch(from, {cache: 'no-store', headers: {Range: 'bytes=' + begins + '-' + (ends - 1)}});
+      const answer = await fetch(from, {cache: 'no-store', signal: breaker.signal, headers: {Range: 'bytes=' + begins + '-' + (ends - 1)}});
       if (answer.status !== 206) throw new Error(from + ' is not to be had (' + answer.status + ')');
       bytes = await answer.arrayBuffer();
     } else bytes = await from.slice(begins, ends).arrayBuffer();
     postMessage({id, bytes}, [bytes]);
   } catch (error) { postMessage({id, failed: String(error && error.message || error)}); }
+  going.delete(id);
 };`;
 let hand = null;
 /** It, or null where there can be none. All files share it. */
@@ -137,7 +143,10 @@ function handOf() {
   try {
     hand.thread = new Worker(URL.createObjectURL(new Blob([HAND], {type: 'text/javascript'})));
     hand.thread.onmessage = ({data: {id, bytes, failed}}) => {
-      const {good, bad} = waits.get(id);
+      const wait = waits.get(id);
+      // Nobody waits for one that was broken off.
+      if (!wait) return;
+      const {good, bad} = wait;
       waits.delete(id);
       if (failed === undefined) good(bytes);
       else bad(new Error(failed));
@@ -164,19 +173,22 @@ export async function openPictures(from) {
     for (const {pictures} of all) begins.push(begins.at(-1) + pictures.reduce((sum, {pages}) => sum + pages.length, 0));
     return {pictures: all.flatMap(({pictures}, k) => pictures.map(own => ({...own, first: own.first + begins[k]}))),
       page(which) { const k = begins.findIndex((_, i) => which < begins[i + 1]); return all[k].page(which - begins[k]); },
-      forget: stays => all.flatMap((own, k) => own.forget(which => stays(which + begins[k])).map(which => which + begins[k]))};
+      forget: (stays, anew) => all.flatMap((own, k) => own.forget(which => stays(which + begins[k]), anew).map(which => which + begins[k]))};
   }
   const {part, own = () => null} = typeof from === 'function' ? {part: from} : from instanceof Blob ? {part: (a, b) => from.slice(a, b).arrayBuffer(), own: () => from}
     : from instanceof ArrayBuffer || ArrayBuffer.isView(from) ? {part: async (a, b) => new Uint8Array(from.buffer ?? from, from.byteOffset ?? 0, from.byteLength).slice(a, b).buffer} : partsOf(from);
   const {long} = indexOf(new Uint8Array(await part(0, 4 * HEAD))), index = indexOf(new Uint8Array(await part(0, long)));
   if (!index.pictures) throw new TypeError('Pictures: the file ends before it should');
   /** So many bytes, by the thread that reads, if there is one for them. */
-  const bytesOf = (begins, ends) => {
+  const bytesOf = (begins, ends, run) => {
     const there = own() && handOf(), here = () => part(begins, ends);
     if (!there) return here();
     return new Promise((good, bad) => {
-      there.waits.set(++there.asked, {good, bad, otherwise: () => here().then(good, bad)});
-      there.thread.postMessage({id: there.asked, from: own(), begins, ends});
+      const id = ++there.asked;
+      there.waits.set(id, {good, bad, otherwise: () => here().then(good, bad)});
+      there.thread.postMessage({id, from: own(), begins, ends});
+      // Only what the thread reads can be broken off.
+      run.stop = () => { if (!there.waits.delete(id)) return false; there.thread.postMessage({id, stop: true}); bad(); return true; };
     });
   };
   let wanted = [];
@@ -189,7 +201,7 @@ export async function openPictures(from) {
       const first = k;
       let ends = all[k].at + all[k].many;
       while (++k < all.length && k - first < AT_ONCE && all[k].at - ends <= APART) ends = Math.max(ends, all[k].at + all[k].many);
-      const run = {file, some: all.slice(first, k), turn: 0, read: () => give(run.some)};
+      const run = {file, some: all.slice(first, k), turn: 0, stop: null, read: () => give(run)};
       run.turn = run.some.reduce((least, {turn}) => Math.min(least, turn), Infinity);
       queue.runs.push(run);
     }
@@ -197,15 +209,16 @@ export async function openPictures(from) {
     // Once all files have told what they are asked for.
     queueMicrotask(read);
   }
-  async function give(some) {
+  async function give(run) {
+    const {some} = run;
     try {
-      const begins = some[0].at, bytes = await bytesOf(begins, some.reduce((last, {at, many}) => Math.max(last, at + many), 0));
+      const begins = some[0].at, bytes = await bytesOf(begins, some.reduce((last, {at, many}) => Math.max(last, at + many), 0), run);
       for (const {which, at, many, good, bad} of some) {
         const page = at - begins + many <= bytes.byteLength ? new Uint8Array(bytes, at - begins, many) : null;
         if (page && isWhole(page)) good(page);
         else bad(new Error(`Pictures: page ${which} is ${page ? 'not whole' : 'cut short'}`));
       }
-    } catch (error) { for (const {bad} of some) bad(error); }
+    } catch (error) { if (!run.broken) for (const {bad} of some) bad(error); }
   }
   return {
     pictures: index.pictures,
@@ -214,11 +227,18 @@ export async function openPictures(from) {
       const [at, many] = index.pages[which];
       wanted.push({which, at, many, turn: queue.asks++, good, bad});
     }),
-    /** Calls back those pages that nobody has begun to read, but for those of which `stays` says that they are still of use; and says which. */
-    forget(stays) {
+    /**
+     * Calls back those pages that nobody has begun to read, but for those of which `stays` says that they are still of use; and says which.
+     * `anew`: one has just turned to another place, and a read on its way of which nothing is of use there is broken off.
+     */
+    forget(stays, anew) {
       const gone = [], kept = own => stays(own.which) || (gone.push(own.which), false);
       for (const run of queue.runs) if (run.file === file) run.some = run.some.filter(kept);
       queue.runs = queue.runs.filter(({some}) => some.length);
+      if (anew) for (const run of queue.going) if (run.file === file && !run.broken && !run.some.some(({which}) => stays(which)) && run.stop?.()) {
+        run.broken = true;
+        for (const {which} of run.some) gone.push(which);
+      }
       return gone;
     },
   };
@@ -319,10 +339,11 @@ export function createGallery(device, {hang, how, wall, squares: many, source}) 
       }
     }
     // Another place, and not the same one that is looked at as finely as it was not before.
-    if (lacking > NEW * all && !elsewhere && (heard > since || !heard)) moved = 2;
+    const turned = lacking > NEW * all && !elsewhere;
+    if (turned && (heard > since || !heard)) moved = 2;
     elsewhere = lacking > (elsewhere ? SAME : NEW) * all;
     // Another place: what was asked for before and is not looked at there would only stand in the way.
-    if (elsewhere) for (const which of source.forget?.(which => seen[which] >= count) ?? []) { coming[which] = 0; away--; }
+    if (elsewhere) for (const which of source.forget?.(which => seen[which] >= count, turned) ?? []) { coming[which] = 0; away--; }
     // They may come back in another order than they went.
     if (count >= heard) [looked, heard] = [all, count];
     for (let own = lacked.length - 1; own >= 0; own--) for (const which of lacked[own]) {
