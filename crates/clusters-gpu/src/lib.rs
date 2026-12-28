@@ -176,6 +176,9 @@ pub struct View {
     pub steady: bool,
     /// Whether light goes on from what it falls on, through the world around the eye: `Rooms::near` has to have room for it.
     pub bounced: bool,
+    /// Whether smooth surfaces show what is around them, in sight or not, where light goes on: the eye's way is followed from one of each two
+    /// by two of their pixels.
+    pub reflections: bool,
     /// Whether nothing is left to chance or to later frames: every pixel looks for the shadow of each lamp, and says which pages of pictures it
     /// looks at. For whoever takes a picture of it.
     pub whole: bool,
@@ -510,6 +513,7 @@ fn format_of(told: &Value) -> wgpu::TextureFormat {
         "rg16float" => wgpu::TextureFormat::Rg16Float,
         "rg8unorm" => wgpu::TextureFormat::Rg8Unorm,
         "rgba32uint" => wgpu::TextureFormat::Rgba32Uint,
+        "rg32uint" => wgpu::TextureFormat::Rg32Uint,
         "rgba8unorm" => wgpu::TextureFormat::Rgba8Unorm,
         "rgba8unorm-srgb" => wgpu::TextureFormat::Rgba8UnormSrgb,
         "r8unorm" => wgpu::TextureFormat::R8Unorm,
@@ -1034,16 +1038,20 @@ impl Drawing {
         let blocks = size.map(|side| side.div_ceil(block));
         let textures = pairs(&self.frame["textures"]).map(|(name, told)| {
             let is = |what: &str| told.get(what).is_some_and(|own| own == true);
-            let [width, height] =
-                if told.get("if").is_some_and(|own| own == "fewer") && size == outer {
-                    [1, 1]
-                } else if is("outer") {
-                    outer
-                } else if is("tiles") {
-                    tiles
-                } else {
-                    size
-                };
+            let lacking = told.get("if").is_some_and(|own| {
+                own == "fewer" && size == outer || own == "near" && self.room_for_near == 0
+            });
+            let [width, height] = if lacking {
+                [1, 1]
+            } else if is("outer") {
+                outer
+            } else if is("tiles") {
+                tiles
+            } else if is("halves") {
+                size.map(|side| side.div_ceil(2))
+            } else {
+                size
+            };
             let make = |_| {
                 device.create_texture(&wgpu::TextureDescriptor {
                     label: Some(name),
@@ -1056,7 +1064,7 @@ impl Drawing {
                     sample_count: 1,
                     dimension: wgpu::TextureDimension::D2,
                     format: format_of(&told["format"]),
-                    usage: if is("tiles") {
+                    usage: if is("tiles") || is("halves") {
                         wgpu::TextureUsages::STORAGE_BINDING
                     } else {
                         wgpu::TextureUsages::RENDER_ATTACHMENT
@@ -1422,7 +1430,8 @@ impl Drawing {
             | (u32::from(!view.shadow) << 4)
             | (u32::from(view.steady) << 5)
             | (u32::from(view.bounced) << 7)
-            | (u32::from(view.whole) << 8);
+            | (u32::from(view.whole) << 8)
+            | (u32::from(view.bounced && view.reflections) << 9);
         // A frame that comes after others that knew of what it shows looks for the shadow of one lamp at each pixel, and no other does.
         let by_each = words[40] & 0x170 != 0x60;
         words[41] = view.show;
@@ -1471,6 +1480,7 @@ impl Drawing {
             "all" => screen.size == screen.outer,
             "fewer" => screen.size != screen.outer,
             "near" => telling.is_some_and(|own| own.begins),
+            "mirrored" => goes_on && view.reflections,
             "unfold" => telling.is_some(),
             "dressed" => dressed,
             "sorted" => by_sort,
@@ -1978,6 +1988,8 @@ fn program(
                 "nearest" => wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering),
                 "laid" => laid(wgpu::TextureFormat::R32Uint),
                 "told" => laid(wgpu::TextureFormat::Rgba32Uint),
+                "pairs" => laid(wgpu::TextureFormat::Rg32Uint),
+                "shines" => laid(wgpu::TextureFormat::Rgba16Float),
                 own => wgpu::BindingType::Texture {
                     sample_type: match own {
                         "depth" => wgpu::TextureSampleType::Depth,

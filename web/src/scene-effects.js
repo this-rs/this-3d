@@ -5,7 +5,9 @@ import {
 import {EFFECTS, FAINT, MARKS, lattice} from './effects-shader.js';
 import {meshesOf, wholeOf} from './scene-assets.js';
 import {sorter} from './rays-sheet.js';
-import {TrailHistory, allocateParticleQuota, fillParticles, normalizeParticles, parseColor, rand} from './scene-effects-sim.js';
+import {TrailHistory, allocateParticleQuota, fillParticles, normalizeParticles, parseColor} from './scene-effects-sim.js';
+import {wavesOf, frequencyOf, sampleWater} from './scene-water.js';
+export {wavesOf, turnsOf} from './scene-water.js';
 
 // Draws the root `effects` list of a scene v2 document with Three, by the law of `effects-shader.js`. Everything is procedural (no
 // texture to fetch, no new dependency). What is drawn is a pure function of the document and of a time, so `update(t)` is
@@ -252,23 +254,15 @@ export function ribbonOf({points, duration}, t, width, eye, front = null) {
   });
 }
 
-/** Three trains of waves, spread around the wind by the seed: how many radians a metre is along x and z, how high, and where it starts. */
-export function wavesOf({seed = 0, waveLength = 4, waveHeight = .2, windDirection = 0}) {
-  return [0, 1, 2].map(i => {
-    const a = windDirection * Math.PI / 180 + (rand(seed, i, 1) - .5) * 1.2, k = 2 * Math.PI / (waveLength * (1 - .28 * i));
-    return [Math.cos(a) * k, Math.sin(a) * k, waveHeight * (1 - .3 * i) / (1 + i), rand(seed, i, 2) * Math.PI * 2];
-  });
-}
-/** Where each of them is at a moment, within a turn. */
-export const turnsOf = (waves, t, speed = 1) => waves.map(([x, z, , from]) => (from + t * speed * Math.sqrt(9.81 * Math.hypot(x, z))) % (2 * Math.PI));
 function water(spec, {shared}) {
   const [w, d] = spec.size ?? [20, 20], segments = spec.segments ?? 64, g = new PlaneGeometry(w, d, segments, segments).rotateX(-Math.PI / 2), time = {value: 0}, waves = wavesOf(spec), handle = new Object3D();
   const uniforms = {uTime: time, uWaves: {value: waves.map(wave => new Vector4(...wave))}, uColor: {value: lightOf(spec.color ?? '#1e6f8f')}, uAbyss: {value: lightOf(spec.absorptionColor ?? '#0a3a4a')}, uSky: {value: lightOf(spec.skyColor ?? '#8fb8e8')}, uHorizon: {value: lightOf(spec.horizonColor ?? '#dbe9f5')},
     uDepth: {value: spec.depth ?? 2}, uOpacity: {value: spec.opacity ?? .85}, uFoam: {value: spec.foam ?? .4}, uTall: {value: spec.waveHeight ?? .2}};
-  const vertex = `uniform vec4 uWaves[3]; varying vec3 vUp, vWorld; varying float vHigh; invariant gl_Position;
+  const rates = waves.map(w => frequencyOf(w, spec.waveSpeed));
+  const vertex = `uniform vec4 uWaves[${waves.length}]; varying vec3 vUp, vWorld; varying float vHigh; invariant gl_Position;
     void main() {
       vHigh = 0.; vec2 slope = vec2(0.);
-      for (int k = 0; k < 3; k++) { vec4 q = uWaves[k]; float turn = dot(q.xy, position.xz) + q.w; vHigh += q.z * sin(turn); slope += q.z * cos(turn) * q.xy; }
+      for (int k = 0; k < ${waves.length}; k++) { vec4 q = uWaves[k]; float turn = dot(q.xy, position.xz) + q.w; vHigh += q.z * sin(turn); slope += q.z * cos(turn) * q.xy; }
       vUp = normalize(mat3(modelMatrix) * vec3(-slope.x, 1., -slope.y));
       vWorld = (modelMatrix * vec4(position.x, position.y + vHigh, position.z, 1.)).xyz;
       gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.);
@@ -280,7 +274,11 @@ function water(spec, {shared}) {
   const first = new ShaderMaterial({transparent: true, colorWrite: false, vertexShader: vertex, fragmentShader: 'void main() { gl_FragColor = vec4(0.); }', uniforms}), over = drawn(true), alone = drawn(false);
   handle.position.fromArray(spec.position ?? [0, 0, 0]);
   return {handle, first: new Mesh(g, first), mesh: new Mesh(g, over), alone: [new Mesh(g, first), new Mesh(g, alone)], geometries: [g], materials: [first, over, alone],
-    update(t) { time.value = t; turnsOf(waves, t, spec.waveSpeed).forEach((turn, k) => { uniforms.uWaves.value[k].w = turn; }); },
+    update(t) {
+      time.value = t;
+      for (let k = 0; k < waves.length; k++) uniforms.uWaves.value[k].w = (waves[k][3] + t * rates[k]) % (2 * Math.PI);
+    },
+    sample(x, z) { return sampleWater(uniforms.uWaves.value, rates, w, d, segments, x, z); },
     layers(put) {
       const {uWaves, uColor, uAbyss, uSky, uHorizon, uDepth, uOpacity, uFoam, uTall} = uniforms, [color, deep, sky, horizon] = [uColor, uAbyss, uSky, uHorizon].map(({value}) => value.toArray());
       put.sea(handle.matrixWorld, {size: [w, d], segments, waves: uWaves.value.map(wave => wave.toArray()), color, deep, sky, horizon, depth: uDepth.value, opacity: uOpacity.value, foam: uFoam.value, tall: uTall.value});
@@ -451,6 +449,11 @@ export function createSceneEffects(effects, objects, scene, {maxParticles} = {})
   };
   let dips = false;
   return {object: root, objects: byId,
+    sampleWater(id, x, z) {
+      if (disposed || !seen) return null;
+      const item = waters.find(item => item.spec.id === id && item.shows);
+      return item ? item.sample(x, z) : null;
+    },
     /** Whether one of them has to know how far what it is drawn over is. */
     misty,
     /** The kinds of those that a ray may go through. */

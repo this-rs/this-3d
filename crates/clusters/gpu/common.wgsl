@@ -14,7 +14,7 @@ struct View {
   // Of the bits, 1: what the frame before hid is looked at last, behind what is drawn. 2: triangles are looked at one by one.
   // 4: it does not matter how anything is lit. 8: other things stand there than in the frame before. 16: nothing casts a shadow.
   // 32: what was seen in the frames before is seen still. 64: there was a frame before, of the same. 128: light goes on. 256: every pixel says
-  // which pages of pictures it looks at.
+  // which pages of pictures it looks at. 512: smooth surfaces show what is around them.
   flags: u32,
   show: u32,
   // How large the screen is that the picture is told to: `size` is what is drawn.
@@ -78,6 +78,7 @@ const STEADY = 32u;
 const KNOWN = 64u;
 const BOUNCED = 128u;
 const WHOLE = 256u;
+const MIRRORS = 512u;
 
 // Whether a program knows of pictures: a drawing that has no room for any has programs that were made without. What a program could have to do takes
 // its time on some graphics processors, whether it ever has to or not.
@@ -378,6 +379,33 @@ fn unfolded(code: u32) -> vec3<f32> {
   let over = max(-z, 0.0);
   return normalize(vec3<f32>(p + select(vec2<f32>(over), vec2<f32>(-over), p >= vec2<f32>(0.0)), z));
 }
+
+// A way in one word, on an unfolded diamond; and three numbers in one and a half.
+fn folded(n: vec3<f32>) -> u32 {
+  let p = n.xy / (abs(n.x) + abs(n.y) + abs(n.z));
+  let q = select(p, (1.0 - abs(p.yx)) * select(vec2<f32>(-1.0), vec2<f32>(1.0), p >= vec2<f32>(0.0)), n.z < 0.0);
+  return pack2x16snorm(q);
+}
+fn opened_out(told: u32) -> vec3<f32> {
+  let p = unpack2x16snorm(told);
+  let z = 1.0 - abs(p.x) - abs(p.y);
+  let over = max(-z, 0.0);
+  return normalize(vec3<f32>(p + select(vec2<f32>(over), vec2<f32>(-over), p >= vec2<f32>(0.0)), z));
+}
+
+// How large a pixel is at a place, in metres for each metre that it is away.
+fn pixel_wide() -> f32 {
+  let tall = length(vec3<f32>(view.clip[0].y, view.clip[1].y, view.clip[2].y));
+  return 2.0 / (tall * f32(view.size.y));
+}
+// Of the two by two pixels that one way of a reflection stands for, the one that it leaves from: each in its turn, if a view is steady.
+// A block follows its way in every other frame: the turn goes on by one in two frames, so that each block comes to all four of its pixels.
+fn turn_in_block() -> vec2<u32> {
+  let turn = view.count >> 1u;
+  return vec2<u32>(((turn + 1u) >> 1u) & 1u, turn & 1u) * u32((view.flags & STEADY) != 0u);
+}
+// Rougher than this, what a surface sends the eye from around is blurred enough that what is known for a tile will do.
+const GLOSSY = 0.25;
 
 // Light as a screen is told of it.
 fn encoded(light: vec3<f32>) -> vec3<f32> {

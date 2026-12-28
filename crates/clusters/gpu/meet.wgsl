@@ -248,3 +248,9 @@ fn across_at(it: Meeting, way: vec3<f32>) -> vec3<f32> {
   let n = cross((face.b - face.a) * size, (face.c - face.a) * size);
   return normalize(select(-n, n, dot(n, way) < 0.0));
 }
+
+// How far something may be off where light meets it, in metres: as the clusters are, by so many pixels of when they were told.
+fn foot_at(p: vec3<f32>) -> f32 {
+  let from_ = bitcast<vec4<f32>>(near_four(NEAR_EYE));
+  return max(distance(p, from_.xyz) / from_.w * near_number(NEAR_OFF), 1e-3);
+}

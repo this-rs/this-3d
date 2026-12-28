@@ -92,29 +92,75 @@ fn emitter(e: &Value) -> Emitter {
         colors: colors.map_or_else(|| vec![V::ONE; 2], |list| list.iter().map(shown).collect()),
     }
 }
-/// Three trains of waves, spread around the wind by the seed.
+// Wave vector, amplitude and phase in the same order as scene-water.js.
+// Keep the mean-square elevation of the original three directions.
+fn waves(
+    seed: u32,
+    tall: f64,
+    long: f64,
+    wind: f64,
+    size: [f64; 2],
+    segments: u32,
+) -> Vec<[f64; 4]> {
+    const MODES: [(f64, f64, f64); 8] = [
+        (0.861, -0.29, 9.4),
+        (1047. / 1000., 0.67, 8.7),
+        (1.217, 0.16, 7.9),
+        (1.413, -0.77, 7.),
+        (1.673, 0.98, 6.1),
+        (1.946, -0.14, 5.25),
+        (2.391, -1.12, 4.3),
+        (3.071, 0.34, 3.8),
+    ];
+    let samples = f64::from(segments) * long * (1.217 / 3.071) / size[0].max(size[1]);
+    let spread = |i| (rand(seed, i, 1) - 0.5) * 1.2;
+    let phase = |i| rand(seed, i, 2) * TAU;
+    if samples <= 2. || tall == 0. {
+        return (0..3)
+            .map(|rank| {
+                let i = f64::from(rank);
+                let angle = wind + spread(rank);
+                let k = TAU / (long * (1. - 0.28 * i));
+                let height = tall * (1. - 0.3 * i) / (1. + i);
+                [angle.cos() * k, angle.sin() * k, height, phase(rank)]
+            })
+            .collect();
+    }
+    let u = ((samples - 2.) / 3.).min(1.);
+    let mix = u * u * (3. - 2. * u);
+    let energy = 1. + 0.35_f64.powi(2) + (0.4_f64 / 3.).powi(2);
+    let gain = (energy / MODES.iter().map(|m| m.2 * m.2).sum::<f64>()).sqrt();
+    let mut waves = Vec::with_capacity(MODES.len());
+    for (rank, (frequency, offset, weight)) in MODES.into_iter().enumerate() {
+        let i = rank as f64;
+        let (base, ratio) = if rank < 3 {
+            ((1. - 0.3 * i) / (1. + i), 1. / (1. - 0.28 * i))
+        } else {
+            (0., frequency / 1.217)
+        };
+        let angle = wind + spread(rank as u32) * (1. - 0.8 * mix) + offset * mix;
+        let k = TAU / long * (ratio * (1. - mix) + frequency / 1.217 * mix);
+        let height = base * (1. - mix) + weight * gain * mix;
+        waves.push([angle.cos() * k, angle.sin() * k, height, phase(rank as u32)]);
+    }
+    let scale = tall * (energy / waves.iter().map(|w| w[2] * w[2]).sum::<f64>()).sqrt();
+    for wave in &mut waves {
+        wave[2] *= scale;
+    }
+    waves
+}
 fn sea(e: &Value) -> Sea {
     let (seed, tall) = (number(e, "seed", 0.) as u32, number(e, "waveHeight", 0.2));
     let (long, wind) = (
         number(e, "waveLength", 4.),
         number(e, "windDirection", 0.) * PI / 180.,
     );
+    let size = pair(e, "size", [20., 20.]);
+    let segments = number(e, "segments", 64.) as u32;
     Sea {
-        size: pair(e, "size", [20., 20.]),
-        segments: number(e, "segments", 64.) as u32,
-        waves: std::array::from_fn(|i| {
-            let (rank, i) = (i as u32, i as f64);
-            let (turn, k) = (
-                wind + (rand(seed, rank, 1) - 0.5) * 1.2,
-                TAU / (long * (1. - 0.28 * i)),
-            );
-            [
-                turn.cos() * k,
-                turn.sin() * k,
-                tall * (1. - 0.3 * i) / (1. + i),
-                rand(seed, rank, 2) * TAU,
-            ]
-        }),
+        size,
+        segments,
+        waves: waves(seed, tall, long, wind, size, segments),
         speed: number(e, "waveSpeed", 1.),
         color: color(e, "color", "#1e6f8f"),
         deep: color(e, "absorptionColor", "#0a3a4a"),
