@@ -69,7 +69,7 @@ pub const KEYS: [(&str, &str); 19] = [
     ),
     (
         "wears",
-        "{ top: \"t-shirt\", \"loose t-shirt\", \"long sleeves\", \"sweater\" or, on a man, \"none\"; bottom: \"jeans\", \"loose jeans\", \"trousers\" or \"shorts\"; shoes: \"trainers\" or \"boots\"; top_colour, bottom_colour, shoes_colour: \"#rrggbb\" }",
+        "{ top: \"t-shirt\", \"loose t-shirt\", \"long sleeves\", \"sweater\", \"sports top\" or, on a man, \"none\"; bottom: \"jeans\", \"loose jeans\", \"trousers\", \"shorts\" or \"briefs\"; shoes: \"trainers\", \"boots\" or \"none\"; top_colour, bottom_colour, shoes_colour: \"#rrggbb\" }",
     ),
     (
         "body",

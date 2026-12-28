@@ -1,8 +1,11 @@
 //! What someone wears: a top, trousers and shoes, each of a cut and a colour, made to their measures and put on them.
 
+use crate::atlas::Covered;
 use crate::body::{self, Stand};
+use crate::close;
 use crate::cut::{self, Garment, Measures, Top, Trousers};
 use crate::fabric::{self, Dye, Weave, Worn};
+use crate::feet;
 use crate::frame::{Follows, joint};
 use crate::genes::{Dice, Genes, lisse};
 use crate::limbs;
@@ -14,8 +17,15 @@ use crate::skin::Maps;
 use glam::{Vec2, Vec3};
 use std::collections::HashMap;
 
+/// What is not cut and sewn, but close to the skin. (`close`)
+const CLOSE: Top = Top {
+    ease: 0.0,
+    below: 0.0,
+    sleeve: 0.0,
+    wide: 0.0,
+};
 /// The tops, the trousers and the shoes there are, by name.
-pub const TOPS: [(&str, Top, Weave); 5] = [
+pub const TOPS: [(&str, Top, Weave); 6] = [
     (
         "t-shirt",
         Top {
@@ -57,18 +67,10 @@ pub const TOPS: [(&str, Top, Weave); 5] = [
         Weave::Wool,
     ),
     // (Last: whoever draws among the others never finds it.)
-    (
-        "none",
-        Top {
-            ease: 0.0,
-            below: 0.0,
-            sleeve: 0.0,
-            wide: 0.0,
-        },
-        Weave::Jersey,
-    ),
+    ("none", CLOSE, Weave::Jersey),
+    ("sports top", CLOSE, Weave::Jersey),
 ];
-pub const BOTTOMS: [(&str, Trousers, Weave); 4] = [
+pub const BOTTOMS: [(&str, Trousers, Weave); 5] = [
     (
         "jeans",
         Trousers {
@@ -105,8 +107,21 @@ pub const BOTTOMS: [(&str, Trousers, Weave); 4] = [
         },
         Weave::Twill,
     ),
+    (
+        "briefs",
+        Trousers {
+            ease: 0.0,
+            end: 0.0,
+            above: 0.0,
+        },
+        Weave::Jersey,
+    ),
 ];
-pub const SHOES: [(&str, shoe::Last); 2] = [("trainers", shoe::TRAINER), ("boots", shoe::BOOT)];
+pub const SHOES: [(&str, shoe::Last); 3] = [
+    ("trainers", shoe::TRAINER),
+    ("boots", shoe::BOOT),
+    ("none", shoe::TRAINER),
+];
 
 /// What is worn: which of each, and its colour (in light).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -225,9 +240,33 @@ fn triangles(p: &[Vec3], t: &[[u32; 3]]) -> Vec<[Vec3; 3]> {
     t.iter().map(|t| t.map(|i| p[i as usize])).collect()
 }
 
+/// The normals of these points, those that are the same place of the skin (`key`) counted as one: a picture is cut there, not the skin.
+fn welded(p: &[Vec3], key: &[Vec3], indices: &[u32]) -> Vec<Vec3> {
+    let one = close::weld(key);
+    let mut n = vec![Vec3::ZERO; p.len()];
+    for t in indices.chunks_exact(3) {
+        let [a, b, c] = [t[0], t[1], t[2]].map(|i| p[i as usize]);
+        let f = (b - a).cross(c - a);
+        for i in t {
+            n[one[*i as usize] as usize] += f;
+        }
+    }
+    one.iter()
+        .map(|k| n[*k as usize].normalize_or(Vec3::Y))
+        .collect()
+}
+
 /// Cuts each side whose two ends are `near` in two, on the curve that its normals tell; a side is cut the same way for the two triangles that share it, and nothing opens.
-fn finer(m: &mut Mesh, follows: &mut Vec<Follows>, near: impl Fn(Vec3) -> bool) {
-    let cut: Vec<bool> = m.places.iter().map(|q| near(*q)).collect();
+fn finer(
+    m: &mut Mesh,
+    follows: &mut Vec<Follows>,
+    mean: &mut Vec<Vec3>,
+    neck: &mut Vec<f32>,
+    near: impl Fn(Vec3) -> bool,
+) {
+    let cut: Vec<bool> = mean.iter().map(|q| near(*q)).collect();
+    let looks = welded(mean, mean, &m.indices);
+
     let mut halves: HashMap<(u32, u32), u32> = HashMap::new();
     let mut out = Vec::with_capacity(m.indices.len() * 2);
     for t in std::mem::take(&mut m.indices).chunks_exact(3) {
@@ -245,6 +284,10 @@ fn finer(m: &mut Mesh, follows: &mut Vec<Follows>, near: impl Fn(Vec3) -> bool) 
                 m.places.push(middle + (lift(p, n) + lift(q, o)) * 0.25);
                 m.normals.push((n + o).normalize_or(n));
                 m.uv.push((m.uv[i] + m.uv[j]) * 0.5);
+                neck.push((neck[i] + neck[j]) * 0.5);
+                let (p, q, n, o) = (mean[i], mean[j], looks[i], looks[j]);
+                let middle = (p + q) * 0.5;
+                mean.push(middle + (n * (p - middle).dot(n) + o * (q - middle).dot(o)) * 0.25);
                 follows.push(Follows::between([(&follows[i], 0.5), (&follows[j], 0.5)]));
                 m.places.len() as u32 - 1
             }))
@@ -299,22 +342,24 @@ pub fn dress(
     } else {
         how
     };
-    let bottom =
-        cut::trousers(&m, how, s.ground, stuff(below)).map(|t| cut::wear(t, s, head, &shoes, &[]));
+    let barefoot = SHOES[wears.shoes.0].0 == "none";
+    let bottom = (name != "briefs")
+        .then(|| cut::trousers(&m, how, s.ground, stuff(below)))
+        .flatten()
+        .map(|t| cut::wear(t, s, &shoes, &[]));
     let (_, how, above) = TOPS[wears.top.0];
     // (A woman's is cut nearer to her waist.)
     let how = Top {
         ease: how.ease - 0.025 * lisse(0.3, -0.5, g.sex),
         ..how
     };
-    let top = (TOPS[wears.top.0].0 != "none")
+    let top = (!matches!(TOPS[wears.top.0].0, "none" | "sports top"))
         .then(|| cut::top(&m, how, stuff(above)))
         .flatten()
         .map(|t| {
             cut::wear(
                 t,
                 s,
-                head,
                 &shoes,
                 &bottom.as_ref().into_iter().collect::<Vec<_>>(),
             )
@@ -330,12 +375,17 @@ pub fn dress(
         .iter()
         .map(|(c, _, _)| triangles(&c.cloth.places, &c.cloth.triangles))
         .collect();
+    let shod_in = if barefoot {
+        Vec::new()
+    } else {
+        triangles(&shoes.places, &shoes.triangles)
+    };
     let over = Tree::new(
         cloths
             .iter()
             .flatten()
             .copied()
-            .chain(triangles(&shoes.places, &shoes.triangles))
+            .chain(shod_in.iter().copied())
             .collect(),
     );
     let mut gone = hidden(&over, &s.places, &s.normals, 0.12);
@@ -358,7 +408,7 @@ pub fn dress(
             !gone[i]
                 && deep
                     .iter()
-                    .any(|p| p.distance_squared(s.places[i]) < 0.0095 * 0.0095)
+                    .any(|p| p.distance_squared(s.places[i]) < 0.016 * 0.016)
         });
         for (g, n) in gone.iter_mut().zip(near) {
             *g |= n;
@@ -377,8 +427,8 @@ pub fn dress(
     let shows = each(s.places.len(), |i| {
         let p = s.places[i];
         gone[i]
-            && openings.iter().any(|e| e.distance_squared(p) < 0.09 * 0.09)
-            && !(all.iter().any(|c| c.distance_squared(p) < 0.008 * 0.008)
+            && openings.iter().any(|e| e.distance_squared(p) < 0.06 * 0.06)
+            && !(all.iter().any(|c| c.distance_squared(p) < 0.016 * 0.016)
                 && openings
                     .iter()
                     .all(|e| e.distance_squared(p) > 0.025 * 0.025))
@@ -391,29 +441,48 @@ pub fn dress(
             let t = s.triangles[*k];
             body::under(s, t)
                 && !t.iter().all(|i| gone[*i as usize])
-                && !t.iter().all(|i| s.places[*i as usize].y < s.ground + 0.045)
+                && (barefoot || !t.iter().all(|i| s.places[*i as usize].y < s.ground + 0.045))
         })
         .collect();
-    // (Where neck and head overlap, one would shade the other: each is lit without it.)
-    let but_head = Tree::new(
-        cloths
+    // (A patch that is on its own, seen through the gap of a sleeve from one place in the world, would only come through the cloth when an arm moves.)
+    let shown = {
+        let mut of: Vec<u32> = (0..s.places.len() as u32).collect();
+        fn root(of: &mut [u32], mut i: u32) -> u32 {
+            while of[i as usize] != i {
+                of[i as usize] = of[of[i as usize] as usize];
+                i = of[i as usize];
+            }
+            i
+        }
+        for k in &shown {
+            let t = s.triangles[*k].map(|i| root(&mut of, i));
+            of[t[1] as usize] = t[0];
+            let c = root(&mut of, t[2]);
+            of[c as usize] = root(&mut of, t[0]);
+        }
+        let mut many: HashMap<u32, usize> = HashMap::new();
+        let whose: Vec<u32> = shown
             .iter()
-            .flatten()
-            .copied()
-            .chain(triangles(&shoes.places, &shoes.triangles))
-            .chain(
-                shown
-                    .iter()
-                    .map(|k| s.triangles[*k].map(|i| s.places[i as usize])),
-            )
-            .collect(),
-    );
+            .map(|k| root(&mut of, s.triangles[*k][0]))
+            .collect();
+        for w in &whose {
+            *many.entry(*w).or_default() += 1;
+        }
+        shown
+            .into_iter()
+            .zip(whose)
+            .filter(|(k, w)| {
+                many[w] > 160 || s.triangles[*k].iter().any(|i| s.neck[*i as usize] > 0.3)
+            })
+            .map(|(k, _)| k)
+            .collect::<Vec<usize>>()
+    };
     let all = Tree::new(
         cloths
             .iter()
             .flatten()
             .copied()
-            .chain(triangles(&shoes.places, &shoes.triangles))
+            .chain(shod_in.iter().copied())
             .chain(
                 shown
                     .iter()
@@ -526,7 +595,9 @@ pub fn dress(
             weave: *weave,
         });
     }
-    worn.push(shod(&shoes, wears, &all, reach));
+    if !barefoot {
+        worn.push(shod(&shoes, wears, &all, reach));
+    }
 
     // The skin that is left to see.
     let (mut mesh, mut who, mut ranks) = (Mesh::default(), Vec::new(), HashMap::new());
@@ -534,8 +605,8 @@ pub fn dress(
         for c in 0..3 {
             let (i, u) = (s.triangles[*k][c], s.on[*k][c]);
             let r = *ranks.entry((i, u)).or_insert_with(|| {
-                mesh.places.push(s.places[i as usize]);
-                mesh.normals.push(s.normals[i as usize]);
+                mesh.places.push(s.bare.0[i as usize]);
+                mesh.normals.push(s.bare.1[i as usize]);
                 mesh.uv.push(s.uv[u as usize]);
                 who.push(i as usize);
                 who.len() as u32 - 1
@@ -543,44 +614,144 @@ pub fn dress(
             mesh.indices.push(r);
         }
     }
-    let mut used = vec![false; s.places.len()];
-    for i in &who {
-        used[*i] = true;
-    }
-    let own = Tree::new(triangles(&s.places, &s.triangles));
-    let light: Vec<Vec2> = each(s.places.len(), |i| {
-        if used[i] {
-            Vec2::new(
-                sky(
-                    if s.neck[i] > 0.0 { &but_head } else { &all },
-                    s.places[i],
-                    s.normals[i],
-                    72,
-                    reach,
-                    i as f32 * 1.7,
-                )
-                .0,
-                flesh(&own, s.places[i], s.normals[i], 0.02) / 0.02,
-            )
-        } else {
-            Vec2::ZERO
-        }
-    });
-    let (seen, deep): (Vec<f32>, Vec<f32>) = light.iter().map(|v| (v.x, v.y)).unzip();
-    let maps = limbs::paint(g, s, &shown, &seen, &deep, sides[0]);
     let mut follows: Vec<Follows> = who.iter().map(|i| s.follows[*i]).collect();
-    // (A body has a point every centimetre and a half: too few for a collarbone.)
-    let bones = Bones::of(g, &s.joints, &s.places);
-    let near =
-        |q: Vec3| q.y > bones.inner.y - 0.10 && q.y < 0.0 && q.x.abs() < bones.outer.x + 0.06;
-    for _ in 0..2 {
-        finer(&mut mesh, &mut follows, near);
+    // (A body has a point every centimetre and a half: too few for a muscle, or for a collarbone. Hands have enough of them; toes need more.)
+    let mut mean: Vec<Vec3> = who.iter().map(|i| s.mean[*i]).collect();
+    let mut neck: Vec<f32> = who.iter().map(|i| s.neck[*i]).collect();
+    for turn in 0..if barefoot { 3 } else { 2 } {
+        finer(&mut mesh, &mut follows, &mut mean, &mut neck, |q| {
+            if turn < 2 {
+                q.x.abs() < 0.53
+            } else {
+                feet::fore(q)
+            }
+        });
     }
+    let one = close::weld(&mean);
+    let mut around: Vec<Vec<u32>> = vec![Vec::new(); mean.len()];
+    for t in mesh.indices.chunks_exact(3) {
+        let t = [t[0], t[1], t[2]].map(|i| one[i as usize]);
+        for k in 0..3 {
+            around[t[k] as usize].extend([t[(k + 1) % 3], t[(k + 2) % 3]]);
+        }
+    }
+    for a in &mut around {
+        a.sort_unstable();
+        a.dedup();
+    }
+    let looks = welded(&mean, &mean, &mesh.indices);
+    let covered = Covered::of(g);
+    let mut high = covered.over(&mean, &looks);
+    // (Skin is a sheet that is drawn over all this, and the fat under it is soft: it keeps nothing narrower than they are thick.)
+    for _ in 0..covered.softens() {
+        high = each(high.len(), |i| {
+            let a = &around[one[i] as usize];
+            if a.is_empty() || feet::fore(mean[i]) {
+                return high[i];
+            }
+            let m = a.iter().map(|j| high[*j as usize]).sum::<f32>() / a.len() as f32;
+            (high[i] + m) * 0.5
+        });
+    }
+    for (i, q) in mesh.places.iter_mut().enumerate() {
+        *q += mesh.normals[i] * (high[i] + covered.marks(mean[i], looks[i])) * body::faded(neck[i]);
+    }
+    if barefoot {
+        let grown = feet::grown(&mean, &around);
+        for i in 0..mean.len() {
+            let d = grown[one[i] as usize];
+            mesh.places[i] += d * s.size();
+            mean[i] += d;
+        }
+    }
+    let round = welded(&mesh.places, &mean, &mesh.indices);
+    for (i, n) in mesh.normals.iter_mut().enumerate() {
+        *n = n.lerp(round[i], body::faded(neck[i])).normalize_or(*n);
+    }
+    let bones = Bones::of(g, &s.joints, &s.places);
     let Mesh {
         places, normals, ..
     } = &mut mesh;
     bones.under(places, normals);
-    let ground = shoes.solid.0.iter().map(|p| p.y).fold(s.ground, f32::min);
+    // What each of its points sees, and how deep its flesh is.
+    let fine: Vec<[u32; 3]> = mesh
+        .indices
+        .chunks_exact(3)
+        .map(|t| [t[0], t[1], t[2]])
+        .collect();
+    let others = || {
+        cloths
+            .iter()
+            .flatten()
+            .copied()
+            .chain(shod_in.iter().copied())
+    };
+    let own = Tree::new(triangles(&mesh.places, &fine));
+    let but_head = Tree::new(others().chain(triangles(&mesh.places, &fine)).collect());
+    let all = Tree::new(
+        others()
+            .chain(triangles(&mesh.places, &fine))
+            .chain(triangles(head.0, head.1))
+            .collect(),
+    );
+    let light: Vec<Vec2> = each(mesh.places.len(), |i| {
+        if one[i] as usize != i {
+            return Vec2::ZERO;
+        }
+        let (p, n) = (mesh.places[i], mesh.normals[i]);
+        let over = if neck[i] > 0.0 { &but_head } else { &all };
+        Vec2::new(
+            sky(over, p + n * 0.000_3, n, 64, reach, i as f32 * 1.7).0,
+            flesh(&own, p, n, 0.02) / 0.02,
+        )
+    });
+    let (seen, deep): (Vec<f32>, Vec<f32>) = one
+        .iter()
+        .map(|k| (light[*k as usize].x, light[*k as usize].y))
+        .unzip();
+    let looks = welded(&mean, &mean, &mesh.indices);
+    let maps = limbs::paint(
+        g,
+        &limbs::Skin {
+            places: &mesh.places,
+            mean: &mean,
+            looks: &looks,
+            triangles: &fine,
+            uv: &mesh.uv,
+        },
+        &seen,
+        &deep,
+        sides[0],
+    );
+    // What is worn close, and what it hides.
+    let man = g.sex > 0.0;
+    for (piece, colour) in [
+        (close::Piece::Briefs { man }, wears.bottom.1),
+        (close::Piece::Top, wears.top.1),
+    ] {
+        let (name, on) = match piece {
+            close::Piece::Top => ("sports top", TOPS[wears.top.0].0 == "sports top"),
+            close::Piece::Briefs { .. } => ("briefs", BOTTOMS[wears.bottom.0].0 == "briefs"),
+        };
+        if on {
+            let (worn_, follows) =
+                close::put(piece, &mut mesh, &follows, &mean, colour, |p, n, i| {
+                    sky(&all, p, n, 48, reach, i as f32 * 1.7).0
+                });
+            worn.push(Worn {
+                name,
+                mesh: worn_,
+                follows,
+                maps: None,
+                weave: Weave::Jersey,
+            });
+        }
+    }
+    let ground = if barefoot {
+        s.places.iter().map(|p| p.y).fold(f32::MAX, f32::min)
+    } else {
+        shoes.solid.0.iter().map(|p| p.y).fold(s.ground, f32::min)
+    };
     Dressed {
         skin: (mesh, follows, maps),
         worn,

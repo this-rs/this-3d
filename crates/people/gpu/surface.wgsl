@@ -185,46 +185,118 @@ fn living_folds(at: vec2f, wide: f32, fine: f32, much: vec3f, age: f32) -> vec3f
 // A cord that goes up and down, seen from over it: its slope along `x`, and its height (0 to 1). `x` in turns.
 fn living_round(x: f32) -> vec2f { let a = 6.2831853 * x; return vec2f(sin(a), 0.5 + 0.5 * cos(a)); }
 
-// The threads of a cloth. `weave`: 1 a jersey, 2 a denim, 3 a wool, 4 a leather, 5 a rubber, 6 a cord, 7 a twill; `at`: where on its piece, in metres; `fine`: how many metres a pixel
-// covers. xy: minus the gradient of its height, for the normal; z: what its shade and its dye make of its colour (around 1); w: how much rougher it is.
+// What a place of a cloth is made of, seen from a hand or from across a street.
+struct LivingThread {
+  slope: vec2f,   // minus the gradient of its height, for the normal
+  shade: f32,     // what its shade and its dye make of its colour (around 1)
+  rough: f32,     // how much rougher it is
+  along: vec2f,   // where its fibres run, on the cloth
+  apart: f32,     // how far they are from all running there (0: one thread; 1: all of them, together)
+  open: f32,      // how much of a hole it is, through which what is under is seen
+}
+
+// A course of knitting is one thread that goes from loop to loop: its middle, from one loop (`u` a turn) to the next, in columns and rows, and how high it is there. (Its legs come
+// to the front, its heads go behind the loops of the next row.)
+fn living_loop(u: f32, tall: f32) -> vec3f { return vec3f(u / 6.2831853 - 0.215 * sin(2.0 * u), -0.5 * tall * cos(u), -cos(2.0 * u)); }
+fn living_loop_way(u: f32, tall: f32) -> vec3f { return vec3f(0.15915494 - 0.43 * cos(2.0 * u), 0.5 * tall * sin(u), 2.0 * sin(2.0 * u)); }
+
+// A thread seen from over it: `d`, how far from its middle (metres, across it), `r` its radius, `way` where it runs, `rise` how it climbs along itself, `s` how far along (metres).
+// It is made of two strands that turn around each other, themselves of fibres that turn the other way.
+fn living_ply(d: f32, r: f32, way: vec2f, rise: f32, s: f32, shade: f32, see: f32) -> LivingThread {
+  let x = clamp(d / r, -0.97, 0.97); let across = vec2f(-way.y, way.x);
+  let turn = living_round(s / (r * 7.0) + 0.30 * x);
+  let round = x / sqrt(1.0 - x * x);
+  let slope = across * clamp(round, -2.2, 2.2) - way * rise + (across * 0.35 + way * 0.75) * turn.x * 0.42;
+  let lean = 0.42 * (1.0 - x * x); let fibre = normalize(way + across * lean);
+  return LivingThread(slope * 0.95 * see, mix(1.0, shade * (0.80 + 0.26 * turn.y), see), 0.0, normalize(mix(vec2f(0.0, 1.0), fibre * sign(fibre.y + 1e-4), see)), 1.0 - 0.8 * see, 0.0);
+}
+
+fn living_knit(at: vec2f, fine: f32, pull: vec2f, size: vec2f, thick: f32) -> LivingThread {
+  let real = size * pull; let see = 1.0 - smoothstep(0.30, 0.85, fine * max(pull.x, pull.y) / min(real.x, real.y));
+  let n = living_noise(at / 0.061, fine / 0.061);
+  // (Drawn out, its loops open: there is less thread over each place, and what is under shows.)
+  let less = 1.0 / max(pull.x * pull.y, 0.7); let hole = clamp(0.03 + 0.55 * (1.0 - less), 0.0, 0.6);
+  var o = LivingThread(vec2f(0.0), 1.0 + 0.03 * (n.b - 0.5), 0.0, vec2f(0.0, 1.0), 1.0, hole);
+  if (see <= 0.0) { return o; }
+  // (No two loops are alike: the thread slides, and thickens and thins.)
+  let own = living_noise(at / (size.x * 46.0), fine / (size.x * 46.0)).ba - 0.5;
+  let q = at / size + own * 0.34; let cell = floor(q); let f = q - cell;
+  // A thread does not get longer: pulled sideways, its loops flatten; pulled down, they close.
+  let tall = clamp(1.95 * mix(1.0, pull.y / pull.x, 0.18), 1.55, 2.3); let r = thick * (1.0 + 0.22 * own.x);
+  var top = -9.0; var place = vec4f(9.0, 0.0, 0.0, 0.0); var way = vec3f(0.0, 1.0, 0.0);
+  for (var row = -1; row <= 2; row++) {
+    var best = 9.0; var u = 0.0; let to = vec2f(f.x, f.y - f32(row));
+    for (var k = 0; k < 12; k++) {
+      let w = -0.9 + 8.1 * f32(k) / 11.0; let e = (to - living_loop(w, tall).xy) * real; let d2 = dot(e, e); if (d2 < best) { best = d2; u = w; }
+    }
+    for (var k = 0; k < 3; k++) {
+      let e = (to - living_loop(u, tall).xy) * real; let g = living_loop_way(u, tall).xy * real; u += clamp(dot(e, g) / max(dot(g, g), 1e-14), -0.4, 0.4);
+    }
+    let c = living_loop(u, tall); let e = (to - c.xy) * real; let d = length(e);
+    if (d < r) {
+      let h = c.z * 0.75 * r + sqrt(r * r - d * d);
+      if (h > top) { top = h; let g = living_loop_way(u, tall); way = vec3f(g.xy * real, g.z * 0.75 * r); place = vec4f(e, u, f32(row)); }
+    }
+  }
+  if (top < -8.0) {
+    // Between the loops.
+    o.shade = mix(o.shade, 0.30, see); o.open = mix(hole, 1.0, see); return o;
+  }
+  let l = length(way.xy); let on = way.xy / l; let d = dot(place.xy, vec2f(-on.y, on.x));
+  let s = (place.z / 6.2831853 + cell.x) * real.x * 2.9;
+  // (What lies deep is in the shade of what lies over it.)
+  var p = living_ply(d, r, on, clamp(way.z / l, -0.9, 0.9), s, (0.34 + 0.84 * smoothstep(-0.75 * r, 1.65 * r, top)) * (1.0 + 0.05 * (n.b - 0.5)), see);
+  let fuzz = living_noise(at / (size.x * 5.0), fine / (size.x * 5.0));
+  p.slope += see * (fuzz.rg - 0.5) * 0.30; p.open = hole * (1.0 - see);
+  return p;
+}
+
+// Woven: threads that go up (dyed) and threads that go across, one under the next so many. `over`: how many a thread of the first goes over before it goes under one.
+fn living_woven(at: vec2f, fine: f32, pull: vec2f, size: vec2f, over: f32, dye: f32) -> LivingThread {
+  let real = size * pull; let see = 1.0 - smoothstep(0.30, 0.85, fine * max(pull.x, pull.y) / min(real.x, real.y));
+  let n = living_noise(at / 0.061, fine / 0.061);
+  // (Threads are not all as thick: a denim shows it from afar, in streaks along them.)
+  let streak = living_noise(vec2f(at.x / 0.0095, at.y / 0.24), fine / 0.0095); let slub = living_noise(vec2f(at.x / 0.0034, at.y / 0.10), fine / 0.0034);
+  let own = mix(0.03, 0.10, dye) * (streak.b - 0.5) + mix(0.04, 0.20, dye) * (slub.a - 0.5);
+  let far = 1.0 + own + 0.03 * (n.b - 0.5);
+  var o = LivingThread(vec2f(0.0), far, 0.0, vec2f(0.0, 1.0), 1.0, 0.0);
+  if (see <= 0.0) { return o; }
+  let wander = (living_noise(at / (size.x * 60.0), fine / (size.x * 60.0)).ba - 0.5) * vec2f(0.42, 0.34);
+  let q = at / size + wander; let cell = floor(q); let f = q - cell - 0.5; let turn = over + 1.0;
+  let up = living_goes(cell, turn); let ahead = living_goes(cell + vec2f(0.0, sign(f.y)), turn); let beside = living_goes(cell + vec2f(sign(f.x), 0.0), turn);
+  let bend = vec2f(smoothstep(0.12, 0.88, abs(f.x)), smoothstep(0.12, 0.88, abs(f.y)));
+  let warp = mix(up, ahead, bend.y); let weft = -mix(up, beside, bend.x);
+  let r = real * vec2f(0.56, 0.54) * (1.0 + 0.35 * (slub.a - 0.5)); let high = 0.45 * min(r.x, r.y);
+  let a = f.x * real.x; let b = f.y * real.y;
+  let ha = warp * high + 0.62 * sqrt(max(r.x * r.x - a * a, 0.0)); let hb = weft * high + 0.62 * sqrt(max(r.y * r.y - b * b, 0.0));
+  let deep = min(r.x, r.y);
+  if (ha >= hb) {
+    let rise = (ahead - up) * sign(f.y) * high / real.y * step(abs(bend.y - 0.5), 0.499);
+    return living_ply(a, r.x, vec2f(0.0, 1.0), rise, (q.y + cell.x * 0.37) * real.y, far * (0.52 + 0.60 * smoothstep(-0.4 * deep, 1.0 * deep, ha)), see);
+  }
+  let rise = -(beside - up) * sign(f.x) * high / real.x * step(abs(bend.x - 0.5), 0.499);
+  // (On a denim, those that go across were never dyed.)
+  return living_ply(-b, r.y, vec2f(1.0, 0.0), rise, (q.x + cell.y * 0.41) * real.x, far * (0.48 + 0.60 * smoothstep(-0.4 * deep, 1.0 * deep, hb)) * mix(1.0, 2.7, dye), see);
+}
+// Whether the thread that goes up is over the one that goes across (1), or under it (-1).
+fn living_goes(cell: vec2f, turn: f32) -> f32 { let k = cell.x + cell.y; return select(1.0, -1.0, k - turn * floor(k / turn) < 0.5); }
+
+// A cloth. `weave`: 1 a jersey, 2 a denim, 3 a wool, 4 a leather, 5 a rubber, 6 a cord, 7 a twill; `at`: where on its piece, in metres, as it was cut; `fine`: how many of those a
+// pixel covers; `pull`: how much longer it is, worn, than it was cut, across and along.
+fn living_thread(weave: i32, at: vec2f, fine: f32, pull: vec2f) -> LivingThread {
+  let p = clamp(pull, vec2f(0.72), vec2f(1.9));
+  if (weave == 1) { return living_knit(at, fine, p, vec2f(0.00068, 0.00052), 0.000135); }
+  if (weave == 3) { return living_knit(at, fine, p, vec2f(0.0041, 0.0031), 0.00086); }
+  if (weave == 2) { return living_woven(at, fine, p, vec2f(0.00040, 0.00056), 3.0, 1.0); }
+  if (weave == 7) { return living_woven(at, fine, p, vec2f(0.00026, 0.00040), 2.0, 0.0); }
+  let c = living_cloth(weave, at, fine);
+  return LivingThread(c.xy, c.z, c.w, vec2f(0.0, 1.0), 1.0, 0.0);
+}
+
+// The same, for an engine that only draws relief and colour. xy: minus the gradient of its height; z: what its shade and its dye make of its colour (around 1); w: how much rougher it is.
 fn living_cloth(weave: i32, at: vec2f, fine: f32) -> vec4f {
   let n = living_noise(at / 0.061, fine / 0.061);
-  if (weave == 1 || weave == 3) {
-    // Knitted: columns of loops, each a V in the next.
-    let size = select(vec2f(0.00072, 0.00058), vec2f(0.0041, 0.0033), weave == 3);
-    let see = 1.0 - smoothstep(0.35, 0.95, fine / size.x);
-    var o = vec4f(0.0, 0.0, 1.0 + 0.03 * (n.b - 0.5), 0.0);
-    if (see > 0.0) {
-      let wander = (living_noise(at / (size.x * 40.0), fine / (size.x * 40.0)).ba - 0.5) * 0.5;
-      let q = at / size + wander; let u = fract(q.x) - 0.5; let side = sign(u);
-      // (Each leg of the V is a strand: it leans, and is round.)
-      let along = q.y - 0.9 * abs(u); let strand = living_round(along); let column = living_round(2.0 * abs(u) - 0.5 + 0.0);
-      let gap = smoothstep(0.0, 0.16, abs(u)) * smoothstep(0.5, 0.36, abs(u));
-      let h = (0.35 + 0.65 * strand.y) * gap;
-      let fuzz = living_noise(at / (size.x * 5.0), fine / (size.x * 5.0));
-      o.x = see * (0.55 * strand.x * -0.9 * side * gap - 0.55 * side * column.x * (1.0 - gap * 0.5)) + see * (fuzz.r - 0.5) * 0.35;
-      o.y = see * 0.60 * strand.x * gap + see * (fuzz.g - 0.5) * 0.35;
-      o.z *= mix(1.0, 0.66 + 0.52 * h + 0.16 * (fuzz.a - 0.5), see);
-    }
-    return o;
-  }
-  if (weave == 2 || weave == 7) {
-    // Woven aslant: ribs of dyed threads, and between them, on a denim, the white of the others.
-    let one = select(0.00058, 0.00092, weave == 2);
-    let see = 1.0 - smoothstep(0.35, 0.95, fine / one);
-    // (Threads are not all as thick: a denim shows it from afar, in streaks along them.)
-    let streak = living_noise(vec2f(at.x / 0.0095, at.y / 0.24), fine / 0.0095); let slub = living_noise(vec2f(at.x / 0.0034, at.y / 0.10), fine / 0.0034);
-    let own = select(0.03, 0.10, weave == 2) * (streak.b - 0.5) + select(0.04, 0.20, weave == 2) * (slub.a - 0.5);
-    var o = vec4f(0.0, 0.0, 1.0 + own + 0.03 * (n.b - 0.5), 0.0);
-    if (see > 0.0) {
-      let q = at / one; let r = q.x * 0.62 + q.y; let t = q.x * 1.6 - q.y * 0.4 + 0.37 * floor(r);
-      let rib = living_round(r); let bead = living_round(t);
-      let h = 0.62 * rib.y + 0.38 * bead.y;
-      o.x = see * (0.62 * 0.42 * rib.x + 0.5 * bead.x); o.y = see * (0.62 * rib.x - 0.16 * bead.x);
-      o.z *= mix(1.0, 0.62 + 0.62 * h + select(0.0, 0.75, weave == 2) * smoothstep(0.30, 0.05, rib.y) * smoothstep(0.35, 0.8, bead.y), see);
-    }
-    return o;
-  }
+  if (weave < 4 || weave == 7) { return living_flat(weave, at, fine); }
   if (weave == 4) {
     // Leather: a grain of small swellings between fine furrows, and creases where it bends.
     let see = 1.0 - smoothstep(0.0004, 0.0013, fine); let e = 0.004;
@@ -241,3 +313,11 @@ fn living_cloth(weave: i32, at: vec2f, fine: f32) -> vec4f {
   return vec4f(see * 0.6 * c.x, see * 0.6 * c.x * mix(1.0, -1.0, over), mix(1.0, 0.62 + 0.55 * c.y, see), 0.0);
 }
 fn living_over(q: vec2f) -> f32 { return smoothstep(-0.2, 0.2, sin(6.2831853 * q.x) * sin(6.2831853 * q.y * 0.5)); }
+fn living_flat(weave: i32, at: vec2f, fine: f32) -> vec4f {
+  var t: LivingThread; let p = vec2f(1.0);
+  if (weave == 1) { t = living_knit(at, fine, p, vec2f(0.00068, 0.00052), 0.000135); }
+  else if (weave == 3) { t = living_knit(at, fine, p, vec2f(0.0041, 0.0031), 0.00086); }
+  else if (weave == 2) { t = living_woven(at, fine, p, vec2f(0.00040, 0.00056), 3.0, 1.0); }
+  else { t = living_woven(at, fine, p, vec2f(0.00026, 0.00040), 2.0, 0.0); }
+  return vec4f(t.slope, t.shade, 0.0);
+}

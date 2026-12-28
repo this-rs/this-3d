@@ -89,3 +89,27 @@ fn living_eye_light(base: vec3f, n: vec3f, deep: vec3f, iris: f32, glint: f32, v
   let cup = 1.3 * max(dot(deep, l), 0.0) * smoothstep(-0.1, 0.25, dot(n, l));
   return base / LIVING_PI * mix(white, vec3f(cup), iris) * open + vec3f(min(living_gloss(n, v, l, 0.025, max(rough, 0.15)), 45.0) * glint);
 }
+
+// Cloth: threads, each a bundle of clear fibres with a dye in them. Light that meets one goes on along a cone around it: a part is thrown back at its surface, sharply; the rest goes
+// in, is dyed, and comes out spread. (The two cones of Sadeghi and others, 2013.) `t`: where the fibres of the thread that is seen run; `apart`: how many ways they run there: at 1 a
+// pixel holds as many threads that go up as threads that go across. `silk`: how smooth the fibre is (0 a cotton, 1 a filament).
+fn living_cylinder(base: vec3f, t: vec3f, v: vec3f, l: vec3f, wide: f32, soft: f32) -> vec3f {
+  let sl = clamp(dot(t, l), -0.999, 0.999); let sv = clamp(dot(t, v), -0.999, 0.999); let cl = sqrt(1.0 - sl * sl); let cv = sqrt(1.0 - sv * sv);
+  let half = 0.5 * (asin(sl) + asin(sv)); let diff = cos(0.5 * (asin(sl) - asin(sv)));
+  let turn = clamp(dot(l - t * sl, v - t * sv) / (cl * cv), -1.0, 1.0); let ch = sqrt(max(0.5 + 0.5 * turn, 0.0));
+  let f0 = 0.036; let f = f0 + (1.0 - f0) * pow(1.0 - clamp(diff * ch, 0.0, 1.0), 5.0);
+  let shine = f * ch * living_bell(half, wide) * 0.15;
+  let inside = (1.0 - f0) * (1.0 - f0) * (0.66 * living_bell(half, soft) * 0.8862 + 0.34) / (cl + cv);
+  return (vec3f(shine) + base * inside * 0.60) / max(diff * diff, 0.2) * cl;
+}
+fn living_cloth_light(base: vec3f, n: vec3f, t: vec3f, apart: f32, silk: f32, v: vec3f, l: vec3f, open: f32) -> vec3f {
+  let nl = dot(n, l); let nv = max(dot(n, v), 0.05);
+  // (Fibres stand out of it: light that skims it lights them, on both sides of its edge.)
+  let comes = clamp((nl + 0.10) / 1.10, 0.0, 1.0);
+  if (comes <= 0.0) { return vec3f(0.0); }
+  let on = normalize(t - n * dot(t, n)); let across = cross(n, on); let wide = mix(0.34, 0.14, silk); let soft = mix(0.62, 0.42, silk);
+  var c = living_cylinder(base, normalize(mix(t, on, apart)), v, l, wide, soft);
+  if (apart > 0.02) { c = mix(c, 0.5 * (living_cylinder(base, normalize(on + across * 0.55), v, l, wide, soft) + living_cylinder(base, normalize(on - across * 0.55), v, l, wide, soft)) * 0.62 + 0.38 * living_cylinder(base, across, v, l, wide, soft), apart); }
+  let fringe = 0.055 * pow(1.0 - nv, 3.0) * mix(vec3f(living_luminance(base)), sqrt(max(base, vec3f(0.0))), 0.7);
+  return (c * comes + fringe * comes) * open;
+}

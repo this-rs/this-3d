@@ -10,9 +10,13 @@
 #[cfg(feature = "make")]
 pub mod age;
 #[cfg(feature = "make")]
+pub mod atlas;
+#[cfg(feature = "make")]
 pub mod attire;
 #[cfg(feature = "make")]
 pub mod body;
+#[cfg(feature = "make")]
+pub mod close;
 #[cfg(feature = "make")]
 pub mod cut;
 #[cfg(feature = "make")]
@@ -25,6 +29,8 @@ pub mod ear;
 pub mod eyes;
 #[cfg(feature = "make")]
 pub mod fabric;
+#[cfg(feature = "make")]
+pub mod feet;
 #[cfg(feature = "make")]
 pub mod fit;
 pub mod folds;
@@ -73,6 +79,10 @@ pub mod speech;
 pub mod stage;
 #[cfg(feature = "make")]
 pub mod surface;
+#[cfg(feature = "make")]
+pub mod survey;
+#[cfg(feature = "make")]
+pub mod tailor;
 #[cfg(feature = "make")]
 pub mod tissue;
 #[cfg(feature = "make")]

@@ -822,37 +822,154 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
     if let Some(d) = &dressed {
         let bones = Bones::of(g, &d.joints, &d.skin.0.places);
         for (m, _, _) in &mut skins {
-            for (q, n) in m.places.iter_mut().zip(&m.normals) {
-                let w = body::seam(*q);
-                if w < 0.95 {
-                    *q -= *n * body::dives(w);
-                }
-            }
             bones.under(&mut m.places, &mut m.normals);
         }
+        // The two skins are one: where the head's ends, it is on the body's, and looks where that one looks.
+        let near: Vec<usize> = (0..d.skin.0.places.len())
+            .filter(|i| {
+                let q = d.skin.0.places[*i];
+                q.y > -0.26 && q.x.abs() < 0.17
+            })
+            .collect();
+        for (m, _, _) in &mut skins {
+            let joined = each(m.places.len(), |i| {
+                let q = m.places[i];
+                let w = body::seam(q);
+                if !(0.30..0.97).contains(&w) || q.y < -0.25 {
+                    return None;
+                }
+                let mut best = [(f32::MAX, 0usize); 5];
+                for k in &near {
+                    let e = d.skin.0.places[*k].distance_squared(q);
+                    if e < best[4].0 {
+                        best[4] = (e, *k);
+                        best.sort_by(|a, b| a.0.total_cmp(&b.0));
+                    }
+                }
+                if best[4].0 > 0.02 * 0.02 {
+                    return None;
+                }
+                let (mut sum, mut off, mut n) = (0.0, 0.0, Vec3::ZERO);
+                for (e, k) in best {
+                    let much = 1.0 / (e + 1e-7);
+                    let (p, o) = (d.skin.0.places[k], d.skin.0.normals[k]);
+                    sum += much;
+                    off += (q - p).dot(o) * much;
+                    n += o * much;
+                }
+                let n = n.normalize_or(m.normals[i]);
+                let (on, under) = (lisse(0.96, 0.82, w), 0.004 * lisse(0.76, 0.60, w));
+                Some((
+                    q - n * (off / sum * on + under),
+                    m.normals[i].lerp(n, on).normalize_or(n),
+                ))
+            });
+            for (i, j) in joined.into_iter().enumerate() {
+                if let Some((q, n)) = j {
+                    (m.places[i], m.normals[i]) = (q, n);
+                }
+            }
+        }
     }
-    // Under a collar, the skin of the neck gives way: it is the cloth that is seen, and nothing of the skin comes through it.
-    if let Some(d) = &mut dressed {
+    // (And under what is worn close: it is over the two skins.)
+    if let Some(d) = &dressed {
         let cloth: Vec<Vec3> = d
             .worn
             .iter()
-            .filter(|w| w.maps.is_some())
+            .filter(|w| w.name == "sports top")
             .flat_map(|w| w.mesh.places.iter().copied())
-            .filter(|q| q.y > -0.45)
+            .filter(|q| q.y > -0.30)
             .collect();
-        for m in skins.iter_mut().map(|(m, _, _)| m).chain([&mut d.skin.0]) {
-            let low: Vec<usize> = (0..m.places.len())
-                .filter(|i| m.places[*i].y < -0.085 && m.places[*i].y > -0.44)
-                .collect();
-            let under = each(low.len(), |k| {
-                let q = m.places[low[k]];
-                cloth.iter().any(|c| c.distance_squared(q) < 0.012 * 0.012)
+        for (m, _, _) in &mut skins {
+            let under = each(m.places.len(), |i| {
+                let q = m.places[i];
+                q.y < -0.085 && cloth.iter().any(|c| c.distance_squared(q) < 0.006 * 0.006)
             });
-            for (k, i) in low.iter().enumerate() {
-                if under[k] {
-                    let n = m.normals[*i];
-                    m.places[*i] -= n * 0.006;
+            for (i, under) in under.into_iter().enumerate() {
+                if under {
+                    let n = m.normals[i];
+                    m.places[i] -= n * 0.003;
                 }
+            }
+        }
+    }
+    // What is worn lies on the skin, not in it: it fell on a body told by few points, and this one has all its bones. Each of its points that would be under goes back over.
+    if let Some(d) = &mut dressed {
+        use crate::frame::{Follows, HEAD, NECK, joint};
+        let (chest, sole) = (joint("spine3"), |k: usize| Follows {
+            who: [k as u8, 0, 0, 0],
+            much: [1.0, 0.0, 0.0, 0.0],
+        });
+        let of = [sole(chest), sole(NECK), sole(HEAD)];
+        let flesh: Vec<(Vec3, Vec3, Follows)> = skins
+            .iter()
+            .flat_map(|(m, _, _)| {
+                m.places
+                    .iter()
+                    .zip(&m.normals)
+                    .enumerate()
+                    .map(|(i, (q, n))| {
+                        let w = m.follows.get(i).copied().unwrap_or([0.0, 0.0, 1.0]);
+                        (
+                            *q,
+                            *n,
+                            Follows::between([(&of[0], w[0]), (&of[1], w[1]), (&of[2], w[2])]),
+                        )
+                    })
+            })
+            .chain(
+                (0..d.skin.0.places.len())
+                    .map(|i| (d.skin.0.places[i], d.skin.0.normals[i], d.skin.1[i])),
+            )
+            .filter(|(q, _, _)| q.y < -0.085)
+            .collect();
+        // (By slices, a centimetre high: only what is as high can touch.)
+        let slice = |y: f32| ((-y * 100.0) as usize).min(255);
+        let mut at: Vec<Vec<u32>> = vec![Vec::new(); 258];
+        for (k, (q, _, _)) in flesh.iter().enumerate() {
+            at[slice(q.y) + 1].push(k as u32);
+        }
+        for w in d.worn.iter_mut().filter(|w| w.maps.is_some()) {
+            let out = each(w.mesh.places.len(), |i| {
+                let (q, own) = (w.mesh.places[i], w.follows[i]);
+                let s = slice(q.y) + 1;
+                let mut best = [(f32::MAX, 0usize); 4];
+                for k in at[s - 1..=s + 1].iter().flatten() {
+                    let e = flesh[*k as usize].0.distance_squared(q);
+                    if e < best[3].0 {
+                        best[3] = (e, *k as usize);
+                        best.sort_by(|a, b| a.0.total_cmp(&b.0));
+                    }
+                }
+                if best[3].0 > 0.025 * 0.025 {
+                    return (Vec3::ZERO, own);
+                }
+                let (mut sum, mut off, mut n) = (0.0, 0.0, Vec3::ZERO);
+                for (e, k) in best {
+                    let much = 1.0 / (e + 1e-7);
+                    let (p, o, _) = flesh[k];
+                    sum += much;
+                    off += (q - p).dot(o) * much;
+                    n += o * much;
+                }
+                // (And what lies on it goes with it.)
+                // (Around the neck; further down, only the skin near an opening is left, and there would be nothing to go with, a hand's breadth on.)
+                let neck = lisse(-0.195, -0.160, q.y) * lisse(0.110, 0.075, q.x.abs());
+                let with = 0.9 * neck * lisse(0.026, 0.010, best[0].0.sqrt());
+                let follows = Follows::between(
+                    std::iter::once((&own, 1.0 - with)).chain(
+                        best.iter()
+                            .map(|(e, k)| (&flesh[*k].2, with / (e + 1e-7) / sum)),
+                    ),
+                );
+                (
+                    n.normalize_or(Vec3::Y) * (0.0046 - off / sum).clamp(0.0, 0.028) * neck,
+                    follows,
+                )
+            });
+            for (i, (o, f)) in out.into_iter().enumerate() {
+                w.mesh.places[i] += o;
+                w.follows[i] = f;
             }
         }
     }

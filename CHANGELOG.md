@@ -15,6 +15,8 @@ This file starts on 24 December 2026. What came before is told by the
 - **[People](docs/people.md)** (`this-3d-people`): any number of persons, each with a face no one has, from a sheet (`design::Design`) that may say as little as nothing. Skin, ears,
   eyes, teeth, a tongue that articulates, hair, sixty expressions, eleven feelings; they speak a text in French or in English. A solver grants the traits that are asked, or says
   which ones pull against one another. The result is a GLB, and `gpu` holds the WGSL that makes it look alive in any engine.
+  A body has the measures of people of its height, weight, age and strength (fitted on 6,068 of them), the muscles and bones that show under a skin, toes, and hands that hang;
+  its cloth is drawn thread by thread (`living_thread`, `living_cloth_light`).
   With `"for": "scene"` it is light enough to stand in a SceneV2 of this-3d: about 70,000 triangles, 6 MB, eight expressions, core glTF only; three to a scene.
 - **Sampled scalar surfaces** (`./scalar-surface`): extract a threshold of a finite, cubic, metre-spaced grid of centre samples with explicit value unit, inside sense and boundary policy. Grid-coordinate extraction checks representability and combinatorial closure of the exported geometry; normals follow the actual metric positions. Large origins can round geometry. This is not a continuous analytic field, exact volume conservation, or arbitrary crease preservation. Liquid surface extraction keeps its existing fraction interpolation and correction. The runtime changes regenerate the checkpoint producer; old producer checkpoints remain refused by default.
 - **[Native primary-ray mipmaps](docs/bitmap-primary-mip.md)**. Opt into trilinear filtering with

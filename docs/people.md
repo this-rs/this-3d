@@ -31,6 +31,8 @@ refusal says what would do — a model that writes sheets can mend them.
 | `feels` | one of eleven feelings, or several, each from 0 to 1 (`mood::FEELINGS`) |
 | `says`, `reads` | a text, and the language it is read in: `"french"` or `"english"` |
 | `picture`, `strands` | the side of the picture of its face — 512, 2048, or 4096 to see it from a hand away; the part of its hair that is drawn |
+| `height`, `build` | metres (1.45 to 2.05); `weight` and `muscle`, in deviations from what people of that height weigh and of that weight have |
+| `wears` | `top` (`"t-shirt"`, `"loose t-shirt"`, `"long sleeves"`, `"sweater"`, `"sports top"`; on a man, `"none"`), `bottom` (`"jeans"`, `"loose jeans"`, `"trousers"`, `"shorts"`, `"briefs"`), `shoes` (`"trainers"`, `"boots"`, `"none"`), and the colour of each |
 | `for` | `"portrait"` (the default) or `"scene"`: see below |
 
 `face` is granted by a solver, not by moving points. A face is a point in the space of the ways real faces differ; each trait asked for, and each thing a living face has —
@@ -63,6 +65,27 @@ The topology, the mean head, its hundred ways of differing and fifty-five of its
 - **a skin** is painted from what lies under it: melanin, blood, the light that comes through, the fold that forty years of a smile leave, pores where a face has them;
 - **a tongue** has five shapes of its own, of constant volume or nearly;
 - **hair** grows on triangles: short, a strand each; long, locks that a field of distances keeps out of the head.
+
+### A body
+
+- **Its measures are those of people** (`survey`, `tailor`). How each of twenty-four tape measures goes with height, weight, age and strength, and how what is left of them goes
+  together, was fitted on the 6,068 bodies of the 2012 survey of the U.S. Army (public domain). A sheet draws the measures of someone; the shape is then solved for: of all the
+  ways a body can differ, the likeliest whose measures are those (Gauss–Newton, thirty unknowns). On six very unlike bodies, chest, waist, seat, thigh, calf and arm are within
+  4.5 % of what was drawn. Fat comes from height and waist (relative fat mass, Woolcott and Bergman 2018) and is spread over the skin (Du Bois).
+- **What is under its skin shows** (`atlas`): seventy muscles, tendons and ends of bones, each from where it holds to where it pulls, told once on the ordinary body. Fat fills the
+  hollows between them, and the skin keeps nothing narrower than it is thick: lean or soft, they are the same muscles, more or less covered.
+- **Its feet have toes** (`feet`). The body that was measured ends in a wedge; its skin is let flow onto five chains of round cones, and keeps its picture.
+- **It is one skin.** Where the skin of the head ends, it lies on the body's within 0.3 mm, and is of the same pigment, the same blood and the same grain.
+- **Its hands hang** as hands do: a palm to the thigh, fingers drawn in one more than the other, a thumb along the first of them. Fifty-three joints move it.
+
+### What it wears
+
+Shirts and trousers are cut in flat pieces to its measures, sewn on it, and fall (`cut`, `drape`). What is worn close (`close`) takes the least area there is over the skin.
+
+`living_thread` draws a cloth as what it is made of. A knit is one thread that goes from loop to loop: its curve is followed, over and under the loops of the next rows; a denim and a
+twill are threads that go over three, or two, and under one. How far the cloth is drawn out — the length worn against the length cut — opens the loops and thins what covers.
+`living_cloth_light` lights the fibres, not a surface: each throws light back along a cone around it, and what goes in comes out dyed and spread (Sadeghi and others, 2013). Past the
+distance where a pixel is wider than a loop, their mean is drawn.
 
 ## In a scene of this-3d
 
@@ -115,7 +138,12 @@ begins with `living_`, and they ask for one function, that reads a noise. With `
 
 ## What it does not do
 
-- Its clothes are not right on everyone: a collar tears on some, trousers swell at the hips, a hem keeps a notch.
+- Its clothes are not right on everyone: a little skin still comes through some collars, trousers swell at the hips and pinch at the knees, and shirts have few folds.
+- Cloth does not move by itself: it follows the joints. Its threads are lit, but no light goes through a cloth from behind.
+- Its muscles do not swell when they pull, and an elbow or a shoulder that bends far loses some of its volume.
+- The survey is of soldiers of 17 to 58: older, heavier or thinner people are what its lines say when they are carried on, not people who were measured. An arm that was measured
+  bent and hard is taken for 7 % less when it hangs, by estimate.
+- Bodies have no hair below the neck, and are shown in underwear at the least.
 - A close file weighs 50 to 75 MB and takes about two minutes on two processor cores to make; one for a scene weighs 6 MB and takes about 45 seconds. Nothing yet makes one light
   enough for a crowd.
 - In a reader that does not know `extras.this`, hair is flat lines one pixel wide, without the down, and an eye is painted: brows and lashes look harder than they should.
