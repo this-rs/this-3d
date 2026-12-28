@@ -648,7 +648,7 @@ fn for_a_scene_a_person_is_light_plain_and_still_expressive() {
     let face = &d.person().unwrap().skins[0];
     let bare = face.1.colour.clone();
     let mut painted = face.1.clone();
-    stage::plant(&face.0, &mut painted, &face.2, &[]);
+    stage::plant(&face.0, &mut painted, &face.2, &[], 1.0);
     let light = |i: &image::RgbImage| i.pixels().filter(|p| p.0[1] < 70).count();
     assert!(
         light(&painted.colour) > light(&bare) + 2_000,

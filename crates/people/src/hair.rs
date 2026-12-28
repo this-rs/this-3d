@@ -260,7 +260,7 @@ pub fn grow(g: &Genes, ground: &Ground, eyes: &[Vec3; 2], salt: u64) -> Vec<Stra
                     // (A beard is often redder than the head, brows darker.)
                     let own = match kind {
                         1 => dye(g.hair.brown * 0.92, (g.hair.red + 0.2).min(1.0)),
-                        2 => dye((g.hair.brown * 0.9 + 0.30).min(1.0), g.hair.red * 0.5),
+                        2 => dye((g.hair.brown * 0.88 + 0.13).min(1.0), g.hair.red * 0.5),
                         _ => of_head,
                     };
                     let colour = if grey {
@@ -288,7 +288,7 @@ pub fn grow(g: &Genes, ground: &Ground, eyes: &[Vec3; 2], salt: u64) -> Vec<Stra
                         wide: match kind {
                             1 => 0.000_085,
                             0 => 0.000_075,
-                            _ => 0.000_08,
+                            _ => 0.000_068,
                         },
                         colour,
                         on: 0,

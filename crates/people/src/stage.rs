@@ -134,13 +134,13 @@ const LEAD: Aims = Aims {
 /// Tufts of short hair, of beard, and locks of long hair that are drawn, at most.
 const TUFTS: usize = 4_500;
 const BEARD: usize = 1_200;
-const LOCKS: usize = 2_400;
+const LOCKS: usize = 1_800;
 /// Under this length (metres) a hair is painted on the skin and nothing else: nobody sees it stand.
 const STUBBLE: f32 = 0.005;
 /// And a beard under this one.
 const SHORT: f32 = 0.014;
 /// The points of a lock that its card goes through.
-const THROUGH: [usize; 10] = [0, 1, 2, 4, 7, 10, 13, 16, 20, NODES - 1];
+const THROUGH: [usize; 9] = [0, 1, 3, 6, 9, 12, 16, 20, NODES - 1];
 
 /// Where each of these expressions is among those of the person, with its share.
 fn among(names: &[String], of: &[(&str, f32)]) -> Vec<(usize, f32)> {
@@ -313,8 +313,54 @@ fn hollow(maps: &mut Maps) {
     }
 }
 
-/// The lashes, on the lids: each goes where the triangle that holds it goes, in every expression.
-fn lashes(p: &Person) -> Mesh {
+/// A hair that a skin carries with it: its points, from the root, and how wide it is at each (parts of its width).
+fn blade(s: &Strand, small: bool) -> Vec<(Vec3, f32)> {
+    let up = s.towards.y > 0.0;
+    if s.kind == Kind::Brow {
+        // (It leaves the skin, and lies down on it.)
+        return [0.0, 0.3, 0.65, 1.0]
+            .map(|t: f32| {
+                let at = s.root + s.towards * (s.length * t) - s.normal * (s.length * 0.19 * t * t);
+                (at, (1.0 - 0.8 * t * t).max(0.2))
+            })
+            .to_vec();
+    }
+    if small {
+        let curl = if up { Vec3::Y } else { Vec3::NEG_Y } * s.length;
+        let long = if up { 0.62 } else { 0.55 };
+        return [(0.0f32, 1.0), (0.4, 0.9), (0.75, 0.6), (1.0, 0.2)]
+            .map(|(t, wide)| {
+                (
+                    s.root + (s.towards * s.length * (t * 0.85) + curl * 0.42 * t * t) * long,
+                    wide,
+                )
+            })
+            .to_vec();
+    }
+    // Out over the eye first, then up: most of its bend is in its middle.
+    let (long, bend) = if up {
+        (s.length * 0.86, 0.95)
+    } else {
+        (s.length * 0.70, -0.45)
+    };
+    const PARTS: usize = 7;
+    let out = Vec3::new(s.towards.x, 0.0, s.towards.z).normalize_or(Vec3::Z);
+    let from = s.towards.y.clamp(-1.0, 1.0).asin() * if up { 0.25 } else { 0.7 };
+    let mut at = s.root;
+    (0..=PARTS)
+        .map(|k| {
+            let t = k as f32 / PARTS as f32;
+            if k > 0 {
+                let turn = from + bend * lisse(0.0, 0.85, t - 0.5 / PARTS as f32);
+                at += (out * turn.cos() + Vec3::Y * turn.sin()) * (long / PARTS as f32);
+            }
+            (at, 1.0 - 0.85 * t.powf(1.7))
+        })
+        .collect()
+}
+
+/// The hairs that go with a face — its lashes, and, on someone the eye comes near, its brows —: each goes where the triangle that holds it goes, in every expression.
+fn lashes(p: &Person, small: bool) -> Mesh {
     let mut m = Mesh {
         shapes: vec![Moved::default(); p.names.len()],
         ..Mesh::default()
@@ -325,36 +371,41 @@ fn lashes(p: &Person) -> Mesh {
             .iter()
             .map(|s| s.at.iter().copied().zip(s.places.iter().copied()).collect())
             .collect();
-        for s in strands
+        for (k, s) in strands
             .iter()
-            .filter(|s| s.kind == Kind::Lash)
+            .filter(|s| s.kind == Kind::Lash || (s.kind == Kind::Brow && !small))
             .enumerate()
-            .filter(|(k, s)| k % 5 < if s.towards.y > 0.0 { 4 } else { 2 })
-            .map(|(_, s)| s)
+            .filter(|(k, s)| {
+                s.kind == Kind::Brow
+                    || k % 5
+                        < match (small, s.towards.y > 0.0) {
+                            (true, true) => 4,
+                            (true, false) => 2,
+                            (false, true) => 5,
+                            (false, false) => 3,
+                        }
+            })
         {
             let side = s.towards.cross(s.normal).normalize_or(Vec3::X) * s.wide * 0.5;
-            let up = s.towards.y > 0.0;
-            let curl = if up { Vec3::Y } else { Vec3::NEG_Y } * s.length;
-            let long = if up { 0.62 } else { 0.55 };
-            let at =
-                |t: f32| s.root + (s.towards * s.length * (t * 0.85) + curl * 0.42 * t * t) * long;
             let first = m.places.len() as u32;
+            let line = blade(s, small);
             // (Its normals say which way it is wide: one that draws it thinner than a point can be keeps it that wide.)
-            for (k, (t, wide)) in [(0.0, 1.0), (0.4, 0.9), (0.75, 0.6), (1.0, 0.2)]
-                .into_iter()
-                .enumerate()
-            {
-                m.places.extend([at(t) - side * wide, at(t) + side * wide]);
+            for (j, (at, wide)) in line.iter().enumerate() {
+                m.places.extend([*at - side * *wide, *at + side * *wide]);
                 let across = side.normalize_or(Vec3::X);
                 m.normals.extend([-across, across]);
-                if k > 0 {
-                    let a = first + 2 * k as u32 - 2;
+                if j > 0 {
+                    let a = first + 2 * j as u32 - 2;
                     m.indices.extend([a, a + 1, a + 2, a + 1, a + 3, a + 2]);
                 }
             }
+            let many = 2 * line.len() as u32;
             let c = s.colour;
-            for _ in 0..8 {
-                m.uv.push(SOLID);
+            // (All of the picture is solid there. Which hair it is, by chance, and how far along it: for one that draws a part of them from afar.)
+            let rank = (k as f32 * 0.618_034).fract();
+            for i in 0..many {
+                let along = (i / 2) as f32 / (line.len() - 1) as f32;
+                m.uv.push(Vec2::new(0.945 + 0.05 * rank, 0.05 + 0.9 * along));
                 m.colours.push([c.x, c.y, c.z, 1.0]);
                 m.follows.push([0.0, 0.0, 1.0]);
             }
@@ -370,7 +421,7 @@ fn lashes(p: &Person) -> Mesh {
                     .max_by(|a, b| a.length_squared().total_cmp(&b.length_squared()))
                     .unwrap_or_default();
                 if d != Vec3::ZERO {
-                    for i in 0..8 {
+                    for i in 0..many {
                         to.at.push(first + i);
                         to.places.push(d);
                         to.normals.push(Vec3::ZERO);
@@ -383,10 +434,10 @@ fn lashes(p: &Person) -> Mesh {
 }
 
 /// Paints every hair on the skin that bears it, as wide as it is: brows, stubble and roots are read from their colour, not from their shape.
-pub fn plant(mesh: &Mesh, maps: &mut Maps, strands: &[Strand], locks: &[Long]) {
+pub fn plant(mesh: &Mesh, maps: &mut Maps, strands: &[Strand], locks: &[Long], brows: f32) {
     let side = maps.colour.width() as usize;
     let mut light: Vec<[f32; 3]> = maps.colour.pixels().map(|p| p.0.map(to_light)).collect();
-    let mut draw = |on: u32, root: Vec3, tip: Vec3, wide: f32, colour: Vec3| {
+    let mut draw = |on: u32, root: Vec3, tip: Vec3, wide: f32, colour: Vec3, much: f32| {
         let Some(t) = mesh.indices.get(on as usize * 3..on as usize * 3 + 3) else {
             return;
         };
@@ -414,7 +465,7 @@ pub fn plant(mesh: &Mesh, maps: &mut Maps, strands: &[Strand], locks: &[Long]) {
         let along = along.clamp_length_max(1.6 * scale * far);
         let thick = wide * scale;
         let half = (thick * 0.5).max(0.5);
-        let strength = (thick / (2.0 * half)).min(1.0);
+        let strength = (thick / (2.0 * half)).min(1.0) * much;
         let to = from + along;
         let (low, high) = (from.min(to) - half - 1.0, from.max(to) + half + 1.0);
         let last = side as f32 - 1.0;
@@ -442,10 +493,18 @@ pub fn plant(mesh: &Mesh, maps: &mut Maps, strands: &[Strand], locks: &[Long]) {
             s.root + s.towards * s.length.min(0.009),
             s.wide,
             s.colour,
+            if s.kind == Kind::Brow { brows } else { 1.0 },
         );
     }
     for l in locks {
-        draw(l.on, l.nodes[0], l.nodes[1], l.wide * 1.6, l.colour * 0.8);
+        draw(
+            l.on,
+            l.nodes[0],
+            l.nodes[1],
+            l.wide * 1.6,
+            l.colour * 0.8,
+            1.0,
+        );
     }
     for (p, l) in maps.colour.pixels_mut().zip(&light) {
         p.0 = l.map(|c| (to_picture(c).clamp(0.0, 1.0) * 255.0).round() as u8);
@@ -479,11 +538,18 @@ pub(crate) fn lighter(p: &Person, form: crate::glb::Form) -> (Person, Mesh) {
     let mut p = p.clone();
     let names = p.names.clone();
     // (The hair first, while each still knows the triangle it grows on.)
-    let lashes = lashes(&p);
+    let lashes = lashes(&p, small);
     let sets = if small { Sets::new() } else { standing(&p) };
     let shade = (!sets.is_empty()).then(|| (thickness(&sets), skull(&p)));
     for (k, (mesh, maps, strands)) in p.skins.iter_mut().enumerate() {
-        plant(mesh, maps, strands, &p.locks[k]);
+        // (Brows that are there hair by hair leave but their shade on the skin.)
+        plant(
+            mesh,
+            maps,
+            strands,
+            &p.locks[k],
+            if small { 1.0 } else { 0.42 },
+        );
         hollow(maps);
         if small {
             maps.normal = halved(&maps.normal);
@@ -565,7 +631,6 @@ const COLUMNS: u32 = 5;
 const COLUMN: u32 = 192;
 /// From this one on, tufts: fewer hairs, each on its own.
 const TUFT: u32 = 3;
-const SOLID: Vec2 = Vec2::new(0.97, 0.5);
 
 /// Locks as a picture, from their roots (above) to their tips: hairs side by side, full in the middle, apart at the edges and at the end.
 pub(crate) fn sheet() -> RgbaImage {

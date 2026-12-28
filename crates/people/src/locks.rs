@@ -295,6 +295,8 @@ pub fn grow(g: &Genes, ground: &Ground, kept: &[bool], salt: u64) -> Vec<Long> {
         wisp: IVec3,
         length: f32,
         fine: f32,
+        /// What part of its lock's length it has: down that has just become hair is short.
+        short: f32,
     }
     const LOCK: f32 = 0.0095;
     const BESIDE: usize = 3;
@@ -327,10 +329,16 @@ pub fn grow(g: &Genes, ground: &Ground, kept: &[bool], salt: u64) -> Vec<Long> {
         );
         let on = (uv[0] + uv[1] + uv[2]) / 3.0 * zones::SIDE;
         let thick = zones::place(ground.part, on, (qa + qb + qc) / 3.0, g.hair.gone).scalp;
-        if thick < 0.05 {
+        if thick < 0.03 {
             continue;
         }
-        let many = (pb - pa).cross(pc - pa).length() * 0.5 * 1e4 * 74.0 * thick;
+        // (At its edge there are as many as further in, but short and fine: that is what makes a hairline, not a row of long ones.)
+        let edge = 1.0 - lisse(0.25, 0.75, thick);
+        let many = (pb - pa).cross(pc - pa).length()
+            * 0.5
+            * 1e4
+            * 74.0
+            * thick.max(0.9 * lisse(0.03, 0.18, thick));
         for _ in 0..many as usize + usize::from(d.one() < many.fract()) {
             let (mut u, mut w) = (d.one(), d.one());
             if u + w > 1.0 {
@@ -358,7 +366,12 @@ pub fn grow(g: &Genes, ground: &Ground, kept: &[bool], salt: u64) -> Vec<Long> {
                 beside,
                 wisp: strewn(q * 0.01, WISP, 21)[0].0,
                 length: sides * lisse(0.0, 0.45, thick).max(0.25 + 0.3 * d.one()),
-                fine: 0.45 + 0.55 * lisse(0.0, 0.7, thick),
+                fine: 0.40 + 0.60 * lisse(0.0, 0.7, thick),
+                short: if d.one() < 0.88 * edge {
+                    0.05 + 0.16 * d.one()
+                } else {
+                    1.0
+                },
             });
         }
     }
@@ -436,14 +449,17 @@ pub fn grow(g: &Genes, ground: &Ground, kept: &[bool], salt: u64) -> Vec<Long> {
             0.0
         };
         let (gather, holds) = (0.34 * (1.0 - stray), 0.62 * (1.0 - stray));
-        let shorter = 1.0 - 0.26 * d.one().powf(2.2) - 0.2 * stray - 0.25 * free;
+        let shorter = (1.0 - 0.26 * d.one().powf(2.2) - 0.2 * stray - 0.25 * free) * r.short;
         let (radius, turns, phase) = (
             g.hair.curl.powf(1.4) * 0.0062 * d.within(0.7, 1.3),
             (0.55 + 2.6 * g.hair.curl) * way[0].distance(way[NODES - 1]).max(0.05) / 0.04,
             draw(r.lock, 3) * TAU + 0.9 * d.both(),
         );
-        let wild = Vec3::new(d.both(), d.both(), d.both()) * (0.0016 + 0.009 * stray);
-        let away = (r.normal + Vec3::new(d.both(), 0.5 * d.both(), d.both()) * 0.7) * 0.024 * free;
+        // (All that takes a hair off its lock is as long as it is: a short one has not the room.)
+        let has = (r.length * r.short / 0.25).min(1.0);
+        let wild = Vec3::new(d.both(), d.both(), d.both()) * (0.0016 + 0.009 * stray) * has;
+        let away =
+            (r.normal + Vec3::new(d.both(), 0.5 * d.both(), d.both()) * 0.7) * 0.024 * free * has;
         let nodes = std::array::from_fn(|n| {
             let t = n as f32 / (NODES - 1) as f32;
             if n == 0 {
@@ -457,7 +473,8 @@ pub fn grow(g: &Genes, ground: &Ground, kept: &[bool], salt: u64) -> Vec<Long> {
             let along = (way[j + 1] - way[j]).normalize_or(Vec3::NEG_Y);
             let side = along.cross(Vec3::new(0.3, 0.2, 0.93)).normalize_or(Vec3::X);
             let (s, c) = (phase + turns * t * TAU).sin_cos();
-            let coil = (side * c + along.cross(side) * s) * radius * lisse(0.02, 0.3, t);
+            let coil =
+                (side * c + along.cross(side) * s) * (radius * has.sqrt() * lisse(0.02, 0.3, t));
             let share = 1.0 - 0.72 * lisse(0.25, 1.0, t);
             let spread = (1.0 - gather * lisse(0.3, 1.0, t)) * (1.0 + 0.5 * lisse(0.0, 0.5, t));
             let on =

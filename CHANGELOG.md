@@ -18,7 +18,7 @@ This file starts on 24 December 2026. What came before is told by the
   A body has the measures of people of its height, weight, age and strength (fitted on 6,068 of them), the muscles and bones that show under a skin, toes, and hands that hang;
   its cloth is drawn thread by thread (`living_thread`, `living_cloth_light`).
   With `"for": "scene"` it is light enough to stand in a SceneV2 of this-3d: about 70,000 triangles, 6 MB, eight expressions, core glTF only; three to a scene.
-  With `"for": "lead"` it is the one that a scene is about: 170,000 triangles, 16 MB, and each of its hairs (`extras.this.meches`) for a reader that draws them.
+  With `"for": "lead"` it is the one that a scene is about: 170,000 triangles, 16 to 21 MB, and each of its hairs (`extras.this.meches`) for a reader that draws them.
   Breasts are solved, not drawn (a membrane that holds a weight), and set where they were measured on 156 women; the breadth of shoulders, waist and hips can be asked, and `beauty` says how
   near to what people find beautiful a face and a body are drawn. People stand as they do when nobody measures them. A sports top, a tank top, leggings and cycling shorts are cut to a pattern
   and drawn tight, with their band, their seams and their creases.

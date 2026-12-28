@@ -156,7 +156,7 @@ shows: the same face, body and clothes, made light.
 | | close file | for a scene |
 |---|---|---|
 | Triangles | about 280,000 at its lightest | 60,000 to 80,000 |
-| Weight | 21 MB at its lightest | about 6 MB |
+| Weight | 21 MB at its lightest | 6 to 8 MB |
 | Expressions | sixty, in whole steps (an extension) | eight, in reals; core glTF only |
 | Hair | points that an engine grows into strands | ribbons of triangles, on the head |
 | Pictures | JPEG | PNG, 512 points |
@@ -176,7 +176,7 @@ const {root, clips} = built.assets.get('one'); // play a clip with a three.js An
 ### The one a scene is about
 
 `"for": "lead"` writes a person that the eye comes near: the same form (triangles, eight expressions, core glTF), with 170,000 triangles, pictures of 2,048 points in JPEG, what each point of an eye sees
-(`_SEEN`), and **each of its hairs**. It weighs 16 MB and takes about a minute on two processor cores. It is over what the asset catalogue admits; an example such as Nadir reads it itself.
+(`_SEEN`), its brows and its lashes hair by hair, going with the face, and **each of the hairs of its head**. It weighs 16 to 21 MB and takes about a minute on two processor cores. It is over what the asset catalogue admits; an example such as Nadir reads it itself.
 
 The hairs are in `extras.this.meches` of the mesh called `hair`, whose ribbons stay for a reader that does not know them. There is one set for long hair and one for short:
 
