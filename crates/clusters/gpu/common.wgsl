@@ -411,13 +411,16 @@ const GLOSSY = 0.25;
 // and three times the nearest, nothing at twice that. It is the ways themselves that say how the surface turns there. On a flat face
 // one of them goes as the pixel does, and a face that meets it, be it turned by two degrees only, has no say in what it shows, however
 // near it is and however far from the eye. On a round one they turn evenly: of the four around a pixel the farthest is never more than
-// two and a quarter times as far as the nearest, and all count. And on a face that is smaller than two pixels, which may have none of
-// its own, the nearest stand in.
+// two and a quarter times as far as the nearest, and all count. On a face that is smaller than two pixels, which may have none of
+// its own, the nearest stand in, but no farther than `AS_NEAR` allows: beyond that they are of a face that is turned elsewhere, as
+// beside an edge that is one pixel thin, and what is known for the tile is nearer the truth than what that face shows.
 fn stands_for(apart: f32, nearest: f32) -> f32 {
-  return clamp(2.0 - apart / (AS_ONE + 3.0 * nearest), 0.0, 1.0);
+  return clamp(2.0 - apart / (AS_ONE + min(3.0 * nearest, AS_NEAR)), 0.0, 1.0);
 }
-// As the length of what is between two ways that are one long: a little more than half a degree.
+// As the length of what is between two ways that are one long: a little more than half a degree; and five degrees, so that nothing
+// counts that is more than eleven away.
 const AS_ONE = 0.01;
+const AS_NEAR = 0.09;
 // Less than this of it, and a way stands for nothing of a pixel.
 const AT_ALL = 0.05;
 

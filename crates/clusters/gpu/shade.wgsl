@@ -580,8 +580,8 @@ fn tells_of(c: vec2<i32>, ahead: f32, goes: vec3<f32>) -> Tells {
 
 // What the eye sees in a surface that sends it along `goes`, as the four ways around the pixel tell it: of those that left from about as
 // far as the pixel is, and go as it does, by what the nearest of them says of how the surface turns there (`stands_for`). Where none
-// of the four left from as far, it is what is known for its tile, as for all that is rougher; and the rougher the surface, the more of
-// it is that.
+// of the four does, as on a face that is one pixel thin between two that are turned elsewhere, it is what is known for its tile, as
+// for all that is rougher; and the rougher the surface, the more of it is that.
 fn seen_in(at: vec2<f32>, ahead: f32, roughness: f32, goes: vec3<f32>, otherwise: vec3<f32>) -> vec3<f32> {
   let t = (at - 0.5 - vec2<f32>(turn_in_block())) * 0.5;
   let first = vec2<i32>(floor(t));

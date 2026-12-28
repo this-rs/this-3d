@@ -29603,8 +29603,31 @@
    "issue": 426,
    "why": "A pixel takes what came back along its own way and no other, whatever the ways around it say of how the surface turns there: a polished ball, round or of small flat faces, shows what is known for its tile instead of what is around it.",
    "file": "crates/clusters/gpu/common.wgsl",
-   "find": "(AS_ONE + 3.0 * nearest)",
+   "find": "(AS_ONE + min(3.0 * nearest, AS_NEAR))",
    "replace": "AS_ONE",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "where_two_polished_faces_meet_each_shows_its_own"
+   ],
+   "fails": [
+    "where_two_polished_faces_meet_each_shows_its_own"
+   ]
+  },
+  {
+   "id": "thin-face-shows-the-one-around-the-corner",
+   "issue": 426,
+   "why": "Where no way around a pixel goes as it does, the nearest stands in however far it goes: a side of a post that is one pixel thin shows what the side around the corner sends the eye to, a mirror of something else, rather than what is known for its tile.",
+   "file": "crates/clusters/gpu/common.wgsl",
+   "find": "min(3.0 * nearest, AS_NEAR)",
+   "replace": "3.0 * nearest",
    "command": [
     "cargo",
     "test",
