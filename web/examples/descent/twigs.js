@@ -18,7 +18,7 @@ const centre=width/2,area=width*height;
 export const rise=[.72,.72,1.2],hang=[.30,.22,0];
 // Lateral growth around the shoot axis. The mesh, shadow and distant
 // picture use the same breadth without stretching the stem or its UVs.
-export const spread=[1.16,1,1.32];
+export const spread=[1.36,1,1.60];
 
 function draw(shapes){
   const data=new Uint8ClampedArray(3*area*4);

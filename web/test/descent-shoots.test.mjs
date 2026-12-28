@@ -222,7 +222,7 @@ test('spruce has one stalk per lateral bud and broad flushing tips within the ex
   const {position,organ,node,index}=twigModels()[0];
   const point=i=>v().fromArray(position,3*i);
   const stalks=new Set();
-  const young=[],old=[];
+  const young=[],old=[],flushLengths=[],olderLengths=[];
   for(let i=0;i<node.length;){
     if(organ[4*i]===-1){
       ok(!stalks.has(node[i]),'two stalks leaving the same lateral bud');
@@ -233,11 +233,17 @@ test('spruce has one stalk per lateral bud and broad flushing tips within the ex
     const width=point(i+1).distanceTo(point(i+2)),end=point(i).distanceTo(point(i+4));
     ok(end<width&&width<.004);
     (organ[4*i+3]>.80?young:old).push(end);
+    const root=point(i+1).lerp(point(i+2),.5),tip=point(i).lerp(point(i+4),.5);
+    (organ[4*i+3]>.80?flushLengths:olderLengths).push(tip.distanceTo(root));
     i+=5;
   }
   const mean=a=>a.reduce((s,n)=>s+n,0)/a.length;
   ok(stalks.size>20&&young.length>400&&old.length>600);
   ok(mean(young)>.002&&mean(young)>1.5*mean(old));
+  // Soft growth forms a close brush. Outliers, not the mean, used to
+  // extend beyond the silhouette as far as the fully grown needles.
+  const p95=a=>a.sort((x,y)=>x-y)[Math.floor(.95*a.length)];
+  ok(p95(flushLengths)<.87*p95(olderLengths));
   ok(index.length/3*19<=budget);
 });
 

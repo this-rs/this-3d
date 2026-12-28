@@ -63,7 +63,10 @@ const vertexShader='#ifndef CAST\n'+treeAirGLSL+plantWindGLSL+'\n#endif\n'+/* gl
     #endif
     float grows=1.;
     if(kind<.5){
-      grows=inversesqrt(kept)*(1.-smoothstep(.82*kept,kept,POSITION_RANK));
+      // When all shoots are present, the last whorl is full-sized too.
+      // Keep exactly the same upper cut as drawEnd, including in shadows.
+      float fade=max(.00001,min(.18*kept,1.2*(1.-kept)));
+      grows=inversesqrt(kept)*(1.-smoothstep(kept-fade,kept,POSITION_RANK));
       if(grows<=0.){gl_Position=vec4(0.,0.,2.,1.);return;}
     }
     // Wood thinner than a pixel is drawn as one, and as faint as it is
@@ -183,9 +186,10 @@ const fragmentShader='#ifndef CAST\n'+daylightGLSL+'\n#endif\n'+/* glsl */`
       vec4 leaf=textureGrad(foliar,vec3(st,family),du*.42,dv*.42);
       float pixels=max(dot(du,du),dot(dv,dv));
       float blur=smoothstep(.0002,.006,pixels);
-      // Near, an edge. Far, the share of the pixel that is not sky: needles
-      // are never wide enough for more.
-      cover=mix(smoothstep(.25,.75,leaf.a),min(1.,1.3*leaf.a),blur);
+      // Subpixel whorls overlap. A single shared MSAA mask across
+      // successive cards would let the same samples through every layer.
+      float layers=isBeech(family)?min(1.,1.3*leaf.a):leaf.a*(2.-leaf.a);
+      cover=mix(smoothstep(.25,.75,leaf.a),layers,blur);
       if(cover*opacity<.06)discard;
       vec3 field=leaf.rgb/max(.004,leaf.a);
       vec3 tx=dp*dv.y-dq*du.y,ty=dq*du.x-dp*dv.x;

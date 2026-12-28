@@ -102,8 +102,10 @@ export function shootShape(layer,size,{centre=size/2,foot=0,pine=false,calm=1,fi
       // A compact brush at the growing end. The inner whorl follows the
       // stem, the older outer needles still spread away from it.
       const spread=(pine?.93:1.32)*(1-(young?.51:.63)*s)*(.71+.44*random())*
-        (young?(j<count?.90:.60):1);
-      const length=(pine?53+42*random():23+17*random())*(1-.18*s);
+        (young?(j<count?(pine?.90:.72):.54):1);
+      // The short inner blades close around a flushing spruce bud. Keep
+      // the tips together instead of projecting a few long spikes.
+      const length=(pine?53+42*random():young?24+8*random():23+17*random())*(1-.18*s);
       for(let pair=0;pair<(pine?2:1);pair++){
         const angle=theta+pair*(.12+.31*random());
         const radial=u.clone().multiplyScalar(Math.cos(angle)).addScaledVector(t,Math.sin(angle));

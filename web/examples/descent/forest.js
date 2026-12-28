@@ -212,7 +212,9 @@ const standFragment=daylightGLSL+/* glsl */`
   varying float opacity,beyond,family,forward;
   void main(){
     vec4 v=mix(readPicture(seen.w,seen.x,st,sunA),readPicture(seen.w,seen.y,st,sunB),seen.z);
-    float cover=smoothstep(.10,.80,v.w);
+    // Filter the projected needle area before the alpha-to-coverage test.
+    // Preserve fractional conifer fringes instead of eroding each mip.
+    float cover=isBeech(family)?smoothstep(.10,.80,v.w):v.w*(2.-v.w);
     if(cover*opacity<.06)discard;
     v.xyz/=v.w;
     vec3 front,back,dark,pale;
