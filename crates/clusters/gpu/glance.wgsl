@@ -72,7 +72,7 @@ fn block_of(block: vec2<u32>, waits: bool) {
       var kept = false;
       let own = things[it.thing];
       let stands = own.bones == 0u && all(own.now[0] == own.before[0]) && all(own.now[1] == own.before[1]) && all(own.now[2] == own.before[2]);
-      let leaves = waits && (view.flags & (STEADY | KNOWN)) == (STEADY | KNOWN);
+      let leaves = waits && (view.flags & (STEADY | KNOWN)) == (STEADY | KNOWN) && (view.flags & 65536u) == 0u;
       if (leaves && stands) {
         let then_ = view.before * vec4<f32>(place, 1.0);
         if (then_.w > 0.0) {
@@ -100,7 +100,7 @@ fn block_of(block: vec2<u32>, waits: bool) {
         // As the clusters that it meets are told more coarsely, it begins as far over the surface as they may be off.
         let foot = foot_at(place);
         let start = place + face * foot;
-        let found = meets(start, goes, 0.25 * foot, 1e9);
+        let found = meets(start, goes, 0.25 * foot, select(1e9, 0.0, (view.flags & 262144u) != 0u));
         if (found.lump != NOBODY) {
           met = vec4<u32>(bitcast<vec3<u32>>(start + goes * found.far), (found.lump << 8u) | found.triangle);
         }
