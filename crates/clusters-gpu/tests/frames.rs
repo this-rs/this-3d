@@ -5360,3 +5360,301 @@ fn a_polished_floor_shows_what_stands_around_it() {
         );
     }
 }
+
+/// Two polished things that meet: a floor and a block that stands on it, turned, with walls of plain colours all around, so that each
+/// face of the block, and the floor at its foot, send the eye to something else.
+fn creased() -> Vec<Part> {
+    vec![
+        stood([0., -0.1, 0.], [8., 0.1, 8.], 0., [0.8, 0.8, 0.8]),
+        stood([0.1, 0.6, -0.8], [0.8, 0.6, 0.8], 0.5, [0.8, 0.8, 0.8]),
+        stood([-4., 1.5, -1.], [0.1, 1.5, 4.], 0., [0.7, 0.06, 0.05]),
+        stood([4., 1.5, -1.], [0.1, 1.5, 4.], 0., [0.05, 0.12, 0.7]),
+        stood([0., 1.5, -5.], [4., 1.5, 0.1], 0., [0.8, 0.6, 0.1]),
+        stood([0., 1.5, 7.], [4., 1.5, 0.1], 0., [0.6, 0.1, 0.6]),
+        stood([-1.5, 5., -1.], [1.2, 0.1, 1.2], 0., [0.08, 0.6, 0.12]),
+    ]
+}
+
+/// Where two polished faces meet, each shows what it sends the eye to, up to the line between them: nothing of what the other one shows
+/// comes over it. They are as far from the eye there, so how far a way began does not tell them apart.
+#[test]
+fn where_two_polished_faces_meet_each_shows_its_own() {
+    const SIZE: [u32; 2] = [960, 540];
+    // The first parts are polished.
+    const POLISHED: usize = 2;
+    // How far from a pixel, in pixels, another face counts as beside it: as far as what is told for two by two pixels reaches.
+    const BESIDE: i32 = 2;
+    let parts = creased();
+    let files: Vec<Vec<u32>> = parts.iter().map(|part| cooked_on(&part.0, 0.002)).collect();
+    let files: Vec<&[u32]> = files.iter().map(Vec::as_slice).collect();
+    let rooms = Rooms {
+        near: 1 << 12,
+        ..Rooms::default()
+    };
+    let (eye, at) = ([0., 1.9, 4.], [0., 0.3, -1.]);
+    // In a picture that is told from many frames, and in one that is told from each frame alone: there nothing mends, the frame after,
+    // what a pixel was given of the face beside it.
+    for steady in [true, false] {
+        let told_from = if steady {
+            "from many frames"
+        } else {
+            "from one frame"
+        };
+        let mut world = World::new(&parts);
+        let mut drawn = Vec::new();
+        let mut view = None;
+        for reflections in [false, true] {
+            let Some(mut stage) = Stage::new(&files, SIZE, rooms) else {
+                return;
+            };
+            let matters: Vec<Matter> = (parts.iter().enumerate())
+                .map(|(k, part)| Matter {
+                    base_color: part.3,
+                    roughness: if k < POLISHED { 0. } else { 0.9 },
+                    metallic: if k < POLISHED { 1. } else { 0. },
+                    ..Matter::default()
+                })
+                .collect();
+            stage.drawing.make(&stage.device, &stage.queue, &matters);
+            let things: Vec<Thing> = (world.rows.iter().enumerate())
+                .map(|(k, rows)| Thing {
+                    surface: k as u32,
+                    rows: *rows,
+                    before: None,
+                    scale: 1.,
+                    matter: k as u32,
+                    bones: None,
+                })
+                .collect();
+            stage.drawing.stand(&stage.device, &stage.queue, &things);
+            let own = View {
+                bounced: true,
+                reflections,
+                shadow: true,
+                steady,
+                ..stage.view(eye, at)
+            };
+            let mut last = stage.whole(own);
+            for _ in 0..63 {
+                last = stage.whole(own);
+            }
+            drawn.push(last);
+            view = Some(own);
+        }
+        let view = view.expect("a view");
+        world.lit_by(&view);
+        let (wide, high) = (SIZE[0] as usize, SIZE[1] as usize);
+        // What the eye meets through the middle of each pixel: how far, across what, and which part.
+        let met: Vec<Option<(f32, P, usize)>> = (0..wide * high)
+            .map(|pixel| {
+                let to = place_of(&view, SIZE, pixel, view.near);
+                let way = unit([0, 1, 2].map(|k| to[k] - eye[k]));
+                let (far, across, which) = world.ways.first(eye, way, 0.)?;
+                Some((far, across, which / 12))
+            })
+            .collect();
+        let axis = |k: usize| [0, 4, 8].map(|c| view.clip[c + k]);
+        let (right, up, ahead) = (axis(0), axis(1), axis(3));
+        let through = |pixel: usize, [x, y]: [f32; 2]| {
+            let u = ((pixel % wide) as f32 + x) / wide as f32 * 2. - 1.;
+            let v = 1. - ((pixel / wide) as f32 + y) / high as f32 * 2.;
+            unit(
+                [0, 1, 2]
+                    .map(|k| right[k] * u / dot(right, right) + up[k] * v / dot(up, up) + ahead[k]),
+            )
+        };
+        // A pixel of a polished face that has, beside it and as far from the eye, a polished face that is turned otherwise; or one that has
+        // nothing but its own face around it.
+        let beside = |pixel: usize| -> Option<Option<usize>> {
+            let (far, across, part) = met[pixel]?;
+            if part >= POLISHED || drawn[1].who[pixel].is_none_or(|who| who[0] as usize != part) {
+                return None;
+            }
+            // (Not a pixel whose middle is on the line itself, within a tenth of a pixel: which of the two faces is drawn there is for
+            // whoever draws it to say.)
+            for at in [[0.4, 0.4], [0.6, 0.4], [0.4, 0.6], [0.6, 0.6]] {
+                let (_, across_, which) = world.ways.first(eye, through(pixel, at), 0.)?;
+                if which / 12 != part || dot(across, across_) < 0.99 {
+                    return None;
+                }
+            }
+            let (x, y) = ((pixel % wide) as i32, (pixel / wide) as i32);
+            let (mut other, mut alone) = (None, true);
+            for dy in -BESIDE..=BESIDE {
+                for dx in -BESIDE..=BESIDE {
+                    let (u, v) = (x + dx, y + dy);
+                    if u < 0 || v < 0 || u >= wide as i32 || v >= high as i32 {
+                        return None;
+                    }
+                    let there = v as usize * wide + u as usize;
+                    let Some((far_, across_, part_)) = met[there] else {
+                        alone = false;
+                        continue;
+                    };
+                    let level = (far_ - far).abs() < 0.05 * far;
+                    let same = dot(across, across_) > 0.99;
+                    if part_ < POLISHED && level && !same {
+                        let nearer = other.is_none_or(|(d, _)| dx * dx + dy * dy < d);
+                        if dot(across, across_) < 0.9 && nearer {
+                            other = Some((dx * dx + dy * dy, there));
+                        }
+                    }
+                    alone &= part_ < POLISHED && level && same;
+                }
+            }
+            match (other, alone) {
+                (Some((_, there)), _) => Some(Some(there)),
+                (None, true) => Some(None),
+                (None, false) => None,
+            }
+        };
+        // Through which place of each pixel the eye looks, frame after frame, in a picture that is told from many of them: the sixteen that
+        // the drawing goes around. A pixel at a line between two faces is of both, by as much as each has of it.
+        // (In a picture that is told from one frame, through its middle.)
+        let within: Vec<[f32; 2]> = (1..=if steady { 16 } else { 1 })
+            .map(|place| {
+                if !steady {
+                    return [0.5; 2];
+                }
+                let part = |base: u32| {
+                    let (mut left, mut share, mut sum) = (place, 1., 0.);
+                    while left > 0 {
+                        share /= base as f32;
+                        sum += share * (left % base) as f32;
+                        left /= base;
+                    }
+                    sum
+                };
+                [1. - part(2), 1. - part(3)]
+            })
+            .collect();
+        // What the eye should be shown along a way, as light: what a ray meets that leaves a polished face as a mirror would send the eye,
+        // lit as the reference of the light that goes on lights it, or what is beyond all things. Not said where that is the sun, or another
+        // polished face, or where the way meets nothing polished.
+        let mut dice = Dice(11);
+        let mut along = |way: P, many: usize| -> Option<[f32; 3]> {
+            let (far, across, which) = world.ways.first(eye, way, 0.)?;
+            if which / 12 >= POLISHED {
+                return None;
+            }
+            let back = [0, 1, 2].map(|k| way[k] - 2. * dot(way, across) * across[k]);
+            if dot(back, world.sun) > 0.99 {
+                return None;
+            }
+            let from = [0, 1, 2].map(|k| eye[k] + far * way[k] + 1e-3 * across[k]);
+            let light = match world.ways.first(from, back, 0.) {
+                None => world.beyond(back),
+                Some((_, _, which)) if which / 12 < POLISHED => return None,
+                Some((far, face, which)) => {
+                    let place = [0, 1, 2].map(|k| from[k] + far * back[k]);
+                    let straight = world.straight(place, face);
+                    let (around, _) = world.around(place, face, many, &mut dice);
+                    [0, 1, 2].map(|k| {
+                        world.colours[which][k] * (straight[k] + around[k]) / std::f32::consts::PI
+                    })
+                }
+            };
+            let grazing = (1. + dot(way, across)).max(0.).powi(5);
+            Some([0, 1, 2].map(|k| {
+                let colour = parts[0].3[k];
+                (light[k] * (colour + (1. - colour) * grazing)).min(1.)
+            }))
+        };
+        let off = |own: &Drawn, pixel: usize, light: [f32; 3]| {
+            (0..3)
+                .map(|k| (f32::from(own.colour[pixel][k]) - shown(light[k])).abs())
+                .fold(0., f32::max)
+        };
+        // (How many, how far off in all, how many close, how far off without reflections.)
+        let [mut inside, mut edge] = [(0usize, 0f32, 0usize, 0f32); 2];
+        // Of the light of the face beside it, how much more a pixel at the line shows than the share of it that this face has: where the two
+        // lights differ enough to tell.
+        let (mut leaks, mut most, mut over, mut told) = (0f32, 0f32, 0usize, 0usize);
+        for pixel in 0..wide * high {
+            let Some(other) = beside(pixel) else { continue };
+            let (x, y) = (pixel % wide, pixel / wide);
+            if other.is_none() && (x % 5 != 2 || y % 5 != 2) {
+                continue;
+            }
+            // All that the pixel is of, and what its middle alone is of.
+            let mut whole = Some([0.; 3]);
+            for at in &within {
+                whole = whole
+                    .zip(along(through(pixel, *at), 32))
+                    .map(|(sum, own)| [0, 1, 2].map(|k| sum[k] + own[k] / within.len() as f32));
+            }
+            let Some(light) = whole else { continue };
+            let sum = if other.is_some() {
+                &mut edge
+            } else {
+                &mut inside
+            };
+            let with = off(&drawn[1], pixel, light);
+            sum.0 += 1;
+            sum.1 += with;
+            sum.2 += usize::from(with <= 24.);
+            sum.3 += off(&drawn[0], pixel, light);
+            let Some(there) = other else { continue };
+            let (Some(own), Some(theirs)) = (
+                along(through(pixel, [0.5; 2]), 256),
+                along(through(there, [0.5; 2]), 256),
+            ) else {
+                continue;
+            };
+            let apart = [0, 1, 2].map(|k| theirs[k] - own[k]);
+            if dot(apart, apart).sqrt() < 0.1 {
+                continue;
+            }
+            let shows = [0, 1, 2].map(|k| linear(drawn[1].colour[pixel][k]) - light[k]);
+            let leak = dot(shows, apart) / dot(apart, apart);
+            leaks += leak;
+            most = most.max(leak);
+            over += usize::from(leak > 0.25);
+            told += 1;
+        }
+        for (name, (many, sum, close, without)) in [("inside a face", inside), ("at a line", edge)]
+        {
+            let many_ = many as f32;
+            println!(
+                "{told_from}, {name}: {many} pixels, {:.1} of 255 off on the average, {:.1} % within 24; without reflections {:.1}",
+                sum / many_,
+                100. * close as f32 / many_,
+                without / many_
+            );
+        }
+        println!(
+            "{told_from}, at a line, of the light of the other face: {:.3} too much on the average, {most:.2} at most, more than a quarter in {over} of {told} pixels",
+            leaks / told as f32
+        );
+        for (name, (many, sum, close, without)) in [("inside a face", inside), ("at a line", edge)]
+        {
+            let (many_, name) = (many as f32, format!("{told_from}, {name}"));
+            assert!(
+                many > 300,
+                "{name}: {many} pixels are too few to say anything"
+            );
+            assert!(sum / many_ <= 8., "{name}: {} of 255 off", sum / many_);
+            assert!(
+                close * 100 >= many * 95,
+                "{name}: {close} of {many} are close"
+            );
+            assert!(
+                without > 2. * sum,
+                "{name}: reflections make little difference"
+            );
+        }
+        assert!(
+            told > 300,
+            "{told_from}: {told} pixels are too few to say anything"
+        );
+        assert!(
+            leaks / told as f32 <= 0.05,
+            "{told_from}: {} of the other face",
+            leaks / told as f32
+        );
+        assert!(
+            over * 50 <= told,
+            "{told_from}: {over} of {told} pixels show the other face"
+        );
+    }
+}

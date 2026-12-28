@@ -29528,6 +29528,52 @@
    "fails": [
     "a_polished_floor_shows_what_stands_around_it"
    ]
+  },
+  {
+   "id": "reflection-of-the-face-beside-it",
+   "issue": 426,
+   "why": "A pixel takes what came back along the four ways around it by how far from the eye they began alone: at the line where two polished faces meet they began as far, and each face shows what the other one sends the eye to.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "return vec4<f32>(told.rgb, level * as_one_way(opened_out(textureLoad(glossy_way, c, 0).x), goes));",
+   "replace": "return vec4<f32>(told.rgb, level);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "where_two_polished_faces_meet_each_shows_its_own"
+   ],
+   "fails": [
+    "where_two_polished_faces_meet_each_shows_its_own"
+   ]
+  },
+  {
+   "id": "reflection-kept-from-the-face-beside-it",
+   "issue": 426,
+   "why": "What came back the frame before is kept for a block whatever way it came back along: a block on the line between two polished faces keeps what the other face showed.",
+   "file": "crates/clusters/gpu/glance.wgsl",
+   "find": " && as_one_way(opened_out(textureLoad(past_way, c, 0).x), goes) > AS_ONE) {",
+   "replace": ") {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "where_two_polished_faces_meet_each_shows_its_own"
+   ],
+   "fails": [
+    "where_two_polished_faces_meet_each_shows_its_own"
+   ]
   }
  ]
 }

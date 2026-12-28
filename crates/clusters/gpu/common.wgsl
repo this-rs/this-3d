@@ -406,6 +406,17 @@ fn turn_in_block() -> vec2<u32> {
 }
 // Rougher than this, what a surface sends the eye from around is blurred enough that what is known for a tile will do.
 const GLOSSY = 0.25;
+// How much what came back along one way stands for what comes back along another: all of it along the same way, half of it twelve degrees
+// from there, nothing to speak of beyond thirty. A face that is turned otherwise sends the eye elsewhere, however near it is, and
+// however far from the eye: where two faces meet, this is all that tells them apart.
+fn as_one_way(a: vec3<f32>, b: vec3<f32>) -> f32 {
+  let once = max(dot(a, b), 0.0);
+  let four = once * once * once * once;
+  let more = four * four * four * four;
+  return more * more;
+}
+// Less than this of it, and a way stands for nothing of another.
+const AS_ONE = 0.05;
 
 // Light as a screen is told of it.
 fn encoded(light: vec3<f32>) -> vec3<f32> {
