@@ -4,11 +4,15 @@ import {sunMapGLSL} from './sun-map.js';
 import * as THREE from 'three';
 import {barkGLSL} from './bough.js';
 import {shootModels} from './foliage.js';
+import {hang,spread} from './twigs.js';
 
 // One set of geometry per growth habit, never a mesh per leaf. Limit
 // the number of submitted branches independently of forest density.
 const budget=137000;
 const stride=16;
+// The CPU submits only shoots below the current budget cut. Leave some
+// distance for both sides of the handover before a shoot leaves the lot.
+const openAt=.80,flatAt=.98;
 export const scoreGLSL=/* glsl */`
   uniform vec3 shootLook;
   uniform float detailLimit;
@@ -22,8 +26,10 @@ export const scoreGLSL=/* glsl */`
     #endif
     float score=d2*(1.+18.*off*off)/max(.15,span);
     #ifdef NEAR
-      // What comes in its place is there already, and as flat.
-      return smoothstep(.93*detailLimit,.985*detailLimit,score);
+      // Alpha-to-coverage can share samples between both surfaces.
+      // Let the card fill in before the last needles disappear.
+      float t=smoothstep(${openAt}*detailLimit,${flatAt}*detailLimit,score);
+      return t*(2.-t);
     #else
       return min(1.,1.54*smoothstep(.72*detailLimit,detailLimit,score));
     #endif
@@ -46,8 +52,8 @@ const vertexShader=plantWindGLSL+/* glsl */`
     #ifdef GROWN
       // A shoot takes the place of its picture as flat as that is, and
       // unfolds as the eye comes near.
-      weight=1.;
       float unfold=foot.w;
+      weight=unfold*(2.-unfold);
     #else
       weight=foot.w;
       const float unfold=1.;
@@ -65,7 +71,12 @@ const vertexShader=plantWindGLSL+/* glsl */`
     n*=inversesqrt(max(dot(n,n),1e-14));
     vec3 side=width.xyz+n*twist*(position.y-.5);
     #ifdef GROWN
-      vec3 p=foot.xyz+axis.xyz*(position.y+axis.w)+side*position.x+n*length(axis.xyz)*position.z*unfold;
+      // The replacement card folds down on both sides of the rachis.
+      // Meet that crease as the needles recede into its filtered drawing.
+      float droop=kind<.5?${hang[0]}:kind<1.5?${hang[1]}:0.;
+      float depth=mix(-abs(position.x)*droop,position.z,unfold);
+      float breadth=kind<.5?${spread[0]}:kind<1.5?1.:${spread[2]};
+      vec3 p=foot.xyz+axis.xyz*(position.y+axis.w)+(side*position.x+n*length(axis.xyz)*depth)*breadth;
     #else
       vec3 p=foot.xyz+axis.xyz*position.y+side*position.x+n*axis.w*position.z;
       p.xz+=.12*length(axis.xyz)*position.y*position.y*gustLoad(foot.xz);
@@ -125,9 +136,9 @@ const fragmentShader=/* glsl */`
     #ifdef GROWN
       if(dot(n,eye)<0.)n=-n;
       // The same leaf as on the card, with its own place under the sun.
-      vec2 spots=throughTrees(ray+cameraPosition,.45,0.);
+      vec2 spots=throughTrees(ray+cameraPosition,.22,0.);
       vec3 seen=shown(leafShade(family,smoothstep(.40,.92,tissue),part.x<0.?1.:1.-smoothstep(.10,.18,tissue),base,n,eye,light,plantDay.w,
-        mix(.7*open,spots.x,spots.y),vec2(.7*open,open),wax));
+        mix(.7*open,spots.x,.82*spots.y),vec2(.7*open,open),wax));
       gl_FragColor=vec4(plantDay.rgb*seen,a);
       return;
     #endif
@@ -213,11 +224,12 @@ export function shootBatches(parent,sun,models=shootModels(),{grown=null}={}){
     limit.value=candidates?Math.max(.000001,threshold):0;
     for(const {mesh} of buckets)mesh.geometry.instanceCount=0;
     for(const {source,i,score,family} of active){
-      const blend=1-THREE.MathUtils.smoothstep(score,.72*threshold,threshold);
+      const blend=grown?1-THREE.MathUtils.smoothstep(score,openAt*threshold,flatAt*threshold):
+        1-THREE.MathUtils.smoothstep(score,.72*threshold,threshold);
       if(blend<.04||score>=threshold)continue;
       const bucket=buckets[family],k=bucket.mesh.geometry.instanceCount++*stride;
       const data=bucket.buffer.array;
-      const alpha=Math.fround(source[i+3]*Math.min(1,blend*1.54));
+      const alpha=Math.fround(source[i+3]*(grown?blend:Math.min(1,blend*1.54)));
       for(let j=0;j<stride;j++){
         const v=j===3?alpha:source[i+j];
         if(data[k+j]!==v){data[k+j]=v;bucket.changed=true;}

@@ -16,6 +16,9 @@ const centre=width/2,area=width*height;
 // than its middle, as steep as what stands there. A cut goes between
 // two leaves and not through one. And how far they hang from level.
 export const rise=[.72,.72,1.2],hang=[.30,.22,0];
+// Lateral growth around the shoot axis. The mesh, shadow and distant
+// picture use the same breadth without stretching the stem or its UVs.
+export const spread=[1.16,1,1.32];
 
 function draw(shapes){
   const data=new Uint8ClampedArray(3*area*4);
@@ -46,7 +49,7 @@ function draw(shapes){
       for(const [s,side] of nodes.reverse()){
         const angle=up-side*(.94+.2*(rand()-.5)),l=Math.min(8+.62*s,122)*(.76+.34*rand());
         model?.at(end-s);
-        model?.stem(centre,end-s,angle,l,1.2,.7);
+        // The bud builds its own stalk along the actual tilted axis.
         brush.shoot(centre,end-s,angle,l,rand()<.35,false);
       }
       years(104,false);

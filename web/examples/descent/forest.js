@@ -10,6 +10,7 @@ import {impostorGLSL,impostorReadGLSL,halves} from './impostor.js';
 import * as THREE from 'three';
 import {createFoliageLight} from '../../src/foliage-light.js';
 import {noise,radius,elevation} from './site.js';
+import {channel,crossing,halfWidth,occupied,paved} from './basin.js';
 import {climate,createPlacement,grade} from './placement.js';
 import {instanceWrites} from './meadow.js';
 import {createAerialForest} from './aerial-forest.js';
@@ -54,7 +55,9 @@ export function siteHabitat(seed,origin) {
   function grass(h,c=climate(h,.5)) {
     return grassEstablishment(h,thaw,c);
   }
-  return {seed,thaw,moisture,trees,grass,climate,warmth:growingSeason(z,0)};
+  const streets=y>0&&Math.hypot(radius*x+555,radius*z-355)<1500
+    ? (east,south)=>paved(radius*x+ex*east+sx*south,radius*z+ez*east+sz*south) : null;
+  return {seed,thaw,moisture,trees,grass,climate,streets,warmth:growingSeason(z,0)};
 }
 
 function map(pixels,size,format=THREE.RedFormat) {
@@ -396,6 +399,7 @@ export function bakeForest(height,sun,origin) {
     // Reject overlapping roots after sampling all traits, so a rejected
     // sapling does not perturb the rest of the seeded forest.
     if(lake){
+      if(occupied(u,v,point.sign))return;
       const i=Math.floor(u),j=Math.floor(v),key=i+j*1024;
       for(let m=i-1;m<=i+1;m++)for(let n=j-1;n<=j+1;n++){
         const neighbours=lakeRoots.get(m+n*1024);
@@ -455,6 +459,25 @@ export function bakeForest(height,sun,origin) {
       if(regen()>=margin*(.08+.91*patch)*(.29+.71*habitat.cover))continue;
       const size=.16+.72*patch+.12*regen();
       plant(point,y,wet,size,regen,regen,regen,true,habitat);
+    }
+  }
+  // Riparian recruits follow the damp, recently exposed bench. Test
+  // geography before projecting so the same clumps persist on both banks.
+  if(origin&&origin.basis[4]>0&&Math.hypot(radius*origin.basis[3]+555,radius*origin.basis[5]-355)<1400){
+    for(const side of [-1,1]){
+      const bank=sequence(489046+side);
+      for(let v=110;v<730;v+=3+6*bank()){
+        const distance=halfWidth(v)+2+5*bank();
+        const u=channel(v)+side*distance;
+        const wet=.74+.25*noise(u/24,v/35);
+        if(occupied(u,v,1)||Math.abs(v-crossing)<9||bank()>wet)continue;
+        const y=elevation(u,v);
+        if(y<.75||y>6)continue;
+        const p=mapSite.project(u,v),terrain=grade(p,y,2);
+        if(terrain.slope>.55)continue;
+        const habitat=niche(p,{y,trees:1,grass:1,wet},terrain);
+        if(bank()<.32+.68*habitat.cover)plant(p,y,wet,wet,bank,bank,bank,true,habitat);
+      }
     }
   }
   if(origin)mapSite.woods(5.6,900,84188,(point,random)=>{
@@ -552,7 +575,11 @@ export function createForest(height,sun,seed=0,origin,baked,library,{trees,impos
       const view=camera.matrixWorldInverse;
       function near(data,i){
         const h=data[i+3],p=bound.center.set(data[i],data[i+1]+.5*h,data[i+2]).applyMatrix4(view);
-        if(Math.abs(p.x)<reach+.5*h&&Math.abs(p.y)<reach+.6*h)timber.cast(data===packed?i:data,data,i);
+        if(Math.abs(p.x)>=reach+.5*h||Math.abs(p.y)>=reach+.6*h)return;
+        // A caster must lie on a ray from the receiver sphere towards
+        // the sun. Beyond its centre, count depth behind it as well.
+        const behind=Math.min(0,p.z+camera.far*.5);
+        timber.cast(data===packed?i:data,data,i,Math.hypot(p.x,p.y,behind),reach);
       }
       clip.multiplyMatrices(camera.projectionMatrix,view);
       frustum.setFromProjectionMatrix(clip);
@@ -584,7 +611,6 @@ export function createForest(height,sun,seed=0,origin,baked,library,{trees,impos
     }
     shoots.begin(camera);
     leaves.begin(camera);
-    timber.reached();
     // Keep roots in the transferred buffer. A single scratch sphere
     // replaces one Vector3, Sphere and subarray per loaded tree.
     function show(data,i,alpha) {
@@ -608,7 +634,7 @@ export function createForest(height,sun,seed=0,origin,baked,library,{trees,impos
       // A resident tree has a unique offset. Promoted distant trees
       // have separate persistent records and therefore a stable id too.
       const id=data===packed?i:data;
-      const stands=full>0&&timber.add(id,data,i,away,alpha*lodCoverage(full));
+      const stands=full>0&&timber.add(id,data,i,away,alpha*lodCoverage(full),camera?.position);
       if(camera&&d2<(.62*h+5)**2)timber.reach(id,data,i,camera.position,leaves);
       if(full<1||!stands)far.add(id,data,i,stands?alpha*lodCoverage(1-full):alpha);
     }

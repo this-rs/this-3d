@@ -1,0 +1,112 @@
+import test from 'node:test';
+import {equal,deepEqual,ok} from 'node:assert/strict';
+import {Vector3} from 'three';
+import {worldFrame} from '../examples/descent/world.js';
+import {createPlacement} from '../examples/descent/placement.js';
+import {radius} from '../examples/descent/site.js';
+import {channel,halfWidth,occupied} from '../examples/descent/basin.js';
+import {createWaterfront,waterfrontLots} from '../examples/descent/waterfront.js';
+import {createWalker} from '../examples/descent/walk.js';
+import {shadeBanks} from '../examples/descent/roof-shade.js';
+import {siteHabitat} from '../examples/descent/forest.js';
+
+const sun=new Vector3(.748,.36,-.567).normalize();
+const home=worldFrame(),u=-555,v=355;
+const {lat,lon}=home.location(u,radius-(u*u+v*v)/(4*radius),v);
+const town=worldFrame(lat,lon);
+
+test('the bridge approach stays clear of grass and roof shadows follow the light',()=>{
+  const {project}=createPlacement(town);
+  const {x,z}=project(channel(370)+25,370);
+  const habitat=siteHabitat(town.seed,town);
+  ok(habitat.streets(x,z));
+  ok(!habitat.streets(x,z+7));
+  const buildings=[{corners:[[-2,-2],[2,-2],[2,2],[-2,2]],height:6}];
+  for(const sign of [-1,1]){
+    const data=new Uint8Array(24*24).fill(255);
+    const shadow={width:24,height:24,data};
+    shadeBanks(shadow,buildings,new Vector3(sign,-1,0));
+    ok(data.every(x=>x===255));
+    shadeBanks(shadow,buildings,new Vector3(sign,1,0));
+    equal(data[12*24+12+5*sign],255);
+    ok(data[12*24+12-5*sign]<100);
+  }
+});
+
+// The circumscribed circles of adjoining homes overlap. Measure the
+// separation on each edge normal of the actual footprint polygons.
+function separation(a,b){
+  const axes=[a,b].flatMap(corners=>corners.slice(0,2).map(([x,z],i)=>{
+    const [u,v]=corners[i+1],length=Math.hypot(u-x,v-z);
+    return [(v-z)/length,(x-u)/length];
+  }));
+  return Math.max(...axes.map(([dx,dz])=>{
+    const dot=([x,z])=>x*dx+z*dz;
+    const left=a.map(dot),right=b.map(dot);
+    return Math.max(Math.min(...left)-Math.max(...right),Math.min(...right)-Math.max(...left));
+  }));
+}
+
+test('terraced homes share walls but never overlap and leave the channel open',()=>{
+  const lots=waterfrontLots();
+  deepEqual(waterfrontLots().map(p=>p.corners),lots.map(p=>p.corners));
+  for(const side of [-1,1])ok(lots.filter(p=>p.side===side).length>=10);
+  equal(waterfrontLots(()=>0).length,0);
+  equal(waterfrontLots(x=>1000+x).length,0);
+  ok(lots.filter(p=>p.annex).length>=6);
+  equal(new Set(lots.map(p=>p.longitudinal)).size,2);
+  const groups=new Set();
+  for(const lot of lots){
+    for(const [x,z] of lot.corners){
+      ok(occupied(x,z,1));
+      ok((x-channel(z))*lot.side>halfWidth(z)+2);
+      ok(home.height(x,z)>1);
+    }
+    for(const other of lots)if(other!==lot){
+      const gap=separation(lot.corners,other.corners);
+      ok(gap>=-1e-6);
+      if(gap<1e-6){
+        equal(lot.group,other.group);
+        groups.add(lot.group);
+      }
+    }
+  }
+  ok(groups.size>=4);
+});
+
+test('both landing charts share one town with solid houses and a clear viewpoint',t=>{
+  equal(createWaterfront(worldFrame(-48,-140),()=>{throw Error('distant probe');},sun),null);
+  for(const frame of [home,town]){
+    const layer=createWaterfront(frame,frame.height,sun);
+    t.after(()=>layer.dispose());
+    const {mesh,obstacles}=layer,{project}=createPlacement(frame);
+    equal(mesh.geometry.groups.length,0);
+    ok(mesh.geometry.index.count<60000); // 20k triangles, including small outbuildings
+    equal(layer.buildings.length,waterfrontLots().length);
+    for(const {corners,height,base} of layer.buildings){
+      ok(height>3&&height<10&&base>1);
+      ok(corners.length===4&&corners.flat().every(Number.isFinite));
+    }
+    for(const attribute of Object.values(mesh.geometry.attributes))ok(attribute.array.every(Number.isFinite));
+    const blocked=({x,z})=>obstacles.some(p=>Math.hypot(p.x-x,p.z-z)<p.radius+.25);
+    for(const lot of waterfrontLots())ok(blocked(project(lot.u,lot.v)));
+    ok(!blocked(project(u,v)));
+  }
+});
+
+test('the walker crosses the arched deck in either direction without stepping into the river',t=>{
+  const layer=createWaterfront(town,town.height,sun);
+  t.after(()=>layer.dispose());
+  const {x,z}=createPlacement(town).project(channel(370),370);
+  const height=(x,z)=>layer.deck(x,z)??town.height(x,z);
+  const normal=new Float32Array(3);
+  ok(town.height(x,z)<0&&layer.deck(x,z,normal)>3);
+  ok(normal[1]>.95);
+  equal(layer.deck(x,z+3),undefined);
+  const walk=createWalker(height,layer.obstacles);
+  for(const sign of [-1,1]){
+    const pose={x:x-26*sign,z,yaw:-sign*Math.PI/2};
+    for(let i=0;i<650;i++)walk(pose,{forward:1},.05);
+    ok((pose.x-x)*sign>25,JSON.stringify(pose));
+  }
+});

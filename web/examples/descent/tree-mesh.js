@@ -1,4 +1,4 @@
-import {scale,width,height,end,rise,hang} from './twigs.js';
+import {scale,width,height,end,rise,hang,spread} from './twigs.js';
 import * as THREE from 'three';
 
 // The trees that crates/flora has grown (its `pack` example writes
@@ -335,8 +335,8 @@ function* build(tree,{share,fold,least,round,smooth}){
       const k=b.count;
       for(const far of [0,1])for(const u of fold?[-1,0,1]:[-1,1]){
         const step=rise[family]*w*Math.abs(u)*(fold?1:.6);
-        const t=far?beyond?l+step:l+ahead:step,drop=-hang[family]*w*Math.abs(u);
-        b.vertex(foot,rank,dir.x*t+across.x*w*u+off.x*drop,dir.y*t+across.y*w*u+off.y*drop,dir.z*t+across.z*w*u+off.z*drop,
+        const t=far?beyond?l+step:l+ahead:step,radial=spread[family]*w*u,drop=-hang[family]*Math.abs(radial);
+        b.vertex(foot,rank,dir.x*t+across.x*radial+off.x*drop,dir.y*t+across.y*radial+off.y*drop,dir.z*t+across.z*radial+off.z*drop,
           0,.5+w*u*scale/width,(end-(beyond+l-t)*scale)/height,0,tree.spray,o+16);
       }
       if(fold)b.faces(k,k+1,k+3,k+1,k+4,k+3,k+1,k+2,k+4,k+2,k+5,k+4);

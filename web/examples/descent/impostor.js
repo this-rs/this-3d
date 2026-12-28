@@ -65,12 +65,20 @@ const measure=/* glsl */`
       shade=.45+1.1*texture(bark,vec2(look.x*16.,look.y)).a;
     }else{
       vec4 field=texture(foliar,vec3(look.xy,family));
-      if(field.a<.5)discard;
+      // Resolve thin needles over the sixteen supersamples of a picture
+      // texel. Both light layers must keep exactly the same fragments.
+      vec2 cell=mod(floor(gl_FragCoord.xy),4.);
+      float sampleAt=(mod(cell.x+cell.y,4.)*4.+cell.y+.5)/16.;
+      if(field.a<sampleAt)discard;
       normal=cross(dp,dq);
       normal*=inversesqrt(max(dot(normal,normal),1e-20));
-      thin=family==1.?1.:.45;
-      shade=.74+.52*field.b/field.a;
-      wood=1.-smoothstep(.10,.18,field.b/field.a);
+      float tissue=field.b/field.a;
+      wood=1.-smoothstep(.10,.18,tissue);
+      float young=smoothstep(.40,.92,tissue);
+      // The tree is lit again at display time with the mean leaf colour.
+      // Keep relative transmission and brightness of the growing tips.
+      thin=(family==1.?1.:mix(.43,.75,young*young))*(1.-wood);
+      shade=family==1.?.74+.52*tissue:mix(.75,1.52,young*young);
     }
     if(dot(normal,eye)<0.)normal=-normal;
     gl_FragColor=second<.5

@@ -1,9 +1,9 @@
 import {test} from 'node:test';
 import {deepEqual,equal,ok} from 'node:assert/strict';
-import {Group,PerspectiveCamera,Vector3} from 'three';
+import {Group,OrthographicCamera,PerspectiveCamera,Vector3} from 'three';
 import {bakeForest,barkRelief,createForest,crowns} from '../examples/descent/forest.js';
 import {tall} from '../examples/descent/ecology.js';
-import {buildTree,each,treeForm} from '../examples/descent/timber.js';
+import {buildTree,createTimber,each,treeForm,treeShape} from '../examples/descent/timber.js';
 import {createClearance} from '../examples/descent/clearance.js';
 import {places,sprayBytes} from '../examples/descent/tree-mesh.js';
 import {plantWindGLSL} from '../examples/descent/plant-light.js';
@@ -82,6 +82,140 @@ test('each level is a lighter tree with the same stem, sound indices and nothing
     }
     ok(last<26000,'a far tree costs '+last+' triangles');
   }
+});
+
+test('atlas and sites reuse packed vertices with independent GPU handles',t=>{
+  const atlas=treeShape(trees,0,1);
+  atlas.dispose();
+  const first=createTimber(trees,{sun}),next=createTimber(trees,{sun});
+  t.after(()=>next.dispose());
+  const a=first.samples[1].geometry,b=next.samples[1].geometry;
+  equal(a.index.array,atlas.index.array);
+  equal(a.index.array,b.index.array);
+  ok(a.index!==b.index&&a.index!==atlas.index);
+  for(const [name,source] of Object.entries(atlas.attributes)){
+    const x=a.attributes[name],y=b.attributes[name];
+    equal(x.array,source.array);
+    equal(x.array,y.array);
+    ok(x!==y&&x!==source);
+    equal(x.normalized,source.normalized);
+    equal(x.itemSize,source.itemSize);
+    if(source.isInterleavedBufferAttribute){
+      ok(x.data!==y.data&&x.data!==source.data);
+      equal(x.offset,source.offset);
+      equal(x.data.stride,source.data.stride);
+    }
+  }
+  equal(b.attributes.position.data,b.attributes.rank.data);
+  ok(a.attributes.root.array!==b.attributes.root.array);
+  first.dispose();
+  equal(treeShape(trees,0,1),atlas);
+});
+
+test('tree and shadow batches upload only changed records, including a temporarily hidden tail',t=>{
+  const timber=createTimber(trees,{sun});
+  t.after(()=>timber.dispose());
+  const roots=new Float32Array([1,2,3].flatMap(x=>[x,0,0,5,1,0,1,1,1,0,0,0,1,1,1,0]));
+  const [,tree,shade]=timber.samples;
+  const [day,cast]=[tree,shade].map(m=>m.geometry.attributes.root.data);
+  function draw(ids,opacity=1){
+    for(const id of ids){
+      timber.add(id,roots,16*id,20,id===1?opacity:1);
+      timber.cast(id,roots,16*id);
+    }
+    timber.finish();
+    timber.castEnd();
+  }
+  draw([0,1,2]);
+  const versions=[day.version,cast.version];
+  for(const buffer of [day,cast]){
+    deepEqual(buffer.updateRanges,[{start:0,count:48}]);
+    buffer.onUploadCallback();
+  }
+  draw([0,1,2]);
+  deepEqual([day.version,cast.version],versions);
+  draw([0,1,2],.37);
+  deepEqual(day.updateRanges,[{start:23,count:1}]);
+  equal(day.array[23],Math.fround(.37));
+  deepEqual(cast.updateRanges,[]);
+  day.onUploadCallback();
+  draw([0,2,1]);
+  draw([0]);
+  draw([0,2,1]);
+  for(const buffer of [day,cast]){
+    deepEqual(buffer.updateRanges,[{start:16,count:32}]);
+    deepEqual([buffer.array[0],buffer.array[16],buffer.array[32]],[1,3,2]);
+  }
+});
+
+test('sun casters outside all receiver rays drop out while the sunward and rim trees stay',t=>{
+  // Sun at positive Z. Both the corner and the deep tree would pass
+  // the old square test. A distant tree towards the sun must remain.
+  const positions=[[60,60,0],[0,0,-95],[0,0,95],[62,0,0],[0,0,-62]];
+  const packed=Float32Array.from(positions.flatMap(([x,y,z])=>[x,y-2.5,z,5,1,0,1,1,1,0,0,0,1,1,1,0]));
+  const forest=createForest(null,sun,0,null,{
+    packed,runs:[packed.length],boxes:[-5,-5,-100,70,70,100],
+    obstacles:new Float32Array(positions.length*3),shade:new Uint8Array(1024**2),
+  },undefined,grown);
+  t.after(()=>forest.dispose());
+  const camera=new OrthographicCamera(-64,64,64,-64,0,380);
+  camera.position.z=190;
+  camera.updateMatrixWorld();
+  forest.cast(camera,64);
+  const g=forest.timber.samples[2].geometry,{root}=g.attributes;
+  deepEqual(Array.from({length:g.instanceCount},(_,i)=>[root.getX(i),root.getY(i)+2.5,root.getZ(i)]),positions.slice(2));
+});
+
+test('draw ranges omit only sprays already collapsed by the shader, even on a shared shadow mesh',t=>{
+  const timber=createTimber(trees,{sun});
+  t.after(()=>timber.dispose());
+  const roots=Float32Array.from([0,24].flatMap(z=>[0,0,z,5,1,0,1,1,1,0,0,0,1,1,1,0]));
+  const eye=new Vector3(0,2.5,80);
+  const draw=()=>{
+    for(const i of [0,16]){
+      timber.add(i,roots,i,60,1,eye);
+      timber.cast(i,roots,i);
+    }
+    timber.finish();
+    timber.castEnd();
+  };
+  draw();
+  const day=timber.group.children.find(m=>m.visible).geometry,shade=timber.samples[2].geometry;
+  equal(day.index,shade.index);
+  function verify(g,kept){
+    const {rank,local}=g.attributes;
+    ok(g.drawRange.count<g.index.count);
+    equal(g.drawRange.count%3,0);
+    for(let i=g.drawRange.count;i<g.index.count;i++){
+      const vertex=g.index.array[i];
+      ok(rank.getX(vertex)>=kept&&local.getW(vertex)===0);
+    }
+  }
+  verify(shade,.39);
+  verify(day,26/56);
+  eye.z=40;
+  draw();
+  equal(day.drawRange.count,day.index.count);
+  verify(shade,.39);
+});
+
+test('near shoots match a full distance scan in drawing order across cell boundaries',t=>{
+  const timber=createTimber(trees,{sun});
+  t.after(()=>timber.dispose());
+  const root=Float32Array.of(-3,2,1,14,1,0,1,1,1,0,0,2,1,1,1,0);
+  const tree=trees[treeForm(1,14,0)],scale=14/tree.height,span=Math.fround(scale*.5);
+  const score=(eye,x,y,z,size)=>((x-eye.x)**2+(y-eye.y)**2+(z-eye.z)**2)/Math.max(.15,size);
+  const points=Array.from({length:tree.sprays},(_,i)=>
+    at(tree,i).map((v,j)=>Math.fround(root[j]+scale*v)));
+  let selected=0;
+  for(let n=0;n<36;n++){
+    const eye=new Vector3(-3+2*Math.cos(n),n*.5,1+2*Math.sin(n));
+    const actual=[];
+    timber.reach(0,root,0,eye,{score,collect:(source,i)=>actual.push([source[i],source[i+1],source[i+2]])});
+    deepEqual(actual,points.filter(p=>score(eye,...p,span)<9));
+    selected+=actual.length;
+  }
+  ok(selected>0);
 });
 
 test('the tree that stands somewhere follows from its height first, and from chance only then',()=>{

@@ -34,12 +34,13 @@ import {sunMask} from './sun.js';
 import {createForest,barkRelief} from './forest.js';
 import {createGrove} from './grove.js';
 import {createTreeline} from './treeline.js';
+import {createWaterfront} from './waterfront.js';
+import {shadeBanks} from './roof-shade.js';
 import {snowTexels,groundLayers,mineralTexels,mineralLayers} from './material-array.js';
 import {loadScans} from './scans.js';
-import {loadTrees} from './timber.js';
+import {loadTrees,treeShape} from './timber.js';
 import {createSunMap} from './sun-map.js';
 import {createImpostors} from './impostor.js';
-import {buildTree} from './timber.js';
 import {chartSize,spans,terrainJob} from './geography.js';
 import {foliageAtlas} from './foliage.js';
 import {twigAtlas} from './twigs.js';
@@ -463,7 +464,7 @@ export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,tr
   const bark=shared.library.atlas=barkRelief();
   // The pictures of the trees are taken once, whatever the site and hour.
   const shapes=[];
-  shared.impostors=await createImpostors(renderer,trees,form=>shapes[form]??=buildTree(trees[form],1),{foliar,bark},
+  shared.impostors=await createImpostors(renderer,trees,form=>shapes[form]??=treeShape(trees,form,1),{foliar,bark},
     ()=>new Promise(resolve=>setTimeout(resolve,0)));
   for(const shape of shapes)shape.dispose();
   canvas.addEventListener('webglcontextrestored',shared.impostors.restore);
@@ -519,7 +520,8 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   const column=t=>precipitationAt(shared.columns,origin.basis,0,0,landing,t);
   const receiver=trackSet.receiver??=surfaceWater(column);
   const flow=trackSet.flow??=createRunoffMap(tread.height,column,tread.relief);
-  const groundAt=(x,z,normal)=>tread.height(x,z,normal)-tracks.depthAt(x,z);
+  let district;
+  const groundAt=(x,z,normal)=>district?.deck(x,z,normal)??(tread.height(x,z,normal)-tracks.depthAt(x,z));
   // Determine contact against the unloaded top of the material.
   // Comparing a planted boot to the bottom of its own new depression
   // would release the foot mid-stance and double-count its push-off.
@@ -540,9 +542,18 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   light.uniforms.dayObscuration=dayObscuration;
   const {lightMap,axis,dayCenter,dayExposure}=light.uniforms;
   const treeLight={map:lightMap.value,axis:axis.value,dayCenter,dayExposure,dayObscuration,showers,showerBase,showerStrength,clearance:eyeClearance};
+  district=createWaterfront(origin,tread.height,sun,treeLight);
+  const walkHeight=district?(x,z,n)=>district.deck(x,z,n)??tread.height(x,z,n):tread.height;
   await yieldFrame();
   const sunMap=createSunMap(sun,renderer);
   const forest=createForest(rootHeight,sun,seed,origin,prepared?.forest,library,{trees:shared.trees,impostors:shared.impostors},sunMap,treeLight);
+  if(district){
+    shadeBanks(forest.shadow.image,district.buildings,sun);
+    Object.assign(district.mesh.material.uniforms,sunMap.uniforms);
+    const depth=new THREE.MeshDepthMaterial({side:THREE.DoubleSide,colorWrite:false});
+    sunMap.scene.add(new THREE.Mesh(district.mesh.geometry,depth));
+    district.mesh.material.addEventListener('dispose',()=>depth.dispose());
+  }
   // The regional seed is derived from the landing point in planetary
   // space. Fine sediment, scree and short waves should not restart with
   // the same arrangement at each new landing.
@@ -683,6 +694,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   let submerged;
   scene.add(underside);
   scene.add(sky,grove.group,forest.mesh,forest.timber.group,treeline.mesh,storms.group);
+  if(district)scene.add(district.mesh);
   scene.traverse(object=>{
     const uniforms=object.material?.uniforms;
     if(uniforms?.plantWind)uniforms.plantWind=storms.wind;
@@ -691,7 +703,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   const lightPlants=plantWeather(scene);
   const planet=terrain(scene,uniforms,camera,data,tread,shared.stencil,tiles);
 
-  const obstacles=[...grove.obstacles,...forest.obstacles];
+  const obstacles=[...grove.obstacles,...forest.obstacles,...(district?.obstacles??[])];
   obstacles.nearby=treeline.nearby;
   await yieldFrame();
   const avatar=createAvatar({height:groundAt,sun,light,wardrobe:shared.wardrobe});
@@ -761,6 +773,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   observe(forest.shoots.sample.material,'rameaux');
   observe(forest.leaves.sample.material,'feuilles des arbres');
   observe(treeline.mesh.material,'lisière');
+  if(district)observe(district.mesh.material,'bourg');
   observe(caustics.rays.material,'caustiques');
   observe(froth.mesh.material,'bulles');
   observe(flakes.mesh.material,'précipitations');
@@ -911,6 +924,10 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     before=320;
     shader('lisière',treeline.mesh);
     shader('lisière réfléchie',treeline.mesh,null,mirror);
+    if(district){
+      shader('bourg',district.mesh);
+      shader('bourg réfléchi',district.mesh,null,mirror);
+    }
     for(const item of habitat.group.children)shader('habitat',item);
     // Predict only the landing material. The live solver and the tile
     // bounds still select the actual materials on every frame.
@@ -1281,6 +1298,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
         buoyancy:state.buoyancy,displacedVolume:state.displacedVolume,velocity:state.velocity,
         pitchBody:state.pitch,roll:state.roll,base,...lod,spacing:tile.z?grid.minStep:lod.spacing});
       strikes.mesh.visible=flakes.mesh.visible=habitat.group.visible=false;
+      if(district)district.mesh.visible=!under&&clearance<4500;
       if(under) {
         trace.pass='immersion';
         visiblePose=reflectionPose=undefined;
@@ -1522,6 +1540,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     treeline.mesh.geometry.dispose();
     treeline.mesh.material.dispose();
     treeline.shadow.dispose();
+    district?.dispose();
     releaseGpu();
     forgetSharedGpu();
   }
@@ -1566,7 +1585,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   shared.refs++;
   // Feet follow compression. The walker tests the underlying grade
   // so an 8 cm heel hollow is never mistaken for a cliff.
-  return {canvas,context,gpuState,waiting,draw,saveGround,simulate,resize,groundAt,walkHeight:tread.height,basin:flow.basin,tracks,inspectWater,obstacles,contact,pick,origin,solar:solar.slice(),camera,hdr,travel,spawn,dispose(){
+  return {canvas,context,gpuState,waiting,draw,saveGround,simulate,resize,groundAt,walkHeight,basin:flow.basin,tracks,inspectWater,obstacles,contact,pick,origin,solar:solar.slice(),camera,hdr,travel,spawn,dispose(){
     if(disposed)return;
     disposed=true;
     preparation?.stop();
@@ -1581,6 +1600,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     }
     canvas.removeEventListener('webglcontextlost',forgetGpu);
     treeline.dispose();
+    district?.dispose();
     releaseGpu();
     release();
   }};

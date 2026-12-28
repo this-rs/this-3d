@@ -51,4 +51,6 @@ test('mip averages preserve open gaps, normal variation and both ages of foliage
   }
   const [broad,willow,spruce,beech,pine]=coverage;
   ok(broad>willow&&spruce>pine&&beech>pine);
+  // Distant stems must retain enough needles after filtering the atlas.
+  ok(spruce>.35&&pine>.15);
 });

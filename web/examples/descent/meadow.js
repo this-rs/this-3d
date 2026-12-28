@@ -517,6 +517,7 @@ function patches(height,shade,sun,forestShadow,broad,seed,ground,habitat,crownCe
       // Draw the same four traits even for a rejected root. Changing
       // one species or a shadow must not shift the next plant's seed.
       const r=random(),form=random(),rise=random(),hue=random();
+      if(habitat?.streets?.(x,z))continue;
       const grade=Math.sqrt(dx*dx+dz*dz);
       if(!Number.isFinite(grade)||!Number.isFinite(root)||root<.28||!(ny>0))continue;
       const slope=mapped?Math.sqrt(horizontal)/ny:grade;

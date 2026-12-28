@@ -15,6 +15,8 @@ for(const [id,title] of [
   tours.set('#mesure-'+id,{scene:'#'+id,phases:[title],duration:10});
 }
 tours.set('#mesure-ilot',{scene:'#ilot',phases:['Îlot'],duration:10,hour:12,epoch:horizonEpoch,day:80});
+tours.set('#mesure-bois',{scene:'#epicea',phases:['Zoom · Épicéa'],duration:10,zoom:-.222});
+tours.set('#mesure-bourg',{scene:'#bourg',phases:['Zoom · Bourg et rivière'],duration:10,zoom:.06});
 // Hold the cloud source fixed for a reproducible flux. Particles, lake
 // impacts and the walker still advance on the real surface clock.
 tours.set('#mesure-pluie',{scene:'#sentier',phases:['Pluie'],duration:10,hour:12,epoch:96360,day:80});
@@ -34,13 +36,22 @@ export function gpuTour(view,route=standard){
     return 0;
   };
   if(route.scene){
-    const {x,z,yaw,pitch,third,heading,detail,wetsuit}=sceneStart(route.scene,view);
+    const {x,z,yaw,pitch,third,heading,detail,wetsuit,progress}=sceneStart(route.scene,view);
     return t=>{
       // Two identical five-second sweeps centred on the player's saved
       // pose. Keep animation live, weather frozen and the walker still.
       const time=Math.min(t,route.duration),angle=2*Math.PI*(time%5)/5,sweep=Math.sin(angle);
       const look={x,z,yaw:yaw+.14*sweep,pitch:pitch+.04*Math.sin(2*angle),
         observer:'human',time,weatherTime:route.epoch??0,fallTime:time};
+      if(route.zoom){
+        const delta=route.zoom*(1-Math.cos(angle))*.5;
+        const p=progress+delta;
+        look.yaw=yaw;
+        look.pitch=pitch+(route.scene==='#epicea'?3.2:-2)*delta;
+        if(view.waiting(p,p,look))return;
+        view.draw(p,look);
+        return 0;
+      }
       // Prepare both the hiker and the reflection before the first
       // measured draw. Zoom the camera without turning the hiker.
       if(third)Object.assign(look,{thirdPerson:true,heading,wetsuit,elapsed:time,

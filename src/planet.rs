@@ -186,7 +186,43 @@ pub fn elevation<M: Math>(x: f64, z: f64) -> f64 {
     if r >= 1350.0 {
         return valley;
     }
-    mix(shore(x, z, r), valley, smooth((r - 280.0) / 1070.0))
+    floodplain(
+        x,
+        z,
+        mix(shore(x, z, r), valley, smooth((r - 280.0) / 1070.0)),
+    )
+}
+
+// Western reach joining the two arms of the lake. Keep the order of the
+// binary64 operations in web/presentation/alluvial-valley.js.
+fn floodplain(x: f64, z: f64, base: f64) -> f64 {
+    if x <= -790.0 || x >= -314.0 || z <= -40.0 || z >= 910.0 {
+        return base;
+    }
+    let axis = -552.0
+        + 47.0 * noise(z / 149.0, 12.41)
+        + 18.0 * noise(z / 67.0, -18.63)
+        + 5.0 * noise(z / 31.0, 5.47);
+    let width = 12.0
+        + 5.0 * noise(z / 75.0, 2.1)
+        + 2.0 * noise(z / 19.0, -6.8)
+        + 7.0 * smooth((186.0 - z) / 160.0);
+    let dx = x - axis;
+    let distance = dx.abs() - width;
+    if distance >= 134.0 {
+        return base;
+    }
+    let weight = smooth((z + 40.0) / 142.0) * smooth((910.0 - z) / 170.0);
+    let bench = 2.3 + 0.0028 * z + 1.15 * noise(z / 85.0, dx / 78.0);
+    let bed = -2.7 + 0.0019 * z + 0.25 * noise(x / 6.0, z / 9.0);
+    let gravel = 0.24 * noise(x / 5.0, z / 6.0) + 0.065 * noise(x * 0.87, z * 0.89);
+    let surface = mix(bed, bench, smooth((distance + 9.0) / 21.0)) + gravel;
+    let toe = 48.0 + 9.0 * noise(z / 86.0, x / 125.0);
+    mix(
+        base,
+        surface,
+        weight * (1.0 - smooth((distance - toe) / (134.0 - toe))),
+    )
 }
 
 fn grain(x: f64, z: f64) -> f64 {

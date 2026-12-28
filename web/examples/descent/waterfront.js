@@ -1,0 +1,361 @@
+import * as THREE from 'three';
+import {daylightGLSL} from '../../src/daylight.js';
+import {treeAirGLSL,treeAirUniforms} from './landscape-light.js';
+import {channel,crossing,lane,laneStart,laneRadius,occupied} from './basin.js';
+import {sunMapGLSL} from './sun-map.js';
+import {createPlacement,randomStream,chartHeight} from './placement.js';
+import {radius,noise} from './site.js';
+
+const span=24,half=1.8;
+const terraces=[
+  // Bank, centre along the river, dwellings, frontage setback, party walls.
+  [-1,252,3,7,false],[-1,300,4,10,true],[-1,346,3,8,true],
+  [-1,395,4,8,false],[-1,449,3,11,true],
+  [1,261,4,9,true],[1,311,3,6,false],[1,349,3,10,true],
+  [1,398,5,9,true],[1,455,3,9,false],
+  // Inward-facing rows, with breaks to reach the water.
+  [-1,274,2,-7,false],[-1,335,3,-7,true],[-1,397,2,-8,true],
+  [1,295,2,-7,true],[1,339,3,-7,false],[1,413,3,-7,true],
+];
+const plaster=[0xd5b98b,0xc58254,0xe2d5b9,0xadc2bb,0xb58461,0xe1bb78];
+const tiles=[0x893e2d,0x545552,0x9a533a,0x693c32,0x465059];
+const oak=0x594032,stone=0x766c60,cream=0xeeddb8;
+
+// The lots belong to the river chart. Test the actual four corners,
+// including the rotation at each bend, before fitting the foundations
+// to the triangles of a particular landing.
+export function waterfrontLots(height=chartHeight){
+  const lots=[];
+  function place(group,side,face,u,v,angle,w,d,rand,annex=false){
+    const c=Math.cos(angle),s=Math.sin(angle);
+    const point=(x,z)=>[u+x*s+face*z*c,v+x*c-face*z*s];
+    const corners=[[-w,-d],[w,-d],[w,d],[-w,d]].map(([x,z])=>point(x,z));
+    const floors=annex?1:rand()<.52?2:1,wall=annex?oak:plaster[Math.floor(rand()*plaster.length)];
+    const roof=tiles[Math.floor(rand()*tiles.length)],rise=annex?1.1:1.75+1.35*rand();
+    const eave=annex?2.3:2.85*floors+.44*rand();
+    const longitudinal=annex||rand()<.45;
+    if(corners.some(([a,b])=>!occupied(a,b,1)||Math.abs(a-lane(b,side))<1.88||
+        Math.abs(b-crossing)<4||Math.hypot(a+555,b-355)<3))return;
+    // Test oriented rectangles on the four separating axes. A pair
+    // of party walls may touch, but rotated eaves need a clear gap.
+    for(const other of lots){
+      const dx=other.u-u,dz=other.v-v;
+      if(Math.hypot(dx,dz)>16)continue;
+      const margin=group===other.group&&!annex&&!other.annex?-.001:1.05;
+      const a=Math.abs(Math.cos(angle-other.angle)),b=Math.abs(Math.sin(angle-other.angle));
+      if(Math.abs(dx*s+dz*c)<w+other.w*a+other.d*b+margin&&
+         Math.abs(dx*c-dz*s)<d+other.d*a+other.w*b+margin&&
+         Math.abs(dx*Math.sin(other.angle)+dz*Math.cos(other.angle))<other.w+w*a+d*b+margin&&
+         Math.abs(dx*Math.cos(other.angle)-dz*Math.sin(other.angle))<other.d+d*a+w*b+margin)return;
+    }
+    const levels=corners.map(([a,b])=>height(a,b));
+    const low=Math.min(...levels),high=Math.max(...levels);
+    if(!(low>1&&high-low<.95))return;
+    lots.push({u,v,w,d,side,face,point,corners,floors,wall,roof,rise,eave,angle,
+      height:eave+rise+.17,annex,group,longitudinal});
+  }
+  terraces.forEach(([side,centre,count,setback,joined],group)=>{
+    const rand=randomStream(13721+group*3571);
+    const face=Math.sign(setback)*side;
+    const bearing=Math.atan((lane(centre+9,side)-lane(centre-9,side))/18);
+    const widths=Array.from({length:count},()=>2.95+1.52*rand());
+    const gap=joined?0:3.1;
+    let offset=-widths.reduce((sum,w)=>sum+w,0)-gap*(count-1)/2;
+    for(const w of widths){
+      offset+=w;
+      const angle=bearing+(joined?0:.46*(rand()-.5));
+      const retreat=(joined?1.6:4)*(rand()-.5);
+      const v=centre+offset*Math.cos(bearing)-side*retreat*Math.sin(bearing);
+      const edge=joined?lane(centre,side)+offset*Math.sin(bearing):lane(v,side);
+      const u=edge+side*(setback+retreat*Math.cos(bearing));
+      place(group,side,face,u,v,angle,w,3+1.85*rand(),rand);
+      offset+=w+gap;
+    }
+  });
+  // Small outbuildings fill only the remaining spaces behind the row.
+  const rand=randomStream(8731);
+  for(const home of lots.slice()){
+    if(home.face!==home.side||rand()<.38)continue;
+    const [u,v]=home.point(home.w*(rand()-.5),home.d+3.8);
+    place(home.group,home.side,home.face,u,v,home.angle+.35*(rand()-.5),1.85+rand(),1.72,rand,true);
+  }
+  return lots;
+}
+
+const vertexShader=treeAirGLSL+/* glsl */`
+attribute vec4 pigment;
+varying vec3 finish;
+varying vec3 site,face,dye,air,scatter;
+void main(){
+  site=position;
+  face=normal;
+  dye=pigment.rgb;
+  vec3 along=abs(normal.y)>.999 ? vec3(1.,0.,0.) : normalize(cross(normal,vec3(0.,1.,0.)));
+  finish=vec3(dot(position,along),dot(position,cross(along,normal)),pigment.a);
+  vec3 ray=position-cameraPosition;
+  float d=max(.001,length(ray));
+  landscapeTransport(ray/d,d,air,scatter);
+  gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);
+}`;
+const fragmentShader=daylightGLSL+sunMapGLSL+/* glsl */`
+varying vec3 finish;
+varying vec3 site,face,dye,air,scatter;
+// Fade the joints to their mean before the pattern reaches a pixel.
+// Courses run along the eaves on both pitched sides of each house.
+float finishLight(vec3 surface){
+  vec2 stepSize=fwidth(surface.xy);
+  if(surface.z<.5)return 1.;
+  if(surface.z>3.5){
+    float p=site.x*5.,blur=5.*fwidth(site.x);
+    float edge=abs(fract(p+.5)-.5);
+    float joint=1.-smoothstep(.01,.04+blur,edge);
+    float grain=sin(146.*site.x+2.1*sin(site.z*3.+p));
+    return .90+(1.-smoothstep(.18,.85,blur))*(.11*cos(floor(p)*41.)-.56*joint)
+      +.06*grain*(1.-smoothstep(.02,.09,blur));
+  }
+  vec2 pitch=surface.z<1.5?vec2(.24,.32):vec2(.58,.21);
+  vec2 size=stepSize/pitch;
+  float weight=1.-smoothstep(.19,.8,max(size.x,size.y));
+  if(weight<=0.)return 1.;
+  vec2 p=surface.xy/pitch;
+  p.x+=.5*mod(floor(p.y),2.);
+  vec2 edge=abs(fract(p+.5)-.5);
+  vec2 seam=1.-smoothstep(vec2(.01),.055+size,edge);
+  float tile=.05*cos(dot(floor(p),vec2(178.3,96.1)));
+  float pattern=surface.z<1.5?tile-.28*seam.y-.18*seam.x:
+               surface.z<2.5?-.15*seam.y:tile-.16*max(seam.y,seam.x);
+  return 1.+weight*pattern;
+}
+void main(){
+  vec3 n=normalize(face)*(gl_FrontFacing?1.:-1.);
+  vec3 view=normalize(cameraPosition-site);
+  vec3 vis=dayVisibility(site.xz);
+  vec2 shade=throughTrees(site+.065*n,.06,.085);
+  vis.r*=mix(1.,shade.x,shade.y);
+  vec3 radiance=daySurface(dye*finishLight(finish),n,view,.76,vis)*air+scatter;
+  gl_FragColor=vec4(cameraPosition.y<0.?radiance:dayDisplay(radiance),1.);
+}`;
+
+// A single mesh for the two quays, houses and crossing. Flat normals
+// keep the gables sharp and let both sides of the eaves catch light.
+export function createWaterfront(origin,groundAt,sun,treeLight){
+  const [,,,X,Y,Z]=origin.basis;
+  if(Y<=0||Math.hypot(radius*X+575,radius*Z-355)>1800)return null;
+  const {project}=createPlacement(origin),obstacles=[],buildings=[];
+  const positions=[],colours=[],indices=[],colour=new THREE.Color();
+  function panel(tint,...points){
+    const i=positions.length/3;
+    colour.setHex(tint);
+    const finish=tiles.includes(tint)?1:plaster.includes(tint)?2:tint===stone?3:tint===0x896348?4:0;
+    for(const point of points){
+      positions.push(...point);
+      const gain=point.gain??1;
+      colours.push(colour.r*gain,colour.g*gain,colour.b*gain,finish);
+    }
+    indices.push(i,i+1,i+2);
+    if(points.length===4)indices.push(i,i+2,i+3);
+  }
+  function block(p,tint,l,r,b,t,f,h){
+    const a=p(l,b,f),c=p(r,b,f),d=p(r,b,h),e=p(l,b,h);
+    const A=p(l,t,f),C=p(r,t,f),D=p(r,t,h),E=p(l,t,h);
+    panel(tint,a,c,C,A);panel(tint,c,d,D,C);panel(tint,d,e,E,D);panel(tint,e,a,A,E);
+    panel(tint,A,C,D,E);
+  }
+  function ground(u,v,lift=0){
+    const {x,z}=project(u,v);
+    return [x,groundAt(x,z)+lift,z];
+  }
+  // Gravel follows the ground across each lane. Widen it into a
+  // forecourt at the crossing and let grass reclaim the ends of the lane.
+  function path(section,start,end,width,lift){
+    let last;
+    for(let i=start;i<=end;i++){
+      const radius=width(i),row=[-1,-.72,0,.72,1].map(x=>{
+        const offset=x*radius*(1+.14*noise(i*.61,3*x));
+        const [u,v]=section(i,offset);
+        const point=ground(u,v,lift-.036*Math.abs(x));
+        point.gain=1+.36*noise(u*.78,v*.74);
+        return point;
+      });
+      if(last)for(let k=0;k<4;k++){
+        const verge=k===0||k===3;
+        const tint=verge?0x554f38:0x746952;
+        panel(tint,last[k],last[k+1],row[k+1],row[k]);
+      }
+      last=row;
+    }
+  }
+  for(const side of [-1,1]){
+    const start=laneStart(side);
+    path((v,x)=>[lane(v,side)+x,v],start,start+266,v=>laneRadius(v,side),.089);
+    const reach=side*(lane(crossing,side)-channel(crossing));
+    path((i,z)=>[channel(crossing)+side*(span+i*(reach-span)/16),crossing+z+.5*Math.sin(Math.PI*i/16)],
+      0,16,i=>1.73+.004*i*i,.116);
+  }
+  function garden(point,w,d){
+    // Low walls enclose three sides of the rear garden. Build from
+    // short stepped courses so each end remains planted on the slope.
+    function wall(ax,az,bx,bz){
+      const steps=Math.ceil(Math.hypot(ax-bx,az-bz)/1.4);
+      const x=(bx-ax)/steps,z=(bz-az)/steps;
+      const scale=.17/Math.hypot(x,z);
+      for(let i=0;i<steps;i++){
+        const at=(t,o)=>point(ax+x*(i+t)-o*z*scale,az+z*(i+t)+o*x*scale);
+        const [px,y,pz]=ground(...at(.5,0));
+        const p=(a,b,c)=>{
+          const {x,z}=project(...at(a,c));
+          return [x,y+b,z];
+        };
+        block(p,stone,0,1,-.35,.69,-1,1);
+        block(p,0x998e77,0,1,.69,.79,-1.16,1.16);
+        obstacles.push({x:px,z:pz,radius:.52});
+      }
+    }
+    const edge=w+.35;
+    for(const s of [-edge,edge])wall(s,d,s,d+5);
+    wall(-edge,d+5,-1,d+5);
+    wall(1,d+5,edge,d+5);
+  }
+  const lots=waterfrontLots();
+  for(const {point,corners,w,d,floors,wall,roof,rise,eave,height,annex,longitudinal,side:bank,group,u,v} of lots){
+    const bottom=corners.map(([u,v])=>ground(u,v)[1]);
+    const base=Math.max(...bottom)+.12;
+    if(!(Math.min(...bottom)>.4&&base-Math.min(...bottom)<1.6))continue;
+    const p=(a,y,b)=>{
+      const {x,z}=project(...point(a,b));
+      return [x,base+y,z];
+    };
+    const ridge=eave+rise;
+    buildings.push({corners:corners.map(([u,v])=>{
+      const {x,z}=project(u,v);
+      return [x,z];
+    }),base,height});
+    block(p,stone,-w,w,Math.min(...bottom)-base-.42,0,-d,d);
+    block(p,wall,-w,w,0,eave,-d,d);
+    if(!annex){
+      // A curved spur joins each threshold to the nearest point of
+      // the lane, with a broader patch of gravel at the junction.
+      const [x,z]=point(0,-d);
+      const length=Math.abs(x-lane(z,bank)),n=Math.ceil(length);
+      path((i,b)=>{
+        const t=i/n;
+        return [x+t*(lane(z,bank)-x),z+b+.36*Math.sin(Math.PI*t)];
+      },0,n,i=>.62+.54*(i/n)**2,.099);
+      if(!terraces[group][4]&&terraces[group][3]>0&&Math.abs(v-crossing)>15&&
+         !lots.some(other=>other.annex&&Math.hypot(other.u-u,other.v-v)<10))
+        garden(point,w,d);
+    }
+    const roofPoint=longitudinal?(x,y,z)=>p(z,y,x):p;
+    const breadth=longitudinal?d:w,depth=longitudinal?w:d;
+    const attached=terraces[group][4]&&!annex;
+    for(const side of [-1,1]){
+      const z=side*d;
+      const end=side*depth;
+      panel(wall,roofPoint(-breadth,eave,end),roofPoint(breadth,eave,end),roofPoint(0,ridge,end));
+      // Recessed blue panes with pale frames and timber lintels.
+      function front(tint,x,y,a,b,offset){
+        const q=z+side*offset;
+        panel(tint,p(x-a,y,q),p(x+a,y,q),p(x+a,y+b,q),p(x-a,y+b,q));
+      }
+      function windowAt(x,y){
+        front(cream,x,y,.72,1.39,.045);
+        for(const shift of [-.29,.29])front(0x243b46,x+shift,y+.12,.25,1.14,.074);
+        front(oak,x,y+1.39,.83,.14,.08);
+      }
+      if(annex){
+        front(0x362b22,0,-.12,1.41,2.2,.04);
+        front(0x816146,0,.05,.052,1.94,.075);
+      }else{
+        for(let j=0;j<floors;j++){
+          for(const s of [-1,1])windowAt(.62*s*w,.76+2.95*j);
+          if(j)windowAt(0,.76+2.95*j);
+          if(!attached)for(const b of [-.5*d,.5*d]){
+            const x=side*(w+.04),y=.82+2.95*j;
+            panel(0x283941,p(x,y,b-.62),p(x,y,b+.62),p(x,y+1.27,b+.62),p(x,y+1.27,b-.62));
+          }
+        }
+        if(!longitudinal)front(oak,0,eave+.36,.43,.69,.04);
+        front(cream,0,0,.78,2.38,.05);
+        front(0x48342a,0,0,.65,2.24,.08);
+        front(0x749094,0,1.25,.42,.71,.105);
+        if(side===-1)block(p,stone,-.96,.96,-.55,.025,-d-.48,-d-.01);
+      }
+      // A shared wall ends at the property's edge. Vary the ridge
+      // direction independently of the door's bearing.
+      const overhang=attached&&!longitudinal?0:.46;
+      const x=side*(breadth+overhang),y=eave-overhang*rise/breadth;
+      const f=depth+(attached&&longitudinal?0:.38),q=roofPoint;
+      panel(roof,q(0,ridge+.17,-f),q(0,ridge+.17,f),q(x,y+.17,f),q(x,y+.17,-f));
+      panel(oak,q(x,y,-f),q(x,y,f),q(x,y+.17,f),q(x,y+.17,-f));
+      panel(oak,q(0,ridge,-f),q(0,ridge,f),q(x,y,f),q(x,y,-f));
+      for(const b of [-f,f])panel(oak,q(0,ridge,b),q(0,ridge+.17,b),q(x,y+.17,b),q(x,y,b));
+    }
+    if(!annex){
+      block(p,stone,.83,1.53,eave,ridge+.59,.96,1.76);
+      block(p,oak,.73,1.63,ridge+.59,ridge+.78,.86,1.86);
+    }
+    // Discs overlap across the footprint, including the interior: a
+    // fresh landing inside a house must also find a safe spawn.
+    const nx=Math.ceil(w/1.26),nz=Math.ceil(d/1.26);
+    for(let i=0;i<nx;i++)for(let j=0;j<nz;j++){
+      const [x,,z]=p((2*i+1-nx)*w/nx,0,(2*j+1-nz)*d/nz);
+      obstacles.push({x,z,radius:Math.hypot(w/nx,d/nz)});
+    }
+  }
+
+  // The mesh and the walker use the same piecewise linear arch. Match
+  // both landings independently, even on an asymmetric floodplain.
+  const centre=project(channel(crossing),crossing);
+  const c=Math.cos(centre.turn),s=Math.sin(centre.turn);
+  const bridge=(u,y,v)=>[centre.x+c*u-s*v,y,centre.z+s*u+c*v];
+  function landing(u){
+    const [x,,z]=bridge(u,0,0);
+    return groundAt(x,z)+.07;
+  }
+  const left=landing(-span),right=landing(span);
+  const level=u=>left+(right-left)*(.5+u/(2*span))+1.68*(1-(u/span)**2);
+  function deck(x,z,normal){
+    const dx=x-centre.x,dz=z-centre.z,u=c*dx+s*dz;
+    if(Math.abs(u)>span||Math.abs(c*dz-s*dx)>half)return;
+    const i=Math.min(span-2,2*Math.floor(u/2)),y=level(i),slope=(level(i+2)-y)/2;
+    const top=y+slope*(u-i),edge=Math.max(0,Math.abs(u)-span+1);
+    // Even a seven-centimetre kerb stops sufficiently short steps.
+    // Blend to the live ground at the approach, including across its width.
+    const floor=edge?groundAt(x,z,normal):top;
+    if(normal){
+      const blend=edge&&normal[1]>0?edge:0;
+      const nx=-c*slope*(1-blend)+(blend?blend*normal[0]:0);
+      const ny=1-blend+(blend?blend*normal[1]:0);
+      const nz=-s*slope*(1-blend)+(blend?blend*normal[2]:0);
+      const k=1/Math.hypot(nx,ny,nz);
+      normal[0]=nx*k;normal[1]=ny*k;normal[2]=nz*k;
+    }
+    return top+edge*(floor-top);
+  }
+  for(let u=-span;u<span;u+=2){
+    const a=level(u),b=level(u+2);
+    const p=(x,y,z)=>bridge(x,y+a+(b-a)*(x-u)/2,z);
+    block(p,0x896348,u,u+2,-.31,0,-half,half);
+    panel(oak,p(u,-.31,-half),p(u,-.31,half),p(u+2,-.31,half),p(u+2,-.31,-half));
+    for(const z of [-half+.1,half-.1]){
+      block(p,oak,u,u+2,.98,1.12,z-.08,z+.08);
+      block(p,oak,u,u+2,.44,.53,z-.05,z+.05);
+      block(p,oak,u-.08,u+.08,-.32,1.17,z-.08,z+.08);
+      if(u===span-2)block(p,oak,span-.08,span+.08,-.32,1.17,z-.08,z+.08);
+      if(u%8===0&&Math.abs(u)<span)block(p,stone,u-.44,u+.44,-9,-.27,z-.42,z+.42);
+      for(const x of [u,u+1]){
+        const [px,,pz]=bridge(x,0,z);
+        obstacles.push({x:px,z:pz,radius:.32});
+      }
+    }
+  }
+  const geometry=new THREE.BufferGeometry();
+  geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+  geometry.setAttribute('pigment',new THREE.Float32BufferAttribute(colours,4));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  const material=new THREE.ShaderMaterial({vertexShader,fragmentShader,side:THREE.DoubleSide,
+    uniforms:treeAirUniforms(sun,treeLight)});
+  const mesh=new THREE.Mesh(geometry,material);
+  return {mesh,obstacles,deck,buildings,dispose(){geometry.dispose();material.dispose();}};
+}

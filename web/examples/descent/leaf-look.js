@@ -12,8 +12,18 @@ export const tonesGLSL=/* glsl */`
   // What a leaf sends back, and what it lets through.
   void leafTones(float family,float young,vec3 tone,out vec3 front,out vec3 back){
     if(isBeech(family)){front=mix(vec3(.031,.046,.015),vec3(.054,.072,.020),young);back=vec3(.046,.070,.014);}
-    else if(family>1.5){front=mix(vec3(.034,.046,.022),vec3(.064,.074,.028),young);back=vec3(.020,.026,.005);}
-    else{front=mix(vec3(.020,.031,.015),vec3(.040,.053,.021),young);back=vec3(.012,.017,.004);}
+    else{
+      // The soft needles on the current year's shoot carry less pigment
+      // and less wax. Older needles stay dark even beside a flushing tip.
+      float flush=young*young*young*(.46+.54*smoothstep(.15,.80,tone.z));
+      if(family>1.5){
+        front=mix(vec3(.033,.050,.022),vec3(.074,.097,.034),flush);
+        back=mix(vec3(.017,.025,.005),vec3(.038,.062,.010),flush);
+      }else{
+        front=mix(vec3(.019,.037,.014),vec3(.064,.102,.026),flush);
+        back=mix(vec3(.011,.018,.004),vec3(.047,.077,.012),flush);
+      }
+    }
     front*=(.82+.36*tone.x+vec3(.10,.0,-.05)*tone.y)*mix(vec3(.80,.90,.95),vec3(1.24,1.10,.95),tone.z);
   }
   // A pine sheds the bark of its upper stem, and is orange there.
@@ -35,8 +45,14 @@ export const leafShadeGLSL=/* glsl */`
     back*=1.-wood;
     float nl=dot(n,light)*day,direct=max(0.,nl),behind=max(0.,-nl);
     float forward=pow(max(0.,-dot(eye,light)),4.);
-    vec3 h=normalize(eye+light);
+    vec3 h=eye+light;
+    h*=inversesqrt(max(1.e-7,dot(h,h)));
     float shine=pow(max(0.,dot(n,h)),28.)*gloss*.056;
+    // A needle has a lit rim even when its centre faces across the
+    // beam. Redistribute a little of the incident light around the ridge.
+    float wrap=isBeech(family)?0.:(1.-wood)*(.12+.12*young);
+    direct=mix(direct,.34*day,wrap);
+    behind=mix(behind,.34*day,wrap);
     // Light that has gone from leaf to leaf is green, and needles are dark.
     float kin=isBeech(family)?1.:.45;
     // The sky is on both of its sides, and one of them is seen through it.

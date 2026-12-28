@@ -10,6 +10,7 @@ import {invertedWheel,wheelTravel,stepPan,stepZoom} from './zoom.js';
 import {createDescent} from './flight.js';
 import {watchContext,explanation,rendererInfo,checkDevice,standardWebGL} from './render-support.js';
 import {createGpuCadence} from './gpu-cadence.js';
+import {createRenderScale} from './render-scale.js';
 import {measureTour,tourRoute} from './gpu-tour.js';
 import {showShaderProbe,lastProbe} from './shader-probe.js';
 import {createWalker,resetMotion,advanceWalker} from './walk.js';
@@ -191,17 +192,25 @@ function resetReport(){
 }
 
 let lastReadout,gpuTimer,gpuDue=0,measureGpu=false;
+let adaptive,blockedTicks=0;
 const gpuRate=$('#gpu-rate'),gpuCost=$('#gpu-cost');
 // Time one frame per quarter second, never block on a query. Callback
 // cadence remains available when the browser restricts timing queries.
 function measure(now){
   gpuTimer??=createGpuTimer(view.context,{keep:5,pending:2});
-  if(!gpuTimer.supported||now<gpuDue)return;
+  if(now<gpuDue)return;
   gpuDue=now+250;
+  const blocked=blockedTicks>=2;
+  blockedTicks=0;
+  if(!gpuTimer.supported){
+    if(adaptive?.sample(now,undefined,blocked))resize(false);
+    return;
+  }
   if(gpuTimer.poll()){
     const {median}=gpuTimer.report().passes.frame;
     gpuCost.textContent=formats[1].format(median)+' ms';
     gpuRate.hidden=false;
+    if(adaptive?.sample(now,median))resize(false);
   }
   measureGpu=true;
 }
@@ -593,6 +602,7 @@ function frame(now){
     // Keep at most two unfinished scene draws. Input is still coalesced
     // into the next tick. Do not advance a camera for an unsent image.
     if(cadence&&(cadence.busy()||(cadence.pending&&!cadence.ready))){
+      if(cadence.ready)blockedTicks++;
       schedule();
       return;
     }
@@ -718,12 +728,17 @@ function resize(animate=true){
   const {clientWidth:w,clientHeight:h}=canvas;
   if(!w||!h||closed||suspended)return;
   cssHeight=h;
-  const ratio=Math.min(devicePixelRatio,1920/Math.max(w,h),1080/Math.min(w,h));
+  const scale=adaptive?.ratio??1;
+  const ratio=Math.min(devicePixelRatio,1920/Math.max(w,h),1080/Math.min(w,h))*scale;
   const x=Math.max(1,Math.round(w*ratio)), y=Math.max(1,Math.round(h*ratio));
   if(x===width&&y===heightPx)return;
   cadence?.reset();
   width=x;heightPx=y;
   view.resize(width,heightPx);
+  if(adaptive){
+    canvas.dataset.renderScale=String(scale);
+    rate.title='Images WebGL confirmées par le GPU · '+width+' × '+heightPx+' · '+Math.round(scale*100)+' %';
+  }
   if(animate)invalidate();
 }
 
@@ -1140,6 +1155,11 @@ function connect(){
       setDirection(1);
       speed.value='.25';
       if(pose.autoplay)setRunning(true);
+    }else if(pose.progress<1){
+      seekTo(pose.progress);
+      flightAim.yaw=pose.yaw;
+      flightAim.pitch=pose.pitch;
+      walkAim.yaw=walkAim.pitch=0;
     }else if(pose.time!==undefined)wind.seek(pose.time);
     return true;
   }
@@ -2165,6 +2185,8 @@ async function initialise(){
   if(deviceOnly||(typeof __NADIR_WEBGL_ONLY__!=='undefined'&&__NADIR_WEBGL_ONLY__)){
     cadence=createGpuCadence(gl,{maxPending:2});
     rate.title='Images WebGL confirmées par le GPU sur une seconde';
+    // Both the scripted benchmark and the diagnostic have returned above.
+    if(!software&&skyParams.get('natif')!=='1')adaptive=createRenderScale();
   }
   let lastLoss=-Infinity,repeatedLoss=false;
   function resumeScene(){

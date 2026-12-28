@@ -1,3 +1,4 @@
+import {floodplain} from '../../presentation/alluvial-valley.js';
 import {planetKernel} from './planet-kernel.js';
 import {selectRings,smooth} from '../../presentation/planet-rings.js';
 import {radius} from './planet-cell.js';
@@ -163,7 +164,7 @@ export function elevation(x,z) {
     shore=mix(bank,mound,dry);
   }
   const grit=.14*noise(x*.42+8,z*.37-9)+.038*noise(z*1.65,x*1.45)+.011*noise(x*5.7,z*6.8);
-  return mix(shore+grit,valley,smooth((r-280)/1070));
+  return floodplain(x,z,mix(shore+grit,valley,smooth((r-280)/1070)),noise);
 }
 
 const ground=elevation(0,0);

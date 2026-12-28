@@ -1,4 +1,5 @@
 import {radius as R,noise} from './site.js';
+import {bridgehead,occupied,paved} from './basin.js';
 import {globalHeight} from './world.js';
 import {smooth} from '../../presentation/planet-rings.js';
 import {niche,regionalClimate,treeEstablishment,grassEstablishment} from './ecology.js';
@@ -118,7 +119,7 @@ export function climate(point){
   const site=regionalClimate(X,Y,Z,y,wet);
   site.y=y;
   site.wet=wet;
-  site.trees=treeEstablishment(y,wet,thaw,site);
+  site.trees=occupied(point.u,point.v,point.sign)?0:treeEstablishment(y,wet,thaw,site);
   site.grass=grassEstablishment(y,thaw,site);
   return site;
 }
@@ -136,13 +137,13 @@ export function groveSites(map){
   const pines=[],aspen=[],stones=[];
   map.visit(4,34,297431,(point,rand,seed)=>{
     const {x,z,u,v,sign,k}=point;
-    if(sign>0&&u*u+v*v<31*31)return;
+    if(sign>0&&(u*u+v*v<31*31||bridgehead(u,v,sign)||paved(u,v)))return;
     const kind=rand(),distance=Math.hypot(x,z);
     if(kind<.49&&distance>23)return;
     const local=climate(point);
     const {y,wet,grass}=local;
     if(kind<.49){
-      if(y<.55)return;
+      if(y<.55||occupied(u,v,sign))return;
       const terrain=grade(point,y),habitat=niche(point,local,terrain);
       const big=kind<.21;
       const growth=big?habitat.cover:habitat.grass*(.48+.65*habitat.damp);

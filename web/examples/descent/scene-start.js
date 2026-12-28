@@ -10,6 +10,8 @@ export const valleyViews=new Map([
 ]);
 const contactYaw=Math.PI-.48;
 const scenes={
+  '#bourg':{progress:.725,pitch:.27,yaw:.24},
+  '#pont':{x:8,z:15,yaw:1.55,pitch:-.11},
   '#feuilles':{yaw:.03,pitch:.673,x:24.052,z:-25.533},
   '#nervures':{yaw:1.792,pitch:.402,x:-11.628,z:80.948},
   '#aiguilles':{yaw:-.677,pitch:.669,x:20.596,z:-40.108},
