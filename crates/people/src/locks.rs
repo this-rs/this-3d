@@ -22,6 +22,14 @@ pub struct Long {
     pub on: u32,
 }
 
+impl Long {
+    /// Its colour, `t` of the way to its tip: the sun and the comb have had more time there.
+    pub fn at(&self, t: f32) -> Vec3 {
+        let worn = 0.84 + 0.46 * t * t;
+        self.colour * Vec3::new(worn, worn.powf(0.94), worn.powf(0.8))
+    }
+}
+
 /// How far the skin is, all around it, in a grid.
 struct Around {
     low: Vec3,
@@ -184,11 +192,15 @@ fn fall(
         } else {
             Vec3::new(-p.x, 0.0, -0.02 - p.z).normalize_or_zero() * 0.5
         };
+        // (Those of a whole side of the head, those of each lock.)
         let waves = Vec3::new(
             cloud(p + own.as_vec3(), 0.045, 5),
             0.0,
             cloud(p + own.as_vec3(), 0.045, 6),
-        ) * (0.05 + 0.16 * g.hair.curl);
+        ) * (0.07 + 0.16 * g.hair.curl)
+            + Vec3::new(cloud(p, 0.085, 7), 0.0, cloud(p, 0.085, 8))
+                * (0.20 + 0.25 * g.hair.curl)
+                * lisse(0.15, 0.5, t);
         // It keeps out of the face.
         let c = p * 100.0;
         let out = lisse(6.0, 9.0, c.z) * lisse(6.4, 4.0, c.x.abs()) * lisse(-9.0, -6.0, c.y);
@@ -328,15 +340,22 @@ pub fn grow(g: &Genes, ground: &Ground, kept: &[bool], salt: u64) -> Vec<Long> {
         let mut d = Dice(salts[i]);
         let off = r.place - middle;
         // (Some hairs leave their lock; most gather towards its tip.)
-        let stray = if d.one() < 0.07 { 1.0 } else { 0.0 };
+        let stray = if d.one() < 0.09 { 1.0 } else { 0.0 };
+        // (And a few stand off the whole of it: no head of hair has a clean outline.)
+        let free = if d.one() < 0.03 {
+            d.within(0.4, 1.0)
+        } else {
+            0.0
+        };
         let gather = 0.62 * (1.0 - stray);
-        let shorter = 1.0 - 0.22 * d.one().powi(2) - 0.2 * stray;
+        let shorter = 1.0 - 0.34 * d.one().powf(1.6) - 0.2 * stray - 0.25 * free;
         let (radius, turns, phase) = (
             g.hair.curl.powf(1.4) * 0.0062 * d.within(0.7, 1.3),
             (0.55 + 2.6 * g.hair.curl) * way[0].distance(way[NODES - 1]).max(0.05) / 0.04,
             draw(r.lock, 3) * TAU + 0.9 * d.both(),
         );
-        let wild = Vec3::new(d.both(), d.both(), d.both()) * (0.0022 + 0.010 * stray);
+        let wild = Vec3::new(d.both(), d.both(), d.both()) * (0.0026 + 0.011 * stray);
+        let away = (r.normal + Vec3::new(d.both(), 0.5 * d.both(), d.both()) * 0.7) * 0.024 * free;
         let nodes = std::array::from_fn(|n| {
             let t = n as f32 / (NODES - 1) as f32;
             if n == 0 {
@@ -354,7 +373,8 @@ pub fn grow(g: &Genes, ground: &Ground, kept: &[bool], salt: u64) -> Vec<Long> {
             let p = way[j].lerp(way[j + 1], f)
                 + off * (1.0 - gather * lisse(0.0, 0.85, t)) * (1.0 + 0.5 * lisse(0.0, 0.5, t))
                 + coil
-                + wild * t.powf(1.3);
+                + wild * t.powf(1.3)
+                + away * (t * std::f32::consts::PI * 0.62).sin();
             // (Never under the skin.)
             let d = around.read(p);
             if d < 0.001 {
@@ -363,12 +383,12 @@ pub fn grow(g: &Genes, ground: &Ground, kept: &[bool], salt: u64) -> Vec<Long> {
                 p
             }
         });
-        let shade = 0.82 + 0.36 * draw(r.lock, 4);
+        let shade = 0.72 + 0.56 * draw(r.lock, 4);
         let grey = d.one() < g.hair.grey;
         let colour = if grey {
             Vec3::new(0.40, 0.39, 0.37) * d.within(0.7, 1.1)
         } else {
-            tone * shade * d.within(0.75, 1.3)
+            tone * shade * d.within(0.65, 1.4)
         };
         Some(Long {
             nodes,

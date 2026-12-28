@@ -122,6 +122,13 @@ pub fn carve(g: &Genes, s: &Surface, ring: &Ring, neutral: &[Vec3], p: &mut [Vec
             *x += n[i] * aged.rises(folded(q), usize::from(neutral[i].x > 0.0));
         }
     }
+    // Over each eye, the fold a lid opens by: some have it deep, some hardly.
+    let open = Dice(g.seed ^ 0xF01D).within(0.55, 1.15);
+    for (i, x) in p.iter_mut().enumerate() {
+        if let Some(q) = at[i] {
+            *x += n[i] * open * crease(folded(q));
+        }
+    }
     let raised: Vec<f32> = at
         .iter()
         .zip(neutral)
@@ -200,6 +207,33 @@ pub fn carve(g: &Genes, s: &Surface, ring: &Ring, neutral: &[Vec3], p: &mut [Vec
         }
     }
     raised
+}
+
+/// How much the skin rises around the fold of an upper lid, in metres, on the picture folded on the right: a groove eight millimetres over the middle of the eye, and over it
+/// the skin that hangs on it.
+fn crease(q: Vec2) -> f32 {
+    const LINE: [(f32, f32); 7] = [
+        (298.0, 273.0),
+        (318.0, 265.0),
+        (340.0, 261.0),
+        (366.0, 260.0),
+        (395.0, 262.0),
+        (415.0, 267.0),
+        (430.0, 274.0),
+    ];
+    if q.x < LINE[0].0 || q.x > LINE[6].0 || q.y < 225.0 || q.y > 290.0 {
+        return 0.0;
+    }
+    let k = LINE
+        .windows(2)
+        .position(|w| q.x <= w[1].0)
+        .unwrap_or(LINE.len() - 2);
+    let (a, b) = (LINE[k], LINE[k + 1]);
+    let over = a.1 + (b.1 - a.1) * (q.x - a.0) / (b.0 - a.0) - q.y;
+    let ends = lisse(298.0, 322.0, q.x) * lisse(430.0, 408.0, q.x);
+    let sinks = (-(over / 3.4).powi(2)).exp();
+    let hangs = (-((over - 9.0) / 6.5).powi(2)).exp();
+    ends * (0.000_75 * hangs - 0.001 * sinks)
 }
 
 /// How much the skin stands out at each point (positive: a ridge; negative: a hollow), in millimetres over its neighbourhood.

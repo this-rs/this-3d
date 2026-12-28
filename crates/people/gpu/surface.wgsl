@@ -62,8 +62,8 @@ fn living_eye(p: vec2f, v: vec3f, colour: vec3f, day: f32, fine: f32, sees: f32,
   iris = mix(vec3f(0.0015), iris, smoothstep(pupil - 0.02, pupil + 0.03 + fine * 0.12, ri));
   // The white is not white: pink towards its corners, with vessels running over it.
   let vein = living_noise(p * 0.055 + 0.4, fine * 0.055); let thread = 1.0 - smoothstep(0.0, 0.05, abs(vein.b - 0.5));
-  var white = vec3f(0.51, 0.43, 0.385) * (0.92 + 0.14 * vein.a);
-  white = mix(white, vec3f(0.44, 0.17, 0.13), 0.45 * thread * smoothstep(6.2, 8.5, r)); white = mix(white, vec3f(0.5, 0.29, 0.24), 0.65 * smoothstep(7.5, 11.0, r));
+  var white = vec3f(0.40, 0.335, 0.30) * (0.92 + 0.14 * vein.a);
+  white = mix(white, vec3f(0.36, 0.14, 0.11), 0.45 * thread * smoothstep(6.2, 8.5, r)); white = mix(white, vec3f(0.42, 0.24, 0.20), 0.65 * smoothstep(7.5, 11.0, r));
   let m = 1.0 - smoothstep(5.3, 6.3, r);
   // (Between two lids the outside is a slit: wide, and the lower the less of it is left.)
   let back = reflect(-v, n); let away = length((back.xy - opening.xy) / vec2f(0.98, max(sees, 0.08))) + step(back.z, 0.0);

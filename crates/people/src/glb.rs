@@ -245,10 +245,11 @@ impl File {
                     (0..NODES)
                         .flat_map(move |k| {
                             let t = k as f32 / (NODES - 1) as f32;
+                            let c = l.at(t);
                             [
-                                l.colour.x.sqrt(),
-                                l.colour.y.sqrt(),
-                                l.colour.z.sqrt(),
+                                c.x.sqrt(),
+                                c.y.sqrt(),
+                                c.z.sqrt(),
                                 l.wide * (1.0 - 0.55 * t.powi(3)) / 0.0004,
                             ]
                         })

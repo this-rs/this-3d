@@ -21,8 +21,22 @@ use std::sync::OnceLock;
 
 /// The depth of flesh past which nothing goes through.
 const THICK: f32 = 0.02;
-/// How high over the middle of the eye an upper lid rests (metres): the iris goes to 5.8 mm.
-const LID: f32 = 0.004_3;
+/// How high over the middle of the eye an upper lid rests, a man's and what a woman's has more (metres): the iris goes to 5.8 mm, and it covers two of them.
+const LID: (f32, f32) = (0.003_1, 0.000_5);
+/// How low under it the other lid rests: at the edge of the iris. (White seen under an iris is a stare.)
+const UNDER: f32 = 0.005_1;
+/// What fills the corners of an eye: by the nose, by the temple (metres).
+const MOUND: Vec3 = Vec3::new(0.0024, 0.0019, 0.0021);
+const FILLS: Vec3 = Vec3::new(0.0034, 0.0034, 0.0030);
+/// What a face does when it does nothing: the corners of its mouth are held, its eyes look.
+const RESTS: [(&str, f32); 6] = [
+    ("mouthSmile_L", 0.13),
+    ("mouthSmile_R", 0.10),
+    ("cheekSquint_L", 0.08),
+    ("cheekSquint_R", 0.08),
+    ("mouthPress_L", 0.05),
+    ("mouthPress_R", 0.05),
+];
 
 /// A mesh as it is drawn: each vertex a point of the surface and a place on its picture.
 #[derive(Debug, Clone, Default)]
@@ -115,7 +129,7 @@ fn surface(rounds: usize, close: bool) -> &'static Surface {
                 && (zones::ear(p) > 0.0
                     || close
                         && (zones::lips(p) > -8.0
-                            || ((m - 366.0) / 62.0).hypot((p.y - 290.0) / 26.0) < 1.0
+                            || ((m - 366.0) / 74.0).hypot((p.y - 280.0) / 40.0) < 1.0
                             || ((m - 455.0) / 62.0).hypot((p.y - 452.0) / 34.0) < 1.0))
         })
     })
@@ -294,6 +308,39 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
         }
     }
 
+    // The lower lid comes up to the iris, and the skin under it goes along, less and less.
+    for (e, side) in [(0, 1.0), (1, -1.0)] {
+        let centre = centres[e];
+        let mut edge: Vec<Vec3> = rim(s, side, false, false)
+            .iter()
+            .map(|i| p[*i as usize])
+            .collect();
+        smooth(&mut edge, 4);
+        let near: Vec<f32> = edge
+            .iter()
+            .filter(|q| (q.x - centre.x).abs() < 0.004)
+            .map(|q| q.y - centre.y)
+            .collect();
+        if near.is_empty() {
+            continue;
+        }
+        let lacks = (-UNDER - near.iter().sum::<f32>() / near.len() as f32).clamp(0.0, 0.003);
+        for (i, q) in p.iter_mut().enumerate() {
+            if of_eye[i] != Some(e) {
+                continue;
+            }
+            let Some(line) = along(&edge, q.x) else {
+                continue;
+            };
+            let under = line.y - q.y;
+            let much = lisse(-0.001_2, 0.0, under)
+                * lisse(0.012, 0.001, under)
+                * lisse(0.015, 0.006, (q.x - centre.x).abs());
+            q.y += lacks * much;
+            *q = rest_on(*q, e, 0.000_2);
+        }
+    }
+
     // What each expression moves, on this face.
     let mut moves: Vec<Vec<(u32, Vec3)>> = m
         .expressions
@@ -354,6 +401,21 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
             }
         }
     }
+    // A face at rest is not a mask either: it holds itself, a little.
+    for (name, much) in RESTS {
+        let Some(k) = m.expression(name) else {
+            continue;
+        };
+        for (i, d) in &mut moves[k] {
+            let i = *i as usize;
+            let was = p[i];
+            p[i] += *d * much;
+            if let Some(e) = of_eye[i] {
+                p[i] = rest_on(p[i], e, 0.000_2);
+            }
+            *d -= p[i] - was;
+        }
+    }
     // An eye at rest is not a stare: its upper lid covers the top of the iris. What it goes down for that, a blink has no longer to go.
     for (k, (name, _)) in m.expressions.iter().enumerate() {
         if !name.starts_with("eyeBlink") {
@@ -373,7 +435,8 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
         if many == 0.0 || goes <= 0.0 {
             continue;
         }
-        let t = ((high / many - LID) / (goes / many)).clamp(0.0, 0.35);
+        let rests = LID.0 + LID.1 * (0.5 - 0.5 * g.sex);
+        let t = ((high / many - rests) / (goes / many)).clamp(0.0, 0.5);
         for (i, d) in &mut moves[k] {
             let i = *i as usize;
             let was = p[i];
@@ -454,7 +517,15 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
     let (seen, depth): (Vec<f32>, Vec<f32>) = measured
         .iter()
         .enumerate()
-        .map(|(i, v)| (v.x, if of_eye[i].is_some() { 1.0 } else { v.y }))
+        // (And it is white: what it takes from the edge of a lid of the light outside, it gives back a third of.)
+        .map(|(i, v)| {
+            let Some(e) = of_eye[i] else {
+                return (v.x, v.y);
+            };
+            let d = p[i] - centres[e];
+            let much = lisse(0.0205, 0.014, d.x.abs()) * lisse(0.0165, 0.010, d.y.abs());
+            (v.x + 0.33 * much * (1.0 - v.x), v.y + (1.0 - v.y) * much)
+        })
         .unzip();
 
     let mesh = |parts: &[Part]| -> (Mesh, Vec<u32>, HashMap<u32, Vec<u32>>) {
@@ -574,7 +645,7 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
                         on.entry(*a).or_insert(k as u32);
                     }
                 }
-                let dark = dyes * 0.35 + Vec3::new(0.006, 0.004, 0.003);
+                let dark = dyes * 0.22 + Vec3::new(0.004, 0.003, 0.002);
                 for side in [1.0, -1.0] {
                     for above in [true, false] {
                         let mut touches: Vec<Vec3> = rim(s, side, above, false)
@@ -588,7 +659,7 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
                             .filter_map(|i| {
                                 let q = p[i as usize];
                                 let low = read(&touches, q.x).unwrap_or(q.y);
-                                Some((Vec3::new(q.x, q.y + (low - q.y) * 0.6, q.z), *on.get(&i)?))
+                                Some((Vec3::new(q.x, q.y + (low - q.y) * 0.85, q.z), *on.get(&i)?))
                             })
                             .collect();
                         strands.extend(eyes::lashes(
@@ -757,15 +828,18 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
             ]
         })
         .collect();
-    // In the corner of each eye, by the nose: a small pink mound, wet, that the lids close around.
-    for (e, side) in [(0usize, 1.0f32), (1, -1.0)] {
+    // In the corner of each eye, by the nose: a small pink mound, wet, that the lids close around. In the other corner, that goes further out than the ball, the wet skin that
+    // goes from the ball to the lids: without it, an eye that looks in shows a hole there.
+    for (e, side, mark, back, size, colour) in [
+        (0usize, 1.0f32, 42, 0.0026, MOUND, [0.47, 0.215, 0.18]),
+        (1, -1.0, 39, 0.0026, MOUND, [0.47, 0.215, 0.18]),
+        (0, -1.0, 45, 0.0034, FILLS, [0.41, 0.29, 0.25]),
+        (1, 1.0, 36, 0.0034, FILLS, [0.41, 0.29, 0.25]),
+    ] {
         let c = centres[e];
-        let corner = {
-            let i = LANDMARKS[if side > 0.0 { 42 } else { 39 }] as usize;
-            base[i]
-        };
+        let corner = base[LANDMARKS[mark] as usize];
         let to = (c - corner) * Vec3::new(1.0, 1.0, 0.0);
-        let at = corner + to.normalize_or(Vec3::X) * 0.0036 + Vec3::NEG_Z * 0.0026;
+        let at = corner + to.normalize_or(Vec3::X) * 0.0036 + Vec3::NEG_Z * back;
         let first = inner.places.len() as u32;
         const RINGS: u32 = 9;
         const TURNS: u32 = 18;
@@ -780,14 +854,14 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
                 let spread = 1.0 + 0.9 * (d.x * side).max(0.0);
                 inner.places.push(
                     at + d
-                        * Vec3::new(0.0024 * spread, 0.0019, 0.0021)
+                        * Vec3::new(size.x * spread, size.y, size.z)
                         * (1.0 + 0.10 * crate::noise::cloud(d, 0.7, g.seed as u32 + e as u32)),
                 );
-                inner
-                    .normals
-                    .push((d / Vec3::new(0.0024, 0.0019, 0.0021)).normalize());
+                inner.normals.push((d / size).normalize());
                 inner.uv.push(Vec2::new(0.7 + 0.02 * d.x, 0.2 + 0.02 * d.y));
-                inner.colours.push([0.47, 0.215, 0.18, 0.02 + 0.95 * 0.8]);
+                inner
+                    .colours
+                    .push([colour[0], colour[1], colour[2], 0.02 + 0.95 * 0.8]);
             }
         }
         for j in 0..RINGS {

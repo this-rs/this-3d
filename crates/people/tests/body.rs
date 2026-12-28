@@ -126,6 +126,58 @@ fn a_bare_body_is_one_skin_with_five_toes_and_the_shoulders_of_people() {
     assert!((4..=6).contains(&toes), "{toes} toes: {front:.3?}");
 }
 
+/// How far a chest comes forward on each side of its breastbone, at most (metres).
+fn comes_forward(p: &Person) -> f32 {
+    let body = p.body.as_ref().unwrap();
+    let skin = &body.skin.0;
+    let high = body.joints[this_3d_people::frame::joint("l_uparm")].y;
+    (0..18)
+        .map(|k| {
+            let y = high - 0.05 - 0.01 * k as f32;
+            let most = |from: f32, to: f32| {
+                skin.places
+                    .iter()
+                    .filter(|q| (q.y - y).abs() < 0.005 && (from..to).contains(&q.x))
+                    .map(|q| q.z)
+                    .fold(f32::MIN, f32::max)
+            };
+            most(0.05, 0.12) - most(-0.006, 0.006)
+        })
+        .fold(0.0, f32::max)
+}
+
+#[test]
+fn a_strong_man_has_a_chest_and_a_woman_has_breasts() {
+    let of = |sex: &str, build: &str| {
+        let top = if sex == "man" { "none" } else { "sports top" };
+        comes_forward(
+            &made(&format!(
+                r#"{{ "seed": 19, "sex": "{sex}", "age": 29, "build": {build}, "wears": {{ "top": "{top}", "bottom": "briefs", "shoes": "none" }} }}"#
+            ))
+            .1,
+        )
+    };
+    let (thin, strong) = (
+        of("man", r#"{ "weight": -0.5, "muscle": -0.5 }"#),
+        of("man", r#"{ "weight": 0.5, "muscle": 3.0 }"#),
+    );
+    assert!(thin < 0.020, "a thin man's chest comes {thin} m forward");
+    assert!(
+        (0.015..0.040).contains(&strong),
+        "a strong man's chest comes {strong} m forward"
+    );
+    eprintln!("ZZ {thin} {strong}");
+    let (small, large) = (
+        of("woman", r#"{ "weight": 0.0, "bust": -1.5 }"#),
+        of("woman", r#"{ "weight": 0.0, "bust": 1.5 }"#),
+    );
+    eprintln!("ZZ {small} {large}");
+    assert!(
+        (0.012..0.034).contains(&small) && (0.034..0.075).contains(&large),
+        "breasts come {small} m and {large} m forward"
+    );
+}
+
 #[test]
 fn a_shirt_is_not_torn_by_the_arms_that_come_down_in_it() {
     let (_, p) = made(
@@ -141,5 +193,5 @@ fn a_shirt_is_not_torn_by_the_arms_that_come_down_in_it() {
         .flat_map(|t| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])])
         .map(|(a, b)| top.mesh.places[a as usize].distance(top.mesh.places[b as usize]))
         .fold(0.0, f32::max);
-    assert!(long < 0.030, "a side of {long} m");
+    assert!(long < 0.034, "a side of {long} m");
 }

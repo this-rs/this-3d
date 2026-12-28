@@ -6,6 +6,7 @@ use crate::frame::{self, Bone, Follows, Frame, HEAD, JOINTS, NECK, joint};
 use crate::genes::{Genes, lisse};
 use crate::neck;
 use crate::rays::Tree;
+use crate::sheet;
 use crate::survey::Of;
 use crate::tailor::{self, Measures};
 use glam::{Quat, Vec2, Vec3};
@@ -421,6 +422,7 @@ impl Posed {
         let mut shape = shape;
         let mut turn = 0;
         let mut lower = 0.0;
+        let lift = covered.over(&f.mean, &normals(&f.mean, &f.triangles));
         let (rest, long, turns, bones, mut places) = loop {
             let rest = shape.joints();
             let long = shape.places(0..f.mean.len(), &rest);
@@ -464,7 +466,16 @@ impl Posed {
             let give = (0.62 * over).min(spare).max(0.0);
             // (And what is seen there of a shoulder is as high as its bone.)
             let end = 0.5 * measures.read(Of::Shoulders) / size;
-            let above = skyline(&places, 1.0 / size)(end) - high;
+            // (With its muscles on; and a skin goes over the end of that bone already on its way down. The more there is of that muscle, the more it hangs beside the bone:
+            // it does not go up.)
+            let looks = normals(&places, &f.triangles);
+            let whole: Vec<Vec3> = places
+                .iter()
+                .zip(looks.iter().zip(&lift))
+                .map(|(q, (n, h))| *q + *n * (*h / size))
+                .collect();
+            let above = skyline(&whole, 1.0 / size)(end)
+                - (high - (0.008 + 0.0075 * (covered.flesh - 1.0).max(0.0)) / size);
             lower += above;
             turn += 1;
             if turn == 4 || (give < 0.002 && above.abs() < 0.003) {
@@ -477,7 +488,29 @@ impl Posed {
         }
         let at: Vec<Vec3> = bones.iter().map(|b: &Bone| place(b.at)).collect();
         let was = places.clone();
-        sloped(&mut places, &measures);
+        // (Between an arm, a collarbone and the chest, skin that follows all three folds a little as they come down: those folds are finer than any flesh.)
+        {
+            let near = sheet::around(places.len(), &f.triangles);
+            let who = ["l_uparm", "r_uparm", "l_clavicle", "r_clavicle"].map(joint);
+            let mut much: Vec<f32> = f
+                .follows
+                .iter()
+                .map(|w| {
+                    let s: f32 = w.iter().filter(|x| who.contains(&x.0)).map(|x| x.1).sum();
+                    (8.0 * s * (1.0 - s)).min(1.0)
+                })
+                .collect();
+            for _ in 0..5 {
+                let was = much.clone();
+                for (i, m) in much.iter_mut().enumerate() {
+                    let of = near[i].iter().map(|j| was[*j as usize]).sum::<f32>()
+                        / near[i].len().max(1) as f32;
+                    *m = m.max(of);
+                }
+            }
+            sheet::faired(&mut places, &near, &much, 14);
+        }
+        sloped(&mut places, &measures, &f.triangles, &lift, covered.flesh);
         let drawn = places.iter().zip(&was).map(|(a, b)| *a - *b).collect();
         collared(&mut places, &f.triangles, measures.read(Of::Neck));
         Self {
@@ -554,33 +587,60 @@ fn skyline(p: &[Vec3], unit: f32) -> impl Fn(f32) -> f32 + use<> {
 
 /// From the side of a neck to the end of a shoulder goes the edge of a muscle, the trapezius. Arms held out draw it up, and a body is known arms out: here it comes down with them,
 /// to where the length of people's shoulders says it starts.
-fn sloped(places: &mut [Vec3], measures: &Measures) {
+fn sloped(
+    places: &mut [Vec3],
+    measures: &Measures,
+    triangles: &[[u32; 3]],
+    lift: &[f32],
+    flesh: f32,
+) {
     let end = 0.5 * measures.read(Of::Shoulders);
     let start = (1.1 * measures.read(Of::Neck) / std::f32::consts::TAU).max(0.062);
-    let is = skyline(places, 1.0);
-    let line = is(end);
     // (The end of a shoulder is two centimetres behind the side of the neck.)
     let rise = (measures.read(Of::Slope).powi(2) - (end - start).powi(2) - 0.02f32.powi(2))
         .max(0.0)
         .sqrt()
-        .clamp(0.025, 0.075);
-    let foot = start + 0.035;
-    let to = line + rise * ((end - foot) / (end - start)).powf(1.2);
-    let down = (to - is(foot)).clamp(-0.03, 0.0);
-    for q in places.iter_mut() {
-        let x = q.x.abs();
-        if q.y < line - 0.25 {
-            continue;
+        .clamp(0.030, 0.075)
+        // (It is a muscle: it stands higher on who works it.)
+        * (1.25 + 0.22 * (flesh - 1.0)).clamp(1.1, 1.6);
+    let near = sheet::around(places.len(), triangles);
+    for _ in 0..2 {
+        let looks = normals(places, triangles);
+        let whole: Vec<Vec3> = places
+            .iter()
+            .zip(looks.iter().zip(lift))
+            .map(|(q, (n, h))| *q + *n * *h)
+            .collect();
+        let is = skyline(&whole, 1.0);
+        let line = is(end);
+        // The edge itself is asked to go there: the highest points of a shoulder, from the side of the neck to near its end.
+        let mut asked = Vec::new();
+        for (i, q) in whole.iter().enumerate() {
+            let x = q.x.abs();
+            if !(start + 0.008..end - 0.012).contains(&x) || is(x) - q.y > 0.006 {
+                continue;
+            }
+            // (Almost straight, and a little hollow where it leaves the neck.)
+            let t = ((end - x) / (end - start)).clamp(0.0, 1.0);
+            let to = line + rise * (0.80 * t + 0.20 * t * t * t);
+            asked.push((
+                i as u32,
+                Vec3::Y * (to - is(x)).clamp(-0.030, 0.015),
+                0.02f32,
+            ));
         }
-        let under = is(x.max(foot)) - q.y;
-        // (All of it at the edge, nothing a hand and a half further down, and less and less up the neck; the throat and the breastbone stay.)
-        let much = if under > 0.0 {
-            lisse(0.24, 0.0, under)
-        } else {
-            (1.0 + under / 0.085).max(0.0)
-        };
-        let front = lisse(0.0, 0.05, q.z) * lisse(0.09, 0.03, x);
-        q.y += down * lisse(end, foot, x) * much * (1.0 - front);
+        let free: Vec<bool> = places
+            .iter()
+            .map(|q| {
+                let x = q.x.abs();
+                // (The throat and the breastbone stay; so do the arms, the chest further down, and what is under the jaw.)
+                q.y > line - 0.17 && q.y < -0.062 && x < end + 0.02 && !(q.z > 0.015 && x < 0.035)
+            })
+            .collect();
+        let by = sheet::bent(&near, &free, &asked);
+        for (q, d) in places.iter_mut().zip(by) {
+            *q += d;
+        }
     }
 }
 

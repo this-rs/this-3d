@@ -184,7 +184,7 @@ pub struct Skin<'a> {
 }
 /// The colour and the relief of the body's skin, on its own picture, `side` pixels wide. `seen` and `flesh`: what each point sees of the outside, and how deep the flesh under it is.
 /// How much more blood is seen in a skin than its dermis has on average: it is nearest the surface, in the loops under the epidermis.
-pub const MORE: f32 = 0.32;
+pub const MORE: f32 = 0.6;
 
 pub fn paint(g: &Genes, s: &Skin, seen: &[f32], flesh: &[f32], side: usize) -> Maps {
     let flat = Flat::laid(

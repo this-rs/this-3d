@@ -89,6 +89,112 @@ fn lids_close_on_the_ball_and_never_go_through_it() {
 }
 
 #[test]
+fn an_eye_at_rest_does_not_stare_and_the_skin_beside_it_is_whole() {
+    for (seed, sex) in [(1, 1.0), (2, -1.0), (3, -1.0)] {
+        let p = someone(seed, sex);
+        let face = &p.skins[0].0;
+        let tree = this_3d_people::rays::Tree::new(
+            face.indices
+                .chunks_exact(3)
+                .map(|t| [t[0], t[1], t[2]].map(|i| face.places[i as usize]))
+                .collect(),
+        );
+        let deep = |x: f32, y: f32| {
+            tree.hit(Vec3::new(x, y, 0.2), Vec3::NEG_Z, 0.3)
+                .map(|h| 0.2 - h)
+        };
+        for (c, _) in &p.eyes {
+            // Over and under the middle of the pupil: the lids are the first skin met, in front of the ball. (An iris goes to 5.8 millimetres.)
+            let shut = |y: f32| deep(c.x, c.y + y).is_some_and(|z| z > c.z + 0.009);
+            let to = |way: f32| {
+                (0..60)
+                    .map(|k| 0.000_2 * k as f32)
+                    .find(|y| shut(way * y))
+                    .unwrap_or(0.012)
+            };
+            let (over, under) = (to(1.0), to(-1.0));
+            assert!(
+                (0.001_2..0.004_8).contains(&over),
+                "seed {seed}: the upper lid is {over} m over the pupil"
+            );
+            assert!(
+                (0.003_6..0.005_8).contains(&under),
+                "seed {seed}: the lower lid is {under} m under the pupil"
+            );
+            // From the eye to the temple, the skin goes back without a step.
+            let out = c.x.signum();
+            for y in [0.006f32, -0.008, -0.010] {
+                let line: Vec<f32> = (0..30)
+                    .filter_map(|k| deep(c.x + out * (0.0165 + 0.000_3 * k as f32), c.y + y))
+                    .collect();
+                let bent = line
+                    .windows(3)
+                    .map(|w| (w[0] + w[2] - 2.0 * w[1]).abs())
+                    .fold(0.0, f32::max);
+                assert!(
+                    bent < 0.000_16,
+                    "seed {seed}: a step of {bent} m by the eye"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn two_halves_of_a_face_are_almost_the_same() {
+    use this_3d_people::genes::LOPSIDED;
+    use this_3d_people::model::Part;
+    let m = Model::shipped();
+    let mut on = vec![false; m.neutral.len()];
+    for q in m.quads.iter().filter(|q| q.part == Part::Face) {
+        for a in q.at {
+            on[a as usize] = true;
+        }
+    }
+    let kept: Vec<usize> = (0..on.len())
+        .filter(|i| on[*i] && m.neutral[*i].z > 0.02 && i % 7 == 0)
+        .collect();
+    let flip = Vec3::new(-1.0, 1.0, 1.0);
+    let twin: Vec<usize> = kept
+        .iter()
+        .map(|i| {
+            let q = m.neutral[*i] * flip;
+            (0..on.len())
+                .filter(|j| on[*j])
+                .min_by(|a, b| {
+                    m.neutral[*a]
+                        .distance_squared(q)
+                        .total_cmp(&m.neutral[*b].distance_squared(q))
+                })
+                .unwrap()
+        })
+        .collect();
+    // How far a face is from its image in a mirror, on average, in metres.
+    let apart = |shape: &[f32]| {
+        let own = |i: usize| -> Vec3 { shape.iter().zip(&m.modes).map(|(x, d)| d[i] * *x).sum() };
+        let all: f32 = kept
+            .iter()
+            .zip(&twin)
+            .map(|(i, j)| own(*i).distance(own(*j) * flip))
+            .sum();
+        all / kept.len() as f32
+    };
+    for k in 0..m.modes.len() {
+        let mut one = vec![0.0; m.modes.len()];
+        one[k] = 1.0;
+        assert_eq!(apart(&one) > 0.000_02, LOPSIDED.contains(&k), "way {k}");
+    }
+    let all: Vec<f32> = (0..40)
+        .map(|s| apart(&Genes::drawn(s, 1.0, 30.0, 0.2).shape))
+        .collect();
+    let mean = all.iter().sum::<f32>() / 40.0;
+    assert!(
+        (0.000_3..0.000_9).contains(&mean),
+        "two halves of a face are {mean} m apart"
+    );
+}
+
+#[test]
 fn a_mouth_is_shut_at_rest_and_opens_on_its_teeth() {
     let p = someone(5, -1.0);
     let teeth: Vec<usize> = (0..p.mouth.places.len())

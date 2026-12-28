@@ -67,6 +67,95 @@ const fn bone(
     }
 }
 
+/// A muscle that is a sheet, thick and with an edge: where its edges are (seen from the front or from the back, turning as a clock does not), how gently it goes down at each of
+/// them, how thick it is, and where it is thickest. A band is round; a sheet is not: it is by its edges that a chest is known.
+struct Plate {
+    edge: &'static [[f32; 2]],
+    soft: &'static [f32],
+    high: f32,
+    full: [f32; 2],
+    looks: [f32; 3],
+    woman: f32,
+}
+const PLATES: &[Plate] = &[
+    // The chest: from the breastbone and the inner half of the collarbone to the front fold of the armpit. Steep at its lower edge, lost under the collarbone.
+    Plate {
+        edge: &[
+            [0.010, 1.300],
+            [0.030, 1.254],
+            [0.092, 1.237],
+            [0.150, 1.264],
+            [0.186, 1.338],
+            [0.150, 1.392],
+            [0.060, 1.408],
+            [0.010, 1.392],
+        ],
+        // (The last one runs along the breastbone: a slope, or the two sides make a gully of it.)
+        soft: &[0.024, 0.026, 0.026, 0.028, 0.030, 0.050, 0.055, 0.030],
+        high: 0.0125,
+        full: [0.108, 1.292],
+        looks: FRONT,
+        woman: 0.12,
+    },
+    // The belly: four pairs of blocks, each cut from the next by a tendon.
+    Plate {
+        edge: &[
+            [0.005, 1.182],
+            [0.060, 1.176],
+            [0.064, 1.214],
+            [0.030, 1.226],
+            [0.005, 1.224],
+        ],
+        soft: &[0.011, 0.014, 0.016, 0.014, 0.008],
+        high: 0.0050,
+        full: [0.034, 1.200],
+        looks: FRONT,
+        woman: 0.35,
+    },
+    Plate {
+        edge: &[
+            [0.005, 1.130],
+            [0.061, 1.126],
+            [0.062, 1.170],
+            [0.005, 1.175],
+        ],
+        soft: &[0.011, 0.014, 0.011, 0.008],
+        high: 0.0054,
+        full: [0.034, 1.150],
+        looks: FRONT,
+        woman: 0.35,
+    },
+    Plate {
+        edge: &[
+            [0.005, 1.066],
+            [0.058, 1.066],
+            [0.061, 1.120],
+            [0.005, 1.123],
+        ],
+        soft: &[0.014, 0.014, 0.011, 0.008],
+        high: 0.0050,
+        full: [0.033, 1.096],
+        looks: FRONT,
+        woman: 0.35,
+    },
+    // The wing of the back, from the loins to the arm: seen from the front, it is what makes a trunk wider at the armpits than at the waist.
+    Plate {
+        edge: &[
+            [0.040, 1.040],
+            [0.120, 1.100],
+            [0.172, 1.240],
+            [0.186, 1.320],
+            [0.120, 1.300],
+            [0.040, 1.200],
+        ],
+        soft: &[0.050, 0.030, 0.022, 0.030, 0.040, 0.040],
+        high: 0.0130,
+        full: [0.140, 1.240],
+        looks: [0.6, 0.0, -0.8],
+        woman: 0.35,
+    },
+];
+
 const FRONT: [f32; 3] = [0.0, 0.0, 1.0];
 const BACK: [f32; 3] = [0.0, 0.0, -1.0];
 const SIDE: [f32; 3] = [1.0, 0.0, 0.0];
@@ -83,7 +172,7 @@ const STRANDS: &[Strand] = &[
             [0.190, 1.365, 0.03],
         ],
         [0.014, 0.024, 0.014],
-        0.0085,
+        0.0020,
         0.45,
         [0.2, 0.3],
         FRONT,
@@ -96,7 +185,7 @@ const STRANDS: &[Strand] = &[
             [0.190, 1.358, 0.03],
         ],
         [0.020, 0.028, 0.013],
-        0.0125,
+        0.0030,
         0.45,
         [0.45, 0.3],
         FRONT,
@@ -109,7 +198,7 @@ const STRANDS: &[Strand] = &[
             [0.185, 1.350, 0.03],
         ],
         [0.020, 0.028, 0.012],
-        0.0140,
+        0.0034,
         0.45,
         [0.5, 0.25],
         FRONT,
@@ -122,7 +211,7 @@ const STRANDS: &[Strand] = &[
             [0.180, 1.340, 0.03],
         ],
         [0.016, 0.022, 0.011],
-        0.0125,
+        0.0034,
         0.42,
         [0.45, 0.2],
         FRONT,
@@ -176,7 +265,7 @@ const STRANDS: &[Strand] = &[
             [0.332, 1.232, 0.03],
         ],
         [0.011, 0.021, 0.007],
-        0.0115,
+        0.0095,
         0.55,
         [0.1, 0.15],
         [0.1, 0.1, 1.0],
@@ -202,7 +291,7 @@ const STRANDS: &[Strand] = &[
             [0.300, 1.240, -0.05],
         ],
         [0.012, 0.018, 0.009],
-        0.0095,
+        0.0080,
         0.45,
         [0.1, 0.05],
         [-0.4, -0.4, -0.9],
@@ -215,7 +304,7 @@ const STRANDS: &[Strand] = &[
             [0.3175, 1.272, -0.05],
         ],
         [0.010, 0.016, 0.008],
-        0.0095,
+        0.0080,
         0.45,
         [0.1, 0.05],
         [0.4, 0.4, -0.9],
@@ -250,7 +339,7 @@ const STRANDS: &[Strand] = &[
             [0.475, 1.160, 0.10],
         ],
         [0.009, 0.017, 0.006],
-        0.0090,
+        0.0072,
         0.32,
         [0.2, 0.0],
         [0.6, 0.7, 0.5],
@@ -276,7 +365,7 @@ const STRANDS: &[Strand] = &[
             [0.490, 1.120, 0.11],
         ],
         [0.010, 0.018, 0.006],
-        0.0085,
+        0.0068,
         0.32,
         [0.2, 0.0],
         [-0.5, -0.8, 0.3],
@@ -349,7 +438,7 @@ const STRANDS: &[Strand] = &[
             [0.140, 1.025, 0.05],
         ],
         [0.026, 0.034, 0.028],
-        0.0070,
+        0.0045,
         0.6,
         [0.2, 0.5],
         [0.9, 0.0, 0.5],
@@ -391,6 +480,20 @@ const STRANDS: &[Strand] = &[
         [0.8, 0.0, 0.6],
         0.3,
     ),
+    // The collarbone, bent like an S from the breastbone to the end of the shoulder.
+    bone(
+        &[
+            [0.022, 1.403, 0.088],
+            [0.058, 1.417, 0.080],
+            [0.104, 1.437, 0.050],
+            [0.150, 1.456, 0.012],
+            [0.180, 1.463, -0.018],
+        ],
+        [0.0120, 0.0085, 0.0100],
+        0.0085,
+        [1.0, 0.7],
+        [0.0, 0.5, 0.85],
+    ),
     // The edge of the ribs, and the front of the hip bone.
     bone(
         &[
@@ -423,7 +526,7 @@ const STRANDS: &[Strand] = &[
             [0.034, 1.340, -0.12],
         ],
         [0.018, 0.022, 0.016],
-        0.0095,
+        0.0085,
         0.35,
         [0.4, 0.05],
         BACK,
@@ -450,7 +553,7 @@ const STRANDS: &[Strand] = &[
             [0.145, 1.440, -0.06],
         ],
         [0.022, 0.024, 0.012],
-        0.0080,
+        0.0035,
         0.5,
         [0.4, 0.2],
         [0.0, 0.5, -0.9],
@@ -463,7 +566,7 @@ const STRANDS: &[Strand] = &[
             [0.115, 1.415, -0.10],
         ],
         [0.018, 0.022, 0.010],
-        0.0065,
+        0.0050,
         0.45,
         [0.4, 0.2],
         BACK,
@@ -489,7 +592,7 @@ const STRANDS: &[Strand] = &[
             [0.180, 1.365, -0.08],
         ],
         [0.022, 0.026, 0.012],
-        0.0080,
+        0.0055,
         0.4,
         [0.35, 0.2],
         BACK,
@@ -502,7 +605,7 @@ const STRANDS: &[Strand] = &[
             [0.178, 1.340, -0.07],
         ],
         [0.012, 0.018, 0.012],
-        0.0075,
+        0.0050,
         0.45,
         [0.3, 0.2],
         BACK,
@@ -811,6 +914,23 @@ struct Furrow {
     looks: [f32; 3],
 }
 const FURROWS: &[Furrow] = &[
+    // The hollow over a collarbone, and the one under it, between the chest and the shoulder.
+    Furrow {
+        way: &[[0.046, 1.436, 0.060], [0.110, 1.462, 0.012]],
+        wide: 0.013,
+        deep: 0.0052,
+        looks: [0.0, 0.7, 0.7],
+    },
+    Furrow {
+        way: &[
+            [0.092, 1.412, 0.066],
+            [0.128, 1.420, 0.045],
+            [0.158, 1.386, 0.042],
+        ],
+        wide: 0.011,
+        deep: 0.0042,
+        looks: [0.2, 0.3, 0.9],
+    },
     // Between the two halves of the chest, and of the belly; the spine; the groin; under the seat; beside the kneecap; before the great tendon.
     Furrow {
         way: &[[0.0, 1.375, 0.10], [0.0, 1.240, 0.12]],
@@ -917,6 +1037,9 @@ pub struct Covered {
     pub flesh: f32,
     pub fat: f32,
     pub woman: f32,
+    /// How far a breast stands out of the chest that bears it (metres), over what every body has; and how old it is (0 to 1).
+    pub bust: f32,
+    pub old: f32,
 }
 
 impl Covered {
@@ -925,10 +1048,13 @@ impl Covered {
         let old = ((g.age - 30.0) / 50.0).clamp(0.0, 1.0);
         let fat = crate::tailor::Measures::drawn(g).thick(woman);
         Self {
-            flesh: ((0.95 + 0.36 * g.build.muscle) * (1.0 - 0.3 * old)).clamp(0.25, 1.9),
+            flesh: ((0.95 + 0.27 * g.build.muscle) * (1.0 - 0.3 * old)).clamp(0.25, 1.95),
             // (A part of it: on the belly there is more than over a shin.)
             fat: (0.42 * fat).clamp(0.0010, 0.016),
             woman,
+            bust: woman
+                * (0.024 + 0.011 * g.build.bust + 0.005 * g.build.weight).clamp(0.004, 0.060),
+            old,
         }
     }
 
@@ -967,6 +1093,28 @@ impl Covered {
             };
             sum += (s.high * much * round * rise * faces * same / soft).exp() - 1.0;
         }
+        for s in PLATES {
+            let faces = lisse(-0.05, 0.45, n.dot(Vec3::from(s.looks).normalize()));
+            if faces <= 0.0 || q.z * s.looks[2] < -0.02 {
+                continue;
+            }
+            let p = Vec2::new(q.x, q.y);
+            let mut on = 1.0f32;
+            for (k, soft) in s.soft.iter().enumerate() {
+                let (a, b) = (
+                    Vec2::from(s.edge[k]),
+                    Vec2::from(s.edge[(k + 1) % s.edge.len()]),
+                );
+                let d = (b - a).normalize().perp_dot(p - a);
+                on *= lisse(-0.15 * soft, *soft, d);
+            }
+            if on <= 0.0 {
+                continue;
+            }
+            let full = 1.0 - 0.35 * lisse(0.0, 0.10, p.distance(Vec2::from(s.full)));
+            let much = self.flesh * (1.0 + (s.woman - 1.0) * self.woman);
+            sum += (s.high * much * on * full * faces / soft).exp() - 1.0;
+        }
         let mut h = soft * sum.ln();
         // What is over it all: less of it shows as it thickens.
         let shows = (0.0042 / (0.0030 + self.fat)).clamp(0.12, 1.0);
@@ -980,7 +1128,24 @@ impl Covered {
                 * (4.0 * t * (1.0 - t)).max(0.0).sqrt()
                 * (0.4 + 0.6 * self.flesh.min(1.4));
         }
-        h * shows
+        h * shows + self.breast(q, n)
+    }
+
+    /// A breast: not a muscle but a gland and its fat, that hang from the second rib to the sixth. Above its tip it goes up in a slope almost straight; under it, it is round, and
+    /// ends in a fold. Its own weight draws it down, more as it is heavier and older.
+    fn breast(&self, q: Vec3, n: Vec3) -> f32 {
+        if self.bust <= 0.0 || n.z < -0.2 || q.z < 0.0 {
+            return 0.0;
+        }
+        let tip = Vec2::new(0.092, 1.268 - 0.35 * self.bust * (0.4 + self.old));
+        let d = Vec2::new(q.x, q.y) - tip;
+        let low = lisse(0.012, -0.012, d.y);
+        let wide = if d.x < 0.0 { 0.074 } else { 0.080 };
+        let r = |high: f32| Vec2::new(d.x / wide, d.y / high).length().min(1.0);
+        let (up, under) = (r(0.108), r(0.060));
+        let slope = (1.0 - up).powf(1.15) * (1.0 + 1.15 * up);
+        let round = (1.0 - under * under).max(0.0).powf(0.75);
+        self.bust * (slope + (round - slope) * low) * lisse(-0.2, 0.25, n.z)
     }
 
     /// How many times the relief is let go to the mean of what is around it, on a skin that has a point every four millimetres.

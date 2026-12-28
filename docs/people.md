@@ -31,7 +31,7 @@ refusal says what would do — a model that writes sheets can mend them.
 | `feels` | one of eleven feelings, or several, each from 0 to 1 (`mood::FEELINGS`) |
 | `says`, `reads` | a text, and the language it is read in: `"french"` or `"english"` |
 | `picture`, `strands` | the side of the picture of its face — 512, 2048, or 4096 to see it from a hand away; the part of its hair that is drawn |
-| `height`, `build` | metres (1.45 to 2.05); `weight` and `muscle`, in deviations from what people of that height weigh and of that weight have |
+| `height`, `build` | metres (1.45 to 2.05); `weight` and `muscle` (up to 4), in deviations from what people of that height weigh and of that weight have; `bust`, a woman's, likewise |
 | `wears` | `top` (`"t-shirt"`, `"loose t-shirt"`, `"long sleeves"`, `"sweater"`, `"sports top"`; on a man, `"none"`), `bottom` (`"jeans"`, `"loose jeans"`, `"trousers"`, `"shorts"`, `"briefs"`), `shoes` (`"trainers"`, `"boots"`, `"none"`), and the colour of each |
 | `for` | `"portrait"` (the default) or `"scene"`: see below |
 
@@ -61,23 +61,31 @@ The topology, the mean head, its hundred ways of differing and fifty-five of its
 - **an ear** is a plate of cartilage, bent through its folds. Each fold — the groove under the rim, the inner fold and its fork, the three-cornered pit, the bowl and the root
   that crosses it, the bump, the notch, the lobe — is a line in space, drawn for this person; the plate that goes through them all and bends least is the solution of a
   linear system of 8,320 unknowns (conjugate gradients, a tenth of a second);
-- **a lid** rests on the ball, closes on it and never goes through it, on any face;
+- **a lid** rests on the ball, closes on it and never goes through it, on any face. At rest the upper one covers the top of the iris and the lower one touches it: white over or under
+  an iris is a stare. A fold is carved over it, deep on some, hardly there on others;
+- **its two halves** are less than a millimetre apart, as those of people are. The twelve ways of the model that are only of one side against the other (`genes::LOPSIDED`) are
+  drawn at less than half of what the scans vary by, and the others at three quarters: what is far from everyone at once in many ways is an odd face, and a sheet can ask for it;
 - **a skin** is painted from what lies under it: melanin, blood, the light that comes through, the fold that forty years of a smile leave, pores where a face has them;
 - **a tongue** has five shapes of its own, of constant volume or nearly;
-- **hair** grows on triangles: short, a strand each; long, locks that a field of distances keeps out of the head.
+- **hair** grows on triangles: short, a strand each; long, locks that a field of distances keeps out of the head. A few hairs in a hundred leave their lock, fewer stand off the
+  whole of it, and all are fairer towards their tip.
 
 ### A body
 
 - **Its measures are those of people** (`survey`, `tailor`). How each of thirty-five measures — tapes, and the heights of bones — goes with height, weight, age and strength, and how what is left of them goes
   together, was fitted on the 6,068 bodies of the 2012 survey of the U.S. Army (public domain). A sheet draws the measures of someone; the shape is then solved for: of all the
-  ways a body can differ, the likeliest whose measures are those (Gauss–Newton, thirty-four unknowns: the ways of a body, and the length of its thighs, shanks, upper arms, forearms and spine). On six very unlike bodies, chest, waist, seat, thigh, calf and arm are within
+  ways a body can differ, the likeliest whose measures are those (Gauss–Newton, forty-one unknowns: the ways of a body, the length of its thighs, shanks, upper arms, forearms and spine, and how big around
+  its limbs are, place by place). A limb takes its own girth, because a calf says nothing of a chest: when the ways of the whole body had to give both, trunks were bent to suit ankles. And a trunk has no dent:
+  its outline, tape after tape, may not turn more sharply than that of someone of its sex and weight. On six very unlike bodies, chest, waist, seat, thigh, calf and arm are within
   4.5 % of what was drawn. Fat comes from height and waist (relative fat mass, Woolcott and Bergman 2018) and is spread over the skin (Du Bois).
 - **What is under its skin shows** (`atlas`): seventy muscles, tendons and ends of bones, each from where it holds to where it pulls, told once on the ordinary body. Fat fills the
-  hollows between them, and the skin keeps nothing narrower than it is thick: lean or soft, they are the same muscles, more or less covered.
+  hollows between them, and the skin keeps nothing narrower than it is thick: lean or soft, they are the same muscles, more or less covered. Those that are sheets and not cords —
+  the chest, the belly, the back — are told by their edges, and how gently each goes down (`Plate`); a breast is neither, but a gland that its weight draws down (`breast`).
 - **Its feet have toes** (`feet`). The body that was measured ends in a wedge; its skin is let flow onto five chains of round cones, and keeps its picture.
 - **Its neck is a body's.** Heads were scanned on their own, and their necks are cut short of the shoulders: brought onto one, a body lost the slope that goes from its neck to its arms. So it is the head
   that comes to the body (`Posed::bears`): its skin goes, from the jaw and the skull down, onto a neck as big around as those of people. The slope itself starts where the length of people's shoulders says
-  (`sloped`): arms held out draw it up, and the shapes of bodies are known arms out.
+  (`sloped`): arms held out draw it up, and the shapes of bodies are known arms out. The line of the shoulders is asked to go there, and all the skin around it follows as a thin
+  plate would, by the least bending there is (`sheet`, conjugate gradients on the triangles themselves): no step, no ridge, wherever the line had to go.
 - **It is one skin.** Where the skin of the head ends, it lies on the body's within a quarter of a millimetre, looks the same way, and is of the same pigment, the same blood and the same grain.
 - **Its joints are where those of people are, and its arms lie against it.** The end of a collarbone goes down until it is as high as it is on people of that height; an arm lies against the ribs, a forearm
   as near to the hip as a hand lets it. The skin goes with its bones as it was measured to; over a collarbone, where it slides, it passes from one to the next little by little (`Frame::eased`).
@@ -151,6 +159,7 @@ begins with `living_`, and they ask for one function, that reads a noise. With `
 - Its legs part about a hundredth lower than on people, and its navel is up to four hundredths too high on the heaviest.
 - The survey is of soldiers of 17 to 58: older, heavier or thinner people are what its lines say when they are carried on, not people who were measured. An arm that was measured
   bent and hard is taken for 7 % less when it hangs, by estimate.
+- The arm of a strong man that hangs against his chest meets it in a line that is not clean, seen from close.
 - Bodies have no hair below the neck, and are shown in underwear at the least.
 - A close file weighs 50 to 75 MB and takes about two minutes on two processor cores to make; one for a scene weighs 6 MB and takes about 45 seconds. Nothing yet makes one light
   enough for a crowd.

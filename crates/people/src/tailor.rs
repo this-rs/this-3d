@@ -56,7 +56,9 @@ impl Measures {
 }
 
 /// How a body is drawn out: its ways, then its legs, its arms, its shoulders, its hips and the whole of it, against the ordinary.
-const EXTRA: usize = 9;
+const EXTRA: usize = 9 + LIMBS;
+/// How many places of a limb are made as big around as they were measured: thigh, knee, calf, ankle, arm, forearm, wrist.
+const LIMBS: usize = 7;
 const UNKNOWN: usize = WAYS + EXTRA;
 #[derive(Debug, Clone, Copy)]
 pub struct Shape {
@@ -72,6 +74,8 @@ pub struct Shape {
     /// How much higher its legs part (metres).
     pub fork: f32,
     pub size: f32,
+    /// How much bigger around its limbs are, there (logarithms). What a calf measures says nothing of a chest: without these, the ways of a whole body were bent to give it.
+    pub limbs: [f32; LIMBS],
 }
 impl Shape {
     fn of(u: &[f32; UNKNOWN]) -> Self {
@@ -86,6 +90,7 @@ impl Shape {
             hips: u[WAYS + 6],
             fork: u[WAYS + 7],
             size: u[WAYS + 8],
+            limbs: std::array::from_fn(|k| u[WAYS + 9 + k]),
         }
     }
     /// How far each joint is from the one that bears it, against the ordinary.
@@ -132,9 +137,69 @@ impl Shape {
                 * lisse(0.085, 0.01, m.x.abs())
                 * lisse(0.68, 0.80, m.y)
                 * lisse(0.93, 0.85, m.y);
-            drawn_out(q, &f.follows[i], &f.joints, rest)
+            self.bigger(
+                drawn_out(q, &f.follows[i], &f.joints, rest),
+                &f.follows[i],
+                rest,
+            )
         })
         .collect()
+    }
+}
+impl Shape {
+    /// What is around the bones of a limb, further from them or nearer.
+    fn bigger(&self, q: Vec3, w: &Follows, rest: &[Vec3]) -> Vec3 {
+        // (Each bone, by the joint it leaves and the one it goes to; and how much bigger it is around, along it.)
+        static BONES: OnceLock<Vec<[usize; 3]>> = OnceLock::new();
+        let bones = BONES.get_or_init(|| {
+            let mut v = Vec::new();
+            for side in ["l_", "r_"] {
+                for (kind, (a, b)) in [
+                    ("upleg", "lowleg"),
+                    ("lowleg", "foot"),
+                    ("uparm", "lowarm"),
+                    ("lowarm", "wrist"),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let of = |n: &str| joint(&format!("{side}{n}"));
+                    v.push([of(a), of(b), kind]);
+                }
+            }
+            v
+        });
+        let [thigh, knee, calf, ankle, arm, forearm, wrist] = self.limbs;
+        let mut out = Vec3::ZERO;
+        for [from, to, kind] in bones {
+            let much: f32 = w.iter().filter(|(j, _)| j == from).map(|x| x.1).sum();
+            if much <= 0.0 {
+                continue;
+            }
+            let (a, d) = (rest[*from], rest[*to] - rest[*from]);
+            let t = (q - a).dot(d) / d.length_squared();
+            let go = |knots: &[(f32, f32)]| {
+                let k = knots
+                    .windows(2)
+                    .position(|w| t < w[1].0)
+                    .unwrap_or(knots.len() - 2);
+                let ((s, x), (e, y)) = (knots[k], knots[k + 1]);
+                x + (y - x) * lisse(s, e, t)
+            };
+            let log = match kind {
+                0 => go(&[(0.02, 0.0), (0.36, thigh), (1.0, knee)]),
+                1 => go(&[(0.0, knee), (0.33, calf), (0.86, ankle), (1.1, 0.5 * ankle)]),
+                2 => go(&[(0.08, 0.0), (0.58, arm), (1.0, 0.5 * (arm + forearm))]),
+                _ => go(&[
+                    (0.0, 0.5 * (arm + forearm)),
+                    (0.26, forearm),
+                    (0.96, wrist),
+                    (1.1, 0.0),
+                ]),
+            };
+            out += (q - a - d * t) * ((log.exp() - 1.0) * much);
+        }
+        q + out
     }
 }
 fn drawn_out(q: Vec3, w: &Follows, was: &[Vec3], rest: &[Vec3]) -> Vec3 {
@@ -273,7 +338,12 @@ struct Kit {
     /// All the points they need, and how each looks on the ordinary body.
     who: Vec<usize>,
     looks: Vec<Vec3>,
+    /// More tapes, one over the other from the hips to under the chest, by which a trunk is known to have no dent.
+    levels: Vec<Tape>,
+    of_levels: Vec<usize>,
 }
+/// Where those are on the ordinary body: from there, each so much over the last.
+const LEVELS: (f32, f32, usize) = (0.955, 0.036, 9);
 const AROUND: [Of; 10] = [
     Of::Chest,
     Of::Waist,
@@ -406,7 +476,18 @@ impl Kit {
             who.sort_unstable();
             who.dedup();
             let n = crate::body::normals(&f.mean, &f.triangles);
+            let levels: Vec<Tape> = (0..LEVELS.2)
+                .map(|k| Tape::around(level(LEVELS.0 + LEVELS.1 * k as f32), Vec3::Y, trunk))
+                .collect();
+            let mut of_levels: Vec<usize> = levels
+                .iter()
+                .flat_map(|t| t.at.iter().flat_map(|(i, j, _)| [*i, *j]))
+                .collect();
+            of_levels.sort_unstable();
+            of_levels.dedup();
             Self {
+                levels,
+                of_levels,
                 tapes,
                 acromion,
                 crotch,
@@ -419,6 +500,27 @@ impl Kit {
                 who,
             }
         })
+    }
+    /// How much its outline turns from one level to the next, in girth, in width and in depth, told by the logarithm.
+    fn bends(&self, s: &Shape) -> Vec<f32> {
+        let turns = |s: &Shape| -> Vec<f32> {
+            let p = s.places(self.of_levels.iter().copied(), &s.joints());
+            let at = |i: usize| p[self.of_levels.binary_search(&i).unwrap_or(0)];
+            let l: Vec<[f32; 3]> = self
+                .levels
+                .iter()
+                .map(|t| {
+                    let l = t.on(&at);
+                    [wide(&l, 0).ln(), wide(&l, 1).ln(), tight(l).ln()]
+                })
+                .collect();
+            l.windows(3)
+                .flat_map(|w| {
+                    std::array::from_fn::<f32, 3, _>(|k| w[0][k] + w[2][k] - 2.0 * w[1][k])
+                })
+                .collect()
+        };
+        turns(s)
     }
     /// What a shape measures. `raised`: how much its muscles raise each of the points needed.
     fn take(&self, s: &Shape, raised: &[f32]) -> [f32; MANY] {
@@ -511,12 +613,21 @@ pub fn fitted(
     }
     (like[0], like[1], like[2]) = (0.8 * b.weight, -g.sex, -0.5 * b.muscle);
     (free[0], free[1], free[2]) = (1.2, 0.7, 0.9);
-    for k in 0..EXTRA {
+    for k in 0..LIMBS {
+        free[WAYS + 9 + k] = 0.12;
+    }
+    for k in 0..EXTRA - LIMBS {
         like[WAYS + k] = 1.0;
         free[WAYS + k] = [0.06, 0.06, 0.06, 0.06, 0.06, 0.08, 0.06, 0.004, 0.10][k];
     }
     like[WAYS + 7] = 0.0;
-    like[WAYS + EXTRA - 1] = (neck / over).clamp(0.7, 1.4);
+    like[WAYS + 8] = (neck / over).clamp(0.7, 1.4);
+    // (The outline of someone of this sex and as heavy, before any measure is taken.)
+    let plain = {
+        let mut u = like;
+        u[2..WAYS].fill(0.0);
+        kit.bends(&Shape::of(&u))
+    };
     let miss = |u: &[f32; UNKNOWN]| -> Vec<f32> {
         let s = Shape::of(u);
         let has = kit.take(&s, &raised);
@@ -528,7 +639,10 @@ pub fn fitted(
                 let sure = match k {
                     Of::Shoulders | Of::Hand | Of::Foot => 0.025,
                     Of::ChestDeep | Of::KneeHigh | Of::WaistHigh => 0.030,
-                    Of::WaistWide | Of::WaistDeep | Of::SeatWide | Of::SeatDeep => 0.020,
+                    Of::WaistWide => 0.025,
+                    // (Taken between two boards that press: less than what a shape has.)
+                    Of::WaistDeep => 0.035,
+                    Of::SeatWide | Of::SeatDeep => 0.050,
                     Of::UpperArm | Of::LowerArm | Of::KneeJoint => 0.012,
                     Of::Crotch => 0.004,
                     Of::Ankle | Of::NotchHigh => 0.010,
@@ -537,6 +651,13 @@ pub fn fitted(
                 (has[*k as usize] / to).ln() / sure
             })
             .collect();
+        // (Whatever it measures, it has no dent: a waist is not drawn in at the level of the tape alone.)
+        r.extend(
+            kit.bends(&s)
+                .iter()
+                .zip(&plain)
+                .map(|(a, b)| (a - b) / 0.010),
+        );
         // Its height is what was asked, to the millimetre.
         let rest = s.joints();
         let sole = s
@@ -655,6 +776,19 @@ mod tests {
                 let off = has[k as usize] / to - 1.0;
                 println!("   {k:?} {:.3} {:+.1} %", to, 100.0 * off);
             }
+            // The shape of its trunk is that of people: no way it differs by is far out of the ordinary, and it is nowhere drawn in all at once.
+            let far = s.ways[3..20].iter().fold(0.0f32, |a, w| a.max(w.abs()));
+            let mut plain = s;
+            plain.ways = [0.0; WAYS];
+            (plain.ways[0], plain.ways[1]) = (0.8 * weight, -sex);
+            let [is, was] = [s, plain].map(|s| Kit::shipped().bends(&s));
+            let dent = is
+                .iter()
+                .zip(&was)
+                .fold(0.0f32, |a, (b, c)| a.max((b - c).abs()));
+            println!("   far {far:.2} dent {dent:.4}");
+            assert!(far < 1.9, "{sex} {height} {weight}: {far} deviations out");
+            assert!(dent < 0.030, "{sex} {height} {weight}: a dent of {dent}");
             // (Its legs are as long as theirs.)
             let off = has[Of::Crotch as usize] / m.read(Of::Crotch) - 1.0;
             assert!(off.abs() < 0.022, "legs of {sex} {height} {weight}: {off}");

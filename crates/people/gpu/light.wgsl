@@ -56,18 +56,20 @@ fn living_hair_deep(base: vec3f, t: vec3f, n: vec3f, v: vec3f, l: vec3f, open: f
   let lp = l - t * sl; let vp = v - t * sv;
   let cp = dot(lp, vp) * inverseSqrt(max(dot(lp, lp) * dot(vp, vp), 1e-6)); let half = sqrt(clamp(0.5 + 0.5 * cp, 0.0, 1.0));
   // (No two hairs have their scales tilted alike: a head of hair glitters, it does not shine like a sheet.)
-  let tilt = 0.055 + 0.04 * (fract(living_luminance(base) * 4177.0) - 0.5); let wide = 0.075; let sum = sl + sv;
+  let tilt = 0.055 + 0.17 * (fract(living_luminance(base) * 4177.0) - 0.5); let wide = 0.10; let sum = sl + sv;
   let colour = max(base * 1.6, vec3f(0.004));
   let f0 = 0.0465; let edge = 1.0 - sqrt(clamp(0.5 + 0.5 * vl, 0.0, 1.0));
-  // Off its scales.
-  let r = living_bell(sum + 2.0 * tilt * 2.0 * half, wide * 1.2) * 0.25 * half * (f0 + (1.0 - f0) * pow(edge, 5.0));
+  // Off its scales. (Half of what one hair alone would give: the others stand in the way of the light, or of the eye.)
+  let r = living_bell(sum + 2.0 * tilt * 2.0 * half, wide * 1.2) * 0.10 * half * (f0 + (1.0 - f0) * pow(edge, 5.0));
   // Through it.
   let bent = 1.19 / cd + 0.36 * cd; let off = (1.0 + 0.6 * cp) * half / bent;
   let tt_f = pow(1.0 - (f0 + (1.0 - f0) * pow(1.0 - cd * sqrt(clamp(1.0 - off * off, 0.0, 1.0)), 5.0)), 2.0);
   let tt = living_bell(sum - tilt, wide * 0.6) * exp(-3.65 * cp - 3.98) * tt_f * pow(colour, vec3f(0.5 * sqrt(max(1.0 - off * off / (1.19 * 1.19), 0.0)) / cd));
   // Back inside it.
   let trt = living_bell(sum - 4.0 * tilt, wide * 2.0) * exp(17.0 * cp - 16.78) * 0.045 * 6.0 * pow(colour, vec3f(0.8 / cd));
-  let own = (vec3f(r) + trt) * smoothstep(-0.35, 0.35, dot(n, l)) + tt * smoothstep(0.4, -0.5, dot(n, l) - 0.2);
+  // (White light glances white off one hair; what an eye sees between them has met a second one, and is half dyed.)
+  let glance = mix(vec3f(1.0), colour / max(living_luminance(colour), 1e-3), 0.5);
+  let own = (r * glance + trt) * smoothstep(-0.35, 0.35, dot(n, l)) + tt * smoothstep(0.4, -0.5, dot(n, l) - 0.2);
   // From hair to hair.
   let y = max(living_luminance(colour), 1e-3); let across = normalize(vp + n * 0.5);
   let wrap = clamp((dot(across, l) + 1.0) * 0.25, 0.0, 1.0); let round = mix(wrap, 1.0 - abs(sl), 0.33);

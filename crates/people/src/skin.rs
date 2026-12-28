@@ -462,7 +462,7 @@ fn colour(g: &Genes, p: Vec2, at: &Point, z: &Place) -> Vec3 {
     let mut m = g.melanin;
     let deep = 0.25 + g.melanin;
     m += deep
-        * (0.05 * (sun - 0.5) + 0.15 * z.hollow + 0.05 * z.lid + 0.04 * z.forehead
+        * (0.05 * (sun - 0.5) + 0.08 * z.hollow + 0.05 * z.lid + 0.04 * z.forehead
             - 0.045 * z.cheek * (1.0 - z.beard)
             - 0.05 * z.neck);
     // What a real skin was measured to vary by, at each scale: in pigment, in blood, and in how light it is. (`matched`)
@@ -502,7 +502,7 @@ fn colour(g: &Genes, p: Vec2, at: &Point, z: &Place) -> Vec3 {
         + z.ear * (0.75 + 0.55 * lisse(0.85, 0.25, at.seen))
         + 0.3 * z.chin
         + 0.35 * z.lid
-        + 0.9 * z.canthus
+        + 0.5 * z.canthus
         - 0.25 * z.forehead
         - 0.2 * z.neck
         - 0.25 * z.beard;
@@ -539,7 +539,7 @@ fn colour(g: &Genes, p: Vec2, at: &Point, z: &Place) -> Vec3 {
     let mut c = tone(m.clamp(0.0, 1.0), b);
     // How light it is, from one part of a face to another: a forehead is lighter than its temples, the hollow under an eye darker. (The means of the same skin, zone by zone.)
     c *= (dw + 0.08 * z.forehead
-        - 0.09 * z.hollow
+        - 0.05 * z.hollow
         - 0.10
             * lisse(5.2, 7.2, q.x.abs() * 100.0)
             * lisse(-1.0, 2.0, q.y * 100.0)
@@ -574,7 +574,7 @@ fn colour(g: &Genes, p: Vec2, at: &Point, z: &Place) -> Vec3 {
             1.0 + (1.35 + 0.45 * z.lower + 1.9 * inner) * (1.0 - 0.25 * old) * (1.0 - 0.45 * dark),
         );
         let patch = 1.0 + 0.09 * cloud(q, 0.0028, own + 90) + 0.07 * cloud(q, 0.000_9, own + 91);
-        let ripe = rose * Vec3::new(0.86, 0.74, 0.84) * patch;
+        let ripe = rose * Vec3::new(0.76, 0.63, 0.70) * patch;
         // (The rim is not a line: it fades over a millimetre, unevenly.)
         c = c.lerp(
             ripe,
@@ -601,7 +601,8 @@ fn colour(g: &Genes, p: Vec2, at: &Point, z: &Place) -> Vec3 {
     }
     // Under hair that stands, the skin is in the shade of it, and takes its colour.
     let dye = crate::hair::dye(g.hair.brown, g.hair.red).lerp(Vec3::splat(0.4), g.hair.grey);
-    let shade = (z.scalp * lisse(0.002, 0.016, g.hair.top.min(g.hair.sides * 1.6)))
+    let long = g.hair.sides + (g.hair.top - g.hair.sides) * lisse(6.5, 11.0, q.y * 100.0);
+    let shade = (z.scalp * lisse(0.001, 0.010, long))
         .max(0.75 * z.brow * g.hair.brows.min(1.2) * (1.0 - 0.6 * g.hair.grey))
         .max(if g.sex > 0.0 {
             z.beard * lisse(0.002, 0.008, g.hair.beard)
@@ -610,7 +611,7 @@ fn colour(g: &Genes, p: Vec2, at: &Point, z: &Place) -> Vec3 {
         });
     c = c.lerp(
         c * (dye * 2.2 + Vec3::splat(0.16)).min(Vec3::ONE),
-        0.72 * shade,
+        0.8 * shade,
     );
     // The bottom of a pore holds shadow and grease.
     let (a, _, who) = cells(

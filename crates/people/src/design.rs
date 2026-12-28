@@ -65,7 +65,7 @@ pub const KEYS: [(&str, &str); 19] = [
     ("height", "metres, 1.45 to 2.05"),
     (
         "build",
-        "{ weight, muscle: deviations from the ordinary, -2 to 2.5 }",
+        "{ weight (-2 to 2.5), muscle (-2 to 4), bust (-2 to 3): deviations from the ordinary }",
     ),
     (
         "wears",
@@ -229,12 +229,12 @@ impl Design {
         }
         if let Some(v) = o.get("eyes") {
             let c = match v.as_str().unwrap_or_default() {
-                "black" => Vec3::new(0.03, 0.012, 0.005),
-                "brown" => Vec3::new(0.07, 0.03, 0.011),
-                "hazel" => Vec3::new(0.088, 0.054, 0.021),
-                "green" => Vec3::new(0.074, 0.08, 0.044),
-                "blue" => Vec3::new(0.07, 0.108, 0.15),
-                "grey" => Vec3::new(0.10, 0.115, 0.125),
+                "black" => Vec3::new(0.014, 0.0065, 0.0035),
+                "brown" => crate::genes::BROWN,
+                "hazel" => Vec3::new(0.054, 0.034, 0.014),
+                "green" => Vec3::new(0.049, 0.054, 0.031),
+                "blue" => Vec3::new(0.052, 0.078, 0.108),
+                "grey" => Vec3::new(0.072, 0.082, 0.09),
                 _ => {
                     return Err(format!(
                         "eyes: {v} is none of black, brown, hazel, green, blue, grey"
@@ -247,12 +247,15 @@ impl Design {
             g.build.height = v;
         }
         if let Some(b) = part("build")? {
-            known(b, "build.", ["weight", "muscle"].into_iter())?;
+            known(b, "build.", ["weight", "muscle", "bust"].into_iter())?;
             if let Some(v) = number(b, "build.", "weight", -2.0, 2.5)? {
                 g.build.weight = v;
             }
-            if let Some(v) = number(b, "build.", "muscle", -2.0, 2.5)? {
+            if let Some(v) = number(b, "build.", "muscle", -2.0, 4.0)? {
                 g.build.muscle = v;
+            }
+            if let Some(v) = number(b, "build.", "bust", -2.0, 3.0)? {
+                g.build.bust = v;
             }
         }
         let mut wears = Attire::drawn(seed);

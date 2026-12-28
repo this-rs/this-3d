@@ -178,7 +178,7 @@ impl Frame {
                 *n = n.max(0.9 * m / around[i].len().max(1) as f32);
             }
         }
-        for _ in 0..10 {
+        for _ in 0..30 {
             let was = self.follows.clone();
             for (i, f) in self.follows.iter_mut().enumerate() {
                 if near[i] < 0.02 || around[i].is_empty() {

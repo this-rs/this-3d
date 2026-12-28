@@ -71,8 +71,11 @@ impl Bones {
         // The muscle that turns the head: thick in the middle, a cord at the breastbone.
         let (d, t, near) = off(self.mastoid, self.inner);
         let cord = lisse(0.55, 0.95, t);
-        h +=
-            near * lisse(0.0, 0.3, t) * (0.0034 + 0.0016 * cord) * strap(d, 0.0125 - 0.0060 * cord);
+        h += near
+            * lisse(0.05, 0.50, t)
+            * lisse(1.02, 0.90, t)
+            * (0.0046 - 0.0006 * cord)
+            * strap(d, 0.0150 - 0.0055 * cord);
         // (Its second head, flat, on the first third of the collarbone.)
         let fork = self.mastoid.lerp(self.inner, 0.5);
         let (d, t, near) = off(fork, self.inner.lerp(self.outer, 0.26));
@@ -111,7 +114,7 @@ impl Bones {
         // The notch over the breastbone, and the throat.
         let to = q - Vec3::new(0.0, self.inner.y + 0.010, self.inner.z);
         if n.z > 0.0 {
-            h -= 0.0032 * (-(to / Vec3::new(0.0115, 0.0125, 0.05)).length_squared()).exp();
+            h -= 0.0042 * (-(to / Vec3::new(0.0150, 0.0150, 0.05)).length_squared()).exp();
             let apple = Vec3::new(
                 q.x / 0.0105,
                 (q.y - (0.42 * self.inner.y - 0.052)) / 0.0135,
