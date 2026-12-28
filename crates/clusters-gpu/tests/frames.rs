@@ -4634,12 +4634,8 @@ fn nothing_is_left_out_of_what_bends_that_is_seen() {
         let how = row[12];
         (how & (1 << 31)) != 0 && ((how >> 7) & 127) + 1 > 1
     }));
-    let mut stage = Stage::new(
-        &[&packed.words],
-        [640, 360],
-        Rooms { borne: 1, ..rooms },
-    )
-    .expect("the same device");
+    let mut stage = Stage::new(&[&packed.words], [640, 360], Rooms { borne: 1, ..rooms })
+        .expect("the same device");
     (stage.drawing).stand_so(&stage.device, &stage.queue, &things, &bones);
     let none = stage.draw(view);
     assert_eq!(none.short, ["borne"]);
