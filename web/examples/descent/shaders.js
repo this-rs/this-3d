@@ -447,14 +447,15 @@ vec3 inlet(vec2 p,vec3 ray,vec4 sheet,float weight,vec3 shoreColour,out vec3 air
   mat2 footprint=shadowAxes*dp;
   vec3 vis=mix(textureGrad(lightMap,chart+.5,footprint[0],footprint[1]).rgb,
                vec3(1.,1.,0.),smoothstep(.415,.5,max(abs(chart.x),abs(chart.y))));
-  water*=mix(vec3(.26,.39,.61)*vis.g,vec3(1.),vis.r);
+  vec3 waterLight=mix(vec3(.26,.39,.61)*vis.g,vec3(1.),vis.r);
+  water*=waterLight;
   // A millimetre of water sits on the same sand as the retreating
   // edge. Expose the local material continuously through the thin film.
   water=mix(water,shoreColour,weight*(1.-smoothstep(.0,.09,sheet.x)));
   float bodyCoverage=0.;
   #if !defined(WIND_ONLY) && (defined(LAKE) || defined(LITTORAL))
     if(traceSwimmer&&distance(p,actor.xy)<2.4)
-      water=throughSwimmer(water,p,ray,n,facing,wake,bodyCoverage);
+      water=throughSwimmer(water,p,ray,n,facing,wake,waterLight,bodyCoverage);
   #endif
   vec3 c=mix(water,reflection,fresnel);
   float glint=pow(max(0.,dot(r,sun)),1650.);
@@ -543,11 +544,18 @@ void main(){
   #if !defined(GLOBE) && !defined(REGIONAL)
   if(overhead<1.) {
     #if !defined(FOOT) && !defined(RIDGE) && !defined(LAKE)
+      // The moving tread, shoaling solver, actor and optical surface use
+      // the tangent chart (y=0). On the underlying rings h is *radial*
+      // elevation, nearly a metre higher 3.5 km from the landing site.
+      // Use the physical receiver for the entire local water footprint,
+      // then return to the spherical shoreline with the wave envelope.
+      float reach=1.-smoothstep(42.,116.,d);
+      float bankHeight=mix(h,site.y,reach);
       float level=0.;
-      if(abs(h)<.65 && d<116.)level=lakeSample(site.xz).z*(1.-smoothstep(42.,116.,d));
+      if(abs(bankHeight)<.65 && reach>0.)level=lakeSample(site.xz).z*reach;
     #endif
     #if defined(MIRROR) && !defined(FOOT) && !defined(RIDGE)
-      if(site.y<level || h<level) discard;
+      if(site.y<level || bankHeight<level) discard;
     #endif
     vec3 airCorrection=vec3(0.);
     #if defined(FOOT) || defined(RIDGE) || defined(MIRROR)
@@ -558,17 +566,17 @@ void main(){
       c=inlet(surface,ray,vec4(0.),0.,vec3(0.),airCorrection);
       d=surfaceDistance;
     #else
-      float beach=max(mix(.012,.04,smoothstep(12.,60.,d)),.52*fwidth(h));
+      float beach=max(mix(.012,.04,smoothstep(12.,60.,d)),.52*fwidth(bankHeight));
       beach=mix(min(.8,beach),beach,smoothstep(2000.,4500.,clearance));
-      float exposed=h-level;
+      float exposed=bankHeight-level;
       vec4 sheet=vec4(0.);
       float weight=0.;
       #if defined(LITTORAL) && !defined(WIND_ONLY)
         vec2 uv=(site.xz-shoreChart.xy)*shoreChart.z;
-        if(shoreChart.z>0.&&abs(h)<.32&&max(abs(uv.x),abs(uv.y))<.5){
+        if(shoreChart.z>0.&&abs(bankHeight)<.32&&max(abs(uv.x),abs(uv.y))<.5){
           sheet=strand(uv+.5);
           weight=(1.-smoothstep(.36,.49,max(abs(uv.x),abs(uv.y))))*
-            smoothstep(-.105,-.051,h)*(1.-smoothstep(.18,.31,h));
+            smoothstep(-.105,-.051,bankHeight)*(1.-smoothstep(.18,.31,bankHeight));
           float grit=grainSample(p/4.15).a-.5;
           beach=mix(beach,.0017,weight);
           exposed=mix(exposed,.0019+.005*grit-sheet.x,weight);

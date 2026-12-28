@@ -36,13 +36,14 @@ await inBrowser(async(page,gpu)=>{
         if(types.has(u.type))samplers+=u.size;
       }
       if(!programs.has(program))programs.set(program,programs.size);
-      return {kind,samplers,id:programs.get(program)};
+      const layer=gl.getUniformLocation(program,'traceSwimmer');
+      return {kind,samplers,id:programs.get(program),refracts:!!(layer&&gl.getUniform(program,layer))};
     }
     const pixel=new Uint8Array(4),rows=[];
-    for(const t of [.8561,.8568,.93,1,'swim']){
-      const swim=t==='swim';
-      if(swim)view.resize(640,360);
-      const progress=swim?1:t;
+    for(const t of [.8561,.8568,.93,1,'swim','wade']){
+      const swim=t==='swim',wade=t==='wade';
+      if(swim||wade)view.resize(640,360);
+      const progress=swim||wade?1:t;
       const until=performance.now()+90000;
       while(view.waiting(progress)){
         if(gl.isContextLost()||performance.now()>until)throw Error('Preparation failed at '+t);
@@ -50,9 +51,22 @@ await inBrowser(async(page,gpu)=>{
       }
       used.clear();
       // The #vol route enters third person before landing.
-      const look=swim?crossing(12.5).look:{...view.spawn,time:t*22,weatherTime:t*22,thirdPerson:true,footContact:t===1};
-      const {calls,triangles,swimming}=view.draw(progress,look);
+      // On this steep bank the radial elevation exceeds tangent height
+      // by 93 cm. At waist depth the moving tread is still switched off.
+      const look=wade?{x:1475.15,z:-3120,yaw:-1.354,pitch:-.42,thirdPerson:true,moving:true,distance:1.75}:
+        swim?crossing(12.5).look:{...view.spawn,time:t*22,weatherTime:t*22,thirdPerson:true,footContact:t===1};
+      const {calls,triangles,swimming,wet,depth}=view.draw(progress,look);
       if(swim&&!swimming)throw Error('Missing swimmer');
+      if(wade&&(!wet||swimming||depth<.90||depth>1.05))throw Error('Missing wading contact');
+      if(wade){
+        // Just left of the waist, the old dry receiver covered the
+        // water with dark soil. Sample the water, not the avatar.
+        const patch=new Uint8Array(30*22*4);
+        gl.readPixels(240,150,30,22,gl.RGBA,gl.UNSIGNED_BYTE,patch);
+        let blue=0;
+        for(let i=0;i<patch.length;i+=4)blue+=patch[i+2]-patch[i];
+        if(blue/(30*22)<11)throw Error('Dry bank covers the wading surface');
+      }
       gl.readPixels(gl.drawingBufferWidth/2,gl.drawingBufferHeight/2,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);
       if(gl.isContextLost()||gl.getError()||!pixel[3]||!calls||!triangles)throw Error('Invalid frame at '+t);
       const {clearance,height,pass,mirror,effects}=view.gpuState();
@@ -67,10 +81,11 @@ await inBrowser(async(page,gpu)=>{
   assert.deepEqual(rows[1].water,rows[0].water,'Shore programs changed at the camera handoff');
   assert.ok(rows[0].mirror&&rows[1].mirror);
   for(const row of rows){
-    const swim=row.t==='swim';
-    assert.equal(row.effects,swim,'Unexpected contact state at '+row.t);
+    const active=row.t==='swim'||row.t==='wade';
+    assert.equal(row.effects,active,'Unexpected contact state at '+row.t);
+    assert.equal(row.water.some(p=>p.refracts),active,'Unexpected refraction state at '+row.t);
     assert.ok(row.water.some(p=>p.kind==='LITTORAL'&&p.samplers>0),'Missing shoreline draw at '+row.t);
     for(const p of row.water)
-      assert.ok(p.samplers<=(swim?14:10),p.kind+' exceeded the sampler budget at '+row.t);
+      assert.ok(p.samplers<=(active?14:10),p.kind+' exceeded the sampler budget at '+row.t);
   }
 },{orbitalStart:true});

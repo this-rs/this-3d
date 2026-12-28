@@ -275,7 +275,10 @@ function terrain(scene,uniforms,camera,data,tread,stencil,tiles) {
       if(core.low<=.81 && frustum.intersectsBox(core.box))return true;
       for(let k=begin[level];k<blocks.length;k++) {
         const {box,low}=blocks[k];
-        if(low<=.81 && frustum.intersectsBox(box))return true;
+        // Nearby shoreline tests also use tangent height (box.min.y),
+        // which can be below the local water plane even on a dry ring.
+        if((low<=.81 || (box.min.y<=.81 && box.distanceToPoint(camera.position)<116)) &&
+          frustum.intersectsBox(box))return true;
       }
       return false;
     },
@@ -331,7 +334,7 @@ function terrain(scene,uniforms,camera,data,tread,stencil,tiles) {
         const skip=k<begin[level] || (cull && (!frustum.intersectsBox(box) || (mirror && (peak<0 || box.max.y<0))));
         // The user can walk up to a formerly distant hillside. Include
         // soil and grass lighting as the ridge enters the near field.
-        const near=!skip&&kind===2&&box.min.y<1350&&box.distanceToPoint(camera.position)<90;
+        const near=!skip&&kind===2&&box.min.y<1350&&box.distanceToPoint(camera.position)<(box.min.y<=.81?116:90);
         const id=skip?-1:material(near?0:kind);
         if(visible[k]!==id) {
           // A hidden slot can be overwritten before this block returns.
@@ -965,7 +968,10 @@ async function assemble(canvas,origin,shared,prepared,first=false){
       if(hiker)hiker.update(clearance,time,camera);
       // A displaced surface bends both the apparent silhouette and
       // the materials inside it. Use the same wave field as the lake.
-      if(hdr&&swimming&&avatar.mesh.visible&&!split)
+      // Leaving the swimming gait does not mean leaving the lake. Until
+      // the feet come out, the visible water surface must own refraction
+      // and occlusion, including partial coverage on a sloping bank.
+      if(hdr&&wet&&avatar.mesh.visible&&!split)
         transmission.capture(renderer,camera,avatar.mesh,avatar.points,size.x,size.y,cull);
       // A descent over a dry trail must never bind the swimmer or the
       // caustics target. A receding sheet can remain after the actor

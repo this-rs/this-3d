@@ -95,7 +95,7 @@ bool onLayer(vec2 uv){
 // The reference layer is projected through a flat interface at y=0.
 // Alpha stores 0.25 m minus body altitude, including points above the
 // mean plane covered by a crest. The empty background has alpha zero.
-vec3 throughSwimmer(vec3 water,vec2 p,vec3 ray,vec3 normal,float facing,vec4 wake,out float coverage){
+vec3 throughSwimmer(vec3 water,vec2 p,vec3 ray,vec3 normal,float facing,vec4 wake,vec3 waterLight,out float coverage){
   coverage=0.;
   vec2 referenceSlope=ray.xz*inversesqrt(.777+ray.y*ray.y);
   vec3 bent=refract(ray,normal,1./1.333);
@@ -123,9 +123,13 @@ vec3 throughSwimmer(vec3 water,vec2 p,vec3 ray,vec3 normal,float facing,vec4 wak
     reference=hit.a-.25;
   }
   float depth=max(0.,reference+wake.z);
-  vec3 transmitted=daySubmerged(hit.rgb,vec3(.0046,.075,.088),vec3(.36,.096,.112),depth,facing);
+  // The suit is already lit in the capture pass. Shadow only the light
+  // scattered in the water, using the same incident light as the bed.
+  vec3 transmitted=daySubmerged(hit.rgb,waterLight*vec3(.0046,.075,.088),vec3(.36,.096,.112),depth,facing);
   float path=depth/max(.5,-bent.y);
-  transmitted=mix(transmitted,vec3(.016,.14,.151),1.-exp(-path*(.57+3.8*wake.a)));
+  // Clear-water extinction is included in daySubmerged. Only entrained
+  // air adds a second scattering term, exactly zero when undisturbed.
+  transmitted=mix(transmitted,waterLight*vec3(.016,.14,.151),1.-exp(-path*3.8*wake.a));
   coverage=smoothstep(.065,.15,hit.a);
   return mix(water,transmitted,coverage);
 }

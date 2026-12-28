@@ -590,6 +590,7 @@ void main(){
   if(waterPass==1&&contact>.004)discard;
   vec3 n=normalize(up),eye=normalize(cameraPosition-world);
   vec3 vis=dayVisibility(world.xz);
+  vec3 waterLight=mix(vec3(.26,.39,.61)*vis.g,vec3(1.),vis.r);
   // Weave and stress folds in the rest coordinates stay glued to wet
   // fabric. Fade each frequency out as its projected period shrinks.
   float phase=dot(local,vec3(544.,381.,725.));
@@ -780,12 +781,12 @@ void main(){
       vec3 entry=normalize(vec3(wave.x,1.+12.*depth,wave.y));
       vec3 sigma=vec3(.36,.096,.112);
       vec3 lit=immersedLight(base,n,view,cloth.a,vis,entry,sigma,depth,.35+.65*focusedSun(world));
-      vec3 transmitted=daySubmerged(lit,vec3(.0046,.075,.088),sigma,depth,facing);
+      vec3 transmitted=daySubmerged(lit,waterLight*vec3(.0046,.075,.088),sigma,depth,facing);
       // Reduce contrast in the aerated layer along the path from the
       // submerged body to the interface. In clear water it vanishes.
       float path=depth/max(.5,view.y);
-      float haze=1.-exp(-path*(.57+3.8*wave.a));
-      transmitted=mix(transmitted,vec3(.016,.14,.151),haze);
+      float haze=1.-exp(-path*3.8*wave.a);
+      transmitted=mix(transmitted,waterLight*vec3(.016,.14,.151),haze);
       vec3 r=reflect(ray,waterNormal);
       r.y=max(r.y,-.35*ray.y);
       r=normalize(r);
