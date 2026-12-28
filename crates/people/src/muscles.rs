@@ -42,7 +42,8 @@ impl Bones {
             shows: (0.85 + 0.15 * man - 0.45 * g.build.weight
                 + 0.2 * g.build.muscle * man
                 + 0.3 * old)
-                .clamp(0.1, 1.6),
+                .clamp(0.1, 1.6)
+                * 0.55,
             man,
         }
     }

@@ -79,9 +79,8 @@ The topology, the mean head, its hundred ways of differing and fifty-five of its
   that comes to the body (`Posed::bears`): its skin goes, from the jaw and the skull down, onto a neck as big around as those of people. The slope itself starts where the length of people's shoulders says
   (`sloped`): arms held out draw it up, and the shapes of bodies are known arms out.
 - **It is one skin.** Where the skin of the head ends, it lies on the body's within a quarter of a millimetre, looks the same way, and is of the same pigment, the same blood and the same grain.
-- **Its joints are where those of people are, and its skin is solved for around them** (`elastic`). Carried by bones alone, a shoulder swells to the side when an arm comes down, and
-  an armpit breaks. Around shoulders and hips, each place of the skin keeps instead the shape it had, turned as its neighbours let it (as rigid as possible, Sorkine and Alexa 2007).
-  The end of a collarbone goes down until it is as high as it is on people of that height; an arm hangs as near to the ribs, and a forearm as near to the hip, as they let it.
+- **Its joints are where those of people are, and its arms lie against it.** The end of a collarbone goes down until it is as high as it is on people of that height; an arm lies against the ribs, a forearm
+  as near to the hip as a hand lets it. The skin goes with its bones as it was measured to; over a collarbone, where it slides, it passes from one to the next little by little (`Frame::eased`).
 - **Its hands hang** as hands do: a palm to the thigh, fingers drawn in one more than the other, a thumb along the first of them. Fifty-three joints move it.
 
 ### What it wears
@@ -146,7 +145,7 @@ begins with `living_`, and they ask for one function, that reads a noise. With `
 
 - Its clothes are not right on everyone: a little skin still comes through some collars, trousers swell at the hips and pinch at the knees, and shirts have few folds.
 - Cloth does not move by itself: it follows the joints. Its threads are lit, but no light goes through a cloth from behind.
-- Its skin is solved for once, standing. When it moves it is carried by its bones: an elbow or a shoulder that bends far loses some of its volume, and no muscle swells when it pulls.
+- Its skin is carried by its bones: an elbow or a shoulder that bends far loses some of its volume, and no muscle swells when it pulls.
 - Its legs part about a hundredth lower than on people, and its navel is up to four hundredths too high on the heaviest.
 - The survey is of soldiers of 17 to 58: older, heavier or thinner people are what its lines say when they are carried on, not people who were measured. An arm that was measured
   bent and hard is taken for 7 % less when it hangs, by estimate.

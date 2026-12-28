@@ -2,7 +2,6 @@
 //! bears. Its joints are the ones an animation finds by their names.
 
 use crate::atlas::Covered;
-use crate::elastic::Sheet;
 use crate::frame::{self, Bone, Follows, Frame, HEAD, JOINTS, NECK, joint};
 use crate::genes::{Genes, lisse};
 use crate::neck;
@@ -76,7 +75,6 @@ struct Spread {
     off: Vec<Vec3>,
     /// What its shoulders lose when its arms have come down.
     drawn: Vec<Vec3>,
-    sheet: Sheet,
 }
 
 /// From the frame of the ordinary head to the one of the ordinary body.
@@ -206,122 +204,6 @@ pub fn under(s: &Stand, t: [u32; 3]) -> bool {
         .any(|i| seam(s.places[*i as usize]) < 0.97 || s.neck[*i as usize] < 0.5)
 }
 
-/// An arm that comes down takes its shoulder with it, and what was over the bone goes to its side: in life the muscle is drawn out, and flattens. How much, is told by how wide
-/// people are there (`half`: from the middle to the side of an arm, metres).
-fn shouldered(p: &mut [Vec3], at: &[Vec3], follows: &[Follows], half: f32) {
-    for (side, s) in [("l_", 1.0f32), ("r_", -1.0)] {
-        let of = |n: &str| joint(&format!("{side}{n}"));
-        let (a, b) = (at[of("uparm")], at[of("lowarm")]);
-        let (bone, long) = ((b - a).normalize(), a.distance(b));
-        let out = Vec3::X * s;
-        let out = (out - bone * out.dot(bone)).normalize();
-        // (Where it is over the bone, on its outer side, from the top of the shoulder to a half of the arm.)
-        let mine: Vec<(usize, f32, f32, f32)> = (0..p.len())
-            .filter_map(|i| {
-                let arm: f32 = follows[i]
-                    .iter()
-                    .filter(|(j, _)| *j == of("uparm") || *j == of("clavicle"))
-                    .map(|(_, m)| m)
-                    .sum();
-                let d = p[i] - a;
-                let t = d.dot(bone) / long;
-                let much = arm * lisse(-0.45, -0.12, t) * lisse(0.72, 0.30, t);
-                let far = d.dot(out);
-                (much > 0.0 && far > 0.0).then_some((i, much, far, t))
-            })
-            .collect();
-        let wide = |k: f32| {
-            // (There where the shoulder is widest: further down, an arm goes out as it goes.)
-            mine.iter()
-                .filter(|x| x.3 < 0.33)
-                .map(|(i, much, far, _)| (p[*i] - out * (*far * much * k)).x * s)
-                .fold(0.0f32, f32::max)
-        };
-        let (mut low, mut high) = (0.0, 0.5);
-        for _ in 0..12 {
-            let k = 0.5 * (low + high);
-            if wide(k) > half { low = k } else { high = k }
-        }
-        for (i, much, far, _) in &mine {
-            p[*i] -= out * (*far * much * low);
-        }
-    }
-}
-
-/// What is free to go where it is drawn when a joint turns, by how its points follow the bones: around the shoulders, and around the hips.
-fn sheet(long: &[Vec3], f: &Frame) -> Sheet {
-    let of = |names: [&str; 2]| names.map(joint);
-    let (arms, collars, legs) = (
-        of(["l_uparm", "r_uparm"]),
-        of(["l_clavicle", "r_clavicle"]),
-        of(["l_upleg", "r_upleg"]),
-    );
-    let some = |i: usize, who: [usize; 2]| {
-        f.follows[i]
-            .iter()
-            .filter(|(j, _)| who.contains(j))
-            .map(|(_, m)| m)
-            .sum::<f32>()
-    };
-    let mut free: Vec<bool> = (0..long.len())
-        .map(|i| {
-            let (arm, collar, leg) = (some(i, arms), some(i, collars), some(i, legs));
-            (0.01..0.985).contains(&arm) || collar > 0.01 || (0.01..0.985).contains(&leg)
-        })
-        .collect();
-    // (And a little around: nothing stops at a line.)
-    for _ in 0..3 {
-        let was = free.clone();
-        for t in &f.triangles {
-            if t.iter().any(|i| was[*i as usize]) {
-                for i in t {
-                    free[*i as usize] = true;
-                }
-            }
-        }
-    }
-    // (The neck is led by its head, and hands and forearms by their own bones.)
-    let held: Vec<bool> = (0..long.len())
-        .map(|i| {
-            f.follows[i].iter().any(|(j, m)| {
-                m > 0.3
-                    && matches!(
-                        JOINTS[j].0,
-                        "neck" | "head" | "l_wrist" | "r_wrist" | "l_lowleg" | "r_lowleg"
-                    )
-            })
-        })
-        .collect();
-    Sheet::new(long, &f.triangles, |i| {
-        free[i] && !held[i] && on_bone(f.mean[i]).is_none()
-    })
-}
-
-/// The skin over a collarbone and over its end lies on the bone, with nothing between them: it goes with it, and not with the arm.
-fn on_bone(q: Vec3) -> Option<usize> {
-    let (a, b) = (
-        Vec3::new(0.095, 1.452, 0.012),
-        Vec3::new(0.176, 1.460, -0.034),
-    );
-    let p = Vec3::new(q.x.abs(), q.y, q.z);
-    let t = ((p - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0);
-    ((p - a - (b - a) * t).length() < 0.017).then(|| {
-        joint(if q.x > 0.0 {
-            "l_clavicle"
-        } else {
-            "r_clavicle"
-        })
-    })
-}
-
-/// Where the bones take a point of the skin.
-fn led(i: usize, q: Vec3, w: &Follows, rest: &[Vec3], bones: &[Bone]) -> Vec3 {
-    match on_bone(Frame::shipped().mean[i]) {
-        Some(j) => bones[j].at + bones[j].turn * (q - rest[j]),
-        None => frame::carried(q, w, rest, bones).0,
-    }
-}
-
 /// How far from its side someone holds an arm: as little as lets it hang free of the ribs, of the hips and of the thigh (`clear`, in the units of the body). And how much a
 /// collarbone comes down: until the top of the shoulder is as high as it is on people (`high`).
 fn hung(long: &[Vec3], rest: &[Vec3], f: &Frame, high: f32, clear: f32) -> [f32; 3] {
@@ -404,7 +286,9 @@ fn hung(long: &[Vec3], rest: &[Vec3], f: &Frame, high: f32, clear: f32) -> [f32;
                         q.x - wide[y * 30 + z]
                     })
                     .fold(f32::MAX, f32::min);
-                if gap < clear { a = k } else { b = k }
+                // (An arm lies against the ribs; a hand hangs free of the thigh.)
+                let need = clear + if lower { 0.006 } else { 0.0 };
+                if gap < need { a = k } else { b = k }
             }
         }
     }
@@ -537,7 +421,7 @@ impl Posed {
         let mut shape = shape;
         let mut turn = 0;
         let mut lower = 0.0;
-        let (rest, long, turns, sheet, bones, mut places) = loop {
+        let (rest, long, turns, bones, mut places) = loop {
             let rest = shape.joints();
             let long = shape.places(0..f.mean.len(), &rest);
             let ground = long.iter().map(|q| q.y).fold(f32::MAX, f32::min);
@@ -551,18 +435,15 @@ impl Posed {
                     &rest,
                     f,
                     high - lower,
-                    (0.013 - 1.6 * covered.fat) / size,
+                    (-0.004 - 1.6 * covered.fat) / size,
                 ),
             );
-            let sheet = sheet(&long, f);
             let bones = frame::posed(&rest, &turns);
-            let mut places: Vec<Vec3> = long
+            let places: Vec<Vec3> = long
                 .iter()
                 .zip(&f.follows)
-                .enumerate()
-                .map(|(i, (q, w))| led(i, *q, w, &rest, &bones))
+                .map(|(q, w)| frame::carried(*q, w, &rest, &bones).0)
                 .collect();
-            sheet.settle(&long, &mut places, 60);
             let (arm, a, b) = (
                 joint("l_uparm"),
                 bones[joint("l_uparm")].at,
@@ -587,7 +468,7 @@ impl Posed {
             lower += above;
             turn += 1;
             if turn == 4 || (give < 0.002 && above.abs() < 0.003) {
-                break (rest, long, turns, sheet, bones, places);
+                break (rest, long, turns, bones, places);
             }
             shape.shoulders -= give / (f.joints[arm].x - f.joints[joint("l_clavicle")].x);
         };
@@ -596,11 +477,7 @@ impl Posed {
         }
         let at: Vec<Vec3> = bones.iter().map(|b: &Bone| place(b.at)).collect();
         let was = places.clone();
-
-        // (A centimetre wider than told, rather than an arm pinched under its shoulder.)
-        shouldered(&mut places, &at, &f.follows, half + 0.010);
-        let ground = ground_of(&places);
-        sloped(&mut places, &measures, ground);
+        sloped(&mut places, &measures);
         let drawn = places.iter().zip(&was).map(|(a, b)| *a - *b).collect();
         collared(&mut places, &f.triangles, measures.read(Of::Neck));
         Self {
@@ -615,7 +492,6 @@ impl Posed {
                 size,
                 off: Vec::new(),
                 drawn,
-                sheet,
             },
         }
     }
@@ -659,10 +535,6 @@ impl Posed {
     }
 }
 
-fn ground_of(p: &[Vec3]) -> f32 {
-    p.iter().map(|q| q.y).fold(f32::MAX, f32::min)
-}
-
 /// How high a body is, seen from the front, this far from its middle: from the side of its neck to its arms.
 fn skyline(p: &[Vec3], unit: f32) -> impl Fn(f32) -> f32 + use<> {
     const STEP: f32 = 0.008;
@@ -682,31 +554,24 @@ fn skyline(p: &[Vec3], unit: f32) -> impl Fn(f32) -> f32 + use<> {
 
 /// From the side of a neck to the end of a shoulder goes the edge of a muscle, the trapezius. Arms held out draw it up, and a body is known arms out: here it comes down with them,
 /// to where the length of people's shoulders says it starts.
-fn sloped(places: &mut [Vec3], measures: &Measures, ground: f32) {
+fn sloped(places: &mut [Vec3], measures: &Measures) {
     let end = 0.5 * measures.read(Of::Shoulders);
-    let start = 1.1 * measures.read(Of::Neck) / std::f32::consts::TAU;
-    let line = skyline(places, 1.0)(end).min(ground + measures.read(Of::AcromionHigh) + 0.012);
+    let start = (1.1 * measures.read(Of::Neck) / std::f32::consts::TAU).max(0.062);
+    let is = skyline(places, 1.0);
+    let line = is(end);
     // (The end of a shoulder is two centimetres behind the side of the neck.)
     let rise = (measures.read(Of::Slope).powi(2) - (end - start).powi(2) - 0.02f32.powi(2))
         .max(0.0)
         .sqrt()
         .clamp(0.025, 0.075);
-    let to = |x: f32| line + rise * ((end - x) / (end - start)).clamp(0.0, 1.0).powf(1.2);
-    // (Told at two places, the foot of the neck and the end of the shoulder, and even between them: the shape of what is there stays its own.)
-    let is = skyline(places, 1.0);
-    let foot = start.max(0.062) + 0.035;
-    let (a, b) = (
-        (to(foot) - is(foot)).clamp(-0.045, 0.01),
-        (to(end) - is(end)).clamp(-0.02, 0.01),
-    );
-    // (Its two ends come down together.)
-    let b = b.min(0.55 * a);
+    let foot = start + 0.035;
+    let to = line + rise * ((end - foot) / (end - start)).powf(1.2);
+    let down = (to - is(foot)).clamp(-0.03, 0.0);
     for q in places.iter_mut() {
         let x = q.x.abs();
         if q.y < line - 0.25 {
             continue;
         }
-        let d = a + (b - a) * lisse(foot, end, x);
         let under = is(x.max(foot)) - q.y;
         // (All of it at the edge, nothing a hand and a half further down, and less and less up the neck; the throat and the breastbone stay.)
         let much = if under > 0.0 {
@@ -715,7 +580,7 @@ fn sloped(places: &mut [Vec3], measures: &Measures, ground: f32) {
             (1.0 + under / 0.085).max(0.0)
         };
         let front = lisse(0.0, 0.05, q.z) * lisse(0.09, 0.03, x);
-        q.y += d * much * (1.0 - front);
+        q.y += down * lisse(end, foot, x) * much * (1.0 - front);
     }
 }
 
@@ -863,10 +728,8 @@ impl Stand {
             .long
             .iter()
             .zip(&Frame::shipped().follows)
-            .enumerate()
-            .map(|(i, (q, w))| led(i, *q, w, &s.rest, &bones))
+            .map(|(q, w)| frame::carried(*q, w, &s.rest, &bones).0)
             .collect();
-        s.sheet.settle(&s.long, &mut p, 25);
         for (q, (o, d)) in p.iter_mut().zip(s.off.iter().zip(&s.drawn)) {
             *q = (*q - s.hold) * s.size + HOLD + *o + *d * t;
         }

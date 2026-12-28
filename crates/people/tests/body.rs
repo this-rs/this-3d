@@ -1,4 +1,5 @@
 //! A whole body: one skin from its head to its toes, the measures of people, and clothes that hold.
+use glam::FloatExt;
 use this_3d_people::design::Design;
 use this_3d_people::person::{Finish, Person, make};
 use this_3d_people::survey::Of;
@@ -55,26 +56,36 @@ fn a_bare_body_is_one_skin_with_five_toes_and_the_shoulders_of_people() {
             .fold(0.0, f32::max);
     let people = Measures::drawn(&d.genes).read(Of::Deltoids);
     assert!((wide / people - 1.0).abs() < 0.05, "{wide} m, for {people}");
-    // From its neck to its arms goes a slope: how far under the top of its head it is, ten centimetres from its middle and sixteen, on a body of 1.77 m that no part of this one comes from.
-    let head = p
-        .skins
-        .iter()
-        .flat_map(|(m, _, _)| &m.places)
-        .map(|q| q.y)
-        .fold(f32::MIN, f32::max);
-    for (x, low) in [(0.10, 0.267), (0.16, 0.300)] {
-        let line = skin
-            .places
+    // The end of its shoulder is as high as that of people like it, and from there a slope goes up to its neck.
+    let line = |x: f32| {
+        skin.places
             .iter()
             .filter(|q| (q.x.abs() - x).abs() < 0.006)
             .map(|q| q.y)
-            .fold(f32::MIN, f32::max);
-        let is = (head - line) * 1.77 / d.genes.build.height;
-        assert!(
-            (is - low).abs() < 0.018,
-            "{x} m from the middle, its shoulders are {is} m under the top of its head"
-        );
-    }
+            .fold(f32::MIN, f32::max)
+    };
+    let sole = skin.places.iter().map(|q| q.y).fold(f32::MAX, f32::min);
+    let own = Measures::drawn(&d.genes);
+    let end = 0.5 * own.read(Of::Shoulders);
+    let off = line(end) - sole - own.read(Of::AcromionHigh);
+    assert!(off.abs() < 0.016, "a shoulder {off} m too high");
+    let slope = line(0.10) - line(end);
+    assert!(
+        (0.020..0.058).contains(&slope),
+        "{slope} m from the shoulder to the neck"
+    );
+    // An arm lies against the ribs: a hand under the armpit, there is no more than a finger between them.
+    let of = |n: &str| body.joints[this_3d_people::frame::joint(n)];
+    let y = of("l_uparm").y.lerp(of("l_lowarm").y, 0.55);
+    let mut across: Vec<f32> = skin
+        .places
+        .iter()
+        .filter(|q| q.x > 0.0 && (q.y - y).abs() < 0.006)
+        .map(|q| q.x)
+        .collect();
+    across.sort_by(f32::total_cmp);
+    let gap = across.windows(2).map(|w| w[1] - w[0]).fold(0.0, f32::max);
+    assert!(gap < 0.022, "{gap} m between an arm and the ribs");
     // Its bones end where those of people do: its elbow, its wrist and its knee, as parts of its height (means of 4,082 men), and its arms hang beside it.
     let of = |n: &str| body.joints[this_3d_people::frame::joint(n)];
     let ground = skin.places.iter().map(|q| q.y).fold(f32::MAX, f32::min);

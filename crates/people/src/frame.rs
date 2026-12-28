@@ -1,6 +1,7 @@
 //! A body: one topology for all of them, its mean, the ways bodies differ — how heavy, how much a woman's or a man's, how muscular, and seventeen more —, and the skeleton that
 //! moves it. It is that of Momentum Human Rig (Meta, Apache 2.0: `data/NOTICE.md`), learnt from scans; its own head is left out, the face of `model` takes its place.
 
+use crate::genes::lisse;
 use glam::{Quat, Vec2, Vec3};
 use std::sync::OnceLock;
 
@@ -142,9 +143,55 @@ impl Frame {
     pub fn shipped() -> &'static Self {
         static ONE: OnceLock<Frame> = OnceLock::new();
         ONE.get_or_init(|| {
-            Self::read(include_bytes!("../data/body.bin"))
-                .expect("the body that ships with this crate reads")
+            let mut f = Self::read(include_bytes!("../data/body.bin"))
+                .expect("the body that ships with this crate reads");
+            f.eased();
+            f
         })
+    }
+    /// Skin slides over a collarbone: it passes little by little from what follows the one to what follows the chest and the arm. (Each point keeps four of the eight joints it
+    /// was measured with, and where the fifth was cut from one point and not from the next, a shoulder that comes down wrinkles.)
+    fn eased(&mut self) {
+        let collars = ["l_clavicle", "r_clavicle"].map(joint);
+        let mut around: Vec<Vec<u32>> = vec![Vec::new(); self.mean.len()];
+        for t in &self.triangles {
+            for k in 0..3 {
+                around[t[k] as usize].push(t[(k + 1) % 3]);
+            }
+        }
+        let mut near: Vec<f32> = self
+            .follows
+            .iter()
+            .map(|f| {
+                let some: f32 = f
+                    .iter()
+                    .filter(|(j, _)| collars.contains(j))
+                    .map(|(_, m)| m)
+                    .sum();
+                lisse(0.0, 0.10, some)
+            })
+            .collect();
+        for _ in 0..6 {
+            let was = near.clone();
+            for (i, n) in near.iter_mut().enumerate() {
+                let m = around[i].iter().map(|j| was[*j as usize]).sum::<f32>();
+                *n = n.max(0.9 * m / around[i].len().max(1) as f32);
+            }
+        }
+        for _ in 0..10 {
+            let was = self.follows.clone();
+            for (i, f) in self.follows.iter_mut().enumerate() {
+                if near[i] < 0.02 || around[i].is_empty() {
+                    continue;
+                }
+                let k = 0.6 * near[i];
+                let part = k / around[i].len() as f32;
+                *f = Follows::between(
+                    std::iter::once((&was[i], 1.0 - k))
+                        .chain(around[i].iter().map(|j| (&was[*j as usize], part))),
+                );
+            }
+        }
     }
 
     pub fn write(&self) -> Vec<u8> {
