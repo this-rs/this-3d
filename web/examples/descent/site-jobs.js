@@ -4,8 +4,11 @@ export async function prepareSite({lat,lon},{x,y,z},signal,{planet=false}={}){
   signal?.throwIfAborted();
   if(typeof Worker!=='function')return;
   const packed=typeof __NADIR_WORKER__!=='undefined';
-  const url=packed?URL.createObjectURL(new Blob([__NADIR_WORKER__],{type:'text/javascript'})):
-    new URL('./terrain-worker.js',document.baseURI);
+  // A desktop build supplies a sibling script under worker-src 'self'.
+  // The self-contained HTML instead carries a string of worker code.
+  const embedded=packed&&typeof __NADIR_WORKER__==='string';
+  const url=embedded?URL.createObjectURL(new Blob([__NADIR_WORKER__],{type:'text/javascript'})):
+    new URL(packed?__NADIR_WORKER__.url:'./terrain-worker.js',document.baseURI);
   const workers=[],result={};
   const cores=navigator.hardwareConcurrency||4;
   const count=packed&&cores>=6?4:Math.max(1,Math.min(3,cores-1));
@@ -22,7 +25,7 @@ export async function prepareSite({lat,lon},{x,y,z},signal,{planet=false}={}){
     if(event.disposition!=='enforce'||event.effectiveDirective!=='worker-src')return;
     // Browsers can redact an opaque URL down to just its scheme.
     const source=event.blockedURI;
-    if(source===String(url)||packed&&(source==='blob'||source==='blob:'))blocked=true;
+    if(source===String(url)||embedded&&(source==='blob'||source==='blob:'))blocked=true;
   }
   try{
     // A sandbox can expose Worker but forbid starting it.
@@ -70,7 +73,7 @@ export async function prepareSite({lat,lon},{x,y,z},signal,{planet=false}={}){
     for(const worker of workers)worker.terminate();
     link?.port1.close();
     link?.port2.close();
-    if(packed)URL.revokeObjectURL(url);
+    if(embedded)URL.revokeObjectURL(url);
   }
 }
 

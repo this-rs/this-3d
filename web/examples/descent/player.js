@@ -763,7 +763,7 @@ function showDeviceError(error){
   };
   actions.append(report);
   if(!online)return;
-  if(typeof __NADIR_DEVICE__!=='undefined'&&__NADIR_DEVICE__){
+  if(typeof __NADIR_DEVICE__!=='undefined'&&__NADIR_DEVICE__&&typeof __NADIR_DESKTOP__==='undefined'){
     // Download the original offline page without host-injected scripts.
     const preview=typeof __NADIR_PREVIEW__!=='undefined'&&__NADIR_PREVIEW__;
     const file=document.createElement('a');

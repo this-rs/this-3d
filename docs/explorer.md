@@ -21,3 +21,24 @@ north and east. A relative `url` resolves against the host document.
 fields keep their last requested values. Commands issued before the frame
 loads are combined into one destination. Call `world.destroy()` to remove
 that frame and its player.
+
+## Local application build
+
+Applications that require same-origin workers can build Nadir into their own
+static asset directory. Use the same checkout as the rest of the engine.
+Compile the terrain once with `bash wasm/build.sh --planet /tmp/planet.wasm`.
+Run the following from the engine root with the web dependencies installed.
+
+```js
+import {build} from 'esbuild';
+import {buildExplorer} from './web/examples/descent/build-player.mjs';
+await buildExplorer({build, outdir: 'dist/nadir', planet: '/tmp/planet.wasm'});
+```
+
+Serve the directory intact and pass `url: './nadir/index.html'` to
+`createExplorer`. This build loads the worker and the seven local surface
+maps from sibling files. Both scripts carry the same validated Rust kernel.
+The host can pass esbuild `plugins` to resolve Three from its own installation.
+A WebGL 2 hardware context is required. Neither the worker nor the player
+streams frames from a server. An app that restricts scripts to its own
+origin must also allow WASM compilation for the Rust kernel.
