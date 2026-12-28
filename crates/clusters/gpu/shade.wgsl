@@ -598,7 +598,11 @@ fn seen_in(at: vec2<f32>, ahead: f32, roughness: f32, goes: vec3<f32>, otherwise
   var whole = 0.0;
   var best = 0.0;
   for (var k = 0; k < 4; k++) {
-    let counts = all[k].level * stands_for(all[k].apart, nearest);
+    // Probe only: by how alike the two ways are alone, as before this branch (the cosine to the 32nd).
+    let once = max(1.0 - 0.5 * all[k].apart * all[k].apart, 0.0);
+    let four = once * once * once * once;
+    let more = four * four * four * four;
+    let counts = all[k].level * select(stands_for(all[k].apart, nearest), more * more, (view.flags & 131072u) != 0u);
     let by = select(1.0 - part, part, vec2<bool>((k & 1) != 0, (k >> 1u) != 0));
     let own = (by.x * by.y + 1e-3) * counts;
     sum += all[k].light * own;
