@@ -226,6 +226,23 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
     });
     let mut p = s.sums.apply(&base);
     let neutral = neutral(s);
+    let bearer = finish.body.then(|| {
+        let mut b = vec![false; p.len()];
+        for q in &s.quads {
+            if matches!(q.part, Part::Face | Part::Scalp) {
+                for i in q.at {
+                    b[i as usize] = true;
+                }
+            }
+        }
+        let top = (0..p.len())
+            .filter(|i| b[*i])
+            .map(|i| p[i].y)
+            .fold(f32::MIN, f32::max);
+        let posed = body::Posed::new(g, top);
+        posed.bears(&neutral, &mut p);
+        posed
+    });
     let ring = Ring::of(&s.quads, p.len());
     let raised = relief::carve(g, s, &ring, &neutral, &mut p);
     // The skin rests on the balls: never inside, wherever a lid goes.
@@ -794,7 +811,7 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
         neck::JOINTS[k]
             + near.iter().sum::<Vec3>() / near.len().max(1) as f32 * Vec3::new(0.0, 1.0, 1.0)
     });
-    let mut dressed = finish.body.then(|| {
+    let mut dressed = bearer.map(|posed| {
         let skin: Vec<[u32; 3]> = triangles(
             &s.quads
                 .iter()
@@ -804,12 +821,7 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
         )
         .map(|t| t.map(|v| v[0] as u32))
         .collect();
-        let top = skin
-            .iter()
-            .flatten()
-            .map(|i| p[*i as usize].y)
-            .fold(f32::MIN, f32::max);
-        let stand = Stand::new(g, &p, &neutral, &skin, top, joints);
+        let stand = Stand::new(posed, &p, &neutral, &skin, joints);
         dress(
             g,
             wears,
@@ -825,49 +837,35 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
             bones.under(&mut m.places, &mut m.normals);
         }
         // The two skins are one: where the head's ends, it is on the body's, and looks where that one looks.
-        let near: Vec<usize> = (0..d.skin.0.places.len())
-            .filter(|i| {
-                let q = d.skin.0.places[*i];
-                q.y > -0.26 && q.x.abs() < 0.17
+        let near: Vec<[u32; 3]> = d
+            .skin
+            .0
+            .indices
+            .chunks_exact(3)
+            .map(|t| [t[0], t[1], t[2]])
+            .filter(|t| {
+                t.iter().all(|i| {
+                    let q = d.skin.0.places[*i as usize];
+                    q.y > -0.26 && q.x.abs() < 0.17
+                })
             })
             .collect();
         for (m, _, _) in &mut skins {
             let joined = each(m.places.len(), |i| {
                 let q = m.places[i];
-                let w = body::seam(q);
-                if !(0.30..0.97).contains(&w) || q.y < -0.25 {
+                if q.y > -0.07 || q.y < -0.25 {
                     return None;
                 }
-                // (The nearest place of the other skin, a little nearer each time: far from it, the first guess is beside.)
-                let (mut on_it, mut n) = (q, m.normals[i]);
-                for _ in 0..4 {
-                    let mut best = [(f32::MAX, 0usize); 5];
-                    for k in &near {
-                        let e = d.skin.0.places[*k].distance_squared(on_it);
-                        if e < best[4].0 {
-                            best[4] = (e, *k);
-                            best.sort_by(|a, b| a.0.total_cmp(&b.0));
-                        }
-                    }
-                    if best[4].0 > 0.06 * 0.06 {
-                        return None;
-                    }
-                    let (mut sum, mut off, mut looks) = (0.0, 0.0, Vec3::ZERO);
-                    for (e, k) in best {
-                        let much = 1.0 / (e + 1e-7);
-                        let (p, o) = (d.skin.0.places[k], d.skin.0.normals[k]);
-                        sum += much;
-                        off += (on_it - p).dot(o) * much;
-                        looks += o * much;
-                    }
-                    n = looks.normalize_or(n);
-                    on_it -= n * (off / sum);
-                }
-                let (on, under) = (lisse(0.98, 0.88, w), 0.004 * lisse(0.76, 0.60, w));
-                Some((
-                    q.lerp(on_it, on) - n * under,
-                    m.normals[i].lerp(n, on).normalize_or(n),
-                ))
+                let (on_it, n) = body::upon(&d.skin.0, &near, q)?;
+                // (Told by where it will be: that is where the other skin was told.)
+                let w = body::seam(on_it);
+                let (on, under) = (lisse(0.87, 0.79, w), 0.004 * lisse(0.76, 0.60, w));
+                (on > 0.0 && q.distance(on_it) < 0.03).then(|| {
+                    (
+                        q.lerp(on_it, on) - n * under,
+                        m.normals[i].lerp(n, on).normalize_or(n),
+                    )
+                })
             });
             for (i, j) in joined.into_iter().enumerate() {
                 if let Some((q, n)) = j {

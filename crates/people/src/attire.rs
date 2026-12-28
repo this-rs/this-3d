@@ -664,9 +664,13 @@ pub fn dress(
             mean[i] += d;
         }
     }
+    // (It looks as the skin it goes on with does; only then does its end go under it.)
+    let near = body::around_neck(skin.0, skin.1);
+    body::joined(&mut mesh.places, skin.0, &near, 0.0);
     let round = welded(&mesh.places, &mean, &mesh.indices);
+    body::joined(&mut mesh.places, skin.0, &near, body::DEEP);
     for (i, n) in mesh.normals.iter_mut().enumerate() {
-        *n = n.lerp(round[i], body::faded(neck[i])).normalize_or(*n);
+        *n = round[i].normalize_or(*n);
     }
     let bones = Bones::of(g, &s.joints, &s.places);
     let Mesh {

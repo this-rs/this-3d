@@ -68,14 +68,17 @@ The topology, the mean head, its hundred ways of differing and fifty-five of its
 
 ### A body
 
-- **Its measures are those of people** (`survey`, `tailor`). How each of thirty-four measures — tapes, and the heights of bones — goes with height, weight, age and strength, and how what is left of them goes
+- **Its measures are those of people** (`survey`, `tailor`). How each of thirty-five measures — tapes, and the heights of bones — goes with height, weight, age and strength, and how what is left of them goes
   together, was fitted on the 6,068 bodies of the 2012 survey of the U.S. Army (public domain). A sheet draws the measures of someone; the shape is then solved for: of all the
   ways a body can differ, the likeliest whose measures are those (Gauss–Newton, thirty-four unknowns: the ways of a body, and the length of its thighs, shanks, upper arms, forearms and spine). On six very unlike bodies, chest, waist, seat, thigh, calf and arm are within
   4.5 % of what was drawn. Fat comes from height and waist (relative fat mass, Woolcott and Bergman 2018) and is spread over the skin (Du Bois).
 - **What is under its skin shows** (`atlas`): seventy muscles, tendons and ends of bones, each from where it holds to where it pulls, told once on the ordinary body. Fat fills the
   hollows between them, and the skin keeps nothing narrower than it is thick: lean or soft, they are the same muscles, more or less covered.
 - **Its feet have toes** (`feet`). The body that was measured ends in a wedge; its skin is let flow onto five chains of round cones, and keeps its picture.
-- **It is one skin.** Where the skin of the head ends, it lies on the body's within half a millimetre, and is of the same pigment, the same blood and the same grain.
+- **Its neck is a body's.** Heads were scanned on their own, and their necks are cut short of the shoulders: brought onto one, a body lost the slope that goes from its neck to its arms. So it is the head
+  that comes to the body (`Posed::bears`): its skin goes, from the jaw and the skull down, onto a neck as big around as those of people. The slope itself starts where the length of people's shoulders says
+  (`sloped`): arms held out draw it up, and the shapes of bodies are known arms out.
+- **It is one skin.** Where the skin of the head ends, it lies on the body's within a quarter of a millimetre, looks the same way, and is of the same pigment, the same blood and the same grain.
 - **Its joints are where those of people are, and its skin is solved for around them** (`elastic`). Carried by bones alone, a shoulder swells to the side when an arm comes down, and
   an armpit breaks. Around shoulders and hips, each place of the skin keeps instead the shape it had, turned as its neighbours let it (as rigid as possible, Sorkine and Alexa 2007).
   The end of a collarbone goes down until it is as high as it is on people of that height; an arm hangs as near to the ribs, and a forearm as near to the hip, as they let it.
@@ -144,7 +147,7 @@ begins with `living_`, and they ask for one function, that reads a noise. With `
 - Its clothes are not right on everyone: a little skin still comes through some collars, trousers swell at the hips and pinch at the knees, and shirts have few folds.
 - Cloth does not move by itself: it follows the joints. Its threads are lit, but no light goes through a cloth from behind.
 - Its skin is solved for once, standing. When it moves it is carried by its bones: an elbow or a shoulder that bends far loses some of its volume, and no muscle swells when it pulls.
-- Its legs part three to six hundredths lower than on people, and the shoulders of the heaviest stay a little square.
+- Its legs part about a hundredth lower than on people, and its navel is up to four hundredths too high on the heaviest.
 - The survey is of soldiers of 17 to 58: older, heavier or thinner people are what its lines say when they are carried on, not people who were measured. An arm that was measured
   bent and hard is taken for 7 % less when it hangs, by estimate.
 - Bodies have no hair below the neck, and are shown in underwear at the least.

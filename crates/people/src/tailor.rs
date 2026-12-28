@@ -226,6 +226,33 @@ fn tight(mut p: Vec<Vec2>) -> f32 {
     }
     sum
 }
+/// How long a tape is around these points, there and across that way.
+pub fn girth(
+    p: &[Vec3],
+    triangles: &[[u32; 3]],
+    at: Vec3,
+    along: Vec3,
+    keeps: impl Fn(Vec3) -> bool,
+) -> f32 {
+    let x = (Vec3::X - along * along.x).normalize_or(Vec3::Z);
+    let y = along.cross(x);
+    let mut v = Vec::new();
+    for t in triangles {
+        let q = t.map(|i| p[i as usize]);
+        if !q.iter().all(|q| keeps(*q)) {
+            continue;
+        }
+        for k in 0..3 {
+            let (a, b) = (q[k], q[(k + 1) % 3]);
+            let (h, l) = ((a - at).dot(along), (b - at).dot(along));
+            if h * l < 0.0 {
+                let c = a.lerp(b, h / (h - l));
+                v.push(Vec2::new(c.dot(x), c.dot(y)));
+            }
+        }
+    }
+    tight(v)
+}
 fn wide(p: &[Vec2], k: usize) -> f32 {
     let (a, b) = p
         .iter()
@@ -503,7 +530,8 @@ pub fn fitted(
                     Of::ChestDeep | Of::KneeHigh | Of::WaistHigh => 0.030,
                     Of::WaistWide | Of::WaistDeep | Of::SeatWide | Of::SeatDeep => 0.020,
                     Of::UpperArm | Of::LowerArm | Of::KneeJoint => 0.012,
-                    Of::Crotch | Of::Ankle | Of::NotchHigh => 0.010,
+                    Of::Crotch => 0.004,
+                    Of::Ankle | Of::NotchHigh => 0.010,
                     _ => 0.009,
                 };
                 (has[*k as usize] / to).ln() / sure
@@ -627,6 +655,9 @@ mod tests {
                 let off = has[k as usize] / to - 1.0;
                 println!("   {k:?} {:.3} {:+.1} %", to, 100.0 * off);
             }
+            // (Its legs are as long as theirs.)
+            let off = has[Of::Crotch as usize] / m.read(Of::Crotch) - 1.0;
+            assert!(off.abs() < 0.022, "legs of {sex} {height} {weight}: {off}");
             for k in [Of::Chest, Of::Waist, Of::Seat, Of::Thigh, Of::Calf, Of::Arm] {
                 let off = has[k as usize] / (m.read(k) * relaxed(k)) - 1.0;
                 assert!(off.abs() < 0.045, "{k:?} of {sex} {height} {weight}: {off}");
