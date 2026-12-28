@@ -219,10 +219,10 @@ fn read(line: &[(f32, f32)], x: f32) -> f32 {
 pub fn scalp(c: Vec3, gone: f32) -> f32 {
     let a = around(c).to_degrees();
     const LINE: [(f32, f32); 11] = [
-        (0.0, 10.1),
-        (22.0, 10.4),
-        (40.0, 10.2),
-        (52.0, 8.6),
+        (0.0, 9.55),
+        (22.0, 9.75),
+        (40.0, 9.35),
+        (52.0, 7.9),
         (60.0, 6.6),
         (66.0, 3.2),
         (74.0, 1.4),
@@ -233,7 +233,18 @@ pub fn scalp(c: Vec3, gone: f32) -> f32 {
     ];
     let back =
         gone * lisse(58.0, 38.0, a) * (4.6 + 2.0 * (1.0 - ((a - 32.0) / 26.0).powi(2)).max(0.0));
-    let front = lisse(-0.35, 0.75, c.y - read(&LINE, a) - back);
+    // (No line: it comes and goes by a few millimetres, and thins out over a centimetre, into hairs as fine as a child's.)
+    let c5 = c * 0.01;
+    let ragged =
+        0.30 * crate::noise::cloud(c5, 0.011, 31) + 0.16 * crate::noise::cloud(c5, 0.0045, 32);
+    let on = c.y - read(&LINE, a) - back + ragged;
+    let front =
+        0.22 * lisse(-0.75, -0.15, on) * lisse(80.0, 60.0, a) + 0.78 * lisse(-0.30, 0.95, on);
+    let front = if a > 80.0 {
+        lisse(-0.35, 0.75, on)
+    } else {
+        front
+    };
     let crown =
         1.0 - lisse(0.35, 0.9, gone) * lisse(7.5, 3.5, (c - Vec3::new(0.0, 14.0, -2.5)).length());
     front * crown

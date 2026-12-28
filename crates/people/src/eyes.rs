@@ -218,7 +218,7 @@ pub fn lashes(
             length: far
                 * (0.55 + 0.5 * (t * std::f32::consts::PI * 0.62).sin())
                 * (0.55 + 0.6 * dice.one()),
-            wide: if above { 0.000_15 } else { 0.000_1 },
+            wide: if above { 0.000_11 } else { 0.000_05 },
             colour: colour * (0.7 + 0.5 * dice.one()),
             on: rim[k].1,
             kind: crate::hair::Kind::Lash,

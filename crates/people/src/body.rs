@@ -2,6 +2,7 @@
 //! bears. Its joints are the ones an animation finds by their names.
 
 use crate::atlas::Covered;
+use crate::breast::{Breast, Held};
 use crate::flesh;
 use crate::frame::{self, Bone, Follows, Frame, HEAD, JOINTS, NECK, joint};
 use crate::genes::{Build, Genes, lisse};
@@ -65,6 +66,7 @@ pub struct Stand {
     /// How much the muscles and the bones under it raise each point (metres), and where it is, and looks, without them.
     pub raised: Vec<f32>,
     pub bare: (Vec<Vec3>, Vec<Vec3>),
+    pub breasts: Option<(Held, Vec<Vec3>)>,
     spread: Spread,
 }
 
@@ -124,6 +126,17 @@ fn nearest(p: &[Vec3], among: &[[u32; 3]], q: Vec3) -> Option<([u32; 3], Vec3)> 
 fn mixed(v: &[Vec3], (t, k): &([u32; 3], Vec3)) -> Vec3 {
     let [a, b, c] = t.map(|i| v[i as usize]);
     a * k.x + b * k.y + c * k.z
+}
+/// The same, on a skin of which each point is told a number: where, and that number there.
+pub fn told(
+    m: &crate::person::Mesh,
+    among: &[[u32; 3]],
+    q: Vec3,
+    much: &[f32],
+) -> Option<(Vec3, f32)> {
+    let at = nearest(&m.places, among, q)?;
+    let [a, b, c] = at.0.map(|i| much[i as usize]);
+    Some((mixed(&m.places, &at), Vec3::new(a, b, c).dot(at.1)))
 }
 /// The same, on a skin that has its normals: where, and how it looks there.
 pub fn upon(m: &crate::person::Mesh, among: &[[u32; 3]], q: Vec3) -> Option<(Vec3, Vec3)> {
@@ -209,7 +222,7 @@ pub fn under(s: &Stand, t: [u32; 3]) -> bool {
 
 /// How far from its side someone holds an arm, and a forearm: as little as lets it hang free of the ribs, of the hips and of the thigh (`clear`, in the units of the body).
 /// (`least`: how far out an arm hangs on its own, for the muscles it lies on.)
-fn hung(long: &[Vec3], rest: &[Vec3], f: &Frame, clear: f32, least: f32) -> [f32; 2] {
+fn hung(long: &[Vec3], rest: &[Vec3], f: &Frame, clear: f32, least: f32, back: f32) -> [f32; 2] {
     let arm = |i: usize| {
         f.follows[i]
             .iter()
@@ -226,6 +239,7 @@ fn hung(long: &[Vec3], rest: &[Vec3], f: &Frame, clear: f32, least: f32) -> [f32
             .sum::<f32>()
     };
     let (s, e) = (rest[joint("l_uparm")], rest[joint("l_lowarm")]);
+    let w = rest[joint("l_wrist")] - e;
     let mut arms = Vec::new();
     let mut trunk = Vec::new();
     for (i, q) in long.iter().enumerate().filter(|(_, q)| q.x > 0.0) {
@@ -253,7 +267,7 @@ fn hung(long: &[Vec3], rest: &[Vec3], f: &Frame, clear: f32, least: f32) -> [f32
                 } else {
                     out = k
                 }
-                let turns = stance(rest, [out, fore]);
+                let turns = stance(rest, [out, fore], back);
                 let bones = frame::posed(rest, &turns);
                 let flesh = flesh::told(long, &turns);
                 let at = |i: usize| frame::carried(flesh[i], &f.follows[i], rest, &bones).0;
@@ -272,7 +286,8 @@ fn hung(long: &[Vec3], rest: &[Vec3], f: &Frame, clear: f32, least: f32) -> [f32
                 }
                 let gap = arms
                     .iter()
-                    .filter(|i| ((long[**i] - e).dot(rest[joint("l_wrist")] - e) > 0.0) == lower)
+                    // (What is by the elbow goes with the upper arm: no turn of a forearm takes it off a waist.)
+                    .filter(|i| ((long[**i] - e).dot(w) > 0.4 * w.length_squared()) == lower)
                     .map(|i| {
                         let q = at(*i);
                         let (y, z) = cell(q);
@@ -289,14 +304,27 @@ fn hung(long: &[Vec3], rest: &[Vec3], f: &Frame, clear: f32, least: f32) -> [f32
 }
 
 /// How someone stands: what each joint turns by, from arms held out. Each bone is told where it points, the hands and the feet how they lie.
-/// (How far out each arm goes, and each forearm.)
-fn stance(rest: &[Vec3], [out, fore]: [f32; 2]) -> Vec<(usize, Quat)> {
+/// (How far out each arm goes, and each forearm; how far its trunk leans back.)
+///
+/// Who is measured for a shape stands to be measured. Who just stands has the hips over the front of the feet and the head over the hips: 6.2 cm before the ankle, the knee 2.4 of them
+/// (136 people on a force plate, X-rayed: Hasegawa and others, Journal of Anatomy 230, 2017), and the ear over the hip joint, which age slowly undoes. Those who are photographed keep
+/// their hips two centimetres further back: so do these.
+fn stance(rest: &[Vec3], [out, fore]: [f32; 2], back: f32) -> Vec<(usize, Quat)> {
     let mut v: Vec<(usize, Quat)> = Vec::new();
+    // (The hollow of the back does it; the neck comes back from it, for the eyes to stay level.)
+    for (name, part) in [
+        ("spine0", 0.40),
+        ("spine1", 0.35),
+        ("spine2", 0.25),
+        ("neck", -1.0),
+    ] {
+        v.push((joint(name), Quat::from_rotation_x(-back * part)));
+    }
     for (side, s) in [("l_", 1.0f32), ("r_", -1.0)] {
         let of = |n: &str| joint(&format!("{side}{n}"));
         // (The upper arm falls along the ribs, the elbow stays a little bent, the hand goes on, close to the thigh.)
         // (Its collarbone does not turn: where it goes when an arm hangs is how a body is made, and no body was measured that brings it lower.)
-        let mut turned = Quat::IDENTITY;
+        let mut turned = Quat::from_rotation_x(-back);
         for (a, b, to) in [
             ("uparm", "lowarm", Vec3::new(out, -1.0, -0.08)),
             ("lowarm", "wrist", Vec3::new(fore, -1.0, 0.36)),
@@ -313,8 +341,8 @@ fn stance(rest: &[Vec3], [out, fore]: [f32; 2]) -> Vec<(usize, Quat)> {
         let hand_turn = turned;
         let mut turned = Quat::IDENTITY;
         for (a, b, to) in [
-            ("upleg", "lowleg", Vec3::new(0.065, -1.0, -0.02)),
-            ("lowleg", "foot", Vec3::new(0.065, -1.0, -0.075)),
+            ("upleg", "lowleg", Vec3::new(0.030, -1.0, -0.052)),
+            ("lowleg", "foot", Vec3::new(0.030, -1.0, -0.050)),
         ] {
             let own = Quat::from_rotation_arc(
                 (rest[of(b)] - rest[of(a)]).normalize(),
@@ -419,8 +447,49 @@ pub fn ways(b: &Build) -> Vec<(&'static str, Build)> {
 pub struct Posed {
     covered: Covered,
     places: Vec<Vec3>,
+    /// A woman's, and how far they move each point.
+    breasts: Option<(Held, Vec<Vec3>)>,
     joints: Vec<Vec3>,
     spread: Spread,
+}
+
+/// The shape of a body that measures this, whose muscles raise its skin by `lift` (metres); and what it measures. `near`: the points around each; `neck`, `over`: see `tailor::fitted`.
+pub fn shaped(
+    g: &Genes,
+    measures: &Measures,
+    lift: &[f32],
+    near: &[Vec<u32>],
+    neck: f32,
+    over: f32,
+) -> (tailor::Shape, [f32; crate::survey::MANY]) {
+    let f = Frame::shipped();
+    let bare: Vec<Vec3> = normals(&f.mean, &f.triangles)
+        .iter()
+        .zip(lift)
+        .map(|(n, h)| *n * *h)
+        .collect();
+    let mut fit = tailor::fitted(g, measures, &bare, neck, over);
+    let Some(b) = Breast::of(g) else {
+        return fit;
+    };
+    // (A chest is measured over its breasts, and they are laid on what is left of it: each is told of the other, three times.)
+    for _ in 0..3 {
+        let shape = fit.0;
+        let own: Vec<Vec3> = shape
+            .places(0..f.mean.len(), &shape.joints())
+            .iter()
+            .map(|q| *q * shape.size)
+            .collect();
+        let on = b.held(&own, &normals(&own, &f.triangles), near, tailor::notch());
+        let raised: Vec<Vec3> = on
+            .moves()
+            .into_iter()
+            .enumerate()
+            .map(|(i, d)| bare[i] + on.wall[i] + d - own[i])
+            .collect();
+        fit = tailor::fitted(g, measures, &raised, neck, over);
+    }
+    fit
 }
 
 impl Posed {
@@ -428,19 +497,21 @@ impl Posed {
     pub fn new(g: &Genes, top: f32) -> Self {
         let f = Frame::shipped();
         // Its height: the head keeps its size, the rest takes what is left; and it measures what someone like this does.
-        let hold = LIFT + HOLD;
+        let mut hold = LIFT + HOLD;
         let measures = Measures::drawn(g);
         let covered = Covered::of(g);
         let neck = g.build.height - (top - HOLD.y);
-        let (shape, _) = tailor::fitted(g, &measures, &covered, neck, hold.y);
+        let looks = normals(&f.mean, &f.triangles);
+        let lift = covered.over(&f.mean, &looks);
+        let breast = Breast::of(g);
+        let near = sheet::around(f.mean.len(), &f.triangles);
+        let mut shape = shaped(g, &measures, &lift, &near, neck, hold.y).0;
         let size = shape.size;
-        let place = |q: Vec3| (q - hold) * size + HOLD;
         // (What its muscles will raise there is left out of what its shoulders may be wide.)
         let half = 0.5 * measures.read(Of::Deltoids) - 0.0045 * covered.flesh;
         // Its arms come down. Once they are, they are not further apart than on people: the joint gives most of what is too much, the flesh over it the rest.
-        let mut shape = shape;
+        let back = 0.048 * (1.0 - lisse(35.0, 85.0, g.age));
         let mut turn = 0;
-        let lift = covered.over(&f.mean, &normals(&f.mean, &f.triangles));
         let (rest, long, turns, bones, mut places) = loop {
             let rest = shape.joints();
             let long = shape.places(0..f.mean.len(), &rest);
@@ -456,7 +527,9 @@ impl Posed {
                     f,
                     (-0.004 - 1.6 * covered.fat) / size,
                     (0.09 + 0.045 * (covered.flesh - 1.0)).clamp(0.07, 0.17),
+                    back,
                 ),
+                back,
             );
             let bones = frame::posed(&rest, &turns);
             let places: Vec<Vec3> = flesh::told(&long, &turns)
@@ -496,11 +569,18 @@ impl Posed {
                 - (high - (0.008 + 0.0075 * (covered.flesh - 1.0).max(0.0)) / size);
             shape.low += above;
             turn += 1;
-            if turn == 5 || (give < 0.002 && above.abs() < 0.003) {
+            // (What the joint cannot give, the flesh on it does: someone thin has thin shoulders.)
+            let left = over - give;
+            if turn == 8 || (give < 0.002 && above.abs() < 0.003 && left.abs() < 0.002) {
                 break (rest, long, turns, bones, places);
             }
+            shape.caps = (shape.caps + (1.0 - 0.8 * left / (wide - a.x)).clamp(0.7, 1.2).ln())
+                .clamp(-0.55, 0.10);
             shape.shoulders -= give / (f.joints[arm].x - f.joints[joint("l_clavicle")].x);
         };
+        // (Its trunk leans under its head: where its neck went, the rest goes back by.)
+        hold += bones[NECK].at - rest[NECK];
+        let place = |q: Vec3| (q - hold) * size + HOLD;
         for q in &mut places {
             *q = place(*q);
         }
@@ -508,7 +588,6 @@ impl Posed {
         let was = places.clone();
         // (Between an arm, a collarbone and the chest, skin that follows all three folds a little as they come down: those folds are finer than any flesh.)
         {
-            let near = sheet::around(places.len(), &f.triangles);
             let who = ["l_uparm", "r_uparm", "l_clavicle", "r_clavicle"].map(joint);
             let mut much: Vec<f32> = f
                 .follows
@@ -529,11 +608,25 @@ impl Posed {
             sheet::faired(&mut places, &near, &much, 14);
         }
         sloped(&mut places, &measures, &f.triangles, &lift, covered.flesh);
+        let breasts = breast.map(|b| {
+            let on = b.held(
+                &places,
+                &normals(&places, &f.triangles),
+                &near,
+                tailor::notch(),
+            );
+            let by = on.moves();
+            for (q, (w, d)) in places.iter_mut().zip(on.wall.iter().zip(&by)) {
+                *q = *w + *d;
+            }
+            (on, by)
+        });
         let drawn = places.iter().zip(&was).map(|(a, b)| *a - *b).collect();
         collared(&mut places, &f.triangles, measures.read(Of::Neck));
         Self {
             covered,
             places,
+            breasts,
             joints: at,
             spread: Spread {
                 long,
@@ -712,6 +805,7 @@ impl Stand {
         let Posed {
             covered,
             mut places,
+            breasts,
             joints: mut at,
             mut spread,
         } = posed;
@@ -732,7 +826,8 @@ impl Stand {
                 continue;
             };
             let n = mixed(neutral, &at);
-            *q = under_head(skin, &at, *q, w, DEEP);
+            // (On it, not under it yet: what is worn around a neck lies on the skin that is seen.)
+            *q = under_head(skin, &at, *q, w, 0.0);
             neck[i] = w;
             let [chest, mid, head] = neck::follows(n);
             follows[i] = Follows::between([
@@ -780,6 +875,7 @@ impl Stand {
             mean: &f.mean,
             raised,
             bare,
+            breasts,
             spread,
         }
     }
@@ -1137,6 +1233,129 @@ mod tests {
             all.push((name, without > was, with < least, without, with));
         }
         assert!(all.iter().all(|a| a.1 && a.2), "{all:?}");
+    }
+
+    /// Small and large, close and far apart, young and old: on the body that was made, the tips are as far apart and as far under the notch as was drawn for her, they stand out as far, and
+    /// there is a chest between them. Her tape measures are still hers.
+    #[test]
+    fn breasts_are_where_women_have_them() {
+        let top = 0.114;
+        let f = Frame::shipped();
+        let mut spans = Vec::new();
+        for (weight, bust, set, fall, age, height) in [
+            (-0.6f32, 0.0f32, 0.0f32, 0.0f32, 29.0f32, 1.68f32),
+            (-1.2, -1.0, -1.0, -0.5, 24.0, 1.74),
+            (0.3, 1.3, 1.2, 0.3, 34.0, 1.66),
+            (1.0, 1.0, 0.0, 1.0, 58.0, 1.62),
+        ] {
+            let mut g = Genes::drawn(7, -1.0, age, 0.2);
+            let b = &mut g.build;
+            (b.weight, b.bust, b.set, b.fall) = (weight, bust, set, fall);
+            (b.height, b.muscle) = (height, 0.0);
+            let p = Posed::new(&g, top);
+            let Some((on, by)) = &p.breasts else {
+                unreachable!()
+            };
+            let (b, notch) = (on.of, p.places[tailor::notch()]);
+            for (tip, out) in on.tips() {
+                // (The skin goes there, and stands out nowhere further.)
+                let near = p
+                    .places
+                    .iter()
+                    .map(|q| q.distance(tip))
+                    .fold(f32::MAX, f32::min);
+                let further = (0..by.len())
+                    .filter(|i| by[*i].length() > 0.3 * b.deep && p.places[*i].x * tip.x > 0.0)
+                    .map(|i| (p.places[i] - tip).dot(out))
+                    .fold(f32::MIN, f32::max);
+                // Between them, the breastbone.
+                let between = (0..by.len())
+                    .filter(|i| {
+                        let q = p.places[*i];
+                        q.x.abs() < 0.012 && (q.y - tip.y).abs() < 0.012 && q.z > 0.0
+                    })
+                    .map(|i| p.places[i].z)
+                    .fold(f32::MIN, f32::max);
+                println!(
+                    "{:.0} cm3, looks {out:.2}: {:.1} mm from the skin, which goes {:.1} further; {:.1} cm from the middle, {:.1} from the notch, {:.1} before the breastbone",
+                    b.volume * 1e6,
+                    near * 1000.0,
+                    further * 1000.0,
+                    tip.x.abs() * 100.0,
+                    tip.distance(notch) * 100.0,
+                    (tip.z - between) * 100.0
+                );
+                assert!(near < 0.018 && further.abs() < 0.006);
+                assert!((tip.x.abs() - b.span).abs() < 0.004);
+                assert!((tip.distance(notch) / b.notch - 0.96).abs() < 0.02);
+                assert!(tip.z - between > 0.2 * b.deep);
+                spans.push((tip.x.abs(), notch.y - tip.y));
+            }
+            // A tape over them says what it says of women like her.
+            let y = p.places[tailor::notch()].y - spans[spans.len() - 1].1;
+            let arm = |i: usize| {
+                f.follows[i]
+                    .iter()
+                    .any(|(j, w)| w > 0.4 && JOINTS[j].0.contains("arm"))
+            };
+            let trunk: Vec<[u32; 3]> = f
+                .triangles
+                .iter()
+                .copied()
+                .filter(|t| !t.iter().any(|i| arm(*i as usize)))
+                .collect();
+            let is = tailor::girth(&p.places, &trunk, Vec3::new(0.0, y, 0.0), Vec3::Y, |_| true);
+            let to = Measures::drawn(&g).read(Of::Chest);
+            let under = y - b.lower - 0.012;
+            let ribs = tailor::girth(
+                &p.places,
+                &trunk,
+                Vec3::new(0.0, under, 0.0),
+                Vec3::Y,
+                |_| true,
+            );
+            println!("  {:.1} cm more over them than under", (is - ribs) * 100.0);
+            println!("  chest {is:.3} for {to:.3}");
+            assert!((is / to - 1.0).abs() < 0.06, "{is} {to}");
+        }
+        assert!(spans[4].0 > spans[2].0 + 0.015, "{spans:?}");
+        assert!(spans[6].1 > spans[0].1 + 0.02, "{spans:?}");
+    }
+
+    /// Hips over the front of the feet, ears over the hips, hands by the thighs.
+    #[test]
+    fn people_stand_as_they_do_when_nobody_measures_them() {
+        for (sex, weight) in [(1.0, 0.0), (-1.0, -0.6), (-1.0, 1.0)] {
+            let mut g = Genes::drawn(3, sex, 30.0, 0.3);
+            (g.build.height, g.build.weight) = (1.72, weight);
+            let (s, _) = stand(&g);
+            let at = |n: &str| s.joints[joint(n)];
+            let (hip, knee, foot) = (at("l_upleg"), at("l_lowleg"), at("l_foot"));
+            let hand = at("l_wrist");
+            let wide = (0..s.places.len())
+                .filter(|i| (s.places[*i].y - hand.y).abs() < 0.03)
+                .filter(|i| {
+                    Frame::shipped().follows[*i].iter().all(|(j, w)| {
+                        w < 0.1 || !JOINTS[j].0.contains("wrist") && !JOINTS[j].0.contains("arm")
+                    })
+                })
+                .map(|i| s.places[i].x)
+                .fold(0.0f32, f32::max);
+            println!(
+                "hip {:.1} cm before the ankle, knee {:.1}; ear {:.1} before the hip; wrist {:.1} out of a hip {:.1} wide",
+                (hip.z - foot.z) * 100.0,
+                (knee.z - foot.z) * 100.0,
+                -hip.z * 100.0,
+                hand.x * 100.0,
+                wide * 100.0
+            );
+            // (On the X-rays, 6.2 and 2.4 on average; 4 or so on photographs of people who hold themselves well.)
+            assert!((0.032..0.072).contains(&(hip.z - foot.z)));
+            assert!((0.010..0.036).contains(&(knee.z - foot.z)));
+            // (The middle of an ear is within a centimetre of nought in the frame of a head.)
+            assert!(hip.z.abs() < 0.020, "{hip}");
+            assert!(hand.x - wide < 0.075, "{} {wide}", hand.x);
+        }
     }
 
     #[test]

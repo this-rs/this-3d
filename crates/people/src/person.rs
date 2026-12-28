@@ -681,8 +681,8 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
                             &line,
                             above,
                             side,
-                            dark.min(Vec3::splat(0.05)),
-                            if g.sex < 0.0 { 1.12 } else { 0.92 },
+                            dark.min(Vec3::splat(if g.sex < 0.0 { 0.014 } else { 0.05 })),
+                            if g.sex < 0.0 { 1.28 } else { 0.92 },
                             dice,
                         ));
                     }
@@ -990,23 +990,30 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
     }
     // (And under what is worn close: it is over the two skins.)
     if let Some(d) = &dressed {
-        let cloth: Vec<Vec3> = d
-            .worn
+        let (far, all) = &d.close;
+        let place = |i: u32| d.skin.0.places[i as usize];
+        let near: Vec<[u32; 3]> = all
             .iter()
-            .filter(|w| w.name == "sports top")
-            .flat_map(|w| w.mesh.places.iter().copied())
-            .filter(|q| q.y > -0.30)
+            .filter(|t| {
+                t.iter().any(|i| far[*i as usize] > -0.004)
+                    && t.iter()
+                        .all(|i| place(*i).y > -0.30 && place(*i).x.abs() < 0.2)
+            })
+            .copied()
             .collect();
         for (m, _, _) in &mut skins {
             let under = each(m.places.len(), |i| {
                 let q = m.places[i];
-                q.y < -0.085 && cloth.iter().any(|c| c.distance_squared(q) < 0.006 * 0.006)
+                if q.y > -0.07 || near.is_empty() {
+                    return 0.0;
+                }
+                body::told(&d.skin.0, &near, q, far)
+                    .filter(|(on, _)| on.distance(q) < 0.012)
+                    .map_or(0.0, |(_, far)| lisse(-0.001, 0.005, far))
             });
             for (i, under) in under.into_iter().enumerate() {
-                if under {
-                    let n = m.normals[i];
-                    m.places[i] -= n * 0.003;
-                }
+                let n = m.normals[i];
+                m.places[i] -= n * (0.0032 * under);
             }
         }
     }
@@ -1040,13 +1047,18 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
             )
             .filter(|(q, _, _)| q.y < -0.085)
             .collect();
-        // (By slices, a centimetre high: only what is as high can touch.)
-        let slice = |y: f32| ((-y * 100.0) as usize).min(255);
+        // (By slices, two centimetres high: only what is as high can touch.)
+        let slice = |y: f32| ((-y * 50.0) as usize).min(255);
         let mut at: Vec<Vec<u32>> = vec![Vec::new(); 258];
         for (k, (q, _, _)) in flesh.iter().enumerate() {
             at[slice(q.y) + 1].push(k as u32);
         }
-        for w in d.worn.iter_mut().filter(|w| w.maps.is_some()) {
+        // (What is worn close was drawn over this very skin.)
+        for w in d
+            .worn
+            .iter_mut()
+            .filter(|w| w.maps.is_some() && !crate::close::NAMES.contains(&w.name))
+        {
             let out = each(w.mesh.places.len(), |i| {
                 let (q, own) = (w.mesh.places[i], w.follows[i]);
                 let s = slice(q.y) + 1;
@@ -1058,20 +1070,19 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
                         best.sort_by(|a, b| a.0.total_cmp(&b.0));
                     }
                 }
-                if best[3].0 > 0.025 * 0.025 {
-                    return (Vec3::ZERO, own);
+                if best[3].0 > 0.036 * 0.036 {
+                    return (Vec3::ZERO, 0.0, own);
                 }
-                let (mut sum, mut off, mut n) = (0.0, 0.0, Vec3::ZERO);
+                let (mut sum, mut n) = (0.0, Vec3::ZERO);
                 for (e, k) in best {
                     let much = 1.0 / (e + 1e-7);
-                    let (p, o, _) = flesh[k];
+                    let (_, o, _) = flesh[k];
                     sum += much;
-                    off += (q - p).dot(o) * much;
                     n += o * much;
                 }
                 // (And what lies on it goes with it.)
                 // (Around the neck; further down, only the skin near an opening is left, and there would be nothing to go with, a hand's breadth on.)
-                let neck = lisse(-0.195, -0.160, q.y) * lisse(0.110, 0.075, q.x.abs());
+                let neck = lisse(-0.245, -0.205, q.y) * lisse(0.135, 0.100, q.x.abs());
                 let with = 0.9 * neck * lisse(0.026, 0.010, best[0].0.sqrt());
                 let follows = Follows::between(
                     std::iter::once((&own, 1.0 - with)).chain(
@@ -1079,12 +1090,75 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
                             .map(|(e, k)| (&flesh[*k].2, with / (e + 1e-7) / sum)),
                     ),
                 );
-                (
-                    n.normalize_or(Vec3::Y) * (0.0046 - off / sum).clamp(0.0, 0.028) * neck,
-                    follows,
-                )
+                let near = lisse(0.034, 0.024, best[0].0.sqrt());
+                (n.normalize_or(Vec3::Y), neck * near, follows)
             });
-            for (i, (o, f)) in out.into_iter().enumerate() {
+            // (Cloth goes out as one: where one of its threads is pushed, those beside it go too, and the same way.)
+            let one = crate::close::weld(&w.mesh.places);
+            let beside = |v: &[(Vec3, f32)]| {
+                let mut sum = vec![(Vec3::ZERO, 0.0f32, 0.0f32); v.len()];
+                for t in w.mesh.indices.chunks_exact(3) {
+                    let t = [t[0], t[1], t[2]].map(|i| one[i as usize] as usize);
+                    for k in 0..3 {
+                        for (a, b) in [(t[k], t[(k + 1) % 3]), (t[(k + 1) % 3], t[k])] {
+                            sum[a] = (sum[a].0 + v[b].0, sum[a].1 + v[b].1, sum[a].2 + 1.0);
+                        }
+                    }
+                }
+                sum
+            };
+            let mut push: Vec<(Vec3, f32)> = out.iter().map(|o| (o.0, 0.0)).collect();
+            for _ in 0..8 {
+                let sum = beside(&push);
+                for (i, p) in push.iter_mut().enumerate() {
+                    p.0 = (p.0 + sum[one[i] as usize].0).normalize_or(p.0);
+                }
+            }
+            // (Over all the skin that is before it, that way, not over the nearest of it: a cord of the neck stands out between two hollows.)
+            let least: Vec<f32> = each(push.len(), |i| {
+                let (q, (way, share)) = (w.mesh.places[i], (push[i].0, out[i].1));
+                if share <= 0.0 {
+                    return 0.0;
+                }
+                let s = slice(q.y) + 1;
+                // (The inside of it, that shows at an opening, stays under its outside.)
+                let over = if w.mesh.normals[i].dot(way) < 0.0 {
+                    0.0014
+                } else {
+                    0.0036
+                };
+                let mut most = 0.0f32;
+                for k in at[s.saturating_sub(2)..=(s + 2).min(at.len() - 1)]
+                    .iter()
+                    .flatten()
+                {
+                    let d = flesh[*k as usize].0 - q;
+                    let high = d.dot(way);
+                    let aside = d.length_squared() - high * high;
+                    if high < 0.028 && aside < 0.009 * 0.009 {
+                        most = most.max(high + over);
+                    }
+                }
+                most.min(0.028) * share
+            });
+            for (p, l) in push.iter_mut().zip(&least) {
+                p.1 = *l;
+            }
+            for _ in 0..6 {
+                let sum = beside(&push);
+                for (i, p) in push.iter_mut().enumerate() {
+                    let (_, much, n) = sum[one[i] as usize];
+                    p.1 = ((p.1 + much) / (1.0 + n)).max(least[i]);
+                }
+            }
+            // (Its inside does not follow its outside further than it has to: it would come through it.)
+            for (i, p) in push.iter_mut().enumerate() {
+                if w.mesh.normals[i].dot(p.0) < 0.0 {
+                    p.1 = p.1.min(least[i]);
+                }
+            }
+            for (i, ((way, much), (_, _, f))) in push.into_iter().zip(out).enumerate() {
+                let o = way * much;
                 w.mesh.places[i] += o;
                 w.follows[i] = f;
             }

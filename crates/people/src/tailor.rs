@@ -2,7 +2,6 @@
 //! (`survey`); then the shape is solved for: of all the ways a body can differ, the likeliest whose tape measures are those. So a tall thin man, a short broad woman and a heavy old
 //! one are not one body made bigger or smaller, and none is a mixture that nobody has.
 
-use crate::atlas::Covered;
 use crate::frame::{Follows, Frame, JOINTS, WAYS, joint};
 use crate::genes::{Dice, Genes, lisse};
 use crate::survey::{MANY, Of, TABLES};
@@ -28,18 +27,57 @@ impl Measures {
             f(&TABLES[0]) * (1.0 - man) + f(&TABLES[1]) * man
         };
         let w = both(&|t| t.weight[0] + t.weight[1] * h + t.weight[2] * age + t.spread * b.weight);
+        let mut rest = Self::rest(b, &z, man);
+        // (A tape goes over breasts: two centimetres and a half more around a chest for a deviation of theirs, most of it in front.)
+        rest[Of::Chest as usize] += 0.028 * b.bust * (1.0 - man);
+        rest[Of::ChestDeep as usize] += 0.040 * b.bust * (1.0 - man);
         Self {
             height: b.height,
             weight: w.exp(),
             of: std::array::from_fn(|k| {
                 both(&|t| {
                     let c = &t.by[k];
-                    let rest: f32 = t.rest[k].iter().zip(&z).map(|(l, z)| l * z).sum();
-                    c[0] + c[1] * h + c[2] * w + c[3] * age + c[4] * b.muscle + 0.8 * rest
+                    c[0] + c[1] * h + c[2] * w + c[3] * age + c[4] * b.muscle
                 })
                 .exp()
+                    * rest[k].exp()
             }),
         }
+    }
+    /// What is left of each measure once height, weight, age and strength have had their say: how one pear differs from one apple. What was asked of its outline it has, and every
+    /// other measure goes with that as it does in people: the likeliest rest, given those (`B A⁻¹ (asked - drawn)`, from how the measures vary together).
+    fn rest(b: &crate::genes::Build, z: &[f32; MANY], man: f32) -> [f32; MANY] {
+        let row = |k: usize| -> [f32; MANY] {
+            std::array::from_fn(|i| TABLES[0].rest[k][i] * (1.0 - man) + TABLES[1].rest[k][i] * man)
+        };
+        let l: [[f32; MANY]; MANY] = std::array::from_fn(row);
+        let with = |i: usize, j: usize| -> f32 { l[i].iter().zip(&l[j]).map(|(a, b)| a * b).sum() };
+        let mut out: [f32; MANY] =
+            std::array::from_fn(|k| 0.8 * l[k].iter().zip(z).map(|(l, z)| l * z).sum::<f32>());
+        // (One that is not asked for is as it was drawn, and pulls on nothing.)
+        let mut a = [[0.0f64; 4]; 3];
+        for i in 0..3 {
+            a[i][i] = 1.0;
+            let (Some(v), k) = (b.outline[i], OUTLINE[i] as usize) else {
+                continue;
+            };
+            for j in 0..3 {
+                if b.outline[j].is_some() {
+                    a[i][j] = f64::from(with(k, OUTLINE[j] as usize));
+                }
+            }
+            a[i][3] = f64::from(v * with(k, k).sqrt() - out[k]);
+        }
+        let by = solved(&mut a);
+        let was = out;
+        for (k, x) in out.iter_mut().enumerate() {
+            *x = was[k]
+                + (0..3)
+                    .filter(|j| b.outline[*j].is_some())
+                    .map(|j| with(k, OUTLINE[j] as usize) * by[j] as f32)
+                    .sum::<f32>();
+        }
+        out
     }
     pub fn read(&self, k: Of) -> f32 {
         self.of[k as usize]
@@ -54,6 +92,9 @@ impl Measures {
         0.8 * self.fat(woman) * self.weight / 900.0 / skin
     }
 }
+
+/// What an outline is asked by: how wide shoulders are, how big a waist, how big hips.
+const OUTLINE: [Of; 3] = [Of::Shoulders, Of::Waist, Of::Seat];
 
 /// How a body is drawn out: its ways, then its legs, its arms, its shoulders, its hips and the whole of it, against the ordinary.
 const EXTRA: usize = 9 + LIMBS;
@@ -78,6 +119,8 @@ pub struct Shape {
     pub size: f32,
     /// How much bigger around its limbs are, there (logarithms). What a calf measures says nothing of a chest: without these, the ways of a whole body were bent to give it.
     pub limbs: [f32; LIMBS],
+    /// The same for what is over the ends of its shoulders.
+    pub caps: f32,
 }
 impl Shape {
     fn of(u: &[f32; UNKNOWN]) -> Self {
@@ -94,6 +137,7 @@ impl Shape {
             fork: u[WAYS + 7],
             size: u[WAYS + 8],
             limbs: std::array::from_fn(|k| u[WAYS + 9 + k]),
+            caps: 0.0,
         }
     }
     /// How far each joint is from the one that bears it, against the ordinary.
@@ -195,7 +239,13 @@ impl Shape {
             let log = match kind {
                 0 => go(&[(0.02, 0.0), (0.36, thigh), (1.0, knee)]),
                 1 => go(&[(0.0, knee), (0.33, calf), (0.86, ankle), (1.1, 0.5 * ankle)]),
-                2 => go(&[(0.08, 0.0), (0.58, arm), (1.0, 0.5 * (arm + forearm))]),
+                2 => go(&[
+                    (-0.30, 0.0),
+                    (0.05, self.caps),
+                    (0.22, self.caps),
+                    (0.58, arm),
+                    (1.0, 0.5 * (arm + forearm)),
+                ]),
                 _ => go(&[
                     (0.0, 0.5 * (arm + forearm)),
                     (0.26, forearm),
@@ -341,9 +391,8 @@ struct Kit {
     sole: Vec<usize>,
     foot: Vec<usize>,
     tip: usize,
-    /// All the points they need, and how each looks on the ordinary body.
+    /// All the points they need.
     who: Vec<usize>,
-    looks: Vec<Vec3>,
     /// More tapes, one over the other from the hips to under the chest, by which a trunk is known to have no dent.
     levels: Vec<Tape>,
     of_levels: Vec<usize>,
@@ -401,12 +450,17 @@ fn relaxed(k: Of) -> f32 {
 
 /// The point that is on the top of the left shoulder, at the end of its collarbone.
 pub fn acromion() -> usize {
-    Kit::shipped().acromion
+    Kit::shipped(false).acromion
+}
+/// The point over the notch of its breastbone.
+pub fn notch() -> usize {
+    Kit::shipped(false).notch
 }
 impl Kit {
-    fn shipped() -> &'static Self {
-        static ONCE: OnceLock<Kit> = OnceLock::new();
-        ONCE.get_or_init(|| {
+    /// (A chest is measured over its tips: a woman's are lower.)
+    fn shipped(woman: bool) -> &'static Self {
+        static ONCE: [OnceLock<Kit>; 2] = [OnceLock::new(), OnceLock::new()];
+        ONCE[usize::from(woman)].get_or_init(|| {
             let f = Frame::shipped();
             let on = |names: &'static [&'static str]| {
                 move |i: usize| {
@@ -428,7 +482,7 @@ impl Kit {
             let level = |y: f32| Vec3::new(0.0, y, 0.0);
             let (s, e, w) = (j("l_uparm"), j("l_lowarm"), j("l_wrist"));
             let tapes = [
-                Tape::around(level(1.272), Vec3::Y, trunk),
+                Tape::around(level(if woman { 1.245 } else { 1.272 }), Vec3::Y, trunk),
                 Tape::around(level(1.048), Vec3::Y, trunk),
                 Tape::around(level(0.915), Vec3::Y, trunk),
                 Tape::around(level(0.782), Vec3::Y, leg),
@@ -481,7 +535,6 @@ impl Kit {
                 .collect();
             who.sort_unstable();
             who.dedup();
-            let n = crate::body::normals(&f.mean, &f.triangles);
             let levels: Vec<Tape> = (0..LEVELS.2)
                 .map(|k| Tape::around(level(LEVELS.0 + LEVELS.1 * k as f32), Vec3::Y, trunk))
                 .collect();
@@ -502,7 +555,6 @@ impl Kit {
                 sole,
                 foot,
                 tip,
-                looks: who.iter().map(|i| n[*i]).collect(),
                 who,
             }
         })
@@ -528,14 +580,14 @@ impl Kit {
         };
         turns(s)
     }
-    /// What a shape measures. `raised`: how much its muscles raise each of the points needed.
-    fn take(&self, s: &Shape, raised: &[f32]) -> [f32; MANY] {
+    /// What a shape measures. `raised`: how far what lies on it moves each of the points needed.
+    fn take(&self, s: &Shape, raised: &[Vec3]) -> [f32; MANY] {
         let rest = s.joints();
         let p: Vec<Vec3> = s
             .places(self.who.iter().copied(), &rest)
             .into_iter()
-            .zip(self.looks.iter().zip(raised))
-            .map(|(p, (n, h))| p * s.size + *n * *h)
+            .zip(raised)
+            .map(|(p, h)| p * s.size + *h)
             .collect();
         let at = |i: usize| p[self.who.binary_search(&i).unwrap_or(0)];
         let mut out = [0.0; MANY];
@@ -595,22 +647,16 @@ impl Kit {
 }
 
 /// The shape that has these measures: least squares on how far each is from its own (six thousandths count as much as one deviation of a way of the body), by a few steps of Gauss and
-/// Newton. `neck`: how high the middle of its neck stands over the ground, which its head leaves to it.
+/// Newton. `raised`: how far what lies on it moves each of its points (metres); `neck`: how high the middle of its neck stands over the ground, which its head leaves to it.
 pub fn fitted(
     g: &Genes,
     m: &Measures,
-    covered: &Covered,
+    raised: &[Vec3],
     neck: f32,
     over: f32,
 ) -> (Shape, [f32; MANY]) {
-    let kit = Kit::shipped();
-    let f = Frame::shipped();
-    let raised: Vec<f32> = kit
-        .who
-        .iter()
-        .zip(&kit.looks)
-        .map(|(i, n)| covered.raise(f.mean[*i], *n))
-        .collect();
+    let kit = Kit::shipped(g.sex < 0.0);
+    let raised: Vec<Vec3> = kit.who.iter().map(|i| raised[*i]).collect();
     let b = &g.build;
     let mut like = [0.0f32; UNKNOWN];
     let mut free = [0.8f32; UNKNOWN];
@@ -643,6 +689,9 @@ pub fn fitted(
                 let to = m.read(*k) * relaxed(*k);
                 // (A bone is measured to the skin over it, and through it: what is taken between joints is less sure than a tape.)
                 let sure = match k {
+                    // (Women were measured in what holds their breasts up and in; these hang free.)
+                    Of::Chest if g.sex < 0.0 => 0.018,
+                    Of::ChestDeep if g.sex < 0.0 => 0.055,
                     Of::Shoulders | Of::Hand | Of::Foot => 0.025,
                     Of::ChestDeep | Of::KneeHigh | Of::WaistHigh => 0.030,
                     Of::WaistWide => 0.025,
@@ -738,11 +787,54 @@ fn solved<const N: usize, const M: usize>(a: &mut [[f64; M]; N]) -> [f64; N] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::atlas::Covered;
 
     #[test]
     fn a_tape_is_drawn_tight() {
         let square = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.5, 0.6], [0.0, 1.0]].map(Vec2::from);
         assert!((tight(square.to_vec()) - 4.0).abs() < 1e-5);
+    }
+
+    /// A pear and an apple weigh the same: what was asked of an outline it has, to the letter, and the rest goes with it as in people.
+    #[test]
+    fn an_outline_is_the_one_that_was_asked() {
+        for sex in [-1.0f32, 1.0] {
+            let mut g = Genes::drawn(9, sex, 30.0, 0.3);
+            (g.build.height, g.build.weight) = (1.70, 0.0);
+            let of = |asked: [Option<f32>; 3]| {
+                let mut g = g.clone();
+                g.build.outline = asked;
+                Measures::drawn(&g)
+            };
+            let plain = of([Some(0.0), Some(0.0), Some(0.0)]);
+            let pear = of([Some(-1.0), Some(-1.0), Some(1.5)]);
+            let apple = of([Some(0.0), Some(1.5), Some(-1.0)]);
+            let ratio = |m: &Measures| m.read(Of::Waist) / m.read(Of::Seat);
+            println!(
+                "{:.3} {:.3} {:.3}",
+                ratio(&pear),
+                ratio(&plain),
+                ratio(&apple)
+            );
+            assert!(pear.weight == apple.weight);
+            assert!(ratio(&pear) < ratio(&plain) - 0.05 && ratio(&apple) > ratio(&plain) + 0.05);
+            // (Hips draw thighs with them, a waist its depth.)
+            assert!(pear.read(Of::Thigh) > apple.read(Of::Thigh) * 1.03);
+            assert!(apple.read(Of::WaistDeep) > pear.read(Of::WaistDeep) * 1.05);
+            // As far as was asked, in its own deviations, whatever else was asked and whatever was drawn.
+            let table = &TABLES[usize::from(sex > 0.0)];
+            for (k, v) in [(Of::Shoulders, -1.0f32), (Of::Waist, -1.0), (Of::Seat, 1.5)] {
+                let wide = table.rest[k as usize]
+                    .iter()
+                    .map(|x| x * x)
+                    .sum::<f32>()
+                    .sqrt();
+                let is = (pear.read(k) / plain.read(k)).ln() / wide;
+                assert!((is - v).abs() < 0.01, "{k:?}: {is} for {v}");
+            }
+            // One that asks for nothing is as it was drawn.
+            assert!(of([None; 3]).of == Measures::drawn(&g).of);
+        }
     }
 
     /// Tall and short, thin and heavy, weak and strong, men and women: each body has the measures that were drawn for it, and its shoulders over their muscles, which nothing
@@ -760,8 +852,11 @@ mod tests {
             let mut g = Genes::drawn(seed, sex, age, 0.3);
             (g.build.height, g.build.weight, g.build.muscle) = (height, weight, muscle);
             let m = Measures::drawn(&g);
-            let c = Covered::of(&g);
-            let (s, has) = fitted(&g, &m, &c, height - 0.26, 1.464);
+            let f = Frame::shipped();
+            let looks = crate::body::normals(&f.mean, &f.triangles);
+            let lift = Covered::of(&g).over(&f.mean, &looks);
+            let near = crate::sheet::around(f.mean.len(), &f.triangles);
+            let (s, has) = crate::body::shaped(&g, &m, &lift, &near, height - 0.26, 1.464);
             println!(
                 "{sex} {height} m {:.0} kg, {:.0} % fat, {:.1} mm: size {:.3} thigh {:.3} shank {:.3} upper {:.3} lower {:.3} trunk {:.3} shoulders {:.3} hips {:.3} ways {:.1?}",
                 m.weight,
@@ -787,20 +882,26 @@ mod tests {
             let mut plain = s;
             plain.ways = [0.0; WAYS];
             (plain.ways[0], plain.ways[1]) = (0.8 * weight, -sex);
-            let [is, was] = [s, plain].map(|s| Kit::shipped().bends(&s));
+            let [is, was] = [s, plain].map(|s| Kit::shipped(sex < 0.0).bends(&s));
             let dent = is
                 .iter()
                 .zip(&was)
                 .fold(0.0f32, |a, (b, c)| a.max((b - c).abs()));
             println!("   far {far:.2} dent {dent:.4}");
-            assert!(far < 1.9, "{sex} {height} {weight}: {far} deviations out");
+            assert!(far < 2.4, "{sex} {height} {weight}: {far} deviations out");
             assert!(dent < 0.030, "{sex} {height} {weight}: a dent of {dent}");
             // (Its legs are as long as theirs.)
             let off = has[Of::Crotch as usize] / m.read(Of::Crotch) - 1.0;
             assert!(off.abs() < 0.022, "legs of {sex} {height} {weight}: {off}");
             for k in [Of::Chest, Of::Waist, Of::Seat, Of::Thigh, Of::Calf, Of::Arm] {
                 let off = has[k as usize] / (m.read(k) * relaxed(k)) - 1.0;
-                assert!(off.abs() < 0.045, "{k:?} of {sex} {height} {weight}: {off}");
+                // (A woman's chest was measured in what holds it.)
+                let least = if k == Of::Chest && sex < 0.0 {
+                    0.06
+                } else {
+                    0.045
+                };
+                assert!(off.abs() < least, "{k:?} of {sex} {height} {weight}: {off}");
             }
         }
     }

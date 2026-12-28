@@ -42,9 +42,14 @@ const SCENE: Finish = Finish {
     close: false,
     body: true,
 };
+/// And for one that the scene is about: the eye comes near it.
+const LEAD: Finish = Finish {
+    side: 2048,
+    ..SCENE
+};
 
 /// Every key of the sheet, and what it takes.
-pub const KEYS: [(&str, &str); 19] = [
+pub const KEYS: [(&str, &str); 20] = [
     (
         "seed",
         "a whole number: who is drawn; the same sheet always gives the same person",
@@ -62,14 +67,18 @@ pub const KEYS: [(&str, &str); 19] = [
         "eyes",
         "\"brown\", \"hazel\", \"green\", \"blue\", \"grey\" or \"black\"",
     ),
+    (
+        "beauty",
+        "0 to 1: from anyone, as people are, to someone cast for a film (0.8 if nothing is said)",
+    ),
     ("height", "metres, 1.45 to 2.05"),
     (
         "build",
-        "{ weight (-2 to 2.5), muscle (-2 to 4), bust (-2 to 3): deviations from the ordinary }",
+        "{ weight (-3.2, a model's, to 2.5), muscle (-2 to 4), shoulders, waist, hips (-2.5 to 2.5: for that height and weight), and of a woman's breasts bust (-2 to 3: their size), set (-2 to 2: how far apart) and fall (-2 to 3): deviations from the ordinary }",
     ),
     (
         "wears",
-        "{ top: \"t-shirt\", \"loose t-shirt\", \"long sleeves\", \"sweater\", \"sports top\" or, on a man, \"none\"; bottom: \"jeans\", \"loose jeans\", \"trousers\", \"shorts\" or \"briefs\"; shoes: \"trainers\", \"boots\" or \"none\"; top_colour, bottom_colour, shoes_colour: \"#rrggbb\" }",
+        "{ top: \"t-shirt\", \"loose t-shirt\", \"long sleeves\", \"sweater\", \"sports top\", \"tank top\" or, on a man, \"none\"; bottom: \"jeans\", \"loose jeans\", \"trousers\", \"shorts\", \"leggings\", \"cycling shorts\" or \"briefs\"; shoes: \"trainers\", \"boots\" or \"none\"; top_colour, bottom_colour, shoes_colour: \"#rrggbb\" }",
     ),
     (
         "body",
@@ -195,6 +204,8 @@ impl Design {
             number(o, "", "age", 18.0, 95.0)?.unwrap_or(any.age),
             number(o, "", "skin", 0.0, 1.0)?.unwrap_or(any.melanin),
         );
+        // (Whoever is made to be looked at is good to look at, unless a sheet says that they are anyone.)
+        g = g.graced(number(o, "", "beauty", 0.0, 1.0)?.unwrap_or(0.8));
         if let Some(v) = number(o, "", "blood", 0.5, 1.6)? {
             g.blood = v;
         }
@@ -247,8 +258,22 @@ impl Design {
             g.build.height = v;
         }
         if let Some(b) = part("build")? {
-            known(b, "build.", ["weight", "muscle", "bust"].into_iter())?;
-            if let Some(v) = number(b, "build.", "weight", -2.0, 2.5)? {
+            known(
+                b,
+                "build.",
+                [
+                    "weight",
+                    "muscle",
+                    "bust",
+                    "set",
+                    "fall",
+                    "shoulders",
+                    "waist",
+                    "hips",
+                ]
+                .into_iter(),
+            )?;
+            if let Some(v) = number(b, "build.", "weight", -3.2, 2.5)? {
                 g.build.weight = v;
             }
             if let Some(v) = number(b, "build.", "muscle", -2.0, 4.0)? {
@@ -256,6 +281,17 @@ impl Design {
             }
             if let Some(v) = number(b, "build.", "bust", -2.0, 3.0)? {
                 g.build.bust = v;
+            }
+            if let Some(v) = number(b, "build.", "set", -2.0, 2.0)? {
+                g.build.set = v;
+            }
+            if let Some(v) = number(b, "build.", "fall", -2.0, 3.0)? {
+                g.build.fall = v;
+            }
+            for (k, name) in ["shoulders", "waist", "hips"].into_iter().enumerate() {
+                if let Some(v) = number(b, "build.", name, -2.5, 2.5)? {
+                    g.build.outline[k] = Some(v);
+                }
             }
         }
         let mut wears = Attire::drawn(seed);
@@ -287,6 +323,9 @@ impl Design {
                 return Err("wears.top: none is for men".into());
             }
             one("bottom", &attire::BOTTOMS.map(|t| t.0), &mut wears.bottom.0)?;
+            if w.get("bottom").is_some() {
+                wears.dyed(seed);
+            }
             one("shoes", &attire::SHOES.map(|t| t.0), &mut wears.shoes.0)?;
             for (k, to) in [
                 ("top_colour", &mut wears.top.1),
@@ -362,9 +401,10 @@ impl Design {
         let form = match o.get("for").map(|v| v.as_str().unwrap_or_default()) {
             None | Some("portrait") => glb::Form::Portrait,
             Some("scene") => glb::Form::Scene,
-            Some(_) => return Err("for: portrait or scene".into()),
+            Some("lead") => glb::Form::Lead,
+            Some(_) => return Err("for: portrait, lead or scene".into()),
         };
-        if form == glb::Form::Scene {
+        if form != glb::Form::Portrait {
             if let Some(k) = ["picture", "strands"]
                 .into_iter()
                 .find(|k| o.contains_key(*k))
@@ -375,7 +415,7 @@ impl Design {
             }
             finish = Finish {
                 body: finish.body,
-                ..SCENE
+                ..if form == glb::Form::Lead { LEAD } else { SCENE }
             };
         }
         Ok(Self {

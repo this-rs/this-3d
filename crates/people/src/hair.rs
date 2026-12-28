@@ -163,8 +163,8 @@ pub fn grow(g: &Genes, ground: &Ground, eyes: &[Vec3; 2], salt: u64) -> Vec<Stra
             (
                 2,
                 // (A woman's are finer.)
-                z.brow.powf(if g.sex < 0.0 { 1.8 } else { 1.1 }),
-                190.0 * g.hair.brows,
+                z.brow.powf(if g.sex < 0.0 { 1.6 } else { 1.1 }),
+                260.0 * g.hair.brows,
                 // (Short by the nose, where they begin.)
                 0.0072 * g.hair.brows * lisse(500.0, 420.0, on.x.min(SIDE - on.x)).max(0.5),
             ),
@@ -260,7 +260,7 @@ pub fn grow(g: &Genes, ground: &Ground, eyes: &[Vec3; 2], salt: u64) -> Vec<Stra
                     // (A beard is often redder than the head, brows darker.)
                     let own = match kind {
                         1 => dye(g.hair.brown * 0.92, (g.hair.red + 0.2).min(1.0)),
-                        2 => dye((g.hair.brown * 1.05 + 0.08).min(1.0), g.hair.red * 0.8),
+                        2 => dye((g.hair.brown * 0.9 + 0.30).min(1.0), g.hair.red * 0.5),
                         _ => of_head,
                     };
                     let colour = if grey {

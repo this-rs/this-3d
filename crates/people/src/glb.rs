@@ -290,6 +290,29 @@ impl File {
             vec![points, lines]
         }
     }
+    /// Hairs, one by one: see `stage::Hairs`.
+    fn hairs(&mut self, h: &crate::stage::Hairs) -> Value {
+        let nodes = self.read(
+            h.nodes
+                .iter()
+                .flatten()
+                .flat_map(|x| x.to_le_bytes())
+                .collect(),
+            5123,
+            h.nodes.len(),
+            "VEC4",
+        );
+        let colours = self.read(
+            h.colours.iter().flatten().copied().collect(),
+            5121,
+            h.colours.len(),
+            "VEC4",
+        );
+        for i in [nodes, colours] {
+            self.reads[i]["normalized"] = json!(true);
+        }
+        json!({"noeuds": h.points, "points": nodes, "teintes": colours, "de": h.low.to_array(), "grand": h.size, "vaut": h.stands_for})
+    }
     /// Long hair: `NODES` points each, one after the other — their place, their colour and width —, and, for each of them, the triangle that holds the hair.
     fn locks(&mut self, s: &[Long], material: usize, on: usize) -> [Value; 2] {
         let nodes: Vec<Vec3> = s.iter().flat_map(|l| l.nodes).collect();
@@ -420,6 +443,8 @@ fn idle(times: &[f32]) -> Vec<(usize, Vec<glam::Quat>)> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Form {
     Portrait,
+    /// One that a scene is about: the eye comes near it.
+    Lead,
     Scene,
 }
 
@@ -430,10 +455,12 @@ pub fn write(p: &Person, plays: &[(&str, Play)]) -> Result<Vec<u8>, String> {
 
 /// Writes it for this use.
 pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8>, String> {
-    let stage = form == Form::Scene;
+    let stage = form != Form::Portrait;
+    // (Few points, and each as it is; or many, and none of them alone.)
+    let small = form == Form::Scene;
     let picture = |i: &RgbImage, q: u8| -> Result<Vec<u8>, String> {
         let mut s = Vec::new();
-        if stage {
+        if small {
             use image::codecs::png::{CompressionType, FilterType, PngEncoder};
             i.write_with_encoder(PngEncoder::new_with_quality(
                 &mut s,
@@ -446,11 +473,11 @@ pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8
         .map_err(|e| e.to_string())?;
         Ok(s)
     };
-    let mime = if stage { "image/png" } else { "image/jpeg" };
+    let mime = if small { "image/png" } else { "image/jpeg" };
     let mut f = File::default();
     // (Whoever has a body stands on the ground; a head alone is where it was made.)
     let p = &raised(p);
-    let low = stage.then(|| crate::stage::lighter(p));
+    let low = stage.then(|| crate::stage::lighter(p, form));
     let p = low.as_ref().map_or(&**p, |l| &l.0);
     let to = if p.body.is_some() {
         [frame::NECK as u8 - 1, frame::NECK as u8, frame::HEAD as u8]
@@ -565,7 +592,7 @@ pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8
             // (Its colours, for any reader: the white, the iris and the pupil, darkened where the lids are over them.)
             "COLOR_0": f.colours(b.colours(p.genes.iris).into_iter(), b.places.len())});
         // (What it sees of the outside, for an engine that draws it live: whereto, then how much.)
-        if !stage {
+        if !small {
             a["_SEEN"] = json!(f.read(
                 numbers(b.seen.iter().flat_map(|[x, y, z, w]| [
                     x * 0.5 + 0.5,
@@ -601,7 +628,13 @@ pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8
     }
     // (The hair that any reader draws, borne by the head: its node comes after the joints.)
     let crown = (!hair.is_empty()).then(|| {
-        meshes.push(json!({"primitives": hair}));
+        let mut m = json!({"primitives": hair});
+        if form == Form::Lead {
+            // (And each hair, for one that draws them.)
+            let sets: Vec<Value> = crate::stage::hairs(p).iter().map(|h| f.hairs(h)).collect();
+            m["extras"] = json!({"this": {"meches": sets}});
+        }
+        meshes.push(m);
         (json!({"name": "hair", "mesh": meshes.len() - 1, "translation": (-bones[head].2).to_array()}), first + bones.len())
     });
     for (k, (name, by, at)) in bones.iter().enumerate() {
@@ -727,7 +760,7 @@ pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8
             .write_with_encoder(image::codecs::png::PngEncoder::new(&mut v))
             .map_err(|e| e.to_string())?;
         let v = f.put(v);
-        images.push(json!({"bufferView": v, "mimeType": mime}));
+        images.push(json!({"bufferView": v, "mimeType": "image/png"}));
         Some(images.len() - 1)
     } else {
         None

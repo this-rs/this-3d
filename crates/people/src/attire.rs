@@ -26,7 +26,7 @@ const CLOSE: Top = Top {
     wide: 0.0,
 };
 /// The tops, the trousers and the shoes there are, by name.
-pub const TOPS: [(&str, Top, Weave); 6] = [
+pub const TOPS: [(&str, Top, Weave); 7] = [
     (
         "t-shirt",
         Top {
@@ -70,8 +70,9 @@ pub const TOPS: [(&str, Top, Weave); 6] = [
     // (Last: whoever draws among the others never finds it.)
     ("none", CLOSE, Weave::Jersey),
     ("sports top", CLOSE, Weave::Jersey),
+    ("tank top", CLOSE, Weave::Jersey),
 ];
-pub const BOTTOMS: [(&str, Trousers, Weave); 5] = [
+pub const BOTTOMS: [(&str, Trousers, Weave); 7] = [
     (
         "jeans",
         Trousers {
@@ -117,7 +118,15 @@ pub const BOTTOMS: [(&str, Trousers, Weave); 5] = [
         },
         Weave::Jersey,
     ),
+    ("leggings", SNUG, Weave::Jersey),
+    ("cycling shorts", SNUG, Weave::Jersey),
 ];
+/// (What is worn against the skin has no pattern to be cut by: see `close`.)
+const SNUG: Trousers = Trousers {
+    ease: 0.0,
+    end: 0.0,
+    above: 0.0,
+};
 pub const SHOES: [(&str, shoe::Last); 3] = [
     ("trainers", shoe::TRAINER),
     ("boots", shoe::BOOT),
@@ -133,6 +142,21 @@ pub struct Attire {
 }
 
 impl Attire {
+    /// What is worn against the skin has colours of its own: dark ones, mostly.
+    pub fn dyed(&mut self, seed: u64) {
+        if self.bottom.0 >= BOTTOMS.len() - 2 {
+            const OF: [[f32; 3]; 6] = [
+                [0.018, 0.019, 0.022],
+                [0.018, 0.019, 0.022],
+                [0.060, 0.063, 0.070],
+                [0.018, 0.026, 0.052],
+                [0.060, 0.020, 0.036],
+                [0.026, 0.045, 0.040],
+            ];
+            let mut d = Dice(seed ^ 0x1E66);
+            self.bottom.1 = Vec3::from(OF[(d.one() * 6.0) as usize % 6]) * d.within(0.9, 1.15);
+        }
+    }
     /// What someone took out of their wardrobe.
     pub fn drawn(seed: u64) -> Self {
         let mut d = Dice(seed ^ 0xC10_7E5);
@@ -215,6 +239,8 @@ pub struct Dressed {
     pub bears: Vec<Follows>,
     /// Which of those points each point of its skin goes with (`live::link`).
     pub links: Vec<[u16; 4]>,
+    /// How far inside the edge of what is worn close each point of its skin is (under 0: outside it), and all the triangles of that skin, those that are hidden too.
+    pub close: (Vec<f32>, Vec<[u32; 3]>),
 }
 
 /// Which points of `p` something hides whichever way one looks at them: rays along the normal and aslant all meet it.
@@ -410,7 +436,7 @@ pub fn dress(
         how
     };
     let barefoot = SHOES[wears.shoes.0].0 == "none";
-    let bottom = (name != "briefs")
+    let bottom = (!matches!(name, "briefs" | "leggings" | "cycling shorts"))
         .then(|| cut::trousers(&m, how, s.ground, stuff(below)))
         .flatten()
         .map(|t| cut::wear(t, s, &shoes, &[]));
@@ -420,7 +446,7 @@ pub fn dress(
         ease: how.ease - 0.025 * lisse(0.3, -0.5, g.sex),
         ..how
     };
-    let top = (!matches!(TOPS[wears.top.0].0, "none" | "sports top"))
+    let top = (!matches!(TOPS[wears.top.0].0, "none" | "sports top" | "tank top"))
         .then(|| cut::top(&m, how, stuff(above)))
         .flatten()
         .map(|t| {
@@ -685,12 +711,19 @@ pub fn dress(
 
     // The skin that is left to see.
     let (mut mesh, mut who, mut ranks) = (Mesh::default(), Vec::new(), HashMap::new());
+    // (A body has a point every centimetre and a half: a breast is laid once it has more of them, or the fold under it would be a row of steps.)
+    let flat = s.breasts.as_ref().map(|(_, by)| {
+        let p: Vec<Vec3> = s.bare.0.iter().zip(by).map(|(q, d)| *q - *d).collect();
+        let n = body::normals(&p, &s.triangles);
+        (p, n)
+    });
+    let bare = flat.as_ref().unwrap_or(&s.bare);
     for k in &shown {
         for c in 0..3 {
             let (i, u) = (s.triangles[*k][c], s.on[*k][c]);
             let r = *ranks.entry((i, u)).or_insert_with(|| {
-                mesh.places.push(s.bare.0[i as usize]);
-                mesh.normals.push(s.bare.1[i as usize]);
+                mesh.places.push(bare.0[i as usize]);
+                mesh.normals.push(bare.1[i as usize]);
                 mesh.uv.push(s.uv[u as usize]);
                 who.push(i as usize);
                 who.len() as u32 - 1
@@ -739,6 +772,18 @@ pub fn dress(
             (high[i] + m) * 0.5
         });
     }
+    if let Some((on, _)) = &s.breasts {
+        for i in 0..mean.len() {
+            let (by, much) = on.on(mesh.places[i], mean[i], &follows[i]);
+            mesh.places[i] += by;
+            // (What is under it does not show through it.)
+            high[i] *= 1.0 - 0.9 * lisse(0.0, 0.5, much);
+        }
+        let round = welded(&mesh.places, &mean, &mesh.indices);
+        for (n, r) in mesh.normals.iter_mut().zip(round) {
+            *n = r.normalize_or(*n);
+        }
+    }
     for (i, q) in mesh.places.iter_mut().enumerate() {
         *q += mesh.normals[i] * (high[i] + covered.marks(mean[i], looks[i])) * body::faded(neck[i]);
     }
@@ -754,7 +799,14 @@ pub fn dress(
     let near = body::around_neck(skin.0, skin.1);
     body::joined(&mut mesh.places, skin.0, &near, 0.0);
     let round = welded(&mesh.places, &mean, &mesh.indices);
+    let seen = mesh.places.clone();
     body::joined(&mut mesh.places, skin.0, &near, body::DEEP);
+    // (What is worn lies on the one that is seen there.)
+    let under: Vec<Vec3> = seen
+        .iter()
+        .zip(&mesh.places)
+        .map(|(a, b)| *a - *b)
+        .collect();
     for (i, n) in mesh.normals.iter_mut().enumerate() {
         *n = round[i].normalize_or(*n);
     }
@@ -810,28 +862,77 @@ pub fn dress(
     );
     // What is worn close, and what it hides.
     let man = g.sex > 0.0;
-    for (piece, colour) in [
-        (close::Piece::Briefs { man }, wears.bottom.1),
-        (close::Piece::Top, wears.top.1),
-    ] {
-        let (name, on) = match piece {
-            close::Piece::Top => ("sports top", TOPS[wears.top.0].0 == "sports top"),
-            close::Piece::Briefs { .. } => ("briefs", BOTTOMS[wears.bottom.0].0 == "briefs"),
-        };
-        if on {
-            let (worn_, follows) =
-                close::put(piece, &mut mesh, &follows, &mean, colour, |f, p, n, i| {
-                    all.sky(f, p, n, 48, reach, i as f32 * 1.7)
-                });
-            worn.push(Worn {
-                name,
-                mesh: worn_,
-                follows,
-                maps: None,
-                weave: Weave::Jersey,
-            });
-        }
+    let bottom = match BOTTOMS[wears.bottom.0].0 {
+        "briefs" => Some(close::Piece::Briefs { man }),
+        "leggings" => Some(close::Piece::Leggings),
+        "cycling shorts" => Some(close::Piece::Cyclers),
+        _ => None,
+    };
+    let top = match TOPS[wears.top.0].0 {
+        "sports top" => Some(close::Piece::Top {
+            under: s
+                .breasts
+                .as_ref()
+                .map_or(1.198, |(on, _)| (on.low - 0.026).min(1.198)),
+        }),
+        "tank top" => Some(close::Piece::Tank),
+        _ => None,
+    };
+    let mut close = (
+        vec![f32::MIN; mean.len()],
+        mesh.indices
+            .chunks_exact(3)
+            .map(|t| [t[0], t[1], t[2]])
+            .collect(),
+    );
+    let (mut hides, mut press) = (vec![false; mesh.indices.len() / 3], vec![0.0; mean.len()]);
+    let mut flesh = mesh.clone();
+    for (q, d) in flesh.places.iter_mut().zip(&under) {
+        *q += *d;
     }
+    for (piece, colour, over) in [(bottom, wears.bottom.1, None), (top, wears.top.1, bottom)] {
+        let Some(piece) = piece else { continue };
+        let put = close::put(
+            piece,
+            colour,
+            &close::On {
+                skin: &flesh,
+                follows: &follows,
+                mean: &mean,
+                fat: covered.fat,
+                over,
+                side: sides[1],
+                seed: (g.seed as u32).wrapping_mul(131) & 0xffff,
+            },
+            |f, p, n, i| all.sky(f, p, n, 48, reach, i as f32 * 1.7),
+        );
+        for (h, x) in hides.iter_mut().zip(put.hides) {
+            *h |= x;
+        }
+        for (h, x) in press.iter_mut().zip(put.press) {
+            *h += x;
+        }
+        for (h, x) in close.0.iter_mut().zip(put.far) {
+            *h = h.max(x);
+        }
+        worn.push(Worn {
+            name: piece.name(),
+            mesh: put.mesh,
+            follows: put.follows,
+            maps: Some(put.maps),
+            weave: Weave::Jersey,
+        });
+    }
+    for ((q, n), x) in mesh.places.iter_mut().zip(&mesh.normals).zip(&press) {
+        *q += *n * *x;
+    }
+    mesh.indices = mesh
+        .indices
+        .chunks_exact(3)
+        .zip(&hides)
+        .filter(|(_, h)| !**h)
+        .flat_map(|(t, _)| t.to_vec())
+        .collect();
     let ground = if barefoot {
         s.places.iter().map(|p| p.y).fold(f32::MAX, f32::min)
     } else {
@@ -845,6 +946,7 @@ pub fn dress(
         live: s.live(),
         bears: s.follows.clone(),
         links,
+        close,
     }
 }
 

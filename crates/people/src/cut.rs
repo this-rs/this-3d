@@ -658,15 +658,15 @@ pub fn top(m: &Measures, cut: Top, stuff: Stuff) -> Option<Garment> {
     let of = |n: &str| m.joints[joint(n)];
     let (shoulder, elbow, wrist, hips) = (of("l_uparm"), of("l_lowarm"), of("l_wrist"), of("hips"));
     // The neck is measured where its line meets the shoulders.
-    let line = -0.130;
+    let line = -0.130 + (shoulder.y + 0.222).clamp(-0.02, 0.02);
     let neck = m.level(Limb::Trunk, line)?;
     let wide = neck
         .at
         .iter()
         .map(|q| q.x)
         .fold(0.0f32, f32::max)
-        .min(0.068)
-        + 0.020;
+        .min(0.076)
+        + 0.019;
     let out = shoulder.x + 0.016 + 0.08 * (cut.ease - 0.10).max(0.0);
     // (Shoulders slope, more than they seem to when the arms are held out: a tailor cuts for arms that hang.)
     let drop = 0.040 * ((line - hips.y) / 0.52).clamp(0.85, 1.2);
@@ -691,7 +691,8 @@ pub fn top(m: &Measures, cut: Top, stuff: Stuff) -> Option<Garment> {
         (hip.max(chest * 0.92) + cut.ease * 0.7) * 0.25,
     );
     let y = |v: f32| line + v;
-    let front = 0.046 + 0.30 * wide;
+    // (A crew neck: nine or ten centimetres deep in front, on the notch of the breastbone.)
+    let front = 0.058 + 0.34 * wide;
     let body = |low: f32| -> Vec<Vec<Vec2>> {
         let p = |x: f32, y: f32| Vec2::new(x, y);
         let hole = bend(
@@ -902,7 +903,7 @@ pub fn top(m: &Measures, cut: Top, stuff: Stuff) -> Option<Garment> {
         b.sew(&x, &y);
         b.free.push(e[0].clone());
     }
-    // The band: a tenth shorter than what it is sewn to, it draws the neck in.
+    // The band: a seventh shorter than what it is sewn to, it draws the neck in, and its upper edge, that goes around less, does not wave.
     let all: Vec<u32> = f[4]
         .iter()
         .copied()
@@ -916,7 +917,7 @@ pub fn top(m: &Measures, cut: Top, stuff: Stuff) -> Option<Garment> {
                 .sum::<f32>()
         })
         .sum();
-    let (l, tall, n) = (around * 0.94, 0.019, all.len() - 1);
+    let (l, tall, n) = (around * 0.86, 0.019, all.len() - 1);
     let band = piece(&[
         even(&[Vec2::ZERO, Vec2::new(l, 0.0)], n),
         even(&[Vec2::new(l, 0.0), Vec2::new(l, tall)], 2),

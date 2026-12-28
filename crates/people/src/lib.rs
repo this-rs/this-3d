@@ -16,6 +16,8 @@ pub mod attire;
 #[cfg(feature = "make")]
 pub mod body;
 #[cfg(feature = "make")]
+pub mod breast;
+#[cfg(feature = "make")]
 pub mod close;
 #[cfg(feature = "make")]
 pub mod cut;

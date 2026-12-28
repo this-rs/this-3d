@@ -31,8 +31,10 @@ refusal says what would do — a model that writes sheets can mend them.
 | `feels` | one of eleven feelings, or several, each from 0 to 1 (`mood::FEELINGS`) |
 | `says`, `reads` | a text, and the language it is read in: `"french"` or `"english"` |
 | `picture`, `strands` | the side of the picture of its face — 512, 2048, or 4096 to see it from a hand away; the part of its hair that is drawn |
-| `height`, `build` | metres (1.45 to 2.05); `weight` and `muscle` (up to 4), in deviations from what people of that height weigh and of that weight have; `bust`, a woman's, likewise |
-| `wears` | `top` (`"t-shirt"`, `"loose t-shirt"`, `"long sleeves"`, `"sweater"`, `"sports top"`; on a man, `"none"`), `bottom` (`"jeans"`, `"loose jeans"`, `"trousers"`, `"shorts"`, `"briefs"`), `shoes` (`"trainers"`, `"boots"`, `"none"`), and the colour of each |
+| `beauty` | 0 to 1: from anyone, as people are, to someone cast for a film; 0.8 when nothing is said |
+| `height` | metres (1.45 to 2.05) |
+| `build` | `weight` (−3.2, a model's, to 2.5) and `muscle` (−2 to 4), in deviations from what people of that height weigh and of that weight have; `shoulders`, `waist`, `hips` (−2.5 to 2.5), for that height and that weight: a pear, an apple, an hourglass; of a woman's breasts, `bust` (their size), `set` (how far apart) and `fall` |
+| `wears` | `top` (`"t-shirt"`, `"loose t-shirt"`, `"long sleeves"`, `"sweater"`, `"sports top"`, `"tank top"`; on a man, `"none"`), `bottom` (`"jeans"`, `"loose jeans"`, `"trousers"`, `"shorts"`, `"leggings"`, `"cycling shorts"`, `"briefs"`), `shoes` (`"trainers"`, `"boots"`, `"none"`), and the colour of each |
 | `for` | `"portrait"` (the default) or `"scene"`: see below |
 
 `face` is granted by a solver, not by moving points. A face is a point in the space of the ways real faces differ; each trait asked for, and each thing a living face has —
@@ -80,7 +82,17 @@ The topology, the mean head, its hundred ways of differing and fifty-five of its
   4.5 % of what was drawn. Fat comes from height and waist (relative fat mass, Woolcott and Bergman 2018) and is spread over the skin (Du Bois).
 - **What is under its skin shows** (`atlas`): seventy muscles, tendons and ends of bones, each from where it holds to where it pulls, told once on the ordinary body. Fat fills the
   hollows between them, and the skin keeps nothing narrower than it is thick: lean or soft, they are the same muscles, more or less covered. Those that are sheets and not cords —
-  the chest, the belly, the back — are told by their edges, and how gently each goes down (`Plate`); a breast is neither, but a gland that its weight draws down (`breast`).
+  the chest, the belly, the back — are told by their edges, and how gently each goes down (`Plate`); a breast is neither.
+- **A breast is solved for, not drawn** (`breast`). It is a gland and its fat in a bag of skin, held to the chest all around its foot, with next to no stiffness: its weight gives it its shape. A sheet held at
+  its edge that bears a liquid has an exact form on an ellipse, and that form has its tip 61 parts from the top for 39 from the fold; women measure 59 to 41 and 60 to 40, and nobody told it that. How wide its foot is, how
+  far its tip stands out, how far apart the two are and how far under the notch of the breastbone are fitted on 156 women who were scanned, against how much there is of them. The chest that was solved for loses what it had of
+  one; a tape around both says what was drawn for her. On four unlike women, tips are within 4 mm of where they were asked and the skin goes through them within the size of its triangles.
+- **It stands as people do** (`stance`). Those who were measured for a shape stand to be measured. Hips go over the front of the feet, a trunk leans back under a head, ears are over the hips (X-rays of 136 people on
+  a force plate, Hasegawa and others 2017), and a forearm hangs as near to a hip as a hand lets it.
+- **Its outline can be asked for** (`tailor::Measures`). Shoulders, waist and hips are so many deviations from those of people as tall and as heavy; the other measures follow as they do in people, the likeliest rest given
+  those. The ends of the shoulders are as big as such people have them (`Shape::caps`).
+- **Beauty is a number** (`Genes::graced`). Soldiers were measured: a model of their height weighs fifteen kilograms less. And what people find beautiful in a face is known: near the mean of all faces, alike on both
+  sides, of its sex a little more than most. A sheet that says nothing gets four fifths of the way there; `"beauty": 0` gives anyone.
 - **Its feet have toes** (`feet`). The body that was measured ends in a wedge; its skin is let flow onto five chains of round cones, and keeps its picture.
 - **Its neck is a body's.** Heads were scanned on their own, and their necks are cut short of the shoulders: brought onto one, a body lost the slope that goes from its neck to its arms. So it is the head
   that comes to the body (`Posed::bears`): its skin goes, from the jaw and the skull down, onto a neck as big around as those of people. The slope itself starts where the length of people's shoulders says
@@ -163,7 +175,7 @@ white, its iris and its pupil. What only an engine that knows it shows is under 
 draws a single dot of each set), and, under `extras.this.oeil`, the colour of the iris and the attribute (`_SEEN`) that says what each point of an eye sees.
 
 `gpu::SURFACE` and `gpu::LIGHT` are the functions that make it look alive — the plates and pores of a skin from very near, a cornea that bends the gaze before it meets the iris,
-papillae, enamel, how flesh, wet balls and hairs answer to a light — and `gpu::MOVE` the compute program that moves the skin and its hair. They belong to no engine: every name
+papillae, enamel, how flesh, wet balls and hairs answer to a light — and `gpu::MOVE` the compute program that moves the skin and its hair: of a hair, which does not bend, it says only how it has moved (three rows of four numbers), and a vertex stage applies that to the points of the file. They belong to no engine: every name
 begins with `living_`, and they ask for one function, that reads a noise. With `default-features = false` the crate is those three texts, the folds of a face
 (`folds`) and what makes a body live (`live`), and depends on nothing.
 `this-game` draws with them.

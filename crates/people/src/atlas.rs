@@ -1040,9 +1040,6 @@ pub struct Covered {
     pub flesh: f32,
     pub fat: f32,
     pub woman: f32,
-    /// How far a breast stands out of the chest that bears it (metres), over what every body has; and how old it is (0 to 1).
-    pub bust: f32,
-    pub old: f32,
 }
 
 impl Covered {
@@ -1055,9 +1052,6 @@ impl Covered {
             // (A part of it: on the belly there is more than over a shin.)
             fat: (0.42 * fat).clamp(0.0010, 0.016),
             woman,
-            bust: woman
-                * (0.024 + 0.011 * g.build.bust + 0.005 * g.build.weight).clamp(0.004, 0.060),
-            old,
         }
     }
 
@@ -1131,24 +1125,7 @@ impl Covered {
                 * (4.0 * t * (1.0 - t)).max(0.0).sqrt()
                 * (0.4 + 0.6 * self.flesh.min(1.4));
         }
-        h * shows + self.breast(q, n)
-    }
-
-    /// A breast: not a muscle but a gland and its fat, that hang from the second rib to the sixth. Above its tip it goes up in a slope almost straight; under it, it is round, and
-    /// ends in a fold. Its own weight draws it down, more as it is heavier and older.
-    fn breast(&self, q: Vec3, n: Vec3) -> f32 {
-        if self.bust <= 0.0 || n.z < -0.2 || q.z < 0.0 {
-            return 0.0;
-        }
-        let tip = Vec2::new(0.092, 1.268 - 0.35 * self.bust * (0.4 + self.old));
-        let d = Vec2::new(q.x, q.y) - tip;
-        let low = lisse(0.012, -0.012, d.y);
-        let wide = if d.x < 0.0 { 0.074 } else { 0.080 };
-        let r = |high: f32| Vec2::new(d.x / wide, d.y / high).length().min(1.0);
-        let (up, under) = (r(0.108), r(0.060));
-        let slope = (1.0 - up).powf(1.15) * (1.0 + 1.15 * up);
-        let round = (1.0 - under * under).max(0.0).powf(0.75);
-        self.bust * (slope + (round - slope) * low) * lisse(-0.2, 0.25, n.z)
+        h * shows
     }
 
     /// How many times the relief is let go to the mean of what is around it, on a skin that has a point every four millimetres.

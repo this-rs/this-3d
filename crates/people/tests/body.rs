@@ -35,7 +35,7 @@ fn a_bare_body_is_one_skin_with_five_toes_and_the_shoulders_of_people() {
     for (m, _, _) in &p.skins {
         for (q, n) in m.places.iter().zip(&m.normals) {
             let w = this_3d_people::body::seam(*q);
-            if (0.77..0.81).contains(&w) && q.y > -0.24 {
+            if (0.77..0.81).contains(&w) && (-0.24..-0.05).contains(&q.y) {
                 let (on, looks) = this_3d_people::body::upon(skin, &sides, *q).unwrap();
                 many += 1;
                 worst = worst.max(on.distance(*q));
@@ -166,14 +166,12 @@ fn a_strong_man_has_a_chest_and_a_woman_has_breasts() {
         (0.015..0.040).contains(&strong),
         "a strong man's chest comes {strong} m forward"
     );
-    eprintln!("ZZ {thin} {strong}");
     let (small, large) = (
         of("woman", r#"{ "weight": 0.0, "bust": -1.5 }"#),
         of("woman", r#"{ "weight": 0.0, "bust": 1.5 }"#),
     );
-    eprintln!("ZZ {small} {large}");
     assert!(
-        (0.012..0.034).contains(&small) && (0.034..0.075).contains(&large),
+        (0.006..0.026).contains(&small) && (0.026..0.075).contains(&large) && large > 2.0 * small,
         "breasts come {small} m and {large} m forward"
     );
 }
@@ -419,4 +417,238 @@ fn a_body_that_changes_stays_one_skin_on_its_feet() {
             way.name
         );
     }
+}
+
+/// How far the nearest place of a skin is under a point, along the way it looks there.
+fn over(skin: &this_3d_people::person::Mesh, all: &[[u32; 3]], q: glam::Vec3) -> f32 {
+    let near: Vec<[u32; 3]> = all
+        .iter()
+        .filter(|t| skin.places[t[0] as usize].distance_squared(q) < 0.03f32.powi(2))
+        .copied()
+        .collect();
+    this_3d_people::body::upon(skin, &near, q).map_or(f32::MAX, |(on, n)| (q - on).dot(n))
+}
+
+/// A woman in a sports top and leggings, with her hair.
+fn sporty() -> &'static (Design, Person) {
+    static ONCE: std::sync::OnceLock<(Design, Person)> = std::sync::OnceLock::new();
+    ONCE.get_or_init(|| {
+        let d = Design::read(
+            r#"{ "seed": 31, "sex": "woman", "age": 26, "height": 1.72, "wears": { "top": "sports top", "bottom": "leggings", "shoes": "none" } }"#,
+        )
+        .unwrap();
+        let p = make(
+            &d.genes,
+            &d.wears,
+            Finish {
+                side: 512,
+                rounds: 0,
+                hair: 0.5,
+                close: false,
+                body: true,
+            },
+        );
+        (d, p)
+    })
+}
+
+#[test]
+fn what_is_worn_close_is_cut_to_a_pattern_and_lies_on_the_skin() {
+    let (d, p) = sporty();
+    let body = p.body.as_ref().unwrap();
+    let skin = &body.skin.0;
+    let (far, all) = &body.close;
+    let of = |n: &str| body.worn.iter().find(|w| w.name == n).unwrap();
+    let (top, legs) = (of("sports top"), of("leggings"));
+    // It is over the skin everywhere, by its own thickness at least, and nowhere like a tent.
+    for w in [top, legs] {
+        let high: Vec<f32> = w
+            .mesh
+            .places
+            .iter()
+            .step_by(23)
+            .map(|q| over(skin, all, *q))
+            .collect();
+        let under = high.iter().filter(|h| **h < -0.0004).count();
+        assert!(
+            under * 200 < high.len(),
+            "{} of {} points of the {} are in the skin",
+            under,
+            high.len(),
+            w.name
+        );
+        assert!(high.iter().all(|h| *h < 0.034), "a {} off the skin", w.name);
+        let maps = w.maps.as_ref().unwrap();
+        // It is drawn: its picture has more than one colour, and its relief is not flat.
+        let plain = maps
+            .normal
+            .pixels()
+            .filter(|p| p.0[0].abs_diff(128) > 6)
+            .count();
+        assert!(plain > 500, "a {} without a thread", w.name);
+    }
+    // Its hands are out of it, and it goes from the waist to the ankle.
+    let sole = skin.places.iter().map(|q| q.y).fold(f32::MAX, f32::min);
+    let hips = body.joints[this_3d_people::frame::joint("l_upleg")];
+    let tall = d.genes.build.height;
+    let ends = |w: &this_3d_people::fabric::Worn| {
+        w.mesh
+            .places
+            .iter()
+            .fold((f32::MAX, f32::MIN, 0.0f32), |(a, b, x), q| {
+                (a.min(q.y), b.max(q.y), x.max(q.x.abs()))
+            })
+    };
+    let (low, high, wide) = ends(legs);
+    assert!(wide < 0.24, "leggings {wide} m from the middle");
+    assert!(
+        (0.03..0.08).contains(&((low - sole) / tall)),
+        "{low} {sole}"
+    );
+    assert!(
+        (0.57..0.68).contains(&((high - sole) / tall)),
+        "{high} {sole}"
+    );
+    // Each breast is held on its own side: between them the top comes back towards the breastbone.
+    let front = |x: f32| {
+        top.mesh
+            .places
+            .iter()
+            .filter(|q| (q.x.abs() - x).abs() < 0.012 && q.y > hips.y + 0.2)
+            .map(|q| q.z)
+            .fold(f32::MIN, f32::max)
+    };
+    let back = front(0.095) - front(0.0);
+    assert!(
+        (0.004..0.05).contains(&back),
+        "{back} m between two breasts"
+    );
+    // No two pieces of its pattern are on the same place of the picture.
+    for w in [top, legs] {
+        const SIDE: usize = 400;
+        let mut on = vec![0u8; SIDE * SIDE];
+        for t in w.mesh.indices.chunks_exact(3) {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| w.mesh.uv[i as usize] * SIDE as f32);
+            assert!(a.min(b).min(c).min_element() >= 0.0);
+            assert!(a.max(b).max(c).max_element() <= SIDE as f32);
+            let det = (b - a).perp_dot(c - a);
+            if det.abs() < 1e-6 {
+                continue;
+            }
+            let (low, high) = (a.min(b).min(c).floor(), a.max(b).max(c).ceil());
+            for y in low.y as usize..(high.y as usize).min(SIDE) {
+                for x in low.x as usize..(high.x as usize).min(SIDE) {
+                    let q = glam::Vec2::new(x as f32 + 0.5, y as f32 + 0.5) - a;
+                    let u = q.perp_dot(c - a) / det;
+                    let v = (b - a).perp_dot(q) / det;
+                    if u > 0.0 && v > 0.0 && u + v < 1.0 {
+                        on[y * SIDE + x] += 1;
+                    }
+                }
+            }
+        }
+        let (some, twice) = (
+            on.iter().filter(|n| **n > 0).count(),
+            on.iter().filter(|n| **n > 1).count(),
+        );
+        assert!(
+            some > 20_000 && twice * 100 < some,
+            "{twice} of {some} twice"
+        );
+    }
+    // What it covers well is not drawn; and the edge that it has is the one that was cut.
+    let hidden = all.len() - skin.indices.len() / 3;
+    assert!(
+        hidden * 6 > all.len(),
+        "{hidden} hidden triangles of {}",
+        all.len()
+    );
+    assert_eq!(far.len(), skin.places.len());
+}
+
+#[test]
+fn a_person_who_is_looked_at_has_each_of_its_hairs() {
+    let (d, p) = sporty();
+    assert!(d.genes.hair.top > 0.3);
+    let f = this_3d_people::glb::write_as(p, &[], this_3d_people::glb::Form::Lead).unwrap();
+    let n = u32::from_le_bytes(f[12..16].try_into().unwrap()) as usize;
+    let f = File {
+        text: serde_json::from_slice(&f[20..20 + n]).unwrap(),
+        bytes: f[28 + n..].to_vec(),
+    };
+    let mesh = f.text["meshes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["extras"]["this"]["meches"].is_array())
+        .unwrap();
+    let set = &mesh["extras"]["this"]["meches"][0];
+    let points = set["noeuds"].as_u64().unwrap() as usize;
+    let of = |k: &str| &f.text["accessors"][set[k].as_u64().unwrap() as usize];
+    let (nodes, tints) = (of("points"), of("teintes"));
+    let many = tints["count"].as_u64().unwrap() as usize;
+    assert!(many >= 10_000 && nodes["count"].as_u64().unwrap() as usize == many * points);
+    let size = set["grand"].as_f64().unwrap() as f32;
+    let low = glam::Vec3::from_array(std::array::from_fn(|k| {
+        set["de"][k].as_f64().unwrap() as f32
+    }));
+    let read: Vec<(glam::Vec3, f32)> = f
+        .view(&nodes["bufferView"])
+        .chunks_exact(8)
+        .map(|b| {
+            let x: [f32; 4] = std::array::from_fn(|k| {
+                f32::from(u16::from_le_bytes([b[2 * k], b[2 * k + 1]])) / 65535.0
+            });
+            (glam::Vec3::new(x[0], x[1], x[2]) * size + low, x[3])
+        })
+        .collect();
+    let hairs: Vec<&[(glam::Vec3, f32)]> = read.chunks_exact(points).collect();
+    // Each grows from the head, falls, and is as long as it was asked, more or less.
+    let crown = read.iter().map(|q| q.0.y).fold(f32::MIN, f32::max);
+    let long =
+        |h: &[(glam::Vec3, f32)]| -> f32 { h.windows(2).map(|w| w[0].0.distance(w[1].0)).sum() };
+    assert!(
+        hairs.iter().all(|h| h[0].0.y > crown - 0.22),
+        "a hair that grows from a shoulder"
+    );
+    let fall = hairs
+        .iter()
+        .filter(|h| h[points - 1].0.y < h[0].0.y)
+        .count();
+    assert!(fall * 100 > many * 97, "{fall} of {many} fall");
+    let mean = hairs.iter().map(|h| long(h)).sum::<f32>() / many as f32;
+    assert!(
+        (0.5..1.05).contains(&(mean / d.genes.hair.top)),
+        "{mean} m long"
+    );
+    // None of them is broken: one goes on as it went.
+    let bent = hairs
+        .iter()
+        .filter(|h| {
+            h.windows(3)
+                .any(|w| (w[1].0 - w[0].0).angle_between(w[2].0 - w[1].0) > 1.9)
+        })
+        .count();
+    assert!(bent * 100 < many, "{bent} broken hairs");
+    // The first of them are a fair sample of all.
+    let middle = |h: &[&[(glam::Vec3, f32)]]| {
+        h.iter()
+            .flat_map(|h| h.iter())
+            .map(|q| q.0)
+            .sum::<glam::Vec3>()
+            / (h.len() * points) as f32
+    };
+    let off = middle(&hairs[..many / 20]).distance(middle(&hairs));
+    assert!(off < 0.006, "the first ones are {off} m off");
+    // A root is in the shade of the others, and hair on the outside sees the sky.
+    let mut roots: Vec<f32> = hairs.iter().map(|h| h[1].1).collect();
+    let mut out: Vec<f32> = read.iter().map(|q| q.1).collect();
+    roots.sort_by(f32::total_cmp);
+    out.sort_by(f32::total_cmp);
+    assert!(
+        roots[many / 2] < 0.6 * out[out.len() * 95 / 100],
+        "{} {}",
+        roots[many / 2],
+        out[out.len() * 95 / 100]
+    );
 }

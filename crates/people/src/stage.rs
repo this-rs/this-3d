@@ -107,22 +107,40 @@ pub const GROUPS: [Group; 8] = [
 ];
 
 /// Triangles aimed at, part by part.
-const FACE: usize = 16_000;
-const SCALP: usize = 7_000;
-const MOUTH: usize = 5_000;
-const SKIN: usize = 6_000;
-const CLOTH: usize = 8_000;
-const SHOES: usize = 3_000;
+struct Aims {
+    face: usize,
+    scalp: usize,
+    mouth: usize,
+    skin: usize,
+    cloth: usize,
+    shoes: usize,
+}
+const SCENE: Aims = Aims {
+    face: 16_000,
+    scalp: 7_000,
+    mouth: 5_000,
+    skin: 6_000,
+    cloth: 8_000,
+    shoes: 3_000,
+};
+const LEAD: Aims = Aims {
+    face: 44_000,
+    scalp: 12_000,
+    mouth: 8_000,
+    skin: 34_000,
+    cloth: 22_000,
+    shoes: 6_000,
+};
 /// Tufts of short hair, of beard, and locks of long hair that are drawn, at most.
 const TUFTS: usize = 4_500;
 const BEARD: usize = 1_200;
-const LOCKS: usize = 1_300;
+const LOCKS: usize = 2_400;
 /// Under this length (metres) a hair is painted on the skin and nothing else: nobody sees it stand.
 const STUBBLE: f32 = 0.005;
 /// And a beard under this one.
 const SHORT: f32 = 0.014;
 /// The points of a lock that its card goes through.
-const THROUGH: [usize; 9] = [0, 1, 2, 4, 6, 8, 10, 12, NODES - 1];
+const THROUGH: [usize; 10] = [0, 1, 2, 4, 7, 10, 13, 16, 20, NODES - 1];
 
 /// Where each of these expressions is among those of the person, with its share.
 fn among(names: &[String], of: &[(&str, f32)]) -> Vec<(usize, f32)> {
@@ -310,7 +328,7 @@ fn lashes(p: &Person) -> Mesh {
             .iter()
             .filter(|s| s.kind == Kind::Lash)
             .enumerate()
-            .filter(|(k, _)| k % 5 < 3)
+            .filter(|(k, s)| k % 5 < if s.towards.y > 0.0 { 4 } else { 2 })
             .map(|(_, s)| s)
         {
             let side = s.towards.cross(s.normal).normalize_or(Vec3::X) * s.wide * 0.5;
@@ -320,18 +338,21 @@ fn lashes(p: &Person) -> Mesh {
             let at =
                 |t: f32| s.root + (s.towards * s.length * (t * 0.85) + curl * 0.42 * t * t) * long;
             let first = m.places.len() as u32;
-            m.places.extend([
-                at(0.0) - side,
-                at(0.0) + side,
-                at(0.5) - side * 0.75,
-                at(0.5) + side * 0.75,
-                at(1.0),
-            ]);
-            m.indices
-                .extend([0, 1, 2, 1, 3, 2, 2, 3, 4].map(|i| first + i));
+            // (Its normals say which way it is wide: one that draws it thinner than a point can be keeps it that wide.)
+            for (k, (t, wide)) in [(0.0, 1.0), (0.4, 0.9), (0.75, 0.6), (1.0, 0.2)]
+                .into_iter()
+                .enumerate()
+            {
+                m.places.extend([at(t) - side * wide, at(t) + side * wide]);
+                let across = side.normalize_or(Vec3::X);
+                m.normals.extend([-across, across]);
+                if k > 0 {
+                    let a = first + 2 * k as u32 - 2;
+                    m.indices.extend([a, a + 1, a + 2, a + 1, a + 3, a + 2]);
+                }
+            }
             let c = s.colour;
-            for _ in 0..5 {
-                m.normals.push(Vec3::Z);
+            for _ in 0..8 {
                 m.uv.push(SOLID);
                 m.colours.push([c.x, c.y, c.z, 1.0]);
                 m.follows.push([0.0, 0.0, 1.0]);
@@ -348,7 +369,7 @@ fn lashes(p: &Person) -> Mesh {
                     .max_by(|a, b| a.length_squared().total_cmp(&b.length_squared()))
                     .unwrap_or_default();
                 if d != Vec3::ZERO {
-                    for i in 0..5 {
+                    for i in 0..8 {
                         to.at.push(first + i);
                         to.places.push(d);
                         to.normals.push(Vec3::ZERO);
@@ -430,36 +451,75 @@ pub fn plant(mesh: &Mesh, maps: &mut Maps, strands: &[Strand], locks: &[Long]) {
     }
 }
 
+/// What hair hides of the sky from a skin that it lies over or stands beside: that part of the light is not there.
+fn under_hair(mesh: &Mesh, maps: &mut Maps, thick: &Thick, skull: Vec3) {
+    let open = crate::rays::each(mesh.places.len(), |i| {
+        thick.open(mesh.places[i], skull, Some(mesh.normals[i]))
+    });
+    let side = maps.sheet.width() as usize;
+    let flat = crate::skin::Flat::laid(
+        &mut mesh.indices.chunks_exact(3).map(|t| {
+            let t = [t[0], t[1], t[2]];
+            (t, t.map(|i| mesh.uv[i as usize]))
+        }),
+        side,
+    );
+    for (i, p) in maps.sheet.pixels_mut().enumerate() {
+        if flat.covered(i) {
+            p.0[0] = (f32::from(p.0[0]) * flat.read(i, &open).clamp(0.0, 1.0)).round() as u8;
+        }
+    }
+}
+
 /// The same person, of few triangles.
-pub(crate) fn lighter(p: &Person) -> (Person, Mesh) {
+pub(crate) fn lighter(p: &Person, form: crate::glb::Form) -> (Person, Mesh) {
+    let small = form == crate::glb::Form::Scene;
+    let aims = if small { SCENE } else { LEAD };
     let mut p = p.clone();
     let names = p.names.clone();
     // (The hair first, while each still knows the triangle it grows on.)
     let lashes = lashes(&p);
+    let sets = if small { Sets::new() } else { standing(&p) };
+    let shade = (!sets.is_empty()).then(|| (thickness(&sets), skull(&p)));
     for (k, (mesh, maps, strands)) in p.skins.iter_mut().enumerate() {
         plant(mesh, maps, strands, &p.locks[k]);
         hollow(maps);
-        maps.normal = halved(&maps.normal);
+        if small {
+            maps.normal = halved(&maps.normal);
+        }
         maps.sheet = matter(&maps.sheet);
+        if let Some((thick, skull)) = &shade {
+            under_hair(mesh, maps, thick, *skull);
+        }
     }
     if let Some(b) = &mut p.body {
         let m = &mut b.skin.2;
-        (m.colour, m.normal, m.sheet) = (halved(&m.colour), halved(&m.normal), matter(&m.sheet));
+        if small {
+            (m.colour, m.normal) = (halved(&m.colour), halved(&m.normal));
+        }
+        m.sheet = matter(&m.sheet);
+        if let Some((thick, skull)) = &shade {
+            under_hair(&b.skin.0, m, thick, *skull);
+        }
     }
-    less(&mut p.skins[0].0, &names, FACE);
-    less(&mut p.skins[1].0, &names, SCALP);
-    less(&mut p.mouth, &names, MOUTH);
+    less(&mut p.skins[0].0, &names, aims.face);
+    less(&mut p.skins[1].0, &names, aims.scalp);
+    less(&mut p.mouth, &names, aims.mouth);
     for (centre, b) in &mut p.eyes {
         *b = eye(*centre, b);
     }
     if let Some(b) = &mut p.body {
-        let old = less(&mut b.skin.0, &names, SKIN);
+        let old = less(&mut b.skin.0, &names, aims.skin);
         b.skin.1 = old.iter().map(|i| b.skin.1[*i]).collect();
         for w in &mut b.worn {
             let old = less(
                 &mut w.mesh,
                 &names,
-                if w.maps.is_some() { CLOTH } else { SHOES },
+                if w.maps.is_some() {
+                    aims.cloth
+                } else {
+                    aims.shoes
+                },
             );
             w.follows = old.iter().map(|i| w.follows[*i]).collect();
         }
@@ -499,9 +559,9 @@ fn under(at: Vec3, m: &Mesh) -> bool {
 }
 
 /// The side of the picture of hair, its columns, each a lock of its own, and the width that they take; past them it is solid, for what is one hair.
-const SHEET: u32 = 512;
+const SHEET: u32 = 1024;
 const COLUMNS: u32 = 5;
-const COLUMN: u32 = 96;
+const COLUMN: u32 = 192;
 /// From this one on, tufts: fewer hairs, each on its own.
 const TUFT: u32 = 3;
 const SOLID: Vec2 = Vec2::new(0.97, 0.5);
@@ -514,7 +574,7 @@ pub(crate) fn sheet() -> RgbaImage {
     for column in 0..COLUMNS as usize {
         let (left, wide) = ((column * COLUMN as usize) as f32, COLUMN as f32);
         let tuft = column as u32 >= TUFT;
-        for k in 0..if tuft { 15 } else { 74 } {
+        for k in 0..if tuft { 15 } else { 66 } {
             // (Those of the middle are many and go to the end; those of the edges are few and stop before.)
             let off = d.both() * d.one().powf(if tuft { 0.1 } else { 0.4 });
             let (from, to) = if tuft {
@@ -523,20 +583,20 @@ pub(crate) fn sheet() -> RgbaImage {
                 (off * 0.45, off * d.within(0.15, 0.5) + 0.06 * d.both())
             };
             let ends = d.within(0.76, 1.0) * (1.0 - 0.2 * off * off);
-            let starts = if tuft { 0.0 } else { 0.07 * d.one() };
+            let starts = if tuft { 0.0 } else { 0.10 * d.one() };
             let (wave, phase, half) = (
                 d.within(0.0, 0.03),
                 d.within(0.0, std::f32::consts::TAU),
                 if tuft {
-                    d.within(1.6, 2.6)
+                    d.within(3.2, 5.2)
                 } else {
-                    d.within(0.7, 1.9)
+                    d.within(0.8, 1.9)
                 },
             );
             let shade = if tuft {
                 d.within(0.6, 1.0)
             } else {
-                d.within(0.3, 1.0) * if k < 30 { 0.6 } else { 1.0 }
+                d.within(0.3, 1.0) * if k < 24 { 0.6 } else { 1.0 }
             };
             for y in 0..side {
                 let t = y as f32 / (side - 1) as f32;
@@ -601,6 +661,286 @@ impl Ribbons {
                 });
             }
             before = Some(now);
+        }
+    }
+}
+
+/// Hairs themselves, for a reader that draws them one by one: `points` each, from the root, as parts of a box, with how much of the sky each point sees; and, of each hair, its colour (by its square root)
+/// and its width (in parts of three tenths of a millimetre). Any first part of them is a fair sample of all: a reader that needs fewer takes the first ones, wider. Each stands for `for_` of them.
+pub(crate) struct Hairs {
+    pub points: usize,
+    pub nodes: Vec<[u16; 4]>,
+    pub colours: Vec<[u8; 4]>,
+    pub low: Vec3,
+    pub size: f32,
+    pub stands_for: f32,
+}
+/// How many hairs a scene has at most, long and short; how many points each has.
+const HAIRS: [(usize, usize); 2] = [(18_000, 20), (24_000, 5)];
+/// How wide a cell is, of the grid that tells how much hair there is (metres).
+const CELL: f32 = 0.006;
+
+/// How much hair there is around a head, cell by cell of a grid: how much of the light it stops, on a metre through it.
+struct Thick {
+    low: Vec3,
+    side: glam::IVec3,
+    much: Vec<f32>,
+}
+impl Thick {
+    fn cell(&self, q: Vec3) -> Option<usize> {
+        let c = ((q - self.low) / CELL).floor();
+        (c.cmpge(Vec3::ZERO).all() && c.cmplt(self.side.as_vec3()).all()).then(|| {
+            let c = c.as_ivec3();
+            (c.x + self.side.x * (c.y + self.side.y * c.z)) as usize
+        })
+    }
+    /// How much of the sky is seen from a place through it, and past a head that is at `skull`.
+    fn open(&self, q: Vec3, skull: Vec3, looks: Option<Vec3>) -> f32 {
+        let out = looks.unwrap_or_else(|| (q - skull).normalize_or(Vec3::Y));
+        let near_head = if looks.is_some() {
+            1.0
+        } else {
+            lisse(0.17, 0.12, q.distance(skull))
+        };
+        let (mut open, mut sum) = (0.0f32, 0.0f32);
+        for i in 0..27 {
+            if i == 13 {
+                continue;
+            }
+            let way = Vec3::new(
+                (i % 3 - 1) as f32,
+                (i / 3 % 3 - 1) as f32,
+                (i / 9 - 1) as f32,
+            )
+            .normalize();
+            let faces = way.dot(out);
+            // (More light comes from above; and a skin sees only what is before it.)
+            let share = (1.0 + 0.75 * way.y) * looks.map_or(1.0, |_| faces.max(0.0));
+            if share <= 0.0 {
+                continue;
+            }
+            sum += share;
+            let mut deep = 0.0f32;
+            for k in 0..14 {
+                if let Some(c) = self.cell(q + way * (CELL * (0.7 + k as f32 * 1.2))) {
+                    deep += self.much[c] * CELL * 1.2;
+                }
+            }
+            open += share * (-deep).exp() * (1.0 - near_head * lisse(0.0, -0.35, faces));
+        }
+        open / sum.max(1e-6)
+    }
+}
+
+/// Some hairs of one length: how many points each has, how many each stands for, their colour and width, and all their points.
+type Sets = Vec<(usize, f32, Vec<(Vec3, f32)>, Vec<Vec3>)>;
+
+fn skull(p: &Person) -> Vec3 {
+    (p.eyes[0].0 + p.eyes[1].0) * 0.5 + Vec3::new(0.0, 0.015, -0.07)
+}
+/// Those that stand off the skin.
+fn standing(p: &Person) -> Sets {
+    let long: Vec<_> = p.locks.iter().flatten().collect();
+    let short: Vec<_> = p
+        .skins
+        .iter()
+        .flat_map(|(_, _, s)| s)
+        .filter(|s| match s.kind {
+            Kind::Head => s.length >= STUBBLE,
+            Kind::Beard => s.length >= SHORT,
+            _ => false,
+        })
+        .collect();
+    let mut d = Dice(p.genes.seed ^ 0x5714);
+    let mut some = |of: usize, most: usize| -> Vec<usize> {
+        let mut all: Vec<usize> = (0..of).collect();
+        for i in 0..of.min(most) {
+            let j = i + (d.one() * (of - i) as f32) as usize;
+            all.swap(i, j.min(of - 1));
+        }
+        all.truncate(most);
+        all
+    };
+    let mut sets = Sets::new();
+    if !long.is_empty() {
+        let (most, points) = HAIRS[0];
+        let kept = some(long.len(), most);
+        let mut at: Vec<Vec3> = kept
+            .iter()
+            .flat_map(|i| {
+                (0..points).map(|k| {
+                    let x = k as f32 / (points - 1) as f32 * (NODES - 1) as f32;
+                    let j = (x as usize).min(NODES - 2);
+                    let l = &long[*i].nodes;
+                    // (Through its points, not from one to the next.)
+                    let [a, b, c, e] =
+                        [j.saturating_sub(1), j, j + 1, (j + 2).min(NODES - 1)].map(|k| l[k]);
+                    let t = x - j as f32;
+                    0.5 * (2.0 * b
+                        + (c - a) * t
+                        + (2.0 * a - 5.0 * b + 4.0 * c - e) * t * t
+                        + (3.0 * b - a - 3.0 * c + e) * t * t * t)
+                })
+            })
+            .collect();
+        over_cloth(p, &mut at, points);
+        let of = kept
+            .iter()
+            .map(|i| (long[*i].colour, long[*i].wide))
+            .collect();
+        sets.push((points, long.len() as f32 / kept.len() as f32, of, at));
+    }
+    if !short.is_empty() {
+        let (most, points) = HAIRS[1];
+        let kept = some(short.len(), most);
+        let at = kept
+            .iter()
+            .flat_map(|i| {
+                let s = short[*i];
+                // (It bends back towards the skin as it goes.)
+                let flat = (s.towards - s.normal * s.towards.dot(s.normal)).normalize_or(s.towards);
+                let mut at = s.root;
+                (0..points).map(move |k| {
+                    let t = k as f32 / (points - 1) as f32;
+                    if k > 0 {
+                        at += s.towards.lerp(flat, 0.62 * t).normalize_or(flat) * s.length
+                            / (points - 1) as f32;
+                    }
+                    at
+                })
+            })
+            .collect();
+        let of = kept
+            .iter()
+            .map(|i| (short[*i].colour, short[*i].wide))
+            .collect();
+        sets.push((points, short.len() as f32 / kept.len() as f32, of, at));
+    }
+    sets
+}
+fn thickness(sets: &Sets) -> Thick {
+    let all = || sets.iter().flat_map(|s| s.3.iter().copied());
+    let low = all().fold(Vec3::MAX, Vec3::min) - 0.001;
+    let high = all().fold(Vec3::MIN, Vec3::max) + 0.001;
+    let side = ((high - low) / CELL).ceil().as_ivec3() + 1;
+    let mut thick = Thick {
+        low,
+        side,
+        much: vec![0.0; (side.x * side.y * side.z) as usize],
+    };
+    for (points, stands, of, at) in sets {
+        for ((_, wide), line) in of.iter().zip(at.chunks_exact(*points)) {
+            for w in line.windows(2) {
+                let long = w[0].distance(w[1]);
+                let parts = (long / (0.6 * CELL)).ceil().max(1.0);
+                for i in 0..parts as usize {
+                    if let Some(c) = thick.cell(w[0].lerp(w[1], (i as f32 + 0.5) / parts)) {
+                        // (Seen from all sides, a thread hides π/4 of its width times its length.)
+                        thick.much[c] += 0.785 * wide * stands * long / parts / CELL.powi(3);
+                    }
+                }
+            }
+        }
+    }
+    thick
+}
+/// Everything that is hair and stands off the skin, one by one.
+pub(crate) fn hairs(p: &Person) -> Vec<Hairs> {
+    let sets = standing(p);
+    if sets.is_empty() {
+        return Vec::new();
+    }
+    let (thick, skull) = (thickness(&sets), skull(p));
+    let (low, size) = (thick.low, thick.side.max_element() as f32 * CELL);
+    sets.iter()
+        .map(|(points, stands_for, of, at)| Hairs {
+            points: *points,
+            nodes: crate::rays::each(at.len(), |i| {
+                let q = at[i];
+                let c = ((q - low) / size * 65535.0).round();
+                [
+                    c.x as u16,
+                    c.y as u16,
+                    c.z as u16,
+                    (thick.open(q, skull, None) * 65535.0).round() as u16,
+                ]
+            }),
+            colours: of
+                .iter()
+                .map(|(c, wide)| {
+                    [c.x.sqrt(), c.y.sqrt(), c.z.sqrt(), wide / 0.0003]
+                        .map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8)
+                })
+                .collect(),
+            low,
+            size,
+            stands_for: *stands_for,
+        })
+        .collect()
+}
+/// Hair lies on what is worn and on the skin beside it, not in them; and where it meets them it bends, it does not break.
+fn over_cloth(p: &Person, at: &mut [Vec3], points: usize) {
+    const SIDE: f32 = 0.02;
+    let of = |q: Vec3| (q / SIDE).floor().as_ivec3();
+    let mut under: HashMap<glam::IVec3, Vec<(Vec3, Vec3)>> = HashMap::new();
+    for m in p
+        .body
+        .iter()
+        .flat_map(|b| b.worn.iter().map(|w| &w.mesh).chain([&b.skin.0]))
+    {
+        for (q, n) in m.places.iter().zip(&m.normals) {
+            if q.y > -0.75 && q.x.abs() < 0.30 {
+                under.entry(of(*q)).or_default().push((*q, *n));
+            }
+        }
+    }
+    if under.is_empty() {
+        return;
+    }
+    let lifted = |at: &[Vec3]| -> Vec<Vec3> {
+        crate::rays::each(at.len(), |i| {
+            if i % points < 2 {
+                return Vec3::ZERO;
+            }
+            let q = at[i];
+            let c = of(q);
+            let mut best = (f32::MAX, Vec3::ZERO);
+            for k in 0..27 {
+                for (p, n) in under
+                    .get(&(c + glam::IVec3::new(k % 3 - 1, k / 3 % 3 - 1, k / 9 - 1)))
+                    .into_iter()
+                    .flatten()
+                {
+                    let d = p.distance_squared(q);
+                    if d < best.0 {
+                        best = (d, *n * (0.0022 - (q - *p).dot(*n)).clamp(0.0, 0.03));
+                    }
+                }
+            }
+            best.1
+        })
+    };
+    for turn in 0..3 {
+        // (What comes before a place where it is lifted, and after it, is lifted too.)
+        let off = lifted(at);
+        for (line, off) in at.chunks_exact_mut(points).zip(off.chunks_exact(points)) {
+            for k in 2..points {
+                let beside = off[k - 1].lerp(off[(k + 1).min(points - 1)], 0.5);
+                line[k] += if beside.length_squared() > off[k].length_squared() {
+                    off[k].lerp(beside, 0.6)
+                } else {
+                    off[k]
+                };
+            }
+            if turn == 2 {
+                continue;
+            }
+            let was: Vec<Vec3> = line.to_vec();
+            for k in 2..points - 1 {
+                let (a, b) = (was[k] - was[k - 1], was[k + 1] - was[k]);
+                let sharp = lisse(0.9, 0.2, a.normalize_or_zero().dot(b.normalize_or_zero()));
+                line[k] = was[k].lerp((was[k - 1] + was[k + 1]) * 0.5, 0.8 * sharp);
+            }
         }
     }
 }
@@ -680,7 +1020,7 @@ pub(crate) fn ribbons(p: &Person) -> Ribbons {
         }
         // (One that goes into a collar is cut there: it has no tips.)
         let until = if line.len() < THROUGH.len() { 0.9 } else { 1.0 };
-        r.card(&line, 0.0065, i as u32 % TUFT, until);
+        r.card(&line, 0.0052, i as u32 % TUFT, until);
     }
     r
 }
