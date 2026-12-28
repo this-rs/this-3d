@@ -47,8 +47,8 @@ check one against the other.
 - **A cave is a field.** The plan is spread then cut: corners round, a corridor keeps its width, two cells that only touch by a corner stay apart. To that distance come a
   vault, bumps, beds, broken blocks, columns, scree at the foot of the walls. Its surface is taken at 50 cm for physics, and at 24 to 30 cm for the picture, where a finer
   relief is added that never comes in front of what is bumped into. The surface is closed, floor included. Sums, products, quotients and roots only.
-- **Halls are masonry.** `mason` knows three gestures. `course` covers any surface it is told with stones cut one by one: four corners at the bottom of the joint, shared with
-  the neighbours, and a face with worn edges, chipped here and there. `follow` pushes a profile along a line, stone by stone: ribs, voussoirs, string courses, steps hollowed by
+- **Halls are masonry.** `mason` knows three gestures. `course` and `lay` cover any surface they are told with stones cut one by one: an outline at the bottom of the
+  joint, whose every point is shared with the neighbours (the stones of a surface are all decided before the first is laid), and a face with worn edges, chipped here and there. `follow` pushes a profile along a line, stone by stone: ribs, voussoirs, string courses, steps hollowed by
   feet. `turn` raises pillars and capitals. Each stone exists a second time without its edges, for afar and for shadows.
 - **What is told and not drawn.** `dress::Dressing` holds parts, the spots where each is repeated, lamps with the room they burn in, beams of daylight, lakes, and what
   daylight would make grow (`greens`). A stand says from how far it is seen, and whether it goes away when the place is looked at from above (`Seen`). A matter names a surface

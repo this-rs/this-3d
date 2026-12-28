@@ -337,13 +337,14 @@ impl Site<'_> {
                 holes.sort_by(f32::total_cmp);
                 for c in holes {
                     let right = [(c - l0).max(left[0]), (c - l1).max(left[1])];
-                    joints.extend(m.course(&face, [h0, h1], left, right, &nu, &before));
+                    joints.extend(m.course([h0, h1], left, right, &nu, &before));
                     left = [(c + l0).min(d0), (c + l1).min(d1)];
                 }
-                joints.extend(m.course(&face, [h0, h1], left, [d0, d1], &nu, &before));
+                joints.extend(m.course([h0, h1], left, [d0, d1], &nu, &before));
             }
             before = joints;
         }
+        m.lay(&face);
         m.up_high = false;
     }
     /// A paved floor: its limits along this axis, then across.
@@ -351,15 +352,9 @@ impl Site<'_> {
         let face = move |l: f32, t: f32| (spot_at(axis, l, y, t), Vec3::Y);
         let mut before = Vec::new();
         for w in beds(&mut m.a, t0, t1, &[], 0.66).windows(2) {
-            before = m.course(
-                &face,
-                [w[0], w[1]],
-                [start; 2],
-                [a; 2],
-                &self.w.flag,
-                &before,
-            );
+            before = m.course([w[0], w[1]], [start; 2], [a; 2], &self.w.flag, &before);
         }
+        m.lay(&face);
     }
     /// The vault of a room: its webs in courses, its ribs, its transverse arches, its bosses.
     fn vault(&self, m: &mut Mason, s: &Room, slender: f32, oculus: bool) {
@@ -408,9 +403,9 @@ impl Site<'_> {
                                 } else {
                                     ([p[1], q[1]], [p[0], q[0]])
                                 };
-                                before =
-                                    m.course(&face, [w[0], w[1]], g, d, &self.w.vault, &before);
+                                before = m.course([w[0], w[1]], g, d, &self.w.vault, &before);
                             }
+                            m.lay(&face);
                         }
                     }
                 }
@@ -470,7 +465,14 @@ impl Site<'_> {
                         self.w.dressed,
                     );
                     let r = SHAFT.0 - 0.21;
+                    // (All around, one comes back to the very point where one began.)
+                    let cutting = Cutting {
+                        turns: TAU * r / 48.0,
+                        ..self.w.vault
+                    };
+                    let round = 48.0 * cutting.turns;
                     let face = |a: f32, h: f32| {
+                        let a = if a >= round { 0.0 } else { a };
                         (
                             around(r, a / r, y + h),
                             Vec3::new(-(a / r).cos(), 0.0, -(a / r).sin()),
@@ -478,15 +480,9 @@ impl Site<'_> {
                     };
                     let mut before = Vec::new();
                     for w in beds(&mut m.a, 0.3, SHAFT.1, &[], 0.3).windows(2) {
-                        before = m.course(
-                            &face,
-                            [w[0], w[1]],
-                            [0.0; 2],
-                            [TAU * r; 2],
-                            &self.w.vault,
-                            &before,
-                        );
+                        before = m.course([w[0], w[1]], [0.0; 2], [round; 2], &cutting, &before);
                     }
+                    m.lay(&face);
                 } else if !s.crossing() {
                     m.turn(
                         Vec3::new(c[0], high + s.rise, c[1]),
@@ -1073,7 +1069,6 @@ impl Site<'_> {
             for w in lines.windows(2) {
                 if let (Some(p), Some(q)) = (bound(w[0] + 1e-3), bound(w[1] - 1e-3)) {
                     before = m.course(
-                        &face,
                         [w[0], w[1]],
                         [p[0], q[0]],
                         [p[1], q[1]],
@@ -1082,6 +1077,7 @@ impl Site<'_> {
                     );
                 }
             }
+            m.lay(&face);
         }
         // The vault, the string course where it springs, its arches.
         let curve = Curve::new(Corridor::arch());
@@ -1104,15 +1100,9 @@ impl Site<'_> {
                 let mut before = Vec::new();
                 for w in courses.windows(2) {
                     m.up_high = w[0] > cut - 0.01;
-                    before = m.course(
-                        &face,
-                        [w[0], w[1]],
-                        [t[0]; 2],
-                        [t[1]; 2],
-                        &self.w.vault,
-                        &before,
-                    );
+                    before = m.course([w[0], w[1]], [t[0]; 2], [t[1]; 2], &self.w.vault, &before);
                 }
+                m.lay(&face);
                 m.up_high = false;
                 let l = Line::new([t[0], (t[0] + t[1]) / 2.0, t[1]].map(|l| {
                     (
@@ -1189,19 +1179,14 @@ impl Site<'_> {
                     let (l0, l1) = (l(w[0]), l(w[1]));
                     if w[0] < GATE.1 + 0.1 {
                         let v = GATE.0 + 0.35;
-                        m.course(&face, [w[0], w[1]], [-l0, -l1], [-v; 2], &self.w.wall, &[]);
-                        m.course(&face, [w[0], w[1]], [v; 2], [l0, l1], &self.w.wall, &[]);
+                        m.course([w[0], w[1]], [-l0, -l1], [-v; 2], &self.w.wall, &[]);
+                        m.course([w[0], w[1]], [v; 2], [l0, l1], &self.w.wall, &[]);
                     } else {
-                        before = m.course(
-                            &face,
-                            [w[0], w[1]],
-                            [-l0, -l1],
-                            [l0, l1],
-                            &self.w.wall,
-                            &before,
-                        );
+                        before =
+                            m.course([w[0], w[1]], [-l0, -l1], [l0, l1], &self.w.wall, &before);
                     }
                 }
+                m.lay(&face);
                 m.up_high = false;
             }
         }
@@ -1386,6 +1371,7 @@ fn one(b: &Halls, avoid: &[[f32; 2]], h: &mut Dressing) {
             edge: 0.02,
             bump: 0.007,
             tone: Vec3::ONE,
+            turns: 0.0,
         },
         vault: Cutting {
             long: [0.42, 0.86],
@@ -1393,6 +1379,7 @@ fn one(b: &Halls, avoid: &[[f32; 2]], h: &mut Dressing) {
             edge: 0.016,
             bump: 0.004,
             tone: Vec3::ONE.lerp(t.dressed, 0.4) * 0.96,
+            turns: 0.0,
         },
         flag: Cutting {
             long: [0.62, 1.35],
@@ -1400,6 +1387,7 @@ fn one(b: &Halls, avoid: &[[f32; 2]], h: &mut Dressing) {
             edge: 0.018,
             bump: 0.003,
             tone: t.floor,
+            turns: 0.0,
         },
         dressed: t.dressed,
     };
@@ -2263,11 +2251,10 @@ mod tests {
                     .filter(|d| !hit(*o, *d, &all))
                     .collect::<Vec<_>>()
             });
-            // (From afar a chord stands for a curve: a slit that no pixel holds, eleven metres away, is let go.)
             let void: Vec<String> = eyes
                 .iter()
                 .zip(&seen)
-                .filter(|(_, l)| l.len() > if far { 1 } else { 0 })
+                .filter(|(_, l)| !l.is_empty())
                 .map(|(o, l)| format!("{o}: {} ways, such as {}", l.len(), l[0]))
                 .collect();
             assert!(

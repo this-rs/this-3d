@@ -29637,6 +29637,27 @@
    "fails": [
     "no_void_shows_between_the_stones"
    ]
+  },
+  {
+   "id": "joints-cut-by-one-course-alone",
+   "issue": 432,
+   "why": "The edge between two courses is cut by the joints of one alone: where the sheet turns, the other goes straight across, and up to 11 cm open between their stones.",
+   "file": "crates/places/src/mason.rs",
+   "find": "l.extend(&cuts[&b.to_bits()]);",
+   "replace": "let _ = &cuts;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-places",
+    "--lib"
+   ],
+   "fails": [
+    "stones_that_touch_share_their_edges"
+   ]
   }
  ]
 }
