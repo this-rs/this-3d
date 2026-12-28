@@ -1,0 +1,46 @@
+// Exercise the packaged player without requiring a hardware GPU. This is
+// an interaction check, not a frame-rate benchmark.
+import assert from 'node:assert/strict';
+import {chromium} from 'playwright-core';
+import {engines} from '../../scripts/support/engines.mjs';
+import {buildDescent} from './offline.mjs';
+
+const html=buildDescent(),errors=[];
+const browser=await chromium.launch({executablePath:engines().blink?.browser,headless:true,
+  args:['--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-dev-shm-usage']});
+try {
+  for(const [address,type] of [
+    ['?heure=12&jour=80&meteo=96360#sentier','Pluie'],
+    ['?heure=12.8&jour=355&meteo=1500#sol=-49,-20.5','Neige'],
+    ['?meteo=not-a-number#sentier',null],
+  ]){
+    const page=await browser.newPage({offline:true,viewport:{width:720,height:405}});
+    page.setDefaultTimeout(120000);
+    page.on('pageerror',err=>errors.push(err.message));
+    page.on('console',message=>{if(message.type()==='error')errors.push(message.text());});
+    await page.route('http://127.0.0.1/nadir.html*',route=>route.fulfill({body:html,contentType:'text/html'}));
+    await page.goto('http://127.0.0.1/nadir.html'+address);
+    await page.waitForFunction(()=>document.querySelector('#status').hidden);
+    await page.selectOption('#weather-rate','0');
+    // Freezing integrates up to the input event. Let the final weather
+    // sample reach the HUD before checking that it stays put.
+    const present=()=>page.evaluate(()=>new Promise(resolve=>
+      requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+    await present();
+    const label=page.locator('#precipitation');
+    assert.equal(await label.isVisible(),!!type);
+    if(type){
+      const value=await label.textContent();
+      assert.ok(value.startsWith(type+' · ')&&value.endsWith(' mm/h'),value);
+      const box=await label.boundingBox();
+      assert.ok(box.x>=0&&box.x+box.width<=720&&box.y+box.height<=405);
+      await present();
+      assert.equal(await label.textContent(),value);
+      console.log(address,value);
+    }
+    await page.close();
+  }
+  assert.deepEqual(errors,[]);
+}finally{
+  await browser.close();
+}

@@ -19,6 +19,17 @@ test('flat snow follows the solar snowline and polar cap but excludes submerged 
   }
 });
 
+test('the warm rain belt raises the snowline smoothly in fluvial uplands',()=>{
+  const warm=worldFrame(4,151),glacier=worldFrame(-49,155);
+  equal(flatSnow(warm,1800),0);
+  equal(flatSnow(glacier,1800),1);
+  equal(flatSnow(warm,3000),1);
+  for(const height of [1200,1700,2200]){
+    const east=flatSnow(worldFrame(4,180),height),west=flatSnow(worldFrame(4,-180),height);
+    ok(Math.abs(east-west)<1e-10);
+  }
+});
+
 const residual=t=>Math.abs(t-Math.round(t));
 test('snow and regional charts stay anchored when the tangent frame moves, including across the date line',()=>{
   for(const [lat,lon] of sites){

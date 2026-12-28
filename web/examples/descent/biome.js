@@ -37,11 +37,19 @@ export function snowChart({basis}) {
   };
 }
 
+// The warm belt is widest where the geographic tropics intersect the
+// planet's tilted ice equator. This is a long-term climatic offset in
+// metres, shared by contacts, the freezing level and both renderers.
+export function snowlineLift(x,y,z){
+  const axial=x*pole[0]+y*pole[1]+z*pole[2];
+  return 1560*(1-smooth(Math.abs(z)/.58))*(1-smooth(Math.abs(axial)/.29));
+}
+
 // Approximate the mean cover for ground contacts on level snow, using
 // the scene's default solar elevation and no local wind shelter.
 export function flatSnow({basis},height) {
   const polar=smooth((dot(basis.slice(3,6),pole)-.63)/.26)*smooth(height/2);
-  return Math.max(polar,smooth((height-740)/268));
+  return Math.max(polar,smooth((height-740-snowlineLift(basis[3],basis[4],basis[5]))/268));
 }
 
 // The rear chart needs a different offset to break the mirror symmetry.
@@ -113,11 +121,19 @@ float bareCover(float altitude,float wet){
 const vec3 snowAxis=normalize(vec3(.32,.33,-1.));
 // Same polar transition and shoreline exclusion as flatSnow. The cap
 // is independent of the grass/rock blend and the mesh specialisation.
+float snowlineLift(vec3 geographic){
+  return 1560.*(1.-smoothstep(0.,.58,abs(geographic.z)))*
+               (1.-smoothstep(0.,.29,abs(dot(geographic,snowAxis))));
+}
 float polarSnow(vec3 geographic,float altitude){
   return smoothstep(.63,.89,dot(geographic,snowAxis))*smoothstep(0.,2.,altitude);
 }
 float snowLedge(float slope,float pitch,float shelter,float lee){
-  return smoothstep(.48,.82,.86*slope+.14*pitch+.18*shelter+.07*lee);
+  // A wind-scoured spur can lose its cover well before a sheltered
+  // couloir at the same grade. Keep flats and cliffs unambiguous.
+  float grade=.86*slope+.14*pitch;
+  float transport=(.33*shelter+.135*lee)*(1.-smoothstep(.88,1.,grade));
+  return smoothstep(.55,.925,grade+transport);
 }
 float snowCover(vec3 geographic,vec3 face,vec3 light,float altitude,float span,
                 float pitch,float shelter,float grain){
@@ -126,7 +142,7 @@ float snowCover(vec3 geographic,vec3 face,vec3 light,float altitude,float span,
   // against the same planet-fixed wind for the walking and orbital views.
   float lee=dot(face,cross(snowAxis,geographic));
   float solar=max(0.,dot(face,light));
-  float deposits=altitude+315.*shelter+329.*(slope-.54)-142.*solar+155.*lee;
+  float deposits=altitude-snowlineLift(geographic)+315.*shelter+329.*(slope-.54)-142.*solar+155.*lee;
   float ledge=snowLedge(slope,pitch,shelter,lee);
   float polar=polarSnow(geographic,altitude);
   return max(polar,snowBand(deposits+95.*(grain-.5),span))*ledge;
@@ -158,7 +174,7 @@ vec4 orbitalBiome(vec3 geographic,vec3 up,vec3 n,float altitude,vec3 light,
   vec3 base=mix(heath,mineral,rock)*(.47+.54*detail.a+.28*valleys.b+.26*mass.a);
   // At this footprint broad folds and valleys replace the unresolved
   // individual fissures. Keep the same aspect, snowline and ledge test.
-  float shelter=.38*(mass.a-.5)+.28*(valleys.b-.5);
+  float shelter=.38*(mass.a-.5)+.28*(valleys.b-.5)+.19*(cuts.a-cuts.b);
   // One projected pixel can contain both a ridge and its gullies.
   // Widen the integrated elevation band smoothly as these become
   // unresolved. Use the same filtered folds as the exposed ground.
@@ -168,6 +184,10 @@ vec4 orbitalBiome(vec3 geographic,vec3 up,vec3 n,float altitude,vec3 light,
   float drift=unresolved*(1.-smoothstep(3800.,12000.,width))*ridges;
   float snow=snowCover(geographic,planetBasis*n,light,altitude+756.*drift,span,
                        slope,shelter,detail.b);
-  return vec4(mix(base,snowAlbedo,snow),snow);
+  // Resolve the cold side of large snow gullies even on a continuous
+  // cap. The same filtered folds set the snow line and the lee pocket.
+  float hollow=smoothstep(.04,.44,-ridges)*(1.-smoothstep(2300.,9400.,width));
+  vec3 ice=snowAlbedo-vec3(.136,.117,.086)*hollow;
+  return vec4(mix(base,ice,snow),snow);
 }
 `;

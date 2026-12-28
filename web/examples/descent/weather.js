@@ -90,6 +90,15 @@ export function atmosphere(){
   let time;
   return {
     uniforms:{transport:{value:transport},mixing:{value:mixing},shear:{value:shear}},
+    // Velocity of the transported pressure field at a unit planetary
+    // direction, in m/s at sea level. Differentiate the inverse drift:
+    // the east rotation axis is itself tilted by the south rotation.
+    windAt(x,y,z){
+      const east=14+(1950/970)*Math.cos(time/970);
+      const south=(3550/810)*Math.cos(time/810)+(620/241)*Math.cos(time/241);
+      const wy=-east*drift.elements[5],wz=-east*drift.elements[8];
+      return [wy*z-wz*y,wz*x-south*z,south*y-wy*x];
+    },
     update(seconds,basis){
       const changed=time!==seconds;
       if(changed){
@@ -155,14 +164,22 @@ vec4 synoptic(vec3 p,float width,out float uplift,out float inflow){
 vec3 cloudProfile(float moisture,vec4 cell,vec4 vapour){
   moisture+=.58*cell.r+.18*vapour.g;
   float base=4780.+1860.*cell.g+1310.*vapour.a;
-  float depth=1300.+4460.*smoothstep(.30,.87,moisture+.34*cell.a+.31*vapour.b);
+  // Saturated columns still have separate rising heads and sinking
+  // shoulders. Use the transported updraft to shape the cap, before
+  // sampling any of the optical octaves. Bound its depth at 5760 m.
+  float growth=.66+.34*smoothstep(-.32,.32,cell.b+vapour.r);
+  float depth=1300.+4460.*growth*smoothstep(.30,.87,moisture+.34*cell.a+.31*vapour.b);
   return vec3(moisture,base,min(depth,cloudCeiling-base));
 }
 float cellWeight(float width){
-  return exp2(-width*width/960e6)*(1.-smoothstep(19000.,38000.,width));
+  // Keep the complete parcel through the descent. Begin integrating
+  // out humidity only after the footprint reaches convective scales.
+  float x=max(0.,width-3400.);
+  return exp2(-x*x/880e6)*(1.-smoothstep(19000.,38000.,width));
 }
 float vapourWeight(float width){
-  return exp2(-width*width/24e6)*(1.-smoothstep(10500.,15500.,width));
+  float x=max(0.,width-1600.);
+  return exp2(-x*x/24e6)*(1.-smoothstep(10500.,15500.,width));
 }
 vec4 cloudBank(vec3 p,float width,float height,out vec3 bend){
   float uplift,inflow;
@@ -187,13 +204,14 @@ vec4 cloudBank(vec3 p,float width,float height,out vec3 bend){
   // Dry tongues penetrate a saturated deck on the convective scale.
   // Integrate them out along with their parent cells at orbital range.
   float entrained=.23*dense*smoothstep(.025,.35,cell.b+.58*cell.a);
+  float supply=system.w+inflow-entrained;
   system.w+=resolved*(inflow-entrained);
   vec4 vapour=vec4(0.);
   float lift=0.;
   if(width<15500.){
     float weight=vapourWeight(width);
     // UNORM vapour channels lie in [-.5,.5]. The top is monotone in
-    // a, g and b even after clipping to the ceiling. At the opposite
+    // all channels even after clipping to the ceiling. At the opposite
     // extreme the base is 1310*weight lower. Allow a metre for rounding.
     vec3 upper=cloudProfile(system.w,filtered,vec4(.5*weight));
     if(height<upper.y-1310.*weight-1. || height>upper.y+upper.z+1.)
@@ -211,7 +229,7 @@ vec4 cloudBank(vec3 p,float width,float height,out vec3 bend){
     vapour=textureLod(weather,u/vec3(53700.,69440.,39100.),0.)-.5;
     // Keep the 3D displacement in the unfiltered cloud frame. Only
     // the optical profile below changes with the angular footprint.
-    vec3 raw=cloudProfile(system.w,cell,vapour);
+    vec3 raw=cloudProfile(supply,cell,vapour);
     // Develop the cap over its foot. A whole bank displaced by a
     // fixed horizontal vector per kilometre looked combed from above.
     lift=700.+430.*((height-raw.y)/raw.z-.5)+2050.*(cell.b+.42*vapour.r);
@@ -316,7 +334,7 @@ vec3 cloudSun(float mu,float height){
 }
 
 float cloudEnvelope(float h){
-  return smoothstep(0.,.24,h)*(1.-smoothstep(.33,1.,h));
+  return smoothstep(0.,.24,h)*(1.-smoothstep(.44,1.,h));
 }
 
 // Integrate a segment of the weather shell. All path lengths are in
@@ -437,15 +455,17 @@ vec4 cloudMarch(vec3 ray,vec3 start,float entry,float span,float limit,bool down
     vec3 uvw=vec3(0.);
     float mass=cloudMean,detail=cloudMean,edge=cloudMean;
     if(largeLod<lastCloudLod){
-      // Resolve a deeper core along the local planetary vertical.
-      // Centre the stretch around the same 6.2 km weather surface.
-      vec3 lifted=position-p*((height-6200.)*(.44/cloudR))+bend+vec3(.94,-.33,.27)*bank.a
+      // The horizontal warp shortens eddies across a front. Increase
+      // the vertical frequency as well to avoid stretched streaks.
+      vec3 lifted=position-p*((height-6200.)*(.12/cloudR))+bend+vec3(.94,-.33,.27)*bank.a
                        +shear*((height-6200.)/3200.);
       uvw=flow*lifted/vec3(18670.,13710.,16190.);
       mass=cloudOpticalNoise(uvw,largeLod);
     }
-    float bulk=bank.r-.547+.53*mass+.24*(profile-.69);
-    if(bulk<-.269)continue;
+    float bulk=bank.r-.5298+.29*mass+.24*(profile-.69);
+    // The last fine octave vanishes by 3445 m. Above this width
+    // both fine contributions are constant, .245 * cloudMean.
+    if(bulk<-.207)continue;
     if(largeLod<lastCloudLod){
       float fineLod=max(0.,log2(footprint/64.));
       if(fineLod<lastCloudLod){
@@ -458,10 +478,10 @@ vec4 cloudMarch(vec3 ray,vec3 start,float entry,float span,float limit,bool down
         }
       }
     }
-    // Broaden the condensation transition as unresolved eddies vanish.
-    // Compensate for lost variance in both humidity and optical noise.
-    float sigma=.154*smoothstep(.35,5.,largeLod);
-    float density=smoothstep(-.037-sigma,.117+sigma,bulk+.302*detail+.131*edge)*profile;
+    // Preserve the mean of the optical octaves. Only add the wider
+    // humidity distribution once the physical cells lose resolution.
+    float sigma=.037*smoothstep(.35,5.,largeLod)+.117*smoothstep(2100.,18900.,footprint);
+    float density=smoothstep(-.037-sigma,.117+sigma,bulk+.169*detail+.076*edge)*profile;
     if(density<minDensity)continue;
     float light=largeLod<lastCloudLod?cloudOpticalNoise(uvw+toSun,largeLod):cloudMean;
     // Use the physical vertical here, not the wind-advected coordinates.
@@ -471,14 +491,14 @@ vec4 cloudMarch(vec3 ray,vec3 start,float entry,float span,float limit,bool down
     // a trapezoid, then approximate a tapering cap beyond it. Its fine
     // octaves enter at their mean. Limit the slab at grazing angles.
     float shoulder=cloudEnvelope(h+690.*mu/bank.z);
-    float sunBulk=bank.r-.547+.53*light+.433*cloudMean+.24*(shoulder-.69);
+    float sunBulk=bank.r-.5298+.29*light+.245*cloudMean+.24*(shoulder-.69);
     float sunDensity=shoulder*smoothstep(-.037-sigma,.117+sigma,sunBulk);
     float path=(1.-h)*bank.z/max(.22,mu);
     float column=.5*min(690.,path)*(density+sunDensity)+.58*max(0.,path-690.)*sunDensity;
     float beam=exp(-extinctionCloud*column);
     // The diffuse sky fades through twilight even after the disc sets.
     float sky=smoothstep(-.16,.22,mu);
-    float fill=sat(.065+.30*h+.28*detail+.19*edge-.22*density);
+    float fill=sat(.065+.30*h+.48*detail+.30*edge-.22*density);
     vec3 cloud=mix(vec3(.003,.006,.014),vec3(.074,.112,.174)+fill,sky);
     cloud+=solar*vec3(.65,.75,.86)*beam*sat(.52+1.86*(mass-light));
     float distanceEye=max(0.,baseAir+along);

@@ -83,6 +83,7 @@ void main() {
   vec3 c=vec3(0.);
   if(clearance<130000.){
     c=clouds.rgb+clouds.a*daySky(ray);
+    c=mix(c,.65*dayHorizon(ray),showerPath(ray,3200.));
     if(h>=0.)c=dayDisplay(c);
   }
   if(clearance>7000.) {
@@ -390,7 +391,7 @@ vec3 shore(vec3 n,vec2 p,vec3 eye) {
   // Tree shadows attenuate direct sunlight. Skylight still reaches the
   // forest floor through gaps between the crowns.
   vec3 geographic=planetBasis*normalize(site+vec3(0.,R,0.));
-  float snowBelt=max(smoothstep(740.,1008.,h),polarSnow(geographic,h));
+  float snowBelt=max(smoothstep(740.,1008.,h-snowlineLift(geographic)),polarSnow(geographic,h));
   light.rgb=reliefLight(light.rgb,dot(n,sun),sun.y,snowBelt);
   light.rgb=groundVisibility(light.rgb,canopy*canopy,.64+.36*canopy);
   // Match the original selection of each material. A polar soil pixel
@@ -720,6 +721,7 @@ void main(){
       c+=dayBeam*grazing*thickness*(visible/3.);
     }
     c=mix(haze,c,dayTransmission(path));
+    c=mix(c,.65*haze,showerPath(ray,d));
     c=layer.rgb+layer.a*c;
     #ifndef MIRROR
       c=dayDisplay(c);

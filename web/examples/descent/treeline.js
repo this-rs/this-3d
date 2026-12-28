@@ -285,6 +285,7 @@ export function createTreeline(data,atlas,sun,light,forest,baked){
   const material=new THREE.ShaderMaterial({
     transparent:true,depthWrite:false,
     uniforms:{atlas:{value:silhouettes},sun:{value:sun},mapLight:{value:light.map},axis:{value:light.axis},dayExposure:{value:1},fade,
+      showers:light.showers??{value:new Float32Array(9)},showerStrength:light.showerStrength??{value:0},
       transfer:{value:local?.range??new THREE.Vector2()}},
     vertexShader:daylightAirGLSL+landscapeAirGLSL+`
       attribute vec4 root,form;
@@ -293,6 +294,7 @@ export function createTreeline(data,atlas,sun,light,forest,baked){
       uniform vec2 transfer;
       varying float opacity;
       varying vec3 coord,colour;
+      varying vec4 veil;
       void main(){
         vec3 delta=root.xyz-cameraPosition;
         // The reflection pass intentionally omits the detailed forest.
@@ -322,7 +324,9 @@ export function createTreeline(data,atlas,sun,light,forest,baked){
         float through=visibility.r*back*back*y*(.025+.055*leaf);
         vec3 crown=rho*(ambient*(.49+.69*y)+dayBeam*(direct+vec3(1.,.86,.24)*through));
         float path=landscapePath(length(delta),cameraPosition.y,root.y);
-        colour=mix(dayHorizon(normalize(delta)),crown,dayTransmission(path));
+        vec3 ray=normalize(delta),haze=dayHorizon(ray);
+        colour=mix(haze,crown,dayTransmission(path));
+        veil=vec4(.65*haze,showerPath(ray,length(delta)));
         // Match the rounded promoted tag before selecting the habit.
         // A fixed flank per stem avoids popping when the camera turns.
         float tag=form.z-.5+2.*form.w;
@@ -337,11 +341,12 @@ export function createTreeline(data,atlas,sun,light,forest,baked){
       uniform float fade;
       varying float opacity;
       varying vec3 coord,colour;
+      varying vec4 veil;
       void main(){
         float cover=texture(atlas,coord,-.74).r;
         float edge=max(abs(coord.x-.5),abs(coord.y-.5));
         float a=(1.-smoothstep(.38,.5,edge))*smoothstep(.039,.44,cover);
-        vec3 c=colour*(.72+.62*cover);
+        vec3 c=mix(colour*(.72+.62*cover),veil.rgb,veil.a);
         gl_FragColor=vec4(cameraPosition.y<0.?c:dayDisplay(c),fade*a*opacity);
       }`,
   });

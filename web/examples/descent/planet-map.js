@@ -1,4 +1,5 @@
 import {CubeTexture,DataTexture,LinearFilter,LinearMipmapLinearFilter} from 'three';
+import {snowlineLift} from './biome.js';
 import {globalHeight} from './world.js';
 import {smooth} from '../../presentation/planet-rings.js';
 
@@ -33,7 +34,7 @@ export function bakePlanetFaces(size=faceSize) {
       bytes[k]=code>>>8;
       bytes[k+1]=code&255;
       bytes[k+2]=Math.round(255*smooth((h+90)/180));
-      bytes[k+3]=Math.round(255*smooth((h-840)/268));
+      bytes[k+3]=Math.round(255*smooth((h-840-snowlineLift(x,y,z))/268));
     }
     faces.push(bytes);
   }

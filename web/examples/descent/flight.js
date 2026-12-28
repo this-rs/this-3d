@@ -13,6 +13,8 @@ import {createTracks} from './tracks.js';
 import {createFootLoads} from './foot-loads.js';
 import {snowChart,flatSnow} from './biome.js';
 import {createHabitat} from './habitat.js';
+import {createCloudColumns} from './software-clouds.js';
+import {precipitationChart,rainImpacts} from './precipitation.js';
 import {createSnowfall} from './snowfall.js';
 import {createTread} from './tread.js';
 import {grid,radius,route,flightClearance,fov,eyeHeight,selectTerrain} from './site.js';
@@ -441,7 +443,7 @@ export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,on
   const [initial,materials]=await Promise.all([terrain,images]);
   if(context.isContextLost())await recover('chargement du relief et des textures');
   renderer.info.autoReset=false;
-  const shared={renderer,context,stencil,recover,orbitalStart,...materials,cloudDensity,weather,library:{},refs:0,
+  const shared={renderer,context,stencil,recover,orbitalStart,...materials,cloudDensity,weather,columns:createCloudColumns({weather,cloudDensity}),library:{},refs:0,
     wardrobe:[],programs:new Map(),uploaded:new WeakMap()};
   if(initial?.foliar)foliageAtlas(shared.library,initial.foliar);
   if(initial?.planetFaces)shared.planetMap=restorePlanetMap(initial.planetFaces);
@@ -517,7 +519,9 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   const hiker=origin.home?createHiker({...trailPose,height:rootHeight,sun,light,baked:prepared?.hiker}):null;
   if(hiker)grove.placeHiker(hiker.mesh);
   await yieldFrame();
-  const treeline=createTreeline(data,forest.atlas,sun,{map:light.uniforms.lightMap.value,axis:light.uniforms.axis.value},forest,prepared?.trees);
+  const front=precipitationChart(shared.columns,origin.basis);
+  const showers={value:front.showers},showerStrength={value:0};
+  const treeline=createTreeline(data,forest.atlas,sun,{map:light.uniforms.lightMap.value,axis:light.uniforms.axis.value,showers,showerStrength},forest,prepared?.trees);
   const canopies=packCanopies(forest.shadow,treeline.shadow),transmission=createTransmission();
   const path=groundLayers(trail,shared.powder,canopies,forest.aerial);
   forest.aerial=undefined; // The array texture now owns the restoration copy.
@@ -547,6 +551,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   const attitude=new THREE.Quaternion(),rotation=new THREE.Matrix4(),localAxes=new THREE.Matrix3();
   const air=atmosphere();
   const uniforms={
+    showers,showerStrength,rainFilm:{value:0},
     treadChart:{value:new THREE.Vector3()},
     ...depositChart(origin),...snowChart(origin),...tracks.uniforms,cloudPixelAngle:{value:0},...air.uniforms,
     cloudPass:{value:cloudPass.texture},cloudScale:{value:1},projectedClouds:{value:false},
@@ -626,7 +631,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   // Animated ripples change the lookup direction, not the radiance
   // captured by a fixed reflected camera. Never reuse after a pose,
   // culling mode or viewport change.
-  let reflectionPose,visiblePose,snowClock,reflectedTime,preparation;
+  let reflectionPose,visiblePose,snowClock,depositClock,lastFall,reflectedTime,preparation;
   const trace={};
   // Distinguish a queued link from first use with the real attachments.
   // Keep the names for diagnostics even if the driver fails asynchronously.
@@ -907,7 +912,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   }
 
   function draw(progress,{yaw=0,pitch=0,x=0,z=0,cull=true,clipWaterline=cull,elapsed=0,time=elapsed,weatherTime=0,observer='human',orbit,aim,inspectWaves=false,inspectRipples=false,
-    thirdPerson=false,detail=false,handFocus=0,footContact=false,snowfall=0,snowTime=time,faunaTime=time,distance=0,moving=false,run=false,heading=yaw,pace,dive=0,wetsuit=false}={}) {
+    thirdPerson=false,detail=false,handFocus=0,footContact=false,snowfall=0,snowTime=time,fallTime=weatherTime,faunaTime=time,distance=0,moving=false,run=false,heading=yaw,pace,dive=0,wetsuit=false}={}) {
     seconds.value=time;
     const anchor=aim?.altitude??(aim?Math.max(0,aim.frame.height(0,0)):landing);
     const pose=route(progress,anchor), {clearance}=pose;
@@ -962,11 +967,24 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
       y=camera.position.y-radius;
     }
     const snowy=clearance<7 && flatSnow(origin,tread.height(x,z))>.5;
-    const precipitation=snowy?Math.max(0,snowfall):0;
-    const secondsOfSnow=Math.max(0,snowTime-(snowClock??snowTime));
-    snowClock=snowTime;
-    tracks.update(x,z,secondsOfSnow*precipitation);
+    const manual=snowy&&snowfall>0;
     const floor=groundAt(x,z);
+    // Airborne extinction follows the physical receiver. The last few
+    // metres use the walker's column, including with a third-person boom.
+    const fall=y<cloudCeiling&&!aim?front.update(camera.position.x,camera.position.z,
+      clearance<7?floor:y,weatherTime):null;
+    uniforms.showerStrength.value=fall?Math.max(...front.showers):0;
+    const rate=fall?fall.rain+fall.snow:0;
+    uniforms.rainFilm.value=fall?Math.min(1,fall.rain/9):0;
+    const precipitation=manual?snowfall:rate;
+    const secondsOfSnow=Math.max(0,snowTime-(snowClock??snowTime));
+    // Fresh dry snow has about one tenth the density of liquid water.
+    // Seeking or returning to the site must never deposit a whole trip.
+    const interval=Math.max(0,weatherTime-(depositClock??weatherTime));
+    tracks.update(x,z,manual?secondsOfSnow*snowfall:
+      snowy&&fall&&interval<=120?interval*fall.snow/360000:0);
+    depositClock=snowy&&!manual?weatherTime:undefined;
+    snowClock=snowTime;
     // Keep the walker's collision surface independent of screen size.
     // Only the visible receiver moves, in world-aligned 25 cm steps.
     const tile=uniforms.treadChart.value;
@@ -977,6 +995,10 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     }else tile.z=0;
     const state=simulate({x,z,heading,elapsed,time,distance,moving,run,pace,dive,wetsuit,landed:clearance<7,
       footContact:footContact||moving||distance>0});
+    if(clearance<7&&fall&&floor<1){
+      rainImpacts(wake,groundAt,x,z,elapsed,lastFall,fallTime,fall.rain);
+      lastFall=fallTime;
+    }else lastFall=undefined;
     tracks.update(x,z);
     // Merge all solver substeps before either eye samples the atlases.
     tracks.upload();
@@ -1068,7 +1090,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     }else result=renderEye(under?Math.min(y,-.001):Math.max(y,.001),null);
     trace.height=result.clearance;
     if(trace.firstDraw)preparation.firstDraw();
-    return {...result,under,eyeY:y,split,snowy,cover:tracks.cover,foot:tracks.last,footprints:tracks.count,hydro:state.hydro,emerge:state.emerge,
+    return {...result,under,eyeY:y,split,snowy,rain:fall?.rain??0,snow:fall?.snow??0,cover:tracks.cover,foot:tracks.last,footprints:tracks.count,hydro:state.hydro,emerge:state.emerge,
       swash,drag:state.drag,draining:runoff.active||(!wet&&!swash&&wake.active)||avatar.acting||avatar.settling||!!hiker?.body.active,
       triangles:renderer.info.render.triangles,calls:renderer.info.render.calls};
 
@@ -1154,7 +1176,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
         return report();
       }
       habitat.update(clearance,camera,faunaTime);
-      flakes.update(snowTime,precipitation,focal);
+      flakes.update(manual?snowTime:fallTime,precipitation,focal,manual?null:fall);
       if(hiker)hiker.update(clearance,time,camera);
       // A displaced surface bends both the apparent silhouette and
       // the materials inside it. Use the same wave field as the lake.

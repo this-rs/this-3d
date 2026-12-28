@@ -4,6 +4,7 @@
 // can therefore rasterise its own mesh and depth buffer without seams.
 import {bakePlanet,planetarySampler} from './software-planet.js';
 import {highlight} from './software-light.js';
+import {snowlineLift} from './biome.js';
 import {globalHeight} from './world.js';
 import {radius as R} from './site.js';
 import {cloudCeiling} from './weather.js';
@@ -70,7 +71,7 @@ function surface(h,dx,dz,x,y,z,pitch,u,v,light,out,k){
   }else{
     const norm=1/Math.sqrt(1+dx*dx+dz*dz);
     const diffuse=clamp((sun-dx*light[0]-dz*light[2])*norm);
-    const glacial=smooth((h-770+115*norm-135*diffuse)/(265+Math.min(260,pitch*.023)));
+    const glacial=smooth((h-770-snowlineLift(x,y,z)+115*norm-135*diffuse)/(265+Math.min(260,pitch*.023)));
     const snow=Math.max(polar,glacial)*smooth((norm-.49)/.38);
     const rock=Math.max(smooth((h-390)/410),smooth((1-norm)*4.5));
     const sand=1-smooth(h/26);

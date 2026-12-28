@@ -34,25 +34,41 @@ export function worldFrame(lat=0,lon=0){
 export function globalHeight(X,Y,Z,coarse=false){
   if(planetKernel)return planetKernel.planet_height(X,Y,Z,coarse==='orbit'?2:Number(coarse));
   const blend=smooth((.16-Y)/.32);
+  if(blend>0&&blend<1&&coarse!=='orbit'){
+    // Both charts are far outside the inlet here. One chart can put
+    // a mountain over the other's continental shelf. Reserve the full
+    // lower envelope of folds and rock before changing either profile.
+    const f=2*R/(1+Y),g=2*R/(1-Y);
+    const ax=X*f,az=Z*f,bx=23871921-X*g,bz=19143832+Z*g;
+    const a=elevation(ax,az),b=elevation(bx,bz);
+    // Ocean, foothills and the deepest possible glacial bed respectively.
+    // The latter starts at 15% of the summit envelope (.15 * .79).
+    const lowA=Math.min(a-170,.25*a-250,.118*a-113);
+    const lowB=Math.min(b-170,.25*b-250,.118*b-113);
+    const inland=smooth((lowA+(lowB-lowA)*blend)/64);
+    const p=drainage(ax,az,a,coarse,Math.abs(Z),inland);
+    const q=drainage(bx,bz,b,coarse,Math.abs(Z),inland);
+    return p+(q-p)*blend;
+  }
   let front=0,back=0;
   if(blend<1){
     const f=2*R/(1+Y);
-    front=region(X*f,Z*f,coarse,true);
+    front=region(X*f,Z*f,coarse,true,Math.abs(Z));
   }
   if(blend>0){
     const f=2*R/(1-Y);
-    back=region(23871921-X*f,19143832+Z*f,coarse,false);
+    back=region(23871921-X*f,19143832+Z*f,coarse,false,Math.abs(Z));
   }
   return front+(back-front)*blend;
 }
 
-function region(x,z,coarse,front){
+function region(x,z,coarse,front,latitude){
   const base=elevation(x,z);
   // A square transition creates a slope discontinuity on both
   // diagonals. Enclose the original inlet and all four 4.6 km corners,
   // then follow a gently irregular watershed out to the global folds.
   const r2=x*x+z*z;
-  if(!front||r2>=50000*50000)return drainage(x,z,base,coarse);
+  if(!front||r2>=50000*50000)return drainage(x,z,base,coarse,latitude);
   if(r2<=6510*6510)return base;
   const local=4600+(Math.sqrt(r2)-6510)*(1.05+.095*noise((x+.4*z)/12400,(z-.4*x)/9580));
   if(local<41000){
@@ -60,9 +76,9 @@ function region(x,z,coarse,front){
     const detail=strength*range(x/3581+7,z/3581-19,9)+2.7*noise(x/26,z/31);
     const familiar=base+smooth((local-4600)/17500)*(detail+(coarse?0:grain(x,z)));
     if(local<=22100)return familiar;
-    return familiar+(drainage(x,z,base,coarse)-familiar)*smooth((local-22100)/18900);
+    return familiar+(drainage(x,z,base,coarse,latitude)-familiar)*smooth((local-22100)/18900);
   }
-  return drainage(x,z,base,coarse);
+  return drainage(x,z,base,coarse,latitude);
 }
 
 function grain(x,z){
@@ -70,7 +86,7 @@ function grain(x,z){
     +.027*noise(z*1.65,x*1.45)+.008*noise(x*5.7,z*6.8);
 }
 
-function drainage(x,z,base,coarse){
+function drainage(x,z,base,coarse,latitude,inland=1){
   // A broad fold separates massifs. Tributaries converge on its valley
   // floor and smaller gullies run down the sides of each tributary.
   const a=(.843*x+.53*z)/8954+13.8,b=(.53*x-.85*z)/11660-9.5;
@@ -88,10 +104,36 @@ function drainage(x,z,base,coarse){
   const main=noise(a+.10*side+.012*minor,b+.12*side+.018*minor);
   const stem=Math.abs(main),branch=Math.abs(side),gully=Math.abs(minor);
   const relief=stem*(.72+.28*smooth(branch*1.65));
-  const flank=smooth(relief/.42);
+  let flank=smooth(relief/.42);
   const ribs=.94+.06*smooth(gully/.47);
   const ridge=summit*(.33+.67*flank*ribs);
   let height=base+alpine*(ridge-base);
+  let crags=1;
+  if(base>1500&&inland>0){
+    // Broad rock provinces resist incision differently. Glacial history
+    // depends on uplift, moisture and latitude, never the current weather.
+    const uplift=inland*smooth((base-1500)/1100);
+    const bed=noise(a*.41-b*.32+41,b*.44+a*.21-13);
+    const ice=smooth((base-1700)/2450+.82*(latitude-.4)+.44*climate-.2*bed);
+    const fault=noise(1.63*a-2.37*b,1.82*b+2.21*a);
+    // Change the width along the trunk. A river cuts a narrow V; ice
+    // widens the floor into a trough. Both keep rising to the divide.
+    const q=Math.abs(main+.037*fault+.01*minor)*(1+.12*bed+.20*side-.12*climate);
+    const river=1.31*q*q/(q*q+.22*q+.006),trough=1.12*q*q/(q*q+.048);
+    const wall=river+(trough-river)*ice;
+    // Feeder beds climb away from the trunk. Ice overdeepens the main
+    // channel, leaving hanging mouths above its floor. Smaller branching
+    // ravines cut the spur between feeders and fade into the low bed.
+    const feeder=side+.22*fault-.21*minor+main*(.15+.18*bed);
+    const spur=minor-.29*fault+.26*side-.31*main;
+    const cut=(.50-.14*ice)/(1+24*feeder*feeder);
+    const chute=(.05+.02*bed)/(1+15*spur*spur);
+    const bank=wall*(1-cut*(1-.37*wall)-chute);
+    const floor=.275-.048*ice+.048*climate+.029*bed;
+    height+=uplift*(summit*(floor+(1.05-floor)*bank)-ridge);
+    flank+=uplift*(bank-flank);
+    crags+=uplift*(.29*bed+.27*bank-.25*ice*(1-bank));
+  }
   // A feeder rises away from its parent. In coastal lowlands channels
   // can cut through sea level, widening into basins in wetter terrain.
   let valley=0;
@@ -128,7 +170,7 @@ function drainage(x,z,base,coarse){
     // Keep detail but reduce the gradient towards walking scale.
     gain*=.435;
   }
-  const strength=(116+alpine*(345+140*climate))*(.36+.64*flank);
+  const strength=(116+alpine*(345+140*climate))*(.36+.64*flank)*crags;
   height+=(1-.96*valley)*strength*rock;
   height+=2.7*noise(x/26,z/31);
   return height+(coarse?0:grain(x,z));

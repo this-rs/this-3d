@@ -196,7 +196,7 @@ fn grain(x: f64, z: f64) -> f64 {
         + 0.008 * noise(x * 5.7, z * 6.8)
 }
 
-fn drainage(x: f64, z: f64, base: f64, detail: Detail) -> f64 {
+fn drainage(x: f64, z: f64, base: f64, detail: Detail, latitude: f64, inland: f64) -> f64 {
     let a = (0.843 * x + 0.53 * z) / 8954.0 + 13.8;
     let b = (0.53 * x - 0.85 * z) / 11660.0 - 9.5;
     let alpine = smooth((base - 150.0) / 1200.0);
@@ -217,10 +217,36 @@ fn drainage(x: f64, z: f64, base: f64, detail: Detail) -> f64 {
     );
     let (stem, branch, gully) = (main.abs(), side.abs(), minor.abs());
     let relief = stem * (0.72 + 0.28 * smooth(branch * 1.65));
-    let flank = smooth(relief / 0.42);
+    let mut flank = smooth(relief / 0.42);
     let ribs = 0.94 + 0.06 * smooth(gully / 0.47);
     let ridge = summit * (0.33 + 0.67 * flank * ribs);
     let mut height = base + alpine * (ridge - base);
+    let mut crags = 1.0;
+    if base > 1500.0 && inland > 0.0 {
+        // The glacial share depends on uplift, moisture, absolute sine
+        // latitude and a broad, independent field of bedrock resistance.
+        let uplift = inland * smooth((base - 1500.0) / 1100.0);
+        let bed = noise(a * 0.41 - b * 0.32 + 41.0, b * 0.44 + a * 0.21 - 13.0);
+        let ice =
+            smooth((base - 1700.0) / 2450.0 + 0.82 * (latitude - 0.4) + 0.44 * climate - 0.2 * bed);
+        let fault = noise(1.63 * a - 2.37 * b, 1.82 * b + 2.21 * a);
+        // Narrow river sections grade into broad glacial troughs.
+        let q = (main + 0.037 * fault + 0.01 * minor).abs()
+            * (1.0 + 0.12 * bed + 0.20 * side - 0.12 * climate);
+        let river = 1.31 * q * q / (q * q + 0.22 * q + 0.006);
+        let trough = 1.12 * q * q / (q * q + 0.048);
+        let wall = mix(river, trough, ice);
+        // Hanging tributaries and secondary ravines between spurs.
+        let feeder = side + 0.22 * fault - 0.21 * minor + main * (0.15 + 0.18 * bed);
+        let spur = minor - 0.29 * fault + 0.26 * side - 0.31 * main;
+        let cut = (0.50 - 0.14 * ice) / (1.0 + 24.0 * feeder * feeder);
+        let chute = (0.05 + 0.02 * bed) / (1.0 + 15.0 * spur * spur);
+        let bank = wall * (1.0 - cut * (1.0 - 0.37 * wall) - chute);
+        let floor = 0.275 - 0.048 * ice + 0.048 * climate + 0.029 * bed;
+        height += uplift * (summit * mix(floor, 1.05, bank) - ridge);
+        flank += uplift * (bank - flank);
+        crags += uplift * (0.29 * bed + 0.27 * bank - 0.25 * ice * (1.0 - bank));
+    }
     let mut valley = 0.0;
     if base > -80.0 && base < 450.0 {
         let bend = 0.018 * noise((x - 0.6 * z) / 901.0, (z + 0.6 * x) / 635.0)
@@ -246,7 +272,7 @@ fn drainage(x: f64, z: f64, base: f64, detail: Detail) -> f64 {
     let u = (x + 0.48 * z) / 2950.0 + 0.12 * side;
     let v = (z - 0.48 * x) / 3720.0 + 0.13 * minor;
     let rock = folds(u, v, 8, 0.33, 0.435);
-    let strength = (116.0 + alpine * (345.0 + 140.0 * climate)) * (0.36 + 0.64 * flank);
+    let strength = (116.0 + alpine * (345.0 + 140.0 * climate)) * (0.36 + 0.64 * flank) * crags;
     height += (1.0 - 0.96 * valley) * strength * rock;
     height += 2.7 * noise(x / 26.0, z / 31.0);
     height
@@ -257,13 +283,13 @@ fn drainage(x: f64, z: f64, base: f64, detail: Detail) -> f64 {
         }
 }
 
-fn region<M: Math>(x: f64, z: f64, detail: Detail, front: bool) -> f64 {
+fn region<M: Math>(x: f64, z: f64, detail: Detail, front: bool, latitude: f64) -> f64 {
     let base = elevation::<M>(x, z);
     // Keep the entire old inlet inside the unmodified core. A smooth
     // watershed replaces the diagonal crease from max(abs(x), abs(z)).
     let r2 = x * x + z * z;
     if !front || r2 >= 50000.0 * 50000.0 {
-        return drainage(x, z, base, detail);
+        return drainage(x, z, base, detail, latitude, 1.0);
     }
     if r2 <= 6510.0 * 6510.0 {
         return base;
@@ -286,25 +312,48 @@ fn region<M: Math>(x: f64, z: f64, detail: Detail, front: bool) -> f64 {
         }
         return mix(
             familiar,
-            drainage(x, z, base, detail),
+            drainage(x, z, base, detail, latitude, 1.0),
             smooth((local - 22100.0) / 18900.0),
         );
     }
-    drainage(x, z, base, detail)
+    drainage(x, z, base, detail, latitude, 1.0)
 }
 
 /// Height on a unit direction expressed in the global frame.
 pub fn height<M: Math>([x, y, z]: [f64; 3], detail: Detail) -> f64 {
     let blend = smooth((0.16 - y) / 0.32);
+    if blend > 0.0 && blend < 1.0 && detail != Detail::Orbit {
+        // A mountain in one chart can meet a submerged shelf in the
+        // other. Keep both original profiles near the blended coast.
+        let f = 2.0 * RADIUS / (1.0 + y);
+        let g = 2.0 * RADIUS / (1.0 - y);
+        let (ax, az) = (x * f, z * f);
+        let (bx, bz) = (23871921.0 - x * g, 19143832.0 + z * g);
+        let (a, b) = (elevation::<M>(ax, az), elevation::<M>(bx, bz));
+        let low_a = (a - 170.0).min(0.25 * a - 250.0).min(0.118 * a - 113.0);
+        let low_b = (b - 170.0).min(0.25 * b - 250.0).min(0.118 * b - 113.0);
+        let inland = smooth(mix(low_a, low_b, blend) / 64.0);
+        return mix(
+            drainage(ax, az, a, detail, z.abs(), inland),
+            drainage(bx, bz, b, detail, z.abs(), inland),
+            blend,
+        );
+    }
     let mut front = 0.0;
     let mut back = 0.0;
     if blend < 1.0 {
         let f = 2.0 * RADIUS / (1.0 + y);
-        front = region::<M>(x * f, z * f, detail, true);
+        front = region::<M>(x * f, z * f, detail, true, z.abs());
     }
     if blend > 0.0 {
         let f = 2.0 * RADIUS / (1.0 - y);
-        back = region::<M>(23871921.0 - x * f, 19143832.0 + z * f, detail, false);
+        back = region::<M>(
+            23871921.0 - x * f,
+            19143832.0 + z * f,
+            detail,
+            false,
+            z.abs(),
+        );
     }
     mix(front, back, blend)
 }

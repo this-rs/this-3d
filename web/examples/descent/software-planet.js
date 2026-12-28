@@ -1,3 +1,4 @@
+import {snowlineLift} from './biome.js';
 import {globalHeight} from './world.js';
 import {radius} from './site.js';
 import {smooth} from '../../presentation/planet-rings.js';
@@ -19,7 +20,7 @@ export function bakePlanet(width=1536){
         const h=globalHeight(x,y,z,'orbit');
         const cover=smooth((h+90)/180);
         const pole=smooth(((.32*x+.33*y-z)*.908-.63)/.26);
-        const snow=Math.max(pole,smooth((h-770)/420));
+        const snow=Math.max(pole,smooth((h-770-snowlineLift(x,y,z))/420));
         land+=cover;
         light+=cover*(.24*smooth((h-250)/460)*(1-snow)+snow);
       }

@@ -39,6 +39,8 @@ function option(key,lo,hi,fallback){
 }
 let solarHour=option('heure',0,24,7.6),solarDay=option('jour',1,365,172),relighting;
 const dayHours=h=>((h%24)+24)%24;
+const epoch=option('meteo',0,604800,0),falling=surfaceClock();
+const precipitationLabel=$('#precipitation');
 let weather;
 function setWeatherRate(rate){
   const now=performance.now(),wasRunning=weather.running;
@@ -142,7 +144,7 @@ const flightAim={yaw:0,pitch:0},walkAim={yaw:0,pitch:0};
 const firstSteps=new Set(),keys=new Set(),pad={forward:0,right:0,run:false};
 const samples=[],intervals=[],result=$('#result');
 let lastStep,cadence,phase,driverName;
-const buildName='Nadir · Vol 26';
+const buildName='Nadir · Vol 27';
 let backendRetried=false;
 function finishWalk(){
   if(lastStep===undefined)return;
@@ -328,6 +330,14 @@ function draw(force=false,now=performance.now()){
   phase=next;
   if(!suspended&&!status.hidden)status.hidden=true;
   measureGpu=false;
+  const rateWater=stats.rain+stats.snow;
+  const showFall=!stats.under&&rateWater>=.1&&!snowMode;
+  precipitationLabel.hidden=!showFall;
+  if(showFall){
+    const type=stats.rain>.1&&stats.snow>.1?'Neige mêlée':stats.rain>=stats.snow?'Pluie':'Neige';
+    const label=type+' · '+formats[1].format(rateWater)+' mm/h';
+    if(precipitationLabel.textContent!==label)precipitationLabel.textContent=label;
+  }
   snowPanel.hidden=progress!==1||!stats.snowy||stats.wet;
   if(snowPanel.hidden){
     if(snowMode)setSnow(0);
@@ -543,7 +553,9 @@ function frame(now){
       schedule();
       return;
     }
-    look.weatherTime=weather.at(now);
+    look.weatherTime=epoch+weather.at(now);
+    falling.advance(now,weather.running);
+    look.fallTime=falling.time;
     let orienting=updateClock(now);
     if(tour){
       const {progress:position,look:pose}=tour(tourTime);

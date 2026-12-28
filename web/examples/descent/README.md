@@ -499,9 +499,22 @@ support of each node. The lake filters wave heights and normals together
 at the projected pixel footprint and overlaps the existing mirror taps
 away from the waterline.
 
-On the uplands, tributaries lose incision away from the main valley.
-The Rust kernel and JS reference compute the same profile. This changes
-some remote heights and coastlines. The original inlet is preserved.
+The condensation threshold and vertical structure stay in world units
+as the lens crosses a cloud. The pixel footprint filters unresolved
+eddies. Changing zoom never advances the model clock. For a fixed-time
+comparison, set **Météo** to **Figée** before scrubbing.
+
+In high country, uplift, latitude, bedrock and climate blend a narrow
+fluvial section into a wider glacial trough with hanging tributaries.
+Ribs between gullies vary in strength. These are analytical profiles,
+without an evolving erosion or ice-flow solver. The Rust kernel and JS
+reference compute the same heights. Previously saved highland views
+may have different ground elevations. The original inlet is preserved.
+The warm belt raises the snowline by up to 1,560 m. Wind shelter,
+exposure and slope determine where rock breaks through. Overlapping
+drift fields break up the surface at walking scale. Inspect both
+`?heure=22&jour=355#vol=-49,155,0.49` (glacial valley) and
+`?heure=21&jour=80#vol=4,151,0.49` (river valley).
 At altitude, two oblique material projections break the square repeat
 without changing the geographical climate samples used to site trees.
 
@@ -651,13 +664,32 @@ outside the local terrain chart. To explore another region, choose a new
 landing from orbit. Continuous surface travel around the planet and
 persistent local simulation across site changes are outside this demo.
 
+## Weather and precipitation
+
+Use `?heure=12&jour=80&meteo=96360#sentier` for rain by the lake or
+`?heure=12.8&jour=355&meteo=1500#sol=-49,-20.5` for natural snowfall.
+`meteo` sets the initial weather time in seconds from 0 to 604800.
+Both views use the same atmospheric field as the flight. The player
+shows local precipitation in mm/h of liquid equivalent.
+
+`createCloudColumns` integrates the same density textures as the shader.
+`precipitationAt` traces a falling parcel back upwind at an earlier time.
+Cloud storage, fall speeds, wind shear, partial evaporation and melting
+are approximations. A shower may reach the ground after its parent cloud
+has moved on. Nine columns approximate extinction across the first
+3.2 km of a sightline, including reflected sky and distant tree crowns.
+Rain wets exposed soil and drives local lake ripples. Snow adds to the
+active footprint patch. No global water budget or catch-up deposition
+is simulated while travelling. Run `node check-precipitation.mjs` from
+this directory to verify both links and the freeze control in Chromium.
+
 ## Ground contacts and snowfall
 
 `#neige` runs the same walking controller and joint solver as keyboard
 input for 3.7 seconds before handing over control. The view looks back
 over the trail. On snowy terrain **Mes pas** (T) toggles a close view.
 **Neige** (F) cycles through accelerated deposition (×300), normal
-snowfall (6 cm/h) and clear weather. Flakes fall at the usual speed in
+snowfall (6 cm/h) and the local weather. Flakes fall at the usual speed in
 both modes. The counter shows accumulated fresh snow in centimetres.
 
 The 60 Hz simulation samples the articulated heels and forefeet. The

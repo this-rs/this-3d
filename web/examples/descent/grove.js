@@ -7,7 +7,7 @@ import {noise} from '../../presentation/sea-noise.js';
 import {createFoliageLight} from '../../src/foliage-light.js';
 import {createMeadow,bakeMeadow} from './meadow.js';
 import {plantCopse,createCopse} from './copse.js';
-import {flatSnow} from './biome.js';
+import {flatSnow,snowlineLift} from './biome.js';
 import {siteHabitat} from './forest.js';
 import {groveNear,groveFar} from './aerial-forest.js';
 import {elevation,trailDistance} from './site.js';
@@ -198,7 +198,7 @@ const fragmentShader = `
     varying vec3 weight,stone;
     varying vec3 face;
     uniform sampler2D slab,fracture;
-    uniform float polarCap;
+    uniform float polarCap,climateLift;
     uniform vec3 sunlight;
   #endif
   void main() {
@@ -236,7 +236,7 @@ const fragmentShader = `
       c=mix(c,c*vec3(.94,1.02,.77)+vec3(.031,.039,.014),colony);
       // Snow settles on the upper facets, leaving steep edges bare.
       float altitude=stone.y/.83;
-      float cover=max(polarCap*smoothstep(0.,2.,altitude),smoothstep(740.,1008.,altitude));
+      float cover=max(polarCap*smoothstep(0.,2.,altitude),smoothstep(740.,1008.,altitude-climateLift));
       float hold=smoothstep(.43,.88,n.y+.18*(salt.x-.5)+.28*(detail.y-n.y));
       float beam=plantDay.w*max(0.,dot(normalize(n+.17*bump),sunlight));
       vec3 cap=vec3(.54,.62,.75)+vec3(.51,.42,.29)*beam+.04*(salt.y-.5);
@@ -759,6 +759,7 @@ export function createGrove(height, sun, seconds, forestShadow, scans={}, siteSe
     const material = new THREE.ShaderMaterial({
       vertexShader, fragmentShader, defines, side: THREE.DoubleSide, alphaToCoverage:true,
       uniforms: {...detail,growth, [defines.SPRUCE?'foliar':'grain']: {value: texture}, sunlight:{value:sun},
+        climateLift:{value:origin?.basis?snowlineLift(...origin.basis.slice(3,6)):0},
         polarCap:{value:origin?.basis?flatSnow(origin,2):0},
         slab:{value:scans.slab},fracture:{value:scans.fracture}},
     });

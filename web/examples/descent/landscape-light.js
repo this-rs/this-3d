@@ -3,6 +3,23 @@
 // exactly 1/((1+h0/H)*(1+h1/H)). The second layer represents low haze,
 // which separates foothills without putting a veil over high ridges.
 export const landscapeAirGLSL=/* glsl */`
+uniform mat3 showers;
+uniform float showerStrength;
+// Local extinction integrated from the observer to the first 3.2 km
+// of the ray. The quadratic uses the same columns for land, mirror
+// and sky, including grazing angles. A clear column costs no lookups.
+float showerPath(vec3 ray,float distanceLimit){
+  if(showerStrength<=0.)return 0.;
+  float d=min(3200.,distanceLimit);
+  vec2 q=ray.xz*(d/3200.);
+  vec3 east=vec3(max(-q.x,0.),1.-abs(q.x),max(q.x,0.));
+  vec3 south=vec3(max(-q.y,0.),1.-abs(q.y),max(q.y,0.));
+  vec3 mid=vec3(0.,1.,0.);
+  float a=showers[1][1];
+  float b=dot(east,showers*south);
+  float integral=(a+b+dot(east+mid,showers*(south+mid)))/6.;
+  return 1.-exp(-.00057*d*integral);
+}
 float landscapePath(float metres,float start,float end){
   const vec2 invHeight=vec2(1./3400.,1./1100.);
   float a=abs(start),b=max(0.,end);
