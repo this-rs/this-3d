@@ -148,6 +148,8 @@ pub struct Mason<'a> {
     pub cut: f32,
     /// The stones of the sheet in hand, that `lay` lays.
     due: Vec<Due>,
+    /// What the last stone was told by.
+    last: f32,
 }
 impl<'a> Mason<'a> {
     pub fn new(seed: u64, patina: &'a Patina<'a>) -> Self {
@@ -160,6 +162,7 @@ impl<'a> Mason<'a> {
             up_high: false,
             cut: f32::INFINITY,
             due: Vec::new(),
+            last: 0.0,
         }
     }
     /// The tone of a stone: none has quite that of its neighbour.
@@ -167,10 +170,16 @@ impl<'a> Mason<'a> {
         let a = &mut self.a;
         let light = (1.0 + 0.17 * a.sign()) * if a.draw() < 0.09 { 0.76 } else { 1.0 };
         let warm = a.sign();
-        // (The weight of a vertex, negative, says which piece of the matter this stone shows: see `Mesh`.)
+        // The weight of a vertex, negative, says which piece of the matter this stone shows: see `Mesh`. (By it one stone is told from the next: never twice
+        // the same in a row.)
+        let mut weight = -(0.03 + 0.44 * a.draw());
+        if weight == self.last {
+            weight = weight.next_down();
+        }
+        self.last = weight;
         (
             tone * light * Vec3::new(1.0 + 0.045 * warm, 1.0, 1.0 - 0.07 * warm),
-            -(0.03 + 0.44 * a.draw()),
+            weight,
         )
     }
     /// Lays on this sheet all the stones that `course` decided for it, all cut the same way: were it a course's own affair, two that touch

@@ -505,7 +505,7 @@ fn side_of(n: Vec3) -> (u8, Vec3) {
 }
 
 /// Cuts every stone of a mesh out of the quarry: where that is as dark as the stone has to be, and nowhere twice. What is dressed, then what
-/// is walked upon. (A stone is what has one weight: see `Mesh`.)
+/// is walked upon. A stone is what follows one another in the mesh and has one weight (see `Mesh`): two in a row are to have two.
 pub fn cut(mesh: &Mesh, dressed: &Picture, walked: &Picture) -> [Sheet; 2] {
     let of = |i: u32, k: usize| Vec3::from_slice(&mesh.vertices[i as usize * STRIDE + k..]);
     let weight = |i: u32| mesh.vertices[i as usize * STRIDE + 9];
@@ -768,21 +768,27 @@ mod tests {
     #[test]
     fn a_stone_is_what_follows_one_another_and_lies_in_the_quarry() {
         let mut mesh = Mesh::default();
-        let mut slab = |x: f32, high: f32, weight: f32| {
+        let mut slab = |[x, y]: [f32; 2], high: f32, weight: f32| {
             let k = mesh.count();
             for (a, b) in [(0.0, 0.0), (0.8, 0.0), (0.8, high), (0.0, high)] {
-                mesh.vertex(Vec3::new(x + a, b, 0.0), Vec3::Z, Vec3::ONE, weight);
+                mesh.vertex(Vec3::new(x + a, y + b, 0.0), Vec3::Z, Vec3::ONE, weight);
             }
             mesh.indices.extend([k, k + 1, k + 2, k, k + 2, k + 3]);
         };
-        slab(0.0, 0.3, -0.372_955);
-        slab(1.0, 0.3, -0.1);
-        slab(38.0, 0.3, -0.372_955);
-        slab(50.0, 9.0, -0.2);
+        slab([0.0, 0.0], 0.3, -0.372_955);
+        slab([1.0, 0.0], 0.3, -0.1);
+        slab([38.0, 9.0], 0.3, -0.372_955);
+        slab([50.0, 0.0], 9.0, -0.2);
         let p = quarry(1, Face::Dressed, 7, 64, 4.0);
         let [sheet, none] = cut(&mesh, &p, &p);
         assert!(none.indices.is_empty() && sheet.vertices.len() == 16);
-        for (k, own) in sheet.vertices.as_chunks::<4>().0.iter().enumerate() {
+        for k in 0..4 {
+            // (Each by its own corners, wherever they come in the sheet.)
+            let own: Vec<Shown> = (sheet.vertices.iter())
+                .filter(|v| v.vertex / 4 == k)
+                .copied()
+                .collect();
+            assert_eq!(own.len(), 4);
             let wide = |f: fn(&Shown) -> f32| {
                 own.iter().map(f).fold(f32::NEG_INFINITY, f32::max)
                     - own.iter().map(f).fold(f32::INFINITY, f32::min)
