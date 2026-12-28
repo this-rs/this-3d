@@ -1,0 +1,215 @@
+//! What a mean of many faces wears away: the ridges of an ear, the edge of a nostril, the groove above a lip. The shapes a face is made of are averages, and averages are
+//! smooth. Here each fine part gets its relief back, more or less from one person to another, and an ear its own set, its lobe and its canal.
+
+use crate::age::Aged;
+use crate::ear::{self, Folds};
+use crate::genes::{Dice, Genes, lisse};
+use crate::model::{Part, Quad};
+use crate::surface::{Surface, normals};
+use crate::zones::{self, SIDE};
+use glam::{Quat, Vec2, Vec3};
+
+/// The points around each point of the skin.
+pub struct Ring {
+    first: Vec<u32>,
+    who: Vec<u32>,
+}
+
+impl Ring {
+    pub fn of(quads: &[Quad], points: usize) -> Self {
+        let mut pairs: Vec<(u32, u32)> = quads
+            .iter()
+            .filter(|q| matches!(q.part, Part::Face | Part::Scalp | Part::Mouth))
+            .flat_map(|q| {
+                (0..4).flat_map(|i| {
+                    let (a, b) = (q.at[i], q.at[(i + 1) % 4]);
+                    [(a, b), (b, a)]
+                })
+            })
+            .filter(|(a, b)| a != b)
+            .collect();
+        pairs.sort_unstable();
+        pairs.dedup();
+        let mut first = vec![0u32; points + 1];
+        for (a, _) in &pairs {
+            first[*a as usize + 1] += 1;
+        }
+        for i in 0..points {
+            first[i + 1] += first[i];
+        }
+        Self {
+            first,
+            who: pairs.into_iter().map(|p| p.1).collect(),
+        }
+    }
+    pub fn smooth(&self, p: &[Vec3], times: usize) -> Vec<Vec3> {
+        let mut v = p.to_vec();
+        for _ in 0..times {
+            let a = v.clone();
+            for (i, x) in v.iter_mut().enumerate() {
+                let r = &self.who[self.first[i] as usize..self.first[i + 1] as usize];
+                if !r.is_empty() {
+                    *x = a[i] * 0.4
+                        + r.iter().map(|k| a[*k as usize]).sum::<Vec3>() * (0.6 / r.len() as f32);
+                }
+            }
+        }
+        v
+    }
+}
+
+/// For each point of the surface, where it is on the picture of the face (a point elsewhere has none).
+pub fn on_picture(s: &Surface) -> Vec<Option<Vec2>> {
+    let mut v = vec![None; s.sums.len()];
+    for q in s.quads.iter().filter(|q| q.part == Part::Face) {
+        for k in 0..4 {
+            v[q.at[k] as usize] = Some(s.uv[q.uv[k] as usize] * SIDE);
+        }
+    }
+    v
+}
+
+/// The mouth of the canal of the right ear on the neutral head, and the axis an ear turns about: a line down its root (metres).
+const CANAL: Vec3 = Vec3::new(-0.0649, 0.0048, 0.0109);
+const ROOT: Vec3 = Vec3::new(-0.0712, 0.008, 0.0165);
+
+/// Gives a skin its fine relief back. `p`: its points; `neutral`: the same on the neutral head. Says how much the folds of the ears raised each point (metres): what is finer
+/// than the points themselves is for the picture of the slopes.
+pub fn carve(g: &Genes, s: &Surface, ring: &Ring, neutral: &[Vec3], p: &mut [Vec3]) -> Vec<f32> {
+    let folds = Folds::of(g);
+    let mut d = Dice(g.seed ^ 0xEA45);
+    let at = on_picture(s);
+    let old = ((g.age - 25.0) / 45.0).clamp(0.0, 1.2);
+    // How much of what is finer than a few millimetres each place gains.
+    let own: [f32; 4] = [
+        d.within(0.15, 0.4),
+        d.within(0.35, 0.8),
+        d.within(0.25, 0.7),
+        d.within(0.15, 0.4),
+    ];
+    let folded = |q: Vec2| Vec2::new(q.x.min(SIDE - q.x), q.y);
+    let leaf: Vec<f32> = at
+        .iter()
+        .zip(neutral)
+        .map(|(at, n)| ear::leaf(*n, at.map(folded)))
+        .collect();
+    let gain: Vec<f32> = at
+        .iter()
+        .zip(&leaf)
+        .map(|(at, ear)| {
+            at.map_or(own[0] * ear, |q| {
+                let m = q.x.min(SIDE - q.x);
+                let nose = lisse(1.0, 0.4, ((m - 430.0) / 70.0).hypot((q.y - 445.0) / 50.0));
+                let lips = lisse(-34.0, -6.0, zones::lips(q));
+                let eyes = lisse(1.0, 0.5, ((m - 366.0) / 92.0).hypot((q.y - 262.0) / 42.0));
+                (own[0] * ear)
+                    .max(own[1] * nose)
+                    .max(own[2] * lips)
+                    .max(own[3] * eyes)
+            })
+        })
+        .collect();
+    let (fine, broad) = (ring.smooth(p, 2), ring.smooth(p, 14));
+    for (i, x) in p.iter_mut().enumerate() {
+        if gain[i] > 0.0 {
+            let more = (fine[i] - broad[i]) * gain[i];
+            *x += more * (0.0016 / more.length().max(0.0016));
+        }
+    }
+    let (aged, n) = (Aged::of(g), normals(p, &s.quads));
+    for (i, x) in p.iter_mut().enumerate() {
+        if let Some(q) = at[i] {
+            *x += n[i] * aged.rises(folded(q), usize::from(neutral[i].x > 0.0));
+        }
+    }
+    let raised: Vec<f32> = at
+        .iter()
+        .zip(neutral)
+        .map(|(at, n)| {
+            at.map_or(0.0, |q| {
+                ear::relief(&folds, Vec3::new(-n.x.abs(), n.y, n.z), folded(q))
+            })
+        })
+        .collect();
+    for (i, x) in p.iter_mut().enumerate() {
+        if raised[i] != 0.0 {
+            *x += ear::outwards(neutral[i].x.signum()) * raised[i];
+        }
+    }
+    // (Where a slope is steeper than the points are close, they settle among their neighbours.)
+    let settled = ring.smooth(p, 2);
+    for (i, x) in p.iter_mut().enumerate() {
+        *x = x.lerp(settled[i], (raised[i].abs() / 0.0015).min(1.0));
+    }
+    // Each ear, its own way.
+    let (out, large, lobe, point) = (
+        d.within(-0.07, 0.14),
+        d.within(0.94, 1.07) + 0.05 * old,
+        d.within(-0.002, 0.0035) + 0.003 * old,
+        if d.one() < 0.3 {
+            d.within(0.0008, 0.0018)
+        } else {
+            0.0
+        },
+    );
+    for side in [-1.0f32, 1.0] {
+        let flip = Vec3::new(-side, 1.0, 1.0);
+        let turn = Quat::from_rotation_y(-side * (out + 0.03 * d.both()));
+        // (Where its root is on this head: how far this head is from the neutral one, there.)
+        let near = |c: Vec3| {
+            let c = c * flip;
+            (0..neutral.len())
+                .filter(|i| at[*i].is_some())
+                .min_by(|a, b| {
+                    neutral[*a]
+                        .distance_squared(c)
+                        .total_cmp(&neutral[*b].distance_squared(c))
+                })
+                .unwrap_or(0)
+        };
+        let (r, hole) = (near(ROOT), near(CANAL));
+        let root = p[r] + (ROOT * flip - neutral[r]);
+        let way = Vec3::new(-side, -0.05, 0.12).normalize();
+        let mouth = p[hole];
+        for i in 0..p.len() {
+            if (neutral[i].x > 0.0) != (side > 0.0) {
+                continue;
+            }
+            let ear = leaf[i];
+            if ear <= 0.0 {
+                continue;
+            }
+            let c = neutral[i] * flip;
+            // How far out of the head it is: the leaf turns, its root does not.
+            let free = lisse(
+                0.001,
+                0.014,
+                (ROOT.x - c.x) + 0.35 * (ROOT.z - c.z).max(0.0),
+            ) * ear;
+            let v = p[i] - root;
+            p[i] = root + v.lerp(turn * v * large, free);
+            p[i].y -= lobe * lisse(0.004, -0.012, c.y) * free;
+            // (A small point on its rim, that some have.)
+            p[i] += Vec3::new(0.0, 0.2, 1.0)
+                * point
+                * lisse(0.006, 0.0, c.distance(Vec3::new(-0.0915, 0.029, -0.0107)))
+                * free;
+            // Its canal: skin that turns in and goes, darker and darker.
+            let near = p[i].distance(mouth);
+            p[i] += way * 0.0125 * (1.0 - near / 0.0088).max(0.0).powi(2) * lisse(0.0, 0.3, ear);
+        }
+    }
+    raised
+}
+
+/// How much the skin stands out at each point (positive: a ridge; negative: a hollow), in millimetres over its neighbourhood.
+pub fn stands(ring: &Ring, p: &[Vec3], n: &[Vec3]) -> Vec<f32> {
+    let broad = ring.smooth(p, 10);
+    let v: Vec<Vec3> = p
+        .iter()
+        .zip(&broad)
+        .zip(n)
+        .map(|((p, b), n)| Vec3::new((*p - *b).dot(*n) * 1000.0, 0.0, 0.0))
+        .collect();
+    ring.smooth(&v, 2).into_iter().map(|v| v.x).collect()
+}

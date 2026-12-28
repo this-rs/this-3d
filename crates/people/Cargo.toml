@@ -1,0 +1,37 @@
+[package]
+name = "this-3d-people"
+version = "0.1.0"
+edition = "2024"
+description = "Any number of people, each their own face: shape, mouth, eyes, skin and hair from a few genes, on one topology that speaks and shows feeling"
+publish = false
+
+[dependencies]
+glam = { version = "0.33", default-features = false, features = ["libm", "i32"], optional = true }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"], optional = true }
+miniz_oxide = { version = "0.8", optional = true }
+serde_json = { version = "1.0", optional = true }
+
+[features]
+default = ["make"]
+# Everything that makes a person. Without it there is only `gpu`: what an engine that draws them needs.
+make = ["dep:glam", "dep:image", "dep:miniz_oxide", "dep:serde_json"]
+
+[[example]]
+name = "someone"
+required-features = ["make"]
+
+[[example]]
+name = "pack"
+required-features = ["make"]
+
+[[example]]
+name = "pack_body"
+required-features = ["make"]
+
+[[test]]
+name = "person"
+required-features = ["make"]
+
+
+[dev-dependencies]
+naga = { version = "31", default-features = false, features = ["wgsl-in", "stderr"] }
