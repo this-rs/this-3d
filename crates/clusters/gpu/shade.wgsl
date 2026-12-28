@@ -556,31 +556,42 @@ fn gone(at: vec2<f32>, before: vec4<f32>) -> vec2<f32> {
 // What comes back along the way that a smooth surface sends the eye, one for each two by two pixels, and how far from the eye that way
 // began (`glance.wgsl`, `shine.wgsl`).
 @group(1) @binding(17) var glossy: texture_2d<f32>;
+// And which way each of them went.
+@group(1) @binding(18) var glossy_way: texture_2d<u32>;
 
-// What the eye sees in a surface, as the four ways around the pixel tell it: of those that left from about as far as the pixel is. The
-// rougher it is, the more of it is what is known for its tile, which all that is rougher shows.
-fn seen_in(at: vec2<f32>, ahead: f32, roughness: f32, otherwise: vec3<f32>) -> vec3<f32> {
+// How much one of those ways tells of a pixel that is `ahead` of the eye and sends it along `goes`: nothing if it left from nearer or
+// farther, or goes elsewhere.
+fn tells_of(c: vec2<i32>, ahead: f32, goes: vec3<f32>) -> vec4<f32> {
+  if (any(c < vec2<i32>(0)) || any(c >= vec2<i32>((view.size + 1u) / 2u))) {
+    return vec4<f32>(0.0);
+  }
+  let told = textureLoad(glossy, c, 0);
+  if (told.a == 0.0) {
+    return vec4<f32>(0.0);
+  }
+  let level = max(1.0 - abs(abs(told.a) - ahead) / (0.05 * ahead), 0.0);
+  return vec4<f32>(told.rgb, level * as_one_way(opened_out(textureLoad(glossy_way, c, 0).x), goes));
+}
+
+// What the eye sees in a surface that sends it along `goes`, as the four ways around the pixel tell it: of those that left from about as
+// far as the pixel is, and go about as it does. Where none of the four does, right at the line where two faces meet, it is what is
+// known for its tile, as for all that is rougher; and the rougher the surface, the more of it is that.
+fn seen_in(at: vec2<f32>, ahead: f32, roughness: f32, goes: vec3<f32>, otherwise: vec3<f32>) -> vec3<f32> {
   let t = (at - 0.5 - vec2<f32>(turn_in_block())) * 0.5;
   let first = vec2<i32>(floor(t));
   let part = t - floor(t);
-  let many = vec2<i32>((view.size + 1u) / 2u);
   var sum = vec3<f32>(0.0);
   var whole = 0.0;
+  var best = 0.0;
   for (var k = 0; k < 4; k++) {
-    let c = first + vec2<i32>(k & 1, k >> 1u);
-    if (any(c < vec2<i32>(0)) || any(c >= many)) {
-      continue;
-    }
-    let told = textureLoad(glossy, c, 0);
-    if (told.a == 0.0) {
-      continue;
-    }
+    let told = tells_of(first + vec2<i32>(k & 1, k >> 1u), ahead, goes);
     let by = select(1.0 - part, part, vec2<bool>((k & 1) != 0, (k >> 1u) != 0));
-    let own = (by.x * by.y + 1e-3) * max(1.0 - abs(abs(told.a) - ahead) / (0.05 * ahead), 0.0);
+    let own = (by.x * by.y + 1e-3) * told.a;
     sum += told.rgb * own;
     whole += own;
+    best = max(best, told.a);
   }
-  if (whole <= 0.0) {
+  if (best <= AS_ONE) {
     return otherwise;
   }
   return mix(otherwise, sum / whole, clamp((GLOSSY - roughness) / (GLOSSY - 0.1), 0.0, 1.0));
@@ -693,7 +704,19 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
   }
   var around_ = mirrored / PI;
   if ((view.flags & MIRRORS) != 0u && matter.roughness < GLOSSY) {
-    around_ = seen_in(at.xy, view.near / textureLoad(depth, vec2<u32>(at.xy), 0), matter.roughness, around_);
+    // Where it sends the eye, as `glance.wgsl` works it out for the pixels that follow their way.
+    var flat_ = normalize(cross(face.world[1] - face.world[0], face.world[2] - face.world[0]));
+    var rounded = round_;
+    if (dot(flat_, eye) < 0.0) {
+      flat_ = -flat_;
+      rounded = -rounded;
+    }
+    var goes = reflect(-eye, rounded);
+    let below = dot(goes, flat_);
+    if (below < 0.0) {
+      goes -= 2.0 * below * flat_;
+    }
+    around_ = seen_in(at.xy, view.near / textureLoad(depth, vec2<u32>(at.xy), 0), matter.roughness, goes, around_);
   }
   var sum = reflected(told, view.sun.xyz, slant) * view.sunlight.rgb * slant * lit.x + (sky * told.ambient + around_ * told.shine) * worn.hollow + matter.emission;
   var found = 0.0;

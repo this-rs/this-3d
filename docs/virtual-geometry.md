@@ -94,7 +94,9 @@ writes them, and any server of files shows the page.
   and which they are may change from one run to the next. The two tables, and what is summed up in them, take 14 MiB.
 - **Smooth surfaces show what is around them**, in sight or not, if a view is `bounced` and also `reflections`: a polished floor, a metal,
   anything with a roughness below 0.25. Below 0.1 the reflection is as sharp as the picture allows; towards 0.25 it goes over into the
-  blurred light that rough surfaces show. It is off unless asked for.
+  blurred light that rough surfaces show. Where two polished faces meet, each shows what it sends the eye to, up to the line between
+  them: a pixel takes what came back along ways that go about as its own does, and nothing of what the face beside it shows, however
+  near that is and however far from the eye. It is off unless asked for.
 - **Pictures lie on surfaces, of any size and as many as one likes**: what colour a place has, which way it leans, how rough it is, how
   much of a metal, and how much of the light from all around gets there. They are told by pages of 128 × 128 texels, and only those are
   read, and held, that some pixel looks at: 64 pictures of 8192 × 8192 texels take 157 MB of the graphics processor, as one

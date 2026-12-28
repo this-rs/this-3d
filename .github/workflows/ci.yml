@@ -105,6 +105,12 @@ jobs:
           cargo test --locked --release -p this-3d-people
           cargo clippy --locked -p this-3d-people --all-targets -- -D warnings
           cargo check --locked -p this-3d-people --no-default-features --target wasm32-unknown-unknown
+      - name: Halls and caves, their shape and what is seen of them
+        run: |
+          cargo fmt -p this-3d-places -- --check
+          cargo test --locked --release -p this-3d-places
+          cargo clippy --locked -p this-3d-places --all-targets -- -D warnings
+          cargo check --locked -p this-3d-places --target wasm32-unknown-unknown
       - name: Static mesh authoring Rust and WebAssembly
         run: |
           cargo fmt -p this-3d-mesh-edit -- --check

@@ -16,6 +16,9 @@ This file starts on 24 December 2026. What came before is told by the
   eyes, teeth, a tongue that articulates, hair, sixty expressions, eleven feelings; they speak a text in French or in English. A solver grants the traits that are asked, or says
   which ones pull against one another. The result is a GLB, and `gpu` holds the WGSL that makes it look alive in any engine.
   What each point of a mouth or of a shoe is made of is an attribute of its own (`_KIND`), never a part of its colour, and no triangle is of two matters.
+- **[Places](docs/places.md)** (`this-3d-places`, experimental): vaulted halls laid stone by stone and caves with landings, ramps, bridges, lakes and pits, from a document of a few
+  lines. One shape for physics and for the picture; parts, lamps, daylight and water told in words that belong to no engine, and written as a GLB (`glb::write`) that the clusters
+  of this repository read. Nothing of it enters a world unasked.
 - **Sampled scalar surfaces** (`./scalar-surface`): extract a threshold of a finite, cubic, metre-spaced grid of centre samples with explicit value unit, inside sense and boundary policy. Grid-coordinate extraction checks representability and combinatorial closure of the exported geometry; normals follow the actual metric positions. Large origins can round geometry. This is not a continuous analytic field, exact volume conservation, or arbitrary crease preservation. Liquid surface extraction keeps its existing fraction interpolation and correction. The runtime changes regenerate the checkpoint producer; old producer checkpoints remain refused by default.
 - **[Native primary-ray mipmaps](docs/bitmap-primary-mip.md)**. Opt into trilinear filtering with
   `PreparedStaticAssets::prepare_cpu_primary_mip`. Several meshes can share one opaque base-colour PNG.
