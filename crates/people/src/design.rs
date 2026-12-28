@@ -95,7 +95,7 @@ pub const KEYS: [(&str, &str); 20] = [
     ("strands", "the part of its hair that is drawn, 0.05 to 1"),
     (
         "for",
-        "\"portrait\" (the default: all there is, for an engine that knows these people) or \"scene\" (light enough to stand in a scene of this-3d: a tenth of the triangles, eight expressions, plain glTF)",
+        "\"portrait\" (the default: all there is, for an engine that knows these people), \"lead\" (the one that a scene is about: plain glTF, eight expressions, and each of its hairs) or \"scene\" (light enough to stand in a scene of this-3d: a tenth of the triangles, eight expressions, plain glTF)",
     ),
 ];
 

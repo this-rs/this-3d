@@ -536,8 +536,7 @@ pub fn put(
     };
     let mut boxes = vec![(Vec2::MAX, Vec2::MIN); sheets];
     let mut mesh = Mesh::default();
-    let (mut whose, mut sewn, mut sky, mut flat) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    let mut ordinary = Vec::new();
+    let (mut whose, mut laid_out, mut flat) = (Vec::new(), Vec::new(), Vec::new());
     let mut ranks: HashMap<(u32, usize), u32> = HashMap::new();
     for t in out.indices.chunks_exact(3) {
         let middle = t.iter().map(|i| places[*i as usize]).sum::<Vec3>() / 3.0;
@@ -551,9 +550,12 @@ pub fn put(
                 mesh.places.push(out.places[k]);
                 mesh.normals.push(out.normals[k]);
                 whose.push(who[k]);
-                sewn.push(says[k]);
-                sky.push(light[k]);
-                ordinary.push(places[k]);
+                laid_out.push(Told {
+                    at,
+                    sewn: says[k],
+                    body: places[k],
+                    sky: light[k],
+                });
                 flat.push((of, at));
                 whose.len() as u32 - 1
             });
@@ -582,9 +584,7 @@ pub fn put(
             Vec2::new(u.x, 1.0 - u.y)
         })
         .collect();
-    let maps = painted(
-        piece, colour, &mesh, &flat, &sewn, &ordinary, &sky, side, on_,
-    );
+    let maps = painted(piece, colour, &mesh, &laid_out, side, on_);
     Put {
         mesh,
         follows: whose,
@@ -644,19 +644,17 @@ fn creases(piece: Piece, q: Vec3, seed: u32) -> f32 {
     high
 }
 
+/// What a point of its cloth is told by: where it is laid flat; how far it is from its edge, from its band and from a seam; where it is on the ordinary body; how much of the sky it sees.
+struct Told {
+    at: Vec2,
+    sewn: [f32; 3],
+    body: Vec3,
+    sky: f32,
+}
+
 /// Its cloth, laid flat: a fine knit that is smooth where it is drawn out; ribs across its band; its edges bound in a strip of the same, stitched twice; its seams flat, held by a thread that goes
 /// from one side to the other.
-fn painted(
-    piece: Piece,
-    colour: Vec3,
-    mesh: &Mesh,
-    at: &[(usize, Vec2)],
-    sewn: &[[f32; 3]],
-    ordinary: &[Vec3],
-    sky: &[f32],
-    wide: f32,
-    on: &On,
-) -> Maps {
+fn painted(piece: Piece, colour: Vec3, mesh: &Mesh, told: &[Told], wide: f32, on: &On) -> Maps {
     let flat = Flat::laid(
         &mut mesh.indices.chunks_exact(3).map(|t| {
             let t = [t[0], t[1], t[2]];
@@ -664,13 +662,15 @@ fn painted(
         }),
         on.side,
     );
-    let column = |f: &dyn Fn(usize) -> f32| -> Vec<f32> { (0..sewn.len()).map(f).collect() };
-    let (x, y) = (column(&|i| at[i].1.x), column(&|i| at[i].1.y));
+    let column = |f: &dyn Fn(&Told) -> f32| -> Vec<f32> { told.iter().map(f).collect() };
+    let (x, y) = (column(&|t| t.at.x), column(&|t| t.at.y));
     let (edge, low, seam) = (
-        column(&|i| sewn[i][0]),
-        column(&|i| sewn[i][1].min(9.0)),
-        column(&|i| sewn[i][2]),
+        column(&|t| t.sewn[0]),
+        column(&|t| t.sewn[1].min(9.0)),
+        column(&|t| t.sewn[2]),
     );
+    let sky = column(&|t| t.sky);
+    let body: Vec<Vec3> = told.iter().map(|t| t.body).collect();
     let (band, trim, seed) = (piece.band(), piece.trim(), on.seed);
     // (What is finer than two of its points cannot be told by them.)
     let fine = |every: f32| lisse(2.0, 3.4, every * on.side as f32 / wide);
@@ -688,8 +688,8 @@ fn painted(
             0.31 * (seed % 97) as f32,
         );
         let (edge, low, seam) = (flat.read(i, &edge), flat.read(i, &low), flat.read(i, &seam));
-        let on_body = flat.read(i, ordinary);
-        let sky = flat.read(i, sky).clamp(0.0, 1.0);
+        let on_body = flat.read(i, &body);
+        let sky = flat.read(i, &sky).clamp(0.0, 1.0);
         let mut c = colour
             * (1.0
                 + 0.030 * cloud(q, 0.050, seed + 1)

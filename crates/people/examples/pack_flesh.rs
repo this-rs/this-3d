@@ -349,9 +349,8 @@ fn main() {
                     .map(|t| j.1[*t] * rest.1[*t].transpose())
                     .collect();
                 let mut at = vec![j.2[theirs[0]] * 0.01];
-                for b in 1..JOINTS.len() {
-                    let p = JOINTS[b].1;
-                    at.push(at[p] + turn[p] * (f.joints[b] - f.joints[p]).as_dvec3());
+                for (b, (_, p)) in JOINTS.iter().enumerate().skip(1) {
+                    at.push(at[*p] + turn[*p] * (f.joints[b] - f.joints[*p]).as_dvec3());
                 }
                 let skin = rig.skin(&j);
                 let mut worst = 0.0f64;

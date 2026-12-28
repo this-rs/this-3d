@@ -35,7 +35,7 @@ refusal says what would do — a model that writes sheets can mend them.
 | `height` | metres (1.45 to 2.05) |
 | `build` | `weight` (−3.2, a model's, to 2.5) and `muscle` (−2 to 4), in deviations from what people of that height weigh and of that weight have; `shoulders`, `waist`, `hips` (−2.5 to 2.5), for that height and that weight: a pear, an apple, an hourglass; of a woman's breasts, `bust` (their size), `set` (how far apart) and `fall` |
 | `wears` | `top` (`"t-shirt"`, `"loose t-shirt"`, `"long sleeves"`, `"sweater"`, `"sports top"`, `"tank top"`; on a man, `"none"`), `bottom` (`"jeans"`, `"loose jeans"`, `"trousers"`, `"shorts"`, `"leggings"`, `"cycling shorts"`, `"briefs"`), `shoes` (`"trainers"`, `"boots"`, `"none"`), and the colour of each |
-| `for` | `"portrait"` (the default) or `"scene"`: see below |
+| `for` | `"portrait"` (the default), `"lead"` or `"scene"`: see below |
 
 `face` is granted by a solver, not by moving points. A face is a point in the space of the ways real faces differ; each trait asked for, and each thing a living face has —
 lips that meet, eyes that are open and do not stare — is a half-space of it; `fit::settle` gives the nearest face that is in all of them, so that a wide nose comes with the
@@ -130,6 +130,20 @@ A file holds a body in one pose. What it does out of it is told in `extras.this.
 - The light that a limb takes from another is not in the file (`attire::Apart`): a hand hangs by a thigh in the one pose that is written, and its shade would stay there when it leaves. A trunk
   is shaded by itself and the legs, an arm by itself, a leg by itself and the trunk; the rest is for the engine, image by image.
 
+## What is worn close
+
+A sports top, a tank top, leggings, cycling shorts and briefs do not fall: they are drawn tight (`close`). Each is cut on the ordinary body along the lines of a pattern — a scooped neck, armholes that go
+round under the arm, a waist over the navel —, and carried by who wears it; its edges are then evened along the skin, so that they run smooth on any body. It goes to the mean of its neighbours and never
+under the skin, which gives what cloth does: straight over a hollow, back to the breastbone between two breasts that it holds each on its own side. Its elastic sinks into what is soft, that comes up
+beside it.
+
+It is laid flat in the pieces it is sewn from (front and back; two for each leg) and painted there with its relief: a fine knit, a band of ribs 2.7 mm apart, a folded edge with two rows of stitches, flat
+seams under a zigzag, and creases where cloth has too much of itself — the bend of the hip, behind a knee, at an ankle, at the waist. What a picture is too coarse to tell (a rib of less than three of its
+points) is left out rather than told wrong.
+
+- The creases are those of someone who stands: they are in the picture, and do not change as the body moves.
+- Two of them can be worn one over the other (a tank top over leggings); a shirt that falls is not laid over a tank top.
+
 ## In a scene of this-3d
 
 ```json
@@ -158,6 +172,24 @@ const catalog = await createAssetCatalog([{id: 'someone', sha256, license, prove
 const built = await buildSceneV2WithAssets({version: '2', nodes: [{id: 'one', asset: 'someone'}]}, {assetCatalog: catalog});
 const {root, clips} = built.assets.get('one'); // play a clip with a three.js AnimationMixer
 ```
+
+### The one a scene is about
+
+`"for": "lead"` writes a person that the eye comes near: the same form (triangles, eight expressions, core glTF), with 170,000 triangles, pictures of 2,048 points in JPEG, what each point of an eye sees
+(`_SEEN`), and **each of its hairs**. It weighs 16 MB and takes about a minute on two processor cores. It is over what the asset catalogue admits; an example such as Nadir reads it itself.
+
+The hairs are in `extras.this.meches` of the mesh called `hair`, whose ribbons stay for a reader that does not know them. There is one set for long hair and one for short:
+
+| key | what it is |
+|---|---|
+| `noeuds` | how many points a hair has: 20 when it is long, 5 when it is short |
+| `points` | an accessor (`VEC4`, 16 bits): the points of each hair, from its root, as parts of a cube; then how much of the sky each sees through the others |
+| `de`, `grand` | the corner and the side of that cube (metres, in the frame of the mesh) |
+| `teintes` | an accessor (`VEC4`, 8 bits): the square root of its colour, and its width in parts of 0.3 mm |
+| `vaut` | how many hairs of the head each stands for |
+
+They are in no order: the first thousand are as fair a sample as all of them. So a reader draws as many as it can tell apart — from afar fewer and wider, so that they hide as much — and what they cost
+goes with how large the head is on the screen. The skin under them is shaded by what they hide of the sky (its occlusion picture), and hair that meets a shoulder or a strap bends over it.
 
 What it loses, and what is not there yet:
 

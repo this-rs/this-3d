@@ -267,9 +267,10 @@ fn eigen(mut a: Vec<Vec<f64>>) -> (Vec<f64>, Vec<Vec<f64>>) {
                     let (x, y) = (r[p], r[q]);
                     (r[p], r[q]) = (c * x - s * y, s * x + c * y);
                 }
-                for k in 0..n {
-                    let (x, y) = (a[p][k], a[q][k]);
-                    (a[p][k], a[q][k]) = (c * x - s * y, s * x + c * y);
+                // (`p` is before `q`.)
+                let (before, after) = a.split_at_mut(q);
+                for (x, y) in before[p].iter_mut().zip(after[0].iter_mut()) {
+                    (*x, *y) = (c * *x - s * *y, s * *x + c * *y);
                 }
                 for r in v.iter_mut() {
                     let (x, y) = (r[p], r[q]);
