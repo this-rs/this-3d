@@ -11,6 +11,7 @@ import {climateBands,coverField,growingSeason,niche} from './ecology.js';
 import {radius} from './site.js';
 
 assert.ok(groundFragment.includes(biomeGLSL));
+assert.ok(groundFragment.includes('p=orbitalChart(geographic)'));
 assert.ok(groundFragment.includes(screeGLSL));
 assert.ok(groundFragment.includes(regionalGLSL));
 const spans=[0,1,2,20,100,268,450,1250];
@@ -22,7 +23,7 @@ precision highp int;
 const float R=6371000.;
 uniform sampler2D field;
 #define rockFace field
-uniform bool testScree,testBasin;
+uniform bool testScree,testBasin,testChart;
 uniform vec3 testForest;
 ${screeGLSL}
 uniform mat3 planetBasis;
@@ -30,6 +31,27 @@ ${biomeGLSL}
 ${regionalGLSL}
 out vec4 colour;
 void main(){
+  if(testChart){
+    // Probe the actual shader on an equal-area grid. Central differences
+    // stay on one side of the fold, including near the old 48 S, 140 W
+    // singularity. For a 2x2 Jacobian J, ||J||²_F/|det J| = k + 1/k.
+    float a=gl_FragCoord.x*6.28318530718/256.;
+    float y=gl_FragCoord.y/96.-1.;
+    vec2 meridian=vec2(cos(a),sin(a));
+    vec2 radial=meridian*sqrt(1.-y*y);
+    vec3 n=vec3(radial.x,y,radial.y);
+    vec3 u=vec3(-meridian.y,0.,meridian.x),v=cross(n,u);
+    vec2 x=orbitalChart(normalize(n+.002*u))-orbitalChart(normalize(n-.002*u));
+    vec2 z=orbitalChart(normalize(n+.002*v))-orbitalChart(normalize(n-.002*v));
+    float area=abs(determinant(mat2(x,z)));
+    float k=(dot(x,x)+dot(z,z))/max(1.,area);
+    // Compare the opposite edges in metres, not modulo the texture.
+    vec3 edge=vec3(meridian.x,0.,meridian.y),dy=vec3(0.,.00001,0.);
+    float seam=distance(orbitalChart(edge-dy),orbitalChart(edge+dy));
+    float scale=.004*2.*R/(1.+abs(y));
+    colour=vec4((k-2.)*20.,area/(scale*scale)*.5,seam/32.,1.);
+    return;
+  }
   if(testBasin){
     vec2 p=4.*(gl_FragCoord.xy-vec2(128.,96.));
     vec3 geographic=planetBasis*normalize(vec3(p.x,R,p.y));
@@ -37,6 +59,10 @@ void main(){
     return;
   }
   if(dot(testForest,testForest)>.5){
+    if(gl_FragCoord.x>3.){
+      colour=vec4(grazingCuts(testForest,4.),grazingCuts(testForest,38.));
+      return;
+    }
     colour=vec4(climateBands(testForest),growingSeason(testForest.z,350.));
     if(gl_FragCoord.x>1.){
       vec3 south=vec3(0.,0.,1.)-testForest*testForest.z;
@@ -79,13 +105,13 @@ const browser=await chromium.launch({executablePath:engines().blink?.browser,hea
 try {
   const page=await browser.newPage({offline:true});
   const rock=Buffer.from(bedding(42).image.data).toString('base64');
-  const directions=[[4,122],[39,-84],[-63,-174],[-48,-140],[0,179.9],[89,10]]
+  const directions=[[4,122],[39,-84],[-63,-174],[-48,-140],[0,179.9],[89,10],[0,45],[0,0]]
     .map(([lat,lon])=>Array.from(worldFrame(lat,lon).basis).slice(3,6));
   const basins=[[30,20],[0,180],[90,0],[35.264,45]].map(([lat,lon])=>{
     const frame=worldFrame(lat,lon);
     return {basis:frame.basis,offset:[...snowChart(frame).basinOrigin.value]};
   });
-  const [straight,rotated,samples,stands,gradients]=await page.evaluate(({source,rock,climate,directions,basins})=>{
+  const [straight,rotated,samples,stands,gradients,chart]=await page.evaluate(({source,rock,climate,directions,basins})=>{
     const gl=new OffscreenCanvas(256,192).getContext('webgl2');
     const program=gl.createProgram();
     function attach(type,code){
@@ -103,6 +129,19 @@ try {
     gl.useProgram(program);
     gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
     gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(4).fill(128));
+    gl.uniform1i(gl.getUniformLocation(program,'testChart'),1);
+    gl.drawArrays(gl.TRIANGLES,0,3);
+    const probe=new Uint8Array(256*192*4);
+    gl.readPixels(0,0,256,192,gl.RGBA,gl.UNSIGNED_BYTE,probe);
+    if(gl.getError()!==gl.NO_ERROR)throw Error('Missing orbital chart');
+    const chart={stretch:0,areaError:0,seam:0};
+    for(let i=0;i<probe.length;i+=4){
+      const k=2+probe[i]/(255*20);
+      chart.stretch=Math.max(chart.stretch,.5*(k+Math.sqrt(k*k-4)));
+      chart.areaError=Math.max(chart.areaError,Math.abs(2*probe[i+1]/255-1));
+      chart.seam=Math.max(chart.seam,32*probe[i+2]/255);
+    }
+    gl.uniform1i(gl.getUniformLocation(program,'testChart'),0);
     const covers=[[1,0,0,0,1,0,0,0,1],[0,1,0,-1,0,0,0,0,1]].map(basis=>{
       gl.uniformMatrix3fv(gl.getUniformLocation(program,'planetBasis'),false,basis);
       gl.drawArrays(gl.TRIANGLES,0,3);
@@ -144,17 +183,21 @@ try {
     });
     gl.uniform1i(gl.getUniformLocation(program,'testBasin'),0);
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
-    gl.viewport(0,0,3,1);
+    gl.viewport(0,0,4,1);
     const stands=directions.map(direction=>{
       gl.uniform3fv(gl.getUniformLocation(program,'testForest'),direction);
       gl.drawArrays(gl.TRIANGLES,0,3);
-      const sample=new Uint8Array(12);
-      gl.readPixels(0,0,3,1,gl.RGBA,gl.UNSIGNED_BYTE,sample);
+      const sample=new Uint8Array(16);
+      gl.readPixels(0,0,4,1,gl.RGBA,gl.UNSIGNED_BYTE,sample);
       if(gl.getError()!==gl.NO_ERROR)throw Error('Missing climate field');
       return [...sample].map(x=>x/255);
     });
-    return [...covers,[...pixels],stands,gradients];
+    return [...covers,[...pixels],stands,gradients,chart];
   },{source:fragment,rock,directions,basins,climate:Buffer.from(coverField()).toString('base64')});
+  console.log('Orbital chart across both hemispheres',chart);
+  assert.ok(chart.stretch<1.12,'Streaks in the orbital biome chart');
+  assert.ok(chart.areaError<.11,'Collapsed or enlarged biome footprint');
+  assert.ok(chart.seam>1&&chart.seam<12,'Mirrored hemispheres or discontinuous seam');
   console.log('Regional surface gradients',gradients);
   for(const {energy,stretch} of gradients){
     assert.ok(energy>100,'Missing regional detail');
@@ -178,6 +221,13 @@ try {
     const delta=moisture(down)-moisture(down+Math.PI);
     assert.ok(Math.abs(stands[i][4]-stands[i][8]-delta)<.005,'Reversed or displaced slope at '+p);
   }
+  // Preserve all tree-scale samples. The precipitation cut is grazing
+  // on the peninsula, the drainage cut is grazing at 45 E, and neither
+  // is grazing over the original lake.
+  for(const sample of stands)assert.deepEqual(sample.slice(12,14),[0,0]);
+  assert.equal(stands[3][14],1,'Peninsula rain bands');
+  assert.deepEqual(stands[6].slice(14),[0,1],'Equatorial drainage bands');
+  assert.deepEqual(stands[7].slice(14),[0,0],'Original lake');
   // Measure correlation one full scan away in either direction. The
   // unmodified channel is a control for both the UV period and contrast.
   function period(channel,dx,dy){

@@ -301,7 +301,8 @@ vec3 stone(vec3 n,vec2 p,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   // grass gives way to the ground colour of unresolved conifer stands.
   vec3 vis=light.rgb;
   float wet=.46*cover.b+.31*mass.a+.23*scrub.b-.36*ravine;
-  Habitat stand=forestHabitat(geographic,planetBasis*face,h,wet);
+  float footprint=max(length(px),length(py));
+  Habitat stand=forestHabitat(geographic,planetBasis*face,h,wet,vec3(mass.b,basin+.5),footprint);
   float woodland=treeCover(h,wet,mass.b)*(.075+.925*stand.vigor);
   // Retained runoff darkens sheltered stands. On drained ground dried
   // grass and iron-rich fines take over, without moving the treeline.

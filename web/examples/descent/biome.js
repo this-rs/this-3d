@@ -44,6 +44,16 @@ export function flatSnow({basis},height) {
   return Math.max(polar,smooth((height-740)/268));
 }
 
+// The rear chart needs a different offset to break the mirror symmetry.
+// In stereographic metres q, s=|q|/(2R), the gradient of geographic.y
+// has length 2s/(R*(1+s²)²), maximised at s=1/sqrt(3). Bound the added
+// shear to 9.5% so it cannot cancel a chart axis and stretch snow into
+// streaks. Bake the offsets once, without another texture lookup.
+function chartOffset(x,z) {
+  const scale=Math.min(1,.095*8*radius/(3*Math.sqrt(3)*Math.hypot(x,z)));
+  return 'vec2('+[x,z].map(v=>(v*scale).toFixed(1)).join(',')+')';
+}
+
 // Snow lies on the same geographic slopes in the orbit, ridge and mirror
 // passes. The packed wind field already has filtered terrain data in BA.
 export const biomeGLSL=/* glsl */`
@@ -66,10 +76,15 @@ float snowBand(float deposits,float span){
   if(x+d<=0.)return 0.;
   return (coverIntegral(x+d)-coverIntegral(x-d))/(2.*d);
 }
+vec2 biomeChart(vec3 geographic,vec2 offset){
+  vec2 q=2.*R*geographic.xz/(1.+abs(geographic.y));
+  return q+min(0.,geographic.y)*offset;
+}
+vec2 orbitalChart(vec3 geographic){
+  return biomeChart(geographic,${chartOffset(4831900,-7964100)});
+}
 vec4 biomeFold(vec3 geographic,float altitude){
-  vec2 p=2.*R*geographic.xz/(1.+abs(geographic.y));
-  // Avoid mirroring an identical pattern across the opposite hemisphere.
-  p+=min(0.,geographic.y)*vec2(730931.,445347.);
+  vec2 p=biomeChart(geographic,${chartOffset(730931,445347)});
   vec2 fold=vec2(p.x-.41*p.y+.24*altitude,p.y+.35*p.x+.58*altitude);
   // Bend successive outcrops along much larger faults. Only BA carries
   // planet-fixed noise; the wind slopes in RG change with the landing.
@@ -121,7 +136,8 @@ vec4 orbitalBiome(vec3 geographic,vec3 up,vec3 n,float altitude,vec3 light,
   vec4 mass=biomeFold(geographic,altitude);
   float wet=.46*valleys.b+.31*mass.a+.23*detail.b;
   float slope=dot(up,n);
-  Habitat stand=forestHabitat(geographic,planetBasis*n,altitude,wet);
+  float width=R*max(length(dFdx(geographic)),length(dFdy(geographic)));
+  Habitat stand=forestHabitat(geographic,planetBasis*n,altitude,wet,vec3(cuts.a,mass.ba),width);
   float trees=treeCover(altitude,wet,mass.b)*(.075+.925*stand.vigor);
   float rock=max(1.-smoothstep(.51,.87,slope),bareCover(altitude,wet));
   vec3 turf=mix(vec3(.379,.304,.151),vec3(.16,.274,.14),smoothstep(.24,.63,stand.damp));
@@ -135,7 +151,6 @@ vec4 orbitalBiome(vec3 geographic,vec3 up,vec3 n,float altitude,vec3 light,
   // One projected pixel can contain both a ridge and its gullies.
   // Widen the integrated elevation band smoothly as these become
   // unresolved. Use the same filtered folds as the exposed ground.
-  float width=R*max(length(dFdx(geographic)),length(dFdy(geographic)));
   float unresolved=smoothstep(42.,420.,width);
   float span=length(vec2(fwidth(altitude),unresolved*(690.+530.*smoothstep(360.,3500.,width))));
   float ridges=dot(valleys.ba-.5,vec2(.52,-.62))+dot(cuts.ba-.5,vec2(.91,.53));

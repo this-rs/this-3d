@@ -728,8 +728,7 @@ void main(){
       altitude=mix(h,broad,world);
       localFace=normalize(mix(localFace,up,world));
     #endif
-    p=2.*R*geographic.xz/(1.+abs(geographic.y));
-    p+=min(0.,geographic.y)*vec2(4831900.,-7964100.);
+    p=orbitalChart(geographic);
     vec4 biomes=texture2D(field,p/5000000.);
     vec4 detail=texture2D(field,(shearAxis*p+180000.*(biomes.ba-.5))/408000.);
     vec4 valleys=texture2D(field,(windAxis*p+51600.*(detail.ba-.5))/168000.+.27);

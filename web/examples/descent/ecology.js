@@ -61,10 +61,12 @@ export function niche(point,local,grade){
 // Same geographical masks for the regional and orbital passes. Filter
 // the cuts before mixing, so unresolved stands converge to their mean.
 export const ecologyGLSL=/* glsl */`
+const vec3 windU=vec3(119.17,-56.34,43.61),windV=vec3(37.42,84.81,-95.29);
+const vec3 basinU=vec3(2141.,1867.,-751.),basinV=vec3(-1073.,727.,2591.);
 vec3 climateBands(vec3 p){
-  vec2 winds=vec2(dot(p,vec3(119.17,-56.34,43.61)),dot(p,vec3(37.42,84.81,-95.29)));
+  vec2 winds=vec2(dot(p,windU),dot(p,windV));
   vec2 weather=texture2D(field,winds).ba;
-  vec2 drainage=vec2(dot(p,vec3(2141.,1867.,-751.)),dot(p,vec3(-1073.,727.,2591.)));
+  vec2 drainage=vec2(dot(p,basinU),dot(p,basinV));
   return vec3(weather.x,texture2D(field,drainage+weather*vec2(.64,.53)).ba);
 }
 float growingSeason(float z,float altitude){
@@ -76,8 +78,18 @@ struct Habitat {
   float leaf;
   float pine;
 };
-Habitat forestHabitat(vec3 p,vec3 face,float altitude,float wet){
-  vec3 bands=climateBands(p);
+// The projected area of a tangent patch in either cut is proportional
+// to |p.(U x V)|. Near grazing incidence the texture retains contrast
+// in just one direction. For unresolved crowns draw on the independent
+// catchment samples already filtered by the terrain pass. Mix values,
+// never UVs, so zooming cannot sweep the pattern across the surface.
+vec2 grazingCuts(vec3 p,float metres){
+  vec2 area=abs(vec2(dot(p,normalize(cross(windU,windV))),
+                     dot(p,normalize(cross(basinU,basinV)))));
+  return smoothstep(4.,38.,metres)*(1.-smoothstep(vec2(.15),vec2(.5),area));
+}
+Habitat forestHabitat(vec3 p,vec3 face,float altitude,float wet,vec3 catchment,float metres){
+  vec3 bands=mix(climateBands(p),catchment,grazingCuts(p,metres).xyy);
   float pitch=clamp(dot(face,p),0.,1.);
   float stress=smoothstep(.028,.293,1.-pitch);
   float exposure=clamp(3.*p.z,-1.,1.)*(pitch*p.z-face.z);
@@ -87,6 +99,9 @@ Habitat forestHabitat(vec3 p,vec3 face,float altitude,float wet){
   float leaf=.88*smoothstep(.16,.75,season+.18*exposure)*smoothstep(.27,.57,damp+.27*(bands.y-.5));
   float pine=(1.-leaf)*smoothstep(.06,.4,.68+.21*exposure+.15*stress-damp);
   return Habitat(damp,vigor,leaf,pine);
+}
+Habitat forestHabitat(vec3 p,vec3 face,float altitude,float wet){
+  return forestHabitat(p,face,altitude,wet,vec3(0.),0.);
 }
 vec3 standColour(Habitat stand){
   vec3 spruce=vec3(.084,.145,.117);

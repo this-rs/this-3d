@@ -7,6 +7,28 @@ import {elevation,radius} from '../examples/descent/site.js';
 
 const sun=new Vector3(.748,.36,-.567).normalize();
 
+test('the climate chart keeps the subjects of the forest close-ups',()=>{
+  // The cameras look at particular trees, including their lower branches.
+  // A viable forest of another species would still break these presets.
+  for(const [name,lat,lon,x,z,family,height] of [
+    ['aiguilles',-63,-174,20.6364,-41.4928,2,6.234],
+    ['epicea',-48,-140,-30.635,-33.552,0,10.250],
+    ['racines',4,122,4.1578,3.6835,1,11.052],
+    ['nervures',0,0,-12.867,81.1051,1,4.540],
+  ]){
+    const frame=worldFrame(lat,lon);
+    const {packed}=bakeForest(frame.height,sun,frame);
+    let matches=0;
+    for(let i=0;i<packed.length;i+=16){
+      if(Math.hypot(packed[i]-x,packed[i+2]-z)>.01)continue;
+      equal(Math.round(.5*packed[i+11]),family,name);
+      ok(Math.abs(packed[i+3]/height-1)<.01,name+' stature');
+      matches++;
+    }
+    equal(matches,1,name+' root');
+  }
+});
+
 test('a shifted landing preserves the family, stature and vigour of every shared stem',()=>{
   const first=worldFrame(10,20),dx=9,dz=4;
   const {lat,lon}=first.location(dx,radius-(dx*dx+dz*dz)/(4*radius),dz);
