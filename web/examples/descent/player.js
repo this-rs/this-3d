@@ -1,3 +1,4 @@
+import {hailPlayback} from './hail-playback.js';
 import {planetKernel,preparePlanet} from './planet-kernel.js';
 import {panLanding} from '../../presentation/planet-navigation.js';
 import {duration as seconds,flightClearance,radius} from './site.js';
@@ -149,6 +150,7 @@ let width,heightPx,cssHeight,progress=0,sign=1,drag,joystick,lastMove;
 const orbital=()=>progress<=orbitalLimit&&(!pending||pending.globe)&&!running&&(!zoom||zoom.target<=orbitalLimit||drag?.globe||pending?.globe);
 const look={yaw:0,pitch:0,x:0,z:0,observer:profile.value,thirdPerson:false,detail:false,wetsuit:false,
   elapsed:0,distance:0,moving:false,run:false,snowTime:0};
+const hailPlayer=hailPlayback($('#hail-track'),look,()=>{shown=undefined;schedule();},formats);
 const lens=skyParams.get('loupe');
 look.inspectFall=lens==='gouttes'?'rain':lens==='cristaux'?'snow':lens==='grele'?'hail':undefined;
 precipitationLabel.addEventListener('click',()=>{
@@ -162,7 +164,7 @@ const flightAim={yaw:0,pitch:0},walkAim={yaw:0,pitch:0};
 const firstSteps=new Set(),keys=new Set(),pad={forward:0,right:0,run:false};
 const samples=[],intervals=[],result=$('#result');
 let lastStep,cadence,phase,driverName;
-const buildName='Nadir · Vol 31';
+const buildName='Nadir · Vol 32';
 let backendRetried=false;
 function finishWalk(){
   if(lastStep===undefined)return;
@@ -349,7 +351,7 @@ function draw(force=false,now=performance.now()){
   if(!suspended&&!status.hidden)status.hidden=true;
   measureGpu=false;
   const rateWater=stats.rain+stats.snow+stats.hail;
-  const showFall=!stats.under&&rateWater>=.1&&!snowMode;
+  const showFall=!stats.under&&(!!stats.hailSample||rateWater>=.1)&&!snowMode;
   precipitationLabel.hidden=!showFall;
   if(!showFall)look.inspectFall=undefined;
   if(showFall){
@@ -358,16 +360,18 @@ function draw(force=false,now=performance.now()){
       stats.rain>=stats.snow?'rain':'snow';
     const type=phase==='hail'?(mix?'Pluie, neige et grêle':stats.rain>.1?'Pluie et grêle':
       stats.snow>.1?'Neige et grêle':'Grêle'):mix?'Neige mêlée':phase==='rain'?'Pluie':'Neige';
-    if(look.inspectFall&&stats[look.inspectFall]<=0)look.inspectFall=undefined;
+    if(look.inspectFall&&!stats.hailSample&&stats[look.inspectFall]<=0)look.inspectFall=undefined;
     precipitationLabel.dataset.phase=phase;
     const label=look.inspectFall==='rain'?'Gouttes · 1 / 3 / 5 mm':
-      look.inspectFall==='hail'?'Grêlons · 6 / 10 / 16 mm':
+      look.inspectFall==='hail'?'Grêle · Fermer la loupe':
       look.inspectFall==='snow'?'Agrégats · 3 / 6 / 9 mm':type+' · '+formats[1].format(rateWater)+' mm/h';
     precipitationLabel.ariaPressed=String(!!look.inspectFall);
     precipitationLabel.title=look.inspectFall?'Fermer la loupe et reprendre la chute':
-      'Examiner trois tailles de '+(phase==='rain'?'gouttes':phase==='hail'?'grêlons':'flocons agrégés')+' à la loupe';
+      phase==='hail'?'Suivre la formation d’un grêlon dans le nuage':
+      'Examiner trois tailles de '+(phase==='rain'?'gouttes':'flocons agrégés')+' à la loupe';
     if(precipitationLabel.textContent!==label)precipitationLabel.textContent=label;
   }
+  hailPlayer.show(look.inspectFall==='hail'?stats.hailSample:null);
   snowPanel.hidden=progress!==1||!stats.snowy||stats.wet;
   if(snowPanel.hidden){
     if(snowMode)setSnow(0);
@@ -584,7 +588,9 @@ function frame(now){
       schedule();
       return;
     }
-    look.weatherTime=epoch+weather.at(now);
+    // A linked observation samples its stated epoch even if GPU
+    // preparation takes seconds. Live weather resumes on the next frame.
+    look.weatherTime=!phase&&look.inspectFall==='hail'?epoch:epoch+weather.at(now);
     falling.advance(now,weather.running);
     look.fallTime=falling.time;
     let orienting=updateClock(now);
@@ -664,7 +670,7 @@ function frame(now){
         transfer.hidden=!blocked;
       }else transfer.hidden=running&&progress<orbitalLimit;
     }
-    const drawn=draw(live||drying||!!pending&&(!pending.aerial||pending.globe),now);
+    const drawn=draw(hailPlayer.advance(now)||live||drying||!!pending&&(!pending.aerial||pending.globe),now);
     if(drawn)sample(now);
     // Keep a held grab across the globe/flight boundary and long trackpad
     // sweeps. Only request a new chart if the old one runs out of coverage.
@@ -686,7 +692,7 @@ function frame(now){
         lastStep=now;
       }
       schedule();
-    }else if(!document.hidden && (look.coasting || live || weather.running)){
+    }else if(!document.hidden && (look.coasting || live || hailPlayer.active || weather.running)){
       schedule();
     }else if(drying){
       rate.hidden=true;

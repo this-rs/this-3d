@@ -1,4 +1,5 @@
-import {Points,InstancedBufferGeometry,BufferAttribute,ShaderMaterial,Vector2,Vector3} from 'three';
+import {hailLightGLSL} from './hail-light.js';
+import {Vector4,Points,InstancedBufferGeometry,BufferAttribute,ShaderMaterial,Vector2,Vector3} from 'three';
 import {precipitationExtinction,inspectionSnowRate} from './precipitation.js';
 import {daylightAirGLSL} from '../../src/daylight.js';
 import {hydrometeor} from '../../src/hydrometeors.js';
@@ -51,13 +52,15 @@ export function createSnowfall({sun=new Vector3(.748,.36,-.567).normalize(),seed
   const screen={value:null},resolution={value:new Vector2(640,360)},hasScene={value:false};
   const specimens={value:0},magnification={value:0},inspectRain={value:0};
   const inspectHail={value:0},pellets={value:0},growth=new Vector2();
+  const hailMotion=new Vector3(-1,0,0),hailSurface=new Vector4(.8,.66,0,1);
+  const tiles={value:1},accretion=new Vector2();
   const clock={value:0},pixels={value:1};
   const drift=new Vector2(),wind=new Vector2();
   const flow=new Vector2(),liquid={value:0},strength={value:1},extinction={value:0};
   let previous;
   const material=new ShaderMaterial({uniforms:{
     screen,resolution,hasScene,specimens,magnification,inspectRain,dayObscuration,
-    inspectHail,pellets,growth:{value:growth},
+    inspectHail,pellets,tiles,accretion:{value:accretion},hailMotion:{value:hailMotion},hailSurface:{value:hailSurface},growth:{value:growth},
     indices:{value:new Vector2(ice.index,water.index)},
     absorption:{value:water.absorption},iceAbsorption:{value:ice.absorption},
     clock,pixels,liquid,strength,extinction,sun:{value:sun},drift:{value:drift},wind:{value:wind}},
@@ -65,7 +68,10 @@ export function createSnowfall({sun=new Vector3(.748,.36,-.567).normalize(),seed
     vertexShader:daylightAirGLSL+`
     uniform float clock,pixels,liquid,strength,extinction;
     uniform vec2 drift,wind;
+    uniform vec3 hailMotion;
+    uniform float tiles;
     uniform float specimens,magnification,inspectRain,inspectHail,pellets;
+    uniform vec4 hailSurface;
     uniform vec2 resolution;
     attribute vec4 crystal,water,aggregate,hailstone;
     varying vec4 medium;
@@ -75,7 +81,7 @@ export function createSnowfall({sun=new Vector3(.748,.36,-.567).normalize(),seed
     void main(){
       // Overlapping volumes give near flakes enough samples. Each has
       // its own period, in metres. Only wrapping depends on the viewer.
-      float level=.5*float(gl_InstanceID);
+      float level=specimens>0.?0.:.5*float(gl_InstanceID);
       vec3 seed=fract(position+level*vec3(.618034,.414214,.732051));
       float span=(3.5+3.4*crystal.z)*exp2(.98*level);
       vec3 box=span*vec3(1.,.89,1.08);
@@ -93,8 +99,22 @@ export function createSnowfall({sun=new Vector3(.748,.36,-.567).normalize(),seed
       if(pellets>0.)alive*=smoothstep(0.,min(.012,.28*pellets),abs(1.-family-pellets));
       if(specimens>0.){drop=inspectRain;pellet=inspectHail;}
       vec4 body=mix(mix(aggregate,water,drop),hailstone,pellet);
+      bool tracked=pellet>.5&&hailMotion.x>=0.;
+      float descent=body.z*clock;
+      if(tracked){
+        float relative=specimens>0.?1.:hailstone.x/.010;
+        body.x=max(.00001,hailMotion.x*relative);
+        body.z=hailMotion.y*sqrt(relative);
+        descent=hailMotion.z*sqrt(relative);
+        if(hailSurface.w<=0.){
+          pellet=0.;
+          drop=1.;
+          body.y=clamp(1.03-62.*body.x,.56,1.);
+          body.w=1000.;
+        }
+      }
       float diameter=body.x,fall=body.z;
-      vec3 travel=vec3(drift.x,-fall*clock,drift.y);
+      vec3 travel=vec3(drift.x,-descent,drift.y);
       vec3 centre=mod(seed*box+travel-cameraPosition,box)-box*.5;
       vec3 edge=abs(2.*centre/box);
       float rim=max(max(edge.x,edge.y),edge.z);
@@ -147,6 +167,13 @@ export function createSnowfall({sun=new Vector3(.748,.36,-.567).normalize(),seed
         float x=2.*(float(gl_VertexID)+.5)/specimens-1.;
         gl_Position=vec4(x,0.,-.99999,1.);
         gl_PointSize=breadth*magnification;
+        if(tiles>1.){
+          // Tile a single magnified particle beyond WebGL point limits.
+          // Even integer widths keep adjacent edges on pixel boundaries.
+          vec2 tile=vec2(mod(float(gl_InstanceID),tiles),floor(float(gl_InstanceID)/tiles));
+          gl_PointSize=2.*ceil(.5*min(.57*resolution.y,.94*resolution.x)/tiles);
+          gl_Position.xy=(2.*tile+1.-tiles)*gl_PointSize/resolution;
+        }
         shape=vec4(0.,1.,1.,1.);
         incident=normalize(vec3(x*.5*resolution.x/pixels,0.,-1.));
       }
@@ -171,13 +198,15 @@ export function createSnowfall({sun=new Vector3(.748,.36,-.567).normalize(),seed
       coverage*=.80+.20*glint;
       tint=vec4(colour,min(.96,strength*coverage*fade*smoothstep(.14,.52,-eye.z)));
       if(specimens>0.)tint.a=1.;
+      if(tracked&&hailMotion.x==0.)tint.a=0.;
     }`,
     fragmentShader:daylightAirGLSL+`
     varying vec4 tint,shape,medium;
     varying vec3 incident;
     varying float solid,identity;
-    uniform vec2 resolution,indices,growth;
-    uniform float pixels;
+    uniform vec2 resolution,indices,growth,accretion;
+    uniform float pixels,specimens,inspectHail,magnification,tiles;
+    uniform vec4 hailSurface;
     uniform sampler2D screen;
     uniform bool hasScene;
     uniform vec3 absorption,iceAbsorption;
@@ -250,54 +279,7 @@ export function createSnowfall({sun=new Vector3(.748,.36,-.567).normalize(),seed
       float c=cos(a),s=sin(a);
       return mat2(c,s,-s,c);
     }
-    // A compact hailstone has uneven growth layers, a cloudy core of
-    // trapped air and a much clearer wet skin. Track relief in body space.
-    vec4 hailLight(vec2 p,float aa){
-      vec2 q=rotation(.63*medium.w)*p;
-      q.y/=medium.y;
-      vec2 id=hash3(82.*identity).xy*12.;
-      float r=length(q);
-      float relief=grain(4.*q+id)+.42*grain(12.*q+id);
-      // Accretion is asymmetric. Older layers are off centre and
-      // smoother than the lobes along the outer growth front.
-      float radius=.9+.16*(relief-.71)+.045*sin(5.*q.x-2.*q.y+identity*4.);
-      float mask=1.-smoothstep(-aa,aa,r-radius);
-      if(mask<=0.)return vec4(0.);
-      float z=sqrt(max(0.,radius*radius-r*r));
-      vec2 bumps=vec2(grain(17.*q+id),grain(14.*q-id))-.5;
-      vec2 slope=rotation(-.63*medium.w)*(q+.145*bumps);
-      vec3 d=incident,right=normalize(cross(d,vec3(0.,1.,0.)));
-      vec3 n=normalize(right*slope.x+cross(right,d)*slope.y-d*(z+.025));
-      float f=fresnel(-dot(n,d),indices.x);
-      float flecks=grain((21.+2050.*medium.z)*q+id);
-      vec2 core=(hash3(67.*identity+19.).xy-.5)*.24;
-      float ring=length(q-core*(1.-r))-.16*r*(relief-.71);
-      ring+=.047*(grain(3.2*q-id)-.5)+.043*q.y;
-      float layers=.5+.5*cos((19.+6.*identity)*ring+1.6*relief);
-      float heart=1.-smoothstep(.12,.28,ring);
-      float opaque=max(heart,smoothstep(.22,.91,layers)*(.58+.42*relief));
-      opaque=mix(opaque,.82,smoothstep(.65,.94,ring));
-      float cloud=clamp(.22+.23*z+.40*opaque+.24*(flecks-.5),0.,1.);
-      vec3 path=refract(d,n,1./indices.x);
-      float chord=-2.*dot(n,path);
-      vec3 inner=-normalize(n+chord*path);
-      vec3 ray=refract(path,inner,indices.x);
-      vec3 transmitted=background(ray)*exp(-iceAbsorption*(.5*chord*medium.z));
-      vec3 light=mat3(viewMatrix)*sun;
-      // Under a thick cloud deck the sky hemisphere is still brighter
-      // than the ground. The glossy shell reflects this horizon too.
-      vec3 up=viewMatrix[1].xyz;
-      float sky=clamp(.47+.43*dot(n,up)-.19*dot(n,d),0.,1.);
-      vec3 diffuse=dayFill(sun.y)*vec3(.81,.89,.97)*(.09+.86*sky*sky)+
-        dayBeam*(.31*max(0.,dot(n,light))+.09*layers);
-      vec3 reflected=environment(reflect(d,n));
-      // Clear ice between successive shells sees the layers on the
-      // far side as well as a reduced, refracted scene.
-      transmitted=mix(transmitted,.56*diffuse,.25+.28*z);
-      vec3 radiance=mix(mix(transmitted,diffuse,cloud),reflected,f)+
-        dayBeam*pow(max(0.,dot(reflect(d,n),light)),92.)*.73;
-      return vec4(sRGBTransferOETF(vec4(radiance,1.)).rgb,mask);
-    }
+    ${hailLightGLSL}
     // Hexagonal basal plane. Each arm has an individual growth limit,
     // a tapered spine and alternating generations of sixty-degree ribs.
     float dendrite(vec2 p,float width,float habit){
@@ -403,6 +385,7 @@ export function createSnowfall({sun=new Vector3(.748,.36,-.567).normalize(),seed
     }
     void main(){
       vec2 uv=(gl_PointCoord-.5)*vec2(2.,-2.);
+      if(tiles>1.)uv=(2.*gl_FragCoord.xy-resolution)/(medium.z*magnification);
       vec2 across=vec2(shape.y,-shape.x);
       vec2 p=uv+across*(dot(uv,across)*(shape.z-1.));
       float mask=1.-smoothstep(.06,1.,dot(p,p));
@@ -412,16 +395,27 @@ export function createSnowfall({sun=new Vector3(.748,.36,-.567).normalize(),seed
         vec4 resolved=medium.x>1.5?hailLight(p,aa):medium.x>.5?lens(p,aa):crystalLight(p,aa);
         colour=mix(colour,resolved,shape.w);
       }
-      gl_FragColor=vec4(colour.rgb,colour.a*tint.a);
+      if(tiles>1.){
+        // A fixed optical field separates the magnified specimen from
+        // the landscape. Only the ice samples the real scene behind it.
+        float radius=min(.28*resolution.y,.46*resolution.x);
+        float r=length(gl_FragCoord.xy-.5*resolution)-radius;
+        vec3 well=mix(vec3(.15,.23,.30),vec3(.034,.079,.114),smoothstep(-radius,0.,r));
+        well=mix(well,vec3(.68,.85,.86),.70*smoothstep(-2.2,-.8,r));
+        gl_FragColor=vec4(mix(well,colour.rgb,colour.a*tint.a),1.-smoothstep(-.8,.4,r));
+      }else gl_FragColor=vec4(colour.rgb,colour.a*tint.a);
     }`,
   });
   const mesh=new Points(geometry,material);
   mesh.frustumCulled=mesh.visible=false;
   mesh.renderOrder=14;
-  let maxWidth=0;
+  let maxWidth=0,hailScale=0;
   function resize(){
     const {x,y}=resolution.value;
-    magnification.value=maxWidth?Math.min(248,.60*y,.90*x/specimens.value)/maxWidth:0;
+    const single=specimens.value===1&&inspectHail.value&&hailScale>0;
+    tiles.value=single?Math.max(2,Math.ceil(Math.min(.57*y,.94*x)/128)):1;
+    if(specimens.value)mesh.geometry.instanceCount=tiles.value**2;
+    magnification.value=single?Math.min(.52*y,.83*x)/hailScale:maxWidth?Math.min(248,.60*y,.90*x/specimens.value)/maxWidth:0;
   }
   return {mesh,setScene(texture,width,height){
     screen.value=texture;
@@ -434,6 +428,7 @@ export function createSnowfall({sun=new Vector3(.748,.36,-.567).normalize(),seed
     if(mesh.geometry!==geometry)mesh.geometry.dispose();
     mesh.geometry=geometry;
     specimens.value=maxWidth=0;
+    tiles.value=1;
     if(!phase)return;
     const sizes=[diameterMm].flat(),flakes=new Uint8Array(sizes.length*4);
     if(!sizes.length||sizes.length>256)throw new RangeError('Expected 1–256 specimens');
@@ -461,22 +456,48 @@ export function createSnowfall({sun=new Vector3(.748,.36,-.567).normalize(),seed
     const hail=front?.hail??0,weight=rain+snow+.12*hail;
     pellets.value=weight>0?.12*hail/weight:0;
     liquid.value=weight>0?rain/weight:0;
+    const dt=previous===undefined?0:Math.max(0,time-previous);
+    const body=front?.hailBody;
+    if(body){
+      const {diameter,speed,ice,water,dry,wet,roughness}=body;
+      const frozen=ice/Math.max(1e-15,ice+water);
+      // Integrate changing fall speed so a new diameter never shifts the
+      // whole population by the speed difference times absolute time.
+      const distance=hailMotion.x<0||time<previous?speed*time:
+        hailMotion.z+.5*(hailMotion.y+speed)*dt;
+      hailMotion.set(ice+water>0?diameter:0,speed,distance);
+      // Fraction of the radius built up by collection. Porosity drives
+      // internal scattering. The same size can carry different ice masses.
+      const original=Math.max(0,ice+(body.melted??0)-dry-wet);
+      const volume=Math.PI/6*diameter**3;
+      const shell=Math.max(0,1-Math.cbrt(original/(450*volume)));
+      accretion.set(shell,Math.max(0,1-(ice/917+water/1000)/volume));
+      hailSurface.set(roughness,dry+wet>0?dry/(dry+wet):1,Math.min(1,18*(1-frozen)),frozen);
+    }else{
+      hailMotion.set(-1,0,0);
+      accretion.set(.5,.2);
+      hailSurface.set(.8,.66,0,1);
+    }
+    hailScale=body?front.hailScale??.010:0;
+    resize();
     growth.set(front?.aggregation??.86,front?.rime??.22);
-    extinction.value=precipitationExtinction(rain,snow,hail);
+    extinction.value=precipitationExtinction(rain,snow,hail,body);
     strength.value=1.22*Math.sqrt(flux/(flux+5));
-    clock.value=time;
+    // A paused or scrubbed track must recover the same orientation even
+    // while wind and waves keep running. Slow the tumble for inspection.
+    clock.value=body&&specimens.value&&Number.isFinite(body.time)?body.time*.003:time;
     pixels.value=focal;
     // Analytic advection keeps seeking and sparse redraws deterministic.
     const a=.64*time,b=1.47*time,c=.91*time;
     drift.set(.69*time+.53*Math.sin(a)+.21*Math.sin(b),.11*time+.45*Math.sin(c));
     wind.set(.69+.53*.64*Math.cos(a)+.21*1.47*Math.cos(b),.11+.45*.91*Math.cos(c));
     if(front){
-      const dt=previous===undefined?0:Math.max(0,time-previous);
-      flow.x+=dt*(front.east-.69);
-      flow.y+=dt*(front.south-.11);
+      const east=(front.east??.69)-.69,south=(front.south??.11)-.11;
+      flow.x+=dt*east;
+      flow.y+=dt*south;
       drift.add(flow);
-      wind.x+=front.east-.69;
-      wind.y+=front.south-.11;
+      wind.x+=east;
+      wind.y+=south;
     }
     previous=front?time:undefined;
   },dispose(){if(mesh.geometry!==geometry)mesh.geometry.dispose();geometry.dispose();material.dispose();}};

@@ -1,3 +1,4 @@
+import {hailJourney} from '../../src/hail.js';
 import {iceGrowth,representative} from '../../src/hydrometeors.js';
 import {planetClimate} from '../../src/planet-climate.js';
 import {radius} from './site.js';
@@ -73,7 +74,12 @@ export function precipitationAt(field,basis,x,z,altitude,seconds){
       rate:emitted,duration:cold/representative('snow',emitted).speed,
       temperature:Math.min(0,temperature)-.0065*.5*cold,wind:.26*Math.hypot(u,v,w),
       residence:mixedDepth/8*(1+updraft/14),cloudTemperature,supercooled,updraft,cloudDepth});
-    return {depth,emitted,evaporated,hailFraction,aggregation,rime,supercooled,cloudDepth,updraft};
+    // Bulk riming only supplies an upper bound on diverted mass. A
+    // graupel embryo must actually reach hail size before cloud exit.
+    const column=hailFraction>0?{base:cell.base,top:cell.top,updraft,supercooled,freezing,altitude}:null;
+    const stone=column&&hailJourney(column);
+    return {depth,emitted,evaporated,hailFraction:stone?.formed?hailFraction:0,
+      aggregation,rime,supercooled,cloudDepth,updraft,column,stone};
   }
   const slow=parcel(source);
   // A stone spends only a few minutes below cloud. Approximate wind by
@@ -90,24 +96,28 @@ export function precipitationAt(field,basis,x,z,altitude,seconds){
     const rate=first.emitted*first.hailFraction;
     // Keep an almost empty predictor from chasing a vanishingly small
     // pellet population across a moving storm edge.
-    hailLag=Math.max(0,tower.base-altitude)/representative('hail',5+(rate-5)*smooth(rate/5)).speed;
+    hailLag=first.stone?.formed?first.stone.ground.time-first.stone.release.time:
+      Math.max(0,tower.base-altitude)/representative('hail',5+(rate-5)*smooth(rate/5)).speed;
     tower=hailSource();
     if(tower.updraft>0)fast=parcel(tower);
+    if(fast.stone?.formed)hailLag=fast.stone.ground.time-fast.stone.release.time;
   }
   const retained=1-slow.hailFraction;
   const emitted=slow.emitted*retained+fast.emitted*fast.hailFraction;
   const evaporated=slow.evaporated*retained+fast.evaporated*fast.hailFraction;
   const residual=(slow.emitted-slow.evaporated)*retained;
   const pellets=(fast.emitted-fast.evaporated)*fast.hailFraction;
-  // Approximate melt in degree-seconds. Shed water arrives with the stones.
-  const warmTime=Math.min(fast.depth,melt)/representative('hail',pellets).speed;
-  const hail=pellets*Math.exp(-.5*Math.max(0,temperature)*warmTime/2200);
+  // The attached liquid travels with the core. Only shed water and
+  // fully melted stones enter the rain flux. No collection below base.
+  const body=fast.stone?.ground,exit=fast.stone?.release;
+  const hail=pellets>0&&body?.ice>0?pellets*Math.min(1,(body.ice+body.water)/(exit.ice+exit.water)):0;
+  const hailBody=hail>0?body:null,hailColumn=hail>0?fast.column:null;
   const snow=residual*ice,rain=residual*(1-ice)+(pellets-hail);
   const {aggregation,rime}=slow;
   const {supercooled,cloudDepth,updraft}=hail>0?fast:slow;
   const cloudBase=source.base??(hail>0?tower.base:null);
   return {rain,snow,hail,aggregation,rime,supercooled,cloudDepth,updraft,
-    hailSpeed:representative('hail',hail).speed,base:cloudBase,cloudCover:1-deficit,temperature,emitted,evaporated,lag,hailLag,
+    hailBody,hailColumn,hailSpeed:hailBody?.speed??representative('hail',hail).speed,base:cloudBase,cloudCover:1-deficit,temperature,emitted,evaporated,lag,hailLag,
     rainSpeed:representative('rain',rain).speed,snowSpeed:representative('snow',snow).speed,
     east:.26*(u*basis[0]+v*basis[1]+w*basis[2]),
     south:.26*(u*basis[6]+v*basis[7]+w*basis[8])};
@@ -118,12 +128,12 @@ export function precipitationAt(field,basis,x,z,altitude,seconds){
 // with D in mm, integrate twice the projected area (extinction
 // efficiency ~2). Porous, slow aggregates occult more area per unit
 // flux. The snow fit is a bulk approximation, not a flake habit model.
-export function precipitationExtinction(rain,snow,hail=0){
+export function precipitationExtinction(rain,snow,hail=0,hailBody){
   // Qext approximately 2, projected disk area per mass in the air.
   let pellets=0;
   if(hail>0){
-    const h=representative('hail',hail);
-    pellets=3*hail/(3600*h.speed*h.density*h.diameter*h.aspect**(2/3));
+    const h=hailBody??representative('hail',hail);
+    pellets=3*hail/(3600*h.speed*h.density*h.diameter*(h.aspect??1)**(2/3));
   }
   return .000365*rain**.63+.0021*snow**.72+pellets;
 }
@@ -156,7 +166,7 @@ export function precipitationChart(field,basis){
     const h=Math.max(0,y);
     for(let i=0;i<9;i++){
       const cell=precipitationAt(field,basis,x+(i%3-1)*3200,z+(Math.floor(i/3)-1)*3200,h,time);
-      showers[i]=precipitationExtinction(cell.rain,cell.snow,cell.hail);
+      showers[i]=precipitationExtinction(cell.rain,cell.snow,cell.hail,cell.hailBody);
       if(i===4)centre=cell;
     }
     return centre;
@@ -180,11 +190,11 @@ export function impactGrid(tick,x,z){
 // patch. Each packet receives the vertical momentum of all water (liquid
 // and ice) crossing its area during one tick. Only the impulse drives
 // short waves, the open lake's mean water level remains prescribed.
-export function rainImpacts(wake,floor,x,z,elapsed,from,to,rain,snow=0,hail=0){
+export function rainImpacts(wake,floor,x,z,elapsed,from,to,rain,snow=0,hail=0,hailBody){
   if(!(rain+snow+hail>0&&to>from&&to-from<=.5))return;
   const frequency=impactFrequency,area=impactSpan**2;
   const momentum=rain*representative('rain',rain).speed+snow*representative('snow',snow).speed+
-    hail*representative('hail',hail).speed;
+    hail*(hailBody?.speed??representative('hail',hail).speed);
   const impulse=momentum*area/(3600*frequency);
   for(let i=Math.floor(from*frequency)+1;i<=to*frequency;i++){
     const cell=impactGrid(i,x,z);

@@ -18,12 +18,23 @@ export function contactResponse(drop,ice,normalSpeed,lake,snowy,wetness,pellet=f
   const energy=.5*drop.mass*Math.max(0,normalSpeed)**2;
   const surfaceWork=Math.PI*.073*drop.diameter**2;
   const excess=Math.max(0,energy-3*surfaceWork);
-  // A solid pellet can rebound from soil. On water the pellet sinks
-  // and its energy goes into the same capillary budget as a drop.
+  // The ice skeleton stores elastic energy. Retained water travels
+  // with it but dissipates its share. Rough rime crushes on contact.
   const restitution=.105*(1-.63*saturate(wetness));
-  const fraction=pellet&&!lake?0:ice||(!lake&&snowy)?0:lake?.015:.001+.009*saturate(wetness);
-  const launch=pellet&&!lake&&!snowy?Math.min(1.65,restitution*Math.max(0,normalSpeed)):
-      Math.sqrt(2*excess*fraction/drop.mass);
+  let launch=0;
+  if(pellet&&!lake&&!snowy){
+    if(drop.ice===undefined)launch=Math.min(1.65,restitution*Math.max(0,normalSpeed));
+    else{
+      const elastic=energy*(drop.ice/drop.mass)*restitution**2*(1-.65*saturate(drop.roughness));
+      // Smoothly limit the flight time to the contact history.
+      launch=1.65*Math.tanh(Math.sqrt(2*elastic/drop.mass)/1.65);
+    }
+  }else if(!ice&&(lake||!snowy)){
+    const fraction=lake?.015:.001+.009*saturate(wetness);
+    // A lake ejects water at the scale of the displaced volume.
+    const ejecta=pellet&&drop.ice!==undefined?1000*Math.PI/6*drop.diameter**3:drop.mass;
+    launch=Math.sqrt(2*excess*fraction/ejecta);
+  }
   const spread=1+Math.min(5,Math.pow(energy/surfaceWork,.25));
   return {energy,launch,spread};
 }
@@ -164,7 +175,7 @@ const fragmentShader=daylightAirGLSL+/* glsl */`
   uniform sampler2D screen;
   uniform vec2 resolution;
   uniform bool hasScene;
-  uniform float focal,waterIndex;
+  uniform float focal,waterIndex,hailRoughness;
   void main(){
     float r=length(uvLocal),mode=floor(pigment.y+.5);
     vec3 ray=normalize(eyeRay),n=normalize(axis);
@@ -172,7 +183,7 @@ const fragmentShader=daylightAirGLSL+/* glsl */`
     float a=pigment.x;
     vec3 colour;
     if(mode==5.){
-      float shell=r+.043*sin(7.*uvLocal.x+4.*uvLocal.y);
+      float shell=r+(.016+.054*hailRoughness)*sin(7.*uvLocal.x+4.*uvLocal.y);
       a*=1.-smoothstep(.80,1.,shell);
       vec3 cap=normalize(vec3(uvLocal,sqrt(max(.002,1.-r*r))))*mat3(viewMatrix);
       vec3 fill=dayFill(sun.y)*(.38+.55*max(0.,cap.y));
@@ -255,9 +266,10 @@ export function createWaterContact({sun,seed=0,groundAt,depthAt,surfaceAt=()=>0,
   const lipBuffer=new T.InstancedInterleavedBuffer(lips,stride).setUsage(T.DynamicDrawUsage);
   const sheets=contactGeometry(lipBuffer,true);
   const focal={value:1},screen={value:null},hasScene={value:false},resolution={value:new T.Vector2()};
+  const hailRoughness={value:.5};
   const material=new T.ShaderMaterial({vertexShader,fragmentShader,transparent:true,
     depthWrite:false,side:T.DoubleSide,forceSinglePass:true,
-    uniforms:{sun:{value:sun},dayObscuration,focal,waterIndex:{value:hydrometeor('rain',.001).index},screen,hasScene,resolution}});
+    uniforms:{sun:{value:sun},dayObscuration,focal,hailRoughness,waterIndex:{value:hydrometeor('rain',.001).index},screen,hasScene,resolution}});
   const mesh=new T.Mesh(geometry,material);
   mesh.visible=mesh.frustumCulled=false;
   mesh.renderOrder=13;
@@ -270,17 +282,29 @@ export function createWaterContact({sun,seed=0,groundAt,depthAt,surfaceAt=()=>0,
     mesh.visible=false;
     geometry.instanceCount=sheets.instanceCount=0;
     crowns.visible=false;
-    const rate=(fall?.rain??0)+(fall?.snow??0)+(fall?.hail??0);
+    const body=fall?.hailBody;
+    const hailRate=fall?.hail??0;
+    const melted=body&&!(body.ice>0);
+    const rainRate=(fall?.rain??0)+(melted?hailRate:0);
+    const rate=rainRate+(fall?.snow??0)+(melted?0:hailRate);
     if(!(clearance<7&&rate>0))return false;
     focal.value=pixels;
     const east=fall.east??.69,south=fall.south??.11;
-    const rain=representative('rain',fall.rain||0),snow=representative('snow',fall.snow||0);
+    const rain=representative('rain',rainRate),snow=representative('snow',fall.snow||0);
     // Equivalent water flux / particle mass gives the number crossing
     // a patch. A 10 mm hailstone must not count as many tiny drops.
-    const hail=representative('hail',fall.hail||0);
-    const pellets=(fall.hail||0)/hail.mass,flakes=(fall.snow||0)/snow.mass;
-    const population=pellets+flakes+(fall.rain||0)/rain.mass;
+    const hail=body?{diameter:body.diameter,speed:body.speed,ice:body.ice,
+      mass:body.ice+body.water,roughness:saturate(body.roughness)}:representative('hail',hailRate);
+    hailRoughness.value=hail.roughness??.5;
+    const pellets=melted?0:hailRate/hail.mass,flakes=(fall.snow||0)/snow.mass;
+    const unresolved=body?0:pellets;
+    const population=unresolved+flakes+rainRate/rain.mass;
     const density=rate/(rate+3),fade=saturate((7-clearance)/2);
+    // Fill the globally visible slots first, then the near-only slots.
+    // Moving the eye cannot change the mass or identity of an event.
+    const perSlot=pellets*impactSpan**2/(3600*impactFrequency);
+    const sparseShare=density/8;
+    const sparseChance=perSlot/sparseShare,nearChance=(perSlot-sparseShare)/(1-sparseShare);
     // Event keys use the world cell and absolute time slot, never the
     // eye or frame number. Seeking never replays missed impacts.
     const tick=Math.floor(time*impactFrequency);
@@ -301,10 +325,18 @@ export function createWaterContact({sun,seed=0,groundAt,depthAt,surfaceAt=()=>0,
         const weight=fade*(sparse?saturate(radius-Math.hypot(px-x,pz-z)):
           saturate((.92-edge)/.32)*density);
         if(!weight)continue;
+        // Rain and snow share the remaining slots. A large number
+        // of small drops must not erase the resolved hail impacts.
         const draw=hash(key+4)*population;
-        const pellet=draw<pellets,ice=!pellet&&draw<pellets+flakes;
-        const diameter=(pellet?hail:ice?snow:rain).diameter*(.83+.94*hash(key+5));
-        const drop=hydrometeor(pellet?'hail':ice?'snow':'rain',diameter);
+        const pellet=body?hash(key+7)<(sparse?sparseChance:nearChance):draw<unresolved;
+        if(!pellet&&!population)continue;
+        const ice=!pellet&&draw<unresolved+flakes;
+        let drop;
+        if(pellet&&body)drop=hail;
+        else{
+          const diameter=(pellet?hail:ice?snow:rain).diameter*(.83+.94*hash(key+5));
+          drop=hydrometeor(pellet?'hail':ice?'snow':'rain',diameter);
+        }
         if(age*drop.speed<-.19)continue;
         normal[0]=normal[2]=0;normal[1]=1;
         const floor=groundAt(px,pz,normal);

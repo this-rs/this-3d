@@ -73,3 +73,13 @@ test('a direct landing finishes a partial cold replay and exposes the subsequent
   ok(thaw.melted>0&&thaw.liquid>0);
   ok(Math.abs(thaw.residual)<1e-10);
 });
+
+test('wet hail transfers its film to the catchment without adding precipitation',()=>{
+  const chart=localCatchment(()=>1,()=>({hail:12,hailBody:{ice:3e-4,water:1e-4},temperature:0}));
+  chart.update(0);
+  const {input,ice,infiltrated,residual}=chart.ledger();
+  const area=(chart.size-2)**2;
+  ok(Math.abs(input-area*12*240/3.6e6)<1e-10);
+  ok(Math.abs(ice-.75*input)<1e-10);
+  ok(infiltrated>0&&Math.abs(residual)<1e-10);
+});

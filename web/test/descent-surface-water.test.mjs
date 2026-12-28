@@ -36,3 +36,16 @@ test('solar radiation melts exposed snow and thick cover slows the melt',()=>{
   ok(remaining(.9,0)<remaining(.9,1));
   ok(remaining(.9,1)<remaining(-.5,0));
 });
+
+test('the attached film enters the surface as water exactly once',()=>{
+  const fall=Object.freeze({rain:2,hail:12,hailBody:{ice:3e-4,water:1e-4},temperature:0});
+  const wet=surfaceWater(()=>fall),split=surfaceWater(()=>({rain:5,hail:9,temperature:0}));
+  for(const time of [0,12.5]){
+    const stocks=wet.update(time),expected=split.update(time);
+    for(const name of ['soil','rock','slope']){
+      ok(Math.abs(stocks[name].ice-9*(240+time)/3600)<1e-12);
+      for(const key of Object.keys(expected[name]))
+        ok(Math.abs(stocks[name][key]-expected[name][key])<1e-12);
+    }
+  }
+});

@@ -1,3 +1,4 @@
+import {followHail,sampleHail} from './hail-lens.js';
 import {packCanopies,createTransmission} from './transmission.js';
 import {createBodyShadow} from './body-shadow.js';
 import {createNadirRenderer,waitForRestore,checkDevice} from './render-support.js';
@@ -588,7 +589,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   // One GPU-local copy just before the transparent precipitation draw.
   // Never read back to JS or sample our own output. The split waterline
   // uses multisampled offscreen targets where copyTexSubImage2D is invalid.
-  let backdrop,inspection;
+  let backdrop,inspection,hailTrack;
   function copyReceiver(renderer){
     if(renderer.getRenderTarget()){
       flakes.setScene(null,size.x,size.y);
@@ -961,7 +962,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     return pickLocation(origin,eye,ray.applyQuaternion(attitude));
   }
 
-  function draw(progress,{yaw=0,pitch=0,x=0,z=0,cull=true,clipWaterline=cull,elapsed=0,time=elapsed,weatherTime=0,observer='human',orbit,aim,inspectFall,inspectWaves=false,inspectRipples=false,
+  function draw(progress,{yaw=0,pitch=0,x=0,z=0,cull=true,clipWaterline=cull,elapsed=0,time=elapsed,weatherTime=0,observer='human',orbit,aim,inspectFall,hailProgress=1,inspectWaves=false,inspectRipples=false,
     thirdPerson=false,detail=false,handFocus=0,footContact=false,snowfall=0,snowTime=time,fallTime=weatherTime,faunaTime=time,distance=0,moving=false,run=false,heading=yaw,pace,dive=0,wetsuit=false}={}) {
     seconds.value=time;
     const anchor=aim?.altitude??(aim?Math.max(0,aim.frame.height(0,0)):landing);
@@ -1023,6 +1024,10 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     // metres use the walker's column, including with a third-person boom.
     const fall=y<cloudCeiling&&!aim?front.update(camera.position.x,camera.position.z,
       clearance<7?floor:y,weatherTime):null;
+    if(inspectFall!=='hail'||manual||!fall||y<0)hailTrack=undefined;
+    else if(!hailTrack&&fall.hailColumn)hailTrack=followHail(fall.hailColumn);
+    const hailSample=hailTrack&&sampleHail(hailTrack,hailProgress);
+    if(inspectFall==='hail'&&!hailSample)inspectFall=undefined;
     showers.value=manual?inspectionChart:front.showers;
     showerBase.value=manual?floor+1700:(fall?.base??5300);
     showerStrength.value=manual||fall?Math.max(...showers.value):0;
@@ -1063,7 +1068,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     const state=simulate({x,z,heading,elapsed,time,distance,moving,run,pace,dive,wetsuit,landed:clearance<7,
       footContact:footContact||moving||distance>0});
     if(clearance<7&&fall&&floor<1){
-      rainImpacts(wake,groundAt,x,z,elapsed,lastFall,fallTime,fall.rain,fall.snow,fall.hail);
+      rainImpacts(wake,groundAt,x,z,elapsed,lastFall,fallTime,fall.rain,fall.snow,fall.hail,fall.hailBody);
       lastFall=fallTime;
     }else lastFall=undefined;
     tracks.update(x,z);
@@ -1157,7 +1162,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     }else result=renderEye(under?Math.min(y,-.001):Math.max(y,.001),null);
     trace.height=result.clearance;
     if(trace.firstDraw)preparation.firstDraw();
-    return {...result,under,eyeY:y,split,snowy,receiver:surfaceState,rain:fall?.rain??0,snow:fall?.snow??0,hail:fall?.hail??0,fall,cover:tracks.cover,foot:tracks.last,footprints:tracks.count,hydro:state.hydro,emerge:state.emerge,
+    return {...result,under,eyeY:y,split,snowy,hailSample,receiver:surfaceState,rain:fall?.rain??0,snow:fall?.snow??0,hail:fall?.hail??0,fall,cover:tracks.cover,foot:tracks.last,footprints:tracks.count,hydro:state.hydro,emerge:state.emerge,
       swash,drag:state.drag,draining:runoff.active||(!wet&&!swash&&wake.active)||avatar.acting||avatar.settling||!!hiker?.body.active,
       triangles:renderer.info.render.triangles,calls:renderer.info.render.calls};
 
@@ -1245,10 +1250,11 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
       habitat.update(clearance,camera,faunaTime);
       if(inspection!==inspectFall){
         inspection=inspectFall;
-        flakes.inspect(inspection,inspection==='rain'?[1,3,5]:inspection==='hail'?[6,10,16]:[3,6,9]);
+        flakes.inspect(inspection,inspection==='rain'?[1,3,5]:inspection==='hail'?[hailTrack.scale*1000]:[3,6,9]);
       }
       const clock=manual?snowTime:fallTime;
-      flakes.update(clock,precipitation,focal,manual?null:fall);
+      flakes.update(clock,precipitation,focal,manual?null:hailSample?
+        {...fall,hailBody:hailSample,hailScale:hailTrack.scale}:fall);
       const impacts=strikes.update({x,z,time:clock,focal,clearance,snowy,
         fall:manual?{rain:0,snow:inspectionSnowRate}:fall,wetness:Math.min(1,film.x/.6)});
       if(hiker)hiker.update(clearance,time,camera);

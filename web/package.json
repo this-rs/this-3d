@@ -25,6 +25,10 @@
       "types": "./presentation/ui-mirror.d.ts",
       "import": "./presentation/ui-mirror.js"
     },
+    "./hail": {
+      "types": "./src/hail.d.ts",
+      "import": "./src/hail.js"
+    },
     "./catchment": {
       "types": "./src/catchment.d.ts",
       "import": "./src/catchment.js"

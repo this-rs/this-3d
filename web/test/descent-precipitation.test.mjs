@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import {ok,equal,deepEqual} from 'node:assert/strict';
-import {representative} from '../src/hydrometeors.js';
+import {hailJourney} from '../src/hail.js';
 import {worldFrame} from '../examples/descent/world.js';
 import {weatherField,cloudDetail} from '../examples/descent/weather.js';
 import {createCloudColumns} from '../examples/descent/software-clouds.js';
@@ -121,7 +121,16 @@ test('the same lake experiences ordinary rain and a rarer storm with hail',()=>{
   const shower=fall(96360),storm=fall(96480);
   equal(shower.hail,0);
   ok(storm.hail>2&&storm.rain>0&&storm.snow===0);
-  for(let t=96480;t<=96520;t++)ok(fall(t).hail>7);
+  // During the onset some water leaves with the film. The maximum
+  // reaches this receiver a little later than the old bulk estimate.
+  for(let t=96480;t<=96520;t++)ok(fall(t).hail>5);
+  for(let t=96505;t<=96545;t++)ok(fall(t).hail>7);
+  const {ground,release}=hailJourney(storm.hailColumn,true);
+  deepEqual(storm.hailBody,ground);
+  equal(storm.hailSpeed,ground.speed);
+  equal(storm.hailLag,ground.time-release.time);
+  ok(ground.shed>0&&ground.water>0&&ground.ice>ground.water);
+  equal(shower.hailBody,null);
   ok(storm.updraft>14&&storm.updraft<=30&&storm.supercooled>.48&&storm.cloudDepth>3500);
   deepEqual(fall(96360),shower);
   fields.weather.dispose();
@@ -145,7 +154,9 @@ test('separate flight times recover one source budget across both arrival window
     equal(late.hail,0);
     ok(late.rain+late.snow>0);
     near(both.emitted,fallout(tower.condensate));
-    near(early.hailLag,(tower.base-altitude)/representative('hail',early.emitted).speed);
+    const {release,ground}=hailJourney(early.hailColumn);
+    near(early.hailLag,ground.time-release.time);
+    near(early.rain,(early.emitted-early.evaporated)*ground.shed/(release.ice+release.water));
     for(const key of ['emitted','evaporated','rain','snow','hail'])
       near(early[key]+late[key],both[key]);
     for(const f of [early,late,both]){

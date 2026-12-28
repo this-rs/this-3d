@@ -727,7 +727,8 @@ Run `node check-fall-volume.mjs` to sweep an opaque wall through those
 distributions. GPU links `#mesure-pluie`, `#mesure-grele` and `#mesure-neige` freeze
 the source for 10 seconds while keeping the fall in motion.
 
-Click the local rate to magnify three specimens. A second click restores
+Click the local rate to magnify three drops or snow aggregates, or
+follow one hailstone from a single storm column. A second click restores
 the full population. Add `&loupe=gouttes`, `&loupe=grele` or `&loupe=cristaux` before
 the corresponding fragment to start there. The loupe uses the same
 shader and physical diameters, with translation and shutter blur removed.
@@ -746,7 +747,27 @@ The liquid and aggregate forms of each airborne sample share a mass.
 Resolved drops oscillate at constant volume. Their entry and exit normals
 determine refraction, Fresnel reflection and optical path length. An aggregate
 combines up to twelve branching plates with different orientations.
-Hail has a cloudy core and an irregular refractive shell.
+The reusable `@this-rs/3d/hail` module follows a porous graupel embryo
+in a steady plume. Supply elevations in m, peak updraft in m/s and
+supercooled liquid water content in g/m³ to `hailJourney(column, true)`.
+The optional history records seconds, masses in kg and diameters in m.
+Differential settling sweeps out liquid even during ascent. A ventilated
+heat budget partitions the catch between dry rime, wet growth and runoff.
+The model uses a prescribed lapse rate, crosswind and droplet size. It
+does not resolve the birth of the embryo, a changing storm or individual
+collisions. Only a stone that reaches 5 mm of ice in cloud qualifies.
+Bulk riming sets the maximum diverted flux. Travel below cloud base uses
+the computed trajectory, with shed water assigned to the fast rain flux.
+On impact the attached film joins surface water while the core adds ice.
+
+The hail lens replays that trajectory in about 18 seconds at fixed
+magnification. Pause it or drag the time slider to inspect a stage.
+A linked observation samples the initial weather epoch. Later changes
+in weather do not replace the selected grain. Surface lobes and trapped
+air are procedural approximations driven by accretion, porosity and film
+coverage. Ray tracing resolves the outer surface in the lens, with a
+spherical estimate of internal optical length. Tumbling is slowed for
+inspection. Ordinary airborne particles use a lower-cost silhouette.
 A single framebuffer copy supplies the visible background for both the
 airborne and impact passes. Off-screen rays and the split waterline
 use an approximate environment. Distant particles use a shutter footprint.

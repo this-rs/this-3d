@@ -1,5 +1,6 @@
 import {test} from 'node:test';
 import {ok,equal,deepEqual} from 'node:assert/strict';
+import {hailJourney} from '../src/hail.js';
 import {hydrometeor} from '../src/hydrometeors.js';
 import {rainImpacts} from '../examples/descent/precipitation.js';
 import {contactResponse,createWaterContact} from '../examples/descent/water-contact.js';
@@ -11,7 +12,7 @@ function events(contact,options={}){
   return Array.from({length:g.instanceCount},(_,i)=>({
     x:strike.getX(i),z:strike.getZ(i),y:strike.getY(i),age:strike.getW(i),
     nx:plane.getX(i),lake:plane.getW(i),vx:incident.getX(i),vy:incident.getY(i),
-    diameter:incident.getW(i),launch:response.getX(i),ice:response.getZ(i)<0
+    diameter:incident.getW(i),launch:response.getX(i),ice:response.getZ(i)<0,pellet:response.getZ(i)>7
   }));
 }
 
@@ -125,5 +126,56 @@ test('hail rebounds on dry soil, damps on a film and raises a sheet only on liqu
   const pooled=events(contact,{fall});
   ok(pooled.every(e=>e.lake&&e.y===Math.fround(4.001)));
   ok(contact.mesh.children[0].visible);
+  contact.dispose();
+});
+
+test('retained ice supplies rebound energy while water and rough rime damp it',()=>{
+  const mass=.0004,speed=18,diameter=.01;
+  const hit=(ice,roughness,wetness=0,snowy=false)=>contactResponse(
+    {diameter,mass,ice,roughness},false,speed,false,snowy,wetness,true);
+  const smooth=hit(mass,0),rough=hit(mass,1),melting=hit(mass/2,1);
+  equal(smooth.energy,.5*mass*speed**2);
+  ok(smooth.launch>rough.launch&&rough.launch>melting.launch);
+  ok(melting.launch>hit(mass/2,1,1).launch);
+  ok(.5*mass*melting.launch**2<.5*(mass/2)*speed**2);
+  equal(hit(mass,0,0,true).launch,0);
+  equal(hit(0,0).launch,0);
+});
+
+const storm={base:5000,top:9500,freezing:1030,updraft:29,supercooled:1};
+test('one local hail body sets number flux, incident velocity and water displacement',()=>{
+  const contact=createWaterContact({groundAt:x=>x<0?-1:1,sampleAt:()=>({vertical:.25})});
+  const {ground:body}=hailJourney(storm);
+  ok(body.caught>0&&body.water>0&&body.ice>0);
+  const fall={hail:30,hailBody:body};
+  const hits=events(contact,{fall});
+  ok(hits.some(e=>e.lake)&&hits.some(e=>!e.lake));
+  const mass=body.ice+body.water;
+  for(const e of hits){
+    equal(e.diameter,Math.fround(body.diameter));
+    equal(e.vy,Math.fround(-body.speed));
+    const expected=contactResponse({...body,mass},false,body.speed+.25*e.lake,e.lake,false,0,true);
+    equal(e.launch,Math.fround(expected.launch));
+  }
+  equal(contact.mesh.children[0].geometry.instanceCount,
+    hits.filter(e=>e.lake&&e.age>=0&&e.age<.064).length);
+  // Double the mass at constant density and flux. A coarser shower
+  // occupies a subset of the same clock slots.
+  const coarse=events(contact,{fall:{hail:30,hailBody:{...body,
+    diameter:body.diameter*Math.cbrt(2),ice:body.ice*2,water:body.water*2}}});
+  ok(coarse.length<hits.length);
+  ok(coarse.every(e=>hits.some(h=>h.x===e.x&&h.z===e.z&&h.age===e.age)));
+  const mixed=events(contact,{fall:{...fall,rain:40,snow:5}});
+  ok(mixed.some(e=>e.pellet)&&mixed.some(e=>e.ice)&&mixed.some(e=>!e.ice&&!e.pellet));
+  ok(mixed.filter(e=>e.pellet).every(e=>e.diameter===Math.fround(body.diameter)));
+  deepEqual(events(contact,{fall,time:frame.time}),hits);
+  contact.dispose();
+});
+
+test('complete melting routes residual hail flux to rain without a solid impact',()=>{
+  const contact=createWaterContact({groundAt:x=>x<0?-1:1});
+  const {ground:hailBody}=hailJourney({...storm,freezing:4000});
+  equal(hailBody.ice,0);
+  deepEqual(events(contact,{fall:{hailBody,rain:5,hail:10}}),events(contact,{fall:{rain:15}}));
   contact.dispose();
 });

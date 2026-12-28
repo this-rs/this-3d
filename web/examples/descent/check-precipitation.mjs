@@ -41,9 +41,22 @@ try {
       await present();
       assert.equal(await label.getAttribute('aria-pressed'),'true');
       assert.equal(await label.textContent(),type==='Pluie'?'Gouttes · 1 / 3 / 5 mm':
-        type==='Pluie et grêle'?'Grêlons · 6 / 10 / 16 mm':'Agrégats · 3 / 6 / 9 mm');
+        type==='Pluie et grêle'?'Grêle · Fermer la loupe':'Agrégats · 3 / 6 / 9 mm');
+      if(type==='Pluie et grêle'){
+        const slider=page.locator('#hail-track input');
+        await slider.press('End');
+        await page.waitForFunction(()=>document.querySelector('#hail-track strong').textContent==='Fonte partielle');
+        const end=await page.locator('#hail-track span').textContent();
+        assert.match(end,/8,\d+ mm/);
+        await slider.press('Home');
+        await page.waitForFunction(()=>document.querySelector('#hail-track strong').textContent==='Neige roulée ↑');
+        assert.match(await page.locator('#hail-track span').textContent(),/3,8 mm/);
+        await page.locator('#hail-track button').click();
+        await page.waitForFunction(()=>document.querySelector('#hail-track input').valueAsNumber>0);
+      }
       await label.click();
       await present();
+      assert.equal(await page.locator('#hail-track').isVisible(),false);
       assert.equal(await label.getAttribute('aria-pressed'),'false');
       assert.equal(await label.textContent(),value);
       console.log(address,value);

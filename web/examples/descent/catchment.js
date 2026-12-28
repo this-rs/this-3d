@@ -1,4 +1,5 @@
 import {createCatchment} from '../../src/catchment.js';
+import {surfaceForcing} from './surface-water.js';
 
 // One stationary chart from the landing to the swimming route. The
 // one-cell fringe is terrain too, but only accepts outward transfers.
@@ -14,7 +15,7 @@ export function localCatchment(height,column){
   // During approach, do a strip of terrain, the topology, or one
   // minute of history per call. A direct landing finishes immediately.
   function integrate(t,dt,sunY,staged){
-    const {rain=0,snow=0,hail=0,temperature=0,cloudCover=0}=column(t);
+    const {rain=0,snow=0,hail=0,temperature=0,cloudCover=0}=surfaceForcing(column(t));
     if(!grid){
       if(!rain&&!snow&&!hail)return true;
       if(rows<size){
