@@ -200,6 +200,21 @@ airborne droplets for up to 0.54 s. The model prescribes speed
 and approximates turbulence. It does not resolve propeller blades,
 conserve entrained air mass or couple forces back into the hull motion.
 
+For display, each droplet covers an ellipse aligned with its projected
+velocity relative to the tracking camera. A 1/200 s exposure and a
+1.5 pixel sampling footprint spread its opacity over the projected area.
+The screen path is capped at six pixels and the point at 19 pixels.
+This estimate assumes fixed camera orientation during the exposure.
+Opacity rises over the first 12 ms of flight. The envelope is normalised
+to preserve its time integral before projection and compositing. The
+launch schedule, seed and both motor pulses each use their own phase,
+so a long seek needs no previous frame and leaves airborne drops intact.
+
+The renderer skips the spray pass when no speed sample in the droplet
+history can launch spray and the sum of wave acceleration amplitudes
+is below 0.21 g. This bound leaves a margin below the 0.22 g production
+threshold. The residual wash is drawn independently.
+
 ## Draw the view
 
 ```js
@@ -308,6 +323,10 @@ A periodic cell atlas supplies bubble borders and gaps in torn films.
 Coarse eddies distort the film while small pores stay anchored to water
 coordinates. Active sources produce thicker patches. A second sample
 2 cm towards the sun estimates how much a nearby fold shades the film.
+For each repeating ripple and foam layer the host projects the camera
+offset and wind drift in double precision, then removes whole texture
+turns. The shader adds the local coordinates. The caustic pass uses the
+same ripple phases as the reflection shader.
 This changes shading without adding mesh vertices or initiating breaking.
 
 | Setting | Angular × radial segments | Sky atlas | Max cloud samples per ray | Caustics map | Wash map |
@@ -413,5 +432,11 @@ Node tests check for both a shallow spur and an open channel across several
 adjacent bearings.
 
 Pixel checks cover projected light, clarity, atmosphere, wind-driven foam,
-motor start and stop, airborne spray, camera orbit, residual wash and replay. The browser test also
-checks resource teardown, offline operation and PNG export.
+motor start and stop, airborne spray, camera orbit, residual wash and replay.
+The browser test shifts the viewport by one pixel and reads back the spray
+alone. The sum of absolute alpha differences after alignment must stay
+within 0.5% of the original total alpha. The same limit applies across
+the 540 s seed period and the former 4096 s clock reset, using times
+one microsecond either side. Full-frame checks cover the clock reset
+and the former 8192 m distance wrap. The test also checks resource
+teardown, offline operation and PNG export.

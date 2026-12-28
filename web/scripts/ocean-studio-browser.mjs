@@ -46,7 +46,7 @@ try{
     const view=createOceanView({renderer,quality:'low'});
     renderer.setClearColor(0x152939,.625);
     // Keep the actual material and packed uniforms for the vertex readback.
-    let surfaceMaterial,waterMesh,spray,focusBuffer,focusPasses=0;
+    let surfaceMaterial,waterMesh,spray,sprayCamera,focusBuffer,focusPasses=0;
     const draw=renderer.render;
     renderer.render=function(scene,camera){
       scene.traverse(m=>{
@@ -54,7 +54,7 @@ try{
           surfaceMaterial=m.material;
           waterMesh=m;
         }
-        if(m.isPoints)spray=m;
+        if(m.isPoints){spray=m;sprayCamera=camera;}
       });
       if(scene.material?.blending===THREE.AdditiveBlending){
         focusBuffer=renderer.getRenderTarget();
@@ -222,6 +222,48 @@ try{
     if(changedPixels(render(launch),render(stopped))<32)throw new Error('Missing boat at rest');
     const cruise={...moving,time:.5,cameraHeight:3.38,pitch:-.23};
     const withSpray=render(cruise);
+    // Translate the viewport by one pixel without changing the wave phases,
+    // droplet ages or camera. Opacity must travel with the spray. Read alpha
+    // alone because the colour response includes a screen-space vignette.
+    const {sprayShiftError,sprayClockError}=(()=>{
+      const target=new THREE.WebGLRenderTarget(width+1,height,{depthBuffer:false});
+      const clear=renderer.getClearColor(new THREE.Color()),alpha=renderer.getClearAlpha();
+      function coverage(x,time){
+        if(time!==undefined){
+          renderer.setRenderTarget(null);
+          renderer.setClearColor(clear,alpha);
+          render({...cruise,weather:'sunset',time});
+        }
+        const rgba=new Uint8Array(width*height*4);
+        renderer.setClearColor(0,0);
+        target.viewport.set(x,0,width,height);
+        renderer.setRenderTarget(target);
+        renderer.render(spray,sprayCamera);
+        renderer.readRenderTargetPixels(target,x,0,width,height,rgba);
+        return rgba;
+      }
+      function compare(a,b,label){
+        let total=0,error=0;
+        for(let i=3;i<a.length;i+=4){
+          total+=a[i];
+          error+=Math.abs(a[i]-b[i]);
+        }
+        if(total<255||error>.005*total)throw new Error('Spray coverage changed at '+label+': '+[total,error]);
+        return error/total;
+      }
+      try{
+        const sprayShiftError=compare(coverage(0),coverage(1),'viewport shift');
+        // The previous clock wrapped at 4096 s and rebuilt every live drop.
+        // Also straddle the full period of the launch seed increments.
+        const sprayClockError=Math.max(...[4096,540].map(t=>
+          compare(coverage(0,t-1e-6),coverage(0,t+1e-6),t+' s')));
+        return {sprayShiftError,sprayClockError};
+      }finally{
+        renderer.setRenderTarget(null);
+        renderer.setClearColor(clear,alpha);
+        target.dispose();
+      }
+    })();
     spray.geometry.setDrawRange(0,0);
     if(changedPixels(withSpray,render(cruise))<6)throw new Error('No airborne spray in calm conditions');
     spray.geometry.setDrawRange(0,Infinity);
@@ -243,6 +285,21 @@ try{
     spray.geometry.setDrawRange(0,0);
     if(changedPixels(falling,render(cut))<6)throw new Error('Airborne spray vanished at throttle cut');
     spray.geometry.setDrawRange(0,Infinity);
+    render({...cut,time:2.6,wind:1});
+    if(spray.visible||!surfaceMaterial.uniforms.trailActive.value)
+      throw new Error('Residual foam alone should not schedule a spray pass');
+    render({...launch,wind:17});
+    if(!spray.visible)throw new Error('Missing wind-driven spray pass');
+    // Both earlier resets crossed a whole field of unrelated ripple samples.
+    // A two-microsecond step with no boat isolates wind drift. Then cross
+    // the old distance limit at a fixed time with a live wake.
+    const windy={...cruise,weather:'sunset',boat:false,wind:7};
+    const sailing={...cruise,weather:'sunset',time:1,wind:5};
+    const rippleJumps=[
+      changedPixels(render({...windy,time:4096-1e-6}),render({...windy,time:4096+1e-6})),
+      changedPixels(render({...sailing,boatDistance:8192-1e-6}),render({...sailing,boatDistance:8192+1e-6})),
+    ];
+    if(Math.max(...rippleJumps)>.005*width*height)throw new Error('Surface texture jumped: '+rippleJumps);
     let boatFoam;
     for(const mode of ['surface','breaking','foam']){
       const reference=render({...launch,mode});
@@ -589,6 +646,7 @@ try{
     if(gl.isContextLost()||gl.getError()!==gl.NO_ERROR)throw new Error('Ocean invalidated its host context');
     renderer.dispose();
     return {samples,coastErrors,horizonExcess,wakeMetres,wakeError,liftError,peakLift,releaseError,peakRelease,
+      sprayShiftError,sprayClockError,rippleJumps,
       positionMetres:peaks[0],normal:peaks[1],jacobian:peaks[2],
       productionRate:peaks[3],foamFraction:peaks[4],producing,draining,foregroundDelta,calmFoam,stormFoam};
   });

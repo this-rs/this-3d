@@ -3,6 +3,7 @@
 import {boatFrame,wakeGeometry,wakeMaterial} from './sea-wake.js';
 import {environment,coastProjection} from './sea-sky.js';
 import {foamShader} from './sea-foam.js';
+import {rippleFrame} from './sea-phases.js';
 import {bedShader,shelfDepth,exposedShelf} from './sea-floor.js';
 
 const varyings=`
@@ -10,20 +11,17 @@ const varyings=`
   varying vec2 label;
   varying float horizontalArea;
   varying vec3 aeration;
-  uniform float seconds, wind;
+  uniform float wind;
 `;
 
 // Low-frequency chop is resolved on the light grid as well as in the
 // surface shader. The finer capillary waves only modulate the reflection.
-const chop=`
+const chop=rippleFrame.shader+`
   uniform sampler2D ripples;
-  vec2 shortWaves(vec2 p,vec2 drift,float strength,float lod){
-    vec2 a=textureLod(ripples,(p-drift)*vec2(.099,.204),max(1.,lod)).rg-.5;
-    vec2 b=textureLod(ripples,mat2(.83,-.55,.55,.83)*(p-.66*drift)*vec2(.218,.414),max(1.6,lod+1.)).rg-.5;
+  vec2 shortWaves(vec2 p,float strength,float lod){
+    vec2 a=textureLod(ripples,longUV(p),max(1.,lod)).rg-.5;
+    vec2 b=textureLod(ripples,obliqueUV(p),max(1.6,lod+1.)).rg-.5;
     return (a+.56*b)*vec2(1.,1.35)*strength;
-  }
-  vec2 windDrift(){
-    return seconds*min(1.3,wind*.12)*vec2(.24,.73);
   }
   float chopStrength(){
     return (.107+.146*smoothstep(0.,12.,wind))*smoothstep(0.,2.8,wind);
@@ -156,7 +154,7 @@ export const focusVertex=waves+chop+shelfDepth+`
   void main(){
     vec3 meanRay=refract(-sun,vec3(0.,1.,0.),1./1.333);
     waveAt((uv-.5)*35.+meanRay.xz*(2.7/meanRay.y),0.,0.);
-    vec2 slope=shortWaves(label+travel,windDrift(),chopStrength(),0.);
+    vec2 slope=shortWaves(label,chopStrength(),0.);
     vec3 n=normalize(normalAtWave+vec3(slope.x,0.,slope.y));
     vec3 d=refract(-sun,n,1./1.333);
     // Intersect the actual sloping shelf along the refracted solar ray.
@@ -205,6 +203,7 @@ export const seaFragment=environment+coastProjection+varyings+chop+foamShader+bo
   uniform int mode;
   uniform vec2 size;
   uniform vec3 water;
+  uniform vec2 gridShift;
   uniform mat4 projectionMatrix;
   float sat(float a){return clamp(a,0.,1.);}
   void main(){
@@ -214,20 +213,18 @@ export const seaFragment=environment+coastProjection+varyings+chop+foamShader+bo
     vec2 screen=gl_FragCoord.xy/size;
     vec3 normal=normalize(normalAtWave);
     float agitation=smoothstep(.0,12.,wind);
-    vec2 p=label+travel;
-    vec2 drift=windDrift();
+    vec2 p=label;
     float footprint=length(fwidth(p));
     float lod=log2(max(.01,47.*footprint));
-    vec2 slope=shortWaves(p,drift,chopStrength(),lod);
-    vec2 crosswind=mat2(.8,.6,-.6,.8)*(p-.52*drift);
-    slope+=(texture2D(ripples,crosswind*vec2(.057,.082)).rg-.5)*chopStrength()*.7;
-    vec4 c=texture2D(ripples,(p-.29*drift)*.97);
-    vec4 d=texture2D(ripples,mat2(1.18,.88,-.88,1.18)*(p-.24*drift)+.061*c.ba);
+    vec2 slope=shortWaves(p,chopStrength(),lod);
+    slope+=(texture2D(ripples,crosswindUV(p)).rg-.5)*chopStrength()*.7;
+    vec4 c=texture2D(ripples,capillaryUV(p));
+    vec4 d=texture2D(ripples,fineUV(p)+.061*c.ba);
     vec2 fine=(.67*(c.rg-.5)+.37*(d.rg-.5))*chopStrength();
     vec3 foamState=aeration;
     vec4 wash=vec4(0.);
     if(trailActive){
-      vec2 eddy=texture2D(ripples,p*.054).gr-.5;
+      vec2 eddy=texture2D(ripples,eddyUV(p)).gr-.5;
       eddy.y=-eddy.y;
       vec2 q=wakeCoords(world.xz);
       wash=trailAt(q+.57*eddy+.1*(c.rg-.5));
@@ -253,7 +250,7 @@ export const seaFragment=environment+coastProjection+varyings+chop+foamShader+bo
     float fresnel=.5*dot(terms,terms);
     fresnel*=1.-variance*.31*(1.-facing);
 
-    vec4 froth=whitecaps(p,foamState,seconds);
+    vec4 froth=whitecaps(p,foamState);
     vec3 foamy=world+vec3(0.,froth.w,0.);
     vec3 skin=cross(dFdx(foamy),dFdy(foamy));
     skin*=inversesqrt(max(1.e-16,dot(skin,skin)));
@@ -262,7 +259,7 @@ export const seaFragment=environment+coastProjection+varyings+chop+foamShader+bo
     vec3 light;
     if(mode==1){
       light=mix(vec3(.032,.086,.128),vec3(.69,.85,.86),sat(dot(normal,normalize(vec3(.6,.65,-.5)))));
-      vec2 grid=abs(fract(p*.5-.5)-.5)/max(fwidth(label*.5),vec2(.0001));
+      vec2 grid=abs(fract(p*.5+gridShift-.5)-.5)/max(fwidth(label*.5),vec2(.0001));
       light*=mix(.42,1.,smoothstep(.25,1.,min(grid.x,grid.y)));
     }else if(mode==2){
       light=mix(vec3(.005,.017,.024)+.014*normal.y,vec3(.5,1.3,1.65),foam);
@@ -347,22 +344,29 @@ export const seaFragment=environment+coastProjection+varyings+chop+foamShader+bo
 // A launch site is a fixed material label and an independent time offset.
 export const sprayVertex='#define SPRAY\n'+waves+`
   uniform vec2 size;
-  uniform vec3 sun;
   varying vec3 drop;
+  varying vec2 crossTrack;
   uniform vec2 motion[34];
+  uniform bool crestSpray;
+  uniform vec4 sprayClock;
   void main(){
-    float cycle=seconds/.54+position.z;
+    float cycle=sprayClock.x+position.z;
     float age=.54*fract(cycle);
     float frames=age*60.;
     int i=int(frames);
     float speed=motion[int(frames+.5)].x;
     float behind=mix(motion[i].y,motion[i+1].y,fract(frames));
-    float born=seconds-age;
     // Change the spray distribution at each rebirth, never in midair.
-    vec3 seed=fract(position.zxy*vec3(73.1,17.41,23.93)+floor(cycle)*vec3(.317,.531,.733));
+    float generation=mod(sprayClock.y+floor(cycle),1000.);
+    vec3 seed=fract(position.zxy*vec3(73.1,17.41,23.93)+generation*vec3(.317,.531,.733));
     float j=fract(211.85*position.x+17.27*position.y);
     float fine=fract(879.3*position.z+position.x*.57);
     bool motor=speed>.72&&seed.x<.67;
+    if(!motor&&!crestSpray){
+      gl_Position=vec4(2.,2.,2.,1.);
+      gl_PointSize=1.;
+      return;
+    }
     bool propeller=seed.x<.31;
     bool closing=seed.x<.127;
     vec2 site=position.xy-vessel.zw*behind;
@@ -374,10 +378,16 @@ export const sprayVertex='#define SPRAY\n'+waves+`
       // not with the camera. A second burst forms where the trough closes.
       aft=closing?4.8+.83*seed.y:propeller?3.16+.38*seed.y:-.84+3.26*seed.y;
       float width=propeller?.32*seed.z:min(1.11,.16+(aft+2.6)*bowSpread(speed))+.1*(seed.z-.5);
-      pulse=.76+.19*sin(14.8*born+side*.88+aft)+.14*sin(23.1*born-3.*aft);
+      vec2 born=sprayClock.zw-age*vec2(14.8,23.1);
+      pulse=.76+.19*sin(born.x+side*.88+aft)+.14*sin(born.y-3.*aft);
       site=vessel.xy+side*width*across()-vessel.zw*(aft+behind);
     }
-    waveAt(site,0.,age);
+    if(wind==0.){
+      // The motor can throw spray even on a perfectly flat incident sea.
+      world=vec3(site.x,0.,site.y);
+      velocity=vec3(0.);
+      aeration.x=0.;
+    }else waveAt(site,0.,age);
     float intensity=aeration.x/(2.+aeration.x);
     vec3 jet=vec3(seed.x-.5,.82+1.82*seed.y*seed.y,seed.z-.5)*intensity;
     vec3 v=velocity+jet+vec3(.408,0.,.913)*(.058*wind*intensity);
@@ -396,23 +406,43 @@ export const sprayVertex='#define SPRAY\n'+waves+`
     // Mix large, optically thin clumps with much smaller ballistic drops.
     float clump=step(.73,fine);
     float metres=.004+.018*fine+clump*(.079+.05*seed.y);
-    float diameter=metres*size.y*projectionMatrix[1][1]*.5/max(.2,gl_Position.w);
-    gl_PointSize=clamp(diameter,1.,19.);
-    float opacity=intensity*min(1.,diameter*diameter)*(1.-smoothstep(.18,.54,age));
+    float depth=max(.2,gl_Position.w);
+    float diameter=metres*size.y*projectionMatrix[1][1]*.5/depth;
+    float area=diameter*diameter;
+    // Ease emerging droplets in over 12 ms instead of popping into view.
+    // The ramps integrate to .354 s, down from .36 s without the rise.
+    float opacity=intensity*(.36/.354)*smoothstep(0.,.012,age)*(1.-smoothstep(.18,.54,age));
+    if(opacity*min(1.,area)<.004||gl_Position.w<=0.){
+      gl_Position=vec4(2.,2.,2.,1.);
+      gl_PointSize=1.;
+      return;
+    }
+    // Project the ballistic velocity relative to the tracking camera.
+    // Differentiate the perspective divide, including motion in depth.
+    vec3 relative=v-vec3(boatSpeed*vessel.z,9.81*age,boatSpeed*vessel.w);
+    vec4 delta=projectionMatrix*viewMatrix*vec4(relative,0.);
+    vec2 path=(delta.xy-gl_Position.xy*(delta.w/depth))*(.5/200.)*size/depth;
+    // Approximate a 1/200 s exposure by an ellipse, with a pixel footprint
+    // for small drops. Limit near-camera overdraw and conserve projected
+    // coverage as the footprint spreads. Point coordinates run downwards.
+    path*=inversesqrt(max(1.,dot(path,path)/36.));
+    float width2=area+2.25;
+    float length2=width2+dot(path,path);
+    gl_PointSize=min(sqrt(length2),19.);
+    crossTrack=vec2(path.y,path.x)*inversesqrt(width2);
+    opacity*=area*inversesqrt(width2*length2);
     float light=clamp(.17+1.34*(p.y-world.y)+.27*j,0.,1.);
     drop=vec3(opacity*mix(1.,.138,clump),light,clump);
-    if(opacity<.004)gl_Position=vec4(2.,2.,2.,1.);
   }`;
 
 export const sprayFragment=environment+`
   uniform vec2 size;
   varying vec3 drop;
+  varying vec2 crossTrack;
   void main(){
     vec2 r=gl_PointCoord*2.-1.;
-    float opacity=drop.x*(1.-smoothstep(.03,1.,dot(r,r)));
-    float strands=fract(dot(floor(gl_FragCoord.xy),vec2(.06711056,.00583715)));
-    float grain=fract(52.982*strands);
-    opacity*=mix(1.,.52+.96*grain,drop.z);
+    float across=dot(r,crossTrack);
+    float opacity=drop.x*(1.-smoothstep(.03,1.,dot(r,r)+across*across));
     float light=drop.y*(1.-drop.z*.27*r.y);
     vec3 colour=(.26+.2*light)*haze+.21*zenith+sunlight*(.14+.92*light);
     gl_FragColor=vec4(display(colour,gl_FragCoord.xy/size),opacity);

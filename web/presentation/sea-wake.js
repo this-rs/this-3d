@@ -3,7 +3,6 @@
 // displacement speeds follows the deep-water Kelvin cusp (tan = 1/sqrt(8)).
 export const boatFrame=/* glsl */`
   uniform vec4 vessel;
-  uniform vec2 travel;
   uniform float boatSpeed,waterline;
   uniform bool boatActive,trailActive;
   uniform sampler2D turbulence;
