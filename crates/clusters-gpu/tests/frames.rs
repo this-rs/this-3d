@@ -5790,7 +5790,7 @@ fn where_two_polished_faces_meet_each_shows_its_own() {
                 continue;
             }
             let on_a_ball = matches!(place, Where::Ball | Where::Faces);
-            let apart = if on_a_ball { 3 } else { 5 };
+            let apart = if on_a_ball { 2 } else { 5 };
             if !matches!(place, Where::Line(..)) && (x % apart != 0 || y % apart != 0) {
                 continue;
             }
