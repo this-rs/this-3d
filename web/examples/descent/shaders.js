@@ -17,12 +17,18 @@ uniform bool projectedClouds;
 uniform sampler2D field;
 const float R=6371000.;
 float sat(float v){return clamp(v,0.,1.);}
+#if defined(LITTORAL) || defined(LAKE) || defined(FOOT) || defined(RIDGE) || defined(MIRROR)
+// Local passes never integrate the cloud shell. Keep the geographic
+// frame for the terrain without sending the ray marcher to the compiler.
+uniform mat3 planetBasis;
+#else
 ${weatherGLSL}
 vec4 projectedLayer(vec2 screen){
   vec2 uv=.5+(screen-.5)/cloudScale;
   if(any(greaterThan(abs(uv-.5),vec2(.5))))return vec4(0.,0.,0.,1.);
   return textureLod(cloudPass,uv,0.);
 }
+#endif
 `;
 
 export const skyVertex = /* glsl */`
@@ -179,12 +185,14 @@ uniform highp sampler2DArray pathMask;
 uniform float facetScale;
 ${lakeSurface}
 ${sedimentGLSL}
+#ifndef LAKE
 ${stoneGLSL}
 
+#ifndef RIDGE
 // The low-frequency mask is tied to the trail, not to the pixel grid.
 // Its independent channels warp and rotate the two mineral samples.
 // Separate lobes keep pale rock chips visible on compacted dark earth.
-vec3 verge(vec2 p,vec3 n,vec3 eye,vec3 contact,float shade) {
+vec3 verge(vec2 p,vec3 n,vec3 eye,vec3 contact,float shade,vec4 light,SnowField snowData) {
   vec3 face=n;
   vec4 patchiness=texture(pathMask,vec3(p/64.+.5,0.));
   vec2 noise=patchiness.rg-.5;
@@ -273,7 +281,6 @@ vec3 verge(vec2 p,vec3 n,vec3 eye,vec3 contact,float shade) {
     n=normalize(mix(n,normalize(vSlope),.74*sand*(1.-shingle)));
     wet*=1.-.84*sand;
   #endif
-  vec4 light=terrainExposure(p);
   vec3 vis=light.rgb;
   // Keep the shoreline's actual wet film and the plants' own pigments.
   // The mineral alpha is a height, so fines collect between the grains.
@@ -291,10 +298,11 @@ vec3 verge(vec2 p,vec3 n,vec3 eye,vec3 contact,float shade) {
     float pitch=dot(catchment,up);
     float lee=dot(planetBasis*catchment,cross(snowAxis,geographic));
     snow*=snowLedge(pitch,pitch,0.,lee);
-    ground=mix(ground,snowLight(snowSurface(p,face),eye,face,vis,contact),snow);
+    ground=mix(ground,snowLight(snowSurface(snowData,face),eye,face,vis,contact),snow);
   }
   return ground;
 }
+#endif
 
 vec3 shore(vec3 n,vec2 p,vec3 eye) {
   float r=length(p);
@@ -339,19 +347,35 @@ vec3 shore(vec3 n,vec2 p,vec3 eye) {
         (1.-.24*compression)*(1.-.15*body)*(.64+.36*shade),compression);
   shade*=1.-.63*body;
   shade=shade*shade*(1.-.48*compression);
+  vec4 light=terrainExposure(p);
+  vec3 geographic=planetBasis*normalize(site+vec3(0.,R,0.));
+  // Match the original selection of each material. A polar soil pixel
+  // also satisfies the rock cap test, but low latitudes need no samples
+  // on a pure grass pixel, even above the mountain snowline.
+  #ifdef FOOT
+    bool sampleSnow=polarSnow(geographic,h)>0.;
+  #elif defined(RIDGE)
+    bool sampleSnow=h+.5*fwidth(h)>300.||dot(geographic,snowAxis)>.62;
+  #else
+    bool sampleSnow=high>0.?h+.5*fwidth(h)>300.||dot(geographic,snowAxis)>.62:
+      polarSnow(geographic,h)>0.;
+  #endif
+  SnowField snowData=bareSnowField();
+  if(sampleSnow)snowData=snowField(p);
   vec3 c=vec3(0.);
   #ifdef FOOT
-    c=verge(p,n,eye,contact,shade);
+    c=verge(p,n,eye,contact,shade,light,snowData);
   #elif defined(RIDGE)
-    c=stone(n,p,eye,contact,shade);
+    c=stone(n,p,eye,contact,shade,light,snowData);
   #else
-    if(high<1.)c=verge(p,n,eye,contact,shade);
-    if(high>0.)c=mix(c,stone(n,p,eye,contact,shade),high);
+    if(high<1.)c=verge(p,n,eye,contact,shade,light,snowData);
+    if(high>0.)c=mix(c,stone(n,p,eye,contact,shade,light,snowData),high);
   #endif
   return c;
 }
+#endif
 
-#ifndef MIRROR
+#if !defined(MIRROR) && !defined(FOOT) && !defined(RIDGE)
 ${lakeOptics}
 #if !defined(WIND_ONLY) && (defined(LAKE) || defined(LITTORAL))
 ${transmissionGLSL}
@@ -434,11 +458,16 @@ vec3 inlet(vec2 p,vec3 ray,vec4 sheet,float weight,vec3 shoreColour,out vec3 air
   }
   vec3 reflection;
   float planar=1.-smoothstep(500.,950.,clearance);
-  vec3 bank=vec3(0.);
+  vec4 tap=vec4(0.);
   if(planar>0.) {
-    bank=reflectedBank(r,sqrt(max(dot(dp[0],dp[0]),dot(dp[1],dp[1]))));
+    tap=bankSample(r,sqrt(max(dot(dp[0],dp[0]),dot(dp[1],dp[1]))));
   }
-  reflection=planar==1.?bank:mix(daySky(r),bank,planar);
+  // Both the edge of the mirror and its altitude blend use the same
+  // reflected sky. Keep the two mixes in order and sample the sky once.
+  vec3 sky=vec3(0.);
+  if(tap.a>0.||planar<1.)sky=daySky(r);
+  vec3 bank=tap.a>0.?mix(tap.rgb,sky,tap.a):tap.rgb;
+  reflection=planar==1.?bank:mix(sky,bank,planar);
   // Neighbouring lanes on the bank may not enter inlet(). Using
   // implicit derivatives of the displaced water point there produced
   // a different shadow mip even when rendering the exact same frame.

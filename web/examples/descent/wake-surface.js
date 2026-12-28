@@ -228,7 +228,8 @@ uniform vec2 size;
 // before projecting the reflected world direction through the real camera.
 // Alpha is valid coverage. Normalising it keeps the half-resolution
 // bilinear footprint from importing sky from below the opposite shore.
-vec3 reflectedBank(vec3 r,float footprint) {
+// Return the normalised bank and the remaining weight of the sky.
+vec4 bankSample(vec3 r,float footprint) {
   vec3 v=mat3(viewMatrix)*vec3(r.x,-r.y,r.z);
   vec2 uv=.5+.5*vec2(projectionMatrix[0][0]*v.x,-projectionMatrix[1][1]*v.y)/max(.001,-v.z);
   // At grazing incidence the lower half of a bilinear footprint can
@@ -241,7 +242,7 @@ vec3 reflectedBank(vec3 r,float footprint) {
   // skyline, sample the actual sky instead of extruding the last texel.
   float miss=max(abs(uv.x-.5),abs(uv.y-.5))-.5;
   float skyMix=smoothstep(.0,.08,miss)*smoothstep(.06,.32,r.y);
-  if(skyMix>=1.)return daySky(r);
+  if(skyMix>=1.)return vec4(0.,0.,0.,1.);
   vec4 bank=texture2D(mirror,uv);
   // A pixel spanning several centimetres sees a distribution of slopes,
   // especially near the reflected skyline. Integrate the unresolved
@@ -258,12 +259,13 @@ vec3 reflectedBank(vec3 r,float footprint) {
     vec4 above=texture2D(mirror,uv+shift);
     bank+=above*(1.-2.*bank.a);
   }
-  if(bank.a<=.001)return daySky(r);
-  return skyMix>0.?mix(bank.rgb/bank.a,daySky(r),skyMix):bank.rgb/bank.a;
+  if(bank.a<=.001)return vec4(0.,0.,0.,1.);
+  return vec4(bank.rgb/bank.a,skyMix);
 }
 
 vec3 reflectedBank(vec3 r){
-  return reflectedBank(r,0.);
+  vec4 tap=bankSample(r,0.);
+  return tap.a>0.?mix(tap.rgb,daySky(r),tap.a):tap.rgb;
 }
 
 ${wakeIntersection}

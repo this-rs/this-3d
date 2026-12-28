@@ -63,18 +63,24 @@ vec4 powderScan(vec2 p,mat2 dp){
   return grain*inversesqrt(max(variance,1e-10));
 }
 
-struct Powder {
-  vec3 normal;
+// Sample once per receiver. Soil and scree have different face normals,
+// but share the same planetary lattice, wind field and pixel footprint.
+struct SnowField {
+  vec2 slope;
+  vec2 grains;
   vec2 pack;
   float roughness;
-  float crystals;
+  float visible;
+  float micro;
 };
-Powder snowSurface(vec2 p,vec3 face){
-  Powder coat=Powder(face,vec2(0.),.79,0.);
+SnowField bareSnowField(){
+  return SnowField(vec2(0.),vec2(0.),vec2(0.),.79,0.,0.);
+}
+SnowField snowField(vec2 p){
   vec3 dx=dFdx(site),dy=dFdy(site);
   float span=max(length(dx),length(dy));
   float visible=1.-smoothstep(.22,3.,span);
-  if(visible<=0.)return coat;
+  if(visible<=0.)return bareSnowField();
   // Follow the wind in metres using split planetary coordinates.
   p*=R/(R+h);
   float sag=dot(p,p)/(2.*R);
@@ -88,23 +94,37 @@ Powder snowSurface(vec2 p,vec3 face){
   float lip=drift.x*(1.-.6*drift.x);
   float broad=smoothstep(.008,.066,span);
   float height=(.058+.044*broad)*bank.x+.022*bank.y+.011*lip+.003*drift.y;
-  vec3 u=cross(dy,face),v=cross(face,dx);
-  float det=dot(dx,u);
-  vec3 grad=(u*dFdx(height)+v*dFdy(height))*sign(det)/max(1e-8,abs(det));
-  vec3 wind=grad*inversesqrt(1.+24.*dot(grad,grad));
+  vec2 slope=vec2(dFdx(height),dFdy(height));
   vec4 grain=vec4(0.);
   float micro=1.-smoothstep(.023,.12,span);
   if(micro>0.)grain=micro*powderScan(p,mat2(dx.xz,dy.xz));
-  vec3 grains=vec3(grain.x,0.,grain.y);
+  vec2 pack=vec2(.68*bank.x+.32*bank.y,.55*lip+.25*drift.y+.63*grain.z)*visible;
+  float roughness=clamp(.775+2.*grain.w-.18*pack.y,.48,.92);
+  return SnowField(slope,grain.xy,pack,roughness,visible,micro);
+}
+
+struct Powder {
+  vec3 normal;
+  vec2 pack;
+  float roughness;
+  float crystals;
+};
+Powder snowSurface(SnowField snow,vec3 face){
+  Powder coat=Powder(face,snow.pack,snow.roughness,0.);
+  if(snow.visible<=0.)return coat;
+  vec3 dx=dFdx(site),dy=dFdy(site);
+  vec3 u=cross(dy,face),v=cross(face,dx);
+  float det=dot(dx,u);
+  vec3 grad=(u*snow.slope.x+v*snow.slope.y)*sign(det)/max(1e-8,abs(det));
+  vec3 wind=grad*inversesqrt(1.+24.*dot(grad,grad));
+  vec3 grains=vec3(snow.grains.x,0.,snow.grains.y);
   vec3 fine=grains-face*dot(face,grains);
   // Shallow crystal slopes scatter the direct beam. The wider transport
   // lobe below still follows the drift when a single grain turns away.
-  coat.normal=normalize(face+visible*(1.17*fine-wind));
-  coat.pack=vec2(.68*bank.x+.32*bank.y,.55*lip+.25*drift.y+.63*grain.z)*visible;
-  coat.roughness=clamp(.775+2.*grain.w-.18*coat.pack.y,.48,.92);
+  coat.normal=normalize(face+snow.visible*(1.17*fine-wind));
   vec3 halfRay=normalize(sun+normalize(cameraPosition-site));
   float alignment=max(0.,dot(normalize(face-wind+3.1*fine),halfRay));
-  coat.crystals=micro*pow(alignment,96.)*smoothstep(.006,.065,length(fine));
+  coat.crystals=snow.micro*pow(alignment,96.)*smoothstep(.006,.065,length(fine));
   return coat;
 }
 
@@ -134,7 +154,8 @@ vec3 snowLight(Powder coat,vec3 eye,vec3 face,vec3 vis,vec3 contact){
   return max(lit,vec3(0.));
 }
 
-vec3 stone(vec3 n,vec2 p,vec3 eye,vec3 contact,float shade) {
+#ifndef FOOT
+vec3 stone(vec3 n,vec2 p,vec3 eye,vec3 contact,float shade,vec4 light,SnowField snowData) {
   // Invert the quadratic chart of reliefDistance. Divide the chart
   // slopes by its local stretch to recover derivatives per metre.
   vec2 metre=p*facetScale;
@@ -203,7 +224,6 @@ vec3 stone(vec3 n,vec2 p,vec3 eye,vec3 contact,float shade) {
 
   // Broken and shaded pockets hold soil below the timberline. Short
   // grass gives way to the ground colour of unresolved conifer stands.
-  vec4 light=terrainExposure(p);
   vec3 vis=light.rgb;
   float wet=.46*cover.b+.31*mass.a+.23*scrub.b-.36*ravine;
   float woodland=treeCover(h,wet,mass.b);
@@ -241,9 +261,7 @@ vec3 stone(vec3 n,vec2 p,vec3 eye,vec3 contact,float shade) {
   // The rock normal map describes exposed stone, not snow depth. Let
   // ridges protrude only on steep faces and carry powder over the flats.
   float span=fwidth(h);
-  Powder powder=Powder(face,vec2(0.),.79,0.);
-  if(h+.5*span>300.||dot(geographic,snowAxis)>.62)powder=snowSurface(p,face);
-  vec2 pack=powder.pack;
+  vec2 pack=snowData.pack;
   // The compressed boot rim changes the light, not the snowline.
   vec3 catchment=normalize(mix(normalize(vSlope),local,.74*support));
   float pitch=dot(catchment,up);
@@ -258,7 +276,8 @@ vec3 stone(vec3 n,vec2 p,vec3 eye,vec3 contact,float shade) {
   vis.r*=1.-.54*fissure;
   vis.g*=1.-.42*fissure;
   vec3 ground=dayCoated(rainAlbedo(base,rain),n,eye,roughness,vis,film)*shade;
-  if(snow>0.)ground=mix(ground,snowLight(powder,eye,face,vis,contact),snow);
+  if(snow>0.)ground=mix(ground,snowLight(snowSurface(snowData,face),eye,face,vis,contact),snow);
   return ground;
 }
+#endif
 `;
