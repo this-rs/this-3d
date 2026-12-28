@@ -48,6 +48,13 @@ void main(){
       }
     }
   }
+  if(polarView==4){
+    vec3 forward=normalize(vec3(0.,-1.,tilt));
+    ray=normalize(forward+cloudPixelAngle*(p.x*vec3(1.,0.,0.)+p.y*vec3(0.,tilt,1.)*abs(forward.y)));
+    vec4 bank=cloudLayer(ray,60000000.);
+    gl_FragColor=vec4(bank.r/(1.+bank.r),0.,0.,1.);
+    return;
+  }
   float opacity=1.-cloudLayer(ray,orbitView?60000000.:horizontal?1500.:altitude/(-ray.y)).a;
   gl_FragColor=vec4(opacity,0.,0.,1.);
 }`;
@@ -267,10 +274,36 @@ try {
       }
     }
     const sky={rms:Math.sqrt(lateral/views)/(size-2),ratio:Math.sqrt(vertical/lateral)};
-    return {coverage:avg/255,shadows,columns,repeats,horizon,filtered,orbital,footprints,inside,globe,rings,motion,advection,reset,sky};
+    // A dense foreground may occlude the ground completely. Check
+    // resolved light across neighbouring rays, separately from alpha.
+    uniforms.polarView.value=4;
+    uniforms.cloudPixelAngle.value=1/235;
+    uniforms.sun.value.set(0,1,0);
+    const passage=[];
+    for(const [height,time,tilt] of [[9146,96320,0],[8213,96500,1.26]]){
+      uniforms.tilt.value=tilt;
+      weatherTime=time;
+      const frame=sample(height);
+      weatherTime+=1/60;
+      const motion=change(frame,sample(height));
+      let horizontal=0,vertical=0;
+      for(let y=1;y<size;y++)for(let x=1;x<size;x++){
+        const i=y*size+x;
+        horizontal+=(frame[i]-frame[i-1])**2;
+        vertical+=(frame[i]-frame[i-size])**2;
+      }
+      passage.push({height,motion,detail:Math.sqrt((horizontal+vertical)*.5)/(size-1),
+        ratio:Math.sqrt(horizontal/vertical)});
+    }
+    return {passage,coverage:avg/255,shadows,columns,repeats,horizon,filtered,orbital,footprints,inside,globe,rings,motion,advection,reset,sky};
   },{size,fragmentShader,cloudFloor});
   assert.deepEqual(errors,[]);
   console.log(JSON.stringify(summary,null,2));
+  for(const {height,detail,ratio,motion} of summary.passage){
+    assert.ok(detail>1.5&&detail<7&&ratio>.55&&ratio<1.6,
+      'Smooth or streaked cloud radiance during traversal at '+height+' m');
+    assert.ok(motion<1,'Near cloud lighting jumps over 1/60 s at '+height+' m');
+  }
   assert.ok(summary.coverage>.05&&summary.coverage<.95,'Expected both clouds and gaps');
   assert.ok(summary.sky.rms>3&&summary.sky.ratio>.65&&summary.sky.ratio<1.6,
     'Streaks or lost detail in low-elevation clouds');

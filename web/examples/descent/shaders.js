@@ -1,3 +1,5 @@
+import {surfaceMaterials as surfaces} from '../../src/material-impact.js';
+import {orbitalWaterGLSL} from './orbital-water.js';
 import {transmissionGLSL} from './transmission.js';
 import {lakeSurface,lakeOptics} from './wake-surface.js';
 import {causticLight} from './caustics.js';
@@ -25,6 +27,7 @@ float sat(float v){return clamp(v,0.,1.);}
 uniform mat3 planetBasis;
 #else
 ${weatherGLSL}
+${orbitalWaterGLSL}
 vec4 projectedLayer(vec2 screen){
   vec2 uv=.5+(screen-.5)/cloudScale;
   if(any(greaterThan(abs(uv-.5),vec2(.5))))return vec4(0.,0.,0.,1.);
@@ -299,10 +302,11 @@ vec3 verge(vec2 p,vec3 n,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   vec3 gradient=(u*dFdx(relief)+v*dFdy(relief))*sign(det)/max(1e-8,abs(det));
   vec3 chipsNormal=vec3(2.*stones,0.).xzy;
   n=normalize(n-gradient*(1.-.7*sprouts)+(chipsNormal-n*dot(chipsNormal,n))*exposed*(1.-.92*sprouts));
+  float sand=0.;
   #ifdef LITTORAL
     // Graded sand in the wash zone. Keep individual gravel inclusions
     // but do not give fine grains the relief of the inland scree.
-    float sand=(1.-smoothstep(.06,.57,h+.065*grit))*(1.-smoothstep(.21,.56,-h))
+    sand=(1.-smoothstep(.06,.57,h+.065*grit))*(1.-smoothstep(.21,.56,-h))
         *(1.-smoothstep(80.,160.,length(p-cameraPosition.xz)));
     // Blend in the bank pigment as it resolves instead of changing
     // colour at the first pixel below the old 2 km handoff.
@@ -326,8 +330,13 @@ vec3 verge(vec2 p,vec3 n,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   vec2 rain=retainedRain(light.a,mineral,hollow,mm);
   rain.x=max(wick,rain.x);
   float puddle=rain.y*smoothstep(.70,.96,face.y);
-  float roughness=.91-.13*rain.x-.21*puddle;
-  float film=.045+.085*mineral+.13*rain.x+.41*puddle;
+  // Mix the dry response first. Porous sand wicks water into the
+  // grains. Only connected pools carry a smooth water reflection.
+  float porous=mix(${surfaces.soil.roughness},${surfaces.sand.roughness},sand);
+  float bareRoughness=mix(porous,${surfaces.rock.roughness},shingle);
+  float dry=mix(bareRoughness,${surfaces.vegetation.roughness},sprouts);
+  float roughness=mix(dry-(.10+.04*shingle)*rain.x,.46,puddle);
+  float film=mix(.046,.11+.11*shingle,mineral)+(.10-.06*sand)*rain.x+.41*puddle;
   // The FOOT pass can be inside the polar cap even at sea level. Cover
   // the exposed soil after the wet sand pass, just like exposed rock.
   vec3 up=normalize(site+vec3(0.,R,0.)),geographic=planetBasis*up;
@@ -431,6 +440,10 @@ vec3 shore(vec3 n,vec2 p,vec3 eye) {
 
 #if !defined(MIRROR) && !defined(FOOT) && !defined(RIDGE)
 ${lakeOptics}
+// The local water and orbital pass share one slope integration. Compute
+// it before branching on the shoreline so a dry lane has valid gradients.
+vec2 seaState=vec2(1.,0.);
+float integratedSea=0.;
 #if !defined(WIND_ONLY) && (defined(LAKE) || defined(LITTORAL))
 ${transmissionGLSL}
 #endif
@@ -531,7 +544,7 @@ vec3 inlet(vec2 p,vec3 ray,vec4 sheet,float weight,vec3 shoreColour,out vec4 ban
   // Both the edge of the mirror and its altitude blend use the same
   // reflected sky. Keep the two mixes in order and sample the sky once.
   vec3 sky=vec3(0.);
-  if(tap.a>0.||planar<1.)sky=daySky(r);
+  if(tap.a>0.||planar<1.)sky=daySky(r,1.-integratedSea);
   vec3 bank=tap.a>0.?mix(tap.rgb,sky,tap.a):tap.rgb;
   reflection=planar==1.?bank:mix(sky,bank,planar);
   // Neighbouring lanes on the bank may not enter inlet(). Using
@@ -568,6 +581,9 @@ vec3 inlet(vec2 p,vec3 ray,vec4 sheet,float weight,vec3 shoreColour,out vec4 ban
     // only its unresolved fraction, avoiding a second sun in the wake.
     glint=mix(glint,min(1.7,.063*specular),.78*smoothstep(.02,.85,broken));
   }
+  // At altitude the specular lobe represents all unresolved crests,
+  // including the solar disc that was removed from the sky sample.
+  glint=mix(glint,.33*seaState.y,integratedSea);
   c+=dayBeam*glint*vis.r;
   // Only short, fast, shallow flows can whiten along the sand.
   float foam=0.;
@@ -635,6 +651,21 @@ void main(){
     // Peaks entering a cloud need a shorter ray than the sky.
     if(h>cloudFloor || !projectedClouds)layer=cloudLayer(column,d);
     else layer=projectedLayer(gl_FragCoord.xy/size);
+    #ifdef GLOBE
+      // Cast the same ray as pickLocation. Normalizing a newly inserted
+      // mid-edge vertex here would change the surface under the texel
+      // before the mesh had even started to morph.
+      float world=smoothstep(1500000.,4700000.,clearance);
+      vec2 uv=2.*gl_FragCoord.xy/size-1.;
+      vec3 beam=normalize(vec3(uv.x/projectionMatrix[0][0],uv.y/projectionMatrix[1][1],-1.)*mat3(viewMatrix));
+      vec3 eye=cameraPosition/R+vec3(0.,1.,0.);
+      float along=-dot(eye,beam);
+      float hit=along-sqrt(max(0.,along*along+1.-dot(eye,eye)));
+      up=normalize(mix(up,normalize(eye+hit*beam),world));
+      ray=normalize(mix(ray,beam,world));
+    #endif
+    integratedSea=smoothstep(1300.,5400.,clearance);
+    if(integratedSea>0.)seaState=orbitalGlitter(planetBasis*up,planetBasis*(sun-ray),seconds);
   #endif
   #if !defined(GLOBE) && !defined(REGIONAL)
   if(overhead<1.) {
@@ -721,19 +752,6 @@ void main(){
   if(clearance>12500.) {
     // Keep broad colour zones and cloud systems on the globe when
     // choosing a different landing site, including across the terminator.
-    #ifdef GLOBE
-      // Cast the same ray as pickLocation. Normalizing a newly inserted
-      // mid-edge vertex here would change the surface under the texel
-      // before the mesh had even started to morph.
-      float world=smoothstep(1500000.,4700000.,clearance);
-      vec2 uv=2.*gl_FragCoord.xy/size-1.;
-      vec3 beam=normalize(vec3(uv.x/projectionMatrix[0][0],uv.y/projectionMatrix[1][1],-1.)*mat3(viewMatrix));
-      vec3 eye=cameraPosition/R+vec3(0.,1.,0.);
-      float along=-dot(eye,beam);
-      float hit=along-sqrt(max(0.,along*along+1.-dot(eye,eye)));
-      up=normalize(mix(up,normalize(eye+hit*beam),world));
-      ray=normalize(mix(ray,beam,world));
-    #endif
     vec3 geographic=planetBasis*up;
     vec3 localFace=planetNormal(up,n);
     float altitude=h;
@@ -771,15 +789,7 @@ void main(){
     float slopeLight=max(0.,dot(sun,localFace));
     vec3 land=coverLand.rgb*(.69+.75*slopeLight+(1.-coverLand.a)*marks);
     vec3 ocean=mix(vec3(.008,.045,.112),vec3(.037,.278,.309),exp(min(0.,altitude+delta)/140.));
-    float glint=pow(max(0.,dot(reflect(ray,up),sun)),180.);
-    // Gusts cross the water independently of zoom. Keep the coordinate
-    // geographic (the orbital chart rotates with the planet), use the
-    // unwarped footprint for the glints and integrate subpixel ripples.
-    vec2 sea=windAxis*p/1963.;
-    vec2 swell=textureGrad(field,sea+.35*valleys.ba-vec2(.0041,.0027)*seconds,
-                            dFdx(sea),dFdy(sea)).ba-.5;
-    ocean*=1.+dot(swell,vec2(.19,-.12));
-    ocean+=glint*vec3(1.,.885,.65)*max(.0,.41+.41*detail.b+.95*swell.x+.68*swell.y);
+    ocean=ocean*seaState.x+vec3(1.,.914,.747)*seaState.y;
     float coast=max(3.,.45*fwidth(altitude));
     float landArea=smoothstep(-coast,coast,altitude);
     #ifdef GLOBE

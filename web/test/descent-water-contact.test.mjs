@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import {ok,equal,deepEqual} from 'node:assert/strict';
 import {hailJourney} from '../src/hail.js';
+import {hailImpact} from '../src/material-impact.js';
 import {hydrometeor} from '../src/hydrometeors.js';
 import {rainImpacts} from '../examples/descent/precipitation.js';
 import {contactResponse,createWaterContact} from '../examples/descent/water-contact.js';
@@ -178,4 +179,91 @@ test('complete melting routes residual hail flux to rain without a solid impact'
   equal(hailBody.ice,0);
   deepEqual(events(contact,{fall:{hailBody,rain:5,hail:10}}),events(contact,{fall:{rain:15}}));
   contact.dispose();
+});
+
+test('the core and zero to six equal-mass chips retain the solid volume after film loss',()=>{
+  const {ground:body}=hailJourney(storm);
+  const counts=new Set();
+  for(let speed=1;speed<=50;speed++){
+    const response=contactResponse(body,false,speed,false,false,0,true,'rock');
+    const hit=hailImpact(body,'rock',speed);
+    const {coreDiameter,chipDiameter,fragments}=response;
+    counts.add(fragments);
+    equal(response.launch,hit.rebound);
+    equal(response.fragmentSpeed,hit.fragmentSpeed);
+    equal(fragments,hit.fragments);
+    const iceVolume=body.diameter**3*Math.PI/6-body.water/1000;
+    const density=body.ice/iceVolume;
+    const mass=d=>density*Math.PI/6*d**3;
+    ok(Math.abs(mass(coreDiameter)-hit.coreMass)<1e-14);
+    ok(Math.abs(mass(chipDiameter)*fragments-hit.fragmentMass)<1e-14);
+    if(!fragments)equal(chipDiameter,0);
+  }
+  deepEqual([...counts],[0,1,2,3,4,5,6]);
+});
+
+test('each sloping receiver uses its own material, normal speed, wetness and deformation',()=>{
+  const {ground:body}=hailJourney(storm);
+  const fall={hail:30,hailBody:body,east:1,south:0};
+  const contact=createWaterContact({
+    groundAt:(x,z,n)=>{n.set([.6,.8,0]);return 2;},
+    materialAt:(x,z,floor,ny,snowy)=>{
+      equal(floor,2);
+      ok(Math.abs(ny-.8)<1e-6);
+      equal(snowy,false);
+      return x<0?'rock':'sand';
+    }
+  });
+  const hits=events(contact,{fall,wetness:.25});
+  const {debris,deformation}=contact.mesh.geometry.attributes;
+  const speed=.8*body.speed-.6;
+  const rock=contactResponse(body,false,speed,false,false,.25,true,'rock');
+  const sand=contactResponse(body,false,speed,false,false,.25,true,'sand');
+  ok(rock.fragments>0&&rock.compression>sand.compression);
+  ok(sand.fragments===0&&sand.indentation>rock.indentation);
+  ok(hits.some(h=>h.x<0)&&hits.some(h=>h.x>0));
+  hits.forEach(({x,launch},i)=>{
+    const hit=x<0?rock:sand;
+    equal(debris.getX(i),hit.fragments);
+    for(const [actual,expected] of [[launch,hit.launch],[debris.getY(i),hit.fragmentSpeed],
+      [debris.getZ(i),hit.coreDiameter],[debris.getW(i),hit.chipDiameter],
+      [deformation.getX(i),hit.compression],[deformation.getY(i),hit.indentation]])
+      ok(Math.abs(actual-expected)<1e-6*Math.max(1e-10,expected));
+  });
+  equal(contact.mesh.children[0].visible,false);
+  contact.dispose();
+});
+
+test('hard-ground returns outlive the splash history and stay fixed when seeking',()=>{
+  const {ground:body}=hailJourney(storm);
+  const fall={hail:50,hailBody:{...body,water:0,roughness:.1,speed:14}};
+  const contact=createWaterContact({groundAt:()=>2,materialAt:()=>'rock'});
+  const first=events(contact,{fall});
+  ok(first.some(e=>e.age>.36&&e.age<2*e.launch/9.81));
+  const {debris}=contact.mesh.geometry.attributes;
+  const packet=i=>[debris.getX(i),debris.getY(i),debris.getZ(i),debris.getW(i)];
+  const before=first.map((_,i)=>packet(i));
+  events(contact,{fall,time:307});
+  deepEqual(events(contact,{fall}),first);
+  deepEqual(first.map((_,i)=>packet(i)),before);
+  contact.dispose();
+});
+
+test('snow yields to a real stone while a deep pool bypasses the solid material',()=>{
+  const {ground:body}=hailJourney(storm);
+  const fall={hail:30,hailBody:body};
+  const contact=createWaterContact({groundAt:()=>1});
+  const snow=events(contact,{fall,snowy:true});
+  const hit=hailImpact(body,'snow');
+  ok(snow.every(e=>e.launch===Math.fround(hit.rebound)));
+  equal(contact.mesh.geometry.attributes.deformation.getY(0),Math.fround(hit.indentation));
+  equal(contact.mesh.geometry.attributes.debris.getX(0),0);
+  contact.dispose();
+  const pool=createWaterContact({groundAt:()=>1,depthAt:()=>.02,
+    materialAt:()=>{throw Error('Submerged solid should not be queried');}});
+  const hits=events(pool,{fall});
+  ok(hits.every(e=>e.lake&&e.age<=.36));
+  equal(pool.mesh.geometry.attributes.debris.getX(0),0);
+  equal(pool.mesh.children[0].visible,true);
+  pool.dispose();
 });

@@ -1,3 +1,4 @@
+import {impactTerrain} from './surface-material.js';
 import {followHail,sampleHail} from './hail-lens.js';
 import {packCanopies,createTransmission} from './transmission.js';
 import {createBodyShadow} from './body-shadow.js';
@@ -584,7 +585,8 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   };
   const habitat=createHabitat({origin,groundAt:tread.height,uniforms});
   const flakes=createSnowfall({sun,seed,dayObscuration});
-  const strikes=createWaterContact({sun,seed,groundAt,depthAt:flow.depthAt,surfaceAt:lake.height,sampleAt:lake.sample,dayObscuration});
+  const materialAt=impactTerrain(origin,uniforms,flow.iceAt);
+  const strikes=createWaterContact({sun,seed,groundAt,materialAt,depthAt:flow.depthAt,surfaceAt:lake.height,sampleAt:lake.sample,dayObscuration});
   scene.add(habitat.group,strikes.mesh,flakes.mesh);
   // One GPU-local copy just before the transparent precipitation draw.
   // Never read back to JS or sample our own output. The split waterline

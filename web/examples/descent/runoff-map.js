@@ -36,7 +36,7 @@ export function createRunoffMap(height,column){
     clock.w=t===undefined?-1:Math.min(1,Math.max(0,(time-t)/2));
     if(!surface&&clock.w===1){t=undefined;clock.w=-1;}
   }
-  function depthAt(x,z,outside=0){
+  function sample(field,x,z,outside){
     const u=x/span,v=(z-centerZ)/span;
     const edge=Math.max(Math.abs(u),Math.abs(v));
     if(edge>=.48)return outside;
@@ -44,10 +44,12 @@ export function createRunoffMap(height,column){
     const i=Math.floor(a),j=Math.floor(b),k=i+j*size;
     const dx=a-i,dz=b-j;
     const w=Math.min(1,(.48-edge)/.06);
-    const h=(1-dz)*(depth[k]*(1-dx)+depth[k+1]*dx)+
-      dz*(depth[k+size]*(1-dx)+depth[k+size+1]*dx);
+    const h=(1-dz)*(field[k]*(1-dx)+field[k+1]*dx)+
+      dz*(field[k+size]*(1-dx)+field[k+size+1]*dx);
     return outside+w*w*(3-2*w)*(h-outside);
   }
-  return {basin,update,depthAt,uniforms:{flowMap:{value:texture},flowTime:{value:clock}},
+  const depthAt=(x,z,outside=0)=>sample(depth,x,z,outside);
+  const iceAt=(x,z,outside=0)=>sample(ice,x,z,outside);
+  return {basin,update,depthAt,iceAt,uniforms:{flowMap:{value:texture},flowTime:{value:clock}},
     restore(){texture.needsUpdate=true;},dispose(){texture.dispose();}};
 }

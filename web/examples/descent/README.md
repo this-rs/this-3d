@@ -760,6 +760,25 @@ Bulk riming sets the maximum diverted flux. Travel below cloud base uses
 the computed trajectory, with shed water assigned to the fast rain flux.
 On impact the attached film joins surface water while the core adds ice.
 
+For a resolved impact, pass the ground state to
+`hailImpact(ground, "rock", normalSpeed, wetness)` from
+`@this-rs/3d/material-impact`. Speed is relative to the surface in m/s.
+Wetness ranges from 0 to 1. The normal energy in joules is partitioned
+between the returning core, up to six chips, fracture work and dissipation.
+Ice mass stays in the core and chips. The liquid film separates. Porosity
+sets effective stiffness and splitting strength. A pressure limit allows
+the receiving material to yield before a crack can propagate. Moduli,
+yield stresses, fracture work and restitution are representative model
+parameters. This reduced model omits tangential fracture and secondary
+collisions. Penetration is capped at two diameters.
+
+The visual contact uses the terrain normal, height, ground masks, regional
+climate and retained snow and ice at the strike. It selects a dominant
+medium from continuously blended materials. Small boulder meshes have
+no separate collision test. The first bounce is followed for up to 1.5 s.
+The dent shades a transient patch and does not change the terrain mesh.
+Deep pools and the lake keep their existing liquid impact response.
+
 The hail lens replays that trajectory in about 18 seconds at fixed
 magnification. Pause it or drag the time slider to inspect a stage.
 A linked observation samples the initial weather epoch. Later changes
@@ -1120,6 +1139,14 @@ centre to reduce changes in the interpolated coordinates at handoff.
 An orbital shader and the near material overlap on the same surface.
 No shot switch, photographic backdrop, video or network asset is used.
 
+Between 1.3 and 5.4 km of clearance the resolved solar reflection gives
+way to one distribution of wind-driven slopes shared across the orbital
+handoff. Its mean square slope grows with effective wind speed. The two
+advected fields use spherical metres and independent orientations.
+`check-orbital-water.mjs` measures displaced autocorrelation in the
+specular patch at four scales, checks retained contrast and replays
+the same position after advancing the wind and zooming.
+
 Both shaders use the same snowline, aspect, ledge and polar coverage rules
 in planetary coordinates. For a pixel spanning a range of elevations,
 `biome.js` integrates the snow transition over the estimated height range
@@ -1136,6 +1163,8 @@ precision before passing the local basis to the shader. Camera motion
 never changes those offsets. Near the eye four weighted samples of a
 snow scan share coordinates for the normal, packing and roughness.
 The scan fades into larger wind drifts as its grains become unresolved.
+Directional highlights use the normal-incidence reflectance of ice
+(index 1.31). Unresolved crystals fade into the diffuse response.
 The lighting model approximates scattering within the surface and
 light returned by the rim of a compressed print. It is not a volumetric
 snow solver. Exposed boulders collect a cap on upward-facing facets.
@@ -1291,7 +1320,11 @@ depth accumulates over up to 36 intervals per integral with a sunward
 density probe, including for horizontal rays. Steep rays hit the same
 fixed altitudes at every angle (212.5 m spacing). Integrating linearly
 between successive density samples clips the foreground continuously as the lens passes
-through a cloud. The polar test in `check-clouds.mjs` measures annular
+through a cloud. Near the eye, the width of the pixel across the ray
+and the depth of the integration interval along it are independent.
+A finer advected slope field resolves illumination of nearby edges
+without changing the water column or adding another render pass.
+The polar test in `check-clouds.mjs` measures annular
 opacity bands during the vertical descent and at 60–84° off axis, at
 twelve heights from 6.6 to 5.5 km. Distant, unobstructed
 columns gradually give the weight of alternate nodes to their neighbours
@@ -1518,6 +1551,7 @@ node web/examples/descent/check-biome.mjs
 node web/examples/descent/check-halo.mjs
 node web/examples/descent/check-orbit.mjs
 node web/examples/descent/check-clouds.mjs
+node web/examples/descent/check-orbital-water.mjs
 node web/examples/descent/check-tracks.mjs
 node web/examples/descent/check-daylight.mjs
 node web/examples/descent/check.mjs

@@ -66,7 +66,7 @@ vec3 dayVisibility(vec2 p) {
 `;
 export const daylightGLSL=daylightFieldGLSL+/* glsl */`
 uniform float dayExposure;
-vec3 daySky(vec3 ray) {
+vec3 daySky(vec3 ray,float resolvedDisc) {
   float a=clamp(dot(ray,sun),0.,1.);
   float y=max(0.,ray.y);
   float sky=smoothstep(-.188,.255,sun.y);
@@ -75,8 +75,9 @@ vec3 daySky(vec3 ray) {
   // A small disc and a separate forward lobe. Keep the two in linear
   // radiance until after attenuation through clouds and water.
   float disc=smoothstep(.999976,.999996,a);
-  return c+dayBeam*(vec3(.373,.304,.187)*pow(a,14.)+.30*pow(a,205.)+16.*disc);
+  return c+dayBeam*(vec3(.373,.304,.187)*pow(a,14.)+.30*pow(a,205.)+16.*disc*resolvedDisc);
 }
+vec3 daySky(vec3 ray) {return daySky(ray,1.);}
 float dayFresnel(float cosine,float normal) {
   float f=1.-clamp(cosine,0.,1.);
   return normal+(1.-normal)*f*f*f*f*f;

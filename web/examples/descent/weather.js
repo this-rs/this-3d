@@ -99,14 +99,16 @@ export function weatherField() {
   return map;
 }
 
+const tuftPeriod=183;
 // Backtrace a moving pressure system across the date line and poles.
 // Compute this once per simulation tick, in double precision. The camera,
 // the water mirror and the underwater view share the same air mass.
 export function atmosphere(){
+  const tuftOrigin=new Vector3();
   const drift=new Matrix3(),transport=new Matrix3(),mixing=new Vector3(),shear=new Vector3();
   let time;
   return {
-    uniforms:{transport:{value:transport},mixing:{value:mixing},shear:{value:shear}},
+    uniforms:{tuftOrigin:{value:tuftOrigin},transport:{value:transport},mixing:{value:mixing},shear:{value:shear}},
     // Velocity of the transported pressure field at a unit planetary
     // direction, in m/s at sea level. Differentiate the inverse drift:
     // the east rotation axis is itself tilted by the south rotation.
@@ -131,6 +133,11 @@ export function atmosphere(){
         shear.set(680*Math.sin(time/370),-205*Math.sin(time/249),414*Math.sin(time/558));
       }
       transport.multiplyMatrices(drift,basis);
+      // Split the transported planet centre from local metre offsets.
+      // Moving it a fraction of a metre per tick in float32 would make
+      // the smallest eddies advance in jumps at orbital coordinates.
+      const m=transport.elements;
+      tuftOrigin.set(m[3]*radius%tuftPeriod,m[4]*radius%tuftPeriod,m[5]*radius%tuftPeriod);
       return changed;
     },
   };
@@ -142,7 +149,7 @@ uniform highp sampler3D cloudDensity;
 uniform mat3 planetBasis;
 uniform float cloudPixelAngle;
 uniform mat3 transport;
-uniform vec3 mixing,shear;
+uniform vec3 mixing,shear,tuftOrigin;
 const mat2 windAxis=mat2(.8,.6,-.6,.8);
 const mat2 shearAxis=mat2(.385,-.923,.923,.385);
 const float cloudR=6371000.;
@@ -380,6 +387,7 @@ vec4 cloudMarch(vec3 ray,vec3 start,float entry,float span,float limit,bool down
   vec3 sunMass=normalize(flow*(transport*sun)/vec3(18670.,13710.,16190.));
   vec3 sunDetail=normalize(flow*sunMass.yzx*vec3(3.41,4.33,3.83));
   vec3 sunEdge=normalize(flow*sunDetail.zxy*vec3(3.82,3.37,4.27));
+  vec3 sunTuft=transport*sun;
   float phase=cloudPhase(dot(ray,sun));
   // From above intersect fixed planetary altitudes. Equal distances from
   // the top along each ray would curve the samples around the viewing
@@ -459,7 +467,9 @@ vec4 cloudMarch(vec3 ray,vec3 start,float entry,float span,float limit,bool down
     // The projected pixel can be tiny even when an oblique sample
     // spans kilometres. Filter unresolved eddies along that support.
     float axial=support*mix(.109,.32,smoothstep(250.,1350.,support));
-    float footprint=max(1.,max(obliquity*cloudPixelAngle*(entry+along),axial));
+    float distanceRay=max(0.,entry+along);
+    float angular=cloudPixelAngle*distanceRay;
+    float footprint=max(1.,max(obliquity*angular,axial));
     // With no resolved vapour the cell can move the base by at
     // most 930 m. Beyond the last cell the profile is bounded exactly.
     if(footprint>=15500. && height<3850.)continue;
@@ -533,7 +543,33 @@ vec4 cloudMarch(vec3 ray,vec3 start,float entry,float span,float limit,bool down
     // The bright circumsolar sky has a wider penumbra than the
     // disc. Local exposure therefore still shapes the shaded side
     // of a tower when the direct beam is nearly extinguished.
+    // A long quadrature interval blurs along the ray, not across it.
+    // The projected width of a pixel is much smaller in a nearby bank.
+    // Resolve the lighting of its turbulent edges separately, retaining
+    // the clipped optical mass and the same fixed nodes on every ray.
+    float close=(1.-smoothstep(1000.,4200.,distanceRay))*
+                (1.-smoothstep(6.,21.,angular))*(1.-smoothstep(310.,610.,support));
     float slope=facing+flanks;
+    if(close>0.){
+      // Tiny eddies travel with the air but deform much less than a
+      // kilometre-wide billow. Cascading its entire displacement into
+      // the fine octave would stretch it into the very same streaks.
+      // Two already sampled, non-aligned slopes displace the fine
+      // eddies by metres, breaking the small volume's repetition.
+      vec3 offset=.11*bend+.18*mixing+25.*detail.gba+6.*edge.abg;
+      vec3 tuftUV=(tuftOrigin+transport*local+offset)/${tuftPeriod}.;
+      float lod=max(0.,log2(max(1.,angular)/2.3));
+      vec4 tuft=cloudOpticalNoise(tuftUV,lod);
+      float side=dot(tuft.gba,sunTuft);
+      // The first hundred metres subtend almost the entire frame.
+      // Let the diffuse radiance survive there, but do not project one
+      // broad, directional shoulder across the whole field of view.
+      float broad=smoothstep(300.,2450.,distanceRay);
+      float small=dot(edge.gba,sunEdge);
+      float localSlope=mix(.10,1.,broad)*slope+
+          (1.-.62*broad)*(.46*small+.87*side+.32*(tuft.r-cloudMean));
+      slope=mix(slope,localSlope,close);
+    }
     float fill=sat(.05+.27*h+.14*detail.r+.07*edge.r-.19*density+.43*slope*sky);
     vec3 cloud=mix(vec3(.003,.006,.014),vec3(.057,.097,.166)+fill,sky);
     float exposure=smoothstep(-.19,.25,slope+.065*mu*h);

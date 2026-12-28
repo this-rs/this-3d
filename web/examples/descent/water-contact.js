@@ -1,12 +1,15 @@
 import * as T from 'three';
 import {daylightAirGLSL} from '../../src/daylight.js';
 import {hydrometeor,representative} from '../../src/hydrometeors.js';
+import {hailImpact} from '../../src/material-impact.js';
 
 import {impactGrid,impactFrequency,impactSpan} from './precipitation.js';
 
 const saturate=x=>Math.max(0,Math.min(1,x));
-const radius=4,stride=16,rimSegments=72;
-const past=Math.ceil(.36*impactFrequency),future=Math.ceil(.19*impactFrequency);
+const radius=4,stride=22,rimSegments=72;
+// Retain the longer flights of hard-surface impacts only. A very
+// shallow slope-normal gravity component can exceed this local window.
+const history=1.5,past=Math.ceil(history*impactFrequency),future=Math.ceil(.19*impactFrequency);
 // 7×7 tiles per tick. The central 3×3 may transition to full density.
 const capacity=9*(past+future+1)+49*Math.ceil((past+future+1)/8);
 
@@ -14,12 +17,24 @@ const capacity=9*(past+future+1)+49*Math.ceil((past+future+1)/8);
 // film ejects more water than porous soil. Snow absorbs the impulse.
 // The resolved jets share a small fraction of the incoming energy;
 // surface creation costs capillary work before the sheet can lift.
-export function contactResponse(drop,ice,normalSpeed,lake,snowy,wetness,pellet=false){
-  const energy=.5*drop.mass*Math.max(0,normalSpeed)**2;
+export function contactResponse(drop,ice,normalSpeed,lake,snowy,wetness,pellet=false,
+  material=snowy?'snow':'soil'){
+  const mass=drop.mass??drop.ice+drop.water;
+  const energy=.5*mass*Math.max(0,normalSpeed)**2;
   const surfaceWork=Math.PI*.073*drop.diameter**2;
   const excess=Math.max(0,energy-3*surfaceWork);
-  // The ice skeleton stores elastic energy. Retained water travels
-  // with it but dissipates its share. Rough rime crushes on contact.
+  const spread=1+Math.min(5,Math.pow(energy/surfaceWork,.25));
+  if(pellet&&!lake&&drop.ice!==undefined&&drop.water!==undefined&&drop.density!==undefined){
+    const hit=hailImpact(drop,material,normalSpeed,wetness);
+    // The film leaves at impact. Retain the pore volume of the ice,
+    // distributing it by mass among the core and equal-mass chips.
+    const volume=Math.max(0,drop.diameter**3-6*drop.water/(1000*Math.PI));
+    const perKg=drop.ice>0?volume/drop.ice:0;
+    const coreDiameter=Math.cbrt(perKg*hit.coreMass);
+    const chipDiameter=hit.fragments?Math.cbrt(perKg*hit.fragmentMass/hit.fragments):0;
+    return {...hit,launch:hit.rebound,spread,coreDiameter,chipDiameter};
+  }
+  // Synthetic bulk samples have no phase-resolved mass or density.
   const restitution=.105*(1-.63*saturate(wetness));
   let launch=0;
   if(pellet&&!lake&&!snowy){
@@ -32,10 +47,9 @@ export function contactResponse(drop,ice,normalSpeed,lake,snowy,wetness,pellet=f
   }else if(!ice&&(lake||!snowy)){
     const fraction=lake?.015:.001+.009*saturate(wetness);
     // A lake ejects water at the scale of the displaced volume.
-    const ejecta=pellet&&drop.ice!==undefined?1000*Math.PI/6*drop.diameter**3:drop.mass;
+    const ejecta=pellet&&drop.ice!==undefined?1000*Math.PI/6*drop.diameter**3:mass;
     launch=Math.sqrt(2*excess*fraction/ejecta);
   }
-  const spread=1+Math.min(5,Math.pow(energy/surfaceWork,.25));
   return {energy,launch,spread};
 }
 
@@ -60,14 +74,16 @@ function contactGeometry(buffer,sheet=false){
   }
   geometry.setAttribute('position',new T.Float32BufferAttribute(vertices,3));
   geometry.setIndex(indices);
-  for(const [i,name] of ['strike','plane','incident','response'].entries())
+  for(const [i,name] of ['strike','plane','incident','response','debris'].entries())
     geometry.setAttribute(name,new T.InterleavedBufferAttribute(buffer,4,i*4));
+  geometry.setAttribute('deformation',new T.InterleavedBufferAttribute(buffer,2,20));
   return geometry;
 }
 
 const vertexShader=/* glsl */`
   uniform float focal;
-  attribute vec4 strike,plane,incident,response;
+  attribute vec4 strike,plane,incident,response,debris;
+  attribute vec2 deformation;
   varying vec2 uvLocal;
   varying vec4 pigment;
   varying vec3 eyeRay,axis;
@@ -76,8 +92,11 @@ const vertexShader=/* glsl */`
     float speed=response.x,spread=response.y;
     bool ice=response.z<0.,lake=plane.w>0.,hail=response.z>7.;
     bool bounce=hail&&!lake;
-    if((bounce&&kind>=2.5)||(kind>=1.5&&kind<7.5&&(t<=.006||speed<=0.))||
-        (kind<.5&&t<0.)||(kind==1.&&t>0.)){
+    // On land, quad 1 follows the incoming pellet and the surviving
+    // core continuously. Quads 2..7 are reserved for detached chips.
+    bool inactive=bounce?(kind>=2.&&(t<=0.||kind>1.+debris.x)):
+      ((kind>=1.5&&kind<7.5&&(t<=.006||speed<=0.))||(kind==1.&&t>0.));
+    if(inactive||(kind<.5&&t<0.)){
       gl_Position=vec4(2.,2.,2.,1.);
       return;
     }
@@ -87,8 +106,15 @@ const vertexShader=/* glsl */`
     vec3 p=strike.xyz-cameraPosition+n*.001;
     vec2 uv=position.xy;
     float opacity=response.w;
-    // 0 bead, 1 wet mark, 2 capillary wave, 3 snow, 4 sheet, 5 hail
-    float mode=0.,size=0.;
+    // 0 bead, 1 wet mark, 2 capillary wave, 3 snow, 4 sheet,
+    // 5 hail, 6 substrate indentation, 7 ice fragment.
+    float mode=0.,size=0.,squash=0.,profile=d;
+    // A constant deceleration from the incident normal speed gives
+    // the total travel at maximum compression. Both layers load together.
+    float travel=deformation.x+deformation.y;
+    float loading=2.*travel/max(.001,-dot(incident.xyz,n));
+    float load=clamp(t/max(1.e-7,loading),0.,1.);
+    float pressed=load*(2.-load);
     vec2 blur=vec2(0.);
     if(kind<.5){
       float age=max(0.,t);
@@ -100,28 +126,63 @@ const vertexShader=/* glsl */`
         r=.5*d+age*sqrt(9.81/k+.000073*k);
         mode=2.;
         opacity*=min(1.,.2+speed)*(ice?.35:.85);
-      }else if(ice||hail){
+      }else if(hail){
+        // Spherical imprint on a yielding bed. The displaced rim and
+        // dark centre relax in place; no permanent terrain edit.
+        float depth=min(.5*d,deformation.y*pressed);
+        r=sqrt(max(0.,depth*(d-depth)))+.16*d;
+        opacity*=smoothstep(0.,.18,depth/d);
+        profile=depth/r;
+        mode=6.;
+      }else if(ice){
         r=d*(.55+.23*smoothstep(0.,.05,age));
         mode=3.;
-        if(hail&&speed>0.)opacity=0.;
       }else{
         mode=1.;
       }
       opacity*=1.-smoothstep(.055,.36,age);
       p+=r*(uv.x*u+uv.y*v);
-    }else if(kind<1.5){
+    }else if(kind<1.5&&(!bounce||t<0.)){
       p+=incident.xyz*t;
       size=.5*d;
       opacity*=smoothstep(-.19,-.04,t*abs(incident.y));
       mode=hail?5.:ice?3.:0.;
       blur=(mat3(viewMatrix)*incident.xyz).xy*(ice?.001:.0025);
+      if(bounce){
+        p+=size*n;
+        blur*=smoothstep(0.,.0025,-t);
+      }
     }else if(bounce){
-      vec3 slip=incident.xyz-n*dot(n,incident.xyz);
-      vec3 flight=(speed*n+.11*slip)*t-vec3(0.,4.905*t*t,0.);
-      if(dot(n,flight)<0.)opacity=0.;
-      p+=flight+.5*d*n;
-      size=.5*d;
+      bool chip=kind>=2.;
+      float age=max(0.,t-loading);
+      float split=smoothstep(0.,min(.006,d/max(.01,speed+debris.y)),age);
+      float radius=.5*(debris.z>0.?debris.z:d);
+      size=mix(.5*d,radius,split);
+      vec3 velocity=speed*n;
       mode=5.;
+      if(chip){
+        // Give every chip its allocated speed, never extra energy
+        // from the horizontal wind. A fixed phase survives seeks.
+        float angle=response.z+(kind-2.)*2.399963;
+        float lift=.53+.26*sin(2.1*angle);
+        vec3 radial=cos(angle)*u+sin(angle)*v;
+        velocity=debris.y*(lift*n+sqrt(1.-lift*lift)*radial);
+        size=.5*debris.w;
+        opacity*=split;
+        mode=7.;
+      }else{
+        squash=pressed*(1.-smoothstep(0.,max(loading,.000001),age))*deformation.x/d;
+      }
+      float landing=2.*dot(velocity,n)/max(.001,9.81*n.y);
+      float flight=min(landing,age);
+      p+=velocity*flight-vec3(0.,4.905*flight*flight,0.);
+      float dent=pressed*deformation.y;
+      p+=n*(size*(1.-squash)-dent);
+      // Fade a buried core with its visible cap, then settle the
+      // returning pieces on the plane before the event expires.
+      opacity*=1.-smoothstep(.5,1.,dent/(2.*max(.000001,size)));
+      opacity*=1.-smoothstep(landing+.025,landing+.095,age);
+      opacity*=1.-smoothstep(${history}-.07,${history},t);
     }else{
       float angle=abs(response.z)+6.283185*(kind<7.5?(kind-2.)/6.:uv.x/${rimSegments}.);
       // Each rim finger and its bead share a curved, irregular arc.
@@ -158,14 +219,23 @@ const vertexShader=/* glsl */`
       float minimum=max(.00001,-eye.z*.84/focal);
       float radius=max(size,minimum);
       vec2 along=length(blur)>.00001?normalize(blur):vec2(1.,0.);
-      eye.xy+=uv.x*(radius+length(blur))*along+uv.y*radius*vec2(-along.y,along.x);
+      vec2 offset=uv.x*(radius+length(blur))*along+uv.y*radius*vec2(-along.y,along.x);
+      if(squash>0.){
+        // Project a volume-preserving oblate spheroid along the
+        // contact normal; a head-on impact expands in both axes.
+        vec2 lateral=(mat3(viewMatrix)*n).xy;
+        float h=1.-squash,w=inversesqrt(h);
+        float extent=sqrt(mix(w*w,h*h,min(1.,dot(lateral,lateral))));
+        offset=w*offset+lateral*((extent-w)*dot(offset,lateral)/max(.00001,dot(lateral,lateral)));
+      }
+      eye.xy+=offset;
       opacity*=size/radius;
     }
     gl_Position=projectionMatrix*vec4(eye,1.);
     if(opacity<=0.)gl_Position=vec4(2.,2.,2.,1.);
     eyeRay=p;
     uvLocal=uv;
-    pigment=vec4(opacity,mode,t,d);
+    pigment=vec4(opacity,mode,t,profile);
   }`;
 
 const fragmentShader=daylightAirGLSL+/* glsl */`
@@ -182,8 +252,24 @@ const fragmentShader=daylightAirGLSL+/* glsl */`
     float rim=0.;
     float a=pigment.x;
     vec3 colour;
-    if(mode==5.){
+    if(mode==6.){
+      // Gradient of a quartic depression on the receiver. Shade the
+      // actual substrate beneath the impact rather than a fixed decal.
+      vec3 u=normalize(cross(n,vec3(0.,0.,1.))),v=cross(n,u);
+      float slope=4.*pigment.w*max(0.,1.-r*r);
+      vec3 cup=normalize(n-slope*(uvLocal.x*u+uvLocal.y*v));
+      float light=max(0.,dot(cup,sun))-max(0.,dot(n,sun));
+      vec3 bed=hasScene?textureLod(screen,gl_FragCoord.xy/resolution,0.).rgb:
+        dayFill(sun.y)*vec3(.44,.46,.48);
+      float lip=smoothstep(.56,.82,r);
+      colour=bed*(.55+.45*lip+.36*light)+.08*lip*dayFill(sun.y);
+      a*=1.-smoothstep(.84,1.,r);
+    }else if(mode==5.||mode==7.){
       float shell=r+(.016+.054*hailRoughness)*sin(7.*uvLocal.x+4.*uvLocal.y);
+      if(mode==7.){
+        float spin=atan(uvLocal.y,uvLocal.x)+pigment.z*24.;
+        shell=r*(1.09+.18*cos(3.*spin)+.11*sin(5.*spin));
+      }
       a*=1.-smoothstep(.80,1.,shell);
       vec3 cap=normalize(vec3(uvLocal,sqrt(max(.002,1.-r*r))))*mat3(viewMatrix);
       vec3 fill=dayFill(sun.y)*(.38+.55*max(0.,cap.y));
@@ -256,7 +342,7 @@ const fragmentShader=daylightAirGLSL+/* glsl */`
     gl_FragColor=vec4(colour,a);
   }`;
 
-export function createWaterContact({sun,seed=0,groundAt,depthAt,surfaceAt=()=>0,sampleAt,dayObscuration={value:0}}){
+export function createWaterContact({sun,seed=0,groundAt,depthAt,materialAt,surfaceAt=()=>0,sampleAt,dayObscuration={value:0}}){
   const data=new Float32Array(capacity*stride);
   const buffer=new T.InstancedInterleavedBuffer(data,stride).setUsage(T.DynamicDrawUsage);
   const geometry=contactGeometry(buffer);
@@ -294,7 +380,7 @@ export function createWaterContact({sun,seed=0,groundAt,depthAt,surfaceAt=()=>0,
     // Equivalent water flux / particle mass gives the number crossing
     // a patch. A 10 mm hailstone must not count as many tiny drops.
     const hail=body?{diameter:body.diameter,speed:body.speed,ice:body.ice,
-      mass:body.ice+body.water,roughness:saturate(body.roughness)}:representative('hail',hailRate);
+      water:body.water,density:body.density,mass:body.ice+body.water,roughness:saturate(body.roughness)}:representative('hail',hailRate);
     hailRoughness.value=hail.roughness??.5;
     const pellets=melted?0:hailRate/hail.mass,flakes=(fall.snow||0)/snow.mass;
     const unresolved=body?0:pellets;
@@ -308,9 +394,10 @@ export function createWaterContact({sun,seed=0,groundAt,depthAt,surfaceAt=()=>0,
     // Event keys use the world cell and absolute time slot, never the
     // eye or frame number. Seeking never replays missed impacts.
     const tick=Math.floor(time*impactFrequency);
-    for(let s=tick-past;s<=tick+future;s++){
+    const duration=body&&pellets>0?history:.36;
+    for(let s=tick-Math.ceil(duration*impactFrequency);s<=tick+future;s++){
       const age=time-s/impactFrequency;
-      if(age>.36||age<-.19)continue;
+      if(age>duration||age<-.19)continue;
       const cell=impactGrid(s,x,z);
       for(let i=cell.i-3;i<=cell.i+3;i++)
       for(let j=cell.j-3;j<=cell.j+3;j++){
@@ -329,7 +416,7 @@ export function createWaterContact({sun,seed=0,groundAt,depthAt,surfaceAt=()=>0,
         // of small drops must not erase the resolved hail impacts.
         const draw=hash(key+4)*population;
         const pellet=body?hash(key+7)<(sparse?sparseChance:nearChance):draw<unresolved;
-        if(!pellet&&!population)continue;
+        if(!pellet&&(!population||age>.36))continue;
         const ice=!pellet&&draw<unresolved+flakes;
         let drop;
         if(pellet&&body)drop=hail;
@@ -352,13 +439,20 @@ export function createWaterContact({sun,seed=0,groundAt,depthAt,surfaceAt=()=>0,
         // Wet soil can eject beads. Only a pool deeper than this
         // particle and on a low grade sustains a connected crown.
         const pool=film>drop.diameter&&ny/norm>.98;
-        const {launch,spread}=contactResponse(drop,ice,closing,lake||pool,snowy,
-          depthAt?saturate(film/.0006):wetness,pellet);
+        if(age>.36&&(lake||pool))continue;
+        const target=pellet&&body&&!lake&&!pool?materialAt?.(px,pz,floor,ny/norm,snowy):undefined;
+        const {launch,spread,fragments=0,fragmentSpeed=0,coreDiameter=0,chipDiameter=0,
+          compression=0,indentation=0}=contactResponse(drop,ice,closing,lake||pool,snowy,
+          depthAt?saturate(film/.0006):wetness,pellet,target);
+        // Keep a returning chip until it meets the tangent plane. Use
+        // the steepest possible launch as an upper bound for all six.
+        if(age>.36&&age>.12+2*Math.max(launch,fragmentSpeed)/(9.81*Math.max(.001,ny/norm)))continue;
         const k=geometry.instanceCount++*stride;
         // Depth controls the response. The receiver is shaded as a film
         // on the mesh, so keep the visible foot of the sheet on that mesh.
         data.set([px,lake?surface:floor+Math.min(.001,film),pz,age,nx/norm,ny/norm,nz/norm,+(lake||pool),
-          east,-drop.speed,south,drop.diameter,launch,spread,(pellet?7:0)+(ice?-1:1)*(.001+6.28*hash(key+6)),weight],k);
+          east,-drop.speed,south,drop.diameter,launch,spread,(pellet?7:0)+(ice?-1:1)*(.001+6.28*hash(key+6)),weight,
+          fragments,fragmentSpeed,coreDiameter,chipDiameter,compression,indentation],k);
         if((lake||pool)&&age>=0&&age<.064&&launch>0){
           const start=sheets.instanceCount++*stride;
           for(let q=0;q<stride;q++)lips[start+q]=data[k+q];
