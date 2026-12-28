@@ -29727,6 +29727,48 @@
    "fails": [
     "stones_that_touch_share_their_edges"
    ]
+  },
+  {
+   "id": "stones-laid-twice",
+   "issue": 432,
+   "why": "Every stone is laid twice in the same place: each edge still has as many triangles on one side as on the other.",
+   "file": "crates/places/src/mason.rs",
+   "find": "self.stone(at, d, cut, [edge(d.b[0], d.low), edge(d.b[1], d.high)]);",
+   "replace": "self.stone(at, d, cut, [edge(d.b[0], d.low), edge(d.b[1], d.high)]); self.stone(at, d, cut, [edge(d.b[0], d.low), edge(d.b[1], d.high)]);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-places",
+    "--lib"
+   ],
+   "fails": [
+    "stones_that_touch_share_their_edges"
+   ]
+  },
+  {
+   "id": "no-stone-laid",
+   "issue": 432,
+   "why": "No stone is laid at all: what is empty has no open edge either.",
+   "file": "crates/places/src/mason.rs",
+   "find": "self.stone(at, d, cut, [edge(d.b[0], d.low), edge(d.b[1], d.high)]);",
+   "replace": "let _ = (d, &edge, cut, at);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-places",
+    "--lib"
+   ],
+   "fails": [
+    "stones_that_touch_share_their_edges"
+   ]
   }
  ]
 }
