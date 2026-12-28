@@ -10,7 +10,8 @@ await inBrowser(async(page,gpu)=>{
     let view=fixture.view;
     const start=463950;
     view.resize(480,270);
-    view.draw(1,{weatherTime:start,fallTime:1.5});
+    const untouched=view.draw(1,{weatherTime:start,fallTime:1.5,footContact:false});
+    if(untouched.footprints||!untouched.compactedCells)throw Error('Expected only hail before the walk');
     const p=snowWalk(view,beach);
     const frame=dt=>{
       const {footprints,compactedCells,cover,hail,snow}=view.draw(1,{...p,yaw:Math.PI,pitch:-.93,
@@ -34,7 +35,7 @@ await inBrowser(async(page,gpu)=>{
       view.dispose();
       fixture.view=view=next;
       view.resize(480,270);
-      if(site.home&&view.tracks.compactedCells)throw Error('Contaminated another site');
+      if(site.home&&(view.tracks.count||view.tracks.compactedCells))throw Error('Contaminated another site');
     }
     // A site swap starts a new contact stream. Read the stored state
     // before allowing another hailstone to reach the receiver.

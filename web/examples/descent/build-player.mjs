@@ -1,5 +1,5 @@
 import {cpSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
-import {join} from 'node:path';
+import {basename, join} from 'node:path';
 import {loadPlanet} from './planet-kernel.js';
 
 // A host supplies its own esbuild and dependency resolution. In particular,
@@ -30,7 +30,9 @@ export async function buildExplorer({build, outdir, planet, plugins = [], target
     .replace(/<script type="importmap">.*?<\/script>/, '')
     .replace(/<template(?: id="software-flight")?>[\s\S]*?<\/template>/g, '');
   mkdirSync(outdir, {recursive: true});
-  cpSync(join(import.meta.dirname, 'materials'), join(outdir, 'materials'), {recursive: true});
+  cpSync(join(import.meta.dirname, 'materials'), join(outdir, 'materials'), {
+    recursive: true, filter: source => !basename(source).startsWith('snow_02_'),
+  });
   writeFileSync(join(outdir, 'bake-worker.js'), worker);
   writeFileSync(join(outdir, 'player.js'), player);
   writeFileSync(join(outdir, 'index.html'), html);

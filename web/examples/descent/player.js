@@ -12,7 +12,6 @@ import {createGpuCadence} from './gpu-cadence.js';
 import {measureTour,tourRoute} from './gpu-tour.js';
 import {showShaderProbe,lastProbe} from './shader-probe.js';
 import {createWalker,resetMotion,advanceWalker} from './walk.js';
-import {snowWalk} from './snow-walk.js';
 import {atlasRoute,sceneStart,valleyViews} from './scene-start.js';
 import {createCrossing,crossingDuration,createWaterExit,exitDuration} from './crossing.js';
 import {views} from './views.js';
@@ -1118,10 +1117,7 @@ function connect(){
     if(!pose)return false;
     if(hash==='#nage')lakeSuit=true;
     jump(pose,pose.third,hash==='#lac'?lakeSuit:pose.wetsuit);
-    if(pose.snow){
-      Object.assign(look,snowWalk(view,walk));
-      wind.seek(look.elapsed);
-    }else if(pose.cloud){
+    if(pose.cloud){
       cloudFlight=true;
       previousSpeed=speed.value;
       seekTo(pose.progress);
@@ -1145,7 +1141,8 @@ function connect(){
     setPerson(true);
     lakeSuit=true;
     outfit.value='wetsuit';
-    const {look:pose}=createCrossing(view)(13.68);
+    // Prime the wake without stamping a hidden approach across the bank.
+    const {look:pose}=createCrossing(view,{footContact:false})(13.68);
     // Oblique incidence makes the ripples readable in the sky reflection.
     Object.assign(pose,{yaw:-1.16,pitch:-.1,detail:.36});
     Object.assign(look,pose);

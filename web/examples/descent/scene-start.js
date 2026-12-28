@@ -57,11 +57,13 @@ export function sceneStart(hash,view){
   if(Object.hasOwn(scenes,hash))return {...defaults,...scenes[hash]};
   const route=atlasRoute.exec(hash)?.[1];
   const valley=valleyViews.get(hash);
-  if(hash==='#traces'||hash==='#cumul')return {...defaults,...view?.spawn,yaw:Math.PI,pitch:-.93,heading:0,snow:true};
+  // A viewpoint never supplies a walk history. Face the untouched slope
+  // ahead so that looking back after walking shows the actual route.
+  if(hash==='#traces'||hash==='#cumul')return {...defaults,...view?.spawn,pitch:-.93,heading:0};
   if(valley||hash==='#neige'||hash==='#sol'||route==='sol'){
     const {x=0,z=0}=view?.spawn??{};
     if(valley)return {...defaults,x,z,yaw:valley.yaw,pitch:-.07,heading:valley.yaw,third:true};
-    if(hash==='#neige')return {...defaults,x,z,yaw:2.28,pitch:-.59,heading:0,third:true,snow:true};
+    if(hash==='#neige')return {...defaults,x,z,pitch:-.52,heading:0,third:true};
     return {...defaults,x,z,third:true,wetsuit:view?.groundAt?.(x,z)<-1};
   }
   const clouds=/^#nuages(?:=(0\.\d+))?$/.exec(hash);

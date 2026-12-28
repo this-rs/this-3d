@@ -84,7 +84,7 @@ await buildExplorer({build, outdir: 'dist/nadir', planet: '/tmp/planet.wasm'});
 ```
 
 Serve the directory intact and pass `url: './nadir/index.html'` to
-`createExplorer`. This build loads the worker and the seven local surface
+`createExplorer`. This build loads the worker and the four local surface
 maps from sibling files. Both scripts carry the same validated Rust kernel.
 The host can pass esbuild `plugins` to resolve Three from its own installation.
 A WebGL 2 hardware context is required. Neither the worker nor the player

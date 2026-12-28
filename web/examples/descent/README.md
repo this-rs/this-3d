@@ -6,9 +6,9 @@ starts 13,500 km above the ground and ends at eye level, 1.70 m above
 a lakeside trail. The planet has a radius of 6,371 km. The camera
 animation compresses travel time.
 
-Terrain geometry, trees, clouds and waves are generated locally. Snow, the trail
-and boulders combine procedural materials with three [CC0 surface scans](materials/README.md).
-The asynchronous `createDescent(canvas, origin)` decodes the seven local
+Terrain geometry, snow, trees, clouds and waves are generated locally. The trail
+and boulders combine procedural materials with two [CC0 surface scans](materials/README.md).
+The asynchronous `createDescent(canvas, origin)` decodes the four local
 JPEG maps before drawing. The optional origin comes from
 `worldFrame(latitude, longitude)` in `world.js`. The standalone build
 embeds the maps, player and workers.
@@ -613,7 +613,7 @@ and east. The home site is `0,0`.
 | `#meteo` | Hold at 14 km. Observe 30× weather, change its speed or select **Traverser** to enter the layer. |
 | `#traversee-nuage` | Fly through clouds from 10.94 km down to the valley. Append `=lat,lon` for another site. |
 | `#nuages` | Start at 277 km at quarter speed and descend vertically through the same column of air. Stop below the clouds. Drag the timeline to replay. |
-| `#neige` | Resume a short walk at 49° S, 20.5° W. Press T to inspect the tracks and F to change the snowfall rate. |
+| `#neige` | Land at 49° S, 20.5° W. Walk a few metres, press T to inspect the tracks and F to change the snowfall rate. |
 | `#flore` | Inspect a wildflower patch near the trail. |
 | `#feuilles` | Look into a backlit broadleaf crown. Check gaps as the light moves. |
 | `#nervures` | Inspect the midrib, lateral veins and curved edges of the blades. |
@@ -829,9 +829,10 @@ types, the loupe and the weather freeze control in Chromium.
 
 ## Ground contacts and snowfall
 
-`#neige` runs the same walking controller and joint solver as keyboard
-input for 3.7 seconds before handing over control. The view looks back
-over the trail. On snowy terrain **Mes pas** (T) toggles a close view.
+The snow views open at the landing point. On a first visit only the
+two planted soles can press on the snow until the walker moves. Returning
+to a site preserves its own history. **Mes pas** (T) looks back over
+the route without adding any steps.
 **Neige** (F) cycles through accelerated deposition (×300), normal
 snowfall (6 cm/h) and the local weather. Flakes fall at the usual speed in
 both modes. The counter shows accumulated fresh snow in centimetres.
@@ -874,8 +875,8 @@ the in-session journal. Benchmarks use clean sessions.
 
 ### Storm observations
 
-* `?heure=12.8&jour=355&meteo=463950#traces` starts with a short walk
-  during simultaneous hail and snow. The local cell stops producing hail
+* `?heure=12.8&jour=355&meteo=463950#traces` opens in a mixed shower.
+  Watch the impacts ahead before walking. The local cell stops producing hail
   before the snowfall ends. Compare with `#mesure-tassement` on a GPU.
 * `?heure=12&jour=80&meteo=96360#rigoles` shows drainage down the path.
   A 12.5 cm subgrid distributes the existing metre-scale water budget
@@ -1192,9 +1193,11 @@ tile requests for spatial locality but would not determine material coverage.
 The near snow material combines wind deposits, crust and exposed rock.
 The CPU subtracts entire periods from two oblique charts in double
 precision before passing the local basis to the shader. Camera motion
-never changes those offsets. Near the eye four weighted samples of a
-snow scan share coordinates for the normal, packing and roughness.
-The scan fades into larger wind drifts as its grains become unresolved.
+never changes those offsets. Four weighted samples of a generated
+crystal field share coordinates for the normal, packing and roughness.
+The grain fades into larger wind drifts as it becomes unresolved.
+The snow layer contains no scanned tracks. Run `node check-powder.mjs`
+to check the grain and `node check-tracks.mjs` to check physical contacts.
 Directional highlights use the normal-incidence reflectance of ice
 (index 1.31). Unresolved crystals fade into the diffuse response.
 The lighting model approximates scattering within the surface and

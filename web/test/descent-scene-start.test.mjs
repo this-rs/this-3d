@@ -53,7 +53,10 @@ test('the renderer resolves snow and wet arrivals at the actual obstacle-free sp
   for(const height of [-1.01,-1,0,1240]){
     const view={spawn,groundAt(x,z){deepEqual({x,z},spawn);return height;}};
     deepEqual(sceneStart(hash,view),{...preview,...spawn,wetsuit:height< -1});
-    deepEqual(sceneStart('#neige',view),{...preview,...spawn,yaw:2.28,pitch:-.59,heading:0,snow:true});
+    deepEqual(sceneStart('#neige',view),{...preview,...spawn,pitch:-.52,heading:0});
+    for(const scene of ['#traces','#cumul']){
+      deepEqual(sceneStart(scene,view),{...preview,...spawn,pitch:-.93,heading:0,third:false});
+    }
   }
 });
 

@@ -14,6 +14,31 @@ const impact=(x,z,material='snow',speed=grain.speed)=>({x,z,material,diameter:gr
   indentation:hailImpact(grain,material,speed).indentation});
 const sole={x:1,z:0,step:1,side:1,yaw:.33,force:750,standing:true,wetsuit:false};
 
+test('boot relief stays in the travelled strip on both charts after travel and snowfall',t=>{
+  const a=createTracks(origin,level);
+  t.after(()=>a.dispose());
+  const charts=[a.uniforms.prints.value,a.uniforms.farPrints.value];
+  const clean=()=>charts.every(map=>map.image.data.every(v=>v===32));
+  a.update(0,0);
+  ok(clean());
+  for(let i=0;i<8;i++)a.onLoad({...sole,step:i,x:i%2?.1:-.1,z:-i*.62});
+  a.update(0,0);
+  equal(a.count,8);
+  for(const map of charts){
+    const {width,data}=map.image;
+    ok(data.some(v=>v>32));
+    // Even the 12 m chart has no disturbance 50 cm off the trail.
+    ok(data.every((v,k)=>v===32||Math.abs(k%width-width/2)<width/24));
+  }
+  a.update(25,0);
+  ok(clean());
+  a.update(0,0);
+  ok(!clean());
+  a.update(0,0,.1);
+  ok(clean());
+  equal(a.count,0);
+});
+
 test('Hail compacts the same receiver as soles, with bounded pore space',()=>{
   const a=createTracks(origin,level);
   for(const name of ['rock','ice','water','vegetation'])equal(a.onIndent(impact(0,0,name)),false);

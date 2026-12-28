@@ -440,11 +440,11 @@ export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,tr
   const terrain=typeof __NADIR_WORKER__!=='undefined'&&typeof Worker!=='undefined'
     ?prepareSite(origin,sun,undefined,{planet:true}):undefined;
   const images=loadScans(renderer.capabilities.getMaxAnisotropy())
-    .then(({snowNormal,snowHeight,snowRoughness,earth,gravel,...scans})=>{
-      const powder=snowTexels({snowNormal,snowHeight,snowRoughness});
+    .then(({earth,gravel,...scans})=>{
+      const powder=snowTexels();
       const minerals=mineralTexels({earth,gravel});
       // Only the packed bytes are referenced by the material array.
-      for(const map of [snowNormal,snowHeight,snowRoughness,earth,gravel])map.dispose();
+      for(const map of [earth,gravel])map.dispose();
       return {scans,powder,minerals};
     });
   const cloudDensity=cloudDetail(),weather=weatherField();
@@ -988,7 +988,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   }
 
   function draw(progress,{yaw=0,pitch=0,x=0,z=0,cull=true,clipWaterline=cull,elapsed=0,time=elapsed,weatherTime=0,observer='human',orbit,aim,inspectFall,hailProgress=1,inspectWaves=false,inspectRipples=false,
-    thirdPerson=false,detail=false,handFocus=0,footContact=false,snowfall=0,snowTime=time,fallTime=weatherTime,faunaTime=time,distance=0,moving=false,run=false,heading=yaw,pace,dive=0,wetsuit=false}={}) {
+    thirdPerson=false,detail=false,handFocus=0,footContact,snowfall=0,snowTime=time,fallTime=weatherTime,faunaTime=time,distance=0,moving=false,run=false,heading=yaw,pace,dive=0,wetsuit=false}={}) {
     seconds.value=time;
     const anchor=aim?.altitude??(aim?Math.max(0,aim.frame.height(0,0)):landing);
     const pose=route(progress,anchor), {clearance}=pose;
@@ -1102,7 +1102,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
       tile.set(local.x,local.z,local.half-.125);
     }else tile.z=0;
     const state=simulate({x,z,heading,elapsed,time,distance,moving,run,pace,dive,wetsuit,landed:clearance<7,
-      footContact:footContact||moving||distance>0});
+      footContact:footContact??(moving||distance>0)});
     if(clearance<7&&fall&&floor<1){
       rainImpacts(wake,groundAt,x,z,elapsed,lastFall,fallTime,fall.rain,fall.snow,fall.hail,fall.hailBody);
       lastFall=fallTime;

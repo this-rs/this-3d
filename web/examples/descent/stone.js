@@ -197,7 +197,7 @@ vec3 filmLight(vec3 ground,vec3 n,vec3 face,vec3 eye,float mm,float ice,float ar
 }
 
 // A random, continuous tangent chart at each corner of the planetary
-// simplex. Filter the measured grain in that chart before rotating its
+// simplex. Filter the crystal grain in that chart before rotating its
 // slopes back. The normal and the packing always see the same point.
 vec4 powderTap(ivec3 cell,vec3 delta,mat2 dp,inout float variance){
   vec3 d=delta-dot(delta,vec3(1./6.));
@@ -210,11 +210,13 @@ vec4 powderTap(ivec3 cell,vec3 delta,mat2 dp,inout float variance){
   vec2 u=((vec3(hash&511u)-255.5)*depositFrame).xz;
   u=dot(u,u)>.00001?normalize(u):vec2(1.,0.);
   mat2 axis=mat2(u,u.y,-u.x);
-  float scale=.405+.19*shift.z;
+  // Mix individual crystals and small clumps of bonded grains. A clump
+  // spans a few millimetres and survives filtering farther from the eye.
+  float scale=.245+.295*shift.z;
   vec2 uv=scale*depositSpacing*(axis*(d*depositFrame).xz)+shift.xy;
   mat2 footprint=scale*axis*dp;
-  vec4 sampleIce=textureGrad(pathMask,vec3(uv,1.),footprint[0],footprint[1]);
-  return w*vec4(axis*(sampleIce.rg-128./255.),sampleIce.b-.559,sampleIce.a-.801);
+  vec4 sampleIce=textureGrad(pathMask,vec3(uv,1.),footprint[0],footprint[1])-128./255.;
+  return w*vec4(axis*sampleIce.rg,sampleIce.ba);
 }
 
 vec4 powderScan(vec2 p,mat2 dp){
@@ -314,7 +316,7 @@ Powder snowSurface(SnowField snow,vec3 face){
   float relief=dot(fine,fine);
   coat.pack.y-=.53*relief/(relief+.009);
   // Limit isolated steep normals without removing relief from the bulk
-  // of the scan. Use a much narrower reflection lobe on resolved facets.
+  // of the powder. Use a much narrower reflection lobe on resolved facets.
   coat.normal=normalize(drift+3.1*fine*inversesqrt(1.+10.*dot(fine,fine)));
   if(snow.sparkle>0.){
     vec3 halfRay=sun+normalize(cameraPosition-site);
@@ -341,11 +343,14 @@ vec3 snowLight(Powder coat,vec3 eye,vec3 face,vec3 vis,vec3 contact){
   // scattering path slightly; the sky supplies the colour of shadows.
   vec3 tint=snowAlbedo+vec3(-.017,-.014,-.023)
     +vec3(.059*coat.pack.x+.094*coat.pack.y)-vec3(.104,.095,.082)*hollow;
-  vec3 rho=dayLinear(min(vec3(.99),tint))*mix(vec3(1.),vec3(.77,.85,.91),contact.z);
+  // Deeper compaction closes the air spaces between grains. Lose more
+  // diffuse return in the red than the blue, leaving shallow scuffs pale.
+  float dense=contact.z*contact.z;
+  vec3 rho=dayLinear(min(vec3(.99),tint))*(1.-vec3(.23,.15,.09)*contact.z-vec3(.21,.19,.15)*dense);
   float returnLight=.16*contact.z*(1.-contact.x)*contact.y*vis.r*max(sun.y,0.);
   float lee=smoothstep(.04,.31,dot(face-n,sun));
   vis.r*=contact.x*(1.-hollow*mix(.33,.51,lee))*(1.-.17*lee);
-  vis.g*=contact.y*(1.-.31*hollow);
+  vis.g*=contact.y*(1.-.31*hollow-.29*dense);
   vis.b*=1.-.21*hollow;
   // Multiple scattering spreads illumination across neighbouring facets.
   // Preserve the diffuse return when the surface becomes unresolved.
@@ -356,7 +361,7 @@ vec3 snowLight(Powder coat,vec3 eye,vec3 face,vec3 vis,vec3 contact){
   lit+=rho*rho*dayBeam*returnLight;
   // A weak broad forward lobe and sparse, solar-only ice reflections.
   float forward=pow(max(0.,dot(-eye,sun)),5.);
-  lit+=beam*max(0.,nl)*(.13*forward+${snowReflection.peak}*coat.crystals);
+  lit+=beam*max(0.,nl)*(.13*forward+${snowReflection.peak}*coat.crystals*(1.-dense));
   return max(lit,vec3(0.));
 }
 

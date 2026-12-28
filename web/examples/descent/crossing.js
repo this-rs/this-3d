@@ -10,7 +10,7 @@ function ease(time,start,end){
 
 // One continuous take. Only the controls and camera are scripted. Walk,
 // immersion, stroke, dive depth and ascent use the interactive simulation.
-export function createCrossing(view){
+export function createCrossing(view,{footContact=true}={}){
   const walk=createWalker(view.groundAt,view.obstacles,{swim:true,inertia:true});
   const p={x:0,z:-36,yaw:0,heading:0,elapsed:0,distance:0,thirdPerson:true,wetsuit:true};
   let step=-1;
@@ -31,7 +31,7 @@ export function createCrossing(view){
       const travel=Math.hypot(p.x-x,p.z-z);
       p.pace=travel*60;
       p.distance+=travel;
-      p.hydro=view.simulate(p).hydro;
+      p.hydro=view.simulate({...p,footContact:footContact&&time>=landing}).hydro;
     }
     const side=ease(time,4.92,8.42);
     const overhead=ease(time,10.05,12.58)-ease(time,13.42,15.46);
