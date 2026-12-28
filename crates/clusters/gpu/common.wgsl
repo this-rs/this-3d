@@ -406,17 +406,31 @@ fn turn_in_block() -> vec2<u32> {
 }
 // Rougher than this, what a surface sends the eye from around is blurred enough that what is known for a tile will do.
 const GLOSSY = 0.25;
-// How much what came back along one way stands for what comes back along another: all of it along the same way, half of it twelve degrees
-// from there, nothing to speak of beyond thirty. A face that is turned otherwise sends the eye elsewhere, however near it is, and
-// however far from the eye: where two faces meet, this is all that tells them apart.
-fn as_one_way(a: vec3<f32>, b: vec3<f32>) -> f32 {
-  let once = max(dot(a, b), 0.0);
-  let four = once * once * once * once;
-  let more = four * four * four * four;
-  return more * more;
+// Where a surface sends the eye that looks at it along `toward`: where a mirror that is across as `normal` says would, and never to
+// under `face`, the triangle that it is of. A surface that is seen from behind sends the eye back to the side that it is seen from.
+fn sends_to(toward: vec3<f32>, face: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
+  let side = select(1.0, -1.0, dot(face, toward) > 0.0);
+  var goes = reflect(toward, side * normal);
+  let below = side * dot(goes, face);
+  if (below < 0.0) {
+    goes -= 2.0 * below * side * face;
+  }
+  return goes;
 }
-// Less than this of it, and a way stands for nothing of another.
-const AS_ONE = 0.05;
+// How much what came back along the way `went` stands for a place that its own surface sends the eye from along `goes`: all of it if
+// the two are no farther apart than `AS_ONE` and `turns`, nothing at twice that. `turns` is what the surface itself allows: how far
+// it turns the eye from one of the two places to the other. A flat face turns it by next to nothing from a pixel to the next, so that
+// a face that meets it, be it turned by two degrees only, has no say in what it shows, however near it is and however far from the eye;
+// a round one turns it at every pixel, and takes what is around it for as much as its own turning has it.
+fn stands_for(went: vec3<f32>, goes: vec3<f32>, turns: f32) -> f32 {
+  return clamp(2.0 - length(went - goes) / (AS_ONE + min(turns, AS_FAR)), 0.0, 1.0);
+}
+// As the length of what is between two ways that are one long: a little more than half a degree; and no surface allows more than
+// fourteen degrees of its own, however it turns.
+const AS_ONE = 0.01;
+const AS_FAR = 0.25;
+// Less than this of it, and a way stands for nothing of a place.
+const AT_ALL = 0.05;
 
 // Light as a screen is told of it.
 fn encoded(light: vec3<f32>) -> vec3<f32> {

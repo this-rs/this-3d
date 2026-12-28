@@ -95,8 +95,10 @@ writes them, and any server of files shows the page.
 - **Smooth surfaces show what is around them**, in sight or not, if a view is `bounced` and also `reflections`: a polished floor, a metal,
   anything with a roughness below 0.25. Below 0.1 the reflection is as sharp as the picture allows; towards 0.25 it goes over into the
   blurred light that rough surfaces show. Where two polished faces meet, each shows what it sends the eye to, up to the line between
-  them: a pixel takes what came back along ways that go about as its own does, and nothing of what the face beside it shows, however
-  near that is and however far from the eye. It is off unless asked for.
+  them, be they turned a quarter of a turn from one another or a degree: a pixel takes what came back along ways that its own surface
+  sends the eye along, give or take what that surface itself turns from one pixel to the next, and nothing of what the face beside it
+  shows, however near that is and however far from the eye. A flat face turns by nothing; a ball turns at every pixel, and takes what
+  is around it for as much as it turns. It is off unless asked for.
 - **Pictures lie on surfaces, of any size and as many as one likes**: what colour a place has, which way it leans, how rough it is, how
   much of a metal, and how much of the light from all around gets there. They are told by pages of 128 × 128 texels, and only those are
   read, and held, that some pixel looks at: 64 pictures of 8192 × 8192 texels take 157 MB of the graphics processor, as one
@@ -224,9 +226,12 @@ as much. A pixel takes the light of the tiles beside it that lie on the same sur
 **Reflections**. For one pixel of each two by two of a smooth surface, another one each frame of four where a picture is `steady`, the eye's
 way is mirrored and followed through `near` to what it meets first (`glance.wgsl`). That is lit by the sun and the lamps, past what stands
 in their light, and by what the cells know of the light around it; where it meets nothing it shows what is behind all things
-(`shine.wgsl`). A pixel takes the four ways around it that left from about as far as it is. A second mirror shows no reflection of its
+(`shine.wgsl`). A pixel takes those of the four ways around it that left from about as far as it is and go as its own surface sends the eye: no
+farther from there than half a degree and what that surface turns between the two pixels, as the triangle of the pixel is across at
+its corners (`stands_for`). A second mirror shows no reflection of its
 own. Where a picture is `steady`, every other block of two by two follows its way in a frame; the others take what came back to a
-block that did so in the frame before, from where their surface was then, and where there is none, as on a surface that moves or
+block that did so in the frame before, from where their surface was then, told with the way that it came back along and not with their
+own, so that each pixel judges it as any other; and where there is none, as on a surface that moves or
 bends, those beside them that followed their ways in this frame stand for them. A graphics processor follows many ways side by side,
 which wait for one another: so those that follow one are told apart from the ground up, and not chosen as they go.
 
@@ -530,7 +535,8 @@ much more than a hundred of them, and costs 8 ms where there is a floor. The thr
   that is as bright everywhere it sends back all that it should. Without `bounced` nothing lights its neighbour, the sky is in nobody's
   shade, and a metal is black where neither the sun nor a lamp shows in it.
 - **Reflections have their own limits.** What moves shows in them some frames late, as long as `near` takes to be told anew. A surface
-  that a picture lies on has none yet. One way stands for two by two pixels: what is thinner than that may flicker in them. They are
+  that a picture lies on has none yet. One way stands for two by two pixels: what is thinner than that may flicker in them, and a line in what they show is in steps of
+two pixels. Two flat faces that are turned less than half a degree from one another show a little of one another along their line. They are
   sharp up to a roughness of 0.1, and not blurred as a rough surface would blur them.
 - **The light that goes on takes its time.** At first sight of a place it is told from few ways, and smooth rather than right; the
   numbers above are for a second of it. What is smaller than two pixels does not stand in its way.
