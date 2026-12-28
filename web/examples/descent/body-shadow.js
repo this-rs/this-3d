@@ -107,15 +107,19 @@ float limbEdge(vec3 p,int i,int j){
 float walkerShadow(vec3 local){
   vec3 p=solarFrame*local;
   if(any(lessThan(p.xy,walkerBounds.xy-.12))||any(greaterThan(p.xy,walkerBounds.zw+.12)))return 0.;
-  float edge=min(limbEdge(p,0,1),limbEdge(p,1,2));
-  edge=min(edge,min(limbEdge(p,2,3),limbEdge(p,3,4)));
-  edge=min(edge,min(limbEdge(p,4,5),limbEdge(p,5,6)));
-  edge=min(edge,limbEdge(p,7,8));
+  // One indexed traversal of the spine, shoulder line and limbs. Avoid
+  // expanding a capsule intersection per bone in the shore fragment.
+  const ivec2 links[17]=ivec2[17](
+    ivec2(0,1),ivec2(1,2),ivec2(2,3),ivec2(3,4),ivec2(4,5),ivec2(5,6),ivec2(7,8),
+    ivec2(7,9),ivec2(9,11),ivec2(13,15),ivec2(15,17),ivec2(17,19),
+    ivec2(8,10),ivec2(10,12),ivec2(14,16),ivec2(16,18),ivec2(18,20));
+  float edge=1.;
+  for(int i=0;i<17;i++){
+    edge=min(edge,limbEdge(p,links[i].x,links[i].y));
+    if(edge<=-1.)break; // full umbra, smoothstep is already saturated
+  }
   float contact=1.;
   for(int i=0;i<2;i++){
-    edge=min(edge,min(limbEdge(p,7+i,9+i),limbEdge(p,9+i,11+i)));
-    edge=min(edge,min(limbEdge(p,13+i,15+i),limbEdge(p,15+i,17+i)));
-    edge=min(edge,limbEdge(p,17+i,19+i));
     vec3 heel=soleEnds[2*i],foot=soleEnds[2*i+1]-heel;
     float t=clamp(dot(local-heel,foot)/max(.0001,dot(foot,foot)),0.,1.);
     contact=min(contact,length(local-heel-t*foot));
@@ -143,13 +147,15 @@ float waterShadow(vec2 position,float h){
   // Reject only beyond their combined reach, in refracted coordinates.
   float pad=(.058+.047)*max(-h,0.);
   if(any(lessThan(p.xy,bodyBounds.xy-pad))||any(greaterThan(p.xy,bodyBounds.zw+pad)))return 0.;
-  float mask=max(segmentShade(p,8,7,.21),segmentShade(p,7,13,.13));
-  for(int i=0;i<2;i++){
-    mask=max(mask,segmentShade(p,5+i,9+i,.079));
-    mask=max(mask,segmentShade(p,9+i,i,.058));
-    mask=max(mask,segmentShade(p,8,11+i,.108));
-    mask=max(mask,segmentShade(p,11+i,2+i,.078));
-  }
+  // Both the exposed shore and the refracted lake bed call this
+  // function. Keep one call site for all ten submerged capsules.
+  const ivec2 links[10]=ivec2[10](
+    ivec2(8,7),ivec2(7,13),ivec2(5,9),ivec2(9,0),ivec2(8,11),ivec2(11,2),
+    ivec2(6,10),ivec2(10,1),ivec2(8,12),ivec2(12,3));
+  const float radii[10]=float[10](.21,.13,.079,.058,.108,.078,.079,.058,.108,.078);
+  float mask=0.;
+  for(int i=0;i<10;i++)
+    mask=max(mask,segmentShade(p,links[i].x,links[i].y,radii[i]));
   return mask;
 }
 float swimmerShadow(vec2 position,float h){

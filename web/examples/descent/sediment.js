@@ -93,10 +93,15 @@ vec3 groundScan(vec2 p,mat2 dp,bool lighting,out vec2 slope){
   depositLattice(p,cell,f,i,j);
   slope=vec2(0.);
   float v=0.;
-  vec3 colour=deposit(cell,f,dp,lighting,slope,v);
-  colour+=deposit(cell+ivec3(i),f-i,dp,lighting,slope,v);
-  colour+=deposit(cell+ivec3(j),f-j,dp,lighting,slope,v);
-  colour+=deposit(cell+1,f-1.,dp,lighting,slope,v);
+  // Keep the simplex order and the original footprint. One call site
+  // for the hash, tangent frame and explicit gradients is sufficient
+  // for both the inland scan and the refracted bed.
+  vec3 colour=vec3(0.);
+  vec3 corners[4]=vec3[4](vec3(0.),i,j,vec3(1.));
+  for(int tap=0;tap<4;tap++){
+    vec3 offset=corners[tap];
+    colour+=deposit(cell+ivec3(offset),f-offset,dp,lighting,slope,v);
+  }
   // Normalise both colour residuals and slopes by the RMS gain. Linear
   // averaging would leave a recurring lattice of low-contrast patches.
   float gain=inversesqrt(v);
