@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import {boughModel,boughGLSL} from './bough.js';
+import {boughModel,boughGLSL,boughBend} from './bough.js';
 import {shootModels} from './foliage.js';
 
 // One set of geometry per growth habit, never a mesh per leaf. Limit
@@ -43,11 +43,18 @@ const vertexShader=/* glsl */`
     gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
   }`;
 const fragmentShader=/* glsl */`
+  uniform sampler2D barkAtlas;
   uniform vec3 light;
   varying vec4 part;
   varying vec3 ray,base;
   varying float weight,open;
   void main(){
+    // Wood and foliage are separate instanced draws using one program.
+    if(part.x< -1.5){
+      float grain=texture2D(barkAtlas,part.yz).a;
+      gl_FragColor=vec4(base*(.23+1.54*grain),weight);
+      return;
+    }
     vec3 dx=dFdx(ray),dy=dFdy(ray);
     vec3 n=cross(dx,dy);
     n*=inversesqrt(max(dot(n,n),1e-26));
@@ -95,18 +102,17 @@ const fragmentShader=/* glsl */`
     float spec=max(0.,dot(n,h)*inversesqrt(max(.0001,dot(h,h))));
     spec*=spec;spec*=spec;spec*=spec;spec*=spec;
     c+=vec3(.24,.27,.30)*open*spec*spec*direct*wax;
-    if(part.x< -1.5)c=base;
-    else if(part.x<0.)c=vec3(.183,.118,.059)*(.56+.94*open*direct)*tissue;
+    if(part.x<0.)c=vec3(.183,.118,.059)*(.56+.94*open*direct)*tissue;
     gl_FragColor=vec4(c,a);
   }`;
 
 // Score is squared distance to the shoot centre divided by its span.
 // Peripheral shoots lose priority smoothly. Fade before the budget cut so
 // crossing a boundary never drops a fully visible shoot.
-export function shootBatches(parent,sun,models=shootModels()){
+export function shootBatches(parent,sun,models=shootModels(),barkAtlas=null){
   const pool=[],active=[],limit={value:0};
   const material=new THREE.ShaderMaterial({vertexShader,fragmentShader,side:THREE.DoubleSide,
-    uniforms:{light:{value:sun}},alphaToCoverage:true});
+    uniforms:{light:{value:sun},barkAtlas:{value:barkAtlas}},alphaToCoverage:true});
   const buckets=models.map(({position,organ,index})=>{
     const cost=index.length/3,capacity=Math.floor(budget/cost);
     const geometry=new THREE.InstancedBufferGeometry();
@@ -190,42 +196,55 @@ export function shootBatches(parent,sun,models=shootModels()){
 // the same centre and coverage to avoid opening seams inside the fan.
 export function forestShoots(near,sun,scales){
   const geometry=near.geometry,{pattern}=geometry.attributes;
-  const batches=shootBatches(near,sun,[...shootModels(),boughModel()]);
+  const batches=shootBatches(near,sun,[...shootModels(),boughModel()],near.material.uniforms.atlas.value);
   const families=['position','broadleaf','pine'].map((name,family)=>{
     const p=geometry.attributes[name],centres=new Float32Array(p.count*4);
-    const indices=[];
+    const indices=[],bends=new Float32Array(p.count);
+    function midpoint(k){
+      return new THREE.Vector3().fromBufferAttribute(p,k)
+        .lerp(new THREE.Vector3().fromBufferAttribute(p,k+1),.5);
+    }
+    let joint,first,second;
     for(let i=0;i<geometry.index.count;i+=6){
       const k=geometry.index.getX(i);
       if(pattern.getZ(k)===4&&pattern.getZ(k+4)===4){
         // The two wood fans always share a centre and a fade. Skip the
         // short dead spars, which have no continuation or terminal fan.
         if(pattern.getZ(k+8)===2){
-          const mid=new THREE.Vector3().fromBufferAttribute(p,k+2).lerp(new THREE.Vector3().fromBufferAttribute(p,k+3),.5);
-          const span=1.46*new THREE.Vector3().fromBufferAttribute(p,k+10).lerp(new THREE.Vector3().fromBufferAttribute(p,k+11),.5)
-            .distanceTo(new THREE.Vector3().fromBufferAttribute(p,k).lerp(new THREE.Vector3().fromBufferAttribute(p,k+1),.5));
-          for(let j=k;j<k+8;j++)centres.set([mid.x,mid.y,mid.z,span],4*j);
+          const base=midpoint(k);
+          joint=midpoint(k+2);
+          first=joint.clone().sub(base);
+          second=midpoint(k+6).sub(joint);
+          const span=1.46*midpoint(k+10).distanceTo(base);
+          for(let j=k;j<k+8;j++)centres.set([joint.x,joint.y,joint.z,span],4*j);
           indices.push(k);
           i+=6;
         }
         continue;
       }
       if(pattern.getZ(k)!==2)continue;
-      const a=new THREE.Vector3().fromBufferAttribute(p,k).lerp(new THREE.Vector3().fromBufferAttribute(p,k+1),.5);
-      const b=new THREE.Vector3().fromBufferAttribute(p,k+2).lerp(new THREE.Vector3().fromBufferAttribute(p,k+3),.5);
+      const a=midpoint(k),b=midpoint(k+2);
+      // Project each lateral socket onto its original two-span bough.
+      // Rotation, tint and site scaling leave this parameter invariant.
+      const along=(a.x-joint.x)*first.x+(a.z-joint.z)*first.z;
+      const span=along<0?first:second;
+      const t=1+along/(first.x*span.x+first.z*span.z);
+      bends[k]=boughBend(t);
       const size=a.distanceTo(b);
       a.lerp(b,.5);
       for(let j=k;j<k+4;j++)centres.set([a.x,a.y,a.z,size],4*j);
       indices.push(k);
     }
     geometry.setAttribute('centre'+family,new THREE.BufferAttribute(centres,4));
-    return {p,indices,centres};
+    return {p,indices,centres,bends};
   });
   const cache=new Map();
   const fract=x=>x-Math.floor(x);
   const vec=()=>new THREE.Vector3();
   const a=vec(),b=vec(),c=vec(),d=vec(),m=vec(),u=vec(),w=vec();
+  const curve=vec();
   function transform(src,i,f){
-    const {p,centres,indices}=families[f];
+    const {p,centres,indices,bends}=families[f];
     const x=src[i],y=src[i+1],z=src[i+2],h=src[i+3];
     const cs=src[i+4],sn=src[i+5],gain=src[i+6],width=src[i+8],tint=src[i+11]-2*f;
     const stress=src[i+15],taper=(fract(h*7.72-tint)-.5)*.88;
@@ -247,7 +266,7 @@ export function forestShoots(near,sun,scales){
       point(a.fromBufferAttribute(p,k));point(b.fromBufferAttribute(p,k+1));
       point(c.fromBufferAttribute(p,k+2));point(d.fromBufferAttribute(p,k+3));
       if(pattern.getZ(k)===4){
-        const radius=a.distanceTo(b)*.53;
+        const radius=a.distanceTo(b)*.455;
         a.lerp(b,.5);
         // Use the physical shoot's socket and extend under its stem.
         point(m.fromArray(centres,4*k));
@@ -256,6 +275,7 @@ export function forestShoots(near,sun,scales){
         a.toArray(items,at);items[at+3]=1;
         u.subVectors(m,a).toArray(items,at+4);items[at+7]=radius;
         w.subVectors(c,m).toArray(items,at+8);
+        curve.subVectors(u,w);
         // Positive marks a bough. A fan's twist is always nonpositive.
         items[at+11]=1;
         const level=(m.y-y)/h,open=THREE.MathUtils.lerp(src[i+12],src[i+14],level);
@@ -271,7 +291,10 @@ export function forestShoots(near,sun,scales){
       const twist=w.distanceTo(u);
       u.lerp(w,.5);
       const mirror=brightness<.95?-1:1;
-      a.lerp(b,.5);c.lerp(d,.5).sub(a);
+      // Move the socket onto the curve around the unchanged shoot
+      // centre, which is also the pivot of its parent fan during LOD.
+      a.lerp(b,.5).addScaledVector(curve,bends[k]);
+      c.lerp(d,.5).addScaledVector(curve,-bends[k]).sub(a);
       a.toArray(items,at);items[at+3]=1;
       c.toArray(items,at+4);items[at+7]=u.length();
       u.multiplyScalar(mirror).toArray(items,at+8);items[at+11]=-.62*twist;

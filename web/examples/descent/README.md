@@ -43,7 +43,9 @@ curve to keep their open spaces without losing most of their silhouette.
 The four shoot models and a shared seven-sided bough use one shader,
 linked before their parent batch. The bough is generated on the client
 and fits inside the same triangle budget. A Hermite curve follows both
-measured spans through the fork. The terminal shoot carries 14 pairs of
+measured spans through the fork. Each lateral shoot moves its socket
+onto that curve while keeping its centre. Bark reuses the alpha
+channel of the existing trunk atlas. The terminal shoot carries 14 pairs of
 pine needles or 27 short needles during flushing. Extra needles use a
 local random sequence to keep the next bud in its original position.
 The distance test samples isolated crowns every 25 cm from 20 to 30 m

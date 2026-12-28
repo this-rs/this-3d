@@ -1,18 +1,23 @@
 // Sweep one shared tube through the base, fork and tip of a live bough.
 // Coordinates along the two measured spans double as interpolation
 // weights, so the instance needs no world-space knots beyond the fork.
+const blend=.8;
+export function boughBend(t){
+  const u=Math.max(0,1-Math.abs(t-1)/blend);
+  return .5*blend*u*u*(1-u);
+}
 export function boughModel(){
   const position=[],organ=[],index=[];
-  const sides=7,blend=.36;
+  const sides=7;
   const rings=[
-    [0,1.12],[.095,1.33],[.24,.98],[.64,.77],[.82,.69],[.93,.64],
-    [1,.60],[1.07,.56],[1.18,.52],[1.36,.42],[1.7,.24],[2,.05]
+    [0,1.12],[.095,1.33],[.24,.98],[.5,.84],[.72,.71],[.88,.63],
+    [1,.60],[1.12,.54],[1.28,.48],[1.5,.38],[1.76,.22],[2,.05]
   ];
   for(const [t,r] of rings){
     // Cubic Hermite at either side of the joint. The tangents agree
     // there, and match the original straight spans outside the fillet.
     const u=Math.max(0,1-Math.abs(t-1)/blend);
-    const bend=.5*blend*u*u*(1-u),turn=.5*u*(3*u-2);
+    const bend=boughBend(t),turn=.5*u*(3*u-2);
     const a=Math.min(1,t)+bend,b=Math.max(0,t-1)-bend;
     const k=position.length/3;
     for(let i=0;i<sides;i++){
@@ -35,9 +40,13 @@ export const boughGLSL=/* glsl */`
     vec3 along=normalize(mix(axis.xyz,width.xyz,position.z));
     vec3 across=normalize(vec3(-along.z,0.,along.x));
     vec3 upper=cross(across,along);
+    float t=position.x+position.y;
+    // Keep the grain on the stem when the tree moves. Project across
+    // both section axes, without a UV seam along the underside.
+    part.yz=foot.xz+vec2(.107*organ.y+.076*organ.z,.61*t);
     vec3 radius=organ.y*across+organ.z*upper;
     float exposure=max(0.,dot(normalize(radius),light));
-    base=pigment.rgb*organ.w*(.57+.27*upper.y+.62*open*exposure+.17*organ.z);
+    base=pigment.rgb*organ.w*(.57+.27*upper.y+.62*open*exposure+.22*organ.z);
     return foot.xyz+axis.xyz*position.x+width.xyz*position.y+radius*axis.w;
   }
 `;

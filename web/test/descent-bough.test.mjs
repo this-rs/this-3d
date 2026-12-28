@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import {deepEqual,equal,ok} from 'node:assert/strict';
 import {Vector3} from 'three';
-import {boughModel} from '../examples/descent/bough.js';
+import {boughModel,boughBend} from '../examples/descent/bough.js';
 import {shootShape} from '../examples/descent/shoot-shape.js';
 
 test('a live fork follows both spans through the joint with a bisecting tangent and closed rings',()=>{
@@ -10,6 +10,9 @@ test('a live fork follows both spans through the joint with a bisecting tangent 
   const sides=7,points=[],centres=[],axes=[];
   for(let k=0;k<position.length/3;k++){
     const [a,b,t]=position.subarray(k*3,k*3+3);
+    const at=a+b,offset=boughBend(at);
+    ok(Math.abs(a-Math.min(at,1)-offset)<1e-6);
+    ok(Math.abs(b-Math.max(at-1,0)+offset)<1e-6);
     const centre=first.clone().multiplyScalar(a).addScaledVector(second,b);
     const axis=first.clone().lerp(second,t).normalize();
     const right=new Vector3(-axis.z,0,axis.x).normalize();
