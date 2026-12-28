@@ -51,6 +51,8 @@ impl Mesh {
             "a matter for each point"
         );
         let first = self.places.len();
+        // (What follows joints is told for every point, or left to who draws it.)
+        let follows = self.follows.len() == first;
         let mut told: Vec<(u32, u8)> = Vec::new();
         let mut again: HashMap<(u32, u8), u32> = HashMap::new();
         for t in self.indices.as_chunks_mut::<3>().0 {
@@ -76,8 +78,8 @@ impl Mesh {
             self.uv.push(self.uv[old]);
             self.colours.push(self.colours[old]);
             self.kinds.push(*kind);
-            if let Some(f) = self.follows.get(old).copied() {
-                self.follows.push(f);
+            if follows {
+                self.follows.push(self.follows[old]);
             }
         }
         // (What an expression adds to a point it adds to those told from it. They come after all others, in their order: the ranks stay in theirs.)
