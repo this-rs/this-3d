@@ -67,7 +67,7 @@ async function draw({matters, center, radius, bones, size, FINE, error}) {
   const own = [];
   for (const [k, eye] of eyes.entries()) {
     drawing.stand([pose(k)]);
-    const view = {...virtualView({eye, at, fov, near, error}, size, size), sun: four(sun), sunlight: four(sunlight), above: four(above), below: four(below), behind: four(behind), shadow: false};
+    const view = {...virtualView({eye, at, fov, near, error}, size, size), sun: four(sun), sunlight: four(sunlight), above: four(above), below: four(below), behind: four(behind), shadow: false, environment: {}};
     for (let calm = 0, frames = 0; calm < 24; frames++) {
       const encoder = device.createCommandEncoder();
       drawing.draw(encoder, view, screen.createView());

@@ -162,7 +162,8 @@ struct Drawn {
   rough: f32,
   matter: u32,
   led: u32,
-  spare: u32,
+  // Between which two lies what is over its matter, if that is told of its vertices.
+  tinted: u32,
 }
 // Whether each triangle of it is seen as it is, flat; and whether the thing stands where it stood in the frame before.
 const FACETED = 1u << 31u;
@@ -179,7 +180,7 @@ fn opened(mesh: Mesh, thing: u32, k: u32) -> Drawn {
   let stands = own.bones == 0u && all(own.now[0] == own.before[0]) && all(own.now[1] == own.before[1]) && all(own.now[2] == own.before[2]);
   return Drawn(low, told.x, first, first + 4u * lines_of(told.x), thing, k, mesh.step, mesh.uv_step * f32(1u << ((told.z >> 21u) & 15u)),
     bitcast<vec2<i32>>(more.xy), off_by(mesh.step, mesh.rough) * own.scale, own.matter + (told.z & 0xffffu),
-    (vertices_of(told.x) - (told.z >> 25u)) | (more.z & FACETED) | select(0u, STANDS, stands), 0u);
+    (vertices_of(told.x) - (told.z >> 25u)) | (more.z & FACETED) | select(0u, STANDS, stands), more.w);
 }
 fn triangles_of(how: u32) -> u32 {
   return (how & 127u) + 1u;
@@ -253,6 +254,25 @@ fn vertex_told(it: Drawn, vertex: u32) -> Vertex {
   }
   own.place = it.low + vec3<f32>(vec3<u32>(some(low, high, 0u, bits.x), some(low, high, bits.x, bits.y), some(low, high, bits.x + bits.y, bits.z)));
   return own;
+}
+// What lies over the matter at a vertex, told in the place of which way a picture goes: how much is left of its colour, and of its roughness. It is how far
+// from the one to the other of the two that those of its cluster lie between, all by their roots.
+fn fours_of(told: u32) -> vec4<f32> {
+  return vec4<f32>((vec4<u32>(told) >> vec4<u32>(0u, 4u, 8u, 12u)) & vec4<u32>(15u)) / 15.0;
+}
+fn tint_told(it: Drawn, own: Vertex) -> vec4<f32> {
+  let t = mix(fours_of(it.tinted), fours_of(it.tinted >> 16u), fours_of(own.turn));
+  return t * t;
+}
+fn least_rough(it: Drawn) -> f32 {
+  let left = fours_of(it.tinted).a;
+  return select(1.0, left * left, it.tinted != 0u);
+}
+// About how much of its colour is left all over a cluster.
+fn tint_of(it: Drawn) -> vec3<f32> {
+  let low = fours_of(it.tinted).rgb;
+  let high = fours_of(it.tinted >> 16u).rgb;
+  return select(vec3<f32>(1.0), 0.5 * (low * low + high * high), it.tinted != 0u);
 }
 fn place_of(it: Drawn, vertex: u32) -> vec3<f32> {
   return vertex_told(it, vertex).place;

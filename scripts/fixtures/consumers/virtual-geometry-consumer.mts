@@ -44,11 +44,14 @@ const lights: Lights = {sun: [0, 1, 0, 0], sunlight: [2, 2, 2, 0], above: [.4, .
 drawing.draw(encoder, view, {});
 device.queue.submit([encoder.finish()]);
 // 70 things in groups of 64; what is drawn; its depths in boxes of 32 pixels, then of 1024; what was hidden; which pages of the shadows
-// of a sun and a torch a pixel looks at, and what stands in their light; the light of a screen, and what is shown of it with what is
-// known from before.
+// of a sun and a torch a pixel looks at, and what stands in their light; the light of a screen; for nobody said how it is to be
+// shown, the eye of a photographer, that looks at a grid of 160 by 90; and what is shown of it with what is known from before.
 assert.deepEqual(asked, ['choose: 2 × 1', 'draw', 'pyramid: 20 × 12', 'pyramid: 1 × 1', 'draw, later', 'pyramid, later: 20 × 12', 'pyramid, later: 1 × 1',
   ...['54 × 1', '192 × 1', '20 × 1', '80 × 45', '80 × 45', '64 × 1', '24 × 1', '13 × 1'].map(many => `shadow, pages: ${many}`),
-  'shadow, choose: 2 × 12', 'shadow, choose: 2 × 2', 'shade: 3', 'steady: 3']);
+  'shadow, choose: 2 × 12', 'shadow, choose: 2 × 2', 'shade: 3', ...['225 × 1', '160 × 1', '90 × 1', '1 × 1'].map(many => `eye: ${many}`), 'steady: 3']);
+const before = asked.length;
+drawing.draw(encoder, {...view, environment: {}}, {});
+assert.ok(asked.splice(before).every(step => !step.startsWith('eye')));
 // And light that goes on from what it falls on: the world around the eye, told anew; and the ways from every other one of 320 by 180 tiles,
 // with what comes back along them.
 const first = asked.length;

@@ -625,7 +625,7 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
     return Told(vec4<f32>(select(sky_light(normalize(way_of(at.xy)), 1.0), decoded(view.behind.rgb), show != 0u), 1.0), gone(at.xy, view.before * vec4<f32>(way_of(at.xy), 0.0)), vec2<f32>(1.0, 0.0));
   }
   let it = drawn[who >> 7u];
-  let plain = matters[it.matter];
+  var plain = matters[it.matter];
   if (SORTED && (wears(plain.sides) && it.uv_step > 0.0) != PICTURES) {
     discard;
     return Told(vec4<f32>(0.0), vec2<f32>(0.0), vec2<f32>(0.0));
@@ -670,6 +670,13 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
   let right = abs((normal_at(face, part_x) - round_) * axes);
   let up = abs((normal_at(face, part_y) - round_) * axes);
   let turns = max(right, up);
+  var smooth_ = 1.0;
+  if (it.tinted != 0u) {
+    let left = tint_told(it, told_a) * part.x + tint_told(it, told_b) * part.y + tint_told(it, told_c) * part.z;
+    plain.color *= left.rgb;
+    plain.roughness *= left.a;
+    smooth_ = left.a;
+  }
   // What the picture that lies on it says of this place, if there is one.
   var worn = Dressed(plain, vec3<f32>(0.0, 0.0, 1.0), 1.0, 1.0);
   var normal = round_;
@@ -678,6 +685,8 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
     let at_b = corner_laid(it, told_b);
     let at_c = corner_laid(it, told_c);
     worn = dressed(plain, laid_at(mat3x2<f32>(at_a, at_b, at_c), part, part_x, part_y), vec2<u32>(at.xy));
+    // Water stands in the bumps that it covers.
+    worn.lean = normalize(vec3<f32>(worn.lean.xy * smooth_, worn.lean.z));
     let edge_b = turned(rows, b.own - a.own);
     let edge_c = turned(rows, c.own - a.own);
     if ((it.how & LAID_SO) != 0u) {
@@ -732,7 +741,7 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
     }
     around_ = seen_in(at.xy, view.near / textureLoad(depth, vec2<u32>(at.xy), 0), matter.roughness, goes, around_);
   }
-  var sum = reflected(told, view.sun.xyz, slant) * view.sunlight.rgb * slant * lit.x + (sky * told.ambient + around_ * told.shine) * worn.hollow + matter.emission;
+  var sum = reflected(told, view.sun.xyz, slant) * view.sunlight.rgb * slant * lit.x + (sky * told.ambient + around_ * told.shine) * worn.hollow + abs(matter.emission);
   var found = 0.0;
   if (lamp_count() > 0u) {
     let deep = textureLoad(depth, vec2<u32>(at.xy), 0);

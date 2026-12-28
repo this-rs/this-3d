@@ -86,7 +86,7 @@ const levels = name => ({name, compute: [
   {program: 'coarse', times: 'pixels', by: 1024, binds: {1: pyramid}}]});
 
 /** What is looked at of the frame before, and how a shadow was then. */
-const seen = {3: {texture: 'steady', before: true}, 4: {sampler: 'smooth'}, 5: {texture: 'lit'}, 6: {texture: 'lit', before: true}};
+const seen = {3: {texture: 'steady', before: true}, 4: {sampler: 'smooth'}, 5: {texture: 'lit'}, 6: {texture: 'lit', before: true}, 9: {buffer: 'eye'}};
 passes.push(
   {name: 'choose', compute: [
     {program: 'stand', times: 'things', by: 64, binds: {0: lists_, 2: early[0], 4: off.nodes, 5: pyramid, 6: fronts}},
@@ -146,6 +146,9 @@ passes.push(
   {name: 'shade', render: {program: 'shade', corners: 3, sorted, binds: {...hung, 0: drawn_, 1: {texture: 'seen'}, 2: {buffer: 'table'},
     3: matters, 4: fronts, 5: book, 6: {sheet: 'shadows'}, 7: {texture: 'depth'}, 8: lamps, 9: {texture: 'known'}, 10: {sampler: 'nearest'}, 17: {texture: 'glossy'}, 18: {texture: 'glint_way'}}, color: ['light', 'moved', 'lit']}},
   {name: 'lamps, learn', if: 'tried', compute: [{program: 'learn', times: 'blocks', binds: {0: {texture: 'light'}, 1: lamps}}]},
+  // How the picture is taken: by the light of this frame, before any of it is shown.
+  {name: 'eye', if: 'photographed', compute: [{program: 'look', groups: [225], binds: {0: {texture: 'light'}, 1: {sampler: 'smooth'}, 2: {buffer: 'eye'}}},
+    ...[['spill_down', 160], ['spill_across', 90], ['open_lens', 1]].map(([program, many]) => ({program, groups: [many], binds: {2: {buffer: 'eye'}}}))]},
   // As many pixels as the screen has, or fewer: only one of the two is done, as `if` says.
   {name: 'steady', if: 'all', render: {program: 'steady', corners: 3, binds: {0: {texture: 'light'}, 1: {texture: 'moved'}, 2: {texture: 'depth'}, ...seen}, color: ['steady', 'screen']}},
   {name: 'around', if: 'fewer', render: {program: 'around', corners: 3, binds: {0: {texture: 'light'}, 1: {texture: 'moved'}, 2: {texture: 'depth'}}, color: ['mean', 'spread']}},
@@ -188,7 +191,7 @@ const hang = {most: 128, words: 1 << 20, table: 5, together: 8, rows: 153, by: 3
   pressed: {program: 'press', bytes: 87552, parts: [{sheet: 'colors', at: 0, row: 768, wide: 144}, {sheet: 'leans', at: 27648, row: 768, wide: 144},
     {sheet: 'grains', at: 55296, row: 768, wide: 144}, {sheet: 'hollows', at: 82944, row: 256, wide: 72}]}};
 /** Buffers that are the same whatever is drawn, or go by one of `rooms`: how many words, or how many for each and how many before them. */
-const buffers = {book: {words: 191016}, pages: {words: 36864}, atlas: {words: 16384, each: 'pages'}, aside: {words: 16384, each: 'moving', head: 16384, if: 'restless'}, casts: {words: 20, each: 'casts'},
+const buffers = {eye: {words: 230408}, book: {words: 191016}, pages: {words: 36864}, atlas: {words: 16384, each: 'pages'}, aside: {words: 16384, each: 'moving', head: 16384, if: 'restless'}, casts: {words: 20, each: 'casts'},
   lamps: {words: 15688 + BLOCKS.most / 4, each: 'lamps', head: 16}, near: {words: 624, each: 'near', head: 236608, twice: true},
   glow: {words: 7211012, if: 'near'}, cells: {words: 3575812, if: 'near'}};
 
@@ -273,9 +276,11 @@ export const frame = {
     shade: {...program('matter.wgsl light.wgsl air.wgsl sun.wgsl lamps.wgsl glow.wgsl pictures.wgsl dressed.wgsl sorts.wgsl borne.wgsl shade.wgsl', ['whole', 'shade'], {11: 'read', 12: 'layers', 13: 'layers', 14: 'layers', 15: 'layers', 16: 'sampler', 0: 'read', 1: 'numbers', 2: 'uniform', 3: 'read', 4: 'read', 5: 'read', 6: 'numbers', 7: 'depth', 8: 'read', 9: 'numbers', 10: 'nearest', 17: 'light', 18: 'numbers'}), color: ['light', 'moved', 'lit'], without: [['LAMPS', 'SHOWS'], ['EACH', 'SHOWS'], ['SHOWS']], sorted: 'tile'},
     sort: {...program('matter.wgsl pictures.wgsl sorts.wgsl sort.wgsl', 'sort', {0: 'read', 1: 'numbers', 2: 'read', 3: 'write', 4: 'write'}), room: 'sorts'},
     learn: program('sun.wgsl lamps.wgsl guess.wgsl', 'learn', {0: 'light', 1: 'write'}),
-    steady: {...program('nine.wgsl show.wgsl steady.wgsl', ['whole', 'steady'], {0: 'light', 1: 'light', 2: 'depth', 3: 'light', 4: 'sampler', 5: 'light', 6: 'light'}), color: ['steady', 'screen']},
+    steady: {...program('nine.wgsl eye.wgsl show.wgsl steady.wgsl', ['whole', 'steady'], {0: 'light', 1: 'light', 2: 'depth', 3: 'light', 4: 'sampler', 5: 'light', 6: 'light', 9: 'read'}), color: ['steady', 'screen']},
+    look: program('eye.wgsl look.wgsl', 'look', {0: 'light', 1: 'sampler', 2: 'write'}),
+    ...Object.fromEntries(['spill_down', 'spill_across', 'open_lens'].map(name => [name, program('eye.wgsl look.wgsl', name, {2: 'write'})])),
     around: {...program('nine.wgsl around.wgsl', ['whole', 'around'], {0: 'light', 1: 'light', 2: 'depth'}), color: ['mean', 'spread']},
-    steady_of_fewer: {...program('nine.wgsl show.wgsl steady.wgsl', ['whole', 'steady_of_fewer'], {0: 'light', 2: 'depth', 3: 'light', 4: 'sampler', 5: 'light', 6: 'light', 7: 'light', 8: 'light'}), color: ['steady', 'screen']},
+    steady_of_fewer: {...program('nine.wgsl eye.wgsl show.wgsl steady.wgsl', ['whole', 'steady_of_fewer'], {0: 'light', 2: 'depth', 3: 'light', 4: 'sampler', 5: 'light', 6: 'light', 7: 'light', 8: 'light', 9: 'read'}), color: ['steady', 'screen']},
   },
   table,
   passes,

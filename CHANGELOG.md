@@ -18,7 +18,17 @@ This file starts on 24 December 2026. What came before is told by the
   What each point of a mouth or of a shoe is made of is an attribute of its own (`_KIND`), never a part of its colour, and no triangle is of two matters.
 - **[Places](docs/places.md)** (`this-3d-places`, experimental): vaulted halls laid stone by stone and caves with landings, ramps, bridges, lakes and pits, from a document of a few
   lines. One shape for physics and for the picture; parts, lamps, daylight and water told in words that belong to no engine, and written as a GLB (`glb::write`) that the clusters
-  of this repository read. Nothing of it enters a world unasked.
+  of this repository read. Nothing of it enters a world unasked. Stone is worked out, from its beds to the
+  strokes that dressed it, and each stone cut out of that quarry (`matter`): the GLB has its pictures, and nothing has to be asked for.
+  Which stone goes where is solved (`bond`, by the solver of `this-inert-generator`: joints that cross, corners that hold, floors of slabs of many sizes), and so is what time does to it
+  (`age`: water, damp, smoke and feet, each an equation on the surface itself). `Mesh::over` holds what they leave at each vertex; `Mason::new` no longer takes a `Patina`, and `course`
+  neither the lengths nor the joints of the course before.
+- **What lies over a surface** in [virtual geometry](docs/virtual-geometry.md): `COLOR_0` of a GLB (`Source::tints`) is how much is left at a vertex of its colour, and, where the extras of
+  the material have `"alpha": "roughness"`, how much of its roughness: soot, dirt, a wet floor that shines. It was left out before, so that a file with colours at its vertices looks
+  otherwise than it did. Files that were cooked before are read as they were.
+- **A photograph** (`toneMapping: 'photograph'`, `Tone::Photograph`) in [virtual geometry](docs/virtual-geometry.md), in a page and natively: exposure, white and the light that a
+  lens spills are told by what there is to be seen.
+- A matter whose `emissive` is less than nothing is seen to shine and lights nothing: its light is told by lamps. In a GLB, `extras.lamp` of its material says so.
 - **Sampled scalar surfaces** (`./scalar-surface`): extract a threshold of a finite, cubic, metre-spaced grid of centre samples with explicit value unit, inside sense and boundary policy. Grid-coordinate extraction checks representability and combinatorial closure of the exported geometry; normals follow the actual metric positions. Large origins can round geometry. This is not a continuous analytic field, exact volume conservation, or arbitrary crease preservation. Liquid surface extraction keeps its existing fraction interpolation and correction. The runtime changes regenerate the checkpoint producer; old producer checkpoints remain refused by default.
 - **[Native primary-ray mipmaps](docs/bitmap-primary-mip.md)**. Opt into trilinear filtering with
   `PreparedStaticAssets::prepare_cpu_primary_mip`. Several meshes can share one opaque base-colour PNG.
@@ -84,6 +94,8 @@ This file starts on 24 December 2026. What came before is told by the
 
 ### Changed
 
+- **A view of virtual geometry that says nothing of its `environment` is a photograph.** It used to be light as it is: that is now `environment: {}`, and natively
+  `Environment::AS_IT_IS`. What a scene says of its environment is shown as before.
 - **The state of the physics has a seal.** A checkpoint of this build that was damaged, or that lost its
   `physics.seal`, is refused; it used to be taken, two times out of three. A host that stores one keeps every
   field of it, in any order.

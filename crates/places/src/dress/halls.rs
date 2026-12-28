@@ -6,13 +6,14 @@
 
 use super::cave::{block, doorway, envelope, torch};
 use super::props::{CHANDELIER, banner, barrel, brazier, chandelier, crate_};
-use super::{Beam, Dressing, Kind, Lamp, Levels, Matter, Part, Seen, Spot, Surface};
+use super::{Beam, Dressing, Kind, Lamp, Levels, Matter, Part, Seen, Spot, Surface, of_fire};
+use crate::age::{Aged, PITCH, Past};
 use crate::everywhere;
 use crate::halls::{
     Arch, BARREL, Corridor, DAIS, GATE, Halls, Middle, PASSAGE, PEDESTAL, Room, TREAD, VOUSSOIRS,
     What,
 };
-use crate::mason::{Cutting, Line, Mason, Patina, Ring, beds};
+use crate::mason::{Cutting, Line, Mason, Ring, beds};
 use crate::noise::{Dice, hash, unit, value3};
 use crate::shapes::{Mesh, tube};
 use glam::Vec3;
@@ -222,6 +223,9 @@ struct Wall {
     arch: Arch,
     middles: Vec<f32>,
     openings: Vec<f32>,
+    /// Whether a wall of the room has an opening, and what its courses are drawn with.
+    pierced: bool,
+    same: Dice,
 }
 
 /// What a room of the halls gives: its stones under the cut, those above.
@@ -255,6 +259,8 @@ impl Site<'_> {
             arch,
             ref middles,
             ref openings,
+            pierced,
+            ref same,
         }: &Wall,
     ) {
         let n = spot_at(axis, 0.0, 0.0, way);
@@ -282,35 +288,23 @@ impl Site<'_> {
                 opens.wide(h - BARREL.0)
             }
         };
+        // (The courses of a room go on around it: its walls draw the same ones.)
+        let mut same = same.clone();
+        let vertex = BARREL.0 + opens.rise;
+        let above = if pierced { vertex } else { CUT };
         let mut lines = beds(
-            &mut m.a,
+            &mut same,
             -0.1,
             spring,
-            &[
-                PLINTH.0,
-                PLINTH.0 + 0.07,
-                CUT,
-                if openings.is_empty() {
-                    CUT
-                } else {
-                    BARREL.0 + opens.rise
-                },
-            ],
+            &[PLINTH.0, PLINTH.0 + 0.07, CUT, above],
             0.34,
         );
-        let vertex = BARREL.0 + opens.rise;
         lines.extend(
-            beds(
-                &mut m.a,
-                spring,
-                spring + arch.rise,
-                &[CUT, if openings.is_empty() { CUT } else { vertex }],
-                0.34,
-            )
-            .into_iter()
-            .skip(1),
+            beds(&mut same, spring, spring + arch.rise, &[CUT, above], 0.34)
+                .into_iter()
+                .skip(1),
         );
-        let mut before: Vec<f32> = Vec::new();
+        m.corner = Some(axis == 0);
         for w in lines.windows(2) {
             let (h0, h1) = (w[0], w[1]);
             m.up_high = h0 > CUT - 0.01;
@@ -325,7 +319,6 @@ impl Site<'_> {
                     })
                     .collect()
             };
-            let mut joints = Vec::new();
             for [g0, g1, d0, d1] in lunettes {
                 let mut left = [g0, g1];
                 let (l0, l1) = (wide(h0 + 1e-3), wide(h1 - 1e-3));
@@ -337,24 +330,20 @@ impl Site<'_> {
                 holes.sort_by(f32::total_cmp);
                 for c in holes {
                     let right = [(c - l0).max(left[0]), (c - l1).max(left[1])];
-                    joints.extend(m.course([h0, h1], left, right, nu.long, &before));
+                    m.course([h0, h1], left, right);
                     left = [(c + l0).min(d0), (c + l1).min(d1)];
                 }
-                joints.extend(m.course([h0, h1], left, [d0, d1], nu.long, &before));
+                m.course([h0, h1], left, [d0, d1]);
             }
-            before = joints;
         }
         m.lay(&face, &nu);
+        m.corner = None;
         m.up_high = false;
     }
     /// A paved floor: its limits along this axis, then across.
     fn paving(&self, m: &mut Mason, axis: usize, [start, a]: [f32; 2], [t0, t1]: [f32; 2], y: f32) {
         let face = move |l: f32, t: f32| (spot_at(axis, l, y, t), Vec3::Y);
-        let mut before = Vec::new();
-        for w in beds(&mut m.a, t0, t1, &[], 0.66).windows(2) {
-            before = m.course([w[0], w[1]], [start; 2], [a; 2], self.w.flag.long, &before);
-        }
-        m.lay(&face, &self.w.flag);
+        m.pave(&face, [start, t0], [a, t1], &self.w.flag);
     }
     /// The vault of a room: its webs in courses, its ribs, its transverse arches, its bosses.
     fn vault(&self, m: &mut Mason, s: &Room, slender: f32, oculus: bool) {
@@ -385,7 +374,6 @@ impl Site<'_> {
                                 )
                             };
                             let cut = curve.at_height((CUT - s.spring).max(0.0));
-                            let mut before = Vec::new();
                             for w in beds(&mut m.a, 0.0, curve.l, &[cut], 0.35).windows(2) {
                                 m.up_high = w[0] > cut - 0.01;
                                 let limits = |r: f32| {
@@ -403,7 +391,7 @@ impl Site<'_> {
                                 } else {
                                     ([p[1], q[1]], [p[0], q[0]])
                                 };
-                                before = m.course([w[0], w[1]], g, d, self.w.vault.long, &before);
+                                m.course([w[0], w[1]], g, d);
                             }
                             m.lay(&face, &self.w.vault);
                         }
@@ -478,10 +466,8 @@ impl Site<'_> {
                             Vec3::new(-(a / r).cos(), 0.0, -(a / r).sin()),
                         )
                     };
-                    let mut before = Vec::new();
                     for w in beds(&mut m.a, 0.3, SHAFT.1, &[], 0.3).windows(2) {
-                        before =
-                            m.course([w[0], w[1]], [0.0; 2], [round; 2], cutting.long, &before);
+                        m.course([w[0], w[1]], [0.0; 2], [round; 2]);
                     }
                     m.lay(&face, &cutting);
                 } else if !s.crossing() {
@@ -789,6 +775,10 @@ impl Site<'_> {
             s.y,
         );
         let (b, arches) = (s.bay(), s.arches());
+        let same = m.a.clone();
+        let pierced = (0..2)
+            .flat_map(|axis| [false, true].map(|high| self.openings(i, axis, high)))
+            .any(|l| !l.is_empty());
         for axis in 0..2usize {
             for high in [false, true] {
                 let (t, way) = if high {
@@ -813,6 +803,8 @@ impl Site<'_> {
                     arch: arches[axis],
                     middles,
                     openings,
+                    pierced,
+                    same: same.clone(),
                 };
                 self.wall(m, &wall);
                 for c in wall.openings {
@@ -1066,16 +1058,9 @@ impl Site<'_> {
                 };
                 (g < d).then_some([g, d])
             };
-            let mut before = Vec::new();
             for w in lines.windows(2) {
                 if let (Some(p), Some(q)) = (bound(w[0] + 1e-3), bound(w[1] - 1e-3)) {
-                    before = m.course(
-                        [w[0], w[1]],
-                        [p[0], q[0]],
-                        [p[1], q[1]],
-                        self.w.wall.long,
-                        &before,
-                    );
+                    m.course([w[0], w[1]], [p[0], q[0]], [p[1], q[1]]);
                 }
             }
             m.lay(&face, &self.w.wall);
@@ -1098,16 +1083,9 @@ impl Site<'_> {
             };
             let courses = beds(&mut m.a, 0.0, curve.l, &[cut], 0.31);
             for t in bends.windows(2) {
-                let mut before = Vec::new();
                 for w in courses.windows(2) {
                     m.up_high = w[0] > cut - 0.01;
-                    before = m.course(
-                        [w[0], w[1]],
-                        [t[0]; 2],
-                        [t[1]; 2],
-                        self.w.vault.long,
-                        &before,
-                    );
+                    m.course([w[0], w[1]], [t[0]; 2], [t[1]; 2]);
                 }
                 m.lay(&face, &self.w.vault);
                 m.up_high = false;
@@ -1165,7 +1143,6 @@ impl Site<'_> {
                 let n = spot_at(axis, way, 0.0, 0.0);
                 let face =
                     |t: f32, h: f32| (spot_at(axis, p + way * GATE.2, y + h, c.across + t), n);
-                let mut before = Vec::new();
                 for w in beds(
                     &mut m.a,
                     -0.05,
@@ -1186,16 +1163,10 @@ impl Site<'_> {
                     let (l0, l1) = (l(w[0]), l(w[1]));
                     if w[0] < GATE.1 + 0.1 {
                         let v = GATE.0 + 0.35;
-                        m.course([w[0], w[1]], [-l0, -l1], [-v; 2], self.w.wall.long, &[]);
-                        m.course([w[0], w[1]], [v; 2], [l0, l1], self.w.wall.long, &[]);
+                        m.course([w[0], w[1]], [-l0, -l1], [-v; 2]);
+                        m.course([w[0], w[1]], [v; 2], [l0, l1]);
                     } else {
-                        before = m.course(
-                            [w[0], w[1]],
-                            [-l0, -l1],
-                            [l0, l1],
-                            self.w.wall.long,
-                            &before,
-                        );
+                        m.course([w[0], w[1]], [-l0, -l1], [l0, l1]);
                     }
                 }
                 m.lay(&face, &self.w.wall);
@@ -1379,26 +1350,29 @@ fn one(b: &Halls, avoid: &[[f32; 2]], h: &mut Dressing) {
     let w = Cuttings {
         wall: Cutting {
             long: [0.42, 0.95],
-            joint: 0.02,
-            edge: 0.02,
-            bump: 0.007,
+            joint: 0.008,
+            edge: 0.008,
+            bump: 0.004,
             tone: Vec3::ONE,
+            tall: 7.0,
             turns: 0.0,
         },
         vault: Cutting {
             long: [0.42, 0.86],
-            joint: 0.016,
-            edge: 0.016,
-            bump: 0.004,
+            joint: 0.004,
+            edge: 0.0045,
+            bump: 0.002,
             tone: Vec3::ONE.lerp(t.dressed, 0.4) * 0.96,
+            tall: 0.0,
             turns: 0.0,
         },
         flag: Cutting {
             long: [0.62, 1.35],
-            joint: 0.014,
-            edge: 0.018,
-            bump: 0.003,
+            joint: 0.003,
+            edge: 0.004,
+            bump: 0.0015,
             tone: t.floor,
+            tall: 0.0,
             turns: 0.0,
         },
         dressed: t.dressed,
@@ -1421,17 +1395,44 @@ fn one(b: &Halls, avoid: &[[f32; 2]], h: &mut Dressing) {
                 c.floor(if c.along_x { p.x } else { p.z })
             }
         };
-        let patina = Patina {
-            seed: b.seed,
-            torches: fires[i].iter().map(Fire::flame).collect(),
-            floor: &floor,
-        };
-        let mut m = Mason::new(u64::from(b.seed) * 131 + i as u64, &patina);
+        let mut m = Mason::new(u64::from(b.seed) * 131 + i as u64);
         if i < n {
             ch.room(i, &mut m);
         } else {
             ch.corridor(i - n, &mut m);
         }
+        // Then centuries go over it.
+        let mut past = Past {
+            seed: b.seed ^ i as u32,
+            fires: fires[i].iter().map(Fire::flame).collect(),
+            doors: Vec::new(),
+            open: None,
+            floor: &floor,
+            leaks: 0.2,
+            rock: false,
+            // (Its walls stand in the ground.)
+            wet: &|p, n| f32::from(u8::from(n.y.abs() < 0.7 && p.y - floor(p) < 1.2 * PITCH)),
+            // (Stone that has stood for centuries sends back about half of what it did.)
+            clean: Vec3::new(0.56, 0.545, 0.52),
+        };
+        if i < n {
+            let s = &b.rooms[i];
+            past.doors.extend(b.corridors.iter().flat_map(|c| {
+                let ends = [(c.ends[0], c.start), (c.ends[1], c.end)];
+                ends.into_iter()
+                    .filter(|(room, _)| *room == i)
+                    .map(|(_, l)| c.point(l, 0.0))
+            }));
+            past.doors.push(s.centre);
+            past.open = ch.oculus(i).then_some((s.centre, SHAFT.0));
+        } else {
+            let c = &b.corridors[i - n];
+            past.doors.extend([c.start, c.end].map(|l| c.point(l, 0.0)));
+        }
+        let aged = Aged::new(&[&m.low, &m.high], &past, PITCH);
+        aged.lay_on(&mut m.low, true);
+        aged.lay_on(&mut m.high, true);
+        m.far.iter_mut().for_each(|far| aged.lay_on(far, false));
         Piece {
             low: m.low,
             high: m.high,
@@ -1440,7 +1441,9 @@ fn one(b: &Halls, avoid: &[[f32; 2]], h: &mut Dressing) {
     });
     let stone = Matter {
         roughness: ch.t.roughness,
-        ..Matter::plain(t.wall, t.wall).of(Surface::CutStone, 1.5)
+        ..Matter::plain(t.wall, t.wall)
+            .of(Surface::CutStone, 1.5)
+            .from(b.stone)
     };
     let mut highs = Vec::new();
     for m in made {
@@ -1498,7 +1501,9 @@ fn one(b: &Halls, avoid: &[[f32; 2]], h: &mut Dressing) {
             mesh: doorway(b.seed),
             matter: Matter {
                 roughness: t.roughness,
-                ..Matter::plain(dressed, dressed).of(Surface::CutStone, 1.5)
+                ..Matter::plain(dressed, dressed)
+                    .of(Surface::CutStone, 1.5)
+                    .from(b.stone)
             },
         }],
         &gates,
@@ -1556,7 +1561,8 @@ fn light_up(b: &Halls, fires: &[Vec<Fire>], h: &mut Dressing) {
         // (The lamp stands a little in front of the flame: the wall behind it does not burn out. Near enough for the torch not to cast its shadow.)
         h.lamps.push(Lamp {
             place: f.flame() + Vec3::Y * 0.16 + f.outward * 0.28,
-            colour: [11.8, 5.7, 2.35],
+            colour: of_fire(6.8),
+            radius: 0.1,
             reach: 15.0,
             room: Some(*room),
         });
@@ -1657,10 +1663,13 @@ fn furnish(
             place: Vec3::new(s.centre[0], high - 0.3, s.centre[1])
                 - Vec3::new(toward.x, 0.0, toward.z),
             toward,
-            colour: [250.0, 300.0, 350.0]
+            // (Of the colour that an overcast sky has.)
+            colour: [125.0, 121.5, 132.5]
                 .map(|c| if s.middle == Middle::Dais { c * 1.7 } else { c }),
-            reach: high - s.y + 9.0,
-            edge: 0.962,
+            // (A sky that is overcast shines from all sides: what falls through has no edge but that of the hole, and that is soft.)
+            reach: high - s.y + 14.0,
+            edge: 0.78,
+            radius: 0.9 * SHAFT.0,
         });
     }
     // (Said to be a sky, so that whoever bakes the light leaves it out: the beam of the shaft already counts it.)
@@ -1810,7 +1819,9 @@ fn furnish(
             }
             h.lamps.push(Lamp {
                 place: p + Vec3::Y * 0.42,
-                colour: [6.0, 3.3, 1.45],
+                colour: of_fire(3.8),
+                // (All of its candles are one lamp, as wide as their ring.)
+                radius: CHANDELIER.0,
                 reach: 13.0,
                 room: Some(closed(s)),
             });
@@ -2020,7 +2031,8 @@ fn furnish(
     for p in &bowls {
         h.lamps.push(Lamp {
             place: p.p + Vec3::Y * 1.35,
-            colour: [8.5, 4.2, 1.5],
+            colour: of_fire(4.9),
+            radius: 0.2,
             reach: 15.0,
             room: b.rooms.iter().find(|s| s.inside(p.p.x, p.p.z)).map(closed),
         });
@@ -2088,7 +2100,7 @@ mod tests {
             .map(|l| p.parts[l.part].mesh.triangles())
             .sum();
         assert!(
-            (100_000..900_000).contains(&near) && far * 6 < near,
+            (100_000..1_600_000).contains(&near) && far * 6 < near,
             "{near} triangles from near, {far} from afar"
         );
         // Nothing that is seen is in the way of the middle aisle of a room, nor of a corridor.

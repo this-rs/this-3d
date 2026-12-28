@@ -33,7 +33,7 @@ drawing.shine([{position: [0, 3, -4], color: [1, 0.7, 0.4], intensity: 20, dista
 const lights = {sun: [0.48, 0.64, 0.6, 0], sunlight: [2.4, 2.2, 1.9, 0], above: [0.5, 0.62, 0.85, 0], below: [0.25, 0.22, 0.18, 0]};
 const view = virtualView({eye: [0, 2, 8], at: [0, 1, 0]}, canvas.width, canvas.height);
 const encoder = device.createCommandEncoder();
-const environment = {sky: {mode: 'procedural', sunDirection: [0.48, 0.64, 0.6]}, fog: {mode: 'exp2', color: [0.6, 0.7, 0.85], density: 0.004}, toneMapping: 'agx'};
+const environment = {sky: {mode: 'procedural', sunDirection: [0.48, 0.64, 0.6]}, fog: {mode: 'exp2', color: [0.6, 0.7, 0.85], density: 0.004}, toneMapping: 'photograph'};
 drawing.draw(encoder, {...lights, ...view, environment, steady: true, bounced: true}, context.getCurrentTexture().createView());
 device.queue.submit([encoder.finish()]);                                                // and so for each frame
 ```
@@ -76,6 +76,13 @@ writes them, and any server of files shows the page.
 - **The sky, the fog and the tones are those of a scene** ([environment](scene-environment.md)): a slope of colours or the light of
   a sun in the air, a fog by how far or by the square of it, exposure and five curves, as the
   [tracer](hybrid-optics.md) has them.
+- **Whoever says nothing gets a photograph.** Without an `environment`, or with the curve `photograph`, the lens is opened by what there is to
+  be seen, what is in the middle first and black nights not at all; the colour of the light is taken for white by two thirds, along
+  the colours of what glows by its heat, so that a fire is warm and not orange; and one part in fifteen of the light goes astray in
+  the lens, near and far, so that what is too bright looks so. It does so by the light of the frame itself: at once
+  at first sight and after a `cut`, and then as an eye does, some frames long. `exposure` is how much brighter than that it is to be. `environment: {}` is light as it is, for whoever measures it.
+- **A thing whose light lamps tell** is told so by an `emissive` less than nothing: a flame is seen to burn, and lights nothing twice. (Small
+  and bright as it is, it would besides be met by chance, and leave stains on the walls.)
 - **A picture told from many frames**, if `steady` is asked for. Each frame looks at another place within
   its pixels and goes on from what was seen before, looked for where it was. Edges are smooth, what is
   smaller than a pixel stays where it is, and what goes by leaves nothing behind: neither of itself nor
@@ -133,6 +140,11 @@ cut into clusters again. Two vertices become one at the best place of a quadric 
 Heckbert 1997), and what that really moves is measured before it is done: every vertex of the
 source hangs on as a witness, from the first level to the last. The outcome does not depend on
 how many threads work on it.
+
+**What lies over it**. Dirt, soot, water and paint are told at the vertices (`COLOR_0` of a GLB, `Source::tints`): how much is left there of the red, the green
+and the blue of what the surface is made of. Where the extras of a material have `"alpha": "roughness"`, the fourth part is how much is left of its roughness, and of
+its bumps as well, for water stands in them: a wet floor shines, and is a mirror where it is wet enough. A stain counts as a shape does: each witness knows how dark it is,
+and a flat floor keeps the triangles that its stains need. A surface that is told which way its pictures go has no room for a tint.
 
 **The choice**, on the graphics processor. A tree over the groups is gone down where its error
 could be seen; of the clusters found there, those are drawn whose own error does not show, and
@@ -589,8 +601,10 @@ words hold (bit 29), whether it is told which way its pictures go (bit 30), and 
 (bit 31), with a cone that holds what its triangles face (three axes and a cut, in eighths of a word,
 127 for none), its matter (16 bits), level (5), by how much its picture places are coarser (4), and
 how many vertices begin no triangle (7), and where in the nodes it is said what takes its place; and
-on the last its lowest place in a picture (two words), and on how many bones it hangs, with the
-highest bit where its triangles are facets, so that each faces where its corners have it in the pose.
+on the last its lowest place in a picture (two words), on how many bones it hangs, with the
+highest bit where its triangles are facets, so that each faces where its corners have it in the pose,
+and between which two tints those of its vertices lie, or 0 where nothing lies over it: the roots of what is left
+of red, green, blue and roughness, 4 bits each, of the lower one and then of the higher one.
 
 **Errors** are two halves of a word: how far places are off, and how far light is off as a distance.
 Each is a number of 32 bits in steps of the grid, less its lowest twelve bits, rounded up, less
@@ -602,7 +616,8 @@ a normal on an unfolded diamond, in 22, and how far those that it stands for agr
 Where a picture lies on it, or a place takes more than 34 bits, they are four: 48 bits of the place;
 which way its pictures go there from their left to their right, turned around the normal *n* by so
 many 65,536ths of a whole turn, from (0, −*n*z, *n*y), or from (−*n*y, *n*x, 0) where *n*x is a half or
-more; the normal in 22, the place in a picture (17 and 17), and how far they agree in 8. And where a
+more, or, where that is not told and something lies over the surface, how far each part of its tint is from the lower to the higher
+of the two of its cluster, 4 bits each; the normal in 22, the place in a picture (17 and 17), and how far they agree in 8. And where a
 place takes more than 48 bits, four more, of which the first has the rest of it. On the next line
 begin its triangles, a word for each, that names its corners in a byte each, the triangle `k`
 beginning with the vertex `k` as long as there is one; and in the highest byte which triangle comes

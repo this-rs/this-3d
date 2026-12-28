@@ -94,7 +94,7 @@ fn unfold(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_ind
       let matter = matters[it.matter];
       // What it sends back of what falls on it, a metal like all else: all around. Of a picture that lies on it the page is told that has all
       // its small levels; and until that hangs, its mean.
-      var color = matter.color;
+      var color = matter.color * tint_of(it);
       var laid = 0u;
       if (is_dressed(matter.sides) && mesh.uv_step > 0.0) {
         let sides = sides_of(matter.sides);
@@ -105,7 +105,7 @@ fn unfold(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_ind
       for (var i = 0u; i < 3u; i++) {
         note(own + i, corner[i]);
         note(own + 4u + i, size[i]);
-        note(own + 12u + i, matter.emission[i]);
+        note(own + 12u + i, max(matter.emission[i], 0.0));
       }
       atomicStore(&near[own + LUMP_COLOR], pack2x16float(color.xy));
       atomicStore(&near[own + LUMP_COLOR + 1u], pack2x16float(vec2<f32>(color.z, 0.0)));

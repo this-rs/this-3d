@@ -5,6 +5,7 @@
 struct Matter {
   color: vec3<f32>,
   roughness: f32,
+  // Less than nothing: it is seen to shine by as much, and lights nothing. That light is told by a lamp.
   emission: vec3<f32>,
   metal: f32,
   ior: f32,
