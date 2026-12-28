@@ -42,6 +42,46 @@ device.queue.submit([encoder.finish()]);                                        
 another: `cargo run --release -p this-3d-clusters --example field -- web/examples/billion/field`
 writes them, and any server of files shows the page.
 
+For a smaller terrain with rounded fracture edges and loose stones, run
+`cargo run --release -p this-3d-clusters --example field -- web/examples/billion/field 0.75 --weathered`.
+The optional profile keeps the trail and the placement of the boulders.
+It samples the triangulated ground under each fragment. The original
+command above still produces the benchmark geometry.
+
+In the interactive walk, press `n` to switch between sunlight and 256
+shadow-casting lamps. Press `b` to toggle bounced light. The demo uses a
+procedural daytime sky and AgX with exposure 1.65 by day and 0.57 at night.
+The benchmark retains its original materials, lighting and fixed atlas.
+
+For WebGPU, set `rooms.sunPages` to use a smaller shadow atlas while the
+lamp list is empty. The default is `rooms.pages`. The demo starts with
+1,024 pages and uses up to 2,048 with lamps, subject to device limits.
+The two atlas copies occupy 128 MiB and 256 MiB in total respectively.
+Submit previous frames before switching. The demo waits for the queue
+to finish before replacing the atlas so both sizes need not coexist.
+Switching invalidates page ownership and temporal history. The first
+frames may lack shadows while the adaptive resolution settles. The page
+reports capacity overruns.
+
+### Mineral detail
+
+The optional `stone` field uses the same WGSL in WebGPU and native wgpu.
+For example, use `drawing.make([{baseColor: [0.31, 0.29, 0.26], roughness: 0.79,
+stone: {size: 0.1, relief: 0.82}}])` on a page. In Rust, pass a pair of the
+base `Matter` and `Some(Stone::new(0.1, 0.82, false)?)` to
+`Drawing::make_with_stone`. Each GPU material takes 64 bytes. The first 48 bytes
+retain the base material and its picture. The last 16 encode the mineral
+parameters and padding. Stone can be layered over a streamed picture.
+
+`size` sets the base cell size from 0.001 to 1,000 in local units.
+The grain follows the object. Set `world: true` to sample in metres across
+static terrain tiles. `relief` scales the slope from 0 to 1, default 0.5.
+A value of zero retains colour and roughness variation. The shader estimates
+the pixel footprint on the visible triangle and fades finer scales first.
+The underlying triangle still determines visibility and shadow casting.
+Indirect light uses the mean colour of the material. To compare both hosts,
+run `node web/scripts/virtual-geometry-browser.mjs blink --few --stone`.
+
 ## Contract
 
 - **From wherever it is seen a surface is closed.** No crack and no overlap, whatever the levels

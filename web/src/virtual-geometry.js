@@ -6,7 +6,7 @@ export {openPictures, shelfOf} from './virtual-geometry-pictures.js';
 /** What a file of clusters begins with, and its edition; and how many words of 32 bits its nodes, its clusters and its head are. */
 const MAGIC = 0x53554c43, EDITION = 3, HEAD = 32, NODE = 96, CLUSTER = 20, TABLE = 16;
 /** Bytes of a view, of a thing and of the rest, as the programs lay them out; and of how many a pair of numbers has the bits to tell. */
-const VIEW = 384, THING = 112, WORDS = THING / 4, MATTER = 48, DRAWN = 64, FRONT = 48, LAMP = 64, MOST_THINGS = 2 ** 17, MOST_LAMPS = 576, MOST_PAGES = 2048, MOST_NEAR = 2 ** 15, MOST_LEAVES = 6223;
+const VIEW = 384, THING = 112, WORDS = THING / 4, MATTER = 64, DRAWN = 64, FRONT = 48, LAMP = 64, MOST_THINGS = 2 ** 17, MOST_LAMPS = 576, MOST_PAGES = 2048, MOST_NEAR = 2 ** 15, MOST_LEAVES = 6223;
 /** The world as light will meet it once it is told to its end; how many clusters of it a frame tells at the most, if it has time; and for how many frames nothing has to have changed in it, for what changes then to be told at once. */
 const NEXT = 'near, next', TOLD_AT_ONCE = 1024, CALM = 16;
 
@@ -157,6 +157,10 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
   if (held.lamps > MOST_LAMPS) throw new TypeError(`Virtual geometry: there is no room for more than ${MOST_LAMPS} lamps`);
   // They lie in one texture, and no longer one is sure to be had.
   if (held.pages > MOST_PAGES) throw new TypeError(`Virtual geometry: there is no room for more than ${MOST_PAGES} pages of the shadow`);
+  const lampPages = held.pages, sunPages = held.sunPages ?? lampPages;
+  if (!Number.isInteger(lampPages) || lampPages < 1 || !Number.isInteger(sunPages) || sunPages < 1 || sunPages > lampPages)
+    throw new TypeError('Virtual geometry: shadow pages must be positive integers, with sunPages at most pages');
+  held.pages = sunPages;
   if (held.near > MOST_NEAR) throw new TypeError(`Virtual geometry: there is no room for more than ${MOST_NEAR} clusters around the eye`);
   if (held.leaves > MOST_LEAVES) throw new TypeError(`Virtual geometry: there is no room for more than ${MOST_LEAVES} pages of pictures`);
   if (pictures && !(held.leaves > 0)) throw new TypeError('Virtual geometry: pictures are told by pages, and `rooms.leaves` has no room for them');
@@ -202,12 +206,15 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
     begins.push({name, at: told, size: slots.length * frame.apart});
     told += slots.length * frame.apart;
   }
-  const start = new Uint32Array(told / 4);
-  for (const {name, at} of begins) {
-    frame.tallies[name].forEach((slot, k) => start.set(slot.map(amount), (at + k * frame.apart) / 4));
-  }
   const beginning = buffer('what counts begin with', told), reading = buffer('counts', told);
-  device.queue.writeBuffer(beginning, 0, start);
+  function writeTallies() {
+    const start = new Uint32Array(told / 4);
+    for (const {name, at} of begins) {
+      frame.tallies[name].forEach((slot, k) => start.set(slot.map(amount), (at + k * frame.apart) / 4));
+    }
+    device.queue.writeBuffer(beginning, 0, start);
+  }
+  writeTallies();
 
   const everywhere = stage.COMPUTE | stage.VERTEX | stage.FRAGMENT;
   const common = device.createBindGroupLayout({entries: [
@@ -220,9 +227,10 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
     // Between two levels too.
     levels: device.createSampler({magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear'})};
   // In rows on one layer, or on as many as that takes.
-  const sheets = Object.fromEntries(Object.entries(frame.sheets).map(([label, {format, wide, across, of, each, ...own}]) => [label, device.createTexture({label, format: own[how] ?? format,
+  const sheet = (label, {format, wide, across, of, each, ...own}) => device.createTexture({label, format: own[how] ?? format,
     size: of ? [of, of, Math.max(1, Math.ceil(held[each] / across ** 2))] : [wide * across, wide * Math.ceil(held[each] / across)],
-    usage: GPUTextureUsage.TEXTURE_BINDING | (of ? GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC : GPUTextureUsage.STORAGE_BINDING)})]));
+    usage: GPUTextureUsage.TEXTURE_BINDING | (of ? GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC : GPUTextureUsage.STORAGE_BINDING)});
+  const sheets = Object.fromEntries(Object.entries(frame.sheets).map(([label, spec]) => [label, sheet(label, spec)]));
   // What this drawing may have of what takes its time in a program wherever that is told of, whether there is any of it or not; and the sorts of
   // pixels that there may be by it, each as the bits of what they have.
   const knows = {PICTURES: held.leaves > 0, BENDS: held.borne > 0};
@@ -405,8 +413,14 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
    */
   function make(list) {
     const data = new Float32Array(MATTER / 4 * Math.max(1, list.length)), whole = new Uint32Array(data.buffer);
-    list.forEach(({baseColor = [0.8, 0.8, 0.8], roughness = 1, metallic = 0, ior = 1.5, emissive = [0, 0, 0], picture = null}, k) => {
+    list.forEach(({baseColor = [0.8, 0.8, 0.8], roughness = 1, metallic = 0, ior = 1.5, emissive = [0, 0, 0], picture = null, stone}, k) => {
       data.set([...baseColor, roughness, ...emissive, metallic, ior], k * MATTER / 4);
+      if (stone != null) {
+        const {size, relief = 0.5, world = false} = stone;
+        if (!Number.isFinite(size) || size < 0.001 || size > 1000 || !Number.isFinite(relief) ||
+            relief < 0 || relief > 1 || typeof world !== 'boolean') throw new TypeError('Virtual geometry: invalid stone material at ' + k);
+        data.set([size, relief, Number(world)], k * MATTER / 4 + 12);
+      }
       if (picture === null) return;
       const own = pictures?.pictures[picture];
       if (!own) throw new TypeError(`Virtual geometry: there are ${pictures?.pictures.length ?? 0} pictures, and none of number ${picture}`);
@@ -421,6 +435,24 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
     near = null;
   }
   make([{}]);
+
+  // The atlas is the only allocation proportional to the number of pages.
+  // Retire both copies before allocating replacements. The page owners,
+  // lamp lookups and adaptive bias all refer to the old atlas.
+  function resizeAtlas(pages) {
+    if (pages === held.pages) return;
+    groups = null;
+    buffers.atlas.destroy();
+    sheets.shadows.destroy();
+    held.pages = pages;
+    buffers.atlas = buffer('atlas', 4 * frame.buffers.atlas.words * pages);
+    sheets.shadows = sheet('shadows', frame.sheets.shadows);
+    const clear = device.createCommandEncoder();
+    for (const name of ['book', 'pages', 'lamps']) clear.clearBuffer(buffers[name]);
+    device.queue.submit([clear.finish()]);
+    writeTallies();
+    fresh = true;
+  }
 
   // The lamps as they were told, as the device has them, and as the last frame had them.
   let lamps = 0, shining = new ArrayBuffer(0), seen = new ArrayBuffer(0), turned = false;
@@ -443,6 +475,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
       u[14] = (castsShadow ? 1 : 0) | (same ? 0 : 2);
       if (!same) turned = true;
     });
+    resizeAtlas(list.length ? lampPages : sunPages);
     lamps = list.length;
     shining = data;
     device.queue.writeBuffer(buffers.lamps, 0, new Uint32Array([held.lamps, lamps]));

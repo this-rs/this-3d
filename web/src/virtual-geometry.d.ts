@@ -147,7 +147,17 @@ export function carriedBy(nodes: ArrayLike<ArrayLike<number>>, offsets: Readonly
  * As the material of a scene; and with a `picture`, one of those that the drawing was made with by its number, that says by how much of its
  * colour, its roughness and its metal there is at a place, which way the surface leans there and how much light from all around gets to it.
  */
-export interface Matter {baseColor?: Triple; roughness?: number; metallic?: number; ior?: number; emissive?: Triple; picture?: number | null}
+export interface Matter {
+  baseColor?: Triple;
+  roughness?: number;
+  metallic?: number;
+  ior?: number;
+  emissive?: Triple;
+  picture?: number | null;
+  /** Mineral grain. Cell size in local units (0.001–1000), relief from 0 to 1 (default 0.5).
+   * Set world to use metres across adjacent static meshes. */
+  stone?: {size: number; relief?: number; world?: boolean} | null;
+}
 
 /** Where the pages of a picture are among its own: level after level from the finest, each row after row; and last the one that all small levels share. */
 export interface Shelf {
@@ -217,6 +227,8 @@ export interface Rooms {
   nodes?: number; clusters?: number; visible?: number; triangles?: number;
   /** Pages of the shadow, of 128 KB each (default 1,024, and 2,048 at the most). */
   pages?: number;
+  /** Smaller atlas while no lamps are present. Defaults to pages. Both budgets must be positive integers and sunPages <= pages. */
+  sunPages?: number;
   /** How many of these something that moves may be laid over in a frame, for 64 KB more each, from when anything moves first (default 768). */
   moving?: number;
   /** Vertices that bones carry, of all clusters that are drawn in a frame, 32 bytes each (default 1,048,576; and 0 if no surface bends). */
@@ -259,7 +271,7 @@ export interface Told {
    */
   pictures: {hanging: number; waiting: number; lacking: number; coarser: number};
   /** Which of `rooms` was too small. Such a frame lacks something. */
-  short: Exclude<keyof Rooms, 'lamps'>[];
+  short: Exclude<keyof Rooms, 'lamps' | 'sunPages'>[];
 }
 
 export interface VirtualGeometry {
@@ -272,7 +284,11 @@ export interface VirtualGeometry {
   resize(width: number, height: number, share?: number): void;
   stand(things: readonly Thing[]): void;
   make(matters: readonly Matter[]): void;
-  /** Tells all the lamps there are. One is known by its place in the list: what does not move keeps its shadow. */
+  /**
+   * Tells all the lamps there are. One is known by its place in the list: what does not move keeps its shadow.
+   * If sunPages differs from pages, switching between an empty and nonempty list replaces the shadow atlas.
+   * Submit any previous frame before switching. Await its completion first to avoid overlapping allocations.
+   */
   shine(lamps: readonly Lamp[]): void;
   /** Writes a frame into `encoder`, that ends on `screen`, a `GPUTextureView`. `times` gives the `timestampWrites` of a pass by its name. */
   draw(encoder: Encoder, view: View, screen: object, times?: ((pass: string) => object | null) | null): void;

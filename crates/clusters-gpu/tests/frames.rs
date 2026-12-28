@@ -18,8 +18,8 @@ use support::{Dice, P, stone};
 use the_arm::{arm, pose};
 use this_3d_clusters::{Bone, FACETS, Options, Skin, Source, cook, gpu::MODULES};
 use this_3d_clusters_gpu::{
-    Cone, Drawing, Environment, Fog, Lamp, Matter, Refused, Rooms, Sky, Thing, Tone, View, pixels,
-    read, wait,
+    Cone, Drawing, Environment, Fog, Lamp, Matter, Refused, Rooms, Sky, Stone, Thing, Tone, View,
+    pixels, read, wait,
 };
 use this_3d_optics::{PreparedStaticAssets, Renderer, StaticAsset};
 
@@ -828,6 +828,52 @@ fn sheet(n: u32, high: impl Fn(u32, u32) -> f32) -> (Vec<P>, Vec<[u32; 3]>) {
         }
     }
     (p, t)
+}
+
+#[test]
+fn mineral_detail_follows_its_material_and_fades_below_a_pixel() {
+    let plane = cooked(&round(sheet(1, |_, _| 0.)));
+    let Some(mut stage) = Stage::new(&[&plane], [100, 80], Rooms::default()) else {
+        return;
+    };
+    // Slide a flat tile across the same view. The whole frame stays on the tile.
+    let view = stage.view([0., 1.5, 0.2], [0.; 3]);
+    let mut draw = |x, stone| {
+        let mut rows = ONE;
+        rows[3] = x;
+        let tile = Thing {
+            surface: 0,
+            bones: None,
+            rows,
+            before: None,
+            scale: 1.,
+            matter: 0,
+        };
+        stage.drawing.stand(&stage.device, &stage.queue, &[tile]);
+        stage
+            .drawing
+            .make_with_stone(&stage.device, &stage.queue, &[(Matter::default(), stone)]);
+        let image = stage.whole(view);
+        assert!(image.who.iter().all(Option::is_some));
+        image.colour
+    };
+    let delta = |a: &[[u8; 3]], b: &[[u8; 3]]| {
+        a.iter()
+            .flatten()
+            .zip(b.iter().flatten())
+            .map(|(&a, &b)| f32::from(a.abs_diff(b)))
+            .sum::<f32>()
+            / (3 * a.len()) as f32
+    };
+    let local = Some(Stone::new(0.55, 0.8, false).unwrap());
+    let world = Some(Stone::new(0.55, 0.8, true).unwrap());
+    let plain = draw(0., None);
+    let start = draw(0., local);
+    assert!(delta(&start, &plain) > 3.);
+    assert!(delta(&start, &draw(0.45, local)) > 3.);
+    assert!(delta(&start, &draw(0.45, world)) < 0.5);
+    let tiny = Some(Stone::new(0.001, 1., false).unwrap());
+    assert_eq!(draw(0., tiny), plain);
 }
 
 #[test]

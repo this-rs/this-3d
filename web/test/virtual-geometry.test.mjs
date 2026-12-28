@@ -74,6 +74,109 @@ test('more room than there can be is refused before any of the device is touched
   for (const [rooms, why] of [[{lamps: 577}, /more than 576 lamps/], [{pages: 2049}, /more than 2048 pages/], [{near: 32769}, /more than 32768 clusters around the eye/], [{leaves: 6224}, /more than 6223 pages of pictures/]]) {
     assert.throws(() => createVirtualGeometry({}, {surfaces: [file()], format: 'rgba8unorm', rooms}), error => error instanceof TypeError && why.test(error.message), String(why));
   }
+  for (const rooms of [{sunPages: 0}, {sunPages: 3.5}, {pages: 0}, {sunPages: 1025}, {pages: 128, sunPages: 129}]) {
+    assert.throws(() => createVirtualGeometry({}, {surfaces: [file()], format: 'rgba8unorm', rooms}), /sunPages at most pages/);
+  }
+});
+
+const names = {GPUBufferUsage: {STORAGE: 128, COPY_DST: 8, COPY_SRC: 4, INDEX: 16, INDIRECT: 256, UNIFORM: 64, MAP_READ: 1}, GPUShaderStage: {VERTEX: 1, FRAGMENT: 2, COMPUTE: 4},
+  GPUTextureUsage: {RENDER_ATTACHMENT: 16, TEXTURE_BINDING: 4, COPY_SRC: 1, STORAGE_BINDING: 8}};
+
+test('stone leaves the picture slots of each 64-byte material intact in both hosts', async () => {
+  const before = Object.keys(names).map(name => [name, globalThis[name]]);
+  Object.assign(globalThis, names);
+  try {
+    let upload;
+    const resource = spec => ({...spec, destroy() {}});
+    const device = {
+      queue: {writeBuffer({label}, _, data) { if (label === 'matters') upload = data.slice(); }},
+      createBuffer: resource, createTexture: resource, createSampler: () => ({}), createShaderModule: () => ({}), createBindGroupLayout: () => ({}),
+      createPipelineLayout: () => ({}), createBindGroup: own => own, createRenderPipelineAsync: async () => ({}), createComputePipelineAsync: async () => ({}),
+    };
+    const pictures = await openPictures(album());
+    const drawing = createVirtualGeometry(device, {surfaces: [file()], format: 'rgba8unorm', pictures});
+    await drawing.ready();
+    const plain = upload;
+    drawing.make([{stone: null}, {stone: {size: 0.001}}, {stone: {size: 1000, relief: 0, world: true}}]);
+    assert.equal(upload.byteLength, 3 * 64);
+    assert.deepEqual(upload.slice(0, 16), plain);
+    for (const k of [1, 2]) assert.deepEqual(upload.slice(k * 16, k * 16 + 12), plain.slice(0, 12));
+    assert.deepEqual(Array.from(upload.slice(28, 32)), [Math.fround(0.001), 0.5, 0, 0]);
+    assert.deepEqual(Array.from(upload.slice(44)), [1000, 0, 1, 0]);
+    drawing.make([{picture: 0}, {picture: 1, stone: {size: 0.25, relief: 0.75}}]);
+    const words = new Uint32Array(upload.buffer);
+    for (const k of [0, 1]) assert.deepEqual(Array.from(words.slice(k * 16 + 9, k * 16 + 12)), toldOf(pictures.pictures[k]));
+    assert.deepEqual(Array.from(upload.slice(28, 32)), [0.25, 0.75, 0, 0]);
+    const valid = upload;
+    for (const stone of [{}, {size: 0}, {size: 1001}, {size: NaN}, {size: '1'}, {size: 0.1, relief: -0.1},
+      {size: 0.1, relief: 1.01}, {size: 0.1, relief: null}, {size: 0.1, world: 1}]) {
+      assert.throws(() => drawing.make([{}, {stone}]), /invalid stone material at 1/);
+      assert.equal(upload, valid, 'leave the previous material array intact on error');
+    }
+    drawing.dispose();
+  } finally { for (const [name, own] of before) if (own === undefined) delete globalThis[name]; else globalThis[name] = own; }
+});
+
+test('switching sun and lamp budgets retires both atlas copies, page owners and lookups without reloading geometry', async () => {
+  const before = Object.keys(names).map(name => [name, globalThis[name]]);
+  Object.assign(globalThis, names);
+  try {
+    const live = new Map(), cleared = [];
+    let pairs = 0, room, flags;
+    function resource(spec) {
+      const {label} = spec, shadow = label === 'atlas' || label === 'shadows';
+      const own = {...spec, createView: () => own, destroy() { if (shadow) live.delete(label); }};
+      if (shadow) {
+        if (label === 'atlas') { assert.equal(live.size, 0); pairs++; }
+        live.set(label, own);
+      }
+      return own;
+    }
+    const device = {
+      queue: {submit() {}, writeBuffer(buffer, _, data) {
+        if (buffer.label === 'what counts begin with') buffer.data = data;
+        if (buffer.label === 'view') flags = new Uint32Array(data)[40];
+      }},
+      createCommandEncoder: () => ({clearBuffer({label}) { cleared.push(label); }, finish() {}}),
+      createBuffer: resource, createTexture: resource, createSampler: () => ({}), createShaderModule: () => ({}), createBindGroupLayout: () => ({}),
+      createPipelineLayout: () => ({}), createBindGroup: own => own, createRenderPipelineAsync: async () => ({}), createComputePipelineAsync: async () => ({}),
+    };
+    const pass = () => ({setPipeline() {}, setIndexBuffer() {}, dispatchWorkgroupsIndirect() {}, dispatchWorkgroups() {}, drawIndexedIndirect() {}, draw() {}, end() {},
+      setBindGroup(_, group) {
+        for (const {resource} of group.entries) {
+          const own = resource.buffer ?? resource;
+          if (live.has(own.label)) assert.equal(own, live.get(own.label), 'stale shadow binding');
+        }
+      }});
+    const encoder = {beginRenderPass: pass, beginComputePass: pass, copyBufferToBuffer(from, offset, to) {
+      if (to.label === 'fresh pages') room = from.data[offset / 4 + 5];
+    }};
+    const view = {sun: [0, 1, 0, 0], sunlight: [1, 1, 1, 0], above: [1, 1, 1, 0], below: [1, 1, 1, 0], ...virtualView({eye: [0, 1, 5], at: [0, 0, 0]}, 64, 64), steady: true};
+    for (const rooms of [{pages: 2048, sunPages: 1024}, {}, {pages: 65, sunPages: 33}]) {
+      const drawing = createVirtualGeometry(device, {surfaces: [file()], format: 'rgba8unorm', rooms});
+      const words = drawing.buffers.words;
+      await drawing.ready();
+      drawing.stand([]);
+      drawing.resize(64, 64);
+      let previous = 0;
+      for (const lit of [false, true, true, false, false, true]) {
+        const pages = (!lit && rooms.sunPages) || rooms.pages || 1024, priorPairs = pairs;
+        const changed = !!previous && previous !== pages;
+        drawing.shine(lit ? [{position: [0, 2, 0], castsShadow: true}] : []);
+        drawing.draw(encoder, view, {});
+        assert.equal(room, pages);
+        assert.equal(live.get('atlas').size, 4 * 128 * 128 * pages);
+        assert.deepEqual(live.get('shadows').size, [4096, 128 * Math.ceil(pages / 32)]);
+        assert.equal(drawing.buffers.words, words);
+        assert.equal(pairs - priorPairs, Number(changed));
+        assert.deepEqual(cleared.splice(0), changed ? ['book', 'pages', 'lamps'] : []);
+        assert.equal(!!(flags & 64), !!previous && !changed, 'discard temporal samples on a budget switch');
+        previous = pages;
+      }
+      drawing.dispose();
+      assert.equal(live.size, 0);
+    }
+  } finally { for (const [name, own] of before) if (own === undefined) delete globalThis[name]; else globalThis[name] = own; }
 });
 
 /** Two pictures, one of them with pages for its large levels. A page is the same all over, but for the last one, of which more is told than there is. */
@@ -389,8 +492,6 @@ test('where only some surfaces may have a picture the pixels are lit sort by sor
 
 test('while something moves the world that light meets is told a part in each frame, and is met once it is whole', async () => {
   // A device that keeps what it was asked for.
-  const names = {GPUBufferUsage: {STORAGE: 128, COPY_DST: 8, COPY_SRC: 4, INDEX: 16, INDIRECT: 256, UNIFORM: 64, MAP_READ: 1}, GPUShaderStage: {VERTEX: 1, FRAGMENT: 2, COMPUTE: 4},
-    GPUTextureUsage: {RENDER_ATTACHMENT: 16, TEXTURE_BINDING: 4, COPY_SRC: 1, STORAGE_BINDING: 8}};
   const before = Object.keys(names).map(name => [name, globalThis[name]]), seen = [], held = own => ({...own, destroy() {}, createView: () => ({})});
   Object.assign(globalThis, names);
   try {

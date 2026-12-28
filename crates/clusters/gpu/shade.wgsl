@@ -678,7 +678,23 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
     }
   }
   let agree = clamp(dot(face.agree, part), 0.0, 1.0) * worn.agree;
-  let matter = worn.matter;
+  var matter = worn.matter;
+  if (matter.grain > 0.0 && show == 0u) {
+    // Sample on the same triangle on either side of the pixel. Screen
+    // derivatives would mix unrelated surfaces at silhouettes.
+    let fixed = matter.world > 0.0;
+    let own = a.own * part.x + b.own * part.y + c.own * part.z;
+    let u = select(b.own - a.own, b.world - a.world, fixed);
+    let v = select(c.own - a.own, c.world - a.world, fixed);
+    let dx = part_x.yz - part.yz;
+    let dy = part_y.yz - part.yz;
+    let width = max(length(u * dx.x + v * dx.y), length(u * dy.x + v * dy.y));
+    let stone = stone_at(select(own, point, fixed) / matter.grain, width / matter.grain);
+    let slope = select(turned(rows, stone.slope) / max(length(turned(rows, vec3<f32>(1.0, 0.0, 0.0))), 1e-6), stone.slope, fixed);
+    normal = normalize(normal - matter.relief * (slope - normal * dot(slope, normal)));
+    matter.color = min(vec3<f32>(1.0), matter.color * stone.tint);
+    matter.roughness = clamp(matter.roughness + stone.roughness, 0.0, 1.0);
+  }
   let told = surface_of(matter, normal, eye, max(turns.x, max(turns.y, turns.z)), agree);
   var sky = mix(view.below.rgb, view.above.rgb, 0.5 * agree * normal.y + 0.5);
   var mirrored = vec3<f32>(0.0);

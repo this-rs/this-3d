@@ -3,13 +3,31 @@
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 use this_3d_clusters_gpu::{
-    Album, Cone, Drawing, Environment, Fog, Lamp, Matter, Pages, Rooms, Row, Sky, Thing, Tone,
-    View, pixels, read, wait,
+    Album, Cone, Drawing, Environment, Fog, Lamp, Matter, Pages, Rooms, Row, Sky, Stone, Thing,
+    Tone, View, pixels, read, wait,
 };
 
 fn numbers<const N: usize>(from: &Value) -> [f32; N] {
     let list = from.as_array().expect("a list of numbers");
     std::array::from_fn(|k| list[k].as_f64().expect("a number") as f32)
+}
+
+fn stone(value: &Value) -> Result<Option<Stone>, &'static str> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    let size = value["size"]
+        .as_f64()
+        .ok_or("stone.size must be a number")?;
+    let relief = value
+        .get("relief")
+        .map_or(Some(0.5), Value::as_f64)
+        .ok_or("stone.relief must be a number")?;
+    let world = value
+        .get("world")
+        .map_or(Some(false), Value::as_bool)
+        .ok_or("stone.world must be a boolean")?;
+    Stone::new(size, relief, world).map(Some)
 }
 
 /// As a scene has it, with colours that are light as it is.
@@ -115,21 +133,22 @@ fn main() {
             bones: thing["bones"].as_u64().map(|k| k as u32),
         })
         .collect();
-    let matters_of = |told: &Value| -> Vec<Matter> {
+    let matters_of = |told: &Value| -> Vec<(Matter, Option<Stone>)> {
         told.as_array()
             .map_or(&[][..], Vec::as_slice)
             .iter()
             .map(|own| {
                 let one = |name: &str, none: f32| own[name].as_f64().map_or(none, |x| x as f32);
                 let none = Matter::default();
-                Matter {
-                    base_color: numbers(&own["baseColor"]),
+                let matter = Matter {
+                    base_color: own.get("baseColor").map_or(none.base_color, numbers),
                     roughness: one("roughness", none.roughness),
                     metallic: one("metallic", none.metallic),
                     ior: one("ior", none.ior),
                     emissive: own.get("emissive").map_or(none.emissive, numbers),
                     picture: own["picture"].as_u64().map(|k| k as u32),
-                }
+                };
+                (matter, stone(&own["stone"]).expect("valid stone settings"))
             })
             .collect()
     };
@@ -146,7 +165,7 @@ fn main() {
         drawing.dress(&device, &queue, Row::new(names.iter().map(open).collect()));
     }
     if !matters.is_empty() {
-        drawing.make(&device, &queue, &matters);
+        drawing.make_with_stone(&device, &queue, &matters);
     }
     let lamps: Vec<Lamp> = scene["lamps"]
         .as_array()
@@ -195,7 +214,7 @@ fn main() {
         drawing.resize(&device, width, height, share);
         // What surfaces are made of may be otherwise from a view on.
         if view.get("matters").is_some() {
-            drawing.make(&device, &queue, &matters_of(&view["matters"]));
+            drawing.make_with_stone(&device, &queue, &matters_of(&view["matters"]));
         }
         // Those that bend are held otherwise in each view.
         let bones: Vec<[f32; 12]> = (view["bones"].as_array())
@@ -307,4 +326,26 @@ fn main() {
     }
     let told = json!({"name": name, "views": told});
     fs::write(to.join("told.json"), told.to_string()).expect("a place to write");
+}
+
+#[test]
+fn stone_defaults_apply_only_to_missing_properties() {
+    assert_eq!(stone(&Value::Null), Ok(None));
+    assert_eq!(
+        stone(&json!({"size": 0.3})),
+        Stone::new(0.3, 0.5, false).map(Some)
+    );
+    assert_eq!(
+        stone(&json!({"size": 2, "relief": 0, "world": true})),
+        Stone::new(2., 0., true).map(Some)
+    );
+    for bad in [
+        json!({}),
+        json!({"size": 0}),
+        json!({"size": "2"}),
+        json!({"size": 2, "relief": null}),
+        json!({"size": 2, "world": 1}),
+    ] {
+        assert!(stone(&bad).is_err());
+    }
 }
