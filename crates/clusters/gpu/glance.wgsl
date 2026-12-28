@@ -29,7 +29,7 @@ fn near_word(at: u32) -> u32 {
 // Of one block. `waits`: it is not its turn, and in a picture that is told from frame to frame it follows no way.
 fn block_of(block: vec2<u32>, waits: bool) {
   // Where the way ends and what is there; which way it goes, and how far from the eye it began: -1 where there is none, -2 where what came
-  // back before is kept, along a way that goes as this one.
+  // back before is kept, and then the way is the one that it came back along.
   var met = vec4<u32>(0u, 0u, 0u, NOBODY);
   var went = vec2<u32>(0u, bitcast<u32>(-1.0));
   let pixel = min(2u * block + turn_in_block(), view.size - 1u);
@@ -66,10 +66,12 @@ fn block_of(block: vec2<u32>, waits: bool) {
       if (below < 0.0) {
         goes -= 2.0 * below * face;
       }
-      // What came back to a block that followed its way in the frame before, from a place as far ahead of the eye as this one was then
-      // and along a way that went as this one goes, does for this one: across the line where two faces meet, a block is as far ahead and
-      // sees something else. What moves or bends was elsewhere, and follows its way anew.
+      // What came back to a block that followed its way in the frame before, from a place as far ahead of the eye as this one was then,
+      // is kept for this one, with the way that it came back along: across the line where two faces meet, a block is as far ahead and
+      // sees something else, and it is by that way that a pixel knows what is its own (`stands_for`). What moves or bends was elsewhere,
+      // and follows its way anew.
       var kept = false;
+      var came = 0u;
       let own = things[it.thing];
       let stands = own.bones == 0u && all(own.now[0] == own.before[0]) && all(own.now[1] == own.before[1]) && all(own.now[2] == own.before[2]);
       let leaves = waits && (view.flags & (STEADY | KNOWN)) == (STEADY | KNOWN);
@@ -84,9 +86,10 @@ fn block_of(block: vec2<u32>, waits: bool) {
             if (all(c >= vec2<i32>(0)) && all(c < many)) {
               let old = textureLoad(past, c, 0);
               // Less than nothing: taken over itself, and not to be taken over again.
-              if (old.a > 0.0 && abs(old.a - then_.w) < 0.05 * then_.w && as_one_way(opened_out(textureLoad(past_way, c, 0).x), goes) > AS_ONE) {
+              if (old.a > 0.0 && abs(old.a - then_.w) < 0.05 * then_.w) {
                 textureStore(glossy, block, vec4<f32>(old.rgb, -(view.clip * vec4<f32>(place, 1.0)).w));
                 kept = true;
+                came = textureLoad(past_way, c, 0).x;
               }
             }
           }
@@ -94,7 +97,7 @@ fn block_of(block: vec2<u32>, waits: bool) {
       }
       // Where nothing is kept, those beside it that followed their ways in this frame stand for it.
       if (kept) {
-        went = vec2<u32>(folded(goes), bitcast<u32>(-2.0));
+        went = vec2<u32>(came, bitcast<u32>(-2.0));
       } else if (!leaves) {
         find_world();
         // As the clusters that it meets are told more coarsely, it begins as far over the surface as they may be off.
