@@ -28,7 +28,7 @@
   "./decisions": {"names":["createDecisionScheduler"],"types":["DecisionEvent"]},
   "./embodiment": {"names":["bindActorMemory","createObrainPerceptStore"],"types":["Percept","PerceptRecord","PerceptStore"]},
   "./entities": {"names":["ENTITY_SCHEMA","assemblyOf","describeAssemblies","describeEntities","describeInstances","despawnAssembly","despawnEntities","despawnInstances","resolveNodePoses","spawnAssembly","spawnEntities","spawnInstances"],"types":["AssemblyRecord","EntityRecord","InstanceRecord","InstanceState","NodePose"]},
-  "./explorer": {"names":["createExplorer","panLanding","planetCell","planetClimateAt"],"types":["Explorer","ExplorerDestination","ExplorerOptions"]},
+  "./explorer": {"names":["createExplorer","panLanding","planetCell","planetClimateAt","planetGrowthAt"],"types":["Explorer","ExplorerDestination","ExplorerOptions"]},
   "./figure-asset": {"names":["MOST_BONES","cookFigureGlb","openFigure"],"types":["Figure","FigureBody","FigureDocument","FigureMaterial","FigureReport","FigureSurface"]},
   "./film": {"names":["FILM_FORMAT","MAX_FILM_CELLS","MAX_FILM_STEPS","createFilm"],"types":["Film","FilmCheckpoint","FilmLedger","FilmReceipt","FilmShape","FilmSpec"]},
   "./film-scene": {"names":["filmMaterial","filmSceneNode","filmTransmission","filmVolumeMesh","fresnelReflectance","refractedCosine"],"types":["FilmField","FilmMaterial","FilmSceneNode","FilmVolume"]},

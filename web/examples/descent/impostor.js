@@ -103,11 +103,28 @@ export async function createImpostors(renderer,trees,shape,{foliar,bark},pause=a
   mesh.frustumCulled=quad.frustumCulled=false;
   scene.add(mesh);flat.add(quad);
   let lost=false;
+  const used=new Set();
+  function release(){
+    for(const geometry of used)geometry.dispose();
+    used.clear();
+  }
+  // From the first picture on: the context can go before the last.
+  function forget(){
+    release();
+    for(const thing of [target,large,material,copy,quad.geometry])thing.dispose();
+  }
+  // A context that came back has none of them. Take them again with the
+  // next image that is asked for, not before.
+  function restore(){lost=true;}
+  renderer.domElement?.addEventListener('webglcontextlost',forget);
+  renderer.domElement?.addEventListener('webglcontextrestored',restore);
   function draw(form){
+    if(renderer.getContext?.().isContextLost()){lost=true;return;}
     const u=material.uniforms,prior=renderer.getRenderTarget(),alpha=renderer.getClearAlpha(),colour=renderer.getClearColor(new THREE.Color());
     renderer.setClearColor(0,0);
     mesh.geometry=shape(form);
     mesh.geometry.instanceCount=1;
+    used.add(mesh.geometry);
     u.box.value.copy(boxes[form]);
     u.family.value=trees[form].family;
     for(let view=0;view<views;view++)for(let second=0;second<2;second++){
@@ -130,16 +147,19 @@ export async function createImpostors(renderer,trees,shape,{foliar,bark},pause=a
     draw(form);
     await pause();
   }
+  release();
   return {texture:target.texture,boxes,
-    // A context that came back has none of them. Take them again with the
-    // next image that is asked for, not before.
-    restore(){lost=true;},
     refresh(){
-      if(!lost)return;
+      if(!lost||renderer.getContext?.().isContextLost())return;
       lost=false;
       for(let form=0;form<trees.length;form++)draw(form);
+      release();
     },
-    dispose(){target.dispose();large.dispose();material.dispose();copy.dispose();quad.geometry.dispose();}};
+    dispose(){
+      renderer.domElement?.removeEventListener('webglcontextlost',forget);
+      renderer.domElement?.removeEventListener('webglcontextrestored',restore);
+      forget();
+    }};
 }
 
 // Where a picture stands, and what of it is lit. The caller has the

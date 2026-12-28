@@ -58,13 +58,21 @@ export function createSunMap(sun,renderer){
   function clear(){
     stale=true;
     centre.w=0;
+    // What a lost context makes is dead, and is not to be kept: the one
+    // that comes back asks again.
+    if(renderer.getContext?.().isContextLost())return;
     const prior=renderer.getRenderTarget();
     renderer.setRenderTarget(target);
     renderer.clear();
     renderer.setRenderTarget(prior);
   }
   clear();
-  return {uniforms,scene,target,clear,
+  // Here and not in the view: a context can go while the view around this
+  // is still being made, and what it held would be deleted from the next.
+  function forget(){target.dispose();depth.dispose();}
+  renderer.domElement?.addEventListener('webglcontextlost',forget);
+  renderer.domElement?.addEventListener('webglcontextrestored',clear);
+  return {uniforms,scene,target,
     // `cast` puts what may throw a shadow into the scene.
     update(at,cast){
       if(sun.y<.03){centre.w=0;return false;}
@@ -91,6 +99,10 @@ export function createSunMap(sun,renderer){
       renderer.setRenderTarget(prior);
       return true;
     },
-    dispose(){target.dispose();depth.dispose();}};
+    dispose(){
+      renderer.domElement?.removeEventListener('webglcontextlost',forget);
+      renderer.domElement?.removeEventListener('webglcontextrestored',clear);
+      forget();
+    }};
 }
 const scratch=new THREE.Vector3();

@@ -465,8 +465,6 @@ export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,tr
   const shapes=[];
   shared.impostors=await createImpostors(renderer,trees,form=>shapes[form]??=buildTree(trees[form],1),{foliar,bark},
     ()=>new Promise(resolve=>setTimeout(resolve,0)));
-  for(const shape of shapes)shape.dispose();
-  canvas.addEventListener('webglcontextrestored',shared.impostors.restore);
   if(initial?.planetFaces)shared.planetMap=restorePlanetMap(initial.planetFaces);
   return assemble(canvas,origin,shared,initial,true,solar);
 }
@@ -771,7 +769,6 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     close:state=>size.y*camera.projectionMatrix.elements[5]*.9/(3.56-.55*state.swim-.28*state.dive)>160});
   canvas.addEventListener('webglcontextlost',forgetGpu);
   canvas.addEventListener('webglcontextrestored',invalidate);
-  canvas.addEventListener('webglcontextrestored',sunMap.clear);
   if(trackSet.owners++===0){
     canvas.addEventListener('webglcontextrestored',tracks.restore);
     canvas.addEventListener('webglcontextrestored',flow.restore);
@@ -1501,7 +1498,6 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   }
   function release(){
     if(--shared.refs===0){
-      canvas.removeEventListener('webglcontextrestored',shared.impostors.restore);
       shared.impostors.dispose();
       forgetSharedGpu();
       renderer.dispose();
@@ -1571,7 +1567,6 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     disposed=true;
     preparation?.stop();
     canvas.removeEventListener('webglcontextrestored',invalidate);
-    canvas.removeEventListener('webglcontextrestored',sunMap.clear);
     if(--trackSet.owners===0){
       canvas.removeEventListener('webglcontextrestored',tracks.restore);
       canvas.removeEventListener('webglcontextrestored',flow.restore);
