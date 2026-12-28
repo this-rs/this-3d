@@ -36,7 +36,7 @@ impl Weave {
     }
 }
 
-/// Something worn, ready to be drawn. (`mesh.colours`: when it has no pictures, the colour of each point and, whole, its weave, then how much it sees of the outside.)
+/// Something worn, ready to be drawn. (When it has no pictures: `mesh.colours`, the colour of each point and how much it sees of the outside; `mesh.kinds`, its weave.)
 #[derive(Clone)]
 pub struct Worn {
     pub name: &'static str,

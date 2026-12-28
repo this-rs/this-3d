@@ -70,6 +70,11 @@ The file is a glTF 2.0 binary: a skin (three joints for a head alone, `"body": f
 white, its iris and its pupil. What only an engine that knows it shows is under `extras.this`: the points from which hair grows (`mode` 0, one index so that a plain reader
 draws a single dot of each set), and, under `extras.this.oeil`, the colour of the iris and the attribute (`_SEEN`) that says what each point of an eye sees.
 
+A mouth is of four matters (its lining, its gums, its tongue, its teeth: `mouth::Matter`), and shoes of several weaves (`fabric::Weave`). What each point is made of is
+an attribute of its own, `_KIND`, a whole number: its colour stays a colour, from 0 to 1, whose opacity says how much the point sees of the outside. No triangle is of two
+matters (where two meet, the points on the line are told once for each), so whoever reads `_KIND` between three corners finds what they all say, never a third matter
+half-way from one to another.
+
 `gpu::SURFACE` and `gpu::LIGHT` are the functions that make it look alive — the plates and pores of a skin from very near, a cornea that bends the gaze before it meets the iris,
 papillae, enamel, how flesh, wet balls and hairs answer to a light — and `gpu::MOVE` the compute program that moves the skin and its hair. They belong to no engine: every name
 begins with `living_`, and they ask for one function, that reads a noise. With `default-features = false` the crate is those three texts and nothing else.

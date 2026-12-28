@@ -5,6 +5,7 @@ use this_3d_people::{
     genes::Genes,
     glb,
     model::Model,
+    mouth::Matter,
     person::{Finish, Mesh, Person, make},
     speech,
 };
@@ -94,7 +95,7 @@ fn lids_close_on_the_ball_and_never_go_through_it() {
 fn a_mouth_is_shut_at_rest_and_opens_on_its_teeth() {
     let p = someone(5, -1.0);
     let teeth: Vec<usize> = (0..p.mouth.places.len())
-        .filter(|i| p.mouth.colours[*i][3] >= 3.0)
+        .filter(|i| p.mouth.kinds[*i] == Matter::Tooth as u8)
         .collect();
     assert!(teeth.len() > 5000);
     let seen = |what: &[(&str, f32)]| {
@@ -138,12 +139,12 @@ fn whatever_it_says_a_tongue_stays_behind_the_teeth() {
     use speech::Sound::*;
     let p = someone(9, 1.0);
     let tongue: Vec<usize> = (0..p.mouth.places.len())
-        .filter(|i| (2.0..3.0).contains(&p.mouth.colours[*i][3]))
+        .filter(|i| p.mouth.kinds[*i] == Matter::Tongue as u8)
         .collect();
     // (The front teeth: the furthest out.)
     let front = |v: &[Vec3]| {
         (0..v.len())
-            .filter(|i| p.mouth.colours[*i][3] >= 3.0 && v[*i].y < v[tongue[0]].y + 0.03)
+            .filter(|i| p.mouth.kinds[*i] == Matter::Tooth as u8 && v[*i].y < v[tongue[0]].y + 0.03)
             .map(|i| v[i].z)
             .fold(f32::MIN, f32::max)
     };
@@ -365,4 +366,87 @@ fn any_reader_sees_coloured_hair_and_eyes_with_their_whites() {
             "the colour of an eye is in its points, once"
         );
     }
+}
+
+/// What a point is made of is a number of its own (`_KIND`), never a part of its colour: a reader that knows only glTF is given colours from 0 to 1, and
+/// no triangle is of two matters, so that nobody finds a third one half-way between them. With a body, its clothes and its shoes.
+#[test]
+fn a_matter_is_told_beside_the_colour_and_no_triangle_is_of_two() {
+    let p = make(
+        &Genes::drawn(11, 1.0, 35.0, 0.3)
+            .settled(Model::shipped(), &[])
+            .unwrap(),
+        &this_3d_people::attire::Attire::drawn(11),
+        Finish {
+            body: true,
+            ..SMALL
+        },
+    );
+    assert_eq!(p.mouth.kinds.len(), p.mouth.places.len());
+    let file = glb::write(&p, &[]).unwrap();
+    let long = u32::from_le_bytes(file[12..16].try_into().unwrap()) as usize;
+    let doc: serde_json::Value = serde_json::from_slice(&file[20..20 + long]).unwrap();
+    let bin = &file[28 + long..];
+    // (Numbers as they are written: floats, or whole ones of one, two or four bytes.)
+    let read = |i: &serde_json::Value| -> (Vec<f32>, u64) {
+        let a = &doc["accessors"][i.as_u64().unwrap() as usize];
+        let from = doc["bufferViews"][a["bufferView"].as_u64().unwrap() as usize]["byteOffset"]
+            .as_u64()
+            .unwrap() as usize;
+        let wide = match a["type"].as_str().unwrap() {
+            "SCALAR" => 1,
+            "VEC4" => 4,
+            other => panic!("{other}"),
+        };
+        let kind = a["componentType"].as_u64().unwrap();
+        let many = a["count"].as_u64().unwrap() as usize * wide;
+        let at = |k: usize, size: usize| &bin[from + size * k..from + size * (k + 1)];
+        let numbers = (0..many)
+            .map(|k| match kind {
+                5126 => f32::from_le_bytes(at(k, 4).try_into().unwrap()),
+                5125 => u32::from_le_bytes(at(k, 4).try_into().unwrap()) as f32,
+                5123 => f32::from(u16::from_le_bytes(at(k, 2).try_into().unwrap())),
+                5121 => f32::from(at(k, 1)[0]),
+                other => panic!("{other}"),
+            })
+            .collect();
+        (numbers, kind)
+    };
+    let mut told = Vec::new();
+    for mesh in doc["meshes"].as_array().unwrap() {
+        for q in mesh["primitives"].as_array().unwrap() {
+            let name = doc["materials"][q["material"].as_u64().unwrap() as usize]["name"]
+                .as_str()
+                .unwrap();
+            let own = &q["attributes"];
+            if let Some(c) = own.get("COLOR_0") {
+                let (colours, kind) = read(c);
+                // (Whole numbers are shares of their greatest: only floats can be out of what a colour is.)
+                assert!(
+                    kind != 5126 || colours.iter().all(|x| (0.0..=1.0).contains(x)),
+                    "{name}: a colour that is no colour to a reader of glTF"
+                );
+            }
+            let Some(k) = own.get("_KIND") else { continue };
+            let (kinds, corners) = (read(k).0, read(&q["indices"]).0);
+            let mixed = corners
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .filter(|t| {
+                    let of = t.map(|i| kinds[i as usize]);
+                    of[0] != of[1] || of[1] != of[2]
+                })
+                .count();
+            assert_eq!(mixed, 0, "{name}: triangles of two matters");
+            let mut all: Vec<u8> = kinds.iter().map(|k| *k as u8).collect();
+            all.sort_unstable();
+            all.dedup();
+            told.push((name.to_owned(), all));
+        }
+    }
+    // A mouth is of its four matters; shoes of leather, of cord, and of the rubber of their soles.
+    assert_eq!(told.len(), 2, "{told:?}");
+    assert_eq!(told[0], ("mouth".to_owned(), vec![0, 1, 2, 3]));
+    assert_eq!(told[1].1, vec![4, 5, 6], "{}", told[1].0);
 }

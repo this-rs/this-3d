@@ -28,10 +28,71 @@ pub struct Mesh {
     pub places: Vec<Vec3>,
     pub normals: Vec<Vec3>,
     pub uv: Vec<Vec2>,
+    /// The colour of each point, as a colour is: its red, its green and its blue, then how much it sees of the outside, all from 0 to 1.
     pub colours: Vec<[f32; 4]>,
+    /// What each point is made of, where a mesh is of several matters (`mouth::Matter`, `fabric::Weave`). Empty: of one. A whole number of its
+    /// own, that no colour carries: between two points, half-way from one matter to another is a third one.
+    pub kinds: Vec<u8>,
     pub indices: Vec<u32>,
     pub shapes: Vec<Moved>,
     pub follows: Vec<[f32; 3]>,
+}
+impl Mesh {
+    /// Afterwards no triangle is of two matters: each is of the least of those of its corners (in a mouth a point is of the greatest of what
+    /// touches it, so that is what the triangle is), and the corners that are of another are told again for it, as they are but for their
+    /// matter. Says, for each point added, the one it was told from, for whoever keeps something else by point.
+    pub fn apart(&mut self) -> Vec<u32> {
+        if self.kinds.is_empty() {
+            return Vec::new();
+        }
+        assert_eq!(
+            self.kinds.len(),
+            self.places.len(),
+            "a matter for each point"
+        );
+        let first = self.places.len();
+        let mut told: Vec<(u32, u8)> = Vec::new();
+        let mut again: HashMap<(u32, u8), u32> = HashMap::new();
+        for t in self.indices.as_chunks_mut::<3>().0 {
+            let least = t
+                .iter()
+                .map(|i| self.kinds[*i as usize])
+                .min()
+                .unwrap_or_default();
+            for i in t.iter_mut() {
+                if self.kinds[*i as usize] != least {
+                    let old = *i;
+                    *i = *again.entry((old, least)).or_insert_with(|| {
+                        told.push((old, least));
+                        (first + told.len() - 1) as u32
+                    });
+                }
+            }
+        }
+        for (old, kind) in &told {
+            let old = *old as usize;
+            self.places.push(self.places[old]);
+            self.normals.push(self.normals[old]);
+            self.uv.push(self.uv[old]);
+            self.colours.push(self.colours[old]);
+            self.kinds.push(*kind);
+            if let Some(f) = self.follows.get(old).copied() {
+                self.follows.push(f);
+            }
+        }
+        // (What an expression adds to a point it adds to those told from it. They come after all others, in their order: the ranks stay in theirs.)
+        for s in &mut self.shapes {
+            let at: HashMap<u32, usize> = s.at.iter().enumerate().map(|(k, i)| (*i, k)).collect();
+            for (k, (old, _)) in told.iter().enumerate() {
+                if let Some(of) = at.get(old).copied() {
+                    s.at.push((first + k) as u32);
+                    s.places.push(s.places[of]);
+                    s.normals.push(s.normals[of]);
+                }
+            }
+        }
+        told.into_iter().map(|(old, _)| old).collect()
+    }
 }
 /// What an expression, done fully, adds to a mesh: to these vertices, so much to their place and to their normal.
 #[derive(Debug, Clone, Default)]
@@ -729,14 +790,10 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
                     }
                 }
             };
-            [
-                c.x,
-                c.y,
-                c.z,
-                kinds[i] as u8 as f32 + 0.02 + 0.95 * shows[i].clamp(0.0, 1.0),
-            ]
+            [c.x, c.y, c.z, shows[i].clamp(0.0, 1.0)]
         })
         .collect();
+    inner.kinds = who.iter().map(|a| kinds[*a as usize] as u8).collect();
     // In the corner of each eye, by the nose: a small pink mound, wet, that the lids close around.
     for (e, side) in [(0usize, 1.0f32), (1, -1.0)] {
         let c = centres[e];
@@ -767,7 +824,8 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
                     .normals
                     .push((d / Vec3::new(0.0024, 0.0019, 0.0021)).normalize());
                 inner.uv.push(Vec2::new(0.7 + 0.02 * d.x, 0.2 + 0.02 * d.y));
-                inner.colours.push([0.47, 0.215, 0.18, 0.02 + 0.95 * 0.8]);
+                inner.colours.push([0.47, 0.215, 0.18, 0.8]);
+                inner.kinds.push(Matter::Lining as u8);
             }
         }
         for j in 0..RINGS {
@@ -779,6 +837,8 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
             }
         }
     }
+    // (Where gum meets lining, or tongue, a triangle is of one of them.)
+    inner.apart();
     let [left, right] = balls;
     // (Its joints are where this head and this neck are: off the neutral ones by as much as the skin around them.)
     let joints = std::array::from_fn(|k| {

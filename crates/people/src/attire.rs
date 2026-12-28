@@ -566,32 +566,33 @@ fn shod(h: &Shoes, wears: &Attire, all: &Tree, reach: f32) -> Worn {
         .zip(&h.parts)
         .zip(&seen)
         .map(|((p, part), v)| {
-            let (c, w) = colour(*part);
+            let c = colour(*part).0;
             let dirt =
                 0.30 * lisse(0.022, 0.0, p.y - floor) + 0.10 * lisse(0.05, 0.02, p.y - floor);
             let c = c.lerp(
                 Vec3::new(0.16, 0.135, 0.105),
                 dirt * (0.7 + 0.5 * crate::noise::cloud(*p, 0.012, 3)),
             );
-            [
-                c.x,
-                c.y,
-                c.z,
-                w as u8 as f32 + 0.02 + 0.95 * v.clamp(0.0, 1.0),
-            ]
+            [c.x, c.y, c.z, v.clamp(0.0, 1.0)]
         })
         .collect();
+    let mut mesh = Mesh {
+        places: h.places.clone(),
+        normals: h.normals.clone(),
+        uv: h.uv.clone(),
+        colours,
+        kinds: h.parts.iter().map(|part| colour(*part).1 as u8).collect(),
+        indices: h.triangles.iter().flatten().copied().collect(),
+        ..Mesh::default()
+    };
+    // (Between the trim and the lining, between an upper and its sole, a triangle is of one of them.)
+    let mut follows = h.follows.clone();
+    let told = mesh.apart();
+    follows.extend(told.iter().map(|i| h.follows[*i as usize]));
     Worn {
         name: SHOES[wears.shoes.0].0,
-        mesh: Mesh {
-            places: h.places.clone(),
-            normals: h.normals.clone(),
-            uv: h.uv.clone(),
-            colours,
-            indices: h.triangles.iter().flatten().copied().collect(),
-            ..Mesh::default()
-        },
-        follows: h.follows.clone(),
+        mesh,
+        follows,
         maps: None,
         weave: Weave::Leather,
     }
