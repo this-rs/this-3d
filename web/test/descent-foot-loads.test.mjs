@@ -95,3 +95,61 @@ test('the supported weight includes retained water and excludes buoyancy and rai
   equal(loads.length,1);
   ok(Math.abs(loads[0].force-75*9.81*.45)<1e-7);
 });
+
+test('a traverse opens the downhill arm and loads the bed normal, independently of heading',t=>{
+  for(const grade of [-.72,.72]){
+    const {avatar,simulate,loads}=setup(t,{groundAt:x=>1+grade*x});
+    for(const heading of [0,.8,Math.PI/2]){
+      loads.length=0;
+      simulate({heading,elapsed:heading,z:heading*4});
+      equal(loads.length,2);
+      const normal=73*9.81/Math.hypot(1,grade);
+      for(const sample of loads)ok(Math.abs(sample.force-normal/2)<1e-7);
+      if(!heading){
+        const [left,right]=avatar.points;
+        ok(grade>0?-left.x>right.x+.1:right.x>-left.x+.1);
+      }
+    }
+  }
+});
+
+test('the loaded knee yields and the elbow bends without moving the bearing point',t=>{
+  const {avatar}=setup(t);
+  function run(support){
+    avatar.reset();
+    for(let i=0;i<=7;i++){
+      const speed=4.6,elapsed=i/60,distance=speed*elapsed;
+      avatar.update({x:0,z:-distance,yaw:0,base:1,speed,elapsed,distance,swim:0,grounded:true,support});
+    }
+    const {heel,ball}=avatar.soles[1];
+    ok(Math.abs(heel.y-1)<1e-7&&Math.abs(ball.y-1)<1e-7);
+    return {hip:avatar.points[8].y,hand:avatar.points[0].z,x:heel.x,z:heel.z};
+  }
+  const full=run(1),light=run(.25);
+  ok(light.hip-full.hip>.008&&light.hip-full.hip<.02);
+  ok(light.hand-full.hand>.02);
+  ok(Math.hypot(light.x-full.x,light.z-full.z)<1e-7);
+});
+
+test('before push-off, buoyancy and roll cannot dislodge a loaded sole or drag its print',t=>{
+  const {avatar,footLoads,loads}=setup(t,{groundAt:()=>-1.19});
+  const bearings=new Map();
+  for(let i=0;i<120;i++){
+    const elapsed=i/60,distance=.9*elapsed;
+    const pose={x:0,z:-distance,yaw:0,speed:.9,elapsed,distance,depth:1.19,base:-1.19,
+      grounded:true,swimming:false,support:.3,swim:.45,pitch:.07,roll:.05,wetsuit:true};
+    avatar.update(pose);
+    footLoads.update(pose,avatar.soles);
+    for(const sole of avatar.soles){
+      if(sole.progress>=1){bearings.delete(sole.side);continue;}
+      ok(sole.fixed);
+      ok(Math.abs(Math.min(sole.heel.y,sole.ball.y)-pose.base)<1e-7);
+      const last=bearings.get(sole.side);
+      if(last)ok(Math.hypot(sole.printX-last.x,sole.printZ-last.z)<1e-7);
+      bearings.set(sole.side,{x:sole.printX,z:sole.printZ});
+    }
+  }
+  const complete=Array.from(Map.groupBy(loads,e=>e.step).values()).filter(group=>group.length===3);
+  ok(complete.length>=3);
+  for(const [heel,,toe] of complete)ok(Math.hypot(heel.x-toe.x,heel.z-toe.z)<1e-7);
+});

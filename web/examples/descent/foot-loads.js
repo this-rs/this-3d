@@ -12,6 +12,13 @@ function reaction({progress:u,stance,run}){
   return ((1-run)*walk/area+run*.5*Math.PI*Math.sin(Math.PI*u))/(2*stance);
 }
 
+// Share the pressure pulse with the knees. Compression sees the normal
+// component of weight, before heel lift, in the ankle's pitch/bank frame.
+export function normalLoad(sole,standingFeet=0){
+  const normal=Math.cos(sole.slope)*Math.cos(sole.bank);
+  return normal*(standingFeet?1/standingFeet:reaction(sole));
+}
+
 // Emit a pressure sample per heel, full sole and push-off, rather than a
 // new print per frame. force is peak normal load in N; impulse is N·s.
 // The world-space sole axis is (sin(yaw),cos(yaw)); +1 is the right foot.
@@ -72,7 +79,7 @@ export function createFootLoads({groundAt,onLoad,refresh,mass=73}){
         f.stage=stage;
         f.wetsuit=wetsuit;
       }else if(standing)continue;
-      const force=weight*(standing?1/planted:reaction(sole));
+      const force=weight*normalLoad(sole,standing?planted:0);
       if(!(force>0))continue;
       const load=f.load??={side,step:f.step,wetsuit,standing,force:0,impulse:0,dt:0,roll:0};
       if(force>load.force){

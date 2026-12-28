@@ -2,6 +2,7 @@ import * as T from 'three';
 import {daylightGLSL} from '../../src/daylight.js';
 import {causticLight} from './caustics.js';
 import {createHands,handMotion} from './hands.js';
+import {normalLoad} from './foot-loads.js';
 import {athlete,athleteSurface,faceMotion} from './athlete.js';
 import {tailor} from './hiker.js';
 import {lakeSurface,lakeOptics} from './wake-surface.js';
@@ -871,11 +872,24 @@ export function createAvatar({sun,light,height,wardrobe}){
   // crawl from snapping a forearm through an almost opposite direction.
   // Remember directions BEFORE solver pitch and roll, in the body frame.
   const axes=Array.from({length:6},()=>new T.Vector3());
+  // Distal pressure is measured in world space. Filter it there so a
+  // turn cannot rotate the previous impulse along with the swimmer.
+  const pressure=Array.from({length:4},()=>new T.Vector3());
+  const yielding=new T.Vector3(),untilt=new T.Quaternion();
+  function localLoad(member,sn,cs,tilted){
+    const {x,y,z}=pressure[member];
+    yielding.set(cs*x-sn*z,y,sn*x+cs*z);
+    if(tilted)yielding.applyQuaternion(untilt);
+    return yielding;
+  }
   const turnAxis=new T.Quaternion(),bendPalm=new T.Quaternion(),chestInverse=new T.Quaternion();
   function aim(id,x,y,point,dx,dy,dz,dt,pronation=0){
     const index=id<9?id-6:id-9,axis=axes[index];
     dir.set(dx,dy,dz).normalize();
     const palm=y===wrist;
+    // The wrist gives first, the forearm next. Keep the final wrist
+    // constraint and velocity bounds independent of water pressure.
+    if(yielding.lengthSq()>0)dir.addScaledVector(yielding,palm?1:y===elbow?.65:.23).normalize();
     if(dt>=0){
       // Short arc blend. At normal walking speeds the arm follows the
       // target directly, with more lag towards the end of the chain.
@@ -922,7 +936,7 @@ export function createAvatar({sun,light,height,wardrobe}){
   // Express gravity in the frame preceding the solver's pitch and roll.
   // Change only the elevation of the free segment: the upper arm still
   // leads, and neither bone can stretch to reach a high target.
-  const up=new T.Vector3(),blade=new T.Vector3();
+  const up=new T.Vector3(),blade=new T.Vector3(),ankleTarget=new T.Vector3();
   function clearWater(i,s,anchor,span,floor,amount){
     if(!amount)return;
     const axis=dir.set(s*armMotion[i],armMotion[i+1],armMotion[i+2]).normalize();
@@ -934,6 +948,19 @@ export function createAvatar({sun,light,height,wardrobe}){
     armMotion[i]=s*axis.x;
     armMotion[i+1]=axis.y;
     armMotion[i+2]=axis.z;
+  }
+  // Both links are 425 mm. The target is an ankle in the untilted
+  // skeleton, whether set by a planted sole or a blocked kick.
+  function placeLeg(id,lx,target,thigh=0,shin=0,thighRoll=0,shinRoll=0,blend=0){
+    p.set(lx,hip,0).applyMatrix4(joints[0]);
+    const dz=target.z-p.z,dy=p.y-target.y;
+    const open=Math.asin(clamp((target.x-p.x)/(hip-heel),-1,1));
+    const span=(hip-heel)*Math.cos(open);
+    const bend=Math.acos(clamp(Math.hypot(dy,dz)/span,0,1)),a=-Math.atan2(dz,dy);
+    turn(id,lx,hip,p,mix(a-bend,thigh,blend),0,mix(open,thighRoll,blend));
+    q.set(lx,knee,0).applyMatrix4(joints[id]);
+    turn(id+1,lx,knee,q,mix(a+bend,shin,blend),0,mix(open,shinRoll,blend));
+    p.set(lx,heel,0).applyMatrix4(joints[id+1]);
   }
   // Angular impulse around the joint supporting the struck segment.
   // Keep the response in world axes when the player turns. The pelvis
@@ -997,8 +1024,8 @@ export function createAvatar({sun,light,height,wardrobe}){
     settling=false;
     for(const sole of soles)sole.fixed=sole.swinging=false;
   }
-  function update({x,z,yaw,elapsed,distance,speed,swim,base,dive:targetDive=0,pitch=0,roll=0,wetsuit=false,velocity=0,close=false,
-    depth=0,thrust=0,support=1-swim,emerge:surfacing=0},surfaceAt){
+  function update({x,z,yaw,elapsed,distance,speed,swim:immersion,base,dive:targetDive=0,pitch=0,roll=0,wetsuit=false,velocity=0,close=false,
+    depth=0,thrust=0,support=1-immersion,emerge:surfacing=0,grounded},surfaceAt,reactions){
     const model=(close?2:0)+(wetsuit?1:0);
     mesh.geometry=outfits[model]??=outfit(wetsuit,close);
     mesh.rotation.y=yaw+Math.PI;
@@ -1007,6 +1034,22 @@ export function createAvatar({sun,light,height,wardrobe}){
     // Let the shoulders and hands settle into place at starts and stops.
     const dt=elapsed-lastTime;
     const continuous=dt>=0&&dt<.5&&distance>=previous;
+    // Buoyancy starts well before push-off. Keep the wading gait and
+    // the same world-space foot locks as the pressure recorder until
+    // the walker reaches swimming depth. Use the actual gap to release
+    // the kick gradually when a wave floats the walker off the bed.
+    const gap=!grounded&&depth<1.56&&depth>0&&immersion>0?base-height(x,z):0;
+    const pushOff=Math.max(smooth(depth,1.3,1.56),smooth(gap,0,.24));
+    const swim=depth>0?immersion*pushOff:immersion;
+    const response=continuous?1-Math.exp(-dt*12):1;
+    for(const force of pressure)force.multiplyScalar(1-response);
+    if(reactions&&continuous)for(const {member,fx,fy,fz} of reactions){
+      if(member===undefined)continue;
+      // Stations report force ON the water. Limit compliance even when
+      // a fast hand slaps the surface or a foot hits a steep wave.
+      dir.set(-fx,-fy,-fz).multiplyScalar(member<2?.004:.0025).clampLength(0,.17);
+      pressure[member].addScaledVector(dir,response);
+    }
     // At low refresh rates the interpolated controller speed can still
     // be positive for twelve physics ticks after travel has stopped.
     const gaitSpeed=continuous&&dt>1e-8&&swim===0?(distance-previous)/dt:speed;
@@ -1154,7 +1197,7 @@ export function createAvatar({sun,light,height,wardrobe}){
     // the ground. The first pivot is the heel, the last is the ball.
     const legReach=.848-.006*steep;
     const pad=wetsuit?.0048:0;
-    let lower=0;
+    let lower=0,loading=0;
     for(const sole of soles){
       const s=-sole.side,lx=.094*s;
       const t=(phase+(s<0?.5:0))%1;
@@ -1300,6 +1343,11 @@ export function createAvatar({sun,light,height,wardrobe}){
       sole.z=sole.travel+rollZ*Math.cos(yawFoot)+across*Math.sin(yawFoot);
       sole.y=rear-base+rollY+clearance;
       sole.angle=ankle;sole.yaw=yawFoot;
+      // Compress on the same stance pulse as the footprint. Let it
+      // decay through toe-off and the short flight phase of a run.
+      const load=fixed&&!stopped&&sole.progress<1?normalLoad(sole)*step*support:0;
+      sole.load=continuous?mix(sole.load,load,1-Math.exp(-dt*23)):load;
+      loading+=sole.load;
       if(swim===0){
         // The chord joining liftoff to landing can cut through a crest.
         // Clear it with the moving toe and heel, not just the ankle.
@@ -1321,6 +1369,7 @@ export function createAvatar({sun,light,height,wardrobe}){
     }
     // A downward step or a deep impression needs the whole pelvis
     // to yield. Leave a small knee bend instead of stretching a bone.
+    lower-=.006*loading;
     if(lower<0)for(const id of vertebrae)joints[id].elements[13]+=lower;
     chestInverse.copy(rotation).invert();
     p.set(0,1.489,.021).applyMatrix4(joints[1]);
@@ -1329,6 +1378,7 @@ export function createAvatar({sun,light,height,wardrobe}){
     const tilted=swim&&(roll||pitch);
     if(tilted){
       orient.makeRotationFromEuler(euler.set(-swim*pitch,0,swim*roll));
+      untilt.setFromRotationMatrix(orient).invert();
       orient.setPosition(offset.copy(pivot).applyMatrix4(orient).negate().add(pivot));
       const m=orient.elements;
       up.set(m[1],m[5],m[9]);
@@ -1379,14 +1429,14 @@ export function createAvatar({sun,light,height,wardrobe}){
       const stroke=mix(armMotion[i],under[i],dive);
       return mix(mix(walk,mix(tread,stroke,glide),swim),balance,brace);
     }
+    function obstruction(bone,lx,along){
+      q.set(lx,pad,along).applyMatrix4(joints[bone]);
+      if(tilted)q.applyMatrix4(orient);
+      return height(x+cs*q.x+sn*q.z,z+cs*q.z-sn*q.x)-base-q.y;
+    }
     for(const s of sides){
       const id=s<0?3:9,lx=.094*s,ax=arm*s;
       const sole=soles[s<0?0:1];
-      p.set(lx,hip,0).applyMatrix4(joints[0]);
-      const dz=sole.z-p.z,dy=p.y-sole.y;
-      const open=Math.asin(clamp((sole.x-p.x)/(hip-heel),-1,1));
-      const span=(hip-heel)*Math.cos(open);
-      const bend=Math.acos(clamp(Math.hypot(dy,dz)/span,0,1)),a=-Math.atan2(dz,dy);
       const sweep=scull+(s<0?Math.PI:0);
       const angle=kickPhase+.046*s;
       const kick=s*Math.sin(angle);
@@ -1403,20 +1453,38 @@ export function createAvatar({sun,light,height,wardrobe}){
         +.025*undulation*Math.cos(divePhase-3.12)+.07*emerge,glide);
       const fan=.22+.095*Math.cos(sweep),float=swim*(1-support);
       const trail=.044*crawl*Math.sin(stroke-.62)+.038*ribs;
-      turn(id,lx,hip,p,mix(a-bend,thigh,float),0,mix(open,s*mix(fan,.032,glide)+trail,float));
-      q.set(lx,knee,0).applyMatrix4(joints[id]);
-      turn(id+1,lx,knee,q,mix(a+bend,shin,float),0,mix(open,s*mix(.15,.009,glide)+.56*trail,float));
-      p.set(lx,heel,0).applyMatrix4(joints[id+1]);
+      placeLeg(id,lx,sole,thigh,shin,s*mix(fan,.032,glide)+trail,s*mix(.15,.009,glide)+.56*trail,float);
       const ankle=sole.angle,yawFoot=sole.yaw;
-      turn(id+2,lx,heel,p,mix(ankle,shin+.82+.33*glide+.117*s*Math.sin(angle-.91),float),
+      const trailAngle=shin+.82+.33*glide+.117*s*Math.sin(angle-.91);
+      const fin=localLoad(s>0?2:3,sn,cs,tilted);
+      // Resolve pressure along the tangent of the toe's arc. A planted
+      // ankle still obeys the bed normal, even in a strong current.
+      const give=-fin.y*Math.cos(trailAngle)-fin.z*Math.sin(trailAngle);
+      turn(id+2,lx,heel,p,mix(ankle,trailAngle+give,float),
         yawFoot+.092*s*crawl*(1-kneeLag),sole.bank*(1-float)+.094*s*crawl*Math.sin(angle-1.42));
+      // The arc between walking and kicking can cut into a submerged
+      // bank even if both poses clear it. Test the final rolled foot,
+      // then flex the knee, keeping both bone lengths and ankle angle.
+      if(swim>0&&swim<1){
+        const padX=lx+s*(wetsuit?0:.008);
+        const lift=Math.max(obstruction(id+2,padX,0),obstruction(id+2,padX,soleLength));
+        if(lift>0&&Number.isFinite(lift)){
+          ankleTarget.copy(p).addScaledVector(up,lift);
+          placeLeg(id,lx,ankleTarget);
+          rotation.setFromRotationMatrix(joints[id+2]);
+          connect(id+2,lx,heel,p);
+        }
+      }
       // Contralateral arm swing becomes a high-elbow front crawl.
       // Directions, rather than wrapped angles, allow a smooth entry
       // and exit midway through a full revolution of the shoulder.
+      // Open the downhill arm for balance on a traverse. On a descent
+      // both forearms come forward to check a stumble.
+      const reachOut=steep*(.15-.22*s*crossGrade)+.15*descent;
       const swing=s*Math.cos(cycle-.15)*move*(.46+.37*run)+.059+(.068+.118*run)*move
-        +(.09*s+.096+.032*breath)*rest;
+        +(.09*s+.096+.032*breath)*rest-.16*descent;
       const flex=swing-.24-.32*move-.82*run-(.24+.12*s)*rest
-        +s*move*(.18+.042*run)*Math.cos(cycle-.58);
+        +s*move*(.18+.042*run)*Math.cos(cycle-.58)-.23*Math.abs(climb)-.055*sole.load;
       const armPhase=travel/2.39+(s<0?.505:0),progress=armPhase-Math.floor(armPhase);
       // Hold the far hand out while the head turns, then drive past
       // the planted palm. The retiming vanishes at both ends of the
@@ -1448,12 +1516,13 @@ export function createAvatar({sun,light,height,wardrobe}){
       // Scull on the spot, then transition to an alternating overarm
       // recovery or a simultaneous underwater pull as depth increases.
       const press=Math.sin(paddle);
+      const palm=localLoad(s>0?0:1,sn,cs,tilted);
       if(wetsuit){
         const recovery=mix(smooth(armMotion[1],.01,.71),smooth(-under[2],.22,.93),dive);
         const swingCurl=.62+.24*run+.095*Math.sin(phase*tau+s*1.52);
         const spread=mix(.52+.23*wade,.19+.41*recovery+.096*catchWater*crawl,swim);
         const cup=mix(swingCurl-.35*wade,.105+.36*recovery+.084*catchWater*crawl+.068*press,swim);
-        fingers.pose(s,cup,spread);
+        fingers.pose(s,cup+.7*palm.length(),spread);
       }
       // Rotate the forearm and palm together: thumb inward and palm
       // down at extension, then the palm faces aft on the catch.
@@ -1471,13 +1540,13 @@ export function createAvatar({sun,light,height,wardrobe}){
       const sweepHigh=smooth(at,.613,.68)*(1-smooth(at,.765,.832));
       const recoverElbow=smooth(at,.502,.661)*(1-smooth(at,.75,.969));
       clearWater(0,s,level+up.dot(p),shoulder-elbow,.235+.027*sweepHigh,recoverElbow*crawl);
-      aim(id+3,ax,shoulder,p,s*armAxis(0,.16+.017*breath+.05*rest*s,.71+.09*Math.cos(paddle),.62),
+      aim(id+3,ax,shoulder,p,s*armAxis(0,.16+.017*breath+.05*rest*s+reachOut,.71+.09*Math.cos(paddle),.62),
         armAxis(1,-Math.cos(swing),-.53+.095*press,-.71+.1*press),
         armAxis(2,-Math.sin(swing),.34+.23*press,.16-.24*s*wave*move),armStep,swim);
       q.set(ax,elbow,0).applyMatrix4(joints[id+3]);
       const recoverWrist=smooth(at,.60,.675)*(1-smooth(at,.789,.906));
       clearWater(3,s,level+up.dot(q),elbow-wrist,.156+.041*sweepHigh+.006*lay,recoverWrist*crawl);
-      aim(id+4,ax,elbow,q,s*armAxis(3,-.025-.067*rest*s-.098*move*(1-s*wave),-.08+.53*Math.cos(paddle),.25+.24*Math.cos(paddle)),
+      aim(id+4,ax,elbow,q,s*armAxis(3,-.025-.067*rest*s-.098*move*(1-s*wave)+.72*reachOut,-.08+.53*Math.cos(paddle),.25+.24*Math.cos(paddle)),
         armAxis(4,-Math.cos(flex),-.09+.21*press,-.39+.18*press),
         armAxis(5,-Math.sin(flex),.81,.85),armStep,.62*pronation);
       p.set(ax,wrist,0).applyMatrix4(joints[id+4]);

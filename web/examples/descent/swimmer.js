@@ -20,7 +20,9 @@ export function createSwimmer({groundAt,avatar,wake,lake=createLake(wake),shore,
     lake.time=time;
     const solved=body.update({carried:runoff.carried,elapsed,floor,speed,distance,dive,yaw:heading,loads,...lake.sample(x,z)});
     state={x,z,yaw:heading,thrust:dive,elapsed,distance,speed,wetsuit,close:close(solved),...solved};
-    avatar.update(state,lake.height);
+    // Let joints yield to the previous tick's pressure before the next
+    // sample overwrites the station buffer. The body already took the impulse.
+    avatar.update(state,lake.height,state.wet&&loads?rig.reactions:undefined);
     if(track)footLoads.update(state,avatar.soles,runoff.carried);
     const points=avatar.points;
     loads=state.wet?rig.sample({...state,points},lake.sample):undefined;

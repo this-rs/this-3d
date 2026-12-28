@@ -65,3 +65,8 @@ test('the first-person trail and the deep-water dive have distinct framing',()=>
   const deep=sceneStart('#plongee');
   deepEqual([deep.z,deep.third,deep.wetsuit,deep.detail],[-61,true,true,.36]);
 });
+
+test('portrait follows the swimmer at the bank with the entire cap inside the close framing',()=>{
+  const pose=sceneStart('#portrait');
+  deepEqual(pose,{x:0,z:-34,heading:0,yaw:2.68,pitch:.02,detail:1.75,third:true,wetsuit:true,progress:1});
+});

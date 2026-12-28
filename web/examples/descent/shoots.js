@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {boughModel,boughGLSL} from './bough.js';
 import {shootModels} from './foliage.js';
 
 // One set of geometry per growth habit, never a mesh per leaf. Limit
@@ -22,15 +23,22 @@ const vertexShader=/* glsl */`
   varying vec4 part;
   varying vec3 ray,base;
   varying float weight,open;
+  ${boughGLSL}
   void main(){
+    part=organ;
+    weight=foot.w;
+    open=pigment.w;
+    if(organ.x< -1.5){
+      vec3 wood=boughPoint();
+      ray=wood-cameraPosition;
+      gl_Position=projectionMatrix*viewMatrix*vec4(wood,1.);
+      return;
+    }
     vec3 n=cross(width.xyz,axis.xyz);
     n*=inversesqrt(max(dot(n,n),1e-14));
     vec3 side=width.xyz+n*width.w*(position.y-.5);
     vec3 p=foot.xyz+axis.xyz*position.y+side*position.x+n*axis.w*position.z;
-    part=organ;
-    weight=foot.w;
     base=pigment.rgb*(.81+.34*position.y);
-    open=pigment.w;
     ray=p-cameraPosition;
     gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
   }`;
@@ -78,20 +86,25 @@ const fragmentShader=/* glsl */`
     vec3 c=base*green*(.79+.16*n.y+open*(.17+.54*direct));
     float transmit=max(0.,-dotL)*(.26+back*back*1.04)*(broad?1.:.46);
     c+=vec3(.34,.52,.084)*open*blade*transmit*(.46+.54*young);
+    // New needles scatter pale green light across the whole tuft.
+    // Keep the older waxy needles blue-green even on the same stem.
+    float flush=part.x==0.?smoothstep(.70,.94,tissue):0.;
+    c+=flush*vec3(.159,.216,.038)*(.49+.51*open)*(.56+.58*direct+.66*transmit);
     c*=.64+.36*blade;
     vec3 h=eye+light;
     float spec=max(0.,dot(n,h)*inversesqrt(max(.0001,dot(h,h))));
     spec*=spec;spec*=spec;spec*=spec;spec*=spec;
     c+=vec3(.24,.27,.30)*open*spec*spec*direct*wax;
-    if(part.x<0.)c=vec3(.183,.118,.059)*(.56+.94*open*direct)*tissue;
+    if(part.x< -1.5)c=base;
+    else if(part.x<0.)c=vec3(.183,.118,.059)*(.56+.94*open*direct)*tissue;
     gl_FragColor=vec4(c,a);
   }`;
 
 // Score is squared distance to the shoot centre divided by its span.
 // Peripheral shoots lose priority smoothly. Fade before the budget cut so
 // crossing a boundary never drops a fully visible shoot.
-export function shootBatches(parent,sun){
-  const models=shootModels(),pool=[],active=[],limit={value:0};
+export function shootBatches(parent,sun,models=shootModels()){
+  const pool=[],active=[],limit={value:0};
   const material=new THREE.ShaderMaterial({vertexShader,fragmentShader,side:THREE.DoubleSide,
     uniforms:{light:{value:sun}},alphaToCoverage:true});
   const buckets=models.map(({position,organ,index})=>{
@@ -177,12 +190,25 @@ export function shootBatches(parent,sun){
 // the same centre and coverage to avoid opening seams inside the fan.
 export function forestShoots(near,sun,scales){
   const geometry=near.geometry,{pattern}=geometry.attributes;
-  const batches=shootBatches(near,sun);
+  const batches=shootBatches(near,sun,[...shootModels(),boughModel()]);
   const families=['position','broadleaf','pine'].map((name,family)=>{
     const p=geometry.attributes[name],centres=new Float32Array(p.count*4);
     const indices=[];
     for(let i=0;i<geometry.index.count;i+=6){
       const k=geometry.index.getX(i);
+      if(pattern.getZ(k)===4&&pattern.getZ(k+4)===4){
+        // The two wood fans always share a centre and a fade. Skip the
+        // short dead spars, which have no continuation or terminal fan.
+        if(pattern.getZ(k+8)===2){
+          const mid=new THREE.Vector3().fromBufferAttribute(p,k+2).lerp(new THREE.Vector3().fromBufferAttribute(p,k+3),.5);
+          const span=1.46*new THREE.Vector3().fromBufferAttribute(p,k+10).lerp(new THREE.Vector3().fromBufferAttribute(p,k+11),.5)
+            .distanceTo(new THREE.Vector3().fromBufferAttribute(p,k).lerp(new THREE.Vector3().fromBufferAttribute(p,k+1),.5));
+          for(let j=k;j<k+8;j++)centres.set([mid.x,mid.y,mid.z,span],4*j);
+          indices.push(k);
+          i+=6;
+        }
+        continue;
+      }
       if(pattern.getZ(k)!==2)continue;
       const a=new THREE.Vector3().fromBufferAttribute(p,k).lerp(new THREE.Vector3().fromBufferAttribute(p,k+1),.5);
       const b=new THREE.Vector3().fromBufferAttribute(p,k+2).lerp(new THREE.Vector3().fromBufferAttribute(p,k+3),.5);
@@ -220,6 +246,26 @@ export function forestShoots(near,sun,scales){
     for(const k of indices){
       point(a.fromBufferAttribute(p,k));point(b.fromBufferAttribute(p,k+1));
       point(c.fromBufferAttribute(p,k+2));point(d.fromBufferAttribute(p,k+3));
+      if(pattern.getZ(k)===4){
+        const radius=a.distanceTo(b)*.53;
+        a.lerp(b,.5);
+        // Use the physical shoot's socket and extend under its stem.
+        point(m.fromArray(centres,4*k));
+        point(c.fromBufferAttribute(p,k+6));point(d.fromBufferAttribute(p,k+7));
+        c.lerp(d,.5);
+        a.toArray(items,at);items[at+3]=1;
+        u.subVectors(m,a).toArray(items,at+4);items[at+7]=radius;
+        w.subVectors(c,m).toArray(items,at+8);
+        // Positive marks a bough. A fan's twist is always nonpositive.
+        items[at+11]=1;
+        const level=(m.y-y)/h,open=THREE.MathUtils.lerp(src[i+12],src[i+14],level);
+        const brightness=gain*(.57+.43*open);
+        items[at+12]=brightness*.213;items[at+13]=brightness*.17;items[at+14]=brightness*.13;
+        items[at+15]=open;
+        m.toArray(items,at+16);items[at+19]=Math.max(.15,h*centres[4*k+3]);
+        at+=20;
+        continue;
+      }
       const brightness=pattern.getW(k);
       u.subVectors(b,a);w.subVectors(d,c);
       const twist=w.distanceTo(u);
@@ -256,7 +302,7 @@ export function forestShoots(near,sun,scales){
     }
     for(let k=0;k<items.length;k+=20){
       const score=batches.score(eye,items[k+16],items[k+17],items[k+18],items[k+19]);
-      if(score<9)batches.collect(items,k,family,score);
+      if(score<9)batches.collect(items,k,items[k+11]>0?4:family,score);
     }
   }
   return {...batches,consider};

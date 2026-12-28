@@ -997,7 +997,7 @@ async function assemble(canvas,origin,shared,prepared,first=false){
       }
       camera.position.x+=behind*dx;
       camera.position.z+=behind*dz;
-      const target=base+zoom(1.09+.26*swim,1.16+.25*swim-.043*macro*(1-swim))+clearance-eyeHeight;
+      const target=base+zoom(1.09+.26*swim,1.16+.25*swim+.32*macro*macro*(1-swim))+clearance-eyeHeight;
       const limit=groundAt(camera.position.x,camera.position.z)+.29;
       const submergedEye=target+.18-behind*Math.tan(Math.max(-.82,tilt));
       const surfaceEye=Math.max(.4,target-behind*Math.tan(tilt)+zoom(.64,.23));

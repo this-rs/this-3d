@@ -1,4 +1,5 @@
 import {daylightAirGLSL,daylightGLSL} from '../../src/daylight.js';
+import {landscapeAirGLSL} from './landscape-light.js';
 import * as THREE from 'three';
 import {stride} from '../../presentation/planet-rings.js';
 import {crownAtlas,treelineBudget,rootGradient} from './forest.js';
@@ -282,7 +283,7 @@ export function createTreeline(data,atlas,sun,light,forest,baked){
     transparent:true,depthWrite:false,
     uniforms:{atlas:{value:silhouettes},sun:{value:sun},mapLight:{value:light.map},axis:{value:light.axis},dayExposure:{value:1},fade,
       transfer:{value:local?.range??new THREE.Vector2()}},
-    vertexShader:daylightAirGLSL+`
+    vertexShader:daylightAirGLSL+landscapeAirGLSL+`
       attribute vec4 root,form;
       uniform sampler2D mapLight;
       uniform vec2 axis;
@@ -316,7 +317,7 @@ export function createTreeline(data,atlas,sun,light,forest,baked){
         float side=position.x*dot(right,sun.xz);
         float direct=visibility.r*form.x*(.47+.71*y+.48*side);
         vec3 crown=rho*(ambient*(.49+.69*y)+beam*direct);
-        float path=length(delta)/(1.+.000196*abs(cameraPosition.y));
+        float path=landscapePath(length(delta),cameraPosition.y,root.y);
         colour=mix(dayHorizon(normalize(delta)),crown,dayTransmission(path));
         // Match the rounded promoted tag before selecting the habit.
         // A fixed flank per stem avoids popping when the camera turns.

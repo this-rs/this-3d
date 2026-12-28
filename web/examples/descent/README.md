@@ -40,7 +40,15 @@ with at most one instanced draw per active model. The selector in
 It fades the mesh into the atlas before the budget cut. Intermediate
 shoots use folded fans. Distant pine crowns use a separate coverage
 curve to keep their open spaces without losing most of their silhouette.
-The four models share one shader, linked before their parent batch.
+The four shoot models and a shared seven-sided bough use one shader,
+linked before their parent batch. The bough is generated on the client
+and fits inside the same triangle budget. A Hermite curve follows both
+measured spans through the fork. The terminal shoot carries 14 pairs of
+pine needles or 27 short needles during flushing. Extra needles use a
+local random sequence to keep the next bud in its original position.
+The distance test samples isolated crowns every 25 cm from 20 to 30 m
+at eight azimuths. A coverage change in percentage points describes a
+silhouette change, not the frame rate or stability of every pixel.
 
 ### Visual review before delivery
 
@@ -528,6 +536,7 @@ and east. The home site is `0,0`.
 | `#horizon` | Look across the islands from a swimmer's eye height. |
 | `#foret` | Start on the slope about 147 m southwest of the trail, facing the lake. |
 | `#versant` | Inspect ground lighting across the 192 m terrain seam in third person. |
+| `#portrait` | Inspect the cap, face and shoulder seams at the lake. |
 | `#pente` | See the feet from the side on a 40° slope. Turn, walk, run and stop to check both soles. |
 | `#berge` | Wade beside a steep bank. Watch the reflection at the foot of the opposite hill. |
 | `#ile` | Walk on the low island visible during the lake approach. |
@@ -739,6 +748,12 @@ away. Both rigs respond locally with damped joint motion and the hiker's
 feet stay planted. The capsules approximate the visible surface. This
 model omits triangle-level clothing collisions and whole-body falls.
 
+Stance load drives both the imprint and joint flexion. Ankle support
+continues in the shallows while the foot is bearing weight. On a slope
+the transition checks the heel and forefoot against the bed. The rig
+filters local water reactions at the wrist, elbow, fingers and ankle.
+These are bounded joint responses to simulated loads.
+
 ### Buoyancy and wet clothing
 
 Immersion slows the stride, then transfers support from the ground to
@@ -919,6 +934,12 @@ habit project the branch skeleton used by the near draw, with the same
 height for the lowest fork. Overhead views tilt the projected crown away
 from the eye to preserve its footprint. The two planes still approximate
 depth and individual silhouettes can recur.
+
+The air path uses two density profiles integrated along the line of
+sight, with separate legs for a ray reflected at the lake. Ground
+shadows suppress the direct beam more than the diffuse sky. Slope
+exposure and snow cover modulate the indirect light without an
+additional render target.
 
 During planting, each trunk receives the terrain gradient at its foot.
 The collar follows that tangent while the upper stem stays upright.

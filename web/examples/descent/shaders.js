@@ -9,9 +9,10 @@ import {forestWeightGLSL} from './forest.js';
 import {groveNear,groveFar} from './aerial-forest.js';
 import {sedimentGLSL} from './sediment.js';
 import {daylightGLSL} from '../../src/daylight.js';
+import {landscapeAirGLSL,landscapeLightGLSL} from './landscape-light.js';
 
 // The direct eye and the reflected eye share a single radiance model.
-const air = daylightGLSL+/* glsl */`
+const air = daylightGLSL+landscapeAirGLSL+landscapeLightGLSL+/* glsl */`
 uniform float clearance;
 uniform sampler2D cloudPass;
 uniform float cloudScale;
@@ -313,7 +314,7 @@ vec3 verge(vec2 p,vec3 n,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   // The FOOT pass can be inside the polar cap even at sea level. Cover
   // the exposed soil after the wet sand pass, just like exposed rock.
   vec3 up=normalize(site+vec3(0.,R,0.)),geographic=planetBasis*up;
-  vec3 ground=dayCoated(rainAlbedo(soil,rain),n,eye,roughness,vis,film)*shade;
+  vec3 ground=dayCoated(rainAlbedo(soil,rain),n,eye,roughness,groundVisibility(vis,shade,contact.y),film);
   float snow=polarSnow(geographic,h);
   if(snow>0.){
     vec3 catchment=normalize(vSlope);
@@ -379,9 +380,10 @@ vec3 shore(vec3 n,vec2 p,vec3 eye) {
   vec4 light=terrainExposure(p);
   // Tree shadows attenuate direct sunlight. Skylight still reaches the
   // forest floor through gaps between the crowns.
-  light.r*=canopy*canopy;
-  light.g*=.64+.36*canopy;
   vec3 geographic=planetBasis*normalize(site+vec3(0.,R,0.));
+  float snowBelt=max(smoothstep(740.,1008.,h),polarSnow(geographic,h));
+  light.rgb=reliefLight(light.rgb,dot(n,sun),sun.y,snowBelt);
+  light.rgb=groundVisibility(light.rgb,canopy*canopy,.64+.36*canopy);
   // Match the original selection of each material. A polar soil pixel
   // also satisfies the rock cap test, but low latitudes need no samples
   // on a pure grass pixel, even above the mountain snowline.
@@ -682,7 +684,7 @@ void main(){
     #if !defined(MIRROR) && !defined(FOOT) && !defined(RIDGE) && !defined(LAKE) && !defined(LITTORAL)
       c*=1.-cloudShade*vec3(.52,.46,.36);
     #endif
-    float path=d/(1.+.000196*abs(cameraPosition.y));
+    float path=landscapePath(d,cameraPosition.y,cameraPosition.y+ray.y*d);
     c=mix(dayHorizon(ray)+airCorrection,c,dayTransmission(path));
     c=layer.rgb+layer.a*c;
     #ifndef MIRROR

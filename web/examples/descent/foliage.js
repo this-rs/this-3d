@@ -111,7 +111,7 @@ function bake(shapes){
       const bx=x+c*l*t,by=y+s*l*t;
       const spread=(pine?.93:1.28)*(1-.6*t);
       const a=angle+side*spread*(.46+.76*rand());
-      const m=pigment+.105*t+.12*(rand()-.5);
+      const m=clamp(pigment+.105*t+.12*(rand()-.5)+(young?.16:0));
       if(pine){
         const len=(45+43*rand())*(1-.21*t),bend=(rand()-.5)*len*.27;
         const div=.047+.164*rand();
@@ -235,6 +235,9 @@ export const foliageGLSL=/* glsl */`
     vec3 c=base*pigment*(.72+.17*n.y+open*(.16+.56*direct));
     float transmit=through*(.26+forward*forward*1.04)*(.46+.54*broad);
     c+=vec3(.34,.52,.084)*open*lamina*transmit*(.46+.54*young);
+    // Keep flushing tips the same colour as their spatial counterparts.
+    c+=vec3(.159,.216,.038)*(1.-broad)*smoothstep(.65,.89,field.b)
+      *(.49+.51*open)*(.56+.58*direct+.66*transmit);
     c*=.64+.36*lamina;
     vec3 halfVector=eye+sun;
     float glint=max(0.,dot(n,halfVector)*inversesqrt(max(.0001,dot(halfVector,halfVector))));

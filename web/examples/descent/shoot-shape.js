@@ -80,22 +80,28 @@ export function shootShape(layer,size){
     stalk(foot,foot.clone().addScaledVector(axis,l),2.1,1.25);
     // Alternating older needles open out. New growth closes around
     // the tip. Pine pairs share a sheath then diverge in two axes.
+    // Pack the flushing bud more tightly. Draw the additional whorl
+    // from a private continuation so the next branch keeps its pose.
     const count=pine?8:13,phase=tau*random();
-    for(let j=0;j<count;j++){
-      const s=(j+.67*random())/count;
+    const extra=young?(pine?6:14):0;
+    let next;
+    for(let j=0;j<count+extra;j++){
+      if(j===count)next=seed;
+      const s=j<count?(j+.67*random())/count:.12+.88*(j-count+.7*random())/extra;
       const theta=phase+j*2.39996+.54*random();
       const p=foot.clone().addScaledVector(axis,l*s);
-      const spread=(pine?.93:1.32)*(1-.66*s)*(.68+.5*random());
+      const spread=(pine?.93:1.32)*(1-.66*s)*(.68+.5*random())*
+        (young?(j<count?.84:.62):1);
       const length=(pine?53+42*random():21+22*random())*(1-.18*s);
       for(let pair=0;pair<(pine?2:1);pair++){
         const angle=theta+pair*(.12+.31*random());
         const radial=u.clone().multiplyScalar(Math.cos(angle)).addScaledVector(t,Math.sin(angle));
         const lean=spread+pair*(.075+.16*random());
         const dir=axis.clone().multiplyScalar(Math.cos(lean)).addScaledVector(radial,Math.sin(lean));
-        const hue=pigment+.1*s+.09*(random()-.5);
+        const hue=pigment+.1*s+.09*(random()-.5)+(young?.16:0);
         const b=v().crossVectors(axis,radial);
         const c=v().crossVectors(dir,b);
-        const width=pine?2.16:2.32;
+        const width=(pine?2.16:2.32)*(young?1.19:1);
         const tip=p.clone().addScaledVector(dir,length*(.87+.22*random()));
         // A triangular section stays visible end-on. The light edge
         // follows one ridge, even when the shoot rotates past the eye.
@@ -113,6 +119,7 @@ export function shootShape(layer,size){
         }
       }
     }
+    if(extra)seed=next;
   }
   return {stem,blade,bud,finish(){
     return {position:new Float32Array(pos),organ:new Float32Array(param),index:new Uint16Array(faces)};

@@ -236,11 +236,18 @@ vec4 surfaceKit(vec3 p,float sleeve,float aa,float compression,out float relief,
     // Filter the fine hairs in rest space so they fade at the far LOD.
     vec3 cell=fract(floor(p*vec3(617.,472.,591.))*vec3(.1031,.11369,.13787));
     cell+=dot(cell,cell.yzx+19.19);
-    float pore=(fract((cell.x+cell.y)*cell.z)-.5)*(1.-smoothstep(.0005,.0019,aa));
+    float fine=1.-smoothstep(.0006,.0023,aa);
+    float pore=(fract((cell.x+cell.y)*cell.z)-.5)*fine;
+    // Small variations in blood supply stay in bind space. Their scale
+    // is larger than the pores, so a change of viewing distance doesn't
+    // turn the whole cheek into a uniformly coloured patch.
+    float flush=sin(173.*p.x+85.*z)*sin(108.*y-94.*z+sin(227.*z));
+    float speck=sin(357.*p.x+83.*y)*sin(256.*z+215.*y);
+    float mottling=(.034*flush+.026*speck)*(1.-smoothstep(.002,.006,aa));
     float ear=smoothstep(.077,.086,x)*band(z-.011,.02,.009)*band(y-1.641,.031,.009);
     float cheek=band(x-.042,.017,.013)*band(y-1.624,.012,.014)*smoothstep(.082,.109,z);
     float nose=band(x,.016,.005)*band(y-1.619,.011,.008)*smoothstep(.132,.145,z);
-    vec3 skin=vec3(.446,.226,.143)*(1.+.079*pore);
+    vec3 skin=vec3(.405,.194,.121)*(1.+.125*pore)+mottling*vec3(.29,-.16,-.18);
     // Thin, vascular areas retain some warmth even on the shaded side.
     float helix=ear*band(length(vec2(z-.011,(y-1.643)*.55))-.014,.0025,.002+aa);
     skin=mix(skin,vec3(.515,.156,.101),.53*ear+.48*nose+cheek*(.18+.24*breathing.y));
@@ -252,7 +259,13 @@ vec4 surfaceKit(vec3 p,float sleeve,float aa,float compression,out float relief,
       *(1.-smoothstep(1.558,1.584,y-.64*x));
     float moustache=band(y-1.601+.31*x,.004,.004)*band(x,.022,.005)*smoothstep(.121,.135,z);
     float stubble=max(beard,.72*moustache);
-    skin=mix(skin,vec3(.044,.026,.021),max(.86*hair,stubble*(.54+.38*pore)));
+    float whisker=smoothstep(.04,.44,pore)*fine;
+    skin=mix(skin,vec3(.044,.026,.021),max(.86*hair,stubble*(.40+.44*whisker+.27*mottling)));
+    // Eyecup and strap pressure under the cheekbone and over the ear.
+    float rim=length(vec2(x-.035,(y-1.657)*1.59));
+    float seal=band(rim-.031,.004,.006+aa)*smoothstep(.083,.12,z);
+    float strap=temple*band(y-1.68+.21*z,.005,.005+aa);
+    skin*=1.-.34*seal-.30*strap-.23*ear*(1.-helix);
     float socket=band(y-1.656,.019,.009)*smoothstep(.061,.108,z);
     float fold=band(x-.017+.39*(y-1.616),.0014,aa+.002)*band(y-1.602,.011,.01);
     float philtrum=band(x,.0025,aa+.0016)*band(y-1.605,.004,.003)*smoothstep(.13,.14,z);
@@ -271,7 +284,12 @@ vec4 surfaceKit(vec3 p,float sleeve,float aa,float compression,out float relief,
     float gape=.0007+(.0011+.0016*breathing.y)*breathing.x;
     float part=front*band(x,.021,.003+aa)*band(mouth,gape*(.3+.7*width),aa+.00045);
     skin=mix(skin,vec3(.032,.009,.006),part);
-    return vec4(skin,.572+.069*stubble-.121*lips-.056*nose-.043*cheek+.03*pore);
+    float lobe=band(mouth+.003,.003,.003+aa)*lips;
+    float chin=front*band(x,.016,.009)*band(y-1.573,.002,.003+aa);
+    skin*=1.-.18*chin-.15*fold*front;
+    relief=.00024*pore+.00021*stubble*whisker-.00054*seal-.00031*strap
+      +.0007*lobe-.00036*fold*front-.00055*chin+.00065*helix;
+    return vec4(skin,.526+.086*stubble-.114*lips-.065*nose-.039*cheek+.046*pore);
   }
   skinWeight=0.;
   float seam=x-.107-.029*sin(8.*y-2.)-.01*sin(14.*y);
@@ -283,8 +301,15 @@ vec4 surfaceKit(vec3 p,float sleeve,float aa,float compression,out float relief,
   sleeve=smoothstep(.34,.42,sleeve);
   c=mix(c,ink,sleeve*.5);
   c=mix(c,vec3(.015,.033,.047),band(y-.496,.081,.013));
-  float shoulder=smoothstep(-aa,aa,inset)*smoothstep(1.313,1.318,y);
-  c=mix(c,orange,mix(shoulder,smoothstep(-aa,aa,hem),sleeve));
+  // A raglan insert continues onto the upper arm. Its edge turns
+  // under the deltoid instead of following the triangulated bone mask.
+  float arm=smoothstep(1.275,1.351,y);
+  float insetEdge=inset+.13*z-.016*sin(19.*z+7.*y);
+  float raglan=smoothstep(-aa,aa,insetEdge);
+  float underarm=smoothstep(.15,.19,x);
+  float shoulder=mix(sleeve*underarm,raglan,arm);
+  float orangePanel=shoulder*smoothstep(-aa,aa,hem);
+  c=mix(c,orange,orangePanel);
   float trim=z+.031+.014*sin(22.*y);
   c=mix(c,slate,.97*sleeve*(1.-smoothstep(-aa,aa,trim)));
   c=mix(c,ink,sleeve*band(trim,.004,aa));
@@ -298,6 +323,18 @@ vec4 surfaceKit(vec3 p,float sleeve,float aa,float compression,out float relief,
   c=mix(c,vec3(.108,.118,.123),teeth);
   float cuff=max(collar,max(band(y-.867,.021,aa)*sleeve,1.-smoothstep(.117,.12,y)));
   c=mix(c,ink,cuff);
+  float neck=y-1.496+.12*z-.27*x;
+  float seal=(1.-sleeve)*smoothstep(-aa,aa,neck)*smoothstep(1.47,1.49,y);
+  float neckEdge=band(neck,.0023,aa)*smoothstep(1.47,1.49,y);
+  c=mix(c,vec3(.019,.024,.027),seal);
+  float binding=arm*band(insetEdge,.0038,.001+aa);
+  float piping=arm*band(insetEdge+.007,.0012,.0007+aa);
+  c=mix(c,vec3(.013,.018,.022),binding);
+  c=mix(c,vec3(.203,.214,.205),.57*piping);
+  // Raised tape, stitches and a compressed trough. Filter out the
+  // individual loops once their spacing falls below the pixel footprint.
+  float stitch=sin(1220.*y+545.*z)*(1.-smoothstep(.0009,.0026,aa));
+  c*=1.+binding*.29*stitch-.18*neckEdge;
   c=mix(c,orange,band(y-.122,.003,aa));
   // Two overlapping gussets cross the scapulae. The zip, collar
   // and flatlock stitches have a finite profile under grazing light.
@@ -321,7 +358,12 @@ vec4 surfaceKit(vec3 p,float sleeve,float aa,float compression,out float relief,
   float bias=sin(23.*p.x+15.*z+2.7*sin(12.*y));
   float bend=151.*y+4.4*bias+19.*z+1.6*sin(dot(p,vec3(57.,21.,-26.)));
   float gather=sin(bend)*(.5+.5*sin(.42*bend-11.*x))+.25*sin(2.2*bend-8.*z);
-  relief=(.0011*edge+.0019*teeth+.0024*strain*fold+.0032*slack*gather)
+  float chest=(1.-sleeve)*smoothstep(.038,.085,z)*band(y-1.319+.28*x,.042,.044);
+  float tension=(1.-sleeve)*band(x-.129,.032,.029)*band(y-1.285,.054,.056);
+  float tuck=tension*sin(y*142.+x*91.-z*54.+1.7*bias);
+  relief=(.0011*edge+.0019*teeth+.0024*strain*fold+.0032*slack*gather
+      +.0015*tuck+.0014*chest+.0015*neckEdge+.0013*seal
+      +binding*(.0011+.00042*stitch)-.00064*piping)
     *(1.-smoothstep(.003,.01,aa));
   c*=1.-.19*edge-.076*strain*fold-.21*slack*max(0.,-gather);
   return vec4(c,.598+.053*yoke-.017*shoulder-.071*teeth);

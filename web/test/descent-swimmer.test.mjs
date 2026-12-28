@@ -76,6 +76,53 @@ test('the articulated swimmer and wake agree at 20, 60 and 120 presentation fram
   }
 });
 
+test('pressure yields the loaded hand and ankle in world space without twisting the opposite limbs',t=>{
+  const {avatar}=setup(t);
+  function stroke(yaw,scale){
+    avatar.reset();
+    const reactions=[{member:0,fx:40*scale,fy:0,fz:0},{member:2,fx:0,fy:50*scale,fz:0}];
+    for(let i=0;i<20;i++){
+      const elapsed=i/60,distance=1.55*elapsed;
+      avatar.update({x:0,z:0,yaw,base:-2,speed:1.55,elapsed,distance,swim:1,support:0},undefined,reactions);
+    }
+    return avatar.points.map(({x,y,z})=>({x,y,z}));
+  }
+  for(const yaw of [0,Math.PI/2]){
+    const unloaded=stroke(yaw,0);
+    for(const scale of [1,-1,100]){
+      const loaded=stroke(yaw,scale),sign=Math.sign(scale);
+      const hand=sign*(unloaded[0].x-loaded[0].x),foot=sign*(unloaded[2].y-loaded[2].y);
+      ok(hand>.03&&hand<.07);
+      ok(foot>.008&&foot<.02);
+      for(const i of [1,3,7,8])deepEqual(loaded[i],unloaded[i]);
+    }
+    deepEqual(stroke(yaw,0),unloaded);
+  }
+});
+
+test('wading into and out of a sloping lake keeps the rolling heel and ball clear of the bed',t=>{
+  for(const grade of [-.32,.32]){
+    const groundAt=(x,z)=>-1.42+grade*z;
+    const {simulate,avatar}=setup(t,groundAt,true);
+    let walking=false,swimming=false,previous;
+    for(let i=0;i<=125;i++){
+      const elapsed=i/60,distance=1.2*elapsed,z=1.25-distance;
+      const state=simulate({elapsed,distance,z,moving:true,pace:1.2,wetsuit:true});
+      walking||=state.grounded&&!state.swimming;
+      swimming||=!state.grounded&&state.swim===1;
+      for(const {heel,ball} of avatar.soles)for(const p of [heel,ball])
+        ok(p.y-groundAt(p.x,p.z)>-1e-6);
+      const toes=avatar.points.slice(2,4).map(({x,y,z})=>({x,y,z}));
+      if(previous)for(const [j,p] of toes.entries()){
+        const q=previous[j];
+        ok(Math.hypot(p.x-q.x,p.y-q.y,p.z-q.z)<.2,'a foot snapped at push-off or touchdown');
+      }
+      previous=toes;
+    }
+    ok(walking&&swimming);
+  }
+});
+
 test('pushing off from treading water does not trigger a camera dive and a seek clears wetness',t=>{
   const {simulate,runoff,wake}=setup(t,(_,z)=>z>1?.5:-4);
   const walk=createWalker(()=>-4,[],{swim:true,inertia:true});

@@ -452,7 +452,7 @@ const vertexShader=`
       // Separate the solid stem from the needles during the handover.
       // Both trunks meet at full coverage halfway through the ramp.
       // The overlapping sprays need less opacity there.
-      habit.w=.26+.74*smoothstep(.54,.77,shape.w);
+      habit.w=.18+.82*smoothstep(.545,.83,shape.w);
       if(family==2.)opacity=max(opacity,smoothstep(.32,.60,opacity));
       opacity*=forestWeight(root.xyz);
       if(opacity<.0599){gl_Position=vec4(0.,0.,2.,1.);return;}
@@ -494,7 +494,9 @@ const vertexShader=`
       if(facingAxis<0.)uvKind.x=1.-uvKind.x;
       // Fade the foreshortened view out before its unrelated tips
       // can fill the main view's openings.
-      opacity*=smoothstep(.44,.8,abs(facingAxis));
+      float view=smoothstep(.44,.8,abs(facingAxis));
+      // Pine already compensates for overlapping views in the fragment.
+      opacity*=family==2.?view:view*(.16+.84*view);
       if(opacity<.0599){gl_Position=vec4(0.,0.,2.,1.);return;}
       float depth=(pattern.z-.5)*.136*above;
       // dir points towards the eye. Tilt the crown away from it as
@@ -509,7 +511,7 @@ const vertexShader=`
     #endif
     vec3 p=root.xyz+vec3(offset.x,y*(1.-.5*crown.w),offset.y)*root.w;
     #ifndef STAND
-      if(pattern.z==2.&&detailLimit>0.){
+      if((pattern.z==2.||pattern.z==4.)&&detailLimit>0.){
         // Evaluate the centre once per vertex in the same frame as the
         // physical shoot. All four corners must receive the same fade.
         vec4 mid=family==1.?centre1:family==2.?centre2:centre0;
@@ -519,7 +521,7 @@ const vertexShader=`
         X=(X*(1.-.5*s*s)+vec2(-X.y,X.x)*s)*width*(1.+taper*(Y-.64))
           +trait.yz*Y+bow*max(0.,min(2.5*Y,(1.-Y)/.6));
         vec3 delta=root.xyz-cameraPosition+root.w*vec3(X.x,Y*(1.-.5*crown.w),X.y);
-        opacity*=shootOpacity(delta,root.w*mid.w);
+        if(mid.w>0.)opacity*=shootOpacity(delta,root.w*mid.w);
         if(opacity<.0599){gl_Position=vec4(0.,0.,2.,1.);return;}
       }
       // Bend only the collar onto the terrain tangent. Preserve the
@@ -618,19 +620,21 @@ const fragmentShader=`
       float footprint=max(.0001,fwidth(uvKind.x)*.55);
       float stem=clamp((halfWidth+footprint-lateral)/max(.0001,2.*footprint),
                        0.,min(1.,halfWidth/footprint));
-      if(uvKind.z>=12.&&uvKind.z<24.)stem*=1.-smoothstep(.81,.94,y);
+      if(uvKind.z>11.5&&uvKind.z<23.5)stem*=1.-smoothstep(.81,.94,y);
 
       // Retain the shape of the crown through the mip chain without
       // turning low coverage edge pixels into opaque dark borders.
       float small=smoothstep(.003,.024,fwidth(uvKind.y));
       float cover;
-      if(uvKind.z>=24.){
+      if(uvKind.z>23.5){
         // Pine bundles occupy a smaller fraction of a filtered texel.
         // Recover them on the existing footprint. At oblique angles
         // the two projections overlap, so soften the secondary view.
         cover=smoothstep(.085,.26,n)*mix(.13,1.,colour.w*colour.w)*habit.w;
+      }else if(uvKind.z<11.5){
+        cover=smoothstep(.106,mix(.48,.37,small),n);
       }else{
-        cover=smoothstep(.13,mix(.68,.34,small),n);
+        cover=smoothstep(.12,mix(.59,.37,small),n);
       }
       cover=max(cover,stem);
       float wood=stem*(1.-smoothstep(.32,.55,n));
@@ -644,11 +648,17 @@ const fragmentShader=`
     #endif
     float alpha=colour.w*cover;
     if(alpha<.06)discard;
-    // Break the repeating driver mask at leaf edges. Jitter only the
-    // fractional coverage, never solid bark or the whole-tree fade.
+    // At 4x MSAA, a whole tier of fully covered shoots can lose the
+    // same sample at once. Stagger those thresholds during the fade.
+    // Keep the phase fixed in time and distinct for overlapping views.
     vec3 hash=fract(floor(gl_FragCoord.xyx)*vec3(.1031,.1030,.0973));
     hash+=dot(hash,hash.yzx+33.33);
-    alpha+=colour.w*cover*(1.-cover)*(fract((hash.x+hash.y)*hash.z)-.5);
+    float spread=2.*min(.29,min(alpha,1.-alpha));
+    #ifndef STAND
+      // Exclude bark and retain the original edge amplitude up close.
+      spread=bark?0.:max(alpha*(1.-cover),min(spread,4.*(1.-colour.w)));
+    #endif
+    alpha+=spread*(fract((hash.x+hash.y)*hash.z+uvKind.z*.263)-.5);
     gl_FragColor=vec4(mix(rgb,vec3(.56,.68,.79),veil),alpha);
   }`;
 
@@ -659,7 +669,9 @@ const stride=16;
 // their shared opaque core solid at the midpoint without changing the
 // endpoints or activating any extra trees at the edge of either ramp.
 function lodCoverage(t){
-  return Math.max(Math.min(1,t*1.47),THREE.MathUtils.smoothstep(t,.22,.5));
+  // Keep the original entry slope through the .0599 batch threshold.
+  // Spread the remaining coverage uniformly up to the shared midpoint.
+  return Math.min(1,1.47*t+.59*Math.max(0,t-.05));
 }
 
 // Space for nearby crowns streamed from the distant treeline. The two

@@ -374,7 +374,7 @@ vec3 stone(vec3 n,vec2 p,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   float fissure=broken*(1.+.5*highland)*(1.-snow);
   vis.r*=1.-.54*fissure;
   vis.g*=1.-.42*fissure;
-  vec3 ground=dayCoated(rainAlbedo(base,rain),n,eye,roughness,vis,film)*shade;
+  vec3 ground=dayCoated(rainAlbedo(base,rain),n,eye,roughness,groundVisibility(vis,shade,contact.y),film);
   // Continue the individually projected crowns into the regional biome.
   // B is projected coverage, A is sun-facing coverage, premultiplied
   // before mip generation. Both belong to the same chart as the roots.

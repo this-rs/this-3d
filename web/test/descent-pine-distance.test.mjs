@@ -41,3 +41,31 @@ test('pine needles continue fading in after the stem meets the near model',t=>{
     }
   }
 });
+
+test('all three crown transfers bound each quarter-metre change and retrace the same ramp',t=>{
+  const h=5.35,sun=new Vector3(.748,.36,-.567).normalize();
+  const packed=new Float32Array([0,1,2].flatMap(family=>
+    [0,0,0,h,1,0,1,1,1,0,0,2*family+.05,1,1,1,.09]));
+  const forest=createForest(null,sun,0,null,{
+    packed,runs:[48],boxes:[-2,-1,-2,2,6,2],obstacles:[0,0,.1,0,0,.1,0,0,.1],
+    shade:new Uint8Array(1024**2),
+  },{atlas:{},silhouettes:{}});
+  t.after(()=>forest.dispose());
+  const camera=new PerspectiveCamera();
+  const layers=forest.mesh.children.slice(0,2).map(m=>m.geometry);
+  function sample(d){
+    camera.position.set(0,1.65,d);
+    forest.update(1.7,camera,false);
+    return layers.flatMap(g=>[0,1,2].map(i=>g.instanceCount?g.attributes.shape.getW(i):0));
+  }
+  const outward=Array.from({length:41},(_,i)=>sample(20+i*.25));
+  for(let i=40;i>=0;i--){
+    const back=sample(20+i*.25);
+    for(let k=0;k<6;k++){
+      equal(back[k],outward[i][k]);
+      if(!i)continue;
+      const change=(k<3?1:-1)*(back[k]-outward[i-1][k]);
+      ok(change>=0&&change<.09,'unbounded fade at '+(20+i*.25)+' m');
+    }
+  }
+});

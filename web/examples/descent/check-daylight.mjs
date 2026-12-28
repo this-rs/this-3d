@@ -7,6 +7,7 @@ import {engines} from '../../scripts/support/engines.mjs';
 const code=buildSync({stdin:{resolveDir:import.meta.dirname,contents:`
   import * as THREE from 'three';
   import {terrainMesh,createDaylight} from '@this-rs/3d/three';
+  import {landscapeAirGLSL,landscapeLightGLSL} from './landscape-light.js';
   const canvas=document.querySelector('canvas'),renderer=new THREE.WebGLRenderer({canvas});
   renderer.setSize(32,32,false);
   const scene=new THREE.Scene(),camera=new THREE.OrthographicCamera(-1,1,1,-1,.1,20);
@@ -31,7 +32,27 @@ const code=buildSync({stdin:{resolveDir:import.meta.dirname,contents:`
   const open=createDaylight({height:()=>0,sun,size:16});
   const wall=createDaylight({height:(x,z)=>x>2?9:0,sun,size:16});
   window.samples={base:sample(),lit:sample(open.material),shadow:sample(wall.material),error:gl.getError()};
-  open.dispose();wall.dispose();renderer.dispose();
+  open.dispose();wall.dispose();
+
+  // Probe the landscape functions in isolation in the same context.
+  const probe=new THREE.ShaderMaterial({
+    vertexShader:'void main(){gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+    fragmentShader:landscapeAirGLSL+landscapeLightGLSL+\`
+      void main(){
+        vec3 air=vec3(landscapePath(4000.,0.,0.),landscapePath(4000.,500.,1500.),
+                      landscapePath(4000.,-500.,1500.))/8000.;
+        vec3 vis=vec3(1.,.72,.12);
+        vec3 shade=groundVisibility(reliefLight(vis,.36,.36,0.),0.,.75);
+        vec3 snow=reliefLight(vec3(0.,vis.gb),.36,.36,1.);
+        gl_FragColor=vec4(gl_FragCoord.x<10.?air:gl_FragCoord.x<20.?shade:snow,1.);
+      }
+    \`
+  });
+  sample(probe);
+  const row=new Uint8Array(32*4);
+  gl.readPixels(0,16,32,1,gl.RGBA,gl.UNSIGNED_BYTE,row);
+  window.landscape={row:[...row],error:gl.getError()};
+  probe.dispose();renderer.dispose();
 `},write:false,bundle:true,platform:'browser',format:'iife'}).outputFiles[0].text;
 
 const browser=await chromium.launch({executablePath:engines().blink?.browser,headless:true,
@@ -50,5 +71,23 @@ try {
     assert.ok(s.base[i]>0 && s.base[i]<255);
     assert.ok(s.lit[i]>s.shadow[i] && s.shadow[i]>0);
   }
+  const {row,error}=await page.evaluate(()=>window.landscape);
+  assert.equal(error,0);
+  const rgb=x=>row.slice(4*x,4*x+3);
+  // Independent midpoint quadrature, folding the reflected leg at y=0.
+  const air=rgb(5);
+  for(const [i,[start,end]] of [[0,0],[500,1500],[-500,1500]].entries()){
+    let mean=0;
+    for(let j=0;j<256;j++){
+      const h=Math.abs(start+(end-start)*(j+.5)/256);
+      mean+=((1+h/3400)**-2+.86*(1+h/1100)**-2)/256;
+    }
+    assert.ok(Math.abs(air[i]-.5*255*mean)<1);
+  }
+  const shade=rgb(15),snow=rgb(25);
+  assert.equal(shade[0]+snow[0],0);
+  assert.ok(Math.abs(shade[1]-.72*.75*255)<1 && Math.abs(shade[2]-.12*.75*255)<1);
+  assert.ok(snow[1]>shade[1] && snow[1]<.72*255);
+  assert.ok(snow[2]>.12*255 && snow[2]<.48*255);
   console.log(JSON.stringify(s));
 } finally {await browser.close();}
