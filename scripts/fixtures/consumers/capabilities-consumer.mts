@@ -12,6 +12,7 @@ import {createHydrostaticPlate1D} from '@this-rs/3d/hydrostatic-plate';
 import {replayTrial, runPairedExperiment} from '@this-rs/3d/lab';
 import {MOTION_STEP, engineMotion} from '@this-rs/3d/motion';
 import {PhysicsWorld, advanceFrame} from '@this-rs/3d/physics';
+import {createPlanetGeology, solvePlanetDrainage} from '@this-rs/3d/planet-geology';
 import {createReciprocalDrag1D} from '@this-rs/3d/reciprocal-drag';
 import {createSceneEffects} from '@this-rs/3d/scene-effects';
 import {fillParticles, normalizeParticles} from '@this-rs/3d/scene-effects-sim';
@@ -24,6 +25,18 @@ import {createViscousChannel1D} from '@this-rs/3d/viscous-channel';
 import {createWorld, type WorldDocument} from '@this-rs/3d/world';
 
 const near = (value: number, expected: number, within: number, what: string) => ok(Math.abs(value - expected) <= within, `${what}: ${value}, not ${expected}`);
+
+// The same meridian bounds both sides of the map. A 5 m drop across a 10 m
+// cell entrains 1% of the drop over 100 square metres at half hardness.
+{
+  const world = createPlanetGeology({seed: 24});
+  deepEqual(world.sample(30, 180), world.sample(30, -180));
+  const coast = world.solve({lat: 30, lon: -134, size: 3, steps: 0});
+  equal(coast.initial[4], world.sample(30, -134).elevation);
+  const grid = solvePlanetDrainage({size: 3, spacing: 10, steps: 1, elevation: [8, 8, 2, 8, 8, 3, 8, 8, 8]});
+  equal(grid.receiver[4], 5);
+  near(grid.budget.exported, 5, 1e-12, 'sediment volume');
+}
 
 // Burn one mole of methane in dry air and use the heat in the Three.js view.
 {

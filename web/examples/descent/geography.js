@@ -5,7 +5,8 @@ import {refineTerrain} from '../../src/terrain-refine.js';
 import {bakeTerrainLight,bakeTerrainNormals} from '../../src/terrain-light.js';
 import {bakeWaterDepth} from '../../src/water-depth.js';
 import {grid,elevation} from './site.js';
-import {drainTerrain,encodeDrainage} from './drainage.js';
+import {solveSurfaceRunoff} from '../../presentation/planet-runoff.js';
+import {encodeDrainage} from './drainage.js';
 
 export const chartSize=1024,spans=[384,10240,144];
 export const normalSize=1024,normalPitch=9;
@@ -39,7 +40,7 @@ export function terrainLight(relief,sun,chart=lightGrid){
     bed[i+size*j]=h;
     return h;
   }});
-  encodeDrainage(field.data,drainTerrain(bed,size,step));
+  encodeDrainage(field.data,solveSurfaceRunoff({elevation:bed,size,spacing:step}));
   return field;
 }
 

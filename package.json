@@ -50,6 +50,10 @@
       "types": "./web/presentation/ui-mirror.d.ts",
       "import": "./web/presentation/ui-mirror.js"
     },
+    "./planet-geology": {
+      "types": "./web/presentation/planet-geology.d.ts",
+      "import": "./web/presentation/planet-geology.js"
+    },
     "./explorer": {
       "types": "./web/examples/descent/explorer.d.ts",
       "import": "./web/examples/descent/explorer.js"

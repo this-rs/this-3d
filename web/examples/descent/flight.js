@@ -535,6 +535,7 @@ async function assemble(canvas,origin,shared,prepared,first=false){
   await yieldFrame();
   const relief=reliefMap(regional,prepared?.normal),shadow=createBodyShadow(sun);
   const basis=new THREE.Matrix3().fromArray(origin.basis);
+  const reflectedAim=new THREE.Quaternion();
   const attitude=new THREE.Quaternion(),rotation=new THREE.Matrix4(),localAxes=new THREE.Matrix3();
   const air=atmosphere();
   const uniforms={
@@ -897,10 +898,11 @@ async function assemble(canvas,origin,shared,prepared,first=false){
     return pickLocation(origin,eye,ray.applyQuaternion(attitude));
   }
 
-  function draw(progress,{yaw=0,pitch=0,x=0,z=0,cull=true,clipWaterline=cull,elapsed=0,time=elapsed,weatherTime=0,observer='human',orbit,inspectWaves=false,inspectRipples=false,
+  function draw(progress,{yaw=0,pitch=0,x=0,z=0,cull=true,clipWaterline=cull,elapsed=0,time=elapsed,weatherTime=0,observer='human',orbit,aim,inspectWaves=false,inspectRipples=false,
     thirdPerson=false,detail=false,handFocus=0,footContact=false,snowfall=0,snowTime=time,faunaTime=time,distance=0,moving=false,run=false,heading=yaw,pace,dive=0,wetsuit=false}={}) {
     seconds.value=time;
-    const pose=route(progress,landing), {clearance}=pose;
+    const anchor=aim?.altitude??(aim?Math.max(0,aim.frame.height(0,0)):landing);
+    const pose=route(progress,anchor), {clearance}=pose;
     trace.preparing=undefined;
     trace.firstDraw=undefined;
     trace.progress=progress;
@@ -916,20 +918,24 @@ async function assemble(canvas,origin,shared,prepared,first=false){
     else attitude.identity();
     localAxes.setFromMatrix4(rotation.makeRotationFromQuaternion(attitude));
     uniforms.planetBasis.value.multiplyMatrices(basis,localAxes);
+    // Keep daylight relative to the selected site as the eye moves in
+    // the old chart. A second site has its own uniform during assembly.
+    uniforms.sun.value.copy(sun);
+    if(aim)uniforms.sun.value.applyQuaternion(aim.rotation);
     const weatherChanged=air.update(weatherTime,uniforms.planetBasis.value);
     if(clearance>1500000)uniforms.planetMap.value=shared.planetMap??=createPlanetMap();
     let {y,aboveGround}=pose;
-    if(!origin.home){
+    if(!(aim?.frame??origin).home){
       // Anchor this descent to the chosen site. Leave room for rising
       // slopes along the final, slightly oblique part of the approach.
-      const surface=Math.max(0,elevation(0,pose.approach));
-      y=Math.max(landing+clearance+.20*pose.approach,surface+clearance);
+      const surface=Math.max(0,(aim?.frame??origin).height(0,pose.approach));
+      y=Math.max(anchor+clearance+.20*pose.approach,surface+clearance);
       aboveGround=y-surface;
     }
     let tilt=THREE.MathUtils.clamp(pose.pitch+pitch,-Math.PI/2,Math.PI/2);
     // Retrace the ascent over the new landing site before gently merging
     // into the orbital path. Keep the eye above ridges crossed on the way.
-    const walked=x!==0||z!==0;
+    const walked=!aim&&(x!==0||z!==0);
     const factor=walked?1-THREE.MathUtils.smoothstep(clearance,10,Math.max(800,Math.hypot(x,z)*3)):0;
     camera.position.x=x*factor;
     camera.position.z=pose.approach+z*factor;
@@ -940,6 +946,12 @@ async function assemble(canvas,origin,shared,prepared,first=false){
       const lift=Math.max(0,groundAt(x,z))-landing;
       y=Math.max(base+eyeHeight,y+lift*factor);
       aboveGround=y-base;
+    }
+    if(aim){
+      // Preview the eye in the current chart. Terrain, contacts and the
+      // walker still belong to the previous site until the worker commits.
+      camera.position.set(0,radius+y,pose.approach).applyQuaternion(aim.rotation);
+      y=camera.position.y-radius;
     }
     const snowy=clearance<7 && flatSnow(origin,tread.height(x,z))>.5;
     const precipitation=snowy?Math.max(0,snowfall):0;
@@ -1052,6 +1064,13 @@ async function assemble(canvas,origin,shared,prepared,first=false){
       swash,drag:state.drag,draining:runoff.active||(!wet&&!swash&&wake.active)||avatar.acting||avatar.settling||!!hiker?.body.active,
       triangles:renderer.info.render.triangles,calls:renderer.info.render.calls};
 
+    function orientEye(mirror){
+      camera.rotation.set(mirror?-tilt:tilt,yaw+pose.yaw,0,'YXZ');
+      if(!aim)return;
+      const q=aim.rotation;
+      // Reflect the local basis across the same water plane as the eye.
+      camera.quaternion.premultiply(mirror?reflectedAim.set(-q.x,q.y,-q.z,q.w):q);
+    }
     function renderEye(y,target){
       const under=y<0;
       splash.mesh.visible=spray&&!under;
@@ -1074,7 +1093,7 @@ async function assemble(canvas,origin,shared,prepared,first=false){
       const focal=size.y*camera.projectionMatrix.elements[5]/2;
       uniforms.cloudPixelAngle.value=1/focal;
       camera.position.y=y;
-      camera.rotation.set(tilt,yaw+pose.yaw,0,'YXZ');
+      orientEye(false);
       // The old fixed 2 km switch changed terrain batches and the entire
       // sky in one draw. Below the shell an inward-looking camera can
       // already use the approach material. No need to clear or sample
@@ -1108,7 +1127,7 @@ async function assemble(canvas,origin,shared,prepared,first=false){
         if(!clipWaterline||seesUnderwaterMirror(y,tilt,angle,top)){
           underside.visible=froth.mesh.visible=false;
           camera.position.y=-y;
-          camera.rotation.set(-tilt,yaw+pose.yaw,0,'YXZ');
+          orientEye(true);
           planet.select(lod,false,cull,true);
           mirror.scissorTest=false;
           renderer.setRenderTarget(mirror);
@@ -1117,7 +1136,7 @@ async function assemble(canvas,origin,shared,prepared,first=false){
           renderer.setRenderTarget(null);
           renderer.setClearAlpha(1);
           camera.position.y=y;
-          camera.rotation.set(tilt,yaw+pose.yaw,0,'YXZ');
+          orientEye(false);
           underside.visible=true;
           froth.mesh.visible=foam;
         }
@@ -1167,14 +1186,14 @@ async function assemble(canvas,origin,shared,prepared,first=false){
         if(reflectionPose===visiblePose && reflectedTime!==weatherTime){
           const clear=renderer.autoClear;
           camera.position.y=-y;
-          camera.rotation.set(-tilt,yaw+pose.yaw,0,'YXZ');
+          orientEye(true);
           renderer.setRenderTarget(mirror);
           renderer.autoClear=false;
           try{renderer.render(sky,camera);}
           finally{
             renderer.autoClear=clear;
             camera.position.y=y;
-            camera.rotation.set(tilt,yaw+pose.yaw,0,'YXZ');
+            orientEye(false);
           }
           reflectedTime=weatherTime;
         }
@@ -1196,7 +1215,7 @@ async function assemble(canvas,origin,shared,prepared,first=false){
         grove.group.visible=forest.mesh.visible=false;
         splash.mesh.visible=runoff.mesh.visible=froth.mesh.visible=false;
         camera.position.y=-y;
-        camera.rotation.set(-tilt,yaw+pose.yaw,0,'YXZ');
+        orientEye(true);
         const reflectionLod=selectTerrain(Math.max(14,clearance),focal);
         // Incoming directions below the geometric horizon cannot reach
         // the observer via this surface. Keep a filter guard at the edge.
@@ -1220,7 +1239,7 @@ async function assemble(canvas,origin,shared,prepared,first=false){
         reflectionPose=key;
         reflectedTime=weatherTime;
         camera.position.y=y;
-        camera.rotation.set(tilt,yaw+pose.yaw,0,'YXZ');
+        orientEye(false);
       }
       trace.pass=clearance>1500000?'globe':clearance>=regionalFloor?'région':
         !coastal?'relief':effects?'rive':clearance<7?'sol':'approche';

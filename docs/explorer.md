@@ -10,6 +10,7 @@ import {createExplorer} from '@this-rs/3d/explorer';
 const world = createExplorer(document.querySelector('#planet'), {
   lat: 46.5, lon: 7.9, view: 'orbit', title: 'Alpine terrain'
 });
+world.navigate({view: 'flight', progress: .25});
 world.navigate({view: 'ground'});
 ```
 
@@ -21,6 +22,22 @@ north and east. A relative `url` resolves against the host document.
 fields keep their last requested values. Commands issued before the frame
 loads are combined into one destination. Call `world.destroy()` to remove
 that frame and its player.
+
+## Retarget during a descent
+
+Use `view: 'flight'` for a paused approach. `progress` defaults to 0.25
+and ranges from 0.00000001 to 0.99999999. The endpoints have their own
+views, `orbit` and `ground`. A secondary-button drag with the wheel keeps
+the pointer captured. Escape cancels the current grab. Each chart transition
+retains the active canvas, its context and the requested zoom.
+
+Hosts with their own lens can use `panLanding(offset, input)` from the same
+entry. Supply the previous east/south offset in metres (initially `{}`),
+the pixel delta `dx, dy`, CSS viewport height `height`, `focal` equal to
+cotangent of half the vertical field of view, and `radius` and `clearance`
+in metres. Optional `yaw, pitch` are radians. The result gives the new
+`x, z` offset and the `up` component for the stereographic direction.
+The offset stays in the current chart until the host rebases it.
 
 ## Address a region without opening a renderer
 

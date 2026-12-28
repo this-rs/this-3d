@@ -253,6 +253,8 @@ refusal paths or to benchmark a hardware-equipped machine.
 node web/examples/descent/check-device.mjs
 node web/examples/descent/check-shaders.mjs
 node web/examples/descent/check-handoff.mjs
+node web/examples/descent/check-steering.mjs
+node web/examples/descent/check-pan-light.mjs
 node web/examples/descent/check-device.mjs --gpu
 node web/examples/descent/check-context.mjs
 node web/examples/descent/check-context.mjs --gpu
@@ -487,6 +489,15 @@ reuse the texture. These maps come from the same procedural
 height field as the descent. Clouds use a single planet-fixed density
 field in three dimensions. The globe, the descent and the horizon all
 sample the same air at each geographic position.
+
+Hold the secondary mouse button (or Control-click) and drag to adjust the
+landing column while zooming. This works from orbit through 73% of the
+flight. Release to confirm, or use Escape before the next chart commits.
+During the oblique approach the crosshair follows the projected landing
+column. If it is outside the lens, only the coordinates remain visible. The current chart can preview a bounded offset while the
+next one is prepared. Long zooms may pause at the coverage limit. On release
+the final approach continues to the requested altitude. The left button
+still turns the view, and the ground controls keep their normal behaviour.
 
 During the first 11% of a paused approach you can still drag the sphere.
 The slider, wheel and pinch also confirm the centre. The globe eases north up

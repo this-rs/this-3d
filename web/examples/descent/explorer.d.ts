@@ -1,3 +1,4 @@
+export {panLanding} from '../../presentation/planet-navigation.js';
 /** Geographic degrees. North and east are positive. */
 export type ExplorerDestination={
   /** Latitude in [-90, 90]. Defaults to 0. */
@@ -5,7 +6,9 @@ export type ExplorerDestination={
   /** Longitude in [-180, 180]. Defaults to 0. */
   lon?:number;
   /** Initial view. Defaults to orbit. */
-  view?:'orbit'|'ground';
+  view?:'orbit'|'flight'|'ground';
+  /** Normalized in-flight position (1e-8 to 1-1e-8), default .25. */
+  progress?:number;
 };
 export type ExplorerOptions=ExplorerDestination&{
   /** Standalone Nadir HTML, relative to the host page or absolute. Defaults to the adjacent index.html. */

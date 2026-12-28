@@ -315,7 +315,11 @@ input::-moz-range-thumb{width:15px;height:15px;border:none;border-radius:50%;bac
 #atlas #land-here{background:var(--accent);color:#082521;font-weight:600}
 #aim{display:none;pointer-events:none;position:absolute;inset:50% auto auto 50%;transform:translate(-50%,-50%);
  width:19px;height:19px;color:white;filter:drop-shadow(0 1px 2px #00121e)}
-.planet #aim{display:block}
+.planet #aim,.steering #aim{display:block}
+#aim-coords{position:absolute;left:50%;top:calc(50% + 24px);transform:translateX(-50%);
+  pointer-events:none;white-space:nowrap;font:500 13px ui-monospace,monospace;
+  color:#e7fff8;background:#031621dc;padding:7px 12px;border-radius:20px}
+.steering canvas{cursor:grabbing}
 .planet .flight-help{display:none}
 #transfer{position:absolute;left:50%;top:24%;transform:translateX(-50%);display:flex;align-items:center;
   gap:10px;padding:4px 5px 4px 14px;max-width:95%;width:max-content;border-radius:22px;
@@ -518,6 +522,7 @@ input::-moz-range-thumb{width:15px;height:15px;border:none;border-radius:50%;bac
    <button id="save" title="Télécharger l’image PNG" aria-label="Télécharger l’image PNG"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8q0-2 2-2h3l2-3h6l2 3h3q2 0 2 2v10q0 2-2 2H4q-2 0-2-2Z"/><circle cx="12" cy="13" r="4"/></svg><span>PNG</span></button>
   </nav>
  </header>
+ <output hidden id="aim-coords" aria-label="Destination en vol"></output>
  <svg id="aim" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="4"/><path d="M1 10h3m12 0h3M10 1v3m0 12v3"/></svg>
  <div id="atlas" hidden>
    <strong>Glisse le globe · WASD ou ZQSD pour explorer ici</strong>
@@ -587,7 +592,7 @@ input::-moz-range-thumb{width:15px;height:15px;border:none;border-radius:50%;bac
     <div id="rate" hidden><dt>Cadence</dt><dd id="fps">—</dd></div>
    </dl>
    <div class="hint">
-    <span class="flight-help">WASD ou ZQSD pour explorer ici · Glisse pour regarder · Molette pour zoomer</span>
+    <span class="flight-help">Clic droit maintenu pour viser en vol · Molette pour zoomer · WASD ou ZQSD pour explorer</span>
     <span class="walk-help">ZQSD / WASD · Maj pour courir · V pour la vue · B pour le plan rapproché en 3e pers. · Double-clic pour suivre la souris</span>
     <span class="swim-help">Glisse pour regarder · ZQSD / WASD pour diriger · N pour la nage auto · H pour la vue du dessus</span>
     <span class="unlock-help">ZQSD / WASD · Maj pour courir · V pour la vue · Échap pour libérer la souris</span>

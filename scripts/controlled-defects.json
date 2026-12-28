@@ -879,6 +879,20 @@
    ]
   },
   {
+   "id": "planet-drainage-short-diagonal",
+   "issue": 15,
+   "why": "Treating a diagonal as one cell width sends the flow to a less steep neighbour.",
+   "file": "web/presentation/planet-geology.js",
+   "find": "const drop=(h-Math.max(0,bed[next]))*(d%2 ? Math.SQRT1_2 : 1);",
+   "replace": "const drop=h-Math.max(0,bed[next]);",
+   "tests": [
+    "test/planet-geology.test.mjs"
+   ],
+   "fails": [
+    "D8 uses the diagonal distance and exports a measured single-cell load to sea"
+   ]
+  },
+  {
    "id": "explorer-loses-latitude",
    "issue": 15,
    "why": "A view change silently moves the destination to the equator.",

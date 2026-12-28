@@ -86,9 +86,13 @@ void main() {
     if(h>=0.)c=dayDisplay(c);
   }
   if(clearance>7000.) {
-    float altitude=(R+h)*length(ray.xz)-R;
-    float rim=exp(-max(0.,altitude)/20500.)*step(ray.y,0.);
-    vec3 outward=vec3(0.,1.,0.)-ray.y*ray;
+    // The camera is off the chart axis during an aerial grab. Measure
+    // the closest point of this ray to the actual centre of the planet.
+    vec3 eye=cameraPosition+vec3(0.,R,0.);
+    float along=dot(eye,ray);
+    vec3 outward=eye-along*ray;
+    float altitude=length(outward)-R;
+    float rim=exp(-max(0.,altitude)/20500.)*step(along,0.);
     float light=smoothstep(-.19,.25,dot(sun,outward*inversesqrt(max(1.e-16,dot(outward,outward)))));
     vec2 uv=ray.xy/(abs(ray.z)+1.)*886.;
     float star=smoothstep(.9976,1.,hash(floor(uv)))*exp(-17.*dot(fract(uv)-.5,fract(uv)-.5));

@@ -1,10 +1,11 @@
 import test from 'node:test';
-import {deepEqual,equal,ok} from 'node:assert/strict';
-import {drainTerrain} from '../examples/descent/drainage.js';
+import {deepEqual,equal,ok,throws} from 'node:assert/strict';
+import {solveSurfaceRunoff} from '@this-rs/3d/planet-geology';
 import {terrainLight} from '../examples/descent/geography.js';
 import {worldFrame} from '../examples/descent/world.js';
 import {bakeTerrainLight} from '../src/terrain-light.js';
 
+const drainTerrain=(elevation,size,spacing,rainfall)=>solveSurfaceRunoff({elevation,size,spacing,rainfall});
 const grid=(size,height)=>Float32Array.from({length:size*size},
   (_,k)=>height(k%size,Math.floor(k/size)));
 
@@ -14,6 +15,13 @@ function balance(result){
   ok(Math.abs(eroded-settled-exported)<1e-12);
   for(const field of [result.water,result.silt])ok(field.every(v=>Number.isFinite(v)&&v>=0));
 }
+
+test('surface runoff rejects incomplete beds and invalid storm depths',()=>{
+  const valid={size:3,spacing:4,elevation:new Float32Array(9)};
+  for(const options of [{size:4},{spacing:0},{rainfall:NaN},{rainfall:-1},
+      {elevation:[1,2,3,4,NaN,6,7,8,9]},{elevation:new Float64Array(8)}])
+    throws(()=>solveSurfaceRunoff({...valid,...options}),RangeError);
+});
 
 test('tributaries converge and release sediment where the valley flattens',()=>{
   const n=13;

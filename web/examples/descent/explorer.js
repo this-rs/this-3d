@@ -1,13 +1,16 @@
 import {checkCoordinates} from './planet-cell.js';
+export {panLanding} from '../../presentation/planet-navigation.js';
 export {planetCell} from './planet-cell.js';
 
-function destination({lat=0,lon=0,view='orbit'}){
+function destination({lat=0,lon=0,view='orbit',progress=.25}){
   checkCoordinates(lat,lon);
-  if(view!=='orbit'&&view!=='ground')throw new RangeError('Expected orbit or ground');
+  if(!['orbit','flight','ground'].includes(view))throw new RangeError('Expected orbit, flight or ground');
+  if(!Number.isFinite(progress)||progress<1e-8||progress>1-1e-8)throw new RangeError('Invalid flight progress');
   // Match the player's route precision, including near-zero coordinates
   // that Number.toString() would otherwise express in exponential notation.
-  const hash='#'+(view==='orbit'?'monde':'sol')+'='+lat.toFixed(7)+','+lon.toFixed(7);
-  return {lat,lon,view,hash};
+  const route={orbit:'monde',flight:'vol',ground:'sol'}[view];
+  const hash='#'+route+'='+lat.toFixed(7)+','+lon.toFixed(7)+(view==='flight'?','+progress.toFixed(8):'');
+  return {lat,lon,view,progress,hash};
 }
 
 /**

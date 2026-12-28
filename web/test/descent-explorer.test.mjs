@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import {deepEqual,equal,ok,throws} from 'node:assert/strict';
-import {createExplorer,planetCell} from '@this-rs/3d/explorer';
+import {createExplorer,planetCell,panLanding} from '@this-rs/3d/explorer';
 import {worldFrame} from '../examples/descent/world.js';
 import {createPlacement} from '../examples/descent/placement.js';
 
@@ -86,4 +86,30 @@ test('invalid inputs never mount or corrupt the last valid destination',()=>{
   throws(()=>world.navigate({lat:100}),RangeError);
   world.navigate({lon:0});
   ok(moves[0].endsWith('#monde=-34.0000000,0.0000000'));
+});
+
+test('flight destinations keep the lens position when only coordinates change',()=>{
+  const {host,loads,moves}=fixture();
+  const world=createExplorer(host,{view:'flight',progress:.42,lat:12,lon:24});
+  world.frame.dispatchEvent(new Event('load'));
+  world.navigate({lat:13});
+  equal(loads.length,1);
+  ok(loads[0].endsWith('#vol=12.0000000,24.0000000,0.42000000'));
+  ok(moves[0].endsWith('#vol=13.0000000,24.0000000,0.42000000'));
+  for(const progress of [1,0,1e-10,NaN,'0.5'])throws(()=>world.navigate({progress}),RangeError);
+  equal(moves.length,1);
+});
+
+test('landing pan follows yaw and lens scale without drift during a zoom or resize',()=>{
+  const lens={height:800,focal:2,clearance:800,radius:6371000,dx:20,dy:40};
+  const first=panLanding({},lens);
+  equal(first.x,-20);
+  equal(first.z,-40);
+  deepEqual(panLanding(first,{...lens,height:400,clearance:10,dx:0,dy:0}),first);
+  deepEqual(panLanding(first,{...lens,dx:-40,dy:-80,clearance:400}),{x:0,z:0,up:lens.radius});
+  const quarter=panLanding({},{...lens,yaw:Math.PI/2});
+  ok(Math.hypot(quarter.x+40,quarter.z-20)<1e-10);
+  const target=worldFrame(0,-179.99999).location(first.x,first.up,first.z);
+  ok(target.lon>179.99&&target.lon<180&&target.lat>0);
+  for(const height of [-1,0,Infinity,NaN])throws(()=>panLanding({},{...lens,height}),RangeError);
 });

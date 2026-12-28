@@ -413,6 +413,7 @@ assert.ok(first.journal.every(row => row.commands.length === 1));
   // The browser ports are typed for a page, and refuse what is not one.
   const inPage = (stage: HTMLElement, context: AudioContext, bell: AudioNode): string[] => {
     const world: Explorer = createExplorer(stage, {lat: 46.5, lon: 7.9, view: 'orbit'});
+    world.navigate({view: 'flight', progress: .5});
     world.navigate({view: 'ground'});
     world.destroy();
     const mirror = createAnchorMirror(stage, {label: 'The board', position: (at, of) => `${at}/${of}`, onChoose: (id, event, cause) => { if (cause === 'pointer') ring.pointer({x: event.clientX, y: event.clientY}); else ring.choose(id); }, onFocus: id => { ring.choose(id, {activate: false}); }});
