@@ -57,3 +57,25 @@ export function surfaceWater(column){
     return result={soil,rock,slope,temperature:forcing.temperature};
   }};
 }
+
+// Retained water equivalent (kg/m²) to metres of fresh pack. Dense wet
+// flakes near the melting point occupy less volume than cold powder.
+export function snowDepth(mass,temperature){
+  return Math.max(0,mass)/(68+56*Math.max(0,Math.min(1,(temperature+12)/12)));
+}
+
+// Never compare two warm starts. Revisit the site's own column when a
+// long interval was spent away, with bounded work even after a long trip.
+// Integrating a fresh patch discounts melt before the deposit fills a pit.
+export function retainedSnow(column,from,to,sunY){
+  if(!(to>from))return 0;
+  const n=Math.min(96,Math.ceil((to-from)/60)),dt=(to-from)/n;
+  let stocks=dry(),depth=0;
+  for(let i=0;i<n;i++){
+    const forcing=column(from+(i+.5)*dt),before=stocks[0].snow;
+    stocks=integrate(stocks,forcing,dt,sunY);
+    const mass=stocks[0].snow-before;
+    if(mass>0)depth+=snowDepth(mass,forcing.temperature);
+  }
+  return depth;
+}

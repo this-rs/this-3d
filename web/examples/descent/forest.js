@@ -1,4 +1,4 @@
-import {growingSun,plantLight,crownShadow} from './plant-light.js';
+import {plantWindGLSL,growingSun,plantLight,crownShadow} from './plant-light.js';
 import {treeAirGLSL,treeAirUniforms} from './landscape-light.js';
 import {daylightGLSL} from '../../src/daylight.js';
 import {barkGLSL,exposureGLSL} from './bough.js';
@@ -434,7 +434,7 @@ float forestWeight(vec3 root){
 }
 `;
 
-const vertexShader=treeAirGLSL+`
+const vertexShader=treeAirGLSL+plantWindGLSL+`
   ${barkGLSL}
   ${exposureGLSL}
   attribute vec4 root, shape, trait, crown;
@@ -575,6 +575,7 @@ const vertexShader=treeAirGLSL+`
         uvKind.z+=.94*(1.-smoothstep(-.012,.086,y))*(1.-.29*crown.x);
       }
     #endif
+    p.xz+=stemBend(root,p);
     float reach=length(side);
     float diffuse=plantDay.w*dot(side,light.xz)/max(reach,.012);
     float open=mix(mix(crown.x,crown.y,smoothstep(.09,.49,y)),crown.z,smoothstep(.49,.91,y));
@@ -997,7 +998,7 @@ export function createForest(height,sun,seed=0,origin,baked,library,air) {
   // direct illumination for weather must never animate the skeleton.
   // Legacy stand records without a stored direction use their supplied bake light.
   const growthSun={value:new THREE.Vector2(growth.x,growth.z)},plantDay=plantLight(sun);
-  const lighting={...treeAirUniforms(sun,air),light:{value:sun},growthSun,plantDay};
+  const lighting={plantWind:{value:new THREE.Vector4()},...treeAirUniforms(sun,air),light:{value:sun},growthSun,plantDay};
   const material=new THREE.ShaderMaterial({uniforms:{...lighting,atlas:{value:atlas},foliar:{value:foliar}},
     side:THREE.DoubleSide,alphaToCoverage:true,vertexShader,fragmentShader});
   const silhouettes=library?.silhouettes??crownAtlas(atlas);

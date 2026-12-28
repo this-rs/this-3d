@@ -855,9 +855,41 @@ out to about 16 m. Leaving this window does not erase the tracks. Navigation tes
 the underlying grade so that a boot can cross its own tracks. For scripted
 renders, pass `footContact: true` to imprint a standing pose. Walking
 already enables contacts. Pass `snowfall` in m/s and `snowTime` in seconds.
-Only positive snowfall fills older snow impressions, including
-offscreen ones. The dry clock does not contribute to the next storm. Deposition only affects this site's snow marks. It does not raise
-the whole mountain or persist after unloading the site.
+Hailstones use the penetration returned by `hailImpact`. Each occupied
+column stores the remaining depression or its burial level. Only new impact
+ticks compact the bed. Ice and hard rock retain no holes. Positions use the
+same lattice as boot pressure. At 11.7 mm per texel, a small dent is filtered
+over a wider, shallower area. Loose ejecta and chips are transient.
+
+Dry intervals retain snow impressions. The local water balance converts
+retained snow mass to thickness using air temperature. A long absence
+resamples the local column with up to 96 intervals. Once filled, marks
+are retired. The model omits pack stratigraphy and later re-exposure.
+During flight, returning to the same latitude, longitude and generation
+restores the compact journal. The player also saves it on hide and
+disposal when browser storage is available. The bare `createDescent`
+API defaults to session memory. Pass `trackStorage` implementing
+`getItem` and `setItem` to opt in across reloads. Quota errors retain
+the in-session journal. Benchmarks use clean sessions.
+
+### Storm observations
+
+* `?heure=12.8&jour=355&meteo=463950#traces` starts with a short walk
+  during simultaneous hail and snow. The local cell stops producing hail
+  before the snowfall ends. Compare with `#mesure-tassement` on a GPU.
+* `?heure=12&jour=80&meteo=96360#rigoles` shows drainage down the path.
+  A 12.5 cm subgrid distributes the existing metre-scale water budget
+  across preferred downhill paths within the 16 × 48 m trail strip.
+  The bed is fixed. The detail model does not transport sediment.
+  `#anneaux` looks toward the bank. Short capillary packets perturb both
+  refraction and reflection. Distant crests contribute unresolved roughness.
+* `?heure=12&jour=80&meteo=96480#foudre` shows a discharge.
+  `?heure=7&jour=80&meteo=566643#tornade` looks at a rotating updraft.
+  `?heure=17&jour=80&meteo=246960#vol=-12,-78,0.32` looks into the eye.
+  These views may flash. Storms are local diagnostics of atmospheric
+  conditions. The cloud envelope, wind response and lightning are
+  approximations. The model does not resolve global storm transport,
+  wind damage or debris trajectories.
 
 ## Outdoor lighting in the engine
 
@@ -1553,6 +1585,7 @@ node web/examples/descent/check-orbit.mjs
 node web/examples/descent/check-clouds.mjs
 node web/examples/descent/check-orbital-water.mjs
 node web/examples/descent/check-tracks.mjs
+node web/examples/descent/check-compaction.mjs
 node web/examples/descent/check-daylight.mjs
 node web/examples/descent/check.mjs
 node web/examples/descent/check-walk.mjs

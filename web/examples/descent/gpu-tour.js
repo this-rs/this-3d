@@ -18,6 +18,7 @@ for(const [id,title] of [
 tours.set('#mesure-pluie',{scene:'#sentier',phases:['Pluie'],duration:10,hour:12,epoch:96360,day:80});
 tours.set('#mesure-grele',{scene:'#sentier',phases:['Grêle'],duration:10,hour:12,epoch:96480,day:80});
 tours.set('#mesure-neige',{scene:'#sol=-49,-20.5',phases:['Neige'],duration:10,hour:12.8,epoch:1500,day:355});
+tours.set('#mesure-tassement',{scene:'#sol=-49,-20.5',phases:['Grêle sur neige'],duration:10,hour:12.8,epoch:463950,day:355});
 export function tourRoute(hash){return tours.get(hash);}
 const number=new Intl.NumberFormat('fr-FR',{maximumFractionDigits:1});
 

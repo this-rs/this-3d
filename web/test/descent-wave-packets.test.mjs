@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import {ok} from 'node:assert/strict';
-import {createLake} from '../examples/descent/wake-surface.js';
+import {createLake,rainPacket} from '../examples/descent/wake-surface.js';
 
 // Free water without a body wake. Keep a margin around the 64 m window
 // so translating it by three wave periods never wraps to the other side.
@@ -63,5 +63,20 @@ test('wind waves form locally coherent packets without rows of repeated crests',
     }
     ok(height<.55,'repeated crest heights '+height);
     ok(slope<.35,'repeated reflection slopes '+slope);
+  }
+});
+
+test('rain packet phases wrap seamlessly and their support fits four neighbouring anchors',()=>{
+  const {pitch,period,clock,short,long}=rainPacket;
+  ok(Number.isInteger(clock/period));
+  for(let i=0;i<=100;i++){
+    const wavelength=short+(long-short)*i/100;
+    const k=2*Math.PI/wavelength,tension=.000073*k*k;
+    const omega=Math.sqrt(k*(9.81+tension));
+    const group=(9.81+3*tension)/(2*omega);
+    // Farthest front plus taper, with the largest random offset.
+    ok(group*period+.043<.18&&.18+.3*pitch<pitch);
+    // At 60 Hz even the shortest carrier moves less than half a cycle.
+    ok(omega/60<Math.PI);
   }
 });

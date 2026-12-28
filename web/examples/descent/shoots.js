@@ -1,4 +1,4 @@
-import {leafTransmissionGLSL,plantLight,crownShadow} from './plant-light.js';
+import {plantWindGLSL,leafTransmissionGLSL,plantLight,crownShadow} from './plant-light.js';
 import * as THREE from 'three';
 import {boughModel,boughGLSL,boughBend,barkGLSL,skyResponse} from './bough.js';
 import {shootModels} from './foliage.js';
@@ -18,7 +18,7 @@ export const scoreGLSL=/* glsl */`
     return min(1.,1.54*smoothstep(.42*detailLimit,detailLimit,score));
   }
 `;
-const vertexShader=/* glsl */`
+const vertexShader=plantWindGLSL+/* glsl */`
   attribute vec4 organ,foot,axis,width,pigment;
   uniform vec3 light;
   uniform vec4 plantDay;
@@ -41,6 +41,7 @@ const vertexShader=/* glsl */`
     n*=inversesqrt(max(dot(n,n),1e-14));
     vec3 side=width.xyz+n*width.w*(position.y-.5);
     vec3 p=foot.xyz+axis.xyz*position.y+side*position.x+n*axis.w*position.z;
+    p.xz+=.12*length(axis.xyz)*position.y*position.y*gustLoad(foot.xz);
     base=pigment.rgb*(.81+.34*position.y);
     ray=p-cameraPosition;
     gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
@@ -118,7 +119,7 @@ const fragmentShader=/* glsl */`
 export function shootBatches(parent,sun,models=shootModels(),barkAtlas=null){
   const pool=[],active=[],limit={value:0};
   const material=new THREE.ShaderMaterial({vertexShader,fragmentShader,side:THREE.DoubleSide,
-    uniforms:{light:{value:sun},plantDay:plantLight(sun),barkAtlas:{value:barkAtlas}},alphaToCoverage:true});
+    uniforms:{plantWind:{value:new THREE.Vector4()},light:{value:sun},plantDay:plantLight(sun),barkAtlas:{value:barkAtlas}},alphaToCoverage:true});
   const buckets=models.map(({position,organ,index})=>{
     const cost=index.length/3,capacity=Math.floor(budget/cost);
     const geometry=new THREE.InstancedBufferGeometry();

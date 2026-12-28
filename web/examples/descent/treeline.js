@@ -1,4 +1,4 @@
-import {growingSun,crownShadow} from './plant-light.js';
+import {plantWindGLSL,growingSun,crownShadow} from './plant-light.js';
 import {daylightGLSL} from '../../src/daylight.js';
 import {treeAirGLSL,treeAirUniforms} from './landscape-light.js';
 import * as THREE from 'three';
@@ -289,9 +289,9 @@ export function createTreeline(data,atlas,sun,light,forest,baked){
   const silhouettes=shared??crownAtlas();
   const material=new THREE.ShaderMaterial({
     transparent:true,depthWrite:false,
-    uniforms:{atlas:{value:silhouettes},...treeAirUniforms(sun,light),fade,
+    uniforms:{plantWind:{value:new THREE.Vector4()},atlas:{value:silhouettes},...treeAirUniforms(sun,light),fade,
       transfer:{value:local?.range??new THREE.Vector2()}},
-    vertexShader:treeAirGLSL+`
+    vertexShader:treeAirGLSL+plantWindGLSL+`
       attribute vec4 root,form;
       uniform vec2 transfer;
       varying float opacity;
@@ -309,6 +309,7 @@ export function createTreeline(data,atlas,sun,light,forest,baked){
         vec3 p=root.xyz;
         p.xz+=root.w*right*position.x*form.y;
         p.y+=root.w*(y*1.16-.16);
+        p.xz+=stemBend(root,p);
         vec3 visibility=dayVisibility(root.xz);
         // Diffuse reflectance in linear RGB, in the same range as
         // standColour on the terrain. Use the same direct, sky and

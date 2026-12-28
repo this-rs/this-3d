@@ -78,7 +78,9 @@ function destination(){
   const hash=(deviceOnly&&tourRoute(location.hash)?.scene)||location.hash;
   const valley=valleyViews.get(hash);
   if(valley)return worldFrame(valley.lat,valley.lon);
-  if(hash==='#neige')return worldFrame(-49,-20.5);
+  if(hash==='#neige'||hash==='#traces')return worldFrame(-49,-20.5);
+  if(hash==='#cumul')return worldFrame(-47,2);
+  if(hash==='#tornade')return worldFrame(18,69);
   if(hash==='#aiguilles')return worldFrame(-63,-174);
   if(hash==='#epicea'||hash==='#ramure')return worldFrame(-48,-140);
   if(hash==='#racines'||hash==='#tangara')return worldFrame(4,122);
@@ -164,7 +166,7 @@ const flightAim={yaw:0,pitch:0},walkAim={yaw:0,pitch:0};
 const firstSteps=new Set(),keys=new Set(),pad={forward:0,right:0,run:false};
 const samples=[],intervals=[],result=$('#result');
 let lastStep,cadence,phase,driverName;
-const buildName='Nadir · Vol 33';
+const buildName='Nadir · Vol 34';
 let backendRetried=false;
 function finishWalk(){
   if(lastStep===undefined)return;
@@ -2099,7 +2101,9 @@ async function initialise(){
     solarHour=dayHours(9.5-origin.lon/15);
     if(!skyParams.has('jour'))solarDay=80;
   }
-  const initial=await createDescent(canvas,origin,{solarHour,solarDay,gpuOnly:deviceOnly,onRecovery:recoveryStatus,
+  let trackStorage;
+  try{if(!measurement&&!diagnostic)trackStorage=localStorage;}catch{/* The session journal still works. */}
+  const initial=await createDescent(canvas,origin,{trackStorage,solarHour,solarDay,gpuOnly:deviceOnly,onRecovery:recoveryStatus,
     onRenderer:diagnostic?r=>{probeRenderer=r;}:undefined,
     onBackendRetry:deviceOnly?retryBackend:undefined,orbitalStart:true});
   if(closed){initial.dispose();return;}
@@ -2206,6 +2210,9 @@ addEventListener('keyup',e=>{
   if(pressedAtStart.has(key))pressedAtStart.set(key,false);
 },{signal:starting.signal});
 addEventListener('blur',()=>pressedAtStart.clear(),{signal:starting.signal});
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden&&!closed)view?.saveGround();
+});
 addEventListener('pagehide',e=>{
   if(e.persisted){releaseControls();setRunning(false);}
   else dispose();

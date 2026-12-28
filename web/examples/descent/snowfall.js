@@ -1,3 +1,4 @@
+import {bulkAir} from './hail-lens.js';
 import {hailLightGLSL} from './hail-light.js';
 import {Vector4,Points,InstancedBufferGeometry,BufferAttribute,ShaderMaterial,Vector2,Vector3} from 'three';
 import {precipitationExtinction,inspectionSnowRate} from './precipitation.js';
@@ -53,14 +54,14 @@ export function createSnowfall({sun=new Vector3(.748,.36,-.567).normalize(),seed
   const specimens={value:0},magnification={value:0},inspectRain={value:0};
   const inspectHail={value:0},pellets={value:0},growth=new Vector2();
   const hailMotion=new Vector3(-1,0,0),hailSurface=new Vector4(.8,.66,0,1);
-  const tiles={value:1},accretion=new Vector2();
+  const tiles={value:1},accretion=new Vector2(),airProfile=new Float32Array(12);
   const clock={value:0},pixels={value:1};
   const drift=new Vector2(),wind=new Vector2();
   const flow=new Vector2(),liquid={value:0},strength={value:1},extinction={value:0};
   let previous;
   const material=new ShaderMaterial({uniforms:{
     screen,resolution,hasScene,specimens,magnification,inspectRain,dayObscuration,
-    inspectHail,pellets,tiles,accretion:{value:accretion},hailMotion:{value:hailMotion},hailSurface:{value:hailSurface},growth:{value:growth},
+    inspectHail,pellets,tiles,airProfile:{value:airProfile},accretion:{value:accretion},hailMotion:{value:hailMotion},hailSurface:{value:hailSurface},growth:{value:growth},
     indices:{value:new Vector2(ice.index,water.index)},
     absorption:{value:water.absorption},iceAbsorption:{value:ice.absorption},
     clock,pixels,liquid,strength,extinction,sun:{value:sun},drift:{value:drift},wind:{value:wind}},
@@ -469,13 +470,16 @@ export function createSnowfall({sun=new Vector3(.748,.36,-.567).normalize(),seed
       // Fraction of the radius built up by collection. Porosity drives
       // internal scattering. The same size can carry different ice masses.
       const original=Math.max(0,ice+(body.melted??0)-dry-wet);
-      const volume=Math.PI/6*diameter**3;
+      const volume=Math.max(1e-16,Math.PI/6*diameter**3-water/1000);
       const shell=Math.max(0,1-Math.cbrt(original/(450*volume)));
-      accretion.set(shell,Math.max(0,1-(ice/917+water/1000)/volume));
+      accretion.set(shell,bulkAir(body));
+      if(body.porosity)airProfile.set(body.porosity);
+      else airProfile.fill(accretion.y);
       hailSurface.set(roughness,dry+wet>0?dry/(dry+wet):1,Math.min(1,18*(1-frozen)),frozen);
     }else{
       hailMotion.set(-1,0,0);
       accretion.set(.5,.2);
+      airProfile.fill(.2);
       hailSurface.set(.8,.66,0,1);
     }
     hailScale=body?front.hailScale??.010:0;

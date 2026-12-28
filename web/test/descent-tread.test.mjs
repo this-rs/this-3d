@@ -56,6 +56,7 @@ test('world relief respects the landing and bed and stays independent of the mov
     max=Math.max(max,h-1);
     equal(h,repeat.height(x,z));
     equal(h,planting.height(x,z));
+    equal(h,1+p.relief(x,z,1));
     if(Math.abs(h-other.height(x,z))>.001)different++;
     equal(lake.height(x,z),-.22);
     ok(Math.abs(shallows.height(x,z)+.145-.5*(h-1))<1e-12);

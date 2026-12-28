@@ -3,6 +3,7 @@ import {daylightAirGLSL} from '../../src/daylight.js';
 import {hydrometeor,representative} from '../../src/hydrometeors.js';
 import {hailImpact} from '../../src/material-impact.js';
 
+import {bulkAir,airScattering} from './hail-lens.js';
 import {impactGrid,impactFrequency,impactSpan} from './precipitation.js';
 
 const saturate=x=>Math.max(0,Math.min(1,x));
@@ -127,8 +128,8 @@ const vertexShader=/* glsl */`
         mode=2.;
         opacity*=min(1.,.2+speed)*(ice?.35:.85);
       }else if(hail){
-        // Spherical imprint on a yielding bed. The displaced rim and
-        // dark centre relax in place; no permanent terrain edit.
+        // Short-lived loose ejecta over the settled relief in the
+        // receiver atlas. Compression below drives the ice motion.
         float depth=min(.5*d,deformation.y*pressed);
         r=sqrt(max(0.,depth*(d-depth)))+.16*d;
         opacity*=smoothstep(0.,.18,depth/d);
@@ -173,6 +174,7 @@ const vertexShader=/* glsl */`
       }else{
         squash=pressed*(1.-smoothstep(0.,max(loading,.000001),age))*deformation.x/d;
       }
+      profile=2.*size;
       float landing=2.*dot(velocity,n)/max(.001,9.81*n.y);
       float flight=min(landing,age);
       p+=velocity*flight-vec3(0.,4.905*flight*flight,0.);
@@ -245,7 +247,8 @@ const fragmentShader=daylightAirGLSL+/* glsl */`
   uniform sampler2D screen;
   uniform vec2 resolution;
   uniform bool hasScene;
-  uniform float focal,waterIndex,hailRoughness;
+  uniform float focal,waterIndex,hailRoughness,hailAir,iceIndex;
+  uniform vec3 iceAbsorption;
   void main(){
     float r=length(uvLocal),mode=floor(pigment.y+.5);
     vec3 ray=normalize(eyeRay),n=normalize(axis);
@@ -272,18 +275,41 @@ const fragmentShader=daylightAirGLSL+/* glsl */`
       }
       a*=1.-smoothstep(.80,1.,shell);
       vec3 cap=normalize(vec3(uvLocal,sqrt(max(.002,1.-r*r))))*mat3(viewMatrix);
-      vec3 fill=dayFill(sun.y)*(.38+.55*max(0.,cap.y));
-      colour=sRGBTransferOETF(vec4((fill+.38*dayBeam*max(0.,dot(cap,sun)))*vec3(.76,.87,.94),1.)).rgb;
+      // Resolve the shorter optical path of a chip. Detached pieces
+      // retain the same bulk air fraction as the parent ice.
+      cap=faceforward(cap,ray,cap);
+      vec3 path=refract(ray,cap,1./iceIndex);
+      float chord=max(0.,-dot(path,cap))*pigment.w;
+      vec3 sky=dayFill(sun.y);
+      vec3 scattered=(sky*(.26+.54*max(0.,cap.y))+.34*dayBeam*max(0.,dot(cap,sun)))*vec3(.78,.89,.98);
+      vec3 through=scattered;
+      if(hasScene){
+        vec2 shift=(mat3(viewMatrix)*(path-ray)).xy*chord*focal/max(.01,length(eyeRay));
+        vec2 uv=clamp((gl_FragCoord.xy+shift)/resolution,0.,1.);
+        through=sRGBTransferEOTF(vec4(textureLod(screen,uv,0.).rgb,1.)).rgb;
+      }
+      vec3 transmission=exp(-chord*(iceAbsorption+${airScattering}*hailAir));
+      vec3 mirror=reflect(ray,cap);
+      float fresnel=.018+.982*pow(1.-clamp(-dot(ray,cap),0.,1.),5.);
+      vec3 reflected=sky*mix(vec3(.09,.13,.16),vec3(.76,.85,.96),smoothstep(-.18,.27,mirror.y));
+      float flash=pow(max(0.,dot(mirror,sun)),mix(125.,30.,hailRoughness));
+      vec3 radiance=mix(mix(scattered,through,transmission),reflected,fresnel)+dayBeam*.48*flash;
+      colour=sRGBTransferOETF(vec4(radiance,1.)).rgb;
     }else if(mode==3.){
       a*=1.-smoothstep(.48,1.,r+.09*sin(8.*uvLocal.x)*sin(9.*uvLocal.y));
       colour=dayFill(sun.y)*vec3(.75,.85,.98);
     }else{
       if(mode==2.){
-        float width=clamp(fwidth(r),.044,.25);
+        // Filter each flank of the capillary packet in its radial
+        // direction. A broader support dilutes the reflected energy.
+        float pixel=fwidth(r),width=clamp(pixel,.055,.23);
         float crest=1.-smoothstep(0.,width,abs(r-.89));
         float trough=1.-smoothstep(0.,width,abs(r-.72));
-        a*=.70*crest+.46*trough;
-        n=normalize(n+vec3(uvLocal.x,0.,-uvLocal.y)*(.68*crest-.46*trough));
+        float tail=1.-smoothstep(0.,width,abs(r-.55));
+        float gain=min(1.,.092/width)*(1.-smoothstep(.17,.55,pixel));
+        a*=(.73*crest+.49*trough+.25*tail)*gain;
+        vec3 u=normalize(cross(n,vec3(0.,0.,1.))),v=cross(n,u);
+        n=normalize(n+(u*uvLocal.x+v*uvLocal.y)*(.68*crest-.46*trough+.31*tail));
       }else if(mode==4.){
         float height=uvLocal.y;
         rim=smoothstep(.82,1.,height);
@@ -342,7 +368,7 @@ const fragmentShader=daylightAirGLSL+/* glsl */`
     gl_FragColor=vec4(colour,a);
   }`;
 
-export function createWaterContact({sun,seed=0,groundAt,depthAt,materialAt,surfaceAt=()=>0,sampleAt,dayObscuration={value:0}}){
+export function createWaterContact({sun,seed=0,groundAt,depthAt,materialAt,onIndent,surfaceAt=()=>0,sampleAt,dayObscuration={value:0}}){
   const data=new Float32Array(capacity*stride);
   const buffer=new T.InstancedInterleavedBuffer(data,stride).setUsage(T.DynamicDrawUsage);
   const geometry=contactGeometry(buffer);
@@ -352,10 +378,11 @@ export function createWaterContact({sun,seed=0,groundAt,depthAt,materialAt,surfa
   const lipBuffer=new T.InstancedInterleavedBuffer(lips,stride).setUsage(T.DynamicDrawUsage);
   const sheets=contactGeometry(lipBuffer,true);
   const focal={value:1},screen={value:null},hasScene={value:false},resolution={value:new T.Vector2()};
-  const hailRoughness={value:.5};
+  const hailRoughness={value:.5},hailAir={value:.2},ice=hydrometeor('hail',.001);
   const material=new T.ShaderMaterial({vertexShader,fragmentShader,transparent:true,
     depthWrite:false,side:T.DoubleSide,forceSinglePass:true,
-    uniforms:{sun:{value:sun},dayObscuration,focal,hailRoughness,waterIndex:{value:hydrometeor('rain',.001).index},screen,hasScene,resolution}});
+    uniforms:{sun:{value:sun},dayObscuration,focal,hailRoughness,hailAir,
+      iceIndex:{value:ice.index},iceAbsorption:{value:ice.absorption},waterIndex:{value:hydrometeor('rain',.001).index},screen,hasScene,resolution}});
   const mesh=new T.Mesh(geometry,material);
   mesh.visible=mesh.frustumCulled=false;
   mesh.renderOrder=13;
@@ -364,6 +391,7 @@ export function createWaterContact({sun,seed=0,groundAt,depthAt,materialAt,surfa
   crowns.renderOrder=13.5;
   mesh.add(crowns);
   const normal=new Float32Array(3);
+  let processed;
   function update({x,z,time,focal:pixels,fall,snowy=false,wetness=0,clearance}){
     mesh.visible=false;
     geometry.instanceCount=sheets.instanceCount=0;
@@ -373,6 +401,11 @@ export function createWaterContact({sun,seed=0,groundAt,depthAt,materialAt,surfa
     const melted=body&&!(body.ice>0);
     const rainRate=(fall?.rain??0)+(melted?hailRate:0);
     const rate=rainRate+(fall?.snow??0)+(melted?0:hailRate);
+    // Rendering replays an impact for up to 1.5 s, including mirror and
+    // paused redraws. Commit only newly crossed contact ticks, once.
+    const tick=Math.floor(time*impactFrequency);
+    const after=processed??tick-Math.ceil(.36*impactFrequency);
+    processed=tick;
     if(!(clearance<7&&rate>0))return false;
     focal.value=pixels;
     const east=fall.east??.69,south=fall.south??.11;
@@ -382,6 +415,7 @@ export function createWaterContact({sun,seed=0,groundAt,depthAt,materialAt,surfa
     const hail=body?{diameter:body.diameter,speed:body.speed,ice:body.ice,
       water:body.water,density:body.density,mass:body.ice+body.water,roughness:saturate(body.roughness)}:representative('hail',hailRate);
     hailRoughness.value=hail.roughness??.5;
+    hailAir.value=body?bulkAir(body):.2;
     const pellets=melted?0:hailRate/hail.mass,flakes=(fall.snow||0)/snow.mass;
     const unresolved=body?0:pellets;
     const population=unresolved+flakes+rainRate/rain.mass;
@@ -393,7 +427,6 @@ export function createWaterContact({sun,seed=0,groundAt,depthAt,materialAt,surfa
     const sparseChance=perSlot/sparseShare,nearChance=(perSlot-sparseShare)/(1-sparseShare);
     // Event keys use the world cell and absolute time slot, never the
     // eye or frame number. Seeking never replays missed impacts.
-    const tick=Math.floor(time*impactFrequency);
     const duration=body&&pellets>0?history:.36;
     for(let s=tick-Math.ceil(duration*impactFrequency);s<=tick+future;s++){
       const age=time-s/impactFrequency;
@@ -444,6 +477,9 @@ export function createWaterContact({sun,seed=0,groundAt,depthAt,materialAt,surfa
         const {launch,spread,fragments=0,fragmentSpeed=0,coreDiameter=0,chipDiameter=0,
           compression=0,indentation=0}=contactResponse(drop,ice,closing,lake||pool,snowy,
           depthAt?saturate(film/.0006):wetness,pellet,target);
+        if(target&&s>after&&s<=tick&&indentation>0){
+          onIndent?.({x:px,z:pz,diameter:drop.diameter,material:target,indentation});
+        }
         // Keep a returning chip until it meets the tangent plane. Use
         // the steepest possible launch as an upper bound for all six.
         if(age>.36&&age>.12+2*Math.max(launch,fragmentSpeed)/(9.81*Math.max(.001,ny/norm)))continue;

@@ -205,6 +205,50 @@ vec2 windFacets(vec2 p,mat2 dp,float breaking){
 }
 `;
 
+// Group the rain flux into short gravity-capillary packets outside
+// the moving impact atlas. These only perturb the optical normal; the
+// resolved solver owns displacement, spray and the lake's mass budget.
+export const rainPacket={pitch:.26,period:.5,clock:64,short:.028,long:.052};
+const rainOptics=/* glsl */`
+uniform vec2 rainSurface; // liquid equivalent mm/h, seconds modulo 64
+vec3 rainSeed(vec3 cell){
+  vec3 q=fract(cell*vec3(.1031,.1030,.0973));
+  q+=dot(q,q.yzx+33.33);
+  return fract((q.xxy+q.yzz)*q.zyx);
+}
+vec2 rainSlopes(vec2 p,mat2 dp){
+  const float pitch=${rainPacket.pitch},period=${rainPacket.period};
+  vec2 grid=p/pitch,base=floor(grid);
+  vec2 slope=vec2(0.);
+  // Nearest four grid corners suffice: the centres can move .30
+  // cells and the outermost crest dies before the next cell boundary.
+  for(int i=0;i<4;i++){
+    vec2 node=base+vec2(float(i%2),float(i/2));
+    float tick=rainSurface.y/period+rainSeed(vec3(node,2.7)).x;
+    float age=period*fract(tick);
+    vec3 drop=rainSeed(vec3(node,mod(floor(tick),${rainPacket.clock/rainPacket.period}.)));
+    vec2 v=pitch*(grid-node-.6*(drop.xy-.5));
+    float r=length(v);
+    if(r>.18)continue;
+    vec2 radial=v/max(.001,r);
+    float k=6.283185/mix(${rainPacket.short},${rainPacket.long},drop.z);
+    float tension=.000073*k*k;
+    float omega=sqrt(k*(9.81+tension));
+    float group=(9.81+3.*tension)/(2.*omega);
+    // The carrier travels at omega/k. The envelope travels at dω/dk.
+    float offset=r-group*age;
+    float packet=1.-smoothstep(.006,.043,abs(offset));
+    float energy=smoothstep(0.,.042,age)*(1.-smoothstep(.21,period,age));
+    // Project the pixel onto the local radial wave vector. A grazing
+    // pixel may still resolve the sides of an otherwise narrow ring.
+    vec2 phase=k*abs(radial*dp);
+    float gain=1.-smoothstep(.46,3.141593,max(phase.x,phase.y));
+    slope+=radial*(.21*energy*packet*gain*sin(k*r-omega*age));
+  }
+  return slope;
+}
+`;
+
 export const lakeOptics=/* glsl */`
 uniform sampler2D mirror;
 uniform bool inspectWaves;
@@ -287,6 +331,7 @@ vec3 reflectedBank(vec3 r){
 
 ${wakeIntersection}
 ${windOptics}
+${rainOptics}
 vec3 waterFacet(inout vec2 p,vec3 ray,out mat2 dp,out vec4 wake,out float broken,out float crest){
   // A single screen pixel may cover hundreds of metres on the lake
   // near the horizon. Derive wave support from the eye, independently
@@ -305,6 +350,17 @@ vec3 waterFacet(inout vec2 p,vec3 ray,out mat2 dp,out vec4 wake,out float broken
   // original metric for bed, shadows, contact and the optical path.
   mat2 windPixel=dp*(1.+.55*smoothstep(.06,.65,span));
   vec2 slope=windSlope+wake.xy+windFacets(p,windPixel,broken);
+  if(rainSurface.x>0.){
+    float rain=sqrt(rainSurface.x/(rainSurface.x+13.));
+    float resolved=1.-smoothstep(.021,.062,span);
+    // Resolved crowns supply the initial sheet. A surviving train of
+    // ripples must also refract the lake right under the observer.
+    float outer=mix(.76,1.,smoothstep(.2,3.9,length(p-cameraPosition.xz)));
+    if(resolved*outer>0.)slope+=rainSlopes(p,dp)*(rain*resolved*outer);
+    // Preserve the integrated slope variance in the broad solar lobe
+    // as individual rings become subpixel. Never create foam this way.
+    broken+=.29*rain*(1.-broken)*(1.-resolved)*(1.-smoothstep(.35,2.,span));
+  }
   if(crest>.0001){
     // Capillary breakup only where the solved surface overturns.
     // Refract the footprint by the moving crest before sampling it.

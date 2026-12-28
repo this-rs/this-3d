@@ -1,4 +1,4 @@
-import {plantLight,crownShadow} from './plant-light.js';
+import {plantWindGLSL,plantLight,crownShadow} from './plant-light.js';
 import {groveShoots,scoreGLSL} from './shoots.js';
 import {foliageAtlas,foliageGLSL} from './foliage.js';
 import {bakeTerrainBatches,terrainBatches,terrainRanges} from '../../src/terrain-batches.js';
@@ -119,7 +119,7 @@ function surfaces() {
   return t;
 }
 
-const vertexShader = `
+const vertexShader = plantWindGLSL+`
   attribute vec3 tint;
   varying vec2 coord;
   varying vec3 rgb;
@@ -155,6 +155,7 @@ const vertexShader = `
       // Torsion across a shoot keeps its centreline on the woody axis.
       vec3 twist=cross(normalize(axis),width);
       p=start+axis*uv.y+(width+twist*((uv.y-.5)*.51))*(uv.x-.5);
+      p.xz+=.12*length(axis)*uv.y*uv.y*gustLoad(start.xz);
       shootRay=p-cameraPosition;
       sunAccess=clamp(.17+2.27*(tint.g-.112),.17,1.);
       // A subpixel sliver has a very elongated footprint. Keep its mip
@@ -754,7 +755,7 @@ export function createGrove(height, sun, seconds, forestShadow, scans={}, siteSe
   if(library)library.bark=bark;
 
   const growth = {value: 1};
-  const detail={plantDay:plantLight(sun),detailLimit:shoots?.limit??{value:0},shootLook:shoots?.look??{value:new THREE.Vector3()}};
+  const detail={plantWind:{value:new THREE.Vector4()},plantDay:plantLight(sun),detailLimit:shoots?.limit??{value:0},shootLook:shoots?.look??{value:new THREE.Vector3()}};
   function batch(geometry, defines, texture) {
     const material = new THREE.ShaderMaterial({
       vertexShader, fragmentShader, defines, side: THREE.DoubleSide, alphaToCoverage:true,

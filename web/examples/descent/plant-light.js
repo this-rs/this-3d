@@ -54,3 +54,22 @@ export const leafTransmissionGLSL=/* glsl */`
     return mix(vec3(.34,.52,.084),vec3(.49,.46,.046),gold);
   }
 `;
+
+// Quadratic drag below reconfiguration speed; bound tip displacement
+// as blades fold into the flow. Gust fronts cross nearby plants in
+// sequence. Roots and the growth/light field never move with the canopy.
+export const plantWindGLSL=/* glsl */`
+  uniform vec4 plantWind;
+  vec2 gustLoad(vec2 root){
+    float speed=max(.01,length(plantWind.xy));
+    vec2 axis=plantWind.xy/speed;
+    float phase=dot(axis,root)*.36-plantWind.z*2.15;
+    float gust=.71+.19*sin(phase)+.10*sin(.61*phase+root.y*.23);
+    return axis*gust*min(1.,speed*speed/234.+.32*plantWind.w);
+  }
+  vec2 stemBend(vec4 foot,vec3 p){
+    float rise=clamp((p.y-foot.y)/max(.1,foot.w),0.,1.);
+    float range=length(p-cameraPosition);
+    return .062*foot.w*rise*rise*gustLoad(foot.xz)*smoothstep(3.,10.,range);
+  }
+`;
