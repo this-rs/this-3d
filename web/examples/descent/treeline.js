@@ -42,7 +42,15 @@ function indexStand(all){
   for(let k=1;k<offsets.length;k++)offsets[k]+=offsets[k-1];
   const cursor=offsets.slice();
   for(let k=0;k<all.length;k+=8)indices[cursor[key(k)]++]=k;
-  return {boxes,cells,grid:{offsets,indices,width,height,i0,j0,peak}};
+  // Invert the distant tile membership here, off the render thread.
+  // Entries address the original back-to-front order, including crowns
+  // from overlapping tiles at similar depths.
+  const starts=new Uint32Array(tiles.size+1),crowns=new Uint32Array(cells.length);
+  for(let i=0;i<cells.length;i++)starts[cells[i]+1]++;
+  for(let i=1;i<=tiles.size;i++)starts[i]+=starts[i-1];
+  const next=starts.slice();
+  for(let i=0;i<cells.length;i++)crowns[next[cells[i]]++]=i;
+  return {boxes,starts,crowns,grid:{offsets,indices,width,height,i0,j0,peak}};
 }
 
 function localStand(all,forest,{offsets,indices,width,height,i0,j0,peak}){
@@ -217,7 +225,7 @@ export function bakeTreeline(data,sun,origin,height){
 }
 
 export function createTreeline(data,atlas,sun,light,forest,baked){
-  const {all,shade,boxes,cells,grid}=baked??bakeTreeline(data,sun,forest?.origin,forest?.height);
+  const {all,shade,boxes,starts,crowns,grid}=baked??bakeTreeline(data,sun,forest?.origin,forest?.height);
   const side=1024,visible=new Uint8Array(boxes.length/6),bounds=new THREE.Box3();
   const smooth=THREE.MathUtils.smoothstep;
   const shadow=new THREE.DataTexture(shade,side,side,THREE.RedFormat);
@@ -228,7 +236,8 @@ export function createTreeline(data,atlas,sun,light,forest,baked){
   const g=new THREE.InstancedBufferGeometry();
   g.setAttribute('position',new THREE.Float32BufferAttribute([-.88,0,0,.88,0,0,0,1.31,0],3));
   const buffer=new THREE.InstancedInterleavedBuffer(new Float32Array(all.length),8);
-  const slots=new Uint32Array(cells.length),writes=instanceWrites(buffer);
+  const bits=new Uint32Array(Math.ceil(crowns.length/32));
+  const slots=new Uint32Array(crowns.length),writes=instanceWrites(buffer);
   buffer.setUsage(THREE.DynamicDrawUsage);
   g.setAttribute('root',new THREE.InterleavedBufferAttribute(buffer,4,0));
   g.setAttribute('form',new THREE.InterleavedBufferAttribute(buffer,4,4));
@@ -293,21 +302,40 @@ export function createTreeline(data,atlas,sun,light,forest,baked){
       bounds.min.fromArray(boxes,6*i);
       bounds.max.fromArray(boxes,6*i+3);
       const next=!cull||frustum.intersectsBox(bounds)?1:0;
-      if(visible[i]!==next)changed=true;
+      if(visible[i]===next)continue;
+      // Each crown belongs to exactly one tile. Change just its bit
+      // when the tile crosses a plane, leaving other tiles untouched.
+      for(let j=starts[i];j<starts[i+1];j++){
+        const index=crowns[j];
+        bits[index>>>5]^=1<<(index&31);
+      }
+      changed=true;
       visible[i]=next;
     }
     if(!changed)return;
     let count=0;
-    for(let i=0;i<cells.length;i++)if(visible[cells[i]]){
-      // Zero denotes an unused slot. Preserve the back-to-front order
-      // and the resident tail when a visible tile drops out of view.
-      if(slots[count]!==i+1){
-        slots[count]=i+1;
-        const offset=count*8;
-        for(let j=0;j<8;j++)buffer.array[offset+j]=all[8*i+j];
-        writes.mark(offset,offset+8);
+    const target=buffer.array;
+    for(let j=0;j<bits.length;j++){
+      let first=-1,last;
+      // Consume the lowest set bit first to retain the draw order.
+      for(let m=bits[j];m;m&=m-1){
+        const i=32*j+31-Math.clz32(m&-m);
+        // Keep the resident tail when a visible tile drops out of view.
+        if(slots[count]!==i+1){
+          slots[count]=i+1;
+          const p=count*8,k=i*8;
+          target[p]=all[k];target[p+1]=all[k+1];
+          target[p+2]=all[k+2];target[p+3]=all[k+3];
+          target[p+4]=all[k+4];target[p+5]=all[k+5];
+          target[p+6]=all[k+6];target[p+7]=all[k+7];
+          if(first<0)first=p;
+          last=p+8;
+        }
+        count++;
       }
-      count++;
+      // At eight floats per crown one word spans at most 256 floats,
+      // which instanceWrites would merge into one range anyway.
+      if(first>=0)writes.mark(first,last);
     }
     g.instanceCount=count;
     writes.publish();

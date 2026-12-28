@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import {deepEqual,equal,rejects} from 'node:assert/strict';
 import {prepareSite} from '../examples/descent/site-jobs.js';
+import {terrainJob} from '../examples/descent/geography.js';
 
 const prepare=signal=>prepareSite({lat:0,lon:0},{x:0,y:1,z:0},signal);
 function fixture(t,Worker){
@@ -63,6 +64,27 @@ test('a report alone never replaces successfully prepared terrain',async t=>{
     terminate(){}
   });
   deepEqual(await prepare(),{mesh:true,relief:true,materials:true,light:true});
+});
+
+test('worker transfer preserves every local culling bound, class and index view',async t=>{
+  const site={height:(x,z)=>9*Math.sin(x*.006+z*.003)};
+  const {tiles}=terrainJob('mesh',site,{},undefined,{transfer:true});
+  const transfer=[tiles.ordered.buffer,tiles.rows.buffer,tiles.cores[0].indices.buffer];
+  fixture(t,class {
+    postMessage({job}){
+      const payload=job==='mesh'?structuredClone({tiles},{transfer}):{};
+      queueMicrotask(()=>this.onmessage({data:{payload}}));
+    }
+    terminate(){}
+  });
+  const {tiles:result}=await prepare();
+  const local=terrainJob('mesh',site,{}).tiles;
+  deepEqual(result,local);
+  const buffer=result.blocks[0].indices.buffer;
+  for(const [i,{indices}] of result.blocks.entries()){
+    equal(indices.buffer,buffer);
+    equal(indices.byteOffset,local.blocks[i].indices.byteOffset);
+  }
 });
 
 test('a policy report cannot mask a script error, a running worker failure or cancellation',async t=>{

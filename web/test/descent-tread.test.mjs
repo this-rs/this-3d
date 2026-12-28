@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import {deepEqual,equal,ok} from 'node:assert/strict';
 import {Box3,Frustum,Matrix4,PerspectiveCamera,Vector3} from 'three';
-import {createTread} from '../examples/descent/tread.js';
+import {createTread,treadSurface} from '../examples/descent/tread.js';
 
 function setup(t,base,seed){
   const tread=createTread(base,seed);
@@ -12,6 +12,7 @@ function setup(t,base,seed){
 test('world relief respects the landing and bed and stays independent of the moving chart',t=>{
   const plane=()=>1;
   const p=setup(t,plane,93),repeat=setup(t,plane,93),other=setup(t,plane,27);
+  const planting=treadSurface(plane,93);
   const lake=setup(t,()=>-.22,93),shallows=setup(t,()=>-.145,93);
   equal(p.height(0,0),1);
   equal(p.height(-1.5,0),1);
@@ -23,6 +24,7 @@ test('world relief respects the landing and bed and stays independent of the mov
     min=Math.min(min,h-1);
     max=Math.max(max,h-1);
     equal(h,repeat.height(x,z));
+    equal(h,planting.height(x,z));
     if(Math.abs(h-other.height(x,z))>.001)different++;
     equal(lake.height(x,z),-.22);
     ok(Math.abs(shallows.height(x,z)+.145-.5*(h-1))<1e-12);

@@ -92,7 +92,9 @@ function topology(){
     border:Uint16Array.from(border),indices:Uint16Array.from(indices)};
 }
 
-export function createTread(rootHeight,seed=0){
+// Planting needs the same centimetre heights as the walker, but none
+// of the moving mesh, skirt, culling or shadow buffers.
+export function treadSurface(rootHeight,seed=0){
   const a=12.91+(Math.imul(seed,0x597ca985)>>>0)/16777216;
   const b=-7.63+(Math.imul(seed,0x8db3d749)>>>0)/16777216;
   function relief(x,z,y){
@@ -109,7 +111,11 @@ export function createTread(rootHeight,seed=0){
     const y=rootHeight(x,z);
     return y+relief(x,z,y);
   }
+  return {height,relief};
+}
 
+export function createTread(rootHeight,seed=0){
+  const {height,relief}=treadSurface(rootHeight,seed);
   const {count,lookup,adjacent,fade,xs,zs,border,indices,tiles}=layout??=topology();
   const geometry=new T.BufferGeometry();
   const data=new Float32Array(8*(count+border.length));

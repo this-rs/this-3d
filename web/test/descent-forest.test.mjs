@@ -1,8 +1,8 @@
 import {test} from 'node:test';
 import {deepEqual,equal,ok,notEqual} from 'node:assert/strict';
-import {PerspectiveCamera,Vector3} from 'three';
+import {Box3,Frustum,Matrix4,PerspectiveCamera,Vector3} from 'three';
 import {createForest,siteHabitat} from '../examples/descent/forest.js';
-import {createTreeline} from '../examples/descent/treeline.js';
+import {bakeTreeline,createTreeline} from '../examples/descent/treeline.js';
 import {worldFrame} from '../examples/descent/world.js';
 import {elevation,fov,grid} from '../examples/descent/site.js';
 import {buildRings} from '../presentation/planet-rings.js';
@@ -46,6 +46,55 @@ test('remote clearings and distant crowns share an altitude limit and a repeatab
   const first=sample(90),nearby=sample(90.0001);
   deepEqual(sample(90),first);
   for(let i=0;i<2;i++)notEqual(first[i],nearby[i]);
+});
+
+test('turning preserves every visible crown in draw order, including deferred uploads',t=>{
+  const sun=new Vector3(.748,.36,-.567).normalize();
+  const data=buildRings({...grid,half:16,levels:1,minStep:45,height:()=>22});
+  const baked=bakeTreeline(data,sun),{all,boxes}=baked;
+  const layer=createTreeline(null,null,sun,{},null,baked);
+  t.after(()=>layer.dispose());
+  const camera=new PerspectiveCamera(fov,16/9,.12,103000);
+  const geometry=layer.mesh.geometry,buffer=geometry.attributes.root.data;
+  const uploaded=new Float32Array(all.length),expected=new Float32Array(all.length);
+  // Reference scan independent of the tile-to-crown index and its bit masks.
+  const ids=new Map(),cells=[];
+  for(let k=0;k<all.length;k+=8){
+    const key=Math.floor(all[k]/192)+64*Math.floor(all[k+2]/192);
+    if(!ids.has(key))ids.set(key,ids.size);
+    cells.push(ids.get(key));
+  }
+  ok(cells.length>64&&cells.length%32);
+  const frustum=new Frustum(),box=new Box3();
+  for(let i=0;i<24;i++){
+    const cull=i%7!==0;
+    camera.position.set(6*i,3,-i);
+    camera.rotation.set(i%5===1?Math.PI/2:-.1,.71*i,0,'YXZ');
+    camera.updateMatrixWorld();
+    frustum.setFromProjectionMatrix(new Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+    const visible=[];
+    for(let k=0;k<boxes.length;k+=6){
+      box.min.fromArray(boxes,k);
+      box.max.fromArray(boxes,k+3);
+      visible.push(!cull||frustum.intersectsBox(box));
+    }
+    let n=0;
+    for(let j=0;j<cells.length;j++)if(visible[cells[j]]){
+      expected.set(all.subarray(j*8,j*8+8),n);
+      n+=8;
+    }
+    layer.update(2,camera,cull);
+    equal(geometry.instanceCount,n/8);
+    deepEqual(buffer.array.subarray(0,n),expected.subarray(0,n));
+    const version=buffer.version;
+    layer.update(2,camera,cull);
+    equal(buffer.version,version);
+    if(i%3===2){
+      for(const {start,count} of buffer.updateRanges)uploaded.set(buffer.array.subarray(start,start+count),start);
+      deepEqual(uploaded.subarray(0,n),expected.subarray(0,n));
+      buffer.onUploadCallback();
+    }
+  }
 });
 
 test('forest canopy lighting follows each stem through culling and the two levels of detail',t=>{

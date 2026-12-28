@@ -60,9 +60,26 @@ export function refineRelief(data,height=elevation) {
     minElevation:28,tolerance:.001,splitsPerLevel:4700,passes});
 }
 
+// One transferable table instead of cloning thousands of objects, bounds
+// and typed array views. Each row holds an exclusive index end, the height
+// range, a material class and both corners. Keep the original precision.
+const rowSize=10;
+export function restoreTiles({ordered,rows,cores,begin}){
+  const blocks=new Array(rows.length/rowSize);
+  let start=0;
+  for(let i=0;i<rows.length;i+=rowSize){
+    const end=rows[i];
+    blocks[i/rowSize]={indices:ordered.subarray(start,end),
+      peak:rows[i+1],low:rows[i+2],kind:rows[i+3],
+      min:[rows[i+4],rows[i+5],rows[i+6]],max:[rows[i+7],rows[i+8],rows[i+9]]};
+    start=end;
+  }
+  return {blocks,cores,begin};
+}
+
 // Partition by the first corner. Bound every triangle over *both* morph
 // endpoints. Restore Three boxes on the rendering side of the transfer.
-function partition({vertices,annuli,centers,coreLength,blockEnds}){
+function partition({vertices,annuli,centers,coreLength,blockEnds},transfer){
   function block(indices){
     const min=[Infinity,Infinity,Infinity],max=[-Infinity,-Infinity,-Infinity];
     let peak=-Infinity,low=Infinity;
@@ -82,10 +99,10 @@ function partition({vertices,annuli,centers,coreLength,blockEnds}){
     if(low< -240)max[1]=Math.max(max[1],-240);
     return {indices,peak,low,kind,min,max};
   }
-  const blocks=[],cores=[],begin=[],ordered=new Uint32Array(annuli.length);
+  const rows=[],blocks=[],cores=[],begin=[],ordered=new Uint32Array(annuli.length);
   let first=0,offset=0;
   for(let l=0;l<grid.levels;l++){
-    begin.push(blocks.length);
+    begin.push(transfer?rows.length/rowSize:blocks.length);
     cores.push(block(centers.subarray(l*coreLength,(l+1)*coreLength)));
     const cell=8*grid.minStep*2**l;
     const stop=blockEnds[l].at(-1),tiles=new Map();
@@ -98,12 +115,15 @@ function partition({vertices,annuli,centers,coreLength,blockEnds}){
     }
     for(const tile of tiles.values()){
       ordered.set(tile,offset);
-      blocks.push(block(ordered.subarray(offset,offset+tile.length)));
+      if(transfer){
+        const {peak,low,kind,min,max}=block(tile);
+        rows.push(offset+tile.length,peak,low,kind,min[0],min[1],min[2],max[0],max[1],max[2]);
+      }else blocks.push(block(ordered.subarray(offset,offset+tile.length)));
       offset+=tile.length;
     }
     first=stop;
   }
-  return {blocks,cores,begin};
+  return transfer?{ordered,rows:Float64Array.from(rows),cores,begin}:{blocks,cores,begin};
 }
 
 // The near forest and physical props only query level zero and the
@@ -117,7 +137,7 @@ export function nearGround({vertices,annuli,centers,coreLength,ringLength}){
     coreLength,ringLength};
 }
 
-export function terrainJob(job,origin,sun,onGround) {
+export function terrainJob(job,origin,sun,onGround,{transfer=false}={}) {
   if(job==='relief')return {normal:reliefNormals(origin.relief)};
   if(job==='light')return {light:terrainLight(origin.relief,sun)};
   if(job!=='mesh')throw new Error('Unknown terrain job '+job);
@@ -129,5 +149,5 @@ export function terrainJob(job,origin,sun,onGround) {
   indices.set(data.centers.subarray(0,data.coreLength),data.annuli.length);
   const depths=bakeWaterDepth({vertices:data.vertices,indices,stride,heightOffset:3,
     size:chartSize,near:spans[0],far:spans[1],limit:spans[2]});
-  return {data,depths,tiles:partition(data)};
+  return {data,depths,tiles:partition(data,transfer)};
 }

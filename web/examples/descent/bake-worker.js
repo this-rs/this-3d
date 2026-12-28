@@ -6,7 +6,7 @@ import {bakePlanetFaces} from './planet-map.js';
 import {buffers,install} from './terrain-worker.js';
 import {grid} from './site.js';
 import {createFooting} from './footing.js';
-import {createTread} from './tread.js';
+import {treadSurface} from './tread.js';
 import {bakeForest,siteHabitat} from './forest.js';
 import {bakeHiker,trailPose} from './hiker.js';
 import {bakeGrove} from './grove.js';
@@ -27,14 +27,14 @@ function roots(data,origin){
 
 function plants(h,origin,sun){
   const forest=bakeForest(h,sun,origin);
-  const floor=createTread(h,origin.seed);
+  const floor=treadSurface(h,origin.seed);
   const grove=bakeGrove(h,sun,{image:{data:forest.shade,width:1024}},origin.seed,floor.height,origin);
   const result={forest,grove};
   if(origin.home)result.hiker=bakeHiker({...trailPose,sun,height:h});
   return result;
 }
 
-install(async(job,origin,dir,port)=>{
+install(async(job,origin,dir,port,options)=>{
   const sun=new Vector3(dir.x,dir.y,dir.z);
   if(job==='light+planet')return {...terrainJob('light',origin,sun),planetFaces:bakePlanetFaces()};
   if(job==='materials'){
@@ -54,7 +54,7 @@ install(async(job,origin,dir,port)=>{
   const result=terrainJob(job,origin,sun,port?ground=>{
     port.postMessage(ground,Array.from(buffers(ground)));
     port.close();
-  }:undefined);
+  }:undefined,options);
   if(job==='mesh'){
     const h=roots(result.data,origin);
     if(!port)Object.assign(result,plants(h,origin,sun));

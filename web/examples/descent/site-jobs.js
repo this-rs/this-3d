@@ -1,3 +1,5 @@
+import {restoreTiles} from './geography.js';
+
 // Limit core occupancy so input, animation and the old globe can keep
 // running. Each flight owns its workers. Cancellation stops CPU work too.
 export async function prepareSite({lat,lon},{x,y,z},signal,{planet=false}={}){
@@ -59,9 +61,12 @@ export async function prepareSite({lat,lon},{x,y,z},signal,{planet=false}={}){
         worker.onmessage=({data:{payload,error}})=>{
           started=true;
           if(error)return reject(new Error(error));
-          Object.assign(result,payload);
-          if(--remaining===0)resolve(result);
-          else next();
+          try{
+            if(payload.tiles?.rows)payload.tiles=restoreTiles(payload.tiles);
+            Object.assign(result,payload);
+            if(--remaining===0)resolve(result);
+            else next();
+          }catch(error){reject(error);}
         };
         next();
       }

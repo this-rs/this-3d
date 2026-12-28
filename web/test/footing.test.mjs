@@ -47,6 +47,26 @@ test('footing follows every triangle of the active centre, morphing ring and fix
   }
 });
 
+test('footing can reuse a detached chart topology and follows reordered triangles on a new site',()=>{
+  const {shape,mesh}=patch();
+  const moved=structuredClone(mesh,{transfer:[mesh.annuli.buffer,mesh.centers.buffer]});
+  const previous=createFooting(shape,moved),lod={level:0,blend:.46};
+  const next=structuredClone(moved);
+  for(const [indices,n] of [[next.centers,next.coreLength],[next.annuli,next.ringLength]]){
+    const first=indices.slice(0,n/2);
+    indices.copyWithin(0,n/2,n);
+    indices.set(first,n/2);
+  }
+  const ground=createFooting(shape,next);
+  for(const [indices,n] of [[next.centers,next.coreLength],[next.annuli,next.ringLength]]){
+    for(let i=0;i<n;i+=3){
+      const p=point(next.vertices,indices,i,lod,[.14,.33,.53]);
+      check(ground,p,lod);
+      check(previous,p,lod);
+    }
+  }
+});
+
 test('folded 2:1 edges, corners and both sides of each seam have a continuous walking surface',()=>{
   const {mesh,ground,shape:{half,levels}}=patch();
   const width=2*half+1, count=width*width;

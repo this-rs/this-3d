@@ -14,7 +14,7 @@ export function install(run){
   self.onmessage=async({data:{job,lat,lon,sun,port}})=>{
     try{
       await preparePlanet();
-      const payload=await run(job,worldFrame(lat,lon),sun,port);
+      const payload=await run(job,worldFrame(lat,lon),sun,port,{transfer:true});
       self.postMessage({payload},Array.from(buffers(payload)));
     }catch(error){self.postMessage({error:String(error?.stack??error)});}
   };

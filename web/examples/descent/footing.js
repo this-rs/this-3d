@@ -1,29 +1,57 @@
 import {stride} from '../../presentation/planet-rings.js';
 
-// Collision queries use the same triangles as the vertex shader, including
-// the odd vertices folded into the outer 2:1 seam. Index the common grid
-// topology once, rather than doing a raycast against the whole planet.
-export function createFooting({half,minStep,levels},{vertices,annuli,centers,ringLength,coreLength,children,blockEnds}) {
-  const size=2*half,width=size+1;
-  function lookup(indices,length) {
-    const cells=Array.from({length:size*size},()=>[]);
-    for(let i=0;i<length;i+=3) {
-      const a=indices[i],b=indices[i+1],c=indices[i+2];
-      const x0=Math.min(a%width,b%width,c%width),x1=Math.max(a%width,b%width,c%width);
-      const z0=Math.floor(Math.min(a,b,c)/width),z1=Math.floor(Math.max(a,b,c)/width);
-      for(let z=z0;z<z1;z++)for(let x=x0;x<x1;x++)cells[z*size+x].push(i);
-    }
-    return cells;
+// Level zero is never refined. Its triangle order, including folded
+// seams, is shared by all sites. Keep just one compact index per realm.
+// Copy the two short prefixes: a subarray would pin the previous mesh
+// and would be detached when a worker transfers it.
+let cached;
+function topology(size,annuli,ringLength,centers,coreLength){
+  const width=size+1;
+  function same({order},indices,length){
+    if(order.length!==length)return false;
+    for(let i=0;i<length;i++)if(order[i]!==indices[i])return false;
+    return true;
   }
-  const rings=lookup(annuli,ringLength), cap=lookup(centers,coreLength);
+  if(cached?.size===size&&same(cached.rings,annuli,ringLength)&&same(cached.cap,centers,coreLength))
+    return cached;
+  function lookup(indices,length) {
+    const starts=new Uint32Array(size*size+1);
+    // Count, then fill backwards from each exclusive end. This keeps
+    // the original first-hit order even at a folded corner.
+    function scan(triangles){
+      for(let i=length-3;i>=0;i-=3){
+        const a=indices[i],b=indices[i+1],c=indices[i+2];
+        const x0=Math.min(a%width,b%width,c%width),x1=Math.max(a%width,b%width,c%width);
+        const z0=Math.floor(Math.min(a,b,c)/width),z1=Math.floor(Math.max(a,b,c)/width);
+        for(let z=z0;z<z1;z++)for(let x=x0;x<x1;x++){
+          const k=z*size+x;
+          if(triangles)triangles[--starts[k]]=i;
+          else starts[k]++;
+        }
+      }
+    }
+    scan();
+    for(let i=1;i<starts.length;i++)starts[i]+=starts[i-1];
+    const triangles=new Uint32Array(starts.at(-1));
+    scan(triangles);
+    return {starts,triangles,order:indices.slice(0,length)};
+  }
+  return cached={size,rings:lookup(annuli,ringLength),cap:lookup(centers,coreLength)};
+}
+
+// Collision queries use the same triangles as the vertex shader, including
+// the odd vertices folded into the outer 2:1 seam.
+export function createFooting({half,minStep,levels},{vertices,annuli,centers,ringLength,coreLength,children,blockEnds}) {
+  const size=2*half,{rings,cap}=topology(size,annuli,ringLength,centers,coreLength);
   let weight=1;
   function axis(offset) {
     return vertices[offset]*weight+vertices[offset+8]*(1-weight);
   }
   // Each lookup entry addresses an original triangle. On refined rings,
   // visit its contiguous descendants instead of probing the coarse plane.
-  function probe(tris,indices,base,x,z,ranges) {
-    for(const i of tris) {
+  function probe({starts,triangles},key,indices,base,x,z,ranges) {
+    for(let t=starts[key];t<starts[key+1];t++) {
+      const i=triangles[t];
       const first=ranges?ranges[i/3]:base+i;
       const end=ranges?ranges[i/3+1]:first+3;
       for(let k=first;k<end;k+=3) {
@@ -51,9 +79,9 @@ export function createFooting({half,minStep,levels},{vertices,annuli,centers,rin
       for(let v=Math.max(0,j-1);v<=Math.min(size-1,j+1);v++) {
         for(let u=Math.max(0,i-1);u<=Math.min(size-1,i+1);u++) {
           const key=u+size*v;
-          const h=l===level && cap[key].length
-            ?probe(cap[key],centers,l*coreLength,x,z)
-            :probe(rings[key],annuli,ringBase,x,z,children?.[l]);
+          const h=l===level && cap.starts[key]!==cap.starts[key+1]
+            ?probe(cap,key,centers,l*coreLength,x,z)
+            :probe(rings,key,annuli,ringBase,x,z,children?.[l]);
           if(h!==undefined)return h;
         }
       }
