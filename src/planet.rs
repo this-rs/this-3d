@@ -127,14 +127,36 @@ fn inlet<M: Math>(x: f64, z: f64) -> f64 {
 }
 
 fn shore(x: f64, z: f64, r: f64) -> f64 {
-    let shore = 4.1
-        + 0.19 * z
-        + 0.022 * x
-        + 0.018 * r
+    let rise = 4.1 + 0.19 * z + 0.022 * x + 0.018 * r;
+    let broad = 0.13 * noise(x * 0.012 + 14.0, z * 0.018 - 17.0);
+    let bank = rise
         + r.min(300.0)
-            * (0.13 * noise(x * 0.012 + 14.0, z * 0.018 - 17.0)
+            * (broad
                 + 0.052 * noise(x * 0.048 - 31.0, z * 0.05 + 6.0)
                 + 0.016 * noise(x * 0.13, z * 0.14 + 4.0));
+    // Keep the entire floodplain. On dry ground the amplitude of the
+    // shortest folds stays bounded even at the outer edge of the inlet.
+    let mut shore = bank;
+    if r > 54.0 && bank > 5.0 && bank < 180.0 {
+        let u = 0.867 * x - 0.498 * z;
+        let v = 0.498 * x + 0.867 * z;
+        let bend = noise(0.009 * u - 7.0, 0.011 * v + 13.0);
+        let spur = noise(0.014 * u + 0.37 * bend + 3.0, 0.009 * v - 0.23 * bend - 8.0);
+        let run = noise(
+            0.029 * x + 0.018 * z + 0.49 * spur,
+            0.024 * z - 0.014 * x - 0.31 * bend,
+        );
+        let ribs = noise(0.064 * v + 0.18 * run, 0.058 * u - 0.27 * spur);
+        let mound = rise + r.min(280.0) * (0.093 * spur + 0.042 * bend + 0.023 * run) + 1.08 * ribs;
+        // Use the full excursion of the short bands to separate the dry
+        // slopes from the waterline without feeding them back into the mask.
+        let mean = rise + r.min(300.0) * broad;
+        let spread = 0.068 * r.min(300.0);
+        let dry = smooth((r - 54.0) / 112.0)
+            * smooth(((mean - spread).min(mound) - 5.0) / 28.0)
+            * (1.0 - smooth(((mean + spread).max(mound) - 138.0) / 42.0));
+        shore = mix(bank, mound, dry);
+    }
     let grit = 0.14 * noise(x * 0.42 + 8.0, z * 0.37 - 9.0)
         + 0.038 * noise(z * 1.65, x * 1.45)
         + 0.011 * noise(x * 5.7, z * 6.8);
@@ -309,6 +331,8 @@ mod tests {
     fn native_matches_nadir_on_the_shore_and_between_charts() {
         // References from elevation and globalHeight in the JS renderer.
         assert_eq!(elevation::<Native>(-31.25, 4.125), 5.774792227814427);
+        assert_eq!(elevation::<Native>(32.75, 247.125), 49.16274097426968);
+        assert_eq!(elevation::<Native>(-51.5, 184.75), 50.29363628869747);
         let basis = [0.6, -0.8, -1.0, 0.0];
         for (detail, expected) in [
             (Detail::Fine, -602.8206803710807),

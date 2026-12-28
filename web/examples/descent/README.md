@@ -23,7 +23,7 @@ snow and rock detail stable when a single projection becomes edge-on.
 
 ### Visual review before delivery
 
-Capture the same ten cameras before and after each landscape change.
+Capture the same thirteen cameras before and after each landscape change.
 Run the current capture script against both checkouts. Install the web
 dependencies and run `bash wasm/build.sh --planet` in each one first.
 
@@ -35,6 +35,8 @@ node ../this-game/runtime/banc/comparer-nadir.mjs /tmp/before/manifest.json /tmp
 
 Use new output directories. Both runs use the same camera list, 1152 × 648
 pixels and frozen clocks. Add `--gpu` to both captures to require hardware.
+Check the uphill trail (`#amont`), ground sky (`#cimes`) and forest edge
+(`#lisiere`). For ground views record both eye and terrain elevation.
 Review the root junction, forest gaps, backlit grass, opposite slope, cloud
 edges in vertical and oblique views, and a control ridge. Compare against
 the linked photos and studio references. Check transitions in motion as

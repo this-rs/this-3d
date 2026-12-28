@@ -42,6 +42,10 @@ void main(){
       if(polarView==2)r=tan(radians(mix(60.,84.,r)));
       float theta=6.28318530718*gl_FragCoord.y*cloudPixelAngle;
       ray=normalize(vec3(r*cos(theta),-1.,r*sin(theta)));
+      if(polarView==3){
+        float yaw=shift.x+p.x*cloudPixelAngle;
+        ray=normalize(vec3(cos(yaw),tan(.36+p.y*cloudPixelAngle),sin(yaw)));
+      }
     }
   }
   float opacity=1.-cloudLayer(ray,orbitView?60000000.:horizontal?1500.:altitude/(-ray.y)).a;
@@ -248,11 +252,28 @@ try {
     useColumns(120);
     const advection=[1,-1].map(sign=>change(initial.column,sample(25000,sign*16*120,sign*7*120)));
     const reset=differences(initial,weatherAt(0));
-    return {coverage:avg/255,shadows,columns,repeats,horizon,filtered,orbital,footprints,inside,globe,rings,motion,advection,reset};
+    // At ground level sample equal angular increments across the sky.
+    // Horizontal slices viewed edge-on cause excessive vertical detail.
+    uniforms.cloudPixelAngle.value=1/430;
+    uniforms.polarView.value=3;
+    let vertical=0,lateral=0;
+    const views=16;
+    for(let view=0;view<views;view++){
+      const sky=sample(6,view*2*Math.PI/views);
+      for(let y=1;y<size-1;y++)for(let x=1;x<size-1;x++){
+        const i=y*size+x;
+        vertical+=(sky[i-size]-2*sky[i]+sky[i+size])**2;
+        lateral+=(sky[i-1]-2*sky[i]+sky[i+1])**2;
+      }
+    }
+    const sky={rms:Math.sqrt(lateral/views)/(size-2),ratio:Math.sqrt(vertical/lateral)};
+    return {coverage:avg/255,shadows,columns,repeats,horizon,filtered,orbital,footprints,inside,globe,rings,motion,advection,reset,sky};
   },{size,fragmentShader,cloudFloor});
   assert.deepEqual(errors,[]);
   console.log(JSON.stringify(summary,null,2));
   assert.ok(summary.coverage>.05&&summary.coverage<.95,'Expected both clouds and gaps');
+  assert.ok(summary.sky.rms>3&&summary.sky.ratio>.65&&summary.sky.ratio<1.6,
+    'Streaks or lost detail in low-elevation clouds');
   const {range,zoom,low,high,wind,rewind}=summary.shadows;
   assert.ok(range>60&&wind>.5,'Missing cloud shadows or stationary deck');
   assert.ok(zoom===0&&low===0&&high===0&&rewind===0,'Shadows changed with the lens or leaked across passes');

@@ -58,6 +58,7 @@ test('tapering lateral roots return below the soil on unequal runs, in the trunk
       equal(family.getZ(i),z);
     }
     const d=Math.hypot(x,z);
+    if(d>.094)ok(y<-.04,"long root tips disappear below uneven ground");
     if(d>.05&&y<0)buried.add(Math.round(d*100));
     if(d>.045&&y>0)shoulder++;
   }

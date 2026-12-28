@@ -5,6 +5,31 @@ import {createForest} from '../examples/descent/forest.js';
 
 const sun=new Vector3(.748,.36,-.567).normalize();
 
+test('live limbs bend at a shared wood and foliage socket within the original face budget',t=>{
+  const forest=createForest(()=>-Infinity,sun,0,null,undefined,{atlas:{},silhouettes:{}});
+  t.after(()=>forest.dispose());
+  const {attributes,index}=forest.mesh.children[1].geometry;
+  ok(index.count<=3606);
+  const {position,broadleaf,pine,pattern}=attributes;
+  for(const p of [position,broadleaf,pine]){
+    const vertex=i=>new Vector3().fromBufferAttribute(p,i);
+    const centre=i=>vertex(i).lerp(vertex(i+1),.5);
+    let joints=0;
+    for(let i=0;i<p.count-8;i++){
+      if(pattern.getZ(i)!==4||pattern.getX(i)||pattern.getY(i))continue;
+      if(pattern.getZ(i+4)!==4||pattern.getZ(i+8)!==2)continue;
+      const joint=centre(i+2);
+      ok(joint.distanceTo(centre(i+4))<1e-6);
+      ok(joint.distanceTo(centre(i+8))<1e-6);
+      const inner=joint.clone().sub(centre(i)).normalize();
+      const outer=centre(i+6).sub(joint).normalize();
+      ok(inner.y<outer.y);
+      joints++;
+    }
+    ok(joints>40);
+  }
+});
+
 test('the two passes keep a solid core across the transfer without extending the draw ranges',t=>{
   const h=10,camera=new PerspectiveCamera();
   const packed=new Float32Array([0,0,0,h,1,0,1,1,1.25,0,0,2,1,1,1,0]);

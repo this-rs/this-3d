@@ -236,7 +236,7 @@ vec4 cloudMarch(vec3 ray,vec3 start,float entry,float span,float limit,bool down
   float lowest=4780.-spread,highest=min(cloudCeiling,10540.+spread);
   vec3 toSun=flow*(transport*sun)*690./vec3(18670.,13710.,16190.);
   float back=pow(max(dot(ray,sun),0.),12.);
-  // Intersect a fixed set of planetary altitudes. Equal distances from
+  // From above intersect fixed planetary altitudes. Equal distances from
   // the top along each ray would curve the samples around the viewing
   // axis and sweep concentric rings across the eye during descent.
   // Keep the expanding distance schedule only near the limb, where
@@ -244,6 +244,14 @@ vec4 cloudMarch(vec3 ray,vec3 start,float entry,float span,float limit,bool down
   float radius=cloudR+(downward?cloudCeiling:cloudFloor);
   float b=radius*incidence;
   float dh=(downward?-1.:1.)*(cloudCeiling-cloudFloor)/36.;
+  // Seen from below, fixed heights stretch each eddy into horizontal
+  // stripes. At incidence m the slant range is about h/m. Space nodes
+  // geometrically in h/m^.82, retaining a little foreshortening. Phase
+  // is fixed by the ray's intersection with the shell, never the lens.
+  // One interval is reserved for clipping the first and last steps.
+  const float stepLog=log2(cloudCeiling/cloudFloor)/35.;
+  float node=cloudFloor;
+  if(!downward)node*=exp2(fract(.82*log2(max(.01,incidence))/stepLog)*stepLog);
   // Distant pixels already filter out small cells. Crossfade to the
   // nested trapezoid rule (even nodes only) without moving any nodes.
   // Never decimate a column cut by the lens or by terrain.
@@ -267,7 +275,9 @@ vec4 cloudMarch(vec3 ray,vec3 start,float entry,float span,float limit,bool down
     if(steep>0.){
       // Rationalised sphere intersection, avoiding cancellation over
       // the few metres that separate the lens from a sample plane.
-      float k=t*dh*(2.*radius+t*dh);
+      float rise=downward?t*dh:node-cloudFloor;
+      node*=exp2(stepLog);
+      float k=rise*(2.*radius+rise);
       float layer=abs(k)/(b+sqrt(b*b+k));
       next=mix(next,i==35?span:layer,steep);
     }
@@ -389,7 +399,7 @@ vec4 cloudLayer(vec3 ray,float distanceLimit) {
   float grazing=(1.-smoothstep(.32,.42,incidence))*smoothstep(0.,1200.,front);
   vec4 column=clearAir;
   if(grazing<1.){
-    float steep=smoothstep(.055,.32,incidence);
+    float steep=downward?smoothstep(.055,.32,incidence):1.;
     column=cloudMarch(ray,start,entry,span,limit,downward,steep);
   }
   if(grazing<=0.)return column;

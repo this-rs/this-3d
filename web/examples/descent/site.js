@@ -138,8 +138,30 @@ export function elevation(x,z) {
   const mountains=mix(water,cirque,smooth((wall+490)/1250));
   const valley=mix(mountains,region,smooth((perimeter-16000)/60000));
   if(r>=1350) return valley;
-  const shore=4.1+.19*z+.022*x + .018*r + Math.min(r,300)*(.13*noise(x*.012+14,z*.018-17)
+  const rise=4.1+.19*z+.022*x+.018*r;
+  const broad=.13*noise(x*.012+14,z*.018-17);
+  const bank=rise+Math.min(r,300)*(broad
       +.052*noise(x*.048-31,z*.05+6)+.016*noise(x*.13,z*.14+4));
+  let shore=bank;
+  if(r>54&&bank>5&&bank<180){
+    // On dry uplands, short undulations carry less energy than the
+    // main folds. Rotate the folds across the valley and displace the
+    // drainage divides, keeping the lake bed and floodplain untouched.
+    const u=.867*x-.498*z,v=.498*x+.867*z;
+    const bend=noise(.009*u-7,.011*v+13);
+    const spur=noise(.014*u+.37*bend+3,.009*v-.23*bend-8);
+    const run=noise(.029*x+.018*z+.49*spur,.024*z-.014*x-.31*bend);
+    const ribs=noise(.064*v+.18*run,.058*u-.27*spur);
+    const mound=rise+Math.min(r,280)*(.093*spur+.042*bend+.023*run)+1.08*ribs;
+    // Bound the entire envelope of the two short bands before blending.
+    // Using their instantaneous height to drive the blend amplifies the
+    // gradient at a trough. The low pass has no such feedback.
+    const mean=rise+Math.min(r,300)*broad;
+    const spread=.068*Math.min(r,300);
+    const dry=smooth((r-54)/112)*smooth((Math.min(mean-spread,mound)-5)/28)
+        *(1-smooth((Math.max(mean+spread,mound)-138)/42));
+    shore=mix(bank,mound,dry);
+  }
   const grit=.14*noise(x*.42+8,z*.37-9)+.038*noise(z*1.65,x*1.45)+.011*noise(x*5.7,z*6.8);
   return mix(shore+grit,valley,smooth((r-280)/1070));
 }

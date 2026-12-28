@@ -21,6 +21,9 @@ const series = [
   ]],
   [-48, -140, [['sapins', '#sol=-48,-140', '1:.4:-.03']]],
   [0, 0, [
+    ['sentier', '#amont', '1:2.91:.18:0:0:3.5'],
+    ['cimes', '#cimes', '1:2.87:.56'],
+    ['lisiere', '#lisiere', '1:1.9:.24'],
     ['prairie', '#foret', '1:-.81:-.015:0:-121:83'],
     ['versant', '#foret', '1:2.35:-.2:0:-121:83'],
   ]],
@@ -47,7 +50,8 @@ for (const [lat, lon, views] of series) {
         const data = canvas.toDataURL('image/png');
         if (gl.getError() || gl.isContextLost() || !data.startsWith('data:image/png;base64,'))
           throw Error('WebGL capture failed');
-        return {data, stats: {calls, triangles, eyeY}};
+        const groundY = p === 1 ? view.groundAt(x, z) : undefined;
+        return {data, stats: {calls, triangles, eyeY, groundY}};
       }, {pose, weatherTime: manifest.meteo});
       const image = name + '.png';
       writeFileSync(join(out, image), Buffer.from(result.data.split(',')[1], 'base64'));

@@ -46,7 +46,9 @@ export function terrainLight(relief,sun,chart=lightGrid){
 const firstLevel=10,lastLevel=14,passes=4;
 // Spend a fixed budget on the still-water contour once per site. The
 // triangles, roots, bathymetry and mirror must agree as the walker moves.
-const shore={firstLevel:6,lastLevel:17,elevation:0,band:4,tolerance:.025,splitsPerLevel:1400};
+// Beyond the first 2 m belt, check the 4, 8 and 16 m inland cells too.
+// Up to 4,800 extra knots per site, independently of the shore and skyline.
+const shore={firstLevel:6,lastLevel:17,elevation:0,band:4,tolerance:.025,splitsPerLevel:1400,landSplitsPerLevel:1600};
 export function refineRelief(data,height=elevation,contour) {
   // Unsplit edges can survive several passes. Express trial heights
   // on the finest possible dyadic lattice, one key per grid position.
@@ -130,7 +132,7 @@ function partition({vertices,annuli,centers,coreLength,coreEnds,blockEnds},trans
   return transfer?{ordered,rows:Float64Array.from(rows),cores,begin}:{blocks,cores,begin};
 }
 
-// Props only need the 768 m prefix. New contour vertices are appended
+// Props only need the 768 m prefix. New shore and land vertices are appended
 // after the full lattice, before mountain splits. Move them next to the
 // prefix without detaching any of the terrain worker's backing stores.
 export function nearGround({vertices,annuli,centers,coreLength,ringLength,children,blockEnds}){

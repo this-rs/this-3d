@@ -25,6 +25,8 @@ export function refineTerrain(data,{half,levels,radius,minStep,height,
     !Number.isFinite(contour.elevation+contour.tolerance+contour.band)))
     throw new RangeError('Invalid contour settings');
   const inner=contour?firstLevel-contour.firstLevel:0;
+  const landSplits=contour?.landSplitsPerLevel??0;
+  if(!Number.isSafeInteger(landSplits)||landSplits<0)throw new RangeError('Invalid land refinement budget');
   // In flight the eye can look down behind the skyline. Reuse the
   // mountain budget for the same contour in the outer rings. Beyond
   // the last mountain only spend *unused* splits, nearest belts first.
@@ -32,7 +34,7 @@ export function refineTerrain(data,{half,levels,radius,minStep,height,
   if(!Number.isSafeInteger(coastEnd)||coastEnd<firstLevel-1||coastEnd>=levels)
     throw new RangeError('Invalid contour extent');
   let remaining=(lastLevel-firstLevel+1)*splitsPerLevel;
-  const capacity=base+remaining+inner*(contour?.splitsPerLevel??0);
+  const capacity=base+remaining+inner*(contour?.splitsPerLevel??0)+Math.max(0,inner-1)*landSplits;
   if(capacity>2**26)throw new RangeError('Terrain too large for exact edge keys');
   const v=new Float32Array(capacity*stride);
   v.set(vertices);
@@ -110,11 +112,12 @@ export function refineTerrain(data,{half,levels,radius,minStep,height,
   for(let l=0;l<levels;l++) {
     let indices=annuli.subarray(l*ringLength,(l+1)*ringLength);
     const local=l<firstLevel&&l>=firstLevel-inner;
+    const land=local&&l>contour.firstLevel?landSplits:0;
     const distant=l>lastLevel;
     const coast=l>=firstLevel&&l<=coastEnd;
     const limit=local?contour.splitsPerLevel-(caps.get(l)?.size??0):
       distant&&coast?Math.min(remaining,contour.splitsPerLevel):splitsPerLevel;
-    if(l<firstLevel-inner || (distant&&!coast) || (!limit&&!joins.has(l))) {
+    if(l<firstLevel-inner || (distant&&!coast) || (!limit&&!land&&!joins.has(l))) {
       blockEnds.push(ends.map(stop=>cursor+stop));
       result.set(indices,cursor);
       cursor+=ringLength;
@@ -155,6 +158,26 @@ export function refineTerrain(data,{half,levels,radius,minStep,height,
     }
     const iterations=distant?Math.min(2,passes):passes;
     let shorelineSplits=0;
+    function bisect(candidates,budget) {
+      const split=new Map();
+      for(const {key,a,b,u,w,h,shoreline} of candidates) {
+        if(split.size===budget)break;
+        if(shoreline){
+          if(shorelineSplits>=contour.splitsPerLevel)continue;
+          shorelineSplits++;
+        }
+        const id=next++,k=id*stride;
+        x[id]=u;z[id]=w;
+        split.set(key,id);
+        v.set(onSphere(step*u,step*w,h,radius),k);
+        v[k+3]=h;
+        v[k+7]=l;
+        // The entire split edge lies on the same parent face. Average all
+        // parent attributes, including the unnormalised interpolated slope.
+        for(let j=8;j<15;j++)v[k+j]=(v[a*stride+j]+v[b*stride+j])*.5;
+      }
+      indices=subdivide(indices,offsets,split,2*split.size);
+    }
     for(let pass=0;pass<iterations&&next-start<limit;pass++) {
       const candidates=[];
       const minEdgeSquared=2**(-pass);
@@ -203,24 +226,39 @@ export function refineTerrain(data,{half,levels,radius,minStep,height,
       if(candidates.length>budget||(shoreQuota>0&&candidates.length>shoreQuota))
         candidates.sort((a,b)=>b.priority-a.priority);
       if(!budget)continue;
-      const split=new Map();
-      for(const {key,a,b,u,w,h,shoreline} of candidates) {
-        if(split.size===budget)break;
-        if(shoreline){
-          if(shorelineSplits>=contour.splitsPerLevel)continue;
-          shorelineSplits++;
-        }
-        const id=next++,k=id*stride;
-        x[id]=u;z[id]=w;
-        split.set(key,id);
-        v.set(onSphere(step*u,step*w,h,radius),k);
-        v[k+3]=h;
-        v[k+7]=l;
-        // The entire split edge lies on the same parent face. Average all
-        // parent attributes, including the unnormalised interpolated slope.
-        for(let j=8;j<15;j++)v[k+j]=(v[a*stride+j]+v[b*stride+j])*.5;
+      bisect(candidates,budget);
+    }
+    if(land){
+      // The first local belt retains the fine contact grid. Farther out,
+      // a long diagonal can bridge a hollow or slice off a crest. Only
+      // visit intact pairs (a,c,d), (a,d,b) from gridIndices, after all
+      // contour work. One centre sample gives four well-shaped triangles
+      // without changing any cell boundary, folded edge or cap.
+      const candidates=[],dry=contour.elevation+contour.band;
+      for(let i=0;i<indices.length-3;i+=3){
+        const a=indices[i],b=a+1,c=a+width,d=c+1;
+        if(a>=base||indices[i+1]!==c||indices[i+2]!==d||
+           indices[i+3]!==a||indices[i+4]!==d||indices[i+5]!==b)continue;
+        i+=3;
+        const A=a*stride,D=d*stride;
+        const ha=v[A+3],hb=v[b*stride+3],hc=v[c*stride+3],hd=v[D+3];
+        if(Math.min(ha,hb,hc,hd)<=dry)continue;
+        const u=x[a]+.5,w=z[a]+.5,range=step*Math.hypot(u,w);
+        // Screen out nearly planar cells before querying the height field.
+        // Estimate midpoint error from the Hermite endpoint tangents and
+        // the discrepancy between diagonals. Allow a factor of two for
+        // unresolved curvature. Only measured error can earn a split.
+        const bend=step*.125*Math.abs((v[A+4]+v[A+6])/v[A+5]-(v[D+4]+v[D+6])/v[D+5]);
+        const twist=.25*Math.abs(ha+hd-hb-hc);
+        if(Math.max(bend,twist)<.5*tolerance*range)continue;
+        const h=height(u*step,w*step);
+        if(!Number.isFinite(h))throw new RangeError('Non-finite terrain sample');
+        if(h<=dry)continue;
+        const priority=Math.abs(h-(ha+hd)*.5)/range;
+        if(priority>tolerance)candidates.push({key:edge(a,d),a,b:d,u,w,h,priority});
       }
-      indices=subdivide(indices,offsets,split,2*split.size);
+      if(candidates.length>land)candidates.sort((a,b)=>b.priority-a.priority);
+      if(candidates.length)bisect(candidates,land);
     }
     if(!local)remaining-=next-start;
     // Area-weighted geometric normals in the tangent chart. Reuse the

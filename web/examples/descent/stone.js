@@ -304,6 +304,31 @@ vec3 stone(vec3 n,vec2 p,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   vec3 canopyPigment=standColour(stand)*(.52+.92*sat(1.66*scrub.a-.31));
   vec3 base=mix(heath,canopyPigment,woodland)*(.45+.63*scrub.b+.55*grain.x);
   float mineral=sat(.49+1.46*(grain.x-.5)+.38*(mass.b-.5)+highland*(.46*(mass.a-.5)-.38*broken));
+  // Carry the understorey through the gap between individual blades
+  // and the regional cover map. A tilt towards height keeps the grain
+  // from stretching along the fall line of an exposed hillside.
+  vec2 groundUV=p+vec2(.31,-.42)*h;
+  vec2 gx=dFdx(groundUV),gy=dFdy(groundUV);
+  float supportDetail=1.-smoothstep(.72,4.,max(length(gx),length(gy)));
+  if(supportDetail>0.){
+    vec2 stems=textureGrad(pathMask,vec3((groundUV+5.8*(scrub.ba-.5))/33.,0.),gx/33.,gy/33.).rg-.5;
+    mat2 bearing=mat2(.8,.6,-.6,.8);
+    vec2 facets=textureGrad(pathMask,vec3(bearing*(groundUV+.83*stems)/12.1,0.),
+                             bearing*gx/12.1,bearing*gy/12.1).rg-.5;
+    float sunward=dot(face,sun);
+    float dry=smoothstep(.22,.74,.72*stems.y+.54*scrub.a+.32*cover.b+.36*facets.y
+                        +.18*sunward-.29*moisture);
+    float grasses=supportDetail*smoothstep(1.,11.,h)*(1.-cliff);
+    vec3 straw=mix(vec3(.225,.247,.129),vec3(.477,.402,.227),dry);
+    float density=clamp(.53+1.65*stems.x+.94*facets.x+.61*(cover.a-.5),0.,1.);
+    base=mix(base,straw,grasses*(.14+.59*dry)*(1.-.6*woodland));
+    base*=1.+grasses*(.61*(density-.5)+.57*facets.y+.26*stems.y);
+    // Fissures vary in cross section within a bedding plane. The short
+    // wavelengths vanish with distance before the larger catchments do.
+    mineral=sat(mineral+supportDetail*(.36*stems.y+.51*facets.x));
+    vec3 relief=vec3(stems.x+.68*facets.y,0.,stems.y-.61*facets.x);
+    n=normalize(n+supportDetail*(.24+.38*cliff)*(relief-face*dot(relief,face)));
+  }
   vec3 rock=mix(vec3(.131,.143,.162),vec3(.598,.55,.488),mineral);
   // Warm iron-rich seams are revealed by a fractured face, while damp
   // weathering under the overhangs retains a colder, darker tone.
