@@ -80,6 +80,8 @@ test('cloud links distinguish an exact altitude from an animated crossing',()=>{
 });
 
 test('the first-person trail and the deep-water dive have distinct framing',()=>{
+  const island=sceneStart('#ilot');
+  deepEqual([island.x,island.z,island.yaw,island.pitch,island.third],[-58,-8,1.47,.05,true]);
   const trail=sceneStart('#sentier');
   deepEqual([trail.progress,trail.z,trail.third,trail.wetsuit],[1,0,false,false]);
   const deep=sceneStart('#plongee');

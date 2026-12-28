@@ -8,6 +8,7 @@ import {readFileSync} from 'node:fs';
 import {chromium} from 'playwright-core';
 import {engines} from '../../scripts/support/engines.mjs';
 import {buildDescent} from './offline.mjs';
+import {buildName} from './version.js';
 import {tourRoute} from './gpu-tour.js';
 
 const subject=process.argv.find(arg=>arg.startsWith('--tour='))?.slice(7);
@@ -123,17 +124,20 @@ for(const args of modes){
     if(args===modes[0]){
       await checkConnections(page,false);
       const preview=buildDescent(undefined,{gpuOnly:true,previewOrigin});
-      const previewURL=previewOrigin+'/nadir-gpu.html';
+      const location=previewOrigin+'/release/';
+      const scene='?heure=12&jour=80&meteo=96480&loupe=grele';
+      const previewURL=location+'nadir-19c271aa.html'+scene;
       await page.route(previewURL,route=>route.fulfill({body:preview,contentType:'text/html; charset=utf-8'}));
       requests.length=0;
       await page.goto(previewURL+'#monde');
+      assert.equal(await page.title(),buildName+' · 19c271aa · this-3d');
       await page.waitForFunction(()=>document.querySelector('#status')?.hidden||
         document.querySelector('#status.replay'),null,{timeout:180000});
       assert.equal(await page.getAttribute('canvas','data-terrain'),'rust-wasm');
       assert.deepEqual(errors,[]);
       assert.deepEqual(requests,[previewURL]);
       if(!gpu){
-        assert.equal(await page.locator('.device-links a[download]').getAttribute('href'),previewOrigin+'/nadir-gpu.zip');
+        assert.equal(await page.locator('.device-links a[download]').getAttribute('href'),location+'nadir-gpu-19c271aa.zip');
         assert.equal(await page.locator('.device-links a[target="_blank"]').getAttribute('href'),previewURL+'#monde');
       }
       await checkConnections(page,true);
@@ -175,7 +179,7 @@ for(const args of modes){
         await page.goto(url+'#blocked');
         await page.waitForSelector('#status.replay');
         const blocked=await page.locator('#status pre').textContent();
-        assert.match(blocked,/Vol 34/);
+        assert.ok(blocked.includes(buildName));
         assert.match(blocked,/Création différée/);
         assert.match(blocked,/WebGL 2 standard · désactivé/);
         assert.match(await page.locator('#video-note').innerText(),/chrome:\/\/gpu/);

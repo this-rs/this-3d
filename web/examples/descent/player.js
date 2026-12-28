@@ -1,4 +1,5 @@
 import {hailPlayback} from './hail-playback.js';
+import {buildName} from './version.js';
 import {planetKernel,preparePlanet} from './planet-kernel.js';
 import {panLanding} from '../../presentation/planet-navigation.js';
 import {duration as seconds,flightClearance,radius} from './site.js';
@@ -79,6 +80,7 @@ function destination(){
   if(valley)return worldFrame(valley.lat,valley.lon);
   if(hash==='#neige'||hash==='#traces')return worldFrame(-49,-20.5);
   if(hash==='#cumul')return worldFrame(-47,2);
+  if(hash==='#ilot')return worldFrame(-19.7789168,12.5719098);
   if(hash==='#tornade')return worldFrame(18,69);
   if(hash==='#aiguilles')return worldFrame(-63,-174);
   if(hash==='#epicea'||hash==='#ramure')return worldFrame(-48,-140);
@@ -165,7 +167,9 @@ const flightAim={yaw:0,pitch:0},walkAim={yaw:0,pitch:0};
 const firstSteps=new Set(),keys=new Set(),pad={forward:0,right:0,run:false};
 const samples=[],intervals=[],result=$('#result');
 let lastStep,cadence,phase,driverName;
-const buildName='Nadir · Vol 34';
+const revision=/\/(?:nadir|webgl)-([a-f0-9]{7,40})\.html$/i.exec(location.pathname)?.[1];
+const release=revision?buildName+' · '+revision:buildName;
+document.title=release+' · this-3d';
 let backendRetried=false;
 function finishWalk(){
   if(lastStep===undefined)return;
@@ -891,8 +895,12 @@ function showDeviceError(error){
   const url=new URL(location.href);
   // Keep the requested scene and build, not temporary host parameters.
   const version=url.searchParams.get('v');
+  const scene=url.searchParams;
+  const selected=['heure','jour','meteo','generation','loupe'].filter(key=>scene.has(key))
+    .map(key=>[key,scene.get(key)]);
   url.search='';
   if(version&&/^[a-f0-9]+$/i.test(version))url.searchParams.set('v',version);
+  for(const [key,value] of selected)url.searchParams.set(key,value);
   const link=document.createElement('a');
   link.href=url.href;
   link.target='_blank';
@@ -942,8 +950,9 @@ function showDeviceError(error){
     const preview=typeof __NADIR_PREVIEW__!=='undefined'&&__NADIR_PREVIEW__;
     const file=document.createElement('a');
     file.textContent=preview?'Télécharger la démo (.zip)':'Télécharger la démo autonome';
-    file.href=preview?new URL('nadir-gpu.zip',url).href:url.href.split('#')[0];
-    file.download=preview?'nadir-gpu.zip':'nadir-gpu.html';
+    const archive=revision?'nadir-gpu-'+revision+'.zip':'nadir-gpu.zip';
+    file.href=preview?new URL(archive,url).href:url.href.split('#')[0];
+    file.download=preview?archive:'nadir-gpu.html';
     actions.append(file);
   }
   actions.append(field);
@@ -2114,6 +2123,7 @@ async function initialise(){
   canvas.dataset.renderer=software?'WebGL 2 · Logiciel local':'WebGL 2 · Local';
   const brand=$('.brand span');
   brand.textContent=canvas.dataset.renderer;
+  brand.title=release;
   if(diagnostic){
     resize(false);
     starting.abort();

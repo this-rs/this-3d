@@ -107,7 +107,21 @@ function coastlineError({vertices:v,annuli:ids,blockEnds},first,last,height) {
 test('flight resolves offshore headlands with the existing mountain budget',t=>{
   const origin=worldFrame(39,-84);
   const source=buildRings({...grid,height:origin.height,reuseKnots:true});
-  const {data}=terrainJob('mesh',origin,{});
+  const {data,tiles}=terrainJob('mesh',origin,{});
+  // A submerged block can be visible up to the curved sea horizon
+  // even when the seabed itself lies entirely below the frustum.
+  const v=data.vertices;
+  let submerged=0;
+  for(const block of tiles.blocks.slice(tiles.begin[10],tiles.begin[17])){
+    for(const id of block.indices)for(const offset of [0,8]){
+      const k=id*stride+offset,r2=v[k]**2+v[k+2]**2;
+      if(v[k+3]<0 && r2>=768**2){
+        ok(block.max[1]>=-r2/(2*grid.radius)-.025);
+        submerged++;
+      }
+    }
+  }
+  ok(submerged>0);
   const start=data.blockEnds[9].at(-1),end=data.blockEnds[17].at(-1);
   ok(end-start<=8*source.ringLength+6*5*4700);
   const unrefined={...source,blockEnds:Array.from({length:grid.levels},(_,i)=>[(i+1)*source.ringLength])};

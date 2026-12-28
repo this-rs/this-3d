@@ -144,14 +144,20 @@ void main() {
     site.y-=depth;
     localLight=groveLight;
   #endif
-  #if defined(LAKE) || defined(LITTORAL)
-  // The water is ray traced from a submerged receiver. A sea floor
-  // kilometres down would clip against the far plane at grazing angles.
-  if(h< -240.){
-    // Interpolate coverage and position on the SAME proxy. Otherwise
-    // mixed triangles can reflect the sky over a dry mountainside.
-    h=-240.;
-    site.y=h-dot(site.xz,site.xz)/12742000.;
+  #if !defined(MIRROR) && !defined(FOOT) && !defined(RIDGE) && !defined(GLOBE) && !defined(REGIONAL)
+  // A submerged receiver several hundred metres down leaves a gap
+  // between its silhouette and the sea horizon. Behind the gap even
+  // land on the far side of the planet's tangent can become visible.
+  // Outside the local wave and shore chart, lift only the raster
+  // receiver towards the spherical sea. Keep h for the wet/dry test,
+  // bathymetry and absorption. The mask and mixed tiles must agree.
+  if(h<0. && cameraPosition.y>=0. && cameraPosition.y<7000.){
+    vec2 offset=site.xz-cameraPosition.xz;
+    float reach=smoothstep(144.*144.,768.*768.,dot(offset,offset));
+    float depth=mix(240.,.025,reach);
+    float weight=1.-smoothstep(2000.,7000.,cameraPosition.y);
+    float surface=-dot(site.xz,site.xz)/12742000.;
+    site.y+=max(0.,surface-depth-site.y)*weight;
   }
   #endif
   vSlope=mix(parentSlope,slopeLevel.xyz,weight);
@@ -540,13 +546,13 @@ vec3 inlet(vec2 p,vec3 ray,vec4 sheet,float weight,vec3 shoreColour,out vec4 ban
     flatUV.y=1.-flatUV.y+1./float(textureSize(mirror,0).y);
     float invD=max(0.,textureLod(mirror,flatUV,0.).a-1.)/8.;
     vec3 reflectedDir=normalize(r*max(0.,1.-invD*length(hit))+hit*invD);
-    tap=bankSample(reflectedDir,sqrt(max(dot(dp[0],dp[0]),dot(dp[1],dp[1]))));
+    tap=bankSample(reflectedDir,sqrt(max(dot(dp[0],dp[0]),dot(dp[1],dp[1]))),length(hit));
   }
   // Both the edge of the mirror and its altitude blend use the same
   // reflected sky. Keep the two mixes in order and sample the sky once.
   vec3 sky=vec3(0.);
   if(tap.a>0.||planar<1.)sky=daySky(r,1.-integratedSea);
-  vec3 bank=tap.a>0.?mix(tap.rgb,sky,tap.a):tap.rgb;
+  vec3 bank=tap.rgb+sky*tap.a;
   reflection=planar==1.?bank:mix(sky,bank,planar);
   // Neighbouring lanes on the bank may not enter inlet(). Using
   // implicit derivatives of the displaced water point there produced

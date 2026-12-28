@@ -277,15 +277,14 @@ uniform mat4 projectionMatrix;
 uniform vec2 size;
 // The reflected eye has opposite pitch. Undo the vertical reflection
 // before projecting the reflected world direction through the real camera.
-// Alpha is valid coverage. Normalising it keeps the half-resolution
-// bilinear footprint from importing sky from below the opposite shore.
-// Return the normalised bank and the remaining weight of the sky.
+// The mirror is premultiplied. Missing coverage in the clipped strip
+// is sky unless the samples above confirm a continuous opposite bank.
 vec4 bankTap(vec2 uv) {
   vec4 tap=textureLod(mirror,uv,0.);
   tap.a=min(tap.a,1.);
   return tap;
 }
-vec4 bankSample(vec3 r,float footprint) {
+vec4 bankSample(vec3 r,float footprint,float distanceToWater) {
   vec3 v=mat3(viewMatrix)*vec3(r.x,-r.y,r.z);
   vec2 uv=.5+.5*vec2(projectionMatrix[0][0]*v.x,-projectionMatrix[1][1]*v.y)/max(.001,-v.z);
   // At grazing incidence the lower half of a bilinear footprint can
@@ -309,24 +308,38 @@ vec4 bankSample(vec3 r,float footprint) {
   // first projected rows can still straddle a clipped bank. Leave
   // those samples on the biased centre ray until both lobes fit.
   float room=.5*projectionMatrix[1][1]*r.y;
+  float farWater=smoothstep(300.,720.,distanceToWater);
   if(footprint>.009 && room>2.5*texel){
     float angle=.009*smoothstep(.009,.17,footprint);
     float spread=min(1.33*texel,.5*projectionMatrix[1][1]*angle)*smoothstep(2.5*texel,5.*texel,room);
     vec2 axis=vec2(0.,spread);
     bank=.5*bank+.25*(bankTap(uv+axis)+bankTap(uv-axis));
   }
-  if(bank.a<.5) {
-    vec2 shift=vec2(0.,1.5*texel);
-    vec4 above=bankTap(uv+shift);
-    bank+=above*(1.-2.*bank.a);
+  // A pixel spanning tens of metres offshore can see a one-row
+  // island. Integrate towards the sky only, never below the bank.
+  float offshore=farWater*smoothstep(12.,60.,footprint)*(1.-smoothstep(.0,.04,r.y));
+  if(bank.a<1. || offshore>0.) {
+    // A one-row island is not a wall. Extending an isolated texel
+    // downwards and then normalising it creates a dark rectangle.
+    vec4 above=bankTap(uv+vec2(0.,1.5*texel));
+    bank=mix(bank,above,.42*offshore);
+    // At short range the mirror clips below the water plane, leaving
+    // an invalid strip, not a row of sky. Reconstruct the bank there.
+    float fill=max(0.,1.-2.*bank.a)*(1.-farWater);
+    if(farWater>0. && above.a>.5){
+      float wall=min(above.a,bankTap(uv+vec2(0.,2.5*texel)).a);
+      fill+=farWater*(1.-bank.a)*smoothstep(.5,1.,wall);
+    }
+    bank+=above*fill;
   }
   if(bank.a<=.001)return vec4(0.,0.,0.,1.);
-  return vec4(bank.rgb/bank.a,skyMix);
+  float covered=mix(1.,bank.a,farWater)*(1.-skyMix);
+  return vec4(bank.rgb*(covered/bank.a),1.-covered);
 }
 
 vec3 reflectedBank(vec3 r){
-  vec4 tap=bankSample(r,0.);
-  return tap.a>0.?mix(tap.rgb,daySky(r),tap.a):tap.rgb;
+  vec4 tap=bankSample(r,0.,0.);
+  return tap.a>0.?tap.rgb+daySky(r)*tap.a:tap.rgb;
 }
 
 ${wakeIntersection}

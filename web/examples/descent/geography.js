@@ -106,7 +106,9 @@ function partition({vertices,annuli,centers,coreLength,coreEnds,blockEnds},trans
     const maxR=Math.hypot(Math.max(Math.abs(min[0]),Math.abs(max[0])),Math.max(Math.abs(min[2]),Math.abs(max[2])));
     const kind=peak<-.81?3:low>.81&&maxR<51&&peak<600?1:
       low>4.1&&(minR>165||low>1350)&&min[1]>=0?2:0;
-    if(low< -240)max[1]=Math.max(max[1],-240);
+    // Include the lifted water receiver at every morph endpoint. The
+    // closest XZ in the box gives an upper bound on the curved surface.
+    if(low<0)max[1]=Math.max(max[1],-minR*minR/(2*grid.radius));
     return {indices,peak,low,kind,min,max};
   }
   const rows=[],blocks=[],cores=[],begin=[],ordered=new Uint32Array(annuli.length);

@@ -625,6 +625,7 @@ and east. The home site is `0,0`.
 | `#nuages=0.301` | Pause at a fraction of the same flight. Compare `0.301` and `0.339` over the same summits, then `0.461`, `0.485` and `0.500` through the layer. |
 | `#approche` | Replay the descent from above the inlet. Scrub back and forth to check the low islands. |
 | `#horizon` | Look across the islands from a swimmer's eye height. |
+| `?heure=12&jour=80&meteo=96480&loupe=grele#ilot` | Look west at a low island from the shore at −19.7789168°, 12.5719098°. This sets the walker's offset and angle in addition to the landing site. |
 | `#foret` | Start on the slope about 147 m southwest of the trail, facing the lake. |
 | `#versant` | Inspect ground lighting across the 192 m terrain seam in third person. |
 | `#portrait` | Inspect the cap, face and shoulder seams at the lake. |
@@ -1603,6 +1604,7 @@ node web/examples/descent/check-water.mjs 1280
 node web/examples/descent/check-water.mjs 1920
 node web/examples/descent/check-water.mjs 1280 --wind
 node web/examples/descent/check-bank.mjs
+node web/examples/descent/check-islet.mjs
 node web/examples/descent/benchmark.mjs 1280
 node web/examples/descent/benchmark-walk.mjs 1280
 node web/examples/descent/benchmark-walk.mjs 1280 --water
@@ -1658,6 +1660,14 @@ relative to the two neighbouring rows across the full width of a 1080p
 frame. It samples nine pitches in quarter-pixel steps, then measures
 wind-driven changes at the same camera pose in the distance and on the
 closer water. A stationary reflection everywhere fails the latter check.
+
+The islet check reads the water just below a low silhouette in two
+frame sizes. Across four half-pixel camera shifts, the island must
+remain visible, with a reflection that retains fractional coverage.
+Normalising an isolated mirror sample would produce an opaque bar.
+Offshore, a shallower raster receiver also keeps the sea horizon from
+receding with the depth of the seabed. Optical depth still uses the
+original bathymetry.
 
 On wide screens, **Temps GPU** reports the median of
 the last five asynchronous frame queries when the driver supports

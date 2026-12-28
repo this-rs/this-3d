@@ -34,6 +34,7 @@ const scenes={
   // Face the bank while the camera looks out over the water.
   '#nage':{z:-47.2,heading:Math.PI,yaw:.75,pitch:.16,detail:true,third:true,wetsuit:true},
   '#horizon':{z:-61,yaw:-.81,pitch:.104,wetsuit:true},
+  '#ilot':{x:-58,z:-8,yaw:1.47,pitch:.05,third:true},
   '#flore':{x:3.1,z:-4.9,pitch:-.68},
   '#racines':{x:4.16,z:5.86,pitch:-.51},
   '#sterne':{x:8.502,z:-37.835,yaw:1.661,pitch:-.895},
