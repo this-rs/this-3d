@@ -29,13 +29,17 @@ await inBrowser(async(page,gpu)=>{
       return {visible,loss};
     }
     const identical=a.pixels.every((value,i)=>value===dry.pixels[i]);
-    return {identical,start:start.footprints,newtons:start.foot?.force,metres:p.distance,
+    return {identical,start:start.footprints,newtons:start.foot?.force,
+      slope:start.foot?.slope,bank:start.foot?.bank,metres:p.distance,
       prints:a.pose.footprints,dry:dry.pose.footprints,dryCover:dry.pose.cover,buried:c.pose.footprints,cover:c.pose.cover,
       fresh:difference(a),held:difference(dry),filling:difference(b)};
   });
   console.log({gpu,...summary});
   assert.equal(summary.start,2);
-  assert.ok(Math.abs(summary.newtons-73*9.81/2)<.01);
+  // Only the component normal to the planted sole loads the snow.
+  const projected=Math.cos(summary.slope)*Math.cos(summary.bank);
+  assert.ok(projected>.98&&projected<=1);
+  assert.ok(Math.abs(summary.newtons-projected*73*9.81/2)<.01);
   assert.ok(summary.metres>4&&summary.prints>=8&&summary.prints<=13);
   assert.ok(summary.identical);
   assert.equal(summary.dry,summary.prints);

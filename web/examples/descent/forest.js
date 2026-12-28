@@ -1,4 +1,6 @@
 import {growingSun,plantLight,crownShadow} from './plant-light.js';
+import {treeAirGLSL,treeAirUniforms} from './landscape-light.js';
+import {daylightGLSL} from '../../src/daylight.js';
 import {shootBatches} from './shoots.js';
 import {foliageAtlas,shootModels} from './foliage.js';
 import {createTimber,formGLSL,treeForm} from './timber.js';
@@ -10,7 +12,7 @@ import {noise,radius,elevation} from './site.js';
 import {climate,createPlacement,grade} from './placement.js';
 import {instanceWrites} from './meadow.js';
 import {createAerialForest} from './aerial-forest.js';
-import {growingSeason,niche} from './ecology.js';
+import {growingSeason,niche,stemTraits,regionalClimate,grassEstablishment,treeEstablishment} from './ecology.js';
 
 function sequence(seed) {
   return ()=>(seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296;
@@ -43,12 +45,15 @@ export function siteHabitat(seed,origin) {
       +.23*noise((b-.39*a+.6*c)/31,(a+.39*b-.85*c)/31),0,1);
   }
   function trees(h,wet) {
-    return thaw*(1-smooth(h+213*(.5-wet),260,670))*(.16+.84*smooth(wet,.19,.68));
+    return treeEstablishment(h,wet,thaw,regionalClimate(x,y,z,h,wet));
   }
-  function grass(h) {
-    return thaw*(1-smooth(h,510,1080));
+  function climate(h,wet){
+    return regionalClimate(x,y,z,h,wet);
   }
-  return {seed,thaw,moisture,trees,grass,warmth:growingSeason(z,0)};
+  function grass(h,c=climate(h,.5)) {
+    return grassEstablishment(h,thaw,c);
+  }
+  return {seed,thaw,moisture,trees,grass,climate,warmth:growingSeason(z,0)};
 }
 
 function map(pixels,size,format=THREE.RedFormat) {
@@ -151,7 +156,7 @@ float forestWeight(vec3 root){
 `;
 
 // Beyond the grown trees, one picture of each: see impostor.js.
-const standVertex=boxes=>/* glsl */`
+const standVertex=boxes=>treeAirGLSL+/* glsl */`
   attribute vec4 root,shape,trait,crown;
   uniform vec3 light;
   uniform vec4 plantDay;
@@ -161,7 +166,8 @@ const standVertex=boxes=>/* glsl */`
   varying vec2 st;
   varying vec3 sunA,sunB,tone;
   varying vec4 seen;
-  varying float veil,opacity,beyond,family,forward;
+  varying vec3 transmittance,scatter;
+  varying float opacity,beyond,family,forward;
   void main(){
     family=floor(.5+.5*trait.w);
     float tint=trait.w-2.*family,form=treeForm(family,root.w,tint);
@@ -184,18 +190,21 @@ const standVertex=boxes=>/* glsl */`
     st=vec2(.5+.5*position.x,position.y);
     beyond=mix(mix(crown.x,crown.y,smoothstep(.09,.49,y)),crown.z,smoothstep(.49,.91,y));
     tone=vec3(shape.z,tint,fract(root.w*31.7));
-    veil=1.-exp(-.00048*dist);
+    vec3 sight=p-cameraPosition;
+    float far=max(.001,length(sight));
+    landscapeTransport(sight/far,far,transmittance,scatter);
     forward=max(0.,-dot(eye,light)/max(dist,1.));
     gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
   }`;
-const standFragment=/* glsl */`
+const standFragment=daylightGLSL+/* glsl */`
   uniform vec4 plantDay;
   ${impostorReadGLSL}
   ${tonesGLSL}
   varying vec2 st;
   varying vec3 sunA,sunB,tone;
   varying vec4 seen;
-  varying float veil,opacity,beyond,family,forward;
+  varying vec3 transmittance,scatter;
+  varying float opacity,beyond,family,forward;
   void main(){
     vec4 v=mix(readPicture(seen.w,seen.x,st,sunA),readPicture(seen.w,seen.y,st,sunB),seen.z);
     float cover=smoothstep(.10,.80,v.w);
@@ -210,12 +219,14 @@ const standFragment=/* glsl */`
     vec3 leaf=mix(front+.25*back,back*(1.2+3.*forward*forward*forward),smoothstep(.25,.85,forward));
     vec3 c=mix(leaf,front,v.z)*sunny*lit+front*blue*sky*.85
       +front*vec3(.62,1.,.30)*(.30*lit+.10*sky)*(1.-v.z);
-    c=mix(shown(c),vec3(.56,.68,.79),veil);
     float alpha=opacity*cover;
     vec3 hash=fract(floor(gl_FragCoord.xyx)*vec3(.1031,.1030,.0973));
     hash+=dot(hash,hash.yzx+33.33);
     alpha+=(fract((hash.x+hash.y)*hash.z)-.5)*2.*min(.29,min(alpha,1.-alpha));
-    gl_FragColor=vec4(plantDay.rgb*c,alpha);
+    // Leaves and bark are shown in display RGB. Decode the surface only:
+    // the light of the air between is independent of what covers it.
+    vec3 surface=sRGBTransferEOTF(vec4(plantDay.rgb*shown(c),1.)).rgb;
+    gl_FragColor=vec4(dayDisplay(surface*transmittance+scatter),alpha);
   }`;
 
 const stride=16;
@@ -349,9 +360,6 @@ function castCrown(shade,tree,sun,{inverse,strength}){
   }
 }
 
-// How much taller than the first plantation. A wood that is seventy
-// years old is closer to twenty metres than to ten.
-export const tall=h=>1.7*h;
 export function bakeForest(height,sun,origin) {
   const mapSite=createPlacement(origin);
   const projection=crownShadow(sun);
@@ -361,21 +369,16 @@ export function bakeForest(height,sun,origin) {
   const growth=sequence(717161);
   function plant(point,y,stand,growthRate,random,form,age,lake,habitat){
     const {x,z,turn,u,v}=point;
-    // The local chart supplies a separate family draw, never the moving
-    // tangent frame or the authored lake's interleaved planting stream.
-    const seed=Math.imul(Math.floor(u*17),73856093)^Math.imul(Math.floor(v*17),19349663);
-    const draw=((Math.imul(seed,1664525)+1013904223)>>>0)/4294967296;
-    const {leaf,pine,vigor}=habitat;
-    const family=draw<leaf?1:draw<leaf+pine?2:0;
-    const size=lake?1:(.81+.28*vigor)*(family===1?.93:family===2?1.06:1);
-    const h=tall(3.8+9*random()**1.25)*(.86+.39*stand)*Math.min(1,.38+y/11)*(.59+.41*growthRate)*size;
+    const {vigor,tropical,aridity}=habitat;
+    const {family,h}=stemTraits(point,y,stand,growthRate,habitat,random(),lake);
     const a=turn+random()*Math.PI;
     const gap=lake ? .5+.3*Math.cos(.26*u+.17*v)+.2*Math.sin(.11*u-.39*v):1-stand;
     const low=THREE.MathUtils.smoothstep(.57*gap+.43*age(),.43,.81);
     const width=Math.min(1.25,(.79+.46*form())*(1.-.19*low)*(family===1?1.14:family===2?1.03:.95));
     const gain=(.76+.33*random())*(1.-.14*low)*(.87+.25*vigor);
     const dx=.086*(form()-.5),dz=.084*(form()-.5);
-    const tint=.62*(stand-.5)+.78*(form()-.5);
+    const tint=THREE.MathUtils.clamp(.62*(stand-.5)+.78*(form()-.5)
+      +.32*aridity-.28*tropical,-.74,.74);
     if(!lake&&x*x+z*z>reach*reach){
       aerial.stamp(x,z,h,width,low,tint,family,vigor);
       return;
@@ -483,7 +486,7 @@ export function bakeForest(height,sun,origin) {
   return {packed,runs,boxes,shade,growth:growingSun,aerial:aerial?.data,obstacles:new Float64Array(obstacles)};
 }
 
-export function createForest(height,sun,seed=0,origin,baked,library,{trees,impostors},sunMap) {
+export function createForest(height,sun,seed=0,origin,baked,library,{trees,impostors},sunMap,air) {
   const habitat=siteHabitat(seed,origin);
   const {packed,runs,boxes,shade,aerial,growth=sun,obstacles:discs}=baked??bakeForest(height,sun,origin);
   const obstacles=new Array(discs.length/3);
@@ -495,13 +498,13 @@ export function createForest(height,sun,seed=0,origin,baked,library,{trees,impos
   const foliar=foliageAtlas(library);
   const pictures=impostors.texture;
   const stand=new THREE.ShaderMaterial({defines:{STAND:1},
-    uniforms:{pictures:{value:pictures},light:{value:sun},plantDay:plantLight(sun)},
+    uniforms:{...treeAirUniforms(sun,air),pictures:{value:pictures},light:{value:sun},plantDay:plantLight(sun)},
     side:THREE.DoubleSide,alphaToCoverage:true,vertexShader:standVertex(impostors.boxes),fragmentShader:standFragment});
   const far=batch(obstacles.length+treelineBudget,stand);
   const mesh=new THREE.Group();
   mesh.add(far.mesh);
   const mine=new THREE.Group(),leaves=shootBatches(mine,sun,shootModels(),{grown:sunMap?.uniforms??{}});
-  const timber=createTimber(trees,{sun,foliar,bark:atlas,shadows:sunMap?.uniforms,near:{shootLook:leaves.look,detailLimit:leaves.limit}});
+  const timber=createTimber(trees,{sun,air,foliar,bark:atlas,shadows:sunMap?.uniforms,near:{shootLook:leaves.look,detailLimit:leaves.limit}});
   timber.group.add(mine);
   sunMap?.scene.add(timber.shades);
   // The thickets of the grove have their own.

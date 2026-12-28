@@ -17,7 +17,10 @@ vec3 daySolar(float elevation){
   vec3 extinction=exp(-vec3(.085,.186,.344)*max(0.,air-2.75));
   return vec3(2.20,1.81,1.42)*extinction*smoothstep(-.012,.013,elevation);
 }
-#define dayBeam daySolar(sun.y)
+// Local extinction of the incident beam below a weather system.
+// The unobstructed sun still lights the cloud tops via daySolar().
+uniform float dayObscuration;
+#define dayBeam (daySolar(sun.y)*(1.-dayObscuration))
 vec3 dayFill(float elevation){
   float twilight=smoothstep(-.212,.055,elevation);
   float daylight=smoothstep(-.04,.36,elevation);
@@ -50,8 +53,8 @@ vec3 dayAmbient(vec3 n,vec3 vis) {
   return sky*vis.g*dayFill(sun.y)+dayBeam*vec3(.205,.172,.12)*vis.b;
 }
 `;
-export const daylightGLSL=daylightAirGLSL+/* glsl */`
-uniform float dayExposure;
+// Visibility is also sampled by instanced geometry before rasterisation.
+export const daylightFieldGLSL=daylightAirGLSL+/* glsl */`
 uniform sampler2D lightMap;
 uniform vec2 axis,dayCenter;
 vec3 dayVisibility(vec2 p) {
@@ -60,6 +63,9 @@ vec3 dayVisibility(vec2 p) {
   vec2 q=vec2(dot(p,axis),dot(p,vec2(-axis.y,axis.x)));
   return mix(texture2D(lightMap,q+.5).rgb,vec3(1.,1.,0.),smoothstep(.415,.5,max(abs(q.x),abs(q.y))));
 }
+`;
+export const daylightGLSL=daylightFieldGLSL+/* glsl */`
+uniform float dayExposure;
 vec3 daySky(vec3 ray) {
   float a=clamp(dot(ray,sun),0.,1.);
   float y=max(0.,ray.y);

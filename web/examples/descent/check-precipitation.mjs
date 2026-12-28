@@ -22,8 +22,8 @@ try {
     await page.goto('http://127.0.0.1/nadir.html'+address);
     await page.waitForFunction(()=>document.querySelector('#status').hidden);
     await page.selectOption('#weather-rate','0');
-    // Freezing integrates up to the input event. Let the final weather
-    // sample reach the HUD before checking that it stays put.
+    // A slow GPU can defer the frozen sample by several frames.
+    await page.waitForSelector('#precipitation[data-frozen]',{state:'attached'});
     const present=()=>page.evaluate(()=>new Promise(resolve=>
       requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
     await present();
@@ -35,6 +35,14 @@ try {
       const box=await label.boundingBox();
       assert.ok(box.x>=0&&box.x+box.width<=720&&box.y+box.height<=405);
       await present();
+      assert.equal(await label.textContent(),value);
+      await label.click();
+      await present();
+      assert.equal(await label.getAttribute('aria-pressed'),'true');
+      assert.equal(await label.textContent(),type==='Pluie'?'Gouttes · 1 / 3 / 5 mm':'Cristaux · 3 / 6 / 9 mm');
+      await label.click();
+      await present();
+      assert.equal(await label.getAttribute('aria-pressed'),'false');
       assert.equal(await label.textContent(),value);
       console.log(address,value);
     }

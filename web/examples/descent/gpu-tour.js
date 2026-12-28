@@ -9,9 +9,14 @@ const standard={phases:['Globe','Descente','Marche','Nage'],duration:orbitSecond
 const tours=new Map([['#mesure',standard]]);
 for(const [id,title] of [
   ['feuilles','Feuilles'],['nervures','Nervures'],['aiguilles','Aiguilles'],['epicea','Épicéa'],['plage','Plage'],
+  ['contrejour','Pins à contre-jour'],
 ]){
   tours.set('#mesure-'+id,{scene:'#'+id,phases:[title],duration:10});
 }
+// Hold the cloud source fixed for a reproducible flux. Particles, lake
+// impacts and the walker still advance on the real surface clock.
+tours.set('#mesure-pluie',{scene:'#sentier',phases:['Pluie'],duration:10,hour:12,epoch:96360,day:80});
+tours.set('#mesure-neige',{scene:'#sol=-49,-20.5',phases:['Neige'],duration:10,hour:12.8,epoch:1500,day:355});
 export function tourRoute(hash){return tours.get(hash);}
 const number=new Intl.NumberFormat('fr-FR',{maximumFractionDigits:1});
 
@@ -19,16 +24,17 @@ const number=new Intl.NumberFormat('fr-FR',{maximumFractionDigits:1});
 // walker, waves, weather and dive. Only the input and camera are scripted.
 export function gpuTour(view,route=standard){
   if(route.scene){
-    const {x,z,yaw,pitch,third,heading,detail,wetsuit}=sceneStart(route.scene);
+    const {x,z,yaw,pitch,third,heading,detail,wetsuit}=sceneStart(route.scene,view);
     return t=>{
       // Two identical five-second sweeps centred on the player's saved
       // pose. Keep animation live, weather frozen and the walker still.
       const time=Math.min(t,route.duration),angle=2*Math.PI*(time%5)/5,sweep=Math.sin(angle);
       const look={x,z,yaw:yaw+.14*sweep,pitch:pitch+.04*Math.sin(2*angle),
-        observer:'human',time,weatherTime:0};
+        observer:'human',time,weatherTime:route.epoch??0,fallTime:time};
       // Prepare both the hiker and the reflection before the first
       // measured draw. Zoom the camera without turning the hiker.
-      if(third)Object.assign(look,{thirdPerson:true,heading,wetsuit,elapsed:time,detail:detail-.35*sweep});
+      if(third)Object.assign(look,{thirdPerson:true,heading,wetsuit,elapsed:time,
+        detail:detail===false?false:detail-.35*sweep});
       if(view.waiting(1,1,look))return;
       view.draw(1,look);
       return 0;

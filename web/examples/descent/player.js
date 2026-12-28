@@ -12,7 +12,7 @@ import {measureTour,tourRoute} from './gpu-tour.js';
 import {showShaderProbe,lastProbe} from './shader-probe.js';
 import {createWalker,resetMotion,advanceWalker} from './walk.js';
 import {snowWalk} from './snow-walk.js';
-import {atlasRoute,sceneStart} from './scene-start.js';
+import {atlasRoute,sceneStart,valleyViews} from './scene-start.js';
 import {createCrossing,crossingDuration,createWaterExit,exitDuration} from './crossing.js';
 import {views} from './views.js';
 import {worldFrame} from './world.js';
@@ -51,6 +51,13 @@ function setWeatherRate(rate){
     wind.advance(now,weather.running);
   }
   weatherRate.value=String(rate);
+  if(wasRunning!==weather.running){
+    if(wasRunning)falling.advance(now,true);
+    falling.advance(now,weather.running);
+  }
+  // With two frames in flight the first RAF after a pause can still
+  // report the old flux. Expose only the time actually sent to WebGL.
+  precipitationLabel.toggleAttribute('data-frozen',!weather.running&&shownWeather===epoch+weather.at(now));
   schedule();
 }
 const crossing=$('#crossing'),cloth=$('#wet-cloth'),atlas=$('#atlas'),coords=$('#coords');
@@ -66,10 +73,12 @@ function setSnow(mode){
 const orbitalLimit=.11;
 function destination(){
   const hash=(deviceOnly&&tourRoute(location.hash)?.scene)||location.hash;
+  const valley=valleyViews.get(hash);
+  if(valley)return worldFrame(valley.lat,valley.lon);
   if(hash==='#neige')return worldFrame(-49,-20.5);
   if(hash==='#aiguilles')return worldFrame(-63,-174);
   if(hash==='#epicea'||hash==='#ramure')return worldFrame(-48,-140);
-  if(hash==='#racines')return worldFrame(4,122);
+  if(hash==='#racines'||hash==='#tangara')return worldFrame(4,122);
   const match=atlasRoute.exec(hash);
   if(match){
     const lat=Number(match[2]),lon=Number(match[3]);
@@ -138,13 +147,20 @@ let width,heightPx,cssHeight,progress=0,sign=1,drag,joystick,lastMove;
 const orbital=()=>progress<=orbitalLimit&&(!pending||pending.globe)&&!running&&(!zoom||zoom.target<=orbitalLimit||drag?.globe||pending?.globe);
 const look={yaw:0,pitch:0,x:0,z:0,observer:profile.value,thirdPerson:false,detail:false,wetsuit:false,
   elapsed:0,distance:0,moving:false,run:false,snowTime:0};
+const lens=skyParams.get('loupe');
+look.inspectFall=lens==='gouttes'?'rain':lens==='cristaux'?'snow':undefined;
+precipitationLabel.addEventListener('click',()=>{
+  look.inspectFall=look.inspectFall?undefined:precipitationLabel.dataset.phase;
+  shown=undefined;
+  schedule();
+});
 const flightAim={yaw:0,pitch:0},walkAim={yaw:0,pitch:0};
 // Keep short presses through GPU warm-up and site handoffs. Only a
 // simulation step on the destination terrain can consume them.
 const firstSteps=new Set(),keys=new Set(),pad={forward:0,right:0,run:false};
 const samples=[],intervals=[],result=$('#result');
 let lastStep,cadence,phase,driverName;
-const buildName='Nadir · Vol 27';
+const buildName='Nadir · Vol 30';
 let backendRetried=false;
 function finishWalk(){
   if(lastStep===undefined)return;
@@ -333,9 +349,16 @@ function draw(force=false,now=performance.now()){
   const rateWater=stats.rain+stats.snow;
   const showFall=!stats.under&&rateWater>=.1&&!snowMode;
   precipitationLabel.hidden=!showFall;
+  if(!showFall)look.inspectFall=undefined;
   if(showFall){
     const type=stats.rain>.1&&stats.snow>.1?'Neige mêlée':stats.rain>=stats.snow?'Pluie':'Neige';
-    const label=type+' · '+formats[1].format(rateWater)+' mm/h';
+    const phase=stats.rain>=stats.snow?'rain':'snow';
+    precipitationLabel.dataset.phase=phase;
+    const label=look.inspectFall==='rain'?'Gouttes · 1 / 3 / 5 mm':
+      look.inspectFall==='snow'?'Cristaux · 3 / 6 / 9 mm':type+' · '+formats[1].format(rateWater)+' mm/h';
+    precipitationLabel.ariaPressed=String(!!look.inspectFall);
+    precipitationLabel.title=look.inspectFall?'Fermer la loupe et reprendre la chute':
+      'Examiner trois tailles de '+(phase==='rain'?'gouttes':'cristaux')+' à la loupe';
     if(precipitationLabel.textContent!==label)precipitationLabel.textContent=label;
   }
   snowPanel.hidden=progress!==1||!stats.snowy||stats.wet;
@@ -369,6 +392,7 @@ function draw(force=false,now=performance.now()){
     delete canvas.dataset.walkZ;
   }
   shownWeather=look.weatherTime;
+  if(!weather.running)precipitationLabel.toggleAttribute('data-frozen',shownWeather===epoch+weather.at(now));
   shown=progress;
   yaw=look.yaw;
   pitch=look.pitch;
@@ -2051,7 +2075,14 @@ async function initialise(){
   const origin=diagnostic?worldFrame():destination();
   // Only direct links to named close-ups have a photographic preset.
   // Never move the sun when panning or choosing another landing site.
-  if(!origin.home&&!atlasRoute.test(location.hash)&&!skyParams.has('heure')){
+  const valley=valleyViews.get(measurement?.scene||location.hash);
+  if(measurement?.epoch!=null){
+    solarHour=measurement.hour;
+    solarDay=measurement.day;
+  }else if(valley){
+    solarHour=option('heure',0,24,valley.hour);
+    solarDay=option('jour',1,365,80);
+  }else if(!origin.home&&!atlasRoute.test(location.hash)&&!skyParams.has('heure')){
     solarHour=dayHours(9.5-origin.lon/15);
     if(!skyParams.has('jour'))solarDay=80;
   }

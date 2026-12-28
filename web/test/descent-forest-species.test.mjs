@@ -1,7 +1,8 @@
 import {test} from 'node:test';
 import {deepEqual,equal,ok} from 'node:assert/strict';
 import {Vector3} from 'three';
-import {bakeForest,tall} from '../examples/descent/forest.js';
+import {bakeForest} from '../examples/descent/forest.js';
+import {tall} from '../examples/descent/ecology.js';
 import {worldFrame} from '../examples/descent/world.js';
 import {elevation,radius} from '../examples/descent/site.js';
 

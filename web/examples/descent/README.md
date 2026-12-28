@@ -242,6 +242,8 @@ weather. For example, run `node web/examples/descent/check-device.mjs
 --gpu --tour=aiguilles` with hardware acceleration. Compare the same
 viewport, device and browser. A software renderer cannot certify 60 fps.
 
+Use `#mesure-contrejour` for two five-second pans across a backlit
+valley. Compare the mid-distance pines with the grass on their slope.
 Use `#mesure-plage` for two five-second camera sweeps around the backlit
 hiker at `#plage`. The hiker holds position and heading in walking clothes.
 Each sweep starts at camera detail 0.50, eases out to 0.15, closes in to
@@ -607,6 +609,8 @@ and east. The home site is `0,0`.
 | `#sol=43,5` | Start at the selected site in third person. This example starts in open water. |
 | `#contact` | Face the hiker from about two metres away. Hold Shift and W or Z to run towards the left sleeve. |
 | `#sable` | Inspect shallow waves and wet sand near the waterline in first person. |
+| `#pins` | Compare scattered pines with the denser stand across a backlit valley at 57° S, 49.66° E. |
+| `#contrejour` | Look across a valley at 53° S, 100.27° W at 17:12 local solar time. Use `?heure=18.684667&jour=80#contrejour` for the same view at noon. |
 | `#plage` | View the hiker in third person with sunlight behind the grass on the sandy lakeshore. |
 | `#meteo` | Hold at 14 km. Observe 30× weather, change its speed or select **Traverser** to enter the layer. |
 | `#traversee-nuage` | Fly through clouds from 10.94 km down to the valley. Append `=lat,lon` for another site. |
@@ -666,6 +670,22 @@ outside the local terrain chart. To explore another region, choose a new
 landing from orbit. Continuous surface travel around the planet and
 persistent local simulation across site changes are outside this demo.
 
+## Regional climate and territories
+
+`planetClimateAt({lat,lon,altitude})` from `@this-rs/3d/explorer` returns
+an annual equilibrium. To compare latitudes use a common elevation.
+Thermal amplitude, moisture supply and potential evaporation limit the
+growing season. Local slope, water retention, exposure and stress refine
+the population without changing the seed when the camera moves. Annual
+rainfall is a model input. It does not total the showers in a replay.
+The day slider changes illumination without regrowing the vegetation.
+
+`?heure=11&jour=80#sterne` shows a bank above fishing shallows.
+`?heure=3.9&jour=80#tangara` shows a sheltered fork in a humid stand.
+Forage limits group size. A hunting ledge on open relief can instead
+support a solitary hawk. These are habitat proxies. The model omits prey
+dynamics, breeding cycles and migration.
+
 ## Weather and precipitation
 
 Use `?heure=12&jour=80&meteo=96360#sentier` for rain by the lake or
@@ -680,10 +700,57 @@ Cloud storage, fall speeds, wind shear, partial evaporation and melting
 are approximations. A shower may reach the ground after its parent cloud
 has moved on. Nine columns approximate extinction across the first
 3.2 km of a sightline, including reflected sky and distant tree crowns.
-Rain wets exposed soil and drives local lake ripples. Snow adds to the
-active footprint patch. No global water budget or catch-up deposition
-is simulated while travelling. Run `node check-precipitation.mjs` from
-this directory to verify both links and the freeze control in Chromium.
+Beyond that range the last sample decays over 1.6 km. Rising rays stop at
+cloud base. The water balance increases evaporation on the warm leg of a
+shower over dry terrain. The extinction coefficients for rain and snow
+add in optical depth. The solar beam crosses the same nine columns.
+The particle pass draws 12 overlapping distributions of 3,400 seeds in
+one depth-tested draw. A far sample represents multiple drops or flakes.
+Run `node check-fall-volume.mjs` to sweep an opaque wall through those
+distributions. GPU links `#mesure-pluie` and `#mesure-neige` freeze
+the source for 10 seconds while keeping the fall in motion.
+
+Click the local rate to magnify three specimens. A second click restores
+the full population. Add `&loupe=gouttes` or `&loupe=cristaux` before
+the corresponding fragment to start there. The loupe uses the same
+shader and physical diameters, with translation and shutter blur removed.
+Try `?heure=12&jour=80&meteo=96360#averse` for rain on the lake.
+
+The reusable `@this-rs/3d/hydrometeors` module takes SI diameters, °C,
+seconds and mm/h of liquid equivalent. It estimates fall speed from an
+Atlas-type fit for rain and a drag balance for porous snow. The cloud
+column supplies a prescribed source, with an assumed condensate density
+of 1.4 g/m³ and a 300 s conversion time above the onset threshold.
+Emitted water equals precipitation reaching the receiver plus evaporation
+and sublimation along the path. This local calculation does not deplete
+or recycle a global atmospheric reservoir.
+
+The liquid and aggregate forms of each airborne sample share a mass.
+Resolved drops oscillate at constant volume. Their entry and exit normals
+determine refraction, Fresnel reflection and optical path length. Ice
+uses two branching hexagonal plates to approximate an aggregate.
+A single framebuffer copy supplies the visible background for both the
+airborne and impact passes. Off-screen rays and the split waterline
+use an approximate environment. Distant particles use a shutter footprint.
+
+The near field samples the last 19 cm of the fall relative to terrain and
+waves. The ground-normal speed sets a kinetic energy budget. Surface
+tension, snow and wetness limit ejection. The short-lived water sheet and
+free beads are analytic approximations. The lake solver receives grouped
+normal impulses at 128 Hz, with the same impact clock and world grid.
+Its mean level remains prescribed. Only young liquid impacts on water
+submit high-resolution crown geometry.
+
+At the landing site `advanceSurface` tracks liquid, ice and snow separately
+on soil, stone and a draining slope. For each interval, initial storage
+plus incoming rain and snow equals final storage plus infiltration,
+evaporation and runoff. Net radiation, sensible heat and latent heat
+govern freezing and melting. The material shader interpolates local
+stocks by slope and substrate. A new landing or a long seek reconstructs
+four minutes of local weather. Only new retained snow can bury footprints.
+There is no lateral transport between these representative reservoirs.
+Run `node check-precipitation.mjs` from this directory to verify both
+phases, the loupe and the weather freeze control in Chromium.
 
 ## Ground contacts and snowfall
 
@@ -750,6 +817,17 @@ optical depth through a static canopy in light space.
 The sky, distant terrain, mirrored slopes and treeline all use a common
 forward scattering lobe (a peak-normalised Henyey–Greenstein function,
 g = 0.82). Its amplitude is artistic. Extinction depends on path length.
+
+The terrain, projected trees and detailed branches share the same two
+air columns. At low sun angles they sample the same three points on the
+terrain light field to estimate direct light scattered along the sightline.
+The local contribution levels off over 1.65 km and thins with altitude. Needle density changes crown
+radiance before adding light from the foreground air. Reflected light
+already includes both legs of that path. The lake only applies foreground
+scattering to the remaining share of the surface.
+Run `node web/examples/descent/check-tree-air.mjs` from the repository root
+to measure two opaque crown densities at 120 m, 600 m and 4 km with a
+blocked or open light path. The test reads display and linear mirror pixels.
 
 ## Walking and swimming
 

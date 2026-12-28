@@ -1,13 +1,17 @@
+import {representative} from '../../src/hydrometeors.js';
+import {planetClimate} from '../../src/planet-climate.js';
 import {radius} from './site.js';
 import {flatSnow,snowlineLift} from './biome.js';
 import {smooth} from '../../presentation/planet-rings.js';
 
-// A reduced column model. Weather stores equivalent metres of condensate,
-// not grams of liquid. Only the excess over cloud storage falls out.
-// Use a smooth onset so crossing one cell never switches a shower on.
+// The cloud integrator returns metres of equivalent dense cloud. Assume
+// 1.4 g water per m³ at full density and a 300 s conversion time. Cloud
+// storage below the onset remains suspended. The prescribed field is
+// replenished externally, so this is a diagnostic budget per column.
 export function fallout(condensate){
   const excess=Math.max(0,condensate-1230);
-  return 28*(1-Math.exp(-excess*excess/1450000)); // mm/h water equivalent
+  const available=.0014*excess*3600/300; // kg/m²/h, or mm/h
+  return Math.min(available,28*(-Math.expm1(-excess*excess/1450000)));
 }
 
 // Semi-Lagrangian backtrace from the receiver to the source. Ice first
@@ -24,27 +28,66 @@ export function precipitationAt(field,basis,x,z,altitude,seconds){
   const polar=flatSnow({basis},2);
   const freezing=1030+snowlineLift(basis[3],basis[4],basis[5])-1450*polar;
   // 6.5 °C/km. Allow mixed phase through the melting layer.
-  const ice=smooth(.5+(altitude-freezing)/360);
+  const temperature=.0065*(freezing-altitude);
+  const ice=smooth(.5-temperature/(360*.0065));
   const melt=Math.max(0,freezing-altitude);
-  function trace(base){
+  let lag;
+  function trace(base,rate){
     const height=Math.max(0,base-altitude),liquid=Math.min(melt,height);
-    const lag=(height-liquid)/2.45+liquid/6.5;
+    lag=(height-liquid)/representative('snow',rate).speed+liquid/representative('rain',rate).speed;
     const wind=field.column(X,Y,Z,seconds-.5*lag).wind;
     const travel=.72*lag;
     return field.column(X-travel*wind[0],Y-travel*wind[1],Z-travel*wind[2],seconds-lag);
   }
-  const estimate=trace(5300);
+  const estimate=trace(5300,18);
   const base=5300+smooth(estimate.condensate/1000)*((estimate.base??5300)-5300);
-  const source=trace(base);
+  // Blend toward the predictor in sparse clouds to avoid long
+  // backtraces using the speed of drizzle when there is no source.
+  const predicted=fallout(estimate.condensate);
+  const source=trace(base,18+(predicted-18)*smooth(predicted/12));
   const depth=source.base===null?0:Math.max(0,source.base-altitude);
   // A dry sub-cloud column can evaporate a weak shower (virga).
+  // The regional water balance supplies the background deficit.
+  // Local cloud moisture partially replenishes a dry boundary layer.
+  // Apply the extra aridity term only to the warm leg of the path.
+  const dry=planetClimate(basis[3],basis[4],basis[5],altitude).aridity;
   const deficit=1-smooth(local.condensate/1500);
-  const rate=Math.max(0,fallout(source.condensate)-.00046*depth*deficit)
-    *smooth(depth/360);
+  const lost=.00046*depth*deficit+.004*dry*Math.min(depth,melt)*(.25+.75*deficit);
+  // Emitted and evaporated (including sublimation) are water-equivalent
+  // rates in mm/h. Close the budget even when all of it becomes virga.
+  const emitted=fallout(source.condensate)*smooth(depth/360);
+  const evaporated=Math.min(emitted,lost),rate=emitted-evaporated;
+  const rain=rate*(1-ice),snow=rate*ice;
   const [u,v,w]=local.wind;
-  return {rain:rate*(1-ice),snow:rate*ice,base:source.base,
+  return {rain,snow,base:source.base,cloudCover:1-deficit,temperature,emitted,evaporated,lag,
+    rainSpeed:representative('rain',rain).speed,snowSpeed:representative('snow',snow).speed,
     east:.26*(u*basis[0]+v*basis[1]+w*basis[2]),
     south:.26*(u*basis[6]+v*basis[7]+w*basis[8])};
+}
+
+// Optical extinction per metre, rates in mm/h of liquid equivalent.
+// For an exponential drop spectrum N(D)=8000 exp(-4.1 R^-.21 D)
+// with D in mm, integrate twice the projected area (extinction
+// efficiency ~2). Porous, slow aggregates occult more area per unit
+// flux. The snow fit is a bulk approximation, not a flake habit model.
+export function precipitationExtinction(rain,snow){
+  return .000365*rain**.63+.0021*snow**.72;
+}
+
+// The manual deposition control accelerates the snowpack only.
+export const inspectionSnowRate=6;
+
+// Bilinear survey along the incoming solar ray. Integrate with
+// Simpson's rule (quadratic inside one quadrant). Allow for diffuse
+// forward scattering within the cone of the incident sun.
+export function beamObscuration(columns,height,sun){
+  if(height<=0||sun.y<=0)return 0;
+  const d=Math.min(3200,height/Math.max(.01,sun.y));
+  const ax=Math.abs(sun.x)*d/3200,az=Math.abs(sun.z)*d/3200;
+  const i=sun.x<0?-1:1,j=sun.z<0?-3:3;
+  const a=columns[4],b=columns[4+i],c=columns[4+j],e=columns[4+i+j];
+  const mean=a+.5*(ax*(b-a)+az*(c-a))+ax*az*(a-b-c+e)/3;
+  return .93*(1-Math.exp(-.56*d*mean));
 }
 
 // Sample atmospheric extinction in nine neighbouring columns, in the
@@ -59,29 +102,38 @@ export function precipitationChart(field,basis){
     const h=Math.max(0,y);
     for(let i=0;i<9;i++){
       const cell=precipitationAt(field,basis,x+(i%3-1)*3200,z+(Math.floor(i/3)-1)*3200,h,time);
-      showers[i]=Math.min(1,(cell.rain+1.4*cell.snow)/18);
+      showers[i]=precipitationExtinction(cell.rain,cell.snow);
       if(i===4)centre=cell;
     }
     return centre;
   }};
 }
 
-// Resolve the largest impacts in the lake solver's 1.5 m fine patch.
-// A 4 mm drop at 8 m/s delivers about 0.00027 kg m/s. The aggregate
-// impulse per second is limited by the actual mass flux through the
-// patch. Minor drops remain unresolved. Never replay a paused shower.
-export function rainImpacts(wake,floor,x,z,elapsed,from,to,mmPerHour){
-  if(!(mmPerHour>0&&to>from&&to-from<=.5))return;
-  const frequency=128,area=1.2*1.2;
-  const flux=mmPerHour*area*8/3600;
-  const impulse=Math.min(.00027,flux/frequency);
+// A random lattice offset per tick keeps the nearest packet inside
+// the fine patch. Crossing an edge swaps one world site for another,
+// without dragging the entire shower along with the camera.
+export const impactFrequency=128,impactSpan=1.2;
+export function impactGrid(tick,x,z){
+  let seed=Math.imul(tick,0x9e3779b1);
+  seed=Math.imul(seed^(seed>>>16),0x21f0aaad);
+  seed=Math.imul(seed^(seed>>>15),0x735a2d97);
+  seed^=seed>>>15;
+  const u=(seed&65535)/65536-.5,v=(seed>>>16)/65536-.5;
+  return {u,v,i:Math.round(x/impactSpan-u),j:Math.round(z/impactSpan-v)};
+}
+
+// Group collisions on a fixed clock over the lake solver's 1.5 m fine
+// patch. Each packet receives the vertical momentum of all water (liquid
+// and ice) crossing its area during one tick. Only the impulse drives
+// short waves, the open lake's mean water level remains prescribed.
+export function rainImpacts(wake,floor,x,z,elapsed,from,to,rain,snow=0){
+  if(!(rain+snow>0&&to>from&&to-from<=.5))return;
+  const frequency=impactFrequency,area=impactSpan**2;
+  const momentum=rain*representative('rain',rain).speed+snow*representative('snow',snow).speed;
+  const impulse=momentum*area/(3600*frequency);
   for(let i=Math.floor(from*frequency)+1;i<=to*frequency;i++){
-    let seed=Math.imul(i,0x9e3779b1);
-    seed=Math.imul(seed^(seed>>>16),0x21f0aaad);
-    seed=Math.imul(seed^(seed>>>15),0x735a2d97);
-    seed^=seed>>>15;
-    const px=x+1.2*((seed&65535)/65536-.5);
-    const pz=z+1.2*((seed>>>16)/65536-.5);
+    const cell=impactGrid(i,x,z);
+    const px=impactSpan*(cell.i+cell.u),pz=impactSpan*(cell.j+cell.v);
     if(floor(px,pz)<0)wake.impact(px,pz,elapsed,.1*impulse,impulse);
   }
 }

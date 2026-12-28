@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {landscapeAirGLSL,landscapeTransportGLSL} from './landscape-light.js';
 import {daylightGLSL} from '../../src/daylight.js';
 import {createPlacement,climate,grade,randomStream} from './placement.js';
 import {worldFrame} from './world.js';
@@ -34,18 +35,19 @@ void main(){
   vec3 tangent=stem.xyz+vec3(0.,4.*(1.-2.*t)*stem.w,0.);
   vec3 rib=normalize(cross(blade.xyz,tangent));
   float width=blade.w<.5?(1.-.94*t)*(.44+.56*arch):
-              blade.w<1.5?.08+.92*arch:blade.w<2.5?1.-.26*t:.46+.54*arch;
+              blade.w<1.5?.08+.92*arch:blade.w<2.5?1.-.26*t:
+              blade.w<3.5?.46+.54*arch:blade.w<4.5?1.-.28*t:.05+.95*arch;
   p+=width*(blade.xyz*position.x+rib*length(blade.xyz)*position.z);
   float lift=max(0.,foot.w+h);
   float gust=sin(1.81*seconds+dot(p.xz,vec2(.71,.34)))+.47*sin(3.83*seconds+paint.w);
-  p.xz+=vec2(.059,.025)*gust*lift*lift;
+  if(blade.w<3.5)p.xz+=vec2(.059,.025)*gust*lift*lift;
   site=p;
   pigment=paint.rgb*(.78+.31*t+.57*position.z)*(.36+.64*smoothstep(.0,.26,lift));
   visibility=1.-smoothstep(13.,${reach}.,length(cameraPosition-p));
   gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
 }`;
 
-const fragmentShader=daylightGLSL+/* glsl */`
+const fragmentShader=daylightGLSL+landscapeAirGLSL+landscapeTransportGLSL+/* glsl */`
 varying vec3 site,pigment;
 varying float visibility;
 #ifndef AIRBORNE
@@ -68,7 +70,10 @@ void main(){
   #endif
   if(alpha<.025)discard;
   vec3 colour=pigment*(dayAmbient(n,vis)+dayBeam*max(beam,0.)*vis.r);
-  gl_FragColor=vec4(dayDisplay(colour),alpha);
+  vec3 ray=site-cameraPosition,transmittance,scatter;
+  float metres=length(ray);
+  landscapeTransport(ray/max(.001,metres),metres,transmittance,scatter);
+  gl_FragColor=vec4(dayDisplay(colour*transmittance+scatter),alpha);
 }`;
 
 function sprout(data,root,kind,scale,petal,rand){
@@ -81,6 +86,36 @@ function sprout(data,root,kind,scale,petal,rand){
     data.push(x+scale*u,y+scale*v,z+scale*w,scale*v,
       scale*dx*c,scale*h,scale*dx*s,scale*bow,
       -scale*width*s,0,scale*width*c,profile,colour[0],colour[1],colour[2],phase);
+  }
+  if(kind==='torch'){
+    // A clumping herb in warm, wet gaps. Broad paddles on long petioles
+    // intercept diffuse light. The inflorescence climbs in two ranks.
+    for(let i=0;i<5;i++){
+      const a=angle+2.4*i,r=.085+.15*rand(),h=.21+.28*rand();
+      const u=r*Math.cos(a),w=r*Math.sin(a),run=.33+.24*rand();
+      strip(a,r,h,0,.011,2,green);
+      const rise=.27-.102*i;
+      strip(a,run,rise,.148,.073+.056*rand(),1,[.031,.197+.122*rand(),.045],u,h,w);
+      strip(a,run,rise,.148,.005,2,[.23,.38,.064],u,h,w);
+    }
+    const height=1.03+.29*rand();
+    strip(angle,.058,height,0,.009,2,green);
+    for(let i=0;i<8;i++){
+      const t=1-.033*i,a=angle+Math.PI*i;
+      const u=.058*t*Math.cos(angle),w=.058*t*Math.sin(angle);
+      strip(a,.027+.017*i,.105-.007*i,-.012,.028,1,[.78,.036,.007],u,height*t,w);
+      strip(a,.022+.012*i,.132-.007*i,-.013,.011,1,[.98,.44,.016],u,height*t,w);
+    }
+    return;
+  }
+  if(kind==='rosette'){
+    // In exposed rain shadows store water low, in compact fleshy leaves.
+    for(let i=0;i<17;i++){
+      const t=i/17,a=angle+i*2.4;
+      strip(a,.05+.34*t,.34-.28*t,.018,.036+.015*rand(),0,
+        [.089+.11*t,.227+.036*t,.142-.068*t]);
+    }
+    return;
   }
   if(kind==='fern'){
     const fronds=2+Math.floor(3*rand());
@@ -156,14 +191,24 @@ export function plantPatches(origin,groundAt,x=0,z=0,previous=new Map()){
     const sun=clamp((.36+slope*(.748*Math.cos(down)-.567*Math.sin(down)))/Math.hypot(1,slope));
     const habitat=niche(point,local,{slope,down});
     const damp=.54*wet+.46*habitat.damp+.23*(.34-sun),bank=y<1.13;
-    if(rand()>grass*(bank?.77:.29+.37*damp)*(1-.53*slope))return;
+    const torch=habitat.tropical*clamp(4*(damp-.48))*(1-.57*habitat.cover);
+    const rosette=habitat.aridity*clamp(3*(.59-damp))*(.48+.52*sun);
+    // Xerophytes can establish beyond the edge of continuous turf.
+    const growth=bank?grass:Math.max(grass,.59*rosette);
+    const draw=rand()/((bank?.77:.29+.37*damp)*(1-.53*slope));
+    if(draw>growth)return;
     const fern=clamp(2.8*(damp-.42)+.24*habitat.cover)*clamp(1.33-1.6*sun);
-    const kind=bank?'rush':rand()<fern?'fern':damp<.36||rand()<.22?'oat':'bloom';
+    let kind;
+    if(bank)kind='rush';
+    else if(draw>grass)kind='rosette';
+    else if(torch>0&&rand()<torch)kind='torch';
+    else if(rosette>0&&rand()<rosette)kind='rosette';
+    else kind=rand()<fern?'fern':damp<.36||rand()<.22?'oat':'bloom';
     const petal=petals[y>510||habitat.warmth<.24?2:Math.floor(rand()*petals.length)];
     const {u,v,sign,k}=point,centre=map.project(u,v,sign);
     const data=[],a=down+Math.PI/2+.63*(rand()-.5);
-    const size=(.82+.44*rand())*(.63+.37*grass)*(1-.32*slope);
-    const count=kind==='fern'?2:3+Math.floor(6*rand());
+    const size=(.82+.44*rand())*(.63+.37*growth)*(1-.32*slope);
+    const count=kind==='fern'||kind==='torch'?2:3+Math.floor(6*rand());
     for(let i=0;i<count;i++){
       const r=1.6*(rand()-.5),s=.73*(rand()-.5);
       const root=map.project(u+(r*Math.cos(a)-s*Math.sin(a))/k,v+(r*Math.sin(a)+s*Math.cos(a))/k,sign);
@@ -200,7 +245,7 @@ function plants({origin,groundAt,uniforms}){
   mesh.frustumCulled=false;
   const frustum=new THREE.Frustum(),clip=new THREE.Matrix4(),bounds=new THREE.Sphere();
   let patches=new Map(),east=Infinity,south=Infinity;
-  function update(camera){
+  function update(camera,nests){
     const {x,z}=camera.position;
     if(Math.hypot(x-east,z-south)>6){
       patches=plantPatches(origin,groundAt,x,z,patches);
@@ -209,7 +254,7 @@ function plants({origin,groundAt,uniforms}){
     camera.updateMatrixWorld();
     frustum.setFromProjectionMatrix(clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
     let offset=0,count=0;
-    for(const patch of patches.values()){
+    for(const collection of [nests,patches])for(const patch of collection.values()){
       const {centre,data}=patch;
       bounds.center.set(centre.x,data[1]+.53,centre.z);
       bounds.radius=3.2;
@@ -236,14 +281,14 @@ function plants({origin,groundAt,uniforms}){
 
 export function createHabitat({origin,groundAt,uniforms}){
   const group=new THREE.Group(),flora=plants({origin,groundAt,uniforms});
-  const birds=createBirds({origin,uniforms,fragmentShader,searchFrame});
+  const birds=createBirds({origin,groundAt,uniforms,fragmentShader,searchFrame});
   group.add(flora.mesh,birds.mesh);
   return {group,update(clearance,camera,faunaTime){
     group.visible=clearance<320;
     if(!group.visible)return;
-    if(clearance<36)flora.update(camera);
-    else flora.mesh.visible=false;
     birds.update(camera,faunaTime);
+    if(clearance<36)flora.update(camera,birds.nests);
+    else flora.mesh.visible=false;
   },dispose(){
     for(const child of group.children){
       child.geometry.dispose();

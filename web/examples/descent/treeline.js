@@ -1,14 +1,14 @@
 import {growingSun,crownShadow} from './plant-light.js';
-import {daylightAirGLSL,daylightGLSL} from '../../src/daylight.js';
-import {landscapeAirGLSL} from './landscape-light.js';
+import {daylightGLSL} from '../../src/daylight.js';
+import {treeAirGLSL,treeAirUniforms} from './landscape-light.js';
 import * as THREE from 'three';
 import {stride} from '../../presentation/planet-rings.js';
-import {treelineBudget,nearby as promoted,tall} from './forest.js';
+import {treelineBudget,nearby as promoted} from './forest.js';
 import {formGLSL} from './timber.js';
 import {impostorGLSL,impostorReadGLSL,halves} from './impostor.js';
 import {instanceWrites} from './meadow.js';
 import {createPlacement,climate,grade,randomStream} from './placement.js';
-import {niche} from './ecology.js';
+import {niche,tall} from './ecology.js';
 import {radius} from './site.js';
 
 const bin=x=>Math.floor(x/32);
@@ -180,13 +180,16 @@ function planetStand(sun,origin,height){
     // mature tree survives there. Apply the local cover once per root,
     // not once to the whole clump and again to its individual stems.
     const draw=rand(),seedSite=draw<smooth(inv,.63,.94);
-    const {cover,leaf,pine,damp,vigor}=niche(p,local,terrain);
+    const {cover,leaf,pine,damp,rooting,stature,aridity,tropical}=niche(p,local,terrain);
     if(draw*local.trees>=cover)return seedSite;
     const direction=p.turn+p.sign*down;
     const shade=Math.max(0,inv*(sun.y+slope*(sun.x*Math.cos(direction)+sun.z*Math.sin(direction))));
-    const h=.8*tall(7+10*rand())*(.44+.66*vigor)*smooth(altitude,2,11);
+    const h=.8*tall(7+10*rand())*(.44+.66*rooting)*stature*smooth(altitude,2,11);
     const d=Math.hypot(x,z),y=height(x,z);
-    if(d<=4300&&y>0&&y<777)trees.push({x,y,z,h,d,shade,...habit(rand,damp,leaf,pine)});
+    if(d<=4300&&y>0&&y<777){
+      const tint=THREE.MathUtils.clamp(damp+.6*aridity-.7*tropical,0,1);
+      trees.push({x,y,z,h,d,shade,...habit(rand,tint,leaf,pine)});
+    }
     return seedSite;
   }
   // Persistent sparse canopy. Its density cannot depend on the flight
@@ -278,20 +281,17 @@ export function createTreeline(data,{texture,boxes:halfOf},sun,light,forest,bake
   const fade={value:1},local=forest?localStand(all,forest,grid):null;
   const material=new THREE.ShaderMaterial({
     transparent:true,depthWrite:false,
-    uniforms:{pictures:{value:texture},sun:{value:sun},mapLight:{value:light.map},axis:{value:light.axis},dayExposure:{value:1},fade,
-      showers:light.showers??{value:new Float32Array(9)},showerStrength:light.showerStrength??{value:0},
+    uniforms:{pictures:{value:texture},...treeAirUniforms(sun,light),fade,
       transfer:{value:local?.range??new THREE.Vector2()}},
-    vertexShader:daylightAirGLSL+landscapeAirGLSL+`
+    vertexShader:treeAirGLSL+`
       attribute vec4 root,form;
-      uniform sampler2D mapLight;
-      uniform vec2 axis;
       uniform vec2 transfer;
       ${formGLSL}
       ${impostorGLSL.replace('HALVES',halves(halfOf))}
       varying float opacity;
       varying vec2 st;
-      varying vec3 sunA,sunB,sunshine,skyshine,air;
-      varying vec4 veil,seen;
+      varying vec3 sunA,sunB,sunshine,skyshine,scatter;
+      varying vec4 seen;
       void main(){
         vec3 delta=root.xyz-cameraPosition;
         // The reflection pass intentionally omits the detailed forest.
@@ -314,8 +314,7 @@ export function createTreeline(data,{texture,boxes:halfOf},sun,light,forest,bake
         vec3 p=root.xyz;
         p.xz+=root.w*vec2(toward.y,-toward.x)*position.x*half18[int(which)]*sqrt(1.7*form.y+.12);
         p+=root.w*y*vec3(-sin(lean)*toward.x,cos(lean),-sin(lean)*toward.y);
-        vec2 uv=vec2(dot(root.xz,axis),dot(root.xz,vec2(-axis.y,axis.x)));
-        vec3 visibility=texture2D(mapLight,uv+.5).rgb;
+        vec3 visibility=dayVisibility(root.xz);
         // Diffuse reflectance in linear RGB, in the same range as
         // standColour on the terrain. Use the same direct, sky and
         // terrain bounce channels in the mirror and direct view.
@@ -325,11 +324,10 @@ export function createTreeline(data,{texture,boxes:halfOf},sun,light,forest,bake
         float back=max(0.,dot(normalize(delta),sun));
         sunshine=rho*dayBeam*visibility.r*sqrt(form.x)*(2.1+vec3(1.,.86,.24)*back*back*(.5+1.1*leaf));
         skyshine=rho*ambient*1.5;
-        float path=landscapePath(length(delta),cameraPosition.y,root.y);
-        vec3 ray=normalize(delta),haze=dayHorizon(ray);
-        vec3 clear=dayTransmission(path);
-        sunshine*=clear;skyshine*=clear;air=haze*(1.-clear);
-        veil=vec4(.65*haze,showerPath(ray,length(delta)));
+        vec3 sight=p-cameraPosition,transmittance;
+        float d=max(.001,length(sight));
+        landscapeTransport(sight/d,d,transmittance,scatter);
+        sunshine*=transmittance;skyshine*=transmittance;
         gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
       }`,
     fragmentShader:daylightGLSL+/* glsl */`
@@ -337,15 +335,15 @@ export function createTreeline(data,{texture,boxes:halfOf},sun,light,forest,bake
       uniform float fade;
       varying float opacity;
       varying vec2 st;
-      varying vec3 sunA,sunB,sunshine,skyshine,air;
-      varying vec4 veil,seen;
+      varying vec3 sunA,sunB,sunshine,skyshine,scatter;
+      varying vec4 seen;
       void main(){
         vec4 v=mix(readPicture(seen.w,seen.x,st,sunA),readPicture(seen.w,seen.y,st,sunB),seen.z);
         float a=smoothstep(.06,.80,v.w);
         if(a<.01)discard;
         v.xyz/=v.w;
         vec3 crown=(sunshine*v.x+skyshine*v.y)*mix(vec3(1.),vec3(2.4,1.7,2.),v.z);
-        vec3 c=mix(air+crown,veil.rgb,veil.a);
+        vec3 c=crown+scatter;
         gl_FragColor=vec4(cameraPosition.y<0.?c:dayDisplay(c),fade*a*opacity);
       }`,
   });

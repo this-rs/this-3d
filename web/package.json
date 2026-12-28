@@ -25,6 +25,10 @@
       "types": "./presentation/ui-mirror.d.ts",
       "import": "./presentation/ui-mirror.js"
     },
+    "./hydrometeors": {
+      "types": "./src/hydrometeors.d.ts",
+      "import": "./src/hydrometeors.js"
+    },
     "./planet-geology": {
       "types": "./presentation/planet-geology.d.ts",
       "import": "./presentation/planet-geology.js"

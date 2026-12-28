@@ -1,4 +1,4 @@
-import {Matrix3,Vector3,Data3DTexture,RepeatWrapping,LinearMipmapLinearFilter,LinearFilter,RedFormat} from 'three';
+import {Matrix3,Vector3,Data3DTexture,RepeatWrapping,LinearMipmapLinearFilter,LinearFilter} from 'three';
 import {noise} from '../../presentation/sea-noise.js';
 
 import {cloudFloor,radius} from './site.js';
@@ -50,12 +50,29 @@ function opticalField(size){
   return new Uint8Array(bytes.buffer);
 }
 
+const opticalSize=80;
 let optics;
+// CPU-only workers have no use for the packed slope volume. Keep
+// the cached bytes private across renderers, including after a reset.
+export function opticalDensity(){
+  return (optics??=opticalField(opticalSize)).slice();
+}
 export function cloudDetail(){
-  const size=80;
-  optics??=opticalField(size);
-  const density=new Data3DTexture(optics.slice(),size,size,size);
-  density.format=RedFormat;
+  const size=opticalSize,values=optics??=opticalField(size);
+  // Carry outward optical slopes in GBA. Sample two voxels to either
+  // side so the shortest ripples cannot dominate the gradient. Signed
+  // differences (not unit normals) average to zero through the mips.
+  // Keep the original R byte exactly, including where a slope clips.
+  const packed=new Uint8ClampedArray(4*values.length);
+  for(let i=0;i<values.length;i++)packed[4*i]=values[i];
+  for(let axis=0,stride=1;axis<3;axis++,stride*=size){
+    for(let i=0;i<values.length;i++){
+      const u=Math.floor(i/stride)%size;
+      const lo=i+(u<2?size-2:-2)*stride,hi=i+(u>=size-2?2-size:2)*stride;
+      packed[4*i+1+axis]=128+values[lo]-values[hi];
+    }
+  }
+  const density=new Data3DTexture(new Uint8Array(packed.buffer),size,size,size);
   density.wrapS=density.wrapT=density.wrapR=RepeatWrapping;
   density.generateMipmaps=true;
   density.magFilter=LinearFilter;
@@ -309,9 +326,10 @@ vec2 cloudInterval(vec3 eye,vec3 ray,bool downward){
 // Fade that last resolved octave to the volume mean (0.540985) instead.
 const float cloudMean=.040985;
 const float lastCloudLod=5.75;
-float cloudOpticalNoise(vec3 uv,float lod){
-  float v=textureLod(cloudDensity,uv,min(lod,3.)).r-.5;
-  return mix(v,cloudMean,smoothstep(2.25,lastCloudLod,lod));
+const vec4 meanEddy=vec4(cloudMean,0.,0.,0.);
+vec4 cloudOpticalNoise(vec3 uv,float lod){
+  vec4 v=textureLod(cloudDensity,uv,min(lod,3.))-vec4(.5,vec3(128./255.));
+  return mix(v,meanEddy,smoothstep(2.25,lastCloudLod,lod));
 }
 
 // Peak-normalised Henyey-Greenstein lobe for forward scattering. The
@@ -356,7 +374,12 @@ vec4 cloudMarch(vec3 ray,vec3 start,float entry,float span,float limit,bool down
   float spread=1586.;
   if(firstWidth>=1000.)spread=1.+930.*cellWeight(firstWidth)+655.*vapourWeight(firstWidth);
   float lowest=4780.-spread,highest=min(cloudCeiling,10540.+spread);
-  vec3 toSun=flow*(transport*sun)*690./vec3(18670.,13710.,16190.);
+  // Push the solar direction through the same anisotropic changes
+  // of basis as each optical octave, once per ray. Gradients point
+  // out of the denser parcel, towards the illuminated face.
+  vec3 sunMass=normalize(flow*(transport*sun)/vec3(18670.,13710.,16190.));
+  vec3 sunDetail=normalize(flow*sunMass.yzx*vec3(3.41,4.33,3.83));
+  vec3 sunEdge=normalize(flow*sunDetail.zxy*vec3(3.82,3.37,4.27));
   float phase=cloudPhase(dot(ray,sun));
   // From above intersect fixed planetary altitudes. Equal distances from
   // the top along each ray would curve the samples around the viewing
@@ -453,7 +476,7 @@ vec4 cloudMarch(vec3 ray,vec3 start,float entry,float span,float limit,bool down
     // the displaced coordinates of that octave or any finer ones.
     float largeLod=max(0.,log2(footprint/210.));
     vec3 uvw=vec3(0.);
-    float mass=cloudMean,detail=cloudMean,edge=cloudMean;
+    vec4 mass=meanEddy,detail=meanEddy,edge=meanEddy;
     if(largeLod<lastCloudLod){
       // The horizontal warp shortens eddies across a front. Increase
       // the vertical frequency as well to avoid stretched streaks.
@@ -462,7 +485,7 @@ vec4 cloudMarch(vec3 ray,vec3 start,float entry,float span,float limit,bool down
       uvw=flow*lifted/vec3(18670.,13710.,16190.);
       mass=cloudOpticalNoise(uvw,largeLod);
     }
-    float bulk=bank.r-.5298+.29*mass+.24*(profile-.69);
+    float bulk=bank.r-.5298+.29*mass.r+.24*(profile-.69);
     // The last fine octave vanishes by 3445 m. Above this width
     // both fine contributions are constant, .245 * cloudMean.
     if(bulk<-.207)continue;
@@ -481,16 +504,25 @@ vec4 cloudMarch(vec3 ray,vec3 start,float entry,float span,float limit,bool down
     // Preserve the mean of the optical octaves. Only add the wider
     // humidity distribution once the physical cells lose resolution.
     float sigma=.037*smoothstep(.35,5.,largeLod)+.117*smoothstep(2100.,18900.,footprint);
-    float density=smoothstep(-.037-sigma,.117+sigma,bulk+.169*detail+.076*edge)*profile;
+    float density=smoothstep(-.037-sigma,.117+sigma,bulk+.169*detail.r+.076*edge.r)*profile;
     if(density<minDensity)continue;
-    float light=largeLod<lastCloudLod?cloudOpticalNoise(uvw+toSun,largeLod):cloudMean;
+    // Differences emphasise shorter waves than the condensate itself.
+    // On oblique rays a long integration interval must not light a
+    // whole slice with a single narrow crest. Average the finest
+    // slopes first, leaving transmission and all sample nodes intact.
+    float resolved=1.-smoothstep(230.,600.,support);
+    float facing=dot(mass.gba,sunMass)*(1.-.55*smoothstep(480.,1300.,support));
+    float flanks=(.18+.76*resolved)*dot(detail.gba,sunDetail)
+                +.49*resolved*resolved*dot(edge.gba,sunEdge);
     // Use the physical vertical here, not the wind-advected coordinates.
     float mu=dot(sun,local+vec3(0.,cloudR,0.))/(cloudR+height);
     vec3 solar=cloudSun(mu,height);
-    // Reuse the 690 m sunward sample. Integrate the near segment as
-    // a trapezoid, then approximate a tapering cap beyond it. Its fine
-    // octaves enter at their mean. Limit the slab at grazing angles.
+    // The central difference spans about 800 m on the broad octave.
+    // Extrapolate over the first 690 m, relaxing towards the mean on
+    // the other side. Small eddies shade their flanks locally, without
+    // projecting a 50 m tuft through the entire depth of a cloud.
     float shoulder=cloudEnvelope(h+690.*mu/bank.z);
+    float light=mix(mass.r,cloudMean,.23)-.82*facing;
     float sunBulk=bank.r-.5298+.29*light+.245*cloudMean+.24*(shoulder-.69);
     float sunDensity=shoulder*smoothstep(-.037-sigma,.117+sigma,sunBulk);
     float path=(1.-h)*bank.z/max(.22,mu);
@@ -498,9 +530,14 @@ vec4 cloudMarch(vec3 ray,vec3 start,float entry,float span,float limit,bool down
     float beam=exp(-extinctionCloud*column);
     // The diffuse sky fades through twilight even after the disc sets.
     float sky=smoothstep(-.16,.22,mu);
-    float fill=sat(.065+.30*h+.48*detail+.30*edge-.22*density);
-    vec3 cloud=mix(vec3(.003,.006,.014),vec3(.074,.112,.174)+fill,sky);
-    cloud+=solar*vec3(.65,.75,.86)*beam*sat(.52+1.86*(mass-light));
+    // The bright circumsolar sky has a wider penumbra than the
+    // disc. Local exposure therefore still shapes the shaded side
+    // of a tower when the direct beam is nearly extinguished.
+    float slope=facing+flanks;
+    float fill=sat(.05+.27*h+.14*detail.r+.07*edge.r-.19*density+.43*slope*sky);
+    vec3 cloud=mix(vec3(.003,.006,.014),vec3(.057,.097,.166)+fill,sky);
+    float exposure=smoothstep(-.19,.25,slope+.065*mu*h);
+    cloud+=solar*vec3(.74,.82,.92)*beam*(.055+1.13*exposure);
     float distanceEye=max(0.,baseAir+along);
     float air=exp(-distanceEye*extinction);
     cloud=mix(haze,cloud,air);
@@ -520,8 +557,8 @@ vec4 cloudMarch(vec3 ray,vec3 start,float entry,float span,float limit,bool down
 }
 
 // Return premultiplied in-scattering and remaining transmittance.
-// Concentrate samples near the eye for long grazing paths. Occlusion,
-// optical depth and the displaced sample towards the sun are in metres.
+// Concentrate samples near the eye for long grazing paths. Both the
+// occlusion distance and the extrapolated solar path use metres.
 vec4 cloudLayer(vec3 ray,float distanceLimit) {
   // Keep the quadrature fixed to the *shell*, even as the camera
   // approaches and terrain refines. Clip sample lengths, never rescale

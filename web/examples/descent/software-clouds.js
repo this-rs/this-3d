@@ -1,7 +1,7 @@
 // CPU traversal of the same planetary weather as weather.js. All distances
 // are metres. The caller owns the colour buffer and the terrain depth.
 import {Matrix3} from 'three';
-import {atmosphere,cloudCeiling as top,weatherField,cloudDetail} from './weather.js';
+import {atmosphere,cloudCeiling as top,weatherField,opticalDensity} from './weather.js';
 import {radius as R,cloudFloor} from './site.js';
 
 const inner=R+cloudFloor,outer=R+top;
@@ -197,13 +197,17 @@ function parcels(weather,cloud,coarseFront){
   return {m,setTime,prepare,sample,state,windAt:air.windAt};
 }
 
-// Read-only views of the existing GPU texture bytes. No mip generation,
-// lighting, camera, worker or framebuffer is needed for rain queries.
+// The GPU texture bytes suffice for rain queries. No mip generation,
+// lighting, camera, worker or framebuffer is needed.
 // Inputs are planet-centred metres (altitude ignored) and absolute
 // weather seconds. Condensate is equivalent metres at unit density,
 // not a rainfall rate. Base is the effective lower boundary in metres.
 export function createCloudColumns({weather,cloudDensity}){
-  const {m,setTime,prepare,sample,state,windAt}=parcels(weather.image.data,cloudDensity.image.data);
+  // Keep the 80³ scalar field contiguous for CPU trilinear sampling.
+  // Rain follows the packed red bytes even with a custom optical map.
+  const packed=cloudDensity.image.data,cloud=new Uint8Array(packed.length/4);
+  for(let i=0;i<cloud.length;i++)cloud[i]=packed[4*i];
+  const {m,setTime,prepare,sample,state,windAt}=parcels(weather.image.data,cloud);
   function column(x,y,z,seconds){
     const length=Math.hypot(x,y,z);
     if(!(length>0&&Number.isFinite(length)))throw new RangeError('Expected a finite planet direction');
@@ -237,7 +241,7 @@ export function createCloudColumns({weather,cloudDensity}){
 // trace takes a planet-centred origin, a unit ray, terrain distance and
 // radians per pixel. out = [premultiplied sRGB bytes, transmittance].
 export function createCloudField(){
-  const weather=weatherField().image.data,cloud=cloudDetail().image.data;
+  const weather=weatherField().image.data,cloud=opticalDensity();
   const half=halfField(weather,64),quarter=halfField(half,32),filtered=new Float64Array(4);
   function coarseFront(fx,fy,fz,width,front){
     if(width>=98000)field(quarter,fx,fy,fz,front,16);
@@ -305,7 +309,13 @@ export function createCloudField(){
       const attenuation=Math.exp(-(.00155-.00034*unresolved)*density*ds);
       const weight=transmission*(1-attenuation);
       const beam=1/(1+.0022*slant*Math.max(0,moisture-.421+.72*light)*(1-f)**2*thickness);
-      const glow=clamp(.038+.30*f+.48*detail+.52*beam+1.86*(mass-light)+.30*edge-.27*density+.24*back);
+      // The software path estimates the outward slope with one
+      // sunward difference. Recessed flanks receive less of the beam
+      // even when a high, thin cloud lets most of it pass.
+      const slope=mass-light;
+      const exposure=smooth((slope+.065*incidenceSun*f+.19)/.44);
+      const glow=clamp(.05+.27*f+.14*detail+.07*edge-.19*density+.43*slope*sunlight+
+        beam*(.12+.91*exposure)+.24*back);
       r+=weight*(99+156*glow);
       g+=weight*(119+135*glow);
       blue+=weight*(148+104*glow);

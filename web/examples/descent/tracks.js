@@ -292,7 +292,7 @@ export function createTracks(origin,groundAt,options={}){
     }
     if(mark.depth[phase]>=d)return;
     mark.depth[phase]=d;
-    last={x,z,force,material:mark.material,side:mark.side,pressure:force/area,depth:d};
+    last={x,z,force,slope:load.slope,bank:load.bank,material:mark.material,side:mark.side,pressure:force/area,depth:d};
     mark.relief=undefined;
     changed.add(mark);
   }

@@ -2,6 +2,12 @@
 // heading lets the walker turn with the camera until they start moving.
 const defaults={x:0,z:0,yaw:0,pitch:0,heading:undefined,detail:false,third:false,wetsuit:false,progress:1};
 export const atlasRoute=/^#(monde|vol|sol|traversee-nuage)=(-?[0-9.]+),(-?[0-9.]+)(?:,(0\.\d+))?$/;
+// Both slopes have the same low sun angle at the March equinox.
+// Hours are at the reference meridian. The eye follows the safe spawn.
+export const valleyViews=new Map([
+  ['#contrejour',{lat:-53,lon:-100.27,hour:23.8855,yaw:1.403}],
+  ['#pins',{lat:-57,lon:49.66,hour:13.8048,yaw:1.376}],
+]);
 const contactYaw=Math.PI-.48;
 const scenes={
   '#feuilles':{yaw:.03,pitch:.673,x:24.052,z:-25.533},
@@ -10,6 +16,7 @@ const scenes={
   '#epicea':{yaw:-.422,pitch:.554,x:-30.178,z:-31.604},
   '#ramure':{yaw:.04,pitch:.29,x:-30.178,z:-31.604},
   '#sentier':{},
+  '#averse':{z:-49,pitch:-.71,wetsuit:true},
   '#amont':{yaw:2.91,pitch:.18,z:3.5},
   '#cimes':{yaw:2.87,pitch:.56},
   '#lisiere':{yaw:1.9,pitch:.24},
@@ -25,6 +32,8 @@ const scenes={
   '#horizon':{z:-61,yaw:-.81,pitch:.104,wetsuit:true},
   '#flore':{x:3.1,z:-4.9,pitch:-.68},
   '#racines':{x:4.16,z:5.86,pitch:-.51},
+  '#sterne':{x:8.502,z:-37.835,yaw:1.661,pitch:-.895},
+  '#tangara':{x:-.374,z:-59.881,yaw:2.014,pitch:-.12},
   '#oiseaux':{yaw:-.425,pitch:.615,time:22.125},
   '#foret':{x:-121,z:83,pitch:-.14},
   '#ile':{x:-264,z:-136,pitch:-.3},
@@ -43,8 +52,10 @@ export function sceneStart(hash,view){
   if(typeof hash!=='string')return;
   if(Object.hasOwn(scenes,hash))return {...defaults,...scenes[hash]};
   const route=atlasRoute.exec(hash)?.[1];
-  if(hash==='#neige'||hash==='#sol'||route==='sol'){
+  const valley=valleyViews.get(hash);
+  if(valley||hash==='#neige'||hash==='#sol'||route==='sol'){
     const {x=0,z=0}=view?.spawn??{};
+    if(valley)return {...defaults,x,z,yaw:valley.yaw,pitch:-.07,heading:valley.yaw,third:true};
     if(hash==='#neige')return {...defaults,x,z,yaw:2.28,pitch:-.59,heading:0,third:true,snow:true};
     return {...defaults,x,z,third:true,wetsuit:view?.groundAt?.(x,z)<-1};
   }

@@ -111,14 +111,19 @@ vec4 biomeFold(vec3 geographic,float altitude){
   vec2 shift=texture2D(field,faults).ba-.5;
   return brokenGrain((fold+vec2(2100.,1300.)*shift)/2670.,.37-.81*shift.yx);
 }
-float treeCover(float altitude,float wet,float mass){
-  return smoothstep(.32,.65,wet)*smoothstep(.15,4.,altitude)*
-    (1.-smoothstep(260.,670.,altitude+213.*(mass-.5)));
+const vec3 snowAxis=normalize(vec3(.32,.33,-1.));
+// Match treeEstablishment and niche after filtering the moisture field.
+// A projected stand fades into its own pigment as its crowns disappear.
+float treeCover(vec3 p,float altitude,float wet,Habitat stand){
+  float soil=.16+.84*smoothstep(.19,.68,wet);
+  float thaw=1.-smoothstep(.63,.89,dot(p,snowAxis));
+  float trees=thaw*stand.woodland*(1.-smoothstep(260.,670.,altitude+213.*(.5-wet)))*
+    mix(soil,1.,.64*stand.tropical);
+  return trees*smoothstep(.15,4.,altitude)*(.075+.925*stand.vigor);
 }
 float bareCover(float altitude,float wet){
   return smoothstep(417.,815.,altitude+388.*(wet-.5));
 }
-const vec3 snowAxis=normalize(vec3(.32,.33,-1.));
 // Same polar transition and shoreline exclusion as flatSnow. The cap
 // is independent of the grass/rock blend and the mesh specialisation.
 float snowlineLift(vec3 geographic){
@@ -165,10 +170,10 @@ vec4 orbitalBiome(vec3 geographic,vec3 up,vec3 n,float altitude,vec3 light,
   float slope=dot(up,n);
   float width=R*max(length(dFdx(geographic)),length(dFdy(geographic)));
   Habitat stand=forestHabitat(geographic,planetBasis*n,altitude,wet,vec3(cuts.a,mass.ba),width);
-  float trees=treeCover(altitude,wet,mass.b)*(.075+.925*stand.vigor);
+  float trees=treeCover(geographic,altitude,wet,stand);
   float rock=max(1.-smoothstep(.51,.87,slope),bareCover(altitude,wet));
   vec3 turf=mix(vec3(.379,.304,.151),vec3(.16,.274,.14),smoothstep(.24,.63,stand.damp));
-  vec3 heath=mix(turf,standColour(stand),trees);
+  vec3 heath=mix(soilPigment(turf,stand),standColour(stand),trees);
   float weathering=clamp(.65*climate.b+.35*mass.b+.45*(.5-stand.damp),0.,1.);
   vec3 mineral=mix(vec3(.218,.235,.25),vec3(.526,.482,.398),weathering);
   vec3 base=mix(heath,mineral,rock)*(.47+.54*detail.a+.28*valleys.b+.26*mass.a);

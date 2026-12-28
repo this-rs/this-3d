@@ -1,7 +1,7 @@
 import {radius as R,noise} from './site.js';
 import {globalHeight} from './world.js';
 import {smooth} from '../../presentation/planet-rings.js';
-import {niche} from './ecology.js';
+import {niche,regionalClimate,treeEstablishment,grassEstablishment} from './ecology.js';
 
 const home=[1,0,0,0,1,0,0,0,1];
 const tau=2*Math.PI;
@@ -114,9 +114,12 @@ export function climate(point){
     +.23*noise((b-.39*a+.6*c)/31,(a+.39*b-.85*c)/31)));
   const thaw=1-smooth(((.32*X+.33*Y-Z)/Math.hypot(.32,.33,1)-.63)/.26);
   const y=globalHeight(X,Y,Z);
-  const trees=thaw*(1-smooth((y+213*(.5-wet)-260)/410))*(.16+.84*smooth((wet-.19)/.49));
-  const grass=thaw*(1-smooth((y-510)/570));
-  return {y,wet,trees,grass};
+  const site=regionalClimate(X,Y,Z,y,wet);
+  site.y=y;
+  site.wet=wet;
+  site.trees=treeEstablishment(y,wet,thaw,site);
+  site.grass=grassEstablishment(y,thaw,site);
+  return site;
 }
 
 export function grade({u,v,sign,k},altitude,span=1){
@@ -144,7 +147,7 @@ export function groveSites(map){
       const growth=big?habitat.cover:habitat.grass*(.48+.65*habitat.damp);
       if(rand()>=growth)return;
       const spruce=big&&rand()>=habitat.leaf;
-      const h=(big?4.7+6*rand():.37+1.49*rand())*(.68+.32*growth);
+      const h=(big?4.7+6*rand():.37+1.49*rand())*(.68+.32*growth)*habitat.stature;
       const site={...point,...terrain,habitat,seed,h};
       if(spruce)pines.push({...site,near:rand()<.4});
       else aspen.push(site);

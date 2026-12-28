@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import {ok,equal,deepEqual,notDeepEqual} from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {worldFrame} from '../examples/descent/world.js';
-import {weatherField,cloudDetail} from '../examples/descent/weather.js';
+import {weatherField,cloudDetail,opticalDensity} from '../examples/descent/weather.js';
 import {projectSurface} from '../examples/descent/software-surface.js';
 import {softwareRenderer} from '../examples/descent/software-renderer.js';
 import {orbitHeight} from '../examples/descent/site.js';
@@ -10,13 +10,26 @@ import {orbitHeight} from '../examples/descent/site.js';
 const view={width:64,height:44,focal:85,basis:worldFrame().basis,time:0,floor:13200};
 
 test('packed weather and optical fields keep their deterministic CPU/GPU reference bytes',()=>{
-  const digest=map=>createHash('sha256').update(map.image.data).digest('hex');
-  equal(digest(weatherField()),'377d220dc16fb71bc25803239ec4b55750f5cc3f5643c23260f6dd56a07ecae0');
-  equal(digest(cloudDetail()),'1b9e5467a493083da5c58f71b245d496b8dcb32a9c6408e020239d1e4f6d2b57');
+  const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
+  equal(digest(weatherField().image.data),'377d220dc16fb71bc25803239ec4b55750f5cc3f5643c23260f6dd56a07ecae0');
+  equal(digest(opticalDensity()),'1b9e5467a493083da5c58f71b245d496b8dcb32a9c6408e020239d1e4f6d2b57');
+});
+
+test('packed optical slopes point outwards on all axes, including across the three wraps',()=>{
+  const {width:n,data}=cloudDetail().image,red=opticalDensity();
+  equal(data.length,4*red.length);
+  for(let i=0;i<red.length;i++)equal(data[4*i],red[i]);
+  for(const [axis,s] of [1,n,n*n].entries()){
+    for(let i=0;i<red.length;i++){
+      const u=Math.floor(i/s)%n;
+      const left=i+((u+n-2)%n-u)*s,right=i+((u+2)%n-u)*s;
+      equal(data[4*i+1+axis],Math.max(0,Math.min(255,128+red[left]-red[right])));
+    }
+  }
 });
 
 test('the optical volume keeps fine contrast without parallel planes of concentrated gradients',()=>{
-  const {width:n,data}=cloudDetail().image;
+  const data=opticalDensity(),n=Math.round(Math.cbrt(data.length));
   for(const stride of [1,n,n*n]){
     // Include the wrapped edge. A discontinuity there also draws a grid.
     const energy=new Float64Array(n);

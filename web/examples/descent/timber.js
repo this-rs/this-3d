@@ -1,4 +1,6 @@
 import {plantLight} from './plant-light.js';
+import {treeAirGLSL,treeAirUniforms} from './landscape-light.js';
+import {daylightGLSL} from '../../src/daylight.js';
 import {sunMapGLSL} from './sun-map.js';
 import {scoreGLSL} from './shoots.js';
 import {tonesGLSL,leafShadeGLSL} from './leaf-look.js';
@@ -180,7 +182,7 @@ function build(tree,{share,fold,least,round,smooth}){
   return geometry;
 }
 
-const vertexShader=/* glsl */`
+const vertexShader='#ifndef CAST\n'+treeAirGLSL+'\n#endif\n'+/* glsl */`
   attribute vec4 local,leaf,beam,glow;
   attribute vec4 root,shape,trait,crown;
   uniform vec3 light;
@@ -192,7 +194,8 @@ const vertexShader=/* glsl */`
   varying vec4 look;
   varying vec3 ray,skin;
   varying vec2 lit;
-  varying float veil;
+  varying float opacity;
+  varying vec3 tone,transmittance,scatter;
   void main(){
     float k=root.w/box.y,kind=floor(local.w*4.+.5);
     vec3 foot=(position-vec3(.5,${under},.5))*box.x;
@@ -232,7 +235,10 @@ const vertexShader=/* glsl */`
     lit=vec2(through*beyond,glow.w*(.55+.45*beyond));
     skin=normalize(vec3(shape.x*away.x-shape.y*away.z,away.y,shape.y*away.x+shape.x*away.z)+1e-5);
     ray=p-cameraPosition;
-    veil=1.-exp(-.00048*length(ray));
+    #ifndef CAST
+      float far=max(.001,length(ray));
+      landscapeTransport(ray/far,far,transmittance,scatter);
+    #endif
     gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
     look=kind<.5?vec4(leaf.xy,kind,leaf.z)
       :vec4(leaf.x,(leaf.y*65280.+leaf.w*255.)*(40./65535.)/2.6,kind,y);
@@ -246,10 +252,10 @@ const vertexShader=/* glsl */`
       }
     #endif
     tone=vec3(shape.z,trait.w-2.*floor(.5+.5*trait.w),fract(rank*97.));
-  }`.replace('varying float veil;','varying float veil,opacity;\n  varying vec3 tone;').replace('POSITION_RANK','rank')
+  }`.replace('POSITION_RANK','rank')
     .replace('attribute vec4 local','attribute float rank;\n  attribute vec4 local');
 
-const fragmentShader=/* glsl */`
+const fragmentShader='#ifndef CAST\n'+daylightGLSL+'\n#endif\n'+/* glsl */`
   uniform highp sampler2DArray foliar;
   uniform sampler2D bark;
   uniform vec3 light;
@@ -258,8 +264,8 @@ const fragmentShader=/* glsl */`
   varying vec4 look;
   varying vec3 ray,skin;
   varying vec2 lit;
-  varying vec3 tone;
-  varying float veil,opacity;
+  varying vec3 tone,transmittance,scatter;
+  varying float opacity;
   #ifndef CAST
     ${sunMapGLSL}
   #endif
@@ -317,13 +323,15 @@ const fragmentShader=/* glsl */`
       float sunlit=mix(lit.x,.18*lit.x+.82*spots.x,spots.y);
       c=leafShade(family,young,wood,tone,n,eye,light,day,sunlit,lit,1.-blur);
     }
-    c=mix(shown(c),vec3(.56,.68,.79),veil);
     float alpha=opacity*cover;
     if(alpha<.06)discard;
     vec3 hash=fract(floor(gl_FragCoord.xyx)*vec3(.1031,.1030,.0973));
     hash+=dot(hash,hash.yzx+33.33);
     alpha+=(fract((hash.x+hash.y)*hash.z)-.5)*2.*min(.29,min(alpha,1.-alpha))*(look.z>.5&&opacity>.99?0.:1.);
-    gl_FragColor=vec4(plantDay.rgb*c,alpha);
+    // Decode the surface only: the light of the air between is
+    // independent of what covers it.
+    vec3 surface=sRGBTransferEOTF(vec4(plantDay.rgb*shown(c),1.)).rgb;
+    gl_FragColor=vec4(dayDisplay(surface*transmittance+scatter),alpha);
   }
   #endif`;
 
@@ -338,9 +346,9 @@ const stride=16;
 
 // What `add` gets is one record of the forest: the same that its other
 // batches read.
-export function createTimber(trees,{sun,foliar,bark,shadows,near}){
+export function createTimber(trees,{sun,air,foliar,bark,shadows,near}){
   const group=new THREE.Group(),day=plantLight(sun),batches=[];
-  const shared={light:{value:sun},plantDay:day,foliar:{value:foliar},bark:{value:bark},...shadows,...near};
+  const shared={...treeAirUniforms(sun,air),light:{value:sun},plantDay:day,foliar:{value:foliar},bark:{value:bark},...shadows,...near};
   const shapes=[],casters=[],shades=new THREE.Group();
   const shape=(form,level)=>shapes[form*levels.length+level]??=build(trees[form],levels[level]);
   const capacity=[128,256,384,768];

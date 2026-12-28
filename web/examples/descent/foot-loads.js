@@ -89,6 +89,8 @@ export function createFootLoads({groundAt,onLoad,refresh,mass=73}){
         load.x=sole.printX??ball.x-.113*Math.sin(yaw);
         load.z=sole.printZ??ball.z-.113*Math.cos(yaw);
         load.yaw=yaw;
+        load.slope=sole.slope;
+        load.bank=sole.bank;
         load.force=force;
         load.elapsed=elapsed;
       }

@@ -475,10 +475,13 @@ function patches(height,shade,sun,forestShadow,broad,seed,ground,habitat,crownCe
       normal[1]=NaN;
       const y=original?height(x,z,normal):ground(x,z,normal);
       if(!Number.isFinite(y)||y<(broad?.56:.3)||y>2170)continue;
-      const growth=habitat?habitat.grass(y):1;
+      const wet=habitat?.moisture(x,z);
+      const climate=habitat?.climate?.(y,wet);
+      const growth=habitat?habitat.grass(y,climate):1;
       if(!growth)continue;
       const local=moisture(x*.113,z*.113,seed),warp=moisture(z*.49,x*.49,seed);
-      const damp=habitat?.55*local+.45*habitat.moisture(x,z):local;
+      const balance=climate?.19*climate.tropical-.31*climate.aridity:0;
+      const damp=habitat?saturate(.55*local+.45*wet+balance):local;
       const cover=saturate(.51+.54*(damp-.5)+.73*(warp-.5)
         +.56*(moisture(x*1.83+.8*warp,z*1.83+damp,seed)-.5));
       const verge=(Math.abs(z)<32?saturate((distance-.52)*1.31):1)*saturate((y-.3)*.74);

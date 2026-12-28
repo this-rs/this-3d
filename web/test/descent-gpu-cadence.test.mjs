@@ -362,6 +362,35 @@ test('foliage tours pan around the real player poses with identical timing and f
   }
 });
 
+test('weather tours hold the source steady but animate the precipitation on both sweeps',async()=>{
+  const {gpuTour,tourRoute}=await import('../examples/descent/gpu-tour.js');
+  for(const [name,epoch,hour,day] of [['pluie',96360,12,80],['neige',1500,12.8,355]]){
+    const route=tourRoute('#mesure-'+name);
+    deepEqual([route.epoch,route.hour,route.day],[epoch,hour,day]);
+    const frames=[];
+    const run=gpuTour({waiting:()=>false,draw:(_,look)=>frames.push(look)},route);
+    run(.5);run(5.5);
+    deepEqual(frames.map(f=>[f.weatherTime,f.fallTime]),[[epoch,.5],[epoch,5.5]]);
+    equal(frames[0].yaw,frames[1].yaw);
+    equal(!!frames[0].thirdPerson,name==='neige');
+  }
+});
+
+test('backlit pine tour holds the walker at the valley spawn and sweeps the same ridge twice',async()=>{
+  const {gpuTour,tourRoute}=await import('../examples/descent/gpu-tour.js');
+  const route=tourRoute('#mesure-contrejour');
+  equal(route.scene,'#contrejour');
+  equal(route.duration,10);
+  let pose;
+  const run=gpuTour({spawn:{x:1.25,z:-.5},waiting:()=>false,draw(p,look){equal(p,1);pose=look;}},route);
+  for(const time of [0,1.25,5,6.25,10]){
+    equal(run(time),0);
+    deepEqual([pose.x,pose.z,pose.heading,pose.thirdPerson,pose.detail,pose.weatherTime],
+      [1.25,-.5,1.403,true,false,0]);
+    ok(Math.abs(pose.yaw-(time%5?1.543:1.403))<1e-8);
+  }
+});
+
 test('beach tour prepares the hiker and repeats a smooth five-second camera sweep twice',async()=>{
   const {gpuTour,tourRoute}=await import('../examples/descent/gpu-tour.js');
   const {sceneStart}=await import('../examples/descent/scene-start.js');

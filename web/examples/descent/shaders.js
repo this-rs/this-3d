@@ -10,11 +10,10 @@ import {forestWeightGLSL} from './forest.js';
 import {groveNear,groveFar} from './aerial-forest.js';
 import {sedimentGLSL} from './sediment.js';
 import {daylightGLSL} from '../../src/daylight.js';
-import {landscapeAirGLSL,landscapeLightGLSL} from './landscape-light.js';
+import {landscapeAirGLSL,landscapeLightGLSL,landscapeTransportGLSL} from './landscape-light.js';
 
 // The direct eye and the reflected eye share a single radiance model.
-const air = daylightGLSL+landscapeAirGLSL+landscapeLightGLSL+/* glsl */`
-uniform float clearance;
+const air = daylightGLSL+landscapeAirGLSL+landscapeLightGLSL+landscapeTransportGLSL+/* glsl */`
 uniform sampler2D cloudPass;
 uniform float cloudScale;
 uniform bool projectedClouds;
@@ -84,7 +83,7 @@ void main() {
   vec3 c=vec3(0.);
   if(clearance<130000.){
     c=clouds.rgb+clouds.a*daySky(ray);
-    c=mix(c,.65*dayHorizon(ray),showerPath(ray,3200.));
+    c=mix(c,showerLight(ray,dayHorizon(ray)),showerPath(ray,16000.));
     if(h>=0.)c=dayDisplay(c);
   }
   if(clearance>7000.) {
@@ -233,7 +232,10 @@ vec3 verge(vec2 p,vec3 n,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   float stems=material.b-.5;
   float waterline=smoothstep(.22,2.1,h+.39*noise.x+.23*grit);
   float seam=smoothstep(.11,.68,path+.47*grit+.29*(dust.a-.5));
-  float sprouts=waterline*(1.-seam);
+  vec3 groundUp=planetBasis*normalize(site+vec3(0.,R,0.));
+  Habitat understory=forestHabitat(groundUp,planetBasis*face,h,patchiness.g);
+  float vegetated=waterline*(1.-seam);
+  float sprouts=vegetated*understory.pasture;
   float tint=sat(.495+.495*noise.x-.692*noise.y);
   vec3 clay=mix(vec3(.322,.27,.207),vec3(.566,.481,.376),tint);
   clay=mix(clay,vec3(.375,.372,.356),max(0.,gravel)*1.7);
@@ -251,7 +253,9 @@ vec3 verge(vec2 p,vec3 n,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   float distanceFade=smoothstep(17.,62.,groundDistance);
   vec4 bed=grainSample(mat2(.28,.96,-.96,.28)*(p-.83*bend.yx+.14*noise)/20.3);
   float bank=(1.-waterline)*(.4+.6*aggregate);
-  float debris=mix(.13+.28*aggregate,.87,bank);
+  // Dry pockets expose the bed of coarse grains between windblown fines.
+  float gravelBed=understory.aridity*vegetated*smoothstep(.22,.75,bed.g+.28*noise.x);
+  float debris=mix(.13+.28*aggregate,.87,max(bank,gravelBed));
   float shingle=smoothstep(.52,.89,bed.g)*debris;
   clay=mix(clay,vec3(.39,.375,.345),shingle);
   clay*=1.+debris*(.85*(bed.r-.5)+.39*(bed.a-.5));
@@ -276,15 +280,17 @@ vec3 verge(vec2 p,vec3 n,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   if(groundDistance<67.)scan=groundScan(p,footprint,true,sprouts<1.,stones);
   float exposed=(1.-smoothstep(27.,67.,groundDistance))*(.4+.54*aggregate);
   clay=mix(clay,scan*vec3(.92,.97,1.04)*(.91+.24*noise.y+.17*grit),exposed);
-  vec3 groundUp=planetBasis*normalize(site+vec3(0.,R,0.));
-  Habitat understory=forestHabitat(groundUp,planetBasis*face,h,patchiness.g);
   // Follow the same dry clearings, mossy slopes and broadleaf pockets
   // as the canopy. Keep the mineral trail and the wash zone intact.
   float moss=smoothstep(.21,.59,understory.damp);
   vec3 mulch=mix(vec3(1.22,.93,.74),vec3(.72,.93,.82),moss);
   mulch+=understory.vigor*vec3(.16,.04,-.04)*understory.leaf;
   litter*=mix(vec3(1.),mulch,smoothstep(1.4,6.,h));
+  // Drought exposes the fine gravel between tufts. Preserve the mineral
+  // scan there and carry the regional soil tint up to the nearest blades.
   vec3 soil=mix(clay,litter,sprouts);
+  soil=mix(soil,soilPigment(soil,understory),vegetated);
+  soil=mix(soil,clay*(.75+.48*grit),.53*gravelBed);
   // The mineral alpha channel carries height, independent of tint.
   // Differentiate the filtered height in the tangent plane. Subpixel
   // stones naturally lose their specular sparkle under minification.
@@ -317,7 +323,9 @@ vec3 verge(vec2 p,vec3 n,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   float hollow=clamp(1.-mix(material.a,bed.a,.28),0.,1.);
   float mineral=1.-sprouts;
   float wick=mineral*(1.-smoothstep(.015,.39,h+.106*grit+.18*noise.x))*(.64+.36*hollow);
-  vec2 rain=retainedRain(light.a,mineral,hollow);
+  float mm=retained(rainFilm,debris,face.y);
+  float glaze=retained(frostFilm,debris,face.y);
+  vec2 rain=retainedRain(light.a,mineral,hollow,mm);
   rain.x=max(wick,rain.x);
   float puddle=rain.y*smoothstep(.70,.96,face.y);
   float roughness=.91-.13*rain.x-.21*puddle;
@@ -327,7 +335,8 @@ vec3 verge(vec2 p,vec3 n,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   vec3 up=normalize(site+vec3(0.,R,0.)),geographic=planetBasis*up;
   vec3 ground=dayDielectric(rainAlbedo(soil,rain),n,eye,roughness,
       groundVisibility(vis,shade,contact.y),film,mix(.035,.0204,puddle));
-  float snow=polarSnow(geographic,h);
+  ground=filmLight(ground,n,face,eye,mm*mineral,glaze*mineral,hollow,vis.g*shade);
+  float snow=max(polarSnow(geographic,h),dusting(face.y,hollow));
   if(snow>0.){
     vec3 catchment=normalize(vSlope);
     float pitch=dot(catchment,up);
@@ -411,7 +420,7 @@ vec3 shore(vec3 n,vec2 p,vec3 eye) {
       polarSnow(geographic,h)>0.;
   #endif
   SnowField snowData=bareSnowField();
-  if(sampleSnow)snowData=snowField(p);
+  if(sampleSnow||freshSnow.x>.0)snowData=snowField(p);
   vec3 c=vec3(0.);
   #ifdef FOOT
     c=verge(p,n,eye,contact,shade,light,snowData);
@@ -430,7 +439,7 @@ ${lakeOptics}
 #if !defined(WIND_ONLY) && (defined(LAKE) || defined(LITTORAL))
 ${transmissionGLSL}
 #endif
-vec3 inlet(vec2 p,vec3 ray,vec4 sheet,float weight,vec3 shoreColour,out vec3 airCorrection) {
+vec3 inlet(vec2 p,vec3 ray,vec4 sheet,float weight,vec3 shoreColour,out vec4 bankLight) {
   mat2 dp;
   vec4 wake;
   float broken,crest;
@@ -584,13 +593,13 @@ vec3 inlet(vec2 p,vec3 ray,vec4 sheet,float weight,vec3 shoreColour,out vec3 air
   }
   #ifndef WIND_ONLY
   if(inspectWaves){
-    airCorrection=vec3(0.);
+    bankLight=vec4(0.);
     return mix(c,waveDisplay(p),mix(inspectRipples?.69:.91,.42,bodyCoverage));
   }
   #endif
   // Virtual-eye radiance already travelled the *whole* optical path.
   // Apply the foreground air to the remaining light just once.
-  airCorrection=(bank-dayHorizon(ray))*(planar*fresnel*(1.-foam));
+  bankLight=vec4(bank,1.)*(planar*fresnel*(1.-foam));
   return mix(c,vec3(.78,.854,.82),foam);
 }
 #endif
@@ -648,13 +657,13 @@ void main(){
     #if defined(MIRROR) && !defined(FOOT) && !defined(RIDGE)
       if(site.y<level || bankHeight<level) discard;
     #endif
-    vec3 airCorrection=vec3(0.);
+    vec4 bankLight=vec4(0.);
     #if defined(FOOT) || defined(RIDGE) || defined(MIRROR)
       c=shore(n,p,-ray);
     #elif defined(LAKE)
       float surfaceDistance=clamp(cameraPosition.y/max(.00001,-ray.y),0.,d);
       vec2 surface=cameraPosition.xz+ray.xz*surfaceDistance;
-      c=inlet(surface,ray,vec4(0.),0.,vec3(0.),airCorrection);
+      c=inlet(surface,ray,vec4(0.),0.,vec3(0.),bankLight);
       d=surfaceDistance;
     #else
       float beach=max(mix(.012,.04,smoothstep(12.,60.,d)),.52*fwidth(bankHeight));
@@ -694,39 +703,19 @@ void main(){
         vec2 surface=cameraPosition.xz+ray.xz*surfaceDistance;
         float dry=smoothstep(-beach,beach,exposed);
         surface=mix(surface,site.xz,weight);
-        c=mix(inlet(surface,ray,sheet,weight,c,airCorrection),c,dry);
-        airCorrection*=1.-dry;
+        c=mix(inlet(surface,ray,sheet,weight,c,bankLight),c,dry);
+        bankLight*=1.-dry;
         d=mix(surfaceDistance,d,dry);
       }
     #endif
     #if !defined(MIRROR) && !defined(FOOT) && !defined(RIDGE) && !defined(LAKE) && !defined(LITTORAL)
       c*=1.-cloudShade*vec3(.52,.46,.36);
     #endif
-    float path=landscapePath(d,cameraPosition.y,cameraPosition.y+ray.y*d);
-    vec3 haze=dayHorizon(ray)+airCorrection;
-    // At low angles, backlit haze is cut by the same hills as the
-    // direct beam. Integrate broad penumbrae over the lowest 600 m
-    // of the sightline. Explicit mip levels keep silhouettes stable.
-    if(sun.y>0. && sun.y<.34 && clearance<700.){
-      float forward=max(0.,dot(ray,sun));
-      float grazing=smoothstep(.71,.985,forward)*(1.-smoothstep(.15,.34,sun.y));
-      float reach=min(600.,d);
-      mat2 chart=mat2(axis.x,-axis.y,axis.y,axis.x);
-      vec2 start=chart*(cameraPosition.xz-dayCenter);
-      vec2 span=chart*(ray.xz*reach);
-      float visible=0.;
-      for(int i=0;i<3;i++){
-        float f=(float(i)+.5)/3.;
-        vec2 point=start+span*f;
-        float outside=smoothstep(.40,.49,max(abs(point.x),abs(point.y)));
-        float shaft=textureLod(lightMap,point+.5,.8+1.5*f).r;
-        visible+=mix(shaft,1.,outside);
-      }
-      float thickness=(1.-exp(-.00021*reach))*(1.-smoothstep(80.,700.,clearance));
-      c+=dayBeam*grazing*thickness*(visible/3.);
-    }
-    c=mix(haze,c,dayTransmission(path));
-    c=mix(c,.65*haze,showerPath(ray,d));
+    vec3 transmittance,scatter;
+    landscapeTransport(ray,d,transmittance,scatter);
+    // The mirror already includes both legs of the atmospheric path.
+    // Exclude its share from extinction, light shafts and rain alike.
+    c=(c-bankLight.rgb)*transmittance+(1.-bankLight.a)*scatter+bankLight.rgb;
     c=layer.rgb+layer.a*c;
     #ifndef MIRROR
       c=dayDisplay(c);

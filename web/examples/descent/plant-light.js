@@ -19,6 +19,26 @@ export function plantLight({y}){
     beam)};
 }
 
+// These local materials work in display space. Keep the unshadowed
+// colour for dry weather and scale only the solar part of their fill.
+// Collect each shared uniform once, outside the render loop.
+export function plantWeather(scene){
+  const lights=new Map();
+  scene.traverse(object=>{
+    const v=object.material?.uniforms?.plantDay?.value;
+    if(v&&!lights.has(v))lights.set(v,v.clone());
+  });
+  let last=0;
+  return obscuration=>{
+    if(last===obscuration)return;
+    last=obscuration;
+    for(const [v,lit] of lights){
+      const cover=obscuration*lit.w;
+      v.set(lit.x*(1-.35*cover),lit.y*(1-.28*cover),lit.z*(1-.18*cover),lit.w*(1-obscuration));
+    }
+  };
+}
+
 // Projected crown samples are discrete discs. Beyond five tree heights
 // they separate into spots. Fade the directional component as the sun
 // sets while keeping ambient contact at the root.
