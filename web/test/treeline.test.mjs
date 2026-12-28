@@ -6,12 +6,13 @@ import {buildRings} from '../presentation/planet-rings.js';
 import {createFooting} from '../examples/descent/footing.js';
 import {createTreeline} from '../examples/descent/treeline.js';
 import {elevation,grid,fov} from '../examples/descent/site.js';
+import {grown,impostors,standing} from './support/grown-stand.mjs';
 
 test('distant crowns follow the actual terrain and remain visible to both cameras',()=>{
   const data=buildRings({...grid,height:elevation});
   const height=createFooting(grid,data);
   const sun=new THREE.Vector3(.748,.36,-.567).normalize();
-  const layer=createTreeline(data,null,sun,{map:null,axis:new THREE.Vector2()});
+  const layer=createTreeline(data,impostors,sun,{map:null,axis:new THREE.Vector2()});
   const camera=new THREE.PerspectiveCamera(fov,16/9,.12,103000);
   const g=layer.mesh.geometry;
   const roots=()=>g.attributes.root.data.array.subarray(0,g.instanceCount*8);
@@ -94,8 +95,8 @@ test('walking to an island promotes the same root into the two forest batches an
   const {createWalker}=await import('../examples/descent/walk.js');
   const data=buildRings({...grid,height:elevation});
   const sun=new THREE.Vector3(.748,.36,-.567).normalize();
-  const forest=createForest(elevation,sun),fixed=forest.obstacles.length;
-  const layer=createTreeline(data,forest.atlas,sun,{},forest);
+  const forest=createForest(elevation,sun,0,undefined,undefined,undefined,grown),fixed=forest.obstacles.length;
+  const layer=createTreeline(data,impostors,sun,{},forest);
   t.after(()=>{layer.dispose();forest.dispose();});
   const camera=new THREE.PerspectiveCamera(fov,16/9,.12,103000);
   layer.update(1.7,camera,false);
@@ -103,8 +104,7 @@ test('walking to an island promotes the same root into the two forest batches an
   const obstacles=[];
   obstacles.nearby=layer.nearby;
   const walk=createWalker(()=>4,obstacles);
-  const [far,near]=forest.mesh.children.map(m=>m.geometry);
-  equal(forest.mesh.children.length,2);
+  const [far]=forest.mesh.children.map(m=>m.geometry);
   let checked=0;
   for(let i=0;i<g.instanceCount;i++){
     const x=roots.getX(i),y=roots.getY(i),z=roots.getZ(i),h=roots.getW(i);
@@ -120,20 +120,24 @@ test('walking to an island promotes the same root into the two forest batches an
     function alpha(distance){
       camera.position.set(x,y,z+distance);
       forest.update(1.7,camera,false);
-      return [far,near].map(batch=>{
-        ok(batch.instanceCount<=fixed+treelineBudget);
-        const {root,shape}=batch.attributes;
-        for(let j=0;j<batch.instanceCount;j++)if(root.getX(j)===x&&root.getZ(j)===z){
-          equal(root.getY(j),y);equal(root.getW(j),h);
-          return shape.getW(j);
-        }
-        return 0;
+      ok(far.instanceCount<=fixed+treelineBudget);
+      const {root,shape}=far.attributes;
+      const pictures=Array.from({length:far.instanceCount},(_,j)=>
+        [root.getX(j),root.getY(j),root.getZ(j),root.getW(j),shape.getW(j)]);
+      return [pictures,standing(forest)].map(rows=>{
+        const tree=rows.find(r=>r[0]===x&&r[2]===z);
+        if(!tree)return 0;
+        deepEqual(tree.slice(0,4),[x,y,z,h]);
+        return tree[4];
       });
     }
     const {x:inner,y:outer}=layer.mesh.material.uniforms.transfer.value;
     deepEqual(alpha(1),[0,1]);
+    // The picture of the far stand hands over to that of the near one,
+    // which has long become a tree when one stands beside it.
     const blend=alpha(Math.sqrt(.5*(inner+outer)));
-    ok(Math.abs(Math.max(...blend)-.5)<1e-5);
+    ok(blend[1]===0&&Math.abs(blend[0]-.5)<1e-5);
+    deepEqual(alpha(Math.sqrt(inner)-1),[1,0]);
     deepEqual(alpha(Math.sqrt(outer)+1),[0,0]);
     if(++checked===5)break;
   }

@@ -2,8 +2,8 @@ import {test} from 'node:test';
 import {deepEqual,equal,notDeepEqual,ok} from 'node:assert/strict';
 import {Vector3} from 'three';
 import {worldFrame} from '../examples/descent/world.js';
-import {crownAtlas} from '../examples/descent/forest.js';
 import {bakeTreeline,createTreeline} from '../examples/descent/treeline.js';
+import {impostors} from './support/grown-stand.mjs';
 
 const origin=worldFrame(),sun=new Vector3(.748,.36,-.567).normalize();
 const stand=bakeTreeline(null,sun,origin,origin.height);
@@ -31,16 +31,12 @@ test('moving the sun keeps roots, species and silhouettes but changes the projec
   notDeepEqual(shade,other);
 });
 
-test('each family keeps its height, width, colour and stable record through promotion',t=>{
-  const {all}=stand,silhouettes=crownAtlas();
-  let visit,disposed=false;
-  silhouettes.addEventListener('dispose',()=>{disposed=true;});
-  const forest={origin,silhouettes,attachTreeline(query){visit=query;}};
-  const layer=createTreeline(null,null,sun,{},forest,stand);
-  t.after(()=>silhouettes.dispose());
-  const {material,geometry}=layer.mesh;
-  equal(material.uniforms.atlas.value,silhouettes);
-  equal(silhouettes.image.depth,36);
+test('each family keeps its height, width, colour and stable record through promotion',()=>{
+  const {all}=stand;
+  let visit;
+  const forest={origin,attachTreeline(query){visit=query;}};
+  const layer=createTreeline(null,impostors,sun,{},forest,stand);
+  const {geometry}=layer.mesh;
   layer.update(2,null,false);
   equal(geometry.attributes.form.data.stride,8);
   equal(geometry.instanceCount,all.length/8);
@@ -64,11 +60,10 @@ test('each family keeps its height, width, colour and stable record through prom
     equal(tree[3],h);
     equal(Math.floor(.5+.5*tree[11]),family);
     ok(Math.abs(tree[11]-2*family-(all[k+6]-.5))<1e-6);
-    ok(tree[8]<=1.25&&Math.abs(tree[8]*.56-all[k+5])<1e-6);
+    ok(tree[8]<=1.35&&Math.abs((tree[8]-.12)/1.7-all[k+5])<1e-6);
     visit({x:0,y:5000,z:0},()=>{throw Error('promoted from orbit');});
     equal(promote(),tree);
   }
   layer.dispose();
   equal(visit,null);
-  equal(disposed,false);
 });

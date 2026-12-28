@@ -4,6 +4,8 @@ import {Group,Line3,PerspectiveCamera,Vector3} from 'three';
 import {bakeCanopy,shootModels} from '../examples/descent/foliage.js';
 import {groveShoots,shootBatches} from '../examples/descent/shoots.js';
 import {createForest} from '../examples/descent/forest.js';
+import {treeForm} from '../examples/descent/timber.js';
+import {grown,trees} from './support/grown-stand.mjs';
 
 const v=(...p)=>new Vector3(...p);
 const budget=137000;
@@ -161,111 +163,45 @@ test('a lakeside willow keeps the centreline of its twisted coarse fan',t=>{
   equal(cost(group),0);
 });
 
-// Same 87 cm orbit as the visual comparison. Each row specifies one tree,
-// the target shoot, the first eye position and the orbit plane in degrees.
-const orbits=[
-  [1,[-.0412,3.6989,-1.1534],[.4068,3.9639,-1.8504],120],
-  [2,[.3243,2.7093,.785],[1.0413,2.2273,.886],30],
-  [0,[-1.025,1.0953,-.2852],[-1.559,1.4053,-.8972],150],
-];
-test('face and profile retain the same target shoot and replay the exact instance selection',t=>{
-  const library={};
-  t.after(()=>{for(const texture of Object.values(library))texture.dispose();});
-  for(const [family,aim,eye,tilt] of orbits){
-    const baked={packed:Float32Array.of(0,0,0,5.35,1,0,1,1,1,0,0,2*family+.05,1,1,1,.09),
-      bed:new Float32Array(2),runs:[16],boxes:[-2,-1,-2,2,6,2],shade:new Uint8Array(1024**2).fill(255),obstacles:[0,0,.1]};
-    const target=v(...aim),start=v(...eye).sub(target),range=start.length();
-    start.normalize();
-    const sun=v(start.x,0,start.z).normalize();
-    sun.y=.25;
-    const forest=createForest(()=>0,sun.normalize(),0,null,baked,library);
-    const camera=new PerspectiveCamera(37,1.5,.035,100);
-    const tangent=v(start.z,0,-start.x).normalize().applyAxisAngle(start,tilt*Math.PI/180);
-    const near=forest.mesh.children[1],g=near.children[family].geometry;
+test('an eye that turns around a twig replays the exact selection of leaves, and none remain further away',t=>{
+  const sun=v(.748,.36,-.567).normalize();
+  for(const family of [0,1,2]){
+    const baked={packed:Float32Array.of(0,0,0,12,1,0,1,1,1,0,0,2*family+.05,1,1,1,.09),
+      runs:[16],boxes:[-6,-1,-6,6,14,6],shade:new Uint8Array(1024**2).fill(255),obstacles:[0,0,.1]};
+    const forest=createForest(()=>0,sun,0,null,baked,undefined,grown);
+    t.after(()=>forest.dispose());
+    // One of the outer sprays, half a metre from the eye.
+    const tree=trees[treeForm(family,12,Math.fround(2*family+.05)-2*family)],k=12/tree.height;
+    const data=new DataView(tree.spray.buffer,tree.spray.byteOffset,tree.spray.byteLength);
+    let target=v(),wide=0;
+    for(let i=0;i<tree.sprays;i++){
+      const p=v(data.getUint16(24*i,true)/65535-.5,data.getUint16(24*i+2,true)/65535-1/32,data.getUint16(24*i+4,true)/65535-.5).multiplyScalar(k*tree.size);
+      if(Math.hypot(p.x,p.z)>wide){wide=Math.hypot(p.x,p.z);target=p;}
+    }
+    const leaves=forest.timber.group.children.find(child=>child.isGroup),g=leaves.children[family].geometry;
     equal(g.attributes.position.array,shootModels()[family].position);
-    equal(g.index.array,shootModels()[family].index);
+    const camera=new PerspectiveCamera(37,1.5,.035,100),out=v(target.x,0,target.z).normalize();
     function frame(degrees){
-      const a=degrees*Math.PI/180;
-      camera.position.copy(target).addScaledVector(start,range*Math.cos(a)).addScaledVector(tangent,range*Math.sin(a));
+      camera.position.copy(target).addScaledVector(out.clone().applyAxisAngle(v(0,1,0),degrees*Math.PI/180),.5);
       camera.lookAt(target);
       camera.updateMatrixWorld();
       forest.update(1.7,camera,false);
-      ok(cost(near)>0);
-      const {foot,axis,width}=g.attributes;
+      ok(cost(leaves)>0&&cost(leaves)<=budget);
+      const {foot}=g.attributes;
       const records=foot.data.array.slice(0,g.instanceCount*foot.data.stride);
       ok(records.every(Number.isFinite));
-      let found;
-      for(let i=0;i<g.instanceCount;i++){
-        const origin=v().fromBufferAttribute(foot,i),direction=v().fromBufferAttribute(axis,i);
-        ok(direction.clone().cross(v().fromBufferAttribute(width,i)).lengthSq()>1e-12);
-        const centre=origin.clone().addScaledVector(direction,.5);
-        if(centre.distanceTo(target)<.002){
-          ok(foot.getW(i)>0&&foot.getW(i)<=1);
-          found=[...origin.toArray(),...direction.toArray()];
-        }
-      }
+      let found=false;
+      for(let i=0;i<g.instanceCount;i++)found||=v().fromBufferAttribute(foot,i).distanceTo(target)<.005;
       ok(found,'target lost at '+degrees+' degrees for family '+family);
-      return {found,records};
+      return records;
     }
     const first=frame(0);
     deepEqual(frame(0),first);
-    for(const angle of [30,60,90]){
-      const current=frame(angle);
-      deepEqual(current.found,first.found);
-      notDeepEqual(current.records,first.records);
-    }
-    camera.position.copy(target).addScaledVector(start,10);
+    notDeepEqual(frame(60),first);
+    camera.position.copy(target).addScaledVector(out,12);
     camera.lookAt(target);
     forest.update(1.7,camera,false);
-    equal(cost(near),0);
+    equal(cost(leaves),0);
     deepEqual(frame(0),first);
-    forest.dispose();
   }
-});
-
-test('stem bark and sockets survive reorientation of daylight, growth follows the baked light gap',t=>{
-  const camera=new PerspectiveCamera(55,1,.04,30);
-  camera.position.set(0,2.1,1.56);
-  camera.lookAt(0,2,0);
-  camera.updateMatrixWorld();
-  const library={atlas:{},silhouettes:{}};
-  const h=5.35;
-  function sample(sign,access,turn=false){
-    const sun=v(.9*sign,.44,0).normalize();
-    const baked={packed:Float32Array.of(0,0,0,h,1,0,.91,1,1,0,0,.05,access,access,access,0),
-      bed:new Float32Array(2),runs:[16],boxes:[-2,-1,-2,2,6,2],shade:new Uint8Array(1024**2),obstacles:[0,0,.1]};
-    const forest=createForest(()=>0,sun,0,null,baked,library);
-    t.after(()=>forest.dispose());
-    const [stand,near]=forest.mesh.children,tube=near.children[4];
-    equal(stand.material.uniforms.growthSun,near.material.uniforms.growthSun);
-    equal(tube.material.uniforms.barkAtlas.value,near.material.uniforms.atlas.value);
-    if(turn)sun.x=-sun.x; // Before even the first physical shoot is cached.
-    forest.update(1.7,camera,false);
-    const {foot,axis,width,pigment}=tube.geometry.attributes;
-    const records=new Map();
-    for(let i=0;i<tube.geometry.instanceCount;i++){
-      const anchor=v().fromBufferAttribute(foot,i);
-      const arm=v().fromBufferAttribute(axis,i).add(v().fromBufferAttribute(width,i));
-      ok(Math.abs(width.getW(i)-h)<1e-5);
-      ok(Math.abs(pigment.getX(i)-.91)<1e-6);
-      ok(Math.abs(pigment.getZ(i)-(.37*h+6*anchor.y/h))<1e-4);
-      equal(pigment.getW(i),access);
-      records.set(pigment.getY(i),{anchor,arm});
-    }
-    return records;
-  }
-  const east=sample(1,1),west=sample(-1,1),shade=sample(1,0);
-  deepEqual(east,sample(1,1,true));
-  let count=0;
-  for(const [angle,e] of east){
-    const w=west.get(angle),s=shade.get(angle);
-    if(!w||!s||Math.abs(e.arm.x)<.12)continue;
-    ok(e.anchor.distanceTo(w.anchor)<1e-5);
-    ok(Math.abs(e.arm.x-w.arm.x)<1e-6&&Math.abs(e.arm.z-w.arm.z)<1e-6);
-    ok((e.arm.y-s.arm.y)/e.arm.x>.07);
-    ok((w.arm.y-s.arm.y)/e.arm.x<-.07);
-    ok(Math.abs(e.arm.y+w.arm.y-2*s.arm.y)<1e-5);
-    count++;
-  }
-  ok(count>=4,'multiple sun-facing and shaded branches must be in view');
 });

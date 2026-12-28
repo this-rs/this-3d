@@ -1,3 +1,4 @@
+import {undergrowthGLSL} from './sun-map.js';
 import {plantLight} from './plant-light.js';
 import * as THREE from 'three';
 
@@ -89,6 +90,7 @@ const vertexShader=`
   varying vec2 st;
   varying vec3 pigment;
   varying float weight;
+  ${undergrowthGLSL}
   void main(){
     vec3 delta=foot.xyz-cameraPosition;
     weight=1.-smoothstep(324.,${fernRadius**2}.,dot(delta,delta));
@@ -107,7 +109,7 @@ const vertexShader=`
     vec3 albedo=vec3(.31,.445,.214)+sun*vec3(.125,.133,.035);
     float back=max(0.,dot(delta,sunlight))*inversesqrt(max(.001,dot(delta,delta)));
     albedo+=vec3(.17,.18,.029)*uv.y*sun*back*back;
-    pigment=plantDay.rgb*(tone.rgb+.055)*albedo*(.39+.42*uv.y+.69*height);
+    pigment=plantDay.rgb*(tone.rgb+.055)*undergrowth(foot.xyz)*albedo*(.39+.42*uv.y+.69*height);
     p.y+=dot(grade,p.xz);
     st=uv;
     gl_Position=projectionMatrix*viewMatrix*vec4(foot.xyz+p*axis.w,1.);
@@ -128,7 +130,7 @@ const fragmentShader=`
 
 // Young ferns use the original meadow cards. For mature stands retain
 // the same roots and grow a 3D rosette beneath the distant silhouette.
-export function createBracken(group,cells,capacity,library,sun){
+export function createBracken(group,cells,capacity,library,sun,shadows){
   const map=library?.bracken??pinnateLeaf();
   if(library)library.bracken=map;
   const g=rosette(),stride=12;
@@ -136,7 +138,7 @@ export function createBracken(group,cells,capacity,library,sun){
   buffer.setUsage(THREE.DynamicDrawUsage);
   ['foot','axis','tone'].forEach((name,i)=>g.setAttribute(name,new THREE.InterleavedBufferAttribute(buffer,4,i*4)));
   const mesh=new THREE.Mesh(g,new THREE.ShaderMaterial({vertexShader,fragmentShader,
-    uniforms:{leaf:{value:map},sunlight:{value:sun},plantDay:plantLight(sun)},side:THREE.DoubleSide,alphaToCoverage:true}));
+    uniforms:{leaf:{value:map},sunlight:{value:sun},plantDay:plantLight(sun),...shadows},defines:shadows?{CANOPY:1}:{},side:THREE.DoubleSide,alphaToCoverage:true}));
   g.instanceCount=0;
   mesh.frustumCulled=mesh.visible=false;
   group.add(mesh);

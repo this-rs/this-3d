@@ -13,13 +13,25 @@ JPEG maps before drawing. The optional origin comes from
 `worldFrame(latitude, longitude)` in `world.js`. The standalone build
 embeds the maps, player and workers.
 
-The two distant crown projections are baked from the same branch triangles
-as the nearby trees. From `#racines`, back away and switch observer profiles
-without moving to check the silhouette. Off-axis views still lose some
-parallax at distance. Under the canopy, the local shade grid places ferns
+The trees are grown by `crates/flora`, year after year, from the light that
+each bud gets ([how](../../../docs/trees.md)). `materials/trees.bin` holds
+eighteen of them. `timber.js` draws them up to 84 m: the wood as tubes, the
+leaves as folded sprays with the shoot atlas on them. Further away
+`impostor.js` has pictures of the same trees, taken once at the start from
+four sides (the four others are their mirrors). A picture holds how much
+light comes back from six sides, not colours, so the same ones do for every
+hour. From `#racines`, back away and switch observer profiles without moving
+to check the handover. Seen from far above the pictures lean back, and
+still lose some parallax. Under the canopy, the local shade grid places ferns
 and fallen leaves using tree positions and crown widths. The regional
 surface shader blends planet-fixed projections to keep the direction of
 snow and rock detail stable when a single projection becomes edge-on.
+
+`sun-map.js` looks at the trees around the eye from the sun, six
+centimetres to a texel. The ground, the plants on it, the stones and the
+trees themselves read there which spots of sun get through. It is drawn again
+after nine metres of walking. Beyond 60 m the broad shade of the forest chart
+takes over.
 
 The close foliage material shares a 768 × 768 × 5 array across landings.
 The first planet worker bakes the layers once. Each texel stores two
@@ -33,24 +45,14 @@ spruce have triangular cross sections. Tissue, exposure, age and the
 orientation of the actual facets affect reflected and transmitted light.
 The material approximates light transport. Leaves have no collision body.
 
-The worker transfers four indexed models once. The regional forest and
-the lakeside planting share a budget of 137,000 additional triangles,
-with at most one instanced draw per active model. The selector in
-`shoots.js` ranks nearby shoots by distance, span and viewing direction.
-It fades the mesh into the atlas before the budget cut. Intermediate
-shoots use folded fans. Distant pine crowns use a separate coverage
-curve to keep their open spaces without losing most of their silhouette.
-The four shoot models and a shared seven-sided bough use one shader,
-linked before their parent batch. The bough is generated on the client
-and fits inside the same triangle budget. A Hermite curve follows both
-measured spans through the fork. Each lateral shoot moves its socket
-onto that curve while keeping its centre. Bark reuses the alpha
-channel of the existing trunk atlas. The terminal shoot carries 14 pairs of
+The worker transfers four indexed models once. The trees and the thickets
+each have a budget of 137,000 additional triangles, with at most one
+instanced draw per active model. The selector in `shoots.js` ranks nearby
+shoots by distance and span, those of the thickets by viewing direction too.
+It fades the mesh into the atlas before the budget cut. The terminal shoot carries 14 pairs of
 pine needles or 27 short needles during flushing. Extra needles use a
 local random sequence to keep the next bud in its original position.
-The distance test samples isolated crowns every 25 cm from 20 to 30 m
-at eight azimuths. A coverage change in percentage points describes a
-silhouette change, not the frame rate or stability of every pixel.
+The distance test samples isolated crowns every 25 cm from 55 to 95 m.
 
 ### Visual review before delivery
 
@@ -1034,12 +1036,9 @@ latitude, slope, aspect and moisture change the odds of each family,
 the vigour of the trees and the mix of plants beneath them. This is a
 procedural habitat model. It does not simulate forest succession.
 Full-cell candidate jitter and a deterministic neighbour test avoid
-regular empty strips between rows. The three tree families share a
-36-layer crown atlas across distance and reflections. Both views of each
-habit project the branch skeleton used by the near draw, with the same
-height for the lowest fork. Overhead views tilt the projected crown away
-from the eye to preserve its footprint. The two planes still approximate
-depth and individual silhouettes can recur.
+regular empty strips between rows. Which of the eighteen trees stands
+somewhere follows from its height, then from a hash of its traits. The same
+tree can be met twice, turned and scaled.
 
 The air path uses two density profiles integrated along the line of
 sight, with separate legs for a ray reflected at the lake. Ground
@@ -1047,10 +1046,7 @@ shadows suppress the direct beam more than the diffuse sky. Slope
 exposure and snow cover modulate the indirect light without an
 additional render target.
 
-During planting, each trunk receives the terrain gradient at its foot.
-The collar follows that tangent while the upper stem stays upright.
-Lateral roots taper below the soil. The detailed grove samples heights
-along each curved run and reuses the wood draw and the ground shadow map.
+The stem of a tree goes on under the ground, deep enough for a slope.
 At `#vol=4,122,0.79`, scrub towards 0.87 to check the change of detail.
 At `#vol=39,-84,0.31`, look for breaks in the cloud deck, then descend
 to 0.54 to check headlands. Coastal crossings use the available mountain
@@ -1062,13 +1058,10 @@ alpha-to-coverage clumps. Wider clumps share the second grass draw and
 fade out between 55 and 88 m. A bounded window of seeded vegetation
 cells follows the observer beyond the original planting. Returning to a
 cell reproduces the same root positions. The forest shadow
-map also affects their roots. Close spruces have tapered boughs with curved
-tips and hanging sprays. Beyond the detailed shoots, twigs use crossed
-planes with separate needle coverage and colour. The other trees in the walking area use
-instanced crowns with a transition to trunks and individual boughs nearby.
+map also affects their roots. The trees of the grove by the lake are the same
+grown ones as those of the forest.
 Compact visible instance lists limit the number of submitted blades and
-trees. A separate batch of deciduous leaf clusters shares the canopy
-shadow calculation with the spruces. Their limbs use the trunk batch.
+trees. The thickets are a separate batch of leaf clusters on small limbs.
 Boulders sample the rock scan in three projections.
 
 The detailed stand and its ground shadows share a visibility curve in
@@ -1086,8 +1079,8 @@ On the islands and opposite bank, groups of conifers follow the actual terrain
 triangles, filtered by slope and height. These distant crowns are
 camera-facing silhouettes. Each cell's visibility bound includes its
 reflection. Both passes can share an instance buffer and preserve the
-same draw order. Approaching a stand blends its crowns into instanced
-trees with trunks and boughs. The transition ends at up to 56 m,
+same draw order. Approaching a stand hands its pictures over to the records of
+the near forest. The transition ends at up to 120 m,
 depending on the density and instance budget. The walker queries nearby
 trunks independently of which trees the camera can see.
 

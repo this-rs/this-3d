@@ -1,14 +1,14 @@
 import {plantLight,crownShadow} from './plant-light.js';
-import {groveShoots,scoreGLSL} from './shoots.js';
-import {foliageAtlas,foliageGLSL} from './foliage.js';
-import {bakeTerrainBatches,terrainBatches,terrainRanges} from '../../src/terrain-batches.js';
+import {groveShoots} from './shoots.js';
+import {sunMapGLSL} from './sun-map.js';
+import {bakeTerrainBatches,terrainBatches} from '../../src/terrain-batches.js';
 import * as THREE from 'three';
 import {noise} from '../../presentation/sea-noise.js';
 import {createFoliageLight} from '../../src/foliage-light.js';
 import {createMeadow,bakeMeadow} from './meadow.js';
 import {plantCopse,createCopse} from './copse.js';
 import {flatSnow,snowlineLift} from './biome.js';
-import {siteHabitat} from './forest.js';
+import {siteHabitat,tall} from './forest.js';
 import {groveNear,groveFar} from './aerial-forest.js';
 import {elevation,trailDistance} from './site.js';
 import {createPlacement,groveSites} from './placement.js';
@@ -16,13 +16,12 @@ import {createPlacement,groveSites} from './placement.js';
 const tau = Math.PI * 2;
 const vector = (x, y, z) => new THREE.Vector3(x, y, z);
 const clamp = x => Math.max(0, Math.min(1, x));
-// Fixed in the lake chart. A neighbouring crown still shades a growing
-// branch when it leaves the camera's planting window.
+// Fixed in the lake chart: where, how tall, and a seed.
 const lakePines=[
-  [-4.2,-6.1,9.1,true,19414],[-6.3,-9.6,7.6,true,1112997148],
-  [-6.9,-8.2,5.4,false,879473970],[-6.8,-13.1,3.8,false,2366813140],
-  [-8.6,-14,5.8,false,3188953373],[10.3,-13.2,5.7,true,2866575223],
-  [12.1,-13.8,7.1,false,4102250673],[9.7,-14.5,2.7,false,1187439870],
+  [-4.2,-6.1,9.1,19414],[-6.3,-9.6,7.6,1112997148],
+  [-6.9,-8.2,5.4,879473970],[-6.8,-13.1,3.8,2366813140],
+  [-8.6,-14,5.8,3188953373],[10.3,-13.2,5.7,2866575223],
+  [12.1,-13.8,7.1,4102250673],[9.7,-14.5,2.7,1187439870],
 ];
 
 function map(data, size) {
@@ -125,13 +124,7 @@ const vertexShader = `
   varying vec3 rgb;
   uniform vec3 sunlight;
   uniform vec4 plantDay;
-  #ifdef SPRUCE
-    attribute vec3 start, along, across;
-    ${scoreGLSL}
-    varying vec3 shootRay;
-    varying float sunAccess;
-    varying float variant,visibility;
-  #elif defined(BARK)
+  #ifdef BARK
     varying float aspect;
     attribute vec3 tangentAxis;
   #else
@@ -142,34 +135,7 @@ const vertexShader = `
     vec3 p = position;
     coord = uv;
     rgb = tint;
-    #ifdef SPRUCE
-      // Two sprays meet on each twig. The second fan hangs from the
-      // stem at a different angle and keeps its volume seen edge-on.
-      vec3 width=across;
-      vec3 axis=along;
-      if(position.x>0.) {
-        width=cross(normalize(along),across)*.88+.20*across;
-        axis=along*.83+width*.28;
-        axis.y-=length(along)*.13;
-      }
-      // Torsion across a shoot keeps its centreline on the woody axis.
-      vec3 twist=cross(normalize(axis),width);
-      p=start+axis*uv.y+(width+twist*((uv.y-.5)*.51))*(uv.x-.5);
-      shootRay=p-cameraPosition;
-      sunAccess=clamp(.17+2.27*(tint.g-.112),.17,1.);
-      // A subpixel sliver has a very elongated footprint. Keep its mip
-      // average from hardening into a solid green streak along the stem.
-      float facing=abs(dot(normalize(cross(axis,width)),normalize(cameraPosition-start)));
-      visibility=smoothstep(.03,.24,facing)*shootOpacity(start+.5*axis-cameraPosition,length(axis));
-      // All four vertices of a fan share its axis, width and start.
-      // Clip only whole fans below the fragment's .06 discard even at
-      // full texture coverage, leaving derivatives of survivors intact.
-      if(visibility<.0599){gl_Position=vec4(0.,0.,2.,1.);return;}
-      variant=abs(step(0.,across.y)-position.x);
-      // The upper fan intercepts light before it reaches the lower one.
-      sunAccess*=1.-.148*position.x;
-      rgb*=(.69+.66*uv.y)*(1.-.148*position.x);
-    #elif defined(BARK)
+    #ifdef BARK
       aspect=plantDay.w*dot(tangentAxis,sunlight);
     #else
       stone=position*.83;
@@ -183,32 +149,24 @@ const vertexShader = `
 const fragmentShader = `
   varying vec2 coord;
   varying vec3 rgb;
-  #ifndef SPRUCE
-    uniform sampler2D grain;
-  #endif
+  uniform sampler2D grain;
   uniform float growth;
   uniform vec4 plantDay;
   #ifdef BARK
     varying float aspect;
-  #elif defined(SPRUCE)
-    varying float variant,visibility,sunAccess;
-    uniform vec3 sunlight;
-    ${foliageGLSL}
   #else
     varying vec3 weight,stone;
     varying vec3 face;
     uniform sampler2D slab,fracture;
     uniform float polarCap,climateLift;
     uniform vec3 sunlight;
+    #ifdef CANOPY
+      ${sunMapGLSL}
+    #endif
   #endif
   void main() {
     vec3 c = rgb;
-    #ifdef SPRUCE
-      vec4 shoot=texture(foliar,vec3(coord,4.*variant));
-      float opacity=growth*visibility*smoothstep(.052,.79,shoot.a);
-      c=leafLight(shoot,coord,c,sunlight,sunAccess,0.,opacity);
-      gl_FragColor=vec4(c,opacity);
-    #elif defined(BARK)
+    #ifdef BARK
       vec2 relief=texture2D(grain,coord).ba;
       // Both layers wrap on the same longitudinal seam.
       vec2 age=texture2D(grain,coord*vec2(2.,2.35)).rg;
@@ -226,6 +184,11 @@ const fragmentShader = `
       vec3 detail=normalize(n+1.31*(bump-n*dot(n,bump)));
       float incidence=plantDay.w*max(0.,dot(detail,sunlight));
       c*=(.47+incidence)/(.47+plantDay.w*max(0.,dot(n,sunlight)));
+      #ifdef CANOPY
+        // The grain is read at .83 of the size of the world.
+        vec2 spots=throughTrees(stone/.83,.12,.11);
+        c*=mix(1.,(.47+incidence*spots.x)/(.47+incidence),spots.y);
+      #endif
       vec2 grit=vec2(dot(pigment,vec3(.27,.59,.14)),pigment.r);
       vec2 salt=texture2D(grain,vec2(stone.x+.6*stone.z,stone.y-.75*stone.z)*4.3).rg;
       // Fractures follow the larger grain, flecks interrupt their edges.
@@ -242,10 +205,7 @@ const fragmentShader = `
       vec3 cap=vec3(.54,.62,.75)+vec3(.51,.42,.29)*beam+.04*(salt.y-.5);
       c=mix(c,cap,hold*cover);
     #endif
-    #ifndef SPRUCE
-      gl_FragColor = vec4(c,growth);
-    #endif
-    gl_FragColor.rgb*=plantDay.rgb;
+    gl_FragColor=vec4(plantDay.rgb*c,growth);
   }`;
 
 function attributes(geometry, buffers) {
@@ -275,9 +235,9 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
     shade.stamp(x,z,h*.034,.66);
   }
   let canopy=createFoliageLight(sun);
-  const woodLight=[],sprayLight=[];
+  const woodLight=[];
   const timber = {position: [], tint: [], anchor: [], uv: [], tangentAxis:[]}, wood = [];
-  const branches=[],sprays=[];
+  const stand=[];
   function vertex(p, color, anchor, u, v, tangent) {
     const i = timber.anchor.length / 3;
     timber.position.push(p.x, p.y, p.z);
@@ -319,220 +279,30 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
     }
   }
 
-  // One ring per growth node, including at the bends. The bisector
-  // carries the same bark and light across the two adjoining spans.
-  function bough(points,r,anchor,n){
-    const last=points.length-1,stride=n+1;
-    let length=(points[0].y-anchor[1])*.79;
-    for(let i=0;i<=last;i++){
-      const p=points[i];
-      if(i)length+=1.3*p.distanceTo(points[i-1]);
-      const dir=points[Math.min(last,i+1)].clone().sub(points[Math.max(0,i-1)]).normalize();
-      const side=vector(dir.z,0,-dir.x).normalize(),up=dir.clone().cross(side);
-      const radius=.002+r*(1-i/last);
-      for(let j=0;j<=n;j++){
-        const s=j/n;
-        const normal=side.clone().multiplyScalar(Math.cos(tau*s)).addScaledVector(up,Math.sin(tau*s));
-        const k=barkVertex(p,radius,s,normal,dir.clone().cross(normal),anchor,false,length);
-        if(i&&j)wood.push(k-stride-1,k-1,k-stride,k-stride,k-1,k);
-      }
-    }
-  }
-
-  // Joint rings rather than overlapping capped cones. Each root curves
-  // on the sampled bed, tapers below it and shares the trunk draw/bounds.
-  // Phase is a tree trait. No extra random draws in the planting stream.
-  function buttress(anchor,r,turn,phase){
-    const [x,y,z]=anchor,n=6;
-    for(let i=0;i<5;i++){
-      const a=phase+i*tau/5+.31*Math.sin(phase*3+2.7*i);
-      const run=r*(3.28+1.04*Math.sin(7*a)),bend=.27*Math.cos(4*a);
-      const thick=r*(.49+.12*Math.cos(5.3*a));
-      for(const [t,h,width] of [[0,1.35,1],[.24,.47,.86],[.61,.035,.51],[1,-.38,.11]]){
-        const angle=turn+a+t*bend;
-        const d=.68*r+t*run,dx=Math.cos(angle),dz=Math.sin(angle);
-        const px=x+d*dx,pz=z+d*dz;
-        const bed=t?detailedHeight(px,pz):y;
-        const py=(Number.isFinite(bed)?bed:y)+r*h;
-        const radial=thick*width;
-        shade.stamp(px,pz,radial*1.65,.53*width);
-        for(let j=0;j<=n;j++){
-          const s=j/n,c=Math.cos(tau*s),v=Math.sin(tau*s);
-          const point=vector(px-dz*radial*c,py+v*radial*.85,pz+dx*radial*c);
-          const ambient=.47+.31*clamp((point.y-py+r*h)/r)+.07*v;
-          const k=vertex(point,[.183*ambient,.169*ambient,.155*ambient],anchor,
-            s*.56,1.27*d,vector(dz*v,c,-dx*v));
-          if(t&&j)wood.push(k-n-2,k-n-1,k,k-n-2,k,k-1);
-        }
-      }
-    }
-  }
-
-  function pine(u,v,h,near,treeSeed,site){
+  function pine(u,v,h,treeSeed,site){
     seed=treeSeed;
     if(!site&&lakeHeight(u,v)<.55)return;
     const {x,z,turn}=site??mapSite.project(u,v);
     const y=height(x,z);
-    const c=Math.cos(turn),s=Math.sin(turn);
-    const anchor=[x,y,z],project=shade.project(x,y,z);
-    const lean=(random()-.55)*h*.11;
-    const radius=h*(.016+.005*random());
-    const sway=.04+.05*random();
-    const trunk=t=>{
-      const dx=t*lean+.028*Math.sin(13*t),dz=sway*Math.sin(9*t);
-      return vector(x+c*dx-s*dz,y+h*t,z+s*dx+c*dz);
-    };
+    const anchor=[x,y,z];
+    const radius=tall(h)*(.016+.005*random());
     shade.stamp(x,z,3.8*radius,.54);
     shade.crowns.push(x,z,.29*h,.85);
     obstacles.push({x,z,radius:radius*1.35});
-    const girth=t=>radius*((1-t)**.81+.24*clamp(1-t/.071));
-    const count=near?15:8;
-    for(let i=0;i<count;i++){
-      const t=i/count,next=(i+1)/count;
-      limb(trunk(i?t-.004:-.04),trunk(next),girth(t),girth(next),anchor,near?14:7,true);
-    }
-    for(let i=0;i<64;i++){
-      const t=i/64,p=trunk(t),r=girth(t);
-      project(p,r+.065,.56-.21*t);
-      canopy.cast(p.x,p.y,p.z,r+.026,2.2);
-    }
-    if(near)buttress(anchor,radius,turn,lean*9);
-
-    const boughs=near?63:36;
-    const skirt=.14+.095*random(), spread=.237+.073*random(), twist=random()*tau;
-    const cool=random();
-    for(let i=0;i<boughs;i++){
-      const t=.07+.919*(i+random())/boughs;
-      const a=i*2.39996+.87*random()+twist;
-      const radial=vector(Math.cos(a+turn),0,Math.sin(a+turn));
-      const side=vector(-radial.z,0,radial.x);
-      const base=trunk(t);
-      const dead=t<skirt-.052+.12*random() || (t<.53 && random()<.058);
-      const l=h*spread*(.74+.44*random())*(1-.97*t)**.77;
-      if(dead) {
-        // A broken branch ends bluntly, with the occasional short snag.
-        if(random()<.18)continue;
-        const length=l*(.094+.34*random()**2);
-        const end=base.clone().addScaledVector(radial,length);
-        end.y+=length*(random()*.72-.5);
-        limb(base,end,.025*l,.009*l,anchor,4);
-        if(random()<.48){
-          const tip=end.clone().addScaledVector(side,(random()-.5)*length*.76);
-          tip.y+=length*(.12+.31*random());
-          limb(base.clone().lerp(end,.68),tip,.011*l,.003,anchor,3);
-        }
-        continue;
-      }
-      // Estimate sky access in the original chart, independent of the
-      // current sunlight and camera. Only a higher crown in the path of
-      // this whorl shades it. Outside the lake use the site's fixed cover.
-      let gap=1-(site?.habitat.cover??0);
-      if(!site){
-        const dx=Math.cos(a),dz=Math.sin(a);
-        for(const [east,south,height] of lakePines){
-          const x=east-u,z=south-v,along=x*dx+z*dz;
-          if(along<=0||height<=h*t)continue;
-          const lateral=Math.abs(z*dx-x*dz);
-          const overlap=clamp(1-lateral/(.23*height+.35*l));
-          gap*=1-overlap*clamp((height-h*t)/Math.max(1,along))*clamp(1.4-along/(.68*height+l));
-        }
-      }
-      const sky=clamp(.65*t+.35*gap);
-      const rise=-.23+.46*sky+.27*(random()-.5),sweep=.48*(random()-.5);
-      // Sag grows with the lever arm and the load of needles. Reserve
-      // the upward response for young growth near the exposed tip.
-      const load=(.11+.18*random())*(l/(h*spread))**2;
-      const renewal=.078*sky;
-      const nodes=near?5:3;
-      const points=[base];
-      for(let j=1;j<=nodes;j++) {
-        const f=j/nodes;
-        const p=base.clone().addScaledVector(radial,l*f).addScaledVector(side,l*sweep*f*f);
-        const kink=.015*l*Math.sin(Math.PI*f);
-        p.addScaledVector(side,kink*Math.sin(7*a+j*2.7));
-        p.y+=l*f*(rise-load*f+renewal*f*f)+.44*kink*Math.cos(3*a+j*2.3);
-        points.push(p);
-      }
-      bough(points,.0125*l,anchor,near?4:3);
-      const lit=clamp(radial.dot(sun)*.48+.38*t+.15);
-      const twigs=near?15:9;
-      const bounds=new THREE.Box3();
-      let pad=0;
-      function spray(p,along,width,length,k,sunlit,shade){
-        const probe=p.clone().addScaledVector(along,.64);
-        sprayLight.push(canopy.receiver(probe.x,probe.y,probe.z,.15*length),k*sunlit);
-        sprays.push(p.x,p.y,p.z,along.x,along.y,along.z,width.x,width.y,width.z,
-          k*.092,k*.153,k*(.118+.02*cool),...anchor);
-        bounds.expandByPoint(p).expandByPoint(p.clone().add(along));
-        // Second fan reaches at most .78 widths sideways and .13
-        // lengths down from the centreline. The first is narrower.
-        pad=Math.max(pad,.78*width.length()+.13*length);
-        for(const t of [.18,.47,.77]){
-          const q=p.clone().addScaledVector(along,t),r=(.31-.106*t)*length;
-          canopy.cast(q.x,q.y,q.z,r,.79);
-          project(q,r+.026,shade);
-        }
-      }
-      for(let j=0;j<twigs;j++) {
-        const f=.015+.978*(j+random())/twigs;
-        const index=Math.floor(f*nodes);
-        const p=points[index].clone().lerp(points[index+1],f*nodes-index);
-        const sign=j%2?1:-1;
-        const angle=sign*(.99-.53*f+.48*random());
-        const dir=radial.clone().multiplyScalar(Math.cos(angle)).addScaledVector(side,Math.sin(angle));
-        const length=.083+l*(.261+.216*random())*(1-.39*f);
-        const along=dir.clone();
-        along.y=-.53+.49*sky+.33*f+.71*(random()-.5);
-        if(j%4===0)along.y-=.50;
-        along.normalize().multiplyScalar(length);
-        const roll=j%4===0?1.27*(random()<.5?1:-1):1.72*(random()-.5);
-        const width=vector(-dir.z,0,dir.x).applyAxisAngle(along.clone().normalize(),roll);
-        width.multiplyScalar(length*(.61+.28*random()));
-        const sunlit=clamp(.17+lit*(.3+.68*f)+.24*along.dot(sun));
-        const k=(.76+.41*random())*(.83+.26*f);
-        spray(p,along,width,length,k,sunlit,.29+.21*random());
-        // Long, low boughs also renew from buds on the upper side.
-        // Alternate the new shoots about the hanging axis.
-        if(near && l>1.15 && (j===7 || j===10)) {
-          const shoot=radial.clone().multiplyScalar(.69).addScaledVector(side,sign*.55);
-          shoot.y=.54+.23*Math.cos(a+j);
-          shoot.normalize().multiplyScalar(l*(.2+.034*Math.sin(a+j)));
-          const width=vector(-shoot.z,0,shoot.x).normalize().applyAxisAngle(shoot.clone().normalize(),sign*.66);
-          spray(p,shoot,width.multiplyScalar(.16*l),shoot.length(),1.08*k,sunlit,.26);
-        }
-        // A fork carries a shorter pendant tuft. Its stem is real wood,
-        // so it survives edge-on views and gaps between the needle fans.
-        if(near && j%3===1 && length>.4) {
-          const fork=p.clone().addScaledVector(along,.37);
-          limb(p,fork,.011*length,.004*length,anchor,3);
-          const drop=along.clone().multiplyScalar(.45).addScaledVector(radial,length*.19);
-          drop.y-=length*(.31+.13*Math.cos(a+j));
-          const span=vector(-drop.z,0,drop.x).normalize().applyAxisAngle(drop.clone().normalize(),sign*.54);
-          spray(fork,drop,span.multiplyScalar(.45*length),drop.length(),.87*k,sunlit,.23);
-        }
-      }
-      // The leading shoot follows the actual tip before turning skyward.
-      // Intermediate leaders cover the otherwise bare axes of long limbs.
-      for(let j=nodes;j>0;j-=2) {
-        const tip=j===nodes;
-        if(!tip && (!near || l<1 || j===1))break;
-        const p=points[j-1].clone().lerp(points[j],tip?.74:.39);
-        const along=points[j].clone().sub(points[j-1]);
-        along.y+=along.length()*(tip?.11+.27*sky:.08+.15*sky);
-        const length=.074+l*(tip?.17:.26);
-        along.normalize().multiplyScalar(length);
-        const width=vector(-along.z,0,along.x).normalize().applyAxisAngle(along.clone().normalize(),Math.sin(a+j));
-        spray(p,along,width.multiplyScalar(length*.76),length,tip?1.13:.94,lit,.32);
-      }
-      const {min,max}=bounds.expandByScalar(pad+.01);
-      branches.push(sprays.length,min.x,min.y,min.z,max.x,max.y,max.z);
-    }
+    tree(anchor,h,0,turn,site?.habitat.cover??.35);
   }
-  for(const p of sites.pines)pine(p.u,p.v,p.h,p.near,p.seed,p);
+  // The trees of the grove are the same grown ones as the forest's.
+  // Leave a record for each, in the forest's own format.
+  function tree([x,y,z],h,family,turn,cover){
+    const a=turn+random()*tau;
+    stand.push(x,y,z,tall(h),Math.cos(a),Math.sin(a),.86+.26*random(),1,
+      .9+.25*random(),.03*(random()-.5),.03*(random()-.5),.7*(random()-.5)+2*family,1,1,1,cover);
+  }
+  for(const p of sites.pines)pine(p.u,p.v,p.h,p.seed,p);
   if(mapSite.atLake)for(const tree of lakePines)pine(...tree);
   seed=1133476111;
 
-  const finishCopse=plantCopse({mapSite,sites,lakeHeight,height,sun,shade,canopy,limb,buttress,obstacles});
+  const finishCopse=plantCopse({mapSite,sites,lakeHeight,height,sun,shade,canopy,limb,tree,obstacles});
   const through=canopy.bake();
   const copse=finishCopse(through);
   canopy=null;
@@ -542,13 +312,7 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
     timber.tint[j+1]+=.31*light;
     timber.tint[j+2]+=.19*light;
   }
-  for(let i=0,j=9;i<sprayLight.length;i+=2,j+=15){
-    const light=strength*sprayLight[i+1]*Math.sqrt(through[sprayLight[i]]);
-    sprays[j]+=.337*light;
-    sprays[j+1]+=.313*light;
-    sprays[j+2]+=.141*light;
-  }
-  woodLight.length=sprayLight.length=0;
+  woodLight.length=0;
   const stones={position:[],normal:[],anchor:[],tint:[]},index=[];
   function rock(p,normal,anchor,rgb) {
     stones.anchor.push(...anchor);
@@ -738,27 +502,26 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
   }
   Object.assign(copse,bounds(copse.index,copse));
   const meadow=bakeMeadow(height,shade,sun,forestShadow,siteSeed,detailedHeight,habitat);
-  return {pixels:shade.texture.image.data,crowns:shade.crowns,obstacles,branches:Float64Array.from(branches),source:new Float32Array(sprays),
-    timber:pack(timber,wood),stones:pack(stones,index),leaves:copse,grass:meadow};
+  return {pixels:shade.texture.image.data,crowns:shade.crowns,obstacles,
+    stand:new Float32Array(stand),timber:pack(timber,wood),stones:pack(stones,index),leaves:copse,grass:meadow};
 }
 
-export function createGrove(height, sun, seconds, forestShadow, scans={}, siteSeed=0, detailedHeight=height, origin, baked, library, shoots) {
+export function createGrove(height, sun, seconds, forestShadow, scans={}, siteSeed=0, detailedHeight=height, origin, baked, library, shoots, shadows) {
   const habitat=siteHabitat(siteSeed,origin);
   if(habitat)siteSeed=habitat.seed;
-  const {pixels,crowns,obstacles,branches,source,timber,stones,leaves,grass}=
+  const {pixels,crowns,obstacles,stand,timber,stones,leaves,grass}=
     baked??bakeGrove(height,sun,forestShadow,siteSeed,detailedHeight,origin);
   const group = new THREE.Group();
   const shade=groundShade(height,sun,pixels,crowns);
   const bark=library?.bark??surfaces();
-  const needles=foliageAtlas(library);
   if(library)library.bark=bark;
 
   const growth = {value: 1};
   const detail={plantDay:plantLight(sun),detailLimit:shoots?.limit??{value:0},shootLook:shoots?.look??{value:new THREE.Vector3()}};
-  function batch(geometry, defines, texture) {
+  function batch(geometry, defines) {
     const material = new THREE.ShaderMaterial({
-      vertexShader, fragmentShader, defines, side: THREE.DoubleSide, alphaToCoverage:true,
-      uniforms: {...detail,growth, [defines.SPRUCE?'foliar':'grain']: {value: texture}, sunlight:{value:sun},
+      vertexShader, fragmentShader, defines:{...defines,...(shadows&&{CANOPY:1})}, side: THREE.DoubleSide, alphaToCoverage:true,
+      uniforms: {plantDay:plantLight(sun),growth,grain:{value:bark},sunlight:{value:sun},...shadows,
         climateLift:{value:origin?.basis?snowlineLift(...origin.basis.slice(3,6)):0},
         polarCap:{value:origin?.basis?flatSnow(origin,2):0},
         slab:{value:scans.slab},fracture:{value:scans.fracture}},
@@ -778,31 +541,15 @@ export function createGrove(height, sun, seconds, forestShadow, scans={}, siteSe
     return g;
   }
   const trunks=geometry(timber),solid=geometry(stones);
-  batch(trunks,{BARK:1},bark);
-  batch(solid,{},bark);
+  batch(trunks,{BARK:1});
+  batch(solid,{});
 
-  const fronds = new THREE.InstancedBufferGeometry();
-  fronds.setAttribute('position',new THREE.Float32BufferAttribute([
-    0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,1,0,0,1,0,0,1,0,0],3));
-  fronds.setAttribute('uv',new THREE.Float32BufferAttribute([
-    0,0,1,0,0,1,1,1,0,0,1,0,0,1,1,1],2));
-  fronds.setIndex([0,1,2,2,1,3,4,5,6,6,5,7]);
-  // Compact in branch order, uploading a single instance buffer only
-  // on visibility changes. Fade coverage without moving a single root.
-  const buffer=new THREE.InstancedInterleavedBuffer(source.slice(),15);
-  buffer.setUsage(THREE.DynamicDrawUsage);
-  ['start','along','across','tint','anchor'].forEach((name,i)=>{
-    fronds.setAttribute(name,new THREE.InterleavedBufferAttribute(buffer,3,3*i));
-  });
-  fronds.instanceCount=source.length/15;
-  batch(fronds,{SPRUCE:1},needles);
   const clip=new THREE.Matrix4(),frustum=new THREE.Frustum();
-  const selectBranches=terrainRanges(source,buffer,branches,n=>{fronds.instanceCount=n/15;});
   const cullWood=terrainBatches(trunks,timber.cells),cullStone=terrainBatches(solid,stones.cells);
-  const meadow=createMeadow(group,height,shade,sun,seconds,forestShadow,siteSeed,detailedHeight,habitat,grass,library);
+  const meadow=createMeadow(group,height,shade,sun,seconds,forestShadow,siteSeed,detailedHeight,habitat,grass,library,shadows);
   return {
-    group, shadow: shade.texture, obstacles,
-    collectShoots:shoots?groveShoots(leaves,source,branches,sun):null,
+    group, shadow: shade.texture, obstacles, stand,
+    collectShoots:shoots?groveShoots(leaves,sun):null,
     placeHiker(mesh) {
       const {x,y,z}=mesh.position,project=shade.project(x,y,z);
       const p=vector(0,0,0),vertices=mesh.geometry.attributes.position;
@@ -829,7 +576,6 @@ export function createGrove(height, sun, seconds, forestShadow, scans={}, siteSe
         eye.updateMatrixWorld();
         frustum.setFromProjectionMatrix(clip.multiplyMatrices(eye.projectionMatrix,eye.matrixWorldInverse));
       }
-      selectBranches(eye?frustum:null);
       copse.select(eye?frustum:null);
       cullWood(eye?frustum:null);
       cullStone(eye?frustum:null);
@@ -841,7 +587,6 @@ export function createGrove(height, sun, seconds, forestShadow, scans={}, siteSe
       }
       meadow.dispose();
       copse.dispose();
-      if(!library)needles.dispose();
       shade.texture.dispose();
       if(!library)bark.dispose();
     },

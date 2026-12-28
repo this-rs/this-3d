@@ -1,0 +1,9 @@
+[package]
+name = "this-3d-flora"
+version = "0.1.0"
+edition = "2024"
+description = "Trees that grow: shoots that race for light, branches that die in the shade and bend under their load"
+publish = false
+
+[dependencies]
+glam = "0.33"

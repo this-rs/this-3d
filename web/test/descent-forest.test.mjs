@@ -7,6 +7,7 @@ import {bakeTreeline,createTreeline} from '../examples/descent/treeline.js';
 import {worldFrame} from '../examples/descent/world.js';
 import {elevation,fov,grid} from '../examples/descent/site.js';
 import {buildRings} from '../presentation/planet-rings.js';
+import {grown,impostors,standing} from './support/grown-stand.mjs';
 
 test('geographic stands change with location and keep a continuous moisture field across neighbouring landings',()=>{
   const at=(lat,lon)=>siteHabitat(123,worldFrame(lat,lon));
@@ -27,8 +28,8 @@ test('remote clearings and distant crowns share an altitude limit and a repeatab
   const height=(x,z)=>Math.abs(x)>600||Math.abs(z)>600?1200:46;
   const data=buildRings({...grid,height});
   function sample(lon){
-    const origin=worldFrame(0,lon),forest=createForest(height,sun,123,origin);
-    const layer=createTreeline(data,forest.atlas,sun,{},forest);
+    const origin=worldFrame(0,lon),forest=createForest(height,sun,123,origin,undefined,undefined,grown);
+    const layer=createTreeline(data,impostors,sun,{},forest);
     try{
       layer.update(2,null,false);
       const {attributes:{root},instanceCount}=layer.mesh.geometry;
@@ -61,7 +62,7 @@ test('aerial coverage continues past the local stand without adding obstacles or
   equal(baked.packed.length,16*probes);
   equal(baked.obstacles.length,3*probes);
   ok(probes>1000);
-  const forest=createForest(height,sun,origin.seed,origin,baked,{atlas:{},silhouettes:{}});
+  const forest=createForest(height,sun,origin.seed,origin,baked,undefined,grown);
   t.after(()=>forest.dispose());
   equal(forest.aerial,baked.aerial);
   const side=Math.sqrt(forest.aerial.length/2);
@@ -81,7 +82,7 @@ test('aerial coverage continues past the local stand without adding obstacles or
   while(k<packed.length&&Math.hypot(packed[k],packed[k+2])<390)k+=16;
   ok(k<packed.length);
   const [x,y,z,h]=packed.subarray(k,k+4);
-  const [far,near]=forest.mesh.children;
+  const [far]=forest.mesh.children;
   const camera=new PerspectiveCamera(fov,16/9,.12,103000);
   camera.position.set(x,y+1.7,z+5);
   forest.update(1.7,camera);
@@ -90,10 +91,10 @@ test('aerial coverage continues past the local stand without adding obstacles or
     for(let i=0;i<instanceCount;i++)
       if(root.getX(i)===x&&root.getZ(i)===z)return [root.getW(i),shape.getW(i)];
   }
-  deepEqual(find(near),[h,1]);
+  deepEqual(standing(forest).find(s=>s[0]===x&&s[2]===z)?.slice(3),[h,1]);
   // Camera distance, not altitude over an unrelated landing point,
   // decides whether a resident root can still contribute.
-  camera.position.set(x,y+80,z+20);
+  camera.position.set(x,y+110,z+20);
   camera.lookAt(x,y,z);
   forest.update(2000,camera);
   deepEqual(find(far),[h,1]);
@@ -101,7 +102,7 @@ test('aerial coverage continues past the local stand without adding obstacles or
   camera.position.y=y+580;
   forest.update(1.7,camera);
   equal(forest.mesh.visible,false);
-  equal(far.geometry.instanceCount+near.geometry.instanceCount,0);
+  equal(far.geometry.instanceCount,0);
   camera.position.set(1050,y+1.7,z);
   camera.lookAt(x,y,z);
   forest.update(1.7,camera);
@@ -116,21 +117,19 @@ test('aerial coverage continues past the local stand without adding obstacles or
   forest.attachTreeline((position,show)=>{visits++;show(tree,0,1);});
   camera.rotation.set(0,0,0);
   forest.update(1.7,camera);
-  ok(forest.mesh.visible);
-  equal(near.geometry.instanceCount,1);
-  equal(near.geometry.attributes.root.getZ(0),tree[2]);
-  const version=near.geometry.attributes.root.data.version;
+  ok(forest.timber.group.visible);
+  deepEqual(standing(forest).map(s=>s[2]),[tree[2]]);
   camera.position.y=13500000;
   const orbit={position:camera.position,updateMatrixWorld(){throw Error('unused orbital frustum');}};
   for(let i=0;i<3;i++)forest.update(13500000,orbit);
   equal(visits,1);
   equal(forest.mesh.visible,false);
-  equal(near.geometry.instanceCount+far.geometry.instanceCount,0);
+  equal(forest.timber.group.visible,false);
   camera.position.y=y+1.7;
   forest.update(1.7,camera);
   equal(visits,2);
-  equal(near.geometry.instanceCount,1);
-  equal(near.geometry.attributes.root.data.version,version);
+  equal(forest.timber.group.visible,true);
+  equal(standing(forest).length,1);
 });
 
 test('an isolated crown casts a lobed shadow beyond a narrow stem in both sun directions',()=>{
@@ -150,8 +149,8 @@ test('an isolated crown casts a lobed shadow beyond a narrow stem in both sun di
       if(along<1.5)contact++;
       if(along>2&&along<.28*extent&&shade[i]<200)stem++;
       if(along>.8*extent)tip++;
-      if(along>.5*extent&&across>1.8)left++;
-      if(along>.5*extent&&across< -1.8)right++;
+      if(along>.5*extent&&across>.055*h)left++;
+      if(along>.5*extent&&across< -.055*h)right++;
     }
     ok(contact>0&&tip>0);
     equal(stem,0);
@@ -163,7 +162,7 @@ test('turning preserves every visible crown in draw order, including deferred up
   const sun=new Vector3(.748,.36,-.567).normalize();
   const data=buildRings({...grid,half:16,levels:1,minStep:45,height:()=>22});
   const baked=bakeTreeline(data,sun),{all,boxes}=baked;
-  const layer=createTreeline(null,null,sun,{},null,baked);
+  const layer=createTreeline(null,impostors,sun,{},null,baked);
   t.after(()=>layer.dispose());
   const camera=new PerspectiveCamera(fov,16/9,.12,103000);
   const geometry=layer.mesh.geometry,buffer=geometry.attributes.root.data;
@@ -209,48 +208,32 @@ test('turning preserves every visible crown in draw order, including deferred up
 });
 
 test('forest canopy lighting follows each stem through culling and the two levels of detail',t=>{
-  const forest=createForest(elevation,new Vector3(.748,.36,-.567).normalize());
+  const forest=createForest(elevation,new Vector3(.748,.36,-.567).normalize(),0,undefined,undefined,undefined,grown);
   t.after(()=>forest.dispose());
   const camera=new PerspectiveCamera(fov,16/9,.12,103000);
   camera.position.set(17,11,-8);
   camera.rotation.set(0,-Math.PI/2,0,'YXZ');
-  const layers=forest.mesh.children.map(mesh=>mesh.geometry);
-  equal(layers.length,2);
-  equal(layers[0].index.count,12,'Two planes per distant crown');
-  const atlas=forest.mesh.children[0].material.uniforms.atlas.value;
-  ok(atlas.isDataArrayTexture && atlas.generateMipmaps);
-  const {width,height,depth,data}=atlas.image;
-  const profiles=new Set();
-  let lowCover=0,clearStem=0;
-  for(let layer=0;layer<depth;layer++) {
-    // Measure coverage of the lower, central and upper thirds of
-    // each projection. Some stems carry scrub and some stay clear.
-    const weights=[0,0,0];
-    for(let y=0;y<height;y++)for(let x=0;x<width;x++) {
-      const sample=data[(layer*height+y)*width+x];
-      if(sample>64)weights[Math.floor(3*y/height)]++;
-    }
-    if(weights[0]>width*height*.04)lowCover++;
-    if(weights[0]<width*height*.01)clearStem++;
-    ok(weights[1]>0 && weights[2]>0);
-    profiles.add(weights.join(','));
-  }
-  ok(lowCover>0 && clearStem>0);
-  ok(profiles.size>=12);
+  equal(forest.mesh.children.length,1);
+  const pictures=forest.mesh.children[0].geometry;
+  equal(pictures.index.count,6,'One picture per distant tree');
+  const near=()=>{
+    const all=[];
+    forest.timber.group.traverse(({geometry,visible})=>{if(visible&&geometry?.attributes.crown&&geometry.instanceCount)all.push(geometry);});
+    return all;
+  };
   const records=g=>{
     const b=g.attributes.root.data;
     return b.array.slice(0,g.instanceCount*b.stride);
   };
-  const version=g=>g.attributes.root.data.version;
   forest.update(1.7,camera);
-  const first=layers.map(records),versions=layers.map(version);
+  const first=[pictures,...near()].map(records),version=pictures.attributes.root.data.version;
   ok(first.every(a=>a.length && a.every(Number.isFinite)));
   forest.update(1.7,camera);
-  deepEqual(layers.map(version),versions);
+  equal(pictures.attributes.root.data.version,version);
   forest.update(1.7,camera,false);
   const crowns=new Map();
   let overlap=0,understory=0;
-  for(const g of layers) {
+  for(const g of [pictures,...near()]) {
     const {root,crown}=g.attributes;
     for(let i=0;i<g.instanceCount;i++) {
       const key=root.getX(i)+','+root.getZ(i);
@@ -270,41 +253,38 @@ test('forest canopy lighting follows each stem through culling and the two level
   forest.update(1.7,camera);
   camera.rotation.y=-Math.PI/2;
   forest.update(1.7,camera);
-  deepEqual(layers.map(records),first);
+  deepEqual([pictures,...near()].map(records),first);
 });
 
 test('observer changes crown detail without moving roots or casting different shadows',t=>{
-  const forest=createForest(()=>6,new Vector3(.748,.36,-.567).normalize());
+  const forest=createForest(()=>6,new Vector3(.748,.36,-.567).normalize(),0,undefined,undefined,undefined,grown);
   t.after(()=>forest.dispose());
   const camera=new PerspectiveCamera(fov,16/9,.12,103000);
   camera.position.set(17,7.7,-8);
   camera.rotation.set(0,-Math.PI/2,0,'YXZ');
-  const [far,near]=forest.mesh.children.map(mesh=>mesh.geometry);
+  const [far]=forest.mesh.children.map(mesh=>mesh.geometry);
   const obstacles=structuredClone(forest.obstacles),shadow=forest.shadow.image.data.slice();
   const counts=[.45,1,2.4].map(scale=>{
     forest.update(1.7,camera,false,{detail:()=>scale});
-    ok(near.instanceCount<=near.attributes.root.count);
-    return near.instanceCount;
+    return standing(forest).length;
   });
   ok(counts[0]<counts[1] && counts[1]<counts[2]);
   const observer={detail(x,y,z,radius) {
     ok(Number.isFinite(x+y+z) && radius>0);
     return z>camera.position.z?2.4:.45;
   }};
-  const opacities=g=>{
-    const {root,shape}=g.attributes;
-    return new Map(Array.from({length:g.instanceCount},(_,i)=>
-      [root.getX(i)+','+root.getZ(i),shape.getW(i)]));
+  const opacities=()=>{
+    const {root,shape}=far.attributes;
+    return [Array.from({length:far.instanceCount},(_,i)=>[root.getX(i)+','+root.getZ(i),shape.getW(i)]),
+      standing(forest).map(s=>[s[0]+','+s[2],s[4]])].map(rows=>new Map(rows));
   };
   forest.update(1.7,camera,false,observer);
-  const complete=[far,near].map(opacities);
+  const complete=opacities();
   forest.update(1.7,camera,true,observer);
-  ok(near.instanceCount>0);
-  const version=near.attributes.root.data.version;
-  for(const [i,g] of [far,near].entries())
-    for(const [root,alpha] of opacities(g))equal(alpha,complete[i].get(root));
-  forest.update(1.7,camera,true,observer);
-  equal(near.attributes.root.data.version,version);
+  const seen=opacities();
+  ok(seen[1].size>0);
+  for(const [i,rows] of seen.entries())
+    for(const [root,alpha] of rows)equal(alpha,complete[i].get(root));
   deepEqual(forest.obstacles,obstacles);
   deepEqual(forest.shadow.image.data,shadow);
 });

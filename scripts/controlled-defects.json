@@ -29952,6 +29952,94 @@
    "fails": [
     "stones_that_touch_share_their_edges"
    ]
+  },
+  {
+   "id": "leaves-that-shade-nothing",
+   "issue": 434,
+   "why": "Light goes through a crown as if it had no leaves.",
+   "file": "crates/flora/src/light.rs",
+   "find": "(-0.5 * thick * step).exp()",
+   "replace": "(-0.0 * thick * step).exp()",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-flora",
+    "--lib",
+    "light::"
+   ],
+   "fails": [
+    "a_layer_of_leaves_takes_what_beer_and_lambert_say"
+   ]
+  },
+  {
+   "id": "neighbours-that-hide-no-sky",
+   "issue": 434,
+   "why": "A tree in a wood has as much light as one in the open, and keeps its lowest branches.",
+   "file": "crates/flora/src/grow.rs",
+   "find": "Site::Among(gap) => gap,",
+   "replace": "Site::Among(_) => return 1.0,",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-flora",
+    "--lib",
+    "shade_bares"
+   ],
+   "fails": [
+    "shade_bares_the_stem"
+   ]
+  },
+  {
+   "id": "wood-that-does-not-bend",
+   "issue": 434,
+   "why": "A branch stays as straight as it was born, whatever it carries.",
+   "file": "crates/flora/src/grow.rs",
+   "find": "a.shoots[i].0 = (turn * a.shoots[i].0).normalize();",
+   "replace": "a.shoots[i].0 = a.shoots[i].0.normalize();",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-flora",
+    "--lib",
+    "bends_as_a_rod"
+   ],
+   "fails": [
+    "a_branch_bends_as_a_rod_does"
+   ]
+  },
+  {
+   "id": "wood-thinner-than-what-it-bears",
+   "issue": 434,
+   "why": "A stem has half the section of all that grows on it.",
+   "file": "crates/flora/src/grow.rs",
+   "find": "above = a.wood[i].max(above);",
+   "replace": "above = a.wood[i].max(0.5 * above);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-flora",
+    "--lib",
+    "wood_is_as_thick"
+   ],
+   "fails": [
+    "wood_is_as_thick_as_what_it_feeds"
+   ]
   }
  ]
 }

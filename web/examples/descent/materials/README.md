@@ -17,3 +17,6 @@ The local names omit the resolution. Original paths follow the pattern
 `https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/<id>/<id>_<channel>_1k.jpg`
 with `diff` for the base file and `nor_gl` for the `-normal` file.
 Snow keeps the original channel names (`nor_gl`, `disp`, `rough`).
+
+`trees.bin` is not a scan. `crates/flora` grows it from this repository alone
+([how](../../../../docs/trees.md)), and its tests compare the two.

@@ -52,7 +52,7 @@ const fragmentShader=/* glsl */`
 // Young aspens grow in clonal groups on the meadow edge. Their lower
 // branches and the thickets below use the same light-space sweep as the
 // spruces. Large limbs join the existing wood draw and collision grid.
-export function plantCopse({mapSite,sites,lakeHeight,height,sun,shade,canopy,limb,buttress,obstacles}) {
+export function plantCopse({mapSite,sites,lakeHeight,height,sun,shade,canopy,limb,tree,obstacles}) {
   let rand=sequence(34672);
   const positions=[],normals=[],uv=[],anchors=[],colours=[],indices=[];
   const samples=[],variant=[];
@@ -73,7 +73,13 @@ export function plantCopse({mapSite,sites,lakeHeight,height,sun,shade,canopy,lim
     shade.crowns?.push(x,z,(big?.31:.64)*h*spread,big?.72:.46);
     const crownBase=big?.24+.19*cover+.09*dry:.06+.1*dry;
     const lean=v((rand()-.5)*.24,1,(rand()-.5)*.23).applyAxisAngle(v(0,1,0),-turn);
-    if(big)obstacles.push({x,z,radius:1.28*girth});
+    if(big){
+      // As thick as the grown tree that stands there.
+      obstacles.push({x,z,radius:2.1*girth});
+      shade.stamp(x,z,h*.057,.47);
+      tree(anchor,h,1,turn,cover);
+      return;
+    }
     const colour=[.195+.098*hue+.126*dry+.059*warmth,
       .262+.106*vigor+.085*hue-.056*stress,
       .142+.061*damp+.038*(1-warmth)+.026*(1-hue)];
@@ -101,55 +107,45 @@ export function plantCopse({mapSite,sites,lakeHeight,height,sun,shade,canopy,lim
       }
       indices.push(index,index+1,index+3,index,index+3,index+2);
     }
-    const stems=big?1:3;
+    const stems=3;
     for(let stem=0;stem<stems;stem++) {
       const a=phase+stem*2.39996;
-      const tip=lean.clone().multiplyScalar(h*(big?1:.57+.38*rand()));
-      if(!big)tip.add(radial(a,(.32+.17*dry)*h,0));
+      const tip=lean.clone().multiplyScalar(h*(.57+.38*rand()));
+      tip.add(radial(a,(.32+.17*dry)*h,0));
       const joint=t=>root.clone().addScaledVector(tip,t).add(radial(a+t*7,h*.036*t,0));
-      const count=big?10:4;
+      const count=4;
       for(let i=0;i<count;i++) {
         const t=i/count,p=joint(i?t-.005:-.05),next=joint((i+1)/count);
-        const r=girth*(big?1:.6)*(1-t)**.77;
-        limb(p,next,r*(i?1:1.23),r*(1-1/(count-i))**.77,anchor,big?7:3,true);
+        const r=.6*girth*(1-t)**.77;
+        limb(p,next,r*(i?1:1.23),r*(1-1/(count-i))**.77,anchor,3,true);
         project(p,r+.052,.49);
         canopy.cast(p.x,p.y,p.z,r+.036,1.3);
       }
-      const whorls=big?18:4;
+      const whorls=4;
       for(let i=0;i<whorls;i++) {
-        const t=(i+rand())/whorls,b=joint(crownBase+t*((big?.95:.89)-crownBase));
+        const t=(i+rand())/whorls,b=joint(crownBase+t*(.89-crownBase));
         const turn=a+2.39996*i+.94*rand();
         // More room on the downhill side, with a tighter, more upright
         // crown in closed stands. Keep the same limb and card counts.
         const opening=1+.22*grade*Math.cos(turn-down);
-        const length=h*(big?.212:.41)*spread*opening*(1-.38*t)*(.61+.66*rand());
+        const length=.41*h*spread*opening*(1-.38*t)*(.61+.66*rand());
         const d=radial(turn,length,length*(.08+.72*rand()+.41*t+.31*cover-.12*dry));
         const m=b.clone().addScaledVector(d,.57);
         m.y-=.14*length;
         const end=b.clone().add(d);
         const radius=girth*(.37-.18*t);
-        if(big) {
-          limb(b,m,radius,radius*.62,anchor,4);
-          limb(m,end,radius*.68,.003,anchor,3);
-        }
-        const shoots=big?6:3;
+        const shoots=3;
         for(let k=0;k<shoots;k++) {
           const u=(k+.2)/shoots;
           const start=u<.5?b.clone().lerp(m,2*u):m.clone().lerp(end,2*u-1);
-          const span=h*(big?.12:.29)*(.71+.69*rand())*spread;
+          const span=.29*h*(.71+.69*rand())*spread;
           const o=turn+(k%2?1:-1)*(.33+1.25*rand());
           const dir=radial(o,1,-.53+1.79*rand());
-          if(big && k%2===0) {
-            const fork=start.clone().addScaledVector(dir,.48*span);
-            limb(start,fork,.011,.003,anchor,3);
-            cluster(fork,radial(o+.6,1,.97),span*.81,span*.91);
-          }
           cluster(start,dir,span,span*(.68+.54*rand()));
         }
       }
     }
-    if(big)buttress?.(anchor,girth,turn,phase);
-    shade.stamp(x,z,h*(big?.057:.33),.47);
+    shade.stamp(x,z,.33*h,.47);
   }
   if(mapSite.atLake){
     for(const tree of [[14.8,-9.6,9.3],[15.4,-10.9,6.8],[17.7,-9.3,5.4],

@@ -185,22 +185,6 @@ export function foliageAtlas(library,baked){
   return texture;
 }
 
-// Area-filtered mask for the distant crown projections. Preserve the
-// existing packed bark format, with pine, broadleaf, fir in R, G, B.
-export function crownCoverage(pixels,width){
-  prepare();
-  for(let family=0;family<3;family++){
-    const scale=family===1?.71:family===2?.52:.57;
-    const k=family*area*4+3;
-    for(let j=0;j<width;j++)for(let i=0;i<width;i++){
-      const x=Math.floor((i+.25)*size/width),x1=Math.floor((i+.75)*size/width);
-      const y=size*Math.floor((j+.25)*size/width),y1=size*Math.floor((j+.75)*size/width);
-      pixels[4*(j*width+i)+2-family]=scale*.25*(field[k+4*(y+x)]+field[k+4*(y+x1)]
-        +field[k+4*(y1+x)]+field[k+4*(y1+x1)]);
-    }
-  }
-}
-
 export const foliageGLSL=/* glsl */`
   ${barkGLSL}
   ${leafTransmissionGLSL}
