@@ -168,6 +168,8 @@ pub struct Cluster {
     uv_low: [i32; 2],
     /// Of what bends, on how many bones it hangs, and with the highest bit that each of its triangles is seen as it is, flat.
     hangs: u32,
+    /// Between which two tints those of its vertices lie, if there are any.
+    tinted: u32,
     geometry: Box<[u32]>,
     /// Of what bends, which bones carry some of it, and where at rest that is.
     bones: Vec<(u16, Box3)>,
@@ -287,11 +289,35 @@ fn by_eight(triangles: &[[P; 3]]) -> Vec<u8> {
 
 /// What a cluster is told of a vertex: where it is, how it is lit, where it is in its picture and which way that goes there, and what carries
 /// it, if it bends.
-pub type Vertex = (P, P, [f32; 2], P, Option<Skin>);
+pub type Vertex = (P, P, [f32; 2], P, Option<Skin>, Option<P>);
 
 /// How many bits a place may take that shares two numbers with its look, or four; one that takes more goes on in four of its own.
 const SHORT: u32 = 34;
 const LONG: u32 = 48;
+/// Between which two tints those of a cluster lie, by the roots of their parts in five bits each, the darker told finer; and above them that there are some.
+fn between(tints: impl Iterator<Item = P>) -> u32 {
+    let (mut low, mut high) = ([31_u32; 3], [0_u32; 3]);
+    for own in tints {
+        let x = own.map(|x| x.clamp(0., 1.).sqrt() * 31.);
+        low = [0, 1, 2].map(|k| low[k].min(x[k].floor() as u32));
+        high = [0, 1, 2].map(|k| high[k].max(x[k].ceil() as u32));
+    }
+    let five = |c: [u32; 3]| c[0] | (c[1] << 5) | (c[2] << 10);
+    1 | (five(low) << 1) | (five(high) << 16)
+}
+/// A tint in 16 bits: how far each of its parts lies from the one to the other, in five, six and five.
+fn tint(own: P, between: u32) -> u32 {
+    [31., 63., 31.]
+        .iter()
+        .enumerate()
+        .fold(0, |told, (k, &most)| {
+            let five = |from: usize| f32::from((between >> (from + 5 * k)) as u8 & 31) / 31.;
+            let (low, high) = (five(1), five(16));
+            let far = (own[k].clamp(0., 1.).sqrt() - low) / (high - low).max(1. / 31.);
+            (told << if k == 1 { 6 } else { 5 }) | (far.clamp(0., 1.) * most).round() as u32
+        })
+}
+
 /// The vertices of a cluster and its corners, one after the other, and what carries them, if it bends.
 pub fn tell(
     triangles: &[[u32; 3]],
@@ -306,7 +332,14 @@ pub fn tell(
     let place = |p: P| [0, 1, 2].map(|k| ((p[k] - bounds.low[k]) / step).round() as u32);
     let wide = place(bounds.high).map(bits);
     let all: u32 = wide.iter().sum();
-    let long = textured || all > SHORT;
+    // How much of its colour there is at each vertex, where a picture that is told its way has nothing to say.
+    let laid = textured && told.iter().all(|v| v.3 != [0.; 3]);
+    let tinted = if !laid && told.iter().any(|v| v.5.is_some_and(|t| t != [1.; 3])) {
+        between(told.iter().map(|v| v.5.unwrap_or([1.; 3])))
+    } else {
+        0
+    };
+    let long = textured || tinted != 0 || all > SHORT;
     let mut out = Vec::with_capacity(5 * names.len() + triangles.len() + 8);
     let (mut low, mut coarser) = ([0; 2], 0);
     let uv = |v: [f32; 2], coarser: u32| {
@@ -329,8 +362,6 @@ pub fn tell(
             coarser += 1;
         }
     }
-    // Which way its picture goes at each vertex, if that is told of all of them.
-    let laid = textured && told.iter().all(|v| v.3 != [0.; 3]);
     for v in &told {
         let p = place(v.0).map(u64::from);
         let spot = p[0] | (p[1] << wide[0]) | (p[2] << (wide[0] + wide[1]));
@@ -342,7 +373,13 @@ pub fn tell(
             continue;
         }
         // Which way the picture goes there lies between where that is and how it is lit.
-        let way = if laid { turn(unfold(look), v.3) } else { 0 };
+        let way = if laid {
+            turn(unfold(look), v.3)
+        } else if tinted != 0 {
+            tint(v.5.unwrap_or([1.; 3]), tinted)
+        } else {
+            0
+        };
         out.push(((spot >> 32) & 0xffff) as u32 | (way << 16));
         let more = if textured {
             let t = uv(v.2, coarser);
@@ -422,6 +459,7 @@ pub fn tell(
         unled,
         uv_low: low,
         hangs: bones.len() as u32 | u32::from(facets) << 31,
+        tinted,
         geometry: out.into(),
         bones: bones.into_iter().collect(),
     }
@@ -601,7 +639,7 @@ pub fn assemble(
             leaf,
         ]);
         words.extend(cluster.uv_low.map(|x| x as u32));
-        words.extend([cluster.hangs, 0]);
+        words.extend([cluster.hangs, cluster.tinted]);
         offset += cluster.geometry.len() as u32;
     }
     // What is written is let go: it is never held twice.

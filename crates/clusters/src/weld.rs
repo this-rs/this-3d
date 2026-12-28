@@ -15,6 +15,9 @@ pub struct Source<'a> {
     /// Which way its pictures go at a vertex, from their left to their right, for bumps that were made for it: else that goes by the
     /// triangles.
     pub tangents: &'a [P],
+    /// By how much of its red, its green and its blue there is of the colour of its matter at a vertex, from none to all: dirt, soot, water, paint. A
+    /// surface that is told which way its pictures go has none.
+    pub tints: &'a [P],
     pub triangles: &'a [[u32; 3]],
     /// What each triangle is made of; and `FACETS` more where it is seen as it is.
     pub materials: &'a [u16],
@@ -68,6 +71,8 @@ pub struct Vertices {
     pub uvs: Vec<[f32; 2]>,
     /// Which way its pictures go there, as the normals are, or nothing for all of them.
     pub tangents: Vec<P>,
+    /// How much there is of its colour there, or nothing for all of them.
+    pub tints: Vec<P>,
     /// The first vertex that stands where each does.
     pub place: Vec<u32>,
     /// What the triangles are made of that have it: it is of one matter only.
@@ -84,6 +89,7 @@ impl Vertices {
             areas: Vec::with_capacity(many),
             uvs: Vec::with_capacity(many),
             tangents: Vec::new(),
+            tints: Vec::new(),
             place: Vec::with_capacity(many),
             materials: Vec::with_capacity(many),
             skins: Vec::new(),
@@ -97,6 +103,9 @@ impl Vertices {
         self.uvs.reserve_exact(many);
         if !self.tangents.is_empty() {
             self.tangents.reserve_exact(many);
+        }
+        if !self.tints.is_empty() {
+            self.tints.reserve_exact(many);
         }
         self.place.reserve_exact(many);
         self.materials.reserve_exact(many);
@@ -157,6 +166,7 @@ pub fn weld(source: &Source<'_>, asked: f32) -> Result<Welded, Refused> {
         (source.normals.len(), "normals"),
         (source.uvs.len(), "texture coordinates"),
         (source.tangents.len(), "tangents"),
+        (source.tints.len(), "tints"),
         (source.skins.len(), "skins"),
     ] {
         if list != 0 && list != many {
@@ -179,6 +189,7 @@ pub fn weld(source: &Source<'_>, asked: f32) -> Result<Welded, Refused> {
             || source.normals.get(v).is_some_and(|n| !finite(n))
             || source.uvs.get(v).is_some_and(|u| !finite(u))
             || source.tangents.get(v).is_some_and(|t| !finite(t))
+            || source.tints.get(v).is_some_and(|t| !finite(t))
     }) {
         return Err(Refused::NotANumber(v));
     }
@@ -249,7 +260,8 @@ pub fn weld(source: &Source<'_>, asked: f32) -> Result<Welded, Refused> {
         let uv = source.uvs.get(v as usize).copied().unwrap_or([0.; 2]);
         let way = source.tangents.get(v as usize).copied().unwrap_or([0.; 3]);
         let bits = |x: f32| (x + 0.).to_bits();
-        (n, uv.map(bits), unit(way).map(bits))
+        let tint = source.tints.get(v as usize).copied().unwrap_or_default();
+        (n, uv.map(bits), unit(way).map(bits), tint.map(bits))
     };
     let mut same = spot.clone();
     for held in order
@@ -293,6 +305,9 @@ pub fn weld(source: &Source<'_>, asked: f32) -> Result<Welded, Refused> {
                     .push(source.uvs.get(c as usize).copied().unwrap_or([0.; 2]));
                 if let Some(way) = source.tangents.get(c as usize) {
                     out.tangents.push(unit(*way));
+                }
+                if let Some(tint) = source.tints.get(c as usize) {
+                    out.tints.push(tint.map(|x| x.clamp(0., 1.)));
                 }
                 out.materials.push(material);
                 if let Some(skin) = source.skins.get(c as usize) {

@@ -625,7 +625,7 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
     return Told(vec4<f32>(select(sky_light(normalize(way_of(at.xy)), 1.0), decoded(view.behind.rgb), show != 0u), 1.0), gone(at.xy, view.before * vec4<f32>(way_of(at.xy), 0.0)), vec2<f32>(1.0, 0.0));
   }
   let it = drawn[who >> 7u];
-  let plain = matters[it.matter];
+  var plain = matters[it.matter];
   if (SORTED && (wears(plain.sides) && it.uv_step > 0.0) != PICTURES) {
     discard;
     return Told(vec4<f32>(0.0), vec2<f32>(0.0), vec2<f32>(0.0));
@@ -670,6 +670,9 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
   let right = abs((normal_at(face, part_x) - round_) * axes);
   let up = abs((normal_at(face, part_y) - round_) * axes);
   let turns = max(right, up);
+  if (it.tinted != 0u) {
+    plain.color *= tint_told(it, told_a) * part.x + tint_told(it, told_b) * part.y + tint_told(it, told_c) * part.z;
+  }
   // What the picture that lies on it says of this place, if there is one.
   var worn = Dressed(plain, vec3<f32>(0.0, 0.0, 1.0), 1.0, 1.0);
   var normal = round_;

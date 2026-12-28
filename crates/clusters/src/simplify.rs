@@ -27,6 +27,7 @@ pub struct Made {
     pub area: f32,
     pub uv: [f32; 2],
     pub tangent: P,
+    pub tint: P,
     pub material: u16,
     pub skin: Option<Skin>,
 }
@@ -125,6 +126,8 @@ struct Piece<'a> {
     uv: Vec<[f32; 2]>,
     /// Which way its picture goes there, or nothing for all.
     way: Vec<P>,
+    /// How much there is of its colour, or nothing for all.
+    tint: Vec<P>,
     material: Vec<u16>,
     /// What carries it, or nothing for all.
     skin: Vec<Skin>,
@@ -361,6 +364,9 @@ impl<'a> Piece<'a> {
                     .map(|&v| points.vertices.tangents[v as usize])
                     .collect()
             },
+            tint: (who.iter())
+                .filter_map(|&v| points.vertices.tints.get(v as usize).copied())
+                .collect(),
             material: who
                 .iter()
                 .map(|&v| points.vertices.materials[v as usize])
@@ -920,6 +926,9 @@ impl<'a> Piece<'a> {
             self.area[b] = whole;
             let uv = [0, 1].map(|k| self.uv[a][k] * (1. - t) + self.uv[b][k] * t);
             self.uv[b] = uv;
+            if !self.tint.is_empty() {
+                self.tint[b] = add(by(self.tint[a], 1. - t), by(self.tint[b], t));
+            }
             if !self.way.is_empty() {
                 self.way[b] = add(by(self.way[a], part), by(self.way[b], 1. - part));
             }
@@ -1073,6 +1082,7 @@ fn finish(piece: &Piece<'_>) -> Reduced {
                     area: piece.area[k],
                     uv: piece.uv[k],
                     tangent: piece.way.get(k).copied().unwrap_or_default(),
+                    tint: piece.tint.get(k).copied().unwrap_or_default(),
                     material: piece.material[k],
                     skin: piece.skin.get(k).copied(),
                 });

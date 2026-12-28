@@ -5200,6 +5200,99 @@ fn square(half: f32, [x, y, z]: P, front: bool) -> Part {
     Part(flat((places, faces)), [0.; 3], 0., [1.; 3])
 }
 
+/// Dirt goes over a wall as its vertices say, from none of its colour to all of it, and the light that goes on from there has as much less.
+#[test]
+fn a_tint_goes_over_a_surface_from_vertex_to_vertex() {
+    // A wall of 32 by 32 squares, darker from its left to its right, and redder.
+    let (many, half) = (32, 2.);
+    let at = |k: u32| -half + 2. * half * k as f32 / many as f32;
+    let share = |x: f32| (x + half) / (2. * half);
+    let tint = |x: f32| {
+        [
+            1. - 0.6 * share(x),
+            1. - 0.8 * share(x),
+            1. - 0.9 * share(x),
+        ]
+    };
+    let spots: Vec<P> = (0..=many)
+        .flat_map(|j| (0..=many).map(move |i| [at(i), at(j), 0.]))
+        .collect();
+    let triangles: Vec<[u32; 3]> = (0..many * many)
+        .flat_map(|k| {
+            let a = k / many * (many + 1) + k % many;
+            [[a, a + 1, a + many + 2], [a, a + many + 2, a + many + 1]]
+        })
+        .collect();
+    let (normals, tints) = (
+        vec![[0., 0., 1.]; spots.len()],
+        spots.iter().map(|p| tint(p[0])).collect::<Vec<P>>(),
+    );
+    let source = Source {
+        positions: &spots,
+        normals: &normals,
+        triangles: &triangles,
+        ..Source::default()
+    };
+    let words = |source: &Source<'_>| cook(source, Options::default()).expect("a surface").words;
+    let (plain, tinted) = (
+        words(&source),
+        words(&Source {
+            tints: &tints,
+            ..source
+        }),
+    );
+    let mut lights = Vec::new();
+    for file in [&plain, &tinted] {
+        let rooms = Rooms::default();
+        let Some(mut stage) = Stage::new(&[file.as_slice()], [640, 640], rooms) else {
+            return;
+        };
+        let thing = Thing {
+            surface: 0,
+            rows: ONE,
+            before: None,
+            scale: 1.,
+            matter: 0,
+            bones: None,
+        };
+        (stage.drawing).make(&stage.device, &stage.queue, &[Matter::default()]);
+        (stage.drawing).stand(&stage.device, &stage.queue, &[thing]);
+        let view = stage.view([0., 0., 4.], [0.; 3]);
+        lights.push((stage.whole(view), view));
+    }
+    let light = |c: [u8; 3]| {
+        c.map(|x| {
+            let x = f32::from(x) / 255.;
+            if x <= 0.04045 {
+                x / 12.92
+            } else {
+                ((x + 0.055) / 1.055).powf(2.4)
+            }
+        })
+    };
+    let ((plain, view), (tinted, _)) = (&lights[0], &lights[1]);
+    let (mut off, mut places) = ([0_f32; 3], 0);
+    for x in (40..600).step_by(8) {
+        // The mean of a column: each vertex takes one of the two steps that it lies between by chance.
+        let mean = |own: &Drawn| {
+            let l = (120..520).map(|y| light(own.colour[640 * y + x]));
+            l.fold([0.; 3], |s: P, c| [0, 1, 2].map(|k| s[k] + c[k] / 400.))
+        };
+        let (a, b) = (mean(plain), mean(tinted));
+        let place = (x as f32 + 0.5 - 320.) / view.focal * 4.;
+        if place.abs() > 1.9 {
+            continue;
+        }
+        let told = tint(place);
+        off = [0, 1, 2].map(|k| off[k].max((b[k] / a[k] - told[k]).abs()));
+        places += 1;
+    }
+    assert!(
+        places > 40 && off.iter().all(|x| *x < 0.015),
+        "{places} places, off by {off:?}"
+    );
+}
+
 /// A flame has its lamp: it is seen to burn, and does not light the wall a second time.
 #[test]
 fn what_lamps_tell_the_light_of_is_seen_and_lights_nothing() {
