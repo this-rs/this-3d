@@ -794,6 +794,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "this-3d-places"
+version = "0.1.0"
+dependencies = [
+ "glam 0.33.12",
+ "serde_json",
+ "this-3d-clusters",
+]
+
+[[package]]
 name = "this-3d-pose"
 version = "0.1.0"
 dependencies = [
