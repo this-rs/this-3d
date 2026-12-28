@@ -1,0 +1,1196 @@
+import {packCanopies,createTransmission} from './transmission.js';
+import {createBodyShadow} from './body-shadow.js';
+import {createNadirRenderer,waitForRestore,checkDevice} from './render-support.js';
+import * as THREE from 'three';
+import {stride} from '../../presentation/planet-rings.js';
+import {lakeWind,restoreWind} from './lake-wind.js';
+import {substrate,trailMask,bedding,tile} from './soil.js';
+import {worldFrame,pickLocation} from './world.js';
+import {createPlanetMap,restorePlanetMap} from './planet-map.js';
+import {createBodyContact} from './walk.js';
+import {createFooting} from './footing.js';
+import {createTracks} from './tracks.js';
+import {createFootLoads} from './foot-loads.js';
+import {snowChart,flatSnow} from './biome.js';
+import {createHabitat} from './habitat.js';
+import {createSnowfall} from './snowfall.js';
+import {createTread} from './tread.js';
+import {grid,radius,route,flightClearance,fov,eyeHeight,selectTerrain} from './site.js';
+import {flightPreparation} from './flight-preparation.js';
+import {regionalFloor,groundVertex,groundFragment,skyVertex,skyFragment,cloudFragment} from './shaders.js';
+import {reliefMap} from './relief.js';
+import {sunMask} from './sun.js';
+import {createForest} from './forest.js';
+import {createGrove} from './grove.js';
+import {createTreeline} from './treeline.js';
+import {snowTexels,groundLayers,mineralTexels,mineralLayers} from './material-array.js';
+import {loadScans} from './scans.js';
+import {chartSize,spans,terrainJob} from './geography.js';
+import {prepareSite} from './site-jobs.js';
+import {depositChart} from './sediment.js';
+import {atmosphere,weatherField,cloudDetail,cloudFloor,cloudCeiling} from './weather.js';
+import {createObserverLod} from '../../src/observer-lod.js';
+import {createHiker,trailPose} from './hiker.js';
+import {createSwimmer} from './swimmer.js';
+import {createShore} from './shore.js';
+import {createLake} from './wake-surface.js';
+import {createRunoff} from './runoff.js';
+import {createWaterline,waterlineScissors} from './waterline.js';
+import {createSubmerged} from './submerged.js';
+import {createCaustics} from './caustics.js';
+import {lakeFloorFragment,undersideFragment,seesUnderwaterMirror} from './underwater.js';
+import {createAvatar} from './avatar.js';
+import {createSurfaceWake} from '../../src/surface-wake.js';
+import {createSplash} from './splash.js';
+import {createFroth} from './froth.js';
+
+const sun=new THREE.Vector3(.748,.36,-.567).normalize();
+
+// With a scale output, concentrate the same target on the orbital disc.
+// Without it the scissor refers to the original camera projection.
+export function cloudScissor(camera,{width,height,scissor},scale){
+  if(scale)scale.value=1;
+  camera.updateMatrixWorld();
+  const m=camera.matrixWorldInverse.elements,p=camera.projectionMatrix.elements;
+  // Planet centre (0,-radius,0) in eye coordinates, positive depth forward.
+  const x=m[12]-radius*m[4],y=m[13]-radius*m[5],z=radius*m[6]-m[14];
+  // Allow for rounding in the float shell intersection and at the limb.
+  const guard=128,outer=radius+cloudCeiling+guard;
+  if(z< -outer)return scissor.set(0,0,0,0);
+  if(z<=outer){
+    // Inside the inner sphere, inward rays cannot see the front shell.
+    // Test the least inward corner. A single upward ray needs the sky.
+    if(Math.hypot(x,y,z)<radius+cloudFloor-guard &&
+       z-Math.abs(x)/p[0]-Math.abs(y)/p[5]>guard)return scissor.set(0,0,0,0);
+    return scissor.set(0,0,width,height);
+  }
+  // Each pair of tangents solves (x - slope*z)^2 = r^2*(1 + slope^2).
+  // Use both projected axes independently, including for off-axis views.
+  const k=z*z-outer*outer,sx=.5*width*p[0]/k,sy=.5*height*p[5]/k;
+  const ox=sx*x*z,oy=sy*y*z;
+  const rx=sx*outer*Math.sqrt(k+x*x),ry=sy*outer*Math.sqrt(k+y*y);
+  // Fit both tangents with a two-texel guard for the bilinear filter.
+  // Round only the scissor, never the projection: even a one-texel
+  // change of scale would shift every sample as the camera descends.
+  let span=1;
+  if(scale&&width>4&&height>4){
+    span=scale.value=Math.min(1,Math.max(.5,
+      (Math.abs(ox)+rx)/(.5*width-2),(Math.abs(oy)+ry)/(.5*height-2)));
+  }
+  const cx=.5*width+ox/span,cy=.5*height+oy/span;
+  const dx=rx/span,dy=ry/span;
+  const left=Math.max(0,Math.floor(cx-dx)-1),bottom=Math.max(0,Math.floor(cy-dy)-1);
+  const right=Math.min(width,Math.ceil(cx+dx)+1),top=Math.min(height,Math.ceil(cy+dy)+1);
+  if(right<=left||top<=bottom)return scissor.set(0,0,0,0);
+  return scissor.set(left,bottom,right-left,top-bottom);
+}
+
+// The submerged shortcut requires the shore filter to be at most .8 m
+// (all its triangles are below -.81 m). Bring it in before the mirror
+// starts so their first draws never coincide during a normal descent.
+const lakeShortcut=1500;
+const ridgeShortcut=1200;
+const nearVegetation=720;
+const contactHeight=8;
+
+function terrain(scene,uniforms,camera,data,tread,stencil,tiles) {
+  const {vertices,annuli,centers,coreLength}=data;
+  const buffer=new THREE.InterleavedBuffer(vertices,stride);
+  const surface=defines=>new THREE.ShaderMaterial({uniforms,vertexShader:groundVertex,
+    fragmentShader:groundFragment,defines:stencil?defines:{...defines,SOFTWARE_CUT:1}});
+  // Specialise only when all vertices at both morph endpoints agree.
+  // This keeps the near pass free of cloud, snow and lake lookups.
+  const direct=surface({}),littoral=surface({LITTORAL:1}), reflected=surface({MIRROR:1});
+  const globe=surface({GLOBE:1}),regional=surface({REGIONAL:1});
+  // Use the same wind-driven interface from flight through dry land.
+  // Local fluid, body and optical inputs are selected by the simulation,
+  // independently of the camera easing into walking mode.
+  const approach=surface({LITTORAL:1,WIND_ONLY:1}),openLake=surface({LAKE:1,WIND_ONLY:1});
+  const walker=surface({LITTORAL:1,WIND_ONLY:1,WALKER:1});
+  const foot=surface({FOOT:1}), ridge=surface({RIDGE:1}), lake=surface({LAKE:1});
+  const reflectedRidge=surface({MIRROR:1,RIDGE:1});
+  const reflectedFoot=surface({MIRROR:1,FOOT:1});
+  const lakeFloor=new THREE.ShaderMaterial({uniforms,vertexShader:groundVertex,fragmentShader:lakeFloorFragment});
+  const passes=[[direct,foot,ridge,lake],[reflected,reflectedFoot,reflectedRidge],[lakeFloor]];
+  function patch(indices) {
+    const g=new THREE.BufferGeometry();
+    for(const [name,size,offset] of [['position',3,0],['elevation',1,3],['slopeLevel',4,4],['parent',4,8],['parentSlope',3,12]])
+      g.setAttribute(name,new THREE.InterleavedBufferAttribute(buffer,size,offset));
+    g.setIndex(new THREE.BufferAttribute(indices,1));
+    const mesh=new THREE.Mesh(g,direct);
+    mesh.frustumCulled=false;
+    scene.add(mesh);
+    return mesh;
+  }
+  const center=patch(centers);
+  // Only actual samples covered by the walking mesh mask the base.
+  // Hardware stencil rejection lets the driver skip expensive hidden
+  // lake and rock fragments. Discard in the general fragment shader
+  // forces late depth tests even when the walker is out at sea.
+  const surfaces=[littoral,foot,ridge,lake,approach,openLake,walker];
+  const overlays=[littoral,foot,ridge,walker].map(base=>{
+    const overlay=surface({...base.defines,TREAD:1});
+    overlay.stencilWrite=stencil;
+    overlay.stencilRef=1;
+    overlay.stencilZPass=THREE.ReplaceStencilOp;
+    return overlay;
+  });
+  const ground=new THREE.Mesh(tread.geometry,overlays[0]);
+  ground.renderOrder=-3;
+  // Deep lake triangles are only a coverage and depth receiver. A
+  // grazing pixel can cross dozens of tiny slivers, each re-running the
+  // optics. Mark visible samples first, then trace one world ray per
+  // covered pixel. The beach keeps its own bathymetry and wet/dry test.
+  const mask=new THREE.ShaderMaterial({uniforms,defines:{LAKE:1},vertexShader:groundVertex,
+    fragmentShader:'void main(){gl_FragColor=vec4(0.);}',colorWrite:false,
+    stencilWrite:true,stencilFunc:THREE.EqualStencilFunc,stencilFuncMask:1,
+    stencilRef:2,stencilZPass:THREE.ReplaceStencilOp});
+  const resolveMaterial=defines=>new THREE.ShaderMaterial({
+    uniforms,defines,fragmentShader:groundFragment,
+    vertexShader:`varying vec3 site,vSlope;
+      varying float h;
+      void main(){
+        vec3 sight=vec3(position.x/projectionMatrix[0][0],position.y/projectionMatrix[1][1],-1.)*mat3(viewMatrix);
+        site=cameraPosition+12000.*sight;
+        vSlope=vec3(0.,1.,0.);
+        h=-144.;
+        gl_Position=vec4(position.xy,0.,1.);
+      }`,depthWrite:false,depthTest:false,stencilWrite:true,stencilFunc:THREE.EqualStencilFunc,stencilRef:2,
+  });
+  // The full-screen vertex has no terrain cut or localGrid varying.
+  const waterResolve=resolveMaterial({LAKE:1}),windResolve=resolveMaterial({LAKE:1,WIND_ONLY:1});
+  const resolve=new THREE.Mesh(new THREE.PlaneGeometry(2,2),windResolve);
+  resolve.frustumCulled=resolve.visible=false;
+  center.renderOrder=-2;
+  resolve.renderOrder=-1;
+  scene.add(resolve);
+  ground.frustumCulled=false;
+  scene.add(ground);
+  const frustum=new THREE.Frustum(),clip=new THREE.Matrix4();
+  const {blocks,cores,begin}=tiles;
+  for(const block of [...blocks,...cores]){
+    block.box=new THREE.Box3(new THREE.Vector3().fromArray(block.min),
+      new THREE.Vector3().fromArray(block.max)).expandByScalar(.01);
+  }
+  // Keep the vertex data resident. Each pass gets an index stream that
+  // only changes on entering/leaving a block, including on a LOD switch.
+  // Stable order within a material preserves coverage at shared edges.
+  const streams=passes.map(materials=>{
+    const mesh=patch(new Uint32Array(annuli.length));
+    mesh.material=materials;
+    const index=mesh.geometry.index;
+    index.setUsage(THREE.DynamicDrawUsage);
+    // The first allocation (also after context restoration) uploads the
+    // whole array. Retire pending ranges only once the upload has run.
+    index.onUpload(()=>index.clearUpdateRanges());
+    return {mesh,ends:new Int32Array(materials.length),visible:new Int8Array(blocks.length).fill(-1),
+      offsets:new Int32Array(blocks.length).fill(-1)};
+  });
+  function pack({mesh,visible,offsets,ends}) {
+    const geometry=mesh.geometry,index=geometry.index;
+    const ranges=index.updateRanges,pending=ranges.length;
+    let offset=0,dirty=-1;
+    for(let i=0;i<mesh.material.length;i++) {
+      for(let k=0;k<blocks.length;k++)if(visible[k]===i) {
+        const {indices}=blocks[k];
+        // Blocks are immutable. Reuse any that kept their slots, even
+        // when an earlier batch changed or a material was reassigned.
+        if(offsets[k]!==offset){
+          if(dirty<0)dirty=offset;
+          index.array.set(indices,offset);
+          offsets[k]=offset;
+        }else if(dirty>=0){
+          index.addUpdateRange(dirty,offset-dirty);
+          dirty=-1;
+        }
+        offset+=indices.length;
+      }
+      ends[i]=offset;
+    }
+    if(dirty>=0)index.addUpdateRange(dirty,offset-dirty);
+    // A second selection before upload can shorten the stream. Keep
+    // outstanding writes to reused slots, but drop the unused tail.
+    if(pending){
+      let n=0;
+      for(const range of ranges)if(range.start<offset){
+        range.count=Math.min(range.count,offset-range.start);
+        ranges[n++]=range;
+      }
+      ranges.length=n;
+    }
+    if(ranges.length)index.needsUpdate=true;
+  }
+  // Keep the index order independent of the current shader. Consecutive
+  // batches sharing a material are one draw. Changing a program alone
+  // never invalidates all the indices on the GPU.
+  function group(stream,changed){
+    const {mesh,ends}=stream;
+    // Unchanged frames and ordinary turns need no new Three group objects.
+    let mask=0;
+    for(let i=1;i<ends.length;i++){
+      if(mesh.material[i]!==mesh.material[0])mask|=1<<i;
+    }
+    if(!changed&&mask===stream.groups)return;
+    stream.groups=mask;
+    const geometry=mesh.geometry;
+    geometry.clearGroups();
+    let start=0;
+    for(let i=0;i<ends.length;i++){
+      if(ends[i]===start)continue;
+      const last=geometry.groups.at(-1);
+      if(last&&mesh.material[last.materialIndex]===mesh.material[i])last.count+=ends[i]-start;
+      else geometry.addGroup(start,ends[i]-start,i);
+      start=ends[i];
+    }
+  }
+  function updateFrustum(target) {
+    camera.updateMatrixWorld();
+    clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
+    if(target?.scissorTest){
+      // Crop only the visibility test, never the projection uploaded to
+      // the GPU. Remap the retained rows to the clip interval [-w,w].
+      const {height,scissor}=target,m=clip.elements;
+      const scale=height/scissor.w,offset=(height-2*scissor.y-scissor.w)/scissor.w;
+      for(let i=1;i<16;i+=4)m[i]=scale*m[i]+offset*m[i+2];
+    }
+    frustum.setFromProjectionMatrix(clip);
+  }
+  return {
+    // Compile one upcoming terrain variant at a time. Compiling scene
+    // recursively here would submit even invisible dive/shore materials.
+    warm(renderer,material){
+      const previous=center.material;
+      center.material=material;
+      try{renderer.compile(center,camera,scene);}
+      finally{center.material=previous;}
+    },
+    globe,regional,direct,approach,openLake,foot,ridge,shore:[walker,littoral,lake],
+    reflection:[reflected,reflectedFoot,reflectedRidge],
+    walking:[...overlays,mask],resolve,windResolve,waterResolve,
+    // The lake is evaluated on the *submerged mesh*. A visible dry block
+    // cannot sample the reflection, even with the maximum shoreline filter.
+    seesWater({level}) {
+      updateFrustum();
+      const core=cores[level];
+      if(core.low<=.81 && frustum.intersectsBox(core.box))return true;
+      for(let k=begin[level];k<blocks.length;k++) {
+        const {box,low}=blocks[k];
+        if(low<=.81 && frustum.intersectsBox(box))return true;
+      }
+      return false;
+    },
+    select(selection,mirror,cull,under=false,target=null,contact=false) {
+      const {level,blend}=selection;
+      uniforms.fineLevel.value=level;
+      uniforms.blend.value=blend;
+      updateFrustum(target);
+      const core=cores[level];
+      // A high plateau can enter the cloud volume even at walking height.
+      const specialise=!uniforms.projectedClouds.value;
+      ground.visible=!mirror&&!under&&uniforms.treadChart.value.z>0;
+      if(ground.visible){
+        tread.select(cull?frustum:null);
+        const {min,max}=tread.geometry.boundingBox;
+        ground.material=overlays[min.y>1350?2:min.y>.81&&max.y<600?1:contact?0:3];
+      }
+      // When looking straight down the lake covers large triangles.
+      // Trace them directly instead of doing an extra full-screen pass.
+      const grazing=camera.rotation.x>-(camera.fov*Math.PI/360+.22);
+      const trace=stencil&&grazing&&!mirror&&!under&&uniforms.clearance.value<7;
+      for(const base of surfaces){
+        base.stencilWrite=stencil&&(ground.visible||trace);
+        base.stencilRef=1;
+        base.stencilFunc=THREE.NotEqualStencilFunc;
+        base.stencilZPass=THREE.ZeroStencilOp;
+      }
+      center.visible=!cull || (frustum.intersectsBox(core.box) && !(mirror && core.peak<0));
+      center.geometry.setDrawRange(level*coreLength,coreLength);
+      const stream=streams[under?2:Number(mirror)],{mesh,visible}=stream;
+      for(const s of streams)s.mesh.visible=s===stream;
+      const material=kind=>(under||(mirror&&(!specialise||kind===3)))?0:kind;
+      if(!under&&!mirror){
+        mesh.renderOrder=-2;
+        const altitude=uniforms.clearance.value;
+        resolve.material=contact?waterResolve:windResolve;
+        const bank=contact?littoral:uniforms.actor.value.w?walker:approach;
+        const base=specialise?bank:
+          altitude>1500000?globe:altitude>=regionalFloor?regional:direct;
+        // The general shader evaluates the same terms as the dry and
+        // submerged shortcuts. Split them off independently instead of
+        // triggering all their first uses along with the local sky.
+        mesh.material[0]=base;
+        mesh.material[1]=specialise&&altitude<nearVegetation?foot:base;
+        mesh.material[2]=specialise&&altitude<ridgeShortcut?ridge:base;
+        const wet=contact?lake:openLake;
+        mesh.material[3]=trace?mask:specialise&&altitude<lakeShortcut?wet:base;
+      }
+      center.material=mesh.material[material(core.kind)];
+      let changed=false;
+      for(let k=0;k<blocks.length;k++) {
+        const {box,peak,kind}=blocks[k];
+        const skip=k<begin[level] || (cull && (!frustum.intersectsBox(box) || (mirror && (peak<0 || box.max.y<0))));
+        // The user can walk up to a formerly distant hillside. Include
+        // soil and grass lighting as the ridge enters the near field.
+        const near=!skip&&kind===2&&box.min.y<1350&&box.distanceToPoint(camera.position)<90;
+        const id=skip?-1:material(near?0:kind);
+        if(visible[k]!==id) {
+          // A hidden slot can be overwritten before this block returns.
+          if(skip)stream.offsets[k]=-1;
+          visible[k]=id;
+          changed=true;
+        }
+      }
+      if(changed)pack(stream);
+      group(stream,changed);
+      resolve.visible=trace&&((center.visible&&core.kind===3)||mesh.geometry.groups.at(-1)?.materialIndex===3);
+    },
+    dispose() {
+      tread.geometry.dispose();
+      mask.dispose();
+      resolve.geometry.dispose();
+      waterResolve.dispose();
+      windResolve.dispose();
+      for(const material of overlays)material.dispose();
+      center.geometry.dispose();
+      for(const {mesh} of streams)mesh.geometry.dispose();
+      foot.dispose();
+      ridge.dispose();
+      lake.dispose();
+      lakeFloor.dispose();
+      direct.dispose();
+      globe.dispose();
+      regional.dispose();
+      approach.dispose();
+      openLake.dispose();
+      walker.dispose();
+      littoral.dispose();
+      reflected.dispose();
+      reflectedFoot.dispose();
+      reflectedRidge.dispose();
+    },
+  };
+}
+
+export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,onRecovery,orbitalStart=false}={}) {
+  const open=()=>createNadirRenderer(canvas,THREE.WebGLRenderer,{gpuOnly});
+  let device;
+  try{device=open();}
+  catch(error){
+    if(error.kind!=='lost')throw error;
+    // Attach before the browser dispatches the first asynchronous loss.
+    // Retry once, on the context the browser actually restored.
+    const target=error.canvas??canvas;
+    await waitForRestore(target,'création WebGL 2',onRecovery);
+    if(target!==canvas){canvas.replaceWith(target);canvas=target;}
+    device=open();
+  }
+  const {context,renderer,stencil}=device;
+  canvas=device.canvas;
+  async function recover(stage){
+    await waitForRestore(canvas,stage,onRecovery);
+    if(gpuOnly)checkDevice(context);
+  }
+  // Queue terrain before decoding the scans. Neither the atmospheric
+  // volumes nor the snow packing depends on completion of those workers.
+  const terrain=typeof __NADIR_WORKER__!=='undefined'&&typeof Worker!=='undefined'
+    ?prepareSite(origin,sun,undefined,{planet:true}):undefined;
+  const images=loadScans(renderer.capabilities.getMaxAnisotropy())
+    .then(({snowNormal,snowHeight,snowRoughness,earth,gravel,...scans})=>{
+      const powder=snowTexels({snowNormal,snowHeight,snowRoughness});
+      const minerals=mineralTexels({earth,gravel});
+      // Only the packed bytes are referenced by the material array.
+      for(const map of [snowNormal,snowHeight,snowRoughness,earth,gravel])map.dispose();
+      return {scans,powder,minerals};
+    });
+  const cloudDensity=cloudDetail(),weather=weatherField();
+  const [initial,materials]=await Promise.all([terrain,images]);
+  if(context.isContextLost())await recover('chargement du relief et des textures');
+  renderer.info.autoReset=false;
+  const shared={renderer,context,stencil,recover,orbitalStart,...materials,cloudDensity,weather,library:{},refs:0};
+  if(initial?.planetFaces)shared.planetMap=restorePlanetMap(initial.planetFaces);
+  return assemble(canvas,origin,shared,initial,true);
+}
+
+// Keep the active view and all its GPU resources alive until the new
+// site has been successfully built. Only the player commits the swap.
+async function assemble(canvas,origin,shared,prepared,first=false){
+  let slice=performance.now();
+  // Let the browser process GPU resets even while the first site builds.
+  async function yieldFrame(){
+    if(performance.now()-slice<(first?12:4))return;
+    await new Promise(resolve=>{
+      if(!first&&globalThis.requestIdleCallback)requestIdleCallback(resolve,{timeout:34});
+      else setTimeout(resolve,0);
+    });
+    if(context.isContextLost())await shared.recover('assemblage du terrain');
+    slice=performance.now();
+  }
+  const {height:elevation,relief:regional,seed}=origin;
+  const landing=Math.max(0,elevation(0,0));
+  const {context,renderer,scans,cloudDensity,weather,library}=shared;
+  const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(fov,1,.1,4*radius);
+  const {data,depths,tiles}=prepared??terrainJob('mesh',origin,sun);
+  const waterSpans=new THREE.Vector3(...spans);
+  const bathymetry=new THREE.DataTexture(depths,chartSize,chartSize,THREE.RGFormat);
+  bathymetry.generateMipmaps=true;
+  bathymetry.minFilter=THREE.LinearMipmapLinearFilter;
+  bathymetry.magFilter=THREE.LinearFilter;
+  bathymetry.needsUpdate=true;
+  await yieldFrame();
+  const heightAt=createFooting(grid,data);
+  const reference={level:0,blend:1};
+  const rootHeight=(x,z)=>heightAt(x,z,reference);
+  const tread=createTread(rootHeight,seed);
+  const tracks=createTracks(origin,tread.height,{renderer});
+  const groundAt=(x,z)=>tread.height(x,z)-tracks.depthAt(x,z);
+  // Determine contact against the unloaded top of the material.
+  // Comparing a planted boot to the bottom of its own new depression
+  // would release the foot mid-stance and double-count its push-off.
+  const footLoads=createFootLoads({groundAt:tread.height,onLoad:tracks.onLoad,refresh:tracks.update});
+  const seconds={value:0},textures=prepared?.textures;
+  await yieldFrame();
+  const forest=createForest(rootHeight,sun,seed,origin,prepared?.forest,library);
+  // The regional seed is derived from the landing point in planetary
+  // space. Fine sediment, scree and short waves should not restart with
+  // the same arrangement at each new landing.
+  const region=forest.habitat?.seed??0,field=textures?restoreWind(textures.wind):lakeWind(region);
+  await yieldFrame();
+  const grove=createGrove(rootHeight,sun,seconds,forest.shadow,scans,seed,groundAt,origin,prepared?.grove,library);
+  await yieldFrame();
+  const grains=textures?tile(textures.grains,1024):substrate(region);
+  const trail=textures?tile(textures.path,1024):trailMask(origin.home,region);
+  const rockFace=textures?tile(textures.rockFace,512):bedding(region);
+  const minerals=mineralLayers(grains,shared.minerals);
+  grains.dispose();
+  // RGBA16F keeps the sun and snow above diffuse white until Fresnel
+  // composition. WebGL2's sRGB attachment still filters in linear light
+  // on devices without float render targets, but clips radiance over one.
+  const hdr=renderer.extensions.has('EXT_color_buffer_float');
+  const mirror=new THREE.WebGLRenderTarget(1,1,hdr?{type:THREE.HalfFloatType}:{colorSpace:THREE.SRGBColorSpace});
+  const cloudPass=new THREE.WebGLRenderTarget(1,1,{
+    type:hdr?THREE.HalfFloatType:THREE.UnsignedByteType,depthBuffer:false,
+  });
+  const size=new THREE.Vector2(),light=sunMask(sun,regional,prepared?.light);
+  await yieldFrame();
+  const hiker=origin.home?createHiker({...trailPose,height:rootHeight,sun,light,baked:prepared?.hiker}):null;
+  if(hiker)grove.placeHiker(hiker.mesh);
+  await yieldFrame();
+  const treeline=createTreeline(data,forest.atlas,sun,{map:light.uniforms.lightMap.value,axis:light.uniforms.axis.value},forest,prepared?.trees);
+  const canopies=packCanopies(forest.shadow,treeline.shadow),transmission=createTransmission();
+  const path=groundLayers(trail,shared.powder,canopies);
+  trail.dispose();
+  const onAir=(x,z,area,vx,vz,radius)=>froth.emit(x,z,area,vx,vz,radius);
+  const splash=createSplash({sun,surfaceAt:(x,z)=>lake.height(x,z),groundAt,
+    onLand:(x,z,t,strength)=>wake.impact(x,z,t,strength),onAir});
+  const wakeSize=128,wakeSpan=9;
+  // Current, limb contacts and falling water share a single sampler
+  // and a fixed world grid, with 9 m, 3 m and 1.5 m spans respectively.
+  const band=4*wakeSize*wakeSize,charts=new Float32Array(3*band);
+  const surfaceData=charts.subarray(0,band),rippleData=charts.subarray(band,2*band),dropData=charts.subarray(2*band);
+  const wake=createSurfaceWake({size:wakeSize,span:wakeSpan,surfaceData,rippleData,dropData,groundAt,onImpact:splash.impact,onAir});
+  const lake=createLake(wake);
+  const shore=createShore({groundAt,lake,exchange:wake.exchange,deferPresentation:true});
+  const line=createWaterline();
+  // RGBA16F is linearly filterable in core WebGL2. Upload floats
+  // directly and let the driver convert them to half precision.
+  const surface=new THREE.DataTexture(charts,wakeSize,3*wakeSize,THREE.RGBAFormat,THREE.FloatType);
+  surface.internalFormat='RGBA16F';
+  surface.minFilter=surface.magFilter=THREE.LinearFilter;
+  surface.needsUpdate=true;
+  await yieldFrame();
+  const relief=reliefMap(regional,prepared?.normal),shadow=createBodyShadow(sun);
+  const basis=new THREE.Matrix3().fromArray(origin.basis);
+  const attitude=new THREE.Quaternion(),rotation=new THREE.Matrix4(),localAxes=new THREE.Matrix3();
+  const air=atmosphere();
+  const uniforms={
+    treadChart:{value:new THREE.Vector3()},
+    ...depositChart(origin),...snowChart(origin),...tracks.uniforms,cloudPixelAngle:{value:0},...air.uniforms,
+    cloudPass:{value:cloudPass.texture},cloudScale:{value:1},projectedClouds:{value:false},
+    planetBasis:{value:basis.clone()},planetMap:{value:null},
+    ...shore.uniforms,...shadow.uniforms,...light.uniforms,seconds,cloudDensity:{value:cloudDensity},weather:{value:weather},clearance:{value:0},
+    facet:{value:relief.map},facetScale:{value:relief.scale},rockFace:{value:rockFace},
+    minerals:{value:minerals},pathMask:{value:path},field:{value:field},
+    bathymetry:{value:bathymetry},waterSpans:{value:waterSpans},
+    actor:{value:new THREE.Vector4()},
+    inspectWaves:{value:false},inspectRipples:{value:false},wakeSurface:{value:surface},wakeChart:{value:new THREE.Vector3()},
+    ...transmission.uniforms,groveShadow:{value:grove.shadow},forestShadow:{value:canopies},
+    fineLevel:{value:0},blend:{value:1},size:{value:size},mirror:{value:mirror.texture},
+  };
+  const habitat=createHabitat({origin,groundAt:tread.height,uniforms});
+  const flakes=createSnowfall({sun,seed});
+  scene.add(habitat.group,flakes.mesh);
+  const caustics=createCaustics(uniforms);
+  Object.assign(uniforms,caustics.light,{focusStrength:{value:0}});
+  await yieldFrame();
+  const sky=new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.ShaderMaterial({
+    uniforms,vertexShader:skyVertex,fragmentShader:skyFragment,depthWrite:false,depthTest:true,
+  }));
+  // The sky already has a resolved cloud target in flight. Keeping a
+  // second full ray marcher behind a dynamic branch makes some compilers
+  // generate the whole volume loop even when the branch is never taken.
+  const localSky=sky.material;
+  const projectedSky=new THREE.ShaderMaterial({
+    uniforms,defines:{PROJECTED_SKY:1},vertexShader:skyVertex,fragmentShader:skyFragment,depthWrite:false,depthTest:true,
+  });
+  sky.frustumCulled=false;
+  sky.renderOrder=10;
+  const clouds=new THREE.Mesh(sky.geometry,new THREE.ShaderMaterial({
+    uniforms,defines:{CLOUD_PASS:1},vertexShader:skyVertex,fragmentShader:cloudFragment,depthWrite:false,depthTest:false,
+  }));
+  clouds.frustumCulled=false;
+  const underside=new THREE.Mesh(sky.geometry,new THREE.ShaderMaterial({
+    uniforms,vertexShader:skyVertex,fragmentShader:undersideFragment,depthWrite:false,
+  }));
+  underside.frustumCulled=underside.visible=false;
+  underside.renderOrder=10;
+  // The background closes the opaque pass. Resolve the MSAA attachment
+  // with the same full-target blit as an uncropped frame. Some drivers
+  // round a partial framebuffer resolve differently by one colour code.
+  sky.onAfterRender=underside.onAfterRender=renderer=>{
+    const target=renderer.getRenderTarget();
+    if((target===line.water||target===line.air)&&target.scissorTest)
+      renderer.setScissorTest(false);
+  };
+  let submerged;
+  scene.add(underside);
+  scene.add(sky,grove.group,forest.mesh,treeline.mesh);
+  const planet=terrain(scene,uniforms,camera,data,tread,shared.stencil,tiles);
+
+  const obstacles=[...grove.obstacles,...forest.obstacles];
+  obstacles.nearby=treeline.nearby;
+  await yieldFrame();
+  const avatar=createAvatar({height:groundAt,sun,light});
+  await yieldFrame();
+  Object.assign(avatar.mesh.material.uniforms,caustics.light);
+  avatar.mesh.material.uniforms.wakeSurface=uniforms.wakeSurface;
+  avatar.mesh.material.uniforms.inspectWaves=uniforms.inspectWaves;
+  avatar.mesh.material.uniforms.inspectRipples=uniforms.inspectRipples;
+  avatar.mesh.material.uniforms.wakeChart=uniforms.wakeChart;
+  avatar.mesh.material.uniforms.seconds=seconds;
+  const bank={value:null};
+  await yieldFrame();
+  Object.assign(avatar.mesh.material.uniforms,{size:uniforms.size,field:uniforms.field,mirror:bank});
+  avatar.mesh.frustumCulled=false;
+  const contact=hiker?createBodyContact(avatar,hiker.body):undefined;
+  const froth=createFroth({sample:wake.sample,uniforms});
+  scene.add(avatar.mesh,splash.mesh,froth.mesh);
+  // Animated ripples change the lookup direction, not the radiance
+  // captured by a fixed reflected camera. Never reuse after a pose,
+  // culling mode or viewport change.
+  let reflectionPose,visiblePose,snowClock,reflectedTime,preparation;
+  const trace={};
+  function gpuState(){
+    return {...trace,preparing:preparation?.active??trace.preparing,programs:renderer.info.programs.length,
+      textures:renderer.info.memory.textures,geometries:renderer.info.memory.geometries};
+  }
+  const invalidate=()=>{reflectionPose=visiblePose=undefined;};
+  const runoff=createRunoff({groundAt,surfaceAt:lake.height,sampleAt:lake.sample,onImpact:wake.impact});
+  scene.add(runoff.mesh);
+  const simulate=createSwimmer({groundAt,footLoads,avatar,wake,lake,shore,runoff,froth,splash,viewportHeight:()=>size.y,upload:()=>{surface.needsUpdate=true;},
+    close:state=>size.y*camera.projectionMatrix.elements[5]*.9/(3.56-.55*state.swim-.28*state.dive)>160});
+  canvas.addEventListener('webglcontextlost',forgetGpu);
+  canvas.addEventListener('webglcontextrestored',invalidate);
+  canvas.addEventListener('webglcontextrestored',tracks.restore);
+  function resize(w,h){
+    if(!Number.isInteger(w)||!Number.isInteger(h)||Math.min(w,h)<1)throw new RangeError('Invalid viewport');
+    invalidate();
+    if(canvas.width!==w||canvas.height!==h)renderer.setSize(w,h,false);
+    camera.aspect=w/h;
+    // Keep the entire planet in frame in portrait as well. Focal length
+    // stays constant for the whole flight at a given viewport size.
+    camera.fov=camera.aspect>=.85 ? fov :
+      360/Math.PI*Math.atan(Math.tan(fov*Math.PI/360)*.85/camera.aspect);
+    size.set(w,h);
+    line.resize(w,h);
+    camera.updateProjectionMatrix();
+    mirror.setSize(Math.ceil(w/2),Math.ceil(h/2));
+    cloudPass.setSize(Math.ceil(w/2),Math.ceil(h/2));
+  }
+  // Interactive starts stage the actual viewport once, after resize.
+  // Never draw and immediately discard a tiny copy of the scene before
+  // the first frame. Keep the synchronous API for captures and benchmarks.
+  const {width,height}=canvas;
+  if(first&&!shared.orbitalStart){
+    resize(96,54);
+    if(context.isContextLost())await shared.recover('préparation des shaders');
+    try{draw(1);}
+    catch(error){if(!context.isContextLost())throw error;}
+    if(context.isContextLost())await shared.recover('premier rendu');
+  }
+  resize(width,height);
+
+  // The retired draw(1) warmed all these resources in one frame. A
+  // compile alone never uploads textures. Stage the active site's assets
+  // in approach order, including when a new destination is selected.
+  function prepareFlight(){
+    const jobs=[];
+    let before=Infinity;
+    const textures=maps=>{
+      for(const [label,map] of Object.entries(maps)){
+        if(map)jobs.push({label,before,run(){renderer.initTexture(map);}});
+      }
+    };
+    function shader(label,object,material,target){
+      jobs.push({label,before,run(){
+        const programs=renderer.info.programs,count=programs.length;
+        const previous=renderer.getRenderTarget();
+        const current=object?.material;
+        if(target)renderer.setRenderTarget(target);
+        try{
+          if(object&&material)object.material=material;
+          if(object)renderer.compile(object,camera,scene);
+          else planet.warm(renderer,material);
+        }finally{
+          if(object&&material)object.material=current;
+          if(target)renderer.setRenderTarget(previous);
+        }
+        if(programs.length>count)return programs.at(-1);
+      }});
+    }
+    textures({météo:weather,nuages:cloudDensity,terrain:field,planète:shared.planetMap??=createPlanetMap()});
+    shader('volume des nuages',clouds,null,cloudPass);
+    shader('ciel en altitude',sky,projectedSky);
+    shader('globe',null,planet.globe);
+    before=1500000;
+    shader('altitude',null,planet.regional);
+    before=regionalFloor;
+    shader('relief',null,planet.direct);
+    textures({chemin:path,relief:relief.map,minéraux:minerals,roche:rockFace,
+      profondeur:bathymetry,lumière:light.uniforms.lightMap.value,
+      ombres:grove.shadow,sillage:surface,traces:tracks.uniforms.prints.value,empreintes:tracks.uniforms.farPrints.value});
+    before=cloudFloor;
+    shader('approche',null,planet.approach);
+    before=2550;
+    textures({forêt:library.silhouettes});
+    for(const item of forest.mesh.children)shader('forêt',item);
+    before=2000;
+    shader('ciel local',sky,localSky);
+    before=lakeShortcut;
+    shader('lac',null,planet.openLake);
+    before=ridgeShortcut;
+    shader('crêtes',null,planet.ridge);
+    before=950;
+    for(const material of planet.reflection)shader('reflet',null,material,mirror);
+    shader('ciel réfléchi',sky,localSky,mirror);
+    before=nearVegetation;
+    shader('sol',null,planet.foot);
+    textures({écorce:library.bark,aiguilles:library.sprays,granit:scans.slab,fractures:scans.fracture,
+      couronnes:library.atlas,feuilles:library.leaves,herbe:library.herbs});
+    for(const child of grove.group.children)if(child.isMesh&&!child.children.length)shader('végétation',child);
+    before=320;
+    shader('lisière',treeline.mesh);
+    for(const item of habitat.group.children)shader('habitat',item);
+    before=contactHeight;
+    textures({berge:shore.uniforms.shoreWater.value});
+    for(const material of planet.shore)shader('rive',null,material);
+    before=7;
+    for(const material of planet.walking)shader('sentier',null,material);
+    if(shared.stencil){
+      shader('surface du lac',planet.resolve,planet.windResolve);
+      shader('surface en mouvement',planet.resolve,planet.waterResolve);
+    }
+    return flightPreparation(context,jobs);
+  }
+
+  function waiting(progress,goal=progress){
+    if(first&&!shared.orbitalStart)return false;
+    preparation??=prepareFlight();
+    return preparation.waiting(flightClearance(progress),goal>progress?flightClearance(goal):undefined);
+  }
+
+  function renderClouds(box){
+    trace.pass='nuages';
+    trace.clouds=true;
+    const clipped=box.z<cloudPass.width||box.w<cloudPass.height;
+    const clear=renderer.autoClear;
+    renderer.setRenderTarget(cloudPass);
+    try{
+      if(clipped){
+        // Clear the entire texture before enabling the scissor. The sky
+        // and terrain filter across its edge, including after a resize.
+        renderer.setClearColor(0,1);
+        renderer.clearColor();
+        if(!box.z||!box.w)return;
+        cloudPass.scissorTest=true;
+        renderer.setRenderTarget(cloudPass);
+        renderer.autoClear=false;
+      }
+      renderer.render(clouds,camera);
+    }finally{
+      renderer.autoClear=clear;
+      cloudPass.scissorTest=false;
+      renderer.setRenderTarget(null);
+    }
+  }
+
+  function pick(ndcX,ndcY){
+    camera.updateMatrixWorld();
+    const ray=new THREE.Vector3(ndcX,ndcY,.5).unproject(camera).sub(camera.position).normalize();
+    const eye=camera.position.clone();
+    eye.y+=radius;
+    eye.applyQuaternion(attitude);
+    eye.y-=radius;
+    return pickLocation(origin,eye,ray.applyQuaternion(attitude));
+  }
+
+  function draw(progress,{yaw=0,pitch=0,x=0,z=0,cull=true,clipWaterline=cull,elapsed=0,time=elapsed,weatherTime=0,observer='human',orbit,inspectWaves=false,inspectRipples=false,
+    thirdPerson=false,detail=false,handFocus=0,footContact=false,snowfall=0,snowTime=time,faunaTime=time,distance=0,moving=false,run=false,heading=yaw,pace,dive=0,wetsuit=false}={}) {
+    seconds.value=time;
+    const pose=route(progress,landing), {clearance}=pose;
+    trace.preparing=undefined;
+    trace.progress=progress;
+    trace.clearance=clearance;
+    trace.effects=false;
+    trace.height=undefined;
+    trace.pass='géométrie';
+    trace.mirror=false;
+    trace.clouds=false;
+    // Keep the eye in the tangent frame. Rotating the geographic sample
+    // instead of the 24 terrain buffers also keeps the limb well covered.
+    if(progress<=.11&&orbit)attitude.fromArray(orbit).normalize();
+    else attitude.identity();
+    localAxes.setFromMatrix4(rotation.makeRotationFromQuaternion(attitude));
+    uniforms.planetBasis.value.multiplyMatrices(basis,localAxes);
+    const weatherChanged=air.update(weatherTime,uniforms.planetBasis.value);
+    if(clearance>1500000)uniforms.planetMap.value=shared.planetMap??=createPlanetMap();
+    let {y,aboveGround}=pose;
+    if(!origin.home){
+      // Anchor this descent to the chosen site. Leave room for rising
+      // slopes along the final, slightly oblique part of the approach.
+      const surface=Math.max(0,elevation(0,pose.approach));
+      y=Math.max(landing+clearance+.20*pose.approach,surface+clearance);
+      aboveGround=y-surface;
+    }
+    let tilt=THREE.MathUtils.clamp(pose.pitch+pitch,-Math.PI/2,Math.PI/2);
+    // Retrace the ascent over the new landing site before gently merging
+    // into the orbital path. Keep the eye above ridges crossed on the way.
+    const walked=x!==0||z!==0;
+    const factor=walked?1-THREE.MathUtils.smoothstep(clearance,10,Math.max(800,Math.hypot(x,z)*3)):0;
+    camera.position.x=x*factor;
+    camera.position.z=pose.approach+z*factor;
+    if(factor>0) {
+      const floor=groundAt(camera.position.x,camera.position.z);
+      if(!Number.isFinite(floor))throw new RangeError('Outside the terrain chart');
+      const base=Math.max(0,floor);
+      const lift=Math.max(0,groundAt(x,z))-landing;
+      y=Math.max(base+eyeHeight,y+lift*factor);
+      aboveGround=y-base;
+    }
+    const snowy=clearance<7 && flatSnow(origin,tread.height(x,z))>.5;
+    const precipitation=snowy?Math.max(0,snowfall):0;
+    const secondsOfSnow=Math.max(0,snowTime-(snowClock??snowTime));
+    snowClock=snowTime;
+    tracks.update(x,z,secondsOfSnow*precipitation);
+    const floor=groundAt(x,z);
+    // Keep the walker's collision surface independent of screen size.
+    // Only the visible receiver moves, in world-aligned 25 cm steps.
+    const tile=uniforms.treadChart.value;
+    if(clearance<6&&floor>-.7){
+      const local=tread.move(x,z,grove.shadow.image);
+      // One coarse cell of overlap covers the MSAA footprint at the cut.
+      tile.set(local.x,local.z,local.half-.125);
+    }else tile.z=0;
+    const state=simulate({x,z,heading,elapsed,time,distance,moving,run,pace,dive,wetsuit,landed:clearance<7,
+      footContact:footContact||moving||distance>0});
+    tracks.update(x,z);
+    // Merge all solver substeps before either eye samples the atlases.
+    tracks.upload();
+    const {base,swim,wet,swimming,submersion}=state;
+    if(clearance<5)contact?.resolve(state,time);
+    shore.publish();
+    const swash=shore.uniforms.shoreChart.value.z>0;
+    // wake.active schedules animation. A settled floating-point depth
+    // field can still contribute even when its byte encoding stops changing.
+    uniforms.wakeChart.value.set(wake.centerX,wake.centerZ,clearance<contactHeight?1/wakeSpan:0);
+    splash.update(elapsed,clearance<contactHeight,size.y);
+    froth.update(clearance<contactHeight,size.y);
+    const local=1-THREE.MathUtils.smoothstep(clearance,eyeHeight,contactHeight);
+    if(local>0) {
+      const eye=base+eyeHeight+state.dive*(.55*Math.sin(state.pitch)-.21);
+      // The flight path is still several metres from the landing site.
+      // Ease the height reference with the eye instead of switching the
+      // readout to the actor's floor as soon as the blend becomes nonzero.
+      const reference=THREE.MathUtils.lerp(y-aboveGround,Math.max(0,floor),local);
+      y=THREE.MathUtils.lerp(y,Math.max(floor+.19,eye)+clearance-eyeHeight,local);
+      aboveGround=y-reference;
+    }
+    // Pivot around the chest. Sweep the boom against the same trunks and
+    // rocks as the walker and lift the eye above a rising bank.
+    avatar.mesh.visible=false;
+    if(thirdPerson&&local>0) {
+      tilt=THREE.MathUtils.clamp(tilt,-1.28,.21+.75*state.dive);
+      const dx=Math.sin(yaw),dz=Math.cos(yaw);
+      // A tracking camera can pull back smoothly to include the steps
+      // at the shoreline, while the player uses either endpoint.
+      const close=THREE.MathUtils.clamp(Number(detail),0,1);
+      const macro=THREE.MathUtils.clamp(Number(detail)-1,0,1);
+      const zoom=(wide,tight)=>THREE.MathUtils.lerp(wide,tight,close);
+      let behind=zoom(3.56-.55*swim-.28*state.dive,1.74-.84*macro)*Math.cos(tilt)*local;
+      const localTrees=obstacles.nearby?.(x,z);
+      for(let i=0;i<obstacles.length+(localTrees?.length??0);i++){
+        const obstacle=i<obstacles.length?obstacles[i]:localTrees[i-obstacles.length];
+        const ox=obstacle.x-x,oz=obstacle.z-z;
+        const along=ox*dx+oz*dz,r=obstacle.radius+.17;
+        if(along<=0||along-r>=behind)continue;
+        const lateral=ox*dz-oz*dx;
+        if(Math.abs(lateral)<r)behind=Math.min(behind,Math.max(0,along-Math.sqrt(r*r-lateral*lateral)));
+      }
+      camera.position.x+=behind*dx;
+      camera.position.z+=behind*dz;
+      const target=base+zoom(1.09+.26*swim,1.16+.25*swim-.043*macro*(1-swim))+clearance-eyeHeight;
+      const limit=groundAt(camera.position.x,camera.position.z)+.29;
+      const submergedEye=target+.18-behind*Math.tan(Math.max(-.82,tilt));
+      const surfaceEye=Math.max(.4,target-behind*Math.tan(tilt)+zoom(.64,.23));
+      const desired=Math.max(limit,THREE.MathUtils.lerp(surfaceEye,
+        Math.min(-.16,submergedEye),THREE.MathUtils.smoothstep(submersion,.025,.5)));
+      y=THREE.MathUtils.lerp(y,desired,local);
+      tilt=THREE.MathUtils.lerp(tilt,Math.atan2(target-y,Math.max(.5,behind)),local);
+      // Follow the emerging hand at a low angle. Only the guided lake
+      // exit requests this framing. No change to pose, level or optics.
+      if(handFocus>0){
+        const hand=avatar.points[0],mix=THREE.MathUtils.lerp;
+        const hx=mix(x+.39,hand.x,.68),hz=mix(z+.36,hand.z,.55);
+        const focusY=.066+.22*Math.max(0,hand.y);
+        camera.position.x=mix(camera.position.x,hx+.56*dx,handFocus);
+        camera.position.z=mix(camera.position.z,hz+.56*dz,handFocus);
+        y=mix(y,.17,handFocus);
+        tilt=mix(tilt,Math.atan2(focusY-.17,.56),handFocus);
+      }
+      avatar.mesh.visible=behind>.65;
+    }
+    if(avatar.mesh.visible)shadow.update(avatar.points,avatar.soles,wetsuit);
+    uniforms.actor.value.set(x,z,base,avatar.mesh.visible?1:0);
+    uniforms.clearance.value=clearance;
+    lake.time=time;
+    const sample=lake.sample(camera.position.x,camera.position.z);
+    const lens=y-sample.wave,angle=THREE.MathUtils.degToRad(camera.fov);
+    const split=wet&&local>0&&line.crosses(lens,tilt,angle);
+    const under=lens<0;
+    uniforms.inspectWaves.value=inspectWaves&&swimming&&!under;
+    uniforms.inspectRipples.value=inspectRipples;
+    const spray=splash.mesh.visible,foam=froth.mesh.visible,drips=avatar.mesh.visible&&runoff.mesh.geometry.drawRange.count>0;
+    renderer.info.reset();
+    // One solar projection, shared by both sides of a split waterline.
+    const focus=under||split||(wet&&clearance<contactHeight&&state.depth<18);
+    if(focus)caustics.update(renderer,camera,x,z,state.depth);
+    uniforms.focusStrength.value=focus?1-THREE.MathUtils.smoothstep(clearance,4,contactHeight):0;
+    let result;
+    if(split){
+      waterlineScissors(line.air,line.water,lens,tilt,angle,clipWaterline);
+      renderEye(Math.min(y,-.035),line.water);
+      result=renderEye(Math.max(y,.035),line.air);
+      line.composite(renderer,{...sample,y:lens,tilt,yaw:yaw+pose.yaw,fov:angle,elapsed:time});
+    }else result=renderEye(under?Math.min(y,-.001):Math.max(y,.001),null);
+    trace.height=result.clearance;
+    return {...result,under,eyeY:y,split,snowy,cover:tracks.cover,foot:tracks.last,footprints:tracks.count,hydro:state.hydro,emerge:state.emerge,
+      swash,drag:state.drag,draining:runoff.active||(!wet&&!swash&&wake.active)||avatar.acting||avatar.settling||!!hiker?.body.active,
+      triangles:renderer.info.render.triangles,calls:renderer.info.render.calls};
+
+    function renderEye(y,target){
+      const under=y<0;
+      splash.mesh.visible=spray&&!under;
+      froth.mesh.visible=foam;
+      runoff.mesh.visible=drips&&!under;
+      if((swimming||under)&&!submerged) {
+        submerged=createSubmerged(groundAt,caustics.light);
+        scene.add(submerged.group);
+      }
+      submerged?.update({...state,eyeY:y,mouth:avatar.mouth});
+      sky.visible=!under;
+      underside.visible=under;
+      avatar.mesh.material.uniforms.submergedView.value=under;
+      avatar.mesh.material.uniforms.waterPass.value=0;
+      transmission.begin();
+
+      camera.near=under?.035:Math.max(.12,clearance*.035);
+      camera.far=under?105:Math.min(4*radius,y+Math.sqrt(y*(2*radius+y))+103000.);
+      camera.updateProjectionMatrix();
+      const focal=size.y*camera.projectionMatrix.elements[5]/2;
+      uniforms.cloudPixelAngle.value=1/focal;
+      camera.position.y=y;
+      camera.rotation.set(tilt,yaw+pose.yaw,0,'YXZ');
+      // The old fixed 2 km switch changed terrain batches and the entire
+      // sky in one draw. Below the shell an inward-looking camera can
+      // already use the approach material. No need to clear or sample
+      // a known-empty cloud texture. The virtual eye has its own
+      // horizon, so never apply that shortcut to a reflection.
+      const bounds=!under&&y<cloudFloor&&clearance>=950?
+        cloudScissor(camera,cloudPass,uniforms.cloudScale):null;
+      const inward=!!bounds&&(!bounds.z||!bounds.w);
+      const coastal=y<cloudFloor&&(inward||clearance<=2000);
+      uniforms.projectedClouds.value=!coastal;
+      sky.material=(!coastal||inward)?projectedSky:localSky;
+      const watch=createObserverLod(camera,{profile:observer});
+      // Preserve the footing and contact mesh at walking height. In flight
+      // refine the inner cap earlier for long-range observation.
+      const acuity=THREE.MathUtils.lerp(1,watch.reach/1.08,THREE.MathUtils.smoothstep(clearance,12,120));
+      const lod=selectTerrain(clearance,focal*acuity);
+      const report=()=>({clearance:wet&&local>0?Math.abs(y):aboveGround,wet,swimming,under,eyeY:y,submersion,
+        surfaceSpeed:state.speed,depth:state.depth,diveBlend:state.dive,
+        buoyancy:state.buoyancy,displacedVolume:state.displacedVolume,velocity:state.velocity,
+        pitchBody:state.pitch,roll:state.roll,base,...lod,spacing:tile.z?grid.minStep:lod.spacing});
+      flakes.mesh.visible=habitat.group.visible=false;
+      if(under) {
+        trace.pass='immersion';
+        visiblePose=reflectionPose=undefined;
+        grove.group.visible=forest.mesh.visible=treeline.mesh.visible=false;
+        if(hiker)hiker.mesh.visible=false;
+        // Total internal reflection looks down into the real lake. The
+        // virtual camera and direct view share a single light projection.
+        bank.value=null;
+        const top=target?.scissorTest?target.scissor.w/target.height:1;
+        if(!clipWaterline||seesUnderwaterMirror(y,tilt,angle,top)){
+          underside.visible=froth.mesh.visible=false;
+          camera.position.y=-y;
+          camera.rotation.set(-tilt,yaw+pose.yaw,0,'YXZ');
+          planet.select(lod,false,cull,true);
+          mirror.scissorTest=false;
+          renderer.setRenderTarget(mirror);
+          renderer.setClearAlpha(0);
+          renderer.render(scene,camera);
+          renderer.setRenderTarget(null);
+          renderer.setClearAlpha(1);
+          camera.position.y=y;
+          camera.rotation.set(tilt,yaw+pose.yaw,0,'YXZ');
+          underside.visible=true;
+          froth.mesh.visible=foam;
+        }
+        planet.select(lod,false,cull,true,target);
+        renderer.setRenderTarget(target);
+        renderer.render(scene,camera);
+        return report();
+      }
+      habitat.update(clearance,camera,faunaTime);
+      flakes.update(snowTime,precipitation,focal);
+      if(hiker)hiker.update(clearance,time,camera);
+      // A displaced surface bends both the apparent silhouette and
+      // the materials inside it. Use the same wave field as the lake.
+      if(hdr&&swimming&&avatar.mesh.visible&&!split)
+        transmission.capture(renderer,camera,avatar.mesh,avatar.points,size.x,size.y,cull);
+      // A descent over a dry trail must never bind the swimmer or the
+      // caustics target. A receding sheet can remain after the actor
+      // stops, so include the live solver flags in the cached view.
+      const effects=clearance<contactHeight&&(wet||wake.active||swash||
+        uniforms.focusStrength.value>0||uniforms.traceSwimmer.value||uniforms.inspectWaves.value);
+      trace.effects=effects;
+      const key=[camera.position.x,y,camera.position.z,tilt,camera.rotation.y,clearance,cull,observer,effects,
+        target?.scissor.y??0,target?.scissor.w??size.y,
+        tracks.revision,attitude.x,attitude.y,attitude.z,attitude.w,
+        avatar.mesh.visible,avatar.mesh.visible&&(wet||runoff.drying||avatar.acting||avatar.settling)?elapsed:0,
+        hiker?.body.active?time:0,
+        avatar.mesh.visible?heading:0,wetsuit];
+      const sameView=visiblePose && key.every((v,i)=>visiblePose[i]===v);
+      // A weather tick invalidates radiance, not terrain visibility. A
+      // stationary lens must still receive a new cloud image, including
+      // after a seek or a direction change.
+      if(uniforms.projectedClouds.value){
+        const box=(!sameView||weatherChanged)?(bounds??cloudScissor(camera,cloudPass,uniforms.cloudScale)):null;
+        // A peak clips the path, not its angular footprint. Keep the
+        // same filter even on a frame reusing the previous cloud pass.
+        uniforms.cloudPixelAngle.value=uniforms.cloudScale.value*size.y/(cloudPass.height*focal);
+        if(box)renderClouds(box);
+      }
+      if(sameView){
+        trace.pass='vue fixe';
+        // The reflection target keeps its depth buffer. Update only sky
+        // samples behind the retained opaque geometry, exactly as in the
+        // last pass of a full mirror draw.
+        if(reflectionPose===visiblePose && reflectedTime!==weatherTime){
+          const clear=renderer.autoClear;
+          camera.position.y=-y;
+          camera.rotation.set(-tilt,yaw+pose.yaw,0,'YXZ');
+          renderer.setRenderTarget(mirror);
+          renderer.autoClear=false;
+          try{renderer.render(sky,camera);}
+          finally{
+            renderer.autoClear=clear;
+            camera.position.y=y;
+            camera.rotation.set(tilt,yaw+pose.yaw,0,'YXZ');
+          }
+          reflectedTime=weatherTime;
+        }
+        renderer.setRenderTarget(target);
+        renderer.render(scene,camera);
+        return report();
+      }
+      treeline.update(clearance,camera,cull);
+      // Returning to a cached shore after looking away creates a new
+      // key array. Re-associate it so the next sky tick updates the mirror.
+      if(reflectionPose && reflectedTime===weatherTime && key.every((v,i)=>reflectionPose[i]===v)){
+        reflectionPose=key;
+      }else if(clearance<950 && (!cull || planet.seesWater(lod))) {
+        // Reflect the entire viewing frame, then undo the vertical inversion
+        // when looking up the reflection. The reflected surface never samples
+        // its own render target. Cull rings too small to reach the water.
+        const faunaVisible=habitat.group.visible;
+        habitat.group.visible=flakes.mesh.visible=false;
+        grove.group.visible=forest.mesh.visible=false;
+        splash.mesh.visible=runoff.mesh.visible=froth.mesh.visible=false;
+        camera.position.y=-y;
+        camera.rotation.set(-tilt,yaw+pose.yaw,0,'YXZ');
+        const reflectionLod=selectTerrain(Math.max(14,clearance),focal);
+        // Incoming directions below the geometric horizon cannot reach
+        // the observer via this surface. Keep a filter guard at the edge.
+        const horizon=.5+.5*camera.projectionMatrix.elements[5]*Math.tan(tilt);
+        const bottom=cull?THREE.MathUtils.clamp(Math.floor(mirror.height*horizon)-3,0,mirror.height-1):0;
+        mirror.scissor.set(0,bottom,mirror.width,mirror.height-bottom);
+        mirror.scissorTest=bottom>0;
+        trace.pass='miroir';
+        trace.mirror=true;
+        planet.select(reflectionLod,true,cull,false,mirror);
+        bank.value=null;
+        renderer.setRenderTarget(mirror);
+        renderer.render(scene,camera);
+        renderer.setRenderTarget(null);
+        bank.value=mirror.texture;
+        splash.mesh.visible=spray;
+        froth.mesh.visible=foam;
+        runoff.mesh.visible=drips;
+        habitat.group.visible=faunaVisible;
+        flakes.mesh.visible=precipitation>0;
+        reflectionPose=key;
+        reflectedTime=weatherTime;
+        camera.position.y=y;
+        camera.rotation.set(tilt,yaw+pose.yaw,0,'YXZ');
+      }
+      trace.pass=clearance>1500000?'globe':clearance>=regionalFloor?'région':
+        !coastal?'relief':effects?'rive':clearance<7?'sol':'approche';
+      planet.select(lod,false,cull,false,target,effects);
+      grove.update(clearance,camera,cull,watch);
+      forest.update(clearance,camera,cull,watch);
+      visiblePose=key;
+      renderer.setRenderTarget(target);
+      renderer.render(scene,camera);
+      return report();
+    }
+  }
+
+  // Allocate diagnostic data only on explicit request by the capture tool.
+  function inspectWater(){
+    return {cx:wake.centerX,cz:wake.centerZ,size:wakeSize,span:wakeSpan,
+      heights:wake.snapshot(),ripples:rippleData.slice(),drops:dropData.slice(),sample:wake.sample,level:lake.height,points:avatar.points.map(p=>({...p})),
+      // Render a frozen reference with only the short-wave atlas masked.
+      // Keep all physical fields, the pose, the coarse wake and spray.
+      withoutDrops(render){return this.withoutRipples(render,2*band);},
+      withoutRipples(render,start=band){
+        const reference=charts.slice();
+        reference.fill(0,start);
+        surface.image.data=reference;
+        surface.needsUpdate=true;
+        invalidate();
+        try{return render();}
+        finally{
+          surface.image.data=charts;
+          surface.needsUpdate=true;
+          invalidate();
+        }
+      }};
+  }
+  // The planet owns the trees. If the requested centre is occupied,
+  // offset the walker instead of cutting a clearing in each new chart.
+  function findSpawn(){
+    const blocked=(x,z)=>({x:a,z:b,radius})=>(a-x)**2+(b-z)**2<(radius+.26)**2;
+    for(let i=0;i<3200;i++){
+      const r=.145*Math.sqrt(i),a=i*2.39996323;
+      const x=r*Math.sin(a),z=r*Math.cos(a),test=blocked(x,z);
+      if(!obstacles.some(test)&&!obstacles.nearby?.(x,z)?.some(test))return {x,z};
+    }
+    return {x:0,z:0};
+  }
+  let disposed=false;
+  async function travel(next,{signal}={}){
+    if(disposed)throw new Error('View disposed');
+    const site=await prepareSite(next,sun,signal);
+    signal?.throwIfAborted();
+    if(disposed)throw new Error('View disposed');
+    // A second destination may supersede us between assembly slices.
+    // Keep ownership of the shared renderer until this handoff finishes.
+    shared.refs++;
+    try{
+      const ready=await assemble(canvas,next,shared,site);
+      if(disposed||signal?.aborted){
+        ready.dispose();
+        signal?.throwIfAborted();
+        throw new Error('View disposed');
+      }
+      return ready;
+    }finally{release();}
+  }
+  function forgetSharedGpu(){
+    shared.planetMap?.dispose();
+    cloudDensity.dispose();
+    weather.dispose();
+    for(const texture of [...Object.values(scans),...Object.values(library)])texture.dispose();
+  }
+  function release(){
+    if(--shared.refs===0){
+      forgetSharedGpu();
+      renderer.dispose();
+    }
+  }
+  // Three creates new caches on restoration. Detach the old GL
+  // disposal listeners while their context is still lost, or a later
+  // site change tries to delete buffers owned by the previous context.
+  // Keep the CPU arrays, the forest linkage and the track history.
+  function forgetGpu(){
+    if(!context.isContextLost())return;
+    trace.preparing=preparation?.active;
+    preparation?.stop();
+    preparation=undefined;
+    tracks.uniforms.prints.value.dispose();
+    tracks.uniforms.farPrints.value.dispose();
+    treeline.mesh.geometry.dispose();
+    treeline.mesh.material.dispose();
+    treeline.shadow.dispose();
+    releaseGpu();
+    forgetSharedGpu();
+  }
+  function releaseGpu(){
+    avatar.dispose();
+    habitat.dispose();
+    flakes.dispose();
+    submerged?.dispose();
+    caustics.dispose();
+    underside.material.dispose();
+    splash.dispose();
+    froth.dispose();
+    runoff.dispose();
+    line.dispose();
+    shore.dispose();
+    surface.dispose();
+    bathymetry.dispose();
+    grove.dispose();
+    forest.dispose();
+    field.dispose();
+    relief.map.dispose();
+    rockFace.dispose();
+    minerals.dispose();
+    path.dispose();
+    light.dispose();
+    sky.geometry.dispose();
+    localSky.dispose();
+    projectedSky.dispose();
+    planet.dispose();
+    canopies.dispose();
+    transmission.dispose();
+    mirror.dispose();
+    clouds.material.dispose();
+    cloudPass.dispose();
+  }
+  const spawn=findSpawn();
+  shared.refs++;
+  // Feet follow compression. The walker tests the underlying grade
+  // so an 8 cm heel hollow is never mistaken for a cliff.
+  return {canvas,context,gpuState,waiting,draw,simulate,resize,groundAt,walkHeight:tread.height,tracks,inspectWater,obstacles,contact,pick,origin,camera,hdr,travel,spawn,dispose(){
+    if(disposed)return;
+    disposed=true;
+    preparation?.stop();
+    canvas.removeEventListener('webglcontextrestored',invalidate);
+    canvas.removeEventListener('webglcontextrestored',tracks.restore);
+    canvas.removeEventListener('webglcontextlost',forgetGpu);
+    tracks.dispose();
+    treeline.dispose();
+    releaseGpu();
+    release();
+  }};
+}

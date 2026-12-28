@@ -879,6 +879,20 @@
    ]
   },
   {
+   "id": "explorer-loses-latitude",
+   "issue": 15,
+   "why": "A view change silently moves the destination to the equator.",
+   "file": "web/examples/descent/explorer.js",
+   "find": "site=destination({...site,...next});",
+   "replace": "site=destination({...site,lat:0,...next});",
+   "tests": [
+    "test/descent-explorer.test.mjs"
+   ],
+   "fails": [
+    "one frame owns the complete player across orbit and ground routes"
+   ]
+  },
+  {
    "id": "ui-projection-flipped",
    "issue": 180,
    "why": "Anchors are placed with the screen Y axis upside down.",

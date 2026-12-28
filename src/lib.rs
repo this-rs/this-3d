@@ -7,6 +7,7 @@ pub mod fluid;
 pub mod fluid3d;
 pub mod hydraulic;
 pub mod materials;
+pub mod planet;
 pub mod porous;
 pub mod structures;
 pub mod swell;

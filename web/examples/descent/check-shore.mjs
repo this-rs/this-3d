@@ -1,0 +1,76 @@
+// Replay the last confirmed and first missing frames on ANGLE/Metal.
+// Follow the same programs to ground level so moving a handoff lower
+// without reducing the sampler pressure cannot fix the regression.
+import assert from 'node:assert/strict';
+import {inBrowser} from './harness.mjs';
+
+await inBrowser(async(page,gpu)=>{
+  console.log(gpu);
+  assert.ok(gpu.hdr&&gpu.samples>=4);
+  const rows=await page.evaluate(async()=>{
+    const {view,gl,crossing}=window.fixture;
+    view.resize(1920,1012);
+    if(gl.drawingBufferWidth!==1920||gl.drawingBufferHeight!==1012||!gl.getContextAttributes().stencil)
+      throw Error('Wrong drawing buffer or missing stencil');
+    const programs=new Map(),used=new Set(),use=gl.useProgram;
+    let active=gl.getParameter(gl.CURRENT_PROGRAM);
+    gl.useProgram=function(p){active=p;return use.apply(this,arguments);};
+    for(const method of ['drawElements','drawArrays','drawElementsInstanced','drawArraysInstanced']){
+      const draw=gl[method];
+      gl[method]=function(){
+        used.add(active);
+        return draw.apply(this,arguments);
+      };
+    }
+    // Inspect only programs submitted for a draw, after readback. A
+    // prelinked program need not have run on the reported frame.
+    const types=new Set([gl.SAMPLER_2D,gl.SAMPLER_3D,gl.SAMPLER_2D_ARRAY,gl.SAMPLER_CUBE]);
+    function inspect(program){
+      const shader=gl.getAttachedShaders(program).find(s=>gl.getShaderParameter(s,gl.SHADER_TYPE)===gl.FRAGMENT_SHADER);
+      const kind=gl.getShaderSource(shader).match(/^#define (LITTORAL|LAKE)\b/m)?.[1];
+      if(!kind)return;
+      const count=gl.getProgramParameter(program,gl.ACTIVE_UNIFORMS);
+      let samplers=0;
+      for(let i=0;i<count;i++){
+        const u=gl.getActiveUniform(program,i);
+        if(types.has(u.type))samplers+=u.size;
+      }
+      if(!programs.has(program))programs.set(program,programs.size);
+      return {kind,samplers,id:programs.get(program)};
+    }
+    const pixel=new Uint8Array(4),rows=[];
+    for(const t of [.8561,.8568,.93,1,'swim']){
+      const swim=t==='swim';
+      if(swim)view.resize(640,360);
+      const progress=swim?1:t;
+      const until=performance.now()+90000;
+      while(view.waiting(progress)){
+        if(gl.isContextLost()||performance.now()>until)throw Error('Preparation failed at '+t);
+        await new Promise(requestAnimationFrame);
+      }
+      used.clear();
+      // The #vol route enters third person before landing.
+      const look=swim?crossing(12.5).look:{...view.spawn,time:t*22,weatherTime:t*22,thirdPerson:true,footContact:t===1};
+      const {calls,triangles,swimming}=view.draw(progress,look);
+      if(swim&&!swimming)throw Error('Missing swimmer');
+      gl.readPixels(gl.drawingBufferWidth/2,gl.drawingBufferHeight/2,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);
+      if(gl.isContextLost()||gl.getError()||!pixel[3]||!calls||!triangles)throw Error('Invalid frame at '+t);
+      const {clearance,height,pass,mirror,effects}=view.gpuState();
+      const water=[...used].map(inspect).filter(Boolean);
+      rows.push({t,clearance,height,pass,mirror,effects,calls,water});
+    }
+    return rows;
+  });
+  console.table(rows.map(({water,...row})=>({...row,water:water.map(p=>p.kind+' '+p.samplers).join(', ')})));
+  assert.ok(rows[0].clearance>8&&rows[1].clearance<8);
+  assert.ok(Math.abs(rows[0].height-7.56)<.01&&Math.abs(rows[1].height-7.46)<.01);
+  assert.deepEqual(rows[1].water,rows[0].water,'Shore programs changed at the camera handoff');
+  assert.ok(rows[0].mirror&&rows[1].mirror);
+  for(const row of rows){
+    const swim=row.t==='swim';
+    assert.equal(row.effects,swim,'Unexpected contact state at '+row.t);
+    assert.ok(row.water.some(p=>p.kind==='LITTORAL'&&p.samplers>0),'Missing shoreline draw at '+row.t);
+    for(const p of row.water)
+      assert.ok(p.samplers<=(swim?14:10),p.kind+' exceeded the sampler budget at '+row.t);
+  }
+},{orbitalStart:true});

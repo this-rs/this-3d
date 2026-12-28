@@ -1,0 +1,247 @@
+// CPU traversal of the same planetary weather as weather.js. All distances
+// are metres. The caller owns the colour buffer and the terrain depth.
+import {Matrix3} from 'three';
+import {atmosphere,cloudCeiling as top,weatherField,cloudDetail} from './weather.js';
+import {radius as R,cloudFloor} from './site.js';
+
+const inner=R+cloudFloor,outer=R+top;
+const intervals=16,spacing=(top-cloudFloor)/intervals;
+const sx=.748,sy=.36,sz=-.567;
+const clamp=t=>t<0?0:t>1?1:t;
+function smooth(t){
+  t=clamp(t);
+  return t*t*(3-2*t);
+}
+
+// Average each group of eight adjacent voxels once per worker. The
+// coarser texels stay centred in the same planetary coordinate frame.
+function halfField(input,n){
+  const half=n>>1,output=new Uint8ClampedArray(half**3*4);
+  let p=0;
+  for(let z=0;z<n;z+=2)for(let y=0;y<n;y+=2)for(let x=0;x<n;x+=2){
+    for(let k=0;k<4;k++){
+      const i=4*(x+n*(y+n*z))+k,j=i+4*n*n;
+      output[p++]=(input[i]+input[i+4]+input[i+4*n]+input[i+4*n+4]+
+        input[j]+input[j+4]+input[j+4*n]+input[j+4*n+4])*.125;
+    }
+  }
+  return output;
+}
+
+// The same repeat wrapping and half-texel convention as the GPU. Share
+// the weights and the eight array addresses across all four channels.
+function field(map,x,y,z,out,size=64){
+  x=x*size-.5;y=y*size-.5;z=z*size-.5;
+  const i=Math.floor(x),j=Math.floor(y),k=Math.floor(z);
+  x-=i;y-=j;z-=k;
+  const mask=size-1;
+  const a=4*((i&mask)+size*((j&mask)+size*(k&mask)));
+  const u=(i&mask)===mask?-4*mask:4,v=(j&mask)===mask?-4*size*mask:4*size;
+  const w=(k&mask)===mask?-4*size*size*mask:4*size*size;
+  const xy=x*y,x0=x-xy,y0=y-xy,corner=1-x-y0;
+  for(let n=0;n<4;n++){
+    const p=a+n,q=p+w;
+    const lo=corner*map[p]+x0*map[p+u]+y0*map[p+v]+xy*map[p+u+v];
+    const hi=corner*map[q]+x0*map[q+u]+y0*map[q+v]+xy*map[q+u+v];
+    out[n]=(lo+z*(hi-lo))/255-.5;
+  }
+}
+function noise(map,x,y,z){
+  x=(x-Math.floor(x))*80-.5;y=(y-Math.floor(y))*80-.5;z=(z-Math.floor(z))*80-.5;
+  let i=Math.floor(x),j=Math.floor(y),k=Math.floor(z);
+  x-=i;y-=j;z-=k;
+  if(i<0)i=79;if(j<0)j=79;if(k<0)k=79;
+  const p=i+80*(j+80*k),u=i===79?-79:1,v=j===79?-6320:80,q=p+(k===79?-505600:6400);
+  const xy=x*y,x0=x-xy,y0=y-xy,corner=1-x-y0;
+  const lo=corner*map[p]+x0*map[p+u]+y0*map[p+v]+xy*map[p+u+v];
+  const hi=corner*map[q]+x0*map[q+u]+y0*map[q+v]+xy*map[q+u+v];
+  return (lo+z*(hi-lo))/255-.5;
+}
+
+// One instance per worker. setTime accepts absolute atmospheric seconds.
+// trace takes a planet-centred origin, a unit ray, terrain distance and
+// radians per pixel. out = [premultiplied sRGB bytes, transmittance].
+export function createCloudField(){
+  const weather=weatherField().image.data,cloud=cloudDetail().image.data;
+  const half=halfField(weather,64),quarter=halfField(half,32),filtered=new Float64Array(4);
+  const air=atmosphere(),basis=new Matrix3();
+  const m=air.uniforms.transport.value.elements,mix=air.uniforms.mixing.value,shear=air.uniforms.shear.value;
+  const pressure=new Float64Array(4),wind=new Float64Array(4),front=new Float64Array(4);
+  const cell=new Float64Array(4),vapour=new Float64Array(4);
+  let sunU,sunV,sunW;
+  function setTime(seconds){
+    if(!air.update(seconds,basis))return;
+    const x=m[0]*sx+m[3]*sy+m[6]*sz,y=m[1]*sx+m[4]*sy+m[7]*sz,z=m[2]*sx+m[5]*sy+m[8]*sz;
+    sunU=(.36*x-.8*y+.48*z)*690/18670;
+    sunV=(.48*x+.6*y+.64*z)*690/13710;
+    sunW=(-.8*x+.6*z)*690/16190;
+  }
+  setTime(0);
+
+  function march(ox,oy,oz,dx,dy,dz,b,impact,start,end,pixelAngle,out,grazing){
+    const sign=b<0&&impact<inner*inner&&b+start<0?-1:1;
+    const root=Math.sqrt(Math.max(0,(R+6700)**2-impact));
+    const anchor=grazing?start+2500:sign*root-b;
+    const ax=ox+dx*anchor,ay=oy+dy*anchor,az=oz+dz*anchor;
+    const inv=1/Math.sqrt(ax*ax+ay*ay+az*az);
+    const sunlight=smooth(((ax*sx+ay*sy+az*sz)*inv+.16)/.38);
+    const X=m[0]*ax+m[3]*ay+m[6]*az,Y=m[1]*ax+m[4]*ay+m[7]*az,Z=m[2]*ax+m[5]*ay+m[8]*az;
+    const vx=m[0]*dx+m[3]*dy+m[6]*dz,vy=m[1]*dx+m[4]*dy+m[7]*dz,vz=m[2]*dx+m[5]*dy+m[8]*dz;
+    const px=X*inv*R,py=Y*inv*R,pz=Z*inv*R;
+    // The pressure systems are hundreds of kilometres wide. Evaluate
+    // them at the reference shell, preserving the full 3D shape below.
+    field(weather,px/19710000+.376,py/19710000+.591,pz/19710000+.312,pressure);
+    const qx=.36*px-.80*py+.48*pz+934000*pressure[1];
+    const qy=.48*px+.60*py+.64*pz+934000*pressure[2];
+    const qz=-.80*px+.60*pz+934000*pressure[3];
+    field(weather,qx/9631000+.231,qy/4130000+.231,qz/5710000+.231,wind);
+    const bx=qx+321000*wind[3],by=qy+321000*wind[1],bz=qz+321000*wind[0];
+    // At 13,500 km one cloud ray covers at least 36 km on a 756 px
+    // screen. Filter unresolved fronts before the nonlinear humidity
+    // test, leaving the pressure, prevailing wind and shading intact.
+    const footprint=pixelAngle/Math.sqrt(Math.max(.05,Math.abs((b+anchor)*inv)));
+    const width=Math.max(0,anchor*footprint);
+    const fx=(.36*bx-.80*by+.48*bz)/2063000,fy=(.48*bx+.60*by+.64*bz)/964000,fz=(-.80*bx+.60*bz)/1731000;
+    if(width<=18000)field(weather,fx,fy,fz,front);
+    else if(width>=98000)field(quarter,fx,fy,fz,front,16);
+    else{
+      const blend=width<46000?smooth((width-18000)/28000):smooth((width-46000)/52000);
+      if(width<46000){
+        field(weather,fx,fy,fz,front);
+        field(half,fx,fy,fz,filtered,32);
+      }else{
+        field(half,fx,fy,fz,front,32);
+        field(quarter,fx,fy,fz,filtered,16);
+      }
+      for(let k=0;k<4;k++)front[k]+=(filtered[k]-front[k])*blend;
+    }
+    const convergence=1-smooth((Math.abs(wind[0]+.36*pressure[1]+.34*front[2])-.01)/.16);
+    const humidity=.420+.38*pressure[0]+.39*wind[2]+.49*front[1]+.155*convergence;
+    const warpX=43500*front[0]+22900*wind[1],warpY=43500*front[3]+22900*wind[2],warpZ=43500*front[2]+22900*wind[3];
+    const cellScale=1-smooth(width/38000),vapourScale=1-smooth(width/8400);
+    const broad=1-smooth(width/1900),fine=1-smooth(width/380);
+    const edgeScale=1-smooth(width/105);
+    const scatter=smooth(width/2100)*.15;
+    const back=clamp(dx*sx+dy*sy+dz*sz)**8;
+    const lit=.05+.95*sunlight;
+    if(cellScale>0&&!grazing){
+      const u=px+warpX,v=py+warpY,w=pz+warpZ;
+      field(weather,(.36*u-.8*v+.48*w)/337100,(.48*u+.6*v+.64*w)/175300,(-.8*u+.6*w)/236900,cell);
+    }
+    let transmission=1,r=0,g=0,blue=0;
+    // Fixed radii prevent a moving wavefront when the lens crosses a
+    // quadrature interval. Clip the support of each linear basis exactly.
+    const coarse=grazing?0:smooth((width-500)/1000);
+    let along=grazing?start:sign*Math.sqrt((sign<0?outer:inner)**2-impact)-b,carry=0;
+    for(let i=0;i<(grazing?26:intervals);i++){
+      if(along>=end&&carry<=0)break;
+      const t=i+1;
+      const h=sign<0?top-i*spacing:cloudFloor+i*spacing;
+      const next=grazing?start+t*(170+.22*t*t*t):sign*Math.sqrt((R+h+sign*spacing)**2-impact)-b;
+      const prev=along;
+      along=next;
+      if(next<=start)continue;
+      const a=Math.max(0,start-prev),c=Math.max(0,Math.min(next,end)-prev);
+      const far=(c*c-a*a)*.5/(next-prev);
+      const ds=(carry+c-a-far)*(i%2===0?1+coarse:1-coarse);
+      carry=far;
+      const height=grazing?Math.sqrt(impact+(b+prev)**2)-R:h;
+      if(height<=3194||height>=top||ds<=0)continue;
+      const x=X+vx*(prev-anchor),y=Y+vy*(prev-anchor),z=Z+vz*(prev-anchor);
+      let moisture=humidity,base=4780,depth=humidity,warp=0;
+      if(cellScale>0){
+        const scale=R/(R+height);
+        const u=x*scale+warpX,v=y*scale+warpY,w=z*scale+warpZ;
+        if(grazing)field(weather,(.36*u-.8*v+.48*w)/337100,(.48*u+.6*v+.64*w)/175300,(-.8*u+.6*w)/236900,cell);
+        moisture+=.58*cell[0]*cellScale;
+        base+=1860*cell[1]*cellScale;
+        depth=moisture+.34*cell[3]*cellScale;
+        if(vapourScale>0){
+          // A vapour lookup can only lift the base by ±655 m and
+          // change the thickness argument by ±0.245. Reject empty air.
+          const high=base+655*vapourScale+1300+4460*smooth((depth+.245*vapourScale-.30)/.57);
+          if(height<=base-655*vapourScale||height>=high)continue;
+          const strength=1+.8*cell[2];
+          field(weather,(w+16900*cell[3]+mix.x*strength)/53700,
+            (u+16900*cell[1]+mix.y*strength)/69440,(v+16900*cell[0]+mix.z*strength)/39100,vapour);
+          moisture+=.18*vapour[1]*vapourScale;
+          base+=1310*vapour[3]*vapourScale;
+          depth+=(.18*vapour[1]+.31*vapour[2])*vapourScale;
+          warp=2050*(cell[2]+.42*vapour[0]);
+        }
+      }
+      if(height<=base)continue;
+      const thickness=Math.min(top-base,1300+4460*smooth((depth-.30)/.57));
+      const f=(height-base)/thickness;
+      if(f>=1)continue;
+      const profile=smooth(f/.24)*(1-smooth((f-.33)/.67));
+      let mass=.04025,detail=.04025,edge=.04025,light=.04025;
+      if(broad>0){
+        const lift=1370*f+warp,windHeight=(height-6200)/3200;
+        const u=x+.94*lift+shear.x*windHeight,v=y-.33*lift+shear.y*windHeight,w=z+.27*lift+shear.z*windHeight;
+        const l=(.36*u-.8*v+.48*w)/18670,j=(.48*u+.6*v+.64*w)/13710,k=(-.8*u+.6*w)/16190;
+        mass+=broad*(noise(cloud,l,j,k)-.04025);
+        if(fine>0){
+          const a=(.36*j-.8*k+.48*l)*3.41,b=(.48*j+.6*k+.64*l)*4.33,c=(-.8*j+.6*l)*3.83;
+          detail+=fine*(noise(cloud,a,b,c)-.04025);
+          if(edgeScale>0){
+            const phase=.000025*lift;
+            edge+=edgeScale*(noise(cloud,(.36*c-.8*a+.48*b)*3.82+phase,
+              (.48*c+.6*a+.64*b)*3.37+phase,(-.8*c+.6*b)*4.27+phase)-.04025);
+          }
+        }
+        light+=broad*(noise(cloud,l+sunU,j+sunV,k+sunW)-.04025);
+      }
+      const bulk=moisture-.547+.53*mass+.24*(profile-.69)+.302*detail+.131*edge;
+      const density=smooth((bulk+.066+scatter)/(.212+2*scatter))*profile;
+      if(density<.001)continue;
+      const attenuation=Math.exp(-.00121*density*ds);
+      const weight=transmission*(1-attenuation);
+      const beam=1/(1+.0029*Math.max(0,moisture-.47+.67*light)*Math.max(0,.94-f)*thickness);
+      const glow=clamp(.16+.37*f+.35*detail+.41*beam+.95*(mass-light)+.30*edge-.19*density+.24*back);
+      r+=weight*(99+156*glow);
+      g+=weight*(119+135*glow);
+      blue+=weight*(148+104*glow);
+      transmission*=attenuation;
+      if(transmission<.008)break;
+    }
+    out[0]=r*lit;out[1]=g*lit;out[2]=blue*lit;out[3]=transmission;
+  }
+
+  function trace(ox,oy,oz,dx,dy,dz,maxDistance,pixelAngle,out){
+    out[0]=out[1]=out[2]=0;out[3]=1;
+    const b=ox*dx+oy*dy+oz*dz;
+    const impact=ox*ox+oy*oy+oz*oz-b*b;
+    const high=outer*outer-impact;
+    if(high<=0)return;
+    const a=Math.sqrt(high),low=inner*inner-impact;
+    let start=Math.max(0,-b-a),end=Math.min(maxDistance,-b+a);
+    if(low>0){
+      const s=Math.sqrt(low);
+      if(-b-s>=0)end=Math.min(end,-b-s);
+      else if(-b+s>0){
+        if(b<0&&impact<R*R)return;
+        start=-b+s;
+      }
+    }
+    if(end<=start)return;
+    // At low incidence the radial intervals span kilometres. Switch to
+    // a short-step march starting at the lens, blending radiance only.
+    const incidence=Math.abs(b+start)/outer;
+    if(incidence>=.48)march(ox,oy,oz,dx,dy,dz,b,impact,start,end,pixelAngle,out,false);
+    else {
+      let r=0,g=0,blue=0,transmission=0;
+      const weight=smooth((incidence-.34)/.14);
+      if(weight>0){
+        march(ox,oy,oz,dx,dy,dz,b,impact,start,end,pixelAngle,out,false);
+        r=out[0];g=out[1];blue=out[2];transmission=out[3];
+      }
+      march(ox,oy,oz,dx,dy,dz,b,impact,start,end,pixelAngle,out,true);
+      if(weight>0){
+        out[0]+=weight*(r-out[0]);out[1]+=weight*(g-out[1]);out[2]+=weight*(blue-out[2]);
+        out[3]+=weight*(transmission-out[3]);
+      }
+    }
+  }
+  return {trace,setTime};
+}

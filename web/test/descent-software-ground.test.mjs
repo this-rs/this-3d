@@ -1,0 +1,56 @@
+import {test} from 'node:test';
+import {deepEqual,equal,ok} from 'node:assert/strict';
+import {worldFrame} from '../examples/descent/world.js';
+import {groundRenderer,groundHeight} from '../examples/descent/software-ground.js';
+
+function eye(x,z,clearance,pitch,yaw=0){
+  const y=Math.max(0,worldFrame().height(x,z))+clearance;
+  return {lat:0,lon:0,x,z,y,pitch,yaw};
+}
+
+test('footing follows the same tangent chart after moving or changing hemispheres',()=>{
+  for(const frame of [worldFrame(),worldFrame(-49,-20.5),worldFrame(56,171)]){
+    for(const [x,z] of [[-.42,-6],[0,-39],[128,-640],[0,0]])
+      equal(groundHeight(frame,x,z),frame.height(x,z));
+  }
+});
+
+test('no sky holes at nadir, even after a ring shift, and sky rays use the shared weather',()=>{
+  let rays=0;
+  const render=groundRenderer({
+    setTime(t){equal(t,4);},
+    trace(x,y,z,a,b,c,range,angle,out){
+      ok(Math.abs(Math.hypot(a,b,c)-1)<1e-10);
+      ok(angle>0&&range===Infinity);
+      rays++;
+      out.set([0,0,0,1]);
+    },
+  });
+  const view={width:37,height:25,focal:48,time:4};
+  for(const h of [1600,38,1.7]){
+    view.ground=eye(-3.4,1.2,h,-Math.PI/2);
+    for(let id=0;id<4;id++){
+      const pixels=new Uint8ClampedArray(render(view,id));
+      equal(pixels.length,37*25*4);
+      for(let k=3;k<pixels.length;k+=4)equal(pixels[k],255);
+    }
+  }
+  equal(rays,0);
+  view.ground=eye(0,0,1.7,.64);
+  render(view,0);
+  ok(rays>0);
+});
+
+test('a water view animates and reproduces exactly after moving and reusing a transferred buffer',()=>{
+  const render=groundRenderer({setTime(){},trace(){throw Error('sky below water');}});
+  const view={width:49,height:33,focal:63,time:2,ground:eye(0,-50,.42,-.8)};
+  const first=new Uint8ClampedArray(render(view,3));
+  const out=render({...view,time:3},3);
+  const moving=new Uint8ClampedArray(out);
+  ok(first.some((v,i)=>Math.abs(v-moving[i])>1));
+  render(view,3,out);
+  deepEqual(moving,first);
+  render({...view,ground:eye(82,-257,112,-Math.PI/2)},3,out);
+  equal(render(view,3,out),out);
+  deepEqual(new Uint8ClampedArray(out),first);
+});

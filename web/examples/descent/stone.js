@@ -1,0 +1,264 @@
+import {biomeGLSL} from './biome.js';
+
+// Shared by the direct terrain and the reflected eye. All orientations
+// and blend weights are in world space, including across LOD handoffs.
+export const stoneGLSL=biomeGLSL+/* glsl */`
+uniform vec4 snowOrigin,snowEast,snowSouth,snowUp;
+
+// Nadir's daylight alpha carries the result of the catchment solve. Both
+// ground materials and the reflected eye read it with the same footprint
+// and edge fade as the RGB lighting, without another texture lookup.
+vec4 terrainExposure(vec2 p){
+  if(dot(axis,axis)==0.)return vec4(1.,1.,0.,0.);
+  p-=dayCenter;
+  vec2 q=vec2(dot(p,axis),dot(p,vec2(-axis.y,axis.x)));
+  vec4 light=texture2D(lightMap,q+.5);
+  light.a=1.-light.a;
+  return mix(light,vec4(1.,1.,0.,0.),smoothstep(.415,.5,max(abs(q.x),abs(q.y))));
+}
+
+// The 26 m drainage map supplies moisture and fines, not a replacement
+// colour. Retain more in the filtered hollows of the actual mineral map.
+// Both components are in [0,1] and vanish on dry ground and plant cover.
+vec2 retainedRain(float drainage,float mineralShare,float hollow){
+  return mineralShare*vec2(min(1.,drainage/.6)*(.62+.38*hollow),
+                           smoothstep(.6,.95,drainage)*hollow);
+}
+vec3 rainAlbedo(vec3 pigment,vec2 rain){
+  // Apply absorption once, in linear light. Even at saturation with
+  // fine deposits, at least 75% of each diffuse channel remains.
+  return dayLinear(pigment)*(vec3(1.-.18*rain.x)-vec3(.02,.045,.07)*rain.y);
+}
+
+// A random, continuous tangent chart at each corner of the planetary
+// simplex. Filter the measured grain in that chart before rotating its
+// slopes back. The normal and the packing always see the same point.
+vec4 powderTap(ivec3 cell,vec3 delta,mat2 dp,inout float variance){
+  vec3 d=delta-dot(delta,vec3(1./6.));
+  float w=.5-dot(d,d);
+  if(w<=0.)return vec4(0.);
+  w*=w;
+  variance+=w*w;
+  uvec3 hash=depositHash(cell);
+  vec3 shift=vec3(hash>>9u)*(1./8388608.);
+  vec2 u=((vec3(hash&511u)-255.5)*depositFrame).xz;
+  u=dot(u,u)>.00001?normalize(u):vec2(1.,0.);
+  mat2 axis=mat2(u,u.y,-u.x);
+  float scale=.405+.19*shift.z;
+  vec2 uv=scale*depositSpacing*(axis*(d*depositFrame).xz)+shift.xy;
+  mat2 footprint=scale*axis*dp;
+  vec4 sampleIce=textureGrad(pathMask,vec3(uv,1.),footprint[0],footprint[1]);
+  return w*vec4(axis*(sampleIce.rg-128./255.),sampleIce.b-.559,sampleIce.a-.801);
+}
+
+vec4 powderScan(vec2 p,mat2 dp){
+  ivec3 cell;
+  vec3 f,i,j;
+  depositLattice(p,cell,f,i,j);
+  float variance=0.;
+  vec4 grain=powderTap(cell,f,dp,variance);
+  grain+=powderTap(cell+ivec3(i),f-i,dp,variance);
+  grain+=powderTap(cell+ivec3(j),f-j,dp,variance);
+  grain+=powderTap(cell+1,f-1.,dp,variance);
+  return grain*inversesqrt(max(variance,1e-10));
+}
+
+struct Powder {
+  vec3 normal;
+  vec2 pack;
+  float roughness;
+  float crystals;
+};
+Powder snowSurface(vec2 p,vec3 face){
+  Powder coat=Powder(face,vec2(0.),.79,0.);
+  vec3 dx=dFdx(site),dy=dFdy(site);
+  float span=max(length(dx),length(dy));
+  float visible=1.-smoothstep(.22,3.,span);
+  if(visible<=0.)return coat;
+  // Follow the wind in metres using split planetary coordinates.
+  p*=R/(R+h);
+  float sag=dot(p,p)/(2.*R);
+  vec4 uv=snowOrigin+(p.x*snowEast+p.y*snowSouth-sag*snowUp)/(1.+sag/(2.*R));
+  vec2 basin=texture2D(field,uv.zw/snowBasin).ba-.5;
+  vec2 bank=texture2D(field,uv.xy+.091*basin).ba-.5;
+  vec2 driftUV=uv.zw+vec2(.093,.14)*bank;
+  vec2 drift=texture2D(field,driftUV).ba-.5;
+  // Broad banks and short wind lips have asymmetric slopes. Suppress
+  // screen-quad banding from differentiating long 8-bit ramps up close.
+  float lip=drift.x*(1.-.6*drift.x);
+  float broad=smoothstep(.008,.066,span);
+  float height=(.058+.044*broad)*bank.x+.022*bank.y+.011*lip+.003*drift.y;
+  vec3 u=cross(dy,face),v=cross(face,dx);
+  float det=dot(dx,u);
+  vec3 grad=(u*dFdx(height)+v*dFdy(height))*sign(det)/max(1e-8,abs(det));
+  vec3 wind=grad*inversesqrt(1.+24.*dot(grad,grad));
+  vec4 grain=vec4(0.);
+  float micro=1.-smoothstep(.023,.12,span);
+  if(micro>0.)grain=micro*powderScan(p,mat2(dx.xz,dy.xz));
+  vec3 grains=vec3(grain.x,0.,grain.y);
+  vec3 fine=grains-face*dot(face,grains);
+  // Shallow crystal slopes scatter the direct beam. The wider transport
+  // lobe below still follows the drift when a single grain turns away.
+  coat.normal=normalize(face+visible*(1.17*fine-wind));
+  coat.pack=vec2(.68*bank.x+.32*bank.y,.55*lip+.25*drift.y+.63*grain.z)*visible;
+  coat.roughness=clamp(.775+2.*grain.w-.18*coat.pack.y,.48,.92);
+  vec3 halfRay=normalize(sun+normalize(cameraPosition-site));
+  float alignment=max(0.,dot(normalize(face-wind+3.1*fine),halfRay));
+  coat.crystals=micro*pow(alignment,96.)*smoothstep(.006,.065,length(fine));
+  return coat;
+}
+
+// x: directional visibility, y: occlusion of the upper hemisphere,
+// z: compression. Ice Fresnel at normal incidence is about 0.018.
+vec3 snowLight(Powder coat,vec3 eye,vec3 face,vec3 vis,vec3 contact){
+  vec3 n=coat.normal;
+  float nl=dot(n,sun);
+  vec3 tint=snowAlbedo+vec3(.035,.024,.016)*coat.pack.x+vec3(.024)*coat.pack.y;
+  vec3 rho=dayLinear(tint)*mix(vec3(1.),vec3(.77,.85,.91),contact.z);
+  // Light from the sunlit snow on the opposing side of the cavity.
+  // Limit the return by the solid angle lost to the walls and the
+  // illumination of the surrounding snow, even in terrain shadow.
+  float returnLight=.16*contact.z*(1.-contact.x)*contact.y*vis.r*max(sun.y,0.);
+  vis.r*=contact.x;
+  vis.g*=contact.y;
+  vec3 lit=dayCoated(rho,n,eye,coat.roughness-.12*contact.z,vis,.52);
+  lit+=rho*rho*dayBeam*returnLight;
+  // Redistribute a fraction of the beam using the broader surrounding
+  // face. Short wavelengths survive more successive scattering events.
+  float scattered=max(0.,(dot(face,sun)+.12)/1.33);
+  float diff=scattered-max(nl,0.);
+  lit+=rho*dayBeam*vis.r*vec3(.17,.21,.26)*diff;
+  // Low-angle forward scattering along a clear sun path.
+  float forward=pow(max(0.,dot(-eye,sun)),5.);
+  lit+=dayBeam*vis.r*max(0.,nl)*(.13*forward+.72*coat.crystals);
+  return max(lit,vec3(0.));
+}
+
+vec3 stone(vec3 n,vec2 p,vec3 eye,vec3 contact,float shade) {
+  // Invert the quadratic chart of reliefDistance. Divide the chart
+  // slopes by its local stretch to recover derivatives per metre.
+  vec2 metre=p*facetScale;
+  vec2 edge=max(abs(metre)-.25,vec2(0.));
+  vec2 stretch=sqrt(1.+64.*edge);
+  vec2 uv=sign(metre)*(min(abs(metre),vec2(.25))+2.*edge/(1.+stretch));
+  vec4 surface=texture2D(facet,uv+.5);
+  float support=(1.-smoothstep(.41,.5,max(abs(uv.x),abs(uv.y))))*smoothstep(70.,215.,length(p));
+  vec3 local=(surface.rgb-128./255.)*2.;
+  local.xz/=stretch;
+  local*=inversesqrt(max(.01,dot(local,local)));
+  n=normalize(mix(n,local,.74*support));
+  float ravine=(surface.a-.5)*support;
+
+  // Deform three projections in metres, before projecting onto each
+  // face. Cliff and scree retain their scale even on vertical walls.
+  vec3 up=normalize(site+vec3(0.,R,0.));
+  vec3 geographic=planetBasis*up;
+  vec4 mass=biomeFold(geographic,h);
+  float highland=smoothstep(28.,144.,h);
+  vec3 q=vec3(p.x,h,p.y)+vec3(28.,15.,-21.)*(mass.bab-.5);
+  // Use two independent fold channels for the scree. A single shared
+  // displacement would preserve an entire diagonal of repeating marks.
+  q.z+=highland*16.*(mass.a-.5);
+  vec3 weights=n*n;
+  weights*=weights;
+  weights/=dot(weights,vec3(1.));
+  // The headwalls contain much larger intact faces than the scree.
+  // Widen the top projection enough to resolve gullies at a grazing angle.
+  vec4 x=texture2D(rockFace,vec2(q.z+.24*q.y,q.y-.19*q.z)/vec2(858.,1103.));
+  vec4 y=texture2D(rockFace,vec2(q.x-.4*q.z,q.z+.4*q.x)/257.);
+  vec4 z=texture2D(rockFace,vec2(q.x-.33*q.y,q.y+.12*q.x)/vec2(923.,1259.));
+  vec2 grain=weights.x*x.ba+weights.y*y.ba+weights.z*z.ba;
+  // Convert the filtered slopes back into terrain tangent perturbations.
+  // Removing the normal component avoids tilting the mean cliff face.
+  const vec2 neutral=vec2(128./255.);
+  vec2 dx=x.rg-neutral,dy=y.rg-neutral,dz=z.rg-neutral;
+  vec3 bump=vec3(0.,dx.g+.31*dx.r,dx.r-.15*dx.g)*weights.x
+           +vec3(dy.r+.4*dy.g,0.,dy.g-.4*dy.r)*weights.y
+           +vec3(dz.r+.088*dz.g,dz.g-.45*dz.r,0.)*weights.z;
+  // Clearings follow the large fold, and scrub follows the clearings.
+  // Perturb these unrelated periods independently of the rock chart.
+  // Follow the folds all the way to the waterline. Fading the offsets
+  // with elevation would reinstate exact tile periods on the flats.
+  vec4 cover=texture2D(field,(p+vec2(57.,31.)*(mass.ba-.5))/211.);
+  vec4 scrub=texture2D(field,(p+vec2(6.7,5.3)*(cover.ba-.5))/43.);
+  // Two oblique cuts through the tilted strata. The second projection
+  // breaks up long streaks along the first one's projection axis. Keep
+  // the scale in world metres and let the mip chain filter the scree.
+  vec3 seam=q+vec3(3.1,-1.7,2.4)*(cover.bab-.5);
+  vec4 bed=texture2D(rockFace,vec2(seam.x+.46*seam.z,seam.y+.13*seam.x-.31*seam.z)/vec2(193.,123.));
+  vec4 chip=texture2D(rockFace,vec2(seam.z-.33*seam.x,seam.y+.38*seam.x+.27*seam.z)/vec2(111.,87.));
+  float across=smoothstep(.04,.78,abs(n.x-.33*n.z));
+  vec2 cleft=mix(bed.ba,chip.ba,across);
+  vec2 a=bed.rg-neutral,b=chip.rg-neutral;
+  vec3 fracture=mix(vec3(a.x+.13*a.y,a.y,.46*a.x-.31*a.y),
+                    vec3(.38*b.y-.33*b.x,b.y,b.x+.27*b.y),across);
+  float exposure=smoothstep(3.,27.,h);
+  grain+=exposure*(cleft-vec2(.52,.61))*vec2(.61,.53);
+  float cliff=1.-smoothstep(.51,.87,n.y+.29*(grain.x-.5)+.19*(mass.b-.5));
+  float broken=sat(1.75*(.59-grain.y)-.42*ravine);
+  bump.xz+=.36*(scrub.rg-.5);
+  bump+=fracture*(.53+.67*cliff)*exposure;
+  vec3 face=n;
+  n=normalize(n+(bump-n*dot(n,bump))*(.97+.85*cliff+highland*.83));
+
+  // Broken and shaded pockets hold soil below the timberline. Short
+  // grass gives way to the ground colour of unresolved conifer stands.
+  vec4 light=terrainExposure(p);
+  vec3 vis=light.rgb;
+  float wet=.46*cover.b+.31*mass.a+.23*scrub.b-.36*ravine;
+  float woodland=treeCover(h,wet,mass.b);
+  vec3 heath=mix(vec3(.098,.141,.073),vec3(.383,.397,.203),sat(.61*cover.a+.68*scrub.b-.14));
+  vec3 pine=mix(vec3(.047,.094,.069),vec3(.208,.244,.134),sat(1.66*scrub.a-.31));
+  vec3 base=mix(heath,pine,woodland)*(.45+.63*scrub.b+.55*grain.x);
+  float mineral=sat(.49+1.46*(grain.x-.5)+.38*(mass.b-.5)+highland*(.46*(mass.a-.5)-.38*broken));
+  vec3 rock=mix(vec3(.131,.143,.162),vec3(.598,.55,.488),mineral);
+  // Warm iron-rich seams are revealed by a fractured face, while damp
+  // weathering under the overhangs retains a colder, darker tone.
+  rock+=vec3(.075,.014,-.036)*highland*(mass.a-grain.y+.26);
+  float talus=smoothstep(.54,.77,grain.x+.5*(cover.a-.5)-.28*ravine)*smoothstep(4.,59.,h);
+  float bank=1.-smoothstep(.38,3.8,h+2.6*(grain.x-.5));
+  float bare=max(cliff,bareCover(h,wet));
+  // Fine, water-darkened sediment accumulates beneath the loose scree.
+  // A continuous mineral band here would read as a bright single line
+  // when the entire beach fits into one pixel of the reflected view.
+  vec3 sediment=vec3(.208,.19,.156)*(.71+.55*grain.x);
+  float stoneShare=max(bare,.82*talus);
+  base=mix(base,rock,stoneShare);
+  // Loose boulders and wet gravel collect beneath the lower spurs.
+  float shingle=(1.-smoothstep(8.,39.,h))*smoothstep(.12,.42,broken+1.6*(.96-face.y));
+  base=mix(base,rock*vec3(.64,.67,.67),.77*shingle);
+  // Moss in the spray zone stays damp beyond the water's edge. Match
+  // the reflectance of shaded roots before transitioning to dry heath.
+  float damp=1.-smoothstep(.45,17.,h+4.*(scrub.b-.5));
+  base*=mix(vec3(1.),vec3(.57,.63,.61),damp);
+  base=mix(base,sediment,bank*(.77-.26*cliff));
+  // Leave shoreline wetting to the bank and spray model. Only exposed
+  // rock receives the rain film, and steep faces shed the fines.
+  float exposedStone=mix(stoneShare,1.,.77*shingle)*(1.-bank)*(1.-damp);
+  vec2 rain=retainedRain(light.a,exposedStone,broken);
+  rain.y*=1.-cliff;
+
+  // The rock normal map describes exposed stone, not snow depth. Let
+  // ridges protrude only on steep faces and carry powder over the flats.
+  float span=fwidth(h);
+  Powder powder=Powder(face,vec2(0.),.79,0.);
+  if(h+.5*span>300.||dot(geographic,snowAxis)>.62)powder=snowSurface(p,face);
+  vec2 pack=powder.pack;
+  // The compressed boot rim changes the light, not the snowline.
+  vec3 catchment=normalize(mix(normalize(vSlope),local,.74*support));
+  float pitch=dot(catchment,up);
+  float exposed=(1.-smoothstep(.55,.93,pitch))*smoothstep(.42,.76,grain.x+.16*cleft.x);
+  float shelter=.38*(mass.a-.5)+.28*(cover.b-.5)-.55*ravine+.21*pack.x;
+  float snow=snowCover(geographic,planetBasis*catchment,planetBasis*sun,h,span,
+                       pitch,shelter,.5+pack.x+.34*pack.y);
+  snow*=1.-exposed*(.64-.37*broken);
+  base*=.74+.26*smoothstep(0.,1.15,h);
+  float roughness=.84-.17*rain.x,film=.1+.25*cliff+.33*rain.x;
+  float fissure=broken*(1.+.5*highland)*(1.-snow);
+  vis.r*=1.-.54*fissure;
+  vis.g*=1.-.42*fissure;
+  vec3 ground=dayCoated(rainAlbedo(base,rain),n,eye,roughness,vis,film)*shade;
+  if(snow>0.)ground=mix(ground,snowLight(powder,eye,face,vis,contact),snow);
+  return ground;
+}
+`;

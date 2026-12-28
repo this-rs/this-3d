@@ -297,10 +297,10 @@ function assemble(source,assets,{high,instanceLod},measure=false){
     visual.updateMatrixWorld(true);
     return sample;
   };
-  const updateInstanceLod=(width,height)=>{
+  const updateInstanceLod=(width,height,observer)=>{
     require(!disposed,'scene','disposed');
     require(Number.isFinite(width)&&width>0&&Number.isFinite(height)&&height>0,'instanceLod','expected positive drawing buffer dimensions');
-    return batches.length>0&&updateLevels(batches,camera,width,height,shade?.[0].shadow);
+    return batches.length>0&&updateLevels(batches,camera,width,height,shade?.[0].shadow,observer);
   };
   return {scene,camera,target,objects,environment,syncCommittedBox,updateInstanceLod,...(effects?{effects}:{}),
     ...(measure?{measure:()=>assembledResources(scene,[...materials.values(),fallback],textures.values(),geometries)}:{}),

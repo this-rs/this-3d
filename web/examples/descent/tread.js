@@ -1,0 +1,220 @@
+import * as T from 'three';
+import {smooth} from '../../presentation/planet-rings.js';
+import {noise} from './site.js';
+
+// Coordinates for the three rings are integers on a common 1/32 m lattice.
+const unit=1/32,half=6,rim=half/unit,width=2*rim+1,skirt=.12;
+const key=(x,z)=>(z+rim)*width+x+rim;
+let layout;
+// Group triangles once in 75 cm tiles. Folded seams and skirt triangles
+// can extend beyond the nominal cell, so retain every referenced vertex
+// when measuring its bounds. No tile owns a second copy of the vertices.
+function partition(xs,zs,border,indices){
+  const top=i=>i<xs.length?i:border[i-xs.length];
+  const tiles=new Map();
+  for(let i=0;i<indices.length;i+=3){
+    const a=top(indices[i]),b=top(indices[i+1]),c=top(indices[i+2]);
+    const x=Math.floor(Math.min(xs[a],xs[b],xs[c])/24);
+    const z=Math.floor(Math.min(zs[a],zs[b],zs[c])/24);
+    const key=x+32*z;
+    let tile=tiles.get(key);
+    if(!tile)tiles.set(key,tile=[]);
+    tile.push(indices[i],indices[i+1],indices[i+2]);
+  }
+  return Array.from(tiles.values(),tile=>{
+    const samples=Uint16Array.from(new Set(tile));
+    let left=rim,right=-rim,near=rim,far=-rim;
+    for(const i of samples){
+      const x=xs[top(i)],z=zs[top(i)];
+      left=Math.min(left,x);right=Math.max(right,x);
+      near=Math.min(near,z);far=Math.max(far,z);
+    }
+    return {indices:Uint16Array.from(tile),samples,left:left*unit,right:right*unit,near:near*unit,far:far*unit};
+  });
+}
+
+function topology(){
+  const lookup=new Int32Array(width*width).fill(-1);
+  const xs=[],zs=[],indices=[],border=[];
+  function vertex(x,z){
+    const address=key(x,z);
+    if(lookup[address]<0){
+      lookup[address]=xs.length;
+      xs.push(x);
+      zs.push(z);
+    }
+    return lookup[address];
+  }
+  for(const step of [1,2,4]){
+    const radius=48*step;
+    // Fold odd points on each outgoing edge onto the next coarser
+    // lattice. Both sides of the seam then use the same vertex indices.
+    function at(x,z){
+      if(radius<rim){
+        if(Math.abs(x)===radius)z-=z&step;
+        if(Math.abs(z)===radius)x-=x&step;
+      }
+      return vertex(x,z);
+    }
+    for(let z=-radius;z<radius;z+=step)for(let x=-radius;x<radius;x+=step){
+      if(step>1&&x>=-radius/2&&x<radius/2&&z>=-radius/2&&z<radius/2)continue;
+      const a=at(x,z),b=at(x+step,z),c=at(x,z+step),d=at(x+step,z+step);
+      if(a!==c&&c!==d&&a!==d)indices.push(a,c,d);
+      if(a!==b&&b!==d&&a!==d)indices.push(a,d,b);
+    }
+  }
+  for(let i=-rim;i<rim;i+=4)border.push(vertex(i,-rim));
+  for(let i=-rim;i<rim;i+=4)border.push(vertex(rim,i));
+  for(let i=rim;i>-rim;i-=4)border.push(vertex(i,rim));
+  for(let i=rim;i>-rim;i-=4)border.push(vertex(-rim,i));
+  const count=xs.length;
+  for(let i=0;i<border.length;i++){
+    const j=(i+1)%border.length;
+    // The viewer is inside the patch. Face the skirt inward so that a
+    // downhill step at the outer edge cannot expose a crack to the sky.
+    indices.push(border[j],border[i],count+i,count+j,border[j],count+i);
+  }
+
+  // Cache finite-difference neighbours. At a collapsed vertex or the
+  // outside edge use a one-sided difference rather than sampling again.
+  const adjacent=new Uint16Array(4*count),fade=new Float32Array(count);
+  for(let i=0;i<count;i++){
+    const x=xs[i],z=zs[i],r=Math.max(Math.abs(x),Math.abs(z));
+    const s=r<48?1:r<96?2:4;
+    const at=(a,b)=>Math.max(Math.abs(a),Math.abs(b))>rim||lookup[key(a,b)]<0?i:lookup[key(a,b)];
+    adjacent[4*i]=at(x-s,z);
+    adjacent[4*i+1]=at(x+s,z);
+    adjacent[4*i+2]=at(x,z-s);
+    adjacent[4*i+3]=at(x,z+s);
+    fade[i]=smooth((half-r*unit)/2);
+  }
+  return {count,lookup,adjacent,fade,tiles:partition(xs,zs,border,indices),xs:Int16Array.from(xs),zs:Int16Array.from(zs),
+    border:Uint16Array.from(border),indices:Uint16Array.from(indices)};
+}
+
+export function createTread(rootHeight,seed=0){
+  const a=12.91+(Math.imul(seed,0x597ca985)>>>0)/16777216;
+  const b=-7.63+(Math.imul(seed,0x8db3d749)>>>0)/16777216;
+  function relief(x,z,y){
+    const r2=x*x+z*z;
+    if(r2<=2.25||y<=-.22)return 0;
+    // Rotate and warp successive scales in fixed world space. Keep the
+    // landing footprint and deeper lake bed unchanged.
+    const roll=noise(1.71*x-.83*z+a,.83*x+1.71*z+b);
+    const clod=noise(3.43*z+2.86*x+b+.39*roll,3.43*x-2.86*z-a);
+    const grit=noise(5.43*x-6.97*z-b,6.97*x+5.43*z+a+.38*clod);
+    return (.014*roll+.008*clod+.003*grit)*smooth((r2-2.25)/6.75)*smooth((y+.22)/.15);
+  }
+  function height(x,z){
+    const y=rootHeight(x,z);
+    return y+relief(x,z,y);
+  }
+
+  const {count,lookup,adjacent,fade,xs,zs,border,indices,tiles}=layout??=topology();
+  const geometry=new T.BufferGeometry();
+  const data=new Float32Array(8*(count+border.length));
+  const buffer=new T.InterleavedBuffer(data,8).setUsage(T.DynamicDrawUsage);
+  // groundVertex always selects the fine endpoint at this level.
+  for(const [name,n,offset] of [['position',3,0],['elevation',1,3],['slopeLevel',4,4],
+    ['parent',4,0],['parentSlope',3,4]]){
+    geometry.setAttribute(name,new T.InterleavedBufferAttribute(buffer,n,offset));
+  }
+  const stream=new T.BufferAttribute(indices.slice(),1).setUsage(T.DynamicDrawUsage);
+  geometry.setIndex(stream);
+  geometry.setDrawRange(0,indices.length);
+  const boxes=tiles.map(()=>new T.Box3());
+  const visible=new Uint8Array(tiles.length).fill(1);
+  geometry.boundingSphere=new T.Sphere();
+  geometry.boundingBox=new T.Box3();
+  let current=new Float64Array(2*count),prior=new Float64Array(2*count);
+  // Transfer the existing 24 texel/m shadow to the moving mesh. The
+  // littoral material already uses all 16 fragment texture slots.
+  const shadow=new T.BufferAttribute(new Uint8Array(count+border.length).fill(255),1,true);
+  geometry.setAttribute('groveLight',shadow);
+  let center;
+  function lightAt(image,x,z){
+    const u=(x+32)*24-.5,v=(z+48)*24-.5;
+    const {width,height,data}=image;
+    if(u<0||v<0||u>=width-1||v>=height-1)return 255;
+    const i=Math.floor(u),j=Math.floor(v),k=i+j*width;
+    const a=u-i,b=v-j;
+    return Math.round((1-b)*((1-a)*data[k]+a*data[k+1])+b*((1-a)*data[k+width]+a*data[k+width+1]));
+  }
+  function select(frustum){
+    if(!center)return;
+    let changed=false,all=true;
+    for(let i=0;i<tiles.length;i++){
+      const show=!frustum||frustum.intersectsBox(boxes[i])?1:0;
+      if(show!==visible[i])changed=true;
+      if(!show)all=false;
+      visible[i]=show;
+    }
+    if(!changed)return;
+    let n=0;
+    if(all){
+      stream.array.set(indices);
+      n=indices.length;
+    }else for(let i=0;i<tiles.length;i++)if(visible[i]){
+      stream.array.set(tiles[i].indices,n);
+      n+=tiles[i].indices.length;
+    }
+    geometry.setDrawRange(0,n);
+    if(n){
+      stream.clearUpdateRanges();
+      stream.addUpdateRange(0,n);
+      stream.needsUpdate=true;
+    }
+  }
+  function move(x,z,shade){
+    const cx=Math.round(4*x)/4||0,cz=Math.round(4*z)/4||0;
+    if(center&&cx===center.x&&cz===center.z)return center;
+    const dx=center?(cx-center.x)/unit:width,dz=center?(cz-center.z)/unit:width;
+    const swap=prior;prior=current;current=swap;
+    let low=Infinity,high=-Infinity;
+    for(let i=0;i<count;i++){
+      const u=xs[i],v=zs[i],px=cx+u*unit,pz=cz+v*unit;
+      // Reuse both elevations at every overlapping world sample, even
+      // between different rings. Only new strips need terrain probes.
+      const j=Math.max(Math.abs(u+dx),Math.abs(v+dz))<=rim?lookup[key(u+dx,v+dz)]:-1;
+      const base=current[2*i]=j>=0?prior[2*j]:rootHeight(px,pz);
+      const detail=current[2*i+1]=j>=0?prior[2*j+1]:relief(px,pz,base);
+      const k=8*i,y=base+detail*fade[i];
+      if(shade)shadow.array[i]=lightAt(shade,px,pz);
+      data[k]=px;data[k+1]=y;data[k+2]=pz;data[k+3]=y;data[k+7]=99;
+      low=Math.min(low,data[k+1]);
+      high=Math.max(high,data[k+1]);
+    }
+    for(let i=0;i<count;i++){
+      const l=8*adjacent[4*i],r=8*adjacent[4*i+1],t=8*adjacent[4*i+2],b=8*adjacent[4*i+3];
+      const nx=(data[l+1]-data[r+1])/(data[r]-data[l]);
+      const nz=(data[t+1]-data[b+1])/(data[b+2]-data[t+2]);
+      const s=1/Math.sqrt(1+nx*nx+nz*nz);
+      data[8*i+4]=nx*s;data[8*i+5]=s;data[8*i+6]=nz*s;
+    }
+    for(let i=0;i<border.length;i++){
+      const k=(i+count)*8;
+      shadow.array[i+count]=shadow.array[border[i]];
+      data.copyWithin(k,border[i]*8,border[i]*8+8);
+      data[k+1]=data[k+3]=data[k+1]-skirt;
+      low=Math.min(low,data[k+1]);
+    }
+    geometry.boundingBox.min.set(cx-half,low,cz-half);
+    geometry.boundingBox.max.set(cx+half,high,cz+half);
+    geometry.boundingBox.getBoundingSphere(geometry.boundingSphere);
+    for(let i=0;i<tiles.length;i++){
+      const {left,right,near,far,samples}=tiles[i];
+      let ymin=Infinity,ymax=-Infinity;
+      for(let j=0;j<samples.length;j++){
+        const y=data[8*samples[j]+1];
+        ymin=Math.min(ymin,y);ymax=Math.max(ymax,y);
+      }
+      boxes[i].min.set(Math.fround(cx+left),ymin-.1,Math.fround(cz+near));
+      boxes[i].max.set(Math.fround(cx+right),ymax+.02,Math.fround(cz+far));
+    }
+    if(shade)shadow.needsUpdate=true;
+    buffer.needsUpdate=true;
+    center={x:cx,z:cz,half};
+    return center;
+  }
+  return {geometry,height,move,select};
+}

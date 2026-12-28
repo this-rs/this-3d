@@ -1,0 +1,1222 @@
+# Nadir
+
+Nadir lets you choose a landing site on a fictional planet, descend from
+orbit and explore on foot or by swimming. The default 22-second flight
+starts 13,500 km above the ground and ends at eye level, 1.70 m above
+a lakeside trail. The planet has a radius of 6,371 km. The camera
+animation compresses travel time.
+
+Terrain geometry, trees, clouds and waves are generated locally. Snow, the trail
+and boulders combine procedural materials with three [CC0 surface scans](materials/README.md).
+The asynchronous `createDescent(canvas, origin)` decodes the seven local
+JPEG maps before drawing. The optional origin comes from
+`worldFrame(latitude, longitude)` in `world.js`. The standalone build
+embeds the maps, player and workers.
+
+With the web dependencies installed, serve the web directory and visit
+`examples/descent/`. The standalone file also works without a web server.
+Enable JavaScript. Build the file from the repository root.
+
+```sh
+node web/examples/descent/offline.mjs nadir.html
+```
+
+Press **M** to hide or restore the controls in either renderer.
+The full scene uses WebGL 2. Open `#monde`, drag the globe and use the
+wheel, the slider or a two-finger pinch to descend at the reticle.
+**Traverser** starts near the cloud tops at the selected coordinates.
+A context loss pauses the player, including during creation and terrain
+loading. After four seconds the player offers a manual retry and continues
+listening for automatic restoration. The scene keeps its CPU arrays, tracks
+and simulation state. A site cannot override a disabled graphics driver.
+On orbital starts the initial draw uses the globe. Drivers with parallel
+shader compilation prepare additional terrain variants one at a time.
+
+To embed a complete player, build the standalone page above and provide
+a container with a width and height. See [the explorer API](../../../docs/explorer.md).
+
+```js
+import {createExplorer} from '@this-rs/3d/explorer';
+const world = createExplorer(document.querySelector('#planet'), {url: './nadir.html'});
+world.navigate({view: 'ground', lat: 0, lon: 0});
+```
+
+### Local GPU and frame pacing
+
+Build a self-contained player for the viewer's own browser.
+
+```sh
+bash wasm/build.sh --planet
+node web/examples/descent/offline.mjs nadir-gpu.html --gpu-only --wasm
+```
+
+Open the file directly or serve it as static HTML. The GPU-only build
+excludes the network relay, recording and Canvas player. Its offline
+policy blocks all connection requests. The source player also requests
+a local accelerated context. The browser selects the adapter.
+The first request matches 14e6ca4e, with high performance, an opaque
+canvas, antialiasing and stencil. A known GPU can start on this call.
+If the driver name is hidden, the player discards the unverified
+context and tries `failIfMajorPerformanceCaveat` on a fresh canvas
+before attaching input handlers. The browser ignores new attributes on
+a canvas with a context. If the original request returned null, the
+player tries strict high performance and default profiles, then the
+original quality with default and integrated GPU preferences. Only
+strict requests may accept a masked renderer. All GPU-only paths reject software
+drivers and missing HDR, stencil or 4× MSAA. The brand tooltip and
+`canvas.dataset.gpuProfile` indicate the selected path. Driver names
+can be hidden or incomplete. No resolution scaling is applied during
+motion. The existing 1920 × 1080 landscape or portrait limit
+applies throughout.
+
+The interactive player and the GPU tour use `orbitalStart: true`, including
+deep links to a flight. Call `view.waiting(progress)` on animation ticks
+before drawing. The player leaves the previous view visible when a seek
+overtakes preparation. The initial viewport is used directly. A cold
+`#vol` no longer draws a throwaway landing at 96 × 54. The synchronous
+capture API still warms its landing unless explicitly asked to stage it.
+
+The queue issues at most one texture or program job per tick. The usual
+lead time is three octaves in altitude. Wheel and pinch gestures also
+provide a destination to `view.waiting(next, goal)`. The camera advances
+only to a prepared position. Time spent waiting for a GPU job does not
+accumulate as camera motion. A large gesture advances at most 0.008 of
+the route per frame plus the final half-slider-step tolerance. A nonblocking WebGL fence and, when
+available, the parallel link completion flag retire the current job.
+Terrain above 155 km omits the material branch whose weight is zero.
+The upper sky samples the integrated cloud target. Near the ground the
+local sky and its reflection retain the full volume integration.
+
+On the default descent, the camera can already see below the entire
+cloud shell before reaching 2 km. The approach keeps the same sky
+and terrain programs across that altitude. The lake, ridge and
+near-ground optimizations start separately. Terrain blocks keep their
+index order when the renderer combines adjacent draws.
+
+The final camera blend starts at a reference clearance of 8 m. The
+height readout follows the ground under the approach and blends into
+the walking reference with the camera. The blend alone never enables
+the water contact shader. The wind-driven surface and the walker's
+shadow stay active on dry land. A wet actor, wake or active shoreline
+selects the coupled surface, including when the camera is stationary.
+The grains, colour scan and normal scan share one texture array with
+independent 1024 × 1024 layers, mipmaps and anisotropic filtering.
+
+Live GPU playback waits for the first confirmation before profiling
+and keeps at most two unfinished scene draws. The loss report includes
+the driver when available, the requested position, the active preparation
+and the last observed completion. A phase such as **Vol** describes
+a submitted view. It cannot identify a faulting driver command.
+
+Open `compare-context.html` on its own to isolate browser startup.
+It makes a default request before any player code, then compares the
+14e6ca4e and 4951323f first requests on separate canvases. No scene
+is loaded. A successful context alone does not establish hardware
+acceleration, usable frame time or even a complete framebuffer.
+
+Start at `#monde` for interactive exploration. **P** starts a fresh
+`#mesure` run. Keep the tab visible at a fixed size. Five seconds of
+rotation precede the normal 22-second crossing with walking, swimming
+and diving. The simulation may advance more slowly during long stalls.
+Measurements always use elapsed time. Each phase counts completed
+WebGL draws from its first submission through its final fence, including
+the outstanding queue. P95 and maximum show observed gaps in ms.
+The maximum includes the wait for the first confirmation. The live
+counter instead uses a rolling second. Fences are polled with a zero
+timeout. They confirm GPU execution, not physical display scan-out.
+Results stay on the device. Run the following to exercise the two
+refusal paths or to benchmark a hardware-equipped machine.
+
+```sh
+node web/examples/descent/check-device.mjs
+node web/examples/descent/check-device.mjs --gpu
+node web/examples/descent/check-context.mjs
+node web/examples/descent/check-context.mjs --gpu
+node web/examples/descent/check-flight.mjs
+node web/examples/descent/check-flight.mjs --gpu
+node web/examples/descent/check-shore.mjs
+node web/examples/descent/check-shore.mjs --gpu
+```
+
+The flight test records actual program links and immutable texture
+allocations at 1067 × 1252 from cold orbit to the lake, including
+abrupt seeks. It also checks the active programs, sampler counts and
+index uploads across the 2 km handoff in both directions. Open
+`#vol=0,0,0.5485` and zoom to 54.92% to repeat the descent manually.
+The shore test follows the third-person route at 1920 × 1012 from
+`#vol=0,0,0.8561` through 85.68% to landing. It checks the programs
+actually drawn, then verifies that swimming enables contact at 640 × 360.
+Only the tests read pixels to force completion.
+The context test uses the browser's loss extension before Three starts,
+during loading, and after rotating the globe. It checks full-size draws,
+coordinates, the delayed restore and zoom on the original canvas.
+Without `--gpu` it exercises local WebGL on SwiftShader. The GPU-only
+player still rejects software devices.
+
+For a hosted preview that injects a browser check, keep the offline copy
+separate. Package it before building the hosted page. Replace the example
+origin with the exact HTTPS origin serving both files.
+
+```sh
+zip -j nadir-gpu.zip nadir-gpu.html
+node web/examples/descent/offline.mjs nadir-gpu.html --gpu-only --wasm --preview-origin=https://preview.example.org
+```
+
+Serve the ZIP alongside the page as `application/zip`. Only the hosted
+page allows connections to the configured origin's
+`/cdn-cgi/challenge-platform/` path. The player itself opens no connection.
+If all creation requests fail, the player tests WebGL 2 on a separate
+2 × 2 canvas with the browser defaults. This context is discarded
+immediately. A WebGPU adapter check, where available, is diagnostic
+only. A Chromium creation error containing `GL_RENDERER = Disabled`
+does not identify the cause. The copy button keeps the report local.
+
+### Optional compatibility preview with WebGL relay
+
+Compile the Rust planet module from the repository root with the
+`wasm32-unknown-unknown` target installed. The build embeds its bytes in
+the standalone page and workers. Passing `--wasm` checks that the binary
+exists before packaging. The preview server reads the same binary at
+startup, so restart it after recompiling.
+
+```sh
+bash wasm/build.sh --planet
+node web/examples/descent/offline.mjs nadir-webgl.html --webgl --wasm
+node web/examples/descent/serve-webgl.mjs
+```
+
+Open `http://127.0.0.1:3000/nadir-webgl.html#monde`. The Rust module
+in `src/planet.rs` computes regional heights, global elevations and
+geographic projections into local height fields. All levels share the
+same double-precision coordinates. The loader checks ABI version 1 and
+uses the JavaScript implementation if WebAssembly is unavailable. The
+canvas attribute `data-terrain` reports `rust-wasm` or `js`. Shaders,
+materials and lighting still use WebGL 2.
+
+Local WebGL takes priority. If it cannot start, the HTTP build with
+`--webgl` sends input to `/nadir-frame` on its own origin. Each viewer
+has an isolated offscreen Chromium page running `flight.js`. The server
+uses SwiftShader by default. Pass `--gpu` on a host with a working
+driver to request hardware rendering. The client receives lossless PNG
+frames with one outstanding request per viewer. Keep this service private.
+
+For a private CPU-only Linux host with Mesa and Xvfb, try the optional
+llvmpipe backend. Start it on an isolated X display with TCP disabled.
+
+```sh
+xvfb-run -a node web/examples/descent/serve-webgl.mjs --mesa
+xvfb-run -a node web/examples/descent/check-navigation.mjs --mesa
+xvfb-run -a node web/examples/descent/check-relay.mjs --mesa
+```
+
+This explicitly overrides Chromium's graphics blocklist for the offline
+renderer process only. It never navigates to a user URL. The server probes
+llvmpipe for WebGL 2, HDR, stencil and 4× MSAA before using it. If the
+probe fails or DISPLAY is unset, it uses SwiftShader. The client reports
+the active driver and request latency. Benchmark on the intended host.
+Neither software driver measures native GPU throughput.
+
+The server warms one unclaimed page at startup. The first viewer can
+claim it during initialization. The player HTML supports gzip and
+conditional requests. Frame responses remain private and uncached.
+
+At most three viewers can render concurrently. A new viewer may replace
+the least recently used idle page. Pages also expire after three minutes
+of inactivity. A new page resumes the last confirmed horizontal position
+and heading for the same destination. Transient water and animation state
+restart. A busy response is retried up to four times at one-second
+intervals. A lost response is never automatically replayed.
+
+If local WebGL is unavailable, the standalone file and
+`?rendu=local#monde` ask before opening **Vue simplifiée (Canvas)**.
+This first-person preview is also available on request after a failed
+relay request. Run `node web/examples/descent/check-wasm.mjs` to test
+both paths.
+
+On a software relay, moving and stationary views have the same default
+resolution, including on old links with `?navigation=1`. The client shows
+the actual dimensions in the WebGL menu. Select **Autoriser l’aperçu
+480 px** there to trade detail for faster input on a slow server. Each
+idle refinement uses the same weather and simulation instant. **M**
+hides the controls for an unobstructed view.
+
+On a stationary first-person view with enough room inside the server
+resolution limit, the relay can capture up to 8% extra pixels on each
+side. The on-screen pixel spacing and viewport stay the same. During a
+short turn the client projects these real peripheral samples into the
+new direction, then replaces them with a new WebGL frame. It stops at
+the last fully covered angle. Walking, swimming, orbit, faster turns and
+third-person translation require new frames. No synthetic image counts
+towards the WebGL rate. To measure local turn updates separately run
+`xvfb-run -a node web/examples/descent/check-look.mjs --mesa`.
+The native player's cadence counts animation callbacks that submitted
+a new WebGL view. Its GPU duration, if supported, is shown separately.
+
+The local and remote renderers share the starting cameras in
+`scene-start.js`. For example, `#sentier` opens at eye level,
+`#sol` shows the walker, `#nage` opens the close view at the shore and
+`#plongee` starts in deep water. The relay's **Vues** menu also offers
+the lake, snow, island, woodland, sand and low vegetation.
+
+Automatic background frames stop on this slow path. **Animer** enables
+continuous updates of wind, weather and the water even while standing
+still. Weather uses its own clock. Shore and swimmer physics use elapsed
+simulation time so a delayed image does not clear the wake. These choices
+never change the resolution or animation policy of the local WebGL player.
+
+The remote controls support orbit, weather, the cloud layer, landing,
+walking, first/third person (**V**), swimming and diving (**C** and
+Space). Remote **Nage** starts in deep water. WebGL readback, PNG
+transport and software shading add latency. The displayed time is per
+request. Measure local rendering independently with `benchmark.mjs --gpu`.
+Run `node web/examples/descent/check-relay.mjs` for remote navigation,
+`node web/examples/descent/check-navigation.mjs` for timing, idle requests
+and full-size restoration, and `node web/examples/descent/check-immersion.mjs`
+for pixel comparisons of waterline clipping and underwater reflection culling.
+
+The terrain worker also integrates a 12 mm design storm on the 26 m
+daylight grid. Downhill flow splits across lower neighbours. The solver
+accounts for infiltration, ponding, sediment transport and export.
+Materials sample moisture and deposition from the existing light texture.
+This is a static estimate per site. It leaves geometry and walking heights
+unchanged.
+
+### Standard offline build
+
+If WebGL 2 fails in the standard build, the local view opens automatically. Canvas 2D
+displays a software rasterizer with the same spherical coordinates,
+elevation function, weather fields, wind and atmospheric clock. Tap
+to centre a point, drag to rotate, or use the arrow keys. **Nuages**
+positions the eye at 13.2 km. The slider or wheel moves through the
+volume in either direction. **Descendre** and Space start or pause
+a descent. Set **Météo** to **Figée** for a stationary air mass.
+
+**Sol** takes you straight to the point under the reticle. At eye level,
+drag to look around. Move with WASD, ZQSD or the on-screen joystick.
+Hold Shift to run. The same walker handles slope limits, acceleration,
+water drag and collisions with the rendered trunks and boulders.
+**Orbite** returns over the current position. Both renderers understand
+`#monde=latitude,longitude` and `#sol=latitude,longitude` without a reload.
+
+The standalone build sends quadrants to four workers. It presents only
+complete frames and reuses terrain visibility while only the air moves.
+Both sides of each optical axis trace the same overlapping cloud rays.
+Orbital motion keeps the same pixel grid at rest and during rotation.
+The offline build also precomputes fractional land and snow coverage
+from the planet and filters it at the projected footprint. Only closer
+views refine the image at rest. The unbundled player or a browser blocking
+workers can use the same rasterizer on the main thread.
+
+The CPU path has simpler lighting, lower resolution and fewer cloud
+samples. Ground views use a depth buffer and local terrain rings in
+first person. Deep water keeps the eye at the surface. The animated
+characters, immersion and detailed material scans require WebGL 2.
+The displayed CPU rate counts presented images, including the deliberate
+resting cadence. The WebGL benchmark rejects this mode.
+
+To include an optional recording for devices without either renderer, run
+the following with Chromium and FFmpeg installed. This version opens
+at `#meteo` unless another hash is specified. The recording is dormant
+until both renderers fail. The diagnostic distinguishes context creation and loss,
+shader errors, renderer initialization and resource failures.
+
+```sh
+node web/examples/descent/capture-weather.mjs /tmp/nadir-weather
+node web/examples/descent/offline.mjs nadir.html /tmp/nadir-weather
+node web/examples/descent/check-weather-player.mjs /tmp/nadir-weather
+```
+
+The silent recording uses 312 engine frames at 832 × 468, encoded at
+24 fps. The first seven seconds hold the camera still at 14 km. The
+next six descend to 4 km with weather at 30× throughout. The encoding
+rate is independent of the frame rate during capture. **Comparer**
+reveals the two 1440 × 810 stills at the start and end of the fixed
+shot with an interactive divider. It works without a video decoder.
+
+Play or reverse the flight, scrub with the slider or the mouse wheel, and
+drag or use the arrow keys to look around. Page Up and Page Down step
+along the flight. PNG saves the drawing buffer without the UI.
+The canvas is opaque so multisampled leaf coverage is applied only once.
+The reflection buffer retains its own alpha channel for shoreline coverage.
+
+## Choose a landing site
+
+Select **Orbite** and drag the planet under the centre reticle. The
+pointer holds a geographic point on the sphere. A quick release carries
+the rotation forward with exponential damping. Press again to stop it,
+or use the arrow keys to fine-tune the coordinates. **Descendre ici**
+and **Lecture** fly to the reticle, **Sol** starts on the ground, and
+a short tap on the globe selects the touched point. **Tourner de 90°**
+centres the view on the equator 90° farther east. The pole button
+switches hemispheres. Picking intersects the camera ray with the
+reference sphere, so relief can shift the target near the horizon.
+
+The renderer keeps the site in memory during rotation. A quaternion
+rotates the sampling frame and the selection ray together. A 192 × 192
+map per cube face stores filtered elevation, dry-land coverage and snow
+coverage in geographic space. The standalone player builds all six faces
+in the initial lighting worker and transfers the buffers once. Site changes
+reuse the texture. These maps come from the same procedural
+height field as the descent. Clouds use a single planet-fixed density
+field in three dimensions. The globe, the descent and the horizon all
+sample the same air at each geographic position.
+
+During the first 11% of a paused approach you can still drag the sphere.
+The slider, wheel and pinch also confirm the centre. The globe eases north up
+while the new site loads. The current view can render the first 11% of
+the flight, then waits if necessary. Scrubbing updates the requested
+position during preparation. **Orbite**, **Annuler** or Escape cancels
+the transfer. Picking another destination supersedes the pending one.
+Site changes and browser history keep the same page, canvas and renderer.
+After 320 ms with the reticle stationary, one predicted site starts
+preparing. Moving the globe cancels it. Confirming the same coordinates
+adopts the pending build, including when it has already finished.
+
+`await view.travel(origin,{signal})` prepares a replacement view. The
+player swaps views at a frame boundary and disposes the previous one.
+Both the source modules and the standalone build use workers for terrain,
+tile bounds, bathymetry, normals and lighting. The standalone build also
+prepares forests, rocks and procedural material maps in workers. With
+three or more workers, a message port transfers the completed lower
+rings directly to the material worker while the mesh worker finishes
+the higher levels. Smaller worker pools keep the dependent jobs together.
+Scene assembly and GPU uploads still run on the main thread and can
+interrupt a frame.
+
+Append a fragment to the served or standalone URL, for example `nadir.html#sillage`.
+Coordinates use decimal degrees in latitude, longitude order. Latitude
+ranges from −90 to 90 and longitude from −180 to 180, positive north
+and east. The home site is `0,0`.
+
+| Fragment | Starting view and controls |
+| --- | --- |
+| `#monde` or `#monde=0,90` | Pause in orbit over home or a specified site. |
+| `#vol=20,-40` | Start a third-person flight to the selected coordinates. |
+| `#vol=30,20` | Follow a snowy mountain from orbit to the summit. |
+| `#vol=0,90,0.5` | Pause halfway to the wooded ridges, then scrub in either direction. |
+| `#sol` | Start on the home trail in third person. WASD and ZQSD work without a click. |
+| `#sol=43,5` | Start at the selected site in third person. This example starts in open water. |
+| `#contact` | Face the hiker from about two metres away. Hold Shift and W or Z to run towards the left sleeve. |
+| `#sable` | Inspect shallow waves and wet sand near the waterline in first person. |
+| `#meteo` | Hold at 14 km. Observe 30× weather, change its speed or select **Traverser** to enter the layer. |
+| `#traversee-nuage` | Fly through clouds from 10.94 km down to the valley. Append `=lat,lon` for another site. |
+| `#nuages` | Start at 277 km at quarter speed and descend vertically through the same column of air. Stop below the clouds. Drag the timeline to replay. |
+| `#neige` | Resume a short walk at 49° S, 20.5° W. Press T to inspect the tracks and F to change the snowfall rate. |
+| `#flore` | Inspect a wildflower patch near the trail. |
+| `#oiseaux` | Look towards the ridge as a bird crosses the clearing. |
+| `#nuages=0.301` | Pause at a fraction of the same flight. Compare `0.301` and `0.339` over the same summits, then `0.461`, `0.485` and `0.500` through the layer. |
+| `#approche` | Replay the descent from above the inlet. Scrub back and forth to check the low islands. |
+| `#horizon` | Look across the islands from a swimmer's eye height. |
+| `#foret` | Start on the slope about 147 m southwest of the trail, facing the lake. |
+| `#ile` | Walk on the low island visible during the lake approach. |
+| `#lac` | Start at the beach in third person and walk towards the lake. |
+| `#survol` | Hover above the open lake at about 29 m and inspect the changing reflections. Drag to turn, zoom with the wheel or take over with W or Z to swim. |
+| `#gouttes` | Follow the wet suit and the fingertips during an 8.9 s walk ashore. **Ralenti** halves playback speed. **R** replays, **Piloter** or WASD/ZQSD takes over. |
+| `#sortie` | Start in deep water facing the beach in neoprene. Hold W or Z to swim ashore and watch the suit drain. |
+| `#rive` | Wade towards the bank in hiking clothes. Hold W or Z to leave the water and watch the fabric dry. |
+| `#nage` | See the swimmer in a wetsuit, waist deep, from a three-quarter angle. |
+| `#impacts` | Follow the crawl from above with contact ripples isolated. Use I to compare with the full wake, O to return to the optical view. |
+| `#sillage` | Join the crawl from an oblique angle with automatic swimming enabled. Press N to toggle propulsion and H to restore the overhead view. |
+| `#traversee` | Play the full flight, run, swim, dive and ascent. Select **Piloter** to take control. |
+
+Both `#vol` and `#sol` select neoprene when the bed lies more than 1 m
+below water level at the spawn point. For a new site the renderer builds
+a local frame with east, up and south axes and regenerates the terrain
+rings, lighting, vegetation and collision data. Two overlapping projections
+sample the same planetary height field across the poles and chart seams.
+The same angular position determines the broad relief, branching
+valleys and channels across site changes. The channels are carved into
+the terrain and flood where they cross the water plane. They do not
+simulate river discharge at altitude. Moisture, slope, elevation and
+latitude control tree cover and grass. Two fixed geographic charts anchor
+tree and rock positions, orientation and seeds. Nearby landings reproject
+the same placements into their own local frames. Visibility and ground
+contact heights can still differ with mesh resolution. The marked trail,
+hiker and guided lake routes belong to the home site.
+
+If a trunk or boulder occupies the target, the player can start at a
+nearby clear point (`view.spawn`). The picker still permits steep slopes
+and open water. The large terrain rings stay centred on the
+landing site. At walking height, three additional rings follow the player
+on land and in very shallow water. They span 12 m across, with vertex
+spacing of 3.125, 6.25 and 12.5 cm. The spacing readout refers to the
+inner ring while it is active. The underlying triangle spacing still
+increases with distance from the original landing. The walker rejects steps
+outside the local terrain chart. To explore another region, choose a new
+landing from orbit. Continuous surface travel around the planet and
+persistent local simulation across site changes are outside this demo.
+
+## Ground contacts and snowfall
+
+`#neige` runs the same walking controller and joint solver as keyboard
+input for 3.7 seconds before handing over control. The view looks back
+over the trail. On snowy terrain **Mes pas** (T) toggles a close view.
+**Neige** (F) cycles through accelerated deposition (×300), normal
+snowfall (6 cm/h) and clear weather. Flakes fall at the usual speed in
+both modes. The counter shows accumulated fresh snow in centimetres.
+
+The 60 Hz simulation samples the articulated heels and forefeet. The
+load curve uses the 73 kg body, retained water, buoyant support, stance
+phase and the active contact area. Local material and pressure determine
+a saturating depth. Snow, sand and loam deform, while exposed rock stays
+rigid. This is an empirical vertical loading model. It estimates the
+snowline on level ground and omits lateral soil flow and melt.
+
+A planted foot follows the surface as the snow compacts. The swing
+foot anticipates the next landing instead of rotating over the lip of
+the previous hole. The joints settle over several ticks at a stop.
+
+While the site is loaded, spatial tiles retain contacts beyond the
+2,048 most recent ones. A moving 12 m R8 chart carries half-millimetre
+depth steps and a raised rim. The terrain mesh and foot placement
+sample this deformation. A second chart shades more distant prints
+out to about 16 m. Leaving this window does not erase the tracks. Navigation tests
+the underlying grade so that a boot can cross its own tracks. For scripted
+renders, pass `footContact: true` to imprint a standing pose. Walking
+already enables contacts. Pass `snowfall` in m/s and `snowTime` in seconds.
+Only positive snowfall fills older snow impressions, including
+offscreen ones. The dry clock does not contribute to the next storm. Deposition only affects this site's snow marks. It does not raise
+the whole mountain or persist after unloading the site.
+
+## Outdoor lighting in the engine
+
+The public Three.js entry now supplies the default terrain material.
+Passing an existing material keeps it unchanged. To share the same static
+light field between multiple terrain patches, supply the height function
+in world coordinates (X and Z in metres, Y up).
+
+```js
+import {createDaylight, terrainMesh} from '@this-rs/3d/three';
+
+const field = createDaylight({
+  height: (x, z) => heightAt(x, z),
+  sun: {x: 0.748, y: 0.36, z: -0.567},
+  size: 512, step: 12, roughness: 0.86,
+});
+const terrain = terrainMesh(grid, field.material);
+scene.add(terrain);
+// After removing every consumer, dispose the patch geometries and call field.dispose().
+```
+
+With no height callback, the terrain receives the unobstructed sky and
+sun. With one, a sun-aligned raster stores direct light, sky visibility
+and a first bounce from eight sampled directions. Rebuild when changing
+the terrain or sun. The light field fades to open sky at the edge.
+The exported `daylightGLSL` fragment functions and `field.uniforms`
+let custom Three.js materials reuse GGX lighting, sky, Fresnel and
+absorption without a full-screen pass. Both input albedo and output
+radiance of `daySurface` are linear. Call `dayDisplay` once for the
+final sRGB image. The separate `createFoliageLight` helper integrates
+optical depth through a static canopy in light space.
+The sky, distant terrain, mirrored slopes and treeline all use a common
+forward scattering lobe (a peak-normalised Henyey–Greenstein function,
+g = 0.82). Its amplitude is artistic. Extinction depends on path length.
+
+## Walking and swimming
+
+**Traversée** or the fragment `#traversee` follows a second, 22-second
+route. It descends to the trail, walks, runs, wades, looks down over the
+crawl, dives and rises. **Piloter** releases the controls at the current
+position. The route uses the interactive walker and solver at 60 Hz
+independently of the capture cadence. At low frame rates, advancement
+is limited to 200 ms per callback at normal playback speed.
+
+Press a WASD or ZQSD movement key from orbit or mid-flight to land at
+the selected location and move immediately. A short press survives
+terrain loading. You can also start at `#sol`, choose **Sol** or let
+the flight land. Walk with ZQSD or WASD relative
+to the camera. Hold Shift to run. Drag to look, or double-click to lock
+the pointer and press Escape to release it. On a touch screen, steer
+with the left thumb and look around with the other. The outside edge
+of the stick ramps up to running speed. Home resets the view. **Départ**
+returns to the site's spawn point. Flying up and back within a site keeps
+the last ground position.
+
+At the home site **Vues** cycles through four walkable views.
+Use it to inspect the backlit copse, clearing, cliff and trail at eye level.
+From other sites **Vues** returns to the home globe. Press **V** or the
+person button for a following camera. **Lac** starts at the home beach
+in the last selected outfit. **Nage** or the URL fragment `#nage` starts
+waist deep, in a three-quarter view. Move forward to swim, or use
+**Au large** for a deep-water start. **Tenue** switches between the
+neoprene suit and hiking clothes without moving the swimmer.
+In third person, **B** or a double tap on the canvas toggles a close
+view of the arms and torso. In deep water hold
+**C** to descend. Release it to drift back up or hold **Space** to rise faster.
+On touch screens hold **Plonger** or **Remonter**. The first-person and
+following cameras can both cross the surface. The depth reading is for
+the camera. Reverse or turn around to return to the beach.
+
+`#sillage` runs the crossing simulation to 13.68 s before the first
+visible frame. The handover keeps the swimmer's momentum, stroke phase
+and wake. The rate selector now changes the simulation time in the
+lake as well as during playback. Use ¼× for a slow stroke while orbiting
+at normal camera speed. Automatic swimming holds a world-space heading while you
+orbit the camera or change depth. Steering with the stick or movement
+keys cancels it, as does leaving swimming depth. Use **Nage auto** or
+**Arrêter la nage** (N) to resume or stop. **Vue du dessus** (H)
+returns to third person above the current heading. **Ondes** (O) colours
+the solver's local surface displacement from −5 cm (blue) to +5 cm
+(orange), excluding wind. The display is sampled from the same signed
+RGBA16F texture used for refraction. Its height channel stores metres.
+Tap the scale or press **I** to isolate the short waves from limb
+pressure and returning spray at ±5 mm. This is the combined fine field,
+including interference between contacts. The square-root display scale
+does not change the simulation. **O** restores the optical view.
+
+### Characters and contacts
+
+The hiker uses procedural geometry. The player's swim outfit uses a single
+continuous weighted body, with curved goggles and rest-space suit panels.
+The shader blends rigid transformations with dual quaternions to keep the
+shoulder volume on an overhead stroke. Both outfits share 17 animated
+joints and contact probes. Pelvis, lumbar spine, thorax and shoulders
+can bend and twist in sequence. The swimmer additionally has three
+weighted links per digit, a moving jaw and a breathing pose. These are
+procedural controls, without motion capture. Recovery follows the
+rotating shoulder girdle, wrist and elbow relative to the waterline.
+The flutter kick propagates from hip to knee to ankle. During a breath
+the opposite arm holds its reach while the torso and neck rotate.
+A filtered local surface sample at the mouth corrects the neck angle.
+A passing wave alone cannot start the ascending dive pose. The feet
+below the suit cuffs have their own surface area and skin film. Each has a compact
+mesh under 10,000 triangles and a finer mesh under 20,000, in one draw.
+
+The embedded swim mesh derives from [MakeHuman data](https://github.com/makehumancommunity/makehuman/tree/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/makehuman/data)
+released under CC0 (Data Collection AB, Joel Palmius, Jonas Hauquier,
+Manuel Bastioni and contributors). Only the base body, two macro targets
+and default skin weights are used. To reproduce the asset, run the following
+from an empty scratch directory with the two absolute paths set. The optional
+converter was tested with NumPy 2.3.5, SciPy 1.17.0 and meshoptimizer 1.1.1
+from the web dependencies. No Python dependencies are needed at runtime.
+
+```sh
+python3 "$DESCENT/prepare/fit-swimmer.py" "$MAKEHUMAN/makehuman/data"
+node "$DESCENT/prepare/pack-swimmer.mjs"
+cmp swimmer-mesh.js "$DESCENT/swimmer-mesh.js"
+```
+
+The controller uses the full-resolution terrain triangles at eye height
+(1.70 m), including collapsed vertices between rings. A world-space
+height contribution of at most 25 mm feeds the foot, shoreline, wake
+and local mesh samples. The mesh blends back to the base surface over
+the last two metres. The simulation samples the height function directly
+between mesh vertices, independently of screen resolution. A swept disk
+tests trunks and large rocks in nearby
+cells. Short steps probe steep slopes. The interactive player uses
+`createWalker(height, obstacles, {swim:true, inertia:true, contact:view.contact})`.
+The default walker remains on dry land.
+
+The orange hiker has no exclusion disk. The controller sweeps capsules
+derived from the player's 14 animated landmarks against the hiker's limbs,
+torso, boots, backpack and binoculars. It accounts for elevation changes
+and checks the solved pose again for contacts from limb motion alone.
+The normal impulse uses relative velocity at the contact, including
+the player's limb swing. The walker can slide along the contact or back
+away. Both rigs respond locally with damped joint motion and the hiker's
+feet stay planted. The capsules approximate the visible surface. This
+model omits triangle-level clothing collisions and whole-body falls.
+
+### Buoyancy and wet clothing
+
+Immersion slows the stride, then transfers support from the ground to
+the water over depths of
+0.94–1.49 m. The swimmer solver integrates heave, pitch and roll at the
+engine's fixed 60 Hz. Six spherical caps initialize hydrostatic equilibrium
+and provide a fallback for callers without an articulated pose. In play,
+19 volume elements (82.5 L total) follow 14 landmarks on the actual rig.
+Each samples the wake, submerged fraction and velocity relative to the water.
+They supply buoyancy, drag, pitch and roll moments on the next fixed step.
+The horizontal controller integrates the arm stroke contribution, quadratic
+drag, added mass, steering input and traction under the remaining foot load.
+Down and up commands still apply thrust. Joint motion is procedural.
+
+The material model stores a mobile film and absorbed water separately
+at 23 patches, including nine between the main landmarks.
+Skin, neoprene, boots, shell fabric and trousers have distinct capacities
+and rates. Each patch divides a single drainage budget between downhill
+connections according to their current slopes and effective widths.
+Lateral limb motion relative to the hips also promotes shedding. Only
+water above the surface adds carried mass. On limb sections, the release
+point follows the low side of the posed segment. Droplets inherit local
+velocities and can strike the lake again. Visible particles represent
+packets of water. The shader advances fine beads from the integrated
+local flow. Their shape and placement are visual approximations.
+
+When the articulated hands are available, the lowest exposed pads
+compete for the outflow. A hanging-drop estimate uses water surface
+tension and a 3.2 mm wetted neck, giving about 0.15 g before motion
+and breakup. The larger garment patches use coarser packets around
+0.8 g. A submerged outlet drains directly. Airborne packets follow
+gravity from the moving release point. Each return delivers its mass
+times its closing speed along the local moving surface normal. There is
+no independent timer for rings, and no new impact on dry ground.
+
+The **% humide** reading during wading and drying combines film coverage
+and retained moisture, weighted by patch area. It is a visual index.
+The solver tracks carried water separately in kilograms. Movement speeds
+drainage and drying. Once dripping subsides, the approximate half-lives
+of retained moisture at rest are 45 seconds for neoprene, two minutes
+for the shell and three minutes for the trousers. These rates are
+illustrative and have not been calibrated against measured garments.
+Switching outfits clears the film history and airborne drops.
+
+The controller caps each movement interval at 100 ms so a stalled browser cannot
+teleport the visitor. Below 10 fps this also slows walking. At rest
+on land the cloth can catch up across longer redraw intervals.
+
+## Observer-dependent geometry
+
+The **Perception** selector changes the screen-space detail budget
+without moving the camera or affecting collision geometry. Human is the
+default. Eagle extends the range of fine detail along the line of sight.
+Plane keeps a wider cone ahead. Cat favours nearby structure. These
+are tuning presets for the renderer. They do not model animal retinas.
+
+```js
+import {createObserverLod} from '@this-rs/3d/three';
+
+// Take a new snapshot when the pose, projection or focus changes.
+const observer = createObserverLod(view.camera, {
+  profile: 'eagle', focusX: 0, focusY: 0,
+});
+view.updateInstanceLod(width, height, observer);
+```
+
+For custom batches, `observer.detail(x,y,z,radius)` gives a continuous
+multiplier on the transition distance for a bounding sphere in world
+units. A large object crossing the cone retains detail. The focus is in
+normalised device coordinates, with positive Y up. Nadir uses the centre
+of the screen. No gaze sensor is required. Spruce branches and curved
+grass blades receive local weights. The connected terrain cap uses
+the profile's overall range above walking height to avoid cracks. The
+projection frustum, solidity of obstacles and shadow budget stay separate.
+
+## What changes with distance
+
+The geometry helper in `web/presentation/planet-rings.js` covers one landing
+site on the visible spherical cap with 24 concentric dyadic grids. The
+stereographic chart uses a local tangent origin, including a direct formula
+for elevation above the tangent plane. This avoids subtracting two
+planet-sized numbers in float32 near the ground.
+
+At a fixed viewport the focal length stays constant. The centre mesh
+normally targets cells 6 to 12 pixels wide in orbit. The regional view
+retains two more levels around 256 m per pixel to resolve snow belts.
+During approach, up to four extra rings bring the target down to 0.75 pixels so low headlands take
+shape while still distant. The mesh holds at half-metre spacing until
+the walking grid needs finer detail. Both the direct view and the
+reflection use this rule. At 720p the flight uses 23 levels with spacing
+from 131,072 m to 0.03125 m. Source accuracy and triangle error can vary
+within a level. The approach differs from the cluster
+renderer in `web/src/virtual-geometry.js`, which uses projected geometric
+error and a separate visibility pipeline.
+
+Five mountain belts add shared edge midpoints on ridges with the
+largest projected error, up to 4,700 splits per belt. This happens
+once at load. The height probe follows the children of each refined
+triangle. A filtered field of normals and curvature samples the source
+height independently at 9 m intervals around the site.
+
+The finest ring and its centre morph from the parent's triangle planes,
+including the interpolated elevation and normals. Every second boundary
+vertex is collapsed in the index buffer to eliminate T-junctions. A block
+can be rejected only when both morph endpoints fit within a box outside
+the viewing frustum, or the whole reflected block is submerged. The
+fragment shader reprojects distant texture samples through the pixel
+centre to reduce changes in the interpolated coordinates at handoff.
+An orbital shader and the near material overlap on the same surface.
+No shot switch, photographic backdrop, video or network asset is used.
+
+Both shaders use the same snowline, aspect, ledge and polar coverage rules
+in planetary coordinates. For a pixel spanning a range of elevations,
+`biome.js` integrates the snow transition over the estimated height range
+using screen derivatives. As a pixel grows beyond a few dozen metres,
+the estimate also accounts for unresolved gullies. The shelter term
+samples the filtered valley and fracture fields of the exposed rock.
+This approximates the fraction of snow in the pixel. It cannot recover a summit missing from the coarse terrain mesh.
+Projected error selects the terrain rings. A Hilbert curve could order
+tile requests for spatial locality but would not determine material coverage.
+
+The near snow material combines wind deposits, crust and exposed rock.
+The CPU subtracts entire periods from two oblique charts in double
+precision before passing the local basis to the shader. Camera motion
+never changes those offsets. Near the eye four weighted samples of a
+snow scan share coordinates for the normal, packing and roughness.
+The scan fades into larger wind drifts as its grains become unresolved.
+The lighting model approximates scattering within the surface and
+light returned by the rim of a compressed print. It is not a volumetric
+snow solver. Exposed boulders collect a cap on upward-facing facets.
+
+At boot the renderer builds a tileable gravel relief, local erosion mask,
+grass litter and branch textures. Three rotated scales of grit and larger
+stones aligned with the contours of the beach break up repeated marks.
+Cliffs blend three projections of a fractured rock material according to
+the world normal and resolve smaller oblique fractures below the snow.
+Local moisture, slope, exposure and shore height select patches of ferns,
+wildflowers, reeds and oat grasses. The plants share one instanced draw.
+The second draw articulates gulls and raptors on banked flight paths.
+Their paths sample the terrain and cycle between flapping and gliding.
+They do not model feeding, collisions or population dynamics.
+
+Near the camera, bent blades and seed heads overlap with
+alpha-to-coverage clumps. Wider clumps share the second grass draw and
+fade out between 55 and 88 m. A bounded window of seeded vegetation
+cells follows the observer beyond the original planting. Returning to a
+cell reproduces the same root positions. The forest shadow
+map also affects their roots. Close spruces have tapered boughs with curved
+tips and hanging sprays. Each twig uses two crossed planes with separate
+needle coverage and colour. The other trees in the walking area use
+instanced crowns with a transition to trunks and individual boughs nearby.
+Compact visible instance lists limit the number of submitted blades and
+trees. A separate batch of deciduous leaf clusters shares the canopy
+shadow calculation with the spruces. Their limbs use the trunk batch.
+Boulders sample the rock scan in three projections.
+
+On the islands and opposite bank, groups of conifers follow the actual terrain
+triangles, filtered by slope and height. These distant crowns are
+camera-facing silhouettes. Each cell's visibility bound includes its
+reflection. Both passes can share an instance buffer and preserve the
+same draw order. Approaching a stand blends its crowns into instanced
+trees with trunks and boughs. The transition ends at up to 56 m,
+depending on the density and instance budget. The walker queries nearby
+trunks independently of which trees the camera can see.
+
+At grazing angles over the lake, a depth and stencil pass marks visible
+deep-water samples before evaluating the optical shader once per covered
+pixel. This avoids repeated tracing on narrow projected triangles.
+Steep downward views use direct shading. The bank retains per-fragment
+water depth and wetting in both cases. The fine ground underfoot also
+uses the stencil and only submits tiles intersecting the camera frustum.
+
+Terrain blocks use specialised shaders when the entire morph fits
+within a single material region. Per-pass index buffers batch the
+visible blocks by material, preserving a stable order within each
+batch. On visibility, level or material changes, an immutable block keeps
+its slot if its destination offset is unchanged. Uploads cover only
+changed ranges. A block that disappears relinquishes its slot. Trunks and stones compact their index buffers
+only when the set of visible ranges changes. The lake and meadow keep
+moving at rest near ground level. The wind button lets a stationary
+observer on land pause this animation. In water the player always
+updates the swimmer and local wake. A fixed camera can reuse the
+opaque mirror depth and visible batches. When only atmospheric time
+changes, the reflected sky is drawn against this retained depth. Changing the view, projection, culling mode or
+restoring the WebGL context invalidates reuse.
+The canvas size is capped at 1920 pixels on the long axis and 1080 on
+the short axis. There is no frame-rate-driven resolution scaling or
+frame interpolation.
+
+## Lake optics
+
+A half-resolution planar reflection pass draws the terrain, opposite
+treeline, visible player and sky at low altitude. The pass is skipped when no visible
+block can sample the lake. Reflected directions follow the camera
+projection, including yaw and pitch. The ripple maps have a neutral
+slope of 128/255. At grazing angles a one-texel shift towards the
+visible bank keeps the bilinear footprint clear of the clipped shore.
+The public `daylightGLSL` helper `dayWaterFootprint` projects a perspective
+ray and its two one-pixel increments onto a horizontal surface. Pass the
+eye height above the plane in metres and the same unnormalised ray scale
+for all three vectors. Rotate the resulting matrix with the sample point
+when using a rotated wave field. `dayWaterSample` uses that matrix for
+explicit mip selection. `dayWaterWaves` integrates elongated footprints
+in two halves, retaining detail across the shorter axis at grazing angles.
+The mirror carries valid coverage in alpha. The air between the eye
+and water is already included in the reflected path.
+
+The default flight and the cloud replay share a fixed heading and
+downward sightline during the weather crossing. The approach starts
+later on high terrain, up to 61% of the flight so that a landing inside
+cloud still has time to level out. Manual camera input remains available.
+The cloud replay limits the amount of time skipped during a slow frame.
+
+A conservative scissor rectangle bounds the projection of the outer
+sphere. The renderer clears the entire target to transparent air before
+each clipped draw. A view wholly below the base with every ray pointing
+inward needs no projected cloud draw. The viewport and angular sample
+spacing stay unchanged.
+
+The cloud pass clips each ray against two concentric spheres at 3.15 and
+10.8 km. Displaced 3D fields set the local base, top and density. Optical
+depth accumulates over up to 36 intervals per integral with a sunward
+density probe, including for horizontal rays. Steep rays hit the same
+fixed altitudes at every angle (212.5 m spacing). Integrating linearly
+between successive density samples clips the foreground continuously as the lens passes
+through a cloud. The polar test in `check-clouds.mjs` measures annular
+opacity bands during the vertical descent and at 60–84° off axis, at
+twelve heights from 6.6 to 5.5 km. Distant, unobstructed
+columns gradually give the weight of alternate nodes to their neighbours
+as the pixel footprint grows from 450 m to 1.6 km.
+
+Near the horizon the ray may never reach the bottom of the layer.
+A second integration scheme uses short steps from the lens that grow
+with distance. Inside clouds, rays in the transition between the two
+schemes blend their radiance and transmission, keeping sample positions
+independent. Only rays in this overlap need both integrals.
+The weather fields stay anchored in planetary coordinates. The projected
+footprint accounts for the viewing angle
+and the actual render target height. Unresolved cells and their
+variations in density and altitude fade into the larger front. In flight, sky and terrain share a
+half-width, half-height radiance and transmission buffer. Peaks inside
+the layer trace only as far as the terrain hit. Near the lake, visible
+sky and reflected rays integrate directly. The procedural wind moves the front along the sphere. Its initial
+local velocity above the lake is approximately 16 m/s east and 7 m/s
+along the local z axis. Moist air moves through the front, varying the
+local cloud base and depth. Smaller eddies shear with altitude.
+Lighting, moisture and scattering are approximations. The model
+does not solve atmospheric thermodynamics or use a weather feed.
+
+**Météo** controls a separate clock (frozen, 1×, 10×, 30× or 120×).
+Flight speed, pausing the camera and switching landing sites leave
+the clock running. The low-level `view.draw` takes `weatherTime` in
+seconds, defaulting to zero for reproducible captures. At a given time
+the same position samples the same air mass from any chart. The
+player computes the wind transform once per tick and shares it between
+the flight, reflection and underwater shaders. The shell intersections
+and ray lengths remain in world space.
+
+Two nested bathymetry charts (384 m and 10.24 km wide) bake the same
+triangles that support
+the walker. A refracted offset corrects the depth near the shore. Both
+sunlight reaching the bed and light returning to the eye are attenuated.
+The deep colour no longer samples a repeating tile. Reflection filtering and absorption
+use linear radiance. The RGBA16F mirror retains bright peaks above one.
+Without float colour attachments the fallback is sRGB8 with clipped
+highlights. The length of the underwater path uses Snell’s law for
+a flat interface and a local depth estimate. The Fresnel weight, wave
+slopes, atmospheric scattering, cloud cover and sun visibility map are
+approximations. Close trees are absent from the mirror. The sky is static.
+Eight directional gravity waves share their phases and dispersion
+between JavaScript and GLSL. Oblique phase modulation moves at the
+deep-water group velocity. Different wave numbers produce short crests
+that interfere as they travel. The swimmer, film, shoreline and lighting
+use the corresponding heights and analytic derivatives. Geometric
+correction of the camera ray fades between 42 and 116 m from the eye.
+
+Four additional bands of optical ripples approximate shorter gravity
+and capillary waves. Each level of the slope texture is synthesized
+from the same 224 regional modes using a row-wise inverse FFT. Excluding
+frequencies at and above Nyquist prevents false stripes in distant
+reflections. Signed slopes remain centred at every level. The biome
+channels retain their original mip chain. Two oblique coordinate
+deformations carry the projected pixel footprint and surface gradient
+through the same Jacobian. Short crests travel in world coordinates
+independently of camera distance. A moving wind field varies their local
+strength. Where a pixel spans many small waves, the planar reflection
+integrates a narrow range of elevation angles with coverage weighting.
+The surface is still a finite spectral approximation.
+
+A tetrahedral lattice in geographic space blends up
+to four rotated samples of the gravel scan on the trail and lake bed.
+Normalising their contrast avoids a regular grid of muted patches.
+
+When the swimmer is visible from above and a floating-point attachment
+is available, a separate pass stores the submerged body’s radiance and
+depth. At the lake hit, two screen-space iterations use the difference
+between the refracted ray and the flat-interface estimate to find the
+body. The exit height changes the optical path even when two faces have
+the same normal. The projection of the 14 moving probes limits the
+area cleared and shaded for transmission. Off-screen or occluded
+detail is unavailable. A split waterline
+or a device without HDR uses the vertex approximation. The land and
+sky do not need a second transmission pass.
+
+## Wake, spray and shoreline
+
+Four moving grids follow the player. The wake drives the swimmer's loads
+and supplies the lake level to a finer grid at the edge of the water.
+
+| Grid | Extent | Cell width | Time step |
+| --- | --- | --- | --- |
+| Wake and current | 128 × 128 over 9 × 9 m | 7.03 cm | 1/60 s |
+| Contact ripples | 128 × 128 over 3 × 3 m | 2.34 cm | 1/60 s |
+| Returning drops | 128 × 128 over 1.5 × 1.5 m | 1.17 cm | 1/60 s |
+| Shallow shoreline | 128 × 128 over 8 × 8 m | 6.25 cm (1/16 m) | 1/60 s |
+
+### Wake and current
+
+Passing `groundAt` to `createSurfaceWake` enables depth-dependent flow.
+The staggered grid stores cell heights and horizontal face velocities.
+The active layer reaches at most 0.50 m in Nadir, giving a long-wave
+speed of about 2.21 m/s in deep water. Shallower cells use the local
+depth. Two directional tridiagonal solves approximate gravity-wave
+dispersion so short waves travel more slowly. Without a terrain callback
+the fallback wave equation uses a constant speed of 1.65 m/s.
+
+Moving limbs displace water as their immersed volume changes. The solver
+intersects torso and limb segments with the moving surface between joints.
+Cross-flow relative to each segment raises a bow wave and leaves a trough,
+even during a level stride. Fast crossings can entrain air at both edges.
+Entry pressure follows the projected forearm or shin and weakens with
+depth. Palm orientation also affects drag and impact strength.
+Adjacent cells share a signed discharge, and the next
+drag calculation samples the resulting current. Dry and exterior faces
+are closed. Pressure, displacement and volume corrections stay within
+connected wet regions. Bed drag and the outer damping band dissipate
+momentum. The floating-point simulation retains disturbances too small
+to encode in the display texture. A grid
+shift preserves overlapping cells and drops outgoing cells, so volume
+checks use a stationary domain.
+
+With bathymetry, an optional `rippleData` buffer (four floats per cell)
+adds the short-wave field to `sample()`. The pressure footprint sweeps
+with each limb. Its discrete Laplacian excites a trough and a crest with
+zero net source in open water. A nine-point stencil approximates
+gravity-capillary dispersion around a 19 cm wavelength. Heights, slopes
+and vertical speeds contribute to contact sampling. The parent still
+owns displaced volume and horizontal currents. The optional `dropData` field uses the same stencil around a 5.7 cm
+wavelength. It takes up to 80% of a returning packet’s impulse near
+the centre and hands off to the broader waves near its edge. It does
+not generate foam. All three wave charts share one RGBA16F texture and
+move by integer cells. Dry land blocks propagation and a
+damping band absorbs outgoing short waves. The alpha channel of the
+fine chart carries surface air. Steep, accelerating crests and fast
+lips entrain it, face velocities carry it into neighbouring wet cells
+and it drains independently of deeper air. This local approximation
+cannot resolve an overturning free surface or a 3D turbulent flow.
+
+Limb entries and converging, shearing crests entrain air. Upwind transport
+moves surface coverage with the signed face velocities. Coverage can
+concentrate in streaks and decays as the film drains. Visible bubble
+clusters stretch with the current and rise from a sampled depth. These
+passive tracers add no momentum. Up to 18 short-lived sheets and 512 spray
+drops share fixed pools. Sheet jets follow the moving contact, stretch
+and separate during flight. Returning drops can excite both charts and
+spawn bubbles. The solver does not deduct spray mass from the wake.
+
+### Wave run-up on sand
+
+Near the waterline, `createShoreFlow` evolves water depth and discharge
+over small sand ridges. A dry cell floods only when the water overtops
+the shared sill. A flux limit prevents a cell from giving away more water
+than it holds. Bed drag slows thin sheets. Hands and boots locally raise
+the effective bed and push water aside. Retreating water leaves puddles
+and a fading moisture field that darkens the sand. Incoming flux carries
+an air fraction. A local compression and Froude-number estimate controls
+its production. This approximation is intended for shallow swash.
+
+The shallow solver's outer faces are impermeable. Inside the patch,
+cells with bed elevation below −7 cm form a reservoir. The band down
+to −14 cm samples the lake's wind waves and wake every tick. Deeper
+reservoir cells use mean lake level. At each shared face, the solver
+subtracts estimated ambient transport and exchanges the remaining signed
+volume and horizontal momentum with the 9 m wake. The next load sample
+sees the return current. Withdrawals are limited by the receiving grid's
+available water, and the same limit applies on the sand side. These are
+open local domains with a wind reservoir, so the entire lake has no closed
+volume budget. The chart follows the player in
+25 cm increments and retains depth, discharge and moisture where grids
+overlap. The player enables it below 7 m of flight clearance, within
+1.55 m of mean water level at the player's feet, when the patch spans
+both reservoir and shallower cells. The visible sheet blends into the
+main lake near the chart edges.
+
+Both grids represent a single-valued surface. They omit overturning,
+three-dimensional recirculation below the active layer and sand erosion.
+
+### Visual references
+
+Compare the edge at different times with the camera fixed. Check that the
+wet strip outlasts the front, that thin water reveals the bed, and that
+foam is intermittent. These photos are references only and are not assets
+in the demo. Ocean breakers have much more entrained air than a calm lake.
+
+* [Walking out of the water](https://commons.wikimedia.org/wiki/File:New_Year%27s_Day_Dip_2024_-_FNK_7608_%2853435884301%29.jpg). Matte panels, gathered neoprene and isolated wet highlights.
+* [Drop separation](https://commons.wikimedia.org/wiki/File:2006-01-21_Detaching_drop.jpg) and [overlapping impacts](https://commons.wikimedia.org/wiki/File:Multy_droplets_impact.JPG). A narrowing neck releases a rounded head. The returning waves intersect.
+* [Beach of Lake Tahoe](https://commons.wikimedia.org/wiki/File:Beach_of_Lake_Tahoe.jpg), Tahoe Signature Properties, CC BY-SA 4.0. In the shallows, reflected trees and sky break up over a clearly visible rocky bed.
+* [Swash, Lano Beach, Samoa](https://commons.wikimedia.org/wiki/File:Swash_Lano_Beach_Samoa.JPG), Maki Akiyama, CC BY-SA 3.0. Unequal tongues of water wrap around exposed sand. A wider reflective area remains behind them.
+* [Undertow in Nantucket](https://commons.wikimedia.org/wiki/File:Undertow_in_Nantucket.jpg), Versageek, CC BY-SA 2.0. The return sheet, isolated glints and aeration at the collapsing front are distinct.
+
+## Below the surface
+
+The submerged view draws the actual bottom triangles and a local bed of
+stones and water plants. A 320 × 320 light pass refracts sunlight through
+the normal field and the swimmer's wake. It estimates the intersection of
+each ray with the depth chart twice, accumulating the incident flux onto a
+20 m square. A quadratic splat preserves energy within the chart, subject
+to 8-bit quantisation and clipping. The bottom, plants and swimmer sample
+the same projection. It uses bed depth even for intermediate receivers.
+Five light samples approximate in-scattering along the viewing ray.
+The water colour is an artistic estimate for a clear freshwater lake.
+
+Snell's window uses the water-to-air index ratio of 1.333 and unpolarised
+Fresnel reflectance. Total internal reflection uses the submerged geometry
+and swimmer in a half-resolution reflected pass. The transmitted direction
+samples sky and clouds, omitting mountains and shoreline geometry.
+Two bounded intersection corrections use local wave height for rays in
+air and water. When the waterline crosses the lens the renderer draws
+both views and composites a moving meniscus using height and slope at the
+camera. This costs an extra view during the crossing. The lens does not
+retain drops afterwards.
+
+Nadir runs in WebGL 2 with Three.js. The simulation rates above describe
+fixed numerical steps. Interactive frame rate depends on the device.
+This demo has no native Rust or WebGPU counterpart yet.
+
+## Checks and reproducible captures
+
+Run from the root with Node 24, the locked web dependencies and Chromium.
+The reproducible browser checks use SwiftShader. On a device with a
+GPU, append `--gpu` to benchmark or benchmark-walk to request hardware rendering.
+Check the returned driver name. Known software drivers are rejected
+in that mode. Set CHROME_PATH if
+Chromium is outside PATH. Only the movie export needs ffmpeg with libx264.
+
+```sh
+node --test web/test/daylight.test.mjs web/test/terrain-{light,refine}.test.mjs web/test/planet-rings.test.mjs web/test/descent*.test.mjs web/test/footing.test.mjs web/test/treeline.test.mjs
+node --test web/test/{swimmer-physics,swimmer-loads,surface-film,surface-wake,surface-current,surface-exchange,shore-flow}.test.mjs
+node web/examples/descent/check-biome.mjs
+node web/examples/descent/check-orbit.mjs
+node web/examples/descent/check-clouds.mjs
+node web/examples/descent/check-tracks.mjs
+node web/examples/descent/check-daylight.mjs
+node web/examples/descent/check.mjs
+node web/examples/descent/check-walk.mjs
+node web/examples/descent/check-explore.mjs
+node web/examples/descent/check-explore.mjs --exit --wasm
+node web/examples/descent/check-explore.mjs --survol --wasm
+node web/examples/descent/check-crawl.mjs
+node web/examples/descent/check-drips.mjs
+node web/examples/descent/check-water.mjs 960
+node web/examples/descent/check-water.mjs 1280
+node web/examples/descent/check-water.mjs 1920
+node web/examples/descent/check-water.mjs 1280 --wind
+node web/examples/descent/check-bank.mjs
+node web/examples/descent/benchmark.mjs 1280
+node web/examples/descent/benchmark-walk.mjs 1280
+node web/examples/descent/benchmark-walk.mjs 1280 --water
+node web/examples/descent/benchmark-surface.mjs
+node web/examples/descent/benchmark-surface.mjs --exit
+node web/examples/descent/capture.mjs /tmp/nadir
+node web/examples/descent/capture.mjs /tmp/nadir-movie --movie
+node web/examples/descent/capture.mjs /tmp/nadir-walk --walk --movie
+node web/examples/descent/capture.mjs /tmp/nadir-lake --lake --movie
+node web/examples/descent/capture.mjs /tmp/nadir-survey --survey
+node web/examples/descent/capture.mjs /tmp/nadir-clouds --clouds --movie
+node web/examples/descent/capture.mjs /tmp/nadir-swim --swim --movie
+node web/examples/descent/capture.mjs /tmp/nadir-dive --dive --movie
+node web/examples/descent/capture-exit.mjs /tmp/shore
+node web/examples/descent/capture-exit.mjs /tmp/suit --detail
+node web/examples/descent/capture-exit.mjs /tmp/trail --detail --hiking
+node web/examples/descent/capture-exit.mjs /tmp/film --movie
+node web/examples/descent/capture-exit.mjs /tmp/film --field
+node web/examples/descent/capture-exit.mjs /tmp/swimmer --track
+node web/examples/descent/capture-exit.mjs /tmp/swimmer --track --movie
+node web/examples/descent/capture-exit.mjs /tmp/swimmer --track --field
+node web/examples/descent/capture-exit.mjs /tmp/crossing --crossing
+node web/examples/descent/capture-exit.mjs /tmp/crossing --crossing --movie
+```
+
+`check-orbit.mjs` checks cancellation, combined slider and wheel input,
+landing and browser history on one canvas and WebGL context.
+
+`check.mjs` uses 704 × 396 so the path traverses all 23 handoffs.
+It samples either side of each threshold, compares 26 views (including
+twelve ground poses) with and without block rejection, and checks that
+seeking back to the same point
+reproduces the same pixels. It also compares a cached reflection against
+a freshly rendered mirror at the same time and position. The two sides of a mesh change may differ
+slightly due to raster coverage and texture derivatives. The culling and
+repeatability checks require exact matches on the same device.
+
+The water check moves the horizon in eight quarter-pixel steps at two
+locations. With `--wind` the wave phase advances by 0.57 seconds per
+sample. It reads a strip of ten rows in the central valley before
+video compression. For each frame, the peak is the brightest mean row
+luma near the waterline minus the average of the two reference rows
+four pixels above and below the horizon. The range is the difference
+between the highest and lowest peaks over the sweep. The check targets
+a horizontal flash. The separate bank check measures individual peaks
+relative to the two neighbouring rows across the full width of a 1080p
+frame. It samples nine pitches in quarter-pixel steps, then measures
+wind-driven changes at the same camera pose in the distance and on the
+closer water. A stationary reflection everywhere fails the latter check.
+
+On wide screens, **Temps GPU** reports the median of
+the last five asynchronous frame queries when the driver supports
+`EXT_disjoint_timer_query_webgl2`. One frame per quarter second is
+sampled, with at most two queries outstanding. The budget for a 60 Hz
+display is 16.67 ms for the full frame. **Cadence** measures animation
+callbacks, including scheduling delays.
+
+The benchmark records the actual player callback intervals and a separate
+wall time including completion of the last frame. It exports no images.
+Its 95th percentile is the interval that 95% of the samples do not exceed.
+At the end of continuous playback the viewer shows the resolution, average
+cadence and this percentile on the local device. Pausing, restarting or
+resizing begins a fresh measurement. Browser scheduling and compositing
+affect the intervals. These are not GPU timestamps.
+
+The walking benchmark renders 24 fixed samples per sequence after three
+warm-up poses, with one pixel read back before and after each timed run.
+It measures a turn, a moving view, a downward turn and a third-person
+swim with the surface solver active. The frame rate
+includes the final readback. The interval percentiles use the nearest
+rank of the callback timings. The submit times cover only the JavaScript
+call. The ordinary standalone player uses the device's WebGL driver.
+Hold a movement key for at least 24 frame intervals and release to see
+a summary of up to 600 recent moving intervals. A stable 60 fps requires
+about 16.7 ms per frame on the target device.
+
+Capture writes ten 1920 × 1080 PNGs and a JSON manifest. With --movie it
+also renders 660 positions at 1280 × 720, including both endpoints, and
+encodes a silent 30 fps MP4 plus a timeline. That rate controls playback
+of the file and says nothing about interactive performance. With --walk,
+the exporter instead writes nine ground views. Adding --movie renders
+a six-second, 180-frame tracking shot along the trail. The --lake route
+captures ten views of the trees and shore, including all four **Vues**
+presets. Its optional five-second
+movie keeps the opposite bank visible from the spruce to the lake.
+The --survey route exports twelve views from orbit to the hiker.
+The --swim route drives the walking controller from the beach, exports
+six 1080p stills and optionally encodes a six-second 768 × 432 clip at
+24 fps. The --dive route exports thirteen views and optionally an
+eight-second 960 × 540 clip at 24 fps. The vertical trajectory is
+integrated from thrust commands, including the recovery and coast.
+The exit route follows the same input sequence for the two outfits and
+reports the carried water mass in kg. The default exit movie captures
+every second simulation tick for 8 seconds at 30 fps. The separate
+`--crossing --movie` route records 22 seconds at 640 × 360 and 20 fps.
+The field export repeats the
+same ticks and exports a 128 × 128 height map (row-major with increasing
+world Z) and the 14 probes for each video frame. Decode each base64 cell
+as (byte − 128) × 0.5 mm. Zero marks dry ground. The chart follows the
+body in discrete steps and spans 9 metres. The `flow` array samples
+16 × 16 pairs of X and Z velocities in mm/s across the central 4.5 m.
+The export omits the analytic wind waves and the 8 m shoreline grid.
+
+`benchmark-surface.mjs` measures CPU time for the wet simulation steps of
+the crossing (or `#gouttes` with `--exit`), including the rig, loads, current, wake, runoff, spray and
+bubbles, ground refinement and the shoreline solver. It skips WebGL draws.
+Use benchmark-walk.mjs with --water for interactive timing on target
+hardware. This measures a surface crawl and a fully submerged third-person
+view separately from image export.
+
+
+### Checking wind waves
+
+`descent-wave-packets.test.mjs` scans 4–9 m translations over three
+patches of water. Its score is the largest mean correlation at one, two
+and three repeats, measured separately on elevations and gradients.
+It also checks wave energy and half-metre continuity. The score measures
+a property of the simulated surface, not visual similarity of captures.
+`descent-wind.test.mjs` checks the optical slope field across zoom levels.
+
+### Checking runoff in the optical view
+
+`check-drips.mjs` renders four frames of the lake exit at 960 × 540 with
+the normal materials. Each reference masks only the returning-drop band
+in the wave texture. It checks both the physical height and the visible
+pixel difference. Pass `--out=DIR` to save the unmodified frames.
+
+### Checking the crawl in the optical view
+
+`check-crawl.mjs` finds a real surface entry for each hand and foot
+on the fixed-step trajectory. It draws that pose with and without the
+fine data in the GPU texture. Wind, primary waves, spray, anatomy and
+lighting inputs are held fixed. Neither draw enables false colours.
+It counts changed pixels inside a 45-pixel radius around each projected
+contact at 800 × 450 and then checks that an uncropped render produces
+identical pixels. The two bands interfere in the full simulation, so
+the change in a neighbourhood cannot be attributed exclusively to one
+limb. Use `descent-limb-waves.test.mjs` for isolated sources.

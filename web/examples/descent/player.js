@@ -1,0 +1,1672 @@
+import {planetKernel,preparePlanet} from './planet-kernel.js';
+import {duration as seconds} from './site.js';
+import {createGpuTimer} from '../../authoring/world-profile.js';
+import {weatherClock} from './weather-clock.js';
+import {summarize} from './timing.js';
+import {stepZoom} from './zoom.js';
+import {createDescent} from './flight.js';
+import {watchContext,explanation,rendererInfo,checkDevice,standardWebGL} from './render-support.js';
+import {createGpuCadence} from './gpu-cadence.js';
+import {measureTour} from './gpu-tour.js';
+import {createWalker,resetMotion,advanceWalker} from './walk.js';
+import {snowWalk} from './snow-walk.js';
+import {atlasRoute,sceneStart} from './scene-start.js';
+import {createCrossing,crossingDuration,createWaterExit,exitDuration} from './crossing.js';
+import {views} from './views.js';
+import {worldFrame} from './world.js';
+import {createApproach} from './site-jobs.js';
+import {createOrbit} from './orbit.js';
+
+const deviceOnly=typeof __NADIR_DEVICE__==='undefined'||__NADIR_DEVICE__;
+const $=q=>document.querySelector(q);
+let canvas=$('canvas');
+const play=$('#play'), seek=$('#seek'), direction=$('#direction');
+const speed=$('#speed'), status=$('#status'), rate=$('#rate'), fps=$('#fps');
+const profile=$('#observer'),person=$('#person'),lake=$('#lake'),outfit=$('#outfit');
+const down=$('#dive'),up=$('#rise'),reading=$('#height').previousElementSibling;
+const vertical=new Map();
+const height=$('#height'), spacing=$('#spacing'), spawn=$('#spawn'), stick=$('#stick');
+const nub=stick.querySelector('span');
+const duration=seconds*1000,breeze=$('#breeze');
+const weatherRate=$('#weather-rate');
+let weather;
+function setWeatherRate(rate){
+  weather.setRate(rate,performance.now());
+  weatherRate.value=String(rate);
+  schedule();
+}
+const crossing=$('#crossing'),cloth=$('#wet-cloth'),atlas=$('#atlas'),coords=$('#coords');
+const transfer=$('#transfer'),cancel=$('#cancel-transfer');
+const snowPanel=$('#snow-controls'),tracks=$('#tracks'),snow=$('#snow'),snowDepth=$('#snow-depth');
+let snowMode=0,lastSnow,returnView;
+function setSnow(mode){
+  snowMode=mode;
+  snow.ariaPressed=String(!!mode);
+  snow.textContent=mode?'Neige ×'+mode:'Neige';
+  lastSnow=undefined;
+}
+const orbitalLimit=.11;
+function destination(){
+  if(location.hash==='#neige')return worldFrame(-49,-20.5);
+  const match=atlasRoute.exec(location.hash);
+  if(match){
+    const lat=Number(match[2]),lon=Number(match[3]);
+    if(Math.abs(lat)<=90&&Math.abs(lon)<=180)return worldFrame(lat,lon);
+  }
+  return worldFrame();
+}
+function coordinates({lat,lon}){
+  return Math.abs(lat).toFixed(2)+'° '+(lat<0?'S':'N')+' · '+Math.abs(lon).toFixed(2)+'° '+(lon<0?'O':'E');
+}
+const cruise=$('#cruise'),overhead=$('#overhead'),waves=$('#waves'),scale=$('#wave-scale');
+let tour,tourTime,tourEnd,exitRate=1,cloudFlight=false;
+let previousSpeed;
+function leaveCloudFlight(){
+  if(!cloudFlight)return;
+  if(speed.value==='.25')speed.value=previousSpeed;
+  cloudFlight=false;
+}
+let cruiseHeading;
+let windTime=0,lastBreeze;
+const unit=x=>Math.max(0,Math.min(1,x));
+const formats=[0,1,2].map(maximumFractionDigits=>new Intl.NumberFormat('fr-FR',{maximumFractionDigits}));
+function distance(metres){
+  const [x,suffix]=metres>=1000?[metres/1000,'km']:metres>=1?[metres,'m']:[metres*100,'cm'];
+  return formats[x>=100?0:x>=10?1:2].format(x)+' '+suffix;
+}
+
+let view,walk,observer,closed=false,running=false,request,lastTime;
+let suspended=false,stopContext,zoom,routeTimer;
+let orbit,orbitVersion,center,pending;
+const approach=createApproach(async({lat,lon},signal)=>view.travel(worldFrame(lat,lon),{signal}));
+const orientation=[];
+let width,heightPx,progress=0,sign=1,drag,joystick,lastMove;
+const orbital=()=>progress<=orbitalLimit&&!pending&&!running&&(!zoom||zoom.target<=orbitalLimit);
+const look={yaw:0,pitch:0,x:0,z:0,observer:profile.value,thirdPerson:false,detail:false,wetsuit:false,
+  elapsed:0,distance:0,moving:false,run:false,snowTime:0};
+const flightAim={yaw:0,pitch:0},walkAim={yaw:0,pitch:0};
+// Keep short presses through GPU warm-up and site handoffs. Only a
+// simulation step on the destination terrain can consume them.
+const firstSteps=new Set(),keys=new Set(),pad={forward:0,right:0,run:false};
+const samples=[],intervals=[],result=$('#result');
+let lastStep,cadence,phase,driverName;
+const buildName='Nadir · Vol 7';
+function finishWalk(){
+  if(lastStep===undefined)return;
+  // Suppress reports for a tap. Do not mix idle time into the next walk.
+  if(intervals.length>=24)report();
+  lastStep=undefined;
+}
+function report(){
+  const stats=cadence?cadence.snapshot():summarize(intervals);
+  if(!stats.frames)return;
+  if(cadence)result.title='Dernière seconde · images WebGL terminées et P95 des intervalles entre confirmations';
+  result.textContent=width+' × '+heightPx+' · '+formats[1].format(stats.fps)+' i/s · P95 '+formats[1].format(stats.p95MS)+' ms';
+  result.hidden=false;
+}
+function resetReport(){
+  result.hidden=true;
+  intervals.length=0;
+  lastStep=undefined;
+}
+
+let lastReadout,gpuTimer,gpuDue=0,measureGpu=false;
+const gpuRate=$('#gpu-rate'),gpuCost=$('#gpu-cost');
+// Time one frame per quarter second, never block on a query. Callback
+// cadence remains available when the browser restricts timing queries.
+function measure(now){
+  gpuTimer??=createGpuTimer(view.context,{keep:5,pending:2});
+  if(!gpuTimer.supported||now<gpuDue)return;
+  gpuDue=now+250;
+  if(gpuTimer.poll()){
+    const {median}=gpuTimer.report().passes.frame;
+    gpuCost.textContent=formats[1].format(median)+' ms';
+    gpuRate.hidden=false;
+  }
+  measureGpu=true;
+}
+
+// Keep the swimmer's course in world space while the camera orbits.
+function setCruise(enabled){
+  cruiseHeading=enabled?(look.heading??look.yaw):undefined;
+  cruise.ariaPressed=String(enabled);
+  cruise.querySelector('span').textContent=enabled?'Arrêter la nage':'Nage auto';
+  cruise.title=enabled?'Arrêter la nage automatique (N)':'Nager dans la direction du personnage (N)';
+}
+
+function setRunning(value){
+  if(value===running)return;
+  if(value){zoom=undefined;setCruise(false);releaseControls();}
+  if(!value&&tour){
+    // Keep solved momentum and heading when the player takes over.
+    tour=undefined;
+    document.body.classList.remove('exiting');
+    look.handFocus=0;
+    crossing.ariaPressed='false';
+    crossing.textContent=location.hash==='#gouttes'?'Rejouer · R':'Traversée';
+    walkAim.yaw=look.yaw;
+    walkAim.pitch=look.pitch;
+    look.dive=0;
+    if(progress===1)setDirection(-1);
+    direction.disabled=progress===0||progress===1;
+    schedule();
+  }
+  running=value;
+  if(value){atlas.hidden=true;document.body.classList.remove('planet');}
+  play.ariaLabel=play.title=running?'Pause':'Lecture';
+  lastTime=undefined;
+  samples.length=0;
+  rate.hidden=true;
+  if(running)resetReport();
+  schedule();
+}
+
+function setDirection(next){
+  sign=next;
+  const label=sign>0?'Descente':'Remontée';
+  direction.querySelector('span').textContent=label;
+  direction.classList.toggle('up',sign<0);
+  direction.ariaLabel=label+'. Inverser le trajet';
+}
+
+// The GPU-only player waits for confirmation on a later tick. Legacy
+// builds count newly submitted frames. Neither counts control-only ticks.
+function sample(now){
+  if(cadence){
+    cadence.submit(now,phase,view.gpuState());
+    if(rate.hidden||now-lastReadout>=250){
+      const {fps:hz,frames}=cadence.snapshot(phase);
+      if(hz===null||frames/hz<.48){rate.hidden=true;return;}
+      rate.querySelector('dt').textContent=phase;
+      fps.textContent=formats[1].format(hz)+' i/s';
+      rate.hidden=false;
+      lastReadout=now;
+    }
+    return;
+  }
+  samples.push(now);
+  while(samples.length>2 && samples[1]<now-1000)samples.shift();
+  const elapsed=now-samples[0];
+  if(elapsed>=500 && (rate.hidden || now-lastReadout>=250)){
+    const hz=1000*(samples.length-1)/elapsed;
+    fps.textContent=formats[hz>=100?0:1].format(hz)+' i/s';
+    lastReadout=now;
+    rate.hidden=false;
+  }
+}
+
+// Keep the explored position and heading when reversing the flight. The
+// on-foot heading eases away above the trail without rotating the orbit.
+function updateLook(){
+  if(progress===0 || progress===1)leaveCloudFlight();
+  if(orbital())flightAim.yaw=flightAim.pitch=0;
+  const t=unit((progress-.7)/.3), weight=t*t*(3-2*t);
+  look.yaw=flightAim.yaw+weight*walkAim.yaw;
+  look.pitch=flightAim.pitch+weight*walkAim.pitch;
+}
+function turn(dx,dy){
+  const aim=progress===1?walkAim:flightAim;
+  if(dx)aim.yaw=Math.atan2(Math.sin(aim.yaw+dx),Math.cos(aim.yaw+dx));
+  if(!dy)return;
+  const offset=progress===1?flightAim.pitch:0;
+  aim.pitch=Math.max(-Math.PI/2,Math.min(Math.PI/2,offset+aim.pitch+dy))-offset;
+}
+
+let shownWeather,shown,yaw,pitch,x,z,moving,wet=false,swash=false,draining=false,drying=false,dryTimer;
+function invalidate(){
+  resetReport();
+  samples.length=0;
+  // Wheel events can arrive more often than draws. Only changing
+  // phase, site or size should reset a continuous GPU measurement.
+  if(!cadence)rate.hidden=true;
+  lastTime=lastBreeze=shown=undefined;
+  schedule();
+}
+function draw(force=false){
+  if(!tour)updateLook();
+  const choosing=orbital();
+  if(atlas.hidden===choosing||choosing&&orbitVersion!==orbit.version)force=true;
+  if(!force && shownWeather===look.weatherTime && shown===progress && yaw===look.yaw && pitch===look.pitch &&
+    x===look.x && z===look.z && moving===look.moving)return false;
+  const movedAlongPath=progress!==shown;
+  look.time=windTime;
+  const held=key=>Number(keys.has(key)||vertical.has(key));
+  if(!tour)look.dive=held('c')-held(' ');
+  down.classList.toggle('held',look.dive>0);
+  up.classList.toggle('held',look.dive<0);
+  look.orbit=orbital()||pending?orbit.pose.toArray(orientation):undefined;
+  look.inspectWaves=waves.ariaPressed==='true';
+  look.inspectRipples=scale.ariaPressed==='true';
+  look.footContact=progress===1;
+  look.snowfall=snowMode/60000; // m/s, 6 cm/h at normal speed
+  const stats=measureGpu?gpuTimer.time('frame',()=>view.draw(progress,look)):view.draw(progress,look);
+  const next=progress===1?(stats.swimming?'Nage':'Sol'):choosing?'Globe':'Vol';
+  if(cadence&&next!==phase)rate.hidden=true;
+  phase=next;
+  if(!suspended&&!status.hidden)status.hidden=true;
+  measureGpu=false;
+  snowPanel.hidden=progress!==1||!stats.snowy||stats.wet;
+  if(snowPanel.hidden){
+    if(snowMode)setSnow(0);
+    if(returnView){returnView=undefined;tracks.ariaPressed='false';}
+  }else{
+    const amount='+'+formats[1].format(100*stats.cover)+' cm';
+    if(snowDepth.textContent!==amount)snowDepth.textContent=amount;
+  }
+  scale.hidden=!look.inspectWaves||!stats.swimming||stats.under;
+  if(orbital()){
+    orbitVersion=orbit.version;
+    orbit.project(view.camera);
+    const picked=view.pick(0,0)??view.origin;
+    // At a pole all longitudes name the same spot. Round at the route
+    // precision so sub-nanometre noise cannot flip the hemisphere label.
+    const lat=Number(picked.lat.toFixed(7));
+    center={lat,lon:Math.abs(lat)===90?0:Number(picked.lon.toFixed(7))};
+    const text=coordinates(center);
+    if(coords.value!==text)coords.value=text;
+    const pole=$('#pole'),label=lat>0?'Pôle Sud':'Pôle Nord';
+    if(pole.textContent!==label)pole.textContent=pole.title=label;
+  }
+  // Expose the presented position, including the first partial stride.
+  if(progress===1&&(shown!==1||x!==look.x||z!==look.z)){
+    canvas.dataset.walkX=look.x.toFixed(4);
+    canvas.dataset.walkZ=look.z.toFixed(4);
+  }else if(progress!==1&&canvas.hasAttribute('data-walk-x')){
+    delete canvas.dataset.walkX;
+    delete canvas.dataset.walkZ;
+  }
+  shownWeather=look.weatherTime;
+  shown=progress;
+  yaw=look.yaw;
+  pitch=look.pitch;
+  x=look.x;
+  z=look.z;
+  moving=look.moving;
+  const above=distance(stats.under?-stats.eyeY:stats.clearance), step=distance(stats.spacing);
+  const label=stats.under?'Profondeur':'Hauteur sol';
+  if(reading.textContent!==label)reading.textContent=label;
+  if(height.textContent!==above){
+    height.textContent=above;
+    seek.setAttribute('aria-valuetext',above+(stats.under?' sous la surface':' au-dessus du sol'));
+  }
+  if(spacing.textContent!==step)spacing.textContent=step;
+  const ground=progress===1;
+  wet=ground && !!stats.wet;
+  swash=ground && stats.swash;
+  if(cruiseHeading!==undefined && (!ground || !stats.swimming))setCruise(false);
+  draining=ground && !!stats.draining;
+  drying=ground && !wet && !draining && stats.hydro.drying;
+  cloth.hidden=!ground||!stats.hydro.drying||stats.swimming;
+  if(!cloth.hidden){
+    const label=(look.wetsuit?'Néoprène':'Tenue')+' · '+Math.max(1,Math.round(stats.hydro.wetness*100))+' % humide';
+    if(cloth.value!==label)cloth.value=label;
+  }
+  if(atlas.hidden===choosing){
+    atlas.hidden=!choosing;
+    document.body.classList.toggle('planet',choosing);
+  }
+  // Use the last solved immersion, contact and stroke on the next step.
+  look.hydro=ground?stats.hydro:undefined;
+  document.body.classList.toggle('wet',wet);
+  document.body.classList.toggle('swimming',ground && !!stats.swimming);
+  document.body.classList.toggle('under',!!stats.under);
+  document.body.classList.toggle('lakeside',ground && (wet || Math.hypot(x,z+44)<5));
+  const atStart=!ground || (x===(view.spawn?.x??0) && z===(view.spawn?.z??0));
+  if(spawn.hidden!==atStart)spawn.hidden=atStart;
+  if(movedAlongPath){
+    document.body.classList.toggle('landed',ground);
+    const position=pending?.target??progress;
+    seek.valueAsNumber=Math.round(position*seek.max);
+    seek.style.setProperty('--done',100*position+'%');
+  }
+  const end=!!tour || progress===0 || ground;
+  if(direction.disabled!==end)direction.disabled=end;
+  if(!tour&&((ground && sign>0) || (progress===0 && sign<0))){
+    if(running){report();setRunning(false);}
+    setDirection(-sign);
+    if(progress===0){shown=undefined;schedule();}
+  }
+  return true;
+}
+
+// The rate selector controls simulation time in the lake. Keep the
+// camera and the frame-rate readout on the real animation clock.
+function waterStep(delta){
+  const rate=wet&&!running?Number(speed.value):1;
+  return Math.min(.1,Math.min(.1,delta)*rate);
+}
+function advance(now){
+  const wall=lastMove===undefined?1/60:Math.min(.1,Math.max(0,(now-lastMove)/1000));
+  lastMove=now;
+  const held=k=>Number(keys.has(k)||firstSteps.has(k));
+  if(orbital()){
+    if(!drag)orbit.turn((held('arrowright')-held('arrowleft'))*wall,
+      (held('arrowup')-held('arrowdown'))*wall);
+    return;
+  }
+  turn((held('arrowleft')-held('arrowright'))*1.95*wall,
+    (held('arrowup')-held('arrowdown'))*1.5*wall);
+  if(progress!==1)return;
+  const dt=waterStep(wall);
+  updateLook();
+  const auto=cruiseHeading!==undefined,run=auto || keys.has('shift') || pad.run;
+  advanceWalker(walk,look,{
+    forward:auto?Math.cos(look.yaw-cruiseHeading):pad.forward+Math.max(held('w'),held('z'))-held('s'),
+    right:auto?Math.sin(look.yaw-cruiseHeading):pad.right+held('d')-Math.max(held('a'),held('q')),
+    run,
+  },dt);
+  if(dt>0&&firstSteps.size)firstSteps.clear();
+}
+function driving(){
+  return cruiseHeading!==undefined || firstSteps.size>0 || keys.size>Number(keys.has('shift')) || pad.forward!==0 || pad.right!==0;
+}
+function controlsChanged(){
+  if(driving()){
+    setRunning(false);
+    if(lastStep===undefined)resetReport();
+    schedule();
+  }else if(lastMove!==undefined){
+    if(look.coasting)schedule();
+    else if(look.moving){
+      look.moving=look.run=false;
+      schedule();
+    }
+    finishWalk();
+    if(!look.coasting)lastMove=undefined;
+    samples.length=0;
+    rate.hidden=true;
+  }
+}
+function resetStick(){
+  pad.forward=pad.right=0;
+  pad.run=false;
+  joystick=undefined;
+  nub.style.transform='';
+}
+function releaseControls(){
+  keys.clear();
+  firstSteps.clear();
+  vertical.clear();
+  drag=undefined;
+  orbit?.stop();
+  resetStick();
+  resetMotion(look);
+  controlsChanged();
+  if(document.pointerLockElement===canvas)document.exitPointerLock();
+}
+
+// Wind and shoreline motion continue by default even if the player stops.
+function schedule(){
+  clearTimeout(dryTimer);
+  if(!closed&&!suspended)request??=requestAnimationFrame(frame);
+}
+function updateClock(now){
+  let orienting=false;
+  if(pending){
+    const {from,to,start,duration}=pending;
+    const t=duration?unit((now-start)/duration):1;
+    orbit.pose.slerpQuaternions(from,to,t*t*(3-2*t));
+    orienting=t<1;
+    if(pending.ready&&(!orienting||pending.target===1)){
+      pending.commit();
+      orienting=false;
+    }
+  }
+  if(running){
+    if(lastTime!==undefined){
+      intervals.push(now-lastTime);
+      if(tour){
+        const rate=tourEnd===exitDuration?exitRate:Number(speed.value);
+        tourTime=Math.min(tourEnd,tourTime+rate*Math.min(.2,(now-lastTime)/1000));
+      }else{
+        // Do not skip whole cloud banks when a slow frame or a shader
+        // compilation interrupts playback. Manual seeking is unrestricted.
+        const delta=Number(speed.value)*(now-lastTime);
+        const crossingClouds=progress>=.45 && progress<=.532;
+        const step=cloudFlight?Math.min(delta,crossingClouds?20:100):delta;
+        const next=unit(progress+sign*step/duration);
+        if(cloudFlight && progress<.532 && next>=.532){
+          progress=.532;
+          report();
+          setRunning(false);
+        }else progress=pending?Math.min(next,orbitalLimit):next;
+      }
+    }
+    lastTime=now;
+  }
+  return orienting;
+}
+// The loss bit is synchronous. The cancelable event may not arrive
+// until after a failed draw or resize has unwound.
+function lossPending(){
+  if(!stopContext||!view.context.isContextLost())return false;
+  stopContext.suspend();
+  return true;
+}
+function frame(now){
+  request=undefined;
+  if(suspended||closed||lossPending())return;
+  try{
+    cadence?.poll(now);
+    // Keep at most two unfinished scene draws. Input is still coalesced
+    // into the next tick. Do not advance a camera for an unsent image.
+    if(cadence&&(cadence.busy()||(cadence.pending&&!cadence.confirmed()))){
+      schedule();
+      return;
+    }
+    look.weatherTime=weather.at(now);
+    let orienting=updateClock(now);
+    if(tour){
+      const {progress:position,look:pose}=tour(tourTime);
+      progress=position;
+      Object.assign(look,pose);
+    }
+    // Never draw the old terrain past the shared planetary portion of flight.
+    const goal=zoom&&pending?Math.min(zoom.target,orbitalLimit):zoom?.target;
+    const target=zoom?stepZoom(view,zoom,progress,now,goal,.5/seek.max):
+      view.waiting(progress)?undefined:progress;
+    if(target===undefined){
+      lastTime=lastBreeze=lastMove=undefined;
+      rate.hidden=true;
+      if(!phase){
+        const label=view.gpuState().preparing;
+        if(label)$('#render-state').textContent=buildName+' · Préparation · '+label;
+      }
+      schedule();
+      return;
+    }
+    if(zoom){
+      progress=target;
+      if(progress===zoom.target)zoom=undefined;
+      else if(progress!==goal)orienting=true;
+    }
+    // Do not open a timing query around shader creation or first use.
+    if(cadence?.confirmed()||(!cadence&&phase))measure(now);
+    if(tour){
+      windTime=tourTime;
+      lastBreeze=now;
+      draw(true);
+      sample(now);
+      if(tourTime>=tourEnd){report();setRunning(false);}
+      else schedule();
+      return;
+    }
+    const drive=driving();
+    if(orbital())orbit.tick(now);
+    if(cruiseHeading!==undefined && shown===undefined)lastMove=now;
+    else if(!running && (drive || look.coasting))advance(now);
+    // Continue the simulation after key-up until momentum and runoff
+    // have both settled. Only user input contributes to the walk report.
+    if(snowMode){
+      if(lastSnow!==undefined)look.snowTime+=Math.max(0,now-lastSnow)*.001;
+      lastSnow=now;
+    }
+    const live=wet || draining || !!snowMode || (breeze.ariaPressed==='true' && progress>.6);
+    // Moist fibres can keep drying between drops. Decouple their slow
+    // colour change from full-rate animation while standing on shore.
+    if(live || drying || running || drive || look.coasting || drag || progress!==shown) {
+      if(lastBreeze!==undefined){
+        const delta=Math.max(0,(now-lastBreeze)/1000);
+        const dt=drying&&!look.moving?delta:waterStep(delta);
+        windTime+=waterStep(delta);
+        if((wet || draining || drying || (swash&&live)) && !look.moving)look.elapsed+=dt;
+      }
+      lastBreeze=now;
+    }else lastBreeze=undefined;
+    // The last substep can stop after a short displacement. Preserve
+    // its elapsed time and draw a resting pose before going idle.
+    if(!drive && !look.coasting){
+      lastMove=undefined;
+      look.moving=look.run=false;
+    }
+    if(pending?.explain)transfer.hidden=running&&progress<orbitalLimit;
+    const drawn=draw(live||drying||!!pending);
+    if(drawn)sample(now);
+    if(!pending){
+      const stopped=orbital()&&!zoom&&!drag&&!orbit.active&&center;
+      approach.anticipate(stopped&&(center.lat!==view.origin.lat||center.lon!==view.origin.lon)?center:null);
+    }
+    if(orienting||orbit.active||(running&&!(pending&&sign>0&&progress===orbitalLimit)))schedule();
+    else if(drive && drawn){
+      if(progress===1) {
+        if(lastStep===undefined)resetReport();
+        else {
+          intervals.push(now-lastStep);
+          if(intervals.length>600)intervals.shift();
+        }
+        lastStep=now;
+      }
+      schedule();
+    }else if(!document.hidden && (look.coasting || live || weather.running)){
+      schedule();
+    }else if(drying){
+      rate.hidden=true;
+      dryTimer=setTimeout(schedule,230);
+    }else if(!drawn){
+      finishWalk();
+      cadence?.reset();
+      samples.length=0;
+      rate.hidden=true;
+    }
+  }catch(error){if(!lossPending())fail(error);}
+}
+
+function resize(animate=true){
+  const {clientWidth:w,clientHeight:h}=canvas;
+  if(!w||!h||closed||suspended)return;
+  const ratio=Math.min(devicePixelRatio,1920/Math.max(w,h),1080/Math.min(w,h));
+  const x=Math.max(1,Math.round(w*ratio)), y=Math.max(1,Math.round(h*ratio));
+  if(x===width&&y===heightPx)return;
+  cadence?.reset();
+  width=x;heightPx=y;
+  view.resize(width,heightPx);
+  if(animate)invalidate();
+}
+
+function bind(next){
+  cadence?.reset();
+  const controller=createWalker(next.walkHeight,next.obstacles,{swim:true,inertia:true,contact:next.contact});
+  const globe=createOrbit(next.origin);
+  view=next;
+  orbit=globe;
+  orbitVersion=center=undefined;
+  walk=controller;
+  look.x=next.spawn?.x??0;
+  look.z=next.spawn?.z??0;
+  look.hydro=undefined;
+}
+
+function clearTransfer(){
+  clearTimeout(pending?.timer);
+  pending=undefined;
+  transfer.hidden=true;
+  canvas.ariaBusy='false';
+}
+function abortTransfer(){
+  if(!pending)return;
+  const trip=pending;
+  clearTransfer();
+  trip.controller.abort();
+  trip.ready?.dispose();
+}
+
+function seekTo(position){
+  zoom=undefined;
+  clearTimeout(routeTimer);
+  setCruise(false);
+  releaseControls();
+  setRunning(false);
+  progress=unit(position);
+  orbit.focus();
+  look.elapsed=look.distance=0;
+  look.heading=undefined;
+  wet=draining=drying=false;
+  invalidate();
+}
+function pan(dx,dy){
+  if(lastStep===undefined)resetReport();
+  setRunning(false);
+  const gain=(progress===1?-1:1)*1.6/canvas.clientHeight;
+  turn(dx*gain,dy*gain);
+  schedule();
+}
+
+function dispose(){
+  if(closed)return;
+  closed=true;
+  stopContext?.();
+  clearTimeout(routeTimer);
+  approach.cancel();
+  abortTransfer();
+  clearTimeout(dryTimer);
+  clearTimeout(routeTimer);
+  releaseControls();
+  setRunning(false);
+  cancelAnimationFrame(request);
+  observer?.disconnect();
+  cadence?.dispose();
+  gpuTimer?.dispose();
+  view?.dispose();
+}
+function showError(error){
+  // Hide all live controls, including the atlas and swimming panels.
+  for(const element of status.parentElement.children)element.toggleAttribute('hidden',element!==status);
+  status.classList.add('replay');
+  status.querySelector('h1').hidden=status.querySelector('.actions').hidden=false;
+  $('#render-state').textContent=explanation(error);
+  status.querySelector('pre').textContent=String(error?.message||error).slice(0,2048);
+  status.querySelector('button').onclick=()=>location.reload();
+}
+function showDeviceError(error){
+  showError(error);
+  status.classList.add('device-error');
+  const absent=error?.kind==='disabled'||error?.kind==='unavailable';
+  const blocked=absent||['software','unverified','quality'].includes(error?.kind);
+  const heading=status.querySelector('h1');
+  heading.textContent=blocked?'Nadir · WebGL 2 indisponible':'Nadir · Rendu interrompu';
+  const online=/^https?:$/.test(location.protocol);
+  const note=$('#video-note');
+  if(blocked){
+    const details=status.querySelector('pre');
+    const onMac=/Macintosh/.test(navigator.userAgent);
+    const embedded=window.self!==window.top;
+    const context=embedded?'Vue intégrée':online?'Page web':'Fichier local';
+    const checks=document.createElement('div');
+    checks.id='gpu-checks';
+    note.before(checks);
+    function record(label,value){
+      const row=document.createElement('div');
+      row.textContent=label+' · '+value;
+      checks.append(row);
+      details.textContent+='\n'+row.textContent;
+    }
+    details.textContent=buildName+' · '+context+'\n'+details.textContent;
+    if(absent){
+      // A failure message may belong to a single rejected preference.
+      // Compare with a fresh canvas before drawing any conclusion.
+      const plain=standardWebGL(document.createElement('canvas'),message=>{
+        details.textContent+='\nTest standard · '+message.slice(0,1024);
+      });
+      const label={available:'disponible',software:'logiciel',absent:'indisponible',
+        disabled:'désactivé par le navigateur',lost:'contexte créé puis perdu',
+        exception:'exception à la création',unreadable:'contexte créé, capacités illisibles'};
+      record('WebGL 2 standard',label[plain]);
+      record('WebGL 2 avec les réglages de Nadir',error.creationThrew?'exception à la création':'refusé');
+      const refused=plain==='absent'||plain==='disabled';
+      const state=$('#render-state');
+      if(refused){
+        state.textContent=plain==='disabled'||error.kind==='disabled'?
+          'Le navigateur signale que le rendu graphique est désactivé. WebGL 2 échoue avant le chargement de la scène.':
+          'Le navigateur ne crée aucun contexte WebGL 2 dans cette fenêtre, même sur un canevas vide.';
+      }else if(plain==='lost'){
+        heading.textContent='Nadir · Contexte WebGL 2 perdu';
+        state.textContent='Le navigateur a créé le contexte de test puis l’a perdu avant le premier dessin.';
+      }else if(plain==='exception'||plain==='unreadable'){
+        heading.textContent='Nadir · Test WebGL 2 interrompu';
+        state.textContent='Le test standard a déclenché une erreur. Consulte le diagnostic technique.';
+      }else{
+        heading.textContent='Nadir · Profil de rendu indisponible';
+        state.textContent='WebGL 2 répond au test standard. Les réglages de Nadir ne permettent pas de démarrer la scène.';
+      }
+      if(refused&&navigator.gpu?.requestAdapter){
+        // A separate graphics API may be available even when WebGL is
+        // not. This checks availability only and never requests a device.
+        Promise.resolve().then(()=>navigator.gpu.requestAdapter()).then(adapter=>{
+          record('WebGPU',adapter?'adaptateur disponible (Nadir utilise WebGL 2)':'aucun adaptateur');
+        }).catch(()=>record('WebGPU','non vérifiable'));
+      }
+    }else if(error.kind==='software'){
+      heading.textContent='Nadir · Rendu logiciel détecté';
+      record('Profil de Nadir','GPU local requis');
+    }else if(error.kind==='quality'){
+      heading.textContent='Nadir · Profil de rendu indisponible';
+      record('Contexte obtenu',error.message);
+    }else if(error.kind==='unverified'){
+      heading.textContent='Nadir · Pilote non identifié';
+    }
+    if(embedded)note.textContent='Copie ce lien dans un navigateur sur ton appareil pour sortir de la vue intégrée.';
+    else if(onMac)note.textContent=/Chrome|Edg|Chromium/.test(navigator.userAgent)?
+      'Quitte complètement le navigateur avec ⌘Q, puis relance-le. '+(online?
+        'Tu peux aussi ouvrir le lien directement dans Safari.':'Tu peux aussi ouvrir ce fichier dans Safari.'):
+      'Sur Mac, compare avec Chrome. Dans chrome://gpu, vérifie la ligne WebGL2 et la section Problems Detected.';
+    else note.textContent='Vérifie l’accélération graphique dans les paramètres système de ton navigateur puis relance-le.';
+  }
+  const actions=document.createElement('div');
+  actions.className='device-links';
+  status.querySelector('.actions').before(actions);
+  const url=new URL(location.href);
+  // Keep the requested scene and build, not temporary host parameters.
+  const version=url.searchParams.get('v');
+  url.search='';
+  if(version&&/^[a-f0-9]+$/i.test(version))url.searchParams.set('v',version);
+  const link=document.createElement('a');
+  link.href=url.href;
+  link.target='_blank';
+  link.rel='noopener noreferrer';
+  link.textContent='Ouvrir dans un onglet';
+  const copy=document.createElement('button');
+  copy.textContent='Copier le lien';
+  const field=document.createElement('input');
+  field.type='text';
+  field.readOnly=true;
+  field.hidden=true;
+  field.value=url.href;
+  field.setAttribute('aria-label','Adresse de la scène à copier');
+  copy.onclick=async()=>{
+    try{
+      await navigator.clipboard.writeText(url.href);
+      copy.textContent='Lien copié';
+    }catch{
+      field.hidden=false;
+      field.focus();
+      field.select();
+      copy.textContent='Copier manuellement';
+    }
+  };
+  if(online)actions.append(link,copy);
+  const log=status.querySelector('pre');
+  const report=document.createElement('button');
+  report.textContent='Copier le diagnostic';
+  report.onclick=async()=>{
+    try{
+      await navigator.clipboard.writeText(log.textContent);
+      report.textContent='Diagnostic copié';
+    }catch{
+      log.closest('details').open=true;
+      const range=document.createRange();
+      range.selectNodeContents(log);
+      const selection=getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      log.focus();
+    }
+  };
+  actions.append(report);
+  if(!online)return;
+  if(typeof __NADIR_DEVICE__!=='undefined'&&__NADIR_DEVICE__){
+    // Download the original offline page without host-injected scripts.
+    const preview=typeof __NADIR_PREVIEW__!=='undefined'&&__NADIR_PREVIEW__;
+    const file=document.createElement('a');
+    file.textContent=preview?'Télécharger la démo (.zip)':'Télécharger la démo autonome';
+    file.href=preview?new URL('nadir-gpu.zip',url).href:url.href.split('#')[0];
+    file.download=preview?'nadir-gpu.zip':'nadir-gpu.html';
+    actions.append(file);
+  }
+  actions.append(field);
+}
+function fail(error){
+  if(closed)return;
+  console.warn(error);
+  try{dispose();}catch(reason){console.error(reason);}
+  if(typeof __NADIR_DEVICE__==='undefined'||__NADIR_DEVICE__){
+    showDeviceError(error);
+  }else{
+    import('./fallback.js').then(({fallback})=>fallback(error,center??view?.origin??destination(),destination,showError))
+      .catch(reason=>{console.error(reason);showError(error);});
+  }
+}
+
+function connect(){
+  const viewpoints=$('#views'),names=Object.keys(views);
+  const labels={sun:'Contre-jour',glade:'Clairière',wall:'Falaise',front:'Sentier'};
+  let next=0;
+  function labelView(){
+    viewpoints.ariaLabel=viewpoints.title='Vues au sol · '+labels[names[next]]+' ('+(next+1)+'/'+names.length+')';
+  }
+  labelView();
+  profile.onchange=()=>{
+    look.observer=profile.value;
+    invalidate();
+  };
+  function setPerson(third){
+    look.thirdPerson=third;
+    look.detail=false;
+    person.ariaPressed=String(third);
+    person.querySelector('span').textContent=third?'3e pers.':'1re pers.';
+    person.title=third?'Première personne (V) · Plan rapproché (B)':'Passer en troisième personne (V)';
+  }
+  tracks.onclick=()=>{
+    if(returnView){
+      const {yaw,pitch,third,detail}=returnView;
+      Object.assign(walkAim,{yaw,pitch});
+      setPerson(third);
+      look.detail=detail;
+      returnView=undefined;
+    }else{
+      returnView={...walkAim,third:look.thirdPerson,detail:look.detail};
+      walkAim.yaw=(look.heading??look.yaw)+Math.PI-flightAim.yaw;
+      walkAim.pitch=-.84-flightAim.pitch;
+      setPerson(false);
+    }
+    tracks.ariaPressed=String(!!returnView);
+    invalidate();
+  };
+  snow.onclick=()=>{
+    setSnow(snowMode===0?300:snowMode===300?1:0);
+    invalidate();
+  };
+  function toggleDetail(){
+    if(tour)setRunning(false);
+    look.detail=Number(look.detail)<.5;
+    invalidate();
+  }
+  person.onclick=()=>{
+    if(tour)setRunning(false);
+    setPerson(!look.thirdPerson);
+    invalidate();
+  };
+  let lakeSuit=true;
+  outfit.onchange=()=>{
+    if(tour)setRunning(false);
+    // Keep the current immersion, stroke and camera for direct comparison.
+    outfit.blur();
+    lakeSuit=look.wetsuit=outfit.value==='wetsuit';
+    invalidate();
+  };
+  function jump({x=0,z=0,yaw=0,pitch=0,heading,detail=false},third=false,wetsuit=false){
+    if(pending)cancelTrip();
+    seekTo(1);
+    flightAim.yaw=flightAim.pitch=0;
+    walkAim.yaw=yaw;
+    walkAim.pitch=pitch;
+    look.x=x;
+    look.z=z;
+    look.heading=heading;
+    look.wetsuit=wetsuit;
+    outfit.value=wetsuit?'wetsuit':'hiking';
+    setPerson(third);
+    look.detail=detail;
+  }
+  function startScene(hash){
+    const pose=sceneStart(hash,view);
+    if(!pose)return false;
+    if(hash==='#nage')lakeSuit=true;
+    jump(pose,pose.third,hash==='#lac'?lakeSuit:pose.wetsuit);
+    if(pose.snow){
+      Object.assign(look,snowWalk(view,walk));
+      windTime=look.elapsed;
+    }else if(pose.cloud){
+      cloudFlight=true;
+      previousSpeed=speed.value;
+      seekTo(pose.progress);
+      setDirection(1);
+      speed.value='.25';
+      if(pose.autoplay)setRunning(true);
+    }else if(pose.time!==undefined)windTime=pose.time;
+    return true;
+  }
+  function homeScene(hash){
+    if(view.origin.home)startScene(hash);
+    else location.hash=hash;
+  }
+  lake.onclick=()=>homeScene('#lac');
+  $('#swimmer').onclick=()=>homeScene('#nage');
+  function startWake(){
+    // Prime the real solver without drawing the lead-in. Preserve the
+    // stroke, fluid field and momentum of this exact frame on handover.
+    seekTo(1);
+    setDirection(-1);
+    setPerson(true);
+    lakeSuit=true;
+    outfit.value='wetsuit';
+    const {look:pose}=createCrossing(view)(13.68);
+    // Oblique incidence makes the ripples readable in the sky reflection.
+    Object.assign(pose,{yaw:-1.16,pitch:-.1,detail:.36});
+    Object.assign(look,pose);
+    windTime=pose.time;
+    flightAim.yaw=flightAim.pitch=0;
+    walkAim.yaw=pose.yaw;
+    walkAim.pitch=pose.pitch;
+    setCruise(true);
+  }
+  cruise.onclick=()=>{
+    if(tour)setRunning(false);
+    setCruise(cruiseHeading===undefined);
+    controlsChanged();
+    canvas.focus({preventScroll:true});
+  };
+  function setRipples(fine){
+    scale.ariaPressed=String(fine);
+    const unit=fine?'mm':'cm';
+    scale.querySelector('b').textContent='−5 '+unit;
+    scale.querySelector('strong').textContent='+5 '+unit;
+    scale.querySelector('span').textContent=fine?'Rides de contact':'Sillage hors vent';
+  }
+  scale.onclick=()=>{
+    setRipples(waves.ariaPressed!=='true'||scale.ariaPressed!=='true');
+    waves.ariaPressed='true';
+    canvas.focus({preventScroll:true});
+    invalidate();
+  };
+  waves.onclick=()=>{
+    setRipples(false);
+    waves.ariaPressed=String(waves.ariaPressed!=='true');
+    canvas.focus({preventScroll:true});
+    invalidate();
+  };
+  overhead.onclick=()=>{
+    if(tour)setRunning(false);
+    setPerson(true);
+    flightAim.yaw=flightAim.pitch=0;
+    look.heading??=look.yaw;
+    walkAim.yaw=(cruiseHeading??look.heading)+.23;
+    walkAim.pitch=-.995;
+    canvas.focus({preventScroll:true});
+    invalidate();
+  };
+  function startExit(){
+    if(!view.origin.home||pending)return;
+    jump({},true,true);
+    lakeSuit=true;
+    waves.ariaPressed='false';
+    setRipples(false);
+    tour=createWaterExit(view);
+    tourEnd=exitDuration;
+    tourTime=0;
+    document.body.classList.add('exiting');
+    crossing.ariaPressed='true';
+    crossing.textContent='Piloter';
+    setRunning(true);
+    // Be ready for a manual takeover before the first frame arrives.
+    Object.assign(look,tour(0).look);
+  }
+  $('#exit-replay').onclick=startExit;
+  $('#exit-manual').onclick=()=>setRunning(false);
+  $('#exit-rate').onclick=()=>{
+    exitRate=exitRate===1?.5:1;
+    $('#exit-rate').textContent=exitRate===1?'Ralenti':'Vitesse normale';
+  };
+  function startCrossing(){
+    if(!view.origin.home){location.hash='traversee';return;}
+    if(pending)cancelTrip();
+    seekTo(0);
+    setDirection(1);
+    setPerson(true);
+    outfit.value='wetsuit';
+    lakeSuit=true;
+    flightAim.yaw=flightAim.pitch=walkAim.yaw=walkAim.pitch=0;
+    tour=createCrossing(view);
+    tourEnd=crossingDuration;
+    tourTime=0;
+    crossing.ariaPressed='true';
+    crossing.textContent='Piloter';
+    setRunning(true);
+  }
+  crossing.onclick=()=>{
+    if(tour)setRunning(false);
+    else if(location.hash==='#gouttes'&&view.origin.home)startExit();
+    else startCrossing();
+  };
+  function applyRoute(){
+    leaveCloudFlight();
+    if(location.hash==='#gouttes'){startExit();return;}
+    crossing.textContent='Traversée';
+    if(location.hash==='#survol'){
+      // Keep the normal flight path, lens and controls above open water.
+      // The ground endpoint is the same lake column after a wheel zoom.
+      jump({z:-116},true,true);
+      seekTo(.795);
+      flightAim.pitch=.27;
+      setDirection(1);
+      breeze.ariaPressed='true';
+      waves.ariaPressed='false';
+      setRipples(false);
+      return;
+    }
+    if(startScene(location.hash))return;
+    if(location.hash==='#meteo'){
+      jump({});
+      seekTo(.44);
+      setDirection(1);
+      setWeatherRate(30);
+      return;
+    }
+    if(location.hash==='#approche'){
+      jump({});
+      seekTo(.45);
+      setDirection(1);
+      setRunning(true);
+    }
+    if(!location.hash||location.hash.startsWith('#monde'))seekTo(0);
+    if(location.hash.startsWith('#vol=')){
+      const paused=atlasRoute.exec(location.hash)?.[4];
+      seekTo(Number(paused??0));
+      look.x=view.spawn?.x??0;
+      look.z=view.spawn?.z??0;
+      flightAim.yaw=flightAim.pitch=walkAim.yaw=walkAim.pitch=0;
+      setDirection(1);
+      setPerson(true);
+      look.wetsuit=submergedStart();
+      outfit.value=look.wetsuit?'wetsuit':'hiking';
+      if(!paused)setRunning(true);
+    }
+    if(location.hash==='#traversee')startCrossing();
+    if(location.hash==='#sillage'||location.hash==='#impacts'){
+      const fine=location.hash==='#impacts';
+      startWake();
+      waves.ariaPressed=String(fine);
+      setRipples(fine);
+      if(fine)overhead.click();
+    }
+  }
+  function submergedStart(){
+    return sceneStart('#sol',view).wetsuit;
+  }
+  function cancelTrip(){
+    if(!pending)return;
+    zoom=undefined;
+    clearTimeout(routeTimer);
+    releaseControls();
+    abortTransfer();
+    setRunning(false);
+    progress=0;
+    setDirection(1);
+    // Keep the globe at its current attitude so the user can immediately
+    // drag elsewhere. The terrain beneath it is still the previous site.
+    history.replaceState(null,'',view.origin.home?'#monde':siteHash(view.origin,'monde'));
+    invalidate();
+  }
+  cancel.onclick=cancelTrip;
+
+  // The old tangent frame renders the globally sampled planet until the
+  // new local mesh, solver and contact data can take over together.
+  function prepare(next){
+    const from=orbit.pose.clone();
+    seekTo(orbital()?progress:0);
+    orbit.focus(next);
+    const to=orbit.pose.clone();
+    orbit.pose.copy(from);
+    flightAim.yaw=flightAim.pitch=walkAim.yaw=walkAim.pitch=0;
+    const {controller,promise}=approach.take(next);
+    const trip=pending={controller,next,from,to,start:performance.now(),
+      duration:Math.min(540,320*from.angleTo(to)),commit};
+    canvas.ariaBusy='true';
+    transfer.hidden=true;
+    transfer.querySelector('span').textContent='Préparation du relief…';
+    cancel.hidden=false;
+    trip.timer=setTimeout(()=>{
+      if(pending!==trip)return;
+      trip.explain=true;
+      transfer.hidden=running&&progress<orbitalLimit;
+    },240);
+    planTransfer();
+    function commit(){
+      const previous=view;
+      try{
+        trip.ready.resize(width,heightPx);
+        bind(trip.ready);
+      }catch(error){failed(error);return;}
+      clearTransfer();
+      previous.dispose();
+      if(trip.controlled){
+        if(!zoom)progress=trip.target??progress;
+        setPerson(true);
+        look.wetsuit=submergedStart();
+        outfit.value=look.wetsuit?'wetsuit':'hiking';
+        lastMove=undefined;
+      }else applyRoute();
+      // Do not charge a stall at the orbital limit to the flight clock.
+      lastTime=lastBreeze=shown=undefined;
+    }
+    function failed(error){
+      if(pending!==trip)return;
+      console.error(error);
+      cancelTrip();
+      transfer.querySelector('span').textContent='Relief indisponible. Choisis un autre lieu.';
+      cancel.hidden=true;
+      transfer.hidden=false;
+      setTimeout(()=>{if(!pending)transfer.hidden=true;},4500);
+    }
+    async function load(){
+      try{
+        const ready=await promise;
+        if(pending!==trip){ready?.dispose();return;}
+        trip.ready=ready;
+        schedule();
+      }catch(error){failed(error);}
+    }
+    load();
+  }
+  function planTransfer(){
+    const route=atlasRoute.exec(location.hash);
+    pending.controlled=route?.[1]==='vol'||route?.[1]==='sol';
+    setDirection(1);
+    if(route?.[1]==='vol'&&!route[4]){
+      pending.target=undefined;
+      setRunning(true);
+    }else{
+      setRunning(false);
+      preview(route?.[1]==='sol'?1:Number(route?.[4]??0));
+    }
+  }
+  function preview(t){
+    zoom=undefined;
+    pending.target=t;
+    progress=Math.min(orbitalLimit,t);
+    invalidate();
+  }
+  function followHash(){
+    if(closed)return;
+    if(deviceOnly&&location.hash==='#mesure'){location.reload();return;}
+    const next=destination();
+    if(pending&&pending.next.lat===next.lat&&pending.next.lon===next.lon){
+      planTransfer();
+      return;
+    }
+    abortTransfer();
+    leaveCloudFlight();
+    if(next.lat!==view.origin.lat||next.lon!==view.origin.lon)prepare(next);
+    else applyRoute();
+  }
+  addEventListener('hashchange',followHash);
+  followHash();
+  $('#offshore').onclick=()=>{
+    if(view.origin.home)jump({z:-61,pitch:.028},true,look.wetsuit);
+    else location.hash='nage';
+  };
+  for(const [button,key] of [[down,'c'],[up,' ']]) {
+    button.onpointerdown=e=>{
+      e.preventDefault();
+      if(tour)setRunning(false);
+      button.setPointerCapture(e.pointerId);
+      vertical.set(key,e.pointerId);
+      schedule();
+    };
+    button.onpointerup=button.onlostpointercapture=button.onpointercancel=e=>{
+      if(vertical.get(key)===e.pointerId)vertical.delete(key);
+    };
+    button.oncontextmenu=e=>e.preventDefault();
+  }
+  viewpoints.onclick=()=>{
+    if(!view.origin.home){location.hash='monde';return;}
+    jump(views[names[next]]);
+    next=(next+1)%names.length;
+    labelView();
+  };
+  weatherRate.onchange=()=>setWeatherRate(Number(weatherRate.value));
+  $('#through-cloud').onclick=()=>{
+    const site=selectedSite();
+    if(site.lat||site.lon)return choose(site,'traversee-nuage');
+    if(location.hash==='#traversee-nuage')applyRoute();
+    else location.hash='traversee-nuage';
+  };
+  breeze.onclick=()=>{
+    breeze.ariaPressed=String(breeze.ariaPressed!=='true');
+    schedule();
+  };
+  // The first input creates one history entry. Further wheel or scrub
+  // samples update that same destination without restarting preparation.
+  function siteHash(site,mode,position){
+    const lat=site.lat.toFixed(7),lon=site.lon.toFixed(7);
+    return '#'+mode+'='+lat+','+lon+(position===undefined?'':','+position.toFixed(8));
+  }
+  function choose(site,mode='vol',position){
+    releaseControls();
+    const route=siteHash(site,mode,position);
+    if(location.hash!==route)history.pushState(null,'',route);
+    followHash();
+  }
+  function selectedSite(){
+    if(pending)return pending.next;
+    if(!orbital())return view.origin;
+    if(orbitVersion===orbit.version&&center)return center;
+    // Input can arrive before the first draw after a rotation. At nadir
+    // the centre ray intersects the sphere along the rotated local up.
+    const {x,y,z}=view.camera.up.clone().applyQuaternion(orbit.pose);
+    return view.origin.location(x,y,z);
+  }
+  function movedCenter(site){
+    return orbital()&&
+      (Math.abs(site.lat-view.origin.lat)>=1e-7||Math.abs(site.lon-view.origin.lon)>=1e-7);
+  }
+  function descend(){
+    const site=selectedSite();
+    if(movedCenter(site))return choose(site);
+    orbit.focus();
+    setDirection(1);
+    setRunning(true);
+  }
+  function travel(position,animate=false){
+    const t=unit(position),site=selectedSite();
+    const start=progress,time=zoom?.time??performance.now();
+    const continuous=animate?!!zoom:seek.matches(':active');
+    clearTimeout(routeTimer);
+    if(t<=orbitalLimit&&(orbital()||pending)){
+      // The globe already covers this range. Changing its scale should
+      // neither reset its orientation nor turn it north-up at a new site.
+      if(pending)cancelTrip();
+      orbit.stop();
+      progress=animate?start:t;
+      zoom=animate?{target:t,time}:undefined;
+      invalidate();
+      return;
+    }
+    if(pending){
+      if(!t){cancelTrip();return;}
+      setRunning(false);
+      releaseControls();
+      pending.controlled=true;
+      preview(t);
+    }else if(t>0&&movedCenter(site)){
+      if(t===1)choose(site,'sol');
+      else choose(site,'vol',t);
+    }else seekTo(t);
+    const current=location.hash;
+    if(pending||atlasRoute.test(current)){
+      const route=t===1?siteHash(site,'sol'):t===0?siteHash(site,'monde'):siteHash(site,'vol',t);
+      // High-rate trackpads can exhaust browser history quotas. Update
+      // navigation immediately, but coalesce intermediate URL writes.
+      const replace=()=>{if(current===location.hash)history.replaceState(null,'',route);};
+      if(route!==current){
+        if(continuous)routeTimer=setTimeout(replace,120);
+        else replace();
+      }
+    }
+    // Keep the requested position separate from the current frame. The
+    // next wheel tick composes with the target even during a site handoff.
+    if(animate){
+      progress=start;
+      zoom={target:t,time};
+    }
+  }
+  function zoomBy(amount){
+    const from=zoom?.target??pending?.target??progress;
+    const to=unit(from+amount);
+    if(to!==from)travel(to,true);
+  }
+  play.onclick=()=>{
+    if(pending){
+      if(!running){
+        pending.controlled=true;
+        if(pending.target<=orbitalLimit)pending.target=undefined;
+      }
+      setRunning(!running);
+    }else if(orbital()&&(progress===0||movedCenter(selectedSite())))descend();
+    else setRunning(!running);
+  };
+  $('#land-here').onclick=()=>choose(selectedSite());
+  direction.onclick=()=>{
+    setDirection(-sign);
+    if(pending){pending.target=undefined;schedule();}
+  };
+  seek.onpointerdown=()=>{
+    orbit.stop();
+    setRunning(false);
+  };
+  seek.oninput=()=>travel(seek.valueAsNumber/seek.max);
+  $('#orbit').onclick=()=>{
+    if(pending){cancelTrip();return;}
+    if(orbital()){travel(0);return;}
+    flightAim.yaw=flightAim.pitch=0;
+    seekTo(0);
+  };
+  $('#rotate').onclick=()=>{
+    orbit.focus(worldFrame(0,(selectedSite().lon+630)%360-180));
+    schedule();
+  };
+  $('#pole').onclick=()=>{
+    orbit.focus(worldFrame(selectedSite().lat>0?-90:90,0));
+    schedule();
+  };
+  function pointer(e){
+    const box=canvas.getBoundingClientRect();
+    return [2*(e.clientX-box.left)/box.width-1,1-2*(e.clientY-box.top)/box.height];
+  }
+  $('#ground').onclick=()=>travel(1);
+  $('#home').onclick=()=>{
+    if(tour)setRunning(false);
+    if(orbital())orbit.focus();
+    flightAim.yaw=flightAim.pitch=walkAim.yaw=walkAim.pitch=0;
+    schedule();
+  };
+  spawn.onclick=()=>{
+    jump(view.spawn??{});
+    canvas.focus({preventScroll:true});
+  };
+  $('#save').onclick=()=>{
+    releaseControls();
+    setRunning(false);
+    try{
+      // WebGL can discard the drawing buffer after the previous presentation.
+      draw(true);
+      const link=document.createElement('a');
+      link.download='nadir-'+seek.value+'.png';
+      link.href=canvas.toDataURL('image/png');
+      link.click();
+    }catch(error){fail(error);}
+  };
+  canvas.addEventListener('wheel',e=>{
+    if(e.ctrlKey)return;
+    e.preventDefault();
+    const scale=e.deltaMode===1?16:e.deltaMode===2?canvas.clientHeight:1;
+    zoomBy(e.deltaY*scale/5500);
+  },{passive:false});
+  let touch=false,lastTap,pinch;
+  const span=(a,b)=>Math.max(8,Math.hypot(a.x-b.x,a.y-b.y));
+  function finishPinch(e){
+    if(!pinch||!pinch.has(e.pointerId))return false;
+    pinch=undefined;
+    return true;
+  }
+  canvas.onpointerdown=e=>{
+    if(pinch||e.button!==0||document.pointerLockElement===canvas)return;
+    if(drag){
+      if(!touch||e.pointerType!=='touch'||e.pointerId===drag.id)return;
+      canvas.setPointerCapture(e.pointerId);
+      pinch=new Map([[drag.id,drag],[e.pointerId,{x:e.clientX,y:e.clientY}]]);
+      orbit.stop();
+      drag=lastTap=undefined;
+      return;
+    }
+    if(progress===0&&orbitVersion===undefined)return;
+    setRunning(false);
+    zoom=undefined;
+    if(pending&&progress<=orbitalLimit){
+      const current=progress;
+      cancelTrip();
+      progress=current;
+    }
+    canvas.setPointerCapture(e.pointerId);
+    touch=e.pointerType==='touch';
+    drag={id:e.pointerId,x:e.clientX,y:e.clientY,travel:0,start:e.timeStamp,
+      threshold:touch?7:3,braking:orbit.active};
+    if(orbital()){
+      orbit.project(view.camera);
+      orbit.press(...pointer(e),e.timeStamp);
+    }
+  };
+  canvas.onpointermove=e=>{
+    if(pinch?.has(e.pointerId)){
+      const [a,b]=pinch.values(),point=pinch.get(e.pointerId),before=span(a,b);
+      point.x=e.clientX;
+      point.y=e.clientY;
+      // The flight path is logarithmic in altitude. A reversal of the
+      // same pinch therefore undoes the zoom, independent of event rate.
+      zoomBy(Math.log(span(a,b)/before)/14);
+      return;
+    }
+    if(e.pointerId!==drag?.id || document.pointerLockElement===canvas)return;
+    drag.travel+=Math.hypot(e.clientX-drag.x,e.clientY-drag.y);
+    if(orbital()){
+      if(drag.travel>=drag.threshold){
+        orbit.move(...pointer(e),e.timeStamp);
+        schedule();
+      }
+    }else pan(e.clientX-drag.x,e.clientY-drag.y);
+    drag.x=e.clientX;
+    drag.y=e.clientY;
+  };
+  // Touch browsers do not consistently synthesize a double-click.
+  canvas.onpointerup=e=>{
+    if(finishPinch(e)||e.pointerId!==drag?.id)return;
+    if(orbital()){
+      if(e.clientX!==drag.x||e.clientY!==drag.y)canvas.onpointermove(e);
+      if(drag.travel>=drag.threshold){
+        orbit.release(e.timeStamp);
+        schedule();
+      }else{
+        orbit.stop();
+        // A press that stops inertia, or a hold, is not a landing tap.
+        if(!drag.braking&&e.timeStamp-drag.start<350){
+          const site=view.pick(...pointer(e));
+          if(site)choose(site);
+        }
+      }
+      drag=undefined;
+      return;
+    }
+    if(progress<.21&&drag.travel<7){
+      const site=view.pick(...pointer(e));
+      if(site){drag=undefined;choose(site);return;}
+    }
+    const tap=touch && progress===1 && look.thirdPerson && drag.travel<12 && e.timeStamp-drag.start<300;
+    drag=undefined;
+    if(tap && lastTap && e.timeStamp-lastTap.time<350 &&
+      Math.hypot(e.clientX-lastTap.x,e.clientY-lastTap.y)<28){
+      toggleDetail();
+      lastTap=undefined;
+    }else lastTap=tap?{x:e.clientX,y:e.clientY,time:e.timeStamp}:undefined;
+  };
+  canvas.onpointercancel=canvas.onlostpointercapture=e=>{
+    if(finishPinch(e))return;
+    if(e.pointerId===drag?.id){orbit.stop();drag=lastTap=undefined;}
+  };
+  canvas.ondblclick=async e=>{
+    if(progress!==1 || touch || !canvas.requestPointerLock)return;
+    try{await canvas.requestPointerLock();}catch{/* Drag remains available in restricted viewers. */}
+  };
+  document.addEventListener('mousemove',e=>{
+    if(document.pointerLockElement===canvas)pan(e.movementX,e.movementY);
+  });
+  document.addEventListener('pointerlockchange',()=>{
+    document.body.classList.toggle('locked',document.pointerLockElement===canvas);
+  });
+
+  // Independent pointer captures let one thumb steer while the other looks.
+  function steer(e){
+    if(e.pointerId!==joystick?.id)return;
+    const dx=e.clientX-joystick.x,dy=e.clientY-joystick.y;
+    const length=Math.hypot(dx,dy), radius=joystick.radius;
+    const amount=unit((length/radius-.11)/.89);
+    const scale=length?Math.min(radius/length,1):0;
+    nub.style.transform='translate('+dx*scale+'px,'+dy*scale+'px)';
+    pad.run=unit((amount-.8)/.2);
+    const travel=Math.min(1,amount/.8);
+    pad.right=length?dx*travel/length:0;
+    pad.forward=length?-dy*travel/length:0;
+    controlsChanged();
+  }
+  stick.onpointerdown=e=>{
+    if(joystick || e.button!==0 || progress!==1)return;
+    if(cruiseHeading!==undefined)setCruise(false);
+    const box=stick.getBoundingClientRect();
+    stick.setPointerCapture(e.pointerId);
+    joystick={id:e.pointerId,x:box.left+box.width/2,y:box.top+box.height/2,radius:box.width*.36};
+    steer(e);
+  };
+  stick.onpointermove=steer;
+  stick.onpointerup=stick.onpointercancel=stick.onlostpointercapture=e=>{
+    if(e.pointerId===joystick?.id){resetStick();controlsChanged();}
+  };
+
+  function explore(key,shift,held=true){
+    if(zoom||(progress!==1&&pending?.target!==1)){
+      const site=selectedSite();
+      leaveCloudFlight();
+      travel(1);
+      if(!pending){
+        setPerson(true);
+        if(look.x===(view.spawn?.x??0)&&look.z===(view.spawn?.z??0)&&submergedStart()){
+          look.wetsuit=true;
+          outfit.value='wetsuit';
+        }
+        if(!location.hash.startsWith('#sol='))history.replaceState(null,'',siteHash(site,'sol'));
+      }
+    }
+    if(cruiseHeading!==undefined)setCruise(false);
+    if(document.activeElement!==canvas)canvas.focus({preventScroll:true});
+    if(shift)keys.add('shift');
+    if(held)keys.add(key);
+    firstSteps.add(key);
+    controlsChanged();
+  }
+  // Take over taps and held keys from the initial terrain and WASM load.
+  starting.abort();
+  for(const [key,held] of pressedAtStart)if(key!=='shift')explore(key,pressedAtStart.get('shift'),held);
+  pressedAtStart.clear();
+  const arrows=['arrowleft','arrowright','arrowup','arrowdown'];
+  addEventListener('keydown',e=>{
+    if(closed || suspended || e.metaKey || e.ctrlKey || e.altKey || e.isComposing)return;
+    const key=e.key.toLowerCase();
+    if(movement.includes(key)&&!e.target.matches?.('textarea,input:not([type=range]),[contenteditable]')){
+      e.preventDefault();
+      if(!e.repeat)explore(key,e.shiftKey);
+      return;
+    }
+    if(e.target===speed)return;
+    if(key==='r'&&location.hash==='#gouttes'&&!pending){
+      e.preventDefault();
+      if(!e.repeat)startExit();
+      return;
+    }
+    if(pending&&key==='escape'){e.preventDefault();cancelTrip();return;}
+    if(document.body.classList.contains('swimming') && (key==='n'||key==='h'||key==='o'||key==='i')){
+      e.preventDefault();
+      if(!e.repeat)(key==='n'?cruise:key==='o'?waves:key==='i'?scale:overhead).click();
+      return;
+    }
+    if(!snowPanel.hidden && (key==='t'||key==='f')){
+      e.preventDefault();
+      if(!e.repeat)(key==='t'?tracks:snow).click();
+      return;
+    }
+    if(key==='b' && progress===1 && look.thirdPerson){
+      e.preventDefault();
+      if(!e.repeat)toggleDetail();
+      return;
+    }
+    if(e.target===outfit && (key===' '||arrows.includes(key)))return;
+    if(wet && (key==='c'||key===' ')){
+      e.preventDefault();
+      if(tour)setRunning(false);
+      keys.add(key);
+      schedule();
+      return;
+    }
+    if(key==='v' && progress===1){
+      e.preventDefault();
+      if(!e.repeat)person.click();
+      return;
+    }
+    if((e.target===seek || e.target===profile) && key!=='shift')return;
+    if(((progress===1||pending?.target===1) && key==='shift') || arrows.includes(key)){
+      if(key!=='shift')e.preventDefault();
+      if(!e.repeat){
+        keys.add(key);
+        controlsChanged();
+      }
+      return;
+    }
+    switch(e.key){
+      case ' ': if(e.target!==canvas)return; if(!e.repeat)play.click();break;
+      case 'Home': $('#home').click();break;
+      case 'PageUp': zoomBy(-.05);break;
+      case 'PageDown': zoomBy(.05);break;
+      default:return;
+    }
+    e.preventDefault();
+  });
+  addEventListener('keyup',e=>{
+    const key=e.key.toLowerCase();
+    // A quick tap can end before the browser delivers its first frame.
+    if(lastMove===undefined && arrows.includes(key) && keys.has(key))advance(performance.now());
+    if(keys.delete(key))controlsChanged();
+  });
+  addEventListener('blur',()=>{pinch=undefined;releaseControls();});
+  document.addEventListener('visibilitychange',()=>{
+    lastSnow=undefined;
+    if(document.hidden){cadence?.reset();releaseControls();setRunning(false);}
+    else invalidate();
+  });
+  addEventListener('pagehide',e=>{
+    if(e.persisted){releaseControls();setRunning(false);}
+    else dispose();
+  });
+  observer=new ResizeObserver(()=>{
+    try{if(!lossPending())resize();}catch(error){if(!lossPending())fail(error);}
+  });
+  observer.observe(canvas);
+}
+
+function recoveryStatus(stage,slow,reason){
+  const actions=status.querySelector('.actions');
+  $('#render-state').textContent=slow?'WebGL 2 reste indisponible. La reprise automatique reste active.':
+    'Rétablissement du rendu 3D…';
+  actions.hidden=!slow;
+  if(slow){
+    const describe=(label,info)=>{
+      if(!Number.isFinite(info?.progress))return;
+      const height=info.height??info.clearance;
+      return label+' · '+(100*info.progress).toFixed(2)+' % · '+
+        (height<100?height.toFixed(2):Math.round(height))+' m · '+info.pass+
+        (info.clouds?' + nuages':'')+(info.mirror?' + miroir':'')+(info.effects?' + contacts':'');
+    };
+    const current=view?.gpuState(),confirmed=cadence?.confirmed();
+    const details=[buildName,'Étape · '+stage,'Surface · '+canvas.width+' × '+canvas.height,
+      canvas.dataset.gpuProfile,driverName,reason,
+      confirmed?describe('Dernière image confirmée par le GPU',confirmed):cadence&&'Aucune image confirmée par le GPU',
+      'Position demandée · '+(100*progress).toFixed(2)+' %',
+      confirmed&&[confirmed.programs+' programmes',confirmed.textures+' textures',confirmed.geometries+' géométries'].join(' · '),
+      describe('Dernière image demandée',current),
+      current?.preparing&&'Préparation en cours · '+current.preparing,
+      current&&'Site · '+coordinates(view.origin),
+    ].filter(Boolean);
+    status.querySelector('pre').textContent=details.join('\n');
+    actions.querySelector('details').open=true;
+    actions.querySelector('button').onclick=()=>location.reload();
+  }
+  status.hidden=false;
+}
+
+async function initialise(){
+  // Standalone builds already initialized the embedded kernel. Keep
+  // WebGL creation in the same task as the historical standalone player.
+  if(typeof __NADIR_RUST_PLANET__==='undefined')await preparePlanet();
+  canvas.dataset.terrain=planetKernel?'rust-wasm':'js';
+  const initial=await createDescent(canvas,destination(),{gpuOnly:deviceOnly,onRecovery:recoveryStatus,
+    orbitalStart:true});
+  if(closed){initial.dispose();return;}
+  canvas=initial.canvas;
+  weather=weatherClock(performance.now());
+  bind(initial);
+  const gl=initial.context;
+  const {name,software,compatibility}=rendererInfo(gl);
+  driverName=name;
+  canvas.dataset.renderer=software?'WebGL 2 · Logiciel local':'WebGL 2 · Local';
+  const brand=$('.brand span');
+  brand.textContent=canvas.dataset.renderer;
+  if(deviceOnly){
+    const mode=compatibility?'Profil d’origine':'Profil strict';
+    canvas.dataset.gpuProfile=compatibility?'original':'strict';
+    brand.title=[buildName,name,mode,canvas.dataset.terrain,'HDR · MSAA 4×'].join(' · ');
+    if(location.hash==='#mesure'){
+      resize(false);
+      status.hidden=true;
+      return measureTour(view,gl,canvas,name+' · '+mode);
+    }
+  }
+  if(deviceOnly||(typeof __NADIR_WEBGL_ONLY__!=='undefined'&&__NADIR_WEBGL_ONLY__)){
+    cadence=createGpuCadence(gl,{maxPending:2});
+    rate.title='Images WebGL confirmées par le GPU sur une seconde';
+  }
+  stopContext=watchContext(canvas,{
+    pause(){
+      suspended=true;
+      cancelAnimationFrame(request);
+      request=undefined;
+      releaseControls();
+      measureGpu=false;
+      rate.hidden=gpuRate.hidden=true;
+      recoveryStatus(phase??'première image',false);
+    },
+    slow(reason){recoveryStatus(phase??'première image',true,reason);},
+    resume(){
+      if(deviceOnly)checkDevice(gl);
+      suspended=false;
+      status.hidden=true;
+      lastSnow=lastMove=undefined;
+      resize();
+      invalidate();
+    },
+    fail,
+  });
+  resize();
+  connect();
+  $('#render-state').textContent=buildName+' · Préparation de la scène…';
+}
+// Inspect the scene at native output size without any overlays. Keep
+// status and transfer failures visible, even while the controls are off.
+addEventListener('keydown',e=>{
+  if(e.ctrlKey||e.altKey||e.metaKey||e.repeat||location.hash==='#mesure')return;
+  if(e.target.matches('input,select,textarea,[contenteditable]'))return;
+  if(deviceOnly&&e.key.toLowerCase()==='p'&&!closed){location.hash='mesure';return;}
+  if(e.key.toLowerCase()!=='m')return;
+  const canvas=document.querySelector('main canvas');
+  if(!canvas||canvas.hidden)return;
+  document.body.classList.toggle('clean-view');
+  canvas.focus({preventScroll:true});
+  e.preventDefault();
+});
+const movement=['w','a','s','d','z','q'];
+const pressedAtStart=new Map(),starting=new AbortController();
+addEventListener('keydown',e=>{
+  if(e.ctrlKey||e.altKey||e.metaKey||e.isComposing||e.repeat)return;
+  const key=e.key.toLowerCase();
+  if(movement.includes(key)||key==='shift')pressedAtStart.set(key,true);
+},{signal:starting.signal});
+addEventListener('keyup',e=>{
+  const key=e.key.toLowerCase();
+  if(pressedAtStart.has(key))pressedAtStart.set(key,false);
+},{signal:starting.signal});
+addEventListener('blur',()=>pressedAtStart.clear(),{signal:starting.signal});
+initialise().catch(fail);

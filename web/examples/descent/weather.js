@@ -1,0 +1,333 @@
+import {Matrix3,Vector3,Data3DTexture,RepeatWrapping,LinearMipmapLinearFilter,LinearFilter} from 'three';
+import {noise,cloudVolume} from '../../presentation/sea-noise.js';
+
+import {cloudFloor,radius} from './site.js';
+export {cloudFloor};
+export const cloudCeiling=10800;
+
+// Only the descent needs to filter cloud detail from orbit.
+export function cloudDetail(){
+  const density=cloudVolume();
+  density.generateMipmaps=true;
+  density.minFilter=LinearMipmapLinearFilter;
+  return density;
+}
+
+// The textures store smooth basis functions, never a cloud map. Follow a
+// single 3D position on the planet, including across chart seams and poles.
+export function weatherField() {
+  const size=64;
+  const bytes=new Uint8ClampedArray(size**3*4);
+  for(let i=0;i<4;i++){
+    const data=noise(size,3,[5+i,11+i,23+i],11701+i*15971);
+    for(let k=0;k<data.length;k++)bytes[4*k+i]=128+217*data[k];
+  }
+  const map=new Data3DTexture(new Uint8Array(bytes.buffer),size,size,size);
+  map.wrapS=map.wrapT=map.wrapR=RepeatWrapping;
+  map.generateMipmaps=true;
+  map.minFilter=LinearMipmapLinearFilter;
+  map.magFilter=LinearFilter;
+  map.needsUpdate=true;
+  return map;
+}
+
+// Backtrace a moving pressure system across the date line and poles.
+// Compute this once per simulation tick, in double precision. The camera,
+// the water mirror and the underwater view share the same air mass.
+export function atmosphere(){
+  const drift=new Matrix3(),transport=new Matrix3(),mixing=new Vector3(),shear=new Vector3();
+  let time;
+  return {
+    uniforms:{transport:{value:transport},mixing:{value:mixing},shear:{value:shear}},
+    update(seconds,basis){
+      const changed=time!==seconds;
+      if(changed){
+        time=seconds;
+        // Exact integrals of the zonal and cross-wind angular speeds.
+        const east=(14*time+1950*Math.sin(time/970))/radius;
+        const south=(3550*Math.sin(time/810)+620*Math.sin(time/241))/radius;
+        const c=Math.cos(east),s=Math.sin(east),a=Math.cos(south),b=Math.sin(south);
+        drift.set(c,-s*a,-s*b, s,c*a,c*b, 0,-b,a);
+        // Moisture moves through the front. Wind shear deforms the
+        // small eddies with altitude, with bounded relative excursion.
+        mixing.set(920*Math.sin(time/592),-1410*Math.sin(time/683),535*Math.sin(time/385));
+        shear.set(680*Math.sin(time/370),-205*Math.sin(time/249),414*Math.sin(time/558));
+      }
+      transport.multiplyMatrices(drift,basis);
+      return changed;
+    },
+  };
+}
+
+export const weatherGLSL=/* glsl */`
+uniform highp sampler3D weather;
+uniform highp sampler3D cloudDensity;
+uniform mat3 planetBasis;
+uniform float cloudPixelAngle;
+uniform mat3 transport;
+uniform vec3 mixing,shear;
+const mat2 windAxis=mat2(.8,.6,-.6,.8);
+const mat2 shearAxis=mat2(.385,-.923,.923,.385);
+const float cloudR=6371000.;
+const float cloudFloor=${cloudFloor}., cloudCeiling=${cloudCeiling}.;
+// Two non-aligned frames. Each octave displaces the next in metres.
+// The largest wavelength exceeds the diameter of the globe.
+const mat3 flow=mat3(.36,.48,-.80,-.80,.60,0.,.48,.64,.60);
+// A filtered displacement moves every smaller parcel underneath it.
+// Only enter a coarser mip once its displaced children have faded out.
+// In particular the 38 km transition starts above the last cell.
+vec4 synoptic(vec3 p,float width){
+  vec4 pressure=textureLod(weather,p/19710000.+vec3(.376,.591,.312),0.)-.5;
+  vec3 q=flow*p+934000.*pressure.gba;
+  vec4 air=textureLod(weather,q/vec3(9631000.,4130000.,5710000.)+.231,0.)-.5;
+  vec3 bend=flow*(q+321000.*air.agr);
+  float lod=max(0.,log2(width/38000.));
+  vec4 front=textureLod(weather,bend/vec3(2063000.,964000.,1731000.),lod)-.5;
+  float convergence=1.-smoothstep(.01,.17,abs(air.r+.36*pressure.g+.34*front.b));
+  float vapour=.420+.38*pressure.r+.39*air.b+.49*front.g+.155*convergence;
+  return vec4(43500.*front.rab+22900.*air.gba,vapour);
+}
+vec3 cloudProfile(float moisture,vec4 cell,vec4 vapour){
+  moisture+=.58*cell.r+.18*vapour.g;
+  float base=4780.+1860.*cell.g+1310.*vapour.a;
+  float depth=1300.+4460.*smoothstep(.30,.87,moisture+.34*cell.a+.31*vapour.b);
+  return vec3(moisture,base,min(depth,cloudCeiling-base));
+}
+float cellWeight(float width){
+  return exp2(-width*width/960e6)*(1.-smoothstep(19000.,38000.,width));
+}
+float vapourWeight(float width){
+  return exp2(-width*width/24e6)*(1.-smoothstep(10500.,15500.,width));
+}
+vec4 cloudBank(vec3 p,vec4 system,float width,float height){
+  // Integrate unresolved humidity into its parent system. At orbital
+  // scale a single pixel covers many convective cells.
+  if(width>=38000.)return vec4(cloudProfile(system.w,vec4(0.),vec4(0.)),0.);
+  vec3 q=p+system.xyz;
+  float lod=max(0.,2.*log2(width/17600.));
+  vec4 cell=textureLod(weather,flow*q/vec3(337100.,175300.,236900.),lod)-.5;
+  vec4 filtered=cell*cellWeight(width);
+  vec4 vapour=vec4(0.);
+  float lift=0.;
+  if(width<15500.){
+    float weight=vapourWeight(width);
+    // UNORM vapour channels lie in [-.5,.5]. The top is monotone in
+    // a, g and b even after clipping to the ceiling. At the opposite
+    // extreme the base is 1310*weight lower. Allow a metre for rounding.
+    vec3 upper=cloudProfile(system.w,filtered,vec4(.5*weight));
+    if(height<upper.y-1310.*weight-1. || height>upper.y+upper.z+1.)
+      return vec4(upper,0.); // already outside the profile in cloudMarch
+    // Relative transport of moist air through the larger, slower
+    // convective cells. Condensation and lift use the same local water
+    // supply. A cloud can form or disperse while the front passes.
+    vec3 u=q.zxy+16900.*cell.agr+mixing*(1.+.8*cell.b);
+    vapour=textureLod(weather,u/vec3(53700.,69440.,39100.),0.)-.5;
+    // Keep the 3D displacement in the unfiltered cloud frame. Only
+    // the optical profile below changes with the angular footprint.
+    vec3 raw=cloudProfile(system.w,cell,vapour);
+    lift=1370.*(height-raw.y)/raw.z+2050.*(cell.b+.42*vapour.r);
+    vapour*=weight;
+  }
+  return vec4(cloudProfile(system.w,filtered,vapour),lift);
+}
+
+// Solve |eye + t ray| = R + h without subtracting two squared radii.
+// Clip to the foreground segment of the shell and the actual terrain.
+// Tangent and horizontal rays use the same path as vertical rays.
+vec2 cloudInterval(vec3 eye,vec3 ray,bool downward){
+  float b=dot(eye,ray)+cloudR*ray.y;
+  float k=dot(eye.xz,eye.xz);
+  float outer=(cloudCeiling-eye.y)*(2.*cloudR+cloudCeiling+eye.y)-k;
+  float inner=(cloudFloor-eye.y)*(2.*cloudR+cloudFloor+eye.y)-k;
+  if(b*b+outer<=0.)return vec2(0.);
+  float r=sqrt(b*b+outer);
+  float begin=b<0.?-outer/(r-b):-b-r,end=b>0.?outer/(r+b):r-b;
+  if(b*b+inner>0.){
+    float s=sqrt(b*b+inner);
+    if(downward)end=b<0.?-inner/(s-b):-b-s;
+    else begin=b>0.?inner/(s+b):s-b;
+  }
+  return vec2(begin,end);
+}
+
+// cloudVolume is 80³. Past mip 3 there are fewer than two samples
+// per fundamental wave, and the 5 -> 2 reduction shifts its phase.
+// Fade that last resolved octave to the volume mean (0.54025) instead.
+const float cloudMean=.04025;
+const float lastCloudLod=5.75;
+float cloudOpticalNoise(vec3 uv,float lod){
+  float v=textureLod(cloudDensity,uv,min(lod,3.)).r-.5;
+  return mix(v,cloudMean,smoothstep(2.25,lastCloudLod,lod));
+}
+
+// Integrate a segment of the weather shell. All path lengths are in
+// metres relative to start. A negative entry places the eye inside.
+vec4 cloudMarch(vec3 ray,vec3 start,float entry,float span,float limit,bool downward,float steep){
+  float front=max(0.,-entry);
+  vec3 axis=transport*ray;
+  vec3 origin=transport*(start+vec3(0.,cloudR,0.));
+  // Ray lengths and angular footprint are independent of the wind.
+  float incidence=abs(dot(normalize(start+vec3(0.,cloudR,0.)),ray));
+  // The grazing footprint grows along the radial projection. Use the
+  // equivalent square area, bounded where the ray grazes the limb.
+  float obliquity=inversesqrt(max(.05,incidence));
+  // The footprint cannot shrink after entry. Both weight functions
+  // decrease, so bound the entire column once before sampling weather.
+  // UNORM channels displace the 4780 m base by at most half of 1860
+  // and 1310 m. The deepest profile is 5760 m. Keep a metre of guard.
+  float firstWidth=obliquity*cloudPixelAngle*max(0.,entry);
+  float spread=1586.;
+  if(firstWidth>=1000.)spread=1.+930.*cellWeight(firstWidth)+655.*vapourWeight(firstWidth);
+  float lowest=4780.-spread,highest=min(cloudCeiling,10540.+spread);
+  vec3 toSun=flow*(transport*sun)*690./vec3(18670.,13710.,16190.);
+  float back=pow(max(dot(ray,sun),0.),12.);
+  // Intersect a fixed set of planetary altitudes. Equal distances from
+  // the top along each ray would curve the samples around the viewing
+  // axis and sweep concentric rings across the eye during descent.
+  // Keep the expanding distance schedule only near the limb, where
+  // the ray may never reach the bottom of the weather layer.
+  float radius=cloudR+(downward?cloudCeiling:cloudFloor);
+  float b=radius*incidence;
+  float dh=(downward?-1.:1.)*(cloudCeiling-cloudFloor)/36.;
+  // Distant pixels already filter out small cells. Crossfade to the
+  // nested trapezoid rule (even nodes only) without moving any nodes.
+  // Never decimate a column cut by the lens or by terrain.
+  float coarse=steep*smoothstep(450.,1600.,cloudPixelAngle*max(0.,entry))
+                    *smoothstep(0.,1000.,limit-span);
+  limit=min(limit,span);
+  vec3 haze=dayHorizon(ray);
+  float extinction=.000019/(1.+clamp(cameraPosition.y,0.,25000.)*.00013);
+  float baseAir=min(entry,31000./max(.11,incidence));
+  float sunlight=smoothstep(-.16,.22,dot(sun,normalize(start+vec3(0.,cloudR,0.))));
+  vec4 result=vec4(0.,0.,0.,1.);
+  float previous=0.,carry=0.;
+
+  for(int i=0;i<36;i++){
+    float t=float(i+1);
+    if(previous>=limit && carry<=0.)break;
+    float next=min(span,t*(150.+.042*t*t*t));
+    if(steep>0.){
+      // Rationalised sphere intersection, avoiding cancellation over
+      // the few metres that separate the lens from a sample plane.
+      float k=t*dh*(2.*radius+t*dh);
+      float layer=abs(k)/(b+sqrt(b*b+k));
+      next=mix(next,i==35?span:layer,steep);
+    }
+    float along=previous;
+    float width=next-along;
+    previous=next;
+    if(next<=front)continue;
+    // Integrate the linear density between fixed neighbouring samples.
+    // Only the part in front of the lens and before the terrain counts.
+    // Split its length at the clipped centroid, carrying the far weight
+    // over to the next sample. No sample follows the moving clip plane.
+    vec2 ends=clamp(vec2(front,limit)-along,0.,width);
+    float visible=ends.y-ends.x;
+    float farWeight=visible*.5*(ends.x+ends.y)/max(width,.001);
+    float ds=(carry+visible-farWeight)*(1.+((i%2==0)?coarse:-coarse));
+    carry=farWeight;
+    if(ds<=0.)continue;
+    vec3 local=start+ray*along;
+    float height=(2.*cloudR*local.y+dot(local,local))/(cloudR+length(local+vec3(0.,cloudR,0.)));
+    if(height<lowest || height>=highest)continue;
+    vec3 position=origin+axis*along;
+    vec3 p=normalize(position)*cloudR;
+    float footprint=max(1.,max(obliquity*cloudPixelAngle*(entry+along),width*.109));
+    // With no resolved vapour the cell can move the base by at
+    // most 930 m. Beyond the last cell the profile is bounded exactly.
+    if(footprint>=15500. && height<3850.)continue;
+    if(footprint>=38000. && (height<4780. || height>=10540.))continue;
+    vec4 bank=cloudBank(p,synoptic(p,footprint),footprint,height);
+    float h=(height-bank.y)/bank.z;
+    if(h<=0. || h>=1.)continue;
+    float profile=smoothstep(0.,.24,h)*(1.-smoothstep(.33,1.,h));
+    // The condensation smoothstep can only reduce this upper bound.
+    const float minDensity=.001;
+    if(profile<minDensity)continue;
+    // At the last mip the whole octave is constant. Do not construct
+    // the displaced coordinates of that octave or any finer ones.
+    float largeLod=max(0.,log2(footprint/210.));
+    vec3 uvw=vec3(0.);
+    float mass=cloudMean,detail=cloudMean,edge=cloudMean;
+    if(largeLod<lastCloudLod){
+      vec3 lifted=position+vec3(.94,-.33,.27)*bank.a
+                       +shear*((height-6200.)/3200.);
+      uvw=flow*lifted/vec3(18670.,13710.,16190.);
+      mass=cloudOpticalNoise(uvw,largeLod);
+    }
+    float bulk=bank.r-.547+.53*mass+.24*(profile-.69);
+    if(bulk<-.269)continue;
+    if(largeLod<lastCloudLod){
+      float fineLod=max(0.,log2(footprint/64.));
+      if(fineLod<lastCloudLod){
+        vec3 detailUV=flow*uvw.yzx*vec3(3.41,4.33,3.83);
+        detail=cloudOpticalNoise(detailUV,fineLod);
+        float edgeLod=max(0.,log2(footprint/21.));
+        if(edgeLod<lastCloudLod){
+          vec3 curl=flow*detailUV.zxy*vec3(3.82,3.37,4.27)+.000025*bank.a;
+          edge=cloudOpticalNoise(curl,edgeLod);
+        }
+      }
+    }
+    // Broaden the condensation transition as unresolved eddies vanish.
+    // Compensate for lost variance in both humidity and optical noise.
+    float sigma=.154*smoothstep(.35,5.,largeLod);
+    float density=smoothstep(-.066-sigma,.146+sigma,bulk+.302*detail+.131*edge)*profile;
+    if(density<minDensity)continue;
+    float light=largeLod<lastCloudLod?cloudOpticalNoise(uvw+toSun,largeLod):cloudMean;
+    float column=max(0.,bank.r-.47+.67*light)*max(0.,.94-h)*bank.z;
+    float beam=exp(-.0029*column);
+    float glow=sat(.052+.35*h+.34*detail+.21*edge+.37*beam+1.02*(mass-light)-.22*density);
+    vec3 cloud=mix(vec3(.097,.142,.228),vec3(1.41,1.35,1.27),glow);
+    cloud+=vec3(.79,.58,.33)*back*(1.-density);
+    float distanceEye=max(0.,baseAir+along);
+    cloud=mix(haze,cloud,exp(-distanceEye*extinction));
+    float opacity=1.-exp(-density*ds*.00121);
+    result.rgb+=result.a*opacity*cloud;
+    result.a*=1.-opacity;
+    if(result.a<.008)break;
+  }
+  result.rgb*=mix(vec3(.002,.005,.014),vec3(1.),sunlight);
+  return result;
+}
+
+// Return premultiplied in-scattering and remaining transmittance.
+// Concentrate samples near the eye for long grazing paths. Occlusion,
+// optical depth and the displaced sample towards the sun are in metres.
+vec4 cloudLayer(vec3 ray,float distanceLimit) {
+  // Keep the quadrature fixed to the *shell*, even as the camera
+  // approaches and terrain refines. Clip sample lengths, never rescale
+  // the weather to the length of the visible segment.
+  // Rebase steep orbital rays at the tangent plane before intersecting
+  // the shell. Its metre-scale thickness survives even at 13,500 km.
+  vec3 eye=cameraPosition;
+  bool downward=dot(eye,ray)+cloudR*ray.y<0.;
+  float offset=0.;
+  if(abs(ray.y)>.25){
+    offset=(cloudCeiling-eye.y)/ray.y;
+    eye=vec3(eye.x+offset*ray.x,cloudCeiling,eye.z+offset*ray.z);
+  }
+  vec2 path=cloudInterval(eye,ray,downward);
+  float span=path.y-path.x;
+  float entry=path.x+offset;
+  float front=max(0.,-entry);
+  float limit=distanceLimit-entry;
+  const vec4 clearAir=vec4(0.,0.,0.,1.);
+  if(min(span,limit)<=front)return clearAir;
+  vec3 start=eye+path.x*ray;
+  float incidence=abs(dot(normalize(start+vec3(0.,cloudR,0.)),ray));
+  // Near the horizon the part of the shell behind the eye can be
+  // hundreds of km long. Begin the short grazing steps at the lens.
+  // Blend the two integrals in the overlap, never slide the distant
+  // altitude samples towards the camera as the view turns.
+  float grazing=(1.-smoothstep(.32,.42,incidence))*smoothstep(0.,1200.,front);
+  vec4 column=clearAir;
+  if(grazing<1.){
+    float steep=smoothstep(.055,.32,incidence);
+    column=cloudMarch(ray,start,entry,span,limit,downward,steep);
+  }
+  if(grazing<=0.)return column;
+  vec4 nearAir=cloudMarch(ray,cameraPosition,0.,span-front,limit-front,downward,0.);
+  return mix(column,nearAir,grazing);
+}
+`;

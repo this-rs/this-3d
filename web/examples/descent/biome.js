@@ -1,0 +1,132 @@
+import {radius} from './site.js';
+import {smooth} from '../../presentation/planet-rings.js';
+
+// Two oblique cuts across the prevailing flow around the polar axis.
+// The long axes are orthogonal so both charts cannot flatten together.
+const poleLength=Math.hypot(.32,.33,1);
+const pole=[.32,.33,-1].map(x=>x/poleLength);
+const meridian=[1,0,.32].map(x=>x/Math.hypot(1,.32));
+const transverse=[pole[1]*meridian[2],pole[2]*meridian[0]-pole[0]*meridian[2],-pole[1]*meridian[0]];
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+const periods=[1,1,53,317];
+function project(v) {
+  const a=dot(v,meridian),b=dot(v,transverse),c=dot(v,pole);
+  // Do not project both near-field channels almost along the same
+  // meridian. A grazing chart would stretch grains into long streaks.
+  return [b/112+a/287,c/82+a/542,a/8.3+b/16,c/6.4-b/11];
+}
+
+// Subtract whole UV periods in double precision before handing the
+// tangent frame to the GPU. Nearby landings share the same snow ridges.
+export function snowChart({basis}) {
+  const up=project(basis.slice(3,6));
+  return {
+    snowOrigin:{value:new Float32Array(up.map((x,i)=>radius*x-periods[i]*Math.round(radius*x/periods[i])))},
+    snowEast:{value:new Float32Array(project(basis.slice(0,3)))},
+    snowUp:{value:new Float32Array(up)},
+    snowSouth:{value:new Float32Array(project(basis.slice(6,9)))},
+  };
+}
+
+// Approximate the mean cover for ground contacts on level snow, using
+// the scene's default solar elevation and no local wind shelter.
+export function flatSnow({basis},height) {
+  const polar=smooth((dot(basis.slice(3,6),pole)-.63)/.26)*smooth(height/2);
+  return Math.max(polar,smooth((height-740)/268));
+}
+
+// Snow lies on the same geographic slopes in the orbit, ridge and mirror
+// passes. The packed wind field already has filtered terrain data in BA.
+export const biomeGLSL=/* glsl */`
+const vec2 snowBasin=vec2(${periods[2]}.,${periods[3]}.);
+// Primitive of smoothstep(0,1,x), extended linearly above the band.
+float coverIntegral(float x){
+  float t=clamp(x,0.,1.);
+  return t*t*t*(1.-.5*t)+max(0.,x-1.);
+}
+// Average coverage across the pixel's elevation range. In particular a
+// pixel centred below the snowline may still contain snow at its high end.
+float snowBand(float deposits,float span){
+  float x=(deposits-840.)/268.;
+  if(span<2.)return smoothstep(0.,1.,x);
+  float d=span*(.5/268.);
+  if(x-d>=1.)return 1.;
+  if(x+d<=0.)return 0.;
+  return (coverIntegral(x+d)-coverIntegral(x-d))/(2.*d);
+}
+vec4 biomeFold(vec3 geographic,float altitude){
+  vec2 p=2.*R*geographic.xz/(1.+abs(geographic.y));
+  // Avoid mirroring an identical pattern across the opposite hemisphere.
+  p+=min(0.,geographic.y)*vec2(730931.,445347.);
+  vec2 fold=vec2(p.x-.41*p.y+.24*altitude,p.y+.35*p.x+.58*altitude);
+  // Bend successive outcrops along much larger faults. Only BA carries
+  // planet-fixed noise; the wind slopes in RG change with the landing.
+  vec2 faults=mat2(.826,.563,-.563,.826)*p/vec2(131300.,165700.);
+  vec2 shift=texture2D(field,faults).ba-.5;
+  return texture2D(field,(fold+vec2(2100.,1300.)*shift)/2670.);
+}
+float treeCover(float altitude,float wet,float mass){
+  return smoothstep(.32,.65,wet)*smoothstep(.15,4.,altitude)*
+    (1.-smoothstep(260.,670.,altitude+213.*(mass-.5)));
+}
+float bareCover(float altitude,float wet){
+  return smoothstep(417.,815.,altitude+388.*(wet-.5));
+}
+const vec3 snowAxis=normalize(vec3(.32,.33,-1.));
+// Same polar transition and shoreline exclusion as flatSnow. The cap
+// is independent of the grass/rock blend and the mesh specialisation.
+float polarSnow(vec3 geographic,float altitude){
+  return smoothstep(.63,.89,dot(geographic,snowAxis))*smoothstep(0.,2.,altitude);
+}
+float snowLedge(float slope,float pitch,float shelter,float lee){
+  return smoothstep(.48,.82,.86*slope+.14*pitch+.18*shelter+.07*lee);
+}
+float snowCover(vec3 geographic,vec3 face,vec3 light,float altitude,float span,
+                float pitch,float shelter,float grain){
+  float slope=dot(face,geographic);
+  // A windward face sheds loose powder onto the lee. Aspect is measured
+  // against the same planet-fixed wind for the walking and orbital views.
+  float lee=dot(face,cross(snowAxis,geographic));
+  float solar=max(0.,dot(face,light));
+  float deposits=altitude+315.*shelter+329.*(slope-.54)-142.*solar+155.*lee;
+  float ledge=snowLedge(slope,pitch,shelter,lee);
+  float polar=polarSnow(geographic,altitude);
+  return max(polar,snowBand(deposits+95.*(grain-.5),span))*ledge;
+}
+const vec3 snowAlbedo=vec3(.85,.892,.958);
+// The grid stores derivatives in the tangent chart at the landing
+// site. Transport both chart axes to the sample and undo stereographic
+// magnification. In particular flat ground must face the local zenith
+// even on the limb of the globe.
+vec3 planetNormal(vec3 up,vec3 n){
+  float k=1./max(.0001,1.+up.y);
+  vec3 slope=vec3(n.x,0.,n.z);
+  slope-=dot(slope,up)*k*(up+vec3(0.,1.,0.));
+  return normalize(up*n.y+2.*k*slope);
+}
+vec4 orbitalBiome(vec3 geographic,vec3 up,vec3 n,float altitude,vec3 light,
+                  vec4 climate,vec4 detail,vec4 valleys,vec4 cuts){
+  vec4 mass=biomeFold(geographic,altitude);
+  float wet=.46*valleys.b+.31*mass.a+.23*detail.b;
+  float slope=dot(up,n);
+  float trees=treeCover(altitude,wet,mass.b);
+  float rock=max(1.-smoothstep(.51,.87,slope),bareCover(altitude,wet));
+  vec3 heath=mix(vec3(.25,.32,.16),vec3(.106,.178,.099),trees);
+  vec3 mineral=mix(vec3(.218,.235,.25),vec3(.526,.482,.398),climate.b);
+  vec3 base=mix(heath,mineral,rock)*(.47+.72*detail.a+.36*valleys.b);
+  // At this footprint broad folds and valleys replace the unresolved
+  // individual fissures. Keep the same aspect, snowline and ledge test.
+  float shelter=.38*(mass.a-.5)+.28*(valleys.b-.5);
+  // One projected pixel can contain both a ridge and its gullies.
+  // Widen the integrated elevation band smoothly as these become
+  // unresolved. Use the same filtered folds as the exposed ground.
+  float width=R*max(length(dFdx(geographic)),length(dFdy(geographic)));
+  float unresolved=smoothstep(42.,420.,width);
+  float span=length(vec2(fwidth(altitude),unresolved*(690.+530.*smoothstep(360.,3500.,width))));
+  float ridges=dot(valleys.ba-.5,vec2(.52,-.62))+dot(cuts.ba-.5,vec2(.91,.53));
+  float drift=unresolved*(1.-smoothstep(3800.,12000.,width))*ridges;
+  float snow=snowCover(geographic,planetBasis*n,light,altitude+756.*drift,span,
+                       slope,shelter,detail.b);
+  return vec4(mix(base,snowAlbedo,snow),snow);
+}
+`;

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import {deepEqual, equal, ok, rejects, throws} from 'node:assert/strict';
-import {Matrix4} from 'three';
+import {Group, Matrix4, Raycaster} from 'three';
+import {createObserverLod} from '@this-rs/3d/three';
 import {
   buildSceneV2, buildSceneV2WithAssets, createAssembledSceneResidency, mountSceneV2, mountSceneV2WithAssets,
 } from '@this-rs/3d/scene-v2';
@@ -70,6 +71,56 @@ test('off-screen casters retain detail for the directional shadow map', t => {
   view.objects.get('balls').castShadow = false;
   view.updateInstanceLod(10, 10);
   equal(segments(view), 12);
+});
+
+test('focus selects detail in world space without changing instance identities or picking', t => {
+  const side = {position: [8, 0, 0]};
+  const view = buildSceneV2({version: '2', camera: {position: [0, 0, 10], fov: 90}, nodes: [
+    sphere, {...sphere, id: 'side', instances: [side]}, {...sphere, id: 'both', instances: [side, {}]},
+  ]}, high);
+  t.after(() => view.dispose());
+  const rig = new Group();
+  rig.add(view.camera, ...view.objects.values());
+  rig.position.set(100, 7, -90);
+  rig.rotation.y = Math.PI / 2;
+  view.scene.add(rig);
+  const both = view.objects.get('both'), matrices = both.instanceMatrix.array.slice();
+  const widths = () => [...view.objects.values()].map(mesh => mesh.geometry.parameters.widthSegments);
+  const pick = x => {
+    const ray = new Raycaster();
+    ray.setFromCamera({x, y: 0}, view.camera);
+    return ray.intersectObject(both)[0]?.instanceId;
+  };
+  // Both placements span about 27 pixels. Only the focused one crosses the
+  // 48-pixel threshold, and the shared batch needs the larger of the two.
+  for (const [focusX, expected] of [[0, [48, 24, 48]], [.8, [24, 48, 48]]]) {
+    const observer = createObserverLod(view.camera, {profile: 'eagle', focusX});
+    equal(view.updateInstanceLod(512, 512, observer), true);
+    deepEqual(widths(), expected);
+    equal(view.updateInstanceLod(512, 512, observer), false);
+    deepEqual([pick(0), pick(.8)], [1, 0]);
+    deepEqual(both.instanceMatrix.array, matrices);
+  }
+  view.updateInstanceLod(512, 512);
+  deepEqual(widths(), [24, 24, 24]);
+});
+
+test('peripheral detail never discounts a visible or off-screen caster’s shadow texels', t => {
+  const view = buildSceneV2({version: '2', camera: {position: [0, 0, 10], fov: 90},
+    nodes: [{...sphere, castsShadow: true, position: [6, 0, 0]}],
+    lights: [{kind: 'directional', direction: [0, -1, 0], castsShadow: true, shadowExtent: 16}]}, high);
+  t.after(() => view.dispose());
+  const observer = createObserverLod(view.camera, {profile: 'cat', focusX: -1});
+  const mesh = view.objects.get('balls');
+  for (const x of [6, 14]) {
+    mesh.position.x = x;
+    mesh.castShadow = true;
+    view.updateInstanceLod(128, 128, observer);
+    equal(segments(view), 48);
+    mesh.castShadow = false;
+    view.updateInstanceLod(128, 128, observer);
+    equal(segments(view), 12);
+  }
 });
 
 test('4,096 solids keep four batches and their instance IDs around the load-budget orbit', t => {

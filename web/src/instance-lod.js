@@ -1,9 +1,10 @@
-import {Frustum, Matrix4, Sphere} from 'three';
+import {Frustum, Matrix4, Sphere, Vector3} from 'three';
 import {stretch} from './figure-bounds.js';
 
 // Each doubling of the number of segments roughly quarters the silhouette error.
 const diameter = [12, 48, 192];
 const frustum = new Frustum(), view = new Matrix4(), row = new Matrix4(), bound = new Sphere();
+const centre = new Vector3();
 
 const projectionScale = (camera, width, height) => {
   const p = camera.projectionMatrix.elements;
@@ -11,7 +12,7 @@ const projectionScale = (camera, width, height) => {
 };
 
 /** One geometry per batch. Never reorder the instance matrices or change the draw count. */
-export function updateLevels(batches, camera, width, height, shadow) {
+export function updateLevels(batches, camera, width, height, shadow, observer) {
   camera.updateWorldMatrix(true, false);
   frustum.setFromProjectionMatrix(camera.projectionMatrix);
   const pixels = projectionScale(camera, width, height);
@@ -33,7 +34,12 @@ export function updateLevels(batches, camera, width, height, shadow) {
       if (mesh.castShadow) size = Math.max(size, bound.radius * texels);
       if (frustum.intersectsSphere(bound)) {
         const depth = camera.isPerspectiveCamera ? Math.max(camera.near, -bound.center.z - bound.radius) : 1;
-        size = Math.max(size, bound.radius * pixels / depth);
+        let weight=1;
+        if(observer) {
+          centre.copy(bound.center).applyMatrix4(camera.matrixWorld);
+          weight=observer.detail(centre.x,centre.y,centre.z,bound.radius);
+        }
+        size = Math.max(size, weight * bound.radius * pixels / depth);
       }
       if (size > diameter[levels.length - 2]) break;
     }

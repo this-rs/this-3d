@@ -1,0 +1,14 @@
+// The path is logarithmic in altitude. At most 0.008 of the journey per
+// presented step bounds the magnification change to about 15.5%. At higher
+// refresh rates preserve the same travel time. Small gestures still use
+// the original 48 ms exponential response.
+export function stepZoom(view,zoom,progress,now,goal,tolerance){
+  const dt=Math.max(0,Math.min(1000/60,now-zoom.time));
+  zoom.time=now;
+  const delta=goal-progress;
+  const step=Math.min(.00048*dt,Math.abs(delta)*-Math.expm1(-dt/48));
+  const next=Math.abs(delta)-step<tolerance?goal:progress+Math.sign(delta)*step;
+  // Request the destination early but commit a step only if its own
+  // resources are ready. A shader link must not eat the remaining zoom.
+  return view.waiting(next,goal)?undefined:next;
+}

@@ -1,3 +1,7 @@
+import {createDaylight} from './daylight.js';
+export {createDaylight,daylightGLSL} from './daylight.js';
+export {createFoliageLight} from './foliage-light.js';
+export {createObserverLod} from './observer-lod.js';
 import {Box3, BufferAttribute, BufferGeometry, Group, InstancedMesh, Mesh, Raycaster, Sphere, Vector2, Vector3, Vector4, WebGLCoordinateSystem} from 'three';
 import {insidePickScene,pickRegistryState,transferPickBatch} from './scene-pick-registry.js';
 import {boundMeshes,plainRay} from './figure-bounds.js';
@@ -56,6 +60,7 @@ export function terrainMesh({vertices, uv, triangles, cells}, material, span=32)
       vertices.length !== (cells+1)**2*3 || uv.length !== (cells+1)**2*2 || triangles.length !== cells*cells*6) {
     throw new RangeError('Expected a square row-major grid and six indices per cell');
   }
+  if(material===undefined)material=createDaylight().material;
   const whole = new BufferGeometry();
   whole.setAttribute('position', new BufferAttribute(vertices, 3));
   whole.setAttribute('uv', new BufferAttribute(uv, 2));

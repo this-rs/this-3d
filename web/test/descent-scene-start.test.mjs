@@ -1,0 +1,64 @@
+import {test} from 'node:test';
+import {deepEqual,equal,ok} from 'node:assert/strict';
+import {sceneStart} from '../examples/descent/scene-start.js';
+
+test('lake links keep swimmer heading separate from the camera and outfit',()=>{
+  const swimmer=sceneStart('#nage');
+  deepEqual(swimmer,{x:0,z:-47.2,heading:Math.PI,yaw:.75,pitch:.16,
+    detail:true,third:true,wetsuit:true,progress:1});
+  const bank=sceneStart('#rive');
+  deepEqual(sceneStart('#sortie'),{...bank,z:-49.7,detail:.72,wetsuit:true});
+  deepEqual(bank,{...swimmer,yaw:Math.PI,pitch:-.11,wetsuit:false,detail:false});
+  deepEqual(sceneStart('#lac'),{...swimmer,z:-44,yaw:0,pitch:-.12,heading:undefined,detail:false});
+  swimmer.z=0;
+  equal(sceneStart('#nage').z,-47.2);
+});
+
+test('ground cameras retain their local positions when the renderer supplies a spawn',()=>{
+  const view={spawn:{x:1.75,z:2.25}};
+  for(const [hash,x,z,yaw,pitch] of [
+    ['#flore',3.1,-4.9,0,-.68],['#foret',-121,83,0,-.14],['#ile',-264,-136,0,-.3],
+    ['#horizon',0,-61,-.81,.104],['#sable',-10.4,-31.8,1.04,-.77],['#oiseaux',0,0,-.425,.615],
+  ]){
+    const pose=sceneStart(hash,view);
+    deepEqual(pose,sceneStart(hash));
+    deepEqual([pose.x,pose.z,pose.yaw,pose.pitch,pose.progress,pose.third,pose.wetsuit],
+      [x,z,yaw,pitch,1,false,hash==='#horizon']);
+  }
+  equal(sceneStart('#oiseaux').time,22.125);
+  const {x,z,heading,yaw,pitch,third}=sceneStart('#contact',view);
+  deepEqual([heading,yaw,pitch,third],[Math.PI-.48,Math.PI-.48,-.13,true]);
+  // The hiker is two metres ahead and half a metre to the side.
+  ok(Math.abs((x-1.55)*Math.sin(yaw)+(z+10.4)*Math.cos(yaw)-2)<1e-12);
+  ok(Math.abs((x-1.55)*Math.cos(yaw)-(z+10.4)*Math.sin(yaw)+.5)<1e-12);
+});
+
+test('the renderer resolves snow and wet arrivals at the actual obstacle-free spawn',()=>{
+  const hash='#sol=-49,-20.5',spawn={x:.125,z:-2};
+  const preview=sceneStart(hash);
+  equal(preview.third,true);
+  equal(preview.wetsuit,false);
+  for(const height of [-1.01,-1,0,1240]){
+    const view={spawn,groundAt(x,z){deepEqual({x,z},spawn);return height;}};
+    deepEqual(sceneStart(hash,view),{...preview,...spawn,wetsuit:height< -1});
+    deepEqual(sceneStart('#neige',view),{...preview,...spawn,yaw:2.28,pitch:-.59,heading:0,snow:true});
+  }
+});
+
+test('cloud links distinguish an exact altitude from an animated crossing',()=>{
+  for(const [hash,progress,autoplay] of [['#nuages',.274,true],['#nuages=0.0',0,false],
+    ['#nuages=0.521',.521,false],['#traversee-nuage',.454,true],['#traversee-nuage=-49,-20.5',.454,true]]){
+    const start=sceneStart(hash);
+    deepEqual([start.progress,start.cloud,start.autoplay,start.x,start.z,start.third],
+      [progress,true,autoplay,0,0,false]);
+  }
+  for(const hash of [undefined,'','#nuages=1.5','#sol=bad','#vol=1,2,0.3','#monde','#sillage','#traversee'])
+    equal(sceneStart(hash),undefined);
+});
+
+test('the first-person trail and the deep-water dive have distinct framing',()=>{
+  const trail=sceneStart('#sentier');
+  deepEqual([trail.progress,trail.z,trail.third,trail.wetsuit],[1,0,false,false]);
+  const deep=sceneStart('#plongee');
+  deepEqual([deep.z,deep.third,deep.wetsuit,deep.detail],[-61,true,true,.36]);
+});

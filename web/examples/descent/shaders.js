@@ -1,0 +1,692 @@
+import {transmissionGLSL} from './transmission.js';
+import {lakeSurface,lakeOptics} from './wake-surface.js';
+import {causticLight} from './caustics.js';
+import {bodyShadow} from './body-shadow.js';
+import {weatherGLSL} from './weather.js';
+import {printGLSL,farPrintGLSL} from './tracks.js';
+import {stoneGLSL} from './stone.js';
+import {sedimentGLSL} from './sediment.js';
+import {daylightGLSL} from '../../src/daylight.js';
+
+// The direct eye and the reflected eye share a single radiance model.
+const air = daylightGLSL+/* glsl */`
+uniform float clearance;
+uniform sampler2D cloudPass;
+uniform float cloudScale;
+uniform bool projectedClouds;
+uniform sampler2D field;
+const float R=6371000.;
+float sat(float v){return clamp(v,0.,1.);}
+${weatherGLSL}
+vec4 projectedLayer(vec2 screen){
+  vec2 uv=.5+(screen-.5)/cloudScale;
+  if(any(greaterThan(abs(uv-.5),vec2(.5))))return vec4(0.,0.,0.,1.);
+  return textureLod(cloudPass,uv,0.);
+}
+`;
+
+export const skyVertex = /* glsl */`
+varying vec3 sight;
+#ifdef CLOUD_PASS
+uniform float cloudScale;
+#endif
+void main(){
+  vec2 xy=position.xy;
+  #ifdef CLOUD_PASS
+    xy*=cloudScale;
+  #endif
+  sight=vec3(xy.x/projectionMatrix[0][0],xy.y/projectionMatrix[1][1],-1.)*mat3(viewMatrix);
+  gl_Position=vec4(position.xy,1.,1.);
+}`;
+
+// The same premultiplied integral serves both ground and sky. Keeping
+// it separate avoids tracing it again on overlapping terrain triangles.
+export const cloudFragment=air+/* glsl */`
+varying vec3 sight;
+void main(){
+  gl_FragColor=cloudLayer(normalize(sight),60000000.);
+}`;
+
+export const skyFragment=air+/* glsl */`
+uniform vec2 size;
+varying vec3 sight;
+float hash(vec2 p){
+  vec3 a=fract(vec3(p.xyx)*vec3(.1031,.103,.0973));
+  a+=dot(a,a.yzx+33.33);
+  return fract((a.x+a.y)*a.z);
+}
+void main() {
+  vec3 ray=normalize(sight);
+  float h=cameraPosition.y;
+  // The virtual eye sees through the clipped bank. Write the invalid
+  // strip even on a reused mirror, without tracing an invisible column.
+  float coverage=h<0.?smoothstep(.017,.027,ray.y):1.;
+  if(!projectedClouds && coverage==0.){
+    gl_FragColor=vec4(0.);
+    return;
+  }
+  #ifdef PROJECTED_SKY
+    // A downward frustum below the cloud shell has unit transmittance.
+    vec4 clouds=projectedClouds?projectedLayer(gl_FragCoord.xy/size):vec4(0.,0.,0.,1.);
+  #else
+    vec4 clouds=cloudLayer(ray,60000000.);
+  #endif
+  vec3 c=vec3(0.);
+  if(clearance<130000.){
+    c=clouds.rgb+clouds.a*daySky(ray);
+    if(h>=0.)c=dayDisplay(c);
+  }
+  if(clearance>7000.) {
+    float altitude=(R+h)*length(ray.xz)-R;
+    float rim=exp(-max(0.,altitude)/20500.)*step(ray.y,0.);
+    vec3 outward=vec3(0.,1.,0.)-ray.y*ray;
+    float light=smoothstep(-.19,.25,dot(sun,outward*inversesqrt(max(1.e-16,dot(outward,outward)))));
+    vec2 uv=ray.xy/(abs(ray.z)+1.)*886.;
+    float star=smoothstep(.9976,1.,hash(floor(uv)))*exp(-17.*dot(fract(uv)-.5,fract(uv)-.5));
+    vec3 space=vec3(.004,.008,.021)+star*vec3(.82,.88,1.);
+    space+=rim*mix(vec3(.024,.09,.19),vec3(.25,.65,1.),light);
+    // The day sky has zero weight in orbit. Empty space also has no
+    // cloud radiance to tone-map; the stars are already display values.
+    vec3 scatter=all(equal(clouds.rgb,vec3(0.)))?vec3(0.):dayDisplay(clouds.rgb);
+    c=mix(c,scatter+space*clouds.a,smoothstep(7000.,130000.,clearance));
+  }
+  gl_FragColor=vec4(c*coverage,coverage);
+}`;
+
+export const groundVertex = /* glsl */`
+${printGLSL}
+#ifdef TREAD
+attribute float groveLight;
+varying float localLight;
+#endif
+attribute float elevation;
+attribute vec4 slopeLevel;
+attribute vec4 parent;
+attribute vec3 parentSlope;
+uniform float fineLevel, blend;
+varying float localGrid;
+varying vec3 vSlope;
+varying vec3 site;
+varying float h;
+void main() {
+  float weight=slopeLevel.w>fineLevel ? 1. : blend;
+  localGrid=step(90.,slopeLevel.w);
+  vec4 point=mix(parent,vec4(position,elevation),weight);
+  site=point.xyz;
+  h=point.w;
+  #ifdef TREAD
+    float depth=sinkAt(site.xz);
+    h-=depth;
+    site.y-=depth;
+    localLight=groveLight;
+  #endif
+  #if defined(LAKE) || defined(LITTORAL)
+  // The water is ray traced from a submerged receiver. A sea floor
+  // kilometres down would clip against the far plane at grazing angles.
+  if(h< -240.){
+    // Interpolate coverage and position on the SAME proxy. Otherwise
+    // mixed triangles can reflect the sky over a dry mountainside.
+    h=-240.;
+    site.y=h-dot(site.xz,site.xz)/12742000.;
+  }
+  #endif
+  vSlope=mix(parentSlope,slopeLevel.xyz,weight);
+  gl_Position=projectionMatrix*viewMatrix*vec4(site,1.);
+}`;
+
+// Above this altitude the local surface has exactly zero weight.
+// The same threshold selects the material on the CPU.
+export const regionalFloor=155000;
+export const groundFragment = air+/* glsl */`
+${printGLSL}
+${farPrintGLSL}
+#ifdef TREAD
+varying float localLight;
+#endif
+uniform vec3 treadChart;
+varying float localGrid;
+#if defined(LITTORAL) && !defined(WIND_ONLY)
+uniform sampler2D shoreWater;
+uniform vec3 shoreChart;
+vec4 strand(vec2 uv){
+  vec4 s=texture2D(shoreWater,uv);
+  return vec4((s.r*255.-52.)/1200.,(s.g*255.-128.)/600.,s.ba);
+}
+float headAt(vec2 uv){
+  vec4 layer=strand(uv);
+  return layer.x+layer.y;
+}
+#endif
+#ifdef GLOBE
+uniform samplerCube planetMap;
+#endif
+uniform sampler2D groveShadow;
+${bodyShadow}
+#ifndef MIRROR
+uniform sampler2D bathymetry;
+#if !defined(WIND_ONLY) && (defined(LAKE) || defined(LITTORAL))
+${causticLight}
+uniform float focusStrength;
+#endif
+uniform vec3 waterSpans;
+#endif
+varying vec3 vSlope;
+varying vec3 site;
+varying float h;
+
+uniform sampler2D rockFace,facet;
+uniform highp sampler2DArray pathMask;
+uniform float facetScale;
+${lakeSurface}
+${sedimentGLSL}
+${stoneGLSL}
+
+// The low-frequency mask is tied to the trail, not to the pixel grid.
+// Its independent channels warp and rotate the two mineral samples.
+// Separate lobes keep pale rock chips visible on compacted dark earth.
+vec3 verge(vec2 p,vec3 n,vec3 eye,vec3 contact,float shade) {
+  vec3 face=n;
+  vec4 patchiness=texture(pathMask,vec3(p/64.+.5,0.));
+  vec2 noise=patchiness.rg-.5;
+  float path=patchiness.b*(1.-smoothstep(27.,32.,max(abs(p.x),abs(p.y))));
+  // Shift each scale in its own direction. Drift is smooth in world
+  // space, so moving across the tile boundary never swaps a sample.
+  float drift=patchiness.a-.5;
+  vec2 bend=drift*vec2(1.14,.42-1.37*drift);
+  vec2 offset=p+.63*bend.yx+.064*noise;
+  vec4 chips=grainSample(offset/4.15);
+  vec4 dust=grainSample(mat2(.8,.6,-.6,.8)*(p-.53*bend+.049*noise)/1.69);
+  float stony=clamp(.65+.9*noise.x+.52*noise.y,.24,.98);
+  vec4 material=mix(dust,chips,stony);
+  float grit=material.r-.5;
+  float gravel=material.g-.47;
+  float stems=material.b-.5;
+  float waterline=smoothstep(.22,2.1,h+.39*noise.x+.23*grit);
+  float seam=smoothstep(.11,.68,path+.47*grit+.29*(dust.a-.5));
+  float sprouts=waterline*(1.-seam);
+  float tint=sat(.495+.495*noise.x-.692*noise.y);
+  vec3 clay=mix(vec3(.322,.27,.207),vec3(.566,.481,.376),tint);
+  clay=mix(clay,vec3(.375,.372,.356),max(0.,gravel)*1.7);
+  clay+=vec3(.06,.018,-.04)*max(0.,-gravel);
+  float aggregate=smoothstep(.22,.69,patchiness.r-.25*noise.y);
+  clay*=.99+mix(.44,.8,aggregate)*grit+.49*(dust.r-.5)+.17*(chips.a-.5)+.31*noise.x;
+  clay+=vec3(.068,.063,.050)*seam*(1.-aggregate);
+  vec3 litter=mix(vec3(.115,.186,.08),vec3(.352,.397,.183),patchiness.r);
+  litter=mix(litter,vec3(.396,.341,.228),smoothstep(.52,.98,patchiness.g+.29*stems));
+  litter*=.96+.96*stems+.68*(dust.b-.5)+.51*grit+.26*noise.y;
+  // Keep the ecotone fixed to the site while the camera moves. Let the
+  // ground carry the shapes of the plants once individual blades resolve
+  // to less than a pixel. Fine gravel and the larger fans share lighting.
+  float groundDistance=distance(cameraPosition,site);
+  float distanceFade=smoothstep(17.,62.,groundDistance);
+  vec4 bed=grainSample(mat2(.28,.96,-.96,.28)*(p-.83*bend.yx+.14*noise)/20.3);
+  float bank=(1.-waterline)*(.4+.6*aggregate);
+  float debris=mix(.13+.28*aggregate,.87,bank);
+  float shingle=smoothstep(.52,.89,bed.g)*debris;
+  clay=mix(clay,vec3(.39,.375,.345),shingle);
+  clay*=1.+debris*(.85*(bed.r-.5)+.39*(bed.a-.5));
+  if(distanceFade>0.) {
+    // Leaf litter and grass clearings extend beyond the tuft geometry.
+    vec4 heath=texture2D(field,(p+2.6*bend)/105.);
+    vec4 needles=texture2D(field,(p+3.8*(heath.ab-.5)-bend)/14.);
+    vec3 fall=mix(vec3(.128,.155,.067),vec3(.425,.44,.199),sat(.75*heath.a+.45*heath.b-.045));
+    vec2 tuft=texture(pathMask,vec3(mat2(.6,-.8,.8,.6)*p/26.+heath.ba*.04,0.)).rg-.5;
+    float nest=sat(.5+1.23*tuft.x+.54*noise.y+.66*(needles.a-.5));
+    fall=mix(fall,vec3(.347,.284,.163),.48*smoothstep(.36,.79,nest)*sat(.49+tuft.y*2.));
+    fall*=.48+.65*needles.b+.20*needles.a+.33*(heath.g-.5)+.26*nest
+        +.56*tuft.y+.59*(bed.b-.5)+.36*(bed.r-.5);
+    litter=mix(litter,fall,distanceFade);
+    clay*=1.+distanceFade*(.44*(heath.a-.5)+.57*(needles.a-.5));
+  }
+  vec2 stones=vec2(0.);
+  mat2 footprint=mat2(dFdx(p),dFdy(p));
+  vec3 scan=vec3(0.);
+  if(groundDistance<67.)scan=groundScan(p,footprint,true,stones);
+  float exposed=(1.-smoothstep(27.,67.,groundDistance))*(.4+.54*aggregate);
+  clay=mix(clay,scan*vec3(.92,.97,1.04)*(.91+.24*noise.y+.17*grit),exposed);
+  vec3 soil=mix(clay,litter,sprouts);
+  soil*=.58+.42*smoothstep(-.05,1.,h+.17*grit);
+  // The mineral alpha channel carries height, independent of tint.
+  // Differentiate the filtered height in the tangent plane. Subpixel
+  // stones naturally lose their specular sparkle under minification.
+  vec3 dx=dFdx(site),dy=dFdy(site);
+  vec3 u=cross(dy,n),v=cross(n,dx);
+  float relief=material.a*.0024+.014*debris*(bed.a-.5);
+  float det=dot(dx,u);
+  vec3 gradient=(u*dFdx(relief)+v*dFdy(relief))*sign(det)/max(1e-8,abs(det));
+  vec3 chipsNormal=vec3(2.*stones,0.).xzy;
+  n=normalize(n-gradient*(1.-.7*sprouts)+(chipsNormal-n*dot(chipsNormal,n))*exposed*(1.-.92*sprouts));
+  float wet=1.-smoothstep(.08,1.08,h+grit*.22);
+  #ifdef LITTORAL
+    // Graded sand in the wash zone. Keep individual gravel inclusions
+    // but do not give fine grains the relief of the inland scree.
+    float sand=(1.-smoothstep(.06,.57,h+.065*grit))*(1.-smoothstep(.21,.56,-h))
+        *(1.-smoothstep(80.,160.,length(p-cameraPosition.xz)));
+    // Blend in the bank pigment as it resolves instead of changing
+    // colour at the first pixel below the old 2 km handoff.
+    #ifdef WIND_ONLY
+      sand*=1.-smoothstep(2000.,3000.,clearance);
+    #endif
+    vec3 quartz=vec3(.592,.519,.422)*(.98+.25*noise.x+.44*grit+.29*(dust.r-.5));
+    quartz=mix(quartz,scan,(.23+.54*shingle)*(1.-smoothstep(27.,67.,groundDistance)));
+    soil=mix(soil,quartz,sand);
+    n=normalize(mix(n,normalize(vSlope),.74*sand*(1.-shingle)));
+    wet*=1.-.84*sand;
+  #endif
+  vec4 light=terrainExposure(p);
+  vec3 vis=light.rgb;
+  // Keep the shoreline's actual wet film and the plants' own pigments.
+  // The mineral alpha is a height, so fines collect between the grains.
+  float exposedSoil=(1.-sprouts)*smoothstep(1.08,2.1,h+grit*.22);
+  vec2 rain=retainedRain(light.a,exposedSoil,1.-mix(material.a,bed.a,.28));
+  wet=max(wet,.53*rain.x);
+  float roughness=mix(.92,.44,wet),film=.045+.61*wet;
+  // The FOOT pass can be inside the polar cap even at sea level. Cover
+  // the exposed soil after the wet sand pass, just like exposed rock.
+  vec3 up=normalize(site+vec3(0.,R,0.)),geographic=planetBasis*up;
+  vec3 ground=dayCoated(rainAlbedo(soil,rain),n,eye,roughness,vis,film)*shade;
+  float snow=polarSnow(geographic,h);
+  if(snow>0.){
+    vec3 catchment=normalize(vSlope);
+    float pitch=dot(catchment,up);
+    float lee=dot(planetBasis*catchment,cross(snowAxis,geographic));
+    snow*=snowLedge(pitch,pitch,0.,lee);
+    ground=mix(ground,snowLight(snowSurface(p,face),eye,face,vis,contact),snow);
+  }
+  return ground;
+}
+
+vec3 shore(vec3 n,vec2 p,vec3 eye) {
+  float r=length(p);
+  float high=max(smoothstep(52.,164.,r)*smoothstep(.0,4.,h),smoothstep(600.,1350.,h));
+  high=max(high,smoothstep(310.,510.,r));
+  // Resolve soil under distant observers as well as at the landing
+  // site. Preserve cliff and alpine rock on steep or high ground.
+  float meadow=smoothstep(.71,.93,n.y)*(1.-smoothstep(600.,1350.,h));
+  high*=1.-meadow*(1.-smoothstep(20.,90.,distance(site,cameraPosition)));
+  high=max(high,smoothstep(740.,1008.,h));
+  float shade=1.;
+  #ifndef FOOT
+  if(r<4210. && r>180.)shade*=mix(1.,texture(pathMask,vec3(clamp(p/8192.+.5,.00049,.99951),2.)).g,1.-smoothstep(110.,310.,clearance));
+  #endif
+  if(r<760.)shade*=mix(1.,texture(pathMask,vec3(clamp(p/1024.+.5,.00049,.99951),2.)).r,1.-smoothstep(1200.,2550.,clearance));
+  #ifdef TREAD
+    shade*=localLight;
+  #else
+    if(r<58.)shade*=mix(1.,texture2D(groveShadow,(p+vec2(32.,48.))/vec2(64.,80.)).r,1.-smoothstep(350.,720.,clearance));
+  #endif
+  #if defined(WIND_ONLY) && !defined(WALKER)
+    const float body=0.;
+  #else
+    float body=swimmerShadow(p,h);
+  #endif
+  float compression=0.,block=0.;
+  float depth=printDepth(site.xz);
+  if(abs(depth)>.0001){
+    // Probe the lip facing the sun. A heel cavity can lose direct
+    // illumination while still receiving broad blue skylight.
+    vec2 dx=vec2(.01172,0.);
+    vec2 slope=vec2(printDepth(site.xz+dx)-printDepth(site.xz-dx),
+                    printDepth(site.xz+dx.yx)-printDepth(site.xz-dx.yx));
+    vec2 beam=sun.xz/max(sun.y,.12);
+    float horizon=max(depth-printDepth(site.xz+.012*beam)-.012,
+                      depth-printDepth(site.xz+.029*beam)-.029);
+    block=smoothstep(-.008,.012,horizon);
+    compression=1.-exp(-34.*max(0.,depth));
+    n=normalize(n+vec3(slope.x,0.,slope.y)*30.);
+  }
+  vec3 contact=vec3(shade*shade*(1.-body)*(1.-block),
+        (1.-.24*compression)*(1.-.15*body)*(.64+.36*shade),compression);
+  shade*=1.-.63*body;
+  shade=shade*shade*(1.-.48*compression);
+  vec3 c=vec3(0.);
+  #ifdef FOOT
+    c=verge(p,n,eye,contact,shade);
+  #elif defined(RIDGE)
+    c=stone(n,p,eye,contact,shade);
+  #else
+    if(high<1.)c=verge(p,n,eye,contact,shade);
+    if(high>0.)c=mix(c,stone(n,p,eye,contact,shade),high);
+  #endif
+  return c;
+}
+
+#ifndef MIRROR
+${lakeOptics}
+#if !defined(WIND_ONLY) && (defined(LAKE) || defined(LITTORAL))
+${transmissionGLSL}
+#endif
+vec3 inlet(vec2 p,vec3 ray,vec4 sheet,float weight,vec3 shoreColour,out vec3 airCorrection) {
+  mat2 dp;
+  vec4 wake;
+  float broken,crest;
+  vec3 n=waterFacet(p,ray,dp,wake,broken,crest);
+  #if defined(LITTORAL) && !defined(WIND_ONLY)
+    if(weight>0.){
+      // A tongue of water running up the sand has its own surface
+      // gradient. Deep-water normals would reflect through dry sand.
+      vec2 uv=(site.xz-shoreChart.xy)*shoreChart.z+.5;
+      vec2 texel=vec2(1./float(textureSize(shoreWater,0).x),0.);
+      vec2 grad=vec2(headAt(uv-texel)-headAt(uv+texel),headAt(uv-texel.yx)-headAt(uv+texel.yx));
+      grad*=.5*shoreChart.z/texel.x;
+      // The leading few millimetres curve down around exposed grains.
+      // Broader ripples lose amplitude with the diminishing water column.
+      float lip=1.-smoothstep(.001,.008,sheet.x);
+      grad+=lip*.72*vSlope.xz;
+      n=normalize(mix(n,vec3(grad.x,1.,grad.y),weight*(1.-.36*smoothstep(.002,.063,sheet.x))));
+    }
+  #endif
+  float facing=sat(dot(n,-ray));
+  // Unpolarised air-to-water reflection, including the rapid change
+  // of reflected sky coverage on the shoulders of a steep ripple.
+  float transmitted=sqrt(1.-(1.-facing*facing)/1.777);
+  float rs=(facing-1.333*transmitted)/(facing+1.333*transmitted);
+  float rp=(1.333*facing-transmitted)/(1.333*facing+transmitted);
+  float fresnel=.5*(rs*rs+rp*rp);
+  vec3 r=reflect(ray,n);
+  // A facet facing away at grazing incidence cannot show the underside
+  // of the lake. Bound its outgoing angle by the undisturbed horizon.
+  r.y=max(r.y,-.35*ray.y);
+  r=normalize(r);
+  // Sample the submerged terrain vertically, then correct the first hit
+  // along the refracted ray. Avoid dragging a remote slope underneath the
+  // viewer at grazing incidence. No repeated colour field in deep water.
+  float depth=dayBedDepth(bathymetry,p,dp,waterSpans,max(0.,-h));
+  vec3 deep=vec3(.0026,.051,.072);
+  vec3 water=deep;
+  if(depth<55.){
+    vec3 sub=refract(ray,n,1./1.333);
+    vec2 offset=sub.xz/max(.36,-sub.y);
+    // Signed dry-cell extrapolation is useful for coverage, but cannot
+    // define negative optical depth or reverse the bed clamp bounds.
+    depth=max(0.,mix(max(0.,depth+wake.z),sheet.x,weight));
+    // Inside the solved shore sheet, or beyond the optical depth fade,
+    // the second bathymetry lookup has exactly zero weight.
+    float keepDepth=max(weight,smoothstep(12.,38.,depth));
+    if(keepDepth<1.){
+      float corrected=dayBedDepth(bathymetry,p+offset*depth,dp,waterSpans,depth);
+      depth=mix(clamp(corrected,.55*depth,1.8*depth),depth,keepDepth);
+    }
+    vec2 hit=p+offset*depth;
+    vec3 bed=vec3(.073,.108,.107);
+    if(depth<12.){
+      vec2 bars=sedimentBars(hit,dp,field).ba-.5;
+      vec2 unusedSlope;
+      vec3 gravel=sediment(hit,dp*(1.+.52*broken),false,unusedSlope);
+      float seams=1.+.45*bars.x+.34*bars.y;
+      bed=mix((.013+gravel)*vec3(.61,.72,.74)*seams,bed,smoothstep(3.,12.,depth));
+    }
+    // Two optical paths. Attenuate the incoming solar beam independently
+    // of the return path through the water, especially in the red band.
+    vec3 sigma=vec3(.36,.096,.112);
+    float sunPath=depth*inversesqrt(1.-(1.-sun.y*sun.y)/1.777);
+    vec3 bottom=bed*exp(-sigma*sunPath);
+    #if !defined(WIND_ONLY) || defined(WALKER) || defined(LAKE)
+      bottom*=1.-.76*waterShadow(hit,-depth);
+    #endif
+    #if !defined(WIND_ONLY) && (defined(LAKE) || defined(LITTORAL))
+      // Only direct sunlight focuses. Use the same receiver and solar
+      // projection as the underwater view, at the refracted bed hit.
+      if(focusStrength>0. && depth<18.)bottom*=mix(1.,focusedSun(vec3(hit.x,-depth,hit.y)),.63*focusStrength);
+    #endif
+    water=daySubmerged(bottom,deep+vec3(.002,.024,.016)*exp(-depth*.044),sigma,depth,facing);
+    water=mix(water,deep,smoothstep(34.,55.,depth));
+  }
+  vec3 reflection;
+  float planar=1.-smoothstep(500.,950.,clearance);
+  vec3 bank=vec3(0.);
+  if(planar>0.) {
+    bank=reflectedBank(r,sqrt(max(dot(dp[0],dp[0]),dot(dp[1],dp[1]))));
+  }
+  reflection=planar==1.?bank:mix(daySky(r),bank,planar);
+  // Neighbouring lanes on the bank may not enter inlet(). Using
+  // implicit derivatives of the displaced water point there produced
+  // a different shadow mip even when rendering the exact same frame.
+  mat2 shadowAxes=mat2(axis.x,-axis.y,axis.y,axis.x);
+  vec2 chart=shadowAxes*(p-dayCenter);
+  mat2 footprint=shadowAxes*dp;
+  vec3 vis=mix(textureGrad(lightMap,chart+.5,footprint[0],footprint[1]).rgb,
+               vec3(1.,1.,0.),smoothstep(.415,.5,max(abs(chart.x),abs(chart.y))));
+  water*=mix(vec3(.26,.39,.61)*vis.g,vec3(1.),vis.r);
+  // A millimetre of water sits on the same sand as the retreating
+  // edge. Expose the local material continuously through the thin film.
+  water=mix(water,shoreColour,weight*(1.-smoothstep(.0,.09,sheet.x)));
+  float bodyCoverage=0.;
+  #if !defined(WIND_ONLY) && (defined(LAKE) || defined(LITTORAL))
+    if(traceSwimmer&&distance(p,actor.xy)<2.4)
+      water=throughSwimmer(water,p,ray,n,facing,wake,bodyCoverage);
+  #endif
+  vec3 c=mix(water,reflection,fresnel);
+  float glint=pow(max(0.,dot(r,sun)),1650.);
+  if(broken>.02){
+    // A distribution of unresolved facets broadens the solar glint
+    // around the resolved normal. Integrate GGX with Smith masking.
+    vec3 halfVector=normalize(sun-ray);
+    float nh=max(0.,dot(n,halfVector)),nl=max(0.,dot(n,sun));
+    float a=.028+.039*broken+.081*crest;
+    float a2=a*a,d=nh*nh*(a2-1.)+1.;
+    float visibility=.5/max(.001,nl*sqrt(facing*facing*(1.-a2)+a2)
+                                    +facing*sqrt(nl*nl*(1.-a2)+a2));
+    float specular=dayFresnel(dot(halfVector,sun),.0204)*a2*visibility*nl/(d*d);
+    // The mirror already contains the direct solar disc. Add
+    // only its unresolved fraction, avoiding a second sun in the wake.
+    glint=mix(glint,min(1.7,.063*specular),.78*smoothstep(.02,.85,broken));
+  }
+  c+=dayBeam*glint*vis.r;
+  // Only short, fast, shallow flows can whiten along the sand.
+  float foam=0.;
+  #if defined(LITTORAL) && !defined(WIND_ONLY)
+    if(weight>0.){
+      // Patchy microbubble coverage only where air actually arrived.
+      float pores=grainSample(p/2.35).b;
+      foam=weight*sheet.w*(.14+.68*smoothstep(.41,.69,pores+.15*sheet.w));
+    }
+  #endif
+  // Diffuse return from entrained air *below* the interface. Individual
+  // surface bubbles are carried by the flow, never stamped from rippleMap.
+  c+=bubbleLight(wake.a,facing,vis.r);
+  // Surface whitewater masks the reflection, unlike submerged bubbles.
+  if(crest>.0001){
+    vec3 scatter=dayAmbient(n,vis)+dayBeam*vis.r*max(0.,dot(n,sun));
+    c=mix(c,scatter*vec3(.69,.78,.79),min(.91,crest));
+  }
+  #ifndef WIND_ONLY
+  if(inspectWaves){
+    airCorrection=vec3(0.);
+    return mix(c,waveDisplay(p),mix(inspectRipples?.69:.91,.42,bodyCoverage));
+  }
+  #endif
+  // Virtual-eye radiance already travelled the *whole* optical path.
+  // Apply the foreground air to the remaining light just once.
+  airCorrection=(bank-dayHorizon(ray))*(planar*fresnel*(1.-foam));
+  return mix(c,vec3(.78,.854,.82),foam);
+}
+#endif
+
+void main(){
+  #if !defined(MIRROR) && defined(SOFTWARE_CUT)
+    vec2 gap=abs(site.xz-treadChart.xy);
+    if(localGrid<.5&&max(gap.x,gap.y)<treadChart.z)discard;
+  #endif
+  vec3 ray=site-cameraPosition;
+  float d=length(ray);
+  ray/=d;
+  vec3 n=normalize(vSlope);
+  vec3 up=normalize(site+vec3(0.,R,0.));
+  vec2 p=site.xz*2./(1.+up.y);
+  #if !defined(MIRROR) && !defined(FOOT) && !defined(RIDGE) && !defined(LAKE)
+  // Project the pixel centre onto the interpolated altitude. Interpolating
+  // large XZ directly introduces a small UV drift when one triangle becomes
+  // four, even at the exact same elevation and camera pose.
+  if(clearance>2000.) {
+    vec2 uv=2.*gl_FragCoord.xy/size-1.;
+    vec3 beam=vec3(uv.x/projectionMatrix[0][0],uv.y/projectionMatrix[1][1],-1.)*mat3(viewMatrix);
+    float lock=smoothstep(2000.,9000.,clearance)*smoothstep(.15,.38,-beam.y);
+    vec2 footprint=cameraPosition.xz+beam.xz*((cameraPosition.y-site.y)/max(.15,-beam.y));
+    p=mix(p,footprint*2./(1.+up.y),lock);
+  }
+  #endif
+  #if defined(FOOT) || defined(RIDGE) || defined(LAKE)
+    const float overhead=0.;
+  #else
+    float overhead=smoothstep(12500.,${regionalFloor}.,clearance);
+  #endif
+  vec3 c=vec3(0.);
+  vec4 layer=vec4(0.,0.,0.,1.);
+  #if !defined(MIRROR) && !defined(FOOT) && !defined(RIDGE) && !defined(LAKE) && !defined(LITTORAL)
+    vec2 screen=2.*gl_FragCoord.xy/size-1.;
+    vec3 column=normalize(vec3(screen.x/projectionMatrix[0][0],screen.y/projectionMatrix[1][1],-1.)*mat3(viewMatrix));
+    // Peaks entering a cloud need a shorter ray than the sky.
+    if(h>cloudFloor || !projectedClouds)layer=cloudLayer(column,d);
+    else layer=projectedLayer(gl_FragCoord.xy/size);
+  #endif
+  #if !defined(GLOBE) && !defined(REGIONAL)
+  if(overhead<1.) {
+    #if !defined(FOOT) && !defined(RIDGE) && !defined(LAKE)
+      float level=0.;
+      if(abs(h)<.65 && d<116.)level=lakeSample(site.xz).z*(1.-smoothstep(42.,116.,d));
+    #endif
+    #if defined(MIRROR) && !defined(FOOT) && !defined(RIDGE)
+      if(site.y<level || h<level) discard;
+    #endif
+    vec3 airCorrection=vec3(0.);
+    #if defined(FOOT) || defined(RIDGE) || defined(MIRROR)
+      c=shore(n,p,-ray);
+    #elif defined(LAKE)
+      float surfaceDistance=clamp(cameraPosition.y/max(.00001,-ray.y),0.,d);
+      vec2 surface=cameraPosition.xz+ray.xz*surfaceDistance;
+      c=inlet(surface,ray,vec4(0.),0.,vec3(0.),airCorrection);
+      d=surfaceDistance;
+    #else
+      float beach=max(mix(.012,.04,smoothstep(12.,60.,d)),.52*fwidth(h));
+      beach=mix(min(.8,beach),beach,smoothstep(2000.,4500.,clearance));
+      float exposed=h-level;
+      vec4 sheet=vec4(0.);
+      float weight=0.;
+      #if defined(LITTORAL) && !defined(WIND_ONLY)
+        vec2 uv=(site.xz-shoreChart.xy)*shoreChart.z;
+        if(shoreChart.z>0.&&abs(h)<.32&&max(abs(uv.x),abs(uv.y))<.5){
+          sheet=strand(uv+.5);
+          weight=(1.-smoothstep(.36,.49,max(abs(uv.x),abs(uv.y))))*
+            smoothstep(-.105,-.051,h)*(1.-smoothstep(.18,.31,h));
+          float grit=grainSample(p/4.15).a-.5;
+          beach=mix(beach,.0017,weight);
+          exposed=mix(exposed,.0019+.005*grit-sheet.x,weight);
+        }
+      #endif
+      if(exposed>-beach||weight>0.){
+        c=shore(n,p,-ray);
+        // Moisture remains behind a retreating front, including
+        // isolated puddles disconnected from the advancing crest.
+        if(weight>0.){
+          float saturated=weight*sheet.z;
+          c*=1.-.39*saturated;
+          // A draining film catches the sky before the pores dry.
+          // Limit this lobe to exposed grains to avoid two reflections.
+          vec3 glint=daySky(reflect(ray,n))*dayVisibility(p).g;
+          float coat=saturated*saturated*(1.-smoothstep(.0,.002,sheet.x));
+          c=mix(c,glint,coat*dayFresnel(dot(n,-ray),.025));
+        }
+      }
+      if(exposed<beach) {
+        float surfaceDistance=clamp(cameraPosition.y/max(.00001,-ray.y),0.,d);
+        vec2 surface=cameraPosition.xz+ray.xz*surfaceDistance;
+        float dry=smoothstep(-beach,beach,exposed);
+        surface=mix(surface,site.xz,weight);
+        c=mix(inlet(surface,ray,sheet,weight,c,airCorrection),c,dry);
+        airCorrection*=1.-dry;
+        d=mix(surfaceDistance,d,dry);
+      }
+    #endif
+    float path=d/(1.+.000196*abs(cameraPosition.y));
+    c=mix(dayHorizon(ray)+airCorrection,c,dayTransmission(path));
+    c=layer.rgb+layer.a*c;
+    #ifndef MIRROR
+      c=dayDisplay(c);
+    #endif
+  }
+  #endif
+  #if !defined(MIRROR) && !defined(FOOT) && !defined(RIDGE) && !defined(LAKE) && !defined(LITTORAL)
+  if(clearance>12500.) {
+    // Keep broad colour zones and cloud systems on the globe when
+    // choosing a different landing site. Local light remains daylight.
+    #ifdef GLOBE
+      // Cast the same ray as pickLocation. Normalizing a newly inserted
+      // mid-edge vertex here would change the surface under the texel
+      // before the mesh had even started to morph.
+      float world=smoothstep(1500000.,4700000.,clearance);
+      vec2 uv=2.*gl_FragCoord.xy/size-1.;
+      vec3 beam=normalize(vec3(uv.x/projectionMatrix[0][0],uv.y/projectionMatrix[1][1],-1.)*mat3(viewMatrix));
+      vec3 eye=cameraPosition/R+vec3(0.,1.,0.);
+      float along=-dot(eye,beam);
+      float hit=along-sqrt(max(0.,along*along+1.-dot(eye,eye)));
+      up=normalize(mix(up,normalize(eye+hit*beam),world));
+      ray=normalize(mix(ray,beam,world));
+    #endif
+    vec3 geographic=planetBasis*up;
+    vec3 localFace=planetNormal(up,n);
+    float altitude=h;
+    #ifdef GLOBE
+      // The tangent chart only covers one hemisphere. At orbital scale
+      // sample a seamless, planet-fixed map generated from the same
+      // elevation field. Linear decoding also works across mip levels.
+      vec4 terrain=textureCube(planetMap,geographic);
+      float broad=(dot(terrain.rg,vec2(256.,1.))*255.-32768.)*.25;
+      altitude=mix(h,broad,world);
+      localFace=normalize(mix(localFace,up,world));
+    #endif
+    p=2.*R*geographic.xz/(1.+abs(geographic.y));
+    p+=min(0.,geographic.y)*vec2(4831900.,-7964100.);
+    vec4 biomes=texture2D(field,p/5000000.);
+    vec4 detail=texture2D(field,(shearAxis*p+180000.*(biomes.ba-.5))/408000.);
+    vec4 valleys=texture2D(field,(windAxis*p+51600.*(detail.ba-.5))/168000.+.27);
+    vec4 cuts=texture2D(field,(p+17000.*(valleys.ab-.5))/31400.+.24);
+    float delta=(detail.b-.5)*70.+(biomes.a-.5)*150.;
+    // At orbital scale one texel can contain both a glacier and deep
+    // water. Evaluate the dry component above the two shore exclusions
+    // (snow 2 m, trees 4 m). Applying them to the mixed height would
+    // flash the entire dry fraction as the globe moves by a subpixel.
+    float landHeight=altitude;
+    #ifdef GLOBE
+      landHeight=mix(altitude,max(4.,altitude),world);
+    #endif
+    vec4 coverLand=orbitalBiome(geographic,up,localFace,landHeight,planetBasis*sun,biomes,detail,valleys,cuts);
+    #ifdef GLOBE
+      float deposits=world*terrain.a;
+      coverLand=mix(coverLand,vec4(snowAlbedo,1.),deposits);
+    #endif
+    // Let snow follow the illuminated slopes. Fine bare-earth markings
+    // can only contribute through the exposed fraction of a pixel.
+    float marks=.44*(cuts.a-.5)+.34*(valleys.a-.5);
+    float slopeLight=max(0.,dot(sun,localFace));
+    vec3 land=coverLand.rgb*(.69+.75*slopeLight+(1.-coverLand.a)*marks);
+    vec3 ocean=mix(vec3(.008,.045,.112),vec3(.037,.278,.309),exp(min(0.,altitude+delta)/140.));
+    float glint=pow(max(0.,dot(reflect(ray,up),sun)),180.);
+    ocean+=glint*vec3(1.,.885,.65)*(.41+.41*detail.b);
+    float coast=max(3.,.45*fwidth(altitude));
+    float landArea=smoothstep(-coast,coast,altitude);
+    #ifdef GLOBE
+      landArea=mix(landArea,terrain.b,world*.47);
+    #endif
+    vec3 albedo=mix(ocean,land,landArea);
+    float light=dot(sun,up);
+    float lit=smoothstep(-.12,.28,light);
+    float view=sat(dot(up,-ray));
+    float airMass=1.-pow(view,.32);
+    vec3 veil=mix(vec3(.24,.56,1.),vec3(.66,.814,.945),1.-smoothstep(25000.,500000.,clearance));
+    vec3 orbital=albedo*(.51+.65*max(0.,light)) + vec3(.022,.067,.137);
+    // Display-space shoulder for sunlit ice. Preserve hue and slope
+    // contrast before the atmospheric veil and cloud passes.
+    float peak=max(orbital.r,max(orbital.g,orbital.b));
+    float excess=max(0.,peak-.65);
+    orbital*=1.-landArea*coverLand.a*excess*excess/((excess+.33)*max(peak,.01));
+    orbital=mix(orbital,veil,sat(airMass*1.13));
+    orbital*=mix(vec3(.028,.05,.106),vec3(1.,.997,.974),lit);
+    float opacity=1.-layer.a;
+    vec3 cloudColour=dayDisplay(layer.rgb/max(opacity,.0001));
+    orbital=mix(orbital,cloudColour,opacity*(1.-.78*airMass));
+    c=mix(c,orbital,overhead);
+  }
+  #endif
+  gl_FragColor=vec4(c,1.);
+}`;

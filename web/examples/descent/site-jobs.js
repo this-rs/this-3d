@@ -1,0 +1,118 @@
+// Limit core occupancy so input, animation and the old globe can keep
+// running. Each flight owns its workers. Cancellation stops CPU work too.
+export async function prepareSite({lat,lon},{x,y,z},signal,{planet=false}={}){
+  signal?.throwIfAborted();
+  if(typeof Worker!=='function')return;
+  const packed=typeof __NADIR_WORKER__!=='undefined';
+  const url=packed?URL.createObjectURL(new Blob([__NADIR_WORKER__],{type:'text/javascript'})):
+    new URL('./terrain-worker.js',document.baseURI);
+  const workers=[],result={};
+  const cores=navigator.hardwareConcurrency||4;
+  const count=packed&&cores>=6?4:Math.max(1,Math.min(3,cores-1));
+  // The mesh worker can hand the lower rings directly to the material
+  // worker via a transferable port. On smaller devices all geometry
+  // stays on one worker, so a dependent job never blocks its producer.
+  const link=packed&&count>=3&&typeof MessageChannel!=='undefined'?new MessageChannel():null;
+  // The packed materials job already builds the forest and grove.
+  // Share the lighter lighting job once, without starting another worker.
+  const jobs=packed?['mesh','relief','materials',planet?'light+planet':'light']:['mesh','relief','light'];
+  const page=globalThis.document;
+  let abort,failedLoad,blocked=false,started=false;
+  function violation(event){
+    if(event.disposition!=='enforce'||event.effectiveDirective!=='worker-src')return;
+    // Browsers can redact an opaque URL down to just its scheme.
+    const source=event.blockedURI;
+    if(source===String(url)||packed&&(source==='blob'||source==='blob:'))blocked=true;
+  }
+  try{
+    // A sandbox can expose Worker but forbid starting it.
+    page?.addEventListener('securitypolicyviolation',violation);
+    try{
+      for(let i=0;i<count;i++)workers.push(packed?new Worker(url):new Worker(url,{type:'module'}));
+    }catch(error){
+      signal?.throwIfAborted();
+      if(error?.name==='SecurityError'||/content security policy|\bCSP\b/i.test(error?.message))return;
+      throw error;
+    }
+    return await new Promise((resolve,reject)=>{
+      abort=()=>reject(signal.reason);
+      signal?.addEventListener('abort',abort,{once:true});
+      let remaining=jobs.length;
+      for(const worker of workers){
+        function next(){
+          if(!jobs.length)return;
+          const job=jobs.shift();
+          const port=job==='mesh'?link?.port1:job==='materials'?link?.port2:undefined;
+          worker.postMessage({job,lat,lon,sun:{x,y,z},port},port?[port]:[]);
+        }
+        worker.onerror=e=>{
+          const error=new Error(e.message||'Terrain worker unavailable');
+          if(started||e.message||e.error||e.lineno||e.filename)return reject(error);
+          // A denied script load can dispatch a plain error event before
+          // its CSP report. Require both signals, never swallow a job error.
+          failedLoad??=setTimeout(()=>blocked&&!started?resolve():reject(error),0);
+        };
+        worker.onmessageerror=()=>reject(new Error('Invalid terrain data'));
+        worker.onmessage=({data:{payload,error}})=>{
+          started=true;
+          if(error)return reject(new Error(error));
+          Object.assign(result,payload);
+          if(--remaining===0)resolve(result);
+          else next();
+        };
+        next();
+      }
+    });
+  }finally{
+    clearTimeout(failedLoad);
+    page?.removeEventListener('securitypolicyviolation',violation);
+    signal?.removeEventListener('abort',abort);
+    for(const worker of workers)worker.terminate();
+    link?.port1.close();
+    link?.port2.close();
+    if(packed)URL.revokeObjectURL(url);
+  }
+}
+
+// Speculate on exactly one stopped reticle. A flight can adopt the
+// in-progress work (and its cancellation token) without restarting it.
+// No view or GPU state is installed until the player commits the trip.
+export function createApproach(build,delay=320){
+  let candidate;
+  function same(site){
+    return candidate&&candidate.site.lat===site.lat&&candidate.site.lon===site.lon;
+  }
+  function cancel(){
+    if(!candidate)return;
+    const stale=candidate;
+    candidate=undefined;
+    clearTimeout(stale.timer);
+    stale.controller.abort();
+    stale.promise?.then(view=>view.dispose(),()=>{});
+  }
+  function start(item){
+    item.promise=build(item.site,item.controller.signal);
+    // Speculative failure leaves the active site untouched. A subsequent
+    // explicit navigation can retry and report a failure to the player.
+    item.promise.catch(()=>{if(candidate===item)candidate=undefined;});
+    return item;
+  }
+  function anticipate(site){
+    if(site&&same(site))return;
+    cancel();
+    if(!site)return;
+    const item=candidate={site,controller:new AbortController()};
+    item.timer=setTimeout(()=>start(item),delay);
+  }
+  function take(site){
+    if(same(site)){
+      const item=candidate;
+      candidate=undefined;
+      clearTimeout(item.timer);
+      return item.promise?item:start(item);
+    }
+    cancel();
+    return start({site,controller:new AbortController()});
+  }
+  return {anticipate,take,cancel};
+}

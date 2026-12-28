@@ -23,7 +23,7 @@ if [[ "${1:-}" == --terrain ]]; then
 fi
 module=motion
 asset=this_3d
-if [[ "${1:-}" == --field || "${1:-}" == --fluid3d ]]; then
+if [[ "${1:-}" == --field || "${1:-}" == --fluid3d || "${1:-}" == --planet ]]; then
   module="${1#--}"
   asset="$module"
   shift
@@ -32,7 +32,9 @@ out="${1:-"$root/web/build/$asset.wasm"}"
 temp="$(mktemp -d)"
 trap 'rm -rf "$temp"' EXIT
 compiler="${RUSTC:-rustc}"
-flags=(--edition=2024 --target wasm32-unknown-unknown -C opt-level=s -C panic=abort)
+opt=s
+if [[ "$module" == planet ]]; then opt=3; fi
+flags=(--edition=2024 --target wasm32-unknown-unknown -C opt-level="$opt" -C panic=abort)
 mkdir -p "$(dirname "$out")"
 "$compiler" "${flags[@]}" --crate-name this_3d --crate-type rlib \
   "$root/src/lib.rs" -o "$temp/libthis_3d.rlib"

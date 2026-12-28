@@ -1,0 +1,274 @@
+import {test} from 'node:test';
+import {deepEqual,equal,ok,throws} from 'node:assert/strict';
+import {createGpuCadence} from '../examples/descent/gpu-cadence.js';
+
+const empty={frames:0,fps:null,p95MS:null};
+function context(){
+  const live=new Set();
+  return {
+    SYNC_GPU_COMMANDS_COMPLETE:1,TIMEOUT_EXPIRED:2,ALREADY_SIGNALED:3,CONDITION_SATISFIED:4,WAIT_FAILED:5,
+    live,canvas:new EventTarget(),lost:false,issued:0,ready:0,checks:0,
+    isContextLost(){return this.lost;},
+    fenceSync(condition,flags){
+      equal(condition,this.SYNC_GPU_COMMANDS_COMPLETE);
+      equal(flags,0);
+      const sync={index:++this.issued};
+      live.add(sync);
+      return sync;
+    },
+    clientWaitSync(sync,flags,timeout){
+      equal(flags,0);
+      equal(timeout,0);
+      ok(live.has(sync));
+      this.checks++;
+      if(sync.index>this.ready)return this.TIMEOUT_EXPIRED;
+      return sync.index%2?this.ALREADY_SIGNALED:this.CONDITION_SATISFIED;
+    },
+    deleteSync(sync){ok(live.delete(sync));},
+  };
+}
+
+test('only completed scene draws count, without a 60 Hz reporting cap',()=>{
+  const gl=context(),meter=createGpuCadence(gl);
+  meter.submit(0,'sky');
+  for(let i=1;i<=151;i++){
+    gl.ready=i;
+    equal(meter.poll(i*8),1);
+    meter.submit(i*8,'sky');
+  }
+  deepEqual(meter.snapshot('sky'),{frames:125,fps:125,p95MS:8});
+  deepEqual(meter.snapshot('lake'),empty);
+  meter.submit(1216,'lake');
+  deepEqual(meter.snapshot('lake'),empty);
+  equal(gl.live.size,1);
+  meter.dispose();
+  meter.dispose();
+  meter.submit(1232,'lake');
+  equal(meter.poll(1248),0);
+  equal(gl.live.size,0);
+  deepEqual(meter.snapshot(),empty);
+});
+
+test('stop at the first unsignalled fence, include waits and never time a batch as a burst',()=>{
+  const gl=context(),meter=createGpuCadence(gl);
+  for(let i=0;i<5;i++)meter.submit(i*20,'ground');
+  equal(meter.poll(95),0);
+  equal(gl.checks,1);
+  deepEqual(meter.snapshot(),empty);
+  gl.ready=1;
+  equal(meter.poll(100),1);
+  deepEqual(meter.snapshot(),empty);
+  gl.ready=5;
+  equal(meter.poll(110),4);
+  deepEqual(meter.snapshot(),{frames:4,fps:50,p95MS:10});
+  meter.submit(110,'ground');
+  equal(meter.poll(260),0);
+  deepEqual(meter.snapshot(),{frames:4,fps:25,p95MS:10});
+  meter.poll(1700);
+  deepEqual(meter.snapshot(),empty);
+  equal(gl.live.size,0);
+});
+
+test('P95 uses observed completion gaps, not the time between calls submitting the work',()=>{
+  const gl=context(),meter=createGpuCadence(gl);
+  let now=0;
+  for(const gap of [10,...Array(18).fill(10),30,50]){
+    meter.submit(now,'lake');
+    // Poll in between without completing any new work.
+    equal(meter.poll(now+5),0);
+    gl.ready++;
+    now+=gap;
+    meter.poll(now);
+  }
+  const stats=meter.snapshot();
+  equal(stats.frames,20);
+  equal(stats.p95MS,30);
+  equal(stats.fps,20000/260);
+  meter.dispose();
+});
+
+test('reset and context restoration cannot resurrect old completions',()=>{
+  const gl=context(),meter=createGpuCadence(gl);
+  meter.submit(0,'water');
+  meter.reset();
+  equal(gl.live.size,0);
+  meter.submit(10,'water');
+  gl.ready=2;
+  meter.poll(20);
+  meter.submit(20,'water');
+  gl.lost=true;
+  gl.live.clear();
+  gl.canvas.dispatchEvent(new Event('webglcontextlost'));
+  meter.submit(30,'water');
+  gl.lost=false;
+  gl.ready=4;
+  meter.submit(40,'water');
+  equal(meter.poll(50),1);
+  deepEqual(meter.snapshot(),empty);
+  meter.submit(50,'water');
+  gl.ready=5;
+  meter.poll(60);
+  deepEqual(meter.snapshot(),{frames:1,fps:100,p95MS:10});
+  meter.submit(40,'water');
+  deepEqual(meter.snapshot(),empty);
+  meter.dispose();
+});
+
+test('unavailable, failed and overloaded sampling never supplies a fallback frame rate',()=>{
+  const absent=createGpuCadence(null);
+  absent.submit(0,'sky');
+  equal(absent.poll(10),0);
+  deepEqual(absent.snapshot(),empty);
+  absent.dispose();
+  const gl=context(),meter=createGpuCadence(gl);
+  for(let i=0;i<100;i++){
+    meter.poll(i*10);
+    equal(meter.busy(),false); // Measurement alone never gates a draw.
+    meter.submit(i*10,'sky');
+    ok(gl.live.size<=32);
+  }
+  deepEqual(meter.snapshot(),empty);
+  gl.clientWaitSync=()=>gl.WAIT_FAILED;
+  equal(meter.poll(1000),0);
+  equal(gl.live.size,0);
+  gl.fenceSync=()=>null;
+  meter.submit(1100,'sky');
+  deepEqual(meter.snapshot(),empty);
+});
+
+test('a full draw queue survives slow frames and never treats expiry as GPU progress',()=>{
+  const gl=context(),meter=createGpuCadence(gl,{maxPending:2});
+  equal(meter.confirmed(),undefined);
+  equal(meter.submit(0,'flight',1),true);
+  equal(meter.busy(),false);
+  equal(meter.submit(8,'flight',2),true);
+  equal(meter.busy(),true);
+  for(const time of [16,1009,2050]){
+    equal(meter.poll(time),0);
+    equal(meter.busy(),true);
+    equal(meter.submit(time,'flight',3),false);
+    equal(gl.live.size,2);
+  }
+  equal(gl.issued,2);
+  gl.ready=1;
+  equal(meter.poll(2060),1);
+  equal(meter.confirmed(),1);
+  equal(meter.busy(),false);
+  meter.submit(2060,'flight',3);
+  gl.ready=2;
+  meter.poll(2070);
+  equal(meter.confirmed(),2);
+  gl.ready=3;
+  meter.poll(2080);
+  deepEqual(meter.snapshot(),empty); // Only draw 3 belongs to this window.
+  meter.submit(2080,'flight',4);
+  gl.ready=4;
+  meter.poll(2100);
+  deepEqual(meter.snapshot(),{frames:1,fps:50,p95MS:20});
+  meter.dispose();
+});
+
+test('phase changes retain fences, but neither an old phase nor a resize pollutes the next sample',()=>{
+  const gl=context(),meter=createGpuCadence(gl,{maxPending:2});
+  const marker={scene:'globe',height:1e6};
+  meter.submit(0,'globe',marker);
+  meter.submit(8,'flight',2);
+  equal(meter.busy(),true);
+  gl.ready=1;
+  equal(meter.poll(16),1);
+  equal(meter.confirmed(),marker);
+  meter.submit(16,'globe',3);
+  equal(meter.busy(),true);
+  gl.ready=2;
+  equal(meter.poll(24),1);
+  equal(meter.confirmed(),2);
+  gl.ready=3;
+  meter.poll(32);
+  deepEqual(meter.snapshot(),empty);
+  meter.submit(32,'globe',4);
+  gl.ready=4;
+  meter.poll(40);
+  deepEqual(meter.snapshot(),{frames:1,fps:62.5,p95MS:8});
+  meter.submit(40,'globe',5);
+  meter.reset();
+  meter.submit(48,'globe',6);
+  equal(meter.busy(),true);
+  gl.ready=6;
+  equal(meter.poll(56),2);
+  equal(meter.confirmed(),6);
+  deepEqual(meter.snapshot(),empty);
+  meter.dispose();
+});
+
+test('failed waits, context loss and shutdown unblock the player without confirming abandoned work',()=>{
+  const gl=context(),meter=createGpuCadence(gl,{maxPending:2});
+  meter.submit(0,'flight',1);
+  meter.submit(8,'flight',2);
+  gl.ready=1;
+  meter.poll(16);
+  const wait=gl.clientWaitSync;
+  meter.submit(16,'flight',3);
+  gl.clientWaitSync=()=>gl.WAIT_FAILED;
+  equal(meter.poll(24),0);
+  equal(gl.live.size,0);
+  equal(meter.busy(),false);
+  equal(meter.confirmed(),1);
+  gl.clientWaitSync=wait;
+  meter.submit(32,'flight',4);
+  meter.submit(40,'flight',5);
+  gl.lost=true;
+  gl.live.clear();
+  equal(meter.poll(48),0); // The event can arrive later than the loss.
+  equal(meter.busy(),false);
+  equal(meter.confirmed(),1);
+  gl.canvas.dispatchEvent(new Event('webglcontextlost'));
+  equal(meter.confirmed(),1);
+  deepEqual(meter.snapshot(),empty);
+  gl.lost=false;
+  meter.submit(64,'flight',6);
+  meter.dispose();
+  meter.dispose();
+  equal(gl.live.size,0);
+  equal(meter.submit(72,'flight',7),false);
+  equal(meter.busy(),false);
+  throws(()=>createGpuCadence(gl,{maxPending:0}),RangeError);
+});
+
+test('a late completion belongs to the previous scene and gaps count over the whole tour',async()=>{
+  const {tourMeter}=await import('../examples/descent/gpu-tour.js');
+  const gl=context(),meter=tourMeter(gl);
+  for(const [i,t] of [0,20,40,60,80,100,1100,1120,1140].entries()){
+    gl.ready=i;
+    meter.poll(t);
+    meter.submit(t,i<3?0:i<6?1:2);
+  }
+  gl.ready=9;
+  equal(meter.poll(1160),true);
+  const [orbit,down,walk,swim]=meter.report();
+  equal(orbit.fps,50);
+  equal(down.p95MS,1000);
+  equal(down.fps,3000/1040);
+  equal(down.peakMS,1000);
+  equal(walk.fps,50);
+  equal(swim,null);
+  meter.dispose();
+  equal(gl.live.size,0);
+});
+
+test('benchmark caps unfinished GPU submissions across the transition into flight',async()=>{
+  const {tourMeter}=await import('../examples/descent/gpu-tour.js');
+  const gl=context(),meter=tourMeter(gl);
+  equal(meter.busy(),false);
+  meter.submit(0,0);
+  meter.submit(16,1);
+  equal(meter.busy(),true);
+  gl.ready=1;
+  equal(meter.poll(32),false);
+  equal(meter.busy(),false);
+  meter.submit(32,1);
+  equal(meter.busy(),true);
+  gl.ready=3;
+  equal(meter.poll(48),true);
+  equal(meter.busy(),false);
+  meter.dispose();
+});

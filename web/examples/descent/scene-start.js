@@ -1,0 +1,41 @@
+// Eye angles are offsets from the flight path, in radians. A missing
+// heading lets the walker turn with the camera until they start moving.
+const defaults={x:0,z:0,yaw:0,pitch:0,heading:undefined,detail:false,third:false,wetsuit:false,progress:1};
+export const atlasRoute=/^#(monde|vol|sol|traversee-nuage)=(-?[0-9.]+),(-?[0-9.]+)(?:,(0\.\d+))?$/;
+const contactYaw=Math.PI-.48;
+const scenes={
+  '#sentier':{},
+  '#plongee':{z:-61,heading:0,yaw:-.55,pitch:-.12,detail:.36,third:true,wetsuit:true},
+  '#lac':{z:-44,pitch:-.12,third:true,wetsuit:true},
+  // Face the bank while the camera looks out over the water.
+  '#nage':{z:-47.2,heading:Math.PI,yaw:.75,pitch:.16,detail:true,third:true,wetsuit:true},
+  '#horizon':{z:-61,yaw:-.81,pitch:.104,wetsuit:true},
+  '#flore':{x:3.1,z:-4.9,pitch:-.68},
+  '#oiseaux':{yaw:-.425,pitch:.615,time:22.125},
+  '#foret':{x:-121,z:83,pitch:-.14},
+  '#ile':{x:-264,z:-136,pitch:-.3},
+  '#sable':{x:-10.4,z:-31.8,yaw:1.04,pitch:-.77},
+  '#sortie':{z:-49.7,heading:Math.PI,yaw:Math.PI,pitch:-.11,third:true,wetsuit:true,detail:.72},
+  '#rive':{z:-47.2,heading:Math.PI,yaw:Math.PI,pitch:-.11,third:true},
+  '#contact':{x:1.55-.5*Math.cos(contactYaw)+2*Math.sin(contactYaw),
+    z:-10.4+.5*Math.sin(contactYaw)+2*Math.cos(contactYaw),
+    heading:contactYaw,yaw:contactYaw,pitch:-.13,third:true},
+};
+
+// Coordinates select the site separately. Its exact spawn is known only
+// once the terrain and obstacles are ready. The thin client can still
+// resolve the camera before the renderer receives the first frame.
+export function sceneStart(hash,view){
+  if(typeof hash!=='string')return;
+  if(Object.hasOwn(scenes,hash))return {...defaults,...scenes[hash]};
+  const route=atlasRoute.exec(hash)?.[1];
+  if(hash==='#neige'||hash==='#sol'||route==='sol'){
+    const {x=0,z=0}=view?.spawn??{};
+    if(hash==='#neige')return {...defaults,x,z,yaw:2.28,pitch:-.59,heading:0,third:true,snow:true};
+    return {...defaults,x,z,third:true,wetsuit:view?.groundAt?.(x,z)<-1};
+  }
+  const clouds=/^#nuages(?:=(0\.\d+))?$/.exec(hash);
+  const crossing=hash==='#traversee-nuage'||route==='traversee-nuage';
+  if(clouds||crossing)return {...defaults,progress:crossing ? .454 : Number(clouds[1]??.274),
+    cloud:true,autoplay:!clouds?.[1]};
+}

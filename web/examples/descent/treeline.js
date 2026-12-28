@@ -1,0 +1,315 @@
+import {daylightAirGLSL,daylightGLSL} from '../../src/daylight.js';
+import * as THREE from 'three';
+import {stride} from '../../presentation/planet-rings.js';
+import {treelineBudget} from './forest.js';
+import {instanceWrites} from './meadow.js';
+import {createPlacement,climate,grade,randomStream} from './placement.js';
+import {radius} from './site.js';
+
+const bin=x=>Math.floor(x/32);
+
+// Build both indices in the worker. Large tiles cull mirrored crowns,
+// small cells address just the trunks near the eye and the controller.
+// The packed records keep their original back-to-front order.
+function indexStand(all){
+  const tiles=new Map(),cells=new Uint16Array(all.length/8);
+  const low=new THREE.Vector3(),high=new THREE.Vector3();
+  let i0=Infinity,j0=Infinity,i1=-Infinity,j1=-Infinity;
+  for(let k=0;k<all.length;k+=8){
+    const x=all[k],y=all[k+1],z=all[k+2],h=all[k+3];
+    const key=Math.floor(x/192)+64*Math.floor(z/192);
+    let tile=tiles.get(key);
+    if(!tile)tiles.set(key,tile={id:tiles.size,bounds:new THREE.Box3()});
+    const top=y+1.37*h;
+    tile.bounds.expandByPoint(low.set(x-h,-top,z-h));
+    tile.bounds.expandByPoint(high.set(x+h,top,z+h));
+    cells[k/8]=tile.id;
+    i0=Math.min(i0,bin(x));i1=Math.max(i1,bin(x));
+    j0=Math.min(j0,bin(z));j1=Math.max(j1,bin(z));
+  }
+  const boxes=new Float64Array(6*tiles.size);
+  for(const {id,bounds} of tiles.values()){
+    bounds.min.toArray(boxes,6*id);
+    bounds.max.toArray(boxes,6*id+3);
+  }
+  // Prefix sums instead of cloned maps and thousands of tiny arrays.
+  if(!all.length)i0=j0=0;
+  const width=all.length?i1-i0+1:0,height=all.length?j1-j0+1:0;
+  const offsets=new Uint32Array(width*height+1),indices=new Uint32Array(all.length/8);
+  const key=k=>bin(all[k])-i0+width*(bin(all[k+2])-j0);
+  let peak=1;
+  for(let k=0;k<all.length;k+=8)peak=Math.max(peak,++offsets[key(k)+1]);
+  for(let k=1;k<offsets.length;k++)offsets[k]+=offsets[k-1];
+  const cursor=offsets.slice();
+  for(let k=0;k<all.length;k+=8)indices[cursor[key(k)]++]=k;
+  return {boxes,cells,grid:{offsets,indices,width,height,i0,j0,peak}};
+}
+
+function localStand(all,forest,{offsets,indices,width,height,i0,j0,peak}){
+  const mapSite=forest.origin&&createPlacement(forest.origin);
+  const records=new Map(),smooth=THREE.MathUtils.smoothstep;
+  // A diameter of N cells can touch N+1 cells on either axis. Limit
+  // the transfer distance to the guaranteed capacity of both batches.
+  const side=Math.floor(Math.sqrt(treelineBudget/peak));
+  const end=Math.min(56,16*Math.max(0,side-1)),start=end*.64;
+  function visit(x,z,r,callback){
+    const maxI=Math.min(width-1,bin(x+r)-i0),maxJ=Math.min(height-1,bin(z+r)-j0);
+    for(let i=Math.max(0,bin(x-r)-i0);i<=maxI;i++){
+      for(let j=Math.max(0,bin(z-r)-j0);j<=maxJ;j++){
+        const cell=i+j*width;
+        for(let n=offsets[cell];n<offsets[cell+1];n++)callback(indices[n]);
+      }
+    }
+  }
+  function stem(k){
+    const x=all[k],y=all[k+1],z=all[k+2],h=all[k+3],tint=all[k+6];
+    const angle=tint*19.7+all[k+7]*1.17+(mapSite?mapSite.rotation(x,z):0);
+    const light=.64+.34*Math.sqrt(all[k+4]);
+    const data=new Float32Array([x,y,z,h,Math.cos(angle),Math.sin(angle),light,1,
+      all[k+5]/.56,0,0,tint-.5,.24,.63,.94,0]);
+    records.set(k,data);
+    return data;
+  }
+  if(end)forest.attachTreeline(({x,y,z},show)=>{
+    visit(x,z,end,k=>{
+      const d2=(x-all[k])**2+(y-all[k+1])**2+(z-all[k+2])**2;
+      if(d2<end*end)show(records.get(k)??stem(k),0,1-smooth(d2,start*start,end*end));
+    });
+  });
+  const trunks=[];
+  let lastX,lastZ;
+  function nearby(x,z){
+    // Cache one four-metre walking cell plus room for the camera boom.
+    const u=4*Math.floor(x/4)+2,v=4*Math.floor(z/4)+2;
+    if(u===lastX&&v===lastZ)return trunks;
+    lastX=u;lastZ=v;
+    trunks.length=0;
+    visit(u,v,7,k=>{
+      if(Math.abs(u-all[k])<=7&&Math.abs(v-all[k+2])<=7&&all[k+3]>.7)
+        trunks.push({x:all[k],z:all[k+2],radius:.019*all[k+3]});
+    });
+    return trunks;
+  }
+  return {nearby,range:new THREE.Vector2(start*start,end*end)};
+}
+
+// A stand on a supplied, non-geographic mesh is distributed directly
+// over its triangles. The full planet uses fixed roots instead.
+function meshStand({vertices:v,annuli},sun){
+  const alpine=randomStream(341639),islet=randomStream(49672);
+  const smooth=THREE.MathUtils.smoothstep;
+  const trees=[];
+  for(let i=0;i<annuli.length;i+=3) {
+    const a=annuli[i]*stride,b=annuli[i+1]*stride,c=annuli[i+2]*stride;
+    const r=Math.max(Math.abs(v[a]),Math.abs(v[a+2]));
+    // The small islands lie inside the far forest's inner radius. Use
+    // an independent stream so their roots do not reseed the mountains.
+    const near=r<390;
+    if((near && (r<184 || v[a+2]>-45)) || r>4600 || Math.min(v[a+1],v[b+1],v[c+1])>540 ||
+      Math.max(v[a+1],v[b+1],v[c+1])<4)continue;
+    const rand=near?islet:alpine;
+    const bx=v[b]-v[a],by=v[b+1]-v[a+1],bz=v[b+2]-v[a+2];
+    const cx=v[c]-v[a],cy=v[c+1]-v[a+1],cz=v[c+2]-v[a+2];
+    const nx=by*cz-bz*cy,ny=bz*cx-bx*cz,nz=bx*cy-by*cx;
+    const inv=1/Math.hypot(nx,ny,nz);
+    const slope=smooth(ny*inv,.63,.94);
+    if(!(slope>0))continue;
+    const density=slope/(near?24:41+102*smooth(r,1400,4200));
+    const count=Math.floor(.5*ny*density+rand());
+    const noon=Math.max(0,(nx*sun.x+ny*sun.y+nz*sun.z)*inv);
+    for(let j=0;j<count;j++) {
+      let u=rand(),w=rand();
+      if(u+w>1){u=1-u;w=1-w;}
+      const x=v[a]+u*bx+w*cx,y=v[a+1]+u*by+w*cy,z=v[a+2]+u*bz+w*cz;
+      if(y<3||y>540)continue;
+      const d=Math.hypot(x,z);
+      // Moist gullies sustain closed stands. At their edge replace tall
+      // isolated giants with smaller saplings of the same local species.
+      const bend=1.5*Math.sin(.019*x+.008*z)+.92*Math.cos(.031*z-.013*x);
+      const stand=.5+.24*Math.sin(.012*x+.023*z+bend)+.17*Math.sin(.057*x-.039*z-bend)
+        +.11*Math.sin(.11*x+.08*z)+.11*(.5-noon);
+      const zone=near?smooth(d,194,249)*(1-smooth(d,355,449)):smooth(d,400,560);
+      const cover=smooth(stand,near?.21:.31,.74)*zone*(1-smooth(d,2900,4400))*
+        (1-smooth(y,128+120*stand,330+210*stand));
+      if(rand()>cover)continue;
+      const h=(7+10*rand())*(.44+.66*cover)*smooth(y,2,11);
+      trees.push({x,y,z,h,d,shade:noon,width:.39+.19*rand(),
+        tint:.42*stand+.58*rand(),species:rand()>.5+.29*Math.sin(bend)?1:0});
+    }
+  }
+  return trees;
+}
+
+function planetStand(sun,origin,height){
+  const trees=[],mapSite=createPlacement(origin),smooth=THREE.MathUtils.smoothstep;
+  const [, , ,nx,ny,nz]=origin.basis;
+  // The maximum change in polar cosine over the search disc is at
+  // most its angular radius. Entirely frozen sites need no root bake.
+  if((.32*nx+.33*ny-nz)/Math.hypot(.32,.33,1)>.89+4320/radius)return trees;
+  function place(p,rand){
+    const {x,z}=p;
+    const {y:altitude,trees:cover,wet}=climate(p);
+    if(altitude<3||rand()>=cover)return;
+    const {slope,down}=grade(p,altitude,3);
+    const inv=1/Math.sqrt(1+slope*slope);
+    if(rand()>=smooth(inv,.63,.94))return;
+    const direction=p.turn+p.sign*down;
+    const shade=Math.max(0,inv*(sun.y+slope*(sun.x*Math.cos(direction)+sun.z*Math.sin(direction))));
+    const h=(7+10*rand())*(.44+.66*cover)*smooth(altitude,2,11);
+    const d=Math.hypot(x,z),y=height(x,z);
+    if(d<=4300&&y>0&&y<777)trees.push({x,y,z,h,d,shade,width:.39+.19*rand(),
+      tint:.42*wet+.58*rand(),species:rand()>.22+.56*wet?1:0});
+    return true;
+  }
+  // Persistent sparse canopy. Its density cannot depend on the flight
+  // centre: a camera crossing a tile must find exactly the same trees.
+  mapSite.visit(20,4320,341639,(p,rand,seed)=>{
+    if(p.sign>0&&Math.abs(p.u)<448&&p.v>-421&&p.v<361)return;
+    if(!place(p,rand)||p.sign<0)return;
+    // Dense woods on the slopes around the inlet. Each surviving
+    // parent has its own independent seed shadow, even at the edge
+    // of the current draw window or behind a collapsed ridge.
+    const density=1-smooth(Math.hypot(p.u,p.v),3450,4620);
+    if(!density)return;
+    const scatter=randomStream(seed^139711);
+    const count=Math.floor(density*(12+13*scatter()));
+    for(let i=0;i<count;i++){
+      const angle=2*Math.PI*scatter(),r=2+15*Math.sqrt(scatter());
+      const q=mapSite.project(p.u+r*Math.cos(angle),p.v+r*Math.sin(angle));
+      place(q,randomStream(seed^Math.imul(i+1,95237)));
+    }
+  });
+  // Small islands need higher density. Address the extra roots in the
+  // original lake chart, including when approached from the far shore.
+  if(ny>0&&Math.hypot(nx,nz)*radius<5000){
+    for(let j=-85;j< -9;j++)for(let i=-90;i<90;i++){
+      const rand=randomStream(49672^Math.imul(i,73856093)^Math.imul(j,19349663));
+      const u=5*(i+.1+.8*rand()),v=5*(j+.1+.8*rand());
+      if(Math.abs(u)>=448||v<=-421||Math.hypot(u,v)<184)continue;
+      const p=mapSite.project(u,v);
+      if(Math.hypot(p.x,p.z)<=4300)place(p,rand);
+    }
+  }
+  return trees;
+}
+
+export function bakeTreeline(data,sun,origin,height){
+  const trees=origin?planetStand(sun,origin,height):meshStand(data,sun);
+  trees.sort((a,b)=>b.d-a.d);
+  const all=new Float32Array(trees.length*8);
+  trees.forEach(({x,y,z,h,shade,width,tint,species},i)=>{
+    all.set([x,y,z,h,shade,width,tint,species],8*i);
+  });
+  // Stamp a short contact shadow and the longer projected crown into
+  // a separate coarse map. The trail keeps its original fine shadows.
+  const side=1024,shade=new Uint8Array(side*side).fill(255);
+  for(const {x,z,h,width} of trees)for(let k=0;k<6;k++){
+    const t=k*.17,l=t*h/sun.y;
+    const px=side/2+(x-l*sun.x)/8,pz=side/2+(z-l*sun.z)/8;
+    const rr=(.59+h*width*(1.-t*.52)/8)**2;
+    for(let j=Math.floor(pz)-2;j<=pz+2;j++)for(let i=Math.floor(px)-2;i<=px+2;i++){
+      if(i<1||j<1||i>=side-1||j>=side-1)continue;
+      const f=((i+.5-px)**2+(j+.5-pz)**2)/rr;
+      if(f<1)shade[i+side*j]=Math.min(shade[i+side*j],174+72*f+14*t);
+    }
+  }
+  return {all,shade,...indexStand(all)};
+}
+
+export function createTreeline(data,atlas,sun,light,forest,baked){
+  const {all,shade,boxes,cells,grid}=baked??bakeTreeline(data,sun,forest?.origin,forest?.height);
+  const side=1024,visible=new Uint8Array(boxes.length/6),bounds=new THREE.Box3();
+  const smooth=THREE.MathUtils.smoothstep;
+  const shadow=new THREE.DataTexture(shade,side,side,THREE.RedFormat);
+  shadow.generateMipmaps=true;
+  shadow.magFilter=THREE.LinearFilter;
+  shadow.minFilter=THREE.LinearMipmapLinearFilter;
+  shadow.needsUpdate=true;
+  const g=new THREE.InstancedBufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute([-.88,0,0,.88,0,0,0,1.31,0],3));
+  const buffer=new THREE.InstancedInterleavedBuffer(new Float32Array(all.length),8);
+  const slots=new Uint32Array(cells.length),writes=instanceWrites(buffer);
+  buffer.setUsage(THREE.DynamicDrawUsage);
+  g.setAttribute('root',new THREE.InterleavedBufferAttribute(buffer,4,0));
+  g.setAttribute('form',new THREE.InterleavedBufferAttribute(buffer,4,4));
+  g.instanceCount=0;
+  const fade={value:1},local=forest?localStand(all,forest,grid):null;
+  const material=new THREE.ShaderMaterial({
+    transparent:true,depthWrite:false,
+    uniforms:{atlas:{value:atlas},sun:{value:sun},mapLight:{value:light.map},axis:{value:light.axis},dayExposure:{value:1},fade,
+      transfer:{value:local?.range??new THREE.Vector2()}},
+    vertexShader:daylightAirGLSL+`
+      attribute vec4 root,form;
+      uniform sampler2D mapLight;
+      uniform vec2 axis;
+      uniform vec2 transfer;
+      varying float opacity;
+      varying vec3 coord,colour;
+      void main(){
+        vec3 delta=root.xyz-cameraPosition;
+        // The reflection pass intentionally omits the detailed forest.
+        opacity=cameraPosition.y<0.||transfer.y==0.?1.:smoothstep(transfer.x,transfer.y,dot(delta,delta));
+        if(opacity==0.){gl_Position=vec4(0.,0.,2.,1.);return;}
+        vec3 p=root.xyz+root.w*vec3(-delta.z,0.,delta.x)/max(.001,length(delta.xz))*position.x*form.y;
+        p.y+=root.w*(position.y*1.16-.16);
+        vec2 uv=vec2(dot(root.xz,axis),dot(root.xz,vec2(-axis.y,axis.x)));
+        vec3 visibility=texture2D(mapLight,uv+.5).rgb;
+        float light=visibility.r*sqrt(form.x);
+        vec3 green=mix(vec3(.034,.059,.055),vec3(.127,.151,.078),form.z);
+        green+=vec3(.061,.053,.024)*position.x;
+        vec3 crown=green*(vec3(.51,.64,.78)*sqrt(visibility.g)+vec3(1.13,1.04,.91)*light)*(.58+.84*position.y);
+        crown*=crown;
+        colour=mix(dayHorizon(normalize(delta)),crown,dayTransmission(length(delta)));
+        coord=vec3(position.x+.5,position.y,form.w);
+        gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
+      }`,
+    fragmentShader:daylightGLSL+`
+      uniform sampler2D atlas;
+      uniform float fade;
+      varying float opacity;
+      varying vec3 coord,colour;
+      void main(){
+        vec2 pair=texture2D(atlas,coord.xy,-.74).rg;
+        float cover=mix(pair.r,pair.g,coord.z);
+        float edge=max(abs(coord.x-.5),abs(coord.y-.5));
+        float a=(1.-smoothstep(.38,.5,edge))*smoothstep(.039,.44,cover);
+        vec3 c=colour*(.72+.62*cover);
+        gl_FragColor=vec4(cameraPosition.y<0.?c:dayDisplay(c),fade*a*opacity);
+      }`,
+  });
+  const mesh=new THREE.Mesh(g,material);
+  mesh.frustumCulled=false;
+  const frustum=new THREE.Frustum(),clip=new THREE.Matrix4();
+  return {mesh,shadow,nearby:local?.nearby,update(clearance,camera,cull=true){
+    fade.value=1-smooth(clearance,110,310);
+    mesh.visible=fade.value>0;
+    if(!mesh.visible)return;
+    if(cull){
+      camera.updateMatrixWorld();
+      frustum.setFromProjectionMatrix(clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+    }
+    let changed=false;
+    for(let i=0;i<visible.length;i++){
+      bounds.min.fromArray(boxes,6*i);
+      bounds.max.fromArray(boxes,6*i+3);
+      const next=!cull||frustum.intersectsBox(bounds)?1:0;
+      if(visible[i]!==next)changed=true;
+      visible[i]=next;
+    }
+    if(!changed)return;
+    let count=0;
+    for(let i=0;i<cells.length;i++)if(visible[cells[i]]){
+      // Zero denotes an unused slot. Preserve the back-to-front order
+      // and the resident tail when a visible tile drops out of view.
+      if(slots[count]!==i+1){
+        slots[count]=i+1;
+        const offset=count*8;
+        for(let j=0;j<8;j++)buffer.array[offset+j]=all[8*i+j];
+        writes.mark(offset,offset+8);
+      }
+      count++;
+    }
+    g.instanceCount=count;
+    writes.publish();
+  },dispose(){forest?.attachTreeline(null);shadow.dispose();g.dispose();material.dispose();}};
+}

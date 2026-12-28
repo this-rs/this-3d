@@ -1,0 +1,608 @@
+import * as THREE from 'three';
+import {trailDistance} from './site.js';
+
+const turn=2*Math.PI;
+const saturate=x=>Math.min(1,Math.max(0,x));
+const generator=seed=>()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
+
+// Ranges are in Float32 components. Keep nearby edits in one driver call
+// and bound the number of transfers even if a whole stand changes LOD.
+// A hidden mesh can be packed repeatedly before Three submits it. Keep
+// the union of pending writes (including a temporarily unused tail) until
+// the upload, also on the first allocation and after context restoration.
+export function instanceWrites(buffer){
+  const ranges=buffer.updateRanges;
+  buffer.onUpload(()=>buffer.clearUpdateRanges());
+  let changed=false;
+  return {
+    mark(start,end){
+      changed=true;
+      const last=ranges[ranges.length-1];
+      if(last&&(ranges.length>=8||(start<=last.start+last.count+256&&end>=last.start-256))){
+        const stop=Math.max(end,last.start+last.count);
+        last.start=Math.min(start,last.start);
+        last.count=stop-last.start;
+      }else buffer.addUpdateRange(start,end-start);
+    },
+    publish(){
+      if(changed)buffer.needsUpdate=true;
+      changed=false;
+    },
+  };
+}
+
+// A small library of tuft silhouettes generated once, with premultiplied
+// coverage. Filtering the coverage together with the pigment keeps fine
+// seed heads from picking up black outlines when viewed from the trail.
+function herbAtlas() {
+  const tile=192,size=4*tile;
+  const pixels=new Uint8ClampedArray(size*size*4), rand=generator(78649),seedHue=generator(87301);
+  for(let n=0;n<16;n++) {
+    const bx=(n%4)*tile,by=(n>>2)*tile;
+    function dab(x,y,r,pigment,l) {
+      const i0=Math.max(2,Math.floor(x-r)),i1=Math.min(tile-3,Math.ceil(x+r));
+      const j0=Math.max(2,Math.floor(y-r)),j1=Math.min(tile-3,Math.ceil(y+r));
+      for(let j=j0;j<=j1;j++)for(let i=i0;i<=i1;i++) {
+        const a=saturate(r+.5-Math.sqrt((x-i)**2+(y-j)**2));
+        if(!a)continue;
+        const k=((j+by)*size+i+bx)*4;
+        for(let c=0;c<3;c++)pixels[k+c]=(1-a)*pixels[k+c]+a*l*pigment[c];
+        pixels[k+3]=(1-a)*pixels[k+3]+255*a;
+      }
+    }
+    const dry=n>=8&&n<11,reeds=n===6||n===7||n===11;
+    // Tillers grow outwards from small, separated root clumps. Varying
+    // the height within a clump breaks up the horizontal top of the card.
+    const lean=rand()*23-11,phase=rand()*turn;
+    const count=reeds?68:112, roots=Array.from({length:5},(_,i)=>({
+      s:(i+.88*rand())/2.5-1,base:6+22*rand(),height:.78+.36*rand()
+    }));
+    for(let i=0;i<count;i++) {
+      const root=roots[i%roots.length],s=root.s+.12*(rand()-.5);
+      const base=96+71*s, bend=(rand()*108-54)*(1-.72*s*s);
+      const start=root.base+7*Math.sin(13*s+phase);
+      const length=(1-.32*s**4)*root.height*(reeds?33+rand()*65:58+rand()*81);
+      const pigment=dry?[166,139,92]:reeds?[105,116,68]:rand()<.15?[162,143,89]:[127,142,85];
+      const width=.53+.76*rand(),gain=.56+.72*rand();
+      for(let j=0;j<=length;j++) {
+        const t=j/length;
+        const x=base+bend*t*(.32+.68*t)+lean*t;
+        const y=5+start+j-Math.abs(bend)*.63*t*t*t;
+        const w=width*(1.-t**2.5);
+        dab(x,y,w,pigment,gain*(.38+.72*t));
+      }
+    }
+    // Wind-bent culms, with paired spikelets or loose alpine flower heads.
+    const flowers=n>=12;
+    const petal=n===12?[255,235,174]:n===13?[227,172,46]:n===14?[193,164,218]:[243,239,217];
+    const stems=flowers?2+Math.floor(rand()*3):reeds?7+Math.floor(rand()*6):Math.floor(rand()*3);
+    for(let j=0;j<stems;j++) {
+      const length=106+rand()*66,root=34+rand()*124,bend=lean+rand()*54-27;
+      const maturity=seedHue();
+      const stem=[158,153,95],husk=[139+79*maturity,145+48*maturity,92+39*maturity];
+      const gain=.59+.42*rand(),spread=.33+.52*rand();
+      for(let k=0;k<=length;k++) {
+        const t=k/length, x=root+bend*t*t;
+        dab(x,4+k,.65,stem,.45+.54*t);
+        if(k%3 || t<.8+.085*maturity || flowers)continue;
+        const dir=(k%2?1:-1)*spread*(.64+.57*seedHue())*(1.-(t-.84)*4.)+2*bend*t/length;
+        const awn=4+4*seedHue();
+        for(let i=0;i<awn;i++)dab(x+i*dir,4+k+i,.81-.4*i/awn,husk,gain);
+      }
+      if(flowers)for(let k=0;k<8;k++) {
+        const a=rand()*turn,r=rand()*6;
+        dab(root+bend+Math.sin(a)*r,length+5+Math.cos(a)*r*.58,1.+rand()*1.34,petal,.69+rand()*.37);
+      }
+    }
+  }
+  const map=new THREE.DataTexture(new Uint8Array(pixels.buffer),size,size);
+  map.generateMipmaps=true;
+  map.minFilter=THREE.LinearMipmapLinearFilter;
+  map.magFilter=THREE.LinearFilter;
+  map.needsUpdate=true;
+  return map;
+}
+
+// One record describes both the fringe and the individually curved leaves
+// of a plant, so crossing the detail band never changes its roots or colour.
+const vertex=/* glsl */`
+  attribute vec4 foot,axis,tone;
+  uniform vec3 sunlight;
+  uniform float seconds;
+  varying vec2 coord;
+  varying vec3 pigment;
+  #ifdef LEAVES
+    attribute vec3 tint;
+    attribute float lodWeight;
+  #else
+    varying float cover;
+  #endif
+  void main(){
+    vec3 root=foot.xyz;
+    vec3 p=position;
+    float reach=fract(tone.a);
+    vec3 delta=root-cameraPosition;
+    float d2=dot(delta,delta);
+    mat2 plane=mat2(axis.x,axis.y,-axis.y,axis.x);
+    #ifdef LEAVES
+      float growth=1.-smoothstep(10.,35.,d2*lodWeight);
+      p.xz=plane*p.xz;
+      p.y*=1.+reach*(1.+2.2*smoothstep(.15,.26,p.y));
+      pigment=tint*tone.rgb;
+      coord=vec2(0.);
+    #else
+      // A distant patch uses the same premultiplied atlas and instanced
+      // draw. Stagger its handover to avoid a band moving with the eye.
+      bool broad=tone.a>=16.;
+      float tile=floor(broad?tone.a-16.:tone.a);
+      float farWeight=1.-smoothstep(3025.,7744.,d2);
+      float nearWeight=1.-smoothstep(289.,784.,d2);
+      float inside=smoothstep(121.,484.,d2);
+      float weight=broad?inside*farWeight:nearWeight;
+      float growth=.36+.64*weight;
+      float rise=position.y-(broad?.174:.118);
+      float width=broad?1.91:.74;
+      if(weight<.06){gl_Position=vec4(0.,0.,2.,1.);return;}
+      p.xz=plane*vec2(width*position.x,.14*rise)+(.027+axis.x*.058)*vec2(.89,.46)*rise;
+      p.y=rise*(broad?.51:.37)*(1.+2.1*reach);
+      // Hand over to separate stalks underfoot, where even a very sparse
+      // fringe would otherwise expose a long straight line at the soil.
+      // Wide, minified tufts lose isolated stems in the filtered alpha.
+      // Compensate those at a distance and soften the denser near layer.
+      float middle=smoothstep(23.,190.,d2);
+      float coverage=broad?1.24:1.-.14*middle;
+      cover=weight*coverage*mix(.22,1.,smoothstep(3.,19.,d2))*mix(.42,1.,position.y);
+      pigment=tone.rgb*mix(.66,1.06,position.y)*(1.-.15*middle);
+      coord=(vec2(mod(tile,4.),floor(tile*.25))+uv)*.25;
+    #endif
+    // Transmission strengthens on the thin, backlit upper leaves. The
+    // clump uses one view direction even as separate blades take over.
+    float back=max(0.,dot(delta,sunlight))*inversesqrt(max(d2,.001));
+    float direct=smoothstep(.43,.91,tone.g);
+    float through=back*back*clamp(p.y*3.1,0.,1.)*direct;
+    pigment*=1.+vec3(.95,.71,.32)*through*(.69+.73*back*back);
+    // Both layers follow the same local tangent. The oblique fringes also
+    // show blades when the visitor looks straight down between their feet.
+    // The gust is continuous across clumps, root anchored and shared
+    // between ribbons and their coarser counterparts.
+    float phase=dot(root.xz,vec2(1.39,.69))-seconds*2.7;
+    float wind=sin(phase)+.35*sin(phase*1.93+root.z*2.17);
+    p.xz+=vec2(.19,.061)*pow(max(0.,p.y),2.)*wind;
+    // The moving ground mesh fades its final 25 mm of relief outside
+    // the walking patch. Extend only the buried ends through that band.
+    float bury=.025*(1.-smoothstep(0.,.08,p.y))*smoothstep(9.,36.,d2);
+    p.y+=dot(vec2(axis.z,foot.w),p.xz);
+    vec3 world=root+p*axis.w*growth;
+    world.y-=bury*growth;
+    gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
+  }`;
+const fragment=/* glsl */`
+  uniform sampler2D herbs;
+  varying vec2 coord;
+  varying vec3 pigment;
+  #ifndef LEAVES
+    varying float cover;
+  #endif
+  void main(){
+    #ifdef LEAVES
+      gl_FragColor=vec4(pigment,1.);
+    #else
+      vec4 c=texture2D(herbs,coord,-.25);
+      float opacity=cover*smoothstep(.1,.78,c.a);
+      if(opacity<.08)discard;
+      gl_FragColor=vec4(pigment*c.rgb/c.a,opacity);
+    #endif
+  }`;
+
+// Twisted ribbons change their apparent width as the eye moves around a
+// plant. The middle of a blade leans less than the tip, leaving a soft arc.
+function leaves() {
+  const rand=generator(17239),points=[],colour=[],indices=[];
+  for(let i=0;i<22;i++) {
+    const a=rand()*turn,x=Math.sin(a),z=Math.cos(a);
+    const ox=.77*(rand()-.5),oz=.53*(rand()-.5);
+    const long=i<8,steps=long?3:2;
+    const w=.0035+.0038*rand(),h=(long?.173:.072)+.11*rand();
+    const bend=h*((long?.48:.23)+.48*rand()),twist=rand()-.5;
+    const light=.57+.67*rand(),red=rand()<.24?.67:.47;
+    for(let j=0;j<=steps;j++) {
+      const t=j/steps,k=points.length/3;
+      const radius=w*(1-.82*t*t),offset=bend*t*(.26+.74*t);
+      const y=t*h*(1.16-.16*t)-.033*(1-t);
+      for(let edge=-1;edge<=1;edge+=2) {
+        const side=j===steps?0:edge*radius;
+        points.push(ox+x*offset+side*(z+t*twist*x)+.016*t,y,
+          oz+z*offset-side*(x-t*twist*z)-.009*t);
+        colour.push(.153*(1-t)+red*light*t,.19*(1-t)+.54*light*t,.102*(1-t)+.31*light*t);
+        if(j===steps)break;
+      }
+      if(j>0)indices.push(k-2,k-1,k);
+      if(j>0&&j<steps)indices.push(k-1,k+1,k);
+    }
+  }
+  const g=new THREE.InstancedBufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(points,3));
+  g.setAttribute('tint',new THREE.Float32BufferAttribute(colour,3));
+  g.setIndex(indices);
+  return g;
+}
+
+function fringes() {
+  const g=new THREE.InstancedBufferGeometry();
+  // The atlas's tallest seed heads stop at row 179 of 192. Retain four
+  // texels for the filter, avoid shading a transparent band on each card.
+  const tip=184/192;
+  g.setAttribute('position',new THREE.Float32BufferAttribute([-.5,0,0,.5,0,0,.5,tip,0,-.5,tip,0],3));
+  g.setAttribute('uv',new THREE.Float32BufferAttribute([0,0,1,0,1,tip,0,tip],2));
+  g.setIndex([0,1,2,2,3,0]);
+  return g;
+}
+
+const stride=12,cellWidth=3,seedsPerCell=148,wideWidth=9,wideSeeds=82;
+const clumpRadius=28,wideRadius=88;
+// Aperiodic soil moisture shared across cells and both grass scales.
+// Evaluate the lattice only when planting a cell.
+function moisture(x,z,seed) {
+  function sample(i,j) {
+    let n=Math.imul(i,1694119)^Math.imul(j,37298933)^81751^seed;
+    n=Math.imul(n^(n>>>16),2246822507);
+    return ((n^(n>>>13))>>>0)/4294967296;
+  }
+  const i=Math.floor(x),j=Math.floor(z);
+  const a=x-i,b=z-j,u=a*a*(3-2*a),v=b*b*(3-2*b);
+  return (1-v)*((1-u)*sample(i,j)+u*sample(i+1,j))+
+    v*((1-u)*sample(i,j+1)+u*sample(i+1,j+1));
+}
+
+// The forest projects its shadows into a 1024 m chart. Sample the same
+// linear mask at each root so that distant tufts stay in tree shadow.
+function forestLight(image,x,z) {
+  if(!image)return 1;
+  const {width:n,data}=image;
+  const u=(.5+x/1024)*n-.5,v=(.5+z/1024)*n-.5;
+  const i=Math.floor(u),j=Math.floor(v),a=u-i,b=v-j,k=i+j*n;
+  if(i<0||j<0||i+1>=n||j+1>=n)return 1;
+  return ((1-b)*((1-a)*data[k]+a*data[k+1])+b*((1-a)*data[k+n]+a*data[k+n+1]))/255;
+}
+
+// A cell for every position in the initial rectangle, including empty
+// ones. Transfer three contiguous buffers per layer instead of thousands
+// of small arrays and pairs of nested bounds. Preserve double precision
+// for the culling tests and keep view-dependent weights on the renderer.
+function packCells(cells,broad){
+  let count=0;
+  for(const cell of cells)if(cell)count+=cell.data.length/stride;
+  const data=new Float32Array(count*stride),radii=new Float32Array(broad?0:count);
+  const records=new Float64Array(8*cells.length);
+  let end=0;
+  for(let i=0;i<cells.length;i++){
+    const cell=cells[i],offset=8*i;
+    if(cell){
+      data.set(cell.data,end*stride);
+      if(!broad)radii.set(cell.radii,end);
+      cell.bounds.min.toArray(records,offset+1);
+      cell.bounds.max.toArray(records,offset+4);
+      records[offset+7]=cell.pad;
+      end+=cell.data.length/stride;
+    }
+    records[offset]=end;
+  }
+  return {data,radii,records};
+}
+
+function restoreCells({data,radii,records},broad){
+  const cells=new Array(records.length/8).fill(null),weights=new Float32Array(radii.length);
+  for(let i=0,first=0;i<cells.length;i++){
+    const offset=i*8,end=records[offset];
+    if(first===end)continue;
+    const bounds=new THREE.Box3();
+    bounds.min.fromArray(records,offset+1);
+    bounds.max.fromArray(records,offset+4);
+    const extent=bounds.clone().expandByScalar(records[offset+7]);
+    cells[i]={data:data.subarray(first*stride,end*stride),bounds,extent,broad,pad:records[offset+7],
+      radii:broad?null:radii.subarray(first,end),weights:broad?null:weights.subarray(first,end)};
+    first=end;
+  }
+  return cells;
+}
+
+function patches(height,shade,sun,forestShadow,broad,seed,ground,habitat,baked) {
+  const layer=(broad?2183465:573742)^seed,initial=generator(layer),point=new THREE.Vector3();
+  const width=broad?wideWidth:cellWidth,seeds=broad?wideSeeds:seedsPerCell;
+  const span=broad?108:42,back=broad?99:36,front=broad?81:45;
+  const fade=broad?20:7;
+  // Preserve the original planting sequence and baked shadows at the
+  // landing site. Each additional cell has its own independent sequence.
+  function plant(x0,z0,original,base){
+    let key=Math.imul(x0,73856093)^Math.imul(z0,19349663)^layer;
+    key=Math.imul(key^(key>>>16),2246822507);
+    const random=original?initial:generator(key^(key>>>13));
+    const values=base?[...base.data]:[],bounds=base?base.bounds.clone():new THREE.Box3();
+    const radii=base?[...base.radii]:[];
+    let extent=base?.pad??0;
+    for(let j=0;j<seeds&&values.length<stride*seeds;j++) {
+      const x=x0+width*random(),z=z0+width*random(),distance=seed?3:trailDistance(x,z);
+      if(distance<(broad?1.18:.52) && Math.abs(z)<32)continue;
+      const y=original?height(x,z):ground(x,z);
+      if(!Number.isFinite(y)||y<(broad?.56:.3)||y>2170)continue;
+      const growth=habitat?habitat.grass(y):1;
+      if(!growth)continue;
+      const local=moisture(x*.113,z*.113,seed),warp=moisture(z*.49,x*.49,seed);
+      const damp=habitat?.55*local+.45*habitat.moisture(x,z):local;
+      const cover=saturate(.51+.54*(damp-.5)+.73*(warp-.5)
+        +.56*(moisture(x*1.83+.8*warp,z*1.83+damp,seed)-.5));
+      const verge=(Math.abs(z)<32?saturate((distance-.52)*1.31):1)*saturate((y-.3)*.74);
+      const edge=saturate((span-1-Math.abs(x))/fade)*saturate((back-1-z)/fade)
+        *saturate((z+front-1)/fade);
+      // Fill the original edge taper with its complementary probability.
+      // The sum never exceeds the density of an ordinary interior cell.
+      const chance=(.26+.92*cover)*verge*growth;
+      if(random()>=(original?chance*edge:Math.min(1,chance)-chance*edge))continue;
+      const scale=(.64+random()*.57)*(.69+.57*cover)*(.67+.33*verge)*(.52+.48*growth);
+      const a=turn*random(),u=Math.cos(a),v=Math.sin(a);
+      const step=broad?.74:.25;
+      const root=original&&height!==ground?ground(x,z):y;
+      const dx=(ground(x+step,z)-root)/step,dz=(ground(x,z+step)-root)/step;
+      const ochre=saturate(.34+.51*(moisture(x*.27,z*.27,seed)-.5)+.34*random()-.24*cover
+        +(habitat?.31*(.5-damp)+.26*(1-growth):0));
+      const lit=saturate((sun.y-dx*sun.x-dz*sun.z)/Math.hypot(1,dx,dz));
+      const shadow=forestLight(forestShadow?.image,x,z)*shade.light(x,z);
+      // Sample the same visibility as the terrain. Skylight persists in
+      // shade while warm transmitted sunlight falls away with the beam.
+      const beam=shadow*shadow;
+      const colour=(.81+.36*random())*(.72+.6*lit)*(.15+.85*beam);
+      const bloom=moisture(x*.53+warp,z*.53,seed);
+      // Share a seed-bearing height across both representations. A
+      // damp swale carries tall stalks in loose, light-dependent drifts.
+      const stand=saturate(.34+.91*(damp-.5)+.78*(bloom-.5)+.34*(cover-.5));
+      const r=random(),reed=r<stand*stand+.025;
+      const tile=reed?[6,7,11][Math.floor(3*random())]:
+        !broad&&r>.989-.11*bloom**4?12+Math.floor(4*random()):
+        (ochre>.51&&r<.67)?8+Math.floor(3*random()):Math.floor(random()*6);
+      const reach=(reed?.27+.44*stand*random():.085*random())*(.58+.42*shadow);
+      const blue=colour*(1.09+.35*random()-.19*beam);
+      const grade=Math.hypot(dx,dz);
+      if(!Number.isFinite(grade)||grade>1.05||root<.28)continue;
+      if(grade>.65&&moisture(x*3.1,z*3.1,seed)<(grade-.65)/.4)continue;
+      values.push(x,root,z,dz,u,v,dx,scale,colour*(.78+.34*ochre+.1*beam),colour*(1.-.13*ochre),
+        blue,tile+(broad?16:0)+reach);
+      bounds.expandByPoint(point.set(x,root,z));
+      // Bound the narrower blade ribbons separately from the cell's
+      // widest cards. Both include the full gust and tangent shear.
+      const sheared=scale*(1+grade);
+      extent=Math.max(extent,(broad?1.25+.83*reach:.8+.81*reach)*sheared+.025);
+      if(!broad)radii.push((.46+.79*reach)*sheared+.025);
+      if(original&&!broad)shade.stamp(x-.09*sun.x*scale,z-.09*sun.z*scale,.26*scale,.1+.08*scale);
+    }
+    if(values.length)return {data:Float32Array.from(values),bounds,broad,pad:extent,
+      extent:bounds.clone().expandByScalar(extent),
+      radii:Float32Array.from(radii),weights:new Float32Array(radii.length)};
+    return null;
+  }
+  const home=baked?restoreCells(baked,broad):[];
+  if(!baked)for(let z=-front;z<back;z+=width)for(let x=-span;x<span;x+=width){
+    let cell=plant(x,z,true);
+    if(Math.min(x+span,span-x-width,z+front,back-z-width)<fade+1)
+      cell=plant(x,z,false,cell);
+    home.push(cell);
+  }
+
+  // A bounded window moves in whole cells. Populate its outer band as
+  // individual cells approach the radial draw limit rather than planting
+  // a full row on a single frame. A jump fills visible cells immediately.
+  const radius=broad?wideRadius:clumpRadius,ring=Math.ceil(radius/width);
+  const cells=[],pending=[];
+  let cx,cz,resident=new Map();
+  function update(eye,clearance){
+    // On the approach the camera crosses hundreds of cells high above
+    // the canopy. Retain the last window until the ground is in reach.
+    if(clearance>radius*2){
+      cells.length=0;
+      cx=undefined;
+      return;
+    }
+    const a=Math.floor(eye.x/width),b=Math.floor(eye.z/width);
+    if(a!==cx||b!==cz){
+      cx=a;cz=b;
+      const next=new Map();
+      cells.length=pending.length=0;
+      for(let j=b-ring;j<=b+ring;j++)for(let i=a-ring;i<=a+ring;i++){
+        const x=i*width,z=j*width;
+        if(x>=-span&&x<span&&z>=-front&&z<back){
+          cells.push(home[(j+front/width)*(2*span/width)+i+span/width]);
+          continue;
+        }
+        const key=x+','+z;
+        if(resident.has(key)){
+          const cell=resident.get(key);
+          cells.push(cell);
+          next.set(key,cell);
+        }else{
+          pending.push({x,z,key,index:cells.length});
+          cells.push(null);
+        }
+      }
+      resident=next;
+    }
+    for(let i=pending.length-1;i>=0;i--){
+      const entry=pending[i],{x,z,key,index}=entry;
+      const dx=Math.max(0,x-eye.x,eye.x-x-width),dz=Math.max(0,z-eye.z,eye.z-z-width);
+      const horizontal=dx*dx+dz*dz;
+      if(horizontal>(radius+1)**2)continue;
+      // Only a conservative altitude test during flight. Leave ample
+      // room for sloping ground within each cell before the handover.
+      if(clearance>width){
+        entry.center??=ground(x+.5*width,z+.5*width);
+        const dy=Math.max(0,Math.abs(eye.y-entry.center)-2*width);
+        if(horizontal+dy*dy>(radius+1)**2)continue;
+      }
+      const cell=plant(x,z,false);
+      resident.set(key,cell);
+      cells[index]=cell;
+      pending[i]=pending[pending.length-1];
+      pending.pop();
+    }
+  }
+  return {cells,update,home};
+}
+
+// Most visible cells can be uploaded as one unbroken range. Along the
+// edges, keep just the planes crossing the box padded for the entire
+// plant (including tangent shear, maximum gust and the buried root).
+function cuttingPlanes({extent:{min,max}},frustum,planes){
+  let count=0;
+  for(const p of frustum.planes){
+    const {x,y,z}=p.normal;
+    if(x*(x<0?max.x:min.x)+y*(y<0?max.y:min.y)+z*(z<0?max.z:min.z)+p.constant<0)
+      planes[count++]=p;
+  }
+  return count;
+}
+
+// Skip only roots guaranteed to take the vertex shader's weight < .06
+// branch. These squared distances give weights below .055 on the
+// [289,784], [121,484] and [3025,7744] ramps respectively, leaving a
+// margin for float rounding. Only broad tufts have an inner fade.
+const nearEnd=714,wideStart=171,wideEnd=7080;
+
+// Repack only on a visibility change, retaining stable draw order.
+function band(group,atlas,fields,fine,sun,seconds) {
+  // Even with the frustum disabled, no more than this many grid cells can
+  // intersect a diameter. Reserve the full observer range for the
+  // ribbons only. Keep the underlying clumps continuous at all scales.
+  const radius=fine?Math.sqrt(35):clumpRadius,maxDetail=2.4;
+  const span=1+Math.ceil(2*radius*(fine?maxDetail:1)/cellWidth);
+  const capacity=span*span*seedsPerCell+(fine?0:(1+Math.ceil(2*wideRadius/wideWidth))**2*wideSeeds);
+  const pitch=fine?stride+1:stride;
+  const buffer=new THREE.InstancedInterleavedBuffer(new Float32Array(capacity*pitch),pitch);
+  buffer.setUsage(THREE.DynamicDrawUsage);
+  const g=fine?leaves():fringes();
+  ['foot','axis','tone'].forEach((name,i)=>g.setAttribute(name,new THREE.InterleavedBufferAttribute(buffer,4,i*4)));
+  if(fine)g.setAttribute('lodWeight',new THREE.InterleavedBufferAttribute(buffer,1,stride));
+  const material=new THREE.ShaderMaterial({
+    uniforms:{seconds,herbs:{value:atlas},sunlight:{value:sun}},vertexShader:vertex,fragmentShader:fragment,
+    defines:fine?{LEAVES:1}:{},side:THREE.DoubleSide,alphaToCoverage:!fine,
+  });
+  const mesh=new THREE.Mesh(g,material);
+  mesh.frustumCulled=false;
+  mesh.visible=false;
+  g.instanceCount=0;
+  group.add(mesh);
+  const included=[],starts=[],ends=[],writes=instanceWrites(buffer);
+  const sphere=new THREE.Sphere();
+  const planes=[],camera=new THREE.Vector3();
+  return (eye,frustum,observer)=>{
+    let offset=0,count=0;
+    camera.set(Math.fround(eye.x),Math.fround(eye.y),Math.fround(eye.z));
+    const limit=observer?maxDetail:1;
+    for(const cells of fields)for(const cell of cells) {
+      if(!cell)continue;
+      let changed=false;
+      const show=cell.bounds.distanceToPoint(eye)<(cell.broad?wideRadius:radius*limit) && (!frustum || frustum.intersectsBox(cell.extent));
+      let active=!fine&&show;
+      if(active){
+        const {bounds:{min,max},broad,data,pad}=cell;
+        const {x,y,z}=camera;
+        const dx=Math.max(max.x-x,x-min.x),dy=Math.max(max.y-y,y-min.y),dz=Math.max(max.z-z,z-min.z);
+        const end=broad?wideEnd:nearEnd;
+        const cuts=frustum?cuttingPlanes(cell,frustum,planes):0;
+        const clip=frustum&&(cuts>0||dx*dx+dy*dy+dz*dz>=end||(broad&&cell.bounds.distanceToPoint(camera)<14));
+        if(!!clip!==!!cell.clipped)changed=true;
+        cell.clipped=!!clip;
+        if(clip){
+          const mask=cell.mask??=new Uint8Array(data.length/stride);
+          active=false;
+          for(let k=0,j=0;k<data.length;k+=stride,j++){
+            const u=data[k],v=data[k+1],w=data[k+2];
+            const d2=(u-x)**2+(v-y)**2+(w-z)**2;
+            let use=d2<end&&(!broad||d2>wideStart)?1:0;
+            for(let i=0;use&&i<cuts;i++){
+              const {normal:n,constant}=planes[i];
+              if(n.x*u+n.y*v+n.z*w+constant < -pad-.01)use=0;
+            }
+            if(use)active=true;
+            if(mask[j]!==use)changed=true;
+            mask[j]=use;
+          }
+        }
+      }
+      if(fine&&show)for(let j=0;j<cell.weights.length;j++) {
+        sphere.center.fromArray(cell.data,j*stride);
+        sphere.radius=cell.radii[j];
+        const d2=sphere.center.distanceToSquared(eye);
+        let weight=0;
+        if(d2<35*limit*limit && (!frustum || frustum.intersectsSphere(sphere))) {
+          const {x,y,z}=sphere.center;
+          const scale=observer?observer.detail(x,y,z,sphere.radius):1;
+          // Store the exact float consumed by the shader so an unchanged
+          // observer does not trigger a new upload on every update.
+          const inverse=Math.fround(1/(scale*scale));
+          if(d2*inverse<35){weight=inverse;active=true;}
+        }
+        if(cell.weights[j]!==weight)changed=true;
+        cell.weights[j]=weight;
+      }
+      if(!active)continue;
+      // Cells have immutable roots. Their packed run can be kept only
+      // when the slot, start and visibility mask (or blade weights) agree.
+      const slot=count++;
+      if(!changed&&included[slot]===cell&&starts[slot]===offset){
+        offset=ends[slot];
+        continue;
+      }
+      included[slot]=cell;
+      starts[slot]=offset;
+      const {data,weights,clipped,mask}=cell;
+      if(fine) {
+        for(let j=0;j<weights.length;j++)if(weights[j]) {
+          for(let k=0;k<stride;k++)buffer.array[offset++]=data[j*stride+k];
+          buffer.array[offset++]=weights[j];
+        }
+      } else if(clipped) {
+        for(let j=0;j<mask.length;j++)if(mask[j]){
+          for(let k=0;k<stride;k++)buffer.array[offset++]=data[j*stride+k];
+        }
+      } else {
+        buffer.array.set(data,offset);
+        offset+=data.length;
+      }
+      ends[slot]=offset;
+      writes.mark(starts[slot],offset);
+    }
+    included.length=count;
+    g.instanceCount=offset/pitch;
+    mesh.visible=offset>0;
+    writes.publish();
+  };
+}
+
+// Bake the initial window on the worker, then reuse the same cell
+// sampler to extend the window while the observer moves.
+export function bakeMeadow(height,shade,sun,forestShadow,seed,detailedHeight,habitat){
+  return [false,true].map(broad=>
+    packCells(patches(height,shade,sun,forestShadow,broad,seed,detailedHeight,habitat).home,broad));
+}
+
+export function createMeadow(group,height,shade,sun,seconds={value:0},forestShadow,seed=0,detailedHeight=height,habitat,baked,library) {
+  const atlas=library?.herbs??herbAtlas();
+  if(library)library.herbs=atlas;
+  const near=patches(height,shade,sun,forestShadow,false,seed,detailedHeight,habitat,baked?.[0]);
+  const far=patches(height,shade,sun,forestShadow,true,seed,detailedHeight,habitat,baked?.[1]);
+  const blades=band(group,atlas,[near.cells],true,sun,seconds);
+  const herbs=band(group,atlas,[near.cells,far.cells],false,sun,seconds);
+  const clip=new THREE.Matrix4(),frustum=new THREE.Frustum(),fallback=new THREE.Vector3();
+  return {
+    update(clearance,camera,cull=true,observer=null) {
+      if(camera && cull) {
+        camera.updateMatrixWorld();
+        frustum.setFromProjectionMatrix(clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+      }
+      const eye=camera?.position??fallback.set(0,height(0,0)+clearance,0);
+      near.update(eye,clearance);
+      far.update(eye,clearance);
+      blades(eye,camera&&cull?frustum:null,observer);
+      herbs(eye,camera&&cull?frustum:null);
+    },
+    dispose(){if(!library)atlas.dispose();}
+  };
+}
