@@ -49,7 +49,7 @@ await inBrowser(async(page,gpu)=>{
       const progress=swim||wade?1:t;
       // The #vol route enters third person before landing.
       // On this steep bank the radial elevation exceeds tangent height
-      // by 93 cm. At waist depth the moving tread is still switched off.
+      // by 93 cm. At waist depth the dry edge still needs its receiver.
       const look=wade?{x:1475.15,z:-3120,yaw:-1.354,pitch:-.42,thirdPerson:true,moving:true,distance:1.75}:
         swim?crossing(12.5).look:{...view.spawn,time:t*22,weatherTime:t*22,thirdPerson:true,footContact:t===1};
       const until=performance.now()+90000;

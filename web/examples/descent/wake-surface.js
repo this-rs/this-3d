@@ -229,6 +229,11 @@ uniform vec2 size;
 // Alpha is valid coverage. Normalising it keeps the half-resolution
 // bilinear footprint from importing sky from below the opposite shore.
 // Return the normalised bank and the remaining weight of the sky.
+vec4 bankTap(vec2 uv) {
+  vec4 tap=textureLod(mirror,uv,0.);
+  tap.a=min(tap.a,1.);
+  return tap;
+}
 vec4 bankSample(vec3 r,float footprint) {
   vec3 v=mat3(viewMatrix)*vec3(r.x,-r.y,r.z);
   vec2 uv=.5+.5*vec2(projectionMatrix[0][0]*v.x,-projectionMatrix[1][1]*v.y)/max(.001,-v.z);
@@ -243,7 +248,7 @@ vec4 bankSample(vec3 r,float footprint) {
   float miss=max(abs(uv.x-.5),abs(uv.y-.5))-.5;
   float skyMix=smoothstep(.0,.08,miss)*smoothstep(.06,.32,r.y);
   if(skyMix>=1.)return vec4(0.,0.,0.,1.);
-  vec4 bank=texture2D(mirror,uv);
+  vec4 bank=bankTap(uv);
   // A pixel spanning several centimetres sees a distribution of slopes,
   // especially near the reflected skyline. Integrate the unresolved
   // angular spread along its dominant (elevation) axis. Preserve the
@@ -252,11 +257,11 @@ vec4 bankSample(vec3 r,float footprint) {
     float angle=.009*smoothstep(.009,.17,footprint)*smoothstep(.025,.11,r.y);
     float spread=min(3.5*texel,.5*projectionMatrix[1][1]*angle);
     vec2 axis=vec2(0.,spread);
-    bank=.5*bank+.25*(texture2D(mirror,uv+axis)+texture2D(mirror,uv-axis));
+    bank=.5*bank+.25*(bankTap(uv+axis)+bankTap(uv-axis));
   }
   if(bank.a<.5) {
     vec2 shift=vec2(0.,1.5*texel);
-    vec4 above=texture2D(mirror,uv+shift);
+    vec4 above=bankTap(uv+shift);
     bank+=above*(1.-2.*bank.a);
   }
   if(bank.a<=.001)return vec4(0.,0.,0.,1.);

@@ -180,6 +180,7 @@ node web/examples/descent/check-flight.mjs
 node web/examples/descent/check-flight.mjs --gpu
 node web/examples/descent/check-shore.mjs
 node web/examples/descent/check-shore.mjs --gpu
+node web/examples/descent/check-parallax.mjs
 ```
 
 The flight test records actual program links and immutable texture
@@ -454,6 +455,9 @@ and east. The home site is `0,0`.
 | `#approche` | Replay the descent from above the inlet. Scrub back and forth to check the low islands. |
 | `#horizon` | Look across the islands from a swimmer's eye height. |
 | `#foret` | Start on the slope about 147 m southwest of the trail, facing the lake. |
+| `#versant` | Inspect ground lighting across the 192 m terrain seam in third person. |
+| `#pente` | See the feet from the side on a 40° slope. Turn, walk, run and stop to check both soles. |
+| `#berge` | Wade beside a steep bank. Watch the reflection at the foot of the opposite hill. |
 | `#ile` | Walk on the low island visible during the lake approach. |
 | `#lac` | Start at the beach in third person and walk towards the lake. |
 | `#survol` | Hover above the open lake at about 29 m and inspect the changing reflections. Drag to turn, zoom with the wheel or take over with W or Z to swim. |
@@ -764,6 +768,19 @@ once at load. The height probe follows the children of each refined
 triangle. A filtered field of normals and curvature samples the source
 height independently at 9 m intervals around the site.
 
+The four belts from 48 to 768 m reserve up to 1,400 extra knots each
+for the shoreline. The absolute error target is 2.5 cm at the contour
+and increases away from it. The budget limits subdivision, so the target
+is not a bound on the final error. Both rings and the replacement centre
+share each added seam knot. Planting, foot contacts, bathymetry and the
+mirror use the same fixed mesh. The 12 m walking patch interpolates its
+normals and adds only the slope of the centimetre detail. A submerged
+walker keeps the patch while nearby terrain still reaches the surface.
+
+The walking pose samples the heel, ball and transverse tilt of each foot.
+On an incline the stride shortens and the pelvis lowers within leg reach.
+During swing the toe and heel clear the terrain independently.
+
 The finest ring and its centre morph from the parent's triangle planes,
 including the interpolated elevation and normals. Every second boundary
 vertex is collapsed in the index buffer to eliminate T-junctions. A block
@@ -867,8 +884,12 @@ for all three vectors. Rotate the resulting matrix with the sample point
 when using a rotated wave field. `dayWaterSample` uses that matrix for
 explicit mip selection. `dayWaterWaves` integrates elongated footprints
 in two halves, retaining detail across the shorter axis at grazing angles.
-The mirror carries valid coverage in alpha. The air between the eye
-and water is already included in the reflected path.
+Mirror alpha up to one carries coverage. In the HDR target, terrain
+stores one plus eight divided by range in metres. The water shader
+uses the reciprocal range to project a perturbed reflection from its
+water hit. The sky has infinite range. An 8-bit target clamps alpha
+to one and keeps the direction-only projection. The air between the
+eye and water is already included in the reflected path.
 
 The default flight and the cloud replay share a fixed heading and
 downward sightline during the weather crossing. The approach starts

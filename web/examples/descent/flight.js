@@ -94,7 +94,7 @@ const nearVegetation=720;
 const contactHeight=8;
 
 function terrain(scene,uniforms,camera,data,tread,stencil,tiles) {
-  const {vertices,annuli,centers,coreLength}=data;
+  const {vertices,annuli,centers,coreLength,coreEnds}=data;
   const buffer=new THREE.InterleavedBuffer(vertices,stride);
   const surface=defines=>new THREE.ShaderMaterial({uniforms,vertexShader:groundVertex,
     fragmentShader:groundFragment,defines:stencil?defines:{...defines,SOFTWARE_CUT:1}});
@@ -139,7 +139,11 @@ function terrain(scene,uniforms,camera,data,tread,stencil,tiles) {
   ground.renderOrder=-3;
   function walkingMaterial(contact){
     const {min,max}=tread.geometry.boundingBox;
-    return overlays[min.y>1350?2:min.y>.81&&max.y<600?1:contact?0:3];
+    // The dry shortcut omits the upland material and distant shadows.
+    // Its domain must match the stationary terrain in geography.js.
+    const farX=Math.max(Math.abs(min.x),Math.abs(max.x));
+    const farZ=Math.max(Math.abs(min.z),Math.abs(max.z));
+    return overlays[min.y>1350?2:min.y>.81&&max.y<600&&farX*farX+farZ*farZ<51*51?1:contact?0:3];
   }
   // Deep lake triangles are only a coverage and depth receiver. A
   // grazing pixel can cross dozens of tiny slivers, each re-running the
@@ -310,7 +314,7 @@ function terrain(scene,uniforms,camera,data,tread,stencil,tiles) {
         base.stencilZPass=THREE.ZeroStencilOp;
       }
       center.visible=!cull || (frustum.intersectsBox(core.box) && !(mirror && core.peak<0));
-      center.geometry.setDrawRange(level*coreLength,coreLength);
+      center.geometry.setDrawRange(coreEnds?.[level]??level*coreLength,core.indices.length);
       const stream=streams[under?2:Number(mirror)],{mesh,visible}=stream;
       for(const s of streams)s.mesh.visible=s===stream;
       const material=kind=>(under||(mirror&&(!specialise||kind===3)))?0:kind;
@@ -456,10 +460,10 @@ async function assemble(canvas,origin,shared,prepared,first=false){
   await yieldFrame();
   const heightAt=createFooting(grid,data);
   const reference={level:0,blend:1};
-  const rootHeight=(x,z)=>heightAt(x,z,reference);
-  const tread=createTread(rootHeight,seed);
+  const rootHeight=(x,z,normal)=>heightAt(x,z,reference,normal);
+  const tread=createTread(rootHeight,seed,{terrainNormals:true});
   const tracks=createTracks(origin,tread.height,{renderer});
-  const groundAt=(x,z)=>tread.height(x,z)-tracks.depthAt(x,z);
+  const groundAt=(x,z,normal)=>tread.height(x,z,normal)-tracks.depthAt(x,z);
   // Determine contact against the unloaded top of the material.
   // Comparing a planted boot to the bottom of its own new depression
   // would release the foot mid-stance and double-count its push-off.
@@ -775,6 +779,7 @@ async function assemble(canvas,origin,shared,prepared,first=false){
     // bounds still select the actual materials on every frame.
     const initial=trace.progress===undefined?spawn:{x:uniforms.actor.value.x,z:uniforms.actor.value.y};
     const floor=groundAt(initial.x,initial.z);
+    const hasTread=tread.nearShore(initial.x,initial.z,floor);
     let preparedWater=false,preparedActor=false;
     function prepareWater(deadline){
       if(preparedWater)return;
@@ -791,13 +796,13 @@ async function assemble(canvas,origin,shared,prepared,first=false){
       shader('éclaboussures',splash.mesh);
       shader('bulles',froth.mesh);
       shader('ruissellement',runoff.mesh);
-      if(floor>1.55)shader('pas dans l’eau',null,planet.overlays[0]);
+      if(!hasTread||floor>1.55)shader('pas dans l’eau',null,planet.overlays[0]);
     }
     if(floor<2.4||trace.effects)prepareWater(contactHeight);
     before=contactHeight;
     shader('marche',null,planet.walker);
     before=7;
-    if(floor>-.7)shader('sentier',null,()=>{
+    if(hasTread)shader('sentier',null,()=>{
       tread.move(initial.x,initial.z,grove.shadow.image);
       return planet.walkingMaterial(floor<1.55||!!trace.effects);
     });
@@ -922,7 +927,7 @@ async function assemble(canvas,origin,shared,prepared,first=false){
     // Keep the walker's collision surface independent of screen size.
     // Only the visible receiver moves, in world-aligned 25 cm steps.
     const tile=uniforms.treadChart.value;
-    if(clearance<6&&floor>-.7){
+    if(clearance<6&&tread.nearShore(x,z,floor)){
       const local=tread.move(x,z,grove.shadow.image);
       // One coarse cell of overlap covers the MSAA footprint at the cut.
       tile.set(local.x,local.z,local.half-.125);

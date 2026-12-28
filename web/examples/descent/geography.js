@@ -44,11 +44,15 @@ export function terrainLight(relief,sun,chart=lightGrid){
 }
 
 const firstLevel=10,lastLevel=14,passes=4;
-export function refineRelief(data,height=elevation) {
+// Spend a fixed budget on the still-water contour once per site. The
+// triangles, roots, bathymetry and mirror must agree as the walker moves.
+const shore={firstLevel:6,elevation:0,band:4,tolerance:.025,splitsPerLevel:1400};
+export function refineRelief(data,height=elevation,contour) {
   // Unsplit edges can survive several passes. Express trial heights
   // on the finest possible dyadic lattice, one key per grid position.
-  const unit=grid.minStep*2**(firstLevel-passes);
-  const width=2*grid.half*2**(lastLevel-firstLevel+passes)+1;
+  const first=contour?.firstLevel??firstLevel;
+  const unit=grid.minStep*2**(first-passes);
+  const width=2*grid.half*2**(lastLevel-first+passes)+1;
   const cache=new Map();
   function sample(x,z){
     const key=(x*width+z)/unit;
@@ -57,7 +61,7 @@ export function refineRelief(data,height=elevation) {
     return h;
   }
   return refineTerrain(data,{...grid,height:sample,firstLevel,lastLevel,
-    minElevation:28,tolerance:.001,splitsPerLevel:4700,passes});
+    minElevation:28,tolerance:.001,splitsPerLevel:4700,passes,contour});
 }
 
 // One transferable table instead of cloning thousands of objects, bounds
@@ -79,7 +83,7 @@ export function restoreTiles({ordered,rows,cores,begin}){
 
 // Partition by the first corner. Bound every triangle over *both* morph
 // endpoints. Restore Three boxes on the rendering side of the transfer.
-function partition({vertices,annuli,centers,coreLength,blockEnds},transfer){
+function partition({vertices,annuli,centers,coreLength,coreEnds,blockEnds},transfer){
   function block(indices){
     const min=[Infinity,Infinity,Infinity],max=[-Infinity,-Infinity,-Infinity];
     let peak=-Infinity,low=Infinity;
@@ -103,7 +107,7 @@ function partition({vertices,annuli,centers,coreLength,blockEnds},transfer){
   let first=0,offset=0;
   for(let l=0;l<grid.levels;l++){
     begin.push(transfer?rows.length/rowSize:blocks.length);
-    cores.push(block(centers.subarray(l*coreLength,(l+1)*coreLength)));
+    cores.push(block(centers.subarray(coreEnds?.[l]??l*coreLength,coreEnds?.[l+1]??(l+1)*coreLength)));
     const cell=8*grid.minStep*2**l;
     const stop=blockEnds[l].at(-1),tiles=new Map();
     for(let i=first;i<stop;i+=3){
@@ -126,15 +130,23 @@ function partition({vertices,annuli,centers,coreLength,blockEnds},transfer){
   return transfer?{ordered,rows:Float64Array.from(rows),cores,begin}:{blocks,cores,begin};
 }
 
-// The near forest and physical props only query level zero and the
-// unrefined rings through 9. The 768 m radius contains their complete
-// 600 m footprint. Send this compact prefix while the other worker
-// continues refining the mountains. All morph endpoints are already
-// snapped to the full chart, including the outermost transmitted ring.
-export function nearGround({vertices,annuli,centers,coreLength,ringLength}){
-  return {levels:firstLevel,vertices:vertices.slice(0,firstLevel*(2*grid.half+1)**2*stride),
-    annuli:annuli.slice(0,firstLevel*ringLength),centers:centers.slice(0,coreLength),
-    coreLength,ringLength};
+// Props only need the 768 m prefix. New contour vertices are appended
+// after the full lattice, before mountain splits. Move them next to the
+// prefix without detaching any of the terrain worker's backing stores.
+export function nearGround({vertices,annuli,centers,coreLength,ringLength,children,blockEnds}){
+  const count=(2*grid.half+1)**2,base=grid.levels*count,prefix=firstLevel*count;
+  const stop=blockEnds?.[firstLevel-1].at(-1)??firstLevel*ringLength;
+  const indices=annuli.slice(0,stop);
+  const extra=(stop-firstLevel*ringLength)/6;
+  const local=new Float32Array((prefix+extra)*stride);
+  local.set(vertices.subarray(0,prefix*stride));
+  if(extra){
+    local.set(vertices.subarray(base*stride,(base+extra)*stride),prefix*stride);
+    for(let i=0;i<stop;i++)if(indices[i]>=base)indices[i]-=base-prefix;
+  }
+  return {levels:firstLevel,vertices:local,annuli:indices,centers:centers.slice(0,coreLength),
+    children:children?.slice(0,firstLevel).map(ids=>ids.slice()),
+    blockEnds:blockEnds?.slice(0,firstLevel).map(ends=>ends.slice()),coreLength,ringLength};
 }
 
 export function terrainJob(job,origin,sun,onGround,{transfer=false}={}) {
@@ -142,8 +154,8 @@ export function terrainJob(job,origin,sun,onGround,{transfer=false}={}) {
   if(job==='light')return {light:terrainLight(origin.relief,sun)};
   if(job!=='mesh')throw new Error('Unknown terrain job '+job);
   const source=buildRings({...grid,height:origin.height,reuseKnots:true});
-  if(onGround)onGround(nearGround(source));
-  const data=refineRelief(source,origin.height);
+  const data=refineRelief(source,origin.height,shore);
+  if(onGround)onGround(nearGround(data));
   const indices=new Uint32Array(data.annuli.length+data.coreLength);
   indices.set(data.annuli);
   indices.set(data.centers.subarray(0,data.coreLength),data.annuli.length);

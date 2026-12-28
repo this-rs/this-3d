@@ -6,7 +6,7 @@ import {onSphere,stride} from '../presentation/planet-rings.js';
 // No camera-dependent changes of topology during walking or during reflections.
 export function refineTerrain(data,{half,levels,radius,minStep,height,
   firstLevel=1,lastLevel=levels-1,minElevation=-Infinity,
-  tolerance=.002,splitsPerLevel=half*half*3,passes=2}) {
+  tolerance=.002,splitsPerLevel=half*half*3,passes=2,contour}) {
   const {annuli,vertices,ringLength,ends}=data;
   const width=2*half+1, count=width*width, base=count*levels;
   if(![half,levels,firstLevel,lastLevel,splitsPerLevel,passes].every(Number.isSafeInteger) ||
@@ -16,7 +16,16 @@ export function refineTerrain(data,{half,levels,radius,minStep,height,
     base*stride!==vertices.length || ringLength*levels!==annuli.length ||
     typeof height!=='function')throw new RangeError('Invalid terrain refinement settings');
 
-  const capacity=base+(lastLevel-firstLevel+1)*splitsPerLevel;
+  // An optional inner band follows a fixed elevation contour, even where
+  // the terrain is hidden from the site origin. Its absolute error budget
+  // and samples are independent of the angular skyline calculation.
+  if(contour && (!Number.isSafeInteger(contour.firstLevel)||contour.firstLevel<1||
+    contour.firstLevel>=firstLevel||!Number.isSafeInteger(contour.splitsPerLevel)||
+    contour.splitsPerLevel<0||!(contour.tolerance>0&&contour.band>0)||
+    !Number.isFinite(contour.elevation+contour.tolerance+contour.band)))
+    throw new RangeError('Invalid contour settings');
+  const inner=contour?firstLevel-contour.firstLevel:0;
+  const capacity=base+(lastLevel-firstLevel+1)*splitsPerLevel+inner*(contour?.splitsPerLevel??0);
   if(capacity>2**26)throw new RangeError('Terrain too large for exact edge keys');
   const v=new Float32Array(capacity*stride);
   v.set(vertices);
@@ -25,14 +34,76 @@ export function refineTerrain(data,{half,levels,radius,minStep,height,
   const skyline=new Float32Array(horizon.length);
   const bin=(a,b)=>Math.floor((Math.atan2(b,a)/(2*Math.PI)+.5)*horizon.length)%horizon.length;
   const edge=(a,b)=>a<b?a*capacity+b:b*capacity+a;
+  function subdivide(indices,offsets,split,added){
+    const out=new Uint32Array(indices.length+3*added);
+    const positions=new Uint32Array(indices.length/3+1);
+    let head=0;
+    function emit(a,b,c){out[head++]=a;out[head++]=b;out[head++]=c;}
+    function two(a,b,c,p,q){emit(p,b,q);emit(a,p,q);emit(a,q,c);}
+    for(let i=0;i<indices.length;i+=3) {
+      positions[i/3]=head;
+      const a=indices[i],b=indices[i+1],c=indices[i+2];
+      const p=split.get(edge(a,b)),q=split.get(edge(b,c)),r=split.get(edge(c,a));
+      if(p&&q&&r){emit(a,p,r);emit(b,q,p);emit(c,r,q);emit(p,q,r);}
+      else if(p&&q)two(a,b,c,p,q);
+      else if(q&&r)two(b,c,a,q,r);
+      else if(r&&p)two(c,a,b,r,p);
+      else if(p){emit(a,p,c);emit(p,b,c);}
+      else if(q){emit(b,q,a);emit(q,c,a);}
+      else if(r){emit(c,r,b);emit(r,a,b);}
+      else emit(a,b,c);
+    }
+    if(head!==out.length)throw new RangeError('Unmatched terrain edge');
+    positions[indices.length/3]=head;
+    for(let i=0;i<offsets.length;i++)offsets[i]=positions[offsets[i]/3];
+    return out;
+  }
   const blockEnds=[],children=[];
   let next=base;
+  // Folded rings share a physical edge but use distinct vertex IDs.
+  // Split both copies and the cap that replaces the finer ring. The new
+  // knot has the COARSER level so it stays fixed while the inner ring
+  // vanishes, then morphs with its neighbours when the cap takes over.
+  const joins=new Map(),caps=new Map();
+  function insert(table,level,key,id){
+    if(!table.has(level))table.set(level,new Map());
+    table.get(level).set(key,id);
+  }
+  if(contour?.splitsPerLevel)for(let l=contour.firstLevel;l<firstLevel-1;l++){
+    const step=minStep*2**l;
+    const at=(u,w)=>l*count+(w+half)*width+u+half;
+    const outer=(u,w)=>at(u/2,w/2)+count;
+    function stitch(u,w,du,dw){
+      if(caps.get(l+1)?.size>=contour.splitsPerLevel)return;
+      const a=outer(u-du,w-dw),b=outer(u+du,w+dw);
+      const ha=v[a*stride+3],hb=v[b*stride+3];
+      if(Math.min(ha,hb)>contour.elevation+contour.band||
+         Math.max(ha,hb)<contour.elevation-contour.band)return;
+      const h=height(u*step,w*step);
+      if(!Number.isFinite(h))throw new RangeError('Non-finite terrain sample');
+      if(Math.abs(h-(ha+hb)*.5)<=contour.tolerance)return;
+      const id=next++,k=id*stride;
+      v.set(onSphere(step*u,step*w,h,radius),k);
+      v[k+3]=h;
+      v[k+7]=l+1;
+      for(let j=4;j<15;j++)if(j!==7)v[k+j]=(v[a*stride+j]+v[b*stride+j])*.5;
+      insert(joins,l,edge(at(u-du,w-dw),at(u+du,w+dw)),id);
+      insert(joins,l+1,edge(a,b),id);
+      insert(caps,l+1,edge(a,b),id);
+    }
+    for(let i=1-half;i<half;i+=2)for(const j of [-half,half]){
+      stitch(i,j,1,0);
+      stitch(j,i,0,1);
+    }
+  }
   // Each added point bisects exactly two triangles, even across block boundaries.
   const result=new Uint32Array(annuli.length+6*(capacity-base));
   let cursor=0;
   for(let l=0;l<levels;l++) {
     let indices=annuli.subarray(l*ringLength,(l+1)*ringLength);
-    if(l<firstLevel || l>lastLevel || !splitsPerLevel) {
+    const local=l<firstLevel&&l>=firstLevel-inner;
+    const limit=local?contour.splitsPerLevel-(caps.get(l)?.size??0):splitsPerLevel;
+    if(l<firstLevel-inner || l>lastLevel || (!limit&&!joins.has(l))) {
       blockEnds.push(ends.map(stop=>cursor+stop));
       result.set(indices,cursor);
       cursor+=ringLength;
@@ -43,7 +114,7 @@ export function refineTerrain(data,{half,levels,radius,minStep,height,
       x[l*count+i]=i%width-half;
       z[l*count+i]=Math.floor(i/width)-half;
     }
-    for(const i of indices) {
+    if(!local)for(const i of indices) {
       const k=bin(x[i],z[i]);
       horizon[k]=Math.max(horizon[k],v[stride*i+1]/(step*Math.hypot(x[i],z[i])));
     }
@@ -57,8 +128,18 @@ export function refineTerrain(data,{half,levels,radius,minStep,height,
     // Preserve the contiguous descendants of every original triangle, for
     // both culling and local ground queries. Only subdivide interior edges.
     const offsets=Uint32Array.from({length:indices.length/3+1},(_,i)=>i*3);
-    for(let pass=0;pass<passes;pass++) {
+    const join=joins.get(l);
+    if(join){
+      for(const [key,id] of join){
+        const a=Math.floor(key/capacity),b=key%capacity;
+        x[id]=(x[a]+x[b])*.5;
+        z[id]=(z[a]+z[b])*.5;
+      }
+      indices=subdivide(indices,offsets,join,join.size);
+    }
+    for(let pass=0;pass<passes&&next-start<limit;pass++) {
       const seen=new Set(),candidates=[];
+      const minEdgeSquared=2**(-pass);
       function measure(a,b) {
         const key=edge(a,b);
         if(seen.has(key))return;
@@ -68,21 +149,28 @@ export function refineTerrain(data,{half,levels,radius,minStep,height,
            (z[a]===z[b] && (Math.abs(z[a])===half ||
            (Math.abs(z[a])===half/2 && Math.max(Math.abs(x[a]),Math.abs(x[b]))<=half/2))))return;
         const A=a*stride,B=b*stride;
-        if(Math.min(v[A+3],v[B+3])<minElevation)return;
+        if(local){
+          // Give broad faces the first splits. Recursively bisecting
+          // a short side while the opposite side stays coarse can
+          // create an artificial cliff in an otherwise smooth bank.
+          if((x[a]-x[b])**2+(z[a]-z[b])**2<minEdgeSquared)return;
+          const low=contour.elevation-contour.band,high=contour.elevation+contour.band;
+          if(Math.min(v[A+3],v[B+3])>high||Math.max(v[A+3],v[B+3])<low)return;
+        }else if(Math.min(v[A+3],v[B+3])<minElevation)return;
         const u=(x[a]+x[b])*.5,w=(z[a]+z[b])*.5;
         const d=step*Math.hypot(u,w),h=height(u*step,w*step);
         if(!Number.isFinite(h))throw new RangeError('Non-finite terrain sample');
-        if(h<minElevation)return;
-        const error=Math.abs(h-(v[A+3]+v[B+3])*.5)/d;
-        const below=Math.max(0,skyline[bin(u,w)]-h/d);
-        const priority=error/(tolerance+.075*below);
+        if(!local&&h<minElevation)return;
+        const error=Math.abs(h-(v[A+3]+v[B+3])*.5);
+        const priority=local?error/(contour.tolerance*(1+5*Math.abs(h-contour.elevation)/contour.band)):
+          (error/d)/(tolerance+.075*Math.max(0,skyline[bin(u,w)]-h/d));
         if(priority>1)candidates.push({key,a,b,u,w,h,priority});
       }
       for(let i=0;i<indices.length;i+=3) {
         const a=indices[i],b=indices[i+1],c=indices[i+2];
         measure(a,b);measure(b,c);measure(c,a);
       }
-      const budget=Math.floor(splitsPerLevel*(pass+1)/passes)-(next-start);
+      const budget=Math.floor(limit*(pass+1)/passes)-(next-start);
       if(!candidates.length)break;
       if(candidates.length>budget) {
         candidates.sort((a,b)=>b.priority-a.priority);
@@ -101,28 +189,7 @@ export function refineTerrain(data,{half,levels,radius,minStep,height,
         // parent attributes, including the unnormalised interpolated slope.
         for(let j=8;j<15;j++)v[k+j]=(v[a*stride+j]+v[b*stride+j])*.5;
       }
-      const out=new Uint32Array(indices.length+6*split.size);
-      const positions=new Uint32Array(indices.length/3+1);
-      let head=0;
-      function emit(a,b,c){out[head++]=a;out[head++]=b;out[head++]=c;}
-      function two(a,b,c,p,q){emit(p,b,q);emit(a,p,q);emit(a,q,c);}
-      for(let i=0;i<indices.length;i+=3) {
-        positions[i/3]=head;
-        const a=indices[i],b=indices[i+1],c=indices[i+2];
-        const p=split.get(edge(a,b)),q=split.get(edge(b,c)),r=split.get(edge(c,a));
-        if(p&&q&&r){emit(a,p,r);emit(b,q,p);emit(c,r,q);emit(p,q,r);}
-        else if(p&&q)two(a,b,c,p,q);
-        else if(q&&r)two(b,c,a,q,r);
-        else if(r&&p)two(c,a,b,r,p);
-        else if(p){emit(a,p,c);emit(p,b,c);}
-        else if(q){emit(b,q,a);emit(q,c,a);}
-        else if(r){emit(c,r,b);emit(r,a,b);}
-        else emit(a,b,c);
-      }
-      if(head!==out.length)throw new RangeError('Unmatched terrain edge');
-      positions[indices.length/3]=head;
-      for(let i=0;i<offsets.length;i++)offsets[i]=positions[offsets[i]/3];
-      indices=out;
+      indices=subdivide(indices,offsets,split,2*split.size);
     }
     // Area-weighted geometric normals in the tangent chart. Reuse the
     // sampled heights instead of evaluating four more samples per vertex.
@@ -149,5 +216,25 @@ export function refineTerrain(data,{half,levels,radius,minStep,height,
     result.set(indices,cursor);
     cursor+=indices.length;
   }
-  return {...data,vertices:v.subarray(0,next*stride),annuli:result.subarray(0,cursor),blockEnds,children};
+  const mesh={...data,vertices:v.subarray(0,next*stride),annuli:result.subarray(0,cursor),blockEnds,children};
+  if(caps.size){
+    const {centers,coreLength}=data;
+    let length=centers.length;
+    for(const split of caps.values())length+=3*split.size;
+    mesh.centers=new Uint32Array(length);
+    mesh.coreChildren=[];
+    mesh.coreEnds=new Uint32Array(levels+1);
+    for(let l=0;l<levels;l++){
+      let indices=centers.subarray(l*coreLength,(l+1)*coreLength);
+      const start=mesh.coreEnds[l],split=caps.get(l);
+      if(split){
+        const offsets=Uint32Array.from({length:coreLength/3+1},(_,i)=>i*3);
+        indices=subdivide(indices,offsets,split,split.size);
+        mesh.coreChildren[l]=offsets.map(i=>start+i);
+      }
+      mesh.centers.set(indices,start);
+      mesh.coreEnds[l+1]=start+indices.length;
+    }
+  }
+  return mesh;
 }

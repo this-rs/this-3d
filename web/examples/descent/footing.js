@@ -41,15 +41,18 @@ function topology(size,annuli,ringLength,centers,coreLength){
 
 // Collision queries use the same triangles as the vertex shader, including
 // the odd vertices folded into the outer 2:1 seam.
-export function createFooting({half,minStep,levels},{vertices,annuli,centers,ringLength,coreLength,children,blockEnds}) {
+export function createFooting({half,minStep,levels},{vertices,annuli,centers,ringLength,coreLength,
+  children,blockEnds,coreEnds,coreChildren}) {
   const size=2*half,{rings,cap}=topology(size,annuli,ringLength,centers,coreLength);
-  let weight=1;
+  let weight=1,active=0;
   function axis(offset) {
+    // A stitched edge belongs to the coarser of the two rings.
+    if(weight===1||vertices[offset-offset%stride+7]>active)return vertices[offset];
     return vertices[offset]*weight+vertices[offset+8]*(1-weight);
   }
   // Each lookup entry addresses an original triangle. On refined rings,
   // visit its contiguous descendants instead of probing the coarse plane.
-  function probe({starts,triangles},key,indices,base,x,z,ranges) {
+  function probe({starts,triangles},key,indices,base,x,z,ranges,normal) {
     for(let t=starts[key];t<starts[key+1];t++) {
       const i=triangles[t];
       const first=ranges?ranges[i/3]:base+i;
@@ -61,12 +64,19 @@ export function createFooting({half,minStep,levels},{vertices,annuli,centers,rin
         const det=bx*cz-bz*cx;
         if(det===0)continue;
         const u=(dx*cz-dz*cx)/det,v=(dz*bx-dx*bz)/det;
-        if(u>=-1e-7 && v>=-1e-7 && u+v<=1.0000001)
+        if(u>=-1e-7 && v>=-1e-7 && u+v<=1.0000001){
+          // Interpolate the same slope attributes as groundVertex, including
+          // at a folded seam. Leave normalization to the final consumer.
+          if(normal)for(let k=4;k<=6;k++)
+            normal[k-4]=axis(a+k)*(1-u-v)+axis(b+k)*u+axis(c+k)*v;
           return axis(a+1)*(1-u-v)+axis(b+1)*u+axis(c+1)*v;
+        }
       }
     }
   }
-  return (x,z,{level,blend})=>{
+  return (x,z,{level,blend},normal)=>{
+    active=level;
+    if(!ArrayBuffer.isView(normal))normal=undefined;
     const distance=Math.max(Math.abs(x),Math.abs(z));
     const estimate=Math.ceil(Math.log2(distance/(half*minStep)));
     // Include adjacent cells because the chart is curved and the mesh
@@ -80,13 +90,14 @@ export function createFooting({half,minStep,levels},{vertices,annuli,centers,rin
         for(let u=Math.max(0,i-1);u<=Math.min(size-1,i+1);u++) {
           const key=u+size*v;
           const h=l===level && cap.starts[key]!==cap.starts[key+1]
-            ?probe(cap,key,centers,l*coreLength,x,z)
-            :probe(rings,key,annuli,ringBase,x,z,children?.[l]);
+            ?probe(cap,key,centers,coreEnds?.[l]??l*coreLength,x,z,coreChildren?.[l],normal)
+            :probe(rings,key,annuli,ringBase,x,z,children?.[l],normal);
           if(h!==undefined)return h;
         }
       }
     }
     // Outside the local chart the walking controller must refuse a step.
+    if(normal)normal[0]=normal[1]=normal[2]=NaN;
     return -Infinity;
   };
 }

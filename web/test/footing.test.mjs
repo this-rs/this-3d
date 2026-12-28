@@ -15,18 +15,32 @@ function patch() {
 
 // Pick a known point on a rendered triangle directly from the packed
 // attributes. This requires neither a cell lookup nor a ray intersection.
-function point(vertices,indices,first,lod,weights) {
+function point(vertices,indices,first,lod,weights,attribute=0) {
   const p=[0,0,0];
   for(let i=0;i<3;i++) {
     const k=indices[first+i]*stride;
     const t=vertices[k+7]===lod.level?lod.blend:1;
     for(let axis=0;axis<3;axis++) {
-      const parent=vertices[k+8+axis];
-      p[axis]+=weights[i]*(parent+t*(vertices[k+axis]-parent));
+      const parent=vertices[k+8+attribute+axis];
+      p[axis]+=weights[i]*(parent+t*(vertices[k+attribute+axis]-parent));
     }
   }
   return p;
 }
+
+test('foot contacts and shading read the same morphed triangle',()=>{
+  const {mesh,ground}=patch(),{vertices,annuli,ringLength}=mesh;
+  const slope=new Float64Array(3),weights=[.18,.55,.27];
+  for(const blend of [.16,.62,1]){
+    const lod={level:1,blend};
+    for(let i=ringLength;i<3*ringLength;i+=9){
+      const [x,y,z]=point(vertices,annuli,i,lod,weights);
+      const expected=point(vertices,annuli,i,lod,weights,4);
+      ok(Math.abs(ground(x,z,lod,slope)-y)<1e-8);
+      ok(slope.every((n,j)=>Math.abs(n-expected[j])<1e-8));
+    }
+  }
+});
 
 function check(ground,[x,y,z],lod,epsilon=1e-8) {
   const h=ground(x,z,lod);
@@ -145,5 +159,22 @@ test('collision follows each refined face, including blends and the unchanged le
     const first=level?mesh.blockEnds[level-1].at(-1):0;
     for(let i=first;i<mesh.annuli.length;i+=3)
       check(ground,point(mesh.vertices,mesh.annuli,i,lod,[.19,.54,.27]),lod);
+  }
+});
+
+test('stitched shoreline and replacement caps use the same positions throughout the handoff',async()=>{
+  const {refineTerrain}=await import('../src/terrain-refine.js');
+  const shape={half:8,levels:5,minStep:.5,radius:1800,height:(x,z)=>2*Math.sin(x*1.6)+Math.cos(z*1.3)};
+  const mesh=refineTerrain(buildRings(shape),{...shape,firstLevel:3,lastLevel:3,
+    contour:{firstLevel:1,elevation:0,band:2,tolerance:.025,splitsPerLevel:90}});
+  const ground=createFooting(shape,mesh);
+  ok(mesh.coreChildren[2]);
+  for(let level=0;level<shape.levels;level++)for(const blend of [0,.38,1]){
+    const lod={level,blend};
+    for(const [ids,first,last] of [
+      [mesh.annuli,level?mesh.blockEnds[level-1].at(-1):0,mesh.annuli.length],
+      [mesh.centers,mesh.coreEnds[level],mesh.coreEnds[level+1]]
+    ])for(let i=first;i<last;i+=3)
+      check(ground,point(mesh.vertices,ids,i,lod,[.19,.54,.27]),lod);
   }
 });

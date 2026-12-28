@@ -308,6 +308,9 @@ function restoreCells({data,radii,records},broad){
 
 function patches(height,shade,sun,forestShadow,broad,seed,ground,habitat,baked) {
   const layer=(broad?2183465:573742)^seed,initial=generator(layer),point=new THREE.Vector3();
+  // The planet probe returns the interpolated terrain normal in the same
+  // lookup as the height. Plain height fields can leave it untouched.
+  const normal=new Float64Array(3);
   const width=broad?wideWidth:cellWidth,seeds=broad?wideSeeds:seedsPerCell;
   const span=broad?108:42,back=broad?99:36,front=broad?81:45;
   const fade=broad?20:7;
@@ -323,7 +326,8 @@ function patches(height,shade,sun,forestShadow,broad,seed,ground,habitat,baked) 
     for(let j=0;j<seeds&&values.length<stride*seeds;j++) {
       const x=x0+width*random(),z=z0+width*random(),distance=seed?3:trailDistance(x,z);
       if(distance<(broad?1.18:.52) && Math.abs(z)<32)continue;
-      const y=original?height(x,z):ground(x,z);
+      normal[1]=NaN;
+      const y=original?height(x,z,normal):ground(x,z,normal);
       if(!Number.isFinite(y)||y<(broad?.56:.3)||y>2170)continue;
       const growth=habitat?habitat.grass(y):1;
       if(!growth)continue;
@@ -345,7 +349,12 @@ function patches(height,shade,sun,forestShadow,broad,seed,ground,habitat,baked) 
       const dx=(ground(x+step,z)-root)/step,dz=(ground(x,z+step)-root)/step;
       const ochre=saturate(.34+.51*(moisture(x*.27,z*.27,seed)-.5)+.34*random()-.24*cover
         +(habitat?.31*(.5-damp)+.26*(1-growth):0));
-      const lit=saturate((sun.y-dx*sun.x-dz*sun.z)/Math.hypot(1,dx,dz));
+      // Use the same continuous slope as the soil for light and habitat.
+      // The short-baseline tangent still anchors the card to its actual
+      // triangle. On distant rings that triangle can span several metres.
+      const mapped=!Number.isNaN(normal[1]);
+      const nx=mapped?normal[0]:-dx,ny=mapped?normal[1]:1,nz=mapped?normal[2]:-dz;
+      const lit=saturate((sun.y*ny+nx*sun.x+nz*sun.z)/Math.hypot(ny,nx,nz));
       const shadow=forestLight(forestShadow?.image,x,z)*shade.light(x,z);
       // Sample the same visibility as the terrain. Skylight persists in
       // shade while warm transmitted sunlight falls away with the beam.
@@ -362,8 +371,17 @@ function patches(height,shade,sun,forestShadow,broad,seed,ground,habitat,baked) 
       const reach=(reed?.27+.44*stand*random():.085*random())*(.58+.42*shadow);
       const blue=colour*(1.09+.35*random()-.19*beam);
       const grade=Math.hypot(dx,dz);
-      if(!Number.isFinite(grade)||grade>1.05||root<.28)continue;
-      if(grade>.65&&moisture(x*3.1,z*3.1,seed)<(grade-.65)/.4)continue;
+      if(!Number.isFinite(grade)||!Number.isFinite(root)||root<.28||!(ny>0))continue;
+      if(mapped){
+        // A hard threshold on the triangle derivative cuts straight lines
+        // through a stand. Thin by the smooth grade, retaining a separate
+        // limit on real steep faces even if their vertex normals are mild.
+        const slope=Math.hypot(nx,nz)/ny;
+        if(!(slope<1.49&&grade<1.6))continue;
+        const loss=Math.max(THREE.MathUtils.smoothstep(slope,.61,1.49),
+          THREE.MathUtils.smoothstep(grade,1.3,1.6));
+        if(loss>0&&moisture(x*3.1,z*3.1,seed)<loss)continue;
+      }else if(grade>1.05||(grade>.65&&moisture(x*3.1,z*3.1,seed)<(grade-.65)/.4))continue;
       values.push(x,root,z,dz,u,v,dx,scale,colour*(.78+.34*ochre+.1*beam),colour*(1.-.13*ochre),
         blue,tile+(broad?16:0)+reach);
       bounds.expandByPoint(point.set(x,root,z));

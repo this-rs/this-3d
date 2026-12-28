@@ -19,8 +19,8 @@ function roots(data,origin){
   // Original seed streams also test outlying stems before rejecting
   // them beyond the 600 m draw window. Preserve their finite-height
   // check without needing the mountain mesh for discarded roots.
-  return (x,z)=>{
-    const y=feet(x,z,level);
+  return (x,z,normal)=>{
+    const y=feet(x,z,level,normal);
     return data.levels&&!Number.isFinite(y)?origin.height(x,z):y;
   };
 }

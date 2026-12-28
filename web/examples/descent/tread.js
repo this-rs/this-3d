@@ -107,14 +107,14 @@ export function treadSurface(rootHeight,seed=0){
     const grit=noise(5.43*x-6.97*z-b,6.97*x+5.43*z+a+.38*clod);
     return (.014*roll+.008*clod+.003*grit)*smooth((r2-2.25)/6.75)*smooth((y+.22)/.15);
   }
-  function height(x,z){
-    const y=rootHeight(x,z);
+  function height(x,z,normal){
+    const y=rootHeight(x,z,normal);
     return y+relief(x,z,y);
   }
   return {height,relief};
 }
 
-export function createTread(rootHeight,seed=0){
+export function createTread(rootHeight,seed=0,{terrainNormals=false}={}){
   const {height,relief}=treadSurface(rootHeight,seed);
   const {count,lookup,adjacent,fade,xs,zs,border,indices,tiles}=layout??=topology();
   const geometry=new T.BufferGeometry();
@@ -133,11 +133,25 @@ export function createTread(rootHeight,seed=0){
   geometry.boundingSphere=new T.Sphere();
   geometry.boundingBox=new T.Box3();
   let current=new Float64Array(2*count),prior=new Float64Array(2*count);
+  const normal=terrainNormals?new Float32Array(3):undefined;
+  let normals=terrainNormals?new Float32Array(3*count):null,oldNormals=normals?.slice();
   // Transfer the existing 24 texel/m shadow to the moving mesh. The
   // littoral material already uses all 16 fragment texture slots.
   const shadow=new T.BufferAttribute(new Uint8Array(count+border.length).fill(255),1,true);
   geometry.setAttribute('groveLight',shadow);
-  let center;
+  let center,shoreX,shoreZ,coast;
+  // Submerging the walker does not submerge an entire 12 m patch.
+  // Keep the receiver until even its outskirts are under water. Cache
+  // the test on the same lattice as move(), including during a dive.
+  function nearShore(x,z,floor){
+    if(floor>-.7)return true;
+    const cx=Math.round(4*x)/4,cz=Math.round(4*z)/4;
+    if(cx===shoreX&&cz===shoreZ)return coast;
+    shoreX=cx;shoreZ=cz;
+    for(let i=-half;i<=half;i+=half/2)for(let j=-half;j<=half;j+=half/2)
+      if(rootHeight(cx+i,cz+j)>-.32)return coast=true;
+    return coast=false;
+  }
   function lightAt(image,x,z){
     const u=(x+32)*24-.5,v=(z+48)*24-.5;
     const {width,height,data}=image;
@@ -176,13 +190,18 @@ export function createTread(rootHeight,seed=0){
     if(center&&cx===center.x&&cz===center.z)return center;
     const dx=center?(cx-center.x)/unit:width,dz=center?(cz-center.z)/unit:width;
     const swap=prior;prior=current;current=swap;
+    const old=oldNormals;oldNormals=normals;normals=old;
     let low=Infinity,high=-Infinity;
     for(let i=0;i<count;i++){
       const u=xs[i],v=zs[i],px=cx+u*unit,pz=cz+v*unit;
       // Reuse both elevations at every overlapping world sample, even
       // between different rings. Only new strips need terrain probes.
       const j=Math.max(Math.abs(u+dx),Math.abs(v+dz))<=rim?lookup[key(u+dx,v+dz)]:-1;
-      const base=current[2*i]=j>=0?prior[2*j]:rootHeight(px,pz);
+      const base=current[2*i]=j>=0?prior[2*j]:rootHeight(px,pz,normal);
+      if(terrainNormals){
+        const from=j>=0?oldNormals:normal,k=j>=0?3*j:0;
+        normals[3*i]=from[k];normals[3*i+1]=from[k+1];normals[3*i+2]=from[k+2];
+      }
       const detail=current[2*i+1]=j>=0?prior[2*j+1]:relief(px,pz,base);
       const k=8*i,y=base+detail*fade[i];
       if(shade)shadow.array[i]=lightAt(shade,px,pz);
@@ -191,9 +210,22 @@ export function createTread(rootHeight,seed=0){
       high=Math.max(high,data[k+1]);
     }
     for(let i=0;i<count;i++){
-      const l=8*adjacent[4*i],r=8*adjacent[4*i+1],t=8*adjacent[4*i+2],b=8*adjacent[4*i+3];
-      const nx=(data[l+1]-data[r+1])/(data[r]-data[l]);
-      const nz=(data[t+1]-data[b+1])/(data[b+2]-data[t+2]);
+      const l=adjacent[4*i],r=adjacent[4*i+1],t=adjacent[4*i+2],b=adjacent[4*i+3];
+      if(terrainNormals){
+        // Differentiating a metre-wide triangle at centimetre spacing
+        // recovers its flat face, producing a moving angular boundary.
+        // Inherit the interpolated slope; differentiate only the added
+        // microrelief. Its displacement and gradient vanish at the rim.
+        const nx=(current[2*l+1]-current[2*r+1])/(data[8*r]-data[8*l]);
+        const nz=(current[2*t+1]-current[2*b+1])/(data[8*b+2]-data[8*t+2]);
+        const s=normals[3*i+1]*fade[i];
+        data[8*i+4]=normals[3*i]+nx*s;
+        data[8*i+5]=normals[3*i+1];
+        data[8*i+6]=normals[3*i+2]+nz*s;
+        continue;
+      }
+      const nx=(data[8*l+1]-data[8*r+1])/(data[8*r]-data[8*l]);
+      const nz=(data[8*t+1]-data[8*b+1])/(data[8*b+2]-data[8*t+2]);
       const s=1/Math.sqrt(1+nx*nx+nz*nz);
       data[8*i+4]=nx*s;data[8*i+5]=s;data[8*i+6]=nz*s;
     }
@@ -222,5 +254,5 @@ export function createTread(rootHeight,seed=0){
     center={x:cx,z:cz,half};
     return center;
   }
-  return {geometry,height,move,select};
+  return {geometry,height,move,select,nearShore};
 }

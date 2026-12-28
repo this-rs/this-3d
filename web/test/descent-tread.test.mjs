@@ -9,6 +9,37 @@ function setup(t,base,seed){
   return tread;
 }
 
+test('crossing waist depth keeps the dry edge and deep water skips the receiver',t=>{
+  let probes=0;
+  const {nearShore}=setup(t,x=>{probes++;return .6*x;});
+  for(const x of [-1,-1.25,-2,-4,-6])ok(nearShore(x,0,x*.6));
+  equal(nearShore(-7,0,-4.2),false);
+  const previous=probes;
+  equal(nearShore(-7.02,.1,-4.2),false);
+  equal(probes,previous);
+  ok(nearShore(-3,0,-1.8));
+});
+
+test('the moving patch inherits interpolated normals over a crease and at its outer seam',t=>{
+  const base=(x,z,n)=>{
+    n?.set([.0625*x,1,-.125]);
+    return 1+Math.abs(x);
+  };
+  const {geometry,move}=createTread(base,17,{terrainNormals:true});
+  t.after(()=>geometry.dispose());
+  const {position:p,slopeLevel:n}=geometry.attributes;
+  for(const cx of [0,.25,-.25]){
+    move(cx,0);
+    for(let i=0;i<p.count;i++){
+      const x=p.getX(i),z=p.getZ(i);
+      if(Math.hypot(x,z)>1&&Math.max(Math.abs(x-cx),Math.abs(z))!==6)continue;
+      equal(n.getX(i),.0625*x);
+      equal(n.getY(i),1);
+      equal(n.getZ(i),-.125);
+    }
+  }
+});
+
 test('world relief respects the landing and bed and stays independent of the moving chart',t=>{
   const plane=()=>1;
   const p=setup(t,plane,93),repeat=setup(t,plane,93),other=setup(t,plane,27);

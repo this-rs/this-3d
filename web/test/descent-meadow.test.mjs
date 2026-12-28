@@ -298,6 +298,48 @@ test('grass follows an explorer beyond both shadow maps with repeatable world-sp
   deepEqual(records(leaves),landing);
 });
 
+test('a diagonal between terrain faces no longer cuts the meadow or changes root contact',t=>{
+  const group=new THREE.Group(),sun=new THREE.Vector3(.748,.36,-.567).normalize();
+  const camera=new THREE.PerspectiveCamera(54,16/9,.12,100000);
+  // Two facets of one slope, on opposite sides of the old grade cutoff.
+  // The shared terrain normal is intentionally not unit length.
+  function height(x,z,n){
+    const region=300*Math.round(x/300);
+    if(n){n[0]=-.45;n[1]=.75;n[2]=.45;}
+    const d=(x-region-z)*Math.SQRT1_2;
+    if(region===600)return 200+2*d; // A smoothed normal cannot hide a cliff.
+    if(region===900)return -Infinity;
+    return 200+d*(d<0?.84:1.19);
+  }
+  const meadow=createMeadow(group,height,{light:()=>1,stamp(){}},sun,undefined,null,47,height);
+  t.after(()=>{
+    meadow.dispose();
+    for(const mesh of group.children){mesh.geometry.dispose();mesh.material.dispose();}
+  });
+  const [leaves,clumps]=group.children.map(m=>m.geometry);
+  for(const x of [0,300,600,900]){
+    camera.position.set(x,201.7,0);
+    meadow.update(1.7,camera,false);
+    for(const g of [leaves,clumps]){
+      if(x>=600){equal(g.instanceCount,0);continue;}
+      const {foot,axis,tone}=g.attributes;
+      const sides=[0,0],tiles=new Set();
+      for(let i=0;i<g.instanceCount;i++){
+        const u=foot.getX(i),v=foot.getZ(i),d=(u-x-v)*Math.SQRT1_2;
+        ok(Math.abs(foot.getY(i)-height(u,v))<.00005);
+        if(Math.abs(d)<1)continue;
+        const slope=(d<0?.84:1.19)*Math.SQRT1_2;
+        ok(Math.abs(axis.getZ(i)-slope)<1e-6);
+        ok(Math.abs(foot.getW(i)+slope)<1e-6);
+        sides[Number(d>0)]++;
+        tiles.add(Math.floor(tone.getW(i)));
+      }
+      ok(sides.every(n=>n>20));
+      ok(tiles.size>3);
+    }
+  }
+});
+
 test('streamed roots fill the old meadow edge, leave deep water bare and reject cliffs',t=>{
   const group=new THREE.Group(),sun=new THREE.Vector3(.748,.36,-.567).normalize();
   const camera=new THREE.PerspectiveCamera(54,16/9,.12,100000);

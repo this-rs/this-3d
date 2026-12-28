@@ -5,6 +5,9 @@ export const atlasRoute=/^#(monde|vol|sol|traversee-nuage)=(-?[0-9.]+),(-?[0-9.]
 const contactYaw=Math.PI-.48;
 const scenes={
   '#sentier':{},
+  '#pente':{x:-49,z:120,heading:2.409,yaw:.838,pitch:.08,third:true,wetsuit:true},
+  '#versant':{x:194.46,z:-87.32,heading:-2.8-Math.PI/2,yaw:-2.8-Math.PI/2,pitch:-.39,third:true,wetsuit:true},
+  '#berge':{x:-95.5,z:-23,heading:Math.PI-2.59,yaw:-2.59,pitch:.07,third:true,wetsuit:true},
   '#plongee':{z:-61,heading:0,yaw:-.55,pitch:-.12,detail:.36,third:true,wetsuit:true},
   '#lac':{z:-44,pitch:-.12,third:true,wetsuit:true},
   // Face the bank while the camera looks out over the water.

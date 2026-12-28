@@ -3,7 +3,8 @@ import {deepEqual,equal,ok} from 'node:assert/strict';
 import {buildRings} from '../presentation/planet-rings.js';
 import {noise} from '../presentation/sea-noise.js';
 import {grid} from '../examples/descent/site.js';
-import {nearGround,refineRelief} from '../examples/descent/geography.js';
+import {nearGround,refineRelief,terrainJob} from '../examples/descent/geography.js';
+import {worldFrame} from '../examples/descent/world.js';
 import {createFooting} from '../examples/descent/footing.js';
 import {refineTerrain} from '../src/terrain-refine.js';
 
@@ -40,6 +41,45 @@ test('near props read the exact uncollapsed mesh across all local LOD joins befo
       }
     }
   }
+});
+
+test('the 192 m headland follows the source shoreline and the detached planting mesh agrees',t=>{
+  const origin=worldFrame(),lod={level:0,blend:1};
+  let local;
+  const {data}=terrainJob('mesh',origin,{},ground=>{
+    local=structuredClone(ground,{transfer:[ground.vertices.buffer,ground.annuli.buffer,
+      ground.centers.buffer,...ground.children.filter(Boolean).map(a=>a.buffer)]});
+  });
+  const near=createFooting({...grid,levels:local.levels},local);
+  const full=createFooting(grid,data);
+  const n=new Float64Array(3),m=new Float64Array(3);
+  // The old 8 m chord stood 1.24 m above its midpoint, creating a
+  // false headland on the other side of the site.
+  const mid=full(192,-92,lod,n);
+  ok(Math.abs(mid-origin.height(192,-92)+(192**2+92**2)/(2*grid.radius))<.001);
+  equal(mid,near(192,-92,lod,m));
+  deepEqual(m,n);
+  let maximum=0;
+  for(let x=-192;x<=-190;x+=.125){
+    function crossing(h){
+      let a=-49,b=-45;
+      for(let j=0;j<20;j++){
+        const z=(a+b)*.5;
+        if(h(z)<0)a=z;else b=z;
+      }
+      return (a+b)*.5;
+    }
+    const ref=crossing(z=>origin.height(x,z)-(x*x+z*z)/(2*grid.radius));
+    const shore=crossing(z=>{
+      const y=full(x,z,lod,n);
+      equal(near(x,z,lod,m),y);
+      deepEqual(m,n);
+      return y;
+    });
+    maximum=Math.max(maximum,Math.abs(ref-shore));
+  }
+  t.diagnostic('maximum shoreline error on the inner 2 m: '+maximum.toFixed(3)+' m');
+  ok(maximum<.085);
 });
 
 test('the 2D interpolation cache is byte-identical across repeats, wraps and skipped lattice rows',()=>{

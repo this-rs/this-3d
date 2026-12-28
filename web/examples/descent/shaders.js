@@ -310,7 +310,7 @@ vec3 shore(vec3 n,vec2 p,vec3 eye) {
   high=max(high,smoothstep(310.,510.,r));
   // Resolve soil under distant observers as well as at the landing
   // site. Preserve cliff and alpine rock on steep or high ground.
-  float meadow=smoothstep(.71,.93,n.y)*(1.-smoothstep(600.,1350.,h));
+  float meadow=smoothstep(.56,.93,n.y)*(1.-smoothstep(600.,1350.,h));
   high*=1.-meadow*(1.-smoothstep(20.,90.,distance(site,cameraPosition)));
   high=max(high,smoothstep(740.,1008.,h));
   float shade=1.;
@@ -460,7 +460,18 @@ vec3 inlet(vec2 p,vec3 ray,vec4 sheet,float weight,vec3 shoreColour,out vec3 air
   float planar=1.-smoothstep(500.,950.,clearance);
   vec4 tap=vec4(0.);
   if(planar>0.) {
-    tap=bankSample(r,sqrt(max(dot(dp[0],dp[0]),dot(dp[1],dp[1]))));
+    // A perturbed ray starts at the water hit, not the virtual eye.
+    // Reproject against the distance to the smooth surface's reflected
+    // receiver. Near a bank a small normal change must not look through
+    // the ground below the far shoreline into the sky behind it.
+    vec3 hit=vec3(p.x-cameraPosition.x,cameraPosition.y,p.y-cameraPosition.z);
+    vec2 flatUV=gl_FragCoord.xy/size;
+    // Sample one texel into the bank. At grazing incidence the
+    // unshifted texel may still belong to the clipped lake bed.
+    flatUV.y=1.-flatUV.y+1./float(textureSize(mirror,0).y);
+    float invD=max(0.,textureLod(mirror,flatUV,0.).a-1.)/8.;
+    vec3 reflectedDir=normalize(r*max(0.,1.-invD*length(hit))+hit*invD);
+    tap=bankSample(reflectedDir,sqrt(max(dot(dp[0],dp[0]),dot(dp[1],dp[1]))));
   }
   // Both the edge of the mirror and its altitude blend use the same
   // reflected sky. Keep the two mixes in order and sample the sky once.
@@ -725,5 +736,11 @@ void main(){
     c=mix(c,orbital,overhead);
   }
   #endif
-  gl_FragColor=vec4(c,1.);
+  #ifdef MIRROR
+    // Store reciprocal range in the existing HDR mirror. One means
+    // infinity (sky). The [0,1] range remains available for coverage.
+    gl_FragColor=vec4(c,1.+8./max(d,.125));
+  #else
+    gl_FragColor=vec4(c,1.);
+  #endif
 }`;

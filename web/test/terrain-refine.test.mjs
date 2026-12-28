@@ -102,6 +102,34 @@ test('empty angular bins give no extra priority to the four compass axes',()=>{
   }
 });
 
+test('a contour has its own absolute error budget and leaves the outer horizon intact',()=>{
+  const options={...settings,firstLevel:3};
+  const contour={firstLevel:1,elevation:0,band:.8,tolerance:.025,splitsPerLevel:78};
+  const base=refineTerrain(original,options);
+  const data=refineTerrain(original,{...options,contour});
+  const extra=(data.vertices.length-base.vertices.length)/stride;
+  ok(extra>0&&extra<=156);
+  const stop=data.blockEnds[2].at(-1);
+  equal(stop,original.ringLength*3+6*extra);
+  // Two neighbouring rings have different indices for coincident knots.
+  // Canonicalise them to check that no new boundary is exposed.
+  function seams({vertices},ids){
+    const seen=new Map();
+    return boundary(ids.map(id=>{
+      const key=vertices.slice(id*stride,id*stride+3).join();
+      if(!seen.has(key))seen.set(key,seen.size);
+      return seen.get(key);
+    })).size;
+  }
+  equal(seams(data,data.annuli.subarray(0,stop)),seams(original,original.annuli.subarray(0,3*original.ringLength)));
+  ok(data.coreEnds[3]-data.coreEnds[2]>original.coreLength);
+  equal(seams(data,Uint32Array.from([...data.centers.subarray(data.coreEnds[2],data.coreEnds[3]),
+    ...data.annuli.subarray(data.blockEnds[1].at(-1),stop)])),4*shape.half);
+  deepEqual(data.vertices.subarray(original.vertices.length+extra*stride),base.vertices.subarray(original.vertices.length));
+  for(const invalid of [{band:0},{tolerance:NaN},{splitsPerLevel:-1},{firstLevel:3},{elevation:Infinity}])
+    throws(()=>refineTerrain(original,{...options,contour:{...contour,...invalid}}),RangeError);
+});
+
 test('invalid charts, sampling and budgets fail before producing an invalid mesh',()=>{
   for(const options of [{half:4},{levels:1},{firstLevel:0},{lastLevel:5},{minStep:0},{tolerance:0},
     {passes:0},{splitsPerLevel:-1},{splitsPerLevel:1.5},{height:()=>NaN}])
