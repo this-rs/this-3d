@@ -100,6 +100,11 @@ jobs:
           bash wasm/build.sh --fluid3d
           node scripts/check-fluid3d-parity.mjs
           cargo run --release --locked --quiet -p this-3d-liquid --example liquid_cost
+      - name: People made from a sheet, and what any reader of glTF is given of them
+        run: |
+          cargo test --locked --release -p this-3d-people
+          cargo clippy --locked -p this-3d-people --all-targets -- -D warnings
+          cargo check --locked -p this-3d-people --no-default-features --target wasm32-unknown-unknown
       - name: Halls and caves, their shape and what is seen of them
         run: |
           cargo fmt -p this-3d-places -- --check

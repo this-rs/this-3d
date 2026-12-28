@@ -86,6 +86,7 @@ Python 3 to serve the checkout on loopback. Node 22+ and WebGL 2 are required.
 | [coupled-world](docs/coupled-world.md) | Coordinate World, the Rust WASM field, moving emitters and replay at 60 Hz. |
 | [coupling-network](docs/coupling-network.md) | Join solvers that exchange what is conserved: one clock, one publication, every account closed. |
 | [free-surface](docs/free-surface.md) | A liquid and the gas over it, resolved in two directions or three: waves that turn over, jets, drops, bubbles; its surface as triangles. [Water Studio](docs/free-surface.md#water-studio) exports a picture or a SceneV2 mesh. |
+| [people](docs/people.md) | Any number of persons, each with a face no one has, from a sheet: skin, ears, eyes, teeth, a tongue that articulates, hair; they feel, and speak the text they are given. |
 | [granular](docs/granular.md) | Sand that is poured, heaps up and slides, and the bodies of a World that sink into it, roll over it and leave their mark. |
 | [places](docs/places.md) | Vaulted halls laid stone by stone, and caves with ramps, bridges, lakes and pits, from a few numbers: one shape for whoever bumps into it and whoever looks at it. A Rust library, experimental. |
 | [same-picture](docs/same-picture.md) | One document, the same picture from Three and from the Rust tracer: what is held to the byte, and what is not yet. |
