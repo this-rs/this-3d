@@ -25,6 +25,16 @@ export type Explorer={
 };
 /** Mount the interactive Nadir player in a container sized by the host. */
 export function createExplorer(container:HTMLElement,options?:ExplorerOptions):Explorer;
+/** Annual climate at geographic coordinates. Altitude is in metres,
+ * wet and stress in [0,1], equatorward exposure in [-1,1]. Temperature
+ * and its half-range are in °C, precipitation and evaporation in mm/year.
+ * Remaining values are dimensionless fractions. */
+export function planetClimateAt(point:{
+  lat:number,lon:number,altitude?:number,wet?:number,exposure?:number,stress?:number
+}):{
+  temperature:number;amplitude:number;seasonality:number;precipitation:number;evaporation:number;
+  water:number;warmth:number;aridity:number;tropical:number;woodland:number;pasture:number;
+};
 /** Camera-independent address on Nadir. Levels 0–25 halve the chart pitch at each step. */
 export function planetCell(point:{lat:number,lon:number},level:number):{
   chart:'front'|'back';level:number;column:number;row:number;key:string;

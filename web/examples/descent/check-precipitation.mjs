@@ -22,8 +22,8 @@ try {
     await page.goto('http://127.0.0.1/nadir.html'+address);
     await page.waitForFunction(()=>document.querySelector('#status').hidden);
     await page.selectOption('#weather-rate','0');
-    // Freezing integrates up to the input event. Let the final weather
-    // sample reach the HUD before checking that it stays put.
+    // A slow GPU can defer the frozen sample by several frames.
+    await page.waitForSelector('#precipitation[data-frozen]',{state:'attached'});
     const present=()=>page.evaluate(()=>new Promise(resolve=>
       requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
     await present();

@@ -30,6 +30,7 @@ test('ground cameras retain their local positions when the renderer supplies a s
     ['#racines',4.16,5.86,0,-.51],
     ['#flore',3.1,-4.9,0,-.68],['#foret',-121,83,0,-.14],['#ile',-264,-136,0,-.3],
     ['#horizon',0,-61,-.81,.104],['#sable',-10.4,-31.8,1.04,-.77],['#oiseaux',0,0,-.425,.615],
+    ['#sterne',8.502,-37.835,1.661,-.895],['#tangara',-.374,-59.881,2.014,-.12],
   ]){
     const pose=sceneStart(hash,view);
     deepEqual(pose,sceneStart(hash));

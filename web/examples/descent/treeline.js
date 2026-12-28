@@ -183,13 +183,16 @@ function planetStand(sun,origin,height){
     // mature tree survives there. Apply the local cover once per root,
     // not once to the whole clump and again to its individual stems.
     const draw=rand(),seedSite=draw<smooth(inv,.63,.94);
-    const {cover,leaf,pine,damp,vigor}=niche(p,local,terrain);
+    const {cover,leaf,pine,damp,rooting,stature,aridity,tropical}=niche(p,local,terrain);
     if(draw*local.trees>=cover)return seedSite;
     const direction=p.turn+p.sign*down;
     const shade=Math.max(0,inv*(sun.y+slope*(sun.x*Math.cos(direction)+sun.z*Math.sin(direction))));
-    const h=(7+10*rand())*(.44+.66*vigor)*smooth(altitude,2,11);
+    const h=(7+10*rand())*(.44+.66*rooting)*stature*smooth(altitude,2,11);
     const d=Math.hypot(x,z),y=height(x,z);
-    if(d<=4300&&y>0&&y<777)trees.push({x,y,z,h,d,shade,...habit(rand,damp,leaf,pine)});
+    if(d<=4300&&y>0&&y<777){
+      const tint=THREE.MathUtils.clamp(damp+.6*aridity-.7*tropical,0,1);
+      trees.push({x,y,z,h,d,shade,...habit(rand,tint,leaf,pine)});
+    }
     return seedSite;
   }
   // Persistent sparse canopy. Its density cannot depend on the flight

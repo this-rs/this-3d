@@ -668,6 +668,22 @@ outside the local terrain chart. To explore another region, choose a new
 landing from orbit. Continuous surface travel around the planet and
 persistent local simulation across site changes are outside this demo.
 
+## Regional climate and territories
+
+`planetClimateAt({lat,lon,altitude})` from `@this-rs/3d/explorer` returns
+an annual equilibrium. To compare latitudes use a common elevation.
+Thermal amplitude, moisture supply and potential evaporation limit the
+growing season. Local slope, water retention, exposure and stress refine
+the population without changing the seed when the camera moves. Annual
+rainfall is a model input. It does not total the showers in a replay.
+The day slider changes illumination without regrowing the vegetation.
+
+`?heure=11&jour=80#sterne` shows a bank above fishing shallows.
+`?heure=3.9&jour=80#tangara` shows a sheltered fork in a humid stand.
+Forage limits group size. A hunting ledge on open relief can instead
+support a solitary hawk. These are habitat proxies. The model omits prey
+dynamics, breeding cycles and migration.
+
 ## Weather and precipitation
 
 Use `?heure=12&jour=80&meteo=96360#sentier` for rain by the lake or
@@ -682,6 +698,16 @@ Cloud storage, fall speeds, wind shear, partial evaporation and melting
 are approximations. A shower may reach the ground after its parent cloud
 has moved on. Nine columns approximate extinction across the first
 3.2 km of a sightline, including reflected sky and distant tree crowns.
+Beyond that range the last sample decays over 1.6 km. Rising rays stop at
+cloud base. The water balance increases evaporation on the warm leg of a
+shower over dry terrain. The extinction coefficients for rain and snow
+add in optical depth. The solar beam crosses the same nine columns.
+The particle pass draws 12 overlapping distributions of 3,400 seeds in
+one depth-tested draw. A far sample represents multiple drops or flakes.
+Run `node check-fall-volume.mjs` to sweep an opaque wall through those
+distributions. GPU links `#mesure-pluie` and `#mesure-neige` freeze
+the source for 10 seconds while keeping the fall in motion.
+
 Rain wets exposed soil and drives local lake ripples. Snow adds to the
 active footprint patch. No global water budget or catch-up deposition
 is simulated while travelling. Run `node check-precipitation.mjs` from

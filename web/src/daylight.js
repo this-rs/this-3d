@@ -17,7 +17,10 @@ vec3 daySolar(float elevation){
   vec3 extinction=exp(-vec3(.085,.186,.344)*max(0.,air-2.75));
   return vec3(2.20,1.81,1.42)*extinction*smoothstep(-.012,.013,elevation);
 }
-#define dayBeam daySolar(sun.y)
+// Local extinction of the incident beam below a weather system.
+// The unobstructed sun still lights the cloud tops via daySolar().
+uniform float dayObscuration;
+#define dayBeam (daySolar(sun.y)*(1.-dayObscuration))
 vec3 dayFill(float elevation){
   float twilight=smoothstep(-.212,.055,elevation);
   float daylight=smoothstep(-.04,.36,elevation);

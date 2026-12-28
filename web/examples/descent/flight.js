@@ -14,7 +14,8 @@ import {createFootLoads} from './foot-loads.js';
 import {snowChart,flatSnow} from './biome.js';
 import {createHabitat} from './habitat.js';
 import {createCloudColumns} from './software-clouds.js';
-import {precipitationChart,rainImpacts} from './precipitation.js';
+import {plantWeather} from './plant-light.js';
+import {precipitationChart,rainImpacts,precipitationExtinction,inspectionSnowRate,beamObscuration} from './precipitation.js';
 import {createSnowfall} from './snowfall.js';
 import {createTread} from './tread.js';
 import {grid,radius,route,flightClearance,fov,eyeHeight,selectTerrain} from './site.js';
@@ -494,9 +495,12 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   await yieldFrame();
   const light=sunMask(sun,regional,prepared?.light);
   const front=precipitationChart(shared.columns,origin.basis);
-  const showers={value:front.showers},showerStrength={value:0},eyeClearance={value:0};
+  const inspectionChart=new Float32Array(9).fill(precipitationExtinction(0,inspectionSnowRate));
+  const showers={value:front.showers},showerBase={value:5300},showerStrength={value:0},eyeClearance={value:0};
+  const dayObscuration={value:0};
+  light.uniforms.dayObscuration=dayObscuration;
   const {lightMap,axis,dayCenter,dayExposure}=light.uniforms;
-  const treeLight={map:lightMap.value,axis:axis.value,dayCenter,dayExposure,showers,showerStrength,clearance:eyeClearance};
+  const treeLight={map:lightMap.value,axis:axis.value,dayCenter,dayExposure,dayObscuration,showers,showerBase,showerStrength,clearance:eyeClearance};
   await yieldFrame();
   const forest=createForest(rootHeight,sun,seed,origin,prepared?.forest,library,treeLight);
   // The regional seed is derived from the landing point in planetary
@@ -555,7 +559,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   const attitude=new THREE.Quaternion(),rotation=new THREE.Matrix4(),localAxes=new THREE.Matrix3();
   const air=atmosphere();
   const uniforms={
-    showers,showerStrength,rainFilm:{value:0},
+    showers,showerBase,showerStrength,rainFilm:{value:0},
     treadChart:{value:new THREE.Vector3()},
     ...depositChart(origin),...snowChart(origin),...tracks.uniforms,cloudPixelAngle:{value:0},...air.uniforms,
     cloudPass:{value:cloudPass.texture},cloudScale:{value:1},projectedClouds:{value:false},
@@ -607,6 +611,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   let submerged;
   scene.add(underside);
   scene.add(sky,grove.group,forest.mesh,treeline.mesh);
+  const lightPlants=plantWeather(scene);
   const planet=terrain(scene,uniforms,camera,data,tread,shared.stencil,tiles);
 
   const obstacles=[...grove.obstacles,...forest.obstacles];
@@ -977,7 +982,11 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     // metres use the walker's column, including with a third-person boom.
     const fall=y<cloudCeiling&&!aim?front.update(camera.position.x,camera.position.z,
       clearance<7?floor:y,weatherTime):null;
-    uniforms.showerStrength.value=fall?Math.max(...front.showers):0;
+    showers.value=manual?inspectionChart:front.showers;
+    showerBase.value=manual?floor+1700:(fall?.base??5300);
+    showerStrength.value=manual||fall?Math.max(...showers.value):0;
+    dayObscuration.value=showerStrength.value>0?beamObscuration(showers.value,showerBase.value-y,sun):0;
+    lightPlants(dayObscuration.value);
     const rate=fall?fall.rain+fall.snow:0;
     uniforms.rainFilm.value=fall?Math.min(1,fall.rain/9):0;
     const precipitation=manual?snowfall:rate;

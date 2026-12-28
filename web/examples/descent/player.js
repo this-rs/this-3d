@@ -51,6 +51,13 @@ function setWeatherRate(rate){
     wind.advance(now,weather.running);
   }
   weatherRate.value=String(rate);
+  if(wasRunning!==weather.running){
+    if(wasRunning)falling.advance(now,true);
+    falling.advance(now,weather.running);
+  }
+  // With two frames in flight the first RAF after a pause can still
+  // report the old flux. Expose only the time actually sent to WebGL.
+  precipitationLabel.toggleAttribute('data-frozen',!weather.running&&shownWeather===epoch+weather.at(now));
   schedule();
 }
 const crossing=$('#crossing'),cloth=$('#wet-cloth'),atlas=$('#atlas'),coords=$('#coords');
@@ -71,7 +78,7 @@ function destination(){
   if(hash==='#neige')return worldFrame(-49,-20.5);
   if(hash==='#aiguilles')return worldFrame(-63,-174);
   if(hash==='#epicea'||hash==='#ramure')return worldFrame(-48,-140);
-  if(hash==='#racines')return worldFrame(4,122);
+  if(hash==='#racines'||hash==='#tangara')return worldFrame(4,122);
   const match=atlasRoute.exec(hash);
   if(match){
     const lat=Number(match[2]),lon=Number(match[3]);
@@ -146,7 +153,7 @@ const flightAim={yaw:0,pitch:0},walkAim={yaw:0,pitch:0};
 const firstSteps=new Set(),keys=new Set(),pad={forward:0,right:0,run:false};
 const samples=[],intervals=[],result=$('#result');
 let lastStep,cadence,phase,driverName;
-const buildName='Nadir · Vol 28';
+const buildName='Nadir · Vol 29';
 let backendRetried=false;
 function finishWalk(){
   if(lastStep===undefined)return;
@@ -371,6 +378,7 @@ function draw(force=false,now=performance.now()){
     delete canvas.dataset.walkZ;
   }
   shownWeather=look.weatherTime;
+  if(!weather.running)precipitationLabel.toggleAttribute('data-frozen',shownWeather===epoch+weather.at(now));
   shown=progress;
   yaw=look.yaw;
   pitch=look.pitch;
@@ -2054,7 +2062,10 @@ async function initialise(){
   // Only direct links to named close-ups have a photographic preset.
   // Never move the sun when panning or choosing another landing site.
   const valley=valleyViews.get(measurement?.scene||location.hash);
-  if(valley){
+  if(measurement?.epoch!=null){
+    solarHour=measurement.hour;
+    solarDay=measurement.day;
+  }else if(valley){
     solarHour=option('heure',0,24,valley.hour);
     solarDay=option('jour',1,365,80);
   }else if(!origin.home&&!atlasRoute.test(location.hash)&&!skyParams.has('heure')){

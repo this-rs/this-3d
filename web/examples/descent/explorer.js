@@ -1,6 +1,18 @@
+import {planetClimate} from '../../src/planet-climate.js';
 import {checkCoordinates} from './planet-cell.js';
 export {panLanding} from '../../presentation/planet-navigation.js';
 export {planetCell} from './planet-cell.js';
+
+// Convert the public geographic convention to the same up-vector as
+// the terrain frame. Sampling this model needs neither a renderer nor a map.
+export function planetClimateAt({lat,lon,altitude=0,wet=.5,exposure=0,stress=0}){
+  checkCoordinates(lat,lon);
+  if(![altitude,wet,exposure,stress].every(Number.isFinite)||
+    wet<0||wet>1||Math.abs(exposure)>1||stress<0||stress>1)
+    throw new RangeError('Invalid climate sample');
+  const a=lat*Math.PI/180,b=lon*Math.PI/180,c=Math.cos(a);
+  return planetClimate(Math.sin(b)*c,Math.cos(b)*c,-Math.sin(a),altitude,wet,exposure,stress);
+}
 
 function destination({lat=0,lon=0,view='orbit',progress=.25}){
   checkCoordinates(lat,lon);

@@ -1,6 +1,7 @@
 // Near-field materials and plants for the CPU depth renderer. Placement
 // uses the two planetary charts of the WebGL scene, even after re-landing.
 import {noise,radius as R,trailDistance} from './site.js';
+import {niche,regionalClimate,stemTraits} from './ecology.js';
 import {highlight} from './software-light.js';
 import {worldFrame} from './world.js';
 import {createPlacement,randomStream,climate,grade} from './placement.js';
@@ -22,25 +23,36 @@ function rootSites(frame){
   const nearby=frame.basis[4]>0&&Math.hypot(frame.basis[3],frame.basis[5])*R<1200;
   // Choose roots on the planet independently of the observer's chart.
   // The moving search circle only decides which records to retain.
-  function visit(cx,cz,step,reach,salt,accept){
+  function visit(cx,cz,step,reach,salt,accept,woodland=false){
     const location=frame.location(cx,R-(cx*cx+cz*cz)/(4*R),cz);
     const search=createPlacement(worldFrame(location.lat,location.lon));
     search.visit(step,reach,salt,(sample,random,seed)=>{
       const p=placement.project(sample.u,sample.v,sample.sign);
       accept(p,random,seed);
-    });
+    },woodland);
   }
   function stand(x,z,treeRadius,rockRadius,plant){
+    const inlet=p=>p.sign>0&&Math.abs(p.u)<448&&p.v>-181&&p.v<361;
     visit(x,z,5.6,treeRadius,84188,(p,rand,seed)=>{
-      const local=p.sign>0&&Math.abs(p.u)<448&&p.v>-181&&p.v<361;
-      if(local&&Math.abs(p.u)<17+Math.abs(p.v)*.16)return;
-      const {y,trees,wet}=climate(p);
+      if(inlet(p))return;
+      const site=climate(p),{y,trees,wet}=site;
       if(y<1.4||rand()>=trees)return;
-      if(rand()<smooth((grade(p,y).slope-.49)/.65))return;
-      const h=(3.8+9*rand()**1.25)*(.86+.39*wet)*Math.min(1,.38+y/11)*(.59+.41*trees);
-      plant(p,y,h,seed,'pine');
-    });
+      const terrain=grade(p,y);
+      const habitat=niche(p,site,terrain);
+      if(rand()*trees>=habitat.cover)return;
+      const {h,family}=stemTraits(p,y,wet,trees,habitat,rand());
+      plant(p,y,h,seed,'pine',family);
+    },true);
     if(nearby){
+      // Keep the original clearing on its own planting grid, even when
+      // the search circle straddles the boundary with the global atlas.
+      visit(x,z,5.6,treeRadius,84188,(p,rand,seed)=>{
+        if(!inlet(p)||Math.abs(p.u)<17+Math.abs(p.v)*.16)return;
+        const {y,trees,wet}=climate(p);
+        if(y<1.4||rand()>=trees||rand()<smooth((grade(p,y).slope-.49)/.65))return;
+        const h=(3.8+9*rand()**1.25)*(.86+.39*wet)*Math.min(1,.38+y/11)*(.59+.41*trees);
+        plant(p,y,h,seed,'pine');
+      });
       for(const [u,v,h,seed] of pines){
         const p=placement.project(u,v);
         plant(p,frame.height(p.x,p.z),h,seed,'pine');
@@ -93,6 +105,10 @@ export function createSoftwareBiome(frame){
   const daylight=.2+.8*smooth((sy+.18)/.36);
   const polar=smooth(((.32*m[3]+.33*m[4]-m[5])/Math.hypot(.32,.33,1)-.63)/.26);
   const nearby=m[4]>0&&Math.hypot(m[3],m[5])*R<1200;
+  // The walking patch spans only a few hundred metres. Keep the two
+  // stationary waves out of the per-pixel loop.
+  const region=regionalClimate(m[3],m[4],m[5],frame.height(0,0),.5);
+  const {aridity,tropical,woodland}=region;
   let forest=[],meadow=[],fx=Infinity,fz=Infinity,mx=Infinity,mz=Infinity;
   // Metre coordinates on the same planet across adjacent tangent frames.
   const scale=2*R/(1+Math.abs(m[4])),east=m[3]*scale,south=m[5]*scale;
@@ -147,6 +163,10 @@ export function createSoftwareBiome(frame){
     let r=mix(87+38*bank-33*cracks,149+23*beach,soil);
     let g=mix(104+41*bank-12*cracks,123+31*beach,soil);
     let b=mix(48+15*bank-9*cracks,92+36*beach,soil);
+    const dry=aridity*(1-beach),jungle=tropical*(1-soil);
+    r=r*(1-.37*jungle)+dry*(67+12*bank);
+    g=g*(1-.08*jungle)+dry*8;
+    b=b*(1-.12*jungle)+dry*7;
     // Narrow fractures follow dipping seams. Filter them separately
     // from the larger terraces visible across the lake.
     const seam=span>.4&&span<80?noise(.017*u-.012*v+.6*fault,.024*height+.006*u+.49*mass):0;
@@ -165,7 +185,7 @@ export function createSoftwareBiome(frame){
       const lo=mix(shadeMap[k],shadeMap[k+1],a-i),hi=mix(shadeMap[k+size],shadeMap[k+size+1],a-i);
       occlusion-=mix(lo,hi,d-j)/255;
     }
-    const stands=smooth((span-.28)/3)*(1-snow)*(1-rock)*(1-beach)*clamp(.42-.46*bank-.24*mass);
+    const stands=woodland*(1+.44*tropical)*smooth((span-.28)/3)*(1-snow)*(1-rock)*(1-beach)*clamp(.42-.46*bank-.24*mass);
     const diffuse=mix(.46+.2*ny+.85*lambert,.39+.21*ny+.64*lambert,snow);
     const gain=(diffuse+speckle)*(1-.39*wet)*(1-.52*stands)*daylight;
     r=mix(r,216,snow);g=mix(g,226,snow);b=mix(b,240,snow);
@@ -208,9 +228,9 @@ export function createSoftwareBiome(frame){
       fx=32*Math.round(x/32);fz=32*Math.round(z/32);
       shadeMap.fill(0);
       forest=[];
-      function plant(point,y,h,seed,type){
+      function plant(point,y,h,seed,type,family=0){
         const {x,z}=point;
-        forest.push({x,y,z,h,seed,type});
+        forest.push({x,y,z,h,seed,type,family});
         if(type==='rock'){
           shadow(x,z,h*1.48,139);
           const length=h/Math.max(.32,sy);
@@ -236,7 +256,7 @@ export function createSoftwareBiome(frame){
         const path=p.sign>0&&Math.abs(p.v)<150?trailDistance(p.u,p.v):2;
         const cover=smooth((path+.15*rand()-.61)/.39)*smooth((y-.1)/.8)*(1-smooth((y-450)/530))*(1-polar);
         const patch=noise(p.u*.5+p.v*.14,p.v*.36-p.u*.31);
-        const h=(.12+.31*rand())*cover*clamp(.78+.46*patch);
+        const h=(.12+.31*rand())*cover*clamp(.78+.46*patch)*region.pasture;
         if(h>.03)meadow.push({x:p.x,y,z:p.z,h,seed,type:'grass'});
         else if(y<2||rand()<.22)meadow.push({x:p.x,y,z:p.z,h:.014+.058*rand()**2,seed,type:'rock'});
       });
@@ -246,7 +266,7 @@ export function createSoftwareBiome(frame){
   function scatter(x,z,radius,callback){
     prepare(x,z);
     for(const entries of [forest,meadow])for(const p of entries){
-      if((p.x-x)**2+(p.z-z)**2<=radius*radius)callback(p.x,p.z,p.y,p.h,p.type,p.seed);
+      if((p.x-x)**2+(p.z-z)**2<=radius*radius)callback(p.x,p.z,p.y,p.h,p.type,p.seed,p.family);
     }
   }
 
@@ -289,7 +309,7 @@ export function createSoftwareBiome(frame){
       const x0=root[0],y0=root[1];
       if(x0< -heightPx||x0>width+heightPx||y0< -heightPx||y0>height+heightPx)return;
       const sway=heightPx*(.085*Math.sin(1.7*time+.86*p.z+1.6*p.x)+.05*side);
-      const dry=rnd()<.18;
+      const dry=rnd()<.18+.78*aridity-.14*tropical;
       const light=(.56+.56*rnd())*daylight;
       const blades=Math.min(18,Math.ceil(3+heightPx*.55));
       for(let i=0;i<blades;i++){
@@ -338,7 +358,7 @@ export function createSoftwareBiome(frame){
       }
     }
 
-    function pine(p,rnd){
+    function crown(p,rnd){
       const size=focal*p.h/root[2],d=root[2];
       if(size<2||d<.15)return;
       const leanX=.043*(rnd()-.5),leanZ=.043*(rnd()-.5),hue=.82+.38*rnd();
@@ -358,21 +378,23 @@ export function createSoftwareBiome(frame){
             .68,105*c,83*c,59*c);
         }
       }
-      const bare=.15+.19*rnd(),tiers=Math.min(24,Math.max(5,Math.round(size*.29)));
+      const broad=p.family===1;
+      const bare=(broad?.38:p.family===2?.29:.15)+.19*rnd(),tiers=Math.min(24,Math.max(5,Math.round(size*.29)));
       const turn=tau*rnd(),spread=.16+.093*rnd();
       for(let j=0;j<tiers;j++){
         const f=bare+(1-bare)*(j+.3*rnd())/tiers;
-        const radius=p.h*spread*(1.07-f)**.72;
+        const crown=(f-bare)/(1-bare);
+        const radius=p.h*spread*(broad?Math.sqrt(4*crown*(1-crown)):(1.07-f)**.72);
         const ax=p.x+leanX*p.h*f,ay=p.y+p.h*f,az=p.z+leanZ*p.h*f;
         if(!project(ax,ay,az,tip))continue;
         const branches=size>62?6:3;
         for(let l=0;l<branches;l++){
           const a=turn+j*2.39996+(l+.47*rnd())*tau/branches;
           const vx=Math.cos(a),vz=Math.sin(a),reach=radius*(.54+.51*rnd());
-          const drop=reach*(.32-.46*f+.21*rnd());
+          const drop=reach*((broad?.06:.32)-.46*f+.21*rnd());
           if(!project(ax+reach*vx,ay-drop,az+reach*vz,twig))continue;
           const gain=hue*daylight*(.49+.54*rnd())*(.59+.69*clamp(.27+vx*sx+vz*sz)+.36*f);
-          const r=gain*67,g=gain*87,b=gain*48;
+          const r=gain*(broad?81-29*tropical:67),g=gain*(broad?110:87),b=gain*48;
           const x0=tip[0],y0=tip[1],z0=tip[2];
           const dx=twig[0]-x0,dy=twig[1]-y0,dz=twig[2]-z0;
           stroke(x0,y0,z0,twig[0],twig[1],twig[2],Math.min(3,size*.019),r,g,b);
@@ -400,7 +422,7 @@ export function createSoftwareBiome(frame){
     for(const entries of [forest,meadow])for(const p of entries){
       if(!project(p.x,p.y,p.z,root))continue;
       seed=p.seed;
-      if(p.type==='pine')pine(p,rand);
+      if(p.type==='pine')crown(p,rand);
       else if(p.type==='rock')stone(p,rand);
       else grass(p,rand);
     }

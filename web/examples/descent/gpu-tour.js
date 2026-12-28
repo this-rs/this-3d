@@ -13,6 +13,10 @@ for(const [id,title] of [
 ]){
   tours.set('#mesure-'+id,{scene:'#'+id,phases:[title],duration:10});
 }
+// Hold the cloud source fixed for a reproducible flux. Particles, lake
+// impacts and the walker still advance on the real surface clock.
+tours.set('#mesure-pluie',{scene:'#sentier',phases:['Pluie'],duration:10,hour:12,epoch:96360,day:80});
+tours.set('#mesure-neige',{scene:'#sol=-49,-20.5',phases:['Neige'],duration:10,hour:12.8,epoch:1500,day:355});
 export function tourRoute(hash){return tours.get(hash);}
 const number=new Intl.NumberFormat('fr-FR',{maximumFractionDigits:1});
 
@@ -26,7 +30,7 @@ export function gpuTour(view,route=standard){
       // pose. Keep animation live, weather frozen and the walker still.
       const time=Math.min(t,route.duration),angle=2*Math.PI*(time%5)/5,sweep=Math.sin(angle);
       const look={x,z,yaw:yaw+.14*sweep,pitch:pitch+.04*Math.sin(2*angle),
-        observer:'human',time,weatherTime:0};
+        observer:'human',time,weatherTime:route.epoch??0,fallTime:time};
       // Prepare both the hiker and the reflection before the first
       // measured draw. Zoom the camera without turning the hiker.
       if(third)Object.assign(look,{thirdPerson:true,heading,wetsuit,elapsed:time,

@@ -1,3 +1,4 @@
+import {planetClimate} from '../../src/planet-climate.js';
 import {radius} from './site.js';
 import {flatSnow,snowlineLift} from './biome.js';
 import {smooth} from '../../presentation/planet-rings.js';
@@ -38,13 +39,43 @@ export function precipitationAt(field,basis,x,z,altitude,seconds){
   const source=trace(base);
   const depth=source.base===null?0:Math.max(0,source.base-altitude);
   // A dry sub-cloud column can evaporate a weak shower (virga).
+  // The regional water balance supplies the background deficit.
+  // Local cloud moisture partially replenishes a dry boundary layer.
+  // Integrate evaporation over the warm leg of the trajectory only.
+  const dry=planetClimate(basis[3],basis[4],basis[5],altitude).aridity;
   const deficit=1-smooth(local.condensate/1500);
-  const rate=Math.max(0,fallout(source.condensate)-.00046*depth*deficit)
+  const lost=.00046*depth*deficit+.004*dry*Math.min(depth,melt)*(.25+.75*deficit);
+  const rate=Math.max(0,fallout(source.condensate)-lost)
     *smooth(depth/360);
   const [u,v,w]=local.wind;
   return {rain:rate*(1-ice),snow:rate*ice,base:source.base,
     east:.26*(u*basis[0]+v*basis[1]+w*basis[2]),
     south:.26*(u*basis[6]+v*basis[7]+w*basis[8])};
+}
+
+// Optical extinction per metre, rates in mm/h of liquid equivalent.
+// For an exponential drop spectrum N(D)=8000 exp(-4.1 R^-.21 D)
+// with D in mm, integrate twice the projected area (extinction
+// efficiency ~2). Porous, slow aggregates occult more area per unit
+// flux. The snow fit is a bulk approximation, not a flake habit model.
+export function precipitationExtinction(rain,snow){
+  return .000365*rain**.63+.0021*snow**.72;
+}
+
+// The manual deposition control accelerates the snowpack only.
+export const inspectionSnowRate=6;
+
+// Bilinear survey along the incoming solar ray. Integrate with
+// Simpson's rule (quadratic inside one quadrant). Allow for diffuse
+// forward scattering within the cone of the incident sun.
+export function beamObscuration(columns,height,sun){
+  if(height<=0||sun.y<=0)return 0;
+  const d=Math.min(3200,height/Math.max(.01,sun.y));
+  const ax=Math.abs(sun.x)*d/3200,az=Math.abs(sun.z)*d/3200;
+  const i=sun.x<0?-1:1,j=sun.z<0?-3:3;
+  const a=columns[4],b=columns[4+i],c=columns[4+j],e=columns[4+i+j];
+  const mean=a+.5*(ax*(b-a)+az*(c-a))+ax*az*(a-b-c+e)/3;
+  return .93*(1-Math.exp(-.56*d*mean));
 }
 
 // Sample atmospheric extinction in nine neighbouring columns, in the
@@ -59,7 +90,7 @@ export function precipitationChart(field,basis){
     const h=Math.max(0,y);
     for(let i=0;i<9;i++){
       const cell=precipitationAt(field,basis,x+(i%3-1)*3200,z+(Math.floor(i/3)-1)*3200,h,time);
-      showers[i]=Math.min(1,(cell.rain+1.4*cell.snow)/18);
+      showers[i]=precipitationExtinction(cell.rain,cell.snow);
       if(i===4)centre=cell;
     }
     return centre;

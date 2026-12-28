@@ -10,7 +10,7 @@ import {noise,radius,elevation} from './site.js';
 import {climate,createPlacement,grade} from './placement.js';
 import {instanceWrites} from './meadow.js';
 import {createAerialForest} from './aerial-forest.js';
-import {growingSeason,niche} from './ecology.js';
+import {growingSeason,niche,stemTraits,regionalClimate,grassEstablishment,treeEstablishment} from './ecology.js';
 
 function sequence(seed) {
   return ()=>(seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296;
@@ -43,12 +43,15 @@ export function siteHabitat(seed,origin) {
       +.23*noise((b-.39*a+.6*c)/31,(a+.39*b-.85*c)/31),0,1);
   }
   function trees(h,wet) {
-    return thaw*(1-smooth(h+213*(.5-wet),260,670))*(.16+.84*smooth(wet,.19,.68));
+    return treeEstablishment(h,wet,thaw,regionalClimate(x,y,z,h,wet));
   }
-  function grass(h) {
-    return thaw*(1-smooth(h,510,1080));
+  function climate(h,wet){
+    return regionalClimate(x,y,z,h,wet);
   }
-  return {seed,thaw,moisture,trees,grass,warmth:growingSeason(z,0)};
+  function grass(h,c=climate(h,.5)) {
+    return grassEstablishment(h,thaw,c);
+  }
+  return {seed,thaw,moisture,trees,grass,climate,warmth:growingSeason(z,0)};
 }
 
 function map(pixels,size,format=THREE.RedFormat) {
@@ -861,21 +864,16 @@ export function bakeForest(height,sun,origin) {
   const growth=sequence(717161);
   function plant(point,y,stand,growthRate,random,form,age,lake,habitat){
     const {x,z,turn,u,v}=point;
-    // The local chart supplies a separate family draw, never the moving
-    // tangent frame or the authored lake's interleaved planting stream.
-    const seed=Math.imul(Math.floor(u*17),73856093)^Math.imul(Math.floor(v*17),19349663);
-    const draw=((Math.imul(seed,1664525)+1013904223)>>>0)/4294967296;
-    const {leaf,pine,vigor}=habitat;
-    const family=draw<leaf?1:draw<leaf+pine?2:0;
-    const size=lake?1:(.81+.28*vigor)*(family===1?.93:family===2?1.06:1);
-    const h=(3.8+9*random()**1.25)*(.86+.39*stand)*Math.min(1,.38+y/11)*(.59+.41*growthRate)*size;
+    const {vigor,tropical,aridity}=habitat;
+    const {family,h}=stemTraits(point,y,stand,growthRate,habitat,random(),lake);
     const a=turn+random()*Math.PI;
     const gap=lake ? .5+.3*Math.cos(.26*u+.17*v)+.2*Math.sin(.11*u-.39*v):1-stand;
     const low=THREE.MathUtils.smoothstep(.57*gap+.43*age(),.43,.81);
     const width=Math.min(1.25,(.79+.46*form())*(1.-.19*low)*(family===1?1.14:family===2?1.03:.95));
     const gain=(.76+.33*random())*(1.-.14*low)*(.87+.25*vigor);
     const dx=.086*(form()-.5),dz=.084*(form()-.5);
-    const tint=.62*(stand-.5)+.78*(form()-.5);
+    const tint=THREE.MathUtils.clamp(.62*(stand-.5)+.78*(form()-.5)
+      +.32*aridity-.28*tropical,-.74,.74);
     if(!lake&&x*x+z*z>reach*reach){
       aerial.stamp(x,z,h,width,low,tint,family,vigor);
       return;

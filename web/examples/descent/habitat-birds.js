@@ -1,5 +1,7 @@
 import * as THREE from 'three';
-import {createPlacement,climate,chartHeight} from './placement.js';
+import {birdTracks} from './habitat-territory.js';
+import {nestPatch} from './habitat-nest.js';
+export {birdTracks};
 
 const tau=2*Math.PI;
 const pale=[.68,.64,.54],pearl=[.32,.37,.398],slate=[.041,.039,.037],ink=[.009,.008,.007];
@@ -18,7 +20,7 @@ function anatomy(){
   const sections=[
     [-.231,.012,.014,.017],[-.12,.011,.061,.061],[.021,0,.079,.087],
     [.105,.003,.065,.069],[.153,.024,.047,.044],[.197,.043,.049,.048],
-    [.226,.045,.033,.026],[.277,.037,.008,.009],[.287,.025,.002,.003]
+    [.226,.045,.033,.032],[.234,.043,.018,.016],[.29,.041,.009,.009],[.312,.032,.002,.003]
   ];
   for(const [i,[z,y,w,h]] of sections.entries())for(let j=0;j<10;j++){
     const a=tau*j/10,n=vertex(w*Math.cos(a),y+h*Math.sin(a),z,
@@ -27,8 +29,8 @@ function anatomy(){
     if(i)quad(n-10,next-10,next,n);
   }
   for(const side of [-1,1]){
-    const x=.049*side;
-    quad(vertex(x,.06,.198,ink),vertex(x,.054,.207,ink),vertex(x,.048,.198,ink),vertex(x,.054,.192,ink));
+    const x=.051*side;
+    quad(vertex(x,.064,.198,ink),vertex(x,.054,.211,ink),vertex(x,.044,.198,ink),vertex(x,.054,.186,ink));
     // Leading edge, raised camber line and the trailing edge. The elbow
     // sweeps forward at the wrist, then the narrow primaries sweep back.
     wing=1;
@@ -68,7 +70,11 @@ varying float visibility;
 vec2 bone(float span,float angle){return span*vec2(cos(angle),sin(angle));}
 void main(){
   vec3 p=position;
-  float x=abs(p.x),hawk=motion.w;
+  // The same mesh folds its primaries over the flanks while brooding.
+  bool sitting=motion.w>=3.;
+  float x=abs(p.x),species=mod(motion.w,3.);
+  float hawk=step(.5,species)*(1.-step(1.5,species));
+  bool tropical=species>1.5;
   if(feather.w>.5){
     // Sum three rigid wing segments from the shoulder to the primaries.
     vec2 wing=bone(clamp(x-.045,0.,.148),motion.x)+
@@ -76,63 +82,77 @@ void main(){
     p.x=sign(p.x)*(.045+wing.x);
     p.y+=wing.y;
     p.z+=hawk*(.34*p.z+.014-.084*smoothstep(.12,.58,x));
+    if(tropical){p.x*=.79;p.z*=1.17;}
+    if(sitting){
+      p.x=sign(position.x)*(.046+.043*sin(4.2*x));
+      p.y=.036+.47*p.z-.053*x;
+      p.z=.082-.42*x+.25*position.z;
+    }
   }
   if(p.z<-.24)p.x*=1.+.44*hawk;
   pigment=mix(feather.rgb,feather.rgb*vec3(.39,.241,.124),hawk);
+  if(tropical){
+    // Blue coverts, dark primaries, orange breast and scarlet hood.
+    if(feather.w>.5)pigment=x>.5?vec3(.012,.036,.091):vec3(.014,.232,.435);
+    else if(p.z<-.12){p.z*=1.31;pigment=vec3(.012,.094,.205);}
+    else if(p.z<.23&&feather.r>.02){
+      pigment=p.z>.11?vec3(.71,.032,.006):
+        (p.y>.01?vec3(.015,.245,.31):vec3(.98,.34,.012));
+    }
+  }
+  if(species<.5&&feather.w<.5){
+    if(position.z>.14&&position.z<.23&&p.y>.056)pigment=vec3(.008,.009,.015);
+    if(position.z>.23)pigment=vec3(.94,.106,.007);
+    if(position.z<-.24)p.z-=.61*abs(p.x);
+  }
+  if(sitting&&feather.w<.5&&position.z>.105){
+    float neck=smoothstep(.105,.18,p.z);
+    p.y+=neck*(.089+.26*(p.y-.04));
+    p.x*=1.+.26*neck;
+    p.z-=.043*neck;
+    vec2 head=p.xz-vec2(0.,.105);
+    float turn=motion.x*smoothstep(.105,.157,position.z);
+    p.xz=vec2(0.,.105)+mat2(cos(turn),sin(turn),-sin(turn),cos(turn))*head;
+    p.y+=motion.y*(position.z-.105);
+  }
   site=(instanceMatrix*vec4(p,1.)).xyz;
-  visibility=1.-smoothstep(102.,164.,length(cameraPosition-site));
+  if(sitting)pigment*=.5+.5*smoothstep(-.05,.08,p.y);
+  float distanceToEye=length(cameraPosition-site);
+  visibility=1.-(sitting?smoothstep(13.,21.,distanceToEye):smoothstep(102.,164.,distanceToEye));
   gl_Position=projectionMatrix*viewMatrix*vec4(site,1.);
 }`;
-
-// Colder uplands carry broad-winged raptors. Shorebirds range lower over
-// water. Bound the circuit against relief before rendering its first pose.
-export function birdTracks(origin,search){
-  const tracks=[],map=createPlacement(origin);
-  search.visit(66,246,66943,(point,rand,seed)=>{
-    const {y,wet,trees}=climate(point),hawk=y>4.5||y>.5&&wet<.39;
-    if(y>2900||rand()>(hawk?.34:.69))return;
-    const {u,v,k,sign}=point;
-    const centre=map.project(u,v,sign);
-    const span=22+rand()*19,depth=span*(.61+.28*rand());
-    let summit=0;
-    for(let j=0;j<20;j++){
-      const a=j*tau/20;
-      summit=Math.max(summit,chartHeight(u+1.12*span*Math.cos(a)/k,v+1.14*depth*Math.sin(a)/k,sign));
-    }
-    const altitude=summit+(hawk?10:4.7)+rand()*4+(summit>1?10*trees:0);
-    tracks.push({seed,centre,span,depth,altitude,hawk,phase:rand()*tau,
-      scale:(hawk?1.08:.95)*(.91+.17*rand()),rate:(rand()<.5?-1:1)*(9+4*rand())/span});
-  });
-  return tracks;
-}
 
 // Analytic velocity and curvature give direction, pitch and bank. A
 // brief train of strokes blends into gliding. The wrist follows the
 // shoulder with a phase lag on the recovery stroke.
 export function birdPose(track,time){
-  const {centre,span,depth,altitude,hawk,phase,rate}=track;
+  const {centre,span,depth,altitude,hawk,phase,rate,strokePhase,sign}=track;
+  const tropical=track.species==='tanager';
   const a=phase+rate*time,c=Math.cos(a),s=Math.sin(a);
   // The centre drifts on a slower current. The bird doesn't retrace
   // an identical ellipse each time it circles the updraft.
-  const drift=.437*rate,b=drift*time+2.42*phase,h=Math.cos(b),k=Math.sin(b);
-  const u=(c+.11*h)*span,v=(s+.14*k)*depth;
-  const du=(-s*rate-.11*k*drift)*span,dv=(c*rate+.14*h*drift)*depth;
-  const ddu=(-c*rate*rate-.11*h*drift*drift)*span,ddv=(-s*rate*rate-.14*k*drift*drift)*depth;
+  const drift=.437*rate,b=drift*time+track.driftPhase,h=Math.cos(b),k=Math.sin(b);
+  const u=(c+.11*h)*span,v=(s+.14*k)*depth*sign;
+  const du=(-s*rate-.11*k*drift)*span,dv=(c*rate+.14*h*drift)*depth*sign;
+  const ddu=(-c*rate*rate-.11*h*drift*drift)*span,ddv=(-s*rate*rate-.14*k*drift*drift)*depth*sign;
   const x=Math.cos(centre.turn),z=Math.sin(centre.turn);
   const speed=Math.hypot(du,dv),lift=.61*time+phase;
-  const stroke=phase+time*(hawk?18.2:22.3)/track.scale;
-  const beat=THREE.MathUtils.smoothstep(Math.sin(.93*time+2*phase),hawk?.41:.04,.89);
+  // Descend on the water-facing leg and regain height towards the bank.
+  const approach=a-track.shoreAngle,dip=track.species==='tern'?1.5:0;
+  const rise=dip*Math.cos(approach),vertical=1.0065*Math.cos(lift)-dip*rate*Math.sin(approach);
+  const stroke=strokePhase+time*(hawk?18.2:22.3)/track.scale;
+  const beat=THREE.MathUtils.smoothstep(Math.sin(.93*time+2*strokePhase),hawk?.41:tropical?-.37:.04,.89);
   const shoulder=.057+.43*beat*Math.sin(stroke);
   return {
-    x:centre.x+x*u-z*v,z:centre.z+z*u+x*v,y:altitude+1.65*Math.sin(lift)-.049*beat*Math.sin(stroke),
-    yaw:Math.atan2(du,dv)-centre.turn,pitch:-Math.atan2(1.0065*Math.cos(lift),speed),
+    x:centre.x+x*u-z*v,z:centre.z+z*u+x*v,y:altitude+rise+1.65*Math.sin(lift)-.049*beat*Math.sin(stroke),
+    yaw:Math.atan2(du,dv)-centre.turn,pitch:-Math.atan2(vertical,speed),
     bank:Math.atan2(du*ddv-dv*ddu,9.81*speed),
     shoulder,arm:.038+.52*beat*Math.sin(stroke-.41),wrist:-.036+.69*beat*Math.sin(stroke-.96)
   };
 }
 
-export function createBirds({origin,uniforms,fragmentShader,searchFrame}){
-  const geometry=anatomy(),capacity=64;
+export function createBirds({origin,groundAt,uniforms,fragmentShader,searchFrame}){
+  const geometry=anatomy(),capacity=128;
   const motion=new THREE.InstancedBufferAttribute(new Float32Array(4*capacity),4);
   geometry.setAttribute('motion',motion.setUsage(THREE.DynamicDrawUsage));
   const material=new THREE.ShaderMaterial({vertexShader,fragmentShader,uniforms,defines:{AIRBORNE:1},
@@ -140,6 +160,7 @@ export function createBirds({origin,uniforms,fragmentShader,searchFrame}){
   const mesh=new THREE.InstancedMesh(geometry,material,capacity),body=new THREE.Object3D();
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   mesh.frustumCulled=false;
+  const nests=new Map();
   let tracks,east=Infinity,south=Infinity;
   function update(camera,time=uniforms.seconds.value){
     const {x,z}=camera.position;
@@ -147,8 +168,29 @@ export function createBirds({origin,uniforms,fragmentShader,searchFrame}){
       tracks=birdTracks(origin,searchFrame(origin,x,z));
       east=x;south=z;
     }
+    for(const [seed,{centre}] of nests){
+      if(Math.hypot(x-centre.x,z-centre.z)>=26)nests.delete(seed);
+    }
     let count=0;
     for(const track of tracks){
+      const species=track.hawk?1:track.species==='tern'?0:2;
+      if(track.rank===0){
+        const {centre,seed}=track.roost;
+        if(Math.hypot(x-centre.x,z-centre.z)<26){
+          if(!nests.has(seed))nests.set(seed,nestPatch(track.roost,groundAt));
+          const {guard}=nests.get(seed);
+          if(guard){
+            const t=time+track.phase;
+            body.position.set(centre.x,guard.y,centre.z);
+            body.rotation.set(0,guard.yaw,0);
+            body.scale.setScalar(guard.scale);
+            body.updateMatrix();
+            mesh.setMatrixAt(count,body.matrix);
+            motion.setXYZW(count,.83*Math.sin(1.41*t+.45*Math.sin(4*t)),.1*Math.sin(t*5),0,3+species);
+            if(++count===capacity)break;
+          }
+        }
+      }
       const pose=birdPose(track,time);
       body.position.set(pose.x,pose.y,pose.z);
       if(body.position.distanceToSquared(camera.position)>166**2)continue;
@@ -156,12 +198,12 @@ export function createBirds({origin,uniforms,fragmentShader,searchFrame}){
       body.scale.setScalar(track.scale);
       body.updateMatrix();
       mesh.setMatrixAt(count,body.matrix);
-      motion.setXYZW(count,pose.shoulder,pose.arm,pose.wrist,+track.hawk);
+      motion.setXYZW(count,pose.shoulder,pose.arm,pose.wrist,species);
       if(++count===capacity)break;
     }
     mesh.visible=count>0;
     mesh.count=count;
     mesh.instanceMatrix.needsUpdate=motion.needsUpdate=true;
   }
-  return {mesh,update};
+  return {mesh,update,nests};
 }

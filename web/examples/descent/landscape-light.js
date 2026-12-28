@@ -7,13 +7,17 @@ import {daylightFieldGLSL} from '../../src/daylight.js';
 // which separates foothills without putting a veil over high ridges.
 export const landscapeAirGLSL=/* glsl */`
 uniform mat3 showers;
-uniform float showerStrength;
+uniform float showerStrength,showerBase;
 // Local extinction integrated from the observer to the first 3.2 km
 // of the ray. The quadratic uses the same columns for land, mirror
 // and sky, including grazing angles. A clear column costs no lookups.
 float showerPath(vec3 ray,float distanceLimit){
   if(showerStrength<=0.)return 0.;
-  float d=min(3200.,distanceLimit);
+  // Stop at cloud base on a rising line of sight. Beyond the survey
+  // continue the last density with a 1.6 km decorrelation length.
+  float top=max(0.,showerBase-abs(cameraPosition.y));
+  float reach=ray.y>0.?min(distanceLimit,top/ray.y):distanceLimit;
+  float d=min(3200.,reach);
   vec2 q=ray.xz*(d/3200.);
   vec3 east=vec3(max(-q.x,0.),1.-abs(q.x),max(q.x,0.));
   vec3 south=vec3(max(-q.y,0.),1.-abs(q.y),max(q.y,0.));
@@ -21,7 +25,8 @@ float showerPath(vec3 ray,float distanceLimit){
   float a=showers[1][1];
   float b=dot(east,showers*south);
   float integral=(a+b+dot(east+mid,showers*(south+mid)))/6.;
-  return 1.-exp(-.00057*d*integral);
+  float tail=1600.*(1.-exp((d-reach)/1600.));
+  return 1.-exp(-d*integral-b*tail);
 }
 vec2 landscapeColumns(float metres,float start,float end){
   const vec2 invHeight=vec2(1./3400.,1./1100.);
@@ -42,6 +47,13 @@ float landscapePath(float metres,float start,float end){
 // column is already integrated, including the light scattered towards us.
 export const landscapeTransportGLSL=/* glsl */`
 uniform float clearance;
+vec3 showerLight(vec3 ray,vec3 horizon){
+  // Scattered skylight and a broad forward lobe in the solar direction.
+  float up=.5+.5*ray.y;
+  float mu=max(0.,dot(ray,sun));
+  return horizon*(.32+.25*up)+dayFill(sun.y)*(.105+.12*up)
+    +dayBeam*(.085*mu*mu*mu*mu);
+}
 void landscapeTransport(vec3 ray,float d,out vec3 transmittance,out vec3 scatter){
   float path=landscapePath(d,cameraPosition.y,cameraPosition.y+ray.y*d);
   vec3 haze=dayHorizon(ray);
@@ -76,7 +88,7 @@ void landscapeTransport(vec3 ray,float d,out vec3 transmittance,out vec3 scatter
   vec3 air=dayTransmission(path);
   float rain=showerPath(ray,d);
   transmittance=air*(1.-rain);
-  scatter=mix(mix(haze,beam,air),.65*haze,rain);
+  scatter=mix(mix(haze,beam,air),showerLight(ray,haze),rain);
 }
 `;
 
@@ -85,9 +97,9 @@ void landscapeTransport(vec3 ray,float d,out vec3 transmittance,out vec3 scatter
 export function treeAirUniforms(sun,light={}){
   return {
     sun:{value:sun},lightMap:{value:light.map??null},axis:{value:light.axis??new Vector2()},
-    dayCenter:light.dayCenter??{value:new Vector2()},dayExposure:light.dayExposure??{value:1},
+    dayObscuration:light.dayObscuration??{value:0},dayCenter:light.dayCenter??{value:new Vector2()},dayExposure:light.dayExposure??{value:1},
     clearance:light.clearance??{value:0},showers:light.showers??{value:new Float32Array(9)},
-    showerStrength:light.showerStrength??{value:0},
+    showerBase:light.showerBase??{value:5300},showerStrength:light.showerStrength??{value:0},
   };
 }
 

@@ -82,7 +82,7 @@ void main() {
   vec3 c=vec3(0.);
   if(clearance<130000.){
     c=clouds.rgb+clouds.a*daySky(ray);
-    c=mix(c,.65*dayHorizon(ray),showerPath(ray,3200.));
+    c=mix(c,showerLight(ray,dayHorizon(ray)),showerPath(ray,16000.));
     if(h>=0.)c=dayDisplay(c);
   }
   if(clearance>7000.) {
@@ -230,7 +230,10 @@ vec3 verge(vec2 p,vec3 n,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   float stems=material.b-.5;
   float waterline=smoothstep(.22,2.1,h+.39*noise.x+.23*grit);
   float seam=smoothstep(.11,.68,path+.47*grit+.29*(dust.a-.5));
-  float sprouts=waterline*(1.-seam);
+  vec3 groundUp=planetBasis*normalize(site+vec3(0.,R,0.));
+  Habitat understory=forestHabitat(groundUp,planetBasis*face,h,patchiness.g);
+  float vegetated=waterline*(1.-seam);
+  float sprouts=vegetated*understory.pasture;
   float tint=sat(.495+.495*noise.x-.692*noise.y);
   vec3 clay=mix(vec3(.322,.27,.207),vec3(.566,.481,.376),tint);
   clay=mix(clay,vec3(.375,.372,.356),max(0.,gravel)*1.7);
@@ -248,7 +251,9 @@ vec3 verge(vec2 p,vec3 n,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   float distanceFade=smoothstep(17.,62.,groundDistance);
   vec4 bed=grainSample(mat2(.28,.96,-.96,.28)*(p-.83*bend.yx+.14*noise)/20.3);
   float bank=(1.-waterline)*(.4+.6*aggregate);
-  float debris=mix(.13+.28*aggregate,.87,bank);
+  // Dry pockets expose the bed of coarse grains between windblown fines.
+  float gravelBed=understory.aridity*vegetated*smoothstep(.22,.75,bed.g+.28*noise.x);
+  float debris=mix(.13+.28*aggregate,.87,max(bank,gravelBed));
   float shingle=smoothstep(.52,.89,bed.g)*debris;
   clay=mix(clay,vec3(.39,.375,.345),shingle);
   clay*=1.+debris*(.85*(bed.r-.5)+.39*(bed.a-.5));
@@ -273,15 +278,17 @@ vec3 verge(vec2 p,vec3 n,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   if(groundDistance<67.)scan=groundScan(p,footprint,true,sprouts<1.,stones);
   float exposed=(1.-smoothstep(27.,67.,groundDistance))*(.4+.54*aggregate);
   clay=mix(clay,scan*vec3(.92,.97,1.04)*(.91+.24*noise.y+.17*grit),exposed);
-  vec3 groundUp=planetBasis*normalize(site+vec3(0.,R,0.));
-  Habitat understory=forestHabitat(groundUp,planetBasis*face,h,patchiness.g);
   // Follow the same dry clearings, mossy slopes and broadleaf pockets
   // as the canopy. Keep the mineral trail and the wash zone intact.
   float moss=smoothstep(.21,.59,understory.damp);
   vec3 mulch=mix(vec3(1.22,.93,.74),vec3(.72,.93,.82),moss);
   mulch+=understory.vigor*vec3(.16,.04,-.04)*understory.leaf;
   litter*=mix(vec3(1.),mulch,smoothstep(1.4,6.,h));
+  // Drought exposes the fine gravel between tufts. Preserve the mineral
+  // scan there and carry the regional soil tint up to the nearest blades.
   vec3 soil=mix(clay,litter,sprouts);
+  soil=mix(soil,soilPigment(soil,understory),vegetated);
+  soil=mix(soil,clay*(.75+.48*grit),.53*gravelBed);
   // The mineral alpha channel carries height, independent of tint.
   // Differentiate the filtered height in the tangent plane. Subpixel
   // stones naturally lose their specular sparkle under minification.

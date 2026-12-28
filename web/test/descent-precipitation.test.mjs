@@ -3,7 +3,7 @@ import {ok,equal,deepEqual} from 'node:assert/strict';
 import {worldFrame} from '../examples/descent/world.js';
 import {weatherField,cloudDetail} from '../examples/descent/weather.js';
 import {createCloudColumns} from '../examples/descent/software-clouds.js';
-import {fallout,precipitationAt,precipitationChart,rainImpacts} from '../examples/descent/precipitation.js';
+import {beamObscuration,precipitationExtinction,fallout,precipitationAt,precipitationChart,rainImpacts} from '../examples/descent/precipitation.js';
 
 const {basis}=worldFrame();
 const dense={condensate:2800,base:5300,wind:[12,0,0]};
@@ -65,4 +65,33 @@ test('rain strikes use a time grid, respect the bank and conserve the impulse bu
   ok(whole.reduce((s,[,,i])=>s+i,0)<5*1.44*8*.5/3600);
   deepEqual(run([.5],0),[]);
   deepEqual(run([1],12),[]);
+});
+
+test('liquid and porous ice have separate additive optical depths without a storm ceiling',()=>{
+  const beta=precipitationExtinction;
+  equal(beta(0,0),0);
+  ok(beta(28,0)>beta(18,0));
+  ok(beta(0,12)>beta(12,0)*4);
+  const through=(r,s,d)=>Math.exp(-beta(r,s)*d);
+  ok(Math.abs(through(9,8,50)-through(9,0,50)*through(0,8,50))<1e-12);
+  ok(through(10,0,3)>.99&&through(10,0,3000)<.02);
+});
+
+test('direct light traverses only the wet portion of the path to the sun',()=>{
+  const columns=new Float32Array(9);
+  const east={x:.8,y:.6,z:0};
+  equal(beamObscuration(columns,2500,east),0);
+  columns[5]=.002;
+  equal(beamObscuration(columns,0,east),0);
+  equal(beamObscuration(columns,2500,{...east,x:-.8}),0);
+  const haze=beamObscuration(columns,2500,east);
+  ok(haze>.5&&haze<1);
+  ok(beamObscuration(columns,250,east)<haze);
+});
+
+test('warm dry regions evaporate more of the same descending shower',()=>{
+  const flux=(lat,lon,height)=>precipitationAt({column:()=>dense},worldFrame(lat,lon).basis,0,0,height,5000);
+  const equator=flux(4,60,30),dry=flux(23,106.5,30);
+  ok(equator.rain>dry.rain&&dry.rain>0);
+  equal(flux(4,60,3400).snow,flux(23,106.5,3400).snow);
 });

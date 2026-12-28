@@ -31,6 +31,8 @@ const scenes={
   '#horizon':{z:-61,yaw:-.81,pitch:.104,wetsuit:true},
   '#flore':{x:3.1,z:-4.9,pitch:-.68},
   '#racines':{x:4.16,z:5.86,pitch:-.51},
+  '#sterne':{x:8.502,z:-37.835,yaw:1.661,pitch:-.895},
+  '#tangara':{x:-.374,z:-59.881,yaw:2.014,pitch:-.12},
   '#oiseaux':{yaw:-.425,pitch:.615,time:22.125},
   '#foret':{x:-121,z:83,pitch:-.14},
   '#ile':{x:-264,z:-136,pitch:-.3},
