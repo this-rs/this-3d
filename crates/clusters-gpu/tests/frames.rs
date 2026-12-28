@@ -4629,8 +4629,9 @@ fn nothing_is_left_out_of_what_bends_that_is_seen() {
     drop(stage);
     let packed = this_3d_clusters::Packed { words: bent.words };
     let clusters = &packed.words[packed.parts().clusters];
-    assert!(!clusters.is_empty());
-    assert!(clusters.chunks_exact(this_3d_clusters::CLUSTER).all(|row| {
+    let (rows, rest) = clusters.as_chunks::<{ this_3d_clusters::CLUSTER }>();
+    assert!(!rows.is_empty() && rest.is_empty());
+    assert!(rows.iter().all(|row| {
         let how = row[12];
         (how & (1 << 31)) != 0 && ((how >> 7) & 127) + 1 > 1
     }));
