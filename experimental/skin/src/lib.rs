@@ -340,8 +340,13 @@ impl Peau {
     ///
     /// La raideur d'un lien vient des deux triangles qu'il borde (les cotangentes des angles qui lui font face) :
     /// c'est ce qui rend la nappe aussi raide dans tous les sens qu'une peau continue de même épaisseur.
-    /// `fil_raide` et `fil_tenue` renforcent les liens selon qu'ils suivent z.
-    pub fn nappe_libre(r: &Regles, epais: &dyn Fn(f64, f64) -> f64) -> Peau {
+    /// `fil(x, z)` rend la direction du fil à cet endroit (un vecteur de longueur 1) : `fil_raide` et `fil_tenue`
+    /// renforcent les liens selon qu'ils le suivent. Le fil n'est pas droit dans un vrai tronc : il contourne les nœuds.
+    pub fn nappe_libre(
+        r: &Regles,
+        epais: &dyn Fn(f64, f64) -> f64,
+        fil: &dyn Fn(f64, f64) -> [f64; 2],
+    ) -> Peau {
         use spade::{DelaunayTriangulation, Point2, Triangulation};
         let (c, n) = (r.colonnes, r.rangs);
         let large = r.pas * 3f64.sqrt() / 2.;
@@ -416,7 +421,8 @@ impl Peau {
                 pb[1] - pa[1],
             );
             let repos = (dx * dx + dz * dz).sqrt();
-            let le_long = dz * dz / (repos * repos);
+            let sens = fil(pa[0] + 0.5 * dx, pa[1] + 0.5 * dz);
+            let le_long = (dx * sens[0] + dz * sens[1]).powi(2) / (repos * repos);
             let t = 0.5 * (epais(pa[0], pa[1]) + epais(pb[0], pb[1]));
             liens.push(Lien {
                 a,
@@ -689,6 +695,49 @@ impl Peau {
         false
     }
 
+    /// Une peau neuve naît à profondeur constante sous tout ce qui est à l'air, donc autour de chaque fente. Vue
+    /// de face, sa limite est la ligne des points à `sauts` liens d'une fente : une courbe arrondie qui en fait le
+    /// tour. Cette limite est une couche de liège, qui se déchire facilement : les liens qui la traversent ne
+    /// gardent que `part` de leur tenue. Rend combien de liens ont été affaiblis.
+    pub fn naitre_sous_les_fentes(&mut self, sauts: u32, part: f64) -> usize {
+        let n = self.x.len();
+        let mut loin = vec![u32::MAX; n];
+        let mut front: Vec<u32> = Vec::new();
+        for l in &self.liens {
+            if !l.entier {
+                for i in [l.a, l.b] {
+                    if loin[i as usize] != 0 {
+                        loin[i as usize] = 0;
+                        front.push(i);
+                    }
+                }
+            }
+        }
+        let mut suivant: Vec<u32> = Vec::new();
+        for pas in 1..=sauts + 1 {
+            suivant.clear();
+            for &i in &front {
+                for v in self.debut[i as usize]..self.debut[i as usize + 1] {
+                    let j = self.voisins[v as usize];
+                    if loin[j as usize] == u32::MAX {
+                        loin[j as usize] = pas;
+                        suivant.push(j);
+                    }
+                }
+            }
+            std::mem::swap(&mut front, &mut suivant);
+        }
+        let mut combien = 0;
+        for l in self.liens.iter_mut().filter(|l| l.entier) {
+            let (a, b) = (loin[l.a as usize], loin[l.b as usize]);
+            if a.min(b) == sauts && a.max(b) > sauts {
+                l.casse *= part;
+                combien += 1;
+            }
+        }
+        combien
+    }
+
     /// Casse les liens tirés au-delà de leur tenue, le plus surchargé d'abord, et jamais deux dans le même
     /// voisinage : les autres attendent que l'équilibre dise s'ils tiennent encore. Rend combien.
     pub fn casser(&mut self) -> usize {
@@ -926,7 +975,7 @@ mod essais {
             graine: 3,
         };
         let mut reguliere = Peau::nappe(&regles, &|_, _| 0., &|_, _| 0.012);
-        let mut libre = Peau::nappe_libre(&regles, &|_, _| 0.012);
+        let mut libre = Peau::nappe_libre(&regles, &|_, _| 0.012, &|_, _| [0., 1.]);
         for peau in [&mut reguliere, &mut libre] {
             peau.grossir([1.12, 1.12], 60, 2e-6);
         }
@@ -961,7 +1010,7 @@ mod essais {
             entaille: 2.5,
             graine: 9,
         };
-        let mut peau = Peau::nappe_libre(&regles, &|_, _| 0.008);
+        let mut peau = Peau::nappe_libre(&regles, &|_, _| 0.008, &|_, _| [0., 1.]);
         // La fente ancienne : tout lien qui traverse la droite z = milieu est cassé d'avance.
         let milieu = 0.5 * 130. * 0.003;
         for l in 0..peau.liens.len() {

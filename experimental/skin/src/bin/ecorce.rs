@@ -70,10 +70,32 @@ fn main() {
     let tour = regles.colonnes as f64 * pas * 3f64.sqrt() / 2.;
     let onde = Onde::nouvelle(regles.graine + 1, tour, haut, lire("MAILLE", 0.12));
     let ondule = lire("ONDULE", 0.02);
+    // Les nœuds : là où une branche sortait. Le fil les contourne comme un courant contourne un pieu
+    // (l'écoulement autour d'un cercle), et les fentes, qui suivent le fil, se courbent avec lui.
+    let mut semis = Alea(regles.graine + 77);
+    let rayon_noeud = lire("RAYON_NOEUD", 0.04);
+    let noeuds: Vec<[f64; 2]> = (0..lire("NOEUDS", 0.) as usize)
+        .map(|_| [semis.suivant() * tour, semis.suivant() * haut])
+        .collect();
+    let fil = |x: f64, z: f64| -> [f64; 2] {
+        let (mut vx, mut vz) = (0f64, 1f64);
+        for n in &noeuds {
+            let mut dx = x - n[0];
+            dx -= (dx / tour).round() * tour;
+            let dz = z - n[1];
+            let r2 = (dx * dx + dz * dz).max(rayon_noeud * rayon_noeud);
+            // 1/ζ² pour ζ = dz + i·dx : la vitesse autour du cercle est 1 − R²/ζ².
+            let (re, im) = ((dz * dz - dx * dx) / (r2 * r2), -2. * dz * dx / (r2 * r2));
+            vz -= rayon_noeud * rayon_noeud * re;
+            vx += rayon_noeud * rayon_noeud * im;
+        }
+        let v = (vx * vx + vz * vz).sqrt().max(1e-9);
+        [vx / v, vz / v]
+    };
     let mut peau = if std::env::var("TRAME").as_deref() == Ok("reguliere") {
         Peau::nappe(&regles, &|x, z| ondule * onde.en(x, z), &|_, _| epaisseur)
     } else {
-        Peau::nappe_libre(&regles, &|_, _| epaisseur)
+        Peau::nappe_libre(&regles, &|_, _| epaisseur, &fil)
     };
     peau.lache = lire("LACHE", f64::INFINITY);
     let croit = lire("CROIT", 0.30);
@@ -94,6 +116,12 @@ fn main() {
             (lire("PAS_PAR_ETAPE", 50.)) as usize,
             lire("FIN", 2e-6),
         );
+        // Entre deux étapes de croissance, une peau neuve naît sous les fentes déjà ouvertes.
+        let coques = lire("COQUES", 0.) as u32;
+        if coques > 0 && e < etapes {
+            let affaiblis = peau.naitre_sous_les_fentes(coques, lire("LIEGE", 0.35));
+            println!("    peau neuve à {coques} liens des fentes : {affaiblis} liens affaiblis");
+        }
         // Une feuille mince ne tient que là où sa colle tient : ce qui n'est plus collé s'effrite et tombe.
         let tombes: Vec<bool> = if peau.lache.is_finite() {
             peau.colle.iter().map(|c| !c).collect()
