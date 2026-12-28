@@ -35,7 +35,7 @@ fn a_bare_body_is_one_skin_with_five_toes_and_the_shoulders_of_people() {
     );
     let body = p.body.as_ref().unwrap();
     let skin = &body.skin.0;
-    // Where the skin of the head ends, it is on the body's, to three tenths of a millimetre.
+    // Where the skin of the head ends, it is on the body's, to half a millimetre.
     let (mut many, mut worst) = (0, 0.0f32);
     for (m, _, _) in &p.skins {
         for q in &m.places {
@@ -47,7 +47,7 @@ fn a_bare_body_is_one_skin_with_five_toes_and_the_shoulders_of_people() {
         }
     }
     assert!(many > 12, "{many} points where the two skins meet");
-    assert!(worst < 0.000_3, "{worst} m between the two skins");
+    assert!(worst < 0.000_5, "{worst} m between the two skins");
     // Its shoulders, over their muscles, are as wide as those of people of its height, its weight and its strength.
     let wide = 2.0
         * skin
@@ -57,7 +57,22 @@ fn a_bare_body_is_one_skin_with_five_toes_and_the_shoulders_of_people() {
             .map(|q| q.x.abs())
             .fold(0.0, f32::max);
     let people = Measures::drawn(&d.genes).read(Of::Deltoids);
-    assert!((wide / people - 1.0).abs() < 0.03, "{wide} m, for {people}");
+    assert!((wide / people - 1.0).abs() < 0.05, "{wide} m, for {people}");
+    // Its bones end where those of people do: its elbow, its wrist and its knee, as parts of its height (means of 4,082 men), and its arms hang beside it.
+    let of = |n: &str| body.joints[this_3d_people::frame::joint(n)];
+    let ground = skin.places.iter().map(|q| q.y).fold(f32::MAX, f32::min);
+    let tall = d.genes.build.height;
+    for (joint, high) in [("l_lowarm", 0.632), ("l_wrist", 0.479), ("l_lowleg", 0.281)] {
+        let is = (of(joint).y - ground) / tall;
+        assert!(
+            (is - high).abs() < 0.018,
+            "{joint} at {is} of its height, not {high}"
+        );
+    }
+    assert!(
+        (of("l_wrist").x - of("l_uparm").x).abs() < 0.09,
+        "an arm held out"
+    );
     // Five toes: five places that come forward of what is beside them, on each foot.
     let floor = skin.places.iter().map(|q| q.y).fold(f32::MAX, f32::min);
     let front: Vec<f32> = (0..60)

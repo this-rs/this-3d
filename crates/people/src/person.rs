@@ -838,29 +838,34 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
                 if !(0.30..0.97).contains(&w) || q.y < -0.25 {
                     return None;
                 }
-                let mut best = [(f32::MAX, 0usize); 5];
-                for k in &near {
-                    let e = d.skin.0.places[*k].distance_squared(q);
-                    if e < best[4].0 {
-                        best[4] = (e, *k);
-                        best.sort_by(|a, b| a.0.total_cmp(&b.0));
+                // (The nearest place of the other skin, a little nearer each time: far from it, the first guess is beside.)
+                let (mut on_it, mut n) = (q, m.normals[i]);
+                for _ in 0..4 {
+                    let mut best = [(f32::MAX, 0usize); 5];
+                    for k in &near {
+                        let e = d.skin.0.places[*k].distance_squared(on_it);
+                        if e < best[4].0 {
+                            best[4] = (e, *k);
+                            best.sort_by(|a, b| a.0.total_cmp(&b.0));
+                        }
                     }
+                    if best[4].0 > 0.06 * 0.06 {
+                        return None;
+                    }
+                    let (mut sum, mut off, mut looks) = (0.0, 0.0, Vec3::ZERO);
+                    for (e, k) in best {
+                        let much = 1.0 / (e + 1e-7);
+                        let (p, o) = (d.skin.0.places[k], d.skin.0.normals[k]);
+                        sum += much;
+                        off += (on_it - p).dot(o) * much;
+                        looks += o * much;
+                    }
+                    n = looks.normalize_or(n);
+                    on_it -= n * (off / sum);
                 }
-                if best[4].0 > 0.02 * 0.02 {
-                    return None;
-                }
-                let (mut sum, mut off, mut n) = (0.0, 0.0, Vec3::ZERO);
-                for (e, k) in best {
-                    let much = 1.0 / (e + 1e-7);
-                    let (p, o) = (d.skin.0.places[k], d.skin.0.normals[k]);
-                    sum += much;
-                    off += (q - p).dot(o) * much;
-                    n += o * much;
-                }
-                let n = n.normalize_or(m.normals[i]);
-                let (on, under) = (lisse(0.96, 0.82, w), 0.004 * lisse(0.76, 0.60, w));
+                let (on, under) = (lisse(0.98, 0.88, w), 0.004 * lisse(0.76, 0.60, w));
                 Some((
-                    q - n * (off / sum * on + under),
+                    q.lerp(on_it, on) - n * under,
                     m.normals[i].lerp(n, on).normalize_or(n),
                 ))
             });

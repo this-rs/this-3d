@@ -4,7 +4,7 @@
 
 use crate::atlas::Covered;
 use crate::frame::{Follows, Frame, JOINTS, WAYS, joint};
-use crate::genes::{Dice, Genes};
+use crate::genes::{Dice, Genes, lisse};
 use crate::survey::{MANY, Of, TABLES};
 use glam::{Vec2, Vec3};
 use std::sync::OnceLock;
@@ -56,26 +56,36 @@ impl Measures {
 }
 
 /// How a body is drawn out: its ways, then its legs, its arms, its shoulders, its hips and the whole of it, against the ordinary.
-const EXTRA: usize = 5;
+const EXTRA: usize = 9;
 const UNKNOWN: usize = WAYS + EXTRA;
 #[derive(Debug, Clone, Copy)]
 pub struct Shape {
     pub ways: [f32; WAYS],
-    pub legs: f32,
-    pub arms: f32,
+    /// How long its bones are: thigh and shank, upper arm and forearm, spine.
+    pub thigh: f32,
+    pub shank: f32,
+    pub upper: f32,
+    pub lower: f32,
+    pub trunk: f32,
     pub shoulders: f32,
     pub hips: f32,
+    /// How much higher its legs part (metres).
+    pub fork: f32,
     pub size: f32,
 }
 impl Shape {
     fn of(u: &[f32; UNKNOWN]) -> Self {
         Self {
             ways: std::array::from_fn(|k| u[k]),
-            legs: u[WAYS],
-            arms: u[WAYS + 1],
-            shoulders: u[WAYS + 2],
-            hips: u[WAYS + 3],
-            size: u[WAYS + 4],
+            thigh: u[WAYS],
+            shank: u[WAYS + 1],
+            upper: u[WAYS + 2],
+            lower: u[WAYS + 3],
+            trunk: u[WAYS + 4],
+            shoulders: u[WAYS + 5],
+            hips: u[WAYS + 6],
+            fork: u[WAYS + 7],
+            size: u[WAYS + 8],
         }
     }
     /// How far each joint is from the one that bears it, against the ordinary.
@@ -86,10 +96,13 @@ impl Shape {
             s[of("uparm")].x = self.shoulders;
             s[of("clavicle")].x = 1.0 + 0.6 * (self.shoulders - 1.0);
             s[of("upleg")].x = self.hips;
-            s[of("lowleg")] = Vec3::splat(self.legs);
-            s[of("foot")] = Vec3::splat(self.legs);
-            s[of("lowarm")] = Vec3::splat(self.arms);
-            s[of("wrist")] = Vec3::splat(self.arms);
+            s[of("lowleg")] = Vec3::splat(self.thigh);
+            s[of("foot")] = Vec3::splat(self.shank);
+            s[of("lowarm")] = Vec3::splat(self.upper);
+            s[of("wrist")] = Vec3::splat(self.lower);
+        }
+        for k in ["spine1", "spine2", "spine3"] {
+            s[joint(k)].y = self.trunk;
         }
         s
     }
@@ -113,6 +126,12 @@ impl Shape {
                     .zip(&self.ways)
                     .map(|(way, w)| way[i] * *w)
                     .sum::<Vec3>();
+            let m = f.mean[i];
+            let q = q + Vec3::Y
+                * self.fork
+                * lisse(0.085, 0.01, m.x.abs())
+                * lisse(0.68, 0.80, m.y)
+                * lisse(0.93, 0.85, m.y);
             drawn_out(q, &f.follows[i], &f.joints, rest)
         })
         .collect()
@@ -220,6 +239,7 @@ struct Kit {
     acromion: usize,
     crotch: usize,
     knee: usize,
+    notch: usize,
     sole: Vec<usize>,
     foot: Vec<usize>,
     tip: usize,
@@ -240,7 +260,7 @@ const AROUND: [Of; 10] = [
     Of::Wrist,
 ];
 /// What is solved for, and what an arm that is measured bent and hard is, when it hangs. (Not the shoulders over their muscles, by which the solved ones are judged; nor how wide a chest is, which is taken between the arms.)
-const SOUGHT: [Of; MANY - 2] = [
+const SOUGHT: [Of; 25] = [
     Of::Chest,
     Of::Waist,
     Of::Seat,
@@ -260,20 +280,26 @@ const SOUGHT: [Of; MANY - 2] = [
     Of::Crotch,
     Of::KneeHigh,
     Of::WaistHigh,
-    Of::Sleeve,
     Of::Foot,
     Of::Hand,
+    Of::UpperArm,
+    Of::LowerArm,
+    Of::KneeJoint,
+    Of::NotchHigh,
 ];
 fn relaxed(k: Of) -> f32 {
     match k {
         Of::Arm => 0.93,
         Of::Forearm => 0.95,
-        // (That one is taken with a rod pushed up against the bone.)
-        Of::Crotch => 0.975,
+
         _ => 1.0,
     }
 }
 
+/// The point that is on the top of the left shoulder, at the end of its collarbone.
+pub fn acromion() -> usize {
+    Kit::shipped().acromion
+}
 impl Kit {
     fn shipped() -> &'static Self {
         static ONCE: OnceLock<Kit> = OnceLock::new();
@@ -339,6 +365,7 @@ impl Kit {
                 .filter(|i| f.mean[*i].distance(m3) < 0.05)
                 .max_by(|a, b| f.mean[*a].distance(w).total_cmp(&f.mean[*b].distance(w)))
                 .unwrap_or(0);
+            let notch = near(Vec3::new(0.0, 1.402, 0.085));
             let (acromion, knee) = (
                 near(Vec3::new(0.185, 1.462, -0.028)),
                 near(Vec3::new(0.133, 0.484, 0.06)),
@@ -346,7 +373,7 @@ impl Kit {
             let mut who: Vec<usize> = tapes
                 .iter()
                 .flat_map(|t| t.at.iter().flat_map(|(i, j, _)| [*i, *j]))
-                .chain([acromion, crotch, knee, tip])
+                .chain([acromion, crotch, knee, notch, tip])
                 .chain(foot.iter().copied())
                 .collect();
             who.sort_unstable();
@@ -357,6 +384,7 @@ impl Kit {
                 acromion,
                 crotch,
                 knee,
+                notch,
                 sole,
                 foot,
                 tip,
@@ -416,6 +444,11 @@ impl Kit {
         out[Of::Shoulders as usize] = 2.0 * at(self.acromion).x;
         let (e, w) = (j("l_lowarm"), j("l_wrist"));
         out[Of::Sleeve as usize] = at(self.acromion).distance(e) + e.distance(w);
+        out[Of::UpperArm as usize] = at(self.acromion).distance(e);
+        // (A wrist turns a little past the end of the bone that is measured to.)
+        out[Of::LowerArm as usize] = e.distance(w) - 0.012;
+        out[Of::KneeJoint as usize] = long(j("l_lowleg"));
+        out[Of::NotchHigh as usize] = long(at(self.notch));
         out[Of::Foot as usize] = {
             let z: Vec<Vec2> = self.foot.iter().map(|i| Vec2::splat(at(*i).z)).collect();
             wide(&z, 0) * 1.03
@@ -453,9 +486,10 @@ pub fn fitted(
     (free[0], free[1], free[2]) = (1.2, 0.7, 0.9);
     for k in 0..EXTRA {
         like[WAYS + k] = 1.0;
-        free[WAYS + k] = [0.05, 0.05, 0.08, 0.08, 0.10][k];
+        free[WAYS + k] = [0.06, 0.06, 0.06, 0.06, 0.06, 0.08, 0.06, 0.004, 0.10][k];
     }
-    like[WAYS + 4] = (neck / over).clamp(0.7, 1.4);
+    like[WAYS + 7] = 0.0;
+    like[WAYS + EXTRA - 1] = (neck / over).clamp(0.7, 1.4);
     let miss = |u: &[f32; UNKNOWN]| -> Vec<f32> {
         let s = Shape::of(u);
         let has = kit.take(&s, &raised);
@@ -465,10 +499,11 @@ pub fn fitted(
                 let to = m.read(*k) * relaxed(*k);
                 // (A bone is measured to the skin over it, and through it: what is taken between joints is less sure than a tape.)
                 let sure = match k {
-                    Of::Shoulders | Of::Sleeve | Of::Hand | Of::Foot => 0.025,
+                    Of::Shoulders | Of::Hand | Of::Foot => 0.025,
                     Of::ChestDeep | Of::KneeHigh | Of::WaistHigh => 0.030,
                     Of::WaistWide | Of::WaistDeep | Of::SeatWide | Of::SeatDeep => 0.020,
-                    Of::Crotch | Of::Ankle => 0.015,
+                    Of::UpperArm | Of::LowerArm | Of::KneeJoint => 0.012,
+                    Of::Crotch | Of::Ankle | Of::NotchHigh => 0.010,
                     _ => 0.009,
                 };
                 (has[*k as usize] / to).ln() / sure
@@ -573,13 +608,16 @@ mod tests {
             let c = Covered::of(&g);
             let (s, has) = fitted(&g, &m, &c, height - 0.26, 1.464);
             println!(
-                "{sex} {height} m {:.0} kg, {:.0} % fat, {:.1} mm: size {:.3} legs {:.3} arms {:.3} shoulders {:.3} hips {:.3} ways {:.1?}",
+                "{sex} {height} m {:.0} kg, {:.0} % fat, {:.1} mm: size {:.3} thigh {:.3} shank {:.3} upper {:.3} lower {:.3} trunk {:.3} shoulders {:.3} hips {:.3} ways {:.1?}",
                 m.weight,
                 100.0 * m.fat((1.0 - sex) / 2.0),
                 1000.0 * m.thick((1.0 - sex) / 2.0),
                 s.size,
-                s.legs,
-                s.arms,
+                s.thigh,
+                s.shank,
+                s.upper,
+                s.lower,
+                s.trunk,
                 s.shoulders,
                 s.hips,
                 s.ways

@@ -94,12 +94,12 @@ impl Bones {
         }
         let (d, t, near) = best;
         let above = q.y - self.inner.lerp(self.outer, t).y;
-        h += near * (0.0046 - 0.0012 * t) * strap(d, 0.0085) * lisse(1.02, 0.9, t);
+        h += near * (0.0028 - 0.0004 * t) * strap(d, 0.0085) * lisse(1.02, 0.9, t);
         // The hollow over it, behind the muscle; and the shallow one under it.
         let pit = self.inner.lerp(self.outer, 0.46) + Vec3::new(0.0, 0.024, -0.02);
         let to = q - pit;
         let to = to - n * to.dot(n);
-        h -= 0.0052
+        h -= 0.0036
             * lisse(0.002, 0.014, above)
             * (-(to / Vec3::new(0.034, 0.019, 0.026)).length_squared()).exp();
         h -= 0.0014
@@ -110,7 +110,7 @@ impl Bones {
         // The notch over the breastbone, and the throat.
         let to = q - Vec3::new(0.0, self.inner.y + 0.010, self.inner.z);
         if n.z > 0.0 {
-            h -= 0.0050 * (-(to / Vec3::new(0.0115, 0.0125, 0.05)).length_squared()).exp();
+            h -= 0.0032 * (-(to / Vec3::new(0.0115, 0.0125, 0.05)).length_squared()).exp();
             let apple = Vec3::new(
                 q.x / 0.0105,
                 (q.y - (0.42 * self.inner.y - 0.052)) / 0.0135,

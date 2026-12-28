@@ -26,6 +26,8 @@ pub mod drape;
 #[cfg(feature = "make")]
 pub mod ear;
 #[cfg(feature = "make")]
+pub mod elastic;
+#[cfg(feature = "make")]
 pub mod eyes;
 #[cfg(feature = "make")]
 pub mod fabric;
