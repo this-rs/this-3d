@@ -8,6 +8,7 @@ const scenes={
   '#nervures':{yaw:1.792,pitch:.402,x:-11.628,z:80.948},
   '#aiguilles':{yaw:-.677,pitch:.669,x:20.596,z:-40.108},
   '#epicea':{yaw:-.422,pitch:.554,x:-30.178,z:-31.604},
+  '#ramure':{yaw:.04,pitch:.29,x:-30.178,z:-31.604},
   '#sentier':{},
   '#amont':{yaw:2.91,pitch:.18,z:3.5},
   '#cimes':{yaw:2.87,pitch:.56},

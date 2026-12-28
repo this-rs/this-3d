@@ -11,6 +11,8 @@ test('a live fork follows both spans through the joint with a bisecting tangent 
   for(let k=0;k<position.length/3;k++){
     const [a,b,t]=position.subarray(k*3,k*3+3);
     const at=a+b,offset=boughBend(at);
+    const next=k-k%sides+(k+1)%sides;
+    ok(Math.abs(organ[4*k+3]-organ[4*next+3])>.02,'wood grain collapses on a face');
     ok(Math.abs(a-Math.min(at,1)-offset)<1e-6);
     ok(Math.abs(b-Math.max(at-1,0)+offset)<1e-6);
     const centre=first.clone().multiplyScalar(a).addScaledVector(second,b);

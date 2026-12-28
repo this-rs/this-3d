@@ -36,6 +36,60 @@ test('remote scree surrounds the landing, while tree, copse and grass distributi
   sample(90,0);
 });
 
+test('lake boughs share bark rings, carry loaded tips down and grow into gaps',()=>{
+  const flat=()=>5,sun=new Vector3(.748,.36,-.567).normalize();
+  const {timber,branches,source}=bakeGrove(flat,sun);
+  const {position,uv,tangentAxis}=timber.buffers;
+  // Same eight lake spruces, live limbs, fans and triangles. The
+  // outgoing and incoming spans no longer duplicate their joint.
+  equal(branches.length/7,315);
+  equal(source.length/15,4646);
+  equal(timber.index.length,79224);
+  ok(position.length/3<29000);
+  const point=i=>new Vector3().fromArray(position,3*i);
+  let count=0,long=0,hanging=0,short=0,rising=0;
+  for(let i=0;i<position.length/3-1;i++){
+    // Spruce limbs use consecutive rings with three or four faces.
+    // Separate spars store the two ends of each edge consecutively.
+    if(uv[i*2]!==0||uv[i*2+2]<.24||uv[i*2+2]>.34)continue;
+    const sides=Math.round(1/uv[i*2+2]),nodes=sides===4?5:3;
+    if(uv[i*2+4]===uv[i*2+2])continue;
+    const line=[];
+    for(let j=0;j<=nodes;j++){
+      const k=i+j*(sides+1),centre=new Vector3();
+      ok(point(k).distanceTo(point(k+sides))<1e-6);
+      for(let edge=0;edge<sides;edge++){
+        centre.add(point(k+edge));
+        equal(uv[2*(k+edge)+1],uv[2*k+1]);
+        ok(Math.abs(new Vector3().fromArray(tangentAxis,3*(k+edge)).length()-1)<1e-6);
+      }
+      centre.divideScalar(sides);
+      if(j){
+        const dv=uv[2*k+1]-uv[2*(k-sides-1)+1];
+        ok(Math.abs(dv-1.3*centre.distanceTo(line[j-1]))<.00005);
+      }
+      line.push(centre);
+    }
+    const a=line[0],b=line[nodes],reach=Math.hypot(b.x-a.x,b.z-a.z);
+    for(let j=1;j<nodes;j++){
+      const chord=a.y+(b.y-a.y)*j/nodes;
+      ok(chord-line[j].y<.05*reach);
+    }
+    if(reach>1.3){long++;if(b.y<a.y)hanging++;}
+    if(reach<.5){short++;if(b.y>a.y)rising++;}
+    count++;
+    i+=(nodes+1)*(sides+1)-1;
+  }
+  equal(count,branches.length/7);
+  ok(long>40&&hanging>.7*long);
+  ok(short>70&&rising>.8*short);
+  // A new direction of illumination may relight the wood but cannot
+  // change its growth history or move a branch.
+  const other=bakeGrove(flat,new Vector3(-.6,.7,.2).normalize());
+  deepEqual(other.timber.buffers.position,position);
+  deepEqual(other.branches,branches);
+});
+
 test('spruce fans and fractured rock faces survive the transition to walking and back', t=>{
   const sun=new Vector3(.748,.36,-.567).normalize();
   const baked=structuredClone(bakeGrove(elevation,sun));

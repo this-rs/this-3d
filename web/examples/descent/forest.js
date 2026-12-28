@@ -1,3 +1,4 @@
+import {barkGLSL,exposureGLSL} from './bough.js';
 import {forestShoots,scoreGLSL} from './shoots.js';
 import {foliageAtlas,foliageGLSL,crownCoverage} from './foliage.js';
 import * as THREE from 'three';
@@ -223,7 +224,10 @@ export function crownAtlas(sprays=needles()) {
           // Projected half-width perpendicular to the stalk. End-on
           // leaf fans contribute very little to the filtered silhouette.
           const breadth=Math.abs(h*q-r*k)/Math.max(.0001,Math.hypot(h,k));
-          const gain=light*(family===1?.66*smooth(breadth,0,.60*span*across):family===2?.59:.58);
+          // A short crown packs more of the folded blade into each
+          // filtered texel. Keep the occupied rim without filling gaps.
+          const mass=.70+.12*smooth(profiles[form][0],195,240);
+          const gain=light*(family===1?mass*smooth(breadth,0,.60*span*across):family===2?.59:.58);
           const tip=(view?tz:tx)*across,up=ty*scale;
           const l=a+h-tip,m=b+k-up,c=a+h+tip,d=b+k+up;
           triangle(offset,coverage,gain,a-r,b-q,a+r,b+q,c,d,false,light<.95);
@@ -310,10 +314,11 @@ function buildTemplate(near,family=0,project) {
         }
       }
     }
-    const growth=sequence(37152),curl=sequence(91453);
-    function spray(x,y,z,angle,run,rise,width,roll,kind=2,tip=.14) {
+    const growth=sequence(37152),curl=sequence(91453),wander=sequence(62853);
+    function spray(x,y,z,angle,run,rise,width,roll,kind=2,tip=.14,origin=angle) {
       const k=position.length/3,dx=Math.cos(angle),dz=Math.sin(angle);
-      const light=kind===2?.71+.47*exposure():1;
+      // The fourth channel on wood stores its azimuth on the parent bark.
+      const light=kind===2?.71+.47*exposure():origin/(2*Math.PI);
       // Roll both edges around the shoot itself, including its pitch.
       // Opposite turns bend the shared diagonal away from the straight
       // chord while keeping the centre of each end on its socket.
@@ -349,30 +354,39 @@ function buildTemplate(near,family=0,project) {
         const length=(.138+.093*rand())*envelope(tier,family===1?.48:.12,
           family===1?.52:family===2?.54:.68,family);
         const live=i>1||rand()<.68,run=length*(live?1:.16+.12*rand());
-        const droop=growth(),elbow=.34+.22*growth();
-        const drop=run*((family===1?.085:.26)+.41*rand()-(family===1?.22:.49)*tier);
-        const rise=(family===1?.72:family===2?.33:.20)*run+.005*tier;
+        // Length and age load the lower whorls. Juvenile wood grows
+        // more steeply, but older outstretched limbs can level off.
+        // Keep the draw order identical for all three species and LODs.
+        const flex=growth(),elbow=.34+.22*growth(),vigour=rand()-.5;
+        const load=Math.min(1,run/.18)*(1-tier);
+        const habit=family===1?.46+.24*tier:family===2?.13+.32*tier:.066+.32*tier;
+        const pitch=live?habit+.27*vigour-.16*load:-.18+.31*vigour;
+        const turn=.07+.108*tier+.27*(flex-.5)-.19*load;
         const roll=.58+rand()*.45;
-        // A loaded limb sags then turns up into the light. Spend one
-        // crossed fan on the continuation of the woody spar. Both
-        // segments share a socket and the taps for the lateral shoots.
         const wood=(family===1?.0062:.0036)*(1-tier)+.0005;
         const fork=live?elbow:1;
-        const end=rise-drop,shoulder=fork*(end-(1-fork)*run*(.36+.67*droop));
-        spray(0,y,0,angle,run*fork,shoulder,wood,.95,4,live?.56:.13);
+        const end=run*pitch,shoulder=fork*(end-(1-fork)*run*turn);
+        // Drift around the radial axis rather than growing every arm
+        // in a vertical plane. The tip stays at its original azimuth.
+        const sweep=(wander()-.5)*.39;
+        const bend=fork*(1-fork)*sweep;
+        const first=angle+Math.atan((1-fork)*sweep),last=angle-Math.atan(fork*sweep);
+        const span=run*Math.hypot(1-fork,bend);
+        spray(0,y,0,first,run*Math.hypot(fork,bend),shoulder,wood,.95,4,live?.56:.13);
         if(!live)continue;
         const dx=run*Math.cos(angle),dz=run*Math.sin(angle);
-        const sx=fork*dx,sz=fork*dz;
-        spray(sx,y+shoulder,sz,angle,run*(1-fork)*.84,(end-shoulder)*.84,.56*wood,.95,4);
+        const sx=fork*dx-bend*dz,sz=fork*dz+bend*dx;
+        spray(sx,y+shoulder,sz,last,span*.84,(end-shoulder)*.84,.56*wood,.95,4,.14,first);
         const sprayWidth=family===2?.22:.36;
-        spray(sx,y+shoulder,sz,angle,run*(1-fork),end-shoulder,sprayWidth*length,j%2?roll:-roll);
+        spray(sx,y+shoulder,sz,last,span,end-shoulder,sprayWidth*length,j%2?roll:-roll);
         for(let k=0;k<5;k++) {
           const u=family===2?.46+.105*k+.05*rand():family===1?.33+.12*k+.07*rand():.13+.154*k+.07*rand(),sign=k%2?1:-1;
           const len=length*(.44+.28*rand())*(1-.48*u);
           const side=angle+sign*(.62+.62*rand())*(family===1?1.26:1-.53*u);
-          const lift=len*(.53*tier+.99*rand()-(family===1?.48:.98));
-          const socket=u<fork?u*shoulder/fork:shoulder+(u-fork)*(end-shoulder)/(1-fork);
-          spray(u*dx,y+socket,u*dz,
+          const lift=len*((family===1?.21:.045)+.26*tier+.15*u-.19*load+.52*(rand()-.5));
+          const weight=u<fork?u/fork:(1-u)/(1-fork);
+          const socket=u*end+weight*(shoulder-fork*end);
+          spray(u*dx-weight*bend*dz,y+socket,u*dz+weight*bend*dx,
             side,len,lift,len*(family===2?.36:.51),sign*(rand()*.92+.32));
         }
       }
@@ -415,7 +429,10 @@ float forestWeight(vec3 root){
 `;
 
 const vertexShader=`
+  ${barkGLSL}
+  ${exposureGLSL}
   attribute vec4 root, shape, trait, crown;
+  uniform vec2 growthSun;
   attribute vec4 pattern;
   uniform vec3 light;
   #ifdef STAND
@@ -477,6 +494,8 @@ const vertexShader=`
     float trunk=step(2.5,pattern.z);
     float width=pattern.z==3. ? mix(1.,girth,smoothstep(.01,.10,y)) : trait.x;
     vec2 offset=side*width+trait.yz*y;
+    vec2 response=growthSun*skyResponse(crown.xyz);
+    float lift=0.;
     #ifdef STAND
       // Both projections meet at the trunk. Separate them only in a
       // dive, where a vertical plane would lose its footprint.
@@ -505,11 +524,18 @@ const vertexShader=`
       vec2 spread=across*(position.x+position.z)+dir*(depth-(y-.52)*above*(.34+.06*tint));
       side=spread*(.28*inversesqrt(max(.0001,dot(spread,spread))));
       offset=side*width+trait.yz*y;
+      // Project the same rise onto the horizontal axis of the stand.
+      // Keep the pivot on the stem even in a vertical view.
+      lift=dot(across,response)*(position.x+position.z)*width;
     #else
-      if(pattern.z!=3.)offset+=side*width*taper*(y-.64);
+      if(pattern.z!=3.){
+        vec2 radial=side*width*(1.+taper*(y-.64));
+        offset=radial+trait.yz*y;
+        lift=dot(radial,response);
+      }
       offset+=bow*max(0.,min(2.5*y,(1.-y)/.6));
     #endif
-    vec3 p=root.xyz+vec3(offset.x,y*(1.-.5*crown.w),offset.y)*root.w;
+    vec3 p=root.xyz+vec3(offset.x,y*(1.-.5*crown.w)+lift,offset.y)*root.w;
     #ifndef STAND
       if((pattern.z==2.||pattern.z==4.)&&detailLimit>0.){
         // Evaluate the centre once per vertex in the same frame as the
@@ -518,11 +544,15 @@ const vertexShader=`
         float Y=1.-(1.-mid.y)*crownScale[int(form)];
         vec2 X=mat2(shape.x,shape.y,-shape.y,shape.x)*mid.xz;
         float s=(.15*tint+.19*(crown.w-.5))*(1.-Y);
-        X=(X*(1.-.5*s*s)+vec2(-X.y,X.x)*s)*width*(1.+taper*(Y-.64))
-          +trait.yz*Y+bow*max(0.,min(2.5*Y,(1.-Y)/.6));
-        vec3 delta=root.xyz-cameraPosition+root.w*vec3(X.x,Y*(1.-.5*crown.w),X.y);
+        X=(X*(1.-.5*s*s)+vec2(-X.y,X.x)*s)*width*(1.+taper*(Y-.64));
+        float rise=dot(X,response);
+        X+=trait.yz*Y+bow*max(0.,min(2.5*Y,(1.-Y)/.6));
+        vec3 delta=root.xyz-cameraPosition+root.w*vec3(X.x,Y*(1.-.5*crown.w)+rise,X.y);
         if(mid.w>0.)opacity*=shootOpacity(delta,root.w*mid.w);
         if(opacity<.0599){gl_Position=vec4(0.,0.,2.,1.);return;}
+      }
+      if(pattern.z==4.){
+        uvKind.xy=vec2(tint+pattern.w+.070*(pattern.x-.5),.37*root.w+6.*(y+length(side)*width));
       }
       // Bend only the collar onto the terrain tangent. Preserve the
       // vertical stem, the limb sockets and the silhouette above it.
@@ -564,8 +594,8 @@ const vertexShader=`
       green+=vec3(.18,.169,.065)*(.21*open*back*back);
     #endif
     green*=pattern.w*(distant?exposed:mix(.51,1.08,exposed));
-    vec3 wood=mix(vec3(.177,.159,.144),vec3(.46,.371,.282),max(.0,diffuse)*open);
-    wood*=pattern.w*mix(.46,1.,smoothstep(-.011,.023,y));
+    vec3 wood=woodLight(diffuse,open);
+    if(pattern.z==3.)wood*=pattern.w*mix(.46,1.,smoothstep(-.011,.023,y));
     colour=vec4(mix(green,wood,trunk)*shape.z,opacity);
     gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
   }`;
@@ -592,14 +622,14 @@ const fragmentShader=`
     vec3 rgb;
     if(bark){
       float n=textureGrad(atlas,st,dx,dy).a;
-      rgb=colour.rgb*(.28+1.28*n);
+      rgb=colour.rgb*barkRelief(n);
       if(uvKind.z<4.){
         // Read the broad variation of the same relief at a fixed scale
         // so lichen patches do not grow as the camera moves away.
         float patchiness=textureLod(atlas,uvKind.xy+vec2(.31,.18),4.).a;
         float moss=smoothstep(.51,.89,uvKind.z-3.+4.35*(patchiness-.475)+.29*(.46-n));
         vec3 scale=mix(vec3(1.05,1.06,1.05),vec3(.89,1.23,.46),moss);
-        rgb=colour.rgb*scale*(.1+2.03*n);
+        rgb*=scale;
       }
     }else{
       float family=2.-uvKind.z;
@@ -954,12 +984,15 @@ export function createForest(height,sun,seed=0,origin,baked,library) {
   const bounds=new THREE.Box3(),bound=new THREE.Sphere();
   const shadow=map(shade,1024),atlas=library?.atlas??needles();
   const foliar=foliageAtlas(library);
-  const material=new THREE.ShaderMaterial({uniforms:{atlas:{value:atlas},light:{value:sun},foliar:{value:foliar}},
+  // Capture the exposure used when the stand was grown. Updating
+  // direct illumination for weather must never animate the skeleton.
+  const growthSun={value:new THREE.Vector2(sun.x,sun.z)};
+  const material=new THREE.ShaderMaterial({uniforms:{atlas:{value:atlas},light:{value:sun},growthSun,foliar:{value:foliar}},
     side:THREE.DoubleSide,alphaToCoverage:true,vertexShader,fragmentShader});
   const silhouettes=library?.silhouettes??crownAtlas(atlas);
   if(library)Object.assign(library,{atlas,silhouettes});
   const stand=new THREE.ShaderMaterial({defines:{STAND:1},
-    uniforms:{atlas:{value:silhouettes},light:{value:sun}},
+    uniforms:{atlas:{value:silhouettes},light:{value:sun},growthSun},
     side:THREE.DoubleSide,alphaToCoverage:true,vertexShader,fragmentShader});
   const capacity=obstacles.length+treelineBudget;
   const mesh=new THREE.Group(),far=batch(false,capacity,stand),near=batch(true,capacity,material,bed);

@@ -538,6 +538,7 @@ and east. The home site is `0,0`.
 | `#nervures` | Inspect the midrib, lateral veins and curved edges of the blades. |
 | `#aiguilles` | Inspect the long paired pine needles at 63° S, 174° W. |
 | `#epicea` | Compare short shoots and older growth at 48° S, 140° W. |
+| `#ramure` | From the same spot as `#epicea`, follow the bark from the trunk along the curved branch. |
 | `#racines` | Inspect a trunk at 4° N, 122° E in first person. Walk backwards to follow its crown into the distance. |
 | `#oiseaux` | Look towards the ridge as a bird crosses the clearing. |
 | `#nuages=0.301` | Pause at a fraction of the same flight. Compare `0.301` and `0.339` over the same summits, then `0.461`, `0.485` and `0.500` through the layer. |

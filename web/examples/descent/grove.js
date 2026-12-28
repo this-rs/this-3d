@@ -15,6 +15,14 @@ import {createPlacement,groveSites} from './placement.js';
 const tau = Math.PI * 2;
 const vector = (x, y, z) => new THREE.Vector3(x, y, z);
 const clamp = x => Math.max(0, Math.min(1, x));
+// Fixed in the lake chart. A neighbouring crown still shades a growing
+// branch when it leaves the camera's planting window.
+const lakePines=[
+  [-4.2,-6.1,9.1,true,19414],[-6.3,-9.6,7.6,true,1112997148],
+  [-6.9,-8.2,5.4,false,879473970],[-6.8,-13.1,3.8,false,2366813140],
+  [-8.6,-14,5.8,false,3188953373],[10.3,-13.2,5.7,true,2866575223],
+  [12.1,-13.8,7.1,false,4102250673],[9.7,-14.5,2.7,false,1187439870],
+];
 
 function map(data, size) {
   const t = new THREE.DataTexture(data, size, data.length/size, THREE.RedFormat);
@@ -194,7 +202,8 @@ const fragmentShader = `
       gl_FragColor=vec4(c,opacity);
     #elif defined(BARK)
       vec2 relief=texture2D(grain,coord).ba;
-      vec2 age=texture2D(grain,coord*2.35).rg;
+      // Both layers wrap on the same longitudinal seam.
+      vec2 age=texture2D(grain,coord*vec2(2.,2.35)).rg;
       c*=.33+1.04*relief.x+.55*aspect*(relief.y-.5)+.45*(age.x-.5);
       c+=vec3(.068,.095,.074)*smoothstep(.58,.94,age.y);
     #else
@@ -271,32 +280,52 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
 
   // Cylindrical grain follows the limb, including horizontal branches.
   // Uneven longitudinal flutes widen into buttresses at the foot.
+  function barkVertex(p,base,s,normal,tangent,anchor,trunk,y) {
+    const h=p.y-anchor[1];
+    const rib=Math.sin(5*tau*s+.7*h)+.59*Math.sin(7*tau*s-.6*h);
+    const radius=base*(1+(trunk?.036+.064*clamp(1-h/.72):.022)*rib);
+    const light=Math.max(0,normal.dot(sun));
+    const l=light*(trunk?.68:.59)*(.86+.14*rib);
+    const ambient=(trunk?.96+.05*rib:.89)*(.75+.25*clamp(h/.36));
+    const color=[.183*ambient,.169*ambient,.155*ambient];
+    // Only direct irradiance sees the directional mask. The diffuse
+    // skylight remains visible on wood under a dense whorl.
+    if(l>0)woodLight.push(timber.tint.length,
+      canopy.receiver(p.x+normal.x*radius,p.y+normal.y*radius,p.z+normal.z*radius,.045),l);
+    return vertex(p.clone().addScaledVector(normal,radius),color,anchor,s,y,tangent);
+  }
   function limb(a,b,r,top,anchor,n,trunk=false) {
     const dir=b.clone().sub(a).normalize();
     const u=vector(0,0,1).cross(dir).normalize();
     const v=dir.clone().cross(u);
-    function ring(p,base,s,normal,tangent) {
-      const h=p.y-anchor[1];
-      const rib=Math.sin(5*tau*s+.7*h)+.59*Math.sin(7*tau*s-.6*h);
-      const radius=base*(1+(trunk?.036+.064*clamp(1-h/.72):.022)*rib);
-      const light=Math.max(0,normal.dot(sun));
-      const l=light*(trunk?.68:.49)*(.86+.14*rib);
-      const ambient=(trunk?.96+.05*rib:.80)*(.75+.25*clamp(h/.36));
-      const color=[.183*ambient,.169*ambient,.155*ambient];
-      // Only direct irradiance sees the directional mask. The diffuse
-      // skylight remains visible on wood under a dense whorl.
-      if(l>0)woodLight.push(timber.tint.length,
-        canopy.receiver(p.x+normal.x*radius,p.y+normal.y*radius,p.z+normal.z*radius,.045),l);
-      const y=trunk?h*.79:(p.x*dir.x+p.y*dir.y+p.z*dir.z)*1.3;
-      return vertex(p.clone().addScaledVector(normal,radius),color,anchor,s,y,tangent);
-    }
+    const start=(a.y-anchor[1])*.79,end=trunk?(b.y-anchor[1])*.79:start+1.3*a.distanceTo(b);
     for(let i=0;i<=n;i++) {
       const s=i/n;
       const normal=u.clone().multiplyScalar(Math.cos(tau*s)).addScaledVector(v,Math.sin(tau*s));
       const tangent=dir.clone().cross(normal);
-      const k=ring(a,r,s,normal,tangent);
-      ring(b,top,s,normal,tangent);
+      const k=barkVertex(a,r,s,normal,tangent,anchor,trunk,start);
+      barkVertex(b,top,s,normal,tangent,anchor,trunk,end);
       if(i)wood.push(k-2,k-1,k,k,k-1,k+1);
+    }
+  }
+
+  // One ring per growth node, including at the bends. The bisector
+  // carries the same bark and light across the two adjoining spans.
+  function bough(points,r,anchor,n){
+    const last=points.length-1,stride=n+1;
+    let length=(points[0].y-anchor[1])*.79;
+    for(let i=0;i<=last;i++){
+      const p=points[i];
+      if(i)length+=1.3*p.distanceTo(points[i-1]);
+      const dir=points[Math.min(last,i+1)].clone().sub(points[Math.max(0,i-1)]).normalize();
+      const side=vector(dir.z,0,-dir.x).normalize(),up=dir.clone().cross(side);
+      const radius=.002+r*(1-i/last);
+      for(let j=0;j<=n;j++){
+        const s=j/n;
+        const normal=side.clone().multiplyScalar(Math.cos(tau*s)).addScaledVector(up,Math.sin(tau*s));
+        const k=barkVertex(p,radius,s,normal,dir.clone().cross(normal),anchor,false,length);
+        if(i&&j)wood.push(k-stride-1,k-1,k-stride,k-stride,k-1,k);
+      }
     }
   }
 
@@ -384,24 +413,37 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
         }
         continue;
       }
-      // The weight of the spray pulls the middle of the bough down.
-      // New growth at the leading end is upright, especially in the crown.
-      const rise=-.43+.64*t+.31*random(), sweep=.48*(random()-.5);
-      const bend=.14+.20*random();
+      // Estimate sky access in the original chart, independent of the
+      // current sunlight and camera. Only a higher crown in the path of
+      // this whorl shades it. Outside the lake use the site's fixed cover.
+      let gap=1-(site?.habitat.cover??0);
+      if(!site){
+        const dx=Math.cos(a),dz=Math.sin(a);
+        for(const [east,south,height] of lakePines){
+          const x=east-u,z=south-v,along=x*dx+z*dz;
+          if(along<=0||height<=h*t)continue;
+          const lateral=Math.abs(z*dx-x*dz);
+          const overlap=clamp(1-lateral/(.23*height+.35*l));
+          gap*=1-overlap*clamp((height-h*t)/Math.max(1,along))*clamp(1.4-along/(.68*height+l));
+        }
+      }
+      const sky=clamp(.65*t+.35*gap);
+      const rise=-.23+.46*sky+.27*(random()-.5),sweep=.48*(random()-.5);
+      // Sag grows with the lever arm and the load of needles. Reserve
+      // the upward response for young growth near the exposed tip.
+      const load=(.11+.18*random())*(l/(h*spread))**2;
+      const renewal=.078*sky;
       const nodes=near?5:3;
       const points=[base];
       for(let j=1;j<=nodes;j++) {
         const f=j/nodes;
         const p=base.clone().addScaledVector(radial,l*f).addScaledVector(side,l*sweep*f*f);
-        // Small changes of direction at successive growth nodes break
-        // the smooth arc without moving the base or the end of the bough.
-        const kink=.027*l*Math.sin(Math.PI*f);
+        const kink=.015*l*Math.sin(Math.PI*f);
         p.addScaledVector(side,kink*Math.sin(7*a+j*2.7));
-        p.y+=l*f*(rise-bend*(1-f)*1.4)+kink*Math.cos(3*a+j*2.3);
-        const r=.0125*l+.002;
-        limb(points[j-1],p,r*(1-(j-1)/nodes),r*(1-f)+.002,anchor,near?4:3);
+        p.y+=l*f*(rise-load*f+renewal*f*f)+.44*kink*Math.cos(3*a+j*2.3);
         points.push(p);
       }
+      bough(points,.0125*l,anchor,near?4:3);
       const lit=clamp(radial.dot(sun)*.48+.38*t+.15);
       const twigs=near?15:9;
       const bounds=new THREE.Box3();
@@ -430,7 +472,7 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
         const dir=radial.clone().multiplyScalar(Math.cos(angle)).addScaledVector(side,Math.sin(angle));
         const length=.083+l*(.261+.216*random())*(1-.39*f);
         const along=dir.clone();
-        along.y=-.53+.49*t+.33*f+.71*(random()-.5);
+        along.y=-.53+.49*sky+.33*f+.71*(random()-.5);
         if(j%4===0)along.y-=.50;
         along.normalize().multiplyScalar(length);
         const roll=j%4===0?1.27*(random()<.5?1:-1):1.72*(random()-.5);
@@ -466,7 +508,7 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
         if(!tip && (!near || l<1 || j===1))break;
         const p=points[j-1].clone().lerp(points[j],tip?.74:.39);
         const along=points[j].clone().sub(points[j-1]);
-        along.y+=along.length()*(tip?.47:.29);
+        along.y+=along.length()*(tip?.11+.27*sky:.08+.15*sky);
         const length=.074+l*(tip?.17:.26);
         along.normalize().multiplyScalar(length);
         const width=vector(-along.z,0,along.x).normalize().applyAxisAngle(along.clone().normalize(),Math.sin(a+j));
@@ -477,16 +519,7 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
     }
   }
   for(const p of sites.pines)pine(p.u,p.v,p.h,p.near,p.seed,p);
-  if(mapSite.atLake){
-    pine(-4.2,-6.1,9.1,true,19414);
-    pine(-6.3,-9.6,7.6,true,1112997148);
-    pine(-6.9,-8.2,5.4,false,879473970);
-    pine(-6.8,-13.1,3.8,false,2366813140);
-    pine(-8.6,-14,5.8,false,3188953373);
-    pine(10.3,-13.2,5.7,true,2866575223);
-    pine(12.1,-13.8,7.1,false,4102250673);
-    pine(9.7,-14.5,2.7,false,1187439870);
-  }
+  if(mapSite.atLake)for(const tree of lakePines)pine(...tree);
   seed=1133476111;
 
   const finishCopse=plantCopse({mapSite,sites,lakeHeight,height,sun,shade,canopy,limb,buttress,obstacles});

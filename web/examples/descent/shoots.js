@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import {boughModel,boughGLSL,boughBend} from './bough.js';
+import {boughModel,boughGLSL,boughBend,barkGLSL,skyResponse} from './bough.js';
 import {shootModels} from './foliage.js';
 
 // One set of geometry per growth habit, never a mesh per leaf. Limit
@@ -12,7 +12,7 @@ export const scoreGLSL=/* glsl */`
   float shootOpacity(vec3 delta,float span){
     if(detailLimit<=0.)return 1.;
     float d2=dot(delta,delta);
-    float off=max(0.,.78-dot(delta,shootLook)*inversesqrt(max(d2,.00001)));
+    float off=max(0.,.925-dot(delta,shootLook)*inversesqrt(max(d2,.00001)));
     float score=d2*(1.+18.*off*off)/max(.15,span);
     return min(1.,1.54*smoothstep(.42*detailLimit,detailLimit,score));
   }
@@ -23,6 +23,7 @@ const vertexShader=/* glsl */`
   varying vec4 part;
   varying vec3 ray,base;
   varying float weight,open;
+  ${barkGLSL}
   ${boughGLSL}
   void main(){
     part=organ;
@@ -43,6 +44,7 @@ const vertexShader=/* glsl */`
     gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
   }`;
 const fragmentShader=/* glsl */`
+  ${barkGLSL}
   uniform sampler2D barkAtlas;
   uniform vec3 light;
   varying vec4 part;
@@ -52,7 +54,7 @@ const fragmentShader=/* glsl */`
     // Wood and foliage are separate instanced draws using one program.
     if(part.x< -1.5){
       float grain=texture2D(barkAtlas,part.yz).a;
-      gl_FragColor=vec4(base*(.23+1.54*grain),weight);
+      gl_FragColor=vec4(base*barkRelief(grain),weight);
       return;
     }
     vec3 dx=dFdx(ray),dy=dFdy(ray);
@@ -102,7 +104,7 @@ const fragmentShader=/* glsl */`
     float spec=max(0.,dot(n,h)*inversesqrt(max(.0001,dot(h,h))));
     spec*=spec;spec*=spec;spec*=spec;spec*=spec;
     c+=vec3(.24,.27,.30)*open*spec*spec*direct*wax;
-    if(part.x<0.)c=vec3(.183,.118,.059)*(.56+.94*open*direct)*tissue;
+    if(part.x<0.)c=twigLight(direct,open)*tissue;
     gl_FragColor=vec4(c,a);
   }`;
 
@@ -142,7 +144,7 @@ export function shootBatches(parent,sun,models=shootModels(),barkAtlas=null){
     const d2=dx*dx+dy*dy+dz*dz,size=Math.max(.15,span);
     if(d2>=9*size)return Infinity;
     const dir=look.value;
-    const off=Math.max(0,.78-(dx*dir.x+dy*dir.y+dz*dir.z)/Math.sqrt(Math.max(.00001,d2)));
+    const off=Math.max(0,.925-(dx*dir.x+dy*dir.y+dz*dir.z)/Math.sqrt(Math.max(.00001,d2)));
     return d2*(1+18*off*off)/size;
   }
   function collect(source,i,family,score){
@@ -196,6 +198,7 @@ export function shootBatches(parent,sun,models=shootModels(),barkAtlas=null){
 // the same centre and coverage to avoid opening seams inside the fan.
 export function forestShoots(near,sun,scales){
   const geometry=near.geometry,{pattern}=geometry.attributes;
+  const {x:sunX,y:sunZ}=near.material.uniforms.growthSun.value;
   const batches=shootBatches(near,sun,[...shootModels(),boughModel()],near.material.uniforms.atlas.value);
   const families=['position','broadleaf','pine'].map((name,family)=>{
     const p=geometry.attributes[name],centres=new Float32Array(p.count*4);
@@ -252,13 +255,20 @@ export function forestShoots(near,sun,scales){
     const scale=scales[form];
     const bow=(f===1?.06:.031)*(fract(h*3.13+tint)-.5);
     const spin=.15*tint+.19*(stress-.5);
+    const response=skyResponse(src[i+12],src[i+13],src[i+14]);
+    const lerp=THREE.MathUtils.lerp,smooth=THREE.MathUtils.smoothstep;
+    function sunlight(Y){
+      return lerp(lerp(src[i+12],src[i+13],smooth(Y,.09,.49)),src[i+14],smooth(Y,.49,.91));
+    }
     function point(v){
       const Y=1-(1-v.y)*scale;
       const X=cs*v.x-sn*v.z,Z=cs*v.z+sn*v.x;
       const s=spin*(1-Y),co=1-.5*s*s,r=width*(1+taper*(Y-.64));
       const k=bow*Math.max(0,Math.min(2.5*Y,(1-Y)/.6));
-      return v.set(x+h*((X*co-Z*s)*r+cs*k+src[i+9]*Y),
-        y+h*Y*(1-.5*stress),z+h*((Z*co+X*s)*r+sn*k+src[i+10]*Y));
+      const rx=(X*co-Z*s)*r,rz=(Z*co+X*s)*r;
+      const lift=response*(rx*sunX+rz*sunZ);
+      return v.set(x+h*(rx+cs*k+src[i+9]*Y),
+        y+h*(Y*(1-.5*stress)+lift),z+h*(rz+sn*k+src[i+10]*Y));
     }
     const items=new Float32Array(20*indices.length);
     let at=0;
@@ -276,12 +286,15 @@ export function forestShoots(near,sun,scales){
         u.subVectors(m,a).toArray(items,at+4);items[at+7]=radius;
         w.subVectors(c,m).toArray(items,at+8);
         curve.subVectors(u,w);
-        // Positive marks a bough. A fan's twist is always nonpositive.
-        items[at+11]=1;
-        const level=(m.y-y)/h,open=THREE.MathUtils.lerp(src[i+12],src[i+14],level);
-        const brightness=gain*(.57+.43*open);
-        items[at+12]=brightness*.213;items[at+13]=brightness*.17;items[at+14]=brightness*.13;
-        items[at+15]=open;
+        // Positive height identifies a tube (fans store nonpositive
+        // twist). Pigment holds the tree gain and the bark UV at its
+        // socket, independent of world coordinates and the camera.
+        const level=1-(1-.5*(p.getY(k)+p.getY(k+1)))*scale;
+        items[at+11]=h;
+        items[at+12]=gain;
+        items[at+13]=tint+pattern.getW(k)+spin*(1-level)/(2*Math.PI);
+        items[at+14]=.37*h+6*level;
+        items[at+15]=sunlight(level);
         m.toArray(items,at+16);items[at+19]=Math.max(.15,h*centres[4*k+3]);
         at+=20;
         continue;
@@ -302,8 +315,7 @@ export function forestShoots(near,sun,scales){
       m.toArray(items,at+16);
       items[at+19]=Math.max(.15,h*centres[4*k+3]);
       const Y=(m.y-y)/h/(1-.5*stress),reach=Math.hypot(m.x-x,m.z-z);
-      const lerp=THREE.MathUtils.lerp,smooth=THREE.MathUtils.smoothstep;
-      const open=lerp(lerp(src[i+12],src[i+13],smooth(Y,.09,.49)),src[i+14],smooth(Y,.49,.91));
+      const open=sunlight(Y);
       const diffuse=((m.x-x)*sun.x+(m.z-z)*sun.z)/Math.max(reach,.012*h);
       const lit=Math.min(1,Math.max(0,.2+.42*Y+.61*diffuse))*(.21+.79*open);
       const tone=brightness*gain*lerp(.51,1.08,lerp(.52,1,smooth(reach/h,.012,.14)+.17*Y));

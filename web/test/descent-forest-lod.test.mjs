@@ -14,7 +14,8 @@ test('live limbs bend at a shared wood and foliage socket within the original fa
   for(const p of [position,broadleaf,pine]){
     const vertex=i=>new Vector3().fromBufferAttribute(p,i);
     const centre=i=>vertex(i).lerp(vertex(i+1),.5);
-    let joints=0;
+    const grades=[];
+    let joints=0,elbows=0,relaxed=0;
     for(let i=0;i<p.count-8;i++){
       if(pattern.getZ(i)!==4||pattern.getX(i)||pattern.getY(i))continue;
       if(pattern.getZ(i+4)!==4||pattern.getZ(i+8)!==2)continue;
@@ -25,10 +26,22 @@ test('live limbs bend at a shared wood and foliage socket within the original fa
       ok(centre(i+6).distanceTo(joint.clone().lerp(centre(i+10),.84))<1e-6);
       const inner=joint.clone().sub(centre(i)).normalize();
       const outer=centre(i+6).sub(joint).normalize();
-      ok(inner.y<outer.y);
+      const base=centre(i),tip=centre(i+10);
+      const reach=Math.hypot(tip.x-base.x,tip.z-base.z);
+      const f=((joint.x-base.x)*tip.x+(joint.z-base.z)*tip.z)/(reach*reach);
+      const dip=base.y+f*(tip.y-base.y)-joint.y;
+      ok(Math.abs(dip)<.071*reach,'kink exceeds 7.1% of the span');
+      ok(inner.angleTo(outer)<.33);
+      if(inner.y<0&&outer.y>0)elbows++;
+      if(outer.y<inner.y)relaxed++;
+      grades.push((tip.y-base.y)/reach);
       joints++;
     }
-    ok(joints>40);
+    const average=a=>a.reduce((x,y)=>x+y,0)/a.length;
+    equal(joints,51);
+    ok(elbows<=4&&relaxed>10&&relaxed<40);
+    ok(average(grades.slice(-12))>average(grades.slice(0,12))+.20);
+    if(p!==broadleaf)ok(grades.some(s=>s<0),'lower limbs can still sag');
   }
 });
 

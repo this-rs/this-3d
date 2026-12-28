@@ -1,4 +1,5 @@
 import {shootShape} from './shoot-shape.js';
+import {barkGLSL} from './bough.js';
 import * as THREE from 'three';
 
 // A centimetre-scale surface field shared by understory and canopy.
@@ -200,6 +201,7 @@ export function crownCoverage(pixels,width){
 }
 
 export const foliageGLSL=/* glsl */`
+  ${barkGLSL}
   uniform highp sampler2DArray foliar;
   varying vec3 shootRay;
   // A local frame from the actual deformed triangle. The sign of the
@@ -246,7 +248,7 @@ export const foliageGLSL=/* glsl */`
     // unresolved specular lobe instead of leaving flashing white dots.
     float detail=1.-smoothstep(.00006,.0026,pixels);
     c+=vec3(.24,.27,.30)*open*glint*glint*direct*detail;
-    c=mix(c,vec3(.16,.104,.057)*(.60+.85*open*direct),wood);
+    c=mix(c,twigLight(direct,open),wood);
     return mix(filtered,c,detail);
   }
 `;

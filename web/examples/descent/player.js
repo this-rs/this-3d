@@ -51,7 +51,7 @@ function destination(){
   const hash=(deviceOnly&&tourRoute(location.hash)?.scene)||location.hash;
   if(hash==='#neige')return worldFrame(-49,-20.5);
   if(hash==='#aiguilles')return worldFrame(-63,-174);
-  if(hash==='#epicea')return worldFrame(-48,-140);
+  if(hash==='#epicea'||hash==='#ramure')return worldFrame(-48,-140);
   if(hash==='#racines')return worldFrame(4,122);
   const match=atlasRoute.exec(hash);
   if(match){
@@ -95,7 +95,7 @@ const flightAim={yaw:0,pitch:0},walkAim={yaw:0,pitch:0};
 const firstSteps=new Set(),keys=new Set(),pad={forward:0,right:0,run:false};
 const samples=[],intervals=[],result=$('#result');
 let lastStep,cadence,phase,driverName;
-const buildName='Nadir · Vol 21';
+const buildName='Nadir · Vol 22';
 let backendRetried=false;
 function finishWalk(){
   if(lastStep===undefined)return;
