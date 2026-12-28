@@ -1,4 +1,5 @@
 import {barkGLSL,exposureGLSL} from './bough.js';
+import {barkFissures} from './bark-solved.js';
 import {forestShoots,scoreGLSL} from './shoots.js';
 import {foliageAtlas,foliageGLSL,crownCoverage} from './foliage.js';
 import * as THREE from 'three';
@@ -94,7 +95,9 @@ function bark(pixels,size){
   for(let y=0;y<size;y++)for(let x=0;x<size;x++){
     const k=x+size*y;
     const lip=relief[(x+size-1)%size+size*y]-relief[(x+1)%size+size*((y+1)%size)];
-    pixels[4*k+3]=255*THREE.MathUtils.clamp(relief[k]+.49*lip,.025,.97);
+    // Essai : le grain peint reste ; les grandes fentes viennent du solveur de peau et creusent ce relief.
+    const fissure=size===512?barkFissures[k]/255:0;
+    pixels[4*k+3]=255*THREE.MathUtils.clamp(relief[k]+.49*lip-.6*fissure,.025,.97);
   }
 }
 
