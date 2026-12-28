@@ -14,6 +14,7 @@
 //! - **feet**: whoever goes from one door to all others spreads as a current does in a sheet, around the pillars: `Δφ = 0`, and there are as many steps
 //!   as `|∇φ|`.
 
+use crate::everywhere;
 use crate::noise::{hash, smoothstep, unit};
 use crate::shapes::{Mesh, STRIDE};
 use glam::{Vec3, Vec4};
@@ -24,6 +25,8 @@ use std::hash::{BuildHasherDefault, Hasher};
 pub const PITCH: f32 = 0.06;
 const AIR: f32 = 0.3;
 const WALK: f32 = 0.2;
+/// How many cells, or vertices, are looked at in one go.
+const PART: usize = 4096;
 
 /// For keys that are numbers.
 #[derive(Default, Clone, Copy)]
@@ -115,9 +118,11 @@ impl Marks {
 #[derive(Debug, Clone)]
 pub struct Skin {
     cells: Vec<Cell>,
-    /// The cells of each cube of the pitch.
-    held: Fast<u64, (u32, u32)>,
-    listed: Vec<u32>,
+    /// The cells by columns of the pitch, from the lowest of each to its highest: where the columns begin, how many there are along x and z, and where each begins.
+    corner: [i32; 2],
+    wide: [usize; 2],
+    column: Vec<u32>,
+    listed: Vec<(i32, u32)>,
     /// The neighbours of each, one list after the other.
     first: Vec<u32>,
     beside: Vec<u32>,
@@ -150,12 +155,12 @@ fn bell(h: u32) -> f32 {
 
 impl Skin {
     pub fn new(meshes: &[&Mesh]) -> Self {
-        // Points all over the triangles, nearer to one another than the cells are.
+        // Points all over the triangles, nearer to one another than the cells are: in rows along their longest side.
         let mut points: Vec<(u64, Vec3, Vec3, f32, u32)> = Vec::new();
         for m in meshes {
             for t in m.indices.as_chunks::<3>().0 {
-                let [a, b, c] = t.map(|i| m.place(i));
-                let whole = (b - a).cross(c - a);
+                let q = t.map(|i| m.place(i));
+                let whole = (q[1] - q[0]).cross(q[2] - q[0]);
                 let area = whole.length() / 2.0;
                 if area < 1e-7 {
                     continue;
@@ -163,20 +168,18 @@ impl Skin {
                 let told = Vec3::from_slice(&m.vertices[t[0] as usize * STRIDE + 3..]);
                 let n = whole / (2.0 * area) * whole.dot(told).signum();
                 let stone = m.vertices[t[0] as usize * STRIDE + 9].to_bits();
-                let long = a.distance(b).max(b.distance(c)).max(c.distance(a));
-                let many = (long / (0.7 * PITCH)).ceil().clamp(1.0, 400.0) as u32;
-                let each = area / (many * many) as f32;
-                for i in 0..many {
-                    for j in 0..many - i {
-                        for turned in 0..=u32::from(i + j + 1 < many) {
-                            let third = (1 + turned) as f32 / 3.0;
-                            let (u, v) = (
-                                (i as f32 + third) / many as f32,
-                                (j as f32 + third) / many as f32,
-                            );
-                            let p = a + (b - a) * u + (c - a) * v;
-                            points.push((key(cube(p)) << 1 ^ side(n) << 60, p, n, each, stone));
-                        }
+                let long = [0, 1, 2].map(|k| q[k].distance(q[(k + 1) % 3]));
+                let k = (0..3).fold(0, |m, k| if long[k] > long[m] { k } else { m });
+                let (a, b, c) = (q[k], q[(k + 1) % 3], q[(k + 2) % 3]);
+                let of = |l: f32| (l / (0.7 * PITCH)).ceil().max(1.0);
+                let rows = of(2.0 * area / long[k]);
+                for j in 0..rows as u32 {
+                    let (from, v, to) = (j as f32 / rows, (j as f32 + 0.5) / rows, (j as f32 + 1.0) / rows);
+                    let many = of(long[k] * (1.0 - v));
+                    let each = area * ((1.0 - from).powi(2) - (1.0 - to).powi(2)) / many;
+                    for i in 0..many as u32 {
+                        let p = a.lerp(b, (i as f32 + 0.5) / many * (1.0 - v)) + (c - a) * v;
+                        points.push((key(cube(p)) << 1 ^ side(n) << 60, p, n, each, stone));
                     }
                 }
             }
@@ -215,50 +218,73 @@ impl Skin {
                 .then(a.p.x.total_cmp(&b.p.x))
                 .then(a.p.z.total_cmp(&b.p.z))
         });
-        let mut listed: Vec<u32> = (0..cells.len() as u32).collect();
-        listed.sort_by_key(|i| key(cube(cells[*i as usize].p)));
-        let mut held = Fast::default();
-        let mut at = 0;
-        for l in listed
-            .chunk_by(|a, b| key(cube(cells[*a as usize].p)) == key(cube(cells[*b as usize].p)))
-        {
-            held.insert(key(cube(cells[l[0] as usize].p)), (at, l.len() as u32));
-            at += l.len() as u32;
+        let of = cells.iter().map(|c| cube(c.p));
+        let (low, high) = of.clone().fold(([i32::MAX; 2], [i32::MIN; 2]), |(l, h), [x, _, z]| {
+            ([l[0].min(x), l[1].min(z)], [h[0].max(x), h[1].max(z)])
+        });
+        let wide = [0, 1].map(|k| (high[k].saturating_sub(low[k]).max(0) + 1) as usize);
+        let at = |[x, _, z]: [i32; 3]| (x - low[0]) as usize * wide[1] + (z - low[1]) as usize;
+        let mut column = vec![0_u32; wide[0] * wide[1] + 1];
+        of.clone().for_each(|c| column[at(c) + 1] += 1);
+        for k in 1..column.len() {
+            column[k] += column[k - 1];
+        }
+        let mut next = column.clone();
+        let mut listed = vec![(0, 0); cells.len()];
+        // (They come from the highest to the lowest: taken backward, each column goes up.)
+        for (i, c) in of.enumerate().rev() {
+            let k = at(c);
+            listed[next[k] as usize] = (c[1], i as u32);
+            next[k] += 1;
         }
         let mut s = Skin {
             cells,
-            held,
+            corner: low,
+            wide,
+            column,
             listed,
             first: vec![0],
             beside: Vec::new(),
         };
-        for i in 0..s.cells.len() {
-            let own = s.cells[i];
-            let mut near = Vec::with_capacity(16);
-            s.around(own.p, 1, |j, c| {
-                let d2 = c.p.distance_squared(own.p);
-                if j as usize != i && c.n.dot(own.n) > -0.3 && d2 < (1.7 * PITCH) * (1.7 * PITCH) {
-                    near.push(j);
-                }
-            });
+        let all: Vec<usize> = (0..s.cells.len()).step_by(PART).collect();
+        let near = everywhere(&all, |from| {
+            let (mut many, mut near) = (Vec::with_capacity(PART), Vec::with_capacity(9 * PART));
+            for i in *from..(from + PART).min(s.cells.len()) {
+                let (own, before) = (s.cells[i], near.len());
+                s.around(own.p, |j, c| {
+                    let d2 = c.p.distance_squared(own.p);
+                    if j as usize != i && c.n.dot(own.n) > -0.3 && d2 < (1.7 * PITCH) * (1.7 * PITCH) {
+                        near.push(j);
+                    }
+                });
+                many.push((near.len() - before) as u32);
+            }
+            (many, near)
+        });
+        for (many, near) in near {
+            for n in many {
+                s.first.push(s.first[s.first.len() - 1] + n);
+            }
             s.beside.extend(near);
-            s.first.push(s.beside.len() as u32);
         }
         s
     }
-    /// The cells of the cubes around a point.
-    fn around(&self, p: Vec3, far: i32, mut f: impl FnMut(u32, &Cell)) {
-        let c = cube(p);
-        for x in -far..=far {
-            for y in -far..=far {
-                for z in -far..=far {
-                    let Some((at, many)) = self.held.get(&key([c[0] + x, c[1] + y, c[2] + z]))
-                    else {
-                        continue;
-                    };
-                    for j in &self.listed[*at as usize..(at + many) as usize] {
-                        f(*j, &self.cells[*j as usize]);
+    /// The cells of the cube that a point is in, and of those around it.
+    fn around(&self, p: Vec3, mut f: impl FnMut(u32, &Cell)) {
+        let [x, y, z] = cube(p);
+        for x in x - 1..=x + 1 {
+            for z in z - 1..=z + 1 {
+                let (i, j) = (x.wrapping_sub(self.corner[0]) as usize, z.wrapping_sub(self.corner[1]) as usize);
+                if i >= self.wide[0] || j >= self.wide[1] {
+                    continue;
+                }
+                let k = i * self.wide[1] + j;
+                let l = &self.listed[self.column[k] as usize..self.column[k + 1] as usize];
+                for (high, j) in &l[l.partition_point(|c| c.0 < y - 1)..] {
+                    if *high > y + 1 {
+                        break;
                     }
+                    f(*j, &self.cells[*j as usize]);
                 }
             }
         }
@@ -277,6 +303,68 @@ struct Water {
     through: Vec<f32>,
     dried: Vec<f32>,
     left: Vec<f32>,
+}
+
+/// Points that pass on to one another what they have, each held to something of its own: where all of it is at rest, `Σ k (x - y) + h x = g` at each of them.
+#[derive(Default)]
+struct Net {
+    /// With whom each is joined, and how well: one list after the other.
+    first: Vec<u32>,
+    ways: Vec<(u32, f32)>,
+    whole: Vec<f32>,
+    gives: Vec<f32>,
+}
+impl Net {
+    fn point(&mut self, ways: impl Iterator<Item = (u32, f32)>, held: f32, gives: f32) {
+        self.first.push(self.ways.len() as u32);
+        self.ways.extend(ways);
+        let own = &self.ways[self.first[self.first.len() - 1] as usize..];
+        self.whole.push(held + own.iter().map(|w| w.1).sum::<f32>());
+        self.gives.push(gives);
+    }
+    /// By conjugate gradients (Hestenes and Stiefel, 1952), from `x` on, until what is wrong is a hundredth of what is given.
+    fn solve(&self, mut x: Vec<f32>) -> Vec<f32> {
+        let many = x.len();
+        let parts: Vec<usize> = (0..many).step_by(8 * PART).collect();
+        let applied = |p: &[f32]| -> Vec<f32> {
+            everywhere(&parts, |from| {
+                (*from..(from + 8 * PART).min(many))
+                    .map(|i| {
+                        let end = self.first.get(i + 1).map_or(self.ways.len(), |x| *x as usize);
+                        let ways = &self.ways[self.first[i] as usize..end];
+                        self.whole[i] * p[i] - ways.iter().map(|(j, k)| k * p[*j as usize]).sum::<f32>()
+                    })
+                    .collect::<Vec<f32>>()
+            })
+            .concat()
+        };
+        let dot = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(a, b)| f64::from(a * b)).sum::<f64>();
+        let mut wrong: Vec<f32> = (self.gives.iter().zip(applied(&x))).map(|(g, a)| g - a).collect();
+        let eased = |r: &[f32]| -> Vec<f32> { r.iter().zip(&self.whole).map(|(r, w)| r / w).collect() };
+        let mut z = eased(&wrong);
+        let mut way = z.clone();
+        let mut left = dot(&wrong, &z);
+        let enough = 1e-4 * dot(&self.gives, &eased(&self.gives));
+        for _ in 0..1000 {
+            if left <= enough {
+                break;
+            }
+            let a = applied(&way);
+            let far = (left / dot(&way, &a)) as f32;
+            for i in 0..many {
+                x[i] += far * way[i];
+                wrong[i] -= far * a[i];
+            }
+            z = eased(&wrong);
+            let now = dot(&wrong, &z);
+            let on = (now / left) as f32;
+            for (w, z) in way.iter_mut().zip(&z) {
+                *w = z + on * *w;
+            }
+            left = now;
+        }
+        x
+    }
 }
 
 impl Past<'_> {
@@ -377,29 +465,35 @@ impl Past<'_> {
         }
         w
     }
-    /// `D Δw = e w`, by going over the cells down and up again until nothing moves: `fed` says how wet each is kept, and how strongly.
-    fn damp(&self, s: &Skin, long: f32, fed: &[(f32, f32)], sweeps: usize) -> Vec<f32> {
+    /// `D Δw = e w`: `long` is how far it goes in a middling stone, `fed` how wet each cell is kept, and how strongly.
+    fn damp(&self, s: &Skin, long: f32, fed: &[(f32, f32)]) -> Vec<f32> {
         let draws: Vec<f32> = (s.cells.iter())
             .map(|c| (0.9 * bell(c.stone ^ self.seed)).exp())
             .collect();
-        let mut w: Vec<f32> = fed.iter().map(|(x, k)| x * k.min(1.0)).collect();
         let lost = (PITCH / long).powi(2) * 6.0 / 4.0;
-        let mut go = |i: usize| {
-            let (mut sum, mut all) = (fed[i].0 * fed[i].1, lost + fed[i].1);
-            for j in s.beside(i) {
-                let j = *j as usize;
-                let k = 2.0 * draws[i] * draws[j] / (draws[i] + draws[j]) / 1.5;
-                sum += k * w[j];
-                all += k;
+        // Only as far as it gets: beyond six times how far it goes, less than a four hundredth of it is left.
+        let mut near: Vec<bool> = fed.iter().map(|f| f.1 > 1e-3).collect();
+        let mut next: Vec<u32> = (0..s.count() as u32).filter(|i| near[*i as usize]).collect();
+        for _ in 0..(6.0 * long / PITCH) as u32 {
+            let mut beyond = Vec::new();
+            for j in next.iter().flat_map(|i| s.beside(*i as usize)) {
+                if !near[*j as usize] {
+                    near[*j as usize] = true;
+                    beyond.push(*j);
+                }
             }
-            // (Past what it needs, so that it gets there in fewer goes.)
-            w[i] += 1.6 * (sum / all - w[i]);
-        };
-        for _ in 0..sweeps {
-            (0..s.count()).rev().for_each(&mut go);
-            (0..s.count()).for_each(&mut go);
+            next = beyond;
         }
-        w
+        let mut net = Net::default();
+        for i in 0..s.count() {
+            let (wet, held) = fed[i];
+            let ways = s.beside(i).iter().filter(|_| near[i]).map(|j| {
+                let (a, b) = (draws[i], draws[*j as usize]);
+                (*j, 2.0 * a * b / (a + b) / 1.5)
+            });
+            net.point(ways, lost + held, wet * held);
+        }
+        net.solve(fed.iter().map(|(wet, held)| wet * held.min(1.0)).collect())
     }
     /// The smoke at the surface.
     fn smoke(&self, s: &Skin) -> Vec<f32> {
@@ -436,7 +530,8 @@ impl Past<'_> {
         let (spreads, drifts, taken, kept) = (0.03, 0.045, 0.004, 0.004);
         let (by, up) = (spreads / (AIR * AIR), drifts / AIR);
         let mut c = vec![0.0f32; stone.len()];
-        for _ in 0..70 {
+        for _ in 0..400 {
+            let mut moved = 0.0f32;
             for y in 1..ny - 1 {
                 for z in 1..nz - 1 {
                     for x in 1..nx - 1 {
@@ -459,9 +554,15 @@ impl Past<'_> {
                         if !stone[k + nx * nz] {
                             all += up;
                         }
-                        c[k] = sum / all;
+                        // (Past what it needs, so that it gets there in fewer goes.)
+                        let d = 1.5 * (sum / all - c[k]);
+                        c[k] += d;
+                        moved = moved.max(d.abs());
                     }
                 }
+            }
+            if moved < 2e-4 {
+                break;
             }
         }
         // Which way the wall is that a plume leans on.
@@ -583,28 +684,16 @@ impl Past<'_> {
                     };
                 }
             }
-            let mut f = vec![0.0f32; nx * nz];
-            for turn in 0..500 {
-                let mut moved = 0.0f32;
-                for k in nx..nx * (nz - 1) {
-                    if !free[k] {
-                        continue;
-                    }
-                    let (mut sum, mut all) = (gives[k], 1e-4);
-                    for j in [k - 1, k + 1, k - nx, k + nx] {
-                        if free[j] {
-                            sum += f[j];
-                            all += 1.0;
-                        }
-                    }
-                    let d = 1.85 * (sum / all - f[k]);
-                    f[k] += d;
-                    moved = moved.max(d.abs());
-                }
-                if turn > 20 && moved < 1e-4 {
-                    break;
-                }
+            let mut net = Net::default();
+            for k in 0..nx * nz {
+                // (Held to nothing by next to nothing, or it could be as high as one likes everywhere.)
+                let ways = [(-1, 0), (1, 0), (0, -1), (0, 1)].into_iter().filter_map(|(x, z)| {
+                    let j = k as i32 + x + z * nx as i32;
+                    (free[k] && free[j as usize]).then_some((j as u32, 1.0))
+                });
+                net.point(ways, if free[k] { 1e-5 } else { 1.0 }, if free[k] { gives[k] } else { 0.0 });
             }
+            let f = net.solve(vec![0.0; nx * nz]);
             for k in nx..nx * (nz - 1) {
                 if free[k] {
                     let along = |a: usize, b: usize| {
@@ -666,7 +755,7 @@ impl Past<'_> {
                 }
             })
             .collect();
-        let damp = self.damp(s, 0.7, &fed, 28);
+        let damp = self.damp(s, 0.4, &fed);
         let smoke = self.smoke(s);
         let feet = self.feet(s);
         // A place that many feet go over has as many as the mean of those that some do.
@@ -757,7 +846,7 @@ impl Aged {
     /// What is left there of the colour, then of the roughness; `n`: only by cells that are turned as it is.
     pub fn at(&self, p: Vec3, n: Option<Vec3>) -> Vec4 {
         let (mut sum, mut all) = (Vec4::ZERO, 0.0);
-        self.skin.around(p, 1, |j, c| {
+        self.skin.around(p, |j, c| {
             let mut by = (-c.p.distance_squared(p) / (0.55 * PITCH * PITCH)).exp() * c.area;
             if let Some(n) = n {
                 by *= (0.15 + c.n.dot(n)).max(0.0).powi(2);
@@ -776,7 +865,7 @@ impl Aged {
         /// How far a point has gone, and which way: into the stone. (By the point alone, so that two stones that meet there still do.)
     fn worn(&self, p: Vec3) -> Vec3 {
         let (mut sum, mut out, mut all) = (0.0, Vec3::ZERO, 0.0);
-        self.skin.around(p, 1, |j, c| {
+        self.skin.around(p, |j, c| {
             let by = (-c.p.distance_squared(p) / (0.55 * PITCH * PITCH)).exp() * c.area;
             sum += self.gone[j as usize] * by;
             out += c.n * by;
@@ -787,72 +876,78 @@ impl Aged {
     /// Cuts the triangles of a mesh wherever this changes along one of their sides and nobody would see it, then lays it on them. (Whether a side is cut goes
     /// by its two ends alone: the triangles on both sides of it agree, even those of two stones.)
     pub fn lay_on(&self, m: &mut Mesh, finer: bool) {
+        // The sides that are known to stay whole.
+        let mut whole = Fast::default();
         for _ in 0..if finer { 4 } else { 0 } {
-            if !self.cut(m) {
+            if !self.cut(m, &mut whole) {
                 break;
             }
         }
-        m.over = (m.vertices.as_chunks::<STRIDE>().0.iter())
-            .map(|v| {
-                                let (p, n) = (Vec3::from_slice(v), Vec3::from_slice(&v[3..]));
-                self.at(p, Some(n)).to_array()
-            })
-            .collect();
-        for v in m.vertices.as_chunks_mut::<STRIDE>().0 {
-            let p = Vec3::from_slice(v);
-            v[..3].copy_from_slice(&(p + self.worn(p)).to_array());
+        let parts: Vec<&[[f32; STRIDE]]> = m.vertices.as_chunks::<STRIDE>().0.chunks(PART).collect();
+        let told = everywhere(&parts, |part| {
+            part.iter()
+                .map(|v| {
+                    let (p, n) = (Vec3::from_slice(v), Vec3::from_slice(&v[3..]));
+                    (self.at(p, Some(n)).to_array(), p + self.worn(p))
+                })
+                .collect::<Vec<_>>()
+        });
+        m.over = Vec::with_capacity(m.count() as usize);
+        for (v, (over, p)) in (m.vertices.as_chunks_mut::<STRIDE>().0.iter_mut()).zip(told.into_iter().flatten()) {
+            v[..3].copy_from_slice(&p.to_array());
+            m.over.push(over);
         }
     }
-    fn cut(&self, m: &mut Mesh) -> bool {
-        let wide = |a: Vec3, b: Vec3| {
-            let l = a.distance(b);
-            if l < 1.5 * PITCH {
-                return false;
-            }
-            let (from, to) = (self.at(a, None), self.at(b, None));
-            let gone = (self.worn(a), self.worn(b));
-            let n = (l / PITCH).ceil() as u32;
-            (1..n).any(|k| {
-                let t = k as f32 / n as f32;
-                let p = a.lerp(b, t);
-                let d = (self.at(p, None) - from.lerp(to, t)).abs();
-                d.x.max(d.y).max(0.6 * d.w) > 0.045
-                    || self.worn(p).distance(gone.0.lerp(gone.1, t)) > 0.0015
-            })
-        };
-        let mut middles: Fast<u64, Option<u32>> = Fast::default();
+    /// Whether what lies on a side changes along it otherwise than from one end to the other.
+    fn changes(&self, a: Vec3, b: Vec3) -> bool {
+        let n = (a.distance(b) / PITCH).ceil() as u32;
+        let (from, to) = (self.at(a, None), self.at(b, None));
+        let gone = (self.worn(a), self.worn(b));
+        (1..n).any(|k| {
+            let t = k as f32 / n as f32;
+            let p = a.lerp(b, t);
+            let d = (self.at(p, None) - from.lerp(to, t)).abs();
+            d.x.max(d.y).max(0.6 * d.w) > 0.045 || self.worn(p).distance(gone.0.lerp(gone.1, t)) > 0.0015
+        })
+    }
+    fn cut(&self, m: &mut Mesh, whole: &mut Fast<u64, ()>) -> bool {
         let old = std::mem::take(&mut m.indices);
-        let mut some = false;
-        for t in old.as_chunks::<3>().0 {
-            let mut middle = |a: u32, b: u32| -> Option<u32> {
-                let (a, b) = (a.min(b), a.max(b));
-                *middles
-                    .entry(u64::from(a) << 32 | u64::from(b))
-                    .or_insert_with(|| {
-                        let (p, q) = (m.place(a), m.place(b));
-                        // (From the same end for all who share it, or the last bit could differ.)
-                        let from = p.to_array().partial_cmp(&q.to_array());
-                        let (p, q) = if from == Some(std::cmp::Ordering::Greater) {
-                            (q, p)
-                        } else {
-                            (p, q)
-                        };
-                        wide(p, q).then(|| {
-                            let [x, y] = [a, b].map(|i| i as usize * STRIDE);
-                            let mut own: [f32; STRIDE] = std::array::from_fn(|k| {
-                                (m.vertices[x + k] + m.vertices[y + k]) / 2.0
-                            });
-                            let n = Vec3::from_slice(&own[3..]).normalize_or(Vec3::Y);
-                            own[3..6].copy_from_slice(&n.to_array());
-                            m.vertices.extend(own);
-                            m.count() - 1
-                        })
-                    })
-            };
-            let [a, b, c] = *t;
-            let (ab, bc, ca) = (middle(a, b), middle(b, c), middle(c, a));
-            some |= ab.or(bc).or(ca).is_some();
-            match (ab, bc, ca) {
+        let side = |a: u32, b: u32| u64::from(a.min(b)) << 32 | u64::from(a.max(b));
+        let mut sides: Vec<u64> = (old.as_chunks::<3>().0.iter())
+            .flat_map(|t| [side(t[0], t[1]), side(t[1], t[2]), side(t[2], t[0])])
+            .filter(|k| !whole.contains_key(k))
+            .collect();
+        sides.sort_unstable();
+        sides.dedup();
+        let parts: Vec<&[u64]> = sides.chunks(PART).collect();
+        let told = everywhere(&parts, |part| {
+            part.iter()
+                .map(|k| {
+                    let (p, q) = (m.place((k >> 32) as u32), m.place(*k as u32));
+                    // (From the same end for all who share it, or the last bit could differ.)
+                    let back = p.to_array().partial_cmp(&q.to_array()) == Some(std::cmp::Ordering::Greater);
+                    let (p, q) = if back { (q, p) } else { (p, q) };
+                    p.distance(q) > 1.5 * PITCH && self.changes(p, q)
+                })
+                .collect::<Vec<bool>>()
+        });
+        let mut middles: Fast<u64, u32> = Fast::default();
+        for (k, cut) in sides.iter().zip(told.into_iter().flatten()) {
+            if !cut {
+                whole.insert(*k, ());
+                continue;
+            }
+            let [x, y] = [(k >> 32) as usize, *k as u32 as usize].map(|i| i * STRIDE);
+            let mut own: [f32; STRIDE] = std::array::from_fn(|k| (m.vertices[x + k] + m.vertices[y + k]) / 2.0);
+            let n = Vec3::from_slice(&own[3..]).normalize_or(Vec3::Y);
+            own[3..6].copy_from_slice(&n.to_array());
+            m.vertices.extend(own);
+            middles.insert(*k, m.count() - 1);
+        }
+        m.indices.reserve(old.len() + 6 * middles.len());
+        for [a, b, c] in old.as_chunks::<3>().0.iter().copied() {
+            let middle = |a: u32, b: u32| middles.get(&side(a, b)).copied();
+            match (middle(a, b), middle(b, c), middle(c, a)) {
                 (None, None, None) => m.indices.extend([a, b, c]),
                 (Some(x), None, None) => m.indices.extend([a, x, c, x, b, c]),
                 (None, Some(x), None) => m.indices.extend([b, x, a, x, c, a]),
@@ -860,14 +955,13 @@ impl Aged {
                 (Some(x), Some(y), None) => m.indices.extend([x, b, y, a, x, y, a, y, c]),
                 (None, Some(x), Some(y)) => m.indices.extend([x, c, y, b, x, y, b, y, a]),
                 (Some(y), None, Some(x)) => m.indices.extend([x, a, y, c, x, y, c, y, b]),
-                (Some(x), Some(y), Some(z)) => {
-                    m.indices.extend([a, x, z, x, b, y, z, y, c, x, y, z])
-                }
+                (Some(x), Some(y), Some(z)) => m.indices.extend([a, x, z, x, b, y, z, y, c, x, y, z]),
             }
         }
-        some
+        !middles.is_empty()
     }
 }
+
 #[cfg(test)]
 mod tests {
     #[test]
