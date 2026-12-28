@@ -2,6 +2,18 @@ import * as THREE from 'three';
 
 export const fernRadius=30;
 
+// Aim for whole samples on the 4x MSAA target. WebGL leaves the actual
+// alpha-to-coverage mask to the driver. Centre our four transitions at
+// .2, .4, .6 and .8, with a fixed screen phase only within ±.044.
+// Below .156 the result is always zero, so .15 is safe for early exits.
+export const plantCoverage=/* glsl */`
+  float plantCoverage(float opacity){
+    vec3 h=fract(floor(gl_FragCoord.xyx)*vec3(.1031,.1030,.0973));
+    h+=dot(h,h.yzx+33.33);
+    float phase=fract((h.x+h.y)*h.z);
+    return .25*floor(clamp(5.*opacity+.44*(phase-.5),0.,4.));
+  }`;
+
 // Each leaf has a central rachis, paired pinnae and incised edges.
 // Red holds coverage and green its premultiplied light response.
 function pinnateLeaf(){
@@ -78,6 +90,7 @@ const vertexShader=`
   void main(){
     vec3 delta=foot.xyz-cameraPosition;
     weight=1.-smoothstep(324.,${fernRadius**2}.,dot(delta,delta));
+    if(weight<.15){gl_Position=vec4(0.,0.,2.,1.);return;}
     vec3 p=position;
     mat2 plane=mat2(axis.x,axis.y,-axis.y,axis.x);
     vec2 grade=vec2(axis.z,foot.w);
@@ -96,6 +109,7 @@ const vertexShader=`
     gl_Position=projectionMatrix*viewMatrix*vec4(foot.xyz+p*axis.w,1.);
   }`;
 const fragmentShader=`
+  ${plantCoverage}
   uniform sampler2D leaf;
   varying vec2 st;
   varying vec3 pigment;
@@ -103,7 +117,8 @@ const fragmentShader=`
   void main(){
     vec2 sampleLeaf=texture2D(leaf,st,-.25).rg;
     float alpha=weight*smoothstep(.10,.74,sampleLeaf.x);
-    if(alpha<.08)discard;
+    alpha=plantCoverage(alpha);
+    if(alpha==0.)discard;
     gl_FragColor=vec4(pigment*(.31+1.14*sampleLeaf.y/sampleLeaf.x),alpha);
   }`;
 

@@ -51,15 +51,22 @@ float dayFresnel(float cosine,float normal) {
 }
 // Isotropic GGX with height-correlated Smith visibility. The light is
 // specified as irradiance divided by pi so the pi in D cancels.
-vec3 dayCoated(vec3 base,vec3 n,vec3 view,float roughness,vec3 vis,float coverage) {
-  float nl=max(0.,dot(n,sun)),nv=max(.001,dot(n,view));
+// F0 describes the outer interface. Coverage is the projected share of
+// the surface carrying the lobe, independent of pore saturation.
+vec3 dayDielectric(vec3 base,vec3 n,vec3 view,float roughness,vec3 vis,float coverage,float f0) {
+  float nl=max(0.,dot(n,sun)),facing=dot(n,view),nv=max(.001,facing);
   vec3 halfVector=(sun+view)*inversesqrt(max(.00001,2.+2.*dot(sun,view)));
   float nh=clamp(dot(n,halfVector),0.,1.);
   float a=max(.06,roughness*roughness),a2=a*a;
   float d=nh*nh*(a2-1.)+1.;
   float g=.5/max(.001,nl*sqrt(nv*nv*(1.-a2)+a2)+nv*sqrt(nl*nl*(1.-a2)+a2));
-  float f=coverage*dayFresnel(dot(view,halfVector),.035);
+  // A perturbed normal can turn away from the viewer on a visible
+  // triangle. Clamping nv in Smith alone turns those facets into sparks.
+  float f=coverage*dayFresnel(dot(view,halfVector),f0)*smoothstep(0.,.045,facing);
   return base*dayAmbient(n,vis)+dayBeam*(nl*vis.r)*((1.-f)*base+f*a2*g/(d*d));
+}
+vec3 dayCoated(vec3 base,vec3 n,vec3 view,float roughness,vec3 vis,float coverage) {
+  return dayDielectric(base,n,view,roughness,vis,coverage,.035);
 }
 vec3 daySurface(vec3 base,vec3 n,vec3 view,float roughness,vec3 vis) {
   return dayCoated(base,n,view,roughness,vis,1.);

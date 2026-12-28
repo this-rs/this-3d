@@ -4,7 +4,7 @@ import {causticLight} from './caustics.js';
 import {createHands,handMotion} from './hands.js';
 import {normalLoad} from './foot-loads.js';
 import {athlete,athleteSurface,faceMotion} from './athlete.js';
-import {tailor} from './hiker.js';
+import {tailor,weaveGLSL} from './hiker.js';
 import {lakeSurface,lakeOptics} from './wake-surface.js';
 
 const {smoothstep:smooth,lerp:mix,clamp}=T.MathUtils;
@@ -504,7 +504,7 @@ void main(){
   gl_Position=projectionMatrix*viewMatrix*vec4(apparent,1.);
 }`;
 
-const fragmentShader=daylightGLSL+causticLight+athleteSurface+/* glsl */`
+const fragmentShader=daylightGLSL+weaveGLSL+causticLight+athleteSurface+/* glsl */`
 ${lakeSurface}
 uniform sampler2D field;
 ${lakeOptics}
@@ -609,7 +609,7 @@ vec3 immersedLight(vec3 base,vec3 n,vec3 view,float roughness,vec3 vis,
   float a=max(.1,roughness*roughness),a2=a*a;
   float d=nh*nh*(a2-1.)+1.;
   float g=.5/max(.001,nl*sqrt(nv*nv*(1.-a2)+a2)+nv*sqrt(nl*nl*(1.-a2)+a2));
-  float f=dayFresnel(dot(view,halfVector),.003);
+  float f=dayFresnel(dot(view,halfVector),.003)*smoothstep(0.,.045,nv);
   vec3 diffuse=base*mix(dayAmbient(n,vis),vec3(.092,.24,.31)*vis.g,.47)*exp(-sigma*depth);
   float entry=1.-dayFresnel(dot(sun,surface),.0204);
   return diffuse+beam*(entry*focus*vis.r*nl)*((1.-f)*base+f*a2*g/(d*d));
@@ -625,11 +625,16 @@ void main(){
   vec3 waterLight=mix(vec3(.26,.39,.61)*vis.g,vec3(1.),vis.r);
   // Weave and stress folds in the rest coordinates stay glued to wet
   // fabric. Fade each frequency out as its projected period shrinks.
-  float phase=dot(local,vec3(544.,381.,725.));
-  float thread=sin(phase)*sin(dot(local,vec3(-461.,655.,292.)))*(1.-smoothstep(.7,3.,fwidth(phase)));
-  float grain=sin(phase*.103)*cos(dot(local,vec3(-51.,97.,43.)));
-  float fold=local.y*138.+3.7*sin(local.z*16.+local.x*12.)+grain*.36;
-  float ridge=sin(fold)*(1.-smoothstep(.6,2.4,fwidth(fold)));
+  float thread=fabricThread(local);
+  // Fabric bunches at the boot, bent knee, belt and sleeve. Break
+  // coherence across the two legs and taper the folds into flat panels.
+  vec3 q=local*vec3(37.,28.,41.);
+  float tension=sin(q.x+.73*q.y+q.z)+.68*sin(1.37*q.x-.54*q.y-1.6*q.z);
+  float grain=threadBand(dot(local,vec3(-53.,96.,38.))+1.5*tension);
+  float flex=min(min(abs(local.y-.19),abs(local.y-.51)),
+                 min(abs(local.y-.92),abs(local.y-1.18)));
+  float fold=local.y*119.+tension*2.35+q.x+grain*.42;
+  float ridge=threadBand(fold)*(1.-smoothstep(.01,.132,flex));
   float aa=clamp(.53*length(fwidth(local)),.0004,.012);
   float relief=0.,bare=0.;
   vec4 cloth=fabric;
@@ -681,9 +686,8 @@ void main(){
     (dFdy(relief)-dot(dFdy(local),filmSlope))*b;
   gradient*=sign(det)/max(abs(det),1.e-7);
   n=normalize(n-gradient*inversesqrt(1.+3.*neoprene*dot(gradient,gradient)));
-  float coverage=1.;
   float darkening=pattern>.5?mix(.17,.065,bare):.27;
-  vec3 base=cloth.rgb*(1.+.019*thread+clothPanel*(.043*grain+.048*ridge)-darkening*wet*(1.-.6*soaked)-.49*soaked);
+  vec3 base=cloth.rgb*(1.+.019*thread+clothPanel*(.014*grain+.047*ridge)-darkening*wet*(1.-.6*soaked)-.49*soaked);
   if(pattern>.5){
     base*=1.+.026*grain+.017*thread-.053*retention*mobile;
     // Skin in contact with a sunlit lake receives a cool, broad fill
@@ -834,7 +838,7 @@ void main(){
     float rim=1.-smoothstep(.0008,.003+.48*aa,abs(contact-.003));
     radiance=mix(radiance,vec3(.62,.78,.81),rim*(.052+.12*film+.087*wave.a));
   }
-  gl_FragColor=vec4(mirrorPass||(submergedView&&cameraPosition.y>0.)?radiance:dayDisplay(radiance),coverage);
+  gl_FragColor=vec4(mirrorPass||(submergedView&&cameraPosition.y>0.)?radiance:dayDisplay(radiance),1.);
 }`;
 
 // Build absolute bind-to-pose matrices once per frame. The GPU deforms
@@ -854,7 +858,7 @@ export function createAvatar({sun,light,height,wardrobe}){
   const fingers=createHands(),breathing=new T.Vector2();
   const uniforms={...fingers.uniforms,breathing:{value:breathing},sun:{value:sun},...light.uniforms,joints:{value:joints},rotations:{value:rotations},
     submergedView:{value:false},waterPass:{value:0},moisture:{value:moisture},sections:{value:sections},transport:{value:transport}};
-  const material=new T.ShaderMaterial({uniforms,vertexShader,fragmentShader,transparent:true,name:'Nadir · explorer'});
+  const material=new T.ShaderMaterial({uniforms,vertexShader,fragmentShader,name:'Nadir · explorer'});
   const mesh=new T.Mesh(outfits[0],material);
   mesh.name='Explorer';
   const pivot=new T.Vector3(),p=new T.Vector3(),q=new T.Vector3();

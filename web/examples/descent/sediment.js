@@ -48,7 +48,7 @@ uvec3 depositHash(ivec3 cell){
 }
 
 vec3 deposit(ivec3 cell,vec3 delta,mat2 dp,
-             bool lighting,inout vec2 slope,inout float variance){
+             bool lighting,bool pigment,inout vec2 slope,inout float variance){
   // Inverse skew. A vertex vanishes with zero derivative by the time
   // its opposite face is crossed. Neighbours share all surviving taps.
   vec3 d=delta-dot(delta,vec3(1./6.));
@@ -72,6 +72,7 @@ vec3 deposit(ivec3 cell,vec3 delta,mat2 dp,
     vec2 n=textureGrad(minerals,vec3(uv,2.),footprint[0],footprint[1]).rg-.5;
     slope+=w*(axis*n);
   }
+  if(!pigment)return vec3(0.);
   return w*(textureGrad(minerals,vec3(uv,1.),footprint[0],footprint[1]).rgb-trailMean);
 }
 
@@ -87,7 +88,7 @@ void depositLattice(vec2 p,out ivec3 cell,out vec3 f,out vec3 i,out vec3 j){
   i=min(g,l.zxy);j=max(g,l.zxy);
 }
 
-vec3 groundScan(vec2 p,mat2 dp,bool lighting,out vec2 slope){
+vec3 groundScan(vec2 p,mat2 dp,bool lighting,bool pigment,out vec2 slope){
   ivec3 cell;
   vec3 f,i,j;
   depositLattice(p,cell,f,i,j);
@@ -100,7 +101,7 @@ vec3 groundScan(vec2 p,mat2 dp,bool lighting,out vec2 slope){
   vec3 corners[4]=vec3[4](vec3(0.),i,j,vec3(1.));
   for(int tap=0;tap<4;tap++){
     vec3 offset=corners[tap];
-    colour+=deposit(cell+ivec3(offset),f-offset,dp,lighting,slope,v);
+    colour+=deposit(cell+ivec3(offset),f-offset,dp,lighting,pigment,slope,v);
   }
   // Normalise both colour residuals and slopes by the RMS gain. Linear
   // averaging would leave a recurring lattice of low-contrast patches.
@@ -110,6 +111,6 @@ vec3 groundScan(vec2 p,mat2 dp,bool lighting,out vec2 slope){
 }
 
 vec3 sediment(vec2 p,mat2 dp,bool lighting,out vec2 slope){
-  return dayLinear(groundScan(p,dp,lighting,slope));
+  return dayLinear(groundScan(p,dp,lighting,true,slope));
 }
 `;

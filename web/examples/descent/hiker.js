@@ -275,7 +275,20 @@ void main(){
   gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
 }`;
 
-const fragmentShader=daylightGLSL+/* glsl */`
+// Both travellers use metric bind-pose coordinates. Filter the two
+// frequencies of the product separately (a single warp filter aliases
+// when the weft runs across the screen while the warp runs into it).
+export const weaveGLSL=/* glsl */`
+float threadBand(float phase){
+  return cos(phase)*(1.-smoothstep(.72,2.85,fwidth(phase)));
+}
+float fabricThread(vec3 p){
+  float warp=dot(p,vec3(544.,381.,725.));
+  float weft=dot(p,vec3(-461.,655.,292.));
+  return .5*(threadBand(warp-weft)-threadBand(warp+weft));
+}
+`;
+const fragmentShader=daylightGLSL+weaveGLSL+/* glsl */`
 varying vec3 world,up,local;
 varying vec4 cloth;
 varying vec2 exposed;
@@ -287,9 +300,7 @@ void main(){
   vis.g*=.46+.54*exposed.y;
   // Fold shading stays in garment space as the shoulders rise. Attenuate
   // the thread pattern once its spacing falls below the pixel footprint.
-  float weave=dot(local,vec3(554.,311.,425.));
-  float thread=sin(weave)*(1.-smoothstep(.7,3.,fwidth(weave)));
-  vec3 base=cloth.rgb*(1.+.085*thread);
+  vec3 base=cloth.rgb*(1.+.035*fabricThread(local));
   vec3 c=dayCoated(base,n,eye,cloth.a,vis,.55);
   float edge=1.-clamp(dot(n,eye),0.,1.);
   c+=dayBeam*(.068*vis.r*edge*edge*edge*max(0.,dot(n,sun)));

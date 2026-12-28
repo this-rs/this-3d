@@ -34,6 +34,28 @@ test('plant communities follow the ground and survive moving the landing site',(
   equal(plantPatches(sea,sea.height).size,0);
 });
 
+test('rush fans mix vegetative and flowering shoots rooted at the same grade',()=>{
+  const home=worldFrame(),shoots=new Map();
+  for(const {kind,data} of plantPatches(home,home.height,0,-34).values()){
+    if(kind!=='rush')continue;
+    for(let i=0;i<data.length;i+=16){
+      const phase=data[i+15],profile=data[i+11];
+      if(!shoots.has(phase))shoots.set(phase,{leaves:0,spikes:0,count:0});
+      const shoot=shoots.get(phase);
+      shoot.count++;
+      if(profile===3)shoot.spikes++;
+      if(profile===0){
+        equal(data[i+3],0);
+        ok(Math.abs(data[i+1]+.027-home.height(data[i],data[i+2]))<.0001);
+        shoot.leaves++;
+      }
+    }
+  }
+  const fans=[...shoots.values()];
+  ok(fans.some(s=>s.spikes===0)&&fans.some(s=>s.spikes===1));
+  ok(fans.every(s=>s.count<=9 && s.leaves>=6));
+});
+
 test('birds bank along their velocity, articulate the wings and clear the terrain',()=>{
   const origin=worldFrame(),tracks=birdTracks(origin,createPlacement(origin));
   ok(tracks.some(t=>t.hawk)&&tracks.some(t=>!t.hawk));

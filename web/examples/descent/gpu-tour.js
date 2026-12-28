@@ -5,9 +5,11 @@ import {sceneStart} from './scene-start.js';
 const orbitSeconds=5;
 const standard={phases:['Globe','Descente','Marche','Nage'],duration:orbitSeconds+crossingDuration};
 // A close-up run stays at one landing site. Site loading and travel would
-// otherwise dominate short samples and contaminate comparisons between trees.
+// otherwise dominate short samples and contaminate comparisons between views.
 const tours=new Map([['#mesure',standard]]);
-for(const [id,title] of [['feuilles','Feuilles'],['nervures','Nervures'],['aiguilles','Aiguilles'],['epicea','Épicéa']]){
+for(const [id,title] of [
+  ['feuilles','Feuilles'],['nervures','Nervures'],['aiguilles','Aiguilles'],['epicea','Épicéa'],['plage','Plage'],
+]){
   tours.set('#mesure-'+id,{scene:'#'+id,phases:[title],duration:10});
 }
 export function tourRoute(hash){return tours.get(hash);}
@@ -17,13 +19,16 @@ const number=new Intl.NumberFormat('fr-FR',{maximumFractionDigits:1});
 // walker, waves, weather and dive. Only the input and camera are scripted.
 export function gpuTour(view,route=standard){
   if(route.scene){
-    const {x,z,yaw,pitch}=sceneStart(route.scene);
+    const {x,z,yaw,pitch,third,heading,detail,wetsuit}=sceneStart(route.scene);
     return t=>{
       // Two identical five-second sweeps centred on the player's saved
       // pose. Keep animation live, weather frozen and the walker still.
-      const time=Math.min(t,route.duration),angle=2*Math.PI*time/5;
-      const look={x,z,yaw:yaw+.14*Math.sin(angle),pitch:pitch+.04*Math.sin(2*angle),
+      const time=Math.min(t,route.duration),angle=2*Math.PI*(time%5)/5,sweep=Math.sin(angle);
+      const look={x,z,yaw:yaw+.14*sweep,pitch:pitch+.04*Math.sin(2*angle),
         observer:'human',time,weatherTime:0};
+      // Prepare both the hiker and the reflection before the first
+      // measured draw. Zoom the camera without turning the hiker.
+      if(third)Object.assign(look,{thirdPerson:true,heading,wetsuit,elapsed:time,detail:detail-.35*sweep});
       if(view.waiting(1,1,look))return;
       view.draw(1,look);
       return 0;
@@ -100,7 +105,7 @@ export async function measureTour(view,gl,canvas,device,route=standard){
     (scene?' · '+scene+' · Humain · Météo figée · 2 × 5 s':'');
   panel.querySelector('small').textContent=device;
   const status=panel.querySelector('p');
-  if(scene)status.textContent='Préparation du feuillage…';
+  if(scene)status.textContent='Préparation de la scène…';
   const [explore,retry]=panel.querySelectorAll('button');
   const exit=()=>location.reload();
   explore.onclick=()=>{location.hash='monde';};

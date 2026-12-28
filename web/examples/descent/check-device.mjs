@@ -1,7 +1,7 @@
 // From the repository root, after bash wasm/build.sh --planet.
 // With --gpu, measure the delivered player on a machine with a WebGL GPU.
-// Add --tour=aiguilles, --tour=epicea, --tour=feuilles or --tour=nervures
-// for one close-up at the same viewport instead of the full crossing.
+// Add --tour=plage or any close-up ID registered in gpu-tour.js
+// for two five-second sweeps at the same viewport.
 // Without it, exercise the refusal paths even in a CPU-only CI worker.
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -175,7 +175,7 @@ for(const args of modes){
         await page.goto(url+'#blocked');
         await page.waitForSelector('#status.replay');
         const blocked=await page.locator('#status pre').textContent();
-        assert.match(blocked,/Vol 20/);
+        assert.match(blocked,/Vol 21/);
         assert.match(blocked,/Création différée/);
         assert.match(blocked,/WebGL 2 standard · désactivé/);
         assert.match(await page.locator('#video-note').innerText(),/chrome:\/\/gpu/);

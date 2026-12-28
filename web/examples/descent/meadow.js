@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {trailDistance} from './site.js';
-import {createBracken,fernRadius} from './bracken.js';
+import {createBracken,fernRadius,plantCoverage} from './bracken.js';
 
 const turn=2*Math.PI;
 const saturate=x=>Math.min(1,Math.max(0,x));
@@ -240,6 +240,7 @@ const fragment=/* glsl */`
   varying vec3 pigment;
   #ifndef LEAVES
     varying float cover;
+    ${plantCoverage}
   #endif
   void main(){
     #ifdef LEAVES
@@ -252,24 +253,25 @@ const fragment=/* glsl */`
       vec2 tile=coord*4.;
       vec2 span=fwidth(tile);
       float footprint=max(span.x,span.y);
+      // Take the implicit texture derivatives before any lanes exit.
+      // An empty texel cannot contribute even before the edge taper.
+      float oblique=clamp(7.*abs(span.x-span.y),0.,1.);
+      vec4 c=texture2D(herbs,coord,-.25-.68*oblique);
+      float resolved=1.-smoothstep(.042,.147,footprint);
+      // Below one pixel per stem the mean alpha already measures the
+      // visible fraction of the blades. A second hard knee at this scale
+      // erases the seed heads and leaves a bare strip in the middle.
+      float fill=mix(smoothstep(.1,.78,c.a),min(1.,1.62*c.a),smoothstep(.004,.023,footprint));
+      float opacity=cover*fill*resolved;
+      if(opacity<.15)discard;
       vec2 p=fract(tile)*2.-1.;
       // Shade thin projections as individual bunches. Their lower
       // blades should merge with the soil before the last seed heads.
       float bunches=.5+.5*sin(37.*p.x+12.*floor(tile.x)+floor(tile.y)*1.734);
       float taper=1.-smoothstep(.15,.98,dot(p,p)+.38*bunches);
       float body=smoothstep(-.86,-.18,p.y)*(1.-smoothstep(.28,.92,p.y));
-      float resolved=1.-smoothstep(.042,.147,footprint);
-      // A slanted footprint still resolves individual fronds along its
-      // long edge. Avoid choosing the coarse square mip on that axis.
-      float oblique=clamp(7.*abs(span.x-span.y),0.,1.);
-      vec4 c=texture2D(herbs,coord,-.25-.68*oblique);
-      // Below one pixel per stem the mean alpha already measures the
-      // visible fraction of the blades. A second hard knee at this scale
-      // erases the seed heads and leaves a bare strip in the middle.
-      float fill=mix(smoothstep(.1,.78,c.a),min(1.,1.62*c.a),smoothstep(.004,.023,footprint));
-      float opacity=cover*fill*resolved*
-        mix(1.,taper*body,smoothstep(.006,.065,footprint));
-      if(opacity<.08)discard;
+      opacity=plantCoverage(opacity*mix(1.,taper*body,smoothstep(.006,.065,footprint)));
+      if(opacity==0.)discard;
       gl_FragColor=vec4(pigment*c.rgb/c.a,opacity);
     #endif
   }`;

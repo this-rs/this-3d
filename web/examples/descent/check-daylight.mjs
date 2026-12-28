@@ -7,6 +7,7 @@ import {engines} from '../../scripts/support/engines.mjs';
 const code=buildSync({stdin:{resolveDir:import.meta.dirname,contents:`
   import * as THREE from 'three';
   import {terrainMesh,createDaylight} from '@this-rs/3d/three';
+  import {daylightGLSL} from '../../src/daylight.js';
   import {landscapeAirGLSL,landscapeLightGLSL} from './landscape-light.js';
   const canvas=document.querySelector('canvas'),renderer=new THREE.WebGLRenderer({canvas});
   renderer.setSize(32,32,false);
@@ -52,7 +53,29 @@ const code=buildSync({stdin:{resolveDir:import.meta.dirname,contents:`
   const row=new Uint8Array(32*4);
   gl.readPixels(0,16,32,1,gl.RGBA,gl.UNSIGNED_BYTE,row);
   window.landscape={row:[...row],error:gl.getError()};
-  probe.dispose();renderer.dispose();
+  probe.dispose();
+
+  // Isolate reflected light at normal incidence. With black diffuse,
+  // roughness .5 and N=L=V, the result must be 4*F0*dayBeam. The last
+  // pixel puts only the view behind the perturbed normal.
+  const dielectric=new THREE.ShaderMaterial({
+    uniforms:{sun:{value:new THREE.Vector3(0,1,0)}},
+    vertexShader:probe.vertexShader,
+    fragmentShader:daylightGLSL+\`
+      void main(){
+        float x=gl_FragCoord.x;
+        vec3 view=x>24.?normalize(vec3(.8,-.6,0.)):sun;
+        vec3 black=vec3(0.),open=vec3(1.);
+        vec3 value=x<8.?dayCoated(black,sun,view,.5,open,1.):
+          dayDielectric(black,sun,view,.5,open,x<16.?1.:.5,.0204);
+        gl_FragColor=vec4(value,1.);
+      }
+    \`
+  });
+  sample(dielectric);
+  gl.readPixels(0,16,32,1,gl.RGBA,gl.UNSIGNED_BYTE,row);
+  window.dielectric={row:[...row],error:gl.getError()};
+  dielectric.dispose();renderer.dispose();
 `},write:false,bundle:true,platform:'browser',format:'iife'}).outputFiles[0].text;
 
 const browser=await chromium.launch({executablePath:engines().blink?.browser,headless:true,
@@ -89,5 +112,14 @@ try {
   assert.ok(Math.abs(shade[1]-.72*.75*255)<1 && Math.abs(shade[2]-.12*.75*255)<1);
   assert.ok(snow[1]>shade[1] && snow[1]<.72*255);
   assert.ok(snow[2]>.12*255 && snow[2]<.48*255);
+  const coat=await page.evaluate(()=>window.dielectric);
+  assert.equal(coat.error,0);
+  assert.deepEqual(errors,[]);
+  for(const [x,f0] of [[4,.035],[12,.0204],[20,.0102],[28,0]]){
+    for(const [i,beam] of [2.20,1.81,1.42].entries()){
+      const value=coat.row[4*x+i];
+      assert.ok(Math.abs(value-255*4*f0*beam)<1,`dielectric ${x} channel ${i} = ${value}`);
+    }
+  }
   console.log(JSON.stringify(s));
 } finally {await browser.close();}

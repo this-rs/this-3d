@@ -5,6 +5,7 @@ import {worldFrame} from './world.js';
 import {trailDistance,radius} from './site.js';
 import {createBirds} from './habitat-birds.js';
 import {instanceWrites} from './meadow.js';
+import {plantCoverage} from './bracken.js';
 import {niche} from './ecology.js';
 
 const tau=2*Math.PI;
@@ -48,6 +49,7 @@ const fragmentShader=daylightGLSL+/* glsl */`
 varying vec3 site,pigment;
 varying float visibility;
 #ifndef AIRBORNE
+${plantCoverage}
 uniform sampler2D groveShadow,forestShadow;
 #endif
 void main(){
@@ -60,9 +62,13 @@ void main(){
     if(length(site.xz)<510.)vis.r*=texture2D(forestShadow,site.xz/1024.+.5).r;
     beam=max(beam,-.53*beam);
   #endif
-  if(visibility<.025)discard;
+  float alpha=visibility;
+  #ifndef AIRBORNE
+    alpha=plantCoverage(alpha);
+  #endif
+  if(alpha<.025)discard;
   vec3 colour=pigment*(dayAmbient(n,vis)+dayBeam*max(beam,0.)*vis.r);
-  gl_FragColor=vec4(dayDisplay(colour),visibility);
+  gl_FragColor=vec4(dayDisplay(colour),alpha);
 }`;
 
 function sprout(data,root,kind,scale,petal,rand){
@@ -90,20 +96,41 @@ function sprout(data,root,kind,scale,petal,rand){
     }
     return;
   }
-  const rush=kind==='rush',dry=kind==='oat';
-  const height=rush?.85+.42*rand():dry?.54+.33*rand():.34+.32*rand();
-  const bend=.045+.14*rand(),u=bend*Math.cos(angle),w=bend*Math.sin(angle);
   const straw=[.32,.219,.066];
+  if(kind==='rush'){
+    // A clonal fan has basal leaves of different ages. Outer blades
+    // splay and dry first. Only the mature shoots carry a seed spike.
+    // Keep the same roots, per-shoot random stream and nine-strip cap.
+    const mature=rand()<.48,height=(mature?.87:.42)+.47*rand();
+    const azimuth=angle+.67*(rand()-.5),bend=.028+.17*rand();
+    if(mature){
+      const u=bend*Math.cos(azimuth),w=bend*Math.sin(azimuth);
+      const spike=.113+.074*rand(),width=.011+.009*rand();
+      strip(azimuth,bend,height,0,.0055,2,green);
+      strip(azimuth,bend*spike/height,spike,0,width,3,[.131,.047,.016],u,height,w);
+      strip(azimuth,bend*(spike+.044)/height,spike+.044,0,.002,2,straw,u,height,w);
+    }
+    const leaves=mature?6:8;
+    for(let i=0;i<leaves;i++){
+      const age=(i+rand())/leaves;
+      const a=angle+(i%2)*Math.PI+(rand()-.5)*(1.73+.61*age);
+      const reach=(.026+.33*age*age)*(.68+.8*rand());
+      const tip=height*(.84+.23*rand()-.61*age*age);
+      const tint=age>.71&&rand()<.57?straw:green;
+      strip(a,reach,tip,.015+age*age*.27,.008+.01*rand(),0,tint);
+    }
+    return;
+  }
+  const dry=kind==='oat';
+  const height=dry?.54+.33*rand():.34+.32*rand();
+  const bend=.045+.14*rand(),u=bend*Math.cos(angle),w=bend*Math.sin(angle);
   strip(angle,bend,height,0,.0055,2,dry?straw:green);
   for(let i=0;i<6;i++){
-    const t=.43*rand(),long=rush||dry;
-    strip(angle+i*2.4,.09+.21*rand(),long?.19+.4*rand():.045+.09*rand(),long?.1:.042,
-      long?.01+.012*rand():.026+.024*rand(),long?0:1,dry&&i<3?straw:green,t*u,t*height,t*w);
+    const t=.43*rand();
+    strip(angle+i*2.4,.09+.21*rand(),dry?.19+.4*rand():.045+.09*rand(),dry?.1:.042,
+      dry?.01+.012*rand():.026+.024*rand(),dry?0:1,dry&&i<3?straw:green,t*u,t*height,t*w);
   }
-  if(rush){
-    strip(angle,.021,.164,0,.021,3,[.131,.047,.016],u,height,w);
-    strip(angle,.026,.23,0,.003,2,straw,u,height,w);
-  }else if(dry){
+  if(dry){
     for(let j=0;j<7;j++){
       const t=1-j*.034;
       strip(angle+2.4*j,.027+j*.007,.061,.013,.008,1,straw,t*u,t*height,t*w);

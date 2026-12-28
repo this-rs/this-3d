@@ -265,8 +265,15 @@ vec3 stone(vec3 n,vec2 p,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   // Follow the folds all the way to the waterline. Fading the offsets
   // with elevation would reinstate exact tile periods on the flats.
   vec2 drainage=mat2(-24.,17.,31.,16.)*basin;
-  vec4 cover=texture2D(field,(p+drainage+vec2(57.,31.)*(mass.ba-.5))/211.);
-  vec4 scrub=texture2D(field,(p-.39*drainage+vec2(6.7,5.3)*(cover.ba-.5))/43.);
+  // The regional and shrub textures are square, periodic charts.
+  // Offset each by a different cut through the coarser folds. Keep
+  // those offsets out of the filter footprint: a warped coordinate
+  // can fold back on itself without reducing the actual pixel size.
+  vec2 px=dFdx(p),py=dFdy(p);
+  vec2 grove=mat2(92.,37.,-44.,81.)*(mass.ba-.5);
+  vec4 cover=textureGrad(field,(p+1.35*drainage+grove)/211.,px/211.,py/211.);
+  vec2 brush=p-.57*drainage+.17*grove.yx+mat2(8.,4.,-4.,9.)*(cover.ba-.5);
+  vec4 scrub=textureGrad(field,brush/43.,px/43.,py/43.);
   // Two oblique cuts through the tilted strata. The second projection
   // breaks up long streaks along the first one's projection axis. Keep
   // the scale in world metres and let the mip chain filter the scree.
@@ -311,9 +318,14 @@ vec3 stone(vec3 n,vec2 p,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   vec2 gx=dFdx(groundUV),gy=dFdy(groundUV);
   float supportDetail=1.-smoothstep(.72,4.,max(length(gx),length(gy)));
   if(supportDetail>0.){
-    vec2 stems=textureGrad(pathMask,vec3((groundUV+5.8*(scrub.ba-.5))/33.,0.),gx/33.,gy/33.).rg-.5;
+    // At nadir the 33 m tuft field and its oblique 12.1 m detail
+    // otherwise form two visible grids. Displace them independently
+    // in metres, using the same continuous channels on either LOD.
+    vec2 clump=groundUV+.52*drainage+7.5*(cover.ab-.5);
+    vec2 stems=textureGrad(pathMask,vec3((clump+4.3*(scrub.ba-.5))/33.,0.),gx/33.,gy/33.).rg-.5;
     mat2 bearing=mat2(.8,.6,-.6,.8);
-    vec2 facets=textureGrad(pathMask,vec3(bearing*(groundUV+.83*stems)/12.1,0.),
+    vec2 tuft=groundUV-.22*drainage.yx+4.7*(cover.ba-.5)+1.2*(scrub.ab-.5);
+    vec2 facets=textureGrad(pathMask,vec3(bearing*(tuft+.83*stems)/12.1,0.),
                              bearing*gx/12.1,bearing*gy/12.1).rg-.5;
     float sunward=dot(face,sun);
     float dry=smoothstep(.22,.74,.72*stems.y+.54*scrub.a+.32*cover.b+.36*facets.y
@@ -370,21 +382,25 @@ vec3 stone(vec3 n,vec2 p,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
                        pitch,shelter,.5+pack.x+.34*pack.y);
   snow*=1.-exposed*(.64-.37*broken);
   base*=.74+.26*smoothstep(0.,1.15,h);
-  float roughness=.84-.17*rain.x,film=.1+.25*cliff+.33*rain.x;
+  float roughness=.84-.12*rain.x-.18*rain.y,film=.1+.25*cliff+.17*rain.x+.29*rain.y;
   float fissure=broken*(1.+.5*highland)*(1.-snow);
   vis.r*=1.-.54*fissure;
   vis.g*=1.-.42*fissure;
-  vec3 ground=dayCoated(rainAlbedo(base,rain),n,eye,roughness,groundVisibility(vis,shade,contact.y),film);
+  vec3 ground=dayDielectric(rainAlbedo(base,rain),n,eye,roughness,
+      groundVisibility(vis,shade,contact.y),film,mix(.035,.0204,rain.y));
   // Continue the individually projected crowns into the regional biome.
   // B is projected coverage, A is sun-facing coverage, premultiplied
   // before mip generation. Both belong to the same chart as the roots.
-  float crownBlend=(1.-forestWeight(site))*(1.-smoothstep(570.,870.,length(p)));
+  // A near-vertical view sees gaps through upright impostors. Retain
+  // the top of the same crowns while those silhouettes take over.
+  float zenith=smoothstep(.72,.96,eye.y)*smoothstep(45.,137.,cameraPosition.y-site.y);
+  float crownBlend=(1.-forestWeight(site)*(1.-.78*zenith))*(1.-smoothstep(570.,870.,length(p)));
   // Beyond the averaging footprint, the projected crowns would be
   // coarser than their reference illumination, reversing the contrast.
   crownBlend*=1.-smoothstep(24.,57.6,length(fwidth(p)));
   if(crownBlend>0.&&h>0.&&h<800.){
     vec3 chart=vec3(p/${canopySpan.toFixed(1)}+.5,2.);
-    vec2 crown=texture(pathMask,chart).ba;
+    vec2 crown=textureGrad(pathMask,chart,px/${canopySpan.toFixed(1)},py/${canopySpan.toFixed(1)}).ba;
     // Redistribute the existing beam around its 58 m mean. Replacing
     // the biome radiance with a second albedo creates a luminous disk
     // at the outer chart edge, especially on shaded slopes.

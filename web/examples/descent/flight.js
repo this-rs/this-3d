@@ -606,6 +606,11 @@ async function assemble(canvas,origin,shared,prepared,first=false){
   await yieldFrame();
   Object.assign(avatar.mesh.material.uniforms,{size:uniforms.size,field:uniforms.field,mirror:bank});
   avatar.mesh.frustumCulled=false;
+  // The main avatar writes opaque samples. Its submerged radiance is
+  // captured separately with blending disabled. Populate depth before
+  // the tread (-3), ground and lake mask (-2) so the covered samples
+  // need neither a terrain evaluation nor the stencil resolve (-1).
+  avatar.mesh.renderOrder=-4;
   const contact=hiker?createBodyContact(avatar,hiker.body):undefined;
   const froth=createFroth({sample:wake.sample,uniforms});
   scene.add(avatar.mesh,splash.mesh,froth.mesh);

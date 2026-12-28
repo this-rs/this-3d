@@ -76,7 +76,7 @@ const mat3 flow=mat3(.36,.48,-.80,-.80,.60,0.,.48,.64,.60);
 // A filtered displacement moves every smaller parcel underneath it.
 // Only enter a coarser mip once its displaced children have faded out.
 // In particular the 38 km transition starts above the last cell.
-vec4 synoptic(vec3 p,float width,out float uplift){
+vec4 synoptic(vec3 p,float width,out float uplift,out float inflow){
   vec4 pressure=textureLod(weather,p/19710000.+vec3(.376,.591,.312),0.)-.5;
   vec3 q=flow*p+934000.*pressure.gba;
   vec4 air=textureLod(weather,q/vec3(9631000.,4130000.,5710000.)+.231,0.)-.5;
@@ -90,6 +90,10 @@ vec4 synoptic(vec3 p,float width,out float uplift){
   uplift=smoothstep(-.29,.2,air.b);
   float vapour=.420+.38*pressure.r+.39*air.b+.49*front.g+.155*convergence
               +uplift*(.21*front.g+.09*pressure.r-.028+.06*(convergence-.5));
+  // Organise cells along the transported front. Its cross-flow also
+  // bends the cell field below, so break up a deck on the same broad
+  // scales rather than thinning every cell by the same amount.
+  inflow=uplift*(.22*front.a+.13*air.a-.07*(1.-convergence));
   // Dry air entrained behind a front clears entire corridors between
   // banks. Its support is the unfiltered pressure and wind field, so
   // neither the camera footprint nor the optical noise can move a gap.
@@ -110,8 +114,8 @@ float vapourWeight(float width){
   return exp2(-width*width/24e6)*(1.-smoothstep(10500.,15500.,width));
 }
 vec4 cloudBank(vec3 p,float width,float height,out vec3 bend){
-  float uplift;
-  vec4 system=synoptic(p,width,uplift);
+  float uplift,inflow;
+  vec4 system=synoptic(p,width,uplift,inflow);
   bend=vec3(0.);
   // Integrate unresolved humidity into its parent system. At orbital
   // scale a single pixel covers many convective cells.
@@ -119,7 +123,11 @@ vec4 cloudBank(vec3 p,float width,float height,out vec3 bend){
   vec3 q=p+system.xyz;
   float lod=max(0.,2.*log2(width/17600.));
   vec4 cell=textureLod(weather,flow*q/vec3(337100.,175300.,236900.),lod)-.5;
-  vec4 filtered=cell*cellWeight(width);
+  float resolved=cellWeight(width);
+  vec4 filtered=cell*resolved;
+  // Integrate this extra source of convective moisture along with
+  // the cells. It must not alias into the orbital mean.
+  system.w+=resolved*inflow;
   vec4 vapour=vec4(0.);
   float lift=0.;
   if(width<15500.){
@@ -151,7 +159,10 @@ vec4 cloudBank(vec3 p,float width,float height,out vec3 bend){
     vec3 vertical=p/cloudR;
     vec3 wind=system.xyz*.000015+.31*cell.agr;
     vec3 incline=wind-vertical*dot(vertical,wind);
-    bend=uplift*(8800.*cell.brg+1850.*vapour.agr+(height-6200.)*incline);
+    // Even subsiding air carries eddies. Letting their displacement go
+    // to zero exposes the 3D texture's exact period on tangent views.
+    vec3 eddies=mix(-cell.rgb,cell.brg,uplift);
+    bend=8800.*eddies+1850.*vapour.agr+uplift*(height-6200.)*incline;
     vapour*=weight;
   }
   return vec4(cloudProfile(system.w,filtered,vapour),lift);

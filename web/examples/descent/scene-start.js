@@ -13,6 +13,7 @@ const scenes={
   '#cimes':{yaw:2.87,pitch:.56},
   '#lisiere':{yaw:1.9,pitch:.24},
   '#portrait':{z:-34,heading:0,yaw:2.68,pitch:.02,detail:1.75,third:true,wetsuit:true},
+  '#plage':{z:-34.4,heading:.63,yaw:-.94,pitch:-.025,detail:.5,third:true},
   '#pente':{x:-49,z:120,heading:2.409,yaw:.838,pitch:.08,third:true,wetsuit:true},
   '#versant':{x:194.46,z:-87.32,heading:-2.8-Math.PI/2,yaw:-2.8-Math.PI/2,pitch:-.39,third:true,wetsuit:true},
   '#berge':{x:-95.5,z:-23,heading:Math.PI-2.59,yaw:-2.59,pitch:.07,third:true,wetsuit:true},

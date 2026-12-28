@@ -14,6 +14,13 @@ test('lake links keep swimmer heading separate from the camera and outfit',()=>{
   equal(sceneStart('#nage').z,-47.2);
 });
 
+test('the beach frames a backlit hiker with a fixed heading independent of the camera',()=>{
+  const pose=sceneStart('#plage',{spawn:{x:1.75,z:2.25},groundAt:()=>-2});
+  deepEqual(pose,{x:0,z:-34.4,heading:.63,yaw:-.94,pitch:-.025,
+    detail:.5,third:true,wetsuit:false,progress:1});
+  equal(sceneStart('#mesure-plage'),undefined);
+});
+
 test('ground cameras retain their local positions when the renderer supplies a spawn',()=>{
   const view={spawn:{x:1.75,z:2.25}};
   for(const [hash,x,z,yaw,pitch] of [

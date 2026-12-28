@@ -264,7 +264,9 @@ vec3 verge(vec2 p,vec3 n,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   vec2 stones=vec2(0.);
   mat2 footprint=mat2(dFdx(p),dFdy(p));
   vec3 scan=vec3(0.);
-  if(groundDistance<67.)scan=groundScan(p,footprint,true,stones);
+  // Fully vegetated pixels still receive the filtered normal but the
+  // mineral pigment has zero weight, including in the wash zone.
+  if(groundDistance<67.)scan=groundScan(p,footprint,true,sprouts<1.,stones);
   float exposed=(1.-smoothstep(27.,67.,groundDistance))*(.4+.54*aggregate);
   clay=mix(clay,scan*vec3(.92,.97,1.04)*(.91+.24*noise.y+.17*grit),exposed);
   vec3 groundUp=planetBasis*normalize(site+vec3(0.,R,0.));
@@ -276,7 +278,6 @@ vec3 verge(vec2 p,vec3 n,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   mulch+=understory.vigor*vec3(.16,.04,-.04)*understory.leaf;
   litter*=mix(vec3(1.),mulch,smoothstep(1.4,6.,h));
   vec3 soil=mix(clay,litter,sprouts);
-  soil*=.58+.42*smoothstep(-.05,1.,h+.17*grit);
   // The mineral alpha channel carries height, independent of tint.
   // Differentiate the filtered height in the tangent plane. Subpixel
   // stones naturally lose their specular sparkle under minification.
@@ -287,7 +288,6 @@ vec3 verge(vec2 p,vec3 n,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   vec3 gradient=(u*dFdx(relief)+v*dFdy(relief))*sign(det)/max(1e-8,abs(det));
   vec3 chipsNormal=vec3(2.*stones,0.).xzy;
   n=normalize(n-gradient*(1.-.7*sprouts)+(chipsNormal-n*dot(chipsNormal,n))*exposed*(1.-.92*sprouts));
-  float wet=1.-smoothstep(.08,1.08,h+grit*.22);
   #ifdef LITTORAL
     // Graded sand in the wash zone. Keep individual gravel inclusions
     // but do not give fine grains the relief of the inland scree.
@@ -302,19 +302,24 @@ vec3 verge(vec2 p,vec3 n,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
     quartz=mix(quartz,scan,(.23+.54*shingle)*(1.-smoothstep(27.,67.,groundDistance)));
     soil=mix(soil,quartz,sand);
     n=normalize(mix(n,normalize(vSlope),.74*sand*(1.-shingle)));
-    wet*=1.-.84*sand;
   #endif
   vec3 vis=light.rgb;
-  // Keep the shoreline's actual wet film and the plants' own pigments.
-  // The mineral alpha is a height, so fines collect between the grains.
-  float exposedSoil=(1.-sprouts)*smoothstep(1.08,2.1,h+grit*.22);
-  vec2 rain=retainedRain(light.a,exposedSoil,1.-mix(material.a,bed.a,.28));
-  wet=max(wet,.53*rain.x);
-  float roughness=mix(.92,.44,wet),film=.045+.61*wet;
+  // Capillary uptake darkens the porous grains. It does not create an
+  // air/water interface across a metre-wide contour of the bank. Free
+  // swash and the draining film are resolved once, below, from strand().
+  float hollow=clamp(1.-mix(material.a,bed.a,.28),0.,1.);
+  float mineral=1.-sprouts;
+  float wick=mineral*(1.-smoothstep(.015,.39,h+.106*grit+.18*noise.x))*(.64+.36*hollow);
+  vec2 rain=retainedRain(light.a,mineral,hollow);
+  rain.x=max(wick,rain.x);
+  float puddle=rain.y*smoothstep(.70,.96,face.y);
+  float roughness=.91-.13*rain.x-.21*puddle;
+  float film=.045+.085*mineral+.13*rain.x+.41*puddle;
   // The FOOT pass can be inside the polar cap even at sea level. Cover
   // the exposed soil after the wet sand pass, just like exposed rock.
   vec3 up=normalize(site+vec3(0.,R,0.)),geographic=planetBasis*up;
-  vec3 ground=dayCoated(rainAlbedo(soil,rain),n,eye,roughness,groundVisibility(vis,shade,contact.y),film);
+  vec3 ground=dayDielectric(rainAlbedo(soil,rain),n,eye,roughness,
+      groundVisibility(vis,shade,contact.y),film,mix(.035,.0204,puddle));
   float snow=polarSnow(geographic,h);
   if(snow>0.){
     vec3 catchment=normalize(vSlope);
@@ -666,9 +671,11 @@ void main(){
           c*=1.-.39*saturated;
           // A draining film catches the sky before the pores dry.
           // Limit this lobe to exposed grains to avoid two reflections.
-          vec3 glint=daySky(reflect(ray,n))*dayVisibility(p).g;
           float coat=saturated*saturated*(1.-smoothstep(.0,.002,sheet.x));
-          c=mix(c,glint,coat*dayFresnel(dot(n,-ray),.025));
+          if(coat>0.){
+            vec3 glint=daySky(reflect(ray,n))*dayVisibility(p).g;
+            c=mix(c,glint,coat*dayFresnel(dot(n,-ray),.0204));
+          }
         }
       }
       if(exposed<beach) {

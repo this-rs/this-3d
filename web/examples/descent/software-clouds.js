@@ -118,11 +118,13 @@ export function createCloudField(){
     }
     const convergence=1-smooth((Math.abs(wind[0]+.36*pressure[1]+.34*front[2])-.01)/.16);
     const uplift=smooth((wind[2]+.29)/.49);
+    const rising=8800*uplift,sinking=rising-8800;
     const dry=smooth((pressure[3]-.67*wind[1]+.29*pressure[0]-.02)/.29);
-    const humidity=.420+.38*pressure[0]+.39*wind[2]+.49*front[1]+.155*convergence+
-      uplift*(.21*front[1]+.09*pressure[0]-.028+.06*(convergence-.5))-dry*(.235-.081*convergence);
-    const warpX=43500*front[0]+22900*wind[1],warpY=43500*front[3]+22900*wind[2],warpZ=43500*front[2]+22900*wind[3];
     const cellScale=1-smooth(width/38000),vapourScale=1-smooth(width/8400);
+    const humidity=.420+.38*pressure[0]+.39*wind[2]+.49*front[1]+.155*convergence+
+      uplift*(.21*front[1]+.09*pressure[0]-.028+.06*(convergence-.5))+
+      cellScale*uplift*(.22*front[3]+.13*wind[3]-.07*(1-convergence))-dry*(.235-.081*convergence);
+    const warpX=43500*front[0]+22900*wind[1],warpY=43500*front[3]+22900*wind[2],warpZ=43500*front[2]+22900*wind[3];
     const broad=1-smooth(width/1900),fine=1-smooth(width/380);
     const edgeScale=1-smooth(width/105);
     // The CPU integrates a 2×2 pixel footprint. Account for the extra
@@ -188,9 +190,9 @@ export function createCloudField(){
         const invR=1/(R+height),nx=x*invR,ny=y*invR,nz=z*invR;
         const ax=warpX*.000015+.31*cell[3],ay=warpY*.000015+.31*cell[1],az=warpZ*.000015+.31*cell[0];
         const vertical=nx*ax+ny*ay+nz*az;
-        const u=x-.44*dh*nx+.94*lift+shear.x*windHeight+uplift*(8800*cell[2]+1850*vapour[3]+dh*(ax-vertical*nx));
-        const v=y-.44*dh*ny-.33*lift+shear.y*windHeight+uplift*(8800*cell[0]+1850*vapour[1]+dh*(ay-vertical*ny));
-        const w=z-.44*dh*nz+.27*lift+shear.z*windHeight+uplift*(8800*cell[1]+1850*vapour[0]+dh*(az-vertical*nz));
+        const u=x-.44*dh*nx+.94*lift+shear.x*windHeight+rising*cell[2]+sinking*cell[0]+1850*vapour[3]+uplift*dh*(ax-vertical*nx);
+        const v=y-.44*dh*ny-.33*lift+shear.y*windHeight+rising*cell[0]+sinking*cell[1]+1850*vapour[1]+uplift*dh*(ay-vertical*ny);
+        const w=z-.44*dh*nz+.27*lift+shear.z*windHeight+rising*cell[1]+sinking*cell[2]+1850*vapour[0]+uplift*dh*(az-vertical*nz);
         const l=(.36*u-.8*v+.48*w)/18670,j=(.48*u+.6*v+.64*w)/13710,k=(-.8*u+.6*w)/16190;
         mass+=broad*(noise(cloud,l,j,k)-.04025);
         if(fine>0){

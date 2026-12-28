@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {existsSync, mkdirSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
+import {sceneStart} from './scene-start.js';
 import {pathToFileURL} from 'node:url';
 
 const [out, checkout] = process.argv.slice(2).filter(s => s !== '--gpu');
@@ -14,6 +15,8 @@ const revision = git('rev-parse', 'HEAD') + (git('status', '--porcelain', '--', 
 const web = join(root, 'web');
 if (!existsSync(join(web, 'build/planet.wasm'))) throw Error('Run bash wasm/build.sh --planet in the selected checkout');
 const {inBrowser} = await import(pathToFileURL(join(web, 'examples/descent/harness.mjs')));
+// Use this script’s pose for both checkouts. Older versions do not know #plage.
+const {x,z,yaw,pitch,heading,detail}=sceneStart('#plage');
 const series = [
   [4, 122, [
     ['racines', '#racines', '1:0:-.51:0:4.16:5.86'],
@@ -32,12 +35,14 @@ const series = [
     ['lisiere', '#lisiere', '1:1.9:.24'],
     ['prairie', '#foret', '1:-.81:-.015:0:-121:83'],
     ['versant', '#foret', '1:2.35:-.2:0:-121:83'],
+    ['plage', '#plage', [1,yaw,pitch,2.1,x,z].join(':'), {thirdPerson:true,wetsuit:false,heading,detail}],
   ]],
   [39, -84, [
     ['front', '#vol=39,-84,0.31', '.31'],
     ['nuages', '#vol=39,-84,0.44', '.44'],
     ['trouee', '#vol=39,-84,0.465', '.465'],
     ['oblique', '#vol=39,-84,0.475', '.475:.7:1.04'],
+    ['canopee', '#vol=39,-84,0.65', '.65:0:-2'],
   ]],
   [30, 20, [['cretes', '#vol=30,20,0.55', '.55:.4:1.04']]],
 ];
@@ -48,17 +53,17 @@ for (const [lat, lon, views] of series) {
     manifest.gpu ??= gpu;
     assert.deepEqual(gpu, manifest.gpu, 'Rendering configuration changed during capture');
     await page.evaluate(() => window.fixture.view.resize(1152, 648));
-    for (const [name, vue, pose] of views) {
-      const result = await page.evaluate(({pose, weatherTime}) => {
+    for (const [name, vue, pose, look] of views) {
+      const result = await page.evaluate(({pose, look, weatherTime}) => {
         const {view, gl, canvas} = window.fixture;
         const [p, yaw=0, pitch=0, time=0, x=0, z=0] = pose.split(':').map(Number);
-        const {calls, triangles, eyeY} = view.draw(p, {time, yaw, pitch, x, z, weatherTime});
+        const {calls, triangles, eyeY} = view.draw(p, {time, yaw, pitch, x, z, weatherTime, ...look});
         const data = canvas.toDataURL('image/png');
         if (gl.getError() || gl.isContextLost() || !data.startsWith('data:image/png;base64,'))
           throw Error('WebGL capture failed');
         const groundY = p === 1 ? view.groundAt(x, z) : undefined;
         return {data, stats: {calls, triangles, eyeY, groundY}};
-      }, {pose, weatherTime: manifest.meteo});
+      }, {pose, look, weatherTime: manifest.meteo});
       const image = name + '.png';
       writeFileSync(join(out, image), Buffer.from(result.data.split(',')[1], 'base64'));
       manifest.vues.push({vue, pose, image, stats: result.stats});

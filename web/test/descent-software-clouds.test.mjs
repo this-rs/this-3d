@@ -89,6 +89,50 @@ test('convective cells do not tile the sky across a 128 km regional front',()=>{
   ok(peak<.1,'Repeated optical volume, peak correlation '+peak);
 });
 
+test('descending air does not expose a grid along any tangent axis of the optical volume',()=>{
+  setTime(0);
+  // Rows of the volume rotation, with the corresponding periods in
+  // metres. Each row is tangent to an entire great circle. A single
+  // landing site can miss all three alignment cases.
+  const axes=[[.36,-.8,.48],[.48,.6,.64],[-.8,0,.60]],periods=[18670,13710,16190];
+  const n=96,period=24,altitude=97000,eye=R+altitude;
+  const pixels=new Float64Array(n*n),detail=new Float64Array(n*n);
+  function correlation(shift){
+    let aa=0,ab=0,bb=0;
+    for(let j=2;j<n-2;j++)for(let i=2;i<n-2-shift;i++){
+      const k=i+j*n,a=detail[k],b=detail[k+shift];
+      aa+=a*a;ab+=a*b;bb+=b*b;
+    }
+    return ab/Math.sqrt(aa*bb);
+  }
+  for(const [axis,[ex,ey,ez]] of axes.entries()){
+    const u=axes[(axis+1)%3],v=axes[(axis+2)%3],stride=periods[axis]/period;
+    let checked=0;
+    for(let turn=0;turn<5;turn++){
+      const angle=2*Math.PI*turn/5,c=Math.cos(angle),s=Math.sin(angle);
+      const [x,y,z]=u.map((a,i)=>c*a+s*v[i]);
+      const [sx,sy,sz]=u.map((a,i)=>c*v[i]-s*a);
+      for(let j=0;j<n;j++)for(let i=0;i<n;i++){
+        const a=(i-n/2)*stride,b=(j-n/2)*stride;
+        trace(eye*x+ex*a+sx*b,eye*y+ey*a+sy*b,eye*z+ez*a+sz*b,-x,-y,-z,altitude,1/420,out);
+        pixels[i+j*n]=1-out[3];
+      }
+      const coverage=mean(pixels);
+      if(coverage<.025||coverage>.97)continue;
+      checked++;
+      // Remove the broad fronts. Compare the exact period with its
+      // neighbours, so a coherent cloud street is not itself a failure.
+      for(let j=2;j<n-2;j++)for(let i=2;i<n-2;i++){
+        const k=i+j*n;
+        detail[k]=pixels[k]-.25*(pixels[k-2]+pixels[k+2]+pixels[k-2*n]+pixels[k+2*n]);
+      }
+      const peak=correlation(period)-.5*(correlation(period-3)+correlation(period+3));
+      ok(peak<.2,'Opacity repeats every '+periods[axis]+' m, peak '+peak);
+    }
+    ok(checked>=2,'Insufficient cloud cover along axis '+axis);
+  }
+});
+
 test('CPU descent has no concentric sampling bands at nadir or near the horizon',()=>{
   // The same polar scan and 8-bit curvature criterion as check-clouds.
   const n=96;

@@ -362,6 +362,41 @@ test('foliage tours pan around the real player poses with identical timing and f
   }
 });
 
+test('beach tour prepares the hiker and repeats a smooth five-second camera sweep twice',async()=>{
+  const {gpuTour,tourRoute}=await import('../examples/descent/gpu-tour.js');
+  const {sceneStart}=await import('../examples/descent/scene-start.js');
+  const route=tourRoute('#mesure-plage'),pose=sceneStart('#plage');
+  deepEqual(route,{scene:'#plage',duration:10,phases:['Plage']});
+  equal(tourRoute('#plage'),undefined);
+  let planned,drawn;
+  const run=gpuTour({
+    waiting(progress,goal,look){
+      deepEqual([progress,goal,look.thirdPerson,look.heading,look.wetsuit],[1,1,true,pose.heading,false]);
+      const preparing=!planned;
+      planned=look;
+      return preparing;
+    },
+    draw(progress,look){
+      equal(progress,1);
+      equal(look,planned);
+      drawn=look;
+    },
+  },route);
+  equal(run(0),undefined);
+  equal(drawn,undefined);
+  equal(planned.detail,.5);
+  for(const t of [0,.625,1.25,2.5,3.75,5,6.25,7.5,8.75,10,10.1]){
+    equal(run(t),0);
+    const time=Math.min(10,t),angle=2*Math.PI*time/5;
+    deepEqual([drawn.x,drawn.z,drawn.time,drawn.elapsed,drawn.weatherTime,drawn.observer],
+      [pose.x,pose.z,time,time,0,'human']);
+    ok(Math.abs(drawn.detail-(.5-.35*Math.sin(angle)))<1e-10);
+    ok(Math.abs(drawn.yaw-(pose.yaw+.14*Math.sin(angle)))<1e-10);
+    ok(Math.abs(drawn.pitch-(pose.pitch+.04*Math.sin(2*angle)))<1e-10);
+  }
+  equal(drawn.detail,pose.detail);
+});
+
 test('one foliage result includes the last queue wait and the observed P95 over the full ten seconds',async()=>{
   const {tourMeter,tourRoute}=await import('../examples/descent/gpu-tour.js');
   const gl=context(),meter=tourMeter(gl,tourRoute('#mesure-aiguilles'));
