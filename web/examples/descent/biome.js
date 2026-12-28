@@ -1,4 +1,5 @@
 import {radius} from './site.js';
+import {ecologyGLSL} from './ecology.js';
 import {smooth} from '../../presentation/planet-rings.js';
 
 // Two oblique cuts across the prevailing flow around the polar axis.
@@ -38,6 +39,7 @@ export function flatSnow({basis},height) {
 // Snow lies on the same geographic slopes in the orbit, ridge and mirror
 // passes. The packed wind field already has filtered terrain data in BA.
 export const biomeGLSL=/* glsl */`
+${ecologyGLSL}
 const vec2 snowBasin=vec2(${periods[2]}.,${periods[3]}.);
 // Primitive of smoothstep(0,1,x), extended linearly above the band.
 float coverIntegral(float x){
@@ -109,9 +111,11 @@ vec4 orbitalBiome(vec3 geographic,vec3 up,vec3 n,float altitude,vec3 light,
   vec4 mass=biomeFold(geographic,altitude);
   float wet=.46*valleys.b+.31*mass.a+.23*detail.b;
   float slope=dot(up,n);
-  float trees=treeCover(altitude,wet,mass.b);
+  Habitat stand=forestHabitat(geographic,planetBasis*n,altitude,wet);
+  float trees=treeCover(altitude,wet,mass.b)*(.075+.925*stand.vigor);
   float rock=max(1.-smoothstep(.51,.87,slope),bareCover(altitude,wet));
-  vec3 heath=mix(vec3(.25,.32,.16),vec3(.106,.178,.099),trees);
+  vec3 turf=mix(vec3(.35,.295,.154),vec3(.193,.291,.128),smoothstep(.23,.59,stand.damp));
+  vec3 heath=mix(turf,standColour(stand),trees);
   vec3 mineral=mix(vec3(.218,.235,.25),vec3(.526,.482,.398),climate.b);
   vec3 base=mix(heath,mineral,rock)*(.47+.72*detail.a+.36*valleys.b);
   // At this footprint broad folds and valleys replace the unresolved

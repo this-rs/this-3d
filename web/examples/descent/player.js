@@ -91,7 +91,7 @@ const flightAim={yaw:0,pitch:0},walkAim={yaw:0,pitch:0};
 const firstSteps=new Set(),keys=new Set(),pad={forward:0,right:0,run:false};
 const samples=[],intervals=[],result=$('#result');
 let lastStep,cadence,phase,driverName;
-const buildName='Nadir · Vol 12';
+const buildName='Nadir · Vol 13';
 let backendRetried=false;
 function finishWalk(){
   if(lastStep===undefined)return;
@@ -1180,6 +1180,15 @@ function connect(){
     labelView();
   };
   weatherRate.onchange=()=>setWeatherRate(Number(weatherRate.value));
+  $('#forest-site').onchange=({target})=>{
+    const [lat,lon]=target.value.split(',').map(Number);
+    target.value='';
+    target.blur();
+    // Keep the framing for comparisons. From orbit start above the
+    // canopy, where individual crowns can already be distinguished.
+    if(progress>=1)choose({lat,lon},'sol');
+    else choose({lat,lon},'vol',progress>=.54?progress:.82);
+  };
   $('#through-cloud').onclick=()=>{
     const site=selectedSite();
     if(site.lat||site.lon)return choose(site,'traversee-nuage');

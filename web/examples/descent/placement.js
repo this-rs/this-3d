@@ -1,6 +1,7 @@
 import {radius as R,noise} from './site.js';
 import {globalHeight} from './world.js';
 import {smooth} from '../../presentation/planet-rings.js';
+import {niche} from './ecology.js';
 
 const home=[1,0,0,0,1,0,0,0,1];
 const tau=2*Math.PI;
@@ -16,6 +17,25 @@ function hash(i,j,seed){
 
 export function randomStream(seed){
   return ()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
+}
+
+// A fixed margin around every seed cell leaves a bright line at the
+// planting frequency, even after ecological thinning. Use the full
+// cell and test close neighbours by priority instead. The winner must
+// be independent of which cells the current landing window contains.
+function crowded(i,j,a,b,salt,seed){
+  const gap=.19;
+  const di=a<gap?-1:a>1-gap?1:0,dj=b<gap?-1:b>1-gap?1:0;
+  if(!(di||dj))return false;
+  for(let k=1;k<=3;k++){
+    const x=(k&1)?di:0,z=(k&2)?dj:0;
+    if(((k&1)&&!x)||((k&2)&&!z))continue;
+    const neighbour=hash(i+x,j+z,salt);
+    if(neighbour>=seed)continue;
+    const r=randomStream(neighbour);
+    if((x+r()-a)**2+(z+r()-b)**2<gap*gap)return true;
+  }
+  return false;
 }
 
 // The two half-open discs meet at the equator of the original lake's
@@ -50,19 +70,22 @@ export function createPlacement(origin){
   // Bounds include the full nonlinear magnification over the search disc.
   // Local density is corrected for the squared stereographic scale. A
   // skipped cell never advances the stream of a neighbouring cell.
-  function visit(step,reach,salt,accept){
+  function visit(step,reach,salt,accept,woodland=false){
     for(const sign of [1,-1]){
       if(sign*ny< -reach/R)continue;
+      const side=sign>0?salt:salt^0x79a0ec85;
       const scale=2*R/(1+sign*ny);
       const cx=nx*scale,cz=nz*scale,bound=reach*scale/R*(1+2*reach/R);
       for(let j=Math.floor((cz-bound)/step);j<=Math.floor((cz+bound)/step);j++){
         for(let i=Math.floor((cx-bound)/step);i<=Math.floor((cx+bound)/step);i++){
-          const seed=hash(i,j,sign>0?salt:salt^0x79a0ec85),rand=randomStream(seed);
-          const u=step*(i+.135+.73*rand()),v=step*(j+.135+.73*rand());
+          const seed=hash(i,j,side),rand=randomStream(seed);
+          const a=rand(),b=rand();
+          const u=step*(i+(woodland?a:.135+.73*a)),v=step*(j+(woodland?b:.135+.73*b));
           if((u-cx)**2+(v-cz)**2>bound*bound)continue;
           const d=(u*u+v*v)/(4*R*R);
           if(sign===1?d>1:d>=1)continue;
           if(rand()*(1+d)**2>=1)continue;
+          if(woodland&&crowded(i,j,a,b,side,seed))continue;
           const point=project(u,v,sign);
           if(point.x**2+point.z**2<=reach*reach)accept(point,rand,seed);
         }
@@ -77,7 +100,8 @@ export function createPlacement(origin){
     const scale=2*R/(R+Math.abs(Y));
     return project(scale*X,scale*Z,Y<0?-1:1).turn;
   }
-  return {project,visit,rotation,atLake:ny>0&&R*Math.hypot(nx,nz)<78};
+  const woods=(step,reach,salt,accept)=>visit(step,reach,salt,accept,true);
+  return {project,visit,woods,rotation,atLake:ny>0&&R*Math.hypot(nx,nz)<78};
 }
 
 // The same climate samples and clearance limits apply on both sides of
@@ -111,14 +135,19 @@ export function groveSites(map){
     if(sign>0&&u*u+v*v<31*31)return;
     const kind=rand(),distance=Math.hypot(x,z);
     if(kind<.49&&distance>23)return;
-    const {y,wet,trees,grass}=climate(point);
+    const local=climate(point);
+    const {y,wet,grass}=local;
     if(kind<.49){
-      const spruce=kind<.11,big=kind<.21;
-      const growth=big?trees:grass*(.42+.64*wet);
-      if(y<.55||rand()>=growth||grade(point,y).slope>1.05)return;
+      if(y<.55)return;
+      const terrain=grade(point,y),habitat=niche(point,local,terrain);
+      const big=kind<.21;
+      const growth=big?habitat.cover:habitat.grass*(.48+.65*habitat.damp);
+      if(rand()>=growth)return;
+      const spruce=big&&rand()>=habitat.leaf;
       const h=(big?4.7+6*rand():.37+1.49*rand())*(.68+.32*growth);
-      if(spruce)pines.push({...point,seed,h,near:rand()<.4});
-      else aspen.push({...point,seed,h});
+      const site={...point,...terrain,habitat,seed,h};
+      if(spruce)pines.push({...site,near:rand()<.4});
+      else aspen.push(site);
       return;
     }
     const {slope,down}=grade(point,y),shore=Math.abs(y)<1.22;

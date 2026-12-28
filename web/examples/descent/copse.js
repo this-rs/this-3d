@@ -21,13 +21,16 @@ function shoots() {
           const t=((i-x)*c+(j-y)*s)/length;
           if(t<0||t>1)continue;
           const d=((j-y)*c-(i-x)*s)/width;
-          const r=twig?1-.69*t:4*t*(1-t)*(.66+.60*t);
+          // Short, ovate aspen leaves carry a longer petiole and a
+          // broad base. The other channel is a narrow riparian spray.
+          const r=twig?1-.69*t:off?(t<.14?.067:3.18*Math.sqrt(t-.14)*(1-t)):
+            4*t*(1-t)*(.66+.60*t);
           const f=Math.min(1,.5+width*(r-Math.abs(d)));
           if(f<=0)continue;
           const k=(i+j*size)*4+off;
           const l=tone*(twig?1:.73+.36*t+(d>0?.16:0)+.17*(Math.abs(d)<.055));
           bytes[k]+=f*(255-bytes[k]);
-          bytes[k+1]+=f*(l-bytes[k+1]);
+          bytes[k+1]+=f*(Math.min(255,l)-bytes[k+1]);
         }
     }
     leaf(192,2,Math.PI*.5,333,2,52,true);
@@ -36,12 +39,13 @@ function shoots() {
       const a=Math.PI*.5+(i%2?1:-1)*(.78+.46*rand());
       const run=(60+105*rand())*(1-.59*t);
       leaf(192,base,a,run,1.56,63,true);
-      for(let k=0;k<19;k++) {
-        const f=.07+.93*(k+rand())/19;
+      const count=off?11:19;
+      for(let k=0;k<count;k++) {
+        const f=.07+.93*(k+rand())/count;
         const x=192+f*Math.cos(a)*run,y=base+f*Math.sin(a)*run;
         const turn=a+(k%2?1:-1)*(.39+.91*rand());
-        const l=(12+23*rand())*(off?.84:1);
-        leaf(x,y,turn,l,l*(.09+.28*rand()),(105+114*rand())*(.75+.27*f));
+        const l=12+23*rand();
+        leaf(x,y,turn,l,l*(off?.29+.16*rand():.09+.2*rand()),(105+114*rand())*(.75+.27*f));
       }
     }
   }
@@ -98,10 +102,20 @@ export function plantCopse({mapSite,sites,lakeHeight,height,sun,shade,canopy,lim
     const y=height(x,z);
     const root=v(x,y,z),anchor=root.toArray(),big=h>3,project=shade.project(x,y,z);
     const girth=h*(.011+.006*rand());
-    const hue=rand(),phase=tau*rand(),spread=.9+.37*rand();
+    const hue=rand(),phase=tau*rand();
+    // Use the tree's chart, never the tangent or shadow of the current
+    // landing. The original inlet has hand-placed stems and no habitat.
+    const {damp=.65,cover=.4,leaf=.5,warmth=.5,vigor=.66,stress=.2}=site?.habitat??{};
+    const grade=Math.min(1,site?.slope??0),down=site?.down??0;
+    const dry=.48*stress+.32*(1-damp)+.2*grade;
+    const broad=.1+.56*leaf+.21*damp+.13*hue;
+    const spread=(.9+.37*rand())*(.86+.21*vigor-.18*dry);
+    const crownBase=big?.24+.19*cover+.09*dry:.06+.1*dry;
     const lean=v((rand()-.5)*.24,1,(rand()-.5)*.23).applyAxisAngle(v(0,1,0),-turn);
     if(big)obstacles.push({x,z,radius:1.28*girth});
-    const colour=[.258+.134*hue,.31+.105*hue,.185+.071*(1-hue)];
+    const colour=[.195+.098*hue+.126*dry+.059*warmth,
+      .262+.106*vigor+.085*hue-.056*stress,
+      .142+.061*damp+.038*(1-warmth)+.026*(1-hue)];
     const radial=(a,r,rise)=>v(r*Math.cos(a+turn),rise,r*Math.sin(a+turn));
     function cluster(p,dir,length,w) {
       const axis=dir.clone().normalize().multiplyScalar(length);
@@ -112,7 +126,7 @@ export function plantCopse({mapSite,sites,lakeHeight,height,sun,shade,canopy,lim
       if(normal.y<0)normal.negate();
       canopy.cast(mid.x,mid.y,mid.z,radius,.82);
       project(mid,radius*.85,.27+.27*rand());
-      const index=positions.length/3,form=rand()<.5?0:1,gain=.79+.45*rand();
+      const index=positions.length/3,form=rand()<broad?1:0,gain=.79+.45*rand();
       for(const j of [0,1])for(const i of [0,1]) {
         const pt=p.clone().addScaledVector(axis,j).addScaledVector(across,i-.5);
         positions.push(...pt.toArray());
@@ -129,7 +143,7 @@ export function plantCopse({mapSite,sites,lakeHeight,height,sun,shade,canopy,lim
     for(let stem=0;stem<stems;stem++) {
       const a=phase+stem*2.39996;
       const tip=lean.clone().multiplyScalar(h*(big?1:.57+.38*rand()));
-      if(!big)tip.add(radial(a,.39*h,0));
+      if(!big)tip.add(radial(a,(.32+.17*dry)*h,0));
       const joint=t=>root.clone().addScaledVector(tip,t).add(radial(a+t*7,h*.036*t,0));
       const count=big?10:4;
       for(let i=0;i<count;i++) {
@@ -141,10 +155,13 @@ export function plantCopse({mapSite,sites,lakeHeight,height,sun,shade,canopy,lim
       }
       const whorls=big?18:4;
       for(let i=0;i<whorls;i++) {
-        const t=(i+rand())/whorls,b=joint((big?.32:.08)+t*(big?.63:.81));
+        const t=(i+rand())/whorls,b=joint(crownBase+t*((big?.95:.89)-crownBase));
         const turn=a+2.39996*i+.94*rand();
-        const length=h*(big?.212:.41)*spread*(1-.38*t)*(.61+.66*rand());
-        const d=radial(turn,length,length*(.12+.72*rand()+.41*t));
+        // More room on the downhill side, with a tighter, more upright
+        // crown in closed stands. Keep the same limb and card counts.
+        const opening=1+.22*grade*Math.cos(turn-down);
+        const length=h*(big?.212:.41)*spread*opening*(1-.38*t)*(.61+.66*rand());
+        const d=radial(turn,length,length*(.08+.72*rand()+.41*t+.31*cover-.12*dry));
         const m=b.clone().addScaledVector(d,.57);
         m.y-=.14*length;
         const end=b.clone().add(d);
@@ -186,13 +203,18 @@ export function plantCopse({mapSite,sites,lakeHeight,height,sun,shade,canopy,lim
     plant(p.u,p.v,p.h,p);
   }
   return light=>{
-    const exposure=new Float32Array(samples.length*2);
+    const exposure=new Float32Array(samples.length*2),tint=new Float32Array(colours);
     for(let i=0;i<samples.length;i++){
-      exposure[2*i]=Math.sqrt(light[samples[i]]);
+      const beam=Math.sqrt(light[samples[i]]);
+      exposure[2*i]=beam;
       exposure[2*i+1]=variant[i];
+      // Shaded foliage retains more chlorophyll than sun leaves.
+      // Keep direct irradiance separate for the directional shader.
+      tint[3*i]*=.87+.13*beam;
+      tint[3*i+2]*=1.08-.08*beam;
     }
     return {position:new Float32Array(positions),normal:new Float32Array(normals),uv:new Float32Array(uv),
-      anchor:new Float32Array(anchors),tint:new Float32Array(colours),open:exposure,
+      anchor:new Float32Array(anchors),tint,open:exposure,
       index:positions.length/3>=65535?new Uint32Array(indices):new Uint16Array(indices)};
   };
 }

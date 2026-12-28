@@ -273,10 +273,12 @@ vec3 stone(vec3 n,vec2 p,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   // grass gives way to the ground colour of unresolved conifer stands.
   vec3 vis=light.rgb;
   float wet=.46*cover.b+.31*mass.a+.23*scrub.b-.36*ravine;
-  float woodland=treeCover(h,wet,mass.b);
+  Habitat stand=forestHabitat(geographic,planetBasis*face,h,wet);
+  float woodland=treeCover(h,wet,mass.b)*(.075+.925*stand.vigor);
   vec3 heath=mix(vec3(.098,.141,.073),vec3(.383,.397,.203),sat(.61*cover.a+.68*scrub.b-.14));
-  vec3 pine=mix(vec3(.047,.094,.069),vec3(.208,.244,.134),sat(1.66*scrub.a-.31));
-  vec3 base=mix(heath,pine,woodland)*(.45+.63*scrub.b+.55*grain.x);
+  heath*=mix(vec3(1.33,1.,.84),vec3(.8,.96,.91),smoothstep(.21,.6,stand.damp));
+  vec3 canopyPigment=standColour(stand)*(.52+.92*sat(1.66*scrub.a-.31));
+  vec3 base=mix(heath,canopyPigment,woodland)*(.45+.63*scrub.b+.55*grain.x);
   float mineral=sat(.49+1.46*(grain.x-.5)+.38*(mass.b-.5)+highland*(.46*(mass.a-.5)-.38*broken));
   vec3 rock=mix(vec3(.131,.143,.162),vec3(.598,.55,.488),mineral);
   // Warm iron-rich seams are revealed by a fractured face, while damp
@@ -289,7 +291,7 @@ vec3 stone(vec3 n,vec2 p,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   // A continuous mineral band here would read as a bright single line
   // when the entire beach fits into one pixel of the reflected view.
   vec3 sediment=vec3(.208,.19,.156)*(.71+.55*grain.x);
-  float stoneShare=max(bare,.82*talus);
+  float stoneShare=max(bare,.82*talus*(1.-.84*woodland));
   base=mix(base,rock,stoneShare);
   // Loose boulders and wet gravel collect beneath the lower spurs.
   float shingle=(1.-smoothstep(8.,39.,h))*smoothstep(.12,.42,broken+1.6*(.96-face.y));
@@ -336,11 +338,15 @@ vec3 stone(vec3 n,vec2 p,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
     // Redistribute the existing beam around its 58 m mean. Replacing
     // the biome radiance with a second albedo creates a luminous disk
     // at the outer chart edge, especially on shaded slopes.
-    vec2 stand=textureLod(pathMask,chart,5.).ba;
-    float mean=stand.y/max(.001,stand.x);
+    vec2 average=textureLod(pathMask,chart,5.).ba;
+    float mean=average.y/max(.001,average.x);
     vec3 beam=dayBeam*vis.r;
     vec3 norm=max(vec3(.001),dayAmbient(face,vis)+beam*mean);
-    ground*=1.+crownBlend*beam*(crown.y-mean*crown.x)/norm;
+    vec3 canopyLight=beam*(crown.y-mean*crown.x)/norm;
+    // Cover redistributes light between foliage and gaps without
+    // changing the mean colour of an entire stand at the chart rim.
+    vec3 chroma=mix(vec3(-.23,-.09,.035),vec3(-.08,.12,-.19),stand.leaf);
+    ground*=max(vec3(.08),1.+crownBlend*(1.22*canopyLight+chroma*(crown.x-average.x)));
   }
   if(snow>0.){
     // The metre-scale scan hands off to drifts and scoured hollows

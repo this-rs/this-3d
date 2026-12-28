@@ -255,6 +255,14 @@ vec3 verge(vec2 p,vec3 n,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   if(groundDistance<67.)scan=groundScan(p,footprint,true,stones);
   float exposed=(1.-smoothstep(27.,67.,groundDistance))*(.4+.54*aggregate);
   clay=mix(clay,scan*vec3(.92,.97,1.04)*(.91+.24*noise.y+.17*grit),exposed);
+  vec3 groundUp=planetBasis*normalize(site+vec3(0.,R,0.));
+  Habitat understory=forestHabitat(groundUp,planetBasis*face,h,patchiness.g);
+  // Follow the same dry clearings, mossy slopes and broadleaf pockets
+  // as the canopy. Keep the mineral trail and the wash zone intact.
+  float moss=smoothstep(.21,.59,understory.damp);
+  vec3 mulch=mix(vec3(1.22,.93,.74),vec3(.72,.93,.82),moss);
+  mulch+=understory.vigor*vec3(.16,.04,-.04)*understory.leaf;
+  litter*=mix(vec3(1.),mulch,smoothstep(1.4,6.,h));
   vec3 soil=mix(clay,litter,sprouts);
   soil*=.58+.42*smoothstep(-.05,1.,h+.17*grit);
   // The mineral alpha channel carries height, independent of tint.

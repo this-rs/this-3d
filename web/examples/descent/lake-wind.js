@@ -1,5 +1,5 @@
 import {DataTexture,RepeatWrapping,LinearMipmapLinearFilter,LinearFilter} from 'three';
-import {rippleMap} from '../../presentation/sea-noise.js';
+import {coverField} from './ecology.js';
 
 // The lowest ring covers the ten oblique directions with max(|kx|,|kz|)
 // equal to three. They survive the last useful (8x8) mip without a
@@ -78,7 +78,7 @@ function windRows(waves,n){
 // The two colour channels also drive the terrain. Replace only the
 // slopes, leaving the seeded biome and material masks intact.
 export function lakeWind(region=0){
-  const map=rippleMap(),{width:n,data}=map.image;
+  const n=256,data=coverField().slice(),mipmaps=[];
   const slopes=windRows(spectrum(region),n);
   let pixels=data;
   for(let size=n;size>=1;size/=2){
@@ -93,10 +93,9 @@ export function lakeWind(region=0){
       }
     }
     slopes(pixels,size);
-    map.mipmaps.push({data:pixels,width:size,height:size});
+    mipmaps.push({data:pixels,width:size,height:size});
   }
-  map.generateMipmaps=false;
-  return map;
+  return restoreWind(mipmaps);
 }
 
 export function restoreWind(mipmaps){

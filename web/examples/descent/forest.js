@@ -4,6 +4,7 @@ import {noise,radius,elevation} from './site.js';
 import {climate,createPlacement,grade} from './placement.js';
 import {instanceWrites} from './meadow.js';
 import {createAerialForest} from './aerial-forest.js';
+import {growingSeason,niche} from './ecology.js';
 
 function sequence(seed) {
   return ()=>(seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296;
@@ -41,7 +42,7 @@ export function siteHabitat(seed,origin) {
   function grass(h) {
     return thaw*(1-smooth(h,510,1080));
   }
-  return {seed,thaw,moisture,trees,grass};
+  return {seed,thaw,moisture,trees,grass,warmth:growingSeason(z,0)};
 }
 
 function map(pixels,size,format=THREE.RedFormat) {
@@ -54,7 +55,7 @@ function map(pixels,size,format=THREE.RedFormat) {
 }
 
 // Keep coverage in separate channels so the mip chain never mixes a
-// silhouette with its neighbour. R/G are trees, B a bough, A bark.
+// spray with its neighbour. R/G/B hold pine, broadleaf, fir. A is bark.
 function needles() {
   const rand=sequence(7262),size=512,pixels=new Uint8Array(size*size*4);
   function stroke(channel,x,y,dx,dy,width,light) {
@@ -68,34 +69,40 @@ function needles() {
       }
     }
   }
-  // Project whorls of branches at different azimuths. Short, foreshortened
-  // limbs hold the core together while longer ones leave gaps at the edge.
-  for(const species of [0,1]) {
-    const tiers=18+species*3;
-    stroke(species,256,2,0,500,2,136);
-    for(let i=0;i<tiers;i++) {
-      const t=(i+rand()*.65)/tiers,root=160+338*t;
-      const turn=i*2.39996,reach=(199+39*rand())*(1-t)**(.67+.21*species);
-      const branches=4+Math.floor(rand()*3);
-      for(let j=0;j<branches;j++) {
-        const a=turn+(j+.53*rand())*Math.PI*2/branches;
-        const r=reach*(.62+.38*rand());
-        const run=Math.sin(a)*r,hang=r*(.19-.26*t+.1*rand());
-        const lift=.126*r,base=root+17*(1-t)*(rand()-.5);
-        const edge=109+106*rand(),count=19+Math.ceil(r*.09);
-        for(let k=0;k<count;k++) {
-          const u=k/count,dx=run/count,dy=(lift*(2*u+1/count)-hang)/count;
-          const x=256+u*run,y=base+u*(lift*u-hang);
-          stroke(species,x,y,dx,dy,1,118);
-          const length=(10+.21*r)*(.43+.57*rand())*(1.15-.60*u);
-          const tx=length*(.31*Math.sin(a)+.72*(k%2?1:-1)*Math.cos(a));
-          const ty=length*(.66*t+.88*rand()-.8);
-          const brightness=edge*(.56+.54*u);
-          stroke(species,x,y,tx,ty,1,brightness);
-          for(let l=0;l<12;l++) {
-            const v=l/12,tip=(.14+.43*rand())*length*(1.-.4*v);
-            stroke(species,x+tx*v,y+ty*v,tip*(rand()-.47),tip*(rand()-.42),0,
-              brightness+26*rand());
+  // Long paired needle bundles are gathered towards the growing ends
+  // of a pine twig. Broad leaves occupy separate petioles and retain
+  // the crease either side of the main vein, even under filtering.
+  function blade(x,y,angle,length,width,tone){
+    const c=Math.cos(angle),s=Math.sin(angle);
+    for(let i=0;i<length;i++){
+      const t=i/length,r=width*Math.sqrt(4*t*(1-t))*(1.16-.38*t);
+      for(let j=-r;j<=r;j++){
+        const a=Math.round(x+c*i-s*j),b=Math.round(y+s*i+c*j);
+        if(a<1||a>=size-1||b<1||b>=size-1)continue;
+        const k=4*(a+b*size)+1;
+        pixels[k]=Math.max(pixels[k],tone*(Math.abs(j)<.7?1.12:j>0?1:.76));
+      }
+    }
+  }
+  for(const broad of [false,true]){
+    const ch=+broad;
+    stroke(ch,256,2,0,490,2,100);
+    for(let i=0;i<16;i++){
+      const t=(i+rand()*.63)/16,y=29+451*t,side=i%2?1:-1;
+      const dx=side*(130+75*rand())*(1-.73*t),dy=(.93-.54*t)*(70+64*rand());
+      stroke(ch,256,y,dx,dy,1,100);
+      for(let j=0;j<12;j++){
+        const u=(j+.37)/12,x=256+u*dx,z=y+u*dy;
+        const angle=Math.atan2(dy,dx)+(j%2?1:-1)*(.46+.74*rand());
+        const length=(26+rand()*43)*(1-.37*t);
+        if(broad)blade(x,z,angle,length,length*(.15+.16*rand()),114+108*rand());
+        else{
+          const stem=length*.51;
+          stroke(ch,x,z,stem*Math.cos(angle),stem*Math.sin(angle),0,99);
+          for(let k=0;k<16;k++){
+            const l=length*(.23+.46*rand()),a=angle+(rand()-.5)*2.12;
+            const d=stem*(.45+.55*rand());
+            stroke(ch,x+d*Math.cos(angle),z+d*Math.sin(angle),l*Math.cos(a),l*Math.sin(a),0,101+121*rand());
           }
         }
       }
@@ -135,18 +142,32 @@ function needles() {
   return atlas;
 }
 
-// Six growth habits seen from two perpendicular directions. An array
+// Six growth habits per family, each from two directions. An array
 // keeps each silhouette independent all the way down to the last mip.
 // The far pass still needs just two planes and one filtered tap.
 const profiles=[
   [134,498,.08,.66,  .02,22], [167,489,.27,.54, .23,17],
   [205,496,.31,.39,-.06,17], [104,475,.23,.69,-.12,23],
   [231,495,.43,.45, .08,15], [153,435,.27,.32,-.23,16],
+  [192,485,.50,.42, .04,15], [211,472,.43,.39,-.11,14],
+  [239,490,.55,.44, .10,15], [159,467,.44,.47, .12,16],
+  [241,479,.54,.42,-.07,15], [197,483,.56,.45,-.03,16],
+  [239,494,.15,.57, .04,12], [290,466,.33,.36,-.09,10],
+  [269,475,.43,.44, .08,10], [217,487,.19,.52,-.13,13],
+  [289,491,.18,.38, .11,11], [252,467,.42,.42,-.10,12],
 ];
-const habits=profiles.length;
-function crownAtlas() {
+const habits=profiles.length/3;
+function envelope(t,belly,taper,family){
+  if(family===1){
+    const d=(t-belly)/(t<belly?belly:1-belly);
+    return Math.max(0,1-d*d)**taper;
+  }
+  return t<belly?.43+.57*t/belly:((1-t)/(1-belly))**taper;
+}
+
+export function crownAtlas() {
   const width=256,height=512,area=width*height;
-  const pixels=new Uint8Array(area*habits*2);
+  const pixels=new Uint8Array(area*profiles.length*2);
   const rand=sequence(852231);
   function stroke(layer,x,y,u,v,r,brightness) {
     const n=Math.ceil(Math.max(Math.abs(u),Math.abs(v)));
@@ -160,25 +181,71 @@ function crownAtlas() {
       }
     }
   }
+  // Paint sparse, lit crowns in depth order. Keep the gaps between
+  // adjacent limbs much wider than a leaf so they survive minification.
+  function lobe(layer,cx,cy,r,light,tilt){
+    const ry=r*(.73+.54*rand()),lift=rand()-.5;
+    for(let j=Math.floor(cy-ry);j<=cy+ry;j++){
+      if(j<1||j>=height-1)continue;
+      const v=(j-cy)/ry;
+      for(let i=Math.floor(cx-r);i<=cx+r;i++){
+        if(i<1||i>=width-1)continue;
+        const u=(i-cx)/r,depth=1-u*u-v*v;
+        if(depth<0)continue;
+        const k=layer*area+i+j*width;
+        // A shared highlight per packet of leaves plus smaller holes
+        // at the tips. Cover and irradiance filter in a single tap.
+        const cell=(i>>2)+113*(j>>2);
+        const packet=(Math.imul(cell^Math.imul(cell,719),1597334677)>>>0)/4294967296;
+        const pore=rand();
+        if(depth+.58*packet<.38+.81*pore*pore*pore)continue;
+        const sunlit=Math.max(0,.51*Math.sqrt(depth)+.74*v+tilt*u+.21*lift);
+        pixels[k]=Math.min(255,light*(.34+.85*sunlit+.39*packet+.23*rand()));
+      }
+    }
+  }
+  function roundCrown(layer,base,top,belly,taper,drift){
+    const count=21+Math.floor(6*rand()),tilt=rand()>.5?.54:-.54;
+    for(let j=0;j<count;j++){
+      const t=(j+.75*rand())/count;
+      const reach=92*envelope(t,belly,taper,1),angle=2.39996*j+.62*rand();
+      const x=128+reach*(drift+Math.cos(angle)*(.61+.32*rand()));
+      const y=base+(top-base)*t;
+      const root=base-52+(y-base)*.75;
+      stroke(layer,128,root,x-128,y-root,1,69);
+      const light=(96+75*rand())*(.78+.34*t);
+      const r=13+10*rand();
+      for(let k=0;k<4;k++){
+        const a=angle+k*1.52;
+        lobe(layer,x+.76*r*Math.cos(a),y+.86*r*Math.sin(a),(.52+.54*rand())*r,light,tilt);
+      }
+    }
+  }
   // The crown envelope sets where the longest arms grow. Some trees
   // carry their weight low, others lose the skirt or the leading shoot.
-  for(let form=0;form<habits;form++) {
+  for(let form=0;form<profiles.length;form++) {
+    const family=Math.floor(form/habits);
     const [base,top,belly,taper,drift,tiers]=profiles[form];
     for(let view=0;view<2;view++) {
       const layer=form*2+view;
-      stroke(layer,128,3,0,top-4,1,112);
+      stroke(layer,128,3,0,base+50,1,102);
+      if(family===1){
+        roundCrown(layer,base,top,belly,taper,drift);
+        continue;
+      }
       for(let i=0;i<tiers;i++) {
         const t=(i+rand()*.63)/tiers,y=base+t*(top-base);
-        const crown=t<belly?.43+.57*t/belly:((1-t)/(1-belly))**taper;
-        const size=(87+19*rand())*crown,arms=3+Math.floor(4*rand());
+        const crown=envelope(t,belly,taper,family);
+        const size=(87+19*rand())*crown,arms=(family===2?2:3)+Math.floor(4*rand());
         for(let j=0;j<arms;j++) {
           const angle=2.399*i+6.283*(j+.41*rand())/arms;
           const side=Math.sin(angle);
           const run=(side+drift)*size*(.52+.47*rand());
           const drop=(.45*rand()+.41*t-.55)*size;
           const light=112+92*rand(),origin=y+size*(rand()-.5)*.24;
+          if(family===2)stroke(layer,128,origin,run,drop+.19*size,0,80);
           const tips=12+Math.ceil(.11*size);
-          for(let k=0;k<tips;k++) {
+          for(let k=family===2?Math.floor(.45*tips):0;k<tips;k++) {
             const u=k/tips,x=128+run*u,v=origin+u*(drop+.19*size*u);
             stroke(layer,x,v,run/tips,(drop+.38*size*u)/tips,1,101);
             const span=(8+.28*size)*(.27+.77*rand())*(1.-.49*u);
@@ -195,7 +262,7 @@ function crownAtlas() {
       }
       // Low scrub in pockets beside the stem. Keep it on the same
       // fading layer, below the first live limbs of the adult tree.
-      if(form!==2 && form!==5)for(let i=0;i<4;i++) {
+      if(family===0 && form!==2 && form!==5)for(let i=0;i<4;i++) {
         const baseX=24+201*rand(),rise=31+66*rand();
         for(let j=0;j<13;j++) {
           const run=(rand()-.5)*rise*.79,dy=rise*(.42+.57*rand());
@@ -208,7 +275,7 @@ function crownAtlas() {
       }
     }
   }
-  const atlas=new THREE.DataArrayTexture(pixels,width,height,habits*2);
+  const atlas=new THREE.DataArrayTexture(pixels,width,height,profiles.length*2);
   atlas.format=THREE.RedFormat;
   atlas.generateMipmaps=true;
   atlas.magFilter=THREE.LinearFilter;
@@ -220,7 +287,7 @@ function crownAtlas() {
 // Tapered stems carry irregular whorls of boughs. Offshoots extend
 // out of the parent plane, preserving volume when seen from underneath.
 // The third texture coordinate distinguishes wood from leaves.
-function buildTemplate(near) {
+function buildTemplate(near,family=0) {
   const position=[],sample=[],indices=[],rand=sequence(8791),exposure=sequence(5721);
   function point(x,y,z,u,v,kind,light=1) {
     position.push(x,y,z);
@@ -267,28 +334,36 @@ function buildTemplate(near) {
     for(let i=0;i<16;i++) {
       const tier=(i+.45*rand())/16,arms=3+Math.floor(2.5*rand());
       for(let j=0;j<arms;j++) {
-        const y=.152+.832*tier+.051*(rand()-.5)*(1-tier);
+        // The wood and foliage share topology and random branch indices.
+        // Change their attachment heights and lengths together so every
+        // fork still meets its parent, whichever family owns the stem.
+        const base=family===1?.245:family===2?.37:.152;
+        const top=family===1?.92:.984;
+        const y=base+(top-base)*tier+.051*(rand()-.5)*(1-tier);
         const angle=i*2.399963+(j+.31*rand())*Math.PI*2/arms;
-        const length=(.138+.093*rand())*(1-tier)**.68;
+        const length=(.138+.093*rand())*envelope(tier,family===1?.48:.12,
+          family===1?.52:family===2?.54:.68,family);
         const live=i>1||rand()<.68,run=length*(live?1:.16+.12*rand());
-        const drop=run*(.2+.34*rand()-.49*tier);
-        const rise=.16*run+.005*tier;
+        const drop=run*((family===1?.07:.2)+.34*rand()-.49*tier);
+        const rise=(family===1?.62:family===2?.29:.16)*run+.005*tier;
         const roll=.58+rand()*.45;
         // Taper the wooden base into a hanging spray with upturned tips.
         const fork=live ? .56 : 1;
-        spray(0,y,0,angle,run*fork,(rise*fork-drop)*fork,.0028*(1-tier)+.0004,.95,4);
+        const wood=family===1?.0064:.0028;
+        spray(0,y,0,angle,run*fork,(rise*fork-drop)*fork,wood*(1-tier)+.0004,.95,4);
         if(!live)continue;
         // Crossing the main spray at a different angle gives it volume
         // when seen edge-on from the trail.
-        spray(0,y,0,angle,run,rise-drop,.35*length,roll);
-        spray(0,y,0,angle,run,rise-drop,.34*length,-roll);
+        const sprayWidth=family===2?.19:.35;
+        spray(0,y,0,angle,run,rise-drop,sprayWidth*length,roll);
+        spray(0,y,0,angle,run,rise-drop,sprayWidth*.97*length,-roll);
         for(let k=0;k<5;k++) {
-          const u=.13+.154*k+.07*rand(),sign=k%2?1:-1;
+          const u=family===2?.46+.105*k+.05*rand():.13+.154*k+.07*rand(),sign=k%2?1:-1;
           const len=length*(.44+.28*rand())*(1-.48*u);
           const side=angle+sign*(.62+.62*rand())*(1-.53*u);
-          const lift=len*(.59*tier+.99*rand()-.91);
+          const lift=len*(.59*tier+.99*rand()-(family===1?.36:.91));
           spray(run*u*Math.cos(angle),y+u*(rise*u-drop),run*u*Math.sin(angle),
-            side,len,lift,len*.51,sign*(rand()*.92+.32));
+            side,len,lift,len*(family===2?.36:.51),sign*(rand()*.92+.32));
         }
       }
     }
@@ -303,6 +378,12 @@ function prototype(near){
   const {position,pattern,index}=templates[+near]??=buildTemplate(near);
   const g=new THREE.InstancedBufferGeometry();
   g.setAttribute('position',new THREE.BufferAttribute(position,3));
+  if(near){
+    for(const [name,family] of [['broadleaf',1],['pine',2]]){
+      const positions=templates[family+1]??=buildTemplate(true,family).position;
+      g.setAttribute(name,new THREE.BufferAttribute(positions,3));
+    }
+  }
   g.setAttribute('pattern',new THREE.BufferAttribute(pattern,4));
   g.setIndex(new THREE.BufferAttribute(index,1));
   return g;
@@ -329,6 +410,8 @@ const vertexShader=`
   uniform vec3 light;
   #ifdef STAND
     ${forestWeightGLSL}
+  #else
+    attribute vec3 broadleaf,pine;
   #endif
   varying vec3 uvKind;
   varying vec4 colour;
@@ -338,36 +421,47 @@ const vertexShader=`
     // Age changes the length of bare stem independently of tree height.
     // Raise the whorls on the stem, keeping both impostor feet buried.
     bool distant=pattern.z<1.5;
+    float family=floor(.5+.5*trait.w);
+    float tint=trait.w-2.*family;
+    vec3 branch=position;
     float opacity=shape.w;
     #ifdef STAND
       opacity*=forestWeight(root.xyz);
       if(opacity<.0599){gl_Position=vec4(0.,0.,2.,1.);return;}
       // Rotation changes with the tangent chart. The habit must not.
-      uvKind.z+=2.*floor(fract(root.w*17.23+trait.w*7.61)*${habits}.);
+      uvKind.z+=2.*(${habits}.*family+floor(fract(root.w*17.23+tint*7.61)*${habits}.));
+    #else
+      branch=family==1.?broadleaf:family==2.?pine:position;
+      if(pattern.z==2.)uvKind.z=2.-family;
     #endif
-    float lift=pattern.z==3. || distant ? 0. : .112*(1.-crown.w)*(1.-position.y);
-    float y=position.y+lift;
-    vec2 side=mat2(shape.x,shape.y,-shape.y,shape.x)*position.xz;
+    float lift=pattern.z==3. || distant ? 0. : .112*(1.-crown.w)*(1.-branch.y);
+    float y=branch.y+lift;
+    vec2 side=mat2(shape.x,shape.y,-shape.y,shape.x)*branch.xz;
     // Break the common whorl pattern by twisting mature crowns. The
     // centreline stays fixed, so the twigs remain joined to the stem.
     if(!distant && pattern.z!=3.) {
-      float spin=(.24*trait.w+.33*(crown.w-.5))*(1.-y);
+      float spin=(.24*tint+.33*(crown.w-.5))*(1.-y);
       side=side*(1.-.5*spin*spin)+vec2(-side.y,side.x)*spin;
     }
     float trunk=step(2.5,pattern.z);
     float width=pattern.z==3. ? 1. : trait.x;
     vec2 offset=side*width+trait.yz*y;
     #ifdef STAND
-      // Vertical impostors project to two hairlines at nadir. Spread
-      // their upper and lower sprays on opposite sides of the axis
-      // as the eye rises. Both retain their height and share a centre.
+      // Front sprays and the shadowed back of the crown are separated
+      // along the line of sight. A vertical cross would put a bright
+      // seam down the middle of every crown. Both share one stem.
       vec3 eye=cameraPosition-root.xyz;
       float above=smoothstep(.63,.98,eye.y*inversesqrt(max(.01,dot(eye,eye))));
-      vec2 across=pattern.z<.5?vec2(-shape.y,shape.x):shape.xy;
-      vec2 spread=side+across*((y-.43)*above*(.43+.09*trait.w));
-      // Keep every corner inside the same .28-radius crown used to
-      // compute the immutable cell bounds, including on leaning trees.
-      offset=spread*(width*.28*inversesqrt(dot(spread,spread)))+trait.yz*y;
+      // The ground projection of the sight line vanishes at nadir.
+      // Blend towards the camera's azimuth without mixing antipodes.
+      vec2 facing=vec2(-viewMatrix[2][0],viewMatrix[0][0]);
+      vec2 toward=eye.xz*inversesqrt(max(.0001,dot(eye.xz,eye.xz)));
+      vec2 dir=normalize(mix(facing,toward,max(0.,dot(facing,toward))*(1.-above)));
+      vec2 across=vec2(-dir.y,dir.x);
+      float depth=(pattern.z-.5)*.136;
+      vec2 spread=across*(position.x+position.z)+dir*(depth+(y-.43)*above*(.43+.09*tint));
+      side=spread*(.28*inversesqrt(max(.0001,dot(spread,spread))));
+      offset=side*width+trait.yz*y;
     #endif
     vec3 p=root.xyz+vec3(offset.x,y*(1.-.5*crown.w),offset.y)*root.w;
     float reach=length(side);
@@ -379,9 +473,11 @@ const vertexShader=`
     float back=max(0.,dot(ray,light)/max(.001,dist));
     veil=1.-exp(-.00021*dist);
     float tips=step(1.5,pattern.z)*pattern.y*(1.-trunk);
-    vec3 green=mix(vec3(.057,.092,.084),vec3(.249,.287,.175),lit*(.21+.79*open));
+    vec3 shade=family==1.?vec3(.063,.094,.055):family==2.?vec3(.061,.098,.069):vec3(.041,.074,.063);
+    vec3 leaves=family==1.?vec3(.242,.305,.149):family==2.?vec3(.224,.286,.152):vec3(.188,.246,.152);
+    vec3 green=mix(shade,leaves,lit*(.21+.79*open));
     green+=tips*vec3(.061,.069,.023);
-    green+=trait.w*vec3(.042,.014,-.02);
+    green+=tint*vec3(.052,.031,-.018);
     // Outer shoots receive more light than the inner whorls. Varying
     // exposure per spray breaks up the crossed impostor planes.
     float exposed=mix(.52,1.,smoothstep(.012,.14,reach)+.17*y);
@@ -407,7 +503,7 @@ const fragmentShader=`
     #ifndef STAND
     vec4 texel=texture2D(atlas,uvKind.xy);
     bool bark=uvKind.z>2.5;
-    float n=bark ? texel.a : texel.b;
+    float n=bark?texel.a:uvKind.z<.5?texel.r:uvKind.z<1.5?texel.g:texel.b;
     float cover=bark ? 1. : smoothstep(.066,.52,n);
     vec3 rgb=colour.rgb*(bark ? .28+1.28*n : .69+.70*n);
     if(!bark) {
@@ -426,16 +522,18 @@ const fragmentShader=`
       float footprint=max(.0001,fwidth(uvKind.x)*.55);
       float stem=clamp((halfWidth+footprint-lateral)/max(.0001,2.*footprint),
                        0.,min(1.,halfWidth/footprint));
-      stem*=1.-smoothstep(.38,.75,uvKind.y);
+      stem*=1.-smoothstep(.29,.50,uvKind.y);
       // Retain the shape of the crown through the mip chain without
       // turning low coverage edge pixels into opaque dark borders.
       float small=smoothstep(.003,.024,fwidth(uvKind.y));
-      float cover=max(smoothstep(.039,mix(.51,.32,small),n),stem);
+      float cover=max(smoothstep(.055,mix(.43,.29,small),n),stem);
       float wood=stem*(1.-smoothstep(.264,.41,uvKind.y));
-      // Even at a distance the inner crown absorbs the sunlight which
-      // reaches its outer needles. Narrow this core towards the tip.
-      float rim=smoothstep(.015,.39,lateral/max(.2,1.22-uvKind.y));
-      float exposure=mix(.46,1.03,rim)+.51*(n-.26)+.125*uvKind.y;
+      // A filtered silhouette loses signal to empty texels at the rim.
+      // Use that loss for coverage only. Treating it as a darkening
+      // of the surviving leaves as well would outline every branch.
+      float lit=smoothstep(.34,.86,n);
+      float opaque=smoothstep(.27,.44,n);
+      float exposure=mix(1.,.71+.61*lit,opaque)*(.84+.27*uvKind.y);
       vec3 rgb=mix(colour.rgb*exposure,vec3(.124,.107,.094)*(.7+.5*n),wood);
     #endif
     float alpha=colour.w*cover;
@@ -495,10 +593,22 @@ function bakeCrowns(cells,sun) {
     canopy.receiver(x,y+.09*top,z,.21*h);
     canopy.receiver(x,y+.49*top,z,.13*h);
     canopy.receiver(x,y+.91*top,z,.035*h);
-    canopy.cast(x,y+.31*top,z,.204*width*h,1.52);
-    canopy.cast(x,y+.52*top,z,.157*width*h,1.36);
-    canopy.cast(x,y+.72*top,z,.117*width*h,1.27);
-    canopy.cast(x,y+.86*top,z,.074*width*h,1.12);
+    const family=Math.round(.5*data[11]),w=width*h;
+    if(family===1){
+      canopy.cast(x,y+.39*top,z,.151*w,1.2);
+      canopy.cast(x,y+.55*top,z,.205*w,1.4);
+      canopy.cast(x,y+.72*top,z,.212*w,1.4);
+      canopy.cast(x,y+.86*top,z,.139*w,1.1);
+    }else if(family===2){
+      canopy.cast(x,y+.52*top,z,.148*w,.87);
+      canopy.cast(x,y+.69*top,z,.158*w,1.);
+      canopy.cast(x,y+.85*top,z,.105*w,.84);
+    }else{
+      canopy.cast(x,y+.31*top,z,.204*w,1.52);
+      canopy.cast(x,y+.52*top,z,.157*w,1.36);
+      canopy.cast(x,y+.72*top,z,.117*w,1.27);
+      canopy.cast(x,y+.86*top,z,.074*w,1.12);
+    }
   }
   const light=canopy.bake();
   let probe=0;
@@ -523,9 +633,10 @@ function penumbra(shade,cx,cz,r,depth){
 }
 
 function castCrown(shade,tree,sun){
-  const [x,,z,h,cos,sin,,,width,dx,dz,tint]=tree,top=h*(1-.5*tree[15]);
+  const [x,,z,h,cos,sin,,,width,dx,dz,code]=tree,top=h*(1-.5*tree[15]);
+  const family=Math.round(.5*code),tint=code-2*family;
   const hash=h*17.23+tint*7.61;
-  const [base,tip,belly,taper,drift]=profiles[Math.floor((hash-Math.floor(hash))*habits)];
+  const [base,tip,belly,taper,drift]=profiles[family*habits+Math.floor((hash-Math.floor(hash))*habits)];
   const u=h*dx-top*sun.x/sun.y,v=h*dz-top*sun.z/sun.y;
   const breadth=.214*h*width,tiers=Math.max(4,Math.ceil(.61*top));
   penumbra(shade,512+x,512+z,.76+.055*h,144);
@@ -535,11 +646,12 @@ function castCrown(shade,tree,sun){
   let a=cos,b=sin;
   for(let j=0;j<tiers;j++){
     const t=(j+.37)/tiers,s=(base+(tip-base)*t)*1.16/512-.16;
-    const size=breadth*(t<belly?.43+.57*t/belly:((1-t)/(1-belly))**taper);
+    const size=breadth*envelope(t,belly,taper,family);
     const cx=512+x+s*u+cos*drift*size,cz=512+z+s*v+sin*drift*size;
     // Alternate long and short arms around a golden-angle spiral.
     // The projected sun direction stays fixed for every limb.
-    penumbra(shade,cx,cz,.73+.76*size,125-48*t);
+    penumbra(shade,cx,cz,.73+.76*size,(family===2?83:125)-48*t);
+    if(family===1)penumbra(shade,cx-.72*size*a,cz-.72*size*b,.56+.52*size,93-29*t);
     penumbra(shade,cx+.84*size*a,cz+.84*size*b,.56+.52*size,89-35*t);
     const previous=a;
     a=-.73737*a-.67549*b;
@@ -553,18 +665,25 @@ export function bakeForest(height,sun,origin) {
   const rand=sequence(457421),traits=sequence(93356),shade=new Uint8Array(1024*1024).fill(255);
   const cells=new Map(),lakeRoots=new Map(),obstacles=[];
   const growth=sequence(717161);
-  function plant(point,y,stand,growthRate,random,form,age,lake){
+  function plant(point,y,stand,growthRate,random,form,age,lake,habitat){
     const {x,z,turn,u,v}=point;
-    const h=(3.8+9*random()**1.25)*(.86+.39*stand)*Math.min(1,.38+y/11)*(.59+.41*growthRate);
+    // The local chart supplies a separate family draw, never the moving
+    // tangent frame or the authored lake's interleaved planting stream.
+    const seed=Math.imul(Math.floor(u*17),73856093)^Math.imul(Math.floor(v*17),19349663);
+    const draw=((Math.imul(seed,1664525)+1013904223)>>>0)/4294967296;
+    const {leaf,pine,vigor}=habitat;
+    const family=draw<leaf?1:draw<leaf+pine?2:0;
+    const size=lake?1:(.81+.28*vigor)*(family===1?.93:family===2?1.06:1);
+    const h=(3.8+9*random()**1.25)*(.86+.39*stand)*Math.min(1,.38+y/11)*(.59+.41*growthRate)*size;
     const a=turn+random()*Math.PI;
     const gap=lake ? .5+.3*Math.cos(.26*u+.17*v)+.2*Math.sin(.11*u-.39*v):1-stand;
     const low=THREE.MathUtils.smoothstep(.57*gap+.43*age(),.43,.81);
-    const width=(.79+.46*form())*(1.-.19*low);
-    const gain=(.76+.33*random())*(1.-.14*low);
+    const width=Math.min(1.25,(.79+.46*form())*(1.-.19*low)*(family===1?1.14:family===2?1.03:.95));
+    const gain=(.76+.33*random())*(1.-.14*low)*(.87+.25*vigor);
     const dx=.086*(form()-.5),dz=.084*(form()-.5);
     const tint=.62*(stand-.5)+.78*(form()-.5);
     if(!lake&&x*x+z*z>reach*reach){
-      aerial.stamp(x,z,h,width,low,tint);
+      aerial.stamp(x,z,h,width,low,tint,family,vigor);
       return;
     }
     // Consume every trait before fitting the immutable stem to the
@@ -573,7 +692,7 @@ export function bakeForest(height,sun,origin) {
     if(!Number.isFinite(y))return;
     const c=Math.cos(turn),s=Math.sin(turn);
     const data=new Float32Array([x,y,z,h,Math.cos(a),Math.sin(a),gain,1,
-      width,dx*c-dz*s,dx*s+dz*c,tint,1,1,1,low]);
+      width,dx*c-dz*s,dx*s+dz*c,tint+2*family,1,1,1,low]);
     // Reject overlapping roots after sampling all traits, so a rejected
     // sapling does not perturb the rest of the seeded forest.
     if(lake){
@@ -587,7 +706,7 @@ export function bakeForest(height,sun,origin) {
       lakeRoots.get(key).push({u,v,h});
       if(x*x+z*z>600*600)return;
     }
-    aerial?.stamp(x,z,h,width,low,tint);
+    aerial?.stamp(x,z,h,width,low,tint,family,vigor);
     const key=Math.floor(x/32)+64*Math.floor(z/32);
     let cell=cells.get(key);
     if(!cell)cells.set(key,cell={trees:[]});
@@ -602,7 +721,9 @@ export function bakeForest(height,sun,origin) {
       const y=origin?elevation(u,v):height(u,v);
       if(y<1.4||y>185||Math.abs(u)<17+Math.abs(v)*.16)return;
       const stand=.5+.3*Math.sin(u*.087-v*.097)+.2*Math.cos(u*.033+v*.073);
-      plant(mapSite.project(u,v),y,stand,1,rand,traits,growth,true);
+      const p=mapSite.project(u,v);
+      const habitat=niche(p,{y,wet:stand,trees:1,grass:1},grade(p,y));
+      plant(p,y,stand,1,rand,traits,growth,true,habitat);
     }
     for(let n=0;n<183;n++) {
       const x=(rand()-.5)*840,z=rand()*480-147;
@@ -614,14 +735,14 @@ export function bakeForest(height,sun,origin) {
       for(let i=0;i<24;i++)lakeTree(x+r*(2*rand()-1),z+r*(2*rand()-1));
     }
   }
-  if(origin)mapSite.visit(5.6,900,84188,(point,random)=>{
+  if(origin)mapSite.woods(5.6,900,84188,(point,random)=>{
     const {u,v,sign}=point;
     if(sign>0&&Math.abs(u)<448&&v>-181&&v<361)return;
-    const {y,wet,trees}=climate(point);
+    const local=climate(point),{y,wet,trees}=local;
     if(y<1.4||random()>=trees)return;
-    const slope=grade(point,y).slope;
-    if(random()<THREE.MathUtils.smoothstep(slope,.49,1.14))return;
-    plant(point,y,wet,trees,random,random,random,false);
+    const habitat=niche(point,local,grade(point,y));
+    if(random()*trees>=habitat.cover)return;
+    plant(point,y,wet,trees,random,random,random,false,habitat);
   });
   bakeCrowns(cells,sun);
   // One backing store for all tree records. Avoid transferring a
@@ -668,7 +789,7 @@ export function createForest(height,sun,seed=0,origin,baked,library) {
   let roof=-Infinity;
   for(let i=4;i<boxes.length;i+=6)roof=Math.max(roof,boxes[i]);
   let localTrees;
-  return {mesh,shadow,aerial,atlas,obstacles,habitat,origin,height,attachTreeline(query){localTrees=query;},
+  return {mesh,shadow,aerial,atlas,silhouettes,obstacles,habitat,origin,height,attachTreeline(query){localTrees=query;},
     update(clearance,camera,cull=true,observer=null) {
     const limit=cull?drawLimit:horizon;
     const resident=camera?camera.position.y-roof<limit:clearance<horizon;

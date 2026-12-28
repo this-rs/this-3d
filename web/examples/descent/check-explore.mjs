@@ -128,6 +128,29 @@ try{
   assert.match(new URL(page.url()).hash,/^#sol=/);
   assert.deepEqual(new URL(page.url()).hash.slice(5).split(',').map(Number),[43,5]);
   assert.equal(await page.inputValue('#outfit'),'wetsuit');
+  if(process.argv.includes('--forests')){
+    await approach('#vol=4,122,0.82');
+    const menu=page.locator('#forest-site');
+    for(const site of ['39,-84','-63,-174','-48,-140','4,122']){
+      await menu.selectOption(site);
+      await page.waitForFunction(()=>document.querySelector('main canvas').ariaBusy==='false'&&
+        Math.abs(document.querySelector('#seek').valueAsNumber/Number(document.querySelector('#seek').max)-.82)<.001);
+      const hash=new URL(page.url()).hash;
+      assert.match(hash,/^#vol=/);
+      assert.deepEqual(hash.slice(5).split(',').map(Number),[...site.split(',').map(Number),.82]);
+      assert.equal(await menu.inputValue(),'');
+      assert.equal(await page.getAttribute('#play','title'),'Lecture');
+      console.log('Forest transfer',hash,await canvas.getAttribute('data-terrain'));
+    }
+    await page.keyboard.press('w');
+    await page.waitForFunction(()=>document.body.classList.contains('landed'));
+    await menu.selectOption('39,-84');
+    await page.waitForFunction(()=>document.querySelector('main canvas').ariaBusy==='false'&&
+      document.body.classList.contains('landed'));
+    const hash=new URL(page.url()).hash;
+    assert.match(hash,/^#sol=/);
+    assert.deepEqual(hash.slice(5).split(',').map(Number),[39,-84]);
+  }
   assert.deepEqual(requests,[path]);
   assert.deepEqual(errors,[]);
   console.log('Paused approach, direct ground, zoom interruption, movement, exit, replay, release and new site passed');

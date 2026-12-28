@@ -50,11 +50,11 @@ function herbAtlas() {
         pixels[k+3]=(1-a)*pixels[k+3]+255*a;
       }
     }
-    const dry=n>=8&&n<11,reeds=n===6||n===7||n===11;
+    const dry=n>=8&&n<11,reeds=n===6||n===7||n===11,understory=n===4||n===5;
     // Tillers grow outwards from small, separated root clumps. Varying
     // the height within a clump breaks up the horizontal top of the card.
     const lean=rand()*23-11,phase=rand()*turn;
-    const count=reeds?68:112, roots=Array.from({length:5},(_,i)=>({
+    const count=understory?32:reeds?68:112, roots=Array.from({length:5},(_,i)=>({
       s:(i+.88*rand())/2.5-1,base:6+22*rand(),height:.78+.36*rand()
     }));
     for(let i=0;i<count;i++) {
@@ -71,6 +71,27 @@ function herbAtlas() {
         const w=width*(1.-t**2.5);
         dab(x,y,w,pigment,gain*(.38+.72*t));
       }
+    }
+    // Two shade forms in the existing atlas. Fern pinnae taper along
+    // bowed rachises, while a basal rosette opens out from a short stalk.
+    if(understory){
+      for(let j=0;j<13;j++){
+        const x0=46+100*rand(),run=87+49*rand(),bend=1.16*(96-x0)+114*rand()-57;
+        const green=[99+32*rand(),127+36*rand(),52+23*rand()];
+        for(let i=0;i<run;i++){
+          const t=i/run,x=x0+bend*t*(.46+.54*t),y=4+i-.48*Math.abs(bend)*t*t;
+          const blade=4*t*(1-t);
+          dab(x,y,n===4?.9:.73+6*blade*t,green,.44+.5*t);
+          if(n!==4||i%6||t<.22)continue;
+          for(const sign of [-1,1]){
+            const length=blade*(13+10*rand());
+            for(let k=0;k<length;k++){
+              dab(x+sign*k+.35*k*bend/run,y+.63*k,1.8-1.1*k/length,green,.55+.46*t);
+            }
+          }
+        }
+      }
+      continue;
     }
     // Wind-bent culms, with paired spikelets or loose alpine flower heads.
     const flowers=n>=12;
@@ -113,6 +134,7 @@ const vertex=/* glsl */`
   varying vec3 pigment;
   #ifdef LEAVES
     attribute vec3 tint;
+    attribute vec3 rosette;
     attribute float lodWeight;
   #else
     varying float cover;
@@ -126,6 +148,7 @@ const vertex=/* glsl */`
     mat2 plane=mat2(axis.x,axis.y,-axis.y,axis.x);
     #ifdef LEAVES
       float growth=1.-smoothstep(10.,35.,d2*lodWeight);
+      if(tone.a>=4.&&tone.a<6.)p=rosette;
       p.xz=plane*p.xz;
       p.y*=1.+reach*(1.+2.2*smoothstep(.15,.26,p.y));
       pigment=tint*tone.rgb;
@@ -187,8 +210,26 @@ const fragment=/* glsl */`
     #ifdef LEAVES
       gl_FragColor=vec4(pigment,1.);
     #else
-      vec4 c=texture2D(herbs,coord,-.25);
-      float opacity=cover*smoothstep(.1,.78,c.a);
+      // On an oblique card the filtered mip can already average an
+      // entire tuft across the short axis. Its non-zero mean coverage
+      // must not fill a 2 m rectangle or bleed from the adjacent tile.
+      // Measure before fract so a tile boundary is never a derivative.
+      vec2 tile=coord*4.;
+      vec2 span=fwidth(tile);
+      float footprint=max(span.x,span.y);
+      vec2 p=fract(tile)*2.-1.;
+      // Shade thin projections as individual bunches. Their lower
+      // blades should merge with the soil before the last seed heads.
+      float bunches=.5+.5*sin(37.*p.x+12.*floor(tile.x)+floor(tile.y)*1.734);
+      float taper=1.-smoothstep(.15,.98,dot(p,p)+.38*bunches);
+      float body=smoothstep(-.86,-.18,p.y)*(1.-smoothstep(.28,.92,p.y));
+      float resolved=1.-smoothstep(.042,.147,footprint);
+      // A slanted footprint still resolves individual fronds along its
+      // long edge. Avoid choosing the coarse square mip on that axis.
+      float oblique=clamp(7.*abs(span.x-span.y),0.,1.);
+      vec4 c=texture2D(herbs,coord,-.25-.68*oblique);
+      float opacity=cover*smoothstep(.1,.78,c.a)*resolved*
+        mix(1.,taper*body,smoothstep(.006,.065,footprint));
       if(opacity<.08)discard;
       gl_FragColor=vec4(pigment*c.rgb/c.a,opacity);
     #endif
@@ -197,7 +238,7 @@ const fragment=/* glsl */`
 // Twisted ribbons change their apparent width as the eye moves around a
 // plant. The middle of a blade leans less than the tip, leaving a soft arc.
 function leaves() {
-  const rand=generator(17239),points=[],colour=[],indices=[];
+  const rand=generator(17239),points=[],rosette=[],colour=[],indices=[];
   for(let i=0;i<22;i++) {
     const a=rand()*turn,x=Math.sin(a),z=Math.cos(a);
     const ox=.77*(rand()-.5),oz=.53*(rand()-.5);
@@ -213,7 +254,13 @@ function leaves() {
         const side=j===steps?0:edge*radius;
         points.push(ox+x*offset+side*(z+t*twist*x)+.016*t,y,
           oz+z*offset-side*(x-t*twist*z)-.009*t);
-        colour.push(.153*(1-t)+red*light*t,.19*(1-t)+.54*light*t,.102*(1-t)+.31*light*t);
+        // A second bind shape costs no extra instances or triangles.
+        // Keep the basal leaves and broad tips inside the grass bound.
+        const blade=side*(1+(long?8:5)*t),out=offset*(.94+.42*twist);
+        const tip=y*(1-(.29+.43*twist)*t*t)+blade*twist;
+        rosette.push(.41*ox+x*out+blade*z,tip,.41*oz+z*out-blade*x);
+        const face=1+edge*twist*.31;
+        colour.push(.153*(1-t)+red*light*t*face,.19*(1-t)+.54*light*t*face,.102*(1-t)+.31*light*t*face);
         if(j===steps)break;
       }
       if(j>0)indices.push(k-2,k-1,k);
@@ -222,6 +269,7 @@ function leaves() {
   }
   const g=new THREE.InstancedBufferGeometry();
   g.setAttribute('position',new THREE.Float32BufferAttribute(points,3));
+  g.setAttribute('rosette',new THREE.Float32BufferAttribute(rosette,3));
   g.setAttribute('tint',new THREE.Float32BufferAttribute(colour,3));
   g.setIndex(indices);
   return g;
@@ -244,7 +292,8 @@ const clumpRadius=28,wideRadius=88;
 // Evaluate the lattice only when planting a cell.
 function moisture(x,z,seed) {
   function sample(i,j) {
-    let n=Math.imul(i,1694119)^Math.imul(j,37298933)^81751^seed;
+    // XOR of signed products gives opposite quadrants mirrored patches.
+    let n=(Math.imul(i,1694119)+Math.imul(j,37298933))^81751^seed;
     n=Math.imul(n^(n>>>16),2246822507);
     return ((n^(n>>>13))>>>0)/4294967296;
   }
@@ -308,6 +357,7 @@ function restoreCells({data,radii,records},broad){
 
 function patches(height,shade,sun,forestShadow,broad,seed,ground,habitat,baked) {
   const layer=(broad?2183465:573742)^seed,initial=generator(layer),point=new THREE.Vector3();
+  const warmth=habitat?.warmth??.55;
   // The planet probe returns the interpolated terrain normal in the same
   // lookup as the height. Plain height fields can leave it untouched.
   const normal=new Float64Array(3);
@@ -317,7 +367,7 @@ function patches(height,shade,sun,forestShadow,broad,seed,ground,habitat,baked) 
   // Preserve the original planting sequence and baked shadows at the
   // landing site. Each additional cell has its own independent sequence.
   function plant(x0,z0,original,base){
-    let key=Math.imul(x0,73856093)^Math.imul(z0,19349663)^layer;
+    let key=(Math.imul(x0,73856093)+Math.imul(z0,19349663))^layer;
     key=Math.imul(key^(key>>>16),2246822507);
     const random=original?initial:generator(key^(key>>>13));
     const values=base?[...base.data]:[],bounds=base?base.bounds.clone():new THREE.Box3();
@@ -342,48 +392,57 @@ function patches(height,shade,sun,forestShadow,broad,seed,ground,habitat,baked) 
       // The sum never exceeds the density of an ordinary interior cell.
       const chance=(.26+.92*cover)*verge*growth;
       if(random()>=(original?chance*edge:Math.min(1,chance)-chance*edge))continue;
-      const scale=(.64+random()*.57)*(.69+.57*cover)*(.67+.33*verge)*(.52+.48*growth);
+      const size=(.64+random()*.57)*(.69+.57*cover)*(.67+.33*verge)*(.52+.48*growth);
       const a=turn*random(),u=Math.cos(a),v=Math.sin(a);
       const step=broad?.74:.25;
       const root=original&&height!==ground?ground(x,z):y;
       const dx=(ground(x+step,z)-root)/step,dz=(ground(x,z+step)-root)/step;
-      const ochre=saturate(.34+.51*(moisture(x*.27,z*.27,seed)-.5)+.34*random()-.24*cover
-        +(habitat?.31*(.5-damp)+.26*(1-growth):0));
+      const variation=.51*(moisture(x*.27,z*.27,seed)-.5)+.34*random();
       // Use the same continuous slope as the soil for light and habitat.
       // The short-baseline tangent still anchors the card to its actual
       // triangle. On distant rings that triangle can span several metres.
       const mapped=!Number.isNaN(normal[1]);
       const nx=mapped?normal[0]:-dx,ny=mapped?normal[1]:1,nz=mapped?normal[2]:-dz;
-      const lit=saturate((sun.y*ny+nx*sun.x+nz*sun.z)/Math.hypot(ny,nx,nz));
+      const horizontal=nx*nx+nz*nz;
+      const lit=saturate((sun.y*ny+nx*sun.x+nz*sun.z)/Math.sqrt(ny*ny+horizontal));
       const shadow=forestLight(forestShadow?.image,x,z)*shade.light(x,z);
       // Sample the same visibility as the terrain. Skylight persists in
       // shade while warm transmitted sunlight falls away with the beam.
       const beam=shadow*shadow;
-      const colour=(.81+.36*random())*(.72+.6*lit)*(.15+.85*beam);
-      const bloom=moisture(x*.53+warp,z*.53,seed);
-      // Share a seed-bearing height across both representations. A
-      // damp swale carries tall stalks in loose, light-dependent drifts.
-      const stand=saturate(.34+.91*(damp-.5)+.78*(bloom-.5)+.34*(cover-.5));
-      const r=random(),reed=r<stand*stand+.025;
-      const tile=reed?[6,7,11][Math.floor(3*random())]:
-        !broad&&r>.989-.11*bloom**4?12+Math.floor(4*random()):
-        (ochre>.51&&r<.67)?8+Math.floor(3*random()):Math.floor(random()*6);
-      const reach=(reed?.27+.44*stand*random():.085*random())*(.58+.42*shadow);
-      const blue=colour*(1.09+.35*random()-.19*beam);
-      const grade=Math.hypot(dx,dz);
+      const colour=(.81+.36*random())*(.72+.6*lit)*(.235+.765*beam);
+      // Draw the same four traits even for a rejected root. Changing
+      // one species or a shadow must not shift the next plant's seed.
+      const r=random(),form=random(),rise=random(),hue=random();
+      const grade=Math.sqrt(dx*dx+dz*dz);
       if(!Number.isFinite(grade)||!Number.isFinite(root)||root<.28||!(ny>0))continue;
+      const slope=mapped?Math.sqrt(horizontal)/ny:grade;
       if(mapped){
         // A hard threshold on the triangle derivative cuts straight lines
         // through a stand. Thin by the smooth grade, retaining a separate
         // limit on real steep faces even if their vertex normals are mild.
-        const slope=Math.hypot(nx,nz)/ny;
         if(!(slope<1.49&&grade<1.6))continue;
         const loss=Math.max(THREE.MathUtils.smoothstep(slope,.61,1.49),
           THREE.MathUtils.smoothstep(grade,1.3,1.6));
         if(loss>0&&moisture(x*3.1,z*3.1,seed)<loss)continue;
       }else if(grade>1.05||(grade>.65&&moisture(x*3.1,z*3.1,seed)<(grade-.65)/.4))continue;
-      values.push(x,root,z,dz,u,v,dx,scale,colour*(.78+.34*ochre+.1*beam),colour*(1.-.13*ochre),
-        blue,tile+(broad?16:0)+reach);
+      // Reuse the terrain normal, shadow and moisture samples. Cooler,
+      // damp shade favours broad foliage. Exposed slopes shed water
+      // and go to seed earlier. Both LODs use the same local mixture.
+      const bloom=moisture(x*.53+warp,z*.53,seed);
+      const sunlit=lit*beam,drain=saturate(.83*slope);
+      const dry=saturate(.51+.45*sunlit+.25*warmth+.27*drain-.94*damp);
+      const ochre=saturate(variation+.05+.69*dry+.22*(1-growth)-.19*cover);
+      const shadeHerb=saturate((.09+.86*damp-.37*dry)*(1-sunlit)*(.31+.75*bloom));
+      const stand=saturate(.33+.95*(damp-.5)+.78*(bloom-.5)+.34*(cover-.5)-.33*drain);
+      const herb=r<shadeHerb,reed=!herb&&r<shadeHerb+(1-shadeHerb)*(stand*stand+.025);
+      const tile=herb?4+Math.floor(2*form):reed?(form<.333?6:form<.667?7:11):
+        !broad&&r>.994-(.05+.19*sunlit)*bloom**4?12+Math.floor(4*form):
+        ochre>.5&&r<.71+.20*dry?8+Math.floor(3*form):Math.floor(4*form);
+      const reach=(reed?.27+.44*stand*rise:herb?.09+.18*rise:.085*rise)*(.58+.42*shadow);
+      const scale=size*(1-.22*dry-.12*drain);
+      values.push(x,root,z,dz,u,v,dx,scale,colour*(.80+.36*ochre+.09*beam-.035*shadeHerb),
+        colour*(1.01-.18*ochre),colour*(.87+.22*hue-.11*beam+.05*shadeHerb-.09*dry),
+        tile+(broad?16:0)+reach);
       bounds.expandByPoint(point.set(x,root,z));
       // Bound the narrower blade ribbons separately from the cell's
       // widest cards. Both include the full gust and tangent shear.

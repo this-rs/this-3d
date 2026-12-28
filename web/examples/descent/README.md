@@ -442,6 +442,7 @@ and east. The home site is `0,0`.
 | `#vol=30,20` | Follow a snowy mountain from orbit to the summit. |
 | `#vol=0,90,0.5` | Pause halfway to the wooded ridges, then scrub in either direction. |
 | `#vol=4,122,0.59` or `#vol=-48,-140,0.59` | Inspect the canopy from about 1 km above the ground. Scrub between 55% and 71% to cross the forest and grove transitions. |
+| `#vol=4,122,0.82` | Inspect moist broadleaf woods. **Forêts** also visits mixed woodland at `39,-84`, dry pine at `-63,-174` and cold spruce at `-48,-140`. |
 | `#sol` | Start on the home trail in third person. WASD and ZQSD work without a click. |
 | `#sol=43,5` | Start at the selected site in third person. This example starts in open water. |
 | `#contact` | Face the hiker from about two metres away. Hold Shift and W or Z to run towards the left sleeve. |
@@ -828,6 +829,25 @@ The second draw articulates gulls and raptors on banked flight paths.
 Their paths sample the terrain and cycle between flapping and gliding.
 They do not model feeding, collisions or population dynamics.
 
+The **Forêts** menu uses the normal transfer path. It preserves the
+approach fraction from 54% onwards, starts at 82% from higher up, and
+stays on foot when already landed. These coordinates are bookmarks.
+All sites use the same placement rules, with the original authored
+clearing retained at the home lake.
+
+`ecology.js` samples two oblique planetary projections. Regional rain
+and shelter warp the finer drainage and clearing masks. The terrain
+shaders read the existing BA channels of the wind map. Planting workers
+sample the same bytes with wrapped bilinear interpolation. Altitude,
+latitude, slope, aspect and moisture change the odds of each family,
+the vigour of the trees and the mix of plants beneath them. This is a
+procedural habitat model. It does not simulate forest succession.
+Full-cell candidate jitter and a deterministic neighbour test avoid
+regular empty strips between rows. The three tree families share a
+36-layer crown atlas across distance and reflections. Leaf and branch
+geometry changes in the existing near draw. Individual silhouettes
+can still recur.
+
 Near the camera, bent blades and seed heads overlap with
 alpha-to-coverage clumps. Wider clumps share the second grass draw and
 fade out between 55 and 88 m. A bounded window of seeded vegetation
@@ -1160,6 +1180,7 @@ node web/examples/descent/check-walk.mjs
 node web/examples/descent/check-explore.mjs
 node web/examples/descent/check-explore.mjs --exit --wasm
 node web/examples/descent/check-explore.mjs --survol --wasm
+node web/examples/descent/check-explore.mjs --survol --exit --forests --wasm
 node web/examples/descent/check-crawl.mjs
 node web/examples/descent/check-drips.mjs
 node web/examples/descent/check-water.mjs 960

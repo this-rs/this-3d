@@ -7,6 +7,8 @@ import {worldFrame} from './world.js';
 import {groundFragment} from './shaders.js';
 import {screeGLSL} from './stone.js';
 import {bedding} from './soil.js';
+import {climateBands,coverField,growingSeason,niche} from './ecology.js';
+import {radius} from './site.js';
 
 assert.ok(groundFragment.includes(biomeGLSL));
 assert.ok(groundFragment.includes(screeGLSL));
@@ -20,11 +22,22 @@ const float R=6371000.;
 uniform sampler2D field;
 #define rockFace field
 uniform bool testScree;
+uniform vec3 testForest;
 ${screeGLSL}
 uniform mat3 planetBasis;
 ${biomeGLSL}
 out vec4 colour;
 void main(){
+  if(dot(testForest,testForest)>.5){
+    colour=vec4(climateBands(testForest),growingSeason(testForest.z,350.));
+    if(gl_FragCoord.x>1.){
+      vec3 south=vec3(0.,0.,1.)-testForest*testForest.z;
+      vec3 face=normalize(testForest+(gl_FragCoord.x>2.?-.56:.56)*south);
+      Habitat stand=forestHabitat(testForest,face,350.,.58);
+      colour=vec4(stand.damp,stand.vigor,stand.leaf,stand.pine);
+    }
+    return;
+  }
   if(testScree){
     vec2 uv=gl_FragCoord.xy/64.-vec2(2.,1.5);
     colour=vec4(scree(uv).b,texture(field,uv).b,0.,1.);
@@ -58,7 +71,9 @@ const browser=await chromium.launch({executablePath:engines().blink?.browser,hea
 try {
   const page=await browser.newPage({offline:true});
   const rock=Buffer.from(bedding(42).image.data).toString('base64');
-  const [straight,rotated,samples]=await page.evaluate(({source,rock})=>{
+  const directions=[[4,122],[39,-84],[-63,-174],[-48,-140],[0,179.9],[89,10]]
+    .map(([lat,lon])=>Array.from(worldFrame(lat,lon).basis).slice(3,6));
+  const [straight,rotated,samples,stands]=await page.evaluate(({source,rock,climate,directions})=>{
     const gl=new OffscreenCanvas(256,192).getContext('webgl2');
     const program=gl.createProgram();
     function attach(type,code){
@@ -93,8 +108,38 @@ try {
     const pixels=new Uint8Array(256*192*4);
     gl.readPixels(0,0,256,192,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
     if(gl.getError()!==gl.NO_ERROR)throw Error('Missing scree');
-    return [...covers,[...pixels]];
-  },{source:fragment,rock});
+    const data=Uint8Array.from(atob(climate),c=>c.charCodeAt(0));
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,256,256,0,gl.RGBA,gl.UNSIGNED_BYTE,data);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+    gl.viewport(0,0,3,1);
+    const stands=directions.map(direction=>{
+      gl.uniform3fv(gl.getUniformLocation(program,'testForest'),direction);
+      gl.drawArrays(gl.TRIANGLES,0,3);
+      const sample=new Uint8Array(12);
+      gl.readPixels(0,0,3,1,gl.RGBA,gl.UNSIGNED_BYTE,sample);
+      if(gl.getError()!==gl.NO_ERROR)throw Error('Missing climate field');
+      return [...sample].map(x=>x/255);
+    });
+    return [...covers,[...pixels],stands];
+  },{source:fragment,rock,directions,climate:Buffer.from(coverField()).toString('base64')});
+  for(const [i,p] of directions.entries()){
+    const {rain,basin,patch}=climateBands(...p);
+    const expected=[rain,basin,patch,growingSeason(p[2],350)];
+    // Float32 chart coordinates and the bilinear filter's sub-texel
+    // rounding also enter the second lookup through the displacement.
+    for(const [j,tolerance] of [.01,.05,.05,.003].entries()){
+      assert.ok(Math.abs(stands[i][j]-expected[j])<tolerance,
+        'GPU climate differs at '+p+' channel '+j+' '+stands[i][j]+' vs '+expected[j]);
+    }
+    // Compare opposing aspects. The difference cancels bilinear
+    // rounding in the shared rain and drainage samples.
+    const [X,Y,Z]=p,r=2*radius/(1+Math.abs(Y)),u=X*r,v=Z*r;
+    const down=Math.atan2(1-Z*v/(2*radius),-Z*u/(2*radius));
+    const slope=.56*Math.hypot(X,Y);
+    const moisture=angle=>niche({X,Y,Z,u,v},{y:350,wet:.58,trees:1,grass:1},{down:angle,slope}).damp;
+    const delta=moisture(down)-moisture(down+Math.PI);
+    assert.ok(Math.abs(stands[i][4]-stands[i][8]-delta)<.005,'Reversed or displaced slope at '+p);
+  }
   // Measure correlation one full scan away in either direction. The
   // unmodified channel is a control for both the UV period and contrast.
   function period(channel,dx,dy){

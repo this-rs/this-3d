@@ -62,7 +62,7 @@ header button[aria-pressed=true]{color:#082521;background:var(--accent);text-sha
 .perception span,.perception svg{position:absolute;pointer-events:none;color:var(--accent)}
 .perception span{left:15px;top:5px;font-size:9px;letter-spacing:.08em;text-transform:uppercase;font-weight:600}
 .perception svg{width:15px;right:12px;top:11px}
-#observer,#outfit,#weather-rate{width:144px;min-height:42px;padding:12px 30px 0 15px;font-weight:550}
+#observer,#outfit,#weather-rate,#forest-site{width:144px;min-height:42px;padding:12px 30px 0 15px;font-weight:550}
 #perception-note,.activity{position:absolute;top:calc(100% + 7px);padding:7px 12px;
   background:#061322ed;border-radius:10px;font-size:12px;line-height:1.45}
 #perception-note{display:none;left:0;width:235px;z-index:1}
@@ -357,10 +357,15 @@ input::-moz-range-thumb{width:15px;height:15px;border:none;border-radius:50%;bac
 }
 #weather-controls{padding:0;gap:0;border-radius:24px}
 #weather-controls .perception{border:0;background:transparent}
-#weather-rate{width:111px}
-#through-cloud{font-size:13px;border-left:1px solid #fff3;border-radius:0 24px 24px 0}
+#weather-rate{width:87px}
+#forest-site{width:115px}
+#through-cloud{font-size:13px;border-inline:1px solid #fff3;border-radius:0}
 .landed #through-cloud{min-height:36px;padding:0 9px}
- #weather-rate{width:87px}
+@media(max-width:365px){
+ #through-cloud{padding:0 7px}
+ #weather-rate{width:78px}
+ #forest-site{width:100px;padding-right:20px}
+}
 .landed:has(#snow-controls:not([hidden])) #weather-controls{left:auto;right:var(--pad)}
 @media(max-width:480px){
  .landed:has(#snow-controls:not([hidden])) #weather-controls{display:none}
@@ -521,7 +526,7 @@ input::-moz-range-thumb{width:15px;height:15px;border:none;border-radius:50%;bac
    <button id="rotate" title="Déplacer la vue de 90° vers l’est"><span>Tourner de</span> 90°</button>
    <button id="pole" title="Centrer la planète sur le pôle nord">Pôle Nord</button>
  </div>
- <div id="weather-controls" role="group" aria-label="Atmosphère">
+ <div id="weather-controls" role="group" aria-label="Atmosphère et forêts">
   <label class="perception">
    <span>Météo</span>
    <select id="weather-rate" aria-label="Vitesse de la météo" title="Indépendante de la vitesse de vol">
@@ -531,6 +536,17 @@ input::-moz-range-thumb{width:15px;height:15px;border:none;border-radius:50%;bac
    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
   </label>
   <button id="through-cloud" title="Traverser les nuages au point visé">Traverser</button>
+  <label class="perception">
+   <span>Forêts</span>
+   <select id="forest-site" aria-label="Explorer les forêts" title="Changer de forêt à la même étape de la descente">
+    <option value="" selected disabled>Explorer</option>
+    <option value="4,122">Feuillus humides</option>
+    <option value="39,-84">Forêt mixte</option>
+    <option value="-63,-174">Pinède sèche</option>
+    <option value="-48,-140">Sapinière froide</option>
+   </select>
+   <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+  </label>
  </div>
  <div id="snow-controls" hidden role="group" aria-label="Marche dans la neige">
   <button id="tracks" aria-pressed="false" title="Regarder ses traces derrière soi et revenir (T)">Mes pas</button>

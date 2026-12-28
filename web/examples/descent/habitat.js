@@ -5,6 +5,7 @@ import {worldFrame} from './world.js';
 import {trailDistance,radius} from './site.js';
 import {createBirds} from './habitat-birds.js';
 import {instanceWrites} from './meadow.js';
+import {niche} from './ecology.js';
 
 const tau=2*Math.PI;
 const clamp=x=>Math.max(0,Math.min(1,x));
@@ -121,16 +122,17 @@ export function plantPatches(origin,groundAt,x=0,z=0,previous=new Map()){
   const map=createPlacement(origin),patches=new Map();
   searchFrame(origin,x,z).visit(3.61,reach+10,475391,(point,rand,seed)=>{
     if(previous.has(seed)){patches.set(seed,previous.get(seed));return;}
-    const {y,grass,wet}=climate(point);
+    const local=climate(point),{y,grass,wet}=local;
     if(y<-.23||grass<=0)return;
     const {slope,down}=grade(point,y);
     if(slope>1.05)return;
     const sun=clamp((.36+slope*(.748*Math.cos(down)-.567*Math.sin(down)))/Math.hypot(1,slope));
-    const damp=wet+.23*(.34-sun),bank=y<1.13;
+    const habitat=niche(point,local,{slope,down});
+    const damp=.54*wet+.46*habitat.damp+.23*(.34-sun),bank=y<1.13;
     if(rand()>grass*(bank?.77:.29+.37*damp)*(1-.53*slope))return;
-    const fern=clamp(2.8*(damp-.42))*clamp(1.33-1.6*sun);
+    const fern=clamp(2.8*(damp-.42)+.24*habitat.cover)*clamp(1.33-1.6*sun);
     const kind=bank?'rush':rand()<fern?'fern':damp<.36||rand()<.22?'oat':'bloom';
-    const petal=petals[y>510?2:Math.floor(rand()*petals.length)];
+    const petal=petals[y>510||habitat.warmth<.24?2:Math.floor(rand()*petals.length)];
     const {u,v,sign,k}=point,centre=map.project(u,v,sign);
     const data=[],a=down+Math.PI/2+.63*(rand()-.5);
     const size=(.82+.44*rand())*(.63+.37*grass)*(1-.32*slope);
