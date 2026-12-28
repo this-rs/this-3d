@@ -2,10 +2,10 @@
 
 The seven 1024 × 1024 JPEGs are original Poly Haven textures under
 [CC0 1.0](https://polyhaven.com/license). The rock and trail pairs contain sRGB
-diffuse reflectance and OpenGL tangent-space normals. Snow uses the
-normal, displacement and roughness channels of the same patch.
+diffuse reflectance and OpenGL tangent-space normals. Only these four files are loaded
+and embedded into standalone builds.
 No engine, game screenshot, lighting pass or sky is included in these
-assets. They are read locally and embedded into standalone builds.
+assets.
 
 | Local stem | Source | Contributors |
 | --- | --- | --- |
@@ -17,6 +17,11 @@ The local names omit the resolution. Original paths follow the pattern
 `https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/<id>/<id>_<channel>_1k.jpg`
 with `diff` for the base file and `nor_gl` for the `-normal` file.
 Snow keeps the original channel names (`nor_gl`, `disp`, `rough`).
+
+The three archived Snow 02 maps (`nor_gl`, `disp`, `rough`) include marks
+in the scanned surface. The renderer generates clean crystal slopes,
+height and roughness in `snowTexels()` instead. Wind shapes the larger
+drifts, and only ground contacts add footprints.
 
 `trees.bin` is not a scan. `crates/flora` grows it from this repository alone
 ([how](../../../../docs/trees.md)), and its tests compare the two.

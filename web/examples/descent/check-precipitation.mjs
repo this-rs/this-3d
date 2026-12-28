@@ -10,8 +10,9 @@ const browser=await chromium.launch({executablePath:engines().blink?.browser,hea
   args:['--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-dev-shm-usage']});
 try {
   for(const [address,type] of [
-    ['?heure=12&jour=80&meteo=96360#sentier','Pluie'],
+    ['?heure=12&jour=80&meteo=96320#sentier','Pluie'],
     ['?heure=12.8&jour=355&meteo=1500#sol=-49,-20.5','Neige'],
+    ['?heure=12&jour=80&meteo=96480#sentier','Pluie et grêle'],
     ['?meteo=not-a-number#sentier',null],
   ]){
     const page=await browser.newPage({offline:true,viewport:{width:720,height:405}});
@@ -39,9 +40,23 @@ try {
       await label.click();
       await present();
       assert.equal(await label.getAttribute('aria-pressed'),'true');
-      assert.equal(await label.textContent(),type==='Pluie'?'Gouttes · 1 / 3 / 5 mm':'Cristaux · 3 / 6 / 9 mm');
+      assert.equal(await label.textContent(),type==='Pluie'?'Gouttes · 1 / 3 / 5 mm':
+        type==='Pluie et grêle'?'Grêle · Fermer la loupe':'Agrégats · 3 / 6 / 9 mm');
+      if(type==='Pluie et grêle'){
+        const slider=page.locator('#hail-track input');
+        await slider.press('End');
+        await page.waitForFunction(()=>document.querySelector('#hail-track strong').textContent==='Fonte partielle');
+        const end=await page.locator('#hail-track span').textContent();
+        assert.match(end,/8,\d+ mm/);
+        await slider.press('Home');
+        await page.waitForFunction(()=>document.querySelector('#hail-track strong').textContent==='Neige roulée ↑');
+        assert.match(await page.locator('#hail-track span').textContent(),/3,8 mm/);
+        await page.locator('#hail-track button').click();
+        await page.waitForFunction(()=>document.querySelector('#hail-track input').valueAsNumber>0);
+      }
       await label.click();
       await present();
+      assert.equal(await page.locator('#hail-track').isVisible(),false);
       assert.equal(await label.getAttribute('aria-pressed'),'false');
       assert.equal(await label.textContent(),value);
       console.log(address,value);

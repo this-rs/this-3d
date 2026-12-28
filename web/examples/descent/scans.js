@@ -1,7 +1,6 @@
 import {TextureLoader,RepeatWrapping} from 'three';
 
-export const maps={earth:'rocky_trail',gravel:'rocky_trail-normal',slab:'rock_face_03',fracture:'rock_face_03-normal',
-  snowNormal:'snow_02_nor_gl',snowHeight:'snow_02_disp',snowRoughness:'snow_02_rough'};
+export const maps={earth:'rocky_trail',gravel:'rocky_trail-normal',slab:'rock_face_03',fracture:'rock_face_03-normal'};
 
 // Each standalone build includes the same bytes as the served demo.
 // Load the whole set before the first frame so a late normal map cannot

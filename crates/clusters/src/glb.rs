@@ -1,6 +1,6 @@
 //! A surface out of a GLB: what stands in its scene, put where its nodes have it, as one. What cannot be told in clusters is
 //! refused by name, for a surface that is not what was drawn is worse than none.
-use crate::geometry::{P, cross};
+use crate::geometry::{P, Tint, cross};
 use crate::skin::{Bone, Skin};
 use crate::weld::{FACETS, Source};
 use serde_json::Value;
@@ -14,6 +14,7 @@ pub struct Matter {
     pub roughness: f32,
     pub metallic: f32,
     pub ior: f32,
+    /// Less than nothing if lamps tell the light that it gives: then it shines by as much for whoever sees it, and lights nothing.
     pub emissive: P,
     /// Which of the pictures of the surface lies on it, if one does: it tells by how much of each factor there is.
     pub picture: Option<usize>,
@@ -44,6 +45,9 @@ pub struct Surface {
     pub uvs: Vec<[f32; 2]>,
     /// Which way its pictures go, where the file says so: nothing for a vertex of which it does not.
     pub tangents: Vec<P>,
+    /// What lies over its matter at each vertex (`COLOR_0`), if the file says so of any. The fourth of its numbers is how much is left of the
+    /// roughness where the extras of the material have `"alpha": "roughness"`: no other file means that by it.
+    pub tints: Vec<Tint>,
     pub triangles: Vec<[u32; 3]>,
     /// Which of `matters` each triangle is made of.
     pub materials: Vec<u16>,
@@ -74,6 +78,7 @@ impl Surface {
             normals: &self.normals,
             uvs: &self.uvs,
             tangents: &self.tangents,
+            tints: &self.tints,
             triangles: &self.triangles,
             materials: &self.materials,
             skins: &self.skins,
@@ -412,6 +417,12 @@ impl<'a> File<'a> {
             &extra["KHR_materials_emissive_strength"]["emissiveStrength"],
             1.,
         );
+        // (What says that lamps tell its light is only to be seen: it is not to light anything twice.)
+        let strength = if own["extras"]["lamp"] == true {
+            -strength
+        } else {
+            strength
+        };
         Matter {
             name: own["name"].as_str().unwrap_or("").to_owned(),
             base_color: three(&told["baseColorFactor"], [1.; 3]),
@@ -659,7 +670,12 @@ fn read_as(bytes: &[u8], round: bool) -> Result<Surface, String> {
         .iter()
         .map(|own| own["doubleSided"] == true)
         .collect();
-    let (mut lit, mut dressed, mut turns) = (false, false, false);
+    // The materials whose tints tell of their roughness.
+    let wets: Vec<bool> = list(&file.json, "materials")
+        .iter()
+        .map(|own| own["extras"]["alpha"] == "roughness")
+        .collect();
+    let (mut lit, mut dressed, mut turns, mut tinted) = (false, false, false, false);
     let (standing, tree) = file.standing()?;
     let meshes = list(&file.json, "meshes");
     let mut frame = if standing.iter().any(|own| own.skin.is_some()) {
@@ -778,6 +794,22 @@ fn read_as(bytes: &[u8], round: bool) -> Result<Surface, String> {
             } else {
                 out.tangents.resize(out.positions.len(), [0.; 3]);
             }
+            if own.get("COLOR_0").is_some() {
+                let four = file.held(&own["COLOR_0"], "VEC4");
+                let wet =
+                    usize::from(matter) < wets.len() && wets[usize::from(matter)] && four.is_ok();
+                let tints = four.or_else(|_| file.held(&own["COLOR_0"], "VEC3"))?;
+                if tints.many != places.many {
+                    return Err("there are not as many tints as there are places".into());
+                }
+                out.tints.extend((0..tints.many).map(|v| {
+                    let [r, g, b] = tints.tuple(v).map(|x| x as f32);
+                    [r, g, b, if wet { tints.number(v, 3) as f32 } else { 1. }]
+                }));
+                tinted = true;
+            } else {
+                out.tints.resize(out.positions.len(), [1.; 4]);
+            }
             let named: Vec<u32> = match part.get("indices") {
                 None => (0..places.many as u32).collect(),
                 Some(of) => {
@@ -827,6 +859,9 @@ fn read_as(bytes: &[u8], round: bool) -> Result<Surface, String> {
     }
     if !turns {
         out.tangents.clear();
+    }
+    if !tinted {
+        out.tints.clear();
     }
     if out.materials.iter().any(|own| own & !FACETS == plain) {
         out.matters.push(Matter::default());
@@ -1241,6 +1276,7 @@ fn cut_apart(out: &mut Surface, first: usize, many: usize) -> Result<(), String>
     each(&mut out.positions, first, &corners);
     each(&mut out.uvs, first, &corners);
     each(&mut out.tangents, first, &corners);
+    each(&mut out.tints, first, &corners);
     each(&mut out.skins, first, &corners);
     out.normals.truncate(first);
     for (k, own) in out.triangles[from..].iter_mut().enumerate() {

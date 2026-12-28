@@ -6,9 +6,9 @@ starts 13,500 km above the ground and ends at eye level, 1.70 m above
 a lakeside trail. The planet has a radius of 6,371 km. The camera
 animation compresses travel time.
 
-Terrain geometry, trees, clouds and waves are generated locally. Snow, the trail
-and boulders combine procedural materials with three [CC0 surface scans](materials/README.md).
-The asynchronous `createDescent(canvas, origin)` decodes the seven local
+Terrain geometry, snow, trees, clouds and waves are generated locally. The trail
+and boulders combine procedural materials with two [CC0 surface scans](materials/README.md).
+The asynchronous `createDescent(canvas, origin)` decodes the four local
 JPEG maps before drawing. The optional origin comes from
 `worldFrame(latitude, longitude)` in `world.js`. The standalone build
 embeds the maps, player and workers.
@@ -619,7 +619,7 @@ and east. The home site is `0,0`.
 | `#meteo` | Hold at 14 km. Observe 30× weather, change its speed or select **Traverser** to enter the layer. |
 | `#traversee-nuage` | Fly through clouds from 10.94 km down to the valley. Append `=lat,lon` for another site. |
 | `#nuages` | Start at 277 km at quarter speed and descend vertically through the same column of air. Stop below the clouds. Drag the timeline to replay. |
-| `#neige` | Resume a short walk at 49° S, 20.5° W. Press T to inspect the tracks and F to change the snowfall rate. |
+| `#neige` | Land at 49° S, 20.5° W. Walk a few metres, press T to inspect the tracks and F to change the snowfall rate. |
 | `#flore` | Inspect a wildflower patch near the trail. |
 | `#feuilles` | Look into a backlit broadleaf crown. Check gaps as the light moves. |
 | `#nervures` | Inspect the midrib, lateral veins and curved edges of the blades. |
@@ -690,39 +690,59 @@ Forage limits group size. A hunting ledge on open relief can instead
 support a solitary hawk. These are habitat proxies. The model omits prey
 dynamics, breeding cycles and migration.
 
+### Environmental limits on growth
+
+Pass a nonnegative 32-bit cohort number as `?generation=1#sol=-21,57`
+or as the third argument of `worldFrame`. The same landing, terrain,
+substrate and root candidates experience different spatially correlated
+temperature and rainfall extremes. Local water supply, shelter, soil
+stress and summer heat affect growth. The variation in an individual's
+seed remains bounded within its existing species. Tree crowns and trunks
+scale with root contact, and birds use food supply and the local growing
+season. These are ecological sensitivities, with no inheritance simulation
+or species migration. `planetGrowthAt` from `@this-rs/3d/explorer`
+returns the dimensionless growth factors and extremes without rendering.
+
 ## Weather and precipitation
 
-Use `?heure=12&jour=80&meteo=96360#sentier` for rain by the lake or
+Use `?heure=12&jour=80&meteo=96320#sentier` for rain by the lake or
 `?heure=12.8&jour=355&meteo=1500#sol=-49,-20.5` for natural snowfall.
 `meteo` sets the initial weather time in seconds from 0 to 604800.
-Both views use the same atmospheric field as the flight. The player
+For a storm with hail use `?heure=12&jour=80&meteo=96480#sentier`.
+All three use the same atmospheric field as the flight. The player
 shows local precipitation in mm/h of liquid equivalent.
 
 `createCloudColumns` integrates the same density textures as the shader.
-`precipitationAt` traces a falling parcel back upwind at an earlier time.
+`precipitationAt` traces separate fast (hail) and slow (snow and rain)
+paths upwind at their respective emission times. Each column partitions
+its available water before travel. Dense ice requires a deep mixed-phase
+cloud, a strong diagnosed updraft and supercooled water. A fraction melts
+on its way down. Snow aggregates grow by collection and riming during
+their residence in cold air. There is no pairwise collision simulation.
 Cloud storage, fall speeds, wind shear, partial evaporation and melting
 are approximations. A shower may reach the ground after its parent cloud
 has moved on. Nine columns approximate extinction across the first
 3.2 km of a sightline, including reflected sky and distant tree crowns.
 Beyond that range the last sample decays over 1.6 km. Rising rays stop at
 cloud base. The water balance increases evaporation on the warm leg of a
-shower over dry terrain. The extinction coefficients for rain and snow
+shower over dry terrain. The extinction coefficients for rain, hail and snow
 add in optical depth. The solar beam crosses the same nine columns.
 The particle pass draws 12 overlapping distributions of 3,400 seeds in
 one depth-tested draw. A far sample represents multiple drops or flakes.
 Run `node check-fall-volume.mjs` to sweep an opaque wall through those
-distributions. GPU links `#mesure-pluie` and `#mesure-neige` freeze
+distributions. GPU links `#mesure-pluie`, `#mesure-grele` and `#mesure-neige` freeze
 the source for 10 seconds while keeping the fall in motion.
 
-Click the local rate to magnify three specimens. A second click restores
-the full population. Add `&loupe=gouttes` or `&loupe=cristaux` before
+Click the local rate to magnify three drops or snow aggregates, or
+follow one hailstone from a single storm column. A second click restores
+the full population. Add `&loupe=gouttes`, `&loupe=grele` or `&loupe=cristaux` before
 the corresponding fragment to start there. The loupe uses the same
 shader and physical diameters, with translation and shutter blur removed.
-Try `?heure=12&jour=80&meteo=96360#averse` for rain on the lake.
+Try `?heure=12&jour=80&meteo=96320#averse` for rain on the lake.
 
 The reusable `@this-rs/3d/hydrometeors` module takes SI diameters, °C,
 seconds and mm/h of liquid equivalent. It estimates fall speed from an
-Atlas-type fit for rain and a drag balance for porous snow. The cloud
+Atlas-type fit for rain and a drag balance for porous snow and compact hail. The cloud
 column supplies a prescribed source, with an assumed condensate density
 of 1.4 g/m³ and a 300 s conversion time above the onset threshold.
 Emitted water equals precipitation reaching the receiver plus evaporation
@@ -731,8 +751,48 @@ or recycle a global atmospheric reservoir.
 
 The liquid and aggregate forms of each airborne sample share a mass.
 Resolved drops oscillate at constant volume. Their entry and exit normals
-determine refraction, Fresnel reflection and optical path length. Ice
-uses two branching hexagonal plates to approximate an aggregate.
+determine refraction, Fresnel reflection and optical path length. An aggregate
+combines up to twelve branching plates with different orientations.
+The reusable `@this-rs/3d/hail` module follows a porous graupel embryo
+in a steady plume. Supply elevations in m, peak updraft in m/s and
+supercooled liquid water content in g/m³ to `hailJourney(column, true)`.
+The optional history records seconds, masses in kg and diameters in m.
+Differential settling sweeps out liquid even during ascent. A ventilated
+heat budget partitions the catch between dry rime, wet growth and runoff.
+The model uses a prescribed lapse rate, crosswind and droplet size. It
+does not resolve the birth of the embryo, a changing storm or individual
+collisions. Only a stone that reaches 5 mm of ice in cloud qualifies.
+Bulk riming sets the maximum diverted flux. Travel below cloud base uses
+the computed trajectory, with shed water assigned to the fast rain flux.
+On impact the attached film joins surface water while the core adds ice.
+
+For a resolved impact, pass the ground state to
+`hailImpact(ground, "rock", normalSpeed, wetness)` from
+`@this-rs/3d/material-impact`. Speed is relative to the surface in m/s.
+Wetness ranges from 0 to 1. The normal energy in joules is partitioned
+between the returning core, up to six chips, fracture work and dissipation.
+Ice mass stays in the core and chips. The liquid film separates. Porosity
+sets effective stiffness and splitting strength. A pressure limit allows
+the receiving material to yield before a crack can propagate. Moduli,
+yield stresses, fracture work and restitution are representative model
+parameters. This reduced model omits tangential fracture and secondary
+collisions. Penetration is capped at two diameters.
+
+The visual contact uses the terrain normal, height, ground masks, regional
+climate and retained snow and ice at the strike. It selects a dominant
+medium from continuously blended materials. Small boulder meshes have
+no separate collision test. The first bounce is followed for up to 1.5 s.
+The dent shades a transient patch and does not change the terrain mesh.
+Deep pools and the lake keep their existing liquid impact response.
+
+The hail lens replays that trajectory in about 18 seconds at fixed
+magnification. Pause it or drag the time slider to inspect a stage.
+A linked observation samples the initial weather epoch. Later changes
+in weather do not replace the selected grain. Surface lobes and trapped
+air are procedural approximations driven by accretion, porosity and film
+coverage. Ray tracing resolves the outer surface in the lens, with a
+spherical estimate of internal optical length. Tumbling is slowed for
+inspection. Ordinary airborne particles use a lower-cost silhouette.
 A single framebuffer copy supplies the visible background for both the
 airborne and impact passes. Off-screen rays and the split waterline
 use an approximate environment. Distant particles use a shutter footprint.
@@ -742,25 +802,43 @@ waves. The ground-normal speed sets a kinetic energy budget. Surface
 tension, snow and wetness limit ejection. The short-lived water sheet and
 free beads are analytic approximations. The lake solver receives grouped
 normal impulses at 128 Hz, with the same impact clock and world grid.
-Its mean level remains prescribed. Only young liquid impacts on water
-submit high-resolution crown geometry.
+Its mean level remains prescribed. Strong impacts from rain and hail
+can raise crowns in water. Rigid pellets can bounce on exposed ground,
+with a reduced restitution on wet ground and none on snow.
 
 At the landing site `advanceSurface` tracks liquid, ice and snow separately
 on soil, stone and a draining slope. For each interval, initial storage
-plus incoming rain and snow equals final storage plus infiltration,
+plus incoming rain, hail and snow equals final storage plus infiltration,
 evaporation and runoff. Net radiation, sensible heat and latent heat
 govern freezing and melting. The material shader interpolates local
 stocks by slope and substrate. A new landing or a long seek reconstructs
 four minutes of local weather. Only new retained snow can bury footprints.
-There is no lateral transport between these representative reservoirs.
-Run `node check-precipitation.mjs` from this directory to verify both
-phases, the loupe and the weather freeze control in Chromium.
+
+Near the landing, a 64 m square, 1 m resolution basin follows the actual
+terrain. Its water film and ice replace the representative stocks, fading
+to those stocks across the boundary. Surface depth and two components of
+velocity drive shading and the ground contact response. One texture holds
+two consecutive ticks. Snow cover still uses the walking and deposit models.
+Grid heights stay fixed, so deep pools cannot submerge geometry.
+
+`createCatchment` in `@this-rs/3d/catchment` routes water down hydraulic
+head gradients on a four-neighbour grid. Fluxes are simultaneous and
+limited by available mass, gravity and drag. Water equivalent is stored
+in metres, budgets in cubic metres. The ledger separates infiltration,
+evaporation, edge export, lake inflow and retained phases. For a finite
+receiving area `lakeArea`, stage rises by cumulative inflow divided by
+area. This represents one-way discharge to a fixed footprint. The
+open lake uses a fixed stage, while the this-game bench uses a finite
+receiving basin. Neither case solves a moving shoreline or backflow.
+Run `node check-precipitation.mjs` here to verify all three precipitation
+types, the loupe and the weather freeze control in Chromium.
 
 ## Ground contacts and snowfall
 
-`#neige` runs the same walking controller and joint solver as keyboard
-input for 3.7 seconds before handing over control. The view looks back
-over the trail. On snowy terrain **Mes pas** (T) toggles a close view.
+The snow views open at the landing point. On a first visit only the
+two planted soles can press on the snow until the walker moves. Returning
+to a site preserves its own history. **Mes pas** (T) looks back over
+the route without adding any steps.
 **Neige** (F) cycles through accelerated deposition (×300), normal
 snowfall (6 cm/h) and the local weather. Flakes fall at the usual speed in
 both modes. The counter shows accumulated fresh snow in centimetres.
@@ -784,9 +862,41 @@ out to about 16 m. Leaving this window does not erase the tracks. Navigation tes
 the underlying grade so that a boot can cross its own tracks. For scripted
 renders, pass `footContact: true` to imprint a standing pose. Walking
 already enables contacts. Pass `snowfall` in m/s and `snowTime` in seconds.
-Only positive snowfall fills older snow impressions, including
-offscreen ones. The dry clock does not contribute to the next storm. Deposition only affects this site's snow marks. It does not raise
-the whole mountain or persist after unloading the site.
+Hailstones use the penetration returned by `hailImpact`. Each occupied
+column stores the remaining depression or its burial level. Only new impact
+ticks compact the bed. Ice and hard rock retain no holes. Positions use the
+same lattice as boot pressure. At 11.7 mm per texel, a small dent is filtered
+over a wider, shallower area. Loose ejecta and chips are transient.
+
+Dry intervals retain snow impressions. The local water balance converts
+retained snow mass to thickness using air temperature. A long absence
+resamples the local column with up to 96 intervals. Once filled, marks
+are retired. The model omits pack stratigraphy and later re-exposure.
+During flight, returning to the same latitude, longitude and generation
+restores the compact journal. The player also saves it on hide and
+disposal when browser storage is available. The bare `createDescent`
+API defaults to session memory. Pass `trackStorage` implementing
+`getItem` and `setItem` to opt in across reloads. Quota errors retain
+the in-session journal. Benchmarks use clean sessions.
+
+### Storm observations
+
+* `?heure=12.8&jour=355&meteo=463950#traces` opens in a mixed shower.
+  Watch the impacts ahead before walking. The local cell stops producing hail
+  before the snowfall ends. Compare with `#mesure-tassement` on a GPU.
+* `?heure=12&jour=80&meteo=96360#rigoles` shows drainage down the path.
+  A 12.5 cm subgrid distributes the existing metre-scale water budget
+  across preferred downhill paths within the 16 × 48 m trail strip.
+  The bed is fixed. The detail model does not transport sediment.
+  `#anneaux` looks toward the bank. Short capillary packets perturb both
+  refraction and reflection. Distant crests contribute unresolved roughness.
+* `?heure=12&jour=80&meteo=96480#foudre` shows a discharge.
+  `?heure=7&jour=80&meteo=566643#tornade` looks at a rotating updraft.
+  `?heure=17&jour=80&meteo=246960#vol=-12,-78,0.32` looks into the eye.
+  These views may flash. Storms are local diagnostics of atmospheric
+  conditions. The cloud envelope, wind response and lightning are
+  approximations. The model does not resolve global storm transport,
+  wind damage or debris trajectories.
 
 ## Outdoor lighting in the engine
 
@@ -1068,6 +1178,14 @@ centre to reduce changes in the interpolated coordinates at handoff.
 An orbital shader and the near material overlap on the same surface.
 No shot switch, photographic backdrop, video or network asset is used.
 
+Between 1.3 and 5.4 km of clearance the resolved solar reflection gives
+way to one distribution of wind-driven slopes shared across the orbital
+handoff. Its mean square slope grows with effective wind speed. The two
+advected fields use spherical metres and independent orientations.
+`check-orbital-water.mjs` measures displaced autocorrelation in the
+specular patch at four scales, checks retained contrast and replays
+the same position after advancing the wind and zooming.
+
 Both shaders use the same snowline, aspect, ledge and polar coverage rules
 in planetary coordinates. For a pixel spanning a range of elevations,
 `biome.js` integrates the snow transition over the estimated height range
@@ -1081,9 +1199,13 @@ tile requests for spatial locality but would not determine material coverage.
 The near snow material combines wind deposits, crust and exposed rock.
 The CPU subtracts entire periods from two oblique charts in double
 precision before passing the local basis to the shader. Camera motion
-never changes those offsets. Near the eye four weighted samples of a
-snow scan share coordinates for the normal, packing and roughness.
-The scan fades into larger wind drifts as its grains become unresolved.
+never changes those offsets. Four weighted samples of a generated
+crystal field share coordinates for the normal, packing and roughness.
+The grain fades into larger wind drifts as it becomes unresolved.
+The snow layer contains no scanned tracks. Run `node check-powder.mjs`
+to check the grain and `node check-tracks.mjs` to check physical contacts.
+Directional highlights use the normal-incidence reflectance of ice
+(index 1.31). Unresolved crystals fade into the diffuse response.
 The lighting model approximates scattering within the surface and
 light returned by the rim of a compressed print. It is not a volumetric
 snow solver. Exposed boulders collect a cap on upward-facing facets.
@@ -1230,7 +1352,11 @@ depth accumulates over up to 36 intervals per integral with a sunward
 density probe, including for horizontal rays. Steep rays hit the same
 fixed altitudes at every angle (212.5 m spacing). Integrating linearly
 between successive density samples clips the foreground continuously as the lens passes
-through a cloud. The polar test in `check-clouds.mjs` measures annular
+through a cloud. Near the eye, the width of the pixel across the ray
+and the depth of the integration interval along it are independent.
+A finer advected slope field resolves illumination of nearby edges
+without changing the water column or adding another render pass.
+The polar test in `check-clouds.mjs` measures annular
 opacity bands during the vertical descent and at 60–84° off axis, at
 twelve heights from 6.6 to 5.5 km. Distant, unobstructed
 columns gradually give the weight of alternate nodes to their neighbours
@@ -1457,7 +1583,9 @@ node web/examples/descent/check-biome.mjs
 node web/examples/descent/check-halo.mjs
 node web/examples/descent/check-orbit.mjs
 node web/examples/descent/check-clouds.mjs
+node web/examples/descent/check-orbital-water.mjs
 node web/examples/descent/check-tracks.mjs
+node web/examples/descent/check-compaction.mjs
 node web/examples/descent/check-daylight.mjs
 node web/examples/descent/check.mjs
 node web/examples/descent/check-walk.mjs

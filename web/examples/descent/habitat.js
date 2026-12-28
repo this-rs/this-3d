@@ -17,7 +17,7 @@ const stride=16,reach=21;
 // search must not change the stream, slope or sun exposure of a colony.
 function searchFrame(origin,x,z) {
   const pos=origin.location(x,radius-(x*x+z*z)/(4*radius),z);
-  return createPlacement(worldFrame(pos.lat,pos.lon));
+  return createPlacement(worldFrame(pos.lat,pos.lon,origin.generation));
 }
 
 // Each instance is a bent, folded strip. The midrib, stem and all leaves
@@ -207,7 +207,7 @@ export function plantPatches(origin,groundAt,x=0,z=0,previous=new Map()){
     const petal=petals[y>510||habitat.warmth<.24?2:Math.floor(rand()*petals.length)];
     const {u,v,sign,k}=point,centre=map.project(u,v,sign);
     const data=[],a=down+Math.PI/2+.63*(rand()-.5);
-    const size=(.82+.44*rand())*(.63+.37*growth)*(1-.32*slope);
+    const size=(.82+.44*rand())*(.63+.37*growth)*(1-.32*slope)*(.73+.32*habitat.productivity);
     const count=kind==='fern'||kind==='torch'?2:3+Math.floor(6*rand());
     for(let i=0;i<count;i++){
       const r=1.6*(rand()-.5),s=.73*(rand()-.5);

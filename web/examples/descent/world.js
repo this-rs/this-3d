@@ -6,9 +6,11 @@ const rad=Math.PI/180;
 // Coordinates are geographic, in degrees. The observer works in a tangent
 // frame (east, up, south). Never upload planetary offsets as float metres
 // alongside the centimetre coordinates used for walking and contacts.
-export function worldFrame(lat=0,lon=0){
+export function worldFrame(lat=0,lon=0,generation=0){
   if(!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)
     throw new RangeError('Invalid landing coordinates');
+  if(!Number.isInteger(generation)||generation<0||generation>0xffffffff)
+    throw new RangeError('Invalid ecological generation');
   const a=lat*rad,b=lon*rad;
   const c=Math.cos(a),s=Math.sin(a),u=Math.sin(b),v=Math.cos(b);
   const east=[v,-u,0],up=[u*c,v*c,-s],south=[u*s,v*s,c];
@@ -24,7 +26,7 @@ export function worldFrame(lat=0,lon=0){
     const d=(x*x+z*z)/(4*R*R),k=1/(R*(1+d)),h=R*(1-d);
     return globalHeight(k*(x*v+h*up[0]+z*south[0]),k*(-x*u+h*up[1]+z*south[1]),k*(z*c-h*s),coarse);
   }
-  return {lat,lon,home,seed,basis:[...east,...up,...south],location,
+  return {lat,lon,home,seed,generation,basis:[...east,...up,...south],location,
     height:(x,z)=>sample(x,z,false),relief:(x,z)=>sample(x,z,true)};
 }
 

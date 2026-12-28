@@ -1,4 +1,4 @@
-import {leafTransmissionGLSL,plantLight,crownShadow} from './plant-light.js';
+import {plantWindGLSL,leafTransmissionGLSL,plantLight,crownShadow} from './plant-light.js';
 import {tonesGLSL,leafShadeGLSL} from './leaf-look.js';
 import {sunMapGLSL} from './sun-map.js';
 import * as THREE from 'three';
@@ -29,7 +29,7 @@ export const scoreGLSL=/* glsl */`
     #endif
   }
 `;
-const vertexShader=/* glsl */`
+const vertexShader=plantWindGLSL+/* glsl */`
   attribute vec4 organ,foot,axis,width,pigment;
   #ifdef GROWN
     attribute float node;
@@ -68,6 +68,7 @@ const vertexShader=/* glsl */`
       vec3 p=foot.xyz+axis.xyz*(position.y+axis.w)+side*position.x+n*length(axis.xyz)*position.z*unfold;
     #else
       vec3 p=foot.xyz+axis.xyz*position.y+side*position.x+n*axis.w*position.z;
+      p.xz+=.12*length(axis.xyz)*position.y*position.y*gustLoad(foot.xz);
     #endif
     #ifdef GROWN
       base=pigment.rgb;
@@ -158,7 +159,7 @@ const fragmentShader=/* glsl */`
 export function shootBatches(parent,sun,models=shootModels(),{grown=null}={}){
   const pool=[],active=[],limit={value:0};
   const material=new THREE.ShaderMaterial({vertexShader,fragmentShader,side:THREE.DoubleSide,
-    uniforms:{light:{value:sun},plantDay:plantLight(sun),...grown,...(grown?{kind:{value:0}}:{})},
+    uniforms:{plantWind:{value:new THREE.Vector4()},light:{value:sun},plantDay:plantLight(sun),...grown,...(grown?{kind:{value:0}}:{})},
     defines:grown?{GROWN:1}:{},alphaToCoverage:true});
   const buckets=models.map(({position,organ,index,node},kind)=>{
     const cost=index.length/3,capacity=Math.floor(budget/cost);

@@ -1,5 +1,5 @@
 import {undergrowthGLSL} from './sun-map.js';
-import {plantLight,growingSun,crownShadow} from './plant-light.js';
+import {plantWindGLSL,plantLight,growingSun,crownShadow} from './plant-light.js';
 import * as THREE from 'three';
 import {trailDistance} from './site.js';
 import {createBracken,fernRadius,plantCoverage} from './bracken.js';
@@ -157,7 +157,7 @@ function herbAtlas() {
 
 // One record describes both the fringe and the individually curved leaves
 // of a plant, so crossing the detail band never changes its roots or colour.
-const vertex=/* glsl */`
+const vertex=plantWindGLSL+/* glsl */`
   attribute vec4 foot,axis,tone;
   uniform vec3 sunlight;
   uniform vec4 plantDay;
@@ -232,7 +232,10 @@ const vertex=/* glsl */`
     // between ribbons and their coarser counterparts.
     float phase=dot(root.xz,vec2(1.39,.69))-seconds*2.7;
     float wind=sin(phase)+.35*sin(phase*1.93+root.z*2.17);
-    p.xz+=vec2(.19,.061)*pow(max(0.,p.y),2.)*wind;
+    vec2 flex=gustLoad(root.xz);
+    float lever=max(0.,p.y);
+    p.xz+=(vec2(.19,.061)*wind+.28*flex)*lever*lever;
+    p.y-=.05*dot(flex,flex)*lever*lever;
     // The moving ground mesh fades its final 25 mm of relief outside
     // the walking patch. Extend only the buried ends through that band.
     float bury=.025*(1.-smoothstep(0.,.08,p.y))*smoothstep(9.,36.,d2);
@@ -678,7 +681,7 @@ function band(group,atlas,fields,fine,sun,seconds,shadows) {
   ['foot','axis','tone'].forEach((name,i)=>g.setAttribute(name,new THREE.InterleavedBufferAttribute(buffer,4,i*4)));
   if(fine)g.setAttribute('lodWeight',new THREE.InterleavedBufferAttribute(buffer,1,stride));
   const material=new THREE.ShaderMaterial({
-    uniforms:{seconds,herbs:{value:atlas},sunlight:{value:sun},plantDay:plantLight(sun),...shadows},vertexShader:vertex,fragmentShader:fragment,
+    uniforms:{plantWind:{value:new THREE.Vector4()},seconds,herbs:{value:atlas},sunlight:{value:sun},plantDay:plantLight(sun),...shadows},vertexShader:vertex,fragmentShader:fragment,
     defines:{...(fine&&{LEAVES:1}),...(shadows&&{CANOPY:1})},side:THREE.DoubleSide,alphaToCoverage:!fine,
   });
   const mesh=new THREE.Mesh(g,material);

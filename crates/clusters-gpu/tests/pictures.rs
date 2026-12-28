@@ -218,7 +218,7 @@ impl Eye {
             above: [3.; 4],
             below: [3.; 4],
             behind: [0.; 4],
-            environment: Environment::default(),
+            environment: Environment::AS_IT_IS,
         }
     }
     /// The way through a place of the screen, in pixels from its upper left.

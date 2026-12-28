@@ -87,3 +87,20 @@ test('changing the footprint of an oblique ray preserves the moving cloud banks'
     ok(shift/n**2<.002,'Translation along a ray moved its cloud column at '+time+' s');
   }
 });
+
+test('local cloud eddies follow fractional wind motion across a change of chart',()=>{
+  const air=atmosphere(),basis=new Matrix3();
+  const {transport,tuftOrigin}=air.uniforms;
+  for(const time of [0,96320,96320+1/60])for(const [lat,lon] of sites){
+    basis.fromArray(worldFrame(lat,lon).basis);
+    air.update(time,basis);
+    const local=new Vector3(237,9146,-725);
+    const full=local.clone().add(new Vector3(0,radius,0)).applyMatrix3(transport.value);
+    const split=local.applyMatrix3(transport.value).add(tuftOrigin.value);
+    for(const delta of full.sub(split).toArray()){
+      const turns=delta/183;
+      ok(Math.abs(turns-Math.round(turns))<1e-10);
+    }
+    ok(tuftOrigin.value.length()<183*Math.sqrt(3));
+  }
+});

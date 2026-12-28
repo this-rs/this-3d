@@ -965,8 +965,10 @@ name = "this-3d-places"
 version = "0.1.0"
 dependencies = [
  "glam 0.33.12",
+ "jpeg-encoder",
  "serde_json",
  "this-3d-clusters",
+ "this-inert-generator",
 ]
 
 [[package]]
@@ -992,6 +994,16 @@ version = "0.1.0"
 dependencies = [
  "libm",
  "this-3d",
+]
+
+[[package]]
+name = "this-inert-generator"
+version = "0.1.0"
+source = "git+https://github.com/this-rs/this.git?rev=7a9ac46fb74d9c44f15c89f86bbd3acb88ba248d#7a9ac46fb74d9c44f15c89f86bbd3acb88ba248d"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

@@ -140,11 +140,13 @@ export function birdPose(track,time){
   // Descend on the water-facing leg and regain height towards the bank.
   const approach=a-track.shoreAngle,dip=track.species==='tern'?1.5:0;
   const rise=dip*Math.cos(approach),vertical=1.0065*Math.cos(lift)-dip*rate*Math.sin(approach);
+  // Larger birds beat more slowly. Keep vertical recoil proportional
+  // to wingspan even though flock mates share one circuit velocity.
   const stroke=strokePhase+time*(hawk?18.2:22.3)/track.scale;
   const beat=THREE.MathUtils.smoothstep(Math.sin(.93*time+2*strokePhase),hawk?.41:tropical?-.37:.04,.89);
   const shoulder=.057+.43*beat*Math.sin(stroke);
   return {
-    x:centre.x+x*u-z*v,z:centre.z+z*u+x*v,y:altitude+rise+1.65*Math.sin(lift)-.049*beat*Math.sin(stroke),
+    x:centre.x+x*u-z*v,z:centre.z+z*u+x*v,y:altitude+rise+1.65*Math.sin(lift)-.049*track.scale*beat*Math.sin(stroke),
     yaw:Math.atan2(du,dv)-centre.turn,pitch:-Math.atan2(vertical,speed),
     bank:Math.atan2(du*ddv-dv*ddu,9.81*speed),
     shoulder,arm:.038+.52*beat*Math.sin(stroke-.41),wrist:-.036+.69*beat*Math.sin(stroke-.96)

@@ -25,6 +25,18 @@
       "types": "./presentation/ui-mirror.d.ts",
       "import": "./presentation/ui-mirror.js"
     },
+    "./material-impact": {
+      "types": "./src/material-impact.d.ts",
+      "import": "./src/material-impact.js"
+    },
+    "./hail": {
+      "types": "./src/hail.d.ts",
+      "import": "./src/hail.js"
+    },
+    "./catchment": {
+      "types": "./src/catchment.d.ts",
+      "import": "./src/catchment.js"
+    },
     "./hydrometeors": {
       "types": "./src/hydrometeors.d.ts",
       "import": "./src/hydrometeors.js"

@@ -1,4 +1,4 @@
-import {growingSun,crownShadow} from './plant-light.js';
+import {plantWindGLSL,growingSun,crownShadow} from './plant-light.js';
 import {daylightGLSL} from '../../src/daylight.js';
 import {treeAirGLSL,treeAirUniforms} from './landscape-light.js';
 import * as THREE from 'three';
@@ -8,7 +8,7 @@ import {formGLSL} from './timber.js';
 import {impostorGLSL,impostorReadGLSL,halves} from './impostor.js';
 import {instanceWrites} from './meadow.js';
 import {createPlacement,climate,grade,randomStream} from './placement.js';
-import {niche,tall} from './ecology.js';
+import {niche,tall,trunkRadius} from './ecology.js';
 import {radius} from './site.js';
 
 const bin=x=>Math.floor(x/32);
@@ -110,7 +110,7 @@ function localStand(all,forest,{offsets,indices,width,height,i0,j0,peak}){
     trunks.length=0;
     visit(u,v,7,k=>{
       if(Math.abs(u-all[k])<=7&&Math.abs(v-all[k+2])<=7&&all[k+3]>.7)
-        trunks.push({x:all[k],z:all[k+2],radius:.019*all[k+3]});
+        trunks.push({x:all[k],z:all[k+2],radius:trunkRadius(all[k+3])});
     });
     return trunks;
   }
@@ -182,7 +182,7 @@ function planetStand(sun,origin,height){
     // mature tree survives there. Apply the local cover once per root,
     // not once to the whole clump and again to its individual stems.
     const draw=rand(),seedSite=draw<smooth(inv,.63,.94);
-    const {cover,leaf,pine,damp,rooting,stature,aridity,tropical}=niche(p,local,terrain);
+    const {cover,leaf,pine,damp,rooting,stature,aridity,tropical,spread}=niche(p,local,terrain);
     if(draw*local.trees>=cover)return seedSite;
     const direction=p.turn+p.sign*down;
     const shade=Math.max(0,inv*(sun.y+slope*(sun.x*Math.cos(direction)+sun.z*Math.sin(direction))));
@@ -190,7 +190,9 @@ function planetStand(sun,origin,height){
     const d=Math.hypot(x,z),y=height(x,z);
     if(d<=4300&&y>0&&y<777){
       const tint=THREE.MathUtils.clamp(damp+.6*aridity-.7*tropical,0,1);
-      trees.push({x,y,z,h,d,shade,...habit(rand,tint,leaf,pine)});
+      const crown=habit(rand,tint,leaf,pine);
+      crown.width*=spread;
+      trees.push({x,y,z,h,d,shade,...crown});
     }
     return seedSite;
   }
@@ -283,9 +285,9 @@ export function createTreeline(data,{texture,boxes:halfOf},sun,light,forest,bake
   const fade={value:1},local=forest?localStand(all,forest,grid):null;
   const material=new THREE.ShaderMaterial({
     transparent:true,depthWrite:false,
-    uniforms:{pictures:{value:texture},...treeAirUniforms(sun,light),fade,
+    uniforms:{plantWind:{value:new THREE.Vector4()},pictures:{value:texture},...treeAirUniforms(sun,light),fade,
       transfer:{value:local?.range??new THREE.Vector2()}},
-    vertexShader:treeAirGLSL+`
+    vertexShader:treeAirGLSL+plantWindGLSL+`
       attribute vec4 root,form;
       uniform vec2 transfer;
       ${formGLSL}
@@ -316,6 +318,7 @@ export function createTreeline(data,{texture,boxes:halfOf},sun,light,forest,bake
         vec3 p=root.xyz;
         p.xz+=root.w*vec2(toward.y,-toward.x)*position.x*half18[int(which)]*sqrt(1.7*form.y+.12);
         p+=root.w*y*vec3(-sin(lean)*toward.x,cos(lean),-sin(lean)*toward.y);
+        p.xz+=stemBend(root,p);
         vec3 visibility=dayVisibility(root.xz);
         // Diffuse reflectance in linear RGB, in the same range as
         // standColour on the terrain. Use the same direct, sky and

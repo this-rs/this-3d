@@ -254,5 +254,5 @@ export function createTread(rootHeight,seed=0,{terrainNormals=false}={}){
     center={x:cx,z:cz,half};
     return center;
   }
-  return {geometry,height,move,select,nearShore};
+  return {geometry,height,relief,move,select,nearShore};
 }

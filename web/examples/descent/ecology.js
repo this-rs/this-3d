@@ -1,6 +1,6 @@
 import {rippleMap} from '../../presentation/sea-noise.js';
 import {smooth} from '../../presentation/planet-rings.js';
-import {planetClimate,planetClimateGLSL} from '../../src/planet-climate.js';
+import {planetClimate,planetClimateGLSL,growthSeason,treeScale} from '../../src/planet-climate.js';
 import {radius} from './site.js';
 
 const clamp=x=>Math.min(1,Math.max(0,x));
@@ -60,6 +60,8 @@ export function grassEstablishment(y,thaw,c){
   return thaw*c.pasture*(1-smooth((y-510)/570));
 }
 
+const rootSeed=(u,v)=>Math.imul(Math.floor(u*17),73856093)^Math.imul(Math.floor(v*17),19349663);
+
 // The grade vector points downhill in the original stereographic chart.
 // The equator is toward negative Z in the south and positive Z in the
 // north. Neither the camera nor the current sun selects the species.
@@ -72,7 +74,8 @@ export function niche(point,local,grade){
   const {rain,basin,patch}=climateBands(X,Y,Z);
   const warmth=growingSeason(Z,y);
   const stress=smooth((1-inv-.028)/.265);
-  const {aridity,tropical}=local.aridity===undefined?regionalClimate(X,Y,Z,y,wet):local;
+  const normal=local.temperature===undefined?regionalClimate(X,Y,Z,y,wet):local;
+  const {aridity,tropical}=normal;
   const retention=.27*wet+.33*rain+.4*basin-.2*exposure-.17*stress;
   const damp=clamp(retention+.19*tropical-.31*aridity);
   // Open gaps on eroded slopes and in young or water-stressed stands.
@@ -82,21 +85,32 @@ export function niche(point,local,grade){
   // A tree's individual growth response to its root pocket is distinct
   // from stand closure. Even in rainforest a shallow pocket limits height.
   const rooting=smooth((clamp(retention)+gap-.27)/.38);
-  const stature=1+.22*tropical*smooth((rooting-.55)/.45)-.37*aridity;
+  // Shelter is high in a basin and low on eroded faces. Evaluate the
+  // growth ceiling at the root, before any observer-space projection.
+  const shelter=clamp(basin-.42*stress);
+  const growth=growthSeason(X,Y,Z,normal,wet,exposure,stress,shelter,point.generation??0);
+  const potential=1+.22*tropical*smooth((rooting-.55)/.45);
+  const stature=treeScale(growth,rootSeed(u,v),potential);
   const cover=trees*(1-stress)*(.075+.925*vigor);
   const leaf=(.88+.09*tropical)*smooth((warmth+.18*exposure-.16)/.59)*smooth((damp+.27*(basin-.5)-.27)/.3);
   const pine=(1-leaf)*smooth((.68+.21*exposure+.15*stress-damp-.06)/.34);
-  return {cover,leaf,pine,damp,warmth,vigor,stress,rooting,stature,tropical,aridity,grass:grass*(1-stress)*(.5+.5*damp)};
+  return {cover,leaf,pine,damp,warmth,vigor,stress,rooting,stature,tropical,aridity,
+    exposure,shelter,productivity:growth.productivity,spread:.87+.13*growth.productivity,
+    grass:grass*(1-stress)*(.5+.5*damp)};
 }
 
 // How much taller than the first plantation. A wood that is seventy
 // years old is closer to twenty metres than to ten.
 export const tall=h=>1.7*h;
 
+// Contact across the collar of a mature stem, in metres. Shared by
+// the walking grid, the promoted distant trees and the depth renderer.
+export const trunkRadius=height=>.019*height;
+
 // Traits are rooted in the planting chart. The software renderer and
 // WebGL use the same height and family draws, independent of the viewer.
 export function stemTraits({u,v},y,stand,growthRate,habitat,drawSize,lake=false){
-  const seed=Math.imul(Math.floor(u*17),73856093)^Math.imul(Math.floor(v*17),19349663);
+  const seed=rootSeed(u,v);
   const draw=((Math.imul(seed,1664525)+1013904223)>>>0)/4294967296;
   const {leaf,pine,rooting,stature}=habitat;
   const family=draw<leaf?1:draw<leaf+pine?2:0;

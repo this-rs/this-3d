@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import {equal, ok, rejects} from 'node:assert/strict';
-import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -22,6 +22,7 @@ test('desktop Nadir builds from a read-only engine with local worker, scans and 
   ok(player.includes(bytes) && worker.includes(bytes));
   ok(player.includes('./bake-worker.js'));
   ok(!player.includes('/nadir-frame'));
+  equal(readdirSync(join(outdir, 'materials')).filter(name=>name.endsWith('.jpg')).length,4);
   for (const stem of Object.values(maps)) {
     const file = 'materials/' + stem + '.jpg';
     const original = readFileSync(new URL('../examples/descent/' + file, import.meta.url));

@@ -77,7 +77,7 @@ for (const way of [along, around]) for (const k of few ? [steps - 1] : [0, steps
 const still = scene.views.length, walks = few ? [[along, 0.5, false], [around, 0.5, true]] : [[around, 1, false], [along, 0.5, false], [around, 1, true]];
 for (const [way, share, bounced] of walks) for (let k = 0; k < steps; k++) {
   seen(way, k, {steady: true, share, bounced, reflections: bounced, ...bounced && k === 0 && {matters: polished}, cut: k === 0, environment: {sky: {mode: 'procedural', sunDirection: [0.48, 0.64, 0.6], turbidity: 12},
-    fog: {mode: 'exp2', color: [0.4, 0.45, 0.55], density: 0.02}, exposure: 0.7, toneMapping: share < 1 ? 'aces' : 'agx'}});
+    fog: {mode: 'exp2', color: [0.4, 0.45, 0.55], density: 0.02}, exposure: 0.7, toneMapping: share < 1 ? 'aces' : bounced ? 'photograph' : 'agx'}});
 }
 scene.views.forEach((view, k) => { view.bones = ARMS.flatMap((_, which) => pose(which, view.when ?? k >> 1)); });
 

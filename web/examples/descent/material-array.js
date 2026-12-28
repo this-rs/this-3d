@@ -16,23 +16,38 @@ function scanReader(){
   return {read,close(){canvas.width=canvas.height=0;}};
 }
 
-// Pack two measured tangent components, relief and roughness. The JPEG
-// normals have a small DC bias. Remove it once, before the GPU downsamples
-// the signal, so every footprint tends towards a flat surface at distance.
-export function snowTexels({snowNormal,snowHeight,snowRoughness}){
-  const {read,close}=scanReader();
-  const bytes=read(snowNormal);
-  let u=0,v=0;
-  for(let i=0;i<bytes.length;i+=4){u+=bytes[i];v+=bytes[i+1];}
-  u=Math.round(4*u/bytes.length)-128;
-  v=Math.round(4*v/bytes.length)-128;
-  const height=read(snowHeight),roughness=read(snowRoughness);
-  close();
-  for(let i=0;i<bytes.length;i+=4){
-    bytes[i]-=u;
-    bytes[i+1]-=v;
-    bytes[i+2]=height[i];
-    bytes[i+3]=roughness[i];
+// Only millimetre-scale crystals belong in the repeating snow layer.
+// Derive height and slopes on a torus, so even the wrap has no ridge.
+// Broader drifts come from the wind field and impressions from contacts.
+export function snowTexels(){
+  const n=1024,mask=n-1;
+  const noise=new Uint8Array(n*n),bytes=new Uint8ClampedArray(4*n*n);
+  let seed=0x5c71ae39;
+  for(let i=0;i<noise.length;i++){
+    seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+    noise[i]=seed>>>24;
+  }
+  // Soften the height before taking differences. One texel represents
+  // about 2 mm. Keep all four channels centred for mip filtering.
+  for(let y=0;y<n;y++){
+    const row=y*n,above=((y+1)&mask)*n,below=((y-1)&mask)*n;
+    for(let x=0;x<n;x++){
+      const i=row+x;
+      const sum=4*noise[i]+noise[row+((x+1)&mask)]+noise[row+((x-1)&mask)]
+        +noise[above+x]+noise[below+x];
+      bytes[4*i+2]=128+(sum-1020)/64;
+    }
+  }
+  for(let y=0;y<n;y++){
+    const row=y*n,above=((y+1)&mask)*n,below=((y-1)&mask)*n;
+    for(let x=0;x<n;x++){
+      const i=4*(row+x);
+      const dx=bytes[4*(row+((x-1)&mask))+2]-bytes[4*(row+((x+1)&mask))+2];
+      const dy=bytes[4*(below+x)+2]-bytes[4*(above+x)+2];
+      bytes[i]=128+2*dx;
+      bytes[i+1]=128+2*dy;
+      bytes[i+3]=128+(Math.abs(dx)+Math.abs(dy)-11)/2;
+    }
   }
   return bytes;
 }

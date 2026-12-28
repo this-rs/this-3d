@@ -11,6 +11,13 @@ function gatePromise(){
 
 const first={lat:8,lon:-32},second={lat:8,lon:-31.9999};
 
+test('an approach to the same location in another generation rebuilds the habitat',async()=>{
+  const approach=createApproach(async site=>site);
+  approach.anticipate(first);
+  const site={...first,generation:2};
+  assert.equal(await approach.take(site).promise,site);
+});
+
 test('a stopped reticle starts one build and an incoming flight adopts exactly that promise',async()=>{
   let calls=0,token;
   const gate=gatePromise();

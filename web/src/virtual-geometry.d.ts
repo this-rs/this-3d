@@ -81,11 +81,16 @@ export interface Environment {
   sky?: {mode: 'gradient'; zenith: Triple; horizon: Triple; ground?: Triple}
     | {mode: 'procedural'; sunDirection: Triple; sunIntensity?: number; turbidity?: number} | null;
   fog?: {mode: 'none'} | {mode: 'linear'; color: Triple; near: number; far: number} | {mode: 'exp2'; color: Triple; density: number} | null;
-  /** How much brighter light is before it is shown (default 1), by which curve (default `none`, which leaves it as it is). */
+  /**
+   * How much brighter light is before it is shown (default 1), by which curve (default `none`, which leaves it as it is). A `photograph` is
+   * taken: the lens is opened and white is told by what there is to be seen, lamps spill over a little, and `exposure` is how much brighter
+   * than that it is to be.
+   */
   exposure?: number;
-  toneMapping?: 'none' | 'linear' | 'reinhard' | 'aces' | 'neutral' | 'agx';
+  toneMapping?: 'none' | 'linear' | 'reinhard' | 'aces' | 'neutral' | 'agx' | 'photograph';
 }
 export interface View extends Seen, Lights {
+  /** Default: `{toneMapping: 'photograph'}`. */
   environment?: Environment;
   /** `clip` of the frame before. Default: that of the last `draw`. */
   before?: number[];
@@ -146,6 +151,7 @@ export function carriedBy(nodes: ArrayLike<ArrayLike<number>>, offsets: Readonly
 /**
  * As the material of a scene; and with a `picture`, one of those that the drawing was made with by its number, that says by how much of its
  * colour, its roughness and its metal there is at a place, which way the surface leans there and how much light from all around gets to it.
+ * With an `emissive` less than nothing it is seen to shine by as much and lights nothing, for lamps tell its light.
  */
 export interface Matter {
   baseColor?: Triple;

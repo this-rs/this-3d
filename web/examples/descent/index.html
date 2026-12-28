@@ -363,6 +363,32 @@ input::-moz-range-thumb{width:15px;height:15px;border:none;border-radius:50%;bac
   #snow-controls button{padding-inline:9px}
   #snow-depth{padding:0 5px}
 }
+#hail-track{
+ position:absolute;bottom:max(var(--edge),env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);
+ width:min(494px,96%);padding:11px 16px 9px 10px;border-radius:20px;display:grid;align-items:center;
+ grid-template-columns:42px 1fr auto;column-gap:10px;border:1px solid #ffffff3d;background:#05131fe8;
+ font-size:13px;font-variant-numeric:tabular-nums;line-height:1.45;box-shadow:0 6px 24px #0002;
+}
+#hail-track button{grid-row:1/3;min-height:40px;padding:0;background:var(--accent);color:#082521}
+#hail-track button:before{content:'';border-block:7px solid transparent;border-left:11px solid;margin-left:3px}
+#hail-track [data-playing=true]:before{height:13px;width:4px;border:0;border-inline:3px solid;margin:0}
+#hail-track strong{color:var(--accent)}
+#hail-track time{grid-area:2/3;color:#b9c9d2;justify-self:end}
+#hail-track span{justify-self:end}
+#hail-track input{width:100%;margin:1px 0;height:22px;accent-color:var(--accent)}
+main:has(>#hail-track:not([hidden])) >footer{visibility:hidden}
+@media(max-height:500px){
+ main:has(>#hail-track:not([hidden])) :is(.modes,#weather-controls>:not(#precipitation)){display:none}
+ main:has(>#hail-track:not([hidden])) #weather-controls{top:calc(var(--edge) + 47px);border:0;left:var(--pad);right:auto}
+ main:has(>#hail-track:not([hidden])) #precipitation{left:0;right:auto}
+}
+@media(max-width:474px){
+ #hail-track{grid-template-columns:36px 1fr auto;padding:7px 12px 6px 8px;gap:0 9px;font-size:12px}
+ #hail-track button{grid-row:1/4;min-height:36px}
+ #hail-track span{grid-row:2;grid-column:2/4;justify-self:start}
+ #hail-track time{grid-area:1/3}
+ #hail-track input{grid-column:2/4}
+}
 #precipitation::before{content:'';width:14px;height:14px;display:inline-block;
  background:radial-gradient(circle at 5.5px 5.5px,transparent 3.5px,currentColor 4px 5px,transparent 5.5px),
  linear-gradient(45deg,transparent 40%,currentColor 42% 60%,transparent 62%) right bottom/6px 6px no-repeat}
@@ -396,18 +422,25 @@ input::-moz-range-thumb{width:15px;height:15px;border:none;border-radius:50%;bac
  #forest-site{width:100px;padding-right:20px}
 }
 .landed:has(#snow-controls:not([hidden])) #weather-controls{left:auto;right:var(--pad)}
-@media(max-width:480px){
+@media(max-width:610px){
  .landed:has(#snow-controls:not([hidden])) #weather-controls{right:6px}
- .landed:has(#snow-controls:not([hidden])) #weather-controls>:not(#sun-control){display:none}
- .landed:has(#snow-controls:not([hidden])) #sun-control{border:0;border-radius:22px}
+ .landed:has(#snow-controls:not([hidden])) #weather-controls>:is(#through-cloud,label:has(#forest-site)){display:none}
+ #snow-controls:not([hidden]){left:6px}
+}
+@media(max-width:365px){
+ #snow-controls:not([hidden]){left:3px;gap:0;padding:1px}
+ #snow-controls button{font-size:11px;padding-inline:4px}
+ #snow-depth{padding-inline:2px;font-size:11px}
+ .landed:has(#snow-controls:not([hidden])) #weather-controls{right:3px}
 }
 @media(max-height:460px){
  #weather-controls{top:calc(var(--edge) + 52px)}
  #through-cloud{min-height:36px;padding:0 9px}
  #weather-rate{width:87px}
 }
-@media(max-width:535px) and (max-height:460px){
- #weather-controls{top:calc(var(--edge) + 100px)}
+/* Keep the weather dial below the perception controls on short screens. */
+@media(max-width:980px) and (max-height:460px){
+ #weather-controls{top:calc(var(--edge) + 104px)}
 }
 .relay-controls{position:absolute;right:var(--pad);top:calc(var(--edge) + 54px);display:flex;gap:6px;max-width:55vw;flex-wrap:wrap;justify-content:flex-end}
 .relay-controls button,#ff-busy button{border:1px solid #cfe7ff45;background:#081726e8;border-radius:22px;padding:0 12px;touch-action:none}
@@ -665,6 +698,12 @@ input::-moz-range-thumb{width:15px;height:15px;border:none;border-radius:50%;bac
    </label>
   </div>
  </footer>
+ <section id="hail-track" aria-label="Formation du grêlon en accéléré" hidden>
+  <button type="button" aria-label="Pause"></button>
+  <strong></strong><span></span>
+  <input type="range" min="0" max="1000" value="0" aria-label="Temps depuis la formation de la neige roulée">
+  <time title="Minutes et secondes simulées"></time>
+ </section>
  <div id="exit-controls" role="group" aria-label="Sortie du lac">
   <button id="exit-replay">Rejouer <kbd>R</kbd></button>
   <button id="exit-rate">Ralenti</button>

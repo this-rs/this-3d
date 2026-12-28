@@ -37,8 +37,8 @@ fn block_of(block: vec2<u32>, waits: bool) {
   if (who != 0xffffffffu) {
     let it = drawn[who >> 7u];
     let matter = matters[it.matter];
-    // What a picture tells of how smooth a place is, is not looked at yet.
-    if (matter.roughness < GLOSSY && !(wears(matter.sides) && it.uv_step > 0.0)) {
+    // What a picture tells of how smooth a place is, is not looked at yet; what water leaves of it is, by the wettest place of its cluster.
+    if (matter.roughness * least_rough(it) < GLOSSY && (it.tinted != 0u || !(wears(matter.sides) && it.uv_step > 0.0))) {
       let rows = things[it.thing].now;
       let way = way_of(vec2<f32>(pixel) + 0.5);
       let v = corners_of(it, who & 127u);

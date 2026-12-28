@@ -1,3 +1,4 @@
+import {plantWindGLSL} from './plant-light.js';
 import {scoreGLSL} from './shoots.js';
 import {foliageAtlas,foliageGLSL} from './foliage.js';
 import * as THREE from 'three';
@@ -7,7 +8,7 @@ const tau=2*Math.PI;
 const sequence=seed=>()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
 const v=(x,y,z)=>new THREE.Vector3(x,y,z);
 
-const vertexShader=/* glsl */`
+const vertexShader=plantWindGLSL+/* glsl */`
   attribute vec3 tint;
   attribute vec2 open;
   attribute vec4 shootCentre;
@@ -21,6 +22,7 @@ const vertexShader=/* glsl */`
   varying float species,sunAccess;
   void main(){
     vec3 p=position;
+    p.xz+=.12*shootCentre.w*uv.y*uv.y*gustLoad(shootCentre.xz);
     shootRay=p-cameraPosition;
     visible=shootOpacity(shootCentre.xyz-cameraPosition,shootCentre.w);
     sunAccess=open.x;

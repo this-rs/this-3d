@@ -8,6 +8,13 @@ await inBrowser(async(page,gpu)=>{
     const {view,gl,beach,snowWalk}=window.fixture;
     const w=768,h=432;
     view.resize(w,h);
+    // A spectator can inspect the same slope before anybody has walked
+    // through it. Replaying a moving camera must not load a boot.
+    const end=snowWalk(view,beach,{preview:true});
+    const camera={...end,yaw:Math.PI,pitch:-.84,footContact:false};
+    const blank=view.draw(1,camera);
+    const fresh=new Uint8Array(4*w*h);
+    gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,fresh);
     const start=view.draw(1,{footContact:true});
     const p=snowWalk(view,beach);
     const pose={...p,yaw:Math.PI,pitch:-.84,thirdPerson:false};
@@ -29,12 +36,20 @@ await inBrowser(async(page,gpu)=>{
       return {visible,loss};
     }
     const identical=a.pixels.every((value,i)=>value===dry.pixels[i]);
-    return {identical,start:start.footprints,newtons:start.foot?.force,
+    // Reset the observer's gait and height history, just as on arrival.
+    view.draw(1,{...view.spawn,footContact:false});
+    view.draw(1,camera);
+    const after=new Uint8Array(fresh.length);
+    gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,after);
+    const recovered=fresh.every((value,i)=>value===after[i]);
+    return {identical,blank:blank.footprints,recovered,start:start.footprints,newtons:start.foot?.force,
       slope:start.foot?.slope,bank:start.foot?.bank,metres:p.distance,
       prints:a.pose.footprints,dry:dry.pose.footprints,dryCover:dry.pose.cover,buried:c.pose.footprints,cover:c.pose.cover,
       fresh:difference(a),held:difference(dry),filling:difference(b)};
   });
   console.log({gpu,...summary});
+  assert.equal(summary.blank,0);
+  assert.ok(summary.recovered,'the covered trail should match the undisturbed patch');
   assert.equal(summary.start,2);
   // Only the component normal to the planted sole loads the snow.
   const projected=Math.cos(summary.slope)*Math.cos(summary.bank);

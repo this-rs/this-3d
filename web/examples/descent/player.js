@@ -1,3 +1,4 @@
+import {hailPlayback} from './hail-playback.js';
 import {planetKernel,preparePlanet} from './planet-kernel.js';
 import {panLanding} from '../../presentation/planet-navigation.js';
 import {duration as seconds,flightClearance,radius} from './site.js';
@@ -11,11 +12,10 @@ import {createGpuCadence} from './gpu-cadence.js';
 import {measureTour,tourRoute} from './gpu-tour.js';
 import {showShaderProbe,lastProbe} from './shader-probe.js';
 import {createWalker,resetMotion,advanceWalker} from './walk.js';
-import {snowWalk} from './snow-walk.js';
 import {atlasRoute,sceneStart,valleyViews} from './scene-start.js';
 import {createCrossing,crossingDuration,createWaterExit,exitDuration} from './crossing.js';
 import {views} from './views.js';
-import {worldFrame} from './world.js';
+import {worldFrame as createFrame} from './world.js';
 import {createApproach} from './site-jobs.js';
 import {createOrbit} from './orbit.js';
 
@@ -37,6 +37,8 @@ function option(key,lo,hi,fallback){
   const value=skyParams.get(key);
   return value?.trim()&&Number.isFinite(+value)&&+value>=lo&&+value<=hi?+value:fallback;
 }
+const generation=Math.trunc(option('generation',0,0xffffffff,0));
+const worldFrame=(lat,lon)=>createFrame(lat,lon,generation);
 let solarHour=option('heure',0,24,7.6),solarDay=option('jour',1,365,172),relighting;
 const dayHours=h=>((h%24)+24)%24;
 const epoch=option('meteo',0,604800,0),falling=surfaceClock();
@@ -75,7 +77,9 @@ function destination(){
   const hash=(deviceOnly&&tourRoute(location.hash)?.scene)||location.hash;
   const valley=valleyViews.get(hash);
   if(valley)return worldFrame(valley.lat,valley.lon);
-  if(hash==='#neige')return worldFrame(-49,-20.5);
+  if(hash==='#neige'||hash==='#traces')return worldFrame(-49,-20.5);
+  if(hash==='#cumul')return worldFrame(-47,2);
+  if(hash==='#tornade')return worldFrame(18,69);
   if(hash==='#aiguilles')return worldFrame(-63,-174);
   if(hash==='#epicea'||hash==='#ramure')return worldFrame(-48,-140);
   if(hash==='#racines'||hash==='#tangara')return worldFrame(4,122);
@@ -147,8 +151,9 @@ let width,heightPx,cssHeight,progress=0,sign=1,drag,joystick,lastMove;
 const orbital=()=>progress<=orbitalLimit&&(!pending||pending.globe)&&!running&&(!zoom||zoom.target<=orbitalLimit||drag?.globe||pending?.globe);
 const look={yaw:0,pitch:0,x:0,z:0,observer:profile.value,thirdPerson:false,detail:false,wetsuit:false,
   elapsed:0,distance:0,moving:false,run:false,snowTime:0};
+const hailPlayer=hailPlayback($('#hail-track'),look,()=>{shown=undefined;schedule();},formats);
 const lens=skyParams.get('loupe');
-look.inspectFall=lens==='gouttes'?'rain':lens==='cristaux'?'snow':undefined;
+look.inspectFall=lens==='gouttes'?'rain':lens==='cristaux'?'snow':lens==='grele'?'hail':undefined;
 precipitationLabel.addEventListener('click',()=>{
   look.inspectFall=look.inspectFall?undefined:precipitationLabel.dataset.phase;
   shown=undefined;
@@ -160,7 +165,7 @@ const flightAim={yaw:0,pitch:0},walkAim={yaw:0,pitch:0};
 const firstSteps=new Set(),keys=new Set(),pad={forward:0,right:0,run:false};
 const samples=[],intervals=[],result=$('#result');
 let lastStep,cadence,phase,driverName;
-const buildName='Nadir · Vol 30';
+const buildName='Nadir · Vol 34';
 let backendRetried=false;
 function finishWalk(){
   if(lastStep===undefined)return;
@@ -349,21 +354,28 @@ function draw(force=false,now=performance.now()){
   // The nearest trees are made a little with each image: ask for the next.
   growing=!!stats.growing;
   if(growing)schedule();
-  const rateWater=stats.rain+stats.snow;
-  const showFall=!stats.under&&rateWater>=.1&&!snowMode;
+  const rateWater=stats.rain+stats.snow+stats.hail;
+  const showFall=!stats.under&&(!!stats.hailSample||rateWater>=.1)&&!snowMode;
   precipitationLabel.hidden=!showFall;
   if(!showFall)look.inspectFall=undefined;
   if(showFall){
-    const type=stats.rain>.1&&stats.snow>.1?'Neige mêlée':stats.rain>=stats.snow?'Pluie':'Neige';
-    const phase=stats.rain>=stats.snow?'rain':'snow';
+    const mix=stats.rain>.1&&stats.snow>.1;
+    const phase=stats.hail>.1||stats.hail>Math.max(stats.rain,stats.snow)?'hail':
+      stats.rain>=stats.snow?'rain':'snow';
+    const type=phase==='hail'?(mix?'Pluie, neige et grêle':stats.rain>.1?'Pluie et grêle':
+      stats.snow>.1?'Neige et grêle':'Grêle'):mix?'Neige mêlée':phase==='rain'?'Pluie':'Neige';
+    if(look.inspectFall&&!stats.hailSample&&stats[look.inspectFall]<=0)look.inspectFall=undefined;
     precipitationLabel.dataset.phase=phase;
     const label=look.inspectFall==='rain'?'Gouttes · 1 / 3 / 5 mm':
-      look.inspectFall==='snow'?'Cristaux · 3 / 6 / 9 mm':type+' · '+formats[1].format(rateWater)+' mm/h';
+      look.inspectFall==='hail'?'Grêle · Fermer la loupe':
+      look.inspectFall==='snow'?'Agrégats · 3 / 6 / 9 mm':type+' · '+formats[1].format(rateWater)+' mm/h';
     precipitationLabel.ariaPressed=String(!!look.inspectFall);
     precipitationLabel.title=look.inspectFall?'Fermer la loupe et reprendre la chute':
-      'Examiner trois tailles de '+(phase==='rain'?'gouttes':'cristaux')+' à la loupe';
+      phase==='hail'?'Suivre la formation d’un grêlon dans le nuage':
+      'Examiner trois tailles de '+(phase==='rain'?'gouttes':'flocons agrégés')+' à la loupe';
     if(precipitationLabel.textContent!==label)precipitationLabel.textContent=label;
   }
+  hailPlayer.show(look.inspectFall==='hail'?stats.hailSample:null);
   snowPanel.hidden=progress!==1||!stats.snowy||stats.wet;
   if(snowPanel.hidden){
     if(snowMode)setSnow(0);
@@ -580,7 +592,9 @@ function frame(now){
       schedule();
       return;
     }
-    look.weatherTime=epoch+weather.at(now);
+    // A linked observation samples its stated epoch even if GPU
+    // preparation takes seconds. Live weather resumes on the next frame.
+    look.weatherTime=!phase&&look.inspectFall==='hail'?epoch:epoch+weather.at(now);
     falling.advance(now,weather.running);
     look.fallTime=falling.time;
     let orienting=updateClock(now);
@@ -660,7 +674,7 @@ function frame(now){
         transfer.hidden=!blocked;
       }else transfer.hidden=running&&progress<orbitalLimit;
     }
-    const drawn=draw(live||drying||growing||!!pending&&(!pending.aerial||pending.globe),now);
+    const drawn=draw(hailPlayer.advance(now)||live||drying||growing||!!pending&&(!pending.aerial||pending.globe),now);
     if(drawn)sample(now);
     // Keep a held grab across the globe/flight boundary and long trackpad
     // sweeps. Only request a new chart if the old one runs out of coverage.
@@ -682,7 +696,7 @@ function frame(now){
         lastStep=now;
       }
       schedule();
-    }else if(!document.hidden && (look.coasting || live || weather.running)){
+    }else if(!document.hidden && (look.coasting || live || hailPlayer.active || weather.running)){
       schedule();
     }else if(drying){
       rate.hidden=true;
@@ -1106,10 +1120,7 @@ function connect(){
     if(!pose)return false;
     if(hash==='#nage')lakeSuit=true;
     jump(pose,pose.third,hash==='#lac'?lakeSuit:pose.wetsuit);
-    if(pose.snow){
-      Object.assign(look,snowWalk(view,walk));
-      wind.seek(look.elapsed);
-    }else if(pose.cloud){
+    if(pose.cloud){
       cloudFlight=true;
       previousSpeed=speed.value;
       seekTo(pose.progress);
@@ -1133,7 +1144,8 @@ function connect(){
     setPerson(true);
     lakeSuit=true;
     outfit.value='wetsuit';
-    const {look:pose}=createCrossing(view)(13.68);
+    // Prime the wake without stamping a hidden approach across the bank.
+    const {look:pose}=createCrossing(view,{footContact:false})(13.68);
     // Oblique incidence makes the ripples readable in the sky reflection.
     Object.assign(pose,{yaw:-1.16,pitch:-.1,detail:.36});
     Object.assign(look,pose);
@@ -2089,7 +2101,9 @@ async function initialise(){
     solarHour=dayHours(9.5-origin.lon/15);
     if(!skyParams.has('jour'))solarDay=80;
   }
-  const initial=await createDescent(canvas,origin,{solarHour,solarDay,gpuOnly:deviceOnly,onRecovery:recoveryStatus,
+  let trackStorage;
+  try{if(!measurement&&!diagnostic)trackStorage=localStorage;}catch{/* The session journal still works. */}
+  const initial=await createDescent(canvas,origin,{trackStorage,solarHour,solarDay,gpuOnly:deviceOnly,onRecovery:recoveryStatus,
     onRenderer:diagnostic?r=>{probeRenderer=r;}:undefined,
     onBackendRetry:deviceOnly?retryBackend:undefined,orbitalStart:true});
   if(closed){initial.dispose();return;}
@@ -2196,6 +2210,9 @@ addEventListener('keyup',e=>{
   if(pressedAtStart.has(key))pressedAtStart.set(key,false);
 },{signal:starting.signal});
 addEventListener('blur',()=>pressedAtStart.clear(),{signal:starting.signal});
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden&&!closed)view?.saveGround();
+});
 addEventListener('pagehide',e=>{
   if(e.persisted){releaseControls();setRunning(false);}
   else dispose();

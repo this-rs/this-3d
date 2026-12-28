@@ -2,7 +2,7 @@ import {restoreTiles} from './geography.js';
 
 // Limit core occupancy so input, animation and the old globe can keep
 // running. Each flight owns its workers. Cancellation stops CPU work too.
-export async function prepareSite({lat,lon},{x,y,z},signal,{planet=false}={}){
+export async function prepareSite({lat,lon,generation=0},{x,y,z},signal,{planet=false}={}){
   signal?.throwIfAborted();
   if(typeof Worker!=='function')return;
   const packed=typeof __NADIR_WORKER__!=='undefined';
@@ -48,7 +48,7 @@ export async function prepareSite({lat,lon},{x,y,z},signal,{planet=false}={}){
           if(!jobs.length)return;
           const job=jobs.shift();
           const port=job==='mesh'?link?.port1:job==='materials'?link?.port2:undefined;
-          worker.postMessage({job,lat,lon,sun:{x,y,z},port},port?[port]:[]);
+          worker.postMessage({job,lat,lon,generation,sun:{x,y,z},port},port?[port]:[]);
         }
         worker.onerror=e=>{
           const error=new Error(e.message||'Terrain worker unavailable');
@@ -88,7 +88,8 @@ export async function prepareSite({lat,lon},{x,y,z},signal,{planet=false}={}){
 export function createApproach(build,delay=320){
   let candidate;
   function same(site){
-    return candidate&&candidate.site.lat===site.lat&&candidate.site.lon===site.lon;
+    return candidate&&candidate.site.lat===site.lat&&candidate.site.lon===site.lon&&
+      (candidate.site.generation??0)===(site.generation??0);
   }
   function cancel(){
     if(!candidate)return;

@@ -103,9 +103,9 @@ struct Kept {
 }
 // Of a single frame a pixel may have less than nothing: what a lamp was thought to bring there and does not (`shade.wgsl`). All frames together
 // have not.
-fn kept_as(told: vec3<f32>, long: f32) -> Kept {
+fn kept_as(told: vec3<f32>, long: f32, uv: vec2<f32>) -> Kept {
   let light = max(told, vec3<f32>(0.0));
-  return Kept(vec4<f32>(light, long), shown(light));
+  return Kept(vec4<f32>(light, long), shown(light, uv));
 }
 
 @fragment
@@ -113,7 +113,7 @@ fn steady(@builtin(position) at: vec4<f32>) -> Kept {
   let uv = at.xy / vec2<f32>(view.outer);
   let place = place_in(uv);
   if ((view.flags & STEADY) == 0u) {
-    return kept_as(textureLoad(light, vec2<i32>(place), 0).rgb, 0.0);
+    return kept_as(textureLoad(light, vec2<i32>(place), 0).rgb, 0.0, uv);
   }
   let own_ = pixel_of(place);
   let nine = nine_around(vec2<i32>(floor(place + view.aside.xy)), place);
@@ -121,11 +121,11 @@ fn steady(@builtin(position) at: vec4<f32>) -> Kept {
   // What nobody has seen before is smoothed by what is beside it; later each of many places tells of itself.
   let smoothed = nine.sum.rgb / nine.sum.a;
   if (kept.a < 0.0) {
-    return kept_as(back(smoothed), 1.0);
+    return kept_as(back(smoothed), 1.0, uv);
   }
   let beside = beside_of(own_, place);
   let now = mix(smoothed, nearer(textureLoad(light, own_, 0).rgb), clamp(kept.a * 0.5 - 0.5, 0.0, 1.0));
-  return kept_as(back(mix(kept.rgb, now, beside / (kept.a + beside))), kept.a + beside);
+  return kept_as(back(mix(kept.rgb, now, beside / (kept.a + beside))), kept.a + beside, uv);
 }
 
 // The same where the screen has more pixels than are drawn: several of them look at the same nine, which `around.wgsl` has asked for
@@ -137,7 +137,7 @@ fn steady_of_fewer(@builtin(position) at: vec4<f32>) -> Kept {
   let uv = at.xy / vec2<f32>(view.outer);
   let place = place_in(uv);
   if ((view.flags & STEADY) == 0u) {
-    return kept_as(textureLoad(light, vec2<i32>(place), 0).rgb, 0.0);
+    return kept_as(textureLoad(light, vec2<i32>(place), 0).rgb, 0.0, uv);
   }
   let own_ = pixel_of(place);
   let told_mean = textureLoad(mean, own_, 0);
@@ -148,10 +148,10 @@ fn steady_of_fewer(@builtin(position) at: vec4<f32>) -> Kept {
     let nine = nine_around(own_, place);
     let smoothed = nine.sum.rgb / nine.sum.a;
     if (kept.a < 0.0) {
-      return kept_as(back(smoothed), 1.0);
+      return kept_as(back(smoothed), 1.0, uv);
     }
     now = mix(smoothed, now, clamp(kept.a * 0.5 - 0.5, 0.0, 1.0));
   }
   let beside = beside_of(own_, place);
-  return kept_as(back(mix(kept.rgb, now, beside / (kept.a + beside))), kept.a + beside);
+  return kept_as(back(mix(kept.rgb, now, beside / (kept.a + beside))), kept.a + beside, uv);
 }

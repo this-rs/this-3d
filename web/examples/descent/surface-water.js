@@ -1,5 +1,14 @@
 import {advanceSurface} from '../../src/hydrometeors.js';
 
+// The airborne hail rate includes the attached liquid. On impact the
+// film joins surface water. Shed droplets are already in the rain rate.
+export function surfaceForcing(fall){
+  const {hailBody:body,hail=0,rain=0}=fall;
+  if(!(hail>0&&body?.water>0&&body.ice>=0))return fall;
+  const film=hail*(body.water/(body.ice+body.water));
+  return {...fall,rain:rain+film,hail:hail-film};
+}
+
 // Local end members for the same incoming column. The material shader
 // interpolates their stocks by substrate and grade. Never integrate the
 // airborne camera's flux into the receiving surface.
@@ -13,12 +22,12 @@ const dry=()=>substrates.map(()=>({liquid:0,ice:0,snow:0}));
 function integrate(stocks,fall,dt,sunY){
   // Shortwave absorbed by fresh snow (albedo .82) or glaze (.55).
   // Clouds attenuate the beam and suppress clear-sky longwave loss.
-  const cover=fall.cloudCover??0;
+  const cover=fall.cloudCover??0,forcing=surfaceForcing(fall);
   return stocks.map((stock,i)=>{
     const absorptance=stock.snow>0||fall.snow>0?.18:.45;
     const netRadiation=sunY===undefined?0:
       860*Math.max(0,sunY)*(1-.84*cover)*absorptance-(52-46*cover);
-    return advanceSurface(stock,{...fall,...substrates[i],netRadiation},dt);
+    return advanceSurface(stock,{...forcing,...substrates[i],netRadiation},dt);
   });
 }
 
@@ -47,4 +56,26 @@ export function surfaceWater(column){
     previous=time;
     return result={soil,rock,slope,temperature:forcing.temperature};
   }};
+}
+
+// Retained water equivalent (kg/m²) to metres of fresh pack. Dense wet
+// flakes near the melting point occupy less volume than cold powder.
+export function snowDepth(mass,temperature){
+  return Math.max(0,mass)/(68+56*Math.max(0,Math.min(1,(temperature+12)/12)));
+}
+
+// Never compare two warm starts. Revisit the site's own column when a
+// long interval was spent away, with bounded work even after a long trip.
+// Integrating a fresh patch discounts melt before the deposit fills a pit.
+export function retainedSnow(column,from,to,sunY){
+  if(!(to>from))return 0;
+  const n=Math.min(96,Math.ceil((to-from)/60)),dt=(to-from)/n;
+  let stocks=dry(),depth=0;
+  for(let i=0;i<n;i++){
+    const forcing=column(from+(i+.5)*dt),before=stocks[0].snow;
+    stocks=integrate(stocks,forcing,dt,sunY);
+    const mass=stocks[0].snow-before;
+    if(mass>0)depth+=snowDepth(mass,forcing.temperature);
+  }
+  return depth;
 }

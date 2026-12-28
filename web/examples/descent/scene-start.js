@@ -16,6 +16,10 @@ const scenes={
   '#epicea':{yaw:-.422,pitch:.554,x:-30.178,z:-31.604},
   '#ramure':{yaw:.04,pitch:.29,x:-30.178,z:-31.604},
   '#sentier':{},
+  '#rigoles':{z:-15,pitch:-.36},
+  '#anneaux':{z:-49,pitch:-.32,yaw:2.79,wetsuit:true},
+  '#foudre':{yaw:-1.34,pitch:.57},
+  '#tornade':{yaw:-2.36,pitch:.69},
   '#averse':{z:-49,pitch:-.71,wetsuit:true},
   '#amont':{yaw:2.91,pitch:.18,z:3.5},
   '#cimes':{yaw:2.87,pitch:.56},
@@ -53,10 +57,13 @@ export function sceneStart(hash,view){
   if(Object.hasOwn(scenes,hash))return {...defaults,...scenes[hash]};
   const route=atlasRoute.exec(hash)?.[1];
   const valley=valleyViews.get(hash);
+  // A viewpoint never supplies a walk history. Face the untouched slope
+  // ahead so that looking back after walking shows the actual route.
+  if(hash==='#traces'||hash==='#cumul')return {...defaults,...view?.spawn,pitch:-.93,heading:0};
   if(valley||hash==='#neige'||hash==='#sol'||route==='sol'){
     const {x=0,z=0}=view?.spawn??{};
     if(valley)return {...defaults,x,z,yaw:valley.yaw,pitch:-.07,heading:valley.yaw,third:true};
-    if(hash==='#neige')return {...defaults,x,z,yaw:2.28,pitch:-.59,heading:0,third:true,snow:true};
+    if(hash==='#neige')return {...defaults,x,z,pitch:-.52,heading:0,third:true};
     return {...defaults,x,z,third:true,wetsuit:view?.groundAt?.(x,z)<-1};
   }
   const clouds=/^#nuages(?:=(0\.\d+))?$/.exec(hash);

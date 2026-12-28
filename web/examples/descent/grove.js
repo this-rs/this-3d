@@ -1,4 +1,4 @@
-import {plantLight,crownShadow} from './plant-light.js';
+import {plantWindGLSL,plantLight,crownShadow} from './plant-light.js';
 import {groveShoots} from './shoots.js';
 import {sunMapGLSL} from './sun-map.js';
 import {bakeTerrainBatches,terrainBatches} from '../../src/terrain-batches.js';
@@ -119,7 +119,7 @@ function surfaces() {
   return t;
 }
 
-const vertexShader = `
+const vertexShader = plantWindGLSL+`
   attribute vec3 tint;
   varying vec2 coord;
   varying vec3 rgb;
@@ -518,7 +518,7 @@ export function createGrove(height, sun, seconds, forestShadow, scans={}, siteSe
   if(library)library.bark=bark;
 
   const growth = {value: 1};
-  const detail={plantDay:plantLight(sun),detailLimit:shoots?.limit??{value:0},shootLook:shoots?.look??{value:new THREE.Vector3()}};
+  const detail={plantWind:{value:new THREE.Vector4()},plantDay:plantLight(sun),detailLimit:shoots?.limit??{value:0},shootLook:shoots?.look??{value:new THREE.Vector3()}};
   function batch(geometry, defines) {
     const material = new THREE.ShaderMaterial({
       vertexShader, fragmentShader, defines:{...defines,...(shadows&&{CANOPY:1})}, side: THREE.DoubleSide, alphaToCoverage:true,

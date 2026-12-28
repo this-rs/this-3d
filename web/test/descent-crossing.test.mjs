@@ -26,6 +26,20 @@ function setup(t){
   return {advance,groundAt,simulate,wake};
 }
 
+test('preparing a wake or viewing an approach cannot leave a hidden trail',()=>{
+  const contacts=[];
+  const view={groundAt:()=>1,obstacles:[],simulate(p){
+    if(p.footContact)contacts.push(p.z);
+    return {};
+  }};
+  createCrossing(view,{footContact:false})(13.68);
+  const visible=createCrossing(view);
+  visible(0);
+  deepEqual(contacts,[]);
+  visible(6);
+  ok(contacts.length>1&&contacts.at(-1)<contacts[0]);
+});
+
 test('the crossing walks, wades, dives and surfaces in one continuous take at 20 and 60 Hz',t=>{
   function run(rate){
     const {advance,groundAt,simulate,wake}=setup(t);

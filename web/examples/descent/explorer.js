@@ -1,17 +1,35 @@
-import {planetClimate} from '../../src/planet-climate.js';
+import {planetClimate,growthSeason,treeScale,birdScale} from '../../src/planet-climate.js';
 import {checkCoordinates} from './planet-cell.js';
 export {panLanding} from '../../presentation/planet-navigation.js';
 export {planetCell} from './planet-cell.js';
 
 // Convert the public geographic convention to the same up-vector as
 // the terrain frame. Sampling this model needs neither a renderer nor a map.
-export function planetClimateAt({lat,lon,altitude=0,wet=.5,exposure=0,stress=0}){
+function direction(lat,lon,altitude,wet,exposure,stress){
   checkCoordinates(lat,lon);
   if(![altitude,wet,exposure,stress].every(Number.isFinite)||
     wet<0||wet>1||Math.abs(exposure)>1||stress<0||stress>1)
     throw new RangeError('Invalid climate sample');
   const a=lat*Math.PI/180,b=lon*Math.PI/180,c=Math.cos(a);
-  return planetClimate(Math.sin(b)*c,Math.cos(b)*c,-Math.sin(a),altitude,wet,exposure,stress);
+  return [Math.sin(b)*c,Math.cos(b)*c,-Math.sin(a)];
+}
+
+export function planetClimateAt({lat,lon,altitude=0,wet=.5,exposure=0,stress=0}){
+  return planetClimate(...direction(lat,lon,altitude,wet,exposure,stress),altitude,wet,exposure,stress);
+}
+
+export function planetGrowthAt({lat,lon,altitude=0,wet=.5,exposure=0,stress=0,
+  shelter=.5,generation=0,seed=0,food=.5}){
+  const [X,Y,Z]=direction(lat,lon,altitude,wet,exposure,stress);
+  if(![food,shelter].every(n=>Number.isFinite(n)&&n>=0&&n<=1)||
+     !Number.isInteger(generation)||generation<0||generation>0xffffffff||
+     !Number.isInteger(seed)||seed< -0x80000000||seed>0xffffffff)
+    throw new RangeError('Invalid growth sample');
+  const normal=planetClimate(X,Y,Z,altitude,wet);
+  const season=growthSeason(X,Y,Z,normal,wet,exposure,stress,shelter,generation);
+  const {minimum,maximum,water,productivity}=season;
+  return {minimum,maximum,water,productivity,
+    treeScale:treeScale(season,seed),birdScale:birdScale(season,seed,food)};
 }
 
 function destination({lat=0,lon=0,view='orbit',progress=.25}){

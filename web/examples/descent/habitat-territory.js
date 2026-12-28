@@ -1,5 +1,6 @@
 import {climate,grade,createPlacement,chartHeight} from './placement.js';
 import {niche} from './ecology.js';
+import {growthSeason,birdScale} from '../../src/planet-climate.js';
 import {trailDistance,radius} from './site.js';
 
 const tau=2*Math.PI;
@@ -89,16 +90,26 @@ export function birdTracks(origin,search){
     const nest=map.project(home.u,home.v,home.sign);
     if(hawk)hawks.push({seed,nest,centre,point,priority:draw/food});
     if(outside)return;
-    const roost={seed,species,centre:nest,slope:home.slope,
+    // The local gradient belongs to the nesting site. A colony can
+    // forage over open water but develop on a sheltered, dry bank.
+    const bank=climate(nest),site=niche(nest,bank,home);
+    const {X,Y,Z,generation}=nest;
+    const shelter=Math.min(1,site.shelter+.28*site.cover);
+    const season=growthSeason(X,Y,Z,bank,bank.wet,site.exposure,site.stress,shelter,generation);
+    function sizeFactor(rank){
+      const individual=seed^Math.imul(rank,1431374977);
+      return birdScale(season,individual,food);
+    }
+    const roost={seed,species,centre:nest,slope:home.slope,guardScale:sizeFactor(-1),
       direction:nest.turn+point.sign*home.down};
     const altitude=summit+(hawk?10:tern?4.7:8)+rand()*4+(summit>1?10*local.trees:0);
-    const phase=rand()*tau,scale=(hawk?1.08:tern?.95:.56)*(.91+.17*rand());
+    const phase=rand()*tau,scale=(hawk?1.08:tern?.95:.56)*(.96+.08*rand());
     const rate=(rand()<.5?-1:1)*(9+4*rand())/span;
     const size=hawk?1:2+Math.floor(food*(tern?5:3));
     for(let rank=0;rank<size;rank++){
       const lag=rank*(tern?3.9:2.9)/span;
       tracks.push({seed,centre,span,depth,altitude:altitude+.39*rank,hawk,species,roost,
-        food,rank,size,phase:phase-Math.sign(rate)*lag,scale:rank?scale*(.89+.18*rand()):scale,
+        food,rank,size,phase:phase-Math.sign(rate)*lag,scale:scale*sizeFactor(rank)*(rank?.95+.1*rand():1),
         rate,driftPhase:2.42*phase,strokePhase:rank?rand()*tau:phase,shoreAngle:range.shoreAngle??0,
         sign:point.sign});
     }

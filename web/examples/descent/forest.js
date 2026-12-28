@@ -1,4 +1,4 @@
-import {growingSun,plantLight,crownShadow} from './plant-light.js';
+import {plantWindGLSL,growingSun,plantLight,crownShadow} from './plant-light.js';
 import {treeAirGLSL,treeAirUniforms} from './landscape-light.js';
 import {daylightGLSL} from '../../src/daylight.js';
 import {shootBatches} from './shoots.js';
@@ -13,7 +13,7 @@ import {noise,radius,elevation} from './site.js';
 import {climate,createPlacement,grade} from './placement.js';
 import {instanceWrites} from './meadow.js';
 import {createAerialForest} from './aerial-forest.js';
-import {growingSeason,niche,stemTraits,regionalClimate,grassEstablishment,treeEstablishment} from './ecology.js';
+import {growingSeason,niche,stemTraits,trunkRadius,regionalClimate,grassEstablishment,treeEstablishment} from './ecology.js';
 
 function sequence(seed) {
   return ()=>(seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296;
@@ -157,7 +157,7 @@ float forestWeight(vec3 root){
 `;
 
 // Beyond the grown trees, one picture of each: see impostor.js.
-const standVertex=boxes=>treeAirGLSL+/* glsl */`
+const standVertex=boxes=>treeAirGLSL+plantWindGLSL+/* glsl */`
   attribute vec4 root,shape,trait,crown;
   uniform vec3 light;
   uniform vec4 plantDay;
@@ -191,6 +191,7 @@ const standVertex=boxes=>treeAirGLSL+/* glsl */`
     st=vec2(.5+.5*position.x,position.y);
     beyond=mix(mix(crown.x,crown.y,smoothstep(.09,.49,y)),crown.z,smoothstep(.49,.91,y));
     tone=vec3(shape.z,tint,fract(root.w*31.7));
+    p.xz+=stemBend(root,p);
     vec3 sight=p-cameraPosition;
     float far=max(.001,length(sight));
     landscapeTransport(sight/far,far,transmittance,scatter);
@@ -375,7 +376,8 @@ export function bakeForest(height,sun,origin) {
     const a=turn+random()*Math.PI;
     const gap=lake ? .5+.3*Math.cos(.26*u+.17*v)+.2*Math.sin(.11*u-.39*v):1-stand;
     const low=THREE.MathUtils.smoothstep(.57*gap+.43*age(),.43,.81);
-    const width=Math.min(1.25,(.79+.46*form())*(1.-.19*low)*(family===1?1.14:family===2?1.03:.95));
+    const spread=lake?1:habitat.spread;
+    const width=Math.min(1.25,spread*(.79+.46*form())*(1.-.19*low)*(family===1?1.14:family===2?1.03:.95));
     const gain=(.76+.33*random())*(1.-.14*low)*(.87+.25*vigor);
     const dx=.086*(form()-.5),dz=.084*(form()-.5);
     const tint=THREE.MathUtils.clamp(.62*(stand-.5)+.78*(form()-.5)
@@ -409,7 +411,7 @@ export function bakeForest(height,sun,origin) {
     let cell=cells.get(key);
     if(!cell)cells.set(key,cell={trees:[]});
     cell.trees.push(data);
-    obstacles.push(x,z,.019*h);
+    obstacles.push(x,z,trunkRadius(h));
     castCrown(shade,data,sun,projection);
   }
   // The original trailhead stand is a geographic landmark too. Replay

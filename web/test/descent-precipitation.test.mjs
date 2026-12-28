@@ -1,5 +1,6 @@
 import {test} from 'node:test';
 import {ok,equal,deepEqual} from 'node:assert/strict';
+import {hailJourney} from '../src/hail.js';
 import {worldFrame} from '../examples/descent/world.js';
 import {weatherField,cloudDetail} from '../examples/descent/weather.js';
 import {createCloudColumns} from '../examples/descent/software-clouds.js';
@@ -94,4 +95,75 @@ test('warm dry regions evaporate more of the same descending shower',()=>{
   const equator=flux(4,60,30),dry=flux(23,106.5,30);
   ok(equator.rain>dry.rain&&dry.rain>0);
   equal(flux(4,60,3400).snow,flux(23,106.5,3400).snow);
+});
+
+test('a convective column partitions a single source across all phases and meltwater',()=>{
+  const cell={...dense,top:10100,updraft:26,supercooled:1.25};
+  const mixed=query(()=>cell,1030),warm=query(()=>cell);
+  ok(mixed.hail>0&&mixed.snow>0&&mixed.rain>0);
+  ok(warm.hail>0&&warm.hail<mixed.hail);
+  ok(warm.hailSpeed>warm.rainSpeed&&warm.rainSpeed>warm.snowSpeed);
+  for(const h of [0,1030,1700,4900,5500]){
+    const f=query(()=>cell,h);
+    ok(Math.abs(f.emitted-f.evaporated-f.snow-f.rain-f.hail)<1e-10);
+  }
+  for(const change of [{updraft:0},{top:7400},{supercooled:0}])
+    equal(query(()=>({...cell,...change})).hail,0);
+  const ice=precipitationExtinction(0,0,5);
+  ok(ice>0&&ice<precipitationExtinction(5,0));
+  ok(Math.abs(precipitationExtinction(2,3,5)-precipitationExtinction(2,3)-ice)<1e-10);
+});
+
+test('the same lake experiences ordinary rain and a rarer storm with hail',()=>{
+  const fields={weather:weatherField(),cloudDensity:cloudDetail()};
+  const columns=createCloudColumns(fields);
+  const fall=t=>precipitationAt(columns,basis,0,0,4,t);
+  const shower=fall(96360),storm=fall(96480);
+  equal(shower.hail,0);
+  ok(storm.hail>2&&storm.rain>0&&storm.snow===0);
+  // During the onset some water leaves with the film. The maximum
+  // reaches this receiver a little later than the old bulk estimate.
+  for(let t=96480;t<=96520;t++)ok(fall(t).hail>5);
+  for(let t=96505;t<=96545;t++)ok(fall(t).hail>7);
+  const {ground,release}=hailJourney(storm.hailColumn,true);
+  deepEqual(storm.hailBody,ground);
+  equal(storm.hailSpeed,ground.speed);
+  equal(storm.hailLag,ground.time-release.time);
+  ok(ground.shed>0&&ground.water>0&&ground.ice>ground.water);
+  equal(shower.hailBody,null);
+  ok(storm.updraft>14&&storm.updraft<=30&&storm.supercooled>.48&&storm.cloudDepth>3500);
+  deepEqual(fall(96360),shower);
+  fields.weather.dispose();
+  fields.cloudDensity.dispose();
+});
+
+test('separate flight times recover one source budget across both arrival windows',()=>{
+  const tower={...dense,top:10100,updraft:26,supercooled:1.25};
+  const near=(a,b)=>ok(Math.abs(a-b)<1e-10,`${a} vs ${b}`);
+  for(const altitude of [0,1500]){
+    // Clear overhead. Wind is 12 m/s. The close source can only be
+    // reached by the earlier arrival, the far one only by the later.
+    const arrival=(fast,slow)=>query((x,y,z,t)=>{
+      const recent=t>4500&&x<-1800&&x>-4200;
+      const earlier=t<3700&&x<-10000;
+      return fast&&recent||slow&&earlier?tower:empty;
+    },altitude);
+    const early=arrival(true,false),late=arrival(false,true),both=arrival(true,true);
+    ok(early.hail>0&&early.snow===0);
+    ok(early.hailLag>0&&early.hailLag<late.lag/2);
+    equal(late.hail,0);
+    ok(late.rain+late.snow>0);
+    near(both.emitted,fallout(tower.condensate));
+    const {release,ground}=hailJourney(early.hailColumn);
+    near(early.hailLag,ground.time-release.time);
+    near(early.rain,(early.emitted-early.evaporated)*ground.shed/(release.ice+release.water));
+    for(const key of ['emitted','evaporated','rain','snow','hail'])
+      near(early[key]+late[key],both[key]);
+    for(const f of [early,late,both]){
+      ok(f.evaporated>0);
+      near(f.emitted,f.rain+f.snow+f.hail+f.evaporated);
+    }
+    if(!altitude)ok(early.rain>0,'meltwater follows the stones');
+    else equal(early.rain,0);
+  }
 });

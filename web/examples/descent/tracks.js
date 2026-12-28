@@ -1,3 +1,4 @@
+import {impactBed} from './compaction.js';
 import {Box2,DataTexture,RedFormat,LinearFilter,Vector2,Vector3} from 'three';
 import {flatSnow} from './biome.js';
 import {noise} from './site.js';
@@ -175,19 +176,37 @@ function stampFar(data,chart,mark,buried,bins,box){
 // Keep recent sparse rasters hot. Older steps need just eight numbers
 // each, in 12 m tiles, until buried or the site is disposed. A return
 // visits the intersecting tiles only, regardless of the distance walked.
-function archive(){
+function archive(saved){
   const tiles=new Map(),types=['snow','sand','loam'];
   const tile=x=>Math.floor(x/metres);
   let count=0,expiry=Infinity;
-  function save(mark){
+  function append(out,mark){
     const {x,z,yaw,side,wetsuit,material,layers,depth}=mark;
+    const flags=types.indexOf(material)*4+(side<0?2:0)+(wetsuit?1:0);
+    out.push(x,z,yaw,flags,layers,...depth);
+  }
+  function save(mark){
+    const {x,z,material,layers,depth}=mark;
     const key=tile(x)+','+tile(z);
     let list=tiles.get(key);
     if(!list)tiles.set(key,list=[]);
-    const flags=types.indexOf(material)*4+(side<0?2:0)+(wetsuit?1:0);
-    list.push(x,z,yaw,flags,layers,...depth);
+    append(list,mark);
     if(material==='snow')expiry=Math.min(expiry,layers+Math.ceil(Math.max(...depth)*2000));
     count++;
+  }
+  if(Array.isArray(saved)){
+    for(let i=0;i+7<saved.length;i+=8){
+      const row=saved.slice(i,i+8),[x,z,yaw,flags,layers,...depth]=row;
+      if(!row.every(Number.isFinite)||!Number.isInteger(flags)||!types[flags>>2]||
+         !Number.isSafeInteger(layers)||layers<0||depth.some(d=>d<0||d>.1))continue;
+      save({x,z,yaw,side:flags&2?-1:1,wetsuit:flags&1,material:types[flags>>2],layers,depth});
+    }
+  }
+  function snapshot(active){
+    const rows=[];
+    for(const list of tiles.values())for(const val of list)rows.push(val);
+    for(const mark of active)append(rows,mark);
+    return rows;
   }
   function bury(layers){
     if(layers<expiry)return;
@@ -223,7 +242,7 @@ function archive(){
       }
     }
   }
-  return {save,bury,visit,get size(){return count;},get snowy(){return expiry<Infinity;},
+  return {save,bury,visit,snapshot,get size(){return count;},get snowy(){return expiry<Infinity;},
     dispose(){tiles.clear();count=0;expiry=Infinity;}};
 }
 
@@ -257,12 +276,19 @@ export function createTracks(origin,groundAt,options={}){
   if(!Number.isSafeInteger(capacity)||capacity<=0)throw new RangeError('Invalid footprint capacity');
   // Explicit capacity is a hard memory limit. Otherwise preserve old
   // contacts for this site without retaining their per-texel relief.
-  const cold=options.capacity===undefined?archive():null;
+  const saved=options.snapshot;
+  const cold=options.capacity===undefined?archive(saved?.steps):null;
+  const bed=impactBed(scale,saved?.hail);
   const near=atlas(options.renderer),far=atlas(options.renderer);
   const bytes=near.map.image.data,bins=new Int16Array(binWidth*binWidth);
   const chart=new Vector3(),farChart=new Vector3(),focus=new Vector2();
   const history=new Map(),changed=new Set();
-  let fall=0,layers=0,snowCount=0,rebuild=false,revision=0,last;
+  let fall=Number.isFinite(saved?.cover)&&saved.cover>0?saved.cover:0;
+  let layers=Math.floor(fall*2000+1e-8),snowCount=0,rebuild=!!saved,revision=0,last;
+  function onIndent(hit){return bed.indent(hit,layers);}
+  function snapshot(){
+    return {cover:fall,steps:cold?.snapshot(history.values()),hail:bed.snapshot()};
+  }
   function forget(key){
     if(history.get(key).material==='snow')snowCount--;
     history.delete(key);
@@ -271,14 +297,16 @@ export function createTracks(origin,groundAt,options={}){
     const {x,z,step,standing,roll,force}=load;
     let mark=history.get(step);
     if(!mark){
-      const material=substrate(origin,groundAt,x,z);
+      const base=substrate(origin,groundAt,x,z);
+      const pack=base==='snow'?Infinity:options.snowAt?.(x,z)??0;
+      const material=pack>.006?'snow':base;
       if(material==='rock')return;
-      mark={x,z,side:load.side,yaw:load.yaw,wetsuit:load.wetsuit,material,
+      mark={x,z,pack,side:load.side,yaw:load.yaw,wetsuit:load.wetsuit,material,
         left:Math.floor(x*scale-.5)-reach,top:Math.floor(z*scale-.5)-reach,depth:[0,0,0],layers};
     }
     const phase=standing?1:Math.min(2,Math.floor(3*roll));
     const area=phaseArea[phase]*(load.wetsuit?.78:1);
-    const d=sinkage(mark.material,force,area);
+    const d=Math.min(mark.material==='snow'?.8*mark.pack:Infinity,sinkage(mark.material,force,area));
     if(d<.00025)return;
     if(!history.has(step)){
       if(history.size>=capacity){
@@ -301,21 +329,22 @@ export function createTracks(origin,groundAt,options={}){
     // Keep fractional snowfall between frames. Quantise only the
     // cumulative level so repeated redraws cannot change burial.
     const level=Math.floor(fall*2000+1e-8);
-    if((snowCount||cold?.snowy)&&level!==layers)rebuild=true;
+    if((snowCount||cold?.snowy||bed.snowy)&&level!==layers)rebuild=true;
     layers=level;
     focus.set(x,z);
-    if(!history.size&&!cold?.size)return;
+    if(!history.size&&!cold?.size&&!bed.size&&!rebuild)return;
     const localReset=rebuild||Math.max(Math.abs(x-chart.x),Math.abs(z-chart.y))>=1;
     const farReset=rebuild||Math.max(Math.abs(x-farChart.x),Math.abs(z-farChart.y))>=2;
-    if(!localReset&&!farReset&&!changed.size)return;
+    if(!localReset&&!farReset&&!changed.size&&!bed.changed)return;
     if(rebuild){
       cold?.bury(layers);
+      bed.bury(layers);
       for(const [key,mark] of history){
         if(mark.material==='snow'&&layers-mark.layers>=Math.max(...mark.depth)*2000)forget(key);
       }
     }
     function refresh(atlas,frame,span,reset,draw){
-      if(!reset&&!changed.size)return;
+      if(!reset&&!changed.size&&!bed.changed)return;
       const active=frame.z>0;
       if(reset){
         const resolution=size/span;
@@ -325,6 +354,20 @@ export function createTracks(origin,groundAt,options={}){
       }
       const region=reset?null:atlas.region;
       for(const mark of reset?history.values():changed)draw(mark,region);
+      if(bed.size&&(reset||bed.changed)){
+        const stride=span/metres;
+        const x0=size/2-Math.round(frame.x*size/span),z0=size/2-Math.round(frame.y*size/span);
+        const data=atlas.map.image.data;
+        bed.visit(frame,span,reset,layers,(i,j,d)=>{
+          const u=x0+Math.floor(i/stride),v=z0+Math.floor(j/stride);
+          if(u<0||u>=size||v<0||v>=size)return;
+          const k=u+size*v,depth=zero+Math.min(223,Math.max(1,Math.round(d/(stride*stride))));
+          if(depth<=data[k])return;
+          data[k]=depth;
+          frame.z=1/span;
+          if(region)include(region,u,v);
+        });
+      }
       if(!region&&(active||frame.z))atlas.reset();
     }
     function burial(mark){return mark.material==='snow'?layers-mark.layers:0;}
@@ -335,6 +378,7 @@ export function createTracks(origin,groundAt,options={}){
       if(stampFar(far.map.image.data,farChart,mark,burial(mark),bins,box))farChart.z=1/farMetres;
     });
     revision++;
+    bed.flush();
     changed.clear();
     rebuild=false;
   }
@@ -349,13 +393,13 @@ export function createTracks(origin,groundAt,options={}){
     const radius=Math.max(Math.abs(x-chart.x),Math.abs(z-chart.y))/metres;
     return (a*(1-v)+b*v-zero)*.0005*(1-smooth((radius-.352)/.062));
   }
-  return {onLoad,update,depthAt,uniforms:{prints:{value:near.map},printChart:{value:chart},
+  return {onLoad,onIndent,snapshot,update,depthAt,get pendingImpacts(){return bed.changed;},get compactedCells(){return bed.size;},uniforms:{prints:{value:near.map},printChart:{value:chart},
     farPrints:{value:far.map},farPrintChart:{value:farChart},printFocus:{value:focus}},
     upload(){near.upload();far.upload();},
     restore(){near.reset();far.reset();},
     get revision(){return revision;},get count(){return history.size+(cold?.size??0);},
     get archivedCount(){return cold?.size??0;},get last(){return last;},
-    get cover(){return fall;},dispose(){near.dispose();far.dispose();cold?.dispose();history.clear();changed.clear();}};
+    get cover(){return fall;},dispose(){near.dispose();far.dispose();bed.dispose();cold?.dispose();history.clear();changed.clear();}};
 }
 
 export const printGLSL=/* glsl */`

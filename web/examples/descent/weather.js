@@ -99,14 +99,16 @@ export function weatherField() {
   return map;
 }
 
+const tuftPeriod=183;
 // Backtrace a moving pressure system across the date line and poles.
 // Compute this once per simulation tick, in double precision. The camera,
 // the water mirror and the underwater view share the same air mass.
 export function atmosphere(){
+  const tuftOrigin=new Vector3();
   const drift=new Matrix3(),transport=new Matrix3(),mixing=new Vector3(),shear=new Vector3();
   let time;
   return {
-    uniforms:{transport:{value:transport},mixing:{value:mixing},shear:{value:shear}},
+    uniforms:{tuftOrigin:{value:tuftOrigin},transport:{value:transport},mixing:{value:mixing},shear:{value:shear}},
     // Velocity of the transported pressure field at a unit planetary
     // direction, in m/s at sea level. Differentiate the inverse drift:
     // the east rotation axis is itself tilted by the south rotation.
@@ -131,6 +133,11 @@ export function atmosphere(){
         shear.set(680*Math.sin(time/370),-205*Math.sin(time/249),414*Math.sin(time/558));
       }
       transport.multiplyMatrices(drift,basis);
+      // Split the transported planet centre from local metre offsets.
+      // Moving it a fraction of a metre per tick in float32 would make
+      // the smallest eddies advance in jumps at orbital coordinates.
+      const m=transport.elements;
+      tuftOrigin.set(m[3]*radius%tuftPeriod,m[4]*radius%tuftPeriod,m[5]*radius%tuftPeriod);
       return changed;
     },
   };
@@ -142,7 +149,9 @@ uniform highp sampler3D cloudDensity;
 uniform mat3 planetBasis;
 uniform float cloudPixelAngle;
 uniform mat3 transport;
-uniform vec3 mixing,shear;
+uniform vec3 mixing,shear,tuftOrigin;
+uniform vec4 stormCell,stormState;
+uniform vec2 chargeSite;
 const mat2 windAxis=mat2(.8,.6,-.6,.8);
 const mat2 shearAxis=mat2(.385,-.923,.923,.385);
 const float cloudR=6371000.;
@@ -273,6 +282,42 @@ vec4 cloudBank(vec3 p,float width,float height,out vec3 bend){
   return vec4(cloudProfile(system.w,filtered,vapour),lift);
 }
 
+// Resolve the buoyant head over the transported cell. Near the level
+// of neutral buoyancy the plume diverges and spreads downwind into an
+// anvil. The original columns still drive all bulk precipitation.
+vec3 stormProfile(vec3 bank,vec2 point,float altitude){
+  if(stormState.x<=.001)return bank;
+  vec2 d=point-stormCell.xy;
+  float r=length(d);
+  if(r>93000.)return bank;
+  float cap=min(cloudCeiling,stormCell.w+1300.);
+  float lift=smoothstep(stormCell.z,cap,altitude);
+  float hood=smoothstep(cap-2100.,cap-780.,altitude);
+  vec2 wind=normalize(vec2(1.,.24)+shear.xz*.0005);
+  vec2 q=d-wind*lift*(920.+4800.*hood);
+  float core=length(q-.42*hood*wind*dot(wind,q));
+  float plume=stormState.x*(1.-smoothstep(1850.+hood*2700.,4200.+hood*3300.,core));
+  vec3 tower=vec3(max(bank.x,.86),stormCell.z,cap-stormCell.z);
+  bank=mix(bank,tower,plume);
+  // A warm-ocean vortex clears the eye by subsidence. Accumulate
+  // condensate on the eyewall and two converging spiral rainbands.
+  if(stormState.z>.01){
+    float angle=atan(d.y,d.x+.001);
+    float phase=2.*angle+sign(stormState.w)*6.8*log(1.+r/9500.)+stormState.w*2.;
+    float band=smoothstep(.04,.96,sin(phase+.25*sin(5.*angle+.00038*r)));
+    float ring=r+720.*sin(3.*angle+stormState.w)+420.*sin(7.*angle-.00021*r)+2200.*(bank.x-.52);
+    float wall=smoothstep(7300.,15500.,ring)*(1.-smoothstep(18000.,27500.,ring));
+    float cover=smoothstep(7100.,13100.,ring);
+    float factor=stormState.z*(1.-smoothstep(48000.,92000.,r));
+    // Thick broken cloud fills the inner spiral, with open sea
+    // progressively visible between the outer rain bands.
+    float shield=(1.-smoothstep(18000.,53000.,r))*(.21+.18*bank.x);
+    float water=cover*(.19+.52*band+.26*bank.x+shield)+.48*wall;
+    bank=mix(bank,vec3(water,stormCell.z,cap-stormCell.z-1250.*(1.-wall)),factor);
+  }
+  return bank;
+}
+
 `;
 
 // Intersect the sunlight ray at a representative condensation height.
@@ -293,6 +338,7 @@ float weatherShade(vec3 point,float altitude,float clearance){
   vec3 p=transport*((cloudR+bed)*up+t*sun);
   vec3 bend;
   vec4 bank=cloudBank(p*(cloudR/(cloudR+6200.)),680.,6200.,bend);
+  if(stormState.x>.001)bank.xyz=stormProfile(bank.xyz,point.xz+t*sun.xz,6200.);
   vec3 uvw=flow*(p+bend+vec3(.94,-.33,.27)*bank.a)/vec3(18670.,13710.,16190.);
   float mass=textureLod(cloudDensity,uvw,2.).r-.5;
   float cover=smoothstep(.29,.77,bank.r+.41*mass);
@@ -380,6 +426,7 @@ vec4 cloudMarch(vec3 ray,vec3 start,float entry,float span,float limit,bool down
   vec3 sunMass=normalize(flow*(transport*sun)/vec3(18670.,13710.,16190.));
   vec3 sunDetail=normalize(flow*sunMass.yzx*vec3(3.41,4.33,3.83));
   vec3 sunEdge=normalize(flow*sunDetail.zxy*vec3(3.82,3.37,4.27));
+  vec3 sunTuft=transport*sun;
   float phase=cloudPhase(dot(ray,sun));
   // From above intersect fixed planetary altitudes. Equal distances from
   // the top along each ray would curve the samples around the viewing
@@ -459,13 +506,16 @@ vec4 cloudMarch(vec3 ray,vec3 start,float entry,float span,float limit,bool down
     // The projected pixel can be tiny even when an oblique sample
     // spans kilometres. Filter unresolved eddies along that support.
     float axial=support*mix(.109,.32,smoothstep(250.,1350.,support));
-    float footprint=max(1.,max(obliquity*cloudPixelAngle*(entry+along),axial));
+    float distanceRay=max(0.,entry+along);
+    float angular=cloudPixelAngle*distanceRay;
+    float footprint=max(1.,max(obliquity*angular,axial));
     // With no resolved vapour the cell can move the base by at
     // most 930 m. Beyond the last cell the profile is bounded exactly.
     if(footprint>=15500. && height<3850.)continue;
     if(footprint>=38000. && (height<4780. || height>=10540.))continue;
     vec3 bend;
     vec4 bank=cloudBank(p,footprint,height,bend);
+    if(stormState.x>.001)bank.xyz=stormProfile(bank.xyz,local.xz,height);
     float h=(height-bank.y)/bank.z;
     if(h<=0. || h>=1.)continue;
     float profile=cloudEnvelope(h);
@@ -533,11 +583,53 @@ vec4 cloudMarch(vec3 ray,vec3 start,float entry,float span,float limit,bool down
     // The bright circumsolar sky has a wider penumbra than the
     // disc. Local exposure therefore still shapes the shaded side
     // of a tower when the direct beam is nearly extinguished.
+    // A long quadrature interval blurs along the ray, not across it.
+    // The projected width of a pixel is much smaller in a nearby bank.
+    // Resolve the lighting of its turbulent edges separately, retaining
+    // the clipped optical mass and the same fixed nodes on every ray.
+    float close=(1.-smoothstep(1000.,4200.,distanceRay))*
+                (1.-smoothstep(6.,21.,angular))*(1.-smoothstep(310.,610.,support));
     float slope=facing+flanks;
+    if(close>0.){
+      // Tiny eddies travel with the air but deform much less than a
+      // kilometre-wide billow. Cascading its entire displacement into
+      // the fine octave would stretch it into the very same streaks.
+      // Two already sampled, non-aligned slopes displace the fine
+      // eddies by metres, breaking the small volume's repetition.
+      vec3 offset=.11*bend+.18*mixing+25.*detail.gba+6.*edge.abg;
+      vec3 tuftUV=(tuftOrigin+transport*local+offset)/${tuftPeriod}.;
+      float lod=max(0.,log2(max(1.,angular)/2.3));
+      vec4 tuft=cloudOpticalNoise(tuftUV,lod);
+      float side=dot(tuft.gba,sunTuft);
+      // The first hundred metres subtend almost the entire frame.
+      // Let the diffuse radiance survive there, but do not project one
+      // broad, directional shoulder across the whole field of view.
+      float broad=smoothstep(300.,2450.,distanceRay);
+      float small=dot(edge.gba,sunEdge);
+      float localSlope=mix(.10,1.,broad)*slope+
+          (1.-.62*broad)*(.46*small+.87*side+.32*(tuft.r-cloudMean));
+      slope=mix(slope,localSlope,close);
+    }
     float fill=sat(.05+.27*h+.14*detail.r+.07*edge.r-.19*density+.43*slope*sky);
     vec3 cloud=mix(vec3(.003,.006,.014),vec3(.057,.097,.166)+fill,sky);
     float exposure=smoothstep(-.19,.25,slope+.065*mu*h);
     cloud+=solar*vec3(.74,.82,.92)*beam*(.055+1.13*exposure);
+    // Embedded discharge illuminates both sides of the cloud. The
+    // remaining optical path still attenuates the scattered radiance.
+    if(stormState.y>.001){
+      // Diffusion along the channel within the ice layer. The nearer
+      // corrugated cloud faces screen the source even at night. Use
+      // the same eddies and optical depth as the sunlit cloud.
+      vec2 root=mix(stormCell.xy,chargeSite,.72);
+      vec2 branch=chargeSite-root;
+      vec2 q=local.xz-root+330.*bend.xz*.001+540.*mass.ga;
+      float foot=clamp(dot(q,branch)/max(1.,dot(branch,branch)),0.,1.);
+      vec3 gap=vec3(q-branch*foot,height-mix(stormCell.w-950.,stormCell.w,foot));
+      float relief=clamp(.65+1.6*(mass.r-cloudMean)+1.4*(detail.r-cloudMean)
+                         +.73*(edge.r-cloudMean)-.7*slope,.08,1.7);
+      float depth=length(gap)*(.00024+.00045*density+.00018*mass.r);
+      cloud+=vec3(.47,.67,1.)*(stormState.y*relief*exp(-depth));
+    }
     float distanceEye=max(0.,baseAir+along);
     float air=exp(-distanceEye*extinction);
     cloud=mix(haze,cloud,air);

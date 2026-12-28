@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import {deepEqual,equal,ok} from 'node:assert/strict';
 import {basinSpans,flatSnow,snowChart} from '../examples/descent/biome.js';
 import {worldFrame} from '../examples/descent/world.js';
+import {snowReflection} from '../examples/descent/stone.js';
 import {radius} from '../examples/descent/site.js';
 
 const sites=[[0,0],[90,0],[-90,0],[0,180],[53,68],[30,20],[35.264,45],[-49,-20.5],[-23,-162]];
@@ -62,4 +63,20 @@ test('the two drift charts never reset together on the old rock and scrub period
       }
     }
   }
+});
+
+test('ice glints are directional and preserve the diffuse energy budget at normal incidence',()=>{
+  const {exponent,peak,diffuse}=snowReflection;
+  // With the sun at zenith the half angle is half the viewing angle.
+  // Integrate reflected radiance over the hemisphere, weighted by cos θ.
+  const lobe=cosine=>peak*((1+cosine)/2)**(exponent/2);
+  ok(lobe(1)>diffuse);
+  ok(lobe(Math.cos(Math.PI/18))<.02*diffuse);
+  const steps=4096;
+  let reflected=0;
+  for(let i=0;i<steps;i++){
+    const mu=(i+.5)/steps;
+    reflected+=2*mu*lobe(mu)/steps;
+  }
+  ok(reflected>.005&&reflected+diffuse<=1);
 });

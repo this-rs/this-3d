@@ -188,6 +188,7 @@ function parcels(weather,cloud,coarseFront){
     const density=smooth((bulk+.037+scatter)/(.154+2*scatter))*profile;
     if(density<.001)return 0;
     state.base=base;
+    state.updraft=updraft;
     if(coarseFront){
       state.mass=mass;state.detail=detail;state.edge=edge;state.light=light;
       state.moisture=moisture;state.f=f;state.thickness=thickness;
@@ -215,13 +216,18 @@ export function createCloudColumns({weather,cloudDensity}){
     x/=length;y/=length;z/=length;
     const u=m[0]*x+m[3]*y+m[6]*z,v=m[1]*x+m[4]*y+m[7]*z,w=m[2]*x+m[5]*y+m[8]*z;
     prepare(u*R,v*R,w*R,0,false);
-    let condensate=0,moment=0,weight=0;
+    let condensate=0,moment=0,weight=0,roof=0,lift=0;
     for(let i=1;i<intervals;i++){
       const height=top-i*spacing,r=R+height;
       const density=sample(r*u,r*v,r*w,height,false);
       if(density>0){
         const mass=density*spacing;
         condensate+=mass;
+        // The same cell-scale buoyancy signal that thickens a tower
+        // drives its updraft. A thin high wisp carries little weight.
+        // Parameterise 0.5 units of sustained lift as 30 m/s.
+        lift+=mass*state.updraft;
+        roof=Math.max(roof,(height+.5*spacing)*smooth(density/.16));
         // Walk downwards. A substantial lower layer takes precedence
         // over higher ones. At 90 m of equivalent condensate it has
         // half the weight. The quadratic onset makes the influence of
@@ -232,7 +238,9 @@ export function createCloudColumns({weather,cloudDensity}){
         weight+=fraction*(1-weight);
       }
     }
-    return {condensate,base:weight>0?moment/weight:null,wind:windAt(x,y,z)};
+    const base=weight>0?moment/weight:null;
+    const updraft=condensate>0?30*clamp(2*lift/condensate):0;
+    return {condensate,base,top:base===null?null:Math.max(base,roof),updraft,wind:windAt(x,y,z)};
   }
   return {column};
 }

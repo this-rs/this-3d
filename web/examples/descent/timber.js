@@ -1,4 +1,4 @@
-import {plantLight} from './plant-light.js';
+import {plantLight,plantWindGLSL} from './plant-light.js';
 import {treeAirGLSL,treeAirUniforms} from './landscape-light.js';
 import {daylightGLSL} from '../../src/daylight.js';
 import {sunMapGLSL} from './sun-map.js';
@@ -27,7 +27,7 @@ export function treeForm(family,h,tint){
   return each*family+(h<7.6?0:h<13.4?1+Math.floor(draw*2):3+Math.floor(draw*3));
 }
 
-const vertexShader='#ifndef CAST\n'+treeAirGLSL+'\n#endif\n'+/* glsl */`
+const vertexShader='#ifndef CAST\n'+treeAirGLSL+plantWindGLSL+'\n#endif\n'+/* glsl */`
   attribute vec4 local,leaf,beam,glow;
   attribute vec2 part;
   // What there is no room for, tree by tree: see clearance.js.
@@ -82,6 +82,10 @@ const vertexShader='#ifndef CAST\n'+treeAirGLSL+'\n#endif\n'+/* glsl */`
     float y=at.y/box.y;
     flat2+=trait.yz*y*box.y;
     vec3 p=root.xyz+vec3(flat2.x,at.y,flat2.y)*k;
+    // One wind for the wood and what stands on it, or they would part.
+    #ifndef CAST
+      p.xz+=stemBend(root,p);
+    #endif
     // What gets through its own crown from where the sun is.
     vec2 to=vec2(dot(shape.xy,light.xz),dot(vec2(-shape.y,shape.x),light.xz));
     float high=smoothstep(${Math.sin(low).toFixed(3)},.98,light.y);
@@ -213,7 +217,7 @@ const stride=16;
 // batches read.
 export function createTimber(trees,{sun,air,foliar,bark,shadows,near,around}){
   const group=new THREE.Group(),day=plantLight(sun),batches=[];
-  const shared={...treeAirUniforms(sun,air),light:{value:sun},plantDay:day,foliar:{value:foliar},bark:{value:bark},cuts:{value:null},...shadows,...near};
+  const shared={plantWind:{value:new THREE.Vector4()},...treeAirUniforms(sun,air),light:{value:sun},plantDay:day,foliar:{value:foliar},bark:{value:bark},cuts:{value:null},...shadows,...near};
   const shapes=[],casters=[],shades=new THREE.Group();
   const shape=(form,level)=>shapes[form*ranges.length+level]??=buildTree(trees[form],level);
   // The nearest is made of half a million triangles. In flight it is made
@@ -359,6 +363,11 @@ export function createTimber(trees,{sun,air,foliar,bark,shadows,near,around}){
       const form=formOf(data,i);
       if(!level&&!ready(form))level=1;
       return put(batches[form*ranges.length+level]??=batch(form,level),id,data,i,opacity);
+    },
+    // The wind of the place, for those that are made later too.
+    blow(wind){
+      shared.plantWind=wind;
+      for(const b of batches)if(b)b.material.uniforms.plantWind=wind;
     },
     set patient(v){patient=v;},
     // Another image is worth drawing, even if nothing moves.

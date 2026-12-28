@@ -1,6 +1,5 @@
 import {lookWindow} from './relay-look.js';
 import {sceneStart} from './scene-start.js';
-import {snowWalk} from './snow-walk.js';
 import {planetKernel} from './planet-kernel.js';
 // Offscreen entry point. Only this bundle runs in the isolated renderer.
 // Geometry, HDR, water, atmosphere, animation and MSAA are those of flight.js.
@@ -20,10 +19,6 @@ function reset(s){
   time=preset?.time??0;
   if(preset){
     Object.assign(pose,{x:preset.x,z:preset.z,heading:preset.heading??s.yaw});
-    if(preset.snow&&!s.resume){
-      Object.assign(pose,snowWalk(view,walk));
-      time=pose.elapsed;
-    }
   }else if(s.swim&&view.origin.home)Object.assign(pose,{x:0,z:-61,heading:0});
   if(s.resume){
     const [x,z,heading]=s.resume;
