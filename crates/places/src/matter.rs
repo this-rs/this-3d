@@ -103,6 +103,8 @@ pub struct Picture {
 /// picture is looked at from afar too.
 pub const MORTAR: f32 = 1.0 / 16.0;
 const FREE: f32 = 1.0 / 64.0;
+/// How high a stone may be, as a part of the height of a picture.
+const ROOM: f32 = 1.0 - MORTAR - 2.0 * FREE;
 
 /// Unevenness of all sizes, from so many lumps across and down to one for each texel, that goes on into itself. Each size is `less` times
 /// as high as the one twice as large. On stone that was photographed every size has as much contrast as any other, from a millimetre to a
@@ -509,15 +511,14 @@ pub fn cut(mesh: &Mesh, dressed: &Picture, walked: &Picture) -> [Sheet; 2] {
     let weight = |i: u32| mesh.vertices[i as usize * STRIDE + 9];
     let corners = |t: &[u32; 3]| t.map(|i| of(i, 0));
     let triangles = mesh.indices.as_chunks::<3>().0;
+    // (Its triangles follow one another. Another one far from there may have been given the same weight: of the many stones of a hall two often are.)
     let mut stones: Vec<(u32, Vec<usize>)> = Vec::new();
-    let mut known: HashMap<u32, usize> = HashMap::new();
     for (k, t) in triangles.iter().enumerate() {
         let w = weight(t[0]).min(0.0).to_bits();
-        let at = *known.entry(w).or_insert_with(|| {
-            stones.push((w, Vec::new()));
-            stones.len() - 1
-        });
-        stones[at].1.push(k);
+        match stones.last_mut() {
+            Some((last, own)) if *last == w => own.push(k),
+            _ => stones.push((w, vec![k])),
+        }
     }
     let mut out = [Sheet::default(), Sheet::default()];
     for (bits, own) in &stones {
@@ -598,13 +599,19 @@ pub fn cut(mesh: &Mesh, dressed: &Picture, walked: &Picture) -> [Sheet; 2] {
             }
         }
         let draw = |k: i32| unit(hash(*bits as i32, k, 0x5E1F));
+        // (What is higher than the quarry is shown smaller than it is: nothing of it is to lie outside.)
         let half = (high.y - low.y) / 2.0 / picture.metres;
+        let fits = if lime {
+            1.0
+        } else {
+            (ROOM / 2.0 / half.max(1e-9)).min(1.0)
+        };
         let start = Vec2::new(
             draw(0),
             if lime {
                 MORTAR / 2.0
             } else {
-                picture.as_dark_as(light(tint), half, draw(1))
+                picture.as_dark_as(light(tint), half * fits, draw(1))
             },
         );
         let sheet = &mut out[walked_on];
@@ -634,7 +641,7 @@ pub fn cut(mesh: &Mesh, dressed: &Picture, walked: &Picture) -> [Sheet; 2] {
                         _ if lime => Vec2::new(q.x, q.y.clamp(-0.09, 0.09)),
                         _ => q - Vec2::Y * (low.y + high.y) / 2.0,
                     };
-                    let p = start + q / picture.metres;
+                    let p = start + q * fits / picture.metres;
                     let tint = if lime {
                         of(i, 6)
                     } else {
@@ -666,7 +673,7 @@ impl Picture {
             })
             .unwrap_or(0.5);
         let (low, high) = (MORTAR + FREE + half, 1.0 - FREE - half);
-        (y + (draw - 0.5) * 0.12).clamp(low.min(high), high.max(low.min(high)))
+        (y + (draw - 0.5) * 0.12).min(high).max(low)
     }
 }
 
@@ -753,6 +760,47 @@ mod tests {
                 step(255, 0, down) <= inside,
                 "{down}: {} against {inside}",
                 step(255, 0, down)
+            );
+        }
+    }
+
+    /// Two stones that were given the same weight, far from one another, are two; and one that is higher than the quarry lies in it all the same.
+    #[test]
+    fn a_stone_is_what_follows_one_another_and_lies_in_the_quarry() {
+        let mut mesh = Mesh::default();
+        let mut slab = |x: f32, high: f32, weight: f32| {
+            let k = mesh.count();
+            for (a, b) in [(0.0, 0.0), (0.8, 0.0), (0.8, high), (0.0, high)] {
+                mesh.vertex(Vec3::new(x + a, b, 0.0), Vec3::Z, Vec3::ONE, weight);
+            }
+            mesh.indices.extend([k, k + 1, k + 2, k, k + 2, k + 3]);
+        };
+        slab(0.0, 0.3, -0.372_955);
+        slab(1.0, 0.3, -0.1);
+        slab(38.0, 0.3, -0.372_955);
+        slab(50.0, 9.0, -0.2);
+        let p = quarry(1, Face::Dressed, 7, 64, 4.0);
+        let [sheet, none] = cut(&mesh, &p, &p);
+        assert!(none.indices.is_empty() && sheet.vertices.len() == 16);
+        for (k, own) in sheet.vertices.as_chunks::<4>().0.iter().enumerate() {
+            let wide = |f: fn(&Shown) -> f32| {
+                own.iter().map(f).fold(f32::NEG_INFINITY, f32::max)
+                    - own.iter().map(f).fold(f32::INFINITY, f32::min)
+            };
+            let (across, up) = (wide(|v| v.at[0]), wide(|v| v.at[1]));
+            assert!(
+                own.iter()
+                    .all(|v| 1.0 - v.at[1] >= MORTAR + FREE - 1e-5 && v.at[1] >= FREE - 1e-5),
+                "{k}: {own:?}"
+            );
+            // As large as it is, or, of the highest one, as large as there is room for.
+            assert!(
+                if k < 3 {
+                    (across - 0.2).abs() < 1e-4 && (up - 0.075).abs() < 1e-4
+                } else {
+                    (up - ROOM).abs() < 1e-4
+                },
+                "{k}: {across} by {up}"
             );
         }
     }

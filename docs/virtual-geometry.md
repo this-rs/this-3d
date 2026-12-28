@@ -79,8 +79,8 @@ writes them, and any server of files shows the page.
 - **Whoever says nothing gets a photograph.** Without an `environment`, or with the curve `photograph`, the lens is opened by what there is to
   be seen, what is in the middle first and black nights not at all; the colour of the light is taken for white by two thirds, along
   the colours of what glows by its heat, so that a fire is warm and not orange; and one part in fifteen of the light goes astray in
-  the lens, near and far, so that what is too bright looks so. It does at first sight at once, and then as an eye does, some frames
-  long. `exposure` is how much brighter than that it is to be. `environment: {}` is light as it is, for whoever measures it.
+  the lens, near and far, so that what is too bright looks so. It does so by the light of the frame itself: at once
+  at first sight and after a `cut`, and then as an eye does, some frames long. `exposure` is how much brighter than that it is to be. `environment: {}` is light as it is, for whoever measures it.
 - **A thing whose light lamps tell** is told so by an `emissive` less than nothing: a flame is seen to burn, and lights nothing twice. (Small
   and bright as it is, it would besides be met by chance, and leave stains on the walls.)
 - **A picture told from many frames**, if `steady` is asked for. Each frame looks at another place within

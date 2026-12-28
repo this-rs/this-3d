@@ -11,7 +11,8 @@ fn look(@builtin(global_invocation_id) id: vec3<u32>) {
   var sum = vec3<f32>(0.0);
   for (var k = 0u; k < 36u; k++) {
     let at = vec2<f32>(vec2<u32>(own % ACROSS, own / ACROSS)) + (vec2<f32>(vec2<u32>(k % 6u, k / 6u)) + 0.5) / 6.0;
-    sum += min(textureSampleLevel(light, smoothly, at / vec2<f32>(f32(ACROSS), f32(DOWN)), 0.0).rgb, vec3<f32>(6e4));
+    // (Of a single frame a pixel may have less than nothing: see `steady.wgsl`.)
+    sum += clamp(textureSampleLevel(light, smoothly, at / vec2<f32>(f32(ACROSS), f32(DOWN)), 0.0).rgb, vec3<f32>(0.0), vec3<f32>(6e4));
   }
   sum /= 36.0;
   eye.cells[own] = vec4<f32>(sum, log2(max(dot(sum, vec3<f32>(0.2126, 0.7152, 0.0722)), 1e-6)));
@@ -92,7 +93,9 @@ fn open_lens() {
   let weigh = vec3<f32>(0.2126, 0.7152, 0.0722);
   let gain = white * (dot(light_, weigh) / dot(light_ * white, weigh)) * MIDDLING * exp2(-middle);
   // At first sight at once, and then as an eye does: by a little in each frame.
-  let long = select(eye.long + 1.0, 1.0, (view.flags & KNOWN) == 0u || !(eye.long > 0.0));
+  let goes_on = (view.flags & KNOWN) != 0u && eye.long > 0.0 && eye.frame.x + 1u == view.count;
+  let long = select(1.0, eye.long + 1.0, goes_on);
   eye.gain = exp2(mix(log2(max(eye.gain, vec3<f32>(1e-9))), log2(max(gain, vec3<f32>(1e-9))), max(1.0 / long, 0.04)));
   eye.long = long;
+  eye.frame.x = view.count;
 }

@@ -146,13 +146,13 @@ passes.push(
   {name: 'shade', render: {program: 'shade', corners: 3, sorted, binds: {...hung, 0: drawn_, 1: {texture: 'seen'}, 2: {buffer: 'table'},
     3: matters, 4: fronts, 5: book, 6: {sheet: 'shadows'}, 7: {texture: 'depth'}, 8: lamps, 9: {texture: 'known'}, 10: {sampler: 'nearest'}, 17: {texture: 'glossy'}, 18: {texture: 'glint_way'}}, color: ['light', 'moved', 'lit']}},
   {name: 'lamps, learn', if: 'tried', compute: [{program: 'learn', times: 'blocks', binds: {0: {texture: 'light'}, 1: lamps}}]},
+  // How the picture is taken: by the light of this frame, before any of it is shown.
+  {name: 'eye', if: 'photographed', compute: [{program: 'look', groups: [225], binds: {0: {texture: 'light'}, 1: {sampler: 'smooth'}, 2: {buffer: 'eye'}}},
+    ...[['spill_down', 160], ['spill_across', 90], ['open_lens', 1]].map(([program, many]) => ({program, groups: [many], binds: {2: {buffer: 'eye'}}}))]},
   // As many pixels as the screen has, or fewer: only one of the two is done, as `if` says.
   {name: 'steady', if: 'all', render: {program: 'steady', corners: 3, binds: {0: {texture: 'light'}, 1: {texture: 'moved'}, 2: {texture: 'depth'}, ...seen}, color: ['steady', 'screen']}},
   {name: 'around', if: 'fewer', render: {program: 'around', corners: 3, binds: {0: {texture: 'light'}, 1: {texture: 'moved'}, 2: {texture: 'depth'}}, color: ['mean', 'spread']}},
-  {name: 'steady, of fewer', if: 'fewer', render: {program: 'steady_of_fewer', corners: 3, binds: {0: {texture: 'light'}, 2: {texture: 'depth'}, ...seen, 7: {texture: 'mean'}, 8: {texture: 'spread'}}, color: ['steady', 'screen']}},
-  // What the next frame is taken with, by the light of this one.
-  {name: 'eye', if: 'photographed', compute: [{program: 'look', groups: [225], binds: {0: {texture: 'steady'}, 1: {sampler: 'smooth'}, 2: {buffer: 'eye'}}},
-    ...[['spill_down', 160], ['spill_across', 90], ['open_lens', 1]].map(([program, many]) => ({program, groups: [many], binds: {2: {buffer: 'eye'}}}))]});
+  {name: 'steady, of fewer', if: 'fewer', render: {program: 'steady_of_fewer', corners: 3, binds: {0: {texture: 'light'}, 2: {texture: 'depth'}, ...seen, 7: {texture: 'mean'}, 8: {texture: 'spread'}}, color: ['steady', 'screen']}});
 
 /**
  * `without`, if it is told: of what the program is also made without, for frames that have nothing of it. The first that will do is carried
@@ -191,7 +191,7 @@ const hang = {most: 128, words: 1 << 20, table: 5, together: 8, rows: 153, by: 3
   pressed: {program: 'press', bytes: 87552, parts: [{sheet: 'colors', at: 0, row: 768, wide: 144}, {sheet: 'leans', at: 27648, row: 768, wide: 144},
     {sheet: 'grains', at: 55296, row: 768, wide: 144}, {sheet: 'hollows', at: 82944, row: 256, wide: 72}]}};
 /** Buffers that are the same whatever is drawn, or go by one of `rooms`: how many words, or how many for each and how many before them. */
-const buffers = {eye: {words: 230404}, book: {words: 191016}, pages: {words: 36864}, atlas: {words: 16384, each: 'pages'}, aside: {words: 16384, each: 'moving', head: 16384, if: 'restless'}, casts: {words: 20, each: 'casts'},
+const buffers = {eye: {words: 230408}, book: {words: 191016}, pages: {words: 36864}, atlas: {words: 16384, each: 'pages'}, aside: {words: 16384, each: 'moving', head: 16384, if: 'restless'}, casts: {words: 20, each: 'casts'},
   lamps: {words: 15688 + BLOCKS.most / 4, each: 'lamps', head: 16}, near: {words: 624, each: 'near', head: 236608, twice: true},
   glow: {words: 7211012, if: 'near'}, cells: {words: 3575812, if: 'near'}};
 

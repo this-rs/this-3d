@@ -29811,6 +29811,50 @@
    "fails": [
     "a_photograph_shows_what_there_is_whatever_the_light"
    ]
+  },
+  {
+   "id": "stones-of-one-weight-are-one",
+   "issue": 432,
+   "why": "Stones are known by their weight alone: two far apart that were given the same one are cut out as one.",
+   "file": "crates/places/src/matter.rs",
+   "find": "    let triangles = mesh.indices.as_chunks::<3>().0;",
+   "replace": "    let mut triangles = mesh.indices.as_chunks::<3>().0.to_vec();\n    triangles.sort_by_key(|t| weight(t[0]).to_bits());",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-places",
+    "--lib"
+   ],
+   "fails": [
+    "a_stone_is_what_follows_one_another_and_lies_in_the_quarry"
+   ]
+  },
+  {
+   "id": "eye-that-remembers-another-place",
+   "issue": 432,
+   "why": "The eye goes on from the light of another place, or of long ago.",
+   "file": "crates/clusters/gpu/look.wgsl",
+   "find": "let goes_on = (view.flags & KNOWN) != 0u && eye.long > 0.0 && eye.frame.x + 1u == view.count;",
+   "replace": "let goes_on = eye.long > 0.0;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_photograph_shows_what_there_is_whatever_the_light"
+   ],
+   "fails": [
+    "a_photograph_shows_what_there_is_whatever_the_light"
+   ]
   }
  ]
 }

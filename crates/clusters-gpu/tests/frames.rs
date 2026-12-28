@@ -5260,48 +5260,63 @@ fn what_lamps_tell_the_light_of_is_seen_and_lights_nothing() {
 }
 
 /// Nobody says how bright it is there: it is seen as well under a hundred times the light, and under the light of a fire a white wall
-/// is still warm, and no longer orange. A small thing that burns spills light on what is beside it, less and less.
+/// is still warm, and no longer orange; and all that in the first picture of it, whatever was seen before. A small thing that burns
+/// spills light on what is beside it, less and less.
 #[test]
 fn a_photograph_shows_what_there_is_whatever_the_light() {
     let wall = [square(4., [0.; 3], true)];
     let Some(mut own) = Lit::new(&wall, [0.3, 0.4, 1.], [0., 0., 3.], [0.; 3]) else {
         return;
     };
-    let mut taken = |sunlight: [f32; 3], tone: Tone| {
-        let view = View {
-            show: 0,
-            bounced: false,
-            sunlight: [sunlight[0], sunlight[1], sunlight[2], 0.],
-            above: [0.; 4],
-            below: [0.; 4],
-            environment: Environment {
-                tone,
-                ..Environment::default()
-            },
-            // What comes after something else is looked at anew.
-            cut: true,
-            ..own.view
-        };
-        own.stage.whole(view);
-        let seen = own.stage.whole(View { cut: false, ..view }).colour;
+    // A single frame. `cut`: what comes after something else is looked at anew.
+    let mut taken = |[r, g, b]: [f32; 3], tone: Tone, cut: bool| {
+        let seen = (own.stage)
+            .whole(View {
+                show: 0,
+                bounced: false,
+                sunlight: [r, g, b, 0.],
+                above: [0.; 4],
+                below: [0.; 4],
+                environment: Environment {
+                    tone,
+                    ..Environment::default()
+                },
+                cut,
+                ..own.view
+            })
+            .colour;
         let middle = 1280 * 360 + 640;
         // (The mean of some pixels: each has a step of its own by chance.)
-        [0, 1, 2].map(|k| (0..64).map(|i| f32::from(seen[middle + i][k])).sum::<f32>() / 64.)
+        [0, 1, 2].map(|k| {
+            let some = seen[middle..middle + 64].iter();
+            some.map(|c| f32::from(c[k])).sum::<f32>() / 64.
+        })
     };
-    let [dim, bright] = [0.02, 2.].map(|x| taken([x; 3], Tone::Photograph));
-    let apart = [0, 1, 2].map(|k| (dim[k] - bright[k]).abs());
-    assert!(apart.iter().all(|x| *x < 1.), "{dim:?} and {bright:?}");
+    let alike = |a: [f32; 3], b: [f32; 3]| (0..3).all(|k| (a[k] - b[k]).abs() < 1.);
+    let [dim, bright] = [0.02, 2.].map(|x| taken([x; 3], Tone::Photograph, true));
+    assert!(alike(dim, bright), "{dim:?} and {bright:?}");
     assert!(bright[1] > 90. && bright[1] < 160., "{bright:?}");
     // Whoever has the lens left as it is sees nothing by the one, and by the other nothing but white.
-    let [dim, bright] = [0.02, 20.].map(|x| taken([x; 3], Tone::Linear));
-    assert!(dim[1] < 30. && bright[1] > 254., "{dim:?} and {bright:?}");
+    let [dark, burnt] = [0.02, 20.].map(|x| taken([x; 3], Tone::Linear, true));
+    assert!(dark[1] < 30. && burnt[1] > 254., "{dark:?} and {burnt:?}");
     let fire = [2.11, 0.76, 0.125];
-    let (photograph, film) = (taken(fire, Tone::Photograph), taken(fire, Tone::Agx));
+    let (photograph, film) = (
+        taken(fire, Tone::Photograph, true),
+        taken(fire, Tone::Agx, true),
+    );
     let warm = |c: [f32; 3]| c[0] / c[2];
     assert!(
         warm(photograph) > 1.15 && warm(photograph) < 0.8 * warm(film),
         "{photograph:?} and {film:?}"
     );
+    // Where it goes on it gets used to another light by and by; and where another curve was asked for in between it begins anew.
+    taken([200.; 3], Tone::Photograph, true);
+    let dazzled = taken(fire, Tone::Photograph, false);
+    assert!(dazzled[1] < 0.5 * photograph[1], "{dazzled:?}");
+    taken([200.; 3], Tone::Photograph, true);
+    taken([200.; 3], Tone::Agx, false);
+    let again = taken(fire, Tone::Photograph, false);
+    assert!(alike(again, photograph), "{again:?} and {photograph:?}");
 
     let two = [square(4., [0.; 3], true), square(0.08, [0., 0., 0.1], true)];
     let Some(mut own) = Lit::new(&two, [0., 0., 1.], [0., 0., 3.], [0.; 3]) else {
@@ -5321,8 +5336,7 @@ fn a_photograph_shows_what_there_is_whatever_the_light() {
             environment: Environment::default(),
             ..own.view
         };
-        stage.whole(view);
-        let seen = stage.whole(View { cut: false, ..view }).colour;
+        let seen = stage.whole(view).colour;
         let around = |off: usize| {
             (0..32)
                 .map(|i| f32::from(seen[1280 * (344 + i) + 640 + off][1]))
