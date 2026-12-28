@@ -1178,7 +1178,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     trace.height=result.clearance;
     if(trace.firstDraw)preparation.firstDraw();
     return {...result,under,eyeY:y,split,snowy,receiver:surfaceState,rain:fall?.rain??0,snow:fall?.snow??0,cover:tracks.cover,foot:tracks.last,footprints:tracks.count,hydro:state.hydro,emerge:state.emerge,
-      swash,drag:state.drag,draining:runoff.active||(!wet&&!swash&&wake.active)||avatar.acting||avatar.settling||!!hiker?.body.active,
+      swash,drag:state.drag,draining:runoff.active||(!wet&&!swash&&wake.active)||avatar.acting||avatar.settling||!!hiker?.body.active,growing:forest.timber.growing,
       triangles:renderer.info.render.triangles,calls:renderer.info.render.calls};
 
     function orientEye(mirror){
@@ -1291,7 +1291,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
         avatar.mesh.visible,avatar.mesh.visible&&(wet||runoff.drying||avatar.acting||avatar.settling)?elapsed:0,
         hiker?.body.active?time:0,
         avatar.mesh.visible?heading:0,wetsuit];
-      const sameView=visiblePose && key.every((v,i)=>visiblePose[i]===v);
+      const sameView=visiblePose && !forest.timber.growing && key.every((v,i)=>visiblePose[i]===v);
       // A weather tick invalidates radiance, not terrain visibility. A
       // stationary lens must still receive a new cloud image, including
       // after a seek or a direction change.

@@ -218,7 +218,7 @@ export function createTimber(trees,{sun,air,foliar,bark,shadows,near,around}){
   const shape=(form,level)=>shapes[form*ranges.length+level]??=buildTree(trees[form],level);
   // The nearest is made of half a million triangles. In flight it is made
   // a little with each image, and the next one stands there until then.
-  let patient=false;
+  let patient=false,growing=false,before=0;
   const pending=new Map();
   function ready(form){
     if(!patient||shapes[form*ranges.length])return true;
@@ -226,7 +226,10 @@ export function createTimber(trees,{sun,air,foliar,bark,shadows,near,around}){
     return false;
   }
   function work(){
-    const until=performance.now()+3;
+    // Three milliseconds, and more where images are slow anyway.
+    const now=performance.now(),until=now+3+Math.min(40,.06*(now-before));
+    before=now;
+    growing=pending.size>0;
     for(const [form,job] of pending){
       let step;
       do step=job.next();while(!step.done&&performance.now()<until);
@@ -358,6 +361,8 @@ export function createTimber(trees,{sun,air,foliar,bark,shadows,near,around}){
       return put(batches[form*ranges.length+level]??=batch(form,level),id,data,i,opacity);
     },
     set patient(v){patient=v;},
+    // Another image is worth drawing, even if nothing moves.
+    get growing(){return growing;},
     finish(){publish(batches);work();group.visible=true;frame++;},
     // The leaves of the sprays within reach of `eye`, one by one.
     reach(id,data,i,eye,batches){
