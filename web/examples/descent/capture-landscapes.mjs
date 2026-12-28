@@ -17,6 +17,11 @@ if (!existsSync(join(web, 'build/planet.wasm'))) throw Error('Run bash wasm/buil
 const {inBrowser} = await import(pathToFileURL(join(web, 'examples/descent/harness.mjs')));
 // Use this script’s pose for both checkouts. Older versions do not know #plage.
 const {x,z,yaw,pitch,heading,detail}=sceneStart('#plage');
+function spruceCamera(name){
+  const hash='#'+name;
+  const {yaw,pitch,x,z}=sceneStart(hash);
+  return [name,hash,[1,yaw,pitch,0,x,z].join(':')];
+}
 const series = [
   [4, 122, [
     ['racines', '#racines', '1:0:-.51:0:4.16:5.86'],
@@ -24,7 +29,8 @@ const series = [
   ]],
   [-48, -140, [
     ['sapins', '#sol=-48,-140', '1:.4:-.03'],
-    ['epicea', '#epicea', '1:-.422:.554:0:-30.178:-31.604'],
+    spruceCamera('epicea'),
+    spruceCamera('ramure'),
   ]],
   [-63, -174, [['aiguilles', '#aiguilles', '1:-.677:.669:0:20.596:-40.108']]],
   [0, 0, [

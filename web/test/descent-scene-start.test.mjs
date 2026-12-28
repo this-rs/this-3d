@@ -25,8 +25,8 @@ test('ground cameras retain their local positions when the renderer supplies a s
   const view={spawn:{x:1.75,z:2.25}};
   for(const [hash,x,z,yaw,pitch] of [
     ['#feuilles',24.052,-25.533,.03,.673],['#nervures',-11.628,80.948,1.792,.402],
-    ['#aiguilles',20.596,-40.108,-.677,.669],['#epicea',-30.178,-31.604,-.422,.554],
-    ['#ramure',-30.178,-31.604,.04,.29],
+    ['#aiguilles',20.596,-40.108,-.677,.669],['#epicea',24.5,-80.6,2.48,.4],
+    ['#ramure',24.5,-80.6,2.11,.315],
     ['#racines',4.16,5.86,0,-.51],
     ['#flore',3.1,-4.9,0,-.68],['#foret',-121,83,0,-.14],['#ile',-264,-136,0,-.3],
     ['#horizon',0,-61,-.81,.104],['#sable',-10.4,-31.8,1.04,-.77],['#oiseaux',0,0,-.425,.615],
