@@ -4,7 +4,9 @@ use glam::Vec3;
 
 #[inline]
 pub fn hash(x: i32, y: i32, seed: u32) -> u32 {
-    let mut h = (x as u32).wrapping_mul(0x9E37_79B1) ^ (y as u32).wrapping_mul(0x85EB_CA77) ^ seed.wrapping_mul(0xC2B2_AE3D);
+    let mut h = (x as u32).wrapping_mul(0x9E37_79B1)
+        ^ (y as u32).wrapping_mul(0x85EB_CA77)
+        ^ seed.wrapping_mul(0xC2B2_AE3D);
     h ^= h >> 15;
     h = h.wrapping_mul(0x2C1B_3C6D);
     h ^= h >> 12;
@@ -27,9 +29,18 @@ fn faded(t: f32) -> f32 {
 pub fn value3(p: [f32; 3], seed: u32) -> f32 {
     let i = p.map(f32::floor);
     let f = [faded(p[0] - i[0]), faded(p[1] - i[1]), faded(p[2] - i[2])];
-    let c = |a: i32, b: i32, d: i32| unit(hash(i[0] as i32 + a, i[1] as i32 + b, seed ^ ((i[2] as i32 + d) as u32).wrapping_mul(0x27D4_EB2F)));
+    let c = |a: i32, b: i32, d: i32| {
+        unit(hash(
+            i[0] as i32 + a,
+            i[1] as i32 + b,
+            seed ^ ((i[2] as i32 + d) as u32).wrapping_mul(0x27D4_EB2F),
+        ))
+    };
     let plane = |d: i32| {
-        let (a, b) = (c(0, 0, d) + (c(1, 0, d) - c(0, 0, d)) * f[0], c(0, 1, d) + (c(1, 1, d) - c(0, 1, d)) * f[0]);
+        let (a, b) = (
+            c(0, 0, d) + (c(1, 0, d) - c(0, 0, d)) * f[0],
+            c(0, 1, d) + (c(1, 1, d) - c(0, 1, d)) * f[0],
+        );
         a + (b - a) * f[1]
     };
     plane(0) + (plane(1) - plane(0)) * f[2]
@@ -37,13 +48,21 @@ pub fn value3(p: [f32; 3], seed: u32) -> f32 {
 /// A soft noise from −1 to 1, for rust, grain and folds.
 pub fn blur(p: Vec3) -> f32 {
     let corner = |i: Vec3| {
-        let h = (i.x as i32).wrapping_mul(374_761_393) ^ (i.y as i32).wrapping_mul(668_265_263) ^ (i.z as i32).wrapping_mul(1_274_126_177);
+        let h = (i.x as i32).wrapping_mul(374_761_393)
+            ^ (i.y as i32).wrapping_mul(668_265_263)
+            ^ (i.z as i32).wrapping_mul(1_274_126_177);
         let h = (h ^ (h >> 13)).wrapping_mul(1_103_515_245);
         ((h ^ (h >> 16)) & 0xffff) as f32 / 32_767.5 - 1.0
     };
     let (b, f) = (p.floor(), p - p.floor());
     let f = f * f * (Vec3::splat(3.0) - 2.0 * f);
-    let x = |y: f32, z: f32| { let (a, c) = (corner(b + Vec3::new(0.0, y, z)), corner(b + Vec3::new(1.0, y, z))); a + (c - a) * f.x };
+    let x = |y: f32, z: f32| {
+        let (a, c) = (
+            corner(b + Vec3::new(0.0, y, z)),
+            corner(b + Vec3::new(1.0, y, z)),
+        );
+        a + (c - a) * f.x
+    };
     let y = |z: f32| x(0.0, z) + (x(1.0, z) - x(0.0, z)) * f.y;
     y(0.0) + (y(1.0) - y(0.0)) * f.z
 }
@@ -79,10 +98,16 @@ mod tests {
     #[test]
     fn draws_come_back_and_noises_keep_their_bounds() {
         let (mut a, mut b) = (Dice::new(7), Dice::new(7));
-        assert!((0..100).all(|_| { let x = a.draw(); x == b.draw() && (0.0..1.0).contains(&x) }));
+        assert!((0..100).all(|_| {
+            let x = a.draw();
+            x == b.draw() && (0.0..1.0).contains(&x)
+        }));
         for k in 0..200 {
             let t = k as f32 / 31.0;
-            assert!((0.0..=1.0).contains(&value3([t * 9.0, -t * 4.0, t], 2)) && blur(Vec3::new(t * 3.0, -t, t * 7.0)).abs() <= 1.0);
+            assert!(
+                (0.0..=1.0).contains(&value3([t * 9.0, -t * 4.0, t], 2))
+                    && blur(Vec3::new(t * 3.0, -t, t * 7.0)).abs() <= 1.0
+            );
         }
     }
 }

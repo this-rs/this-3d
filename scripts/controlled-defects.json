@@ -29486,8 +29486,8 @@
    "issue": 432,
    "why": "The steps that are seen are laid one too high: feet go through them.",
    "file": "crates/places/src/dress/halls.rs",
-   "find": "v.low + (k as f32 + 0.5) * h };",
-   "replace": "v.low + (k as f32 + 1.5) * h };",
+   "find": "v.low + (k as f32 + 0.5) * h",
+   "replace": "v.low + (k as f32 + 1.5) * h",
    "command": [
     "cargo",
     "test",

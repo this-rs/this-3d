@@ -14,7 +14,14 @@ use glam::Vec3;
 
 /// What a matter is a picture of. The engine has its own pictures: a photograph, or worked out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Surface { Rock, CutStone, Gravel, Sand, Snow, Wood }
+pub enum Surface {
+    Rock,
+    CutStone,
+    Gravel,
+    Sand,
+    Snow,
+    Wood,
+}
 
 /// How a matter behaves in the light.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -51,7 +58,18 @@ pub struct Matter {
 }
 impl Matter {
     pub const fn plain(a: [f32; 3], b: [f32; 3]) -> Self {
-        Matter { colours: [a, b], roughness: 0.9, metal: 0.0, varnish: 0.0, surface: None, second: None, tighter: 1.0, metres: 1.0, emission: 0.0, kind: Kind::Solid }
+        Matter {
+            colours: [a, b],
+            roughness: 0.9,
+            metal: 0.0,
+            varnish: 0.0,
+            surface: None,
+            second: None,
+            tighter: 1.0,
+            metres: 1.0,
+            emission: 0.0,
+            kind: Kind::Solid,
+        }
     }
     pub const fn of(mut self, surface: Surface, metres: f32) -> Self {
         self.surface = Some(surface);
@@ -61,11 +79,19 @@ impl Matter {
 }
 
 #[derive(Debug, Clone)]
-pub struct Part { pub mesh: Mesh, pub matter: Matter }
+pub struct Part {
+    pub mesh: Mesh,
+    pub matter: Matter,
+}
 
 /// Where a copy of a part stands: turned around y, then moved. `tone`: which colour it takes, between the two of its matter.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Spot { pub p: Vec3, pub turn: f32, pub scale: Vec3, pub tone: f32 }
+pub struct Spot {
+    pub p: Vec3,
+    pub turn: f32,
+    pub scale: Vec3,
+    pub tone: f32,
+}
 
 /// From where something is seen. Heights are counted from the floor under the eye ([`Levels`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -92,21 +118,43 @@ pub struct Stand {
 /// A lamp that shines all around, and the closed room where it burns, from one corner to the other: farther than its shadow is
 /// drawn, it lights nothing beyond.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Lamp { pub place: Vec3, pub colour: [f32; 3], pub reach: f32, pub room: Option<(Vec3, Vec3)> }
+pub struct Lamp {
+    pub place: Vec3,
+    pub colour: [f32; 3],
+    pub reach: f32,
+    pub room: Option<(Vec3, Vec3)>,
+}
 
 /// Daylight that falls through a hole: from where, toward where, and the cosine of its edge.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Beam { pub place: Vec3, pub toward: Vec3, pub colour: [f32; 3], pub reach: f32, pub edge: f32 }
+pub struct Beam {
+    pub place: Vec3,
+    pub toward: Vec3,
+    pub colour: [f32; 3],
+    pub reach: f32,
+    pub edge: f32,
+}
 
 /// A lake: the height of its water, and the squares of a metre that it covers (their smallest corner).
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Water { pub height: f32, pub squares: Vec<[f32; 2]> }
+pub struct Water {
+    pub height: f32,
+    pub squares: Vec<[f32; 2]>,
+}
 
 /// What would grow there, and which of its kin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Plant { Tuft, Fern, Flower }
+pub enum Plant {
+    Tuft,
+    Fern,
+    Flower,
+}
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Green { pub plant: Plant, pub kin: u32, pub spot: Spot }
+pub struct Green {
+    pub plant: Plant,
+    pub kin: u32,
+    pub spot: Spot,
+}
 
 /// All that is seen of a place.
 #[derive(Debug, Clone, Default)]
@@ -131,44 +179,110 @@ impl Dressing {
     }
     fn stand(&mut self, part: Part, spots: Vec<Spot>, shadow: bool, range: [f32; 2]) {
         self.parts.push(part);
-        self.stands.push(Stand { part: self.parts.len() - 1, spots, shadow, range, seen: self.seen.unwrap_or(Seen::Always) });
+        self.stands.push(Stand {
+            part: self.parts.len() - 1,
+            spots,
+            shadow,
+            range,
+            seen: self.seen.unwrap_or(Seen::Always),
+        });
     }
     /// A part laid once, where its vertices say.
-    fn once(&mut self, mesh: Mesh, matter: Matter, shadow: bool) { self.once_between(mesh, matter, shadow, [0.0, 400.0]); }
+    fn once(&mut self, mesh: Mesh, matter: Matter, shadow: bool) {
+        self.once_between(mesh, matter, shadow, [0.0, 400.0]);
+    }
     /// The same, between these distances from the eye to the edge of the ball that holds it.
-    fn once_between(&mut self, mut mesh: Mesh, matter: Matter, shadow: bool, [near, far]: [f32; 2]) {
-        if mesh.indices.is_empty() { return; }
-        let (low, high) = (0..mesh.count()).fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(b, h), i| (b.min(mesh.place(i)), h.max(mesh.place(i))));
+    fn once_between(
+        &mut self,
+        mut mesh: Mesh,
+        matter: Matter,
+        shadow: bool,
+        [near, far]: [f32; 2],
+    ) {
+        if mesh.indices.is_empty() {
+            return;
+        }
+        let (low, high) = (0..mesh.count())
+            .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(b, h), i| {
+                (b.min(mesh.place(i)), h.max(mesh.place(i)))
+            });
         let centre = (low + high) / 2.0;
-        for s in mesh.vertices.as_chunks_mut::<STRIDE>().0 { for k in 0..3 { s[k] -= centre[k]; } }
+        for s in mesh.vertices.as_chunks_mut::<STRIDE>().0 {
+            for k in 0..3 {
+                s[k] -= centre[k];
+            }
+        }
         let radius = (high - low).length() / 2.0;
-        self.stand(Part { mesh, matter }, vec![Spot { p: centre, turn: 0.0, scale: Vec3::ONE, tone: 0.5 }], shadow, [if near > 0.0 { near + radius } else { 0.0 }, far + radius]);
+        self.stand(
+            Part { mesh, matter },
+            vec![Spot {
+                p: centre,
+                turn: 0.0,
+                scale: Vec3::ONE,
+                tone: 0.5,
+            }],
+            shadow,
+            [if near > 0.0 { near + radius } else { 0.0 }, far + radius],
+        );
     }
     /// Parts repeated at these places, seen up to `far`.
     fn sow(&mut self, parts: Vec<Part>, spots: &[Spot], shadow: bool, far: f32) {
-        if spots.is_empty() { return; }
-        for part in parts { self.stand(part, spots.to_vec(), shadow, [0.0, far]); }
+        if spots.is_empty() {
+            return;
+        }
+        for part in parts {
+            self.stand(part, spots.to_vec(), shadow, [0.0, far]);
+        }
     }
     /// How many triangles are laid, all copies counted.
     pub fn triangles(&self) -> usize {
-        self.stands.iter().map(|s| self.parts[s.part].mesh.triangles() * s.spots.len()).sum()
+        self.stands
+            .iter()
+            .map(|s| self.parts[s.part].mesh.triangles() * s.spots.len())
+            .sum()
     }
 }
 
 /// The height of the floor of a place, every two metres: whether an eye is under the vault or above depends on it.
 #[derive(Debug, Clone, Default)]
-pub struct Levels { x0: f32, z0: f32, wide: usize, y: Vec<f32> }
+pub struct Levels {
+    x0: f32,
+    z0: f32,
+    wide: usize,
+    y: Vec<f32>,
+}
 impl Levels {
     const PITCH: f32 = 2.0;
     /// In this frame (the smallest x and z, then the largest), the floor that `y` tells.
     pub(crate) fn of(c: [f32; 4], y: impl Fn(f32, f32) -> f32) -> Self {
-        let (l, p) = (((c[2] - c[0]) / Self::PITCH) as usize + 1, ((c[3] - c[1]) / Self::PITCH) as usize + 1);
-        Levels { x0: c[0], z0: c[1], wide: l, y: (0..l * p).map(|k| y(c[0] + (k % l) as f32 * Self::PITCH, c[1] + (k / l) as f32 * Self::PITCH)).collect() }
+        let (l, p) = (
+            ((c[2] - c[0]) / Self::PITCH) as usize + 1,
+            ((c[3] - c[1]) / Self::PITCH) as usize + 1,
+        );
+        Levels {
+            x0: c[0],
+            z0: c[1],
+            wide: l,
+            y: (0..l * p)
+                .map(|k| {
+                    y(
+                        c[0] + (k % l) as f32 * Self::PITCH,
+                        c[1] + (k / l) as f32 * Self::PITCH,
+                    )
+                })
+                .collect(),
+        }
     }
     /// How far this point is out of its extent, and the height of the floor nearest to it.
     pub fn at(&self, x: f32, z: f32) -> (f32, f32) {
         let (u, v) = ((x - self.x0) / Self::PITCH, (z - self.z0) / Self::PITCH);
-        let (a, b) = (u.round().clamp(0.0, (self.wide - 1) as f32), v.round().clamp(0.0, (self.y.len() / self.wide - 1) as f32));
-        ((u - a).hypot(v - b), self.y[b as usize * self.wide + a as usize])
+        let (a, b) = (
+            u.round().clamp(0.0, (self.wide - 1) as f32),
+            v.round().clamp(0.0, (self.y.len() / self.wide - 1) as f32),
+        );
+        (
+            (u - a).hypot(v - b),
+            self.y[b as usize * self.wide + a as usize],
+        )
     }
 }

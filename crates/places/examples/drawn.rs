@@ -6,9 +6,12 @@
 //! ```
 //! The six numbers: where the eye is, and what it looks at. The last of the pictures has the light that went on from wall to wall.
 
-use glam::{camera::rh::{proj::directx::perspective_infinite_reverse, view::look_at_mat4}, Vec3};
+use glam::{
+    Vec3,
+    camera::rh::{proj::directx::perspective_infinite_reverse, view::look_at_mat4},
+};
 use serde_json::json;
-use this_3d_clusters::{cook, glb as read, Options};
+use this_3d_clusters::{Options, cook, glb as read};
 use this_3d_places::{cave::Cave, dress, glb, halls::Halls};
 
 /// How many lamps are lit, the nearest to the eye; how many frames are drawn; the picture.
@@ -18,12 +21,22 @@ const SIZE: (u32, u32) = (960, 540);
 
 fn main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [from, to, numbers @ ..] = args.as_slice() else { return Err("drawn place.json folder x y z x y z".into()) };
+    let [from, to, numbers @ ..] = args.as_slice() else {
+        return Err("drawn place.json folder x y z x y z".into());
+    };
     let n: Vec<f32> = numbers.iter().filter_map(|x| x.parse().ok()).collect();
-    let [ex, ey, ez, ax, ay, az] = n[..] else { return Err("drawn place.json folder x y z x y z".into()) };
+    let [ex, ey, ez, ax, ay, az] = n[..] else {
+        return Err("drawn place.json folder x y z x y z".into());
+    };
     let (eye, at) = (Vec3::new(ex, ey, ez), Vec3::new(ax, ay, az));
-    let document: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(from).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    let place = if document.get("rows").is_some() { dress::cave::dress(&[Cave::read(&document)?], &[]) } else { dress::halls::dress(&[Halls::read(&document)?], &[]) };
+    let document: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(from).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+    let place = if document.get("rows").is_some() {
+        dress::cave::dress(&[Cave::read(&document)?], &[])
+    } else {
+        dress::halls::dress(&[Halls::read(&document)?], &[])
+    };
 
     let surface = read::read(&glb::write(&place, glb::View::Inside))?;
     let cooked = cook(&surface.source(), Options::default()).map_err(|e| e.to_string())?;
@@ -35,7 +48,8 @@ fn main() -> Result<(), String> {
     lamps.sort_by(|a, b| a.0.total_cmp(&b.0));
     let (width, height) = SIZE;
     let (fov, near) = (60f32.to_radians(), 0.05);
-    let clip = perspective_infinite_reverse(fov, width as f32 / height as f32, near) * look_at_mat4(eye, at, Vec3::Y);
+    let clip = perspective_infinite_reverse(fov, width as f32 / height as f32, near)
+        * look_at_mat4(eye, at, Vec3::Y);
     let view = json!({"clip": clip.to_cols_array(), "eye": eye.to_array(), "focal": height as f32 / 2.0 / (fov / 2.0).tan(), "near": near, "bounced": true});
     let scene = json!({
         "files": ["place.clus"], "width": width, "height": height, "rooms": {"near": 8192},

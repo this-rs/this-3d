@@ -102,6 +102,7 @@ jobs:
           cargo run --release --locked --quiet -p this-3d-liquid --example liquid_cost
       - name: Halls and caves, their shape and what is seen of them
         run: |
+          cargo fmt -p this-3d-places -- --check
           cargo test --locked --release -p this-3d-places
           cargo clippy --locked -p this-3d-places --all-targets -- -D warnings
           cargo check --locked -p this-3d-places --target wasm32-unknown-unknown
