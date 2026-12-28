@@ -87,8 +87,14 @@ The topology, the mean head, its hundred ways of differing and fifty-five of its
   (`sloped`): arms held out draw it up, and the shapes of bodies are known arms out. The line of the shoulders is asked to go there, and all the skin around it follows as a thin
   plate would, by the least bending there is (`sheet`, conjugate gradients on the triangles themselves): no step, no ridge, wherever the line had to go.
 - **It is one skin.** Where the skin of the head ends, it lies on the body's within a quarter of a millimetre, looks the same way, and is of the same pigment, the same blood and the same grain.
-- **Its joints are where those of people are, and its arms lie against it.** The end of a collarbone goes down until it is as high as it is on people of that height; an arm lies against the ribs, a forearm
+- **Its joints are where those of people are, and its arms hang from them.** The end of a shoulder is as high as it is on people of that height. That is how a body is made and not a turn of its
+  collarbones (`Shape::low`): the body that was measured has them at the lowest they go, and turned further its armpits caved in. An arm hangs as far out as the muscles under it push it, a forearm
   as near to the hip as a hand lets it. The skin goes with its bones as it was measured to; over a collarbone, where it slides, it passes from one to the next little by little (`Frame::eased`).
+- **Its flesh answers to its joints** (`flesh`). Between two bones that turn, a skin that each carries for a part is their mean, and thinner than either: an armpit hollows, a knee loses its point, a wrist
+  is wrung like a cloth — by 8 to 40 mm for one point in a hundred of those that move. How far the skin of people is from that mean was measured on a model learnt from scans, over three thousand
+  poses, joint by joint; what is kept is two to thirteen shapes for each of nineteen joints, and how much of each there is for a turn: a polynomial of it, of the fourth degree. On the
+  poses that were kept apart to judge, the same point is then off by 0.3 to 7 mm. A knee answers only to its own hinge; and a joint that is turned further than people do has the flesh of one that
+  is bent as far as they do.
 - **Its blood and its sun are not even.** Knees, elbows, knuckles, hands and feet are redder than a belly; arms, the top of a chest and lower legs are darker than what cloth covers; a net of small vessels
   shows through a fair skin (`limbs::paint`). Near the neck all this fades: the skin goes on with that of the head.
 - **Its hands hang** as hands do: a palm to the thigh, fingers drawn in one more than the other, a thumb along the first of them. Fifty-three joints move it.
@@ -101,6 +107,16 @@ Shirts and trousers are cut in flat pieces to its measures, sewn on it, and fall
 twill are threads that go over three, or two, and under one. How far the cloth is drawn out — the length worn against the length cut — opens the loops and thins what covers.
 `living_cloth_light` lights the fibres, not a surface: each throws light back along a cone around it, and what goes in comes out dyed and spread (Sadeghi and others, 2013). Past the
 distance where a pixel is wider than a loop, their mean is drawn.
+
+### As it lives
+
+A file holds a body in one pose. What it does out of it is told in `extras.this.live`, on 14,900 points of its skin (`live`): what its flesh does as each joint turns, and the ways it can go —
+`heavier`, `lighter`, `stronger` — each solved as another body of the same person, with its own skeleton. Every other point, of its skin or of what it wears, says which three of those it goes with
+(`_LIVE`). An engine asks `Live::moved` once an image; its graphics card does the rest (`gpu::MOVE`). Nothing is made again, and nothing of it is a film: any pose, any mix of the ways, at any time.
+
+- What of a head no point of the body says — cheeks, the underside of a chin — is among its expressions, under the name of the way (`way heavier`).
+- The light that a limb takes from another is not in the file (`attire::Apart`): a hand hangs by a thigh in the one pose that is written, and its shade would stay there when it leaves. A trunk
+  is shaded by itself and the legs, an arm by itself, a leg by itself and the trunk; the rest is for the engine, image by image.
 
 ## In a scene of this-3d
 
@@ -148,18 +164,21 @@ draws a single dot of each set), and, under `extras.this.oeil`, the colour of th
 
 `gpu::SURFACE` and `gpu::LIGHT` are the functions that make it look alive — the plates and pores of a skin from very near, a cornea that bends the gaze before it meets the iris,
 papillae, enamel, how flesh, wet balls and hairs answer to a light — and `gpu::MOVE` the compute program that moves the skin and its hair. They belong to no engine: every name
-begins with `living_`, and they ask for one function, that reads a noise. With `default-features = false` the crate is those three texts and nothing else.
+begins with `living_`, and they ask for one function, that reads a noise. With `default-features = false` the crate is those three texts, the folds of a face
+(`folds`) and what makes a body live (`live`), and depends on nothing.
 `this-game` draws with them.
 
 ## What it does not do
 
 - Its clothes are not right on everyone: a little skin still comes through some collars, trousers swell at the hips and pinch at the knees, and shirts have few folds.
 - Cloth does not move by itself: it follows the joints. Its threads are lit, but no light goes through a cloth from behind.
-- Its skin is carried by its bones: an elbow or a shoulder that bends far loses some of its volume, and no muscle swells when it pulls.
+- What its flesh does was learnt on one ordinary body, with no muscle that pulls: a strong arm that bends does not swell more than another, and fat does not sway.
+- The ways of a body are straight lines from one to another: half of the way to `heavier` is halfway between two solved bodies, not a body solved there. Its colours, its pores and its veins do not
+  change on the way, and there is none yet for age.
+- A foot is the joint that is told worst: up to 6 mm off for one point in a hundred.
 - Its legs part about a hundredth lower than on people, and its navel is up to four hundredths too high on the heaviest.
 - The survey is of soldiers of 17 to 58: older, heavier or thinner people are what its lines say when they are carried on, not people who were measured. An arm that was measured
   bent and hard is taken for 7 % less when it hangs, by estimate.
-- The arm of a strong man that hangs against his chest meets it in a line that is not clean, seen from close.
 - Bodies have no hair below the neck, and are shown in underwear at the least.
 - A close file weighs 50 to 75 MB and takes about two minutes on two processor cores to make; one for a scene weighs 6 MB and takes about 45 seconds. Nothing yet makes one light
   enough for a crowd.

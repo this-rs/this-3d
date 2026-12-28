@@ -61,13 +61,13 @@ pub fn told(rest: &[Vec3], turns: &[(usize, Quat)]) -> Vec<Vec3> {
 }
 
 /// Which three points of a body each of these goes with, and how much with each (`live::link`): those of the triangle that is nearest to it, among what is borne by the same bones:
-/// where an arm lies against a chest, its sleeve goes with the arm.
+/// where an arm lies against a chest, its sleeve goes with the arm. What is further than `most` (metres) goes with none.
 pub fn links(
     on: &[Vec3],
     triangles: &[[u32; 3]],
     bears: &[Follows],
-    places: &[Vec3],
-    follows: &[Follows],
+    (places, follows): (&[Vec3], &[Follows]),
+    most: f32,
 ) -> Vec<[u16; 4]> {
     const CELL: f32 = 0.025;
     // (How far a bone that is not the same is worth.)
@@ -99,7 +99,7 @@ pub fn links(
         let (q, w) = (places[i], &follows[i]);
         let at = cell(q);
         let mut best = (f32::MAX, 0);
-        for far in 1..=3i32 {
+        for far in 1..=(most / CELL).ceil() as i32 {
             for x in -far..=far {
                 for y in -far..=far {
                     for z in -far..=far {
@@ -120,7 +120,7 @@ pub fn links(
                 break;
             }
         }
-        if best.0 == f32::MAX {
+        if best.0 == f32::MAX || on[best.1 as usize].distance(q) > most {
             return [NONE, 0, 0, 0];
         }
         let (_, t, k) = around[best.1 as usize]
@@ -328,6 +328,45 @@ pub fn learnt(turns: &[[f32; TERMS]], seen: &[Vec<Vec3>], held: f64) -> Vec<Vec<
 mod tests {
     use super::*;
     use crate::live::terms;
+
+    #[test]
+    fn a_sleeve_goes_with_the_arm_that_lies_against_a_chest() {
+        let on = |j: u8| Follows {
+            who: [j, 0, 0, 0],
+            much: [1.0, 0.0, 0.0, 0.0],
+        };
+        // Two skins a centimetre apart: a chest (joint 3), an arm (joint 9).
+        let sheet = |x: f32| {
+            [[0.0, 0.0], [0.03, 0.0], [0.0, 0.03], [0.03, 0.03]].map(|[y, z]| Vec3::new(x, y, z))
+        };
+        let places: Vec<Vec3> = sheet(0.0).into_iter().chain(sheet(0.01)).collect();
+        let bears: Vec<Follows> = (0..8).map(|i| on(if i < 4 { 3 } else { 9 })).collect();
+        let triangles = [[0, 1, 2], [1, 3, 2], [4, 5, 6], [5, 7, 6]];
+        // A thread between the two, nearer to the chest.
+        let q = Vec3::new(0.004, 0.012, 0.010);
+        let l = links(
+            &places,
+            &triangles,
+            &bears,
+            (&[q, q, Vec3::splat(5.0)], &[on(9), on(3), on(3)]),
+            0.05,
+        );
+        assert!(
+            l[0][..3].iter().all(|i| *i >= 4) && l[1][..3].iter().all(|i| *i < 4),
+            "{l:?}"
+        );
+        assert_eq!(l[2][0], NONE);
+        // It is where its shares say it is, but for how far it is off the skin.
+        let moved: Vec<[f32; 6]> = places
+            .iter()
+            .map(|p| [p.x, p.y, p.z, 0.0, 0.0, 0.0])
+            .collect();
+        let at = crate::live::linked(l[0], &moved);
+        assert!(
+            (at[0] - 0.01).abs() < 1e-6 && (at[1] - q.y).abs() < 2e-4 && (at[2] - q.z).abs() < 2e-4,
+            "{at:?}"
+        );
+    }
 
     #[test]
     fn a_few_shapes_tell_again_what_was_seen() {

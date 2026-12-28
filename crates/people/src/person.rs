@@ -72,6 +72,8 @@ pub struct Person {
     pub joints: [Vec3; 3],
     /// Its body, dressed; none: a head and its shoulders.
     pub body: Option<crate::attire::Dressed>,
+    /// For each way its body can go (`live::Live::ways`), where each point of the two skins of its head goes.
+    pub became: Vec<[Vec<Vec3>; 2]>,
 }
 
 /// How fine a person is made: the side of the picture of its face (a power of two), how many times its surface is rounded, the part of its hair that is kept, and whether its lips,
@@ -240,6 +242,16 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
     });
     let mut p = s.sums.apply(&base);
     let neutral = neutral(s);
+    // (A heavy body has a full face.)
+    let full: Vec<Vec3> = normals(&p, &s.quads)
+        .iter()
+        .zip(&neutral)
+        .map(|(n, q)| *n * relief::fullness(*q))
+        .collect();
+    for (q, d) in p.iter_mut().zip(&full) {
+        *q += *d * g.build.weight.clamp(-1.4, 3.0);
+    }
+    let unborne = p.clone();
     let bearer = finish.body.then(|| {
         let mut b = vec![false; p.len()];
         for q in &s.quads {
@@ -255,8 +267,9 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
             .fold(f32::MIN, f32::max);
         let posed = body::Posed::new(g, top);
         posed.bears(&neutral, &mut p);
-        posed
+        (posed, top)
     });
+    let borne = p.clone();
     let ring = Ring::of(&s.quads, p.len());
     let raised = relief::carve(g, s, &ring, &neutral, &mut p);
     // The skin rests on the balls: never inside, wherever a lid goes.
@@ -600,9 +613,11 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
     };
     let dyes = hair::dye(g.hair.brown, g.hair.red);
     let mut dice = Dice(g.seed ^ 0x1A5);
+    let points = std::cell::RefCell::new(Vec::new());
     let skin =
         |part: Part, side: usize, dice: &mut Dice| -> ((Mesh, Maps, Vec<Strand>), Vec<Long>) {
             let (mut mesh, who, _) = mesh(&[part]);
+            points.borrow_mut().push(who.clone());
             mesh.follows = who
                 .iter()
                 .map(|a| neck::follows(neutral[*a as usize]))
@@ -885,7 +900,10 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
         neck::JOINTS[k]
             + near.iter().sum::<Vec3>() / near.len().max(1) as f32 * Vec3::new(0.0, 1.0, 1.0)
     });
-    let mut dressed = bearer.map(|posed| {
+    // What it can become: the same person again on another body, and where that takes each point of it; for the head, that is told on its own points.
+    let points = points.into_inner();
+    let mut became: Vec<[Vec<Vec3>; 2]> = Vec::new();
+    let mut dressed = bearer.map(|(posed, top)| {
         let skin: Vec<[u32; 3]> = triangles(
             &s.quads
                 .iter()
@@ -896,13 +914,34 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
         .map(|t| t.map(|v| v[0] as u32))
         .collect();
         let stand = Stand::new(posed, &p, &neutral, &skin, joints);
-        dress(
+        let mut d = dress(
             g,
             wears,
             &stand,
             (&p, &skin),
             [finish.side.min(4096), (finish.side / 2).clamp(512, 2048)],
-        )
+        );
+        for (name, build) in body::ways(&g.build) {
+            let more = build.weight.clamp(-1.4, 3.0) - g.build.weight.clamp(-1.4, 3.0);
+            let g = Genes { build, ..g.clone() };
+            let posed = body::Posed::new(&g, top);
+            let mut q: Vec<Vec3> = unborne
+                .iter()
+                .zip(&full)
+                .map(|(q, d)| *q + *d * more)
+                .collect();
+            posed.bears(&neutral, &mut q);
+            // (A skin that is brought onto one neck, then onto another, does not go smoothly from the one to the other under a chin: flesh does.)
+            let by: Vec<Vec3> = q.iter().zip(&borne).map(|(a, b)| *a - *b).collect();
+            let by = ring.smooth(&by, 60);
+            let q: Vec<Vec3> = p.iter().zip(&by).map(|(a, b)| *a + *b).collect();
+            let to = Stand::new(posed, &q, &neutral, &skin, joints);
+            d.live.ways.push(stand.towards(&to, name, (&p, &skin, &by)));
+            became.push(std::array::from_fn(|k| {
+                points[k].iter().map(|i| by[*i as usize]).collect()
+            }));
+        }
+        d
     });
     // What is under the skin of the neck shows through it, and its end goes under the body.
     if let Some(d) = &dressed {
@@ -1060,6 +1099,7 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
         eyes: [(centres[0], left), (centres[1], right)],
         joints,
         body: dressed,
+        became,
     }
 }
 

@@ -73,6 +73,18 @@ pub fn on_picture(s: &Surface) -> Vec<Option<Vec2>> {
 const CANAL: Vec3 = Vec3::new(-0.0649, 0.0048, 0.0109);
 const ROOT: Vec3 = Vec3::new(-0.0712, 0.008, 0.0165);
 
+/// How much fuller a face is there (metres) for each deviation its body is heavier than the ordinary: `n`, on the neutral head. Fat goes to the hollow of a cheek, along a jaw and
+/// under a chin; brows, nose, lips and skull keep none.
+pub fn fullness(n: Vec3) -> f32 {
+    let at = |c: [f32; 3], wide: [f32; 3]| {
+        let d = (Vec3::new(n.x.abs(), n.y, n.z) - Vec3::from(c)) / Vec3::from(wide);
+        (-d.length_squared()).exp()
+    };
+    0.0026 * at([0.046, -0.012, 0.082], [0.020, 0.023, 0.032])
+        + 0.0026 * at([0.053, -0.046, 0.058], [0.021, 0.021, 0.028])
+        + 0.0048 * at([0.0, -0.088, 0.054], [0.046, 0.022, 0.036])
+}
+
 /// Gives a skin its fine relief back. `p`: its points; `neutral`: the same on the neutral head. Says how much the folds of the ears raised each point (metres): what is finer
 /// than the points themselves is for the picture of the slopes.
 pub fn carve(g: &Genes, s: &Surface, ring: &Ring, neutral: &[Vec3], p: &mut [Vec3]) -> Vec<f32> {

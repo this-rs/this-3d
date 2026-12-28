@@ -4,8 +4,8 @@
 use crate::atlas::Covered;
 use crate::flesh;
 use crate::frame::{self, Bone, Follows, Frame, HEAD, JOINTS, NECK, joint};
-use crate::genes::{Genes, lisse};
-use crate::live::{Bend, Live, TERMS};
+use crate::genes::{Build, Genes, lisse};
+use crate::live::{Bend, Live, TERMS, Way};
 use crate::neck;
 use crate::rays::Tree;
 use crate::sheet;
@@ -386,6 +386,33 @@ fn stance(rest: &[Vec3], [out, fore]: [f32; 2]) -> Vec<(usize, Quat)> {
         v.push((of("thumb3"), Quat::from_axis_angle(hinge, 0.22)));
     }
     v
+}
+
+/// What a body can become, and be seen to become: what each way is called, and what it is then like.
+pub fn ways(b: &Build) -> Vec<(&'static str, Build)> {
+    vec![
+        (
+            "heavier",
+            Build {
+                weight: (b.weight + 1.8).min(3.0),
+                ..*b
+            },
+        ),
+        (
+            "lighter",
+            Build {
+                weight: (b.weight - 1.3).max(-2.2),
+                ..*b
+            },
+        ),
+        (
+            "stronger",
+            Build {
+                muscle: (b.muscle + 2.4).min(4.4),
+                ..*b
+            },
+        ),
+    ]
 }
 
 /// A body that stands and bears nothing yet: a neck and shoulders, for a head to be put on.
@@ -878,6 +905,40 @@ impl Stand {
             triangles: self.triangles.clone(),
             bends,
             ways: Vec::new(),
+        }
+    }
+    /// The way from this body to that one, of the same person: where each of its points and of its joints goes. (`skin`: the head it bears, its triangles, and where each of its points
+    /// goes. A point of a neck that is on that skin goes with the place of it where it is: on another body it would be on another place, and seem to run along the skin.)
+    pub fn towards(
+        &self,
+        to: &Self,
+        name: &str,
+        (skin, triangles, by): (&[Vec3], &[[u32; 3]], &[Vec3]),
+    ) -> Way {
+        let near = around_neck(skin, triangles);
+        let moves = crate::rays::each(self.places.len(), |i| {
+            let own = to.places[i] - self.places[i];
+            let w = lisse(0.2, 0.7, self.neck[i]);
+            if w <= 0.0 {
+                return own;
+            }
+            nearest(skin, &near, self.places[i]).map_or(own, |at| own.lerp(mixed(by, &at), w))
+        });
+        Way {
+            name: name.to_owned(),
+            moves: moves
+                .iter()
+                .enumerate()
+                .map(|(i, d)| (i as u32, d.to_array()))
+                .filter(|(_, d)| Vec3::from(*d).length() > flesh::LEAST)
+                .collect(),
+            joints: self
+                .joints
+                .iter()
+                .zip(&to.joints)
+                .map(|(a, b)| (*b - *a).to_array())
+                .collect(),
+            lift: self.ground - to.ground,
         }
     }
     /// How big it is against the ordinary one.

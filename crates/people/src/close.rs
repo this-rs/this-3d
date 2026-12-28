@@ -39,9 +39,10 @@ impl Piece {
             Self::Top => {
                 let under = q.y - 1.198;
                 // (Two straps over the shoulders, as wide everywhere; under them, it widens to the sides.)
-                let arm = 0.112 + 0.10 * lisse(1.345, 1.262, q.y) - x;
+                // (On the shoulder, further out than where a body becomes its head.)
+                let arm = 0.121 + 0.091 * lisse(1.345, 1.262, q.y) - x;
                 let deep = if q.z > -0.02 { 1.322 } else { 1.352 };
-                let neck = (x - 0.064 * lisse(deep - 0.01, 1.405, q.y)).max(deep - q.y);
+                let neck = (x - 0.081 * lisse(deep - 0.01, 1.425, q.y)).max(deep - q.y);
                 under.min(arm).min(neck)
             }
         }

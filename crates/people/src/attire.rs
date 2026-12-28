@@ -213,6 +213,8 @@ pub struct Dressed {
     /// What its flesh does when it moves, on a few points of it; and what each of those follows.
     pub live: Live,
     pub bears: Vec<Follows>,
+    /// Which of those points each point of its skin goes with (`live::link`).
+    pub links: Vec<[u16; 4]>,
 }
 
 /// Which points of `p` something hides whichever way one looks at them: rays along the normal and aslant all meet it.
@@ -306,7 +308,7 @@ fn triangles(p: &[Vec3], t: &[[u32; 3]]) -> Vec<[Vec3; 3]> {
 }
 
 /// The normals of these points, those that are the same place of the skin (`key`) counted as one: a picture is cut there, not the skin.
-fn welded(p: &[Vec3], key: &[Vec3], indices: &[u32]) -> Vec<Vec3> {
+pub(crate) fn welded(p: &[Vec3], key: &[Vec3], indices: &[u32]) -> Vec<Vec3> {
     let one = close::weld(key);
     let mut n = vec![Vec3::ZERO; p.len()];
     for t in indices.chunks_exact(3) {
@@ -549,8 +551,8 @@ pub fn dress(
             &s.places,
             &s.triangles,
             &s.follows,
-            &middle,
-            &vec![Follows::default(); t.len()],
+            (&middle, &vec![Follows::default(); t.len()]),
+            0.10,
         );
         near.iter()
             .zip(t)
@@ -709,6 +711,8 @@ pub fn dress(
             }
         });
     }
+    // (Told on the ordinary body, arms out, before its feet have toes: there a chest is not beside an arm, nor a toe nearer to the sole than to the top of a foot.)
+    let links = crate::flesh::links(s.mean, &s.triangles, &s.follows, (&mean, &follows), 0.05);
     let one = close::weld(&mean);
     let mut around: Vec<Vec<u32>> = vec![Vec::new(); mean.len()];
     for t in mesh.indices.chunks_exact(3) {
@@ -840,6 +844,7 @@ pub fn dress(
         lift: -ground,
         live: s.live(),
         bears: s.follows.clone(),
+        links,
     }
 }
 
@@ -918,5 +923,39 @@ fn shod(h: &Shoes, wears: &Attire, all: &Apart, reach: f32) -> Worn {
         follows: h.follows.clone(),
         maps: None,
         weave: Weave::Leather,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hand_leaves_no_shade_on_the_thigh_it_hung_by() {
+        let on = |n: &str| Follows {
+            who: [joint(n) as u8, 0, 0, 0],
+            much: [1.0, 0.0, 0.0, 0.0],
+        };
+        // A wall two centimetres before a point, of a hand or of a belly.
+        let wall = |z: f32| {
+            let (a, b) = (Vec3::new(-1.0, -1.0, z), Vec3::new(1.0, -1.0, z));
+            [a, b, Vec3::new(0.0, 2.0, z)]
+        };
+        let sees = |limb: &str, n: &str| {
+            let of = Apart::most(Apart::of(&on(limb)));
+            Apart::new([(of, wall(0.02))].into_iter()).sky(
+                &on(n),
+                Vec3::ZERO,
+                Vec3::Z,
+                64,
+                0.16,
+                0.0,
+            )
+        };
+        assert!(sees("l_wrist", "l_upleg") > 0.99 && sees("l_uparm", "spine2") > 0.99);
+        assert!(sees("l_upleg", "r_upleg") > 0.99 && sees("spine3", "r_uparm") > 0.99);
+        // What stays by it does hide the sky.
+        assert!(sees("l_index2", "l_wrist") < 0.2 && sees("spine1", "l_upleg") < 0.2);
+        assert!(sees("l_upleg", "spine0") < 0.2 && sees("l_clavicle", "spine3") < 0.2);
     }
 }

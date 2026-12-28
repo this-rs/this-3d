@@ -156,7 +156,11 @@ pub struct Way {
     pub name: String,
     pub moves: Shape,
     pub joints: Vec<[f32; 3]>,
+    /// How much higher the whole of it then stands (metres): its soles stay on the ground.
+    pub lift: f32,
 }
+/// What the expression of a face is called that goes with a way: what of it the points of the body do not say.
+pub const WAY: &str = "way ";
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Live {
@@ -239,6 +243,14 @@ impl Live {
             .fold([0.0; 3], |a, b| std::array::from_fn(|k| a[k] + b[k]))
     }
 
+    /// How much higher it then stands.
+    pub fn lift(&self, ways: &[f32]) -> f32 {
+        ways.iter()
+            .zip(&self.ways)
+            .map(|(w, way)| w * way.lift)
+            .sum()
+    }
+
     pub fn write(&self) -> Vec<u8> {
         let mut o = MAGIC.to_vec();
         let int = |o: &mut Vec<u8>, n: usize| o.extend((n as u32).to_le_bytes());
@@ -266,6 +278,7 @@ impl Live {
             for x in w.joints.iter().flatten() {
                 o.extend(x.to_le_bytes());
             }
+            o.extend(w.lift.to_le_bytes());
             shape_to(&w.moves, &mut o);
         }
         o
@@ -301,9 +314,11 @@ impl Live {
                 .chunks_exact(12)
                 .map(|b| std::array::from_fn(|k| float(&b[4 * k..])))
                 .collect();
+            let lift = float(r.take(4)?);
             live.ways.push(Way {
                 name,
                 joints,
+                lift,
                 moves: r.shape()?,
             });
         }
@@ -497,6 +512,7 @@ mod tests {
                 name: "heavier".into(),
                 moves: vec![(2, [0.0, 0.05, 0.0])],
                 joints: vec![[0.0; 3], [0.0, 0.01, 0.0]],
+                lift: 0.02,
             }],
         }
     }

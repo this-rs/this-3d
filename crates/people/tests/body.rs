@@ -195,3 +195,226 @@ fn a_shirt_is_not_torn_by_the_arms_that_come_down_in_it() {
         .fold(0.0, f32::max);
     assert!(long < 0.034, "a side of {long} m");
 }
+
+/// What a file holds: its text, and its numbers.
+struct File {
+    text: serde_json::Value,
+    bytes: Vec<u8>,
+}
+impl File {
+    fn of(p: &Person) -> Self {
+        let f = this_3d_people::glb::write(p, &[]).unwrap();
+        let n = u32::from_le_bytes(f[12..16].try_into().unwrap()) as usize;
+        Self {
+            text: serde_json::from_slice(&f[20..20 + n]).unwrap(),
+            bytes: f[28 + n..].to_vec(),
+        }
+    }
+    fn view(&self, i: &serde_json::Value) -> &[u8] {
+        let v = &self.text["bufferViews"][i.as_u64().unwrap() as usize];
+        let (at, n) = (
+            v["byteOffset"].as_u64().unwrap_or(0),
+            v["byteLength"].as_u64().unwrap(),
+        );
+        &self.bytes[at as usize..(at + n) as usize]
+    }
+    fn reads(&self, i: &serde_json::Value) -> &serde_json::Value {
+        &self.text["accessors"][i.as_u64().unwrap() as usize]
+    }
+    fn places(&self, i: &serde_json::Value) -> Vec<[f32; 3]> {
+        let f = |b: &[u8]| f32::from_le_bytes(b.try_into().unwrap());
+        self.view(&self.reads(i)["bufferView"])
+            .chunks_exact(12)
+            .map(|b| [f(&b[..4]), f(&b[4..8]), f(&b[8..])])
+            .collect()
+    }
+    fn links(&self, i: &serde_json::Value) -> Vec<[u16; 4]> {
+        self.view(&self.reads(i)["bufferView"])
+            .chunks_exact(8)
+            .map(|b| std::array::from_fn(|k| u16::from_le_bytes([b[2 * k], b[2 * k + 1]])))
+            .collect()
+    }
+    /// What an expression adds to each point, in metres.
+    fn adds(&self, i: &serde_json::Value, many: usize) -> Vec<[f32; 3]> {
+        let mut out = vec![[0.0; 3]; many];
+        let s = &self.reads(i)["sparse"];
+        if s.is_null() {
+            return out;
+        }
+        let two = s["indices"]["componentType"] == 5123;
+        let at: Vec<usize> = if two {
+            self.view(&s["indices"]["bufferView"])
+                .chunks_exact(2)
+                .map(|b| usize::from(u16::from_le_bytes([b[0], b[1]])))
+                .collect()
+        } else {
+            self.view(&s["indices"]["bufferView"])
+                .chunks_exact(4)
+                .map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize)
+                .collect()
+        };
+        for (i, b) in at
+            .into_iter()
+            .zip(self.view(&s["values"]["bufferView"]).chunks_exact(6))
+        {
+            out[i] = std::array::from_fn(|k| {
+                f32::from(i16::from_le_bytes([b[2 * k], b[2 * k + 1]])) / 32767.0
+            });
+        }
+        out
+    }
+}
+fn far(a: [f32; 3], b: [f32; 3]) -> f32 {
+    (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f32>().sqrt()
+}
+
+#[test]
+fn a_body_that_changes_stays_one_skin_on_its_feet() {
+    use this_3d_people::live::{Live, NONE, WAY, linked};
+    let (_, p) = made(
+        r#"{ "seed": 74, "sex": "man", "age": 31, "build": { "weight": -0.6, "muscle": 0.4 }, "wears": { "top": "none", "bottom": "briefs", "shoes": "none" } }"#,
+    );
+    let f = File::of(&p);
+    let live = Live::read(f.view(&f.text["extras"]["this"]["live"])).unwrap();
+    assert_eq!(
+        live.ways
+            .iter()
+            .map(|w| w.name.as_str())
+            .collect::<Vec<_>>(),
+        ["heavier", "lighter", "stronger"]
+    );
+    let meshes = f.text["meshes"].as_array().unwrap();
+    let names: Vec<&str> = meshes[0]["extras"]["targetNames"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n.as_str().unwrap())
+        .collect();
+    let nodes = f.text["nodes"].as_array().unwrap();
+    let body = nodes.iter().find(|n| n["name"] == "body").unwrap();
+    let body = &meshes[body["mesh"].as_u64().unwrap() as usize];
+    let heads = &meshes[0]["primitives"].as_array().unwrap()[..2];
+    let worn = body["primitives"].as_array().unwrap();
+    // Each point goes with three points of the body that are around it.
+    for v in heads.iter().chain(worn) {
+        let (places, links) = (
+            f.places(&v["attributes"]["POSITION"]),
+            f.links(&v["attributes"]["_LIVE"]),
+        );
+        assert_eq!(places.len(), links.len());
+        let mut off: Vec<f32> = places
+            .iter()
+            .zip(&links)
+            .filter(|(_, l)| l[0] != NONE)
+            .map(|(q, l)| {
+                let on: Vec<[f32; 6]> = live
+                    .places
+                    .iter()
+                    .map(|q| [q[0], q[1], q[2], 0.0, 0.0, 0.0])
+                    .collect();
+                let o = if l[..3].iter().all(|i| usize::from(*i) < on.len()) {
+                    linked(*l, &on)
+                } else {
+                    [9.0; 6]
+                };
+                far(*q, [o[0], o[1], o[2]])
+            })
+            .take(4000)
+            .collect();
+        off.sort_by(f32::total_cmp);
+        if let Some(most) = off.get(off.len() * 9 / 10) {
+            assert!(*most < 0.03, "a point {most} m from those it goes with");
+        }
+    }
+    for (k, way) in live.ways.iter().enumerate() {
+        let one: Vec<f32> = (0..live.ways.len())
+            .map(|j| f32::from(u8::from(j == k)))
+            .collect();
+        let by = live.moved(&[], &one);
+        // Its soles stay on the ground, and its belly says which way it went.
+        let low = |more: bool| {
+            live.places
+                .iter()
+                .zip(&by)
+                .map(|(q, d)| q[1] + if more { d[1] + way.lift } else { 0.0 })
+                .fold(f32::MAX, f32::min)
+        };
+        assert!(
+            (low(true) - low(false)).abs() < 0.003,
+            "{}: {} m over the ground",
+            way.name,
+            low(true) - low(false)
+        );
+        let navel = 0.6 * live.places.iter().map(|q| q[1]).fold(0.0, f32::max) / 0.87;
+        let deep = |more: f32| {
+            let z = live
+                .places
+                .iter()
+                .zip(&by)
+                .filter(|(q, _)| (q[1] - navel).abs() < 0.03 && q[0].abs() < 0.05)
+                .map(|(q, d)| q[2] + d[2] * more);
+            let (a, b) = z.fold((f32::MAX, f32::MIN), |(a, b), z| (a.min(z), b.max(z)));
+            b - a
+        };
+        let more = deep(1.0) - deep(0.0);
+        match way.name.as_str() {
+            "heavier" => assert!((0.02..0.12).contains(&more), "a belly {more} m deeper"),
+            "lighter" => assert!((-0.06..-0.005).contains(&more), "a belly {more} m deeper"),
+            _ => assert!(more.abs() < 0.03, "a belly {more} m deeper"),
+        }
+        // Where the skin of the head ends on the body's, the two go together.
+        let skin = &worn[0]["attributes"];
+        let (on, links) = (f.places(&skin["POSITION"]), f.links(&skin["_LIVE"]));
+        let name = format!("{WAY}{}", way.name);
+        let target = names.iter().position(|n| *n == name).unwrap();
+        let (mut many, mut worst) = (0, 0.0f32);
+        for v in heads {
+            let (places, l) = (
+                f.places(&v["attributes"]["POSITION"]),
+                f.links(&v["attributes"]["_LIVE"]),
+            );
+            let adds = f.adds(&v["targets"][target]["POSITION"], places.len());
+            // (What the points of the body say of the head is nearly all there is to say: else they do not go with its skin.)
+            let more = (0..places.len())
+                .filter(|i| l[*i][0] != NONE)
+                .map(|i| far(adds[i], [0.0; 3]))
+                .fold(0.0, f32::max);
+            assert!(
+                more < 0.010,
+                "{}: {more} m that the body does not say",
+                way.name
+            );
+            let up = p.body.as_ref().unwrap().lift;
+            for i in 0..places.len() {
+                let q = places[i];
+                let w = this_3d_people::body::seam(glam::Vec3::new(q[0], q[1] - up, q[2]));
+                if !(0.70..0.84).contains(&w) || i % 3 != 0 {
+                    continue;
+                }
+                let (near, d) = (0..on.len())
+                    .map(|j| (j, far(on[j], q)))
+                    .min_by(|a, b| a.1.total_cmp(&b.1))
+                    .unwrap();
+                if d > 0.004 {
+                    continue;
+                }
+                let (a, b) = (linked(l[i], &by), linked(links[near], &by));
+                many += 1;
+                worst = worst.max(far(
+                    std::array::from_fn(|k| a[k] + adds[i][k]),
+                    [b[0], b[1], b[2]],
+                ));
+            }
+        }
+        assert!(
+            many > 6,
+            "{}: {many} points where the two skins meet",
+            way.name
+        );
+        assert!(
+            worst < 0.0035,
+            "{}: the two skins part by {worst} m",
+            way.name
+        );
+    }
+}

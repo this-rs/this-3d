@@ -3,6 +3,7 @@
 
 use crate::frame::{self, Follows};
 use crate::hair::Strand;
+use crate::live::{WAY, linked};
 use crate::locks::{Long, NODES};
 use crate::neck;
 use crate::person::{Mesh, Moved, Person};
@@ -122,22 +123,59 @@ impl File {
         }
         p
     }
-    /// Which points of its body each of its own goes with (`live`), for an engine that knows it.
-    fn lives(
-        &mut self,
-        p: &mut Value,
-        b: &crate::attire::Dressed,
-        places: &[Vec3],
-        follows: &[Follows],
-    ) {
+    /// The two skins of a head with, among their expressions, where each way their body can go takes them: what the points of the body that they go with do not already say.
+    fn becoming(p: &Person, skins: [&Mesh; 2], links: &[Vec<[u16; 4]>; 2]) -> [Mesh; 2] {
+        let mut out = skins.map(Clone::clone);
+        let Some(b) = &p.body else { return out };
+        // (Seen as one surface: they meet along a line that no light should show.)
+        let places: Vec<Vec3> = skins
+            .iter()
+            .flat_map(|m| m.places.iter().copied())
+            .collect();
+        let first = skins[0].places.len() as u32;
+        let mut indices = skins[0].indices.clone();
+        indices.extend(skins[1].indices.iter().map(|i| i + first));
+        let was = crate::attire::welded(&places, &places, &indices);
+        for (k, by) in p.became.iter().enumerate() {
+            let one: Vec<f32> = (0..p.became.len())
+                .map(|j| f32::from(u8::from(j == k)))
+                .collect();
+            let body = b.live.moved(&[], &one);
+            let now: Vec<Vec3> = places
+                .iter()
+                .zip(by.iter().flatten())
+                .map(|(q, d)| *q + *d)
+                .collect();
+            let is = crate::attire::welded(&now, &places, &indices);
+            let mut at = 0;
+            for (m, links) in out.iter_mut().zip(links) {
+                let mut s = Moved::default();
+                for (i, l) in links.iter().enumerate() {
+                    let [x, y, z, a, b, c] = linked(*l, &body);
+                    let (d, n) = (
+                        now[at] - places[at] - Vec3::new(x, y, z),
+                        is[at] - was[at] - Vec3::new(a, b, c),
+                    );
+                    at += 1;
+                    if d.length() > 6e-5 || n.length() > 0.01 {
+                        s.at.push(i as u32);
+                        s.places.push(d);
+                        s.normals.push(n);
+                    }
+                }
+                m.shapes.push(s);
+            }
+        }
+        out
+    }
+    /// Which points of its body each of its own goes with (`live::link`).
+    fn links(b: &crate::attire::Dressed, what: (&[Vec3], &[Follows]), most: f32) -> Vec<[u16; 4]> {
         let on: Vec<Vec3> = b.live.places.iter().map(|q| Vec3::from(*q)).collect();
-        let l = crate::flesh::links(&on, &b.live.triangles, &b.bears, places, follows);
-        p["attributes"]["_LIVE"] = json!(self.read(
-            l.iter().flatten().flat_map(|x| x.to_le_bytes()).collect(),
-            5123,
-            l.len(),
-            "VEC4"
-        ));
+        crate::flesh::links(&on, &b.live.triangles, &b.bears, what, most)
+    }
+    fn lives(&mut self, p: &mut Value, l: &[[u16; 4]]) {
+        let bytes = l.iter().flatten().flat_map(|x| x.to_le_bytes()).collect();
+        p["attributes"]["_LIVE"] = json!(self.read(bytes, 5123, l.len(), "VEC4"));
     }
     /// The same, with the eight expressions of a scene, told for every vertex, in reals.
     fn grouped(&mut self, m: &Mesh, names: &[String], material: usize, to: [u8; 3]) -> Value {
@@ -419,8 +457,33 @@ pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8
     } else {
         [0, 1, 2]
     };
-    let skins = [(&p.skins[0].0, 0), (&p.skins[1].0, 1), (&p.mouth, 2)];
-    let mut primitives: Vec<Value> = skins
+    // (The skin of a head goes on over a neck and the top of a chest: it moves there as they do.)
+    let own = [&p.skins[0].0, &p.skins[1].0];
+    let links = p.body.as_ref().filter(|_| !stage).map(|b| {
+        own.map(|m| {
+            let follows: Vec<Follows> = m
+                .follows
+                .iter()
+                .map(|[chest, neck, head]| {
+                    Follows::of(vec![(to[2], *head), (to[1], *neck), (to[0], *chest)])
+                })
+                .collect();
+            // (No further up than a jaw: a cheek does not go with a shoulder.)
+            File::links(b, (&m.places, &follows), 0.03)
+        })
+    });
+    let grown = links.as_ref().map(|l| {
+        let mut mouth = p.mouth.clone();
+        mouth
+            .shapes
+            .extend(p.became.iter().map(|_| Moved::default()));
+        let [face, scalp] = File::becoming(p, own, l);
+        [face, scalp, mouth]
+    });
+    let skins = grown
+        .as_ref()
+        .map_or([own[0], own[1], &p.mouth], |g| [&g[0], &g[1], &g[2]]);
+    let mut primitives: Vec<Value> = [(skins[0], 0), (skins[1], 1), (skins[2], 2)]
         .map(|(m, material)| {
             if stage {
                 f.grouped(m, &p.names, material, to)
@@ -429,18 +492,8 @@ pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8
             }
         })
         .into();
-    // (The skin of a head goes on over a neck and the top of a chest: it moves there as they do.)
-    if let Some(b) = p.body.as_ref().filter(|_| !stage) {
-        for (v, (m, _)) in primitives.iter_mut().zip(skins).take(2) {
-            let follows: Vec<Follows> = m
-                .follows
-                .iter()
-                .map(|[chest, neck, head]| {
-                    Follows::of(vec![(to[2], *head), (to[1], *neck), (to[0], *chest)])
-                })
-                .collect();
-            f.lives(v, b, &m.places, &follows);
-        }
+    for (v, l) in primitives.iter_mut().zip(links.iter().flatten()) {
+        f.lives(v, l);
     }
     // (Lashes go with the lids: they are among the skins, and have their expressions.)
     if let Some((_, lashes)) = &low {
@@ -492,10 +545,16 @@ pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8
         .flat_map(|j| glam::Mat4::from_translation(-j.2).to_cols_array())
         .collect();
     let unbound = f.read(numbers(unbound.into_iter()), 5126, bones.len(), "MAT4");
+    // (After its expressions, the ways its body can go: no play goes any of them.)
+    let ways: Vec<String> = links
+        .iter()
+        .flat_map(|_| p.body.iter().flat_map(|b| &b.live.ways))
+        .map(|w| format!("{WAY}{}", w.name))
+        .collect();
     let names: Vec<&str> = if stage {
         crate::stage::GROUPS.iter().map(|g| g.name).collect()
     } else {
-        p.names.iter().map(String::as_str).collect()
+        p.names.iter().chain(&ways).map(String::as_str).collect()
     };
     let mut meshes = vec![
         json!({"primitives": primitives, "weights": vec![0.0; names.len()], "extras": {"targetNames": names}}),
@@ -532,7 +591,8 @@ pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8
         {
             let mut v = f.worn(m, follows, 5 + k);
             if !stage {
-                f.lives(&mut v, b, &m.places, follows);
+                let own = (k > 0).then(|| File::links(b, (&m.places, follows), 0.10));
+                f.lives(&mut v, own.as_deref().unwrap_or(&b.links));
             }
             primitives.push(v);
         }
@@ -573,7 +633,12 @@ pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8
         let w = if stage {
             numbers(crate::stage::parts(&play.weights, &p.names).into_iter())
         } else {
-            numbers(play.weights.iter().flatten().copied())
+            let none = vec![0.0; ways.len()];
+            numbers(
+                play.weights
+                    .iter()
+                    .flat_map(|w| w.iter().chain(&none).copied()),
+            )
         };
         let w = f.read(w, 5126, play.times.len() * names.len(), "SCALAR");
         let q = f.read(
