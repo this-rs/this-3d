@@ -1,0 +1,17 @@
+[package]
+name = "this-3d-skin-trial"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+png = "0.18.1"
+spade = "2.15.1"
+
+[profile.release]
+debug = false
+
+[profile.test]
+opt-level = 3
