@@ -100,6 +100,11 @@ export interface View extends Seen, Lights {
    */
   bounced?: boolean;
   /**
+   * Whether smooth surfaces (roughness below 0.25) show what is around them, in sight or not, where light goes on (default false). A surface
+   * that a picture lies on has none yet, and what moves shows in them some frames late.
+   */
+  reflections?: boolean;
+  /**
    * Whether nothing is left to chance or to later frames (default false): every pixel looks for the shadow of each lamp, and says which pages of
    * pictures it looks at. For whoever takes a picture of it.
    */

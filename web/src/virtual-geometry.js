@@ -215,7 +215,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
     {binding: 1, visibility: everywhere, buffer: {type: 'read-only-storage'}},
     {binding: 2, visibility: everywhere, buffer: {type: 'read-only-storage'}}]});
   const kinds = {read: {buffer: {type: 'read-only-storage'}}, write: {buffer: {type: 'storage'}}, uniform: {buffer: {type: 'uniform'}},
-    depth: {texture: {sampleType: 'depth'}}, numbers: {texture: {sampleType: 'uint'}}, light: {texture: {sampleType: 'float'}}, layers: {texture: {sampleType: 'float', viewDimension: '2d-array'}}, sampler: {sampler: {}}, nearest: {sampler: {type: 'non-filtering'}}, laid: {storageTexture: {access: 'write-only', format: 'r32uint'}}, told: {storageTexture: {access: 'write-only', format: 'rgba32uint'}}};
+    depth: {texture: {sampleType: 'depth'}}, numbers: {texture: {sampleType: 'uint'}}, light: {texture: {sampleType: 'float'}}, layers: {texture: {sampleType: 'float', viewDimension: '2d-array'}}, sampler: {sampler: {}}, nearest: {sampler: {type: 'non-filtering'}}, laid: {storageTexture: {access: 'write-only', format: 'r32uint'}}, told: {storageTexture: {access: 'write-only', format: 'rgba32uint'}}, pairs: {storageTexture: {access: 'write-only', format: 'rg32uint'}}, shines: {storageTexture: {access: 'write-only', format: 'rgba16float'}}};
   const formatOf = name => name === 'screen' ? format : frame.textures[name].format, samplers = {smooth: device.createSampler({magFilter: 'linear', minFilter: 'linear'}), nearest: device.createSampler(),
     // Between two levels too.
     levels: device.createSampler({magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear'})};
@@ -311,8 +311,10 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
     while (blocks.many[0] * blocks.many[1] > frame.blocks.most) blocks = {side: 2 * blocks.side, many: size.map(side => Math.ceil(side / (2 * blocks.side)))};
     release();
     const usage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC;
-    textures = Object.fromEntries(Object.entries(frame.textures).map(([label, {format, outer: whole, twice, tiles: small, if: only}]) => {
-      const made = () => device.createTexture({label, size: only === 'fewer' && !fewer() ? [1, 1] : whole ? outer : small ? tiles : size, format, usage: small ? usage | GPUTextureUsage.STORAGE_BINDING : usage});
+    textures = Object.fromEntries(Object.entries(frame.textures).map(([label, {format, outer: whole, twice, tiles: small, halves, if: only}]) => {
+      // Of what there is nothing of, one pixel.
+      const lacking = only === 'fewer' && !fewer() || only === 'near' && !held.near;
+      const made = () => device.createTexture({label, size: lacking ? [1, 1] : whole ? outer : small ? tiles : halves ? size.map(side => Math.ceil(side / 2)) : size, format, usage: small || halves ? usage | GPUTextureUsage.STORAGE_BINDING : usage});
       return [label, twice ? [made(), made()] : [made()]];
     }));
     let boxes = 0;
@@ -484,7 +486,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
     whole.set(size, 36);
     floats[38] = view.near;
     whole[39] = things;
-    whole[40] = (view.fast !== false && !fresh ? 1 : 0) | (view.fine !== false ? 2 : 0) | (anew ? 8 : 0) | (view.shadow === false ? 16 : 0) | (still ? 0 : 32) | (view.cut !== true && !fresh ? 64 : 0) | (view.bounced === true ? 128 : 0) | (view.whole === true ? 256 : 0);
+    whole[40] = (view.fast !== false && !fresh ? 1 : 0) | (view.fine !== false ? 2 : 0) | (anew ? 8 : 0) | (view.shadow === false ? 16 : 0) | (still ? 0 : 32) | (view.cut !== true && !fresh ? 64 : 0) | (view.bounced === true ? 128 : 0) | (view.whole === true ? 256 : 0) | (view.bounced === true && view.reflections === true ? 512 : 0);
     whole[41] = view.show ?? 0;
     whole.set(outer, 42);
     floats.set(view.sun, 44);
@@ -530,7 +532,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
     // The shadow of each lamp is looked for at each pixel where no frame came before that knew of what this one shows: later ones look for one of
     // them.
     const byEach = (whole[40] & 368) !== 96;
-    const when = {lamps: lamps > 0, every: byEach, some: !byEach, each: lamps > 0 && byEach, one: lamps > 0 && !byEach, restless, all: !fewer(), fewer: fewer(), bounced: view.bounced === true, near: told?.begins === true, unfold: told !== null, dressed: gallery !== null, tried: lamps > 0 && view.steady === true, sorted: held.sorts > 0 && !(whole[41] > 0)};
+    const when = {lamps: lamps > 0, every: byEach, some: !byEach, each: lamps > 0 && byEach, one: lamps > 0 && !byEach, restless, all: !fewer(), fewer: fewer(), bounced: view.bounced === true, mirrored: view.bounced === true && view.reflections === true, near: told?.begins === true, unfold: told !== null, dressed: gallery !== null, tried: lamps > 0 && view.steady === true, sorted: held.sorts > 0 && !(whole[41] > 0)};
     // Of a program that was also made without what this frame has nothing of, that one.
     const has = {LAMPS: lamps > 0, EACH: byEach, SHOWS: whole[41] > 0};
     const without = list => list.find(({without}) => !without.some(what => has[what]))?.pipeline, pipelineOf = name => without(programs[name].fewer) ?? programs[name].pipeline;
@@ -555,7 +557,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
           else if (step.groups) compute.dispatchWorkgroups(...step.groups);
           else if (step.times === 'lumps') compute.dispatchWorkgroups(Math.ceil(held.near / parts), 1, told.all ? parts : 1);
           else if (step.times === 'tiles') compute.dispatchWorkgroups(...tiles.map((many, k) => Math.ceil(many / (step.by[k] ?? step.by))), step.deep ?? 1);
-          else if (step.times === 'pixels') compute.dispatchWorkgroups(Math.ceil(size[0] / step.by), Math.ceil(size[1] / step.by));
+          else if (step.times === 'pixels') compute.dispatchWorkgroups(...size.map((many, k) => Math.ceil(many / (step.by[k] ?? step.by))));
           else if (step.times === 'blocks') compute.dispatchWorkgroups(...blocks.many);
           else if (step.times === 'lamps') compute.dispatchWorkgroups(Math.ceil(lamps * step.each / step.by));
           else compute.dispatchWorkgroups(Math.ceil(things / step.by), step.high === 'lamps' ? lamps : step.high ?? 1);
