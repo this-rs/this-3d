@@ -1,7 +1,7 @@
 // Living skins, made anew at each image: what its expressions add to a face, then its bones; and the hairs that grow on it, each following its triangle. A face has a hundred
 // thousand points and its hair a million and a half: this is work for the graphics card. Two entry points, `skin` and `hairs`, that share their first bindings.
 
-// (`each`: how many points a hair has; `lives`: whether the skin goes with the flesh of a body.)
+// (`lives`: whether the skin goes with the flesh of a body.)
 struct Counts { points: u32, shapes: u32, each: u32, lives: u32 }
 @group(0) @binding(0) var<uniform> counts: Counts;
 // Twelve numbers for a point: its place, its normal, its colour, its place on the picture (for a hair: the way it goes, folded in an octahedron).
@@ -61,35 +61,25 @@ fn three(i: u32) -> vec3f { return vec3f(source[i], source[i + 1u], source[i + 2
 }
 
 // ——— Hairs ———
+// A hair does not bend: it goes with its triangle, all of a piece. So nothing of its points is written: only how each hair has moved, three rows of four numbers (a turn, then a
+// place), that a vertex stage applies to the points of the file. A million of them are ten megabytes an image less than the two hundred they were.
 
 @group(0) @binding(4) var<storage, read> before: array<f32>;
 @group(0) @binding(5) var<storage, read> after: array<f32>;
 
-fn unfolded(u: vec2f) -> vec3f {
-  let v = vec3f(u, 1.0 - abs(u.x) - abs(u.y));
-  if (v.z >= 0.0) { return normalize(v); }
-  return normalize(vec3f((vec2f(1.0) - abs(v.yx)) * select(vec2f(-1.0), vec2f(1.0), v.xy >= vec2f(0.0)), v.z));
-}
-fn folded(d: vec3f) -> vec2f {
-  let v = d / (abs(d.x) + abs(d.y) + abs(d.z));
-  if (v.z >= 0.0) { return v.xy; }
-  return (vec2f(1.0) - abs(v.yx)) * select(vec2f(-1.0), vec2f(1.0), v.xy >= vec2f(0.0));
-}
 fn frame(a: vec3f, b: vec3f, c: vec3f) -> mat3x3f { let t = normalize(b - a); let n = normalize(cross(b - a, c - a)); return mat3x3f(t, n, cross(t, n)); }
 fn was(i: u32) -> vec3f { let k = i * WIDE; return vec3f(before[k], before[k + 1u], before[k + 2u]); }
 fn now(i: u32) -> vec3f { let k = i * WIDE; return vec3f(after[k], after[k + 1u], after[k + 2u]); }
 
+// (`points`: how many hairs; `each`: the first number to write.)
 @compute @workgroup_size(64) fn hairs(@builtin(global_invocation_id) id: vec3u) {
   let i = id.x;
-  if (i * counts.each >= counts.points) { return; }
+  if (i >= counts.points) { return; }
   let t = links[i];
   let a0 = was(t.x); let b0 = was(t.y); let c0 = was(t.z); let a1 = now(t.x); let b1 = now(t.y); let c1 = now(t.z);
-  let turn = frame(a1, b1, c1) * transpose(frame(a0, b0, c0)); let m0 = (a0 + b0 + c0) / 3.0; let m1 = (a1 + b1 + c1) / 3.0;
-  for (var k = 0u; k < counts.each; k++) {
-    let s = (i * counts.each + k) * WIDE;
-    let q = m1 + turn * (three(s) - m0); let n = turn * three(s + 3u); let d = folded(turn * unfolded(vec2f(source[s + 10u], source[s + 11u])));
-    made[s] = q.x; made[s + 1u] = q.y; made[s + 2u] = q.z; made[s + 3u] = n.x; made[s + 4u] = n.y; made[s + 5u] = n.z;
-    for (var j = 6u; j < 10u; j++) { made[s + j] = source[s + j]; }
-    made[s + 10u] = d.x; made[s + 11u] = d.y;
+  let turn = frame(a1, b1, c1) * transpose(frame(a0, b0, c0)); let to = (a1 + b1 + c1) / 3.0 - turn * ((a0 + b0 + c0) / 3.0);
+  let s = counts.each + i * 12u;
+  for (var k = 0u; k < 3u; k++) {
+    made[s + 4u * k] = turn[0][k]; made[s + 4u * k + 1u] = turn[1][k]; made[s + 4u * k + 2u] = turn[2][k]; made[s + 4u * k + 3u] = to[k];
   }
 }

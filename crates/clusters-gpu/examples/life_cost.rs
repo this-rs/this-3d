@@ -145,16 +145,21 @@ fn main() {
         label: None,
         source: wgpu::ShaderSource::Wgsl(this_3d_people::gpu::MOVE.into()),
     });
-    let programs = [("skin", 8u32), ("hairs", 6)].map(|(entry, many)| {
-        let entries: Vec<_> = (0..many)
+    let programs = [
+        ("skin", &[0u32, 1, 2, 3, 4, 5, 6, 7][..]),
+        ("hairs", &[0, 2, 3, 4, 5]),
+    ]
+    .map(|(entry, bindings)| {
+        let entries: Vec<_> = bindings
+            .iter()
             .map(|binding| wgpu::BindGroupLayoutEntry {
-                binding,
+                binding: *binding,
                 visibility: wgpu::ShaderStages::COMPUTE,
                 ty: wgpu::BindingType::Buffer {
-                    ty: match binding {
+                    ty: match *binding {
                         0 => wgpu::BufferBindingType::Uniform,
                         _ => wgpu::BufferBindingType::Storage {
-                            read_only: binding != 2,
+                            read_only: *binding != 2,
                         },
                     },
                     has_dynamic_offset: false,
@@ -195,12 +200,11 @@ fn main() {
     let kept = wgpu::BufferUsages::STORAGE;
     let raw = |v: &[u32]| -> Vec<u8> { v.iter().flat_map(|x| x.to_le_bytes()).collect() };
     let reals = |v: &[f32]| -> Vec<u8> { v.iter().flat_map(|x| x.to_le_bytes()).collect() };
-    let bound = |k: usize, list: &[&wgpu::Buffer]| {
+    let bound = |k: usize, list: &[(u32, &wgpu::Buffer)]| {
         let entries: Vec<_> = list
             .iter()
-            .enumerate()
             .map(|(i, b)| wgpu::BindGroupEntry {
-                binding: i as u32,
+                binding: *i,
                 resource: b.as_entire_binding(),
             })
             .collect();
@@ -212,7 +216,7 @@ fn main() {
     };
     let palette = buffer(&vec![0; joints * 48], kept);
 
-    let (mut parts, mut skins, mut points) = (Vec::new(), 0u64, 0u64);
+    let (mut parts, mut skins, mut points, mut strands) = (Vec::new(), 0u64, 0u64, 0u64);
     let nodes = file.text["nodes"].as_array().expect("nodes");
     for node in nodes.iter().filter(|n| n.get("skin").is_some()) {
         let primitives =
@@ -229,7 +233,6 @@ fn main() {
                 let on = if on.is_null() { &of["triangles"] } else { on };
                 let nodes = of["noeuds"].as_u64().map_or(1, |n| n as usize);
                 let each = if nodes > 1 { 2 * nodes } else { 8 };
-                let roots = file.floats(&a["POSITION"]);
                 let Some((source, made, indices)) = of["sur"]
                     .as_u64()
                     .and_then(|k| skin_of[k as usize].as_ref())
@@ -255,38 +258,22 @@ fn main() {
                     })
                     .collect();
                 let many = triangles.len() * each;
-                let own: Vec<f32> = (0..many)
-                    .flat_map(|i| {
-                        let k = i / each * nodes + if nodes > 1 { i % each / 2 } else { 0 };
-                        [
-                            roots[3 * k],
-                            roots[3 * k + 1],
-                            roots[3 * k + 2],
-                            0.,
-                            0.,
-                            1.,
-                            0.1,
-                            0.1,
-                            0.1,
-                            1e-4,
-                            0.3,
-                            0.2,
-                        ]
-                    })
-                    .collect();
                 let counts = buffer(
-                    &raw(&[many as u32, 0, each as u32, 0]),
+                    &raw(&[triangles.len() as u32, 0, 0, 0]),
                     wgpu::BufferUsages::UNIFORM,
                 );
-                let own = buffer(&reals(&own), kept);
-                let to = buffer(&vec![0; many * 48], kept);
+                let to = buffer(&vec![0; triangles.len() * 48], kept);
                 let links = buffer(&raw(&links), kept);
                 points += many as u64;
+                strands += triangles.len() as u64;
                 parts.push(Part {
                     points: many as u32,
                     groups: (triangles.len() as u32).div_ceil(64),
                     hair: true,
-                    bind: bound(1, &[&counts, &own, &to, &links, source, made]),
+                    bind: bound(
+                        1,
+                        &[(0, &counts), (2, &to), (3, &links), (4, source), (5, made)],
+                    ),
                     shares: None,
                 });
                 continue;
@@ -381,7 +368,14 @@ fn main() {
             let bind = bound(
                 0,
                 &[
-                    &counts, &source, &made, &links, &palette, &firsts, &entries, &shares,
+                    (0, &counts),
+                    (1, &source),
+                    (2, &made),
+                    (3, &links),
+                    (4, &palette),
+                    (5, &firsts),
+                    (6, &entries),
+                    (7, &shares),
                 ],
             );
             points += many as u64;
@@ -424,7 +418,7 @@ fn main() {
         }
     }
     println!(
-        "{} parts: {skins} points of skin and of what is worn, {} of hair; {} points that carry the flesh, {} joints, {} ways",
+        "{} parts: {skins} points of skin and of what is worn; {strands} hairs, that are {} points; {} points that carry the flesh, {} joints, {} ways",
         parts.len(),
         points - skins,
         live.places.len(),
@@ -452,119 +446,126 @@ fn main() {
             to(wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST),
         )
     });
-    let (mut told, mut sent, mut drawn, mut whole) =
-        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    for k in 0..images + 20 {
-        let t = k as f32 / 60.;
-        let began = Instant::now();
-        // Every joint turns, and it goes two ways at once.
-        let turns: Vec<[f32; 4]> = (0..joints)
-            .map(|j| {
-                let a = 0.35 * (t * 3. + j as f32).sin();
-                let (s, c) = (a * 0.5).sin_cos();
-                [s * 0.8, s * 0.36, s * 0.48, c]
-            })
-            .collect();
-        let ways: Vec<f32> = (0..live.ways.len())
-            .map(|w| 0.5 + 0.5 * (t * 0.7 + w as f32).sin())
-            .collect();
-        let gone = live.moved(&turns, &ways);
-        let flesh: Vec<u8> = gone
-            .iter()
-            .flatten()
-            .flat_map(|x| x.to_le_bytes())
-            .collect();
-        told.push(began.elapsed().as_secs_f64() * 1e3);
-        let rows: Vec<f32> = turns
-            .iter()
-            .flat_map(|[x, y, z, w]| {
-                [
-                    1. - 2. * (y * y + z * z),
-                    2. * (x * y - w * z),
-                    2. * (x * z + w * y),
-                    0.,
-                    2. * (x * y + w * z),
-                    1. - 2. * (x * x + z * z),
-                    2. * (y * z - w * x),
-                    0.,
-                    2. * (x * z - w * y),
-                    2. * (y * z + w * x),
-                    1. - 2. * (x * x + y * y),
-                    0.,
-                ]
-            })
-            .collect();
-        queue.write_buffer(&palette, 0, &reals(&rows));
-        for (b, shapes, lives) in parts.iter().filter_map(|p| p.shares.as_ref()) {
-            // (Someone who speaks uses a dozen of their expressions at a time.)
-            let now: Vec<f32> = (0..*shapes)
-                .map(|s| {
-                    if s % 5 == 0 {
-                        0.5 + 0.5 * (t * 9. + s as f32).sin()
-                    } else {
-                        0.
-                    }
+    println!("milliseconds an image, over {images}: half of them, 95 in a hundred, the longest");
+    for (what, name) in [
+        (0, "nothing asked of the graphics processor"),
+        (1, "its skin and what it wears"),
+        (2, "its hair too"),
+    ] {
+        let (mut told, mut sent, mut drawn, mut whole) =
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        for k in 0..images + 20 {
+            let t = k as f32 / 60.;
+            let began = Instant::now();
+            // Every joint turns, and it goes two ways at once.
+            let turns: Vec<[f32; 4]> = (0..joints)
+                .map(|j| {
+                    let a = 0.35 * (t * 3. + j as f32).sin();
+                    let (s, c) = (a * 0.5).sin_cos();
+                    [s * 0.8, s * 0.36, s * 0.48, c]
                 })
                 .collect();
-            queue.write_buffer(b, 0, &reals(&now));
-            if *lives {
-                queue.write_buffer(b, 4 * *shapes as u64, &flesh);
-            }
-        }
-        sent.push(began.elapsed().as_secs_f64() * 1e3);
-        let mut encoder = device.create_command_encoder(&Default::default());
-        {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: None,
-                timestamp_writes: clock.as_ref().map(|(set, ..)| {
-                    wgpu::ComputePassTimestampWrites {
-                        query_set: set,
-                        beginning_of_pass_write_index: Some(0),
-                        end_of_pass_write_index: Some(1),
-                    }
-                }),
-            });
-            for hair in [false, true] {
-                pass.set_pipeline(&programs[usize::from(hair)].1);
-                for p in parts.iter().filter(|p| p.hair == hair && p.points > 0) {
-                    pass.set_bind_group(0, &p.bind, &[]);
-                    pass.dispatch_workgroups(p.groups, 1, 1);
+            let ways: Vec<f32> = (0..live.ways.len())
+                .map(|w| 0.5 + 0.5 * (t * 0.7 + w as f32).sin())
+                .collect();
+            let gone = live.moved(&turns, &ways);
+            let flesh: Vec<u8> = gone
+                .iter()
+                .flatten()
+                .flat_map(|x| x.to_le_bytes())
+                .collect();
+            told.push(began.elapsed().as_secs_f64() * 1e3);
+            let rows: Vec<f32> = turns
+                .iter()
+                .flat_map(|[x, y, z, w]| {
+                    [
+                        1. - 2. * (y * y + z * z),
+                        2. * (x * y - w * z),
+                        2. * (x * z + w * y),
+                        0.,
+                        2. * (x * y + w * z),
+                        1. - 2. * (x * x + z * z),
+                        2. * (y * z - w * x),
+                        0.,
+                        2. * (x * z - w * y),
+                        2. * (y * z + w * x),
+                        1. - 2. * (x * x + y * y),
+                        0.,
+                    ]
+                })
+                .collect();
+            queue.write_buffer(&palette, 0, &reals(&rows));
+            for (b, shapes, lives) in parts.iter().filter_map(|p| p.shares.as_ref()) {
+                // (Someone who speaks uses a dozen of their expressions at a time.)
+                let now: Vec<f32> = (0..*shapes)
+                    .map(|s| {
+                        if s % 5 == 0 {
+                            0.5 + 0.5 * (t * 9. + s as f32).sin()
+                        } else {
+                            0.
+                        }
+                    })
+                    .collect();
+                queue.write_buffer(b, 0, &reals(&now));
+                if *lives {
+                    queue.write_buffer(b, 4 * *shapes as u64, &flesh);
                 }
             }
-        }
-        if let Some((set, all, read)) = &clock {
-            encoder.resolve_query_set(set, 0..2, all, 0);
-            encoder.copy_buffer_to_buffer(all, 0, read, 0, 16);
-        }
-        queue.submit([encoder.finish()]);
-        settled();
-        whole.push(began.elapsed().as_secs_f64() * 1e3);
-        if let Some((_, _, read)) = &clock {
-            read.slice(..)
-                .map_async(wgpu::MapMode::Read, |r| r.expect("the clock"));
-            settled();
+            sent.push(began.elapsed().as_secs_f64() * 1e3);
+            let mut encoder = device.create_command_encoder(&Default::default());
             {
-                let v = read.slice(..).get_mapped_range().expect("the clock");
-                let at = |i: usize| u64::from_le_bytes(v[i..i + 8].try_into().unwrap());
-                drawn.push(
-                    at(8).saturating_sub(at(0)) as f64
-                        * f64::from(queue.get_timestamp_period())
-                        * 1e-6,
-                );
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: None,
+                    timestamp_writes: clock.as_ref().map(|(set, ..)| {
+                        wgpu::ComputePassTimestampWrites {
+                            query_set: set,
+                            beginning_of_pass_write_index: Some(0),
+                            end_of_pass_write_index: Some(1),
+                        }
+                    }),
+                });
+                for hair in [false, true].into_iter().take(what) {
+                    pass.set_pipeline(&programs[usize::from(hair)].1);
+                    for p in parts.iter().filter(|p| p.hair == hair && p.points > 0) {
+                        pass.set_bind_group(0, &p.bind, &[]);
+                        pass.dispatch_workgroups(p.groups, 1, 1);
+                    }
+                }
             }
-            read.unmap();
+            if let Some((set, all, read)) = &clock {
+                encoder.resolve_query_set(set, 0..2, all, 0);
+                encoder.copy_buffer_to_buffer(all, 0, read, 0, 16);
+            }
+            queue.submit([encoder.finish()]);
+            settled();
+            whole.push(began.elapsed().as_secs_f64() * 1e3);
+            if let Some((_, _, read)) = &clock {
+                read.slice(..)
+                    .map_async(wgpu::MapMode::Read, |r| r.expect("the clock"));
+                settled();
+                {
+                    let v = read.slice(..).get_mapped_range().expect("the clock");
+                    let at = |i: usize| u64::from_le_bytes(v[i..i + 8].try_into().unwrap());
+                    drawn.push(
+                        at(8).saturating_sub(at(0)) as f64
+                            * f64::from(queue.get_timestamp_period())
+                            * 1e-6,
+                    );
+                }
+                read.unmap();
+            }
         }
-    }
-    println!("milliseconds an image, over {images}: half of them, 95 in a hundred, the longest");
-    for (name, v) in [
-        ("the flesh told, on the processor", told),
-        ("and sent", sent),
-        ("the graphics processor, by its own clock", drawn),
-        ("all of it, from the first to the last", whole),
-    ] {
-        if v.len() > 20 {
-            let [a, b, c] = ordered(v[20..].to_vec());
-            println!("  {name:<42} {a:>7.2} {b:>7.2} {c:>7.2}");
+        println!("{name}");
+        for (name, v) in [
+            ("the flesh told, on the processor", told),
+            ("and sent", sent),
+            ("the graphics processor, by its own clock", drawn),
+            ("all of it, from the first to the last", whole),
+        ] {
+            if v.len() > 20 {
+                let [a, b, c] = ordered(v[20..].to_vec());
+                println!("  {name:<42} {a:>7.2} {b:>7.2} {c:>7.2}");
+            }
         }
     }
     println!("sixty images a second leave 16.67 for all");
