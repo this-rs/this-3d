@@ -62,7 +62,13 @@ test('aerial coverage continues past the local stand without adding obstacles or
   equal(baked.packed.length,16*probes);
   equal(baked.obstacles.length,3*probes);
   ok(probes>1000);
-  const forest=createForest(height,sun,origin.seed,origin,baked,undefined,grown);
+  // The slope is asked for again where a crown may reach it, and no further.
+  // (One tree of the slopes stands at 1050 m.)
+  const near=(x,z)=>{
+    ok(Math.hypot(x,z)<=393+22||Math.abs(x-1050)<22);
+    return 72;
+  };
+  const forest=createForest(near,sun,origin.seed,origin,baked,undefined,grown);
   t.after(()=>forest.dispose());
   equal(forest.aerial,baked.aerial);
   const side=Math.sqrt(forest.aerial.length/2);

@@ -42,7 +42,7 @@ const fragmentShader=/* glsl */`
   varying vec3 pigment;
   varying float species,sunAccess;
   void main(){
-    vec4 leaf=texture(foliar,vec3(st,3.-2.*species));
+    vec4 leaf=texture(foliar,vec3(st,1.-species));
     float cover=growth*visible*smoothstep(.05,.81,leaf.a);
     vec3 c=leafLight(leaf,st,pigment,light,sunAccess,1.,cover);
     if(cover<.075)discard;

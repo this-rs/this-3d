@@ -4,13 +4,15 @@ import {PerspectiveCamera,Vector3} from 'three';
 import {bakeForest,barkRelief,createForest,crowns} from '../examples/descent/forest.js';
 import {tall} from '../examples/descent/ecology.js';
 import {buildTree,each,treeForm} from '../examples/descent/timber.js';
+import {createClearance} from '../examples/descent/clearance.js';
+import {places,sprayBytes} from '../examples/descent/tree-mesh.js';
 import {createSunMap} from '../examples/descent/sun-map.js';
 import {elevation} from '../examples/descent/site.js';
 import {grown,impostors,standing,trees} from './support/grown-stand.mjs';
 
 const sun=new Vector3(.748,.36,-.567).normalize();
 const at=(tree,k)=>{
-  const v=new DataView(tree.spray.buffer,tree.spray.byteOffset+24*k,24);
+  const v=new DataView(tree.spray.buffer,tree.spray.byteOffset+sprayBytes*k,sprayBytes);
   return [v.getUint16(0,true)/65535-.5,v.getUint16(2,true)/65535-1/32,v.getUint16(4,true)/65535-.5].map(x=>x*tree.size);
 };
 
@@ -18,7 +20,7 @@ test('eighteen trees, six of each family from a sapling to a tall tree, inside t
   equal(trees.length,3*each);
   for(const [form,tree] of trees.entries()){
     equal(tree.family,Math.floor(form/each));
-    ok(tree.sprays>100&&tree.runs.reduce((a,b)=>a+b,0)===tree.points);
+    ok(tree.sprays>100&&tree.runs.reduce((a,b,i)=>a+(i&1?b:0),0)===tree.points);
     if(form%each)ok(tree.height>trees[form-1].height-3);
     const {x:size,y:height,w:half}=impostors.boxes[form];
     equal(size,tree.size);
@@ -76,7 +78,7 @@ test('each level is a lighter tree with the same stem, sound indices and nothing
       ok(foot<-.02*tree.size&&top<=tree.height+.1,'stem of tree '+form);
       g.dispose();
     }
-    ok(last<14500,'a far tree costs '+last+' triangles');
+    ok(last<26000,'a far tree costs '+last+' triangles');
   }
 });
 
@@ -136,14 +138,15 @@ test('the leaves within reach grow from the sprays that they take the place of',
   ok(records.length>0);
   const nearest=records.sort((a,b)=>foot.distanceTo(new Vector3(...a))-foot.distanceTo(new Vector3(...b)))[0];
   ok(foot.distanceTo(new Vector3(...nearest))<.01);
-  ok(records.some(r=>r[11]>1.2)&&records.some(r=>r[11]<1.1));
+  // Some are the end of a twig, and others the part before it.
+  ok(records.some(r=>r[11]===-1)&&records.some(r=>r[11]>0));
   for(const r of records){
-    ok(r.every(Number.isFinite)&&r[3]===1&&r[11]>=1&&r[11]<1.5);
+    ok(r.every(Number.isFinite)&&r[3]===1);
+    // Its leaves have one size on any twig: metres of the drawing.
     const along=new Vector3(r[4],r[5],r[6]),across=new Vector3(r[8],r[9],r[10]);
-    ok(along.length()<1.5*k&&Math.abs(r[7]-across.length())<1e-5);
-    // Their leaves have one size: of a short twig there is only the end.
-    ok(across.length()>.55*k&&across.length()<.70*k&&along.length()>.58*k);
+    for(const v of [along,across])ok(v.length()>.95*k&&v.length()<1.1*k);
     ok(Math.abs(along.normalize().dot(across.normalize()))<.25);
+    ok(r[7]>Math.max(0,r[11])&&r[7]<.6);
   }
 });
 
@@ -206,4 +209,68 @@ test('the view from the sun follows the eye by whole texels, and only when it ha
   const night=createSunMap(new Vector3(.9,-.2,0).normalize(),renderer);
   equal(night.update(eye,cast),false);
   night.dispose();
+});
+
+test('nothing of a tree goes through a trunk or a limb of another one, nor into the slope',()=>{
+  // A crowded slope: one tree every three metres.
+  const height=(x,z)=>.35*x+.6*Math.sin(.3*z),all=[];
+  const random=(i,n)=>{const v=Math.sin(i*127.1+n*311.7)*43758.5453;return v-Math.floor(v);};
+  for(let i=0;i<36;i++){
+    const x=3*(i%6)+random(i,1),z=3*Math.floor(i/6)+random(i,2),a=6.283*random(i,3);
+    all.push(new Float32Array([x,height(x,z),z,8+9*random(i,4),Math.cos(a),Math.sin(a),1,1,.8+.4*random(i,5),0,0,.6*random(i,6)-.3+2*(i%3),1,1,1,0]));
+  }
+  const formOf=data=>{const family=Math.round(.5*data[11]);return treeForm(family,data[3],data[11]-2*family);};
+  const cut=createClearance(trees,{height,find:(x,z,r,visit)=>{
+    for(const data of all)if(Math.hypot(data[0]-x,data[2]-z)<r)visit(data,0,formOf(data));}});
+  // Every rod of a tree that is left, as the shader places it: found here
+  // from the file, and looked at point by point.
+  function rods(data){
+    const form=formOf(data),tree=trees[form],{point,spray}=places(tree),gone=cut(data,0,form),out=[];
+    const k=data[3]/tree.height,wide=Math.sqrt(data[8]);
+    const put=(x,y,z)=>new Vector3(data[0]+k*wide*(data[4]*x-data[5]*z),data[1]+k*y,data[2]+k*wide*(data[5]*x+data[4]*z));
+    const is=axis=>gone&&gone[axis>>5]>>>(axis&31)&1;
+    let at=0;
+    for(let axis=0;axis<tree.axes;axis++){
+      const many=tree.runs[2*axis+1];
+      // What bears it is gone: so is it.
+      ok(!is(tree.runs[2*axis])||is(axis));
+      for(let i=1;i<many&&!is(axis);i++){
+        const a=4*(at+i-1),b=a+4;
+        out.push([put(...point.slice(a,a+3)),put(...point.slice(b,b+3)),Math.max(point[a+3],point[b+3])*k*wide,axis]);
+      }
+      at+=many;
+    }
+    for(let i=0;i<tree.sprays;i++){
+      const s=spray.slice(8*i,8*i+8);
+      if(!is(s[7]))out.push([put(s[0],s[1],s[2]),put(s[0]+s[3],s[1]+s[4],s[2]+s[5]),.004*k,s[7]]);
+    }
+    return out;
+  }
+  const stand=all.map(rods),p=new Vector3(),q=new Vector3();
+  let kept=0,whole=0,near=0;
+  all.forEach((data,i)=>{
+    const {axes}=trees[formOf(data)],gone=cut(data,0,formOf(data));
+    whole+=axes;
+    for(let a=0;a<axes;a++)kept+=!(gone&&gone[a>>5]>>>(a&31)&1);
+    for(const [a,b,r,axis] of stand[i]){
+      if(!axis)continue;
+      p.lerpVectors(a,b,1);
+      ok(p.y>height(p.x,p.z)||axis===0,'a branch in the slope');
+    }
+    for(const [j,other] of stand.entries())if(j!==i)for(const [c,d,thick] of other){
+      // Its trunk, and limbs as thick as an arm.
+      if(thick<.06)continue;
+      for(const [a,b,r,axis] of stand[i]){
+        if(!axis||r>=thick||a.distanceTo(c)>a.distanceTo(b)+c.distanceTo(d)+thick)continue;
+        const n=Math.max(1,Math.ceil(a.distanceTo(b)/.05));
+        for(let s=0;s<=n;s++){
+          p.lerpVectors(a,b,s/n);q.subVectors(d,c);
+          const t=Math.min(1,Math.max(0,p.clone().sub(c).dot(q)/Math.max(1e-9,q.lengthSq())));
+          near++;
+          ok(q.multiplyScalar(t).add(c).distanceTo(p)>=thick,'a branch through another tree');
+        }
+      }
+    }
+  });
+  ok(near>1000&&kept>.5*whole&&kept<.98*whole,kept+' of '+whole+' left, '+near+' looks');
 });

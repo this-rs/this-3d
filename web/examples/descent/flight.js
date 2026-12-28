@@ -37,6 +37,7 @@ import {createImpostors} from './impostor.js';
 import {buildTree} from './timber.js';
 import {chartSize,spans,terrainJob} from './geography.js';
 import {foliageAtlas} from './foliage.js';
+import {twigAtlas} from './twigs.js';
 import {prepareSite} from './site-jobs.js';
 import {depositChart} from './sediment.js';
 import {atmosphere,weatherField,cloudDetail,cloudFloor,cloudCeiling} from './weather.js';
@@ -452,11 +453,12 @@ export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,on
   renderer.info.autoReset=false;
   const shared={renderer,context,stencil,recover,orbitalStart,...materials,trees,cloudDensity,weather,columns:createCloudColumns({weather,cloudDensity}),library:{},refs:0,
     wardrobe:[],programs:new Map(),uploaded:new WeakMap()};
-  const foliar=foliageAtlas(shared.library,initial?.foliar);
+  foliageAtlas(shared.library,initial?.foliar);
+  const foliar=twigAtlas(shared.library,initial?.twigs);
   const bark=shared.library.atlas=barkRelief();
   // The pictures of the trees are taken once, whatever the site and hour.
   const shapes=[];
-  shared.impostors=await createImpostors(renderer,trees,form=>shapes[form]??=buildTree(trees[form],0),{foliar,bark},
+  shared.impostors=await createImpostors(renderer,trees,form=>shapes[form]??=buildTree(trees[form],1),{foliar,bark},
     ()=>new Promise(resolve=>setTimeout(resolve,0)));
   for(const shape of shapes)shape.dispose();
   canvas.addEventListener('webglcontextrestored',shared.impostors.restore);
@@ -728,6 +730,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   observe(farTree.material,'arbres au loin');
   observe(treeShade.material,'ombre des arbres');
   observe(forest.shoots.sample.material,'rameaux');
+  observe(forest.leaves.sample.material,'feuilles des arbres');
   observe(treeline.mesh.material,'lisière');
   observe(caustics.rays.material,'caustiques');
   observe(froth.mesh.material,'bulles');
@@ -792,7 +795,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     const targets=new Set();
     function shader(label,object,material,target){
       const fixed=!object||object===sky||object===clouds||object===planet.resolve||
-        object===avatar.mesh||object.parent===forest.mesh||forest.timber.samples.includes(object)||object===forest.shoots.sample||object===treeline.mesh;
+        object===avatar.mesh||object.parent===forest.mesh||forest.timber.samples.includes(object)||object===forest.shoots.sample||object===forest.leaves.sample||object===treeline.mesh;
       const keyFor=m=>roles.get(m)+(target?' / texture':' / écran');
       if(target&&!targets.has(target)){
         targets.add(target);
@@ -857,6 +860,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     shader('arbres au loin',farTree);
     shader('ombre des arbres',treeShade,null,sunMap.target);
     shader('rameaux',forest.shoots.sample);
+    shader('feuilles des arbres',forest.leaves.sample);
     for(const item of forest.mesh.children)shader('forêt',item);
     before=2000;
     shader('ciel local',sky,localSky);
@@ -869,7 +873,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     shader('ciel réfléchi',sky,localSky,mirror);
     before=nearVegetation;
     shader('sol',null,planet.foot);
-    textures({écorce:library.bark,feuillage:library.foliar,granit:scans.slab,fractures:scans.fracture,
+    textures({écorce:library.bark,feuillage:library.foliar,rameaux:library.twigs,granit:scans.slab,fractures:scans.fracture,
       couronnes:library.atlas,herbe:library.herbs,fougères:library.bracken});
     for(const child of grove.group.children)if(child.isMesh&&!child.children.length)shader('végétation',child);
     before=320;
@@ -1366,6 +1370,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
       trace.pass=clearance>1500000?'globe':clearance>=regionalFloor?'région':
         !coastal?'relief':effects?'rive':clearance<7?'sol':'approche';
       planet.select(lod,false,cull,false,target,effects);
+      forest.timber.patient=!!preparation;
       if(clearance<120)sunMap.update(camera.position,forest.cast);
       grove.update(clearance,camera,cull,watch);
       forest.update(clearance,camera,cull,watch,grove.group.visible?grove.collectShoots:null);

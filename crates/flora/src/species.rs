@@ -21,8 +21,8 @@ pub fn spruce(years: u16) -> Species {
         reach: 38.0,
         orders: vec![
             Order {
-                whorl: 5.0,
-                along: 3.8,
+                whorl: 5.6,
+                along: 6.0,
                 angle: 1.18,
                 ratio: 1.0,
                 rise: 0.3,
@@ -31,9 +31,9 @@ pub fn spruce(years: u16) -> Species {
             },
             Order {
                 whorl: 1.9,
-                along: 1.5,
+                along: 5.0,
                 angle: 0.95,
-                ratio: 0.36,
+                ratio: 0.40,
                 rise: 0.0,
                 flat: 1.0,
                 leaves: 0.45,
@@ -48,20 +48,21 @@ pub fn spruce(years: u16) -> Species {
                 ..NONE
             },
         ],
-        leaf: 7,
-        shade: 0.16,
+        leaf: 9,
+        shade: 0.13,
         patience: 2,
         full: 0.70,
         seeks: 0.035,
-        least: 0.012,
+        least: 0.024,
         strays: 0.05,
         yields: 1e9,
         forks: 0.0,
-        pipe: 1.9e-4,
+        pipe: 1.5e-4,
         stiff: 8.0e9,
         creep: 1.0,
         weight: 0.75,
-        tuft: 0.06,
+        tuft: (0.020, 0.5, 0.104),
+        turns: 0.4,
     }
 }
 
@@ -82,7 +83,7 @@ pub fn pine(years: u16) -> Species {
             },
             Order {
                 whorl: 2.8,
-                along: 0.8,
+                along: 1.4,
                 angle: 0.78,
                 ratio: 0.46,
                 rise: 0.06,
@@ -91,8 +92,8 @@ pub fn pine(years: u16) -> Species {
                 stays: 12,
             },
             Order {
-                whorl: 2.1,
-                along: 0.5,
+                whorl: 2.3,
+                along: 1.3,
                 angle: 0.72,
                 ratio: 0.70,
                 rise: 0.10,
@@ -123,7 +124,8 @@ pub fn pine(years: u16) -> Species {
         stiff: 7.0e9,
         creep: 1.4,
         weight: 0.7,
-        tuft: 0.34,
+        tuft: (0.052, 0.0, 0.052),
+        turns: 1.5,
     }
 }
 
@@ -176,6 +178,7 @@ pub fn beech(years: u16) -> Species {
         stiff: 9.0e9,
         creep: 0.7,
         weight: 0.25,
-        tuft: 0.34,
+        tuft: (0.080, 0.0, 0.080),
+        turns: 0.35,
     }
 }

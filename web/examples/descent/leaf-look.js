@@ -11,7 +11,7 @@ export const tonesGLSL=/* glsl */`
   bool isBeech(float family){return abs(family-1.)<.5;}
   // What a leaf sends back, and what it lets through.
   void leafTones(float family,float young,vec3 tone,out vec3 front,out vec3 back){
-    if(isBeech(family)){front=mix(vec3(.034,.052,.013),vec3(.066,.090,.018),young);back=vec3(.060,.092,.014);}
+    if(isBeech(family)){front=mix(vec3(.031,.046,.015),vec3(.054,.072,.020),young);back=vec3(.046,.070,.014);}
     else if(family>1.5){front=mix(vec3(.034,.046,.022),vec3(.064,.074,.028),young);back=vec3(.020,.026,.005);}
     else{front=mix(vec3(.020,.031,.015),vec3(.040,.053,.021),young);back=vec3(.012,.017,.004);}
     front*=(.82+.36*tone.x+vec3(.10,.0,-.05)*tone.y)*mix(vec3(.80,.90,.95),vec3(1.24,1.10,.95),tone.z);
@@ -37,9 +37,10 @@ export const leafShadeGLSL=/* glsl */`
     float forward=pow(max(0.,-dot(eye,light)),4.);
     vec3 h=normalize(eye+light);
     float shine=pow(max(0.,dot(n,h)),28.)*gloss*.056;
-    // Light that has gone from leaf to leaf is green.
+    // Light that has gone from leaf to leaf is green, and needles are dark.
+    float kin=isBeech(family)?1.:.45;
     // The sky is on both of its sides, and one of them is seen through it.
-    return front*(sunny*direct*sunlit+blue*lit.y*(.56+.44*n.y)+vec3(.62,1.,.30)*(.36*lit.x*day+.44*lit.y))
+    return front*(sunny*direct*sunlit+blue*lit.y*(.56+.44*n.y)+vec3(.62,1.,.30)*kin*(.36*lit.x*day+.44*lit.y))
       +back*(sunny*behind*(.80+.80*forward)*sunlit+blue*lit.y*(.85-.75*n.y))
       +sunny*shine*direct*sunlit;
   }

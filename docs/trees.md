@@ -26,15 +26,31 @@ A species is twenty numbers for these rules (`species.rs`: Norway spruce, Scots 
 | A layer of leaves, straight down and at 53° | `exp(−n / 2 sin h)` (Beer and Lambert) | 4 % |
 | Wood | nowhere thinner than the sum of what it bears, nor than its leaves ask for | 0.1 % |
 | A stem in the open, and in a wood | leaves from under a quarter of its height on, and from over 38 % | three species |
-| A spray | starts on wood that is drawn | 5 cm |
 | A tree at the edge of a wood | half as many leaves again on the side of the light | |
+| Every branch, and every stretch of a leafy twig | starts inside the wood that bears it | 8 mm |
+| Thirty-six trees on a slope, one every three metres | no branch through a trunk or a limb of another tree, none in the ground | none |
+
+## Leaves are the end of the wood
+
+The trunk goes on into its limbs, these into twigs, and a twig to its last bud (`mesh.rs`). What stands on the twig is drawn once for each species (`twigs.js`): the
+leaves of a beech, one on each side in turn, each on its stalk, which goes on as the middle vein; the side shoots of a spruce; the paired needles of a pine. A drawing
+is 57 cm of twig, seen from its end. A stretch of wood takes the part of it that is as far from the end, so that a leaf has its size on any twig, and the cuts go
+between two leaves. Within two metres of the eye the leaves are geometry, from the same nodes.
+
+Where a limb comes out of a trunk both have one skin (`join` in `tree-mesh.js`): the first rings of the limb lie on the smooth minimum of the two distances, and take
+the bark of the trunk with them.
+
+## Trees that stand among others
+
+A tree is grown alone, and then planted in many places. `clearance.js` looks at each place: a branch that would meet the trunk or an arm-thick limb of a neighbour, or
+the slope, is not there, and neither is what it bears. Of two that meet, the thinner one gives way. In the wood by the lake that takes a tenth of the branches; in the
+spruce wood of the picture, one in two hundred.
 
 ## What a page gets
 
-`cargo run --release -p this-3d-flora --example pack -- web/examples/descent/materials/trees.bin` writes the stand of Nadir (2.2 MB, four seconds): the wood as lines with a
-radius, down to the twig that bears each spray, and the leaves as sprays on which the page lays its own drawing of a shoot. That drawing is of a twig of 62 cm; of a shorter
-one the page shows the end, so that a leaf has its size on any twig. The sprays are shuffled, so that any number of them from the first on is the same
-tree with fewer. Each of them, and each point of the wood, carries what gets to it of the light from eight places. A crown shades itself with that at any hour.
+`cargo run --release -p this-3d-flora --example pack -- web/examples/descent/materials/trees.bin` writes the stand of Nadir (3.9 MB, five seconds): the wood as lines
+with a radius, the stretches of leafy twigs, and which axis bears which. The stretches are shuffled, so that any number of them from the first on is the same tree with
+fewer. Each of them, and each point of the wood, carries what gets to it of the light from eight places. A crown shades itself with that at any hour.
 
 A wood is darker than a meadow, and the eye opens in it: Nadir exposes for the shade around the walker, up to 1.7 times.
 
@@ -42,8 +58,9 @@ A wood is darker than a meadow, and the eye opens in it: Nadir exposes for the s
 
 ## What it is not
 
-- Three species. The leaves of the beech are drawn with the shoot that Nadir had for broad leaves.
+- Three species, and eighteen individuals: one can meet the same tree twice, turned and scaled.
 - The numbers are chosen so that sizes and shapes agree with yield tables and photographs. They are not fitted to a measured tree.
+- Trees do not grow together: the neighbours are what a `Site` says, and what does not fit is taken away afterwards. Branches thinner than an arm may cross those of
+  another tree. The picture of a tree beyond 64 m is that of the whole tree.
 - Roots, buttresses, wind, snow load, coppice and hollow stems are not grown. The foot of a stem is widened when it is drawn.
-- No competition between the trees of a stand: the neighbours are what a `Site` says.
-- Eighteen individuals: one can meet the same tree twice, turned and scaled.
+- A leaf of the beech is twelve triangles, and bark has no relief at its edge.

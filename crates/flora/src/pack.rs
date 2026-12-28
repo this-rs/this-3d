@@ -1,8 +1,8 @@
 //! A stand in one small file: what a page needs to draw it, and no more.
 //!
-//! `NADT`, how many trees, then for each: family, height, `size`, how many sprays, points and axes; then for each its sprays (24 bytes), its points (16 bytes)
-//! and how many points each of its axes has (2 bytes, and 2 more after an odd number of them). Lengths are in metres. Places are shares of `size`: x and z from
-//! its middle, y from 1/32 of it under the ground.
+//! `NADT`, how many trees, then for each: family, height, `size`, how many sprays, points and axes; then for each its sprays (26 bytes), its points (16 bytes)
+//! and its axes: which one bears it and how many of the points it has (2 bytes each). An axis comes after what bears it, and the trunk is the first. Lengths are
+//! in metres. Places are shares of `size`: x and z from its middle, y from 1/32 of it under the ground.
 //!
 //! Every spray and every point carries what gets to it, from 0 to 255, of the light that comes from eight places: six around at [`LOW`] above the horizon, the
 //! zenith, and the whole sky. That is all that a page has to know of the shade that a crown gives itself, whatever the hour.
@@ -19,9 +19,7 @@ pub const LOW: f32 = 0.42;
 const UNDER: f32 = 1.0 / 32.0;
 /// The thickest wood that there can be, in metres (radius), and the longest spray.
 pub const THICK: f32 = 0.8;
-pub const LONG: f32 = 1.5;
-/// The twig that a drawing of a shoot shows, in metres.
-pub const TWIG: f32 = 0.62;
+pub const LONG: f32 = 0.6;
 
 struct Shade {
     canopy: Canopy,
@@ -54,17 +52,36 @@ pub fn pack(trees: &[(usize, Tree)]) -> Vec<u8> {
     let mut body = vec![];
     head.extend((trees.len() as u32).to_le_bytes());
     for (family, tree) in trees {
-        let mut sprays: Vec<Spray> = tree.sprays(TWIG);
+        let mut sprays: Vec<Spray> = tree.sprays();
         sprays.retain(|s| s.foot.y > 0.12 && (s.foot + s.along).y > 0.02);
         // Shuffled: any number of them from the first on is a thinner tree of the same shape.
         let mut dice = Dice::new(sprays.len() as u64);
         for i in (1..sprays.len()).rev() {
             sprays.swap(i, (dice.draw() * (i + 1) as f32) as usize);
         }
-        let axes = tree.wood();
+        let wood = tree.wood();
+        // Each axis of which something is drawn has a number, and says which other one bears it: what bears comes first.
+        let mut number = vec![u16::MAX; tree.axes.len()];
+        for k in (wood.iter().map(|w| w.axis)).chain(sprays.iter().map(|s| s.axis)) {
+            number[k] = 0;
+        }
+        let mut axes: Vec<(u16, u16)> = vec![];
+        for k in 0..tree.axes.len() {
+            if number[k] == 0 {
+                let mut b = tree.axes[k].on;
+                while let Some((up, ..)) = b.filter(|b| number[b.0] == u16::MAX) {
+                    b = tree.axes[up].on;
+                }
+                number[k] = axes.len() as u16;
+                axes.push((b.map_or(0, |b| number[b.0]), 0));
+            }
+        }
+        for w in &wood {
+            axes[number[w.axis] as usize].1 = w.line.len() as u16;
+        }
         let height = tree.height();
         let wide = (sprays.iter().map(|s| s.foot + s.along))
-            .chain(axes.iter().flatten().map(|p| p.0))
+            .chain(wood.iter().flat_map(|w| &w.line).map(|p| p.0))
             .fold(0.0f32, |w, p| w.max(p.x.abs()).max(p.z.abs()));
         let size = (2.02 * wide).max(height / (1.0 - UNDER) * 1.01);
         let shade = Shade {
@@ -79,7 +96,7 @@ pub fn pack(trees: &[(usize, Tree)]) -> Vec<u8> {
             [p.x / size + 0.5, p.y / size + UNDER, p.z / size + 0.5]
                 .map(|v| (65535.0 * v.clamp(0.0, 1.0)).round() as u16)
         };
-        let points: usize = axes.iter().map(Vec::len).sum();
+        let points: usize = wood.iter().map(|w| w.line.len()).sum();
         head.extend((*family as u32).to_le_bytes());
         head.extend(height.to_le_bytes());
         head.extend(size.to_le_bytes());
@@ -89,24 +106,23 @@ pub fn pack(trees: &[(usize, Tree)]) -> Vec<u8> {
         for s in &sprays {
             let l = s.along.length();
             body.extend(place(s.foot).into_iter().flat_map(u16::to_le_bytes));
-            body.extend([(255.0 * s.age) as u8, 0]);
+            body.extend([(255.0 * s.beyond / LONG).round() as u8, 0]);
             for (v, long) in [(s.along, l / LONG), (s.across, s.across.length() / LONG)] {
                 let d = v.normalize_or_zero() * 127.0;
                 body.extend([d.x as i8 as u8, d.y as i8 as u8, d.z as i8 as u8]);
                 body.push((255.0 * long.min(1.0)).round() as u8);
             }
             body.extend(shade.at(s.centre()));
+            body.extend(number[s.axis].to_le_bytes());
         }
-        for (p, r) in axes.iter().flatten() {
+        for (p, r) in wood.iter().flat_map(|w| &w.line) {
             body.extend(place(*p).into_iter().flat_map(u16::to_le_bytes));
             body.extend(((65535.0 * (r / THICK).min(1.0)) as u16).to_le_bytes());
             body.extend(shade.at(*p));
         }
-        for a in &axes {
-            body.extend((a.len() as u16).to_le_bytes());
-        }
-        if axes.len() % 2 == 1 {
-            body.extend([0, 0]);
+        for (bearer, points) in &axes {
+            body.extend(bearer.to_le_bytes());
+            body.extend(points.to_le_bytes());
         }
     }
     head.extend(body);
@@ -150,7 +166,7 @@ mod tests {
                 "tree {k}: {a} sprays, and {b} now"
             );
             let [sprays, points, axes] = [12, 16, 20].map(|o| word(&has, at + o) as usize);
-            size += 24 * sprays + 16 * points + 2 * (axes + axes % 2);
+            size += 26 * sprays + 16 * points + 4 * axes;
         }
         assert_eq!(size, has.len());
     }

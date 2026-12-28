@@ -1,15 +1,16 @@
 // The same growth pass visits every stalk, blade and terminal bud twice:
 // once in the atlas rasteriser and once here in branch-local coordinates.
 // A unit in this builder is one texel of the corresponding detailed layer.
+// Every vertex knows its node: where on the main stem its organ stands.
 import {Vector3} from 'three';
 const v=(x,y,z=0)=>new Vector3(x,y,z);
 const tau=2*Math.PI;
 const up=v(0,0,1);
-export function shootShape(layer,size){
-  const pos=[],param=[],faces=[];
-  let seed=547813+layer*1517;
+export function shootShape(layer,size,{centre=size/2,foot=0,pine=false,calm=1,fine=1}={}){
+  const pos=[],param=[],faces=[],nodes=[];
+  let seed=547813+layer*1517,node=null;
   const random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
-  const pine=layer===2,slender=layer===3;
+  const slender=layer===3;
   let left=v(0,0),start=left,tilt=0;
   // A separate orthogonal frame on each side branch: no common plane
   // through all the lateral shoots, even at grazing incidence.
@@ -17,8 +18,9 @@ export function shootShape(layer,size){
   const normal=()=>v(-Math.sin(tilt),0,Math.cos(tilt));
   const onBranch=(x,y)=>start.clone().addScaledVector(out(),x-left.x).add(v(0,y-left.y));
   function vertex(p,type,x,y,tone){
-    pos.push(p.x/size-.5,p.y/size,p.z/size);
+    pos.push((p.x-centre)/size,(p.y-foot)/size,p.z/size);
     param.push(type,x,y,tone);
+    nodes.push(((node??start.y)-foot)/size);
     return pos.length/3-1;
   }
   function frame(axis){
@@ -36,18 +38,22 @@ export function shootShape(layer,size){
       faces.push(m,n,m+1,n,n+1,m+1);
     }
   }
+  // What follows stands on the main stem, there.
+  function at(y){
+    left=v(centre,y);start=left;tilt=0;node=y;
+  }
   function stem(x,y,a,l,w,r){
     left=v(x,y);start=left;
-    tilt=x===384&&y===1?0:(random()-.5)*1.76;
+    tilt=x===centre&&y===1?0:(random()-.5)*1.76;
     stalk(start,onBranch(x+Math.cos(a)*l,y+Math.sin(a)*l),w,r);
   }
   function blade(x,y,a,l,r,age,veins,fold,flex,roll){
-    if(y>=598&&x===384)tilt=0;
+    if(y>=598&&x===centre)tilt=0;
     const foot=onBranch(x,y);
     const tangent=out().multiplyScalar(Math.cos(a)).add(v(0,Math.sin(a)));
     const side=out().multiplyScalar(-Math.sin(a)).add(v(0,Math.cos(a)));
-    tangent.applyAxisAngle(side,(random()-.5)*1.38);
-    side.applyAxisAngle(tangent,roll*1.16+(random()-.5)*1.41);
+    tangent.applyAxisAngle(side,(random()-.5)*1.38*calm);
+    side.applyAxisAngle(tangent,(roll*1.16+(random()-.5)*1.41)*calm);
     const n=v().crossVectors(tangent,side);
     const base=foot.clone().addScaledVector(tangent,.16*l);
     stalk(foot,base,1.08,.72);
@@ -72,24 +78,26 @@ export function shootShape(layer,size){
     }
   }
   function bud(x,y,a,l,young,pigment){
-    if(x===384&&y>=589)tilt=0;
+    const main=x===centre&&Math.abs(a-Math.PI/2)<1e-6;
+    if(main)at(y);
     const foot=onBranch(x,y);
-    const axis=out().multiplyScalar(Math.cos(a)).add(v(0,Math.sin(a)))
+    const axis=main?v(0,1):out().multiplyScalar(Math.cos(a)).add(v(0,Math.sin(a)))
       .addScaledVector(normal(),(random()-.5)*1.28).normalize();
     const [u,t]=frame(axis);
-    stalk(foot,foot.clone().addScaledVector(axis,l),2.1,1.25);
+    if(!main)stalk(foot,foot.clone().addScaledVector(axis,l),1.6,.8);
     // Alternating older needles open out. New growth closes around
     // the tip. Pine pairs share a sheath then diverge in two axes.
     // Pack the flushing bud more tightly. Draw the additional whorl
     // from a private continuation so the next branch keeps its pose.
-    const count=pine?8:13,phase=tau*random();
-    const extra=young?(pine?6:14):0;
+    const count=Math.round(l*(pine?.13:.36)),phase=tau*random();
+    const extra=young?Math.round(l*.12):0;
     let next;
     for(let j=0;j<count+extra;j++){
       if(j===count)next=seed;
       const s=j<count?(j+.67*random())/count:.12+.88*(j-count+.7*random())/extra;
       const theta=phase+j*2.39996+.54*random();
       const p=foot.clone().addScaledVector(axis,l*s);
+      if(main)node=p.y;
       const spread=(pine?.93:1.32)*(1-.66*s)*(.68+.5*random())*
         (young?(j<count?.84:.62):1);
       const length=(pine?53+42*random():21+22*random())*(1-.18*s);
@@ -101,7 +109,7 @@ export function shootShape(layer,size){
         const hue=pigment+.1*s+.09*(random()-.5)+(young?.16:0);
         const b=v().crossVectors(axis,radial);
         const c=v().crossVectors(dir,b);
-        const width=(pine?2.16:2.32)*(young?1.19:1);
+        const width=fine*(young?1.19:1);
         const tip=p.clone().addScaledVector(dir,length*(.87+.22*random()));
         // A triangular section stays visible end-on. The light edge
         // follows one ridge, even when the shoot rotates past the eye.
@@ -121,7 +129,7 @@ export function shootShape(layer,size){
     }
     if(extra)seed=next;
   }
-  return {stem,blade,bud,finish(){
-    return {position:new Float32Array(pos),organ:new Float32Array(param),index:new Uint16Array(faces)};
+  return {at,stem,blade,bud,finish(){
+    return {position:new Float32Array(pos),node:new Float32Array(nodes),organ:new Float32Array(param),index:new Uint16Array(faces)};
   }};
 }

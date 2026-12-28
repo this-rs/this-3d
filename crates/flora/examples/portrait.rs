@@ -55,7 +55,7 @@ fn main() {
         let (name, site) = (["spruce", "beech", "pine"][one.family], one.site);
         let t = std::time::Instant::now();
         let tree = one.grown();
-        let sprays = tree.sprays(this_3d_flora::pack::TWIG);
+        let sprays = tree.sprays();
         let live = tree.axes.iter().filter(|a| a.alive()).count();
         println!(
             "{name} {site:?}: {:.1} m, foot {:.0} cm, {} axes, {live} alive, {} sprays, {:.0} m² of leaves, {:.1} s",

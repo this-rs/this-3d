@@ -15,8 +15,10 @@ embeds the maps, player and workers.
 
 The trees are grown by `crates/flora`, year after year, from the light that
 each bud gets ([how](../../../docs/trees.md)). `materials/trees.bin` holds
-eighteen of them. `timber.js` draws them up to 84 m: the wood as tubes, the
-leaves as folded sprays with the shoot atlas on them. Further away
+eighteen of them. `tree-mesh.js` makes their triangles: the wood as tubes that
+come out of each other, and on its last twigs the leaves of `twigs.js`.
+`timber.js` draws them up to 84 m, without the branches that `clearance.js`
+finds in a neighbour or in the ground. Further away
 `impostor.js` has pictures of the same trees, taken once at the start from
 four sides (the four others are their mirrors). A picture holds how much
 light comes back from six sides, not colours, so the same ones do for every
@@ -33,7 +35,8 @@ trees themselves read there which spots of sun get through. It is drawn again
 after nine metres of walking. Beyond 60 m the broad shade of the forest chart
 takes over.
 
-The close foliage material shares a 768 × 768 × 5 array across landings.
+The close foliage shares two arrays across landings: 320 × 768 × 3 for the
+twigs of the trees, and 768 × 768 × 2 for the thickets by the lake.
 The first planet worker bakes the layers once. Each texel stores two
 tangent normal coordinates, a tissue value and coverage. Hardware mip
 filtering averages the three attributes weighted by coverage.
@@ -45,19 +48,20 @@ spruce have triangular cross sections. Tissue, exposure, age and the
 orientation of the actual facets affect reflected and transmitted light.
 The material approximates light transport. Leaves have no collision body.
 
-The worker transfers four indexed models once. The trees and the thickets
+The worker transfers five indexed models once. The trees and the thickets
 each have a budget of 137,000 additional triangles, with at most one
 instanced draw per active model. The selector in `shoots.js` ranks nearby
 shoots by distance and span, those of the thickets by viewing direction too.
-It fades the mesh into the atlas before the budget cut. The terminal shoot carries 14 pairs of
-pine needles or 27 short needles during flushing. Extra needles use a
-local random sequence to keep the next bud in its original position.
+Those of the thickets fade into the atlas before the budget cut. The leaves of
+the trees take the place of their picture as flat as that is, and unfold as
+the eye comes near. Of a twig only the nodes that are on its stretch of wood
+are drawn, each with its whole leaf.
 The distance test samples isolated crowns every 25 cm from 55 to 95 m.
 
 ### Visual review before delivery
 
-Run `node web/examples/descent/check-foliage.mjs` to check the five shoot
-layers in WebGL 2. Turning the light must preserve the alpha mask. In
+Run `node web/examples/descent/check-foliage.mjs` to check the shoot
+layers of the thickets in WebGL 2. Turning the light must preserve the alpha mask. In
 transmitted light, compare wood, veins, mature blades and new growth.
 
 Capture the same nineteen cameras before and after each landscape change.

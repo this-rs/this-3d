@@ -2,7 +2,8 @@ import {growingSun,plantLight,crownShadow} from './plant-light.js';
 import {treeAirGLSL,treeAirUniforms} from './landscape-light.js';
 import {daylightGLSL} from '../../src/daylight.js';
 import {shootBatches} from './shoots.js';
-import {foliageAtlas,shootModels} from './foliage.js';
+import {shootModels} from './foliage.js';
+import {twigAtlas,twigModels} from './twigs.js';
 import {createTimber,formGLSL,treeForm} from './timber.js';
 import {tonesGLSL} from './leaf-look.js';
 import {impostorGLSL,impostorReadGLSL,halves} from './impostor.js';
@@ -120,24 +121,24 @@ export function barkRelief() {
 // far up the crown starts, where it is widest and its half width there,
 // all compared to the height. The test reads them again off the trees.
 export const crowns=[
-  [0.04,0.15,0.22],
-  [0.29,0.44,0.18],
-  [0.25,0.25,0.19],
-  [0.33,0.44,0.14],
-  [0.17,0.23,0.15],
-  [0.5,0.5,0.11],
-  [0.17,0.27,0.52],
-  [0.29,0.4,0.32],
-  [0.25,0.31,0.48],
-  [0.42,0.42,0.44],
-  [0.21,0.27,0.59],
+  [0.04,0.04,0.22],
+  [0.29,0.48,0.15],
+  [0.25,0.31,0.15],
+  [0.29,0.35,0.12],
+  [0.17,0.31,0.12],
+  [0.5,0.52,0.1],
+  [0.21,0.27,0.52],
+  [0.29,0.4,0.33],
+  [0.25,0.31,0.5],
+  [0.42,0.56,0.45],
+  [0.21,0.23,0.59],
   [0.58,0.65,0.33],
-  [0.21,0.27,0.24],
-  [0.38,0.48,0.2],
-  [0.29,0.29,0.19],
-  [0.42,0.44,0.14],
-  [0.25,0.44,0.17],
-  [0.58,0.65,0.13],
+  [0.17,0.31,0.21],
+  [0.29,0.31,0.21],
+  [0.25,0.27,0.21],
+  [0.38,0.4,0.15],
+  [0.25,0.25,0.25],
+  [0.63,0.65,0.13],
 ];
 // The terrain receiver and the distant crowns share one visibility law.
 // Near a walker restore all stems, even at the edge of the baked window.
@@ -495,7 +496,7 @@ export function createForest(height,sun,seed=0,origin,baked,library,{trees,impos
   const bounds=new THREE.Box3(),bound=new THREE.Sphere();
   const shadow=map(shade,1024),atlas=library?.atlas??barkRelief();
   if(library)library.atlas=atlas;
-  const foliar=foliageAtlas(library);
+  const foliar=twigAtlas(library);
   const pictures=impostors.texture;
   const stand=new THREE.ShaderMaterial({defines:{STAND:1},
     uniforms:{...treeAirUniforms(sun,air),pictures:{value:pictures},light:{value:sun},plantDay:plantLight(sun)},
@@ -503,8 +504,26 @@ export function createForest(height,sun,seed=0,origin,baked,library,{trees,impos
   const far=batch(obstacles.length+treelineBudget,stand);
   const mesh=new THREE.Group();
   mesh.add(far.mesh);
-  const mine=new THREE.Group(),leaves=shootBatches(mine,sun,shootModels(),{grown:sunMap?.uniforms??{}});
-  const timber=createTimber(trees,{sun,air,foliar,bark:atlas,shadows:sunMap?.uniforms,near:{shootLook:leaves.look,detailLimit:leaves.limit}});
+  // The trees that stand around a place, whichever stand they are of.
+  let squares;
+  const square=(x,z)=>Math.floor(x/8)+4096*Math.floor(z/8);
+  function find(x,z,r,visit){
+    if(!squares){
+      squares=new Map();
+      const put=(data,i)=>{
+        const key=square(data[i],data[i+2]);
+        if(!squares.has(key))squares.set(key,[]);
+        squares.get(key).push([data,i]);
+      };
+      for(let i=0;i<packed.length;i+=stride)put(packed,i);
+      for(const tree of planted)put(tree,0);
+    }
+    for(let a=x-r;a<x+r+8;a+=8)for(let b=z-r;b<z+r+8;b+=8)
+      for(const [data,i] of squares.get(square(a,b))??[])visit(data,i);
+    treesOfSlopes?.(x,z,r,data=>visit(data,0));
+  }
+  const mine=new THREE.Group(),leaves=shootBatches(mine,sun,twigModels(),{grown:sunMap?.uniforms??{}});
+  const timber=createTimber(trees,{sun,air,foliar,bark:atlas,shadows:sunMap?.uniforms,near:{shootLook:leaves.look,detailLimit:leaves.limit},around:height&&{height,find}});
   timber.group.add(mine);
   sunMap?.scene.add(timber.shades);
   // The thickets of the grove have their own.
@@ -512,7 +531,7 @@ export function createForest(height,sun,seed=0,origin,baked,library,{trees,impos
   const frustum=new THREE.Frustum(),clip=new THREE.Matrix4();
   let roof=-Infinity;
   for(let i=4;i<boxes.length;i+=6)roof=Math.max(roof,boxes[i]);
-  let localTrees;
+  let localTrees,treesOfSlopes;
   const planted=[];
   // How much of a wood is around, from 0 to 1.
   function closed(x,z){
@@ -524,14 +543,14 @@ export function createForest(height,sun,seed=0,origin,baked,library,{trees,impos
     }
     return Math.min(1,2.5*(1-sum/many/255));
   }
-  return {mesh,shadow,closed,shoots,timber,roots:packed,aerial,atlas,pictures:impostors,obstacles,habitat,origin,height,attachTreeline(query){localTrees=query;},
+  return {mesh,shadow,closed,shoots,leaves,timber,roots:packed,aerial,atlas,pictures:impostors,obstacles,habitat,origin,height,attachTreeline(query,find){localTrees=query;treesOfSlopes=find;},
     // Every tree whose shadow can fall where the map looks, also behind
     // the eye. `camera` looks from the sun.
     cast(camera,reach){
       const view=camera.matrixWorldInverse;
       function near(data,i){
         const h=data[i+3],p=bound.center.set(data[i],data[i+1]+.5*h,data[i+2]).applyMatrix4(view);
-        if(Math.abs(p.x)<reach+.5*h&&Math.abs(p.y)<reach+.6*h)timber.cast(data,i);
+        if(Math.abs(p.x)<reach+.5*h&&Math.abs(p.y)<reach+.6*h)timber.cast(data===packed?i:data,data,i);
       }
       clip.multiplyMatrices(camera.projectionMatrix,view);
       frustum.setFromProjectionMatrix(clip);
@@ -545,7 +564,7 @@ export function createForest(height,sun,seed=0,origin,baked,library,{trees,impos
       timber.castEnd();
     },
     // The trees of the grove around the landing, in the same records.
-    attachGrove(stand){for(let i=0;i<stand.length;i+=stride)planted.push(stand.subarray(i,i+stride));},
+    attachGrove(stand){squares=null;for(let i=0;i<stand.length;i+=stride)planted.push(stand.subarray(i,i+stride));},
     update(clearance,camera,cull=true,observer=null,grove) {
     const limit=cull?drawLimit:horizon;
     const resident=camera?camera.position.y-roof<limit:clearance<horizon;
@@ -587,7 +606,7 @@ export function createForest(height,sun,seed=0,origin,baked,library,{trees,impos
       // A resident tree has a unique offset. Promoted distant trees
       // have separate persistent records and therefore a stable id too.
       const id=data===packed?i:data;
-      const stands=full>0&&timber.add(data,i,away,alpha*lodCoverage(full));
+      const stands=full>0&&timber.add(id,data,i,away,alpha*lodCoverage(full));
       if(camera&&d2<(.62*h+5)**2)timber.reach(id,data,i,camera.position,leaves);
       if(full<1||!stands)far.add(id,data,i,stands?alpha*lodCoverage(1-full):alpha);
     }

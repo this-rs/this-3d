@@ -23,7 +23,8 @@ const project=/* glsl */`
   void main(){
     float kind=floor(local.w*4.+.5);
     vec3 at=(position-vec3(.5,box.z,.5))*box.x+local.xyz*1.5;
-    look=vec4(leaf.x,kind<.5?leaf.y:(leaf.y*65280.+leaf.w*255.)*(40./65535.)/2.6,kind,at.y/box.y);
+    float run=(leaf.y*65280.+leaf.w*255.)/65535.;
+    look=vec4(leaf.x,kind<.5?run:run*40./2.6,kind,at.y/box.y);
     skin=normalize(local.xyz+1e-5);
     ray=at;
     sides=beam;above=vec3(glow.xy,glow.z);

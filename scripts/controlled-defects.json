@@ -29998,6 +29998,20 @@
    ]
   },
   {
+   "id": "branches-through-trunks",
+   "issue": 434,
+   "why": "Trees are planted without a look at each other, and a limb goes through the trunk next to it.",
+   "file": "web/examples/descent/clearance.js",
+   "find": "return some?gone:null;",
+   "replace": "return null;",
+   "tests": [
+    "test/descent-grown-trees.test.mjs"
+   ],
+   "fails": [
+    "nothing of a tree goes through a trunk or a limb of another one, nor into the slope"
+   ]
+  },
+  {
    "id": "leaves-in-the-air",
    "issue": 434,
    "why": "Twigs too thin to be seen from afar are not drawn at all, and what they bear hangs from nothing.",
@@ -30013,10 +30027,10 @@
     "-p",
     "this-3d-flora",
     "--lib",
-    "every_spray_is_borne"
+    "all_comes_out_of_the_wood"
    ],
    "fails": [
-    "every_spray_is_borne"
+    "all_comes_out_of_the_wood"
    ]
   },
   {

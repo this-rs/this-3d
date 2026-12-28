@@ -32,7 +32,9 @@ export const scoreGLSL=/* glsl */`
 const vertexShader=/* glsl */`
   attribute vec4 organ,foot,axis,width,pigment;
   #ifdef GROWN
-    varying float family,above;
+    attribute float node;
+    uniform float kind;
+    varying float family;
   #endif
   uniform vec3 light;
   uniform vec4 plantDay;
@@ -52,11 +54,10 @@ const vertexShader=/* glsl */`
     #endif
     open=pigment.w;
     #ifdef GROWN
-      family=floor(width.w);
-      float from=2.*fract(width.w);
-      // Cut along the side twigs rather than through them.
-      above=from>0.?position.y-from-.6*abs(position.x):1.;
+      family=kind;
       const float twist=0.;
+      // Only what stands on this stretch of the twig: metres from its end.
+      if(-node>axis.w||-node<=width.w){gl_Position=vec4(0.,0.,2.,1.);return;}
     #else
       float twist=width.w;
     #endif
@@ -64,7 +65,7 @@ const vertexShader=/* glsl */`
     n*=inversesqrt(max(dot(n,n),1e-14));
     vec3 side=width.xyz+n*twist*(position.y-.5);
     #ifdef GROWN
-      vec3 p=foot.xyz+axis.xyz*(position.y-from)+side*position.x+n*axis.w*position.z*unfold;
+      vec3 p=foot.xyz+axis.xyz*(position.y+axis.w)+side*position.x+n*length(axis.xyz)*position.z*unfold;
     #else
       vec3 p=foot.xyz+axis.xyz*position.y+side*position.x+n*axis.w*position.z;
     #endif
@@ -78,7 +79,7 @@ const vertexShader=/* glsl */`
   }`;
 const fragmentShader=/* glsl */`
   #ifdef GROWN
-    varying float family,above;
+    varying float family;
     ${sunMapGLSL}
     ${tonesGLSL}
     ${leafShadeGLSL}
@@ -91,9 +92,6 @@ const fragmentShader=/* glsl */`
   varying vec3 ray,base;
   varying float weight,open;
   void main(){
-    #ifdef GROWN
-      if(above<0.)discard;
-    #endif
     vec3 dx=dFdx(ray),dy=dFdy(ray);
     vec3 n=cross(dx,dy);
     n*=inversesqrt(max(dot(n,n),1e-26));
@@ -160,19 +158,22 @@ const fragmentShader=/* glsl */`
 export function shootBatches(parent,sun,models=shootModels(),{grown=null}={}){
   const pool=[],active=[],limit={value:0};
   const material=new THREE.ShaderMaterial({vertexShader,fragmentShader,side:THREE.DoubleSide,
-    uniforms:{light:{value:sun},plantDay:plantLight(sun),...grown},
+    uniforms:{light:{value:sun},plantDay:plantLight(sun),...grown,...(grown?{kind:{value:0}}:{})},
     defines:grown?{GROWN:1}:{},alphaToCoverage:true});
-  const buckets=models.map(({position,organ,index})=>{
+  const buckets=models.map(({position,organ,index,node},kind)=>{
     const cost=index.length/3,capacity=Math.floor(budget/cost);
     const geometry=new THREE.InstancedBufferGeometry();
     geometry.setAttribute('position',new THREE.BufferAttribute(position,3));
     geometry.setAttribute('organ',new THREE.BufferAttribute(organ,4));
+    if(grown)geometry.setAttribute('node',new THREE.BufferAttribute(node,1));
     geometry.setIndex(new THREE.BufferAttribute(index,1));
     const buffer=new THREE.InstancedInterleavedBuffer(new Float32Array(stride*capacity),stride);
     buffer.setUsage(THREE.DynamicDrawUsage);
     for(const [i,name] of ['foot','axis','width','pigment'].entries())
       geometry.setAttribute(name,new THREE.InterleavedBufferAttribute(buffer,4,i*4));
-    const mesh=new THREE.Mesh(geometry,material);
+    const own=grown&&kind?material.clone():material;
+    if(own!==material)own.uniforms={...material.uniforms,kind:{value:kind}};
+    const mesh=new THREE.Mesh(geometry,own);
     mesh.frustumCulled=mesh.visible=false;
     geometry.instanceCount=0;
     parent.add(mesh);
@@ -236,8 +237,7 @@ export function shootBatches(parent,sun,models=shootModels(),{grown=null}={}){
     return buckets.some(({mesh})=>mesh.visible);
   }
   return {sample:buckets[0].mesh,limit,look,begin,score,collect,finish,dispose(){
-    for(const {mesh} of buckets)mesh.geometry.dispose();
-    material.dispose();
+    for(const {mesh} of buckets){mesh.geometry.dispose();mesh.material.dispose();}
   }};
 }
 
@@ -285,7 +285,7 @@ export function groveShoots(leaves,sun){
         colour.x*=.27+.105*n.y+.89*beam;
         colour.y*=.29+.105*n.y+.79*beam;
         colour.z*=.381+.105*n.y+.63*beam;
-        put(leaves.open[2*k+1]?1:3,open);
+        put(leaves.open[2*k+1]?0:1,open);
       }
     }
   };

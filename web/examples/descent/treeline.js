@@ -97,7 +97,9 @@ function localStand(all,forest,{offsets,indices,width,height,i0,j0,peak}){
       const d2=(x-all[k])**2+(y-all[k+1])**2+(z-all[k+2])**2;
       if(d2<end*end)show(records.get(k)??stem(k),0,1-smooth(d2,start*start,end*end));
     });
-  });
+  },(x,z,r,found)=>visit(x,z,r,k=>{
+    if(Math.hypot(x-all[k],z-all[k+2])<r)found(records.get(k)??stem(k));
+  }));
   const trunks=[];
   let lastX,lastZ;
   function nearby(x,z){
