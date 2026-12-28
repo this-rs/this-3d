@@ -48,9 +48,13 @@ export function globalHeight(X,Y,Z,coarse=false){
 
 function region(x,z,coarse,front){
   const base=elevation(x,z);
-  const local=front?Math.max(Math.abs(x),Math.abs(z)):Infinity;
-  // Retain the original inlet, its approach and the surrounding peaks.
-  if(local<=4600)return base;
+  // A square transition creates a slope discontinuity on both
+  // diagonals. Enclose the original inlet and all four 4.6 km corners,
+  // then follow a gently irregular watershed out to the global folds.
+  const r2=x*x+z*z;
+  if(!front||r2>=50000*50000)return drainage(x,z,base,coarse);
+  if(r2<=6510*6510)return base;
+  const local=4600+(Math.sqrt(r2)-6510)*(1.05+.095*noise((x+.4*z)/12400,(z-.4*x)/9580));
   if(local<41000){
     const strength=48+96*smooth((base-24)/1160);
     const detail=strength*range(x/3581+7,z/3581-19,9)+2.7*noise(x/26,z/31);

@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {daylightAirGLSL} from '../../src/daylight.js';
 
 import {causticLight} from './caustics.js';
 
@@ -125,15 +126,15 @@ void main(){
   albedo=tint.rgb;
   gl_Position=projectionMatrix*viewMatrix*vec4(site,1.);
 }`;
-const bedFragment=causticLight+/* glsl */`
+const bedFragment=daylightAirGLSL+causticLight+/* glsl */`
 uniform float clockTime;
 varying vec3 site,albedo,up;
 varying float flex;
 void main(){
   vec3 face=normalize(cross(dFdx(site),dFdy(site)));
   vec3 n=normalize(mix(face,gl_FrontFacing?up:-up,.86));
-  vec3 sun=vec3(.561,.714,-.426);
-  float cosine=dot(sun,n);
+  vec3 incident=-refract(-sun,vec3(0.,1.,0.),1./1.333);
+  float cosine=dot(incident,n);
   float direct=max(cosine,0.);
   if(flex>.0001)direct=.23+.74*abs(cosine);
   // A quartz vein in the rock, broken by the grain of the matrix.
@@ -143,19 +144,19 @@ void main(){
   float closeup=1.-smoothstep(.026,.09,length(fwidth(site)));
   float mineral=1.+(.15*vein+.27*pow(abs(vein),21.))*(1.-smoothstep(.32,2.,fwidth(grain)))
                 +closeup*dot(crystal,vec3(.11,.15,.13));
-  if(flex<.0001)direct=max(.045,dot(sun,normalize(n+.17*crystal*closeup)));
+  if(flex<.0001)direct=max(.045,dot(incident,normalize(n+.17*crystal*closeup)));
   vec3 attenuation=vec3(.26,.095,.071);
-  vec3 sunRay=exp(attenuation*site.y*1.399)*vec3(2.2,1.81,1.42);
+  vec3 sunRay=exp(attenuation*site.y/max(.35,incident.y))*dayBeam;
   float pulse=focusedSun(site);
-  vec3 ambient=vec3(.091,.219,.246)*(.84+.29*n.y);
+  vec3 ambient=dayFill(sun.y)*vec3(.091,.219,.246)*(.84+.29*n.y);
   vec3 c=albedo*(flex>.0001?1.:1.19*mineral)*(ambient+sunRay*(direct*pulse));
   vec3 ray=site-cameraPosition;
   float path=length(ray);
-  float angle=ray.y/path;
+  float angle=ray.y/max(.001,path);
   float depth=max(0.,-cameraPosition.y-.37*angle*min(24.,path));
   // Match the angular and depth dependence of the water column. Fade
   // distant detail into its mean scattered light beyond the vegetation.
-  vec3 scatter=vec3(.008,.102,.124)*exp(-depth*.078)*(1.+.44*angle);
+  vec3 scatter=dayFill(sun.y)*vec3(.008,.102,.124)*exp(-depth*.078)*(1.+.44*angle);
   vec3 radiance=mix(scatter,c,exp(-attenuation*path));
   vec3 excess=max(vec3(0.),radiance-.6);
   gl_FragColor=vec4(min(radiance,vec3(.6))+excess/(1.+2.5*excess),1.);
@@ -168,10 +169,10 @@ void main(){
   alpha=weight*exp(-.119*distance(cameraPosition,position));
   gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);
 }`;
-const shadowFragment=/* glsl */`
+const shadowFragment=daylightAirGLSL+/* glsl */`
 varying float alpha;
 void main(){
-  gl_FragColor=vec4(.006,.021,.022,alpha);
+  gl_FragColor=vec4(dayFill(sun.y)*vec3(.006,.021,.022),alpha);
   if(cameraPosition.y<0.)gl_FragColor=sRGBTransferOETF(gl_FragColor);
 }`;
 
@@ -201,19 +202,20 @@ void main(){
   strength=smoothstep(.03,.13,-p.y)*smoothstep(.15,.43,-eye.z)*min(1.,px*px);
   strength*=1.-smoothstep(4.,8.95,length(eye.xyz));
 }`;
-const pointFragment=/* glsl */`
+const pointFragment=daylightAirGLSL+/* glsl */`
 varying float strength,bubble;
 void main(){
   vec2 p=gl_PointCoord*2.-1.;
   float r2=dot(p,p);
   float edge=1.-smoothstep(.67,1.,r2);
   float alpha=.124*(1.-smoothstep(.0,1.,r2));
-  vec3 c=vec3(.46,.61,.52);
+  vec3 c=dayFill(sun.y)*vec3(.46,.61,.52);
   if(bubble>.5){
     float rim=smoothstep(.34,.87,r2);
     float glint=1.-smoothstep(.04,.31,length(p-vec2(.32,-.52)));
     alpha=.092+.56*rim+.8*glint;
-    c=mix(vec3(.013,.109,.123),vec3(.51,.89,.97),rim)+glint*.67;
+    c=dayFill(sun.y)*mix(vec3(.013,.109,.123),vec3(.51,.89,.97),rim)
+      +dayBeam/vec3(2.2,1.81,1.42)*glint*.67;
   }
   gl_FragColor=vec4(c,alpha*edge*strength);
   if(cameraPosition.y<0.)gl_FragColor=sRGBTransferOETF(gl_FragColor);
@@ -221,7 +223,7 @@ void main(){
 
 // Bubble birth positions are immutable. Interpolate the mouth position
 // on a 30 Hz clock so a different drawing cadence cannot change the trail.
-function particles(clockTime){
+function particles(clockTime,sun){
   const dust=3200,capacity=192,count=dust+capacity,random=generator(558);
   const position=new T.BufferAttribute(new Float32Array(count*3),3);
   const life=new T.BufferAttribute(new Float32Array(count*2),2);
@@ -235,7 +237,7 @@ function particles(clockTime){
   geometry.setDrawRange(0,dust);
   const heightPx={value:1080},viewport=new T.Vector4();
   const mesh=new T.Points(geometry,new T.ShaderMaterial({
-    uniforms:{clockTime,heightPx},vertexShader:pointVertex,fragmentShader:pointFragment,
+    uniforms:{clockTime,heightPx,sun},vertexShader:pointVertex,fragmentShader:pointFragment,
     transparent:true,depthWrite:false,
   }));
   mesh.frustumCulled=false;
@@ -282,15 +284,16 @@ function particles(clockTime){
 
 export function createSubmerged(groundAt,light={}){
   const group=new T.Group(),clockTime={value:0};
+  const sun=light.sun??{value:new T.Vector3(.748,.36,-.567).normalize()};
   const {bed,contacts}=basin(groundAt);
   const stones=new T.Mesh(bed,new T.ShaderMaterial({
-    uniforms:{clockTime,...light},vertexShader:bedVertex,fragmentShader:bedFragment,side:T.DoubleSide,
+    uniforms:{clockTime,...light,sun},vertexShader:bedVertex,fragmentShader:bedFragment,side:T.DoubleSide,
   }));
   const shadows=new T.Mesh(contacts,new T.ShaderMaterial({
-    vertexShader:shadowVertex,fragmentShader:shadowFragment,side:T.DoubleSide,
+    uniforms:{sun},vertexShader:shadowVertex,fragmentShader:shadowFragment,side:T.DoubleSide,
     transparent:true,depthWrite:false,forceSinglePass:true,
   }));
-  const air=particles(clockTime);
+  const air=particles(clockTime,sun);
   air.mesh.renderOrder=2;
   group.add(stones,shadows,air.mesh);
   group.visible=false;

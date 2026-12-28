@@ -1,3 +1,4 @@
+import {growingSun,plantLight,crownShadow} from './plant-light.js';
 import {barkGLSL,exposureGLSL} from './bough.js';
 import {forestShoots,scoreGLSL} from './shoots.js';
 import {foliageAtlas,foliageGLSL,crownCoverage} from './foliage.js';
@@ -433,6 +434,7 @@ const vertexShader=`
   ${exposureGLSL}
   attribute vec4 root, shape, trait, crown;
   uniform vec2 growthSun;
+  uniform vec4 plantDay;
   attribute vec4 pattern;
   uniform vec3 light;
   #ifdef STAND
@@ -569,7 +571,7 @@ const vertexShader=`
       }
     #endif
     float reach=length(side);
-    float diffuse=dot(side,light.xz)/max(reach,.012);
+    float diffuse=plantDay.w*dot(side,light.xz)/max(reach,.012);
     float open=mix(mix(crown.x,crown.y,smoothstep(.09,.49,y)),crown.z,smoothstep(.49,.91,y));
     float lit=clamp(.2+.42*y+.61*diffuse,0.,1.);
     vec3 ray=p-cameraPosition;
@@ -591,7 +593,7 @@ const vertexShader=`
     #ifdef STAND
       // Only the distant projection integrates transmission over the crown.
       float back=max(0.,dot(ray,light)/max(.001,dist));
-      green+=vec3(.18,.169,.065)*(.21*open*back*back);
+      green+=vec3(.18,.169,.065)*(.21*open*back*back*plantDay.w);
     #endif
     green*=pattern.w*(distant?exposed:mix(.51,1.08,exposed));
     vec3 wood=woodLight(diffuse,open);
@@ -601,6 +603,7 @@ const vertexShader=`
   }`;
 
 const fragmentShader=`
+  uniform vec4 plantDay;
   #ifdef STAND
     uniform highp sampler2DArray atlas;
     varying vec4 habit;
@@ -689,7 +692,7 @@ const fragmentShader=`
       spread=bark?0.:max(alpha*(1.-cover),min(spread,4.*(1.-colour.w)));
     #endif
     alpha+=spread*(fract((hash.x+hash.y)*hash.z+uvKind.z*.263)-.5);
-    gl_FragColor=vec4(mix(rgb,vec3(.56,.68,.79),veil),alpha);
+    gl_FragColor=vec4(plantDay.rgb*mix(rgb,vec3(.56,.68,.79),veil),alpha);
   }`;
 
 // The stand and branch batches still cost two draws. Only nearby shoots
@@ -803,19 +806,20 @@ function penumbra(shade,cx,cz,r,depth){
   }
 }
 
-function castCrown(shade,tree,sun){
+function castCrown(shade,tree,sun,{inverse,strength}){
   const [x,,z,h,cos,sin,,,width,dx,dz,code]=tree,top=h*(1-.5*tree[15]);
   const family=Math.round(.5*code),tint=code-2*family;
   const hash=h*17.23+tint*7.61;
   const [base,tip,belly,taper,drift]=profiles[family*habits+Math.floor((hash-Math.floor(hash))*habits)];
-  const u=h*dx-top*sun.x/sun.y,v=h*dz-top*sun.z/sun.y;
+  const u=h*dx-top*sun.x*inverse,v=h*dz-top*sun.z*inverse;
   const breadth=.214*h*width,tiers=Math.max(4,Math.ceil(.61*top));
   // The metre-scale map carries only the broad occlusion. Contact
   // under the collar is resolved in the grove's fine shadow map.
   penumbra(shade,512+x,512+z,.57+.046*h,87);
+  if(!strength)return;
   // Only the narrow stem projects across the opening below the skirt.
   for(let s=.35/top;s<base*1.16/512-.16;s+=.35/top)
-    penumbra(shade,512+x+s*u,512+z+s*v,.65+.016*h,45);
+    penumbra(shade,512+x+s*u,512+z+s*v,.65+.016*h,45*strength);
   let a=cos,b=sin;
   for(let j=0;j<tiers;j++){
     const t=(j+.37)/tiers,s=(base+(tip-base)*t)*1.16/512-.16;
@@ -823,9 +827,9 @@ function castCrown(shade,tree,sun){
     const cx=512+x+s*u+cos*drift*size,cz=512+z+s*v+sin*drift*size;
     // Alternate long and short arms around a golden-angle spiral.
     // The projected sun direction stays fixed for every limb.
-    penumbra(shade,cx,cz,.73+.76*size,(family===2?83:125)-48*t);
-    if(family===1)penumbra(shade,cx-.72*size*a,cz-.72*size*b,.56+.52*size,93-29*t);
-    penumbra(shade,cx+.84*size*a,cz+.84*size*b,.56+.52*size,89-35*t);
+    penumbra(shade,cx,cz,.73+.76*size,((family===2?83:125)-48*t)*strength);
+    if(family===1)penumbra(shade,cx-.72*size*a,cz-.72*size*b,.56+.52*size,(93-29*t)*strength);
+    penumbra(shade,cx+.84*size*a,cz+.84*size*b,.56+.52*size,(89-35*t)*strength);
     const previous=a;
     a=-.73737*a-.67549*b;
     b=.67549*previous-.73737*b;
@@ -845,6 +849,7 @@ export function rootGradient(normal) {
 export function bakeForest(height,sun,origin) {
   const normal=new Float32Array(3);
   const mapSite=createPlacement(origin);
+  const projection=crownShadow(sun);
   const aerial=origin?createAerialForest(sun):null;
   const rand=sequence(457421),traits=sequence(93356),shade=new Uint8Array(1024*1024).fill(255);
   const cells=new Map(),lakeRoots=new Map(),obstacles=[];
@@ -896,7 +901,7 @@ export function bakeForest(height,sun,origin) {
     if(!cell)cells.set(key,cell={trees:[]});
     cell.trees.push({data,slope:rootGradient(normal)});
     obstacles.push(x,z,.019*h);
-    castCrown(shade,data,sun);
+    castCrown(shade,data,sun,projection);
   }
   // The original trailhead stand is a geographic landmark too. Replay
   // its seed stream in the lake chart, even after landing beside it.
@@ -950,7 +955,7 @@ export function bakeForest(height,sun,origin) {
     if(random()*trees>=habitat.cover)return;
     plant(point,y,wet,trees,random,random,random,false,habitat);
   });
-  bakeCrowns(cells,sun);
+  bakeCrowns(cells,growingSun);
   // One backing store for all tree records. Avoid transferring a
   // separate typed array and bounding sphere for each individual tree.
   const packed=new Float32Array(obstacles.length/3*stride);
@@ -972,12 +977,12 @@ export function bakeForest(height,sun,origin) {
     bounds.max.toArray(boxes,6*b+3);
     runs[b++]=k;
   }
-  return {packed,bed,runs,boxes,shade,aerial:aerial?.data,obstacles:new Float64Array(obstacles)};
+  return {packed,bed,runs,boxes,shade,growth:growingSun,aerial:aerial?.data,obstacles:new Float64Array(obstacles)};
 }
 
 export function createForest(height,sun,seed=0,origin,baked,library) {
   const habitat=siteHabitat(seed,origin);
-  const {packed,bed,runs,boxes,shade,aerial,obstacles:discs}=baked??bakeForest(height,sun,origin);
+  const {packed,bed,runs,boxes,shade,aerial,growth=sun,obstacles:discs}=baked??bakeForest(height,sun,origin);
   const obstacles=new Array(discs.length/3);
   for(let i=0;i<obstacles.length;i++)
     obstacles[i]={x:discs[i*3],z:discs[i*3+1],radius:discs[i*3+2]};
@@ -986,13 +991,14 @@ export function createForest(height,sun,seed=0,origin,baked,library) {
   const foliar=foliageAtlas(library);
   // Capture the exposure used when the stand was grown. Updating
   // direct illumination for weather must never animate the skeleton.
-  const growthSun={value:new THREE.Vector2(sun.x,sun.z)};
-  const material=new THREE.ShaderMaterial({uniforms:{atlas:{value:atlas},light:{value:sun},growthSun,foliar:{value:foliar}},
+  // Legacy stand records without a stored direction use their supplied bake light.
+  const growthSun={value:new THREE.Vector2(growth.x,growth.z)},plantDay=plantLight(sun);
+  const material=new THREE.ShaderMaterial({uniforms:{atlas:{value:atlas},light:{value:sun},growthSun,plantDay,foliar:{value:foliar}},
     side:THREE.DoubleSide,alphaToCoverage:true,vertexShader,fragmentShader});
   const silhouettes=library?.silhouettes??crownAtlas(atlas);
   if(library)Object.assign(library,{atlas,silhouettes});
   const stand=new THREE.ShaderMaterial({defines:{STAND:1},
-    uniforms:{atlas:{value:silhouettes},light:{value:sun},growthSun},
+    uniforms:{atlas:{value:silhouettes},light:{value:sun},growthSun,plantDay},
     side:THREE.DoubleSide,alphaToCoverage:true,vertexShader,fragmentShader});
   const capacity=obstacles.length+treelineBudget;
   const mesh=new THREE.Group(),far=batch(false,capacity,stand),near=batch(true,capacity,material,bed);

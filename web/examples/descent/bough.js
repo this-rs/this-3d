@@ -77,7 +77,7 @@ export const boughGLSL=/* glsl */`
     part.yz=pigment.yz+vec2(organ.w*axis.w*18.,alongBark*6.)/width.w;
     float radial=dot(normalize(axis.xz),light.xz);
     float incidence=mix(radial,dot(normalize(radius),light),join);
-    base=woodLight(incidence,open)*pigment.x*(.84+.16*join);
+    base=woodLight(incidence*plantDay.w,open)*pigment.x*(.84+.16*join);
     return foot.xyz+axis.xyz*position.x+width.xyz*position.y+radius*axis.w;
   }
 `;

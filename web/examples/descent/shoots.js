@@ -1,3 +1,4 @@
+import {leafTransmissionGLSL,plantLight,crownShadow} from './plant-light.js';
 import * as THREE from 'three';
 import {boughModel,boughGLSL,boughBend,barkGLSL,skyResponse} from './bough.js';
 import {shootModels} from './foliage.js';
@@ -20,6 +21,7 @@ export const scoreGLSL=/* glsl */`
 const vertexShader=/* glsl */`
   attribute vec4 organ,foot,axis,width,pigment;
   uniform vec3 light;
+  uniform vec4 plantDay;
   varying vec4 part;
   varying vec3 ray,base;
   varying float weight,open;
@@ -45,8 +47,10 @@ const vertexShader=/* glsl */`
   }`;
 const fragmentShader=/* glsl */`
   ${barkGLSL}
+  ${leafTransmissionGLSL}
   uniform sampler2D barkAtlas;
   uniform vec3 light;
+  uniform vec4 plantDay;
   varying vec4 part;
   varying vec3 ray,base;
   varying float weight,open;
@@ -54,7 +58,7 @@ const fragmentShader=/* glsl */`
     // Wood and foliage are separate instanced draws using one program.
     if(part.x< -1.5){
       float grain=texture2D(barkAtlas,part.yz).a;
-      gl_FragColor=vec4(base*barkRelief(grain),weight);
+      gl_FragColor=vec4(plantDay.rgb*base*barkRelief(grain),weight);
       return;
     }
     vec3 dx=dFdx(ray),dy=dFdy(ray);
@@ -86,7 +90,7 @@ const fragmentShader=/* glsl */`
       n=normalize(n+tangent*(.085*sin(6.283*phase)*wax*(1.-smoothstep(.19,.62,fw))));
     }
     if(a<.055)discard;
-    float dotL=dot(n,light);
+    float dotL=dot(n,light)*plantDay.w;
     float direct=max(0.,dotL);
     float back=max(0.,-dot(eye,light));
     float young=smoothstep(.35,.91,tissue);
@@ -94,7 +98,7 @@ const fragmentShader=/* glsl */`
     vec3 green=mix(vec3(.71,.86,.89),vec3(1.32,1.21,.68),young);
     vec3 c=base*green*(.79+.16*n.y+open*(.17+.54*direct));
     float transmit=max(0.,-dotL)*(.26+back*back*1.04)*(broad?1.:.46);
-    c+=vec3(.34,.52,.084)*open*blade*transmit*(.46+.54*young);
+    c+=leafTransmission(light.y)*open*blade*transmit*(.46+.54*young);
     // New needles scatter pale green light across the whole tuft.
     // Keep the older waxy needles blue-green even on the same stem.
     float flush=part.x==0.?smoothstep(.70,.94,tissue):0.;
@@ -105,7 +109,7 @@ const fragmentShader=/* glsl */`
     spec*=spec;spec*=spec;spec*=spec;spec*=spec;
     c+=vec3(.24,.27,.30)*open*spec*spec*direct*wax;
     if(part.x<0.)c=twigLight(direct,open)*tissue;
-    gl_FragColor=vec4(c,a);
+    gl_FragColor=vec4(plantDay.rgb*c,a);
   }`;
 
 // Score is squared distance to the shoot centre divided by its span.
@@ -114,7 +118,7 @@ const fragmentShader=/* glsl */`
 export function shootBatches(parent,sun,models=shootModels(),barkAtlas=null){
   const pool=[],active=[],limit={value:0};
   const material=new THREE.ShaderMaterial({vertexShader,fragmentShader,side:THREE.DoubleSide,
-    uniforms:{light:{value:sun},barkAtlas:{value:barkAtlas}},alphaToCoverage:true});
+    uniforms:{light:{value:sun},plantDay:plantLight(sun),barkAtlas:{value:barkAtlas}},alphaToCoverage:true});
   const buckets=models.map(({position,organ,index})=>{
     const cost=index.length/3,capacity=Math.floor(budget/cost);
     const geometry=new THREE.InstancedBufferGeometry();
@@ -199,6 +203,7 @@ export function shootBatches(parent,sun,models=shootModels(),barkAtlas=null){
 export function forestShoots(near,sun,scales){
   const geometry=near.geometry,{pattern}=geometry.attributes;
   const {x:sunX,y:sunZ}=near.material.uniforms.growthSun.value;
+  const {strength}=crownShadow(sun);
   const batches=shootBatches(near,sun,[...shootModels(),boughModel()],near.material.uniforms.atlas.value);
   const families=['position','broadleaf','pine'].map((name,family)=>{
     const p=geometry.attributes[name],centres=new Float32Array(p.count*4);
@@ -316,7 +321,7 @@ export function forestShoots(near,sun,scales){
       items[at+19]=Math.max(.15,h*centres[4*k+3]);
       const Y=(m.y-y)/h/(1-.5*stress),reach=Math.hypot(m.x-x,m.z-z);
       const open=sunlight(Y);
-      const diffuse=((m.x-x)*sun.x+(m.z-z)*sun.z)/Math.max(reach,.012*h);
+      const diffuse=strength*((m.x-x)*sun.x+(m.z-z)*sun.z)/Math.max(reach,.012*h);
       const lit=Math.min(1,Math.max(0,.2+.42*Y+.61*diffuse))*(.21+.79*open);
       const tone=brightness*gain*lerp(.51,1.08,lerp(.52,1,smooth(reach/h,.012,.14)+.17*Y));
       items[at+12]=tone*(lerp(f===1?.063:f===2?.061:.041,f===1?.242:f===2?.224:.188,lit)+.029*open+.052*tint);
@@ -347,6 +352,7 @@ export function forestShoots(near,sun,scales){
 // regional tree instances. Read only cells within touching distance.
 // Its shoots compete for the same budget as the surrounding forest.
 export function groveShoots(leaves,sprays,cells,sun){
+  const {strength}=crownShadow(sun);
   const pool=[];
   const point=()=>new THREE.Vector3();
   const a=point(),b=point(),u=point(),n=point(),mid=point(),colour=point();
@@ -398,7 +404,7 @@ export function groveShoots(leaves,sprays,cells,sun){
         b.lerp(mid,.5).sub(a);
         u.add(mid.sub(n.fromArray(leaves.position,p+6))).multiplyScalar(.5);
         n.fromArray(leaves.normal,p);
-        const open=leaves.open[2*k],face=Math.abs(n.dot(sun)),beam=(.39+.55*face)*open;
+        const open=leaves.open[2*k],face=Math.abs(n.dot(sun)),beam=(.39+.55*face)*open*strength;
         colour.fromArray(leaves.tint,p);
         colour.x*=.27+.105*n.y+.89*beam;
         colour.y*=.29+.105*n.y+.79*beam;

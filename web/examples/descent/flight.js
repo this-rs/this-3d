@@ -19,6 +19,7 @@ import {grid,radius,route,flightClearance,fov,eyeHeight,selectTerrain} from './s
 import {flightPreparation} from './flight-preparation.js';
 import {regionalFloor,groundVertex,groundFragment,skyVertex,skyFragment,cloudFragment} from './shaders.js';
 import {reliefMap} from './relief.js';
+import {globalSun,projectSun,solarDirection} from '../../src/solar-position.js';
 import {sunMask} from './sun.js';
 import {createForest} from './forest.js';
 import {createGrove} from './grove.js';
@@ -45,7 +46,9 @@ import {createSurfaceWake} from '../../src/surface-wake.js';
 import {createSplash} from './splash.js';
 import {createFroth} from './froth.js';
 
-const sun=new THREE.Vector3(.748,.36,-.567).normalize();
+function sunlight(origin,solar){
+  return new THREE.Vector3().fromArray(projectSun(origin.basis,solar)).normalize();
+}
 
 // With a scale output, concentrate the same target on the orbital disc.
 // Without it the scissor refers to the original camera projection.
@@ -392,7 +395,8 @@ function terrain(scene,uniforms,camera,data,tread,stencil,tiles) {
   };
 }
 
-export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,onRecovery,onBackendRetry,onRenderer,orbitalStart=false}={}) {
+export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,onRecovery,onBackendRetry,onRenderer,orbitalStart=false,solarHour,solarDay=80}={}) {
+  const solar=globalSun(origin.basis,solarHour,solarDay),sun=sunlight(origin,solar);
   const open=backendRetry=>createNadirRenderer(canvas,THREE.WebGLRenderer,{gpuOnly,backendRetry});
   let device;
   try{
@@ -441,12 +445,13 @@ export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,on
     wardrobe:[],programs:new Map(),uploaded:new WeakMap()};
   if(initial?.foliar)foliageAtlas(shared.library,initial.foliar);
   if(initial?.planetFaces)shared.planetMap=restorePlanetMap(initial.planetFaces);
-  return assemble(canvas,origin,shared,initial,true);
+  return assemble(canvas,origin,shared,initial,true,solar);
 }
 
 // Keep the active view and all its GPU resources alive until the new
 // site has been successfully built. Only the player commits the swap.
-async function assemble(canvas,origin,shared,prepared,first=false){
+async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
+  const sun=sunlight(origin,solar);
   let slice=performance.now();
   // Let the browser process GPU resets even while the first site builds.
   async function yieldFrame(){
@@ -474,7 +479,10 @@ async function assemble(canvas,origin,shared,prepared,first=false){
   const reference={level:0,blend:1};
   const rootHeight=(x,z,normal)=>heightAt(x,z,reference,normal);
   const tread=createTread(rootHeight,seed,{terrainNormals:true});
-  const tracks=createTracks(origin,tread.height,{renderer});
+  // A change of hour rebuilds directional lighting, not the footprint
+  // history. Keep one owner per live view through async swaps/aborts.
+  trackSet??={data:createTracks(origin,tread.height,{renderer}),owners:0};
+  const tracks=trackSet.data;
   const groundAt=(x,z,normal)=>tread.height(x,z,normal)-tracks.depthAt(x,z);
   // Determine contact against the unloaded top of the material.
   // Comparing a planted boot to the bottom of its own new depression
@@ -665,7 +673,7 @@ async function assemble(canvas,origin,shared,prepared,first=false){
     close:state=>size.y*camera.projectionMatrix.elements[5]*.9/(3.56-.55*state.swim-.28*state.dive)>160});
   canvas.addEventListener('webglcontextlost',forgetGpu);
   canvas.addEventListener('webglcontextrestored',invalidate);
-  canvas.addEventListener('webglcontextrestored',tracks.restore);
+  if(trackSet.owners++===0)canvas.addEventListener('webglcontextrestored',tracks.restore);
   function resize(w,h){
     if(!Number.isInteger(w)||!Number.isInteger(h)||Math.min(w,h)<1)throw new RangeError('Invalid viewport');
     invalidate();
@@ -918,10 +926,10 @@ async function assemble(canvas,origin,shared,prepared,first=false){
     else attitude.identity();
     localAxes.setFromMatrix4(rotation.makeRotationFromQuaternion(attitude));
     uniforms.planetBasis.value.multiplyMatrices(basis,localAxes);
-    // Keep daylight relative to the selected site as the eye moves in
-    // the old chart. A second site has its own uniform during assembly.
-    uniforms.sun.value.copy(sun);
-    if(aim)uniforms.sun.value.applyQuaternion(aim.rotation);
+    // The light is fixed in the same geographic frame as the cloud field.
+    // localAxes is orthogonal and rebuilt each frame. Its inverse maps
+    // the sun into the rotated chart, never into camera coordinates.
+    uniforms.sun.value.copy(sun).applyMatrix3(localAxes.transpose());
     const weatherChanged=air.update(weatherTime,uniforms.planetBasis.value);
     if(clearance>1500000)uniforms.planetMap.value=shared.planetMap??=createPlanetMap();
     let {y,aboveGround}=pose;
@@ -1286,16 +1294,17 @@ async function assemble(canvas,origin,shared,prepared,first=false){
     return {x:0,z:0};
   }
   let disposed=false;
-  async function travel(next,{signal}={}){
+  async function travel(next,{signal,solarHour,solarDay=80}={}){
     if(disposed)throw new Error('View disposed');
-    const site=await prepareSite(next,sun,signal);
+    const nextSolar=solarHour==null?solar:solarDirection(solarHour,solarDay);
+    const site=await prepareSite(next,sunlight(next,nextSolar),signal);
     signal?.throwIfAborted();
     if(disposed)throw new Error('View disposed');
     // A second destination may supersede us between assembly slices.
     // Keep ownership of the shared renderer until this handoff finishes.
     shared.refs++;
     try{
-      const ready=await assemble(canvas,next,shared,site);
+      const ready=await assemble(canvas,next,shared,site,false,nextSolar,next===origin?trackSet:undefined);
       if(disposed||signal?.aborted){
         ready.dispose();
         signal?.throwIfAborted();
@@ -1374,14 +1383,16 @@ async function assemble(canvas,origin,shared,prepared,first=false){
   shared.refs++;
   // Feet follow compression. The walker tests the underlying grade
   // so an 8 cm heel hollow is never mistaken for a cliff.
-  return {canvas,context,gpuState,waiting,draw,simulate,resize,groundAt,walkHeight:tread.height,tracks,inspectWater,obstacles,contact,pick,origin,camera,hdr,travel,spawn,dispose(){
+  return {canvas,context,gpuState,waiting,draw,simulate,resize,groundAt,walkHeight:tread.height,tracks,inspectWater,obstacles,contact,pick,origin,solar:solar.slice(),camera,hdr,travel,spawn,dispose(){
     if(disposed)return;
     disposed=true;
     preparation?.stop();
     canvas.removeEventListener('webglcontextrestored',invalidate);
-    canvas.removeEventListener('webglcontextrestored',tracks.restore);
+    if(--trackSet.owners===0){
+      canvas.removeEventListener('webglcontextrestored',tracks.restore);
+      tracks.dispose();
+    }
     canvas.removeEventListener('webglcontextlost',forgetGpu);
-    tracks.dispose();
     treeline.dispose();
     releaseGpu();
     release();

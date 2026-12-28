@@ -118,13 +118,24 @@ export function createCloudField(){
     }
     const convergence=1-smooth((Math.abs(wind[0]+.36*pressure[1]+.34*front[2])-.01)/.16);
     const uplift=smooth((wind[2]+.29)/.49);
-    const rising=8800*uplift,sinking=rising-8800;
     const dry=smooth((pressure[3]-.67*wind[1]+.29*pressure[0]-.02)/.29);
     const cellScale=1-smooth(width/38000),vapourScale=1-smooth(width/8400);
+    const inflow=uplift*(.22*front[3]+.13*wind[3]-.07*(1-convergence));
     const humidity=.420+.38*pressure[0]+.39*wind[2]+.49*front[1]+.155*convergence+
       uplift*(.21*front[1]+.09*pressure[0]-.028+.06*(convergence-.5))+
-      cellScale*uplift*(.22*front[3]+.13*wind[3]-.07*(1-convergence))-dry*(.235-.081*convergence);
+      cellScale*inflow-dry*(.235-.081*convergence);
+    const dense=smooth((humidity+(1-cellScale)*inflow-.35)/.24);
+    const drift=8800+1700*dense,cross=6900*dense;
+    const rising=drift*uplift,sinking=rising-drift;
     const warpX=43500*front[0]+22900*wind[1],warpY=43500*front[3]+22900*wind[2],warpZ=43500*front[2]+22900*wind[3];
+    // Sample the broad turning flow once per column. Keep the unbent
+    // wind for the optical inclination, as on the GPU.
+    let turnX=warpX,turnY=warpY,turnZ=warpZ;
+    if(dense>0&&cellScale>0){
+      turnX+=9800*dense*Math.sin((.36*py-.8*pz+.48*px)*.000042+warpZ*.00021);
+      turnY+=12400*dense*Math.sin((.48*py+.6*pz+.64*px)*.000066+warpX*.00021);
+      turnZ+=17200*dense*Math.sin((-.8*py+.60*px)*.000038+warpY*.00021);
+    }
     const broad=1-smooth(width/1900),fine=1-smooth(width/380);
     const edgeScale=1-smooth(width/105);
     // The CPU integrates a 2×2 pixel footprint. Account for the extra
@@ -133,7 +144,7 @@ export function createCloudField(){
     const back=clamp(dx*sx+dy*sy+dz*sz)**8;
     const lit=.05+.95*sunlight;
     if(cellScale>0&&!grazing){
-      const u=px+warpX,v=py+warpY,w=pz+warpZ;
+      const u=px+turnX,v=py+turnY,w=pz+turnZ;
       field(weather,(.36*u-.8*v+.48*w)/337100,(.48*u+.6*v+.64*w)/175300,(-.8*u+.6*w)/236900,cell);
     }
     let transmission=1,r=0,g=0,blue=0;
@@ -164,9 +175,10 @@ export function createCloudField(){
       let moisture=humidity,base=4780,depth=humidity,warp=0;
       if(cellScale>0){
         const scale=R/(R+height);
-        const u=x*scale+warpX,v=y*scale+warpY,w=z*scale+warpZ;
+        const u=x*scale+turnX,v=y*scale+turnY,w=z*scale+turnZ;
         if(grazing)field(weather,(.36*u-.8*v+.48*w)/337100,(.48*u+.6*v+.64*w)/175300,(-.8*u+.6*w)/236900,cell);
-        moisture+=.58*cell[0]*cellScale;
+        const entrained=.23*dense*smooth((cell[2]+.58*cell[3]-.025)/.325);
+        moisture+=(.58*cell[0]-entrained)*cellScale;
         base+=1860*cell[1]*cellScale;
         depth=moisture+.34*cell[3]*cellScale;
         if(vapourScale>0){
@@ -197,9 +209,9 @@ export function createCloudField(){
         const invR=1/(R+height),nx=x*invR,ny=y*invR,nz=z*invR;
         const ax=warpX*.000015+.31*cell[3],ay=warpY*.000015+.31*cell[1],az=warpZ*.000015+.31*cell[0];
         const vertical=nx*ax+ny*ay+nz*az;
-        const u=x-.44*dh*nx+.94*lift+shear.x*windHeight+rising*cell[2]+sinking*cell[0]+3100*vapour[3]+uplift*dh*(ax-vertical*nx);
-        const v=y-.44*dh*ny-.33*lift+shear.y*windHeight+rising*cell[0]+sinking*cell[1]+2600*vapour[1]+uplift*dh*(ay-vertical*ny);
-        const w=z-.44*dh*nz+.27*lift+shear.z*windHeight+rising*cell[1]+sinking*cell[2]+3500*vapour[0]+uplift*dh*(az-vertical*nz);
+        const u=x-.44*dh*nx+.94*lift+shear.x*windHeight+rising*cell[2]+sinking*cell[0]+cross*cell[1]+3100*vapour[3]+uplift*dh*(ax-vertical*nx);
+        const v=y-.44*dh*ny-.33*lift+shear.y*windHeight+rising*cell[0]+sinking*cell[1]+cross*cell[0]+2600*vapour[1]+uplift*dh*(ay-vertical*ny);
+        const w=z-.44*dh*nz+.27*lift+shear.z*windHeight+rising*cell[1]+sinking*cell[2]+cross*cell[3]+3500*vapour[0]+uplift*dh*(az-vertical*nz);
         const l=(.36*u-.8*v+.48*w)/18670,j=(.48*u+.6*v+.64*w)/13710,k=(-.8*u+.6*w)/16190;
         mass+=broad*(noise(cloud,l,j,k)-.040985);
         if(fine>0){

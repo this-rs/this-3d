@@ -15,3 +15,23 @@ export function weatherClock(start){
     },
   };
 }
+
+// Wind, vegetation and free waves use real seconds at every altitude.
+// Only an immersed walker couples them to the bounded lake simulation.
+// A camera invalidation or a missed GPU frame is never a pause.
+export function surfaceClock(){
+  let time=0,last;
+  return {
+    get time(){return time;},
+    // Recorded sequences supply their own time, including on takeover.
+    seek(seconds,now){time=seconds;last=now;},
+    advance(now,running,waterStep){
+      if(!running){last=undefined;return;}
+      if(last===undefined)last=now;
+      if(now<=last)return;
+      const delta=(now-last)/1000;
+      time+=waterStep?waterStep(delta):delta;
+      last=now;
+    },
+  };
+}

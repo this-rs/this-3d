@@ -1,3 +1,4 @@
+import {leafTransmissionGLSL} from './plant-light.js';
 import {shootShape} from './shoot-shape.js';
 import {barkGLSL} from './bough.js';
 import * as THREE from 'three';
@@ -202,6 +203,7 @@ export function crownCoverage(pixels,width){
 
 export const foliageGLSL=/* glsl */`
   ${barkGLSL}
+  ${leafTransmissionGLSL}
   uniform highp sampler2DArray foliar;
   varying vec3 shootRay;
   // A local frame from the actual deformed triangle. The sign of the
@@ -224,7 +226,7 @@ export const foliageGLSL=/* glsl */`
     vec3 n=axis*sqrt(max(.025,1.-dot(tilt,tilt)))+tangent*tilt.x+cross(axis,tangent)*tilt.y;
     vec3 eye=-shootRay*inversesqrt(max(.0001,dot(shootRay,shootRay)));
     if(dot(n,eye)<0.)n=-n;
-    float nl=dot(n,sun);
+    float nl=dot(n,sun)*smoothstep(0.,.12,sun.y);
     float forward=max(0.,-dot(eye,sun));
     float through=max(-nl,0.);
     float direct=max(nl,0.);
@@ -236,7 +238,7 @@ export const foliageGLSL=/* glsl */`
     vec3 pigment=mix(vec3(.71,.86,.89),vec3(1.32,1.21,.68),young);
     vec3 c=base*pigment*(.72+.17*n.y+open*(.16+.56*direct));
     float transmit=through*(.26+forward*forward*1.04)*(.46+.54*broad);
-    c+=vec3(.34,.52,.084)*open*lamina*transmit*(.46+.54*young);
+    c+=leafTransmission(sun.y)*open*lamina*transmit*(.46+.54*young);
     // Keep flushing tips the same colour as their spatial counterparts.
     c+=vec3(.159,.216,.038)*(1.-broad)*smoothstep(.65,.89,field.b)
       *(.49+.51*open)*(.56+.58*direct+.66*transmit);

@@ -505,6 +505,33 @@ some remote heights and coastlines. The original inlet is preserved.
 At altitude, two oblique material projections break the square repeat
 without changing the geographical climate samples used to site trees.
 
+The sun button opens a local solar clock and a season selector. These
+are apparent solar hours, not civil time zones. For example,
+`?heure=17.45&jour=80#sentier` starts at the lake at 17:27 on the
+March equinox. The reference hour at longitude zero (default 07:36)
+and day of the year (default 172) remain fixed during travel. The local
+clock advances an hour per 15° east. Direct links to named snow and
+remote forest close-ups start at 09:30 local on day 80 unless overridden. Switching hours rebuilds directional
+lighting asynchronously and keeps the current camera, canvas and tracks.
+
+The engine accepts `solarHour` and `solarDay` in the options of
+`createDescent` and `view.travel`. Omitting the hour on first creation
+preserves the historical camera fixtures. Later transfers inherit the
+planet-fixed light, including through polar day and night. The shader
+uses optical air mass for the beam, diffuse twilight and a near-ground
+approximation to forward scattering from three samples of terrain
+visibility. This does not simulate multiple scattering. The water and
+atmospheric clocks advance during zoom and preparation independently of
+the fixed solar instant. Weather speed does not accelerate the waves.
+Use `node web/examples/descent/check-solar.mjs` to check the clock
+and `check-steering.mjs` to check interrupted grabs in Chromium.
+
+The inlet keeps its original ground, including all four corners of the
+former 4.6 km half-width. A continuous watershed now blends surrounding
+peaks into the distant terrain. Crossed mineral and cover samples suppress
+grid-aligned repetition while the normal footprint integrates subpixel
+facets. Humid cloud fronts bend convective cells on independent axes.
+
 The scroll direction for the wheel and two-finger scrolling defaults to
 inverted on macOS. The arrow next to the timeline toggles it on any
 platform. The preference is stored locally if storage is available.
@@ -516,7 +543,11 @@ flight. Release to confirm, or use Escape before the next chart commits.
 During the oblique approach the crosshair follows the projected landing
 column. If it is outside the lens, only the coordinates remain visible. The current chart can preview a bounded offset while the
 next one is prepared. Long zooms may pause at the coverage limit. On release
-the final approach continues to the requested altitude. Pointer deltas
+the final approach continues to the requested altitude. Capture loss,
+a system gesture or a release outside the canvas retains the last aim.
+Repeated right drags share a 320 ms quiet interval before building the
+terrain. A zoom reaching the current chart boundary can request it sooner.
+Pointer deltas
 accumulate in metres, but the camera approaches their exact destination
 once per displayed frame, even when the weather clock is stopped. The left button
 still turns the view, and the ground controls keep their normal behaviour.

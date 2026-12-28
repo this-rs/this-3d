@@ -24,7 +24,7 @@ uniform sampler2D field;
 ${bodyShadow}
 float sat(float v){return clamp(v,0.,1.);}
 const vec3 extinction=vec3(.26,.095,.071);
-const vec3 scatter=vec3(.008,.102,.124);
+vec3 lakeScatter(){return dayFill(sun.y)*vec3(.008,.102,.124);}
 vec3 sunlight() {
   // Reverse the refracted incident ray so it points towards the source.
   return -refract(-sun,vec3(0.,1.,0.),1./1.333);
@@ -33,12 +33,13 @@ vec3 pathLight(vec3 light,vec3 ray,float distanceToHit){
   vec3 axis=sunlight();
   float deep=abs(cameraPosition.y);
   float limit=min(24.,distanceToHit);
-  vec2 start=cameraPosition.xz+axis.xz*deep/axis.y;
-  vec2 stepXZ=(ray.xz-axis.xz*ray.y/axis.y)*limit/5.;
+  vec2 slope=axis.xz/max(.35,axis.y);
+  vec2 start=cameraPosition.xz+slope*deep;
+  vec2 stepXZ=(ray.xz-slope*ray.y)*limit/5.;
   // Sample irradiance along the eye ray in sun space. A shaft stays
   // attached to the ripples when the camera turns.
   float shaft=0.;
-  for(int i=0;i<5;i++){
+  if(sun.y>0.)for(int i=0;i<5;i++){
     vec2 p=start+(float(i)+.5)*stepXZ;
     vec2 uv=(p-fluxChart.xy)*fluxChart.z;
     float loss=smoothstep(.35,.47,max(abs(uv.x),abs(uv.y)));
@@ -46,8 +47,10 @@ vec3 pathLight(vec3 light,vec3 ray,float distanceToHit){
   }
   float forward=pow(max(0.,dot(ray,axis)),5.);
   float lightPath=max(0.,deep-.37*ray.y*limit);
-  vec3 inscatter=scatter*exp(-lightPath*.078)*(.63+.44*ray.y+.148*shaft)
-      +vec3(.16,.29,.26)*forward*max(.02,shaft*.36-.51);
+  vec3 column=vec3(.008,.102,.124)*exp(-lightPath*.078);
+  vec3 inscatter=column*dayFill(sun.y)*(.63+.44*ray.y)
+      +dayBeam/vec3(2.2,1.81,1.42)*(column*(.148*shaft)
+        +vec3(.16,.29,.26)*forward*max(.02,shaft*.36-.51));
   return mix(inscatter,light,exp(-extinction*distanceToHit));
 }
 `;
@@ -73,9 +76,9 @@ void main(){
   vec3 albedo=mix(gravel,vec3(.135,.108,.086)*(.68+.7*silt.g),.63*settling);
   albedo=(.036+albedo)*vec3(1.34,1.03,.82)*(.63+.68*bed.g+.31*(silt.b-.5));
   vec3 l=sunlight();
-  vec3 transmission=exp(-extinction*depth/l.y);
+  vec3 transmission=exp(-extinction*depth/max(.35,l.y));
   vec3 beam=dayBeam*transmission*focusedSun(site)*max(.08,dot(n,l));
-  vec3 amb=vec3(.092,.24,.31)*(.6+.4*n.y);
+  vec3 amb=dayFill(sun.y)*vec3(.092,.24,.31)*(.6+.4*n.y);
   float occlusion=swimmerShadow(p,site.y);
   vec3 bottom=albedo*(beam*(1.-.77*occlusion)+amb*(1.-.25*occlusion));
   vec3 colour=pathLight(bottom,ray,dist);
@@ -118,7 +121,7 @@ void main(){
       float coverage=(1.-smoothstep(.93,1.,border))*reflected.a;
       mirrorWeight=coverage*(1.-smoothstep(8.,${mirrorReach}.,distanceToTop));
       vec3 tc=exp(-extinction*min(10.,distanceToTop));
-      nearby=max((reflected.rgb-scatter*(1.-tc))/tc,vec3(0.));
+      nearby=max((reflected.rgb-lakeScatter()*(1.-tc))/tc,vec3(0.));
     }
   }
   // A fully covered mirror ray already sees the real bed. The fallback
@@ -131,8 +134,8 @@ void main(){
     float below=mix(depth,corrected,.74);
     vec2 bed=p+offset*below;
     vec2 unusedSlope;
-    vec3 soil=sediment(bed,dp,false,unusedSlope)*vec3(.62,.85,.67);
-    vec3 distant=mix(scatter,soil,exp(-extinction*(below+below/max(.02,-bounce.y))));
+    vec3 soil=sediment(bed,dp,false,unusedSlope)*dayFill(sun.y)*vec3(.62,.85,.67);
+    vec3 distant=mix(lakeScatter(),soil,exp(-extinction*(below+below/max(.02,-bounce.y))));
     colour=mix(distant,nearby,mirrorWeight);
   }
   if(above.y>.001){

@@ -9,41 +9,67 @@ import {bakeTerrainLight} from './terrain-light.js';
 // the extinction length of the atmosphere.
 export const daylightAirGLSL=/* glsl */`
 uniform vec3 sun;
-vec3 dayHorizon(vec3 ray) {
+// Air mass through a spherical atmosphere, expressed relative to the
+// existing high-sun reference. At grazing incidence the finite tangent
+// chord reddens the direct beam independently of the diffuse sky.
+vec3 daySolar(float elevation){
+  float air=inversesqrt(.0013+elevation*elevation);
+  vec3 extinction=exp(-vec3(.085,.186,.344)*max(0.,air-2.75));
+  return vec3(2.20,1.81,1.42)*extinction*smoothstep(-.012,.013,elevation);
+}
+#define dayBeam daySolar(sun.y)
+vec3 dayFill(float elevation){
+  float twilight=smoothstep(-.212,.055,elevation);
+  float daylight=smoothstep(-.04,.36,elevation);
+  return mix(vec3(.020,.035,.069),vec3(.33,.46,.64),twilight)
+        +daylight*vec3(.67,.54,.36);
+}
+vec3 dayHorizonAt(vec3 ray,float elevation){
   float mu=clamp(dot(ray,sun),-1.,1.);
   float a=max(mu,0.);
   const float g=.82;
   const float peak=(1.-g)*(1.-g);
   float q=peak/(peak+2.*g*(1.-mu));
-  vec3 horizon=mix(vec3(.48,.638,.855),vec3(1.34,1.026,.68),a*a*a*a);
-  return horizon+vec3(5.2,3.43,1.62)*(q*sqrt(q));
+  float sky=smoothstep(-.224,.12,elevation);
+  float ember=smoothstep(-.205,-.015,elevation)*(1.-smoothstep(.015,.33,elevation));
+  vec3 horizon=mix(vec3(.007,.013,.030),vec3(.48,.638,.855),sky);
+  // Warm dust scatters forward. The opposite horizon keeps the cooler
+  // indirect spectrum even while the low solar disc colours the haze.
+  horizon*=1.-ember*vec3(.42,.60,.69);
+  horizon+=ember*vec3(.61,.159,.041)*(.16+.84*a*a);
+  vec3 warmth=mix(vec3(.86,.388,-.175),vec3(1.47,.36,.065),ember);
+  horizon+=sky*warmth*(a*a*a*a);
+  return horizon+daySolar(elevation)*vec3(2.36,1.895,1.14)*(q*sqrt(q));
 }
+vec3 dayHorizon(vec3 ray){return dayHorizonAt(ray,sun.y);}
 vec3 dayTransmission(float metres) {
   return exp(-vec3(.000013,.000017,.000022)*max(metres,0.));
+}
+vec3 dayAmbient(vec3 n,vec3 vis) {
+  vec3 sky=mix(vec3(.067,.064,.053),vec3(.195,.29,.45),.5+.5*n.y);
+  return sky*vis.g*dayFill(sun.y)+dayBeam*vec3(.205,.172,.12)*vis.b;
 }
 `;
 export const daylightGLSL=daylightAirGLSL+/* glsl */`
 uniform float dayExposure;
 uniform sampler2D lightMap;
 uniform vec2 axis,dayCenter;
-const vec3 dayBeam=vec3(2.20,1.81,1.42);
 vec3 dayVisibility(vec2 p) {
   if(dot(axis,axis)==0.)return vec3(1.,1.,0.);
   p-=dayCenter;
   vec2 q=vec2(dot(p,axis),dot(p,vec2(-axis.y,axis.x)));
   return mix(texture2D(lightMap,q+.5).rgb,vec3(1.,1.,0.),smoothstep(.415,.5,max(abs(q.x),abs(q.y))));
 }
-vec3 dayAmbient(vec3 n,vec3 vis) {
-  // Upper and lower hemisphere irradiance and one diffuse terrain bounce.
-  vec3 sky=mix(vec3(.067,.064,.053),vec3(.195,.29,.45),.5+.5*n.y);
-  return sky*vis.g+dayBeam*vec3(.205,.172,.12)*vis.b;
-}
 vec3 daySky(vec3 ray) {
   float a=clamp(dot(ray,sun),0.,1.);
   float y=max(0.,ray.y);
-  vec3 c=mix(vec3(.012,.098,.276),dayHorizon(ray),exp(-y*5.58));
-  c+=vec3(.82,.55,.265)*pow(a,14.);
-  return c+dayBeam*(.3*pow(a,205.)+6.*pow(a,18000.));
+  float sky=smoothstep(-.188,.255,sun.y);
+  vec3 zenith=mix(vec3(.0012,.0038,.011),vec3(.012,.098,.276),sky);
+  vec3 c=mix(zenith,dayHorizon(ray),exp(-y*5.58));
+  // A small disc and a separate forward lobe. Keep the two in linear
+  // radiance until after attenuation through clouds and water.
+  float disc=smoothstep(.999976,.999996,a);
+  return c+dayBeam*(vec3(.373,.304,.187)*pow(a,14.)+.30*pow(a,205.)+16.*disc);
 }
 float dayFresnel(float cosine,float normal) {
   float f=1.-clamp(cosine,0.,1.);

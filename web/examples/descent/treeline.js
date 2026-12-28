@@ -1,3 +1,4 @@
+import {growingSun,crownShadow} from './plant-light.js';
 import {daylightAirGLSL,daylightGLSL} from '../../src/daylight.js';
 import {landscapeAirGLSL} from './landscape-light.js';
 import * as THREE from 'three';
@@ -140,7 +141,8 @@ function meshStand({vertices:v,annuli},sun){
     if(!(slope>0))continue;
     const density=slope/(near?24:41+102*smooth(r,1400,4200));
     const count=Math.floor(.5*ny*density+rand());
-    const noon=Math.max(0,(nx*sun.x+ny*sun.y+nz*sun.z)*inv);
+    const noon=Math.max(0,(nx*growingSun.x+ny*growingSun.y+nz*growingSun.z)*inv);
+    const shade=Math.max(0,(nx*sun.x+ny*sun.y+nz*sun.z)*inv);
     for(let j=0;j<count;j++) {
       let u=rand(),w=rand();
       if(u+w>1){u=1-u;w=1-w;}
@@ -159,7 +161,7 @@ function meshStand({vertices:v,annuli},sun){
       const h=(7+10*rand())*(.44+.66*cover)*smooth(y,2,11);
       const wet=Math.max(0,Math.min(1,stand));
       const leaf=.61*wet*(1-smooth(y,160,480)),pine=.45*(1-wet);
-      trees.push({x,y,z,h,d,shade:noon,...habit(rand,wet,leaf,pine)});
+      trees.push({x,y,z,h,d,shade,...habit(rand,wet,leaf,pine)});
     }
   }
   return trees;
@@ -232,16 +234,17 @@ function planetStand(sun,origin,height){
 
 export function bakeTreeline(data,sun,origin,height){
   const trees=origin?planetStand(sun,origin,height):meshStand(data,sun);
+  const {inverse,strength}=crownShadow(sun);
   trees.sort((a,b)=>b.d-a.d);
   const all=new Float32Array(trees.length*8);
   trees.forEach(({x,y,z,h,shade,width,tint,species},i)=>{
-    all.set([x,y,z,h,shade,width,tint,species],8*i);
+    all.set([x,y,z,h,shade*strength,width,tint,species],8*i);
   });
   // Stamp a short contact shadow and the longer projected crown into
   // a separate coarse map. The trail keeps its original fine shadows.
   const side=1024,shade=new Uint8Array(side*side).fill(255);
-  for(const {x,z,h,width,species} of trees)for(let k=0;k<6;k++){
-    const t=k*.17,l=t*h/sun.y;
+  for(const {x,z,h,width,species} of trees)for(let k=0;k<(strength?6:1);k++){
+    const t=k*.17,l=t*h*inverse;
     const px=side/2+(x-l*sun.x)/8,pz=side/2+(z-l*sun.z)/8;
     // Broadleaf crowns spread above a bare bole. Open pines hold the
     // branches higher still. Retain the short contact at the root.
@@ -250,7 +253,7 @@ export function bakeTreeline(data,sun,origin,height){
     for(let j=Math.floor(pz)-2;j<=pz+2;j++)for(let i=Math.floor(px)-2;i<=px+2;i++){
       if(i<1||j<1||i>=side-1||j>=side-1)continue;
       const f=((i+.5-px)**2+(j+.5-pz)**2)/rr;
-      if(f<1)shade[i+side*j]=Math.min(shade[i+side*j],174+72*f+14*t);
+      if(f<1)shade[i+side*j]=Math.min(shade[i+side*j],255-(81-72*f-14*t)*(k?strength:1));
     }
   }
   return {all,shade,...indexStand(all)};
@@ -310,13 +313,14 @@ export function createTreeline(data,atlas,sun,light,forest,baked){
         // terrain bounce channels in the mirror and direct view.
         vec3 rho=vec3(.011,.019,.012)+leaf*vec3(.014,.019,.001)+pine*vec3(.008,.009,.001);
         rho*=mix(.67,1.31,form.z);
-        vec3 beam=vec3(2.20,1.81,1.42);
-        vec3 ambient=vec3(.146,.214,.313)*visibility.g+beam*vec3(.205,.172,.12)*visibility.b;
+        vec3 ambient=dayAmbient(vec3(0.,.32,0.),visibility);
         // Interpolate radiance, not squared brightness. The apex of
         // the triangle extends above the treetop to fit broad crowns.
         float side=position.x*dot(right,sun.xz);
         float direct=visibility.r*form.x*(.47+.71*y+.48*side);
-        vec3 crown=rho*(ambient*(.49+.69*y)+beam*direct);
+        float back=max(0.,dot(normalize(delta),sun));
+        float through=visibility.r*back*back*y*(.025+.055*leaf);
+        vec3 crown=rho*(ambient*(.49+.69*y)+dayBeam*(direct+vec3(1.,.86,.24)*through));
         float path=landscapePath(length(delta),cameraPosition.y,root.y);
         colour=mix(dayHorizon(normalize(delta)),crown,dayTransmission(path));
         // Match the rounded promoted tag before selecting the habit.

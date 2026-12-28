@@ -224,7 +224,7 @@ vec3 stone(vec3 n,vec2 p,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   vec2 stretch=sqrt(1.+64.*edge);
   vec2 uv=sign(metre)*(min(abs(metre),vec2(.25))+2.*edge/(1.+stretch));
   vec4 surface=texture2D(facet,uv+.5);
-  float support=(1.-smoothstep(.41,.5,max(abs(uv.x),abs(uv.y))))*
+  float support=(1.-smoothstep(.39,.5,length(uv)))*
     max(smoothstep(70.,215.,length(p)),smoothstep(104.,276.,distance(site,cameraPosition)));
   vec3 local=(surface.rgb-128./255.)*2.;
   local.xz/=stretch;
@@ -272,6 +272,11 @@ vec3 stone(vec3 n,vec2 p,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   vec2 px=dFdx(p),py=dFdy(p);
   vec2 grove=mat2(92.,37.,-44.,81.)*(mass.ba-.5);
   vec4 cover=textureGrad(field,(p+1.35*drainage+grove)/211.,px/211.,py/211.);
+  // Cross the main watershed with a second, non-commensurate
+  // catchment. Preserve variance without the square 211 m repeat.
+  vec2 tributary=textureGrad(field,crossGrain*(p-.71*drainage+.43*grove.yx)/293.,
+                             crossGrain*px/293.,crossGrain*py/293.).ab;
+  cover.ba=clamp(.5+.79*(cover.ba-.5)+.61*(tributary-.5),0.,1.);
   vec2 brush=p-.57*drainage+.17*grove.yx+mat2(8.,4.,-4.,9.)*(cover.ba-.5);
   vec4 scrub=textureGrad(field,brush/43.,px/43.,py/43.);
   // Keep the understory anchored even on a flat floodplain. The
@@ -300,7 +305,12 @@ vec3 stone(vec3 n,vec2 p,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   bump.xz+=mat2(.19,.13,-.13,.19)*(scrub.ba-.5)+.095*(cover.ab-.5);
   bump+=fracture*(.53+.67*cliff)*exposure;
   vec3 face=n;
-  n=normalize(n+(bump-n*dot(n,bump))*(.97+.85*cliff+highland*.83));
+  // Integrate small facets along a grazing footprint, instead of
+  // lighting stretched ridges as if the observer were standing on them.
+  float footprint2=max(dot(px,px),dot(py,py));
+  float resolved=inversesqrt(1.+.065*footprint2);
+  float strength=.97+(.85*cliff+.63*highland)*resolved;
+  n=normalize(n+(bump-n*dot(n,bump))*strength);
 
   // Broken and shaded pockets hold soil below the timberline. Short
   // grass gives way to the ground colour of unresolved conifer stands.

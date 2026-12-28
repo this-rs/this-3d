@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {daylightAirGLSL} from '../../src/daylight.js';
 
 const gravity=9.81,columns=29,mid=(columns-1)/2;
 
@@ -33,8 +34,7 @@ function createSheets(sun,surfaceAt) {
         flow=film;
         gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
       }`,
-    fragmentShader:/* glsl */`
-      uniform vec3 sun;
+    fragmentShader:daylightAirGLSL+/* glsl */`
       varying vec3 world;
       varying vec4 flow;
       // Coordinates ride with each jet. Thin spots open as the sheet
@@ -85,7 +85,7 @@ function createSheets(sun,surfaceAt) {
         vec3 tint=mix(vec3(.021,.097,.109),sky,smoothstep(-.4,.28,through.y));
         vec3 colour=mix(tint,reflected,.28+.72*fresnel);
         colour=mix(colour,vec3(.73,.84,.83),.38*rim+.54*froth);
-        colour+=vec3(1.,.92,.76)*glint;
+        colour=dayFill(sun.y)*colour+dayBeam/vec3(2.2,1.81,1.42)*vec3(1.,.92,.76)*glint;
         float opacity=.075+.45*fresnel+.47*rim+.62*froth+.77*glint;
         float fade=smoothstep(0.,.055,life)*(1.-smoothstep(.34,.86,life));
         float fragments=smoothstep(.05,.25,spray-.27*life);
@@ -288,8 +288,7 @@ export function createSplash({sun=new T.Vector3(.748,.36,-.567).normalize(),surf
           viewportHeight*vec2(projectionMatrix[0][0]/projectionMatrix[1][1],1.);
         streak=vec4(axis,tail/width,pixels*pixels/(width*width));
       }`,
-    fragmentShader:/* glsl */`
-      uniform vec3 sun;
+    fragmentShader:daylightAirGLSL+/* glsl */`
       varying vec4 streak;
       varying vec3 eye;
       varying vec2 ligament;
@@ -315,7 +314,8 @@ export function createSplash({sun=new T.Vector3(.748,.36,-.567).normalize(),surf
         float sky=smoothstep(-.22,.21,r.y);
         vec3 colour=mix(vec3(.032,.119,.133),vec3(.64,.81,.94),sky);
         colour+=vec3(.48,.52,.52)*rim;
-        colour=mix(vec3(.56,.74,.81),colour,resolved)+vec3(1.7,1.56,1.22)*glint;
+        colour=dayFill(sun.y)*mix(vec3(.56,.74,.81),colour,resolved)
+          +dayBeam/vec3(2.2,1.81,1.42)*vec3(1.7,1.56,1.22)*glint;
         float alpha=streak.w*(.48+.38*rim+.24*sky+1.9*glint)*mix(1.,.49+.51*u,neck);
         alpha=min(.97,alpha)*(1.-smoothstep(.46,1.,r2));
         gl_FragColor=sRGBTransferOETF(vec4(colour,alpha));

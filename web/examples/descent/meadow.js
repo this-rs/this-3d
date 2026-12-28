@@ -1,3 +1,4 @@
+import {plantLight,growingSun,crownShadow} from './plant-light.js';
 import * as THREE from 'three';
 import {trailDistance} from './site.js';
 import {createBracken,fernRadius,plantCoverage} from './bracken.js';
@@ -158,6 +159,7 @@ function herbAtlas() {
 const vertex=/* glsl */`
   attribute vec4 foot,axis,tone;
   uniform vec3 sunlight;
+  uniform vec4 plantDay;
   uniform float seconds;
   varying vec2 coord;
   varying vec3 pigment;
@@ -218,7 +220,7 @@ const vertex=/* glsl */`
     float lobe=back*back;
     float through=exposure*crown*lobe*(.91+1.94*lobe*lobe);
     float scatter=.59+.71*facing*facing+.34*axis.x;
-    pigment*=1.+vec3(1.29,.83,.31)*through*scatter;
+    pigment*=plantDay.rgb*(1.+vec3(1.29,.83,.31)*through*scatter*plantDay.w);
     // Both layers follow the same local tangent. The oblique fringes also
     // show blades when the visitor looks straight down between their feet.
     // The gust is continuous across clumps, root anchored and shared
@@ -445,6 +447,7 @@ function restoreCells({data,radii,records},broad){
 function patches(height,shade,sun,forestShadow,broad,seed,ground,habitat,crownCell,baked) {
   const layer=(broad?2183465:573742)^seed,initial=generator(layer),point=new THREE.Vector3();
   const warmth=habitat?.warmth??.55;
+  const {strength}=crownShadow(sun);
   // The planet probe returns the interpolated terrain normal in the same
   // lookup as the height. Plain height fields can leave it untouched.
   const normal=new Float64Array(3);
@@ -492,7 +495,8 @@ function patches(height,shade,sun,forestShadow,broad,seed,ground,habitat,crownCe
       const mapped=!Number.isNaN(normal[1]);
       const nx=mapped?normal[0]:-dx,ny=mapped?normal[1]:1,nz=mapped?normal[2]:-dz;
       const horizontal=nx*nx+nz*nz;
-      const lit=saturate((sun.y*ny+nx*sun.x+nz*sun.z)/Math.sqrt(ny*ny+horizontal));
+      const inv=1/Math.sqrt(ny*ny+horizontal);
+      const lit=strength*saturate((sun.y*ny+nx*sun.x+nz*sun.z)*inv);
       const shadow=forestLight(forestShadow?.image,x,z)*shade.light(x,z);
       // Sample the same visibility as the terrain. Skylight persists in
       // shade while warm transmitted sunlight falls away with the beam.
@@ -518,7 +522,11 @@ function patches(height,shade,sun,forestShadow,broad,seed,ground,habitat,crownCe
       // and go to seed earlier. Both LODs use the same local mixture.
       const bloom=moisture(x*.53+warp,z*.53,seed);
       const canopy=closure(crowns,x,z);
-      const sunlit=lit*beam*(1-.82*canopy),drain=saturate(.83*slope);
+      // A supplied static shade field can itself describe the habitat.
+      // For projected shadows, use season-long cover and aspect instead.
+      const openness=shade.exposure?shade.exposure(canopy):shadow;
+      const aspect=shade.exposure?saturate((growingSun.y*ny+nx*growingSun.x+nz*growingSun.z)*inv):ny*inv;
+      const sunlit=aspect*openness*openness*(1-.82*canopy),drain=saturate(.83*slope);
       const dry=saturate(.51+.45*sunlit+.25*warmth+.27*drain-.94*damp);
       const ochre=saturate(variation+.05+.69*dry+.22*(1-growth)-.19*cover);
       const shadeHerb=saturate((.09+.86*damp-.37*dry)*(1-sunlit)*(.31+.75*bloom)
@@ -536,12 +544,12 @@ function patches(height,shade,sun,forestShadow,broad,seed,ground,habitat,crownCe
       // Reserve the upper reach of the broad fern tile for mature fronds.
       const mature=broad&&!litter&&!flower&&form<THREE.MathUtils.smoothstep(
         damp+.34*(warp-.5)-.31*drain,.31,.76)
-        *THREE.MathUtils.smoothstep(canopy+1-shadow,.17,.56)*.93;
+        *THREE.MathUtils.smoothstep(canopy+1-openness,.17,.56)*.93;
       const tile=mature?4:litter?3:herb?4+Math.floor(2*form):flower?12+Math.floor(3.41*local+.59*form):
         reed?(form<.333?6:form<.667?7:11):
         ochre>.5&&r<.71+.20*dry?8+Math.floor(3*form):Math.floor(3*form);
       const reach=mature?.44+.26*rise:(litter?0:reed?.27+.44*stand*rise:herb?.12+.25*rise:
-        flower?.21+.32*rise:.085*rise)*(.58+.42*shadow);
+        flower?.21+.32*rise:.085*rise)*(.58+.42*openness);
       const scale=size*(1-.22*dry-.12*drain)*(mature?.85+.22*damp:litter?.86:herb?1+.19*canopy:1-.41*canopy);
       const light=colour*(1+.46*canopy*(1-beam))*(mature?1+.24*(1-beam):1);
       values.push(x,root,z,dz,u,v,dx,scale,light*(litter?.79+.41*hue:.80+.36*ochre+.09*beam-.035*shadeHerb),
@@ -553,7 +561,7 @@ function patches(height,shade,sun,forestShadow,broad,seed,ground,habitat,crownCe
       const sheared=scale*(1+grade);
       extent=Math.max(extent,(broad?1.25+.83*reach:.8+.81*reach)*sheared+.025);
       if(!broad)radii.push((.46+.79*reach)*sheared+.025);
-      if(original&&!broad)shade.stamp(x-.09*sun.x*scale,z-.09*sun.z*scale,.26*scale,.1+.08*scale);
+      if(original&&!broad)shade.stamp(x-.09*sun.x*scale*strength,z-.09*sun.z*scale*strength,.26*scale,.1+.08*scale);
     }
     if(values.length)return {data:Float32Array.from(values),bounds,broad,pad:extent,
       extent:bounds.clone().expandByScalar(extent),
@@ -661,7 +669,7 @@ function band(group,atlas,fields,fine,sun,seconds) {
   ['foot','axis','tone'].forEach((name,i)=>g.setAttribute(name,new THREE.InterleavedBufferAttribute(buffer,4,i*4)));
   if(fine)g.setAttribute('lodWeight',new THREE.InterleavedBufferAttribute(buffer,1,stride));
   const material=new THREE.ShaderMaterial({
-    uniforms:{seconds,herbs:{value:atlas},sunlight:{value:sun}},vertexShader:vertex,fragmentShader:fragment,
+    uniforms:{seconds,herbs:{value:atlas},sunlight:{value:sun},plantDay:plantLight(sun)},vertexShader:vertex,fragmentShader:fragment,
     defines:fine?{LEAVES:1}:{},side:THREE.DoubleSide,alphaToCoverage:!fine,
   });
   const mesh=new THREE.Mesh(g,material);

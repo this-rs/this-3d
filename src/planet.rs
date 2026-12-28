@@ -259,14 +259,18 @@ fn drainage(x: f64, z: f64, base: f64, detail: Detail) -> f64 {
 
 fn region<M: Math>(x: f64, z: f64, detail: Detail, front: bool) -> f64 {
     let base = elevation::<M>(x, z);
-    let local = if front {
-        x.abs().max(z.abs())
-    } else {
-        f64::INFINITY
-    };
-    if local <= 4600.0 {
+    // Keep the entire old inlet inside the unmodified core. A smooth
+    // watershed replaces the diagonal crease from max(abs(x), abs(z)).
+    let r2 = x * x + z * z;
+    if !front || r2 >= 50000.0 * 50000.0 {
+        return drainage(x, z, base, detail);
+    }
+    if r2 <= 6510.0 * 6510.0 {
         return base;
     }
+    let local = 4600.0
+        + (M::sqrt(r2) - 6510.0)
+            * (1.05 + 0.095 * noise((x + 0.4 * z) / 12400.0, (z - 0.4 * x) / 9580.0));
     if local < 41000.0 {
         let strength = 48.0 + 96.0 * smooth((base - 24.0) / 1160.0);
         let detail_height = strength * folds(x / 3581.0 + 7.0, z / 3581.0 - 19.0, 9, 0.50, 0.507)

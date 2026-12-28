@@ -15,6 +15,7 @@ const vertexShader=/* glsl */`
   varying float visible;
   varying vec3 shootRay;
   uniform vec3 light;
+  uniform vec4 plantDay;
   varying vec2 st;
   varying vec3 pigment;
   varying float species,sunAccess;
@@ -26,7 +27,7 @@ const vertexShader=/* glsl */`
     float face=abs(dot(normal,light));
     vec3 beam=vec3(.89,.79,.63)*(.39+.55*face);
     vec3 ambient=vec3(.27,.29,.381)+.105*normal.y;
-    pigment=tint*(ambient+beam*open.x)*(.75+.42*uv.y);
+    pigment=tint*(ambient+beam*open.x*plantDay.w)*(.75+.42*uv.y);
     species=open.y;
     st=uv;
     gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
@@ -35,6 +36,7 @@ const fragmentShader=/* glsl */`
   uniform vec3 light;
   ${foliageGLSL}
   uniform float growth;
+  uniform vec4 plantDay;
   varying float visible;
   varying vec2 st;
   varying vec3 pigment;
@@ -44,7 +46,7 @@ const fragmentShader=/* glsl */`
     float cover=growth*visible*smoothstep(.05,.81,leaf.a);
     vec3 c=leafLight(leaf,st,pigment,light,sunAccess,1.,cover);
     if(cover<.075)discard;
-    gl_FragColor=vec4(c,cover);
+    gl_FragColor=vec4(c*plantDay.rgb,cover);
   }`;
 
 // Young aspens grow in clonal groups on the meadow edge. Their lower

@@ -610,7 +610,7 @@ vec3 immersedLight(vec3 base,vec3 n,vec3 view,float roughness,vec3 vis,
   float d=nh*nh*(a2-1.)+1.;
   float g=.5/max(.001,nl*sqrt(nv*nv*(1.-a2)+a2)+nv*sqrt(nl*nl*(1.-a2)+a2));
   float f=dayFresnel(dot(view,halfVector),.003)*smoothstep(0.,.045,nv);
-  vec3 diffuse=base*mix(dayAmbient(n,vis),vec3(.092,.24,.31)*vis.g,.47)*exp(-sigma*depth);
+  vec3 diffuse=base*mix(dayAmbient(n,vis),dayFill(sun.y)*vec3(.092,.24,.31)*vis.g,.47)*exp(-sigma*depth);
   float entry=1.-dayFresnel(dot(sun,surface),.0204);
   return diffuse+beam*(entry*focus*vis.r*nl)*((1.-f)*base+f*a2*g/(d*d));
 }
@@ -622,7 +622,8 @@ void main(){
   if(waterPass==1&&contact>.004)discard;
   vec3 n=normalize(up),eye=normalize(cameraPosition-world);
   vec3 vis=dayVisibility(world.xz);
-  vec3 waterLight=mix(vec3(.26,.39,.61)*vis.g,vec3(1.),vis.r);
+  vec3 skyFill=dayFill(sun.y);
+  vec3 waterLight=skyFill*mix(vec3(.26,.39,.61)*vis.g,vec3(1.),vis.r);
   // Weave and stress folds in the rest coordinates stay glued to wet
   // fabric. Fade each frequency out as its projected period shrinks.
   float thread=fabricThread(local);
@@ -742,7 +743,7 @@ void main(){
     // Broad light reflected from the water enters the underside of
     // the chin, cheek and fingers in the shade of the moving arm.
     float fill=smoothstep(-.8,.84,-n.y)*(1.-smoothstep(.18,1.01,contact));
-    radiance+=base*vec3(.095,.186,.216)*fill*occlusion;
+    radiance+=base*skyFill*vec3(.095,.186,.216)*fill*occlusion;
   }
   float edge=1.-clamp(dot(n,eye),0.,1.);
   radiance+=dayBeam*(.066*vis.r*edge*edge*edge*max(0.,dot(n,sun)));
@@ -754,7 +755,7 @@ void main(){
     dayFresnel(1.-edge,.032)*(.38*sheen+.68*(1.-smoothstep(.23,.41,cloth.a)));
   // A convex bead only glints where the meniscus reflects the sky.
   // Its opposing side picks up the darker, green lake below the bank.
-  vec3 wetEnvironment=mix(vec3(.018,.075,.069),min(sky,vec3(2.)),
+  vec3 wetEnvironment=mix(skyFill*vec3(.018,.075,.069),min(sky,vec3(2.)),
     smoothstep(-.075,.18,reflected.y));
   // Even a front-facing pixel covers the steep shoulders of a
   // millimetre-scale water lens. Integrate their glancing reflection
@@ -762,7 +763,7 @@ void main(){
   // head catches the sky while the recessed trail stays darker.
   float curve=clamp(1.81*bead+.18*trace,0.,1.);
   float horizon=smoothstep(-.54,.48,reflected.y);
-  vec3 arc=mix(vec3(.045,.126,.136),vec3(.58,.73,.92),horizon);
+  vec3 arc=skyFill*mix(vec3(.045,.126,.136),vec3(.58,.73,.92),horizon);
   float meniscus=dayFresnel(1.-edge,.0204)*min(1.,.89*bead+.43*trace);
   radiance=mix(radiance,arc,vis.g*curve*(.037+.113*curve));
   radiance=mix(radiance,wetEnvironment,meniscus*vis.g);
@@ -773,7 +774,7 @@ void main(){
     vec3 lensSky=min(sky,vec3(2.));
     if(waterPass==2&&!mirrorPass&&reflected.y>0.)
       lensSky=reflectedBank(reflected);
-    vec3 lake=vec3(.014,.092,.098)*(.55+.45*max(0.,dot(n,sun)));
+    vec3 lake=skyFill*vec3(.014,.092,.098)*(.55+.45*max(0.,dot(n,sun)));
     float horizon=smoothstep(-.032,.04,reflected.y);
     vec3 lens=mix(lake,lensSky,horizon);
     float coat=dayFresnel(1.-edge,.18);
@@ -782,7 +783,7 @@ void main(){
   if(pattern>.5){
     float gloss=sheen*max(bare,1.-smoothstep(.53,.62,cloth.a));
     float fresnel=dayFresnel(1.-edge,.034);
-    vec3 lake=vec3(.036,.126,.135);
+    vec3 lake=skyFill*vec3(.036,.126,.135);
     vec3 environment=mix(lake,min(sky,vec3(2.)),smoothstep(-.065,.16,reflected.y));
     radiance+=gloss*fresnel*environment*.91;
   }
@@ -791,7 +792,7 @@ void main(){
     vec3 sigma=vec3(.26,.095,.071);
     vec3 lit=immersedLight(base,n,eye,cloth.a,vis,vec3(0.,1.,0.),sigma,depth,.25+.75*focusedSun(world));
     vec3 transmittance=exp(-sigma*length(cameraPosition-world));
-    radiance=mix(vec3(.008,.102,.124),lit,transmittance);
+    radiance=mix(skyFill*vec3(.008,.102,.124),lit,transmittance);
   }
   if(!submergedView && cameraPosition.y>0. && world.y<.20 && wakeChart.z>0.) {
     float film=dayFresnel(max(0.,eye.y),.0204);
@@ -836,7 +837,7 @@ void main(){
     // A wet meniscus climbs the suit. Air riding over the submerged
     // side should remain visible even as the arm passes beneath it.
     float rim=1.-smoothstep(.0008,.003+.48*aa,abs(contact-.003));
-    radiance=mix(radiance,vec3(.62,.78,.81),rim*(.052+.12*film+.087*wave.a));
+    radiance=mix(radiance,skyFill*vec3(.62,.78,.81),rim*(.052+.12*film+.087*wave.a));
   }
   gl_FragColor=vec4(mirrorPass||(submergedView&&cameraPosition.y>0.)?radiance:dayDisplay(radiance),1.);
 }`;

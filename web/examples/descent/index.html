@@ -364,6 +364,20 @@ input::-moz-range-thumb{width:15px;height:15px;border:none;border-radius:50%;bac
   #snow-depth{padding:0 5px}
 }
 #weather-controls{padding:0;gap:0;border-radius:24px}
+#sun-control{width:41px;border-radius:0 22px 22px 0;border-left:1px solid #fff3;color:var(--accent);padding:0}
+#sun-control svg{width:20px;fill:none;stroke:currentColor;stroke-width:1.55;stroke-linecap:round}
+#solar-panel{width:min(330px,94vw);max-height:92dvh;background:#0a1a29f5;color:#f5fbff;
+  padding:22px;border:1px solid #ffffff36;border-radius:22px;box-shadow:0 14px 40px #0005}
+#solar-panel::backdrop{background:#04131e29}
+#solar-panel h2{font-size:18px;margin:0}
+#solar-panel p{font-size:13px;color:#c3d6e5;margin:6px 0 16px}
+#solar-panel label{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+#solar-panel input,#solar-panel select{flex:none;appearance:auto;width:149px;min-height:40px;padding:5px 10px;
+  background:#162f42;border:1px solid #ffffff26;border-radius:12px}
+#solar-panel .solar-actions{display:flex;justify-content:space-between;margin-top:8px}
+#solar-panel button[type=submit]{background:var(--accent);color:#082521;border-radius:24px;padding:0 20px}
+#solar-panel [role=status]{font-size:13px;color:var(--accent)}
+@media(max-width:390px){#weather-controls{left:6px}#sun-control{width:36px}#through-cloud{padding:0 6px}}
 #weather-controls .perception{border:0;background:transparent}
 #weather-rate{width:87px}
 #forest-site{width:115px}
@@ -376,7 +390,9 @@ input::-moz-range-thumb{width:15px;height:15px;border:none;border-radius:50%;bac
 }
 .landed:has(#snow-controls:not([hidden])) #weather-controls{left:auto;right:var(--pad)}
 @media(max-width:480px){
- .landed:has(#snow-controls:not([hidden])) #weather-controls{display:none}
+ .landed:has(#snow-controls:not([hidden])) #weather-controls{right:6px}
+ .landed:has(#snow-controls:not([hidden])) #weather-controls>:not(#sun-control){display:none}
+ .landed:has(#snow-controls:not([hidden])) #sun-control{border:0;border-radius:22px}
 }
 @media(max-height:460px){
  #weather-controls{top:calc(var(--edge) + 52px)}
@@ -556,7 +572,24 @@ input::-moz-range-thumb{width:15px;height:15px;border:none;border-radius:50%;bac
    </select>
    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
   </label>
+  <button id="sun-control" title="Soleil · Heure locale et saison" aria-label="Régler le soleil" aria-haspopup="dialog">
+   <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/></svg>
+  </button>
  </div>
+ <dialog id="solar-panel" aria-labelledby="solar-title">
+  <form>
+   <h2 id="solar-title">Lumière du soleil</h2>
+   <p id="solar-site"></p>
+   <label>Heure locale<input id="solar-hour" type="time" required></label>
+   <label>Saison<select id="solar-day">
+    <option value="80">21 mars</option><option value="172">21 juin</option>
+    <option value="266">23 septembre</option><option value="355">21 décembre</option>
+   </select></label>
+   <p>Heure solaire au point visé. La lumière varie avec la latitude et la longitude.</p>
+   <div id="solar-state" role="status"></div>
+   <div class="solar-actions"><button type="button" id="solar-cancel">Annuler</button><button type="submit">Appliquer</button></div>
+  </form>
+ </dialog>
  <div id="snow-controls" hidden role="group" aria-label="Marche dans la neige">
   <button id="tracks" aria-pressed="false" title="Regarder ses traces derrière soi et revenir (T)">Mes pas</button>
   <button id="snow" aria-pressed="false" title="Accumulation accélérée, normale ou arrêtée (F)">Neige</button>

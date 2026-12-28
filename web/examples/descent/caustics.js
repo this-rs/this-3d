@@ -10,6 +10,7 @@ uniform sampler2D flux;
 uniform vec3 fluxChart;
 uniform vec2 solarOffset;
 float focusedSun(vec3 world){
+  if(sun.y<=0.)return 1.;
   vec2 uv=(world.xz-world.y*solarOffset-fluxChart.xy)*fluxChart.z;
   float edge=smoothstep(.35,.47,max(abs(uv.x),abs(uv.y)));
   float energy=texture2D(flux,.5+uv).r*5.;
@@ -63,12 +64,11 @@ void main(){
 
 export function createCaustics(uniforms) {
   const size=320,step=1/16,span=size*step;
-  const sun=uniforms.sun.value;
   const target=new T.WebGLRenderTarget(size,size,{depthBuffer:false,
     minFilter:T.LinearMipmapLinearFilter,generateMipmaps:true});
-  const axis=new T.Vector2(sun.x,sun.z).multiplyScalar(1/Math.sqrt(1.333**2-1+sun.y**2));
+  const axis=new T.Vector2();
   const chart=new T.Vector3(0,0,1/span);
-  const light={flux:{value:target.texture},fluxChart:{value:chart},solarOffset:{value:axis}};
+  const light={sun:uniforms.sun,flux:{value:target.texture},fluxChart:{value:chart},solarOffset:{value:axis}};
   const geometry=new T.BufferGeometry(),positions=new Float32Array(size*size*3);
   for(let i=0;i<size*size;i++){
     positions[i*3]=(i%size+.5)/size-.5;
@@ -81,6 +81,11 @@ export function createCaustics(uniforms) {
   const rays=new T.Points(geometry,pass);
   rays.frustumCulled=false;
   function update(renderer,camera,x,z,depth) {
+    // At night receivers use diffuse light only. Never project a stale
+    // pattern from the opposite side of the planet into the lake.
+    const sun=light.sun.value;
+    if(sun.y<=0)return;
+    axis.set(sun.x,sun.z).multiplyScalar(1/Math.sqrt(1.333**2-1+sun.y**2));
     chart.x=Math.round((x+axis.x*depth)/step)*step;
     chart.y=Math.round((z+axis.y*depth)/step)*step;
     renderer.setRenderTarget(target);

@@ -31,7 +31,10 @@ export function terrainLight(relief,sun,chart=lightGrid){
   const {size,step,centerX=0,centerZ=0}=chart,bed=new Float32Array(size*size);
   const length=Math.hypot(sun.x,sun.z);
   const a=length?sun.x/length:1,b=length?sun.z/length:0;
-  const field=bakeTerrainLight({...chart,sun,height(x,z){
+  // Bake a bounded horizon projection. The shader still receives the
+  // signed direction, so a hidden sun has no direct irradiance.
+  const source=sun.y<.015?{x:sun.x,y:.015,z:sun.z}:sun;
+  const field=bakeTerrainLight({...chart,sun:source,height(x,z){
     const h=Math.max(0,relief(x,z));
     x-=centerX;
     z-=centerZ;

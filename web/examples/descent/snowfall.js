@@ -1,4 +1,5 @@
 import {Points,BufferGeometry,BufferAttribute,ShaderMaterial,Vector2,Vector3} from 'three';
+import {daylightAirGLSL} from '../../src/daylight.js';
 
 // Wind and terminal velocity run in real seconds. Accelerating deposition
 // for inspection does not turn the flakes into rain streaks.
@@ -20,10 +21,9 @@ export function createSnowfall({sun=new Vector3(.748,.36,-.567).normalize(),seed
   const drift=new Vector2(),wind=new Vector2();
   const material=new ShaderMaterial({uniforms:{clock,pixels,sun:{value:sun},drift:{value:drift},wind:{value:wind}},
     transparent:true,depthWrite:false,
-    vertexShader:`
+    vertexShader:daylightAirGLSL+`
     uniform float clock,pixels;
     uniform vec2 drift,wind;
-    uniform vec3 sun;
     attribute vec4 crystal;
     varying vec4 tint,shape;
     void main(){
@@ -65,7 +65,9 @@ export function createSnowfall({sun=new Vector3(.748,.36,-.567).normalize(),seed
       vec3 normal=normalize(vec3(turn.y,.45+crystal.y,turn.x));
       float light=abs(dot(normal,sun));
       float back=max(0.,dot(local,sun)/max(.01,length(local)));
-      vec3 colour=vec3(.50,.59,.71)+vec3(.55,.48,.38)*light+.22*back*back;
+      // These small sprites blend directly into the display buffer.
+      vec3 colour=sqrt(dayFill(sun.y))*vec3(.50,.59,.71)
+        +sqrt(dayBeam/vec3(2.2,1.81,1.42))*(vec3(.55,.48,.38)*light+.22*back*back);
       float coverage=min(1.,1.62*size*size/(width*extent));
       tint=vec4(colour,.89*coverage*fade*smoothstep(.22,.62,depth));
     }`,

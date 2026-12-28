@@ -33,7 +33,13 @@ try {
   const flight=await page.evaluateHandle(()=>{
     const canvas=document.querySelector('canvas'),gl=canvas.getContext('webgl2');
     const height=document.querySelector('#height'),seek=document.querySelector('#seek');
-    const state={canvas,gl,peak:0,movedDuringZoom:false};
+    const state={canvas,gl,peak:0,movedDuringZoom:false,builds:[]};
+    const send=Worker.prototype.postMessage;
+    Worker.prototype.postMessage=function(data,...options){
+      if(data?.job==='mesh')state.builds.push([data.lat,data.lon]);
+      return send.call(this,data,...options);
+    };
+    canvas.addEventListener('pointerdown',e=>state.id=e.pointerId);
     const sample=()=>{
       const km=Number(height.textContent.replace(/\s|km/g,'').replace(',','.'));
       state.peak=Math.max(state.peak,km);
@@ -90,6 +96,57 @@ try {
   await page.mouse.up(right);
   assert.equal(await page.evaluate(()=>location.hash),route);
   assert.equal(await page.getAttribute('canvas','aria-busy'),'false');
+
+  // Release capture during a real drag. Queue more grabs in one task so a
+  // fast machine cannot finish preparing the site between interruptions.
+  await page.mouse.down(right);
+  await page.mouse.move(420,202);
+  await aim.waitFor({state:'visible'});
+  const series=await flight.evaluate(state=>{
+    const {canvas,id}=state,output=document.querySelector('#aim-coords');
+    const sample=()=>[Number(output.dataset.lat),Number(output.dataset.lon)];
+    const busy=()=>canvas.ariaBusy==='true'&&!output.hidden;
+    const pointer=(type,x,buttons=2,target=canvas)=>target.dispatchEvent(new PointerEvent(type,{
+      bubbles:true,pointerType:'mouse',pointerId:id,button:2,buttons,clientX:x,clientY:202
+    }));
+    const grab=x=>{
+      pointer('pointerdown',420);
+      pointer('pointermove',x);
+    };
+    state.builds.length=0;
+    const first=sample();
+    pointer('lostpointercapture',0,0);
+    const lost=busy();
+    grab(430);
+    const second=sample();
+    pointer('pointercancel',0,0);
+    const cancelled=busy();
+    grab(422);
+    dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+    const restored=sample();
+    grab(430);
+    const beforeHover=sample();
+    pointer('pointermove',100,0);
+    const hover=busy()&&String(sample())===String(beforeHover);
+    grab(430);
+    pointer('pointerup',435,0,window);
+    const outside=busy();
+    grab(430);
+    dispatchEvent(new Event('blur'));
+    return {lost,cancelled,restored,hover,outside,blur:busy(),first,second,last:sample()};
+  });
+  await page.mouse.up(right);
+  for(const key of ['lost','cancelled','hover','outside','blur'])assert.ok(series[key],key);
+  assert.deepEqual(series.restored,series.second,'Escape returns to the previous release');
+  assert.ok(series.last[1]<series.second[1]&&series.second[1]<series.first[1],
+    'successive rightward grabs continue west from the last target');
+  await page.waitForFunction(()=>document.querySelector('canvas').ariaBusy==='false'&&
+    document.querySelector('#aim-coords').hidden);
+  assert.deepEqual(await flight.evaluate(state=>state.builds),[series.last],
+    'only the final release should start a terrain worker');
+  assert.equal(await page.evaluate(()=>location.hash),
+    '#vol='+series.last.map(n=>n.toFixed(7)).join(',')+',0.30000000');
+  assert.ok(await flight.evaluate(state=>state.peak<1000),'a second grab returned to orbit');
   await wheel.click();
   assert.equal(await wheel.getAttribute('aria-pressed'),'false');
   assert.equal(await page.evaluate(()=>localStorage.getItem('nadir.invertWheel')),'false');
@@ -113,5 +170,5 @@ try {
     gl===canvas.getContext('webgl2')&&!gl.isContextLost()));
   assert.equal(loads,1,'steering must keep the original document');
   assert.deepEqual(errors,[]);
-  console.log('Steered through a wheel zoom and cancelled a second gesture on one WebGL canvas.');
+  console.log('Steered during zoom, recovered interrupted grabs and built one terrain for the final target.');
 } finally {await browser.close();}

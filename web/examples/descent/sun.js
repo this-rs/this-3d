@@ -7,7 +7,8 @@ import {terrainLight} from './geography.js';
 // shadows are evaluated separately at the foot of the trees.
 export function sunMask(sun,height=elevation,field) {
   field??=terrainLight(height,sun);
-  const light=createDaylight({sun});
+  const light=createDaylight({sun:sun.y<0?{x:sun.x,y:-sun.y,z:sun.z}:sun});
+  light.uniforms.sun.value.copy(sun);
   const map=new DataTexture(field.data,field.size,field.size);
   map.generateMipmaps=true;
   map.magFilter=LinearFilter;

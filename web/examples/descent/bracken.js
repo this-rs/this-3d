@@ -1,3 +1,4 @@
+import {plantLight} from './plant-light.js';
 import * as THREE from 'three';
 
 export const fernRadius=30;
@@ -84,6 +85,7 @@ function rosette(){
 const vertexShader=`
   attribute vec4 foot,axis,tone;
   uniform vec3 sunlight;
+  uniform vec4 plantDay;
   varying vec2 st;
   varying vec3 pigment;
   varying float weight;
@@ -100,10 +102,12 @@ const vertexShader=`
     // Transport the leaf normal through the same stretch and shear.
     vec2 slope=plane*normal.xz*stretch-grade*normal.y;
     vec3 n=normalize(vec3(slope.x,normal.y,slope.y));
-    float sun=abs(dot(n,sunlight));
+    float sun=plantDay.w*abs(dot(n,sunlight));
     float height=max(0.,p.y);
     vec3 albedo=vec3(.31,.445,.214)+sun*vec3(.125,.133,.035);
-    pigment=(tone.rgb+.055)*albedo*(.39+.42*uv.y+.69*height);
+    float back=max(0.,dot(delta,sunlight))*inversesqrt(max(.001,dot(delta,delta)));
+    albedo+=vec3(.17,.18,.029)*uv.y*sun*back*back;
+    pigment=plantDay.rgb*(tone.rgb+.055)*albedo*(.39+.42*uv.y+.69*height);
     p.y+=dot(grade,p.xz);
     st=uv;
     gl_Position=projectionMatrix*viewMatrix*vec4(foot.xyz+p*axis.w,1.);
@@ -132,7 +136,7 @@ export function createBracken(group,cells,capacity,library,sun){
   buffer.setUsage(THREE.DynamicDrawUsage);
   ['foot','axis','tone'].forEach((name,i)=>g.setAttribute(name,new THREE.InterleavedBufferAttribute(buffer,4,i*4)));
   const mesh=new THREE.Mesh(g,new THREE.ShaderMaterial({vertexShader,fragmentShader,
-    uniforms:{leaf:{value:map},sunlight:{value:sun}},side:THREE.DoubleSide,alphaToCoverage:true}));
+    uniforms:{leaf:{value:map},sunlight:{value:sun},plantDay:plantLight(sun)},side:THREE.DoubleSide,alphaToCoverage:true}));
   g.instanceCount=0;
   mesh.frustumCulled=mesh.visible=false;
   group.add(mesh);

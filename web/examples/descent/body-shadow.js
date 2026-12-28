@@ -1,6 +1,7 @@
 // Project each joint once into the sun's footprint at the water plane.
 // Segments crossing the interface have one endpoint in each medium.
 export function createBodyShadow(sun){
+  const slopeHeight=Math.max(.015,sun.y);
   const k=1/Math.sqrt(1.333**2-1+sun.y**2);
   const buffer=new Float32Array(14*3),footprint=new Float32Array(4);
   // Orthogonal coordinates on the solar disc and distance towards the
@@ -13,7 +14,7 @@ export function createBodyShadow(sun){
   const uniforms={solarFrame:{value:frame},walkerOrigin:{value:centre},walkerJoints:{value:joints},
     walkerBounds:{value:bounds},soleEnds:{value:soles},
     bodyLight:{value:buffer},bodyBounds:{value:footprint},beamSlope:{value:new Float32Array([
-    sun.x/sun.y,sun.z/sun.y,sun.x*k,sun.z*k])}};
+    sun.x/slopeHeight,sun.z/slopeHeight,sun.x*k,sun.z*k])}};
   function joint(i,p,r,dx=0,dy=0,dz=0){
     const x=p.x-centre[0]+dx,y=p.y-centre[1]+dy,z=p.z-centre[2]+dz;
     const u=b*x-a*z,v=horizontal*y-sun.y*(a*x+b*z);
@@ -30,7 +31,7 @@ export function createBodyShadow(sun){
     footprint[0]=footprint[1]=Infinity;
     footprint[2]=footprint[3]=-Infinity;
     for(let i=0;i<14;i++){
-      const {x,y,z}=points[i],t=y*(y>0?1/sun.y:k);
+      const {x,y,z}=points[i],t=y*(y>0?1/slopeHeight:k);
       buffer[3*i]=x-t*sun.x;
       buffer[3*i+1]=z-t*sun.z;
       buffer[3*i+2]=y;

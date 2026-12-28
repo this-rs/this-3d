@@ -500,6 +500,7 @@ vec3 inlet(vec2 p,vec3 ray,vec4 sheet,float weight,vec3 shoreColour,out vec3 air
     water=daySubmerged(bottom,deep+vec3(.002,.024,.016)*exp(-depth*.044),sigma,depth,facing);
     water=mix(water,deep,smoothstep(34.,55.,depth));
   }
+  water*=dayFill(sun.y);
   vec3 reflection;
   float planar=1.-smoothstep(500.,950.,clearance);
   vec4 tap=vec4(0.);
@@ -569,7 +570,7 @@ vec3 inlet(vec2 p,vec3 ray,vec4 sheet,float weight,vec3 shoreColour,out vec3 air
   #endif
   // Diffuse return from entrained air *below* the interface. Individual
   // surface bubbles are carried by the flow, never stamped from rippleMap.
-  c+=bubbleLight(wake.a,facing,vis.r);
+  c+=bubbleLight(wake.a,facing,vis.r)*dayFill(sun.y);
   // Surface whitewater masks the reflection, unlike submerged bubbles.
   if(crest>.0001){
     vec3 scatter=dayAmbient(n,vis)+dayBeam*vis.r*max(0.,dot(n,sun));
@@ -696,7 +697,29 @@ void main(){
       c*=1.-cloudShade*vec3(.52,.46,.36);
     #endif
     float path=landscapePath(d,cameraPosition.y,cameraPosition.y+ray.y*d);
-    c=mix(dayHorizon(ray)+airCorrection,c,dayTransmission(path));
+    vec3 haze=dayHorizon(ray)+airCorrection;
+    // At low angles, backlit haze is cut by the same hills as the
+    // direct beam. Integrate broad penumbrae over the lowest 600 m
+    // of the sightline. Explicit mip levels keep silhouettes stable.
+    if(sun.y>0. && sun.y<.34 && clearance<700.){
+      float forward=max(0.,dot(ray,sun));
+      float grazing=smoothstep(.71,.985,forward)*(1.-smoothstep(.15,.34,sun.y));
+      float reach=min(600.,d);
+      mat2 chart=mat2(axis.x,-axis.y,axis.y,axis.x);
+      vec2 start=chart*(cameraPosition.xz-dayCenter);
+      vec2 span=chart*(ray.xz*reach);
+      float visible=0.;
+      for(int i=0;i<3;i++){
+        float f=(float(i)+.5)/3.;
+        vec2 point=start+span*f;
+        float outside=smoothstep(.40,.49,max(abs(point.x),abs(point.y)));
+        float shaft=textureLod(lightMap,point+.5,.8+1.5*f).r;
+        visible+=mix(shaft,1.,outside);
+      }
+      float thickness=(1.-exp(-.00021*reach))*(1.-smoothstep(80.,700.,clearance));
+      c+=dayBeam*grazing*thickness*(visible/3.);
+    }
+    c=mix(haze,c,dayTransmission(path));
     c=layer.rgb+layer.a*c;
     #ifndef MIRROR
       c=dayDisplay(c);
@@ -706,7 +729,7 @@ void main(){
   #if !defined(MIRROR) && !defined(FOOT) && !defined(RIDGE) && !defined(LAKE) && !defined(LITTORAL)
   if(clearance>12500.) {
     // Keep broad colour zones and cloud systems on the globe when
-    // choosing a different landing site. Local light remains daylight.
+    // choosing a different landing site, including across the terminator.
     #ifdef GLOBE
       // Cast the same ray as pickLocation. Normalizing a newly inserted
       // mid-edge vertex here would change the surface under the texel
@@ -758,7 +781,14 @@ void main(){
     vec3 land=coverLand.rgb*(.69+.75*slopeLight+(1.-coverLand.a)*marks);
     vec3 ocean=mix(vec3(.008,.045,.112),vec3(.037,.278,.309),exp(min(0.,altitude+delta)/140.));
     float glint=pow(max(0.,dot(reflect(ray,up),sun)),180.);
-    ocean+=glint*vec3(1.,.885,.65)*(.41+.41*detail.b);
+    // Gusts cross the water independently of zoom. Keep the coordinate
+    // geographic (the orbital chart rotates with the planet), use the
+    // unwarped footprint for the glints and integrate subpixel ripples.
+    vec2 sea=windAxis*p/1963.;
+    vec2 swell=textureGrad(field,sea+.35*valleys.ba-vec2(.0041,.0027)*seconds,
+                            dFdx(sea),dFdy(sea)).ba-.5;
+    ocean*=1.+dot(swell,vec2(.19,-.12));
+    ocean+=glint*vec3(1.,.885,.65)*max(.0,.41+.41*detail.b+.95*swell.x+.68*swell.y);
     float coast=max(3.,.45*fwidth(altitude));
     float landArea=smoothstep(-coast,coast,altitude);
     #ifdef GLOBE
@@ -777,7 +807,9 @@ void main(){
     float excess=max(0.,peak-.65);
     orbital*=1.-landArea*coverLand.a*excess*excess/((excess+.33)*max(peak,.01));
     orbital=mix(orbital,veil,sat(airMass*1.13));
-    orbital*=mix(vec3(.028,.05,.106),vec3(1.,.997,.974),lit);
+    vec3 beamColour=daySolar(light)/vec3(2.2,1.81,1.42);
+    vec3 tint=sqrt(.51*beamColour+.49*dayFill(light));
+    orbital*=mix(vec3(.028,.05,.106),tint*vec3(1.,.997,.974),lit);
     float opacity=1.-layer.a;
     vec3 cloudColour=dayDisplay(layer.rgb/max(opacity,.0001));
     orbital=mix(orbital,cloudColour,opacity*(1.-.78*airMass));

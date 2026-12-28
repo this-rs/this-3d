@@ -1,3 +1,5 @@
+import {crownShadow} from './plant-light.js';
+
 // Overhead coverage of the same stems used for the ground view. Keep
 // premultiplied irradiance beside coverage so the existing mip chain
 // averages many small crowns without turning their edges black.
@@ -10,7 +12,7 @@ export const groveNear=80,groveFar=260;
 
 export function createAerialForest(sun){
   const data=new Uint8Array(2*side*side);
-  const toPixel=1/canopyPitch;
+  const toPixel=1/canopyPitch,{strength}=crownShadow(sun);
   function stamp(x,z,height,width,low,tint,family=0,vigor=.5){
     const cx=side*.5+x*toPixel,cz=side*.5+z*toPixel;
     // A broadleaf canopy spreads beyond its trunk, the more open pine
@@ -37,7 +39,7 @@ export function createAerialForest(sun){
       if(alpha<=data[k])continue;
       const top=Math.max(0,1-r*inv*(family===1?r*inv:1.));
       const direct=Math.max(0,(sun.x*u+sun.z*v)*inv+sun.y*(.58+.42*top));
-      const light=(family===1?.255:family===2?.215:.19)+.18*top+.62*direct+.13*tint+.1*(vigor-.5);
+      const light=(family===1?.255:family===2?.215:.19)+.18*top+.62*direct*strength+.13*tint+.1*(vigor-.5);
       data[k]=alpha;
       data[k+1]=Math.round(alpha*Math.min(1,Math.max(0,light)));
     }

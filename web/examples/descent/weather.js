@@ -171,14 +171,23 @@ vec4 cloudBank(vec3 p,float width,float height,out vec3 bend){
   // Integrate unresolved humidity into its parent system. At orbital
   // scale a single pixel covers many convective cells.
   if(width>=38000.)return vec4(cloudProfile(system.w,vec4(0.),vec4(0.)),0.);
-  vec3 q=p+system.xyz;
+  // Stretch differently along and across moist fronts. Let the moving
+  // pressure field also bend the phase, so the three wavelengths never
+  // lock into a second grid. This displacement is in planetary metres.
+  float humidFront=system.w+inflow;
+  float dense=smoothstep(.35,.59,humidFront);
+  vec3 turn=(flow*p.yzx)*vec3(.000042,.000066,.000038)+system.zxy*.00021;
+  vec3 q=p+system.xyz+dense*vec3(9800.,12400.,17200.)*sin(turn);
   float lod=max(0.,2.*log2(width/17600.));
   vec4 cell=textureLod(weather,flow*q/vec3(337100.,175300.,236900.),lod)-.5;
   float resolved=cellWeight(width);
   vec4 filtered=cell*resolved;
   // Integrate this extra source of convective moisture along with
   // the cells. It must not alias into the orbital mean.
-  system.w+=resolved*inflow;
+  // Dry tongues penetrate a saturated deck on the convective scale.
+  // Integrate them out along with their parent cells at orbital range.
+  float entrained=.23*dense*smoothstep(.025,.35,cell.b+.58*cell.a);
+  system.w+=resolved*(inflow-entrained);
   vec4 vapour=vec4(0.);
   float lift=0.;
   if(width<15500.){
@@ -218,7 +227,12 @@ vec4 cloudBank(vec3 p,float width,float height,out vec3 bend){
     // Even subsiding air carries eddies. Letting their displacement go
     // to zero exposes the 3D texture's exact period on tangent views.
     vec3 eddies=mix(-cell.rgb,cell.brg,uplift);
-    bend=8800.*eddies+vec3(3100.,2600.,3500.)*vapour.agr+uplift*(height-6200.)*incline;
+    // Opaque banks can hide repetition in transmission while revealing
+    // the optical period in the sunward gradient. Deflect the optical
+    // frame across the updraft too, including a fourth independent cell
+    // channel. Both displacements use unfiltered, transported parcels.
+    bend=8800.*eddies+dense*(1700.*eddies+6900.*cell.gra)
+        +vec3(3100.,2600.,3500.)*vapour.agr+uplift*(height-6200.)*incline;
     vapour*=weight;
   }
   return vec4(cloudProfile(system.w,filtered,vapour),lift);
@@ -282,6 +296,29 @@ float cloudOpticalNoise(vec3 uv,float lod){
   return mix(v,cloudMean,smoothstep(2.25,lastCloudLod,lod));
 }
 
+// Peak-normalised Henyey-Greenstein lobe for forward scattering. The
+// eye ray points into the scene, so looking at the sun gives cosine 1.
+float cloudPhase(float cosine){
+  const float g=.78;
+  const float peak=(1.-g)*(1.-g);
+  float q=peak/(peak+2.*g*(1.-clamp(cosine,-1.,1.)));
+  return q*sqrt(q);
+}
+
+// At altitude h the tangent to the planet lies below the local horizon
+// by sin(dip) = sqrt(h(2R+h))/(R+h). Approximate the visible fraction
+// of the solar disc over its 0.266 degree angular radius. Reduce the
+// atmospheric path correction to zero away from the grazing regime.
+vec3 cloudSun(float mu,float height){
+  float dip=sqrt(height*(2.*cloudR+height))/(cloudR+height);
+  float visible=smoothstep(-.00465,.00465,mu+dip);
+  return visible*daySolar(mu+dip*(1.-smoothstep(0.,.18,mu)));
+}
+
+float cloudEnvelope(float h){
+  return smoothstep(0.,.24,h)*(1.-smoothstep(.33,1.,h));
+}
+
 // Integrate a segment of the weather shell. All path lengths are in
 // metres relative to start. A negative entry places the eye inside.
 vec4 cloudMarch(vec3 ray,vec3 start,float entry,float span,float limit,bool downward,float steep){
@@ -302,7 +339,7 @@ vec4 cloudMarch(vec3 ray,vec3 start,float entry,float span,float limit,bool down
   if(firstWidth>=1000.)spread=1.+930.*cellWeight(firstWidth)+655.*vapourWeight(firstWidth);
   float lowest=4780.-spread,highest=min(cloudCeiling,10540.+spread);
   vec3 toSun=flow*(transport*sun)*690./vec3(18670.,13710.,16190.);
-  float back=pow(max(dot(ray,sun),0.),12.);
+  float phase=cloudPhase(dot(ray,sun));
   // From above intersect fixed planetary altitudes. Equal distances from
   // the top along each ray would curve the samples around the viewing
   // axis and sweep concentric rings across the eye during descent.
@@ -331,14 +368,15 @@ vec4 cloudMarch(vec3 ray,vec3 start,float entry,float span,float limit,bool down
   float coarse=steep*smoothstep(450.,1600.,cloudPixelAngle*max(0.,entry))
                     *smoothstep(0.,1000.,limit-span);
   limit=min(limit,span);
-  vec3 haze=dayHorizon(ray);
+  // The lens can face the nightside while the limb is sunlit. Evaluate
+  // the air colour near the visible cloud, never at the landing site.
+  vec3 airPoint=start+vec3(0.,cloudR,0.)+ray*(front+min(12000.,.5*(span-front)));
+  vec3 haze=dayHorizonAt(ray,dot(sun,normalize(airPoint)));
   float extinction=.000019/(1.+clamp(cameraPosition.y,0.,25000.)*.00013);
   float baseAir=min(entry,31000./max(.11,incidence));
-  float sunlight=smoothstep(-.16,.22,dot(sun,normalize(start+vec3(0.,cloudR,0.))));
-  // Low sunlight crosses more condensate above the sample. Cap the
-  // slant column at grazing incidence where a vertical slab breaks down.
-  float slant=1./max(.24,dot(sun,normalize(start+vec3(0.,cloudR,0.))));
   vec4 result=vec4(0.,0.,0.,1.);
+  vec3 through=vec3(0.);
+  const float extinctionCloud=.00155;
   float previous=0.,carry=0.,lastWidth=0.;
 
   for(int i=0;i<36;i++){
@@ -389,7 +427,7 @@ vec4 cloudMarch(vec3 ray,vec3 start,float entry,float span,float limit,bool down
     vec4 bank=cloudBank(p,footprint,height,bend);
     float h=(height-bank.y)/bank.z;
     if(h<=0. || h>=1.)continue;
-    float profile=smoothstep(0.,.24,h)*(1.-smoothstep(.33,1.,h));
+    float profile=cloudEnvelope(h);
     // The condensation smoothstep can only reduce this upper bound.
     const float minDensity=.001;
     if(profile<minDensity)continue;
@@ -426,24 +464,38 @@ vec4 cloudMarch(vec3 ray,vec3 start,float entry,float span,float limit,bool down
     float density=smoothstep(-.037-sigma,.117+sigma,bulk+.302*detail+.131*edge)*profile;
     if(density<minDensity)continue;
     float light=largeLod<lastCloudLod?cloudOpticalNoise(uvw+toSun,largeLod):cloudMean;
-    // A tapering cap above the sample casts a diffuse shadow. The
-    // sunward tap also reveals lit ridges and occluded cavities close up.
-    float cap=1.-h;
-    float column=max(0.,bank.r-.421+.72*light)*cap*cap*bank.z;
-    float beam=exp(-.0022*slant*column);
-    // Diffuse sky fill remains under the deck. Weight direct light
-    // by the optical gradient towards the sun, not just altitude.
-    float glow=sat(.038+.30*h+.32*detail+.21*edge+.52*beam+1.86*(mass-light)-.27*density);
-    vec3 cloud=mix(vec3(.066,.102,.164),vec3(1.37,1.32,1.25),glow);
-    cloud+=vec3(.79,.58,.33)*back*(1.-density);
+    // Use the physical vertical here, not the wind-advected coordinates.
+    float mu=dot(sun,local+vec3(0.,cloudR,0.))/(cloudR+height);
+    vec3 solar=cloudSun(mu,height);
+    // Reuse the 690 m sunward sample. Integrate the near segment as
+    // a trapezoid, then approximate a tapering cap beyond it. Its fine
+    // octaves enter at their mean. Limit the slab at grazing angles.
+    float shoulder=cloudEnvelope(h+690.*mu/bank.z);
+    float sunBulk=bank.r-.547+.53*light+.433*cloudMean+.24*(shoulder-.69);
+    float sunDensity=shoulder*smoothstep(-.037-sigma,.117+sigma,sunBulk);
+    float path=(1.-h)*bank.z/max(.22,mu);
+    float column=.5*min(690.,path)*(density+sunDensity)+.58*max(0.,path-690.)*sunDensity;
+    float beam=exp(-extinctionCloud*column);
+    // The diffuse sky fades through twilight even after the disc sets.
+    float sky=smoothstep(-.16,.22,mu);
+    float fill=sat(.065+.30*h+.28*detail+.19*edge-.22*density);
+    vec3 cloud=mix(vec3(.003,.006,.014),vec3(.074,.112,.174)+fill,sky);
+    cloud+=solar*vec3(.65,.75,.86)*beam*sat(.52+1.86*(mass-light));
     float distanceEye=max(0.,baseAir+along);
-    cloud=mix(haze,cloud,exp(-distanceEye*extinction));
-    float opacity=1.-exp(-density*ds*.00155);
+    float air=exp(-distanceEye*extinction);
+    cloud=mix(haze,cloud,air);
+    float tau=density*ds*extinctionCloud;
+    float opacity=1.-exp(-tau);
+    through+=solar*(air*tau);
     result.rgb+=result.a*opacity*cloud;
     result.a*=1.-opacity;
     if(result.a<.008)break;
   }
-  result.rgb*=mix(vec3(.002,.005,.014),vec3(1.),sunlight);
+  // In the forward limit the paths to the eye and to the sun form one
+  // column: exp(-tau_eye) * exp(-tau_sun) = T. The scattered beam thus
+  // peaks at optical depth one, vanishing in gaps and behind dense banks.
+  // Suppress the truncated tail continuously at the early-out threshold.
+  result.rgb+=through*(1.35*phase*result.a*smoothstep(.008,.045,result.a));
   return result;
 }
 

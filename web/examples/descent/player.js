@@ -2,7 +2,7 @@ import {planetKernel,preparePlanet} from './planet-kernel.js';
 import {panLanding} from '../../presentation/planet-navigation.js';
 import {duration as seconds,flightClearance,radius} from './site.js';
 import {createGpuTimer} from '../../authoring/world-profile.js';
-import {weatherClock} from './weather-clock.js';
+import {weatherClock,surfaceClock} from './weather-clock.js';
 import {summarize} from './timing.js';
 import {invertedWheel,wheelTravel,stepPan,stepZoom} from './zoom.js';
 import {createDescent} from './flight.js';
@@ -31,9 +31,23 @@ const height=$('#height'), spacing=$('#spacing'), spawn=$('#spawn'), stick=$('#s
 const nub=stick.querySelector('span');
 const duration=seconds*1000,breeze=$('#breeze');
 const weatherRate=$('#weather-rate');
+const solarPanel=$('#solar-panel');
+const skyParams=new URLSearchParams(location.search);
+function option(key,lo,hi,fallback){
+  const value=skyParams.get(key);
+  return value?.trim()&&Number.isFinite(+value)&&+value>=lo&&+value<=hi?+value:fallback;
+}
+let solarHour=option('heure',0,24,7.6),solarDay=option('jour',1,365,172),relighting;
+const dayHours=h=>((h%24)+24)%24;
 let weather;
 function setWeatherRate(rate){
-  weather.setRate(rate,performance.now());
+  const now=performance.now(),wasRunning=weather.running;
+  weather.setRate(rate,now);
+  // Both changes can occur between two presented frames on a busy GPU.
+  if(wasRunning!==weather.running&&progress<1&&!tour&&!driving()){
+    if(wasRunning)wind.advance(now,true);
+    wind.advance(now,weather.running);
+  }
   weatherRate.value=String(rate);
   schedule();
 }
@@ -73,7 +87,8 @@ function leaveCloudFlight(){
   cloudFlight=false;
 }
 let cruiseHeading;
-let windTime=0,lastBreeze;
+const wind=surfaceClock();
+let lastContact;
 const unit=x=>Math.max(0,Math.min(1,x));
 const formats=[0,1,2].map(maximumFractionDigits=>new Intl.NumberFormat('fr-FR',{maximumFractionDigits}));
 function distance(metres){
@@ -127,7 +142,7 @@ const flightAim={yaw:0,pitch:0},walkAim={yaw:0,pitch:0};
 const firstSteps=new Set(),keys=new Set(),pad={forward:0,right:0,run:false};
 const samples=[],intervals=[],result=$('#result');
 let lastStep,cadence,phase,driverName;
-const buildName='Nadir · Vol 25';
+const buildName='Nadir · Vol 26';
 let backendRetried=false;
 function finishWalk(){
   if(lastStep===undefined)return;
@@ -257,7 +272,7 @@ function invalidate(){
   // Wheel events can arrive more often than draws. Only changing
   // phase, site or size should reset a continuous GPU measurement.
   if(!cadence)rate.hidden=true;
-  lastTime=lastBreeze=shown=undefined;
+  lastTime=lastContact=shown=undefined;
   schedule();
 }
 // Resolve geography, terrain and camera rotation at most once per presented
@@ -284,7 +299,7 @@ function draw(force=false,now=performance.now()){
   if(!force && shownWeather===look.weatherTime && shown===progress && yaw===look.yaw && pitch===look.pitch &&
     x===look.x && z===look.z && moving===look.moving)return false;
   const movedAlongPath=progress!==shown;
-  look.time=windTime;
+  look.time=wind.time;
   const held=key=>Number(keys.has(key)||vertical.has(key));
   if(!tour)look.dive=held('c')-held(' ');
   down.classList.toggle('held',look.dive>0);
@@ -537,10 +552,10 @@ function frame(now){
     }
     // Never draw the old terrain past the shared planetary portion of flight.
     const goal=zoom&&zoomGoal(zoom.target);
-    const target=zoom?stepZoom(view,zoom,progress,now,goal,.5/seek.max,look):
+    const target=zoom?stepZoom(view,zoom,progress,now,goal,.5/seek.max,look,weather.running&&progress===shown):
       view.waiting(progress,progress,look)?undefined:progress;
     if(target===undefined){
-      lastTime=lastBreeze=lastMove=undefined;
+      lastTime=lastContact=lastMove=undefined;
       rate.hidden=true;
       if(!phase){
         const label=view.gpuState().preparing;
@@ -557,8 +572,8 @@ function frame(now){
     // Do not open a timing query around shader creation or first use.
     if(cadence?.ready||(!cadence&&phase))measure(now);
     if(tour){
-      windTime=tourTime;
-      lastBreeze=now;
+      wind.seek(tourTime,now);
+      lastContact=now;
       draw(true);
       sample(now);
       if(tourTime>=tourEnd){report();setRunning(false);}
@@ -575,25 +590,37 @@ function frame(now){
       if(lastSnow!==undefined)look.snowTime+=Math.max(0,now-lastSnow)*.001;
       lastSnow=now;
     }
-    const live=wet || draining || !!snowMode || (breeze.ariaPressed==='true' && progress>.6);
+    // Weather can be accelerated while wind waves keep their own pace.
+    // Freeze the aerial scene together. On foot the breeze switch only
+    // applies at rest, and the swimmer always retains a live surface.
+    const ground=progress===1;
+    const live=ground&&(wet || draining || !!snowMode || breeze.ariaPressed==='true');
+    const active=live || drying || drive || look.coasting || !!drag;
+    wind.advance(now,ground?active:weather.running||drive,ground&&wet?waterStep:undefined);
     // Moist fibres can keep drying between drops. Decouple their slow
     // colour change from full-rate animation while standing on shore.
-    if(live || drying || running || drive || look.coasting || drag || progress!==shown) {
-      if(lastBreeze!==undefined){
-        const delta=Math.max(0,(now-lastBreeze)/1000);
+    if(ground&&active) {
+      if(lastContact!==undefined){
+        const delta=Math.max(0,(now-lastContact)/1000);
         const dt=drying&&!look.moving?delta:waterStep(delta);
-        windTime+=waterStep(delta);
         if((wet || draining || drying || (swash&&live)) && !look.moving)look.elapsed+=dt;
       }
-      lastBreeze=now;
-    }else lastBreeze=undefined;
+      lastContact=now;
+    }else lastContact=undefined;
     // The last substep can stop after a short displacement. Preserve
     // its elapsed time and draw a resting pose before going idle.
     if(!drive && !look.coasting){
       lastMove=undefined;
       look.moving=look.run=false;
     }
-    if(pending?.explain)transfer.hidden=running&&progress<orbitalLimit;
+    if(pending?.explain){
+      // The old chart is still interactive. A background handoff needs
+      // no banner unless the camera is actually waiting at its edge.
+      if(pending.aerial){
+        const blocked=zoom?progress===goal:running&&progress===zoomGoal(sign>0?1:0);
+        transfer.hidden=!blocked;
+      }else transfer.hidden=running&&progress<orbitalLimit;
+    }
     const drawn=draw(live||drying||!!pending&&(!pending.aerial||pending.globe),now);
     if(drawn)sample(now);
     // Keep a held grab across the globe/flight boundary and long trackpad
@@ -602,7 +629,7 @@ function frame(now){
       drag.extend();
     if(!pending){
       const stopped=orbital()&&!zoom&&!drag&&!orbit.active&&center;
-      approach.anticipate(stopped&&(center.lat!==view.origin.lat||center.lon!==view.origin.lon)?center:null);
+      approach.anticipate(!relighting&&stopped&&(center.lat!==view.origin.lat||center.lon!==view.origin.lon)?center:null);
     }
     if(orienting||orbit.active||look.aim!==aim||pending?.ready||
       (running&&!(pending&&sign>0&&progress===orbitalLimit)))schedule();
@@ -658,6 +685,7 @@ function bind(next){
 
 function clearTransfer(){
   clearTimeout(pending?.timer);
+  clearTimeout(pending?.startTimer);
   pending=undefined;
   transfer.hidden=true;
   canvas.ariaBusy='false';
@@ -667,7 +695,7 @@ function abortTransfer(keepAim=false){
   const trip=pending;
   if(trip.aerial&&!keepAim)clearAim();
   clearTransfer();
-  trip.controller.abort();
+  trip.controller?.abort();
   trip.ready?.dispose();
 }
 
@@ -695,6 +723,7 @@ function pan(dx,dy){
 function dispose(){
   if(closed)return;
   closed=true;
+  relighting?.abort();
   starting.abort();
   stopContext?.();
   clearTimeout(routeTimer);
@@ -882,6 +911,87 @@ function fail(error){
 }
 
 function connect(){
+  const timeInput=$('#solar-hour'),season=$('#solar-day'),notice=$('#solar-state');
+  const applySun=solarPanel.querySelector('[type=submit]');
+  let longitude=0;
+  $('#sun-control').onclick=()=>{
+    if(suspended||closed)return;
+    const site=selectedSite();
+    longitude=site.lon;
+    $('#solar-site').textContent=coordinates(site);
+    const minutes=Math.round(dayHours(solarHour+longitude/15)*60)%1440;
+    timeInput.value=String(Math.floor(minutes/60)).padStart(2,'0')+':'+String(minutes%60).padStart(2,'0');
+    if(!Array.from(season.options).some(o=>+o.value===solarDay))
+      season.add(new Option('Jour '+solarDay,solarDay));
+    season.value=String(solarDay);
+    notice.textContent='';
+    solarPanel.showModal();
+  };
+  $('#solar-cancel').onclick=()=>solarPanel.close();
+  solarPanel.onclose=()=>{
+    relighting?.abort();
+    relighting=undefined;
+    applySun.disabled=false;
+  };
+  solarPanel.querySelector('form').onsubmit=async event=>{
+    event.preventDefault();
+    if(relighting||closed||suspended)return;
+    if(pending||aim||drag){
+      notice.textContent='Attends que le déplacement se termine.';
+      return;
+    }
+    const [hour,minute]=timeInput.value.split(':').map(Number);
+    const nextHour=dayHours(hour+minute/60-longitude/15),day=Number(season.value);
+    if(day===solarDay&&Math.round(dayHours(solarHour+longitude/15)*60)%1440===hour*60+minute){
+      solarPanel.close();
+      return;
+    }
+    setRunning(false);
+    zoom=undefined;
+    setCruise(false);
+    approach.cancel();
+    const source=view,controller=new AbortController();
+    relighting=controller;
+    applySun.disabled=true;
+    notice.textContent='Calcul des ombres…';
+    let ready;
+    try{
+      ready=await source.travel(source.origin,{signal:controller.signal,solarHour:nextHour,solarDay:day});
+      if(controller.signal.aborted||closed||suspended||!solarPanel.open)return;
+      if(view!==source||pending||drag||aim||zoom||running){
+        notice.textContent='La position a changé. Applique à nouveau la lumière.';
+        return;
+      }
+      ready.resize(width,heightPx);
+      const controllerNext=createWalker(ready.walkHeight,ready.obstacles,{swim:true,inertia:true,contact:ready.contact});
+      // Keep the eye, the geographic orbit and all movement clocks.
+      approach.cancel();
+      walk=controllerNext;
+      view=ready;
+      ready=undefined;
+      source.dispose();
+      solarHour=nextHour;
+      solarDay=day;
+      cadence?.reset();
+      invalidate();
+      solarPanel.close();
+      const url=new URL(location.href);
+      url.searchParams.set('heure',String(+solarHour.toFixed(8)));
+      url.searchParams.set('jour',String(day));
+      history.replaceState(null,'',url);
+    }catch(error){
+      if(!controller.signal.aborted){
+        console.error(error);
+        notice.textContent='Éclairage indisponible. Réessaie dans un instant.';
+      }
+    }finally{
+      ready?.dispose();
+      if(relighting===controller){
+        relighting=undefined;
+        applySun.disabled=false;
+      }
+    }
+  };
   const viewpoints=$('#views'),names=Object.keys(views);
   const labels={sun:'Contre-jour',glade:'Clairière',wall:'Falaise',front:'Sentier'};
   let next=0;
@@ -959,7 +1069,7 @@ function connect(){
     jump(pose,pose.third,hash==='#lac'?lakeSuit:pose.wetsuit);
     if(pose.snow){
       Object.assign(look,snowWalk(view,walk));
-      windTime=look.elapsed;
+      wind.seek(look.elapsed);
     }else if(pose.cloud){
       cloudFlight=true;
       previousSpeed=speed.value;
@@ -967,7 +1077,7 @@ function connect(){
       setDirection(1);
       speed.value='.25';
       if(pose.autoplay)setRunning(true);
-    }else if(pose.time!==undefined)windTime=pose.time;
+    }else if(pose.time!==undefined)wind.seek(pose.time);
     return true;
   }
   function homeScene(hash){
@@ -988,7 +1098,7 @@ function connect(){
     // Oblique incidence makes the ripples readable in the sky reflection.
     Object.assign(pose,{yaw:-1.16,pitch:-.1,detail:.36});
     Object.assign(look,pose);
-    windTime=pose.time;
+    wind.seek(pose.time);
     flightAim.yaw=flightAim.pitch=0;
     walkAim.yaw=pose.yaw;
     walkAim.pitch=pose.pitch;
@@ -1159,8 +1269,7 @@ function connect(){
     const to=orbit.pose.clone();
     orbit.pose.copy(from);
     if(!aerial)flightAim.yaw=flightAim.pitch=walkAim.yaw=walkAim.pitch=0;
-    const {controller,promise}=approach.take(next);
-    const trip=pending={aerial,globe:aerial&&drag?.globe,controller,next,from,to,start:performance.now(),
+    const trip=pending={aerial,globe:aerial&&drag?.globe,next,from,to,start:performance.now(),
       duration:Math.min(540,320*from.angleTo(to)),commit};
     canvas.ariaBusy='true';
     transfer.hidden=true;
@@ -1170,8 +1279,8 @@ function connect(){
     trip.timer=setTimeout(()=>{
       if(pending!==trip)return;
       trip.explain=true;
-      transfer.hidden=running&&progress<orbitalLimit;
-    },240);
+      schedule();
+    },aerial?1200:240);
     if(aerial){
       trip.controlled=true;
       schedule();
@@ -1183,8 +1292,14 @@ function connect(){
         bind(trip.ready);
       }catch(error){failed(error);return;}
       if(aerial){
-        if(drag?.right)drag.globe=false;
+        if(drag?.right){
+          drag.globe=false;
+          drag.previous=undefined;
+        }
         clearAim();
+        // A shader can delay the first draw after bind. A new grab in
+        // that interval must not interpolate from the old chart's metres.
+        look.aim=undefined;
         look.elapsed=look.distance=0;
         look.heading=undefined;
         const t=zoom?.target??progress;
@@ -1201,7 +1316,7 @@ function connect(){
         lastMove=undefined;
       }else applyRoute();
       // Do not charge a stall at the orbital limit to the flight clock.
-      lastTime=lastBreeze=shown=undefined;
+      lastTime=lastContact=shown=undefined;
     }
     function failed(error){
       if(pending!==trip)return;
@@ -1213,14 +1328,24 @@ function connect(){
       setTimeout(()=>{if(!pending)transfer.hidden=true;},4500);
     }
     async function load(){
+      clearTimeout(trip.startTimer);
+      trip.startTimer=undefined;
       try{
+        const {controller,promise}=approach.take(next);
+        trip.controller=controller;
         const ready=await promise;
         if(pending!==trip){ready?.dispose();return;}
         trip.ready=ready;
         schedule();
       }catch(error){failed(error);}
     }
-    load();
+    // The preview already follows the hand. Coalesce successive grabs
+    // before allocating terrain workers. A held zoom at the edge of the
+    // current chart has already waited for a quiet interval in extendAim.
+    if(aerial&&!drag&&(!zoom||zoom.target===zoomGoal(zoom.target))){
+      trip.load=load;
+      trip.startTimer=setTimeout(load,320);
+    }else load();
   }
   function planTransfer(){
     const route=atlasRoute.exec(location.hash);
@@ -1337,6 +1462,7 @@ function connect(){
     clearTimeout(routeTimer);
     if(drag?.right||pending?.aerial){
       zoom={target:t,time};
+      if(pending?.startTimer!==undefined&&t!==zoomGoal(t))pending.load();
       schedule();
       return;
     }
@@ -1480,8 +1606,10 @@ function connect(){
     const offset=panLanding(aim??{},{dx,dy,height:cssHeight,
       focal:view.camera.projectionMatrix.elements[5],clearance,radius,
       yaw:look.yaw,pitch:view.camera.rotation.x});
-    const {lat,lon}=view.origin.location(offset.x,offset.up,offset.z);
     aim=offset;
+    showAim(view.origin.location(offset.x,offset.up,offset.z));
+  }
+  function showAim({lat,lon}){
     aimCoords.dataset.lat=lat.toFixed(7);
     aimCoords.dataset.lon=lon.toFixed(7);
     aimCoords.value=aimCoords.dataset.lat+', '+aimCoords.dataset.lon;
@@ -1503,9 +1631,21 @@ function connect(){
   }
   function finishAim(cancel=false){
     clearTimeout(drag.timer);
-    const globe=drag.globe;
+    const {globe,previous}=drag;
     drag=undefined;
     orbit.stop();
+    // Escape on a second grab goes back to the last release, even if its
+    // terrain had not arrived yet. The preview is still in the same frame.
+    if(cancel&&previous){
+      if(pending&&pending.next!==previous.frame)abortTransfer(true);
+      if(!pending){
+        aim=previous;
+        showAim(previous.frame);
+        prepare(previous.frame,true);
+      }
+      schedule();
+      return;
+    }
     if(pending?.aerial){
       if(cancel)cancelTrip();
       else schedule();
@@ -1531,8 +1671,23 @@ function connect(){
   canvas.oncontextmenu=e=>{
     if(drag?.right||progress<=aerialLimit)e.preventDefault();
   };
+  function capture(e){
+    // Some trackpads release the native button before a busy renderer
+    // gets pointerdown. Window listeners still see the queued pointerup.
+    try{canvas.setPointerCapture(e.pointerId);}
+    catch(error){
+      if(error.name!=='NotFoundError'&&error.name!=='InvalidStateError')throw error;
+    }
+  }
+  function endGrab(){
+    // Capture loss, a system gesture or a focus change can replace the
+    // final pointerup. Keep the last real sample, never synthesize a tap.
+    if(drag?.right)finishAim();
+    else if(drag){orbit.stop();drag=lastTap=undefined;}
+  }
   canvas.onpointerdown=e=>{
     if(pinch||document.pointerLockElement===canvas)return;
+    if(e.pointerId===drag?.id)endGrab();
     const right=e.button===2||e.button===0&&e.ctrlKey;
     if(right){
       if(drag||progress>aerialLimit||tour||!view||!phase)return;
@@ -1540,13 +1695,14 @@ function connect(){
       setRunning(false);
       clearTimeout(routeTimer);
       const globe=progress<=orbitalLimit;
-      if(pending){
-        // A second drag supersedes a worker, without snapping the eye back.
-        abortTransfer(true);
-      }
-      canvas.setPointerCapture(e.pointerId);
+      // An unchanged press can reuse the previous release, even if its
+      // worker has already started. Only movement supersedes the target.
+      if(pending&&!pending.aerial)abortTransfer();
+      capture(e);
       touch=false;
-      drag={id:e.pointerId,x:e.clientX,y:e.clientY,right:true,globe,travel:0,threshold:2,extend:extendAim};
+      // Control-click can be reported as primary or secondary on macOS.
+      drag={id:e.pointerId,x:e.clientX,y:e.clientY,right:true,buttons:e.ctrlKey?3:2,
+        globe,previous:aim,travel:0,threshold:2,extend:extendAim};
       if(globe){
         orbit.project(view.camera);
         orbit.press(...pointer(e),e.timeStamp);
@@ -1557,7 +1713,7 @@ function connect(){
     if(e.button!==0)return;
     if(drag){
       if(!touch||e.pointerType!=='touch'||e.pointerId===drag.id)return;
-      canvas.setPointerCapture(e.pointerId);
+      capture(e);
       pinch=new Map([[drag.id,drag],[e.pointerId,{x:e.clientX,y:e.clientY}]]);
       orbit.stop();
       drag=lastTap=undefined;
@@ -1571,7 +1727,7 @@ function connect(){
       cancelTrip();
       progress=current;
     }
-    canvas.setPointerCapture(e.pointerId);
+    capture(e);
     touch=e.pointerType==='touch';
     drag={id:e.pointerId,x:e.clientX,y:e.clientY,travel:0,start:e.timeStamp,
       threshold:touch?7:3,braking:orbit.active};
@@ -1580,7 +1736,7 @@ function connect(){
       orbit.press(...pointer(e),e.timeStamp);
     }
   };
-  canvas.onpointermove=e=>{
+  function moveGrab(e){
     if(pinch?.has(e.pointerId)){
       const [a,b]=pinch.values(),point=pinch.get(e.pointerId),before=span(a,b);
       point.x=e.clientX;
@@ -1616,17 +1772,23 @@ function connect(){
     }else pan(e.clientX-drag.x,e.clientY-drag.y);
     drag.x=e.clientX;
     drag.y=e.clientY;
-  };
+  }
+  addEventListener('pointermove',e=>{
+    if(e.pointerId===drag?.id&&e.pointerType!=='touch'&&!(e.buttons&(drag.buttons??1))){
+      endGrab();
+      return;
+    }
+    if(drag||pinch)moveGrab(e);
+  });
   // Touch browsers do not consistently synthesize a double-click.
-  canvas.onpointerup=e=>{
+  addEventListener('pointerup',e=>{
     if(finishPinch(e)||e.pointerId!==drag?.id)return;
+    if(e.clientX!==drag.x||e.clientY!==drag.y)moveGrab(e);
     if(drag.right){
-      if(e.clientX!==drag.x||e.clientY!==drag.y)canvas.onpointermove(e);
       finishAim();
       return;
     }
     if(orbital()){
-      if(e.clientX!==drag.x||e.clientY!==drag.y)canvas.onpointermove(e);
       if(drag.travel>=drag.threshold){
         orbit.release(e.timeStamp);
         schedule();
@@ -1641,7 +1803,7 @@ function connect(){
       drag=undefined;
       return;
     }
-    if(progress<.21&&drag.travel<7){
+    if(progress<.21&&drag.travel<drag.threshold&&e.timeStamp-drag.start<350){
       const site=view.pick(...pointer(e));
       if(site){drag=undefined;choose(site);return;}
     }
@@ -1652,12 +1814,12 @@ function connect(){
       toggleDetail();
       lastTap=undefined;
     }else lastTap=tap?{x:e.clientX,y:e.clientY,time:e.timeStamp}:undefined;
+  });
+  const interrupted=e=>{
+    if(!finishPinch(e)&&e.pointerId===drag?.id)endGrab();
   };
-  canvas.onpointercancel=canvas.onlostpointercapture=e=>{
-    if(finishPinch(e))return;
-    if(e.pointerId===drag?.id&&drag.right){finishAim(true);return;}
-    if(e.pointerId===drag?.id){orbit.stop();drag=lastTap=undefined;}
-  };
+  canvas.onlostpointercapture=interrupted;
+  addEventListener('pointercancel',interrupted);
   canvas.ondblclick=async e=>{
     if(progress!==1 || touch || !canvas.requestPointerLock)return;
     try{await canvas.requestPointerLock();}catch{/* Drag remains available in restricted viewers. */}
@@ -1724,6 +1886,7 @@ function connect(){
   pressedAtStart.clear();
   const arrows=['arrowleft','arrowright','arrowup','arrowdown'];
   addEventListener('keydown',e=>{
+    if(solarPanel.open)return;
     if(closed || suspended || e.metaKey || e.ctrlKey || e.altKey || e.isComposing)return;
     const key=e.key.toLowerCase();
     if(movement.includes(key)&&!e.target.matches?.('textarea,input:not([type=range]),[contenteditable]')){
@@ -1791,10 +1954,15 @@ function connect(){
     if(lastMove===undefined && arrows.includes(key) && keys.has(key))advance(performance.now());
     if(keys.delete(key))controlsChanged();
   });
-  addEventListener('blur',()=>{pinch=undefined;releaseControls();});
+  function pauseControls(){
+    pinch=undefined;
+    endGrab();
+    releaseControls();
+  }
+  addEventListener('blur',pauseControls);
   document.addEventListener('visibilitychange',()=>{
     lastSnow=undefined;
-    if(document.hidden){approach.cancel();cadence?.reset();releaseControls();setRunning(false);}
+    if(document.hidden){approach.cancel();cadence?.reset();pauseControls();setRunning(false);}
     else invalidate();
   });
   observer=new ResizeObserver(()=>{
@@ -1868,7 +2036,14 @@ async function initialise(){
   const diagnostic=location.hash==='#diagnostic';
   const measurement=deviceOnly&&tourRoute(location.hash);
   let probeRenderer;
-  const initial=await createDescent(canvas,diagnostic?worldFrame():destination(),{gpuOnly:deviceOnly,onRecovery:recoveryStatus,
+  const origin=diagnostic?worldFrame():destination();
+  // Only direct links to named close-ups have a photographic preset.
+  // Never move the sun when panning or choosing another landing site.
+  if(!origin.home&&!atlasRoute.test(location.hash)&&!skyParams.has('heure')){
+    solarHour=dayHours(9.5-origin.lon/15);
+    if(!skyParams.has('jour'))solarDay=80;
+  }
+  const initial=await createDescent(canvas,origin,{solarHour,solarDay,gpuOnly:deviceOnly,onRecovery:recoveryStatus,
     onRenderer:diagnostic?r=>{probeRenderer=r;}:undefined,
     onBackendRetry:deviceOnly?retryBackend:undefined,orbitalStart:true});
   if(closed){initial.dispose();return;}
@@ -1908,7 +2083,7 @@ async function initialise(){
     if(deviceOnly)checkDevice(gl);
     suspended=false;
     status.hidden=true;
-    lastSnow=lastMove=lastTime=lastBreeze=undefined;
+    lastSnow=lastMove=lastTime=lastContact=undefined;
     resize();
     invalidate();
   }
@@ -1951,8 +2126,9 @@ async function initialise(){
 // Inspect the scene at native output size without any overlays. Keep
 // status and transfer failures visible, even while the controls are off.
 addEventListener('keydown',e=>{
+  if(solarPanel.open)return;
   if(e.ctrlKey||e.altKey||e.metaKey||e.repeat||tourRoute(location.hash)||location.hash==='#diagnostic')return;
-  if(e.target.matches('input,select,textarea,[contenteditable]'))return;
+  if(e.target.matches?.('input,select,textarea,[contenteditable]'))return;
   if(deviceOnly&&e.key.toLowerCase()==='p'&&!closed){location.hash='mesure';return;}
   if(e.key.toLowerCase()!=='m')return;
   const canvas=document.querySelector('main canvas');
@@ -1964,6 +2140,7 @@ addEventListener('keydown',e=>{
 const movement=['w','a','s','d','z','q'];
 const pressedAtStart=new Map(),starting=new AbortController();
 addEventListener('keydown',e=>{
+  if(solarPanel.open)return;
   if(e.ctrlKey||e.altKey||e.metaKey||e.isComposing||e.repeat)return;
   const key=e.key.toLowerCase();
   if(movement.includes(key)||key==='shift')pressedAtStart.set(key,true);

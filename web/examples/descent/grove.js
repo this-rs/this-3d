@@ -1,3 +1,4 @@
+import {plantLight,crownShadow} from './plant-light.js';
 import {groveShoots,scoreGLSL} from './shoots.js';
 import {foliageAtlas,foliageGLSL} from './foliage.js';
 import {bakeTerrainBatches,terrainBatches,terrainRanges} from '../../src/terrain-batches.js';
@@ -38,6 +39,7 @@ function map(data, size) {
 function groundShade(height, sun, baked, crowns=[]) {
   // Extend the chart to the strand at z=-48, keeping 24 texels per metre.
   const scale=24,size=64*scale,rows=80*scale,origin=48*scale;
+  const {strength}=crownShadow(sun);
   const pixels=baked??new Uint8Array(size*rows).fill(255);
   function stamp(x, z, radius, value) {
     const cx = x * scale + size / 2, cy = z * scale + origin;
@@ -51,17 +53,21 @@ function groundShade(height, sun, baked, crowns=[]) {
     }
   }
   function project(x, y, z) {
+    if(!strength)return ()=>{};
     const d = 1 / Math.max(.22, sun.y - (height(x + sun.x, z + sun.z) - y));
     return (p, r, value) => {
       const dist = (p.y - y) * d;
-      stamp(p.x - sun.x * dist, p.z - sun.z * dist, r, value);
+      stamp(p.x - sun.x * dist, p.z - sun.z * dist, r, strength*value);
     };
   }
   function light(x,z) {
     const i=Math.floor(x*scale+size/2),j=Math.floor(z*scale+origin);
     return i>=0&&i<size&&j>=0&&j<rows ? .2+.8*pixels[j*size+i]/255 : 1;
   }
-  return {stamp, project, light, crowns, texture: map(pixels, size)};
+  // Annual sky access follows canopy closure even when a projected
+  // shadow now covers a different root. Never reseed a tuft at dusk.
+  const exposure=canopy=>1-.55*canopy;
+  return {stamp, project, light, exposure, crowns, texture: map(pixels, size)};
 }
 
 // Granite and bark occupy separate channel pairs of one periodic texture.
@@ -118,6 +124,7 @@ const vertexShader = `
   varying vec2 coord;
   varying vec3 rgb;
   uniform vec3 sunlight;
+  uniform vec4 plantDay;
   #ifdef SPRUCE
     attribute vec3 start, along, across;
     ${scoreGLSL}
@@ -163,7 +170,7 @@ const vertexShader = `
       sunAccess*=1.-.148*position.x;
       rgb*=(.69+.66*uv.y)*(1.-.148*position.x);
     #elif defined(BARK)
-      aspect=dot(tangentAxis,sunlight);
+      aspect=plantDay.w*dot(tangentAxis,sunlight);
     #else
       stone=position*.83;
       face=normal;
@@ -180,6 +187,7 @@ const fragmentShader = `
     uniform sampler2D grain;
   #endif
   uniform float growth;
+  uniform vec4 plantDay;
   #ifdef BARK
     varying float aspect;
   #elif defined(SPRUCE)
@@ -216,8 +224,8 @@ const fragmentShader = `
       vec3 bump=vec3(0.,x.yx)*w.x+vec3(y.x,0.,y.y)*w.y+vec3(z,0.)*w.z;
       vec3 n=normalize(face);
       vec3 detail=normalize(n+1.31*(bump-n*dot(n,bump)));
-      float incidence=max(0.,dot(detail,sunlight));
-      c*=(.47+incidence)/(.47+max(0.,dot(n,sunlight)));
+      float incidence=plantDay.w*max(0.,dot(detail,sunlight));
+      c*=(.47+incidence)/(.47+plantDay.w*max(0.,dot(n,sunlight)));
       vec2 grit=vec2(dot(pigment,vec3(.27,.59,.14)),pigment.r);
       vec2 salt=texture2D(grain,vec2(stone.x+.6*stone.z,stone.y-.75*stone.z)*4.3).rg;
       // Fractures follow the larger grain, flecks interrupt their edges.
@@ -230,13 +238,14 @@ const fragmentShader = `
       float altitude=stone.y/.83;
       float cover=max(polarCap*smoothstep(0.,2.,altitude),smoothstep(740.,1008.,altitude));
       float hold=smoothstep(.43,.88,n.y+.18*(salt.x-.5)+.28*(detail.y-n.y));
-      float beam=max(0.,dot(normalize(n+.17*bump),sunlight));
+      float beam=plantDay.w*max(0.,dot(normalize(n+.17*bump),sunlight));
       vec3 cap=vec3(.54,.62,.75)+vec3(.51,.42,.29)*beam+.04*(salt.y-.5);
       c=mix(c,cap,hold*cover);
     #endif
     #ifndef SPRUCE
       gl_FragColor = vec4(c,growth);
     #endif
+    gl_FragColor.rgb*=plantDay.rgb;
   }`;
 
 function attributes(geometry, buffers) {
@@ -255,6 +264,7 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
   let seed;
   const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
   const shade=groundShade(height,sun),obstacles=[];
+  const {strength}=crownShadow(sun);
   // Contact follows the stem, not the camera. Bake the compact core
   // into the existing 24 texel/m chart before shading the understory.
   const roots=forestShadow?.roots;
@@ -284,7 +294,7 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
     const h=p.y-anchor[1];
     const rib=Math.sin(5*tau*s+.7*h)+.59*Math.sin(7*tau*s-.6*h);
     const radius=base*(1+(trunk?.036+.064*clamp(1-h/.72):.022)*rib);
-    const light=Math.max(0,normal.dot(sun));
+    const light=strength*Math.max(0,normal.dot(sun));
     const l=light*(trunk?.68:.59)*(.86+.14*rib);
     const ambient=(trunk?.96+.05*rib:.89)*(.75+.25*clamp(h/.36));
     const color=[.183*ambient,.169*ambient,.155*ambient];
@@ -533,7 +543,7 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
     timber.tint[j+2]+=.19*light;
   }
   for(let i=0,j=9;i<sprayLight.length;i+=2,j+=15){
-    const light=sprayLight[i+1]*Math.sqrt(through[sprayLight[i]]);
+    const light=strength*sprayLight[i+1]*Math.sqrt(through[sprayLight[i]]);
     sprays[j]+=.337*light;
     sprays[j+1]+=.313*light;
     sprays[j+2]+=.141*light;
@@ -612,7 +622,7 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
       if(cache[key]>=0)return cache[key];
       const p=slab[i],n=normals[i].clone().normalize();
       if(face)n.lerp(cuts[face-1],.73).normalize();
-      const l = Math.max(0,n.dot(sun)) * .45;
+      const l = strength*Math.max(0,n.dot(sun)) * .45;
       const ao = tint * (.37 + .63*clamp(p.y / axis.y + .31));
       const sky = .15 + .106 * (1 + n.y);
       const rgb = [ao * (sky + 1.14*l), ao * (sky + .018 + l), ao * (sky + .042 + .78*l)];
@@ -625,8 +635,8 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
     }
     shade.stamp(x,z,1.33*size,.53);
     const k = axis.y / Math.max(.27,sun.y);
-    for (let i = 1; i <= 5; i++)
-      shade.stamp(x-sun.x*k*i/5,z-sun.z*k*i/5,size*(1.1-.1*i),.4);
+    for (let i = 1; strength && i <= 5; i++)
+      shade.stamp(x-sun.x*k*i/5,z-sun.z*k*i/5,size*(1.1-.1*i),.4*strength);
   }
   // Loose flat chips collect in small fans on the outside of the trail.
   // Sink each rim separately on the slope, sharing the trunk draw call.
@@ -649,7 +659,7 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
     for (let k=0;k<count;k++) {
       const a=rim[k],b=rim[(k+1)%count];
       const n=b.clone().sub(top).cross(a.clone().sub(top)).normalize();
-      const l=.22+.12*n.y+.35*Math.max(0,n.dot(sun));
+      const l=.22+.12*n.y+.35*strength*Math.max(0,n.dot(sun));
       for(const p of [a,b,top]) {
         const c=l*gain*(p===top?1:.66);
         const rgb=[c*(.94+.23*quartz),c*(.92+.10*quartz),c*(1.04-.29*quartz)];
@@ -744,7 +754,7 @@ export function createGrove(height, sun, seconds, forestShadow, scans={}, siteSe
   if(library)library.bark=bark;
 
   const growth = {value: 1};
-  const detail={detailLimit:shoots?.limit??{value:0},shootLook:shoots?.look??{value:new THREE.Vector3()}};
+  const detail={plantDay:plantLight(sun),detailLimit:shoots?.limit??{value:0},shootLook:shoots?.look??{value:new THREE.Vector3()}};
   function batch(geometry, defines, texture) {
     const material = new THREE.ShaderMaterial({
       vertexShader, fragmentShader, defines, side: THREE.DoubleSide, alphaToCoverage:true,
