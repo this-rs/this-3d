@@ -26032,8 +26032,8 @@
    "issue": 390,
    "why": "A page does not go through what is hidden again to the last pixel.",
    "file": "web/src/virtual-geometry.js",
-   "find": "else if (step.times === 'pixels') compute.dispatchWorkgroups(Math.ceil(size[0] / step.by), Math.ceil(size[1] / step.by));",
-   "replace": "else if (step.times === 'pixels') compute.dispatchWorkgroups(Math.floor(size[0] / step.by), Math.floor(size[1] / step.by));",
+   "find": "compute.dispatchWorkgroups(...size.map((many, k) => Math.ceil(many / (step.by[k] ?? step.by))));",
+   "replace": "compute.dispatchWorkgroups(...size.map((many, k) => Math.floor(many / (step.by[k] ?? step.by))));",
    "command": [
     "node",
     "scripts/virtual-geometry-browser.mjs",
@@ -26338,7 +26338,7 @@
    "id": "light-in-no-shadow",
    "issue": 394,
    "why": "What light meets on its way is lit by the sun whatever stands before it.",
-   "file": "crates/clusters/gpu/back.wgsl",
+   "file": "crates/clusters/gpu/hit.wgsl",
    "find": "    return select(slant, 0.0, high > own);",
    "replace": "    return slant;",
    "command": [
@@ -26361,7 +26361,7 @@
    "id": "light-through-thin-walls",
    "issue": 394,
    "why": "What stands closer behind a wall than a texel is wide is taken for the wall itself.",
-   "file": "crates/clusters/gpu/back.wgsl",
+   "file": "crates/clusters/gpu/hit.wgsl",
    "find": "  return min(foot + texel, 2.0 * rough + 0.02 * texel + 1e-3);",
    "replace": "  return foot + texel;",
    "command": [
@@ -26546,7 +26546,7 @@
    "issue": 394,
    "why": "A metal shows the sun and the lamps, and nothing of the light that is around it.",
    "file": "crates/clusters/gpu/shade.wgsl",
-   "find": " + mirrored / PI * told.shine",
+   "find": " + around_ * told.shine",
    "replace": "",
    "command": [
     "cargo",
@@ -27686,7 +27686,7 @@
    "id": "picture-in-no-light",
    "issue": 398,
    "why": "Light that goes on takes no colour from a picture.",
-   "file": "crates/clusters/gpu/back.wgsl",
+   "file": "crates/clusters/gpu/hit.wgsl",
    "find": "  if (!PICTURES || told.z == 0u) {\n    return plain;\n  }",
    "replace": "  if (!PICTURES || told.z == 0u || view.count > 0u) {\n    return plain;\n  }",
    "command": [
@@ -29458,6 +29458,121 @@
    ],
    "fails": [
     "strict phase below grid coordinate precision refuses even beside a representable component"
+   ]
+  },
+  {
+   "id": "reflection-that-stops-short",
+   "issue": 426,
+   "why": "The way that a mirror sends the eye ends after three metres: what stands further off, or out of sight above, is missing from the floor.",
+   "file": "crates/clusters/gpu/glance.wgsl",
+   "find": "let found = meets(start, goes, 0.25 * foot, 1e9);",
+   "replace": "let found = meets(start, goes, 0.25 * foot, 3.0);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_polished_floor_shows_what_stands_around_it"
+   ],
+   "fails": [
+    "a_polished_floor_shows_what_stands_around_it"
+   ]
+  },
+  {
+   "id": "reflection-without-the-sun",
+   "issue": 426,
+   "why": "What a mirror shows is lit by all but the sun.",
+   "file": "crates/clusters/gpu/shine.wgsl",
+   "find": "var falls = view.sunlight.rgb * sun_on(place, face, foot, rough) + lamps_on(place, face, foot, rough);",
+   "replace": "var falls = lamps_on(place, face, foot, rough);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_polished_floor_shows_what_stands_around_it"
+   ],
+   "fails": [
+    "a_polished_floor_shows_what_stands_around_it"
+   ]
+  },
+  {
+   "id": "reflection-kept-where-it-was",
+   "issue": 426,
+   "why": "A reflection taken over from the frame before is taken from the same place of the screen rather than from where the surface was then: once the eye turns, it trails behind.",
+   "file": "crates/clusters/gpu/glance.wgsl",
+   "find": "let spot = vec2<i32>(floor((then_.xy / then_.w * vec2<f32>(0.5, -0.5) + 0.5) * vec2<f32>(view.size) * 0.5));",
+   "replace": "let spot = vec2<i32>(id.xy);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_polished_floor_shows_what_stands_around_it"
+   ],
+   "fails": [
+    "a_polished_floor_shows_what_stands_around_it"
+   ]
+  },
+  {
+   "id": "reflection-of-the-face-beside-it",
+   "issue": 426,
+   "why": "A pixel takes what came back along the four ways around it by how far from the eye they began alone: at the line where two polished faces meet they began as far, and each face shows what the other one sends the eye to.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "return vec4<f32>(told.rgb, level * as_one_way(opened_out(textureLoad(glossy_way, c, 0).x), goes));",
+   "replace": "return vec4<f32>(told.rgb, level);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "where_two_polished_faces_meet_each_shows_its_own"
+   ],
+   "fails": [
+    "where_two_polished_faces_meet_each_shows_its_own"
+   ]
+  },
+  {
+   "id": "reflection-kept-from-the-face-beside-it",
+   "issue": 426,
+   "why": "What came back the frame before is kept for a block whatever way it came back along: a block on the line between two polished faces keeps what the other face showed.",
+   "file": "crates/clusters/gpu/glance.wgsl",
+   "find": " && as_one_way(opened_out(textureLoad(past_way, c, 0).x), goes) > AS_ONE) {",
+   "replace": ") {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "where_two_polished_faces_meet_each_shows_its_own"
+   ],
+   "fails": [
+    "where_two_polished_faces_meet_each_shows_its_own"
    ]
   }
  ]
