@@ -1,12 +1,19 @@
 // From the repository root, after bash wasm/build.sh --planet.
 // With --gpu, measure the delivered player on a machine with a WebGL GPU.
+// Add --tour=aiguilles, --tour=epicea, --tour=feuilles or --tour=nervures
+// for one close-up at the same viewport instead of the full crossing.
 // Without it, exercise the refusal paths even in a CPU-only CI worker.
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {chromium} from 'playwright-core';
 import {engines} from '../../scripts/support/engines.mjs';
 import {buildDescent} from './offline.mjs';
+import {tourRoute} from './gpu-tour.js';
 
+const subject=process.argv.find(arg=>arg.startsWith('--tour='))?.slice(7);
+const hash=subject===undefined?'#mesure':'#mesure-'+subject;
+const tour=tourRoute(hash);
+assert.ok(tour,'Unknown GPU tour '+hash);
 const html=buildDescent(undefined,{gpuOnly:true});
 const previewOrigin='https://preview.test';
 async function checkConnections(page,preview){
@@ -82,7 +89,7 @@ for(const args of modes){
         return gl;
       };
     });
-    await page.goto(url+'#mesure');
+    await page.goto(url+hash);
     await page.locator('#status.replay, #gpu-tour table:visible').waitFor({timeout:180000});
     assert.equal(await page.getAttribute('canvas','data-terrain'),'rust-wasm');
     assert.deepEqual(errors,[]);
@@ -91,7 +98,8 @@ for(const args of modes){
     if(gpu){
       assert.ok(await page.locator('#status').isHidden(),await page.locator('#status').innerText());
       const rows=page.locator('#gpu-tour tbody tr');
-      assert.equal(await rows.count(),4);
+      assert.deepEqual(await rows.locator('td:first-child').allTextContents(),tour.phases);
+      if(tour.scene)assert.ok((await page.locator('#gpu-tour').innerText()).includes(tour.scene));
       assert.ok(!(await rows.allTextContents()).some(row=>row.includes('—')));
       console.log(await page.locator('#gpu-tour').innerText());
     }else{
@@ -167,7 +175,7 @@ for(const args of modes){
         await page.goto(url+'#blocked');
         await page.waitForSelector('#status.replay');
         const blocked=await page.locator('#status pre').textContent();
-        assert.match(blocked,/Vol 18/);
+        assert.match(blocked,/Vol 19/);
         assert.match(blocked,/Création différée/);
         assert.match(blocked,/WebGL 2 standard · désactivé/);
         assert.match(await page.locator('#video-note').innerText(),/chrome:\/\/gpu/);

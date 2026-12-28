@@ -317,3 +317,79 @@ test('benchmark caps unfinished GPU submissions across the transition into fligh
   equal(meter.busy(),false);
   meter.dispose();
 });
+
+test('foliage tours pan around the real player poses with identical timing and fixed weather',async()=>{
+  const {gpuTour,tourRoute}=await import('../examples/descent/gpu-tour.js');
+  const {sceneStart}=await import('../examples/descent/scene-start.js');
+  const normal=tourRoute('#mesure');
+  deepEqual(normal.phases,['Globe','Descente','Marche','Nage']);
+  equal(normal.duration,27);
+  for(const hash of ['#mesure-','#mesure-ailleurs','#feuilles','#sol=0,0','#vol=4,122,0.82','#mesure-feuilles=1'])
+    equal(tourRoute(hash),undefined);
+  for(const [id,title] of [['feuilles','Feuilles'],['nervures','Nervures'],['aiguilles','Aiguilles'],['epicea','Épicéa']]){
+    const route=tourRoute('#mesure-'+id),pose=sceneStart('#'+id);
+    equal(route.scene,'#'+id);
+    equal(route.duration,10);
+    deepEqual(route.phases,[title]);
+    let preparing=true,planned,drawn;
+    const run=gpuTour({
+      waiting(progress,goal,look){
+        equal(progress,1);
+        equal(goal,1);
+        planned=look;
+        return preparing;
+      },
+      draw(progress,look){
+        equal(progress,1);
+        equal(look,planned);
+        drawn=look;
+      },
+    },route);
+    equal(run(0),undefined);
+    equal(drawn,undefined);
+    preparing=false;
+    for(const time of [0,.625,1.25,3.75,5,6.25,10,10.05]){
+      equal(run(time),0);
+      equal(drawn.x,pose.x);
+      equal(drawn.z,pose.z);
+      equal(drawn.observer,'human');
+      equal(drawn.time,Math.min(time,10));
+      equal(drawn.weatherTime,0);
+      const side=time===1.25||time===6.25?1:time===3.75?-1:time===.625?Math.SQRT1_2:0;
+      ok(Math.abs(drawn.yaw-pose.yaw-side*.14)<1e-10);
+      ok(Math.abs(drawn.pitch-pose.pitch-(time===.625?.04:0))<1e-10);
+    }
+  }
+});
+
+test('one foliage result includes the last queue wait and the observed P95 over the full ten seconds',async()=>{
+  const {tourMeter,tourRoute}=await import('../examples/descent/gpu-tour.js');
+  const gl=context(),meter=tourMeter(gl,tourRoute('#mesure-aiguilles'));
+  for(let i=0;i<500;i++){
+    gl.ready=i;
+    meter.poll(i*20);
+    meter.submit(i*20,0);
+  }
+  deepEqual(meter.report(),[null]);
+  gl.ready=500;
+  equal(meter.poll(10080),true);
+  deepEqual(meter.report(),[{frames:500,elapsedMS:10080,fps:500000/10080,p95MS:20,peakMS:100}]);
+  meter.dispose();
+  equal(gl.live.size,0);
+});
+
+test('two first frames confirmed together count towards throughput but supply no gap',async()=>{
+  const {tourMeter,tourRoute}=await import('../examples/descent/gpu-tour.js');
+  const gl=context(),meter=tourMeter(gl,tourRoute('#mesure-feuilles'));
+  meter.submit(0,0);
+  meter.poll(16);
+  meter.submit(16,0);
+  gl.ready=2;
+  equal(meter.poll(48),true);
+  deepEqual(meter.report(),[null]);
+  meter.submit(48,0);
+  gl.ready=3;
+  equal(meter.poll(64),true);
+  deepEqual(meter.report(),[{frames:3,elapsedMS:64,fps:3000/64,p95MS:16,peakMS:48}]);
+  meter.dispose();
+});

@@ -1,3 +1,4 @@
+import {scoreGLSL} from './shoots.js';
 import {foliageAtlas,foliageGLSL} from './foliage.js';
 import * as THREE from 'three';
 import {terrainBatches} from '../../src/terrain-batches.js';
@@ -9,6 +10,9 @@ const v=(x,y,z)=>new THREE.Vector3(x,y,z);
 const vertexShader=/* glsl */`
   attribute vec3 tint;
   attribute vec2 open;
+  attribute vec4 shootCentre;
+  ${scoreGLSL}
+  varying float visible;
   varying vec3 shootRay;
   uniform vec3 light;
   varying vec2 st;
@@ -17,6 +21,7 @@ const vertexShader=/* glsl */`
   void main(){
     vec3 p=position;
     shootRay=p-cameraPosition;
+    visible=shootOpacity(shootCentre.xyz-cameraPosition,shootCentre.w);
     sunAccess=open.x;
     float face=abs(dot(normal,light));
     vec3 beam=vec3(.89,.79,.63)*(.39+.55*face);
@@ -30,12 +35,13 @@ const fragmentShader=/* glsl */`
   uniform vec3 light;
   ${foliageGLSL}
   uniform float growth;
+  varying float visible;
   varying vec2 st;
   varying vec3 pigment;
   varying float species,sunAccess;
   void main(){
     vec4 leaf=texture(foliar,vec3(st,3.-2.*species));
-    float cover=growth*smoothstep(.05,.81,leaf.a);
+    float cover=growth*visible*smoothstep(.05,.81,leaf.a);
     vec3 c=leafLight(leaf,st,pigment,light,sunAccess,1.,cover);
     if(cover<.075)discard;
     gl_FragColor=vec4(c,cover);
@@ -174,16 +180,27 @@ export function plantCopse({mapSite,sites,lakeHeight,height,sun,shade,canopy,lim
   };
 }
 
-export function createCopse({index,cells,sphere,...attributes},group,growth,sun,library){
+export function createCopse({index,cells,sphere,...attributes},group,growth,sun,library,detail){
   const meshData=new THREE.BufferGeometry();
   for(const [name,array] of Object.entries(attributes)){
     meshData.setAttribute(name,new THREE.BufferAttribute(array,name==='uv'||name==='open'?2:3));
   }
-  meshData.setIndex(new THREE.BufferAttribute(index,1));
+  // The two edges of every four-vertex fan share one centre.
+  const positions=attributes.position,centre=new Float32Array(positions.length/3*4);
+  const a=v(0,0,0),b=v(0,0,0),tip=v(0,0,0);
+  for(let i=0;i<positions.length;i+=12){
+    a.fromArray(positions,i).lerp(b.fromArray(positions,i+3),.5);
+    tip.fromArray(positions,i+6).lerp(b.fromArray(positions,i+9),.5);
+    const span=a.distanceTo(tip);
+    a.lerp(tip,.5);
+    for(let k=i/3*4;k<i/3*4+16;k+=4){a.toArray(centre,k);centre[k+3]=span;}
+  }
+  meshData.setAttribute('shootCentre',new THREE.BufferAttribute(centre,4));
+  meshData.setIndex(new THREE.BufferAttribute(index.slice(),1));
   if(sphere)meshData.boundingSphere=new THREE.Sphere().copy(sphere);
   const atlas=foliageAtlas(library);
   const shader=new THREE.ShaderMaterial({vertexShader,fragmentShader,alphaToCoverage:true,
-    side:THREE.DoubleSide,uniforms:{growth,foliar:{value:atlas},light:{value:sun}}});
+    side:THREE.DoubleSide,uniforms:{...detail,growth,foliar:{value:atlas},light:{value:sun}}});
   const mesh=new THREE.Mesh(meshData,shader);
   mesh.frustumCulled=false;
   group.add(mesh);

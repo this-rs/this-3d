@@ -1,3 +1,4 @@
+import {shootShape} from './shoot-shape.js';
 import * as THREE from 'three';
 
 // A centimetre-scale surface field shared by understory and canopy.
@@ -8,8 +9,9 @@ import * as THREE from 'three';
 const size=768,area=size*size;
 const tau=Math.PI*2;
 const clamp=x=>Math.max(0,Math.min(1,x));
-let field;
-function bake(){
+let field,models;
+function bake(shapes){
+  let model;
   const data=new Uint8ClampedArray(area*5*4);
   let base=0,seed;
   const rand=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
@@ -45,6 +47,7 @@ function bake(){
     const c=Math.cos(a),s=Math.sin(a);
     const flex=(rand()-.5)*.49,lean=(rand()-.5)*1.44,roll=(rand()-.5)*1.08;
     const veins=6+Math.floor(rand()*3),fold=.22+.24*rand();
+    model?.blade(x,y,a,l,r,age,veins,fold,flex,roll);
     const length=l*.84,petiole=l-length;
     shaft(x,y,a,petiole+.85,.95,.55,0,.17);
     x+=c*petiole;y+=s*petiole;
@@ -75,13 +78,15 @@ function bake(){
     }
   }
   function broadleaf(slender){
-    shaft(384,1,Math.PI/2,648,4,.9,0,.068);
+    model?.stem(384,1,Math.PI/2,649,4,.9,0,.068);
+    shaft(384,1,Math.PI/2,649,4,.9,0,.068);
     const branches=slender?15:13;
     for(let i=0;i<branches;i++){
       const t=(i+rand()*.63)/branches,y=38+549*t,sign=i%2?1:-1;
       const dx=sign*(202+81*rand())*Math.sqrt(1-t*t*.98);
       const dy=(85+146*rand())*(1-.39*t);
       const angle=Math.atan2(dy,dx);
+      model?.stem(384,y,angle,Math.hypot(dx,dy),2.2,.58,0,.071);
       shaft(384,y,angle,Math.hypot(dx,dy),2.2,.58,0,.071);
       const count=slender?14:10;
       const season=.32+.18*rand()+.085*t;
@@ -98,6 +103,7 @@ function bake(){
   function shoot(x,y,angle,l,young,pine){
     const c=Math.cos(angle),s=Math.sin(angle);
     const pigment=.33+.2*rand()+(young?.28:0);
+    model?.bud(x,y,angle,l,young,pigment);
     shaft(x,y,angle,l,1.9,.7,0,.09);
     const n=Math.round(l*(pine?.41:.91));
     for(let i=0;i<n;i++){
@@ -118,12 +124,14 @@ function bake(){
     }
   }
   function conifer(pine){
+    model?.stem(384,1,Math.PI/2,649,4,1,0,.076);
     shaft(384,1,Math.PI/2,649,4,1,0,.076);
     const branches=pine?14:17;
     for(let i=0;i<branches;i++){
       const t=(i+rand()*.59)/branches,sign=i%2?1:-1,y=45+569*t;
       const dx=sign*(177+102*rand())*(1-.76*t),dy=(79+114*rand())*(1-.57*t);
       const a=Math.atan2(dy,dx);
+      model?.stem(384,y,a,Math.hypot(dx,dy),2.1,.64,0,.073);
       shaft(384,y,a,Math.hypot(dx,dy),2.1,.64,0,.073);
       const count=pine?6:9;
       for(let j=0;j<count;j++){
@@ -138,9 +146,11 @@ function bake(){
   // The regional stand, the meadow and lakeside trees share the same
   // organ models. Give willow and the second spruce shoot their own layer.
   for(let layer=0;layer<5;layer++){
+    model=shapes&&layer<4?shootShape(layer,size):null;
     seed=5481+layer*9356;base=layer*area;
     if(layer===1||layer===3)broadleaf(layer===3);
     else conifer(layer===2);
+    if(model)shapes.push(model.finish());
   }
   return new Uint8Array(data.buffer);
 }
@@ -149,9 +159,21 @@ function bake(){
 // example can also generate it locally without a worker.
 export function bakeFoliage(){return bake();}
 
+export function bakeCanopy(){
+  const shapes=[];
+  return {pixels:bake(shapes),shapes};
+}
+function prepare(baked){
+  if(field)return;
+  const {pixels,shapes}=baked?.shapes?baked:bakeCanopy();
+  field=baked instanceof Uint8Array?baked:pixels;
+  models=shapes;
+}
+export function shootModels(){prepare();return models;}
 export function foliageAtlas(library,baked){
   if(library?.foliar)return library.foliar;
-  const texture=new THREE.DataArrayTexture(field??=baked??bake(),size,size,5);
+  prepare(baked);
+  const texture=new THREE.DataArrayTexture(field,size,size,5);
   texture.generateMipmaps=true;
   texture.minFilter=THREE.LinearMipmapLinearFilter;
   texture.magFilter=THREE.LinearFilter;
@@ -164,7 +186,7 @@ export function foliageAtlas(library,baked){
 // Area-filtered mask for the distant crown projections. Preserve the
 // existing packed bark format, with pine, broadleaf, fir in R, G, B.
 export function crownCoverage(pixels,width){
-  field??=bake();
+  prepare();
   for(let family=0;family<3;family++){
     const scale=family===1?.71:family===2?.52:.57;
     const k=family*area*4+3;

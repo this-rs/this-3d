@@ -24,11 +24,23 @@ snow and rock detail stable when a single projection becomes edge-on.
 The close foliage material shares a 768 × 768 × 5 array across landings.
 The first planet worker bakes the layers once. Each texel stores two
 tangent normal coordinates, a tissue value and coverage. Hardware mip
-filtering averages the three attributes weighted by coverage. A twig
-carries several leaves or needle pairs on two folded triangles. Light
-transmission depends on tissue, orientation, age and canopy exposure.
-It affects colour alone. The blades have no independent collision
-geometry and the transmission model is an approximation.
+filtering averages the three attributes weighted by coverage.
+
+The same growth pass gives the nearest shoots a spatial model. The two
+sides of a leaf bend around a midrib and twist from the petiole to the
+tip. The paired long needles of the pine and the shorter needles of the
+spruce have triangular cross sections. Tissue, exposure, age and the
+orientation of the actual facets affect reflected and transmitted light.
+The material approximates light transport. Leaves have no collision body.
+
+The worker transfers four indexed models once. The regional forest and
+the lakeside planting share a budget of 137,000 additional triangles,
+with at most one instanced draw per active model. The selector in
+`shoots.js` ranks nearby shoots by distance, span and viewing direction.
+It fades the mesh into the atlas before the budget cut. Intermediate
+shoots use folded fans. Distant pine crowns use a separate coverage
+curve to keep their open spaces without losing most of their silhouette.
+The four models share one shader, linked before their parent batch.
 
 ### Visual review before delivery
 
@@ -210,7 +222,15 @@ the outstanding queue. P95 and maximum show observed gaps in ms.
 The maximum includes the wait for the first confirmation. The live
 counter instead uses a rolling second. Fences are polled with a zero
 timeout. They confirm GPU execution, not physical display scan-out.
-Results stay on the device. Run the following to exercise the two
+Results stay on the device.
+
+Use `#mesure-feuilles`, `#mesure-nervures`, `#mesure-aiguilles` or
+`#mesure-epicea` for two five-second sweeps across one crown with fixed
+weather. For example, run `node web/examples/descent/check-device.mjs
+--gpu --tour=aiguilles` with hardware acceleration. Compare the same
+viewport, device and browser. A software renderer cannot certify 60 fps.
+
+Run the following to exercise the two
 refusal paths or to benchmark a hardware-equipped machine.
 
 ```sh
@@ -916,8 +936,8 @@ fade out between 55 and 88 m. A bounded window of seeded vegetation
 cells follows the observer beyond the original planting. Returning to a
 cell reproduces the same root positions. The forest shadow
 map also affects their roots. Close spruces have tapered boughs with curved
-tips and hanging sprays. Each twig uses two crossed planes with separate
-needle coverage and colour. The other trees in the walking area use
+tips and hanging sprays. Beyond the detailed shoots, twigs use crossed
+planes with separate needle coverage and colour. The other trees in the walking area use
 instanced crowns with a transition to trunks and individual boughs nearby.
 Compact visible instance lists limit the number of submitted blades and
 trees. A separate batch of deciduous leaf clusters shares the canopy

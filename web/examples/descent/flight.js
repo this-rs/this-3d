@@ -489,7 +489,7 @@ async function assemble(canvas,origin,shared,prepared,first=false){
   const region=forest.habitat?.seed??0,field=textures?restoreWind(textures.wind):lakeWind(region);
   await yieldFrame();
   const grove=createGrove(rootHeight,sun,seconds,{image:forest.shadow.image,roots:forest.roots},
-    scans,seed,groundAt,origin,prepared?.grove,library);
+    scans,seed,groundAt,origin,prepared?.grove,library,forest.shoots);
   await yieldFrame();
   const grains=textures?tile(textures.grains,1024):substrate(region);
   const trail=textures?tile(textures.path,1024):trailMask(origin.home,region);
@@ -649,6 +649,7 @@ async function assemble(canvas,origin,shared,prepared,first=false){
   observe(avatar.mesh.material,'personnage');
   for(const item of forest.mesh.children)
     roles.set(item.material,item.material.defines.STAND?'forêt distante':'forêt proche');
+  observe(forest.shoots.sample.material,'rameaux');
   observe(treeline.mesh.material,'lisière');
   observe(caustics.rays.material,'caustiques');
   observe(froth.mesh.material,'bulles');
@@ -710,7 +711,7 @@ async function assemble(canvas,origin,shared,prepared,first=false){
     const targets=new Set();
     function shader(label,object,material,target){
       const fixed=!object||object===sky||object===clouds||object===planet.resolve||
-        object===avatar.mesh||object.parent===forest.mesh||object===treeline.mesh;
+        object===avatar.mesh||object.parent===forest.mesh||object===forest.shoots.sample||object===treeline.mesh;
       const keyFor=m=>roles.get(m)+(target?' / texture':' / écran');
       if(target&&!targets.has(target)){
         targets.add(target);
@@ -770,6 +771,9 @@ async function assemble(canvas,origin,shared,prepared,first=false){
     shader('approche',null,planet.approach);
     before=2550;
     textures({forêt:library.silhouettes});
+    // compile() descends into the near batch. Stage its one shared
+    // shoot program first so the two links don't land on the same tick.
+    shader('rameaux',forest.shoots.sample);
     for(const item of forest.mesh.children)shader('forêt',item);
     before=2000;
     shader('ciel local',sky,localSky);
@@ -1217,7 +1221,7 @@ async function assemble(canvas,origin,shared,prepared,first=false){
         !coastal?'relief':effects?'rive':clearance<7?'sol':'approche';
       planet.select(lod,false,cull,false,target,effects);
       grove.update(clearance,camera,cull,watch);
-      forest.update(clearance,camera,cull,watch);
+      forest.update(clearance,camera,cull,watch,grove.group.visible?grove.collectShoots:null);
       visiblePose=key;
       renderer.setRenderTarget(target);
       renderer.render(scene,camera);

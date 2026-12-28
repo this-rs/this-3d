@@ -7,7 +7,7 @@ import {stepZoom} from './zoom.js';
 import {createDescent} from './flight.js';
 import {watchContext,explanation,rendererInfo,checkDevice,standardWebGL} from './render-support.js';
 import {createGpuCadence} from './gpu-cadence.js';
-import {measureTour} from './gpu-tour.js';
+import {measureTour,tourRoute} from './gpu-tour.js';
 import {showShaderProbe,lastProbe} from './shader-probe.js';
 import {createWalker,resetMotion,advanceWalker} from './walk.js';
 import {snowWalk} from './snow-walk.js';
@@ -48,11 +48,12 @@ function setSnow(mode){
 }
 const orbitalLimit=.11;
 function destination(){
-  if(location.hash==='#neige')return worldFrame(-49,-20.5);
-  if(location.hash==='#aiguilles')return worldFrame(-63,-174);
-  if(location.hash==='#epicea')return worldFrame(-48,-140);
-  if(location.hash==='#racines')return worldFrame(4,122);
-  const match=atlasRoute.exec(location.hash);
+  const hash=(deviceOnly&&tourRoute(location.hash)?.scene)||location.hash;
+  if(hash==='#neige')return worldFrame(-49,-20.5);
+  if(hash==='#aiguilles')return worldFrame(-63,-174);
+  if(hash==='#epicea')return worldFrame(-48,-140);
+  if(hash==='#racines')return worldFrame(4,122);
+  const match=atlasRoute.exec(hash);
   if(match){
     const lat=Number(match[2]),lon=Number(match[3]);
     if(Math.abs(lat)<=90&&Math.abs(lon)<=180)return worldFrame(lat,lon);
@@ -94,7 +95,7 @@ const flightAim={yaw:0,pitch:0},walkAim={yaw:0,pitch:0};
 const firstSteps=new Set(),keys=new Set(),pad={forward:0,right:0,run:false};
 const samples=[],intervals=[],result=$('#result');
 let lastStep,cadence,phase,driverName;
-const buildName='Nadir · Vol 18';
+const buildName='Nadir · Vol 19';
 let backendRetried=false;
 function finishWalk(){
   if(lastStep===undefined)return;
@@ -1146,7 +1147,7 @@ function connect(){
   }
   function followHash(){
     if(closed)return;
-    if(location.hash==='#diagnostic'||(deviceOnly&&location.hash==='#mesure')){location.reload();return;}
+    if(location.hash==='#diagnostic'||(deviceOnly&&tourRoute(location.hash))){location.reload();return;}
     const next=destination();
     if(pending&&pending.next.lat===next.lat&&pending.next.lon===next.lon){
       planTransfer();
@@ -1645,11 +1646,13 @@ async function initialise(){
   if(document.hidden)await waitUntilVisible();
   if(closed)return;
   const diagnostic=location.hash==='#diagnostic';
+  const measurement=deviceOnly&&tourRoute(location.hash);
   let probeRenderer;
   const initial=await createDescent(canvas,diagnostic?worldFrame():destination(),{gpuOnly:deviceOnly,onRecovery:recoveryStatus,
     onRenderer:diagnostic?r=>{probeRenderer=r;}:undefined,
     onBackendRetry:deviceOnly?retryBackend:undefined,orbitalStart:true});
   if(closed){initial.dispose();return;}
+  if(deviceOnly&&measurement!==tourRoute(location.hash)){initial.dispose();location.reload();return;}
   canvas=initial.canvas;
   weather=weatherClock(performance.now());
   bind(initial);
@@ -1669,10 +1672,10 @@ async function initialise(){
     const mode=compatibility?'Profil d’origine':'Profil strict';
     canvas.dataset.gpuProfile=compatibility?'original':'strict';
     brand.title=[buildName,name,mode,canvas.dataset.terrain,'HDR · MSAA 4×'].join(' · ');
-    if(location.hash==='#mesure'){
+    if(measurement){
       resize(false);
       status.hidden=true;
-      return measureTour(view,gl,canvas,name+' · '+mode);
+      return measureTour(view,gl,canvas,name+' · '+mode,measurement);
     }
   }
   if(deviceOnly||(typeof __NADIR_WEBGL_ONLY__!=='undefined'&&__NADIR_WEBGL_ONLY__)){
@@ -1728,7 +1731,7 @@ async function initialise(){
 // Inspect the scene at native output size without any overlays. Keep
 // status and transfer failures visible, even while the controls are off.
 addEventListener('keydown',e=>{
-  if(e.ctrlKey||e.altKey||e.metaKey||e.repeat||location.hash==='#mesure'||location.hash==='#diagnostic')return;
+  if(e.ctrlKey||e.altKey||e.metaKey||e.repeat||tourRoute(location.hash)||location.hash==='#diagnostic')return;
   if(e.target.matches('input,select,textarea,[contenteditable]'))return;
   if(deviceOnly&&e.key.toLowerCase()==='p'&&!closed){location.hash='mesure';return;}
   if(e.key.toLowerCase()!=='m')return;

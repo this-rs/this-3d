@@ -1,13 +1,34 @@
 import {createCrossing,crossingDuration} from './crossing.js';
 import {createGpuCadence} from './gpu-cadence.js';
+import {sceneStart} from './scene-start.js';
 
 const orbitSeconds=5;
-const phases=['Globe','Descente','Marche','Nage'];
+const standard={phases:['Globe','Descente','Marche','Nage'],duration:orbitSeconds+crossingDuration};
+// A close-up run stays at one landing site. Site loading and travel would
+// otherwise dominate short samples and contaminate comparisons between trees.
+const tours=new Map([['#mesure',standard]]);
+for(const [id,title] of [['feuilles','Feuilles'],['nervures','Nervures'],['aiguilles','Aiguilles'],['epicea','Épicéa']]){
+  tours.set('#mesure-'+id,{scene:'#'+id,phases:[title],duration:10});
+}
+export function tourRoute(hash){return tours.get(hash);}
 const number=new Intl.NumberFormat('fr-FR',{maximumFractionDigits:1});
 
 // One pass through the normal scene with its native buffers and real
 // walker, waves, weather and dive. Only the input and camera are scripted.
-export function gpuTour(view){
+export function gpuTour(view,route=standard){
+  if(route.scene){
+    const {x,z,yaw,pitch}=sceneStart(route.scene);
+    return t=>{
+      // Two identical five-second sweeps centred on the player's saved
+      // pose. Keep animation live, weather frozen and the walker still.
+      const time=Math.min(t,route.duration),angle=2*Math.PI*time/5;
+      const look={x,z,yaw:yaw+.14*Math.sin(angle),pitch:pitch+.04*Math.sin(2*angle),
+        observer:'human',time,weatherTime:0};
+      if(view.waiting(1,1,look))return;
+      view.draw(1,look);
+      return 0;
+    };
+  }
   const crossing=createCrossing(view);
   return t=>{
     if(t<orbitSeconds){
@@ -25,12 +46,15 @@ export function gpuTour(view){
 
 // A phase's last fence can signal during the next one. Keep polling it,
 // attribute each completion to its own phase and never wait synchronously.
-export function tourMeter(gl){
+export function tourMeter(gl,{phases}=standard){
   const stages=phases.map(()=>({counter:createGpuCadence(gl,{windowMS:Infinity}),sent:0,done:0}));
   function poll(now){
     for(const s of stages)if(s.sent>s.done){
       const completed=s.counter.poll(now);
       if(completed){
+        // The entire first batch is the cadence counter's time origin.
+        // Both outstanding fences may already be ready on the first poll.
+        if(!s.done)s.firstBatch=completed;
         s.peak=Math.max(s.peak,now-(s.last??s.first));
         s.last=now;
         s.done+=completed;
@@ -45,12 +69,12 @@ export function tourMeter(gl){
     s.sent++;
   }
   function report(){
-    return stages.map(({counter,sent,done,first,last,peak})=>{
+    return stages.map(({counter,sent,done,first,firstBatch,last,peak})=>{
       const stats=counter.snapshot();
-      if(done!==sent||stats.frames!==sent-1||stats.frames<1)return null;
+      if(done!==sent||stats.frames<1||stats.frames!==sent-firstBatch)return null;
       // Include first-use stalls and the tail of the queue, even when
       // several confirmations arrive together on the next animation tick.
-      return {frames:sent,fps:1000*sent/(last-first),p95MS:stats.p95MS,peakMS:peak};
+      return {frames:sent,elapsedMS:last-first,fps:1000*sent/(last-first),p95MS:stats.p95MS,peakMS:peak};
     });
   }
   function busy(){
@@ -59,7 +83,8 @@ export function tourMeter(gl){
   return {poll,submit,report,busy,dispose(){for(const s of stages)s.counter.dispose();}};
 }
 
-export async function measureTour(view,gl,canvas,device){
+export async function measureTour(view,gl,canvas,device,route=standard){
+  const {phases,duration,scene}=route;
   for(const node of canvas.parentElement.children)if(node!==canvas)node.hidden=true;
   const panel=document.createElement('section');
   panel.id='gpu-tour';
@@ -71,15 +96,17 @@ export async function measureTour(view,gl,canvas,device){
     <footer><button>Explorer</button><button>Relancer</button></footer>`;
   canvas.parentElement.append(panel);
   const {width,height,clientWidth,clientHeight}=canvas;
-  panel.querySelector('div').textContent=width+' × '+height+' · HDR · MSAA '+gl.getParameter(gl.SAMPLES)+'×';
+  panel.querySelector('div').textContent=width+' × '+height+' · HDR · MSAA '+gl.getParameter(gl.SAMPLES)+'×'+
+    (scene?' · '+scene+' · Humain · Météo figée · 2 × 5 s':'');
   panel.querySelector('small').textContent=device;
   const status=panel.querySelector('p');
+  if(scene)status.textContent='Préparation du feuillage…';
   const [explore,retry]=panel.querySelectorAll('button');
   const exit=()=>location.reload();
   explore.onclick=()=>{location.hash='monde';};
   retry.onclick=exit;
   addEventListener('hashchange',exit,{once:true});
-  const meter=tourMeter(gl),draw=gpuTour(view);
+  const meter=tourMeter(gl,route),draw=gpuTour(view,route);
   const frame=()=>new Promise(requestAnimationFrame);
   let interrupted=document.hidden,previous,preparing=false,t=0,end,lastLabel;
   const interrupt=()=>{interrupted=true;};
@@ -106,9 +133,9 @@ export async function measureTour(view,gl,canvas,device){
       preparing=phase===undefined;
       if(preparing)continue;
       meter.submit(now,phase);
-      const label=phases[phase]+' · '+Math.floor(100*Math.min(1,t/(orbitSeconds+crossingDuration)))+' %';
+      const label=phases[phase]+' · '+Math.floor(100*Math.min(1,t/duration))+' %';
       if(lastLabel!==label)status.textContent=lastLabel=label;
-      if(t>=orbitSeconds+crossingDuration)end=now;
+      if(t>=duration)end=now;
     }
     const results=meter.report();
     const table=panel.querySelector('table');
@@ -119,7 +146,9 @@ export async function measureTour(view,gl,canvas,device){
       row.insertCell().textContent=value?number.format(value.p95MS):'—';
       row.insertCell().textContent=value?number.format(value.peakMS):'—';
     });
-    status.textContent='Images terminées par le GPU. P95 et maximum des écarts en ms. Cible 16,7 ms.'+
+    const total=scene&&results[0];
+    status.textContent=(total?total.frames+' images en '+number.format(total.elapsedMS/1000)+' s. ':'')+
+      'Images terminées par le GPU. P95 et maximum des écarts en ms. Cible 60 i/s (16,7 ms).'+
       (results.includes(null)?' Données incomplètes pour les lignes sans valeur.':'');
     table.hidden=false;
   }finally{

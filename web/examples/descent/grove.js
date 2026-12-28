@@ -1,3 +1,4 @@
+import {groveShoots,scoreGLSL} from './shoots.js';
 import {foliageAtlas,foliageGLSL} from './foliage.js';
 import {bakeTerrainBatches,terrainBatches,terrainRanges} from '../../src/terrain-batches.js';
 import * as THREE from 'three';
@@ -111,6 +112,7 @@ const vertexShader = `
   uniform vec3 sunlight;
   #ifdef SPRUCE
     attribute vec3 start, along, across;
+    ${scoreGLSL}
     varying vec3 shootRay;
     varying float sunAccess;
     varying float variant,visibility;
@@ -143,7 +145,7 @@ const vertexShader = `
       // A subpixel sliver has a very elongated footprint. Keep its mip
       // average from hardening into a solid green streak along the stem.
       float facing=abs(dot(normalize(cross(axis,width)),normalize(cameraPosition-start)));
-      visibility=smoothstep(.03,.24,facing);
+      visibility=smoothstep(.03,.24,facing)*shootOpacity(start+.5*axis-cameraPosition,length(axis));
       // All four vertices of a fan share its axis, width and start.
       // Clip only whole fans below the fragment's .06 discard even at
       // full texture coverage, leaving derivatives of survivors intact.
@@ -697,7 +699,7 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
     timber:pack(timber,wood),stones:pack(stones,index),leaves:copse,grass:meadow};
 }
 
-export function createGrove(height, sun, seconds, forestShadow, scans={}, siteSeed=0, detailedHeight=height, origin, baked, library) {
+export function createGrove(height, sun, seconds, forestShadow, scans={}, siteSeed=0, detailedHeight=height, origin, baked, library, shoots) {
   const habitat=siteHabitat(siteSeed,origin);
   if(habitat)siteSeed=habitat.seed;
   const {pixels,crowns,obstacles,branches,source,timber,stones,leaves,grass}=
@@ -709,10 +711,11 @@ export function createGrove(height, sun, seconds, forestShadow, scans={}, siteSe
   if(library)library.bark=bark;
 
   const growth = {value: 1};
+  const detail={detailLimit:shoots?.limit??{value:0},shootLook:shoots?.look??{value:new THREE.Vector3()}};
   function batch(geometry, defines, texture) {
     const material = new THREE.ShaderMaterial({
       vertexShader, fragmentShader, defines, side: THREE.DoubleSide, alphaToCoverage:true,
-      uniforms: {growth, [defines.SPRUCE?'foliar':'grain']: {value: texture}, sunlight:{value:sun},
+      uniforms: {...detail,growth, [defines.SPRUCE?'foliar':'grain']: {value: texture}, sunlight:{value:sun},
         polarCap:{value:origin?.basis?flatSnow(origin,2):0},
         slab:{value:scans.slab},fracture:{value:scans.fracture}},
     });
@@ -723,7 +726,7 @@ export function createGrove(height, sun, seconds, forestShadow, scans={}, siteSe
     return mesh;
   }
 
-  const copse=createCopse(leaves,group,growth,sun,library);
+  const copse=createCopse(leaves,group,growth,sun,library,detail);
   function geometry({buffers,index,sphere}){
     const g=attributes(new THREE.BufferGeometry(),buffers);
     g.setIndex(new THREE.BufferAttribute(index,1));
@@ -755,6 +758,7 @@ export function createGrove(height, sun, seconds, forestShadow, scans={}, siteSe
   const meadow=createMeadow(group,height,shade,sun,seconds,forestShadow,siteSeed,detailedHeight,habitat,grass,library);
   return {
     group, shadow: shade.texture, obstacles,
+    collectShoots:shoots?groveShoots(leaves,source,branches,sun):null,
     placeHiker(mesh) {
       const {x,y,z}=mesh.position,project=shade.project(x,y,z);
       const p=vector(0,0,0),vertices=mesh.geometry.attributes.position;

@@ -1,3 +1,4 @@
+import {forestShoots,scoreGLSL} from './shoots.js';
 import {foliageAtlas,foliageGLSL,crownCoverage} from './foliage.js';
 import * as THREE from 'three';
 import {createFoliageLight} from '../../src/foliage-light.js';
@@ -419,9 +420,11 @@ const vertexShader=`
   uniform vec3 light;
   #ifdef STAND
     ${forestWeightGLSL}
-    varying vec3 habit;
+    varying vec4 habit;
   #else
     attribute vec3 broadleaf,pine;
+    attribute vec4 centre0,centre1,centre2;
+    ${scoreGLSL}
     attribute vec2 bedSlope;
     varying vec3 shootRay;
     varying float sunAccess;
@@ -446,6 +449,11 @@ const vertexShader=`
     float taper=(fract(root.w*7.72-tint)-.5)*.88;
     float opacity=shape.w;
     #ifdef STAND
+      // Separate the solid stem from the needles during the handover.
+      // Both trunks meet at full coverage halfway through the ramp.
+      // The overlapping sprays need less opacity there.
+      habit.w=.26+.74*smoothstep(.54,.77,shape.w);
+      if(family==2.)opacity=max(opacity,smoothstep(.32,.60,opacity));
       opacity*=forestWeight(root.xyz);
       if(opacity<.0599){gl_Position=vec4(0.,0.,2.,1.);return;}
       uvKind.z+=2.*form;
@@ -482,7 +490,7 @@ const vertexShader=`
       vec2 across=vec2(-dir.y,dir.x);
       vec2 axis=pattern.z<.5?shape.xy:vec2(-shape.y,shape.x);
       float facingAxis=dot(across,axis);
-      habit=vec3(girth,dot(bow,across)*sign(facingAxis),taper*.56*width)/(.56*width);
+      habit.xyz=vec3(girth,dot(bow,across)*sign(facingAxis),taper*.56*width)/(.56*width);
       if(facingAxis<0.)uvKind.x=1.-uvKind.x;
       // Fade the foreshortened view out before its unrelated tips
       // can fill the main view's openings.
@@ -501,6 +509,19 @@ const vertexShader=`
     #endif
     vec3 p=root.xyz+vec3(offset.x,y*(1.-.5*crown.w),offset.y)*root.w;
     #ifndef STAND
+      if(pattern.z==2.&&detailLimit>0.){
+        // Evaluate the centre once per vertex in the same frame as the
+        // physical shoot. All four corners must receive the same fade.
+        vec4 mid=family==1.?centre1:family==2.?centre2:centre0;
+        float Y=1.-(1.-mid.y)*crownScale[int(form)];
+        vec2 X=mat2(shape.x,shape.y,-shape.y,shape.x)*mid.xz;
+        float s=(.15*tint+.19*(crown.w-.5))*(1.-Y);
+        X=(X*(1.-.5*s*s)+vec2(-X.y,X.x)*s)*width*(1.+taper*(Y-.64))
+          +trait.yz*Y+bow*max(0.,min(2.5*Y,(1.-Y)/.6));
+        vec3 delta=root.xyz-cameraPosition+root.w*vec3(X.x,Y*(1.-.5*crown.w),X.y);
+        opacity*=shootOpacity(delta,root.w*mid.w);
+        if(opacity<.0599){gl_Position=vec4(0.,0.,2.,1.);return;}
+      }
       // Bend only the collar onto the terrain tangent. Preserve the
       // vertical stem, the limb sockets and the silhouette above it.
       if(pattern.z==3.){
@@ -550,7 +571,7 @@ const vertexShader=`
 const fragmentShader=`
   #ifdef STAND
     uniform highp sampler2DArray atlas;
-    varying vec3 habit;
+    varying vec4 habit;
   #else
     uniform sampler2D atlas;
     uniform vec3 light;
@@ -602,7 +623,16 @@ const fragmentShader=`
       // Retain the shape of the crown through the mip chain without
       // turning low coverage edge pixels into opaque dark borders.
       float small=smoothstep(.003,.024,fwidth(uvKind.y));
-      float cover=max(smoothstep(.13,mix(.68,.34,small),n),stem);
+      float cover;
+      if(uvKind.z>=24.){
+        // Pine bundles occupy a smaller fraction of a filtered texel.
+        // Recover them on the existing footprint. At oblique angles
+        // the two projections overlap, so soften the secondary view.
+        cover=smoothstep(.085,.26,n)*mix(.13,1.,colour.w*colour.w)*habit.w;
+      }else{
+        cover=smoothstep(.13,mix(.68,.34,small),n);
+      }
+      cover=max(cover,stem);
       float wood=stem*(1.-smoothstep(.32,.55,n));
       // A filtered silhouette loses signal to empty texels at the rim.
       // Use that loss for coverage only. Treating it as a darkening
@@ -622,7 +652,8 @@ const fragmentShader=`
     gl_FragColor=vec4(mix(rgb,vec3(.56,.68,.79),veil),alpha);
   }`;
 
-// Only two draws are required even when the camera intersects many cells.
+// The stand and branch batches still cost two draws. Only nearby shoots
+// submit additional geometry, grouped by growth habit.
 const stride=16;
 // Alpha-to-coverage can choose the same samples in both draws. Keep
 // their shared opaque core solid at the midpoint without changing the
@@ -921,18 +952,21 @@ export function createForest(height,sun,seed=0,origin,baked,library) {
   const capacity=obstacles.length+treelineBudget;
   const mesh=new THREE.Group(),far=batch(false,capacity,stand),near=batch(true,capacity,material,bed);
   mesh.add(far.mesh,near.mesh);
+  const shoots=forestShoots(near.mesh,sun,crownScales.map(v=>v*1.16/512));
+  material.uniforms.detailLimit=shoots.limit;
+  material.uniforms.shootLook=shoots.look;
   const frustum=new THREE.Frustum(),clip=new THREE.Matrix4();
   let roof=-Infinity;
   for(let i=4;i<boxes.length;i+=6)roof=Math.max(roof,boxes[i]);
   let localTrees;
-  return {mesh,shadow,roots:packed,aerial,atlas,silhouettes,obstacles,habitat,origin,height,attachTreeline(query){localTrees=query;},
-    update(clearance,camera,cull=true,observer=null) {
+  return {mesh,shadow,shoots,roots:packed,aerial,atlas,silhouettes,obstacles,habitat,origin,height,attachTreeline(query){localTrees=query;},
+    update(clearance,camera,cull=true,observer=null,grove) {
     const limit=cull?drawLimit:horizon;
     const resident=camera?camera.position.y-roof<limit:clearance<horizon;
     // The highest root in treeline.planetStand is below 777 m. No
     // promoted tree, frustum update or cell lookup is needed in orbit.
     const promote=camera&&localTrees&&camera.position.y<777+nearby;
-    if(!resident&&!promote){
+    if(!resident&&!promote&&!grove){
       if(far.mesh.visible)far.finish();
       if(near.mesh.visible)near.finish();
       mesh.visible=false;
@@ -942,6 +976,7 @@ export function createForest(height,sun,seed=0,origin,baked,library) {
       camera.updateMatrixWorld();
       frustum.setFromProjectionMatrix(clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
     }
+    shoots.begin(camera);
     // Keep roots in the transferred buffer. A single scratch sphere
     // replaces one Vector3, Sphere and subarray per loaded tree.
     function show(data,i,alpha) {
@@ -965,8 +1000,11 @@ export function createForest(height,sun,seed=0,origin,baked,library) {
       // A resident tree has a unique offset. Promoted distant trees
       // have separate persistent records and therefore a stable id too.
       const id=data===packed?i:data;
-      if(t<1)far.add(id,data,i,alpha*lodCoverage(1-t));
+      // Keep the pine transfer monotone past its midpoint so the
+      // stand shader can finish fading in the needles after the stem.
+      if(t<1)far.add(id,data,i,alpha*(data[i+11]>=3?Math.min(1.47*(1-t),1-.8*t):lodCoverage(1-t)));
       if(t>0)near.add(id,data,i,alpha*lodCoverage(t));
+      if(camera&&t>0&&d2<(.83*h+4)**2)shoots.consider(id,data,i,camera.position);
     }
     if(resident)for(let b=0;b<runs.length;b++) {
       if(camera&&cull){
@@ -979,10 +1017,13 @@ export function createForest(height,sun,seed=0,origin,baked,library) {
     if(promote)localTrees(camera.position,show);
     far.finish();
     near.finish();
+    if(camera&&grove)grove(camera.position,shoots);
+    if(shoots.finish())near.mesh.visible=true;
     mesh.visible=far.mesh.visible||near.mesh.visible;
   },dispose(){
     far.mesh.geometry.dispose();
     near.mesh.geometry.dispose();
+    shoots.dispose();
     material.dispose();
     stand.dispose();
     if(!library){silhouettes.dispose();atlas.dispose();foliar.dispose();}
