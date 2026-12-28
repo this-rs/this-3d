@@ -90,7 +90,8 @@ const flightAim={yaw:0,pitch:0},walkAim={yaw:0,pitch:0};
 const firstSteps=new Set(),keys=new Set(),pad={forward:0,right:0,run:false};
 const samples=[],intervals=[],result=$('#result');
 let lastStep,cadence,phase,driverName;
-const buildName='Nadir · Vol 7';
+const buildName='Nadir · Vol 8';
+let backendRetried=false;
 function finishWalk(){
   if(lastStep===undefined)return;
   // Suppress reports for a tap. Do not mix idle time into the next walk.
@@ -614,6 +615,7 @@ function pan(dx,dy){
 function dispose(){
   if(closed)return;
   closed=true;
+  starting.abort();
   stopContext?.();
   clearTimeout(routeTimer);
   approach.cancel();
@@ -649,6 +651,8 @@ function showDeviceError(error){
   if(blocked){
     const details=status.querySelector('pre');
     const onMac=/Macintosh/.test(navigator.userAgent);
+    const chrome=/Chrome|Edg|Chromium/.test(navigator.userAgent);
+    let guidance;
     const embedded=window.self!==window.top;
     const context=embedded?'Vue intégrée':online?'Page web':'Fichier local';
     const checks=document.createElement('div');
@@ -661,6 +665,7 @@ function showDeviceError(error){
       details.textContent+='\n'+row.textContent;
     }
     details.textContent=buildName+' · '+context+'\n'+details.textContent;
+    if(backendRetried)details.textContent+='\nCréation différée · seconde tentative effectuée';
     if(absent){
       // A failure message may belong to a single rejected preference.
       // Compare with a fresh canvas before drawing any conclusion.
@@ -675,9 +680,15 @@ function showDeviceError(error){
       const refused=plain==='absent'||plain==='disabled';
       const state=$('#render-state');
       if(refused){
-        state.textContent=plain==='disabled'||error.kind==='disabled'?
-          'Le navigateur signale que le rendu graphique est désactivé. WebGL 2 échoue avant le chargement de la scène.':
+        state.textContent=plain==='disabled'?
+          'Le navigateur signale que le rendu graphique est désactivé pour cette page. Aucun contexte WebGL 2 n’a été créé, même sur un canevas vide.':
           'Le navigateur ne crée aucun contexte WebGL 2 dans cette fenêtre, même sur un canevas vide.';
+        if(chrome&&!embedded){
+          const browser=/Edg/.test(navigator.userAgent)?'edge':'chrome';
+          guidance='Dans '+browser+'://settings/system, vérifie l’accélération graphique. '+
+            (onMac?'Quitte complètement le navigateur avec ⌘Q puis relance-le. ':'Relance le navigateur. ')+
+            'Si le refus persiste, ouvre '+browser+'://gpu et consulte WebGL2, Problems Detected et GPU process crash count.';
+        }
       }else if(plain==='lost'){
         heading.textContent='Nadir · Contexte WebGL 2 perdu';
         state.textContent='Le navigateur a créé le contexte de test puis l’a perdu avant le premier dessin.';
@@ -705,7 +716,8 @@ function showDeviceError(error){
       heading.textContent='Nadir · Pilote non identifié';
     }
     if(embedded)note.textContent='Copie ce lien dans un navigateur sur ton appareil pour sortir de la vue intégrée.';
-    else if(onMac)note.textContent=/Chrome|Edg|Chromium/.test(navigator.userAgent)?
+    else if(guidance)note.textContent=guidance;
+    else if(onMac)note.textContent=chrome?
       'Quitte complètement le navigateur avec ⌘Q, puis relance-le. '+(online?
         'Tu peux aussi ouvrir le lien directement dans Safari.':'Tu peux aussi ouvrir ce fichier dans Safari.'):
       'Sur Mac, compare avec Chrome. Dans chrome://gpu, vérifie la ligne WebGL2 et la section Problems Detected.';
@@ -1545,12 +1557,8 @@ function connect(){
   addEventListener('blur',()=>{pinch=undefined;releaseControls();});
   document.addEventListener('visibilitychange',()=>{
     lastSnow=undefined;
-    if(document.hidden){cadence?.reset();releaseControls();setRunning(false);}
+    if(document.hidden){approach.cancel();cadence?.reset();releaseControls();setRunning(false);}
     else invalidate();
-  });
-  addEventListener('pagehide',e=>{
-    if(e.persisted){releaseControls();setRunning(false);}
-    else dispose();
   });
   observer=new ResizeObserver(()=>{
     try{if(!lossPending())resize();}catch(error){if(!lossPending())fail(error);}
@@ -1588,13 +1596,38 @@ function recoveryStatus(stage,slow,reason){
   status.hidden=false;
 }
 
+// A restored Chrome session may open several tabs while the GPU process
+// is still starting. Do not allocate a renderer or a terrain worker for a
+// document the user has not visited yet.
+function waitUntilVisible(){
+  return new Promise(resolve=>{
+    function check(){
+      if(document.hidden&&!closed)return;
+      document.removeEventListener('visibilitychange',check);
+      starting.signal.removeEventListener('abort',check);
+      resolve();
+    }
+    document.addEventListener('visibilitychange',check);
+    starting.signal.addEventListener('abort',check,{once:true});
+    check();
+  });
+}
+async function retryBackend(){
+  backendRetried=true;
+  $('#render-state').textContent='Le navigateur ne fournit pas encore WebGL 2. Nouvel essai…';
+  await new Promise(resolve=>setTimeout(resolve,1200));
+  if(document.hidden&&!closed)await waitUntilVisible();
+  if(closed)throw new DOMException('Page closed','AbortError');
+}
 async function initialise(){
   // Standalone builds already initialized the embedded kernel. Keep
   // WebGL creation in the same task as the historical standalone player.
   if(typeof __NADIR_RUST_PLANET__==='undefined')await preparePlanet();
   canvas.dataset.terrain=planetKernel?'rust-wasm':'js';
+  if(document.hidden)await waitUntilVisible();
+  if(closed)return;
   const initial=await createDescent(canvas,destination(),{gpuOnly:deviceOnly,onRecovery:recoveryStatus,
-    orbitalStart:true});
+    onBackendRetry:deviceOnly?retryBackend:undefined,orbitalStart:true});
   if(closed){initial.dispose();return;}
   canvas=initial.canvas;
   weather=weatherClock(performance.now());
@@ -1669,4 +1702,8 @@ addEventListener('keyup',e=>{
   if(pressedAtStart.has(key))pressedAtStart.set(key,false);
 },{signal:starting.signal});
 addEventListener('blur',()=>pressedAtStart.clear(),{signal:starting.signal});
+addEventListener('pagehide',e=>{
+  if(e.persisted){releaseControls();setRunning(false);}
+  else dispose();
+});
 initialise().catch(fail);

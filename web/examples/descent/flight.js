@@ -374,10 +374,19 @@ function terrain(scene,uniforms,camera,data,tread,stencil,tiles) {
   };
 }
 
-export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,onRecovery,orbitalStart=false}={}) {
-  const open=()=>createNadirRenderer(canvas,THREE.WebGLRenderer,{gpuOnly});
+export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,onRecovery,onBackendRetry,orbitalStart=false}={}) {
+  const open=backendRetry=>createNadirRenderer(canvas,THREE.WebGLRenderer,{gpuOnly,backendRetry});
   let device;
-  try{device=open();}
+  try{
+    try{device=open(onBackendRetry?'defer':undefined);}
+    catch(error){
+      if(error.kind!=='disabled'||!onBackendRetry)throw error;
+      // No GL context exists, so a restoration event cannot wake us up.
+      // Give a restarting browser GPU process one chance to become ready.
+      await onBackendRetry();
+      device=open('resume');
+    }
+  }
   catch(error){
     if(error.kind!=='lost')throw error;
     // Attach before the browser dispatches the first asynchronous loss.

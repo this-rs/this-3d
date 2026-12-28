@@ -58,9 +58,20 @@ for(const args of modes){
     await page.route(url,route=>route.fulfill({body:html,contentType:'text/html; charset=utf-8'}));
     if(!gpu)await page.addInitScript(()=>{
       window.contextAttempts=[];
+      if(location.hash==='#delayed'){
+        Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});
+      }
       const get=HTMLCanvasElement.prototype.getContext;
       HTMLCanvasElement.prototype.getContext=function(...args){
-        if(args[0]==='webgl2')window.contextAttempts.push(args[1]??null);
+        if(args[0]==='webgl2'){
+          window.contextAttempts.push(args[1]??null);
+          if(location.hash==='#blocked'||(location.hash==='#delayed'&&window.contextAttempts.length===1)){
+            this.dispatchEvent(new WebGLContextEvent('webglcontextcreationerror',{
+              statusMessage:'GL_VENDOR = Disabled, GL_RENDERER = Disabled, Sandboxed = yes, ErrorMessage = BindToCurrentSequence failed: .'
+            }));
+            return null;
+          }
+        }
         const gl=get.apply(this,args);
         if(gl&&args[0]==='webgl2'&&location.hash==='#loss'&&window.contextAttempts.length===1){
           const ext=gl.getExtension('WEBGL_lose_context');
@@ -138,6 +149,35 @@ for(const args of modes){
       assert.deepEqual(requests,[probeURL]);
       console.log('Independent comparison',labels);
       if(args[0]==='--use-angle=swiftshader'){
+        // Simulate only the initial refusal. The next getContext must reach
+        // Chromium itself and still reject this runner's software adapter.
+        await page.goto(url+'#delayed');
+        await page.waitForSelector('canvas[data-terrain]',{state:'attached'});
+        assert.deepEqual(await page.evaluate(()=>window.contextAttempts),[]);
+        await page.evaluate(()=>{
+          delete document.hidden;
+          document.dispatchEvent(new Event('visibilitychange'));
+        });
+        await page.waitForFunction(()=>window.contextAttempts.length>0);
+        assert.deepEqual(await page.evaluate(()=>window.contextAttempts),[original]);
+        await page.waitForSelector('#status.replay');
+        assert.deepEqual(await page.evaluate(()=>window.contextAttempts),[original,original]);
+        assert.match(await page.locator('#status pre').textContent(),/SwiftShader/i);
+        await page.goto('about:blank');
+        await page.goto(url+'#blocked');
+        await page.waitForSelector('#status.replay');
+        const blocked=await page.locator('#status pre').textContent();
+        assert.match(blocked,/Vol 8/);
+        assert.match(blocked,/Création différée/);
+        assert.match(blocked,/WebGL 2 standard · désactivé/);
+        assert.match(await page.locator('#video-note').innerText(),/chrome:\/\/gpu/);
+        assert.deepEqual(await page.evaluate(()=>window.contextAttempts),
+          [original,original,{...original,powerPreference:'default'},{...original,powerPreference:'low-power'},null]);
+        assert.deepEqual(errors,[]);
+        assert.deepEqual(requests,[probeURL,url,url]);
+        console.log('Hidden launch, delayed GPU retry and persistent Chrome refusal verified');
+        await page.goto('about:blank');
+        requests.length=0;
         // A loss during getContext() must be recoverable even before
         // Three starts. Recovery must not bypass the hardware requirement.
         await page.goto(url+'#loss');
@@ -145,7 +185,7 @@ for(const args of modes){
         assert.equal(await page.evaluate(()=>window.didRestore),true);
         assert.match(await page.locator('#status pre').textContent(),/SwiftShader/i);
         assert.deepEqual(errors,[]);
-        assert.deepEqual(requests,[probeURL,url]);
+        assert.deepEqual(requests,[url]);
         console.log('The GPU-only build restores the initial context and still rejects software');
       }
     }

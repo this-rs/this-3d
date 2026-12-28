@@ -277,6 +277,36 @@ function macContext(name,preference='high-performance'){
   return {canvas,gl,options,start:()=>createNadirRenderer(canvas,Renderer,{gpuOnly:true})};
 }
 
+test('a restored strict context with a masked name is never discarded on reopen',()=>{
+  const {canvas,gl,start}=macContext('Apple GPU');
+  gl.debug=false;
+  const get=gl.getExtension;
+  let releases=0;
+  gl.getExtension=id=>id==='WEBGL_lose_context'?{loseContext(){releases++;}}:get(id);
+  gl.getContextAttributes=()=>({antialias:true,stencil:true,failIfMajorPerformanceCaveat:true});
+  canvas.getContext=()=>gl;
+  canvas.cloneNode=()=>{throw new Error('must keep the restored canvas');};
+  equal(start().context,gl);
+  equal(rendererInfo(gl).compatibility,false);
+  equal(releases,0);
+});
+
+test('a delayed retry preserves full quality and other power preferences on Mac',()=>{
+  for(const name of ['high-performance','default','low-power']){
+    const {canvas,gl,options}=macContext('Apple M4 Max',name);
+    const get=canvas.getContext;
+    canvas.getContext=()=>{
+      canvas.dispatchEvent(Object.assign(new Event('webglcontextcreationerror'),{statusMessage:'GL_RENDERER = Disabled'}));
+      return null;
+    };
+    throws(()=>createNadirRenderer(canvas,Renderer,{gpuOnly:true,backendRetry:'defer'}),{kind:'disabled'});
+    canvas.getContext=get;
+    equal(createNadirRenderer(canvas,Renderer,{gpuOnly:true,backendRetry:'resume'}).context,gl);
+    equal(options.at(-1).powerPreference,name);
+    for(const request of options)equal(request.antialias&&request.stencil&&!request.alpha,true);
+  }
+});
+
 test('the 14e6ca4e request comes first and a refused preference does not veto another Mac GPU',()=>{
   for(const [name,preference,n] of [
     ['ANGLE (Apple, ANGLE Metal Renderer: Apple M4 Max, Unspecified Version)','high-performance',1],

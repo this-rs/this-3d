@@ -97,14 +97,14 @@ const deviceProfiles=[original,...strict,profiles[1],{...profiles[1],powerPrefer
 // WebGL exposes no hardware guarantee. On the compatibility attempts
 // require a recognizable unmasked GPU, not just "ANGLE" or "Metal".
 // Recheck the same condition after context restoration.
-const compatibility=new WeakSet();
+const strictContexts=new WeakMap();
 const cpuDriver=/swiftshader|llvmpipe|softpipe|software|basic render|lavapipe|swrast|gdi generic|cpu raster|\bwarp\b/i;
 const gpuDriver=/\b(?:Apple (?:GPU|[AM]\d+[XZ]?)|NVIDIA|GeForce|Quadro|Radeon|Intel[^,]*(?:Graphics|Iris|Arc)|Adreno|Mali|PowerVR|Xclipse|Immortalis|VideoCore)\b/i;
 export function rendererInfo(gl){
   const debug=gl.getExtension('WEBGL_debug_renderer_info');
   const name=gl.getParameter(debug?.UNMASKED_RENDERER_WEBGL??gl.RENDERER)||'';
   const software=cpuDriver.test(name);
-  return {name,software,identified:!!debug&&!software&&gpuDriver.test(name),compatibility:compatibility.has(gl)};
+  return {name,software,identified:!!debug&&!software&&gpuDriver.test(name),compatibility:strictContexts.get(gl)===false};
 }
 
 export function checkDevice(gl){
@@ -119,10 +119,10 @@ export function checkDevice(gl){
     throw failure('quality','WebGL 2 · MSAA '+(attrs.antialias?samples:0)+'× · stencil '+(attrs.stencil?'oui':'non')+' · EXT_color_buffer_float '+(hdr?'oui':'non'));
 }
 
-export function createNadirRenderer(canvas,Renderer,{gpuOnly=false}={}){
+export function createNadirRenderer(canvas,Renderer,{gpuOnly=false,backendRetry}={}){
   if(!gpuOnly)return openRenderer(canvas,Renderer,profiles,false);
   try{
-    return openRenderer(canvas,Renderer,deviceProfiles,true);
+    return openRenderer(canvas,Renderer,deviceProfiles,true,backendRetry);
   }catch(error){
     // A masked adapter is not proof of hardware. A canvas that has
     // returned a context ignores all subsequent creation attributes,
@@ -147,24 +147,40 @@ export function createNadirRenderer(canvas,Renderer,{gpuOnly=false}={}){
 // "Sandboxed = yes" alone is normal, including on hardware GPUs.
 const backendDisabled=message=>/\bGL_(?:VENDOR|RENDERER)\s*=\s*Disabled\b/i.test(message);
 
-function openRenderer(canvas,Renderer,requests,gpuOnly){
+function openRenderer(canvas,Renderer,requests,gpuOnly,backendRetry){
   const reasons=new Set();
-  let exceptions=0;
-  const report=event=>{if(event.statusMessage)reasons.add(event.statusMessage);};
+  let exceptions=0,disabled=false;
+  const report=event=>{
+    if(!event.statusMessage)return;
+    reasons.add(event.statusMessage);
+    disabled||=backendDisabled(event.statusMessage);
+  };
   canvas.addEventListener('webglcontextcreationerror',report);
   try{
     for(const profile of requests){
+      // When the backend remains disabled, try each other power preference
+      // only once. A masked result still gets its own fresh strict canvas.
+      if(backendRetry==='resume'&&disabled&&profile.failIfMajorPerformanceCaveat)continue;
       // Three defaults to an RGBA canvas. Foliage MSAA coverage must
       // not be applied a second time over the page or in an exported PNG.
       const options={...profile,alpha:false};
       let context;
       try{context=canvas.getContext('webgl2',options);}
       catch(error){exceptions++;reasons.add(String(error));}
-      if(!context)continue;
+      if(!context){
+        // A disabled graphics backend cannot be fixed by changing the
+        // framebuffer in a tight loop. Let the player yield before retrying.
+        if(backendRetry==='defer'&&disabled)break;
+        continue;
+      }
       const actual=context.getContextAttributes();
       if(!actual||context.isContextLost())throw contextLost();
       if(gpuOnly){
-        if(!options.failIfMajorPerformanceCaveat)compatibility.add(context);
+        // A restored canvas returns its original context even when asked
+        // for different attributes. Never demote a strict context to a
+        // compatibility probe and discard it just because its name is hidden.
+        if(!strictContexts.has(context))
+          strictContexts.set(context,!!(actual.failIfMajorPerformanceCaveat??options.failIfMajorPerformanceCaveat));
         try{checkDevice(context);}
         catch(error){
           if(error.kind==='unverified'&&canvas.cloneNode){

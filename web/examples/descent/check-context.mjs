@@ -92,7 +92,7 @@ try{
   });
   await page.waitForSelector('#status:not(.replay) .actions:not([hidden])');
   const report=await page.locator('#status pre').innerText();
-  assert.match(report,/Nadir · Vol 7/);
+  assert.match(report,/Nadir · Vol 8/);
   assert.match(report,/Dernière image demandée · [0-9.]+ %/);
   assert.match(report,/Dernière image confirmée par le GPU|Aucune image confirmée par le GPU/);
   assert.equal(await ready(3),position);

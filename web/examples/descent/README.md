@@ -69,6 +69,21 @@ can be hidden or incomplete. No resolution scaling is applied during
 motion. The existing 1920 × 1080 landscape or portrait limit
 applies throughout.
 
+When a browser restores multiple tabs, Nadir waits for its document to be
+visible before requesting WebGL or starting the terrain worker. An explicit
+`GL_RENDERER = Disabled` or `GL_VENDOR = Disabled` on startup defers the
+next request by 1.2 seconds, once. If the backend is still disabled,
+the remaining power preferences are tried without duplicate strict requests.
+A strict context restored with a masked name keeps its original profile.
+
+A refusal on the independent blank canvas means the browser cannot provide
+WebGL 2 to that page at that instant. It does not identify a faulty GPU or
+prove that a setting was changed. On Chrome, check the WebGL2 status, GPU
+process crash count and Problems Detected in `chrome://gpu` before restarting.
+Check graphics acceleration in `chrome://settings/system`. A web page cannot
+enable it or read those internal pages. A successful context followed by
+`webglcontextlost` is tracked separately, with the most recent GPU fence.
+
 The interactive player and the GPU tour use `orbitalStart: true`, including
 deep links to a flight. Call `view.waiting(progress)` on animation ticks
 before drawing. The player leaves the previous view visible when a seek
