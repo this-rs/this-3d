@@ -46,6 +46,7 @@ fn view(eye: P, at: P, width: u32, height: u32) -> View {
         shadow: true,
         steady: false,
         bounced: false,
+        reflections: false,
         whole: false,
         cut: false,
         show: 0,

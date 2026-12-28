@@ -103,19 +103,6 @@ fn soft_of(tile: u32, which: u32) -> u32 {
   return SOFT_AT + SOFT * (TILES * which + tile);
 }
 
-// A way in one word, on an unfolded diamond; and three numbers in one and a half.
-fn folded(n: vec3<f32>) -> u32 {
-  let p = n.xy / (abs(n.x) + abs(n.y) + abs(n.z));
-  let q = select(p, (1.0 - abs(p.yx)) * select(vec2<f32>(-1.0), vec2<f32>(1.0), p >= vec2<f32>(0.0)), n.z < 0.0);
-  return pack2x16snorm(q);
-}
-fn opened_out(told: u32) -> vec3<f32> {
-  let p = unpack2x16snorm(told);
-  let z = 1.0 - abs(p.x) - abs(p.y);
-  let over = max(-z, 0.0);
-  return normalize(vec3<f32>(p + select(vec2<f32>(over), vec2<f32>(-over), p >= vec2<f32>(0.0)), z));
-}
-
 // What is known of the light at a place: where that is and what it is across there; how much falls on it from all around, and from
 // which side more than from the others, as bright as that is; and from how many ways it is known, or none, or less than none where there
 // is nobody.
@@ -173,11 +160,6 @@ fn falling_from(told: vec4<u32>, own: vec3<f32>, normal: vec3<f32>, mirror: vec3
   let out = dot(lean, own);
   return Fall(light * max(0.75 + 0.25 * same + 8.0 / 3.0 * (dot(lean, normal) - out * same), 0.0),
     light * max(1.0 + 8.0 / 3.0 * (dot(lean, mirror) - out * dot(mirror, own)), 0.0));
-}
-// How large a pixel is at a place, in metres for each metre that it is away.
-fn pixel_wide() -> f32 {
-  let tall = length(vec3<f32>(view.clip[0].y, view.clip[1].y, view.clip[2].y));
-  return 2.0 / (tall * f32(view.size.y));
 }
 // And a tile, so far away.
 fn tile_wide(far: f32) -> f32 {
