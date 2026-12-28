@@ -87,6 +87,11 @@ pub struct Marks {
     pub dirt: f32,
 }
 impl Marks {
+    /// How much of the stone is gone, in metres. Salt grows in its pores where damp ends, and breaks it grain by grain; feet hollow a floor; and where water runs
+    /// it takes a little of the lime away.
+    pub fn gone(&self) -> f32 {
+        0.014 * self.salt * (1.0 - self.runs) + 0.007 * self.feet.powi(3) + 0.004 * self.runs
+    }
     /// What is left of the colour of the stone, then of its roughness.
     pub fn tint(&self) -> Vec4 {
         let one = Vec3::ONE;
@@ -107,6 +112,7 @@ impl Marks {
 }
 
 /// The surface of a place, by cells, from the highest to the lowest.
+#[derive(Debug, Clone)]
 pub struct Skin {
     cells: Vec<Cell>,
     /// The cells of each cube of the pitch.
@@ -716,6 +722,8 @@ impl Past<'_> {
 pub struct Aged {
     skin: Skin,
     tints: Vec<Vec4>,
+    /// How much of each cell is gone, in metres.
+    gone: Vec<f32>,
 }
 impl Aged {
     pub fn new(meshes: &[&Mesh], past: &Past) -> Self {
@@ -734,8 +742,17 @@ impl Aged {
             }
             std::fs::write(format!("{d}/{}.f32", past.seed), o).unwrap();
         }
-        let tints = marks.iter().map(Marks::tint).collect();
-        Aged { skin, tints }
+                let tints = marks.iter().map(Marks::tint).collect();
+        // (Next to one another they wear as one: what a grain loses its neighbour lacks.)
+        let own: Vec<f32> = marks.iter().map(Marks::gone).collect();
+        let gone = (0..skin.count())
+            .map(|i| {
+                let l = skin.beside(i);
+                let near: f32 = l.iter().map(|j| own[*j as usize]).sum();
+                (own[i] + near) / (1 + l.len()) as f32
+            })
+            .collect();
+        Aged { skin, tints, gone }
     }
     /// What is left there of the colour, then of the roughness; `n`: only by cells that are turned as it is.
     pub fn at(&self, p: Vec3, n: Option<Vec3>) -> Vec4 {
@@ -756,6 +773,17 @@ impl Aged {
             None => Vec4::ONE,
         }
     }
+        /// How far a point has gone, and which way: into the stone. (By the point alone, so that two stones that meet there still do.)
+    fn worn(&self, p: Vec3) -> Vec3 {
+        let (mut sum, mut out, mut all) = (0.0, Vec3::ZERO, 0.0);
+        self.skin.around(p, 1, |j, c| {
+            let by = (-c.p.distance_squared(p) / (0.55 * PITCH * PITCH)).exp() * c.area;
+            sum += self.gone[j as usize] * by;
+            out += c.n * by;
+            all += by;
+        });
+        if all > 1e-12 { -out.normalize_or_zero() * (sum / all) } else { Vec3::ZERO }
+    }
     /// Cuts the triangles of a mesh wherever this changes along one of their sides and nobody would see it, then lays it on them. (Whether a side is cut goes
     /// by its two ends alone: the triangles on both sides of it agree, even those of two stones.)
     pub fn lay_on(&self, m: &mut Mesh, finer: bool) {
@@ -766,10 +794,14 @@ impl Aged {
         }
         m.over = (m.vertices.as_chunks::<STRIDE>().0.iter())
             .map(|v| {
-                let (p, n) = (Vec3::from_slice(v), Vec3::from_slice(&v[3..]));
+                                let (p, n) = (Vec3::from_slice(v), Vec3::from_slice(&v[3..]));
                 self.at(p, Some(n)).to_array()
             })
             .collect();
+        for v in m.vertices.as_chunks_mut::<STRIDE>().0 {
+            let p = Vec3::from_slice(v);
+            v[..3].copy_from_slice(&(p + self.worn(p)).to_array());
+        }
     }
     fn cut(&self, m: &mut Mesh) -> bool {
         let wide = |a: Vec3, b: Vec3| {
@@ -778,11 +810,14 @@ impl Aged {
                 return false;
             }
             let (from, to) = (self.at(a, None), self.at(b, None));
+            let gone = (self.worn(a), self.worn(b));
             let n = (l / PITCH).ceil() as u32;
             (1..n).any(|k| {
                 let t = k as f32 / n as f32;
-                let d = (self.at(a.lerp(b, t), None) - from.lerp(to, t)).abs();
+                let p = a.lerp(b, t);
+                let d = (self.at(p, None) - from.lerp(to, t)).abs();
                 d.x.max(d.y).max(0.6 * d.w) > 0.045
+                    || self.worn(p).distance(gone.0.lerp(gone.1, t)) > 0.0015
             })
         };
         let mut middles: Fast<u64, Option<u32>> = Fast::default();

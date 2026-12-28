@@ -223,6 +223,9 @@ struct Wall {
     arch: Arch,
     middles: Vec<f32>,
     openings: Vec<f32>,
+    /// Whether a wall of the room has an opening, and what its courses are drawn with.
+    pierced: bool,
+    same: Dice,
 }
 
 /// What a room of the halls gives: its stones under the cut, those above.
@@ -256,6 +259,8 @@ impl Site<'_> {
             arch,
             ref middles,
             ref openings,
+            pierced,
+            ref same,
         }: &Wall,
     ) {
         let n = spot_at(axis, 0.0, 0.0, way);
@@ -283,35 +288,23 @@ impl Site<'_> {
                 opens.wide(h - BARREL.0)
             }
         };
+        // (The courses of a room go on around it: its walls draw the same ones.)
+        let mut same = same.clone();
+        let vertex = BARREL.0 + opens.rise;
+        let above = if pierced { vertex } else { CUT };
         let mut lines = beds(
-            &mut m.a,
+            &mut same,
             -0.1,
             spring,
-            &[
-                PLINTH.0,
-                PLINTH.0 + 0.07,
-                CUT,
-                if openings.is_empty() {
-                    CUT
-                } else {
-                    BARREL.0 + opens.rise
-                },
-            ],
+            &[PLINTH.0, PLINTH.0 + 0.07, CUT, above],
             0.34,
         );
-        let vertex = BARREL.0 + opens.rise;
         lines.extend(
-            beds(
-                &mut m.a,
-                spring,
-                spring + arch.rise,
-                &[CUT, if openings.is_empty() { CUT } else { vertex }],
-                0.34,
-            )
-            .into_iter()
-            .skip(1),
+            beds(&mut same, spring, spring + arch.rise, &[CUT, above], 0.34)
+                .into_iter()
+                .skip(1),
         );
-        let mut before: Vec<f32> = Vec::new();
+        m.corner = Some(axis == 0);
         for w in lines.windows(2) {
             let (h0, h1) = (w[0], w[1]);
             m.up_high = h0 > CUT - 0.01;
@@ -326,7 +319,6 @@ impl Site<'_> {
                     })
                     .collect()
             };
-            let mut joints = Vec::new();
             for [g0, g1, d0, d1] in lunettes {
                 let mut left = [g0, g1];
                 let (l0, l1) = (wide(h0 + 1e-3), wide(h1 - 1e-3));
@@ -338,24 +330,20 @@ impl Site<'_> {
                 holes.sort_by(f32::total_cmp);
                 for c in holes {
                     let right = [(c - l0).max(left[0]), (c - l1).max(left[1])];
-                    joints.extend(m.course([h0, h1], left, right, nu.long, &before));
+                    m.course([h0, h1], left, right);
                     left = [(c + l0).min(d0), (c + l1).min(d1)];
                 }
-                joints.extend(m.course([h0, h1], left, [d0, d1], nu.long, &before));
+                m.course([h0, h1], left, [d0, d1]);
             }
-            before = joints;
         }
         m.lay(&face, &nu);
+        m.corner = None;
         m.up_high = false;
     }
     /// A paved floor: its limits along this axis, then across.
     fn paving(&self, m: &mut Mason, axis: usize, [start, a]: [f32; 2], [t0, t1]: [f32; 2], y: f32) {
         let face = move |l: f32, t: f32| (spot_at(axis, l, y, t), Vec3::Y);
-        let mut before = Vec::new();
-        for w in beds(&mut m.a, t0, t1, &[], 0.66).windows(2) {
-            before = m.course([w[0], w[1]], [start; 2], [a; 2], self.w.flag.long, &before);
-        }
-        m.lay(&face, &self.w.flag);
+        m.pave(&face, [start, t0], [a, t1], &self.w.flag);
     }
     /// The vault of a room: its webs in courses, its ribs, its transverse arches, its bosses.
     fn vault(&self, m: &mut Mason, s: &Room, slender: f32, oculus: bool) {
@@ -386,7 +374,6 @@ impl Site<'_> {
                                 )
                             };
                             let cut = curve.at_height((CUT - s.spring).max(0.0));
-                            let mut before = Vec::new();
                             for w in beds(&mut m.a, 0.0, curve.l, &[cut], 0.35).windows(2) {
                                 m.up_high = w[0] > cut - 0.01;
                                 let limits = |r: f32| {
@@ -404,7 +391,7 @@ impl Site<'_> {
                                 } else {
                                     ([p[1], q[1]], [p[0], q[0]])
                                 };
-                                before = m.course([w[0], w[1]], g, d, self.w.vault.long, &before);
+                                m.course([w[0], w[1]], g, d);
                             }
                             m.lay(&face, &self.w.vault);
                         }
@@ -479,10 +466,8 @@ impl Site<'_> {
                             Vec3::new(-(a / r).cos(), 0.0, -(a / r).sin()),
                         )
                     };
-                    let mut before = Vec::new();
                     for w in beds(&mut m.a, 0.3, SHAFT.1, &[], 0.3).windows(2) {
-                        before =
-                            m.course([w[0], w[1]], [0.0; 2], [round; 2], cutting.long, &before);
+                        m.course([w[0], w[1]], [0.0; 2], [round; 2]);
                     }
                     m.lay(&face, &cutting);
                 } else if !s.crossing() {
@@ -790,6 +775,10 @@ impl Site<'_> {
             s.y,
         );
         let (b, arches) = (s.bay(), s.arches());
+        let same = m.a.clone();
+        let pierced = (0..2)
+            .flat_map(|axis| [false, true].map(|high| self.openings(i, axis, high)))
+            .any(|l| !l.is_empty());
         for axis in 0..2usize {
             for high in [false, true] {
                 let (t, way) = if high {
@@ -814,6 +803,8 @@ impl Site<'_> {
                     arch: arches[axis],
                     middles,
                     openings,
+                    pierced,
+                    same: same.clone(),
                 };
                 self.wall(m, &wall);
                 for c in wall.openings {
@@ -1067,16 +1058,9 @@ impl Site<'_> {
                 };
                 (g < d).then_some([g, d])
             };
-            let mut before = Vec::new();
             for w in lines.windows(2) {
                 if let (Some(p), Some(q)) = (bound(w[0] + 1e-3), bound(w[1] - 1e-3)) {
-                    before = m.course(
-                        [w[0], w[1]],
-                        [p[0], q[0]],
-                        [p[1], q[1]],
-                        self.w.wall.long,
-                        &before,
-                    );
+                    m.course([w[0], w[1]], [p[0], q[0]], [p[1], q[1]]);
                 }
             }
             m.lay(&face, &self.w.wall);
@@ -1099,16 +1083,9 @@ impl Site<'_> {
             };
             let courses = beds(&mut m.a, 0.0, curve.l, &[cut], 0.31);
             for t in bends.windows(2) {
-                let mut before = Vec::new();
                 for w in courses.windows(2) {
                     m.up_high = w[0] > cut - 0.01;
-                    before = m.course(
-                        [w[0], w[1]],
-                        [t[0]; 2],
-                        [t[1]; 2],
-                        self.w.vault.long,
-                        &before,
-                    );
+                    m.course([w[0], w[1]], [t[0]; 2], [t[1]; 2]);
                 }
                 m.lay(&face, &self.w.vault);
                 m.up_high = false;
@@ -1166,7 +1143,6 @@ impl Site<'_> {
                 let n = spot_at(axis, way, 0.0, 0.0);
                 let face =
                     |t: f32, h: f32| (spot_at(axis, p + way * GATE.2, y + h, c.across + t), n);
-                let mut before = Vec::new();
                 for w in beds(
                     &mut m.a,
                     -0.05,
@@ -1187,16 +1163,10 @@ impl Site<'_> {
                     let (l0, l1) = (l(w[0]), l(w[1]));
                     if w[0] < GATE.1 + 0.1 {
                         let v = GATE.0 + 0.35;
-                        m.course([w[0], w[1]], [-l0, -l1], [-v; 2], self.w.wall.long, &[]);
-                        m.course([w[0], w[1]], [v; 2], [l0, l1], self.w.wall.long, &[]);
+                        m.course([w[0], w[1]], [-l0, -l1], [-v; 2]);
+                        m.course([w[0], w[1]], [v; 2], [l0, l1]);
                     } else {
-                        before = m.course(
-                            [w[0], w[1]],
-                            [-l0, -l1],
-                            [l0, l1],
-                            self.w.wall.long,
-                            &before,
-                        );
+                        m.course([w[0], w[1]], [-l0, -l1], [l0, l1]);
                     }
                 }
                 m.lay(&face, &self.w.wall);
@@ -1380,10 +1350,11 @@ fn one(b: &Halls, avoid: &[[f32; 2]], h: &mut Dressing) {
     let w = Cuttings {
         wall: Cutting {
             long: [0.42, 0.95],
-            joint: 0.005,
-            edge: 0.0055,
-            bump: 0.0028,
+            joint: 0.008,
+            edge: 0.008,
+            bump: 0.004,
             tone: Vec3::ONE,
+            tall: 7.0,
             turns: 0.0,
         },
         vault: Cutting {
@@ -1392,6 +1363,7 @@ fn one(b: &Halls, avoid: &[[f32; 2]], h: &mut Dressing) {
             edge: 0.0045,
             bump: 0.002,
             tone: Vec3::ONE.lerp(t.dressed, 0.4) * 0.96,
+            tall: 0.0,
             turns: 0.0,
         },
         flag: Cutting {
@@ -1400,6 +1372,7 @@ fn one(b: &Halls, avoid: &[[f32; 2]], h: &mut Dressing) {
             edge: 0.004,
             bump: 0.0015,
             tone: t.floor,
+            tall: 0.0,
             turns: 0.0,
         },
         dressed: t.dressed,
@@ -1686,7 +1659,7 @@ fn furnish(
                 - Vec3::new(toward.x, 0.0, toward.z),
             toward,
             // (Of the colour that an overcast sky has.)
-            colour: [180.0, 175.0, 191.0]
+            colour: [125.0, 121.5, 132.5]
                 .map(|c| if s.middle == Middle::Dais { c * 1.7 } else { c }),
                         // (A sky that is overcast shines from all sides: what falls through has no edge but that of the hole, and that is soft.)
             reach: high - s.y + 14.0,

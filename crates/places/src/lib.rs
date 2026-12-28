@@ -8,6 +8,7 @@
 //! arches of the vaults.
 
 pub mod age;
+pub mod bond;
 pub mod cave;
 pub mod dress;
 pub mod glb;
