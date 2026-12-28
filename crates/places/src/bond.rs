@@ -401,39 +401,158 @@ mod tests {
         slab: Some([5, 4]),
         tall: 0.0,
     };
-    fn show(size: [usize; 2], l: &[Stone]) {
-        let mut own = vec![b' '; size[0] * size[1]];
+
+    /// By how much the stones break the rules: how many are too long, too short, too high; joints that are too near one of the course below; points where
+    /// four stones meet; joints that run on for too long.
+    fn faults(sheet: &Sheet, rules: &Rules, l: &[Stone]) -> [usize; 4] {
+        let [w, h] = sheet.size;
+        let mut own = vec![usize::MAX; w * h];
         for (k, s) in l.iter().enumerate() {
             for y in s.across[0]..s.across[1] {
                 for x in s.along[0]..s.along[1] {
-                    own[y * size[0] + x] = b'a' + (k * 7 % 26) as u8;
+                    assert!((sheet.inside)(y, x), "{s:?} goes out");
+                    assert_eq!(own[y * w + x], usize::MAX, "{s:?} lies on another");
+                    own[y * w + x] = k;
                 }
             }
         }
-        for r in own.chunks(size[0]).rev() {
-            println!("{}", String::from_utf8_lossy(r));
+        for y in 0..h {
+            for x in 0..w {
+                assert_eq!(
+                    (sheet.inside)(y, x),
+                    own[y * w + x] != usize::MAX,
+                    "nothing lies at {x}, {y}"
+                );
+            }
         }
+        let stone = |y: usize, x: usize| own[y * w + x];
+        let is = |y: usize, x: usize| y < h && x < w && (sheet.inside)(y, x);
+        // (A joint in this row, before this square, with a stone on either side.)
+        let joint = |y: usize, x: usize| {
+            x > 0 && is(y, x) && is(y, x - 1) && stone(y, x) != stone(y, x - 1)
+        };
+        let mut out = [0; 4];
+        for s in l {
+            let (long, high) = (s.along[1] - s.along[0], s.across[1] - s.across[0]);
+            let ends = !(joint(s.across[0], s.along[0]) && joint(s.across[0], s.along[1]));
+            let least = if ends { rules.last } else { rules.long[0] };
+            out[0] += usize::from(long < least || long > rules.long[1] || high > rules.high[1]);
+        }
+        for y in 1..h {
+            for x in 1..w {
+                for k in 1..rules.over {
+                    out[1] += usize::from(
+                        joint(y, x) && joint(y - 1, x + k) || joint(y - 1, x) && joint(y, x + k),
+                    );
+                }
+                if [(y, x), (y, x - 1), (y - 1, x), (y - 1, x - 1)]
+                    .iter()
+                    .all(|(y, x)| is(*y, *x))
+                {
+                    let mut four = [
+                        stone(y, x),
+                        stone(y, x - 1),
+                        stone(y - 1, x),
+                        stone(y - 1, x - 1),
+                    ];
+                    four.sort_unstable();
+                    out[2] += usize::from(four.windows(2).all(|w| w[0] != w[1]));
+                }
+            }
+        }
+        if let Some([along, across]) = rules.run {
+            let mut runs = |on: &dyn Fn(usize) -> bool, many: usize, most: usize| {
+                let mut run = 0;
+                for k in 0..many {
+                    run = if on(k) { run + 1 } else { 0 };
+                    out[3] += usize::from(run == most + 1);
+                }
+            };
+            for y in 1..h {
+                runs(&|x| stone(y, x) != stone(y - 1, x), w, along);
+            }
+            for x in 1..w {
+                runs(&|y| stone(y, x) != stone(y, x - 1), h, across);
+            }
+        }
+        out
     }
 
+    /// A wall of 24 metres with an opening, and a floor of 24 by 16: their stones keep to every rule, everywhere. What chance lays has faults by the hundred: that
+    /// is why these are not laid by chance.
     #[test]
-    fn tried() {
-        for (size, rules) in [([120, 22], WALL), ([118, 78], FLOOR), ([280, 26], WALL)] {
-            let sheet = Sheet {
-                size,
-                inside: &|r, c| !(rules.run.is_none() && r < 9 && (50..64).contains(&c)),
-                kept: &|r, _| rules.run.is_none() && r == 9,
-                ends: &|r| {
-                    if rules.run.is_none() {
-                        [Some(r % 2 == 0), Some(r % 2 == 1)]
-                    } else {
-                        [None; 2]
-                    }
+    fn stones_keep_to_all_the_rules() {
+        let wall = |r: usize, c: usize| !(r < 9 && (50..64).contains(&c));
+        let sheets = [
+            (
+                Sheet {
+                    size: [280, 26],
+                    inside: &wall,
+                    kept: &|r, _| r == 9,
+                    ends: &|r| [Some(r.is_multiple_of(2)), Some(!r.is_multiple_of(2))],
                 },
-            };
-            let t = std::time::Instant::now();
-            let l = bond(&sheet, &rules, &mut Dice::new(5)).expect("stones");
-            println!("{:?} {} stones", t.elapsed(), l.len());
-            show(size, &l);
+                WALL,
+            ),
+            (
+                Sheet {
+                    size: [118, 78],
+                    inside: &|_, _| true,
+                    kept: &|_, _| false,
+                    ends: &|_| [None; 2],
+                },
+                FLOOR,
+            ),
+        ];
+        for (sheet, rules) in &sheets {
+            for seed in 0..3 {
+                let l = bond(sheet, rules, &mut Dice::new(seed))
+                    .expect("stones that keep to the rules");
+                assert_eq!(faults(sheet, rules, &l), [0; 4], "seed {seed}");
+                let long: std::collections::BTreeSet<usize> =
+                    l.iter().map(|s| s.along[1] - s.along[0]).collect();
+                assert!(long.len() > 3, "all as long: {long:?}");
+                let board = Board::new(sheet);
+                let by_chance = board.wish(rules, &mut Dice::new(seed));
+                let mut broken = 0;
+                board.rules(rules, &mut |clause| {
+                    let kept = |l: &i32| by_chance[l.unsigned_abs() as usize - 1] == (*l > 0);
+                    broken += usize::from(!clause.iter().any(kept));
+                });
+                assert!(broken > 100, "{broken} rules broken by chance");
+                if rules.run.is_some() {
+                    continue;
+                }
+                let tall = l.iter().filter(|s| s.across[1] - s.across[0] == 2).count();
+                assert!(
+                    (10..l.len() / 4).contains(&tall),
+                    "{tall} of {} take two courses",
+                    l.len()
+                );
+                assert!(
+                    l.iter().all(|s| !(s.across[0] < 9 && s.across[1] > 9)),
+                    "a joint that stays is gone"
+                );
+                // At the corner, a long one over a short one.
+                for r in 0..26 {
+                    let at = |x: usize| {
+                        l.iter().find(|s| {
+                            s.along.contains(&x) && (s.across[0]..s.across[1]).contains(&r)
+                        })
+                    };
+                    let (first, last) =
+                        (at(0).expect("a first stone"), at(280).expect("a last one"));
+                    assert_eq!(
+                        first.along[1] - first.along[0] >= 8,
+                        r % 2 == 0,
+                        "course {r}"
+                    );
+                    assert_eq!(
+                        last.along[1] - last.along[0] >= 8,
+                        !r.is_multiple_of(2),
+                        "course {r}"
+                    );
+                }
+            }
         }
     }
 }

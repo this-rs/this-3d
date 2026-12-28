@@ -1480,4 +1480,39 @@ mod tests {
             low.places.iter().all(|p| f(*p) < 1e-3) && high.places.iter().all(|p| f(*p) > -1e-3)
         );
     }
+
+    /// The rock is made by pieces, cut finer where it turns and where water runs, and rounded there: it has no hole all the same. Each side of a triangle is gone
+    /// along as often one way as the other.
+    #[test]
+    fn rock_that_is_cut_finer_has_no_hole() {
+        let g = cave("torches");
+        let h = dress(&[g], &[]);
+        let rock = (h.stands.iter())
+            .map(|l| (&h.parts[l.part], l.spots[0].p))
+            .filter(|(part, _)| !part.mesh.over.is_empty());
+        let (mut sides, mut many) = (std::collections::HashMap::<_, i32>::new(), 0);
+        for (part, from) in rock {
+            // (Each piece is told from its own middle: what is left of that is far less than a tenth of a millimetre.)
+            let at = |i: u32| {
+                ((part.mesh.place(i) + from) * 5_000.0)
+                    .round()
+                    .as_ivec3()
+                    .to_array()
+            };
+            for t in part.mesh.indices.as_chunks::<3>().0 {
+                many += 1;
+                for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                    let (a, b) = (at(a), at(b));
+                    *sides.entry((a.min(b), a.max(b))).or_default() +=
+                        (b < a) as i32 - (a < b) as i32;
+                }
+            }
+        }
+        let open = sides.values().filter(|n| **n != 0).count();
+        // (A corner that lies just between two tenths of a millimetre may be taken for two.)
+        assert!(
+            many > 50_000 && open * 5_000 < many,
+            "{open} open sides of {many} triangles"
+        );
+    }
 }

@@ -221,7 +221,7 @@ impl Mason {
                 || own(r - 1, c).map(|x| x.1.up_high) != own(r, c).map(|x| x.1.up_high)
         };
         let corner = self.corner;
-        let ends = |r: usize| [corner.map(|first| first == (r % 2 == 0)); 2];
+        let ends = |r: usize| [corner.map(|first| first == r.is_multiple_of(2)); 2];
         let sheet = Board {
             size: [wide, beds.len()],
             inside: &inside,
@@ -379,13 +379,9 @@ impl Mason {
                 l.dedup();
                 l
             };
-            self.stone(
-                at,
-                d,
-                cut,
-                [edge(d.b[0], d.low), edge(d.b[1], d.high)],
-                [side(0), side(1)],
-            );
+            let edges = [edge(d.b[0], d.low), edge(d.b[1], d.high)];
+            let sides = [side(0), side(1)];
+            self.stone(at, d, cut, &edges, &sides);
         }
     }
     /// A stone whose face follows the sheet. `edges`: where its bottom and its top go through the points they share with the stones below and above; `sides`: the
@@ -395,8 +391,8 @@ impl Mason {
         at: Sheet,
         d: &Due,
         t: &Cutting,
-        edges: [Vec<f32>; 2],
-        sides: [Vec<f32>; 2],
+        edges: &[Vec<f32>; 2],
+        sides: &[Vec<f32>; 2],
     ) {
         let (low, high, b) = (d.low, d.high, d.b);
         let (la, lb) = ((low[1] - low[0] + high[1] - high[0]) / 2.0, b[1] - b[0]);

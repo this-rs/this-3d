@@ -141,6 +141,11 @@ Heckbert 1997), and what that really moves is measured before it is done: every 
 source hangs on as a witness, from the first level to the last. The outcome does not depend on
 how many threads work on it.
 
+**What lies over it**. Dirt, soot, water and paint are told at the vertices (`COLOR_0` of a GLB, `Source::tints`): how much is left there of the red, the green
+and the blue of what the surface is made of. Where the extras of a material have `"alpha": "roughness"`, the fourth part is how much is left of its roughness, and of
+its bumps as well, for water stands in them: a wet floor shines, and is a mirror where it is wet enough. A stain counts as a shape does: each witness knows how dark it is,
+and a flat floor keeps the triangles that its stains need. A surface that is told which way its pictures go has no room for a tint.
+
 **The choice**, on the graphics processor. A tree over the groups is gone down where its error
 could be seen; of the clusters found there, those are drawn whose own error does not show, and
 whose parents' does. All clusters of a group are judged by the same numbers, so that they change at once.
@@ -596,8 +601,10 @@ words hold (bit 29), whether it is told which way its pictures go (bit 30), and 
 (bit 31), with a cone that holds what its triangles face (three axes and a cut, in eighths of a word,
 127 for none), its matter (16 bits), level (5), by how much its picture places are coarser (4), and
 how many vertices begin no triangle (7), and where in the nodes it is said what takes its place; and
-on the last its lowest place in a picture (two words), and on how many bones it hangs, with the
-highest bit where its triangles are facets, so that each faces where its corners have it in the pose.
+on the last its lowest place in a picture (two words), on how many bones it hangs, with the
+highest bit where its triangles are facets, so that each faces where its corners have it in the pose,
+and between which two tints those of its vertices lie, or 0 where nothing lies over it: the roots of what is left
+of red, green, blue and roughness, 4 bits each, of the lower one and then of the higher one.
 
 **Errors** are two halves of a word: how far places are off, and how far light is off as a distance.
 Each is a number of 32 bits in steps of the grid, less its lowest twelve bits, rounded up, less
@@ -609,7 +616,8 @@ a normal on an unfolded diamond, in 22, and how far those that it stands for agr
 Where a picture lies on it, or a place takes more than 34 bits, they are four: 48 bits of the place;
 which way its pictures go there from their left to their right, turned around the normal *n* by so
 many 65,536ths of a whole turn, from (0, −*n*z, *n*y), or from (−*n*y, *n*x, 0) where *n*x is a half or
-more; the normal in 22, the place in a picture (17 and 17), and how far they agree in 8. And where a
+more, or, where that is not told and something lies over the surface, how far each part of its tint is from the lower to the higher
+of the two of its cluster, 4 bits each; the normal in 22, the place in a picture (17 and 17), and how far they agree in 8. And where a
 place takes more than 48 bits, four more, of which the first has the rest of it. On the next line
 begin its triangles, a word for each, that names its corners in a byte each, the triangle `k`
 beginning with the vertex `k` as long as there is one; and in the highest byte which triangle comes

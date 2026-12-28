@@ -257,22 +257,21 @@ fn vertex_told(it: Drawn, vertex: u32) -> Vertex {
 }
 // What lies over the matter at a vertex, told in the place of which way a picture goes: how much is left of its colour, and of its roughness. It is how far
 // from the one to the other of the two that those of its cluster lie between, all by their roots.
-fn limit_of(told: u32) -> vec4<f32> {
-  return vec4<f32>((vec4<u32>(told) >> vec4<u32>(0u, 5u, 9u, 13u)) & vec4<u32>(31u, 15u, 15u, 7u)) / vec4<f32>(31.0, 15.0, 15.0, 7.0);
+fn fours_of(told: u32) -> vec4<f32> {
+  return vec4<f32>((vec4<u32>(told) >> vec4<u32>(0u, 4u, 8u, 12u)) & vec4<u32>(15u)) / 15.0;
 }
 fn tint_told(it: Drawn, own: Vertex) -> vec4<f32> {
-  let far = vec4<f32>((vec4<u32>(own.turn) >> vec4<u32>(0u, 5u, 10u, 13u)) & vec4<u32>(31u, 31u, 7u, 7u)) / vec4<f32>(31.0, 31.0, 7.0, 7.0);
-  let t = mix(limit_of(it.tinted), limit_of(it.tinted >> 16u), far);
+  let t = mix(fours_of(it.tinted), fours_of(it.tinted >> 16u), fours_of(own.turn));
   return t * t;
 }
 fn least_rough(it: Drawn) -> f32 {
-  let left = limit_of(it.tinted).a;
+  let left = fours_of(it.tinted).a;
   return select(1.0, left * left, it.tinted != 0u);
 }
 // About how much of its colour is left all over a cluster.
 fn tint_of(it: Drawn) -> vec3<f32> {
-  let low = limit_of(it.tinted).rgb;
-  let high = limit_of(it.tinted >> 16u).rgb;
+  let low = fours_of(it.tinted).rgb;
+  let high = fours_of(it.tinted >> 16u).rgb;
   return select(vec3<f32>(1.0), 0.5 * (low * low + high * high), it.tinted != 0u);
 }
 fn place_of(it: Drawn, vertex: u32) -> vec3<f32> {

@@ -20,6 +20,12 @@ This file starts on 24 December 2026. What came before is told by the
   lines. One shape for physics and for the picture; parts, lamps, daylight and water told in words that belong to no engine, and written as a GLB (`glb::write`) that the clusters
   of this repository read. Nothing of it enters a world unasked. Stone is worked out, from its beds to the
   strokes that dressed it, and each stone cut out of that quarry (`matter`): the GLB has its pictures, and nothing has to be asked for.
+  Which stone goes where is solved (`bond`, by the solver of `this-inert-generator`: joints that cross, corners that hold, floors of slabs of many sizes), and so is what time does to it
+  (`age`: water, damp, smoke and feet, each an equation on the surface itself). `Mesh::over` holds what they leave at each vertex; `Mason::new` no longer takes a `Patina`, and `course`
+  neither the lengths nor the joints of the course before.
+- **What lies over a surface** in [virtual geometry](docs/virtual-geometry.md): `COLOR_0` of a GLB (`Source::tints`) is how much is left at a vertex of its colour, and, where the extras of
+  the material have `"alpha": "roughness"`, how much of its roughness: soot, dirt, a wet floor that shines. It was left out before, so that a file with colours at its vertices looks
+  otherwise than it did. Files that were cooked before are read as they were.
 - **A photograph** (`toneMapping: 'photograph'`, `Tone::Photograph`) in [virtual geometry](docs/virtual-geometry.md), in a page and natively: exposure, white and the light that a
   lens spills are told by what there is to be seen.
 - A matter whose `emissive` is less than nothing is seen to shine and lights nothing: its light is told by lamps. In a GLB, `extras.lamp` of its material says so.

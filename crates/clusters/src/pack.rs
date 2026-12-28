@@ -294,34 +294,28 @@ pub type Vertex = (P, P, [f32; 2], P, Option<Skin>, Option<Tint>);
 /// How many bits a place may take that shares two numbers with its look, or four; one that takes more goes on in four of its own.
 const SHORT: u32 = 34;
 const LONG: u32 = 48;
-/// How many bits the parts of a tint have in the two that those of a cluster lie between; and how many tell where each lies between those.
-const ENDS: [u32; 4] = [5, 4, 4, 3];
-const PARTS: [u32; 4] = [5, 5, 3, 3];
-/// Between which two tints those of a cluster lie, by the roots of their parts, the darker told finer: the lower one in the lower half.
+/// Between which two tints those of a cluster lie, by the roots of their parts, four bits each, the darker told finer: the lower one in the lower half. (The
+/// higher one is never nothing, by which a cluster is known that has none.)
 fn between(tints: impl Iterator<Item = Tint>) -> u32 {
-    let (mut low, mut high) = (ENDS.map(|b| (1_u32 << b) - 1), [1_u32; 4]);
+    let (mut low, mut high) = ([15_u32; 4], [1_u32; 4]);
     for own in tints {
+        let x = own.map(|x| x.clamp(0., 1.).sqrt() * 15.);
         for k in 0..4 {
-            let x = own[k].clamp(0., 1.).sqrt() * ((1 << ENDS[k]) - 1) as f32;
-            low[k] = low[k].min(x.floor() as u32);
-            high[k] = high[k].max(x.ceil() as u32);
+            low[k] = low[k].min(x[k].floor() as u32);
+            high[k] = high[k].max(x[k].ceil() as u32);
         }
     }
-    let told = |c: [u32; 4]| (0..4).rev().fold(0, |told, k| (told << ENDS[k]) | c[k]);
+    let told = |c: [u32; 4]| c[0] | (c[1] << 4) | (c[2] << 8) | (c[3] << 12);
     told(low) | (told(high) << 16)
 }
 /// A tint in 16 bits: how far each of its parts lies from the one to the other.
 fn tint(own: Tint, between: u32) -> u32 {
-    let (mut told, mut at, mut to) = (0, 0, 0);
-    for k in 0..4 {
-        let most = (1_u32 << ENDS[k]) - 1;
-        let end = |half: u32| ((between >> (half + at)) & most) as f32 / most as f32;
+    (0..4).fold(0, |told, k| {
+        let end = |from: usize| ((between >> (from + 4 * k)) & 15) as f32 / 15.;
         let (low, high) = (end(0), end(16));
         let far = (own[k].clamp(0., 1.).sqrt() - low) / (high - low).max(1e-3);
-        told |= ((far.clamp(0., 1.) * ((1 << PARTS[k]) - 1) as f32).round() as u32) << to;
-        (at, to) = (at + ENDS[k], to + PARTS[k]);
-    }
-    told
+        told | ((far.clamp(0., 1.) * 15.).round() as u32) << (4 * k)
+    })
 }
 
 /// The vertices of a cluster and its corners, one after the other, and what carries them, if it bends.

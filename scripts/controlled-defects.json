@@ -29888,8 +29888,8 @@
    "issue": 432,
    "why": "Every stone is laid twice in the same place: each edge still has as many triangles on one side as on the other.",
    "file": "crates/places/src/mason.rs",
-   "find": "self.stone(at, d, cut, [edge(d.b[0], d.low), edge(d.b[1], d.high)]);",
-   "replace": "self.stone(at, d, cut, [edge(d.b[0], d.low), edge(d.b[1], d.high)]); self.stone(at, d, cut, [edge(d.b[0], d.low), edge(d.b[1], d.high)]);",
+   "find": "self.stone(at, d, cut, &edges, &sides);",
+   "replace": "self.stone(at, d, cut, &edges, &sides); self.stone(at, d, cut, &edges, &sides);",
    "command": [
     "cargo",
     "test",
@@ -29909,8 +29909,8 @@
    "issue": 432,
    "why": "No stone is laid at all: what is empty has no open edge either.",
    "file": "crates/places/src/mason.rs",
-   "find": "self.stone(at, d, cut, [edge(d.b[0], d.low), edge(d.b[1], d.high)]);",
-   "replace": "let _ = (d, &edge, cut, at);",
+   "find": "self.stone(at, d, cut, &edges, &sides);",
+   "replace": "let _ = (d, &edges, &sides, cut, at);",
    "command": [
     "cargo",
     "test",
@@ -30099,6 +30099,223 @@
    ],
    "fails": [
     "no_two_stones_are_told_by_the_same_weight"
+   ]
+  },
+  {
+   "id": "stain-that-is-simplified-away",
+   "issue": 432,
+   "why": "What lies on a flat floor is no reason to keep its triangles: from a little way off its stains are gone.",
+   "file": "crates/clusters/src/simplify.rs",
+   "find": "const STAINED: f32 = 0.7;",
+   "replace": "const STAINED: f32 = 0.0;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_stain_is_not_simplified_away"
+   ],
+   "fails": [
+    "a_stain_is_not_simplified_away"
+   ]
+  },
+  {
+   "id": "tint-between-the-wrong-two",
+   "issue": 432,
+   "why": "The darker of the two tints that those of a cluster lie between is taken for the lighter one.",
+   "file": "crates/clusters/src/pack.rs",
+   "find": "told(low) | (told(high) << 16)",
+   "replace": "told(high) | (told(low) << 16)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_tint_goes_over_a_surface_from_vertex_to_vertex"
+   ],
+   "fails": [
+    "a_tint_goes_over_a_surface_from_vertex_to_vertex"
+   ]
+  },
+  {
+   "id": "water-that-leaves-a-wall-rough",
+   "issue": 432,
+   "why": "What lies over a surface changes its colour alone.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "plain.roughness *= left.a;",
+   "replace": "plain.roughness *= 1.0;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "water_smooths_what_it_covers"
+   ],
+   "fails": [
+    "water_smooths_what_it_covers"
+   ]
+  },
+  {
+   "id": "alpha-taken-for-roughness",
+   "issue": 432,
+   "why": "The fourth part of a colour is how rough a surface is left, even where it is how much one sees through.",
+   "file": "crates/clusters/src/glb.rs",
+   "find": "own[\"extras\"][\"alpha\"] == \"roughness\"",
+   "replace": "own[\"extras\"][\"alpha\"] != \"none\"",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "glb"
+   ],
+   "fails": [
+    "a_file_tells_what_lies_over_a_surface"
+   ]
+  },
+  {
+   "id": "damp-that-is-not-solved",
+   "issue": 432,
+   "why": "The equation of damp is gone over a few times and left: what comes out looks like damp, and is not how high it rises.",
+   "file": "crates/places/src/age.rs",
+   "find": "for _ in 0..4000 {",
+   "replace": "for _ in 0..12 {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-places",
+    "--lib"
+   ],
+   "fails": [
+    "damp_rises_as_the_equation_says"
+   ]
+  },
+  {
+   "id": "water-that-is-lost",
+   "issue": 432,
+   "why": "A drop that falls where nothing is told to be under it is gone.",
+   "file": "crates/places/src/age.rs",
+   "find": "w.left[i] += falls * goes;",
+   "replace": "w.left[i] += 0.0 * goes;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-places",
+    "--lib"
+   ],
+   "fails": [
+    "water_keeps_its_volume"
+   ]
+  },
+  {
+   "id": "joint-above-a-joint",
+   "issue": 432,
+   "why": "A stone is laid without a look at the course below.",
+   "file": "crates/places/src/bond.rs",
+   "find": "if r > 0 {",
+   "replace": "if r > h {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-places",
+    "--lib"
+   ],
+   "fails": [
+    "stones_keep_to_all_the_rules"
+   ]
+  },
+  {
+   "id": "four-slabs-at-one-point",
+   "issue": 432,
+   "why": "Four slabs of a floor may meet at one point.",
+   "file": "crates/places/src/bond.rs",
+   "find": "one(&of.map(|e| (e, false)));",
+   "replace": "let _ = &of;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-places",
+    "--lib"
+   ],
+   "fails": [
+    "stones_keep_to_all_the_rules"
+   ]
+  },
+  {
+   "id": "side-cut-for-one-of-two",
+   "issue": 432,
+   "why": "Whether a side of a triangle is cut goes by who asks: of two stones that meet there one has a corner that the other lacks.",
+   "file": "crates/places/src/age.rs",
+   "find": "long > 1.5 * self.skin.pitch && self.changes(p, q);",
+   "replace": "long > 1.5 * self.skin.pitch && self.changes(p, q) && k % 5 > 0;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-places",
+    "--lib"
+   ],
+   "fails": [
+    "a_surface_is_cut_where_a_stain_needs_it"
+   ]
+  },
+  {
+   "id": "rock-rounded-by-one-end",
+   "issue": 432,
+   "why": "Where a side of rock is cut, its middle goes by the normal of the end that asks first: two pieces that meet there part.",
+   "file": "crates/places/src/age.rs",
+   "find": "Some(middle - 0.75 * onto / 2.0)",
+   "replace": "Some(middle - 0.75 * onto / 2.0 + Vec3::Y * 2e-4 * (*k % 2) as f32)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-places",
+    "--lib"
+   ],
+   "fails": [
+    "rock_that_is_cut_finer_has_no_hole"
    ]
   }
  ]

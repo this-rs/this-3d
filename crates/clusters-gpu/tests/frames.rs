@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use support::{Dice, P, stone};
 use the_arm::{arm, pose};
-use this_3d_clusters::{Bone, FACETS, Options, Skin, Source, cook, gpu::MODULES};
+use this_3d_clusters::{Bone, FACETS, Options, Skin, Source, Tint, cook, gpu::MODULES};
 use this_3d_clusters_gpu::{
     Cone, Drawing, Environment, Fog, Lamp, Matter, Refused, Rooms, Sky, Thing, Tone, View, pixels,
     read, wait,
@@ -5200,21 +5200,9 @@ fn square(half: f32, [x, y, z]: P, front: bool) -> Part {
     Part(flat((places, faces)), [0.; 3], 0., [1.; 3])
 }
 
-/// Dirt goes over a wall as its vertices say, from none of its colour to all of it, and the light that goes on from there has as much less.
-#[test]
-fn a_tint_goes_over_a_surface_from_vertex_to_vertex() {
-    // A wall of 32 by 32 squares, darker from its left to its right, and redder.
-    let (many, half) = (32, 2.);
-    let at = |k: u32| -half + 2. * half * k as f32 / many as f32;
-    let share = |x: f32| (x + half) / (2. * half);
-    let tint = |x: f32| {
-        [
-            1. - 0.6 * share(x),
-            1. - 0.8 * share(x),
-            1. - 0.9 * share(x),
-            1.,
-        ]
-    };
+/// A flat wall of four metres, of so many squares along it and up it, and what lies over each of its vertices, if that is told.
+fn wall_under(many: u32, tint: Option<&dyn Fn(P) -> Tint>) -> Vec<u32> {
+    let at = |k: u32| 4. * k as f32 / many as f32 - 2.;
     let spots: Vec<P> = (0..=many)
         .flat_map(|j| (0..=many).map(move |i| [at(i), at(j), 0.]))
         .collect();
@@ -5224,74 +5212,144 @@ fn a_tint_goes_over_a_surface_from_vertex_to_vertex() {
             [[a, a + 1, a + many + 2], [a, a + many + 2, a + many + 1]]
         })
         .collect();
-    let (normals, tints) = (
-        vec![[0., 0., 1.]; spots.len()],
-        spots.iter().map(|p| tint(p[0])).collect::<Vec<[f32; 4]>>(),
-    );
+    let normals = vec![[0., 0., 1.]; spots.len()];
+    let tints: Vec<Tint> =
+        tint.map_or_else(Vec::new, |tint| spots.iter().map(|p| tint(*p)).collect());
     let source = Source {
         positions: &spots,
         normals: &normals,
         triangles: &triangles,
+        tints: &tints,
         ..Source::default()
     };
-    let words = |source: &Source<'_>| cook(source, Options::default()).expect("a surface").words;
-    let (plain, tinted) = (
-        words(&source),
-        words(&Source {
-            tints: &tints,
-            ..source
-        }),
-    );
-    let mut lights = Vec::new();
-    for file in [&plain, &tinted] {
-        let rooms = Rooms::default();
-        let Some(mut stage) = Stage::new(&[file.as_slice()], [640, 640], rooms) else {
-            return;
-        };
-        let thing = Thing {
-            surface: 0,
-            rows: ONE,
-            before: None,
-            scale: 1.,
-            matter: 0,
-            bones: None,
-        };
-        (stage.drawing).make(&stage.device, &stage.queue, &[Matter::default()]);
-        (stage.drawing).stand(&stage.device, &stage.queue, &[thing]);
-        let view = stage.view([0., 0., 4.], [0.; 3]);
-        lights.push((stage.whole(view), view));
-    }
-    let light = |c: [u8; 3]| {
-        c.map(|x| {
-            let x = f32::from(x) / 255.;
-            if x <= 0.04045 {
-                x / 12.92
-            } else {
-                ((x + 0.055) / 1.055).powf(2.4)
-            }
-        })
+    cook(&source, Options::default()).expect("a surface").words
+}
+/// This surface alone, of this matter, seen from so far in front of it; `all`: with all the triangles that it has.
+fn from_in_front(words: &[u32], matter: Matter, far: f32, all: bool) -> Option<(Drawn, View)> {
+    let mut stage = Stage::new(&[words], [640, 640], Rooms::default())?;
+    let thing = Thing {
+        surface: 0,
+        rows: ONE,
+        before: None,
+        scale: 1.,
+        matter: 0,
+        bones: None,
     };
-    let ((plain, view), (tinted, _)) = (&lights[0], &lights[1]);
+    (stage.drawing).make(&stage.device, &stage.queue, &[matter]);
+    (stage.drawing).stand(&stage.device, &stage.queue, &[thing]);
+    let mut view = stage.view([0., 0., far], [0.; 3]);
+    if all {
+        // (As if its pixels were a thousand times as small.)
+        view.focal *= 1000.;
+    }
+    Some((stage.whole(view), view))
+}
+/// How much light a pixel tells of.
+fn light_of(c: [u8; 3]) -> P {
+    c.map(|x| {
+        let x = f32::from(x) / 255.;
+        if x <= 0.04045 {
+            x / 12.92
+        } else {
+            ((x + 0.055) / 1.055).powf(2.4)
+        }
+    })
+}
+
+/// Dirt goes over a wall as its vertices say, from none of its colour to all of it: here darker from its left to its right, and redder.
+#[test]
+fn a_tint_goes_over_a_surface_from_vertex_to_vertex() {
+    let tint = |p: P| {
+        let share = (p[0] + 2.) / 4.;
+        [1. - 0.6 * share, 1. - 0.8 * share, 1. - 0.9 * share, 1.]
+    };
+    let seen = |tint| from_in_front(&wall_under(32, tint), Matter::default(), 4., false);
+    let (Some((plain, view)), Some((tinted, _))) = (seen(None), seen(Some(&tint))) else {
+        return;
+    };
     let (mut off, mut places) = ([0_f32; 3], 0);
     for x in (40..600).step_by(8) {
-        // The mean of a column: each vertex takes one of the two steps that it lies between by chance.
         let mean = |own: &Drawn| {
-            let l = (120..520).map(|y| light(own.colour[640 * y + x]));
+            let l = (120..520).map(|y| light_of(own.colour[640 * y + x]));
             l.fold([0.; 3], |s: P, c| [0, 1, 2].map(|k| s[k] + c[k] / 400.))
         };
-        let (a, b) = (mean(plain), mean(tinted));
+        let (a, b) = (mean(&plain), mean(&tinted));
         let place = (x as f32 + 0.5 - 320.) / view.focal * 4.;
         if place.abs() > 1.9 {
             continue;
         }
-        let told = tint(place);
+        let told = tint([place, 0., 0.]);
         off = [0, 1, 2].map(|k| off[k].max((b[k] / a[k] - told[k]).abs()));
         places += 1;
     }
     assert!(
-        places > 40 && off[0] < 0.015 && off[1] < 0.015 && off[2] < 0.03,
+        places > 40 && off.iter().all(|x| *x < 0.03),
         "{places} places, off by {off:?}"
     );
+}
+
+/// The fourth part of a tint is how much is left of the roughness: a rough wall under water looks as a smooth one does.
+#[test]
+fn water_smooths_what_it_covers() {
+    let of = |roughness: f32| Matter {
+        roughness,
+        ..Matter::default()
+    };
+    let seen = |tint, matter| from_in_front(&wall_under(32, tint), matter, 4., false);
+    let wet = |_: P| [1., 1., 1., 0.36];
+    let (Some((rough, _)), Some((smooth, _)), Some((under, _))) = (
+        seen(None, of(0.9)),
+        seen(None, of(0.9 * 0.36)),
+        seen(Some(&wet), of(0.9)),
+    ) else {
+        return;
+    };
+    let off = |a: &Drawn, b: &Drawn| {
+        let l = a.colour.iter().zip(&b.colour);
+        l.map(|(a, b)| u64::from(a[1].abs_diff(b[1]))).sum::<u64>() as f32 / a.colour.len() as f32
+    };
+    let (same, other) = (off(&under, &smooth), off(&rough, &smooth));
+    assert!(
+        same < 0.25 && other > 10. * same,
+        "off by {same}, and the rough one by {other}"
+    );
+}
+
+/// A flat wall could be told with two triangles, but for the stains that are on it: told with fewer than all, it has them still.
+#[test]
+fn a_stain_is_not_simplified_away() {
+    let stained = |p: P| {
+        let near = [[-0.9, 0.7, 0.5], [0.8, 0.2, 0.3], [-0.2, -1., 0.35_f32]]
+            .iter()
+            .fold(9_f32, |m, [x, y, r]| m.min((p[0] - x).hypot(p[1] - y) - r));
+        let left = 0.25 + 0.75 * (near / 0.12 + 0.5).clamp(0., 1.);
+        [left, left, left, 1.]
+    };
+    let words = wall_under(128, Some(&stained));
+    let seen = |all| from_in_front(&words, Matter::default(), 6., all);
+    let (Some((all, _)), Some((few, _))) = (seen(true), seen(false)) else {
+        return;
+    };
+    let count = |own: &Drawn| own.triangles;
+    assert!(
+        count(&few) * 2 < count(&all),
+        "{} triangles of {}",
+        count(&few),
+        count(&all)
+    );
+    // By squares of eight pixels, how much light is missing or too much.
+    let tile = |own: &Drawn, k: usize| {
+        let (x, y) = (k % 80 * 8, k / 80 * 8);
+        (0..64)
+            .map(|i| light_of(own.colour[640 * (y + i / 8) + x + i % 8])[1])
+            .sum::<f32>()
+            / 64.
+    };
+    let most = (0..6400).map(|k| tile(&all, k)).fold(0., f32::max);
+    let off = (0..6400)
+        .map(|k| (tile(&all, k) - tile(&few, k)).abs() / most)
+        .fold(0., f32::max);
+    assert!(off < 0.06, "a place is off by {off}");
 }
 
 /// A flame has its lamp: it is seen to burn, and does not light the wall a second time.

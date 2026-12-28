@@ -2100,7 +2100,7 @@ mod tests {
             .map(|l| p.parts[l.part].mesh.triangles())
             .sum();
         assert!(
-            (100_000..900_000).contains(&near) && far * 6 < near,
+            (100_000..1_600_000).contains(&near) && far * 6 < near,
             "{near} triangles from near, {far} from afar"
         );
         // Nothing that is seen is in the way of the middle aisle of a room, nor of a corridor.
