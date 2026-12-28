@@ -112,3 +112,21 @@ test('a folded adult watches over the cup without rebuilding its supports',()=>{
     equal(buffer.version,version);
   }finally{habitat.dispose();}
 });
+
+test('hunting circuits and ledges remain separated across overlapping search windows',()=>{
+  const origin=worldFrame(-53,-100.27);
+  const hawks=frame=>tracks(frame).filter(t=>t.hawk);
+  const local=hawks(origin);
+  ok(local.length>=2);
+  for(const a of local)for(const b of local){
+    if(a===b)continue;
+    for(const [p,q] of [[a.centre,b.centre],[a.roost.centre,b.roost.centre]])
+      ok(Math.hypot(p.x-q.x,p.z-q.z)>=200);
+  }
+  const pos=origin.location(20,radius-4000/(4*radius),60);
+  const moved=hawks(worldFrame(pos.lat,pos.lon));
+  for(const a of local)ok(moved.some(b=>a.seed===b.seed));
+  for(const b of moved)if(Math.hypot(b.centre.x+20,b.centre.z+60)<245)
+    ok(local.some(a=>a.seed===b.seed));
+  equal(hawks(worldFrame(23,106.5)).length,0);
+});

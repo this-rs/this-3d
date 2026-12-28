@@ -1,6 +1,6 @@
 import {climate,grade,createPlacement,chartHeight} from './placement.js';
 import {niche} from './ecology.js';
-import {trailDistance} from './site.js';
+import {trailDistance,radius} from './site.js';
 
 const tau=2*Math.PI;
 
@@ -60,27 +60,35 @@ function territory(point,local,span,depth){
     return {species:'tern',home:bank,summit,food:shoals/20,shoreAngle};
   }
   if(grove)return {species:'tanager',home:grove,summit,food:fruit};
-  if(ledge)return {species:'hawk',home:ledge,summit,food:1-forest.cover};
+  // Open ground exposes prey. Only productive ground feeds it.
+  const prey=local.grass*(1-.82*local.aridity)*(.65+.35*forest.damp);
+  if(ledge)return {species:'hawk',home:ledge,summit,food:(1-forest.cover)*prey};
 }
 
 // The amount of forage limits party size. Followers trail their leader
 // along the same route with staggered wing strokes and a small height
 // separation. Their angular speed stays locked, even after a long flight.
 export function birdTracks(origin,search){
-  const tracks=[],map=createPlacement(origin);
-  search.visit(66,246,66943,(point,rand,seed)=>{
-    const draw=rand();
-    if(draw>.7)return;
+  const tracks=[],map=createPlacement(origin),hawks=[],fringe=[];
+  // A ledge can be up to 41 m from either circuit centre. Include both
+  // displacements so even the outermost resident sees all its rivals.
+  const reach=246,spacing=200,margin=spacing+84;
+  function candidate(point,rand,seed,draw,outside){
     const local=climate(point);
     if(local.y>2900||local.y< -35||local.temperature< -8)return;
+    const available=local.grass*(1-.82*local.aridity);
+    if(outside&&(local.y<=2||draw>.38*available))return;
     const span=22+rand()*19,depth=span*(.61+.28*rand());
     const range=territory(point,local,span,depth);
     if(!range)return;
     const {species,home,summit,food}=range;
     const hawk=species==='hawk',tern=species==='tern';
-    if(draw>(tern?.7:hawk?.10+.29*food:.18+.36*food))return;
+    if(draw>(tern?.7:hawk?.38*food:.18+.36*food))return;
+    if(outside&&!hawk)return;
     const centre=map.project(point.u,point.v,point.sign);
     const nest=map.project(home.u,home.v,home.sign);
+    if(hawk)hawks.push({seed,nest,centre,point,priority:draw/food});
+    if(outside)return;
     const roost={seed,species,centre:nest,slope:home.slope,
       direction:nest.turn+point.sign*home.down};
     const altitude=summit+(hawk?10:tern?4.7:8)+rand()*4+(summit>1?10*local.trees:0);
@@ -94,6 +102,29 @@ export function birdTracks(origin,search){
         rate,driftPhase:2.42*phase,strokePhase:rank?rand()*tau:phase,shoreAngle:range.shoreAngle??0,
         sign:point.sign});
     }
+  }
+  search.visit(66,reach+margin,66943,(point,rand,seed)=>{
+    const draw=rand();
+    if(point.x**2+point.z**2<=reach**2){
+      if(draw<=.7)candidate(point,rand,seed,draw,false);
+    }else if(draw<=.38)fringe.push({point,rand,seed,draw});
   });
-  return tracks;
+  // Food is at most one, so draw is a lower bound on a rival's priority.
+  // Avoid terrain sampling outside the window unless it could win.
+  const residents=hawks.slice();
+  for(const {point,rand,seed,draw} of fringe){
+    if(residents.some(a=>draw<=a.priority&&
+      (point.x-a.point.x)**2+(point.z-a.point.z)**2<=margin**2))
+      candidate(point,rand,seed,draw,true);
+  }
+  // Local priority, never greedy traversal order. A defeated neighbour
+  // still participates so the dependency cannot propagate past the margin.
+  // Chord distances use the same world coordinates on both planting discs.
+  const close=(a,b)=>(a.X-b.X)**2+(a.Y-b.Y)**2+(a.Z-b.Z)**2<=(spacing/radius)**2;
+  const winners=new Set();
+  for(const a of residents){
+    if(!hawks.some(b=>(b.priority<a.priority||b.priority===a.priority&&b.seed<a.seed)&&
+      (close(a.nest,b.nest)||close(a.centre,b.centre))))winners.add(a.seed);
+  }
+  return tracks.filter(t=>!t.hawk||winners.has(t.seed));
 }
