@@ -29501,6 +29501,27 @@
    "fails": [
     "the_steps_follow_the_slope"
    ]
+  },
+  {
+   "id": "void-between-two-walls",
+   "issue": 432,
+   "why": "Two walls that are not quite straight stop at the corner where they should cross: the void shows between them.",
+   "file": "crates/places/src/dress/halls.rs",
+   "find": "const LAP: f32 = 0.06;",
+   "replace": "const LAP: f32 = 0.0;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-places",
+    "--lib"
+   ],
+   "fails": [
+    "no_void_shows_between_the_stones"
+   ]
   }
  ]
 }

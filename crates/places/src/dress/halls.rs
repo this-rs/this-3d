@@ -19,6 +19,8 @@ use std::f32::consts::TAU;
 const CUT: f32 = 2.7;
 /// The top of the plinth, and how far it comes out.
 const PLINTH: (f32, f32) = (0.52, 0.05);
+/// How far a wall goes behind the one it meets, and a floor under its walls: neither is quite straight, and the void would show between them.
+const LAP: f32 = 0.06;
 /// How far, from the edge of a room, its stones are shown with their edges.
 const NEAR: f32 = 11.0;
 /// How high a torch is held on the wall, and how many of them a set of halls lights at most.
@@ -292,14 +294,14 @@ impl Site<'_> {
     fn room(&self, i: usize, m: &mut Mason) {
         let s = &self.b.rooms[i];
         let long = usize::from(s.half[1] > s.half[0]);
-        self.paving(m, long, [s.min(long), s.max(long)], [s.min(1 - long), s.max(1 - long)], s.y);
+        self.paving(m, long, [s.min(long) - LAP, s.max(long) + LAP], [s.min(1 - long) - LAP, s.max(1 - long) + LAP], s.y);
         let (b, arches) = (s.bay(), s.arches());
         for axis in 0..2usize { for high in [false, true] {
             let (t, way) = if high { (s.max(1 - axis), -1.0) } else { (s.min(1 - axis), 1.0) };
             let openings = self.openings(i, axis, high);
             if s.crossing() && !openings.is_empty() { continue; }
             let middles: Vec<f32> = (0..s.bays[axis]).map(|k| s.min(axis) + (k as f32 + 0.5) * b[axis]).collect();
-            let wall = Wall { axis, along: [s.min(axis), s.max(axis)], across: t, way, y: s.y, spring: s.spring, arch: arches[axis], middles, openings };
+            let wall = Wall { axis, along: [s.min(axis) - LAP, s.max(axis) + LAP], across: t, way, y: s.y, spring: s.spring, arch: arches[axis], middles, openings };
             self.wall(m, &wall);
             for c in wall.openings {
                 // What frames the opening, voussoir by voussoir.
@@ -770,6 +772,51 @@ mod tests {
         // Without torches, neither fire nor brazier.
         let dark = Halls::read(&sheet_of("none")).unwrap();
         assert!(dark.furnishings.iter().all(|m| m.what != What::Brazier) && dress(&[dark], &[]).lamps.is_empty());
+    }
+
+    /// From inside, nobody sees the void: whatever way one looks, from the middle of a room or of a corridor and from beside its walls, there is
+    /// stone, or the sky at the end of a shaft; from near as from afar.
+    #[test]
+    fn no_void_shows_between_the_stones() {
+        let b = small();
+        let h = dress(std::slice::from_ref(&b), &[]);
+        // The triangles of what holds, by part: a ball around each part leaves most of them aside.
+        let solid = |far: bool| -> Vec<(Vec3, f32, Vec<[Vec3; 3]>)> {
+            h.stands.iter().filter(|l| l.spots.len() == 1 && !matches!(l.seen, Seen::FromAbove(_)) && (l.range[1] < 100.0 || far || l.range[0] == 0.0) && (l.range[0] > 0.0) <= far && (l.range[1] > 100.0 || !far)).map(|l| {
+                let (m, c) = (&h.parts[l.part].mesh, l.spots[0].p);
+                (c, (0..m.count()).map(|i| m.place(i).length()).fold(0.0, f32::max), m.indices.as_chunks::<3>().0.iter().map(|t| t.map(|i| m.place(i) + c)).collect())
+            }).collect()
+        };
+        let hit = |o: Vec3, d: Vec3, all: &[(Vec3, f32, Vec<[Vec3; 3]>)]| all.iter().filter(|(c, r, _)| { let v = *c - o; (v - d * v.dot(d)).length() < *r }).any(|(_, _, l)| l.iter().any(|[p, q, r]| {
+            let (e, f) = (*q - *p, *r - *p);
+            let n = d.cross(f);
+            let k = e.dot(n);
+            if k.abs() < 1e-9 { return false; }
+            let (t, s) = (o - *p, (o - *p).dot(n) / k);
+            if !(-1e-4..=1.0001).contains(&s) { return false; }
+            let w = t.cross(e);
+            let v = d.dot(w) / k;
+            v >= -1e-4 && s + v <= 1.0001 && f.dot(w) / k > 0.0
+        }));
+        let mut eyes: Vec<Vec3> = Vec::new();
+        for s in &b.rooms { for (u, v) in [(0.13, 0.07), (0.7, 0.7), (-0.75, 0.6)] { eyes.push(Vec3::new(s.centre[0] + u * s.half[0], s.y + 1.7, s.centre[1] + v * s.half[1])); } }
+        for c in &b.corridors { let l = (c.start + c.end) / 2.0; let p = c.point(l, 0.3); eyes.push(Vec3::new(p[0], c.floor(l) + 1.7, p[1])); }
+        for far in [false, true] {
+            let all = solid(far);
+            let seen = everywhere(&eyes, |o| {
+                let mut a = Dice::new(o.x.to_bits() as u64);
+                let mut ways: Vec<Vec3> = (0..500).map(|_| Vec3::new(a.sign(), a.sign(), a.sign()).normalize_or(Vec3::X)).collect();
+                // (The corners more than the rest: two walls meet there.)
+                if let Some(s) = b.rooms.iter().find(|s| s.inside(o.x, o.z)) { for (x, z) in [(0, 0), (0, 1), (1, 0), (1, 1)] { for k in 0..30 {
+                    let q = Vec3::new(if x == 0 { s.min(0) } else { s.max(0) } + 0.04 * a.sign(), s.y + 0.1 + (s.spring - 0.2) * k as f32 / 29.0, if z == 0 { s.min(1) } else { s.max(1) } + 0.04 * a.sign());
+                    ways.push((q - *o).normalize());
+                } } }
+                ways.into_iter().filter(|d| !hit(*o, *d, &all)).collect::<Vec<_>>()
+            });
+            // (From afar a chord stands for a curve: a slit that no pixel holds, eleven metres away, is let go.)
+            let void: Vec<String> = eyes.iter().zip(&seen).filter(|(_, l)| l.len() > if far { 1 } else { 0 }).map(|(o, l)| format!("{o}: {} ways, such as {}", l.len(), l[0])).collect();
+            assert!(void.is_empty(), "{}: the void shows from\n{}", if far { "from afar" } else { "from near" }, void.join("\n"));
+        }
     }
 
     /// One walks on the steps that are seen: their top follows the slope that is climbed, within half a step.
