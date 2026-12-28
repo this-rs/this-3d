@@ -2,7 +2,7 @@
 //! `docs/virtual-geometry.md` says what each is.
 use crate::cluster::{Table, morton};
 use crate::cook::Told;
-use crate::geometry::{Box3, P, Sphere, cross, dot, sub, unit};
+use crate::geometry::{Box3, P, Sphere, Tint, cross, dot, sub, unit};
 use crate::skin::Skin;
 use crate::weld::FACETS;
 use std::collections::BTreeMap;
@@ -289,33 +289,39 @@ fn by_eight(triangles: &[[P; 3]]) -> Vec<u8> {
 
 /// What a cluster is told of a vertex: where it is, how it is lit, where it is in its picture and which way that goes there, and what carries
 /// it, if it bends.
-pub type Vertex = (P, P, [f32; 2], P, Option<Skin>, Option<P>);
+pub type Vertex = (P, P, [f32; 2], P, Option<Skin>, Option<Tint>);
 
 /// How many bits a place may take that shares two numbers with its look, or four; one that takes more goes on in four of its own.
 const SHORT: u32 = 34;
 const LONG: u32 = 48;
-/// Between which two tints those of a cluster lie, by the roots of their parts in five bits each, the darker told finer; and above them that there are some.
-fn between(tints: impl Iterator<Item = P>) -> u32 {
-    let (mut low, mut high) = ([31_u32; 3], [0_u32; 3]);
+/// How many bits the parts of a tint have in the two that those of a cluster lie between; and how many tell where each lies between those.
+const ENDS: [u32; 4] = [5, 4, 4, 3];
+const PARTS: [u32; 4] = [5, 5, 3, 3];
+/// Between which two tints those of a cluster lie, by the roots of their parts, the darker told finer: the lower one in the lower half.
+fn between(tints: impl Iterator<Item = Tint>) -> u32 {
+    let (mut low, mut high) = (ENDS.map(|b| (1_u32 << b) - 1), [1_u32; 4]);
     for own in tints {
-        let x = own.map(|x| x.clamp(0., 1.).sqrt() * 31.);
-        low = [0, 1, 2].map(|k| low[k].min(x[k].floor() as u32));
-        high = [0, 1, 2].map(|k| high[k].max(x[k].ceil() as u32));
+        for k in 0..4 {
+            let x = own[k].clamp(0., 1.).sqrt() * ((1 << ENDS[k]) - 1) as f32;
+            low[k] = low[k].min(x.floor() as u32);
+            high[k] = high[k].max(x.ceil() as u32);
+        }
     }
-    let five = |c: [u32; 3]| c[0] | (c[1] << 5) | (c[2] << 10);
-    1 | (five(low) << 1) | (five(high) << 16)
+    let told = |c: [u32; 4]| (0..4).rev().fold(0, |told, k| (told << ENDS[k]) | c[k]);
+    told(low) | (told(high) << 16)
 }
-/// A tint in 16 bits: how far each of its parts lies from the one to the other, in five, six and five.
-fn tint(own: P, between: u32) -> u32 {
-    [31., 63., 31.]
-        .iter()
-        .enumerate()
-        .fold(0, |told, (k, &most)| {
-            let five = |from: usize| f32::from((between >> (from + 5 * k)) as u8 & 31) / 31.;
-            let (low, high) = (five(1), five(16));
-            let far = (own[k].clamp(0., 1.).sqrt() - low) / (high - low).max(1. / 31.);
-            (told << if k == 1 { 6 } else { 5 }) | (far.clamp(0., 1.) * most).round() as u32
-        })
+/// A tint in 16 bits: how far each of its parts lies from the one to the other.
+fn tint(own: Tint, between: u32) -> u32 {
+    let (mut told, mut at, mut to) = (0, 0, 0);
+    for k in 0..4 {
+        let most = (1_u32 << ENDS[k]) - 1;
+        let end = |half: u32| ((between >> (half + at)) & most) as f32 / most as f32;
+        let (low, high) = (end(0), end(16));
+        let far = (own[k].clamp(0., 1.).sqrt() - low) / (high - low).max(1e-3);
+        told |= ((far.clamp(0., 1.) * ((1 << PARTS[k]) - 1) as f32).round() as u32) << to;
+        (at, to) = (at + ENDS[k], to + PARTS[k]);
+    }
+    told
 }
 
 /// The vertices of a cluster and its corners, one after the other, and what carries them, if it bends.
@@ -334,8 +340,8 @@ pub fn tell(
     let all: u32 = wide.iter().sum();
     // How much of its colour there is at each vertex, where a picture that is told its way has nothing to say.
     let laid = textured && told.iter().all(|v| v.3 != [0.; 3]);
-    let tinted = if !laid && told.iter().any(|v| v.5.is_some_and(|t| t != [1.; 3])) {
-        between(told.iter().map(|v| v.5.unwrap_or([1.; 3])))
+    let tinted = if !laid && told.iter().any(|v| v.5.is_some_and(|t| t != [1.; 4])) {
+        between(told.iter().map(|v| v.5.unwrap_or([1.; 4])))
     } else {
         0
     };
@@ -376,7 +382,7 @@ pub fn tell(
         let way = if laid {
             turn(unfold(look), v.3)
         } else if tinted != 0 {
-            tint(v.5.unwrap_or([1.; 3]), tinted)
+            tint(v.5.unwrap_or([1.; 4]), tinted)
         } else {
             0
         };

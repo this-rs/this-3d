@@ -15,6 +15,9 @@ pub const STRIDE: usize = 10;
 pub struct Mesh {
     pub vertices: Vec<f32>,
     pub indices: Vec<u32>,
+    /// What time has laid over each vertex, water, soot or dirt (see [`crate::age`]): how much is left of the three parts of its colour, tint and all, then of its
+    /// roughness. Of none, where time has not been worked out.
+    pub over: Vec<[f32; 4]>,
 }
 impl Mesh {
     pub fn vertex(&mut self, p: Vec3, n: Vec3, c: Vec3, weight: f32) -> u32 {

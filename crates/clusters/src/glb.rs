@@ -1,6 +1,6 @@
 //! A surface out of a GLB: what stands in its scene, put where its nodes have it, as one. What cannot be told in clusters is
 //! refused by name, for a surface that is not what was drawn is worse than none.
-use crate::geometry::{P, cross};
+use crate::geometry::{P, Tint, cross};
 use crate::skin::{Bone, Skin};
 use crate::weld::{FACETS, Source};
 use serde_json::Value;
@@ -45,8 +45,9 @@ pub struct Surface {
     pub uvs: Vec<[f32; 2]>,
     /// Which way its pictures go, where the file says so: nothing for a vertex of which it does not.
     pub tangents: Vec<P>,
-    /// How much there is of the colour of its matter at each vertex (`COLOR_0`), if the file says so of any.
-    pub tints: Vec<P>,
+    /// What lies over its matter at each vertex (`COLOR_0`), if the file says so of any. The fourth of its numbers is how much is left of the
+    /// roughness where the extras of the material have `"alpha": "roughness"`: no other file means that by it.
+    pub tints: Vec<Tint>,
     pub triangles: Vec<[u32; 3]>,
     /// Which of `matters` each triangle is made of.
     pub materials: Vec<u16>,
@@ -669,6 +670,11 @@ fn read_as(bytes: &[u8], round: bool) -> Result<Surface, String> {
         .iter()
         .map(|own| own["doubleSided"] == true)
         .collect();
+    // The materials whose tints tell of their roughness.
+    let wets: Vec<bool> = list(&file.json, "materials")
+        .iter()
+        .map(|own| own["extras"]["alpha"] == "roughness")
+        .collect();
     let (mut lit, mut dressed, mut turns, mut tinted) = (false, false, false, false);
     let (standing, tree) = file.standing()?;
     let meshes = list(&file.json, "meshes");
@@ -789,15 +795,20 @@ fn read_as(bytes: &[u8], round: bool) -> Result<Surface, String> {
                 out.tangents.resize(out.positions.len(), [0.; 3]);
             }
             if own.get("COLOR_0").is_some() {
-                let tints = (file.held(&own["COLOR_0"], "VEC3"))
-                    .or_else(|_| file.held(&own["COLOR_0"], "VEC4"))?;
+                let four = file.held(&own["COLOR_0"], "VEC4");
+                let wet =
+                    usize::from(matter) < wets.len() && wets[usize::from(matter)] && four.is_ok();
+                let tints = four.or_else(|_| file.held(&own["COLOR_0"], "VEC3"))?;
                 if tints.many != places.many {
                     return Err("there are not as many tints as there are places".into());
                 }
-                (out.tints).extend((0..tints.many).map(|v| tints.tuple(v).map(|x| x as f32)));
+                out.tints.extend((0..tints.many).map(|v| {
+                    let [r, g, b] = tints.tuple(v).map(|x| x as f32);
+                    [r, g, b, if wet { tints.number(v, 3) as f32 } else { 1. }]
+                }));
                 tinted = true;
             } else {
-                out.tints.resize(out.positions.len(), [1.; 3]);
+                out.tints.resize(out.positions.len(), [1.; 4]);
             }
             let named: Vec<u32> = match part.get("indices") {
                 None => (0..places.many as u32).collect(),

@@ -145,8 +145,10 @@ pub struct Beam {
     pub place: Vec3,
     pub toward: Vec3,
     pub colour: [f32; 3],
-    pub reach: f32,
+        pub reach: f32,
     pub edge: f32,
+    /// Half as wide as the hole.
+    pub radius: f32,
 }
 
 /// A lake: the height of its water, and the squares of a metre that it covers (their smallest corner).

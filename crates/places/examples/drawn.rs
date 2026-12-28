@@ -51,7 +51,7 @@ fn main() -> Result<(), String> {
     .map_err(|e| e.to_string())?;
 
     let mut lamps: Vec<(f32, serde_json::Value)> = place.lamps.iter().map(|l| (l.place.distance(eye), json!({"position": l.place.to_array(), "color": l.colour, "intensity": 1.0, "distance": l.reach, "decay": 2.0, "radius": l.radius, "castsShadow": true}))).collect();
-    lamps.extend(place.beams.iter().map(|b| (b.place.distance(eye), json!({"position": b.place.to_array(), "color": b.colour, "intensity": 1.0, "distance": b.reach, "decay": 2.0, "radius": 0.3, "castsShadow": true, "direction": b.toward.to_array(), "angle": b.edge.acos().to_degrees(), "penumbra": 1.0}))));
+    lamps.extend(place.beams.iter().map(|b| (b.place.distance(eye), json!({"position": b.place.to_array(), "color": b.colour, "intensity": 1.0, "distance": b.reach, "decay": 2.0, "radius": b.radius, "castsShadow": true, "direction": b.toward.to_array(), "angle": b.edge.acos().to_degrees(), "penumbra": 1.0}))));
     lamps.sort_by(|a, b| a.0.total_cmp(&b.0));
     let (width, height) = SIZE;
     let (fov, near) = (60f32.to_radians(), 0.05);

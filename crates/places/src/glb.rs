@@ -7,7 +7,7 @@
 use crate::dress::{Dressing, Kind, Plant, Seen, Spot, Surface, of_fire};
 use crate::matter::{Face, Picture, cover, cut, quarry};
 use crate::shapes::{Mesh, STRIDE, tube};
-use glam::{Quat, Vec3};
+use glam::{Quat, Vec3, Vec4};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
@@ -69,6 +69,18 @@ impl File {
             l.iter().flat_map(|p| p.to_array().map(f32::to_le_bytes)),
             34962,
             a,
+        )
+    }
+    /// Colours with a fourth part, in two bytes each.
+    fn fours(&mut self, l: impl ExactSizeIterator<Item = Vec4>) -> usize {
+        let count = l.len();
+        self.hold(
+            l.flat_map(|c| {
+                let [r, g, b, a] = c.to_array().map(|x| (x * 65535.0).round() as u32);
+                [r | (g << 16), b | (a << 16)].map(u32::to_le_bytes)
+            }),
+            34962,
+            json!({"componentType": 5123, "normalized": true, "count": count, "type": "VEC4"}),
         )
     }
 }
@@ -231,7 +243,10 @@ pub fn write_with(d: &Dressing, view: View, side: usize) -> Vec<u8> {
                 let attributes = json!({
                     "POSITION": f.threes(&own(&places), true),
                     "NORMAL": f.threes(&own(&normals).iter().map(|n| n.normalize_or(Vec3::Y)).collect::<Vec<_>>(), false),
-                    "COLOR_0": f.threes(&sheet.vertices.iter().map(|v| v.tint).collect::<Vec<_>>(), false),
+                    "COLOR_0": f.fours(sheet.vertices.iter().map(|v| {
+                        let over = part.mesh.over.get(v.vertex as usize).map_or(Vec4::ONE, |o| Vec4::from_array(*o));
+                        (over * v.tint.extend(1.0)).clamp(Vec4::ZERO, Vec4::ONE)
+                    })),
                     "TEXCOORD_0": f.hold(sheet.vertices.iter().flat_map(|v| v.at.map(f32::to_le_bytes)), 34962, json!({"componentType": 5126, "count": count, "type": "VEC2"})),
                 });
                 let indices = f.hold(
@@ -243,7 +258,7 @@ pub fn write_with(d: &Dressing, view: View, side: usize) -> Vec<u8> {
                 materials.push(json!({
                     "pbrMetallicRoughness": {"baseColorTexture": {"index": first}, "metallicRoughnessTexture": {"index": first + 2}, "metallicFactor": 0.0},
                     "normalTexture": {"index": first + 1}, "occlusionTexture": {"index": first + 2},
-                    "extras": {"kind": "solid", "surface": if raw { "rock" } else { "cut stone" }, "metres": QUARRY.0},
+                    "extras": {"kind": "solid", "surface": if raw { "rock" } else { "cut stone" }, "metres": QUARRY.0, "alpha": "roughness"},
                 }));
             }
             meshes.push(json!({"primitives": primitives}));
@@ -348,7 +363,7 @@ pub fn write_with(d: &Dressing, view: View, side: usize) -> Vec<u8> {
         light(
             b.place,
             Quat::from_rotation_arc(Vec3::NEG_Z, b.toward.normalize()),
-            json!({"type": "spot", "color": c, "intensity": k, "range": b.reach, "spot": {"outerConeAngle": b.edge.clamp(0.0, 1.0).acos()}}),
+            json!({"type": "spot", "color": c, "intensity": k, "range": b.reach, "spot": {"outerConeAngle": b.edge.clamp(0.0, 1.0).acos()}, "extras": {"radius": b.radius}}),
         );
     }
 

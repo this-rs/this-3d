@@ -1,7 +1,7 @@
 //! A surface as it is given, made fit to be worked on: every place on a grid, vertices that are the same told once, those that
 //! stand at one place known, and triangles without an area gone.
 use crate::cluster::Mix;
-use crate::geometry::{P, cross, length, sub, unit};
+use crate::geometry::{P, Tint, cross, length, sub, unit};
 use crate::skin::{Bone, Skin};
 use std::collections::HashMap;
 use std::hash::Hasher;
@@ -15,9 +15,9 @@ pub struct Source<'a> {
     /// Which way its pictures go at a vertex, from their left to their right, for bumps that were made for it: else that goes by the
     /// triangles.
     pub tangents: &'a [P],
-    /// By how much of its red, its green and its blue there is of the colour of its matter at a vertex, from none to all: dirt, soot, water, paint. A
-    /// surface that is told which way its pictures go has none.
-    pub tints: &'a [P],
+    /// What lies over its matter at a vertex, dirt, soot, water or paint: how much of its red, its green and its blue is left, then how much of its
+    /// roughness, from none to all. A surface that is told which way its pictures go has none.
+    pub tints: &'a [Tint],
     pub triangles: &'a [[u32; 3]],
     /// What each triangle is made of; and `FACETS` more where it is seen as it is.
     pub materials: &'a [u16],
@@ -71,8 +71,8 @@ pub struct Vertices {
     pub uvs: Vec<[f32; 2]>,
     /// Which way its pictures go there, as the normals are, or nothing for all of them.
     pub tangents: Vec<P>,
-    /// How much there is of its colour there, or nothing for all of them.
-    pub tints: Vec<P>,
+    /// What lies over them, or nothing for all of them.
+    pub tints: Vec<Tint>,
     /// The first vertex that stands where each does.
     pub place: Vec<u32>,
     /// What the triangles are made of that have it: it is of one matter only.
@@ -189,7 +189,10 @@ pub fn weld(source: &Source<'_>, asked: f32) -> Result<Welded, Refused> {
             || source.normals.get(v).is_some_and(|n| !finite(n))
             || source.uvs.get(v).is_some_and(|u| !finite(u))
             || source.tangents.get(v).is_some_and(|t| !finite(t))
-            || source.tints.get(v).is_some_and(|t| !finite(t))
+            || source
+                .tints
+                .get(v)
+                .is_some_and(|t| t.iter().any(|x| !x.is_finite()))
     }) {
         return Err(Refused::NotANumber(v));
     }

@@ -3,7 +3,7 @@
 //! surface is of: no hole is shut, no handle cut, no seam torn. The vertices of the source are kept as witnesses, hung over the
 //! triangle that stands for them: how far the surface is from where it was is measured at them, not guessed.
 use crate::cluster::{Table, edge};
-use crate::geometry::{P, add, by, cross, dot, length, nearest, sub, unit};
+use crate::geometry::{P, Tint, add, by, cross, dot, length, nearest, sub, unit};
 use crate::skin::{Bone, Skin, apart};
 use crate::weld::Vertices;
 use std::cmp::Reverse;
@@ -27,7 +27,7 @@ pub struct Made {
     pub area: f32,
     pub uv: [f32; 2],
     pub tangent: P,
-    pub tint: P,
+    pub tint: Tint,
     pub material: u16,
     pub skin: Option<Skin>,
 }
@@ -40,6 +40,9 @@ const LIT: f32 = 2.;
 const BENT: f32 = 0.5;
 /// And how much, that bones carry the one and the other to different places: what that really makes of it is measured when its turn comes.
 const TORN: f32 = 0.05;
+/// How much a stain counts that is shown lighter or darker than it is, or somewhere else, as a distance: by how much, times how large the triangles are
+/// that show it so, times this. (A flat floor could be told with two triangles, but for what is on it.)
+const STAINED: f32 = 0.7;
 pub struct Reduced {
     /// Vertices of before, and those of `made` after them.
     pub triangles: Vec<[u32; 3]>,
@@ -126,8 +129,8 @@ struct Piece<'a> {
     uv: Vec<[f32; 2]>,
     /// Which way its picture goes there, or nothing for all.
     way: Vec<P>,
-    /// How much there is of its colour, or nothing for all.
-    tint: Vec<P>,
+    /// What lies over it, or nothing for all.
+    tint: Vec<Tint>,
     material: Vec<u16>,
     /// What carries it, or nothing for all.
     skin: Vec<Skin>,
@@ -172,6 +175,23 @@ struct Bench {
     /// The places that the corners of each are at, or nobody's for the one that two are to become; and where that one is in each pose.
     spots: Vec<[u32; 3]>,
     new: Vec<P>,
+    /// What lies over the corners of each, if anything does.
+    tints: Vec<[Tint; 3]>,
+}
+/// How far one tint is from another, as an eye has it: by the roots of the light that they leave.
+fn differ(a: &Tint, b: &Tint) -> f32 {
+    let of = |k: usize| (a[k].max(0.).sqrt() - b[k].max(0.).sqrt()).abs();
+    of(0).max(of(1)).max(of(2)).max(0.5 * of(3))
+}
+fn mixed(a: &Tint, b: &Tint, t: f32) -> Tint {
+    std::array::from_fn(|k| a[k] * (1. - t) + b[k] * t)
+}
+fn blend(of: &[Tint; 3], share: [f32; 3]) -> Tint {
+    std::array::from_fn(|k| of[0][k] * share[0] + of[1][k] * share[1] + of[2][k] * share[2])
+}
+/// How large a triangle is, as the side of a square.
+fn size(face: [P; 3]) -> f32 {
+    (0.5 * length(cross(sub(face[1], face[0]), sub(face[2], face[0])))).sqrt()
 }
 type F = [f32; 4];
 /// Three sides, each from where it starts, along, and one over the square of its length; and the plane.
@@ -698,7 +718,14 @@ impl<'a> Piece<'a> {
             }
             _ => 0.,
         };
-        let told = |at: P| both.off(at) + BENT * 0.5 * turn * long + 0.002 * long + TORN * torn;
+        let stained = match (self.tint.is_empty(), self.vertex_at(u), self.vertex_at(v)) {
+            (false, Some(a), Some(b)) => {
+                0.25 * STAINED * differ(&self.tint[a as usize], &self.tint[b as usize])
+            }
+            _ => 0.,
+        };
+        let told =
+            |at: P| both.off(at) + (BENT * 0.5 * turn + stained + 0.002) * long + TORN * torn;
         let mut out = Pair {
             v,
             to,
@@ -782,7 +809,68 @@ impl<'a> Piece<'a> {
                 }
             }
         }
-        worst.sqrt()
+        if self.tint.is_empty() {
+            return worst.sqrt();
+        }
+        worst.sqrt().max(STAINED * self.stains(u, pair, under))
+    }
+
+    /// The most that a witness of `u` and `v` would be stained otherwise than it is, times how large the triangle is that shows it so.
+    fn stains(&self, u: u32, pair: &Pair, under: &mut Bench) -> f32 {
+        let v = pair.v;
+        let (Some(a), Some(b)) = (self.vertex_at(u), self.vertex_at(v)) else {
+            return 0.;
+        };
+        let (a, b) = (self.tint[a as usize], self.tint[b as usize]);
+        let new = if pair.moves {
+            mixed(&a, &b, self.along(u, pair))
+        } else {
+            b
+        };
+        under.tints.clear();
+        for (place, other) in [(u, v), (v, u)] {
+            if place == v && !pair.moves {
+                break;
+            }
+            for f in self.faces(place).filter(|&f| !self.has(f, other)) {
+                under.tints.push(self.corners[f as usize].map(|c| {
+                    if self.at[c as usize] == place {
+                        new
+                    } else {
+                        self.tint[c as usize]
+                    }
+                }));
+            }
+        }
+        let shown = |p: P, own: &Tint| {
+            let (face, _) = under.nearest(p);
+            let (share, _) = nearest(p, under.faces[face]);
+            differ(own, &blend(&under.tints[face], share)) * size(under.faces[face])
+        };
+        let mut worst = shown(self.p[u as usize], &a);
+        if pair.moves {
+            worst = worst.max(shown(self.p[v as usize], &b));
+        }
+        for (place, other) in [(u, NONE), (v, u)] {
+            if place == v && !pair.moves {
+                break;
+            }
+            for f in self.faces(place) {
+                if other != NONE && self.has(f, other) {
+                    continue;
+                }
+                let mut w = self.first[f as usize];
+                while w != NONE {
+                    let own = self.hung[w as usize] as usize;
+                    worst = worst.max(shown(
+                        self.spots[w as usize],
+                        &self.points.vertices.tints[own],
+                    ));
+                    w = self.next[w as usize];
+                }
+            }
+        }
+        worst
     }
 
     /// The same for what bends: in no pose, nor at rest.
@@ -927,7 +1015,7 @@ impl<'a> Piece<'a> {
             let uv = [0, 1].map(|k| self.uv[a][k] * (1. - t) + self.uv[b][k] * t);
             self.uv[b] = uv;
             if !self.tint.is_empty() {
-                self.tint[b] = add(by(self.tint[a], 1. - t), by(self.tint[b], t));
+                self.tint[b] = mixed(&self.tint[a], &self.tint[b], t);
             }
             if !self.way.is_empty() {
                 self.way[b] = add(by(self.way[a], part), by(self.way[b], 1. - part));
@@ -1062,7 +1150,7 @@ fn finish(piece: &Piece<'_>) -> Reduced {
     };
     let base = piece.points.vertices.positions.len() as u32;
     let mut names = vec![NONE; piece.who.len()];
-    let (mut sum, mut many) = (0., 0.);
+    let (mut sum, mut many, mut stained) = (0., 0., 0_f32);
     for f in 0..piece.corners.len() {
         if piece.gone[f] {
             continue;
@@ -1092,6 +1180,7 @@ fn finish(piece: &Piece<'_>) -> Reduced {
         let face = piece.face(f as u32);
         let area = 0.5 * length(cross(sub(face[1], face[0]), sub(face[2], face[0])));
         let lit = corners.map(|c| piece.lit[c as usize]);
+        let tints = (!piece.tint.is_empty()).then(|| corners.map(|c| piece.tint[c as usize]));
         let mut w = piece.first[f];
         while w != NONE {
             let v = piece.hung[w as usize];
@@ -1113,6 +1202,10 @@ fn finish(piece: &Piece<'_>) -> Reduced {
             let turn = 2. * (1. - dot(normal, piece.points.vertices.normals[v as usize])).max(0.);
             sum += turn * area;
             many += 1.;
+            if let Some(tints) = &tints {
+                let own = &piece.points.vertices.tints[v as usize];
+                stained = stained.max(differ(own, &blend(tints, share)) * area.sqrt());
+            }
             w = piece.next[w as usize];
         }
     }
@@ -1120,5 +1213,6 @@ fn finish(piece: &Piece<'_>) -> Reduced {
     if many > 0. {
         out.lit = LIT * (sum / many as f32).sqrt();
     }
+    out.lit = out.lit.max(STAINED * stained);
     out
 }

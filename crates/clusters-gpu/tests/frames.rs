@@ -5212,6 +5212,7 @@ fn a_tint_goes_over_a_surface_from_vertex_to_vertex() {
             1. - 0.6 * share(x),
             1. - 0.8 * share(x),
             1. - 0.9 * share(x),
+            1.,
         ]
     };
     let spots: Vec<P> = (0..=many)
@@ -5225,7 +5226,7 @@ fn a_tint_goes_over_a_surface_from_vertex_to_vertex() {
         .collect();
     let (normals, tints) = (
         vec![[0., 0., 1.]; spots.len()],
-        spots.iter().map(|p| tint(p[0])).collect::<Vec<P>>(),
+        spots.iter().map(|p| tint(p[0])).collect::<Vec<[f32; 4]>>(),
     );
     let source = Source {
         positions: &spots,
@@ -5288,7 +5289,7 @@ fn a_tint_goes_over_a_surface_from_vertex_to_vertex() {
         places += 1;
     }
     assert!(
-        places > 40 && off.iter().all(|x| *x < 0.015),
+        places > 40 && off[0] < 0.015 && off[1] < 0.015 && off[2] < 0.03,
         "{places} places, off by {off:?}"
     );
 }

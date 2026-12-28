@@ -1240,6 +1240,7 @@ fn daylight(r: &Rock, p: [f32; 2], h: &mut Dressing, free: &dyn Fn(f32, f32, f32
         colour: [400.0, 384.0, 420.0],
         reach: high - low + 14.0,
         edge: 0.955,
+        radius: 0.7,
     });
     // (Nothing grows on ice.)
     if g.rock == 3 {

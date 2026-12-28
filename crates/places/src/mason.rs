@@ -6,47 +6,10 @@
 //! joints of the next one fall elsewhere, so the stones of a sheet are all decided before the first is laid: the edge between
 //! two courses is cut wherever one or the other has a joint, and both go through the same points, even where the sheet turns.
 
-use crate::noise::{Dice, hash, smoothstep, unit, value3};
+use crate::noise::{Dice, hash, unit, value3};
 use crate::shapes::Mesh;
 use glam::Vec3;
 use std::collections::HashMap;
-
-/// What time has left on the stones: the dirt at the foot of the walls, the water that has run, the soot of the torches.
-pub struct Patina<'a> {
-    pub seed: u32,
-    pub torches: Vec<Vec3>,
-    pub floor: &'a (dyn Fn(Vec3) -> f32 + Sync),
-}
-impl Patina<'_> {
-    pub fn at(&self, p: Vec3, n: Vec3) -> Vec3 {
-        let h = (p.y - (self.floor)(p)).max(0.0);
-        let upright = 1.0 - n.y.abs();
-        let wide = value3((p * 0.34).to_array(), self.seed);
-        let mut c = Vec3::splat(0.84 + 0.32 * wide);
-        let streak = smoothstep(
-            0.52,
-            0.82,
-            value3([p.x * 0.6, p.y * 0.14, p.z * 0.6], self.seed ^ 0x51),
-        ) * (0.25 + 0.75 * upright);
-        c *= Vec3::ONE.lerp(Vec3::new(0.5, 0.5, 0.46), streak * 0.8);
-        c *= 1.0
-            - 0.5
-                * upright
-                * (-h / 0.38).exp()
-                * (0.35 + 0.65 * value3((p * 1.1).to_array(), self.seed ^ 0x77));
-        for t in &self.torches {
-            let d = p - *t;
-            if d.y > -0.35 && d.length_squared() < 12.0 {
-                let high = d.y.max(0.0);
-                c *= 1.0
-                    - 0.7
-                        * (-(d.x.hypot(d.z) / (0.24 + 0.3 * high)).powi(2)).exp()
-                        * (-high / 1.4).exp();
-            }
-        }
-        c
-    }
-}
 
 /// How a stone is cut, in metres.
 #[derive(Debug, Clone, Copy)]
@@ -137,12 +100,11 @@ impl Line {
 pub struct Ring(pub f32, pub f32, pub f32);
 
 /// `far`: the same stones, without their edges — what is seen of them from afar, and what casts their shadow (under the cut, then above it).
-pub struct Mason<'a> {
+pub struct Mason {
     pub low: Mesh,
     pub high: Mesh,
     pub far: [Mesh; 2],
     pub a: Dice,
-    pub patina: &'a Patina<'a>,
     pub up_high: bool,
     /// The height where a profile that rises goes above the cut.
     pub cut: f32,
@@ -151,14 +113,13 @@ pub struct Mason<'a> {
     /// How far around the circle the last stone was, that all of them are told by.
     told: u32,
 }
-impl<'a> Mason<'a> {
-    pub fn new(seed: u64, patina: &'a Patina<'a>) -> Self {
+impl Mason {
+    pub fn new(seed: u64) -> Self {
         Mason {
             low: Mesh::default(),
             high: Mesh::default(),
             far: Default::default(),
             a: Dice::new(seed),
-            patina,
             up_high: false,
             cut: f32::INFINITY,
             due: Vec::new(),
@@ -254,7 +215,6 @@ impl<'a> Mason<'a> {
         };
         // Its outline at the bottom of the joint, through the points that neighbouring stones share; then the face, set back by a worn edge.
         // (The sheet is asked for each point by the very numbers that the neighbour has: both get the same one, to the last bit.)
-        let patina = self.patina;
         let outline =
             |m: &mut Mesh, k: usize, depth: f32, tone: Vec3, weight: f32| -> Vec<(u32, f32)> {
                 let [start, end] = [low, high][k];
@@ -263,7 +223,7 @@ impl<'a> Mason<'a> {
                     .map(|x| {
                         let (p, n) = at(*x, b[k]);
                         let p = p - n * depth;
-                        let v = m.vertex(p, n, tone * patina.at(p, n), weight);
+                        let v = m.vertex(p, n, tone, weight);
                         (v, (x - start) / (end - start).max(1e-9))
                     })
                     .collect()
@@ -306,7 +266,7 @@ impl<'a> Mason<'a> {
                 let (p, n) = spot_at(u, v);
                 h += 1.6 * t.bump * (value3((p * 5.0).to_array(), seed) - 0.5);
                 let p = p + n * h.max(-t.joint * 0.9);
-                m.vertex(p, n, tone * self.patina.at(p, n) * c, weight);
+                m.vertex(p, n, tone * c, weight);
             }
         }
         let (p0, pa, pb, n) = {
@@ -324,7 +284,7 @@ impl<'a> Mason<'a> {
             let at = k as usize * crate::shapes::STRIDE;
             let v: [f32; 6] = std::array::from_fn(|i| m.vertices[at + i]);
             let (p, n) = (Vec3::from_slice(&v), Vec3::from_slice(&v[3..]));
-            m.vertex(p, n, patina.at(p, n), lime)
+            m.vertex(p, n, Vec3::ONE, lime)
         };
         let mut row = |j: u32| -> Vec<(u32, f32)> {
             (0..l)
@@ -477,12 +437,7 @@ impl<'a> Mason<'a> {
                         + u * (q[0] + nn[0] * r + if *border { 0.0 } else { dx })
                         + v * (q[1] + nn[1] * r + if *border { 0.0 } else { dv });
                     let normal = (u * nn[0] + v * nn[1]).normalize_or(v);
-                    m.vertex(
-                        here,
-                        normal,
-                        tone * self.patina.at(here, normal) * if *border { 0.8 } else { 1.0 },
-                        weight,
-                    );
+                    m.vertex(here, normal, tone * if *border { 0.8 } else { 1.0 }, weight);
                 }
             }
             let (p, u, v) = line.at((l0 + l1) / 2.0);
@@ -511,7 +466,7 @@ impl<'a> Mason<'a> {
                         p + u * q[0] + v * q[1],
                         (u * nn[0] + v * nn[1]).normalize_or(v),
                     );
-                    m.vertex(here, n, tone * self.patina.at(here, n) * 0.94, weight);
+                    m.vertex(here, n, tone * 0.94, weight);
                 }
             }
             for i in 0..4 {
@@ -558,7 +513,7 @@ impl<'a> Mason<'a> {
                             * (radius * r * (plan(t) + (eight(t) - plan(t)) * oct))
                         + Vec3::Y * *y;
                     let n = Vec3::new(co, 0.0, s);
-                    m.vertex(here, n, tone * self.patina.at(here, n) * joint, weight);
+                    m.vertex(here, n, tone * joint, weight);
                 }
             }
             let w = sides + 1;
@@ -601,7 +556,7 @@ impl<'a> Mason<'a> {
                             * r.max(0.9 * f32::from(*r > 0.5))
                             * (plan(t) + (eight(t) - plan(t)) * oct))
                         + Vec3::Y * *y;
-                    m.vertex(here, n, tone * self.patina.at(here, n) * 0.94, weight);
+                    m.vertex(here, n, tone * 0.94, weight);
                 }
             }
             for k in 0..rings.len() as u32 - 1 {
@@ -629,7 +584,7 @@ impl<'a> Mason<'a> {
         let base = m.count();
         for (p, n) in f.p.iter().zip(&f.n) {
             let (p, n) = (c + turning * *p + *n * 0.15 * edge * a.sign(), turning * *n);
-            m.vertex(p, n, tone * self.patina.at(p, n), weight);
+            m.vertex(p, n, tone, weight);
         }
         m.indices.extend(f.f.iter().flatten().map(|i| i + base));
         let (f, m) = (
@@ -639,7 +594,7 @@ impl<'a> Mason<'a> {
         let base = m.count();
         for (p, n) in f.p.iter().zip(&f.n) {
             let (p, n) = (c + turning * (*p * d * 2.0), turning * *n);
-            m.vertex(p, n, tone * self.patina.at(p, n), weight);
+            m.vertex(p, n, tone, weight);
         }
         m.indices.extend(f.f.iter().flatten().map(|i| i + base));
     }
@@ -682,11 +637,6 @@ mod tests {
     #[test]
     fn stones_that_touch_share_their_edges() {
         const HIGH: f32 = 2.4;
-        let p = Patina {
-            seed: 3,
-            torches: Vec::new(),
-            floor: &|_| 0.0,
-        };
         let t = Cutting {
             long: [0.42, 0.86],
             joint: 0.016,
@@ -718,7 +668,7 @@ mod tests {
         ];
         for (name, at, t, end, border) in sheets {
             for seed in 0..12 {
-                let mut m = Mason::new(seed, &p);
+                let mut m = Mason::new(seed);
                 let mut before = Vec::new();
                 for w in beds(&mut m.a, 0.0, HIGH, &[], 0.3).windows(2) {
                     before = m.course([w[0], w[1]], [0.0; 2], [end; 2], t.long, &before);
@@ -764,12 +714,7 @@ mod tests {
     /// Stones are told from one another by their weight: a mason never gives the same twice, wherever each of them is laid.
     #[test]
     fn no_two_stones_are_told_by_the_same_weight() {
-        let p = Patina {
-            seed: 3,
-            torches: Vec::new(),
-            floor: &|_| 0.0,
-        };
-        let mut m = Mason::new(143, &p);
+        let mut m = Mason::new(143);
         let mut l: Vec<u32> = (0..300_000)
             .map(|_| m.tone(Vec3::ONE).1.to_bits())
             .collect();
@@ -782,12 +727,7 @@ mod tests {
     /// A wall is covered from one edge to the other, turned to whoever looks at it, and no stone leaves its place.
     #[test]
     fn a_wall_is_covered() {
-        let p = Patina {
-            seed: 3,
-            torches: vec![Vec3::new(1.0, 1.5, 0.2)],
-            floor: &|_| 0.0,
-        };
-        let mut m = Mason::new(5, &p);
+        let mut m = Mason::new(5);
         let at = |a: f32, b: f32| (Vec3::new(a, b, 0.0), Vec3::Z);
         let t = Cutting {
             long: [0.4, 0.8],

@@ -670,8 +670,12 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
   let right = abs((normal_at(face, part_x) - round_) * axes);
   let up = abs((normal_at(face, part_y) - round_) * axes);
   let turns = max(right, up);
+  var smooth_ = 1.0;
   if (it.tinted != 0u) {
-    plain.color *= tint_told(it, told_a) * part.x + tint_told(it, told_b) * part.y + tint_told(it, told_c) * part.z;
+    let left = tint_told(it, told_a) * part.x + tint_told(it, told_b) * part.y + tint_told(it, told_c) * part.z;
+    plain.color *= left.rgb;
+    plain.roughness *= left.a;
+    smooth_ = left.a;
   }
   // What the picture that lies on it says of this place, if there is one.
   var worn = Dressed(plain, vec3<f32>(0.0, 0.0, 1.0), 1.0, 1.0);
@@ -681,6 +685,8 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
     let at_b = corner_laid(it, told_b);
     let at_c = corner_laid(it, told_c);
     worn = dressed(plain, laid_at(mat3x2<f32>(at_a, at_b, at_c), part, part_x, part_y), vec2<u32>(at.xy));
+    // Water stands in the bumps that it covers.
+    worn.lean = normalize(vec3<f32>(worn.lean.xy * smooth_, worn.lean.z));
     let edge_b = turned(rows, b.own - a.own);
     let edge_c = turned(rows, c.own - a.own);
     if ((it.how & LAID_SO) != 0u) {

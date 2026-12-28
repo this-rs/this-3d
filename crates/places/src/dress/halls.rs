@@ -7,12 +7,13 @@
 use super::cave::{block, doorway, envelope, torch};
 use super::props::{CHANDELIER, banner, barrel, brazier, chandelier, crate_};
 use super::{Beam, Dressing, Kind, Lamp, Levels, Matter, Part, Seen, Spot, Surface, of_fire};
+use crate::age::{Aged, Past};
 use crate::everywhere;
 use crate::halls::{
     Arch, BARREL, Corridor, DAIS, GATE, Halls, Middle, PASSAGE, PEDESTAL, Room, TREAD, VOUSSOIRS,
     What,
 };
-use crate::mason::{Cutting, Line, Mason, Patina, Ring, beds};
+use crate::mason::{Cutting, Line, Mason, Ring, beds};
 use crate::noise::{Dice, hash, unit, value3};
 use crate::shapes::{Mesh, tube};
 use glam::Vec3;
@@ -1421,17 +1422,39 @@ fn one(b: &Halls, avoid: &[[f32; 2]], h: &mut Dressing) {
                 c.floor(if c.along_x { p.x } else { p.z })
             }
         };
-        let patina = Patina {
-            seed: b.seed,
-            torches: fires[i].iter().map(Fire::flame).collect(),
-            floor: &floor,
-        };
-        let mut m = Mason::new(u64::from(b.seed) * 131 + i as u64, &patina);
+        let mut m = Mason::new(u64::from(b.seed) * 131 + i as u64);
         if i < n {
             ch.room(i, &mut m);
         } else {
             ch.corridor(i - n, &mut m);
         }
+        // Then centuries go over it.
+        let mut past = Past {
+            seed: b.seed ^ i as u32,
+            fires: fires[i].iter().map(Fire::flame).collect(),
+            doors: Vec::new(),
+            open: None,
+            floor: &floor,
+            leaks: 0.2,
+        };
+        if i < n {
+            let s = &b.rooms[i];
+            past.doors.extend(b.corridors.iter().flat_map(|c| {
+                let ends = [(c.ends[0], c.start), (c.ends[1], c.end)];
+                ends.into_iter()
+                    .filter(|(room, _)| *room == i)
+                    .map(|(_, l)| c.point(l, 0.0))
+            }));
+            past.doors.push(s.centre);
+            past.open = ch.oculus(i).then_some((s.centre, SHAFT.0));
+        } else {
+            let c = &b.corridors[i - n];
+            past.doors.extend([c.start, c.end].map(|l| c.point(l, 0.0)));
+        }
+        let aged = Aged::new(&[&m.low, &m.high], &past);
+        aged.lay_on(&mut m.low, true);
+        aged.lay_on(&mut m.high, true);
+        m.far.iter_mut().for_each(|far| aged.lay_on(far, false));
         Piece {
             low: m.low,
             high: m.high,
@@ -1665,8 +1688,10 @@ fn furnish(
             // (Of the colour that an overcast sky has.)
             colour: [180.0, 175.0, 191.0]
                 .map(|c| if s.middle == Middle::Dais { c * 1.7 } else { c }),
-            reach: high - s.y + 9.0,
-            edge: 0.962,
+                        // (A sky that is overcast shines from all sides: what falls through has no edge but that of the hole, and that is soft.)
+            reach: high - s.y + 14.0,
+            edge: 0.78,
+            radius: 0.9 * SHAFT.0,
         });
     }
     // (Said to be a sky, so that whoever bakes the light leaves it out: the beam of the shaft already counts it.)
