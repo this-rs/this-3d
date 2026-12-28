@@ -15,7 +15,7 @@ await inBrowser(async(page,gpu)=>{
         const {eyeY}=view.draw(1,{...pose,thirdPerson:pose.third,footContact:true,
           pitch:pose.pitch+shift/f,time:0,weatherTime:96480,inspectFall:'hail'});
         // The island lies about 1.85 km away, .08 rad right of centre.
-        // Start on the last possible row of land, then sample the water.
+        // Project its shore and read three rows above and six below.
         const tilt=view.camera.rotation.x;
         const edge=h/2+f*Math.tan(tilt)+f*eyeY/1850/Math.cos(tilt)**2;
         const cx=Math.round(w/2+f*.08),width=Math.round(f*.18),height=10;

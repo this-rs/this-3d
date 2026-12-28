@@ -316,13 +316,19 @@ vec4 bankSample(vec3 r,float footprint,float distanceToWater) {
     bank=.5*bank+.25*(bankTap(uv+axis)+bankTap(uv-axis));
   }
   // A pixel spanning tens of metres offshore can see a one-row
-  // island. Integrate towards the sky only, never below the bank.
+  // island. Only widen the filter over an isolated silhouette.
   float offshore=farWater*smoothstep(12.,60.,footprint)*(1.-smoothstep(.0,.04,r.y));
   if(bank.a<1. || offshore>0.) {
     // A one-row island is not a wall. Extending an isolated texel
     // downwards and then normalising it creates a dark rectangle.
     vec4 above=bankTap(uv+vec2(0.,1.5*texel));
-    bank=mix(bank,above,.42*offshore);
+    if(offshore>0. && above.a<.5){
+      // The centre ray is already biased by a texel. Keep the
+      // lower tap at or above the original ray as the bias fades.
+      float bias=texel*(1.-smoothstep(.0,.04,r.y));
+      vec4 lower=bankTap(uv-vec2(0.,bias));
+      bank+=.25*offshore*(1.-smoothstep(0.,.5,above.a))*(above+lower-2.*bank);
+    }
     // At short range the mirror clips below the water plane, leaving
     // an invalid strip, not a row of sky. Reconstruct the bank there.
     float fill=max(0.,1.-2.*bank.a)*(1.-farWater);

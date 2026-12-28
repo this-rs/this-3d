@@ -112,10 +112,11 @@ test('flight resolves offshore headlands with the existing mountain budget',t=>{
   // even when the seabed itself lies entirely below the frustum.
   const v=data.vertices;
   let submerged=0;
+  const horizonSquared=2*grid.radius; // eye one metre above the surface
   for(const block of tiles.blocks.slice(tiles.begin[10],tiles.begin[17])){
     for(const id of block.indices)for(const offset of [0,8]){
       const k=id*stride+offset,r2=v[k]**2+v[k+2]**2;
-      if(v[k+3]<0 && r2>=768**2){
+      if(v[k+3]<0 && r2>=.64*horizonSquared){
         ok(block.max[1]>=-r2/(2*grid.radius)-.025);
         submerged++;
       }

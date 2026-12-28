@@ -153,7 +153,11 @@ void main() {
   // bathymetry and absorption. The mask and mixed tiles must agree.
   if(h<0. && cameraPosition.y>=0. && cameraPosition.y<7000.){
     vec2 offset=site.xz-cameraPosition.xz;
-    float reach=smoothstep(144.*144.,768.*768.,dot(offset,offset));
+    // At low angles a receiver lifted too soon can cross the ray
+    // before a nearer bank. Only approach the surface in the outer
+    // part of the visible sea, relative to the eye's horizon distance.
+    float horizon2=12742000.*max(1.,cameraPosition.y);
+    float reach=smoothstep(.16,.64,dot(offset,offset)/horizon2);
     float depth=mix(240.,.025,reach);
     float weight=1.-smoothstep(2000.,7000.,cameraPosition.y);
     float surface=-dot(site.xz,site.xz)/12742000.;
