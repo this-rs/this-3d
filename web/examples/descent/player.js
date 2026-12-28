@@ -13,7 +13,8 @@ import {createGpuCadence} from './gpu-cadence.js';
 import {measureTour,tourRoute} from './gpu-tour.js';
 import {showShaderProbe,lastProbe} from './shader-probe.js';
 import {createWalker,resetMotion,advanceWalker} from './walk.js';
-import {atlasRoute,sceneStart,valleyViews} from './scene-start.js';
+import {atlasRoute,sceneStart} from './scene-start.js';
+import {forestSun,forestViews} from './forest-views.js';
 import {createCrossing,crossingDuration,createWaterExit,exitDuration} from './crossing.js';
 import {views} from './views.js';
 import {worldFrame as createFrame} from './world.js';
@@ -76,15 +77,13 @@ function setSnow(mode){
 const orbitalLimit=.11;
 function destination(){
   const hash=(deviceOnly&&tourRoute(location.hash)?.scene)||location.hash;
-  const valley=valleyViews.get(hash);
-  if(valley)return worldFrame(valley.lat,valley.lon);
+  const forest=forestViews.get(hash);
+  if(forest)return worldFrame(forest.lat,forest.lon);
   if(hash==='#neige'||hash==='#traces')return worldFrame(-49,-20.5);
   if(hash==='#cumul')return worldFrame(-47,2);
   if(hash==='#ilot')return worldFrame(-19.7789168,12.5719098);
   if(hash==='#tornade')return worldFrame(18,69);
-  if(hash==='#aiguilles')return worldFrame(-63,-174);
-  if(hash==='#epicea'||hash==='#ramure')return worldFrame(-48,-140);
-  if(hash==='#racines'||hash==='#tangara')return worldFrame(4,122);
+  if(hash==='#tangara')return worldFrame(4,122);
   const match=atlasRoute.exec(hash);
   if(match){
     const lat=Number(match[2]),lon=Number(match[3]);
@@ -167,7 +166,8 @@ const flightAim={yaw:0,pitch:0},walkAim={yaw:0,pitch:0};
 const firstSteps=new Set(),keys=new Set(),pad={forward:0,right:0,run:false};
 const samples=[],intervals=[],result=$('#result');
 let lastStep,cadence,phase,driverName;
-const revision=/\/(?:nadir|webgl)-([a-f0-9]{7,40})\.html$/i.exec(location.pathname)?.[1];
+const releaseFile=/\/(?:nadir|webgl)-(vol\d+-)?([a-f0-9]{7,40})\.html$/i.exec(location.pathname);
+const revision=releaseFile?.[2];
 const release=revision?buildName+' · '+revision:buildName;
 document.title=release+' · this-3d';
 let backendRetried=false;
@@ -953,8 +953,12 @@ function showDeviceError(error){
     const preview=typeof __NADIR_PREVIEW__!=='undefined'&&__NADIR_PREVIEW__;
     const file=document.createElement('a');
     file.textContent=preview?'Télécharger la démo (.zip)':'Télécharger la démo autonome';
-    const archive=revision?'nadir-gpu-'+revision+'.zip':'nadir-gpu.zip';
+    // Vol previews share one download endpoint. Include the revision in
+    // its URL so switching releases cannot hit an earlier cached archive.
+    const sharedArchive=!!releaseFile?.[1];
+    const archive=revision&&!sharedArchive?'nadir-gpu-'+revision+'.zip':'nadir-gpu.zip';
     file.href=preview?new URL(archive,url).href:url.href.split('#')[0];
+    if(preview&&sharedArchive)file.search='?v='+revision;
     file.download=preview?archive:'nadir-gpu.html';
     actions.append(file);
   }
@@ -1322,14 +1326,14 @@ function connect(){
 
   // The old tangent frame renders the globally sampled planet until the
   // new local mesh, solver and contact data can take over together.
-  function prepare(next,aerial=false){
+  function prepare(next,aerial=false,light){
     const from=orbit.pose.clone();
     if(!aerial)seekTo(orbital()?progress:0);
     orbit.focus(next);
     const to=orbit.pose.clone();
     orbit.pose.copy(from);
     if(!aerial)flightAim.yaw=flightAim.pitch=walkAim.yaw=walkAim.pitch=0;
-    const trip=pending={aerial,globe:aerial&&drag?.globe,next,from,to,start:performance.now(),
+    const trip=pending={light,aerial,globe:aerial&&drag?.globe,next,from,to,start:performance.now(),
       duration:Math.min(540,320*from.angleTo(to)),commit};
     canvas.ariaBusy='true';
     transfer.hidden=true;
@@ -1350,6 +1354,7 @@ function connect(){
       try{
         trip.ready.resize(width,heightPx);
         bind(trip.ready);
+        if(light)({solarHour,solarDay}=light);
       }catch(error){failed(error);return;}
       if(aerial){
         if(drag?.right){
@@ -1391,9 +1396,18 @@ function connect(){
       clearTimeout(trip.startTimer);
       trip.startTimer=undefined;
       try{
-        const {controller,promise}=approach.take(next);
-        trip.controller=controller;
-        const ready=await promise;
+        // An anticipated site contains shadows baked for the previous sun.
+        // Prepare the new site and its light together, then commit both.
+        let ready;
+        if(light){
+          approach.cancel();
+          trip.controller=new AbortController();
+          ready=await view.travel(next,{signal:trip.controller.signal,...light});
+        }else{
+          const job=approach.take(next);
+          trip.controller=job.controller;
+          ready=await job.promise;
+        }
         if(pending!==trip){ready?.dispose();return;}
         trip.ready=ready;
         schedule();
@@ -1425,20 +1439,24 @@ function connect(){
     progress=Math.min(orbitalLimit,t);
     invalidate();
   }
-  function followHash(){
+  function followHash(usePreset=true){
     if(closed)return;
     if(location.hash==='#diagnostic'||(deviceOnly&&tourRoute(location.hash))){location.reload();return;}
     const next=destination();
-    if(pending&&!pending.aerial&&pending.next.lat===next.lat&&pending.next.lon===next.lon){
+    const preset=usePreset&&forestSun(location.hash,new URLSearchParams(location.search));
+    const light=preset&&(Math.abs(preset.solarHour-solarHour)>1e-8||preset.solarDay!==solarDay)?preset:undefined;
+    if(pending&&!pending.aerial&&pending.next.lat===next.lat&&pending.next.lon===next.lon&&
+      pending.light?.solarHour===light?.solarHour&&pending.light?.solarDay===light?.solarDay){
       planTransfer();
       return;
     }
     abortTransfer();
     leaveCloudFlight();
-    if(next.lat!==view.origin.lat||next.lon!==view.origin.lon)prepare(next);
+    if(next.lat!==view.origin.lat||next.lon!==view.origin.lon)prepare(next,false,light);
+    else if(light)prepare(view.origin,false,light);
     else applyRoute();
   }
-  addEventListener('hashchange',followHash);
+  addEventListener('hashchange',()=>followHash());
   followHash();
   $('#offshore').onclick=()=>{
     if(view.origin.home)jump({z:-61,pitch:.028},true,look.wetsuit);
@@ -1465,13 +1483,14 @@ function connect(){
   };
   weatherRate.onchange=()=>setWeatherRate(Number(weatherRate.value));
   $('#forest-site').onchange=({target})=>{
-    const [lat,lon]=target.value.split(',').map(Number);
+    const value=target.value;
     target.value='';
     target.blur();
+    if(forestViews.has(value))return visit(value,true);
+    const [lat,lon]=value.split(',').map(Number);
     // Keep the framing for comparisons. From orbit start above the
     // canopy, where individual crowns can already be distinguished.
-    if(progress>=1)choose({lat,lon},'sol');
-    else choose({lat,lon},'vol',progress>=.54?progress:.82);
+    visit(progress>=1?siteHash({lat,lon},'sol'):siteHash({lat,lon},'vol',progress>=.54?progress:.82),true);
   };
   $('#through-cloud').onclick=()=>{
     const site=selectedSite();
@@ -1490,10 +1509,13 @@ function connect(){
     return '#'+mode+'='+lat+','+lon+(position===undefined?'':','+position.toFixed(8));
   }
   function choose(site,mode='vol',position){
+    // Ordinary travel keeps the planetary clock, even across a forest site.
+    visit(siteHash(site,mode,position),false);
+  }
+  function visit(route,usePreset){
     releaseControls();
-    const route=siteHash(site,mode,position);
     if(location.hash!==route)history.pushState(null,'',route);
-    followHash();
+    followHash(usePreset);
   }
   function selectedSite(){
     if(pending)return pending.next;
@@ -2097,15 +2119,12 @@ async function initialise(){
   const measurement=deviceOnly&&tourRoute(location.hash);
   let probeRenderer;
   const origin=diagnostic?worldFrame():destination();
-  // Only direct links to named close-ups have a photographic preset.
-  // Never move the sun when panning or choosing another landing site.
-  const valley=valleyViews.get(measurement?.scene||location.hash);
+  const preset=forestSun(measurement?.scene||location.hash,skyParams);
   if(measurement?.epoch!=null){
     solarHour=measurement.hour;
     solarDay=measurement.day;
-  }else if(valley){
-    solarHour=option('heure',0,24,valley.hour);
-    solarDay=option('jour',1,365,80);
+  }else if(preset){
+    ({solarHour,solarDay}=preset);
   }else if(!origin.home&&!atlasRoute.test(location.hash)&&!skyParams.has('heure')){
     solarHour=dayHours(9.5-origin.lon/15);
     if(!skyParams.has('jour'))solarDay=80;

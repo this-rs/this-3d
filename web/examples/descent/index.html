@@ -604,12 +604,29 @@ main:has(>#hail-track:not([hidden])) >footer{visibility:hidden}
   <button id="through-cloud" title="Traverser les nuages au point visé">Traverser</button>
   <label class="perception">
    <span>Forêts</span>
-   <select id="forest-site" aria-label="Explorer les forêts" title="Changer de forêt à la même étape de la descente">
+   <select id="forest-site" aria-label="Explorer les forêts" title="Explorer les forêts, du contre-jour aux aiguilles">
     <option value="" selected disabled>Explorer</option>
-    <option value="4,122">Feuillus humides</option>
-    <option value="39,-84">Forêt mixte</option>
-    <option value="-63,-174">Pinède sèche</option>
-    <option value="-48,-140">Sapinière froide</option>
+    <optgroup label="Lumière et paysages">
+     <option value="#contrejour">Vallée à contre-jour</option>
+     <option value="#pins">Pins du soir</option>
+     <option value="#lisiere">Lisière</option>
+     <option value="#cimes">Cimes</option>
+     <option value="#foret">Sous-bois</option>
+    </optgroup>
+    <optgroup label="De près">
+     <option value="#feuilles">Feuilles au soleil</option>
+     <option value="#nervures">Nervures</option>
+     <option value="#aiguilles">Aiguilles de pin</option>
+     <option value="#epicea">Épicéa</option>
+     <option value="#ramure">Ramure</option>
+     <option value="#racines">Racines</option>
+    </optgroup>
+    <optgroup label="Régions · même altitude">
+     <option value="4,122">Feuillus humides</option>
+     <option value="39,-84">Forêt mixte</option>
+     <option value="-63,-174">Pinède sèche</option>
+     <option value="-48,-140">Sapinière froide</option>
+    </optgroup>
    </select>
    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
   </label>

@@ -141,6 +141,15 @@ for(const args of modes){
         assert.equal(await page.locator('.device-links a[target="_blank"]').getAttribute('href'),previewURL+'#monde');
       }
       await checkConnections(page,true);
+      if(!gpu){
+        const shared=location+'nadir-vol37-19c271aa.html';
+        await page.route(shared,route=>route.fulfill({body:preview,contentType:'text/html; charset=utf-8'}));
+        await page.goto(shared+'#mesure-ilot');
+        assert.equal(await page.title(),buildName+' · 19c271aa · this-3d');
+        const link=page.locator('.device-links a[download]');
+        await link.waitFor();
+        assert.equal(await link.getAttribute('href'),location+'nadir-gpu.zip?v=19c271aa');
+      }
       console.log('The hosted preview permits the platform check, the offline file blocks connections');
     }
     if(!gpu){

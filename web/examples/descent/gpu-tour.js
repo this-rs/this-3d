@@ -1,5 +1,6 @@
 import {createCrossing,crossingDuration} from './crossing.js';
 import {createGpuCadence} from './gpu-cadence.js';
+import {horizonEpoch,horizonMotion} from './horizon-motion.js';
 import {sceneStart} from './scene-start.js';
 
 const orbitSeconds=5;
@@ -13,6 +14,7 @@ for(const [id,title] of [
 ]){
   tours.set('#mesure-'+id,{scene:'#'+id,phases:[title],duration:10});
 }
+tours.set('#mesure-ilot',{scene:'#ilot',phases:['Îlot'],duration:10,hour:12,epoch:horizonEpoch,day:80});
 // Hold the cloud source fixed for a reproducible flux. Particles, lake
 // impacts and the walker still advance on the real surface clock.
 tours.set('#mesure-pluie',{scene:'#sentier',phases:['Pluie'],duration:10,hour:12,epoch:96360,day:80});
@@ -25,6 +27,12 @@ const number=new Intl.NumberFormat('fr-FR',{maximumFractionDigits:1});
 // One pass through the normal scene with its native buffers and real
 // walker, waves, weather and dive. Only the input and camera are scripted.
 export function gpuTour(view,route=standard){
+  if(route.scene==='#ilot')return t=>{
+    const {progress,look}=horizonMotion(t);
+    if(view.waiting(progress,progress,look))return;
+    view.draw(progress,look);
+    return 0;
+  };
   if(route.scene){
     const {x,z,yaw,pitch,third,heading,detail,wetsuit}=sceneStart(route.scene,view);
     return t=>{

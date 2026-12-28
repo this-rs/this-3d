@@ -122,9 +122,12 @@ attribute vec4 parent;
 attribute vec3 parentSlope;
 uniform float fineLevel, blend;
 varying float localGrid;
-varying vec3 vSlope;
-varying vec3 site;
-varying float h;
+// A steep coastal triangle may cover only one MSAA sample. At the
+// pixel centre its extrapolated height can already be underwater.
+// Evaluate the receiver and its lighting on the same covered sample.
+centroid varying vec3 vSlope;
+centroid varying vec3 site;
+centroid varying float h;
 #if !defined(MIRROR) && !defined(FOOT) && !defined(RIDGE) && !defined(LAKE) && !defined(LITTORAL)
 uniform float clearance;
 varying float cloudShade;
@@ -209,9 +212,9 @@ uniform float focusStrength;
 #endif
 uniform vec3 waterSpans;
 #endif
-varying vec3 vSlope;
-varying vec3 site;
-varying float h;
+centroid varying vec3 vSlope;
+centroid varying vec3 site;
+centroid varying float h;
 
 uniform sampler2D rockFace,facet;
 uniform highp sampler2DArray pathMask;

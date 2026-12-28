@@ -457,3 +457,49 @@ test('two first frames confirmed together count towards throughput but supply no
   deepEqual(meter.report(),[{frames:3,elapsedMS:64,fps:3000/64,p95MS:16,peakMS:48}]);
   meter.dispose();
 });
+
+test('islet tour repeats the flight and lateral sweep with a fixed sun and live waves',async()=>{
+  const {gpuTour,tourRoute}=await import('../examples/descent/gpu-tour.js');
+  const {sceneStart}=await import('../examples/descent/scene-start.js');
+  const {flightClearance,route}=await import('../examples/descent/site.js');
+  const tour=tourRoute('#mesure-ilot'),pose=sceneStart('#ilot');
+  deepEqual(tour,{scene:'#ilot',phases:['Îlot'],duration:10,hour:12,day:80,epoch:96480});
+  equal(tourRoute('#ilot'),undefined);
+  let planned,drawn;
+  const run=gpuTour({
+    waiting(progress,goal,look){
+      equal(progress,goal);
+      const pending=!planned;
+      planned={progress,look};
+      return pending;
+    },
+    draw(progress,look){
+      equal(progress,planned.progress);
+      equal(look,planned.look);
+      drawn=planned;
+    },
+  },tour);
+  equal(run(0),undefined);
+  equal(drawn,undefined);
+  const frames=[];
+  for(let i=0;i<=80;i++){
+    const t=i/8;
+    equal(run(t),0);
+    const {progress,look}=drawn;
+    const {time,elapsed,fallTime,weatherTime,...camera}=look;
+    deepEqual([time,elapsed,fallTime,weatherTime],[t,t,t,96480]);
+    deepEqual([camera.x,camera.thirdPerson,camera.heading,camera.observer],[pose.x,true,pose.yaw,'human']);
+    ok(Math.abs(route(progress).pitch+camera.pitch)<.2);
+    if(i>=40)deepEqual({progress,camera},frames[i-40]);
+    frames.push({progress,camera});
+  }
+  equal(frames[0].progress,1);
+  deepEqual([frames[0].camera.z,frames[0].camera.yaw,frames[0].camera.pitch],[pose.z,pose.yaw,pose.pitch]);
+  ok(flightClearance(frames[20].progress)>10);
+  equal(frames[10].camera.z,pose.z);
+  ok(frames[16].camera.z>pose.z&&frames[24].camera.z<pose.z);
+  ok(frames[10].camera.yaw>pose.yaw&&frames[30].camera.yaw<pose.yaw);
+  const last=drawn;
+  run(10.1);
+  deepEqual(drawn,last);
+});

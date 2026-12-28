@@ -254,6 +254,17 @@ Each sweep starts at camera detail 0.50, eases out to 0.15, closes in to
 0.85 and returns to 0.50. Weather stays fixed. Run the same GPU test with
 `node web/examples/descent/check-device.mjs --gpu --tour=plage`.
 
+Use `#mesure-ilot` to follow the low island off the western shore through
+two five-second ascents and returns. The camera moves sideways while the
+water keeps moving at a fixed solar and weather epoch. Run
+`node web/examples/descent/check-device.mjs --gpu --tour=ilot` for cadence,
+or `node web/examples/descent/check-horizon-motion.mjs` to inspect the
+projected shore in the framebuffer along the same route.
+
+The **Forêts** menu includes eleven views of [solver-grown trees](../../../docs/trees.md)
+and four regional landings. Named views supply daylight on arrival unless
+the URL specifies `heure` or `jour`. Free travel keeps the planetary clock.
+
 Run the following to exercise the two
 refusal paths or to benchmark a hardware-equipped machine.
 
