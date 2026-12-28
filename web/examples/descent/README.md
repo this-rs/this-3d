@@ -21,9 +21,22 @@ and fallen leaves using tree positions and crown widths. The regional
 surface shader blends planet-fixed projections to keep the direction of
 snow and rock detail stable when a single projection becomes edge-on.
 
+The close foliage material shares a 768 × 768 × 5 array across landings.
+The first planet worker bakes the layers once. Each texel stores two
+tangent normal coordinates, a tissue value and coverage. Hardware mip
+filtering averages the three attributes weighted by coverage. A twig
+carries several leaves or needle pairs on two folded triangles. Light
+transmission depends on tissue, orientation, age and canopy exposure.
+It affects colour alone. The blades have no independent collision
+geometry and the transmission model is an approximation.
+
 ### Visual review before delivery
 
-Capture the same thirteen cameras before and after each landscape change.
+Run `node web/examples/descent/check-foliage.mjs` to check the five shoot
+layers in WebGL 2. Turning the light must preserve the alpha mask. In
+transmitted light, compare wood, veins, mature blades and new growth.
+
+Capture the same seventeen cameras before and after each landscape change.
 Run the current capture script against both checkouts. Install the web
 dependencies and run `bash wasm/build.sh --planet` in each one first.
 
@@ -484,6 +497,10 @@ and east. The home site is `0,0`.
 | `#nuages` | Start at 277 km at quarter speed and descend vertically through the same column of air. Stop below the clouds. Drag the timeline to replay. |
 | `#neige` | Resume a short walk at 49° S, 20.5° W. Press T to inspect the tracks and F to change the snowfall rate. |
 | `#flore` | Inspect a wildflower patch near the trail. |
+| `#feuilles` | Look into a backlit broadleaf crown. Check gaps as the light moves. |
+| `#nervures` | Inspect the midrib, lateral veins and curved edges of the blades. |
+| `#aiguilles` | Inspect the long paired pine needles at 63° S, 174° W. |
+| `#epicea` | Compare short shoots and older growth at 48° S, 140° W. |
 | `#racines` | Inspect a trunk at 4° N, 122° E in first person. Walk backwards to follow its crown into the distance. |
 | `#oiseaux` | Look towards the ridge as a bird crosses the clearing. |
 | `#nuages=0.301` | Pause at a fraction of the same flight. Compare `0.301` and `0.339` over the same summits, then `0.461`, `0.485` and `0.500` through the layer. |

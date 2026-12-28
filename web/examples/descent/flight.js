@@ -26,6 +26,7 @@ import {createTreeline} from './treeline.js';
 import {snowTexels,groundLayers,mineralTexels,mineralLayers} from './material-array.js';
 import {loadScans} from './scans.js';
 import {chartSize,spans,terrainJob} from './geography.js';
+import {foliageAtlas} from './foliage.js';
 import {prepareSite} from './site-jobs.js';
 import {depositChart} from './sediment.js';
 import {atmosphere,weatherField,cloudDetail,cloudFloor,cloudCeiling} from './weather.js';
@@ -438,6 +439,7 @@ export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,on
   renderer.info.autoReset=false;
   const shared={renderer,context,stencil,recover,orbitalStart,...materials,cloudDensity,weather,library:{},refs:0,
     wardrobe:[],programs:new Map(),uploaded:new WeakMap()};
+  if(initial?.foliar)foliageAtlas(shared.library,initial.foliar);
   if(initial?.planetFaces)shared.planetMap=restorePlanetMap(initial.planetFaces);
   return assemble(canvas,origin,shared,initial,true);
 }
@@ -780,8 +782,8 @@ async function assemble(canvas,origin,shared,prepared,first=false){
     shader('ciel réfléchi',sky,localSky,mirror);
     before=nearVegetation;
     shader('sol',null,planet.foot);
-    textures({écorce:library.bark,aiguilles:library.sprays,granit:scans.slab,fractures:scans.fracture,
-      couronnes:library.atlas,feuilles:library.leaves,herbe:library.herbs,fougères:library.bracken});
+    textures({écorce:library.bark,feuillage:library.foliar,granit:scans.slab,fractures:scans.fracture,
+      couronnes:library.atlas,herbe:library.herbs,fougères:library.bracken});
     for(const child of grove.group.children)if(child.isMesh&&!child.children.length)shader('végétation',child);
     before=320;
     shader('lisière',treeline.mesh);

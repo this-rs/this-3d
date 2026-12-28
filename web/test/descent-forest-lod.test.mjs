@@ -21,12 +21,43 @@ test('live limbs bend at a shared wood and foliage socket within the original fa
       const joint=centre(i+2);
       ok(joint.distanceTo(centre(i+4))<1e-6);
       ok(joint.distanceTo(centre(i+8))<1e-6);
+      // The wooden spar ends on the shoot axis, beneath its free tip.
+      ok(centre(i+6).distanceTo(joint.clone().lerp(centre(i+10),.84))<1e-6);
       const inner=joint.clone().sub(centre(i)).normalize();
       const outer=centre(i+6).sub(joint).normalize();
       ok(inner.y<outer.y);
       joints++;
     }
     ok(joints>40);
+  }
+});
+
+test('shoots fold across their shared diagonal without inverting either face',t=>{
+  const forest=createForest(()=>-Infinity,sun,0,null,undefined,{atlas:{},silhouettes:{}});
+  t.after(()=>forest.dispose());
+  const {attributes,index}=forest.mesh.children[1].geometry;
+  const {position,broadleaf,pine,pattern}=attributes;
+  for(const p of [position,broadleaf,pine]){
+    const vertex=i=>new Vector3().fromBufferAttribute(p,i);
+    let shoots=0;
+    for(let k=0;k<index.count;k+=6){
+      const i=index.getX(k);
+      if(pattern.getZ(i)!==2)continue;
+      const a=vertex(i),b=vertex(index.getX(k+1)),c=vertex(index.getX(k+2)),d=vertex(index.getX(k+5));
+      equal(index.getX(k+3),i);
+      equal(index.getX(k+4),index.getX(k+2));
+      const base=a.clone().lerp(b,.5),tip=d.clone().lerp(c,.5);
+      const axis=tip.clone().sub(base),diagonal=c.clone().sub(a);
+      const lower=b.clone().sub(a).cross(diagonal),upper=diagonal.cross(d.clone().sub(a));
+      // Edge-on, a flat fan has parallel normals and its diagonal
+      // crosses the straight stalk. Require visible but bounded depth.
+      const fold=lower.angleTo(upper);
+      ok(fold>.4&&fold<1.46);
+      const bend=a.clone().lerp(c,.5).distanceTo(base.lerp(tip,.5))/axis.length();
+      ok(bend>.06&&bend<.34);
+      shoots++;
+    }
+    ok(shoots>=300);
   }
 });
 

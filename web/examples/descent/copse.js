@@ -1,3 +1,4 @@
+import {foliageAtlas,foliageGLSL} from './foliage.js';
 import * as THREE from 'three';
 import {terrainBatches} from '../../src/terrain-batches.js';
 
@@ -5,70 +6,20 @@ const tau=2*Math.PI;
 const sequence=seed=>()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
 const v=(x,y,z)=>new THREE.Vector3(x,y,z);
 
-// Two compound shoots, each storing its own coverage and premultiplied
-// brightness. The same leaf is drawn on both sides of the stem, but
-// varies in its angle to the light and its visible width.
-function shoots() {
-  const size=384,bytes=new Uint8ClampedArray(size*size*4),rand=sequence(96675);
-  for(const off of [0,2]) {
-    function leaf(x,y,angle,length,width,tone,twig=false) {
-      const c=Math.cos(angle),s=Math.sin(angle);
-      const x1=x+c*length,y1=y+s*length;
-      const i1=Math.min(size-2,Math.ceil(Math.max(x,x1)+width));
-      const j1=Math.min(size-2,Math.ceil(Math.max(y,y1)+width));
-      for(let j=Math.max(2,Math.floor(Math.min(y,y1)-width));j<j1;j++)
-        for(let i=Math.max(2,Math.floor(Math.min(x,x1)-width));i<i1;i++) {
-          const t=((i-x)*c+(j-y)*s)/length;
-          if(t<0||t>1)continue;
-          const d=((j-y)*c-(i-x)*s)/width;
-          // Short, ovate aspen leaves carry a longer petiole and a
-          // broad base. The other channel is a narrow riparian spray.
-          const r=twig?1-.69*t:off?(t<.14?.067:3.18*Math.sqrt(t-.14)*(1-t)):
-            4*t*(1-t)*(.66+.60*t);
-          const f=Math.min(1,.5+width*(r-Math.abs(d)));
-          if(f<=0)continue;
-          const k=(i+j*size)*4+off;
-          const l=tone*(twig?1:.73+.36*t+(d>0?.16:0)+.17*(Math.abs(d)<.055));
-          bytes[k]+=f*(255-bytes[k]);
-          bytes[k+1]+=f*(Math.min(255,l)-bytes[k+1]);
-        }
-    }
-    leaf(192,2,Math.PI*.5,333,2,52,true);
-    for(let i=0;i<17;i++) {
-      const t=(i+rand())/17,base=12+302*t;
-      const a=Math.PI*.5+(i%2?1:-1)*(.78+.46*rand());
-      const run=(60+105*rand())*(1-.59*t);
-      leaf(192,base,a,run,1.56,63,true);
-      const count=off?11:19;
-      for(let k=0;k<count;k++) {
-        const f=.07+.93*(k+rand())/count;
-        const x=192+f*Math.cos(a)*run,y=base+f*Math.sin(a)*run;
-        const turn=a+(k%2?1:-1)*(.39+.91*rand());
-        const l=12+23*rand();
-        leaf(x,y,turn,l,l*(off?.29+.16*rand():.09+.2*rand()),(105+114*rand())*(.75+.27*f));
-      }
-    }
-  }
-  const map=new THREE.DataTexture(new Uint8Array(bytes.buffer),size,size);
-  map.magFilter=THREE.LinearFilter;
-  map.minFilter=THREE.LinearMipmapLinearFilter;
-  map.generateMipmaps=true;
-  map.needsUpdate=true;
-  return map;
-}
-
 const vertexShader=/* glsl */`
   attribute vec3 tint;
   attribute vec2 open;
+  varying vec3 shootRay;
   uniform vec3 light;
   varying vec2 st;
   varying vec3 pigment;
-  varying float species;
+  varying float species,sunAccess;
   void main(){
     vec3 p=position;
-    float back=max(0.,dot(normalize(p-cameraPosition),light));
+    shootRay=p-cameraPosition;
+    sunAccess=open.x;
     float face=abs(dot(normal,light));
-    vec3 beam=vec3(.89,.79,.63)*(.32+.67*face)+vec3(.85,.68,.39)*pow(back,5.);
+    vec3 beam=vec3(.89,.79,.63)*(.39+.55*face);
     vec3 ambient=vec3(.27,.29,.381)+.105*normal.y;
     pigment=tint*(ambient+beam*open.x)*(.75+.42*uv.y);
     species=open.y;
@@ -76,17 +27,18 @@ const vertexShader=/* glsl */`
     gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
   }`;
 const fragmentShader=/* glsl */`
-  uniform sampler2D leaves;
+  uniform vec3 light;
+  ${foliageGLSL}
   uniform float growth;
   varying vec2 st;
   varying vec3 pigment;
-  varying float species;
+  varying float species,sunAccess;
   void main(){
-    vec4 leaf=texture2D(leaves,st,-.28);
-    vec2 sampleLeaf=mix(leaf.rg,leaf.ba,species);
-    float cover=growth*smoothstep(.04,.77,sampleLeaf.x);
+    vec4 leaf=texture(foliar,vec3(st,3.-2.*species));
+    float cover=growth*smoothstep(.05,.81,leaf.a);
+    vec3 c=leafLight(leaf,st,pigment,light,sunAccess,1.,cover);
     if(cover<.075)discard;
-    gl_FragColor=vec4(pigment*(.24+1.31*sampleLeaf.y/sampleLeaf.x),cover);
+    gl_FragColor=vec4(c,cover);
   }`;
 
 // Young aspens grow in clonal groups on the meadow edge. Their lower
@@ -130,6 +82,7 @@ export function plantCopse({mapSite,sites,lakeHeight,height,sun,shade,canopy,lim
       const index=positions.length/3,form=rand()<broad?1:0,gain=.79+.45*rand();
       for(const j of [0,1])for(const i of [0,1]) {
         const pt=p.clone().addScaledVector(axis,j).addScaledVector(across,i-.5);
+        pt.addScaledVector(normal,(i-.5)*(j-.5)*.51*w);
         positions.push(...pt.toArray());
         anchors.push(...anchor);
         normals.push(...normal.toArray());
@@ -228,10 +181,9 @@ export function createCopse({index,cells,sphere,...attributes},group,growth,sun,
   }
   meshData.setIndex(new THREE.BufferAttribute(index,1));
   if(sphere)meshData.boundingSphere=new THREE.Sphere().copy(sphere);
-  const atlas=library?.leaves??shoots();
-  if(library)library.leaves=atlas;
+  const atlas=foliageAtlas(library);
   const shader=new THREE.ShaderMaterial({vertexShader,fragmentShader,alphaToCoverage:true,
-    side:THREE.DoubleSide,uniforms:{growth,leaves:{value:atlas},light:{value:sun}}});
+    side:THREE.DoubleSide,uniforms:{growth,foliar:{value:atlas},light:{value:sun}}});
   const mesh=new THREE.Mesh(meshData,shader);
   mesh.frustumCulled=false;
   group.add(mesh);

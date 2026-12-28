@@ -49,6 +49,8 @@ function setSnow(mode){
 const orbitalLimit=.11;
 function destination(){
   if(location.hash==='#neige')return worldFrame(-49,-20.5);
+  if(location.hash==='#aiguilles')return worldFrame(-63,-174);
+  if(location.hash==='#epicea')return worldFrame(-48,-140);
   if(location.hash==='#racines')return worldFrame(4,122);
   const match=atlasRoute.exec(location.hash);
   if(match){
@@ -92,7 +94,7 @@ const flightAim={yaw:0,pitch:0},walkAim={yaw:0,pitch:0};
 const firstSteps=new Set(),keys=new Set(),pad={forward:0,right:0,run:false};
 const samples=[],intervals=[],result=$('#result');
 let lastStep,cadence,phase,driverName;
-const buildName='Nadir · Vol 17';
+const buildName='Nadir · Vol 18';
 let backendRetried=false;
 function finishWalk(){
   if(lastStep===undefined)return;

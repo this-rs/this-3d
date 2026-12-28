@@ -1,3 +1,4 @@
+import {foliageAtlas,foliageGLSL,crownCoverage} from './foliage.js';
 import * as THREE from 'three';
 import {createFoliageLight} from '../../src/foliage-light.js';
 import {noise,radius,elevation} from './site.js';
@@ -98,79 +99,8 @@ function bark(pixels,size){
 // Keep coverage in separate channels so the mip chain never mixes a
 // spray with its neighbour. R/G/B hold pine, broadleaf, fir. A is bark.
 function needles() {
-  const rand=sequence(7262),size=512,pixels=new Uint8Array(size*size*4);
-  function stroke(channel,x,y,dx,dy,width,light) {
-    const n=Math.ceil(Math.hypot(dx,dy));
-    for(let i=0;i<n;i++) {
-      const col=Math.floor(x+i*dx/n),row=Math.floor(y+i*dy/n);
-      for(let j=row-width;j<=row+width;j++)for(let k=col-width;k<=col+width;k++) {
-        if(j<0||j>=size||k<0||k>=size)continue;
-        const index=(j*size+k)*4+channel;
-        pixels[index]=Math.max(pixels[index],light);
-      }
-    }
-  }
-  // Long paired needle bundles are gathered towards the growing ends
-  // of a pine twig. Broad leaves occupy separate petioles and retain
-  // the crease either side of the main vein, even under filtering.
-  function blade(x,y,angle,length,width,tone){
-    const c=Math.cos(angle),s=Math.sin(angle);
-    for(let i=0;i<length;i++){
-      const t=i/length,r=width*Math.sqrt(4*t*(1-t))*(1.16-.38*t);
-      for(let j=-r;j<=r;j++){
-        const a=Math.round(x+c*i-s*j),b=Math.round(y+s*i+c*j);
-        if(a<1||a>=size-1||b<1||b>=size-1)continue;
-        const k=4*(a+b*size)+1;
-        pixels[k]=Math.max(pixels[k],tone*(Math.abs(j)<.7?1.12:j>0?1:.76));
-      }
-    }
-  }
-  for(const broad of [false,true]){
-    const ch=+broad;
-    stroke(ch,256,2,0,490,2,100);
-    for(let i=0;i<16;i++){
-      const t=(i+rand()*.63)/16,y=29+451*t,side=i%2?1:-1;
-      const spread=broad?Math.sqrt(4*(.15+.81*t)*(.85-.81*t)):1-.73*t;
-      const dx=side*(130+75*rand())*spread,dy=(.93-.54*t)*(70+64*rand());
-      stroke(ch,256,y,dx,dy,1,100);
-      for(let j=0;j<12;j++){
-        const u=(j+.37)/12,x=256+u*dx,z=y+u*dy;
-        const angle=Math.atan2(dy,dx)+(j%2?1:-1)*(.46+.74*rand());
-        const length=(26+rand()*43)*(1-.37*t);
-        if(broad)blade(x,z,angle,1.08*length,length*(.2+.16*rand()),114+108*rand());
-        else{
-          const stem=length*.51;
-          stroke(ch,x,z,stem*Math.cos(angle),stem*Math.sin(angle),0,99);
-          for(let k=0;k<16;k++){
-            const l=length*(.23+.46*rand()),a=angle+(rand()-.5)*2.12;
-            const d=stem*(.45+.55*rand());
-            stroke(ch,x+d*Math.cos(angle),z+d*Math.sin(angle),l*Math.cos(a),l*Math.sin(a),0,101+121*rand());
-          }
-        }
-      }
-    }
-  }
-  // Leave air between individual needles and entire shoots. The central
-  // stalk joins the next spray even in the sparse lower whorls.
-  stroke(2,256,2,0,490,2,131);
-  for(let i=0;i<18;i++) {
-    const t=(i+rand()*.57)/18,sign=i%2?1:-1,origin=38+441*t;
-    const dx=sign*197*(1-t)**.60*(.64+.39*rand()),dy=(1-t)*(72+79*rand());
-    stroke(2,256,origin,dx,dy,1,145);
-    for(let j=0;j<12;j++) {
-      const along=(j+rand()*.35)/12,x=256+dx*along,y=origin+dy*along;
-      const angle=Math.atan2(dy,dx)+(j%2?1:-1)*(.46+.62*rand());
-      const len=(20+41*rand())*(1-t*.55);
-      const bright=81+132*rand();
-      stroke(2,x,y,len*Math.cos(angle),len*Math.sin(angle),0,bright);
-      for(let s=0;s<19;s++) {
-        const a=angle+(rand()-.5)*2.91;
-        const tip=4+13*rand();
-        stroke(2,x+len*Math.cos(angle)*s/19,y+len*Math.sin(angle)*s/19,
-          tip*Math.cos(a),tip*Math.sin(a),s<7?1:0,bright+41*rand());
-      }
-    }
-  }
+  const size=512,pixels=new Uint8Array(size*size*4);
+  crownCoverage(pixels,size);
   bark(pixels,size);
   const atlas=map(pixels,size,THREE.RGBAFormat);
   atlas.wrapS=atlas.wrapT=THREE.RepeatWrapping;
@@ -220,14 +150,21 @@ export function crownAtlas(sprays=needles()) {
   const smooth=THREE.MathUtils.smoothstep;
   function mask(family){
     const channel=2-family,values=new Uint8Array(side*side);
+    const density=new Float32Array(side*side);
     for(let j=0;j<side;j++)for(let i=0;i<side;i++){
-      const u=(i+.5)/side,v=(j+.5)/side;
       let sum=0;
       for(let y=j*step;y<(j+1)*step;y++)for(let x=i*step;x<(i+1)*step;x++)
         sum+=source[4*(y*sprays.image.width+x)+channel];
-      const n=sum/(255*step*step);
+      density[j*side+i]=sum/(255*step*step);
+    }
+    // A broadleaf blade can fall between adjacent crown samples.
+    // Prefilter at the projection footprint, before the coverage curve.
+    for(let j=1;j<side-1;j++)for(let i=1;i<side-1;i++){
+      const u=(i+.5)/side,v=(j+.5)/side,k=j*side+i;
+      const n=family===1?.4*density[k]+.15*(density[k-1]+density[k+1]
+        +density[k-side]+density[k+side]):density[k];
       const cover=family===1
-        ? smooth(n,.12,.45)*(1-smooth(((u-.5)*2.1)**2+((v-.5)*1.95)**2,.72,1.09))
+        ? smooth(n,.035,.275)*(1-smooth(((u-.5)*2.1)**2+((v-.5)*2.1)**2,.7,1.01))
         : smooth(n,.066,.52)*(1-smooth(Math.abs(u-.5)/(.54-.34*v),.72,1.08))*(1-smooth(v,.83,1));
       values[j*side+i]=255*cover;
     }
@@ -235,7 +172,7 @@ export function crownAtlas(sprays=needles()) {
   }
   // Rasterise the actual two triangles. Their enclosing ellipse loses
   // the angles of the tips and fills the slots between adjacent limbs.
-  function triangle(offset,mask,light,x,y,x1,y1,x2,y2,upper){
+  function triangle(offset,mask,light,x,y,x1,y1,x2,y2,upper,mirror){
     const ax=x1-x,ay=y1-y,bx=x2-x,by=y2-y,det=ax*by-ay*bx;
     if(Math.abs(det)<.01)return;
     const left=Math.max(1,Math.floor(Math.min(x,x1,x2))),right=Math.min(width-2,Math.floor(Math.max(x,x1,x2)));
@@ -249,7 +186,7 @@ export function crownAtlas(sprays=needles()) {
         if(a<0||b<0||a+b>1)continue;
         // (0,0) → (1,0) → (1,1) and (0,0) → (1,1) → (0,1).
         const s=upper?a:a+b,t=upper?a+b:b;
-        const cover=mask[Math.min(side-1,s*side|0)+side*Math.min(side-1,t*side|0)];
+        const cover=mask[Math.min(side-1,(mirror?1-s:s)*side|0)+side*Math.min(side-1,t*side|0)];
         pixels[k]=Math.max(pixels[k],Math.min(255,cover*light*(.74+.53*t)));
       }
     }
@@ -273,7 +210,7 @@ export function crownAtlas(sprays=needles()) {
       for(let x=127;x<=129;x++)stroke(offset,x,3,0,profiles[form][0],102);
       stroke(offset,128,3,0,height-(family===1?38:9),86);
     }
-    buildTemplate(true,family,(x,y,z,dx,rise,dz,span,kind,light,sx,sy,sz)=>{
+    buildTemplate(true,family,(x,y,z,dx,rise,dz,span,kind,light,sx,sy,sz,tx,ty,tz)=>{
       for(let view=0;view<2;view++){
         const a=128+(view?z:x)*across,h=(view?dz:dx)*across,r=(view?sz:sx)*across;
         for(let form=start;form<start+habits;form++){
@@ -285,10 +222,11 @@ export function crownAtlas(sprays=needles()) {
           // Projected half-width perpendicular to the stalk. End-on
           // leaf fans contribute very little to the filtered silhouette.
           const breadth=Math.abs(h*q-r*k)/Math.max(.0001,Math.hypot(h,k));
-          const gain=light*(family===1?.66*smooth(breadth,0,.60*span*across):family===2?.51:.58);
-          const l=a+h-.78*r,m=b+k-.78*q,c=a+h+.78*r,d=b+k+.78*q;
-          triangle(offset,coverage,gain,a-r,b-q,a+r,b+q,c,d,false);
-          triangle(offset,coverage,gain,a-r,b-q,c,d,l,m,true);
+          const gain=light*(family===1?.66*smooth(breadth,0,.60*span*across):family===2?.59:.58);
+          const tip=(view?tz:tx)*across,up=ty*scale;
+          const l=a+h-tip,m=b+k-up,c=a+h+tip,d=b+k+up;
+          triangle(offset,coverage,gain,a-r,b-q,a+r,b+q,c,d,false,light<.95);
+          triangle(offset,coverage,gain,a-r,b-q,c,d,l,m,true,light<.95);
         }
       }
     });
@@ -371,20 +309,30 @@ function buildTemplate(near,family=0,project) {
         }
       }
     }
-    const growth=sequence(37152);
+    const growth=sequence(37152),curl=sequence(91453);
     function spray(x,y,z,angle,run,rise,width,roll,kind=2,tip=.14) {
       const k=position.length/3,dx=Math.cos(angle),dz=Math.sin(angle);
       const light=kind===2?.71+.47*exposure():1;
+      // Roll both edges around the shoot itself, including its pitch.
+      // Opposite turns bend the shared diagonal away from the straight
+      // chord while keeping the centre of each end on its socket.
+      // Leave wood in the same frame on both sides of the elbow.
+      const pitch=kind===2?Math.atan2(rise,run):0;
+      const twist=kind===2?(family===2?.33:.26)+.23*curl():0;
+      const cross=width*Math.cos(roll+twist),up=width*Math.sin(roll+twist);
+      const span=width*(kind===4?tip:.78);
+      const outer=span*Math.cos(roll-twist),lift=span*Math.sin(roll-twist);
+      const s=Math.sin(pitch),c=Math.cos(pitch);
+      const sx=-cross*dz-up*s*dx,sy=up*c,sz=cross*dx-up*s*dz;
+      const tx=-outer*dz-lift*s*dx,ty=lift*c,tz=outer*dx-lift*s*dz;
       if(project){
-        const cross=width*Math.cos(roll);
-        project(x,y,z,dx*run,rise,dz*run,width,kind,light,-cross*dz,width*Math.sin(roll),cross*dx);
+        project(x,y,z,dx*run,rise,dz*run,width,kind,light,sx,sy,sz,tx,ty,tz);
         return;
       }
-      for(const v of [0,1])for(const u of [-1,1]) {
-        const half=u*width*(1-(kind===4 ? 1-tip : .22)*v),cross=half*Math.cos(roll);
-        point(x+run*dx*v-cross*dz,y+rise*v+half*Math.sin(roll),
-          z+run*dz*v+cross*dx,.5+.5*u,v,kind,light);
-      }
+      point(x-sx,y-sy,z-sz,0,0,kind,light);
+      point(x+sx,y+sy,z+sz,1,0,kind,light);
+      point(x+run*dx-tx,y+rise-ty,z+run*dz-tz,0,1,kind,light);
+      point(x+run*dx+tx,y+rise+ty,z+run*dz+tz,1,1,kind,light);
       quad(k,k+1,k+3,k+2);
     }
     for(let i=0;i<16;i++) {
@@ -475,6 +423,8 @@ const vertexShader=`
   #else
     attribute vec3 broadleaf,pine;
     attribute vec2 bedSlope;
+    varying vec3 shootRay;
+    varying float sunAccess;
     const float crownScale[${profiles.length}]=float[${profiles.length}](${crownScales.map(v=>(v*1.16/512).toFixed(7)).join(',')});
   #endif
   varying vec3 uvKind;
@@ -501,7 +451,10 @@ const vertexShader=`
       uvKind.z+=2.*form;
     #else
       branch=family==1.?broadleaf:family==2.?pine:position;
-      if(pattern.z==2.)uvKind.z=2.-family;
+      if(pattern.z==2.){
+        uvKind.z=2.-family;
+        if(pattern.w<.95)uvKind.x=1.-uvKind.x;
+      }
       if(pattern.z!=3.)branch.y=1.-(1.-branch.y)*crownScale[int(form)];
       else if(family==1.&&branch.y>.99)branch.y=.935;
     #endif
@@ -568,8 +521,11 @@ const vertexShader=`
     float lit=clamp(.2+.42*y+.61*diffuse,0.,1.);
     vec3 ray=p-cameraPosition;
     float dist=length(ray);
-    float back=max(0.,dot(ray,light)/max(.001,dist));
     veil=1.-exp(-.00048*dist);
+    #ifndef STAND
+      shootRay=ray;
+      sunAccess=.20+.80*open;
+    #endif
     float tips=step(1.5,pattern.z)*pattern.y*(1.-trunk);
     vec3 shade=family==1.?vec3(.063,.094,.055):family==2.?vec3(.061,.098,.069):vec3(.041,.074,.063);
     vec3 leaves=family==1.?vec3(.242,.305,.149):family==2.?vec3(.224,.286,.152):vec3(.188,.246,.152);
@@ -579,8 +535,11 @@ const vertexShader=`
     // Outer shoots receive more light than the inner whorls. Varying
     // exposure per spray breaks up the crossed impostor planes.
     float exposed=mix(.52,1.,smoothstep(.012,.14,reach)+.17*y);
-    float through=open*back*back*(distant?.21:tips);
-    green+=vec3(.18,.169,.065)*through;
+    #ifdef STAND
+      // Only the distant projection integrates transmission over the crown.
+      float back=max(0.,dot(ray,light)/max(.001,dist));
+      green+=vec3(.18,.169,.065)*(.21*open*back*back);
+    #endif
     green*=pattern.w*(distant?exposed:mix(.51,1.08,exposed));
     vec3 wood=mix(vec3(.177,.159,.144),vec3(.46,.371,.282),max(.0,diffuse)*open);
     wood*=pattern.w*mix(.46,1.,smoothstep(-.011,.023,y));
@@ -594,39 +553,39 @@ const fragmentShader=`
     varying vec3 habit;
   #else
     uniform sampler2D atlas;
+    uniform vec3 light;
+    varying float sunAccess;
+    ${foliageGLSL}
   #endif
   varying vec3 uvKind;
   varying vec4 colour;
   varying float veil;
   void main(){
     #ifndef STAND
-    vec4 texel=texture2D(atlas,uvKind.xy);
+    vec2 st=uvKind.xy;
+    vec2 dx=dFdx(st),dy=dFdy(st);
     bool bark=uvKind.z>2.5;
-    float n=bark?texel.a:uvKind.z<.5?texel.r:uvKind.z<1.5?texel.g:texel.b;
-    float cover=bark ? 1. : smoothstep(.066,.52,n);
-    vec3 rgb=colour.rgb*(bark ? .28+1.28*n : .69+.70*n);
-    if(bark && uvKind.z<4.){
-      // Read the broad variation of the same relief at a fixed scale
-      // so lichen patches do not grow as the camera moves away.
-      float patchiness=textureLod(atlas,uvKind.xy+vec2(.31,.18),4.).a;
-      float moss=smoothstep(.51,.89,uvKind.z-3.+4.35*(patchiness-.475)+.29*(.46-n));
-      vec3 scale=mix(vec3(1.05,1.06,1.05),vec3(.89,1.23,.46),moss);
-      rgb=colour.rgb*scale*(.1+2.03*n);
-    }else if(uvKind.z>.5&&uvKind.z<1.5){
-      // Round off each clump without imposing the triangular needle
-      // envelope on the outer leaves. Low mip coverage is not shade.
-      vec2 q=(uvKind.xy-.5)*vec2(1.95,1.9);
-      cover=smoothstep(.11,.49,n)*(1.-smoothstep(.72,1.09,dot(q,q)));
-      rgb=colour.rgb*(.71+.61*smoothstep(.28,.78,n));
-    }else if(!bark) {
-      // Paired pine needles have a smaller filtered fill fraction
-      // than fir sprays. Preserve their tips through minification.
-      if(uvKind.z<.5)cover=smoothstep(.042,.41,n);
-      // Grazing cards can select the almost uniform tail of the mipmap.
-      // Preserve air between the branch ends even at those orientations.
-      float edge=abs(uvKind.x-.5)/max(.01,.54-.34*uvKind.y);
-      cover*=(1.-smoothstep(.72,1.08,edge))*(1.-smoothstep(.83,1.,uvKind.y));
-      rgb=colour.rgb*(.82+.39*smoothstep(.26,.8,n));
+    float cover=1.;
+    vec3 rgb;
+    if(bark){
+      float n=textureGrad(atlas,st,dx,dy).a;
+      rgb=colour.rgb*(.28+1.28*n);
+      if(uvKind.z<4.){
+        // Read the broad variation of the same relief at a fixed scale
+        // so lichen patches do not grow as the camera moves away.
+        float patchiness=textureLod(atlas,uvKind.xy+vec2(.31,.18),4.).a;
+        float moss=smoothstep(.51,.89,uvKind.z-3.+4.35*(patchiness-.475)+.29*(.46-n));
+        vec3 scale=mix(vec3(1.05,1.06,1.05),vec3(.89,1.23,.46),moss);
+        rgb=colour.rgb*scale*(.1+2.03*n);
+      }
+    }else{
+      float family=2.-uvKind.z;
+      vec4 leaf=textureGrad(foliar,vec3(st,family),dx,dy);
+      float broad=family==1.?1.:0.;
+      float farMask=smoothstep(.0003,.007,max(dot(dx,dx),dot(dy,dy)));
+      float cutoff=family==2.?.47:broad>.5?.7:.78;
+      cover=smoothstep(mix(.033,.098,farMask),mix(.85,cutoff,farMask),leaf.a);
+      rgb=leafLight(leaf,st,colour.rgb,light,sunAccess,broad,cover*colour.w);
     }
     #else
       float y=uvKind.y*1.16-.16;
@@ -951,7 +910,8 @@ export function createForest(height,sun,seed=0,origin,baked,library) {
     obstacles[i]={x:discs[i*3],z:discs[i*3+1],radius:discs[i*3+2]};
   const bounds=new THREE.Box3(),bound=new THREE.Sphere();
   const shadow=map(shade,1024),atlas=library?.atlas??needles();
-  const material=new THREE.ShaderMaterial({uniforms:{atlas:{value:atlas},light:{value:sun}},
+  const foliar=foliageAtlas(library);
+  const material=new THREE.ShaderMaterial({uniforms:{atlas:{value:atlas},light:{value:sun},foliar:{value:foliar}},
     side:THREE.DoubleSide,alphaToCoverage:true,vertexShader,fragmentShader});
   const silhouettes=library?.silhouettes??crownAtlas(atlas);
   if(library)Object.assign(library,{atlas,silhouettes});
@@ -1025,7 +985,7 @@ export function createForest(height,sun,seed=0,origin,baked,library) {
     near.mesh.geometry.dispose();
     material.dispose();
     stand.dispose();
-    if(!library){silhouettes.dispose();atlas.dispose();}
+    if(!library){silhouettes.dispose();atlas.dispose();foliar.dispose();}
     shadow.dispose();
   }};
 }

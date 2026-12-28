@@ -1,3 +1,4 @@
+import {foliageAtlas,foliageGLSL} from './foliage.js';
 import {bakeTerrainBatches,terrainBatches,terrainRanges} from '../../src/terrain-batches.js';
 import * as THREE from 'three';
 import {noise} from '../../presentation/sea-noise.js';
@@ -52,69 +53,6 @@ function groundShade(height, sun, baked, crowns=[]) {
     return i>=0&&i<size&&j>=0&&j<rows ? .2+.8*pixels[j*size+i]/255 : 1;
   }
   return {stamp, project, light, crowns, texture: map(pixels, size)};
-}
-
-// Two sprays share a single lookup. Coverage and premultiplied green
-// intensity have independent mip chains so that a bright needle stays
-// bright even when its footprint is much smaller than one pixel.
-function sprig() {
-  let seed=55913;
-  const rand=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
-  const size=512, pixels=new Uint8Array(4*size*size);
-  for(const off of [0,2]) {
-    function stroke(x,y,dx,dy,w,light) {
-      const steps=Math.ceil(Math.hypot(dx,dy));
-      for(let i=0;i<=steps;i++) {
-        const t=i/steps,u=Math.round(x+t*dx),v=Math.round(y+t*dy);
-        for(let j=v-w;j<=v+w;j++)for(let k=u-w;k<=u+w;k++){
-          if(k<1||j<0||k>=size-1||j>=size-1)continue;
-          const p=4*(k+j*size)+off;
-          pixels[p]=255;
-          pixels[p+1]=Math.max(pixels[p+1],light*255);
-        }
-      }
-    }
-    function shoot(x,y,dx,dy,shade) {
-      stroke(x,y,dx,dy,1,.39);
-      const n=Math.ceil(Math.hypot(dx,dy)*.94),a=Math.atan2(dy,dx);
-      for(let k=0;k<n;k++){
-        const s=(k+rand())/n;
-        const angle=a+(k%2?1:-1)*(.11+1.18*rand())*(1-.49*s);
-        const length=(4+17*rand())*(1-.42*s);
-        stroke(x+s*dx,y+s*dy,Math.cos(angle)*length,Math.sin(angle)*length,0,
-          Math.min(.99,shade*(.34+.54*s+.56*rand())));
-      }
-    }
-    stroke(256,0,0,468,2,.34);
-    const count=off===0?15:13;
-    for(let i=0;i<count;i++){
-      const s=(i+rand()*.83)/count,sign=i%2?1:-1;
-      const x=256,y=27+s*399;
-      const dx=sign*(83+112*rand())*(1-.69*s);
-      const dy=(42+rand()*103)*(1-.52*s);
-      const brightness=.29+.40*rand()+s*.18;
-      shoot(x,y,dx,dy,brightness);
-      const angle=Math.atan2(dy,dx);
-      for(let j=0;j<8;j++){
-        const f=(j+rand())/8;
-        const a=angle+(j%2?1:-1)*(.31+rand()*.81);
-        const length=(26+rand()*71)*(1-.4*s)*(1-.49*f);
-        shoot(x+dx*f,y+dy*f,length*Math.cos(a),length*Math.sin(a),brightness*(.69+.66*rand()));
-      }
-    }
-    shoot(256,365,0,123,.76);
-    for(let i=0;i<35;i++) {
-      const t=rand();
-      shoot(256,25+t*380,(rand()-.5)*129*(1-.52*t),19+71*rand(),.43+.22*rand());
-    }
-  }
-  const t=new THREE.DataTexture(pixels,size,size);
-  t.anisotropy=4;
-  t.generateMipmaps=true;
-  t.minFilter=THREE.LinearMipmapLinearFilter;
-  t.magFilter=THREE.LinearFilter;
-  t.needsUpdate=true;
-  return t;
 }
 
 // Granite and bark occupy separate channel pairs of one periodic texture.
@@ -173,6 +111,8 @@ const vertexShader = `
   uniform vec3 sunlight;
   #ifdef SPRUCE
     attribute vec3 start, along, across;
+    varying vec3 shootRay;
+    varying float sunAccess;
     varying float variant,visibility;
   #elif defined(BARK)
     varying float aspect;
@@ -195,7 +135,11 @@ const vertexShader = `
         axis=along*.83+width*.28;
         axis.y-=length(along)*.13;
       }
-      p=start+axis*uv.y+width*(uv.x-.5);
+      // Torsion across a shoot keeps its centreline on the woody axis.
+      vec3 twist=cross(normalize(axis),width);
+      p=start+axis*uv.y+(width+twist*((uv.y-.5)*.51))*(uv.x-.5);
+      shootRay=p-cameraPosition;
+      sunAccess=clamp(.17+2.27*(tint.g-.112),.17,1.);
       // A subpixel sliver has a very elongated footprint. Keep its mip
       // average from hardening into a solid green streak along the stem.
       float facing=abs(dot(normalize(cross(axis,width)),normalize(cameraPosition-start)));
@@ -205,11 +149,9 @@ const vertexShader = `
       // full texture coverage, leaving derivatives of survivors intact.
       if(visibility<.0599){gl_Position=vec4(0.,0.,2.,1.);return;}
       variant=abs(step(0.,across.y)-position.x);
-      // Backlit needles transmit warmer light toward the viewer. Keep the
-      // lower hanging fan cooler where the upper one intercepts the sun.
-      float back=max(0.,dot(sunlight,normalize(start-cameraPosition)));
+      // The upper fan intercepts light before it reaches the lower one.
+      sunAccess*=1.-.148*position.x;
       rgb*=(.69+.66*uv.y)*(1.-.148*position.x);
-      rgb*=1.+vec3(.39,.27,.11)*back*back*uv.y;
     #elif defined(BARK)
       aspect=dot(tangentAxis,sunlight);
     #else
@@ -224,12 +166,16 @@ const vertexShader = `
 const fragmentShader = `
   varying vec2 coord;
   varying vec3 rgb;
-  uniform sampler2D grain;
+  #ifndef SPRUCE
+    uniform sampler2D grain;
+  #endif
   uniform float growth;
   #ifdef BARK
     varying float aspect;
   #elif defined(SPRUCE)
-    varying float variant,visibility;
+    varying float variant,visibility,sunAccess;
+    uniform vec3 sunlight;
+    ${foliageGLSL}
   #else
     varying vec3 weight,stone;
     varying vec3 face;
@@ -240,11 +186,9 @@ const fragmentShader = `
   void main() {
     vec3 c = rgb;
     #ifdef SPRUCE
-      vec4 texel=texture2D(grain,coord,-.32);
-      vec2 spray=mix(texel.rg,texel.ba,variant);
-      float opacity=growth*visibility*smoothstep(.043,.69,spray.x);
-      if(opacity<.06)discard;
-      c*=.39+1.14*spray.y/spray.x;
+      vec4 shoot=texture(foliar,vec3(coord,4.*variant));
+      float opacity=growth*visibility*smoothstep(.052,.79,shoot.a);
+      c=leafLight(shoot,coord,c,sunlight,sunAccess,0.,opacity);
       gl_FragColor=vec4(c,opacity);
     #elif defined(BARK)
       vec2 relief=texture2D(grain,coord).ba;
@@ -761,14 +705,14 @@ export function createGrove(height, sun, seconds, forestShadow, scans={}, siteSe
   const group = new THREE.Group();
   const shade=groundShade(height,sun,pixels,crowns);
   const bark=library?.bark??surfaces();
-  const needles=library?.sprays??sprig();
-  if(library)Object.assign(library,{bark,sprays:needles});
+  const needles=foliageAtlas(library);
+  if(library)library.bark=bark;
 
   const growth = {value: 1};
   function batch(geometry, defines, texture) {
     const material = new THREE.ShaderMaterial({
       vertexShader, fragmentShader, defines, side: THREE.DoubleSide, alphaToCoverage:true,
-      uniforms: {growth, grain: {value: texture}, sunlight:{value:sun},
+      uniforms: {growth, [defines.SPRUCE?'foliar':'grain']: {value: texture}, sunlight:{value:sun},
         polarCap:{value:origin?.basis?flatSnow(origin,2):0},
         slab:{value:scans.slab},fracture:{value:scans.fracture}},
     });

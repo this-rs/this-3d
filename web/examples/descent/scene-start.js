@@ -4,6 +4,10 @@ const defaults={x:0,z:0,yaw:0,pitch:0,heading:undefined,detail:false,third:false
 export const atlasRoute=/^#(monde|vol|sol|traversee-nuage)=(-?[0-9.]+),(-?[0-9.]+)(?:,(0\.\d+))?$/;
 const contactYaw=Math.PI-.48;
 const scenes={
+  '#feuilles':{yaw:.03,pitch:.673,x:24.052,z:-25.533},
+  '#nervures':{yaw:1.792,pitch:.402,x:-11.628,z:80.948},
+  '#aiguilles':{yaw:-.677,pitch:.669,x:20.596,z:-40.108},
+  '#epicea':{yaw:-.422,pitch:.554,x:-30.178,z:-31.604},
   '#sentier':{},
   '#amont':{yaw:2.91,pitch:.18,z:3.5},
   '#cimes':{yaw:2.87,pitch:.56},
