@@ -6,6 +6,7 @@ use crate::fabric::{self, Dye, Weave, Worn};
 use crate::frame::{Follows, joint};
 use crate::genes::{Dice, Genes, lisse};
 use crate::limbs;
+use crate::muscles::Bones;
 use crate::person::Mesh;
 use crate::rays::{Tree, each, flesh, sky};
 use crate::shoe::{self, Shoes};
@@ -14,7 +15,7 @@ use glam::{Vec2, Vec3};
 use std::collections::HashMap;
 
 /// The tops, the trousers and the shoes there are, by name.
-pub const TOPS: [(&str, Top, Weave); 4] = [
+pub const TOPS: [(&str, Top, Weave); 5] = [
     (
         "t-shirt",
         Top {
@@ -54,6 +55,17 @@ pub const TOPS: [(&str, Top, Weave); 4] = [
             wide: 0.075,
         },
         Weave::Wool,
+    ),
+    // (Last: whoever draws among the others never finds it.)
+    (
+        "none",
+        Top {
+            ease: 0.0,
+            below: 0.0,
+            sleeve: 0.0,
+            wide: 0.0,
+        },
+        Weave::Jersey,
     ),
 ];
 pub const BOTTOMS: [(&str, Trousers, Weave); 4] = [
@@ -213,6 +225,45 @@ fn triangles(p: &[Vec3], t: &[[u32; 3]]) -> Vec<[Vec3; 3]> {
     t.iter().map(|t| t.map(|i| p[i as usize])).collect()
 }
 
+/// Cuts each side whose two ends are `near` in two, on the curve that its normals tell; a side is cut the same way for the two triangles that share it, and nothing opens.
+fn finer(m: &mut Mesh, follows: &mut Vec<Follows>, near: impl Fn(Vec3) -> bool) {
+    let cut: Vec<bool> = m.places.iter().map(|q| near(*q)).collect();
+    let mut halves: HashMap<(u32, u32), u32> = HashMap::new();
+    let mut out = Vec::with_capacity(m.indices.len() * 2);
+    for t in std::mem::take(&mut m.indices).chunks_exact(3) {
+        let mut half = |a: u32, b: u32| -> Option<u32> {
+            let (i, j) = (a.min(b), a.max(b));
+            if !(cut[i as usize] && cut[j as usize]) {
+                return None;
+            }
+            Some(*halves.entry((i, j)).or_insert_with(|| {
+                let (i, j) = (i as usize, j as usize);
+                let (p, q, n, o) = (m.places[i], m.places[j], m.normals[i], m.normals[j]);
+                let middle = (p + q) * 0.5;
+                // (Where the two planes that touch its ends would have it, half the way.)
+                let lift = |a: Vec3, n: Vec3| n * (a - middle).dot(n);
+                m.places.push(middle + (lift(p, n) + lift(q, o)) * 0.25);
+                m.normals.push((n + o).normalize_or(n));
+                m.uv.push((m.uv[i] + m.uv[j]) * 0.5);
+                follows.push(Follows::between([(&follows[i], 0.5), (&follows[j], 0.5)]));
+                m.places.len() as u32 - 1
+            }))
+        };
+        let [a, b, c] = [t[0], t[1], t[2]];
+        match [half(a, b), half(b, c), half(c, a)] {
+            [Some(x), Some(y), Some(z)] => out.extend([a, x, z, x, b, y, z, y, c, x, y, z]),
+            [Some(x), None, None] => out.extend([a, x, c, x, b, c]),
+            [None, Some(y), None] => out.extend([a, b, y, a, y, c]),
+            [None, None, Some(z)] => out.extend([a, b, z, z, b, c]),
+            [Some(x), Some(y), None] => out.extend([a, x, c, x, y, c, x, b, y]),
+            [None, Some(y), Some(z)] => out.extend([a, b, y, a, y, z, z, y, c]),
+            [Some(x), None, Some(z)] => out.extend([a, x, z, x, b, z, z, b, c]),
+            [None, None, None] => out.extend([a, b, c]),
+        }
+    }
+    m.indices = out;
+}
+
 /// Dresses someone. `skin`: the skin of their head, and its triangles; `sides`: how wide the pictures of the body and those of its clothes are; `fine`: whether each lace is drawn.
 pub fn dress(
     g: &Genes,
@@ -256,15 +307,18 @@ pub fn dress(
         ease: how.ease - 0.025 * lisse(0.3, -0.5, g.sex),
         ..how
     };
-    let top = cut::top(&m, how, stuff(above)).map(|t| {
-        cut::wear(
-            t,
-            s,
-            head,
-            &shoes,
-            &bottom.as_ref().into_iter().collect::<Vec<_>>(),
-        )
-    });
+    let top = (TOPS[wears.top.0].0 != "none")
+        .then(|| cut::top(&m, how, stuff(above)))
+        .flatten()
+        .map(|t| {
+            cut::wear(
+                t,
+                s,
+                head,
+                &shoes,
+                &bottom.as_ref().into_iter().collect::<Vec<_>>(),
+            )
+        });
     let garments: Vec<(&Garment, Weave, Vec3)> = bottom
         .iter()
         .map(|b| (b, below, wears.bottom.1))
@@ -514,7 +568,18 @@ pub fn dress(
     });
     let (seen, deep): (Vec<f32>, Vec<f32>) = light.iter().map(|v| (v.x, v.y)).unzip();
     let maps = limbs::paint(g, s, &shown, &seen, &deep, sides[0]);
-    let follows = who.iter().map(|i| s.follows[*i]).collect();
+    let mut follows: Vec<Follows> = who.iter().map(|i| s.follows[*i]).collect();
+    // (A body has a point every centimetre and a half: too few for a collarbone.)
+    let bones = Bones::of(g, &s.joints, &s.places);
+    let near =
+        |q: Vec3| q.y > bones.inner.y - 0.10 && q.y < 0.0 && q.x.abs() < bones.outer.x + 0.06;
+    for _ in 0..2 {
+        finer(&mut mesh, &mut follows, near);
+    }
+    let Mesh {
+        places, normals, ..
+    } = &mut mesh;
+    bones.under(places, normals);
     let ground = shoes.solid.0.iter().map(|p| p.y).fold(s.ground, f32::min);
     Dressed {
         skin: (mesh, follows, maps),

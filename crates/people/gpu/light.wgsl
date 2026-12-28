@@ -29,13 +29,20 @@ fn living_skin(base: vec3f, n: vec3f, v: vec3f, l: vec3f, rough: f32, open: f32,
   return vec4f(base / LIVING_PI * into * pow(vec3f(comes), vec3f(0.75, 0.95, 1.0)) + vec3f(shine), shine);
 }
 
+// How far light wanders in the dermis before blood takes it, in millimetres, in red, green and blue: from its absorption and its scattering (`tissue::wanders`).
+const LIVING_WANDERS: vec3f = vec3f(1.44, 0.44, 0.41);
+
 // What goes through thin flesh lit from behind, `thick` millimetres of it: red goes far, green and blue stop.
 fn living_through(base: vec3f, n: vec3f, l: vec3f, thick: f32) -> vec3f {
-  return base / LIVING_PI * exp(-vec3f(thick) / vec3f(2.8, 0.95, 0.6)) * clamp(0.3 - dot(n, l), 0.0, 1.0) * 0.8;
+  return base / LIVING_PI * exp(-vec3f(thick) / LIVING_WANDERS) * clamp(0.3 - dot(n, l), 0.0, 1.0) * 0.8;
 }
 
-// How much of the light received this far away (the square of the distance, in square millimetres) each colour takes from the flesh.
-fn living_spread(d2: f32) -> vec3f { return exp(-vec3f(d2) / vec3f(2.3, 1.0, 0.6)) + vec3f(0.1, 0.3, 0.6) * exp(-vec3f(d2) / vec3f(0.25)); }
+// How much of the light received this far away (the square of the distance, in square millimetres) comes out here: a steep part, of what turned back at once, and a tail that
+// dies as light does in flesh. Red goes far; green and blue, which carry the pores, hardly move.
+fn living_spread(d2: f32) -> vec3f {
+  let r = max(sqrt(d2), 0.06); let a = LIVING_WANDERS / 3.0;
+  return (exp(-vec3f(r) / a) + exp(-vec3f(r) / (3.0 * a))) / (a * r);
+}
 
 // A bell of this width, whose area is one.
 fn living_bell(x: f32, wide: f32) -> f32 { return exp(-0.5 * x * x / (wide * wide)) / (2.5066283 * wide); }

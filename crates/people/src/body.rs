@@ -115,7 +115,11 @@ pub fn seam(p: Vec3) -> f32 {
 pub fn over(skin: &[Vec3], t: [u32; 3]) -> bool {
     t.iter().any(|i| seam(skin[*i as usize]) > EDGE)
 }
-pub const EDGE: f32 = 0.86;
+pub const EDGE: f32 = 0.66;
+/// How far under the body the skin of a head goes before it ends (metres): the two cross along a line, and neither shows an edge.
+pub fn dives(seam: f32) -> f32 {
+    0.0012 * (1.0 - lisse(0.74, 0.92, seam)) + 0.006 * lisse(0.70, 0.50, seam)
+}
 /// What is seen of the body: what its head does not cover.
 pub fn under(s: &Stand, t: [u32; 3]) -> bool {
     t.iter()
@@ -293,7 +297,7 @@ impl Stand {
             // (On it up to where the head's own skin begins to be seen; from there, under it, more and more.)
             let axis = Vec3::new(0.0, to.y, -0.035);
             *q = q.lerp(
-                to - (to - axis).normalize_or(Vec3::Z) * (0.000_2 + 0.005 * lisse(0.84, 1.0, w)),
+                to - (to - axis).normalize_or(Vec3::Z) * (0.000_2 + 0.005 * lisse(0.80, 0.97, w)),
                 lisse(0.0, 0.84, w),
             );
             neck[i] = w;
@@ -333,7 +337,7 @@ impl Stand {
         for _ in 0..40 {
             let was = places.clone();
             for (i, q) in places.iter_mut().enumerate() {
-                let k = near[i] * lisse(0.98, 0.6, neck[i]);
+                let k = near[i] * lisse(0.80, 0.45, neck[i]);
                 if k > 0.0 && !around[i].is_empty() {
                     let mean = around[i].iter().map(|j| was[*j as usize]).sum::<Vec3>()
                         / around[i].len() as f32;

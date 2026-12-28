@@ -8,6 +8,7 @@ use crate::hair::{self, Ground, Strand};
 use crate::locks::{self, Long};
 use crate::model::{LANDMARKS, Model, Part, Quad};
 use crate::mouth::{self, Matter};
+use crate::muscles::Bones;
 use crate::neck;
 use crate::rays::{Tree, each, flesh, sky};
 use crate::relief::{self, Ring};
@@ -514,40 +515,6 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
     let skin =
         |part: Part, side: usize, dice: &mut Dice| -> ((Mesh, Maps, Vec<Strand>), Vec<Long>) {
             let (mut mesh, who, _) = mesh(&[part]);
-            // Where it ends, over the body, it ends along a line: each corner past it comes back to it.
-            if finish.body {
-                let far: Vec<f32> = mesh.places.iter().map(|q| body::seam(*q)).collect();
-                let mut to: HashMap<u32, u32> = HashMap::new();
-                for t in mesh.indices.chunks_exact(3).filter(|t| t[0] != t[1]) {
-                    for a in t {
-                        for b in t {
-                            if far[*a as usize] < body::EDGE
-                                && far[*b as usize] > body::EDGE
-                                && to
-                                    .get(a)
-                                    .is_none_or(|c| far[*c as usize] < far[*b as usize])
-                            {
-                                to.insert(*a, *b);
-                            }
-                        }
-                    }
-                }
-                let was = (mesh.places.clone(), mesh.uv.clone());
-                for (a, b) in to {
-                    let (a, b) = (a as usize, b as usize);
-                    let (mut low, mut high) = (0.0f32, 1.0f32);
-                    for _ in 0..12 {
-                        let t = 0.5 * (low + high);
-                        if body::seam(was.0[a].lerp(was.0[b], t)) < body::EDGE {
-                            low = t;
-                        } else {
-                            high = t;
-                        }
-                    }
-                    mesh.places[a] = was.0[a].lerp(was.0[b], high);
-                    mesh.uv[a] = was.1[a].lerp(was.1[b], high);
-                }
-            }
             mesh.follows = who
                 .iter()
                 .map(|a| neck::follows(neutral[*a as usize]))
@@ -827,7 +794,7 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
         neck::JOINTS[k]
             + near.iter().sum::<Vec3>() / near.len().max(1) as f32 * Vec3::new(0.0, 1.0, 1.0)
     });
-    let dressed = finish.body.then(|| {
+    let mut dressed = finish.body.then(|| {
         let skin: Vec<[u32; 3]> = triangles(
             &s.quads
                 .iter()
@@ -851,22 +818,35 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
             [finish.side.min(4096), (finish.side / 2).clamp(512, 2048)],
         )
     });
-    // Under a collar, the skin of the neck gives way: it is the cloth that is seen, and nothing of the skin comes through it.
+    // What is under the skin of the neck shows through it, and its end goes under the body.
     if let Some(d) = &dressed {
+        let bones = Bones::of(g, &d.joints, &d.skin.0.places);
+        for (m, _, _) in &mut skins {
+            for (q, n) in m.places.iter_mut().zip(&m.normals) {
+                let w = body::seam(*q);
+                if w < 0.95 {
+                    *q -= *n * body::dives(w);
+                }
+            }
+            bones.under(&mut m.places, &mut m.normals);
+        }
+    }
+    // Under a collar, the skin of the neck gives way: it is the cloth that is seen, and nothing of the skin comes through it.
+    if let Some(d) = &mut dressed {
         let cloth: Vec<Vec3> = d
             .worn
             .iter()
             .filter(|w| w.maps.is_some())
             .flat_map(|w| w.mesh.places.iter().copied())
-            .filter(|q| q.y > -0.26)
+            .filter(|q| q.y > -0.45)
             .collect();
-        for (m, _, _) in &mut skins {
+        for m in skins.iter_mut().map(|(m, _, _)| m).chain([&mut d.skin.0]) {
             let low: Vec<usize> = (0..m.places.len())
-                .filter(|i| m.places[*i].y < -0.085)
+                .filter(|i| m.places[*i].y < -0.085 && m.places[*i].y > -0.44)
                 .collect();
             let under = each(low.len(), |k| {
                 let q = m.places[low[k]];
-                cloth.iter().any(|c| c.distance_squared(q) < 0.010 * 0.010)
+                cloth.iter().any(|c| c.distance_squared(q) < 0.012 * 0.012)
             });
             for (k, i) in low.iter().enumerate() {
                 if under[k] {

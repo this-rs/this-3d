@@ -69,7 +69,7 @@ pub const KEYS: [(&str, &str); 19] = [
     ),
     (
         "wears",
-        "{ top: \"t-shirt\", \"loose t-shirt\", \"long sleeves\" or \"sweater\"; bottom: \"jeans\", \"loose jeans\", \"trousers\" or \"shorts\"; shoes: \"trainers\" or \"boots\"; top_colour, bottom_colour, shoes_colour: \"#rrggbb\" }",
+        "{ top: \"t-shirt\", \"loose t-shirt\", \"long sleeves\", \"sweater\" or, on a man, \"none\"; bottom: \"jeans\", \"loose jeans\", \"trousers\" or \"shorts\"; shoes: \"trainers\" or \"boots\"; top_colour, bottom_colour, shoes_colour: \"#rrggbb\" }",
     ),
     (
         "body",
@@ -280,6 +280,9 @@ impl Design {
                 Ok(())
             };
             one("top", &attire::TOPS.map(|t| t.0), &mut wears.top.0)?;
+            if attire::TOPS[wears.top.0].0 == "none" && g.sex <= 0.0 {
+                return Err("wears.top: none is for men".into());
+            }
             one("bottom", &attire::BOTTOMS.map(|t| t.0), &mut wears.bottom.0)?;
             one("shoes", &attire::SHOES.map(|t| t.0), &mut wears.shoes.0)?;
             for (k, to) in [

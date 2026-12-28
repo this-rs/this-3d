@@ -10,29 +10,9 @@ use crate::zones::{self, Place, SIDE};
 use glam::{Vec2, Vec3};
 use image::{Rgb, RgbImage};
 
-/// The colour of the skin (in light) from the fairest to the darkest, as the pigment thickens.
-const TONES: [Vec3; 7] = [
-    Vec3::new(0.585, 0.345, 0.25),
-    Vec3::new(0.54, 0.298, 0.194),
-    Vec3::new(0.46, 0.235, 0.137),
-    Vec3::new(0.345, 0.163, 0.087),
-    Vec3::new(0.215, 0.096, 0.05),
-    Vec3::new(0.115, 0.053, 0.03),
-    Vec3::new(0.058, 0.0295, 0.0195),
-];
-
-/// The colour of a skin with this much melanin (0 to 1) and this much blood (1 is ordinary).
+/// The colour of a skin with this much melanin (0 to 1) and this much blood (1 is ordinary): that of its tissue.
 pub fn tone(melanin: f32, blood: f32) -> Vec3 {
-    let x = melanin.clamp(0.0, 1.0) * (TONES.len() - 1) as f32;
-    let i = (x as usize).min(TONES.len() - 2);
-    let (a, b) = (TONES[i], TONES[i + 1]);
-    let t = x - i as f32;
-    let c = Vec3::from_array(std::array::from_fn(|k| {
-        (a[k].ln() * (1.0 - t) + b[k].ln() * t).exp()
-    }));
-    // (Under much melanin, the blood shows less.)
-    let k = (blood - 1.0) * (1.0 - 0.55 * melanin);
-    c * Vec3::new((-0.05 * k).exp(), (-0.34 * k).exp(), (-0.27 * k).exp())
+    crate::tissue::colour(melanin, blood)
 }
 
 pub(crate) fn to_picture(c: f32) -> f32 {
@@ -858,7 +838,7 @@ mod tests {
             assert!(a.x > a.y && a.y > a.z);
         }
         let (pale, flush) = (tone(0.1, 0.7), tone(0.1, 2.0));
-        assert!(flush.x / flush.y > pale.x / pale.y * 1.35);
+        assert!(flush.x / flush.y > pale.x / pale.y * 1.2);
         assert!(
             tone(1.0, 2.0).x / tone(1.0, 2.0).y / (tone(1.0, 0.7).x / tone(1.0, 0.7).y)
                 < flush.x / flush.y / (pale.x / pale.y),

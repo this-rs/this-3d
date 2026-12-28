@@ -52,6 +52,8 @@ pub mod mood;
 #[cfg(feature = "make")]
 pub mod mouth;
 #[cfg(feature = "make")]
+pub mod muscles;
+#[cfg(feature = "make")]
 pub mod neck;
 #[cfg(feature = "make")]
 pub mod noise;
@@ -71,6 +73,8 @@ pub mod speech;
 pub mod stage;
 #[cfg(feature = "make")]
 pub mod surface;
+#[cfg(feature = "make")]
+pub mod tissue;
 #[cfg(feature = "make")]
 pub mod tongue;
 #[cfg(feature = "make")]
