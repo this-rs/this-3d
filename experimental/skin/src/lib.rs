@@ -104,11 +104,19 @@ impl Alea {
 /// Sème des points sur une bande refermée sur elle-même, sans alignement et jamais à moins de `r` l'un de
 /// l'autre : chaque nouveau point est tiré autour d'un point déjà posé, et gardé s'il ne gêne personne.
 pub fn semer(tour: f64, haut: f64, r: f64, alea: &mut Alea) -> Vec<[f64; 2]> {
-    let (gw, gh) = ((tour / (r / 2f64.sqrt())).floor() as i64, (haut / (r / 2f64.sqrt())).ceil() as i64);
+    let (gw, gh) = (
+        (tour / (r / 2f64.sqrt())).floor() as i64,
+        (haut / (r / 2f64.sqrt())).ceil() as i64,
+    );
     let (cx, cz) = (tour / gw as f64, haut / gh as f64);
     let mut grille = vec![u32::MAX; (gw * gh) as usize];
     let mut points: Vec<[f64; 2]> = vec![[alea.suivant() * tour, alea.suivant() * haut]];
-    let case = |p: [f64; 2]| (((p[0] / cx) as i64).min(gw - 1), ((p[1] / cz) as i64).min(gh - 1));
+    let case = |p: [f64; 2]| {
+        (
+            ((p[0] / cx) as i64).min(gw - 1),
+            ((p[1] / cz) as i64).min(gh - 1),
+        )
+    };
     let (i0, j0) = case(points[0]);
     grille[(j0 * gw + i0) as usize] = 0;
     let mut actifs: Vec<u32> = vec![0];
@@ -117,8 +125,14 @@ pub fn semer(tour: f64, haut: f64, r: f64, alea: &mut Alea) -> Vec<[f64; 2]> {
         let autour = points[actifs[quel] as usize];
         let mut pose = false;
         for _ in 0..24 {
-            let (d, angle) = (r * (1. + alea.suivant()), std::f64::consts::TAU * alea.suivant());
-            let p = [(autour[0] + d * angle.cos()).rem_euclid(tour), autour[1] + d * angle.sin()];
+            let (d, angle) = (
+                r * (1. + alea.suivant()),
+                std::f64::consts::TAU * alea.suivant(),
+            );
+            let p = [
+                (autour[0] + d * angle.cos()).rem_euclid(tour),
+                autour[1] + d * angle.sin(),
+            ];
             if p[1] < 0. || p[1] >= haut {
                 continue;
             }
@@ -158,7 +172,13 @@ pub fn semer(tour: f64, haut: f64, r: f64, alea: &mut Alea) -> Vec<[f64; 2]> {
 }
 
 impl Peau {
-    pub fn nouvelle(points: Vec<[f64; 2]>, ks: Vec<f64>, fy: Vec<f64>, liens: Vec<Lien>, tour: f64) -> Peau {
+    pub fn nouvelle(
+        points: Vec<[f64; 2]>,
+        ks: Vec<f64>,
+        fy: Vec<f64>,
+        liens: Vec<Lien>,
+        tour: f64,
+    ) -> Peau {
         let n = points.len();
         // Qui touche qui : pour chaque point, ses voisins par un lien.
         let mut debut = vec![0u32; n + 1];
@@ -181,7 +201,11 @@ impl Peau {
             place[l.b as usize] += 1;
         }
         // La portée d'une rupture : la longueur sur laquelle la colle encore ferme reprend la peau.
-        let portee = liens.iter().zip(0..64).map(|(l, _)| (l.raide / ks[l.a as usize]).sqrt()).fold(1., f64::max);
+        let portee = liens
+            .iter()
+            .zip(0..64)
+            .map(|(l, _)| (l.raide / ks[l.a as usize]).sqrt())
+            .fold(1., f64::max);
         Peau {
             ecart: (2. * portee).ceil() as usize + 1,
             entaille: 1.,
@@ -208,10 +232,27 @@ impl Peau {
     }
 
     /// Une file de `n` points le long de x, écartés de `pas`.
-    pub fn file(n: usize, pas: f64, raide: f64, casse: impl Fn(usize) -> f64, ks: f64, fy: f64) -> Peau {
+    pub fn file(
+        n: usize,
+        pas: f64,
+        raide: f64,
+        casse: impl Fn(usize) -> f64,
+        ks: f64,
+        fy: f64,
+    ) -> Peau {
         let points: Vec<[f64; 2]> = (0..n).map(|i| [i as f64 * pas, 0.]).collect();
         let liens = (0..n - 1)
-            .map(|i| Lien { a: i as u32, b: i as u32 + 1, raide, repos: pas, casse: casse(i), entier: true, couture: false, fil: false, quand: 0. })
+            .map(|i| Lien {
+                a: i as u32,
+                b: i as u32 + 1,
+                raide,
+                repos: pas,
+                casse: casse(i),
+                entier: true,
+                couture: false,
+                fil: false,
+                quand: 0.,
+            })
             .collect();
         Peau::nouvelle(points, vec![ks; n], vec![fy; n], liens, 0.)
     }
@@ -220,9 +261,16 @@ impl Peau {
     ///
     /// Les points sont en quinconce : chacun tient ses deux voisins du fil et quatre voisins de biais. `fil(x, z)`
     /// dit de combien le fil s'écarte de la droite à cet endroit ; `epais(x, z)` l'épaisseur de la peau.
-    pub fn nappe(r: &Regles, fil: &dyn Fn(f64, f64) -> f64, epais: &dyn Fn(f64, f64) -> f64) -> Peau {
+    pub fn nappe(
+        r: &Regles,
+        fil: &dyn Fn(f64, f64) -> f64,
+        epais: &dyn Fn(f64, f64) -> f64,
+    ) -> Peau {
         let (c, n) = (r.colonnes, r.rangs);
-        assert!(c % 2 == 0, "une nappe refermée a un nombre pair de colonnes");
+        assert!(
+            c % 2 == 0,
+            "une nappe refermée a un nombre pair de colonnes"
+        );
         let large = r.pas * 3f64.sqrt() / 2.;
         let tour = c as f64 * large;
         let mut alea = Alea(r.graine);
@@ -231,7 +279,10 @@ impl Peau {
         for j in 0..n {
             for i in 0..c {
                 let (x0, z0) = (i as f64 * large, (j as f64 + 0.5 * (i & 1) as f64) * r.pas);
-                let (jx, jz) = ((alea.suivant() - 0.5) * 0.24 * r.pas, (alea.suivant() - 0.5) * 0.24 * r.pas);
+                let (jx, jz) = (
+                    (alea.suivant() - 0.5) * 0.24 * r.pas,
+                    (alea.suivant() - 0.5) * 0.24 * r.pas,
+                );
                 points.push([x0 + fil(x0, z0) + jx, z0 + jz]);
                 epaisseurs.push(epais(x0, z0));
             }
@@ -244,7 +295,11 @@ impl Peau {
             let dx = points[b][0] - points[a][0] + if couture { tour } else { 0. };
             let dz = points[b][1] - points[a][1];
             let t = 0.5 * (epaisseurs[a] + epaisseurs[b]);
-            let (raide, tenue) = if du_fil { (r.fil_raide, r.fil_tenue) } else { (1., 1.) };
+            let (raide, tenue) = if du_fil {
+                (r.fil_raide, r.fil_tenue)
+            } else {
+                (1., 1.)
+            };
             liens.push(Lien {
                 a: a as u32,
                 b: b as u32,
@@ -264,7 +319,11 @@ impl Peau {
                     lier(ici, ici + c, false, true, &mut alea);
                 }
                 let (a_cote, couture) = ((i + 1) % c, i + 1 == c);
-                let autre = if i & 1 == 0 { j.checked_sub(1) } else { (j + 1 < n).then_some(j + 1) };
+                let autre = if i & 1 == 0 {
+                    j.checked_sub(1)
+                } else {
+                    (j + 1 < n).then_some(j + 1)
+                };
                 lier(ici, j * c + a_cote, couture, false, &mut alea);
                 if let Some(k) = autre {
                     lier(ici, k * c + a_cote, couture, false, &mut alea);
@@ -291,7 +350,11 @@ impl Peau {
         let points = semer(tour, n as f64 * r.pas, 0.78 * r.pas, &mut alea);
         // La nappe se referme : on recopie une marge de chaque bord de l'autre côté, le temps de trianguler.
         let marge = 4. * r.pas;
-        let mut tous: Vec<(f64, f64, u32)> = points.iter().enumerate().map(|(i, p)| (p[0], p[1], i as u32)).collect();
+        let mut tous: Vec<(f64, f64, u32)> = points
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (p[0], p[1], i as u32))
+            .collect();
         for (i, p) in points.iter().enumerate() {
             if p[0] < marge {
                 tous.push((p[0] + tour, p[1], i as u32));
@@ -300,26 +363,41 @@ impl Peau {
                 tous.push((p[0] - tour, p[1], i as u32));
             }
         }
-        let triangles = DelaunayTriangulation::<Point2<f64>>::bulk_load_stable(tous.iter().map(|p| Point2::new(p.0, p.1)).collect()).expect("triangulation");
+        let triangles = DelaunayTriangulation::<Point2<f64>>::bulk_load_stable(
+            tous.iter().map(|p| Point2::new(p.0, p.1)).collect(),
+        )
+        .expect("triangulation");
         let mut aire = vec![0.; points.len()];
-        let mut cotes: std::collections::HashMap<(u32, u32), f64> = std::collections::HashMap::new();
+        let mut cotes: std::collections::HashMap<(u32, u32), f64> =
+            std::collections::HashMap::new();
         for face in triangles.inner_faces() {
             let s: Vec<usize> = face.vertices().iter().map(|v| v.index()).collect();
             let p: Vec<[f64; 2]> = s.iter().map(|k| [tous[*k].0, tous[*k].1]).collect();
             let centre = (p[0][0] + p[1][0] + p[2][0]) / 3.;
-            let long = (0..3).map(|k| ((p[k][0] - p[(k + 1) % 3][0]).powi(2) + (p[k][1] - p[(k + 1) % 3][1]).powi(2)).sqrt()).fold(0., f64::max);
+            let long = (0..3)
+                .map(|k| {
+                    ((p[k][0] - p[(k + 1) % 3][0]).powi(2) + (p[k][1] - p[(k + 1) % 3][1]).powi(2))
+                        .sqrt()
+                })
+                .fold(0., f64::max);
             if !(0. ..tour).contains(&centre) || long > 2.5 * r.pas {
                 continue;
             }
-            let double = ((p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[1][1] - p[0][1]) * (p[2][0] - p[0][0])).abs();
+            let double = ((p[1][0] - p[0][0]) * (p[2][1] - p[0][1])
+                - (p[1][1] - p[0][1]) * (p[2][0] - p[0][0]))
+                .abs();
             for k in 0..3 {
                 let (u, v, w) = (s[(k + 1) % 3], s[(k + 2) % 3], s[k]);
                 aire[tous[w].2 as usize] += double / 6.;
                 let (pu, pv, pw) = (p[(k + 1) % 3], p[(k + 2) % 3], p[k]);
-                let cot = ((pu[0] - pw[0]) * (pv[0] - pw[0]) + (pu[1] - pw[1]) * (pv[1] - pw[1])) / double;
+                let cot = ((pu[0] - pw[0]) * (pv[0] - pw[0]) + (pu[1] - pw[1]) * (pv[1] - pw[1]))
+                    / double;
                 // Le lien va du point réel `a` vers `b`, qui peut être un tour plus loin.
                 let (mut a, mut b) = (tous[u].2, tous[v].2);
-                let saut = ((tous[v].0 - tous[u].0 - (points[b as usize][0] - points[a as usize][0])) / tour).round();
+                let saut =
+                    ((tous[v].0 - tous[u].0 - (points[b as usize][0] - points[a as usize][0]))
+                        / tour)
+                        .round();
                 if saut < 0. || (saut == 0. && a > b) {
                     std::mem::swap(&mut a, &mut b);
                 }
@@ -333,14 +411,21 @@ impl Peau {
             let (pa, pb) = (points[a as usize], points[b as usize]);
             let direct = ((pb[0] - pa[0]).powi(2) + (pb[1] - pa[1]).powi(2)).sqrt();
             let couture = direct > 3. * r.pas;
-            let (dx, dz) = (pb[0] - pa[0] + if couture { tour } else { 0. }, pb[1] - pa[1]);
+            let (dx, dz) = (
+                pb[0] - pa[0] + if couture { tour } else { 0. },
+                pb[1] - pa[1],
+            );
             let repos = (dx * dx + dz * dz).sqrt();
             let le_long = dz * dz / (repos * repos);
             let t = 0.5 * (epais(pa[0], pa[1]) + epais(pb[0], pb[1]));
             liens.push(Lien {
                 a,
                 b,
-                raide: 0.75 * r.module * t * cotes[&(a, b)].max(0.15) * (1. + (r.fil_raide - 1.) * le_long),
+                raide: 0.75
+                    * r.module
+                    * t
+                    * cotes[&(a, b)].max(0.15)
+                    * (1. + (r.fil_raide - 1.) * le_long),
                 repos,
                 casse: alea.weibull(r.tenue * (1. + (r.fil_tenue - 1.) * le_long), r.dispersion),
                 entier: true,
@@ -349,8 +434,14 @@ impl Peau {
                 quand: 0.,
             });
         }
-        let ks: Vec<f64> = aire.iter().map(|a| r.colle * a.max(0.2 * r.pas * large)).collect();
-        let fy: Vec<f64> = aire.iter().map(|a| r.seuil * a.max(0.2 * r.pas * large)).collect();
+        let ks: Vec<f64> = aire
+            .iter()
+            .map(|a| r.colle * a.max(0.2 * r.pas * large))
+            .collect();
+        let fy: Vec<f64> = aire
+            .iter()
+            .map(|a| r.seuil * a.max(0.2 * r.pas * large))
+            .collect();
         let mut peau = Peau::nouvelle(points, ks, fy, liens, tour);
         peau.entaille = r.entaille;
         peau
@@ -367,12 +458,16 @@ impl Peau {
             }
             // La direction du lien quand la peau est née : la fente passe en travers.
             let (pa, pb) = (self.origine[l.a as usize], self.origine[l.b as usize]);
-            let angle = (pb[1] - pa[1]).atan2(pb[0] - pa[0] + if l.couture { self.tour } else { 0. });
+            let angle =
+                (pb[1] - pa[1]).atan2(pb[0] - pa[0] + if l.couture { self.tour } else { 0. });
             n += 1.;
             deux = [deux[0] + (2. * angle).cos(), deux[1] + (2. * angle).sin()];
             six = [six[0] + (6. * angle).cos(), six[1] + (6. * angle).sin()];
         }
-        ((deux[0] * deux[0] + deux[1] * deux[1]).sqrt() / f64::max(n, 1.), (six[0] * six[0] + six[1] * six[1]).sqrt() / f64::max(n, 1.))
+        (
+            (deux[0] * deux[0] + deux[1] * deux[1]).sqrt() / f64::max(n, 1.),
+            (six[0] * six[0] + six[1] * six[1]).sqrt() / f64::max(n, 1.),
+        )
     }
 
     /// Les morceaux : ce que les liens encore entiers tiennent ensemble. Rend, pour chaque point, son morceau.
@@ -391,7 +486,9 @@ impl Peau {
                 chef[a as usize] = b;
             }
         }
-        (0..self.x.len() as u32).map(|i| trouve(&mut chef, i)).collect()
+        (0..self.x.len() as u32)
+            .map(|i| trouve(&mut chef, i))
+            .collect()
     }
 
     /// Les points des morceaux qui sont tombés : ceux dont moins de `part` des points sont encore collés.
@@ -403,7 +500,9 @@ impl Peau {
             c.0 += 1;
             c.1 += u32::from(self.colle[i]);
         }
-        de.iter().map(|m| (compte[m].1 as f64) < part * compte[m].0 as f64).collect()
+        de.iter()
+            .map(|m| (compte[m].1 as f64) < part * compte[m].0 as f64)
+            .collect()
     }
 
     /// La peau vue de face, un pixel par `grain` mètres : blanc où elle couvre, noir où le support est à nu.
@@ -412,10 +511,18 @@ impl Peau {
     }
 
     /// La même, sans les points marqués dans `sans`.
-    pub fn couverture_sans(&self, grain: f64, rayon: f64, sans: &[bool]) -> (usize, usize, Vec<u8>) {
+    pub fn couverture_sans(
+        &self,
+        grain: f64,
+        rayon: f64,
+        sans: &[bool],
+    ) -> (usize, usize, Vec<u8>) {
         let tour = self.tour * self.etire[0];
         let haut = self.x.iter().map(|p| p[1]).fold(0., f64::max);
-        let (w, h) = ((tour / grain).round() as usize, (haut / grain).ceil() as usize + 1);
+        let (w, h) = (
+            (tour / grain).round() as usize,
+            (haut / grain).ceil() as usize + 1,
+        );
         let mut image = vec![0u8; w * h];
         let r = (rayon / grain).ceil() as i64;
         for (i, p) in self.x.iter().enumerate() {
@@ -484,7 +591,10 @@ impl Peau {
             reste = 0.;
             for i in 0..n {
                 if self.colle[i] {
-                    let (mut gx, mut gz) = (self.ancre[i][0] * self.etire[0] - self.x[i][0], self.ancre[i][1] * self.etire[1] - self.x[i][1]);
+                    let (mut gx, mut gz) = (
+                        self.ancre[i][0] * self.etire[0] - self.x[i][0],
+                        self.ancre[i][1] * self.etire[1] - self.x[i][1],
+                    );
                     let g = (gx * gx + gz * gz).sqrt();
                     let cede = self.fy[i] / self.ks[i];
                     if g > cede {
@@ -503,7 +613,10 @@ impl Peau {
                 }
                 let [px, pz] = self.x[i];
                 let (ux, uz) = (self.f[i][0] / k, self.f[i][1] / k);
-                self.x[i] = [px + PAS * ux + ELAN * (px - self.avant[i][0]), pz + PAS * uz + ELAN * (pz - self.avant[i][1])];
+                self.x[i] = [
+                    px + PAS * ux + ELAN * (px - self.avant[i][0]),
+                    pz + PAS * uz + ELAN * (pz - self.avant[i][1]),
+                ];
                 self.avant[i] = [px, pz];
                 reste = f64::max(reste, ux.abs().max(uz.abs()));
             }
@@ -517,12 +630,18 @@ impl Peau {
             if !self.colle[i] {
                 continue;
             }
-            let (gx, gz) = (self.ancre[i][0] * self.etire[0] - self.x[i][0], self.ancre[i][1] * self.etire[1] - self.x[i][1]);
+            let (gx, gz) = (
+                self.ancre[i][0] * self.etire[0] - self.x[i][0],
+                self.ancre[i][1] * self.etire[1] - self.x[i][1],
+            );
             let g = (gx * gx + gz * gz).sqrt();
             let cede = self.fy[i] / self.ks[i];
             if g > cede {
                 let r = cede / g;
-                self.ancre[i] = [(self.x[i][0] + gx * r) / self.etire[0], (self.x[i][1] + gz * r) / self.etire[1]];
+                self.ancre[i] = [
+                    (self.x[i][0] + gx * r) / self.etire[0],
+                    (self.x[i][1] + gz * r) / self.etire[1],
+                ];
                 self.glisse[i] += g - cede;
                 if self.glisse[i] > self.lache {
                     self.colle[i] = false;
@@ -542,17 +661,27 @@ impl Peau {
         reste
     }
 
-    /// Ce lien est-il au bout d'une fente : il ferme un triangle dont un autre côté a déjà cassé.
+    /// Ce lien est-il au bout d'une fente : dans un des deux triangles qu'il borde, un seul des deux autres
+    /// côtés a cassé. La fente s'arrête là, et c'est là que la charge se concentre.
+    ///
+    /// Si les deux autres côtés ont cassé, la fente est déjà passée : le lien longe son bord, où rien ne se
+    /// concentre. Le compter comme un bout ferait bourgeonner des fentes tout le long des anciennes.
     fn au_bout(&self, l: usize) -> bool {
         let lien = &self.liens[l];
-        for (ici, en_face) in [(lien.a, lien.b), (lien.b, lien.a)] {
-            for v in self.debut[ici as usize]..self.debut[ici as usize + 1] {
-                if self.liens[self.liens_de[v as usize] as usize].entier {
-                    continue;
-                }
-                let tiers = self.voisins[v as usize];
-                let (d, f) = (self.debut[en_face as usize] as usize, self.debut[en_face as usize + 1] as usize);
-                if self.voisins[d..f].contains(&tiers) {
+        let (a, b) = (lien.a, lien.b);
+        for v in self.debut[a as usize]..self.debut[a as usize + 1] {
+            let tiers = self.voisins[v as usize];
+            if tiers == b {
+                continue;
+            }
+            let (d, f) = (
+                self.debut[b as usize] as usize,
+                self.debut[b as usize + 1] as usize,
+            );
+            if let Some(w) = self.voisins[d..f].iter().position(|x| *x == tiers) {
+                let cote_a = self.liens[self.liens_de[v as usize] as usize].entier;
+                let cote_b = self.liens[self.liens_de[d + w] as usize].entier;
+                if cote_a != cote_b {
                     return true;
                 }
             }
@@ -673,7 +802,14 @@ mod essais {
         for i in 0..n {
             let voisins = if i == 0 || i == n - 1 { 1. } else { 2. };
             diag[i] = voisins * raide + ks;
-            droite[i] = ks * tire * i as f64 * pas + if i == 0 { -raide * pas } else if i == n - 1 { raide * pas } else { 0. };
+            droite[i] = ks * tire * i as f64 * pas
+                + if i == 0 {
+                    -raide * pas
+                } else if i == n - 1 {
+                    raide * pas
+                } else {
+                    0.
+                };
         }
         for i in 1..n {
             let m = -raide / diag[i - 1];
@@ -685,11 +821,19 @@ mod essais {
         for i in (0..n - 1).rev() {
             exact[i] = (droite[i] + raide * exact[i + 1]) / diag[i];
         }
-        let pire = (0..n).map(|i| (peau.x[i][0] - exact[i]).abs()).fold(0., f64::max);
-        assert!(pire < 1e-10, "écart à la solution exacte : {pire:e} m après {tours} tours");
+        let pire = (0..n)
+            .map(|i| (peau.x[i][0] - exact[i]).abs())
+            .fold(0., f64::max);
+        assert!(
+            pire < 1e-10,
+            "écart à la solution exacte : {pire:e} m après {tours} tours"
+        );
         // Loin des bords, la peau suit le support ; au bord, rien ne la tire.
         let milieu = peau.traction(n / 2) / (raide * pas);
-        assert!((milieu - 0.01).abs() < 2e-4, "allongement au milieu : {milieu}");
+        assert!(
+            (milieu - 0.01).abs() < 2e-4,
+            "allongement au milieu : {milieu}"
+        );
     }
 
     /// Quand la colle a cédé partout, chaque point retient juste son seuil : la traction au milieu d'un morceau
@@ -703,7 +847,11 @@ mod essais {
             peau.grossir([tire, 1.], 300, 1e-12);
             peau.equilibrer(1e-13, 40_000);
             let milieu = peau.traction(n / 2 - 1);
-            assert!((milieu / (fy * n as f64 / 2.) - 1.).abs() < 1e-6, "support étiré de {tire} : traction {milieu} N, attendu {}", fy * n as f64 / 2.);
+            assert!(
+                (milieu / (fy * n as f64 / 2.) - 1.).abs() < 1e-6,
+                "support étiré de {tire} : traction {milieu} N, attendu {}",
+                fy * n as f64 / 2.
+            );
         }
     }
 
@@ -719,19 +867,43 @@ mod essais {
             let attendue = epaisseur * module * tenue / seuil;
             let mut alea = Alea(11);
             let tenues: Vec<f64> = (0..3000).map(|_| alea.weibull(tenue, 40.)).collect();
-            let mut peau = Peau::file(3000, pas, module * epaisseur, |i| tenues[i], colle * pas * pas, seuil * pas * pas);
+            let mut peau = Peau::file(
+                3000,
+                pas,
+                module * epaisseur,
+                |i| tenues[i],
+                colle * pas * pas,
+                seuil * pas * pas,
+            );
             peau.grossir([1.6, 1.], 1200, 1e-9);
             let morceaux = peau.morceaux();
             let dedans = &morceaux[1..morceaux.len() - 1];
             let moyenne = dedans.iter().sum::<usize>() as f64 / dedans.len() as f64 * pas;
-            let (min, max) = (*dedans.iter().min().unwrap() as f64 * pas, *dedans.iter().max().unwrap() as f64 * pas);
-            println!("épaisseur {:>4.0} mm : longueur de reprise {:>5.1} mm ; morceaux de {:>5.1} à {:>5.1} mm, moyenne {:>5.1} mm ({} morceaux)", epaisseur * 1e3, attendue * 1e3, min * 1e3, max * 1e3, moyenne * 1e3, dedans.len());
-            assert!(min > 0.75 * attendue && max < 2.2 * attendue, "hors des bornes de la loi");
+            let (min, max) = (
+                *dedans.iter().min().unwrap() as f64 * pas,
+                *dedans.iter().max().unwrap() as f64 * pas,
+            );
+            println!(
+                "épaisseur {:>4.0} mm : longueur de reprise {:>5.1} mm ; morceaux de {:>5.1} à {:>5.1} mm, moyenne {:>5.1} mm ({} morceaux)",
+                epaisseur * 1e3,
+                attendue * 1e3,
+                min * 1e3,
+                max * 1e3,
+                moyenne * 1e3,
+                dedans.len()
+            );
+            assert!(
+                min > 0.75 * attendue && max < 2.2 * attendue,
+                "hors des bornes de la loi"
+            );
             largeurs.push(moyenne);
         }
         for paire in largeurs.windows(2) {
             let rapport = paire[1] / paire[0];
-            assert!((rapport - 2.).abs() < 0.2, "doubler l'épaisseur multiplie la largeur par {rapport}");
+            assert!(
+                (rapport - 2.).abs() < 0.2,
+                "doubler l'épaisseur multiplie la largeur par {rapport}"
+            );
         }
     }
 
@@ -739,16 +911,92 @@ mod essais {
     /// impose les siens aux fentes ; une trame semée sans alignement, non.
     #[test]
     fn une_trame_sans_direction_ne_donne_pas_de_sens_aux_fentes() {
-        let regles = Regles { pas: 0.004, colonnes: 80, rangs: 70, module: 1e8, tenue: 0.05, dispersion: 12., fil_raide: 1., fil_tenue: 1., colle: 1e8 / 0.012, seuil: 1.5e6, entaille: 2.5, graine: 3 };
+        let regles = Regles {
+            pas: 0.004,
+            colonnes: 80,
+            rangs: 70,
+            module: 1e8,
+            tenue: 0.05,
+            dispersion: 12.,
+            fil_raide: 1.,
+            fil_tenue: 1.,
+            colle: 1e8 / 0.012,
+            seuil: 1.5e6,
+            entaille: 2.5,
+            graine: 3,
+        };
         let mut reguliere = Peau::nappe(&regles, &|_, _| 0., &|_, _| 0.012);
         let mut libre = Peau::nappe_libre(&regles, &|_, _| 0.012);
         for peau in [&mut reguliere, &mut libre] {
             peau.grossir([1.12, 1.12], 60, 2e-6);
         }
         let (r, l) = (reguliere.directions(), libre.directions());
-        println!("trame régulière : sens préféré {:.2}, alignement sur la trame {:.2} ; trame libre : {:.2} et {:.2}", r.0, r.1, l.0, l.1);
-        assert!(r.1 > 0.5, "la trame régulière devrait marquer ses directions");
+        println!(
+            "trame régulière : sens préféré {:.2}, alignement sur la trame {:.2} ; trame libre : {:.2} et {:.2}",
+            r.0, r.1, l.0, l.1
+        );
+        assert!(
+            r.1 > 0.5,
+            "la trame régulière devrait marquer ses directions"
+        );
         assert!(l.0 < 0.15 && l.1 < 0.15, "la trame libre garde un sens");
+    }
+
+    /// Près d'une fente ancienne, la peau n'est plus tirée qu'en long de cette fente : une fente neuve ne peut
+    /// donc y arriver qu'en travers, et fait un T. On ouvre une fente droite, on laisse sécher, et on regarde
+    /// dans quel sens courent les fentes neuves à son voisinage.
+    #[test]
+    fn une_fente_neuve_arrive_en_travers_d_une_ancienne() {
+        let regles = Regles {
+            pas: 0.003,
+            colonnes: 150,
+            rangs: 130,
+            module: 1e8,
+            tenue: 0.05,
+            dispersion: 12.,
+            fil_raide: 1.,
+            fil_tenue: 1.,
+            colle: 1e8 / (16. * 0.008),
+            seuil: 5.3e5,
+            entaille: 2.5,
+            graine: 9,
+        };
+        let mut peau = Peau::nappe_libre(&regles, &|_, _| 0.008);
+        // La fente ancienne : tout lien qui traverse la droite z = milieu est cassé d'avance.
+        let milieu = 0.5 * 130. * 0.003;
+        for l in 0..peau.liens.len() {
+            let (za, zb) = (
+                peau.origine[peau.liens[l].a as usize][1],
+                peau.origine[peau.liens[l].b as usize][1],
+            );
+            if (za - milieu) * (zb - milieu) < 0. {
+                peau.liens[l].entier = false;
+                peau.liens[l].quand = -1.;
+            }
+        }
+        peau.grossir([1.06, 1.06], 60, 2e-6);
+        // Les liens cassés ensuite, à moins de 2,5 cm de l'ancienne fente sans la toucher. Une fente court en
+        // travers des liens qu'elle casse : si elle arrive en travers de l'ancienne (qui suit x), les liens
+        // qu'elle casse suivent x.
+        let (mut n, mut le_long) = (0., 0.);
+        for l in peau.liens.iter().filter(|l| !l.entier && l.quand > 0.) {
+            let (pa, pb) = (peau.origine[l.a as usize], peau.origine[l.b as usize]);
+            let ecart = (0.5 * (pa[1] + pb[1]) - milieu).abs();
+            if ecart > 0.004 && ecart < 0.025 {
+                let dx = pb[0] - pa[0] + if l.couture { peau.tour } else { 0. };
+                let dz = pb[1] - pa[1];
+                n += 1.;
+                le_long += dx * dx / (dx * dx + dz * dz);
+            }
+        }
+        println!(
+            "près de l'ancienne fente : {n} liens cassés, part qui la longe {:.2} (0,50 : aucun sens préféré ; 1 : toutes les fentes neuves arrivent en travers)",
+            le_long / n
+        );
+        assert!(
+            n > 40. && le_long / n > 0.65,
+            "les fentes neuves n'arrivent pas en travers"
+        );
     }
 
     /// Deux fois plus de pas pour la même croissance : les mêmes morceaux, à très peu près.

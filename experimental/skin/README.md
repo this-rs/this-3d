@@ -12,7 +12,7 @@ than to start.
 
 Nothing here draws a fissure. Fissures, plates and their size come out of the calculation.
 
-## Reference cases (`cargo test --lib`, about 70 s)
+## Reference cases (`cargo test --lib`, about 80 s)
 
 | Case | What must come out |
 | --- | --- |
@@ -21,6 +21,7 @@ Nothing here draws a fissure. Fissures, plates and their size come out of the ca
 | Width follows thickness | for 5, 10 and 20 mm: pieces of 14–30, 28–58 and 54–112 mm; doubling the thickness doubles the width (1.97, 1.91) |
 | Speed does not matter | four times slower: exactly the same pieces |
 | A mesh with no direction | pulled equally both ways, a regular mesh aligns its fissures on itself at 0.84; the sown mesh at 0.03 |
+| A new fissure meets an old one across | near a fissure opened beforehand, 0.67 of the links broken afterwards run along it (0.50: no preferred direction) |
 
 ## Run
 
@@ -34,11 +35,11 @@ Environment variables are read in `src/bin/ecorce.rs` (spacing, thickness, glue,
 ## Where it stands beside photographs
 
 - **Pine bark**: from afar the network of fissures is close; up close it reads as peeling paint. Does not hold.
-- **Cracked mud**: closed polygons, but 58 % Y junctions where real mud makes right-angle T junctions. Does not hold.
+- **Cracked mud**: long fissures and four-sided blocks; 54 % T junctions (42 % before load was concentrated only at the true end of a fissure). Real mud is mostly T, with wide first fissures and thin later ones; here widths are nearly uniform and there is no relief. Does not hold yet.
 
 ## Before this can be proposed to the engine
 
-1. A fissure must turn to meet an older one at a right angle (T junctions), with a reference case.
+1. Fissure widths must show their age (first ones wide, later ones thin), and T junctions must dominate as in real mud.
 2. A scale must fall whole, bounded by its own fissures; tint must follow the date of exposure.
 3. Identifiers are in French, as written during the trial: rename to the engine's vocabulary.
 4. Decide the home (a crate under `crates/`), the dependency on `spade` for the triangulation, and the capability entry.
