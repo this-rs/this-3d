@@ -21916,6 +21916,48 @@
    ]
   },
   {
+   "id": "lips-that-do-not-meet-on-a-p",
+   "issue": 0,
+   "why": "A face that smiles while it speaks keeps its lips apart on a p.",
+   "file": "crates/people/src/speech.rs",
+   "find": "w[*k] *= 1.0 - shut;",
+   "replace": "w[*k] *= 1.0 - 0.0 * shut;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--lib"
+   ],
+   "fails": [
+    "lips_meet_on_a_p_even_in_a_smile"
+   ]
+  },
+  {
+   "id": "tongue-that-forgets-the-jaw",
+   "issue": 0,
+   "why": "The tip of the tongue rises as if the jaw were shut, and does not reach the ridge behind the teeth.",
+   "file": "crates/people/src/tongue.rs",
+   "find": "1.0 + jaw * JAW / RISES[0]",
+   "replace": "1.0 + 0.0 * jaw * JAW / RISES[0]",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--lib"
+   ],
+   "fails": [
+    "its_tip_touches_the_ridge_and_never_goes_through"
+   ]
+  },
+  {
    "id": "beam-without-its-own-weight",
    "issue": 14,
    "why": "A beam is loaded by what stands on it and not by its own weight.",
@@ -29460,6 +29502,119 @@
     "strict phase below grid coordinate precision refuses even beside a representable component"
    ]
   },
+ {
+  "id": "eye-without-its-white-to-a-plain-reader",
+  "issue": 407,
+  "why": "A reader that knows only glTF sees the eye as one dark ball.",
+  "file": "crates/people/src/eyes.rs",
+  "find": "of_iris.lerp(white, lisse(5.3, 6.3, r))",
+  "replace": "of_iris",
+  "command": [
+   "cargo",
+   "test",
+   "-q",
+   "--release",
+   "-p",
+   "this-3d-people",
+   "--test",
+   "person",
+   "any_reader"
+  ],
+  "fails": [
+   "any_reader_sees_coloured_hair_and_eyes_with_their_whites"
+  ]
+ },
+ {
+  "id": "hair-as-dots-on-a-face",
+  "issue": 407,
+  "why": "A reader that knows only glTF draws every root of a hair as a dot.",
+  "file": "crates/people/src/glb.rs",
+  "find": "\"indices\": self.indices(&[0], s.len()), ",
+  "replace": "",
+  "command": [
+   "cargo",
+   "test",
+   "-q",
+   "--release",
+   "-p",
+   "this-3d-people",
+   "--test",
+   "person",
+   "any_reader"
+  ],
+  "fails": [
+   "any_reader_sees_coloured_hair_and_eyes_with_their_whites"
+  ]
+ },
+ {
+  "id": "mouth-triangles-of-two-matters",
+  "issue": 407,
+  "why": "Where gum meets lining or tongue a triangle has corners of two matters, and whoever reads the matter between them finds a third one.",
+  "file": "crates/people/src/person.rs",
+  "find": "    inner.apart();\n",
+  "replace": "",
+  "command": [
+   "cargo",
+   "test",
+   "-q",
+   "--release",
+   "--locked",
+   "-p",
+   "this-3d-people",
+   "--test",
+   "person",
+   "a_matter_is_told"
+  ],
+  "fails": [
+   "a_matter_is_told_beside_the_colour_and_no_triangle_is_of_two"
+  ]
+ },
+ {
+  "id": "matter-told-in-the-opacity-of-a-colour",
+  "issue": 407,
+  "why": "What a point of a mouth is made of is added to the opacity of its colour, which is then no colour to a reader that knows only glTF.",
+  "file": "crates/people/src/person.rs",
+  "find": "[c.x, c.y, c.z, shows[i].clamp(0.0, 1.0)]",
+  "replace": "[c.x, c.y, c.z, f32::from(kinds[i] as u8) + shows[i].clamp(0.0, 1.0)]",
+  "command": [
+   "cargo",
+   "test",
+   "-q",
+   "--release",
+   "--locked",
+   "-p",
+   "this-3d-people",
+   "--test",
+   "person",
+   "a_matter_is_told"
+  ],
+  "fails": [
+   "a_matter_is_told_beside_the_colour_and_no_triangle_is_of_two"
+  ]
+ },
+ {
+  "id": "shoe-triangles-of-two-weaves",
+  "issue": 407,
+  "why": "Between the trim of a shoe and its lining a triangle is of leather at one corner and of cord at another: half-way is rubber, that is not there.",
+  "file": "crates/people/src/attire.rs",
+  "find": "let told = mesh.apart();",
+  "replace": "let told: Vec<u32> = Vec::new();",
+  "command": [
+   "cargo",
+   "test",
+   "-q",
+   "--release",
+   "--locked",
+   "-p",
+   "this-3d-people",
+   "--test",
+   "person",
+   "a_matter_is_told"
+  ],
+  "fails": [
+   "a_matter_is_told_beside_the_colour_and_no_triangle_is_of_two"
+  ]
+ },
   {
    "id": "reflection-that-stops-short",
    "issue": 426,
