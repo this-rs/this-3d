@@ -125,7 +125,9 @@ export function createCloudField(){
     const cellScale=1-smooth(width/38000),vapourScale=1-smooth(width/8400);
     const broad=1-smooth(width/1900),fine=1-smooth(width/380);
     const edgeScale=1-smooth(width/105);
-    const scatter=smooth(width/2100)*.15;
+    // The CPU integrates a 2×2 pixel footprint. Account for the extra
+    // unresolved variance as the last optical octave disappears.
+    const unresolved=smooth(width/2100),scatter=unresolved*.179;
     const back=clamp(dx*sx+dy*sy+dz*sz)**8;
     const lit=.05+.95*sunlight;
     if(cellScale>0&&!grazing){
@@ -181,10 +183,14 @@ export function createCloudField(){
       const profile=smooth(f/.24)*(1-smooth((f-.33)/.67));
       let mass=.04025,detail=.04025,edge=.04025,light=.04025;
       if(broad>0){
-        const lift=1370*f+warp,windHeight=(height-6200)/3200;
-        const u=x+.94*lift+shear.x*windHeight+uplift*(8800*cell[2]+1850*vapour[3]+(height-6200)*(.58+.000047*warpX));
-        const v=y-.33*lift+shear.y*windHeight+uplift*(8800*cell[0]+1850*vapour[1]+(height-6200)*(-.16+.000047*warpY));
-        const w=z+.27*lift+shear.z*windHeight+uplift*(8800*cell[1]+1850*vapour[0]+(height-6200)*(-.29+.000047*warpZ));
+        // Match cloudBank and the compressed local vertical of cloudMarch.
+        const lift=700+430*(f-.5)+warp,dh=height-6200,windHeight=dh/3200;
+        const invR=1/(R+height),nx=x*invR,ny=y*invR,nz=z*invR;
+        const ax=warpX*.000015+.31*cell[3],ay=warpY*.000015+.31*cell[1],az=warpZ*.000015+.31*cell[0];
+        const vertical=nx*ax+ny*ay+nz*az;
+        const u=x-.44*dh*nx+.94*lift+shear.x*windHeight+uplift*(8800*cell[2]+1850*vapour[3]+dh*(ax-vertical*nx));
+        const v=y-.44*dh*ny-.33*lift+shear.y*windHeight+uplift*(8800*cell[0]+1850*vapour[1]+dh*(ay-vertical*ny));
+        const w=z-.44*dh*nz+.27*lift+shear.z*windHeight+uplift*(8800*cell[1]+1850*vapour[0]+dh*(az-vertical*nz));
         const l=(.36*u-.8*v+.48*w)/18670,j=(.48*u+.6*v+.64*w)/13710,k=(-.8*u+.6*w)/16190;
         mass+=broad*(noise(cloud,l,j,k)-.04025);
         if(fine>0){
@@ -199,12 +205,12 @@ export function createCloudField(){
         light+=broad*(noise(cloud,l+sunU,j+sunV,k+sunW)-.04025);
       }
       const bulk=moisture-.547+.53*mass+.24*(profile-.69)+.302*detail+.131*edge;
-      const density=smooth((bulk+.066+scatter)/(.212+2*scatter))*profile;
+      const density=smooth((bulk+.037+scatter)/(.154+2*scatter))*profile;
       if(density<.001)continue;
-      const attenuation=Math.exp(-.00121*density*ds);
+      const attenuation=Math.exp(-(.00155-.00034*unresolved)*density*ds);
       const weight=transmission*(1-attenuation);
       const beam=1/(1+.0022*slant*Math.max(0,moisture-.421+.72*light)*(1-f)**2*thickness);
-      const glow=clamp(.16+.37*f+.26*detail+.48*beam+1.12*(mass-light)+.2*edge-.19*density+.24*back);
+      const glow=clamp(.038+.30*f+.32*detail+.52*beam+1.86*(mass-light)+.21*edge-.27*density+.24*back);
       r+=weight*(99+156*glow);
       g+=weight*(119+135*glow);
       blue+=weight*(148+104*glow);

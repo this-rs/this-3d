@@ -5,7 +5,7 @@ import {buildSync} from 'esbuild';
 import {chromium} from 'playwright-core';
 import {engines} from '../../scripts/support/engines.mjs';
 import {daylightAirGLSL} from '../../src/daylight.js';
-import {weatherGLSL} from './weather.js';
+import {cloudFloor,weatherGLSL,weatherShadeGLSL} from './weather.js';
 
 const code=buildSync({stdin:{resolveDir:import.meta.dirname,contents:`
   import * as THREE from 'three';
@@ -17,16 +17,21 @@ const size=96;
 const fragmentShader=`
 uniform float altitude,tilt;
 uniform vec2 shift;
-uniform bool horizontal,orbitView;
+uniform bool horizontal,orbitView,shadows;
 uniform int polarView;
 vec3 sampleEye=vec3(0.);
 #define cameraPosition sampleEye
 float sat(float v){return clamp(v,0.,1.);}
 ${daylightAirGLSL}
 ${weatherGLSL}
+${weatherShadeGLSL}
 void main(){
   vec2 p=gl_FragCoord.xy-${size/2}.;
   vec2 xz=shift+p*(horizontal?500.:3125.);
+  if(shadows){
+    gl_FragColor=vec4(weatherShade(vec3(xz.x,0.,xz.y),0.,altitude),0.,0.,1.);
+    return;
+  }
   sampleEye=vec3(xz.x-tilt*altitude,altitude,xz.y);
   vec3 ray=horizontal?vec3(1.,0.,0.):normalize(vec3(tilt,-1.,0.));
   if(orbitView){
@@ -51,7 +56,7 @@ try {
   page.on('pageerror',err=>errors.push(err.message));
   page.on('console',message=>{if(message.type()==='error')errors.push(message.text());});
   await page.addScriptTag({content:code});
-  const summary=await page.evaluate(({size,fragmentShader})=>{
+  const summary=await page.evaluate(({size,fragmentShader,cloudFloor})=>{
     const {THREE,atmosphere,weatherField,cloudDetail}=window.fixture;
     const renderer=new THREE.WebGLRenderer(),gl=renderer.getContext();
     renderer.setSize(size,size,false);
@@ -62,7 +67,7 @@ try {
       weather:{value:weatherField()},cloudDensity:{value:cloudDensity},cloudPixelAngle:{value:0},...air.uniforms,
       planetBasis:{value:new THREE.Matrix3()},sun:{value:new THREE.Vector3(.748,.36,-.567).normalize()},
       altitude:{value:0},tilt:{value:0},shift:{value:new THREE.Vector2()},
-      horizontal:{value:false},orbitView:{value:false},polarView:{value:0}
+      shadows:{value:false},horizontal:{value:false},orbitView:{value:false},polarView:{value:0}
     };
     const material=new THREE.ShaderMaterial({uniforms,fragmentShader,
       vertexShader:'void main(){gl_Position=vec4(position.xy,0.,1.);}'});
@@ -82,6 +87,17 @@ try {
     const reference=sample(25000);
     const mean=a=>a.reduce((s,v)=>s+v,0)/a.length;
     const change=(a,b)=>mean(a.map((v,i)=>Math.abs(v-b[i])));
+    // A ground shadow must follow the weather, not the zoom. Sample
+    // both sides of the enabled band and a second time in its interior.
+    uniforms.shadows.value=true;
+    const shade=sample(25000);
+    const shadows={range:Math.max(...shade)-Math.min(...shade),
+      zoom:change(shade,sample(86000)),low:mean(sample(cloudFloor)),high:mean(sample(575000))};
+    weatherTime=120;
+    shadows.wind=change(shade,sample(25000));
+    weatherTime=0;
+    shadows.rewind=change(shade,sample(25000));
+    uniforms.shadows.value=false;
     // Also slide the camera along oblique rays through the same points.
     function scan(tilt,heights){
       uniforms.tilt.value=tilt;
@@ -232,11 +248,14 @@ try {
     useColumns(120);
     const advection=[1,-1].map(sign=>change(initial.column,sample(25000,sign*16*120,sign*7*120)));
     const reset=differences(initial,weatherAt(0));
-    return {coverage:avg/255,columns,repeats,horizon,filtered,orbital,footprints,inside,globe,rings,motion,advection,reset};
-  },{size,fragmentShader});
+    return {coverage:avg/255,shadows,columns,repeats,horizon,filtered,orbital,footprints,inside,globe,rings,motion,advection,reset};
+  },{size,fragmentShader,cloudFloor});
   assert.deepEqual(errors,[]);
   console.log(JSON.stringify(summary,null,2));
   assert.ok(summary.coverage>.05&&summary.coverage<.95,'Expected both clouds and gaps');
+  const {range,zoom,low,high,wind,rewind}=summary.shadows;
+  assert.ok(range>60&&wind>.5,'Missing cloud shadows or stationary deck');
+  assert.ok(zoom===0&&low===0&&high===0&&rewind===0,'Shadows changed with the lens or leaked across passes');
   // Allow for metre-scale rounding in the orbital shell intersection
   // and quantisation to an 8-bit framebuffer.
   for(const {time,height,mean,max} of summary.columns)

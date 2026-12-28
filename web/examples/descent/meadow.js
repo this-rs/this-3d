@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {trailDistance} from './site.js';
+import {createBracken,fernRadius} from './bracken.js';
 
 const turn=2*Math.PI;
 const saturate=x=>Math.min(1,Math.max(0,x));
@@ -82,6 +83,17 @@ function herbAtlas() {
         const y=5+start+j-Math.abs(bend)*.63*t*t*t;
         const w=width*(1.-t**2.5);
         dab(x,y,w,pigment,gain*(.38+.72*t));
+      }
+      // A mature tiller keeps a pale panicle even in a green stand.
+      // Reuse its random length and bend without perturbing the next root.
+      if(!understory&&!reeds&&n<11&&length>96&&gain>(dry?.79:1.04)){
+        const tip=base+bend+lean,high=5+start+length-.63*Math.abs(bend);
+        const plume=Math.min(178-high,4.+.066*length),curve=(1.68*bend+lean)/length;
+        for(let j=0;j<plume;j++){
+          const t=j/plume;
+          dab(tip+curve*j+.47*Math.sin(3*j+phase),high+j,.67+2.6*t*(1-t),
+            [220,184,111],gain*(.78+.21*t));
+        }
       }
     }
     // Two shade forms in the existing atlas. Fern pinnae taper along
@@ -196,12 +208,17 @@ const vertex=/* glsl */`
       pigment=tone.rgb*mix(.66,1.06,position.y)*(1.-.15*middle);
       coord=(vec2(mod(tile,4.),floor(tile*.25))+uv)*.25;
     #endif
-    // Transmission strengthens on the thin, backlit upper leaves. The
-    // clump uses one view direction even as separate blades take over.
+    // Thin sunlit blades transmit more yellow than their shaded bases.
+    // Use the entire clump for the light lobe, the blade for the glint.
+    // The azimuth is a stored seed shared by the two vegetation draws.
     float back=max(0.,dot(delta,sunlight))*inversesqrt(max(d2,.001));
-    float direct=smoothstep(.43,.91,tone.g);
-    float through=back*back*clamp(p.y*3.1,0.,1.)*direct;
-    pigment*=1.+vec3(.95,.71,.32)*through*(.69+.73*back*back);
+    float exposure=smoothstep(.34,.87,.61*tone.g+.39*tone.r);
+    float crown=smoothstep(.035,.27,p.y);
+    float facing=dot(axis.xy,sunlight.xz);
+    float lobe=back*back;
+    float through=exposure*crown*lobe*(.91+1.94*lobe*lobe);
+    float scatter=.59+.71*facing*facing+.34*axis.x;
+    pigment*=1.+vec3(1.29,.83,.31)*through*scatter;
     // Both layers follow the same local tangent. The oblique fringes also
     // show blades when the visitor looks straight down between their feet.
     // The gust is continuous across clumps, root anchored and shared
@@ -246,7 +263,11 @@ const fragment=/* glsl */`
       // long edge. Avoid choosing the coarse square mip on that axis.
       float oblique=clamp(7.*abs(span.x-span.y),0.,1.);
       vec4 c=texture2D(herbs,coord,-.25-.68*oblique);
-      float opacity=cover*smoothstep(.1,.78,c.a)*resolved*
+      // Below one pixel per stem the mean alpha already measures the
+      // visible fraction of the blades. A second hard knee at this scale
+      // erases the seed heads and leaves a bare strip in the middle.
+      float fill=mix(smoothstep(.1,.78,c.a),min(1.,1.62*c.a),smoothstep(.004,.023,footprint));
+      float opacity=cover*fill*resolved*
         mix(1.,taper*body,smoothstep(.006,.065,footprint));
       if(opacity<.08)discard;
       gl_FragColor=vec4(pigment*c.rgb/c.a,opacity);
@@ -509,13 +530,18 @@ function patches(height,shade,sun,forestShadow,broad,seed,ground,habitat,crownCe
       const flush=THREE.MathUtils.smoothstep(.64*bloom+.36*local,.53,.85);
       const flower=!herb&&!litter&&r>1-(.008+.56*flush)*sunlit*(1-canopy)*(1-.68*dry);
       const reed=!litter&&!herb&&!flower&&r<shadeHerb+(1-shadeHerb)*(stand*stand+.025);
-      const tile=litter?3:herb?4+Math.floor(2*form):flower?12+Math.floor(3.41*local+.59*form):
+      // Woodland colonies follow the moist hollows between root collars.
+      // Reserve the upper reach of the broad fern tile for mature fronds.
+      const mature=broad&&!litter&&!flower&&form<THREE.MathUtils.smoothstep(
+        damp+.34*(warp-.5)-.31*drain,.31,.76)
+        *THREE.MathUtils.smoothstep(canopy+1-shadow,.17,.56)*.93;
+      const tile=mature?4:litter?3:herb?4+Math.floor(2*form):flower?12+Math.floor(3.41*local+.59*form):
         reed?(form<.333?6:form<.667?7:11):
         ochre>.5&&r<.71+.20*dry?8+Math.floor(3*form):Math.floor(3*form);
-      const reach=(litter?0:reed?.27+.44*stand*rise:herb?.12+.25*rise:
+      const reach=mature?.44+.26*rise:(litter?0:reed?.27+.44*stand*rise:herb?.12+.25*rise:
         flower?.21+.32*rise:.085*rise)*(.58+.42*shadow);
-      const scale=size*(1-.22*dry-.12*drain)*(litter?.86:herb?1+.19*canopy:1-.41*canopy);
-      const light=colour*(1+.46*canopy*(1-beam));
+      const scale=size*(1-.22*dry-.12*drain)*(mature?.85+.22*damp:litter?.86:herb?1+.19*canopy:1-.41*canopy);
+      const light=colour*(1+.46*canopy*(1-beam))*(mature?1+.24*(1-beam):1);
       values.push(x,root,z,dz,u,v,dx,scale,light*(litter?.79+.41*hue:.80+.36*ochre+.09*beam-.035*shadeHerb),
         light*(litter?.67+.22*hue:1.01-.18*ochre),light*(litter?.88+.15*hue:.87+.22*hue-.11*beam+.05*shadeHerb-.09*dry),
         tile+(broad?16:0)+reach);
@@ -745,6 +771,8 @@ export function createMeadow(group,height,shade,sun,seconds={value:0},forestShad
   const far=patches(height,shade,sun,forestShadow,true,seed,detailedHeight,habitat,crownCell,baked?.[1]);
   const blades=band(group,atlas,[near.cells],true,sun,seconds);
   const herbs=band(group,atlas,[near.cells,far.cells],false,sun,seconds);
+  const ferns=forestShadow?.roots?.length||shade.crowns?.length
+    ?createBracken(group,far.cells,(1+Math.ceil(2*fernRadius/wideWidth))**2*wideSeeds,library,sun):null;
   const clip=new THREE.Matrix4(),frustum=new THREE.Frustum(),fallback=new THREE.Vector3();
   return {
     update(clearance,camera,cull=true,observer=null) {
@@ -757,7 +785,8 @@ export function createMeadow(group,height,shade,sun,seconds={value:0},forestShad
       far.update(eye,clearance);
       blades(eye,camera&&cull?frustum:null,observer);
       herbs(eye,camera&&cull?frustum:null);
+      ferns?.update(eye,camera&&cull?frustum:null);
     },
-    dispose(){if(!library)atlas.dispose();}
+    dispose(){ferns?.dispose();if(!library)atlas.dispose();}
   };
 }

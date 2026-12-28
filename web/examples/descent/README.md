@@ -21,6 +21,27 @@ and fallen leaves using tree positions and crown widths. The regional
 surface shader blends planet-fixed projections to keep the direction of
 snow and rock detail stable when a single projection becomes edge-on.
 
+### Visual review before delivery
+
+Capture the same ten cameras before and after each landscape change.
+Run the current capture script against both checkouts. Install the web
+dependencies and run `bash wasm/build.sh --planet` in each one first.
+
+```sh
+node web/examples/descent/capture-landscapes.mjs /tmp/before ../this-3d-before
+node web/examples/descent/capture-landscapes.mjs /tmp/after .
+node ../this-game/runtime/banc/comparer-nadir.mjs /tmp/before/manifest.json /tmp/after/manifest.json /tmp/compare.html
+```
+
+Use new output directories. Both runs use the same camera list, 1152 × 648
+pixels and frozen clocks. Add `--gpu` to both captures to require hardware.
+Review the root junction, forest gaps, backlit grass, opposite slope, cloud
+edges in vertical and oblique views, and a control ridge. Compare against
+the linked photos and studio references. Check transitions in motion as
+well. A still cannot verify frame times or temporal stability.
+
+### Playing locally
+
 With the web dependencies installed, serve the web directory and visit
 `examples/descent/`. The standalone file also works without a web server.
 Enable JavaScript. Build the file from the repository root.

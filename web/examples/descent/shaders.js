@@ -2,7 +2,7 @@ import {transmissionGLSL} from './transmission.js';
 import {lakeSurface,lakeOptics} from './wake-surface.js';
 import {causticLight} from './caustics.js';
 import {bodyShadow} from './body-shadow.js';
-import {weatherGLSL} from './weather.js';
+import {weatherGLSL,weatherShadowGLSL} from './weather.js';
 import {printGLSL,farPrintGLSL} from './tracks.js';
 import {stoneGLSL} from './stone.js';
 import {forestWeightGLSL} from './forest.js';
@@ -116,12 +116,20 @@ varying float localGrid;
 varying vec3 vSlope;
 varying vec3 site;
 varying float h;
+#if !defined(MIRROR) && !defined(FOOT) && !defined(RIDGE) && !defined(LAKE) && !defined(LITTORAL)
+uniform float clearance;
+varying float cloudShade;
+${weatherShadowGLSL}
+#endif
 void main() {
   float weight=slopeLevel.w>fineLevel ? 1. : blend;
   localGrid=step(90.,slopeLevel.w);
   vec4 point=mix(parent,vec4(position,elevation),weight);
   site=point.xyz;
   h=point.w;
+  #if !defined(MIRROR) && !defined(FOOT) && !defined(RIDGE) && !defined(LAKE) && !defined(LITTORAL)
+    cloudShade=weatherShade(site,h,clearance);
+  #endif
   #ifdef TREAD
     float depth=sinkAt(site.xz);
     h-=depth;
@@ -152,6 +160,9 @@ ${farPrintGLSL}
 varying float localLight;
 #endif
 uniform vec3 treadChart;
+#if !defined(MIRROR) && !defined(FOOT) && !defined(RIDGE) && !defined(LAKE) && !defined(LITTORAL)
+varying float cloudShade;
+#endif
 varying float localGrid;
 #if defined(LITTORAL) && !defined(WIND_ONLY)
 uniform sampler2D shoreWater;
@@ -668,6 +679,9 @@ void main(){
         d=mix(surfaceDistance,d,dry);
       }
     #endif
+    #if !defined(MIRROR) && !defined(FOOT) && !defined(RIDGE) && !defined(LAKE) && !defined(LITTORAL)
+      c*=1.-cloudShade*vec3(.52,.46,.36);
+    #endif
     float path=d/(1.+.000196*abs(cameraPosition.y));
     c=mix(dayHorizon(ray)+airCorrection,c,dayTransmission(path));
     c=layer.rgb+layer.a*c;
@@ -744,7 +758,7 @@ void main(){
     float view=sat(dot(up,-ray));
     float airMass=1.-pow(view,.32);
     vec3 veil=mix(vec3(.24,.56,1.),vec3(.66,.814,.945),1.-smoothstep(25000.,500000.,clearance));
-    vec3 orbital=albedo*(.51+.65*max(0.,light)) + vec3(.022,.067,.137);
+    vec3 orbital=albedo*(.51+.65*max(0.,light))*(1.-cloudShade*vec3(.32,.28,.22)) + vec3(.022,.067,.137);
     // Display-space shoulder for sunlit ice. Preserve hue and slope
     // contrast before the atmospheric veil and cloud passes.
     float peak=max(orbital.r,max(orbital.g,orbital.b));

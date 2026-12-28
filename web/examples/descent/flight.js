@@ -781,7 +781,7 @@ async function assemble(canvas,origin,shared,prepared,first=false){
     before=nearVegetation;
     shader('sol',null,planet.foot);
     textures({écorce:library.bark,aiguilles:library.sprays,granit:scans.slab,fractures:scans.fracture,
-      couronnes:library.atlas,feuilles:library.leaves,herbe:library.herbs});
+      couronnes:library.atlas,feuilles:library.leaves,herbe:library.herbs,fougères:library.bracken});
     for(const child of grove.group.children)if(child.isMesh&&!child.children.length)shader('végétation',child);
     before=320;
     shader('lisière',treeline.mesh);

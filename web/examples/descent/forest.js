@@ -54,6 +54,47 @@ function map(pixels,size,format=THREE.RedFormat) {
   return t;
 }
 
+// The fourth channel is independent of the three leaf masks. Bake
+// relief once, including the dark joint and the raised lip on its lit
+// side. Wrap both the distortion and the cells across the bark seam.
+function bark(pixels,size){
+  const rand=sequence(53141),grain=new Float32Array(256*256);
+  for(let i=0;i<grain.length;i++)grain[i]=rand()-.5;
+  function field(s,t,period,rows=period){
+    const x=s*period,y=t*rows;
+    const i=Math.floor(x),j=Math.floor(y),u=x-i,v=y-j;
+    const a=256*j,b=256*((j+1)%rows),l=i,r=(i+1)%period;
+    return (grain[a+l]*(1-u)+grain[a+r]*u)*(1-v)+(grain[b+l]*(1-u)+grain[b+r]*u)*v;
+  }
+  // Distort a grid of elongated scales, then use the gap between
+  // the two nearest centres to cut a short crack along their joint.
+  const cols=42,rows=23,relief=new Float32Array(size*size);
+  for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+    const u=x/size,v=y/size;
+    const curl=field(u,v,8),flake=field(u,v,32),chip=field(u,v,128);
+    const grainLine=field(u,v,128,64);
+    const a=cols*u+1.34*curl+.51*flake+.23*chip;
+    const b=rows*v+1.01*field(u,v,16)+.40*field(u,v,64)+.19*chip;
+    const col=Math.floor(a),row=Math.floor(b);
+    let first=4,next=4,tone=0;
+    for(let i=col-1;i<=col+1;i++)for(let j=row-1;j<=row+1;j++){
+      const k=(i+cols)%cols+cols*((j+rows)%rows);
+      const dx=a-i-.5-.81*grain[k],dy=b-j-.5-.87*grain[k+1000];
+      const d=dx*dx+dy*dy;
+      if(d<first){next=first;first=d;tone=grain[k+2000];}
+      else if(d<next)next=d;
+    }
+    const plate=THREE.MathUtils.smoothstep(next-first,.008,.18+.12*flake);
+    relief[x+size*y]=.29+plate*(.25+.28*tone)+.24*curl+.14*flake+.17*chip
+      +.31*grainLine+.26*(rand()-.5);
+  }
+  for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+    const k=x+size*y;
+    const lip=relief[(x+size-1)%size+size*y]-relief[(x+1)%size+size*((y+1)%size)];
+    pixels[4*k+3]=255*THREE.MathUtils.clamp(relief[k]+.49*lip,.025,.97);
+  }
+}
+
 // Keep coverage in separate channels so the mip chain never mixes a
 // spray with its neighbour. R/G/B hold pine, broadleaf, fir. A is bark.
 function needles() {
@@ -130,13 +171,7 @@ function needles() {
       }
     }
   }
-  // Fissures, flakes and small ridges over a continuous trunk colour.
-  for(let i=3;i<pixels.length;i+=4)pixels[i]=74+22*rand();
-  for(let i=0;i<2900;i++) {
-    const x=rand()*512,y=rand()*562-50,u=rand()*10-5,v=8+34*rand();
-    stroke(3,x,y,u,v,1,86+79*rand());
-    stroke(3,x+1,y+2,u,v*.65,0,119+92*rand());
-  }
+  bark(pixels,size);
   const atlas=map(pixels,size,THREE.RGBAFormat);
   atlas.wrapS=atlas.wrapT=THREE.RepeatWrapping;
   atlas.anisotropy=2;
@@ -293,31 +328,44 @@ function buildTemplate(near,family=0,project) {
     // Sample the flutes independently of polygon parity. Follow each
     // buttress down and out into the ground, carrying the bark with it.
     const sides=18;
-    for(const [y,r,flare] of [[-.085,.026,.015],[-.009,.024,.014],[.003,.0225,.012],
-      [.015,.020,.009],[.035,.018,.005],[.10,.016,.001],[.4,.011,0],[.995,.001,0]]) {
+    for(const [y,r,flare] of [[-.085,.029,.020],[.003,.0225,.017],
+      [.015,.020,.013],[.035,.018,.0065],[.10,.016,.001],[.4,.011,0],[.995,.001,0]]) {
       for(let i=0;i<=sides;i++) {
         const k=position.length/3;
         const angle=i%sides*2*Math.PI/sides;
         const a=angle+Math.min(.13,5*Math.max(0,y));
         const crest=t=>Math.exp(10*(Math.cos(a-t)-1));
-        const ridge=crest(.30)+.57*crest(1.63)+.82*crest(3.49)+.44*crest(4.62);
+        const ridge=crest(.30)+.57*crest(1.52)+.55*crest(2.67)+.94*crest(3.49)+.61*crest(4.62);
         const radius=r*(1+.049*Math.sin(3*a)+.027*Math.cos(7*a))+flare*ridge;
         point(Math.cos(angle)*radius,y,Math.sin(angle)*radius,i/sides,
           (y-flare*(.22+.58*ridge))*6,3,1+flare*(ridge-.48)*13);
         if(k>sides && i>0)quad(k-sides-2,k-sides-1,k,k-1);
       }
     }
-    // Continue the four ridges as curved, partly exposed lateral roots.
-    // The shoulders close *below* the bed, including on the downhill side.
-    for(const [start,length,bend,width] of [[.30,.072,-.36,.009],[1.63,.039,.41,.006],
-      [3.49,.057,.27,.008],[4.62,.046,-.49,.007]]){
-      for(const [t,h,scale] of [[0,.027,1],[.22,.013,.97],[.48,.0045,.77],[.76,.001,.49],[1,-.013,.11]]){
-        const a=start+bend*(t*t+.14*Math.sin(t*7)),c=Math.cos(a),s=Math.sin(a),d=.016+length*t;
+    // Spend the buried ring on a fifth lateral instead. Each rib starts
+    // inside the trunk, rolls over an uneven shoulder and sinks on both
+    // sides. The knot in each run offsets the crest from its centreline.
+    for(const [start,length,bend,width,lift] of [[.30,.085,-.33,.014,.82],[1.52,.083,.18,.014,.85],
+      [2.67,.087,-.29,.013,.76],[3.49,.097,.23,.016,1],[4.62,.057,-.34,.010,.79]]){
+      for(const [t,h,scale] of [[0,.038,1],[.21,.016,1.04],[.41,.008,.91],[.59,.005,.75],[.79,.003,.5],[1,-.016,0]]){
+        if(t===.59&&length<.085)continue;
+        const knot=Math.sin(8*t+start),a=start+bend*t*t+.106*knot;
+        const c=Math.cos(a),s=Math.sin(a),d=.013+length*t;
+        const u=start/(2*Math.PI),along=7*(h*lift-.84*length*t);
+        if(t===1){
+          // Close the taper underground with a single fan, saving the
+          // extra cross section for the bends of the longer runs.
+          const k=position.length/3;
+          point(c*d,h,s*d,u,along,3,.41);
+          for(let j=k-5;j<k-1;j++)indices.push(j,j+1,k);
+          break;
+        }
         for(let j=0;j<=4;j++){
-          const v=j/4,b=(2*v-1)*scale*width,k=position.length/3;
-          const y=j===0||j===4?-.033:h-.72*Math.abs(b);
-          point(c*d-s*b,y,s*d+c*b,start/(2*Math.PI)+.20*v,-6*d,3,
-            .76+.59*Math.sin(v*Math.PI));
+          const v=j/4,f=j===0||j===4?2*v-1:(v-.5)*2.4+.12*knot;
+          const b=f*scale*width,k=position.length/3;
+          const y=j===0||j===4?-.019:h*lift+.0019*knot-1.11*width*scale*f*f;
+          point(c*d-s*b,y,s*d+c*b,u+.24*(v-.5),along,3,
+            .31+1.02*Math.sin(v*Math.PI)*(1+.12*knot*f));
           if(t&&j)quad(k-6,k-5,k,k-1);
         }
       }
@@ -491,13 +539,14 @@ const vertexShader=`
       // vertical stem, the limb sockets and the silhouette above it.
       if(pattern.z==3.){
         float contact=1.-smoothstep(.012,.10,y);
-        float twist=contact*(tint+.44*crown.w)*max(0.,dot(side,side)-.0004)*58.;
+        float twist=contact*(tint+.44*crown.w)*max(0.,dot(side,side)-.0004)*35.;
         offset+=vec2(-side.y,side.x)*twist;
         p.xz=root.xz+offset*root.w;
         p.y+=root.w*dot(offset,bedSlope)*contact;
         // Encode damp contact on the stem between kinds 3 and 4. Use
         // the crevices already sampled for bark, with more moss in shade.
-        uvKind.z+=.88*(1.-smoothstep(-.004,.047,y))*(1.-.39*crown.x);
+        uvKind.xy+=vec2(tint,.37*root.w);
+        uvKind.z+=.94*(1.-smoothstep(-.012,.086,y))*(1.-.29*crown.x);
       }
     #endif
     float reach=length(side);
@@ -521,7 +570,7 @@ const vertexShader=`
     green+=vec3(.13,.114,.05)*through;
     green*=pattern.w*(distant?exposed:mix(family==1.?.90:.76,1.,exposed));
     vec3 wood=mix(vec3(.177,.159,.144),vec3(.46,.371,.282),max(.0,diffuse)*open);
-    wood*=pattern.w*mix(.57,1.,smoothstep(-.004,.044,y));
+    wood*=pattern.w*mix(.46,1.,smoothstep(-.011,.023,y));
     colour=vec4(mix(green,wood,trunk)*shape.z,opacity);
     gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
   }`;
@@ -544,8 +593,12 @@ const fragmentShader=`
     float cover=bark ? 1. : smoothstep(.066,.52,n);
     vec3 rgb=colour.rgb*(bark ? .28+1.28*n : .69+.70*n);
     if(bark && uvKind.z<4.){
-      float moss=smoothstep(.22,.62,uvKind.z-3.+.86*(.46-n));
-      rgb=mix(rgb,colour.rgb*vec3(.48,.69,.29)*(.66+1.23*n),moss);
+      // Read the broad variation of the same relief at a fixed scale
+      // so lichen patches do not grow as the camera moves away.
+      float patchiness=textureLod(atlas,uvKind.xy+vec2(.31,.18),4.).a;
+      float moss=smoothstep(.51,.89,uvKind.z-3.+4.35*(patchiness-.475)+.29*(.46-n));
+      vec3 scale=mix(vec3(1.05,1.06,1.05),vec3(.89,1.23,.46),moss);
+      rgb=colour.rgb*scale*(.1+2.03*n);
     }else if(uvKind.z>.5&&uvKind.z<1.5){
       // Round off each clump without imposing the triangular needle
       // envelope on the outer leaves. Low mip coverage is not shade.

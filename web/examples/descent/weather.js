@@ -59,7 +59,7 @@ export function atmosphere(){
   };
 }
 
-export const weatherGLSL=/* glsl */`
+const cloudFieldGLSL=/* glsl */`
 uniform highp sampler3D weather;
 uniform highp sampler3D cloudDensity;
 uniform mat3 planetBasis;
@@ -138,19 +138,54 @@ vec4 cloudBank(vec3 p,float width,float height,out vec3 bend){
     // Keep the 3D displacement in the unfiltered cloud frame. Only
     // the optical profile below changes with the angular footprint.
     vec3 raw=cloudProfile(system.w,cell,vapour);
-    lift=1370.*(height-raw.y)/raw.z+2050.*(cell.b+.42*vapour.r);
+    // Develop the cap over its foot. A whole bank displaced by a
+    // fixed horizontal vector per kilometre looked combed from above.
+    lift=700.+430.*((height-raw.y)/raw.z-.5)+2050.*(cell.b+.42*vapour.r);
     // Break the lattice of the optical volume through two independent
     // displacements. Both inputs are unfiltered here. Their mips only
     // change once the entire optical octave is unresolved.
     // Tilt growing plumes through the layer. The same displacement
     // applies to every ray through this parcel, including the mirror.
-    vec3 incline=vec3(.58,-.16,-.29)+system.xyz*.000047;
+    // Only horizontal drift leans the column. Bound displacement
+    // through the depth of a cell so that the updraft stays connected.
+    vec3 vertical=p/cloudR;
+    vec3 wind=system.xyz*.000015+.31*cell.agr;
+    vec3 incline=wind-vertical*dot(vertical,wind);
     bend=uplift*(8800.*cell.brg+1850.*vapour.agr+(height-6200.)*incline);
     vapour*=weight;
   }
   return vec4(cloudProfile(system.w,filtered,vapour),lift);
 }
 
+`;
+
+// Intersect the sunlight ray at a representative condensation height.
+// This is a soft estimate of the interrupted beam at terrain vertices,
+// independent of the screen and of the view direction. Only the broad
+// moisture and optical fields contribute at this sampling frequency.
+export const weatherShadeGLSL=/* glsl */`
+float weatherShade(vec3 point,float altitude,float clearance){
+  float activeBand=smoothstep(cloudFloor,5700.,clearance)*(1.-smoothstep(180000.,570000.,clearance));
+  if(activeBand<=0.)return 0.;
+  vec3 up=normalize(point+vec3(0.,cloudR,0.));
+  float mu=dot(up,sun);
+  float bed=max(0.,altitude);
+  if(mu<=.08||bed>=6200.)return 0.;
+  float b=(cloudR+bed)*mu;
+  float k=(6200.-bed)*(2.*cloudR+6200.+bed);
+  float t=k/(sqrt(b*b+k)+b);
+  vec3 p=transport*((cloudR+bed)*up+t*sun);
+  vec3 bend;
+  vec4 bank=cloudBank(p*(cloudR/(cloudR+6200.)),680.,6200.,bend);
+  vec3 uvw=flow*(p+bend+vec3(.94,-.33,.27)*bank.a)/vec3(18670.,13710.,16190.);
+  float mass=textureLod(cloudDensity,uvw,2.).r-.5;
+  float cover=smoothstep(.29,.77,bank.r+.41*mass);
+  return cover*activeBand*smoothstep(.08,.3,mu)*smoothstep(0.,2100.,6200.-bed);
+}
+`;
+
+export const weatherShadowGLSL=cloudFieldGLSL+'uniform vec3 sun;\n'+weatherShadeGLSL;
+export const weatherGLSL=cloudFieldGLSL+/* glsl */`
 // Solve |eye + t ray| = R + h without subtracting two squared radii.
 // Clip to the foreground segment of the shell and the actual terrain.
 // Tangent and horizontal rays use the same path as vertical rays.
@@ -274,7 +309,9 @@ vec4 cloudMarch(vec3 ray,vec3 start,float entry,float span,float limit,bool down
     vec3 uvw=vec3(0.);
     float mass=cloudMean,detail=cloudMean,edge=cloudMean;
     if(largeLod<lastCloudLod){
-      vec3 lifted=position+bend+vec3(.94,-.33,.27)*bank.a
+      // Resolve a deeper core along the local planetary vertical.
+      // Centre the stretch around the same 6.2 km weather surface.
+      vec3 lifted=position-p*((height-6200.)*(.44/cloudR))+bend+vec3(.94,-.33,.27)*bank.a
                        +shear*((height-6200.)/3200.);
       uvw=flow*lifted/vec3(18670.,13710.,16190.);
       mass=cloudOpticalNoise(uvw,largeLod);
@@ -296,7 +333,7 @@ vec4 cloudMarch(vec3 ray,vec3 start,float entry,float span,float limit,bool down
     // Broaden the condensation transition as unresolved eddies vanish.
     // Compensate for lost variance in both humidity and optical noise.
     float sigma=.154*smoothstep(.35,5.,largeLod);
-    float density=smoothstep(-.066-sigma,.146+sigma,bulk+.302*detail+.131*edge)*profile;
+    float density=smoothstep(-.037-sigma,.117+sigma,bulk+.302*detail+.131*edge)*profile;
     if(density<minDensity)continue;
     float light=largeLod<lastCloudLod?cloudOpticalNoise(uvw+toSun,largeLod):cloudMean;
     // A tapering cap above the sample casts a diffuse shadow. The
@@ -304,12 +341,14 @@ vec4 cloudMarch(vec3 ray,vec3 start,float entry,float span,float limit,bool down
     float cap=1.-h;
     float column=max(0.,bank.r-.421+.72*light)*cap*cap*bank.z;
     float beam=exp(-.0022*slant*column);
-    float glow=sat(.065+.35*h+.24*detail+.15*edge+.48*beam+1.26*(mass-light)-.19*density);
+    // Diffuse sky fill remains under the deck. Weight direct light
+    // by the optical gradient towards the sun, not just altitude.
+    float glow=sat(.038+.30*h+.32*detail+.21*edge+.52*beam+1.86*(mass-light)-.27*density);
     vec3 cloud=mix(vec3(.066,.102,.164),vec3(1.37,1.32,1.25),glow);
     cloud+=vec3(.79,.58,.33)*back*(1.-density);
     float distanceEye=max(0.,baseAir+along);
     cloud=mix(haze,cloud,exp(-distanceEye*extinction));
-    float opacity=1.-exp(-density*ds*.00121);
+    float opacity=1.-exp(-density*ds*.00155);
     result.rgb+=result.a*opacity*cloud;
     result.a*=1.-opacity;
     if(result.a<.008)break;

@@ -45,7 +45,8 @@ test('collars retain the bed under each stem when culling reassigns the instance
 test('tapering lateral roots return below the soil on unequal runs, in the trunk batch',t=>{
   const forest=createForest(()=>-Infinity,sun);
   t.after(()=>forest.dispose());
-  const {position,pattern,pine,broadleaf}=forest.mesh.children[1].geometry.attributes;
+  const {attributes,index}=forest.mesh.children[1].geometry;
+  const {position,pattern,pine,broadleaf}=attributes;
   const buried=new Set();
   let shoulder=0;
   for(let i=0;i<position.count;i++){
@@ -61,4 +62,32 @@ test('tapering lateral roots return below the soil on unequal runs, in the trunk
     if(d>.045&&y>0)shoulder++;
   }
   ok(buried.size>=3&&shoulder>=4);
+  // Long crests must stay above the bed past the collar. The extra
+  // bends share the original stem and root triangle budget.
+  let faces=0,crests=0;
+  for(let i=0;i<index.count;i+=3)faces+=pattern.getZ(index.getX(i))===3;
+  for(let i=0;i<position.count;i++){
+    if(pattern.getZ(i)===3&&position.getY(i)>.001&&Math.hypot(position.getX(i),position.getZ(i))>.065)crests++;
+  }
+  ok(faces<=380&&crests>=3);
+});
+
+test('bark keeps dark fissures and raised lips across the repeated atlas seam',t=>{
+  const forest=createForest(()=>-Infinity,sun);
+  t.after(()=>forest.dispose());
+  const {data,width,height}=forest.atlas.image;
+  const relief=(x,y)=>data[4*((y%height)*width+x%width)+3];
+  let dark=0,light=0,edge=0,interior=0;
+  for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+    const a=relief(x,y);
+    dark+=a<55;
+    light+=a>170;
+    const dx=Math.abs(a-relief(x+1,y)),dy=Math.abs(a-relief(x,y+1));
+    if(x===width-1)edge+=dx;
+    if(y===height-1)edge+=dy;
+    interior+=dx+dy;
+  }
+  const area=width*height;
+  ok(dark>.025*area&&light>.08*area);
+  ok(edge/(width+height)<1.25*interior/(2*area));
 });
