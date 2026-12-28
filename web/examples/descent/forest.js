@@ -3,6 +3,7 @@ import {createFoliageLight} from '../../src/foliage-light.js';
 import {noise,radius,elevation} from './site.js';
 import {climate,createPlacement,grade} from './placement.js';
 import {instanceWrites} from './meadow.js';
+import {createAerialForest} from './aerial-forest.js';
 
 function sequence(seed) {
   return ()=>(seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296;
@@ -137,7 +138,12 @@ function needles() {
 // Six growth habits seen from two perpendicular directions. An array
 // keeps each silhouette independent all the way down to the last mip.
 // The far pass still needs just two planes and one filtered tap.
-const habits=6;
+const profiles=[
+  [134,498,.08,.66,  .02,22], [167,489,.27,.54, .23,17],
+  [205,496,.31,.39,-.06,17], [104,475,.23,.69,-.12,23],
+  [231,495,.43,.45, .08,15], [153,435,.27,.32,-.23,16],
+];
+const habits=profiles.length;
 function crownAtlas() {
   const width=256,height=512,area=width*height;
   const pixels=new Uint8Array(area*habits*2);
@@ -157,11 +163,7 @@ function crownAtlas() {
   // The crown envelope sets where the longest arms grow. Some trees
   // carry their weight low, others lose the skirt or the leading shoot.
   for(let form=0;form<habits;form++) {
-    const [base,top,belly,taper,drift,tiers]=[
-      [134,498,.08,.66,  .02,22], [167,489,.27,.54, .23,17],
-      [205,496,.31,.39,-.06,17], [104,475,.23,.69,-.12,23],
-      [231,495,.43,.45, .08,15], [153,435,.27,.32,-.23,16],
-    ][form];
+    const [base,top,belly,taper,drift,tiers]=profiles[form];
     for(let view=0;view<2;view++) {
       const layer=form*2+view;
       stroke(layer,128,3,0,top-4,1,112);
@@ -306,11 +308,28 @@ function prototype(near){
   return g;
 }
 
+// The terrain receiver and the distant crowns share one visibility law.
+// Near a walker restore all stems, even at the edge of the baked window.
+// This also leaves the entire 56 m transfer from the treeline untouched.
+const reach=393,inner=180,horizon=570,nearby=56,edgeEnd=160;
+// At .86 through the ramp even an opaque trunk has coverage .0534,
+// safely below the .06 fragment cutoff. Reject its whole batch early.
+const drawLimit=inner+.86*(horizon-inner);
+export const forestWeightGLSL=/* glsl */`
+float forestWeight(vec3 root){
+  float d=distance(root,cameraPosition);
+  float edge=smoothstep(210.,${reach}.,length(root.xz))*smoothstep(${nearby}.,${edgeEnd}.,d);
+  return (1.-edge)*(1.-smoothstep(${inner}.,${horizon}.,d));
+}
+`;
+
 const vertexShader=`
   attribute vec4 root, shape, trait, crown;
   attribute vec4 pattern;
   uniform vec3 light;
-  uniform float amount;
+  #ifdef STAND
+    ${forestWeightGLSL}
+  #endif
   varying vec3 uvKind;
   varying vec4 colour;
   varying float veil;
@@ -319,7 +338,10 @@ const vertexShader=`
     // Age changes the length of bare stem independently of tree height.
     // Raise the whorls on the stem, keeping both impostor feet buried.
     bool distant=pattern.z<1.5;
+    float opacity=shape.w;
     #ifdef STAND
+      opacity*=forestWeight(root.xyz);
+      if(opacity<.0599){gl_Position=vec4(0.,0.,2.,1.);return;}
       // Rotation changes with the tangent chart. The habit must not.
       uvKind.z+=2.*floor(fract(root.w*17.23+trait.w*7.61)*${habits}.);
     #endif
@@ -335,7 +357,19 @@ const vertexShader=`
     float trunk=step(2.5,pattern.z);
     float width=pattern.z==3. ? 1. : trait.x;
     vec2 offset=side*width+trait.yz*y;
-    vec3 p=root.xyz+vec3(offset.x,y*(1.-.5*crown.w),offset.y)*root.w*amount;
+    #ifdef STAND
+      // Vertical impostors project to two hairlines at nadir. Spread
+      // their upper and lower sprays on opposite sides of the axis
+      // as the eye rises. Both retain their height and share a centre.
+      vec3 eye=cameraPosition-root.xyz;
+      float above=smoothstep(.63,.98,eye.y*inversesqrt(max(.01,dot(eye,eye))));
+      vec2 across=pattern.z<.5?vec2(-shape.y,shape.x):shape.xy;
+      vec2 spread=side+across*((y-.43)*above*(.43+.09*trait.w));
+      // Keep every corner inside the same .28-radius crown used to
+      // compute the immutable cell bounds, including on leaning trees.
+      offset=spread*(width*.28*inversesqrt(dot(spread,spread)))+trait.yz*y;
+    #endif
+    vec3 p=root.xyz+vec3(offset.x,y*(1.-.5*crown.w),offset.y)*root.w;
     float reach=length(side);
     float diffuse=dot(side,light.xz)/max(reach,.012);
     float open=mix(mix(crown.x,crown.y,smoothstep(.09,.49,y)),crown.z,smoothstep(.49,.91,y));
@@ -356,7 +390,7 @@ const vertexShader=`
     green*=pattern.w*exposed;
     vec3 wood=mix(vec3(.177,.159,.144),vec3(.46,.371,.282),max(.0,diffuse)*open);
     wood*=mix(.52,1.,smoothstep(.0,.085,y));
-    colour=vec4(mix(green,wood,trunk)*shape.z,shape.w);
+    colour=vec4(mix(green,wood,trunk)*shape.z,opacity);
     gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
   }`;
 
@@ -472,8 +506,50 @@ function bakeCrowns(cells,sun) {
     for(let i=0;i<3;i++)data[12+i]=light[probe++];
 }
 
+// Project a porous crown rather than a solid cone touching the ground.
+// The contact core and each whorl have distinct widths. Use the same
+// envelope and tilt as the tree without consuming its planting stream.
+function penumbra(shade,cx,cz,r,depth){
+  const inv=1/(r*r);
+  const x0=Math.max(0,Math.floor(cx-r)),x1=Math.min(1023,Math.floor(cx+r));
+  const z0=Math.max(0,Math.floor(cz-r)),z1=Math.min(1023,Math.floor(cz+r));
+  for(let j=z0;j<=z1;j++)for(let i=x0;i<=x1;i++){
+    const f=((i+.5-cx)**2+(j+.5-cz)**2)*inv;
+    if(f<1){
+      const k=j*1024+i;
+      shade[k]=Math.min(shade[k],255-depth*(1-f));
+    }
+  }
+}
+
+function castCrown(shade,tree,sun){
+  const [x,,z,h,cos,sin,,,width,dx,dz,tint]=tree,top=h*(1-.5*tree[15]);
+  const hash=h*17.23+tint*7.61;
+  const [base,tip,belly,taper,drift]=profiles[Math.floor((hash-Math.floor(hash))*habits)];
+  const u=h*dx-top*sun.x/sun.y,v=h*dz-top*sun.z/sun.y;
+  const breadth=.214*h*width,tiers=Math.max(4,Math.ceil(.61*top));
+  penumbra(shade,512+x,512+z,.76+.055*h,144);
+  // Only the narrow stem projects across the opening below the skirt.
+  for(let s=.35/top;s<base*1.16/512-.16;s+=.35/top)
+    penumbra(shade,512+x+s*u,512+z+s*v,.65+.016*h,45);
+  let a=cos,b=sin;
+  for(let j=0;j<tiers;j++){
+    const t=(j+.37)/tiers,s=(base+(tip-base)*t)*1.16/512-.16;
+    const size=breadth*(t<belly?.43+.57*t/belly:((1-t)/(1-belly))**taper);
+    const cx=512+x+s*u+cos*drift*size,cz=512+z+s*v+sin*drift*size;
+    // Alternate long and short arms around a golden-angle spiral.
+    // The projected sun direction stays fixed for every limb.
+    penumbra(shade,cx,cz,.73+.76*size,125-48*t);
+    penumbra(shade,cx+.84*size*a,cz+.84*size*b,.56+.52*size,89-35*t);
+    const previous=a;
+    a=-.73737*a-.67549*b;
+    b=.67549*previous-.73737*b;
+  }
+}
+
 export function bakeForest(height,sun,origin) {
   const mapSite=createPlacement(origin);
+  const aerial=origin?createAerialForest(sun):null;
   const rand=sequence(457421),traits=sequence(93356),shade=new Uint8Array(1024*1024).fill(255);
   const cells=new Map(),lakeRoots=new Map(),obstacles=[];
   const growth=sequence(717161);
@@ -485,12 +561,17 @@ export function bakeForest(height,sun,origin) {
     const low=THREE.MathUtils.smoothstep(.57*gap+.43*age(),.43,.81);
     const width=(.79+.46*form())*(1.-.19*low);
     const gain=(.76+.33*random())*(1.-.14*low);
-    const dx=.086*(form()-.5),dz=.084*(form()-.5),c=Math.cos(turn),s=Math.sin(turn);
+    const dx=.086*(form()-.5),dz=.084*(form()-.5);
     const tint=.62*(stand-.5)+.78*(form()-.5);
+    if(!lake&&x*x+z*z>reach*reach){
+      aerial.stamp(x,z,h,width,low,tint);
+      return;
+    }
     // Consume every trait before fitting the immutable stem to the
     // currently drawn triangle. Its height must never drive the stream.
     y=height(x,z);
     if(!Number.isFinite(y))return;
+    const c=Math.cos(turn),s=Math.sin(turn);
     const data=new Float32Array([x,y,z,h,Math.cos(a),Math.sin(a),gain,1,
       width,dx*c-dz*s,dx*s+dz*c,tint,1,1,1,low]);
     // Reject overlapping roots after sampling all traits, so a rejected
@@ -506,20 +587,13 @@ export function bakeForest(height,sun,origin) {
       lakeRoots.get(key).push({u,v,h});
       if(x*x+z*z>600*600)return;
     }
+    aerial?.stamp(x,z,h,width,low,tint);
     const key=Math.floor(x/32)+64*Math.floor(z/32);
     let cell=cells.get(key);
     if(!cell)cells.set(key,cell={trees:[]});
     cell.trees.push({data});
     obstacles.push(x,z,.019*h);
-    const top=h*(1-.5*low);
-    for(let s=0;s<top;s+=.54) {
-      const cx=512+x-s*sun.x/sun.y,cz=512+z-s*sun.z/sun.y;
-      const radius=.19*width*h*(1-s/top)+.72;
-      for(let j=Math.floor(cz-radius);j<=cz+radius;j++)for(let i=Math.floor(cx-radius);i<=cx+radius;i++) {
-        const f=((i+.5-cx)**2+(j+.5-cz)**2)/(radius*radius);
-        if(f<1&&i>=0&&i<1024&&j>=0&&j<1024) shade[j*1024+i]=Math.min(shade[j*1024+i],113+125*f);
-      }
-    }
+    castCrown(shade,data,sun);
   }
   // The original trailhead stand is a geographic landmark too. Replay
   // its seed stream in the lake chart, even after landing beside it.
@@ -540,7 +614,7 @@ export function bakeForest(height,sun,origin) {
       for(let i=0;i<24;i++)lakeTree(x+r*(2*rand()-1),z+r*(2*rand()-1));
     }
   }
-  if(origin)mapSite.visit(5.6,393,84188,(point,random)=>{
+  if(origin)mapSite.visit(5.6,900,84188,(point,random)=>{
     const {u,v,sign}=point;
     if(sign>0&&Math.abs(u)<448&&v>-181&&v<361)return;
     const {y,wet,trees}=climate(point);
@@ -569,35 +643,45 @@ export function bakeForest(height,sun,origin) {
     bounds.max.toArray(boxes,6*b+3);
     runs[b++]=k;
   }
-  return {packed,runs,boxes,shade,obstacles:new Float64Array(obstacles)};
+  return {packed,runs,boxes,shade,aerial:aerial?.data,obstacles:new Float64Array(obstacles)};
 }
 
 export function createForest(height,sun,seed=0,origin,baked,library) {
   const habitat=siteHabitat(seed,origin);
-  const {packed,runs,boxes,shade,obstacles:discs}=baked??bakeForest(height,sun,origin);
+  const {packed,runs,boxes,shade,aerial,obstacles:discs}=baked??bakeForest(height,sun,origin);
   const obstacles=new Array(discs.length/3);
   for(let i=0;i<obstacles.length;i++)
     obstacles[i]={x:discs[i*3],z:discs[i*3+1],radius:discs[i*3+2]};
   const bounds=new THREE.Box3(),bound=new THREE.Sphere();
-  const shadow=map(shade,1024),atlas=library?.atlas??needles(),amount={value:1};
-  const material=new THREE.ShaderMaterial({uniforms:{amount,atlas:{value:atlas},light:{value:sun}},
+  const shadow=map(shade,1024),atlas=library?.atlas??needles();
+  const material=new THREE.ShaderMaterial({uniforms:{atlas:{value:atlas},light:{value:sun}},
     side:THREE.DoubleSide,alphaToCoverage:true,vertexShader,fragmentShader});
   const silhouettes=library?.silhouettes??crownAtlas();
   if(library)Object.assign(library,{atlas,silhouettes});
   const stand=new THREE.ShaderMaterial({defines:{STAND:1},
-    uniforms:{amount,atlas:{value:silhouettes},light:{value:sun}},
+    uniforms:{atlas:{value:silhouettes},light:{value:sun}},
     side:THREE.DoubleSide,alphaToCoverage:true,vertexShader,fragmentShader});
   const capacity=obstacles.length+treelineBudget;
   const mesh=new THREE.Group(),far=batch(false,capacity,stand),near=batch(true,capacity,material);
   mesh.add(far.mesh,near.mesh);
   const frustum=new THREE.Frustum(),clip=new THREE.Matrix4();
+  let roof=-Infinity;
+  for(let i=4;i<boxes.length;i+=6)roof=Math.max(roof,boxes[i]);
   let localTrees;
-  return {mesh,shadow,atlas,obstacles,habitat,origin,height,attachTreeline(query){localTrees=query;},
+  return {mesh,shadow,aerial,atlas,obstacles,habitat,origin,height,attachTreeline(query){localTrees=query;},
     update(clearance,camera,cull=true,observer=null) {
-    mesh.visible=clearance<2550;
-    if(!mesh.visible)return;
-    amount.value=1-THREE.MathUtils.smoothstep(clearance,1200,2550);
-    if(camera&&cull) {
+    const limit=cull?drawLimit:horizon;
+    const resident=camera?camera.position.y-roof<limit:clearance<horizon;
+    // The highest root in treeline.planetStand is below 777 m. No
+    // promoted tree, frustum update or cell lookup is needed in orbit.
+    const promote=camera&&localTrees&&camera.position.y<777+nearby;
+    if(!resident&&!promote){
+      if(far.mesh.visible)far.finish();
+      if(near.mesh.visible)near.finish();
+      mesh.visible=false;
+      return;
+    }
+    if(camera&&cull){
       camera.updateMatrixWorld();
       frustum.setFromProjectionMatrix(clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
     }
@@ -605,7 +689,15 @@ export function createForest(height,sun,seed=0,origin,baked,library) {
     // replaces one Vector3, Sphere and subarray per loaded tree.
     function show(data,i,alpha) {
       const h=data[i+3];
-      const center=bound.center.set(data[i],data[i+1]+.41*h,data[i+2]);
+      const center=bound.center.set(data[i],data[i+1],data[i+2]);
+      // Fading stays on the GPU so moving the eye does not rewrite
+      // the whole visible stand. Only cull a completely invisible root.
+      if(camera){
+        const range=camera.position.distanceToSquared(center);
+        if(range>=limit*limit)return;
+        if(cull&&range>=edgeEnd*edgeEnd&&center.x*center.x+center.z*center.z>=reach*reach)return;
+      }
+      center.y+=.41*h;
       bound.radius=.74*h;
       if(camera&&cull&&!frustum.intersectsSphere(bound))return;
       const d2=camera?camera.position.distanceToSquared(center):Infinity;
@@ -619,17 +711,18 @@ export function createForest(height,sun,seed=0,origin,baked,library) {
       if(t<1)far.add(id,data,i,alpha*Math.min(1,(1-t)*1.47));
       if(t>0)near.add(id,data,i,alpha*Math.min(1,t*1.47));
     }
-    for(let b=0;b<runs.length;b++) {
+    if(resident)for(let b=0;b<runs.length;b++) {
       if(camera&&cull){
         bounds.min.fromArray(boxes,b*6);
         bounds.max.fromArray(boxes,b*6+3);
-        if(!frustum.intersectsBox(bounds))continue;
+        if(!frustum.intersectsBox(bounds)||bounds.distanceToPoint(camera.position)>=drawLimit)continue;
       }
       for(let i=b?runs[b-1]:0;i<runs[b];i+=stride)show(packed,i,1);
     }
-    if(camera&&localTrees)localTrees(camera.position,show);
+    if(promote)localTrees(camera.position,show);
     far.finish();
     near.finish();
+    mesh.visible=far.mesh.visible||near.mesh.visible;
   },dispose(){
     far.mesh.geometry.dispose();
     near.mesh.geometry.dispose();

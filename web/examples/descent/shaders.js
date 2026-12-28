@@ -5,6 +5,8 @@ import {bodyShadow} from './body-shadow.js';
 import {weatherGLSL} from './weather.js';
 import {printGLSL,farPrintGLSL} from './tracks.js';
 import {stoneGLSL} from './stone.js';
+import {forestWeightGLSL} from './forest.js';
+import {groveNear,groveFar} from './aerial-forest.js';
 import {sedimentGLSL} from './sediment.js';
 import {daylightGLSL} from '../../src/daylight.js';
 
@@ -186,6 +188,7 @@ uniform float facetScale;
 ${lakeSurface}
 ${sedimentGLSL}
 #ifndef LAKE
+${forestWeightGLSL}
 ${stoneGLSL}
 
 #ifndef RIDGE
@@ -305,23 +308,30 @@ vec3 verge(vec2 p,vec3 n,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
 #endif
 
 vec3 shore(vec3 n,vec2 p,vec3 eye) {
-  float r=length(p);
+  float r=length(p),rangeToEye=distance(site,cameraPosition);
   float high=max(smoothstep(52.,164.,r)*smoothstep(.0,4.,h),smoothstep(600.,1350.,h));
   high=max(high,smoothstep(310.,510.,r));
   // Resolve soil under distant observers as well as at the landing
   // site. Preserve cliff and alpine rock on steep or high ground.
   float meadow=smoothstep(.56,.93,n.y)*(1.-smoothstep(600.,1350.,h));
-  high*=1.-meadow*(1.-smoothstep(20.,90.,distance(site,cameraPosition)));
+  high*=1.-meadow*(1.-smoothstep(20.,90.,rangeToEye));
+  // The clearing material only represents nearby ground. At altitude
+  // the terrain below the eye must use the same biome as its neighbours.
+  high=max(high,smoothstep(104.,276.,rangeToEye)*smoothstep(.0,4.,h));
   high=max(high,smoothstep(740.,1008.,h));
   float shade=1.;
+  float trees=forestWeight(site);
+  float canopy=1.;
   #ifndef FOOT
-  if(r<4210. && r>180.)shade*=mix(1.,texture(pathMask,vec3(clamp(p/8192.+.5,.00049,.99951),2.)).g,1.-smoothstep(110.,310.,clearance));
+  float regional=(1.-smoothstep(110.,310.,clearance))*(1.-trees)*(1.-smoothstep(3570.,4090.,r));
+  if(regional>0.)canopy=mix(1.,texture(pathMask,vec3(p/8192.+.5,2.)).g,regional);
   #endif
-  if(r<760.)shade*=mix(1.,texture(pathMask,vec3(clamp(p/1024.+.5,.00049,.99951),2.)).r,1.-smoothstep(1200.,2550.,clearance));
+  if(trees>0.&&r<512.)canopy*=mix(1.,texture(pathMask,vec3(p/1024.+.5,2.)).r,trees);
   #ifdef TREAD
     shade*=localLight;
   #else
-    if(r<58.)shade*=mix(1.,texture2D(groveShadow,(p+vec2(32.,48.))/vec2(64.,80.)).r,1.-smoothstep(350.,720.,clearance));
+    if(r<58.&&clearance<${groveFar}.)shade*=mix(1.,texture2D(groveShadow,(p+vec2(32.,48.))/vec2(64.,80.)).r,
+      1.-smoothstep(${groveNear}.,${groveFar}.,clearance));
   #endif
   #if defined(WIND_ONLY) && !defined(WALKER)
     const float body=0.;
@@ -348,6 +358,10 @@ vec3 shore(vec3 n,vec2 p,vec3 eye) {
   shade*=1.-.63*body;
   shade=shade*shade*(1.-.48*compression);
   vec4 light=terrainExposure(p);
+  // Tree shadows attenuate direct sunlight. Skylight still reaches the
+  // forest floor through gaps between the crowns.
+  light.r*=canopy*canopy;
+  light.g*=.64+.36*canopy;
   vec3 geographic=planetBasis*normalize(site+vec3(0.,R,0.));
   // Match the original selection of each material. A polar soil pixel
   // also satisfies the rock cap test, but low latitudes need no samples

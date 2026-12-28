@@ -1,4 +1,35 @@
 import {biomeGLSL} from './biome.js';
+import {canopySpan} from './aerial-forest.js';
+
+// Each corner carries a translated patch of the *same* rock scan. Adjacent
+// triangles share both edge patches. Compute the footprint before selecting
+// a triangle, otherwise its discontinuous UV offsets print dark mip seams.
+export const screeGLSL=/* glsl */`
+vec2 slabOffset(ivec2 cell){
+  uvec2 h=uvec2(cell)*uvec2(1664525u,22695477u)+1013904223u;
+  h=(h^(h.yx>>16u))*2246822519u;
+  return vec2((h^(h.yx>>13u))>>9u)*(1./8388608.);
+}
+vec4 scree(vec2 uv){
+  vec2 dx=dFdx(uv),dy=dFdy(uv);
+  vec2 lattice=mat2(2.35,0.,-1.35677,2.71355)*uv;
+  ivec2 cell=ivec2(floor(lattice));
+  vec2 f=fract(lattice);
+  bool upper=f.x+f.y>1.;
+  if(upper)f=1.-f;
+  int s=upper?-1:1;
+  if(upper)cell+=ivec2(1);
+  vec3 w=vec3(1.-f.x-f.y,f);
+  // Preserve the RMS relief through a blend, including at the junction
+  // of three patches. RG are slopes, BA are tone and weathering.
+  w=normalize(w*w);
+  const vec4 mean=vec4(128./255.,128./255.,.44,.46);
+  vec4 a=textureGrad(rockFace,uv+slabOffset(cell),dx,dy);
+  vec4 b=textureGrad(rockFace,uv+slabOffset(cell+ivec2(s,0)),dx,dy);
+  vec4 c=textureGrad(rockFace,uv+slabOffset(cell+ivec2(0,s)),dx,dy);
+  return clamp(mean+w.x*(a-mean)+w.y*(b-mean)+w.z*(c-mean),0.,1.);
+}
+`;
 
 // Shared by the direct terrain and the reflected eye. All orientations
 // and blend weights are in world space, including across LOD handoffs.
@@ -76,6 +107,10 @@ struct SnowField {
 SnowField bareSnowField(){
   return SnowField(vec2(0.),vec2(0.),vec2(0.),.79,0.,0.);
 }
+vec4 windChart(vec2 p){
+  float sag=dot(p,p)/(2.*R);
+  return snowOrigin+(p.x*snowEast+p.y*snowSouth-sag*snowUp)/(1.+sag/(2.*R));
+}
 SnowField snowField(vec2 p){
   vec3 dx=dFdx(site),dy=dFdy(site);
   float span=max(length(dx),length(dy));
@@ -83,8 +118,7 @@ SnowField snowField(vec2 p){
   if(visible<=0.)return bareSnowField();
   // Follow the wind in metres using split planetary coordinates.
   p*=R/(R+h);
-  float sag=dot(p,p)/(2.*R);
-  vec4 uv=snowOrigin+(p.x*snowEast+p.y*snowSouth-sag*snowUp)/(1.+sag/(2.*R));
+  vec4 uv=windChart(p);
   vec2 basin=texture2D(field,uv.zw/snowBasin).ba-.5;
   vec2 bank=texture2D(field,uv.xy+.091*basin).ba-.5;
   vec2 driftUV=uv.zw+vec2(.093,.14)*bank;
@@ -155,6 +189,7 @@ vec3 snowLight(Powder coat,vec3 eye,vec3 face,vec3 vis,vec3 contact){
 }
 
 #ifndef FOOT
+${screeGLSL}
 vec3 stone(vec3 n,vec2 p,vec3 eye,vec3 contact,float shade,vec4 light,SnowField snowData) {
   // Invert the quadratic chart of reliefDistance. Divide the chart
   // slopes by its local stretch to recover derivatives per metre.
@@ -163,7 +198,8 @@ vec3 stone(vec3 n,vec2 p,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   vec2 stretch=sqrt(1.+64.*edge);
   vec2 uv=sign(metre)*(min(abs(metre),vec2(.25))+2.*edge/(1.+stretch));
   vec4 surface=texture2D(facet,uv+.5);
-  float support=(1.-smoothstep(.41,.5,max(abs(uv.x),abs(uv.y))))*smoothstep(70.,215.,length(p));
+  float support=(1.-smoothstep(.41,.5,max(abs(uv.x),abs(uv.y))))*
+    max(smoothstep(70.,215.,length(p)),smoothstep(104.,276.,distance(site,cameraPosition)));
   vec3 local=(surface.rgb-128./255.)*2.;
   local.xz/=stretch;
   local*=inversesqrt(max(.01,dot(local,local)));
@@ -176,7 +212,17 @@ vec3 stone(vec3 n,vec2 p,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   vec3 geographic=planetBasis*up;
   vec4 mass=biomeFold(geographic,h);
   float highland=smoothstep(28.,144.,h);
+  // An intermediate catchment scale bends the inherited fault field.
+  // Use the split planetary frame, even where the tangent coordinates
+  // happen to be zero. The same ledge must not drift during a zoom.
+  vec2 basinUV=windChart(p*(R/(R+h))).zw/snowBasin;
+  // The field has 256 texels per axis. Use a minimum footprint to
+  // suppress fine curl, but still prefilter when a pixel spans a valley.
+  vec2 bx=dFdx(basinUV),by=dFdy(basinUV);
+  float basinLod=max(2.4,8.+.5*log2(max(1.e-12,max(dot(bx,bx),dot(by,by)))));
+  vec2 basin=textureLod(field,basinUV,basinLod).ba-.5;
   vec3 q=vec3(p.x,h,p.y)+vec3(28.,15.,-21.)*(mass.bab-.5);
+  q.xz+=mat2(18.,-7.,11.,23.)*basin;
   // Use two independent fold channels for the scree. A single shared
   // displacement would preserve an entire diagonal of repeating marks.
   q.z+=highland*16.*(mass.a-.5);
@@ -186,7 +232,7 @@ vec3 stone(vec3 n,vec2 p,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   // The headwalls contain much larger intact faces than the scree.
   // Widen the top projection enough to resolve gullies at a grazing angle.
   vec4 x=texture2D(rockFace,vec2(q.z+.24*q.y,q.y-.19*q.z)/vec2(858.,1103.));
-  vec4 y=texture2D(rockFace,vec2(q.x-.4*q.z,q.z+.4*q.x)/257.);
+  vec4 y=scree(vec2(q.x-.4*q.z,q.z+.4*q.x)/257.);
   vec4 z=texture2D(rockFace,vec2(q.x-.33*q.y,q.y+.12*q.x)/vec2(923.,1259.));
   vec2 grain=weights.x*x.ba+weights.y*y.ba+weights.z*z.ba;
   // Convert the filtered slopes back into terrain tangent perturbations.
@@ -200,8 +246,9 @@ vec3 stone(vec3 n,vec2 p,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   // Perturb these unrelated periods independently of the rock chart.
   // Follow the folds all the way to the waterline. Fading the offsets
   // with elevation would reinstate exact tile periods on the flats.
-  vec4 cover=texture2D(field,(p+vec2(57.,31.)*(mass.ba-.5))/211.);
-  vec4 scrub=texture2D(field,(p+vec2(6.7,5.3)*(cover.ba-.5))/43.);
+  vec2 drainage=mat2(-24.,17.,31.,16.)*basin;
+  vec4 cover=texture2D(field,(p+drainage+vec2(57.,31.)*(mass.ba-.5))/211.);
+  vec4 scrub=texture2D(field,(p-.39*drainage+vec2(6.7,5.3)*(cover.ba-.5))/43.);
   // Two oblique cuts through the tilted strata. The second projection
   // breaks up long streaks along the first one's projection axis. Keep
   // the scale in world metres and let the mip chain filter the scree.
@@ -276,7 +323,32 @@ vec3 stone(vec3 n,vec2 p,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   vis.r*=1.-.54*fissure;
   vis.g*=1.-.42*fissure;
   vec3 ground=dayCoated(rainAlbedo(base,rain),n,eye,roughness,vis,film)*shade;
-  if(snow>0.)ground=mix(ground,snowLight(snowSurface(snowData,face),eye,face,vis,contact),snow);
+  // Continue the individually projected crowns into the regional biome.
+  // B is projected coverage, A is sun-facing coverage, premultiplied
+  // before mip generation. Both belong to the same chart as the roots.
+  float crownBlend=(1.-forestWeight(site))*(1.-smoothstep(570.,870.,length(p)));
+  // Beyond the averaging footprint, the projected crowns would be
+  // coarser than their reference illumination, reversing the contrast.
+  crownBlend*=1.-smoothstep(24.,57.6,length(fwidth(p)));
+  if(crownBlend>0.&&h>0.&&h<800.){
+    vec3 chart=vec3(p/${canopySpan.toFixed(1)}+.5,2.);
+    vec2 crown=texture(pathMask,chart).ba;
+    // Redistribute the existing beam around its 58 m mean. Replacing
+    // the biome radiance with a second albedo creates a luminous disk
+    // at the outer chart edge, especially on shaded slopes.
+    vec2 stand=textureLod(pathMask,chart,5.).ba;
+    float mean=stand.y/max(.001,stand.x);
+    vec3 beam=dayBeam*vis.r;
+    vec3 norm=max(vec3(.001),dayAmbient(face,vis)+beam*mean);
+    ground*=1.+crownBlend*beam*(crown.y-mean*crown.x)/norm;
+  }
+  if(snow>0.){
+    // The metre-scale scan hands off to drifts and scoured hollows
+    // on the windward face. Keep the snowline and all contacts intact.
+    vec3 drift=vec3(basin.x,0.,basin.y);
+    vec3 broad=normalize(face+.31*(drift-face*dot(face,drift)));
+    ground=mix(ground,snowLight(snowSurface(snowData,broad),eye,broad,vis,contact),snow);
+  }
   return ground;
 }
 #endif

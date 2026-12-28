@@ -38,16 +38,18 @@ export function snowTexels({snowNormal,snowHeight,snowRoughness}){
 }
 
 // One sampler for three independent charts, each with its own mip chain.
-export function groundLayers(trail,powder,canopy){
+export function groundLayers(trail,powder,canopy,aerial){
   const {width,height,data}=trail.image;
   if(width!==canopy.image.width||height!==canopy.image.height||
-     data.length!==powder.length||data.length!==4*width*height)throw Error('Incompatible ground maps');
+     data.length!==powder.length||data.length!==4*width*height||
+     (aerial&&aerial.length!==2*width*height))throw Error('Incompatible ground maps');
   const bytes=new Uint8Array(3*data.length);
   bytes.set(data);
   bytes.set(powder,data.length);
   const c=canopy.image.data;
   for(let i=0,j=2*data.length;i<c.length;i+=2,j+=4){
     bytes[j]=c[i];bytes[j+1]=c[i+1];
+    if(aerial){bytes[j+2]=aerial[i];bytes[j+3]=aerial[i+1];}
   }
   return layers(bytes,width,height,1);
 }

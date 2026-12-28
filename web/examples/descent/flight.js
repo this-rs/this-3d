@@ -334,7 +334,17 @@ function terrain(scene,uniforms,camera,data,tread,stencil,tiles) {
         const wet=contact?lake:openLake;
         mesh.material[3]=trace?mask:specialise&&altitude<lakeShortcut?wet:base;
       }
-      center.material=mesh.material[material(core.kind)];
+      // FOOT omits the regional biome. Only use it when the whole box
+      // is within the near material's full coverage, also in the mirror.
+      const eye=camera.position;
+      function kindAt(block){
+        if(block.kind!==1||under)return block.kind;
+        const {min,max}=block.box;
+        const x=Math.max(max.x-eye.x,eye.x-min.x),y=Math.max(max.y-eye.y,eye.y-min.y);
+        const z=Math.max(max.z-eye.z,eye.z-min.z);
+        return x*x+y*y+z*z<104*104?1:0;
+      }
+      center.material=mesh.material[material(kindAt(core))];
       let changed=false;
       for(let k=0;k<blocks.length;k++) {
         const {box,peak,kind}=blocks[k];
@@ -342,7 +352,7 @@ function terrain(scene,uniforms,camera,data,tread,stencil,tiles) {
         // The user can walk up to a formerly distant hillside. Include
         // soil and grass lighting as the ridge enters the near field.
         const near=!skip&&kind===2&&box.min.y<1350&&box.distanceToPoint(camera.position)<(box.min.y<=.81?116:90);
-        const id=skip?-1:material(near?0:kind);
+        const id=skip?-1:material(near?0:kindAt(blocks[k]));
         if(visible[k]!==id) {
           // A hidden slot can be overwritten before this block returns.
           if(skip)stream.offsets[k]=-1;
@@ -498,7 +508,8 @@ async function assemble(canvas,origin,shared,prepared,first=false){
   await yieldFrame();
   const treeline=createTreeline(data,forest.atlas,sun,{map:light.uniforms.lightMap.value,axis:light.uniforms.axis.value},forest,prepared?.trees);
   const canopies=packCanopies(forest.shadow,treeline.shadow),transmission=createTransmission();
-  const path=groundLayers(trail,shared.powder,canopies);
+  const path=groundLayers(trail,shared.powder,canopies,forest.aerial);
+  forest.aerial=undefined; // The array texture now owns the restoration copy.
   trail.dispose();
   const onAir=(x,z,area,vx,vz,radius)=>froth.emit(x,z,area,vx,vz,radius);
   const splash=createSplash({sun,surfaceAt:(x,z)=>lake.height(x,z),groundAt,

@@ -5,19 +5,31 @@ import {engines} from '../../scripts/support/engines.mjs';
 import {biomeGLSL,flatSnow} from './biome.js';
 import {worldFrame} from './world.js';
 import {groundFragment} from './shaders.js';
+import {screeGLSL} from './stone.js';
+import {bedding} from './soil.js';
 
 assert.ok(groundFragment.includes(biomeGLSL));
+assert.ok(groundFragment.includes(screeGLSL));
 const spans=[0,1,2,20,100,268,450,1250];
 const fringe=worldFrame(25,40);
 const fragment=`#version 300 es
 precision highp float;
+precision highp int;
 #define texture2D texture
 const float R=6371000.;
 uniform sampler2D field;
+#define rockFace field
+uniform bool testScree;
+${screeGLSL}
 uniform mat3 planetBasis;
 ${biomeGLSL}
 out vec4 colour;
 void main(){
+  if(testScree){
+    vec2 uv=gl_FragCoord.xy/64.-vec2(2.,1.5);
+    colour=vec4(scree(uv).b,texture(field,uv).b,0.,1.);
+    return;
+  }
   float h=350.+5.*floor(gl_FragCoord.x);
   vec3 geographic=vec3(0.,1.,0.),up=transpose(planetBasis)*geographic;
   if(gl_FragCoord.y>8.){
@@ -45,8 +57,9 @@ const browser=await chromium.launch({executablePath:engines().blink?.browser,hea
   args:['--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-dev-shm-usage']});
 try {
   const page=await browser.newPage({offline:true});
-  const [straight,rotated]=await page.evaluate(source=>{
-    const gl=new OffscreenCanvas(256,9).getContext('webgl2');
+  const rock=Buffer.from(bedding(42).image.data).toString('base64');
+  const [straight,rotated,samples]=await page.evaluate(({source,rock})=>{
+    const gl=new OffscreenCanvas(256,192).getContext('webgl2');
     const program=gl.createProgram();
     function attach(type,code){
       const shader=gl.createShader(type);
@@ -63,7 +76,7 @@ try {
     gl.useProgram(program);
     gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
     gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(4).fill(128));
-    return [[1,0,0,0,1,0,0,0,1],[0,1,0,-1,0,0,0,0,1]].map(basis=>{
+    const covers=[[1,0,0,0,1,0,0,0,1],[0,1,0,-1,0,0,0,0,1]].map(basis=>{
       gl.uniformMatrix3fv(gl.getUniformLocation(program,'planetBasis'),false,basis);
       gl.drawArrays(gl.TRIANGLES,0,3);
       const pixels=new Uint8Array(256*9*4);
@@ -71,7 +84,35 @@ try {
       if(gl.getError()!==gl.NO_ERROR)throw Error('WebGL readback failed');
       return [...pixels];
     });
-  },fragment);
+    const scan=Uint8Array.from(atob(rock),c=>c.charCodeAt(0));
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,512,512,0,gl.RGBA,gl.UNSIGNED_BYTE,scan);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.uniform1i(gl.getUniformLocation(program,'testScree'),1);
+    gl.drawArrays(gl.TRIANGLES,0,3);
+    const pixels=new Uint8Array(256*192*4);
+    gl.readPixels(0,0,256,192,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+    if(gl.getError()!==gl.NO_ERROR)throw Error('Missing scree');
+    return [...covers,[...pixels]];
+  },{source:fragment,rock});
+  // Measure correlation one full scan away in either direction. The
+  // unmodified channel is a control for both the UV period and contrast.
+  function period(channel,dx,dy){
+    let a=0,b=0,aa=0,bb=0,ab=0,n=0;
+    for(let y=0;y<192-dy;y++)for(let x=0;x<256-dx;x++){
+      const i=4*(x+y*256)+channel;
+      const u=samples[i],v=samples[i+4*(dx+dy*256)];
+      a+=u;b+=v;aa+=u*u;bb+=v*v;ab+=u*v;n++;
+    }
+    return {r:(ab*n-a*b)/Math.sqrt((aa*n-a*a)*(bb*n-b*b)),sigma:Math.sqrt(aa*n-a*a)/n};
+  }
+  for(const [x,y] of [[64,0],[0,64],[64,64]]){
+    const raw=period(1,x,y),field=period(0,x,y);
+    console.log({x,y,raw,field});
+    assert.ok(raw.r>.99&&raw.sigma>5,'Missing reference or wrong tile period');
+    assert.ok(Math.abs(field.r)<.15,'Repeated outcrop');
+    assert.ok(field.sigma>.85*raw.sigma,'Flattened mineral contrast');
+  }
   assert.deepEqual(straight,rotated,'recentring must preserve geographic exposure');
   for(const [row,span] of spans.entries())for(let x=0;x<256;x++){
     const h=350+5*x,i=4*(256*row+x);

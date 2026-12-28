@@ -6,6 +6,7 @@ import {createMeadow,bakeMeadow} from './meadow.js';
 import {plantCopse,createCopse} from './copse.js';
 import {flatSnow} from './biome.js';
 import {siteHabitat} from './forest.js';
+import {groveNear,groveFar} from './aerial-forest.js';
 import {elevation,trailDistance} from './site.js';
 import {createPlacement,groveSites} from './placement.js';
 
@@ -169,9 +170,7 @@ const vertexShader = `
   attribute vec3 tint;
   varying vec2 coord;
   varying vec3 rgb;
-  uniform float growth;
   uniform vec3 sunlight;
-  attribute vec3 anchor;
   #ifdef SPRUCE
     attribute vec3 start, along, across;
     varying float variant,visibility;
@@ -219,7 +218,6 @@ const vertexShader = `
       weight=normal*normal;
       weight*=weight;
     #endif
-    p = mix(anchor, p, growth);
     gl_Position = projectionMatrix * modelViewMatrix * vec4(p,1.);
   }`;
 
@@ -227,6 +225,7 @@ const fragmentShader = `
   varying vec2 coord;
   varying vec3 rgb;
   uniform sampler2D grain;
+  uniform float growth;
   #ifdef BARK
     varying float aspect;
   #elif defined(SPRUCE)
@@ -243,7 +242,7 @@ const fragmentShader = `
     #ifdef SPRUCE
       vec4 texel=texture2D(grain,coord,-.32);
       vec2 spray=mix(texel.rg,texel.ba,variant);
-      float opacity=visibility*smoothstep(.043,.69,spray.x);
+      float opacity=growth*visibility*smoothstep(.043,.69,spray.x);
       if(opacity<.06)discard;
       c*=.39+1.14*spray.y/spray.x;
       gl_FragColor=vec4(c,opacity);
@@ -281,7 +280,7 @@ const fragmentShader = `
       c=mix(c,cap,hold*cover);
     #endif
     #ifndef SPRUCE
-      gl_FragColor = vec4(c,1.);
+      gl_FragColor = vec4(c,growth);
     #endif
   }`;
 
@@ -738,7 +737,7 @@ export function createGrove(height, sun, seconds, forestShadow, scans={}, siteSe
   const growth = {value: 1};
   function batch(geometry, defines, texture) {
     const material = new THREE.ShaderMaterial({
-      vertexShader, fragmentShader, defines, side: THREE.DoubleSide, alphaToCoverage: !!defines.SPRUCE,
+      vertexShader, fragmentShader, defines, side: THREE.DoubleSide, alphaToCoverage:true,
       uniforms: {growth, grain: {value: texture}, sunlight:{value:sun},
         polarCap:{value:origin?.basis?flatSnow(origin,2):0},
         slab:{value:scans.slab},fracture:{value:scans.fracture}},
@@ -768,7 +767,7 @@ export function createGrove(height, sun, seconds, forestShadow, scans={}, siteSe
     0,0,1,0,0,1,1,1,0,0,1,0,0,1,1,1],2));
   fronds.setIndex([0,1,2,2,1,3,4,5,6,6,5,7]);
   // Compact in branch order, uploading a single instance buffer only
-  // on visibility changes. During the aerial growth morph draw all.
+  // on visibility changes. Fade coverage without moving a single root.
   const buffer=new THREE.InstancedInterleavedBuffer(source.slice(),15);
   buffer.setUsage(THREE.DynamicDrawUsage);
   ['start','along','across','tint','anchor'].forEach((name,i)=>{
@@ -796,11 +795,14 @@ export function createGrove(height, sun, seconds, forestShadow, scans={}, siteSe
       group.add(mesh);
     },
     update(clearance,camera,cull=true,observer=null) {
-      group.visible = clearance < 720;
-      if (!group.visible) return;
-      meadow.update(clearance,camera,cull,observer);
-      growth.value = 1 - THREE.MathUtils.smoothstep(clearance,350,720);
-      const eye=cull && growth.value===1 ? camera : null;
+      const active=clearance<groveFar;
+      // On a direct jump out of the walking view restore compacted
+      // batches once. No submission or grass selection in distant views.
+      if(!active&&!group.visible)return;
+      group.visible=active;
+      if(active)meadow.update(clearance,camera,cull,observer);
+      growth.value=1-THREE.MathUtils.smoothstep(clearance,groveNear,groveFar);
+      const eye=cull&&active?camera:null;
       if(eye){
         eye.updateMatrixWorld();
         frustum.setFromProjectionMatrix(clip.multiplyMatrices(eye.projectionMatrix,eye.matrixWorldInverse));

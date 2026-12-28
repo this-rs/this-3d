@@ -54,15 +54,14 @@ function shoots() {
 }
 
 const vertexShader=/* glsl */`
-  attribute vec3 anchor,tint;
+  attribute vec3 tint;
   attribute vec2 open;
   uniform vec3 light;
-  uniform float growth;
   varying vec2 st;
   varying vec3 pigment;
   varying float species;
   void main(){
-    vec3 p=mix(anchor,position,growth);
+    vec3 p=position;
     float back=max(0.,dot(normalize(p-cameraPosition),light));
     float face=abs(dot(normal,light));
     vec3 beam=vec3(.89,.79,.63)*(.32+.67*face)+vec3(.85,.68,.39)*pow(back,5.);
@@ -74,13 +73,14 @@ const vertexShader=/* glsl */`
   }`;
 const fragmentShader=/* glsl */`
   uniform sampler2D leaves;
+  uniform float growth;
   varying vec2 st;
   varying vec3 pigment;
   varying float species;
   void main(){
     vec4 leaf=texture2D(leaves,st,-.28);
     vec2 sampleLeaf=mix(leaf.rg,leaf.ba,species);
-    float cover=smoothstep(.04,.77,sampleLeaf.x);
+    float cover=growth*smoothstep(.04,.77,sampleLeaf.x);
     if(cover<.075)discard;
     gl_FragColor=vec4(pigment*(.24+1.31*sampleLeaf.y/sampleLeaf.x),cover);
   }`;

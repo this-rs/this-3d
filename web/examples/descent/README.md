@@ -441,6 +441,7 @@ and east. The home site is `0,0`.
 | `#vol=20,-40` | Start a third-person flight to the selected coordinates. |
 | `#vol=30,20` | Follow a snowy mountain from orbit to the summit. |
 | `#vol=0,90,0.5` | Pause halfway to the wooded ridges, then scrub in either direction. |
+| `#vol=4,122,0.59` or `#vol=-48,-140,0.59` | Inspect the canopy from about 1 km above the ground. Scrub between 55% and 71% to cross the forest and grove transitions. |
 | `#sol` | Start on the home trail in third person. WASD and ZQSD work without a click. |
 | `#sol=43,5` | Start at the selected site in third person. This example starts in open water. |
 | `#contact` | Face the hiker from about two metres away. Hold Shift and W or Z to run towards the left sleeve. |
@@ -816,6 +817,11 @@ grass litter and branch textures. Three rotated scales of grit and larger
 stones aligned with the contours of the beach break up repeated marks.
 Cliffs blend three projections of a fractured rock material according to
 the world normal and resolve smaller oblique fractures below the snow.
+On the upper faces, each corner of a triangular grid references a different
+offset into the same scan. Neighbours share the two offsets along an edge.
+Filtering uses the derivatives of the continuous rock coordinates before
+applying these offsets. A planet-fixed wind field bends the scree, scrub
+and exposed snow at intermediate scales without changing collision heights.
 Local moisture, slope, exposure and shore height select patches of ferns,
 wildflowers, reeds and oat grasses. The plants share one instanced draw.
 The second draw articulates gulls and raptors on banked flight paths.
@@ -835,6 +841,17 @@ Compact visible instance lists limit the number of submitted blades and
 trees. A separate batch of deciduous leaf clusters shares the canopy
 shadow calculation with the spruces. Their limbs use the trunk batch.
 Boulders sample the rock scan in three projections.
+
+The detailed stand and its ground shadows share a visibility curve in
+metres. Beyond the 393 m resident window the worker follows the same
+seeded placement out to 900 m for aerial coverage alone. These samples
+add no collision shapes. The canopy and its sun-facing fraction occupy
+the spare BA channels beside the two shadow maps. Each texel spans 1.8 m.
+The shader subtracts the mean illumination of the surrounding stand before
+applying crown contrast to the terrain. This keeps the average brightness
+of a hillside continuous as the aerial chart fades out. The nearest grove
+fades by sample coverage between 80 and 260 m of clearance. Rocks and
+branches retain their size during the handoff.
 
 On the islands and opposite bank, groups of conifers follow the actual terrain
 triangles, filtered by slope and height. These distant crowns are
@@ -1133,6 +1150,7 @@ Chromium is outside PATH. Only the movie export needs ffmpeg with libx264.
 node --test web/test/daylight.test.mjs web/test/terrain-{light,refine}.test.mjs web/test/planet-rings.test.mjs web/test/descent*.test.mjs web/test/footing.test.mjs web/test/treeline.test.mjs
 node --test web/test/{swimmer-physics,swimmer-loads,surface-film,surface-wake,surface-current,surface-exchange,shore-flow}.test.mjs
 node web/examples/descent/check-biome.mjs
+node web/examples/descent/check-halo.mjs
 node web/examples/descent/check-orbit.mjs
 node web/examples/descent/check-clouds.mjs
 node web/examples/descent/check-tracks.mjs
@@ -1173,6 +1191,12 @@ node web/examples/descent/capture-exit.mjs /tmp/swimmer --track --field
 node web/examples/descent/capture-exit.mjs /tmp/crossing --crossing
 node web/examples/descent/capture-exit.mjs /tmp/crossing --crossing --movie
 ```
+
+`check-halo.mjs` projects rings in world metres onto two forest sites,
+compares matched azimuths across the near material, stand and aerial chart
+boundaries, then revisits the first view after descending. The biome probe
+also checks the contrast and correlation of the scree one scan apart along
+each axis and the diagonal against a periodically sampled control.
 
 `check-orbit.mjs` checks cancellation, combined slider and wheel input,
 landing and browser history on one canvas and WebGL context.

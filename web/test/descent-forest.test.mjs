@@ -1,7 +1,8 @@
 import {test} from 'node:test';
 import {deepEqual,equal,ok,notEqual} from 'node:assert/strict';
 import {Box3,Frustum,Matrix4,PerspectiveCamera,Vector3} from 'three';
-import {createForest,siteHabitat} from '../examples/descent/forest.js';
+import {bakeForest,createForest,forestWeightGLSL,siteHabitat} from '../examples/descent/forest.js';
+import {canopyPitch} from '../examples/descent/aerial-forest.js';
 import {bakeTreeline,createTreeline} from '../examples/descent/treeline.js';
 import {worldFrame} from '../examples/descent/world.js';
 import {elevation,fov,grid} from '../examples/descent/site.js';
@@ -46,6 +47,116 @@ test('remote clearings and distant crowns share an altitude limit and a repeatab
   const first=sample(90),nearby=sample(90.0001);
   deepEqual(sample(90),first);
   for(let i=0;i<2;i++)notEqual(first[i],nearby[i]);
+});
+
+test('aerial coverage continues past the local stand without adding obstacles or terrain queries',t=>{
+  const origin=worldFrame(10,20),sun=new Vector3(.748,.36,-.567).normalize();
+  let probes=0;
+  const height=(x,z)=>{
+    ok(x*x+z*z<=393*393);
+    probes++;
+    return 72;
+  };
+  const baked=bakeForest(height,sun,origin);
+  equal(baked.packed.length,16*probes);
+  equal(baked.obstacles.length,3*probes);
+  ok(probes>1000);
+  const forest=createForest(height,sun,origin.seed,origin,baked,{atlas:{},silhouettes:{}});
+  t.after(()=>forest.dispose());
+  equal(forest.aerial,baked.aerial);
+  const side=Math.sqrt(forest.aerial.length/2);
+  let inner=0,outer=0;
+  for(let j=0;j<side;j+=3)for(let i=0;i<side;i+=3){
+    const k=2*(i+j*side),coverage=forest.aerial[k];
+    ok(forest.aerial[k+1]<=coverage);
+    if(!coverage)continue;
+    const d=canopyPitch*Math.hypot(i+.5-side/2,j+.5-side/2);
+    if(d<370)inner++;
+    if(d>440&&d<875)outer++;
+  }
+  ok(inner>100&&outer>100);
+  // At the rim of the local stand a walker must still meet full trees.
+  const {packed}=baked;
+  let k=0;
+  while(k<packed.length&&Math.hypot(packed[k],packed[k+2])<390)k+=16;
+  ok(k<packed.length);
+  const [x,y,z,h]=packed.subarray(k,k+4);
+  const [far,near]=forest.mesh.children;
+  const camera=new PerspectiveCamera(fov,16/9,.12,103000);
+  camera.position.set(x,y+1.7,z+5);
+  forest.update(1.7,camera);
+  function find(mesh){
+    const {attributes:{root,shape},instanceCount}=mesh.geometry;
+    for(let i=0;i<instanceCount;i++)
+      if(root.getX(i)===x&&root.getZ(i)===z)return [root.getW(i),shape.getW(i)];
+  }
+  deepEqual(find(near),[h,1]);
+  // Camera distance, not altitude over an unrelated landing point,
+  // decides whether a resident root can still contribute.
+  camera.position.set(x,y+80,z+20);
+  camera.lookAt(x,y,z);
+  forest.update(2000,camera);
+  deepEqual(find(far),[h,1]);
+  ok(far.material.vertexShader.includes(forestWeightGLSL));
+  camera.position.y=y+580;
+  forest.update(1.7,camera);
+  equal(forest.mesh.visible,false);
+  equal(far.geometry.instanceCount+near.geometry.instanceCount,0);
+  camera.position.set(1050,y+1.7,z);
+  camera.lookAt(x,y,z);
+  forest.update(1.7,camera);
+  equal(forest.mesh.visible,false);
+  equal(forest.obstacles.length,probes);
+  // Orbit must not even visit the regional grid. A promoted crown
+  // outside the dense stand must still return after descending.
+  const tree=packed.slice(k,k+16);
+  tree[0]=1050;
+  tree[2]=z-5;
+  let visits=0;
+  forest.attachTreeline((position,show)=>{visits++;show(tree,0,1);});
+  camera.rotation.set(0,0,0);
+  forest.update(1.7,camera);
+  ok(forest.mesh.visible);
+  equal(near.geometry.instanceCount,1);
+  equal(near.geometry.attributes.root.getZ(0),tree[2]);
+  const version=near.geometry.attributes.root.data.version;
+  camera.position.y=13500000;
+  const orbit={position:camera.position,updateMatrixWorld(){throw Error('unused orbital frustum');}};
+  for(let i=0;i<3;i++)forest.update(13500000,orbit);
+  equal(visits,1);
+  equal(forest.mesh.visible,false);
+  equal(near.geometry.instanceCount+far.geometry.instanceCount,0);
+  camera.position.y=y+1.7;
+  forest.update(1.7,camera);
+  equal(visits,2);
+  equal(near.geometry.instanceCount,1);
+  equal(near.geometry.attributes.root.data.version,version);
+});
+
+test('an isolated crown casts a lobed shadow beyond a narrow stem in both sun directions',()=>{
+  const height=(x,z)=>Math.hypot(x+221,z-75)<.5?120:-Infinity;
+  for(const [a,b] of [[.748,-.567],[.567,.748]]){
+    const sun=new Vector3(a,.36,b).normalize();
+    const {packed,shade,aerial}=bakeForest(height,sun);
+    equal(packed.length,16);
+    equal(aerial,undefined);
+    const [x,,z,h]=packed,length=Math.hypot(a,b);
+    const extent=h*(1-.5*packed[15])*length/.36;
+    let stem=0,contact=0,tip=0,left=0,right=0;
+    for(let i=0;i<shade.length;i++){
+      if(shade[i]>245)continue;
+      const u=i%1024-511.5-x,v=Math.floor(i/1024)-511.5-z;
+      const along=-(a*u+b*v)/length,across=(a*v-b*u)/length;
+      if(along<1.5)contact++;
+      if(along>2&&along<.28*extent&&shade[i]<200)stem++;
+      if(along>.8*extent)tip++;
+      if(along>.5*extent&&across>1.8)left++;
+      if(along>.5*extent&&across< -1.8)right++;
+    }
+    ok(contact>0&&tip>0);
+    equal(stem,0);
+    ok(left>0&&right>0);
+  }
 });
 
 test('turning preserves every visible crown in draw order, including deferred uploads',t=>{

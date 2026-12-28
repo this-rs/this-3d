@@ -87,4 +87,17 @@ test('spruce fans and fractured rock faces survive the transition to walking and
   deepEqual(wood.index.array,fullWood);
   deepEqual(rock.index.array,fullRock);
   deepEqual(copse.index.array,fullCopse);
+  equal(grove.group.visible,false);
+  // Neither rocks nor leaves should grow radially out of their roots
+  // during the descent. They hand off coverage on the same ramp.
+  const batches=grove.group.children.filter(m=>m.material?.uniforms?.growth);
+  equal(batches.length,4);
+  for(const [altitude,coverage] of [[260,0],[170,.5],[80,1],[1.7,1],[170,.5],[260,0]]){
+    grove.update(altitude,camera);
+    equal(grove.group.visible,coverage>0);
+    for(const {material} of batches){
+      equal(material.uniforms.growth.value,coverage);
+      ok(material.alphaToCoverage);
+    }
+  }
 });
