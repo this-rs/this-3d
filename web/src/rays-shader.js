@@ -520,7 +520,22 @@ bool raPierced(vec3 o, vec3 d, vec3 p, vec3 e, vec3 f, float seam, out float t, 
   return raLeast(shares) >= -seam;
 }
 // A corner of the grid that water is, in its frame, by where it is across.
-vec3 raWave(int part, vec2 at) { return vec3(at.x, dot(raGet(part + 8).xyz, sin(raGet(part + 6).xyz * at.x + raGet(part + 7).xyz * at.y + raGet(part + 9).xyz)), at.y); }
+// As in rays-layers.js and gpu.rs. No nested traversal loop: the last
+// four modes fit a single vector. Intersection needs only the height.
+vec3 raExtraWaves(int part, vec2 at) {
+  vec4 a = raGet(part + 14);
+  mat4 group = transpose(mat4(raGet(part + 15), raGet(part + 16), raGet(part + 17), raGet(part + 18)));
+  float phase = dot(a.xy, at) + a.w;
+  vec4 turns = group[0] * at.x + group[1] * at.y + group[3], lean = group[2] * cos(turns);
+  return vec3(a.z * sin(phase) + dot(group[2], sin(turns)),
+              a.z * cos(phase) * a.xy + vec2(dot(lean, group[0]), dot(lean, group[1])));
+}
+vec3 raWave(int part, vec2 at) {
+  vec3 turns = raGet(part + 6).xyz * at.x + raGet(part + 7).xyz * at.y + raGet(part + 9).xyz;
+  float high = dot(raGet(part + 8).xyz, sin(turns));
+  if (raGet(part + 10).w > 0.) high += raExtraWaves(part, at).x;
+  return vec3(at.x, high, at.y);
+}
 // Whether something of that rank is past the last one that was gone through, and nearer than another: of two at one distance the
 // later one is before the other.
 bool raNext(float t, int item, RaHit last, RaHit other) { return (t > last.t || t == last.t && item < last.solid) && (t < other.t || t == other.t && item > other.solid); }
@@ -627,7 +642,7 @@ bool raTrace(RaRay r, float low, float high, int asks, RaHit last, out RaHit h, 
             if (cell.x < 0) {
               o = r.from; d = r.along;
               raFramed(part, o, d);
-              reach = raWithinBox(o, d, vec3(size.x / 2., dot(abs(raGet(part + 8).xyz), vec3(1.)) + 1e-5, size.y / 2.), vec2(low, high));
+              reach = raWithinBox(o, d, vec3(size.x / 2., dot(abs(raGet(part + 8).xyz), vec3(1.)) + raGet(part + 10).w + 1e-5, size.y / 2.), vec2(low, high));
               if (reach.x > reach.y) continue;
               cell = ivec2(clamp(floor((o.xz + d.xz * reach.x) / wide + many / 2.), vec2(0.), vec2(many - 1.)));
             }
@@ -733,8 +748,10 @@ vec4 raEffect(RaHit h, RaRay r, out bool adds, out bool wet) {
   float high = 0.;
   for (int i = 0; i < 3; i++) {
     vec3 turned = p.xyz * at[i].x + q.xyz * at[i].y + turn.xyz, leans = tall.xyz * cos(turned);
-    high += h.shares[i] * dot(tall.xyz, sin(turned));
-    up += h.shares[i] * normalize(y.xyz - x.xyz * dot(leans, p.xyz) - z.xyz * dot(leans, q.xyz));
+    vec3 surface = vec3(dot(tall.xyz, sin(turned)), dot(leans, p.xyz), dot(leans, q.xyz));
+    if (raGet(part + 10).w > 0.) surface += raExtraWaves(part, at[i]);
+    high += h.shares[i] * surface.x;
+    up += h.shares[i] * normalize(y.xyz - x.xyz * surface.y - z.xyz * surface.z);
   }
   return fxSea(FxSea(raGet(part + 10).rgb, raGet(part + 11).rgb, raGet(part + 12).rgb, raGet(part + 13).rgb, p.w, q.w, tall.w, turn.w, raMoment), normalize(up), -r.along, r.from + r.along * h.t, high);
   #else
