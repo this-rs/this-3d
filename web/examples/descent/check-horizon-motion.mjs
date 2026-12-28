@@ -32,35 +32,44 @@ await inBrowser(async(page,gpu)=>{
       const width=36,bytes=new Uint8Array(4*width*10);
       gl.readPixels(cx-width/2,h-edge-6,width,10,gl.RGBA,gl.UNSIGNED_BYTE,bytes);
       if(gl.getError()||gl.isContextLost())throw Error('Missing WebGL frame');
-      let land=0,reflection=0,bar=0;
+      const coast=new Float32Array(width),water=new Float32Array(width);
+      let bar=0,peak=0;
       for(let y=-4;y<=5;y++){
         let run=0;
         for(let x=0;x<width;x++){
           const red=bytes[4*((5-y)*width+x)];
           // Integrate over rows so a subpixel shift of the silhouette
           // doesn't count as a change of its contrast.
-          const shade=Math.max(0,177-red)/width;
-          if(y<=0)land+=shade;
-          else{
-            reflection+=shade;
+          // The projected range is only approximate. At the top of
+          // the ascent even row +1 can straddle the shore. Count its
+          // coverage with the silhouette but still reject opaque runs.
+          const shade=Math.max(0,177-red);
+          if(y<=1)coast[x]+=shade;
+          else water[x]+=shade;
+          if(y>0){
+            peak=Math.max(peak,red);
             run=red<126?run+1:0;
             bar=Math.max(bar,run);
           }
         }
       }
-      return {time:look.time,cx,edge,land,reflection,bar};
+      // The foreground sapling sweeps across a few columns. Keep the
+      // untrimmed peak and run tests to catch narrow flashes and bars.
+      const middle=a=>a.sort().subarray(4,width-4).reduce((s,v)=>s+v,0)/(width-8);
+      return {time:look.time,cx,edge,land:middle(coast),reflection:middle(water),bar,peak};
     });
   },{frames,fov});
   console.table(data);
-  for(const {land,reflection,bar} of data){
+  for(const {land,reflection,bar,peak} of data){
     assert.ok(land>85,'The island vanished');
-    assert.ok(bar<8 && reflection<32,'Dark band on the water');
+    assert.ok(bar<8 && reflection<18,'Dark band on the water');
+    assert.ok(peak<211,'Flash on the water');
   }
   assert.ok(data.some(p=>p.reflection>2),'The reflection vanished');
   for(let i=1;i<data.length;i+=2){
     const a=data[i-1],b=data[i];
-    assert.ok(Math.abs(a.land-b.land)<45,'Island flicker at '+a.time);
-    assert.ok(Math.abs(a.reflection-b.reflection)<24,'Reflection flicker at '+a.time);
+    assert.ok(Math.abs(a.land-b.land)<32,'Island flicker at '+a.time);
+    assert.ok(Math.abs(a.reflection-b.reflection)<16,'Reflection flicker at '+a.time);
   }
   assert.ok(Math.abs(data[0].land-data.at(-1).land)<5,'Island changed on return');
 },{lat:-19.7789168,lon:12.5719098,solarHour:12,solarDay:80});
