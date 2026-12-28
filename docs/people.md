@@ -81,6 +81,8 @@ The topology, the mean head, its hundred ways of differing and fifty-five of its
 - **It is one skin.** Where the skin of the head ends, it lies on the body's within a quarter of a millimetre, looks the same way, and is of the same pigment, the same blood and the same grain.
 - **Its joints are where those of people are, and its arms lie against it.** The end of a collarbone goes down until it is as high as it is on people of that height; an arm lies against the ribs, a forearm
   as near to the hip as a hand lets it. The skin goes with its bones as it was measured to; over a collarbone, where it slides, it passes from one to the next little by little (`Frame::eased`).
+- **Its blood and its sun are not even.** Knees, elbows, knuckles, hands and feet are redder than a belly; arms, the top of a chest and lower legs are darker than what cloth covers; a net of small vessels
+  shows through a fair skin (`limbs::paint`). Near the neck all this fades: the skin goes on with that of the head.
 - **Its hands hang** as hands do: a palm to the thigh, fingers drawn in one more than the other, a thumb along the first of them. Fifty-three joints move it.
 
 ### What it wears

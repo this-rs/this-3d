@@ -496,7 +496,7 @@ fn colour(g: &Genes, p: Vec2, at: &Point, z: &Place) -> Vec3 {
                 + 0.05 * deep * cloud(q, 0.012, own + 31));
     let mole = spots(q, 0.027, 0.03, [0.000_45, 0.001_3], own + 40);
     // Its blood.
-    let mut b = g.blood;
+    let mut b = g.blood + crate::limbs::MORE;
     b += 0.55 * z.nose
         + 0.6 * z.cheek
         + z.ear * (0.75 + 0.55 * lisse(0.85, 0.25, at.seen))
