@@ -6,47 +6,11 @@
 //! joints of the next one fall elsewhere, so the stones of a sheet are all decided before the first is laid: the edge between
 //! two courses is cut wherever one or the other has a joint, and both go through the same points, even where the sheet turns.
 
-use crate::noise::{Dice, smoothstep, value3};
+use crate::bond::{Rules, Sheet as Board, bond};
+use crate::noise::{Dice, hash, unit, value3};
 use crate::shapes::Mesh;
 use glam::Vec3;
 use std::collections::HashMap;
-
-/// What time has left on the stones: the dirt at the foot of the walls, the water that has run, the soot of the torches.
-pub struct Patina<'a> {
-    pub seed: u32,
-    pub torches: Vec<Vec3>,
-    pub floor: &'a (dyn Fn(Vec3) -> f32 + Sync),
-}
-impl Patina<'_> {
-    pub fn at(&self, p: Vec3, n: Vec3) -> Vec3 {
-        let h = (p.y - (self.floor)(p)).max(0.0);
-        let upright = 1.0 - n.y.abs();
-        let wide = value3((p * 0.34).to_array(), self.seed);
-        let mut c = Vec3::splat(0.84 + 0.32 * wide);
-        let streak = smoothstep(
-            0.52,
-            0.82,
-            value3([p.x * 0.6, p.y * 0.14, p.z * 0.6], self.seed ^ 0x51),
-        ) * (0.25 + 0.75 * upright);
-        c *= Vec3::ONE.lerp(Vec3::new(0.5, 0.5, 0.46), streak * 0.8);
-        c *= 1.0
-            - 0.5
-                * upright
-                * (-h / 0.38).exp()
-                * (0.35 + 0.65 * value3((p * 1.1).to_array(), self.seed ^ 0x77));
-        for t in &self.torches {
-            let d = p - *t;
-            if d.y > -0.35 && d.length_squared() < 12.0 {
-                let high = d.y.max(0.0);
-                c *= 1.0
-                    - 0.7
-                        * (-(d.x.hypot(d.z) / (0.24 + 0.3 * high)).powi(2)).exp()
-                        * (-high / 1.4).exp();
-            }
-        }
-        c
-    }
-}
 
 /// How a stone is cut, in metres.
 #[derive(Debug, Clone, Copy)]
@@ -58,6 +22,8 @@ pub struct Cutting {
     pub edge: f32,
     pub bump: f32,
     pub tone: Vec3,
+    /// Of a hundred stones, how many take two courses.
+    pub tall: f32,
     /// Where the sheet turns along its courses: how far apart are the points through which its edges and its faces follow it. 0: it is straight along them.
     pub turns: f32,
 }
@@ -68,6 +34,15 @@ struct Due {
     low: [f32; 2],
     high: [f32; 2],
     b: [f32; 2],
+    up_high: bool,
+}
+
+/// A stretch of a course, to be filled with stones.
+#[derive(Debug, Clone, Copy)]
+struct Course {
+    b: [f32; 2],
+    left: [f32; 2],
+    right: [f32; 2],
     up_high: bool,
 }
 
@@ -84,6 +59,11 @@ fn between_lines(low: &[(u32, f32)], high: &[(u32, f32)], face: &mut impl FnMut(
             j += 1;
         }
     }
+}
+
+fn face_of(m: &mut Mesh, straight: bool, [a, b, c]: [u32; 3]) {
+    m.indices
+        .extend(if straight { [a, b, c] } else { [a, c, b] });
 }
 
 /// A surface that is covered with stones: the point and its normal at this place (in metres, along the courses then across).
@@ -137,29 +117,39 @@ impl Line {
 pub struct Ring(pub f32, pub f32, pub f32);
 
 /// `far`: the same stones, without their edges — what is seen of them from afar, and what casts their shadow (under the cut, then above it).
-pub struct Mason<'a> {
+pub struct Mason {
     pub low: Mesh,
     pub high: Mesh,
     pub far: [Mesh; 2],
     pub a: Dice,
-    pub patina: &'a Patina<'a>,
     pub up_high: bool,
     /// The height where a profile that rises goes above the cut.
     pub cut: f32,
-    /// The stones of the sheet in hand, that `lay` lays.
+    /// The sheet in hand, that `lay` lays: its courses, and the stones that are decided.
+    courses: Vec<Course>,
     due: Vec<Due>,
+    /// At the ends of the sheet it meets another one, across: whether its first course ends there with long stones, those of the other being short; course after
+    /// course they take turns.
+    pub corner: Option<bool>,
+    /// How many sheets had no stones that keep to the rules, and were laid without.
+    pub loose: usize,
+    /// How far around the circle the last stone was, that all of them are told by.
+    told: u32,
 }
-impl<'a> Mason<'a> {
-    pub fn new(seed: u64, patina: &'a Patina<'a>) -> Self {
+impl Mason {
+    pub fn new(seed: u64) -> Self {
         Mason {
             low: Mesh::default(),
             high: Mesh::default(),
             far: Default::default(),
             a: Dice::new(seed),
-            patina,
             up_high: false,
             cut: f32::INFINITY,
+            courses: Vec::new(),
             due: Vec::new(),
+            corner: None,
+            loose: 0,
+            told: hash(seed as i32, (seed >> 32) as i32, 0x57),
         }
     }
     /// The tone of a stone: none has quite that of its neighbour.
@@ -167,15 +157,186 @@ impl<'a> Mason<'a> {
         let a = &mut self.a;
         let light = (1.0 + 0.17 * a.sign()) * if a.draw() < 0.09 { 0.76 } else { 1.0 };
         let warm = a.sign();
-        // (The weight of a vertex, negative, says which piece of the matter this stone shows: see `Mesh`.)
+        // The weight of a vertex, negative, says which piece of the matter this stone shows, and which stone it is: see `Mesh`. (Steps of the golden
+        // section around a circle never come near a place again: of three million stones no two have the same.)
+        self.told = self.told.wrapping_add(0x9E37_79B1);
+        let weight = -(0.03 + 0.44 * unit(self.told));
         (
             tone * light * Vec3::new(1.0 + 0.045 * warm, 1.0, 1.0 - 0.07 * warm),
-            -(0.03 + 0.44 * a.draw()),
+            weight,
         )
     }
-    /// Lays on this sheet all the stones that `course` decided for it, all cut the same way: were it a course's own affair, two that touch
+    /// Covers a stretch of a course: from `b[0]` to `b[1]` between two limits (each at the bottom, then at the top). `lay` fills it, with all the others.
+    pub fn course(&mut self, b: [f32; 2], left: [f32; 2], right: [f32; 2]) {
+        self.courses.push(Course {
+            b,
+            left,
+            right,
+            up_high: self.up_high,
+        });
+    }
+    /// Which stones fill the courses: see [`crate::bond`].
+    fn decide(&mut self, cut: &Cutting) {
+        let courses = std::mem::take(&mut self.courses);
+        let mut beds: Vec<[f32; 2]> = courses.iter().map(|c| c.b).collect();
+        beds.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        beds.dedup();
+        let square = cut.long[0] / 5.0;
+        let origin = (courses.iter()).fold(f32::INFINITY, |m, c| m.min(c.left[0]).min(c.left[1]));
+        // Each stretch by its squares; one that has none is a stone by itself.
+        let mut stretches: Vec<Vec<([usize; 2], Course)>> = vec![Vec::new(); beds.len()];
+        for c in courses {
+            let of = |x: f32| ((x - origin) / square).round().max(0.0) as usize;
+            let ends = [of(c.left[0].max(c.left[1])), of(c.right[0].min(c.right[1]))];
+            if ends[0] < ends[1] {
+                let row = beds.iter().position(|b| *b == c.b).unwrap_or(0);
+                stretches[row].push((ends, c));
+            } else {
+                self.due.push(Due {
+                    low: [c.left[0], c.right[0].max(c.left[0])],
+                    high: [c.left[1], c.right[1].max(c.left[1])],
+                    b: c.b,
+                    up_high: c.up_high,
+                });
+            }
+        }
+        let wide = stretches
+            .iter()
+            .flatten()
+            .map(|(e, _)| e[1])
+            .max()
+            .unwrap_or(0);
+        let own = |r: usize, c: usize| stretches[r].iter().find(|(e, _)| (e[0]..e[1]).contains(&c));
+        let inside = |r: usize, c: usize| own(r, c).is_some();
+        // A stone takes two courses only where they are level and neither low nor high together, and never at the end of a stretch, that may lean.
+        let kept = |r: usize, c: usize| {
+            let (a, b) = (beds[r - 1], beds[r]);
+            let joined = a[1] == b[0] && b[1] - a[0] < 0.75 && (a[1] - a[0]).min(b[1] - b[0]) > 0.2;
+            let whole = [r - 1, r]
+                .iter()
+                .all(|r| own(*r, c).is_some_and(|(e, _)| c > e[0] && c + 1 < e[1]));
+            cut.tall == 0.0
+                || !joined
+                || !whole
+                || own(r - 1, c).map(|x| x.1.up_high) != own(r, c).map(|x| x.1.up_high)
+        };
+        let corner = self.corner;
+        let ends = |r: usize| [corner.map(|first| first == r.is_multiple_of(2)); 2];
+        let sheet = Board {
+            size: [wide, beds.len()],
+            inside: &inside,
+            kept: &kept,
+            ends: &ends,
+        };
+        let rules = Rules {
+            long: [5, (cut.long[1] / square).round() as usize],
+            high: [1, 2],
+            last: 3,
+            over: 2,
+            run: None,
+            slab: None,
+            tall: cut.tall,
+        };
+        let stones = bond(&sheet, &rules, &mut self.a).or_else(|| {
+            self.loose += 1;
+            bond(
+                &Board {
+                    ends: &|_| [None; 2],
+                    ..sheet
+                },
+                &Rules {
+                    over: 1,
+                    last: 1,
+                    ..rules
+                },
+                &mut self.a,
+            )
+        });
+        // (The squares are not seen: each line of joints is a little beside them, the same for all that end there.)
+        let seed = (self.a.draw() * 1e6) as u32;
+        let line =
+            |c: usize| origin + square * (c as f32 + 0.44 * (unit(hash(c as i32, 11, seed)) - 0.5));
+        for s in stones.unwrap_or_default() {
+            let (row, top) = (s.across[0], s.across[1] - 1);
+            let Some((e, c)) = own(row, s.along[0]) else {
+                continue;
+            };
+            let left = if s.along[0] == e[0] {
+                c.left
+            } else {
+                [line(s.along[0]); 2]
+            };
+            let right = if s.along[1] == e[1] {
+                c.right
+            } else {
+                [line(s.along[1]); 2]
+            };
+            self.due.push(Due {
+                low: [left[0], right[0]],
+                high: [left[1], right[1]],
+                b: [beds[row][0], beds[top][1]],
+                up_high: c.up_high,
+            });
+        }
+    }
+    /// Paves a floor, from one corner to the other: slabs of many sizes, whose joints stop at one another.
+    pub fn pave(&mut self, at: Sheet, low: [f32; 2], high: [f32; 2], cut: &Cutting) {
+        let square = cut.long[0] / 3.0;
+        let size = [0, 1].map(|k| ((high[k] - low[k]) / square).round().max(2.0) as usize);
+        let rules = Rules {
+            long: [2, 5],
+            high: [2, 4],
+            last: 1,
+            over: 1,
+            run: Some([14, 10]),
+            slab: Some([5, 4]),
+            tall: 0.0,
+        };
+        let sheet = Board {
+            size,
+            inside: &|_, _| true,
+            kept: &|_, _| false,
+            ends: &|_| [None; 2],
+        };
+        let stones = bond(&sheet, &rules, &mut self.a).or_else(|| {
+            self.loose += 1;
+            bond(
+                &sheet,
+                &Rules {
+                    run: None,
+                    slab: None,
+                    ..rules
+                },
+                &mut self.a,
+            )
+        });
+        let seed = (self.a.draw() * 1e6) as u32;
+        let line = |k: usize, c: usize| {
+            let step = (high[k] - low[k]) / size[k] as f32;
+            let off = if c == 0 || c == size[k] {
+                0.0
+            } else {
+                0.4 * (unit(hash(c as i32, k as i32, seed)) - 0.5)
+            };
+            low[k] + step * (c as f32 + off)
+        };
+        for s in stones.unwrap_or_default() {
+            let along = s.along.map(|c| line(0, c));
+            self.due.push(Due {
+                low: along,
+                high: along,
+                b: s.across.map(|r| line(1, r)),
+                up_high: self.up_high,
+            });
+        }
+        self.lay(at, cut);
+    }
+    /// Lays on this sheet all the stones that are decided for it, all cut the same way: were it a course's own affair, two that touch
     /// could follow the sheet through other points, or have joints of another depth, and open between them.
     pub fn lay(&mut self, at: Sheet, cut: &Cutting) {
+        if !self.courses.is_empty() {
+            self.decide(cut);
+        }
         let due = std::mem::take(&mut self.due);
         // Where the edge at each height is cut, by the joints of the course below as by those of the course above.
         let mut cuts: HashMap<u32, Vec<f32>> = HashMap::new();
@@ -184,7 +345,26 @@ impl<'a> Mason<'a> {
                 cuts.entry(b.to_bits()).or_default().extend(ends);
             }
         }
+        // And each upright side, by the beds that end there.
+        let mut sides: HashMap<u32, Vec<f32>> = HashMap::new();
         for d in &due {
+            for k in 0..2 {
+                if d.low[k] == d.high[k] {
+                    sides.entry(d.low[k].to_bits()).or_default().extend(d.b);
+                }
+            }
+        }
+        for d in &due {
+            let side = |k: usize| -> Vec<f32> {
+                if d.low[k] != d.high[k] {
+                    return Vec::new();
+                }
+                let mut l = sides[&d.low[k].to_bits()].clone();
+                l.retain(|b| *b > d.b[0] && *b < d.b[1]);
+                l.sort_by(f32::total_cmp);
+                l.dedup();
+                l
+            };
             let edge = |b: f32, [start, end]: [f32; 2]| -> Vec<f32> {
                 let mut l = vec![start, end];
                 l.extend(&cuts[&b.to_bits()]);
@@ -199,11 +379,21 @@ impl<'a> Mason<'a> {
                 l.dedup();
                 l
             };
-            self.stone(at, d, cut, [edge(d.b[0], d.low), edge(d.b[1], d.high)]);
+            let edges = [edge(d.b[0], d.low), edge(d.b[1], d.high)];
+            let sides = [side(0), side(1)];
+            self.stone(at, d, cut, &edges, &sides);
         }
     }
-    /// A stone whose face follows the sheet. `edges`: where its bottom and its top go through the points they share with the stones below and above.
-    fn stone(&mut self, at: Sheet, d: &Due, t: &Cutting, edges: [Vec<f32>; 2]) {
+    /// A stone whose face follows the sheet. `edges`: where its bottom and its top go through the points they share with the stones below and above; `sides`: the
+    /// same for its left and its right.
+    fn stone(
+        &mut self,
+        at: Sheet,
+        d: &Due,
+        t: &Cutting,
+        edges: &[Vec<f32>; 2],
+        sides: &[Vec<f32>; 2],
+    ) {
         let (low, high, b) = (d.low, d.high, d.b);
         let (la, lb) = ((low[1] - low[0] + high[1] - high[0]) / 2.0, b[1] - b[0]);
         if la < 0.025 || lb < 0.02 {
@@ -248,21 +438,30 @@ impl<'a> Mason<'a> {
         };
         // Its outline at the bottom of the joint, through the points that neighbouring stones share; then the face, set back by a worn edge.
         // (The sheet is asked for each point by the very numbers that the neighbour has: both get the same one, to the last bit.)
-        let patina = self.patina;
-        let outline = |m: &mut Mesh, k: usize, depth: f32, shade: f32| -> Vec<(u32, f32)> {
-            let [start, end] = [low, high][k];
-            edges[k]
-                .iter()
-                .map(|x| {
-                    let (p, n) = at(*x, b[k]);
-                    let p = p - n * depth;
-                    let v = m.vertex(p, n, tone * patina.at(p, n) * shade, weight);
-                    (v, (x - start) / (end - start).max(1e-9))
-                })
-                .collect()
-        };
-        let bottom = outline(m, 0, t.joint, 0.36);
-        let top = outline(m, 1, t.joint, 0.36);
+        let outline =
+            |m: &mut Mesh, k: usize, depth: f32, tone: Vec3, weight: f32| -> Vec<(u32, f32)> {
+                let [start, end] = [low, high][k];
+                edges[k]
+                    .iter()
+                    .map(|x| {
+                        let (p, n) = at(*x, b[k]);
+                        let p = p - n * depth;
+                        let v = m.vertex(p, n, tone, weight);
+                        (v, (x - start) / (end - start).max(1e-9))
+                    })
+                    .collect()
+            };
+        // The points of its left or its right between those two, and how far up they are.
+        let beside =
+            |m: &mut Mesh, k: usize, depth: f32, tone: Vec3, weight: f32| -> Vec<(u32, f32)> {
+                (sides[k].iter())
+                    .map(|y| {
+                        let (p, n) = at(low[k], *y);
+                        let v = m.vertex(p - n * depth, n, tone, weight);
+                        (v, (y - b[0]) / lb)
+                    })
+                    .collect()
+            };
         let f = m.count();
         for (j, v) in vs.iter().enumerate() {
             for (i, u) in us.iter().enumerate() {
@@ -301,7 +500,7 @@ impl<'a> Mason<'a> {
                 let (p, n) = spot_at(u, v);
                 h += 1.6 * t.bump * (value3((p * 5.0).to_array(), seed) - 0.5);
                 let p = p + n * h.max(-t.joint * 0.9);
-                m.vertex(p, n, tone * self.patina.at(p, n) * c, weight);
+                m.vertex(p, n, tone * c, weight);
             }
         }
         let (p0, pa, pb, n) = {
@@ -309,6 +508,44 @@ impl<'a> Mason<'a> {
             (q.0, spot_at(0.6, 0.5).0, spot_at(0.5, 0.6).0, q.1)
         };
         let straight = (pa - p0).cross(pb - p0).dot(n) > 0.0;
+        let l = nu as u32;
+        let h = nv as u32 - 1;
+        // The mortar, from the outline to the face: vertices of its own, for a stone ends where its joint begins.
+        let lime = weight - 0.5;
+        let bottom = outline(m, 0, t.joint, Vec3::ONE, lime);
+        let top = outline(m, 1, t.joint, Vec3::ONE, lime);
+        let mut twin = |k: u32| {
+            let at = k as usize * crate::shapes::STRIDE;
+            let v: [f32; 6] = std::array::from_fn(|i| m.vertices[at + i]);
+            let (p, n) = (Vec3::from_slice(&v), Vec3::from_slice(&v[3..]));
+            m.vertex(p, n, Vec3::ONE, lime)
+        };
+        let mut row = |j: u32| -> Vec<(u32, f32)> {
+            (0..l)
+                .map(|i| (twin(f + j * l + i), us[i as usize]))
+                .collect()
+        };
+        let (low_row, high_row) = (row(0), row(h));
+        let mut column = |i: usize| -> Vec<(u32, f32)> {
+            let mut c: Vec<_> = (1..h)
+                .map(|j| (twin(f + j * l + i as u32), vs[j as usize]))
+                .collect();
+            c.insert(0, (low_row[i].0, vs[0]));
+            c.push((high_row[i].0, vs[h as usize]));
+            c
+        };
+        let (left_column, right_column) = (column(0), column(nu - 1));
+        let turned = |l: &[(u32, f32)]| -> Vec<(u32, f32)> {
+            l.iter().rev().map(|(k, x)| (*k, 1.0 - x)).collect()
+        };
+        let mut up = |k: usize, foot: u32, head: u32| {
+            let mut l = vec![(foot, 0.0)];
+            l.extend(beside(m, k, t.joint, Vec3::ONE, lime));
+            l.push((head, 1.0));
+            l
+        };
+        let left = turned(&up(0, bottom[0].0, top[0].0));
+        let right = up(1, bottom[bottom.len() - 1].0, top[top.len() - 1].0);
         let mut face = |a: u32, b: u32, c: u32| {
             if straight {
                 m.indices.extend([a, b, c]);
@@ -316,94 +553,41 @@ impl<'a> Mason<'a> {
                 m.indices.extend([a, c, b]);
             }
         };
-        let l = nu as u32;
-        for j in 0..nv as u32 - 1 {
+        for j in 0..h {
             for i in 0..l - 1 {
                 let k = f + j * l + i;
                 face(k, k + 1, k + l + 1);
                 face(k, k + l + 1, k + l);
             }
         }
-        // The four bevels, from the outline to the face.
-        let h = nv as u32 - 1;
-        let left = [(top[0].0, 0.0), (bottom[0].0, 1.0)];
-        let right = [
-            (bottom[bottom.len() - 1].0, 0.0),
-            (top[top.len() - 1].0, 1.0),
-        ];
-        let turned = |l: &[(u32, f32)]| -> Vec<(u32, f32)> {
-            l.iter().rev().map(|(k, x)| (*k, 1.0 - x)).collect()
-        };
-        let row = |j: u32| -> Vec<(u32, f32)> {
-            (0..l).map(|i| (f + j * l + i, us[i as usize])).collect()
-        };
-        let column = |i: u32| -> Vec<(u32, f32)> {
-            (0..=h).map(|j| (f + j * l + i, vs[j as usize])).collect()
-        };
-        between_lines(&bottom, &row(0), &mut face);
-        between_lines(&right, &column(l - 1), &mut face);
-        between_lines(&turned(&top), &turned(&row(h)), &mut face);
-        between_lines(&left, &turned(&column(0)), &mut face);
+        between_lines(&bottom, &low_row, &mut face);
+        between_lines(&right, &right_column, &mut face);
+        between_lines(&turned(&top), &turned(&high_row), &mut face);
+        between_lines(&left, &turned(&left_column), &mut face);
         m.smooth(since);
         // From afar: the same outline, level with the wall, of the mean tone of the stone and its joints.
         let far = &mut self.far[usize::from(d.up_high)];
-        let bottom = outline(far, 0, 0.0, 0.92);
-        let top = outline(far, 1, 0.0, 0.92);
-        between_lines(&bottom, &top, &mut |a, b, c| {
-            far.indices
-                .extend(if straight { [a, b, c] } else { [a, c, b] });
-        });
-    }
-    /// Decides a course: stones from `b[0]` to `b[1]` between two limits (each at the bottom, then at the top), their joints away from those of
-    /// the course before. Gives its own. `lay` lays them.
-    pub fn course(
-        &mut self,
-        b: [f32; 2],
-        g: [f32; 2],
-        d: [f32; 2],
-        long: [f32; 2],
-        before: &[f32],
-    ) -> Vec<f32> {
-        let (start, a) = (g[0].max(g[1]), d[0].min(d[1]));
-        let mut joints: Vec<f32> = Vec::new();
-        let mut x = start
-            - if a - start > long[1] {
-                self.a.draw() * long[0] * 0.5
-            } else {
-                0.0
-            };
-        loop {
-            x += self.a.between(long[0], long[1]);
-            // (A joint does not fall above another.)
-            if let Some(j) = before.iter().find(|j| (**j - x).abs() < 0.1) {
-                x = j + if self.a.draw() < 0.5
-                    && x - 0.16 > joints.last().copied().unwrap_or(start) + 0.12
-                {
-                    -0.13
-                } else {
-                    0.13
-                };
-            }
-            if a - x < long[0] * 0.55 {
-                break;
-            }
-            if x - start < long[0] * 0.45 {
-                continue;
-            }
-            joints.push(x);
-        }
-        let mut left = g;
-        let last = [d[0].max(left[0]), d[1].max(left[1])];
-        for right in joints.iter().map(|x| [*x; 2]).chain([last]) {
-            self.due.push(Due {
-                low: [left[0], right[0]],
-                high: [left[1], right[1]],
-                b,
-                up_high: self.up_high,
+        let bottom = outline(far, 0, 0.0, tone, weight);
+        let top = outline(far, 1, 0.0, tone, weight);
+        if sides.iter().all(Vec::is_empty) {
+            between_lines(&bottom, &top, &mut |a, b, c| {
+                face_of(far, straight, [a, b, c])
             });
-            left = right;
+            return;
         }
-        joints
+        // (Around its middle, where something ends on one of its sides.)
+        let mut around: Vec<u32> = bottom.iter().map(|x| x.0).collect();
+        around.extend(beside(far, 1, 0.0, tone, weight).iter().map(|x| x.0));
+        around.extend(top.iter().rev().map(|x| x.0));
+        around.extend(beside(far, 0, 0.0, tone, weight).iter().rev().map(|x| x.0));
+        let middle = far.vertex(p0, n, tone, weight);
+        for k in 0..around.len() {
+            face_of(
+                far,
+                straight,
+                [middle, around[k], around[(k + 1) % around.len()]],
+            );
+        }
     }
     /// A profile (beside, in front) that follows a line, cut into stones of about this length.
     pub fn follow(&mut self, line: &Line, pitch: f32, profile: &[[f32; 2]], edge: f32, tone: Vec3) {
@@ -426,7 +610,7 @@ impl<'a> Mason<'a> {
                 total * i as f32 / n as f32,
                 total * (i + 1) as f32 / n as f32,
             );
-            let e = edge.min((l1 - l0) * 0.2);
+            let e = (0.6 * edge).min((l1 - l0) * 0.2);
             let (tone, weight) = self.tone(tone);
             let (dx, dv) = (self.a.sign() * 0.003, self.a.sign() * 0.004);
             let above = self.up_high || line.at((l0 + l1) / 2.0).0.y > self.cut;
@@ -449,17 +633,12 @@ impl<'a> Mason<'a> {
             for (l, border) in &rings {
                 let (p, u, v) = line.at(*l);
                 for (q, nn) in profile.iter().zip(&normals) {
-                    let r = if *border { -edge * 0.9 } else { 0.0 };
+                    let r = if *border { -edge * 0.5 } else { 0.0 };
                     let here = p
                         + u * (q[0] + nn[0] * r + if *border { 0.0 } else { dx })
                         + v * (q[1] + nn[1] * r + if *border { 0.0 } else { dv });
                     let normal = (u * nn[0] + v * nn[1]).normalize_or(v);
-                    m.vertex(
-                        here,
-                        normal,
-                        tone * self.patina.at(here, normal) * if *border { 0.42 } else { 1.0 },
-                        weight,
-                    );
+                    m.vertex(here, normal, tone * if *border { 0.8 } else { 1.0 }, weight);
                 }
             }
             let (p, u, v) = line.at((l0 + l1) / 2.0);
@@ -488,7 +667,7 @@ impl<'a> Mason<'a> {
                         p + u * q[0] + v * q[1],
                         (u * nn[0] + v * nn[1]).normalize_or(v),
                     );
-                    m.vertex(here, n, tone * self.patina.at(here, n) * 0.94, weight);
+                    m.vertex(here, n, tone * 0.94, weight);
                 }
             }
             for i in 0..4 {
@@ -526,7 +705,7 @@ impl<'a> Mason<'a> {
             let since = m.mark();
             for (k, Ring(y, r, oct)) in p.iter().enumerate() {
                 // (The first and the last ring of a stone are at the bottom of their joint.)
-                let joint = if k == 0 || k + 1 == p.len() { 0.5 } else { 1.0 };
+                let joint = if k == 0 || k + 1 == p.len() { 0.8 } else { 1.0 };
                 for i in 0..=sides {
                     let t = i as f32 / sides as f32 * std::f32::consts::TAU;
                     let (s, co) = t.sin_cos();
@@ -535,7 +714,7 @@ impl<'a> Mason<'a> {
                             * (radius * r * (plan(t) + (eight(t) - plan(t)) * oct))
                         + Vec3::Y * *y;
                     let n = Vec3::new(co, 0.0, s);
-                    m.vertex(here, n, tone * self.patina.at(here, n) * joint, weight);
+                    m.vertex(here, n, tone * joint, weight);
                 }
             }
             let w = sides + 1;
@@ -578,7 +757,7 @@ impl<'a> Mason<'a> {
                             * r.max(0.9 * f32::from(*r > 0.5))
                             * (plan(t) + (eight(t) - plan(t)) * oct))
                         + Vec3::Y * *y;
-                    m.vertex(here, n, tone * self.patina.at(here, n) * 0.94, weight);
+                    m.vertex(here, n, tone * 0.94, weight);
                 }
             }
             for k in 0..rings.len() as u32 - 1 {
@@ -606,7 +785,7 @@ impl<'a> Mason<'a> {
         let base = m.count();
         for (p, n) in f.p.iter().zip(&f.n) {
             let (p, n) = (c + turning * *p + *n * 0.15 * edge * a.sign(), turning * *n);
-            m.vertex(p, n, tone * self.patina.at(p, n), weight);
+            m.vertex(p, n, tone, weight);
         }
         m.indices.extend(f.f.iter().flatten().map(|i| i + base));
         let (f, m) = (
@@ -616,7 +795,7 @@ impl<'a> Mason<'a> {
         let base = m.count();
         for (p, n) in f.p.iter().zip(&f.n) {
             let (p, n) = (c + turning * (*p * d * 2.0), turning * *n);
-            m.vertex(p, n, tone * self.patina.at(p, n), weight);
+            m.vertex(p, n, tone, weight);
         }
         m.indices.extend(f.f.iter().flatten().map(|i| i + base));
     }
@@ -659,17 +838,14 @@ mod tests {
     #[test]
     fn stones_that_touch_share_their_edges() {
         const HIGH: f32 = 2.4;
-        let p = Patina {
-            seed: 3,
-            torches: Vec::new(),
-            floor: &|_| 0.0,
-        };
         let t = Cutting {
             long: [0.42, 0.86],
             joint: 0.016,
             edge: 0.016,
             bump: 0.004,
             tone: Vec3::ONE,
+            // (Many that take two courses: another stone's corners are on their sides.)
+            tall: 30.0,
             turns: 0.0,
         };
         let r = 0.78;
@@ -695,12 +871,12 @@ mod tests {
         ];
         for (name, at, t, end, border) in sheets {
             for seed in 0..12 {
-                let mut m = Mason::new(seed, &p);
-                let mut before = Vec::new();
+                let mut m = Mason::new(seed);
                 for w in beds(&mut m.a, 0.0, HIGH, &[], 0.3).windows(2) {
-                    before = m.course([w[0], w[1]], [0.0; 2], [end; 2], t.long, &before);
+                    m.course([w[0], w[1]], [0.0; 2], [end; 2]);
                 }
                 m.lay(at, &t);
+                assert_eq!(m.loose, 0);
                 for (which, mesh) in [("near", &m.low), ("far", &m.far[0])] {
                     let key = |i: u32| mesh.place(i).to_array().map(|x| (x + 0.0).to_bits());
                     // How many triangles go through each edge one way, then the other. (Neighbours also look the same way.)
@@ -738,15 +914,23 @@ mod tests {
         }
     }
 
+    /// Stones are told from one another by their weight: a mason never gives the same twice, wherever each of them is laid.
+    #[test]
+    fn no_two_stones_are_told_by_the_same_weight() {
+        let mut m = Mason::new(143);
+        let mut l: Vec<u32> = (0..300_000)
+            .map(|_| m.tone(Vec3::ONE).1.to_bits())
+            .collect();
+        assert!((l.iter()).all(|w| (-0.471..-0.029).contains(&f32::from_bits(*w))));
+        l.sort_unstable();
+        l.dedup();
+        assert_eq!(l.len(), 300_000);
+    }
+
     /// A wall is covered from one edge to the other, turned to whoever looks at it, and no stone leaves its place.
     #[test]
     fn a_wall_is_covered() {
-        let p = Patina {
-            seed: 3,
-            torches: vec![Vec3::new(1.0, 1.5, 0.2)],
-            floor: &|_| 0.0,
-        };
-        let mut m = Mason::new(5, &p);
+        let mut m = Mason::new(5);
         let at = |a: f32, b: f32| (Vec3::new(a, b, 0.0), Vec3::Z);
         let t = Cutting {
             long: [0.4, 0.8],
@@ -754,6 +938,7 @@ mod tests {
             edge: 0.02,
             bump: 0.006,
             tone: Vec3::ONE,
+            tall: 0.0,
             turns: 0.0,
         };
         let l = beds(&mut m.a, 0.0, 3.0, &[1.3], 0.32);
@@ -765,9 +950,8 @@ mod tests {
                     .all(|w| w[1] - w[0] > 0.15 && w[1] - w[0] < 0.6),
             "{l:?}"
         );
-        let mut before = Vec::new();
         for w in l.windows(2) {
-            before = m.course([w[0], w[1]], [0.0; 2], [5.0; 2], t.long, &before);
+            m.course([w[0], w[1]], [0.0; 2], [5.0; 2]);
         }
         m.lay(&at, &t);
         let area: f32 = m

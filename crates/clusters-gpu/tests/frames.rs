@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use support::{Dice, P, stone};
 use the_arm::{arm, pose};
-use this_3d_clusters::{Bone, FACETS, Options, Skin, Source, cook, gpu::MODULES};
+use this_3d_clusters::{Bone, FACETS, Options, Skin, Source, Tint, cook, gpu::MODULES};
 use this_3d_clusters_gpu::{
     Cone, Drawing, Environment, Fog, Lamp, Matter, Refused, Rooms, Sky, Stone, Thing, Tone, View,
     pixels, read, wait,
@@ -119,7 +119,7 @@ impl Stage {
             above: [0.5, 0.6, 0.8, 0.],
             below: [0.3, 0.25, 0.2, 0.],
             behind: [0., 0., 0., 0.],
-            environment: Environment::default(),
+            environment: Environment::AS_IT_IS,
         }
     }
 
@@ -5248,6 +5248,324 @@ fn what_a_glowing_panel_throws_on_a_wall_is_what_the_tracer_says() {
     assert!((frames / counted - 1.).abs() < 0.06 && frames_off < 0.1 * counted);
     // The tracer lights the wall by the whole of its matter, which has a little shine besides what is dull.
     assert!((rays / counted - 1.).abs() < 0.08 && rays_off < 0.1 * counted);
+}
+
+/// A square that faces the eye, or looks away from it.
+fn square(half: f32, [x, y, z]: P, front: bool) -> Part {
+    let places = vec![
+        [x - half, y - half, z],
+        [x + half, y - half, z],
+        [x + half, y + half, z],
+        [x - half, y + half, z],
+    ];
+    let faces = if front {
+        vec![[0, 1, 2], [0, 2, 3]]
+    } else {
+        vec![[0, 2, 1], [0, 3, 2]]
+    };
+    Part(flat((places, faces)), [0.; 3], 0., [1.; 3])
+}
+
+/// A flat wall of four metres, of so many squares along it and up it, and what lies over each of its vertices, if that is told.
+fn wall_under(many: u32, tint: Option<&dyn Fn(P) -> Tint>) -> Vec<u32> {
+    let at = |k: u32| 4. * k as f32 / many as f32 - 2.;
+    let spots: Vec<P> = (0..=many)
+        .flat_map(|j| (0..=many).map(move |i| [at(i), at(j), 0.]))
+        .collect();
+    let triangles: Vec<[u32; 3]> = (0..many * many)
+        .flat_map(|k| {
+            let a = k / many * (many + 1) + k % many;
+            [[a, a + 1, a + many + 2], [a, a + many + 2, a + many + 1]]
+        })
+        .collect();
+    let normals = vec![[0., 0., 1.]; spots.len()];
+    let tints: Vec<Tint> =
+        tint.map_or_else(Vec::new, |tint| spots.iter().map(|p| tint(*p)).collect());
+    let source = Source {
+        positions: &spots,
+        normals: &normals,
+        triangles: &triangles,
+        tints: &tints,
+        ..Source::default()
+    };
+    cook(&source, Options::default()).expect("a surface").words
+}
+/// This surface alone, of this matter, seen from so far in front of it; `all`: with all the triangles that it has.
+fn from_in_front(words: &[u32], matter: Matter, far: f32, all: bool) -> Option<(Drawn, View)> {
+    let mut stage = Stage::new(&[words], [640, 640], Rooms::default())?;
+    let thing = Thing {
+        surface: 0,
+        rows: ONE,
+        before: None,
+        scale: 1.,
+        matter: 0,
+        bones: None,
+    };
+    (stage.drawing).make(&stage.device, &stage.queue, &[matter]);
+    (stage.drawing).stand(&stage.device, &stage.queue, &[thing]);
+    let mut view = stage.view([0., 0., far], [0.; 3]);
+    if all {
+        // (As if its pixels were a thousand times as small.)
+        view.focal *= 1000.;
+    }
+    Some((stage.whole(view), view))
+}
+/// How much light a pixel tells of.
+fn light_of(c: [u8; 3]) -> P {
+    c.map(|x| {
+        let x = f32::from(x) / 255.;
+        if x <= 0.04045 {
+            x / 12.92
+        } else {
+            ((x + 0.055) / 1.055).powf(2.4)
+        }
+    })
+}
+
+/// Dirt goes over a wall as its vertices say, from none of its colour to all of it: here darker from its left to its right, and redder.
+#[test]
+fn a_tint_goes_over_a_surface_from_vertex_to_vertex() {
+    let tint = |p: P| {
+        let share = (p[0] + 2.) / 4.;
+        [1. - 0.6 * share, 1. - 0.8 * share, 1. - 0.9 * share, 1.]
+    };
+    let seen = |tint| from_in_front(&wall_under(32, tint), Matter::default(), 4., false);
+    let (Some((plain, view)), Some((tinted, _))) = (seen(None), seen(Some(&tint))) else {
+        return;
+    };
+    let (mut off, mut places) = ([0_f32; 3], 0);
+    for x in (40..600).step_by(8) {
+        let mean = |own: &Drawn| {
+            let l = (120..520).map(|y| light_of(own.colour[640 * y + x]));
+            l.fold([0.; 3], |s: P, c| [0, 1, 2].map(|k| s[k] + c[k] / 400.))
+        };
+        let (a, b) = (mean(&plain), mean(&tinted));
+        let place = (x as f32 + 0.5 - 320.) / view.focal * 4.;
+        if place.abs() > 1.9 {
+            continue;
+        }
+        let told = tint([place, 0., 0.]);
+        off = [0, 1, 2].map(|k| off[k].max((b[k] / a[k] - told[k]).abs()));
+        places += 1;
+    }
+    assert!(
+        places > 40 && off.iter().all(|x| *x < 0.03),
+        "{places} places, off by {off:?}"
+    );
+}
+
+/// The fourth part of a tint is how much is left of the roughness: a rough wall under water looks as a smooth one does.
+#[test]
+fn water_smooths_what_it_covers() {
+    let of = |roughness: f32| Matter {
+        roughness,
+        ..Matter::default()
+    };
+    let seen = |tint, matter| from_in_front(&wall_under(32, tint), matter, 4., false);
+    let wet = |_: P| [1., 1., 1., 0.36];
+    let (Some((rough, _)), Some((smooth, _)), Some((under, _))) = (
+        seen(None, of(0.9)),
+        seen(None, of(0.9 * 0.36)),
+        seen(Some(&wet), of(0.9)),
+    ) else {
+        return;
+    };
+    let off = |a: &Drawn, b: &Drawn| {
+        let l = a.colour.iter().zip(&b.colour);
+        l.map(|(a, b)| u64::from(a[1].abs_diff(b[1]))).sum::<u64>() as f32 / a.colour.len() as f32
+    };
+    let (same, other) = (off(&under, &smooth), off(&rough, &smooth));
+    assert!(
+        same < 0.25 && other > 10. * same,
+        "off by {same}, and the rough one by {other}"
+    );
+}
+
+/// A flat wall could be told with two triangles, but for the stains that are on it: told with fewer than all, it has them still.
+#[test]
+fn a_stain_is_not_simplified_away() {
+    let stained = |p: P| {
+        let near = [[-0.9, 0.7, 0.5], [0.8, 0.2, 0.3], [-0.2, -1., 0.35_f32]]
+            .iter()
+            .fold(9_f32, |m, [x, y, r]| m.min((p[0] - x).hypot(p[1] - y) - r));
+        let left = 0.25 + 0.75 * (near / 0.12 + 0.5).clamp(0., 1.);
+        [left, left, left, 1.]
+    };
+    let words = wall_under(128, Some(&stained));
+    let seen = |all| from_in_front(&words, Matter::default(), 6., all);
+    let (Some((all, _)), Some((few, _))) = (seen(true), seen(false)) else {
+        return;
+    };
+    let count = |own: &Drawn| own.triangles;
+    assert!(
+        count(&few) * 2 < count(&all),
+        "{} triangles of {}",
+        count(&few),
+        count(&all)
+    );
+    // By squares of eight pixels, how much light is missing or too much.
+    let tile = |own: &Drawn, k: usize| {
+        let (x, y) = (k % 80 * 8, k / 80 * 8);
+        (0..64)
+            .map(|i| light_of(own.colour[640 * (y + i / 8) + x + i % 8])[1])
+            .sum::<f32>()
+            / 64.
+    };
+    let most = (0..6400).map(|k| tile(&all, k)).fold(0., f32::max);
+    let off = (0..6400)
+        .map(|k| (tile(&all, k) - tile(&few, k)).abs() / most)
+        .fold(0., f32::max);
+    assert!(off < 0.06, "a place is off by {off}");
+}
+
+/// A flame has its lamp: it is seen to burn, and does not light the wall a second time.
+#[test]
+fn what_lamps_tell_the_light_of_is_seen_and_lights_nothing() {
+    let parts = [
+        square(2., [0.; 3], true),
+        square(0.5, [0., 0., 1.], false),
+        square(0.2, [1.2, 0.8, 1.], true),
+    ];
+    let mut told = Vec::new();
+    for sign in [1., -1.] {
+        let Some(mut own) = Lit::new(&parts, [0., 0., 1.], [2., 0., 4.], [0.; 3]) else {
+            return;
+        };
+        let glowing = Matter {
+            base_color: [0.; 3],
+            emissive: [0.5 * sign, 0., 0.],
+            ..Matter::default()
+        };
+        let stage = &mut own.stage;
+        (stage.drawing).make(
+            &stage.device,
+            &stage.queue,
+            &[Matter::default(), glowing, glowing],
+        );
+        [own.view.sunlight, own.view.above, own.view.below] = [[0.; 4]; 3];
+        for _ in 0..24 {
+            own.stage.whole(own.view);
+        }
+        let light = own.told("light");
+        let shown = own.shown(8);
+        let picture = (own.stage)
+            .whole(View {
+                show: 0,
+                ..own.view
+            })
+            .colour;
+        let mean = |deep: f32| {
+            let l: Vec<f32> = (shown.iter())
+                // (The one that looks away is not seen from here.)
+                .filter(|(_, p, _)| (p[2] - deep).abs() < 1e-3 && (deep == 0. || p[0] > 0.9))
+                .map(|(at, ..)| {
+                    if deep == 0. {
+                        light[*at][0]
+                    } else {
+                        f32::from(picture[*at][0])
+                    }
+                })
+                .collect();
+            assert!(l.len() > 20, "{} places at {deep}", l.len());
+            l.iter().sum::<f32>() / l.len() as f32
+        };
+        told.push([mean(0.), mean(1.)]);
+    }
+    let [[lit, burns], [dark, seen]] = [told[0], told[1]];
+    // (Half of all light is told to a screen as 188.)
+    assert!(lit > 0.015 && (burns - 188.).abs() < 2., "{told:?}");
+    assert!(dark < 1e-4 && (seen - 188.).abs() < 2., "{told:?}");
+}
+
+/// Nobody says how bright it is there: it is seen as well under a hundred times the light, and under the light of a fire a white wall
+/// is still warm, and no longer orange; and all that in the first picture of it, whatever was seen before. A small thing that burns
+/// spills light on what is beside it, less and less.
+#[test]
+fn a_photograph_shows_what_there_is_whatever_the_light() {
+    let wall = [square(4., [0.; 3], true)];
+    let Some(mut own) = Lit::new(&wall, [0.3, 0.4, 1.], [0., 0., 3.], [0.; 3]) else {
+        return;
+    };
+    // A single frame. `cut`: what comes after something else is looked at anew.
+    let mut taken = |[r, g, b]: [f32; 3], tone: Tone, cut: bool| {
+        let seen = (own.stage)
+            .whole(View {
+                show: 0,
+                bounced: false,
+                sunlight: [r, g, b, 0.],
+                above: [0.; 4],
+                below: [0.; 4],
+                environment: Environment {
+                    tone,
+                    ..Environment::default()
+                },
+                cut,
+                ..own.view
+            })
+            .colour;
+        let middle = 1280 * 360 + 640;
+        // (The mean of some pixels: each has a step of its own by chance.)
+        [0, 1, 2].map(|k| {
+            let some = seen[middle..middle + 64].iter();
+            some.map(|c| f32::from(c[k])).sum::<f32>() / 64.
+        })
+    };
+    let alike = |a: [f32; 3], b: [f32; 3]| (0..3).all(|k| (a[k] - b[k]).abs() < 1.);
+    let [dim, bright] = [0.02, 2.].map(|x| taken([x; 3], Tone::Photograph, true));
+    assert!(alike(dim, bright), "{dim:?} and {bright:?}");
+    assert!(bright[1] > 90. && bright[1] < 160., "{bright:?}");
+    // Whoever has the lens left as it is sees nothing by the one, and by the other nothing but white.
+    let [dark, burnt] = [0.02, 20.].map(|x| taken([x; 3], Tone::Linear, true));
+    assert!(dark[1] < 30. && burnt[1] > 254., "{dark:?} and {burnt:?}");
+    let fire = [2.11, 0.76, 0.125];
+    let (photograph, film) = (
+        taken(fire, Tone::Photograph, true),
+        taken(fire, Tone::Agx, true),
+    );
+    let warm = |c: [f32; 3]| c[0] / c[2];
+    assert!(
+        warm(photograph) > 1.15 && warm(photograph) < 0.8 * warm(film),
+        "{photograph:?} and {film:?}"
+    );
+    // Where it goes on it gets used to another light by and by; and where another curve was asked for in between it begins anew.
+    taken([200.; 3], Tone::Photograph, true);
+    let dazzled = taken(fire, Tone::Photograph, false);
+    assert!(dazzled[1] < 0.5 * photograph[1], "{dazzled:?}");
+    taken([200.; 3], Tone::Photograph, true);
+    taken([200.; 3], Tone::Agx, false);
+    let again = taken(fire, Tone::Photograph, false);
+    assert!(alike(again, photograph), "{again:?} and {photograph:?}");
+
+    let two = [square(4., [0.; 3], true), square(0.08, [0., 0., 0.1], true)];
+    let Some(mut own) = Lit::new(&two, [0., 0., 1.], [0., 0., 3.], [0.; 3]) else {
+        return;
+    };
+    let mut fades = |burns: f32| {
+        let stage = &mut own.stage;
+        let lamp = Matter {
+            emissive: [burns; 3],
+            ..Matter::default()
+        };
+        (stage.drawing).make(&stage.device, &stage.queue, &[Matter::default(), lamp]);
+        let view = View {
+            show: 0,
+            bounced: false,
+            cut: true,
+            environment: Environment::default(),
+            ..own.view
+        };
+        let seen = stage.whole(view).colour;
+        let around = |off: usize| {
+            (0..32)
+                .map(|i| f32::from(seen[1280 * (344 + i) + 640 + off][1]))
+                .sum::<f32>()
+                / 32.
+        };
+        [around(40) - around(80), around(80) - around(160)]
+    };
+    let (still, burning) = (fades(0.), fades(400.));
+    assert!(still.iter().all(|x| x.abs() < 4.), "{still:?}");
+    assert!(burning.iter().all(|x| *x > 8.), "{burning:?}");
 }
 
 /// A polished floor with things on it, one of which hangs above all that the eye sees.

@@ -8,6 +8,7 @@
 use super::{
     Beam, Dressing, Green, Kind, Lamp, Levels, Matter, Part, Plant, Seen, Spot, Surface, Water,
 };
+use crate::age::{Aged, Past};
 use crate::cave::{Cave, GATE, Rock, SHAFT, Sheet, Shell, relief::Ground};
 use crate::everywhere;
 use crate::noise::{Dice, hash, unit, value3};
@@ -17,6 +18,8 @@ use std::f32::consts::TAU;
 
 /// The side of the pieces of rock.
 const PIECE: f32 = 12.0;
+/// How fine the surface is that water runs over.
+const WET: f32 = 0.12;
 /// How far the small things are seen.
 const DETAILS: f32 = 45.0;
 /// How many lights a cave has at most.
@@ -325,7 +328,7 @@ pub(crate) fn envelope() -> Mesh {
 }
 
 /// The surface that is seen, with what each point lives through: the shadow of the hollows, its veins, the gravel that the floor puts on it.
-fn clothe(r: &Rock, shell: &Shell, waters: &[Water], keep: impl Fn(&[Vec3; 3]) -> bool) -> Mesh {
+fn clothe(r: &Rock, shell: &Shell, keep: impl Fn(&[Vec3; 3]) -> bool) -> Mesh {
     let g = r.cave.seed;
     let mut m = Mesh::default();
     let mut rank = vec![u32::MAX; shell.places.len()];
@@ -341,27 +344,12 @@ fn clothe(r: &Rock, shell: &Shell, waters: &[Water], keep: impl Fn(&[Vec3; 3]) -
                 let front = (r.clearance(p + n * 0.35) / 0.35).clamp(0.0, 1.0) * 0.45
                     + (r.clearance(p + n * 1.1) / 1.1).clamp(0.0, 1.0) * 0.55;
                 let at = |f: f32, k: u32| value3((p * f + Vec3::splat(50.0)).to_array(), g ^ k);
-                // Paler beds, others laden with iron; large streaks of damp; the bottom dirtied.
+                // Paler beds, others laden with iron; the bottom dirtied. (What water does comes after: see `age`.)
                 let layer = p.y * 1.1 + 1.6 * at(0.16, 41);
                 let bed = value3([layer * 2.3, 0.5, 0.5], g ^ 42);
                 let iron = ((at(0.21, 43) - 0.52) * 4.0).clamp(0.0, 1.0);
-                let streak = ((value3([p.x * 1.3 + 50.0, p.y * 0.14, p.z * 1.3 + 50.0], g ^ 44)
-                    - 0.56)
-                    * 5.0)
-                    .clamp(0.0, 1.0)
-                    * (1.0 - n.y.abs());
                 let mut c = Vec3::splat(0.22 + 0.95 * front * front) * (0.62 + 0.72 * bed);
-                c *= Vec3::ONE.lerp(Vec3::new(1.2, 0.84, 0.6), 0.85 * iron) * (1.0 - 0.62 * streak);
-                // The calcite that the water has left: pale draperies, on the walls and the columns. (Basalt hardly gives any: it stays black.)
-                let calcite =
-                    ((value3([p.x * 0.9 + 80.0, p.y * 0.1, p.z * 0.9 + 80.0], g ^ 46) - 0.6) * 6.0)
-                        .clamp(0.0, 1.0)
-                        * ((at(0.12, 47) - 0.42) * 5.0).clamp(0.0, 1.0)
-                        * (1.0 - streak);
-                c = c.lerp(
-                    Vec3::new(1.75, 1.8, 1.85) * (0.35 + 0.65 * front),
-                    [0.6, 0.12, 0.45, 0.6][r.cave.rock] * calcite,
-                );
+                c *= Vec3::ONE.lerp(Vec3::new(1.2, 0.84, 0.6), 0.85 * iron);
                 // The floor: flat and low; the gravel goes a little up the slope. (The deck of a bridge is one.)
                 let (bottom, bridge) = (r.bottom(p.x, p.z), r.footing(p.x, p.z));
                 let low = p.y
@@ -378,19 +366,6 @@ fn clothe(r: &Rock, shell: &Shell, waters: &[Water], keep: impl Fn(&[Vec3; 3]) -
                         * Vec3::from(TINTS[r.cave.rock].floor),
                     floor,
                 );
-                // Near the water and below, the rock is wet: darker, by a sharp line that hardly trembles.
-                if let Some(y) = waters
-                    .iter()
-                    .filter(|w| {
-                        w.squares.iter().any(|q| {
-                            (p.x - q[0] - 0.5).abs() < 1.6 && (p.z - q[1] - 0.5).abs() < 1.6
-                        })
-                    })
-                    .map(|w| w.height)
-                    .next()
-                {
-                    c *= 1.0 - 0.5 * ((y + 0.1 + 0.12 * at(1.4, 48) - p.y) / 0.08).clamp(0.0, 1.0);
-                }
                 rank[i] = m.vertex(p, n, c, floor);
             }
             m.indices.push(rank[i]);
@@ -606,7 +581,10 @@ fn one(g: &Cave, avoid: &[[f32; 2]], h: &mut Dressing) {
         } else {
             2.6
         },
-        ..Matter::plain(tints.rock[0], tints.rock[1]).of(Surface::Rock, 3.6)
+        ..Matter::plain(tints.rock[0], tints.rock[1])
+            .of(Surface::Rock, 3.6)
+            // (Its rocks are in another order than the stones of a hall, and ice is none.)
+            .from([1, 3, 2, 4][g.rock])
     };
     let raw = Matter {
         second: None,
@@ -631,24 +609,56 @@ fn one(g: &Cave, avoid: &[[f32; 2]], h: &mut Dressing) {
         let cap = cap_of(&r, *c, mesh, cut);
         if g.relief.is_some() {
             let [low, high] = slice_by(&s, |p| p.y - r.base(p.x, p.z) - cut);
-            return Some((
-                clothe(&r, &low, &waters, |_| true),
-                clothe(&r, &high, &[], |_| true),
-                cap,
-            ));
+            return Some((clothe(&r, &low, |_| true), clothe(&r, &high, |_| true), cap));
         }
         let up_high = |t: &[Vec3; 3]| t.iter().all(|p| p.y > cut - 0.02);
         Some((
-            clothe(&r, &s, &[], |t| !up_high(t)),
-            clothe(&r, &s, &[], up_high),
+            clothe(&r, &s, |t| !up_high(t)),
+            clothe(&r, &s, up_high),
             cap,
         ))
     });
-    let (mut vaults, mut caps) = (Vec::new(), Vec::new());
+    // Then water goes through it, for as long as it has been there: all of it at once, for what runs down one piece goes on over the next.
+    let (mut rock, mut caps) = (Vec::new(), Vec::new());
     for (low, high, cap) in made.into_iter().flatten() {
-        h.once(low, facing, true);
-        vaults.push(high);
+        rock.extend([low, high]);
         caps.push(cap);
+    }
+    if g.rock != 3 {
+        let stands = |p: Vec3, _: Vec3| {
+            let in_it = waters.iter().any(|w| {
+                p.y < w.height + 0.05
+                    && (w.squares.iter())
+                        .any(|q| (p.x - q[0] - 0.5).abs() < 1.1 && (p.z - q[1] - 0.5).abs() < 1.1)
+            });
+            f32::from(u8::from(in_it))
+        };
+        let floor = |p: Vec3| r.footing(p.x, p.z);
+        let past = Past {
+            seed: g.seed,
+            fires: Vec::new(),
+            doors: Vec::new(),
+            open: r.shaft.map(|p| (p, SHAFT.0)),
+            floor: &floor,
+            wet: &stands,
+            clean: Vec3::ONE,
+            leaks: 0.6,
+            rock: true,
+        };
+        let aged = Aged::new(&rock.iter().collect::<Vec<_>>(), &past, WET);
+        rock = everywhere(&rock, |m| {
+            let mut m = m.clone();
+            aged.lay_on(&mut m, true);
+            m
+        });
+    }
+    let mut vaults = Vec::new();
+    for (k, m) in rock.into_iter().enumerate() {
+        if k % 2 == 0 {
+            h.once(m, facing, true);
+        } else {
+            vaults.push(m);
+        }
     }
     let threshold = g.height * 1.12 + 0.5;
     // (What is over heads goes away when the cave is seen from above, where the cut of its rock shows.)
@@ -941,6 +951,7 @@ fn set_aglow(r: &Rock, lavas: &[Sheet], h: &mut Dressing) -> usize {
     h.lamps.extend(places.iter().map(|p| Lamp {
         place: *p,
         colour: [11.0, 2.7, 0.42],
+        radius: 0.6,
         reach: 13.0,
         room: None,
     }));
@@ -1023,7 +1034,8 @@ fn light_up(r: &Rock, h: &mut Dressing, free: &dyn Fn(f32, f32, f32) -> bool, fi
             // (The lamp stands a little in front of the flame: the wall behind it does not burn out.)
             h.lamps.push(Lamp {
                 place: fire + Vec3::Y * 0.28 + outward * 0.3,
-                colour: [15.5, 7.6, 2.6],
+                colour: super::of_fire(8.9),
+                radius: 0.1,
                 reach: 16.0,
                 room: None,
             });
@@ -1055,6 +1067,7 @@ fn light_up(r: &Rock, h: &mut Dressing, free: &dyn Fn(f32, f32, f32) -> bool, fi
             h.lamps.push(Lamp {
                 place: foot + outward * 0.45 + Vec3::Y * (0.75 * size + 0.25),
                 colour: [x * 5.0, y * 5.0, z * 5.0],
+                radius: 0.2,
                 reach: 11.0,
                 room: None,
             });
@@ -1231,9 +1244,11 @@ fn daylight(r: &Rock, p: [f32; 2], h: &mut Dressing, free: &dyn Fn(f32, f32, f32
     h.beams.push(Beam {
         place: source,
         toward,
-        colour: [620.0, 690.0, 760.0],
+        colour: [260.0, 253.0, 275.0],
         reach: high - low + 14.0,
-        edge: 0.955,
+        // (An overcast sky shines from all sides: its light has no edge but that of the hole, and that is soft.)
+        edge: 0.84,
+        radius: 0.8 * SHAFT.0,
     });
     // (Nothing grows on ice.)
     if g.rock == 3 {
@@ -1463,6 +1478,41 @@ mod tests {
         );
         assert!(
             low.places.iter().all(|p| f(*p) < 1e-3) && high.places.iter().all(|p| f(*p) > -1e-3)
+        );
+    }
+
+    /// The rock is made by pieces, cut finer where it turns and where water runs, and rounded there: it has no hole all the same. Each side of a triangle is gone
+    /// along as often one way as the other.
+    #[test]
+    fn rock_that_is_cut_finer_has_no_hole() {
+        let g = cave("torches");
+        let h = dress(&[g], &[]);
+        let rock = (h.stands.iter())
+            .map(|l| (&h.parts[l.part], l.spots[0].p))
+            .filter(|(part, _)| !part.mesh.over.is_empty());
+        let (mut sides, mut many) = (std::collections::HashMap::<_, i32>::new(), 0);
+        for (part, from) in rock {
+            // (Each piece is told from its own middle: what is left of that is far less than a tenth of a millimetre.)
+            let at = |i: u32| {
+                ((part.mesh.place(i) + from) * 5_000.0)
+                    .round()
+                    .as_ivec3()
+                    .to_array()
+            };
+            for t in part.mesh.indices.as_chunks::<3>().0 {
+                many += 1;
+                for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                    let (a, b) = (at(a), at(b));
+                    *sides.entry((a.min(b), a.max(b))).or_default() +=
+                        (b < a) as i32 - (a < b) as i32;
+                }
+            }
+        }
+        let open = sides.values().filter(|n| **n != 0).count();
+        // (A corner that lies just between two tenths of a millimetre may be taken for two.)
+        assert!(
+            many > 50_000 && open * 5_000 < many,
+            "{open} open sides of {many} triangles"
         );
     }
 }

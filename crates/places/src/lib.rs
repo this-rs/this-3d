@@ -7,11 +7,14 @@
 //! The same numbers give the same place on every machine: its shape only adds, multiplies, divides and takes roots, but for the
 //! arches of the vaults.
 
+pub mod age;
+pub mod bond;
 pub mod cave;
 pub mod dress;
 pub mod glb;
 pub mod halls;
 pub mod mason;
+pub mod matter;
 pub mod noise;
 pub mod shapes;
 

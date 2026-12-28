@@ -33,6 +33,9 @@ fn stone(value: &Value) -> Result<Option<Stone>, &'static str> {
 /// As a scene has it, with colours that are light as it is.
 fn environment(told: &Value) -> Environment {
     let one = |from: &Value, none: f32| from.as_f64().map_or(none, |x| x as f32);
+    if told.is_null() {
+        return Environment::default();
+    }
     let (sky, fog) = (&told["sky"], &told["fog"]);
     Environment {
         sky: match sky["mode"].as_str() {
@@ -62,6 +65,7 @@ fn environment(told: &Value) -> Environment {
         },
         exposure: one(&told["exposure"], 1.),
         tone: match told["toneMapping"].as_str() {
+            Some("photograph") => Tone::Photograph,
             Some("linear") => Tone::Linear,
             Some("reinhard") => Tone::Reinhard,
             Some("aces") => Tone::Aces,

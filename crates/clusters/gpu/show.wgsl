@@ -47,7 +47,48 @@ fn toned(light: vec3<f32>) -> vec3<f32> {
   }
 }
 
+@group(1) @binding(9) var<storage, read> eye: Eye;
+// What a lens spills over a place of the picture, by the curve that goes through no corner of the grid.
+fn spilled(uv: vec2<f32>) -> vec3<f32> {
+  let at = uv * vec2<f32>(f32(ACROSS), f32(DOWN)) - 0.5;
+  let f = fract(at);
+  let low = vec2<i32>(floor(at)) - 1;
+  var x = array<f32, 4>(pow(1.0 - f.x, 3.0), 4.0 + 3.0 * f.x * f.x * (f.x - 2.0), 1.0 + 3.0 * f.x * (1.0 + f.x * (1.0 - f.x)), f.x * f.x * f.x);
+  var y = array<f32, 4>(pow(1.0 - f.y, 3.0), 4.0 + 3.0 * f.y * f.y * (f.y - 2.0), 1.0 + 3.0 * f.y * (1.0 + f.y * (1.0 - f.y)), f.y * f.y * f.y);
+  var sum = vec3<f32>(0.0);
+  for (var k = 0; k < 16; k++) {
+    let own = vec2<u32>(clamp(low + vec2<i32>(k % 4, k / 4), vec2<i32>(0), vec2<i32>(i32(ACROSS), i32(DOWN)) - 1));
+    sum += eye.cells[CELLS + own.y * ACROSS + own.x].rgb * (x[k % 4] * y[k / 4]);
+  }
+  return sum / 36.0;
+}
+// One part in fifteen of the light goes astray in a lens; towards the corners less of it gets through; and film has more contrast than what
+// it is held to, or everything in it would look as through a mist.
+const ASTRAY = 0.065;
+fn photographed(light: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
+  if (!(eye.long > 0.0)) {
+    return agx(light * view.exposure);
+  }
+  let at = (uv - 0.5) * vec2<f32>(view.outer) / view.focal;
+  let slant = 1.0 / (1.0 + dot(at, at));
+  let c = agx(mix(light, spilled(uv), ASTRAY) * eye.gain * (view.exposure * mix(1.0, slant * slant, 0.6)));
+  let grey = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+  return max(mix(vec3<f32>(grey), c, 1.12), vec3<f32>(0.0)) * pow(max(grey, 1e-5) / 0.18, 0.16);
+}
+
 // What a pixel of the screen shows.
-fn shown(light: vec3<f32>) -> vec4<f32> {
-  return vec4<f32>(encoded(select(toned(light), light, view.show != 0u)), 1.0);
+fn shown(light: vec3<f32>, uv: vec2<f32>) -> vec4<f32> {
+  if (view.show != 0u) {
+    return vec4<f32>(encoded(light), 1.0);
+  }
+  if (view.tone != PHOTOGRAPH) {
+    return vec4<f32>(encoded(toned(light)), 1.0);
+  }
+  // A screen has few steps in the dark: which one a pixel takes is left to chance, or one would see where each ends.
+  let at = vec2<u32>(uv * vec2<f32>(view.outer));
+  var h = (at.x * 0x9E3779B1u) ^ (at.y * 0x85EBCA77u) ^ (view.count * 0xC2B2AE3Du);
+  h = (h ^ (h >> 15u)) * 0x2C1B3C6Du;
+  h ^= h >> 13u;
+  let chance = (f32(h & 0xffffu) + f32(h >> 16u)) / 65535.0 - 1.0;
+  return vec4<f32>(encoded(photographed(light, uv)) + chance / 255.0, 1.0);
 }

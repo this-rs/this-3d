@@ -13,7 +13,7 @@ export async function open(canvas, room, {folder, bounced, near = 4096}) {
   drawing.resize(canvas.width, canvas.height);
   drawing.make(room.parts.map(({color}) => ({baseColor: color, roughness: 1})));
   drawing.stand(room.parts.map(({rows}, k) => ({surface: k, rows, matter: k})));
-  const four = v => [...v, 0], light = {sun: four(room.sun), sunlight: four(room.sunlight), above: four(room.above), below: four(room.below)};
+  const four = v => [...v, 0], light = {sun: four(room.sun), sunlight: four(room.sunlight), above: four(room.above), below: four(room.below), environment: {}};
   const view = virtualView({eye: room.eye, at: room.at, fov: room.fov, near: room.near}, canvas.width, canvas.height);
   let cut = false;
   return {
