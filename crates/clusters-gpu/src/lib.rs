@@ -2281,7 +2281,7 @@ mod tests {
             .copied()
             .map(f32::from_le_bytes)
             .collect();
-        for item in words.chunks_exact(16) {
+        for item in words.as_chunks::<16>().0 {
             assert_eq!(item[9..12], [0.; 3]);
             assert_eq!(item[..9], [0.8, 0.8, 0.8, 1., 0., 0., 0., 0., 1.5]);
         }
