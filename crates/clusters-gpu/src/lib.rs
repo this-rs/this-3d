@@ -236,25 +236,35 @@ pub enum Fog {
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tone {
-    #[default]
+    /// Light as it is: for whoever measures it.
     None,
     Linear,
     Reinhard,
     Aces,
     Neutral,
     Agx,
+    /// As a photographer takes it: the lens opened, and white told, by what there is to be seen (`look.wgsl`). `exposure` is how much
+    /// brighter than that it is to be.
+    #[default]
+    Photograph,
 }
+/// Whoever says nothing gets a photograph.
 impl Default for Environment {
     fn default() -> Self {
         Self {
-            sky: Sky::Behind,
-            fog: Fog::None,
-            exposure: 1.,
-            tone: Tone::None,
+            tone: Tone::Photograph,
+            ..Self::AS_IT_IS
         }
     }
 }
 impl Environment {
+    /// Nothing but `behind`, and light shown as it is: for whoever measures it.
+    pub const AS_IT_IS: Self = Self {
+        sky: Sky::Behind,
+        fog: Fog::None,
+        exposure: 1.,
+        tone: Tone::None,
+    };
     fn kinds(&self) -> [u32; 3] {
         let sky = match self.sky {
             Sky::Behind => 0,
@@ -324,6 +334,7 @@ impl Environment {
 pub struct Matter {
     pub base_color: [f32; 3],
     pub roughness: f32,
+    /// Less than nothing if lamps tell the light that it gives: then it shines by as much for whoever sees it, and lights nothing.
     pub emissive: [f32; 3],
     pub metallic: f32,
     pub ior: f32,
@@ -1481,6 +1492,7 @@ impl Drawing {
             "fewer" => screen.size != screen.outer,
             "near" => telling.is_some_and(|own| own.begins),
             "mirrored" => goes_on && view.reflections,
+            "photographed" => view.environment.tone == Tone::Photograph,
             "unfold" => telling.is_some(),
             "dressed" => dressed,
             "sorted" => by_sort,

@@ -6,7 +6,7 @@
 
 use super::cave::{block, doorway, envelope, torch};
 use super::props::{CHANDELIER, banner, barrel, brazier, chandelier, crate_};
-use super::{Beam, Dressing, Kind, Lamp, Levels, Matter, Part, Seen, Spot, Surface};
+use super::{Beam, Dressing, Kind, Lamp, Levels, Matter, Part, Seen, Spot, Surface, of_fire};
 use crate::everywhere;
 use crate::halls::{
     Arch, BARREL, Corridor, DAIS, GATE, Halls, Middle, PASSAGE, PEDESTAL, Room, TREAD, VOUSSOIRS,
@@ -1379,25 +1379,25 @@ fn one(b: &Halls, avoid: &[[f32; 2]], h: &mut Dressing) {
     let w = Cuttings {
         wall: Cutting {
             long: [0.42, 0.95],
-            joint: 0.02,
-            edge: 0.02,
-            bump: 0.007,
+            joint: 0.005,
+            edge: 0.0055,
+            bump: 0.0028,
             tone: Vec3::ONE,
             turns: 0.0,
         },
         vault: Cutting {
             long: [0.42, 0.86],
-            joint: 0.016,
-            edge: 0.016,
-            bump: 0.004,
+            joint: 0.004,
+            edge: 0.0045,
+            bump: 0.002,
             tone: Vec3::ONE.lerp(t.dressed, 0.4) * 0.96,
             turns: 0.0,
         },
         flag: Cutting {
             long: [0.62, 1.35],
-            joint: 0.014,
-            edge: 0.018,
-            bump: 0.003,
+            joint: 0.003,
+            edge: 0.004,
+            bump: 0.0015,
             tone: t.floor,
             turns: 0.0,
         },
@@ -1440,7 +1440,9 @@ fn one(b: &Halls, avoid: &[[f32; 2]], h: &mut Dressing) {
     });
     let stone = Matter {
         roughness: ch.t.roughness,
-        ..Matter::plain(t.wall, t.wall).of(Surface::CutStone, 1.5)
+        ..Matter::plain(t.wall, t.wall)
+            .of(Surface::CutStone, 1.5)
+            .from(b.stone)
     };
     let mut highs = Vec::new();
     for m in made {
@@ -1498,7 +1500,9 @@ fn one(b: &Halls, avoid: &[[f32; 2]], h: &mut Dressing) {
             mesh: doorway(b.seed),
             matter: Matter {
                 roughness: t.roughness,
-                ..Matter::plain(dressed, dressed).of(Surface::CutStone, 1.5)
+                ..Matter::plain(dressed, dressed)
+                    .of(Surface::CutStone, 1.5)
+                    .from(b.stone)
             },
         }],
         &gates,
@@ -1556,7 +1560,8 @@ fn light_up(b: &Halls, fires: &[Vec<Fire>], h: &mut Dressing) {
         // (The lamp stands a little in front of the flame: the wall behind it does not burn out. Near enough for the torch not to cast its shadow.)
         h.lamps.push(Lamp {
             place: f.flame() + Vec3::Y * 0.16 + f.outward * 0.28,
-            colour: [11.8, 5.7, 2.35],
+            colour: of_fire(6.8),
+            radius: 0.1,
             reach: 15.0,
             room: Some(*room),
         });
@@ -1657,7 +1662,8 @@ fn furnish(
             place: Vec3::new(s.centre[0], high - 0.3, s.centre[1])
                 - Vec3::new(toward.x, 0.0, toward.z),
             toward,
-            colour: [250.0, 300.0, 350.0]
+            // (Of the colour that an overcast sky has.)
+            colour: [180.0, 175.0, 191.0]
                 .map(|c| if s.middle == Middle::Dais { c * 1.7 } else { c }),
             reach: high - s.y + 9.0,
             edge: 0.962,
@@ -1810,7 +1816,9 @@ fn furnish(
             }
             h.lamps.push(Lamp {
                 place: p + Vec3::Y * 0.42,
-                colour: [6.0, 3.3, 1.45],
+                colour: of_fire(3.8),
+                // (All of its candles are one lamp, as wide as their ring.)
+                radius: CHANDELIER.0,
                 reach: 13.0,
                 room: Some(closed(s)),
             });
@@ -2020,7 +2028,8 @@ fn furnish(
     for p in &bowls {
         h.lamps.push(Lamp {
             place: p.p + Vec3::Y * 1.35,
-            colour: [8.5, 4.2, 1.5],
+            colour: of_fire(4.9),
+            radius: 0.2,
             reach: 15.0,
             room: b.rooms.iter().find(|s| s.inside(p.p.x, p.p.z)).map(closed),
         });

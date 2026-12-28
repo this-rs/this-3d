@@ -718,7 +718,7 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
     }
     around_ = seen_in(at.xy, view.near / textureLoad(depth, vec2<u32>(at.xy), 0), matter.roughness, goes, around_);
   }
-  var sum = reflected(told, view.sun.xyz, slant) * view.sunlight.rgb * slant * lit.x + (sky * told.ambient + around_ * told.shine) * worn.hollow + matter.emission;
+  var sum = reflected(told, view.sun.xyz, slant) * view.sunlight.rgb * slant * lit.x + (sky * told.ambient + around_ * told.shine) * worn.hollow + abs(matter.emission);
   var found = 0.0;
   if (lamp_count() > 0u) {
     let deep = textureLoad(depth, vec2<u32>(at.xy), 0);

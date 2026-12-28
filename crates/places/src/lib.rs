@@ -12,6 +12,7 @@ pub mod dress;
 pub mod glb;
 pub mod halls;
 pub mod mason;
+pub mod matter;
 pub mod noise;
 pub mod shapes;
 

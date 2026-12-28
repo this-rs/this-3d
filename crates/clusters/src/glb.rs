@@ -14,6 +14,7 @@ pub struct Matter {
     pub roughness: f32,
     pub metallic: f32,
     pub ior: f32,
+    /// Less than nothing if lamps tell the light that it gives: then it shines by as much for whoever sees it, and lights nothing.
     pub emissive: P,
     /// Which of the pictures of the surface lies on it, if one does: it tells by how much of each factor there is.
     pub picture: Option<usize>,
@@ -412,6 +413,12 @@ impl<'a> File<'a> {
             &extra["KHR_materials_emissive_strength"]["emissiveStrength"],
             1.,
         );
+        // (What says that lamps tell its light is only to be seen: it is not to light anything twice.)
+        let strength = if own["extras"]["lamp"] == true {
+            -strength
+        } else {
+            strength
+        };
         Matter {
             name: own["name"].as_str().unwrap_or("").to_owned(),
             base_color: three(&told["baseColorFactor"], [1.; 3]),

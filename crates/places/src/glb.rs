@@ -1,13 +1,15 @@
 //! A dressing as a GLB, for whatever reads glTF: the clusters of this repository (`crates/clusters`), Three.js, a modeller.
 //!
-//! Each part is a mesh, each copy a node, each lamp a light (`KHR_lights_punctual`). A glTF knows neither the pictures nor the
-//! fires that an engine works out: a material keeps in its `extras` the surface it is a picture of, how many metres that
-//! picture covers and its kind; a flame and what would grow are nodes without a mesh, that their `extras` name.
+//! Each part is a mesh, each copy a node, each lamp a light (`KHR_lights_punctual`). Stone is worked out (`matter::quarry`) and lies on it as
+//! pictures, that any reader shows: nothing has to be asked for. Of what has no picture yet a material keeps in its `extras` the surface it is
+//! one of, how many metres that covers and its kind; a flame and what would grow are nodes without a mesh, that their `extras` name.
 
-use crate::dress::{Dressing, Kind, Plant, Seen, Spot, Surface};
-use crate::shapes::STRIDE;
+use crate::dress::{Dressing, Kind, Plant, Seen, Spot, Surface, of_fire};
+use crate::matter::{Face, Picture, cover, cut, quarry};
+use crate::shapes::{Mesh, STRIDE, tube};
 use glam::{Quat, Vec3};
 use serde_json::{Value, json};
+use std::collections::HashMap;
 
 /// From where the place is looked at: under its vaults, or from above, its vaults gone and its rock cut.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +36,23 @@ impl File {
         accessor["bufferView"] = json!(self.views.len() - 1);
         self.accessors.push(accessor);
         self.accessors.len() - 1
+    }
+    /// A picture, as a JPEG. (Of noise a file without loss would be five times as long, and nobody sees which one it is.)
+    fn picture(&mut self, side: usize, l: &[[u8; 3]]) -> usize {
+        let start = self.bin.len();
+        let mut e = jpeg_encoder::Encoder::new(&mut self.bin, 92);
+        e.set_sampling_factor(jpeg_encoder::SamplingFactor::F_1_1);
+        e.encode(
+            l.as_flattened(),
+            side as u16,
+            side as u16,
+            jpeg_encoder::ColorType::Rgb,
+        )
+        .expect("a picture of 65,535 texels at most, into memory");
+        self.views
+            .push(json!({"buffer": 0, "byteOffset": start, "byteLength": self.bin.len() - start}));
+        self.bin.resize(self.bin.len().next_multiple_of(4), 0);
+        self.views.len() - 1
     }
     fn threes(&mut self, l: &[Vec3], bounded: bool) -> usize {
         let mut a = json!({"componentType": 5126, "count": l.len(), "type": "VEC3"});
@@ -73,8 +92,47 @@ fn strength(c: [f32; 3]) -> ([f32; 3], f32) {
     (c.map(|x| x / k), k)
 }
 
+/// How wide a face of the quarry is, in metres, and how many texels it has on a side: about one to a millimetre.
+const QUARRY: (f32, usize) = (4.0, 4096);
+
+/// A fire as it is at one moment, one high: three tongues that lean on one another, each thin at its foot and gone at its tip.
+fn tongue() -> Mesh {
+    let mut m = Mesh::default();
+    for (k, (high, wide, off)) in [
+        (1.0f32, 0.2f32, 0.0f32),
+        (0.66, 0.13, 0.11),
+        (0.5, 0.1, -0.12),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let line: Vec<(Vec3, f32)> = (0..=14)
+            .map(|i| {
+                let t = i as f32 / 14.0;
+                let sway = 0.09 * t * (5.0 * t + 2.1 * k as f32).sin();
+                let round = (1.0 - (1.0 - (t / 0.24).min(1.0)).powi(2)).sqrt()
+                    * (1.0 - ((t - 0.24) / 0.76).max(0.0).powf(1.25));
+                (
+                    Vec3::new(
+                        off * (1.0 - 0.6 * t) + sway,
+                        high * t - 0.02,
+                        0.6 * off + 0.7 * sway,
+                    ),
+                    wide * round.max(0.004),
+                )
+            })
+            .collect();
+        tube(&mut m, &line, 12, &|_, _| 1.0);
+    }
+    m
+}
+
 /// The file. What an eye sees from this side is in it, with the version of each thing that is seen from near.
 pub fn write(d: &Dressing, view: View) -> Vec<u8> {
+    write_with(d, view, QUARRY.1)
+}
+/// The same with pictures of so many texels on a side, a power of two: for whoever looks from afar, or has no time.
+pub fn write_with(d: &Dressing, view: View, side: usize) -> Vec<u8> {
     let mut f = File {
         bin: Vec::new(),
         views: Vec::new(),
@@ -82,6 +140,10 @@ pub fn write(d: &Dressing, view: View) -> Vec<u8> {
     };
     let (mut meshes, mut materials, mut nodes, mut lights) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    // The faces of the quarry that something shows, dressed then walked upon, and the first of the three pictures of each.
+    let mut faces: HashMap<(usize, bool), (Vec<Picture>, Vec<usize>)> = HashMap::new();
+    let mut images: Vec<Value> = Vec::new();
+    let mut flame = None;
     for s in &d.stands {
         let shown = match s.seen {
             Seen::Always => true,
@@ -94,9 +156,24 @@ pub fn write(d: &Dressing, view: View) -> Vec<u8> {
         let part = &d.parts[s.part];
         let m = &part.matter;
         if m.kind == Kind::Flame {
+            // What a camera sees of a fire is a tongue of light, too bright to have a colour. Whoever can has it burn, by the extras.
+            let own = *flame.get_or_insert_with(|| {
+                let mesh = tongue();
+                let of = |k: usize| -> Vec<Vec3> { mesh.vertices.as_chunks::<STRIDE>().0.iter().map(|v| Vec3::from_slice(&v[k..])).collect() };
+                let attributes = json!({"POSITION": f.threes(&of(0), true), "NORMAL": f.threes(&of(3), false)});
+                let indices = f.hold(mesh.indices.iter().map(|i| i.to_le_bytes()), 34963, json!({"componentType": 5125, "count": mesh.indices.len(), "type": "SCALAR"}));
+                meshes.push(json!({"name": "flame", "primitives": [{"attributes": attributes, "indices": indices, "material": materials.len()}]}));
+                let (c, k) = strength(of_fire(40.0));
+                materials.push(json!({"name": "flame", "pbrMetallicRoughness": {"baseColorFactor": [0.0, 0.0, 0.0, 1.0], "metallicFactor": 0.0},
+                    "emissiveFactor": c, "extensions": {"KHR_materials_emissive_strength": {"emissiveStrength": k}}, "extras": {"kind": "flame", "lamp": true}}));
+                meshes.len() - 1
+            });
             nodes.extend(s.spots.iter().map(|p| {
                 let mut n = placed(p);
                 n["name"] = json!("flame");
+                n["mesh"] = json!(own);
+                n["rotation"] =
+                    json!(Quat::from_rotation_y(40.0 * (p.p.x + 1.7 * p.p.z)).to_array());
                 n["extras"] = json!({"kind": "flame", "colour": m.colours[0]});
                 n
             }));
@@ -111,6 +188,72 @@ pub fn write(d: &Dressing, view: View) -> Vec<u8> {
                 .map(|v| Vec3::from_slice(&v[k..]))
                 .collect()
         };
+        if m.stone < 4 && matches!(m.surface, Some(Surface::CutStone | Surface::Rock)) {
+            let raw = m.surface == Some(Surface::Rock);
+            let (pictures, first) = faces.entry((m.stone, raw)).or_insert_with(|| {
+                let faces: &[Face] = if raw {
+                    &[Face::Broken]
+                } else {
+                    &[Face::Dressed, Face::Walked]
+                };
+                faces
+                    .iter()
+                    .map(|face| {
+                        let made = quarry(m.stone, *face, 7, side, QUARRY.0);
+                        for l in [&made.colour, &made.lean, &made.grain] {
+                            images.push(
+                                json!({"mimeType": "image/jpeg", "bufferView": f.picture(side, l)}),
+                            );
+                        }
+                        (made, images.len() - 3)
+                    })
+                    .unzip()
+            });
+            let sheets = if raw {
+                vec![cover(&part.mesh, QUARRY.0)]
+            } else {
+                cut(&part.mesh, &pictures[0], &pictures[1]).to_vec()
+            };
+            let mut primitives = Vec::new();
+            for (sheet, first) in sheets.iter().zip(first.iter().copied()) {
+                if sheet.indices.is_empty() {
+                    continue;
+                }
+                let (places, normals) = (of(0), of(3));
+                let own = |l: &[Vec3]| -> Vec<Vec3> {
+                    sheet
+                        .vertices
+                        .iter()
+                        .map(|v| l[v.vertex as usize])
+                        .collect()
+                };
+                let count = sheet.vertices.len();
+                let attributes = json!({
+                    "POSITION": f.threes(&own(&places), true),
+                    "NORMAL": f.threes(&own(&normals).iter().map(|n| n.normalize_or(Vec3::Y)).collect::<Vec<_>>(), false),
+                    "COLOR_0": f.threes(&sheet.vertices.iter().map(|v| v.tint).collect::<Vec<_>>(), false),
+                    "TEXCOORD_0": f.hold(sheet.vertices.iter().flat_map(|v| v.at.map(f32::to_le_bytes)), 34962, json!({"componentType": 5126, "count": count, "type": "VEC2"})),
+                });
+                let indices = f.hold(
+                    sheet.indices.iter().map(|i| i.to_le_bytes()),
+                    34963,
+                    json!({"componentType": 5125, "count": sheet.indices.len(), "type": "SCALAR"}),
+                );
+                primitives.push(json!({"attributes": attributes, "indices": indices, "material": materials.len()}));
+                materials.push(json!({
+                    "pbrMetallicRoughness": {"baseColorTexture": {"index": first}, "metallicRoughnessTexture": {"index": first + 2}, "metallicFactor": 0.0},
+                    "normalTexture": {"index": first + 1}, "occlusionTexture": {"index": first + 2},
+                    "extras": {"kind": "solid", "surface": if raw { "rock" } else { "cut stone" }, "metres": QUARRY.0},
+                }));
+            }
+            meshes.push(json!({"primitives": primitives}));
+            nodes.extend(s.spots.iter().map(|p| {
+                let mut n = placed(p);
+                n["mesh"] = json!(meshes.len() - 1);
+                n
+            }));
+            continue;
+        }
         // (A tint above one goes into the colour of the matter: a file may not say it at a vertex.)
         let tints = of(6);
         let most = tints.iter().map(|c| c.max_element()).fold(1e-3, f32::max);
@@ -136,6 +279,9 @@ pub fn write(d: &Dressing, view: View) -> Vec<u8> {
         if let Some(s) = m.surface {
             material["extras"]["surface"] = json!(surface(s));
             material["extras"]["metres"] = json!(m.metres);
+        }
+        if m.kind == Kind::Sky {
+            material["extras"]["lamp"] = json!(true);
         }
         if m.emission > 0.0 {
             let (c, k) = strength(mean);
@@ -194,7 +340,7 @@ pub fn write(d: &Dressing, view: View) -> Vec<u8> {
         light(
             l.place,
             Quat::IDENTITY,
-            json!({"type": "point", "color": c, "intensity": k, "range": l.reach}),
+            json!({"type": "point", "color": c, "intensity": k, "range": l.reach, "extras": {"radius": l.radius}}),
         );
     }
     for b in &d.beams {
@@ -214,6 +360,13 @@ pub fn write(d: &Dressing, view: View) -> Vec<u8> {
         "nodes": nodes, "meshes": meshes, "materials": materials,
         "buffers": [{"byteLength": f.bin.len()}], "bufferViews": f.views, "accessors": f.accessors,
     });
+    if !images.is_empty() {
+        told["samplers"] = json!([{"wrapS": 10497, "wrapT": 10497}]);
+        told["textures"] = (0..images.len())
+            .map(|k| json!({"source": k, "sampler": 0}))
+            .collect();
+        told["images"] = json!(images);
+    }
     if !lights.is_empty() {
         told["extensions"] = json!({"KHR_lights_punctual": {"lights": lights}});
     }
@@ -253,7 +406,6 @@ mod tests {
         ] {
             let near = |s: &&dress::Stand| {
                 s.range[0] == 0.0
-                    && d.parts[s.part].matter.kind != Kind::Flame
                     && (s.seen == Seen::Always
                         || std::mem::discriminant(&s.seen) == std::mem::discriminant(&kept))
             };
@@ -261,13 +413,31 @@ mod tests {
                 .stands
                 .iter()
                 .filter(near)
-                .map(|s| d.parts[s.part].mesh.triangles() * s.spots.len())
+                .map(|s| {
+                    // (A flame is told by its envelope, and drawn as a tongue.)
+                    let own = &d.parts[s.part];
+                    let flame = own.matter.kind == Kind::Flame;
+                    let each = if flame {
+                        tongue().triangles()
+                    } else {
+                        own.mesh.triangles()
+                    };
+                    each * s.spots.len()
+                })
                 .sum();
-            let read = this_3d_clusters::glb::read(&write(&d, view)).unwrap();
+            let read = this_3d_clusters::glb::read(&write_with(&d, view, 64)).unwrap();
             assert_eq!(read.triangles.len(), n);
             assert!(
                 read.normals.len() == read.positions.len()
                     && read.matters.iter().all(|m| m.left_out.is_empty())
+            );
+            // Its walls and its floors have a picture each, whoever reads the file; and what lamps tell the light of lights nothing twice.
+            let dressed = read.matters.iter().filter(|m| m.picture.is_some());
+            assert!(dressed.count() >= 2 && read.pictures.len() == 2);
+            assert!(
+                read.matters
+                    .iter()
+                    .any(|m| m.name == "flame" && m.emissive[0] < -10.0)
             );
             // The floor of the lower room is where the document has it.
             assert!(
@@ -282,7 +452,7 @@ mod tests {
     fn what_a_file_cannot_draw_is_named() {
         let v = json!({"id": "g", "seed": 6, "rows": ["########", "#......#", "#......#", "#......#", "#......#", "########"], "levels": ["########", "#111111#", "#1~~~11#", "#1~~~11#", "#111111#", "########"]});
         let d = dress::cave::dress(&[Cave::read(&v).unwrap()], &[]);
-        let file = write(&d, View::Inside);
+        let file = write_with(&d, View::Inside, 64);
         let long = u32::from_le_bytes(file[12..16].try_into().unwrap()) as usize;
         let told: Value = serde_json::from_slice(&file[20..20 + long]).unwrap();
         let named = |n: &str| {

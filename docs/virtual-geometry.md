@@ -33,7 +33,7 @@ drawing.shine([{position: [0, 3, -4], color: [1, 0.7, 0.4], intensity: 20, dista
 const lights = {sun: [0.48, 0.64, 0.6, 0], sunlight: [2.4, 2.2, 1.9, 0], above: [0.5, 0.62, 0.85, 0], below: [0.25, 0.22, 0.18, 0]};
 const view = virtualView({eye: [0, 2, 8], at: [0, 1, 0]}, canvas.width, canvas.height);
 const encoder = device.createCommandEncoder();
-const environment = {sky: {mode: 'procedural', sunDirection: [0.48, 0.64, 0.6]}, fog: {mode: 'exp2', color: [0.6, 0.7, 0.85], density: 0.004}, toneMapping: 'agx'};
+const environment = {sky: {mode: 'procedural', sunDirection: [0.48, 0.64, 0.6]}, fog: {mode: 'exp2', color: [0.6, 0.7, 0.85], density: 0.004}, toneMapping: 'photograph'};
 drawing.draw(encoder, {...lights, ...view, environment, steady: true, bounced: true}, context.getCurrentTexture().createView());
 device.queue.submit([encoder.finish()]);                                                // and so for each frame
 ```
@@ -76,6 +76,13 @@ writes them, and any server of files shows the page.
 - **The sky, the fog and the tones are those of a scene** ([environment](scene-environment.md)): a slope of colours or the light of
   a sun in the air, a fog by how far or by the square of it, exposure and five curves, as the
   [tracer](hybrid-optics.md) has them.
+- **Whoever says nothing gets a photograph.** Without an `environment`, or with the curve `photograph`, the lens is opened by what there is to
+  be seen, what is in the middle first and black nights not at all; the colour of the light is taken for white by two thirds, along
+  the colours of what glows by its heat, so that a fire is warm and not orange; and one part in fifteen of the light goes astray in
+  the lens, near and far, so that what is too bright looks so. It does at first sight at once, and then as an eye does, some frames
+  long. `exposure` is how much brighter than that it is to be. `environment: {}` is light as it is, for whoever measures it.
+- **A thing whose light lamps tell** is told so by an `emissive` less than nothing: a flame is seen to burn, and lights nothing twice. (Small
+  and bright as it is, it would besides be met by chance, and leave stains on the walls.)
 - **A picture told from many frames**, if `steady` is asked for. Each frame looks at another place within
   its pixels and goes on from what was seen before, looked for where it was. Edges are smooth, what is
   smaller than a pixel stays where it is, and what goes by leaves nothing behind: neither of itself nor

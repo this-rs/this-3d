@@ -249,20 +249,19 @@ impl<'a> Mason<'a> {
         // Its outline at the bottom of the joint, through the points that neighbouring stones share; then the face, set back by a worn edge.
         // (The sheet is asked for each point by the very numbers that the neighbour has: both get the same one, to the last bit.)
         let patina = self.patina;
-        let outline = |m: &mut Mesh, k: usize, depth: f32, shade: f32| -> Vec<(u32, f32)> {
-            let [start, end] = [low, high][k];
-            edges[k]
-                .iter()
-                .map(|x| {
-                    let (p, n) = at(*x, b[k]);
-                    let p = p - n * depth;
-                    let v = m.vertex(p, n, tone * patina.at(p, n) * shade, weight);
-                    (v, (x - start) / (end - start).max(1e-9))
-                })
-                .collect()
-        };
-        let bottom = outline(m, 0, t.joint, 0.36);
-        let top = outline(m, 1, t.joint, 0.36);
+        let outline =
+            |m: &mut Mesh, k: usize, depth: f32, tone: Vec3, weight: f32| -> Vec<(u32, f32)> {
+                let [start, end] = [low, high][k];
+                edges[k]
+                    .iter()
+                    .map(|x| {
+                        let (p, n) = at(*x, b[k]);
+                        let p = p - n * depth;
+                        let v = m.vertex(p, n, tone * patina.at(p, n), weight);
+                        (v, (x - start) / (end - start).max(1e-9))
+                    })
+                    .collect()
+            };
         let f = m.count();
         for (j, v) in vs.iter().enumerate() {
             for (i, u) in us.iter().enumerate() {
@@ -309,23 +308,33 @@ impl<'a> Mason<'a> {
             (q.0, spot_at(0.6, 0.5).0, spot_at(0.5, 0.6).0, q.1)
         };
         let straight = (pa - p0).cross(pb - p0).dot(n) > 0.0;
-        let mut face = |a: u32, b: u32, c: u32| {
-            if straight {
-                m.indices.extend([a, b, c]);
-            } else {
-                m.indices.extend([a, c, b]);
-            }
-        };
         let l = nu as u32;
-        for j in 0..nv as u32 - 1 {
-            for i in 0..l - 1 {
-                let k = f + j * l + i;
-                face(k, k + 1, k + l + 1);
-                face(k, k + l + 1, k + l);
-            }
-        }
-        // The four bevels, from the outline to the face.
         let h = nv as u32 - 1;
+        // The mortar, from the outline to the face: vertices of its own, for a stone ends where its joint begins.
+        let lime = weight - 0.5;
+        let bottom = outline(m, 0, t.joint, Vec3::ONE, lime);
+        let top = outline(m, 1, t.joint, Vec3::ONE, lime);
+        let mut beside = |k: u32| {
+            let at = k as usize * crate::shapes::STRIDE;
+            let v: [f32; 6] = std::array::from_fn(|i| m.vertices[at + i]);
+            let (p, n) = (Vec3::from_slice(&v), Vec3::from_slice(&v[3..]));
+            m.vertex(p, n, patina.at(p, n), lime)
+        };
+        let mut row = |j: u32| -> Vec<(u32, f32)> {
+            (0..l)
+                .map(|i| (beside(f + j * l + i), us[i as usize]))
+                .collect()
+        };
+        let (low_row, high_row) = (row(0), row(h));
+        let mut column = |i: usize| -> Vec<(u32, f32)> {
+            let mut c: Vec<_> = (1..h)
+                .map(|j| (beside(f + j * l + i as u32), vs[j as usize]))
+                .collect();
+            c.insert(0, (low_row[i].0, vs[0]));
+            c.push((high_row[i].0, vs[h as usize]));
+            c
+        };
+        let (left_column, right_column) = (column(0), column(nu - 1));
         let left = [(top[0].0, 0.0), (bottom[0].0, 1.0)];
         let right = [
             (bottom[bottom.len() - 1].0, 0.0),
@@ -334,21 +343,29 @@ impl<'a> Mason<'a> {
         let turned = |l: &[(u32, f32)]| -> Vec<(u32, f32)> {
             l.iter().rev().map(|(k, x)| (*k, 1.0 - x)).collect()
         };
-        let row = |j: u32| -> Vec<(u32, f32)> {
-            (0..l).map(|i| (f + j * l + i, us[i as usize])).collect()
+        let mut face = |a: u32, b: u32, c: u32| {
+            if straight {
+                m.indices.extend([a, b, c]);
+            } else {
+                m.indices.extend([a, c, b]);
+            }
         };
-        let column = |i: u32| -> Vec<(u32, f32)> {
-            (0..=h).map(|j| (f + j * l + i, vs[j as usize])).collect()
-        };
-        between_lines(&bottom, &row(0), &mut face);
-        between_lines(&right, &column(l - 1), &mut face);
-        between_lines(&turned(&top), &turned(&row(h)), &mut face);
-        between_lines(&left, &turned(&column(0)), &mut face);
+        for j in 0..h {
+            for i in 0..l - 1 {
+                let k = f + j * l + i;
+                face(k, k + 1, k + l + 1);
+                face(k, k + l + 1, k + l);
+            }
+        }
+        between_lines(&bottom, &low_row, &mut face);
+        between_lines(&right, &right_column, &mut face);
+        between_lines(&turned(&top), &turned(&high_row), &mut face);
+        between_lines(&left, &turned(&left_column), &mut face);
         m.smooth(since);
         // From afar: the same outline, level with the wall, of the mean tone of the stone and its joints.
         let far = &mut self.far[usize::from(d.up_high)];
-        let bottom = outline(far, 0, 0.0, 0.92);
-        let top = outline(far, 1, 0.0, 0.92);
+        let bottom = outline(far, 0, 0.0, tone, weight);
+        let top = outline(far, 1, 0.0, tone, weight);
         between_lines(&bottom, &top, &mut |a, b, c| {
             far.indices
                 .extend(if straight { [a, b, c] } else { [a, c, b] });
@@ -426,7 +443,7 @@ impl<'a> Mason<'a> {
                 total * i as f32 / n as f32,
                 total * (i + 1) as f32 / n as f32,
             );
-            let e = edge.min((l1 - l0) * 0.2);
+            let e = (0.6 * edge).min((l1 - l0) * 0.2);
             let (tone, weight) = self.tone(tone);
             let (dx, dv) = (self.a.sign() * 0.003, self.a.sign() * 0.004);
             let above = self.up_high || line.at((l0 + l1) / 2.0).0.y > self.cut;
@@ -449,7 +466,7 @@ impl<'a> Mason<'a> {
             for (l, border) in &rings {
                 let (p, u, v) = line.at(*l);
                 for (q, nn) in profile.iter().zip(&normals) {
-                    let r = if *border { -edge * 0.9 } else { 0.0 };
+                    let r = if *border { -edge * 0.5 } else { 0.0 };
                     let here = p
                         + u * (q[0] + nn[0] * r + if *border { 0.0 } else { dx })
                         + v * (q[1] + nn[1] * r + if *border { 0.0 } else { dv });
@@ -457,7 +474,7 @@ impl<'a> Mason<'a> {
                     m.vertex(
                         here,
                         normal,
-                        tone * self.patina.at(here, normal) * if *border { 0.42 } else { 1.0 },
+                        tone * self.patina.at(here, normal) * if *border { 0.8 } else { 1.0 },
                         weight,
                     );
                 }
@@ -526,7 +543,7 @@ impl<'a> Mason<'a> {
             let since = m.mark();
             for (k, Ring(y, r, oct)) in p.iter().enumerate() {
                 // (The first and the last ring of a stone are at the bottom of their joint.)
-                let joint = if k == 0 || k + 1 == p.len() { 0.5 } else { 1.0 };
+                let joint = if k == 0 || k + 1 == p.len() { 0.8 } else { 1.0 };
                 for i in 0..=sides {
                     let t = i as f32 / sides as f32 * std::f32::consts::TAU;
                     let (s, co) = t.sin_cos();

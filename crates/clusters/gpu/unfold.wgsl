@@ -105,7 +105,7 @@ fn unfold(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_ind
       for (var i = 0u; i < 3u; i++) {
         note(own + i, corner[i]);
         note(own + 4u + i, size[i]);
-        note(own + 12u + i, matter.emission[i]);
+        note(own + 12u + i, max(matter.emission[i], 0.0));
       }
       atomicStore(&near[own + LUMP_COLOR], pack2x16float(color.xy));
       atomicStore(&near[own + LUMP_COLOR + 1u], pack2x16float(vec2<f32>(color.z, 0.0)));

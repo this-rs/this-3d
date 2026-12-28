@@ -119,7 +119,7 @@ impl Stage {
             above: [0.5, 0.6, 0.8, 0.],
             below: [0.3, 0.25, 0.2, 0.],
             behind: [0., 0., 0., 0.],
-            environment: Environment::default(),
+            environment: Environment::AS_IT_IS,
         }
     }
 
@@ -5182,6 +5182,158 @@ fn what_a_glowing_panel_throws_on_a_wall_is_what_the_tracer_says() {
     assert!((frames / counted - 1.).abs() < 0.06 && frames_off < 0.1 * counted);
     // The tracer lights the wall by the whole of its matter, which has a little shine besides what is dull.
     assert!((rays / counted - 1.).abs() < 0.08 && rays_off < 0.1 * counted);
+}
+
+/// A square that faces the eye, or looks away from it.
+fn square(half: f32, [x, y, z]: P, front: bool) -> Part {
+    let places = vec![
+        [x - half, y - half, z],
+        [x + half, y - half, z],
+        [x + half, y + half, z],
+        [x - half, y + half, z],
+    ];
+    let faces = if front {
+        vec![[0, 1, 2], [0, 2, 3]]
+    } else {
+        vec![[0, 2, 1], [0, 3, 2]]
+    };
+    Part(flat((places, faces)), [0.; 3], 0., [1.; 3])
+}
+
+/// A flame has its lamp: it is seen to burn, and does not light the wall a second time.
+#[test]
+fn what_lamps_tell_the_light_of_is_seen_and_lights_nothing() {
+    let parts = [
+        square(2., [0.; 3], true),
+        square(0.5, [0., 0., 1.], false),
+        square(0.2, [1.2, 0.8, 1.], true),
+    ];
+    let mut told = Vec::new();
+    for sign in [1., -1.] {
+        let Some(mut own) = Lit::new(&parts, [0., 0., 1.], [2., 0., 4.], [0.; 3]) else {
+            return;
+        };
+        let glowing = Matter {
+            base_color: [0.; 3],
+            emissive: [0.5 * sign, 0., 0.],
+            ..Matter::default()
+        };
+        let stage = &mut own.stage;
+        (stage.drawing).make(
+            &stage.device,
+            &stage.queue,
+            &[Matter::default(), glowing, glowing],
+        );
+        [own.view.sunlight, own.view.above, own.view.below] = [[0.; 4]; 3];
+        for _ in 0..24 {
+            own.stage.whole(own.view);
+        }
+        let light = own.told("light");
+        let shown = own.shown(8);
+        let picture = (own.stage)
+            .whole(View {
+                show: 0,
+                ..own.view
+            })
+            .colour;
+        let mean = |deep: f32| {
+            let l: Vec<f32> = (shown.iter())
+                // (The one that looks away is not seen from here.)
+                .filter(|(_, p, _)| (p[2] - deep).abs() < 1e-3 && (deep == 0. || p[0] > 0.9))
+                .map(|(at, ..)| {
+                    if deep == 0. {
+                        light[*at][0]
+                    } else {
+                        f32::from(picture[*at][0])
+                    }
+                })
+                .collect();
+            assert!(l.len() > 20, "{} places at {deep}", l.len());
+            l.iter().sum::<f32>() / l.len() as f32
+        };
+        told.push([mean(0.), mean(1.)]);
+    }
+    let [[lit, burns], [dark, seen]] = [told[0], told[1]];
+    // (Half of all light is told to a screen as 188.)
+    assert!(lit > 0.015 && (burns - 188.).abs() < 2., "{told:?}");
+    assert!(dark < 1e-4 && (seen - 188.).abs() < 2., "{told:?}");
+}
+
+/// Nobody says how bright it is there: it is seen as well under a hundred times the light, and under the light of a fire a white wall
+/// is still warm, and no longer orange. A small thing that burns spills light on what is beside it, less and less.
+#[test]
+fn a_photograph_shows_what_there_is_whatever_the_light() {
+    let wall = [square(4., [0.; 3], true)];
+    let Some(mut own) = Lit::new(&wall, [0.3, 0.4, 1.], [0., 0., 3.], [0.; 3]) else {
+        return;
+    };
+    let mut taken = |sunlight: [f32; 3], tone: Tone| {
+        let view = View {
+            show: 0,
+            bounced: false,
+            sunlight: [sunlight[0], sunlight[1], sunlight[2], 0.],
+            above: [0.; 4],
+            below: [0.; 4],
+            environment: Environment {
+                tone,
+                ..Environment::default()
+            },
+            // What comes after something else is looked at anew.
+            cut: true,
+            ..own.view
+        };
+        own.stage.whole(view);
+        let seen = own.stage.whole(View { cut: false, ..view }).colour;
+        let middle = 1280 * 360 + 640;
+        // (The mean of some pixels: each has a step of its own by chance.)
+        [0, 1, 2].map(|k| (0..64).map(|i| f32::from(seen[middle + i][k])).sum::<f32>() / 64.)
+    };
+    let [dim, bright] = [0.02, 2.].map(|x| taken([x; 3], Tone::Photograph));
+    let apart = [0, 1, 2].map(|k| (dim[k] - bright[k]).abs());
+    assert!(apart.iter().all(|x| *x < 1.), "{dim:?} and {bright:?}");
+    assert!(bright[1] > 90. && bright[1] < 160., "{bright:?}");
+    // Whoever has the lens left as it is sees nothing by the one, and by the other nothing but white.
+    let [dim, bright] = [0.02, 20.].map(|x| taken([x; 3], Tone::Linear));
+    assert!(dim[1] < 30. && bright[1] > 254., "{dim:?} and {bright:?}");
+    let fire = [2.11, 0.76, 0.125];
+    let (photograph, film) = (taken(fire, Tone::Photograph), taken(fire, Tone::Agx));
+    let warm = |c: [f32; 3]| c[0] / c[2];
+    assert!(
+        warm(photograph) > 1.15 && warm(photograph) < 0.8 * warm(film),
+        "{photograph:?} and {film:?}"
+    );
+
+    let two = [square(4., [0.; 3], true), square(0.08, [0., 0., 0.1], true)];
+    let Some(mut own) = Lit::new(&two, [0., 0., 1.], [0., 0., 3.], [0.; 3]) else {
+        return;
+    };
+    let mut fades = |burns: f32| {
+        let stage = &mut own.stage;
+        let lamp = Matter {
+            emissive: [burns; 3],
+            ..Matter::default()
+        };
+        (stage.drawing).make(&stage.device, &stage.queue, &[Matter::default(), lamp]);
+        let view = View {
+            show: 0,
+            bounced: false,
+            cut: true,
+            environment: Environment::default(),
+            ..own.view
+        };
+        stage.whole(view);
+        let seen = stage.whole(View { cut: false, ..view }).colour;
+        let around = |off: usize| {
+            (0..32)
+                .map(|i| f32::from(seen[1280 * (344 + i) + 640 + off][1]))
+                .sum::<f32>()
+                / 32.
+        };
+        [around(40) - around(80), around(80) - around(160)]
+    };
+    let (still, burning) = (fades(0.), fades(400.));
+    assert!(still.iter().all(|x| x.abs() < 4.), "{still:?}");
+    assert!(burning.iter().all(|x| *x > 8.), "{burning:?}");
 }
 
 /// A polished floor with things on it, one of which hangs above all that the eye sees.

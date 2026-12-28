@@ -47,6 +47,8 @@ pub struct Matter {
     pub metal: f32,
     pub varnish: f32,
     pub surface: Option<Surface>,
+    /// If it is stone, which: as `halls::STONES`.
+    pub stone: usize,
     /// What covers it where the weight of its vertices says so, and how many times tighter its picture is.
     pub second: Option<Surface>,
     pub tighter: f32,
@@ -64,6 +66,7 @@ impl Matter {
             metal: 0.0,
             varnish: 0.0,
             surface: None,
+            stone: 1,
             second: None,
             tighter: 1.0,
             metres: 1.0,
@@ -74,6 +77,10 @@ impl Matter {
     pub const fn of(mut self, surface: Surface, metres: f32) -> Self {
         self.surface = Some(surface);
         self.metres = metres;
+        self
+    }
+    pub const fn from(mut self, stone: usize) -> Self {
+        self.stone = stone;
         self
     }
 }
@@ -121,8 +128,15 @@ pub struct Stand {
 pub struct Lamp {
     pub place: Vec3,
     pub colour: [f32; 3],
+    /// Half as wide as what shines: the edges of its shadow are as soft.
+    pub radius: f32,
     pub reach: f32,
     pub room: Option<(Vec3, Vec3)>,
+}
+
+/// The light of a flame, that has the colour of what glows at 2,400 degrees (Planck); `light`: how much of it.
+pub fn of_fire(light: f32) -> [f32; 3] {
+    [2.11 * light, 0.76 * light, 0.125 * light]
 }
 
 /// Daylight that falls through a hole: from where, toward where, and the cosine of its edge.

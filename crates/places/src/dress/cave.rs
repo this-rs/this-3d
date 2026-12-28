@@ -606,7 +606,10 @@ fn one(g: &Cave, avoid: &[[f32; 2]], h: &mut Dressing) {
         } else {
             2.6
         },
-        ..Matter::plain(tints.rock[0], tints.rock[1]).of(Surface::Rock, 3.6)
+        ..Matter::plain(tints.rock[0], tints.rock[1])
+            .of(Surface::Rock, 3.6)
+            // (Its rocks are in another order than the stones of a hall, and ice is none.)
+            .from([1, 3, 2, 4][g.rock])
     };
     let raw = Matter {
         second: None,
@@ -941,6 +944,7 @@ fn set_aglow(r: &Rock, lavas: &[Sheet], h: &mut Dressing) -> usize {
     h.lamps.extend(places.iter().map(|p| Lamp {
         place: *p,
         colour: [11.0, 2.7, 0.42],
+        radius: 0.6,
         reach: 13.0,
         room: None,
     }));
@@ -1023,7 +1027,8 @@ fn light_up(r: &Rock, h: &mut Dressing, free: &dyn Fn(f32, f32, f32) -> bool, fi
             // (The lamp stands a little in front of the flame: the wall behind it does not burn out.)
             h.lamps.push(Lamp {
                 place: fire + Vec3::Y * 0.28 + outward * 0.3,
-                colour: [15.5, 7.6, 2.6],
+                colour: super::of_fire(8.9),
+                radius: 0.1,
                 reach: 16.0,
                 room: None,
             });
@@ -1055,6 +1060,7 @@ fn light_up(r: &Rock, h: &mut Dressing, free: &dyn Fn(f32, f32, f32) -> bool, fi
             h.lamps.push(Lamp {
                 place: foot + outward * 0.45 + Vec3::Y * (0.75 * size + 0.25),
                 colour: [x * 5.0, y * 5.0, z * 5.0],
+                radius: 0.2,
                 reach: 11.0,
                 room: None,
             });
@@ -1231,7 +1237,7 @@ fn daylight(r: &Rock, p: [f32; 2], h: &mut Dressing, free: &dyn Fn(f32, f32, f32
     h.beams.push(Beam {
         place: source,
         toward,
-        colour: [620.0, 690.0, 760.0],
+        colour: [400.0, 384.0, 420.0],
         reach: high - low + 14.0,
         edge: 0.955,
     });
