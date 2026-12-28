@@ -3,7 +3,7 @@
 //! and polish the ways between the doors. Each is an equation, solved on the surface itself: a stain begins, turns and ends where the stones make it,
 //! under a ledge, behind a pillar, at a joint, and nobody has to say so.
 //!
-//! The surface is told by cells of [`PITCH`], each with its neighbours. Then:
+//! The surface is told by cells of a few centimetres, each with its neighbours. Then:
 //!
 //! - **water**: a film that keeps its volume. From the highest cell to the lowest, each hands what it has not lost to the air to those under it, the more the
 //!   steeper; one that hangs over the void lets it drop on what lies below;
@@ -22,8 +22,8 @@ use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
 /// How far apart the cells of the surface are, those of the air, and those of the ground that feet choose between, in metres.
+/// (Those of the surface are as large as it is told: six centimetres are enough for the stain under a drop; those of the air five times as large.)
 pub const PITCH: f32 = 0.06;
-const AIR: f32 = 0.3;
 const WALK: f32 = 0.2;
 /// How many cells, or vertices, are looked at in one go.
 const PART: usize = 4096;
@@ -57,8 +57,14 @@ pub struct Past<'a> {
     /// A hole that rain falls through: its middle, and how wide.
     pub open: Option<([f32; 2], f32)>,
     pub floor: &'a (dyn Fn(Vec3) -> f32 + Sync),
+    /// How wet the ground, or water that stands there, keeps a point (0 to 1): its place, then its normal.
+    pub wet: &'a (dyn Fn(Vec3, Vec3) -> f32 + Sync),
+    /// What clean stone sends back there, of what it did the day it was cut.
+    pub clean: Vec3,
     /// How much water gets in through a square metre of vault, for what a square metre of stone gives back to the air.
     pub leaks: f32,
+    /// Whether it gets in anywhere, and not by the joints of a masonry.
+    pub rock: bool,
 }
 
 /// A piece of the surface.
@@ -96,10 +102,10 @@ impl Marks {
         0.014 * self.salt * (1.0 - self.runs) + 0.007 * self.feet.powi(3) + 0.004 * self.runs
     }
     /// What is left of the colour of the stone, then of its roughness.
-    pub fn tint(&self) -> Vec4 {
+    pub fn tint(&self, clean: Vec3) -> Vec4 {
         let one = Vec3::ONE;
-                // (Stone that has stood for centuries sends back about half of what it did the day it was cut. Lime and salt are as white as that.)
-        let mut c = Vec3::new(0.56, 0.545, 0.52) * one.lerp(Vec3::new(0.50, 0.45, 0.38), self.dirt);
+        // (Lime and salt are as white as stone that has just been cut.)
+        let mut c = clean * one.lerp(Vec3::new(0.50, 0.45, 0.38), self.dirt);
         c *= one.lerp(Vec3::new(0.52, 0.49, 0.44), self.damp);
         c = c.lerp(Vec3::new(0.9, 0.88, 0.83), 0.6 * self.salt);
         // (Where water runs for years, something lives on it, dark and a little green.)
@@ -117,6 +123,7 @@ impl Marks {
 /// The surface of a place, by cells, from the highest to the lowest.
 #[derive(Debug, Clone)]
 pub struct Skin {
+    pitch: f32,
     cells: Vec<Cell>,
     /// The cells by columns of the pitch, from the lowest of each to its highest: where the columns begin, how many there are along x and z, and where each begins.
     corner: [i32; 2],
@@ -128,8 +135,8 @@ pub struct Skin {
     beside: Vec<u32>,
 }
 
-fn cube(p: Vec3) -> [i32; 3] {
-    (p / PITCH).floor().as_ivec3().to_array()
+fn cube(p: Vec3, pitch: f32) -> [i32; 3] {
+    (p / pitch).floor().as_ivec3().to_array()
 }
 fn key(c: [i32; 3]) -> u64 {
     c.iter()
@@ -154,7 +161,7 @@ fn bell(h: u32) -> f32 {
 }
 
 impl Skin {
-    pub fn new(meshes: &[&Mesh]) -> Self {
+    pub fn new(meshes: &[&Mesh], pitch: f32) -> Self {
         // Points all over the triangles, nearer to one another than the cells are: in rows along their longest side.
         let mut points: Vec<(u64, Vec3, Vec3, f32, u32)> = Vec::new();
         for m in meshes {
@@ -171,15 +178,19 @@ impl Skin {
                 let long = [0, 1, 2].map(|k| q[k].distance(q[(k + 1) % 3]));
                 let k = (0..3).fold(0, |m, k| if long[k] > long[m] { k } else { m });
                 let (a, b, c) = (q[k], q[(k + 1) % 3], q[(k + 2) % 3]);
-                let of = |l: f32| (l / (0.7 * PITCH)).ceil().max(1.0);
+                let of = |l: f32| (l / (0.7 * pitch)).ceil().max(1.0);
                 let rows = of(2.0 * area / long[k]);
                 for j in 0..rows as u32 {
-                    let (from, v, to) = (j as f32 / rows, (j as f32 + 0.5) / rows, (j as f32 + 1.0) / rows);
+                    let (from, v, to) = (
+                        j as f32 / rows,
+                        (j as f32 + 0.5) / rows,
+                        (j as f32 + 1.0) / rows,
+                    );
                     let many = of(long[k] * (1.0 - v));
                     let each = area * ((1.0 - from).powi(2) - (1.0 - to).powi(2)) / many;
                     for i in 0..many as u32 {
                         let p = a.lerp(b, (i as f32 + 0.5) / many * (1.0 - v)) + (c - a) * v;
-                        points.push((key(cube(p)) << 1 ^ side(n) << 60, p, n, each, stone));
+                        points.push((key(cube(p, pitch)) << 1 ^ side(n) << 60, p, n, each, stone));
                     }
                 }
             }
@@ -189,7 +200,7 @@ impl Skin {
         for l in points.chunk_by(|a, b| a.0 == b.0) {
             let area: f32 = l.iter().map(|p| p.3).sum();
             // (A corner that only just comes into a cube is told by those beside it.)
-            if area < 0.04 * PITCH * PITCH {
+            if area < 0.04 * pitch * pitch {
                 continue;
             }
             let largest = l
@@ -218,10 +229,12 @@ impl Skin {
                 .then(a.p.x.total_cmp(&b.p.x))
                 .then(a.p.z.total_cmp(&b.p.z))
         });
-        let of = cells.iter().map(|c| cube(c.p));
-        let (low, high) = of.clone().fold(([i32::MAX; 2], [i32::MIN; 2]), |(l, h), [x, _, z]| {
-            ([l[0].min(x), l[1].min(z)], [h[0].max(x), h[1].max(z)])
-        });
+        let of = cells.iter().map(|c| cube(c.p, pitch));
+        let (low, high) = of
+            .clone()
+            .fold(([i32::MAX; 2], [i32::MIN; 2]), |(l, h), [x, _, z]| {
+                ([l[0].min(x), l[1].min(z)], [h[0].max(x), h[1].max(z)])
+            });
         let wide = [0, 1].map(|k| (high[k].saturating_sub(low[k]).max(0) + 1) as usize);
         let at = |[x, _, z]: [i32; 3]| (x - low[0]) as usize * wide[1] + (z - low[1]) as usize;
         let mut column = vec![0_u32; wide[0] * wide[1] + 1];
@@ -238,6 +251,7 @@ impl Skin {
             next[k] += 1;
         }
         let mut s = Skin {
+            pitch,
             cells,
             corner: low,
             wide,
@@ -253,7 +267,10 @@ impl Skin {
                 let (own, before) = (s.cells[i], near.len());
                 s.around(own.p, |j, c| {
                     let d2 = c.p.distance_squared(own.p);
-                    if j as usize != i && c.n.dot(own.n) > -0.3 && d2 < (1.7 * PITCH) * (1.7 * PITCH) {
+                    if j as usize != i
+                        && c.n.dot(own.n) > -0.3
+                        && d2 < (1.7 * pitch) * (1.7 * pitch)
+                    {
                         near.push(j);
                     }
                 });
@@ -271,10 +288,13 @@ impl Skin {
     }
     /// The cells of the cube that a point is in, and of those around it.
     fn around(&self, p: Vec3, mut f: impl FnMut(u32, &Cell)) {
-        let [x, y, z] = cube(p);
+        let [x, y, z] = cube(p, self.pitch);
         for x in x - 1..=x + 1 {
             for z in z - 1..=z + 1 {
-                let (i, j) = (x.wrapping_sub(self.corner[0]) as usize, z.wrapping_sub(self.corner[1]) as usize);
+                let (i, j) = (
+                    x.wrapping_sub(self.corner[0]) as usize,
+                    z.wrapping_sub(self.corner[1]) as usize,
+                );
                 if i >= self.wide[0] || j >= self.wide[1] {
                     continue;
                 }
@@ -330,17 +350,25 @@ impl Net {
             everywhere(&parts, |from| {
                 (*from..(from + 8 * PART).min(many))
                     .map(|i| {
-                        let end = self.first.get(i + 1).map_or(self.ways.len(), |x| *x as usize);
+                        let end = self
+                            .first
+                            .get(i + 1)
+                            .map_or(self.ways.len(), |x| *x as usize);
                         let ways = &self.ways[self.first[i] as usize..end];
-                        self.whole[i] * p[i] - ways.iter().map(|(j, k)| k * p[*j as usize]).sum::<f32>()
+                        self.whole[i] * p[i]
+                            - ways.iter().map(|(j, k)| k * p[*j as usize]).sum::<f32>()
                     })
                     .collect::<Vec<f32>>()
             })
             .concat()
         };
-        let dot = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(a, b)| f64::from(a * b)).sum::<f64>();
-        let mut wrong: Vec<f32> = (self.gives.iter().zip(applied(&x))).map(|(g, a)| g - a).collect();
-        let eased = |r: &[f32]| -> Vec<f32> { r.iter().zip(&self.whole).map(|(r, w)| r / w).collect() };
+        let dot =
+            |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(a, b)| f64::from(a * b)).sum::<f64>();
+        let mut wrong: Vec<f32> = (self.gives.iter().zip(applied(&x)))
+            .map(|(g, a)| g - a)
+            .collect();
+        let eased =
+            |r: &[f32]| -> Vec<f32> { r.iter().zip(&self.whole).map(|(r, w)| r / w).collect() };
         let mut z = eased(&wrong);
         let mut way = z.clone();
         let mut left = dot(&wrong, &z);
@@ -382,7 +410,7 @@ impl Past<'_> {
         // What lies under a cell that lets go of its water, by columns.
         let mut under: Fast<u64, Vec<u32>> = Fast::default();
         for (i, c) in s.cells.iter().enumerate().filter(|(_, c)| c.n.y > 0.3) {
-            let [x, _, z] = cube(c.p);
+            let [x, _, z] = cube(c.p, s.pitch);
             under.entry(key([x, 0, z])).or_default().push(i as u32);
         }
         // Rain on the back of a vault runs to where the vault springs, and most of it gets in there.
@@ -402,7 +430,7 @@ impl Past<'_> {
             let c = &s.cells[i];
             // It gets in by the joints, here much and there nothing, as cracks in the mortar have it.
             let own = hash(i as i32, 31, self.seed);
-            if c.joint && unit(own) < 0.003 && hangs(i) {
+            if (c.joint || self.rock) && unit(own) < 0.85 * c.area && hangs(i) {
                 let runs = 1.0 + 5.0 * (1.0 - (c.p.y - low) / (high - low).max(0.1)).powi(3);
                 w.through[i] += self.leaks * runs * (1.2 * bell(own)).exp();
             }
@@ -417,7 +445,7 @@ impl Past<'_> {
                 continue;
             }
             // A thin film dries from all of the cell, a thinner one from the part that it covers.
-            let covers = (comes / 0.004).min(1.0);
+            let covers = (comes / (0.067 * s.pitch)).min(1.0);
             let dries = (covers * c.area).min(comes);
             w.dried[i] = dries;
             let goes = comes - dries;
@@ -435,7 +463,7 @@ impl Past<'_> {
                 }
                 // Water goes where stone is already wet, or rough in its favour: one way in three is much easier than the others.
                 let easy = (1.1 * bell(hash(*j as i32, 7, self.seed))).exp()
-                    * (1.0 + 6.0 * (w.through[*j as usize] / 0.02).min(1.0));
+                    * (1.0 + 6.0 * (w.through[*j as usize] / (0.33 * s.pitch)).min(1.0));
                 let part = steep.powi(5) * easy;
                 to[ways] = (*j, part);
                 ways += 1;
@@ -445,14 +473,16 @@ impl Past<'_> {
             let falls = if ways == 0 {
                 1.0
             } else if c.n.y < -0.3 {
-                0.25 * goes / (goes + 0.05)
+                0.25 * goes / (goes + 0.8 * s.pitch)
             } else {
                 0.0
             };
             if falls > 0.0 {
-                let [x, _, z] = cube(c.p);
-                let on = (under.get(&key([x, 0, z])))
-                    .and_then(|l| l.iter().find(|j| s.cells[**j as usize].p.y < c.p.y - PITCH));
+                let [x, _, z] = cube(c.p, s.pitch);
+                let on = (under.get(&key([x, 0, z]))).and_then(|l| {
+                    l.iter()
+                        .find(|j| s.cells[**j as usize].p.y < c.p.y - s.pitch)
+                });
                 if let Some(j) = on {
                     w.through[*j as usize] += falls * goes;
                 } else {
@@ -470,11 +500,13 @@ impl Past<'_> {
         let draws: Vec<f32> = (s.cells.iter())
             .map(|c| (0.9 * bell(c.stone ^ self.seed)).exp())
             .collect();
-        let lost = (PITCH / long).powi(2) * 6.0 / 4.0;
+        let lost = (s.pitch / long).powi(2) * 6.0 / 4.0;
         // Only as far as it gets: beyond six times how far it goes, less than a four hundredth of it is left.
         let mut near: Vec<bool> = fed.iter().map(|f| f.1 > 1e-3).collect();
-        let mut next: Vec<u32> = (0..s.count() as u32).filter(|i| near[*i as usize]).collect();
-        for _ in 0..(6.0 * long / PITCH) as u32 {
+        let mut next: Vec<u32> = (0..s.count() as u32)
+            .filter(|i| near[*i as usize])
+            .collect();
+        for _ in 0..(6.0 * long / s.pitch) as u32 {
             let mut beyond = Vec::new();
             for j in next.iter().flat_map(|i| s.beside(*i as usize)) {
                 if !near[*j as usize] {
@@ -504,31 +536,32 @@ impl Past<'_> {
         let (low, high) = (s.cells.iter()).fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |b, c| {
             (b.0.min(c.p), b.1.max(c.p))
         });
-        let (low, size) = (low - AIR, ((high - low) / AIR).ceil().as_uvec3() + 2);
+        let air = 5.0 * s.pitch;
+        let (low, size) = (low - air, ((high - low) / air).ceil().as_uvec3() + 2);
         let (nx, ny, nz) = (size.x as usize, size.y as usize, size.z as usize);
         let at = |p: Vec3| {
-            let c = ((p - low) / AIR).floor().as_ivec3();
+            let c = ((p - low) / air).floor().as_ivec3();
             let inside = c.min_element() >= 0 && c.cmplt(size.as_ivec3()).all();
             inside.then(|| (c.y as usize * nz + c.z as usize) * nx + c.x as usize)
         };
         let mut stone = vec![false; nx * ny * nz];
         for c in &s.cells {
             // (Just behind the surface: the air that touches it is still air.)
-            if let Some(k) = at(c.p - c.n * 0.35 * AIR) {
+            if let Some(k) = at(c.p - c.n * 0.35 * air) {
                 stone[k] = true;
             }
         }
         let mut gives = vec![0.0f32; stone.len()];
         for f in &self.fires {
             for k in 0..8 {
-                if let Some(k) = at(*f + Vec3::Y * (0.3 + AIR * k as f32)) {
+                if let Some(k) = at(*f + Vec3::Y * (0.3 + air * k as f32)) {
                     gives[k] += 1.0 / 8.0;
                 }
             }
         }
         // Turbulent air spreads what it carries (m²/s); warm air drifts up (m/s); draughts take it away (1/s); and stone keeps what touches it (m/s).
         let (spreads, drifts, taken, kept) = (0.03, 0.045, 0.004, 0.004);
-        let (by, up) = (spreads / (AIR * AIR), drifts / AIR);
+        let (by, up) = (spreads / (air * air), drifts / air);
         let mut c = vec![0.0f32; stone.len()];
         for _ in 0..400 {
             let mut moved = 0.0f32;
@@ -542,7 +575,7 @@ impl Past<'_> {
                         let (mut sum, mut all) = (gives[k], taken);
                         for j in [k - 1, k + 1, k - nx, k + nx, k - nx * nz, k + nx * nz] {
                             if stone[j] {
-                                all += kept / AIR;
+                                all += kept / air;
                             } else {
                                 sum += by * c[j];
                                 all += by;
@@ -586,13 +619,13 @@ impl Past<'_> {
             .collect();
         for (own, cell) in out.iter_mut().zip(&s.cells) {
             // Between the eight cells of the air in front of it, of which those that are stone say nothing.
-            let q = (cell.p + cell.n * 0.9 * AIR - low) / AIR - 0.5;
+            let q = (cell.p + cell.n * 0.9 * air - low) / air - 0.5;
             let (first, t) = (q.floor(), q - q.floor());
             let (mut sum, mut all) = (0.0, 1e-6);
             for k in 0..8 {
                 let o = Vec3::new((k & 1) as f32, (k >> 1 & 1) as f32, (k >> 2) as f32);
                 let by = (o * t + (1.0 - o) * (1.0 - t)).element_product();
-                if let Some(k) = at(low + (first + o + 0.5) * AIR).filter(|k| !stone[*k]) {
+                if let Some(k) = at(low + (first + o + 0.5) * air).filter(|k| !stone[*k]) {
                     sum += by * c[k];
                     all += by;
                 }
@@ -687,11 +720,17 @@ impl Past<'_> {
             let mut net = Net::default();
             for k in 0..nx * nz {
                 // (Held to nothing by next to nothing, or it could be as high as one likes everywhere.)
-                let ways = [(-1, 0), (1, 0), (0, -1), (0, 1)].into_iter().filter_map(|(x, z)| {
-                    let j = k as i32 + x + z * nx as i32;
-                    (free[k] && free[j as usize]).then_some((j as u32, 1.0))
-                });
-                net.point(ways, if free[k] { 1e-5 } else { 1.0 }, if free[k] { gives[k] } else { 0.0 });
+                let ways = [(-1, 0), (1, 0), (0, -1), (0, 1)]
+                    .into_iter()
+                    .filter_map(|(x, z)| {
+                        let j = k as i32 + x + z * nx as i32;
+                        (free[k] && free[j as usize]).then_some((j as u32, 1.0))
+                    });
+                net.point(
+                    ways,
+                    if free[k] { 1e-5 } else { 1.0 },
+                    if free[k] { gives[k] } else { 0.0 },
+                );
             }
             let f = net.solve(vec![0.0; nx * nz]);
             for k in nx..nx * (nz - 1) {
@@ -735,7 +774,7 @@ impl Past<'_> {
                 0.4 * water.through[i] + 0.6 * near / l.len().max(1) as f32
             })
             .collect();
-        let wet = |i: usize| 1.0 - (-film[i] / 0.035).exp();
+        let wet = |i: usize| 1.0 - (-film[i] / (0.58 * s.pitch)).exp();
         // The ground is wet where the walls stand in it, and where water ends.
         let fed: Vec<(f32, f32)> = (0..s.count())
             .map(|i| {
@@ -746,8 +785,9 @@ impl Past<'_> {
                     smoothstep(1.25 * r, 0.4 * r, off)
                         * f32::from(u8::from(high < 0.6 && c.n.y > 0.4))
                 });
-                if c.n.y.abs() < 0.7 && high < 1.2 * PITCH {
-                    (1.0, 0.6)
+                let held = (self.wet)(c.p, c.n);
+                if held > 0.0 {
+                    (1.0, 0.6 * held)
                 } else if rain > 0.0 {
                     (1.0, 0.25 * rain)
                 } else {
@@ -793,7 +833,9 @@ impl Past<'_> {
                     pool,
                     soot: smoke[i],
                     feet: walked,
-                    dirt: if ground {
+                    dirt: if ground && self.doors.len() < 2 {
+                        0.0
+                    } else if ground {
                         0.75 * (1.0 - walked).powi(2)
                     } else if c.n.y > 0.5 {
                         // Dust lies where no one goes.
@@ -815,23 +857,10 @@ pub struct Aged {
     gone: Vec<f32>,
 }
 impl Aged {
-    pub fn new(meshes: &[&Mesh], past: &Past) -> Self {
-        let skin = Skin::new(meshes);
+    pub fn new(meshes: &[&Mesh], past: &Past, pitch: f32) -> Self {
+        let skin = Skin::new(meshes, pitch);
         let marks = past.marks(&skin);
-        if let Ok(d) = std::env::var("AGED") {
-            let mut o = Vec::new();
-            for (c, m) in skin.cells.iter().zip(&marks) {
-                let t = m.tint();
-                for x in [
-                    c.p.x, c.p.y, c.p.z, c.n.x, c.n.y, c.n.z, t.x, t.y, t.z, t.w, m.runs, m.lime,
-                    m.damp, m.salt, m.pool, m.soot, m.feet, m.dirt,
-                ] {
-                    o.extend(x.to_le_bytes());
-                }
-            }
-            std::fs::write(format!("{d}/{}.f32", past.seed), o).unwrap();
-        }
-                let tints = marks.iter().map(Marks::tint).collect();
+        let tints = marks.iter().map(|m| m.tint(past.clean)).collect();
         // (Next to one another they wear as one: what a grain loses its neighbour lacks.)
         let own: Vec<f32> = marks.iter().map(Marks::gone).collect();
         let gone = (0..skin.count())
@@ -847,7 +876,9 @@ impl Aged {
     pub fn at(&self, p: Vec3, n: Option<Vec3>) -> Vec4 {
         let (mut sum, mut all) = (Vec4::ZERO, 0.0);
         self.skin.around(p, |j, c| {
-            let mut by = (-c.p.distance_squared(p) / (0.55 * PITCH * PITCH)).exp() * c.area;
+            let mut by = (-c.p.distance_squared(p) / (0.55 * self.skin.pitch * self.skin.pitch))
+                .exp()
+                * c.area;
             if let Some(n) = n {
                 by *= (0.15 + c.n.dot(n)).max(0.0).powi(2);
             }
@@ -862,16 +893,21 @@ impl Aged {
             None => Vec4::ONE,
         }
     }
-        /// How far a point has gone, and which way: into the stone. (By the point alone, so that two stones that meet there still do.)
+    /// How far a point has gone, and which way: into the stone. (By the point alone, so that two stones that meet there still do.)
     fn worn(&self, p: Vec3) -> Vec3 {
         let (mut sum, mut out, mut all) = (0.0, Vec3::ZERO, 0.0);
         self.skin.around(p, |j, c| {
-            let by = (-c.p.distance_squared(p) / (0.55 * PITCH * PITCH)).exp() * c.area;
+            let by = (-c.p.distance_squared(p) / (0.55 * self.skin.pitch * self.skin.pitch)).exp()
+                * c.area;
             sum += self.gone[j as usize] * by;
             out += c.n * by;
             all += by;
         });
-        if all > 1e-12 { -out.normalize_or_zero() * (sum / all) } else { Vec3::ZERO }
+        if all > 1e-12 {
+            -out.normalize_or_zero() * (sum / all)
+        } else {
+            Vec3::ZERO
+        }
     }
     /// Cuts the triangles of a mesh wherever this changes along one of their sides and nobody would see it, then lays it on them. (Whether a side is cut goes
     /// by its two ends alone: the triangles on both sides of it agree, even those of two stones.)
@@ -883,7 +919,8 @@ impl Aged {
                 break;
             }
         }
-        let parts: Vec<&[[f32; STRIDE]]> = m.vertices.as_chunks::<STRIDE>().0.chunks(PART).collect();
+        let parts: Vec<&[[f32; STRIDE]]> =
+            m.vertices.as_chunks::<STRIDE>().0.chunks(PART).collect();
         let told = everywhere(&parts, |part| {
             part.iter()
                 .map(|v| {
@@ -893,21 +930,24 @@ impl Aged {
                 .collect::<Vec<_>>()
         });
         m.over = Vec::with_capacity(m.count() as usize);
-        for (v, (over, p)) in (m.vertices.as_chunks_mut::<STRIDE>().0.iter_mut()).zip(told.into_iter().flatten()) {
+        for (v, (over, p)) in
+            (m.vertices.as_chunks_mut::<STRIDE>().0.iter_mut()).zip(told.into_iter().flatten())
+        {
             v[..3].copy_from_slice(&p.to_array());
             m.over.push(over);
         }
     }
     /// Whether what lies on a side changes along it otherwise than from one end to the other.
     fn changes(&self, a: Vec3, b: Vec3) -> bool {
-        let n = (a.distance(b) / PITCH).ceil() as u32;
+        let n = (a.distance(b) / self.skin.pitch).ceil() as u32;
         let (from, to) = (self.at(a, None), self.at(b, None));
         let gone = (self.worn(a), self.worn(b));
         (1..n).any(|k| {
             let t = k as f32 / n as f32;
             let p = a.lerp(b, t);
             let d = (self.at(p, None) - from.lerp(to, t)).abs();
-            d.x.max(d.y).max(0.6 * d.w) > 0.045 || self.worn(p).distance(gone.0.lerp(gone.1, t)) > 0.0015
+            d.x.max(d.y).max(0.6 * d.w) > 0.045
+                || self.worn(p).distance(gone.0.lerp(gone.1, t)) > 0.0015
         })
     }
     fn cut(&self, m: &mut Mesh, whole: &mut Fast<u64, ()>) -> bool {
@@ -925,9 +965,10 @@ impl Aged {
                 .map(|k| {
                     let (p, q) = (m.place((k >> 32) as u32), m.place(*k as u32));
                     // (From the same end for all who share it, or the last bit could differ.)
-                    let back = p.to_array().partial_cmp(&q.to_array()) == Some(std::cmp::Ordering::Greater);
+                    let back = p.to_array().partial_cmp(&q.to_array())
+                        == Some(std::cmp::Ordering::Greater);
                     let (p, q) = if back { (q, p) } else { (p, q) };
-                    p.distance(q) > 1.5 * PITCH && self.changes(p, q)
+                    p.distance(q) > 1.5 * self.skin.pitch && self.changes(p, q)
                 })
                 .collect::<Vec<bool>>()
         });
@@ -938,7 +979,8 @@ impl Aged {
                 continue;
             }
             let [x, y] = [(k >> 32) as usize, *k as u32 as usize].map(|i| i * STRIDE);
-            let mut own: [f32; STRIDE] = std::array::from_fn(|k| (m.vertices[x + k] + m.vertices[y + k]) / 2.0);
+            let mut own: [f32; STRIDE] =
+                std::array::from_fn(|k| (m.vertices[x + k] + m.vertices[y + k]) / 2.0);
             let n = Vec3::from_slice(&own[3..]).normalize_or(Vec3::Y);
             own[3..6].copy_from_slice(&n.to_array());
             m.vertices.extend(own);
@@ -955,25 +997,11 @@ impl Aged {
                 (Some(x), Some(y), None) => m.indices.extend([x, b, y, a, x, y, a, y, c]),
                 (None, Some(x), Some(y)) => m.indices.extend([x, c, y, b, x, y, b, y, a]),
                 (Some(y), None, Some(x)) => m.indices.extend([x, a, y, c, x, y, c, y, b]),
-                (Some(x), Some(y), Some(z)) => m.indices.extend([a, x, z, x, b, y, z, y, c, x, y, z]),
+                (Some(x), Some(y), Some(z)) => {
+                    m.indices.extend([a, x, z, x, b, y, z, y, c, x, y, z])
+                }
             }
         }
         !middles.is_empty()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn times() {
-        use crate::{dress, halls::Halls};
-        let b = Halls::read(&serde_json::from_str(include_str!("../examples/halls.json")).unwrap());
-        let t = std::time::Instant::now();
-        let d = dress::halls::dress(&[b.unwrap()], &[]);
-        println!(
-            "{:?} {} triangles",
-            t.elapsed(),
-            d.parts.iter().map(|p| p.mesh.triangles()).sum::<usize>()
-        );
     }
 }

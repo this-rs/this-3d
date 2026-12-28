@@ -62,7 +62,8 @@ fn between_lines(low: &[(u32, f32)], high: &[(u32, f32)], face: &mut impl FnMut(
 }
 
 fn face_of(m: &mut Mesh, straight: bool, [a, b, c]: [u32; 3]) {
-    m.indices.extend(if straight { [a, b, c] } else { [a, c, b] });
+    m.indices
+        .extend(if straight { [a, b, c] } else { [a, c, b] });
 }
 
 /// A surface that is covered with stones: the point and its normal at this place (in metres, along the courses then across).
@@ -199,14 +200,21 @@ impl Mason {
                 });
             }
         }
-        let wide = stretches.iter().flatten().map(|(e, _)| e[1]).max().unwrap_or(0);
+        let wide = stretches
+            .iter()
+            .flatten()
+            .map(|(e, _)| e[1])
+            .max()
+            .unwrap_or(0);
         let own = |r: usize, c: usize| stretches[r].iter().find(|(e, _)| (e[0]..e[1]).contains(&c));
         let inside = |r: usize, c: usize| own(r, c).is_some();
         // A stone takes two courses only where they are level and neither low nor high together, and never at the end of a stretch, that may lean.
         let kept = |r: usize, c: usize| {
             let (a, b) = (beds[r - 1], beds[r]);
             let joined = a[1] == b[0] && b[1] - a[0] < 0.75 && (a[1] - a[0]).min(b[1] - b[0]) > 0.2;
-            let whole = [r - 1, r].iter().all(|r| own(*r, c).is_some_and(|(e, _)| c > e[0] && c + 1 < e[1]));
+            let whole = [r - 1, r]
+                .iter()
+                .all(|r| own(*r, c).is_some_and(|(e, _)| c > e[0] && c + 1 < e[1]));
             cut.tall == 0.0
                 || !joined
                 || !whole
@@ -231,20 +239,38 @@ impl Mason {
         };
         let stones = bond(&sheet, &rules, &mut self.a).or_else(|| {
             self.loose += 1;
-            bond(&Board { ends: &|_| [None; 2], ..sheet }, &Rules { over: 1, last: 1, ..rules }, &mut self.a)
+            bond(
+                &Board {
+                    ends: &|_| [None; 2],
+                    ..sheet
+                },
+                &Rules {
+                    over: 1,
+                    last: 1,
+                    ..rules
+                },
+                &mut self.a,
+            )
         });
         // (The squares are not seen: each line of joints is a little beside them, the same for all that end there.)
         let seed = (self.a.draw() * 1e6) as u32;
-        let line = |c: usize| {
-            origin + square * (c as f32 + 0.44 * (unit(hash(c as i32, 11, seed)) - 0.5))
-        };
+        let line =
+            |c: usize| origin + square * (c as f32 + 0.44 * (unit(hash(c as i32, 11, seed)) - 0.5));
         for s in stones.unwrap_or_default() {
             let (row, top) = (s.across[0], s.across[1] - 1);
             let Some((e, c)) = own(row, s.along[0]) else {
                 continue;
             };
-            let left = if s.along[0] == e[0] { c.left } else { [line(s.along[0]); 2] };
-            let right = if s.along[1] == e[1] { c.right } else { [line(s.along[1]); 2] };
+            let left = if s.along[0] == e[0] {
+                c.left
+            } else {
+                [line(s.along[0]); 2]
+            };
+            let right = if s.along[1] == e[1] {
+                c.right
+            } else {
+                [line(s.along[1]); 2]
+            };
             self.due.push(Due {
                 low: [left[0], right[0]],
                 high: [left[1], right[1]],
@@ -274,12 +300,24 @@ impl Mason {
         };
         let stones = bond(&sheet, &rules, &mut self.a).or_else(|| {
             self.loose += 1;
-            bond(&sheet, &Rules { run: None, slab: None, ..rules }, &mut self.a)
+            bond(
+                &sheet,
+                &Rules {
+                    run: None,
+                    slab: None,
+                    ..rules
+                },
+                &mut self.a,
+            )
         });
         let seed = (self.a.draw() * 1e6) as u32;
         let line = |k: usize, c: usize| {
             let step = (high[k] - low[k]) / size[k] as f32;
-            let off = if c == 0 || c == size[k] { 0.0 } else { 0.4 * (unit(hash(c as i32, k as i32, seed)) - 0.5) };
+            let off = if c == 0 || c == size[k] {
+                0.0
+            } else {
+                0.4 * (unit(hash(c as i32, k as i32, seed)) - 0.5)
+            };
             low[k] + step * (c as f32 + off)
         };
         for s in stones.unwrap_or_default() {
@@ -341,12 +379,25 @@ impl Mason {
                 l.dedup();
                 l
             };
-            self.stone(at, d, cut, [edge(d.b[0], d.low), edge(d.b[1], d.high)], [side(0), side(1)]);
+            self.stone(
+                at,
+                d,
+                cut,
+                [edge(d.b[0], d.low), edge(d.b[1], d.high)],
+                [side(0), side(1)],
+            );
         }
     }
     /// A stone whose face follows the sheet. `edges`: where its bottom and its top go through the points they share with the stones below and above; `sides`: the
     /// same for its left and its right.
-    fn stone(&mut self, at: Sheet, d: &Due, t: &Cutting, edges: [Vec<f32>; 2], sides: [Vec<f32>; 2]) {
+    fn stone(
+        &mut self,
+        at: Sheet,
+        d: &Due,
+        t: &Cutting,
+        edges: [Vec<f32>; 2],
+        sides: [Vec<f32>; 2],
+    ) {
         let (low, high, b) = (d.low, d.high, d.b);
         let (la, lb) = ((low[1] - low[0] + high[1] - high[0]) / 2.0, b[1] - b[0]);
         if la < 0.025 || lb < 0.02 {
@@ -405,15 +456,16 @@ impl Mason {
                     .collect()
             };
         // The points of its left or its right between those two, and how far up they are.
-        let beside = |m: &mut Mesh, k: usize, depth: f32, tone: Vec3, weight: f32| -> Vec<(u32, f32)> {
-            (sides[k].iter())
-                .map(|y| {
-                    let (p, n) = at(low[k], *y);
-                    let v = m.vertex(p - n * depth, n, tone, weight);
-                    (v, (y - b[0]) / lb)
-                })
-                .collect()
-        };
+        let beside =
+            |m: &mut Mesh, k: usize, depth: f32, tone: Vec3, weight: f32| -> Vec<(u32, f32)> {
+                (sides[k].iter())
+                    .map(|y| {
+                        let (p, n) = at(low[k], *y);
+                        let v = m.vertex(p - n * depth, n, tone, weight);
+                        (v, (y - b[0]) / lb)
+                    })
+                    .collect()
+            };
         let f = m.count();
         for (j, v) in vs.iter().enumerate() {
             for (i, u) in us.iter().enumerate() {
@@ -522,7 +574,9 @@ impl Mason {
         let bottom = outline(far, 0, 0.0, tone, weight);
         let top = outline(far, 1, 0.0, tone, weight);
         if sides.iter().all(Vec::is_empty) {
-            between_lines(&bottom, &top, &mut |a, b, c| face_of(far, straight, [a, b, c]));
+            between_lines(&bottom, &top, &mut |a, b, c| {
+                face_of(far, straight, [a, b, c])
+            });
             return;
         }
         // (Around its middle, where something ends on one of its sides.)
@@ -532,7 +586,11 @@ impl Mason {
         around.extend(beside(far, 0, 0.0, tone, weight).iter().rev().map(|x| x.0));
         let middle = far.vertex(p0, n, tone, weight);
         for k in 0..around.len() {
-            face_of(far, straight, [middle, around[k], around[(k + 1) % around.len()]]);
+            face_of(
+                far,
+                straight,
+                [middle, around[k], around[(k + 1) % around.len()]],
+            );
         }
     }
     /// A profile (beside, in front) that follows a line, cut into stones of about this length.

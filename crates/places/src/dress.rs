@@ -145,7 +145,7 @@ pub struct Beam {
     pub place: Vec3,
     pub toward: Vec3,
     pub colour: [f32; 3],
-        pub reach: f32,
+    pub reach: f32,
     pub edge: f32,
     /// Half as wide as the hole.
     pub radius: f32,

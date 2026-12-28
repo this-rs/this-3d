@@ -332,7 +332,7 @@ pub fn write_with(d: &Dressing, view: View, side: usize) -> Vec<u8> {
             json!({"componentType": 5125, "count": 6 * w.squares.len(), "type": "SCALAR"}),
         );
         meshes.push(json!({"name": "water", "primitives": [{"attributes": attributes, "indices": indices, "material": materials.len()}]}));
-        materials.push(json!({"name": "water", "alphaMode": "BLEND", "pbrMetallicRoughness": {"baseColorFactor": [0.012, 0.03, 0.035, 0.72], "roughnessFactor": 0.05, "metallicFactor": 0.0}, "extras": {"kind": "water"}}));
+        materials.push(json!({"name": "water", "alphaMode": "BLEND", "pbrMetallicRoughness": {"baseColorFactor": [0.002, 0.005, 0.006, 0.72], "roughnessFactor": 0.05, "metallicFactor": 0.0}, "extras": {"kind": "water"}}));
         nodes.push(json!({"name": "water", "mesh": meshes.len() - 1}));
     }
     nodes.extend(d.greens.iter().map(|g| {

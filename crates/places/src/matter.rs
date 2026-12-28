@@ -46,7 +46,7 @@ const KINDS: [Kind; 4] = [
         body: [0.62, 0.555, 0.45],
         iron: [0.55, 0.40, 0.235],
         dirt: [0.215, 0.195, 0.165],
-        beds: 0.12,
+        beds: 0.06,
         grain: 0.0022,
         speckle: 0.09,
         holes: 1100.0,
@@ -57,7 +57,7 @@ const KINDS: [Kind; 4] = [
         body: [0.56, 0.41, 0.28],
         iron: [0.46, 0.25, 0.13],
         dirt: [0.2, 0.16, 0.13],
-        beds: 0.24,
+        beds: 0.14,
         grain: 0.0018,
         speckle: 0.16,
         holes: 260.0,
@@ -383,8 +383,11 @@ pub fn quarry(stone: usize, face: Face, seed: u32, side: usize, metres: f32) -> 
             } else {
                 // Iron went along the beds with the water, and stopped where it dried.
                 let bed = of(&beds, i, j, 0);
-                let iron =
-                    smoothstep(-0.6, 1.6, of(&beds, i, j, 1) + 0.3 * of(&spots, i, j, 1)) * 0.6;
+                let iron = smoothstep(
+                    -0.6,
+                    1.6,
+                    0.5 * of(&beds, i, j, 1) + 0.6 * of(&spots, i, j, 1),
+                ) * 0.5;
                 colour = Vec3::from(kind.body).lerp(Vec3::from(kind.iron), iron);
                 // Of a stone of large grains one sees which is what: quartz lets light through, feldspar is pale, mica is black.
                 let tone = if kind.speckle > 0.3 {

@@ -86,7 +86,11 @@ impl<'a> Board<'a> {
                         }
                         _ => Edge::Border,
                     };
-                    *if down { &mut b.under[k] } else { &mut b.left[k] } = edge;
+                    *if down {
+                        &mut b.under[k]
+                    } else {
+                        &mut b.left[k]
+                    } = edge;
                 }
             }
         }
@@ -121,18 +125,37 @@ impl<'a> Board<'a> {
         // At a corner of four squares: none ends, none turns, no four stones meet.
         for r in 1..h {
             for c in 1..w {
-                let of = [self.left(r - 1, c), self.under(r, c), self.left(r, c), self.under(r, c - 1)];
-                let there = [(r - 1, c - 1), (r - 1, c), (r, c), (r, c - 1)].map(|(r, c)| self.is(r, c));
+                let of = [
+                    self.left(r - 1, c),
+                    self.under(r, c),
+                    self.left(r, c),
+                    self.under(r, c - 1),
+                ];
+                let there =
+                    [(r - 1, c - 1), (r - 1, c), (r, c), (r, c - 1)].map(|(r, c)| self.is(r, c));
                 if there == [true; 4] {
                     for k in 0..4 {
                         let own = |i: usize| of[(k + i) % 4];
-                        one(&[(own(0), false), (own(1), true), (own(2), true), (own(3), true)]);
-                        one(&[(own(0), false), (own(1), false), (own(2), true), (own(3), true)]);
+                        one(&[
+                            (own(0), false),
+                            (own(1), true),
+                            (own(2), true),
+                            (own(3), true),
+                        ]);
+                        one(&[
+                            (own(0), false),
+                            (own(1), false),
+                            (own(2), true),
+                            (own(3), true),
+                        ]);
                     }
                     one(&of.map(|e| (e, false)));
                 } else if there.iter().filter(|x| **x).count() == 3 {
-                    let inner: Vec<(Edge, bool)> =
-                        of.iter().filter(|e| matches!(e, Edge::Joint(_))).map(|e| (*e, true)).collect();
+                    let inner: Vec<(Edge, bool)> = of
+                        .iter()
+                        .filter(|e| matches!(e, Edge::Joint(_)))
+                        .map(|e| (*e, true))
+                        .collect();
                     // (Unless one of the two is a joint that stays.)
                     if inner.len() == 2 {
                         one(&inner);
@@ -148,14 +171,28 @@ impl<'a> Board<'a> {
                 }
                 for down in [false, true] {
                     let [least, most] = if down { rules.high } else { rules.long };
-                    let edge = |k: usize| if down { self.under(r + k, c) } else { self.left(r, c + k) };
-                    let inside = |k: usize| if down { self.is(r + k, c) } else { self.is(r, c + k) };
+                    let edge = |k: usize| {
+                        if down {
+                            self.under(r + k, c)
+                        } else {
+                            self.left(r, c + k)
+                        }
+                    };
+                    let inside = |k: usize| {
+                        if down {
+                            self.is(r + k, c)
+                        } else {
+                            self.is(r, c + k)
+                        }
+                    };
                     if edge(0) != Edge::Out {
                         for k in 1..least {
                             if !inside(k - 1) {
                                 break;
                             }
-                            let ends = !down && k >= rules.last && (edge(0) == Edge::Border || edge(k) == Edge::Border);
+                            let ends = !down
+                                && k >= rules.last
+                                && (edge(0) == Edge::Border || edge(k) == Edge::Border);
                             if !ends && (edge(0), edge(k)) != (Edge::Border, Edge::Border) {
                                 one(&[(edge(0), false), (edge(k), false)]);
                             }
@@ -166,7 +203,13 @@ impl<'a> Board<'a> {
                     }
                     if let Some(run) = rules.run {
                         // The joint itself, that goes on along the row, or up the column.
-                        let line = |k: usize| if down { self.left(r + k, c) } else { self.under(r, c + k) };
+                        let line = |k: usize| {
+                            if down {
+                                self.left(r + k, c)
+                            } else {
+                                self.under(r, c + k)
+                            }
+                        };
                         let run = run[usize::from(down)];
                         let l: Vec<(Edge, bool)> = (0..=run)
                             .filter(|k| inside(*k))
@@ -207,7 +250,13 @@ impl<'a> Board<'a> {
                 continue;
             }
             for (end, long) in (self.sheet.ends)(r).into_iter().enumerate() {
-                let at = |k: usize| if end == 0 { self.left(r, first + k) } else { self.left(r, last + 1 - k) };
+                let at = |k: usize| {
+                    if end == 0 {
+                        self.left(r, first + k)
+                    } else {
+                        self.left(r, last + 1 - k)
+                    }
+                };
                 match long {
                     Some(true) => (1..middle).for_each(|k| one(&[(at(k), false)])),
                     Some(false) => one(&(1..middle).map(|k| (at(k), true)).collect::<Vec<_>>()),
@@ -286,7 +335,10 @@ impl<'a> Board<'a> {
                 if self.is(r, c) && there(self.left(r, c)) && there(self.under(r, c)) {
                     let right = (c + 1..=w).find(|x| there(self.left(r, *x))).unwrap_or(w);
                     let top = (r + 1..=h).find(|y| there(self.under(*y, c))).unwrap_or(h);
-                    out.push(Stone { along: [c, right], across: [r, top] });
+                    out.push(Stone {
+                        along: [c, right],
+                        across: [r, top],
+                    });
                 }
             }
         }
@@ -311,7 +363,9 @@ pub fn bond(sheet: &Sheet, rules: &Rules, a: &mut Dice) -> Option<Vec<Stone>> {
     });
     solver.reserve(board.many as usize).ok()?;
     let mut sound = true;
-    board.rules(rules, &mut |clause| sound &= solver.add_clause(clause).is_ok());
+    board.rules(rules, &mut |clause| {
+        sound &= solver.add_clause(clause).is_ok()
+    });
     for (k, there) in board.wish(rules, a).into_iter().enumerate() {
         let v = k as i32 + 1;
         solver.prefer(if there { v } else { -v }).ok()?;
@@ -368,7 +422,13 @@ mod tests {
                 size,
                 inside: &|r, c| !(rules.run.is_none() && r < 9 && (50..64).contains(&c)),
                 kept: &|r, _| rules.run.is_none() && r == 9,
-                ends: &|r| if rules.run.is_none() { [Some(r % 2 == 0), Some(r % 2 == 1)] } else { [None; 2] },
+                ends: &|r| {
+                    if rules.run.is_none() {
+                        [Some(r % 2 == 0), Some(r % 2 == 1)]
+                    } else {
+                        [None; 2]
+                    }
+                },
             };
             let t = std::time::Instant::now();
             let l = bond(&sheet, &rules, &mut Dice::new(5)).expect("stones");

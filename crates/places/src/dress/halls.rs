@@ -7,7 +7,7 @@
 use super::cave::{block, doorway, envelope, torch};
 use super::props::{CHANDELIER, banner, barrel, brazier, chandelier, crate_};
 use super::{Beam, Dressing, Kind, Lamp, Levels, Matter, Part, Seen, Spot, Surface, of_fire};
-use crate::age::{Aged, Past};
+use crate::age::{Aged, PITCH, Past};
 use crate::everywhere;
 use crate::halls::{
     Arch, BARREL, Corridor, DAIS, GATE, Halls, Middle, PASSAGE, PEDESTAL, Room, TREAD, VOUSSOIRS,
@@ -1409,6 +1409,11 @@ fn one(b: &Halls, avoid: &[[f32; 2]], h: &mut Dressing) {
             open: None,
             floor: &floor,
             leaks: 0.2,
+            rock: false,
+            // (Its walls stand in the ground.)
+            wet: &|p, n| f32::from(u8::from(n.y.abs() < 0.7 && p.y - floor(p) < 1.2 * PITCH)),
+            // (Stone that has stood for centuries sends back about half of what it did.)
+            clean: Vec3::new(0.56, 0.545, 0.52),
         };
         if i < n {
             let s = &b.rooms[i];
@@ -1424,7 +1429,7 @@ fn one(b: &Halls, avoid: &[[f32; 2]], h: &mut Dressing) {
             let c = &b.corridors[i - n];
             past.doors.extend([c.start, c.end].map(|l| c.point(l, 0.0)));
         }
-        let aged = Aged::new(&[&m.low, &m.high], &past);
+        let aged = Aged::new(&[&m.low, &m.high], &past, PITCH);
         aged.lay_on(&mut m.low, true);
         aged.lay_on(&mut m.high, true);
         m.far.iter_mut().for_each(|far| aged.lay_on(far, false));
@@ -1661,7 +1666,7 @@ fn furnish(
             // (Of the colour that an overcast sky has.)
             colour: [125.0, 121.5, 132.5]
                 .map(|c| if s.middle == Middle::Dais { c * 1.7 } else { c }),
-                        // (A sky that is overcast shines from all sides: what falls through has no edge but that of the hole, and that is soft.)
+            // (A sky that is overcast shines from all sides: what falls through has no edge but that of the hole, and that is soft.)
             reach: high - s.y + 14.0,
             edge: 0.78,
             radius: 0.9 * SHAFT.0,
