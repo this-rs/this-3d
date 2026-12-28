@@ -69,7 +69,6 @@ struct Due {
     high: [f32; 2],
     b: [f32; 2],
     up_high: bool,
-    cut: Cutting,
 }
 
 /// The triangles between two lines of vertices, each with how far along it stands (0 to 1).
@@ -174,8 +173,9 @@ impl<'a> Mason<'a> {
             -(0.03 + 0.44 * a.draw()),
         )
     }
-    /// Lays on this sheet all the stones that `course` decided for it.
-    pub fn lay(&mut self, at: Sheet) {
+    /// Lays on this sheet all the stones that `course` decided for it, all cut the same way: were it a course's own affair, two that touch
+    /// could follow the sheet through other points, or have joints of another depth, and open between them.
+    pub fn lay(&mut self, at: Sheet, cut: &Cutting) {
         let due = std::mem::take(&mut self.due);
         // Where the edge at each height is cut, by the joints of the course below as by those of the course above.
         let mut cuts: HashMap<u32, Vec<f32>> = HashMap::new();
@@ -188,10 +188,10 @@ impl<'a> Mason<'a> {
             let edge = |b: f32, [start, end]: [f32; 2]| -> Vec<f32> {
                 let mut l = vec![start, end];
                 l.extend(&cuts[&b.to_bits()]);
-                if d.cut.turns > 0.0 {
-                    let (from, to) = (start / d.cut.turns, end / d.cut.turns);
+                if cut.turns > 0.0 {
+                    let (from, to) = (start / cut.turns, end / cut.turns);
                     l.extend(
-                        (from.floor() as i32..=to.ceil() as i32).map(|k| k as f32 * d.cut.turns),
+                        (from.floor() as i32..=to.ceil() as i32).map(|k| k as f32 * cut.turns),
                     );
                 }
                 l.retain(|x| (start..=end).contains(x));
@@ -199,12 +199,12 @@ impl<'a> Mason<'a> {
                 l.dedup();
                 l
             };
-            self.stone(at, d, [edge(d.b[0], d.low), edge(d.b[1], d.high)]);
+            self.stone(at, d, cut, [edge(d.b[0], d.low), edge(d.b[1], d.high)]);
         }
     }
     /// A stone whose face follows the sheet. `edges`: where its bottom and its top go through the points they share with the stones below and above.
-    fn stone(&mut self, at: Sheet, d: &Due, edges: [Vec<f32>; 2]) {
-        let (low, high, b, t) = (d.low, d.high, d.b, &d.cut);
+    fn stone(&mut self, at: Sheet, d: &Due, t: &Cutting, edges: [Vec<f32>; 2]) {
+        let (low, high, b) = (d.low, d.high, d.b);
         let (la, lb) = ((low[1] - low[0] + high[1] - high[0]) / 2.0, b[1] - b[0]);
         if la < 0.025 || lb < 0.02 {
             return;
@@ -361,19 +361,19 @@ impl<'a> Mason<'a> {
         b: [f32; 2],
         g: [f32; 2],
         d: [f32; 2],
-        t: &Cutting,
+        long: [f32; 2],
         before: &[f32],
     ) -> Vec<f32> {
         let (start, a) = (g[0].max(g[1]), d[0].min(d[1]));
         let mut joints: Vec<f32> = Vec::new();
         let mut x = start
-            - if a - start > t.long[1] {
-                self.a.draw() * t.long[0] * 0.5
+            - if a - start > long[1] {
+                self.a.draw() * long[0] * 0.5
             } else {
                 0.0
             };
         loop {
-            x += self.a.between(t.long[0], t.long[1]);
+            x += self.a.between(long[0], long[1]);
             // (A joint does not fall above another.)
             if let Some(j) = before.iter().find(|j| (**j - x).abs() < 0.1) {
                 x = j + if self.a.draw() < 0.5
@@ -384,10 +384,10 @@ impl<'a> Mason<'a> {
                     0.13
                 };
             }
-            if a - x < t.long[0] * 0.55 {
+            if a - x < long[0] * 0.55 {
                 break;
             }
-            if x - start < t.long[0] * 0.45 {
+            if x - start < long[0] * 0.45 {
                 continue;
             }
             joints.push(x);
@@ -400,7 +400,6 @@ impl<'a> Mason<'a> {
                 high: [left[1], right[1]],
                 b,
                 up_high: self.up_high,
-                cut: *t,
             });
             left = right;
         }
@@ -699,30 +698,36 @@ mod tests {
                 let mut m = Mason::new(seed, &p);
                 let mut before = Vec::new();
                 for w in beds(&mut m.a, 0.0, HIGH, &[], 0.3).windows(2) {
-                    before = m.course([w[0], w[1]], [0.0; 2], [end; 2], &t, &before);
+                    before = m.course([w[0], w[1]], [0.0; 2], [end; 2], t.long, &before);
                 }
-                m.lay(at);
+                m.lay(at, &t);
                 for (which, mesh) in [("near", &m.low), ("far", &m.far[0])] {
                     let key = |i: u32| mesh.place(i).to_array().map(|x| (x + 0.0).to_bits());
-                    let mut edges: HashMap<_, i32> = HashMap::new();
+                    // How many triangles go through each edge one way, then the other. (Neighbours also look the same way.)
+                    let mut edges: HashMap<_, [u32; 2]> = HashMap::new();
                     for t in mesh.indices.as_chunks::<3>().0 {
+                        assert!(
+                            (0..3).all(|i| key(t[i]) != key(t[(i + 1) % 3])),
+                            "{name}, {which}, seed {seed}: a triangle has lost a side"
+                        );
                         for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
-                            // (Once in each direction: neighbours also look the same way.)
                             let (a, b) = (key(a), key(b));
-                            if a < b {
-                                *edges.entry((a, b)).or_default() += 1;
-                            } else if b < a {
-                                *edges.entry((b, a)).or_default() -= 1;
-                            }
+                            let back = usize::from(b < a);
+                            edges.entry((a.min(b), a.max(b))).or_default()[back] += 1;
                         }
                     }
+                    let on_border = |(a, b): &([u32; 3], [u32; 3])| {
+                        [a, b].map(|k| border(Vec3::from_array(k.map(f32::from_bits)))) == [true; 2]
+                    };
                     let open = edges
                         .iter()
-                        .filter(|((a, b), n)| {
-                            let at = |k: &[u32; 3]| Vec3::from_array(k.map(f32::from_bits));
-                            **n != 0 && !(border(at(a)) && border(at(b)))
-                        })
+                        .filter(|(e, n)| **n != [1, 1] && !(on_border(e) && n[0] + n[1] == 1))
                         .count();
+                    assert!(
+                        edges.len() > 100,
+                        "{name}, {which}, seed {seed}: {} edges",
+                        edges.len()
+                    );
                     assert!(
                         open == 0,
                         "{name}, {which}, seed {seed}: {open} open edges of {}",
@@ -762,9 +767,9 @@ mod tests {
         );
         let mut before = Vec::new();
         for w in l.windows(2) {
-            before = m.course([w[0], w[1]], [0.0; 2], [5.0; 2], &t, &before);
+            before = m.course([w[0], w[1]], [0.0; 2], [5.0; 2], t.long, &before);
         }
-        m.lay(&at);
+        m.lay(&at, &t);
         let area: f32 = m
             .low
             .indices
