@@ -4622,6 +4622,26 @@ fn nothing_is_left_out_of_what_bends_that_is_seen() {
     });
     println!("{there} pixels with room for 6,000 vertices, {nearer} of them before all");
     assert!(there > 2000 && nearer == 0, "{there} {nearer}");
+
+    // If even one cluster cannot fit, no ordering of workgroups may hide that.
+    // Check this on the cooked asset, not on the number of input vertices.
+    assert!(whole.depth.iter().any(|&depth| depth > 0.));
+    drop(stage);
+    let packed = this_3d_clusters::Packed { words: bent.words };
+    let clusters = &packed.words[packed.parts().clusters];
+    let (rows, rest) = clusters.as_chunks::<{ this_3d_clusters::CLUSTER }>();
+    assert!(!rows.is_empty() && rest.is_empty());
+    assert!(rows.iter().all(|row| {
+        let how = row[12];
+        (how & (1 << 31)) != 0 && ((how >> 7) & 127) + 1 > 1
+    }));
+    let mut stage = Stage::new(&[&packed.words], [640, 360], Rooms { borne: 1, ..rooms })
+        .expect("the same device");
+    (stage.drawing).stand_so(&stage.device, &stage.queue, &things, &bones);
+    let none = stage.draw(view);
+    assert_eq!(none.short, ["borne"]);
+    assert!(none.depth.iter().all(|&depth| depth == 0.));
+    assert!(none.who.iter().all(Option::is_none));
 }
 
 /// What stands where it stood, and bends: its shadow goes with it, that of the sun and that of a lamp, to the last bit as if all were drawn anew.
