@@ -53,10 +53,19 @@ fn block_of(block: vec2<u32>, waits: bool) {
       let place = view.eye + way * far;
       let part = vec3<f32>(dot(cross(wb - place, wc - place), n), dot(cross(wc - place, wa - place), n), dot(cross(wa - place, wb - place), n)) / dot(n, n);
       let across = across_of(rows);
-      let outs = mat3x3<f32>(normalize(across * a.at.out), normalize(across * b.at.out), normalize(across * c.at.out));
+      var normal = normalize(normalize(across * a.at.out) * part.x + normalize(across * b.at.out) * part.y + normalize(across * c.at.out) * part.z + 1e-6 * normalize(n));
+      var face = normalize(n);
       // A surface that is seen from behind sends the eye back to the side that it is seen from.
-      let face = normalize(n) * select(1.0, -1.0, dot(n, way) > 0.0);
-      let goes = sends_to(normalize(way), face, normalize(outs * part + 1e-6 * normalize(n)));
+      let toward = normalize(way);
+      if (dot(face, toward) > 0.0) {
+        face = -face;
+        normal = -normal;
+      }
+      var goes = reflect(toward, normal);
+      let below = dot(goes, face);
+      if (below < 0.0) {
+        goes -= 2.0 * below * face;
+      }
       // What came back to a block that followed its way in the frame before, from a place as far ahead of the eye as this one was then,
       // is kept for this one, with the way that it came back along: across the line where two faces meet, a block is as far ahead and
       // sees something else, and it is by that way that a pixel knows what is its own (`stands_for`). What moves or bends was elsewhere,

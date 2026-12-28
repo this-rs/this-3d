@@ -29534,8 +29534,8 @@
    "issue": 426,
    "why": "A pixel takes what came back along the four ways around it by how far from the eye they began alone: at the line where two polished faces meet they began as far, and each face shows what the other one sends the eye to.",
    "file": "crates/clusters/gpu/shade.wgsl",
-   "find": "return vec4<f32>(told.rgb, level * stands_for(opened_out(textureLoad(glossy_way, c, 0).x), sends.goes, dot(sends.turns, off)));",
-   "replace": "return vec4<f32>(told.rgb, level);",
+   "find": "let counts = all[k].level * stands_for(all[k].apart, nearest);",
+   "replace": "let counts = all[k].level;",
    "command": [
     "cargo",
     "test",
@@ -29601,10 +29601,10 @@
   {
    "id": "round-mirror-held-to-be-flat",
    "issue": 426,
-   "why": "A pixel takes what came back along its own way and no other, as if no surface turned from one pixel to the next: a polished ball shows what is known for its tile instead of what is around it.",
-   "file": "crates/clusters/gpu/shade.wgsl",
-   "find": "sends.goes, dot(sends.turns, off)));",
-   "replace": "sends.goes, 0.0));",
+   "why": "A pixel takes what came back along its own way and no other, whatever the ways around it say of how the surface turns there: a polished ball, round or of small flat faces, shows what is known for its tile instead of what is around it.",
+   "file": "crates/clusters/gpu/common.wgsl",
+   "find": "(AS_ONE + 3.0 * nearest)",
+   "replace": "AS_ONE",
    "command": [
     "cargo",
     "test",

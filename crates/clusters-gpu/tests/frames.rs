@@ -5363,8 +5363,9 @@ fn a_polished_floor_shows_what_stands_around_it() {
 
 /// Polished things that meet, between walls of plain colours, so that each face sends the eye to something else: a floor and a block
 /// that stands on it, turned; two blocks side by side whose fronts are turned eight degrees from one another, so little that one could
-/// take them for one, and that send the eye to stripes of colours that have nothing of one another; and, last, a ball, that is turned a
-/// little otherwise at each pixel and has no line anywhere.
+/// take them for one, and that send the eye to stripes of colours that have nothing of one another; a ball, that is turned a little
+/// otherwise at each pixel and has no line anywhere; and, last, a ball of flat faces that are two pixels wide, each a mirror of its own
+/// and most of them with none of the ways that are followed.
 fn creased() -> Vec<Part> {
     // (Where the two fronts meet, and how far the middles of the blocks are from there, as they are turned.)
     let (fold, (s, c)) = ([-2.3, 0.3], 4f32.to_radians().sin_cos());
@@ -5404,59 +5405,68 @@ fn creased() -> Vec<Part> {
             stripes[k % 4],
         )
     }));
-    // The ball: each place of it is lit as what it is across there, not as its triangle is. A box whose places are all brought as far
-    // from its middle, so that its triangles are all about as large.
-    let many = 32u32;
-    let (mut places, mut triangles) = (Vec::new(), Vec::new());
-    for axis in 0..3 {
-        for side in [-1., 1.] {
-            let from = places.len() as u32;
-            for v in 0..=many {
-                for u in 0..=many {
-                    let mut at = [0.; 3];
-                    at[axis] = side;
-                    at[(axis + 1) % 3] = side * (2. * u as f32 / many as f32 - 1.);
-                    at[(axis + 2) % 3] = 2. * v as f32 / many as f32 - 1.;
-                    places.push(unit(at));
+    // The balls: a box whose places are all brought as far from its middle, so that its triangles are all about as large. Each place of
+    // the first is lit as what it is across there, not as its triangle is; each triangle of the second, as it is across itself.
+    for (k, (middle, wide, many)) in BALLS.into_iter().enumerate() {
+        let (mut places, mut triangles) = (Vec::new(), Vec::new());
+        for axis in 0..3 {
+            for side in [-1., 1.] {
+                let from = places.len() as u32;
+                for v in 0..=many {
+                    for u in 0..=many {
+                        let mut at = [0.; 3];
+                        at[axis] = side;
+                        at[(axis + 1) % 3] = side * (2. * u as f32 / many as f32 - 1.);
+                        at[(axis + 2) % 3] = 2. * v as f32 / many as f32 - 1.;
+                        places.push(unit(at));
+                    }
                 }
-            }
-            for v in 0..many {
-                for u in 0..many {
-                    let at = from + v * (many + 1) + u;
-                    triangles.push([at, at + 1, at + many + 2]);
-                    triangles.push([at, at + many + 2, at + many + 1]);
+                for v in 0..many {
+                    for u in 0..many {
+                        let at = from + v * (many + 1) + u;
+                        triangles.push([at, at + 1, at + many + 2]);
+                        triangles.push([at, at + many + 2, at + many + 1]);
+                    }
                 }
             }
         }
+        let normals = places.clone();
+        let places: Vec<P> = places.iter().map(|p| p.map(|x| wide * x)).collect();
+        let given = if k == 0 {
+            (places, normals, triangles)
+        } else {
+            flat((places, triangles))
+        };
+        all.push(Part(given, middle, 0., [0.8, 0.8, 0.8]));
     }
-    let normals = places.clone();
-    let places = places.iter().map(|p| p.map(|x| BALL.1 * x)).collect();
-    all.push(Part(
-        (places, normals, triangles),
-        BALL.0,
-        0.,
-        [0.8, 0.8, 0.8],
-    ));
     all
 }
-/// Where the ball of that scene is, and how wide.
-const BALL: (P, f32) = ([2., 0.6, 0.6], 0.6);
+/// Where the balls of that scene are, how wide, and how many faces each has along a side of the box that it is made from: the round
+/// one, then the one of small flat faces.
+const BALLS: [(P, f32, u32); 2] = [([2., 0.6, 0.6], 0.6, 32), ([1.2, 0.4, 2.1], 0.4, 64)];
 
 /// Where two polished faces meet, each shows what it sends the eye to, up to the line between them: nothing of what the other one shows
 /// comes over it, whether they are turned a quarter of a turn from one another or eight degrees. They are as far from the eye there,
-/// so how far a way began does not tell them apart. And a ball, that is turned otherwise at every pixel, shows what it should all over.
+/// so how far a way began does not tell them apart. And a ball, that is turned otherwise at every pixel, shows what it should all over;
+/// as does one of flat faces that are too small for each to have a way of its own.
 #[test]
 fn where_two_polished_faces_meet_each_shows_its_own() {
     const SIZE: [u32; 2] = [960, 540];
-    // The first parts are polished, and the last one, the ball.
+    // The first parts are polished, and the last two, the balls.
     const POLISHED: usize = 4;
     // How far from a pixel, in pixels, another face counts as beside it: as far as what is told for two by two pixels reaches.
     const BESIDE: i32 = 2;
     let parts = creased();
-    let ball = parts.len() - 1;
-    let polished = |part: usize| part < POLISHED || part == ball;
-    // (All but the ball are blocks, of twelve triangles.)
-    let part_of = |which: usize| (which / 12).min(ball);
+    let round = parts.len() - 2;
+    let polished = |part: usize| part < POLISHED || part >= round;
+    // (All but the balls are blocks, of twelve triangles.)
+    let part_of = |which: usize| {
+        if which < 12 * round {
+            which / 12
+        } else {
+            round + usize::from(which >= 12 * round + parts[round].0.2.len())
+        }
+    };
     let files: Vec<Vec<u32>> = parts.iter().map(|part| cooked_on(&part.0, 0.002)).collect();
     let files: Vec<&[u32]> = files.iter().map(Vec::as_slice).collect();
     let rooms = Rooms {
@@ -5545,29 +5555,31 @@ fn where_two_polished_faces_meet_each_shows_its_own() {
                     .map(|k| right[k] * u / dot(right, right) + up[k] * v / dot(up, up) + ahead[k]),
             )
         };
-        // What the eye meets along a way: how far, across what, and which part. The ball is met as the ball that it is, and is across
-        // there as a ball is, not as the triangles are that it is drawn with.
+        // What the eye meets along a way: how far, across what, and which part. The round ball is met as the ball that it is, and is
+        // across there as a ball is, not as the triangles are that it is drawn with; the other one, as its triangles are.
         let seen = |way: P| -> Option<(f32, P, usize)> {
             let (far, across, which) = world.ways.first(eye, way, 0.)?;
-            if part_of(which) < ball {
-                return Some((far, across, which / 12));
+            if part_of(which) != round {
+                return Some((far, across, part_of(which)));
             }
-            let from = [0, 1, 2].map(|k| eye[k] - BALL.0[k]);
-            let (half, rest) = (dot(from, way), dot(from, from) - BALL.1 * BALL.1);
+            let (middle, wide, _) = BALLS[0];
+            let from = [0, 1, 2].map(|k| eye[k] - middle[k]);
+            let (half, rest) = (dot(from, way), dot(from, from) - wide * wide);
             let far = -half - (half * half - rest).max(0.).sqrt();
-            Some((far, unit([0, 1, 2].map(|k| from[k] + far * way[k])), ball))
+            Some((far, unit([0, 1, 2].map(|k| from[k] + far * way[k])), round))
         };
         let met: Vec<Option<(f32, P, usize)>> = (0..wide * high)
             .map(|pixel| seen(through(pixel, [0.5; 2])))
             .collect();
         // A pixel of a polished face that has, beside it and as far from the eye, a polished face that is turned otherwise, and by how
-        // much (as the cosine says); or one that has nothing but its own face around it; or one of the ball, with the ball all around it
+        // much (as the cosine says); or one that has nothing but its own face around it; or one of a ball, with that ball all around it
         // and not seen too much from the side.
         #[derive(Clone, Copy, PartialEq)]
         enum Where {
             Inside,
             Line(usize, f32),
             Ball,
+            Faces,
         }
         let beside = |pixel: usize| -> Option<Where> {
             let (far, across, part) = met[pixel]?;
@@ -5576,7 +5588,7 @@ fn where_two_polished_faces_meet_each_shows_its_own() {
             }
             // (Not a pixel whose middle is on the line itself, within a tenth of a pixel: which of the two faces is drawn there is for
             // whoever draws it to say.)
-            if part != ball {
+            if part < round {
                 for at in [[0.4, 0.4], [0.6, 0.4], [0.4, 0.6], [0.6, 0.6]] {
                     let (_, across_, part_) = seen(through(pixel, at))?;
                     if part_ != part || dot(across, across_) < 0.9999 {
@@ -5597,14 +5609,14 @@ fn where_two_polished_faces_meet_each_shows_its_own() {
                         alone = false;
                         continue;
                     };
-                    if part == ball {
-                        alone &= part_ == ball;
+                    if part >= round {
+                        alone &= part_ == part;
                         continue;
                     }
                     let level = (far_ - far).abs() < 0.05 * far;
                     let same = dot(across, across_) > 0.9999;
                     if polished(part_)
-                        && part_ != ball
+                        && part_ < round
                         && level
                         && dot(across, across_) < 0.999
                         && other.is_none_or(|(d, ..)| dx * dx + dy * dy < d)
@@ -5616,9 +5628,12 @@ fn where_two_polished_faces_meet_each_shows_its_own() {
             }
             match (other, alone) {
                 (Some((_, there, turned)), _) => Some(Where::Line(there, turned)),
-                (None, true) if part == ball => {
-                    (dot(across, through(pixel, [0.5; 2])) < -0.5).then_some(Where::Ball)
-                }
+                (None, true) if part >= round => (dot(across, through(pixel, [0.5; 2])) < -0.5)
+                    .then_some(if part == round {
+                        Where::Ball
+                    } else {
+                        Where::Faces
+                    }),
                 (None, true) => Some(Where::Inside),
                 (None, false) => None,
             }
@@ -5653,8 +5668,8 @@ fn where_two_polished_faces_meet_each_shows_its_own() {
                 return None;
             }
             let back = [0, 1, 2].map(|k| way[k] - 2. * dot(way, across) * across[k]);
-            // (Around where the sun shows in the ball, a glare is drawn that is not what this is about: it is there without reflections.)
-            if dot(back, world.sun) > if part == ball { 0.6 } else { 0.99 } {
+            // (Around where the sun shows in a ball, a glare is drawn that is not what this is about: it is there without reflections.)
+            if dot(back, world.sun) > if part >= round { 0.6 } else { 0.99 } {
                 return None;
             }
             let from = [0, 1, 2].map(|k| eye[k] + far * way[k] + 1e-3 * across[k]);
@@ -5694,14 +5709,15 @@ fn where_two_polished_faces_meet_each_shows_its_own() {
                 .fold(0., f32::max)
         };
         // Inside a face; at a line between two that are turned far from one another; at one between two that are turned little; on the
-        // ball. (How many, how far off in all, how many close, how far off without reflections.)
+        // ball; on the one of small faces. (How many, how far off in all, how many close, how far off without reflections.)
         let names = [
             "inside a face",
             "at a line",
             "at a line of eight degrees",
             "on the ball",
+            "on the ball of small faces",
         ];
-        let mut sums = [(0usize, 0f32, 0usize, 0f32); 4];
+        let mut sums = [(0usize, 0f32, 0usize, 0f32); 5];
         // Of the light of the face beside it, how much more a pixel at a line shows than the share of it that this face has, as light and
         // not as a screen is told of it: where the two lights differ enough to tell. (All of it, the most, in how many more than a
         // quarter, in how many.)
@@ -5714,13 +5730,14 @@ fn where_two_polished_faces_meet_each_shows_its_own() {
         for pixel in 0..wide * high {
             let Some(place) = beside(pixel) else { continue };
             let (x, y) = (pixel % wide, pixel / wide);
-            let apart = if place == Where::Ball { 2 } else { 5 };
+            let on_a_ball = matches!(place, Where::Ball | Where::Faces);
+            let apart = if on_a_ball { 2 } else { 5 };
             if !matches!(place, Where::Line(..)) && (x % apart != 0 || y % apart != 0) {
                 continue;
             }
-            // (Of the ball, where it sends the eye to one thing, from two pixels around as from there: a line in what it shows is told
+            // (Of a ball, where it sends the eye to one thing, from two pixels around as from there: a line in what it shows is told
             // for two by two pixels, and is off by as much.)
-            if place == Where::Ball
+            if on_a_ball
                 && [[-2, 0], [2, 0], [0, -2], [0, 2]].iter().any(|[dx, dy]| {
                     let beside = (y as i32 + dy) as usize * wide + (x as i32 + dx) as usize;
                     sent_to(through(beside, [0.5; 2])) != sent_to(through(pixel, [0.5; 2]))
@@ -5741,6 +5758,7 @@ fn where_two_polished_faces_meet_each_shows_its_own() {
                 Where::Line(_, turned) if turned < 0.9 => 1,
                 Where::Line(..) => 2,
                 Where::Ball => 3,
+                Where::Faces => 4,
             };
             let with = off(drawn[1], pixel, light);
             sums[kind].0 += 1;
