@@ -15,10 +15,11 @@ try{
   const bundle=buildSync({stdin:{resolveDir:import.meta.dirname,contents:`
     import * as THREE from 'three';
     import {foliageGLSL,foliageAtlas} from './foliage.js';
-    window.fixture={THREE,foliageGLSL,atlas:foliageAtlas({})};`},write:false,bundle:true});
+    import {twigAtlas} from './twigs.js';
+    window.fixture={THREE,foliageGLSL,atlases:{thickets:foliageAtlas({}),trees:twigAtlas({})}};`},write:false,bundle:true});
   await page.addScriptTag({content:bundle.outputFiles[0].text});
-  const measurements=await page.evaluate(()=>{
-    const {THREE:T,foliageGLSL,atlas}=window.fixture;
+  const measure=name=>page.evaluate(name=>{
+    const {THREE:T,foliageGLSL,atlases}=window.fixture,atlas=atlases[name];
     const renderer=new T.WebGLRenderer({alpha:true,premultipliedAlpha:false});
     const {width:w,height:h,data,depth}=atlas.image;
     renderer.setSize(w,h);
@@ -41,7 +42,7 @@ try{
         uniform float layer;
         void main(){
           vec4 f=texture(foliar,vec3(st,layer));
-          float broad=layer==1.||layer==3.?1.:0.;
+          float broad=${name==='thickets'?'1.':'layer==1.?1.:0.'};
           gl_FragColor=vec4(leafLight(f,st,vec3(.11,.18,.07),sun,.84,broad,f.a),f.a);
         }`,
     });
@@ -72,13 +73,15 @@ try{
       result.push({count,green:green.map((v,k)=>v/count[k]),delta:delta/(w*h)});
     }
     return result;
-  });
+  },name);
+  // Broadleaf, willow, spruce, beech and pine.
+  const measurements=[...await measure('thickets'),...await measure('trees')];
   assert.deepEqual(errors,[]);
   for(const {count,green,delta} of measurements){
     const [wood,vein,blade,tip]=green;
     assert.ok(count.every(n=>n>500)&&delta>1);
     assert.ok(wood<vein&&vein<blade&&blade<tip);
   }
-  assert.ok(measurements[1].green[2]>measurements[2].green[2]);
+  assert.ok(measurements[3].green[2]>measurements[4].green[2]);
   console.table(measurements.map(({green,delta})=>({green:green.map(Math.round).join(' / '),delta})));
 }finally{await browser.close();}
