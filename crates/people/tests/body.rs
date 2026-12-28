@@ -374,20 +374,22 @@ fn a_body_that_changes_stays_one_skin_on_its_feet() {
                 f.links(&v["attributes"]["_LIVE"]),
             );
             let adds = f.adds(&v["targets"][target]["POSITION"], places.len());
+            let up = p.body.as_ref().unwrap().lift;
+            let seam =
+                |q: [f32; 3]| this_3d_people::body::seam(glam::Vec3::new(q[0], q[1] - up, q[2]));
             // (What the points of the body say of the head is nearly all there is to say: else they do not go with its skin.)
             let more = (0..places.len())
-                .filter(|i| l[*i][0] != NONE)
+                .filter(|i| l[*i][0] != NONE && seam(places[*i]) > 0.75)
                 .map(|i| far(adds[i], [0.0; 3]))
                 .fold(0.0, f32::max);
             assert!(
-                more < 0.010,
+                more < 0.008,
                 "{}: {more} m that the body does not say",
                 way.name
             );
-            let up = p.body.as_ref().unwrap().lift;
             for i in 0..places.len() {
                 let q = places[i];
-                let w = this_3d_people::body::seam(glam::Vec3::new(q[0], q[1] - up, q[2]));
+                let w = seam(q);
                 if !(0.70..0.84).contains(&w) || i % 3 != 0 {
                     continue;
                 }

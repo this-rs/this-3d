@@ -545,6 +545,8 @@ mod tests {
         };
         let (x, y) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
         let mut b = one().bends.remove(0);
+        // (Its shape would answer to the other way too, if it were asked.)
+        b.by[0][1] = 1.0;
         b.hinge = x;
         let part = |b: &Bend, q| b.parts(q).next().unwrap();
         assert!((part(&b, turn(x, 1.0)) - 0.5f32.sin()).abs() < 1e-6);
