@@ -1,7 +1,7 @@
 import {daylightAirGLSL,daylightGLSL} from '../../src/daylight.js';
 import * as THREE from 'three';
 import {stride} from '../../presentation/planet-rings.js';
-import {crownAtlas,treelineBudget} from './forest.js';
+import {crownAtlas,treelineBudget,rootGradient} from './forest.js';
 import {instanceWrites} from './meadow.js';
 import {createPlacement,climate,grade,randomStream} from './placement.js';
 import {niche} from './ecology.js';
@@ -85,6 +85,11 @@ function localStand(all,forest,{offsets,indices,width,height,i0,j0,peak}){
     const light=.64+.34*Math.sqrt(all[k+4]);
     const data=new Float32Array([x,y,z,h,Math.cos(angle),Math.sin(angle),light,1,
       all[k+5]/.56,0,0,tint-.5+2*species,.24,.63,.94,0]);
+    if(forest.height?.length>=3&&forest.height!==forest.origin?.height){
+      const normal=new Float32Array(3);
+      forest.height(x,z,normal);
+      data.bed=rootGradient(normal);
+    }
     records.set(k,data);
     return data;
   }

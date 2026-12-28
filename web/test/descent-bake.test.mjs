@@ -1,6 +1,6 @@
 import test from 'node:test';
 import {deepEqual,equal,ok} from 'node:assert/strict';
-import {buildRings} from '../presentation/planet-rings.js';
+import {buildRings,stride} from '../presentation/planet-rings.js';
 import {noise} from '../presentation/sea-noise.js';
 import {grid} from '../examples/descent/site.js';
 import {nearGround,refineRelief,terrainJob} from '../examples/descent/geography.js';
@@ -80,6 +80,43 @@ test('the 192 m headland follows the source shoreline and the detached planting 
   }
   t.diagnostic('maximum shoreline error on the inner 2 m: '+maximum.toFixed(3)+' m');
   ok(maximum<.085);
+});
+
+function coastlineError({vertices:v,annuli:ids,blockEnds},first,last,height) {
+  // Integrate the height residual along the zero contour of each face.
+  // Weight by segment length so subdividing an easy stretch does not
+  // artificially reduce the error of a neighbouring headland.
+  let error=0,distance=0;
+  const source=(i,k)=>v[i+k]*(2*grid.radius)/(2*grid.radius+v[i+1]+v[i+3]);
+  for(let i=blockEnds[first-1].at(-1);i<blockEnds[last].at(-1);i+=3){
+    let x,z;
+    for(let k=0;k<3;k++){
+      const a=ids[i+k]*stride,b=ids[i+(k+1)%3]*stride;
+      if((v[a+3]>0)===(v[b+3]>0))continue;
+      const t=v[a+3]/(v[a+3]-v[b+3]);
+      const u=source(a,0)*(1-t)+source(b,0)*t,w=source(a,2)*(1-t)+source(b,2)*t;
+      if(x===undefined){x=u;z=w;continue;}
+      const length=Math.hypot(u-x,w-z);
+      error+=length*Math.abs(height((x+u)*.5,(z+w)*.5));
+      distance+=length;
+    }
+  }
+  return error/distance;
+}
+
+test('flight resolves offshore headlands with the existing mountain budget',t=>{
+  const origin=worldFrame(39,-84);
+  const source=buildRings({...grid,height:origin.height,reuseKnots:true});
+  const {data}=terrainJob('mesh',origin,{});
+  const start=data.blockEnds[9].at(-1),end=data.blockEnds[17].at(-1);
+  ok(end-start<=8*source.ringLength+6*5*4700);
+  const unrefined={...source,blockEnds:Array.from({length:grid.levels},(_,i)=>[(i+1)*source.ringLength])};
+  for(const [first,last] of [[10,12],[13,14],[15,17]]){
+    const coarse=coastlineError(unrefined,first,last,origin.height);
+    const fine=coastlineError(data,first,last,origin.height);
+    t.diagnostic('mean coastal height residual, rings '+first+'–'+last+': '+coarse.toFixed(2)+' m -> '+fine.toFixed(2)+' m');
+    ok(fine<coarse*.75);
+  }
 });
 
 test('the 2D interpolation cache is byte-identical across repeats, wraps and skipped lattice rows',()=>{

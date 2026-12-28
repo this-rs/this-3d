@@ -150,6 +150,14 @@ try{
     const hash=new URL(page.url()).hash;
     assert.match(hash,/^#sol=/);
     assert.deepEqual(hash.slice(5).split(',').map(Number),[39,-84]);
+    await page.goto(path+'#racines');
+    await page.waitForFunction(()=>{
+      const canvas=document.querySelector('main canvas');
+      return canvas.ariaBusy==='false'&&document.body.classList.contains('landed')&&
+        Math.abs(Number(canvas.dataset.walkX)-4.16)<.01&&Math.abs(Number(canvas.dataset.walkZ)-5.86)<.01;
+    });
+    assert.equal(await page.getAttribute('#person','aria-pressed'),'false');
+    await direction('s','z',1);
   }
   assert.deepEqual(requests,[path]);
   assert.deepEqual(errors,[]);

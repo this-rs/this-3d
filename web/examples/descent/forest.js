@@ -89,13 +89,14 @@ function needles() {
     stroke(ch,256,2,0,490,2,100);
     for(let i=0;i<16;i++){
       const t=(i+rand()*.63)/16,y=29+451*t,side=i%2?1:-1;
-      const dx=side*(130+75*rand())*(1-.73*t),dy=(.93-.54*t)*(70+64*rand());
+      const spread=broad?Math.sqrt(4*(.15+.81*t)*(.85-.81*t)):1-.73*t;
+      const dx=side*(130+75*rand())*spread,dy=(.93-.54*t)*(70+64*rand());
       stroke(ch,256,y,dx,dy,1,100);
       for(let j=0;j<12;j++){
         const u=(j+.37)/12,x=256+u*dx,z=y+u*dy;
         const angle=Math.atan2(dy,dx)+(j%2?1:-1)*(.46+.74*rand());
         const length=(26+rand()*43)*(1-.37*t);
-        if(broad)blade(x,z,angle,length,length*(.15+.16*rand()),114+108*rand());
+        if(broad)blade(x,z,angle,1.08*length,length*(.2+.16*rand()),114+108*rand());
         else{
           const stem=length*.51;
           stroke(ch,x,z,stem*Math.cos(angle),stem*Math.sin(angle),0,99);
@@ -145,18 +146,26 @@ function needles() {
 // Six growth habits per family, each from two directions. An array
 // keeps each silhouette independent all the way down to the last mip.
 // The far pass still needs just two planes and one filtered tap.
+// The leading shoot reaches the full height of the stem. Keep the
+// receiver's projected shadow the same length. The height of the first
+// fork varies independently of both stem length and family.
 const profiles=[
-  [134,498,.08,.66,  .02,22], [167,489,.27,.54, .23,17],
-  [205,496,.31,.39,-.06,17], [104,475,.23,.69,-.12,23],
-  [231,495,.43,.45, .08,15], [153,435,.27,.32,-.23,16],
-  [192,485,.50,.42, .04,15], [211,472,.43,.39,-.11,14],
-  [239,490,.55,.44, .10,15], [159,467,.44,.47, .12,16],
-  [241,479,.54,.42,-.07,15], [197,483,.56,.45,-.03,16],
-  [239,494,.15,.57, .04,12], [290,466,.33,.36,-.09,10],
-  [269,475,.43,.44, .08,10], [217,487,.19,.52,-.13,13],
-  [289,491,.18,.38, .11,11], [252,467,.42,.42,-.10,12],
+  [134,512,.08,.66,  .02], [167,512,.27,.54, .23],
+  [205,512,.31,.39,-.06], [104,512,.23,.69,-.12],
+  [231,512,.43,.45, .08], [153,512,.27,.32,-.23],
+  [192,512,.50,.42, .04], [211,512,.43,.39,-.11],
+  [239,512,.55,.44, .10], [159,512,.44,.47, .12],
+  [241,512,.54,.42,-.07], [197,512,.56,.45,-.03],
+  [239,512,.15,.57, .04], [290,512,.33,.36,-.09],
+  [269,512,.43,.44, .08], [217,512,.19,.52,-.13],
+  [289,512,.18,.38, .11], [252,512,.42,.42,-.10],
 ];
 const habits=profiles.length/3;
+const firstFork=[.152,.245,.37];
+// For y in the template, both the atlas and the vertex shader use
+// y' = 1 - (1 - y) * scale. The vertical UV range is [-.16, 1].
+const crownScales=profiles.map(([base,top],form)=>
+  (top-base)/(1-firstFork[Math.floor(form/habits)]));
 function envelope(t,belly,taper,family){
   if(family===1){
     const d=(t-belly)/(t<belly?belly:1-belly);
@@ -204,74 +213,47 @@ export function crownAtlas() {
       }
     }
   }
-  function roundCrown(layer,base,top,belly,taper,drift){
-    const count=21+Math.floor(6*rand()),tilt=rand()>.5?.54:-.54;
-    for(let j=0;j<count;j++){
-      const t=(j+.75*rand())/count;
-      const reach=92*envelope(t,belly,taper,1),angle=2.39996*j+.62*rand();
-      const x=128+reach*(drift+Math.cos(angle)*(.61+.32*rand()));
-      const y=base+(top-base)*t;
-      const root=base-52+(y-base)*.75;
-      stroke(layer,128,root,x-128,y-root,1,69);
-      const light=(96+75*rand())*(.78+.34*t);
-      const r=13+10*rand();
-      for(let k=0;k<4;k++){
-        const a=angle+k*1.52;
-        lobe(layer,x+.76*r*Math.cos(a),y+.86*r*Math.sin(a),(.52+.54*rand())*r,light,tilt);
+  // Project the very same forks as the near mesh, including their
+  // offshoots. Both orthographic views share the same 3D hierarchy.
+  const forks=firstFork.map((_,family)=>{
+    const sprays=[];
+    buildTemplate(true,family,(x,y,z,dx,rise,dz,span,kind,light,sx,sy,sz)=>{
+      sprays.push({x,y,z,dx,dz,rise,span,kind,light,sx,sy,sz});
+    });
+    return sprays;
+  });
+  // The rachis and the two edges follow the centreline and roll of each
+  // near spray. A pine leaves more of the wood exposed between tufts.
+  function needles(layer,x,y,dx,dy,sx,sy,light,pine){
+    stroke(layer,x,y,dx,dy,0,96);
+    const n=pine?9:15;
+    for(let i=0;i<n;i++){
+      const t=(i+rand())/n,u=(1-.22*t)*(1-.63*t)*(i%2?1:-1)*(.36+.59*rand());
+      const a=x+t*dx,b=y+t*dy,v=(1-t)*(.11+.26*rand());
+      const h=u*sx+v*dx,k=u*sy+v*dy;
+      const tone=light*(.67+.40*t+.23*rand());
+      stroke(layer,a,b,h,k,pine?0:1,tone);
+      for(let j=0;j<4;j++){
+        const phase=(j+rand())*.25,l=(1-t)*(2+6*rand());
+        stroke(layer,a+phase*h,b+phase*k,l*(rand()-.5),l*(rand()-.5),0,tone+23*rand());
       }
     }
   }
-  // The crown envelope sets where the longest arms grow. Some trees
-  // carry their weight low, others lose the skirt or the leading shoot.
   for(let form=0;form<profiles.length;form++) {
     const family=Math.floor(form/habits);
-    const [base,top,belly,taper,drift,tiers]=profiles[form];
+    const scale=crownScales[form],base=profiles[form][0];
     for(let view=0;view<2;view++) {
-      const layer=form*2+view;
+      const layer=form*2+view,across=width/.56;
       stroke(layer,128,3,0,base+50,1,102);
-      if(family===1){
-        roundCrown(layer,base,top,belly,taper,drift);
-        continue;
-      }
-      for(let i=0;i<tiers;i++) {
-        const t=(i+rand()*.63)/tiers,y=base+t*(top-base);
-        const crown=envelope(t,belly,taper,family);
-        const size=(87+19*rand())*crown,arms=(family===2?2:3)+Math.floor(4*rand());
-        for(let j=0;j<arms;j++) {
-          const angle=2.399*i+6.283*(j+.41*rand())/arms;
-          const side=Math.sin(angle);
-          const run=(side+drift)*size*(.52+.47*rand());
-          const drop=(.45*rand()+.41*t-.55)*size;
-          const light=112+92*rand(),origin=y+size*(rand()-.5)*.24;
-          if(family===2)stroke(layer,128,origin,run,drop+.19*size,0,80);
-          const tips=12+Math.ceil(.11*size);
-          for(let k=family===2?Math.floor(.45*tips):0;k<tips;k++) {
-            const u=k/tips,x=128+run*u,v=origin+u*(drop+.19*size*u);
-            stroke(layer,x,v,run/tips,(drop+.38*size*u)/tips,1,101);
-            const span=(8+.28*size)*(.27+.77*rand())*(1.-.49*u);
-            const dx=span*(.42*side+(k%2?1:-1)*.52*Math.cos(angle));
-            const dy=span*(1.12*rand()+.58*t-.79);
-            const brightness=light*(.67+.46*u);
-            stroke(layer,x,v,dx,dy,1,brightness);
-            for(let s=0;s<8;s++){
-              const phase=s/8,l=span*(.25+.41*rand());
-              stroke(layer,x+phase*dx,v+phase*dy,l*(rand()-.5),l*(rand()-.55),0,brightness+22*rand());
-            }
-          }
-        }
-      }
-      // Low scrub in pockets beside the stem. Keep it on the same
-      // fading layer, below the first live limbs of the adult tree.
-      if(family===0 && form!==2 && form!==5)for(let i=0;i<4;i++) {
-        const baseX=24+201*rand(),rise=31+66*rand();
-        for(let j=0;j<13;j++) {
-          const run=(rand()-.5)*rise*.79,dy=rise*(.42+.57*rand());
-          stroke(layer,baseX,66,run,dy,0,117);
-          for(let k=0;k<29;k++) {
-            const t=.21+.79*rand(),span=(1.15-t)*27;
-            stroke(layer,baseX+t*run,66+t*dy,(rand()-.45)*span,rand()*span,1,91+99*rand());
-          }
-        }
+      stroke(layer,128,base,0,height-base,0,85);
+      for(const f of forks[family]){
+        const x=128+(view?f.z:f.x)*across,y=height-(1-f.y)*scale;
+        const dx=(view?f.dz:f.dx)*across,dy=f.rise*scale;
+        if(f.kind===4)stroke(layer,x,y,dx,dy,1,69);
+        else if(family===1){
+          const u=.49+.30*rand(),r=(4+f.span*148)*(.81+.36*rand());
+          lobe(layer,x+dx*u,y+dy*u,r,f.light*(97+74*rand())*(.78+.42*f.y),view?.54:-.54);
+        }else needles(layer,x,y,dx,dy,(view?f.sz:f.sx)*across,f.sy*scale,180*f.light,family===2);
       }
     }
   }
@@ -287,14 +269,13 @@ export function crownAtlas() {
 // Tapered stems carry irregular whorls of boughs. Offshoots extend
 // out of the parent plane, preserving volume when seen from underneath.
 // The third texture coordinate distinguishes wood from leaves.
-function buildTemplate(near,family=0) {
+function buildTemplate(near,family=0,project) {
   const position=[],sample=[],indices=[],rand=sequence(8791),exposure=sequence(5721);
   function point(x,y,z,u,v,kind,light=1) {
     position.push(x,y,z);
     sample.push(u,v,kind,light);
   }
   function quad(a,b,c,d){indices.push(a,b,c,a,c,d);}
-  const radial=(a,r,y,u,v,kind)=>point(Math.cos(a)*r,y,Math.sin(a)*r,u,v,kind);
   if(!near) {
     // The projected stem shares the trunk axis through both LODs.
     // The per-tree lean gives the canopy a footprint from above.
@@ -308,22 +289,46 @@ function buildTemplate(near,family=0) {
       quad(k,k+1,k+3,k+2);
     }
   } else {
-    // Lobed buttresses taper into the stem. The ring below the soil
-    // closes the root flare on sloping patches without a separate mesh.
-    const sides=10;
-    for(const [y,r] of [[-.16,.036],[-.008,.046],[.035,.023],[.12,.016],[.4,.011],[.995,.001]]) {
+    // Sample the flutes independently of polygon parity. Follow each
+    // buttress down and out into the ground, carrying the bark with it.
+    const sides=18;
+    for(const [y,r,flare] of [[-.085,.026,.015],[-.009,.024,.014],[.003,.0225,.012],
+      [.015,.020,.009],[.035,.018,.005],[.10,.016,.001],[.4,.011,0],[.995,.001,0]]) {
       for(let i=0;i<=sides;i++) {
         const k=position.length/3;
-        const angle=i*2*Math.PI/sides;
-        const ridge=.7*Math.cos(5*angle)+.3*Math.sin(3*angle);
-        const flare=y<=0?.51:y<.05?.27:.08;
-        radial(angle,r*(1+flare*ridge),y,i/sides,y*6,3);
+        const angle=i%sides*2*Math.PI/sides;
+        const a=angle+Math.min(.13,5*Math.max(0,y));
+        const crest=t=>Math.exp(10*(Math.cos(a-t)-1));
+        const ridge=crest(.30)+.57*crest(1.63)+.82*crest(3.49)+.44*crest(4.62);
+        const radius=r*(1+.049*Math.sin(3*a)+.027*Math.cos(7*a))+flare*ridge;
+        point(Math.cos(angle)*radius,y,Math.sin(angle)*radius,i/sides,
+          (y-flare*(.22+.58*ridge))*6,3,1+flare*(ridge-.48)*13);
         if(k>sides && i>0)quad(k-sides-2,k-sides-1,k,k-1);
+      }
+    }
+    // Continue the four ridges as curved, partly exposed lateral roots.
+    // The shoulders close *below* the bed, including on the downhill side.
+    for(const [start,length,bend,width] of [[.30,.072,-.36,.009],[1.63,.039,.41,.006],
+      [3.49,.057,.27,.008],[4.62,.046,-.49,.007]]){
+      for(const [t,h,scale] of [[0,.027,1],[.22,.013,.97],[.48,.0045,.77],[.76,.001,.49],[1,-.013,.11]]){
+        const a=start+bend*(t*t+.14*Math.sin(t*7)),c=Math.cos(a),s=Math.sin(a),d=.016+length*t;
+        for(let j=0;j<=4;j++){
+          const v=j/4,b=(2*v-1)*scale*width,k=position.length/3;
+          const y=j===0||j===4?-.033:h-.72*Math.abs(b);
+          point(c*d-s*b,y,s*d+c*b,start/(2*Math.PI)+.20*v,-6*d,3,
+            .76+.59*Math.sin(v*Math.PI));
+          if(t&&j)quad(k-6,k-5,k,k-1);
+        }
       }
     }
     function spray(x,y,z,angle,run,rise,width,roll,kind=2) {
       const k=position.length/3,dx=Math.cos(angle),dz=Math.sin(angle);
       const light=kind===2?.71+.47*exposure():1;
+      if(project){
+        const cross=width*Math.cos(roll);
+        project(x,y,z,dx*run,rise,dz*run,width,kind,light,-cross*dz,width*Math.sin(roll),cross*dx);
+        return;
+      }
       for(const v of [0,1])for(const u of [-1,1]) {
         const half=u*width*(1-(kind===4 ? .86 : .22)*v),cross=half*Math.cos(roll);
         point(x+run*dx*v-cross*dz,y+rise*v+half*Math.sin(roll),
@@ -337,15 +342,15 @@ function buildTemplate(near,family=0) {
         // The wood and foliage share topology and random branch indices.
         // Change their attachment heights and lengths together so every
         // fork still meets its parent, whichever family owns the stem.
-        const base=family===1?.245:family===2?.37:.152;
-        const top=family===1?.92:.984;
+        const base=firstFork[family];
+        const top=family===1?.949:.984;
         const y=base+(top-base)*tier+.051*(rand()-.5)*(1-tier);
         const angle=i*2.399963+(j+.31*rand())*Math.PI*2/arms;
         const length=(.138+.093*rand())*envelope(tier,family===1?.48:.12,
           family===1?.52:family===2?.54:.68,family);
         const live=i>1||rand()<.68,run=length*(live?1:.16+.12*rand());
-        const drop=run*((family===1?.07:.2)+.34*rand()-.49*tier);
-        const rise=(family===1?.62:family===2?.29:.16)*run+.005*tier;
+        const drop=run*((family===1?.015:.2)+.34*rand()-(family===1?.14:.49)*tier);
+        const rise=(family===1?.63:family===2?.29:.16)*run+.005*tier;
         const roll=.58+rand()*.45;
         // Taper the wooden base into a hanging spray with upturned tips.
         const fork=live ? .56 : 1;
@@ -355,13 +360,16 @@ function buildTemplate(near,family=0) {
         // Crossing the main spray at a different angle gives it volume
         // when seen edge-on from the trail.
         const sprayWidth=family===2?.19:.35;
-        spray(0,y,0,angle,run,rise-drop,sprayWidth*length,roll);
-        spray(0,y,0,angle,run,rise-drop,sprayWidth*.97*length,-roll);
+        const start=family===1?.33:0;
+        const sx=run*start*Math.cos(angle),sz=run*start*Math.sin(angle);
+        const sy=start*(rise*start-drop);
+        spray(sx,y+sy,sz,angle,run*(1-start),rise-drop-sy,sprayWidth*length,roll);
+        spray(sx,y+sy,sz,angle,run*(1-start),rise-drop-sy,sprayWidth*.97*length,-roll);
         for(let k=0;k<5;k++) {
-          const u=family===2?.46+.105*k+.05*rand():.13+.154*k+.07*rand(),sign=k%2?1:-1;
+          const u=family===2?.46+.105*k+.05*rand():family===1?.33+.12*k+.07*rand():.13+.154*k+.07*rand(),sign=k%2?1:-1;
           const len=length*(.44+.28*rand())*(1-.48*u);
-          const side=angle+sign*(.62+.62*rand())*(1-.53*u);
-          const lift=len*(.59*tier+.99*rand()-(family===1?.36:.91));
+          const side=angle+sign*(.62+.62*rand())*(family===1?1.26:1-.53*u);
+          const lift=len*(.59*tier+.99*rand()-(family===1?.44:.91));
           spray(run*u*Math.cos(angle),y+u*(rise*u-drop),run*u*Math.sin(angle),
             side,len,lift,len*(family===2?.36:.51),sign*(rand()*.92+.32));
         }
@@ -412,35 +420,37 @@ const vertexShader=`
     ${forestWeightGLSL}
   #else
     attribute vec3 broadleaf,pine;
+    attribute vec2 bedSlope;
+    const float crownScale[${profiles.length}]=float[${profiles.length}](${crownScales.map(v=>(v*1.16/512).toFixed(7)).join(',')});
   #endif
   varying vec3 uvKind;
   varying vec4 colour;
   varying float veil;
   void main(){
     uvKind=pattern.xyz;
-    // Age changes the length of bare stem independently of tree height.
-    // Raise the whorls on the stem, keeping both impostor feet buried.
+    // Both meshes use the same height on the stem for the first fork.
+    // Rotation changes with the tangent chart. The habit must not.
     bool distant=pattern.z<1.5;
     float family=floor(.5+.5*trait.w);
     float tint=trait.w-2.*family;
+    float form=${habits}.*family+floor(fract(root.w*17.23+tint*7.61)*${habits}.);
     vec3 branch=position;
     float opacity=shape.w;
     #ifdef STAND
       opacity*=forestWeight(root.xyz);
       if(opacity<.0599){gl_Position=vec4(0.,0.,2.,1.);return;}
-      // Rotation changes with the tangent chart. The habit must not.
-      uvKind.z+=2.*(${habits}.*family+floor(fract(root.w*17.23+tint*7.61)*${habits}.));
+      uvKind.z+=2.*form;
     #else
       branch=family==1.?broadleaf:family==2.?pine:position;
       if(pattern.z==2.)uvKind.z=2.-family;
+      if(pattern.z!=3.)branch.y=1.-(1.-branch.y)*crownScale[int(form)];
     #endif
-    float lift=pattern.z==3. || distant ? 0. : .112*(1.-crown.w)*(1.-branch.y);
-    float y=branch.y+lift;
+    float y=branch.y;
     vec2 side=mat2(shape.x,shape.y,-shape.y,shape.x)*branch.xz;
     // Break the common whorl pattern by twisting mature crowns. The
     // centreline stays fixed, so the twigs remain joined to the stem.
     if(!distant && pattern.z!=3.) {
-      float spin=(.24*tint+.33*(crown.w-.5))*(1.-y);
+      float spin=(.15*tint+.19*(crown.w-.5))*(1.-y);
       side=side*(1.-.5*spin*spin)+vec2(-side.y,side.x)*spin;
     }
     float trunk=step(2.5,pattern.z);
@@ -458,12 +468,33 @@ const vertexShader=`
       vec2 toward=eye.xz*inversesqrt(max(.0001,dot(eye.xz,eye.xz)));
       vec2 dir=normalize(mix(facing,toward,max(0.,dot(facing,toward))*(1.-above)));
       vec2 across=vec2(-dir.y,dir.x);
+      vec2 axis=pattern.z<.5?shape.xy:vec2(-shape.y,shape.x);
+      float facingAxis=dot(across,axis);
+      if(facingAxis<0.)uvKind.x=1.-uvKind.x;
+      opacity*=smoothstep(0.,.55,abs(facingAxis));
       float depth=(pattern.z-.5)*.136;
-      vec2 spread=across*(position.x+position.z)+dir*(depth+(y-.43)*above*(.43+.09*tint));
+      // dir points towards the eye. Tilt the crown away from it as
+      // the camera climbs. Tilting towards it cancels the projected
+      // height (cos(elevation) - slope * sin(elevation)) in a dive.
+      vec2 spread=across*(position.x+position.z)+dir*(depth-(y-.52)*above*(.34+.06*tint));
       side=spread*(.28*inversesqrt(max(.0001,dot(spread,spread))));
       offset=side*width+trait.yz*y;
     #endif
     vec3 p=root.xyz+vec3(offset.x,y*(1.-.5*crown.w),offset.y)*root.w;
+    #ifndef STAND
+      // Bend only the collar onto the terrain tangent. Preserve the
+      // vertical stem, the limb sockets and the silhouette above it.
+      if(pattern.z==3.){
+        float contact=1.-smoothstep(.012,.10,y);
+        float twist=contact*(tint+.44*crown.w)*max(0.,dot(side,side)-.0004)*58.;
+        offset+=vec2(-side.y,side.x)*twist;
+        p.xz=root.xz+offset*root.w;
+        p.y+=root.w*dot(offset,bedSlope)*contact;
+        // Encode damp contact on the stem between kinds 3 and 4. Use
+        // the crevices already sampled for bark, with more moss in shade.
+        uvKind.z+=.88*(1.-smoothstep(-.004,.047,y))*(1.-.39*crown.x);
+      }
+    #endif
     float reach=length(side);
     float diffuse=dot(side,light.xz)/max(reach,.012);
     float open=mix(mix(crown.x,crown.y,smoothstep(.09,.49,y)),crown.z,smoothstep(.49,.91,y));
@@ -476,16 +507,16 @@ const vertexShader=`
     vec3 shade=family==1.?vec3(.063,.094,.055):family==2.?vec3(.061,.098,.069):vec3(.041,.074,.063);
     vec3 leaves=family==1.?vec3(.242,.305,.149):family==2.?vec3(.224,.286,.152):vec3(.188,.246,.152);
     vec3 green=mix(shade,leaves,lit*(.21+.79*open));
-    green+=tips*vec3(.061,.069,.023);
+    green+=tips*(family==1.?vec3(.025,.034,.021):vec3(.032,.041,.018));
     green+=tint*vec3(.052,.031,-.018);
     // Outer shoots receive more light than the inner whorls. Varying
     // exposure per spray breaks up the crossed impostor planes.
     float exposed=mix(.52,1.,smoothstep(.012,.14,reach)+.17*y);
     float through=open*back*back*(distant?.21:tips);
-    green+=vec3(.22,.193,.085)*through;
-    green*=pattern.w*exposed;
+    green+=vec3(.13,.114,.05)*through;
+    green*=pattern.w*(distant?exposed:mix(family==1.?.90:.76,1.,exposed));
     vec3 wood=mix(vec3(.177,.159,.144),vec3(.46,.371,.282),max(.0,diffuse)*open);
-    wood*=mix(.52,1.,smoothstep(.0,.085,y));
+    wood*=pattern.w*mix(.57,1.,smoothstep(-.004,.044,y));
     colour=vec4(mix(green,wood,trunk)*shape.z,opacity);
     gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
   }`;
@@ -506,12 +537,21 @@ const fragmentShader=`
     float n=bark?texel.a:uvKind.z<.5?texel.r:uvKind.z<1.5?texel.g:texel.b;
     float cover=bark ? 1. : smoothstep(.066,.52,n);
     vec3 rgb=colour.rgb*(bark ? .28+1.28*n : .69+.70*n);
-    if(!bark) {
+    if(bark && uvKind.z<4.){
+      float moss=smoothstep(.22,.62,uvKind.z-3.+.86*(.46-n));
+      rgb=mix(rgb,colour.rgb*vec3(.48,.69,.29)*(.66+1.23*n),moss);
+    }else if(uvKind.z>.5&&uvKind.z<1.5){
+      // Round off each clump without imposing the triangular needle
+      // envelope on the outer leaves. Low mip coverage is not shade.
+      vec2 q=(uvKind.xy-.5)*vec2(1.95,1.9);
+      cover=smoothstep(.04,.40,n)*(1.-smoothstep(.72,1.09,dot(q,q)));
+      rgb=colour.rgb*(.85+.36*smoothstep(.31,.8,n));
+    }else if(!bark) {
       // Grazing cards can select the almost uniform tail of the mipmap.
       // Preserve air between the branch ends even at those orientations.
       float edge=abs(uvKind.x-.5)/max(.01,.54-.34*uvKind.y);
       cover*=(1.-smoothstep(.72,1.08,edge))*(1.-smoothstep(.83,1.,uvKind.y));
-      rgb*=.77+.39*smoothstep(.14,.74,n);
+      rgb=colour.rgb*(.82+.39*smoothstep(.26,.8,n));
     }
     #else
       float n=texture(atlas,uvKind).r;
@@ -546,7 +586,7 @@ const stride=16;
 // Space for nearby crowns streamed from the distant treeline. The two
 // existing instanced batches also draw these trunks and branches.
 export const treelineBudget=1536;
-function batch(near,capacity,material) {
+function batch(near,capacity,material,bed) {
   const geometry=prototype(near);
   const buffer=new THREE.InstancedInterleavedBuffer(new Float32Array(stride*capacity),stride,1);
   buffer.setUsage(THREE.DynamicDrawUsage);
@@ -554,6 +594,9 @@ function batch(near,capacity,material) {
   geometry.setAttribute('shape',new THREE.InterleavedBufferAttribute(buffer,4,4));
   geometry.setAttribute('trait',new THREE.InterleavedBufferAttribute(buffer,4,8));
   geometry.setAttribute('crown',new THREE.InterleavedBufferAttribute(buffer,4,12));
+  const slope=near?new THREE.InstancedBufferAttribute(new Float32Array(2*capacity),2):null;
+  const contacts=near?instanceWrites(slope):null;
+  if(near)geometry.setAttribute('bedSlope',slope.setUsage(THREE.DynamicDrawUsage));
   const mesh=new THREE.Mesh(geometry,material);
   mesh.frustumCulled=false;
   const previous=new Array(capacity),writes=instanceWrites(buffer);
@@ -567,6 +610,12 @@ function batch(near,capacity,material) {
     const size=count*stride;
     if(previous[count]!==id) {
       previous[count]=id;
+      if(near){
+        const base=2*offset/stride;
+        const gradients=typeof id==='number'?bed:source.bed;
+        slope.setXY(count,gradients?.[base]??0,gradients?.[base+1]??0);
+        contacts.mark(2*count,2*count+2);
+      }
       for(let j=0;j<stride;j++)buffer.array[size+j]=source[offset+j];
       buffer.array[size+7]=opacity;
       writes.mark(size,size+stride);
@@ -579,6 +628,7 @@ function batch(near,capacity,material) {
     geometry.instanceCount=count;
     mesh.visible=count>0;
     writes.publish();
+    contacts?.publish();
     count=0;
   }};
 }
@@ -639,7 +689,9 @@ function castCrown(shade,tree,sun){
   const [base,tip,belly,taper,drift]=profiles[family*habits+Math.floor((hash-Math.floor(hash))*habits)];
   const u=h*dx-top*sun.x/sun.y,v=h*dz-top*sun.z/sun.y;
   const breadth=.214*h*width,tiers=Math.max(4,Math.ceil(.61*top));
-  penumbra(shade,512+x,512+z,.76+.055*h,144);
+  // The metre-scale map carries only the broad occlusion. Contact
+  // under the collar is resolved in the grove's fine shadow map.
+  penumbra(shade,512+x,512+z,.57+.046*h,87);
   // Only the narrow stem projects across the opening below the skirt.
   for(let s=.35/top;s<base*1.16/512-.16;s+=.35/top)
     penumbra(shade,512+x+s*u,512+z+s*v,.65+.016*h,45);
@@ -659,7 +711,18 @@ function castCrown(shade,tree,sun){
   }
 }
 
+// Terrain normals and the root centre come from the same footing query.
+// Coarse elevation callbacks have no triangle normal (their third argument
+// can be a boolean), so leave the collar level in that case.
+export function rootGradient(normal) {
+  const dx=-normal[0]/normal[1],dz=-normal[2]/normal[1],rise=Math.hypot(dx,dz);
+  if(!Number.isFinite(rise))return [0,0];
+  const scale=1/Math.max(1,rise);
+  return [dx*scale,dz*scale];
+}
+
 export function bakeForest(height,sun,origin) {
+  const normal=new Float32Array(3);
   const mapSite=createPlacement(origin);
   const aerial=origin?createAerialForest(sun):null;
   const rand=sequence(457421),traits=sequence(93356),shade=new Uint8Array(1024*1024).fill(255);
@@ -688,7 +751,7 @@ export function bakeForest(height,sun,origin) {
     }
     // Consume every trait before fitting the immutable stem to the
     // currently drawn triangle. Its height must never drive the stream.
-    y=height(x,z);
+    y=height.length>=3&&height!==origin?.height?height(x,z,normal):height(x,z);
     if(!Number.isFinite(y))return;
     const c=Math.cos(turn),s=Math.sin(turn);
     const data=new Float32Array([x,y,z,h,Math.cos(a),Math.sin(a),gain,1,
@@ -710,7 +773,7 @@ export function bakeForest(height,sun,origin) {
     const key=Math.floor(x/32)+64*Math.floor(z/32);
     let cell=cells.get(key);
     if(!cell)cells.set(key,cell={trees:[]});
-    cell.trees.push({data});
+    cell.trees.push({data,slope:rootGradient(normal)});
     obstacles.push(x,z,.019*h);
     castCrown(shade,data,sun);
   }
@@ -748,28 +811,30 @@ export function bakeForest(height,sun,origin) {
   // One backing store for all tree records. Avoid transferring a
   // separate typed array and bounding sphere for each individual tree.
   const packed=new Float32Array(obstacles.length/3*stride);
+  const bed=new Float32Array(obstacles.length/3*2);
   const runs=new Uint32Array(cells.size),boxes=new Float64Array(6*cells.size);
   const bounds=new THREE.Box3(),point=new THREE.Vector3();
   let k=0,b=0;
   for(const cell of cells.values()){
     bounds.makeEmpty();
-    for(const {data} of cell.trees){
+    for(const {data,slope} of cell.trees){
       const [x,y,z,h]=data;
       bounds.expandByPoint(point.set(x-.42*h,y-.17*h,z-.42*h));
       bounds.expandByPoint(point.set(x+.42*h,y+1.01*h,z+.42*h));
       packed.set(data,k);
+      bed.set(slope,2*k/stride);
       k+=stride;
     }
     bounds.min.toArray(boxes,6*b);
     bounds.max.toArray(boxes,6*b+3);
     runs[b++]=k;
   }
-  return {packed,runs,boxes,shade,aerial:aerial?.data,obstacles:new Float64Array(obstacles)};
+  return {packed,bed,runs,boxes,shade,aerial:aerial?.data,obstacles:new Float64Array(obstacles)};
 }
 
 export function createForest(height,sun,seed=0,origin,baked,library) {
   const habitat=siteHabitat(seed,origin);
-  const {packed,runs,boxes,shade,aerial,obstacles:discs}=baked??bakeForest(height,sun,origin);
+  const {packed,bed,runs,boxes,shade,aerial,obstacles:discs}=baked??bakeForest(height,sun,origin);
   const obstacles=new Array(discs.length/3);
   for(let i=0;i<obstacles.length;i++)
     obstacles[i]={x:discs[i*3],z:discs[i*3+1],radius:discs[i*3+2]};
@@ -783,13 +848,13 @@ export function createForest(height,sun,seed=0,origin,baked,library) {
     uniforms:{atlas:{value:silhouettes},light:{value:sun}},
     side:THREE.DoubleSide,alphaToCoverage:true,vertexShader,fragmentShader});
   const capacity=obstacles.length+treelineBudget;
-  const mesh=new THREE.Group(),far=batch(false,capacity,stand),near=batch(true,capacity,material);
+  const mesh=new THREE.Group(),far=batch(false,capacity,stand),near=batch(true,capacity,material,bed);
   mesh.add(far.mesh,near.mesh);
   const frustum=new THREE.Frustum(),clip=new THREE.Matrix4();
   let roof=-Infinity;
   for(let i=4;i<boxes.length;i+=6)roof=Math.max(roof,boxes[i]);
   let localTrees;
-  return {mesh,shadow,aerial,atlas,silhouettes,obstacles,habitat,origin,height,attachTreeline(query){localTrees=query;},
+  return {mesh,shadow,roots:packed,aerial,atlas,silhouettes,obstacles,habitat,origin,height,attachTreeline(query){localTrees=query;},
     update(clearance,camera,cull=true,observer=null) {
     const limit=cull?drawLimit:horizon;
     const resident=camera?camera.position.y-roof<limit:clearance<horizon;

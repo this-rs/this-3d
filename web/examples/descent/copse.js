@@ -92,7 +92,7 @@ const fragmentShader=/* glsl */`
 // Young aspens grow in clonal groups on the meadow edge. Their lower
 // branches and the thickets below use the same light-space sweep as the
 // spruces. Large limbs join the existing wood draw and collision grid.
-export function plantCopse({mapSite,sites,lakeHeight,height,sun,shade,canopy,limb,obstacles}) {
+export function plantCopse({mapSite,sites,lakeHeight,height,sun,shade,canopy,limb,buttress,obstacles}) {
   let rand=sequence(34672);
   const positions=[],normals=[],uv=[],anchors=[],colours=[],indices=[];
   const samples=[],variant=[];
@@ -149,7 +149,7 @@ export function plantCopse({mapSite,sites,lakeHeight,height,sun,shade,canopy,lim
       for(let i=0;i<count;i++) {
         const t=i/count,p=joint(i?t-.005:-.05),next=joint((i+1)/count);
         const r=girth*(big?1:.6)*(1-t)**.77;
-        limb(p,next,r*(i?1:1.48),r*(1-1/(count-i))**.77,anchor,big?7:3,true);
+        limb(p,next,r*(i?1:1.23),r*(1-1/(count-i))**.77,anchor,big?7:3,true);
         project(p,r+.052,.49);
         canopy.cast(p.x,p.y,p.z,r+.036,1.3);
       }
@@ -186,7 +186,8 @@ export function plantCopse({mapSite,sites,lakeHeight,height,sun,shade,canopy,lim
         }
       }
     }
-    shade.stamp(x,z,h*(big?.077:.33),.47);
+    if(big)buttress?.(anchor,girth,turn,phase);
+    shade.stamp(x,z,h*(big?.057:.33),.47);
   }
   if(mapSite.atLake){
     for(const tree of [[14.8,-9.6,9.3],[15.4,-10.9,6.8],[17.7,-9.3,5.4],

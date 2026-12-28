@@ -126,7 +126,8 @@ test('a contour has its own absolute error budget and leaves the outer horizon i
   equal(seams(data,Uint32Array.from([...data.centers.subarray(data.coreEnds[2],data.coreEnds[3]),
     ...data.annuli.subarray(data.blockEnds[1].at(-1),stop)])),4*shape.half);
   deepEqual(data.vertices.subarray(original.vertices.length+extra*stride),base.vertices.subarray(original.vertices.length));
-  for(const invalid of [{band:0},{tolerance:NaN},{splitsPerLevel:-1},{firstLevel:3},{elevation:Infinity}])
+  for(const invalid of [{band:0},{tolerance:NaN},{splitsPerLevel:-1},{firstLevel:3},{elevation:Infinity},
+    {lastLevel:1},{lastLevel:4.5},{lastLevel:5}])
     throws(()=>refineTerrain(original,{...options,contour:{...contour,...invalid}}),RangeError);
 });
 

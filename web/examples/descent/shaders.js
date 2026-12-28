@@ -727,7 +727,7 @@ void main(){
     #endif
     // Let snow follow the illuminated slopes. Fine bare-earth markings
     // can only contribute through the exposed fraction of a pixel.
-    float marks=.44*(cuts.a-.5)+.34*(valleys.a-.5);
+    float marks=dot(cuts.ba-.5,vec2(.16,.22))+dot(valleys.ba-.5,vec2(.08,.19));
     float slopeLight=max(0.,dot(sun,localFace));
     vec3 land=coverLand.rgb*(.69+.75*slopeLight+(1.-coverLand.a)*marks);
     vec3 ocean=mix(vec3(.008,.045,.112),vec3(.037,.278,.309),exp(min(0.,altitude+delta)/140.));

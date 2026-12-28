@@ -300,6 +300,15 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
   let seed;
   const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
   const shade=groundShade(height,sun),obstacles=[];
+  // Contact follows the stem, not the camera. Bake the compact core
+  // into the existing 24 texel/m chart before shading the understory.
+  const roots=forestShadow?.roots;
+  if(roots)for(let k=0;k<roots.length;k+=16){
+    const x=roots[k],z=roots[k+2],h=roots[k+3];
+    if(Math.abs(x)>33||z< -49||z>33)continue;
+    shade.stamp(x,z,h*.058,.25);
+    shade.stamp(x,z,h*.034,.66);
+  }
   let canopy=createFoliageLight(sun);
   const woodLight=[],sprayLight=[];
   const timber = {position: [], tint: [], anchor: [], uv: [], tangentAxis:[]}, wood = [];
@@ -323,7 +332,7 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
     function ring(p,base,s,normal,tangent) {
       const h=p.y-anchor[1];
       const rib=Math.sin(5*tau*s+.7*h)+.59*Math.sin(7*tau*s-.6*h);
-      const radius=base*(1+(trunk?.036+.13*clamp(1-h/.72):.022)*rib);
+      const radius=base*(1+(trunk?.036+.064*clamp(1-h/.72):.022)*rib);
       const light=Math.max(0,normal.dot(sun));
       const l=light*(trunk?.68:.49)*(.86+.14*rib);
       const ambient=(trunk?.96+.05*rib:.80)*(.75+.25*clamp(h/.36));
@@ -345,6 +354,35 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
     }
   }
 
+  // Joint rings rather than overlapping capped cones. Each root curves
+  // on the sampled bed, tapers below it and shares the trunk draw/bounds.
+  // Phase is a tree trait. No extra random draws in the planting stream.
+  function buttress(anchor,r,turn,phase){
+    const [x,y,z]=anchor,n=6;
+    for(let i=0;i<5;i++){
+      const a=phase+i*tau/5+.31*Math.sin(phase*3+2.7*i);
+      const run=r*(3.28+1.04*Math.sin(7*a)),bend=.27*Math.cos(4*a);
+      const thick=r*(.49+.12*Math.cos(5.3*a));
+      for(const [t,h,width] of [[0,1.35,1],[.24,.47,.86],[.61,.035,.51],[1,-.38,.11]]){
+        const angle=turn+a+t*bend;
+        const d=.68*r+t*run,dx=Math.cos(angle),dz=Math.sin(angle);
+        const px=x+d*dx,pz=z+d*dz;
+        const bed=t?detailedHeight(px,pz):y;
+        const py=(Number.isFinite(bed)?bed:y)+r*h;
+        const radial=thick*width;
+        shade.stamp(px,pz,radial*1.65,.53*width);
+        for(let j=0;j<=n;j++){
+          const s=j/n,c=Math.cos(tau*s),v=Math.sin(tau*s);
+          const point=vector(px-dz*radial*c,py+v*radial*.85,pz+dx*radial*c);
+          const ambient=.47+.31*clamp((point.y-py+r*h)/r)+.07*v;
+          const k=vertex(point,[.183*ambient,.169*ambient,.155*ambient],anchor,
+            s*.56,1.27*d,vector(dz*v,c,-dx*v));
+          if(t&&j)wood.push(k-n-2,k-n-1,k,k-n-2,k,k-1);
+        }
+      }
+    }
+  }
+
   function pine(u,v,h,near,treeSeed,site){
     seed=treeSeed;
     if(!site&&lakeHeight(u,v)<.55)return;
@@ -361,7 +399,7 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
     };
     shade.stamp(x,z,3.8*radius,.54);
     obstacles.push({x,z,radius:radius*1.35});
-    const girth=t=>radius*((1-t)**.81+.52*clamp(1-t/.071));
+    const girth=t=>radius*((1-t)**.81+.24*clamp(1-t/.071));
     const count=near?15:8;
     for(let i=0;i<count;i++){
       const t=i/count,next=(i+1)/count;
@@ -372,16 +410,7 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
       project(p,r+.065,.56-.21*t);
       canopy.cast(p.x,p.y,p.z,r+.026,2.2);
     }
-    // A fluted trunk above the soil continues into irregular root flares.
-    // These decay into the actual terrain instead of ending at a flat disc.
-    if(near)for(let i=0;i<6;i++){
-      const a=i*2.39996+lean,dx=Math.cos(a+turn)*radius,dz=Math.sin(a+turn)*radius;
-      const run=2.7+.7*Math.sin(a*7);
-      const base=vector(x+dx,y+radius*.97,z+dz);
-      const end=vector(x+dx*run,height(x+dx*run,z+dz*run)-.037,z+dz*run);
-      limb(base,end,radius*.61,.025,anchor,5);
-      shade.stamp(end.x,end.z,radius*.94,.48);
-    }
+    if(near)buttress(anchor,radius,turn,lean*9);
 
     const boughs=near?63:36;
     const skirt=.14+.095*random(), spread=.237+.073*random(), twist=random()*tau;
@@ -513,7 +542,7 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
   }
   seed=1133476111;
 
-  const finishCopse=plantCopse({mapSite,sites,lakeHeight,height,sun,shade,canopy,limb,obstacles});
+  const finishCopse=plantCopse({mapSite,sites,lakeHeight,height,sun,shade,canopy,limb,buttress,obstacles});
   const through=canopy.bake();
   const copse=finishCopse(through);
   canopy=null;

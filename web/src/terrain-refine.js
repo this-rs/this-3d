@@ -25,13 +25,21 @@ export function refineTerrain(data,{half,levels,radius,minStep,height,
     !Number.isFinite(contour.elevation+contour.tolerance+contour.band)))
     throw new RangeError('Invalid contour settings');
   const inner=contour?firstLevel-contour.firstLevel:0;
-  const capacity=base+(lastLevel-firstLevel+1)*splitsPerLevel+inner*(contour?.splitsPerLevel??0);
+  // In flight the eye can look down behind the skyline. Reuse the
+  // mountain budget for the same contour in the outer rings. Beyond
+  // the last mountain only spend *unused* splits, nearest belts first.
+  const coastEnd=contour?.lastLevel??firstLevel-1;
+  if(!Number.isSafeInteger(coastEnd)||coastEnd<firstLevel-1||coastEnd>=levels)
+    throw new RangeError('Invalid contour extent');
+  let remaining=(lastLevel-firstLevel+1)*splitsPerLevel;
+  const capacity=base+remaining+inner*(contour?.splitsPerLevel??0);
   if(capacity>2**26)throw new RangeError('Terrain too large for exact edge keys');
   const v=new Float32Array(capacity*stride);
   v.set(vertices);
   const x=new Float32Array(capacity),z=new Float32Array(capacity);
   const horizon=new Float32Array(half*8).fill(-Infinity);
   const skyline=new Float32Array(horizon.length);
+  const visited=new Uint8Array(count);
   const bin=(a,b)=>Math.floor((Math.atan2(b,a)/(2*Math.PI)+.5)*horizon.length)%horizon.length;
   const edge=(a,b)=>a<b?a*capacity+b:b*capacity+a;
   function subdivide(indices,offsets,split,added){
@@ -102,8 +110,11 @@ export function refineTerrain(data,{half,levels,radius,minStep,height,
   for(let l=0;l<levels;l++) {
     let indices=annuli.subarray(l*ringLength,(l+1)*ringLength);
     const local=l<firstLevel&&l>=firstLevel-inner;
-    const limit=local?contour.splitsPerLevel-(caps.get(l)?.size??0):splitsPerLevel;
-    if(l<firstLevel-inner || l>lastLevel || (!limit&&!joins.has(l))) {
+    const distant=l>lastLevel;
+    const coast=l>=firstLevel&&l<=coastEnd;
+    const limit=local?contour.splitsPerLevel-(caps.get(l)?.size??0):
+      distant&&coast?Math.min(remaining,contour.splitsPerLevel):splitsPerLevel;
+    if(l<firstLevel-inner || (distant&&!coast) || (!limit&&!joins.has(l))) {
       blockEnds.push(ends.map(stop=>cursor+stop));
       result.set(indices,cursor);
       cursor+=ringLength;
@@ -114,7 +125,12 @@ export function refineTerrain(data,{half,levels,radius,minStep,height,
       x[l*count+i]=i%width-half;
       z[l*count+i]=Math.floor(i/width)-half;
     }
-    if(!local)for(const i of indices) {
+    // The same knot belongs to six faces on average. Visit each once
+    // for the angular skyline, before adding any refinement vertices.
+    visited.fill(0);
+    if(!local&&!distant)for(const i of indices) {
+      if(visited[i-l*count])continue;
+      visited[i-l*count]=1;
       const k=bin(x[i],z[i]);
       horizon[k]=Math.max(horizon[k],v[stride*i+1]/(step*Math.hypot(x[i],z[i])));
     }
@@ -137,48 +153,63 @@ export function refineTerrain(data,{half,levels,radius,minStep,height,
       }
       indices=subdivide(indices,offsets,join,join.size);
     }
-    for(let pass=0;pass<passes&&next-start<limit;pass++) {
-      const seen=new Set(),candidates=[];
+    const iterations=distant?Math.min(2,passes):passes;
+    let shorelineSplits=0;
+    for(let pass=0;pass<iterations&&next-start<limit;pass++) {
+      const candidates=[];
       const minEdgeSquared=2**(-pass);
+      const pitch=step*Math.sqrt(minEdgeSquared);
+      const belt=coast?Math.min(contour.band,pitch*.012):0;
+      const threshold=coast?Math.max(contour.tolerance,pitch*.008):0;
+      const shoreQuota=coast?contour.splitsPerLevel-shorelineSplits:0;
       function measure(a,b) {
-        const key=edge(a,b);
-        if(seen.has(key))return;
-        seen.add(key);
-        if((x[a]===x[b] && (Math.abs(x[a])===half ||
-           (Math.abs(x[a])===half/2 && Math.max(Math.abs(z[a]),Math.abs(z[b]))<=half/2))) ||
-           (z[a]===z[b] && (Math.abs(z[a])===half ||
-           (Math.abs(z[a])===half/2 && Math.max(Math.abs(x[a]),Math.abs(x[b]))<=half/2))))return;
+        // Every interior edge belongs to two oppositely wound faces.
+        // Process a single orientation instead of hashing the entire
+        // mesh per pass. The unpaired ring boundaries are fixed below.
+        if(a>b)return;
         const A=a*stride,B=b*stride;
-        if(local){
+        const low=Math.min(v[A+3],v[B+3]),high=Math.max(v[A+3],v[B+3]);
+        const shoreline=shoreQuota>0&&low<=contour.elevation+belt&&high>=contour.elevation-belt;
+        if(local||shoreline){
           // Give broad faces the first splits. Recursively bisecting
           // a short side while the opposite side stays coarse can
           // create an artificial cliff in an otherwise smooth bank.
           if((x[a]-x[b])**2+(z[a]-z[b])**2<minEdgeSquared)return;
-          const low=contour.elevation-contour.band,high=contour.elevation+contour.band;
-          if(Math.min(v[A+3],v[B+3])>high||Math.max(v[A+3],v[B+3])<low)return;
-        }else if(Math.min(v[A+3],v[B+3])<minElevation)return;
+          if(local&&(low>contour.elevation+contour.band||high<contour.elevation-contour.band))return;
+        }else if(distant||low<minElevation)return;
+        if((x[a]===x[b] && (Math.abs(x[a])===half ||
+           (Math.abs(x[a])===half/2 && Math.max(Math.abs(z[a]),Math.abs(z[b]))<=half/2))) ||
+           (z[a]===z[b] && (Math.abs(z[a])===half ||
+           (Math.abs(z[a])===half/2 && Math.max(Math.abs(x[a]),Math.abs(x[b]))<=half/2))))return;
         const u=(x[a]+x[b])*.5,w=(z[a]+z[b])*.5;
-        const d=step*Math.hypot(u,w),h=height(u*step,w*step);
+        const h=height(u*step,w*step);
         if(!Number.isFinite(h))throw new RangeError('Non-finite terrain sample');
-        if(!local&&h<minElevation)return;
+        if(!local&&!shoreline&&h<minElevation)return;
         const error=Math.abs(h-(v[A+3]+v[B+3])*.5);
+        // A steep crossing can have a midpoint well above sea level.
+        // Prioritise its chord error, then nearby same-side sandbars.
+        const d=local||shoreline?0:step*Math.hypot(u,w);
         const priority=local?error/(contour.tolerance*(1+5*Math.abs(h-contour.elevation)/contour.band)):
+          shoreline?error/(threshold*(1+3*Math.max(0,low-contour.elevation,contour.elevation-high)/belt)):
           (error/d)/(tolerance+.075*Math.max(0,skyline[bin(u,w)]-h/d));
-        if(priority>1)candidates.push({key,a,b,u,w,h,priority});
+        if(priority>1)candidates.push({key:edge(a,b),a,b,u,w,h,priority,shoreline});
       }
       for(let i=0;i<indices.length;i+=3) {
         const a=indices[i],b=indices[i+1],c=indices[i+2];
         measure(a,b);measure(b,c);measure(c,a);
       }
-      const budget=Math.floor(limit*(pass+1)/passes)-(next-start);
+      const budget=Math.floor(limit*(pass+1)/iterations)-(next-start);
       if(!candidates.length)break;
-      if(candidates.length>budget) {
+      if(candidates.length>budget||(shoreQuota>0&&candidates.length>shoreQuota))
         candidates.sort((a,b)=>b.priority-a.priority);
-        candidates.length=budget;
-      }
       if(!budget)continue;
       const split=new Map();
-      for(const {key,a,b,u,w,h} of candidates) {
+      for(const {key,a,b,u,w,h,shoreline} of candidates) {
+        if(split.size===budget)break;
+        if(shoreline){
+          if(shorelineSplits>=contour.splitsPerLevel)continue;
+          shorelineSplits++;
+        }
         const id=next++,k=id*stride;
         x[id]=u;z[id]=w;
         split.set(key,id);
@@ -191,6 +222,7 @@ export function refineTerrain(data,{half,levels,radius,minStep,height,
       }
       indices=subdivide(indices,offsets,split,2*split.size);
     }
+    if(!local)remaining-=next-start;
     // Area-weighted geometric normals in the tangent chart. Reuse the
     // sampled heights instead of evaluating four more samples per vertex.
     function add(id,dx,dy,dz) {

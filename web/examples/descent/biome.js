@@ -114,10 +114,11 @@ vec4 orbitalBiome(vec3 geographic,vec3 up,vec3 n,float altitude,vec3 light,
   Habitat stand=forestHabitat(geographic,planetBasis*n,altitude,wet);
   float trees=treeCover(altitude,wet,mass.b)*(.075+.925*stand.vigor);
   float rock=max(1.-smoothstep(.51,.87,slope),bareCover(altitude,wet));
-  vec3 turf=mix(vec3(.35,.295,.154),vec3(.193,.291,.128),smoothstep(.23,.59,stand.damp));
+  vec3 turf=mix(vec3(.379,.304,.151),vec3(.16,.274,.14),smoothstep(.24,.63,stand.damp));
   vec3 heath=mix(turf,standColour(stand),trees);
-  vec3 mineral=mix(vec3(.218,.235,.25),vec3(.526,.482,.398),climate.b);
-  vec3 base=mix(heath,mineral,rock)*(.47+.72*detail.a+.36*valleys.b);
+  float weathering=clamp(.65*climate.b+.35*mass.b+.45*(.5-stand.damp),0.,1.);
+  vec3 mineral=mix(vec3(.218,.235,.25),vec3(.526,.482,.398),weathering);
+  vec3 base=mix(heath,mineral,rock)*(.47+.54*detail.a+.28*valleys.b+.26*mass.a);
   // At this footprint broad folds and valleys replace the unresolved
   // individual fissures. Keep the same aspect, snowline and ledge test.
   float shelter=.38*(mass.a-.5)+.28*(valleys.b-.5);

@@ -50,7 +50,11 @@ await inBrowser(async(page,gpu)=>{
       // The #vol route enters third person before landing.
       // On this steep bank the radial elevation exceeds tangent height
       // by 93 cm. At waist depth the dry edge still needs its receiver.
-      const look=wade?{x:1475.15,z:-3120,yaw:-1.354,pitch:-.42,thirdPerson:true,moving:true,distance:1.75}:
+      // The former 128 m chord placed the shore over deep water at
+      // x=1475.15. Keep that regression probe as well as the waist test
+      // on the refined shore, on the same transect and with the same view.
+      if(wade&&!(view.groundAt(1475.15,-3120)<-30))throw Error('Coarse shore chord returned');
+      const look=wade?{x:1492.8065,z:-3120,yaw:-1.354,pitch:-.42,thirdPerson:true,moving:true,distance:1.75}:
         swim?crossing(12.5).look:{...view.spawn,time:t*22,weatherTime:t*22,thirdPerson:true,footContact:t===1};
       const until=performance.now()+90000;
       while(view.waiting(progress,progress,look)){
@@ -63,7 +67,7 @@ await inBrowser(async(page,gpu)=>{
       links=0;
       const {calls,triangles,swimming,wet,depth}=view.draw(progress,look);
       if(swim&&!swimming)throw Error('Missing swimmer');
-      if(wade&&(!wet||swimming||depth<.90||depth>1.05))throw Error('Missing wading contact');
+      if(wade&&(!wet||swimming||depth<.90||depth>1.05))throw Error('Missing wading contact at depth '+depth);
       if(wade){
         // Just left of the waist, the old dry receiver covered the
         // water with dark soil. Sample the water, not the avatar.

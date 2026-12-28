@@ -104,4 +104,37 @@ test('fir, broadleaf and pine retain distinct branch and crown envelopes in two 
     }
     ok(openings>=5&&shade>=10&&lit>=5);
   }
+
+  // Outer sprays determine the silhouette. Project their actual quad
+  // centres into both orthographic views at each of the six stem heights.
+  // A separately seeded round envelope can have the same coverage yet
+  // grow entirely different branches as it approaches the viewer.
+  const {pattern}=branches.geometry.attributes;
+  const shapes=[
+    [position,.152,[134,167,205,104,231,153]],
+    [broadleaf,.245,[192,211,239,159,241,197]],
+    [pine,.37,[239,290,269,217,289,252]],
+  ];
+  for(let layer=0;layer<depth;layer++){
+    const family=Math.floor(layer/12),axis=(layer%2)*2;
+    const [branch,start,bases]=shapes[family],base=bases[Math.floor(layer%12/2)];
+    let tips=0,matched=0;
+    for(let i=0;i<branch.count;i++){
+      if(pattern.getZ(i)!==2||pattern.getX(i)!==0||pattern.getY(i)!==0)continue;
+      let x=0,y=0;
+      for(let j=i;j<i+4;j++){
+        x+=branch.array[3*j+axis]*.25;
+        y+=branch.getY(j)*.25;
+      }
+      if(Math.abs(x)<.098)continue;
+      const u=Math.floor(width*(.5+x/.56));
+      const v=Math.floor(base+(height-base)*(y-start)/(1-start));
+      let peak=0;
+      for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++)
+        peak=Math.max(peak,data[layer*area+(v+dy)*width+u+dx]);
+      tips++;
+      matched+=peak>64;
+    }
+    ok(tips>[25,70,65][family]&&matched/tips>.93,`layer ${layer} has ${matched}/${tips} registered sprays`);
+  }
 });

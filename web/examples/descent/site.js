@@ -1,9 +1,10 @@
 import {planetKernel} from './planet-kernel.js';
 import {selectRings,smooth} from '../../presentation/planet-rings.js';
+import {radius} from './planet-cell.js';
 
 export const duration=22; // seconds
 export const fov=54; // vertical degrees in landscape
-export const radius = 6371000;
+export {radius};
 export const cloudFloor=3150;
 export const eyeHeight = 1.7;
 export const orbitHeight = 13500000;

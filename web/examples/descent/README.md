@@ -452,6 +452,7 @@ and east. The home site is `0,0`.
 | `#nuages` | Start at 277 km at quarter speed and descend vertically through the same column of air. Stop below the clouds. Drag the timeline to replay. |
 | `#neige` | Resume a short walk at 49° S, 20.5° W. Press T to inspect the tracks and F to change the snowfall rate. |
 | `#flore` | Inspect a wildflower patch near the trail. |
+| `#racines` | Inspect a trunk at 4° N, 122° E in first person. Walk backwards to follow its crown into the distance. |
 | `#oiseaux` | Look towards the ridge as a bird crosses the clearing. |
 | `#nuages=0.301` | Pause at a fraction of the same flight. Compare `0.301` and `0.339` over the same summits, then `0.461`, `0.485` and `0.500` through the layer. |
 | `#approche` | Replay the descent from above the inlet. Scrub back and forth to check the low islands. |
@@ -844,9 +845,21 @@ the vigour of the trees and the mix of plants beneath them. This is a
 procedural habitat model. It does not simulate forest succession.
 Full-cell candidate jitter and a deterministic neighbour test avoid
 regular empty strips between rows. The three tree families share a
-36-layer crown atlas across distance and reflections. Leaf and branch
-geometry changes in the existing near draw. Individual silhouettes
-can still recur.
+36-layer crown atlas across distance and reflections. Both views of each
+habit project the branch skeleton used by the near draw, with the same
+height for the lowest fork. Overhead views tilt the projected crown away
+from the eye to preserve its footprint. The two planes still approximate
+depth and individual silhouettes can recur.
+
+During planting, each trunk receives the terrain gradient at its foot.
+The collar follows that tangent while the upper stem stays upright.
+Lateral roots taper below the soil. The detailed grove samples heights
+along each curved run and reuses the wood draw and the ground shadow map.
+At `#vol=4,122,0.79`, scrub towards 0.87 to check the change of detail.
+At `#vol=39,-84,0.31`, look for breaks in the cloud deck, then descend
+to 0.54 to check headlands. Coastal crossings use the available mountain
+subdivision budget beyond the local terrain. The shore can still have
+facets at low magnification.
 
 Near the camera, bent blades and seed heads overlap with
 alpha-to-coverage clumps. Wider clumps share the second grass draw and

@@ -28,7 +28,7 @@ function roots(data,origin){
 function plants(h,origin,sun){
   const forest=bakeForest(h,sun,origin);
   const floor=treadSurface(h,origin.seed);
-  const grove=bakeGrove(h,sun,{image:{data:forest.shade,width:1024}},origin.seed,floor.height,origin);
+  const grove=bakeGrove(h,sun,{image:{data:forest.shade,width:1024},roots:forest.packed},origin.seed,floor.height,origin);
   const result={forest,grove};
   if(origin.home)result.hiker=bakeHiker({...trailPose,sun,height:h});
   return result;

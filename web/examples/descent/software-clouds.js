@@ -84,7 +84,8 @@ export function createCloudField(){
     const anchor=grazing?start+2500:sign*root-b;
     const ax=ox+dx*anchor,ay=oy+dy*anchor,az=oz+dz*anchor;
     const inv=1/Math.sqrt(ax*ax+ay*ay+az*az);
-    const sunlight=smooth(((ax*sx+ay*sy+az*sz)*inv+.16)/.38);
+    const incidenceSun=(ax*sx+ay*sy+az*sz)*inv;
+    const sunlight=smooth((incidenceSun+.16)/.38),slant=1/Math.max(.24,incidenceSun);
     const X=m[0]*ax+m[3]*ay+m[6]*az,Y=m[1]*ax+m[4]*ay+m[7]*az,Z=m[2]*ax+m[5]*ay+m[8]*az;
     const vx=m[0]*dx+m[3]*dy+m[6]*dz,vy=m[1]*dx+m[4]*dy+m[7]*dz,vz=m[2]*dx+m[5]*dy+m[8]*dz;
     const px=X*inv*R,py=Y*inv*R,pz=Z*inv*R;
@@ -116,7 +117,9 @@ export function createCloudField(){
       for(let k=0;k<4;k++)front[k]+=(filtered[k]-front[k])*blend;
     }
     const convergence=1-smooth((Math.abs(wind[0]+.36*pressure[1]+.34*front[2])-.01)/.16);
-    const humidity=.420+.38*pressure[0]+.39*wind[2]+.49*front[1]+.155*convergence;
+    const uplift=smooth((wind[2]+.29)/.49);
+    const humidity=.420+.38*pressure[0]+.39*wind[2]+.49*front[1]+.155*convergence+
+      uplift*(.21*front[1]+.09*pressure[0]-.028+.06*(convergence-.5));
     const warpX=43500*front[0]+22900*wind[1],warpY=43500*front[3]+22900*wind[2],warpZ=43500*front[2]+22900*wind[3];
     const cellScale=1-smooth(width/38000),vapourScale=1-smooth(width/8400);
     const broad=1-smooth(width/1900),fine=1-smooth(width/380);
@@ -178,7 +181,9 @@ export function createCloudField(){
       let mass=.04025,detail=.04025,edge=.04025,light=.04025;
       if(broad>0){
         const lift=1370*f+warp,windHeight=(height-6200)/3200;
-        const u=x+.94*lift+shear.x*windHeight,v=y-.33*lift+shear.y*windHeight,w=z+.27*lift+shear.z*windHeight;
+        const u=x+.94*lift+shear.x*windHeight+uplift*(12800*cell[2]+2400*vapour[3]);
+        const v=y-.33*lift+shear.y*windHeight+uplift*(12800*cell[0]+2400*vapour[1]);
+        const w=z+.27*lift+shear.z*windHeight+uplift*(12800*cell[1]+2400*vapour[0]);
         const l=(.36*u-.8*v+.48*w)/18670,j=(.48*u+.6*v+.64*w)/13710,k=(-.8*u+.6*w)/16190;
         mass+=broad*(noise(cloud,l,j,k)-.04025);
         if(fine>0){
@@ -197,8 +202,8 @@ export function createCloudField(){
       if(density<.001)continue;
       const attenuation=Math.exp(-.00121*density*ds);
       const weight=transmission*(1-attenuation);
-      const beam=1/(1+.0029*Math.max(0,moisture-.47+.67*light)*Math.max(0,.94-f)*thickness);
-      const glow=clamp(.16+.37*f+.35*detail+.41*beam+.95*(mass-light)+.30*edge-.19*density+.24*back);
+      const beam=1/(1+.0022*slant*Math.max(0,moisture-.421+.72*light)*(1-f)**2*thickness);
+      const glow=clamp(.16+.37*f+.26*detail+.48*beam+1.12*(mass-light)+.2*edge-.19*density+.24*back);
       r+=weight*(99+156*glow);
       g+=weight*(119+135*glow);
       blue+=weight*(148+104*glow);

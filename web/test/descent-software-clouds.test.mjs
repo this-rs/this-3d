@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import {ok,deepEqual} from 'node:assert/strict';
 import {radius as R} from '../examples/descent/site.js';
+import {worldFrame} from '../examples/descent/world.js';
 import {createCloudField} from '../examples/descent/software-clouds.js';
 
 const {trace,setTime}=createCloudField(),out=new Float64Array(4);
@@ -54,6 +55,38 @@ test('CPU weather travels with the pressure system and is independent of camera 
   opacity(540000,13500000,21000,0,-1,0,Infinity,1/480);
   deepEqual(columns(120),later);
   deepEqual(columns(0),base);
+});
+
+test('convective cells do not tile the sky across a 128 km regional front',()=>{
+  setTime(0);
+  const [ex,ey,ez,x,y,z,sx,sy,sz]=worldFrame(39,-84).basis;
+  const n=256,s=4,altitude=145000,eye=R+altitude;
+  const pixels=new Float64Array(n*n),detail=new Float64Array(n*n);
+  let clear=0;
+  for(let j=0;j<n;j++)for(let i=0;i<n;i++){
+    const u=(i-n/2)*500,v=(j-n/2)*500;
+    trace(eye*x+ex*u+sx*v,eye*y+ey*u+sy*v,eye*z+ez*u+sz*v,-x,-y,-z,altitude,1/360,out);
+    pixels[i+j*n]=1-out[3];
+    if(1-out[3]<.08)clear++;
+  }
+  ok(clear>.15*n*n&&clear<.8*n*n,'Expected openings between cloud banks');
+  // Remove the broad fronts. Their continuity is desirable, whereas
+  // identical small cells previously recurred at (-24.5 km, +14 km).
+  for(let j=s;j<n-s;j++)for(let i=s;i<n-s;i++){
+    const k=j*n+i;
+    detail[k]=pixels[k]-.25*(pixels[k-s]+pixels[k+s]+pixels[k-s*n]+pixels[k+s*n]);
+  }
+  let peak=0;
+  for(let dz=0;dz<72;dz++)for(let dx=-56;dx<56;dx++){
+    if(dx*dx+dz*dz<20*20)continue; // At least 10 km away.
+    let a=0,b=0,c=0;
+    for(let j=s;j<n-s-dz;j+=2)for(let i=s+Math.max(0,-dx);i<n-s-Math.max(0,dx);i+=2){
+      const u=detail[i+j*n],v=detail[i+dx+(j+dz)*n];
+      a+=u*u;b+=v*v;c+=u*v;
+    }
+    peak=Math.max(peak,Math.abs(c)/Math.sqrt(a*b));
+  }
+  ok(peak<.1,'Repeated optical volume, peak correlation '+peak);
 });
 
 test('CPU descent has no concentric sampling bands at nadir or near the horizon',()=>{

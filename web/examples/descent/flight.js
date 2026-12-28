@@ -486,7 +486,8 @@ async function assemble(canvas,origin,shared,prepared,first=false){
   // the same arrangement at each new landing.
   const region=forest.habitat?.seed??0,field=textures?restoreWind(textures.wind):lakeWind(region);
   await yieldFrame();
-  const grove=createGrove(rootHeight,sun,seconds,forest.shadow,scans,seed,groundAt,origin,prepared?.grove,library);
+  const grove=createGrove(rootHeight,sun,seconds,{image:forest.shadow.image,roots:forest.roots},
+    scans,seed,groundAt,origin,prepared?.grove,library);
   await yieldFrame();
   const grains=textures?tile(textures.grains,1024):substrate(region);
   const trail=textures?tile(textures.path,1024):trailMask(origin.home,region);

@@ -22,3 +22,7 @@ export type Explorer={
 };
 /** Mount the interactive Nadir player in a container sized by the host. */
 export function createExplorer(container:HTMLElement,options?:ExplorerOptions):Explorer;
+/** Camera-independent address on Nadir. Levels 0–25 halve the chart pitch at each step. */
+export function planetCell(point:{lat:number,lon:number},level:number):{
+  chart:'front'|'back';level:number;column:number;row:number;key:string;
+};

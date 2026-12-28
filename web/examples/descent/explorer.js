@@ -1,6 +1,8 @@
+import {checkCoordinates} from './planet-cell.js';
+export {planetCell} from './planet-cell.js';
+
 function destination({lat=0,lon=0,view='orbit'}){
-  if(!Number.isFinite(lat)||Math.abs(lat)>90||!Number.isFinite(lon)||Math.abs(lon)>180)
-    throw new RangeError('Expected latitude within ±90° and longitude within ±180°');
+  checkCoordinates(lat,lon);
   if(view!=='orbit'&&view!=='ground')throw new RangeError('Expected orbit or ground');
   // Match the player's route precision, including near-zero coordinates
   // that Number.toString() would otherwise express in exponential notation.

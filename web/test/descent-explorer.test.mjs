@@ -1,6 +1,31 @@
 import {test} from 'node:test';
 import {deepEqual,equal,ok,throws} from 'node:assert/strict';
-import {createExplorer} from '@this-rs/3d/explorer';
+import {createExplorer,planetCell} from '@this-rs/3d/explorer';
+import {worldFrame} from '../examples/descent/world.js';
+import {createPlacement} from '../examples/descent/placement.js';
+
+test('geographic addresses have a unique owner and nest on the actual planting charts',()=>{
+  for(const lat of [-90,-72,0,45,90]){
+    deepEqual(planetCell({lat,lon:180},25),planetCell({lat,lon:-180},25));
+    if(Math.abs(lat)===90)deepEqual(planetCell({lat,lon:13},25),planetCell({lat,lon:175},25));
+    for(const lon of [-166,-90,0,90,122]){
+      const position={lat,lon},fine=planetCell(position,25);
+      if(Math.abs(lon)===90)equal(fine.chart,'front');
+      const chart=createPlacement(worldFrame(lat,lon));
+      const {x,z}=chart.project(fine.column-2**24+.5,fine.row-2**24+.5,fine.chart==='front'?1:-1);
+      ok(Math.hypot(x,z)<.71);
+      for(const level of [0,6,12,18,24]){
+        const cell=planetCell(position,level);
+        equal(cell.column,fine.column>>(25-level));
+        equal(cell.row,fine.row>>(25-level));
+        equal(cell.chart,fine.chart);
+      }
+    }
+  }
+  equal(planetCell({lat:0,lon:0},15).key,'nadir/1/front/15/16384/16384');
+  for(const level of [NaN,26,-1,1.5])throws(()=>planetCell({lat:0,lon:0},level),RangeError);
+  throws(()=>planetCell({lat:0,lon:190},10),RangeError);
+});
 
 function fixture(){
   const children=new Set(),loads=[],moves=[];

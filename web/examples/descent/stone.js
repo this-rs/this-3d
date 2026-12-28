@@ -264,7 +264,10 @@ vec3 stone(vec3 n,vec2 p,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   grain+=exposure*(cleft-vec2(.52,.61))*vec2(.61,.53);
   float cliff=1.-smoothstep(.51,.87,n.y+.29*(grain.x-.5)+.19*(mass.b-.5));
   float broken=sat(1.75*(.59-grain.y)-.42*ravine);
-  bump.xz+=.36*(scrub.rg-.5);
+  // RG holds the lake's directional wave slopes. They give a hillside
+  // the same comb as the water and change when the landing moves. Use
+  // the filtered, static terrain pair on two independent scales.
+  bump.xz+=mat2(.19,.13,-.13,.19)*(scrub.ba-.5)+.095*(cover.ab-.5);
   bump+=fracture*(.53+.67*cliff)*exposure;
   vec3 face=n;
   n=normalize(n+(bump-n*dot(n,bump))*(.97+.85*cliff+highland*.83));
@@ -275,8 +278,11 @@ vec3 stone(vec3 n,vec2 p,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   float wet=.46*cover.b+.31*mass.a+.23*scrub.b-.36*ravine;
   Habitat stand=forestHabitat(geographic,planetBasis*face,h,wet);
   float woodland=treeCover(h,wet,mass.b)*(.075+.925*stand.vigor);
-  vec3 heath=mix(vec3(.098,.141,.073),vec3(.383,.397,.203),sat(.61*cover.a+.68*scrub.b-.14));
-  heath*=mix(vec3(1.33,1.,.84),vec3(.8,.96,.91),smoothstep(.21,.6,stand.damp));
+  // Retained runoff darkens sheltered stands. On drained ground dried
+  // grass and iron-rich fines take over, without moving the treeline.
+  float moisture=sat(stand.damp+.18*light.a-.12*ravine);
+  vec3 heath=mix(vec3(.098,.141,.073),vec3(.383,.397,.203),sat(.56*cover.a+.54*scrub.b+.19*mass.b-.14));
+  heath*=mix(vec3(1.38,1.05,.82),vec3(.70,.94,.94),smoothstep(.24,.63,moisture));
   vec3 canopyPigment=standColour(stand)*(.52+.92*sat(1.66*scrub.a-.31));
   vec3 base=mix(heath,canopyPigment,woodland)*(.45+.63*scrub.b+.55*grain.x);
   float mineral=sat(.49+1.46*(grain.x-.5)+.38*(mass.b-.5)+highland*(.46*(mass.a-.5)-.38*broken));
@@ -285,12 +291,13 @@ vec3 stone(vec3 n,vec2 p,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   // weathering under the overhangs retains a colder, darker tone.
   rock+=vec3(.075,.014,-.036)*highland*(mass.a-grain.y+.26);
   float talus=smoothstep(.54,.77,grain.x+.5*(cover.a-.5)-.28*ravine)*smoothstep(4.,59.,h);
-  float bank=1.-smoothstep(.38,3.8,h+2.6*(grain.x-.5));
+  float deposits=smoothstep(.72,.99,face.y)*sat(.55+basin.y+.8*(cover.b-.5));
+  float bank=1.-smoothstep(.38,1.5+4.1*deposits,h+2.6*(grain.x-.5));
   float bare=max(cliff,bareCover(h,wet));
   // Fine, water-darkened sediment accumulates beneath the loose scree.
   // A continuous mineral band here would read as a bright single line
   // when the entire beach fits into one pixel of the reflected view.
-  vec3 sediment=vec3(.208,.19,.156)*(.71+.55*grain.x);
+  vec3 sediment=mix(vec3(.141,.15,.147),vec3(.257,.219,.155),deposits)*(.71+.55*grain.x);
   float stoneShare=max(bare,.82*talus*(1.-.84*woodland));
   base=mix(base,rock,stoneShare);
   // Loose boulders and wet gravel collect beneath the lower spurs.

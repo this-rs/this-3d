@@ -46,13 +46,13 @@ export function terrainLight(relief,sun,chart=lightGrid){
 const firstLevel=10,lastLevel=14,passes=4;
 // Spend a fixed budget on the still-water contour once per site. The
 // triangles, roots, bathymetry and mirror must agree as the walker moves.
-const shore={firstLevel:6,elevation:0,band:4,tolerance:.025,splitsPerLevel:1400};
+const shore={firstLevel:6,lastLevel:17,elevation:0,band:4,tolerance:.025,splitsPerLevel:1400};
 export function refineRelief(data,height=elevation,contour) {
   // Unsplit edges can survive several passes. Express trial heights
   // on the finest possible dyadic lattice, one key per grid position.
   const first=contour?.firstLevel??firstLevel;
   const unit=grid.minStep*2**(first-passes);
-  const width=2*grid.half*2**(lastLevel-first+passes)+1;
+  const width=2*grid.half*2**(Math.max(lastLevel,contour?.lastLevel??lastLevel)-first+passes)+1;
   const cache=new Map();
   function sample(x,z){
     const key=(x*width+z)/unit;

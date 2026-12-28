@@ -22,6 +22,37 @@ fields keep their last requested values. Commands issued before the frame
 loads are combined into one destination. Call `world.destroy()` to remove
 that frame and its player.
 
+## Address a region without opening a renderer
+
+```js
+import {planetCell} from '@this-rs/3d/explorer';
+
+const anchor = {lat: 4, lon: 122};
+const region = planetCell(anchor, 10);
+const block = planetCell(anchor, 18);
+```
+
+The two stereographic charts match the forest planting coordinates. Level 0
+contains one square per chart. Level 25 has a pitch of one projected metre.
+Ground distances vary with latitude and longitude. Each child belongs to
+the parent at half its column and row, rounded down, on the same chart.
+At the common rim the front chart owns the point. Both ways of writing
+the antimeridian and all longitudes at a pole give one key.
+
+Use the anchor of a feature and a fixed ownership level for saved changes.
+The camera can choose a coarser tile for visibility without renaming that
+feature. A key such as `nadir/1/front/15/16384/16384` identifies an area.
+Several objects can share the area, so include a world seed, layer, generator
+version and stable local object ID when persisting a change.
+
+For future settlements and habitats, this-3d can sample slope, runoff and
+climate for a region before subdividing it into parcels. A road crossing
+two regions needs one owner and a shared boundary endpoint. Project that
+endpoint into each local frame, including across the chart rim. This-game
+can stream the visible cells, instantiate nearby colliders and reapply
+player edits. The current API only provides addressing. City generation
+and ecosystem history remain future work.
+
 ## Local application build
 
 Applications that require same-origin workers can build Nadir into their own

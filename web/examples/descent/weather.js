@@ -76,7 +76,7 @@ const mat3 flow=mat3(.36,.48,-.80,-.80,.60,0.,.48,.64,.60);
 // A filtered displacement moves every smaller parcel underneath it.
 // Only enter a coarser mip once its displaced children have faded out.
 // In particular the 38 km transition starts above the last cell.
-vec4 synoptic(vec3 p,float width){
+vec4 synoptic(vec3 p,float width,out float uplift){
   vec4 pressure=textureLod(weather,p/19710000.+vec3(.376,.591,.312),0.)-.5;
   vec3 q=flow*p+934000.*pressure.gba;
   vec4 air=textureLod(weather,q/vec3(9631000.,4130000.,5710000.)+.231,0.)-.5;
@@ -84,7 +84,12 @@ vec4 synoptic(vec3 p,float width){
   float lod=max(0.,log2(width/38000.));
   vec4 front=textureLod(weather,bend/vec3(2063000.,964000.,1731000.),lod)-.5;
   float convergence=1.-smoothstep(.01,.17,abs(air.r+.36*pressure.g+.34*front.b));
-  float vapour=.420+.38*pressure.r+.39*air.b+.49*front.g+.155*convergence;
+  // Moist air supports coherent fronts. Behind them subsiding air
+  // opens gaps wider than a single convective cell. The wind field
+  // is planetary, so no change of lens can move a front.
+  uplift=smoothstep(-.29,.2,air.b);
+  float vapour=.420+.38*pressure.r+.39*air.b+.49*front.g+.155*convergence
+              +uplift*(.21*front.g+.09*pressure.r-.028+.06*(convergence-.5));
   return vec4(43500.*front.rab+22900.*air.gba,vapour);
 }
 vec3 cloudProfile(float moisture,vec4 cell,vec4 vapour){
@@ -99,7 +104,10 @@ float cellWeight(float width){
 float vapourWeight(float width){
   return exp2(-width*width/24e6)*(1.-smoothstep(10500.,15500.,width));
 }
-vec4 cloudBank(vec3 p,vec4 system,float width,float height){
+vec4 cloudBank(vec3 p,float width,float height,out vec3 bend){
+  float uplift;
+  vec4 system=synoptic(p,width,uplift);
+  bend=vec3(0.);
   // Integrate unresolved humidity into its parent system. At orbital
   // scale a single pixel covers many convective cells.
   if(width>=38000.)return vec4(cloudProfile(system.w,vec4(0.),vec4(0.)),0.);
@@ -126,6 +134,10 @@ vec4 cloudBank(vec3 p,vec4 system,float width,float height){
     // the optical profile below changes with the angular footprint.
     vec3 raw=cloudProfile(system.w,cell,vapour);
     lift=1370.*(height-raw.y)/raw.z+2050.*(cell.b+.42*vapour.r);
+    // Break the lattice of the optical volume through two independent
+    // displacements. Both inputs are unfiltered here. Their mips only
+    // change once the entire optical octave is unresolved.
+    bend=uplift*(12800.*cell.brg+2400.*vapour.agr);
     vapour*=weight;
   }
   return vec4(cloudProfile(system.w,filtered,vapour),lift);
@@ -199,6 +211,9 @@ vec4 cloudMarch(vec3 ray,vec3 start,float entry,float span,float limit,bool down
   float extinction=.000019/(1.+clamp(cameraPosition.y,0.,25000.)*.00013);
   float baseAir=min(entry,31000./max(.11,incidence));
   float sunlight=smoothstep(-.16,.22,dot(sun,normalize(start+vec3(0.,cloudR,0.))));
+  // Low sunlight crosses more condensate above the sample. Cap the
+  // slant column at grazing incidence where a vertical slab breaks down.
+  float slant=1./max(.24,dot(sun,normalize(start+vec3(0.,cloudR,0.))));
   vec4 result=vec4(0.,0.,0.,1.);
   float previous=0.,carry=0.;
 
@@ -237,7 +252,8 @@ vec4 cloudMarch(vec3 ray,vec3 start,float entry,float span,float limit,bool down
     // most 930 m. Beyond the last cell the profile is bounded exactly.
     if(footprint>=15500. && height<3850.)continue;
     if(footprint>=38000. && (height<4780. || height>=10540.))continue;
-    vec4 bank=cloudBank(p,synoptic(p,footprint),footprint,height);
+    vec3 bend;
+    vec4 bank=cloudBank(p,footprint,height,bend);
     float h=(height-bank.y)/bank.z;
     if(h<=0. || h>=1.)continue;
     float profile=smoothstep(0.,.24,h)*(1.-smoothstep(.33,1.,h));
@@ -250,7 +266,7 @@ vec4 cloudMarch(vec3 ray,vec3 start,float entry,float span,float limit,bool down
     vec3 uvw=vec3(0.);
     float mass=cloudMean,detail=cloudMean,edge=cloudMean;
     if(largeLod<lastCloudLod){
-      vec3 lifted=position+vec3(.94,-.33,.27)*bank.a
+      vec3 lifted=position+bend+vec3(.94,-.33,.27)*bank.a
                        +shear*((height-6200.)/3200.);
       uvw=flow*lifted/vec3(18670.,13710.,16190.);
       mass=cloudOpticalNoise(uvw,largeLod);
@@ -275,10 +291,13 @@ vec4 cloudMarch(vec3 ray,vec3 start,float entry,float span,float limit,bool down
     float density=smoothstep(-.066-sigma,.146+sigma,bulk+.302*detail+.131*edge)*profile;
     if(density<minDensity)continue;
     float light=largeLod<lastCloudLod?cloudOpticalNoise(uvw+toSun,largeLod):cloudMean;
-    float column=max(0.,bank.r-.47+.67*light)*max(0.,.94-h)*bank.z;
-    float beam=exp(-.0029*column);
-    float glow=sat(.052+.35*h+.34*detail+.21*edge+.37*beam+1.02*(mass-light)-.22*density);
-    vec3 cloud=mix(vec3(.097,.142,.228),vec3(1.41,1.35,1.27),glow);
+    // A tapering cap above the sample casts a diffuse shadow. The
+    // sunward tap also reveals lit ridges and occluded cavities close up.
+    float cap=1.-h;
+    float column=max(0.,bank.r-.421+.72*light)*cap*cap*bank.z;
+    float beam=exp(-.0022*slant*column);
+    float glow=sat(.065+.35*h+.24*detail+.15*edge+.48*beam+1.26*(mass-light)-.19*density);
+    vec3 cloud=mix(vec3(.066,.102,.164),vec3(1.37,1.32,1.25),glow);
     cloud+=vec3(.79,.58,.33)*back*(1.-density);
     float distanceEye=max(0.,baseAir+along);
     cloud=mix(haze,cloud,exp(-distanceEye*extinction));
