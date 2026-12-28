@@ -29924,6 +29924,27 @@
    "fails": [
     "a_photograph_shows_what_there_is_whatever_the_light"
    ]
+  },
+  {
+   "id": "weights-drawn-by-chance",
+   "issue": 432,
+   "why": "The weight that tells a stone from the others is drawn by chance: of some thousands two have the same.",
+   "file": "crates/places/src/mason.rs",
+   "find": "self.told = self.told.wrapping_add(0x9E37_79B1);",
+   "replace": "self.told = hash(self.told as i32, 1, 0x57);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-places",
+    "--lib"
+   ],
+   "fails": [
+    "no_two_stones_are_told_by_the_same_weight"
+   ]
   }
  ]
 }

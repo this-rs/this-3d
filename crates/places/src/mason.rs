@@ -6,7 +6,7 @@
 //! joints of the next one fall elsewhere, so the stones of a sheet are all decided before the first is laid: the edge between
 //! two courses is cut wherever one or the other has a joint, and both go through the same points, even where the sheet turns.
 
-use crate::noise::{Dice, smoothstep, value3};
+use crate::noise::{Dice, hash, smoothstep, unit, value3};
 use crate::shapes::Mesh;
 use glam::Vec3;
 use std::collections::HashMap;
@@ -148,8 +148,8 @@ pub struct Mason<'a> {
     pub cut: f32,
     /// The stones of the sheet in hand, that `lay` lays.
     due: Vec<Due>,
-    /// What the last stone was told by.
-    last: f32,
+    /// How far around the circle the last stone was, that all of them are told by.
+    told: u32,
 }
 impl<'a> Mason<'a> {
     pub fn new(seed: u64, patina: &'a Patina<'a>) -> Self {
@@ -162,7 +162,7 @@ impl<'a> Mason<'a> {
             up_high: false,
             cut: f32::INFINITY,
             due: Vec::new(),
-            last: 0.0,
+            told: hash(seed as i32, (seed >> 32) as i32, 0x57),
         }
     }
     /// The tone of a stone: none has quite that of its neighbour.
@@ -170,13 +170,10 @@ impl<'a> Mason<'a> {
         let a = &mut self.a;
         let light = (1.0 + 0.17 * a.sign()) * if a.draw() < 0.09 { 0.76 } else { 1.0 };
         let warm = a.sign();
-        // The weight of a vertex, negative, says which piece of the matter this stone shows: see `Mesh`. (By it one stone is told from the next: never twice
-        // the same in a row.)
-        let mut weight = -(0.03 + 0.44 * a.draw());
-        if weight == self.last {
-            weight = weight.next_down();
-        }
-        self.last = weight;
+        // The weight of a vertex, negative, says which piece of the matter this stone shows, and which stone it is: see `Mesh`. (Steps of the golden
+        // section around a circle never come near a place again: of three million stones no two have the same.)
+        self.told = self.told.wrapping_add(0x9E37_79B1);
+        let weight = -(0.03 + 0.44 * unit(self.told));
         (
             tone * light * Vec3::new(1.0 + 0.045 * warm, 1.0, 1.0 - 0.07 * warm),
             weight,
@@ -762,6 +759,24 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Stones are told from one another by their weight: a mason never gives the same twice, wherever each of them is laid.
+    #[test]
+    fn no_two_stones_are_told_by_the_same_weight() {
+        let p = Patina {
+            seed: 3,
+            torches: Vec::new(),
+            floor: &|_| 0.0,
+        };
+        let mut m = Mason::new(143, &p);
+        let mut l: Vec<u32> = (0..300_000)
+            .map(|_| m.tone(Vec3::ONE).1.to_bits())
+            .collect();
+        assert!((l.iter()).all(|w| (-0.471..-0.029).contains(&f32::from_bits(*w))));
+        l.sort_unstable();
+        l.dedup();
+        assert_eq!(l.len(), 300_000);
     }
 
     /// A wall is covered from one edge to the other, turned to whoever looks at it, and no stone leaves its place.
