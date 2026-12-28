@@ -274,6 +274,11 @@ vec3 stone(vec3 n,vec2 p,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   vec4 cover=textureGrad(field,(p+1.35*drainage+grove)/211.,px/211.,py/211.);
   vec2 brush=p-.57*drainage+.17*grove.yx+mat2(8.,4.,-4.,9.)*(cover.ba-.5);
   vec4 scrub=textureGrad(field,brush/43.,px/43.,py/43.);
+  // Keep the understory anchored even on a flat floodplain. The
+  // second projection follows different cuts through the drainage.
+  vec2 other=textureGrad(field,crossGrain*(p+.36*drainage)/43.+mass.ab,
+                         crossGrain*px/43.,crossGrain*py/43.).ba;
+  scrub.ba=clamp(.5+.76*(scrub.ba-.5)+.65*(other-.5),0.,1.);
   // Two oblique cuts through the tilted strata. The second projection
   // breaks up long streaks along the first one's projection axis. Keep
   // the scale in world metres and let the mip chain filter the scree.

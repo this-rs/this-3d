@@ -1,10 +1,47 @@
 import {test} from 'node:test';
 import {equal,ok} from 'node:assert/strict';
-import {stepZoom} from '../examples/descent/zoom.js';
+import {invertedWheel,wheelTravel,stepPan,stepZoom} from '../examples/descent/zoom.js';
 import {flightClearance} from '../examples/descent/site.js';
 
 const tolerance=.5/2200;
 const ready={waiting(){return false;}};
+
+test('Mac wheel default covers Chromium and Safari, with an explicit override on any desktop',()=>{
+  const safari={platform:'MacIntel'},chrome={userAgentData:{platform:'macOS'}};
+  for(const mac of [chrome,safari,{userAgent:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)'}]){
+    equal(invertedWheel(mac),true);
+    equal(invertedWheel(mac,'false'),false);
+  }
+  for(const platform of ['Win32','Linux x86_64','iPhone']){
+    equal(invertedWheel({platform}),false);
+    equal(invertedWheel({platform},'true'),true);
+  }
+  for(const inverted of [false,true]){
+    const expected=inverted?-.05:.05;
+    equal(wheelTravel({deltaMode:0,deltaY:275},550,inverted),expected);
+    equal(wheelTravel({deltaMode:1,deltaY:275/16},550,inverted),expected);
+    equal(wheelTravel({deltaMode:2,deltaY:-.5},550,inverted),-expected);
+  }
+});
+
+test('the pan eases on presented frames and lands exactly without drifting across a zoom or stall',()=>{
+  const target=Object.freeze({x:360,z:480});
+  for(const hz of [60,90,120,144]){
+    let eye=stepPan(undefined,target,1000,1000,800);
+    equal(Math.hypot(eye.x,eye.z),150);
+    let frame=0;
+    while(eye!==target){
+      const next=stepPan(eye,target,1000/hz,500,800);
+      ok(next.x>eye.x&&next.x<=target.x&&next.z>eye.z&&next.z<=target.z);
+      ok(Math.hypot(next.x-eye.x,next.z-eye.z)<=75.01);
+      eye=next;
+      ok(++frame<hz*.35);
+    }
+    equal(stepPan(eye,target,1000/hz,900,450),target);
+    const reversed=stepPan(eye,{x:-20,z:0},1000/hz,500,800);
+    ok(reversed.x<eye.x&&reversed.z<eye.z);
+  }
+});
 
 test('a zoom only consumes the portion ready to draw, even across a long GPU stall',()=>{
   const zoom={time:0,target:.88};

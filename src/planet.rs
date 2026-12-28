@@ -225,13 +225,22 @@ fn drainage(x: f64, z: f64, base: f64, detail: Detail) -> f64 {
     if base > -80.0 && base < 450.0 {
         let bend = 0.018 * noise((x - 0.6 * z) / 901.0, (z + 0.6 * x) / 635.0)
             + 0.004 * noise(x / 127.0, z / 106.0);
-        let channel = (main + bend)
-            .abs()
-            .min((side - 2.0 * bend).abs() + 0.095 * stem)
-            .min((minor + 3.0 * bend).abs() + 0.23 * branch + 0.17 * stem);
+        // Deflect the thalweg across the grid. Tributaries lose
+        // incision away from their parent, instead of carving each
+        // closed noise contour all the way down to sea level.
+        let fault = noise(1.63 * a - 2.37 * b, 1.82 * b + 2.21 * a);
+        let upland = smooth((base - 92.0) / 144.0);
+        let trunk = (main + 0.14 * fault + bend + upland * (0.13 * side - 0.09 * minor)).abs();
+        let feeder = (side - 0.21 * minor - 2.0 * bend + 0.29 * upland * fault).abs();
+        let channel = trunk
+            .min(feeder + 0.30 * trunk)
+            .min((minor + 0.28 * fault + 3.0 * bend).abs() + 0.41 * feeder + 0.34 * trunk);
         let basin = smooth((climate + 0.42 * side - 0.08) / 0.53);
         let flood = smooth((base + 80.0) / 80.0) * (1.0 - smooth((base - 170.0) / 280.0));
-        valley = flood * (1.0 - smooth((channel - 0.012 - 0.056 * basin) / 0.19));
+        let connection = 1.0 - smooth((trunk - 0.04) / 0.41);
+        valley = flood
+            * (1.0 - smooth((channel - 0.012 - 0.056 * basin) / 0.19))
+            * (1.0 - upland * (0.86 - 0.43 * connection));
         height -= valley * (base + 3.0 + 18.0 * basin).max(0.0);
     }
     let u = (x + 0.48 * z) / 2950.0 + 0.12 * side;

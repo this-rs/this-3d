@@ -1,15 +1,66 @@
-import {Matrix3,Vector3,Data3DTexture,RepeatWrapping,LinearMipmapLinearFilter,LinearFilter} from 'three';
-import {noise,cloudVolume} from '../../presentation/sea-noise.js';
+import {Matrix3,Vector3,Data3DTexture,RepeatWrapping,LinearMipmapLinearFilter,LinearFilter,RedFormat} from 'three';
+import {noise} from '../../presentation/sea-noise.js';
 
 import {cloudFloor,radius} from './site.js';
 export {cloudFloor};
 export const cloudCeiling=10800;
 
-// Only the descent needs to filter cloud detail from orbit.
+// Bake radial eddies on a torus. With Cartesian interpolation the four
+// old octave grids shared the same extrema every 16 voxels: every cut
+// through the bank revealed the same rows. There is no preferred axis
+// or cell centre here. The kernel and its first two derivatives vanish
+// at the boundary, including across all six repeating faces.
+function opticalField(size){
+  const values=new Float32Array(size**3);
+  // A halo of wrapped indices avoids a remainder per kernel sample.
+  const wrap=new Uint16Array(3*size);
+  for(let i=0;i<wrap.length;i++)wrap[i]=i%size;
+  let seed=3291,amplitude=1;
+  function random(){
+    seed^=seed<<13;seed^=seed>>>17;seed^=seed<<5;
+    return (seed>>>0)/4294967296;
+  }
+  for(const band of [5,11,21,37]){
+    const r=size/band,inv=1/(r*r);
+    for(let i=0;i<band**3;i++){
+      const x=random()*size,y=random()*size,z=random()*size;
+      const weight=random()<.5?-amplitude:amplitude;
+      for(let k=Math.ceil(z-r);k<=z+r;k++){
+        const slab=1-(k-z)*(k-z)*inv,row=wrap[k+size]*size;
+        for(let j=Math.ceil(y-r);j<=y+r;j++){
+          const chord=slab-(j-y)*(j-y)*inv;
+          if(chord<=0)continue;
+          const start=(row+wrap[j+size])*size;
+          const span=r*Math.sqrt(chord);
+          for(let u=Math.ceil(x-span);u<=x+span;u++){
+            const t=chord-(u-x)*(u-x)*inv;
+            values[start+wrap[u+size]]+=weight*t*t*t;
+          }
+        }
+      }
+    }
+    amplitude*=.53;
+  }
+  // Match the optical distribution used to integrate unresolved detail.
+  let sum=0,squares=0;
+  for(let i=0;i<values.length;i++){sum+=values[i];squares+=values[i]*values[i];}
+  const mean=sum/values.length,gain=50/Math.sqrt(squares/values.length-mean*mean);
+  const bytes=new Uint8ClampedArray(values.length);
+  for(let i=0;i<bytes.length;i++)bytes[i]=138+(values[i]-mean)*gain;
+  return new Uint8Array(bytes.buffer);
+}
+
+let optics;
 export function cloudDetail(){
-  const density=cloudVolume();
+  const size=80;
+  optics??=opticalField(size);
+  const density=new Data3DTexture(optics.slice(),size,size,size);
+  density.format=RedFormat;
+  density.wrapS=density.wrapT=density.wrapR=RepeatWrapping;
   density.generateMipmaps=true;
+  density.magFilter=LinearFilter;
   density.minFilter=LinearMipmapLinearFilter;
+  density.needsUpdate=true;
   return density;
 }
 
@@ -141,7 +192,13 @@ vec4 cloudBank(vec3 p,float width,float height,out vec3 bend){
     // Relative transport of moist air through the larger, slower
     // convective cells. Condensation and lift use the same local water
     // supply. A cloud can form or disperse while the front passes.
-    vec3 u=q.zxy+16900.*cell.agr+mixing*(1.+.8*cell.b);
+    // Sample the vapour at the parcel's height. A column projected
+    // onto the reference sphere for the entire 7.65 km shell extrudes
+    // its mask into walls when looking along the deck. Keep the 6.2 km
+    // shadow anchor and tilt the plume with the local convergence.
+    vec3 vertical=p/cloudR;
+    vec3 u=q.zxy+16900.*cell.agr+mixing*(1.+.8*cell.b)
+                +(6200.-height)*(vertical.zxy+1.24*cell.brg);
     vapour=textureLod(weather,u/vec3(53700.,69440.,39100.),0.)-.5;
     // Keep the 3D displacement in the unfiltered cloud frame. Only
     // the optical profile below changes with the angular footprint.
@@ -156,13 +213,12 @@ vec4 cloudBank(vec3 p,float width,float height,out vec3 bend){
     // applies to every ray through this parcel, including the mirror.
     // Only horizontal drift leans the column. Bound displacement
     // through the depth of a cell so that the updraft stays connected.
-    vec3 vertical=p/cloudR;
     vec3 wind=system.xyz*.000015+.31*cell.agr;
     vec3 incline=wind-vertical*dot(vertical,wind);
     // Even subsiding air carries eddies. Letting their displacement go
     // to zero exposes the 3D texture's exact period on tangent views.
     vec3 eddies=mix(-cell.rgb,cell.brg,uplift);
-    bend=8800.*eddies+1850.*vapour.agr+uplift*(height-6200.)*incline;
+    bend=8800.*eddies+vec3(3100.,2600.,3500.)*vapour.agr+uplift*(height-6200.)*incline;
     vapour*=weight;
   }
   return vec4(cloudProfile(system.w,filtered,vapour),lift);
@@ -216,10 +272,10 @@ vec2 cloudInterval(vec3 eye,vec3 ray,bool downward){
   return vec2(begin,end);
 }
 
-// cloudVolume is 80³. Past mip 3 there are fewer than two samples
+// The optical field is 80³. Past mip 3 there are fewer than two samples
 // per fundamental wave, and the 5 -> 2 reduction shifts its phase.
-// Fade that last resolved octave to the volume mean (0.54025) instead.
-const float cloudMean=.04025;
+// Fade that last resolved octave to the volume mean (0.540985) instead.
+const float cloudMean=.040985;
 const float lastCloudLod=5.75;
 float cloudOpticalNoise(vec3 uv,float lod){
   float v=textureLod(cloudDensity,uv,min(lod,3.)).r-.5;
@@ -255,6 +311,12 @@ vec4 cloudMarch(vec3 ray,vec3 start,float entry,float span,float limit,bool down
   float radius=cloudR+(downward?cloudCeiling:cloudFloor);
   float b=radius*incidence;
   float dh=(downward?-1.:1.)*(cloudCeiling-cloudFloor)/36.;
+  // Keep the 76 km horizon reach, but spend more samples nearby on
+  // shorter oblique paths. A 1/incidence step law would recreate the
+  // fixed altitude sheets. Use a gentle slope with zero derivative at
+  // the tangent, independent of terrain, zoom and the far clip.
+  float reach=76000.*(1.-.92*(sqrt(.01+incidence*incidence)-.1));
+  float growth=(reach-36.*124.)/(36.*36.*36.*36.);
   // Seen from below, fixed heights stretch each eddy into horizontal
   // stripes. At incidence m the slant range is about h/m. Space nodes
   // geometrically in h/m^.82, retaining a little foreshortening. Phase
@@ -277,12 +339,12 @@ vec4 cloudMarch(vec3 ray,vec3 start,float entry,float span,float limit,bool down
   // slant column at grazing incidence where a vertical slab breaks down.
   float slant=1./max(.24,dot(sun,normalize(start+vec3(0.,cloudR,0.))));
   vec4 result=vec4(0.,0.,0.,1.);
-  float previous=0.,carry=0.;
+  float previous=0.,carry=0.,lastWidth=0.;
 
   for(int i=0;i<36;i++){
     float t=float(i+1);
     if(previous>=limit && carry<=0.)break;
-    float next=min(span,t*(150.+.042*t*t*t));
+    float next=min(span,t*(124.+growth*t*t*t));
     if(steep>0.){
       // Rationalised sphere intersection, avoiding cancellation over
       // the few metres that separate the lens from a sample plane.
@@ -294,6 +356,10 @@ vec4 cloudMarch(vec3 ray,vec3 start,float entry,float span,float limit,bool down
     }
     float along=previous;
     float width=next-along;
+    // Both halves of this basis function contribute. A short last
+    // interval must not suddenly restore the finest optical mip.
+    float support=.5*(width+lastWidth);
+    lastWidth=width;
     previous=next;
     if(next<=front)continue;
     // Integrate the linear density between fixed neighbouring samples.
@@ -311,7 +377,10 @@ vec4 cloudMarch(vec3 ray,vec3 start,float entry,float span,float limit,bool down
     if(height<lowest || height>=highest)continue;
     vec3 position=origin+axis*along;
     vec3 p=normalize(position)*cloudR;
-    float footprint=max(1.,max(obliquity*cloudPixelAngle*(entry+along),width*.109));
+    // The projected pixel can be tiny even when an oblique sample
+    // spans kilometres. Filter unresolved eddies along that support.
+    float axial=support*mix(.109,.32,smoothstep(250.,1350.,support));
+    float footprint=max(1.,max(obliquity*cloudPixelAngle*(entry+along),axial));
     // With no resolved vapour the cell can move the base by at
     // most 930 m. Beyond the last cell the profile is bounded exactly.
     if(footprint>=15500. && height<3850.)continue;
@@ -407,7 +476,7 @@ vec4 cloudLayer(vec3 ray,float distanceLimit) {
   // hundreds of km long. Begin the short grazing steps at the lens.
   // Blend the two integrals in the overlap, never slide the distant
   // altitude samples towards the camera as the view turns.
-  float grazing=(1.-smoothstep(.32,.42,incidence))*smoothstep(0.,1200.,front);
+  float grazing=(1.-smoothstep(.60,.70,incidence))*smoothstep(0.,1200.,front);
   vec4 column=clearAir;
   if(grazing<1.){
     float steep=downward?smoothstep(.055,.32,incidence):1.;

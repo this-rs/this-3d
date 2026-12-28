@@ -83,6 +83,17 @@ vec2 biomeChart(vec3 geographic,vec2 offset){
 vec2 orbitalChart(vec3 geographic){
   return biomeChart(geographic,${chartOffset(4831900,-7964100)});
 }
+// Combine two oblique cuts of the immutable BA channels. Neither
+// translation of the unit tile maps the other cut back to itself.
+// Independent offsets keep a fold in one cut from stretching both.
+// Sum squared gains ~1 preserves contrast as the chart is minified.
+const mat2 crossGrain=mat2(.787,.673,-.673,.787);
+vec4 brokenGrain(vec2 uv,vec2 offset){
+  vec4 a=texture2D(field,uv);
+  vec2 b=texture2D(field,crossGrain*uv+offset).ba;
+  a.ba=clamp(.5+.76*(a.ba-.5)+.65*(b-.5),0.,1.);
+  return a;
+}
 vec4 biomeFold(vec3 geographic,float altitude){
   vec2 p=biomeChart(geographic,${chartOffset(730931,445347)});
   vec2 fold=vec2(p.x-.41*p.y+.24*altitude,p.y+.35*p.x+.58*altitude);
@@ -90,7 +101,7 @@ vec4 biomeFold(vec3 geographic,float altitude){
   // planet-fixed noise; the wind slopes in RG change with the landing.
   vec2 faults=mat2(.826,.563,-.563,.826)*p/vec2(131300.,165700.);
   vec2 shift=texture2D(field,faults).ba-.5;
-  return texture2D(field,(fold+vec2(2100.,1300.)*shift)/2670.);
+  return brokenGrain((fold+vec2(2100.,1300.)*shift)/2670.,.37-.81*shift.yx);
 }
 float treeCover(float altitude,float wet,float mass){
   return smoothstep(.32,.65,wet)*smoothstep(.15,4.,altitude)*

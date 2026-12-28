@@ -156,7 +156,11 @@ export function refineTerrain(data,{half,levels,radius,minStep,height,
       }
       indices=subdivide(indices,offsets,join,join.size);
     }
-    const iterations=distant?Math.min(2,passes):passes;
+    // Keep the broad crossings first in line. Busy coasts can still spend
+    // their whole allowance in two passes. On a sparse shore let the new
+    // edges compete for leftover splits, down to a quarter of a cell.
+    const iterations=distant?Math.min(4,passes):passes;
+    const allocationPasses=distant?Math.min(2,passes):passes;
     let shorelineSplits=0;
     function bisect(candidates,budget) {
       const split=new Map();
@@ -183,7 +187,9 @@ export function refineTerrain(data,{half,levels,radius,minStep,height,
       const minEdgeSquared=2**(-pass);
       const pitch=step*Math.sqrt(minEdgeSquared);
       const belt=coast?Math.min(contour.band,pitch*.012):0;
-      const threshold=coast?Math.max(contour.tolerance,pitch*.008):0;
+      // On kilometre cells an eight-metre chord error cuts across entire
+      // inlets. Only tighten the offshore test, outside the skyline solve.
+      const threshold=coast?Math.max(contour.tolerance,pitch*(distant?.003:.008)):0;
       const shoreQuota=coast?contour.splitsPerLevel-shorelineSplits:0;
       function measure(a,b) {
         // Every interior edge belongs to two oppositely wound faces.
@@ -221,7 +227,7 @@ export function refineTerrain(data,{half,levels,radius,minStep,height,
         const a=indices[i],b=indices[i+1],c=indices[i+2];
         measure(a,b);measure(b,c);measure(c,a);
       }
-      const budget=Math.floor(limit*(pass+1)/iterations)-(next-start);
+      const budget=Math.min(limit,Math.floor(limit*(pass+1)/allocationPasses))-(next-start);
       if(!candidates.length)break;
       if(candidates.length>budget||(shoreQuota>0&&candidates.length>shoreQuota))
         candidates.sort((a,b)=>b.priority-a.priority);

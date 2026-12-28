@@ -140,12 +140,17 @@ export function createCloudField(){
     // Fixed radii prevent a moving wavefront when the lens crosses a
     // quadrature interval. Clip the support of each linear basis exactly.
     const coarse=grazing?0:smooth((width-500)/1000);
+    // Same slant-range budget as the GPU, with 26 CPU intervals.
+    // At 60 degrees a fixed altitude node stretched to almost 1 km.
+    const incidence=Math.abs(b+start)/outer;
+    const reach=76000*(1-.92*(Math.sqrt(.01+incidence*incidence)-.1));
+    const growth=(reach-26*170)/26**4;
     let along=grazing?start:sign*Math.sqrt((sign<0?outer:inner)**2-impact)-b,carry=0;
     for(let i=0;i<(grazing?26:intervals);i++){
       if(along>=end&&carry<=0)break;
       const t=i+1;
       const h=sign<0?top-i*spacing:cloudFloor+i*spacing;
-      const next=grazing?start+t*(170+.22*t*t*t):sign*Math.sqrt((R+h+sign*spacing)**2-impact)-b;
+      const next=grazing?start+t*(170+growth*t*t*t):sign*Math.sqrt((R+h+sign*spacing)**2-impact)-b;
       const prev=along;
       along=next;
       if(next<=start)continue;
@@ -170,8 +175,10 @@ export function createCloudField(){
           const high=base+655*vapourScale+1300+4460*smooth((depth+.245*vapourScale-.30)/.57);
           if(height<=base-655*vapourScale||height>=high)continue;
           const strength=1+.8*cell[2];
-          field(weather,(w+16900*cell[3]+mix.x*strength)/53700,
-            (u+16900*cell[1]+mix.y*strength)/69440,(v+16900*cell[0]+mix.z*strength)/39100,vapour);
+          const dh=6200-height,inv=1/(R+height);
+          field(weather,(w+16900*cell[3]+mix.x*strength+dh*(z*inv+1.24*cell[2]))/53700,
+            (u+16900*cell[1]+mix.y*strength+dh*(x*inv+1.24*cell[0]))/69440,
+            (v+16900*cell[0]+mix.z*strength+dh*(y*inv+1.24*cell[1]))/39100,vapour);
           moisture+=.18*vapour[1]*vapourScale;
           base+=1310*vapour[3]*vapourScale;
           depth+=(.18*vapour[1]+.31*vapour[2])*vapourScale;
@@ -183,28 +190,28 @@ export function createCloudField(){
       const f=(height-base)/thickness;
       if(f>=1)continue;
       const profile=smooth(f/.24)*(1-smooth((f-.33)/.67));
-      let mass=.04025,detail=.04025,edge=.04025,light=.04025;
+      let mass=.040985,detail=.040985,edge=.040985,light=.040985;
       if(broad>0){
         // Match cloudBank and the compressed local vertical of cloudMarch.
         const lift=700+430*(f-.5)+warp,dh=height-6200,windHeight=dh/3200;
         const invR=1/(R+height),nx=x*invR,ny=y*invR,nz=z*invR;
         const ax=warpX*.000015+.31*cell[3],ay=warpY*.000015+.31*cell[1],az=warpZ*.000015+.31*cell[0];
         const vertical=nx*ax+ny*ay+nz*az;
-        const u=x-.44*dh*nx+.94*lift+shear.x*windHeight+rising*cell[2]+sinking*cell[0]+1850*vapour[3]+uplift*dh*(ax-vertical*nx);
-        const v=y-.44*dh*ny-.33*lift+shear.y*windHeight+rising*cell[0]+sinking*cell[1]+1850*vapour[1]+uplift*dh*(ay-vertical*ny);
-        const w=z-.44*dh*nz+.27*lift+shear.z*windHeight+rising*cell[1]+sinking*cell[2]+1850*vapour[0]+uplift*dh*(az-vertical*nz);
+        const u=x-.44*dh*nx+.94*lift+shear.x*windHeight+rising*cell[2]+sinking*cell[0]+3100*vapour[3]+uplift*dh*(ax-vertical*nx);
+        const v=y-.44*dh*ny-.33*lift+shear.y*windHeight+rising*cell[0]+sinking*cell[1]+2600*vapour[1]+uplift*dh*(ay-vertical*ny);
+        const w=z-.44*dh*nz+.27*lift+shear.z*windHeight+rising*cell[1]+sinking*cell[2]+3500*vapour[0]+uplift*dh*(az-vertical*nz);
         const l=(.36*u-.8*v+.48*w)/18670,j=(.48*u+.6*v+.64*w)/13710,k=(-.8*u+.6*w)/16190;
-        mass+=broad*(noise(cloud,l,j,k)-.04025);
+        mass+=broad*(noise(cloud,l,j,k)-.040985);
         if(fine>0){
           const a=(.36*j-.8*k+.48*l)*3.41,b=(.48*j+.6*k+.64*l)*4.33,c=(-.8*j+.6*l)*3.83;
-          detail+=fine*(noise(cloud,a,b,c)-.04025);
+          detail+=fine*(noise(cloud,a,b,c)-.040985);
           if(edgeScale>0){
             const phase=.000025*lift;
             edge+=edgeScale*(noise(cloud,(.36*c-.8*a+.48*b)*3.82+phase,
-              (.48*c+.6*a+.64*b)*3.37+phase,(-.8*c+.6*b)*4.27+phase)-.04025);
+              (.48*c+.6*a+.64*b)*3.37+phase,(-.8*c+.6*b)*4.27+phase)-.040985);
           }
         }
-        light+=broad*(noise(cloud,l+sunU,j+sunV,k+sunW)-.04025);
+        light+=broad*(noise(cloud,l+sunU,j+sunV,k+sunW)-.040985);
       }
       const bulk=moisture-.547+.53*mass+.24*(profile-.69)+.302*detail+.131*edge;
       const density=smooth((bulk+.037+scatter)/(.154+2*scatter))*profile;
@@ -242,10 +249,10 @@ export function createCloudField(){
     // At low incidence the radial intervals span kilometres. Switch to
     // a short-step march starting at the lens, blending radiance only.
     const incidence=Math.abs(b+start)/outer;
-    if(incidence>=.48)march(ox,oy,oz,dx,dy,dz,b,impact,start,end,pixelAngle,out,false);
+    if(incidence>=.70)march(ox,oy,oz,dx,dy,dz,b,impact,start,end,pixelAngle,out,false);
     else {
       let r=0,g=0,blue=0,transmission=0;
-      const weight=smooth((incidence-.34)/.14);
+      const weight=smooth((incidence-.60)/.10);
       if(weight>0){
         march(ox,oy,oz,dx,dy,dz,b,impact,start,end,pixelAngle,out,false);
         r=out[0];g=out[1];blue=out[2];transmission=out[3];

@@ -156,6 +156,7 @@ dd{font-size:clamp(19px,1.8vw,30px);letter-spacing:-.03em;font-weight:500;line-h
 @media(max-width:680px) and (max-height:500px){
   #crossing{bottom:calc(100% - 23px)}
   .lakeside #crossing{position:static}
+  .lakeside #wheel-direction{display:none}
 }
 #play{width:48px;height:48px;flex-shrink:0;border-radius:50%;background:var(--accent);color:#082521}
 #play:hover{background:#defef3}
@@ -168,6 +169,9 @@ dd{font-size:clamp(19px,1.8vw,30px);letter-spacing:-.03em;font-weight:500;line-h
 #direction.up svg{transform:rotate(180deg)}
 #orbit{margin-left:10px}
 #orbit,#ground{font-size:13px;color:#e5eff9;padding:0 8px}
+#wheel-direction{width:38px;flex:none;padding:0;color:#e5eff9}
+#wheel-direction[aria-pressed=true]{color:var(--accent)}
+#wheel-direction[aria-pressed=true] path{transform:translateY(24px) scaleY(-1)}
 .speed{border-radius:24px;position:relative;margin-left:10px}
 select{appearance:none;min-height:40px;padding:0 28px 0 15px;font-variant-numeric:tabular-nums}
 option{background:#0b1926}
@@ -289,7 +293,7 @@ input::-moz-range-thumb{width:15px;height:15px;border:none;border-radius:50%;bac
   #person{width:76px}
 }
 @media(max-width:470px){
-  footer{display:grid;grid-template-columns:auto auto auto 1fr auto;align-items:center;gap:12px 5px}
+  footer{display:grid;grid-template-columns:auto auto auto 1fr auto auto;align-items:center;gap:12px 5px}
   #result{grid-row:1;margin:0}
   .info{grid-column:1/-1;grid-row:2;padding-right:60px}
   .transport{display:contents}
@@ -592,7 +596,7 @@ input::-moz-range-thumb{width:15px;height:15px;border:none;border-radius:50%;bac
     <div id="rate" hidden><dt>Cadence</dt><dd id="fps">—</dd></div>
    </dl>
    <div class="hint">
-    <span class="flight-help">Clic droit maintenu pour viser en vol · Molette pour zoomer · WASD ou ZQSD pour explorer</span>
+    <span class="flight-help">Clic droit ou Ctrl + glisser pour viser · Molette ou défilement à deux doigts pour zoomer</span>
     <span class="walk-help">ZQSD / WASD · Maj pour courir · V pour la vue · B pour le plan rapproché en 3e pers. · Double-clic pour suivre la souris</span>
     <span class="swim-help">Glisse pour regarder · ZQSD / WASD pour diriger · N pour la nage auto · H pour la vue du dessus</span>
     <span class="unlock-help">ZQSD / WASD · Maj pour courir · V pour la vue · Échap pour libérer la souris</span>
@@ -608,6 +612,9 @@ input::-moz-range-thumb{width:15px;height:15px;border:none;border-radius:50%;bac
    <button id="orbit">Orbite</button>
    <input type="range" id="seek" min="0" max="2200" value="0" aria-label="Position sur le trajet de l’orbite au sol">
    <button id="ground" title="Explorer ici · WASD ou ZQSD">Sol</button>
+   <button id="wheel-direction" aria-label="Inverser le zoom de la molette et du pavé tactile" aria-pressed="false" title="Inverser le sens du zoom">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="12" height="18" rx="6"/><path d="M8 7v4m11-6v14m-3-3 3 3 3-3"/></svg>
+   </button>
    <button id="crossing" aria-pressed="false" title="De l’orbite à la plongée · Trajet guidé">Traversée</button>
    <label class="speed">
     <select id="speed" aria-label="Vitesse de lecture">

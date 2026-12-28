@@ -1,3 +1,26 @@
+// Only the wheel (including two-finger scrolling) follows this preference.
+// Touch pinch, keyboard controls and the scrubber have their own direction.
+export function invertedWheel({userAgentData,platform,userAgent},saved){
+  if(saved==='true'||saved==='false')return saved==='true';
+  return /^Mac/i.test(userAgentData?.platform||platform||'')||/Macintosh/.test(userAgent);
+}
+
+export function wheelTravel({deltaMode,deltaY},height,inverted){
+  const scale=deltaMode===1?16:deltaMode===2?height:1;
+  return (inverted?-1:1)*deltaY*scale/5500;
+}
+
+// Keep the cursor's integrated destination exact. Only the displayed eye
+// eases towards it, with a bound on screen travel after a slow GPU frame.
+export function stepPan(from,to,elapsed,span,height){
+  const x=from?.x??0,z=from?.z??0,dx=to.x-x,dz=to.z-z;
+  const distance=Math.hypot(dx,dz);
+  const dt=Math.max(0,Math.min(1000/60,elapsed));
+  const step=Math.min(span*.009*dt,distance*-Math.expm1(-dt/22));
+  if(distance-step<=span*.25/height)return to;
+  return {x:x+dx*step/distance,z:z+dz*step/distance};
+}
+
 // The path is logarithmic in altitude. At most 0.008 of the journey per
 // presented step bounds the magnification change to about 15.5%. At higher
 // refresh rates preserve the same travel time. Small gestures still use

@@ -9,10 +9,27 @@ import {orbitHeight} from '../examples/descent/site.js';
 
 const view={width:64,height:44,focal:85,basis:worldFrame().basis,time:0,floor:13200};
 
-test('packed weather and optical fields are byte-identical to the reference CPU lattice',()=>{
+test('packed weather and optical fields keep their deterministic CPU/GPU reference bytes',()=>{
   const digest=map=>createHash('sha256').update(map.image.data).digest('hex');
   equal(digest(weatherField()),'377d220dc16fb71bc25803239ec4b55750f5cc3f5643c23260f6dd56a07ecae0');
-  equal(digest(cloudDetail()),'116a90329730cde6d1debb6551ba0815df87238779a1758862e95f8be0c2f5f0');
+  equal(digest(cloudDetail()),'1b9e5467a493083da5c58f71b245d496b8dcb32a9c6408e020239d1e4f6d2b57');
+});
+
+test('the optical volume keeps fine contrast without parallel planes of concentrated gradients',()=>{
+  const {width:n,data}=cloudDetail().image;
+  for(const stride of [1,n,n*n]){
+    // Include the wrapped edge. A discontinuity there also draws a grid.
+    const energy=new Float64Array(n);
+    for(let i=0;i<data.length;i++){
+      const u=Math.floor(i/stride)%n;
+      const j=i+(u===n-1?1-n:1)*stride;
+      energy[u]+=(data[j]-data[i])**2;
+    }
+    const average=energy.reduce((a,b)=>a+b)/n;
+    const variation=Math.sqrt(energy.reduce((a,b)=>a+(1-b/average)**2,0)/n);
+    ok(Math.sqrt(average)/n>9,'Lost optical texture');
+    ok(variation<.16,'Directional energy concentrated on grid planes: '+variation);
+  }
 });
 
 test('the atmospheric limb ends in empty space, with continuous rays across tiles',()=>{

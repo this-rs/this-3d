@@ -154,6 +154,35 @@ test('CPU descent has no concentric sampling bands at nadir or near the horizon'
   }
 });
 
+test('oblique cloud lighting does not resolve into horizontal sheets above the mountains',()=>{
+  // The opacity of a thick bank can be constant while illumination
+  // reveals each quadrature plane. Measure radiance itself in equally
+  // spaced angular windows, averaging over eight azimuths.
+  setTime(0);
+  const [ex,ey,ez,x,y,z,sx,sy,sz]=worldFrame(30,20).basis;
+  const n=64,eye=R+9277,pixels=new Float64Array(n*n);
+  for(const tilt of [1.04,1.24]){
+    let vertical=0,lateral=0,count=0,sum=0,squares=0;
+    for(let view=0;view<8;view++){
+      for(let j=0;j<n;j++)for(let i=0;i<n;i++){
+        const pitch=tilt+(j-n/2)/500,yaw=view*Math.PI/4+(i-n/2)/(500*Math.sin(tilt));
+        const u=Math.sin(pitch)*Math.cos(yaw),v=-Math.cos(pitch),w=Math.sin(pitch)*Math.sin(yaw);
+        trace(eye*x,eye*y,eye*z,u*ex+v*x+w*sx,u*ey+v*y+w*sy,u*ez+v*z+w*sz,200000,1/500,out);
+        pixels[i+j*n]=out[0];
+      }
+      for(let j=1;j<n-1;j++)for(let i=1;i<n-1;i++){
+        const k=i+j*n,p=pixels[k];
+        vertical+=(pixels[k+n]+pixels[k-n]-2*p)**2;
+        lateral+=(pixels[k+1]+pixels[k-1]-2*p)**2;
+        count++;sum+=p;squares+=p*p;
+      }
+    }
+    const ratio=Math.sqrt(vertical/lateral);
+    ok(ratio>.55&&ratio<1.6,'Directional lighting bands at '+tilt+' rad, ratio '+ratio);
+    ok(Math.sqrt(squares/count-(sum/count)**2)>8,'Missing cloud lighting contrast');
+  }
+});
+
 test('orbital rotation keeps broad fronts without subpixel flashes',()=>{
   setTime(0);
   // 1180×756 at 54 degrees, one cloud integration per 2×2 pixels.

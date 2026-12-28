@@ -4,7 +4,7 @@ import {duration as seconds,flightClearance,radius} from './site.js';
 import {createGpuTimer} from '../../authoring/world-profile.js';
 import {weatherClock} from './weather-clock.js';
 import {summarize} from './timing.js';
-import {stepZoom} from './zoom.js';
+import {invertedWheel,wheelTravel,stepPan,stepZoom} from './zoom.js';
 import {createDescent} from './flight.js';
 import {watchContext,explanation,rendererInfo,checkDevice,standardWebGL} from './render-support.js';
 import {createGpuCadence} from './gpu-cadence.js';
@@ -83,27 +83,41 @@ function distance(metres){
 
 let view,walk,observer,closed=false,running=false,request,lastTime;
 let suspended=false,stopContext,zoom,routeTimer;
-let orbit,orbitVersion,center,pending,aim;
+let orbit,orbitVersion,center,pending,aim,panTime;
 const aimCoords=$('#aim-coords'),reticle=$('#aim');
 // End a drag above the walking camera and the near-water reflection.
 const aerialLimit=.73;
 function clearAim(){
-  aim=undefined;
+  aim=panTime=undefined;
   aimCoords.hidden=true;
   reticle.removeAttribute('style');
   aimCoords.removeAttribute('style');
   document.body.classList.remove('steering');
+}
+// Resolve coverage only when a zoom needs it. A trackpad can send many
+// fresh destinations before the renderer is able to present one frame.
+function panLimit({x,z}){
+  const distance=Math.hypot(x,z);
+  if(distance<=flightClearance(aerialLimit)*1.5)return aerialLimit;
+  let lo=progress,hi=aerialLimit;
+  for(let i=0;i<14;i++){
+    const mid=(lo+hi)/2;
+    if(flightClearance(mid)*1.5>=distance)lo=mid;
+    else hi=mid;
+  }
+  return lo;
 }
 function zoomGoal(t){
   if(drag?.globe||pending&&(!pending.aerial||pending.globe))return Math.min(t,orbitalLimit);
   if(!aim&&!drag?.right)return t;
   // Do not fly below the coverage of the chart still on screen. The
   // requested target survives and resumes once the new chart is bound.
-  return Math.max(orbitalLimit+.00001,Math.min(t,aim?.limit??aerialLimit));
+  const limit=aim?(aim.limit??=panLimit(aim)):aerialLimit;
+  return Math.max(orbitalLimit+.00001,Math.min(t,limit));
 }
 const approach=createApproach(async({lat,lon},signal)=>view.travel(worldFrame(lat,lon),{signal}));
 const orientation=[];
-let width,heightPx,progress=0,sign=1,drag,joystick,lastMove;
+let width,heightPx,cssHeight,progress=0,sign=1,drag,joystick,lastMove;
 const orbital=()=>progress<=orbitalLimit&&(!pending||pending.globe)&&!running&&(!zoom||zoom.target<=orbitalLimit||drag?.globe||pending?.globe);
 const look={yaw:0,pitch:0,x:0,z:0,observer:profile.value,thirdPerson:false,detail:false,wetsuit:false,
   elapsed:0,distance:0,moving:false,run:false,snowTime:0};
@@ -113,7 +127,7 @@ const flightAim={yaw:0,pitch:0},walkAim={yaw:0,pitch:0};
 const firstSteps=new Set(),keys=new Set(),pad={forward:0,right:0,run:false};
 const samples=[],intervals=[],result=$('#result');
 let lastStep,cadence,phase,driverName;
-const buildName='Nadir · Vol 24';
+const buildName='Nadir · Vol 25';
 let backendRetried=false;
 function finishWalk(){
   if(lastStep===undefined)return;
@@ -246,11 +260,26 @@ function invalidate(){
   lastTime=lastBreeze=shown=undefined;
   schedule();
 }
-function draw(force=false){
+// Resolve geography, terrain and camera rotation at most once per presented
+// frame. Pointer events accumulate metres against the exact goal meanwhile.
+function panFrame({x,z}){
+  const {lat,lon}=view.origin.location(x,radius-(x*x+z*z)/(4*radius),z);
+  return worldFrame(+lat.toFixed(7),+lon.toFixed(7));
+}
+function advanceAim(now){
+  if(!aim){look.aim=undefined;return;}
+  const span=2*flightClearance(progress)/view.camera.projectionMatrix.elements[5];
+  const step=stepPan(look.aim,aim,panTime===undefined?1000/60:now-panTime,span,cssHeight);
+  panTime=now;
+  const frame=step===aim?(aim.frame??=panFrame(aim)):panFrame(step);
+  orbit.focus(frame);
+  const point=look.aim?.point??view.camera.position.clone();
+  look.aim=Object.assign(step,{frame,rotation:orbit.pose.clone(),point,altitude:Math.max(0,frame.height(0,0))});
+}
+function draw(force=false,now=performance.now()){
   if(!tour)updateLook();
   const choosing=orbital();
-  if(look.aim!==aim)force=true;
-  look.aim=aim;
+  if(look.aim!==aim){advanceAim(now);force=true;}
   if(atlas.hidden===choosing||choosing&&orbitVersion!==orbit.version)force=true;
   if(!force && shownWeather===look.weatherTime && shown===progress && yaw===look.yaw && pitch===look.pitch &&
     x===look.x && z===look.z && moving===look.moving)return false;
@@ -266,9 +295,10 @@ function draw(force=false){
   look.footContact=progress===1;
   look.snowfall=snowMode/60000; // m/s, 6 cm/h at normal speed
   const stats=measureGpu?gpuTimer.time('frame',()=>view.draw(progress,look)):view.draw(progress,look);
-  if(aim){
+  if(look.aim){
     // Project the landing surface, not the centre of an oblique lens.
-    const point=aim.point.set(0,radius+aim.altitude,0).applyQuaternion(aim.rotation);
+    const {point,altitude,rotation}=look.aim;
+    point.set(0,radius+altitude,0).applyQuaternion(rotation);
     point.y-=radius;
     point.project(view.camera);
     const visible=Math.abs(point.x)<=1&&Math.abs(point.y)<=1&&Math.abs(point.z)<=1;
@@ -444,8 +474,8 @@ function schedule(){
 }
 function updateClock(now){
   let orienting=false;
-  if(pending?.aerial){
-    if(pending.ready)pending.commit();
+  if(pending?.aerial&&!pending.globe){
+    if(pending.ready&&look.aim===aim)pending.commit();
   }else if(pending){
     const {from,to,start,duration}=pending;
     const t=duration?unit((now-start)/duration):1;
@@ -564,17 +594,18 @@ function frame(now){
       look.moving=look.run=false;
     }
     if(pending?.explain)transfer.hidden=running&&progress<orbitalLimit;
-    const drawn=draw(live||drying||!!pending);
+    const drawn=draw(live||drying||!!pending&&(!pending.aerial||pending.globe),now);
     if(drawn)sample(now);
     // Keep a held grab across the globe/flight boundary and long trackpad
     // sweeps. Only request a new chart if the old one runs out of coverage.
-    if(drag?.right&&zoom&&!pending&&progress===goal&&goal<aerialLimit&&zoom.target>goal)
+    if(drag?.right&&zoom&&!pending&&goal<aerialLimit&&zoom.target>goal)
       drag.extend();
     if(!pending){
       const stopped=orbital()&&!zoom&&!drag&&!orbit.active&&center;
       approach.anticipate(stopped&&(center.lat!==view.origin.lat||center.lon!==view.origin.lon)?center:null);
     }
-    if(orienting||orbit.active||(running&&!(pending&&sign>0&&progress===orbitalLimit)))schedule();
+    if(orienting||orbit.active||look.aim!==aim||pending?.ready||
+      (running&&!(pending&&sign>0&&progress===orbitalLimit)))schedule();
     else if(drive && drawn){
       if(progress===1) {
         if(lastStep===undefined)resetReport();
@@ -602,6 +633,7 @@ function frame(now){
 function resize(animate=true){
   const {clientWidth:w,clientHeight:h}=canvas;
   if(!w||!h||closed||suspended)return;
+  cssHeight=h;
   const ratio=Math.min(devicePixelRatio,1920/Math.max(w,h),1080/Math.min(w,h));
   const x=Math.max(1,Math.round(w*ratio)), y=Math.max(1,Math.round(h*ratio));
   if(x===width&&y===heightPx)return;
@@ -1327,6 +1359,10 @@ function connect(){
     }else if(t>0&&movedCenter(site)){
       if(t===1)choose(site,'sol');
       else choose(site,'vol',t);
+    }else if(animate&&continuous&&!running&&!drag){
+      // A stream of wheel samples only changes the remaining distance.
+      // Preserve the last presented pose, the steering state and the clock.
+      schedule();
     }else seekTo(t);
     const current=location.hash;
     if(pending||atlasRoute.test(current)){
@@ -1412,11 +1448,24 @@ function connect(){
       link.click();
     }catch(error){fail(error);}
   };
+  const wheelButton=$('#wheel-direction'),wheelKey='nadir.invertWheel';
+  let saved;
+  try{saved=localStorage.getItem(wheelKey);}catch{/* Storage may be disabled for local files. */}
+  let inverted=invertedWheel(navigator,saved);
+  function showWheel(){
+    wheelButton.ariaPressed=String(inverted);
+    wheelButton.title='Zoom avant par défilement vers le '+(inverted?'haut':'bas')+' · Cliquer pour inverser';
+  }
+  showWheel();
+  wheelButton.onclick=()=>{
+    inverted=!inverted;
+    showWheel();
+    try{localStorage.setItem(wheelKey,String(inverted));}catch{/* Keep the in-session preference. */}
+  };
   canvas.addEventListener('wheel',e=>{
-    if(e.ctrlKey)return;
+    if(e.ctrlKey&&!drag?.right)return;
     e.preventDefault();
-    const scale=e.deltaMode===1?16:e.deltaMode===2?canvas.clientHeight:1;
-    zoomBy(e.deltaY*scale/5500);
+    zoomBy(wheelTravel(e,cssHeight,inverted));
   },{passive:false});
   let touch=false,lastTap,pinch;
   const span=(a,b)=>Math.max(8,Math.hypot(a.x-b.x,a.y-b.y));
@@ -1428,29 +1477,13 @@ function connect(){
   function updateAim(dx,dy){
     if(!dx&&!dy)return;
     const clearance=flightClearance(progress);
-    const offset=panLanding(aim??{},{dx,dy,height:canvas.clientHeight,
+    const offset=panLanding(aim??{},{dx,dy,height:cssHeight,
       focal:view.camera.projectionMatrix.elements[5],clearance,radius,
       yaw:look.yaw,pitch:view.camera.rotation.x});
     const {lat,lon}=view.origin.location(offset.x,offset.up,offset.z);
-    const frame=worldFrame(+lat.toFixed(7),+lon.toFixed(7));
-    orbit.focus(frame);
-    // The safe depth depends on how far the eye has left the old chart,
-    // not on the number, timing or size of wheel events.
-    const distance=Math.hypot(offset.x,offset.z);
-    let limit=aerialLimit;
-    if(distance>flightClearance(limit)*1.5){
-      let lo=progress,hi=limit;
-      for(let i=0;i<14;i++){
-        const mid=(lo+hi)/2;
-        if(flightClearance(mid)*1.5>=distance)lo=mid;
-        else hi=mid;
-      }
-      limit=lo;
-    }
-    const point=aim?.point??view.camera.position.clone();
-    aim={...offset,frame,rotation:orbit.pose.clone(),limit,point,altitude:Math.max(0,frame.height(0,0))};
-    aimCoords.dataset.lat=frame.lat.toFixed(7);
-    aimCoords.dataset.lon=frame.lon.toFixed(7);
+    aim=offset;
+    aimCoords.dataset.lat=lat.toFixed(7);
+    aimCoords.dataset.lon=lon.toFixed(7);
     aimCoords.value=aimCoords.dataset.lat+', '+aimCoords.dataset.lon;
     aimCoords.hidden=false;
     document.body.classList.add('steering');
@@ -1460,12 +1493,12 @@ function connect(){
     const grab=drag;
     grab.timer=setTimeout(()=>{
       grab.timer=undefined;
-      if(drag!==grab||pending||!zoom||zoom.target<=progress||zoomGoal(zoom.target)>progress)return;
+      if(drag!==grab||pending||!zoom||zoom.target<=zoomGoal(zoom.target))return;
       if(grab.globe){
         const site=selectedSite();
         if(movedCenter(site))prepare(worldFrame(site.lat,site.lon),true);
         else{orbit.focus();grab.globe=false;schedule();}
-      }else if(aim)prepare(aim.frame,true);
+      }else if(aim)prepare(aim.frame??=panFrame(aim),true);
     },120);
   }
   function finishAim(cancel=false){
@@ -1478,6 +1511,7 @@ function connect(){
       else schedule();
       return;
     }
+    if(aim&&!cancel)aim.frame??=panFrame(aim);
     if(cancel){
       clearAim();
       zoom=undefined;
@@ -1559,9 +1593,16 @@ function connect(){
     if(e.pointerId!==drag?.id || document.pointerLockElement===canvas)return;
     if(drag.right){
       if(e.clientX===drag.x&&e.clientY===drag.y)return;
+      // Keep fractional motion until the first intentional displacement.
+      if(!drag.travel&&Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<drag.threshold)return;
       clearTimeout(drag.timer);
       drag.timer=undefined;
-      if(pending?.aerial)abortTransfer(true);
+      if(pending?.aerial){
+        abortTransfer(true);
+        // Preparing a globe transfer stopped the arcball. Anchor it to
+        // the previous cursor location if the grab resumes meanwhile.
+        if(drag.globe)orbit.press(...pointer({clientX:drag.x,clientY:drag.y}),e.timeStamp);
+      }
     }
     drag.travel+=Math.hypot(e.clientX-drag.x,e.clientY-drag.y);
     if(orbital()){

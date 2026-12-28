@@ -8,7 +8,8 @@ const html=buildDescent(),errors=[];
 const browser=await chromium.launch({executablePath:engines().blink?.browser,headless:true,
   args:['--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-dev-shm-usage']});
 try {
-  const page=await browser.newPage({offline:true,viewport:{width:720,height:405}});
+  const page=await browser.newPage({offline:true,viewport:{width:720,height:405},
+    userAgent:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36'});
   page.setDefaultTimeout(90000);
   page.on('pageerror',err=>errors.push(err.message));
   page.on('console',message=>{if(message.type()==='error')errors.push(message.text());});
@@ -24,6 +25,8 @@ try {
     return document.querySelector('#status').hidden&&seek.valueAsNumber===.25*seek.max;
   });
   await page.selectOption('#weather-rate','0');
+  const wheel=page.locator('#wheel-direction');
+  assert.equal(await wheel.getAttribute('aria-pressed'),'true');
 
   // The scrubber can display the pending goal. Watch the height of every
   // rendered frame as well, so even a brief return to orbit fails the test.
@@ -57,7 +60,7 @@ try {
   await page.mouse.move(393,215);
   await aim.waitFor({state:'visible'});
   const first=await aim.textContent();
-  await page.mouse.wheel(0,275);
+  await page.mouse.wheel(0,-275);
   await page.waitForFunction(()=>{
     const seek=document.querySelector('#seek');
     return seek.valueAsNumber>.25*seek.max;
@@ -87,6 +90,9 @@ try {
   await page.mouse.up(right);
   assert.equal(await page.evaluate(()=>location.hash),route);
   assert.equal(await page.getAttribute('canvas','aria-busy'),'false');
+  await wheel.click();
+  assert.equal(await wheel.getAttribute('aria-pressed'),'false');
+  assert.equal(await page.evaluate(()=>localStorage.getItem('nadir.invertWheel')),'false');
   // A single held button must work through the end of the globe chart.
   await page.locator('#orbit').click();
   await page.locator('#atlas').waitFor({state:'visible'});

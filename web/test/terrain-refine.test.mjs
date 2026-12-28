@@ -131,6 +131,46 @@ test('a contour has its own absolute error budget and leaves the outer horizon i
     throws(()=>refineTerrain(original,{...options,contour:{...contour,...invalid}}),RangeError);
 });
 
+test('offshore refinement resolves bends in kilometre cells without touching the ring seams',()=>{
+  // The full coast lies in the last ring. Use a known shore so this test
+  // is independent of changes to regional elevation and river generation.
+  const shore=z=>12000+215*Math.sin(z*.0028)+85*Math.sin(z*.006);
+  const grid={half:16,levels:4,minStep:128,radius:6371000,height:(x,z)=>.05*(x-shore(z))};
+  const source=buildRings(grid),start=3*source.ringLength;
+  const contour={firstLevel:1,lastLevel:3,elevation:0,band:4,tolerance:.025,splitsPerLevel:200};
+  function refine(passes,budget){
+    const data=refineTerrain(source,{...grid,firstLevel:2,lastLevel:2,splitsPerLevel:budget,passes,contour});
+    deepEqual(data.annuli.subarray(0,start),source.annuli.subarray(0,start));
+    deepEqual(boundary(data.annuli.subarray(start)),boundary(source.annuli.subarray(start)));
+    ok((data.annuli.length-source.annuli.length)/6<=Math.min(budget,contour.splitsPerLevel));
+    return data;
+  }
+  function error({vertices:v,annuli:ids}){
+    const at=(i,k)=>v[i+k]*(2*grid.radius)/(2*grid.radius+v[i+1]+v[i+3]);
+    // Measure horizontal displacement at the midpoint of each waterline
+    // segment, weighted by its length along the north/south axis.
+    let area=0,distance=0;
+    for(let i=start;i<ids.length;i+=3){
+      let x,z;
+      for(let k=0;k<3;k++){
+        const a=ids[i+k]*stride,b=ids[i+(k+1)%3]*stride;
+        if((v[a+3]>0)===(v[b+3]>0))continue;
+        const t=v[a+3]/(v[a+3]-v[b+3]);
+        const u=at(a,0)*(1-t)+at(b,0)*t,w=at(a,2)*(1-t)+at(b,2)*t;
+        if(x===undefined){x=u;z=w;continue;}
+        area+=Math.abs(w-z)*Math.abs((x+u)*.5-shore((z+w)*.5));
+        distance+=Math.abs(w-z);
+      }
+    }
+    ok(Math.abs(distance-32768)<.01);
+    return area/distance;
+  }
+  const coarse=error(refine(2,220)),fine=error(refine(4,220));
+  ok(fine<coarse*.7&&fine<26);
+  refine(4,75);
+  refine(4,0);
+});
+
 test('invalid charts, sampling and budgets fail before producing an invalid mesh',()=>{
   for(const options of [{half:4},{levels:1},{firstLevel:0},{lastLevel:5},{minStep:0},{tolerance:0},
     {passes:0},{splitsPerLevel:-1},{splitsPerLevel:1.5},{height:()=>NaN}])

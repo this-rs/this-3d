@@ -94,11 +94,22 @@ function drainage(x,z,base,coarse){
   if(base>-80&&base<450){
     // Let the channel meander independently of the broad glacial fold.
     const bend=.018*noise((x-.6*z)/901,(z+.6*x)/635)+.004*noise(x/127,z/106);
-    const channel=Math.min(Math.abs(main+bend),Math.abs(side-2*bend)+.095*stem,
-      Math.abs(minor+3*bend)+.23*branch+.17*stem);
+    // A zero contour of any one Cartesian band can close into a
+    // rectangle. Deflect the thalweg across the grain and let each
+    // feeder lose incision as it leaves the parent catchment.
+    const fault=noise(1.63*a-2.37*b,1.82*b+2.21*a);
+    const upland=smooth((base-92)/144);
+    const trunk=Math.abs(main+.14*fault+bend+upland*(.13*side-.09*minor));
+    const feeder=Math.abs(side-.21*minor-2*bend+.29*upland*fault);
+    const channel=Math.min(trunk,feeder+.30*trunk,
+      Math.abs(minor+.28*fault+3*bend)+.41*feeder+.34*trunk);
     const basin=smooth((climate+.42*side-.08)/.53);
     const flood=smooth((base+80)/80)*(1-smooth((base-170)/280));
-    valley=flood*(1-smooth((channel-.012-.056*basin)/.19));
+    // Preserve drowned estuaries. Higher on the divide, a headwater
+    // cannot excavate the whole column down to sea level.
+    const connection=1-smooth((trunk-.04)/.41);
+    valley=flood*(1-smooth((channel-.012-.056*basin)/.19))
+      *(1-upland*(.86-.43*connection));
     height-=valley*Math.max(0,base+3+18*basin);
   }
   // Wind the finer ridge network around the larger valleys. Rock faces

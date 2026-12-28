@@ -736,7 +736,7 @@ void main(){
     vec4 biomes=texture2D(field,p/5000000.);
     vec4 detail=texture2D(field,(shearAxis*p+180000.*(biomes.ba-.5))/408000.);
     vec4 valleys=texture2D(field,(windAxis*p+51600.*(detail.ba-.5))/168000.+.27);
-    vec4 cuts=texture2D(field,(p+17000.*(valleys.ab-.5))/31400.+.24);
+    vec4 cuts=brokenGrain((p+17000.*(valleys.ab-.5))/31400.+.24,detail.ba-.63*valleys.ba);
     float delta=(detail.b-.5)*70.+(biomes.a-.5)*150.;
     // At orbital scale one texel can contain both a glacier and deep
     // water. Evaluate the dry component above the two shore exclusions

@@ -75,6 +75,22 @@ test('several winding coastal channels reach the water plane between upland divi
   ok(split>10&&east-west>300&&banks>50);
 });
 
+test('upland tributaries keep relief without excavating whole cells to sea level',()=>{
+  const {height}=worldFrame(-48,-140);
+  let samples=0,cuts=0,sum=0;
+  // Same wooded divides as the 14 km aerial pass. Measure a 200 m
+  // grade in both directions. Flat terrain would also erase the cuts.
+  for(let z=-6000;z<=6000;z+=200)for(let x=-6000;x<=6000;x+=200){
+    const h=height(x,z);
+    const rise=Math.hypot(height(x+200,z)-h,height(x,z+200)-h);
+    if(rise>95)cuts++;
+    sum+=rise;
+    samples++;
+  }
+  ok(cuts/samples<.01);
+  ok(sum/samples>13);
+});
+
 test('the distant normal chart retains the near grid and is invertible to the outermost peak',async()=>{
   const {reliefDistance,normalSize,normalPitch}=await import('../examples/descent/geography.js');
   const span=normalSize*normalPitch;

@@ -490,13 +490,35 @@ height field as the descent. Clouds use a single planet-fixed density
 field in three dimensions. The globe, the descent and the horizon all
 sample the same air at each geographic position.
 
+Cloud optics use compact radial kernels at four independent scales in
+a repeating 80³ volume. The weather seed and the wind trajectory stay
+fixed. Water vapour varies through the depth of a convective cell around
+the same 6.2 km reference as the terrain shadow. Oblique rays use more
+of the 36 integration intervals near the eye and filter over the full
+support of each node. The lake filters wave heights and normals together
+at the projected pixel footprint and overlaps the existing mirror taps
+away from the waterline.
+
+On the uplands, tributaries lose incision away from the main valley.
+The Rust kernel and JS reference compute the same profile. This changes
+some remote heights and coastlines. The original inlet is preserved.
+At altitude, two oblique material projections break the square repeat
+without changing the geographical climate samples used to site trees.
+
+The scroll direction for the wheel and two-finger scrolling defaults to
+inverted on macOS. The arrow next to the timeline toggles it on any
+platform. The preference is stored locally if storage is available.
+Pinching, using the timeline and pressing keys retain their directions.
+
 Hold the secondary mouse button (or Control-click) and drag to adjust the
 landing column while zooming. This works from orbit through 73% of the
 flight. Release to confirm, or use Escape before the next chart commits.
 During the oblique approach the crosshair follows the projected landing
 column. If it is outside the lens, only the coordinates remain visible. The current chart can preview a bounded offset while the
 next one is prepared. Long zooms may pause at the coverage limit. On release
-the final approach continues to the requested altitude. The left button
+the final approach continues to the requested altitude. Pointer deltas
+accumulate in metres, but the camera approaches their exact destination
+once per displayed frame, even when the weather clock is stopped. The left button
 still turns the view, and the ground controls keep their normal behaviour.
 
 During the first 11% of a paused approach you can still drag the sphere.

@@ -11,7 +11,8 @@ const waves=[
   [6.1,1.673,.98,5.35], [5.25,1.946,-.14,.86],
   [4.3,2.391,-1.12,4.63], [3.8,3.071,.34,2.95],
 ].map(([mm,k,angle,phase])=>({
-  a:mm*.001,kx:k*Math.sin(angle),kz:k*Math.cos(angle),phase,omega:Math.sqrt(9.81*k)
+  a:mm*.001,kx:k*Math.sin(angle),kz:k*Math.cos(angle),phase,omega:Math.sqrt(9.81*k),
+  maxK:k*(1+6*bend*Math.hypot(along,cross))
 }));
 
 export function createLake(wake){
@@ -41,7 +42,7 @@ export function createLake(wake){
 // dispersion, phases and gradients on both sides of the interface.
 function packet(i){
   const vector=key=>'vec4('+waves.slice(i,i+4).map(w=>w[key].toFixed(9)).join(',')+')';
-  return `gravityWaves(p,${vector('kx')},${vector('kz')},${vector('a')},${vector('phase')},${vector('omega')})`;
+  return `gravityWaves(p,${vector('kx')},${vector('kz')},${vector('a')}*waveGain(span*${vector('maxK')}),${vector('phase')},${vector('omega')})`;
 }
 export const lakeSurface=/* glsl */`
 uniform sampler2D wakeSurface;
@@ -57,7 +58,13 @@ vec3 gravityWaves(vec2 p,vec4 kx,vec4 kz,vec4 a,vec4 phase,vec4 omega){
   return vec3(dot(kx+turn*(along*kx-across*kz),slope),
               dot(kz+turn*(along*kz+across*kx),slope),dot(a,sin(angle)));
 }
-vec3 windWave(vec2 p){
+// Bound the phase advance along both pixel axes, including the strongest
+// bend of a packet. Stop at Nyquist. A time-independent bound keeps the
+// filter from pumping as a crest travels through its envelope.
+vec4 waveGain(vec4 radiansPerPixel){
+  return 1.-smoothstep(.45,3.14159265,radiansPerPixel);
+}
+vec3 windWave(vec2 p,float span){
   return ${packet(0)}+${packet(4)};
 }
 // Sample at the physical intersection, keeping the filtering footprint
@@ -90,7 +97,7 @@ vec4 contactWaves(vec2 uv){
 }
 vec4 lakeSample(vec2 p){
   vec2 uv=(p-wakeChart.xy)*wakeChart.z;
-  vec4 water=vec4(windWave(p),0.);
+  vec4 water=vec4(windWave(p,0.),0.);
   #ifndef WIND_ONLY
     if(wakeChart.z>0. && max(abs(uv.x),abs(uv.y))<.5)
       water+=contactWaves(uv);
@@ -104,14 +111,14 @@ vec4 lakeSample(vec2 p){
 // Damped tangent-plane iterations stay bounded on grazing rays and only
 // run on the finite moving chart. The green channel is -dh/dz.
 export const wakeIntersection=/* glsl */`
-vec4 intersectWake(inout vec2 p,vec3 ray,out vec2 windSlope,out float crest){
+vec4 intersectWake(inout vec2 p,vec3 ray,out vec2 windSlope,out float crest,float span){
   crest=0.;
-  // Fade out geometric detail before a pixel spans a wave. The distant
-  // slope maps have their own footprint-aware filtering.
+  // Match the shoreline's geometric envelope. Filter height and slope
+  // together so a subpixel wave cannot shift the longer wave charts.
   float fade=1.-smoothstep(42.,116.,distance(cameraPosition,vec3(p.x,0.,p.y)));
   windSlope=vec2(0.);
   if(fade<=0.)return vec4(0.);
-  vec3 wind=fade*windWave(p);
+  vec3 wind=fade*windWave(p,span);
   windSlope=wind.xy;
   float side=ray.y>0.?1.:-1.;
   float approach=ray.y+dot(ray.xz,wind.xy);
@@ -141,7 +148,7 @@ vec4 intersectWake(inout vec2 p,vec3 ray,out vec2 windSlope,out float crest){
 }
 vec4 intersectWake(inout vec2 p,vec3 ray,out vec2 windSlope){
   float crest;
-  return intersectWake(p,ray,windSlope,crest);
+  return intersectWake(p,ray,windSlope,crest,0.);
 }
 `;
 
@@ -253,9 +260,14 @@ vec4 bankSample(vec3 r,float footprint) {
   // especially near the reflected skyline. Integrate the unresolved
   // angular spread along its dominant (elevation) axis. Preserve the
   // coverage weight of each ray and stay above the waterline.
-  if(footprint>.009 && r.y>.025){
-    float angle=.009*smoothstep(.009,.17,footprint)*smoothstep(.025,.11,r.y);
-    float spread=min(3.5*texel,.5*projectionMatrix[1][1]*angle);
+  // At 3.5 texels the three bilinear samples left gaps wider than a
+  // texel. Keep their supports overlapping at every resolution. The
+  // first projected rows can still straddle a clipped bank. Leave
+  // those samples on the biased centre ray until both lobes fit.
+  float room=.5*projectionMatrix[1][1]*r.y;
+  if(footprint>.009 && room>2.5*texel){
+    float angle=.009*smoothstep(.009,.17,footprint);
+    float spread=min(1.33*texel,.5*projectionMatrix[1][1]*angle)*smoothstep(2.5*texel,5.*texel,room);
     vec2 axis=vec2(0.,spread);
     bank=.5*bank+.25*(bankTap(uv+axis)+bankTap(uv-axis));
   }
@@ -284,10 +296,15 @@ vec3 waterFacet(inout vec2 p,vec3 ray,out mat2 dp,out vec4 wake,out float broken
   vec3 dy=vec3(0.,pixel.y,0.)*mat3(viewMatrix);
   vec3 beam=vec3((gl_FragCoord.xy-.5*size)*pixel,-1.)*mat3(viewMatrix);
   dp=dayWaterFootprint(beam,dx,dy,cameraPosition.y);
+  float span=sqrt(max(dot(dp[0],dp[0]),dot(dp[1],dp[1])));
   vec2 windSlope;
-  wake=intersectWake(p,ray,windSlope,crest);
+  wake=intersectWake(p,ray,windSlope,crest,span);
   broken=smoothstep(.011,.14,length(wake.xy)+.72*wake.a);
-  vec2 slope=windSlope+wake.xy+windFacets(p,dp,broken);
+  // Reflection doubles the angular excursion of the surface normal.
+  // Widen the existing wind mips at grazing footprints only. Keep the
+  // original metric for bed, shadows, contact and the optical path.
+  mat2 windPixel=dp*(1.+.55*smoothstep(.06,.65,span));
+  vec2 slope=windSlope+wake.xy+windFacets(p,windPixel,broken);
   if(crest>.0001){
     // Capillary breakup only where the solved surface overturns.
     // Refract the footprint by the moving crest before sampling it.
