@@ -18,7 +18,7 @@ Common fields: `id` (unique lowercase id), `kind`, `enabled` (default true),
 | `decals` | `size [w,h]` (required), `position`, `normal`, `rotation`, `pattern` ring/cross/splat/soft, `color`, `opacity`, `blend` | A flat square laid on a surface, seen from both sides. It is not projected onto what is round. |
 | `trails` | `attach` (required), `segments`, `duration`, `width`, `color`, `opacity`, `blend` | A ribbon along where the node has been, its flat side to the eye, thinner and fainter with age until `duration`. |
 | `billboards` | exactly one of `text` (canvas texture, needs a DOM) or `icon` disc/star/ring/cross/arrow, `size`, `position`, `color`, `opacity` | A square that faces the picture. `text` is drawn by a page alone, and by nothing without a DOM. |
-| `water` | `size`, `segments`, `waveHeight`, `waveLength`, `waveSpeed`, `windDirection`, `color`, `absorptionColor`, `depth`, `opacity`, `foam`, `skyColor`, `horizonColor` | A seeded directional spectrum, Fresnel reflection of a sky gradient of its own, Beer-Lambert style absorption over `depth` metres, crest foam. Procedural: `shallow-water*` and `spatial-water-exchange*` are physics solvers without a render path and are not wired here. |
+| `water` | `size`, `segments`, `waveHeight`, `waveLength`, `waveSpeed`, `windDirection`, `color`, `absorptionColor`, `depth`, `opacity`, `foam`, `skyColor`, `horizonColor` | A seeded directional spectrum, Fresnel reflection of the scene sky or a custom gradient, Beer-Lambert style absorption over `depth` metres, crest foam. The effect is procedural. Physics solvers `shallow-water*` and `spatial-water-exchange*` run separately. |
 | `volume` | `size`, `density`, `color`, `noise`, `shafts`, `lightDirection`, `position` | A box of fog: what of a ray is in it is cut in 24, each piece as thick as a noise says in its middle, and more so where light shafts fall. |
 | `glow` | `attach` (required), `color`, `intensity`, `power`, `scale` | Light on a shell around the first mesh of the node, where that turns away from the eye. |
 
@@ -47,19 +47,44 @@ the waves. Keep the ratio of `segments` to `size` when extending the lake.
 The same `seed`, `waveLength`, `windDirection`, `waveSpeed` and `waveHeight`
 give the same waves at a given resolution and time in both engines.
 
+When a document includes `environment.sky`, water takes its zenith and
+the mean of four horizon directions in linear light. This samples the sky
+once at scene construction, excluding the solar disc. The gradient
+approximates the sky and cannot reflect nearby objects. Set `skyColor` or
+`horizonColor` on the water to override either end independently. Scenes
+without a sky keep the original blue gradient.
+
+The [editable lake](../web/examples/scene-water/scene.json) places a buoy
+at mean water level in the same frame as the lake. To make it follow the
+waves, call this function before drawing each frame. The host owns the clock.
+
 ```js
-const built = buildSceneV2(document);
-built.effects.update(seconds, built.camera);
-const surface = built.effects.sampleWater('lake', x, z);
-if (surface) followWater(surface.height, surface.verticalVelocity, surface.normal);
+const built = buildSceneV2(lakeDocument);
+const buoy = built.objects.get('buoy');
+function update(seconds) {
+  const {x, z} = buoy.position;
+  const surface = built.effects?.sampleWaterAt('lake', x, z, seconds);
+  if (surface) buoy.position.y = surface.height;
+  built.effects?.update(seconds, built.camera);
+}
 ```
 
-After rendering in Rust, call `ColorRenderer::sample_water("lake", x, z)`.
+For fixed physics steps, `sampleWaterAt` accepts absolute seconds even
+before the first frame. It checks current visibility, reuses phases for
+contacts in the same step, and leaves rendering time and uniforms intact.
+`sampleWater('lake', x, z)` uses the last `update` time and visibility and
+returns `null` before that first update. In Rust, `Renderer` and
+`ColorRenderer` need a successful render first. Call
+`renderer.sample_water("lake", x, z)` for that frame, or
+`renderer.sample_water_at("lake", x, z, seconds)` for another time.
+`GpuScene` offers the same queries as soon as the scene is built, without
+reading pixels back from the GPU.
+
 Use coordinates in the effect's local frame, including when attached to a node.
 Height is measured from its own still level, in metres. Velocity is the rate of
 change of that height in m/s. The normal interpolates the vertex shading normals.
-Both queries use the displayed triangles, including the outer edge. Outside the
-mesh, before the first update or for missing or hidden water, the result is
+Both queries use the mesh triangles, including the outer edge. For non-finite
+inputs, points outside the mesh and missing or hidden water, the result is
 `null` on the web and `None` in Rust. This is a geometric query for placing
 objects or measuring immersion. It does not feed impulses into a fluid solver
 or determine whether a solid bank hides the water.

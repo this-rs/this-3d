@@ -1,0 +1,27 @@
+{
+  "version": "2",
+  "title": "Lac au crépuscule",
+  "camera": {"position": [0.3, 1.15, 5], "target": [0, 0.1, -1.5], "fov": 43},
+  "environment": {
+    "sky": {"mode": "gradient", "zenith": [0.06, 0.15, 0.31], "horizon": [0.93, 0.58, 0.33], "ground": "#34444e"}
+  },
+  "lights": [
+    {"kind": "ambient", "color": "#c7daff", "intensity": 0.7},
+    {"kind": "directional", "direction": [0.85, -0.35, -0.42], "color": "#ffd19a", "intensity": 2.5}
+  ],
+  "materials": [
+    {"id": "sand", "baseColor": "#b8a78c", "roughness": 0.95},
+    {"id": "shale", "baseColor": "#43464c", "roughness": 0.6},
+    {"id": "marker", "baseColor": "#fa682e", "roughness": 0.32}
+  ],
+  "nodes": [
+    {"id": "bed", "material": "sand", "position": [0, -1.4, 0], "primitive": {"kind": "plane", "width": 20, "depth": 20}},
+    {"id": "bank", "material": "sand", "position": [-4, -0.68, 0], "rotation": [0, 0, -13], "primitive": {"kind": "box", "width": 7, "height": 1.4, "depth": 20}},
+    {"id": "outcrop", "material": "shale", "position": [-2.3, -0.18, 0.15], "scale": [1.32, 0.9, 0.95], "primitive": {"kind": "sphere", "radius": 0.7}},
+    {"id": "rock", "material": "shale", "position": [-1.22, -0.16, 0.62], "scale": [0.85, 0.77, 1.1], "primitive": {"kind": "sphere", "radius": 0.38}},
+    {"id": "buoy", "material": "marker", "position": [0.65, 0, 1.25], "primitive": {"kind": "sphere", "radius": 0.22}}
+  ],
+  "effects": [
+    {"id": "lake", "kind": "water", "seed": 11, "windDirection": 22, "waveHeight": 0.095, "waveLength": 4, "depth": 1.4, "color": "#23777b", "absorptionColor": "#103b4e", "foam": 0.07}
+  ]
+}

@@ -34,12 +34,12 @@ impl ColorRenderer {
     /// Sample the last successfully rendered frame, before any pending
     /// time change. Returns None outside the grid or for absent or hidden water.
     pub fn sample_water(&self, id: &str, x: f64, z: f64) -> Option<WaterSample> {
-        let scene = self.prior.as_ref()?;
-        let effect = scene.effects.iter().find(|e| e.id == id)?;
-        let crate::layers::Kind::Water(sea) = &effect.kind else {
-            return None;
-        };
-        sea.sample(x, z, scene.crossed.time)
+        self.prior.as_ref()?.sample_water(id, x, z)
+    }
+
+    /// Use the same mesh at an absolute time without advancing the frame.
+    pub fn sample_water_at(&self, id: &str, x: f64, z: f64, seconds: f64) -> Option<WaterSample> {
+        self.prior.as_ref()?.sample_water_at(id, x, z, seconds)
     }
 
     /// The moment that the pictures to come are of, in seconds: a `grain` changes with it, and so do most `effects`.

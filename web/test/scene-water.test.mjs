@@ -30,6 +30,73 @@ test('sample the displayed triangles on either side of the diagonal, including e
   }
 });
 
+function waterData(effects) {
+  let water;
+  effects.layers({sea(_frame, data) { water = data; }});
+  return water;
+}
+
+test('physics steps can sample before and between frames without changing the displayed waves', () => {
+  for (const {water, x, z, time} of rows) {
+    const {effects, camera, dispose} = scene(water);
+    const at = t => effects.sampleWaterAt('lake', x, z, t);
+    const early = at(time);
+    equal(effects.sampleWater('lake', x, z), null);
+    effects.update(time, camera);
+    const displayed = waterData(effects);
+    deepEqual(effects.sampleWater('lake', x, z), early);
+    const next = time + 1 / 60, predicted = at(next);
+    deepEqual(at(next), predicted);
+    deepEqual(at(time), early);
+    equal(at(Infinity), null);
+    equal(at(NaN), null);
+    equal(effects.sampleWaterAt('lake', 15, z, time), null);
+    equal(effects.sampleWaterAt('absent', x, z, time), null);
+    deepEqual(waterData(effects), displayed);
+    equal(effects.moment, time);
+    effects.update(next, camera);
+    deepEqual(effects.sampleWater('lake', x, z), predicted);
+    effects.object.visible = false;
+    equal(at(time), null);
+    deepEqual(effects.sampleWater('lake', x, z), predicted);
+    effects.object.visible = true;
+    dispose();
+    equal(at(time), null);
+  }
+});
+
+test('water follows the scene sky and takes independent overrides in linear light', () => {
+  const doc = JSON.parse(readFileSync(new URL('../examples/scene-water/scene.json', import.meta.url), 'utf8'));
+  const read = () => {
+    const {effects, camera, dispose, objects} = buildSceneV2(doc);
+    const {position} = objects.get('buoy');
+    const sample = effects.sampleWaterAt('lake', position.x, position.z, 2);
+    position.y = sample.height;
+    effects.update(2, camera);
+    deepEqual(effects.sampleWater('lake', position.x, position.z), sample);
+    const water = waterData(effects);
+    dispose();
+    return [water.sky, water.horizon];
+  };
+  const {sky} = doc.environment;
+  deepEqual(read(), [sky.zenith, sky.horizon]);
+  doc.effects[0].skyColor = '#000000';
+  deepEqual(read(), [[0, 0, 0], sky.horizon]);
+  sky.mode = 'color';
+  deepEqual(read(), [[0, 0, 0], sky.zenith]);
+  delete doc.effects[0].skyColor;
+  doc.effects[0].horizonColor = '#000000';
+  deepEqual(read(), [sky.zenith, [0, 0, 0]]);
+  delete doc.effects[0].horizonColor;
+  doc.environment.sky = {mode: 'procedural', sunDirection: [1, .2, 0]};
+  const day = read();
+  ok(day.flat().every(Number.isFinite));
+  doc.environment.sky.sunDirection = [0, -1, 0];
+  const night = read();
+  ok(night.flat().every(Number.isFinite));
+  ok(day[1][0] > night[1][0]);
+});
+
 // Phase-averaged height autocorrelation at the same offset once, twice
 // and three times. Search a full half-disc, not just the wind axis.
 function repeat(waves) {

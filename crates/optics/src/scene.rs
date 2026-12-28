@@ -896,7 +896,7 @@ impl Scene {
             .map(identifier)
             .collect::<Result<BTreeSet<_>>>()?;
         effects::validate(&doc, &names)?;
-        let effects = authored::read(&doc, |id| {
+        let effects = authored::read(&doc, &air.sky, |id| {
             let (world, visible, first) = &hosts[id];
             authored::Host {
                 frame: world.matrix(),

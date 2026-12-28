@@ -1,5 +1,6 @@
 //! What each effect of an admitted document is, with what it does not say: the
 //! defaults are those of a page (`web/src/scene-effects.js`).
+use crate::air::Sky;
 use crate::layers::{Effect, Kind, Mark, Mist, Sea, light};
 use crate::particles::{Emitter, Source, rand, share};
 use crate::scene::Object;
@@ -93,6 +94,7 @@ fn emitter(e: &Value) -> Emitter {
     }
 }
 // Wave vector, amplitude and phase in the same order as scene-water.js.
+// Cache the rate here, shared by every contact and ray through this water.
 // Keep the mean-square elevation of the original three directions.
 fn waves(
     seed: u32,
@@ -101,7 +103,8 @@ fn waves(
     wind: f64,
     size: [f64; 2],
     segments: u32,
-) -> Vec<[f64; 4]> {
+    speed: f64,
+) -> Vec<[f64; 5]> {
     const MODES: [(f64, f64, f64); 8] = [
         (0.861, -0.29, 9.4),
         (1047. / 1000., 0.67, 8.7),
@@ -115,6 +118,11 @@ fn waves(
     let samples = f64::from(segments) * long * (1.217 / 3.071) / size[0].max(size[1]);
     let spread = |i| (rand(seed, i, 1) - 0.5) * 1.2;
     let phase = |i| rand(seed, i, 2) * TAU;
+    let wave = |angle: f64, k: f64, height: f64, rank: u32| {
+        let (x, z) = (angle.cos() * k, angle.sin() * k);
+        let rate = speed * (9.81 * x.hypot(z)).sqrt();
+        [x, z, height, phase(rank), rate]
+    };
     if samples <= 2. || tall == 0. {
         return (0..3)
             .map(|rank| {
@@ -122,7 +130,7 @@ fn waves(
                 let angle = wind + spread(rank);
                 let k = TAU / (long * (1. - 0.28 * i));
                 let height = tall * (1. - 0.3 * i) / (1. + i);
-                [angle.cos() * k, angle.sin() * k, height, phase(rank)]
+                wave(angle, k, height, rank)
             })
             .collect();
     }
@@ -141,7 +149,7 @@ fn waves(
         let angle = wind + spread(rank as u32) * (1. - 0.8 * mix) + offset * mix;
         let k = TAU / long * (ratio * (1. - mix) + frequency / 1.217 * mix);
         let height = base * (1. - mix) + weight * gain * mix;
-        waves.push([angle.cos() * k, angle.sin() * k, height, phase(rank as u32)]);
+        waves.push(wave(angle, k, height, rank as u32));
     }
     let scale = tall * (energy / waves.iter().map(|w| w[2] * w[2]).sum::<f64>()).sqrt();
     for wave in &mut waves {
@@ -149,7 +157,7 @@ fn waves(
     }
     waves
 }
-fn sea(e: &Value) -> Sea {
+fn sea(e: &Value, above: Option<&Sky>) -> Sea {
     let (seed, tall) = (number(e, "seed", 0.) as u32, number(e, "waveHeight", 0.2));
     let (long, wind) = (
         number(e, "waveLength", 4.),
@@ -157,15 +165,26 @@ fn sea(e: &Value) -> Sea {
     );
     let size = pair(e, "size", [20., 20.]);
     let segments = number(e, "segments", 64.) as u32;
+    let speed = number(e, "waveSpeed", 1.);
+    // Sample the scene sky without the sun's disc. See reflectedSky on the page.
+    let sky = match above {
+        Some(s) if e.get("skyColor").is_none() => s.even(V::Y),
+        _ => color(e, "skyColor", "#8fb8e8"),
+    };
+    let horizon = match above {
+        Some(s) if e.get("horizonColor").is_none() => {
+            (s.even(V::X) + s.even(-V::X) + s.even(V::Z) + s.even(-V::Z)) * 0.25
+        }
+        _ => color(e, "horizonColor", "#dbe9f5"),
+    };
     Sea {
         size,
         segments,
-        waves: waves(seed, tall, long, wind, size, segments),
-        speed: number(e, "waveSpeed", 1.),
+        waves: waves(seed, tall, long, wind, size, segments, speed),
         color: color(e, "color", "#1e6f8f"),
         deep: color(e, "absorptionColor", "#0a3a4a"),
-        sky: color(e, "skyColor", "#8fb8e8"),
-        horizon: color(e, "horizonColor", "#dbe9f5"),
+        sky,
+        horizon,
         depth: number(e, "depth", 2.),
         opacity: number(e, "opacity", 0.85),
         foam: number(e, "foam", 0.4),
@@ -183,10 +202,11 @@ pub(crate) fn kinds(doc: &Value) -> std::collections::BTreeSet<String> {
         .collect()
 }
 /// The effects of an admitted document that show, in its order. `host` says what a node is.
-pub(crate) fn read<'a>(doc: &Value, host: impl Fn(&str) -> Host<'a>) -> Vec<Effect> {
+pub(crate) fn read<'a>(doc: &Value, sky: &Sky, host: impl Fn(&str) -> Host<'a>) -> Vec<Effect> {
     let Some(list) = doc.get("effects").and_then(Value::as_array) else {
         return Vec::new();
     };
+    let above = doc["environment"]["sky"].is_object().then_some(sky);
     let mut effects = Vec::new();
     for e in list.iter().filter(|e| e["enabled"] != false) {
         let node = e["attach"].as_str().map(&host);
@@ -246,7 +266,7 @@ pub(crate) fn read<'a>(doc: &Value, host: impl Fn(&str) -> Host<'a>) -> Vec<Effe
                 };
                 (DAffine3::IDENTITY, kind)
             }
-            Some("water") => (moved, Kind::Water(sea(e))),
+            Some("water") => (moved, Kind::Water(sea(e, above))),
             Some("volume") => {
                 let mist = Mist {
                     half: triple(e, "size", V::splat(4.)) / 2.,

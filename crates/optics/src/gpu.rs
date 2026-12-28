@@ -10,7 +10,7 @@ use crate::{
     PreparedStaticAssets,
     air::{Sky, Thickness, Tone},
     facets,
-    layers::{Item, Kind, Memory},
+    layers::{Item, Kind, Memory, Sea},
     scene::{Geometry, Light, MeshCache, Object, Scene, Shape, Skin, Surface},
     texture::{MAX_BITMAP_PIXELS, MAX_BITMAP_SIDE, SIZE, Texels},
     tree, validate_canvas,
@@ -310,6 +310,22 @@ pub struct GpuScene {
 pub struct Places(Memory);
 
 impl GpuScene {
+    /// Query water at local XZ coordinates of this scene without reading back pixels.
+    pub fn sample_water(&self, id: &str, x: f64, z: f64) -> Option<crate::WaterSample> {
+        self.scene.sample_water(id, x, z)
+    }
+
+    /// Use the same mesh at an absolute time without changing the GPU data.
+    pub fn sample_water_at(
+        &self,
+        id: &str,
+        x: f64,
+        z: f64,
+        seconds: f64,
+    ) -> Option<crate::WaterSample> {
+        self.scene.sample_water_at(id, x, z, seconds)
+    }
+
     /// Validate through the Rust parser, then refuse what this path would draw otherwise. Its effects are what they are at the
     /// start of time.
     pub fn parse(source: &str, width: u32, height: u32, samples: u32) -> Result<Self, String> {
@@ -1150,7 +1166,7 @@ fn layers(out: &mut Sheet, scene: &Scene, turns: bool) -> [usize; 4] {
                 };
                 let axes = effect.frame.matrix3;
                 let each = |k: usize| V::from_array(std::array::from_fn(|i| sea.waves[i][k]));
-                let phases = std::array::from_fn(|i| sea.turned(&sea.waves[i], crossed.time));
+                let phases = std::array::from_fn(|i| Sea::turned(&sea.waves[i], crossed.time));
                 let extra = &sea.waves[3..];
                 let bound = extra.iter().map(|w| w[2].abs()).sum();
                 let mut rows = into();
@@ -1168,7 +1184,7 @@ fn layers(out: &mut Sheet, scene: &Scene, turns: bool) -> [usize; 4] {
                     row(sea.horizon, 0.),
                 ]);
                 for w in extra {
-                    rows.push([w[0], w[1], w[2], sea.turned(w, crossed.time)]);
+                    rows.push([w[0], w[1], w[2], Sea::turned(w, crossed.time)]);
                 }
                 parts.push((at, 3., rows));
                 continue;
@@ -1565,6 +1581,58 @@ mod tests {
                     assert!((expected(i, u, v) - t.at(u, v).0).length() < 1e-12);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn the_lake_inherits_the_sky_unless_overridden() {
+        let source = include_str!("../../../web/examples/scene-water/scene.json");
+        let mut doc: Value = serde_json::from_str(source).unwrap();
+        let colors = |doc: &Value| {
+            let view = of(doc);
+            let Kind::Water(sea) = &view.scene.effects[0].kind else {
+                panic!("expected water");
+            };
+            (sea.sky, sea.horizon)
+        };
+        let zenith = V::new(0.06, 0.15, 0.31);
+        let horizon = V::new(0.93, 0.58, 0.33);
+        let (top, edge) = colors(&doc);
+        assert!((top - zenith).length() < 1e-12);
+        assert_eq!(edge, horizon);
+        doc["effects"][0]["skyColor"] = json!("#000000");
+        assert_eq!(colors(&doc), (V::ZERO, horizon));
+        doc["environment"]["sky"]["mode"] = json!("color");
+        assert_eq!(colors(&doc), (V::ZERO, zenith));
+        doc["effects"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("skyColor");
+        doc["environment"]["sky"] = json!({"mode":"procedural","sunDirection":[1,0.2,0]});
+        let (top, day) = colors(&doc);
+        doc["environment"]["sky"]["sunDirection"] = json!([0, -1, 0]);
+        let (bottom, night) = colors(&doc);
+        assert!([top, day, bottom, night].into_iter().all(V::is_finite));
+        assert!(day.x > night.x);
+    }
+
+    #[test]
+    fn resolved_water_writes_all_five_extra_modes_and_their_bound() {
+        let mut doc = named("effect-water");
+        doc["effects"][0]["segments"] = json!(64);
+        let time = 1.75;
+        let view = GpuScene::at(&doc.to_string(), 48, 36, 1, time, &mut Places::default()).unwrap();
+        let Kind::Water(sea) = &view.scene.effects[0].kind else {
+            panic!("expected water");
+        };
+        let row = |index| texel(&view.solids.0, index);
+        let first = row(view.over[0] as usize)[0] as usize;
+        assert_eq!(sea.waves.len(), 8);
+        let bound: f64 = sea.waves[3..].iter().map(|w| w[2].abs()).sum();
+        assert_eq!(row(first + 10)[3], bound as f32);
+        for (i, w) in sea.waves[3..].iter().enumerate() {
+            let expected = [w[0], w[1], w[2], Sea::turned(w, time)];
+            assert_eq!(row(first + 14 + i), expected.map(|n| n as f32));
         }
     }
 
