@@ -1,7 +1,7 @@
 // Near-field materials and plants for the CPU depth renderer. Placement
 // uses the two planetary charts of the WebGL scene, even after re-landing.
 import {noise,radius as R,trailDistance} from './site.js';
-import {niche,regionalClimate,stemTraits,trunkRadius} from './ecology.js';
+import {niche,regionalClimate,stemTraits,tall,trunkRadius} from './ecology.js';
 import {highlight} from './software-light.js';
 import {worldFrame} from './world.js';
 import {createPlacement,randomStream,climate,grade} from './placement.js';
@@ -50,12 +50,12 @@ function rootSites(frame){
         if(!inlet(p)||Math.abs(p.u)<17+Math.abs(p.v)*.16)return;
         const {y,trees,wet}=climate(p);
         if(y<1.4||rand()>=trees||rand()<smooth((grade(p,y).slope-.49)/.65))return;
-        const h=(3.8+9*rand()**1.25)*(.86+.39*wet)*Math.min(1,.38+y/11)*(.59+.41*trees);
+        const h=tall(3.8+9*rand()**1.25)*(.86+.39*wet)*Math.min(1,.38+y/11)*(.59+.41*trees);
         plant(p,y,h,seed,'pine');
       });
       for(const [u,v,h,seed] of pines){
         const p=placement.project(u,v);
-        plant(p,frame.height(p.x,p.z),h,seed,'pine');
+        plant(p,frame.height(p.x,p.z),tall(h),seed,'pine');
       }
       for(const [u,v,r] of boulders){
         const p=placement.project(u,v);

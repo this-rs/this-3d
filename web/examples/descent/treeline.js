@@ -3,10 +3,12 @@ import {daylightGLSL} from '../../src/daylight.js';
 import {treeAirGLSL,treeAirUniforms} from './landscape-light.js';
 import * as THREE from 'three';
 import {stride} from '../../presentation/planet-rings.js';
-import {crownAtlas,treelineBudget,rootGradient} from './forest.js';
+import {treelineBudget,nearby as promoted} from './forest.js';
+import {formGLSL} from './timber.js';
+import {impostorGLSL,impostorReadGLSL,halves} from './impostor.js';
 import {instanceWrites} from './meadow.js';
 import {createPlacement,climate,grade,randomStream} from './placement.js';
-import {niche,trunkRadius} from './ecology.js';
+import {niche,tall,trunkRadius} from './ecology.js';
 import {radius} from './site.js';
 
 const bin=x=>Math.floor(x/32);
@@ -70,7 +72,7 @@ function localStand(all,forest,{offsets,indices,width,height,i0,j0,peak}){
   // A diameter of N cells can touch N+1 cells on either axis. Limit
   // the transfer distance to the guaranteed capacity of both batches.
   const side=Math.floor(Math.sqrt(treelineBudget/peak));
-  const end=Math.min(56,16*Math.max(0,side-1)),start=end*.64;
+  const end=Math.min(promoted,16*Math.max(0,side-1)),start=end*.72;
   function visit(x,z,r,callback){
     const maxI=Math.min(width-1,bin(x+r)-i0),maxJ=Math.min(height-1,bin(z+r)-j0);
     for(let i=Math.max(0,bin(x-r)-i0);i<=maxI;i++){
@@ -86,12 +88,7 @@ function localStand(all,forest,{offsets,indices,width,height,i0,j0,peak}){
     const angle=tint*19.7+species*1.17+(mapSite?mapSite.rotation(x,z):0);
     const light=.64+.34*Math.sqrt(all[k+4]);
     const data=new Float32Array([x,y,z,h,Math.cos(angle),Math.sin(angle),light,1,
-      all[k+5]/.56,0,0,tint-.5+2*species,.24,.63,.94,0]);
-    if(forest.height?.length>=3&&forest.height!==forest.origin?.height){
-      const normal=new Float32Array(3);
-      forest.height(x,z,normal);
-      data.bed=rootGradient(normal);
-    }
+      1.7*all[k+5]+.12,0,0,tint-.5+2*species,.24,.63,.94,0]);
     records.set(k,data);
     return data;
   }
@@ -100,7 +97,9 @@ function localStand(all,forest,{offsets,indices,width,height,i0,j0,peak}){
       const d2=(x-all[k])**2+(y-all[k+1])**2+(z-all[k+2])**2;
       if(d2<end*end)show(records.get(k)??stem(k),0,1-smooth(d2,start*start,end*end));
     });
-  });
+  },(x,z,r,found)=>visit(x,z,r,k=>{
+    if(Math.hypot(x-all[k],z-all[k+2])<r)found(records.get(k)??stem(k));
+  }));
   const trunks=[];
   let lastX,lastZ;
   function nearby(x,z){
@@ -158,7 +157,7 @@ function meshStand({vertices:v,annuli},sun){
       const cover=smooth(stand,near?.21:.31,.74)*zone*(1-smooth(d,2900,4400))*
         (1-smooth(y,128+120*stand,330+210*stand));
       if(rand()>cover)continue;
-      const h=(7+10*rand())*(.44+.66*cover)*smooth(y,2,11);
+      const h=.8*tall(7+10*rand())*(.44+.66*cover)*smooth(y,2,11);
       const wet=Math.max(0,Math.min(1,stand));
       const leaf=.61*wet*(1-smooth(y,160,480)),pine=.45*(1-wet);
       trees.push({x,y,z,h,d,shade,...habit(rand,wet,leaf,pine)});
@@ -187,7 +186,7 @@ function planetStand(sun,origin,height){
     if(draw*local.trees>=cover)return seedSite;
     const direction=p.turn+p.sign*down;
     const shade=Math.max(0,inv*(sun.y+slope*(sun.x*Math.cos(direction)+sun.z*Math.sin(direction))));
-    const h=(7+10*rand())*(.44+.66*rooting)*stature*smooth(altitude,2,11);
+    const h=.8*tall(7+10*rand())*(.44+.66*rooting)*stature*smooth(altitude,2,11);
     const d=Math.hypot(x,z),y=height(x,z);
     if(d<=4300&&y>0&&y<777){
       const tint=THREE.MathUtils.clamp(damp+.6*aridity-.7*tropical,0,1);
@@ -264,7 +263,7 @@ export function bakeTreeline(data,sun,origin,height){
   return {all,shade,...indexStand(all)};
 }
 
-export function createTreeline(data,atlas,sun,light,forest,baked){
+export function createTreeline(data,{texture,boxes:halfOf},sun,light,forest,baked){
   const {all,shade,boxes,starts,crowns,grid}=baked??bakeTreeline(data,sun,forest?.origin,forest?.height);
   const side=1024,visible=new Uint8Array(boxes.length/6),bounds=new THREE.Box3();
   const smooth=THREE.MathUtils.smoothstep;
@@ -274,7 +273,8 @@ export function createTreeline(data,atlas,sun,light,forest,baked){
   shadow.minFilter=THREE.LinearMipmapLinearFilter;
   shadow.needsUpdate=true;
   const g=new THREE.InstancedBufferGeometry();
-  g.setAttribute('position',new THREE.Float32BufferAttribute([-.88,0,0,.88,0,0,0,1.31,0],3));
+  g.setAttribute('position',new THREE.Float32BufferAttribute([-1,0,0,1,0,0,-1,1,0,1,1,0],3));
+  g.setIndex([0,1,2,2,1,3]);
   const buffer=new THREE.InstancedInterleavedBuffer(new Float32Array(all.length),8);
   const bits=new Uint32Array(Math.ceil(crowns.length/32));
   const slots=new Uint32Array(crowns.length),writes=instanceWrites(buffer);
@@ -283,72 +283,72 @@ export function createTreeline(data,atlas,sun,light,forest,baked){
   g.setAttribute('form',new THREE.InterleavedBufferAttribute(buffer,4,4));
   g.instanceCount=0;
   const fade={value:1},local=forest?localStand(all,forest,grid):null;
-  // Both the mirrored and direct view use the same array as the two
-  // crossed planes of the promoted stand. A standalone mesh owns its copy.
-  const shared=forest?.silhouettes??(atlas?.isDataArrayTexture?atlas:null);
-  const silhouettes=shared??crownAtlas();
   const material=new THREE.ShaderMaterial({
     transparent:true,depthWrite:false,
-    uniforms:{plantWind:{value:new THREE.Vector4()},atlas:{value:silhouettes},...treeAirUniforms(sun,light),fade,
+    uniforms:{plantWind:{value:new THREE.Vector4()},pictures:{value:texture},...treeAirUniforms(sun,light),fade,
       transfer:{value:local?.range??new THREE.Vector2()}},
     vertexShader:treeAirGLSL+plantWindGLSL+`
       attribute vec4 root,form;
       uniform vec2 transfer;
+      ${formGLSL}
+      ${impostorGLSL.replace('HALVES',halves(halfOf))}
       varying float opacity;
-      varying vec3 coord,colour,scatter;
+      varying vec2 st;
+      varying vec3 sunA,sunB,sunshine,skyshine,scatter;
+      varying vec4 seen;
       void main(){
         vec3 delta=root.xyz-cameraPosition;
         // The reflection pass intentionally omits the detailed forest.
         opacity=cameraPosition.y<0.||transfer.y==0.?1.:smoothstep(transfer.x,transfer.y,dot(delta,delta));
         if(opacity==0.){gl_Position=vec4(0.,0.,2.,1.);return;}
         float leaf=1.-abs(form.w-1.),pine=step(1.5,form.w);
-        // Extend just the upper corner of the single triangle to fit
-        // round crowns. UV coordinates still end at the same treetop.
-        float y=position.y*(1.+.32*leaf+.21*pine);
-        vec2 right=vec2(-delta.z,delta.x)/max(.001,length(delta.xz));
+        // The same tree as the one that takes its place near the eye.
+        float tag=form.z-.5+2.*form.w,tint=tag-2.*form.w;
+        float which=treeForm(form.w,root.w,tint);
+        vec2 toward=-delta.xz/max(.001,length(delta.xz));
+        float turn=form.z*19.7+form.w*1.17;
+        vec2 own=vec2(cos(turn),sin(turn)),aside=vec2(-own.y,own.x);
+        seen=picture(which,vec2(dot(own,toward),dot(aside,toward)));
+        vec3 beam=vec3(dot(own,sun.xz),sun.y,dot(aside,sun.xz));
+        sunA=sunFrom(seen.x,beam);sunB=sunFrom(seen.y,beam);
+        seen.z=smoothstep(.3,.7,seen.z);
+        float y=position.y*1.06-.04;
+        st=vec2(.5+.5*position.x,position.y);
+        float lean=.62*asin(clamp(-delta.y/max(1.,length(delta)),0.,1.));
         vec3 p=root.xyz;
-        p.xz+=root.w*right*position.x*form.y;
-        p.y+=root.w*(y*1.16-.16);
+        p.xz+=root.w*vec2(toward.y,-toward.x)*position.x*half18[int(which)]*sqrt(1.7*form.y+.12);
+        p+=root.w*y*vec3(-sin(lean)*toward.x,cos(lean),-sin(lean)*toward.y);
         p.xz+=stemBend(root,p);
         vec3 visibility=dayVisibility(root.xz);
         // Diffuse reflectance in linear RGB, in the same range as
         // standColour on the terrain. Use the same direct, sky and
         // terrain bounce channels in the mirror and direct view.
-        vec3 rho=vec3(.011,.019,.012)+leaf*vec3(.014,.019,.001)+pine*vec3(.008,.009,.001);
+        vec3 rho=vec3(.014,.020,.010)+leaf*vec3(.015,.018,.000)+pine*vec3(.007,.006,.002);
         rho*=mix(.67,1.31,form.z);
         vec3 ambient=dayAmbient(vec3(0.,.32,0.),visibility);
-        // Interpolate radiance, not squared brightness. The apex of
-        // the triangle extends above the treetop to fit broad crowns.
-        float side=position.x*dot(right,sun.xz);
         float back=max(0.,dot(normalize(delta),sun));
-        // At grazing incidence the lit face turns away from the eye.
-        // Leave the transmitted light at the tips as a separate term.
-        float direct=visibility.r*form.x*(.47+.71*y+.48*side)*(1.-.84*back*back);
-        float through=visibility.r*back*back*y*(.025+.055*leaf);
-        vec3 crown=rho*(ambient*(.49+.69*y)+dayBeam*(direct+vec3(1.,.86,.24)*through));
+        sunshine=rho*dayBeam*visibility.r*sqrt(form.x)*(2.1+vec3(1.,.86,.24)*back*back*(.5+1.1*leaf));
+        skyshine=rho*ambient*1.5;
         vec3 sight=p-cameraPosition,transmittance;
         float d=max(.001,length(sight));
         landscapeTransport(sight/d,d,transmittance,scatter);
-        colour=crown*transmittance;
-        // Match the rounded promoted tag before selecting the habit.
-        // A fixed flank per stem avoids popping when the camera turns.
-        float tag=form.z-.5+2.*form.w;
-        float tint=tag-2.*form.w;
-        float habit=floor(fract(root.w*17.23+tint*7.61)*6.);
-        float flank=step(.5,fract(form.z*31.7));
-        coord=vec3(position.x+.5,y,form.w*12.+2.*habit+flank);
+        sunshine*=transmittance;skyshine*=transmittance;
         gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
       }`,
-    fragmentShader:daylightGLSL+`
-      uniform highp sampler2DArray atlas;
+    fragmentShader:daylightGLSL+/* glsl */`
+      ${impostorReadGLSL}
       uniform float fade;
       varying float opacity;
-      varying vec3 coord,colour,scatter;
+      varying vec2 st;
+      varying vec3 sunA,sunB,sunshine,skyshine,scatter;
+      varying vec4 seen;
       void main(){
-        float cover=texture(atlas,coord,-.74).r;
-        float edge=max(abs(coord.x-.5),abs(coord.y-.5));
-        float a=(1.-smoothstep(.38,.5,edge))*smoothstep(.039,.44,cover);
-        vec3 c=colour*(.72+.62*cover)+scatter;
+        vec4 v=mix(readPicture(seen.w,seen.x,st,sunA),readPicture(seen.w,seen.y,st,sunB),seen.z);
+        float a=smoothstep(.06,.80,v.w);
+        if(a<.01)discard;
+        v.xyz/=v.w;
+        vec3 crown=(sunshine*v.x+skyshine*v.y)*mix(vec3(1.),vec3(2.4,1.7,2.),v.z);
+        vec3 c=crown+scatter;
         gl_FragColor=vec4(cameraPosition.y<0.?c:dayDisplay(c),fade*a*opacity);
       }`,
   });
@@ -407,7 +407,6 @@ export function createTreeline(data,atlas,sun,light,forest,baked){
     writes.publish();
   },dispose(){
     forest?.attachTreeline(null);
-    if(!shared)silhouettes.dispose();
     shadow.dispose();g.dispose();material.dispose();
   }};
 }

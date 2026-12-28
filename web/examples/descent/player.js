@@ -292,7 +292,7 @@ function turn(dx,dy){
   aim.pitch=Math.max(-Math.PI/2,Math.min(Math.PI/2,offset+aim.pitch+dy))-offset;
 }
 
-let shownWeather,shown,yaw,pitch,x,z,moving,wet=false,swash=false,draining=false,drying=false,dryTimer;
+let shownWeather,shown,yaw,pitch,x,z,moving,wet=false,swash=false,draining=false,drying=false,growing=false,dryTimer;
 function invalidate(){
   resetReport();
   samples.length=0;
@@ -355,6 +355,9 @@ function draw(force=false,now=performance.now()){
   phase=next;
   if(!suspended&&!status.hidden)status.hidden=true;
   measureGpu=false;
+  // The nearest trees are made a little with each image: ask for the next.
+  growing=!!stats.growing;
+  if(growing)schedule();
   const rateWater=stats.rain+stats.snow+stats.hail;
   const showFall=!stats.under&&(!!stats.hailSample||rateWater>=.1)&&!snowMode;
   precipitationLabel.hidden=!showFall;
@@ -675,7 +678,7 @@ function frame(now){
         transfer.hidden=!blocked;
       }else transfer.hidden=running&&progress<orbitalLimit;
     }
-    const drawn=draw(hailPlayer.advance(now)||live||drying||!!pending&&(!pending.aerial||pending.globe),now);
+    const drawn=draw(hailPlayer.advance(now)||live||drying||growing||!!pending&&(!pending.aerial||pending.globe),now);
     if(drawn)sample(now);
     // Keep a held grab across the globe/flight boundary and long trackpad
     // sweeps. Only request a new chart if the old one runs out of coverage.

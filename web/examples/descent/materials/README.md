@@ -16,8 +16,12 @@ assets.
 The local names omit the resolution. Original paths follow the pattern
 `https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/<id>/<id>_<channel>_1k.jpg`
 with `diff` for the base file and `nor_gl` for the `-normal` file.
+Snow keeps the original channel names (`nor_gl`, `disp`, `rough`).
 
 The three archived Snow 02 maps (`nor_gl`, `disp`, `rough`) include marks
 in the scanned surface. The renderer generates clean crystal slopes,
 height and roughness in `snowTexels()` instead. Wind shapes the larger
 drifts, and only ground contacts add footprints.
+
+`trees.bin` is not a scan. `crates/flora` grows it from this repository alone
+([how](../../../../docs/trees.md)), and its tests compare the two.

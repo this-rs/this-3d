@@ -7,20 +7,24 @@ import {engines} from '../../scripts/support/engines.mjs';
 const code=buildSync({stdin:{resolveDir:import.meta.dirname,contents:`
   import * as THREE from 'three';
   import {createTreeline} from './treeline.js';
+  import {pictures} from './impostor.js';
   const renderer=new THREE.WebGLRenderer({canvas:document.querySelector('canvas'),alpha:true});
   renderer.setSize(2,1,false);
   const scene=new THREE.Scene(),camera=new THREE.OrthographicCamera(-1,1,.5,-.5,.1,5000);
   const gl=renderer.getContext();
-  // One 10 m tree. The two central texels are both fully opaque but
-  // have different density. Repeat them across every habit and flank.
+  // One 10 m tree. The two halves of its picture are both fully opaque
+  // but send back a different share of the light. Repeat them for every
+  // form and side: this one shows its back, a picture in a mirror.
   const baked={all:new Float32Array([0,16,0,10,1,.5,.5,0]),shade:new Uint8Array(1024*1024),
     boxes:[-10,-30,-10,10,30,10],starts:[0,1],crowns:[0]};
-  const atlas=new THREE.DataArrayTexture(Uint8Array.from({length:72},(_,i)=>i%2?255:128),2,1,36);
-  atlas.format=THREE.RedFormat;
+  const layers=18*pictures,texels=new Uint8Array(8*layers);
+  for(let i=0;i<layers;i++)texels.set(i%2?[192,192,192,0,96,96,96,0]:[192,192,192,255,96,96,96,255],8*i);
+  const atlas=new THREE.DataArrayTexture(texels,2,1,layers);
   atlas.needsUpdate=true;
+  const boxes=Array.from({length:18},()=>new THREE.Vector4(10,10,0,.4));
   const sun=new THREE.Vector3(0,.08,-1).normalize();
   const map=new THREE.DataTexture(new Uint8Array(4*32),1,32),axis=new THREE.Vector2();
-  const stand=createTreeline(null,atlas,sun,{map,axis},null,baked);
+  const stand=createTreeline(null,{texture:atlas,boxes},sun,{map,axis},null,baked);
   scene.add(stand.mesh);
   function sample(distance,mirror,firstLitRow=32){
     // Put the root in row 16 and the eye in row 28. Lighting only

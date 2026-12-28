@@ -69,10 +69,10 @@ test('fern and rosette tufts filter to olive green and fit the existing blade cu
 });
 
 function bush(habitat,turn=0,slope=.79){
-  const site={x:4,z:-7,h:6,seed:3197,turn,down:.55,slope,habitat};
+  const site={x:4,z:-7,h:2.6,seed:3197,turn,down:.55,slope,habitat};
   const obstacles=[];
   const finish=plantCopse({mapSite:{},sites:{aspen:[site]},height:()=>32,sun,
-    shade:{project:()=>()=>{},stamp(){}},canopy:{cast(){},receiver:()=>0},limb(){},obstacles});
+    shade:{project:()=>()=>{},stamp(){}},canopy:{cast(){},receiver:()=>0},limb(){},tree(){throw Error('a thicket is not a tree');},obstacles});
   return {finish,obstacles};
 }
 

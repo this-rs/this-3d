@@ -8,6 +8,7 @@ import {grid} from './site.js';
 import {createFooting} from './footing.js';
 import {treadSurface} from './tread.js';
 import {bakeCanopy} from './foliage.js';
+import {bakeTwigs} from './twigs.js';
 import {bakeForest,siteHabitat} from './forest.js';
 import {bakeHiker,trailPose} from './hiker.js';
 import {bakeGrove} from './grove.js';
@@ -37,7 +38,7 @@ function plants(h,origin,sun){
 
 install(async(job,origin,dir,port,options)=>{
   const sun=new Vector3(dir.x,dir.y,dir.z);
-  if(job==='light+planet')return {...terrainJob('light',origin,sun),planetFaces:bakePlanetFaces(),foliar:bakeCanopy()};
+  if(job==='light+planet')return {...terrainJob('light',origin,sun),planetFaces:bakePlanetFaces(),foliar:bakeCanopy(),twigs:bakeTwigs()};
   if(job==='materials'){
     const region=siteHabitat(origin.seed,origin)?.seed??0;
     const result={textures:{grains:substrate(region).image.data,path:trailMask(origin.home,region).image.data,

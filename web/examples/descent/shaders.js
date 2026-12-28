@@ -1,3 +1,4 @@
+import {sunMapGLSL} from './sun-map.js';
 import {surfaceMaterials as surfaces} from '../../src/material-impact.js';
 import {orbitalWaterGLSL} from './orbital-water.js';
 import {transmissionGLSL} from './transmission.js';
@@ -198,6 +199,7 @@ float headAt(vec2 uv){
 uniform samplerCube planetMap;
 #endif
 uniform sampler2D groveShadow;
+${sunMapGLSL}
 ${bodyShadow}
 #ifndef MIRROR
 uniform sampler2D bathymetry;
@@ -422,7 +424,10 @@ vec3 shore(vec3 n,vec2 p,vec3 eye) {
   vec3 geographic=planetBasis*normalize(site+vec3(0.,R,0.));
   float snowBelt=max(smoothstep(740.,1008.,h-snowlineLift(geographic)),polarSnow(geographic,h));
   light.rgb=reliefLight(light.rgb,dot(n,sun),sun.y,snowBelt);
-  light.rgb=groundVisibility(light.rgb,canopy*canopy,.64+.36*canopy);
+  // Under the trees around the eye, the spots of sun between their
+  // leaves. Their crowns hold back the sky as before.
+  vec2 spots=throughTrees(site,.10,.11);
+  light.rgb=groundVisibility(light.rgb,mix(canopy*canopy,spots.x,spots.y),.80+.20*canopy);
   // Match the original selection of each material. A polar soil pixel
   // also satisfies the rock cap test, but low latitudes need no samples
   // on a pure grass pixel, even above the mountain snowline.

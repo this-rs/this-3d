@@ -1,0 +1,398 @@
+import {plantLight,plantWindGLSL} from './plant-light.js';
+import {treeAirGLSL,treeAirUniforms} from './landscape-light.js';
+import {daylightGLSL} from '../../src/daylight.js';
+import {sunMapGLSL} from './sun-map.js';
+import {scoreGLSL} from './shoots.js';
+import {tonesGLSL,leafShadeGLSL} from './leaf-look.js';
+import {boxOf,buildTree,startTree,long,ranges,reach,sprayBytes,under} from './tree-mesh.js';
+import {createClearance} from './clearance.js';
+import * as THREE from 'three';
+
+export {boxOf,buildTree,loadTrees,readTrees} from './tree-mesh.js';
+
+const low=.42;
+export const each=6;
+
+// Which of the six it is follows from how tall it is, and then from
+// chance: the shaders of the far stand say the same.
+export const formGLSL=/* glsl */`
+  float treeForm(float family,float h,float tint){
+    float draw=fract(h*17.23+tint*7.61);
+    return ${each}.*family+(h<7.6?0.:h<13.4?1.+floor(draw*2.):3.+floor(draw*3.));
+  }
+`;
+export function treeForm(family,h,tint){
+  const v=Math.fround(Math.fround(h*Math.fround(17.23))+Math.fround(tint*Math.fround(7.61)));
+  const draw=v-Math.floor(v);
+  return each*family+(h<7.6?0:h<13.4?1+Math.floor(draw*2):3+Math.floor(draw*3));
+}
+
+const vertexShader='#ifndef CAST\n'+treeAirGLSL+plantWindGLSL+'\n#endif\n'+/* glsl */`
+  attribute vec4 local,leaf,beam,glow;
+  attribute vec2 part;
+  // What there is no room for, tree by tree: see clearance.js.
+  uniform highp usampler2D cuts;
+  attribute vec4 root,shape,trait,crown;
+  uniform vec3 light;
+  uniform vec4 plantDay;
+  uniform vec2 box;
+  #ifdef NEAR
+    ${scoreGLSL}
+  #endif
+  varying vec4 look;
+  varying vec3 ray,skin;
+  varying vec2 lit;
+  varying float opacity;
+  varying vec3 tone,transmittance,scatter;
+  void main(){
+    if(crown.w>.5){
+      uint piece=uint(part.x+.5);
+      uint word=texelFetch(cuts,ivec2(int(piece>>5u),int(crown.w+.5)),0).r;
+      if(((word>>(piece&31u))&1u)==1u){gl_Position=vec4(0.,0.,2.,1.);return;}
+    }
+    float k=root.w/box.y,kind=floor(local.w*4.+.5);
+    vec3 foot=(position-vec3(.5,${under},.5))*box.x;
+    vec3 away=local.xyz*${long.toFixed(1)};
+    // Fewer sprays, and larger ones, as there are fewer pixels for them.
+    float d=distance(root.xyz+vec3(0.,.5*root.w,0.),cameraPosition);
+    #ifdef CAST
+      float kept=.39;
+    #else
+      float kept=clamp(26./max(d,1.),.24,1.);
+    #endif
+    float grows=1.;
+    if(kind<.5){
+      grows=inversesqrt(kept)*(1.-smoothstep(.82*kept,kept,POSITION_RANK));
+      if(grows<=0.){gl_Position=vec4(0.,0.,2.,1.);return;}
+    }
+    // Wood thinner than a pixel is drawn as one, and as faint as it is
+    // thin: no leaf is seen without what bears it.
+    float faint=1.;
+    #ifndef CAST
+      if(kind>.5){
+        float r=length(away)*k,pixel=.0009*d/projectionMatrix[1][1];
+        faint=min(1.,r/pixel);
+        grows=1./max(faint,.02);
+      }
+    #endif
+    vec3 at=foot+away*grows;
+    // Turned around its stem, and leaning a little.
+    float wide=sqrt(trait.x);
+    vec2 flat2=mat2(shape.x,shape.y,-shape.y,shape.x)*at.xz*wide;
+    float y=at.y/box.y;
+    flat2+=trait.yz*y*box.y;
+    vec3 p=root.xyz+vec3(flat2.x,at.y,flat2.y)*k;
+    // One wind for the wood and what stands on it, or they would part.
+    #ifndef CAST
+      p.xz+=stemBend(root,p);
+    #endif
+    // What gets through its own crown from where the sun is.
+    vec2 to=vec2(dot(shape.xy,light.xz),dot(vec2(-shape.y,shape.x),light.xz));
+    float high=smoothstep(${Math.sin(low).toFixed(3)},.98,light.y);
+    vec2 q=to*inversesqrt(max(dot(to,to),1e-6));
+    float sum=0.,all=0.;
+    for(int i=0;i<6;i++){
+      float a=float(i)*1.0471976;
+      float w=max(0.,dot(q,vec2(cos(a),sin(a)))-.45);
+      w*=w;
+      sum+=w*(i<4?beam[i]:glow[i-4]);all+=w;
+    }
+    float through=mix(sum/max(all,1e-4),glow.z,high);
+    float beyond=mix(mix(crown.x,crown.y,smoothstep(.09,.49,y)),crown.z,smoothstep(.49,.91,y));
+    lit=vec2(through*beyond,glow.w*(.55+.45*beyond));
+    skin=normalize(vec3(shape.x*away.x-shape.y*away.z,away.y,shape.y*away.x+shape.x*away.z)+1e-5);
+    ray=p-cameraPosition;
+    #ifndef CAST
+      float far=max(.001,length(ray));
+      landscapeTransport(ray/far,far,transmittance,scatter);
+    #endif
+    gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
+    float run=(leaf.y*65280.+leaf.w*255.)/65535.;
+    look=vec4(leaf.x,kind<.5?run:run*40./2.6,kind,y);
+    opacity=shape.w*faint;
+    #ifdef NEAR
+      // Within reach a spray gives way to its own leaves. All its corners
+      // ask about the same point.
+      if(kind<.5){
+        vec2 own=mat2(shape.x,shape.y,-shape.y,shape.x)*foot.xz*wide+trait.yz*foot.y;
+        opacity*=shootOpacity(root.xyz+vec3(own.x,foot.y,own.y)*k-cameraPosition,.5*k);
+      }
+    #endif
+    tone=vec3(shape.z,trait.w-2.*floor(.5+.5*trait.w),fract(rank*97.));
+  }`.replace('POSITION_RANK','rank')
+    .replace('attribute vec4 local','attribute float rank;\n  attribute vec4 local');
+
+const fragmentShader='#ifndef CAST\n'+daylightGLSL+'\n#endif\n'+/* glsl */`
+  uniform highp sampler2DArray foliar;
+  uniform sampler2D bark;
+  uniform vec3 light;
+  uniform vec4 plantDay;
+  uniform float family;
+  varying vec4 look;
+  varying vec3 ray,skin;
+  varying vec2 lit;
+  varying vec3 tone,transmittance,scatter;
+  varying float opacity;
+  #ifndef CAST
+    ${sunMapGLSL}
+  #endif
+  ${tonesGLSL}
+  ${leafShadeGLSL}
+  #ifdef CAST
+  void main(){
+    if(look.z<.5&&texture(foliar,vec3(look.xy,family)).a<.5)discard;
+    gl_FragColor=vec4(1.);
+  }
+  #else
+  void main(){
+    vec3 eye=-normalize(ray);
+    vec3 dp=dFdx(ray),dq=dFdy(ray);
+    vec3 c;
+    float cover=1.;
+    float day=plantDay.w;
+    if(look.z>.5){
+      // Wood.
+      vec2 st=vec2(look.x*16.,look.y);
+      vec3 n=normalize(skin);
+      // A beech keeps the skin of its first year: smooth, with blotches,
+      // and fine wrinkles across instead of furrows along.
+      float smoothed=isBeech(family)?1.:0.;
+      float blotch=smoothed>.5?texture(bark,vec2(st.x*.7,st.y*1.1)).a-.5:0.;
+      if(smoothed>.5)st=vec2(st.y*.37,st.x);
+      float grain=texture(bark,st).a;
+      float g=texture(bark,st+vec2(.004,0.)).a-texture(bark,st-vec2(.004,0.)).a;
+      float e=texture(bark,st+vec2(0.,.004)).a-texture(bark,st-vec2(0.,.004)).a;
+      grain=mix(grain,.47+.16*(grain-.5)+.32*blotch,smoothed);
+      if(smoothed>.5){float along=g;g=.22*e;e=.22*along;}
+      vec3 t=normalize(vec3(-n.z,.001,n.x));
+      n=normalize(n-(t*g+vec3(0.,1.,0.)*e)*1.1);
+      vec3 dark,pale;
+      woodTones(family,look.w,dark,pale);
+      vec3 skinTone=mix(dark,pale,smoothstep(.18,.72,grain))*(.86+.2*tone.x);
+      float moss=look.z>1.5?smoothstep(.055,-.01,look.w+.05*(grain-.5)):0.;
+      skinTone=mix(skinTone,vec3(.07,.095,.03),.7*moss);
+      vec2 spots=throughTrees(ray+cameraPosition+n*.04,.14,.10);
+      float direct=max(0.,dot(n,light))*mix(lit.x,spots.x,spots.y)*day;
+      c=skinTone*(sunny*direct+(blue*lit.y*(.62+.38*n.y)+vec3(.62,.80,.40)*(.16*lit.x*day+.20*lit.y)*(1.-.5*n.y))*(.35+.9*grain));
+    }else{
+      vec2 st=look.xy;
+      vec2 du=dFdx(st),dv=dFdy(st);
+      // A leaf is hardly a pixel from thirty metres on. Read finer than
+      // the footprint: the samples of the edge average what is left.
+      vec4 leaf=textureGrad(foliar,vec3(st,family),du*.42,dv*.42);
+      float pixels=max(dot(du,du),dot(dv,dv));
+      float blur=smoothstep(.0002,.006,pixels);
+      // Near, an edge. Far, the share of the pixel that is not sky: needles
+      // are never wide enough for more.
+      cover=mix(smoothstep(.25,.75,leaf.a),min(1.,1.3*leaf.a),blur);
+      if(cover*opacity<.06)discard;
+      vec3 field=leaf.rgb/max(.004,leaf.a);
+      vec3 tx=dp*dv.y-dq*du.y,ty=dq*du.x-dp*dv.x;
+      vec3 tangent=tx*inversesqrt(max(dot(tx,tx),1e-20));
+      vec3 axis=cross(tangent,ty);
+      axis*=inversesqrt(max(dot(axis,axis),1e-20));
+      vec2 tilt=(field.xy*2.-1.)*mix(1.,.5,blur);
+      vec3 n=axis*sqrt(max(.03,1.-dot(tilt,tilt)))+tangent*tilt.x+cross(axis,tangent)*tilt.y;
+      if(dot(n,eye)<0.)n=-n;
+      float young=smoothstep(.40,.92,field.b),wood=1.-smoothstep(.10,.18,field.b);
+      vec2 spots=throughTrees(ray+cameraPosition,.22,0.);
+      float sunlit=mix(lit.x,.18*lit.x+.82*spots.x,spots.y);
+      c=leafShade(family,young,wood,tone,n,eye,light,day,sunlit,lit,1.-blur);
+    }
+    float alpha=opacity*cover;
+    if(alpha<.06)discard;
+    vec3 hash=fract(floor(gl_FragCoord.xyx)*vec3(.1031,.1030,.0973));
+    hash+=dot(hash,hash.yzx+33.33);
+    alpha+=(fract((hash.x+hash.y)*hash.z)-.5)*2.*min(.29,min(alpha,1.-alpha))*(look.z>.5&&opacity>.99?0.:1.);
+    // Decode the surface only: the light of the air between is
+    // independent of what covers it.
+    vec3 surface=sRGBTransferEOTF(vec4(plantDay.rgb*shown(c),1.)).rgb;
+    gl_FragColor=vec4(dayDisplay(surface*transmittance+scatter),alpha);
+  }
+  #endif`;
+
+const stride=16;
+
+// What `add` gets is one record of the forest: the same that its other
+// batches read.
+export function createTimber(trees,{sun,air,foliar,bark,shadows,near,around}){
+  const group=new THREE.Group(),day=plantLight(sun),batches=[];
+  const shared={plantWind:{value:new THREE.Vector4()},...treeAirUniforms(sun,air),light:{value:sun},plantDay:day,foliar:{value:foliar},bark:{value:bark},cuts:{value:null},...shadows,...near};
+  const shapes=[],casters=[],shades=new THREE.Group();
+  const shape=(form,level)=>shapes[form*ranges.length+level]??=buildTree(trees[form],level);
+  // The nearest is made of half a million triangles. In flight it is made
+  // a little with each image, and the next one stands there until then.
+  let patient=false,growing=false,before=0;
+  const pending=new Map();
+  function ready(form){
+    if(!patient||shapes[form*ranges.length])return true;
+    if(!pending.has(form))pending.set(form,startTree(trees[form],0));
+    return false;
+  }
+  function work(){
+    // Three milliseconds, and more where images are slow anyway.
+    const now=performance.now(),until=now+3+Math.min(40,.06*(now-before));
+    before=now;
+    growing=pending.size>0;
+    for(const [form,job] of pending){
+      let step;
+      do step=job.next();while(!step.done&&performance.now()<until);
+      if(!step.done)return;
+      shapes[form*ranges.length]??=step.value;
+      pending.delete(form);
+    }
+  }
+  const capacity=[128,256,384,768];
+  function batch(form,level,cast=false){
+    const tree=trees[form],most=cast?512:capacity[level];
+    // The two uses of a tree share its vertices, never its instances.
+    const geometry=new THREE.InstancedBufferGeometry(),from=shape(form,level);
+    geometry.setIndex(from.index);
+    for(const [name,attribute] of Object.entries(from.attributes))geometry.setAttribute(name,attribute);
+    const buffer=new THREE.InstancedInterleavedBuffer(new Float32Array(stride*most),stride,1);
+    buffer.setUsage(THREE.DynamicDrawUsage);
+    ['root','shape','trait','crown'].forEach((name,i)=>geometry.setAttribute(name,new THREE.InterleavedBufferAttribute(buffer,4,4*i)));
+    const material=new THREE.ShaderMaterial({vertexShader,fragmentShader,defines:cast?{CAST:1}:level?{}:{NEAR:1},side:THREE.DoubleSide,alphaToCoverage:!cast,
+      uniforms:{...shared,box:{value:new THREE.Vector2(tree.size,tree.height)},family:{value:tree.family}}});
+    if(cast)for(const name of Object.keys(shadows??{}))delete material.uniforms[name];
+    const mesh=new THREE.Mesh(geometry,material);
+    mesh.frustumCulled=mesh.visible=false;
+    (cast?shades:group).add(mesh);
+    return {mesh,buffer,geometry,material,count:0,capacity:most};
+  }
+  const close=new Map(),pool=[];
+  let used=0;
+  // The same place for each spray as the vertex shader gives it, in the
+  // format of shoots.js.
+  function stand(tree,data,i,cut){
+    const v=new DataView(tree.spray.buffer,tree.spray.byteOffset,tree.spray.byteLength),out=new Float32Array(16*tree.sprays);
+    const k=data[i+3]/tree.height,c=data[i+4],s=data[i+5],wide=Math.sqrt(data[i+8]),family=Math.round(.5*data[i+11]);
+    let many=0;
+    for(let n=0;n<tree.sprays;n++){
+      const o=n*sprayBytes,t=16*many,axis=v.getUint16(o+24,true);
+      if(cut&&cut[axis>>5]>>>(axis&31)&1)continue;
+      many++;
+      const x=(v.getUint16(o,true)/65535-.5)*tree.size*wide,y=(v.getUint16(o+2,true)/65535-under)*tree.size,z=(v.getUint16(o+4,true)/65535-.5)*tree.size*wide;
+      out[t]=data[i]+k*(c*x-s*z+data[i+9]*y);
+      out[t+1]=data[i+1]+k*y;
+      out[t+2]=data[i+2]+k*(s*x+c*z+data[i+10]*y);
+      out[t+3]=.5*k;
+      const l=v.getUint8(o+11)/255*reach,beyond=v.getUint8(o+6)/255*reach;
+      for(const [at,to] of [[8,4],[12,8]]){
+        const a=v.getInt8(o+at)*wide,b=v.getInt8(o+at+1),d=v.getInt8(o+at+2)*wide;
+        const n=k/Math.max(1,Math.hypot(v.getInt8(o+at),b,v.getInt8(o+at+2)));
+        out[t+to]=n*(c*a-s*d);out[t+to+1]=n*b;out[t+to+2]=n*(s*a+c*d);
+      }
+      // Which part of the twig it is: from there, to there.
+      out[t+7]=beyond+l;
+      out[t+11]=beyond||-1;
+      out[t+12]=data[i+6];
+      out[t+13]=data[i+11]-2*family;
+      const rank=n/tree.sprays*97;
+      out[t+14]=rank-Math.floor(rank);
+      out[t+15]=tree.spray[o+23]/255;
+    }
+    return out.subarray(0,16*many);
+  }
+  function formOf(data,i){
+    const family=Math.round(.5*data[i+11]);
+    return treeForm(family,data[i+3],data[i+11]-2*family);
+  }
+  // Which row of `cuts` a tree has: 0 when nothing of it is cut.
+  const words=Math.ceil(Math.max(...trees.map(t=>t.axes))/32),rows=512;
+  const cuts=new THREE.DataTexture(new Uint32Array(words*rows),words,rows,THREE.RedIntegerFormat,THREE.UnsignedIntType);
+  cuts.internalFormat='R32UI';
+  cuts.needsUpdate=true;
+  shared.cuts.value=cuts;
+  const known=new Map(),holds=new Array(rows).fill(null);
+  const clear=around?createClearance(trees,{height:around.height,
+    find:(x,z,r,visit)=>around.find(x,z,r,(data,i)=>visit(data,i,formOf(data,i)))}):null;
+  let turn=1,frame=0;
+  function room(id,data,i){
+    let tree=known.get(id);
+    if(!tree){
+      if(known.size>4096)for(const [old,{row}] of known)if(!row){known.delete(old);if(known.size<3000)break;}
+      known.set(id,tree={bits:clear?.(data,i,formOf(data,i))??null,row:0,frame:0});
+    }
+    if(!tree.bits)return tree;
+    if(!tree.row){
+      // The first row that no tree of this image has.
+      for(let n=0;n<rows;n++,turn=turn%(rows-1)+1){
+        const other=holds[turn];
+        if(other&&other.frame>=frame-1)continue;
+        if(other)other.row=0;
+        holds[tree.row=turn]=tree;
+        cuts.image.data.fill(0,turn*words,(turn+1)*words);
+        cuts.image.data.set(tree.bits,turn*words);
+        cuts.needsUpdate=true;
+        break;
+      }
+    }
+    tree.frame=frame;
+    return tree;
+  }
+  function put(b,id,data,i,opacity){
+    if(b.count>=b.capacity)return false;
+    const o=stride*b.count++;
+    for(let j=0;j<stride;j++)b.buffer.array[o+j]=data[i+j];
+    b.buffer.array[o+7]=opacity;
+    b.buffer.array[o+15]=room(id,data,i).row;
+    return true;
+  }
+  function publish(list){
+    for(const b of list)if(b){
+      b.mesh.visible=b.count>0;
+      b.geometry.instanceCount=b.count;
+      if(b.count){
+        b.buffer.clearUpdateRanges();
+        b.buffer.addUpdateRange(0,b.count*stride);
+        b.buffer.needsUpdate=true;
+      }
+      b.count=0;
+    }
+  }
+  // Compiled ahead of the first tree that is met.
+  batches[0]=batch(0,0);batches[1]=batch(0,1);casters[0]=batch(0,3,true);
+  const samples=[batches[0],batches[1],casters[0]].map(b=>b.mesh);
+  return {group,shades,samples,
+    // What of a tree there is no room for, one bit for each axis.
+    cut:(id,data,i)=>room(id,data,i).bits,
+    add(id,data,i,distance,opacity){
+      let level=0;
+      while(distance>ranges[level])level++;
+      const form=formOf(data,i);
+      if(!level&&!ready(form))level=1;
+      return put(batches[form*ranges.length+level]??=batch(form,level),id,data,i,opacity);
+    },
+    // The wind of the place, for those that are made later too.
+    blow(wind){
+      shared.plantWind=wind;
+      for(const b of batches)if(b)b.material.uniforms.plantWind=wind;
+    },
+    set patient(v){patient=v;},
+    // Another image is worth drawing, even if nothing moves.
+    get growing(){return growing;},
+    finish(){publish(batches);work();group.visible=true;frame++;},
+    // The leaves of the sprays within reach of `eye`, one by one.
+    reach(id,data,i,eye,batches){
+      let near=close.get(id);
+      if(!near){
+        if(close.size>=24)close.delete(close.keys().next().value);
+        close.set(id,near=stand(trees[formOf(data,i)],data,i,room(id,data,i).bits));
+      }
+      const family=Math.round(.5*data[i+11]);
+      for(let k=0;k<near.length;k+=16){
+        const score=batches.score(eye,near[k],near[k+1],near[k+2],near[k+3]);
+        if(score<9){
+          const record=pool[used++]??=new Float32Array(16);
+          record.set(near.subarray(k,k+16));
+          record[3]=1;
+          batches.collect(record,0,family,score);
+        }
+      }
+    },
+    reached(){used=0;},
+    cast(id,data,i){const form=formOf(data,i);put(casters[form]??=batch(form,3,true),id,data,i,1);},
+    castEnd(){publish(casters);},
+    dispose(){cuts.dispose();for(const b of [...batches,...casters])if(b){b.geometry.dispose();b.material.dispose();}}};
+}

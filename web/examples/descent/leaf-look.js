@@ -1,0 +1,47 @@
+// Shared with the pictures that stand for the same trees further away.
+export const tonesGLSL=/* glsl */`
+  // Reflectances and light are linear; the scene is authored in display
+  // values, so the last step is that of a camera.
+  vec3 shown(vec3 c){
+    c=pow(c/(1.+.20*c),vec3(1./2.2));
+    return mix(c,c*c*(3.-2.*c),.55);
+  }
+  const vec3 sunny=vec3(4.1,3.8,3.2),blue=vec3(.98,1.06,1.18);
+  // What a varying brings is not always the whole number it was.
+  bool isBeech(float family){return abs(family-1.)<.5;}
+  // What a leaf sends back, and what it lets through.
+  void leafTones(float family,float young,vec3 tone,out vec3 front,out vec3 back){
+    if(isBeech(family)){front=mix(vec3(.031,.046,.015),vec3(.054,.072,.020),young);back=vec3(.046,.070,.014);}
+    else if(family>1.5){front=mix(vec3(.034,.046,.022),vec3(.064,.074,.028),young);back=vec3(.020,.026,.005);}
+    else{front=mix(vec3(.020,.031,.015),vec3(.040,.053,.021),young);back=vec3(.012,.017,.004);}
+    front*=(.82+.36*tone.x+vec3(.10,.0,-.05)*tone.y)*mix(vec3(.80,.90,.95),vec3(1.24,1.10,.95),tone.z);
+  }
+  // A pine sheds the bark of its upper stem, and is orange there.
+  void woodTones(float family,float up,out vec3 dark,out vec3 pale){
+    dark=isBeech(family)?vec3(.030,.032,.024):vec3(.042,.032,.025);
+    pale=isBeech(family)?vec3(.112,.107,.090):vec3(.118,.092,.070);
+    if(family>1.5)pale=mix(pale,vec3(.27,.135,.066),smoothstep(.30,.62,up));
+  }
+`;
+
+// The look of one leaf, on a card or cut out near the eye.
+export const leafShadeGLSL=/* glsl */`
+  // sunlit: the share of the sun that gets there. lit: that of its
+  // crown, and of the sky. gloss: how far its wax can be resolved.
+  vec3 leafShade(float family,float young,float wood,vec3 tone,vec3 n,vec3 eye,vec3 light,float day,float sunlit,vec2 lit,float gloss){
+    vec3 back,front;
+    leafTones(family,young,tone,front,back);
+    front=mix(front,vec3(.11,.08,.055),wood);
+    back*=1.-wood;
+    float nl=dot(n,light)*day,direct=max(0.,nl),behind=max(0.,-nl);
+    float forward=pow(max(0.,-dot(eye,light)),4.);
+    vec3 h=normalize(eye+light);
+    float shine=pow(max(0.,dot(n,h)),28.)*gloss*.056;
+    // Light that has gone from leaf to leaf is green, and needles are dark.
+    float kin=isBeech(family)?1.:.45;
+    // The sky is on both of its sides, and one of them is seen through it.
+    return front*(sunny*direct*sunlit+blue*lit.y*(.56+.44*n.y)+vec3(.62,1.,.30)*kin*(.36*lit.x*day+.44*lit.y))
+      +back*(sunny*behind*(.80+.80*forward)*sunlit+blue*lit.y*(.85-.75*n.y))
+      +sunny*shine*direct*sunlit;
+  }
+`;

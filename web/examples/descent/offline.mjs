@@ -20,7 +20,8 @@ export function inlineScans(){
   }
   const worker=buildSync({entryPoints:[resolve(import.meta.dirname,'bake-worker.js')],platform:'browser',format:'iife',
     define:{...planetDefine(),__NADIR_BUNDLE__:'true'},target:'es2022',write:false,bundle:true,minify:true,legalComments:'inline'});
-  return {...planetDefine(),__NADIR_TEXTURES__:JSON.stringify(urls),__NADIR_WORKER__:JSON.stringify(worker.outputFiles[0].text)};
+  const trees=readFileSync(new URL('./materials/trees.bin',import.meta.url),'base64');
+  return {...planetDefine(),__NADIR_TREES__:JSON.stringify(trees),__NADIR_TEXTURES__:JSON.stringify(urls),__NADIR_WORKER__:JSON.stringify(worker.outputFiles[0].text)};
 }
 
 // The hosted preview inserts a same-origin browser check. Scope that

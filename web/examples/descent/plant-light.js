@@ -21,20 +21,23 @@ export function plantLight({y}){
 
 // These local materials work in display space. Keep the unshadowed
 // colour for dry weather and scale only the solar part of their fill.
-// Collect each shared uniform once, outside the render loop.
+// Collect each shared uniform once, outside the render loop. The eye
+// opens in a wood: what is not exposed by `dayDisplay` is opened here.
 export function plantWeather(scene){
   const lights=new Map();
   scene.traverse(object=>{
-    const v=object.material?.uniforms?.plantDay?.value;
-    if(v&&!lights.has(v))lights.set(v,v.clone());
+    const uniforms=object.material?.uniforms,v=uniforms?.plantDay?.value;
+    if(v&&!lights.has(v))lights.set(v,{lit:v.clone(),own:!uniforms.dayExposure});
   });
-  let last=0;
-  return obscuration=>{
-    if(last===obscuration)return;
-    last=obscuration;
-    for(const [v,lit] of lights){
-      const cover=obscuration*lit.w;
-      v.set(lit.x*(1-.35*cover),lit.y*(1-.28*cover),lit.z*(1-.18*cover),lit.w*(1-obscuration));
+  let last=0,open=1;
+  return (obscuration,exposure=1)=>{
+    if(last===obscuration&&open===exposure)return;
+    last=obscuration;open=exposure;
+    // A display value goes as the light to the power 1/2.2.
+    const wide=exposure**(1/2.2);
+    for(const [v,{lit,own}] of lights){
+      const cover=obscuration*lit.w,k=own?wide:1;
+      v.set(k*lit.x*(1-.35*cover),k*lit.y*(1-.28*cover),k*lit.z*(1-.18*cover),lit.w*(1-obscuration));
     }
   };
 }

@@ -1,3 +1,4 @@
+import {undergrowthGLSL} from './sun-map.js';
 import {plantWindGLSL,plantLight,growingSun,crownShadow} from './plant-light.js';
 import * as THREE from 'three';
 import {trailDistance} from './site.js';
@@ -170,8 +171,10 @@ const vertex=plantWindGLSL+/* glsl */`
   #else
     varying float cover;
   #endif
+  ${undergrowthGLSL}
   void main(){
     vec3 root=foot.xyz;
+    vec3 lit=tone.rgb;
     vec3 p=position;
     float reach=fract(tone.a);
     vec3 delta=root-cameraPosition;
@@ -182,7 +185,8 @@ const vertex=plantWindGLSL+/* glsl */`
       if(tone.a>=3.&&tone.a<6.)p=tone.a<4.?fallen:rosette;
       p.xz=plane*p.xz;
       p.y*=1.+reach*(1.+2.2*smoothstep(.15,.26,p.y));
-      pigment=tint*tone.rgb;
+      lit*=undergrowth(root);
+      pigment=tint*lit;
       coord=vec2(0.);
     #else
       // A distant patch uses the same premultiplied atlas and instanced
@@ -207,14 +211,15 @@ const vertex=plantWindGLSL+/* glsl */`
       float middle=smoothstep(23.,190.,d2);
       float coverage=broad?1.24:1.-.14*middle;
       cover=weight*coverage*mix(.22,1.,smoothstep(3.,19.,d2))*mix(.42,1.,position.y);
-      pigment=tone.rgb*mix(.66,1.06,position.y)*(1.-.15*middle);
+      lit*=undergrowth(root);
+      pigment=lit*mix(.66,1.06,position.y)*(1.-.15*middle);
       coord=(vec2(mod(tile,4.),floor(tile*.25))+uv)*.25;
     #endif
     // Thin sunlit blades transmit more yellow than their shaded bases.
     // Use the entire clump for the light lobe, the blade for the glint.
     // The azimuth is a stored seed shared by the two vegetation draws.
     float back=max(0.,dot(delta,sunlight))*inversesqrt(max(d2,.001));
-    float exposure=smoothstep(.34,.87,.61*tone.g+.39*tone.r);
+    float exposure=smoothstep(.34,.87,.61*lit.g+.39*lit.r);
     float crown=smoothstep(.035,.27,p.y);
     float facing=dot(axis.xy,sunlight.xz);
     float lobe=back*back;
@@ -506,7 +511,8 @@ function patches(height,shade,sun,forestShadow,broad,seed,ground,habitat,crownCe
       const shadow=forestLight(forestShadow?.image,x,z)*shade.light(x,z);
       // Sample the same visibility as the terrain. Skylight persists in
       // shade while warm transmitted sunlight falls away with the beam.
-      const beam=shadow*shadow;
+      // The forest's part of it is left to the shader, which knows better.
+      const beam=shade.light(x,z)**2;
       const colour=(.81+.36*random())*(.72+.6*lit)*(.235+.765*beam);
       // Draw the same four traits even for a rejected root. Changing
       // one species or a shadow must not shift the next plant's seed.
@@ -661,7 +667,7 @@ function cuttingPlanes({extent:{min,max}},frustum,planes){
 const nearEnd=714,wideStart=171,wideEnd=7080;
 
 // Repack only on a visibility change, retaining stable draw order.
-function band(group,atlas,fields,fine,sun,seconds) {
+function band(group,atlas,fields,fine,sun,seconds,shadows) {
   // Even with the frustum disabled, no more than this many grid cells can
   // intersect a diameter. Reserve the full observer range for the
   // ribbons only. Keep the underlying clumps continuous at all scales.
@@ -675,8 +681,8 @@ function band(group,atlas,fields,fine,sun,seconds) {
   ['foot','axis','tone'].forEach((name,i)=>g.setAttribute(name,new THREE.InterleavedBufferAttribute(buffer,4,i*4)));
   if(fine)g.setAttribute('lodWeight',new THREE.InterleavedBufferAttribute(buffer,1,stride));
   const material=new THREE.ShaderMaterial({
-    uniforms:{plantWind:{value:new THREE.Vector4()},seconds,herbs:{value:atlas},sunlight:{value:sun},plantDay:plantLight(sun)},vertexShader:vertex,fragmentShader:fragment,
-    defines:fine?{LEAVES:1}:{},side:THREE.DoubleSide,alphaToCoverage:!fine,
+    uniforms:{plantWind:{value:new THREE.Vector4()},seconds,herbs:{value:atlas},sunlight:{value:sun},plantDay:plantLight(sun),...shadows},vertexShader:vertex,fragmentShader:fragment,
+    defines:{...(fine&&{LEAVES:1}),...(shadows&&{CANOPY:1})},side:THREE.DoubleSide,alphaToCoverage:!fine,
   });
   const mesh=new THREE.Mesh(g,material);
   mesh.frustumCulled=false;
@@ -779,16 +785,16 @@ export function bakeMeadow(height,shade,sun,forestShadow,seed,detailedHeight,hab
     packCells(patches(height,shade,sun,forestShadow,broad,seed,detailedHeight,habitat,crownCell).home,broad));
 }
 
-export function createMeadow(group,height,shade,sun,seconds={value:0},forestShadow,seed=0,detailedHeight=height,habitat,baked,library) {
+export function createMeadow(group,height,shade,sun,seconds={value:0},forestShadow,seed=0,detailedHeight=height,habitat,baked,library,shadows) {
   const atlas=library?.herbs??herbAtlas();
   if(library)library.herbs=atlas;
   const crownCell=crownGrid(forestShadow?.roots,shade.crowns);
   const near=patches(height,shade,sun,forestShadow,false,seed,detailedHeight,habitat,crownCell,baked?.[0]);
   const far=patches(height,shade,sun,forestShadow,true,seed,detailedHeight,habitat,crownCell,baked?.[1]);
-  const blades=band(group,atlas,[near.cells],true,sun,seconds);
-  const herbs=band(group,atlas,[near.cells,far.cells],false,sun,seconds);
+  const blades=band(group,atlas,[near.cells],true,sun,seconds,shadows);
+  const herbs=band(group,atlas,[near.cells,far.cells],false,sun,seconds,shadows);
   const ferns=forestShadow?.roots?.length||shade.crowns?.length
-    ?createBracken(group,far.cells,(1+Math.ceil(2*fernRadius/wideWidth))**2*wideSeeds,library,sun):null;
+    ?createBracken(group,far.cells,(1+Math.ceil(2*fernRadius/wideWidth))**2*wideSeeds,library,sun,shadows):null;
   const clip=new THREE.Matrix4(),frustum=new THREE.Frustum(),fallback=new THREE.Vector3();
   return {
     update(clearance,camera,cull=true,observer=null) {

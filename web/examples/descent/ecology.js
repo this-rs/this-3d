@@ -99,6 +99,10 @@ export function niche(point,local,grade){
     grass:grass*(1-stress)*(.5+.5*damp)};
 }
 
+// How much taller than the first plantation. A wood that is seventy
+// years old is closer to twenty metres than to ten.
+export const tall=h=>1.7*h;
+
 // Contact across the collar of a mature stem, in metres. Shared by
 // the walking grid, the promoted distant trees and the depth renderer.
 export const trunkRadius=height=>.019*height;
@@ -111,7 +115,7 @@ export function stemTraits({u,v},y,stand,growthRate,habitat,drawSize,lake=false)
   const {leaf,pine,rooting,stature}=habitat;
   const family=draw<leaf?1:draw<leaf+pine?2:0;
   const size=lake?1:stature*(.81+.28*rooting)*(family===1?.93:family===2?1.06:1);
-  const h=(3.8+9*drawSize**1.25)*(.86+.39*stand)*Math.min(1,.38+y/11)*(.59+.41*growthRate)*size;
+  const h=tall(3.8+9*drawSize**1.25)*(.86+.39*stand)*Math.min(1,.38+y/11)*(.59+.41*growthRate)*size;
   return {family,h};
 }
 

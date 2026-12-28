@@ -36,61 +36,26 @@ test('remote scree surrounds the landing, while tree, copse and grass distributi
   sample(90,0);
 });
 
-test('lake boughs share bark rings, carry loaded tips down and grow into gaps',()=>{
+test('the lakeside trees are grown ones, with a record each and a trunk to walk around',()=>{
   const flat=()=>5,sun=new Vector3(.748,.36,-.567).normalize();
-  const {timber,branches,source}=bakeGrove(flat,sun);
-  const {position,uv,tangentAxis}=timber.buffers;
-  // Same eight lake spruces, live limbs, fans and triangles. The
-  // outgoing and incoming spans no longer duplicate their joint.
-  equal(branches.length/7,315);
-  equal(source.length/15,4646);
-  equal(timber.index.length,79224);
-  ok(position.length/3<29000);
-  const point=i=>new Vector3().fromArray(position,3*i);
-  let count=0,long=0,hanging=0,short=0,rising=0;
-  for(let i=0;i<position.length/3-1;i++){
-    // Spruce limbs use consecutive rings with three or four faces.
-    // Separate spars store the two ends of each edge consecutively.
-    if(uv[i*2]!==0||uv[i*2+2]<.24||uv[i*2+2]>.34)continue;
-    const sides=Math.round(1/uv[i*2+2]),nodes=sides===4?5:3;
-    if(uv[i*2+4]===uv[i*2+2])continue;
-    const line=[];
-    for(let j=0;j<=nodes;j++){
-      const k=i+j*(sides+1),centre=new Vector3();
-      ok(point(k).distanceTo(point(k+sides))<1e-6);
-      for(let edge=0;edge<sides;edge++){
-        centre.add(point(k+edge));
-        equal(uv[2*(k+edge)+1],uv[2*k+1]);
-        ok(Math.abs(new Vector3().fromArray(tangentAxis,3*(k+edge)).length()-1)<1e-6);
-      }
-      centre.divideScalar(sides);
-      if(j){
-        const dv=uv[2*k+1]-uv[2*(k-sides-1)+1];
-        ok(Math.abs(dv-1.3*centre.distanceTo(line[j-1]))<.00005);
-      }
-      line.push(centre);
-    }
-    const a=line[0],b=line[nodes],reach=Math.hypot(b.x-a.x,b.z-a.z);
-    for(let j=1;j<nodes;j++){
-      const chord=a.y+(b.y-a.y)*j/nodes;
-      ok(chord-line[j].y<.05*reach);
-    }
-    if(reach>1.3){long++;if(b.y<a.y)hanging++;}
-    if(reach<.5){short++;if(b.y>a.y)rising++;}
-    count++;
-    i+=(nodes+1)*(sides+1)-1;
+  const {stand,obstacles}=bakeGrove(flat,sun);
+  equal(stand.length%16,0);
+  const families=[0,0,0];
+  for(let k=0;k<stand.length;k+=16){
+    const [x,y,z,h,c,s,gain,opacity,width,,,code]=stand.subarray(k,k+16);
+    equal(y,5);
+    ok(h>4&&h<19&&Math.abs(c*c+s*s-1)<1e-6&&gain>.8&&opacity===1&&width>.85&&width<1.2);
+    families[Math.round(.5*code)]++;
+    ok(obstacles.some(o=>Math.hypot(o.x-x,o.z-z)<1e-4&&o.radius>.012*h&&o.radius<.04*h));
   }
-  equal(count,branches.length/7);
-  ok(long>40&&hanging>.7*long);
-  ok(short>70&&rising>.8*short);
-  // A new direction of illumination may relight the wood but cannot
-  // change its growth history or move a branch.
+  // The eight spruces and ten aspens of the inlet stand where they did.
+  deepEqual(families,[8,10,0]);
+  ok(Array.from({length:18},(_,i)=>stand[16*i]).includes(Math.fround(-4.2)));
   const other=bakeGrove(flat,new Vector3(-.6,.7,.2).normalize());
-  deepEqual(other.timber.buffers.position,position);
-  deepEqual(other.branches,branches);
+  deepEqual(other.stand,stand);
 });
 
-test('spruce fans and fractured rock faces survive the transition to walking and back', t=>{
+test('thickets and fractured rock faces survive the transition to walking and back', t=>{
   const sun=new Vector3(.748,.36,-.567).normalize();
   const baked=structuredClone(bakeGrove(elevation,sun));
   const grove=createGrove(elevation,sun,undefined,undefined,{},0,elevation,undefined,baked);
@@ -103,13 +68,7 @@ test('spruce fans and fractured rock faces survive the transition to walking and
   const exposure=copse.attributes.open;
   ok(exposure.count>0 && exposure.count===copse.attributes.position.count);
   for(let i=0;i<exposure.count;i++)ok(exposure.getX(i)>=0 && exposure.getX(i)<=1);
-  const fans=meshes.find(g=>g.attributes.along && g.attributes.across);
-  const u=new Vector3(),v=new Vector3();
-  for(let i=0;i<fans.instanceCount;i++) {
-    u.fromBufferAttribute(fans.attributes.along,i);
-    v.fromBufferAttribute(fans.attributes.across,i);
-    ok(u.length()>0 && v.length()>0 && Math.abs(u.normalize().dot(v.normalize()))<1e-5);
-  }
+  const u=new Vector3();
   for(const g of [wood,rock,copse]){
     const restored=g.boundingSphere.clone();
     g.computeBoundingSphere();
@@ -122,13 +81,11 @@ test('spruce fans and fractured rock faces survive the transition to walking and
 
   const fullWood=wood.index.array.slice(),fullRock=rock.index.array.slice();
   const fullCopse=copse.index.array.slice();
-  const fullFans=fans.attributes.along.array.slice();
   const {y,clearance,pitch}=route(1);
   const camera=new PerspectiveCamera(fov,16/9,.1,1e5);
   camera.position.set(0,y,0);
   camera.rotation.set(pitch,Math.PI,0,'YXZ');
   grove.update(clearance,camera);
-  ok(fans.instanceCount<fans.attributes.along.count);
   ok(wood.drawRange.count<fullWood.length);
   ok(rock.drawRange.count<fullRock.length);
   equal(copse.drawRange.count,0);
@@ -136,8 +93,6 @@ test('spruce fans and fractured rock faces survive the transition to walking and
   grove.update(clearance,camera);
   ok(copse.drawRange.count>0 && copse.drawRange.count<fullCopse.length);
   grove.update(500,camera);
-  equal(fans.instanceCount,fans.attributes.along.count);
-  deepEqual(fans.attributes.along.array,fullFans);
   deepEqual(wood.index.array,fullWood);
   deepEqual(rock.index.array,fullRock);
   deepEqual(copse.index.array,fullCopse);
@@ -145,7 +100,7 @@ test('spruce fans and fractured rock faces survive the transition to walking and
   // Neither rocks nor leaves should grow radially out of their roots
   // during the descent. They hand off coverage on the same ramp.
   const batches=grove.group.children.filter(m=>m.material?.uniforms?.growth);
-  equal(batches.length,4);
+  equal(batches.length,3);
   for(const [altitude,coverage] of [[260,0],[170,.5],[80,1],[1.7,1],[170,.5],[260,0]]){
     grove.update(altitude,camera);
     equal(grove.group.visible,coverage>0);

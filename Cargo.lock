@@ -880,6 +880,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "this-3d-flora"
+version = "0.1.0"
+dependencies = [
+ "glam 0.33.12",
+]
+
+[[package]]
 name = "this-3d-json"
 version = "0.1.0"
 dependencies = [

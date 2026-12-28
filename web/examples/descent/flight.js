@@ -31,13 +31,18 @@ import {regionalFloor,groundVertex,groundFragment,skyVertex,skyFragment,cloudFra
 import {reliefMap} from './relief.js';
 import {globalSun,projectSun,solarDirection} from '../../src/solar-position.js';
 import {sunMask} from './sun.js';
-import {createForest} from './forest.js';
+import {createForest,barkRelief} from './forest.js';
 import {createGrove} from './grove.js';
 import {createTreeline} from './treeline.js';
 import {snowTexels,groundLayers,mineralTexels,mineralLayers} from './material-array.js';
 import {loadScans} from './scans.js';
+import {loadTrees} from './timber.js';
+import {createSunMap} from './sun-map.js';
+import {createImpostors} from './impostor.js';
+import {buildTree} from './timber.js';
 import {chartSize,spans,terrainJob} from './geography.js';
 import {foliageAtlas} from './foliage.js';
+import {twigAtlas} from './twigs.js';
 import {prepareSite} from './site-jobs.js';
 import {depositChart} from './sediment.js';
 import {atmosphere,weatherField,cloudDetail,cloudFloor,cloudCeiling} from './weather.js';
@@ -448,12 +453,20 @@ export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,tr
       return {scans,powder,minerals};
     });
   const cloudDensity=cloudDetail(),weather=weatherField();
-  const [initial,materials]=await Promise.all([terrain,images]);
+  const [initial,materials,trees]=await Promise.all([terrain,images,loadTrees()]);
   if(context.isContextLost())await recover('chargement du relief et des textures');
   renderer.info.autoReset=false;
-  const shared={journal:terrainJournal(trackStorage),renderer,context,stencil,recover,orbitalStart,...materials,cloudDensity,weather,columns:createCloudColumns({weather,cloudDensity}),library:{},refs:0,
+  const shared={journal:terrainJournal(trackStorage),renderer,context,stencil,recover,orbitalStart,...materials,trees,cloudDensity,weather,columns:createCloudColumns({weather,cloudDensity}),library:{},refs:0,
     wardrobe:[],programs:new Map(),uploaded:new WeakMap()};
-  if(initial?.foliar)foliageAtlas(shared.library,initial.foliar);
+  foliageAtlas(shared.library,initial?.foliar);
+  const foliar=twigAtlas(shared.library,initial?.twigs);
+  const bark=shared.library.atlas=barkRelief();
+  // The pictures of the trees are taken once, whatever the site and hour.
+  const shapes=[];
+  shared.impostors=await createImpostors(renderer,trees,form=>shapes[form]??=buildTree(trees[form],1),{foliar,bark},
+    ()=>new Promise(resolve=>setTimeout(resolve,0)));
+  for(const shape of shapes)shape.dispose();
+  canvas.addEventListener('webglcontextrestored',shared.impostors.restore);
   if(initial?.planetFaces)shared.planetMap=restorePlanetMap(initial.planetFaces);
   return assemble(canvas,origin,shared,initial,true,solar);
 }
@@ -528,14 +541,16 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   const {lightMap,axis,dayCenter,dayExposure}=light.uniforms;
   const treeLight={map:lightMap.value,axis:axis.value,dayCenter,dayExposure,dayObscuration,showers,showerBase,showerStrength,clearance:eyeClearance};
   await yieldFrame();
-  const forest=createForest(rootHeight,sun,seed,origin,prepared?.forest,library,treeLight);
+  const sunMap=createSunMap(sun,renderer);
+  const forest=createForest(rootHeight,sun,seed,origin,prepared?.forest,library,{trees:shared.trees,impostors:shared.impostors},sunMap,treeLight);
   // The regional seed is derived from the landing point in planetary
   // space. Fine sediment, scree and short waves should not restart with
   // the same arrangement at each new landing.
   const region=forest.habitat?.seed??0,field=textures?restoreWind(textures.wind):lakeWind(region);
   await yieldFrame();
   const grove=createGrove(rootHeight,sun,seconds,{image:forest.shadow.image,roots:forest.roots},
-    scans,seed,groundAt,origin,prepared?.grove,library,forest.shoots);
+    scans,seed,groundAt,origin,prepared?.grove,library,forest.shoots,{...sunMap.uniforms,forestMap:{value:forest.shadow}});
+  forest.attachGrove(grove.stand);
   await yieldFrame();
   const grains=textures?tile(textures.grains,1024):substrate(region);
   const trail=textures?tile(textures.path,1024):trailMask(origin.home,region);
@@ -555,7 +570,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   const hiker=origin.home?createHiker({...trailPose,height:rootHeight,sun,light,baked:prepared?.hiker}):null;
   if(hiker)grove.placeHiker(hiker.mesh);
   await yieldFrame();
-  const treeline=createTreeline(data,forest.atlas,sun,treeLight,forest,prepared?.trees);
+  const treeline=createTreeline(data,shared.impostors,sun,treeLight,forest,prepared?.trees);
   const canopies=packCanopies(forest.shadow,treeline.shadow),transmission=createTransmission();
   const path=groundLayers(trail,shared.powder,canopies,forest.aerial);
   forest.aerial=undefined; // The array texture now owns the restoration copy.
@@ -598,7 +613,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     bathymetry:{value:bathymetry},waterSpans:{value:waterSpans},
     actor:{value:new THREE.Vector4()},
     inspectWaves:{value:false},inspectRipples:{value:false},wakeSurface:{value:surface},wakeChart:{value:new THREE.Vector3()},rainSurface:{value:new THREE.Vector2()},
-    ...transmission.uniforms,groveShadow:{value:grove.shadow},forestShadow:{value:canopies},
+    ...transmission.uniforms,...sunMap.uniforms,groveShadow:{value:grove.shadow},forestShadow:{value:canopies},
     fineLevel:{value:0},blend:{value:1},size:{value:size},mirror:{value:mirror.texture},
   };
   const habitat=createHabitat({origin,groundAt:tread.height,uniforms});
@@ -667,11 +682,12 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   };
   let submerged;
   scene.add(underside);
-  scene.add(sky,grove.group,forest.mesh,treeline.mesh,storms.group);
+  scene.add(sky,grove.group,forest.mesh,forest.timber.group,treeline.mesh,storms.group);
   scene.traverse(object=>{
     const uniforms=object.material?.uniforms;
     if(uniforms?.plantWind)uniforms.plantWind=storms.wind;
   });
+  forest.timber.blow(storms.wind);
   const lightPlants=plantWeather(scene);
   const planet=terrain(scene,uniforms,camera,data,tread,shared.stencil,tiles);
 
@@ -737,9 +753,13 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   const runoff=createRunoff({groundAt,surfaceAt:lake.height,sampleAt:lake.sample,onImpact:wake.impact});
   scene.add(runoff.mesh);
   observe(avatar.mesh.material,'personnage');
-  for(const item of forest.mesh.children)
-    roles.set(item.material,item.material.defines.STAND?'forêt distante':'forêt proche');
+  for(const item of forest.mesh.children)roles.set(item.material,'forêt distante');
+  const [nearTree,farTree,treeShade]=forest.timber.samples;
+  observe(nearTree.material,'arbres');
+  observe(farTree.material,'arbres au loin');
+  observe(treeShade.material,'ombre des arbres');
   observe(forest.shoots.sample.material,'rameaux');
+  observe(forest.leaves.sample.material,'feuilles des arbres');
   observe(treeline.mesh.material,'lisière');
   observe(caustics.rays.material,'caustiques');
   observe(froth.mesh.material,'bulles');
@@ -751,6 +771,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     close:state=>size.y*camera.projectionMatrix.elements[5]*.9/(3.56-.55*state.swim-.28*state.dive)>160});
   canvas.addEventListener('webglcontextlost',forgetGpu);
   canvas.addEventListener('webglcontextrestored',invalidate);
+  canvas.addEventListener('webglcontextrestored',sunMap.clear);
   if(trackSet.owners++===0){
     canvas.addEventListener('webglcontextrestored',tracks.restore);
     canvas.addEventListener('webglcontextrestored',flow.restore);
@@ -806,7 +827,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     const targets=new Set();
     function shader(label,object,material,target){
       const fixed=!object||object===sky||object===clouds||object===planet.resolve||
-        object===avatar.mesh||object.parent===forest.mesh||object===forest.shoots.sample||object===treeline.mesh;
+        object===avatar.mesh||object.parent===forest.mesh||forest.timber.samples.includes(object)||object===forest.shoots.sample||object===forest.leaves.sample||object===treeline.mesh;
       const keyFor=m=>roles.get(m)+(target?' / texture':' / écran');
       if(target&&!targets.has(target)){
         targets.add(target);
@@ -865,10 +886,13 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     before=cloudFloor;
     shader('approche',null,planet.approach);
     before=2550;
-    textures({forêt:library.silhouettes});
     // compile() descends into the near batch. Stage its one shared
     // shoot program first so the two links don't land on the same tick.
+    shader('arbres',nearTree);
+    shader('arbres au loin',farTree);
+    shader('ombre des arbres',treeShade,null,sunMap.target);
     shader('rameaux',forest.shoots.sample);
+    shader('feuilles des arbres',forest.leaves.sample);
     for(const item of forest.mesh.children)shader('forêt',item);
     before=2000;
     shader('ciel local',sky,localSky);
@@ -881,7 +905,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     shader('ciel réfléchi',sky,localSky,mirror);
     before=nearVegetation;
     shader('sol',null,planet.foot);
-    textures({écorce:library.bark,feuillage:library.foliar,granit:scans.slab,fractures:scans.fracture,
+    textures({écorce:library.bark,feuillage:library.foliar,rameaux:library.twigs,granit:scans.slab,fractures:scans.fracture,
       couronnes:library.atlas,herbe:library.herbs,fougères:library.bracken});
     for(const child of grove.group.children)if(child.isMesh&&!child.children.length)shader('végétation',child);
     before=320;
@@ -990,6 +1014,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   function draw(progress,{yaw=0,pitch=0,x=0,z=0,cull=true,clipWaterline=cull,elapsed=0,time=elapsed,weatherTime=0,observer='human',orbit,aim,inspectFall,hailProgress=1,inspectWaves=false,inspectRipples=false,
     thirdPerson=false,detail=false,handFocus=0,footContact,snowfall=0,snowTime=time,fallTime=weatherTime,faunaTime=time,distance=0,moving=false,run=false,heading=yaw,pace,dive=0,wetsuit=false}={}) {
     seconds.value=time;
+    shared.impostors.refresh();
     const anchor=aim?.altitude??(aim?Math.max(0,aim.frame.height(0,0)):landing);
     const pose=route(progress,anchor), {clearance}=pose;
     trace.preparing=undefined;
@@ -1058,7 +1083,9 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     showerBase.value=manual?floor+1700:(fall?.base??5300);
     showerStrength.value=manual||fall?Math.max(...showers.value):0;
     dayObscuration.value=showerStrength.value>0?beamObscuration(showers.value,showerBase.value-y,sun):0;
-    lightPlants(dayObscuration.value);
+    // The eye opens in a wood, as that of any camera does.
+    dayExposure.value=aim?1:1+.7*forest.closed(camera.position.x,camera.position.z)*(1-THREE.MathUtils.smoothstep(clearance,20,60));
+    lightPlants(dayObscuration.value,dayExposure.value);
     const rate=fall?fall.rain+fall.snow+fall.hail:0;
     const surfaceState=!aim&&clearance<cloudCeiling?receiver.update(weatherTime,sun.y):null;
     flow.update(weatherTime,sun.y,aim?Infinity:clearance,fallTime);
@@ -1199,7 +1226,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     trace.height=result.clearance;
     if(trace.firstDraw)preparation.firstDraw();
     return {...result,storm,under,eyeY:y,split,snowy,hailSample,receiver:surfaceState,rain:fall?.rain??0,snow:fall?.snow??0,hail:fall?.hail??0,fall,cover:tracks.cover,compactedCells:tracks.compactedCells,foot:tracks.last,footprints:tracks.count,hydro:state.hydro,emerge:state.emerge,
-      swash,drag:state.drag,draining:runoff.active||(!wet&&!swash&&wake.active)||avatar.acting||avatar.settling||!!hiker?.body.active,
+      swash,drag:state.drag,draining:runoff.active||(!wet&&!swash&&wake.active)||avatar.acting||avatar.settling||!!hiker?.body.active,growing:forest.timber.growing,
       triangles:renderer.info.render.triangles,calls:renderer.info.render.calls};
 
     function orientEye(mirror){
@@ -1257,7 +1284,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
       if(under) {
         trace.pass='immersion';
         visiblePose=reflectionPose=undefined;
-        grove.group.visible=forest.mesh.visible=treeline.mesh.visible=false;
+        grove.group.visible=forest.mesh.visible=forest.timber.group.visible=treeline.mesh.visible=false;
         if(hiker)hiker.mesh.visible=false;
         // Total internal reflection looks down into the real lake. The
         // virtual camera and direct view share a single light projection.
@@ -1320,7 +1347,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
         avatar.mesh.visible,avatar.mesh.visible&&(wet||runoff.drying||avatar.acting||avatar.settling)?elapsed:0,
         hiker?.body.active?time:0,
         avatar.mesh.visible?heading:0,wetsuit];
-      const sameView=visiblePose && key.every((v,i)=>visiblePose[i]===v);
+      const sameView=visiblePose && !forest.timber.growing && key.every((v,i)=>visiblePose[i]===v);
       // A weather tick invalidates radiance, not terrain visibility. A
       // stationary lens must still receive a new cloud image, including
       // after a seek or a direction change.
@@ -1366,7 +1393,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
         const faunaVisible=habitat.group.visible;
         const falling=flakes.mesh.visible;
         habitat.group.visible=strikes.mesh.visible=flakes.mesh.visible=false;
-        grove.group.visible=forest.mesh.visible=false;
+        grove.group.visible=forest.mesh.visible=forest.timber.group.visible=false;
         splash.mesh.visible=runoff.mesh.visible=froth.mesh.visible=false;
         camera.position.y=-y;
         orientEye(true);
@@ -1399,6 +1426,8 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
       trace.pass=clearance>1500000?'globe':clearance>=regionalFloor?'région':
         !coastal?'relief':effects?'rive':clearance<7?'sol':'approche';
       planet.select(lod,false,cull,false,target,effects);
+      forest.timber.patient=!!preparation;
+      if(clearance<120)sunMap.update(camera.position,forest.cast);
       grove.update(clearance,camera,cull,watch);
       forest.update(clearance,camera,cull,watch,grove.group.visible?grove.collectShoots:null);
       visiblePose=key;
@@ -1472,6 +1501,8 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   }
   function release(){
     if(--shared.refs===0){
+      canvas.removeEventListener('webglcontextrestored',shared.impostors.restore);
+      shared.impostors.dispose();
       forgetSharedGpu();
       renderer.dispose();
     }
@@ -1514,6 +1545,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     bathymetry.dispose();
     grove.dispose();
     forest.dispose();
+    sunMap.dispose();
     field.dispose();
     relief.map.dispose();
     rockFace.dispose();
@@ -1539,6 +1571,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     disposed=true;
     preparation?.stop();
     canvas.removeEventListener('webglcontextrestored',invalidate);
+    canvas.removeEventListener('webglcontextrestored',sunMap.clear);
     if(--trackSet.owners===0){
       canvas.removeEventListener('webglcontextrestored',tracks.restore);
       canvas.removeEventListener('webglcontextrestored',flow.restore);

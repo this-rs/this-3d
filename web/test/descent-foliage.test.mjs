@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import {deepEqual,equal,notEqual,ok} from 'node:assert/strict';
 import {LinearMipmapLinearFilter,NoColorSpace} from 'three';
 import {bakeFoliage,foliageAtlas} from '../examples/descent/foliage.js';
+import {twigAtlas} from '../examples/descent/twigs.js';
 
 test('one foliage array per renderer, with deterministic worker and local bakes',t=>{
   const library={},pixels=bakeFoliage();
@@ -18,11 +19,12 @@ test('one foliage array per renderer, with deterministic worker and local bakes'
 });
 
 test('mip averages preserve open gaps, normal variation and both ages of foliage per layer',t=>{
-  const atlas=foliageAtlas({});
+  const coverage=[];
+  for(const [atlas,layers,least] of [[foliageAtlas({}),2,.18],[twigAtlas({}),3,.10]]){
   t.after(()=>atlas.dispose());
   const {data,width,height,depth}=atlas.image;
-  equal(depth,5);
-  const area=width*height,coverage=[];
+  equal(depth,layers);
+  const area=width*height;
   for(let layer=0;layer<depth;layer++){
     let sum=0,partial=0,wood=0,young=0,mature=0,nx=0,ny=0;
     for(let i=layer*area*4;i<(layer+1)*area*4;i+=4){
@@ -41,11 +43,12 @@ test('mip averages preserve open gaps, normal variation and both ages of foliage
       if(tissue>.32&&tissue<.68)mature++;
     }
     coverage.push(sum/area);
-    ok(sum>.18*area&&sum<.45*area);
+    ok(sum>least*area&&sum<.45*area);
     ok(wood>.003*area&&young>.01*area&&mature>.06*area);
     ok(nx>area&&ny>area);
     ok(partial>.005*area);
   }
-  const [fir,broad,pine,willow,spruce]=coverage;
-  ok(broad>willow&&broad>spruce&&spruce>pine&&fir>pine);
+  }
+  const [broad,willow,spruce,beech,pine]=coverage;
+  ok(broad>willow&&spruce>pine&&beech>pine);
 });
