@@ -8433,8 +8433,8 @@
    "issue": 315,
    "why": "The particle limit of a scene is read and not applied.",
    "file": "web/src/scene-v2.js",
-   "find": "createSceneEffects(source.effects,objects,scene,source.effectLimits)",
-   "replace": "createSceneEffects(source.effects,objects,scene)",
+   "find": "createSceneEffects(source.effects,objects,scene,source.effectLimits,source.environment?.sky)",
+   "replace": "createSceneEffects(source.effects,objects,scene,undefined,source.environment?.sky)",
    "tests": [
     "test/scene-effects.test.mjs"
    ],
