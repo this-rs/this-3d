@@ -82,14 +82,23 @@ try{
   const first=await ready(2);
   await page.mouse.move(350,200);
   await page.mouse.down();
-  await page.mouse.move(415,215,{steps:2});
+  // Both pointer moves can arrive while a single GPU frame is pending.
+  // Compare restoration against the *final* pose, never an intermediate
+  // coordinate label left on screen by a busy renderer.
+  async function dragTo(x,y,before){
+    await page.mouse.move(x,y);
+    await page.waitForFunction(value=>document.querySelector('#coords').value!==value,before);
+    return page.locator('#coords').evaluate(output=>output.value);
+  }
+  const middle=await dragTo(382,207,first);
+  const destination=await dragTo(415,215,middle);
   await page.waitForTimeout(140);
   await page.mouse.up();
-  await page.waitForFunction(before=>document.querySelector('#coords').value!==before,first);
   const position=await page.evaluate(()=>{
     window.probe.interrupt(4800);
     return document.querySelector('#coords').value;
   });
+  assert.equal(position,destination);
   await page.waitForSelector('#status:not(.replay) .actions:not([hidden])');
   const report=await page.locator('#status pre').innerText();
   assert.match(report,/Nadir · Vol 10/);
