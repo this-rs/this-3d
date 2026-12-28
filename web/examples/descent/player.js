@@ -12,7 +12,7 @@ import {measureTour,tourRoute} from './gpu-tour.js';
 import {showShaderProbe,lastProbe} from './shader-probe.js';
 import {createWalker,resetMotion,advanceWalker} from './walk.js';
 import {snowWalk} from './snow-walk.js';
-import {atlasRoute,sceneStart} from './scene-start.js';
+import {atlasRoute,sceneStart,valleyViews} from './scene-start.js';
 import {createCrossing,crossingDuration,createWaterExit,exitDuration} from './crossing.js';
 import {views} from './views.js';
 import {worldFrame} from './world.js';
@@ -66,6 +66,8 @@ function setSnow(mode){
 const orbitalLimit=.11;
 function destination(){
   const hash=(deviceOnly&&tourRoute(location.hash)?.scene)||location.hash;
+  const valley=valleyViews.get(hash);
+  if(valley)return worldFrame(valley.lat,valley.lon);
   if(hash==='#neige')return worldFrame(-49,-20.5);
   if(hash==='#aiguilles')return worldFrame(-63,-174);
   if(hash==='#epicea'||hash==='#ramure')return worldFrame(-48,-140);
@@ -144,7 +146,7 @@ const flightAim={yaw:0,pitch:0},walkAim={yaw:0,pitch:0};
 const firstSteps=new Set(),keys=new Set(),pad={forward:0,right:0,run:false};
 const samples=[],intervals=[],result=$('#result');
 let lastStep,cadence,phase,driverName;
-const buildName='Nadir · Vol 27';
+const buildName='Nadir · Vol 28';
 let backendRetried=false;
 function finishWalk(){
   if(lastStep===undefined)return;
@@ -2051,7 +2053,11 @@ async function initialise(){
   const origin=diagnostic?worldFrame():destination();
   // Only direct links to named close-ups have a photographic preset.
   // Never move the sun when panning or choosing another landing site.
-  if(!origin.home&&!atlasRoute.test(location.hash)&&!skyParams.has('heure')){
+  const valley=valleyViews.get(measurement?.scene||location.hash);
+  if(valley){
+    solarHour=option('heure',0,24,valley.hour);
+    solarDay=option('jour',1,365,80);
+  }else if(!origin.home&&!atlasRoute.test(location.hash)&&!skyParams.has('heure')){
     solarHour=dayHours(9.5-origin.lon/15);
     if(!skyParams.has('jour'))solarDay=80;
   }

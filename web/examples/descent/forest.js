@@ -1,4 +1,6 @@
 import {growingSun,plantLight,crownShadow} from './plant-light.js';
+import {treeAirGLSL,treeAirUniforms} from './landscape-light.js';
+import {daylightGLSL} from '../../src/daylight.js';
 import {barkGLSL,exposureGLSL} from './bough.js';
 import {forestShoots,scoreGLSL} from './shoots.js';
 import {foliageAtlas,foliageGLSL,crownCoverage} from './foliage.js';
@@ -429,7 +431,7 @@ float forestWeight(vec3 root){
 }
 `;
 
-const vertexShader=`
+const vertexShader=treeAirGLSL+`
   ${barkGLSL}
   ${exposureGLSL}
   attribute vec4 root, shape, trait, crown;
@@ -451,7 +453,7 @@ const vertexShader=`
   #endif
   varying vec3 uvKind;
   varying vec4 colour;
-  varying float veil;
+  varying vec3 transmittance,scatter;
   void main(){
     uvKind=pattern.xyz;
     // Both meshes use the same height on the stem for the first fork.
@@ -576,7 +578,7 @@ const vertexShader=`
     float lit=clamp(.2+.42*y+.61*diffuse,0.,1.);
     vec3 ray=p-cameraPosition;
     float dist=length(ray);
-    veil=1.-exp(-.00048*dist);
+    landscapeTransport(ray/max(.001,dist),dist,transmittance,scatter);
     #ifndef STAND
       shootRay=ray;
       sunAccess=.20+.80*open;
@@ -602,7 +604,7 @@ const vertexShader=`
     gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
   }`;
 
-const fragmentShader=`
+const fragmentShader=daylightGLSL+`
   uniform vec4 plantDay;
   #ifdef STAND
     uniform highp sampler2DArray atlas;
@@ -615,7 +617,7 @@ const fragmentShader=`
   #endif
   varying vec3 uvKind;
   varying vec4 colour;
-  varying float veil;
+  varying vec3 transmittance,scatter;
   void main(){
     #ifndef STAND
     vec2 st=uvKind.xy;
@@ -692,7 +694,10 @@ const fragmentShader=`
       spread=bark?0.:max(alpha*(1.-cover),min(spread,4.*(1.-colour.w)));
     #endif
     alpha+=spread*(fract((hash.x+hash.y)*hash.z+uvKind.z*.263)-.5);
-    gl_FragColor=vec4(plantDay.rgb*mix(rgb,vec3(.56,.68,.79),veil),alpha);
+    // Leaf and bark pigments are authored in display RGB. Decode the
+    // surface only. Foreground light is independent of canopy coverage.
+    vec3 surface=sRGBTransferEOTF(vec4(plantDay.rgb*rgb,1.)).rgb;
+    gl_FragColor=vec4(dayDisplay(surface*transmittance+scatter),alpha);
   }`;
 
 // The stand and branch batches still cost two draws. Only nearby shoots
@@ -980,7 +985,7 @@ export function bakeForest(height,sun,origin) {
   return {packed,bed,runs,boxes,shade,growth:growingSun,aerial:aerial?.data,obstacles:new Float64Array(obstacles)};
 }
 
-export function createForest(height,sun,seed=0,origin,baked,library) {
+export function createForest(height,sun,seed=0,origin,baked,library,air) {
   const habitat=siteHabitat(seed,origin);
   const {packed,bed,runs,boxes,shade,aerial,growth=sun,obstacles:discs}=baked??bakeForest(height,sun,origin);
   const obstacles=new Array(discs.length/3);
@@ -993,12 +998,13 @@ export function createForest(height,sun,seed=0,origin,baked,library) {
   // direct illumination for weather must never animate the skeleton.
   // Legacy stand records without a stored direction use their supplied bake light.
   const growthSun={value:new THREE.Vector2(growth.x,growth.z)},plantDay=plantLight(sun);
-  const material=new THREE.ShaderMaterial({uniforms:{atlas:{value:atlas},light:{value:sun},growthSun,plantDay,foliar:{value:foliar}},
+  const lighting={...treeAirUniforms(sun,air),light:{value:sun},growthSun,plantDay};
+  const material=new THREE.ShaderMaterial({uniforms:{...lighting,atlas:{value:atlas},foliar:{value:foliar}},
     side:THREE.DoubleSide,alphaToCoverage:true,vertexShader,fragmentShader});
   const silhouettes=library?.silhouettes??crownAtlas(atlas);
   if(library)Object.assign(library,{atlas,silhouettes});
   const stand=new THREE.ShaderMaterial({defines:{STAND:1},
-    uniforms:{atlas:{value:silhouettes},light:{value:sun},growthSun,plantDay},
+    uniforms:{...lighting,atlas:{value:silhouettes}},
     side:THREE.DoubleSide,alphaToCoverage:true,vertexShader,fragmentShader});
   const capacity=obstacles.length+treelineBudget;
   const mesh=new THREE.Group(),far=batch(false,capacity,stand),near=batch(true,capacity,material,bed);

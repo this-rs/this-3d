@@ -1,3 +1,6 @@
+import {Vector2} from 'three';
+import {daylightFieldGLSL} from '../../src/daylight.js';
+
 // Optical distances in metres of clear air at sea level. For a layer
 // of relative density (1+h/H)^-2 the mean along a straight segment is
 // exactly 1/((1+h0/H)*(1+h1/H)). The second layer represents low haze,
@@ -20,16 +23,75 @@ float showerPath(vec3 ray,float distanceLimit){
   float integral=(a+b+dot(east+mid,showers*(south+mid)))/6.;
   return 1.-exp(-.00057*d*integral);
 }
-float landscapePath(float metres,float start,float end){
+vec2 landscapeColumns(float metres,float start,float end){
   const vec2 invHeight=vec2(1./3400.,1./1100.);
   float a=abs(start),b=max(0.,end);
   vec2 mean=1./((1.+a*invHeight)*(1.+b*invHeight));
   // The virtual eye is below the water plane. Fold the ray there:
   // the two legs see the densest air at their shared endpoint.
   if(start<0.)mean*=1.+invHeight*(2.*a*b/max(.001,a+b));
-  return metres*dot(mean,vec2(1.,.86));
+  return metres*mean;
+}
+float landscapePath(float metres,float start,float end){
+  return dot(landscapeColumns(metres,start,end),vec2(1.,.86));
 }
 `;
+
+// Apply the same segment of air to a hillside, a crown and its reflection.
+// Only the attenuated surface term depends on leaf density. The foreground
+// column is already integrated, including the light scattered towards us.
+export const landscapeTransportGLSL=/* glsl */`
+uniform float clearance;
+void landscapeTransport(vec3 ray,float d,out vec3 transmittance,out vec3 scatter){
+  float path=landscapePath(d,cameraPosition.y,cameraPosition.y+ray.y*d);
+  vec3 haze=dayHorizon(ray);
+  vec3 beam=vec3(0.);
+  // At low angles, backlit haze is cut by the same hills as the
+  // direct beam. The local lobe tapers into the horizon term over
+  // 1.65 km. A hard distance cap puts several ridges in the same light.
+  float forward=dot(ray,sun);
+  if(forward>.71 && sun.y>0. && sun.y<.34 && clearance<700.){
+    float grazing=smoothstep(.71,.985,forward)*(1.-smoothstep(.15,.34,sun.y));
+    float reach=d*inversesqrt(1.+d*d/(1650.*1650.));
+    mat2 chart=mat2(axis.x,-axis.y,axis.y,axis.x);
+    vec2 start=chart*(cameraPosition.xz-dayCenter);
+    vec2 span=chart*(ray.xz*reach);
+    // Widen the penumbra filter as the three samples spread apart.
+    float mip=.8+log2(max(1.,reach/600.));
+    float visible=0.;
+    for(int i=0;i<3;i++){
+      float f=(float(i)+.5)/3.;
+      vec2 point=start+span*f;
+      float outside=smoothstep(.40,.49,max(abs(point.x),abs(point.y)));
+      float shaft=dot(axis,axis)==0.?1.:textureLod(lightMap,point+.5,mip+1.5*f).r;
+      visible+=mix(shaft,1.,outside);
+    }
+    // The local aerosol lobe follows the low layer, including its
+    // decreasing concentration up the slope. A fixed sea-level column
+    // would wash out backlit foliage in a high valley.
+    float column=landscapeColumns(reach,cameraPosition.y,cameraPosition.y+ray.y*reach).y;
+    float thickness=(1.-exp(-.000122*column))*(1.-smoothstep(80.,700.,clearance));
+    beam=dayBeam*grazing*thickness*(visible/3.);
+  }
+  vec3 air=dayTransmission(path);
+  float rain=showerPath(ray,d);
+  transmittance=air*(1.-rain);
+  scatter=mix(mix(haze,beam,air),.65*haze,rain);
+}
+`;
+
+// The two forest representations share the terrain field. Standalone
+// vegetation without a chart sees the open sky.
+export function treeAirUniforms(sun,light={}){
+  return {
+    sun:{value:sun},lightMap:{value:light.map??null},axis:{value:light.axis??new Vector2()},
+    dayCenter:light.dayCenter??{value:new Vector2()},dayExposure:light.dayExposure??{value:1},
+    clearance:light.clearance??{value:0},showers:light.showers??{value:new Float32Array(9)},
+    showerStrength:light.showerStrength??{value:0},
+  };
+}
+
+export const treeAirGLSL=daylightFieldGLSL+landscapeAirGLSL+landscapeTransportGLSL;
 
 export const landscapeLightGLSL=/* glsl */`
 // The brighter patch of sky around the sun favours slopes facing it.

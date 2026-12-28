@@ -492,7 +492,13 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   const footLoads=createFootLoads({groundAt:tread.height,onLoad:tracks.onLoad,refresh:tracks.update});
   const seconds={value:0},textures=prepared?.textures;
   await yieldFrame();
-  const forest=createForest(rootHeight,sun,seed,origin,prepared?.forest,library);
+  const light=sunMask(sun,regional,prepared?.light);
+  const front=precipitationChart(shared.columns,origin.basis);
+  const showers={value:front.showers},showerStrength={value:0},eyeClearance={value:0};
+  const {lightMap,axis,dayCenter,dayExposure}=light.uniforms;
+  const treeLight={map:lightMap.value,axis:axis.value,dayCenter,dayExposure,showers,showerStrength,clearance:eyeClearance};
+  await yieldFrame();
+  const forest=createForest(rootHeight,sun,seed,origin,prepared?.forest,library,treeLight);
   // The regional seed is derived from the landing point in planetary
   // space. Fine sediment, scree and short waves should not restart with
   // the same arrangement at each new landing.
@@ -514,14 +520,12 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   const cloudPass=new THREE.WebGLRenderTarget(1,1,{
     type:hdr?THREE.HalfFloatType:THREE.UnsignedByteType,depthBuffer:false,
   });
-  const size=new THREE.Vector2(),light=sunMask(sun,regional,prepared?.light);
+  const size=new THREE.Vector2();
   await yieldFrame();
   const hiker=origin.home?createHiker({...trailPose,height:rootHeight,sun,light,baked:prepared?.hiker}):null;
   if(hiker)grove.placeHiker(hiker.mesh);
   await yieldFrame();
-  const front=precipitationChart(shared.columns,origin.basis);
-  const showers={value:front.showers},showerStrength={value:0};
-  const treeline=createTreeline(data,forest.atlas,sun,{map:light.uniforms.lightMap.value,axis:light.uniforms.axis.value,showers,showerStrength},forest,prepared?.trees);
+  const treeline=createTreeline(data,forest.atlas,sun,treeLight,forest,prepared?.trees);
   const canopies=packCanopies(forest.shadow,treeline.shadow),transmission=createTransmission();
   const path=groundLayers(trail,shared.powder,canopies,forest.aerial);
   forest.aerial=undefined; // The array texture now owns the restoration copy.
@@ -556,7 +560,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     ...depositChart(origin),...snowChart(origin),...tracks.uniforms,cloudPixelAngle:{value:0},...air.uniforms,
     cloudPass:{value:cloudPass.texture},cloudScale:{value:1},projectedClouds:{value:false},
     planetBasis:{value:basis.clone()},planetMap:{value:null},
-    ...shore.uniforms,...shadow.uniforms,...light.uniforms,seconds,cloudDensity:{value:cloudDensity},weather:{value:weather},clearance:{value:0},
+    ...shore.uniforms,...shadow.uniforms,...light.uniforms,seconds,cloudDensity:{value:cloudDensity},weather:{value:weather},clearance:eyeClearance,
     facet:{value:relief.map},facetScale:{value:relief.scale},rockFace:{value:rockFace},
     minerals:{value:minerals},pathMask:{value:path},field:{value:field},
     bathymetry:{value:bathymetry},waterSpans:{value:waterSpans},

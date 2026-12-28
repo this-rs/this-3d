@@ -9,11 +9,10 @@ import {forestWeightGLSL} from './forest.js';
 import {groveNear,groveFar} from './aerial-forest.js';
 import {sedimentGLSL} from './sediment.js';
 import {daylightGLSL} from '../../src/daylight.js';
-import {landscapeAirGLSL,landscapeLightGLSL} from './landscape-light.js';
+import {landscapeAirGLSL,landscapeLightGLSL,landscapeTransportGLSL} from './landscape-light.js';
 
 // The direct eye and the reflected eye share a single radiance model.
-const air = daylightGLSL+landscapeAirGLSL+landscapeLightGLSL+/* glsl */`
-uniform float clearance;
+const air = daylightGLSL+landscapeAirGLSL+landscapeLightGLSL+landscapeTransportGLSL+/* glsl */`
 uniform sampler2D cloudPass;
 uniform float cloudScale;
 uniform bool projectedClouds;
@@ -425,7 +424,7 @@ ${lakeOptics}
 #if !defined(WIND_ONLY) && (defined(LAKE) || defined(LITTORAL))
 ${transmissionGLSL}
 #endif
-vec3 inlet(vec2 p,vec3 ray,vec4 sheet,float weight,vec3 shoreColour,out vec3 airCorrection) {
+vec3 inlet(vec2 p,vec3 ray,vec4 sheet,float weight,vec3 shoreColour,out vec4 bankLight) {
   mat2 dp;
   vec4 wake;
   float broken,crest;
@@ -579,13 +578,13 @@ vec3 inlet(vec2 p,vec3 ray,vec4 sheet,float weight,vec3 shoreColour,out vec3 air
   }
   #ifndef WIND_ONLY
   if(inspectWaves){
-    airCorrection=vec3(0.);
+    bankLight=vec4(0.);
     return mix(c,waveDisplay(p),mix(inspectRipples?.69:.91,.42,bodyCoverage));
   }
   #endif
   // Virtual-eye radiance already travelled the *whole* optical path.
   // Apply the foreground air to the remaining light just once.
-  airCorrection=(bank-dayHorizon(ray))*(planar*fresnel*(1.-foam));
+  bankLight=vec4(bank,1.)*(planar*fresnel*(1.-foam));
   return mix(c,vec3(.78,.854,.82),foam);
 }
 #endif
@@ -643,13 +642,13 @@ void main(){
     #if defined(MIRROR) && !defined(FOOT) && !defined(RIDGE)
       if(site.y<level || bankHeight<level) discard;
     #endif
-    vec3 airCorrection=vec3(0.);
+    vec4 bankLight=vec4(0.);
     #if defined(FOOT) || defined(RIDGE) || defined(MIRROR)
       c=shore(n,p,-ray);
     #elif defined(LAKE)
       float surfaceDistance=clamp(cameraPosition.y/max(.00001,-ray.y),0.,d);
       vec2 surface=cameraPosition.xz+ray.xz*surfaceDistance;
-      c=inlet(surface,ray,vec4(0.),0.,vec3(0.),airCorrection);
+      c=inlet(surface,ray,vec4(0.),0.,vec3(0.),bankLight);
       d=surfaceDistance;
     #else
       float beach=max(mix(.012,.04,smoothstep(12.,60.,d)),.52*fwidth(bankHeight));
@@ -689,39 +688,19 @@ void main(){
         vec2 surface=cameraPosition.xz+ray.xz*surfaceDistance;
         float dry=smoothstep(-beach,beach,exposed);
         surface=mix(surface,site.xz,weight);
-        c=mix(inlet(surface,ray,sheet,weight,c,airCorrection),c,dry);
-        airCorrection*=1.-dry;
+        c=mix(inlet(surface,ray,sheet,weight,c,bankLight),c,dry);
+        bankLight*=1.-dry;
         d=mix(surfaceDistance,d,dry);
       }
     #endif
     #if !defined(MIRROR) && !defined(FOOT) && !defined(RIDGE) && !defined(LAKE) && !defined(LITTORAL)
       c*=1.-cloudShade*vec3(.52,.46,.36);
     #endif
-    float path=landscapePath(d,cameraPosition.y,cameraPosition.y+ray.y*d);
-    vec3 haze=dayHorizon(ray)+airCorrection;
-    // At low angles, backlit haze is cut by the same hills as the
-    // direct beam. Integrate broad penumbrae over the lowest 600 m
-    // of the sightline. Explicit mip levels keep silhouettes stable.
-    if(sun.y>0. && sun.y<.34 && clearance<700.){
-      float forward=max(0.,dot(ray,sun));
-      float grazing=smoothstep(.71,.985,forward)*(1.-smoothstep(.15,.34,sun.y));
-      float reach=min(600.,d);
-      mat2 chart=mat2(axis.x,-axis.y,axis.y,axis.x);
-      vec2 start=chart*(cameraPosition.xz-dayCenter);
-      vec2 span=chart*(ray.xz*reach);
-      float visible=0.;
-      for(int i=0;i<3;i++){
-        float f=(float(i)+.5)/3.;
-        vec2 point=start+span*f;
-        float outside=smoothstep(.40,.49,max(abs(point.x),abs(point.y)));
-        float shaft=textureLod(lightMap,point+.5,.8+1.5*f).r;
-        visible+=mix(shaft,1.,outside);
-      }
-      float thickness=(1.-exp(-.00021*reach))*(1.-smoothstep(80.,700.,clearance));
-      c+=dayBeam*grazing*thickness*(visible/3.);
-    }
-    c=mix(haze,c,dayTransmission(path));
-    c=mix(c,.65*haze,showerPath(ray,d));
+    vec3 transmittance,scatter;
+    landscapeTransport(ray,d,transmittance,scatter);
+    // The mirror already includes both legs of the atmospheric path.
+    // Exclude its share from extinction, light shafts and rain alike.
+    c=(c-bankLight.rgb)*transmittance+(1.-bankLight.a)*scatter+bankLight.rgb;
     c=layer.rgb+layer.a*c;
     #ifndef MIRROR
       c=dayDisplay(c);

@@ -240,6 +240,8 @@ weather. For example, run `node web/examples/descent/check-device.mjs
 --gpu --tour=aiguilles` with hardware acceleration. Compare the same
 viewport, device and browser. A software renderer cannot certify 60 fps.
 
+Use `#mesure-contrejour` for two five-second pans across a backlit
+valley. Compare the mid-distance pines with the grass on their slope.
 Use `#mesure-plage` for two five-second camera sweeps around the backlit
 hiker at `#plage`. The hiker holds position and heading in walking clothes.
 Each sweep starts at camera detail 0.50, eases out to 0.15, closes in to
@@ -605,6 +607,8 @@ and east. The home site is `0,0`.
 | `#sol=43,5` | Start at the selected site in third person. This example starts in open water. |
 | `#contact` | Face the hiker from about two metres away. Hold Shift and W or Z to run towards the left sleeve. |
 | `#sable` | Inspect shallow waves and wet sand near the waterline in first person. |
+| `#pins` | Compare scattered pines with the denser stand across a backlit valley at 57° S, 49.66° E. |
+| `#contrejour` | Look across a valley at 53° S, 100.27° W at 17:12 local solar time. Use `?heure=18.684667&jour=80#contrejour` for the same view at noon. |
 | `#plage` | View the hiker in third person with sunlight behind the grass on the sandy lakeshore. |
 | `#meteo` | Hold at 14 km. Observe 30× weather, change its speed or select **Traverser** to enter the layer. |
 | `#traversee-nuage` | Fly through clouds from 10.94 km down to the valley. Append `=lat,lon` for another site. |
@@ -748,6 +752,17 @@ optical depth through a static canopy in light space.
 The sky, distant terrain, mirrored slopes and treeline all use a common
 forward scattering lobe (a peak-normalised Henyey–Greenstein function,
 g = 0.82). Its amplitude is artistic. Extinction depends on path length.
+
+The terrain, projected trees and detailed branches share the same two
+air columns. At low sun angles they sample the same three points on the
+terrain light field to estimate direct light scattered along the sightline.
+The local contribution levels off over 1.65 km and thins with altitude. Needle density changes crown
+radiance before adding light from the foreground air. Reflected light
+already includes both legs of that path. The lake only applies foreground
+scattering to the remaining share of the surface.
+Run `node web/examples/descent/check-tree-air.mjs` from the repository root
+to measure two opaque crown densities at 120 m, 600 m and 4 km with a
+blocked or open light path. The test reads display and linear mirror pixels.
 
 ## Walking and swimming
 

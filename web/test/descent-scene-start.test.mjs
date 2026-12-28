@@ -56,6 +56,14 @@ test('the renderer resolves snow and wet arrivals at the actual obstacle-free sp
   }
 });
 
+test('valley close-ups hold the camera at the actual spawn on each slope',()=>{
+  const spawn={x:2,z:-3};
+  for(const [hash,yaw] of [['#contrejour',1.403],['#pins',1.376]]){
+    const pose=sceneStart(hash,{spawn});
+    deepEqual([pose.x,pose.z,pose.yaw,pose.pitch,pose.heading,pose.third],[2,-3,yaw,-.07,yaw,true]);
+  }
+});
+
 test('cloud links distinguish an exact altitude from an animated crossing',()=>{
   for(const [hash,progress,autoplay] of [['#nuages',.274,true],['#nuages=0.0',0,false],
     ['#nuages=0.521',.521,false],['#traversee-nuage',.454,true],['#traversee-nuage=-49,-20.5',.454,true]]){

@@ -362,6 +362,21 @@ test('foliage tours pan around the real player poses with identical timing and f
   }
 });
 
+test('backlit pine tour holds the walker at the valley spawn and sweeps the same ridge twice',async()=>{
+  const {gpuTour,tourRoute}=await import('../examples/descent/gpu-tour.js');
+  const route=tourRoute('#mesure-contrejour');
+  equal(route.scene,'#contrejour');
+  equal(route.duration,10);
+  let pose;
+  const run=gpuTour({spawn:{x:1.25,z:-.5},waiting:()=>false,draw(p,look){equal(p,1);pose=look;}},route);
+  for(const time of [0,1.25,5,6.25,10]){
+    equal(run(time),0);
+    deepEqual([pose.x,pose.z,pose.heading,pose.thirdPerson,pose.detail,pose.weatherTime],
+      [1.25,-.5,1.403,true,false,0]);
+    ok(Math.abs(pose.yaw-(time%5?1.543:1.403))<1e-8);
+  }
+});
+
 test('beach tour prepares the hiker and repeats a smooth five-second camera sweep twice',async()=>{
   const {gpuTour,tourRoute}=await import('../examples/descent/gpu-tour.js');
   const {sceneStart}=await import('../examples/descent/scene-start.js');
