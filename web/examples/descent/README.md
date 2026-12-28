@@ -146,6 +146,16 @@ It makes a default request before any player code, then compares the
 is loaded. A successful context alone does not establish hardware
 acceleration, usable frame time or even a complete framebuffer.
 
+Use `#diagnostic` to isolate the shore and lake programs on the local
+GPU. Close other 3D tabs first. The test only runs after a click. It
+submits one real indexed terrain draw per variant and waits for a WebGL
+fence before advancing. The identifiers are FNV-1a fingerprints of the
+vertex and fragment sources handed to WebGL, including Three's prefixes.
+The last step is saved in this tab's session storage when available.
+There is no automatic replay or remote report. A failure identifies a
+draw or compilation in this isolated run. It cannot retroactively name
+the program in an earlier driver crash or measure the frame rate.
+
 Start at `#monde` for interactive exploration. **P** starts a fresh
 `#mesure` run. Keep the tab visible at a fixed size. Five seconds of
 rotation precede the normal 22-second crossing with walking, swimming
@@ -161,6 +171,8 @@ refusal paths or to benchmark a hardware-equipped machine.
 
 ```sh
 node web/examples/descent/check-device.mjs
+node web/examples/descent/check-shaders.mjs
+node web/examples/descent/check-handoff.mjs
 node web/examples/descent/check-device.mjs --gpu
 node web/examples/descent/check-context.mjs
 node web/examples/descent/check-context.mjs --gpu

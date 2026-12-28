@@ -807,8 +807,11 @@ void main(){
 
 // Build absolute bind-to-pose matrices once per frame. The GPU deforms
 // the same indexed geometry in the direct view and the lake's reflection.
-export function createAvatar({sun,light,height}){
-  const outfits=[outfit()];
+export function createAvatar({sun,light,height,wardrobe}){
+  // Only the immutable bind pose is common to sites on one renderer.
+  // Never reuse joint, moisture or contact state between actors.
+  const outfits=wardrobe??[];
+  outfits[0]??=outfit();
   // Keep the original shoulder, limb and contact indices stable. Each
   // segment begins at its own bind-space pivot (metres above the sole).
   const vertebrae=[0,15,16,1],pivots=[hip,1.025,1.158,1.274];
@@ -1451,5 +1454,8 @@ export function createAvatar({sun,light,height}){
       for(let c=0;c<3;c++)moisture[3*vertebrae[i]+c]=mix(moisture[c],moisture[3+c],t);
     }
   }
-  return {mesh,contacts,mouth,points,tips,soles,update,reset,applyFilm,impact,get settling(){return settling;},get acting(){return acting;},dispose(){outfits.forEach(g=>g.dispose());material.dispose();}};
+  return {mesh,contacts,mouth,points,tips,soles,update,reset,applyFilm,impact,get settling(){return settling;},get acting(){return acting;},dispose(){
+    if(!wardrobe)outfits.forEach(g=>g.dispose());
+    material.dispose();
+  }};
 }

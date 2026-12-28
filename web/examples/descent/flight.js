@@ -377,7 +377,7 @@ function terrain(scene,uniforms,camera,data,tread,stencil,tiles) {
   };
 }
 
-export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,onRecovery,onBackendRetry,orbitalStart=false}={}) {
+export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,onRecovery,onBackendRetry,onRenderer,orbitalStart=false}={}) {
   const open=backendRetry=>createNadirRenderer(canvas,THREE.WebGLRenderer,{gpuOnly,backendRetry});
   let device;
   try{
@@ -400,6 +400,7 @@ export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,on
     device=open();
   }
   const {context,renderer,stencil}=device;
+  onRenderer?.(renderer);
   canvas=device.canvas;
   async function recover(stage){
     await waitForRestore(canvas,stage,onRecovery);
@@ -421,7 +422,8 @@ export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,on
   const [initial,materials]=await Promise.all([terrain,images]);
   if(context.isContextLost())await recover('chargement du relief et des textures');
   renderer.info.autoReset=false;
-  const shared={renderer,context,stencil,recover,orbitalStart,...materials,cloudDensity,weather,library:{},refs:0};
+  const shared={renderer,context,stencil,recover,orbitalStart,...materials,cloudDensity,weather,library:{},refs:0,
+    wardrobe:[],programs:new Map(),uploaded:new WeakMap()};
   if(initial?.planetFaces)shared.planetMap=restorePlanetMap(initial.planetFaces);
   return assemble(canvas,origin,shared,initial,true);
 }
@@ -574,7 +576,7 @@ async function assemble(canvas,origin,shared,prepared,first=false){
   const obstacles=[...grove.obstacles,...forest.obstacles];
   obstacles.nearby=treeline.nearby;
   await yieldFrame();
-  const avatar=createAvatar({height:groundAt,sun,light});
+  const avatar=createAvatar({height:groundAt,sun,light,wardrobe:shared.wardrobe});
   await yieldFrame();
   Object.assign(avatar.mesh.material.uniforms,caustics.light);
   avatar.mesh.material.uniforms.wakeSurface=uniforms.wakeSurface;
@@ -596,8 +598,9 @@ async function assemble(canvas,origin,shared,prepared,first=false){
   const trace={};
   // Distinguish a queued link from first use with the real attachments.
   // Keep the names for diagnostics even if the driver fails asynchronously.
-  const seen=new Map();
+  const seen=new Map(),roles=new Map();
   function observe(material,label){
+    roles.set(material,label);
     material.onBeforeRender=renderer=>{
       if(!preparation)return;
       const target=renderer.getRenderTarget();
@@ -626,6 +629,8 @@ async function assemble(canvas,origin,shared,prepared,first=false){
   const runoff=createRunoff({groundAt,surfaceAt:lake.height,sampleAt:lake.sample,onImpact:wake.impact});
   scene.add(runoff.mesh);
   observe(avatar.mesh.material,'personnage');
+  for(const item of forest.mesh.children)
+    roles.set(item.material,item.material.defines.STAND?'forêt distante':'forêt proche');
   observe(treeline.mesh.material,'lisière');
   observe(caustics.rays.material,'caustiques');
   observe(froth.mesh.material,'bulles');
@@ -672,12 +677,44 @@ async function assemble(canvas,origin,shared,prepared,first=false){
     let before=Infinity;
     const textures=maps=>{
       for(const [label,map] of Object.entries(maps)){
-        if(map)jobs.push({label,before,run(){renderer.initTexture(map);}});
+        if(!map||shared.uploaded.get(map)===map.version)continue;
+        let version;
+        jobs.push({label,before,
+          run(){version=map.version;renderer.initTexture(map);},
+          complete(){shared.uploaded.set(map,version);}});
       }
     };
+    // Keep a Three program reference across changes of destination. The
+    // holder has no uniforms, callbacks or geometry from the old chart.
+    // Only fixed shader variants with the same attribute layout across
+    // destinations use this path. Keep the actual mesh for compilation.
+    // Textures, uniforms and stencil state belong to the live material.
+    const targets=new Set();
     function shader(label,object,material,target){
+      const fixed=!object||object===sky||object===clouds||object===planet.resolve||
+        object===avatar.mesh||object.parent===forest.mesh||object===treeline.mesh;
+      const keyFor=m=>roles.get(m)+(target?' / texture':' / écran');
+      if(target&&!targets.has(target)){
+        targets.add(target);
+        jobs.push({label,before,run(){renderer.initRenderTarget(target);}});
+      }
+      if(fixed&&typeof material!=='function'&&shared.programs.get(keyFor(material??object.material))?.ready)return;
+      let entry;
       jobs.push({label,before,run(){
-        const selected=typeof material==='function'?material():material;
+        let selected=typeof material==='function'?material():material;
+        if(fixed){
+          const source=selected??object.material,key=keyFor(source);
+          entry=shared.programs.get(key);
+          if(entry?.ready)return;
+          if(!entry){
+            const {defines,vertexShader,fragmentShader,transparent,side,colorWrite,alphaToCoverage}=source;
+            const holder=new THREE.ShaderMaterial({defines:{...defines},vertexShader,fragmentShader,
+              transparent,side,colorWrite,alphaToCoverage});
+            entry={holder,ready:false};
+            shared.programs.set(key,entry);
+          }
+          selected=entry.holder;
+        }
         const programs=renderer.info.programs,count=programs.length;
         const previous=renderer.getRenderTarget();
         const current=object?.material;
@@ -690,7 +727,14 @@ async function assemble(canvas,origin,shared,prepared,first=false){
           if(object&&selected)object.material=current;
           if(target)renderer.setRenderTarget(previous);
         }
-        if(programs.length>count)return programs.at(-1);
+        if(programs.length>count){
+          const program=programs.at(-1);
+          if(entry)entry.pending=program;
+          return program;
+        }
+        return entry?.pending;
+      },complete(){
+        if(entry){entry.ready=true;entry.pending=undefined;}
       }});
     }
     textures({météo:weather,nuages:cloudDensity,terrain:field,planète:shared.planetMap??=createPlanetMap()});
@@ -1214,6 +1258,10 @@ async function assemble(canvas,origin,shared,prepared,first=false){
     }finally{release();}
   }
   function forgetSharedGpu(){
+    for(const {holder} of shared.programs.values())holder.dispose();
+    shared.programs.clear();
+    shared.uploaded=new WeakMap();
+    for(const geometry of shared.wardrobe)geometry?.dispose();
     shared.planetMap?.dispose();
     cloudDensity.dispose();
     weather.dispose();

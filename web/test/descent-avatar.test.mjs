@@ -26,6 +26,27 @@ function setup(t,height=()=>0){
   return {mesh,joints,joint,pose,actor};
 }
 
+test('Nadir shares only the immutable outfit across destinations on the same renderer',()=>{
+  const sun=new T.Vector3(.748,.36,-.567).normalize();
+  const light=createDaylight({sun}),wardrobe=[];
+  const make=()=>createAvatar({height:()=>0,sun,light,wardrobe});
+  const a=make(),b=make();
+  equal(a.mesh.geometry,b.mesh.geometry);
+  ok(a.mesh.material!==b.mesh.material);
+  const u=a.mesh.material.uniforms,v=b.mesh.material.uniforms;
+  ok(u.joints.value[0]!==v.joints.value[0]);
+  ok(u.moisture.value!==v.moisture.value);
+  let releases=0;
+  b.mesh.geometry.addEventListener('dispose',()=>releases++);
+  a.dispose();
+  b.update({x:0,z:0,base:0,yaw:0,swim:0,speed:0,distance:0,elapsed:0});
+  b.dispose();
+  equal(releases,0);
+  wardrobe.forEach(g=>g.dispose());
+  equal(releases,1);
+  light.dispose();
+});
+
 test('Nadir explorer binds one indexed outfit and faces the direction of travel',t=>{
   const {mesh,joints,pose}=setup(t);
   const g=mesh.geometry,{position,normal,tint,rig}=g.attributes;

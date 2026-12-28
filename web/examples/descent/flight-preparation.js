@@ -55,6 +55,7 @@ export function flightPreparation(gl,jobs,{request=requestAnimationFrame,cancel=
         program.getUniforms();
         if(gl.isContextLost())return stop();
       }
+      active?.complete?.();
       program=active=undefined;
       if(!due())return;
       active=jobs.shift();

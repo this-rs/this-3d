@@ -8,6 +8,7 @@ import {createDescent} from './flight.js';
 import {watchContext,explanation,rendererInfo,checkDevice,standardWebGL} from './render-support.js';
 import {createGpuCadence} from './gpu-cadence.js';
 import {measureTour} from './gpu-tour.js';
+import {showShaderProbe,lastProbe} from './shader-probe.js';
 import {createWalker,resetMotion,advanceWalker} from './walk.js';
 import {snowWalk} from './snow-walk.js';
 import {atlasRoute,sceneStart} from './scene-start.js';
@@ -90,7 +91,7 @@ const flightAim={yaw:0,pitch:0},walkAim={yaw:0,pitch:0};
 const firstSteps=new Set(),keys=new Set(),pad={forward:0,right:0,run:false};
 const samples=[],intervals=[],result=$('#result');
 let lastStep,cadence,phase,driverName;
-const buildName='Nadir · Vol 9';
+const buildName='Nadir · Vol 10';
 let backendRetried=false;
 function finishWalk(){
   if(lastStep===undefined)return;
@@ -637,6 +638,8 @@ function showError(error){
   status.querySelector('h1').hidden=status.querySelector('.actions').hidden=false;
   $('#render-state').textContent=explanation(error);
   status.querySelector('pre').textContent=String(error?.message||error).slice(0,2048);
+  const previous=location.hash==='#diagnostic'&&lastProbe(buildName);
+  if(previous)status.querySelector('pre').textContent+='\nDernier essai dans cet onglet\n'+previous;
   status.querySelector('button').onclick=()=>location.reload();
 }
 function showDeviceError(error){
@@ -1140,7 +1143,7 @@ function connect(){
   }
   function followHash(){
     if(closed)return;
-    if(deviceOnly&&location.hash==='#mesure'){location.reload();return;}
+    if(location.hash==='#diagnostic'||(deviceOnly&&location.hash==='#mesure')){location.reload();return;}
     const next=destination();
     if(pending&&pending.next.lat===next.lat&&pending.next.lon===next.lon){
       planTransfer();
@@ -1629,7 +1632,10 @@ async function initialise(){
   canvas.dataset.terrain=planetKernel?'rust-wasm':'js';
   if(document.hidden)await waitUntilVisible();
   if(closed)return;
-  const initial=await createDescent(canvas,destination(),{gpuOnly:deviceOnly,onRecovery:recoveryStatus,
+  const diagnostic=location.hash==='#diagnostic';
+  let probeRenderer;
+  const initial=await createDescent(canvas,diagnostic?worldFrame():destination(),{gpuOnly:deviceOnly,onRecovery:recoveryStatus,
+    onRenderer:diagnostic?r=>{probeRenderer=r;}:undefined,
     onBackendRetry:deviceOnly?retryBackend:undefined,orbitalStart:true});
   if(closed){initial.dispose();return;}
   canvas=initial.canvas;
@@ -1641,6 +1647,12 @@ async function initialise(){
   canvas.dataset.renderer=software?'WebGL 2 · Logiciel local':'WebGL 2 · Local';
   const brand=$('.brand span');
   brand.textContent=canvas.dataset.renderer;
+  if(diagnostic){
+    resize(false);
+    starting.abort();
+    addEventListener('hashchange',()=>location.reload(),{once:true});
+    return showShaderProbe(view,probeRenderer,buildName);
+  }
   if(deviceOnly){
     const mode=compatibility?'Profil d’origine':'Profil strict';
     canvas.dataset.gpuProfile=compatibility?'original':'strict';
@@ -1704,7 +1716,7 @@ async function initialise(){
 // Inspect the scene at native output size without any overlays. Keep
 // status and transfer failures visible, even while the controls are off.
 addEventListener('keydown',e=>{
-  if(e.ctrlKey||e.altKey||e.metaKey||e.repeat||location.hash==='#mesure')return;
+  if(e.ctrlKey||e.altKey||e.metaKey||e.repeat||location.hash==='#mesure'||location.hash==='#diagnostic')return;
   if(e.target.matches('input,select,textarea,[contenteditable]'))return;
   if(deviceOnly&&e.key.toLowerCase()==='p'&&!closed){location.hash='mesure';return;}
   if(e.key.toLowerCase()!=='m')return;

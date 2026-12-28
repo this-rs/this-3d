@@ -16,7 +16,7 @@ export async function inBrowser(run,{lat=0,lon=0,orbitalStart=false}={}) {
     window.ready=createDescent(canvas,worldFrame(${lat},${lon}),{orbitalStart:${!!orbitalStart}}).then(view=>{
       const walk=createWalker(view.walkHeight,view.obstacles,{swim:true});
       const beach=createWalker(view.walkHeight,view.obstacles,{swim:true,inertia:true});
-      window.fixture={canvas,view,walk,beach,snowWalk,crossing:createCrossing(view),exit:createWaterExit(view),gl:canvas.getContext('webgl2')};
+      window.fixture={canvas,view,worldFrame,walk,beach,snowWalk,crossing:createCrossing(view),exit:createWaterExit(view),gl:canvas.getContext('webgl2')};
     });
   `,resolveDir:import.meta.dirname},define:inlineScans(),bundle:true,format:'iife',platform:'browser',write:false});
   const browser=await chromium.launch({executablePath:engines().blink?.browser,headless:true,
