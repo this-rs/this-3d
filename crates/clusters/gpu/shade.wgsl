@@ -570,6 +570,9 @@ fn tells_of(c: vec2<i32>, ahead: f32, goes: vec3<f32>) -> vec4<f32> {
     return vec4<f32>(0.0);
   }
   let level = max(1.0 - abs(abs(told.a) - ahead) / (0.05 * ahead), 0.0);
+  if ((view.flags & 131072u) != 0u) {
+    return vec4<f32>(told.rgb, level);
+  }
   return vec4<f32>(told.rgb, level * as_one_way(opened_out(textureLoad(glossy_way, c, 0).x), goes));
 }
 

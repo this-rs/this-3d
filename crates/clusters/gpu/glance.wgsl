@@ -84,7 +84,7 @@ fn block_of(block: vec2<u32>, waits: bool) {
             if (all(c >= vec2<i32>(0)) && all(c < many)) {
               let old = textureLoad(past, c, 0);
               // Less than nothing: taken over itself, and not to be taken over again.
-              if (old.a > 0.0 && abs(old.a - then_.w) < 0.05 * then_.w && as_one_way(opened_out(textureLoad(past_way, c, 0).x), goes) > AS_ONE) {
+              if (old.a > 0.0 && abs(old.a - then_.w) < 0.05 * then_.w && ((view.flags & 131072u) != 0u || as_one_way(opened_out(textureLoad(past_way, c, 0).x), goes) > AS_ONE)) {
                 textureStore(glossy, block, vec4<f32>(old.rgb, -(view.clip * vec4<f32>(place, 1.0)).w));
                 kept = true;
               }
