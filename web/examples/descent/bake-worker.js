@@ -42,7 +42,7 @@ install(async(job,origin,dir,port,options)=>{
   if(job==='materials'){
     const region=siteHabitat(origin.seed,origin)?.seed??0;
     const result={textures:{grains:substrate(region).image.data,path:trailMask(origin.home,region).image.data,
-      rockFace:bedding(region).image.data,wind:lakeWind(region).mipmaps}};
+      rockFace:bedding(origin.generation).image.data,wind:lakeWind(region).mipmaps}};
     if(port){
       const ground=await new Promise((resolve,reject)=>{
         port.onmessage=event=>resolve(event.data);

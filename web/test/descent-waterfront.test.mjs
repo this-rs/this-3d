@@ -110,3 +110,61 @@ test('the walker crosses the arched deck in either direction without stepping in
     ok((pose.x-x)*sign>25,JSON.stringify(pose));
   }
 });
+
+test('material coordinates stay attached across landings, including sloping planks and gables',t=>{
+  const [a,b]=[home,town].map(frame=>{
+    const layer=createWaterfront(frame,frame.height,sun);
+    t.after(()=>layer.dispose());
+    return layer.mesh.geometry;
+  });
+  const {uv,pigment}=a.attributes;
+  const finishes=new Set();
+  equal(uv.count,b.attributes.uv.count);
+  for(let i=0;i<uv.array.length;i++)ok(Math.abs(uv.array[i]-b.attributes.uv.array[i])<1e-5);
+  for(let i=0;i<a.index.count;i+=3){
+    const [p,q,r]=a.index.array.subarray(i,i+3);
+    const kind=pigment.getW(p);
+    finishes.add(kind);
+    equal(pigment.getW(q),kind);
+    equal(pigment.getW(r),kind);
+    const area=(uv.getX(q)-uv.getX(p))*(uv.getY(r)-uv.getY(p))
+              -(uv.getX(r)-uv.getX(p))*(uv.getY(q)-uv.getY(p));
+    ok(Math.abs(area)>1e-7,'collapsed texture coordinates on triangle '+i/3);
+  }
+  equal(finishes.size,7);
+});
+
+test('each opaque finish has a filtered relief with no persistent tilt in the far mip',async t=>{
+  const {waterfrontMaterial,timber,deck}=await import('../examples/descent/waterfront-material.js');
+  const {LinearMipmapLinearFilter,RepeatWrapping}=await import('three');
+  const texture=waterfrontMaterial();
+  t.after(()=>texture.dispose());
+  equal(texture.minFilter,LinearMipmapLinearFilter);
+  equal(texture.generateMipmaps,true);
+  equal(texture.wrapS,RepeatWrapping);
+  equal(texture.wrapT,RepeatWrapping);
+  ok(texture.anisotropy>=4);
+  const {data,width,height,depth}=texture.image,n=width*height;
+  equal(depth,6);
+  for(let layer=0;layer<depth;layer++){
+    let sx=0,sy=0,energy=0,sum=0,square=0;
+    for(let i=0;i<n;i++){
+      const k=(layer*n+i)*4,x=data[k]-128,y=data[k+1]-128,value=data[k+2];
+      sx+=x;sy+=y;energy+=x*x+y*y;
+      sum+=value;square+=value*value;
+      ok(data[k+3]>100);
+    }
+    ok(Math.hypot(sx,sy)/n<1);
+    ok(energy/n>16&&square/n-(sum/n)**2>36);
+  }
+  // Twenty centimetres per board, eight planks across the repeat.
+  // Continuous beams must not inherit the dark seams of the walking deck.
+  for(let y=0;y<height;y+=height/8){
+    let gap=0;
+    for(let x=0;x<width;x++){
+      const i=4*(y*width+x)+2;
+      gap+=data[i+4*n*timber]-data[i+4*n*deck];
+    }
+    ok(gap/width>45);
+  }
+});

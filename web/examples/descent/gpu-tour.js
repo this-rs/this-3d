@@ -17,6 +17,16 @@ for(const [id,title] of [
 tours.set('#mesure-ilot',{scene:'#ilot',phases:['Îlot'],duration:10,hour:12,epoch:horizonEpoch,day:80});
 tours.set('#mesure-bois',{scene:'#epicea',phases:['Zoom · Épicéa'],duration:10,zoom:-.222});
 tours.set('#mesure-bourg',{scene:'#bourg',phases:['Zoom · Bourg et rivière'],duration:10,zoom:.06});
+// Measure the same physical receiver at the near and far ends of the
+// inspection flight. Zero is a fixed weather epoch, not live local time.
+for(const [id,title,scene,hour,day] of [
+  ['paroi','Paroi','#sol=-49.19686,-29.55858',13,355],
+  ['poudre','Neige vierge','#neige',12.8,355],
+  ['pont','Tablier du pont','#pont',8.2,80],
+  ['sable','Sable','#sable',12,80],
+]){
+  tours.set('#mesure-'+id,{scene,phases:['Zoom · '+title],duration:10,hour,day,epoch:0,zoom:-.18,tilt:0});
+}
 // Hold the cloud source fixed for a reproducible flux. Particles, lake
 // impacts and the walker still advance on the real surface clock.
 tours.set('#mesure-pluie',{scene:'#sentier',phases:['Pluie'],duration:10,hour:12,epoch:96360,day:80});
@@ -47,7 +57,8 @@ export function gpuTour(view,route=standard){
         const delta=route.zoom*(1-Math.cos(angle))*.5;
         const p=progress+delta;
         look.yaw=yaw;
-        look.pitch=pitch+(route.scene==='#epicea'?3.2:-2)*delta;
+        look.pitch=pitch+(route.tilt??(route.scene==='#epicea'?3.2:-2))*delta;
+        if(third)Object.assign(look,{thirdPerson:true,heading,wetsuit,elapsed:time,detail});
         if(view.waiting(p,p,look))return;
         view.draw(p,look);
         return 0;

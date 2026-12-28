@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {waterfrontMaterial,finishGLSL,deck as boards,tile,lime,masonry,glass,timber,gravel} from './waterfront-material.js';
 import {daylightGLSL} from '../../src/daylight.js';
 import {treeAirGLSL,treeAirUniforms} from './landscape-light.js';
 import {channel,crossing,lane,laneStart,laneRadius,occupied} from './basin.js';
@@ -90,8 +91,7 @@ void main(){
   site=position;
   face=normal;
   dye=pigment.rgb;
-  vec3 along=abs(normal.y)>.999 ? vec3(1.,0.,0.) : normalize(cross(normal,vec3(0.,1.,0.)));
-  finish=vec3(dot(position,along),dot(position,cross(along,normal)),pigment.a);
+  finish=vec3(uv,pigment.a);
   vec3 ray=position-cameraPosition;
   float d=max(.001,length(ray));
   landscapeTransport(ray/d,d,air,scatter);
@@ -100,39 +100,14 @@ void main(){
 const fragmentShader=daylightGLSL+sunMapGLSL+/* glsl */`
 varying vec3 finish;
 varying vec3 site,face,dye,air,scatter;
-// Fade the joints to their mean before the pattern reaches a pixel.
-// Courses run along the eaves on both pitched sides of each house.
-float finishLight(vec3 surface){
-  vec2 stepSize=fwidth(surface.xy);
-  if(surface.z<.5)return 1.;
-  if(surface.z>3.5){
-    float p=site.x*5.,blur=5.*fwidth(site.x);
-    float edge=abs(fract(p+.5)-.5);
-    float joint=1.-smoothstep(.01,.04+blur,edge);
-    float grain=sin(146.*site.x+2.1*sin(site.z*3.+p));
-    return .90+(1.-smoothstep(.18,.85,blur))*(.11*cos(floor(p)*41.)-.56*joint)
-      +.06*grain*(1.-smoothstep(.02,.09,blur));
-  }
-  vec2 pitch=surface.z<1.5?vec2(.24,.32):vec2(.58,.21);
-  vec2 size=stepSize/pitch;
-  float weight=1.-smoothstep(.19,.8,max(size.x,size.y));
-  if(weight<=0.)return 1.;
-  vec2 p=surface.xy/pitch;
-  p.x+=.5*mod(floor(p.y),2.);
-  vec2 edge=abs(fract(p+.5)-.5);
-  vec2 seam=1.-smoothstep(vec2(.01),.055+size,edge);
-  float tile=.05*cos(dot(floor(p),vec2(178.3,96.1)));
-  float pattern=surface.z<1.5?tile-.28*seam.y-.18*seam.x:
-               surface.z<2.5?-.15*seam.y:tile-.16*max(seam.y,seam.x);
-  return 1.+weight*pattern;
-}
+${finishGLSL}
 void main(){
   vec3 n=normalize(face)*(gl_FrontFacing?1.:-1.);
   vec3 view=normalize(cameraPosition-site);
   vec3 vis=dayVisibility(site.xz);
   vec2 shade=throughTrees(site+.065*n,.06,.085);
   vis.r*=mix(1.,shade.x,shade.y);
-  vec3 radiance=daySurface(dye*finishLight(finish),n,view,.76,vis)*air+scatter;
+  vec3 radiance=finishSurface(site,finish,dye,n,view,vis)*air+scatter;
   gl_FragColor=vec4(cameraPosition.y<0.?radiance:dayDisplay(radiance),1.);
 }`;
 
@@ -142,14 +117,41 @@ export function createWaterfront(origin,groundAt,sun,treeLight){
   const [,,,X,Y,Z]=origin.basis;
   if(Y<=0||Math.hypot(radius*X+575,radius*Z-355)>1800)return null;
   const {project}=createPlacement(origin),obstacles=[],buildings=[];
-  const positions=[],colours=[],indices=[],colour=new THREE.Color();
+  const positions=[],colours=[],coordinates=[],indices=[],colour=new THREE.Color();
+  // Keep the metre coordinates of the original workpiece. A new
+  // landing changes the projection, never the positions of its joints.
+  function vertex(x,y,z,a,b,c){
+    const p=[x,y,z];
+    p.local=[a,b,c];
+    return p;
+  }
   function panel(tint,...points){
     const i=positions.length/3;
     colour.setHex(tint);
-    const finish=tiles.includes(tint)?1:plaster.includes(tint)?2:tint===stone?3:tint===0x896348?4:0;
+    let finish=tiles.includes(tint)?tile:plaster.includes(tint)?lime:
+      tint===stone||tint===0x998e77?masonry:tint===0x896348?boards:
+      tint===0x554f38||tint===0x746952?gravel:
+      tint===0x243b46||tint===0x283941||tint===0x749094?glass:timber;
+    const origin=points[0].local;
+    const axis=k=>points[k].local.map((v,j)=>v-origin[j]);
+    const length=v=>Math.hypot(...v);
+    const unit=v=>{const scale=1/length(v);return v.map(t=>t*scale);};
+    const dot=(v,w)=>v[0]*w[0]+v[1]*w[1]+v[2]*w[2];
+    let u=axis(1),v=axis(points.length-1);
+    // A transverse end cap has no extent along the run of the bridge.
+    // It shows solid wood, without board joints or nail heads.
+    if(finish===boards&&!u[0]&&!v[0])finish=timber;
+    // Grain follows the longer edge of beams and upright posts.
+    if(finish===timber&&length(v)>length(u))[u,v]=[v,u];
+    u=unit(u);
+    const skew=dot(u,v);
+    v=unit(v.map((x,j)=>x-skew*u[j]));
     for(const point of points){
       positions.push(...point);
-      const gain=point.gain??1;
+      const q=point.local,gain=point.gain??1;
+      if(finish===gravel)coordinates.push(q[0],q[2]);
+      else if(finish===boards)coordinates.push(Math.abs(v[1])>.9?q[1]:q[2],q[0]);
+      else coordinates.push(dot(q,u),dot(q,v));
       colours.push(colour.r*gain,colour.g*gain,colour.b*gain,finish);
     }
     indices.push(i,i+1,i+2);
@@ -163,7 +165,7 @@ export function createWaterfront(origin,groundAt,sun,treeLight){
   }
   function ground(u,v,lift=0){
     const {x,z}=project(u,v);
-    return [x,groundAt(x,z)+lift,z];
+    return vertex(x,groundAt(x,z)+lift,z,u,0,v);
   }
   // Gravel follows the ground across each lane. Widen it into a
   // forecourt at the crossing and let grass reclaim the ends of the lane.
@@ -203,8 +205,8 @@ export function createWaterfront(origin,groundAt,sun,treeLight){
         const at=(t,o)=>point(ax+x*(i+t)-o*z*scale,az+z*(i+t)+o*x*scale);
         const [px,y,pz]=ground(...at(.5,0));
         const p=(a,b,c)=>{
-          const {x,z}=project(...at(a,c));
-          return [x,y+b,z];
+          const [u,v]=at(a,c),{x,z}=project(u,v);
+          return vertex(x,y+b,z,u,b,v);
         };
         block(p,stone,0,1,-.35,.69,-1,1);
         block(p,0x998e77,0,1,.69,.79,-1.16,1.16);
@@ -223,7 +225,7 @@ export function createWaterfront(origin,groundAt,sun,treeLight){
     if(!(Math.min(...bottom)>.4&&base-Math.min(...bottom)<1.6))continue;
     const p=(a,y,b)=>{
       const {x,z}=project(...point(a,b));
-      return [x,base+y,z];
+      return vertex(x,base+y,z,a,y,b);
     };
     const ridge=eave+rise;
     buildings.push({corners:corners.map(([u,v])=>{
@@ -307,7 +309,7 @@ export function createWaterfront(origin,groundAt,sun,treeLight){
   // both landings independently, even on an asymmetric floodplain.
   const centre=project(channel(crossing),crossing);
   const c=Math.cos(centre.turn),s=Math.sin(centre.turn);
-  const bridge=(u,y,v)=>[centre.x+c*u-s*v,y,centre.z+s*u+c*v];
+  const bridge=(u,y,v)=>vertex(centre.x+c*u-s*v,y,centre.z+s*u+c*v,u,y,v);
   function landing(u){
     const [x,,z]=bridge(u,0,0);
     return groundAt(x,z)+.07;
@@ -351,11 +353,13 @@ export function createWaterfront(origin,groundAt,sun,treeLight){
   }
   const geometry=new THREE.BufferGeometry();
   geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+  geometry.setAttribute('uv',new THREE.Float32BufferAttribute(coordinates,2));
   geometry.setAttribute('pigment',new THREE.Float32BufferAttribute(colours,4));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
+  const cladding=waterfrontMaterial();
   const material=new THREE.ShaderMaterial({vertexShader,fragmentShader,side:THREE.DoubleSide,
-    uniforms:treeAirUniforms(sun,treeLight)});
+    uniforms:{...treeAirUniforms(sun,treeLight),cladding:{value:cladding}}});
   const mesh=new THREE.Mesh(geometry,material);
-  return {mesh,obstacles,deck,buildings,dispose(){geometry.dispose();material.dispose();}};
+  return {mesh,obstacles,deck,buildings,dispose(){geometry.dispose();material.dispose();cladding.dispose();}};
 }

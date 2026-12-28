@@ -181,6 +181,18 @@ test('stitching the outside edge does not bias the normal on the next row', () =
   }
 });
 
+test('centimetre slopes remain constant at altitude across knots, folds and parent morphs',()=>{
+  for(const [a,b] of [[.013,.028],[.573,-.092],[-1.327,.437]]){
+    const grid={half:8,levels:4,minStep:1/32,radius,height:(x,z)=>5214+a*x+b*z};
+    const packed=buildRings({...grid,reuseKnots:true});
+    deepEqual(packed,buildRings(grid));
+    const v=packed.vertices,s=1/Math.hypot(a,1,b);
+    for(let i=0;i<v.length;i+=stride)for(const k of [i+4,i+12]){
+      ok(Math.abs(v[k]+a*s)<1e-6&&Math.abs(v[k+1]-s)<1e-6&&Math.abs(v[k+2]+b*s)<1e-6);
+    }
+  }
+});
+
 test('invalid grids and scales fail before a mesh is built', () => {
   for (const half of [0,2,5,8.5]) throws(()=>gridIndices(half),RangeError);
   for (const levels of [0,1.5,NaN]) throws(()=>selectRings(levels,1,1,1),RangeError);

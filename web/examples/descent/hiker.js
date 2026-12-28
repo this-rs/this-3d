@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {dyed,finish,garmentGLSL} from './hiker-surface.js';
 import {daylightGLSL} from '../../src/daylight.js';
 import {createHikerBody,recoilGLSL,sleeve,stance} from './hiker-body.js';
 
@@ -10,14 +11,15 @@ const at=(a,b,t)=>a.map((v,i)=>v+(b[i]-v)*t);
 // Each pattern follows the line between two joints. The local positive Z
 // axis points forward. The exponent squares off packs, soles and buckles.
 export function tailor(radialScale=1) {
-  const pos=[],tint=[],index=[];
-  function form(a,b,profile,colour,sides=12,fold=0,power=1,rough=.8) {
+  const pos=[],tint=[],index=[],surface=[];
+  function form(a,b,profile,colour,sides=12,fold=0,power=1,rough=.8,sewn=false) {
     sides=Math.max(4,Math.round(sides*radialScale));
     const start=vector(a),axis=vector(b).sub(start).normalize();
     const right=new T.Vector3().crossVectors(axis,Math.abs(axis.z)<.94?
       new T.Vector3(0,0,1):new T.Vector3(0,-Math.sign(axis.z),0)).normalize();
     const front=new T.Vector3().crossVectors(right,axis);
-    const base=pos.length/3,ink=new T.Color(colour);
+    const base=pos.length/3,ink=new T.Color(colour.colour??colour);
+    const kind=colour.kind??0;
     const shape=t=>Math.sign(t)*Math.pow(Math.abs(t),power);
     for(const [j,[t,w,d=w,dx=0,dz=0]] of profile.entries()) {
       const centre=vector(at(a,b,t)).addScaledVector(right,dx).addScaledVector(front,dz);
@@ -29,6 +31,7 @@ export function tailor(radialScale=1) {
           .addScaledVector(front,scale*d*shape(Math.cos(angle)))
           .addScaledVector(axis,crease*w*.83);
         pos.push(p.x,p.y,p.z);
+        surface.push(kind,sewn?Math.round(127*shape(Math.sin(angle))):0,sewn?Math.round(127*(2*t-1)):0);
         const pigment=1+2*crease;
         tint.push(ink.r*pigment,ink.g*pigment,ink.b*pigment,rough);
         if(j) {
@@ -48,7 +51,7 @@ export function tailor(radialScale=1) {
   }
   function pad([x,y,z],w,h,d,colour,power=.46,sides=12,rough=.78) {
     form([x,y-h,z],[x,y+h,z],[[0,w*.84,d*.84],[.14,w,d],[.86,w,d],[1,w*.84,d*.84]],
-      colour,sides,0,power,rough);
+      colour,sides,0,power,rough,true);
   }
   function oval([x,y,z],w,h,d,colour,sides=12) {
     const ring=[-1.48,-.94,-.44,0,.44,.94,1.48].map(a=>[.5+.5*Math.sin(a),w*Math.cos(a),d*Math.cos(a)]);
@@ -66,6 +69,7 @@ export function tailor(radialScale=1) {
   function finish() {
     const g=new T.BufferGeometry();
     g.setAttribute('position',new T.Float32BufferAttribute(pos,3));
+    g.setAttribute('materialTag',new T.BufferAttribute(new Int8Array(surface),3));
     g.setAttribute('tint',new T.Float32BufferAttribute(tint,4));
     g.setIndex(index);
     g.computeVertexNormals();
@@ -76,9 +80,9 @@ export function tailor(radialScale=1) {
   return {form,rod,cord,pad,oval,boot,finish,get count(){return pos.length/3;}};
 }
 
-const shell=0xcd5324,reinforced=0x9a381d,zip=0x322c27,strap=0x302f2a,stitch=0x9d8e6d;
-const trousers=0x625e49,knee=0x3c3a31,leather=0x503329,sole=0x262421;
-const canvas=0x415558,trim=0x273337,flap=0x607172,skin=0xb87858,hair=0x39271f;
+const shell=dyed(finish.shell,0xcd5324),reinforced=dyed(finish.shell,0x9a381d),zip=0x322c27,strap=dyed(finish.webbing,0x302f2a),stitch=dyed(finish.webbing,0x9d8e6d);
+const trousers=dyed(finish.canvas,0x625e49),knee=dyed(finish.canvas,0x3c3a31),leather=dyed(finish.leather,0x503329),sole=dyed(finish.rubber,0x262421);
+const canvas=dyed(finish.canvas,0x415558),trim=dyed(finish.canvas,0x273337),flap=dyed(finish.canvas,0x607172),skin=dyed(finish.skin,0xb87858),hair=dyed(finish.hair,0x39271f);
 
 function legs({form,pad,cord,boot},floor) {
   // Feet splay apart, with the trail-side leg bearing the weight. Sample
@@ -102,7 +106,7 @@ function legs({form,pad,cord,boot},floor) {
     const bottom=foot(0,-.004,0),top=foot(0,.19,0);
     form(bottom,top,[[0,.054,.134,s*.012,.065],[.05,.062,.147,s*.012,.063],
       [.17,.063,.151,s*.012,.065]],sole,14,0,.64);
-    form(bottom,top,[[.16,.063,.15,s*.012,.065],[.23,.062,.149,s*.012,.065]],0x907658,14,0,.64);
+    form(bottom,top,[[.16,.063,.15,s*.012,.065],[.23,.062,.149,s*.012,.065]],dyed(finish.rubber,0x907658),14,0,.64);
     form(bottom,top,[[.2,.06,.147,s*.012,.065],[.4,.061,.14,s*.012,.061],
       [.51,.056,.117,s*.01,.044],[.68,.056,.086,s*.005,.016],
       [.86,.06,.072],[1,.066,.075]],leather,14,.019,.76);
@@ -153,8 +157,8 @@ function optics({form,rod,cord,pad,oval}) {
   oval([.024,1.605,.15],.085,.067,.069,hair,12);
   oval([.024,1.658,.204],.018,.034,.024,skin,10);
   form([.024,1.715,.103],[.024,1.807,.099],[[0,.098,.121],[.29,.101,.121],[.64,.09,.099],
-    [.92,.059,.068],[1,.018,.02]],0x535039,20,.014);
-  oval([.024,1.738,.224],.102,.008,.102,0x444430,14);
+    [.92,.059,.068],[1,.018,.02]],dyed(finish.canvas,0x535039),20,.014);
+  oval([.024,1.738,.224],.102,.008,.102,dyed(finish.canvas,0x444430),14);
   pad([.024,1.731,-.017],.049,.011,.006,leather,.5,8);
   pad([.047,1.731,-.023],.009,.008,.003,stitch,.5,8);
   rod([-.029,1.693,.307],[.077,1.693,.307],.013,trim);
@@ -169,7 +173,7 @@ function optics({form,rod,cord,pad,oval}) {
     oval([.024+s*.11,1.676,.304],.043,.061,.054,leather,10);
     for(let i=0;i<4;i++) {
       const z=.266+.021*i,h=1.697+.007*i-.004*(i-2)**2;
-      cord([[.024+s*.122,h-.018,z],[.024+s*.086,h+.026,z],[.024+s*.046,h+.021,z]],.0105,0x513f33,7);
+      cord([[.024+s*.122,h-.018,z],[.024+s*.086,h+.026,z],[.024+s*.046,h+.021,z]],.0105,dyed(finish.leather,0x513f33),7);
     }
     rod([.024+s*.102,1.657,.285],[.024+s*.056,1.667,.254],.014,leather,8);
   }
@@ -179,10 +183,10 @@ function backpack({form,pad,cord,rod}) {
   const a=[.027,1.004,-.203],b=[.016,1.505,-.15];
   form(a,b,[[0,.125,.095],[.045,.158,.125],[.21,.173,.129],[.44,.166,.128],
     [.61,.177,.125],[.84,.169,.116],[.93,.156,.105],[1,.137,.085]],canvas,20,.018,.63);
-  pad([.02,1.237,-.301],.115,.133,.039,0x39464a,.6,16);
+  pad([.02,1.237,-.301],.115,.133,.039,dyed(finish.canvas,0x39464a),.6,16);
   pad([.016,1.444,-.171],.177,.074,.148,flap,.63,16);
   pad([.018,1.391,-.296],.144,.012,.022,trim);
-  pad([.018,1.447,-.319],.034,.021,.005,0xb99864,.55,8);
+  pad([.018,1.447,-.319],.034,.021,.005,dyed(finish.leather,0xb99864),.55,8);
   for(const s of [-1,1]) {
     const x=.023+s*.092;
     cord([[x,1.013,-.273],[x,1.058,-.331],[x,1.143,-.353],[x,1.31,-.347],
@@ -206,7 +210,7 @@ function backpack({form,pad,cord,rod}) {
   cord([grip,[-.245,1.477,-.232],[-.212,1.563,-.251]],.004,zip);
   // A rolled sleeping pad above the hip belt.
   const roll=[-.192,1.016,-.292],end=[.244,1.024,-.293];
-  form(roll,end,[[0,.061],[.05,.068],[.95,.067],[1,.063]],0x8e7950,16,.015);
+  form(roll,end,[[0,.061],[.05,.068],[.95,.067],[1,.063]],dyed(finish.canvas,0x8e7950),16,.015);
   for(const t of [.21,.79])form(roll,end,[[t-.026,.071],[t+.026,.071]],strap,16);
 }
 
@@ -255,6 +259,8 @@ function exposure(g,sun) {
 
 const vertexShader=/* glsl */`
 attribute vec4 tint;
+attribute vec3 materialTag;
+varying vec3 swatch;
 attribute vec2 exposure;
 uniform float breath;
 ${recoilGLSL}
@@ -271,24 +277,12 @@ void main(){
   world=(modelMatrix*vec4(p,1.)).xyz;
   up=mat3(modelMatrix)*n;
   cloth=tint;
+  swatch=materialTag;
   exposed=exposure;
   gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
 }`;
 
-// Both travellers use metric bind-pose coordinates. Filter the two
-// frequencies of the product separately (a single warp filter aliases
-// when the weft runs across the screen while the warp runs into it).
-export const weaveGLSL=/* glsl */`
-float threadBand(float phase){
-  return cos(phase)*(1.-smoothstep(.72,2.85,fwidth(phase)));
-}
-float fabricThread(vec3 p){
-  float warp=dot(p,vec3(544.,381.,725.));
-  float weft=dot(p,vec3(-461.,655.,292.));
-  return .5*(threadBand(warp-weft)-threadBand(warp+weft));
-}
-`;
-const fragmentShader=daylightGLSL+weaveGLSL+/* glsl */`
+const fragmentShader=daylightGLSL+garmentGLSL+/* glsl */`
 varying vec3 world,up,local;
 varying vec4 cloth;
 varying vec2 exposed;
@@ -298,10 +292,14 @@ void main(){
   vec3 vis=dayVisibility(world.xz);
   vis.r*=exposed.x;
   vis.g*=.46+.54*exposed.y;
-  // Fold shading stays in garment space as the shoulders rise. Attenuate
-  // the thread pattern once its spacing falls below the pixel footprint.
-  vec3 base=cloth.rgb*(1.+.035*fabricThread(local));
-  vec3 c=dayCoated(base,n,eye,cloth.a,vis,.55);
+  vec4 dye=cloth;
+  float height=dressSurface(local,floor(swatch.x+.5),0.,dye);
+  vec3 dx=dFdx(world),dy=dFdy(world);
+  vec3 u=cross(dy,n),v=cross(n,dx);
+  float area=dot(dx,u);
+  vec3 gradient=(u*dFdx(height)+v*dFdy(height))*sign(area)/max(abs(area),1.e-9);
+  n=normalize(n-gradient*inversesqrt(1.+4.*dot(gradient,gradient)));
+  vec3 c=dayCoated(dye.rgb,n,eye,dye.a,vis,.55);
   float edge=1.-clamp(dot(n,eye),0.,1.);
   c+=dayBeam*(.068*vis.r*edge*edge*edge*max(0.,dot(n,sun)));
   gl_FragColor=vec4(dayDisplay(mix(dayHorizon(-eye),c,dayTransmission(length(sight)))),1.);

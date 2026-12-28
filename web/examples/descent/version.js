@@ -1,2 +1,2 @@
 // The tab, hardware diagnostics and shader cache identify the same release.
-export const buildName='Nadir · Vol 38';
+export const buildName='Nadir · Vol 39';

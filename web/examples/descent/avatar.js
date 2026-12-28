@@ -4,13 +4,14 @@ import {causticLight} from './caustics.js';
 import {createHands,handMotion} from './hands.js';
 import {normalLoad} from './foot-loads.js';
 import {athlete,athleteSurface,faceMotion} from './athlete.js';
-import {tailor,weaveGLSL} from './hiker.js';
+import {tailor} from './hiker.js';
+import {dyed,finish,garmentGLSL} from './hiker-surface.js';
 import {lakeSurface,lakeOptics} from './wake-surface.js';
 
 const {smoothstep:smooth,lerp:mix,clamp}=T.MathUtils;
 const tau=2*Math.PI;
-const skin=0xc68865, beard=0x42322a, shell=0xcd6030, yoke=0xaa4324;
-const pant=0x5e5c4d, belt=0x303433, piping=0xaf9e80, boot=0x634534;
+const skin=dyed(finish.skin,0xc68865), beard=dyed(finish.hair,0x42322a), shell=dyed(finish.shell,0xcd6030), yoke=dyed(finish.shell,0xaa4324);
+const pant=dyed(finish.canvas,0x5e5c4d), belt=dyed(finish.webbing,0x303433), piping=0xaf9e80, boot=dyed(finish.leather,0x634534);
 const hip=.93,knee=.505,heel=.08,shoulder=1.392,elbow=1.11,wrist=.85,arm=.186;
 const sides=[-1,1];
 const soleLength=.175,crouchedHip=.64;
@@ -115,13 +116,13 @@ function trailTorso({form,pad,cord,rod},bind){
   form(low,high,[[.14,.181,.14],[.216,.177,.136]],belt,20);
   pad([0,1.012,.133],.037,.019,.006,piping,.46,8);
   // Shallow lumbar pouch, compression straps and brass zip pull.
-  pad([0,.997,-.134],.129,.052,.04,0x354241,.61,12);
+  pad([0,.997,-.134],.129,.052,.04,dyed(finish.canvas,0x354241),.61,12);
   cord([[-.115,1.015,-.158],[0,1.026,-.175],[.115,1.015,-.158]],.004,belt);
   rod([.069,1.02,-.17],[.084,.99,-.178],.004,piping);
   for(const s of sides){
     pad([s*.091,.996,-.163],.01,.05,.011,belt,.7,8);
     // Belt loops and a double row of topstitching follow the waistband.
-    pad([s*.153,.99,-.073],.013,.044,.015,0x514b3c,.74,8);
+    pad([s*.153,.99,-.073],.013,.044,.015,dyed(finish.canvas,0x514b3c),.74,8);
     cord([[s*.182,.958,0],[s*.145,.957,-.095],[s*.059,.951,-.143]],.0033,0x484639,6);
   }
   bind(0);
@@ -134,8 +135,8 @@ function trailTorso({form,pad,cord,rod},bind){
   form(low,high,[[.75,.189,.132],[.827,.213,.139],[.88,.22,.128],[.943,.185,.109],
     [1,.098,.086]],yoke,20,.026);
   form([0,1.147,-.121],[0,1.477,-.095],[[0,.07,.019],[.09,.099,.042],[.36,.097,.063],
-    [.68,.127,.069],[.895,.151,.057],[1,.125,.043]],0x384849,16,.028,.65);
-  pad([0,1.318,-.172],.082,.106,.019,0x526160,.72,10);
+    [.68,.127,.069],[.895,.151,.057],[1,.125,.043]],dyed(finish.canvas,0x384849),16,.028,.65);
+  pad([0,1.318,-.172],.082,.106,.019,dyed(finish.canvas,0x526160),.72,10);
   pad([0,1.389,-.192],.038,.006,.003,piping,.43,8);
   for(const s of sides){
     // Raglan stitching arcs around the shoulder rather than ending at a
@@ -143,22 +144,22 @@ function trailTorso({form,pad,cord,rod},bind){
     // where it is caught by the belt.
     cord([[s*.064,1.485,-.069],[s*.135,1.443,-.093],[s*.161,1.373,-.092],
       [s*.18,1.314,-.05],[s*.167,1.249,-.033],[s*.153,1.156,-.023],
-      [s*.159,1.107,-.041],[s*.181,1.044,-.026]],.0048,0x8e361f,7);
+      [s*.159,1.107,-.041],[s*.181,1.044,-.026]],.0048,dyed(finish.shell,0x8e361f),7);
     cord([[s*.066,1.485,.069],[s*.131,1.443,.096],[s*.159,1.372,.095],
-      [s*.172,1.285,.053]],.004,0x872d19,7);
+      [s*.172,1.285,.053]],.004,dyed(finish.shell,0x872d19),7);
     cord([[s*.094,1.374,-.142],[s*.14,1.462,-.081],[s*.132,1.483,.049],
-      [s*.106,1.366,.122],[s*.09,1.255,.115],[s*.157,1.205,0],[s*.08,1.199,-.125]],.024,0x373f3d,6);
+      [s*.106,1.366,.122],[s*.09,1.255,.115],[s*.157,1.205,0],[s*.08,1.199,-.125]],.024,dyed(finish.webbing,0x373f3d),6);
     cord([[s*.102,1.397,-.163],[s*.074,1.27,-.184],[s*.047,1.19,-.165]],.007,belt);
     rod([s*.102,1.396,-.169],[s*.069,1.379,-.19],.004,piping);
     // Crossed hold-down elastics, piping and tabs on the running vest.
-    cord([[s*.073,1.363,-.191],[-s*.064,1.312,-.197],[s*.066,1.246,-.189]],.0033,0x252f30,5);
+    cord([[s*.073,1.363,-.191],[-s*.064,1.312,-.197],[s*.066,1.246,-.189]],.0033,dyed(finish.webbing,0x252f30),5);
     rod([s*.081,1.361,-.187],[s*.081,1.248,-.186],.0035,0xa0987b,5);
     pad([s*.092,1.292,.136],.02,.024,.007,0x616565,.6,6);
   }
   rod([-.095,1.302,.137],[.095,1.302,.137],.009,belt,6);
   cord([[0,1.312,.139],[0,1.401,.129],[0,1.492,.084]],.005,belt);
   form([0,1.443,0],[0,1.554,0],[[0,.104,.097],[.3,.126,.118],[.43,.107,.099],
-    [.59,.113,.108],[.78,.094,.096],[1,.091,.092]],0x844022,18,.054);
+    [.59,.113,.108],[.78,.094,.096],[1,.091,.092]],dyed(finish.shell,0x844022),18,.054);
   form([0,1.432,-.008],[0,1.612,.011],[[0,.106,.08],[.3,.085,.077],[.52,.066,.071],
     [.73,.058,.068],[1,.067,.067]],skin,20,0,.96,.58);
   bind(1,0,1.08,.087);
@@ -179,14 +180,14 @@ function headgear({form,oval,rod,cord,pad},bind){
   form([0,1.619,.133],[0,1.679,.127],[[0,.012,.008],[.12,.018,.019],
     [.29,.014,.024],[.71,.011,.013],[1,.009,.008]],skin,10,0,.87,.51);
   cord([[-.022,1.605,.123],[-.008,1.608,.128],[0,1.605,.13],[.008,1.608,.128],[.022,1.605,.123]],
-    .0035,0x804739,7);
-  oval([0,1.599,.124],.02,.005,.006,0xa46b51,10);
+    .0035,dyed(finish.skin,0x804739),7);
+  oval([0,1.599,.124],.02,.005,.006,dyed(finish.skin,0xa46b51),10);
   form([0,1.69,.019],[0,1.797,.022],[[0,.099,.12],[.2,.102,.12],[.64,.092,.107],
-    [.92,.059,.068],[1,.015,.022]],0x46534c,16,.021);
+    [.92,.059,.068],[1,.015,.022]],dyed(finish.canvas,0x46534c),16,.021);
   // A down-curved, two-ply peak and embroidered crown.
   form([0,1.703,.084],[0,1.689,.215],[[0,.088,.007],[.4,.092,.006],[.76,.086,.005],
-    [.95,.061,.005],[1,.033,.004]],0x434d41,24,0,.8);
-  oval([0,1.796,.022],.015,.007,.015,0x485345,10);
+    [.95,.061,.005],[1,.033,.004]],dyed(finish.canvas,0x434d41),24,0,.8);
+  oval([0,1.796,.022],.015,.007,.015,dyed(finish.canvas,0x485345),10);
   pad([0,1.705,-.1],.047,.01,.004,boot,.55,8);
   pad([.024,1.705,-.105],.009,.008,.003,piping,.5,8);
   rod([-.036,1.674,.132],[.036,1.674,.132],.006,belt);
@@ -195,19 +196,19 @@ function headgear({form,oval,rod,cord,pad},bind){
     for(let i=0;i<6;i++){
       const u=(i+.5)*.24,x=s*.086*Math.sin(u),z=-.042-.064*Math.cos(u);
       form([x,1.623+Math.sin(7*i+s)*.008,z],[x*.87,1.577+.017*Math.sin(5*i+2*s),z+.025],
-        [[0,.013,.008],[.58,.012,.007],[1,.002,.001]],i%2?0x35261f:0x4f3829,7);
+        [[0,.013,.008],[.58,.012,.007],[1,.002,.001]],i%2?dyed(finish.hair,0x35261f):dyed(finish.hair,0x4f3829),7);
     }
     oval([s*.087,1.648,.012],.012,.03,.019,skin,8);
-    oval([s*.098,1.648,.015],.003,.016,.01,0x8e4c36,6);
+    oval([s*.098,1.648,.015],.003,.016,.01,dyed(finish.skin,0x8e4c36),6);
     cord([[s*.098,1.63,.011],[s*.101,1.655,-.002],[s*.096,1.674,.01],
-      [s*.093,1.665,.027]],.003,0xd18d67,6);
+      [s*.093,1.665,.027]],.003,dyed(finish.skin,0xd18d67),6);
     rod([s*.095,1.688,.024],[s*.091,1.639,.035],.007,beard,8);
     pad([s*.045,1.664,.127],.036,.022,.008,0x18272a,.7,10,.21);
     cord([[s*.08,1.673,.129],[s*.096,1.674,.085],[s*.094,1.675,.019]],.005,belt);
     cord([[s*.072,1.698,-.066],[s*.071,1.731,-.065],[s*.058,1.764,-.054],
-      [s*.039,1.784,-.029],[0,1.797,.022]],.0029,0x2d372f,6);
+      [s*.039,1.784,-.029],[0,1.797,.022]],.0029,dyed(finish.webbing,0x2d372f),6);
     cord([[s*.098,1.702,.009],[s*.097,1.74,.008],[s*.073,1.772,.012],
-      [s*.041,1.792,.017],[0,1.797,.022]],.002,0x283726,6);
+      [s*.041,1.792,.017],[0,1.797,.022]],.002,dyed(finish.webbing,0x283726),6);
   }
   bind(2);
 }
@@ -226,24 +227,24 @@ function trailLimbs({form,rod,cord,pad},bind,s,id,x,ax){
     [.989,.079,.092]],pant,24,.039);
   bind(id+1,id,knee,.072);
   pad([x+s*.083,.744,.01],.015,.084,.07,pant,.71,10);
-  pad([x+s*.09,.804,.01],.015,.023,.074,0x363936,.58,10);
+  pad([x+s*.09,.804,.01],.015,.023,.074,dyed(finish.canvas,0x363936),.58,10);
   for(const sign of sides){
     cord([[x+s*.099,.79,.01+sign*.057],[x+s*.1,.69,.01+sign*.06],
-      [x+s*.09,.666,.01+sign*.045]],.0033,0x3f4035,6);
+      [x+s*.09,.666,.01+sign*.045]],.0033,dyed(finish.webbing,0x3f4035),6);
     pad([x+s*.106,.798,.01+sign*.038],.003,.007,.008,0x938569,.79,7);
   }
   cord([[x+s*.094,.862,-.023],[x+s*.086,.761,-.042],[x+s*.078,.661,-.041],
-    [x+s*.069,.587,-.037]],.004,0x464339,6);
+    [x+s*.069,.587,-.037]],.004,dyed(finish.webbing,0x464339),6);
   bind(id,0,hip,.075);
   form([x,.443,.047],[x,.573,.052],[[0,.039,.024],[.27,.058,.031],[.59,.061,.035],
-    [.95,.05,.024],[1,.041,.018]],0x43443a,16,0,.7);
+    [.95,.05,.024],[1,.041,.018]],dyed(finish.canvas,0x43443a),16,0,.7);
   cord([[x+s*.063,.439,0],[x+s*.066,.361,-.011],[x+s*.061,.309,-.004],
-    [x+s*.057,.251,-.011],[x+s*.061,.17,-.014]],.003,0x43443a,6);
+    [x+s*.057,.251,-.011],[x+s*.061,.17,-.014]],.003,dyed(finish.canvas,0x43443a),6);
   bind(id+1,id,knee,.072);
   const bottom=[x,0,0],top=[x,.152,0];
   form(bottom,top,[[.036,.052,.118,s*.008,.06],[.08,.059,.137,s*.009,.062],
-    [.205,.06,.142,s*.009,.062]],0x20201f,20,0,.68);
-  form(bottom,top,[[.205,.06,.143,s*.009,.061],[.28,.059,.141,s*.009,.061]],0x85745a,12,0,.65);
+    [.205,.06,.142,s*.009,.062]],dyed(finish.rubber,0x20201f),20,0,.68);
+  form(bottom,top,[[.205,.06,.143,s*.009,.061],[.28,.059,.141,s*.009,.061]],dyed(finish.rubber,0x85745a),12,0,.65);
   form(bottom,top,[[.272,.059,.138,s*.009,.059],[.39,.058,.134,s*.008,.058],
     [.47,.057,.127,s*.007,.052],[.56,.054,.097,s*.006,.026],[.72,.052,.084,0,.014],
     [.86,.056,.069],[1.01,.061,.067]],boot,20,.017,.73);
@@ -255,10 +256,10 @@ function trailLimbs({form,rod,cord,pad},bind,s,id,x,ax){
       const z=-.049+i*.0375;
       if(i===2)continue;
       pad([x+.008*s+.029*sign,.005,z],i===6?.015:.021,.006,.011,
-        i===3?0x997149:0x45443f,.57,7);
+        i===3?dyed(finish.rubber,0x997149):dyed(finish.rubber,0x45443f),.57,7);
     }
     cord([[x+.047*sign,.087,-.048],[x+.054*sign,.069,.012],
-      [x+.057*sign+s*.008,.074,.088],[x+.046*sign+s*.007,.069,.145]],.004,0x967353,6);
+      [x+.057*sign+s*.008,.074,.088],[x+.046*sign+s*.007,.069,.145]],.004,dyed(finish.leather,0x967353),6);
   }
   for(let i=0;i<4;i++){
     const z=.135-.021*i,h=.081+.014*i;
@@ -284,8 +285,8 @@ function trailLimbs({form,rod,cord,pad},bind,s,id,x,ax){
     [1.31,.039,.043,-s*.083]],shell,22,.046);
   form(e,d,[[.21,.061,.073],[.24,.069,.077],[.26,.069,.077],[.307,.065,.074]],yoke,20,.038);
   cord([[ax+s*.065,1.176,-.019],[ax+s*.071,1.233,-.03],[ax+s*.071,1.314,-.037],
-    [ax+s*.065,1.374,-.049],[ax+s*.042,1.424,-.072]],.0038,0x9b4427,7);
-  pad([ax+s*.075,1.31,-.004],.006,.032,.029,0x654a3e,.74,12);
+    [ax+s*.065,1.374,-.049],[ax+s*.042,1.424,-.072]],.0038,dyed(finish.shell,0x9b4427),7);
+  pad([ax+s*.075,1.31,-.004],.006,.032,.029,dyed(finish.leather,0x654a3e),.74,12);
   rod([ax+s*.082,1.306,-.022],[ax+s*.082,1.306,.014],.004,piping,6);
   bind(id+3,1,shoulder+.038,.073);
   if(s<0){
@@ -393,6 +394,8 @@ uniform vec3 sun;
 ${faceMotion}
 ${handMotion}
 attribute vec4 tint;
+attribute vec3 materialTag;
+varying vec3 swatch;
 uniform mat4 joints[17];
 attribute vec3 filmRig;
 uniform vec3 moisture[17],sections[9];
@@ -446,6 +449,7 @@ void main(){
   restN=normal;
   fall=down-normal*dot(normal,down);
   fabric=tint;
+  swatch=materialTag;
   if(panel>.5){
     // Both joint orders occur in the mesh. Measure how far the lower
     // link closes toward the upper one on the inside of a bend.
@@ -504,7 +508,7 @@ void main(){
   gl_Position=projectionMatrix*viewMatrix*vec4(apparent,1.);
 }`;
 
-const fragmentShader=daylightGLSL+weaveGLSL+causticLight+athleteSurface+/* glsl */`
+const fragmentShader=daylightGLSL+garmentGLSL+causticLight+athleteSurface+/* glsl */`
 ${lakeSurface}
 uniform sampler2D field;
 ${lakeOptics}
@@ -624,9 +628,6 @@ void main(){
   vec3 vis=dayVisibility(world.xz);
   vec3 skyFill=dayFill(sun.y);
   vec3 waterLight=skyFill*mix(vec3(.26,.39,.61)*vis.g,vec3(1.),vis.r);
-  // Weave and stress folds in the rest coordinates stay glued to wet
-  // fabric. Fade each frequency out as its projected period shrinks.
-  float thread=fabricThread(local);
   // Fabric bunches at the boot, bent knee, belt and sleeve. Break
   // coherence across the two legs and taper the folds into flat panels.
   vec3 q=local*vec3(37.,28.,41.);
@@ -643,7 +644,11 @@ void main(){
     cloth=surfaceKit(local,pattern-1.,aa,fabric.r,relief,bare);
     vis.rg*=fabric.gb;
   }
-  float clothPanel=smoothstep(.72,.79,cloth.a);
+  // A fitted suit has skin, silicone and foam in one continuous surface.
+  float kind=floor(swatch.x+.5);
+  if(pattern>.5)kind=bare>.5?${finish.skin}.:local.y>1.515?${finish.rubber}.:${finish.foam}.;
+  else if(kind==${finish.skin}.)bare=1.;
+  float clothPanel=step(.5,kind)*(1.-step(${finish.leather}.,kind));
   // Free water changes the specular lobe. Absorbed water darkens
   // fibres for much longer, without keeping the same polished surface.
   // Dry exposed ridges before the recessed weave. The contrast is
@@ -678,8 +683,8 @@ void main(){
   }
   float bead=filmCover.x,trace=filmCover.y;
   sheen=mix(sheen,1.,trace);
-  // Pull the rest-space film slope through the articulated surface,
-  // then add the much broader displacement of garment folds.
+  relief+=dressSurface(local,kind,sheen,cloth);
+  // Pull the film, fabric and fold slopes through the articulated surface.
   vec3 dx=dFdx(world),dy=dFdy(world);
   vec3 a=cross(dy,n),b=cross(n,dx);
   float det=dot(dx,a);
@@ -687,10 +692,10 @@ void main(){
     (dFdy(relief)-dot(dFdy(local),filmSlope))*b;
   gradient*=sign(det)/max(abs(det),1.e-7);
   n=normalize(n-gradient*inversesqrt(1.+3.*neoprene*dot(gradient,gradient)));
-  float darkening=pattern>.5?mix(.17,.065,bare):.27;
-  vec3 base=cloth.rgb*(1.+.019*thread+clothPanel*(.014*grain+.047*ridge)-darkening*wet*(1.-.6*soaked)-.49*soaked);
+  float darkening=mix(pattern>.5?.17:.27,.065,bare);
+  vec3 base=cloth.rgb*(1.+clothPanel*(.014*grain+.047*ridge)-darkening*wet*(1.-.6*soaked)-.49*soaked);
   if(pattern>.5){
-    base*=1.+.026*grain+.017*thread-.053*retention*mobile;
+    base*=1.+.026*grain-.053*retention*mobile;
     // Skin in contact with a sunlit lake receives a cool, broad fill
     // in the lower hemisphere. Preserve the warmth of the inner palm.
     base+=bare*vec3(.012,.017,.016)*smoothstep(-.8,.9,-n.y);

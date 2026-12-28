@@ -503,3 +503,23 @@ test('islet tour repeats the flight and lateral sweep with a fixed sun and live 
   run(10.1);
   deepEqual(drawn,last);
 });
+
+test('surface tours measure two complete pullbacks with the same eye and illumination',async()=>{
+  const {gpuTour,tourRoute}=await import('../examples/descent/gpu-tour.js');
+  for(const [id,third,hour,day] of [['paroi',true,13,355],['poudre',true,12.8,355],
+      ['pont',false,8.2,80],['sable',false,12,80]]){
+    const route=tourRoute('#mesure-'+id);
+    deepEqual([route.hour,route.day,route.epoch],[hour,day,0]);
+    const frames=[];
+    const run=gpuTour({spawn:{x:1.5,z:-2},waiting:()=>false,draw:(p,look)=>frames.push([p,look])},route);
+    for(const time of [0,2.5,5,7.5,10])run(time);
+    for(const [i,[p,look]] of frames.entries()){
+      ok(Math.abs(p-(i%2?.82:1))<1e-8);
+      equal(!!look.thirdPerson,third);
+      if(third)deepEqual([look.x,look.z],[1.5,-2]);
+      equal(look.pitch,frames[0][1].pitch);
+      equal(look.time,i*2.5);
+      equal(look.weatherTime,0);
+    }
+  }
+});

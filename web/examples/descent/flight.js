@@ -1,3 +1,4 @@
+import {reliefChart} from './relief-material.js';
 import {impactTerrain} from './surface-material.js';
 import {followHail,sampleHail} from './hail-lens.js';
 import {packCanopies,createTransmission} from './transmission.js';
@@ -565,7 +566,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   await yieldFrame();
   const grains=textures?tile(textures.grains,1024):substrate(region);
   const trail=textures?tile(textures.path,1024):trailMask(origin.home,region);
-  const rockFace=textures?tile(textures.rockFace,512):bedding(region);
+  const rockFace=textures?tile(textures.rockFace,512):bedding(origin.generation);
   const minerals=mineralLayers(grains,shared.minerals);
   grains.dispose();
   // RGBA16F keeps the sun and snow above diffuse white until Fresnel
@@ -615,7 +616,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     ...flow.uniforms,showers,showerBase,showerStrength,rainFilm:{value:new THREE.Vector3()},
     frostFilm:{value:new THREE.Vector3()},freshSnow:{value:new THREE.Vector2()},
     treadChart:{value:new THREE.Vector3()},
-    ...depositChart(origin),...snowChart(origin),...tracks.uniforms,cloudPixelAngle:{value:0},...air.uniforms,...storms.uniforms,
+    ...depositChart(origin),...snowChart(origin),...reliefChart(origin),...tracks.uniforms,cloudPixelAngle:{value:0},...air.uniforms,...storms.uniforms,
     cloudPass:{value:cloudPass.texture},cloudScale:{value:1},projectedClouds:{value:false},
     planetBasis:{value:basis.clone()},planetMap:{value:null},
     ...shore.uniforms,...shadow.uniforms,...light.uniforms,seconds,cloudDensity:{value:cloudDensity},weather:{value:weather},clearance:eyeClearance,

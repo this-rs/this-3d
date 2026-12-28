@@ -239,8 +239,11 @@ vec3 verge(vec2 p,vec3 n,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   float drift=patchiness.a-.5;
   vec2 bend=drift*vec2(1.14,.42-1.37*drift);
   vec2 offset=p+.63*bend.yx+.064*noise;
-  vec4 chips=grainSample(offset/4.15);
-  vec4 dust=grainSample(mat2(.8,.6,-.6,.8)*(p-.53*bend+.049*noise)/1.69);
+  mat2 dp=mat2(pixelGround.dx.xz,pixelGround.dy.xz);
+  mat2 twist=mat2(.8,.6,-.6,.8);
+  vec4 chips=textureGrad(minerals,vec3(offset/4.15,0.),dp[0]/4.15,dp[1]/4.15);
+  vec4 dust=textureGrad(minerals,vec3(twist*(p-.53*bend+.049*noise)/1.69,0.),
+                        twist*dp[0]/1.69,twist*dp[1]/1.69);
   float stony=clamp(.65+.9*noise.x+.52*noise.y,.24,.98);
   vec4 material=mix(dust,chips,stony);
   float grit=material.r-.5;
@@ -289,11 +292,10 @@ vec3 verge(vec2 p,vec3 n,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
     clay*=1.+distanceFade*(.44*(heath.a-.5)+.57*(needles.a-.5));
   }
   vec2 stones=vec2(0.);
-  mat2 footprint=mat2(dFdx(p),dFdy(p));
   vec3 scan=vec3(0.);
   // Fully vegetated pixels still receive the filtered normal but the
   // mineral pigment has zero weight, including in the wash zone.
-  if(groundDistance<67.)scan=groundScan(p,footprint,true,sprouts<1.,stones);
+  if(groundDistance<67.)scan=groundScan(p,dp,true,sprouts<1.,stones);
   float exposed=(1.-smoothstep(27.,67.,groundDistance))*(.4+.54*aggregate);
   clay=mix(clay,scan*vec3(.92,.97,1.04)*(.91+.24*noise.y+.17*grit),exposed);
   // Follow the same dry clearings, mossy slopes and broadleaf pockets
@@ -310,13 +312,18 @@ vec3 verge(vec2 p,vec3 n,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   // The mineral alpha channel carries height, independent of tint.
   // Differentiate the filtered height in the tangent plane. Subpixel
   // stones naturally lose their specular sparkle under minification.
-  vec3 dx=dFdx(site),dy=dFdy(site);
+  vec3 dx=pixelGround.dx,dy=pixelGround.dy;
   vec3 u=cross(dy,n),v=cross(n,dx);
+  float gritWeight=detailWeight(pixelGround.span,width_gravel);
+  float fibreWeight=detailWeight(pixelGround.span,width_fibres);
   float relief=material.a*.0024+.014*debris*(bed.a-.5);
+  // Frayed dry stems and soil grains have different aspect ratios.
+  // Return the mean reflected light when neither is resolved.
+  soil*=1.+sprouts*fibreWeight*(.46*(dust.b-.5)+.19*stems);
   float det=dot(dx,u);
   vec3 gradient=(u*dFdx(relief)+v*dFdy(relief))*sign(det)/max(1e-8,abs(det));
   vec3 chipsNormal=vec3(2.*stones,0.).xzy;
-  n=normalize(n-gradient*(1.-.7*sprouts)+(chipsNormal-n*dot(chipsNormal,n))*exposed*(1.-.92*sprouts));
+  n=normalize(n-gradient*gritWeight*(1.-.7*sprouts)+(chipsNormal-n*dot(chipsNormal,n))*exposed*(1.-.92*sprouts));
   float sand=0.;
   #ifdef LITTORAL
     // Graded sand in the wash zone. Keep individual gravel inclusions
@@ -635,6 +642,9 @@ vec3 inlet(vec2 p,vec3 ray,vec4 sheet,float weight,vec3 shoreColour,out vec4 ban
 #endif
 
 void main(){
+  #ifndef LAKE
+    pixelGround=surfacePixel(site);
+  #endif
   #if !defined(MIRROR) && defined(SOFTWARE_CUT)
     vec2 gap=abs(site.xz-treadChart.xy);
     if(localGrid<.5&&max(gap.x,gap.y)<treadChart.z)discard;

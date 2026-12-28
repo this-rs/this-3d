@@ -246,6 +246,27 @@ weather. For example, run `node web/examples/descent/check-device.mjs
 --gpu --tour=aiguilles` with hardware acceleration. Compare the same
 viewport, device and browser. A software renderer cannot certify 60 fps.
 
+Use `#mesure-paroi`, `#mesure-poudre`, `#mesure-pont` and `#mesure-sable`
+for two five-second pullbacks per site. The
+walker stays at the same landing. The sun and weather source are fixed.
+Try `?heure=13&jour=355&meteo=0#sol=-49.19686,-29.55858` to move freely on
+the first slope. The camera coordinates select a view only.
+
+The shared material resolver in `presentation/surface-detail.js` uses the
+long dimension of a projected pixel, measured in metres on the receiver.
+Each band fades as its physical width goes from eight to two pixels.
+Rock joints, bonded snow grains, soil, clothing and building finishes use
+different widths. Split planetary origins preserve the local phase of the
+two oblique folds and the close rock scans. The scans affect reflectance,
+shading and the edge of snow cover. Collision and footprints still use
+the actual terrain and contact fields.
+
+From the repository root, `node web/examples/descent/check-surface-detail.mjs`
+renders the four sites at fixed simulation time. It checks image signal in
+small regions and repeatability of a round trip. Readback cost includes the
+driver queue. Contrast alone cannot establish realism or temporal stability
+in motion. Use the live tours above to inspect motion.
+
 Use `#mesure-contrejour` for two five-second pans across a backlit
 valley. Compare the mid-distance pines with the grass on their slope.
 Use `#mesure-plage` for two five-second camera sweeps around the backlit

@@ -185,10 +185,12 @@ const fragmentShader = `
       vec3 detail=normalize(n+1.31*(bump-n*dot(n,bump)));
       float incidence=plantDay.w*max(0.,dot(detail,sunlight));
       c*=(.47+incidence)/(.47+plantDay.w*max(0.,dot(n,sunlight)));
+      float direct=1.;
       #ifdef CANOPY
         // The grain is read at .83 of the size of the world.
         vec2 spots=throughTrees(stone/.83,.12,.11);
-        c*=mix(1.,(.47+incidence*spots.x)/(.47+incidence),spots.y);
+        direct=mix(1.,spots.x,spots.y);
+        c*=(.47+incidence*direct)/(.47+incidence);
       #endif
       vec2 grit=vec2(dot(pigment,vec3(.27,.59,.14)),pigment.r);
       vec2 salt=texture2D(grain,vec2(stone.x+.6*stone.z,stone.y-.75*stone.z)*4.3).rg;
@@ -201,9 +203,19 @@ const fragmentShader = `
       // Snow settles on the upper facets, leaving steep edges bare.
       float altitude=stone.y/.83;
       float cover=max(polarCap*smoothstep(0.,2.,altitude),smoothstep(740.,1008.,altitude-climateLift));
-      float hold=smoothstep(.43,.88,n.y+.18*(salt.x-.5)+.28*(detail.y-n.y));
-      float beam=plantDay.w*max(0.,dot(normalize(n+.17*bump),sunlight));
-      vec3 cap=vec3(.54,.62,.75)+vec3(.51,.42,.29)*beam+.04*(salt.y-.5);
+      // Snow settles in the joints. Sunny shoulders thaw first. Use
+      // the same filtered stone scan and grain as the exposed mineral.
+      float sunward=direct*plantDay.w*max(0.,dot(n,sunlight));
+      float pocket=.12*seam+.22*(salt.y-.5)-.16*(grit.x-.5);
+      float hold=smoothstep(.46,.86,n.y+pocket+.37*(detail.y-n.y)-.10*sunward);
+      vec3 crust=normalize(mix(detail,n,.67+.25*hold));
+      float beam=direct*plantDay.w*max(0.,dot(crust,sunlight));
+      float scatter=.92+.08*n.y+.09*(salt.x-.5)-.06*seam;
+      vec3 cap=(vec3(.41,.49,.61)+vec3(.47,.37,.22)*beam)*scatter;
+      // Preserve the texture even under the full midday exposure.
+      vec3 lit=plantDay.rgb*cap;
+      float peak=max(lit.r,max(lit.g,lit.b)),excess=max(0.,peak-.80);
+      cap*=1.-excess*excess/((excess+.20)*max(.01,peak));
       c=mix(c,cap,hold*cover);
     #endif
     gl_FragColor=vec4(plantDay.rgb*c,growth);
@@ -360,15 +372,16 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
       vector(-.34+tilt,.25,1).divideScalar(.86),
       vector(-.63,1,.43+slope).divideScalar(.91+.14*Math.cos(phase)),
     ];
-    const facets=[];
     const slab=points.map(point=>{
       const grain=Math.cos(5*point.x+phase)*Math.sin(7*point.z+phase);
-      let inverse=1/(1+.1*grain),face=0;
+      let inverse=1/(1+.1*grain);
       for(let j=0;j<cuts.length;j++){
         const d=point.dot(cuts[j]);
-        if(d>inverse){inverse=d;face=j+1;}
+        // Round the lip at the intersection of two joint planes,
+        // keeping the broad flat surfaces and the original topology.
+        const bevel=Math.max(0,.19-Math.abs(inverse-d));
+        inverse=Math.max(inverse,d)+bevel*bevel/(4*.19);
       }
-      facets.push(face);
       return point.clone().multiplyScalar((1+.025*grain)/inverse).multiply(axis).applyAxisAngle(vertical,yaw);
     });
     const normals=points.map(()=>vector(0,0,0));
@@ -377,27 +390,19 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
       const n=slab[b].clone().sub(slab[a]).cross(slab[c].clone().sub(slab[a]));
       normals[a].add(n);normals[b].add(n);normals[c].add(n);
     }
-    // Split only at the rim of a cleavage plane. Retain a little of the
-    // area-weighted vertex normal even there for a weathered bevel.
-    for(const n of cuts)n.divide(axis).applyAxisAngle(vertical,yaw).normalize();
-    const cache=new Int32Array(2*points.length).fill(-1);
-    const origin=vector(x,y-.07*size,z);
-    function corner(i,face) {
-      const key=face ? i+points.length : i;
-      if(cache[key]>=0)return cache[key];
-      const p=slab[i],n=normals[i].clone().normalize();
-      if(face)n.lerp(cuts[face-1],.73).normalize();
+    // The centimetre walking surface fades into the underlying rings.
+    // Embed the block in both, keeping the collision centre and radius.
+    const bottom=Math.min(y,(site?height:detailedHeight)(x,z));
+    const origin=vector(x,bottom-.12*size,z),base=stones.position.length/3;
+    for(let i=0;i<slab.length;i++){
+      const p=slab[i],n=normals[i].normalize();
       const l = strength*Math.max(0,n.dot(sun)) * .45;
       const ao = tint * (.37 + .63*clamp(p.y / axis.y + .31));
       const sky = .15 + .106 * (1 + n.y);
       const rgb = [ao * (sky + 1.14*l), ao * (sky + .018 + l), ao * (sky + .042 + .78*l)];
-      return cache[key]=rock(p.clone().add(origin),n,anchor,rgb);
+      rock(p.add(origin),n,anchor,rgb);
     }
-    for(let i=0;i<order.length;i+=3) {
-      const a=order[i],b=order[i+1],c=order[i+2];
-      const face=facets[a]===facets[b] && facets[a]===facets[c] ? facets[a] : 0;
-      index.push(corner(a,face),corner(b,face),corner(c,face));
-    }
+    for(const i of order)index.push(base+i);
     shade.stamp(x,z,1.33*size,.53);
     const k = axis.y / Math.max(.27,sun.y);
     for (let i = 1; strength && i <= 5; i++)
@@ -419,17 +424,29 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
       const dx=size*(1+.19*random())*Math.cos(t),dz=size*thin*Math.sin(t);
       const u=x+dx*Math.cos(angle)-dz*Math.sin(angle);
       const v=z+dz*Math.cos(angle)+dx*Math.sin(angle);
-      rim.push(vector(u,surface(u,v)-.012,v));
+      const bed=height(u,v);
+      const ground=detailedHeight===height?bed:Math.min(bed,detailedHeight(u,v));
+      rim.push(vector(u,ground-.012,v));
     }
-    for (let k=0;k<count;k++) {
+    // A flake is one weathered crown. Share the tip and each rim
+    // normal, so the snow line cannot break along the triangle fan.
+    const normals=[],up=vector(0,0,0);
+    for(let k=0;k<count;k++){
       const a=rim[k],b=rim[(k+1)%count];
-      const n=b.clone().sub(top).cross(a.clone().sub(top)).normalize();
+      const n=b.clone().sub(top).cross(a.clone().sub(top));
+      up.add(n);
+      normals.push(n);
+    }
+    function corner(p,n){
+      n.normalize();
       const l=.22+.12*n.y+.35*strength*Math.max(0,n.dot(sun));
-      for(const p of [a,b,top]) {
-        const c=l*gain*(p===top?1:.66);
-        const rgb=[c*(.94+.23*quartz),c*(.92+.10*quartz),c*(1.04-.29*quartz)];
-        index.push(rock(p,n,anchor,rgb));
-      }
+      const c=l*gain*(p===top?1:.66);
+      return rock(p,n,anchor,[c*(.94+.23*quartz),c*(.92+.10*quartz),c*(1.04-.29*quartz)]);
+    }
+    const tip=corner(top,up);
+    for(let k=0;k<count;k++){
+      const a=corner(rim[k],normals[k].clone().add(normals[(k+count-1)%count]));
+      index.push(a,k===count-1?tip+1:a+1,tip);
     }
     shade.stamp(x-.24*size,z+.23*size,1.21*size,.37);
   }
