@@ -20,6 +20,8 @@ const UNDER: f32 = 1.0 / 32.0;
 /// The thickest wood that there can be, in metres (radius), and the longest spray.
 pub const THICK: f32 = 0.8;
 pub const LONG: f32 = 1.5;
+/// The twig that a drawing of a shoot shows, in metres.
+pub const TWIG: f32 = 0.62;
 
 struct Shade {
     canopy: Canopy,
@@ -40,7 +42,8 @@ impl Shade {
             sum += bright * self.canopy.through(p, *d);
             whole += bright;
         }
-        out[7] = byte(sum / whole);
+        // What a leaf stops of the sky it sends on for a third: less is lost on the way than what is seen of the sky from there.
+        out[7] = byte((sum / whole).powf(0.7));
         out
     }
 }
@@ -51,7 +54,7 @@ pub fn pack(trees: &[(usize, Tree)]) -> Vec<u8> {
     let mut body = vec![];
     head.extend((trees.len() as u32).to_le_bytes());
     for (family, tree) in trees {
-        let mut sprays: Vec<Spray> = tree.sprays(0.55, 0.38);
+        let mut sprays: Vec<Spray> = tree.sprays(TWIG);
         sprays.retain(|s| s.foot.y > 0.12 && (s.foot + s.along).y > 0.02);
         // Shuffled: any number of them from the first on is a thinner tree of the same shape.
         let mut dice = Dice::new(sprays.len() as u64);

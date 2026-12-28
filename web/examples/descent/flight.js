@@ -723,7 +723,10 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   scene.add(runoff.mesh);
   observe(avatar.mesh.material,'personnage');
   for(const item of forest.mesh.children)roles.set(item.material,'forêt distante');
-  observe(forest.timber.sample.material,'arbres');
+  const [nearTree,farTree,treeShade]=forest.timber.samples;
+  observe(nearTree.material,'arbres');
+  observe(farTree.material,'arbres au loin');
+  observe(treeShade.material,'ombre des arbres');
   observe(forest.shoots.sample.material,'rameaux');
   observe(treeline.mesh.material,'lisière');
   observe(caustics.rays.material,'caustiques');
@@ -789,7 +792,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     const targets=new Set();
     function shader(label,object,material,target){
       const fixed=!object||object===sky||object===clouds||object===planet.resolve||
-        object===avatar.mesh||object.parent===forest.mesh||object===forest.timber.sample||object===forest.shoots.sample||object===treeline.mesh;
+        object===avatar.mesh||object.parent===forest.mesh||forest.timber.samples.includes(object)||object===forest.shoots.sample||object===treeline.mesh;
       const keyFor=m=>roles.get(m)+(target?' / texture':' / écran');
       if(target&&!targets.has(target)){
         targets.add(target);
@@ -850,7 +853,9 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     before=2550;
     // compile() descends into the near batch. Stage its one shared
     // shoot program first so the two links don't land on the same tick.
-    shader('arbres',forest.timber.sample);
+    shader('arbres',nearTree);
+    shader('arbres au loin',farTree);
+    shader('ombre des arbres',treeShade,null,sunMap.target);
     shader('rameaux',forest.shoots.sample);
     for(const item of forest.mesh.children)shader('forêt',item);
     before=2000;
@@ -973,6 +978,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   function draw(progress,{yaw=0,pitch=0,x=0,z=0,cull=true,clipWaterline=cull,elapsed=0,time=elapsed,weatherTime=0,observer='human',orbit,aim,inspectFall,inspectWaves=false,inspectRipples=false,
     thirdPerson=false,detail=false,handFocus=0,footContact=false,snowfall=0,snowTime=time,fallTime=weatherTime,faunaTime=time,distance=0,moving=false,run=false,heading=yaw,pace,dive=0,wetsuit=false}={}) {
     seconds.value=time;
+    shared.impostors.refresh();
     const anchor=aim?.altitude??(aim?Math.max(0,aim.frame.height(0,0)):landing);
     const pose=route(progress,anchor), {clearance}=pose;
     trace.preparing=undefined;
@@ -1036,7 +1042,9 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     showerBase.value=manual?floor+1700:(fall?.base??5300);
     showerStrength.value=manual||fall?Math.max(...showers.value):0;
     dayObscuration.value=showerStrength.value>0?beamObscuration(showers.value,showerBase.value-y,sun):0;
-    lightPlants(dayObscuration.value);
+    // The eye opens in a wood, as that of any camera does.
+    dayExposure.value=aim?1:1+.7*forest.closed(camera.position.x,camera.position.z)*(1-THREE.MathUtils.smoothstep(clearance,20,60));
+    lightPlants(dayObscuration.value,dayExposure.value);
     const rate=fall?fall.rain+fall.snow:0;
     const surfaceState=!aim&&clearance<cloudCeiling?receiver.update(weatherTime,sun.y):null;
     const film=uniforms.rainFilm.value,glaze=uniforms.frostFilm.value,pack=uniforms.freshSnow.value;
@@ -1432,6 +1440,8 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   }
   function release(){
     if(--shared.refs===0){
+      canvas.removeEventListener('webglcontextrestored',shared.impostors.restore);
+      shared.impostors.dispose();
       forgetSharedGpu();
       renderer.dispose();
     }

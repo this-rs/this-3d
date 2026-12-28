@@ -136,10 +136,13 @@ test('the leaves within reach grow from the sprays that they take the place of',
   ok(records.length>0);
   const nearest=records.sort((a,b)=>foot.distanceTo(new Vector3(...a))-foot.distanceTo(new Vector3(...b)))[0];
   ok(foot.distanceTo(new Vector3(...nearest))<.01);
+  ok(records.some(r=>r[11]>1.2)&&records.some(r=>r[11]<1.1));
   for(const r of records){
-    ok(r.every(Number.isFinite)&&r[3]===1&&r[11]===1);
+    ok(r.every(Number.isFinite)&&r[3]===1&&r[11]>=1&&r[11]<1.5);
     const along=new Vector3(r[4],r[5],r[6]),across=new Vector3(r[8],r[9],r[10]);
     ok(along.length()<1.5*k&&Math.abs(r[7]-across.length())<1e-5);
+    // Their leaves have one size: of a short twig there is only the end.
+    ok(across.length()>.55*k&&across.length()<.70*k&&along.length()>.58*k);
     ok(Math.abs(along.normalize().dot(across.normalize()))<.25);
   }
 });

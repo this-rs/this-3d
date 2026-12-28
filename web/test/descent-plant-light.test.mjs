@@ -3,7 +3,7 @@ import {deepEqual,equal,notDeepEqual,ok} from 'node:assert/strict';
 import {Vector3} from 'three';
 import {buildRings} from '../presentation/planet-rings.js';
 import {grid} from '../examples/descent/site.js';
-import {crownShadow,growingSun,plantLight} from '../examples/descent/plant-light.js';
+import {crownShadow,growingSun,plantLight,plantWeather} from '../examples/descent/plant-light.js';
 import {bakeForest} from '../examples/descent/forest.js';
 import {bakeTreeline} from '../examples/descent/treeline.js';
 import {bakeGrove} from '../examples/descent/grove.js';
@@ -22,6 +22,19 @@ test('low sun warms transmitted light and night retains only a cool diffuse floo
     if(y<=0)equal(strength,0);
     if(y>=.12)equal(strength,1);
   }
+});
+
+test('the eye opens once in a wood, whether a plant is exposed by its own shader or not',()=>{
+  const shown=plantLight(growingSun),raw=plantLight(growingSun);
+  const materials=[{uniforms:{plantDay:shown,dayExposure:{value:1}}},{uniforms:{plantDay:raw}}];
+  const light=plantWeather({traverse:visit=>materials.forEach(material=>visit({material}))});
+  light(0,1.6);
+  deepEqual(shown.value.toArray(),[1,1,1,1]);
+  ok(Math.abs(raw.value.x**2.2-1.6)<1e-9&&raw.value.w===1);
+  light(.5,1);
+  deepEqual(raw.value.toArray(),shown.value.toArray());
+  light(0,1);
+  deepEqual(raw.value.toArray(),[1,1,1,1]);
 });
 
 test('the forest bakes one growth history across hours while its projected shadow turns',()=>{

@@ -7,18 +7,20 @@ export const tonesGLSL=/* glsl */`
     return mix(c,c*c*(3.-2.*c),.55);
   }
   const vec3 sunny=vec3(4.1,3.8,3.2),blue=vec3(.98,1.06,1.18);
+  // What a varying brings is not always the whole number it was.
+  bool isBeech(float family){return abs(family-1.)<.5;}
   // What a leaf sends back, and what it lets through.
   void leafTones(float family,float young,vec3 tone,out vec3 front,out vec3 back){
-    if(family==1.){front=mix(vec3(.034,.052,.013),vec3(.066,.090,.018),young);back=vec3(.072,.100,.008);}
-    else if(family==2.){front=mix(vec3(.034,.046,.022),vec3(.064,.074,.028),young);back=vec3(.020,.026,.005);}
+    if(isBeech(family)){front=mix(vec3(.034,.052,.013),vec3(.066,.090,.018),young);back=vec3(.060,.092,.014);}
+    else if(family>1.5){front=mix(vec3(.034,.046,.022),vec3(.064,.074,.028),young);back=vec3(.020,.026,.005);}
     else{front=mix(vec3(.020,.031,.015),vec3(.040,.053,.021),young);back=vec3(.012,.017,.004);}
     front*=(.82+.36*tone.x+vec3(.10,.0,-.05)*tone.y)*mix(vec3(.80,.90,.95),vec3(1.24,1.10,.95),tone.z);
   }
   // A pine sheds the bark of its upper stem, and is orange there.
   void woodTones(float family,float up,out vec3 dark,out vec3 pale){
-    dark=family==1.?vec3(.045,.043,.037):vec3(.042,.032,.025);
-    pale=family==1.?vec3(.135,.128,.108):vec3(.118,.092,.070);
-    if(family==2.)pale=mix(pale,vec3(.27,.135,.066),smoothstep(.30,.62,up));
+    dark=isBeech(family)?vec3(.030,.032,.024):vec3(.042,.032,.025);
+    pale=isBeech(family)?vec3(.112,.107,.090):vec3(.118,.092,.070);
+    if(family>1.5)pale=mix(pale,vec3(.27,.135,.066),smoothstep(.30,.62,up));
   }
 `;
 
@@ -36,8 +38,9 @@ export const leafShadeGLSL=/* glsl */`
     vec3 h=normalize(eye+light);
     float shine=pow(max(0.,dot(n,h)),28.)*gloss*.056;
     // Light that has gone from leaf to leaf is green.
-    return front*(sunny*direct*sunlit+blue*lit.y*(.7+.3*n.y)+vec3(.62,1.,.30)*(.30*lit.x*day+.10*lit.y))
-      +back*(sunny*behind*(.75+1.6*forward)*sunlit+blue*lit.y*.45)
+    // The sky is on both of its sides, and one of them is seen through it.
+    return front*(sunny*direct*sunlit+blue*lit.y*(.56+.44*n.y)+vec3(.62,1.,.30)*(.36*lit.x*day+.44*lit.y))
+      +back*(sunny*behind*(.80+.80*forward)*sunlit+blue*lit.y*(.85-.75*n.y))
       +sunny*shine*direct*sunlit;
   }
 `;

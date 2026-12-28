@@ -21,13 +21,18 @@ export const scoreGLSL=/* glsl */`
       float off=max(0.,.925-dot(delta,shootLook)*inversesqrt(max(d2,.00001)));
     #endif
     float score=d2*(1.+18.*off*off)/max(.15,span);
-    return min(1.,1.54*smoothstep(.72*detailLimit,detailLimit,score));
+    #ifdef NEAR
+      // What comes in its place is there already, and as flat.
+      return smoothstep(.93*detailLimit,.985*detailLimit,score);
+    #else
+      return min(1.,1.54*smoothstep(.72*detailLimit,detailLimit,score));
+    #endif
   }
 `;
 const vertexShader=/* glsl */`
   attribute vec4 organ,foot,axis,width,pigment;
   #ifdef GROWN
-    varying float family;
+    varying float family,above;
   #endif
   uniform vec3 light;
   uniform vec4 plantDay;
@@ -36,10 +41,21 @@ const vertexShader=/* glsl */`
   varying float weight,open;
   void main(){
     part=organ;
-    weight=foot.w;
+    #ifdef GROWN
+      // A shoot takes the place of its picture as flat as that is, and
+      // unfolds as the eye comes near.
+      weight=1.;
+      float unfold=foot.w;
+    #else
+      weight=foot.w;
+      const float unfold=1.;
+    #endif
     open=pigment.w;
     #ifdef GROWN
-      family=width.w;
+      family=floor(width.w);
+      float from=2.*fract(width.w);
+      // Cut along the side twigs rather than through them.
+      above=from>0.?position.y-from-.6*abs(position.x):1.;
       const float twist=0.;
     #else
       float twist=width.w;
@@ -47,7 +63,11 @@ const vertexShader=/* glsl */`
     vec3 n=cross(width.xyz,axis.xyz);
     n*=inversesqrt(max(dot(n,n),1e-14));
     vec3 side=width.xyz+n*twist*(position.y-.5);
-    vec3 p=foot.xyz+axis.xyz*position.y+side*position.x+n*axis.w*position.z;
+    #ifdef GROWN
+      vec3 p=foot.xyz+axis.xyz*(position.y-from)+side*position.x+n*axis.w*position.z*unfold;
+    #else
+      vec3 p=foot.xyz+axis.xyz*position.y+side*position.x+n*axis.w*position.z;
+    #endif
     #ifdef GROWN
       base=pigment.rgb;
     #else
@@ -58,7 +78,7 @@ const vertexShader=/* glsl */`
   }`;
 const fragmentShader=/* glsl */`
   #ifdef GROWN
-    varying float family;
+    varying float family,above;
     ${sunMapGLSL}
     ${tonesGLSL}
     ${leafShadeGLSL}
@@ -71,6 +91,9 @@ const fragmentShader=/* glsl */`
   varying vec3 ray,base;
   varying float weight,open;
   void main(){
+    #ifdef GROWN
+      if(above<0.)discard;
+    #endif
     vec3 dx=dFdx(ray),dy=dFdy(ray);
     vec3 n=cross(dx,dy);
     n*=inversesqrt(max(dot(n,n),1e-26));

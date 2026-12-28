@@ -58,6 +58,8 @@ pub struct Species {
     pub creep: f32,
     /// Kilograms by square metre of leaves.
     pub weight: f32,
+    /// How wide the leaves are together at the very end of a twig, next to one of [`crate::pack::TWIG`].
+    pub tuft: f32,
 }
 
 /// What stands around: what others leave of the sky.

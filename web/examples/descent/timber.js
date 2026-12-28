@@ -116,6 +116,11 @@ function curve(rings,first){
   rings.splice(0,rings.length,...out);
 }
 
+// A drawing of a shoot is a twig of this length, and as wide. Of a shorter
+// one it shows the end: a leaf has its size on any twig. The drawings
+// leave a margin at the top, and their side twigs rise by this much.
+const twig=.62,top=.95,rising=.6;
+
 function build(tree,{share,fold,least,round,smooth}){
   const b=new Builder(),view=new DataView(tree.point.buffer,tree.point.byteOffset,tree.point.byteLength);
   const dir=new THREE.Vector3(),side=new THREE.Vector3(),up=new THREE.Vector3(),p=new THREE.Vector3(),q=new THREE.Vector3();
@@ -167,12 +172,15 @@ function build(tree,{share,fold,least,round,smooth}){
     side.set(s.getInt8(o+12),s.getInt8(o+13),s.getInt8(o+14)).normalize();
     up.crossVectors(side,dir);
     const l=s.getUint8(o+11)/255*long,w=s.getUint8(o+15)/255*long,age=s.getUint8(o+6),rank=i/tree.sprays*65535;
-    const flip=i&1?1:-1,k=b.count;
-    for(const v of [0,1])for(const u of fold?[-1,0,1]:[-1,1]){
+    const flip=i&1?1:-1,k=b.count,from=top*Math.max(0,1-l/twig),part=2*w/twig;
+    // Cut along the side twigs rather than through them.
+    const cut=from&&fold?Math.min(.9,rising*.5*part/(top-from)):0;
+    for(const end of [0,1])for(const u of fold?[-1,0,1]:[-1,1]){
+      const v=end||cut*Math.abs(u);
       // The sides of a twig hang from its middle, and its end does too.
       const drop=(fold?.30*w*(1-Math.abs(u)):0)-.10*l*v*v;
       b.vertex(foot,rank,dir.x*l*v+side.x*w*u+up.x*drop,dir.y*l*v+side.y*w*u+up.y*drop,dir.z*l*v+side.z*w*u+up.z*drop,
-        0,.5+.5*u*flip,v,age,tree.spray,o+16);
+        0,.5+.5*u*flip*part,from+(top-from)*v,age,tree.spray,o+16);
     }
     if(fold)b.index.push(k,k+1,k+3,k+1,k+4,k+3,k+1,k+2,k+4,k+2,k+5,k+4);
     else b.index.push(k,k+1,k+2,k+1,k+3,k+2);
@@ -286,10 +294,17 @@ const fragmentShader='#ifndef CAST\n'+daylightGLSL+'\n#endif\n'+/* glsl */`
     if(look.z>.5){
       // Wood.
       vec2 st=vec2(look.x*16.,look.y);
-      float grain=texture(bark,st).a;
       vec3 n=normalize(skin);
+      // A beech keeps the skin of its first year: smooth, with blotches,
+      // and fine wrinkles across instead of furrows along.
+      float smoothed=isBeech(family)?1.:0.;
+      float blotch=smoothed>.5?texture(bark,vec2(st.x,st.y*.31)*.5).a-.5:0.;
+      if(smoothed>.5)st=vec2(st.y*.37,st.x);
+      float grain=texture(bark,st).a;
       float g=texture(bark,st+vec2(.004,0.)).a-texture(bark,st-vec2(.004,0.)).a;
       float e=texture(bark,st+vec2(0.,.004)).a-texture(bark,st-vec2(0.,.004)).a;
+      grain=mix(grain,.47+.30*(grain-.5)+.95*blotch,smoothed);
+      if(smoothed>.5){float along=g;g=.22*e;e=.22*along;}
       vec3 t=normalize(vec3(-n.z,.001,n.x));
       n=normalize(n-(t*g+vec3(0.,1.,0.)*e)*1.1);
       vec3 dark,pale;
@@ -299,7 +314,7 @@ const fragmentShader='#ifndef CAST\n'+daylightGLSL+'\n#endif\n'+/* glsl */`
       skinTone=mix(skinTone,vec3(.07,.095,.03),.7*moss);
       vec2 spots=throughTrees(ray+cameraPosition+n*.04,.14,.10);
       float direct=max(0.,dot(n,light))*mix(lit.x,spots.x,spots.y)*day;
-      c=skinTone*(sunny*direct+blue*lit.y*(.62+.38*n.y)*(.35+.9*grain));
+      c=skinTone*(sunny*direct+(blue*lit.y*(.62+.38*n.y)+vec3(.62,.80,.40)*(.16*lit.x*day+.20*lit.y)*(1.-.5*n.y))*(.35+.9*grain));
     }else{
       vec2 st=look.xy;
       vec2 du=dFdx(st),dv=dFdy(st);
@@ -383,13 +398,15 @@ export function createTimber(trees,{sun,air,foliar,bark,shadows,near}){
       out[t+1]=data[i+1]+k*y;
       out[t+2]=data[i+2]+k*(s*x+c*z+data[i+10]*y);
       out[t+3]=.5*k;
-      for(const [from,to,scale] of [[8,4,1],[12,8,2]]){
-        const a=v.getInt8(o+from)*wide,b=v.getInt8(o+from+1),d=v.getInt8(o+from+2)*wide;
-        const l=k*scale*v.getUint8(o+from+3)/255*long/Math.max(1,Math.hypot(v.getInt8(o+from),b,v.getInt8(o+from+2)));
+      const real=v.getUint8(o+11)/255*long,from=top*Math.max(0,1-real/twig);
+      for(const [at,to,size] of [[8,4,Math.max(real,twig)/top],[12,8,twig]]){
+        const a=v.getInt8(o+at)*wide,b=v.getInt8(o+at+1),d=v.getInt8(o+at+2)*wide;
+        const l=k*size/Math.max(1,Math.hypot(v.getInt8(o+at),b,v.getInt8(o+at+2)));
         out[t+to]=l*(c*a-s*d);out[t+to+1]=l*b;out[t+to+2]=l*(s*a+c*d);
       }
       out[t+7]=Math.hypot(out[t+8],out[t+9],out[t+10]);
-      out[t+11]=family;
+      // With its family, how much of the shoot is not there.
+      out[t+11]=family+.5*from;
       out[t+12]=data[i+6];
       out[t+13]=data[i+11]-2*family;
       const rank=n/tree.sprays*97;
@@ -422,8 +439,9 @@ export function createTimber(trees,{sun,air,foliar,bark,shadows,near}){
     }
   }
   // Compiled ahead of the first tree that is met.
-  const {mesh:sample}=batches[0]=batch(0,0);
-  return {group,shades,sample,
+  batches[0]=batch(0,0);batches[1]=batch(0,1);casters[0]=batch(0,3,true);
+  const samples=[batches[0],batches[1],casters[0]].map(b=>b.mesh);
+  return {group,shades,samples,
     add(data,i,distance,opacity){
       let level=0;
       while(distance>levels[level].until)level++;

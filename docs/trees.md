@@ -26,13 +26,17 @@ A species is twenty numbers for these rules (`species.rs`: Norway spruce, Scots 
 | A layer of leaves, straight down and at 53° | `exp(−n / 2 sin h)` (Beer and Lambert) | 4 % |
 | Wood | nowhere thinner than the sum of what it bears, nor than its leaves ask for | 0.1 % |
 | A stem in the open, and in a wood | leaves from under a quarter of its height on, and from over 38 % | three species |
+| A spray | starts on wood that is drawn | 5 cm |
 | A tree at the edge of a wood | half as many leaves again on the side of the light | |
 
 ## What a page gets
 
-`cargo run --release -p this-3d-flora --example pack -- web/examples/descent/materials/trees.bin` writes the stand of Nadir (1.8 MB, four seconds): the wood as lines with a
-radius, the leaves as sprays on which the page lays its own drawing of a shoot. The sprays are shuffled, so that any number of them from the first on is the same
+`cargo run --release -p this-3d-flora --example pack -- web/examples/descent/materials/trees.bin` writes the stand of Nadir (2.2 MB, four seconds): the wood as lines with a
+radius, down to the twig that bears each spray, and the leaves as sprays on which the page lays its own drawing of a shoot. That drawing is of a twig of 62 cm; of a shorter
+one the page shows the end, so that a leaf has its size on any twig. The sprays are shuffled, so that any number of them from the first on is the same
 tree with fewer. Each of them, and each point of the wood, carries what gets to it of the light from eight places. A crown shades itself with that at any hour.
+
+A wood is darker than a meadow, and the eye opens in it: Nadir exposes for the shade around the walker, up to 1.7 times.
 
 `cargo run --release -p this-3d-flora --example portrait -- OUT.ppm` draws the whole set side by side, to be looked at beside photographs.
 

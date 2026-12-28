@@ -21,8 +21,9 @@ impl Spray {
 }
 
 impl Tree {
-    /// `long`: the length that one is cut to. `wide`: half its width compared to its length.
-    pub fn sprays(&self, long: f32, wide: f32) -> Vec<Spray> {
+    /// `long`: how long the twig is that a drawing shows from end to end; it is as wide. A shorter one is the end of it, and never a smaller drawing of the
+    /// whole: a leaf has its size on any twig.
+    pub fn sprays(&self, long: f32) -> Vec<Spray> {
         let mut out = vec![];
         for (k, a) in self.axes.iter().enumerate() {
             if !a.alive() || a.gone || a.shoots.is_empty() {
@@ -35,7 +36,7 @@ impl Tree {
             if run < 0.03 {
                 continue;
             }
-            let many = (run / long).round().max(1.0) as usize;
+            let many = (run / long).ceil() as usize;
             let point = |t: f32| {
                 let mut left = t * run;
                 for i in first..a.shoots.len() {
@@ -61,8 +62,7 @@ impl Tree {
                 let side = Vec3::Y.cross(d).normalize_or(Vec3::X);
                 let up = d.cross(side);
                 let (s, c) = (1.05 * dice.sign()).sin_cos();
-                // A short twig has short side twigs, and yet it is never thinner than its needles are long.
-                let half = (wide * l).clamp(0.05, wide * long * 1.3);
+                let half = 0.5 * long * (self.species.tuft + 1.3 * l / long).min(1.0);
                 out.push(Spray {
                     foot: p,
                     along,
@@ -74,7 +74,8 @@ impl Tree {
         out
     }
 
-    /// Its wood: a line of points for each axis that is thick enough to be seen beside its leaves, with a radius at each.
+    /// Its wood: a line of points for each axis, with a radius at each. Of what is too thin to be seen beside its leaves, only the bare foot: from what bears
+    /// it to its first leaf, so that no spray is without its twig.
     pub fn wood(&self) -> Vec<Vec<(Vec3, f32)>> {
         let mut out = vec![];
         for a in &self.axes {
@@ -82,21 +83,33 @@ impl Tree {
                 continue;
             }
             let dead = !a.alive();
-            if a.radius(0) < if dead { 0.0035 } else { 0.0055 } {
+            let thin = a.radius(0) < if dead { 0.0035 } else { 0.0055 };
+            let last = if !thin {
+                a.shoots.len()
+            } else if dead {
+                0
+            } else {
+                (0..a.shoots.len())
+                    .find(|&i| self.leaves_on(a, i) > 0.0)
+                    .unwrap_or(0)
+            };
+            if last == 0 {
                 continue;
             }
             // From the middle of what bears it, so that there is no gap where it is thinner than the drawing of it.
             let mut line = vec![(a.points[0], a.radius(0))];
-            let last = a.shoots.len();
             for i in 1..=last {
-                let r = if i == last {
-                    0.35 * a.radius(i - 1)
+                let r = if thin {
+                    a.radius(i).max(0.0014)
+                } else if i == last {
+                    // What has lost its end is worn down to a point.
+                    (0.35 * a.radius(i - 1)).min(0.004)
                 } else {
                     a.radius(i)
                 };
                 let (p, q) = (line[line.len() - 1], a.points[i]);
                 // What is straight, and hardly thinner, needs no point.
-                let next = a.points.get(i + 1);
+                let next = a.points.get(i + 1).filter(|_| i < last);
                 let bends = next.is_none_or(|n| {
                     let d = (*n - p.0).normalize_or_zero();
                     (q - p.0).reject_from_normalized(d).length() > 0.012 + 0.4 * r
@@ -104,7 +117,7 @@ impl Tree {
                 if bends || r < 0.72 * p.1 {
                     line.push((q, r));
                 }
-                if r < 0.0025 {
+                if r < 0.0025 && !thin {
                     break;
                 }
             }
@@ -113,5 +126,47 @@ impl Tree {
             }
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::grow::{Site, grow};
+    use crate::pack::TWIG;
+    use crate::species::{beech, pine, spruce};
+    use glam::Vec3;
+
+    fn away(p: Vec3, a: Vec3, b: Vec3) -> f32 {
+        let d = b - a;
+        let t = ((p - a).dot(d) / d.length_squared().max(1e-9)).clamp(0.0, 1.0);
+        p.distance(a + t * d)
+    }
+
+    /// No leaves in the air: each spray starts on some wood that is drawn, or on the twig of another one. (Within the width of a hand: a twig bends, and the
+    /// drawing of it is straight.)
+    #[test]
+    fn every_spray_is_borne() {
+        for species in [spruce(15), beech(14), pine(15)] {
+            let tree = grow(&species, Site::Among(6.0), 11);
+            let (wood, sprays) = (tree.wood(), tree.sprays(TWIG));
+            assert!(sprays.len() > 200);
+            let mut worst = 0.0f32;
+            for (k, s) in sprays.iter().enumerate() {
+                let lines = wood.iter().flat_map(|l| l.windows(2));
+                let near = lines.map(|w| away(s.foot, w[0].0, w[1].0) - w[0].1);
+                let twigs = sprays.iter().enumerate().filter(|(j, _)| *j != k);
+                let near = near.chain(twigs.map(|(_, o)| away(s.foot, o.foot, o.foot + o.along)));
+                worst = worst.max(near.fold(f32::MAX, f32::min));
+            }
+            assert!(worst < 0.05, "a spray {worst} m from what bears it");
+        }
+    }
+
+    /// What has lost its end is not cut square.
+    #[test]
+    fn wood_ends_in_a_point() {
+        for line in grow(&beech(30), Site::Among(5.0), 3).wood() {
+            assert!(line.last().unwrap().1 <= 0.0055);
+        }
     }
 }

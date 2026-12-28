@@ -514,7 +514,17 @@ export function createForest(height,sun,seed=0,origin,baked,library,{trees,impos
   for(let i=4;i<boxes.length;i+=6)roof=Math.max(roof,boxes[i]);
   let localTrees;
   const planted=[];
-  return {mesh,shadow,shoots,timber,roots:packed,aerial,atlas,pictures:impostors,obstacles,habitat,origin,height,attachTreeline(query){localTrees=query;},
+  // How much of a wood is around, from 0 to 1.
+  function closed(x,z){
+    let sum=0,many=0;
+    for(let j=-14;j<=14;j+=2)for(let i=-14;i<=14;i+=2)if(i*i+j*j<=196){
+      const u=Math.round(512+x+i),v=Math.round(512+z+j);
+      sum+=u<0||v<0||u>1023||v>1023?255:shade[u+1024*v];
+      many++;
+    }
+    return Math.min(1,2.5*(1-sum/many/255));
+  }
+  return {mesh,shadow,closed,shoots,timber,roots:packed,aerial,atlas,pictures:impostors,obstacles,habitat,origin,height,attachTreeline(query){localTrees=query;},
     // Every tree whose shadow can fall where the map looks, also behind
     // the eye. `camera` looks from the sun.
     cast(camera,reach){

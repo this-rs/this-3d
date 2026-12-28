@@ -61,6 +61,7 @@ pub fn spruce(years: u16) -> Species {
         stiff: 8.0e9,
         creep: 1.0,
         weight: 0.75,
+        tuft: 0.06,
     }
 }
 
@@ -122,6 +123,7 @@ pub fn pine(years: u16) -> Species {
         stiff: 7.0e9,
         creep: 1.4,
         weight: 0.7,
+        tuft: 0.34,
     }
 }
 
@@ -174,5 +176,6 @@ pub fn beech(years: u16) -> Species {
         stiff: 9.0e9,
         creep: 0.7,
         weight: 0.25,
+        tuft: 0.34,
     }
 }

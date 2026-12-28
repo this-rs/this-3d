@@ -101,6 +101,7 @@ export async function createImpostors(renderer,trees,shape,{foliar,bark},pause=a
   const mesh=new THREE.Mesh(new THREE.BufferGeometry(),material),quad=new THREE.Mesh(new THREE.PlaneGeometry(2,2),copy);
   mesh.frustumCulled=quad.frustumCulled=false;
   scene.add(mesh);flat.add(quad);
+  let lost=false;
   function draw(form){
     const u=material.uniforms,prior=renderer.getRenderTarget(),alpha=renderer.getClearAlpha(),colour=renderer.getClearColor(new THREE.Color());
     renderer.setClearColor(0,0);
@@ -129,7 +130,14 @@ export async function createImpostors(renderer,trees,shape,{foliar,bark},pause=a
     await pause();
   }
   return {texture:target.texture,boxes,
-    restore(){for(let form=0;form<trees.length;form++)draw(form);},
+    // A context that came back has none of them. Take them again with the
+    // next image that is asked for, not before.
+    restore(){lost=true;},
+    refresh(){
+      if(!lost)return;
+      lost=false;
+      for(let form=0;form<trees.length;form++)draw(form);
+    },
     dispose(){target.dispose();large.dispose();material.dispose();copy.dispose();quad.geometry.dispose();}};
 }
 

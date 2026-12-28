@@ -64,7 +64,7 @@ export function createSunMap(sun,renderer){
     renderer.setRenderTarget(prior);
   }
   clear();
-  return {uniforms,scene,clear,
+  return {uniforms,scene,target,clear,
     // `cast` puts what may throw a shadow into the scene.
     update(at,cast){
       if(sun.y<.03){centre.w=0;return false;}

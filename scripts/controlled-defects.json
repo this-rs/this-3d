@@ -29998,6 +29998,28 @@
    ]
   },
   {
+   "id": "leaves-in-the-air",
+   "issue": 434,
+   "why": "Twigs too thin to be seen from afar are not drawn at all, and what they bear hangs from nothing.",
+   "file": "crates/flora/src/mesh.rs",
+   "find": "} else if dead {",
+   "replace": "} else if thin {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-flora",
+    "--lib",
+    "every_spray_is_borne"
+   ],
+   "fails": [
+    "every_spray_is_borne"
+   ]
+  },
+  {
    "id": "wood-that-does-not-bend",
    "issue": 434,
    "why": "A branch stays as straight as it was born, whatever it carries.",
