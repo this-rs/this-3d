@@ -110,6 +110,7 @@ export function plantCopse({mapSite,sites,lakeHeight,height,sun,shade,canopy,lim
     const dry=.48*stress+.32*(1-damp)+.2*grade;
     const broad=.1+.56*leaf+.21*damp+.13*hue;
     const spread=(.9+.37*rand())*(.86+.21*vigor-.18*dry);
+    shade.crowns?.push(x,z,(big?.31:.64)*h*spread,big?.72:.46);
     const crownBase=big?.24+.19*cover+.09*dry:.06+.1*dry;
     const lean=v((rand()-.5)*.24,1,(rand()-.5)*.23).applyAxisAngle(v(0,1,0),-turn);
     if(big)obstacles.push({x,z,radius:1.28*girth});

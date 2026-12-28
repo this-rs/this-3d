@@ -25,7 +25,7 @@ function map(data, size) {
 
 // Shadow decals sampled by the terrain itself. Soft penetration at the roots,
 // then oblique projections on the local tangent plane. No extra depth layer.
-function groundShade(height, sun, baked) {
+function groundShade(height, sun, baked, crowns=[]) {
   // Extend the chart to the strand at z=-48, keeping 24 texels per metre.
   const scale=24,size=64*scale,rows=80*scale,origin=48*scale;
   const pixels=baked??new Uint8Array(size*rows).fill(255);
@@ -51,7 +51,7 @@ function groundShade(height, sun, baked) {
     const i=Math.floor(x*scale+size/2),j=Math.floor(z*scale+origin);
     return i>=0&&i<size&&j>=0&&j<rows ? .2+.8*pixels[j*size+i]/255 : 1;
   }
-  return {stamp, project, light, texture: map(pixels, size)};
+  return {stamp, project, light, crowns, texture: map(pixels, size)};
 }
 
 // Two sprays share a single lookup. Coverage and premultiplied green
@@ -398,6 +398,7 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
       return vector(x+c*dx-s*dz,y+h*t,z+s*dx+c*dz);
     };
     shade.stamp(x,z,3.8*radius,.54);
+    shade.crowns.push(x,z,.29*h,.85);
     obstacles.push({x,z,radius:radius*1.35});
     const girth=t=>radius*((1-t)**.81+.24*clamp(1-t/.071));
     const count=near?15:8;
@@ -748,17 +749,17 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
   }
   Object.assign(copse,bounds(copse.index,copse));
   const meadow=bakeMeadow(height,shade,sun,forestShadow,siteSeed,detailedHeight,habitat);
-  return {pixels:shade.texture.image.data,obstacles,branches:Float64Array.from(branches),source:new Float32Array(sprays),
+  return {pixels:shade.texture.image.data,crowns:shade.crowns,obstacles,branches:Float64Array.from(branches),source:new Float32Array(sprays),
     timber:pack(timber,wood),stones:pack(stones,index),leaves:copse,grass:meadow};
 }
 
 export function createGrove(height, sun, seconds, forestShadow, scans={}, siteSeed=0, detailedHeight=height, origin, baked, library) {
   const habitat=siteHabitat(siteSeed,origin);
   if(habitat)siteSeed=habitat.seed;
-  const {pixels,obstacles,branches,source,timber,stones,leaves,grass}=
+  const {pixels,crowns,obstacles,branches,source,timber,stones,leaves,grass}=
     baked??bakeGrove(height,sun,forestShadow,siteSeed,detailedHeight,origin);
   const group = new THREE.Group();
-  const shade=groundShade(height,sun,pixels);
+  const shade=groundShade(height,sun,pixels,crowns);
   const bark=library?.bark??surfaces();
   const needles=library?.sprays??sprig();
   if(library)Object.assign(library,{bark,sprays:needles});

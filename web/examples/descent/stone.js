@@ -31,9 +31,35 @@ vec4 scree(vec2 uv){
 }
 `;
 
+export const regionalGLSL=/* glsl */`
+uniform vec3 basinOrigin;
+vec2 regionalField(vec2 groundPoint,vec3 geographic,vec2 fold){
+  // The regional field used to magnify one projected axis 26 times
+  // more than the other at 30 N, 20 E. Blend only well-conditioned
+  // projections of a common planet-fixed point. At least one component
+  // of a unit normal exceeds 1/sqrt(3), even at a chart junction.
+  float sag=dot(groundPoint,groundPoint)/(2.*R);
+  vec3 delta=planetBasis*vec3(groundPoint.x,-sag,groundPoint.y)/(1.+sag/(2.*R));
+  vec3 basinUV=basinOrigin+delta/basinMetres;
+  vec3 w=max(abs(geographic)-basinCutoff,vec3(0.));
+  w=normalize(w*w);
+  // The rock, scrub and scree samples below differentiate these offsets.
+  // Compute all planes for the entire fragment quad, including helper
+  // lanes. Branching per pixel can change the next mip at a fixed eye.
+  vec3 bx=dFdx(basinUV),by=dFdy(basinUV);
+  float basinLod=max(2.4,8.+.5*log2(max(1.e-12,max(dot(bx,bx),dot(by,by)))));
+  vec2 shift=.27*(fold-.5);
+  vec2 basin=vec2(0.);
+  basin+=w.x*(textureLod(field,basinUV.yz+shift,basinLod).ba-.5);
+  basin+=w.y*(textureLod(field,basinUV.zx-shift.yx+.31,basinLod).ba-.5);
+  basin+=w.z*(textureLod(field,basinUV.xy+shift.yx+.67,basinLod).ba-.5);
+  return basin;
+}
+`;
+
 // Shared by the direct terrain and the reflected eye. All orientations
 // and blend weights are in world space, including across LOD handoffs.
-export const stoneGLSL=biomeGLSL+/* glsl */`
+export const stoneGLSL=biomeGLSL+regionalGLSL+/* glsl */`
 uniform vec4 snowOrigin,snowEast,snowSouth,snowUp;
 
 // Nadir's daylight alpha carries the result of the catchment solve. Both
@@ -212,15 +238,7 @@ vec3 stone(vec3 n,vec2 p,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   vec3 geographic=planetBasis*up;
   vec4 mass=biomeFold(geographic,h);
   float highland=smoothstep(28.,144.,h);
-  // An intermediate catchment scale bends the inherited fault field.
-  // Use the split planetary frame, even where the tangent coordinates
-  // happen to be zero. The same ledge must not drift during a zoom.
-  vec2 basinUV=windChart(p*(R/(R+h))).zw/snowBasin;
-  // The field has 256 texels per axis. Use a minimum footprint to
-  // suppress fine curl, but still prefilter when a pixel spans a valley.
-  vec2 bx=dFdx(basinUV),by=dFdy(basinUV);
-  float basinLod=max(2.4,8.+.5*log2(max(1.e-12,max(dot(bx,bx),dot(by,by)))));
-  vec2 basin=textureLod(field,basinUV,basinLod).ba-.5;
+  vec2 basin=regionalField(p*(R/(R+h)),geographic,mass.ba);
   vec3 q=vec3(p.x,h,p.y)+vec3(28.,15.,-21.)*(mass.bab-.5);
   q.xz+=mat2(18.,-7.,11.,23.)*basin;
   // Use two independent fold channels for the scree. A single shared

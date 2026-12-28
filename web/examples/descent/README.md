@@ -13,6 +13,14 @@ JPEG maps before drawing. The optional origin comes from
 `worldFrame(latitude, longitude)` in `world.js`. The standalone build
 embeds the maps, player and workers.
 
+The two distant crown projections are baked from the same branch triangles
+as the nearby trees. From `#racines`, back away and switch observer profiles
+without moving to check the silhouette. Off-axis views still lose some
+parallax at distance. Under the canopy, the local shade grid places ferns
+and fallen leaves using tree positions and crown widths. The regional
+surface shader blends planet-fixed projections to keep the direction of
+snow and rock detail stable when a single projection becomes edge-on.
+
 With the web dependencies installed, serve the web directory and visit
 `examples/descent/`. The standalone file also works without a web server.
 Enable JavaScript. Build the file from the repository root.
@@ -439,7 +447,8 @@ and east. The home site is `0,0`.
 | --- | --- |
 | `#monde` or `#monde=0,90` | Pause in orbit over home or a specified site. |
 | `#vol=20,-40` | Start a third-person flight to the selected coordinates. |
-| `#vol=30,20` | Follow a snowy mountain from orbit to the summit. |
+| `#vol=30,20` | Follow a snowy mountain from orbit to the summit. Pause at 51% and 55% to inspect the folds in the snow. |
+| `#vol=39,-84,0.31` | Follow a bank of clouds over mixed forest. Scrub to 44% to inspect the openings and vertical shear. |
 | `#vol=0,90,0.5` | Pause halfway to the wooded ridges, then scrub in either direction. |
 | `#vol=4,122,0.59` or `#vol=-48,-140,0.59` | Inspect the canopy from about 1 km above the ground. Scrub between 55% and 71% to cross the forest and grove transitions. |
 | `#vol=4,122,0.82` | Inspect moist broadleaf woods. **Forêts** also visits mixed woodland at `39,-84`, dry pine at `-63,-174` and cold spruce at `-48,-140`. |

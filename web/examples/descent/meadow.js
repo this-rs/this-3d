@@ -64,6 +64,18 @@ function herbAtlas() {
       const length=(1-.32*s**4)*root.height*(reeds?33+rand()*65:58+rand()*81);
       const pigment=dry?[166,139,92]:reeds?[105,116,68]:rand()<.15?[162,143,89]:[127,142,85];
       const width=.53+.76*rand(),gain=.56+.72*rand();
+      // The fourth grass tile is the litter layer. Fallen blades and
+      // curled leaves lie low between the live fronds at the stem.
+      if(n===3){
+        const leaf=i%4===0,angle=bend*.06,run=length*(leaf?.29:.43);
+        const dx=Math.cos(angle),dy=.53*Math.sin(angle);
+        for(let j=0;j<run;j++){
+          const t=j/run;
+          dab(base+j*dx,21+start+j*dy+17*t*(1-t),width*(leaf?1+14*t*(1-t):.85),
+            pigment,gain*(.57+.49*t));
+        }
+        continue;
+      }
       for(let j=0;j<=length;j++) {
         const t=j/length;
         const x=base+bend*t*(.32+.68*t)+lean*t;
@@ -96,23 +108,28 @@ function herbAtlas() {
     // Wind-bent culms, with paired spikelets or loose alpine flower heads.
     const flowers=n>=12;
     const petal=n===12?[255,235,174]:n===13?[227,172,46]:n===14?[193,164,218]:[243,239,217];
-    const stems=flowers?2+Math.floor(rand()*3):reeds?7+Math.floor(rand()*6):Math.floor(rand()*3);
+    const stems=flowers?5+Math.floor(rand()*4):reeds?7+Math.floor(rand()*6):Math.floor(rand()*3);
     for(let j=0;j<stems;j++) {
       const length=106+rand()*66,root=34+rand()*124,bend=lean+rand()*54-27;
       const maturity=seedHue();
       const stem=[158,153,95],husk=[139+79*maturity,145+48*maturity,92+39*maturity];
       const gain=.59+.42*rand(),spread=.33+.52*rand();
+      // Lay dry seed heads on the same shallow bed as their fallen blades.
+      const stroke=n===3?(x,y,r,p,l)=>dab(root+.58*(y-83),42+.76*(x-root),r,p,l):dab;
       for(let k=0;k<=length;k++) {
         const t=k/length, x=root+bend*t*t;
-        dab(x,4+k,.65,stem,.45+.54*t);
+        stroke(x,4+k,.65,stem,.45+.54*t);
         if(k%3 || t<.8+.085*maturity || flowers)continue;
         const dir=(k%2?1:-1)*spread*(.64+.57*seedHue())*(1.-(t-.84)*4.)+2*bend*t/length;
         const awn=4+4*seedHue();
-        for(let i=0;i<awn;i++)dab(x+i*dir,4+k+i,.81-.4*i/awn,husk,gain);
+        for(let i=0;i<awn;i++)stroke(x+i*dir,4+k+i,.81-.4*i/awn,husk,gain);
       }
-      if(flowers)for(let k=0;k<8;k++) {
-        const a=rand()*turn,r=rand()*6;
-        dab(root+bend+Math.sin(a)*r,length+5+Math.cos(a)*r*.58,1.+rand()*1.34,petal,.69+rand()*.37);
+      if(flowers)for(let k=0;k<12;k++) {
+        const a=k*2.4,r=2+rand()*5;
+        // Lavender spikes, yellow cups and flat umbels, grouped by
+        // moisture patch in both the near and middle-distance draws.
+        const dy=n===14?-2.4*k:Math.cos(a)*r*(n===13?.61:.36);
+        dab(root+bend+Math.sin(a)*r,length+4+dy,1.5+rand()*1.68,petal,.81+rand()*.31);
       }
     }
   }
@@ -134,7 +151,7 @@ const vertex=/* glsl */`
   varying vec3 pigment;
   #ifdef LEAVES
     attribute vec3 tint;
-    attribute vec3 rosette;
+    attribute vec3 rosette,fallen;
     attribute float lodWeight;
   #else
     varying float cover;
@@ -148,7 +165,7 @@ const vertex=/* glsl */`
     mat2 plane=mat2(axis.x,axis.y,-axis.y,axis.x);
     #ifdef LEAVES
       float growth=1.-smoothstep(10.,35.,d2*lodWeight);
-      if(tone.a>=4.&&tone.a<6.)p=rosette;
+      if(tone.a>=3.&&tone.a<6.)p=tone.a<4.?fallen:rosette;
       p.xz=plane*p.xz;
       p.y*=1.+reach*(1.+2.2*smoothstep(.15,.26,p.y));
       pigment=tint*tone.rgb;
@@ -168,6 +185,7 @@ const vertex=/* glsl */`
       if(weight<.06){gl_Position=vec4(0.,0.,2.,1.);return;}
       p.xz=plane*vec2(width*position.x,.14*rise)+(.027+axis.x*.058)*vec2(.89,.46)*rise;
       p.y=rise*(broad?.51:.37)*(1.+2.1*reach);
+      if(tile==3.)p.y*=.32;
       // Hand over to separate stalks underfoot, where even a very sparse
       // fringe would otherwise expose a long straight line at the soil.
       // Wide, minified tufts lose isolated stems in the filtered alpha.
@@ -238,7 +256,7 @@ const fragment=/* glsl */`
 // Twisted ribbons change their apparent width as the eye moves around a
 // plant. The middle of a blade leans less than the tip, leaving a soft arc.
 function leaves() {
-  const rand=generator(17239),points=[],rosette=[],colour=[],indices=[];
+  const rand=generator(17239),points=[],rosette=[],fallen=[],colour=[],indices=[];
   for(let i=0;i<22;i++) {
     const a=rand()*turn,x=Math.sin(a),z=Math.cos(a);
     const ox=.77*(rand()-.5),oz=.53*(rand()-.5);
@@ -259,6 +277,13 @@ function leaves() {
         const blade=side*(1+(long?8:5)*t),out=offset*(.94+.42*twist);
         const tip=y*(1-(.29+.43*twist)*t*t)+blade*twist;
         rosette.push(.41*ox+x*out+blade*z,tip,.41*oz+z*out-blade*x);
+        // Scatter detached leaves across the whole tuft instead of
+        // folding a standing rosette flat. Some tips return under the
+        // soil, others catch the light along a short curled edge.
+        const run=h*(t-.5)*(.62+.47*twist),curl=4*t*(1-t);
+        const half=side*(long?4.8:2.1)*(.35+curl);
+        const bed=.011*curl+.028*twist+half*twist-.006*t;
+        fallen.push(.88*ox+x*run+z*half,bed,.96*oz+z*run-x*half);
         const face=1+edge*twist*.31;
         colour.push(.153*(1-t)+red*light*t*face,.19*(1-t)+.54*light*t*face,.102*(1-t)+.31*light*t*face);
         if(j===steps)break;
@@ -270,6 +295,7 @@ function leaves() {
   const g=new THREE.InstancedBufferGeometry();
   g.setAttribute('position',new THREE.Float32BufferAttribute(points,3));
   g.setAttribute('rosette',new THREE.Float32BufferAttribute(rosette,3));
+  g.setAttribute('fallen',new THREE.Float32BufferAttribute(fallen,3));
   g.setAttribute('tint',new THREE.Float32BufferAttribute(colour,3));
   g.setIndex(indices);
   return g;
@@ -288,6 +314,44 @@ function fringes() {
 
 const stride=12,cellWidth=3,seedsPerCell=148,wideWidth=9,wideSeeds=82;
 const clumpRadius=28,wideRadius=88;
+
+// Diffuse sky lost to nearby crowns, independent of the direction of
+// the sun. Bin once per meadow, using the common 9 m grid of both bands.
+// The regional forest keeps the root/height/width/family layout used
+// for shadows. Local pines and shrubs have their own measured spread.
+function crownGrid(roots=[],local=[]){
+  const rows=new Map();
+  function add(x,z,r,density){
+    const endX=Math.floor((x+r)/wideWidth),endZ=Math.floor((z+r)/wideWidth);
+    const inverse=1/(r*r);
+    for(let j=Math.floor((z-r)/wideWidth);j<=endZ;j++){
+      let row=rows.get(j);
+      if(!row)rows.set(j,row=new Map());
+      for(let i=Math.floor((x-r)/wideWidth);i<=endX;i++){
+        let cell=row.get(i);
+        if(!cell)row.set(i,cell=[]);
+        cell.push(x,z,inverse,density);
+      }
+    }
+  }
+  for(let i=0;i<roots.length;i+=16){
+    const family=Math.round(.5*roots[i+11]);
+    add(roots[i],roots[i+2],.32*roots[i+3]*roots[i+8],family===0?.89:family===1?.76:.63);
+  }
+  for(let i=0;i<local.length;i+=4)add(local[i],local[i+1],local[i+2],local[i+3]);
+  return (x,z)=>rows.get(Math.floor(z/wideWidth))?.get(Math.floor(x/wideWidth));
+}
+
+function closure(crowns,x,z){
+  if(!crowns)return 0;
+  let sky=1;
+  for(let i=0;i<crowns.length;i+=4){
+    const q=1-((x-crowns[i])**2+(z-crowns[i+1])**2)*crowns[i+2];
+    if(q>0)sky*=1-q*q*crowns[i+3];
+  }
+  return 1-sky;
+}
+
 // Aperiodic soil moisture shared across cells and both grass scales.
 // Evaluate the lattice only when planting a cell.
 function moisture(x,z,seed) {
@@ -355,7 +419,7 @@ function restoreCells({data,radii,records},broad){
   return cells;
 }
 
-function patches(height,shade,sun,forestShadow,broad,seed,ground,habitat,baked) {
+function patches(height,shade,sun,forestShadow,broad,seed,ground,habitat,crownCell,baked) {
   const layer=(broad?2183465:573742)^seed,initial=generator(layer),point=new THREE.Vector3();
   const warmth=habitat?.warmth??.55;
   // The planet probe returns the interpolated terrain normal in the same
@@ -367,6 +431,7 @@ function patches(height,shade,sun,forestShadow,broad,seed,ground,habitat,baked) 
   // Preserve the original planting sequence and baked shadows at the
   // landing site. Each additional cell has its own independent sequence.
   function plant(x0,z0,original,base){
+    const crowns=crownCell(x0,z0);
     let key=(Math.imul(x0,73856093)+Math.imul(z0,19349663))^layer;
     key=Math.imul(key^(key>>>16),2246822507);
     const random=original?initial:generator(key^(key>>>13));
@@ -429,19 +494,30 @@ function patches(height,shade,sun,forestShadow,broad,seed,ground,habitat,baked) 
       // damp shade favours broad foliage. Exposed slopes shed water
       // and go to seed earlier. Both LODs use the same local mixture.
       const bloom=moisture(x*.53+warp,z*.53,seed);
-      const sunlit=lit*beam,drain=saturate(.83*slope);
+      const canopy=closure(crowns,x,z);
+      const sunlit=lit*beam*(1-.82*canopy),drain=saturate(.83*slope);
       const dry=saturate(.51+.45*sunlit+.25*warmth+.27*drain-.94*damp);
       const ochre=saturate(variation+.05+.69*dry+.22*(1-growth)-.19*cover);
-      const shadeHerb=saturate((.09+.86*damp-.37*dry)*(1-sunlit)*(.31+.75*bloom));
+      const shadeHerb=saturate((.09+.86*damp-.37*dry)*(1-sunlit)*(.31+.75*bloom)
+        +canopy*(.23+.82*damp-.32*drain));
       const stand=saturate(.33+.95*(damp-.5)+.78*(bloom-.5)+.34*(cover-.5)-.33*drain);
-      const herb=r<shadeHerb,reed=!herb&&r<shadeHerb+(1-shadeHerb)*(stand*stand+.025);
-      const tile=herb?4+Math.floor(2*form):reed?(form<.333?6:form<.667?7:11):
-        !broad&&r>.994-(.05+.19*sunlit)*bloom**4?12+Math.floor(4*form):
-        ochre>.5&&r<.71+.20*dry?8+Math.floor(3*form):Math.floor(4*form);
-      const reach=(reed?.27+.44*stand*rise:herb?.09+.18*rise:.085*rise)*(.58+.42*shadow);
-      const scale=size*(1-.22*dry-.12*drain);
-      values.push(x,root,z,dz,u,v,dx,scale,colour*(.80+.36*ochre+.09*beam-.035*shadeHerb),
-        colour*(1.01-.18*ochre),colour*(.87+.22*hue-.11*beam+.05*shadeHerb-.09*dry),
+      // Closed roots retain fallen blades. The damp fringe carries fern
+      // colonies, and sunlit openings flower in irregular 2–9 m patches.
+      // Reassign existing candidates only, with no change to their stream.
+      const mulch=canopy*canopy*(.76+.74*warp-.48*damp+.26*dry);
+      const litter=r<mulch,herb=!litter&&r<mulch+(1-mulch)*shadeHerb;
+      const flush=THREE.MathUtils.smoothstep(.64*bloom+.36*local,.53,.85);
+      const flower=!herb&&!litter&&r>1-(.008+.56*flush)*sunlit*(1-canopy)*(1-.68*dry);
+      const reed=!litter&&!herb&&!flower&&r<shadeHerb+(1-shadeHerb)*(stand*stand+.025);
+      const tile=litter?3:herb?4+Math.floor(2*form):flower?12+Math.floor(3.41*local+.59*form):
+        reed?(form<.333?6:form<.667?7:11):
+        ochre>.5&&r<.71+.20*dry?8+Math.floor(3*form):Math.floor(3*form);
+      const reach=(litter?0:reed?.27+.44*stand*rise:herb?.12+.25*rise:
+        flower?.21+.32*rise:.085*rise)*(.58+.42*shadow);
+      const scale=size*(1-.22*dry-.12*drain)*(litter?.86:herb?1+.19*canopy:1-.41*canopy);
+      const light=colour*(1+.46*canopy*(1-beam));
+      values.push(x,root,z,dz,u,v,dx,scale,light*(litter?.79+.41*hue:.80+.36*ochre+.09*beam-.035*shadeHerb),
+        light*(litter?.67+.22*hue:1.01-.18*ochre),light*(litter?.88+.15*hue:.87+.22*hue-.11*beam+.05*shadeHerb-.09*dry),
         tile+(broad?16:0)+reach);
       bounds.expandByPoint(point.set(x,root,z));
       // Bound the narrower blade ribbons separately from the cell's
@@ -656,15 +732,17 @@ function band(group,atlas,fields,fine,sun,seconds) {
 // Bake the initial window on the worker, then reuse the same cell
 // sampler to extend the window while the observer moves.
 export function bakeMeadow(height,shade,sun,forestShadow,seed,detailedHeight,habitat){
+  const crownCell=crownGrid(forestShadow?.roots,shade.crowns);
   return [false,true].map(broad=>
-    packCells(patches(height,shade,sun,forestShadow,broad,seed,detailedHeight,habitat).home,broad));
+    packCells(patches(height,shade,sun,forestShadow,broad,seed,detailedHeight,habitat,crownCell).home,broad));
 }
 
 export function createMeadow(group,height,shade,sun,seconds={value:0},forestShadow,seed=0,detailedHeight=height,habitat,baked,library) {
   const atlas=library?.herbs??herbAtlas();
   if(library)library.herbs=atlas;
-  const near=patches(height,shade,sun,forestShadow,false,seed,detailedHeight,habitat,baked?.[0]);
-  const far=patches(height,shade,sun,forestShadow,true,seed,detailedHeight,habitat,baked?.[1]);
+  const crownCell=crownGrid(forestShadow?.roots,shade.crowns);
+  const near=patches(height,shade,sun,forestShadow,false,seed,detailedHeight,habitat,crownCell,baked?.[0]);
+  const far=patches(height,shade,sun,forestShadow,true,seed,detailedHeight,habitat,crownCell,baked?.[1]);
   const blades=band(group,atlas,[near.cells],true,sun,seconds);
   const herbs=band(group,atlas,[near.cells,far.cells],false,sun,seconds);
   const clip=new THREE.Matrix4(),frustum=new THREE.Frustum(),fallback=new THREE.Vector3();

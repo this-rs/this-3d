@@ -118,8 +118,9 @@ export function createCloudField(){
     }
     const convergence=1-smooth((Math.abs(wind[0]+.36*pressure[1]+.34*front[2])-.01)/.16);
     const uplift=smooth((wind[2]+.29)/.49);
+    const dry=smooth((pressure[3]-.67*wind[1]+.29*pressure[0]-.02)/.29);
     const humidity=.420+.38*pressure[0]+.39*wind[2]+.49*front[1]+.155*convergence+
-      uplift*(.21*front[1]+.09*pressure[0]-.028+.06*(convergence-.5));
+      uplift*(.21*front[1]+.09*pressure[0]-.028+.06*(convergence-.5))-dry*(.235-.081*convergence);
     const warpX=43500*front[0]+22900*wind[1],warpY=43500*front[3]+22900*wind[2],warpZ=43500*front[2]+22900*wind[3];
     const cellScale=1-smooth(width/38000),vapourScale=1-smooth(width/8400);
     const broad=1-smooth(width/1900),fine=1-smooth(width/380);
@@ -181,9 +182,9 @@ export function createCloudField(){
       let mass=.04025,detail=.04025,edge=.04025,light=.04025;
       if(broad>0){
         const lift=1370*f+warp,windHeight=(height-6200)/3200;
-        const u=x+.94*lift+shear.x*windHeight+uplift*(12800*cell[2]+2400*vapour[3]);
-        const v=y-.33*lift+shear.y*windHeight+uplift*(12800*cell[0]+2400*vapour[1]);
-        const w=z+.27*lift+shear.z*windHeight+uplift*(12800*cell[1]+2400*vapour[0]);
+        const u=x+.94*lift+shear.x*windHeight+uplift*(8800*cell[2]+1850*vapour[3]+(height-6200)*(.58+.000047*warpX));
+        const v=y-.33*lift+shear.y*windHeight+uplift*(8800*cell[0]+1850*vapour[1]+(height-6200)*(-.16+.000047*warpY));
+        const w=z+.27*lift+shear.z*windHeight+uplift*(8800*cell[1]+1850*vapour[0]+(height-6200)*(-.29+.000047*warpZ));
         const l=(.36*u-.8*v+.48*w)/18670,j=(.48*u+.6*v+.64*w)/13710,k=(-.8*u+.6*w)/16190;
         mass+=broad*(noise(cloud,l,j,k)-.04025);
         if(fine>0){

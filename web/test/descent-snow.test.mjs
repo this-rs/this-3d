@@ -1,10 +1,10 @@
 import {test} from 'node:test';
 import {deepEqual,equal,ok} from 'node:assert/strict';
-import {flatSnow,snowChart} from '../examples/descent/biome.js';
+import {basinSpans,flatSnow,snowChart} from '../examples/descent/biome.js';
 import {worldFrame} from '../examples/descent/world.js';
 import {radius} from '../examples/descent/site.js';
 
-const sites=[[0,0],[90,0],[-90,0],[0,180],[53,68],[-49,-20.5],[-23,-162]];
+const sites=[[0,0],[90,0],[-90,0],[0,180],[53,68],[30,20],[35.264,45],[-49,-20.5],[-23,-162]];
 
 test('flat snow follows the solar snowline and polar cap but excludes submerged ground',()=>{
   const warm=worldFrame(),cold=worldFrame(65,44);
@@ -20,7 +20,7 @@ test('flat snow follows the solar snowline and polar cap but excludes submerged 
 });
 
 const residual=t=>Math.abs(t-Math.round(t));
-test('both snow charts stay anchored when the tangent frame moves, including across the date line',()=>{
+test('snow and regional charts stay anchored when the tangent frame moves, including across the date line',()=>{
   for(const [lat,lon] of sites){
     const origin=worldFrame(lat,lon),chart=snowChart(origin);
     deepEqual(chart,snowChart(worldFrame(lat,lon)));
@@ -28,6 +28,10 @@ test('both snow charts stay anchored when the tangent frame moves, including acr
       const sag=(x*x+z*z)/(2*radius);
       const destination=origin.location(x,radius-sag/2,z);
       const next=snowChart(worldFrame(destination.lat,destination.lon));
+      for(let i=0;i<3;i++){
+        const shift=(x*origin.basis[i]+z*origin.basis[6+i]-sag*origin.basis[3+i])/(1+sag/(2*radius));
+        ok(residual(chart.basinOrigin.value[i]+shift/basinSpans[i]-next.basinOrigin.value[i])<1e-6);
+      }
       for(let k=0;k<4;k++){
         const d=x*chart.snowEast.value[k]+z*chart.snowSouth.value[k]-sag*chart.snowUp.value[k];
         const expected=chart.snowOrigin.value[k]+d/(1+sag/(2*radius));

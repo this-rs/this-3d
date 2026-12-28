@@ -2,16 +2,17 @@
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright-core';
 import {engines} from '../../scripts/support/engines.mjs';
-import {biomeGLSL,flatSnow} from './biome.js';
+import {biomeGLSL,flatSnow,snowChart} from './biome.js';
 import {worldFrame} from './world.js';
 import {groundFragment} from './shaders.js';
-import {screeGLSL} from './stone.js';
+import {screeGLSL,regionalGLSL} from './stone.js';
 import {bedding} from './soil.js';
 import {climateBands,coverField,growingSeason,niche} from './ecology.js';
 import {radius} from './site.js';
 
 assert.ok(groundFragment.includes(biomeGLSL));
 assert.ok(groundFragment.includes(screeGLSL));
+assert.ok(groundFragment.includes(regionalGLSL));
 const spans=[0,1,2,20,100,268,450,1250];
 const fringe=worldFrame(25,40);
 const fragment=`#version 300 es
@@ -21,13 +22,20 @@ precision highp int;
 const float R=6371000.;
 uniform sampler2D field;
 #define rockFace field
-uniform bool testScree;
+uniform bool testScree,testBasin;
 uniform vec3 testForest;
 ${screeGLSL}
 uniform mat3 planetBasis;
 ${biomeGLSL}
+${regionalGLSL}
 out vec4 colour;
 void main(){
+  if(testBasin){
+    vec2 p=4.*(gl_FragCoord.xy-vec2(128.,96.));
+    vec3 geographic=planetBasis*normalize(vec3(p.x,R,p.y));
+    colour=vec4(regionalField(p,geographic,vec2(.5))+.5,0.,1.);
+    return;
+  }
   if(dot(testForest,testForest)>.5){
     colour=vec4(climateBands(testForest),growingSeason(testForest.z,350.));
     if(gl_FragCoord.x>1.){
@@ -73,7 +81,11 @@ try {
   const rock=Buffer.from(bedding(42).image.data).toString('base64');
   const directions=[[4,122],[39,-84],[-63,-174],[-48,-140],[0,179.9],[89,10]]
     .map(([lat,lon])=>Array.from(worldFrame(lat,lon).basis).slice(3,6));
-  const [straight,rotated,samples,stands]=await page.evaluate(({source,rock,climate,directions})=>{
+  const basins=[[30,20],[0,180],[90,0],[35.264,45]].map(([lat,lon])=>{
+    const frame=worldFrame(lat,lon);
+    return {basis:frame.basis,offset:[...snowChart(frame).basinOrigin.value]};
+  });
+  const [straight,rotated,samples,stands,gradients]=await page.evaluate(({source,rock,climate,directions,basins})=>{
     const gl=new OffscreenCanvas(256,192).getContext('webgl2');
     const program=gl.createProgram();
     function attach(type,code){
@@ -110,6 +122,27 @@ try {
     if(gl.getError()!==gl.NO_ERROR)throw Error('Missing scree');
     const data=Uint8Array.from(atob(climate),c=>c.charCodeAt(0));
     gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,256,256,0,gl.RGBA,gl.UNSIGNED_BYTE,data);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.uniform1i(gl.getUniformLocation(program,'testBasin'),1);
+    const gradients=basins.map(({basis,offset})=>{
+      gl.uniformMatrix3fv(gl.getUniformLocation(program,'planetBasis'),false,basis);
+      gl.uniform3fv(gl.getUniformLocation(program,'basinOrigin'),offset);
+      gl.drawArrays(gl.TRIANGLES,0,3);
+      const data=new Uint8Array(256*192*4);
+      gl.readPixels(0,0,256,192,gl.RGBA,gl.UNSIGNED_BYTE,data);
+      if(gl.getError()!==gl.NO_ERROR)throw Error('Missing regional field');
+      // Eigenvalues of the structure tensor capture streaks even when
+      // the brush direction is diagonal. Retain the actual field contrast.
+      let xx=0,xz=0,zz=0;
+      for(let j=1;j<191;j++)for(let i=1;i<255;i++)for(let c=0;c<2;c++){
+        const k=4*(256*j+i)+c;
+        const x=data[k+4]-data[k-4],z=data[k+1024]-data[k-1024];
+        xx+=x*x;xz+=x*z;zz+=z*z;
+      }
+      const trace=xx+zz,gap=Math.hypot(xx-zz,2*xz);
+      return {energy:trace/(254*190*2),stretch:Math.sqrt((trace+gap)/(trace-gap))};
+    });
+    gl.uniform1i(gl.getUniformLocation(program,'testBasin'),0);
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
     gl.viewport(0,0,3,1);
     const stands=directions.map(direction=>{
@@ -120,8 +153,13 @@ try {
       if(gl.getError()!==gl.NO_ERROR)throw Error('Missing climate field');
       return [...sample].map(x=>x/255);
     });
-    return [...covers,[...pixels],stands];
-  },{source:fragment,rock,directions,climate:Buffer.from(coverField()).toString('base64')});
+    return [...covers,[...pixels],stands,gradients];
+  },{source:fragment,rock,directions,basins,climate:Buffer.from(coverField()).toString('base64')});
+  console.log('Regional surface gradients',gradients);
+  for(const {energy,stretch} of gradients){
+    assert.ok(energy>100,'Missing regional detail');
+    assert.ok(stretch<2,'Stretched regional field');
+  }
   for(const [i,p] of directions.entries()){
     const {rain,basin,patch}=climateBands(...p);
     const expected=[rain,basin,patch,growingSeason(p[2],350)];

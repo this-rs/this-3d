@@ -10,6 +10,10 @@ const meridian=[1,0,.32].map(x=>x/Math.hypot(1,.32));
 const transverse=[pole[1]*meridian[2],pole[2]*meridian[0]-pole[0]*meridian[2],-pole[1]*meridian[0]];
 const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
 const periods=[1,1,53,317];
+// Metres per axis of the regional relief field. Use the same basis on
+// either side of the date line, keeping sub-metre offsets out of ECEF.
+export const basinSpans=Object.freeze([571,743,653]);
+const basinEdge=.44;
 function project(v) {
   const a=dot(v,meridian),b=dot(v,transverse),c=dot(v,pole);
   // Do not project both near-field channels almost along the same
@@ -22,6 +26,10 @@ function project(v) {
 export function snowChart({basis}) {
   const up=project(basis.slice(3,6));
   return {
+    basinOrigin:{value:new Float32Array(basis.slice(3,6).map((x,i)=>{
+      const uv=radius*x/basinSpans[i];
+      return uv-Math.round(uv);
+    }))},
     snowOrigin:{value:new Float32Array(up.map((x,i)=>radius*x-periods[i]*Math.round(radius*x/periods[i])))},
     snowEast:{value:new Float32Array(project(basis.slice(0,3)))},
     snowUp:{value:new Float32Array(up)},
@@ -40,6 +48,8 @@ export function flatSnow({basis},height) {
 // passes. The packed wind field already has filtered terrain data in BA.
 export const biomeGLSL=/* glsl */`
 ${ecologyGLSL}
+const vec3 basinMetres=vec3(${basinSpans.map(n=>n+'.').join(',')});
+const float basinCutoff=${basinEdge};
 const vec2 snowBasin=vec2(${periods[2]}.,${periods[3]}.);
 // Primitive of smoothstep(0,1,x), extended linearly above the band.
 float coverIntegral(float x){

@@ -90,6 +90,11 @@ vec4 synoptic(vec3 p,float width,out float uplift){
   uplift=smoothstep(-.29,.2,air.b);
   float vapour=.420+.38*pressure.r+.39*air.b+.49*front.g+.155*convergence
               +uplift*(.21*front.g+.09*pressure.r-.028+.06*(convergence-.5));
+  // Dry air entrained behind a front clears entire corridors between
+  // banks. Its support is the unfiltered pressure and wind field, so
+  // neither the camera footprint nor the optical noise can move a gap.
+  float dry=smoothstep(.02,.31,pressure.a-.67*air.g+.29*pressure.r);
+  vapour-=dry*(.235-.081*convergence);
   return vec4(43500.*front.rab+22900.*air.gba,vapour);
 }
 vec3 cloudProfile(float moisture,vec4 cell,vec4 vapour){
@@ -137,7 +142,10 @@ vec4 cloudBank(vec3 p,float width,float height,out vec3 bend){
     // Break the lattice of the optical volume through two independent
     // displacements. Both inputs are unfiltered here. Their mips only
     // change once the entire optical octave is unresolved.
-    bend=uplift*(12800.*cell.brg+2400.*vapour.agr);
+    // Tilt growing plumes through the layer. The same displacement
+    // applies to every ray through this parcel, including the mirror.
+    vec3 incline=vec3(.58,-.16,-.29)+system.xyz*.000047;
+    bend=uplift*(8800.*cell.brg+1850.*vapour.agr+(height-6200.)*incline);
     vapour*=weight;
   }
   return vec4(cloudProfile(system.w,filtered,vapour),lift);

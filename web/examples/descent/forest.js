@@ -174,88 +174,89 @@ function envelope(t,belly,taper,family){
   return t<belly?.43+.57*t/belly:((1-t)/(1-belly))**taper;
 }
 
-export function crownAtlas() {
+export function crownAtlas(sprays=needles()) {
   const width=256,height=512,area=width*height;
   const pixels=new Uint8Array(area*profiles.length*2);
-  const rand=sequence(852231);
-  function stroke(layer,x,y,u,v,r,brightness) {
+  // Project the screened sprays at the scale of the transfer, where
+  // a complete branch already occupies just a few dozen pixels. Use
+  // the same channels as the close shader. Broad leaves need a tighter
+  // rim because the crown shader applies another coverage curve.
+  const source=sprays.image.data,side=64,step=sprays.image.width/side;
+  const smooth=THREE.MathUtils.smoothstep;
+  function mask(family){
+    const channel=2-family,values=new Uint8Array(side*side);
+    for(let j=0;j<side;j++)for(let i=0;i<side;i++){
+      const u=(i+.5)/side,v=(j+.5)/side;
+      let sum=0;
+      for(let y=j*step;y<(j+1)*step;y++)for(let x=i*step;x<(i+1)*step;x++)
+        sum+=source[4*(y*sprays.image.width+x)+channel];
+      const n=sum/(255*step*step);
+      const cover=family===1
+        ? smooth(n,.16,.49)*(1-smooth(((u-.5)*2.1)**2+((v-.5)*1.95)**2,.72,1.09))
+        : smooth(n,.066,.52)*(1-smooth(Math.abs(u-.5)/(.54-.34*v),.72,1.08))*(1-smooth(v,.83,1));
+      values[j*side+i]=255*cover;
+    }
+    return values;
+  }
+  // Rasterise the actual two triangles. Their enclosing ellipse loses
+  // the angles of the tips and fills the slots between adjacent limbs.
+  function triangle(offset,mask,light,x,y,x1,y1,x2,y2,upper){
+    const ax=x1-x,ay=y1-y,bx=x2-x,by=y2-y,det=ax*by-ay*bx;
+    if(Math.abs(det)<.01)return;
+    const left=Math.max(1,Math.floor(Math.min(x,x1,x2))),right=Math.min(width-2,Math.floor(Math.max(x,x1,x2)));
+    const lo=Math.max(1,Math.floor(Math.min(y,y1,y2))),hi=Math.min(height-2,Math.floor(Math.max(y,y1,y2)));
+    const da=by/det,db=-ay/det;
+    for(let j=lo;j<=hi;j++){
+      const py=j+.5-y,px=left+.5-x;
+      let a=(px*by-py*bx)/det,b=(py*ax-px*ay)/det;
+      let k=offset+j*width+left;
+      for(let i=left;i<=right;i++,k++,a+=da,b+=db){
+        if(a<0||b<0||a+b>1)continue;
+        // (0,0) → (1,0) → (1,1) and (0,0) → (1,1) → (0,1).
+        const s=upper?a:a+b,t=upper?a+b:b;
+        const cover=mask[Math.min(side-1,s*side|0)+side*Math.min(side-1,t*side|0)];
+        pixels[k]=Math.max(pixels[k],Math.min(255,cover*light*(.74+.53*t)));
+      }
+    }
+  }
+  function stroke(offset,x,y,u,v,brightness) {
     const n=Math.ceil(Math.max(Math.abs(u),Math.abs(v)));
     for(let i=0;i<n;i++) {
       const a=Math.floor(x+i*u/n),b=Math.floor(y+i*v/n);
-      if(a<=r||b<=r||a>=width-r-1||b>=height-r-1)continue;
-      const k=layer*area+a+b*width;
-      for(let j=-r;j<=r;j++)for(let h=-r;h<=r;h++) {
-        const index=k+j*width+h;
-        pixels[index]=Math.max(pixels[index],brightness);
-      }
+      if(a<=0||b<=0||a>=width-1||b>=height-1)continue;
+      const k=offset+a+b*width;
+      pixels[k]=Math.max(pixels[k],brightness);
     }
   }
-  // Paint sparse, lit crowns in depth order. Keep the gaps between
-  // adjacent limbs much wider than a leaf so they survive minification.
-  function lobe(layer,cx,cy,r,light,tilt){
-    const ry=r*(.73+.54*rand()),lift=rand()-.5;
-    for(let j=Math.floor(cy-ry);j<=cy+ry;j++){
-      if(j<1||j>=height-1)continue;
-      const v=(j-cy)/ry;
-      for(let i=Math.floor(cx-r);i<=cx+r;i++){
-        if(i<1||i>=width-1)continue;
-        const u=(i-cx)/r,depth=1-u*u-v*v;
-        if(depth<0)continue;
-        const k=layer*area+i+j*width;
-        // A shared highlight per packet of leaves plus smaller holes
-        // at the tips. Cover and irradiance filter in a single tap.
-        const cell=(i>>2)+113*(j>>2);
-        const packet=(Math.imul(cell^Math.imul(cell,719),1597334677)>>>0)/4294967296;
-        const pore=rand();
-        if(depth+.58*packet<.38+.81*pore*pore*pore)continue;
-        const sunlit=Math.max(0,.51*Math.sqrt(depth)+.74*v+tilt*u+.21*lift);
-        pixels[k]=Math.min(255,light*(.34+.85*sunlit+.39*packet+.23*rand()));
-      }
+  const across=width/.56;
+  for(let family=0;family<3;family++){
+    const coverage=mask(family),start=family*habits;
+    for(let form=start;form<start+habits;form++)for(let view=0;view<2;view++){
+      // The unpromoted treeline also reads this atlas, without the
+      // analytic trunk used by the local stand.
+      const offset=(form*2+view)*area;
+      for(let x=127;x<=129;x++)stroke(offset,x,3,0,profiles[form][0],102);
+      stroke(offset,128,3,0,height-4,86);
     }
-  }
-  // Project the very same forks as the near mesh, including their
-  // offshoots. Both orthographic views share the same 3D hierarchy.
-  const forks=firstFork.map((_,family)=>{
-    const sprays=[];
     buildTemplate(true,family,(x,y,z,dx,rise,dz,span,kind,light,sx,sy,sz)=>{
-      sprays.push({x,y,z,dx,dz,rise,span,kind,light,sx,sy,sz});
+      for(let view=0;view<2;view++){
+        const a=128+(view?z:x)*across,h=(view?dz:dx)*across,r=(view?sz:sx)*across;
+        for(let form=start;form<start+habits;form++){
+          const offset=(form*2+view)*area,scale=crownScales[form];
+          const b=height-(1-y)*scale,k=rise*scale;
+          if(kind===4||family!==1)stroke(offset,a,b,h,k,kind===4?97:65);
+          if(kind===4)continue;
+          const q=sy*scale;
+          // Projected half-width perpendicular to the stalk. End-on
+          // leaf fans contribute very little to the filtered silhouette.
+          const breadth=Math.abs(h*q-r*k)/Math.max(.0001,Math.hypot(h,k));
+          const gain=light*(family===1?.64*smooth(breadth,0,.9*span*across):family===2?.51:.58);
+          const l=a+h-.78*r,m=b+k-.78*q,c=a+h+.78*r,d=b+k+.78*q;
+          triangle(offset,coverage,gain,a-r,b-q,a+r,b+q,c,d,false);
+          triangle(offset,coverage,gain,a-r,b-q,c,d,l,m,true);
+        }
+      }
     });
-    return sprays;
-  });
-  // The rachis and the two edges follow the centreline and roll of each
-  // near spray. A pine leaves more of the wood exposed between tufts.
-  function needles(layer,x,y,dx,dy,sx,sy,light,pine){
-    stroke(layer,x,y,dx,dy,0,96);
-    const n=pine?9:15;
-    for(let i=0;i<n;i++){
-      const t=(i+rand())/n,u=(1-.22*t)*(1-.63*t)*(i%2?1:-1)*(.36+.59*rand());
-      const a=x+t*dx,b=y+t*dy,v=(1-t)*(.11+.26*rand());
-      const h=u*sx+v*dx,k=u*sy+v*dy;
-      const tone=light*(.67+.40*t+.23*rand());
-      stroke(layer,a,b,h,k,pine?0:1,tone);
-      for(let j=0;j<4;j++){
-        const phase=(j+rand())*.25,l=(1-t)*(2+6*rand());
-        stroke(layer,a+phase*h,b+phase*k,l*(rand()-.5),l*(rand()-.5),0,tone+23*rand());
-      }
-    }
-  }
-  for(let form=0;form<profiles.length;form++) {
-    const family=Math.floor(form/habits);
-    const scale=crownScales[form],base=profiles[form][0];
-    for(let view=0;view<2;view++) {
-      const layer=form*2+view,across=width/.56;
-      stroke(layer,128,3,0,base+50,1,102);
-      stroke(layer,128,base,0,height-base,0,85);
-      for(const f of forks[family]){
-        const x=128+(view?f.z:f.x)*across,y=height-(1-f.y)*scale;
-        const dx=(view?f.dz:f.dx)*across,dy=f.rise*scale;
-        if(f.kind===4)stroke(layer,x,y,dx,dy,1,69);
-        else if(family===1){
-          const u=.49+.30*rand(),r=(4+f.span*148)*(.81+.36*rand());
-          lobe(layer,x+dx*u,y+dy*u,r,f.light*(97+74*rand())*(.78+.42*f.y),view?.54:-.54);
-        }else needles(layer,x,y,dx,dy,(view?f.sz:f.sx)*across,f.sy*scale,180*f.light,family===2);
-      }
-    }
   }
   const atlas=new THREE.DataArrayTexture(pixels,width,height,profiles.length*2);
   atlas.format=THREE.RedFormat;
@@ -418,6 +419,7 @@ const vertexShader=`
   uniform vec3 light;
   #ifdef STAND
     ${forestWeightGLSL}
+    varying float stemWidth;
   #else
     attribute vec3 broadleaf,pine;
     attribute vec2 bedSlope;
@@ -457,9 +459,8 @@ const vertexShader=`
     float width=pattern.z==3. ? 1. : trait.x;
     vec2 offset=side*width+trait.yz*y;
     #ifdef STAND
-      // Front sprays and the shadowed back of the crown are separated
-      // along the line of sight. A vertical cross would put a bright
-      // seam down the middle of every crown. Both share one stem.
+      // Both projections meet at the trunk. Separate them only in a
+      // dive, where a vertical plane would lose its footprint.
       vec3 eye=cameraPosition-root.xyz;
       float above=smoothstep(.63,.98,eye.y*inversesqrt(max(.01,dot(eye,eye))));
       // The ground projection of the sight line vanishes at nadir.
@@ -470,9 +471,13 @@ const vertexShader=`
       vec2 across=vec2(-dir.y,dir.x);
       vec2 axis=pattern.z<.5?shape.xy:vec2(-shape.y,shape.x);
       float facingAxis=dot(across,axis);
+      stemWidth=1./(.56*width);
       if(facingAxis<0.)uvKind.x=1.-uvKind.x;
-      opacity*=smoothstep(0.,.55,abs(facingAxis));
-      float depth=(pattern.z-.5)*.136;
+      // Fade the foreshortened view out before its unrelated tips
+      // can fill the main view's openings.
+      opacity*=smoothstep(.44,.8,abs(facingAxis));
+      if(opacity<.0599){gl_Position=vec4(0.,0.,2.,1.);return;}
+      float depth=(pattern.z-.5)*.136*above;
       // dir points towards the eye. Tilt the crown away from it as
       // the camera climbs. Tilting towards it cancels the projected
       // height (cos(elevation) - slope * sin(elevation)) in a dive.
@@ -524,6 +529,7 @@ const vertexShader=`
 const fragmentShader=`
   #ifdef STAND
     uniform highp sampler2DArray atlas;
+    varying float stemWidth;
   #else
     uniform sampler2D atlas;
   #endif
@@ -547,6 +553,9 @@ const fragmentShader=`
       cover=smoothstep(.04,.40,n)*(1.-smoothstep(.72,1.09,dot(q,q)));
       rgb=colour.rgb*(.85+.36*smoothstep(.31,.8,n));
     }else if(!bark) {
+      // Paired pine needles have a smaller filtered fill fraction
+      // than fir sprays. Preserve their tips through minification.
+      if(uvKind.z<.5)cover=smoothstep(.042,.41,n);
       // Grazing cards can select the almost uniform tail of the mipmap.
       // Preserve air between the branch ends even at those orientations.
       float edge=abs(uvKind.x-.5)/max(.01,.54-.34*uvKind.y);
@@ -556,25 +565,26 @@ const fragmentShader=`
     #else
       float n=texture(atlas,uvKind).r;
       float lateral=abs(uvKind.x-.5);
-      // A filtered stem stays anchored when its projected diameter
-      // falls below the footprint of one texture sample.
-      float halfWidth=.033*max(.04,1.-uvKind.y);
+      // Match the near radii at the collar, .10, .40 and the tip.
+      // stemWidth undoes the crown girth before pixel filtering.
+      float y=uvKind.y*1.16-.16;
+      float halfWidth=stemWidth*(.001+.0167*(1.-y)+.009*(1.-smoothstep(-.012,.046,y)));
       float footprint=max(.0001,fwidth(uvKind.x)*.55);
       float stem=clamp((halfWidth+footprint-lateral)/max(.0001,2.*footprint),
                        0.,min(1.,halfWidth/footprint));
-      stem*=1.-smoothstep(.29,.50,uvKind.y);
+
       // Retain the shape of the crown through the mip chain without
       // turning low coverage edge pixels into opaque dark borders.
       float small=smoothstep(.003,.024,fwidth(uvKind.y));
       float cover=max(smoothstep(.055,mix(.43,.29,small),n),stem);
-      float wood=stem*(1.-smoothstep(.264,.41,uvKind.y));
+      float wood=stem*(1.-smoothstep(.32,.55,n));
       // A filtered silhouette loses signal to empty texels at the rim.
       // Use that loss for coverage only. Treating it as a darkening
       // of the surviving leaves as well would outline every branch.
       float lit=smoothstep(.34,.86,n);
       float opaque=smoothstep(.27,.44,n);
       float exposure=mix(1.,.71+.61*lit,opaque)*(.84+.27*uvKind.y);
-      vec3 rgb=mix(colour.rgb*exposure,vec3(.124,.107,.094)*(.7+.5*n),wood);
+      vec3 rgb=mix(colour.rgb*exposure,vec3(.203,.17,.14)*(.82+.55*n),wood);
     #endif
     float alpha=colour.w*cover;
     if(alpha<.06)discard;
@@ -583,6 +593,13 @@ const fragmentShader=`
 
 // Only two draws are required even when the camera intersects many cells.
 const stride=16;
+// Alpha-to-coverage can choose the same samples in both draws. Keep
+// their shared opaque core solid at the midpoint without changing the
+// endpoints or activating any extra trees at the edge of either ramp.
+function lodCoverage(t){
+  return Math.max(Math.min(1,t*1.47),THREE.MathUtils.smoothstep(t,.22,.5));
+}
+
 // Space for nearby crowns streamed from the distant treeline. The two
 // existing instanced batches also draw these trunks and branches.
 export const treelineBudget=1536;
@@ -842,7 +859,7 @@ export function createForest(height,sun,seed=0,origin,baked,library) {
   const shadow=map(shade,1024),atlas=library?.atlas??needles();
   const material=new THREE.ShaderMaterial({uniforms:{atlas:{value:atlas},light:{value:sun}},
     side:THREE.DoubleSide,alphaToCoverage:true,vertexShader,fragmentShader});
-  const silhouettes=library?.silhouettes??crownAtlas();
+  const silhouettes=library?.silhouettes??crownAtlas(atlas);
   if(library)Object.assign(library,{atlas,silhouettes});
   const stand=new THREE.ShaderMaterial({defines:{STAND:1},
     uniforms:{atlas:{value:silhouettes},light:{value:sun}},
@@ -894,8 +911,8 @@ export function createForest(height,sun,seed=0,origin,baked,library) {
       // A resident tree has a unique offset. Promoted distant trees
       // have separate persistent records and therefore a stable id too.
       const id=data===packed?i:data;
-      if(t<1)far.add(id,data,i,alpha*Math.min(1,(1-t)*1.47));
-      if(t>0)near.add(id,data,i,alpha*Math.min(1,t*1.47));
+      if(t<1)far.add(id,data,i,alpha*lodCoverage(1-t));
+      if(t>0)near.add(id,data,i,alpha*lodCoverage(t));
     }
     if(resident)for(let b=0;b<runs.length;b++) {
       if(camera&&cull){
