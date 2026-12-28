@@ -87,6 +87,19 @@ test('worker transfer preserves every local culling bound, class and index view'
   }
 });
 
+test('every mesh and material worker receives the landing generation',async t=>{
+  const requests=[];
+  fixture(t,class {
+    postMessage({job,generation}){
+      requests.push([job,generation]);
+      queueMicrotask(()=>this.onmessage({data:{payload:{}}}));
+    }
+    terminate(){}
+  });
+  await prepareSite({lat:4,lon:122,generation:7},{x:0,y:1,z:0});
+  deepEqual(requests.sort(),[['light',7],['materials',7],['mesh',7],['relief',7]]);
+});
+
 test('a policy report cannot mask a script error, a running worker failure or cancellation',async t=>{
   const trip=new AbortController();
   let mode;

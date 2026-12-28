@@ -88,6 +88,22 @@ float weatherPatch(){
 float retained(vec3 stock,float rock,float up){
   return mix(stock.z,mix(stock.x,stock.y,rock),smoothstep(.65,.995,up))*weatherPatch();
 }
+uniform sampler2D flowMap;
+uniform vec4 flowTime; // origin Z, inverse span, fall clock, tick blend
+vec4 filmAt(float rock,float up,float recess){
+  vec4 stock=vec4(retained(rainFilm,rock,up),0.,0.,retained(frostFilm,rock,up));
+  vec2 q=(site.xz-vec2(0.,flowTime.x))*flowTime.y;
+  float edge=max(abs(q.x),abs(q.y));
+  if(flowTime.w<0.||edge>=.48||h<=0.)return stock;
+  vec2 uv=(q+.5)*vec2(1.,.5);
+  vec4 a=textureLod(flowMap,uv,0.),b=textureLod(flowMap,uv+vec2(0.,.5),0.);
+  vec4 local=mix(a,b,flowTime.w)*255.;
+  local.ra=exp2(local.ra/28.)-1.;
+  local.gb=(local.gb-128.)*.004;
+  // Within a metre cell, menisci connect in the scanned depressions first.
+  local.r=max(0.,local.r+.64*(recess-.55)*smoothstep(0.,.45,local.r));
+  return mix(stock,local,weatherPatch()*(1.-smoothstep(.42,.48,edge)));
+}
 float dusting(float pitch,float recess){
   return (1.-exp(-freshSnow.x*(.52+.76*recess)))*smoothstep(.44,.94,pitch)*weatherPatch();
 }
@@ -105,12 +121,30 @@ vec3 rainAlbedo(vec3 pigment,vec2 rain){
 // A connected film refracts the view of the substrate and reflects the
 // sky. A capillary-darkened pore alone cannot mirror the sky. Distinguish
 // glaze from liquid by its index and the residual roughness of the ice.
-vec3 filmLight(vec3 ground,vec3 n,vec3 face,vec3 eye,float mm,float ice,float hollow,float shade){
+vec2 filmWave(vec2 p){
+  return sin(vec2(dot(p,vec2(51.,37.)),dot(p,vec2(-27.,63.)))+
+          .76*sin(vec2(dot(p,vec2(19.,-13.)),dot(p,vec2(23.,7.)))));
+}
+vec3 filmLight(vec3 ground,vec3 n,vec3 face,vec3 eye,float mm,float ice,float hollow,float shade,vec2 velocity){
   float area=smoothstep(.04,.67,(mm+ice)*(.42+.96*hollow))*smoothstep(.55,.98,face.y);
   if(area<=0.)return ground;
   float frozen=ice/max(mm+ice,.001);
   float index=mix(1.333,1.31,frozen);
   vec3 skin=normalize(mix(n,face,area*(.80-.22*frozen)));
+  float speed=length(velocity);
+  float flowing=area*(1.-frozen)*smoothstep(.003,.06,speed)*
+      (1.-smoothstep(3.,11.,length(site-cameraPosition)));
+  if(flowing>0.){
+    vec2 axis=velocity/max(speed,.001);
+    // Two staggered advections. Cross-fade at resets to bound the
+    // distance travelled with an outdated local velocity.
+    float age=fract(flowTime.z*.5);
+    vec2 p=site.xz;
+    vec2 ripple=mix(filmWave(p-2.*velocity*age),
+      filmWave(p-2.*velocity*fract(age+.5)),smoothstep(.0,.5,abs(age-.5)));
+    skin.xz+=flowing*(.051*ripple.x*axis+.026*ripple.y*vec2(-axis.y,axis.x));
+    skin=normalize(skin);
+  }
   float nv=dot(eye,skin);
   if(nv<=0.)return ground;
   vec3 into=refract(-eye,skin,1./index);
@@ -471,8 +505,8 @@ vec3 stone(vec3 n,vec2 p,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   // Leave shoreline wetting to the bank and spray model. Only exposed
   // rock receives the rain film, and steep faces shed the fines.
   float exposedStone=mix(stoneShare,1.,.77*shingle)*(1.-bank)*(1.-damp);
-  float mm=retained(rainFilm,1.,face.y);
-  float glaze=retained(frostFilm,1.,face.y);
+  vec4 runoff=filmAt(1.,face.y,broken);
+  float mm=runoff.r,glaze=runoff.a;
   vec2 rain=retainedRain(light.a,exposedStone,broken,mm);
   rain.y*=1.-cliff;
 
@@ -510,7 +544,7 @@ vec3 stone(vec3 n,vec2 p,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   vis.g*=1.-.42*fissure;
   vec3 ground=dayDielectric(rainAlbedo(base,rain),n,eye,roughness,
       groundVisibility(vis,shade,contact.y),film,mix(.035,.0204,rain.y));
-  ground=filmLight(ground,n,face,eye,mm*exposedStone,glaze*exposedStone,broken,vis.g*shade);
+  ground=filmLight(ground,n,face,eye,mm*exposedStone,glaze*exposedStone,broken,vis.g*shade,runoff.gb);
   // Continue the individually projected crowns into the regional biome.
   // B is projected coverage, A is sun-facing coverage, premultiplied
   // before mip generation. Both belong to the same chart as the roots.

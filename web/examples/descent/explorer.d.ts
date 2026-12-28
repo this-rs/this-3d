@@ -35,6 +35,19 @@ export function planetClimateAt(point:{
   temperature:number;amplitude:number;seasonality:number;precipitation:number;evaporation:number;
   water:number;warmth:number;aridity:number;tropical:number;woodland:number;pasture:number;
 };
+/** Growth potential under a generation's extremes. Altitude in metres,
+ * exposure in [-1,1], soil wetness, erosion stress, shelter and forage
+ * in [0,1]. Generation is an unsigned 32-bit index, seed a signed or
+ * unsigned 32-bit individual identifier. Both default to zero.
+ * Minimum and maximum are in °C. Water and productivity are fractions.
+ * Tree scale caps potential height, bird scale multiplies adult length.
+ * These ratios describe growth conditional on establishment. */
+export function planetGrowthAt(point:{
+  lat:number,lon:number,altitude?:number,wet?:number,exposure?:number,stress?:number,
+  shelter?:number,generation?:number,seed?:number,food?:number
+}):{
+  minimum:number;maximum:number;water:number;productivity:number;treeScale:number;birdScale:number;
+};
 /** Camera-independent address on Nadir. Levels 0–25 halve the chart pitch at each step. */
 export function planetCell(point:{lat:number,lon:number},level:number):{
   chart:'front'|'back';level:number;column:number;row:number;key:string;

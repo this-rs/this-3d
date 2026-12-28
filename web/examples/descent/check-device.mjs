@@ -175,7 +175,7 @@ for(const args of modes){
         await page.goto(url+'#blocked');
         await page.waitForSelector('#status.replay');
         const blocked=await page.locator('#status pre').textContent();
-        assert.match(blocked,/Vol 30/);
+        assert.match(blocked,/Vol 31/);
         assert.match(blocked,/Création différée/);
         assert.match(blocked,/WebGL 2 standard · désactivé/);
         assert.match(await page.locator('#video-note').innerText(),/chrome:\/\/gpu/);

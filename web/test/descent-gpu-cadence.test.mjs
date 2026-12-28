@@ -364,7 +364,7 @@ test('foliage tours pan around the real player poses with identical timing and f
 
 test('weather tours hold the source steady but animate the precipitation on both sweeps',async()=>{
   const {gpuTour,tourRoute}=await import('../examples/descent/gpu-tour.js');
-  for(const [name,epoch,hour,day] of [['pluie',96360,12,80],['neige',1500,12.8,355]]){
+  for(const [name,epoch,hour,day] of [['pluie',96360,12,80],['neige',1500,12.8,355],['grele',96480,12,80]]){
     const route=tourRoute('#mesure-'+name);
     deepEqual([route.epoch,route.hour,route.day],[epoch,hour,day]);
     const frames=[];

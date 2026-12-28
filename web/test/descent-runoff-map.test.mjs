@@ -1,0 +1,37 @@
+import {test} from 'node:test';
+import {ok,equal,deepEqual} from 'node:assert/strict';
+import {createRunoffMap} from '../examples/descent/runoff-map.js';
+
+test('runoff sampling in metres agrees with the upload, including a staged descent and a seek',()=>{
+  let reads=0;
+  const bed=(x,z)=>{reads++;return 10+x*.02+z*.01;};
+  const map=createRunoffMap(bed,()=>({rain:22,temperature:10}));
+  const {flowMap:{value:tex},flowTime:{value:clock}}=map.uniforms;
+  map.update(12,.6,500,0);
+  equal(reads,0);
+  equal(clock.w,-1);
+  for(let i=0;i<12;i++)map.update(12,.6,100,0);
+  const {basin}=map;
+  equal(reads,4096);
+  const k=32*64+32;
+  ok(basin.wet);
+  equal(map.depthAt(.5,-17.5),basin.depth[k]);
+  equal(map.depthAt(50,0),0);
+  equal(map.depthAt(50,0,.0004),.0004);
+  const data=tex.image.data;
+  const snap=data.slice();
+  deepEqual(data.subarray(0,data.length/2),data.subarray(data.length/2));
+  equal(data[4*k],Math.round(28*Math.log2(1+1000*basin.depth[k])));
+  ok(data[4*k+1]<128);
+  const version=tex.version;
+  map.update(13,.6,2,1);
+  equal(tex.version,version);
+  map.update(14,.6,2,2);
+  equal(clock.w,0);
+  map.update(15,.6,2,3);
+  equal(clock.w,.5);
+  map.update(12,.6,2,0);
+  deepEqual(data,snap);
+  ok(Math.abs(basin.ledger().residual)<1e-10);
+  map.dispose();
+});

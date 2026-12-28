@@ -87,3 +87,30 @@ test('magnification isolates physical diameters without changing the shader or w
   equal(mesh.geometry,geometry);
   equal(mesh.material,material);
 });
+
+test('the loupe shares ice growth and seeded variation with the falling population',t=>{
+  const fall=createSnowfall({seed:82}),{mesh}=fall;
+  t.after(()=>fall.dispose());
+  const {growth,inspectHail,pellets,liquid}=mesh.material.uniforms;
+  const front={rain:2,snow:4,hail:1,east:0,south:0,aggregation:.77,rime:.16};
+  const {hailstone,aggregate}=mesh.geometry.attributes;
+  for(let i=0;i<hailstone.count;i++){
+    ok(hailstone.getZ(i)>aggregate.getZ(i)&&hailstone.getW(i)>aggregate.getW(i));
+  }
+  fall.inspect('snow',[6,6,6]);
+  const crystals=mesh.geometry.attributes.crystal.array;
+  notDeepEqual(crystals.slice(1,4),crystals.slice(5,8));
+  fall.update(2,7,500,front);
+  deepEqual(growth.value.toArray(),[.77,.16]);
+  ok(liquid.value>0&&pellets.value>0&&liquid.value+pellets.value<1);
+  fall.inspect('hail',[6,10,16]);
+  equal(inspectHail.value,1);
+  const h=mesh.geometry.attributes.hailstone;
+  deepEqual([0,1,2].map(i=>Math.round(h.getX(i)*1000)),[6,10,16]);
+  fall.inspect('snow',[6,6,6]);
+  equal(inspectHail.value,0);
+  deepEqual(mesh.geometry.attributes.crystal.array,crystals);
+  fall.inspect(null);
+  fall.update(3,6,500,{...front,hail:0});
+  equal(pellets.value,0);
+});

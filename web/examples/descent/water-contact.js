@@ -14,12 +14,16 @@ const capacity=9*(past+future+1)+49*Math.ceil((past+future+1)/8);
 // film ejects more water than porous soil. Snow absorbs the impulse.
 // The resolved jets share a small fraction of the incoming energy;
 // surface creation costs capillary work before the sheet can lift.
-export function contactResponse(drop,ice,normalSpeed,lake,snowy,wetness){
+export function contactResponse(drop,ice,normalSpeed,lake,snowy,wetness,pellet=false){
   const energy=.5*drop.mass*Math.max(0,normalSpeed)**2;
   const surfaceWork=Math.PI*.073*drop.diameter**2;
   const excess=Math.max(0,energy-3*surfaceWork);
-  const fraction=ice||(!lake&&snowy)?0:lake?.015:.001+.009*saturate(wetness);
-  const launch=Math.sqrt(2*excess*fraction/drop.mass);
+  // A solid pellet can rebound from soil. On water the pellet sinks
+  // and its energy goes into the same capillary budget as a drop.
+  const restitution=.105*(1-.63*saturate(wetness));
+  const fraction=pellet&&!lake?0:ice||(!lake&&snowy)?0:lake?.015:.001+.009*saturate(wetness);
+  const launch=pellet&&!lake&&!snowy?Math.min(1.65,restitution*Math.max(0,normalSpeed)):
+      Math.sqrt(2*excess*fraction/drop.mass);
   const spread=1+Math.min(5,Math.pow(energy/surfaceWork,.25));
   return {energy,launch,spread};
 }
@@ -59,8 +63,9 @@ const vertexShader=/* glsl */`
   void main(){
     float t=strike.w,kind=position.z,d=incident.w;
     float speed=response.x,spread=response.y;
-    bool ice=response.z<0.,lake=plane.w>0.;
-    if((kind>=1.5&&kind<7.5&&(t<=.006||speed<=0.))||
+    bool ice=response.z<0.,lake=plane.w>0.,hail=response.z>7.;
+    bool bounce=hail&&!lake;
+    if((bounce&&kind>=2.5)||(kind>=1.5&&kind<7.5&&(t<=.006||speed<=0.))||
         (kind<.5&&t<0.)||(kind==1.&&t>0.)){
       gl_Position=vec4(2.,2.,2.,1.);
       return;
@@ -71,7 +76,7 @@ const vertexShader=/* glsl */`
     vec3 p=strike.xyz-cameraPosition+n*.001;
     vec2 uv=position.xy;
     float opacity=response.w;
-    // 0 bead, 1 wet mark, 2 capillary wave, 3 snow, 4 sheet
+    // 0 bead, 1 wet mark, 2 capillary wave, 3 snow, 4 sheet, 5 hail
     float mode=0.,size=0.;
     vec2 blur=vec2(0.);
     if(kind<.5){
@@ -84,9 +89,10 @@ const vertexShader=/* glsl */`
         r=.5*d+age*sqrt(9.81/k+.000073*k);
         mode=2.;
         opacity*=min(1.,.2+speed)*(ice?.35:.85);
-      }else if(ice){
+      }else if(ice||hail){
         r=d*(.55+.23*smoothstep(0.,.05,age));
         mode=3.;
+        if(hail&&speed>0.)opacity=0.;
       }else{
         mode=1.;
       }
@@ -96,8 +102,15 @@ const vertexShader=/* glsl */`
       p+=incident.xyz*t;
       size=.5*d;
       opacity*=smoothstep(-.19,-.04,t*abs(incident.y));
-      mode=ice?3.:0.;
+      mode=hail?5.:ice?3.:0.;
       blur=(mat3(viewMatrix)*incident.xyz).xy*(ice?.001:.0025);
+    }else if(bounce){
+      vec3 slip=incident.xyz-n*dot(n,incident.xyz);
+      vec3 flight=(speed*n+.11*slip)*t-vec3(0.,4.905*t*t,0.);
+      if(dot(n,flight)<0.)opacity=0.;
+      p+=flight+.5*d*n;
+      size=.5*d;
+      mode=5.;
     }else{
       float angle=abs(response.z)+6.283185*(kind<7.5?(kind-2.)/6.:uv.x/${rimSegments}.);
       // Each rim finger and its bead share a curved, irregular arc.
@@ -158,7 +171,13 @@ const fragmentShader=daylightAirGLSL+/* glsl */`
     float rim=0.;
     float a=pigment.x;
     vec3 colour;
-    if(mode==3.){
+    if(mode==5.){
+      float shell=r+.043*sin(7.*uvLocal.x+4.*uvLocal.y);
+      a*=1.-smoothstep(.80,1.,shell);
+      vec3 cap=normalize(vec3(uvLocal,sqrt(max(.002,1.-r*r))))*mat3(viewMatrix);
+      vec3 fill=dayFill(sun.y)*(.38+.55*max(0.,cap.y));
+      colour=sRGBTransferOETF(vec4((fill+.38*dayBeam*max(0.,dot(cap,sun)))*vec3(.76,.87,.94),1.)).rgb;
+    }else if(mode==3.){
       a*=1.-smoothstep(.48,1.,r+.09*sin(8.*uvLocal.x)*sin(9.*uvLocal.y));
       colour=dayFill(sun.y)*vec3(.75,.85,.98);
     }else{
@@ -226,7 +245,7 @@ const fragmentShader=daylightAirGLSL+/* glsl */`
     gl_FragColor=vec4(colour,a);
   }`;
 
-export function createWaterContact({sun,seed=0,groundAt,surfaceAt=()=>0,sampleAt,dayObscuration={value:0}}){
+export function createWaterContact({sun,seed=0,groundAt,depthAt,surfaceAt=()=>0,sampleAt,dayObscuration={value:0}}){
   const data=new Float32Array(capacity*stride);
   const buffer=new T.InstancedInterleavedBuffer(data,stride).setUsage(T.DynamicDrawUsage);
   const geometry=contactGeometry(buffer);
@@ -251,11 +270,16 @@ export function createWaterContact({sun,seed=0,groundAt,surfaceAt=()=>0,sampleAt
     mesh.visible=false;
     geometry.instanceCount=sheets.instanceCount=0;
     crowns.visible=false;
-    const rate=(fall?.rain??0)+(fall?.snow??0);
+    const rate=(fall?.rain??0)+(fall?.snow??0)+(fall?.hail??0);
     if(!(clearance<7&&rate>0))return false;
     focal.value=pixels;
     const east=fall.east??.69,south=fall.south??.11;
     const rain=representative('rain',fall.rain||0),snow=representative('snow',fall.snow||0);
+    // Equivalent water flux / particle mass gives the number crossing
+    // a patch. A 10 mm hailstone must not count as many tiny drops.
+    const hail=representative('hail',fall.hail||0);
+    const pellets=(fall.hail||0)/hail.mass,flakes=(fall.snow||0)/snow.mass;
+    const population=pellets+flakes+(fall.rain||0)/rain.mass;
     const density=rate/(rate+3),fade=saturate((7-clearance)/2);
     // Event keys use the world cell and absolute time slot, never the
     // eye or frame number. Seeking never replays missed impacts.
@@ -277,9 +301,10 @@ export function createWaterContact({sun,seed=0,groundAt,surfaceAt=()=>0,sampleAt
         const weight=fade*(sparse?saturate(radius-Math.hypot(px-x,pz-z)):
           saturate((.92-edge)/.32)*density);
         if(!weight)continue;
-        const ice=hash(key+4)<(fall.snow??0)/rate;
-        const diameter=(ice?snow:rain).diameter*(.83+.94*hash(key+5));
-        const drop=hydrometeor(ice?'snow':'rain',diameter);
+        const draw=hash(key+4)*population;
+        const pellet=draw<pellets,ice=!pellet&&draw<pellets+flakes;
+        const diameter=(pellet?hail:ice?snow:rain).diameter*(.83+.94*hash(key+5));
+        const drop=hydrometeor(pellet?'hail':ice?'snow':'rain',diameter);
         if(age*drop.speed<-.19)continue;
         normal[0]=normal[2]=0;normal[1]=1;
         const floor=groundAt(px,pz,normal);
@@ -291,11 +316,18 @@ export function createWaterContact({sun,seed=0,groundAt,surfaceAt=()=>0,sampleAt
         const norm=Math.hypot(nx,ny,nz);
         const closing=((drop.speed+(lake?sample?.vertical??0:0))*ny-east*nx-south*nz)/norm;
         if(!(closing>0))continue;
-        const {launch,spread}=contactResponse(drop,ice,closing,lake,snowy,wetness);
+        const film=!lake&&depthAt?depthAt(px,pz,wetness*.0006):0;
+        // Wet soil can eject beads. Only a pool deeper than this
+        // particle and on a low grade sustains a connected crown.
+        const pool=film>drop.diameter&&ny/norm>.98;
+        const {launch,spread}=contactResponse(drop,ice,closing,lake||pool,snowy,
+          depthAt?saturate(film/.0006):wetness,pellet);
         const k=geometry.instanceCount++*stride;
-        data.set([px,lake?surface:floor,pz,age,nx/norm,ny/norm,nz/norm,+lake,
-          east,-drop.speed,south,drop.diameter,launch,spread,(ice?-1:1)*(.001+6.28*hash(key+6)),weight],k);
-        if(lake&&age>=0&&age<.064&&launch>0){
+        // Depth controls the response. The receiver is shaded as a film
+        // on the mesh, so keep the visible foot of the sheet on that mesh.
+        data.set([px,lake?surface:floor+Math.min(.001,film),pz,age,nx/norm,ny/norm,nz/norm,+(lake||pool),
+          east,-drop.speed,south,drop.diameter,launch,spread,(pellet?7:0)+(ice?-1:1)*(.001+6.28*hash(key+6)),weight],k);
+        if((lake||pool)&&age>=0&&age<.064&&launch>0){
           const start=sheets.instanceCount++*stride;
           for(let q=0;q<stride;q++)lips[start+q]=data[k+q];
         }

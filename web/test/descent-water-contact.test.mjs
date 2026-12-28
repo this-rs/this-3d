@@ -109,3 +109,21 @@ test('only young liquid impacts on water submit curved sheets',()=>{
   equal(sheets.geometry.instanceCount,0);
   contact.dispose();
 });
+
+test('hail rebounds on dry soil, damps on a film and raises a sheet only on liquid',()=>{
+  const pellet=hydrometeor('hail',.01);
+  const impulse=(wet,snowy)=>contactResponse(pellet,false,pellet.speed,false,snowy,wet,true);
+  ok(impulse(0,false).launch>impulse(1,false).launch);
+  equal(impulse(0,true).launch,0);
+  let depth=0;
+  const contact=createWaterContact({groundAt:()=>4,depthAt:()=>depth});
+  const fall={hail:8.4,rain:0,snow:0};
+  const dry=events(contact,{fall});
+  ok(dry.every(e=>e.diameter>.005&&e.age<=.36&&!e.lake&&e.launch>0));
+  equal(contact.mesh.children[0].visible,false);
+  depth=.032;
+  const pooled=events(contact,{fall});
+  ok(pooled.every(e=>e.lake&&e.y===Math.fround(4.001)));
+  ok(contact.mesh.children[0].visible);
+  contact.dispose();
+});

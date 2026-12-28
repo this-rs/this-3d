@@ -6,7 +6,7 @@ import {stride} from '../../presentation/planet-rings.js';
 import {crownAtlas,treelineBudget,rootGradient} from './forest.js';
 import {instanceWrites} from './meadow.js';
 import {createPlacement,climate,grade,randomStream} from './placement.js';
-import {niche} from './ecology.js';
+import {niche,trunkRadius} from './ecology.js';
 import {radius} from './site.js';
 
 const bin=x=>Math.floor(x/32);
@@ -111,7 +111,7 @@ function localStand(all,forest,{offsets,indices,width,height,i0,j0,peak}){
     trunks.length=0;
     visit(u,v,7,k=>{
       if(Math.abs(u-all[k])<=7&&Math.abs(v-all[k+2])<=7&&all[k+3]>.7)
-        trunks.push({x:all[k],z:all[k+2],radius:.019*all[k+3]});
+        trunks.push({x:all[k],z:all[k+2],radius:trunkRadius(all[k+3])});
     });
     return trunks;
   }
@@ -183,7 +183,7 @@ function planetStand(sun,origin,height){
     // mature tree survives there. Apply the local cover once per root,
     // not once to the whole clump and again to its individual stems.
     const draw=rand(),seedSite=draw<smooth(inv,.63,.94);
-    const {cover,leaf,pine,damp,rooting,stature,aridity,tropical}=niche(p,local,terrain);
+    const {cover,leaf,pine,damp,rooting,stature,aridity,tropical,spread}=niche(p,local,terrain);
     if(draw*local.trees>=cover)return seedSite;
     const direction=p.turn+p.sign*down;
     const shade=Math.max(0,inv*(sun.y+slope*(sun.x*Math.cos(direction)+sun.z*Math.sin(direction))));
@@ -191,7 +191,9 @@ function planetStand(sun,origin,height){
     const d=Math.hypot(x,z),y=height(x,z);
     if(d<=4300&&y>0&&y<777){
       const tint=THREE.MathUtils.clamp(damp+.6*aridity-.7*tropical,0,1);
-      trees.push({x,y,z,h,d,shade,...habit(rand,tint,leaf,pine)});
+      const crown=habit(rand,tint,leaf,pine);
+      crown.width*=spread;
+      trees.push({x,y,z,h,d,shade,...crown});
     }
     return seedSite;
   }

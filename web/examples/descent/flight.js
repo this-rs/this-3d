@@ -19,6 +19,7 @@ import {precipitationAt,precipitationChart,rainImpacts,precipitationExtinction,i
 import {surfaceWater} from './surface-water.js';
 import {createWaterContact} from './water-contact.js';
 import {createSnowfall} from './snowfall.js';
+import {createRunoffMap} from './runoff-map.js';
 import {createTread} from './tread.js';
 import {grid,radius,route,flightClearance,fov,eyeHeight,selectTerrain} from './site.js';
 import {flightPreparation} from './flight-preparation.js';
@@ -489,8 +490,9 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   trackSet??={data:createTracks(origin,tread.height,{renderer}),owners:0};
   const tracks=trackSet.data;
   // Share the recent water balance across relighting of the same site.
-  const receiver=trackSet.receiver??=surfaceWater(t=>
-    precipitationAt(shared.columns,origin.basis,0,0,landing,t));
+  const column=t=>precipitationAt(shared.columns,origin.basis,0,0,landing,t);
+  const receiver=trackSet.receiver??=surfaceWater(column);
+  const flow=trackSet.flow??=createRunoffMap(tread.height,column);
   const groundAt=(x,z,normal)=>tread.height(x,z,normal)-tracks.depthAt(x,z);
   // Determine contact against the unloaded top of the material.
   // Comparing a planted boot to the bottom of its own new depression
@@ -564,7 +566,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   const attitude=new THREE.Quaternion(),rotation=new THREE.Matrix4(),localAxes=new THREE.Matrix3();
   const air=atmosphere();
   const uniforms={
-    showers,showerBase,showerStrength,rainFilm:{value:new THREE.Vector3()},
+    ...flow.uniforms,showers,showerBase,showerStrength,rainFilm:{value:new THREE.Vector3()},
     frostFilm:{value:new THREE.Vector3()},freshSnow:{value:new THREE.Vector2()},
     treadChart:{value:new THREE.Vector3()},
     ...depositChart(origin),...snowChart(origin),...tracks.uniforms,cloudPixelAngle:{value:0},...air.uniforms,
@@ -581,7 +583,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   };
   const habitat=createHabitat({origin,groundAt:tread.height,uniforms});
   const flakes=createSnowfall({sun,seed,dayObscuration});
-  const strikes=createWaterContact({sun,seed,groundAt,surfaceAt:lake.height,sampleAt:lake.sample,dayObscuration});
+  const strikes=createWaterContact({sun,seed,groundAt,depthAt:flow.depthAt,surfaceAt:lake.height,sampleAt:lake.sample,dayObscuration});
   scene.add(habitat.group,strikes.mesh,flakes.mesh);
   // One GPU-local copy just before the transparent precipitation draw.
   // Never read back to JS or sample our own output. The split waterline
@@ -723,7 +725,10 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     close:state=>size.y*camera.projectionMatrix.elements[5]*.9/(3.56-.55*state.swim-.28*state.dive)>160});
   canvas.addEventListener('webglcontextlost',forgetGpu);
   canvas.addEventListener('webglcontextrestored',invalidate);
-  if(trackSet.owners++===0)canvas.addEventListener('webglcontextrestored',tracks.restore);
+  if(trackSet.owners++===0){
+    canvas.addEventListener('webglcontextrestored',tracks.restore);
+    canvas.addEventListener('webglcontextrestored',flow.restore);
+  }
   function resize(w,h){
     if(!Number.isInteger(w)||!Number.isInteger(h)||Math.min(w,h)<1)throw new RangeError('Invalid viewport');
     invalidate();
@@ -1023,8 +1028,9 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     showerStrength.value=manual||fall?Math.max(...showers.value):0;
     dayObscuration.value=showerStrength.value>0?beamObscuration(showers.value,showerBase.value-y,sun):0;
     lightPlants(dayObscuration.value);
-    const rate=fall?fall.rain+fall.snow:0;
+    const rate=fall?fall.rain+fall.snow+fall.hail:0;
     const surfaceState=!aim&&clearance<cloudCeiling?receiver.update(weatherTime,sun.y):null;
+    flow.update(weatherTime,sun.y,aim?Infinity:clearance,fallTime);
     const film=uniforms.rainFilm.value,glaze=uniforms.frostFilm.value,pack=uniforms.freshSnow.value;
     if(surfaceState){
       const {soil,rock,slope}=surfaceState;
@@ -1057,7 +1063,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     const state=simulate({x,z,heading,elapsed,time,distance,moving,run,pace,dive,wetsuit,landed:clearance<7,
       footContact:footContact||moving||distance>0});
     if(clearance<7&&fall&&floor<1){
-      rainImpacts(wake,groundAt,x,z,elapsed,lastFall,fallTime,fall.rain,fall.snow);
+      rainImpacts(wake,groundAt,x,z,elapsed,lastFall,fallTime,fall.rain,fall.snow,fall.hail);
       lastFall=fallTime;
     }else lastFall=undefined;
     tracks.update(x,z);
@@ -1151,7 +1157,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     }else result=renderEye(under?Math.min(y,-.001):Math.max(y,.001),null);
     trace.height=result.clearance;
     if(trace.firstDraw)preparation.firstDraw();
-    return {...result,under,eyeY:y,split,snowy,receiver:surfaceState,rain:fall?.rain??0,snow:fall?.snow??0,cover:tracks.cover,foot:tracks.last,footprints:tracks.count,hydro:state.hydro,emerge:state.emerge,
+    return {...result,under,eyeY:y,split,snowy,receiver:surfaceState,rain:fall?.rain??0,snow:fall?.snow??0,hail:fall?.hail??0,fall,cover:tracks.cover,foot:tracks.last,footprints:tracks.count,hydro:state.hydro,emerge:state.emerge,
       swash,drag:state.drag,draining:runoff.active||(!wet&&!swash&&wake.active)||avatar.acting||avatar.settling||!!hiker?.body.active,
       triangles:renderer.info.render.triangles,calls:renderer.info.render.calls};
 
@@ -1239,7 +1245,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
       habitat.update(clearance,camera,faunaTime);
       if(inspection!==inspectFall){
         inspection=inspectFall;
-        flakes.inspect(inspection,inspection==='rain'?[1,3,5]:[3,6,9]);
+        flakes.inspect(inspection,inspection==='rain'?[1,3,5]:inspection==='hail'?[6,10,16]:[3,6,9]);
       }
       const clock=manual?snowTime:fallTime;
       flakes.update(clock,precipitation,focal,manual?null:fall);
@@ -1478,13 +1484,15 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   shared.refs++;
   // Feet follow compression. The walker tests the underlying grade
   // so an 8 cm heel hollow is never mistaken for a cliff.
-  return {canvas,context,gpuState,waiting,draw,simulate,resize,groundAt,walkHeight:tread.height,tracks,inspectWater,obstacles,contact,pick,origin,solar:solar.slice(),camera,hdr,travel,spawn,dispose(){
+  return {canvas,context,gpuState,waiting,draw,simulate,resize,groundAt,walkHeight:tread.height,basin:flow.basin,tracks,inspectWater,obstacles,contact,pick,origin,solar:solar.slice(),camera,hdr,travel,spawn,dispose(){
     if(disposed)return;
     disposed=true;
     preparation?.stop();
     canvas.removeEventListener('webglcontextrestored',invalidate);
     if(--trackSet.owners===0){
       canvas.removeEventListener('webglcontextrestored',tracks.restore);
+      canvas.removeEventListener('webglcontextrestored',flow.restore);
+      flow.dispose();
       tracks.dispose();
     }
     canvas.removeEventListener('webglcontextlost',forgetGpu);

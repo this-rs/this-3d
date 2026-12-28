@@ -48,6 +48,7 @@ export function chartHeight(u,v,sign=1){
 
 export function createPlacement(origin){
   const [ex,ey,ez,nx,ny,nz,sx,sy,sz]=origin?.basis??home;
+  const generation=origin?.generation??0;
   function project(u,v,sign=1){
     // A chip may have crossed the seam from its parent boulder. Use
     // the receiving disc's tangent just like a tree rooted there.
@@ -64,7 +65,7 @@ export function createPlacement(origin){
     const a=1-X*u/(2*R),b=-sign*X,c=-Z*u/(2*R);
     const q=(a*nx+b*ny+c*nz)/(2*R);
     const turn=Math.atan2(a*sx+b*sy+c*sz-q*z,a*ex+b*ey+c*ez-q*x);
-    return {x,z,turn,u,v,sign,X,Y,Z,k};
+    return {x,z,turn,u,v,sign,X,Y,Z,k,generation};
   }
 
   // Bounds include the full nonlinear magnification over the search disc.

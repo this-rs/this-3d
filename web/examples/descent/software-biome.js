@@ -1,7 +1,7 @@
 // Near-field materials and plants for the CPU depth renderer. Placement
 // uses the two planetary charts of the WebGL scene, even after re-landing.
 import {noise,radius as R,trailDistance} from './site.js';
-import {niche,regionalClimate,stemTraits} from './ecology.js';
+import {niche,regionalClimate,stemTraits,trunkRadius} from './ecology.js';
 import {highlight} from './software-light.js';
 import {worldFrame} from './world.js';
 import {createPlacement,randomStream,climate,grade} from './placement.js';
@@ -41,7 +41,7 @@ function rootSites(frame){
       const habitat=niche(p,site,terrain);
       if(rand()*trees>=habitat.cover)return;
       const {h,family}=stemTraits(p,y,wet,trees,habitat,rand());
-      plant(p,y,h,seed,'pine',family);
+      plant(p,y,h,seed,'pine',family,habitat.spread);
     },true);
     if(nearby){
       // Keep the original clearing on its own planting grid, even when
@@ -91,7 +91,7 @@ export function obstacles(frame,x=0,z=0){
     state.stand(x,z,12,12,(p,y,h,seed,type)=>{
       if(type==='rock'&&h<.26)return;
       if((p.x-x)**2+(p.z-z)**2>144)return;
-      discs.push({x:p.x,z:p.z,radius:type==='pine' ? .019*h : .79*h});
+      discs.push({x:p.x,z:p.z,radius:type==='pine' ? trunkRadius(h) : .79*h});
     });
     state.discs=discs;
   }
@@ -228,19 +228,19 @@ export function createSoftwareBiome(frame){
       fx=32*Math.round(x/32);fz=32*Math.round(z/32);
       shadeMap.fill(0);
       forest=[];
-      function plant(point,y,h,seed,type,family=0){
+      function plant(point,y,h,seed,type,family=0,spread=1){
         const {x,z}=point;
-        forest.push({x,y,z,h,seed,type,family});
+        forest.push({x,y,z,h,seed,type,family,spread});
         if(type==='rock'){
           shadow(x,z,h*1.48,139);
           const length=h/Math.max(.32,sy);
           shadow(x-.55*sx*length,z-.55*sz*length,h*.96,98);
         }
         else if(Math.abs(x-fx)<86&&Math.abs(z-fz)<86){
-          shadow(x,z,h*.18,127);
+          shadow(x,z,h*.18*spread,127);
           for(let a=.14;a<.98;a+=.1){
             const s=a*h/Math.max(.32,sy);
-            shadow(x-sx*s,z-sz*s,.24*h*(1-a)+.26,106-47*a);
+            shadow(x-sx*s,z-sz*s,.24*h*spread*(1-a)+.26,106-47*a);
           }
         }
       }
@@ -380,7 +380,7 @@ export function createSoftwareBiome(frame){
       }
       const broad=p.family===1;
       const bare=(broad?.38:p.family===2?.29:.15)+.19*rnd(),tiers=Math.min(24,Math.max(5,Math.round(size*.29)));
-      const turn=tau*rnd(),spread=.16+.093*rnd();
+      const turn=tau*rnd(),spread=(.16+.093*rnd())*p.spread;
       for(let j=0;j<tiers;j++){
         const f=bare+(1-bare)*(j+.3*rnd())/tiers;
         const crown=(f-bare)/(1-bare);

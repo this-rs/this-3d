@@ -684,39 +684,58 @@ Forage limits group size. A hunting ledge on open relief can instead
 support a solitary hawk. These are habitat proxies. The model omits prey
 dynamics, breeding cycles and migration.
 
+### Environmental limits on growth
+
+Pass a nonnegative 32-bit cohort number as `?generation=1#sol=-21,57`
+or as the third argument of `worldFrame`. The same landing, terrain,
+substrate and root candidates experience different spatially correlated
+temperature and rainfall extremes. Local water supply, shelter, soil
+stress and summer heat affect growth. The variation in an individual's
+seed remains bounded within its existing species. Tree crowns and trunks
+scale with root contact, and birds use food supply and the local growing
+season. These are ecological sensitivities, with no inheritance simulation
+or species migration. `planetGrowthAt` from `@this-rs/3d/explorer`
+returns the dimensionless growth factors and extremes without rendering.
+
 ## Weather and precipitation
 
-Use `?heure=12&jour=80&meteo=96360#sentier` for rain by the lake or
+Use `?heure=12&jour=80&meteo=96320#sentier` for rain by the lake or
 `?heure=12.8&jour=355&meteo=1500#sol=-49,-20.5` for natural snowfall.
 `meteo` sets the initial weather time in seconds from 0 to 604800.
-Both views use the same atmospheric field as the flight. The player
+For a storm with hail use `?heure=12&jour=80&meteo=96480#sentier`.
+All three use the same atmospheric field as the flight. The player
 shows local precipitation in mm/h of liquid equivalent.
 
 `createCloudColumns` integrates the same density textures as the shader.
-`precipitationAt` traces a falling parcel back upwind at an earlier time.
+`precipitationAt` traces separate fast (hail) and slow (snow and rain)
+paths upwind at their respective emission times. Each column partitions
+its available water before travel. Dense ice requires a deep mixed-phase
+cloud, a strong diagnosed updraft and supercooled water. A fraction melts
+on its way down. Snow aggregates grow by collection and riming during
+their residence in cold air. There is no pairwise collision simulation.
 Cloud storage, fall speeds, wind shear, partial evaporation and melting
 are approximations. A shower may reach the ground after its parent cloud
 has moved on. Nine columns approximate extinction across the first
 3.2 km of a sightline, including reflected sky and distant tree crowns.
 Beyond that range the last sample decays over 1.6 km. Rising rays stop at
 cloud base. The water balance increases evaporation on the warm leg of a
-shower over dry terrain. The extinction coefficients for rain and snow
+shower over dry terrain. The extinction coefficients for rain, hail and snow
 add in optical depth. The solar beam crosses the same nine columns.
 The particle pass draws 12 overlapping distributions of 3,400 seeds in
 one depth-tested draw. A far sample represents multiple drops or flakes.
 Run `node check-fall-volume.mjs` to sweep an opaque wall through those
-distributions. GPU links `#mesure-pluie` and `#mesure-neige` freeze
+distributions. GPU links `#mesure-pluie`, `#mesure-grele` and `#mesure-neige` freeze
 the source for 10 seconds while keeping the fall in motion.
 
 Click the local rate to magnify three specimens. A second click restores
-the full population. Add `&loupe=gouttes` or `&loupe=cristaux` before
+the full population. Add `&loupe=gouttes`, `&loupe=grele` or `&loupe=cristaux` before
 the corresponding fragment to start there. The loupe uses the same
 shader and physical diameters, with translation and shutter blur removed.
-Try `?heure=12&jour=80&meteo=96360#averse` for rain on the lake.
+Try `?heure=12&jour=80&meteo=96320#averse` for rain on the lake.
 
 The reusable `@this-rs/3d/hydrometeors` module takes SI diameters, °C,
 seconds and mm/h of liquid equivalent. It estimates fall speed from an
-Atlas-type fit for rain and a drag balance for porous snow. The cloud
+Atlas-type fit for rain and a drag balance for porous snow and compact hail. The cloud
 column supplies a prescribed source, with an assumed condensate density
 of 1.4 g/m³ and a 300 s conversion time above the onset threshold.
 Emitted water equals precipitation reaching the receiver plus evaporation
@@ -725,8 +744,9 @@ or recycle a global atmospheric reservoir.
 
 The liquid and aggregate forms of each airborne sample share a mass.
 Resolved drops oscillate at constant volume. Their entry and exit normals
-determine refraction, Fresnel reflection and optical path length. Ice
-uses two branching hexagonal plates to approximate an aggregate.
+determine refraction, Fresnel reflection and optical path length. An aggregate
+combines up to twelve branching plates with different orientations.
+Hail has a cloudy core and an irregular refractive shell.
 A single framebuffer copy supplies the visible background for both the
 airborne and impact passes. Off-screen rays and the split waterline
 use an approximate environment. Distant particles use a shutter footprint.
@@ -736,19 +756,36 @@ waves. The ground-normal speed sets a kinetic energy budget. Surface
 tension, snow and wetness limit ejection. The short-lived water sheet and
 free beads are analytic approximations. The lake solver receives grouped
 normal impulses at 128 Hz, with the same impact clock and world grid.
-Its mean level remains prescribed. Only young liquid impacts on water
-submit high-resolution crown geometry.
+Its mean level remains prescribed. Strong impacts from rain and hail
+can raise crowns in water. Rigid pellets can bounce on exposed ground,
+with a reduced restitution on wet ground and none on snow.
 
 At the landing site `advanceSurface` tracks liquid, ice and snow separately
 on soil, stone and a draining slope. For each interval, initial storage
-plus incoming rain and snow equals final storage plus infiltration,
+plus incoming rain, hail and snow equals final storage plus infiltration,
 evaporation and runoff. Net radiation, sensible heat and latent heat
 govern freezing and melting. The material shader interpolates local
 stocks by slope and substrate. A new landing or a long seek reconstructs
 four minutes of local weather. Only new retained snow can bury footprints.
-There is no lateral transport between these representative reservoirs.
-Run `node check-precipitation.mjs` from this directory to verify both
-phases, the loupe and the weather freeze control in Chromium.
+
+Near the landing, a 64 m square, 1 m resolution basin follows the actual
+terrain. Its water film and ice replace the representative stocks, fading
+to those stocks across the boundary. Surface depth and two components of
+velocity drive shading and the ground contact response. One texture holds
+two consecutive ticks. Snow cover still uses the walking and deposit models.
+Grid heights stay fixed, so deep pools cannot submerge geometry.
+
+`createCatchment` in `@this-rs/3d/catchment` routes water down hydraulic
+head gradients on a four-neighbour grid. Fluxes are simultaneous and
+limited by available mass, gravity and drag. Water equivalent is stored
+in metres, budgets in cubic metres. The ledger separates infiltration,
+evaporation, edge export, lake inflow and retained phases. For a finite
+receiving area `lakeArea`, stage rises by cumulative inflow divided by
+area. This represents one-way discharge to a fixed footprint. The
+open lake uses a fixed stage, while the this-game bench uses a finite
+receiving basin. Neither case solves a moving shoreline or backflow.
+Run `node check-precipitation.mjs` here to verify all three precipitation
+types, the loupe and the weather freeze control in Chromium.
 
 ## Ground contacts and snowfall
 

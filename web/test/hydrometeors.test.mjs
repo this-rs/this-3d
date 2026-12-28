@@ -1,6 +1,6 @@
 import {test} from 'node:test';
-import {ok,equal,deepEqual} from 'node:assert/strict';
-import {advanceSurface,hydrometeor,representative} from '../src/hydrometeors.js';
+import {ok,equal,deepEqual,throws} from 'node:assert/strict';
+import {advanceSurface,surfaceBudget,iceGrowth,hydrometeor,representative} from '../src/hydrometeors.js';
 import {fallout,precipitationAt,rainImpacts} from '../examples/descent/precipitation.js';
 import {worldFrame} from '../examples/descent/world.js';
 
@@ -86,4 +86,48 @@ test('a signed radiation budget determines how much ice can change phase at zero
   near(warm.melted,.1);
   const cold=advanceSurface({liquid:.4},{netRadiation:-33.4,temperature:0},100);
   near(cold.frozen,.01);
+});
+
+test('aggregation follows residence, loading, temperature and relative speed',()=>{
+  const front={rate:4,duration:400,temperature:-5};
+  const growth=overrides=>iceGrowth({...front,...overrides}).aggregation;
+  const a=growth({});
+  ok(a>0&&a<1);
+  equal(growth({duration:0}),0);
+  equal(growth({rate:0}),0);
+  ok(growth({temperature:-19})<a&&growth({rate:5})>a&&growth({wind:4})>a);
+  near(1-growth({duration:800}),(1-a)**2);
+  throws(()=>growth({wind:-1}),RangeError);
+});
+
+test('rimed snow needs deep sustained convection to become hail',()=>{
+  const tower={rate:12,duration:1500,temperature:-7,supercooled:1.2,updraft:25,
+    cloudDepth:4800,residence:720,cloudTemperature:-19};
+  const {rime,hailFraction}=iceGrowth(tower);
+  ok(rime>.8&&rime<=1&&hailFraction>.1&&hailFraction<1);
+  ok(iceGrowth({...tower,updraft:0}).rime>.8);
+  for(const change of [{rate:0},{updraft:12},{cloudDepth:2500},{supercooled:0},
+    {residence:15},{cloudTemperature:2},{cloudTemperature:-39}])
+    equal(iceGrowth({...tower,...change}).hailFraction,0);
+  const pellet=hydrometeor('hail',.01),flake=hydrometeor('snow',.01);
+  ok(pellet.mass>10*flake.mass&&pellet.speed>12&&pellet.speed<18);
+  equal(pellet.index,flake.index);
+});
+
+test('hail contributes its own vertical momentum and reaches the frozen reservoir',()=>{
+  let impulse=0;
+  rainImpacts({impact(x,z,t,strength,j){impulse+=j;}},()=>-1,0,0,1,0,.5,2,1,6);
+  near(impulse,(2*representative('rain',2).speed+representative('snow',1).speed+
+    6*representative('hail',6).speed)*.5*1.44/3600);
+  const state={snow:.25},forcing={hail:6,temperature:0};
+  const cold=advanceSurface(state,forcing,1800);
+  near(cold.ice,3);
+  near(cold.input,3);
+  near(cold.snow,.25);
+  equal(surfaceBudget(state,forcing,1800,state),state);
+  deepEqual(state,cold);
+  const warm=advanceSurface(cold,{hail:1,rain:3,temperature:14},3600);
+  ok(warm.melted>0);
+  near(stored(cold)+4,stored(warm)+warm.evaporated+warm.infiltrated+warm.runoff);
+  throws(()=>advanceSurface({},{hail:-2},10),RangeError);
 });
