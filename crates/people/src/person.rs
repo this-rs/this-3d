@@ -486,7 +486,13 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
             if finish.body {
                 let far: Vec<f32> = mesh.places.iter().map(|q| body::seam(*q)).collect();
                 let mut to: HashMap<u32, u32> = HashMap::new();
-                for t in mesh.indices.chunks_exact(3).filter(|t| t[0] != t[1]) {
+                for t in mesh
+                    .indices
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .filter(|t| t[0] != t[1])
+                {
                     for a in t {
                         for b in t {
                             if far[*a as usize] < body::EDGE

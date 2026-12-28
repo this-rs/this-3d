@@ -339,7 +339,7 @@ pub fn dye(
     side: usize,
 ) -> Maps {
     let flat = Flat::laid(
-        &mut own.chunks_exact(3).map(|t| {
+        &mut own.as_chunks::<3>().0.iter().map(|t| {
             let t = [t[0], t[1], t[2]];
             (t, t.map(|i| mesh.uv[i as usize]))
         }),
@@ -359,7 +359,7 @@ pub fn dye(
     // (A picture too coarse for them keeps their line, paler where they stop.)
     let pixel = {
         let (mut cloth, mut picture) = (0.0f32, 0.0f32);
-        for t in own.chunks_exact(3) {
+        for t in own.as_chunks::<3>().0 {
             let [a, b, c] = [t[0], t[1], t[2]].map(|i| i as usize);
             cloth += (mesh.places[b] - mesh.places[a])
                 .cross(mesh.places[c] - mesh.places[a])

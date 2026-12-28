@@ -65,7 +65,9 @@ fn lids_close_on_the_ball_and_never_go_through_it() {
         let v = posed(&p, face, &[("eyeBlink_L", 1.0), ("eyeBlink_R", 1.0)]);
         let tree = this_3d_people::rays::Tree::new(
             face.indices
-                .chunks_exact(3)
+                .as_chunks::<3>()
+                .0
+                .iter()
                 .map(|t| [t[0], t[1], t[2]].map(|i| v[i as usize]))
                 .collect(),
         );
@@ -101,7 +103,9 @@ fn a_mouth_is_shut_at_rest_and_opens_on_its_teeth() {
             p.skins[0]
                 .0
                 .indices
-                .chunks_exact(3)
+                .as_chunks::<3>()
+                .0
+                .iter()
                 .map(|t| [t[0], t[1], t[2]].map(|i| face[i as usize]))
                 .collect(),
         );
