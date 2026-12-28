@@ -147,13 +147,20 @@ let width,heightPx,cssHeight,progress=0,sign=1,drag,joystick,lastMove;
 const orbital=()=>progress<=orbitalLimit&&(!pending||pending.globe)&&!running&&(!zoom||zoom.target<=orbitalLimit||drag?.globe||pending?.globe);
 const look={yaw:0,pitch:0,x:0,z:0,observer:profile.value,thirdPerson:false,detail:false,wetsuit:false,
   elapsed:0,distance:0,moving:false,run:false,snowTime:0};
+const lens=skyParams.get('loupe');
+look.inspectFall=lens==='gouttes'?'rain':lens==='cristaux'?'snow':undefined;
+precipitationLabel.addEventListener('click',()=>{
+  look.inspectFall=look.inspectFall?undefined:precipitationLabel.dataset.phase;
+  shown=undefined;
+  schedule();
+});
 const flightAim={yaw:0,pitch:0},walkAim={yaw:0,pitch:0};
 // Keep short presses through GPU warm-up and site handoffs. Only a
 // simulation step on the destination terrain can consume them.
 const firstSteps=new Set(),keys=new Set(),pad={forward:0,right:0,run:false};
 const samples=[],intervals=[],result=$('#result');
 let lastStep,cadence,phase,driverName;
-const buildName='Nadir · Vol 29';
+const buildName='Nadir · Vol 30';
 let backendRetried=false;
 function finishWalk(){
   if(lastStep===undefined)return;
@@ -342,9 +349,16 @@ function draw(force=false,now=performance.now()){
   const rateWater=stats.rain+stats.snow;
   const showFall=!stats.under&&rateWater>=.1&&!snowMode;
   precipitationLabel.hidden=!showFall;
+  if(!showFall)look.inspectFall=undefined;
   if(showFall){
     const type=stats.rain>.1&&stats.snow>.1?'Neige mêlée':stats.rain>=stats.snow?'Pluie':'Neige';
-    const label=type+' · '+formats[1].format(rateWater)+' mm/h';
+    const phase=stats.rain>=stats.snow?'rain':'snow';
+    precipitationLabel.dataset.phase=phase;
+    const label=look.inspectFall==='rain'?'Gouttes · 1 / 3 / 5 mm':
+      look.inspectFall==='snow'?'Cristaux · 3 / 6 / 9 mm':type+' · '+formats[1].format(rateWater)+' mm/h';
+    precipitationLabel.ariaPressed=String(!!look.inspectFall);
+    precipitationLabel.title=look.inspectFall?'Fermer la loupe et reprendre la chute':
+      'Examiner trois tailles de '+(phase==='rain'?'gouttes':'cristaux')+' à la loupe';
     if(precipitationLabel.textContent!==label)precipitationLabel.textContent=label;
   }
   snowPanel.hidden=progress!==1||!stats.snowy||stats.wet;

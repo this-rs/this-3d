@@ -15,7 +15,9 @@ import {snowChart,flatSnow} from './biome.js';
 import {createHabitat} from './habitat.js';
 import {createCloudColumns} from './software-clouds.js';
 import {plantWeather} from './plant-light.js';
-import {precipitationChart,rainImpacts,precipitationExtinction,inspectionSnowRate,beamObscuration} from './precipitation.js';
+import {precipitationAt,precipitationChart,rainImpacts,precipitationExtinction,inspectionSnowRate,beamObscuration} from './precipitation.js';
+import {surfaceWater} from './surface-water.js';
+import {createWaterContact} from './water-contact.js';
 import {createSnowfall} from './snowfall.js';
 import {createTread} from './tread.js';
 import {grid,radius,route,flightClearance,fov,eyeHeight,selectTerrain} from './site.js';
@@ -486,6 +488,9 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   // history. Keep one owner per live view through async swaps/aborts.
   trackSet??={data:createTracks(origin,tread.height,{renderer}),owners:0};
   const tracks=trackSet.data;
+  // Share the recent water balance across relighting of the same site.
+  const receiver=trackSet.receiver??=surfaceWater(t=>
+    precipitationAt(shared.columns,origin.basis,0,0,landing,t));
   const groundAt=(x,z,normal)=>tread.height(x,z,normal)-tracks.depthAt(x,z);
   // Determine contact against the unloaded top of the material.
   // Comparing a planted boot to the bottom of its own new depression
@@ -559,7 +564,8 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   const attitude=new THREE.Quaternion(),rotation=new THREE.Matrix4(),localAxes=new THREE.Matrix3();
   const air=atmosphere();
   const uniforms={
-    showers,showerBase,showerStrength,rainFilm:{value:0},
+    showers,showerBase,showerStrength,rainFilm:{value:new THREE.Vector3()},
+    frostFilm:{value:new THREE.Vector3()},freshSnow:{value:new THREE.Vector2()},
     treadChart:{value:new THREE.Vector3()},
     ...depositChart(origin),...snowChart(origin),...tracks.uniforms,cloudPixelAngle:{value:0},...air.uniforms,
     cloudPass:{value:cloudPass.texture},cloudScale:{value:1},projectedClouds:{value:false},
@@ -574,8 +580,36 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     fineLevel:{value:0},blend:{value:1},size:{value:size},mirror:{value:mirror.texture},
   };
   const habitat=createHabitat({origin,groundAt:tread.height,uniforms});
-  const flakes=createSnowfall({sun,seed});
-  scene.add(habitat.group,flakes.mesh);
+  const flakes=createSnowfall({sun,seed,dayObscuration});
+  const strikes=createWaterContact({sun,seed,groundAt,surfaceAt:lake.height,sampleAt:lake.sample,dayObscuration});
+  scene.add(habitat.group,strikes.mesh,flakes.mesh);
+  // One GPU-local copy just before the transparent precipitation draw.
+  // Never read back to JS or sample our own output. The split waterline
+  // uses multisampled offscreen targets where copyTexSubImage2D is invalid.
+  let backdrop,inspection;
+  function copyReceiver(renderer){
+    if(renderer.getRenderTarget()){
+      flakes.setScene(null,size.x,size.y);
+      strikes.setScene(null,size.x,size.y);
+      return;
+    }
+    if(!backdrop||backdrop.image.width!==size.x||backdrop.image.height!==size.y){
+      backdrop?.dispose();
+      backdrop=new THREE.FramebufferTexture(size.x,size.y);
+      // Nadir requests an opaque drawing buffer. Its RGB attachment cannot
+      // be copied to an RGBA texture on WebGL 2.
+      backdrop.format=THREE.RGBFormat;
+      backdrop.internalFormat='RGB8';
+      backdrop.minFilter=backdrop.magFilter=THREE.LinearFilter;
+    }
+    renderer.copyFramebufferToTexture(backdrop);
+    flakes.setScene(backdrop,size.x,size.y);
+    strikes.setScene(backdrop,size.x,size.y);
+  }
+  strikes.mesh.onBeforeRender=copyReceiver;
+  flakes.mesh.onBeforeRender=renderer=>{
+    if(!strikes.mesh.visible)copyReceiver(renderer);
+  };
   const caustics=createCaustics(uniforms);
   Object.assign(uniforms,caustics.light,{focusStrength:{value:0}});
   await yieldFrame();
@@ -681,6 +715,8 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   observe(treeline.mesh.material,'lisière');
   observe(caustics.rays.material,'caustiques');
   observe(froth.mesh.material,'bulles');
+  observe(flakes.mesh.material,'précipitations');
+  observe(strikes.mesh.material,'impacts de pluie et de neige');
   observe(runoff.mesh.material,'ruissellement');
   splash.mesh.traverse(o=>observe(o.material,'éclaboussures'));
   const simulate=createSwimmer({groundAt,footLoads,avatar,wake,lake,shore,runoff,froth,splash,viewportHeight:()=>size.y,upload:()=>{surface.needsUpdate=true;},
@@ -920,7 +956,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     return pickLocation(origin,eye,ray.applyQuaternion(attitude));
   }
 
-  function draw(progress,{yaw=0,pitch=0,x=0,z=0,cull=true,clipWaterline=cull,elapsed=0,time=elapsed,weatherTime=0,observer='human',orbit,aim,inspectWaves=false,inspectRipples=false,
+  function draw(progress,{yaw=0,pitch=0,x=0,z=0,cull=true,clipWaterline=cull,elapsed=0,time=elapsed,weatherTime=0,observer='human',orbit,aim,inspectFall,inspectWaves=false,inspectRipples=false,
     thirdPerson=false,detail=false,handFocus=0,footContact=false,snowfall=0,snowTime=time,fallTime=weatherTime,faunaTime=time,distance=0,moving=false,run=false,heading=yaw,pace,dive=0,wetsuit=false}={}) {
     seconds.value=time;
     const anchor=aim?.altitude??(aim?Math.max(0,aim.frame.height(0,0)):landing);
@@ -988,15 +1024,27 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     dayObscuration.value=showerStrength.value>0?beamObscuration(showers.value,showerBase.value-y,sun):0;
     lightPlants(dayObscuration.value);
     const rate=fall?fall.rain+fall.snow:0;
-    uniforms.rainFilm.value=fall?Math.min(1,fall.rain/9):0;
+    const surfaceState=!aim&&clearance<cloudCeiling?receiver.update(weatherTime,sun.y):null;
+    const film=uniforms.rainFilm.value,glaze=uniforms.frostFilm.value,pack=uniforms.freshSnow.value;
+    if(surfaceState){
+      const {soil,rock,slope}=surfaceState;
+      film.set(soil.liquid,rock.liquid,slope.liquid);
+      glaze.set(soil.ice,rock.ice,slope.ice);
+      pack.set(soil.snow,landing);
+    }else{
+      film.setScalar(0);
+      glaze.setScalar(0);
+      pack.setScalar(0);
+    }
     const precipitation=manual?snowfall:rate;
     const secondsOfSnow=Math.max(0,snowTime-(snowClock??snowTime));
-    // Fresh dry snow has about one tenth the density of liquid water.
+    // Only the retained increment can fill an existing print. Historical
+    // cover belongs to the underlying surface at the time of first contact.
     // Seeking or returning to the site must never deposit a whole trip.
-    const interval=Math.max(0,weatherTime-(depositClock??weatherTime));
-    tracks.update(x,z,manual?secondsOfSnow*snowfall:
-      snowy&&fall&&interval<=120?interval*fall.snow/360000:0);
-    depositClock=snowy&&!manual?weatherTime:undefined;
+    const interval=Math.max(0,weatherTime-(depositClock?.time??weatherTime));
+    const deposit=depositClock&&interval>0&&interval<=120?Math.max(0,pack.x-depositClock.snow):0;
+    tracks.update(x,z,manual?secondsOfSnow*snowfall:snowy?deposit/100:0);
+    depositClock=snowy&&!manual?{time:weatherTime,snow:pack.x}:undefined;
     snowClock=snowTime;
     // Keep the walker's collision surface independent of screen size.
     // Only the visible receiver moves, in world-aligned 25 cm steps.
@@ -1009,7 +1057,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     const state=simulate({x,z,heading,elapsed,time,distance,moving,run,pace,dive,wetsuit,landed:clearance<7,
       footContact:footContact||moving||distance>0});
     if(clearance<7&&fall&&floor<1){
-      rainImpacts(wake,groundAt,x,z,elapsed,lastFall,fallTime,fall.rain);
+      rainImpacts(wake,groundAt,x,z,elapsed,lastFall,fallTime,fall.rain,fall.snow);
       lastFall=fallTime;
     }else lastFall=undefined;
     tracks.update(x,z);
@@ -1103,7 +1151,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     }else result=renderEye(under?Math.min(y,-.001):Math.max(y,.001),null);
     trace.height=result.clearance;
     if(trace.firstDraw)preparation.firstDraw();
-    return {...result,under,eyeY:y,split,snowy,rain:fall?.rain??0,snow:fall?.snow??0,cover:tracks.cover,foot:tracks.last,footprints:tracks.count,hydro:state.hydro,emerge:state.emerge,
+    return {...result,under,eyeY:y,split,snowy,receiver:surfaceState,rain:fall?.rain??0,snow:fall?.snow??0,cover:tracks.cover,foot:tracks.last,footprints:tracks.count,hydro:state.hydro,emerge:state.emerge,
       swash,drag:state.drag,draining:runoff.active||(!wet&&!swash&&wake.active)||avatar.acting||avatar.settling||!!hiker?.body.active,
       triangles:renderer.info.render.triangles,calls:renderer.info.render.calls};
 
@@ -1157,7 +1205,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
         surfaceSpeed:state.speed,depth:state.depth,diveBlend:state.dive,
         buoyancy:state.buoyancy,displacedVolume:state.displacedVolume,velocity:state.velocity,
         pitchBody:state.pitch,roll:state.roll,base,...lod,spacing:tile.z?grid.minStep:lod.spacing});
-      flakes.mesh.visible=habitat.group.visible=false;
+      strikes.mesh.visible=flakes.mesh.visible=habitat.group.visible=false;
       if(under) {
         trace.pass='immersion';
         visiblePose=reflectionPose=undefined;
@@ -1189,7 +1237,14 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
         return report();
       }
       habitat.update(clearance,camera,faunaTime);
-      flakes.update(manual?snowTime:fallTime,precipitation,focal,manual?null:fall);
+      if(inspection!==inspectFall){
+        inspection=inspectFall;
+        flakes.inspect(inspection,inspection==='rain'?[1,3,5]:[3,6,9]);
+      }
+      const clock=manual?snowTime:fallTime;
+      flakes.update(clock,precipitation,focal,manual?null:fall);
+      const impacts=strikes.update({x,z,time:clock,focal,clearance,snowy,
+        fall:manual?{rain:0,snow:inspectionSnowRate}:fall,wetness:Math.min(1,film.x/.6)});
       if(hiker)hiker.update(clearance,time,camera);
       // A displaced surface bends both the apparent silhouette and
       // the materials inside it. Use the same wave field as the lake.
@@ -1254,7 +1309,8 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
         // when looking up the reflection. The reflected surface never samples
         // its own render target. Cull rings too small to reach the water.
         const faunaVisible=habitat.group.visible;
-        habitat.group.visible=flakes.mesh.visible=false;
+        const falling=flakes.mesh.visible;
+        habitat.group.visible=strikes.mesh.visible=flakes.mesh.visible=false;
         grove.group.visible=forest.mesh.visible=false;
         splash.mesh.visible=runoff.mesh.visible=froth.mesh.visible=false;
         camera.position.y=-y;
@@ -1278,7 +1334,8 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
         froth.mesh.visible=foam;
         runoff.mesh.visible=drips;
         habitat.group.visible=faunaVisible;
-        flakes.mesh.visible=precipitation>0;
+        flakes.mesh.visible=falling;
+        strikes.mesh.visible=impacts;
         reflectionPose=key;
         reflectedTime=weatherTime;
         camera.position.y=y;
@@ -1386,6 +1443,9 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     avatar.dispose();
     habitat.dispose();
     flakes.dispose();
+    strikes.dispose();
+    backdrop?.dispose();
+    backdrop=undefined;
     submerged?.dispose();
     caustics.dispose();
     underside.material.dispose();

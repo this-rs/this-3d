@@ -77,9 +77,22 @@ vec4 terrainExposure(vec2 p){
 // The 26 m drainage map supplies moisture and fines, not a replacement
 // colour. Retain more in the filtered hollows of the actual mineral map.
 // Both components are in [0,1] and vanish on dry ground and plant cover.
-uniform float rainFilm;
-vec2 retainedRain(float drainage,float mineralShare,float hollow){
-  drainage+=rainFilm*(1.-drainage)*(.48+.42*hollow);
+// mm of water equivalent on soil, on stone and on a draining slope.
+// The landing column represents a local catchment, never a global film.
+uniform vec3 rainFilm,frostFilm;
+uniform vec2 freshSnow; // recent snow water equivalent and reference height
+float weatherPatch(){
+  return (1.-smoothstep(240.,960.,length(site.xz)))*
+      (1.-smoothstep(45.,210.,abs(h-freshSnow.y)))*smoothstep(0.,.04,h);
+}
+float retained(vec3 stock,float rock,float up){
+  return mix(stock.z,mix(stock.x,stock.y,rock),smoothstep(.65,.995,up))*weatherPatch();
+}
+float dusting(float pitch,float recess){
+  return (1.-exp(-freshSnow.x*(.52+.76*recess)))*smoothstep(.44,.94,pitch)*weatherPatch();
+}
+vec2 retainedRain(float drainage,float mineralShare,float hollow,float mm){
+  drainage+=(1.-exp(-2.8*mm))*(1.-drainage)*(.48+.52*hollow);
   return mineralShare*vec2(min(1.,drainage/.6)*(.62+.38*hollow),
                            smoothstep(.6,.95,drainage)*hollow);
 }
@@ -87,6 +100,27 @@ vec3 rainAlbedo(vec3 pigment,vec2 rain){
   // Apply absorption once, in linear light. Even at saturation with
   // fine deposits, at least 75% of each diffuse channel remains.
   return dayLinear(pigment)*(vec3(1.-.18*rain.x)-vec3(.02,.045,.07)*rain.y);
+}
+
+// A connected film refracts the view of the substrate and reflects the
+// sky. A capillary-darkened pore alone cannot mirror the sky. Distinguish
+// glaze from liquid by its index and the residual roughness of the ice.
+vec3 filmLight(vec3 ground,vec3 n,vec3 face,vec3 eye,float mm,float ice,float hollow,float shade){
+  float area=smoothstep(.04,.67,(mm+ice)*(.42+.96*hollow))*smoothstep(.55,.98,face.y);
+  if(area<=0.)return ground;
+  float frozen=ice/max(mm+ice,.001);
+  float index=mix(1.333,1.31,frozen);
+  vec3 skin=normalize(mix(n,face,area*(.80-.22*frozen)));
+  float nv=dot(eye,skin);
+  if(nv<=0.)return ground;
+  vec3 into=refract(-eye,skin,1./index);
+  float path=.001*(mm+ice)/max(.3,-dot(skin,into));
+  float f0=(index-1.)/(index+1.);
+  float f=dayFresnel(nv,f0*f0);
+  vec3 ray=reflect(-eye,skin);
+  vec3 sky=mix(daySky(ray),.42*dayFill(sun.y),dayObscuration)*max(0.,shade);
+  vec3 transmitted=ground*exp(-vec3(.35,.055,.012)*path);
+  return mix(ground,mix(transmitted,sky,f),area*smoothstep(0.,.12,nv));
 }
 
 // A random, continuous tangent chart at each corner of the planetary
@@ -437,7 +471,9 @@ vec3 stone(vec3 n,vec2 p,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   // Leave shoreline wetting to the bank and spray model. Only exposed
   // rock receives the rain film, and steep faces shed the fines.
   float exposedStone=mix(stoneShare,1.,.77*shingle)*(1.-bank)*(1.-damp);
-  vec2 rain=retainedRain(light.a,exposedStone,broken);
+  float mm=retained(rainFilm,1.,face.y);
+  float glaze=retained(frostFilm,1.,face.y);
+  vec2 rain=retainedRain(light.a,exposedStone,broken,mm);
   rain.y*=1.-cliff;
 
   // The rock normal map describes exposed stone, not snow depth. Let
@@ -466,6 +502,7 @@ vec3 stone(vec3 n,vec2 p,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   // mean coverage at distance and on oblique, minified slopes.
   float ledge=(1.-smoothstep(2.,21.,max(span,footprint)))*smoothstep(470.,830.,h);
   snow=mix(snow,smoothstep(.21,.79,snow),ledge);
+  snow=max(snow,dusting(pitch,broken));
   base*=.74+.26*smoothstep(0.,1.15,h);
   float roughness=.84-.12*rain.x-.18*rain.y,film=.1+.25*cliff+.17*rain.x+.29*rain.y;
   float fissure=broken*(1.+.5*highland-.64*outcrop)*(1.-snow)*(1.-.62*fines);
@@ -473,6 +510,7 @@ vec3 stone(vec3 n,vec2 p,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   vis.g*=1.-.42*fissure;
   vec3 ground=dayDielectric(rainAlbedo(base,rain),n,eye,roughness,
       groundVisibility(vis,shade,contact.y),film,mix(.035,.0204,rain.y));
+  ground=filmLight(ground,n,face,eye,mm*exposedStone,glaze*exposedStone,broken,vis.g*shade);
   // Continue the individually projected crowns into the regional biome.
   // B is projected coverage, A is sun-facing coverage, premultiplied
   // before mip generation. Both belong to the same chart as the roots.

@@ -1,0 +1,50 @@
+import {advanceSurface} from '../../src/hydrometeors.js';
+
+// Local end members for the same incoming column. The material shader
+// interpolates their stocks by substrate and grade. Never integrate the
+// airborne camera's flux into the receiving surface.
+const substrates=[
+  {permeability:.82,slope:.07}, // open soil
+  {permeability:.03,slope:.02}, // depressions on bare stone
+  {permeability:.09,slope:.71}, // exposed slope
+];
+const step=5;
+const dry=()=>substrates.map(()=>({liquid:0,ice:0,snow:0}));
+function integrate(stocks,fall,dt,sunY){
+  // Shortwave absorbed by fresh snow (albedo .82) or glaze (.55).
+  // Clouds attenuate the beam and suppress clear-sky longwave loss.
+  const cover=fall.cloudCover??0;
+  return stocks.map((stock,i)=>{
+    const absorptance=stock.snow>0||fall.snow>0?.18:.45;
+    const netRadiation=sunY===undefined?0:
+      860*Math.max(0,sunY)*(1-.84*cover)*absorptance-(52-46*cover);
+    return advanceSurface(stock,{...fall,...substrates[i],netRadiation},dt);
+  });
+}
+
+// Keep the state at a fixed atmospheric tick. Fractional steps are
+// predictions only, so 30 and 120 fps give identical films. A long seek
+// starts with a short local history, never an entire flight deposited at
+// the instantaneous rate. The warm start must not bury old footprints.
+export function surfaceWater(column){
+  let anchor,stocks,forcing,previous,result;
+  return {update(time,sunY){
+    if(previous===time)return result;
+    const target=Math.floor(time/step)*step;
+    const reset=previous===undefined||time<previous||time-previous>120;
+    if(reset){
+      stocks=dry();
+      for(let i=4;i>0;i--)stocks=integrate(stocks,column(target-(i-.5)*60),60,sunY);
+      anchor=target;
+      forcing=column(anchor);
+    }
+    while(anchor<target){
+      stocks=integrate(stocks,forcing,step,sunY);
+      anchor+=step;
+      forcing=column(anchor);
+    }
+    const [soil,rock,slope]=integrate(stocks,forcing,time-anchor,sunY);
+    previous=time;
+    return result={soil,rock,slope,temperature:forcing.temperature};
+  }};
+}

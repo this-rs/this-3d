@@ -321,7 +321,9 @@ vec3 verge(vec2 p,vec3 n,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   float hollow=clamp(1.-mix(material.a,bed.a,.28),0.,1.);
   float mineral=1.-sprouts;
   float wick=mineral*(1.-smoothstep(.015,.39,h+.106*grit+.18*noise.x))*(.64+.36*hollow);
-  vec2 rain=retainedRain(light.a,mineral,hollow);
+  float mm=retained(rainFilm,debris,face.y);
+  float glaze=retained(frostFilm,debris,face.y);
+  vec2 rain=retainedRain(light.a,mineral,hollow,mm);
   rain.x=max(wick,rain.x);
   float puddle=rain.y*smoothstep(.70,.96,face.y);
   float roughness=.91-.13*rain.x-.21*puddle;
@@ -331,7 +333,8 @@ vec3 verge(vec2 p,vec3 n,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   vec3 up=normalize(site+vec3(0.,R,0.)),geographic=planetBasis*up;
   vec3 ground=dayDielectric(rainAlbedo(soil,rain),n,eye,roughness,
       groundVisibility(vis,shade,contact.y),film,mix(.035,.0204,puddle));
-  float snow=polarSnow(geographic,h);
+  ground=filmLight(ground,n,face,eye,mm*mineral,glaze*mineral,hollow,vis.g*shade);
+  float snow=max(polarSnow(geographic,h),dusting(face.y,hollow));
   if(snow>0.){
     vec3 catchment=normalize(vSlope);
     float pitch=dot(catchment,up);
@@ -412,7 +415,7 @@ vec3 shore(vec3 n,vec2 p,vec3 eye) {
       polarSnow(geographic,h)>0.;
   #endif
   SnowField snowData=bareSnowField();
-  if(sampleSnow)snowData=snowField(p);
+  if(sampleSnow||freshSnow.x>.0)snowData=snowField(p);
   vec3 c=vec3(0.);
   #ifdef FOOT
     c=verge(p,n,eye,contact,shade,light,snowData);

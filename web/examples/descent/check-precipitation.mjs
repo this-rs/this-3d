@@ -36,6 +36,14 @@ try {
       assert.ok(box.x>=0&&box.x+box.width<=720&&box.y+box.height<=405);
       await present();
       assert.equal(await label.textContent(),value);
+      await label.click();
+      await present();
+      assert.equal(await label.getAttribute('aria-pressed'),'true');
+      assert.equal(await label.textContent(),type==='Pluie'?'Gouttes · 1 / 3 / 5 mm':'Cristaux · 3 / 6 / 9 mm');
+      await label.click();
+      await present();
+      assert.equal(await label.getAttribute('aria-pressed'),'false');
+      assert.equal(await label.textContent(),value);
       console.log(address,value);
     }
     await page.close();

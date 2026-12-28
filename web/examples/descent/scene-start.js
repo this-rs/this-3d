@@ -16,6 +16,7 @@ const scenes={
   '#epicea':{yaw:-.422,pitch:.554,x:-30.178,z:-31.604},
   '#ramure':{yaw:.04,pitch:.29,x:-30.178,z:-31.604},
   '#sentier':{},
+  '#averse':{z:-49,pitch:-.71,wetsuit:true},
   '#amont':{yaw:2.91,pitch:.18,z:3.5},
   '#cimes':{yaw:2.87,pitch:.56},
   '#lisiere':{yaw:1.9,pitch:.24},

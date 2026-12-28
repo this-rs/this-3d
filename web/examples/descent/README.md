@@ -708,10 +708,47 @@ Run `node check-fall-volume.mjs` to sweep an opaque wall through those
 distributions. GPU links `#mesure-pluie` and `#mesure-neige` freeze
 the source for 10 seconds while keeping the fall in motion.
 
-Rain wets exposed soil and drives local lake ripples. Snow adds to the
-active footprint patch. No global water budget or catch-up deposition
-is simulated while travelling. Run `node check-precipitation.mjs` from
-this directory to verify both links and the freeze control in Chromium.
+Click the local rate to magnify three specimens. A second click restores
+the full population. Add `&loupe=gouttes` or `&loupe=cristaux` before
+the corresponding fragment to start there. The loupe uses the same
+shader and physical diameters, with translation and shutter blur removed.
+Try `?heure=12&jour=80&meteo=96360#averse` for rain on the lake.
+
+The reusable `@this-rs/3d/hydrometeors` module takes SI diameters, °C,
+seconds and mm/h of liquid equivalent. It estimates fall speed from an
+Atlas-type fit for rain and a drag balance for porous snow. The cloud
+column supplies a prescribed source, with an assumed condensate density
+of 1.4 g/m³ and a 300 s conversion time above the onset threshold.
+Emitted water equals precipitation reaching the receiver plus evaporation
+and sublimation along the path. This local calculation does not deplete
+or recycle a global atmospheric reservoir.
+
+The liquid and aggregate forms of each airborne sample share a mass.
+Resolved drops oscillate at constant volume. Their entry and exit normals
+determine refraction, Fresnel reflection and optical path length. Ice
+uses two branching hexagonal plates to approximate an aggregate.
+A single framebuffer copy supplies the visible background for both the
+airborne and impact passes. Off-screen rays and the split waterline
+use an approximate environment. Distant particles use a shutter footprint.
+
+The near field samples the last 19 cm of the fall relative to terrain and
+waves. The ground-normal speed sets a kinetic energy budget. Surface
+tension, snow and wetness limit ejection. The short-lived water sheet and
+free beads are analytic approximations. The lake solver receives grouped
+normal impulses at 128 Hz, with the same impact clock and world grid.
+Its mean level remains prescribed. Only young liquid impacts on water
+submit high-resolution crown geometry.
+
+At the landing site `advanceSurface` tracks liquid, ice and snow separately
+on soil, stone and a draining slope. For each interval, initial storage
+plus incoming rain and snow equals final storage plus infiltration,
+evaporation and runoff. Net radiation, sensible heat and latent heat
+govern freezing and melting. The material shader interpolates local
+stocks by slope and substrate. A new landing or a long seek reconstructs
+four minutes of local weather. Only new retained snow can bury footprints.
+There is no lateral transport between these representative reservoirs.
+Run `node check-precipitation.mjs` from this directory to verify both
+phases, the loupe and the weather freeze control in Chromium.
 
 ## Ground contacts and snowfall
 

@@ -363,7 +363,11 @@ input::-moz-range-thumb{width:15px;height:15px;border:none;border-radius:50%;bac
   #snow-controls button{padding-inline:9px}
   #snow-depth{padding:0 5px}
 }
-#precipitation{position:absolute;top:calc(100% + 6px);left:0;padding:5px 11px;background:rgba(7,22,32,.84);
+#precipitation::before{content:'';width:14px;height:14px;display:inline-block;
+ background:radial-gradient(circle at 5.5px 5.5px,transparent 3.5px,currentColor 4px 5px,transparent 5.5px),
+ linear-gradient(45deg,transparent 40%,currentColor 42% 60%,transparent 62%) right bottom/6px 6px no-repeat}
+#precipitation:is(:hover,[aria-pressed=true]){background:var(--accent);color:#082521}
+#precipitation{display:flex;align-items:center;min-height:32px;position:absolute;top:calc(100% + 6px);left:0;padding:5px 11px;background:rgba(7,22,32,.84);
   color:var(--accent);border-radius:16px;white-space:nowrap;font-size:12px;font-variant-numeric:tabular-nums}
 .landed:has(#snow-controls:not([hidden])) #precipitation{left:auto;right:0}
 #weather-controls{padding:0;gap:0;border-radius:24px}
@@ -563,7 +567,7 @@ input::-moz-range-thumb{width:15px;height:15px;border:none;border-radius:50%;bac
    </select>
    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
   </label>
-  <output id="precipitation" hidden aria-live="off" title="Précipitations locales en équivalent d’eau"></output>
+  <button id="precipitation" type="button" aria-pressed="false" hidden title="Examiner les précipitations à la loupe"></button>
   <button id="through-cloud" title="Traverser les nuages au point visé">Traverser</button>
   <label class="perception">
    <span>Forêts</span>
