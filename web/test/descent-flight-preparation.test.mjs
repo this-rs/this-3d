@@ -33,7 +33,9 @@ function setup(){
     flush(){this.flushed++;},
   };
   const jobs=[
-    {label:'program',before:1000,run(){ran.push(this.label);return {isReady:()=>ready};}},
+    {label:'program',before:1000,run(){ran.push(this.label);return {
+      isReady:()=>ready,getUniforms(){ok(ready);gl.reflections=(gl.reflections??0)+1;},
+    };}},
     {label:'upload',before:20,run(){ran.push(this.label);}},
   ];
   const prep=flightPreparation(gl,jobs,{
@@ -82,10 +84,12 @@ test('a signalled GL fence alone cannot retire a parallel compilation',()=>{
   tick();
   tick();
   equal(gl.deleted,1);
+  equal(gl.reflections,undefined);
   equal(prep.waiting(100),true);
   deepEqual(ran,['program']);
   finishLink();
   tick();
+  equal(gl.reflections,1);
   deepEqual(ran,['program','upload']);
   prep.stop();
   equal(gl.deleted,2);
@@ -112,12 +116,46 @@ test('stop cancels the queued task and never deletes fences from a lost context'
   }
 });
 
-test('a failed preparation never locks the player at the altitude threshold',()=>{
-  const {prep,jobs,tick}=setup();
-  jobs[0].run=()=>{throw Error('link error');};
-  prep.waiting(0);
-  throws(tick,/link error/);
+test('a failed async link or introspection reaches the render loop and stops the queue',()=>{
+  for(const phase of ['link','reflection']){
+    const {prep,jobs,tick,gl,scheduled}=setup();
+    const fail=()=>{throw Error('link error');};
+    jobs[0].run=phase==='link'?fail:()=>({isReady:()=>true,getUniforms:fail});
+    prep.waiting(0);
+    tick();
+    gl.status=gl.ALREADY_SIGNALED;
+    tick();
+    throws(()=>prep.waiting(0),/link error/);
+    equal(scheduled(),false);
+    equal(jobs.length,0);
+  }
+});
+
+test('first use with real attachments gates both new links and the next frame',()=>{
+  const {prep,tick,gl,ran}=setup();
+  equal(prep.waiting(1500),false);
+  prep.firstDraw();
+  tick();
+  deepEqual(ran,[]);
+  equal(prep.waiting(1500),true);
+  gl.status=gl.ALREADY_SIGNALED;
+  equal(prep.waiting(1500),false);
+  equal(gl.deleted,1);
+  tick();
+  deepEqual(ran,['program']);
+  prep.stop();
+  equal(gl.deleted,2);
+});
+
+test('a lost context never polls or deletes an invalid first-use fence',()=>{
+  const {prep,tick,gl,ran}=setup();
+  prep.firstDraw();
+  gl.lost=true;
+  gl.clientWaitSync=()=>{throw Error('invalid fence');};
   equal(prep.waiting(0),false);
+  tick();
+  equal(gl.deleted,0);
+  deepEqual(ran,[]);
 });
 
 test('preparation and the actual trajectory use identical altitude for every landing',()=>{

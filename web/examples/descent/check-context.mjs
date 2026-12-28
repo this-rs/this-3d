@@ -92,7 +92,7 @@ try{
   });
   await page.waitForSelector('#status:not(.replay) .actions:not([hidden])');
   const report=await page.locator('#status pre').innerText();
-  assert.match(report,/Nadir · Vol 8/);
+  assert.match(report,/Nadir · Vol 9/);
   assert.match(report,/Dernière image demandée · [0-9.]+ %/);
   assert.match(report,/Dernière image confirmée par le GPU|Aucune image confirmée par le GPU/);
   assert.equal(await ready(3),position);
@@ -100,6 +100,14 @@ try{
   await page.waitForFunction(()=>document.querySelector('#seek').valueAsNumber>0);
   assert.deepEqual(errors,[]);
   console.log('Zoom resumed after a loss longer than four seconds.');
+  await page.evaluate(()=>window.probe.interrupt(120));
+  await page.waitForFunction(()=>window.probe.restored===4&&
+    document.querySelector('#render-state').textContent.includes('en pause'));
+  await page.waitForTimeout(500);
+  assert.equal(await page.evaluate(()=>window.probe.draws),0,'Repeated loss replayed without input');
+  await page.locator('#status .actions button').click();
+  await ready(4);
+  console.log('Repeated loss paused until an explicit restart on the restored canvas.');
   await page.goto('about:blank');
   assert.deepEqual(errors,[],'no stale WebGL objects at teardown');
 }finally{await browser.close();}

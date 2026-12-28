@@ -80,12 +80,16 @@ A refusal on the independent blank canvas means the browser cannot provide
 WebGL 2 to that page at that instant. It does not identify a faulty GPU or
 prove that a setting was changed. On Chrome, check the WebGL2 status, GPU
 process crash count and Problems Detected in `chrome://gpu` before restarting.
-Check graphics acceleration in `chrome://settings/system`. A web page cannot
-enable it or read those internal pages. A successful context followed by
+If Chrome reports its crash limit, close the 3D tabs, quit the entire
+browser (⌘Q on macOS) and relaunch with a single tab. A page reload
+does not restart the browser. An interrupted Metal compiler connection
+in CreateRenderPipelineState identifies a failed pipeline build, but
+does not identify the initiating shader or even the tab. A web page cannot
+re-enable the GPU or read those internal pages. A successful context followed by
 `webglcontextlost` is tracked separately, with the most recent GPU fence.
 
 The interactive player and the GPU tour use `orbitalStart: true`, including
-deep links to a flight. Call `view.waiting(progress)` on animation ticks
+deep links to a flight. Call `view.waiting(progress, progress, look)` on animation ticks
 before drawing. The player leaves the previous view visible when a seek
 overtakes preparation. The initial viewport is used directly. A cold
 `#vol` no longer draws a throwaway landing at 96 × 54. The synchronous
@@ -93,11 +97,20 @@ capture API still warms its landing unless explicitly asked to stage it.
 
 The queue issues at most one texture or program job per tick. The usual
 lead time is three octaves in altitude. Wheel and pinch gestures also
-provide a destination to `view.waiting(next, goal)`. The camera advances
+provide a destination to `view.waiting(next, goal, look)`. The optional
+pose lets the queue anticipate the avatar, the reflected avatar and
+water-only passes before a direct jump to a new position. The camera advances
 only to a prepared position. Time spent waiting for a GPU job does not
 accumulate as camera motion. A large gesture advances at most 0.008 of
 the route per frame plus the final half-slider-step tolerance. A nonblocking WebGL fence and, when
-available, the parallel link completion flag retire the current job.
+available, the parallel link completion flag precede Three's uniform
+and attribute queries. A program link alone cannot validate a native
+pipeline. On first use of a tracked material with a new attachment
+class, the next warm-up and frame wait for the real draw fence. Regular
+frames keep their normal queue depth. Only the predicted landing tile
+is prelinked. Water-specific programs are queued near the shore or
+before a direct jump into the lake. Rendering always follows the
+actual simulation and terrain bounds.
 Terrain above 155 km omits the material branch whose weight is zero.
 The upper sky samples the integrated cloud target. Near the ground the
 local sky and its reflection retain the full volume integration.
@@ -119,9 +132,13 @@ independent 1024 × 1024 layers, mipmaps and anisotropic filtering.
 
 Live GPU playback waits for the first confirmation before profiling
 and keeps at most two unfinished scene draws. The loss report includes
-the driver when available, the requested position, the active preparation
-and the last observed completion. A phase such as **Vol** describes
+the driver when available, the requested position, the active preparation,
+tracked first draws and the last observed completion. A phase such as **Vol** describes
 a submitted view. It cannot identify a faulting driver command.
+After a restore the old marker remains diagnostic only. The new
+context must confirm a frame before profiling or queuing a second
+frame. After two losses within two minutes during playback, resubmission
+requires a click even when WebGL itself has recovered.
 
 Open `compare-context.html` on its own to isolate browser startup.
 It makes a default request before any player code, then compares the
@@ -160,11 +177,13 @@ index uploads across the 2 km handoff in both directions. Open
 `#vol=0,0,0.5485` and zoom to 54.92% to repeat the descent manually.
 The shore test follows the third-person route at 1920 × 1012 from
 `#vol=0,0,0.8561` through 85.68% to landing. It checks the programs
-actually drawn, then verifies that swimming enables contact at 640 × 360.
+actually drawn, verifies that swimming enables contact at 640 × 360,
+and rejects any synchronous program link inside those six frames.
 Only the tests read pixels to force completion.
 The context test uses the browser's loss extension before Three starts,
 during loading, and after rotating the globe. It checks full-size draws,
-coordinates, the delayed restore and zoom on the original canvas.
+coordinates, the delayed restore, zoom on the original canvas and the
+manual restart after two playback losses.
 Without `--gpu` it exercises local WebGL on SwiftShader. The GPU-only
 player still rejects software devices.
 

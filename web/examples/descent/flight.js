@@ -137,6 +137,10 @@ function terrain(scene,uniforms,camera,data,tread,stencil,tiles) {
   });
   const ground=new THREE.Mesh(tread.geometry,overlays[0]);
   ground.renderOrder=-3;
+  function walkingMaterial(contact){
+    const {min,max}=tread.geometry.boundingBox;
+    return overlays[min.y>1350?2:min.y>.81&&max.y<600?1:contact?0:3];
+  }
   // Deep lake triangles are only a coverage and depth receiver. A
   // grazing pixel can cross dozens of tiny slivers, each re-running the
   // optics. Mark visible samples first, then trace one world ray per
@@ -264,9 +268,9 @@ function terrain(scene,uniforms,camera,data,tread,stencil,tiles) {
       try{renderer.compile(center,camera,scene);}
       finally{center.material=previous;}
     },
-    globe,regional,direct,approach,openLake,foot,ridge,shore:[walker,littoral,lake],
+    globe,regional,direct,approach,openLake,foot,ridge,walker,littoral,lake,
     reflection:[reflected,reflectedFoot,reflectedRidge],
-    walking:[...overlays,mask],resolve,windResolve,waterResolve,
+    walkingMaterial,overlays,mask,resolve,windResolve,waterResolve,
     // The lake is evaluated on the *submerged mesh*. A visible dry block
     // cannot sample the reflection, even with the maximum shoreline filter.
     seesWater({level}) {
@@ -293,8 +297,7 @@ function terrain(scene,uniforms,camera,data,tread,stencil,tiles) {
       ground.visible=!mirror&&!under&&uniforms.treadChart.value.z>0;
       if(ground.visible){
         tread.select(cull?frustum:null);
-        const {min,max}=tread.geometry.boundingBox;
-        ground.material=overlays[min.y>1350?2:min.y>.81&&max.y<600?1:contact?0:3];
+        ground.material=walkingMaterial(contact);
       }
       // When looking straight down the lake covers large triangles.
       // Trace them directly instead of doing an extra full-screen pass.
@@ -591,6 +594,30 @@ async function assemble(canvas,origin,shared,prepared,first=false){
   // culling mode or viewport change.
   let reflectionPose,visiblePose,snowClock,reflectedTime,preparation;
   const trace={};
+  // Distinguish a queued link from first use with the real attachments.
+  // Keep the names for diagnostics even if the driver fails asynchronously.
+  const seen=new Map();
+  function observe(material,label){
+    material.onBeforeRender=renderer=>{
+      if(!preparation)return;
+      const target=renderer.getRenderTarget();
+      const bit=target===null?1:target===mirror?2:target===cloudPass?4:8;
+      const previous=seen.get(material)??0;
+      if(previous&bit)return;
+      seen.set(material,previous|bit);
+      const name=label+(bit===2?' (miroir)':bit===8?' (immersion)':'');
+      trace.firstDraw=trace.firstDraw?trace.firstDraw+', '+name:name;
+    };
+  }
+  for(const [key,label] of Object.entries({globe:'globe',regional:'altitude',direct:'relief',
+    approach:'approche',openLake:'lac',foot:'sol',ridge:'crêtes',walker:'marche',
+    littoral:'rive active',lake:'lac actif',mask:'masque',windResolve:'reflets',waterResolve:'reflets actifs'}))
+    observe(planet[key],label);
+  planet.reflection.forEach((m,i)=>observe(m,['rive','sol','crêtes'][i]));
+  planet.overlays.forEach((m,i)=>observe(m,['pas dans l’eau','pas sur sol','pas sur roche','pas sur berge'][i]));
+  observe(clouds.material,'nuages');
+  observe(projectedSky,'ciel en altitude');
+  observe(localSky,'ciel local');
   function gpuState(){
     return {...trace,preparing:preparation?.active??trace.preparing,programs:renderer.info.programs.length,
       textures:renderer.info.memory.textures,geometries:renderer.info.memory.geometries};
@@ -598,6 +625,12 @@ async function assemble(canvas,origin,shared,prepared,first=false){
   const invalidate=()=>{reflectionPose=visiblePose=undefined;};
   const runoff=createRunoff({groundAt,surfaceAt:lake.height,sampleAt:lake.sample,onImpact:wake.impact});
   scene.add(runoff.mesh);
+  observe(avatar.mesh.material,'personnage');
+  observe(treeline.mesh.material,'lisière');
+  observe(caustics.rays.material,'caustiques');
+  observe(froth.mesh.material,'bulles');
+  observe(runoff.mesh.material,'ruissellement');
+  splash.mesh.traverse(o=>observe(o.material,'éclaboussures'));
   const simulate=createSwimmer({groundAt,footLoads,avatar,wake,lake,shore,runoff,froth,splash,viewportHeight:()=>size.y,upload:()=>{surface.needsUpdate=true;},
     close:state=>size.y*camera.projectionMatrix.elements[5]*.9/(3.56-.55*state.swim-.28*state.dive)>160});
   canvas.addEventListener('webglcontextlost',forgetGpu);
@@ -644,16 +677,17 @@ async function assemble(canvas,origin,shared,prepared,first=false){
     };
     function shader(label,object,material,target){
       jobs.push({label,before,run(){
+        const selected=typeof material==='function'?material():material;
         const programs=renderer.info.programs,count=programs.length;
         const previous=renderer.getRenderTarget();
         const current=object?.material;
         if(target)renderer.setRenderTarget(target);
         try{
-          if(object&&material)object.material=material;
+          if(object&&selected)object.material=selected;
           if(object)renderer.compile(object,camera,scene);
-          else planet.warm(renderer,material);
+          else planet.warm(renderer,selected);
         }finally{
-          if(object&&material)object.material=current;
+          if(object&&selected)object.material=current;
           if(target)renderer.setRenderTarget(previous);
         }
         if(programs.length>count)return programs.at(-1);
@@ -691,23 +725,69 @@ async function assemble(canvas,origin,shared,prepared,first=false){
     for(const child of grove.group.children)if(child.isMesh&&!child.children.length)shader('végétation',child);
     before=320;
     shader('lisière',treeline.mesh);
+    shader('lisière réfléchie',treeline.mesh,null,mirror);
     for(const item of habitat.group.children)shader('habitat',item);
-    before=contactHeight;
-    textures({berge:shore.uniforms.shoreWater.value});
-    for(const material of planet.shore)shader('rive',null,material);
-    before=7;
-    for(const material of planet.walking)shader('sentier',null,material);
-    if(shared.stencil){
-      shader('surface du lac',planet.resolve,planet.windResolve);
-      shader('surface en mouvement',planet.resolve,planet.waterResolve);
+    // Predict only the landing material. The live solver and the tile
+    // bounds still select the actual materials on every frame.
+    const initial=trace.progress===undefined?spawn:{x:uniforms.actor.value.x,z:uniforms.actor.value.y};
+    const floor=groundAt(initial.x,initial.z);
+    let preparedWater=false,preparedActor=false;
+    function prepareWater(deadline){
+      if(preparedWater)return;
+      preparedWater=true;
+      before=deadline;
+      textures({berge:shore.uniforms.shoreWater.value});
+      shader('rive active',null,planet.littoral);
+      shader('lac actif',null,planet.lake);
+      if(shared.stencil)shader('surface en mouvement',planet.resolve,planet.waterResolve);
+      shader('caustiques',caustics.rays,null,caustics.target);
+      // Three traverses children in compile(). Link the sheet before
+      // its parent so a single task never links both particle programs.
+      for(const child of splash.mesh.children)shader('nappe',child);
+      shader('éclaboussures',splash.mesh);
+      shader('bulles',froth.mesh);
+      shader('ruissellement',runoff.mesh);
+      if(floor>1.55)shader('pas dans l’eau',null,planet.overlays[0]);
     }
-    return flightPreparation(context,jobs);
+    if(floor<2.4||trace.effects)prepareWater(contactHeight);
+    before=contactHeight;
+    shader('marche',null,planet.walker);
+    before=7;
+    if(floor>-.7)shader('sentier',null,()=>{
+      tread.move(initial.x,initial.z,grove.shadow.image);
+      return planet.walkingMaterial(floor<1.55||!!trace.effects);
+    });
+    if(shared.stencil){
+      shader('masque du lac',null,planet.mask);
+      shader('surface du lac',planet.resolve,planet.windResolve);
+    }
+    const queue=flightPreparation(context,jobs);
+    // When walking down to the lake, start above the solver's 1.55 m
+    // shore band. A hike that stays dry never links contact-only optics.
+    queue.approach=(clearance,look)=>{
+      if(clearance>contactHeight*8)return;
+      if(!preparedActor&&look?.thirdPerson){
+        preparedActor=true;
+        before=7;
+        shader('personnage',avatar.mesh);
+        shader('personnage réfléchi',avatar.mesh,null,mirror);
+      }
+      if(!preparedWater&&look&&clearance<=contactHeight){
+        const height=groundAt(look.x??initial.x,look.z??initial.z);
+        // A direct jump to the lake must wait for these links. While
+        // walking towards it use spare ticks without delaying motion.
+        if(height<2.4)prepareWater(height<1.55?7:eyeHeight*.9);
+      }
+    };
+    return queue;
   }
 
-  function waiting(progress,goal=progress){
+  function waiting(progress,goal=progress,look){
     if(first&&!shared.orbitalStart)return false;
     preparation??=prepareFlight();
-    return preparation.waiting(flightClearance(progress),goal>progress?flightClearance(goal):undefined);
+    const clearance=flightClearance(progress);
+    preparation.approach(clearance,look);
+    return preparation.waiting(clearance,goal>progress?flightClearance(goal):undefined);
   }
 
   function renderClouds(box){
@@ -750,6 +830,7 @@ async function assemble(canvas,origin,shared,prepared,first=false){
     seconds.value=time;
     const pose=route(progress,landing), {clearance}=pose;
     trace.preparing=undefined;
+    trace.firstDraw=undefined;
     trace.progress=progress;
     trace.clearance=clearance;
     trace.effects=false;
@@ -894,6 +975,7 @@ async function assemble(canvas,origin,shared,prepared,first=false){
       line.composite(renderer,{...sample,y:lens,tilt,yaw:yaw+pose.yaw,fov:angle,elapsed:time});
     }else result=renderEye(under?Math.min(y,-.001):Math.max(y,.001),null);
     trace.height=result.clearance;
+    if(trace.firstDraw)preparation.firstDraw();
     return {...result,under,eyeY:y,split,snowy,cover:tracks.cover,foot:tracks.last,footprints:tracks.count,hydro:state.hydro,emerge:state.emerge,
       swash,drag:state.drag,draining:runoff.active||(!wet&&!swash&&wake.active)||avatar.acting||avatar.settling||!!hiker?.body.active,
       triangles:renderer.info.render.triangles,calls:renderer.info.render.calls};
@@ -1149,6 +1231,7 @@ async function assemble(canvas,origin,shared,prepared,first=false){
   // Keep the CPU arrays, the forest linkage and the track history.
   function forgetGpu(){
     if(!context.isContextLost())return;
+    seen.clear();
     trace.preparing=preparation?.active;
     preparation?.stop();
     preparation=undefined;

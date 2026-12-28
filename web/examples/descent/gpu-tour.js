@@ -17,7 +17,7 @@ export function gpuTour(view){
       return 0;
     }
     const {progress,look}=crossing(t-orbitSeconds);
-    if(view.waiting(progress))return;
+    if(view.waiting(progress,progress,look))return;
     const {swimming}=view.draw(progress,{...look,weatherTime:t,footContact:progress===1});
     return progress<1?1:swimming?3:2;
   };

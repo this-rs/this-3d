@@ -87,5 +87,5 @@ export function createCaustics(uniforms) {
     renderer.render(rays,camera);
     renderer.setRenderTarget(null);
   }
-  return {light,update,dispose(){pass.dispose();geometry.dispose();target.dispose();}};
+  return {light,update,rays,target,dispose(){pass.dispose();geometry.dispose();target.dispose();}};
 }

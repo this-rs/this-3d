@@ -2,7 +2,7 @@
 // presented step bounds the magnification change to about 15.5%. At higher
 // refresh rates preserve the same travel time. Small gestures still use
 // the original 48 ms exponential response.
-export function stepZoom(view,zoom,progress,now,goal,tolerance){
+export function stepZoom(view,zoom,progress,now,goal,tolerance,look){
   const dt=Math.max(0,Math.min(1000/60,now-zoom.time));
   zoom.time=now;
   const delta=goal-progress;
@@ -10,5 +10,5 @@ export function stepZoom(view,zoom,progress,now,goal,tolerance){
   const next=Math.abs(delta)-step<tolerance?goal:progress+Math.sign(delta)*step;
   // Request the destination early but commit a step only if its own
   // resources are ready. A shader link must not eat the remaining zoom.
-  return view.waiting(next,goal)?undefined:next;
+  return view.waiting(next,goal,look)?undefined:next;
 }

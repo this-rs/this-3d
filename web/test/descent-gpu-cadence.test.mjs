@@ -200,6 +200,50 @@ test('phase changes retain fences, but neither an old phase nor a resize pollute
   meter.dispose();
 });
 
+test('only a new GPU completion permits overlapping draws after each restoration',()=>{
+  const gl=context(),meter=createGpuCadence(gl,{maxPending:2});
+  equal(meter.ready,false);
+  for(let i=0;i<3;i++){
+    const marker={context:i};
+    equal(meter.submit(i*100,'flight',marker),true);
+    equal(meter.poll(i*100+10),0);
+    equal(meter.pending,1);
+    equal(meter.ready,false);
+    gl.ready=gl.issued;
+    equal(meter.poll(i*100+20),1);
+    equal(meter.ready,true);
+    meter.reset();
+    equal(meter.ready,true);
+    meter.submit(i*100+30,'ground',{context:i,abandoned:true});
+    gl.lost=true;
+    gl.live.clear();
+    if(i===1){
+      equal(meter.poll(i*100+40),0); // Loss detected before the event.
+      equal(meter.ready,false);
+    }
+    gl.canvas.dispatchEvent(new Event('webglcontextlost'));
+    gl.lost=false;
+    gl.canvas.dispatchEvent(new Event('webglcontextrestored'));
+    equal(meter.confirmed(),marker); // Last good image survives for the diagnostic.
+    equal(meter.pending,0);
+    equal(meter.ready,false);
+    deepEqual(meter.snapshot(),empty);
+  }
+  meter.dispose();
+});
+
+test('an invalid fence revokes readiness even when draws carry no diagnostic marker',()=>{
+  const gl=context(),meter=createGpuCadence(gl,{maxPending:2});
+  meter.submit(0,'sky');
+  gl.ready=1;
+  equal(meter.poll(10),1);
+  equal(meter.ready,true);
+  gl.fenceSync=()=>null;
+  equal(meter.submit(20,'sky'),false);
+  equal(meter.ready,false);
+  meter.dispose();
+});
+
 test('failed waits, context loss and shutdown unblock the player without confirming abandoned work',()=>{
   const gl=context(),meter=createGpuCadence(gl,{maxPending:2});
   meter.submit(0,'flight',1);
@@ -213,6 +257,7 @@ test('failed waits, context loss and shutdown unblock the player without confirm
   equal(gl.live.size,0);
   equal(meter.busy(),false);
   equal(meter.confirmed(),1);
+  equal(meter.ready,false);
   gl.clientWaitSync=wait;
   meter.submit(32,'flight',4);
   meter.submit(40,'flight',5);

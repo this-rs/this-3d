@@ -39,22 +39,28 @@ await inBrowser(async(page,gpu)=>{
       const layer=gl.getUniformLocation(program,'traceSwimmer');
       return {kind,samplers,id:programs.get(program),refracts:!!(layer&&gl.getUniform(program,layer))};
     }
+    let links=0;
+    const link=gl.linkProgram;
+    gl.linkProgram=function(...args){links++;return link.apply(this,args);};
     const pixel=new Uint8Array(4),rows=[];
     for(const t of [.8561,.8568,.93,1,'swim','wade']){
       const swim=t==='swim',wade=t==='wade';
       if(swim||wade)view.resize(640,360);
       const progress=swim||wade?1:t;
-      const until=performance.now()+90000;
-      while(view.waiting(progress)){
-        if(gl.isContextLost()||performance.now()>until)throw Error('Preparation failed at '+t);
-        await new Promise(requestAnimationFrame);
-      }
-      used.clear();
       // The #vol route enters third person before landing.
       // On this steep bank the radial elevation exceeds tangent height
       // by 93 cm. At waist depth the moving tread is still switched off.
       const look=wade?{x:1475.15,z:-3120,yaw:-1.354,pitch:-.42,thirdPerson:true,moving:true,distance:1.75}:
         swim?crossing(12.5).look:{...view.spawn,time:t*22,weatherTime:t*22,thirdPerson:true,footContact:t===1};
+      const until=performance.now()+90000;
+      while(view.waiting(progress,progress,look)){
+        if(gl.isContextLost()||performance.now()>until)throw Error('Preparation failed at '+t);
+        links=0;
+        await new Promise(requestAnimationFrame);
+        if(links>1)throw Error('Multiple simultaneous links at '+t);
+      }
+      used.clear();
+      links=0;
       const {calls,triangles,swimming,wet,depth}=view.draw(progress,look);
       if(swim&&!swimming)throw Error('Missing swimmer');
       if(wade&&(!wet||swimming||depth<.90||depth>1.05))throw Error('Missing wading contact');
@@ -69,9 +75,9 @@ await inBrowser(async(page,gpu)=>{
       }
       gl.readPixels(gl.drawingBufferWidth/2,gl.drawingBufferHeight/2,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);
       if(gl.isContextLost()||gl.getError()||!pixel[3]||!calls||!triangles)throw Error('Invalid frame at '+t);
-      const {clearance,height,pass,mirror,effects}=view.gpuState();
+      const {clearance,height,pass,mirror,effects,firstDraw}=view.gpuState();
       const water=[...used].map(inspect).filter(Boolean);
-      rows.push({t,clearance,height,pass,mirror,effects,calls,water});
+      rows.push({t,clearance,height,pass,mirror,effects,calls,water,links,firstDraw});
     }
     return rows;
   });
@@ -80,6 +86,9 @@ await inBrowser(async(page,gpu)=>{
   assert.ok(Math.abs(rows[0].height-7.56)<.01&&Math.abs(rows[1].height-7.46)<.01);
   assert.deepEqual(rows[1].water,rows[0].water,'Shore programs changed at the camera handoff');
   assert.ok(rows[0].mirror&&rows[1].mirror);
+  assert.ok(rows[0].firstDraw?.includes('miroir'));
+  assert.equal(rows[1].firstDraw,undefined,'Unexpected new pipeline at the 8 m handoff');
+  for(const row of rows)assert.equal(row.links,0,'Unexpected first-use link at '+row.t);
   for(const row of rows){
     const active=row.t==='swim'||row.t==='wade';
     assert.equal(row.effects,active,'Unexpected contact state at '+row.t);

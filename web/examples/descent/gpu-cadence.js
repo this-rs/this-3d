@@ -7,7 +7,7 @@ export function createGpuCadence(gl,{windowMS=1000,maxPending=Infinity}={}){
   if(bounded&&(!Number.isSafeInteger(maxPending)||maxPending<1))throw RangeError('Invalid pending draw limit');
   const supported=!!(gl?.fenceSync&&gl.clientWaitSync&&gl.deleteSync);
   const pending=[],observations=[];
-  let phase,clock,lastDraw,lastMarker,total=0,disposed=false;
+  let phase,clock,lastDraw,lastMarker,total=0,disposed=false,ready=false;
   function clear(drop){
     if(drop){
       if(pending.length&&!gl.isContextLost?.()){
@@ -23,7 +23,10 @@ export function createGpuCadence(gl,{windowMS=1000,maxPending=Infinity}={}){
     phase=clock=lastDraw=undefined;
   }
   function reset(){clear(!bounded);}
-  function interrupt(){clear(true);}
+  // Keep the last confirmed marker for diagnostics across a GPU reset.
+  // Only a new fence can authorize overlapping draws on the restored
+  // context. A resize, phase change or timing window is not a GPU reset.
+  function interrupt(){ready=false;clear(true);}
   function busy(){return pending.length>=maxPending;}
   function advance(now){
     if(!supported||disposed)return false;
@@ -58,6 +61,7 @@ export function createGpuCadence(gl,{windowMS=1000,maxPending=Infinity}={}){
       }
       gl.deleteSync(sync);
       const draw=pending.shift();
+      ready=true;
       lastMarker=draw.marker;
       if(draw.measure){submitted=draw.submitted;measured++;}
       completed++;
@@ -94,6 +98,6 @@ export function createGpuCadence(gl,{windowMS=1000,maxPending=Infinity}={}){
     lastMarker=undefined;
   }
   if(supported)gl.canvas?.addEventListener?.('webglcontextlost',interrupt);
-  // Keep the last confirmed marker through loss for the diagnostic.
-  return {poll,submit,busy,get pending(){return pending.length;},confirmed:()=>lastMarker,snapshot,reset,dispose};
+  return {poll,submit,busy,get pending(){return pending.length;},get ready(){return ready;},
+    confirmed:()=>lastMarker,snapshot,reset,dispose};
 }

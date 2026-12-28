@@ -90,7 +90,7 @@ const flightAim={yaw:0,pitch:0},walkAim={yaw:0,pitch:0};
 const firstSteps=new Set(),keys=new Set(),pad={forward:0,right:0,run:false};
 const samples=[],intervals=[],result=$('#result');
 let lastStep,cadence,phase,driverName;
-const buildName='Nadir · Vol 8';
+const buildName='Nadir · Vol 9';
 let backendRetried=false;
 function finishWalk(){
   if(lastStep===undefined)return;
@@ -451,7 +451,7 @@ function frame(now){
     cadence?.poll(now);
     // Keep at most two unfinished scene draws. Input is still coalesced
     // into the next tick. Do not advance a camera for an unsent image.
-    if(cadence&&(cadence.busy()||(cadence.pending&&!cadence.confirmed()))){
+    if(cadence&&(cadence.busy()||(cadence.pending&&!cadence.ready))){
       schedule();
       return;
     }
@@ -464,8 +464,8 @@ function frame(now){
     }
     // Never draw the old terrain past the shared planetary portion of flight.
     const goal=zoom&&pending?Math.min(zoom.target,orbitalLimit):zoom?.target;
-    const target=zoom?stepZoom(view,zoom,progress,now,goal,.5/seek.max):
-      view.waiting(progress)?undefined:progress;
+    const target=zoom?stepZoom(view,zoom,progress,now,goal,.5/seek.max,look):
+      view.waiting(progress,progress,look)?undefined:progress;
     if(target===undefined){
       lastTime=lastBreeze=lastMove=undefined;
       rate.hidden=true;
@@ -482,7 +482,7 @@ function frame(now){
       else if(progress!==goal)orienting=true;
     }
     // Do not open a timing query around shader creation or first use.
-    if(cadence?.confirmed()||(!cadence&&phase))measure(now);
+    if(cadence?.ready||(!cadence&&phase))measure(now);
     if(tour){
       windTime=tourTime;
       lastBreeze=now;
@@ -685,9 +685,10 @@ function showDeviceError(error){
           'Le navigateur ne crée aucun contexte WebGL 2 dans cette fenêtre, même sur un canevas vide.';
         if(chrome&&!embedded){
           const browser=/Edg/.test(navigator.userAgent)?'edge':'chrome';
-          guidance='Dans '+browser+'://settings/system, vérifie l’accélération graphique. '+
-            (onMac?'Quitte complètement le navigateur avec ⌘Q puis relance-le. ':'Relance le navigateur. ')+
-            'Si le refus persiste, ouvre '+browser+'://gpu et consulte WebGL2, Problems Detected et GPU process crash count.';
+          guidance='Dans '+browser+'://gpu, consulte Problems Detected et GPU process crash count. '+
+            'Si le seuil de plantages est atteint, ferme les onglets 3D, quitte le navigateur'+
+            (onMac?' avec ⌘Q':' complètement')+' puis relance-le. '+
+            'Sinon, vérifie l’accélération graphique dans '+browser+'://settings/system.';
         }
       }else if(plain==='lost'){
         heading.textContent='Nadir · Contexte WebGL 2 perdu';
@@ -1568,6 +1569,7 @@ function connect(){
 
 function recoveryStatus(stage,slow,reason){
   const actions=status.querySelector('.actions');
+  actions.querySelector('button').textContent='Relancer la 3D';
   $('#render-state').textContent=slow?'WebGL 2 reste indisponible. La reprise automatique reste active.':
     'Rétablissement du rendu 3D…';
   actions.hidden=!slow;
@@ -1586,6 +1588,7 @@ function recoveryStatus(stage,slow,reason){
       'Position demandée · '+(100*progress).toFixed(2)+' %',
       confirmed&&[confirmed.programs+' programmes',confirmed.textures+' textures',confirmed.geometries+' géométries'].join(' · '),
       describe('Dernière image demandée',current),
+      current?.firstDraw&&'Premiers dessins demandés · '+current.firstDraw,
       current?.preparing&&'Préparation en cours · '+current.preparing,
       current&&'Site · '+coordinates(view.origin),
     ].filter(Boolean);
@@ -1652,8 +1655,21 @@ async function initialise(){
     cadence=createGpuCadence(gl,{maxPending:2});
     rate.title='Images WebGL confirmées par le GPU sur une seconde';
   }
+  let lastLoss=-Infinity,repeatedLoss=false;
+  function resumeScene(){
+    if(closed||gl.isContextLost())return;
+    if(deviceOnly)checkDevice(gl);
+    suspended=false;
+    status.hidden=true;
+    lastSnow=lastMove=lastTime=lastBreeze=undefined;
+    resize();
+    invalidate();
+  }
   stopContext=watchContext(canvas,{
     pause(){
+      const now=performance.now();
+      repeatedLoss=now-lastLoss<120000;
+      lastLoss=now;
       suspended=true;
       cancelAnimationFrame(request);
       request=undefined;
@@ -1662,14 +1678,22 @@ async function initialise(){
       rate.hidden=gpuRate.hidden=true;
       recoveryStatus(phase??'première image',false);
     },
-    slow(reason){recoveryStatus(phase??'première image',true,reason);},
+    slow(reason){
+      recoveryStatus(phase??'première image',true,reason);
+      if(repeatedLoss)$('#render-state').textContent='Deux interruptions graphiques rapprochées. En attente de WebGL 2. La reprise de la scène demandera une confirmation.';
+    },
     resume(){
-      if(deviceOnly)checkDevice(gl);
-      suspended=false;
-      status.hidden=true;
-      lastSnow=lastMove=undefined;
-      resize();
-      invalidate();
+      if(!repeatedLoss)return resumeScene();
+      // Replaying the same first draw on every restore can consume
+      // Chromium's GPU restart budget for every tab in the browser.
+      recoveryStatus(phase??'première image',true);
+      $('#render-state').textContent='Deux interruptions graphiques rapprochées. WebGL 2 est rétabli. La scène reste en pause pour éviter une boucle de plantages.';
+      const button=status.querySelector('.actions button');
+      button.textContent='Reprendre la scène';
+      button.onclick=()=>{
+        button.textContent='Relancer la 3D';
+        try{resumeScene();}catch(error){if(!lossPending())fail(error);}
+      };
     },
     fail,
   });
