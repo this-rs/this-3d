@@ -1,0 +1,19 @@
+[package]
+name = "this-3d-places"
+version = "0.1.0"
+edition = "2024"
+description = "Vaulted halls and caves from a few numbers: one shape for whoever bumps into it and whoever looks at it, stone by stone, furnished and lit"
+publish = false
+
+[dependencies]
+glam = "0.33"
+serde_json = "1.0"
+
+[dev-dependencies]
+this-3d-clusters = { path = "../clusters" }
+
+[[example]]
+name = "place"
+
+[[example]]
+name = "drawn"

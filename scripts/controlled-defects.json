@@ -29574,6 +29574,90 @@
    "fails": [
     "where_two_polished_faces_meet_each_shows_its_own"
    ]
+  },
+  {
+   "id": "cave-open-through-a-corner",
+   "issue": 432,
+   "why": "Two cells of a plan that only touch by a corner communicate: one walks round a gate.",
+   "file": "crates/places/src/cave.rs",
+   "find": "o[v * l + u] -= 0.45 * t * t;",
+   "replace": "o[v * l + u] += 0.45 * t * t;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-places",
+    "--lib"
+   ],
+   "fails": [
+    "a_corner_lets_nobody_through"
+   ]
+  },
+  {
+   "id": "steps-off-the-slope-one-climbs",
+   "issue": 432,
+   "why": "The steps that are seen are laid one too high: feet go through them.",
+   "file": "crates/places/src/dress/halls.rs",
+   "find": "v.low + (k as f32 + 0.5) * h",
+   "replace": "v.low + (k as f32 + 1.5) * h",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-places",
+    "--lib"
+   ],
+   "fails": [
+    "the_steps_follow_the_slope"
+   ]
+  },
+  {
+   "id": "void-between-two-walls",
+   "issue": 432,
+   "why": "Two walls that are not quite straight stop at the corner where they should cross: the void shows between them.",
+   "file": "crates/places/src/dress/halls.rs",
+   "find": "const LAP: f32 = 0.06;",
+   "replace": "const LAP: f32 = 0.0;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-places",
+    "--lib"
+   ],
+   "fails": [
+    "no_void_shows_between_the_stones"
+   ]
+  },
+  {
+   "id": "joints-cut-by-one-course-alone",
+   "issue": 432,
+   "why": "The edge between two courses is cut by the joints of one alone: where the sheet turns, the other goes straight across, and up to 11 cm open between their stones.",
+   "file": "crates/places/src/mason.rs",
+   "find": "l.extend(&cuts[&b.to_bits()]);",
+   "replace": "let _ = &cuts;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-places",
+    "--lib"
+   ],
+   "fails": [
+    "stones_that_touch_share_their_edges"
+   ]
   }
  ]
 }
