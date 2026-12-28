@@ -9,6 +9,7 @@ use crate::feet;
 use crate::frame::{Follows, joint};
 use crate::genes::{Dice, Genes, lisse};
 use crate::limbs;
+use crate::live::Live;
 use crate::muscles::Bones;
 use crate::person::Mesh;
 use crate::rays::{Tree, each, flesh, sky};
@@ -209,6 +210,9 @@ pub struct Dressed {
     pub worn: Vec<Worn>,
     pub joints: Vec<Vec3>,
     pub lift: f32,
+    /// What its flesh does when it moves, on a few points of it; and what each of those follows.
+    pub live: Live,
+    pub bears: Vec<Follows>,
 }
 
 /// Which points of `p` something hides whichever way one looks at them: rays along the normal and aslant all meet it.
@@ -235,6 +239,67 @@ fn hidden(over: &Tree, p: &[Vec3], n: &[Vec3], far: f32) -> Vec<bool> {
                 .is_some()
         })
     })
+}
+/// What hides the sky from a point of a body that moves: only what stays by it. A hand hangs beside a thigh, an arm along a chest, in the one pose that a file is made in; what they
+/// hide of the light there is for an engine to find, each image. So a trunk sees itself and the legs that leave it; an arm sees itself; a leg, itself and the trunk.
+struct Apart([Tree; 5]);
+impl Apart {
+    /// How much a point is of the trunk, of each arm, of each leg.
+    fn of(f: &Follows) -> [f32; 5] {
+        let mut w = [0.0; 5];
+        for (j, much) in f.iter() {
+            let n = crate::frame::JOINTS[j].0;
+            let right = usize::from(n.starts_with("r_"));
+            w[match n.get(2..) {
+                Some("upleg" | "lowleg" | "foot" | "ball") => 3 + right,
+                Some("clavicle") => 0,
+                Some(_) if n.starts_with("l_") || n.starts_with("r_") => 1 + right,
+                _ => 0,
+            }] += much;
+        }
+        w
+    }
+    /// (Each triangle with the limb it is on.)
+    fn new(all: impl Iterator<Item = (usize, [Vec3; 3])>) -> Self {
+        let mut of: [Vec<[Vec3; 3]>; 5] = Default::default();
+        for (limb, t) in all {
+            of[limb].push(t);
+            match limb {
+                0 => {
+                    of[3].push(t);
+                    of[4].push(t);
+                }
+                3 | 4 => of[0].push(t),
+                _ => {}
+            }
+        }
+        Self(of.map(Tree::new))
+    }
+    fn most(w: [f32; 5]) -> usize {
+        (0..5).max_by(|a, b| w[*a].total_cmp(&w[*b])).unwrap_or(0)
+    }
+    /// The limb of each of these triangles: the one that most of its corners are on.
+    fn limbs(t: &[[u32; 3]], follows: &[Follows]) -> Vec<usize> {
+        let of: Vec<[f32; 5]> = follows.iter().map(Self::of).collect();
+        t.iter()
+            .map(|t| {
+                Self::most(std::array::from_fn(|k| {
+                    t.iter().map(|i| of[*i as usize][k]).sum()
+                }))
+            })
+            .collect()
+    }
+    fn sky(&self, f: &Follows, p: Vec3, n: Vec3, rays: usize, reach: f32, turn: f32) -> f32 {
+        let w = Self::of(f);
+        let (mut sum, mut all) = (0.0, 0.0);
+        for (tree, w) in self.0.iter().zip(w) {
+            if w > 0.03 {
+                sum += w * sky(tree, p, n, rays, reach, turn).0;
+                all += w;
+            }
+        }
+        sum / all.max(1e-6)
+    }
 }
 fn triangles(p: &[Vec3], t: &[[u32; 3]]) -> Vec<[Vec3; 3]> {
     t.iter().map(|t| t.map(|i| p[i as usize])).collect()
@@ -477,19 +542,43 @@ pub fn dress(
             .map(|(k, _)| k)
             .collect::<Vec<usize>>()
     };
-    let all = Tree::new(
-        cloths
+    // (A cloth is on the limb that is under it.)
+    let under = |t: &[[Vec3; 3]]| -> Vec<(usize, [Vec3; 3])> {
+        let middle: Vec<Vec3> = t.iter().map(|[a, b, c]| (*a + *b + *c) / 3.0).collect();
+        let near = crate::flesh::links(
+            &s.places,
+            &s.triangles,
+            &s.follows,
+            &middle,
+            &vec![Follows::default(); t.len()],
+        );
+        near.iter()
+            .zip(t)
+            .map(|(l, t)| {
+                let limb = if l[0] == crate::live::NONE {
+                    0
+                } else {
+                    Apart::most(Apart::of(&s.follows[l[0] as usize]))
+                };
+                (limb, *t)
+            })
+            .collect()
+    };
+    let others: Vec<(usize, [Vec3; 3])> = cloths
+        .iter()
+        .flat_map(|c| under(c))
+        .chain(under(&shod_in))
+        .collect();
+    let bones_of = Apart::limbs(&s.triangles, &s.follows);
+    let all = Apart::new(
+        others
             .iter()
-            .flatten()
             .copied()
-            .chain(shod_in.iter().copied())
-            .chain(
-                shown
-                    .iter()
-                    .map(|k| s.triangles[*k].map(|i| s.places[i as usize])),
-            )
-            .chain(triangles(head.0, head.1))
-            .collect(),
+            .chain(shown.iter().map(|k| {
+                let t = s.triangles[*k].map(|i| s.places[i as usize]);
+                (bones_of[*k], t)
+            }))
+            .chain(triangles(head.0, head.1).into_iter().map(|t| (0, t))),
     );
     let reach = 0.16;
 
@@ -520,15 +609,8 @@ pub fn dress(
                 .collect();
         }
         let seen = each(mesh.places.len(), |i| {
-            sky(
-                &all,
-                mesh.places[i],
-                mesh.normals[i],
-                72,
-                reach,
-                i as f32 * 1.7,
-            )
-            .0
+            let (p, n) = (mesh.places[i], mesh.normals[i]);
+            all.sky(&follows[i], p, n, 72, reach, i as f32 * 1.7)
         });
         // Where it rubs: the front of the thighs, the knees, the seat; and every ridge that sticks out.
         let (hip, knee) = (s.joints[joint("l_upleg")].y, s.joints[joint("l_lowleg")].y);
@@ -672,7 +754,7 @@ pub fn dress(
     for (i, n) in mesh.normals.iter_mut().enumerate() {
         *n = round[i].normalize_or(*n);
     }
-    let bones = Bones::of(g, &s.joints, &s.places);
+    let bones = Bones::of(g, &s.places);
     let Mesh {
         places, normals, ..
     } = &mut mesh;
@@ -683,21 +765,16 @@ pub fn dress(
         .chunks_exact(3)
         .map(|t| [t[0], t[1], t[2]])
         .collect();
-    let others = || {
-        cloths
-            .iter()
-            .flatten()
-            .copied()
-            .chain(shod_in.iter().copied())
-    };
     let own = Tree::new(triangles(&mesh.places, &fine));
-    let but_head = Tree::new(others().chain(triangles(&mesh.places, &fine)).collect());
-    let all = Tree::new(
-        others()
-            .chain(triangles(&mesh.places, &fine))
-            .chain(triangles(head.0, head.1))
-            .collect(),
-    );
+    let skin_of = Apart::limbs(&fine, &follows);
+    let bare = || {
+        others
+            .iter()
+            .copied()
+            .chain(skin_of.iter().copied().zip(triangles(&mesh.places, &fine)))
+    };
+    let but_head = Apart::new(bare());
+    let all = Apart::new(bare().chain(triangles(head.0, head.1).into_iter().map(|t| (0, t))));
     let light: Vec<Vec2> = each(mesh.places.len(), |i| {
         if one[i] as usize != i {
             return Vec2::ZERO;
@@ -705,7 +782,7 @@ pub fn dress(
         let (p, n) = (mesh.places[i], mesh.normals[i]);
         let over = if neck[i] > 0.0 { &but_head } else { &all };
         Vec2::new(
-            sky(over, p + n * 0.000_3, n, 64, reach, i as f32 * 1.7).0,
+            over.sky(&follows[i], p + n * 0.000_3, n, 64, reach, i as f32 * 1.7),
             flesh(&own, p, n, 0.02) / 0.02,
         )
     });
@@ -739,8 +816,8 @@ pub fn dress(
         };
         if on {
             let (worn_, follows) =
-                close::put(piece, &mut mesh, &follows, &mean, colour, |p, n, i| {
-                    sky(&all, p, n, 48, reach, i as f32 * 1.7).0
+                close::put(piece, &mut mesh, &follows, &mean, colour, |f, p, n, i| {
+                    all.sky(f, p, n, 48, reach, i as f32 * 1.7)
                 });
             worn.push(Worn {
                 name,
@@ -761,11 +838,13 @@ pub fn dress(
         worn,
         joints: s.joints.clone(),
         lift: -ground,
+        live: s.live(),
+        bears: s.follows.clone(),
     }
 }
 
 /// Shoes as they are drawn: each point its colour, its matter and what it sees of the outside.
-fn shod(h: &Shoes, wears: &Attire, all: &Tree, reach: f32) -> Worn {
+fn shod(h: &Shoes, wears: &Attire, all: &Apart, reach: f32) -> Worn {
     let (boots, c) = (wears.shoes.0 == 1, wears.shoes.1);
     let light = c.element_sum() > 1.2;
     let colour = |p: shoe::Part| match p {
@@ -794,7 +873,14 @@ fn shod(h: &Shoes, wears: &Attire, all: &Tree, reach: f32) -> Worn {
         ),
     };
     let seen = each(h.places.len(), |i| {
-        sky(all, h.places[i], h.normals[i], 72, reach, i as f32 * 1.7).0
+        all.sky(
+            &h.follows[i],
+            h.places[i],
+            h.normals[i],
+            72,
+            reach,
+            i as f32 * 1.7,
+        )
     });
     // (Dust gathers low.)
     let floor = h.places.iter().map(|p| p.y).fold(f32::MAX, f32::min);

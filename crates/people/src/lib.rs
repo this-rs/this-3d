@@ -26,7 +26,6 @@ pub mod drape;
 #[cfg(feature = "make")]
 pub mod ear;
 #[cfg(feature = "make")]
-#[cfg(feature = "make")]
 pub mod eyes;
 #[cfg(feature = "make")]
 pub mod fabric;
@@ -34,6 +33,8 @@ pub mod fabric;
 pub mod feet;
 #[cfg(feature = "make")]
 pub mod fit;
+#[cfg(feature = "make")]
+pub mod flesh;
 pub mod folds;
 #[cfg(feature = "make")]
 pub mod frame;
@@ -48,6 +49,7 @@ pub mod hair;
 pub mod less;
 #[cfg(feature = "make")]
 pub mod limbs;
+pub mod live;
 #[cfg(feature = "make")]
 pub mod locks;
 #[cfg(feature = "make")]

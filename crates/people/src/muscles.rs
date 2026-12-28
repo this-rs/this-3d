@@ -1,8 +1,9 @@
 //! What lies under the skin of a neck and of shoulders, and shows through it: the two muscles that turn a head, each from behind an ear to the top of the breastbone and to the
-//! collarbone; the collarbones; the hollows between them; the throat. Each goes from a bone to a bone of this very person, so that whoever is long-necked or broad has theirs
+//! collarbone; the notch between them; the throat. Each goes from a bone to a bone of this very person, so that whoever is long-necked or broad has theirs
 //! where they should be. Fat hides them; the skin, stretched over them, keeps nothing sharper than its own thickness.
 
-use crate::frame::joint;
+use crate::atlas::COLLARBONE;
+use crate::frame::Frame;
 use crate::genes::{Genes, lisse};
 use glam::Vec3;
 
@@ -20,20 +21,20 @@ pub struct Bones {
 }
 
 impl Bones {
-    pub fn of(g: &Genes, joints: &[Vec3], skin: &[Vec3]) -> Self {
+    /// (`places`: the points of the body, those of `Frame` in their order.)
+    pub fn of(g: &Genes, places: &[Vec3]) -> Self {
         let man = lisse(-0.3, 0.5, g.sex);
-        let (a, c) = (joints[joint("l_uparm")], joints[joint("l_clavicle")]);
-        // (The joint is inside: the bone is where the skin is, over it.)
-        let front = |at: Vec3, wide: f32| {
-            skin.iter()
-                .filter(|q| (q.x - at.x).abs() < wide && (q.y - at.y).abs() < wide)
-                .map(|q| q.z)
-                .fold(at.z, f32::max)
+        let mean = &Frame::shipped().mean;
+        // (The bone is drawn with the body it is on, by `atlas`: here is where it goes on this one.)
+        let on = |at: [f32; 3]| {
+            let at = Vec3::from(at);
+            let near = mean.iter().zip(places).min_by(|a, b| {
+                a.0.distance_squared(at)
+                    .total_cmp(&b.0.distance_squared(at))
+            });
+            near.map_or(at, |(m, q)| *q + (at - *m))
         };
-        let y = c.y + 0.012;
-        let inner = Vec3::new(0.017, y, 0.0);
-        let inner = inner + Vec3::Z * front(inner, 0.014);
-        let outer = Vec3::new(a.x * 0.93, a.y + 0.052, a.z + 0.012);
+        let (inner, outer) = (on(COLLARBONE[0]), on(COLLARBONE[4]));
         let old = ((g.age - 25.0) / 45.0).clamp(0.0, 1.2);
         Self {
             mastoid: Vec3::new(0.064, -0.040, -0.012),
@@ -80,37 +81,6 @@ impl Bones {
         let fork = self.mastoid.lerp(self.inner, 0.5);
         let (d, t, near) = off(fork, self.inner.lerp(self.outer, 0.26));
         h += near * ends(t, 0.4, 0.05) * 0.0016 * strap(d, 0.009);
-        // The collarbone: forward near the breastbone, back near the shoulder.
-        let bend = Vec3::new(0.0, 0.002, 0.012);
-        let (one, two) = (
-            self.inner.lerp(self.outer, 0.35) + bend,
-            self.inner.lerp(self.outer, 0.72) - bend * 0.5,
-        );
-        let mut best = (f32::MAX, 0.0, 0.0);
-        for (k, (a, b)) in [(self.inner, one), (one, two), (two, self.outer)]
-            .into_iter()
-            .enumerate()
-        {
-            let (d, t, near) = off(a, b);
-            if d < best.0 {
-                best = (d, (k as f32 + t) / 3.0, near);
-            }
-        }
-        let (d, t, near) = best;
-        let above = q.y - self.inner.lerp(self.outer, t).y;
-        h += near * (0.0028 - 0.0004 * t) * strap(d, 0.0085) * lisse(1.02, 0.9, t);
-        // The hollow over it, behind the muscle; and the shallow one under it.
-        let pit = self.inner.lerp(self.outer, 0.46) + Vec3::new(0.0, 0.024, -0.02);
-        let to = q - pit;
-        let to = to - n * to.dot(n);
-        h -= 0.0036
-            * lisse(0.002, 0.014, above)
-            * (-(to / Vec3::new(0.034, 0.019, 0.026)).length_squared()).exp();
-        h -= 0.0014
-            * near
-            * lisse(-0.004, -0.016, above)
-            * (-((above + 0.022) / 0.013).powi(2)).exp()
-            * lisse(0.95, 0.6, t);
         // The notch over the breastbone, and the throat.
         let to = q - Vec3::new(0.0, self.inner.y + 0.010, self.inner.z);
         if n.z > 0.0 {
@@ -161,15 +131,8 @@ mod tests {
         };
         let n = Vec3::new(0.3, 0.1, 0.95).normalize();
         let cord = bones.raise(bones.mastoid.lerp(bones.inner, 0.85), n);
-        let bone = bones.raise(
-            bones.inner.lerp(bones.outer, 0.2) + Vec3::Z * 0.004,
-            Vec3::Z,
-        );
         let notch = bones.raise(Vec3::new(0.0, -0.18, 0.03), Vec3::Z);
-        assert!(
-            cord > 0.002 && bone > 0.002 && notch < -0.002,
-            "{cord} {bone} {notch}"
-        );
+        assert!(cord > 0.002 && notch < -0.002, "{cord} {notch}");
         let fat = Bones {
             shows: 0.2,
             ..bones

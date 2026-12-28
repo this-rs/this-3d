@@ -67,7 +67,7 @@ pub fn put(
     follows: &[Follows],
     mean: &[Vec3],
     colour: Vec3,
-    seen: impl Fn(Vec3, Vec3, usize) -> f32 + Sync,
+    seen: impl Fn(&Follows, Vec3, Vec3, usize) -> f32 + Sync,
 ) -> (Mesh, Vec<Follows>) {
     let one = weld(mean);
     let far: Vec<f32> = each(mean.len(), |i| piece.inside(mean[i]));
@@ -250,7 +250,12 @@ pub fn put(
     out.normals = n.into_iter().map(|n| n.normalize_or(Vec3::Y)).collect();
     // (The stitches of the hem, and what each point sees.)
     out.colours = each(on.len(), |i| {
-        let v = seen(out.places[i] + out.normals[i] * 0.002, out.normals[i], i);
+        let v = seen(
+            &who[i],
+            out.places[i] + out.normals[i] * 0.002,
+            out.normals[i],
+            i,
+        );
         let c = colour * if edge[i] < BAND { 0.88 } else { 1.0 };
         [c.x, c.y, c.z, 1.02 + 0.95 * v.clamp(0.0, 1.0)]
     });

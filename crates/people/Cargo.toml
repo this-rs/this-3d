@@ -28,6 +28,10 @@ required-features = ["make"]
 name = "pack_body"
 required-features = ["make"]
 
+[[example]]
+name = "pack_flesh"
+required-features = ["make"]
+
 [[test]]
 name = "person"
 required-features = ["make"]

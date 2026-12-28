@@ -906,7 +906,8 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
     });
     // What is under the skin of the neck shows through it, and its end goes under the body.
     if let Some(d) = &dressed {
-        let bones = Bones::of(g, &d.joints, &d.skin.0.places);
+        let on: Vec<Vec3> = d.live.places.iter().map(|q| Vec3::from(*q)).collect();
+        let bones = Bones::of(g, &on);
         for (m, _, _) in &mut skins {
             bones.under(&mut m.places, &mut m.normals);
         }

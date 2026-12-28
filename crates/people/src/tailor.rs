@@ -70,6 +70,8 @@ pub struct Shape {
     pub lower: f32,
     pub trunk: f32,
     pub shoulders: f32,
+    /// How much lower the ends of its shoulders are than on the ordinary body, which was measured arms out.
+    pub low: f32,
     pub hips: f32,
     /// How much higher its legs part (metres).
     pub fork: f32,
@@ -87,6 +89,7 @@ impl Shape {
             lower: u[WAYS + 3],
             trunk: u[WAYS + 4],
             shoulders: u[WAYS + 5],
+            low: 0.0,
             hips: u[WAYS + 6],
             fork: u[WAYS + 7],
             size: u[WAYS + 8],
@@ -118,6 +121,9 @@ impl Shape {
         let mut rest = f.joints.clone();
         for k in 1..rest.len() {
             rest[k] = rest[JOINTS[k].1] + (f.joints[k] - f.joints[JOINTS[k].1]) * far[k];
+            if JOINTS[k].0.ends_with("_uparm") {
+                rest[k].y -= self.low;
+            }
         }
         rest
     }

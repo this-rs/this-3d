@@ -482,13 +482,7 @@ const STRANDS: &[Strand] = &[
     ),
     // The collarbone, bent like an S from the breastbone to the end of the shoulder.
     bone(
-        &[
-            [0.022, 1.403, 0.088],
-            [0.058, 1.417, 0.080],
-            [0.104, 1.437, 0.050],
-            [0.150, 1.456, 0.012],
-            [0.180, 1.463, -0.018],
-        ],
+        &COLLARBONE,
         [0.0120, 0.0085, 0.0100],
         0.0085,
         [1.0, 0.7],
@@ -904,6 +898,15 @@ const STRANDS: &[Strand] = &[
         [0.8, 0.2],
         [0.0, 1.0, 0.3],
     ),
+];
+
+/// Where the left collarbone goes on the ordinary body: from the breastbone to the end of the shoulder.
+pub const COLLARBONE: [[f32; 3]; 5] = [
+    [0.022, 1.403, 0.088],
+    [0.058, 1.417, 0.080],
+    [0.104, 1.437, 0.050],
+    [0.150, 1.456, 0.012],
+    [0.180, 1.463, -0.018],
 ];
 
 /// A furrow: where two bodies of muscle hold on the same line, or a fold.

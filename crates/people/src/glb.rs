@@ -1,7 +1,7 @@
 //! A person in a file: a GLB that any engine opens — the skin and its pictures, the mouth, the eyes, an expression per morph target, what it plays as animations —, and
 //! what an engine that knows it can do more with, under `extras.this`: hair as points with a direction, what an eye sees, what a mouth is made of.
 
-use crate::frame;
+use crate::frame::{self, Follows};
 use crate::hair::Strand;
 use crate::locks::{Long, NODES};
 use crate::neck;
@@ -121,6 +121,23 @@ impl File {
             p["targets"] = json!(self.targets(&m.shapes, m.places.len()));
         }
         p
+    }
+    /// Which points of its body each of its own goes with (`live`), for an engine that knows it.
+    fn lives(
+        &mut self,
+        p: &mut Value,
+        b: &crate::attire::Dressed,
+        places: &[Vec3],
+        follows: &[Follows],
+    ) {
+        let on: Vec<Vec3> = b.live.places.iter().map(|q| Vec3::from(*q)).collect();
+        let l = crate::flesh::links(&on, &b.live.triangles, &b.bears, places, follows);
+        p["attributes"]["_LIVE"] = json!(self.read(
+            l.iter().flatten().flat_map(|x| x.to_le_bytes()).collect(),
+            5123,
+            l.len(),
+            "VEC4"
+        ));
     }
     /// The same, with the eight expressions of a scene, told for every vertex, in reals.
     fn grouped(&mut self, m: &Mesh, names: &[String], material: usize, to: [u8; 3]) -> Value {
@@ -313,6 +330,9 @@ fn raised(p: &Person) -> std::borrow::Cow<'_, Person> {
     if let Some(b) = &mut p.body {
         lift(&mut b.skin.0.places);
         lift(&mut b.joints);
+        for q in &mut b.live.places {
+            q[1] += up.y;
+        }
         for w in &mut b.worn {
             lift(&mut w.mesh.places);
         }
@@ -409,6 +429,19 @@ pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8
             }
         })
         .into();
+    // (The skin of a head goes on over a neck and the top of a chest: it moves there as they do.)
+    if let Some(b) = p.body.as_ref().filter(|_| !stage) {
+        for (v, (m, _)) in primitives.iter_mut().zip(skins).take(2) {
+            let follows: Vec<Follows> = m
+                .follows
+                .iter()
+                .map(|[chest, neck, head]| {
+                    Follows::of(vec![(to[2], *head), (to[1], *neck), (to[0], *chest)])
+                })
+                .collect();
+            f.lives(v, b, &m.places, &follows);
+        }
+    }
     // (Lashes go with the lids: they are among the skins, and have their expressions.)
     if let Some((_, lashes)) = &low {
         primitives.push(f.grouped(lashes, &p.names, 3, to));
@@ -491,9 +524,17 @@ pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8
     }
     // What it wears and the skin that shows, on the same joints.
     if let Some(b) = &p.body {
-        let mut primitives = vec![f.worn(&b.skin.0, &b.skin.1, 5)];
-        for (k, w) in b.worn.iter().enumerate() {
-            primitives.push(f.worn(&w.mesh, &w.follows, 6 + k));
+        let mut primitives = Vec::new();
+        for (k, (m, follows)) in [(&b.skin.0, &b.skin.1)]
+            .into_iter()
+            .chain(b.worn.iter().map(|w| (&w.mesh, &w.follows)))
+            .enumerate()
+        {
+            let mut v = f.worn(m, follows, 5 + k);
+            if !stage {
+                f.lives(&mut v, b, &m.places, follows);
+            }
+            primitives.push(v);
         }
         meshes.push(json!({"primitives": primitives}));
         nodes.push(json!({"name": "body", "mesh": meshes.len() - 1, "skin": 0}));
@@ -626,6 +667,12 @@ pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8
     } else {
         None
     };
+    // (A body that lives: what its flesh does when it moves, `live`.)
+    let living = p
+        .body
+        .as_ref()
+        .filter(|_| !stage)
+        .map(|b| f.put(b.live.write()));
     let g = &p.genes;
     let skin = |name: &str, k: usize| {
         let mut m = json!({"name": name, "pbrMetallicRoughness": {"baseColorTexture": {"index": k}, "metallicFactor": 0.0, "metallicRoughnessTexture": {"index": k + 2}}, "normalTexture": {"index": k + 1}, "occlusionTexture": {"index": k + 2}, "extras": {"this": {"corps": true, "teint": true, "age": g.age, "plis": name == "face"}}});
@@ -676,6 +723,9 @@ pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8
     if !stage {
         doc["extensionsUsed"] = json!(["KHR_mesh_quantization"]);
         doc["extensionsRequired"] = json!(["KHR_mesh_quantization"]);
+    }
+    if let Some(v) = living {
+        doc["extras"] = json!({"this": {"live": v}});
     }
     if animations.is_empty() {
         doc.as_object_mut().map(|o| o.remove("animations"));

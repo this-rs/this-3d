@@ -1,23 +1,29 @@
 // Living skins, made anew at each image: what its expressions add to a face, then its bones; and the hairs that grow on it, each following its triangle. A face has a hundred
 // thousand points and its hair a million and a half: this is work for the graphics card. Two entry points, `skin` and `hairs`, that share their first bindings.
 
-// (`each`: how many points a hair has.)
-struct Counts { points: u32, shapes: u32, each: u32, nothing: u32 }
+// (`each`: how many points a hair has; `lives`: whether the skin goes with the flesh of a body.)
+struct Counts { points: u32, shapes: u32, each: u32, lives: u32 }
 @group(0) @binding(0) var<uniform> counts: Counts;
 // Twelve numbers for a point: its place, its normal, its colour, its place on the picture (for a hair: the way it goes, folded in an octahedron).
 @group(0) @binding(1) var<storage, read> source: array<f32>;
 @group(0) @binding(2) var<storage, read_write> made: array<f32>;
-// A skin: four bones and their shares, two in a word. Hairs: the three points of the triangle of each.
+// A skin: four bones and their shares, two in a word; then, if it lives, the three points of the body that each goes with and its shares (`live::link`), two to an entry.
+// Hairs: the three points of the triangle of each.
 @group(0) @binding(3) var<storage, read> links: array<vec4u>;
 // A skin: three rows for each bone. Hairs: the skin at rest, then made anew.
 @group(0) @binding(4) var<storage, read> palette: array<vec4f>;
 @group(0) @binding(5) var<storage, read> firsts: array<u32>;
 // Which shape, then the place (in millimetres) and the normal it adds, in half precision.
 @group(0) @binding(6) var<storage, read> entries: array<vec4u>;
+// How much there is of each shape; then, if it lives, where each point of the body has gone: its place, then its normal (`Live::moved`).
 @group(0) @binding(7) var<storage, read> shares: array<f32>;
 
 const WIDE = 12u;
 
+fn gone(i: u32, much: f32) -> array<vec3f, 2> {
+  let k = counts.shapes + i * 6u;
+  return array(vec3f(shares[k], shares[k + 1u], shares[k + 2u]) * much, vec3f(shares[k + 3u], shares[k + 4u], shares[k + 5u]) * much);
+}
 fn three(i: u32) -> vec3f { return vec3f(source[i], source[i + 1u], source[i + 2u]); }
 
 @compute @workgroup_size(64) fn skin(@builtin(global_invocation_id) id: vec3u) {
@@ -30,6 +36,14 @@ fn three(i: u32) -> vec3f { return vec3f(source[i], source[i + 1u], source[i + 2
       if (w == 0.0) { continue; }
       let a = unpack2x16float(e.y); let b = unpack2x16float(e.z); let c = unpack2x16float(e.w);
       p += vec3f(a, b.x) * (0.001 * w); n += vec3f(b.y, c) * w;
+    }
+  }
+  if (counts.lives > 0u) {
+    let e = links[counts.points + i / 2u]; let g = select(e.xy, e.zw, (i & 1u) == 1u);
+    if ((g.x & 0xffffu) != 0xffffu) {
+      let a = f32((g.y >> 16u) & 0xffu) / 255.0; let b = f32(g.y >> 24u) / 255.0;
+      let x = gone(g.x & 0xffffu, a); let y = gone(g.x >> 16u, b); let z = gone(g.y & 0xffffu, 1.0 - a - b);
+      p += x[0] + y[0] + z[0]; n += x[1] + y[1] + z[1];
     }
   }
   let l = links[i];

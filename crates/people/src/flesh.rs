@@ -1,0 +1,394 @@
+//! What flesh does when a joint turns. Bones carry skin, each for its part: what is between two of them is their mean, and a mean of two turns is thinner than either. A shoulder
+//! that comes down hollows its armpit, a knee that bends loses its point, a wrist that twists is wrung like a cloth. How far the skin of people is from that mean was measured,
+//! pose after pose, on a model learnt from scans; what is kept of it, joint by joint, is a few shapes and how much of each there is for a turn: a polynomial of it.
+
+use crate::body::on_triangle;
+use crate::frame::{Follows, Frame, JOINTS};
+use crate::live::{Bend, NONE, TERMS, bends_from, bends_to, link};
+use crate::rays::each;
+use glam::{IVec3, Quat, Vec3};
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+/// What is left out of a shape (metres).
+pub const LEAST: f32 = 0.000_12;
+
+/// That of the ordinary body, told on its points as they are arms out, before any bone moves them.
+pub fn shipped() -> &'static [Bend] {
+    static ONE: OnceLock<Vec<Bend>> = OnceLock::new();
+    ONE.get_or_init(|| {
+        let b = read(include_bytes!("../data/flesh.bin")).expect("the flesh that ships reads");
+        let points = Frame::shipped().mean.len() as u32;
+        assert!(
+            b.iter()
+                .all(|b| b.joint < JOINTS.len()
+                    && b.shapes.iter().flatten().all(|(i, _)| *i < points))
+        );
+        b
+    })
+}
+const MAGIC: &[u8; 8] = b"THISFLX1";
+pub fn write(bends: &[Bend]) -> Vec<u8> {
+    let o = bends_to(bends);
+    let mut file = MAGIC.to_vec();
+    file.extend((o.len() as u32).to_le_bytes());
+    file.extend(miniz_oxide::deflate::compress_to_vec(&o, 9));
+    file
+}
+pub fn read(file: &[u8]) -> Result<Vec<Bend>, String> {
+    if file.len() < 12 || &file[..8] != MAGIC {
+        return Err("not the flesh of this edition".into());
+    }
+    let size = u32::from_le_bytes([file[8], file[9], file[10], file[11]]) as usize;
+    let o = miniz_oxide::inflate::decompress_to_vec_with_limit(&file[12..], size.min(1 << 26))
+        .map_err(|e| format!("the flesh does not unpack: {e}"))?;
+    bends_from(&o)
+}
+
+/// The skin of a body, arms out, with what its flesh does once its joints have turned so: what the bones are then given to carry.
+pub fn told(rest: &[Vec3], turns: &[(usize, Quat)]) -> Vec<Vec3> {
+    let mut by = vec![[0.0f32; 3]; rest.len()];
+    for b in shipped() {
+        let mut own = turns.iter().filter(|t| t.0 == b.joint).peekable();
+        if own.peek().is_some() {
+            b.add(own.fold(Quat::IDENTITY, |q, t| t.1 * q).to_array(), &mut by);
+        }
+    }
+    rest.iter()
+        .zip(by)
+        .map(|(q, d)| *q + Vec3::from(d))
+        .collect()
+}
+
+/// Which three points of a body each of these goes with, and how much with each (`live::link`): those of the triangle that is nearest to it, among what is borne by the same bones:
+/// where an arm lies against a chest, its sleeve goes with the arm.
+pub fn links(
+    on: &[Vec3],
+    triangles: &[[u32; 3]],
+    bears: &[Follows],
+    places: &[Vec3],
+    follows: &[Follows],
+) -> Vec<[u16; 4]> {
+    const CELL: f32 = 0.025;
+    // (How far a bone that is not the same is worth.)
+    const OTHER: f32 = 0.06;
+    let cell = |q: Vec3| (q / CELL).floor().as_ivec3();
+    let mut grid: HashMap<IVec3, Vec<u32>> = HashMap::new();
+    for (i, q) in on.iter().enumerate() {
+        grid.entry(cell(*q)).or_default().push(i as u32);
+    }
+    let mut around: Vec<Vec<u32>> = vec![Vec::new(); on.len()];
+    for (k, t) in triangles.iter().enumerate() {
+        for i in t {
+            around[*i as usize].push(k as u32);
+        }
+    }
+    let apart = |a: &Follows, b: &Follows| -> f32 {
+        1.0 - a
+            .iter()
+            .map(|(j, w)| {
+                b.iter()
+                    .filter(|x| x.0 == j)
+                    .map(|x| x.1)
+                    .sum::<f32>()
+                    .min(w)
+            })
+            .sum::<f32>()
+    };
+    each(places.len(), |i| {
+        let (q, w) = (places[i], &follows[i]);
+        let at = cell(q);
+        let mut best = (f32::MAX, 0);
+        for far in 1..=3i32 {
+            for x in -far..=far {
+                for y in -far..=far {
+                    for z in -far..=far {
+                        for c in grid.get(&(at + IVec3::new(x, y, z))).into_iter().flatten() {
+                            let d = on[*c as usize].distance_squared(q);
+                            if d < best.0 {
+                                let d = d + (OTHER * apart(w, &bears[*c as usize])).powi(2);
+                                if d < best.0 {
+                                    best = (d, *c);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            // (Nothing further can be nearer.)
+            if best.0 < (far as f32 * CELL).powi(2) {
+                break;
+            }
+        }
+        if best.0 == f32::MAX {
+            return [NONE, 0, 0, 0];
+        }
+        let (_, t, k) = around[best.1 as usize]
+            .iter()
+            .map(|t| {
+                let t = triangles[*t as usize];
+                let [a, b, c] = t.map(|i| on[i as usize]);
+                let k = on_triangle(q, a, b, c);
+                ((a * k.x + b * k.y + c * k.z).distance_squared(q), t, k)
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .unwrap_or((0.0, [best.1; 3], Vec3::X));
+        link(t.map(|i| i as u16), [k.x, k.y])
+    })
+}
+
+/// The shapes that tell best a set of fields, each a sum of `TERMS` of them. `fields`: for each product of a turn, what it does to each point; `turns`: the products of the
+/// turns that are looked at. Keeps as many as leave out less than `lost` of the whole.
+pub fn few(
+    fields: &[Vec<Vec3>],
+    turns: &[[f32; TERMS]],
+    lost: f64,
+) -> (Vec<Vec<Vec3>>, Vec<[f32; TERMS]>) {
+    // (The parts that count are those of the turns that are done: the products, each against each, over them.)
+    let n = TERMS;
+    let mut own = vec![vec![0.0f64; n]; n];
+    for (i, row) in own.iter_mut().enumerate() {
+        for (j, x) in row.iter_mut().enumerate() {
+            *x = turns
+                .iter()
+                .map(|t| f64::from(t[i]) * f64::from(t[j]))
+                .sum::<f64>()
+                / turns.len() as f64;
+        }
+    }
+    for (i, row) in own.iter_mut().enumerate() {
+        row[i] += 1e-12;
+    }
+    // own = L Lᵀ; the fields, seen through L, have orthogonal shapes: the eigenvectors of Lᵀ F Fᵀ L.
+    let l = cholesky(&own);
+    let gram: Vec<Vec<f64>> = each(n, |i| {
+        (0..n)
+            .map(|j| {
+                fields[i]
+                    .iter()
+                    .zip(&fields[j])
+                    .map(|(a, b)| f64::from(a.dot(*b)))
+                    .sum()
+            })
+            .collect()
+    });
+    let mid = |a: &[Vec<f64>], b: &[Vec<f64>]| -> Vec<Vec<f64>> {
+        (0..n)
+            .map(|i| {
+                (0..n)
+                    .map(|j| (0..n).map(|k| a[i][k] * b[k][j]).sum())
+                    .collect()
+            })
+            .collect()
+    };
+    let turned: Vec<Vec<f64>> = (0..n).map(|i| (0..n).map(|j| l[j][i]).collect()).collect();
+    let (values, vectors) = eigen(mid(&mid(&turned, &gram), &l));
+    let whole: f64 = values.iter().map(|v| v.max(0.0)).sum();
+    let mut rank: Vec<usize> = (0..n).collect();
+    rank.sort_by(|a, b| values[*b].total_cmp(&values[*a]));
+    let mut kept = Vec::new();
+    let mut left = whole;
+    for k in rank {
+        if left <= lost * whole || values[k] <= 0.0 {
+            break;
+        }
+        left -= values[k];
+        kept.push(k);
+    }
+    // A shape is what an eigenvector makes of the fields; how much of it, what is left of the products.
+    let shapes: Vec<Vec<Vec3>> = each(kept.len(), |k| {
+        let v: Vec<f32> = (0..n)
+            .map(|i| (0..n).map(|j| l[i][j] * vectors[j][kept[k]]).sum::<f64>() as f32)
+            .collect();
+        (0..fields[0].len())
+            .map(|p| (0..n).map(|i| fields[i][p] * v[i]).sum())
+            .collect()
+    });
+    // (Least squares of the fields on the shapes, that are orthogonal.)
+    let by = shapes
+        .iter()
+        .map(|s| {
+            let size: f64 = s.iter().map(|d| f64::from(d.length_squared())).sum();
+            std::array::from_fn(|i| {
+                (s.iter()
+                    .zip(&fields[i])
+                    .map(|(a, b)| f64::from(a.dot(*b)))
+                    .sum::<f64>()
+                    / size.max(1e-30)) as f32
+            })
+        })
+        .collect();
+    (shapes, by)
+}
+
+pub fn cholesky(a: &[Vec<f64>]) -> Vec<Vec<f64>> {
+    let n = a.len();
+    let mut l = vec![vec![0.0; n]; n];
+    for i in 0..n {
+        for j in 0..=i {
+            let s: f64 = a[i][j] - (0..j).map(|k| l[i][k] * l[j][k]).sum::<f64>();
+            l[i][j] = if i == j {
+                s.max(1e-18).sqrt()
+            } else {
+                s / l[j][j]
+            };
+        }
+    }
+    l
+}
+
+/// The eigenvalues of a symmetric matrix and its eigenvectors, by columns (Jacobi's turns).
+fn eigen(mut a: Vec<Vec<f64>>) -> (Vec<f64>, Vec<Vec<f64>>) {
+    let n = a.len();
+    let mut v: Vec<Vec<f64>> = (0..n)
+        .map(|i| (0..n).map(|j| f64::from(u8::from(i == j))).collect())
+        .collect();
+    for _ in 0..60 {
+        let off: f64 = (0..n)
+            .flat_map(|i| (0..i).map(move |j| (i, j)))
+            .map(|(i, j)| a[i][j] * a[i][j])
+            .sum();
+        let on: f64 = (0..n).map(|i| a[i][i] * a[i][i]).sum();
+        if off <= 1e-22 * on {
+            break;
+        }
+        for p in 0..n {
+            for q in p + 1..n {
+                if a[p][q].abs() < 1e-300 {
+                    continue;
+                }
+                let t = {
+                    let h = (a[q][q] - a[p][p]) / (2.0 * a[p][q]);
+                    h.signum() / (h.abs() + (h * h + 1.0).sqrt())
+                };
+                let c = 1.0 / (t * t + 1.0).sqrt();
+                let s = t * c;
+                for r in a.iter_mut() {
+                    let (x, y) = (r[p], r[q]);
+                    (r[p], r[q]) = (c * x - s * y, s * x + c * y);
+                }
+                for k in 0..n {
+                    let (x, y) = (a[p][k], a[q][k]);
+                    (a[p][k], a[q][k]) = (c * x - s * y, s * x + c * y);
+                }
+                for r in v.iter_mut() {
+                    let (x, y) = (r[p], r[q]);
+                    (r[p], r[q]) = (c * x - s * y, s * x + c * y);
+                }
+            }
+        }
+    }
+    ((0..n).map(|i| a[i][i]).collect(), v)
+}
+
+/// The fields that tell best what was seen: for each product of a turn, what it does to each point (least squares, held to small numbers). `seen[k]`: what the points do at the
+/// turn `k`.
+pub fn learnt(turns: &[[f32; TERMS]], seen: &[Vec<Vec3>], held: f64) -> Vec<Vec<Vec3>> {
+    let (n, many) = (TERMS, turns.len() as f64);
+    let size: Vec<f64> = (0..n)
+        .map(|i| (turns.iter().map(|t| f64::from(t[i]).powi(2)).sum::<f64>() / many).sqrt() + 1e-6)
+        .collect();
+    let mut a = vec![vec![0.0f64; n]; n];
+    for (i, row) in a.iter_mut().enumerate() {
+        for (j, x) in row.iter_mut().enumerate() {
+            *x = turns
+                .iter()
+                .map(|t| f64::from(t[i]) / size[i] * f64::from(t[j]) / size[j])
+                .sum::<f64>()
+                / many;
+        }
+        row[i] += held;
+    }
+    let l = cholesky(&a);
+    // (What each turn seen weighs in each field: the same for every point.)
+    let weigh: Vec<Vec<f32>> = each(turns.len(), |k| {
+        let mut x: Vec<f64> = (0..n)
+            .map(|i| f64::from(turns[k][i]) / size[i] / many)
+            .collect();
+        for i in 0..n {
+            x[i] = (x[i] - (0..i).map(|j| l[i][j] * x[j]).sum::<f64>()) / l[i][i];
+        }
+        for i in (0..n).rev() {
+            x[i] = (x[i] - (i + 1..n).map(|j| l[j][i] * x[j]).sum::<f64>()) / l[i][i];
+        }
+        x.iter().zip(&size).map(|(x, s)| (x / s) as f32).collect()
+    });
+    each(n, |i| {
+        let mut f = vec![Vec3::ZERO; seen[0].len()];
+        for (w, s) in weigh.iter().zip(seen) {
+            for (f, d) in f.iter_mut().zip(s) {
+                *f += *d * w[i];
+            }
+        }
+        f
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::live::terms;
+
+    #[test]
+    fn a_few_shapes_tell_again_what_was_seen() {
+        // Points that move as a polynomial of the turn says, of two shapes only.
+        let mut d = crate::genes::Dice(3);
+        let turn = |d: &mut crate::genes::Dice| {
+            Quat::from_scaled_axis(Vec3::new(d.both(), d.both(), 0.5 * d.both()) * 1.2)
+        };
+        let made: [Vec<Vec3>; 2] = std::array::from_fn(|_| {
+            (0..50)
+                .map(|_| Vec3::new(d.both(), d.both(), d.both()) * 0.01)
+                .collect()
+        });
+        let law = |t: &[f32; TERMS]| [t[0] - 2.0 * t[4], t[2] + 0.5 * t[12] + t[30]];
+        let of = |q: Quat| -> Vec<Vec3> {
+            let p = law(&terms(q.to_array()));
+            (0..50)
+                .map(|i| made[0][i] * p[0] + made[1][i] * p[1])
+                .collect()
+        };
+        let turns: Vec<Quat> = (0..160).map(|_| turn(&mut d)).collect();
+        let t: Vec<[f32; TERMS]> = turns.iter().map(|q| terms(q.to_array())).collect();
+        let seen: Vec<Vec<Vec3>> = turns.iter().map(|q| of(*q)).collect();
+        let (shapes, by) = few(&learnt(&t, &seen, 1e-9), &t, 1e-6);
+        assert_eq!(shapes.len(), 2);
+        let bend = Bend {
+            joint: 9,
+            shapes: shapes
+                .iter()
+                .map(|s| {
+                    s.iter()
+                        .enumerate()
+                        .map(|(i, d)| (i as u32, d.to_array()))
+                        .collect()
+                })
+                .collect(),
+            by,
+            ..Bend::default()
+        };
+        let bend = Bend {
+            seen: turns.iter().map(|q| q.to_array()).collect(),
+            ..bend
+        };
+        for _ in 0..20 {
+            let q = turn(&mut d);
+            let mut to = vec![[0.0; 3]; 50];
+            bend.add(q.to_array(), &mut to);
+            for (a, b) in to.iter().zip(of(q)) {
+                assert!(Vec3::from(*a).distance(b) < 0.000_2, "{a:?} {b}");
+            }
+        }
+        // It is read as it was written, to a hundredth of a millimetre.
+        let again = read(&write(std::slice::from_ref(&bend))).unwrap();
+        assert_eq!((again[0].joint, &again[0].by), (9, &bend.by));
+        for (a, b) in again[0].shapes.iter().zip(&bend.shapes) {
+            assert!(
+                a.iter()
+                    .zip(b)
+                    .all(|(a, b)| a.0 == b.0 && Vec3::from(a.1).distance(b.1.into()) < 0.000_01)
+            );
+        }
+        assert!(read(b"THISFLX1\0\0").is_err());
+    }
+}
