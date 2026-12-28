@@ -1,6 +1,8 @@
 //! Points, spheres, and how far one is from a triangle.
 
 pub type P = [f32; 3];
+/// How much is left at a place of the red, the green, the blue and the roughness of its matter.
+pub type Tint = [f32; 4];
 
 pub fn sub(a: P, b: P) -> P {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]

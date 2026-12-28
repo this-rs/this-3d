@@ -1,0 +1,21 @@
+[package]
+name = "this-3d-places"
+version = "0.1.0"
+edition = "2024"
+description = "Vaulted halls and caves from a few numbers: one shape for whoever bumps into it and whoever looks at it, stone by stone, furnished and lit"
+publish = false
+
+[dependencies]
+glam = "0.33"
+jpeg-encoder = "0.7.1"
+serde_json = "1.0"
+this-inert-generator = { git = "https://github.com/this-rs/this.git", rev = "7a9ac46fb74d9c44f15c89f86bbd3acb88ba248d" }
+
+[dev-dependencies]
+this-3d-clusters = { path = "../clusters" }
+
+[[example]]
+name = "place"
+
+[[example]]
+name = "drawn"

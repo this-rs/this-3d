@@ -70,8 +70,16 @@ export function writeLayers(out, effects, shell, turns) {
     },
     piece([a, b, c], fades, {light, ...says}) { add(PIECE, says, [a, [...b, fades[0]], [...c, fades[1]], [...light, fades[2]]], a.map((v, k) => Math.min(v, b[k], c[k])), a.map((v, k) => Math.max(v, b[k], c[k]))); },
     sea(matrix, {size: [w, l], segments, waves, color, deep, sky, horizon, depth, opacity, foam, tall}) {
-      const each = k => waves.map(wave => wave[k]);
-      whole(SEA, matrix, [w / 2, each(2).reduce((sum, v) => sum + Math.abs(v), 0), l / 2], [[...axis(matrix, 0), w], [...axis(matrix, 1), l], [...axis(matrix, 2), segments], [...each(0), depth], [...each(1), opacity], [...each(2), foam], [...each(3), tall], [...color, 0], [...deep, 0], [...sky, 0], [...horizon, 0]]);
+      // Keep the first three directions in the fixed record. The alpha
+      // of the first colour bounds the optional five more directions.
+      const each = k => [waves[0][k], waves[1][k], waves[2][k]];
+      const bound = group => group.reduce((sum, wave) => sum + Math.abs(wave[2]), 0);
+      const extra = waves.slice(3);
+      whole(SEA, matrix, [w / 2, bound(waves), l / 2], [
+        [...axis(matrix, 0), w], [...axis(matrix, 1), l], [...axis(matrix, 2), segments],
+        [...each(0), depth], [...each(1), opacity], [...each(2), foam], [...each(3), tall],
+        [...color, bound(extra)], [...deep, 0], [...sky, 0], [...horizon, 0], ...extra,
+      ]);
     },
     mist(matrix, {half, light, color, dense, noise, shafts, seed}) { whole(MIST, matrix, half, [[...half, dense], [...light, noise], [...color, shafts], [seed, 0, 0, 0]]); },
     rim(object, {color, strength, power}) { const {solid, from, to} = shell(object); add(RIM, {adds: true}, [[solid, 0, 0], [strength, power, 0, 0], NONE, [...color, 1]], from, to); },

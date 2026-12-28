@@ -194,7 +194,7 @@ impl Piece {
 /// where it is, however the skin is cut into triangles).
 fn eased(mut told: Vec<f32>, skin: &Mesh, one: &[u32], rounds: usize) -> Vec<f32> {
     let mut sides: HashMap<(u32, u32), f32> = HashMap::new();
-    for t in skin.indices.chunks_exact(3) {
+    for t in skin.indices.as_chunks::<3>().0.iter() {
         for k in 0..3 {
             let [a, b, c] = [t[k], t[(k + 1) % 3], t[(k + 2) % 3]];
             let [p, q, r] = [a, b, c].map(|i| skin.places[i as usize]);
@@ -346,7 +346,7 @@ pub fn put(
         })
     };
     let mut hides = Vec::with_capacity(skin.indices.len() / 3);
-    for t in skin.indices.chunks_exact(3) {
+    for t in skin.indices.as_chunks::<3>().0.iter() {
         let t = [t[0], t[1], t[2]];
         let d = t.map(|i| far[i as usize]);
         hides.push(d.iter().all(|d| *d > 0.016));
@@ -376,7 +376,7 @@ pub fn put(
 
     // Drawn tight over the skin.
     let mut around: Vec<Vec<u32>> = vec![Vec::new(); out.places.len()];
-    for t in out.indices.chunks_exact(3) {
+    for t in out.indices.as_chunks::<3>().0.iter() {
         for k in 0..3 {
             around[t[k] as usize].extend([t[(k + 1) % 3], t[(k + 2) % 3]]);
         }
@@ -387,7 +387,7 @@ pub fn put(
     }
     // (Its edge is one line, not the steps of the triangles that it was cut through.)
     let mut sides: HashMap<(u32, u32), i32> = HashMap::new();
-    for t in out.indices.chunks_exact(3) {
+    for t in out.indices.as_chunks::<3>().0.iter() {
         for k in 0..3 {
             let (a, b) = (t[k], t[(k + 1) % 3]);
             *sides.entry((a.min(b), a.max(b))).or_default() += 1;
@@ -401,7 +401,7 @@ pub fn put(
     // (What is near it slides with it, on the skin.)
     let near: Vec<usize> = (0..edge.len()).filter(|i| edge[*i] < 0.03).collect();
     let mut around: Vec<Vec<u32>> = vec![Vec::new(); out.places.len()];
-    for t in out.indices.chunks_exact(3) {
+    for t in out.indices.as_chunks::<3>().0.iter() {
         for k in 0..3 {
             around[t[k] as usize].extend([t[(k + 1) % 3], t[(k + 2) % 3]]);
         }
@@ -503,7 +503,7 @@ pub fn put(
     }
     out.places = each(on.len(), |i| on[i] + up[i] * high[i]);
     let mut n = vec![Vec3::ZERO; on.len()];
-    for t in out.indices.chunks_exact(3) {
+    for t in out.indices.as_chunks::<3>().0.iter() {
         let [a, b, c] = [t[0], t[1], t[2]].map(|i| out.places[i as usize]);
         for i in t {
             n[*i as usize] += (b - a).cross(c - a);
@@ -538,7 +538,7 @@ pub fn put(
     let mut mesh = Mesh::default();
     let (mut whose, mut laid_out, mut flat) = (Vec::new(), Vec::new(), Vec::new());
     let mut ranks: HashMap<(u32, usize), u32> = HashMap::new();
-    for t in out.indices.chunks_exact(3) {
+    for t in out.indices.as_chunks::<3>().0.iter() {
         let middle = t.iter().map(|i| places[*i as usize]).sum::<Vec3>() / 3.0;
         let of = panel(piece, middle);
         for i in t {
@@ -656,7 +656,7 @@ struct Told {
 /// from one side to the other.
 fn painted(piece: Piece, colour: Vec3, mesh: &Mesh, told: &[Told], wide: f32, on: &On) -> Maps {
     let flat = Flat::laid(
-        &mut mesh.indices.chunks_exact(3).map(|t| {
+        &mut mesh.indices.as_chunks::<3>().0.iter().map(|t| {
             let t = [t[0], t[1], t[2]];
             (t, t.map(|i| mesh.uv[i as usize]))
         }),

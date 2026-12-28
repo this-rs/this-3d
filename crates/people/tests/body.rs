@@ -28,7 +28,9 @@ fn a_bare_body_is_one_skin_with_five_toes_and_the_shoulders_of_people() {
     // Where the skin of the head ends, it is on the body's, to a quarter of a millimetre, and looks where that one looks.
     let sides: Vec<[u32; 3]> = skin
         .indices
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .map(|t| [t[0], t[1], t[2]])
         .collect();
     let (mut many, mut worst, mut turned) = (0, 0.0f32, 0.0f32);
@@ -187,7 +189,9 @@ fn a_shirt_is_not_torn_by_the_arms_that_come_down_in_it() {
     let long = top
         .mesh
         .indices
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .flat_map(|t| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])])
         .map(|(a, b)| top.mesh.places[a as usize].distance(top.mesh.places[b as usize]))
         .fold(0.0, f32::max);
@@ -222,13 +226,17 @@ impl File {
     fn places(&self, i: &serde_json::Value) -> Vec<[f32; 3]> {
         let f = |b: &[u8]| f32::from_le_bytes(b.try_into().unwrap());
         self.view(&self.reads(i)["bufferView"])
-            .chunks_exact(12)
+            .as_chunks::<12>()
+            .0
+            .iter()
             .map(|b| [f(&b[..4]), f(&b[4..8]), f(&b[8..])])
             .collect()
     }
     fn links(&self, i: &serde_json::Value) -> Vec<[u16; 4]> {
         self.view(&self.reads(i)["bufferView"])
-            .chunks_exact(8)
+            .as_chunks::<8>()
+            .0
+            .iter()
             .map(|b| std::array::from_fn(|k| u16::from_le_bytes([b[2 * k], b[2 * k + 1]])))
             .collect()
     }
@@ -242,19 +250,25 @@ impl File {
         let two = s["indices"]["componentType"] == 5123;
         let at: Vec<usize> = if two {
             self.view(&s["indices"]["bufferView"])
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|b| usize::from(u16::from_le_bytes([b[0], b[1]])))
                 .collect()
         } else {
             self.view(&s["indices"]["bufferView"])
-                .chunks_exact(4)
-                .map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize)
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| u32::from_le_bytes(*b) as usize)
                 .collect()
         };
-        for (i, b) in at
-            .into_iter()
-            .zip(self.view(&s["values"]["bufferView"]).chunks_exact(6))
-        {
+        for (i, b) in at.into_iter().zip(
+            self.view(&s["values"]["bufferView"])
+                .as_chunks::<6>()
+                .0
+                .iter(),
+        ) {
             out[i] = std::array::from_fn(|k| {
                 f32::from(i16::from_le_bytes([b[2 * k], b[2 * k + 1]])) / 32767.0
             });
@@ -527,7 +541,7 @@ fn what_is_worn_close_is_cut_to_a_pattern_and_lies_on_the_skin() {
     for w in [top, legs] {
         const SIDE: usize = 400;
         let mut on = vec![0u8; SIDE * SIDE];
-        for t in w.mesh.indices.chunks_exact(3) {
+        for t in w.mesh.indices.as_chunks::<3>().0.iter() {
             let [a, b, c] = [t[0], t[1], t[2]].map(|i| w.mesh.uv[i as usize] * SIDE as f32);
             assert!(a.min(b).min(c).min_element() >= 0.0);
             assert!(a.max(b).max(c).max_element() <= SIDE as f32);
@@ -594,7 +608,9 @@ fn a_person_who_is_looked_at_has_each_of_its_hairs() {
     }));
     let read: Vec<(glam::Vec3, f32)> = f
         .view(&nodes["bufferView"])
-        .chunks_exact(8)
+        .as_chunks::<8>()
+        .0
+        .iter()
         .map(|b| {
             let x: [f32; 4] = std::array::from_fn(|k| {
                 f32::from(u16::from_le_bytes([b[2 * k], b[2 * k + 1]])) / 65535.0

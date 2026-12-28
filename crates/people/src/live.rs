@@ -292,12 +292,16 @@ impl Live {
         let mut live = Self {
             places: r
                 .take(points.saturating_mul(12))?
-                .chunks_exact(12)
+                .as_chunks::<12>()
+                .0
+                .iter()
                 .map(|b| std::array::from_fn(|k| float(&b[4 * k..])))
                 .collect(),
             triangles: r
                 .take(triangles.saturating_mul(12))?
-                .chunks_exact(12)
+                .as_chunks::<12>()
+                .0
+                .iter()
                 .map(|b| std::array::from_fn(|k| whole(&b[4 * k..])))
                 .collect(),
             ..Self::default()
@@ -311,7 +315,9 @@ impl Live {
             let n = r.int()?;
             let joints = r
                 .take(n.saturating_mul(12))?
-                .chunks_exact(12)
+                .as_chunks::<12>()
+                .0
+                .iter()
                 .map(|b| std::array::from_fn(|k| float(&b[4 * k..])))
                 .collect();
             let lift = float(r.take(4)?);
@@ -423,7 +429,9 @@ impl<'a> Reader<'a> {
         let mut last = 0u32;
         let who: Vec<u32> = self
             .take(n.saturating_mul(2))?
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|b| {
                 last = last.saturating_add(u32::from(u16::from_le_bytes([b[0], b[1]])));
                 last
@@ -454,7 +462,9 @@ impl<'a> Reader<'a> {
             }),
             seen: self
                 .take(seen.saturating_mul(16))?
-                .chunks_exact(16)
+                .as_chunks::<16>()
+                .0
+                .iter()
                 .map(|b| std::array::from_fn(|k| float(&b[4 * k..])))
                 .collect(),
             ..Bend::default()

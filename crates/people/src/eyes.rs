@@ -89,7 +89,9 @@ pub fn ball_of(centre: Vec3, turns: u32, rings: u32) -> Ball {
 impl Ball {
     pub fn triangles(&self) -> impl Iterator<Item = [Vec3; 3]> + '_ {
         self.indices
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .map(|t| [t[0], t[1], t[2]].map(|i| self.places[i as usize]))
     }
     /// The colour of each of its points, for a reader that does not look for the iris behind the cornea: the pupil, the iris with its fibres and its dark rim, the white
@@ -129,7 +131,7 @@ impl Ball {
         let least = 0.3 * self.seen.iter().map(|s| s[3]).fold(0.0, f32::max);
         for _ in 0..18 {
             let mut s = vec![[0.0f32; 5]; self.seen.len()];
-            for t in self.indices.chunks_exact(3) {
+            for t in self.indices.as_chunks::<3>().0 {
                 for k in 0..3 {
                     let (a, b) = (t[k] as usize, t[(k + 1) % 3] as usize);
                     for (a, b) in [(a, b), (b, a)] {

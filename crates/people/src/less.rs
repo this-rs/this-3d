@@ -130,7 +130,9 @@ impl Mesh<'_> {
 /// `indices` with about `aim` triangles, or with as few as it can: over the same vertices.
 pub fn fewer(places: &[Vec3], indices: &[u32], moves: &[Vec<Vec3>], aim: usize) -> Vec<u32> {
     let faces: Vec<[u32; 3]> = indices
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .map(|t| [t[0], t[1], t[2]])
         .collect();
     if faces.len() <= aim {
@@ -265,7 +267,9 @@ mod tests {
         );
         // Seen from above, what is left still covers the whole square, without overlap: the areas in the plane add up to it.
         let area: f32 = less
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .map(|t| {
                 let [a, b, c] = [t[0], t[1], t[2]].map(|i| places[i as usize].truncate());
                 (b - a).perp_dot(c - a) / 2.0
@@ -273,7 +277,9 @@ mod tests {
             .sum();
         assert!((area - 1.0).abs() < 1e-4, "{area}");
         let far = less
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .map(|t| {
                 let m = t.iter().map(|i| places[*i as usize]).sum::<Vec3>() / 3.0;
                 (m.z - height(m.x, m.y)).abs()

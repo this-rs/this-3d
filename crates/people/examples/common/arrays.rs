@@ -25,23 +25,31 @@ pub fn array(p: &Path) -> (Vec<usize>, Vec<f64>, Vec<String>) {
         .collect();
     let numbers = match kind.as_str() {
         "<f4" => body
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|c| f64::from(f32::from_le_bytes([c[0], c[1], c[2], c[3]])))
             .collect(),
         "<i4" => body
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|c| f64::from(i32::from_le_bytes([c[0], c[1], c[2], c[3]])))
             .collect(),
         "<i8" => body
-            .chunks_exact(8)
-            .map(|c| i64::from_le_bytes(c.try_into().unwrap()) as f64)
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|c| i64::from_le_bytes(*c) as f64)
             .collect(),
         _ => Vec::new(),
     };
     let texts = kind.strip_prefix("<U").map_or(Vec::new(), |k| {
         body.chunks_exact(4 * k.parse::<usize>().unwrap())
             .map(|c| {
-                c.chunks_exact(4)
+                c.as_chunks::<4>()
+                    .0
+                    .iter()
                     .filter_map(|x| char::from_u32(u32::from_le_bytes([x[0], x[1], x[2], x[3]])))
                     .filter(|c| *c != '\0')
                     .collect()

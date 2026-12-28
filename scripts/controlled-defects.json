@@ -26074,8 +26074,8 @@
    "issue": 390,
    "why": "A page does not go through what is hidden again to the last pixel.",
    "file": "web/src/virtual-geometry.js",
-   "find": "else if (step.times === 'pixels') compute.dispatchWorkgroups(Math.ceil(size[0] / step.by), Math.ceil(size[1] / step.by));",
-   "replace": "else if (step.times === 'pixels') compute.dispatchWorkgroups(Math.floor(size[0] / step.by), Math.floor(size[1] / step.by));",
+   "find": "compute.dispatchWorkgroups(...size.map((many, k) => Math.ceil(many / (step.by[k] ?? step.by))));",
+   "replace": "compute.dispatchWorkgroups(...size.map((many, k) => Math.floor(many / (step.by[k] ?? step.by))));",
    "command": [
     "node",
     "scripts/virtual-geometry-browser.mjs",
@@ -26380,7 +26380,7 @@
    "id": "light-in-no-shadow",
    "issue": 394,
    "why": "What light meets on its way is lit by the sun whatever stands before it.",
-   "file": "crates/clusters/gpu/back.wgsl",
+   "file": "crates/clusters/gpu/hit.wgsl",
    "find": "    return select(slant, 0.0, high > own);",
    "replace": "    return slant;",
    "command": [
@@ -26403,7 +26403,7 @@
    "id": "light-through-thin-walls",
    "issue": 394,
    "why": "What stands closer behind a wall than a texel is wide is taken for the wall itself.",
-   "file": "crates/clusters/gpu/back.wgsl",
+   "file": "crates/clusters/gpu/hit.wgsl",
    "find": "  return min(foot + texel, 2.0 * rough + 0.02 * texel + 1e-3);",
    "replace": "  return foot + texel;",
    "command": [
@@ -26588,7 +26588,7 @@
    "issue": 394,
    "why": "A metal shows the sun and the lamps, and nothing of the light that is around it.",
    "file": "crates/clusters/gpu/shade.wgsl",
-   "find": " + mirrored / PI * told.shine",
+   "find": " + around_ * told.shine",
    "replace": "",
    "command": [
     "cargo",
@@ -27728,7 +27728,7 @@
    "id": "picture-in-no-light",
    "issue": 398,
    "why": "Light that goes on takes no colour from a picture.",
-   "file": "crates/clusters/gpu/back.wgsl",
+   "file": "crates/clusters/gpu/hit.wgsl",
    "find": "  if (!PICTURES || told.z == 0u) {\n    return plain;\n  }",
    "replace": "  if (!PICTURES || told.z == 0u || view.count > 0u) {\n    return plain;\n  }",
    "command": [
@@ -29551,7 +29551,7 @@
     "issue": 407,
     "why": "A scene gets a person of a quarter of a million triangles, which its catalogue refuses.",
     "file": "crates/people/src/glb.rs",
-    "find": "stage.then(|| crate::stage::lighter(p))",
+    "find": "stage.then(|| crate::stage::lighter(p, form))",
     "replace": "stage.then(|| (p.clone().into_owned(), Mesh::default()))",
     "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "person", "for_a_scene"],
     "fails": ["for_a_scene_a_person_is_light_plain_and_still_expressive"]
@@ -29604,6 +29604,784 @@
   {"id": "sleeves-that-go-with-a-chest", "issue": 407, "why": "A point goes with the nearest skin, whoever's bones bear it.", "file": "crates/people/src/flesh.rs", "find": "const OTHER: f32 = 0.06;", "replace": "const OTHER: f32 = 0.0;", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--lib", "flesh"], "fails": ["flesh::tests::a_sleeve_goes_with_the_arm_that_lies_against_a_chest"]},
   {"id": "cheeks-that-go-with-shoulders", "issue": 407, "why": "The skin of a head goes with the nearest points of a body, however far they are.", "file": "crates/people/src/glb.rs", "find": "File::links(b, (&m.places, &follows), 0.03)", "replace": "File::links(b, (&m.places, &follows), 0.10)", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "body", "changes"], "fails": ["a_body_that_changes_stays_one_skin_on_its_feet"]},
   {"id": "necks-that-run-along-their-skin", "issue": 407, "why": "A point of a neck goes to where the same point is on another body, and not with the skin that it is on.", "file": "crates/people/src/body.rs", "find": "let w = lisse(0.2, 0.7, self.neck[i]);", "replace": "let w = 0.0 * self.neck[i];", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "body", "changes"], "fails": ["a_body_that_changes_stays_one_skin_on_its_feet"]},
-  {"id": "shoulders-as-high-as-arms-held-out", "issue": 407, "why": "Shoulders stay where the measured body has them, its arms half out.", "file": "crates/people/src/body.rs", "find": "shape.low += above;", "replace": "let _ = above;", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "body", "a_bare_body"], "fails": ["a_bare_body_is_one_skin_with_five_toes_and_the_shoulders_of_people"]}
-]
+  {"id": "tops-drawn-from-one-breast-to-the-other", "issue": 407, "why": "A top goes straight between two breasts, as a cloth tied around the chest would.", "file": "crates/people/src/close.rs", "find": "0.008 + 0.022 * lisse(0.008, 0.060, q.x.abs())", "replace": "0.030 + 0.0 * lisse(0.008, 0.060, q.x.abs())", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "body", "what_is_worn"], "fails": ["what_is_worn_close_is_cut_to_a_pattern_and_lies_on_the_skin"]},
+  {"id": "patterns-laid-on-one-another", "issue": 407, "why": "The pieces of a garment are painted on the same place of its picture: each has the seams of the others.", "file": "crates/people/src/close.rs", "find": "left += (b.1.x - b.0.x).max(0.0) + gap;", "replace": "left += gap;", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "body", "what_is_worn"], "fails": ["what_is_worn_close_is_cut_to_a_pattern_and_lies_on_the_skin"]},
+  {"id": "leggings-on-hands", "issue": 407, "why": "Leggings cover all that is lower than a waist, and a hand that hangs is.", "file": "crates/people/src/close.rs", "find": "// (A hand hangs lower than a hip, and is no part of it.)\n                [top.min(leg).min(0.30 - x), top, leg_side]", "replace": "// (A hand hangs lower than a hip, and is no part of it.)\n                [top.min(leg), top, leg_side]", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "body", "what_is_worn"], "fails": ["what_is_worn_close_is_cut_to_a_pattern_and_lies_on_the_skin"]},
+  {"id": "hairs-told-in-the-order-they-grow", "issue": 407, "why": "The first hairs of a file are those of one side of the head: a reader that takes a part of them leaves the rest bald.", "file": "crates/people/src/stage.rs", "find": "all.swap(i, j.min(of - 1));", "replace": "let _ = j;", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "body", "a_person_who"], "fails": ["a_person_who_is_looked_at_has_each_of_its_hairs"]},
+  {"id": "hair-that-hides-nothing", "issue": 407, "why": "A hair at the root of thousands sees as much of the sky as one on top.", "file": "crates/people/src/stage.rs", "find": "open += share * (-deep).exp()", "replace": "open += share * (-0.0 * deep).exp()", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "body", "a_person_who"], "fails": ["a_person_who_is_looked_at_has_each_of_its_hairs"]},
+  {"id": "hair-that-breaks-on-a-shoulder", "issue": 407, "why": "A hair is lifted where it would go into a shoulder, and what is beside it is not: it breaks there.", "file": "crates/people/src/stage.rs", "find": "line[k] = was[k].lerp((was[k - 1] + was[k + 1]) * 0.5, 0.8 * sharp);", "replace": "line[k] = was[k].lerp((was[k - 1] + was[k + 1]) * 0.5, 0.0 * sharp);", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "body", "a_person_who"], "fails": ["a_person_who_is_looked_at_has_each_of_its_hairs"]},
+  {"id": "shoulders-as-high-as-arms-held-out", "issue": 407, "why": "Shoulders stay where the measured body has them, its arms half out.", "file": "crates/people/src/body.rs", "find": "shape.low += above;", "replace": "let _ = above;", "command": ["cargo", "test", "-q", "--release", "-p", "this-3d-people", "--test", "body", "a_bare_body"], "fails": ["a_bare_body_is_one_skin_with_five_toes_and_the_shoulders_of_people"]},
+ {
+  "id": "mouth-triangles-of-two-matters",
+  "issue": 407,
+  "why": "Where gum meets lining or tongue a triangle has corners of two matters, and whoever reads the matter between them finds a third one.",
+  "file": "crates/people/src/person.rs",
+  "find": "    inner.apart();\n",
+  "replace": "",
+  "command": [
+   "cargo",
+   "test",
+   "-q",
+   "--release",
+   "--locked",
+   "-p",
+   "this-3d-people",
+   "--test",
+   "person",
+   "a_matter_is_told"
+  ],
+  "fails": [
+   "a_matter_is_told_beside_the_colour_and_no_triangle_is_of_two"
+  ]
+ },
+ {
+  "id": "matter-told-in-the-opacity-of-a-colour",
+  "issue": 407,
+  "why": "What a point of a mouth is made of is added to the opacity of its colour, which is then no colour to a reader that knows only glTF.",
+  "file": "crates/people/src/person.rs",
+  "find": "[c.x, c.y, c.z, shows[i].clamp(0.0, 1.0)]",
+  "replace": "[c.x, c.y, c.z, f32::from(kinds[i] as u8) + shows[i].clamp(0.0, 1.0)]",
+  "command": [
+   "cargo",
+   "test",
+   "-q",
+   "--release",
+   "--locked",
+   "-p",
+   "this-3d-people",
+   "--test",
+   "person",
+   "a_matter_is_told"
+  ],
+  "fails": [
+   "a_matter_is_told_beside_the_colour_and_no_triangle_is_of_two"
+  ]
+ },
+ {
+  "id": "shoe-triangles-of-two-weaves",
+  "issue": 407,
+  "why": "Between the trim of a shoe and its lining a triangle is of leather at one corner and of cord at another: half-way is rubber, that is not there.",
+  "file": "crates/people/src/attire.rs",
+  "find": "let told = mesh.apart();",
+  "replace": "let told: Vec<u32> = Vec::new();",
+  "command": [
+   "cargo",
+   "test",
+   "-q",
+   "--release",
+   "--locked",
+   "-p",
+   "this-3d-people",
+   "--test",
+   "person",
+   "a_matter_is_told"
+  ],
+  "fails": [
+   "a_matter_is_told_beside_the_colour_and_no_triangle_is_of_two"
+  ]
+ },
+  {
+   "id": "reflection-that-stops-short",
+   "issue": 426,
+   "why": "The way that a mirror sends the eye ends after three metres: what stands further off, or out of sight above, is missing from the floor.",
+   "file": "crates/clusters/gpu/glance.wgsl",
+   "find": "let found = meets(start, goes, 0.25 * foot, 1e9);",
+   "replace": "let found = meets(start, goes, 0.25 * foot, 3.0);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_polished_floor_shows_what_stands_around_it"
+   ],
+   "fails": [
+    "a_polished_floor_shows_what_stands_around_it"
+   ]
+  },
+  {
+   "id": "reflection-without-the-sun",
+   "issue": 426,
+   "why": "What a mirror shows is lit by all but the sun.",
+   "file": "crates/clusters/gpu/shine.wgsl",
+   "find": "var falls = view.sunlight.rgb * sun_on(place, face, foot, rough) + lamps_on(place, face, foot, rough);",
+   "replace": "var falls = lamps_on(place, face, foot, rough);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_polished_floor_shows_what_stands_around_it"
+   ],
+   "fails": [
+    "a_polished_floor_shows_what_stands_around_it"
+   ]
+  },
+  {
+   "id": "reflection-kept-where-it-was",
+   "issue": 426,
+   "why": "A reflection taken over from the frame before is taken from the same place of the screen rather than from where the surface was then: once the eye turns, it trails behind.",
+   "file": "crates/clusters/gpu/glance.wgsl",
+   "find": "let spot = vec2<i32>(floor((then_.xy / then_.w * vec2<f32>(0.5, -0.5) + 0.5) * vec2<f32>(view.size) * 0.5));",
+   "replace": "let spot = vec2<i32>(id.xy);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_polished_floor_shows_what_stands_around_it"
+   ],
+   "fails": [
+    "a_polished_floor_shows_what_stands_around_it"
+   ]
+  },
+  {
+   "id": "reflection-of-the-face-beside-it",
+   "issue": 426,
+   "why": "A pixel takes what came back along the four ways around it by how far from the eye they began alone: at the line where two polished faces meet they began as far, and each face shows what the other one sends the eye to.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "let counts = all[k].level * stands_for(all[k].apart, nearest);",
+   "replace": "let counts = all[k].level;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "where_two_polished_faces_meet_each_shows_its_own"
+   ],
+   "fails": [
+    "where_two_polished_faces_meet_each_shows_its_own"
+   ]
+  },
+  {
+   "id": "reflection-kept-from-the-face-beside-it",
+   "issue": 426,
+   "why": "What is kept from the frame before is told with the way that its block would follow now, and not with the one that it came back along: a block on the line between two polished faces keeps what the other face showed, and the pixels around take it for their own.",
+   "file": "crates/clusters/gpu/glance.wgsl",
+   "find": "went = vec2<u32>(came, bitcast<u32>(-2.0));",
+   "replace": "went = vec2<u32>(folded(goes), bitcast<u32>(-2.0));",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "where_two_polished_faces_meet_each_shows_its_own"
+   ],
+   "fails": [
+    "where_two_polished_faces_meet_each_shows_its_own"
+   ]
+  },
+  {
+   "id": "reflection-of-a-face-turned-a-little",
+   "issue": 426,
+   "why": "Ways that are up to seventeen degrees apart count as one: two polished faces that are turned eight degrees from one another show each other along their line.",
+   "file": "crates/clusters/gpu/common.wgsl",
+   "find": "const AS_ONE = 0.01;",
+   "replace": "const AS_ONE = 0.3;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "where_two_polished_faces_meet_each_shows_its_own"
+   ],
+   "fails": [
+    "where_two_polished_faces_meet_each_shows_its_own"
+   ]
+  },
+  {
+   "id": "round-mirror-held-to-be-flat",
+   "issue": 426,
+   "why": "A pixel takes what came back along its own way and no other, whatever the ways around it say of how the surface turns there: a polished ball, round or of small flat faces, shows what is known for its tile instead of what is around it.",
+   "file": "crates/clusters/gpu/common.wgsl",
+   "find": "(AS_ONE + min(3.0 * nearest, AS_NEAR))",
+   "replace": "AS_ONE",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "where_two_polished_faces_meet_each_shows_its_own"
+   ],
+   "fails": [
+    "where_two_polished_faces_meet_each_shows_its_own"
+   ]
+  },
+  {
+   "id": "thin-face-shows-the-one-around-the-corner",
+   "issue": 426,
+   "why": "Where no way around a pixel goes as it does, the nearest stands in however far it goes: a side of a post that is one pixel thin shows what the side around the corner sends the eye to, a mirror of something else, rather than what is known for its tile.",
+   "file": "crates/clusters/gpu/common.wgsl",
+   "find": "min(3.0 * nearest, AS_NEAR)",
+   "replace": "3.0 * nearest",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "where_two_polished_faces_meet_each_shows_its_own"
+   ],
+   "fails": [
+    "where_two_polished_faces_meet_each_shows_its_own"
+   ]
+  },
+  {
+   "id": "cave-open-through-a-corner",
+   "issue": 432,
+   "why": "Two cells of a plan that only touch by a corner communicate: one walks round a gate.",
+   "file": "crates/places/src/cave.rs",
+   "find": "o[v * l + u] -= 0.45 * t * t;",
+   "replace": "o[v * l + u] += 0.45 * t * t;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-places",
+    "--lib"
+   ],
+   "fails": [
+    "a_corner_lets_nobody_through"
+   ]
+  },
+  {
+   "id": "steps-off-the-slope-one-climbs",
+   "issue": 432,
+   "why": "The steps that are seen are laid one too high: feet go through them.",
+   "file": "crates/places/src/dress/halls.rs",
+   "find": "v.low + (k as f32 + 0.5) * h",
+   "replace": "v.low + (k as f32 + 1.5) * h",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-places",
+    "--lib"
+   ],
+   "fails": [
+    "the_steps_follow_the_slope"
+   ]
+  },
+  {
+   "id": "void-between-two-walls",
+   "issue": 432,
+   "why": "Two walls that are not quite straight stop at the corner where they should cross: the void shows between them.",
+   "file": "crates/places/src/dress/halls.rs",
+   "find": "const LAP: f32 = 0.06;",
+   "replace": "const LAP: f32 = 0.0;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-places",
+    "--lib"
+   ],
+   "fails": [
+    "no_void_shows_between_the_stones"
+   ]
+  },
+  {
+   "id": "joints-cut-by-one-course-alone",
+   "issue": 432,
+   "why": "The edge between two courses is cut by the joints of one alone: where the sheet turns, the other goes straight across, and up to 11 cm open between their stones.",
+   "file": "crates/places/src/mason.rs",
+   "find": "l.extend(&cuts[&b.to_bits()]);",
+   "replace": "let _ = &cuts;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-places",
+    "--lib"
+   ],
+   "fails": [
+    "stones_that_touch_share_their_edges"
+   ]
+  },
+  {
+   "id": "stones-laid-twice",
+   "issue": 432,
+   "why": "Every stone is laid twice in the same place: each edge still has as many triangles on one side as on the other.",
+   "file": "crates/places/src/mason.rs",
+   "find": "self.stone(at, d, cut, &edges, &sides);",
+   "replace": "self.stone(at, d, cut, &edges, &sides); self.stone(at, d, cut, &edges, &sides);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-places",
+    "--lib"
+   ],
+   "fails": [
+    "stones_that_touch_share_their_edges"
+   ]
+  },
+  {
+   "id": "no-stone-laid",
+   "issue": 432,
+   "why": "No stone is laid at all: what is empty has no open edge either.",
+   "file": "crates/places/src/mason.rs",
+   "find": "self.stone(at, d, cut, &edges, &sides);",
+   "replace": "let _ = (d, &edges, &sides, cut, at);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-places",
+    "--lib"
+   ],
+   "fails": [
+    "stones_that_touch_share_their_edges"
+   ]
+  },
+  {
+   "id": "stone-smooth-from-near",
+   "issue": 432,
+   "why": "Each size of the spots of a stone counts for less than the one twice as large: from near it is smooth, and looks worked out.",
+   "file": "crates/places/src/matter.rs",
+   "find": "let spots = heap(side, [lumps(0.4); 2], 1.0, seed ^ 1);",
+   "replace": "let spots = heap(side, [lumps(0.4); 2], 0.5, seed ^ 1);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-places",
+    "--lib"
+   ],
+   "fails": [
+    "every_size_has_as_much_contrast_as_any_other"
+   ]
+  },
+  {
+   "id": "stone-cut-anywhere",
+   "issue": 432,
+   "why": "A stone is cut out of the quarry whatever it has to look like: the ones that are black with smoke are as pale as the others.",
+   "file": "crates/places/src/matter.rs",
+   "find": "let wanted = ((0.92 - light) * 1.1).clamp(0.0, 1.0);",
+   "replace": "let wanted = (light * 0.0 + 0.3).clamp(0.0, 1.0);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-places",
+    "--lib"
+   ],
+   "fails": [
+    "a_stone_is_cut_where_the_quarry_looks_like_it"
+   ]
+  },
+  {
+   "id": "flame-that-lights-twice",
+   "issue": 432,
+   "why": "What lamps tell the light of lights what is around it as well.",
+   "file": "crates/clusters/gpu/unfold.wgsl",
+   "find": "max(matter.emission[i], 0.0)",
+   "replace": "abs(matter.emission[i])",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_lamps_tell_the_light_of_is_seen_and_lights_nothing"
+   ],
+   "fails": [
+    "what_lamps_tell_the_light_of_is_seen_and_lights_nothing"
+   ]
+  },
+  {
+   "id": "lens-that-is-never-opened",
+   "issue": 432,
+   "why": "A photograph is taken with a lens that nobody opens or closes.",
+   "file": "crates/clusters/gpu/look.wgsl",
+   "find": " * MIDDLING * exp2(-middle);",
+   "replace": " * MIDDLING;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_photograph_shows_what_there_is_whatever_the_light"
+   ],
+   "fails": [
+    "a_photograph_shows_what_there_is_whatever_the_light"
+   ]
+  },
+  {
+   "id": "lens-that-spills-nothing",
+   "issue": 432,
+   "why": "A lamp that is far too bright ends where it ends, as through no lens there is.",
+   "file": "crates/clusters/gpu/show.wgsl",
+   "find": "const ASTRAY = 0.065;",
+   "replace": "const ASTRAY = 0.0;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_photograph_shows_what_there_is_whatever_the_light"
+   ],
+   "fails": [
+    "a_photograph_shows_what_there_is_whatever_the_light"
+   ]
+  },
+  {
+   "id": "stones-of-one-weight-are-one",
+   "issue": 432,
+   "why": "Stones are known by their weight alone: two far apart that were given the same one are cut out as one.",
+   "file": "crates/places/src/matter.rs",
+   "find": "    let triangles = mesh.indices.as_chunks::<3>().0;",
+   "replace": "    let mut triangles = mesh.indices.as_chunks::<3>().0.to_vec();\n    triangles.sort_by_key(|t| weight(t[0]).to_bits());",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-places",
+    "--lib"
+   ],
+   "fails": [
+    "a_stone_is_what_follows_one_another_and_lies_in_the_quarry"
+   ]
+  },
+  {
+   "id": "eye-that-remembers-another-place",
+   "issue": 432,
+   "why": "The eye goes on from the light of another place, or of long ago.",
+   "file": "crates/clusters/gpu/look.wgsl",
+   "find": "let goes_on = (view.flags & KNOWN) != 0u && eye.long > 0.0 && eye.frame.x + 1u == view.count;",
+   "replace": "let goes_on = eye.long > 0.0;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_photograph_shows_what_there_is_whatever_the_light"
+   ],
+   "fails": [
+    "a_photograph_shows_what_there_is_whatever_the_light"
+   ]
+  },
+  {
+   "id": "weights-drawn-by-chance",
+   "issue": 432,
+   "why": "The weight that tells a stone from the others is drawn by chance: of some thousands two have the same.",
+   "file": "crates/places/src/mason.rs",
+   "find": "self.told = self.told.wrapping_add(0x9E37_79B1);",
+   "replace": "self.told = hash(self.told as i32, 1, 0x57);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-places",
+    "--lib"
+   ],
+   "fails": [
+    "no_two_stones_are_told_by_the_same_weight"
+   ]
+  },
+  {
+   "id": "stain-that-is-simplified-away",
+   "issue": 432,
+   "why": "What lies on a flat floor is no reason to keep its triangles: from a little way off its stains are gone.",
+   "file": "crates/clusters/src/simplify.rs",
+   "find": "const STAINED: f32 = 0.7;",
+   "replace": "const STAINED: f32 = 0.0;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_stain_is_not_simplified_away"
+   ],
+   "fails": [
+    "a_stain_is_not_simplified_away"
+   ]
+  },
+  {
+   "id": "tint-between-the-wrong-two",
+   "issue": 432,
+   "why": "The darker of the two tints that those of a cluster lie between is taken for the lighter one.",
+   "file": "crates/clusters/src/pack.rs",
+   "find": "told(low) | (told(high) << 16)",
+   "replace": "told(high) | (told(low) << 16)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "a_tint_goes_over_a_surface_from_vertex_to_vertex"
+   ],
+   "fails": [
+    "a_tint_goes_over_a_surface_from_vertex_to_vertex"
+   ]
+  },
+  {
+   "id": "water-that-leaves-a-wall-rough",
+   "issue": 432,
+   "why": "What lies over a surface changes its colour alone.",
+   "file": "crates/clusters/gpu/shade.wgsl",
+   "find": "plain.roughness *= left.a;",
+   "replace": "plain.roughness *= 1.0;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "water_smooths_what_it_covers"
+   ],
+   "fails": [
+    "water_smooths_what_it_covers"
+   ]
+  },
+  {
+   "id": "alpha-taken-for-roughness",
+   "issue": 432,
+   "why": "The fourth part of a colour is how rough a surface is left, even where it is how much one sees through.",
+   "file": "crates/clusters/src/glb.rs",
+   "find": "own[\"extras\"][\"alpha\"] == \"roughness\"",
+   "replace": "own[\"extras\"][\"alpha\"] != \"none\"",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-clusters",
+    "--test",
+    "glb"
+   ],
+   "fails": [
+    "a_file_tells_what_lies_over_a_surface"
+   ]
+  },
+  {
+   "id": "damp-that-is-not-solved",
+   "issue": 432,
+   "why": "The equation of damp is gone over a few times and left: what comes out looks like damp, and is not how high it rises.",
+   "file": "crates/places/src/age.rs",
+   "find": "for _ in 0..4000 {",
+   "replace": "for _ in 0..12 {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-places",
+    "--lib"
+   ],
+   "fails": [
+    "damp_rises_as_the_equation_says"
+   ]
+  },
+  {
+   "id": "water-that-is-lost",
+   "issue": 432,
+   "why": "A drop that falls where nothing is told to be under it is gone.",
+   "file": "crates/places/src/age.rs",
+   "find": "w.left[i] += falls * goes;",
+   "replace": "w.left[i] += 0.0 * goes;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-places",
+    "--lib"
+   ],
+   "fails": [
+    "water_keeps_its_volume"
+   ]
+  },
+  {
+   "id": "joint-above-a-joint",
+   "issue": 432,
+   "why": "A stone is laid without a look at the course below.",
+   "file": "crates/places/src/bond.rs",
+   "find": "if r > 0 {",
+   "replace": "if r > h {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-places",
+    "--lib"
+   ],
+   "fails": [
+    "stones_keep_to_all_the_rules"
+   ]
+  },
+  {
+   "id": "four-slabs-at-one-point",
+   "issue": 432,
+   "why": "Four slabs of a floor may meet at one point.",
+   "file": "crates/places/src/bond.rs",
+   "find": "one(&of.map(|e| (e, false)));",
+   "replace": "let _ = &of;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-places",
+    "--lib"
+   ],
+   "fails": [
+    "stones_keep_to_all_the_rules"
+   ]
+  },
+  {
+   "id": "side-cut-for-one-of-two",
+   "issue": 432,
+   "why": "Whether a side of a triangle is cut goes by who asks: of two stones that meet there one has a corner that the other lacks.",
+   "file": "crates/places/src/age.rs",
+   "find": "long > 1.5 * self.skin.pitch && self.changes(p, q);",
+   "replace": "long > 1.5 * self.skin.pitch && self.changes(p, q) && k % 5 > 0;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-places",
+    "--lib"
+   ],
+   "fails": [
+    "a_surface_is_cut_where_a_stain_needs_it"
+   ]
+  },
+  {
+   "id": "rock-rounded-by-one-end",
+   "issue": 432,
+   "why": "Where a side of rock is cut, its middle goes by the normal of the end that asks first: two pieces that meet there part.",
+   "file": "crates/places/src/age.rs",
+   "find": "Some(middle - 0.75 * onto / 2.0)",
+   "replace": "Some(middle - 0.75 * onto / 2.0 + Vec3::Y * 2e-4 * (*k % 2) as f32)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-places",
+    "--lib"
+   ],
+   "fails": [
+    "rock_that_is_cut_finer_has_no_hole"
+   ]
+  }
+ ]
 }

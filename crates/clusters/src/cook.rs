@@ -244,7 +244,15 @@ impl Kitchen<'_> {
                 let v = v as usize;
                 let way = own.tangents.get(v).copied().unwrap_or_default();
                 let skin = own.skins.get(v).copied();
-                (own.positions[v], own.normals[v], own.uvs[v], way, skin)
+                let tint = own.tints.get(v).copied();
+                (
+                    own.positions[v],
+                    own.normals[v],
+                    own.uvs[v],
+                    way,
+                    skin,
+                    tint,
+                )
             },
             self.step,
             self.textured,
@@ -356,6 +364,7 @@ impl Kitchen<'_> {
             // What a group made is numbered after what the others did.
             let own = &mut self.vertices;
             let told_ways = !own.tangents.is_empty();
+            let told_tints = !own.tints.is_empty();
             let from = own.positions.len() as u32;
             for vertex in coarse.made {
                 own.place.push(own.positions.len() as u32);
@@ -365,6 +374,9 @@ impl Kitchen<'_> {
                 own.uvs.push(vertex.uv);
                 if told_ways {
                     own.tangents.push(vertex.tangent);
+                }
+                if told_tints {
+                    own.tints.push(vertex.tint);
                 }
                 own.materials.push(vertex.material);
                 if let Some(skin) = vertex.skin {
@@ -405,6 +417,9 @@ impl Kitchen<'_> {
                 if !own.tangents.is_empty() {
                     own.tangents[next] = own.tangents[source + k];
                 }
+                if !own.tints.is_empty() {
+                    own.tints[next] = own.tints[source + k];
+                }
                 own.materials[next] = own.materials[source + k];
                 if !own.skins.is_empty() {
                     own.skins[next] = own.skins[source + k];
@@ -418,6 +433,7 @@ impl Kitchen<'_> {
         own.areas.truncate(next);
         own.uvs.truncate(next);
         own.tangents.truncate(next);
+        own.tints.truncate(next);
         own.materials.truncate(next);
         own.skins.truncate(next);
         own.place.truncate(next);

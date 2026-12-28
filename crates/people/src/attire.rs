@@ -337,7 +337,7 @@ fn triangles(p: &[Vec3], t: &[[u32; 3]]) -> Vec<[Vec3; 3]> {
 pub(crate) fn welded(p: &[Vec3], key: &[Vec3], indices: &[u32]) -> Vec<Vec3> {
     let one = close::weld(key);
     let mut n = vec![Vec3::ZERO; p.len()];
-    for t in indices.chunks_exact(3) {
+    for t in indices.as_chunks::<3>().0.iter() {
         let [a, b, c] = [t[0], t[1], t[2]].map(|i| p[i as usize]);
         let f = (b - a).cross(c - a);
         for i in t {
@@ -362,7 +362,7 @@ fn finer(
 
     let mut halves: HashMap<(u32, u32), u32> = HashMap::new();
     let mut out = Vec::with_capacity(m.indices.len() * 2);
-    for t in std::mem::take(&mut m.indices).chunks_exact(3) {
+    for t in std::mem::take(&mut m.indices).as_chunks::<3>().0.iter() {
         let mut half = |a: u32, b: u32| -> Option<u32> {
             let (i, j) = (a.min(b), a.max(b));
             if !(cut[i as usize] && cut[j as usize]) {
@@ -630,7 +630,9 @@ pub fn dress(
             });
             mesh.indices = mesh
                 .indices
-                .chunks_exact(3)
+                .as_chunks::<3>()
+                .0
+                .iter()
                 .filter(|t| !t.iter().all(|i| gone[*i as usize] && !near[*i as usize]))
                 .flatten()
                 .copied()
@@ -748,7 +750,7 @@ pub fn dress(
     let links = crate::flesh::links(s.mean, &s.triangles, &s.follows, (&mean, &follows), 0.05);
     let one = close::weld(&mean);
     let mut around: Vec<Vec<u32>> = vec![Vec::new(); mean.len()];
-    for t in mesh.indices.chunks_exact(3) {
+    for t in mesh.indices.as_chunks::<3>().0.iter() {
         let t = [t[0], t[1], t[2]].map(|i| one[i as usize]);
         for k in 0..3 {
             around[t[k] as usize].extend([t[(k + 1) % 3], t[(k + 2) % 3]]);
@@ -818,7 +820,9 @@ pub fn dress(
     // What each of its points sees, and how deep its flesh is.
     let fine: Vec<[u32; 3]> = mesh
         .indices
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .map(|t| [t[0], t[1], t[2]])
         .collect();
     let own = Tree::new(triangles(&mesh.places, &fine));
@@ -881,7 +885,9 @@ pub fn dress(
     let mut close = (
         vec![f32::MIN; mean.len()],
         mesh.indices
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .map(|t| [t[0], t[1], t[2]])
             .collect(),
     );
@@ -928,7 +934,9 @@ pub fn dress(
     }
     mesh.indices = mesh
         .indices
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .zip(&hides)
         .filter(|(_, h)| !**h)
         .flat_map(|(t, _)| t.to_vec())
@@ -997,32 +1005,33 @@ fn shod(h: &Shoes, wears: &Attire, all: &Apart, reach: f32) -> Worn {
         .zip(&h.parts)
         .zip(&seen)
         .map(|((p, part), v)| {
-            let (c, w) = colour(*part);
+            let c = colour(*part).0;
             let dirt =
                 0.30 * lisse(0.022, 0.0, p.y - floor) + 0.10 * lisse(0.05, 0.02, p.y - floor);
             let c = c.lerp(
                 Vec3::new(0.16, 0.135, 0.105),
                 dirt * (0.7 + 0.5 * crate::noise::cloud(*p, 0.012, 3)),
             );
-            [
-                c.x,
-                c.y,
-                c.z,
-                w as u8 as f32 + 0.02 + 0.95 * v.clamp(0.0, 1.0),
-            ]
+            [c.x, c.y, c.z, v.clamp(0.0, 1.0)]
         })
         .collect();
+    let mut mesh = Mesh {
+        places: h.places.clone(),
+        normals: h.normals.clone(),
+        uv: h.uv.clone(),
+        colours,
+        kinds: h.parts.iter().map(|part| colour(*part).1 as u8).collect(),
+        indices: h.triangles.iter().flatten().copied().collect(),
+        ..Mesh::default()
+    };
+    // (Between the trim and the lining, between an upper and its sole, a triangle is of one of them.)
+    let mut follows = h.follows.clone();
+    let told = mesh.apart();
+    follows.extend(told.iter().map(|i| h.follows[*i as usize]));
     Worn {
         name: SHOES[wears.shoes.0].0,
-        mesh: Mesh {
-            places: h.places.clone(),
-            normals: h.normals.clone(),
-            uv: h.uv.clone(),
-            colours,
-            indices: h.triangles.iter().flatten().copied().collect(),
-            ..Mesh::default()
-        },
-        follows: h.follows.clone(),
+        mesh,
+        follows,
         maps: None,
         weave: Weave::Leather,
     }

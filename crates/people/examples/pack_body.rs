@@ -49,7 +49,9 @@ fn main() {
     let dir = Path::new(&a[0]);
     let read = |n: &str| array(&dir.join(format!("{n}.npy")));
     let three = |v: &[f64]| -> Vec<Vec3> {
-        v.chunks_exact(3)
+        v.as_chunks::<3>()
+            .0
+            .iter()
             .map(|p| Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32) * 0.01)
             .collect()
     };
@@ -58,7 +60,9 @@ fn main() {
     // Where each joint is: its inverse bind is a move, a turn and a scale.
     let bind = read("inverse_bind_pose").1;
     let places: Vec<Vec3> = bind
-        .chunks_exact(8)
+        .as_chunks::<8>()
+        .0
+        .iter()
         .map(|t| {
             let t: Vec<f32> = t.iter().map(|x| *x as f32).collect();
             Quat::from_xyzw(t[3], t[4], t[5], t[6]).conjugate() * -Vec3::new(t[0], t[1], t[2])
@@ -88,12 +92,16 @@ fn main() {
     let keep: Vec<bool> = mean.iter().map(|p| p.y < 1.54).collect();
     let faces: Vec<[u32; 3]> = read("faces")
         .1
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .map(|t| [t[0] as u32, t[1] as u32, t[2] as u32])
         .collect();
     let on: Vec<[u32; 3]> = read("texcoord_faces")
         .1
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .map(|t| [t[0] as u32, t[1] as u32, t[2] as u32])
         .collect();
     let kept: Vec<usize> = (0..faces.len())
@@ -118,7 +126,9 @@ fn main() {
     let (triangles, points) = ranks(kept.iter().map(|k| faces[*k]).collect(), mean.len());
     let coords: Vec<Vec2> = read("texcoords")
         .1
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|p| Vec2::new(p[0] as f32, 1.0 - p[1] as f32))
         .collect();
     let (on, places_on) = ranks(kept.iter().map(|k| on[*k]).collect(), coords.len());

@@ -34,7 +34,9 @@ impl Rig {
     fn read(dir: &Path, ours: &[Vec3]) -> Self {
         let read = |n: &str| array(&dir.join(format!("{n}.npy")));
         let three = |v: Vec<f64>| -> Vec<DVec3> {
-            v.chunks_exact(3)
+            v.as_chunks::<3>()
+                .0
+                .iter()
                 .map(|p| DVec3::new(p[0], p[1], p[2]))
                 .collect()
         };
@@ -109,13 +111,17 @@ impl Rig {
             offsets: three(read("joint_offsets").1),
             pre: read("joint_prerotations")
                 .1
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|q| DQuat::from_xyzw(q[0], q[1], q[2], q[3]))
                 .collect(),
             does,
             bind: read("inverse_bind_pose")
                 .1
-                .chunks_exact(8)
+                .as_chunks::<8>()
+                .0
+                .iter()
                 .map(|t| {
                     (
                         DVec3::new(t[0], t[1], t[2]),

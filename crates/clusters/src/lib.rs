@@ -19,7 +19,7 @@ mod weld;
 
 pub use cluster::{MOST_TRIANGLES, MOST_VERTICES};
 pub use cook::{Options, Told, cook};
-pub use geometry::{P, Sphere};
+pub use geometry::{P, Sphere, Tint};
 pub use pack::{
     CHILD, CLUSTER, DEEPEST, EDITION, HEAD, LEAF, MAGIC, Packed, Parts, WIDE, fold, unfold,
 };

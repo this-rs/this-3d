@@ -228,6 +228,15 @@ impl File {
                 "VEC4"
             ));
         }
+        // (What each point is made of is a number of its own, not a part of its colour: a reader that knows only glTF is given colours from 0 to 1.)
+        if !m.kinds.is_empty() {
+            a["_KIND"] = json!(self.read(
+                numbers(m.kinds.iter().map(|k| f32::from(*k))),
+                5126,
+                m.kinds.len(),
+                "SCALAR"
+            ));
+        }
         json!({"attributes": a, "indices": self.indices(&m.indices, m.places.len()), "material": material})
     }
     /// Hair: a point each — its root, the skin it stands on, its way and width, its colour and length, the triangle that holds it.
@@ -790,7 +799,7 @@ pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8
         materials.push(skin("body", 2 * per));
         let mut k = 3 * per;
         for w in &b.worn {
-            // (`toile`: its weave, or, for what has no picture, that each point says its own in the place of its opacity.)
+            // (`toile`: its weave. What has no picture says the weave of each point in `_KIND`, and how much each sees of the outside in the opacity of its colour.)
             let mut m = json!({"name": w.name, "doubleSided": true, "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 1.0}, "extras": {"this": {"toile": w.weave as u8}}});
             if w.maps.is_some() {
                 m["pbrMetallicRoughness"]["baseColorTexture"] = json!({"index": k});

@@ -209,6 +209,7 @@ impl Eye {
             shadow: false,
             steady: false,
             bounced: false,
+            reflections: false,
             whole: false,
             cut: false,
             show: 0,
@@ -217,7 +218,7 @@ impl Eye {
             above: [3.; 4],
             below: [3.; 4],
             behind: [0.; 4],
-            environment: Environment::default(),
+            environment: Environment::AS_IT_IS,
         }
     }
     /// The way through a place of the screen, in pixels from its upper left.
@@ -1264,6 +1265,7 @@ fn light_goes_on_from_what_a_picture_shows() {
         below: [0.; 4],
         steady: true,
         bounced: true,
+        reflections: false,
         shadow: true,
         show: 4,
         ..eye.view()

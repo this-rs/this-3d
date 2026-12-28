@@ -45,10 +45,73 @@ pub struct Mesh {
     pub places: Vec<Vec3>,
     pub normals: Vec<Vec3>,
     pub uv: Vec<Vec2>,
+    /// The colour of each point, as a colour is: its red, its green and its blue, then how much it sees of the outside, all from 0 to 1.
     pub colours: Vec<[f32; 4]>,
+    /// What each point is made of, where a mesh is of several matters (`mouth::Matter`, `fabric::Weave`). Empty: of one. A whole number of its
+    /// own, that no colour carries: between two points, half-way from one matter to another is a third one.
+    pub kinds: Vec<u8>,
     pub indices: Vec<u32>,
     pub shapes: Vec<Moved>,
     pub follows: Vec<[f32; 3]>,
+}
+impl Mesh {
+    /// Afterwards no triangle is of two matters: each is of the least of those of its corners (in a mouth a point is of the greatest of what
+    /// touches it, so that is what the triangle is), and the corners that are of another are told again for it, as they are but for their
+    /// matter. Says, for each point added, the one it was told from, for whoever keeps something else by point.
+    pub fn apart(&mut self) -> Vec<u32> {
+        if self.kinds.is_empty() {
+            return Vec::new();
+        }
+        assert_eq!(
+            self.kinds.len(),
+            self.places.len(),
+            "a matter for each point"
+        );
+        let first = self.places.len();
+        // (What follows joints is told for every point, or left to who draws it.)
+        let follows = self.follows.len() == first;
+        let mut told: Vec<(u32, u8)> = Vec::new();
+        let mut again: HashMap<(u32, u8), u32> = HashMap::new();
+        for t in self.indices.as_chunks_mut::<3>().0 {
+            let least = t
+                .iter()
+                .map(|i| self.kinds[*i as usize])
+                .min()
+                .unwrap_or_default();
+            for i in t.iter_mut() {
+                if self.kinds[*i as usize] != least {
+                    let old = *i;
+                    *i = *again.entry((old, least)).or_insert_with(|| {
+                        told.push((old, least));
+                        (first + told.len() - 1) as u32
+                    });
+                }
+            }
+        }
+        for (old, kind) in &told {
+            let old = *old as usize;
+            self.places.push(self.places[old]);
+            self.normals.push(self.normals[old]);
+            self.uv.push(self.uv[old]);
+            self.colours.push(self.colours[old]);
+            self.kinds.push(*kind);
+            if follows {
+                self.follows.push(self.follows[old]);
+            }
+        }
+        // (What an expression adds to a point it adds to those told from it. They come after all others, in their order: the ranks stay in theirs.)
+        for s in &mut self.shapes {
+            let at: HashMap<u32, usize> = s.at.iter().enumerate().map(|(k, i)| (*i, k)).collect();
+            for (k, (old, _)) in told.iter().enumerate() {
+                if let Some(of) = at.get(old).copied() {
+                    s.at.push((first + k) as u32);
+                    s.places.push(s.places[of]);
+                    s.normals.push(s.normals[of]);
+                }
+            }
+        }
+        told.into_iter().map(|(old, _)| old).collect()
+    }
 }
 /// What an expression, done fully, adds to a mesh: to these vertices, so much to their place and to their normal.
 #[derive(Debug, Clone, Default)]
@@ -618,6 +681,46 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
         |part: Part, side: usize, dice: &mut Dice| -> ((Mesh, Maps, Vec<Strand>), Vec<Long>) {
             let (mut mesh, who, _) = mesh(&[part]);
             points.borrow_mut().push(who.clone());
+            // Where it ends, over the body, it ends along a line: each corner past it comes back to it.
+            if finish.body {
+                let far: Vec<f32> = mesh.places.iter().map(|q| body::seam(*q)).collect();
+                let mut to: HashMap<u32, u32> = HashMap::new();
+                for t in mesh
+                    .indices
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .filter(|t| t[0] != t[1])
+                {
+                    for a in t {
+                        for b in t {
+                            if far[*a as usize] < body::EDGE
+                                && far[*b as usize] > body::EDGE
+                                && to
+                                    .get(a)
+                                    .is_none_or(|c| far[*c as usize] < far[*b as usize])
+                            {
+                                to.insert(*a, *b);
+                            }
+                        }
+                    }
+                }
+                let was = (mesh.places.clone(), mesh.uv.clone());
+                for (a, b) in to {
+                    let (a, b) = (a as usize, b as usize);
+                    let (mut low, mut high) = (0.0f32, 1.0f32);
+                    for _ in 0..12 {
+                        let t = 0.5 * (low + high);
+                        if body::seam(was.0[a].lerp(was.0[b], t)) < body::EDGE {
+                            low = t;
+                        } else {
+                            high = t;
+                        }
+                    }
+                    mesh.places[a] = was.0[a].lerp(was.0[b], high);
+                    mesh.uv[a] = was.1[a].lerp(was.1[b], high);
+                }
+            }
             mesh.follows = who
                 .iter()
                 .map(|a| neck::follows(neutral[*a as usize]))
@@ -835,14 +938,10 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
                     }
                 }
             };
-            [
-                c.x,
-                c.y,
-                c.z,
-                kinds[i] as u8 as f32 + 0.02 + 0.95 * shows[i].clamp(0.0, 1.0),
-            ]
+            [c.x, c.y, c.z, shows[i].clamp(0.0, 1.0)]
         })
         .collect();
+    inner.kinds = who.iter().map(|a| kinds[*a as usize] as u8).collect();
     // In the corner of each eye, by the nose: a small pink mound, wet, that the lids close around. In the other corner, that goes further out than the ball, the wet skin that
     // goes from the ball to the lids: without it, an eye that looks in shows a hole there.
     for (e, side, mark, back, size, colour) in [
@@ -874,9 +973,8 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
                 );
                 inner.normals.push((d / size).normalize());
                 inner.uv.push(Vec2::new(0.7 + 0.02 * d.x, 0.2 + 0.02 * d.y));
-                inner
-                    .colours
-                    .push([colour[0], colour[1], colour[2], 0.02 + 0.95 * 0.8]);
+                inner.colours.push([colour[0], colour[1], colour[2], 0.8]);
+                inner.kinds.push(Matter::Lining as u8);
             }
         }
         for j in 0..RINGS {
@@ -888,6 +986,8 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
             }
         }
     }
+    // (Where gum meets lining, or tongue, a triangle is of one of them.)
+    inner.apart();
     let [left, right] = balls;
     // (Its joints are where this head and this neck are: off the neutral ones by as much as the skin around them.)
     let joints = std::array::from_fn(|k| {
@@ -955,7 +1055,9 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
             .skin
             .0
             .indices
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .map(|t| [t[0], t[1], t[2]])
             .filter(|t| {
                 t.iter().all(|i| {
@@ -1097,7 +1199,7 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
             let one = crate::close::weld(&w.mesh.places);
             let beside = |v: &[(Vec3, f32)]| {
                 let mut sum = vec![(Vec3::ZERO, 0.0f32, 0.0f32); v.len()];
-                for t in w.mesh.indices.chunks_exact(3) {
+                for t in w.mesh.indices.as_chunks::<3>().0.iter() {
                     let t = [t[0], t[1], t[2]].map(|i| one[i as usize] as usize);
                     for k in 0..3 {
                         for (a, b) in [(t[k], t[(k + 1) % 3]), (t[(k + 1) % 3], t[k])] {

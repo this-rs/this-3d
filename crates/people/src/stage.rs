@@ -225,6 +225,7 @@ fn only(m: &Mesh, indices: &[u32]) -> (Mesh, Vec<usize>) {
             normals: pick(&m.normals, &old),
             uv: pick(&m.uv, &old),
             colours: pick(&m.colours, &old),
+            kinds: pick(&m.kinds, &old),
             follows: pick(&m.follows, &old),
             indices,
             shapes,
@@ -458,7 +459,7 @@ fn under_hair(mesh: &Mesh, maps: &mut Maps, thick: &Thick, skull: Vec3) {
     });
     let side = maps.sheet.width() as usize;
     let flat = crate::skin::Flat::laid(
-        &mut mesh.indices.chunks_exact(3).map(|t| {
+        &mut mesh.indices.as_chunks::<3>().0.iter().map(|t| {
             let t = [t[0], t[1], t[2]];
             (t, t.map(|i| mesh.uv[i as usize]))
         }),
