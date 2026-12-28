@@ -29689,8 +29689,8 @@
    "issue": 426,
    "why": "A pixel takes what came back along the four ways around it by how far from the eye they began alone: at the line where two polished faces meet they began as far, and each face shows what the other one sends the eye to.",
    "file": "crates/clusters/gpu/shade.wgsl",
-   "find": "return vec4<f32>(told.rgb, level * as_one_way(opened_out(textureLoad(glossy_way, c, 0).x), goes));",
-   "replace": "return vec4<f32>(told.rgb, level);",
+   "find": "let counts = all[k].level * stands_for(all[k].apart, nearest);",
+   "replace": "let counts = all[k].level;",
    "command": [
     "cargo",
     "test",
@@ -29710,10 +29710,79 @@
   {
    "id": "reflection-kept-from-the-face-beside-it",
    "issue": 426,
-   "why": "What came back the frame before is kept for a block whatever way it came back along: a block on the line between two polished faces keeps what the other face showed.",
+   "why": "What is kept from the frame before is told with the way that its block would follow now, and not with the one that it came back along: a block on the line between two polished faces keeps what the other face showed, and the pixels around take it for their own.",
    "file": "crates/clusters/gpu/glance.wgsl",
-   "find": " && as_one_way(opened_out(textureLoad(past_way, c, 0).x), goes) > AS_ONE) {",
-   "replace": ") {",
+   "find": "went = vec2<u32>(came, bitcast<u32>(-2.0));",
+   "replace": "went = vec2<u32>(folded(goes), bitcast<u32>(-2.0));",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "where_two_polished_faces_meet_each_shows_its_own"
+   ],
+   "fails": [
+    "where_two_polished_faces_meet_each_shows_its_own"
+   ]
+  },
+  {
+   "id": "reflection-of-a-face-turned-a-little",
+   "issue": 426,
+   "why": "Ways that are up to seventeen degrees apart count as one: two polished faces that are turned eight degrees from one another show each other along their line.",
+   "file": "crates/clusters/gpu/common.wgsl",
+   "find": "const AS_ONE = 0.01;",
+   "replace": "const AS_ONE = 0.3;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "where_two_polished_faces_meet_each_shows_its_own"
+   ],
+   "fails": [
+    "where_two_polished_faces_meet_each_shows_its_own"
+   ]
+  },
+  {
+   "id": "round-mirror-held-to-be-flat",
+   "issue": 426,
+   "why": "A pixel takes what came back along its own way and no other, whatever the ways around it say of how the surface turns there: a polished ball, round or of small flat faces, shows what is known for its tile instead of what is around it.",
+   "file": "crates/clusters/gpu/common.wgsl",
+   "find": "(AS_ONE + min(3.0 * nearest, AS_NEAR))",
+   "replace": "AS_ONE",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "where_two_polished_faces_meet_each_shows_its_own"
+   ],
+   "fails": [
+    "where_two_polished_faces_meet_each_shows_its_own"
+   ]
+  },
+  {
+   "id": "thin-face-shows-the-one-around-the-corner",
+   "issue": 426,
+   "why": "Where no way around a pixel goes as it does, the nearest stands in however far it goes: a side of a post that is one pixel thin shows what the side around the corner sends the eye to, a mirror of something else, rather than what is known for its tile.",
+   "file": "crates/clusters/gpu/common.wgsl",
+   "find": "min(3.0 * nearest, AS_NEAR)",
+   "replace": "3.0 * nearest",
    "command": [
     "cargo",
     "test",

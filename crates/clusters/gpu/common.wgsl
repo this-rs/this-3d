@@ -406,17 +406,23 @@ fn turn_in_block() -> vec2<u32> {
 }
 // Rougher than this, what a surface sends the eye from around is blurred enough that what is known for a tile will do.
 const GLOSSY = 0.25;
-// How much what came back along one way stands for what comes back along another: all of it along the same way, half of it twelve degrees
-// from there, nothing to speak of beyond thirty. A face that is turned otherwise sends the eye elsewhere, however near it is, and
-// however far from the eye: where two faces meet, this is all that tells them apart.
-fn as_one_way(a: vec3<f32>, b: vec3<f32>) -> f32 {
-  let once = max(dot(a, b), 0.0);
-  let four = once * once * once * once;
-  let more = four * four * four * four;
-  return more * more;
+// How much what came back along a way stands for a pixel: `apart` is how far that way is from the one that the surface of the pixel
+// sends the eye along, and `nearest` how far the nearest of the ways around the pixel is. All of it if it is no farther than `AS_ONE`
+// and three times the nearest, nothing at twice that. It is the ways themselves that say how the surface turns there. On a flat face
+// one of them goes as the pixel does, and a face that meets it, be it turned by two degrees only, has no say in what it shows, however
+// near it is and however far from the eye. On a round one they turn evenly: of the four around a pixel the farthest is never more than
+// two and a quarter times as far as the nearest, and all count. On a face that is smaller than two pixels, which may have none of
+// its own, the nearest stand in, but no farther than `AS_NEAR` allows: beyond that they are of a face that is turned elsewhere, as
+// beside an edge that is one pixel thin, and what is known for the tile is nearer the truth than what that face shows.
+fn stands_for(apart: f32, nearest: f32) -> f32 {
+  return clamp(2.0 - apart / (AS_ONE + min(3.0 * nearest, AS_NEAR)), 0.0, 1.0);
 }
-// Less than this of it, and a way stands for nothing of another.
-const AS_ONE = 0.05;
+// As the length of what is between two ways that are one long: a little more than half a degree; and five degrees, so that nothing
+// counts that is more than eleven away.
+const AS_ONE = 0.01;
+const AS_NEAR = 0.09;
+// Less than this of it, and a way stands for nothing of a pixel.
+const AT_ALL = 0.05;
 
 // Light as a screen is told of it.
 fn encoded(light: vec3<f32>) -> vec3<f32> {

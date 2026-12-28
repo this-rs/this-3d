@@ -559,39 +559,53 @@ fn gone(at: vec2<f32>, before: vec4<f32>) -> vec2<f32> {
 // And which way each of them went.
 @group(1) @binding(18) var glossy_way: texture_2d<u32>;
 
-// How much one of those ways tells of a pixel that is `ahead` of the eye and sends it along `goes`: nothing if it left from nearer or
-// farther, or goes elsewhere.
-fn tells_of(c: vec2<i32>, ahead: f32, goes: vec3<f32>) -> vec4<f32> {
+// What one of those ways tells of a pixel that is `ahead` of the eye and sends it along `goes`: its light; how much of it left from as
+// far as the pixel is, nothing if from nearer or farther; and how far its way is from that of the pixel.
+struct Tells {
+  light: vec3<f32>,
+  level: f32,
+  apart: f32,
+}
+fn tells_of(c: vec2<i32>, ahead: f32, goes: vec3<f32>) -> Tells {
   if (any(c < vec2<i32>(0)) || any(c >= vec2<i32>((view.size + 1u) / 2u))) {
-    return vec4<f32>(0.0);
+    return Tells(vec3<f32>(0.0), 0.0, 0.0);
   }
   let told = textureLoad(glossy, c, 0);
   if (told.a == 0.0) {
-    return vec4<f32>(0.0);
+    return Tells(vec3<f32>(0.0), 0.0, 0.0);
   }
   let level = max(1.0 - abs(abs(told.a) - ahead) / (0.05 * ahead), 0.0);
-  return vec4<f32>(told.rgb, level * as_one_way(opened_out(textureLoad(glossy_way, c, 0).x), goes));
+  return Tells(told.rgb, level, length(opened_out(textureLoad(glossy_way, c, 0).x) - goes));
 }
 
 // What the eye sees in a surface that sends it along `goes`, as the four ways around the pixel tell it: of those that left from about as
-// far as the pixel is, and go about as it does. Where none of the four does, right at the line where two faces meet, it is what is
-// known for its tile, as for all that is rougher; and the rougher the surface, the more of it is that.
+// far as the pixel is, and go as it does, by what the nearest of them says of how the surface turns there (`stands_for`). Where none
+// of the four does, as on a face that is one pixel thin between two that are turned elsewhere, it is what is known for its tile, as
+// for all that is rougher; and the rougher the surface, the more of it is that.
 fn seen_in(at: vec2<f32>, ahead: f32, roughness: f32, goes: vec3<f32>, otherwise: vec3<f32>) -> vec3<f32> {
   let t = (at - 0.5 - vec2<f32>(turn_in_block())) * 0.5;
   let first = vec2<i32>(floor(t));
   let part = t - floor(t);
+  var all: array<Tells, 4>;
+  var nearest = 2.0;
+  for (var k = 0; k < 4; k++) {
+    all[k] = tells_of(first + vec2<i32>(k & 1, k >> 1u), ahead, goes);
+    if (all[k].level > AT_ALL) {
+      nearest = min(nearest, all[k].apart);
+    }
+  }
   var sum = vec3<f32>(0.0);
   var whole = 0.0;
   var best = 0.0;
   for (var k = 0; k < 4; k++) {
-    let told = tells_of(first + vec2<i32>(k & 1, k >> 1u), ahead, goes);
+    let counts = all[k].level * stands_for(all[k].apart, nearest);
     let by = select(1.0 - part, part, vec2<bool>((k & 1) != 0, (k >> 1u) != 0));
-    let own = (by.x * by.y + 1e-3) * told.a;
-    sum += told.rgb * own;
+    let own = (by.x * by.y + 1e-3) * counts;
+    sum += all[k].light * own;
     whole += own;
-    best = max(best, told.a);
+    best = max(best, counts);
   }
-  if (best <= AS_ONE) {
+  if (best <= AT_ALL) {
     return otherwise;
   }
   return mix(otherwise, sum / whole, clamp((GLOSSY - roughness) / (GLOSSY - 0.1), 0.0, 1.0));
