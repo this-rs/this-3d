@@ -1,11 +1,13 @@
 import {test} from 'node:test';
 import {deepEqual,equal,ok} from 'node:assert/strict';
-import {PerspectiveCamera,Vector3} from 'three';
+import {Group,PerspectiveCamera,Vector3} from 'three';
 import {bakeForest,barkRelief,createForest,crowns} from '../examples/descent/forest.js';
 import {tall} from '../examples/descent/ecology.js';
 import {buildTree,each,treeForm} from '../examples/descent/timber.js';
 import {createClearance} from '../examples/descent/clearance.js';
 import {places,sprayBytes} from '../examples/descent/tree-mesh.js';
+import {plantWindGLSL} from '../examples/descent/plant-light.js';
+import {shootBatches} from '../examples/descent/shoots.js';
 import {createSunMap} from '../examples/descent/sun-map.js';
 import {elevation} from '../examples/descent/site.js';
 import {grown,impostors,standing,trees} from './support/grown-stand.mjs';
@@ -273,4 +275,17 @@ test('nothing of a tree goes through a trunk or a limb of another one, nor into 
     }
   });
   ok(near>1000&&kept>.5*whole&&kept<.98*whole,kept+' of '+whole+' left, '+near+' looks');
+});
+
+test('nothing sways where the leaves of a twig are drawn one by one',()=>{
+  // They do not know how far their tree leans. So the wind must begin
+  // beyond them, or they would leave the wood in every gust.
+  const calm=Number(plantWindGLSL.match(/stemBend[^}]*smoothstep\(([\d.]+),/)[1]);
+  const batch=shootBatches(new Group(),new Vector3(0,1,0),undefined,{grown:{}});
+  const eye=new Vector3();
+  for(const height of [6,14,22,34])for(let family=0;family<3;family++){
+    const tree=trees[treeForm(family,height,0)],k=height/tree.height;
+    // The centre of a spray, and the leaf at its near or far end.
+    for(let d=0;d<6;d+=.01)if(batch.score(eye,d,0,0,.5*k)<9)ok(d<calm,d+' m at '+height+' m high');
+  }
 });

@@ -62,5 +62,6 @@ A wood is darker than a meadow, and the eye opens in it: Nadir exposes for the s
 - The numbers are chosen so that sizes and shapes agree with yield tables and photographs. They are not fitted to a measured tree.
 - Trees do not grow together: the neighbours are what a `Site` says, and what does not fit is taken away afterwards. Branches thinner than an arm may cross those of
   another tree. The picture of a tree beyond 64 m is that of the whole tree.
-- Roots, buttresses, wind, snow load, coppice and hollow stems are not grown. The foot of a stem is widened when it is drawn.
+- Roots, buttresses, snow load, coppice and hollow stems are not grown. The foot of a stem is widened when it is drawn. The wind of the storms leans a whole tree,
+  wood and leaves together, from three metres of the eye on. No branch sways by itself, and no tree has grown away from the wind.
 - A leaf of the beech is twelve triangles, and bark has no relief at its edge.
