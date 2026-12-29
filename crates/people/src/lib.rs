@@ -64,6 +64,8 @@ pub mod shoe;
 #[cfg(feature = "make")]
 pub mod skin;
 #[cfg(feature = "make")]
+pub mod source_support;
+#[cfg(feature = "make")]
 pub mod speech;
 #[cfg(feature = "make")]
 pub mod surface;
