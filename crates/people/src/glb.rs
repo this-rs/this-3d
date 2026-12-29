@@ -911,6 +911,10 @@ pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8
         for w in &b.worn {
             // (`toile`: its weave. What has no picture says the weave of each point in `_KIND`, and how much each sees of the outside in the opacity of its colour.)
             let mut m = json!({"name": w.name, "doubleSided": true, "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 1.0}, "extras": {"this": {"toile": w.weave as u8}}});
+            // (What is worn close goes with the flesh, as the skin under it does; the rest, with its bones.)
+            if crate::close::NAMES.contains(&w.name) {
+                m["extras"]["this"]["colle"] = json!(true);
+            }
             if w.maps.is_some() {
                 m["pbrMetallicRoughness"]["baseColorTexture"] = json!({"index": k});
                 m["pbrMetallicRoughness"]["metallicRoughnessTexture"] = json!({"index": k + 2});

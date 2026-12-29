@@ -86,8 +86,23 @@ struct Spread {
     hold: Vec3,
     size: f32,
     off: Vec<Vec3>,
-    /// What its shoulders lose when its arms have come down.
+    /// What its shoulders lose when its arms have come down; and what of it is of the folds that they make there.
     drawn: Vec<Vec3>,
+    creased: Vec<Vec3>,
+}
+/// How far a skin is closed on itself at each of its points: 0 where its triangles look the same way, 1 where one of them looks aside, or back.
+fn shut(places: &[Vec3], triangles: &[[u32; 3]]) -> Vec<f32> {
+    let is = normals(places, triangles);
+    let mut flat = vec![1.0f32; is.len()];
+    for t in triangles {
+        let [a, b, c] = t.map(|i| places[i as usize]);
+        let n = (b - a).cross(c - a).normalize_or_zero();
+        for i in t {
+            let i = *i as usize;
+            flat[i] = flat[i].min(is[i].dot(n));
+        }
+    }
+    flat.iter().map(|x| lisse(0.55, 0.15, *x)).collect()
 }
 
 /// From the frame of the ordinary head to the one of the ordinary body.
@@ -753,7 +768,29 @@ impl Posed {
                 }
             }
             sheet::faired(&mut places, &near, &much, 14);
+            // (And none is so narrow that its two sides are one behind the other: the skin of an armpit is a fold with a round bottom, a few millimetres across.)
+            for _ in 0..60 {
+                let shut = shut(&places, &f.triangles);
+                let mut goes: Vec<bool> = shut
+                    .iter()
+                    .zip(&much)
+                    .map(|(s, m)| *s > 0.35 && *m > 0.0)
+                    .collect();
+                if !goes.contains(&true) {
+                    break;
+                }
+                for i in (0..goes.len()).filter(|i| shut[*i] > 0.35 && much[*i] > 0.0) {
+                    near[i].iter().for_each(|j| goes[*j as usize] = true);
+                }
+                let was = places.clone();
+                for i in (0..goes.len()).filter(|i| goes[*i]) {
+                    let m = near[i].iter().map(|j| was[*j as usize]).sum::<Vec3>();
+                    places[i] = was[i].lerp(m / near[i].len().max(1) as f32, 0.5);
+                }
+            }
         }
+        // (That is of arms that hang: once they are out, the skin of an armpit is drawn, and none of it stays.)
+        let creased: Vec<Vec3> = places.iter().zip(&was).map(|(a, b)| *a - *b).collect();
         sloped(&mut places, &measures, &f.triangles, &lift, covered.flesh);
         let breasts = breast.map(|b| {
             let on = b.held(
@@ -807,6 +844,7 @@ impl Posed {
                 size,
                 off: Vec::new(),
                 drawn,
+                creased,
             },
         }
     }
@@ -1130,6 +1168,42 @@ impl Stand {
         }
     }
 
+    /// How far its skin is closed on itself at each of its points (0 to 1), as it stands, and how it looks there. An arm that hangs lies on the ribs, and what is between is a crease whose
+    /// triangles look anywhere: how it looks is told by its bones, from how it looks with its arms out.
+    pub fn folds(&self) -> Vec<(f32, Vec3)> {
+        let f = Frame::shipped();
+        let open = normals(&f.mean, &f.triangles);
+        let is = normals(&self.places, &self.triangles);
+        let mut shut = shut(&self.places, &self.triangles);
+        // (And a little around it.)
+        let near = sheet::around(f.mean.len(), &f.triangles);
+        for turn in 0..3 {
+            let was = shut.clone();
+            for (s, a) in shut.iter_mut().zip(&near) {
+                let of = a.iter().map(|j| was[*j as usize]);
+                *s = if turn == 0 {
+                    of.fold(*s, f32::max)
+                } else {
+                    0.5 * (*s + of.sum::<f32>() / a.len().max(1) as f32)
+                };
+            }
+        }
+        let s = &self.spread;
+        let first = frame::posed(&s.rest, &s.turns);
+        (0..is.len())
+            .map(|i| {
+                // (Fingers and toes stay as they are: nothing opens there that is not as it was.)
+                let shut = if self.neck[i] > 0.0 { 0.0 } else { shut[i] };
+                if shut <= 0.001 {
+                    return (0.0, is[i]);
+                }
+                let turn = frame::carried(s.long[i], &f.follows[i], &s.rest, &first).1;
+                let n = is[i].lerp(turn * open[i], shut).normalize_or(is[i]);
+                (shut, n)
+            })
+            .collect()
+    }
+
     /// What an engine needs to keep its flesh right when it moves: the file holds it standing, its arms along it, and its bones carry it from there. For each joint, over the
     /// turns that people do: where its skin should go, against where the bones of the file take it.
     pub fn live(&self) -> Live {
@@ -1234,6 +1308,12 @@ impl Stand {
                 for (i, _) in b.shapes.iter().flatten() {
                     who[*i as usize] = true;
                 }
+                if JOINTS[k].0.ends_with("uparm") {
+                    let left = JOINTS[k].0.starts_with('l');
+                    for (i, w) in who.iter_mut().enumerate() {
+                        *w |= (f.mean[i].x > 0.0) == left && s.creased[i].length() > 1e-4;
+                    }
+                }
                 let who: Vec<usize> = (0..who.len())
                     .filter(|i| who[*i] && self.neck[*i] < 0.99)
                     .collect();
@@ -1241,6 +1321,17 @@ impl Stand {
                     crate::rays::each(b.seen.len(), |n| {
                         let own = Quat::from_array(b.seen[n]);
                         let work = works(k, own);
+                        // (How far an arm has gone from where it hangs: the folds that are under it then are drawn out.)
+                        let hangs = s
+                            .turns
+                            .iter()
+                            .filter(|t| t.0 == k)
+                            .fold(Quat::IDENTITY, |q, t| t.1 * q);
+                        let opens = if JOINTS[k].0.ends_with("uparm") {
+                            lisse(8.0, 50.0, own.angle_between(hangs).to_degrees())
+                        } else {
+                            0.0
+                        };
                         let turns: Vec<(usize, Quat)> = s
                             .turns
                             .iter()
@@ -1274,7 +1365,8 @@ impl Stand {
                                 let miss = to - (m * still[*i] + t);
                                 let own = m.transpose() * m
                                     + glam::Mat3::from_diagonal(Vec3::splat(1e-3));
-                                let more = work.as_ref().map_or(Vec3::ZERO, |w| w[*i]);
+                                let more = work.as_ref().map_or(Vec3::ZERO, |w| w[*i])
+                                    - s.creased[*i] * opens;
                                 (own.inverse() * (m.transpose() * miss) + more)
                                     * (1.0 - self.neck[*i])
                             })
@@ -1347,6 +1439,21 @@ impl Stand {
             bends,
             ways: Vec::new(),
             rolls,
+            folds: self
+                .folds()
+                .iter()
+                .enumerate()
+                .filter(|(_, f)| f.0 > 0.001)
+                .map(|(i, f)| (i as u32, f.1.to_array()))
+                .collect(),
+            bears: self
+                .follows
+                .iter()
+                .map(|f| {
+                    let [_, b, c, d] = f.much.map(|w| (w * 255.0).round() as u8);
+                    (f.who, [255 - b - c - d, b, c, d])
+                })
+                .collect(),
         }
     }
     /// The way from this body to that one, of the same person: where each of its points and of its joints goes. (`skin`: the head it bears, its triangles, and where each of its points

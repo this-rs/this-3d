@@ -1,7 +1,7 @@
 // Living skins, made anew at each image: what its expressions add to a face, then its bones; and the hairs that grow on it, each following its triangle. A face has a hundred
 // thousand points and its hair a million and a half: this is work for the graphics card. Two entry points, `skin` and `hairs`, that share their first bindings.
 
-// (`lives`: whether the skin goes with the flesh of a body.)
+// (`lives`: whether it goes with the flesh of a body: 1, what is worn on it; 2, its skin.)
 struct Counts { points: u32, shapes: u32, each: u32, lives: u32 }
 @group(0) @binding(0) var<uniform> counts: Counts;
 // Twelve numbers for a point: its place, its normal, its colour, its place on the picture (for a hair: the way it goes, folded in an octahedron).
@@ -15,15 +15,17 @@ struct Counts { points: u32, shapes: u32, each: u32, lives: u32 }
 @group(0) @binding(5) var<storage, read> firsts: array<u32>;
 // Which shape, then the place (in millimetres) and the normal it adds, in half precision.
 @group(0) @binding(6) var<storage, read> entries: array<vec4u>;
-// How much there is of each shape; then, if it lives, where each point of the body has gone: its place, then its normal (`Live::moved`).
+// How much there is of each shape; then, if it lives, of each point of the body how far it has gone before its bones have it (`Live::moved`, the first three), and how it stands
+// once they do (`Live::held`): where it was, where it is, and its turn.
 @group(0) @binding(7) var<storage, read> shares: array<f32>;
 
 const WIDE = 12u;
 
-fn gone(i: u32, much: f32) -> array<vec3f, 2> {
-  let k = counts.shapes + i * 6u;
-  return array(vec3f(shares[k], shares[k + 1u], shares[k + 2u]) * much, vec3f(shares[k + 3u], shares[k + 4u], shares[k + 5u]) * much);
-}
+fn told(i: u32, k: u32) -> vec3f { let o = counts.shapes + i * 13u + k; return vec3f(shares[o], shares[o + 1u], shares[o + 2u]); }
+fn turned(i: u32) -> vec4f { return vec4f(told(i, 9u), shares[counts.shapes + i * 13u + 12u]); }
+fn rotated(q: vec4f, v: vec3f) -> vec3f { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
+// (A turn and the same one said the other way round are one.)
+fn beside(q: vec4f, to: vec4f) -> vec4f { return select(q, -q, dot(q, to) < 0.0); }
 fn three(i: u32) -> vec3f { return vec3f(source[i], source[i + 1u], source[i + 2u]); }
 
 @compute @workgroup_size(64) fn skin(@builtin(global_invocation_id) id: vec3u) {
@@ -38,12 +40,17 @@ fn three(i: u32) -> vec3f { return vec3f(source[i], source[i + 1u], source[i + 2
       p += vec3f(a, b.x) * (0.001 * w); n += vec3f(b.y, c) * w;
     }
   }
+  var turn = vec4f(0.0); var there = vec3f(0.0);
   if (counts.lives > 0u) {
     let e = links[counts.points + i / 2u]; let g = select(e.xy, e.zw, (i & 1u) == 1u);
     if ((g.x & 0xffffu) != 0xffffu) {
       let a = f32((g.y >> 16u) & 0xffu) / 255.0; let b = f32(g.y >> 24u) / 255.0;
-      let x = gone(g.x & 0xffffu, a); let y = gone(g.x >> 16u, b); let z = gone(g.y & 0xffffu, 1.0 - a - b);
-      p += x[0] + y[0] + z[0]; n += x[1] + y[1] + z[1];
+      let on = vec3u(g.x & 0xffffu, g.x >> 16u, g.y & 0xffffu); let much = vec3f(a, b, 1.0 - a - b);
+      let x = turned(on.x); let y = turned(on.y); let z = turned(on.z);
+      turn = normalize(x * much.x + beside(y, x) * much.y + beside(z, x) * much.z);
+      let before = told(on.x, 3u) * much.x + told(on.y, 3u) * much.y + told(on.z, 3u) * much.z;
+      there = told(on.x, 6u) * much.x + told(on.y, 6u) * much.y + told(on.z, 6u) * much.z + rotated(turn, p - before);
+      p += told(on.x, 0u) * much.x + told(on.y, 0u) * much.y + told(on.z, 0u) * much.z;
     }
   }
   let l = links[i];
@@ -54,6 +61,8 @@ fn three(i: u32) -> vec3f { return vec3f(source[i], source[i + 1u], source[i + 2
     let o = bones[k] * 3u; let a = palette[o]; let b = palette[o + 1u]; let c = palette[o + 2u]; let v = vec4f(p, 1.0);
     q += vec3f(dot(a, v), dot(b, v), dot(c, v)) * much[k]; m += vec3f(dot(a.xyz, n), dot(b.xyz, n), dot(c.xyz, n)) * much[k];
   }
+  // (What goes with the flesh turns as it does: between bones that have turned far apart, their mean says nothing. And a skin is where it has gone.)
+  if (dot(turn, turn) > 0.5) { m = rotated(turn, n); if (counts.lives > 1u) { q = there; } }
   m = normalize(m + vec3f(0.0, 1e-9, 0.0));
   let s = i * WIDE;
   made[s] = q.x; made[s + 1u] = q.y; made[s + 2u] = q.z; made[s + 3u] = m.x; made[s + 4u] = m.y; made[s + 5u] = m.z;

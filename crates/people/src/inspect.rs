@@ -695,7 +695,7 @@ impl Someone {
 
     fn stood(&self, bones: &[Mat4], face: &[(usize, f32)]) -> Vec<Vec<Vec3>> {
         let by: Vec<Mat4> = bones.iter().zip(&self.back).map(|(b, k)| *b * *k).collect();
-        // (What each of the points of its flesh has more, before its bones carry it.)
+        // (What each of the points of its flesh has more, before its bones carry it; and where they stand once they do.)
         let flesh = self.live.as_ref().map(|l| {
             let turns: Vec<[f32; 4]> = bones
                 .iter()
@@ -705,7 +705,16 @@ impl Someone {
                     Quat::from_mat4(&own).normalize().to_array()
                 })
                 .collect();
-            l.moved(&turns, &[])
+            let gone = l.moved(&turns, &[]);
+            let rows: Vec<crate::live::Row> = by
+                .iter()
+                .map(|m| {
+                    let m = m.transpose().to_cols_array_2d();
+                    [m[0], m[1], m[2]]
+                })
+                .collect();
+            let held = l.held(&gone, &rows);
+            (gone, held)
         });
         self.parts
             .iter()
@@ -716,7 +725,13 @@ impl Someone {
                     .collect();
                 each(p.places.len(), |i| {
                     let mut q = p.places[i] + add.iter().map(|(a, w)| a[i] * *w).sum::<Vec3>();
-                    if let (Some(f), Some(l)) = (&flesh, p.links.get(i)) {
+                    if let (Some((f, held)), Some(l)) = (&flesh, p.links.get(i)) {
+                        // (A skin goes with its flesh, and so does what is worn close; the rest, with its bones, and by as much as the flesh under it.)
+                        if matches!(p.layer, Layer::Skin | Layer::Close)
+                            && let Some((at, _)) = crate::live::on(*l, q.to_array(), held)
+                        {
+                            return Vec3::from(at);
+                        }
                         let d = crate::live::linked(*l, f);
                         q += Vec3::new(d[0], d[1], d[2]);
                     }

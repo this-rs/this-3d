@@ -209,7 +209,20 @@ pub struct Live {
     pub bends: Vec<Bend>,
     pub ways: Vec<Way>,
     pub rolls: Vec<Roll>,
+    /// The four bones that bear each of its points, and how much each does (of 255).
+    pub bears: Vec<([u8; 4], [u8; 4])>,
+    /// Where it is closed on itself as the file has it — under an arm that hangs — its triangles do not say how it looks: these points, and how they do.
+    pub folds: Vec<(u32, [f32; 3])>,
 }
+/// Where one of its points is in the file, where it is now (metres), and how it has turned.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Stands {
+    pub from: [f32; 3],
+    pub at: [f32; 3],
+    pub turn: [f32; 4],
+}
+/// What takes a point of the file to where a bone has it now: three rows of four numbers, a turn and a place.
+pub type Row = [[f32; 4]; 3];
 
 /// What a shape is rounded to (metres).
 const STEP: f32 = 1e-5;
@@ -284,6 +297,61 @@ impl Live {
             .map(|(d, (a, b))| [d[0], d[1], d[2], b[0] - a[0], b[1] - a[1], b[2] - a[2]])
             .collect()
     }
+    /// Where each of its points is once its bones have it (`bones`: what each bone takes the file by). A skin that goes with three of them goes where they are, and what it stands over them
+    /// turns as they do (`on`), without its bones: a point holds on four at the most, and where a limb comes out of a trunk there are more that bear it.
+    ///
+    /// How it has turned: bones that have turned far from one another say little of it — under an arm held up, the mean of their two turns is nearly nothing. So it turns as they do on the
+    /// whole, then by what is left for it to look where the skin itself does, where it has gone. All that lies on it has turned so: how it looks, the hairs that grow there.
+    pub fn held(&self, gone: &[[f32; 6]], bones: &[Row]) -> Vec<Stands> {
+        let turns: Vec<[f32; 4]> = bones.iter().map(turn_of).collect();
+        let (at, about): (Vec<[f32; 3]>, Vec<[f32; 4]>) = self
+            .places
+            .iter()
+            .zip(gone)
+            .zip(&self.bears)
+            .map(|((p, d), (who, much))| {
+                let p: [f32; 3] = std::array::from_fn(|k| p[k] + d[k]);
+                let (mut to, mut q) = ([0.0f32; 3], [0.0f32; 4]);
+                for (b, w) in who.iter().zip(much).filter(|x| *x.1 > 0) {
+                    let (Some(m), Some(r)) =
+                        (bones.get(usize::from(*b)), turns.get(usize::from(*b)))
+                    else {
+                        continue;
+                    };
+                    let w = f32::from(*w) / 255.0;
+                    for k in 0..3 {
+                        let [x, y, z, t] = m[k];
+                        to[k] += (x * p[0] + y * p[1] + z * p[2] + t) * w;
+                    }
+                    add(&mut q, *r, w);
+                }
+                (to, unit(q))
+            })
+            .unzip();
+        let mut was = self.normals(&self.places);
+        for (i, n) in &self.folds {
+            if let Some(w) = was.get_mut(*i as usize) {
+                *w = *n;
+            }
+        }
+        self.normals(&at)
+            .iter()
+            .zip(was)
+            .zip(about)
+            .zip(at.iter().zip(&self.places))
+            .map(|(((is, was), q), (at, p))| {
+                let [a, b] = [rotated(q, was), *is];
+                let c = cross(a, b);
+                let w = 1.0 + a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+                let turn = unit(after([c[0], c[1], c[2], w.max(1e-4)], q));
+                Stands {
+                    from: *p,
+                    at: *at,
+                    turn,
+                }
+            })
+            .collect()
+    }
     /// Where a joint has gone (metres) when the body has gone this far each way.
     pub fn joint(&self, k: usize, ways: &[f32]) -> [f32; 3] {
         ways.iter()
@@ -309,8 +377,25 @@ impl Live {
             self.bends.len(),
             self.ways.len(),
             self.rolls.len(),
+            self.folds.len(),
         ] {
             int(&mut o, n);
+        }
+        // (A body that nothing bears is borne by its first bone.)
+        for i in 0..self.places.len() {
+            let (who, much) = self
+                .bears
+                .get(i)
+                .copied()
+                .unwrap_or(([0; 4], [255, 0, 0, 0]));
+            o.extend(who);
+            o.extend(much);
+        }
+        for (i, n) in &self.folds {
+            o.extend(i.to_le_bytes());
+            for x in n {
+                o.extend(x.to_le_bytes());
+            }
         }
         for r in &self.rolls {
             for n in [r.joint, r.of, usize::from(r.end)] {
@@ -352,7 +437,22 @@ impl Live {
             return Err("not a body of this edition".into());
         }
         let [points, triangles, bends, ways] = [r.int()?, r.int()?, r.int()?, r.int()?];
-        let rolls = (0..r.int()?)
+        let (many, folds) = (r.int()?, r.int()?);
+        let bears = r
+            .take(points.saturating_mul(8))?
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|[a, b, c, d, e, f, g, h]| ([*a, *b, *c, *d], [*e, *f, *g, *h]))
+            .collect();
+        let folds: Vec<(u32, [f32; 3])> = r
+            .take(folds.saturating_mul(16))?
+            .as_chunks::<16>()
+            .0
+            .iter()
+            .map(|b| (whole(b), std::array::from_fn(|k| float(&b[4 + 4 * k..]))))
+            .collect();
+        let rolls = (0..many)
             .map(|_| {
                 let [joint, of, end] = [r.int()?, r.int()?, r.int()?];
                 let b = r.take(17 * 4)?;
@@ -371,6 +471,8 @@ impl Live {
             .collect::<Result<Vec<_>, String>>()?;
         let mut live = Self {
             rolls,
+            bears,
+            folds,
             places: r
                 .take(points.saturating_mul(12))?
                 .as_chunks::<12>()
@@ -579,6 +681,65 @@ pub fn linked(l: [u16; 4], moved: &[[f32; 6]]) -> [f32; 6] {
     std::array::from_fn(|k| x[k] * a + y[k] * b + z[k] * (1.0 - a - b))
 }
 
+fn unit(q: [f32; 4]) -> [f32; 4] {
+    let l = q.iter().map(|x| x * x).sum::<f32>().sqrt();
+    if l < 1e-9 { STILL } else { q.map(|x| x / l) }
+}
+/// (A turn and the same one said the other way round are one: they are added on the same side.)
+fn add(to: &mut [f32; 4], q: [f32; 4], much: f32) {
+    let side: f32 = to.iter().zip(&q).map(|(a, b)| a * b).sum();
+    let much = if side < 0.0 { -much } else { much };
+    for (a, b) in to.iter_mut().zip(q) {
+        *a += b * much;
+    }
+}
+/// The turn of what a bone takes the file by.
+fn turn_of(m: &Row) -> [f32; 4] {
+    // (The largest of the four first: none is found by a root of nearly nothing.)
+    let [a, b, c] = m;
+    let four = [
+        1.0 + a[0] - b[1] - c[2],
+        1.0 - a[0] + b[1] - c[2],
+        1.0 - a[0] - b[1] + c[2],
+        1.0 + a[0] + b[1] + c[2],
+    ];
+    let k = (0..4)
+        .max_by(|i, j| four[*i].total_cmp(&four[*j]))
+        .unwrap_or(3);
+    unit(match k {
+        0 => [four[0], b[0] + a[1], a[2] + c[0], c[1] - b[2]],
+        1 => [b[0] + a[1], four[1], c[1] + b[2], a[2] - c[0]],
+        2 => [a[2] + c[0], c[1] + b[2], four[2], b[0] - a[1]],
+        _ => [c[1] - b[2], a[2] - c[0], b[0] - a[1], four[3]],
+    })
+}
+/// Something that lies that way, turned so.
+pub fn rotated(q: [f32; 4], v: [f32; 3]) -> [f32; 3] {
+    let own = [q[0], q[1], q[2]];
+    let t = cross(own, v).map(|x| 2.0 * x);
+    let u = cross(own, t);
+    std::array::from_fn(|k| v[k] + q[3] * t[k] + u[k])
+}
+/// Where a point of the file is, and how it has turned, when it goes with three points (`link`) that stand so (`Live::held`): nothing if it goes with none.
+pub fn on(l: [u16; 4], p: [f32; 3], held: &[Stands]) -> Option<([f32; 3], [f32; 4])> {
+    if l[0] == NONE {
+        return None;
+    }
+    let (a, b) = (f32::from(l[3] & 255) / 255.0, f32::from(l[3] >> 8) / 255.0);
+    let (mut at, mut over, mut q) = ([0.0f32; 3], p, [0.0f32; 4]);
+    for (k, w) in [a, b, 1.0 - a - b].into_iter().enumerate() {
+        let s = held.get(l[k] as usize)?;
+        for c in 0..3 {
+            at[c] += s.at[c] * w;
+            over[c] -= s.from[c] * w;
+        }
+        add(&mut q, s.turn, w);
+    }
+    let q = unit(q);
+    let over = rotated(q, over);
+    Some((std::array::from_fn(|c| at[c] + over[c]), q))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -615,7 +776,41 @@ mod tests {
                 axis: [1.0, 0.0, 0.0],
                 still: 0.0,
             }],
+            bears: vec![([0, 1, 0, 0], [205, 50, 0, 0]); 4],
+            folds: vec![(3, [0.0, 0.6, 0.8])],
         }
+    }
+    /// Skin between two bones that have turned away from one another looks where it is, not where the mean of the two does; and what lies on it turns as it has, all the way round.
+    #[test]
+    fn a_skin_looks_where_it_has_gone() {
+        let mut l = one();
+        l.folds.clear();
+        l.bears = [0u8, 0, 1, 1]
+            .map(|b| ([b, 0, 0, 0], [255, 0, 0, 0]))
+            .to_vec();
+        let row = |q: [f32; 4]| -> Row {
+            let [x, y, z] = [X, Y, Z].map(|v| rotated(q, v));
+            std::array::from_fn(|k| [x[k], y[k], z[k], 0.0])
+        };
+        let none = vec![[0.0; 6]; 4];
+        let near = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-5);
+        let was = l.normals(&l.places);
+        for a in [-2.8f32, -1.2, 0.3, 1.57, 2.9] {
+            // (The second bone turns about the side that both have: all of the skin does, whichever bone it goes with.)
+            let is = l.held(&none, &[row(STILL), row(turn(X, a))]);
+            for (s, n) in is.iter().zip(&was) {
+                let to = [0.0, -a.sin(), a.cos()];
+                assert!(near(rotated(s.turn, *n), to), "{a}: {s:?}");
+            }
+            // (One that turns about the way it looks still turns: a vein on it goes round. And what lies on it, a centimetre over it, goes with it.)
+            let is = l.held(&none, &[row(turn(Z, a)); 2]);
+            let to = [a.cos(), a.sin(), 0.0];
+            assert!(is.iter().all(|s| near(rotated(s.turn, X), to)));
+            let (at, q) = on(link([0, 1, 2], [0.2, 0.5]), [0.5, 0.3, 0.01], &is).unwrap();
+            let there = rotated(turn(Z, a), [0.5, 0.3, 0.01]);
+            assert!(near(at, there) && near(rotated(q, X), to));
+        }
+        assert!(on([NONE, 0, 0, 0], X, &[]).is_none());
     }
     fn turn(axis: [f32; 3], a: f32) -> [f32; 4] {
         let s = (a * 0.5).sin();
@@ -725,7 +920,10 @@ mod tests {
             (&r.places, &r.triangles, r.bends[0].joint, &r.ways[0].name),
             (&l.places, &l.triangles, 1, &l.ways[0].name)
         );
-        assert_eq!(r.rolls, l.rolls);
+        assert_eq!(
+            (&r.rolls, &r.bears, &r.folds),
+            (&l.rolls, &l.bears, &l.folds)
+        );
         let still = [[0.0, 0.0, 0.0, 1.0]; 2];
         assert!(r.moved(&still, &[0.0]).iter().flatten().all(|x| *x == 0.0));
         // Half a turn about x: all of the first shape, none of the second.

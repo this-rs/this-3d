@@ -6,7 +6,7 @@ use crate::close;
 use crate::cut::{self, Garment, Measures, Top, Trousers};
 use crate::fabric::{self, Dye, Weave, Worn};
 use crate::feet;
-use crate::frame::{Follows, joint};
+use crate::frame::{Bone, Follows, joint};
 use crate::genes::{Dice, Genes, lisse};
 use crate::limbs;
 use crate::live::Live;
@@ -1134,6 +1134,23 @@ pub fn dress(
         places, normals, ..
     } = &mut mesh;
     bones.under(places, normals);
+    // (Where skin is closed on itself — under an arm that hangs — a relief that stands off it looks anywhere, and would be a rag once it opens: there it is as even as the body it is on.)
+    let folds = s.folds();
+    for (i, l) in links
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l[0] != crate::live::NONE)
+    {
+        let (a, b) = (f32::from(l[3] & 255) / 255.0, f32::from(l[3] >> 8) / 255.0);
+        let of = [(l[0], a), (l[1], b), (l[2], 1.0 - a - b)].map(|(k, w)| (usize::from(k), w));
+        let shut: f32 = of.iter().map(|(k, w)| folds[*k].0 * w).sum();
+        if shut > 0.001 {
+            let at: Vec3 = of.iter().map(|(k, w)| s.places[*k] * *w).sum();
+            let n: Vec3 = of.iter().map(|(k, w)| folds[*k].1 * *w).sum();
+            places[i] = places[i].lerp(at, shut);
+            normals[i] = normals[i].lerp(n, shut).normalize_or(normals[i]);
+        }
+    }
     // What each of its points sees, and how deep its flesh is.
     let fine: Vec<[u32; 3]> = mesh
         .indices
@@ -1562,8 +1579,9 @@ fn keeps_over(
         .partition(|k| close::NAMES.contains(&worn[*k].name));
     let near_skin = tight.len();
     let order = [tight, wide].concat();
+    type Pose = (Vec<Bone>, Vec<[f32; 6]>, Vec<crate::live::Stands>);
     // (Where the bones go, and what the flesh does then, as whoever draws them has it.)
-    let poses: Vec<_> = moves()
+    let poses: Vec<Pose> = moves()
         .iter()
         .map(|m| {
             let mut turns: Vec<[f32; 4]> = (0..joints.len())
@@ -1580,12 +1598,36 @@ fn keeps_over(
                 .enumerate()
                 .map(|(k, q)| (k, Quat::from_array(*q)))
                 .collect();
-            (crate::frame::turned(joints, &all), live.moved(&turns, &[]))
+            let bones = crate::frame::turned(joints, &all);
+            let gone = live.moved(&turns, &[]);
+            let rows: Vec<crate::live::Row> = bones
+                .iter()
+                .zip(joints)
+                .map(|(b, from)| {
+                    let m = glam::Mat3::from_quat(b.turn).transpose().to_cols_array_2d();
+                    let by = b.at - b.turn * *from;
+                    std::array::from_fn(|k| [m[k][0], m[k][1], m[k][2], by[k]])
+                })
+                .collect();
+            let held = live.held(&gone, &rows);
+            (bones, gone, held)
         })
         .collect();
-    let told = |l: [u16; 4], flesh: &[[f32; 6]]| {
-        let d = crate::live::linked(l, flesh);
-        (Vec3::new(d[0], d[1], d[2]), Vec3::new(d[3], d[4], d[5]))
+    // Where a point of something is then, and how it looks. (`stuck`: it goes with the flesh, not with its bones.)
+    let goes = |(p, n, f, l): &(Vec3, Vec3, Follows, [u16; 4]),
+                stuck: bool,
+                (bones, gone, held): &Pose| {
+        let there = crate::live::on(*l, p.to_array(), held);
+        let (at, turn) = match there {
+            Some((at, q)) if stuck => (Vec3::from(at), Quat::from_array(q)),
+            _ => {
+                let d = crate::live::linked(*l, gone);
+                let (at, own) =
+                    crate::frame::carried(*p + Vec3::new(d[0], d[1], d[2]), f, joints, bones);
+                (at, there.map_or(own, |x| Quat::from_array(x.1)))
+            }
+        };
+        (at, (turn * *n).normalize_or(*n))
     };
     for (rank, k) in order.iter().enumerate() {
         // (How far over it stays, and how far out it is let at the most, in metres.)
@@ -1603,9 +1645,13 @@ fn keeps_over(
             }
             u
         };
-        let under: Vec<(Vec3, Vec3, Follows, [u16; 4])> = (0..skin.0.places.len())
+        type Point = (Vec3, Vec3, Follows, [u16; 4]);
+        let under: Vec<(Point, bool)> = (0..skin.0.places.len())
             .filter(|i| used[*i])
-            .map(|i| (skin.0.places[i], skin.0.normals[i], skin.1[i], skin.2[i]))
+            .map(|i| {
+                let p = (skin.0.places[i], skin.0.normals[i], skin.1[i], skin.2[i]);
+                (p, true)
+            })
             .chain(
                 worn.iter()
                     .enumerate()
@@ -1613,20 +1659,25 @@ fn keeps_over(
                         is_loose && (close::NAMES.contains(&w.name) || order[..rank].contains(j))
                     })
                     .flat_map(|(_, w)| {
+                        let stuck = close::NAMES.contains(&w.name);
                         (0..w.mesh.places.len())
                             .filter(|i| w.under.get(*i).is_none_or(|u| *u <= 0.0))
-                            .map(|i| {
-                                (
+                            .map(move |i| {
+                                let p = (
                                     w.mesh.places[i],
                                     w.mesh.normals[i],
                                     w.follows[i],
                                     w.links[i],
-                                )
+                                );
+                                (p, stuck)
                             })
                     }),
             )
             .collect();
-        let limb: Vec<usize> = under.iter().map(|u| Apart::most(Apart::of(&u.2))).collect();
+        let limb: Vec<usize> = under
+            .iter()
+            .map(|(u, _)| Apart::most(Apart::of(&u.2)))
+            .collect();
         let bare = used.iter().filter(|u| **u).count();
         let w = &worn[*k];
         let own: Vec<usize> = w
@@ -1636,17 +1687,12 @@ fn keeps_over(
             .collect();
         let one = close::weld(&w.mesh.places);
         let mut out = vec![Vec3::ZERO; w.mesh.places.len()];
-        for (pose, (bones, flesh)) in poses.iter().enumerate() {
+        for (pose, how) in poses.iter().enumerate() {
             // (Arms are held up only over what fits closely: a shirt that was let out for that would stand off whoever has theirs down.)
             if pose >= UP && is_loose {
                 continue;
             }
-            let at: Vec<(Vec3, Vec3)> = each(under.len(), |i| {
-                let (p, n, f, l) = &under[i];
-                let (d, m) = told(*l, flesh);
-                let (q, turn) = crate::frame::carried(*p + d, f, joints, bones);
-                (q, (turn * (*n + m)).normalize_or(*n))
-            });
+            let at: Vec<(Vec3, Vec3)> = each(under.len(), |i| goes(&under[i].0, under[i].1, how));
             let mut near: HashMap<glam::IVec3, Vec<u32>> = HashMap::new();
             for (i, (q, _)) in at.iter().enumerate() {
                 near.entry(of(*q)).or_default().push(i as u32);
@@ -1655,10 +1701,13 @@ fn keeps_over(
                 if one[i] as usize != i || w.under.get(i).is_some_and(|u| *u > 0.0) {
                     return Vec3::ZERO;
                 }
-                let (d, m) = told(w.links[i], flesh);
-                let (q, turn) =
-                    crate::frame::carried(w.mesh.places[i] + d, &w.follows[i], joints, bones);
-                let n = (turn * (w.mesh.normals[i] + m)).normalize_or(w.mesh.normals[i]);
+                let point = (
+                    w.mesh.places[i],
+                    w.mesh.normals[i],
+                    w.follows[i],
+                    w.links[i],
+                );
+                let (q, n) = goes(&point, !is_loose, how);
                 let c = of(q);
                 let best = (0..27)
                     .filter_map(|k| {
