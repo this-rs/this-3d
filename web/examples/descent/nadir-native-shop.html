@@ -1,0 +1,5 @@
+<!doctype html><meta charset="utf-8"><title>Nadir source shop atlas export</title><script type="importmap">{"imports":{"three":"../../node_modules/three/build/three.module.js"}}</script><script type="module">
+import {waterfrontLots} from './waterfront.js';import {shopSheet} from './arcades.js';
+const atlas=shopSheet(waterfrontLots()).texture.image,bytes=atlas.getContext('2d').getImageData(0,0,atlas.width,atlas.height).data;
+let data='';for(let i=0;i<bytes.length;i+=65536)data+=String.fromCharCode(...bytes.subarray(i,i+65536));window.result={width:atlas.width,height:atlas.height,base64:btoa(data)};
+</script>

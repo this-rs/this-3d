@@ -1,0 +1,166 @@
+name: Nadir static world native lighting witness
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/nadir-native-world.yml'
+      - 'crates/clusters/examples/nadir_scene.rs'
+      - 'web/test/nadir-native-*.mjs'
+      - 'web/examples/descent/nadir-native-shop.html'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cook:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_BUILD_JOBS: '2'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: this-rs/this-3d
+          ref: 984a7186eedf46bdda21f2f3091c92b3d1e1152a
+          path: native-460
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.101.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+      - name: Produce exact pinned resolver-designed parcel and record source identity
+        run: |
+          set -o pipefail
+          mkdir -p native-world
+          git rev-parse HEAD > native-world/commit.txt
+          git rev-parse 'HEAD^{tree}' > native-world/tree.txt
+          git -C native-460 rev-parse HEAD > native-world/native-460.txt
+          test "$(git -C native-460 rev-parse 'HEAD^{tree}')" = 704060f0a4bf81c308df20c64579896fb20123cf
+          OUT="$PWD/native-world/parcel"
+          ID='nadir/1/front/15/16383/16384/13721/waterfront/1/2/1'
+          cargo run --release --locked --manifest-path native-460/crates/places/Cargo.toml --example parcel_capture -- "$OUT" "$ID" cafe-resolved
+          echo "7f1ceb6cf6f319a282682002064c385d82e9631421351339046322d83ded3a9e  $OUT/place.glb" | sha256sum -c -
+          sha256sum "$OUT"/{source.json,furnishing.json,scene.json,place.glb,place.clus,place.pics} > native-world/parcel-assets.sha256
+      - name: Generate exact original district, terrain subset and real source Canvas map
+        run: |
+          set -o pipefail
+          (cd web && npm ci --ignore-scripts --no-audit --no-fund && node node_modules/playwright-core/cli.js install chromium --with-deps)
+          node web/test/nadir-native-source.mjs native-world/source native-world/parcel/source.json | tee native-world/source.log
+          node web/test/nadir-native-shop.mjs native-world/source | tee native-world/shop.log
+          (cd native-world/source && sha256sum * > ../source-assets.sha256)
+      - name: Cook all three source surfaces into one native scene; no geometry substitution
+        run: |
+          set -o pipefail
+          cargo run --release --locked -p this-3d-clusters --example nadir_scene -- native-world/source native-world/parcel native-world/scene | tee native-world/cook.log
+          node --input-type=module <<'JS'
+          import fs from 'node:fs'; import assert from 'node:assert/strict'; import {createHash} from 'node:crypto';
+          const read=p=>JSON.parse(fs.readFileSync('native-world/'+p));
+          const source=read('source/source.json'),receipt=read('scene/receipt.json'),scene=read('scene/scene.json');
+          for(const [name,expected] of Object.entries(source.hashes)){const bytes=fs.readFileSync('native-world/source/'+name);assert.equal(bytes.length,expected.bytes);assert.equal(createHash('sha256').update(bytes).digest('hex'),expected.sha256);}
+          assert.equal(source.terrain.independentSourceTriangles,396882);assert.equal(source.terrain.independentSelectedTriangles,159901);
+          assert.equal(source.terrain.staticFloorTriangles,3);assert.ok(source.terrain.staticMaxUnderfloorMm<-110);
+          assert.equal(source.district.sourceBuildings,61);assert.equal(source.district.omitted,'7398:8114');
+          assert.equal(receipt.interior.triangles,109447);assert.equal(receipt.district.triangles,19016);assert.equal(receipt.terrain.triangles,159901);
+          assert.ok(receipt.interiorMirrorErrorMm<.001);assert.equal(scene.things.length,3);assert.equal(scene.lamps.length,2);
+          assert.equal(scene.views.length,16);assert.ok(scene.views.every(v=>v.bounced&&v.shadow&&v.reflections));
+          // Same actual source broad view, only indirect transport toggled.
+          const control=structuredClone(scene);control.views=scene.views.slice(0,8).map(v=>({...v,bounced:false}));
+          fs.writeFileSync('native-world/scene/scene-direct.json',JSON.stringify(control));
+          JS
+          (cd native-world/scene && sha256sum * > ../cooked-assets.sha256)
+      - uses: actions/upload-artifact@v4
+        if: ${{ success() }}
+        with:
+          name: nadir-native-cooked-scene
+          path: |
+            native-world/commit.txt
+            native-world/tree.txt
+            native-world/native-460.txt
+            native-world/source/*
+            native-world/source.log
+            native-world/shop.log
+            native-world/cook.log
+            native-world/*.sha256
+            native-world/parcel/source.json
+            native-world/parcel/furnishing.json
+            native-world/parcel/place.glb
+            native-world/parcel/place.pics
+            native-world/scene/*
+  native-metal:
+    needs: cook
+    runs-on: macos-26
+    timeout-minutes: 40
+    env:
+      CARGO_BUILD_JOBS: '2'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.101.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+      - uses: actions/download-artifact@v4
+        with:
+          name: nadir-native-cooked-scene
+          path: native-world
+      - name: Verify the exact CPU-produced scene and actual renderer identity
+        run: |
+          test "$(git rev-parse HEAD)" = "$(cat native-world/commit.txt)"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$(cat native-world/tree.txt)"
+          (cd native-world/scene && shasum -a 256 -c ../cooked-assets.sha256)
+          set -o pipefail
+          system_profiler SPHardwareDataType SPDisplaysDataType | awk '!/Serial|UUID|UDID/' > native-world/displays.txt
+      - name: Render source static world in existing native virtual geometry engine
+        run: |
+          OUT="$PWD/native-world/scene"
+          (cd crates/clusters-gpu && cargo run --release --locked --example frames -- "$OUT/scene.json" "$OUT/seen")
+          (cd crates/clusters-gpu && cargo run --release --locked --example frames -- "$OUT/scene-direct.json" "$OUT/direct")
+      - name: Require actual Metal output, complete native allocations, true exterior and indirect control
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs'; import assert from 'node:assert/strict';
+          const base='native-world/scene/';
+          const scene=JSON.parse(fs.readFileSync(base+'scene.json')),control=JSON.parse(fs.readFileSync(base+'scene-direct.json'));
+          assert.deepEqual(control,{...scene,views:scene.views.slice(0,8).map(v=>({...v,bounced:false}))});
+          const n=scene.width*scene.height,positive=a=>Array.isArray(a)&&a.length===2&&a.every(v=>Number.isSafeInteger(v)&&v>=0)&&a.reduce((x,y)=>x+y,0)>0;
+          function frame(folder,i,bounced,broad){
+            const report=JSON.parse(fs.readFileSync(base+folder+'/told.json')),last=report.views[i];
+            assert.match(report.name,/Apple.*Metal/i);assert.doesNotMatch(report.name,/software|swiftshader|llvmpipe/i);
+            assert.equal(report.views.length,folder==='seen'?16:8);assert.ok(last&&Array.isArray(last.short)&&last.short.length===0);
+            assert.ok(positive(last.visible)&&positive(last.triangles));assert.ok(Array.isArray(last.pictures)&&last.pictures.length===3&&last.pictures[0]>0&&last.pictures.slice(1).every(v=>v===0));
+            if(bounced)assert.ok(Number.isSafeInteger(last.near)&&last.near>0,'Missing native indirect field');
+            const rgba=fs.readFileSync(base+folder+'/'+i+'.rgba'),seen=fs.readFileSync(base+folder+'/'+i+'.seen');
+            assert.equal(rgba.length,n*4);assert.equal(seen.length,n*12);let min=255,max=0;const uses=[0,0,0,0];
+            for(let at=0;at<rgba.length;at+=4){for(let j=0;j<3;j++){min=Math.min(min,rgba[at+j]);max=Math.max(max,rgba[at+j]);}const thing=seen.readUInt32LE(at*3);if(thing===0xffffffff)uses[3]++;else{assert.ok(thing<3,'Unknown native thing');uses[thing]++;}}
+            assert.ok(max-min>=8&&uses[0]>0,'Blank or absent source interior');
+            if(broad)assert.ok(uses[1]>0&&uses[2]>0,'Source exterior and terrain must actually be visible through admitted openings');
+            console.log({folder,i,adapter:report.name,range:[min,max],nativePixelOwners:uses,last});return {rgba,seen};
+          }
+          const broad=frame('seen',7,true,true),close=frame('seen',15,true,false),direct=frame('direct',7,false,true);
+          assert.ok(!broad.rgba.equals(close.rgba),'Both actual views identical');
+          assert.ok(broad.seen.equals(direct.seen),'Indirect toggle changed visible source geometry');
+          assert.ok(!broad.rgba.equals(direct.rgba),'Indirect transport had no visual effect');
+          JS
+          (cd native-world/scene && shasum -a 256 seen/{7,15}.{rgba,seen} seen/told.json direct/7.{rgba,seen} direct/told.json > ../native-pixels.sha256)
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: nadir-native-static-world-pixels
+          path: |
+            native-world/commit.txt
+            native-world/tree.txt
+            native-world/displays.txt
+            native-world/*.sha256
+            native-world/source/source.json
+            native-world/scene/receipt.json
+            native-world/scene/scene*.json
+            native-world/scene/seen/told.json
+            native-world/scene/seen/7.rgba
+            native-world/scene/seen/7.seen
+            native-world/scene/seen/15.rgba
+            native-world/scene/seen/15.seen
+            native-world/scene/direct/told.json
+            native-world/scene/direct/7.rgba
+            native-world/scene/direct/7.seen
