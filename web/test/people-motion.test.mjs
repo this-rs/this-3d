@@ -68,3 +68,27 @@ test('hair trails a sprint, overshoots at braking and settles across different f
     equal(hair.bend.length(),0);
   }
 });
+
+test('brief binocular changes of fixation stay repeatable and do not steer a running gaze',()=>{
+  const head=new Group(),camera=new PerspectiveCamera();
+  head.name='Head';
+  const eyes=['eye_left','eye_right'].map((name,i)=>{
+    const eye=new Group();
+    eye.name=name;
+    eye.position.x=i?-.03:.03;
+    head.add(eye);
+    return eye;
+  });
+  const gaze=createGaze(head,new AnimationClip('rest',4,[]));
+  camera.position.set(0,0,1);
+  function pose(time,walking=false){
+    gaze.restore();
+    gaze.update(camera,time,0,walking);
+    return eyes.map(eye=>eye.rotation.y);
+  }
+  const first=pose(.7),second=pose(1.7);
+  for(let i=0;i<2;i++)ok(second[i]-first[i]>.01&&second[i]-first[i]<.04);
+  ok(first[0]<first[1]&&second[0]<second[1]);
+  deepEqual(pose(.7),first);
+  deepEqual(pose(.7,true),pose(1.7,true));
+});

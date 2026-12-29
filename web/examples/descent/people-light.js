@@ -1,27 +1,36 @@
 import {ShaderChunk} from 'three';
+import {daylightGLSL} from '../../src/daylight.js';
 import {sunMapGLSL} from './sun-map.js';
 
-// Sample the local light field *after* skinning / hair deflection, before
-// skin scattering, corneal glints and strand highlights. The hemisphere
-// stays lit. No duplicate shadow pass and no CPU depth readback.
+// Keep Three's material lightMap (including its automatic uniform refresh)
+// separate from the terrain field. Sample once after skinning or draping.
 const bindings=new WeakMap();
-const beam=sunMapGLSL+/* glsl */`
-uniform float cloudShade;
-float directShare(vec3 toEye){
+const field='#define NADIR_DAYLIGHT\n'+daylightGLSL.replace(/\blightMap\b/g,'terrainLightMap')+sunMapGLSL+/* glsl */`
+vec3 peopleVisibility(vec3 toEye){
   vec3 p=cameraPosition-(vec4(toEye,0.)*viewMatrix).xyz;
+  vec3 vis=dayVisibility(p.xz);
   vec2 shade=throughTrees(p,.065,.09);
-  return mix(1.,shade.x,shade.y)*(1.-cloudShade);
+  vis.r*=mix(1.,shade.x,shade.y);
+  return vis;
 }
 `;
-const lights=ShaderChunk.lights_fragment_begin.replace(
-  'getDirectionalLightInfo( directionalLight, directLight );',
-  '$&\n directLight.color*=directShare(vViewPosition);'
-);
+// dayBeam and dayAmbient already include Lambert's 1/pi. Three and
+// fibreLight expect incident irradiance and apply that factor themselves.
+const lights='vec3 peopleVis=peopleVisibility(vViewPosition);\n'+ShaderChunk.lights_fragment_begin
+  .replace('getDirectionalLightInfo( directionalLight, directLight );',
+    '$&\n directLight.color=PI*dayBeam*peopleVis.r;')
+  .replace('getAmbientLightIrradiance( ambientLightColor )',
+    'PI*dayAmbient(geometryNormal*mat3(viewMatrix),peopleVis)');
+
+// The reflected camera stores linear light. Only the main view gets
+// the landscape exposure, highlight shoulder and sRGB transfer.
+const display='if(cameraPosition.y>=0.)gl_FragColor.rgb=dayDisplay(gl_FragColor.rgb);';
 
 // One lead can pass between asynchronously prepared sites. Rebind the
 // live uniform objects only when the new site actually takes the stage.
-export function lightPeople(group,map,obscuration){
-  const source={...map.uniforms,cloudShade:obscuration};
+export function lightPeople(group,map,day){
+  const {sun,axis,dayCenter,lightMap,dayExposure,dayObscuration}=day;
+  const source={...map.uniforms,sun,axis,dayCenter,terrainLightMap:lightMap,dayExposure,dayObscuration};
   let binding=bindings.get(group);
   if(binding){binding.source=source;return;}
   binding={source};
@@ -40,9 +49,11 @@ export function lightPeople(group,map,obscuration){
     m.onBeforeCompile=function(shader,renderer){
       compile.call(this,shader,renderer);
       Object.assign(shader.uniforms,fields);
-      shader.fragmentShader=beam+(strands?
-        shader.fragmentShader.replace('light*(.10+.90*open)','light*directShare(viewRay)*(.10+.90*open)'):
-        shader.fragmentShader.replace('#include <lights_fragment_begin>',lights));
+      const fragment=strands?shader.fragmentShader:
+        shader.fragmentShader.replace('#include <lights_fragment_begin>',lights);
+      shader.fragmentShader=field+fragment
+        .replace('#include <tonemapping_fragment>',display)
+        .replace('#include <colorspace_fragment>','');
     };
     m.needsUpdate=true;
   });

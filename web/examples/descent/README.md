@@ -34,6 +34,19 @@ atmosphere, facade finishes, the sun depth pass and the walking rig's
 contact shadow. Street glazing approximates reflections from the sky.
 The survey contains facades and parked vehicles, with no indoor navigation.
 
+For a close look at the same face in the street, use
+`?meteo=0&heure=14&jour=345#peau-ville` or change the fragment to
+`#profil-ville`. Change the hour to see the shadow move with the sun.
+
+The build measures the path to the opposite skin surface in the rest pose
+and stores the exit normal and distance in millimetres in `_SKINPATH`.
+The original GLB is unchanged. The shader estimates red, green and blue
+transmission from this path and the incident light. A 512² depth map of
+the moving head and hair fades in between 44 and 86 projected pixels of
+head height. The renderer skips this pass at night and for distant faces.
+This is a local approximation of skin scattering. It does not recompute the
+thickness of the tissue for each facial expression.
+
 ### Trees
 
 The trees are grown by `crates/flora`, year after year, from the light that

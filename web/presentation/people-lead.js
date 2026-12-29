@@ -4,6 +4,7 @@
 import {AnimationMixer, Group, Quaternion, Vector3} from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {createGaze} from './people-gaze.js';
+import {createFaceSun} from './people-sun.js';
 import {dressSurface} from './people-surface.js';
 import {createPeopleHair} from './people-hair.js';
 
@@ -128,6 +129,7 @@ export async function createPeopleLead(bytes){
   const mixer=new AnimationMixer(root),walk=bindWalker(root);
   const rest=mixer.clipAction(gltf.animations.find(c=>c.name==='rest')).play();
   const gaze=createGaze(root,rest.getClip());
+  const faceSun=createFaceSun(root);
   const geometry=new Set(),materials=new Set(),textures=new Set(),skeletons=new Set();
   root.traverse(obj=>{
     if(!obj.isMesh)return;
@@ -145,7 +147,7 @@ export async function createPeopleLead(bytes){
       obj.material=lash;
       obj.castShadow=false;
     }
-    dressSurface(obj,gaze.lid);
+    dressSurface(obj,gaze.lid,faceSun.uniforms);
     const m=obj.material;
     materials.add(m);
     for(const v of Object.values(m))if(v?.isTexture)textures.add(v);
@@ -161,7 +163,7 @@ export async function createPeopleLead(bytes){
     active.fadeOut(.32);
     active=next.reset().fadeIn(.32).play();
   }
-  return {group,play,
+  return {group,play,shade:faceSun.shade,
     update(camera,height,seconds,avatar,moving=!!avatar){
       gaze.restore();
       mixer.setTime(seconds);
@@ -176,6 +178,7 @@ export async function createPeopleLead(bytes){
     },
     dispose(){
       group.removeFromParent();
+      faceSun.dispose();
       hair.dispose();
       mixer.stopAllAction();
       mixer.uncacheRoot(root);

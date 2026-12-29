@@ -32,6 +32,17 @@ export function createGaze(root,rest){
     direction.subVectors(target,eyes[0].position);
     const attention=walking?0:MathUtils.smoothstep(direction.z/Math.max(1.e-6,direction.length()),.84,.97)*
       (1-MathUtils.smoothstep(direction.length(),1.4,3.8));
+    // Fixate briefly on either eye of a close observer. Aim for a
+    // point in space with both eyes, leaving the authored scan and
+    // blink intact. Work in clip time so a pause or seek is repeatable.
+    if(attention>0){
+      const phase=time/rest.duration;
+      const hold=(start,end)=>MathUtils.smoothstep(phase,start,start+.014)-
+        MathUtils.smoothstep(phase,end,end+.014);
+      const left=hold(.095,.253)+hold(.736,.832),right=hold(.337,.557);
+      target.x+=.016*attention*(right-left);
+      target.y+=.005*attention*(left+right-2*hold(.602,.68));
+    }
     let lower=0;
     eyes.forEach((eye,i)=>{
       original[i].q.copy(eye.quaternion);
@@ -47,7 +58,7 @@ export function createGaze(root,rest){
       const {weights,index}=entry;
       entry.raw=weights[index];
       const closure=MathUtils.clamp(entry.raw+held*(base?.[index]??0),0,1);
-      const follow=MathUtils.clamp(.085+1.15*lower,.015,.22);
+      const follow=MathUtils.clamp(.145+1.15*lower,.055,.28);
       lid.value=weights[index]=closure+(1-closure)*follow;
     }
     // A linear morph travels along a chord of the eyeball. Allow for the

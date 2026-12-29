@@ -1,32 +1,96 @@
 // WebGL adaptations of crates/people/gpu/{surface,light}.wgsl. Keep the
 // loader's standard materials, shadows, fog, indirect light and tone mapping.
 // RE_Direct receives incident radiance *after* distance and shadow tests.
-import {Vector3} from 'three';
+import {Box3,BufferAttribute,Ray,Triangle,Vector3} from 'three';
+import {skinThickness} from './people-thickness.js';
+import {faceSunGLSL} from './people-sun.js';
 
-const skinLight=/* glsl */`
+const skinLight=faceSunGLSL+/* glsl */`
 vec3 pigment,dermis;
-float openness;
+float openness,curvature;
+#ifdef PEOPLE_FACE
+  varying vec4 skinWall;
+  // Mean free paths in mm, matching living_through in People. Evaluate
+  // in linear light. A sub-mm lid contact mustn't become a pinhole.
+  vec3 skinFilter(float lengthMM){
+    float distanceMM=max(1.5,lengthMM);
+    vec3 axial=exp(-distanceMM/vec3(2.8,.95,.6));
+    // A small, longer-range diffuse tail softens the transition from
+    // alar cartilage to its lining without tinting the whole head.
+    vec3 tail=exp(-distanceMM/vec3(4.,1.9,1.3));
+    return mix(axial,tail,.18)*(1.-smoothstep(14.,20.,distanceMM));
+  }
+  vec3 opposite(){
+    return skinWall.xyz*inversesqrt(max(.0001,dot(skinWall.xyz,skinWall.xyz)));
+  }
+#endif
 void skinDirect(IncidentLight light,vec3 p,vec3 n,vec3 v,vec3 cc,PhysicalMaterial m,inout ReflectedLight lit){
-  // Let red travel further around the terminator. Diffuse sees a softer
-  // normal than the specular interface, never a blurred albedo.
-  float cosine=dot(dermis,light.direction);
-  vec3 wrap=vec3(.17,.10,.07);
+  vec3 l=light.direction;
+  float cosine=dot(dermis,l);
+  vec3 wrap=mix(vec3(.085,.043,.028),vec3(.36,.19,.12),curvature);
   vec3 into=pow(saturate((cosine+wrap)/(1.+wrap)),1.+wrap);
-  float comes=saturate(max(cosine,0.)+2.*openness*openness-.75);
-  vec3 diffuse=lit.directDiffuse+light.color*pigment*RECIPROCAL_PI*into*mix(vec3(.23,.16,.13),vec3(1.),comes);
-  vec3 specular=lit.directSpecular;
+  vec4 beam=faceSun(dermis,l);
+  // A cavity sees sky over a small solid angle. Direct occlusion comes
+  // from the moving face itself, not a threshold on the static AO map.
+  float comes=smoothstep(.03,.78,openness+.16*max(cosine,0.));
+  vec3 entry=vec3(0.);
+  #ifdef PEOPLE_FACE
+    vec3 other=opposite();
+    float incident=saturate((dot(other,l)+.18)/1.18);
+    float back=smoothstep(-.22,.42,-cosine);
+    // The light must reach the other interface. If the first surface
+    // is much nearer the sun than that, the cheek or hair occludes it.
+    float path=skinWall.w/mix(.68,1.,incident);
+    float extra=max(0.,beam.a-path-1.);
+    entry=.67*incident*back*skinFilter(path+.65*extra);
+  #endif
+  // Light returned by nearby skin in concavities. Transfer only part
+  // of the energy hidden from this point, weighted by albedo twice.
+  float cavity=openness*(1.-openness);
+  vec3 bounce=.38*cavity*pigment*(1.-beam.rgb*comes)*saturate(cosine+.48);
+  // A wider, low-energy shoulder at the boundary between full sun
+  // and shadow. Broadest in red, restricted to the penumbra.
+  beam.rgb+=vec3(.27,.12,.06)*beam.rgb*(1.-beam.rgb);
+  // Transmission through a thin wall samples the entry pigment once.
+  vec3 diffuse=lit.directDiffuse+light.color*RECIPROCAL_PI*
+    (pigment*(into*beam.rgb*comes+bounce)+sqrt(pigment)*entry);
+  // Keep the dielectric reflection sharp and achromatic. Reduce grazing
+  // specular on down, especially where a normal map faces past the eye.
+  light.color*=beam.b*comes*openness*smoothstep(0.,.16,dot(n,v))*.69;
+  m.roughness=mix(m.roughness,.81,pow(1.-saturate(dot(n,v)),3.));
   RE_Direct_Physical(light,p,n,v,cc,m,lit);
   lit.directDiffuse=diffuse;
-  lit.directSpecular=mix(specular,lit.directSpecular,.72*comes*openness);
 }
 #undef RE_Direct
 #define RE_Direct skinDirect
 `;
 
+// Incoming sky on the far side is independent of the receiving side's
+// occlusion. Add after the AO pass. No ambient source means zero flux.
+const throughSky=/* glsl */`
+// One diffuse return from the nearby tissue, strongest in the red.
+// AO has already limited the available incoming energy here.
+reflectedLight.indirectDiffuse*=1.+(1.-openness)*pigment;
+#ifdef PEOPLE_FACE
+  vec3 outer=opposite();
+  vec3 skyAtEntry=vec3(0.);
+  #ifdef NADIR_DAYLIGHT
+    skyAtEntry=dayAmbient(outer*mat3(viewMatrix),peopleVis);
+  #elif NUM_HEMI_LIGHTS > 0
+    for(int j=0;j<NUM_HEMI_LIGHTS;j++){
+      skyAtEntry+=getHemisphereLightIrradiance(hemisphereLights[j],outer)*RECIPROCAL_PI;
+    }
+  #endif
+  reflectedLight.indirectDiffuse+=.58*skyAtEntry*sqrt(pigment)*skinFilter(skinWall.w);
+#endif
+`;
+
 const skinDetail=/* glsl */`
 pigment=diffuseColor.rgb;
 openness=texture2D(aoMap,vAoMapUv).r;
-dermis=normalize(mix(nonPerturbedNormal,normal,.58));
+dermis=normalize(mix(nonPerturbedNormal,normal,.52));
+curvature=saturate(.009*length(fwidth(nonPerturbedNormal))/max(.00008,length(fwidth(vViewPosition))));
+roughnessFactor=clamp(roughnessFactor*.91,.32,.88);
 // The face atlas spans approximately 30 cm. Fade subpixel pores before
 // sampling the jittered lattice so a distant face doesn't shimmer.
 #ifdef PEOPLE_FACE
@@ -48,22 +112,23 @@ dermis=normalize(mix(nonPerturbedNormal,normal,.58));
 #endif
 `;
 
-const eyeLight=/* glsl */`
+const eyeLight=faceSunGLSL+/* glsl */`
 uniform vec3 irisColour;
 uniform float lid;
 varying vec4 opening;
 varying vec2 plane;
 varying mat3 eyeFrame;
-vec3 eyeBase,cup;
+vec3 eyeBase,cup,skyReflection;
 float glint,blur;
 void eyeDirect(IncidentLight light,vec3 p,vec3 n,vec3 v,vec3 cc,PhysicalMaterial m,inout ReflectedLight lit){
-  float nl=saturate((dot(cup,light.direction)+.16)/1.16);
+  vec4 beam=faceSun(n,light.direction);
+  float nl=saturate((dot(cup,light.direction)+.16)/1.16)*smoothstep(-.2,.36,dot(n,light.direction));
   vec3 h=normalize(v+light.direction);
   float cone=max(0.,1.-dot(n,h));
   // Integrate a small highlight over the footprint of a fragment.
   float reflection=.004*exp(-cone/blur)/blur;
-  lit.directDiffuse+=light.color*eyeBase*RECIPROCAL_PI*nl;
-  lit.directSpecular+=light.color*reflection*glint;
+  lit.directDiffuse+=light.color*beam.rgb*eyeBase*RECIPROCAL_PI*nl;
+  lit.directSpecular+=light.color*beam.b*reflection*glint;
 }
 #undef RE_Direct
 #define RE_Direct eyeDirect
@@ -80,45 +145,93 @@ vec3 ray=refract(-viewLocal,normalize(cornea),.7485);
 vec2 q=plane+ray.xy*(cornea.z*7.8-4.7)/max(-ray.z,.25);
 float radius=length(q);
 float angle=atan(q.y,q.x+1.e-6);
-float fibres=sin(23.*angle+3.*sin(7.*angle))+.6*sin(41.*angle+1.7*radius);
+// Interrupt the radial fibres with the uneven collarette and the
+// concentric contraction furrows in the outer iris.
+float ring=radius+.13*sin(angle*7.)+.12*sin(11.*angle+1.6*radius);
+float collarette=1.-smoothstep(.07,.38+fine,abs(ring-2.7));
+float folds=angle+.045*sin(11.*angle)+.012*sin(5.*radius+17.*angle)
+  +.013*collarette*sin(angle*21.);
+float fibres=sin(29.*folds+radius)+.6*sin(53.*angle+1.7*radius);
+fibres+=.38*sin(97.*folds-.9*radius)*(1.-smoothstep(.08,.33,fine));
 float day=0.;
-#if NUM_HEMI_LIGHTS > 0
+#ifdef NADIR_DAYLIGHT
+  day=saturate(dayFill(sun.y).g);
+#elif NUM_HEMI_LIGHTS > 0
   day=saturate(.6*hemisphereLights[0].skyColor.g);
 #endif
 float pupil=mix(2.16,1.42,day);
 float edge=.10+.32*fine;
-vec3 iris=irisColour*(1.45+.36*fibres*(1.-smoothstep(.3,1.3,fine)));
+float detail=1.-smoothstep(.16,.68,fine);
+float furrows=.13*smoothstep(3.2,4.4,radius)*sin(11.*ring+sin(angle*5.));
+vec3 iris=irisColour*(1.06+detail*(.30*fibres+.24*collarette+furrows));
+iris*=mix(vec3(1.13,.77,.48),vec3(.82,1.,1.02),smoothstep(2.,4.,radius+.22*fibres));
 iris*=1.-.83*smoothstep(4.4,5.85,radius);
 iris=mix(vec3(.0015),iris,smoothstep(pupil-edge,pupil+edge,radius));
-vec3 white=mix(vec3(.54,.48,.443),vec3(.50,.29,.24),.65*smoothstep(7.5,11.,r));
-float mask=1.-smoothstep(5.5-edge,6.05+edge,r);
+vec3 white=mix(vec3(.45,.405,.38),vec3(.39,.21,.17),.65*smoothstep(7.5,11.,r));
+float mask=1.-smoothstep(5.55-edge,6.17+edge,r);
+white*=.72+.28*smoothstep(5.6,6.75,r);
 float sees=opening.w*(1.-.68*lid);
 eyeBase=mix(white,iris,mask)*(.24+.76*smoothstep(.32,.98,sees));
-eyeBase*=1.-.44*smoothstep(.55,4.7,plane.y+lid*5.);
+eyeBase*=1.-.61*smoothstep(.05,4.5,plane.y+lid*5.);
 diffuseColor.rgb=eyeBase;
 normal=normalize(eyeFrame*wet);
 cup=normalize(eyeFrame*mix(wet,vec3(-q*.10,1.),mask));
 vec3 back=reflect(-viewLocal,wet);
 float away=length((back.xy-opening.xy)/vec2(.98,max(sees,.08)))+step(back.z,0.);
 glint=(1.-smoothstep(.66,1.16,away))*smoothstep(.12,.62,sees);
+// A wet cornea reflects the actual sky independently of the direct
+// glint. Its horizon moves with the gaze and the viewing angle.
+vec3 reflected=(eyeFrame*back)*mat3(viewMatrix);
+float fresnel=.025+.975*pow(1.-saturate(dot(viewLocal,wet)),5.);
+vec3 environment=vec3(0.);
+#ifdef NADIR_DAYLIGHT
+  environment=mix(dayHorizon(reflected),dayFill(sun.y)*vec3(.17,.34,.58),
+      smoothstep(.08,.72,reflected.y));
+#elif NUM_HEMI_LIGHTS > 0
+  for(int j=0;j<NUM_HEMI_LIGHTS;j++){
+    environment+=hemisphereLights[j].skyColor*RECIPROCAL_PI;
+  }
+#endif
+// The solar disc is occluded sharply by the lid. A much wider
+// portion of the sky remains visible through the same opening.
+float skyOpening=(1.-smoothstep(.79,1.55,away))*smoothstep(.04,.44,sees);
+skyReflection=environment*skyOpening*fresnel*smoothstep(-.04,.06,reflected.y);
 blur=.0015+min(.08,.0013*fine*fine);
 `;
 
-export function dressSurface(mesh,lid){
+export function dressSurface(mesh,lid,field){
   const m=mesh.material,profile=m.userData.this;
   if(profile?.teint&&m.normalMap&&m.aoMap){
-    if(m.name==='face')m.defines.PEOPLE_FACE=1;
+    if(m.name==='face'){
+      m.defines.PEOPLE_FACE=1;
+      const g=mesh.geometry;
+      if(!g.hasAttribute('_skinpath')){
+        const path=skinThickness(g,{Box3,Ray,Triangle,Vector3});
+        g.setAttribute('_skinpath',new BufferAttribute(path,4));
+      }
+    }
     m.onBeforeCompile=shader=>{
+      Object.assign(shader.uniforms,field);
+      if(m.defines.PEOPLE_FACE){
+        shader.vertexShader='attribute vec4 _skinpath; varying vec4 skinWall;\n'+
+          shader.vertexShader.replace('#include <skinnormal_vertex>',`$&
+            vec3 outerNormal=_skinpath.xyz;
+            #ifdef USE_SKINNING
+              outerNormal=mat3(skinMatrix)*outerNormal;
+            #endif
+            skinWall=vec4(normalize(normalMatrix*outerNormal),_skinpath.w);`);
+      }
       shader.fragmentShader=shader.fragmentShader
         .replace('#include <lights_physical_pars_fragment>','$&\n'+skinLight)
-        .replace('#include <normal_fragment_maps>','$&\n'+skinDetail);
+        .replace('#include <normal_fragment_maps>','$&\n'+skinDetail)
+        .replace('#include <aomap_fragment>','$&\n'+throughSky);
     };
   }
   const eye=profile?.oeil;
   if(eye?.iris?.length===3&&mesh.geometry.hasAttribute('_seen')){
     const irisColour={value:new Vector3().fromArray(eye.iris)};
     m.onBeforeCompile=shader=>{
-      Object.assign(shader.uniforms,{lid,irisColour});
+      Object.assign(shader.uniforms,field,{lid,irisColour});
       shader.vertexShader=`attribute vec4 _seen;
         varying vec4 opening;
         varying vec2 plane;
@@ -129,7 +242,12 @@ export function dressSurface(mesh,lid){
         eyeFrame=mat3(normalize(normalMatrix[0]),normalize(normalMatrix[1]),normalize(normalMatrix[2]));`);
       shader.fragmentShader=shader.fragmentShader
         .replace('#include <lights_physical_pars_fragment>','$&\n'+eyeLight)
-        .replace('#include <normal_fragment_maps>','$&\n'+eyeSurface);
+        .replace('#include <normal_fragment_maps>','$&\n'+eyeSurface)
+        .replace('#include <aomap_fragment>',`$&
+          #ifdef NADIR_DAYLIGHT
+            skyReflection*=peopleVis.g;
+          #endif
+          reflectedLight.indirectSpecular+=skyReflection;`);
     };
   }
 }

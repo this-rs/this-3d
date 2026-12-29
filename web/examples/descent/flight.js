@@ -754,11 +754,9 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   scene.add(avatar.mesh,splash.mesh,froth.mesh);
   const lead=shared.lead;
   if(lead){
-    const daylight=THREE.MathUtils.smoothstep(sun.y,-.08,.32);
-    const key=new THREE.DirectionalLight(new THREE.Color(1,.70+.23*daylight,.48+.35*daylight),
-      daylight*(2.5+Math.max(0,sun.y)));
+    const key=new THREE.DirectionalLight();
     key.position.copy(sun);
-    scene.add(key,new THREE.HemisphereLight(0xe5efff,0xab9685,.12+daylight*2.15));
+    scene.add(key);
   }
   // Animated ripples change the lookup direction, not the radiance
   // captured by a fixed reflected camera. Never reuse after a pose,
@@ -1236,6 +1234,10 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     }
     // Pivot around the chest. Sweep the boom against the same trunks and
     // rocks as the walker and lift the eye above a rising bank.
+    // Optical close-up only on the extra portrait stops. Keep the same
+    // working distance and pose; release the lens when leaving the ground.
+    const closeup=thirdPerson&&!groundCamera?THREE.MathUtils.clamp(Number(detail)-2,0,1)*local:0;
+    camera.zoom=1+1.66*closeup;
     avatar.mesh.visible=false;
     if(groundCamera&&progress===1){
       // A fixed lens for side-on contact inspection. The terrain, feet
@@ -1266,7 +1268,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
       }
       camera.position.x+=behind*dx;
       camera.position.z+=behind*dz;
-      const target=base+zoom(1.09+.26*swim,1.16+.25*swim+.32*macro*macro*(1-swim))+clearance-eyeHeight;
+      const target=base+zoom(1.09+.26*swim,1.16+.25*swim+(.32*macro*macro+.123*closeup)*(1-swim))+clearance-eyeHeight;
       const limit=groundAt(camera.position.x,camera.position.z)+.29;
       const submergedEye=target+.18-behind*Math.tan(Math.max(-.82,tilt));
       const surfaceEye=Math.max(.4,target-behind*Math.tan(tilt)+zoom(.64,.23));
@@ -1360,7 +1362,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
         // Give the active view ownership only at draw time. A site being
         // prepared behind it must never steal the rig or step its clock.
         if(lead.group.parent!==scene){
-          lightPeople(lead.group,sunMap,dayObscuration);
+          lightPeople(lead.group,sunMap,light.uniforms);
           scene.add(lead.group);
         }
         lead.group.visible=avatar.mesh.visible&&!wetsuit;
@@ -1370,6 +1372,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
           // A dry, planted walker can stop its gait clock. Blinks and
           // hair still follow the live surface clock, including at rest.
           lead.update(camera,size.y,time,avatar,moving);
+          lead.shade(renderer,camera,size.y,sun);
         }
       }
       // The old fixed 2 km switch changed terrain batches and the entire

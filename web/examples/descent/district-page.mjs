@@ -27,5 +27,7 @@ export function embedDistrict(html,district){
      <option value="#avenue">Avenue des arbres</option>
      <option value="#carrefour">Carrefour</option>
      <option value="#portrait-ville">Portrait en ville</option>
+     <option value="#peau-ville">Visage · gros plan</option>
+     <option value="#profil-ville">Visage · trois quarts</option>
      <option value="#jogging">`);
 }

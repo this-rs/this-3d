@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import {districtDefine,embedDistrict,readDistrict} from './district-page.mjs';
 import {embedLead} from './lead-page.mjs';
 // From web/ run node examples/descent/offline.mjs /path/to/nadir.html
@@ -65,7 +66,7 @@ export function buildDescent(recordingDirectory,{webgl=false,gpuOnly=false,previ
   if(bundle.outputFiles.length!==1||Object.values(bundle.metafile.outputs)[0].imports.length)throw new Error('External source in offline file');
   const js=bundle.outputFiles[0].text.replace(/<\/script/gi,m=>'<\\/'+m.slice(2));
   const license=source('../../node_modules/three/LICENSE');
-  let html=embedDistrict(embedLead(source('index.html'),lead),district);
+  let html=embedDistrict(embedLead(source('index.html'),lead,THREE),district);
   if(gpuOnly){
     html=html.replace(/<template(?: id="software-flight")?>[\s\S]*?<\/template>/g,'')
       .replace('<meta charset="utf-8">',`$&\n<meta http-equiv="Content-Security-Policy" content="connect-src ${connect}">`);

@@ -77,6 +77,8 @@ if(districtSite){
     '#avenue':{x:1.75,z:z-32,yaw:3.37,heading,pitch:.13,third:true},
     '#carrefour':{x:2,z:z-6,yaw:2.28,heading,pitch:.045,third:true},
     '#portrait-ville':{x:2,z:z-3.5,yaw:-.62,heading:Math.PI-.53,pitch:.115,third:true,detail:2},
+    '#peau-ville':{x:2,z:z-3.5,yaw:-.53,heading:Math.PI-.53,pitch:.255,third:true,detail:3},
+    '#profil-ville':{x:2,z:z-3.5,yaw:-1.22,heading:Math.PI-.53,pitch:.22,third:true,detail:3},
   });
 }
 

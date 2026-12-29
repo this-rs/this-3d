@@ -99,14 +99,20 @@ vec3 fibreLight(vec3 t,vec3 v,vec3 n,vec3 l){
 }
 void main(){
   vec3 t=normalize(strand),v=normalize(viewRay),n=normalize(outward);
-  vec3 fill=ambientLightColor;
-  #if NUM_HEMI_LIGHTS > 0
-    for(int i=0;i<NUM_HEMI_LIGHTS;i++)fill+=getHemisphereLightIrradiance(hemisphereLights[i],n);
-  #endif
-  vec3 light=vec3(0.);
-  #if NUM_DIR_LIGHTS > 0
-    for(int i=0;i<NUM_DIR_LIGHTS;i++)
-      light+=directionalLights[i].color*fibreLight(t,v,n,directionalLights[i].direction);
+  #ifdef NADIR_DAYLIGHT
+    vec3 vis=peopleVisibility(viewRay);
+    vec3 fill=PI*dayAmbient(n*mat3(viewMatrix),vis);
+    vec3 light=PI*dayBeam*vis.r*fibreLight(t,v,n,mat3(viewMatrix)*sun);
+  #else
+    vec3 fill=ambientLightColor;
+    #if NUM_HEMI_LIGHTS > 0
+      for(int i=0;i<NUM_HEMI_LIGHTS;i++)fill+=getHemisphereLightIrradiance(hemisphereLights[i],n);
+    #endif
+    vec3 light=vec3(0.);
+    #if NUM_DIR_LIGHTS > 0
+      for(int i=0;i<NUM_DIR_LIGHTS;i++)
+        light+=directionalLights[i].color*fibreLight(t,v,n,directionalLights[i].direction);
+    #endif
   #endif
   float open=sqrt(max(exposure,0.));
   gl_FragColor=vec4(colour*fill*RECIPROCAL_PI*(.24+.76*open)+light*(.10+.90*open),1.);

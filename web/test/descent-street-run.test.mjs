@@ -34,11 +34,22 @@ test('one shared upload with distinct block bounds and complete index ranges',()
   equal(embedDistrict(html),html);
   const page=embedDistrict(html,{plan,bytes});
   ok(page.includes('id="nadir-district"')&&page.includes('#course-ville'));
+  for(const name of ['#peau-ville','#profil-ville'])ok(page.includes('value="'+name+'"'));
   throws(()=>streetArrays({...plan,version:2},bytes));
   throws(()=>streetArrays({...plan,groups:[]},bytes));
   throws(()=>streetArrays(plan,bytes.subarray(1)));
   bytes[108]=12;
   throws(()=>streetArrays(plan,bytes));
+});
+
+test('the same subject stays in place for both close-ups in the street',()=>{
+  const pose=sceneStart('#portrait-ville');
+  const front=sceneStart('#peau-ville'),side=sceneStart('#profil-ville');
+  for(const view of [front,side]){
+    for(const key of ['x','z','heading','third'])equal(view[key],pose[key]);
+    equal(view.detail,3);
+  }
+  ok(Math.abs(front.yaw-side.yaw)>.6);
 });
 
 const ground=()=>site.y-.02;
