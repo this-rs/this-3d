@@ -881,7 +881,8 @@ impl Foot {
         (most + 0.35 * (sum - most) + 0.13 * thick * (-out * out).exp()).min(0.4 * thick)
     }
 
-    /// How far each place of the ground is from the bark, less than 0 where that is: `side` by `side` of them, as far as `reach` from the middle of the stem.
+    /// How far each place of the ground is from the bark, less than 0 where that is: `side` by `side` of them, as far as `reach` from the middle of the stem. Where the bark is, is exact
+    /// (it is where this is 0). How far away it is, is not: beside a root that goes down steeply it may be a quarter less.
     pub fn ground(&self, side: usize, reach: f32) -> Vec<f32> {
         (0..side * side)
             .map(|c| {

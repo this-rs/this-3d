@@ -78,7 +78,7 @@ pub struct Mesh {
 pub struct Model {
     pub wood: Mesh,
     pub leaves: Mesh,
-    /// How many of the corners of the wood, from the first on, are its foot: on a slope that goes with the ground, and what is over it stands up.
+    /// How many numbers of `wood.index`, from the first on, are the triangles of its foot: on a slope that goes with the ground, and what is over it stands up.
     pub foot: usize,
 }
 impl Model {
@@ -119,7 +119,13 @@ impl Tree {
         let kept = (detail.sprays as f32 / sprays.len().max(1) as f32).min(1.0);
         let grown = kept.sqrt().recip();
         let mut dice = crate::Dice::new(seed ^ 0x5147);
-        for s in sprays.iter().filter(|_| dice.draw() < kept) {
+        // So many of them and no more, each as likely as any other (Knuth, algorithm S).
+        let mut wanted = detail.sprays.min(sprays.len());
+        for (i, s) in sprays.iter().enumerate() {
+            if dice.draw() * (sprays.len() - i) as f32 >= wanted as f32 {
+                continue;
+            }
+            wanted -= 1;
             let open = sky(s.centre());
             card(&mut out.leaves, s, family, grown, detail.folded, core, open);
         }
@@ -328,7 +334,7 @@ pub(crate) fn card(
 }
 
 /// As few of the points of a line as leave it within `strays` of where it was, and as thick (Ramer, 1972; Douglas and Peucker, 1973).
-fn straight(line: &[(Vec3, f32)], strays: f32) -> Vec<(Vec3, f32)> {
+pub(crate) fn straight(line: &[(Vec3, f32)], strays: f32) -> Vec<(Vec3, f32)> {
     let mut keep = vec![false; line.len()];
     keep[0] = true;
     keep[line.len() - 1] = true;
@@ -437,6 +443,25 @@ mod tests {
                 );
             }
             assert!(last < 150, "{last} triangles on the horizon");
+        }
+    }
+
+    /// There are never more sprays than was asked for, nor fewer.
+    #[test]
+    fn as_many_sprays_as_asked_for() {
+        let one = &stand()[12];
+        let tree = one.grown();
+        let all = tree.sprays().len();
+        for asked in [0, 1, 7, all / 3, all - 1, all, all + 5] {
+            for seed in 0..12 {
+                let detail = Detail {
+                    sprays: asked,
+                    ..DETAILS[1]
+                };
+                // A spray of a pine is two cuts of two triangles.
+                let leaves = tree.model(2, seed, &detail).leaves.index.len() / 12;
+                assert_eq!(leaves, asked.min(all), "seed {seed}");
+            }
         }
     }
 

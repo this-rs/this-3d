@@ -5,14 +5,14 @@
 
 use crate::grow::Tree;
 use crate::mesh::{Spray, Wood};
-use crate::model::{Mesh, card};
+use crate::model::{Mesh, card, straight};
 use crate::twig::{TALL, WIDE};
 use glam::{Vec2, Vec3};
 
 /// How many texels each of the two sides of a portrait has: from the south, and from the east.
 pub const PORTRAIT: [usize; 2] = [256, 512];
-/// Of how many pieces each of its cards is, one over the other.
-const ROWS: usize = 6;
+/// How far its cards are from the middle of its stem at most, in metres.
+const BESIDE: f32 = 0.10;
 /// The radius of the thickest wood that is on it, in metres. What is thicker is left to a model without leaves.
 pub const THIN: f32 = 0.05;
 
@@ -85,20 +85,6 @@ pub(crate) fn fill(
 }
 
 impl Tree {
-    /// The middle of its stem at this height.
-    fn stem(&self, y: f32) -> Vec3 {
-        let points = &self.axes[0].points;
-        let i = points.iter().position(|p| p.y >= y);
-        match i {
-            Some(0) => points[0],
-            Some(i) => {
-                let (a, b) = (points[i - 1], points[i]);
-                a.lerp(b, (y - a.y) / (b.y - a.y))
-            }
-            None => points[points.len() - 1],
-        }
-    }
-
     /// Its leaves and its thin wood from the south and from the east, one picture beside the other ([`PORTRAIT`]), and the two cards that they go on. `twig` is the picture of
     /// a twig of its family.
     pub fn portrait(&self, family: usize, twig: &[u8]) -> (Picture, Mesh) {
@@ -116,6 +102,16 @@ impl Tree {
                 (r.0.min(p.dot(d) - 0.15), r.1.max(p.dot(d) + 0.15))
             })
         };
+        // As few points of the stem as leave it where it is, each over the last one, and one at the height of its last leaves.
+        let long = reach(Vec3::Y).1;
+        let line: Vec<_> = self.axes[0].points.iter().map(|p| (*p, 1.0)).collect();
+        let mut stem = vec![Vec3::ZERO];
+        for (p, _) in straight(&line, BESIDE) {
+            if p.y > stem[stem.len() - 1].y + 0.05 && p.y < long - 0.05 {
+                stem.push(p);
+            }
+        }
+        stem.push(stem[stem.len() - 1].with_y(long));
         let mut mesh = Mesh::default();
         let seen = [Vec3::X, -Vec3::Z].map(|side| {
             let (low, high) = reach(side);
@@ -125,15 +121,15 @@ impl Tree {
                 to: Vec3::Y,
                 up: side.cross(Vec3::Y),
                 wide: high - low,
-                long: reach(Vec3::Y).1,
+                long,
             };
             // As deep everywhere as the stem is at that height: from the side too, its crown is around it.
             let first = mesh.at.len() as u32;
-            for row in 0..=ROWS {
-                let t = row as f32 / ROWS as f32;
-                let deep = view.up * self.stem(t * view.long).dot(view.up);
+            for (row, middle) in stem.iter().enumerate() {
+                let t = middle.y / long;
+                let deep = view.up * middle.dot(view.up);
                 for x in [0.0, 1.0] {
-                    let p = view.corner + x * view.wide * side + t * view.long * Vec3::Y + deep;
+                    let p = view.corner + x * view.wide * side + middle.y * Vec3::Y + deep;
                     let away = (p - core).normalize_or(Vec3::Y);
                     mesh.at.push(p);
                     mesh.normal.push((0.8 * away + 0.35 * Vec3::Y).normalize());
@@ -275,4 +271,41 @@ fn look(
         (out.texels).extend([0, 1, 2, 3].map(|c| (255.0 * sum[c]).round() as u8));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::stand::stand;
+
+    /// The cards of a portrait go where its stem goes, also between two of their points.
+    #[test]
+    fn cards_that_bend_with_the_stem() {
+        for which in 0..18 {
+            let one = &stand()[which];
+            let tree = one.grown();
+            let small = crate::twig::leaves().map(|l| l.picture(64, 96));
+            let twig = crate::twig::twig(one.family).picture(&small);
+            let cards = tree.portrait(one.family, &twig).1;
+            let half = cards.at.len() / 2;
+            assert!(cards.index.len() / 3 < 80, "{which}: {}", cards.index.len());
+            for (k, deep) in [(0, Vec3::Z), (half, Vec3::X)] {
+                let rows: Vec<Vec3> = cards.at[k..k + half].iter().step_by(2).copied().collect();
+                assert!(rows.windows(2).all(|r| r[1].y > r[0].y));
+                for p in self::along(&tree.axes[0].points) {
+                    let i = rows
+                        .partition_point(|r| r.y <= p.y)
+                        .clamp(1, rows.len() - 1);
+                    let (a, b) = (rows[i - 1], rows[i]);
+                    let at = a.lerp(b, ((p.y - a.y) / (b.y - a.y)).clamp(0.0, 1.0));
+                    let off = (at - p).dot(deep).abs();
+                    assert!(off < 0.16, "{which}: {off} m beside the stem at {}", p.y);
+                }
+            }
+        }
+    }
+    fn along(points: &[Vec3]) -> Vec<Vec3> {
+        let between = |w: &[Vec3]| [0.0, 0.25, 0.5, 0.75].map(|t| w[0].lerp(w[1], t));
+        points.windows(2).flat_map(between).collect()
+    }
 }

@@ -85,6 +85,7 @@ What must stay the same is how much of what is behind it a crown hides, and a te
 | How far the bark is, at any place around a foot | changes by one centimetre with each | a factor of 2.2 |
 | Bark on a foot | as long and as wide as it was solved, within a factor of two | 96 % of it |
 | A tree that goes away | hides as much of what is behind it as beside it | 18 % |
+| The cards of a portrait | nowhere further from the middle of the stem, in eighteen trees | 16 cm |
 | A leaf that has come down | in nothing, and no lower at any other tilt | 0.1 mm |
 
 ## What one gets
@@ -99,7 +100,7 @@ let near = tree.model(1, 104, &DETAILS[0]);           // triangles of its wood a
 | | |
 | --- | --- |
 | `Tree::model` | wood and leaves with normals, places on their pictures and how much sky each point sees: a beech of 44 years has 113 000 triangles beside it, and 12 800 a little further on |
-| `Tree::portrait` | its leaves and twigs from two sides, and the two cards for them: with its wood, 140 to 1 400 triangles at forty metres and 40 to 70 on the horizon |
+| `Tree::portrait` | its leaves and twigs from two sides, and the two cards for them: with its wood, 130 to 1 400 triangles at forty metres and 40 to 80 on the horizon |
 | `bark::grow`, `bark::smooth` | heights, age and open sky of a piece of bark, 55 by 110 cm, that goes on over its edges |
 | `twig::twig(..).picture(..)`, `leaf::grow(..).picture(..)` | the picture of a twig and of a leaf: which way it looks, its veins, its edge |
 | `Tree::foot` | its roots as lines, their skin, how far a place is from the bark, how high the ground is there |
