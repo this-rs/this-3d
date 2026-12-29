@@ -26,6 +26,8 @@ use this_3d_mesh_edit::{
     },
 };
 
+pub mod partition;
+
 const MM: f64 = 0.001;
 const JAMB: i32 = 30;
 const GAP: i32 = 8;
@@ -135,12 +137,19 @@ enum Group {
     Right,
 }
 
+#[derive(Debug, Clone, Copy)]
+enum PartitionRecipe {
+    Loft { corners: usize, rings: usize },
+    RingSweep { corners: usize, rings: usize },
+}
+
 #[derive(Debug, Clone)]
 struct Member {
     id: String,
     group: Group,
     part: Part,
     receipt: GeometryReceipt,
+    recipe: PartitionRecipe,
 }
 
 #[derive(Debug)]
@@ -309,6 +318,7 @@ fn push(
     b: &Brief,
     group: Group,
     role: &str,
+    recipe: PartitionRecipe,
     data: (Part, GeometryReceipt),
 ) -> Result<(), String> {
     let tag = match group {
@@ -326,6 +336,7 @@ fn push(
         group,
         part: data.0,
         receipt: data.1,
+        recipe,
     });
     Ok(())
 }
@@ -365,6 +376,10 @@ fn build(b: &Brief) -> Result<Assembly, String> {
             b,
             Group::Fixed,
             role,
+            PartitionRecipe::Loft {
+                corners: 8,
+                rings: 4,
+            },
             board(
                 rect,
                 frame_depth,
@@ -402,6 +417,10 @@ fn build(b: &Brief) -> Result<Assembly, String> {
                 b,
                 grp,
                 role,
+                PartitionRecipe::Loft {
+                    corners: 8,
+                    rings: 4,
+                },
                 board(
                     r,
                     d,
@@ -477,7 +496,17 @@ fn build(b: &Brief) -> Result<Assembly, String> {
             ];
             let shp = balayage(&cercle(0.0045, 16), &path, &[1.; 6], 0., false, true)
                 .map_err(|e| e.to_string())?;
-            push(&mut members, b, grp, role, hardware(shp, metal(b.style))?)?;
+            push(
+                &mut members,
+                b,
+                grp,
+                role,
+                PartitionRecipe::RingSweep {
+                    corners: 16,
+                    rings: 6,
+                },
+                hardware(shp, metal(b.style))?,
+            )?;
         }
     }
     Ok(Assembly { members, pivots })
