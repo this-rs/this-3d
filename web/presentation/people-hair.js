@@ -1,3 +1,4 @@
+import {createHairMotion} from './people-hair-motion.js';
 import {
   DataTexture,DoubleSide,InstancedBufferAttribute,InstancedBufferGeometry,
   Matrix4,Mesh,MeshDepthMaterial,RGBAIntegerFormat,ShaderMaterial,UniformsLib,UniformsUtils,
@@ -7,7 +8,7 @@ import {
 // Only a directional shadow camera should enable this additional layer.
 export const peopleHairShadowLayer=30;
 const drapeGLSL=/* glsl */`
-uniform vec3 skull;
+uniform vec3 skull,bend,swing;
 uniform mat4 shoulders,leftArm,rightArm;
 vec3 drapeHair(vec3 p){
   // The root rides the Head bone. Ends resting on the jacket follow the
@@ -19,6 +20,21 @@ vec3 drapeHair(vec3 p){
   // follow the upper arm as it swings past the chest.
   float front=smoothstep(-.018,.016,p.z-skull.z);
   p.z+=smoothstep(.085,.213,depth)*mix(-.004,.012+.013*outer,front);
+  // Only free lengths move. Neighbouring fibres follow the same mode,
+  // with the outer bundles releasing earlier as they leave the shoulder.
+  float loose=smoothstep(.018,.182,depth);
+  float tip=smoothstep(.128-.046*outer,.32,depth);
+  vec3 flow=mix(bend,swing,tip)*loose;
+  // Strands on the chest can lift and fan out, but rearward drag must
+  // not pull them through the strap. Conversely the back resists braking.
+  float side=sign(p.x-skull.x);
+  float forward=2.*front-1.;
+  float press=max(0.,-flow.z*forward);
+  flow.z+=.93*forward*press;
+  flow.x+=side*press*(.32+.34*outer);
+  flow.x*=mix(1.,.22,step(flow.x*side,0.)*(1.-outer));
+  flow.y=max(flow.y,-.003)+.31*press+.14*abs(flow.z);
+  p+=flow;
   vec4 q=vec4(p,1.);
   vec3 arm=((p.x>skull.x?leftArm:rightArm)*q).xyz;
   vec3 rest=mix((shoulders*q).xyz,arm,outer*smoothstep(.115,.21,depth));
@@ -98,6 +114,41 @@ void main(){
   #include <colorspace_fragment>
 }`;
 
+// A few long locks in a lead export grow from the temples then curl
+// across the underside of the jaw. Redirect the inward component down
+// the side of the neck, conserving each segment's length. Work on the
+// upload copy only, leaving the GLB and its exposure samples untouched.
+function clearJaw(texels,set,skull,count){
+  const step=set.grand/65535;
+  const x=(skull.x-set.de[0])/step,y=(skull.y-set.de[1])/step,z=(skull.z-set.de[2])/step;
+  const stride=4*set.noeuds;
+  for(let root=0;root<count*stride;root+=stride){
+    if(texels[root+1]<y)continue;
+    let start=0;
+    for(let i=root+4;i<root+stride;i+=4){
+      const depth=(y-texels[i+1])*step;
+      if(depth<0)start=i;
+      if(start&&depth>.015&&depth<.10&&Math.abs(texels[i]-x)*step<.05&&(texels[i+2]-z)*step>.042){
+        // Keep the side where the lock reached the cheek. Resolve the
+        // remaining lengths along a tangent curving back toward the nape.
+        const side=Math.sign(texels[start]-x);
+        let px=texels[start],py=texels[start+1],pz=texels[start+2];
+        for(let j=start+4;j<root+stride;j+=4){
+          const length=Math.hypot(texels[j]-px,texels[j+1]-py,texels[j+2]-pz);
+          px=texels[j];py=texels[j+1];pz=texels[j+2];
+          const dx=(x+side*.073/step-texels[j-4])*step*25;
+          const dz=(z+.008/step-texels[j-2])*step*21;
+          const down=length/Math.hypot(dx,1,dz);
+          texels[j]=Math.round(texels[j-4]+down*dx);
+          texels[j+1]=Math.round(Math.max(0,texels[j-3]-down));
+          texels[j+2]=Math.round(texels[j-2]+down*dz);
+        }
+        break;
+      }
+    }
+  }
+}
+
 function makeSet(set,points,teintes,pose){
   const count=teintes.count,nodes=set.noeuds;
   if(![5,20].includes(nodes)||!count||count>24000||points.count!==nodes*count||
@@ -108,6 +159,7 @@ function makeSet(set,points,teintes,pose){
     throw new Error('Invalid People lead hair accessors');
   const rows=Math.ceil(points.count/1024),texels=new Uint16Array(1024*rows*4);
   texels.set(points.array);
+  if(nodes===20)clearJaw(texels,set,pose.skull.value,count);
   const texture=new DataTexture(texels,1024,rows,RGBAIntegerFormat,UnsignedShortType);
   texture.needsUpdate=true;
   const g=new InstancedBufferGeometry(),indices=[];
@@ -143,7 +195,8 @@ export function createPeopleHair(gltf){
   if(!sets?.length)return {ready:Promise.resolve(),update(){},dispose(){}};
   const visible=ribbons.visible,head=ribbons.parent;
   const skull=ribbons.position.clone().negate(),centre=new Vector3();
-  const inverse=new Matrix4(),pose={skull:{value:skull}};
+  const motion=createHairMotion();
+  const inverse=new Matrix4(),pose={skull:{value:skull},bend:{value:motion.bend},swing:{value:motion.swing}};
   ribbons.updateWorldMatrix(true,false);
   const links=[['shoulders','Spine3'],['leftArm','LeftArm'],['rightArm','RightArm']].map(([key,name])=>{
     const bone=gltf.scene.getObjectByName(name)??gltf.scene.getObjectByName('Spine3')??head;
@@ -162,11 +215,14 @@ export function createPeopleHair(gltf){
   proxy.castShadow=true;
   proxy.frustumCulled=false;
   proxy.customDepthMaterial=new MeshDepthMaterial();
-  proxy.customDepthMaterial.onBeforeCompile=shader=>{
+  const original=ribbons.material,depth=ribbons.customDepthMaterial;
+  const distant=original.clone();
+  function deform(shader){
     Object.assign(shader.uniforms,pose);
     shader.vertexShader=drapeGLSL+'\n'+shader.vertexShader.replace(
       '#include <begin_vertex>','vec3 transformed=drapeHair(position);');
-  };
+  }
+  proxy.customDepthMaterial.onBeforeCompile=distant.onBeforeCompile=deform;
   function attach(mesh){
     mesh.matrix.copy(ribbons.matrix);
     mesh.matrixAutoUpdate=false;
@@ -184,11 +240,13 @@ export function createPeopleHair(gltf){
       layers.push(layer);
     }
     attach(proxy);
+    ribbons.material=distant;
+    ribbons.customDepthMaterial=proxy.customDepthMaterial;
   }).catch(error=>{
     dispose();
     throw error;
   });
-  function update(camera,viewportHeight){
+  function update(camera,viewportHeight,seconds=0){
     if(disposed||!layers.length)return;
     camera.updateWorldMatrix(true,false);
     ribbons.updateWorldMatrix(true,false);
@@ -199,7 +257,8 @@ export function createPeopleHair(gltf){
     near=visible&&pixels>(near?64:80);
     ribbons.visible=visible&&!near;
     proxy.visible=near&&ribbons.castShadow;
-    if(near){
+    if(visible){
+      motion.update(head,seconds);
       inverse.copy(ribbons.matrixWorld).invert();
       for(const {bone,bind,matrix} of links){
         bone.updateWorldMatrix(true,false);
@@ -215,6 +274,9 @@ export function createPeopleHair(gltf){
     if(disposed)return;
     disposed=true;
     ribbons.visible=visible;
+    ribbons.material=original;
+    ribbons.customDepthMaterial=depth;
+    distant.dispose();
     proxy.removeFromParent();
     proxy.customDepthMaterial.dispose();
     for(const layer of layers)layer.dispose();

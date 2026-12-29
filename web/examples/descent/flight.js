@@ -35,6 +35,10 @@ import {sunMask} from './sun.js';
 import {createForest,barkRelief} from './forest.js';
 import {createGrove} from './grove.js';
 import {createTreeline} from './treeline.js';
+import {lightPeople} from './people-light.js';
+import {districtSite} from './district-site.js';
+import {streetDeck,streetObstacles} from './district-walk.js';
+import {createTown} from './district.js';
 import {createWaterfront} from './waterfront.js';
 import {shadeBanks} from './roof-shade.js';
 import {snowTexels,groundLayers,mineralTexels,mineralLayers} from './material-array.js';
@@ -530,7 +534,10 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   const receiver=trackSet.receiver??=surfaceWater(column);
   const flow=trackSet.flow??=createRunoffMap(tread.height,column,tread.relief);
   let district;
-  const groundAt=(x,z,normal)=>district?.deck(x,z,normal)??tread.contact(x,z,normal,tracks.depthAt);
+  const site=origin.home?districtSite:null;
+  const streets=site?streetDeck(site,tread.height):null;
+  const deck=(x,z,n)=>streets?.(x,z,n)??district?.deck(x,z,n);
+  const groundAt=(x,z,normal)=>deck(x,z,normal)??tread.contact(x,z,normal,tracks.depthAt);
   // Determine contact against the unloaded top of the material.
   // Comparing a planted boot to the bottom of its own new depression
   // would release the foot mid-stance and double-count its push-off.
@@ -550,9 +557,10 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   const {lightMap,axis,dayCenter,dayExposure}=light.uniforms;
   const treeLight={map:lightMap.value,axis:axis.value,dayCenter,dayExposure,dayObscuration,showers,showerBase,showerStrength,clearance:eyeClearance};
   district=createWaterfront(origin,tread.height,sun,treeLight);
-  const walkHeight=district?(x,z,n)=>district.deck(x,z,n)??tread.contact(x,z,n):tread.contact;
+  const walkHeight=district||site?(x,z,n)=>deck(x,z,n)??tread.contact(x,z,n):tread.contact;
   await yieldFrame();
   const sunMap=createSunMap(sun,renderer);
+  const town=site?createTown(site,sun,treeLight,sunMap,district):null;
   const forest=createForest(rootHeight,sun,seed,origin,prepared?.forest,library,{trees:shared.trees,impostors:shared.impostors},sunMap,treeLight);
   if(district){
     shadeBanks(forest.shadow.image,district.buildings,sun);
@@ -573,7 +581,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   const surfaceAt=(x,z)=>surfaceSample(x,z).wave;
   const footLoads=footResponse({tracks,pebbles,trampling,groundAt,contact:tread.contact,walkId,
     surfaceAt,onDeform:(x,z)=>shore.refreshBed(x,z),
-    mass:shared.walkerMass,deck:district?.deck,rest:trackSet.rest??=new Map()});
+    mass:shared.walkerMass,deck:district||site?deck:undefined,rest:trackSet.rest??=new Map()});
   forest.attachGrove(grove.stand);
   await yieldFrame();
   const grains=textures?tile(textures.grains,1024):substrate(region);
@@ -707,6 +715,10 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   let submerged;
   scene.add(underside);
   scene.add(sky,grove.group,forest.mesh,forest.timber.group,treeline.mesh,storms.group);
+  if(town){
+    Object.assign(town.material.uniforms,shadow.uniforms,{actor:uniforms.actor});
+    scene.add(town.group);
+  }
   if(district)scene.add(district.mesh);
   scene.traverse(object=>{
     const uniforms=object.material?.uniforms;
@@ -717,7 +729,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   const planet=terrain(scene,uniforms,camera,data,tread,shared.stencil,tiles);
 
   const obstacles=[...grove.obstacles,...forest.obstacles,...(district?.obstacles??[])];
-  obstacles.nearby=treeline.nearby;
+  obstacles.nearby=site?streetObstacles(site,treeline.nearby):treeline.nearby;
   await yieldFrame();
   const avatar=createAvatar({height:groundAt,sun,light,wardrobe:shared.wardrobe});
   await yieldFrame();
@@ -795,6 +807,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   observe(forest.shoots.sample.material,'rameaux');
   observe(forest.leaves.sample.material,'feuilles des arbres');
   observe(treeline.mesh.material,'lisière');
+  if(town)observe(town.material,'quartier');
   if(district)observe(district.mesh.material,'bourg');
   observe(caustics.rays.material,'caustiques');
   observe(froth.mesh.material,'bulles');
@@ -959,6 +972,10 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     before=320;
     shader('lisière',treeline.mesh);
     shader('lisière réfléchie',treeline.mesh,null,mirror);
+    if(town){
+      shader('quartier',town.group.children[0]);
+      shader('quartier réfléchi',town.group.children[0],null,mirror);
+    }
     if(district){
       shader('bourg',district.mesh);
       shader('bourg réfléchi',district.mesh,null,mirror);
@@ -1342,7 +1359,10 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
       if(lead){
         // Give the active view ownership only at draw time. A site being
         // prepared behind it must never steal the rig or step its clock.
-        if(lead.group.parent!==scene)scene.add(lead.group);
+        if(lead.group.parent!==scene){
+          lightPeople(lead.group,sunMap,dayObscuration);
+          scene.add(lead.group);
+        }
         lead.group.visible=avatar.mesh.visible&&!wetsuit;
         avatar.mesh.layers.mask=lead.group.visible?0:1;
         if(lead.group.visible){
@@ -1371,6 +1391,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
         buoyancy:state.buoyancy,displacedVolume:state.displacedVolume,velocity:state.velocity,
         pitchBody:state.pitch,roll:state.roll,base,...lod,spacing:tile.z?grid.minStep:lod.spacing});
       strikes.mesh.visible=flakes.mesh.visible=habitat.group.visible=false;
+      if(town)town.group.visible=!under&&clearance<4500;
       if(district)district.mesh.visible=!under&&clearance<4500;
       if(under) {
         trace.pass='immersion';
@@ -1614,6 +1635,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     treeline.mesh.geometry.dispose();
     treeline.mesh.material.dispose();
     treeline.shadow.dispose();
+    town?.dispose();
     district?.dispose();
     releaseGpu();
     forgetSharedGpu();
@@ -1676,6 +1698,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     }
     canvas.removeEventListener('webglcontextlost',forgetGpu);
     treeline.dispose();
+    town?.dispose();
     district?.dispose();
     releaseGpu();
     release();

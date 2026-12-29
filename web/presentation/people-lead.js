@@ -3,6 +3,8 @@
 // Keep the general-purpose SceneV2 catalogue and its crowd budgets unchanged.
 import {AnimationMixer, Group, Quaternion, Vector3} from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {createGaze} from './people-gaze.js';
+import {dressSurface} from './people-surface.js';
 import {createPeopleHair} from './people-hair.js';
 
 export function leadDocument(bytes){
@@ -125,6 +127,7 @@ export async function createPeopleLead(bytes){
   group.add(root);
   const mixer=new AnimationMixer(root),walk=bindWalker(root);
   const rest=mixer.clipAction(gltf.animations.find(c=>c.name==='rest')).play();
+  const gaze=createGaze(root,rest.getClip());
   const geometry=new Set(),materials=new Set(),textures=new Set(),skeletons=new Set();
   root.traverse(obj=>{
     if(!obj.isMesh)return;
@@ -142,6 +145,7 @@ export async function createPeopleLead(bytes){
       obj.material=lash;
       obj.castShadow=false;
     }
+    dressSurface(obj,gaze.lid);
     const m=obj.material;
     materials.add(m);
     for(const v of Object.values(m))if(v?.isTexture)textures.add(v);
@@ -159,14 +163,16 @@ export async function createPeopleLead(bytes){
   }
   return {group,play,
     update(camera,height,seconds,avatar){
+      gaze.restore();
       mixer.setTime(seconds);
       if(avatar){
         group.position.copy(avatar.mesh.position);
         group.quaternion.copy(avatar.mesh.quaternion);
         walk(avatar.mesh.material.uniforms.joints.value,avatar.soles);
       }
+      gaze.update(camera,seconds,1-rest.getEffectiveWeight(),!!avatar);
       group.updateMatrixWorld(true);
-      hair.update(camera,height);
+      hair.update(camera,height,seconds);
     },
     dispose(){
       group.removeFromParent();

@@ -13,6 +13,29 @@ JPEG maps before drawing. The optional origin comes from
 `worldFrame(latitude, longitude)` in `world.js`. The standalone build
 embeds the maps, player and workers.
 
+### Run from the lake into a street survey
+
+From the repository root, bundle the two local exports produced by
+`npm --prefix runtime run banc:quartier` in this-game. Set `OUT` to its
+`target/quartier` directory.
+
+```sh
+node web/examples/descent/offline.mjs nadir.html --gpu-only --wasm --lead="$OUT/lead.glb" --district="$OUT/monde"
+```
+
+Open `nadir.html?meteo=0#course-ville` for the continuous run. Take
+control with the movement keys or **Piloter**. Use `#lac-ville` for a
+manual start, `#entree-ville` for the trail junction and `#portrait-ville`
+to see the skinned lead. The lake chart embeds one street survey and
+vertex stream. Off-site landings retain the original geography.
+The survey supplies planted positions to the forest generator and
+obstacle envelopes to the walker. Street blocks share vertex buffers,
+atmosphere, facade finishes, the sun depth pass and the walking rig's
+contact shadow. Street glazing approximates reflections from the sky.
+The survey contains facades and parked vehicles, with no indoor navigation.
+
+### Trees
+
 The trees are grown by `crates/flora`, year after year, from the light that
 each bud gets ([how](../../../docs/trees.md)). `materials/trees.bin` holds
 eighteen of them. `tree-mesh.js` makes their triangles: the wood as tubes that

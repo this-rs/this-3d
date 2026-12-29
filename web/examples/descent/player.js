@@ -106,7 +106,7 @@ function leaveCloudFlight(){
   if(speed.value==='.25')speed.value=previousSpeed;
   cloudFlight=false;
 }
-let cruiseHeading;
+let cruiseHeading,runTo;
 const wind=surfaceClock();
 let lastContact;
 const unit=x=>Math.max(0,Math.min(1,x));
@@ -219,7 +219,12 @@ function measure(now){
 }
 
 // Keep the swimmer's course in world space while the camera orbits.
-function setCruise(enabled){
+function setCruise(enabled,destination){
+  if(runTo!==undefined||destination!==undefined){
+    runTo=enabled?destination:undefined;
+    crossing.ariaPressed=String(runTo!==undefined);
+    crossing.textContent=runTo!==undefined?'Piloter':location.hash==='#course-ville'?'Rejouer':'Traversée';
+  }
   cruiseHeading=enabled?(look.heading??look.yaw):undefined;
   cruise.ariaPressed=String(enabled);
   cruise.querySelector('span').textContent=enabled?'Arrêter la nage':'Nage auto';
@@ -442,7 +447,7 @@ function draw(force=false,now=performance.now()){
   const ground=progress===1;
   wet=ground && !!stats.wet;
   swash=ground && stats.swash;
-  if(cruiseHeading!==undefined && (!ground || !stats.swimming))setCruise(false);
+  if(cruiseHeading!==undefined && (!ground || (runTo!==undefined?look.z>=runTo:!stats.swimming)))setCruise(false);
   draining=ground && !!stats.draining;
   drying=ground && !wet && !draining && stats.hydro.drying;
   cloth.hidden=!ground||!stats.hydro.drying||stats.swimming;
@@ -1142,6 +1147,7 @@ function connect(){
   };
   function jump({x=0,z=0,yaw=0,pitch=0,heading,detail=false,grazing=false},third=false,wetsuit=false){
     if(pending)cancelTrip();
+    setCruise(false);
     seekTo(1);
     flightAim.yaw=flightAim.pitch=0;
     walkAim.yaw=yaw;
@@ -1160,6 +1166,7 @@ function connect(){
     if(!pose)return false;
     if(hash==='#nage')lakeSuit=true;
     jump(pose,pose.third,hash==='#lac'?lakeSuit:pose.wetsuit);
+    if(pose.runTo!==undefined)setCruise(true,pose.runTo);
     if(pose.cloud){
       cloudFlight=true;
       previousSpeed=speed.value;
@@ -1286,7 +1293,9 @@ function connect(){
     setRunning(true);
   }
   crossing.onclick=()=>{
-    if(tour)setRunning(false);
+    if(runTo!==undefined)setCruise(false);
+    else if(location.hash==='#course-ville'&&view.origin.home&&startScene(location.hash))invalidate();
+    else if(tour)setRunning(false);
     else if(stepSite(location.hash)&&view.origin.home)startSteps(stepSite(location.hash));
     else if(location.hash==='#gouttes'&&view.origin.home)startExit();
     else startCrossing();

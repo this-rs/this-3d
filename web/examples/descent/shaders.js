@@ -1,3 +1,4 @@
+import {districtSite} from './district-site.js';
 import {sunMapGLSL} from './sun-map.js';
 import {surfaceMaterials as surfaces} from '../../src/material-impact.js';
 import {orbitalWaterGLSL} from './orbital-water.js';
@@ -237,7 +238,7 @@ vec3 verge(vec2 p,vec3 n,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   vec3 face=n;
   vec4 patchiness=texture(pathMask,vec3(p/64.+.5,0.));
   vec2 noise=patchiness.rg-.5;
-  float path=patchiness.b*(1.-smoothstep(27.,32.,max(abs(p.x),abs(p.y))));
+  float path=patchiness.b*(1.-smoothstep(${districtSite?'(p.y>0.?30.:27.)':'27.'},32.,max(abs(p.x),abs(p.y))));
   // Shift each scale in its own direction. Drift is smooth in world
   // space, so moving across the tile boundary never swaps a sample.
   float drift=patchiness.a-.5;

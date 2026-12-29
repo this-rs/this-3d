@@ -1,3 +1,4 @@
+import {districtSite} from './district-site.js';
 // Eye angles are offsets from the flight path, in radians. A missing
 // heading lets the walker turn with the camera until they start moving.
 const defaults={x:0,z:0,yaw:0,pitch:0,heading:undefined,detail:false,third:false,wetsuit:false,progress:1};
@@ -65,6 +66,19 @@ const scenes={
     z:-10.4+.5*Math.sin(contactYaw)+2*Math.cos(contactYaw),
     heading:contactYaw,yaw:contactYaw,pitch:-.13,third:true},
 };
+
+if(districtSite){
+  const z=districtSite.z,heading=Math.PI;
+  const start={x:0,z:-32.6,yaw:heading,heading,pitch:.115,third:true};
+  Object.assign(scenes,{
+    '#lac-ville':start,
+    '#course-ville':{...start,runTo:z},
+    '#entree-ville':{...start,z:21,pitch:.135},
+    '#avenue':{x:1.75,z:z-32,yaw:3.37,heading,pitch:.13,third:true},
+    '#carrefour':{x:2,z:z-6,yaw:2.28,heading,pitch:.045,third:true},
+    '#portrait-ville':{x:2,z:z-3.5,yaw:-.62,heading:Math.PI-.53,pitch:.115,third:true,detail:2},
+  });
+}
 
 // Coordinates select the site separately. Its exact spawn is known only
 // once the terrain and obstacles are ready. The thin client can still

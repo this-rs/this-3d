@@ -1,3 +1,4 @@
+import {districtSite} from './district-site.js';
 import {floodplain} from '../../presentation/alluvial-valley.js';
 import {planetKernel} from './planet-kernel.js';
 import {selectRings,smooth} from '../../presentation/planet-rings.js';
@@ -171,5 +172,9 @@ const ground=elevation(0,0);
 
 // One meandering centreline for the material, meadow and footpath.
 export function trailDistance(x,z) {
-  return Math.abs(x+.05*z+.67*Math.sin(.22*z)+.27*Math.sin(.56*z+.23)+.08*Math.sin(1.34*z));
+  const bend=.05*z+.67*Math.sin(.22*z)+.27*Math.sin(.56*z+.23)+.08*Math.sin(1.34*z);
+  // A worn turnout at the head of the avenue. All meadow, material and
+  // footing queries use the same centreline and widening.
+  const approach=districtSite?smooth((z-9)/20):0;
+  return Math.abs(x+bend*(1-approach))/(1+1.6*approach*approach);
 }

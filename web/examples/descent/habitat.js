@@ -1,3 +1,4 @@
+import {districtSite,districtDistance} from './district-site.js';
 import * as THREE from 'three';
 import {landscapeAirGLSL,landscapeTransportGLSL} from './landscape-light.js';
 import {daylightGLSL} from '../../src/daylight.js';
@@ -213,6 +214,7 @@ export function plantPatches(origin,groundAt,x=0,z=0,previous=new Map()){
     for(let i=0;i<count;i++){
       const r=1.6*(rand()-.5),s=.73*(rand()-.5);
       const root=map.project(u+(r*Math.cos(a)-s*Math.sin(a))/k,v+(r*Math.sin(a)+s*Math.cos(a))/k,sign);
+      if(origin.home&&districtSite&&districtDistance(root.x,root.z)<.8)continue;
       if(root.sign>0&&(paved(root.u,root.v)||
          Math.abs(root.v)<34&&trailDistance(root.u,root.v)<.91))continue;
       root.y=groundAt(root.x,root.z)-.027;

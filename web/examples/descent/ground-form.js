@@ -1,3 +1,4 @@
+import {districtSite,districtDetail} from './district-site.js';
 import {groundRelief} from '../../presentation/ground-relief.js';
 import {smooth} from '../../presentation/planet-rings.js';
 import {flatSnow} from './biome.js';
@@ -13,7 +14,7 @@ export function groundMix(origin,x,z,y,up=1){
   const site=origin?.basis?origin:inlet, b=site.basis;
   const snow=up<=.68?0:flatSnow(site,y)*smooth((up-.68)/.25);
   const trail=site.home?(1-smooth((trailDistance(x,z)-.39)/.81))*
-    (1-smooth((Math.max(Math.abs(x),Math.abs(z))-27)/5)):0;
+    (1-smooth((Math.max(Math.abs(x),Math.abs(z))-(districtSite&&z>0?30:27))/(districtSite&&z>0?2:5))):0;
   const exposure=1-smooth((up-.61)/.28);
   const bare=smooth((y-525)/405)*(1-trail);
   const rock=(1-snow)*Math.max(exposure,bare);
@@ -29,6 +30,14 @@ export function groundMix(origin,x,z,y,up=1){
 }
 
 export function groundForm(origin){
-  return groundRelief({basis:origin.basis,radius,noise,
+  const form=groundRelief({basis:origin.basis,radius,noise,
     mixture:(x,z,y,up)=>groundMix(origin,x,z,y,up)});
+  if(!origin.home||!districtSite)return form;
+  // Suppress centimetre-scale displacement under the paved surface.
+  const {sample}=form;
+  form.sample=(x,z,y,up,step)=>{
+    const weight=districtDetail(x,z);
+    return weight?weight*sample(x,z,y,up,step):0;
+  };
+  return form;
 }

@@ -1,3 +1,4 @@
+import {districtDefine,embedDistrict} from './district-page.mjs';
 import {embedLead} from './lead-page.mjs';
 import {cpSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {basename, join} from 'node:path';
@@ -6,10 +7,10 @@ import {loadPlanet} from './planet-kernel.js';
 // A host supplies its own esbuild and dependency resolution. In particular,
 // a read-only Cargo checkout does not have or need a node_modules folder.
 // Keep the worker, player and maps separate for hosts with a self-only CSP.
-export async function buildExplorer({build, outdir, planet, lead, plugins = [], target = 'es2022'}) {
+export async function buildExplorer({build, outdir, planet, lead, district, plugins = [], target = 'es2022'}) {
   const bytes = readFileSync(planet);
   loadPlanet(bytes); // Validate the actual ABI before writing any output.
-  const define = {__NADIR_RUST_PLANET__: JSON.stringify(bytes.toString('base64'))};
+  const define = {...districtDefine(district), __NADIR_RUST_PLANET__: JSON.stringify(bytes.toString('base64'))};
   const base = {platform: 'browser', bundle: true, minify: true, legalComments: 'inline',
     target, plugins, metafile: true, write: false};
   const compile = async (entry, format, flags) => {
@@ -36,5 +37,5 @@ export async function buildExplorer({build, outdir, planet, lead, plugins = [], 
   });
   writeFileSync(join(outdir, 'bake-worker.js'), worker);
   writeFileSync(join(outdir, 'player.js'), player);
-  writeFileSync(join(outdir, 'index.html'), embedLead(html,lead));
+  writeFileSync(join(outdir, 'index.html'), embedDistrict(embedLead(html,lead),district));
 }

@@ -1,3 +1,4 @@
+import {districtSite,districtDistance} from './district-site.js';
 import {plantWindGLSL,growingSun,plantLight,crownShadow} from './plant-light.js';
 import {treeAirGLSL,treeAirUniforms} from './landscape-light.js';
 import {daylightGLSL} from '../../src/daylight.js';
@@ -374,6 +375,14 @@ export function bakeForest(height,sun,origin) {
   const rand=sequence(457421),traits=sequence(93356),shade=new Uint8Array(1024*1024).fill(255);
   const cells=new Map(),lakeRoots=new Map(),obstacles=[];
   const growth=sequence(717161);
+  function register(x,z,h,data){
+    const key=Math.floor(x/32)+64*Math.floor(z/32);
+    let cell=cells.get(key);
+    if(!cell)cells.set(key,cell={trees:[]});
+    cell.trees.push(data);
+    obstacles.push(x,z,trunkRadius(h));
+    castCrown(shade,data,sun,projection);
+  }
   function plant(point,y,stand,growthRate,random,form,age,lake,habitat){
     const {x,z,turn,u,v}=point;
     const {vigor,tropical,aridity}=habitat;
@@ -402,6 +411,7 @@ export function bakeForest(height,sun,origin) {
     // sapling does not perturb the rest of the seeded forest.
     if(lake){
       if(occupied(u,v,point.sign))return;
+      if(origin?.home&&districtSite&&districtDistance(x,z)<.35*h+1)return;
       const i=Math.floor(u),j=Math.floor(v),key=i+j*1024;
       for(let m=i-1;m<=i+1;m++)for(let n=j-1;n<=j+1;n++){
         const neighbours=lakeRoots.get(m+n*1024);
@@ -413,12 +423,7 @@ export function bakeForest(height,sun,origin) {
       if(x*x+z*z>600*600)return;
     }
     aerial?.stamp(x,z,h,width,low,tint,family,vigor);
-    const key=Math.floor(x/32)+64*Math.floor(z/32);
-    let cell=cells.get(key);
-    if(!cell)cells.set(key,cell={trees:[]});
-    cell.trees.push(data);
-    obstacles.push(x,z,trunkRadius(h));
-    castCrown(shade,data,sun,projection);
+    register(x,z,h,data);
   }
   // The original trailhead stand is a geographic landmark too. Replay
   // its seed stream in the lake chart, even after landing beside it.
@@ -491,6 +496,19 @@ export function bakeForest(height,sun,origin) {
     if(random()*trees>=habitat.cover)return;
     plant(point,y,wet,trees,random,random,random,false,habitat);
   });
+  // Street broadleaves join the same stand before lighting, packing,
+  // collision indexing and branch clearance. Keep the survey's curb height.
+  if(origin?.home&&districtSite){
+    const variation=sequence(57137);
+    for(const tree of districtSite.trees){
+      const x=districtSite.x+tree.x,z=districtSite.z+tree.z;
+      const y=districtSite.y+tree.y,h=8.2*tree.scale;
+      const tint=.42*(variation()-.5),a=tree.yaw;
+      aerial.stamp(x,z,h,1.18,0,tint,1,1);
+      register(x,z,h,new Float32Array([x,y,z,h,Math.cos(a),Math.sin(a),.92+.13*variation(),1,
+        1.18,0,0,2+tint,1,1,1,0]));
+    }
+  }
   bakeCrowns(cells,growingSun);
   // One backing store for all tree records. Avoid transferring a
   // separate typed array and bounding sphere for each individual tree.

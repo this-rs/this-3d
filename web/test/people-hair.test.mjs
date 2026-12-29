@@ -96,3 +96,26 @@ test('a late or invalid People hair set leaves the authored ribbons intact',asyn
   stage.dispose();
   ok(hair.visible);
 });
+
+test('the upload redirects temple tips along the jaw without shortening or mutating the GLB',async()=>{
+  const {head,hair,gltf,attrs}=setup(),source=attrs[0].array;
+  const scale=65535/.6;
+  for(let i=0;i<20;i++){
+    const xyz=[.27-Math.max(0,i-12)*.009,.35-.006*i,.26];
+    source.set([...xyz.map(x=>Math.round(x*scale)),1234],4*i);
+  }
+  const saved=source.slice(0,80),original=hair.material;
+  const strands=createPeopleHair(gltf);
+  await strands.ready;
+  const data=head.children[1].material.uniforms.curves.value.image.data;
+  const length=(array,j)=>Math.hypot(...[0,1,2].map(k=>array[j+k]-array[j+k-4]));
+  for(let j=4;j<80;j+=4){
+    equal(data[j+3],1234);
+    ok(Math.abs(length(data,j)-length(saved,j))<3);
+    equal(source[j],saved[j]);
+  }
+  ok(data[76]>.25*scale&&data[77]<saved[77]);
+  strands.dispose();
+  equal(hair.material,original);
+  equal(hair.customDepthMaterial,undefined);
+});

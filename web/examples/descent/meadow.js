@@ -1,6 +1,7 @@
 import {undergrowthGLSL} from './sun-map.js';
 import {plantWindGLSL,plantLight,growingSun,crownShadow} from './plant-light.js';
 import * as THREE from 'three';
+import {districtSite,districtDistance} from './district-site.js';
 import {trailDistance} from './site.js';
 import {createTrampling} from './trampling.js';
 import {groundMix} from './ground-form.js';
@@ -565,6 +566,7 @@ function patches(height,shade,sun,forestShadow,broad,seed,ground,habitat,crownCe
       // Draw the same four traits even for a rejected root. Changing
       // one species or a shadow must not shift the next plant's seed.
       const r=random(),form=random(),rise=random(),hue=random();
+      if(origin?.home&&districtSite&&districtDistance(x,z)<.8)continue;
       if(habitat?.streets?.(x,z))continue;
       const grade=Math.sqrt(dx*dx+dz*dz);
       if(!Number.isFinite(grade)||!Number.isFinite(root)||root<.28||!(ny>0))continue;
