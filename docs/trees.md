@@ -88,7 +88,7 @@ let near = tree.model(1, 104, &DETAILS[0]);           // triangles of its wood a
 
 | | |
 | --- | --- |
-| `Tree::model` | wood and leaves with normals, places on their pictures and how much sky each point sees: from 110 000 triangles down to 500 |
+| `Tree::model` | wood and leaves with normals, places on their pictures and how much sky each point sees: from 110 000 triangles down to 270 |
 | `bark::grow`, `bark::smooth` | heights, age and open sky of a piece of bark, 55 by 110 cm, that goes on over its edges |
 | `twig::twig(..).picture(..)`, `leaf::grow(..).picture(..)` | the picture of a twig and of a leaf: which way it looks, its veins, its edge |
 | `Tree::foot` | its roots as lines, their skin, how far a place is from the bark, how high the ground is there |

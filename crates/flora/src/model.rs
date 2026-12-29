@@ -19,6 +19,8 @@ pub struct Detail {
     pub round: f32,
     /// How thick what is drawn of its wood is at least, in metres (radius).
     pub least: f32,
+    /// How far what is drawn of its wood may stray from it, in metres: a limb that is almost straight needs few points.
+    pub strays: f32,
     /// How many of its sprays there are at most. Fewer of them are larger, and cover as much.
     pub sprays: usize,
     /// Whether a spray hangs down to its sides, or is flat.
@@ -30,6 +32,7 @@ pub const DETAILS: [Detail; 4] = [
         foot: Some(0.24),
         round: 0.9,
         least: 0.009,
+        strays: 0.003,
         sprays: 12000,
         folded: true,
     },
@@ -37,6 +40,7 @@ pub const DETAILS: [Detail; 4] = [
         foot: Some(0.45),
         round: 0.5,
         least: 0.030,
+        strays: 0.015,
         sprays: 2200,
         folded: false,
     },
@@ -44,6 +48,7 @@ pub const DETAILS: [Detail; 4] = [
         foot: None,
         round: 0.40,
         least: 0.060,
+        strays: 0.06,
         sprays: 600,
         folded: false,
     },
@@ -51,6 +56,7 @@ pub const DETAILS: [Detail; 4] = [
         foot: None,
         round: 0.30,
         least: 0.120,
+        strays: 0.25,
         sprays: 110,
         folded: false,
     },
@@ -254,6 +260,7 @@ impl Tree {
                         }
                 });
             }
+            let line = straight(&line, detail.strays);
             let sides = ((detail.round * (2.4 + (base * 900.0).sqrt())).round() as u32)
                 .clamp(3, if trunk { 24 } else { 9 });
             let around = tiles(base);
@@ -310,6 +317,35 @@ impl Tree {
         }
         corners
     }
+}
+
+/// As few of the points of a line as leave it within `strays` of where it was, and as thick (Ramer, 1972; Douglas and Peucker, 1973).
+fn straight(line: &[(Vec3, f32)], strays: f32) -> Vec<(Vec3, f32)> {
+    let mut keep = vec![false; line.len()];
+    keep[0] = true;
+    keep[line.len() - 1] = true;
+    let mut todo = vec![(0, line.len() - 1)];
+    while let Some((from, to)) = todo.pop() {
+        let (a, b) = (line[from], line[to]);
+        let d = b.0 - a.0;
+        let (far, k) = (from + 1..to)
+            .map(|k| {
+                let (p, r) = line[k];
+                let t = ((p - a.0).dot(d) / d.length_squared().max(1e-9)).clamp(0.0, 1.0);
+                let off = (p - a.0 - d * t).length() + 2.0 * (r - a.1 - (b.1 - a.1) * t).abs();
+                (off, k)
+            })
+            .fold((0.0, from), |m, x| if x.0 > m.0 { x } else { m });
+        if far > strays {
+            keep[k] = true;
+            todo.extend([(from, k), (k, to)]);
+        }
+    }
+    line.iter()
+        .zip(keep)
+        .filter(|(_, k)| *k)
+        .map(|(p, _)| *p)
+        .collect()
 }
 
 /// How many pictures of the bark go around something that thick.
@@ -389,6 +425,38 @@ mod tests {
                 );
             }
             assert!(last < 900, "{last} triangles on the horizon");
+        }
+    }
+
+    /// What is left out of a line was no further from it than is said.
+    #[test]
+    fn a_line_with_fewer_points() {
+        let line: Vec<_> = (0..200)
+            .map(|k| {
+                let t = k as f32 / 199.0;
+                (
+                    Vec3::new((9.0 * t).sin(), 8.0 * t, 0.3 * (31.0 * t).cos()),
+                    0.3 - 0.2 * t,
+                )
+            })
+            .collect();
+        let mut last = line.len() + 1;
+        for strays in [0.0, 0.01, 0.1, 0.5] {
+            let few = straight(&line, strays);
+            assert!(few.len() < last && few[0] == line[0] && few.last() == line.last());
+            last = few.len();
+            for (p, _) in &line {
+                let off = few.windows(2).map(|w| {
+                    let d = w[1].0 - w[0].0;
+                    let t = ((*p - w[0].0).dot(d) / d.length_squared()).clamp(0.0, 1.0);
+                    p.distance(w[0].0 + d * t)
+                });
+                let off = off.fold(9.0, f32::min);
+                assert!(
+                    off <= strays + 1e-4,
+                    "{off} m from it, and {strays} allowed"
+                );
+            }
         }
     }
 
