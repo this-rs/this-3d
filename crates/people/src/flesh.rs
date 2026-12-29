@@ -63,7 +63,7 @@ fn soft(bends: &mut [Bend], f: &Frame) {
             .collect();
     }
 }
-const MAGIC: &[u8; 8] = b"THISFLX1";
+const MAGIC: &[u8; 8] = b"THISFLX2";
 pub fn write(bends: &[Bend]) -> Vec<u8> {
     let o = bends_to(bends);
     let mut file = MAGIC.to_vec();
@@ -482,6 +482,6 @@ mod tests {
                     .all(|(a, b)| a.0 == b.0 && Vec3::from(a.1).distance(b.1.into()) < 0.000_01)
             );
         }
-        assert!(read(b"THISFLX1\0\0").is_err());
+        assert!(read(b"THISFLX2\0\0").is_err());
     }
 }

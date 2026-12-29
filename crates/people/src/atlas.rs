@@ -1033,6 +1033,31 @@ fn along(way: &[[f32; 3]], q: Vec3, n: Vec3) -> (f32, f32, f32) {
     best
 }
 
+/// Which muscle of an arm or of a shoulder each of these is, by the name `arm` gives it: of the strands, by their rank, then of the plates.
+const OF_ARM: &[(&str, &[usize], &[usize])] = &[
+    ("chest, high", &[0], &[]),
+    ("chest, middle", &[1], &[0]),
+    ("chest, low", &[2, 3], &[]),
+    ("deltoid, front", &[4], &[]),
+    ("deltoid, side", &[5], &[]),
+    ("deltoid, back", &[6], &[]),
+    ("biceps", &[7], &[]),
+    ("under the biceps", &[8], &[]),
+    ("triceps, long", &[9], &[]),
+    ("triceps, side", &[10], &[]),
+    ("forearm, thumb", &[14], &[]),
+    ("forearm, back", &[15], &[]),
+    ("forearm, inside", &[16], &[]),
+    ("wing", &[31], &[WING]),
+    ("neck, high", &[32], &[]),
+    ("neck, middle", &[33], &[]),
+    ("neck, low", &[34], &[]),
+    ("under the spine", &[35], &[]),
+    ("round", &[36], &[]),
+];
+/// The last of the plates.
+const WING: usize = PLATES.len() - 1;
+
 /// How much of everything there is on this person.
 #[derive(Debug, Clone, Copy)]
 pub struct Covered {
@@ -1057,12 +1082,24 @@ impl Covered {
 
     /// How much what is under it raises the skin (metres), at this point of the ordinary body.
     pub fn raise(&self, q: Vec3, n: Vec3) -> f32 {
+        self.raised(q, n, None)
+    }
+    /// How much more, when this muscle (of those `arm` names) stands higher by a tenth.
+    pub fn swells(&self, q: Vec3, n: Vec3, muscle: &str) -> f32 {
+        let Some(m) = OF_ARM.iter().find(|m| m.0 == muscle) else {
+            return 0.0;
+        };
+        self.raised(q, n, Some((m.1, m.2))) - self.raised(q, n, None)
+    }
+    /// (`works`: which strands and which plates stand higher by a tenth.)
+    fn raised(&self, q: Vec3, n: Vec3, works: Option<(&[usize], &[usize])>) -> f32 {
         let side = |v: Vec3| Vec3::new(if q.x < 0.0 { -v.x } else { v.x }, v.y, v.z);
         let (q, n) = (side(q), side(n));
         // (Fat fills between two shapes as far as it is thick: a soft greatest of them all.)
         let soft = 0.35 * self.fat + 0.0006;
         let mut sum = 1.0f32;
-        for s in STRANDS {
+        let more = |on: bool| if on { 1.1 } else { 1.0 };
+        for (k, s) in STRANDS.iter().enumerate() {
             let faces = lisse(-0.05, 0.4, n.dot(Vec3::from(s.looks).normalize()));
             if faces <= 0.0 {
                 continue;
@@ -1088,9 +1125,10 @@ impl Covered {
                 Kind::Flesh => self.flesh * (1.0 + (s.woman - 1.0) * self.woman),
                 Kind::Bone => 0.8 - 0.25 * self.woman,
             };
-            sum += (s.high * much * round * rise * faces * same / soft).exp() - 1.0;
+            let works = more(works.is_some_and(|w| w.0.contains(&k)));
+            sum += (s.high * much * works * round * rise * faces * same / soft).exp() - 1.0;
         }
-        for s in PLATES {
+        for (rank, s) in PLATES.iter().enumerate() {
             let faces = lisse(-0.05, 0.45, n.dot(Vec3::from(s.looks).normalize()));
             if faces <= 0.0 || q.z * s.looks[2] < -0.02 {
                 continue;
@@ -1110,7 +1148,8 @@ impl Covered {
             }
             let full = 1.0 - 0.35 * lisse(0.0, 0.10, p.distance(Vec2::from(s.full)));
             let much = self.flesh * (1.0 + (s.woman - 1.0) * self.woman);
-            sum += (s.high * much * on * full * faces / soft).exp() - 1.0;
+            let works = more(works.is_some_and(|w| w.1.contains(&rank)));
+            sum += (s.high * much * works * on * full * faces / soft).exp() - 1.0;
         }
         let mut h = soft * sum.ln();
         // What is over it all: less of it shows as it thickens.

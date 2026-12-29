@@ -5,11 +5,11 @@
 //! Nothing here needs what made the person: it is read from the file (`extras.this.live`).
 
 /// The highest power of a turn that is looked at.
-pub const DEGREE: usize = 4;
+pub const DEGREE: usize = 6;
 /// How many products of the three numbers of a turn that makes.
-pub const TERMS: usize = 34;
+pub const TERMS: usize = 83;
 
-/// The products of the three numbers of a turn (the axis, by the sine of half the angle), up to the fourth power. None is there when nothing turns.
+/// The products of the three numbers of a turn (the axis, by the sine of half the angle), up to the sixth power. None is there when nothing turns.
 pub fn terms(q: [f32; 4]) -> [f32; TERMS] {
     let s = if q[3] < 0.0 { -1.0 } else { 1.0 };
     let v = [q[0] * s, q[1] * s, q[2] * s];
@@ -172,7 +172,7 @@ pub struct Live {
 
 /// What a shape is rounded to (metres).
 const STEP: f32 = 1e-5;
-const MAGIC: &[u8; 8] = b"THISLIV1";
+const MAGIC: &[u8; 8] = b"THISLIV2";
 
 fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [

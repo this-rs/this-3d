@@ -10,6 +10,8 @@
 #[cfg(feature = "make")]
 pub mod age;
 #[cfg(feature = "make")]
+pub mod arm;
+#[cfg(feature = "make")]
 pub mod atlas;
 #[cfg(feature = "make")]
 pub mod attire;
@@ -84,6 +86,8 @@ pub mod sheet;
 pub mod shoe;
 #[cfg(feature = "make")]
 pub mod skin;
+#[cfg(feature = "make")]
+pub mod solid;
 #[cfg(feature = "make")]
 pub mod speech;
 #[cfg(feature = "make")]

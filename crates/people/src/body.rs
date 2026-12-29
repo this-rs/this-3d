@@ -1,6 +1,7 @@
 //! A body under a head: the shape and the height that its genes give, standing as someone stands — arms along it, hands half closed —, its neck brought onto the skin of the head it
 //! bears. Its joints are the ones an animation finds by their names.
 
+use crate::arm;
 use crate::atlas::Covered;
 use crate::breast::{Breast, Held};
 use crate::flesh;
@@ -69,6 +70,7 @@ pub struct Stand {
     pub raised: Vec<f32>,
     pub bare: (Vec<Vec3>, Vec<Vec3>),
     pub breasts: Option<(Held, Vec<Vec3>)>,
+    covered: Covered,
     spread: Spread,
 }
 
@@ -1039,8 +1041,28 @@ impl Stand {
             raised,
             bare,
             breasts,
+            covered,
             spread,
         }
+    }
+
+    /// How much each muscle of an arm, in the order of `arm::muscles`, raises each point of the skin (metres) when it stands twice as high as it does at rest: much on who has much of it, and
+    /// little under fat.
+    fn swells(&self) -> Vec<Vec<f32>> {
+        let f = Frame::shipped();
+        let looks = normals(&f.mean, &f.triangles);
+        arm::muscles()
+            .map(|m| {
+                crate::rays::each(f.mean.len(), |i| {
+                    if f.mean[i].y < 0.98 || self.neck[i] > 0.99 {
+                        return 0.0;
+                    }
+                    10.0 * self.covered.swells(f.mean[i], looks[i], m)
+                        * self.spread.size
+                        * faded(self.neck[i])
+                })
+            })
+            .collect()
     }
 
     /// What an engine needs to keep its flesh right when it moves: the file holds it standing, its arms along it, and its bones carry it from there. For each joint, over the
@@ -1055,6 +1077,74 @@ impl Stand {
             .zip(&f.follows)
             .map(|(q, w)| place(frame::carried(*q, w, &s.rest, &first).0))
             .collect();
+        // (Told before the bones carry it, what lacks where they all but cancel each other is large, and what is rough in it is seen: each point goes a little as those around it.)
+        let near = sheet::around(f.mean.len(), &f.triangles);
+        let evened = |who: &[usize], moves: Vec<Vec3>| -> Vec<Vec3> {
+            let mut by = vec![Vec3::ZERO; f.mean.len()];
+            for (i, d) in who.iter().zip(&moves) {
+                by[*i] = *d;
+            }
+            for _ in 0..2 {
+                let was = by.clone();
+                for i in who {
+                    let a = &near[*i];
+                    let mean = a.iter().map(|j| was[*j as usize]).sum::<Vec3>();
+                    by[*i] = was[*i].lerp(mean / a.len().max(1) as f32, 0.5);
+                }
+            }
+            who.iter().map(|i| by[*i]).collect()
+        };
+        // What each muscle of an arm raises the skin by when it stands twice as high; and how high they stand as each arm turns.
+        let swells = self.swells();
+        let looks = normals(&still, &self.triangles);
+        let works = |k: usize, own: Quat| -> Option<Vec<Vec3>> {
+            let (side, name) = JOINTS[k].0.split_at(2);
+            if !["uparm", "lowarm"].contains(&name) {
+                return None;
+            }
+            // (Told on the left: the right is its mirror.)
+            let left = side == "l_";
+            let there = |q: Quat| {
+                if left {
+                    q
+                } else {
+                    Quat::from_xyzw(q.x, -q.y, -q.z, q.w)
+                }
+            };
+            let of = |n: &str| {
+                let k = joint(&format!("{side}{n}"));
+                there(
+                    s.turns
+                        .iter()
+                        .filter(|t| t.0 == k)
+                        .fold(Quat::IDENTITY, |q, t| t.1 * q),
+                )
+            };
+            let hangs = arm::Held {
+                collar: of("clavicle"),
+                arm: of("uparm"),
+                elbow: of("lowarm"),
+                tense: 0.0,
+            };
+            let mut h = hangs;
+            *(if name == "uparm" {
+                &mut h.arm
+            } else {
+                &mut h.elbow
+            }) = there(own);
+            let high = arm::Arm::levers().swells(&h, &hangs);
+            Some(
+                (0..still.len())
+                    .map(|i| {
+                        if (f.mean[i].x > 0.0) != left {
+                            return Vec3::ZERO;
+                        }
+                        let by: f32 = high.iter().zip(&swells).map(|(h, s)| h.1 * s[i]).sum();
+                        looks[i] * by
+                    })
+                    .collect(),
+            )
+        };
         let bends = flesh::shipped()
             .iter()
             .map(|b| {
@@ -1085,6 +1175,7 @@ impl Stand {
                 let (turns, seen): (Vec<Quat>, Vec<Vec<Vec3>>) =
                     crate::rays::each(b.seen.len(), |n| {
                         let own = Quat::from_array(b.seen[n]);
+                        let work = works(k, own);
                         let turns: Vec<(usize, Quat)> = s
                             .turns
                             .iter()
@@ -1118,9 +1209,16 @@ impl Stand {
                                 let miss = to - (m * still[*i] + t);
                                 let own = m.transpose() * m
                                     + glam::Mat3::from_diagonal(Vec3::splat(1e-3));
-                                own.inverse() * (m.transpose() * miss) * (1.0 - self.neck[*i])
+                                let more = work.as_ref().map_or(Vec3::ZERO, |w| w[*i]);
+                                (own.inverse() * (m.transpose() * miss) + more)
+                                    * (1.0 - self.neck[*i])
                             })
                             .collect();
+                        let moves = if b.hinge == [0.0; 3] {
+                            evened(&who, moves)
+                        } else {
+                            moves
+                        };
                         // (How the joint of the file has turned: its frame is the one of the body as it stands.)
                         let p = JOINTS[k].1;
                         let turn = first[p].turn * own * first[k].turn.conjugate();
@@ -1139,7 +1237,7 @@ impl Stand {
                     ..Bend::default()
                 };
                 let t: Vec<[f32; TERMS]> = turns.iter().map(|q| own.told(q.to_array())).collect();
-                let (shapes, by) = flesh::few(&flesh::learnt(&t, &seen, 1e-4), &t, 0.006);
+                let (shapes, by) = flesh::few(&flesh::learnt(&t, &seen, 1e-4), &t, 0.0007);
                 let shapes = shapes
                     .iter()
                     .zip(&by)

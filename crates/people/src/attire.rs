@@ -1528,6 +1528,12 @@ fn moves() -> Vec<Vec<(usize, Quat)>> {
             (joint("l_uparm"), z(1.40)),
             (joint("r_uparm"), z(-1.40)),
         ],
+        vec![
+            (joint("l_clavicle"), z(0.48)),
+            (joint("r_clavicle"), z(-0.48)),
+            (joint("l_uparm"), z(2.10)),
+            (joint("r_uparm"), z(-2.10)),
+        ],
         vec![(joint("l_uparm"), x(-1.50)), (joint("r_uparm"), x(-1.50))],
     ]
 }
