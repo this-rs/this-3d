@@ -318,7 +318,9 @@ const fragmentShader='#ifndef CAST\n'+daylightGLSL+'\n#endif\n'+/* glsl */`
       // The sky is brighter on the side of the sun, also where that does
       // not get through: in the shade it is this that shows a relief.
       float side=dot(n.xz,light.xz)*inversesqrt(max(.02,dot(light.xz,light.xz)));
-      c=skinTone*(sunny*direct+(blue*lit.y*(.62+.36*n.y+.34*side)+vec3(.62,.72,.44)*(.16*lit.x*day+.36*lit.y+.07*day)*(1.-.5*n.y))*(.18+.98*open*open));
+      // Beside lit grass a lit trunk of a beech is twice as bright, not five
+      // times: rough bark sends much of the light into itself.
+      c=skinTone*(.56*sunny*direct+(blue*lit.y*(.62+.36*n.y+.34*side)+vec3(.62,.72,.44)*(.16*lit.x*day+.36*lit.y+.07*day)*(1.-.5*n.y))*(.18+.98*open*open));
     }else{
       vec2 st=look.xy;
       vec2 du=dFdx(st),dv=dFdy(st);
