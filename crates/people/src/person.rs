@@ -330,6 +330,8 @@ pub fn make_with_support(
 type CapturedSupport =
     Option<Result<crate::source_support::SupportAtlas, crate::source_support::SupportRefusal>>;
 
+type SkinWithSupport = ((Mesh, Maps, Vec<Strand>), Vec<Long>, Option<Vec<[u32; 3]>>);
+
 fn make_internal(
     g: &Genes,
     wears: &Attire,
@@ -743,10 +745,7 @@ fn make_internal(
     let dyes = hair::dye(g.hair.brown, g.hair.red);
     let mut dice = Dice(g.seed ^ 0x1A5);
     let points = std::cell::RefCell::new(Vec::new());
-    let skin = |part: Part,
-                side: usize,
-                dice: &mut Dice|
-     -> ((Mesh, Maps, Vec<Strand>), Vec<Long>, Option<Vec<[u32; 3]>>) {
+    let skin = |part: Part, side: usize, dice: &mut Dice| -> SkinWithSupport {
         let (mut mesh, who, _) = mesh(&[part]);
         points.borrow_mut().push(who.clone());
         // Where it ends, over the body, it ends along a line: each corner past it comes back to it.
