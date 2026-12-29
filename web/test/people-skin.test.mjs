@@ -22,6 +22,12 @@ test('facial creases load faster than they relax, while lip admission tracks the
   w.fill(0);
   update(1.05);
   equal(mouth.x,loaded);
+  equal(opening.value,0);
+  w[3]=.71;
+  update(1.05);update(1.05);
+  equal(opening.value,.71);
+  equal(mouth.x,loaded);
+  w[3]=0;
   update(1.10);
   equal(opening.value,0);
   ok(mouth.x>loaded*.5&&mouth.x<loaded);

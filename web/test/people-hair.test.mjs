@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import {equal,ok,rejects} from 'node:assert/strict';
-import {BufferAttribute,Group,Matrix4,Mesh,PerspectiveCamera} from 'three';
+import {BufferAttribute,Group,Matrix4,Mesh,PerspectiveCamera,Vector3} from 'three';
+import {createFaceSun} from '../presentation/people-sun.js';
 import {createPeopleHair,peopleHairShadowLayer} from '../presentation/people-hair.js';
 
 function setup(){
@@ -134,4 +135,50 @@ test('age follows the same live uniform through curve and ribbon LODs',async()=>
   await standard.ready;
   equal(head.children[1].material.uniforms.softAge.value,0);
   standard.dispose();
+});
+
+test('the portrait depth sample keeps a fixed follicle budget and sight-independent coverage',async()=>{
+  const {head,gltf,camera}=setup();
+  const strands=createPeopleHair(gltf);
+  await strands.ready;
+  const long=head.children[1],sample=long.faceShadow();
+  const {geometry,material}=sample;
+  const count=geometry.instanceCount;
+  ok(count<9200);
+  equal(material.uniforms.curves,long.material.uniforms.curves);
+  for(const z of [.3,1.3]){
+    camera.position.set(0,1.6,z);strands.update(camera,800);
+    ok(Math.abs(count*material.uniforms.widthScale.value-
+      long.geometry.instanceCount*long.material.uniforms.widthScale.value)<1e-8);
+  }
+  equal(material.colorWrite,false);
+  geometry.dispose();material.dispose();strands.dispose();
+});
+
+test('the local sun map shades strands once and owns only its sample geometry and depth materials',async()=>{
+  const {head,gltf,camera}=setup();
+  const strands=createPeopleHair(gltf);
+  await strands.ready;
+  const sun=createFaceSun(gltf.scene);
+  camera.position.set(0,1.6,1);
+  strands.update(camera,800);
+  let released=0;
+  const renderer={getRenderTarget(){},setRenderTarget(){},autoClear:true,autoClearDepth:true,
+    render(scene){
+      equal(scene.children.length,2);
+      for(const sample of scene.children){
+        equal(sample.material.colorWrite,false);
+        for(const resource of [sample.material,sample.geometry])
+          resource.addEventListener('dispose',()=>released++);
+      }
+    }};
+  sun.shade(renderer,camera,800,new Vector3(.3,1,.1));
+  for(const layer of head.children.slice(1,3)){
+    equal(layer.material.uniforms.faceDepth,sun.uniforms.faceDepth);
+    equal(layer.material.uniforms.faceBlend.value,1);
+    equal(layer.material.uniforms.shadowRange.value,.64);
+  }
+  sun.dispose();
+  equal(released,4);
+  strands.dispose();
 });

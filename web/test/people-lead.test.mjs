@@ -27,6 +27,7 @@ test('People is opt-in and embedded with the original notices',()=>{
   equal(bakeLeadThickness(data,three),data);
   const html=embedLead(page,data,three);
   match(html,/ICT-FaceKit/);
+  match(html,/<audio id="people-voice" preload="none" src="data:audio\/mpeg;base64,[A-Za-z0-9+/=]+"><\/audio>/);
   match(html,/Apache License/);
   const bytes=embeddedBytes({textContent:html.match(/id="people-lead">([^<]+)/)[1]});
   deepEqual(bytes,new Uint8Array(data));

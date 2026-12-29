@@ -40,7 +40,8 @@ function previewSource(value){
 // Pass the output directory from capture-weather.mjs to embed the
 // optional recording. No network request is needed in this configuration.
 let atlas;
-export function buildDescent(recordingDirectory,{webgl=false,gpuOnly=false,previewOrigin,lead,district}={}){
+export function buildDescent(recordingDirectory,{webgl=false,gpuOnly=false,previewOrigin,lead,district,portrait=false}={}){
+  if(portrait&&(!lead||!district||recordingDirectory))throw Error('Use --portrait-ville with --lead and --district, without a recording');
   if(previewOrigin!==undefined&&!gpuOnly)throw Error('Use --preview-origin with --gpu-only');
   let connect=previewSource(previewOrigin);
   if(lead){
@@ -71,6 +72,7 @@ export function buildDescent(recordingDirectory,{webgl=false,gpuOnly=false,previ
     html=html.replace(/<template(?: id="software-flight")?>[\s\S]*?<\/template>/g,'')
       .replace('<meta charset="utf-8">',`$&\n<meta http-equiv="Content-Security-Policy" content="connect-src ${connect}">`);
   }
+  if(portrait)html=html.replace('<main>','<main>\n<script>if(!location.hash)location.replace("#portrait-ville")</script>');
   if(recordingDirectory){
     const data=(name,type)=>'data:'+type+';base64,'+readFileSync(resolve(recordingDirectory,name),'base64');
     const video=data('nadir-vent.mp4','video/mp4'),poster=data('nadir-vent.jpg','image/jpeg');
@@ -88,5 +90,5 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
   const leadPath=process.argv.slice(3).find(value=>value.startsWith('--lead='))?.slice('--lead='.length);
   const lead=leadPath===undefined?undefined:readFileSync(resolve(leadPath));
   const district=readDistrict(process.argv.find(arg=>arg.startsWith('--district='))?.slice(11));
-  writeFileSync(resolve(process.argv[2]??'nadir.html'),buildDescent(recording,{webgl:process.argv.includes('--webgl'),gpuOnly:process.argv.includes('--gpu-only'),previewOrigin,lead,district}));
+  writeFileSync(resolve(process.argv[2]??'nadir.html'),buildDescent(recording,{webgl:process.argv.includes('--webgl'),gpuOnly:process.argv.includes('--gpu-only'),previewOrigin,lead,district,portrait:process.argv.includes('--portrait-ville')}));
 }

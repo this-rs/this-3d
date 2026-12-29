@@ -22,12 +22,16 @@ export function createFaceSun(root){
   function collect(){
     root.traverse(source=>{
       if(!source.isMesh)return;
-      const hair=source.layers.isEnabled(peopleHairShadowLayer);
+      // Large shadow maps still use the coarse ribbon proxy. The
+      // local map gets a fixed subset of the actual follicle curves.
+      if(source.layers.isEnabled(peopleHairShadowLayer))return;
+      const hair=!!source.faceShadow;
       if(!hair&&!['face','head','eyes','mouth'].includes(source.material.name))return;
       // Share the geometry, skeleton, morph weights and drape uniforms.
       // Never reparent the walker, nor draw every individual hair.
       const Copy=source.isSkinnedMesh?SkinnedMesh:Mesh;
-      const copy=new Copy(source.geometry,source.customDepthMaterial??depth);
+      const copy=hair?source.faceShadow():new Copy(source.geometry,source.customDepthMaterial??depth);
+      if(hair)Object.assign(source.material.uniforms,uniforms,{shadowRange:{value:range}});
       if(source.isSkinnedMesh)copy.bind(source.skeleton,source.bindMatrix);
       copy.morphTargetInfluences=source.morphTargetInfluences;
       copy.frustumCulled=copy.matrixAutoUpdate=false;
@@ -68,7 +72,13 @@ export function createFaceSun(root){
       uniforms.faceBlend.value=MathUtils.smoothstep(pixels,44,86);
     }finally{renderer.setRenderTarget(prior);}
   }
-  return {uniforms,shade,dispose(){target?.dispose();depth.dispose();}};
+  return {uniforms,shade,dispose(){
+    target?.dispose();depth.dispose();
+    for(const {hair,copy} of links)if(hair){
+      copy.geometry.dispose();
+      copy.material.dispose();
+    }
+  }};
 }
 
 export const faceSunGLSL=/* glsl */`

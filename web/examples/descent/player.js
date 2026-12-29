@@ -2197,6 +2197,12 @@ async function initialise(){
   const skin={age:option('age',26,86,undefined),veins:option('veines',0,2,1),
     expression:skyParams.get('expression')};
   const initial=await createDescent(canvas,origin,{walkerMass,skin,trackStorage,solarHour,solarDay,gpuOnly:deviceOnly,onRecovery:recoveryStatus,
+    onPerformance:(resume=true)=>{
+      if(!view)return;
+      if(resume)breeze.ariaPressed='true';
+      shown=undefined;
+      schedule();
+    },
     onRenderer:diagnostic?r=>{probeRenderer=r;}:undefined,
     onBackendRetry:deviceOnly?retryBackend:undefined,orbitalStart:true});
   if(closed){initial.dispose();return;}

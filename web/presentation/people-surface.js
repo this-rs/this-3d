@@ -74,7 +74,8 @@ void skinDirect(IncidentLight light,vec3 p,vec3 n,vec3 v,vec3 cc,PhysicalMateria
 const throughSky=/* glsl */`
 // One diffuse return from the nearby tissue, strongest in the red.
 // AO has already limited the available incoming energy here.
-reflectedLight.indirectDiffuse*=1.+(1.-openness)*pigment;
+// Include the broad, multiply scattered return in deep recesses.
+reflectedLight.indirectDiffuse*=1.+(1.-openness)*(pigment+vec3(.39,.31,.26));
 #ifdef PEOPLE_FACE
   vec3 outer=opposite();
   vec3 skyAtEntry=vec3(0.);
@@ -93,17 +94,20 @@ const eyeLight=faceSunGLSL+/* glsl */`
 uniform vec3 irisColour;
 uniform float lid;
 varying vec4 opening;
+varying vec2 lidGap;
 varying vec2 plane;
 varying mat3 eyeFrame;
 vec3 eyeBase,cup,skyReflection;
-float glint,blur;
+float glint,blur,meniscus;
 void eyeDirect(IncidentLight light,vec3 p,vec3 n,vec3 v,vec3 cc,PhysicalMaterial m,inout ReflectedLight lit){
   vec4 beam=faceSun(n,light.direction);
   float nl=saturate((dot(cup,light.direction)+.16)/1.16)*smoothstep(-.2,.36,dot(n,light.direction));
   vec3 h=normalize(v+light.direction);
   float cone=max(0.,1.-dot(n,h));
   // Integrate a small highlight over the footprint of a fragment.
+  // The narrow film along the lower margin returns a wider reflection.
   float reflection=.004*exp(-cone/blur)/blur;
+  reflection+=.055*meniscus*exp(-cone/.038);
   lit.directDiffuse+=light.color*beam.rgb*eyeBase*RECIPROCAL_PI*nl;
   lit.directSpecular+=light.color*beam.b*reflection*glint;
 }
@@ -128,8 +132,12 @@ float ring=radius+.13*sin(angle*7.)+.12*sin(11.*angle+1.6*radius);
 float collarette=1.-smoothstep(.07,.38+fine,abs(ring-2.7));
 float folds=angle+.045*sin(11.*angle)+.012*sin(5.*radius+17.*angle)
   +.013*collarette*sin(angle*21.);
-float fibres=sin(29.*folds+radius)+.6*sin(53.*angle+1.7*radius);
-fibres+=.38*sin(97.*folds-.9*radius)*(1.-smoothstep(.08,.33,fine));
+// Filter the angular frequency in the iris plane. Its projected
+// footprint grows particularly quickly near the pupillary margin.
+float footprint=fine/max(radius,1.);
+float fibres=sin(29.*folds+radius)*(1.-smoothstep(.064,.19,footprint))
+  +.6*sin(53.*angle+1.7*radius)*(1.-smoothstep(.036,.105,footprint));
+fibres+=.38*sin(97.*folds-.9*radius)*(1.-smoothstep(.019,.065,footprint));
 float day=0.;
 #ifdef NADIR_DAYLIGHT
   day=saturate(dayFill(sun.y).g);
@@ -146,7 +154,7 @@ iris*=1.-.83*smoothstep(4.2,5.69,radius);
 iris=mix(vec3(.0015),iris,smoothstep(pupil-edge,pupil+edge,radius));
 // Blood supply shows through at the canthi. The lid limits the solid
 // angle of sky seen by the sclera even when the sun is unobstructed.
-vec3 white=mix(vec3(.38,.337,.301),vec3(.31,.14,.12),.81*smoothstep(6.7,11.,r));
+vec3 white=mix(vec3(.42,.389,.353),vec3(.38,.235,.20),.77*smoothstep(6.7,11.,r));
 // Superficial conjunctival vessels radiate from the corners, fading
 // at the limbus. Work in eye space and filter at the pixel footprint.
 float vesselPhase=plane.y+.47*sin(1.42*plane.x+plane.y*.64)+.16*sin(plane.x*3.1);
@@ -155,16 +163,31 @@ float corner=smoothstep(6.1,10.6,abs(plane.x));
 white*=1.-vec3(.035,.32,.28)*capillary*corner*(1.-smoothstep(.16,.71,fine));
 float mask=1.-smoothstep(5.27-edge,5.98+edge,r);
 white*=.72+.28*smoothstep(5.6,6.75,r);
+// Distances in mm from the moving lid margins. The pupil and iris
+// move under them. Soft contact on the upper edge and a wet film just
+// above the lower edge follow the expression, even with oblique eyes.
+float above=smoothstep(-.25,3.8+.35*fine,lidGap.x);
+float below=smoothstep(-.28,1.67+.35*fine,lidGap.y);
+meniscus=(1.-smoothstep(.04,.31+.57*fine,abs(lidGap.y-.27)))
+  *.28/(.28+.5*fine)*smoothstep(.15,.83,lidGap.x);
 float sees=opening.w*(1.-.68*lid);
-eyeBase=mix(white,iris,mask)*(.24+.76*smoothstep(.32,.98,sees));
-eyeBase*=1.-.66*smoothstep(-.86,3.8,plane.y+lid*4.6);
-eyeBase*=.79+.21*smoothstep(-4.3,-1.7,plane.y);
+eyeBase=mix(white,iris,mask)*(.39+.61*smoothstep(.24,.90,sees));
+eyeBase*=mix(vec3(.33,.25,.23),vec3(1.),above)*(.67+.33*below);
 diffuseColor.rgb=eyeBase;
 normal=normalize(eyeFrame*wet);
-cup=normalize(eyeFrame*mix(wet,vec3(-q*.10,1.),mask));
+// Height of the anterior stroma in mm. Its folded surface lies
+// behind the clear cornea, so never perturb the catchlight normal.
+float ridge=detail*(.037*fibres+.09*collarette+.19*furrows)
+  *smoothstep(pupil,pupil+.46,radius);
+vec2 dx=dFdx(q),dy=dFdy(q);
+float det=dx.x*dy.y-dy.x*dx.y;
+vec2 slope=(vec2(dy.y,-dy.x)*dFdx(ridge)+vec2(-dx.y,dx.x)*dFdy(ridge))
+  *det/max(1.e-9,det*det);
+slope*=inversesqrt(1.+6.*dot(slope,slope));
+cup=normalize(eyeFrame*mix(wet,vec3(-q*.10-slope,1.),mask));
 vec3 back=reflect(-viewLocal,wet);
 float away=length((back.xy-opening.xy)/vec2(.98,max(sees,.08)))+step(back.z,0.);
-glint=(1.-smoothstep(.66,1.16,away))*smoothstep(.12,.62,sees);
+glint=(1.-smoothstep(.66,1.16,away))*smoothstep(.11,.52,sees)*smoothstep(-.23,.56,lidGap.x);
 // A wet cornea reflects the actual sky independently of the direct
 // glint. Its horizon moves with the gaze and the viewing angle.
 vec3 reflected=(eyeFrame*back)*mat3(viewMatrix);
@@ -175,7 +198,8 @@ vec3 environment=vec3(0.);
       smoothstep(.08,.72,reflected.y));
 #elif NUM_HEMI_LIGHTS > 0
   for(int j=0;j<NUM_HEMI_LIGHTS;j++){
-    environment+=hemisphereLights[j].skyColor*RECIPROCAL_PI;
+    environment+=mix(hemisphereLights[j].groundColor,hemisphereLights[j].skyColor,
+      smoothstep(-.08,.12,reflected.y))*RECIPROCAL_PI;
   }
 #endif
 // The solar disc is occluded sharply by the lid. A much wider
@@ -183,10 +207,23 @@ vec3 environment=vec3(0.);
 float skyOpening=(1.-smoothstep(.79,1.55,away))*smoothstep(.04,.44,sees);
 // The lid clips the angular extent of the reflection. The visible
 // sky darkens smoothly across the wet surface as the eye narrows.
-float windowLight=1.-smoothstep(.19,1.08,away);
-skyReflection=environment*skyOpening*fresnel*(.53+1.23*windowLight)
-  *smoothstep(-.24,.19,reflected.y);
-blur=.0015+min(.08,.0013*fine*fine);
+float horizon=smoothstep(-.08-.3*fine,.10+.3*fine,reflected.y);
+float windowLight=1.-smoothstep(.44,1.01,away);
+float skyBand=1.-smoothstep(.08,.65,abs(reflected.y-.16));
+skyReflection=environment*skyOpening*fresnel*(.2+.8*horizon)
+  *(.19+windowLight*(.47+.71*skyBand)+3.9*meniscus);
+// Keep the visible sky's integrated energy while concentrating some
+// radiance into its bright sunward opening. Use the incident azimuth
+// in world space. Unlike a painted spot this moves across the cornea
+// with the head, viewpoint and time of day, and vanishes at night.
+vec3 horizontal=vec3(faceDirectionWorld.x,0.,faceDirectionWorld.z);
+float clear=faceBlend*smoothstep(.03,.34,length(horizontal));
+vec3 brightSky=normalize(horizontal+vec3(0.,max(.011,length(horizontal)*.19),0.));
+float spread=.0037+min(.3,.0021*fine*fine);
+float focus=exp(-max(0.,1.-dot(reflected,brightSky))/spread)/spread;
+skyReflection+=environment*skyOpening*fresnel*clear*focus*.19
+  *smoothstep(-.1,.94,lidGap.x);
+blur=.00069+min(.08,.0015*fine*fine);
 `;
 
 export function dressSurface(mesh,lid,field){
@@ -250,12 +287,21 @@ export function dressSurface(mesh,lid,field){
     m.onBeforeCompile=shader=>{
       Object.assign(shader.uniforms,field,{lid,irisColour});
       shader.vertexShader=`attribute vec4 _seen;
+        uniform vec3 lidEdges[4];
+        uniform mat4 socketFromWorld;
+        varying vec2 lidGap;
         varying vec4 opening;
         varying vec2 plane;
         varying mat3 eyeFrame;
       `+shader.vertexShader.replace('#include <begin_vertex>',`$&
         opening=vec4(_seen.xyz*2.-1.,_seen.w);
         plane=position.xy*1000.;
+        mat4 socket=socketFromWorld*modelMatrix;
+        vec2 pointMM=(mat3(socket)*position).xy*1000.;
+        int row=socket[3].x>0.?0:2;
+        float x=pointMM.x*.1;
+        vec3 basis=vec3(1.,x,x*x);
+        lidGap=vec2(dot(lidEdges[row],basis)-pointMM.y,pointMM.y-dot(lidEdges[row+1],basis));
         eyeFrame=mat3(normalize(normalMatrix[0]),normalize(normalMatrix[1]),normalize(normalMatrix[2]));`);
       shader.fragmentShader=shader.fragmentShader
         .replace('#include <lights_physical_pars_fragment>','$&\n'+eyeLight)

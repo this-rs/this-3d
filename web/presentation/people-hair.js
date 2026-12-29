@@ -46,13 +46,34 @@ vec3 drapeHair(vec3 p){
 // order of the curves in the GLB is already a fair sample at every LOD.
 const vertexShader=/* glsl */`
 uniform highp usampler2D curves;
+uniform highp sampler2D faceDepth;
+uniform mat4 faceProjection;
+uniform float faceBlend,shadowRange;
+// Integrate light through the unresolved thickness of a bundle. Use
+// the moving shadow proxy only as an entry surface. A lock 0.3 mm
+// behind its own card must not abruptly turn black.
+float hairTransmission(vec3 p,float open){
+  if(faceBlend<=0.)return 1.;
+  vec3 q=(faceProjection*modelMatrix*vec4(p,1.)).xyz*.5+.5;
+  float edge=max(max(abs(q.x-.5),abs(q.y-.5)),abs(q.z-.5));
+  if(edge>=.495)return 1.;
+  vec2 texel=q.xy*vec2(textureSize(faceDepth,0))-.5;
+  ivec2 ij=ivec2(floor(texel));
+  vec2 w=fract(texel);
+  vec4 first=vec4(texelFetch(faceDepth,ij,0).r,texelFetch(faceDepth,ij+ivec2(1,0),0).r,
+                  texelFetch(faceDepth,ij+ivec2(0,1),0).r,texelFetch(faceDepth,ij+ivec2(1),0).r);
+  vec4 path=max(vec4(0.),(q.z-first)*shadowRange-.0013);
+  vec4 direct=exp(-path*mix(238.,56.,open));
+  vec2 pair=mix(direct.xz,direct.yw,w.x);
+  return mix(1.,mix(pair.x,pair.y,w.y),faceBlend*(1.-smoothstep(.41,.495,edge)));
+}
 ${drapeGLSL}
 uniform vec3 corner;
 uniform float span,widthScale,softAge;
 uniform int nodes;
 attribute vec4 dye;
 varying vec3 strand,viewRay,outward,colour;
-varying float exposure,tilt;
+varying float exposure,tilt,veil;
 vec4 sampleCurve(int k){
   int i=gl_InstanceID*nodes+clamp(k,0,nodes-1);
   vec4 q=vec4(texelFetch(curves,ivec2(i%1024,i/1024),0))/65535.;
@@ -69,6 +90,7 @@ void main(){
   // Never move the follicle or the end, or pull tight curls into the scalp.
   exposure=dot(vec3(before.w,p.w,after.w),vec3(.18,.64,.18));
   float loose=smoothstep(.04,.52,exposure);
+  veil=hairTransmission(p.xyz,loose);
   if(nodes==20&&k>1&&k<nodes-1)
     p.xyz+=(before.xyz+after.xyz-2.*p.xyz)*(.07+.18*loose);
   vec3 tangent=d*inversesqrt(max(dot(d,d),1.e-14));
@@ -100,7 +122,8 @@ const fragmentShader=/* glsl */`
 #include <common>
 #include <lights_pars_begin>
 varying vec3 strand,viewRay,outward,colour;
-varying float exposure,tilt;
+varying float exposure,tilt,veil;
+uniform vec3 faceDirectionWorld;
 vec3 fibreLight(vec3 t,vec3 v,vec3 n,vec3 l){
   float sl=clamp(dot(t,l),-1.,1.);
   float nl=dot(n,l);
@@ -114,9 +137,13 @@ vec3 fibreLight(vec3 t,vec3 v,vec3 n,vec3 l){
   float secondary=exp(-18.*scatter*scatter);
   float diffuse=sqrt(max(0.,1.-sl*sl))*max(.08,.51+.49*nl);
   float rim=max(0.,-lv);
-  return colour*diffuse*RECIPROCAL_PI+
-    (vec3(.038)*primary+colour*.19*secondary)*smoothstep(-.36,.62,nl)+
-    sqrt(colour)*.105*rim*rim;
+  // Secondary, pigment-filtered scattering survives where the sharp
+  // cuticle glint cannot. Other directional lights have their own path.
+  float direct=dot(l,mat3(viewMatrix)*faceDirectionWorld)>.99999?veil:1.;
+  float broad=.25+.75*direct;
+  return colour*diffuse*RECIPROCAL_PI*broad+
+    (vec3(.038)*primary*direct+colour*.19*secondary*broad)*smoothstep(-.36,.62,nl)+
+    sqrt(colour)*.105*rim*rim*broad;
 }
 void main(){
   vec3 t=normalize(strand),v=normalize(viewRay),n=normalize(outward);
@@ -195,10 +222,26 @@ function makeSet(set,points,teintes,pose){
   g.setAttribute('dye',new InstancedBufferAttribute(teintes.array,4,true));
   const uniforms={...UniformsUtils.clone(UniformsLib.lights),curves:{value:texture},
     corner:{value:new Vector3().fromArray(set.de)},span:{value:set.grand},nodes:{value:nodes},
-    widthScale:{value:1},...pose};
+    widthScale:{value:1},...pose,faceBlend:{value:0},faceDepth:{value:null},
+    faceProjection:{value:new Matrix4()},faceDirectionWorld:{value:new Vector3()},shadowRange:{value:0}};
   const material=new ShaderMaterial({uniforms,vertexShader,fragmentShader,side:DoubleSide,lights:true});
   const mesh=new Mesh(g,material);
   mesh.name='People strands '+nodes;
+  // At portrait scale a ribbon's rectangular edge projects a false
+  // sawtooth onto the forehead. Take a stable prefix of the actual
+  // follicles in the face map, preserving their integrated coverage.
+  // This shadow pass only writes depth and never reads its own target.
+  mesh.faceShadow=()=>{
+    const shadow=new InstancedBufferGeometry();
+    shadow.setIndex(indices);
+    const n=shadow.instanceCount=Math.min(count,3072);
+    shadow.setAttribute('dye',new InstancedBufferAttribute(teintes.array.subarray(0,n*4),4,true));
+    const depth=new ShaderMaterial({side:DoubleSide,colorWrite:false,
+      uniforms:{...uniforms,widthScale:{value:set.vaut*count/n}},
+      vertexShader:vertexShader.replace('veil=hairTransmission(p.xyz,loose);','veil=1.;'),
+      fragmentShader:'void main(){gl_FragColor=vec4(0.);}'});
+    return new Mesh(shadow,depth);
+  };
   mesh.frustumCulled=false; // positions live in the lookup texture
   mesh.visible=false;
   return {mesh,update(pixels){

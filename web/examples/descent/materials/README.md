@@ -25,3 +25,10 @@ drifts, and only ground contacts add footprints.
 
 `trees.bin` is not a scan. `crates/flora` grows it from this repository alone
 ([how](../../../../docs/trees.md)), and its tests compare the two.
+
+## French dialogue
+
+`bonjour.mp3` is a 5.8-second spoken line created with Sound using an
+original fictional French voice. It is embedded in the optional People
+build. Its timing lives in `../people-controls.js`. The rendering and
+playback paths use the exported recording alone.

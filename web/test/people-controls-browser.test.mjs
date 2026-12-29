@@ -1,0 +1,55 @@
+import {test} from 'node:test';
+import {deepEqual,equal,ok} from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {build} from 'esbuild';
+import {chromium} from 'playwright-core';
+
+const executablePath=process.env.THIS_3D_CHROMIUM;
+test('People controls follow real MP3 time, pause, stop, and never send custom dialogue to a remote voice',
+  {skip:!executablePath,timeout:30000},async t=>{
+    const browser=await chromium.launch({executablePath,headless:true});
+    t.after(()=>browser.close());
+    const page=await browser.newPage({viewport:{width:412,height:850}});
+    const requests=[];
+    await page.route('**/*',route=>{requests.push(route.request().url());return route.abort();});
+    const {outputFiles}=await build({
+      entryPoints:[new URL('../examples/descent/people-controls.js',import.meta.url).pathname],
+      bundle:true,format:'iife',globalName:'ui',write:false,
+    });
+    await page.addScriptTag({content:outputFiles[0].text});
+    const data=readFileSync(new URL('../examples/descent/materials/bonjour.mp3',import.meta.url),'base64');
+    await page.evaluate(source=>{
+      const synth={getVoices:()=>[{lang:'fr-FR',localService:false}],speak:()=>{throw Error('Remote voice');}};
+      Object.defineProperty(window,'speechSynthesis',{value:synth});
+      window.controls=ui.peopleControls({expressions:['rest','joy'],play:name=>{window.mood=name;}},
+        {parent:document.body,source,frame:tool=>{window.frame=tool;}});
+      window.controls.sample(0);
+    },'data:audio/mpeg;base64,'+data);
+    const open=()=>page.locator('summary').click();
+    await open();
+    await page.locator('#mood').selectOption('joy');
+    equal(await page.evaluate(()=>window.mood),'joy');
+    await page.locator('[data-tool=mic]').click();
+    equal(await page.evaluate(()=>window.frame),'mic');
+    ok(!await page.locator('#line').isVisible());
+    equal(await page.evaluate(()=>[.2,.4,.6,.8].map(t=>controls.sample(t)).at(-1).lift),1);
+    await open();
+    await page.locator('#speak').click();
+    await page.waitForFunction(()=>controls.sample(1).text==='Bonjour');
+    const first=await page.evaluate(()=>{controls.pause(true);return controls.sample(1);});
+    equal(first.power,true);
+    await page.waitForTimeout(140);
+    equal(await page.evaluate(()=>controls.sample(1).elapsed),first.elapsed);
+    await page.evaluate(()=>controls.pause(false));
+    await page.waitForFunction(()=>controls.sample(2).text==='Tu viens avec moi');
+    await open();
+    await page.locator('#speak').click();
+    equal(await page.evaluate(()=>controls.sample(2).power),false);
+    await page.locator('#line').fill('Au revoir.');
+    await page.locator('#speak').click();
+    equal(await page.evaluate(()=>controls.sample(3).text),'Au revoir.');
+    ok((await page.locator('#status').textContent()).includes('Articulation seule'));
+    await page.evaluate(()=>controls.dispose());
+    equal(await page.locator('#people-controls').count(),0);
+    deepEqual(requests,[]);
+  });

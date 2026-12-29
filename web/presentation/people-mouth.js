@@ -42,6 +42,11 @@ float tongue=step(1.5,oralKind)-enamel;
 // the lining. Attenuate by visible solid angle even at a narrow smile.
 float admission=mix(.21+.24*enamel,1.05,smoothstep(.015,.61,lipOpening));
 float aperture=saturate(mix(sees,sqrt(sees),.34+.42*enamel)*admission);
+// The front of a moving tongue can approach the incisors well beyond
+// its baked occlusion sample. Approximate a diffuse return from the
+// opposing enamel. The root and a closed mouth receive no correction.
+float returnLight=.14*tongue*smoothstep(.07,.67,lipOpening)*smoothstep(70.,96.,oralPoint.z);
+aperture+=returnLight*(1.-aperture);
 float scale=length(fwidth(oralPoint));
 float closeUp=1.-smoothstep(.20,.85,scale);
 vec2 p=oralPoint.xy+vec2(.26,.86)*oralPoint.z;
@@ -62,8 +67,8 @@ export function dressMouth(material,field){
   material.onBeforeCompile=shader=>{
     Object.assign(shader.uniforms,field);
     shader.vertexShader=oralVaryings+'attribute float _kind;\n'+
-      shader.vertexShader.replace('#include <begin_vertex>',`$&
-        oralPoint=position*1000.;
+      shader.vertexShader.replace('#include <morphtarget_vertex>',`$&
+        oralPoint=transformed*1000.;
         oralKind=_kind;`)
         .replace('#include <skinnormal_vertex>',`$&
           mat3 oralFrame=normalMatrix;

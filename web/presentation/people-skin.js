@@ -1,4 +1,5 @@
 import {MathUtils,Vector2,Vector4} from 'three';
+import {createLidEdges} from './people-lashes.js';
 import {createSoftTissue} from './people-soft.js';
 
 const clamp=x=>MathUtils.clamp(x,0,1);
@@ -23,13 +24,15 @@ export function createFoldResponse(face){
     }
   }
   function update(seconds){
-    if(last===seconds)return;
-    const dt=seconds-last;
-    last=seconds;
     const up=shape('brow-up'),down=shape('brow-down'),smile=shape('mouth-smile');
     const blink=shape('eye-blink'),sad=shape('mouth-frown'),jaw=shape('jaw-open');
     // Angular access to the mouth follows the lips without soft-tissue lag.
     opening.value=clamp(jaw+.48*shape('mouth-round')+.18*smile-.85*shape('mouth-close'));
+    // A paused jaw adjustment changes the aperture immediately. Keep
+    // viscoelastic folds on the animation clock, independent of redraws.
+    if(last===seconds)return;
+    const dt=seconds-last;
+    last=seconds;
     const squint=clamp((blink-.15)*1.5);
     target.set(clamp(up-.6*down),clamp(down+.12*up+.15*squint),
       clamp(.62*smile+.42*squint),clamp(.17*down+.25*smile+.25*squint));
@@ -46,8 +49,8 @@ export function createSkin(root,options){
   root.traverse(o=>{if(o.material?.name==='face')face=o;});
   const intrinsic=valid(face?.material?.userData?.this?.age,18,95,26);
   const dynamics=createSoftTissue(root),folds=createFoldResponse(face);
-  const skinState=new Vector2(1,0);
-  const uniforms={...dynamics.uniforms,lipOpening:folds.opening,skinBrow:{value:folds.brow},
+  const skinState=new Vector2(1,0),lids=createLidEdges(root);
+  const uniforms={...dynamics.uniforms,...lids.uniforms,lipOpening:folds.opening,skinBrow:{value:folds.brow},
     skinMouth:{value:folds.mouth},skinState:{value:skinState}};
   let age=intrinsic,last;
   function setSkin({age:years,veins}={}){
@@ -60,6 +63,7 @@ export function createSkin(root,options){
     // Only add the change from that age. Never count the same years twice.
     dynamics.update(seconds,MathUtils.smoothstep(age,intrinsic,Math.max(intrinsic+1,86)));
     folds.update(seconds);
+    lids.update();
     const dt=seconds-last;
     last=seconds;
     if(dt>0)skinState.y+=((moving?1:0)-skinState.y)*(-Math.expm1(-dt/(moving?4:14)));

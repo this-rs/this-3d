@@ -5,6 +5,9 @@ import {AnimationMixer, Group, Quaternion, Vector3} from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {createSkin} from './people-skin.js';
 import {dressLashes} from './people-lashes.js';
+import {createPosture} from './people-posture.js';
+import {createSpeech} from './people-speech.js';
+import {createGrasp} from './people-grasp.js';
 import {createGaze} from './people-gaze.js';
 import {createFaceSun} from './people-sun.js';
 import {dressSurface} from './people-surface.js';
@@ -162,6 +165,7 @@ export async function createPeopleLead(bytes,options={}){
   await hair.ready;
   // A URL may open a paused portrait at t=0. Only crossfade subsequent
   // user changes, so the very first frame shows the selected pose.
+  const posture=createPosture(root),speech=createSpeech(root,gltf.animations),grasp=createGrasp(root);
   const initial=gltf.animations.find(c=>c.name===options.expression);
   let active=(initial?mixer.clipAction(initial):rest).play();
   function play(name){
@@ -173,15 +177,24 @@ export async function createPeopleLead(bytes,options={}){
     active=next.reset().fadeIn(.32).play();
   }
   return {group,play,setSkin:skin.setSkin,shade:faceSun.shade,
-    update(camera,height,seconds,avatar,moving=!!avatar){
+    expressions:gltf.animations.map(clip=>clip.name),
+    update(camera,height,seconds,avatar,moving=!!avatar,performance={}){
+      // Undo the preceding overlays in reverse order. Three skips equal
+      // samples, especially on held expressions and while paused.
+      speech.restore();
       gaze.restore();
+      grasp.restore();
+      posture.restore();
       mixer.setTime(seconds);
       if(avatar){
         group.position.copy(avatar.mesh.position);
         group.quaternion.copy(avatar.mesh.quaternion);
         walk(avatar.mesh.material.uniforms.joints.value,avatar.soles);
       }
+      posture.update(seconds,avatar?.mesh.material.uniforms.breathing?.value.y??moving,performance.breath);
+      grasp.update(seconds,performance);
       gaze.update(camera,seconds,rest.isRunning()?1-rest.getEffectiveWeight():1,moving);
+      speech.update(seconds,performance);
       group.updateMatrixWorld(true);
       skin.update(seconds,moving);
       hair.update(camera,height,seconds);
@@ -189,6 +202,9 @@ export async function createPeopleLead(bytes,options={}){
     dispose(){
       group.removeFromParent();
       faceSun.dispose();
+      grasp.dispose();
+      posture.dispose();
+      speech.dispose();
       hair.dispose();
       mixer.stopAllAction();
       mixer.uncacheRoot(root);

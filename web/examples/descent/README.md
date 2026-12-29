@@ -23,6 +23,14 @@ From the repository root, bundle the two local exports produced by
 node web/examples/descent/offline.mjs nadir.html --gpu-only --wasm --lead="$OUT/lead.glb" --district="$OUT/monde"
 ```
 
+Add `--portrait-ville` to open the character on first load. Explicit
+fragments still take precedence. In third person, **Personnage** controls
+the expression, breath amplitude, jaw, dialogue and right hand. The
+included French line plays locally. Other text uses a local French system
+voice if available, with silent articulation as a fallback. Only builds
+with `--lead` embed the recording. A hosting policy must permit
+`media-src data:` for this clip.
+
 Open `nadir.html?meteo=0#course-ville` for the continuous run. Take
 control with the movement keys or **Piloter**. Use `#lac-ville` for a
 manual start, `#entree-ville` for the trail junction and `#portrait-ville`

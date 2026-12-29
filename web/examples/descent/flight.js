@@ -418,7 +418,7 @@ function terrain(scene,uniforms,camera,data,tread,stencil,tiles) {
   };
 }
 
-export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,walkerMass=73,skin,trackStorage,onRecovery,onBackendRetry,onRenderer,orbitalStart=false,solarHour,solarDay=80}={}) {
+export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,walkerMass=73,skin,onPerformance,trackStorage,onRecovery,onBackendRetry,onRenderer,orbitalStart=false,solarHour,solarDay=80}={}) {
   const solar=globalSun(origin.basis,solarHour,solarDay),sun=sunlight(origin,solar);
   const open=backendRetry=>createNadirRenderer(canvas,THREE.WebGLRenderer,{gpuOnly,backendRetry});
   let device;
@@ -469,7 +469,15 @@ export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,wa
   const [initial,materials,trees,lead]=await Promise.all([terrain,images,loadTrees(),character]);
   if(context.isContextLost())await recover('chargement du relief et des textures');
   renderer.info.autoReset=false;
-  const shared={lead,walkerMass,journal:terrainJournal(trackStorage),renderer,context,stencil,recover,orbitalStart,...materials,trees,cloudDensity,weather,columns:createCloudColumns({weather,cloudDensity}),library:{},refs:0,
+  let controls;
+  if(typeof __NADIR_LEAD__!=='undefined'&&__NADIR_LEAD__&&lead){
+    const {peopleControls}=await import('./people-controls.js');
+    controls=peopleControls(lead,{parent:canvas.parentNode,source:document.getElementById('people-voice')?.src,
+      resume:onPerformance,change:()=>onPerformance?.(false),
+      initial:skin?.expression});
+    controls.host.hidden=true;
+  }
+  const shared={lead,controls,walkerMass,journal:terrainJournal(trackStorage),renderer,context,stencil,recover,orbitalStart,...materials,trees,cloudDensity,weather,columns:createCloudColumns({weather,cloudDensity}),library:{},refs:0,
     wardrobe:[],programs:new Map(),uploaded:new WeakMap()};
   foliageAtlas(shared.library,initial?.foliar);
   const foliar=twigAtlas(shared.library,initial?.twigs);
@@ -1364,11 +1372,15 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
         }
         lead.group.visible=avatar.mesh.visible&&!wetsuit;
         avatar.mesh.layers.mask=lead.group.visible?0:1;
+        if(shared.controls.host.hidden===lead.group.visible){
+          shared.controls.host.hidden=!lead.group.visible;
+          shared.controls.pause(!lead.group.visible);
+        }
         if(lead.group.visible){
           camera.updateMatrixWorld();
           // A dry, planted walker can stop its gait clock. Blinks and
           // hair still follow the live surface clock, including at rest.
-          lead.update(camera,size.y,time,avatar,moving);
+          lead.update(camera,size.y,time,avatar,moving,shared.controls.sample(time));
           lead.shade(renderer,camera,size.y,sun);
         }
       }
@@ -1615,6 +1627,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   }
   function release(){
     if(--shared.refs===0){
+      shared.controls?.dispose();
       shared.lead?.dispose();
       shared.impostors.dispose();
       forgetSharedGpu();
