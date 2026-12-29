@@ -3,14 +3,17 @@
 //! presses it, as far apart as each layer is thick, and the solver says which folds there are. So a forehead has its lines, the corner of an eye its rays, a lip its furrows, and
 //! no two people the same.
 //!
-//! What is told by hand: how much of a life goes to each expression, how thick a skin is from place to place (thinnest on a lid, thickest on a nose) and how stiff each layer is
-//! beside the one under it. These are orders of size, set so that a forehead has its folds a centimetre apart and the corner of an eye half of that, and judged beside photographs.
+//! It folds too where flesh that has come down gathers (`age`), and everywhere a little where there is less under it than there was. How thick a skin is, and how old, is told place by
+//! place (`years`).
+//!
+//! What is told by hand: how much of a life goes to each expression, and how stiff each layer is beside the one under it. These are orders of size, set so that a forehead has its folds a centimetre apart and the corner of an eye half of that, and judged beside photographs.
 
 use crate::genes::{Dice, Genes, lisse};
 use crate::model::{Model, Part};
 use crate::neck;
 use crate::noise::cloud;
 use crate::skin::Flat;
+use crate::years::{Aged, DERMIS, Years};
 use crate::zones::{self, Place, SIDE};
 use glam::{Quat, Vec2, Vec3};
 use this_3d_surface::{Ask, Folds, Layer, Load, Sheet, Tensor, Way, fold};
@@ -19,6 +22,11 @@ use this_3d_surface::{Ask, Folds, Layer, Load, Sheet, Tensor, Way, fold};
 const CELLS: usize = 256;
 /// What presses a skin goes on this far under it, in metres.
 const OVER: f32 = 0.0025;
+
+/// How much of what flesh gains where it gathers its skin takes in folds; how much too large a skin is for so much that it was worked; and how far around that goes (metres).
+const GATHERS: f32 = 0.45;
+const LOOSE: f32 = 0.95;
+const WORKED: f32 = 0.006;
 
 /// How much of a life is spent in each expression, beside the others: what most people do of it. (Both sides, for those that have two.)
 const MADE: [(&str, f32); 18] = [
@@ -68,29 +76,29 @@ impl Habits {
     }
 }
 
-/// How much of what was done to a skin has stayed in it, at this age. (Pigment keeps the sun out of the dermis: the same folds come some years later under a dark skin.)
-fn years(g: &Genes) -> f32 {
-    let lived = ((g.age - 17.0) / 45.0).max(0.0);
-    lived.powf(1.25) * (1.0 - 0.32 * lisse(0.25, 0.85, g.melanin))
+/// The middle of a cheek, on the neutral head.
+const CHEEK: Vec3 = Vec3::new(0.048, -0.012, 0.086);
+
+/// How much of what was done to a skin that is so old has stayed in it.
+fn stayed(aged: &Aged) -> f32 {
+    ((aged.age - 17.0) / 45.0).max(0.0).powf(1.25)
 }
 
-/// The dermis here, in metres.
-fn dermis(z: &Place, corner: f32) -> f32 {
+/// The dermis here, in metres: thinner with the years.
+fn dermis(z: &Place, aged: &Aged) -> f32 {
     // (A lip has none of its own to fold: its furrows are of another kind. `skin`)
     if z.lips > 0.5 || z.ear > 0.4 {
         return 0.0;
     }
-    let mut h = 1.15f32;
-    h += 0.25 * z.cheek + 0.55 * z.nose + 0.15 * z.chin
-        - 0.05 * z.forehead
-        - 0.25 * z.neck
-        - 0.20 * z.moustache;
-    h = h + (0.62 - h) * corner;
-    (h + (0.36 - h) * z.lid.max(0.7 * z.hollow)) * 0.001
+    0.001 * aged.lot[DERMIS] * (1.0 - 0.16 * aged.worn())
 }
 
 /// The folds of the skin of a face, in cells of a picture `CELLS` wide. `point`: what a point of the picture they are for is worth, in metres; what is too fine for it is left out.
 pub fn folds(g: &Genes, habits: &Habits, point: f32) -> Folds {
+    folds_over(g, habits, point, 1.0)
+}
+/// The same, on a flesh that came down so many times as far as it did.
+fn folds_over(g: &Genes, habits: &Habits, point: f32, far: f32) -> Folds {
     let m = Model::shipped();
     let mut rest = m.neutral.clone();
     for (way, k) in m.modes.iter().zip(g.shape) {
@@ -117,8 +125,14 @@ pub fn folds(g: &Genes, habits: &Habits, point: f32) -> Folds {
         )
     };
 
+    // How old each place is, as fine as a cell is.
+    let years = Years::head(g);
+    let aged: Vec<Aged> = neutral
+        .iter()
+        .map(|q| years.at(q.unwrap_or_default(), 0.0025))
+        .collect();
+
     // What each expression does, by how much it is made.
-    let long = years(g);
     let mut load = Load::none(&sheet);
     let mut press = |moved: &[Vec3], much: f32| {
         let moved: Vec<Vec3> = lay(moved)
@@ -142,7 +156,7 @@ pub fn folds(g: &Genes, habits: &Habits, point: f32) -> Folds {
             for (i, d) in shape.at.iter().zip(&shape.by) {
                 moved[*i as usize] += *d;
             }
-            press(&moved, much * long);
+            press(&moved, much);
         }
     }
     // A head that bows, and turns to one side and the other.
@@ -165,45 +179,69 @@ pub fn folds(g: &Genes, habits: &Habits, point: f32) -> Folds {
                 *p * chest + by_neck * neck + by_head * head
             })
             .collect();
-        press(&moved, much * long);
+        press(&moved, much);
     }
     load.spread(&sheet, OVER);
 
-    // What is under a skin goes with the years, and there is too much of it, every way at once.
-    let slack = 0.085 * lisse(48.0, 92.0, g.age);
-    let old = ((g.age - 25.0) / 45.0).clamp(0.0, 1.2);
+    // (A brow glides whole on the fat under it; and what is over an eye hangs, and is not held against anything.)
     let mut thick = vec![0.0f32; CELLS * CELLS];
     for (i, h) in thick.iter_mut().enumerate() {
-        let (Some(frame), Some(q)) = (sheet.frame(i), neutral[i]) else {
+        let Some(q) = neutral[i].map(|q| q * 100.0) else {
             continue;
         };
         let z = place(i);
-        let corner = {
-            // Around the outer corner of an eye.
-            let d = Vec2::new(q.x.abs() * 100.0 - 5.4, q.y * 100.0 - 2.6) / Vec2::new(1.9, 2.2);
-            (-d.length_squared()).exp() * lisse(1.0, 3.0, q.z * 100.0)
+        *h = dermis(&z, &aged[i]);
+        let over_eye = lisse(2.4, 3.2, q.y)
+            * lisse(4.6, 3.9, q.y)
+            * lisse(1.2, 1.8, q.x.abs())
+            * lisse(5.6, 4.8, q.x.abs());
+        load.ease(i, stayed(&aged[i]) * (1.0 - 0.8 * z.brow.max(over_eye)));
+    }
+
+    // Where flesh has moved, its skin has too, and does not come back. Where it gathered, a part of the skin folds and the rest grows thick; where it was drawn out, the skin is narrower across,
+    // and folds along what draws it, as a curtain does; and all around, by as much as it was worked, there is too much of it, every way at once.
+    let down = crate::age::come_down(g, &rest);
+    let hung: Vec<Vec3> = rest.iter().zip(&down).map(|(p, d)| *p + *d * far).collect();
+    let hung: Vec<Vec3> = lay(&hung)
+        .into_iter()
+        .map(Option::unwrap_or_default)
+        .collect();
+    let [gathered, drawn] = [Way::Pressed, Way::Pulled].map(|way| {
+        let mut l = Load::none(&sheet);
+        l.add(&sheet, &hung, way, 1.0);
+        l.spread(&sheet, WORKED);
+        l
+    });
+    for (i, a) in aged.iter().enumerate() {
+        let Some([u, v]) = sheet.frame(i) else {
+            continue;
         };
-        *h = dermis(&z, corner) * (1.0 - 0.14 * old);
-        // (A brow glides whole on the fat under it; and what is over an eye hangs, and is not held against anything.)
-        let over_eye = lisse(2.4, 3.2, q.y * 100.0)
-            * lisse(4.6, 3.9, q.y * 100.0)
-            * lisse(1.2, 1.8, q.x.abs() * 100.0)
-            * lisse(5.6, 4.8, q.x.abs() * 100.0);
-        load.ease(i, 1.0 - 0.8 * z.brow.max(over_eye));
-        if slack > 0.0 {
-            for a in frame {
-                let much = slack * (0.45 + 0.7 * z.cheek + 0.5 * z.neck + 0.5 * z.hollow);
-                load.on[i].add(&Tensor::along(a, much), 1.0);
-            }
+        let up = u.cross(v);
+        let ((_, g1, g2), (way, d1, d2)) = (gathered.on[i].most([u, v]), drawn.on[i].most([u, v]));
+        let worked = (g1 + g2 + d1 + d2).max(0.0);
+        // (What was under a skin goes with the years too, and the thinner it is the less it takes to see it.)
+        let thin = 1.3 - 0.5 * a.lot[DERMIS];
+        let slack = thin * (0.062 * lisse(0.40, 1.35, a.worn()) + LOOSE * a.slack() * worked);
+        let on = &mut load.on[i];
+        on.add(&gathered.on[i], GATHERS);
+        on.add(&Tensor::along(up.cross(way), 0.5 * d1.max(0.0)), a.slack());
+        for way in [u, v] {
+            on.add(&Tensor::along(way, slack.min(0.30)), 1.0);
         }
     }
 
     // The dermis on the fat; its upper part, loose, on the rest of it; the epidermis on that.
     let part = |f: &dyn Fn(f32) -> f32| thick.iter().map(|h| f(*h)).collect::<Vec<f32>>();
-    let mut layers = vec![Layer::folds(thick.clone(), 15.0, 0.36)];
+    // (A skin that has lost its spring keeps more of each fold, and of the finest the most: that is what makes it look worn, more than a few deep lines.)
+    let kept = years.at(CHEEK, 0.0).slack().powi(2);
+    let mut layers = vec![Layer::folds(thick.clone(), 15.0, 0.17 + 0.10 * kept)];
     let all = [
-        Layer::folds(part(&|h| 0.21 * h), 19.0, 0.26),
-        Layer::folds(part(&|h| if h > 0.0 { 0.000_066 } else { 0.0 }), 24.0, 0.24),
+        Layer::folds(part(&|h| 0.21 * h), 19.0, 0.16 + 0.26 * kept),
+        Layer::folds(
+            part(&|h| if h > 0.0 { 0.000_066 } else { 0.0 }),
+            24.0,
+            0.18 + 0.30 * kept,
+        ),
     ];
     for l in all {
         let mut far: Vec<f32> = (0..thick.len())
@@ -303,6 +341,38 @@ mod tests {
         let all = [20.0, 38.0, 55.0, 75.0].map(deep);
         assert_eq!(all[0], 0.0);
         assert!(all.windows(2).all(|w| w[0] < w[1]), "{all:?}");
+    }
+
+    #[test]
+    fn a_skin_folds_where_its_flesh_has_moved_and_more_and_more() {
+        // How deep the finer folds are in all, over a disc of the picture; `far`: how far the flesh came, beside how far it did.
+        let there = |age: f32, at: Vec2, far: f32| {
+            (0..2)
+                .map(|seed| {
+                    let g = someone(seed, age);
+                    folds_over(&g, &Habits::of(&g), 0.000_15, far)
+                        .lines
+                        .iter()
+                        .filter(|l| l.scale > 0)
+                        .flat_map(|l| l.points.iter().zip(&l.deep))
+                        .filter(|(p, _)| (**p * (SIDE / CELLS as f32)).distance(at) < 34.0)
+                        .map(|(_, d)| d * 1000.0)
+                        .sum::<f32>()
+                })
+                .sum::<f32>()
+        };
+        let (jowl, brow) = (Vec2::new(320.0, 640.0), Vec2::new(420.0, 110.0));
+        let all = [40.0, 60.0, 80.0].map(|age| there(age, jowl, 1.0));
+        assert!(
+            all[1] > 2.0 * all[0] && all[2] > 1.5 * all[1],
+            "with the years: {all:?}"
+        );
+        // The same skin, on a flesh that had stayed: a jowl would be nearly as smooth as the rest, a forehead as it is.
+        let (moved, still) = (
+            all[2] / there(80.0, jowl, 0.0),
+            there(80.0, brow, 1.0) / there(80.0, brow, 0.0),
+        );
+        assert!(moved > 1.6 && moved > 1.3 * still, "{moved} {still}");
     }
 
     #[test]

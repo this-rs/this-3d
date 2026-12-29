@@ -5,6 +5,7 @@ use crate::frame::{Frame, joint};
 use crate::genes::{Genes, lisse};
 use crate::noise::{cells, cloud, spots};
 use crate::skin::{Flat, Maps, Texel, pictures, tone};
+use crate::years::{Aged, SUN, Years};
 use glam::{Vec2, Vec3};
 
 /// A finger of the ordinary hand: its knuckles, its tip, the way its nail faces, and how thick it is.
@@ -198,10 +199,27 @@ pub fn paint(g: &Genes, s: &Skin, seen: &[f32], flesh: &[f32], side: usize) -> M
 
     let grain = crate::skin::grain(g);
     let own = (g.seed as u32).wrapping_mul(977) & 0xffff;
-    let old = ((g.age - 25.0) / 45.0).clamp(0.0, 1.2);
+    // How worn it is, place by place, and what of that the sun did. (A neck goes on with that of its head.)
+    let (worn, burnt): (Vec<f32>, Vec<f32>) = {
+        let (years, head) = (Years::body(g), Years::head(g));
+        let neck = head.at(Vec3::new(0.0, -0.150, 0.030), 0.0);
+        s.mean
+            .iter()
+            .map(|p| {
+                let a = years.at(*p, 0.0);
+                let of = lisse(1.33, 1.42, p.y) * lisse(0.20, 0.12, p.x.abs());
+                let w = |a: &Aged| [a.worn(), a.worn() * a.lot[SUN]];
+                let ([x, y], [u, v]) = (w(&a), w(&neck));
+                (x + (u - x) * of, y + (v - y) * of)
+            })
+            .unzip()
+    };
     let fair = 1.0 - lisse(0.1, 0.55, g.melanin);
     let man = lisse(-0.3, 0.5, g.sex);
-    let lean = (0.75 - 0.35 * g.build.weight + 0.25 * man + 0.35 * old).clamp(0.2, 1.5);
+    let lean = (0.75 - 0.35 * g.build.weight
+        + 0.25 * man
+        + 0.35 * ((g.age - 25.0) / 45.0).clamp(0.0, 1.2))
+    .clamp(0.2, 1.5);
     let bones = &Frame::shipped().joints;
     let [knee, ankle, shoulder, hip] =
         ["l_lowleg", "l_foot", "l_uparm", "l_upleg"].map(|k| bones[joint(k)]);
@@ -216,6 +234,7 @@ pub fn paint(g: &Genes, s: &Skin, seen: &[f32], flesh: &[f32], side: usize) -> M
             flat.read(i, seen).clamp(0.0, 1.0),
             flat.read(i, flesh).clamp(0.0, 1.0),
         );
+        let (old, burnt) = (flat.read(i, &worn), flat.read(i, &burnt));
         let h = &hands[usize::from(p.x < 0.0)];
         let z = if p.x.abs() > 0.46 {
             h.spot(p, n)
@@ -254,7 +273,7 @@ pub fn paint(g: &Genes, s: &Skin, seen: &[f32], flesh: &[f32], side: usize) -> M
             );
         m += sun
             * (0.09 * spots(q, 0.0040, 0.05 + 0.05 * old, [0.000_3, 0.000_9], own + 20)
-                + old * 0.16 * spots(q, 0.013, 0.03 + 0.22 * old, [0.001, 0.0036], own + 30));
+                + burnt * 0.20 * spots(q, 0.013, 0.03 + 0.26 * burnt, [0.001, 0.0036], own + 30));
         let mole = spots(q, 0.034, 0.03, [0.000_5, 0.001_3], own + 40) * (1.0 - palm);
         m *= 1.0 - 0.55 * palm * lisse(0.12, 0.5, g.melanin);
         // Its blood. It is near the surface where a joint is under little flesh, and at the ends of the limbs, where it goes slowly; there is less of it over a belly and a flank.
@@ -479,7 +498,11 @@ pub fn paint(g: &Genes, s: &Skin, seen: &[f32], flesh: &[f32], side: usize) -> M
         fold = fold.min(1.6);
         high -= (0.000_16 + 0.000_10 * old) * fold;
         m += deep * 0.05 * fold * (1.0 - palm);
-        let mut c = tone(m.clamp(0.0, 1.0), b + 0.30 * fold) * (dw - 0.07).exp();
+        let mut c = tone(m.clamp(0.0, 1.0), b - 0.12 * old + 0.30 * fold) * (dw - 0.07).exp();
+        c *= Vec3::ONE.lerp(
+            Vec3::new(0.975, 0.962, 0.915),
+            (0.55 * burnt + 0.15 * old).min(1.0) * (1.0 - palm),
+        );
         c *= Vec3::ONE.lerp(
             Vec3::new(0.80, 0.93, 0.98),
             (0.55 * vein * (0.35 + 0.65 * fair)).min(0.8),

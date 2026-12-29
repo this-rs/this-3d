@@ -768,7 +768,9 @@ const HOLLOW: f32 = 3.1;
 /// How much of its depth a fold goes up over the width of its crease, from its bottom: what the two shapes below give.
 const STEEP: f32 = 0.344;
 /// Past so many widths, nothing of a fold is seen.
-const SEEN: f32 = 6.4;
+const SEEN: f32 = 8.5;
+/// And over the last of them it fades, so that there is no step where it ends.
+const FADES: f32 = 3.0;
 
 impl Folds {
     /// Take ownership of the lines, discarding the spatial index.
@@ -840,13 +842,14 @@ impl Folds {
                     continue;
                 }
                 let deep = (l.deep[k] + (l.deep[k + 1] - l.deep[k]) * t) * own / wide;
+                let fades = soft(SEEN, SEEN - FADES, x);
                 // (The more it is pressed, the sharper it is: a wave, then a crease.)
                 let steep = STEEP * deep / wide;
                 let bend = 1.5 - 0.45 * soft(0.03, 0.22, steep);
                 let crease = (-x.powf(bend)).exp();
                 let hollow = (-(x / HOLLOW).powf(1.7)).exp();
-                sinks = sinks.max(deep * (CREASE * crease + (1.0 - CREASE) * hollow));
-                rises = rises.max(0.12 * deep * (-((x - 5.6) / 2.4).powi(2)).exp());
+                sinks = sinks.max(fades * deep * (CREASE * crease + (1.0 - CREASE) * hollow));
+                rises = rises.max(fades * 0.12 * deep * (-((x - 5.6) / 2.4).powi(2)).exp());
                 seen = seen.min(1.0 - steep * steep / (1.0 + steep * steep) * crease);
             }
             h += rises - sinks;

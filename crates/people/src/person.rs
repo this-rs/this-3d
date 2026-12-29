@@ -1,5 +1,6 @@
 //! A person, made: the shape its genes give, eyes that fit its lids, lids that close on them, teeth, skin, hair, and all that moves.
 
+use crate::age;
 use crate::attire::{Attire, dress};
 use crate::body::{self, Stand};
 use crate::eyes::{self, Ball};
@@ -531,6 +532,11 @@ fn make_internal<T>(
         let p = base[i];
         Vec3::new(p.x, p.y, p.z - 0.002_1)
     });
+    // What the years brought down.
+    let down = age::come_down(g, &base);
+    for (p, d) in base.iter_mut().zip(&down) {
+        *p += *d;
+    }
     let mut p = s.sums.apply(&base);
     let neutral = neutral(s);
     // (A heavy body has a full face.)

@@ -31006,6 +31006,180 @@
   "fails": [
    "nothing_in_wood_nor_in_another"
   ]
- }
+ },
+  {
+   "id": "flesh-that-loses-what-comes-down",
+   "issue": 0,
+   "why": "A flesh that comes down gathers nowhere: it is no thicker above what holds it.",
+   "file": "crates/surface/src/hang.rs",
+   "find": "h.thick[i] * (1.0 / (1.0 + s) - 1.0)",
+   "replace": "0.0 * h.thick[i] * (1.0 / (1.0 + s) - 1.0)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-surface",
+    "--test",
+    "hangs"
+   ],
+   "fails": [
+    "it_gathers_above_what_holds_it_and_goes_from_what_does_not"
+   ]
+  },
+  {
+   "id": "flesh-that-nothing-around-holds",
+   "issue": 0,
+   "why": "Each point of a flesh falls alone, as if its skin did not pull.",
+   "file": "crates/surface/src/hang.rs",
+   "find": "0.5 * cot.max(0.02) * pull",
+   "replace": "0.001 * cot.max(0.02) * pull",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-surface",
+    "--test",
+    "hangs"
+   ],
+   "fails": [
+    "hung_by_its_top_it_stretches_as_a_cloth_does"
+   ]
+  },
+  {
+   "id": "places-that-inherit-nothing",
+   "issue": 0,
+   "why": "A place within another is told as if it were in none.",
+   "file": "crates/surface/src/lots.rs",
+   "find": "own.own *= self.own;",
+   "replace": "own.own = self.own;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-surface",
+    "--test",
+    "hangs"
+   ],
+   "fails": [
+    "a_place_has_from_the_one_around_it_all_that_it_does_not_say"
+   ]
+  },
+  {
+   "id": "everywhere-as-old",
+   "issue": 0,
+   "why": "A nose and what is under a chin have the same age: the sun counts for nothing.",
+   "file": "crates/people/src/years.rs",
+   "find": "0.72 + 0.28 * sun / 0.7",
+   "replace": "1.0 + 0.0 * sun / 0.7",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--lib"
+   ],
+   "fails": [
+    "what_sees_the_sun_is_older_than_what_does_not"
+   ]
+  },
+  {
+   "id": "flesh-that-stays-firm",
+   "issue": 0,
+   "why": "The flesh of someone of eighty is held as at twenty: age is only drawn on their skin.",
+   "file": "crates/people/src/age.rs",
+   "find": "fall(&|k| aged[k].firm())",
+   "replace": "fall(&|k| 10.0 + 0.0 * aged[k].firm())",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--lib"
+   ],
+   "fails": [
+    "at_twenty_nothing_has_come_down_and_then_more_and_more"
+   ]
+  },
+  {
+   "id": "lips-that-part-with-age",
+   "issue": 0,
+   "why": "A lip grows thin away from its own skin: the two sides of a shut mouth part.",
+   "file": "crates/people/src/age.rs",
+   "find": "*b = b.lerp(teeth, lisse(1.0, 0.7, far))",
+   "replace": "*b = b.lerp(teeth, 0.0 * lisse(1.0, 0.7, far))",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--lib"
+   ],
+   "fails": [
+    "eyes_and_lips_stay_where_they_can_work"
+   ]
+  },
+  {
+   "id": "skin-that-does-not-follow-its-flesh",
+   "issue": 0,
+   "why": "Flesh comes down under a skin that stays as it was: a jowl is as smooth as a forehead at rest.",
+   "file": "crates/people/src/wear.rs",
+   "find": "LOOSE * a.slack() * worked",
+   "replace": "0.0 * LOOSE * a.slack() * worked",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--lib",
+    "a_skin_folds"
+   ],
+   "fails": [
+    "a_skin_folds_where_its_flesh_has_moved_and_more_and_more"
+   ]
+  },
+  {
+   "id": "folds-that-end-in-a-step",
+   "issue": 0,
+   "why": "Past so many widths a fold is cut off where it is still seen.",
+   "file": "crates/surface/src/folds.rs",
+   "find": "const FADES: f32 = 3.0;",
+   "replace": "const FADES: f32 = 0.001;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-surface",
+    "--test",
+    "folds",
+    "a_fold_ends"
+   ],
+   "fails": [
+    "a_fold_ends_in_nothing"
+   ]
+  }
  ]
 }
