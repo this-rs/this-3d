@@ -4,11 +4,13 @@ import {Vector3} from 'three';
 import {worldFrame} from '../examples/descent/world.js';
 import {createPlacement} from '../examples/descent/placement.js';
 import {radius} from '../examples/descent/site.js';
-import {channel,halfWidth,occupied} from '../examples/descent/basin.js';
+import {channel,halfWidth,occupied,paved,lane} from '../examples/descent/basin.js';
 import {createWaterfront,waterfrontLots} from '../examples/descent/waterfront.js';
+import {lettering,display} from '../examples/descent/waterfront-material.js';
 import {createWalker} from '../examples/descent/walk.js';
 import {shadeBanks} from '../examples/descent/roof-shade.js';
 import {siteHabitat} from '../examples/descent/forest.js';
+import {plantPatches} from '../examples/descent/habitat.js';
 
 const sun=new Vector3(.748,.36,-.567).normalize();
 const home=worldFrame(),u=-555,v=355;
@@ -131,7 +133,7 @@ test('material coordinates stay attached across landings, including sloping plan
               -(uv.getX(r)-uv.getX(p))*(uv.getY(q)-uv.getY(p));
     ok(Math.abs(area)>1e-7,'collapsed texture coordinates on triangle '+i/3);
   }
-  equal(finishes.size,7);
+  deepEqual(finishes,new Set([0,1,2,3,4,5,6,lettering,display]));
 });
 
 test('each opaque finish has a filtered relief with no persistent tilt in the far mip',async t=>{
@@ -166,5 +168,61 @@ test('each opaque finish has a filtered relief with no persistent tilt in the fa
       gap+=data[i+4*n*timber]-data[i+4*n*deck];
     }
     ok(gap/width>45);
+  }
+});
+
+test('both landings retain the same shop identities, signs and unobstructed approach',t=>{
+  const lots=waterfrontLots();
+  const ids=lots.map(l=>l.id);
+  equal(new Set(ids).size,lots.length);
+  const shops=lots.filter(l=>l.frontage);
+  for(const bank of [-1,1])equal(shops.filter(l=>l.side===bank).length,3);
+  deepEqual(shops.flatMap(l=>l.frontage.openings.filter(o=>o.name).map(o=>o.name)),
+    ['MAISON ROZE','BISTROT  DU  PARC','ATELIER  N° 7','C A V E','CAFÉ DU PASSAGE','GALERIE']);
+  for(const lot of shops){
+    ok(!lot.annex);
+    equal(lot.w*2,lot.frontage.width);
+  }
+  for(const frame of [town,home]){
+    const layer=createWaterfront(frame,frame.height,sun);
+    t.after(()=>layer.dispose());
+    deepEqual(layer.buildings.map(b=>b.id),ids);
+    deepEqual(layer.buildings.map(b=>b.frontage),lots.map(l=>l.frontage));
+    const {pigment,uv}=layer.mesh.geometry.attributes;
+    let signs=0;
+    for(let i=0;i<uv.count;i++){
+      const finish=pigment.getW(i);
+      if(finish!==lettering&&finish!==display)continue;
+      ok(uv.getX(i)>0&&uv.getX(i)<1&&uv.getY(i)>0&&uv.getY(i)<1);
+      if(finish===lettering)signs++;
+    }
+    equal(signs,4*shops.length);
+    const {project}=createPlacement(frame);
+    for(const lot of shops){
+      for(const shop of lot.frontage.openings){
+        const door=shop.bays?.find(bay=>bay.door)?.x??(shop.type===8?shop.x:null);
+        if(door===null)continue;
+        const [a,b]=lot.point(lot.face*door,-lot.d-.4);
+        ok(paved(a,b));
+        const step=project(a,b),road=project(lane(b,lot.side),b);
+        const clear=({x,z})=>layer.obstacles.every(p=>Math.hypot(p.x-x,p.z-z)>p.radius+.25);
+        ok(!clear(step));
+        ok(clear(road));
+      }
+    }
+    const {x,z}=project(u-52.5,v+2.5);
+    ok(layer.obstacles.every(p=>Math.hypot(p.x-x,p.z-z)>p.radius+1));
+  }
+});
+
+test('individual flowering shoots stay off the market pavements on both banks',()=>{
+  for(const bank of [-1,1]){
+    let probes=0;
+    const patches=plantPatches(home,(u,v)=>{
+      ok(!paved(u,v));
+      probes++;
+      return home.height(u,v);
+    },lane(350,bank),350);
+    ok(patches.size>0&&probes>0);
   }
 });

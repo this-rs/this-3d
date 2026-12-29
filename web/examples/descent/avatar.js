@@ -5,12 +5,13 @@ import {createHands,handMotion} from './hands.js';
 import {normalLoad} from './foot-loads.js';
 import {athlete,athleteSurface,faceMotion} from './athlete.js';
 import {tailor} from './hiker.js';
+import {fitPortrait} from './portrait.js';
 import {dyed,finish,garmentGLSL} from './hiker-surface.js';
 import {lakeSurface,lakeOptics} from './wake-surface.js';
 
 const {smoothstep:smooth,lerp:mix,clamp}=T.MathUtils;
 const tau=2*Math.PI;
-const skin=dyed(finish.skin,0xc68865), beard=dyed(finish.hair,0x42322a), shell=dyed(finish.shell,0xcd6030), yoke=dyed(finish.shell,0xaa4324);
+const skin=dyed(finish.skin,0xc68865), shell=dyed(finish.shell,0xcd6030), yoke=dyed(finish.shell,0xaa4324);
 const pant=dyed(finish.canvas,0x5e5c4d), belt=dyed(finish.webbing,0x303433), piping=0xaf9e80, boot=dyed(finish.leather,0x634534);
 const hip=.93,knee=.505,heel=.08,shoulder=1.392,elbow=1.11,wrist=.85,arm=.186;
 const sides=[-1,1];
@@ -92,7 +93,7 @@ function sampleArm(out,cycle,t){
 // Upright bind pose, facing local +Z, distances in metres. Only two
 // neighbouring bones can affect a vertex. Seams on opposite sides of a
 // joint share a falloff, while rigid details are bound to a single bone.
-function outfit(wetsuit=false,close=false){
+function outfit(wetsuit=false,close=false,portrait=false){
   if(wetsuit)return spineWeights(athlete(close));
   // Keep the full set of longitudinal stations and skin weights even
   // when the skeleton projects to only a few dozen pixels.
@@ -100,13 +101,16 @@ function outfit(wetsuit=false,close=false){
   const regions=[];
   const bind=(id,other=id,centre=0,span=0)=>regions.push({end:suit.count,id,other,centre,span});
   trailTorso(suit,bind);
+  const fit=fitPortrait(suit,close,portrait);
   headgear(suit,bind);
   for(const s of sides){
     const id=s<0?3:9,x=.094*s,ax=arm*s;
     trailLimbs(suit,bind,s,id,x,ax);
     hands(suit,bind,s,id,ax);
   }
-  return spineWeights(rigOutfit(suit,regions));
+  const g=rigOutfit(suit,regions);
+  fit(g);
+  return spineWeights(g);
 }
 
 function trailTorso({form,pad,cord,rod},bind){
@@ -160,55 +164,28 @@ function trailTorso({form,pad,cord,rod},bind){
   cord([[0,1.312,.139],[0,1.401,.129],[0,1.492,.084]],.005,belt);
   form([0,1.443,0],[0,1.554,0],[[0,.104,.097],[.3,.126,.118],[.43,.107,.099],
     [.59,.113,.108],[.78,.094,.096],[1,.091,.092]],dyed(finish.shell,0x844022),18,.054);
-  form([0,1.432,-.008],[0,1.612,.011],[[0,.106,.08],[.3,.085,.077],[.52,.066,.071],
-    [.73,.058,.068],[1,.067,.067]],skin,20,0,.96,.58);
+  // The head now includes its own neck, tucked inside the collar.
+  cord([[0,1.46,.119],[0,1.483,.104],[0,1.509,.112],[0,1.55,.092]],.005,belt,6);
+  pad([0,1.533,.101],.007,.012,.005,piping,.64,6);
   bind(1,0,1.08,.087);
 }
 
-function headgear({form,oval,rod,cord,pad},bind){
-  // Cap, rear adjuster, ears, brow and glacier glasses.
-  // Chin, jaw, cheekbones, temples and occiput. Taper the lower face
-  // forward so the neck meets the jaw behind the chin in profile.
-  const chin=[0,1.543,.026],crown=[0,1.741,.021];
-  form(chin,crown,[[0,.028,.026,0,.063],[.09,.047,.05,0,.043],[.23,.068,.078,0,.025],
-    [.38,.077,.098,0,.009],[.49,.084,.103],[.59,.08,.102],[.68,.083,.109],
-    [.85,.082,.095],[1,.055,.068]],skin,26,0,.89,.58);
-  form([0,1.564,-.05],[0,1.72,-.03],[[0,.055,.031],[.14,.073,.047],[.5,.088,.068],
-    [.79,.09,.086],[1,.086,.084]],beard,16,.031);
-  form(chin,crown,[[-.03,.024,.026,0,.058],[.03,.044,.04,0,.054],[.11,.062,.062,0,.034],
-    [.2,.069,.076,0,.025],[.26,.072,.077,0,.02]],beard,16,.021,.78);
-  form([0,1.619,.133],[0,1.679,.127],[[0,.012,.008],[.12,.018,.019],
-    [.29,.014,.024],[.71,.011,.013],[1,.009,.008]],skin,10,0,.87,.51);
-  cord([[-.022,1.605,.123],[-.008,1.608,.128],[0,1.605,.13],[.008,1.608,.128],[.022,1.605,.123]],
-    .0035,dyed(finish.skin,0x804739),7);
-  oval([0,1.599,.124],.02,.005,.006,dyed(finish.skin,0xa46b51),10);
-  form([0,1.69,.019],[0,1.797,.022],[[0,.099,.12],[.2,.102,.12],[.64,.092,.107],
-    [.92,.059,.068],[1,.015,.022]],dyed(finish.canvas,0x46534c),16,.021);
+function headgear({form,oval,cord,pad},bind){
+  form([0,1.721,.019],[0,1.797,.022],[[0,.093,.113],[.2,.095,.115],[.64,.084,.098],
+    [.92,.059,.068],[1,.015,.022]],dyed(finish.canvas,0x46534c),24,.009);
   // A down-curved, two-ply peak and embroidered crown.
-  form([0,1.703,.084],[0,1.689,.215],[[0,.088,.007],[.4,.092,.006],[.76,.086,.005],
-    [.95,.061,.005],[1,.033,.004]],dyed(finish.canvas,0x434d41),24,0,.8);
+  form([0,1.733,.084],[0,1.720,.215],[[0,.088,.007],[.4,.092,.006],[.76,.086,.005],
+    [.95,.061,.005],[1,.033,.004]],dyed(finish.canvas,0x434d41),24,0,.8,.69);
   oval([0,1.796,.022],.015,.007,.015,dyed(finish.canvas,0x485345),10);
-  pad([0,1.705,-.1],.047,.01,.004,boot,.55,8);
-  pad([.024,1.705,-.105],.009,.008,.003,piping,.5,8);
-  rod([-.036,1.674,.132],[.036,1.674,.132],.006,belt);
+  pad([0,1.735,-.095],.047,.01,.004,boot,.55,8);
+  pad([.024,1.735,-.1],.009,.008,.003,piping,.5,8);
   for(const s of sides){
-    // Irregular locks across the nape, the tragus and rim of each ear.
-    for(let i=0;i<6;i++){
-      const u=(i+.5)*.24,x=s*.086*Math.sin(u),z=-.042-.064*Math.cos(u);
-      form([x,1.623+Math.sin(7*i+s)*.008,z],[x*.87,1.577+.017*Math.sin(5*i+2*s),z+.025],
-        [[0,.013,.008],[.58,.012,.007],[1,.002,.001]],i%2?dyed(finish.hair,0x35261f):dyed(finish.hair,0x4f3829),7);
-    }
-    oval([s*.087,1.648,.012],.012,.03,.019,skin,8);
-    oval([s*.098,1.648,.015],.003,.016,.01,dyed(finish.skin,0x8e4c36),6);
-    cord([[s*.098,1.63,.011],[s*.101,1.655,-.002],[s*.096,1.674,.01],
-      [s*.093,1.665,.027]],.003,dyed(finish.skin,0xd18d67),6);
-    rod([s*.095,1.688,.024],[s*.091,1.639,.035],.007,beard,8);
-    pad([s*.045,1.664,.127],.036,.022,.008,0x18272a,.7,10,.21);
-    cord([[s*.08,1.673,.129],[s*.096,1.674,.085],[s*.094,1.675,.019]],.005,belt);
-    cord([[s*.072,1.698,-.066],[s*.071,1.731,-.065],[s*.058,1.764,-.054],
-      [s*.039,1.784,-.029],[0,1.797,.022]],.0029,dyed(finish.webbing,0x2d372f),6);
-    cord([[s*.098,1.702,.009],[s*.097,1.74,.008],[s*.073,1.772,.012],
-      [s*.041,1.792,.017],[0,1.797,.022]],.002,dyed(finish.webbing,0x283726),6);
+    cord([[s*.062,1.726,.103],[s*.066,1.737,.104],[s*.059,1.769,.09],
+      [s*.04,1.791,.072],[0,1.797,.022]],.0016,dyed(finish.webbing,0x283726),5);
+    cord([[s*.067,1.722,-.062],[s*.068,1.738,-.063],[s*.061,1.768,-.048],
+      [s*.039,1.791,-.025],[0,1.797,.022]],.0029,dyed(finish.webbing,0x2d372f),6);
+    cord([[s*.0935,1.722,.013],[s*.095,1.737,.015],[s*.084,1.769,.017],
+      [s*.058,1.791,.019],[0,1.797,.022]],.002,dyed(finish.webbing,0x283726),6);
   }
   bind(2);
 }
@@ -378,6 +355,7 @@ function rigOutfit(suit,regions){
 }
 
 const vertexShader=/* glsl */`
+uniform float blink;
 uniform bool submergedView;
 uniform int waterPass;
 attribute vec3 rig;
@@ -427,7 +405,8 @@ vec2 limbVisibility(vec3 p,vec3 n,vec3 centre,float radius){
 void main(){
   vec3 moved=panel>.5?moveFace(position,breathing):position;
   vec3 bindNormal=normal;
-  moveDigits(moved,bindNormal);
+  if(panel>.5)moveDigits(moved,bindNormal);
+  else moved+=blink*digits;
   mat4 a=joints[int(rig.x)],b=joints[int(rig.y)];
   mat4 skin=modelMatrix*(a*(1.-rig.z)+b*rig.z);
   world=(skin*vec4(moved,1.)).xyz;
@@ -862,7 +841,7 @@ export function createAvatar({sun,light,height,wardrobe}){
   const moisture=new Float32Array(joints.length*3),anchors=[8,7,4,8,12,3,6,10,1,8,11,2,5,9,0];
   const sections=new Float32Array(9*3),transport=new Float32Array(26);
   const fingers=createHands(),breathing=new T.Vector2();
-  const uniforms={...fingers.uniforms,breathing:{value:breathing},sun:{value:sun},...light.uniforms,joints:{value:joints},rotations:{value:rotations},
+  const uniforms={...fingers.uniforms,blink:{value:0},breathing:{value:breathing},sun:{value:sun},...light.uniforms,joints:{value:joints},rotations:{value:rotations},
     submergedView:{value:false},waterPass:{value:0},moisture:{value:moisture},sections:{value:sections},transport:{value:transport}};
   const material=new T.ShaderMaterial({uniforms,vertexShader,fragmentShader,name:'Nadir · explorer'});
   const mesh=new T.Mesh(outfits[0],material);
@@ -1034,10 +1013,17 @@ export function createAvatar({sun,light,height,wardrobe}){
     settling=false;
     for(const sole of soles)sole.fixed=sole.swinging=false;
   }
-  function update({x,z,yaw,elapsed,distance,speed,swim:immersion,base,dive:targetDive=0,pitch=0,roll=0,wetsuit=false,velocity=0,close=false,
+  // The actual camera distance is known only after the pose is solved.
+  // Choosing a cached mesh must not advance contacts or gait a second time.
+  function selectOutfit({wetsuit=false,close=false,portrait=false}){
+    const model=portrait&&!wetsuit?4:(close||portrait?2:0)+(wetsuit?1:0);
+    mesh.geometry=outfits[model]??=outfit(wetsuit,close||portrait,portrait);
+  }
+  function update({x,z,yaw,elapsed,distance,speed,swim:immersion,base,dive:targetDive=0,pitch=0,roll=0,wetsuit=false,velocity=0,close=false,portrait=false,
     depth=0,thrust=0,support=1-immersion,emerge:surfacing=0,grounded},surfaceAt,reactions){
-    const model=(close?2:0)+(wetsuit?1:0);
-    mesh.geometry=outfits[model]??=outfit(wetsuit,close);
+    selectOutfit({wetsuit,close,portrait});
+    const phaseBlink=(elapsed+.42*Math.sin(.63*elapsed))%3.8;
+    uniforms.blink.value=smooth(phaseBlink,2.1,2.168)*(1-smooth(phaseBlink,2.18,2.294));
     mesh.rotation.y=yaw+Math.PI;
     mesh.position.set(x,base,z);
     const sn=Math.sin(mesh.rotation.y),cs=Math.cos(mesh.rotation.y);
@@ -1628,7 +1614,7 @@ export function createAvatar({sun,light,height,wardrobe}){
       for(let c=0;c<3;c++)moisture[3*vertebrae[i]+c]=mix(moisture[c],moisture[3+c],t);
     }
   }
-  return {mesh,contacts,mouth,points,tips,soles,update,reset,applyFilm,impact,get settling(){return settling;},get acting(){return acting;},dispose(){
+  return {mesh,contacts,mouth,points,tips,soles,update,selectOutfit,reset,applyFilm,impact,get settling(){return settling;},get acting(){return acting;},dispose(){
     if(!wardrobe)outfits.forEach(g=>g.dispose());
     material.dispose();
   }};

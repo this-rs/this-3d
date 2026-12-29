@@ -21,6 +21,8 @@ export const reliefViews=new Map([
 const contactYaw=Math.PI-.48;
 const scenes={
   '#bourg':{progress:.725,pitch:.27,yaw:.24},
+  '#arcades':{x:-52.5,z:2.5,yaw:.79,pitch:.16},
+  '#visage':{x:-52.5,z:2.5,yaw:1.04,heading:-1.69,pitch:.205,detail:2,third:true},
   '#pont':{x:8,z:15,yaw:1.55,pitch:-.11},
   '#feuilles':{yaw:.03,pitch:.673,x:24.052,z:-25.533},
   '#nervures':{yaw:1.792,pitch:.402,x:-11.628,z:80.948},
@@ -38,6 +40,7 @@ const scenes={
   '#approche-lisiere':{progress:.705},
   '#lisiere':{yaw:1.9,pitch:.24},
   '#portrait':{z:-34,heading:0,yaw:2.68,pitch:.02,detail:1.75,third:true,wetsuit:true},
+  '#jogging':{x:1.55,z:-32.6,heading:-1.73,yaw:1.02,pitch:.16,detail:.18,third:true},
   '#plage':{z:-34.4,heading:.63,yaw:-.94,pitch:-.025,detail:.5,third:true},
   '#pente':{x:-49,z:120,heading:2.409,yaw:.838,pitch:.08,third:true,wetsuit:true},
   '#versant':{x:194.46,z:-87.32,heading:-2.8-Math.PI/2,yaw:-2.8-Math.PI/2,pitch:-.39,third:true,wetsuit:true},

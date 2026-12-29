@@ -71,7 +71,10 @@ test('both explorer levels preserve material boundaries through motion and outfi
     const g=mesh.geometry,{materialTag,position}=g.attributes;
     const before=materialTag.array.slice();
     deepEqual(materials(g),new Set([finish.smooth,finish.shell,finish.canvas,finish.webbing,
-      finish.leather,finish.skin,finish.hair,finish.rubber]));
+      finish.leather,finish.skin,finish.rubber]));
+    // People encodes fractional hair coverage on the skin. This keeps
+    // scalp and beard edges on the face even at the coarsest level.
+    ok(materialTag.array.some((v,i)=>i%3===1&&v>0&&materialTag.array[i-1]===finish.skin));
     let patch=0;
     for(let i=0;i<position.count;i++){
       if(position.getZ(i)<-.18&&position.getY(i)>1.2&&materialTag.getX(i)===finish.canvas&&

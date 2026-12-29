@@ -92,3 +92,17 @@ test('portrait follows the swimmer at the bank with the entire cap inside the cl
   const pose=sceneStart('#portrait');
   deepEqual(pose,{x:0,z:-34,heading:0,yaw:2.68,pitch:.02,detail:1.75,third:true,wetsuit:true,progress:1});
 });
+
+test('the hiker portrait keeps the same pavement as the walk down the shopfronts',()=>{
+  const walk=sceneStart('#arcades'),portrait=sceneStart('#visage');
+  deepEqual([walk.x,walk.z,walk.third],[-52.5,2.5,false]);
+  deepEqual([portrait.x,portrait.z,portrait.third,portrait.wetsuit],[walk.x,walk.z,true,false]);
+  ok(portrait.detail>1.5);
+  ok(Math.cos(portrait.heading-portrait.yaw)<-.85);
+});
+
+test('jogging starts in the dry outfit, facing the camera at the shore',()=>{
+  const pose=sceneStart('#jogging');
+  deepEqual([pose.x,pose.z,pose.progress,pose.third,pose.wetsuit],[1.55,-32.6,1,true,false]);
+  ok(Math.cos(pose.heading-pose.yaw)<-.85);
+});

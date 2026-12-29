@@ -8,8 +8,8 @@ const degrees=180/(radius*Math.PI);
 const waterfront={lat:-355*degrees,lon:-555*degrees,hour:8.2,day:80};
 export const forestViews=new Map([
   ...valleyViews,
-  ['#bourg',waterfront],['#pont',waterfront],
-  ['#feuilles',lake],['#nervures',lake],['#cimes',lake],['#lisiere',lake],['#foret',lake],
+  ['#bourg',waterfront],['#pont',waterfront],['#arcades',waterfront],['#visage',waterfront],
+  ['#jogging',lake],['#feuilles',lake],['#nervures',lake],['#cimes',lake],['#lisiere',lake],['#foret',lake],
   ['#aiguilles',{lat:-63,lon:-174}],['#epicea',{lat:-48,lon:-140}],
   ['#ramure',{lat:-48,lon:-140}],['#racines',{lat:4,lon:122}],
 ]);

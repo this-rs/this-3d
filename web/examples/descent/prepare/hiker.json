@@ -1,0 +1,11 @@
+{
+  "seed": 43,
+  "sex": "man",
+  "age": 37,
+  "skin": 0.39,
+  "eyes": "hazel",
+  "hair": {"top": 0.008, "sides": 0.005, "beard": 0.0016, "brown": 0.35},
+  "picture": 1024,
+  "strands": 0.05,
+  "body": false
+}

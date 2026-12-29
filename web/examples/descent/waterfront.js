@@ -1,18 +1,26 @@
 import * as THREE from 'three';
+import {streetFrontage} from '../../presentation/street-plan.js';
+import {planetCell} from './planet-cell.js';
+import {shopSheet,buildShopfront} from './arcades.js';
 import {waterfrontMaterial,finishGLSL,deck as boards,tile,lime,masonry,glass,timber,gravel} from './waterfront-material.js';
 import {daylightGLSL} from '../../src/daylight.js';
 import {treeAirGLSL,treeAirUniforms} from './landscape-light.js';
-import {channel,crossing,lane,laneStart,laneRadius,occupied} from './basin.js';
+import {channel,crossing,lane,laneStart,laneRadius,shopWalk,occupied} from './basin.js';
 import {sunMapGLSL} from './sun-map.js';
 import {createPlacement,randomStream,chartHeight} from './placement.js';
 import {radius,noise} from './site.js';
 
 const span=24,half=1.8;
+// Both banks share a fixed 1 km chart cell. Never use the landing seed
+// or a filtered array index to address a building.
+const seed=13721;
+const degrees=180/(radius*Math.PI);
+const cell=planetCell({lat:-crossing*degrees,lon:channel(crossing)*degrees},15);
 const terraces=[
-  // Bank, centre along the river, dwellings, frontage setback, party walls.
-  [-1,252,3,7,false],[-1,300,4,10,true],[-1,346,3,8,true],
+  // Bank, centre along the river, dwellings, frontage setback, party walls, shops.
+  [-1,252,3,7,false],[-1,300,4,10,true],[-1,346,3,8,true,true],
   [-1,395,4,8,false],[-1,449,3,11,true],
-  [1,261,4,9,true],[1,311,3,6,false],[1,349,3,10,true],
+  [1,261,4,9,true],[1,311,3,6,false],[1,349,3,10,true,true],
   [1,398,5,9,true],[1,455,3,9,false],
   // Inward-facing rows, with breaks to reach the water.
   [-1,274,2,-7,false],[-1,335,3,-7,true],[-1,397,2,-8,true],
@@ -27,7 +35,7 @@ const oak=0x594032,stone=0x766c60,cream=0xeeddb8;
 // to the triangles of a particular landing.
 export function waterfrontLots(height=chartHeight){
   const lots=[];
-  function place(group,side,face,u,v,angle,w,d,rand,annex=false){
+  function place(group,plot,side,face,u,v,angle,w,d,rand,annex=false,frontage){
     const c=Math.cos(angle),s=Math.sin(angle);
     const point=(x,z)=>[u+x*s+face*z*c,v+x*c-face*z*s];
     const corners=[[-w,-d],[w,-d],[w,d],[-w,d]].map(([x,z])=>point(x,z));
@@ -52,24 +60,29 @@ export function waterfrontLots(height=chartHeight){
     const levels=corners.map(([a,b])=>height(a,b));
     const low=Math.min(...levels),high=Math.max(...levels);
     if(!(low>1&&high-low<.95))return;
-    lots.push({u,v,w,d,side,face,point,corners,floors,wall,roof,rise,eave,angle,
+    const id=`${cell.key}/${seed}/waterfront/1/${group}/${plot}${annex?'/annex':''}`;
+    lots.push({id,plot,frontage,u,v,w,d,side,face,point,corners,floors,wall,roof,rise,eave,angle,
       height:eave+rise+.17,annex,group,longitudinal});
   }
-  terraces.forEach(([side,centre,count,setback,joined],group)=>{
-    const rand=randomStream(13721+group*3571);
+  terraces.forEach(([side,centre,count,setback,joined,shops],group)=>{
+    const rand=randomStream(seed+group*3571);
     const face=Math.sign(setback)*side;
     const bearing=Math.atan((lane(centre+9,side)-lane(centre-9,side))/18);
     const widths=Array.from({length:count},()=>2.95+1.52*rand());
+    // Only the ground floor comes from the street plan. The existing
+    // river parcels own their roof heights and garden setbacks.
+    const fronts=shops?streetFrontage({seed,index:group,widths:widths.map(w=>2*w)})
+      .map(({width,variant,openings})=>({width,variant,openings})):null;
     const gap=joined?0:3.1;
     let offset=-widths.reduce((sum,w)=>sum+w,0)-gap*(count-1)/2;
-    for(const w of widths){
+    for(const [plot,w] of widths.entries()){
       offset+=w;
       const angle=bearing+(joined?0:.46*(rand()-.5));
       const retreat=(joined?1.6:4)*(rand()-.5);
       const v=centre+offset*Math.cos(bearing)-side*retreat*Math.sin(bearing);
       const edge=joined?lane(centre,side)+offset*Math.sin(bearing):lane(v,side);
       const u=edge+side*(setback+retreat*Math.cos(bearing));
-      place(group,side,face,u,v,angle,w,3+1.85*rand(),rand);
+      place(group,plot,side,face,u,v,angle,w,3+1.85*rand(),rand,false,fronts?.[plot]);
       offset+=w+gap;
     }
   });
@@ -78,7 +91,7 @@ export function waterfrontLots(height=chartHeight){
   for(const home of lots.slice()){
     if(home.face!==home.side||rand()<.38)continue;
     const [u,v]=home.point(home.w*(rand()-.5),home.d+3.8);
-    place(home.group,home.side,home.face,u,v,home.angle+.35*(rand()-.5),1.85+rand(),1.72,rand,true);
+    place(home.group,home.plot,home.side,home.face,u,v,home.angle+.35*(rand()-.5),1.85+rand(),1.72,rand,true);
   }
   return lots;
 }
@@ -132,6 +145,7 @@ export function createWaterfront(origin,groundAt,sun,treeLight){
       tint===stone||tint===0x998e77?masonry:tint===0x896348?boards:
       tint===0x554f38||tint===0x746952?gravel:
       tint===0x243b46||tint===0x283941||tint===0x749094?glass:timber;
+    if(points[0].finish!==undefined)finish=points[0].finish;
     const origin=points[0].local;
     const axis=k=>points[k].local.map((v,j)=>v-origin[j]);
     const length=v=>Math.hypot(...v);
@@ -149,7 +163,8 @@ export function createWaterfront(origin,groundAt,sun,treeLight){
     for(const point of points){
       positions.push(...point);
       const q=point.local,gain=point.gain??1;
-      if(finish===gravel)coordinates.push(q[0],q[2]);
+      if(point.uv)coordinates.push(...point.uv);
+      else if(finish===gravel)coordinates.push(q[0],q[2]);
       else if(finish===boards)coordinates.push(Math.abs(v[1])>.9?q[1]:q[2],q[0]);
       else coordinates.push(dot(q,u),dot(q,v));
       colours.push(colour.r*gain,colour.g*gain,colour.b*gain,finish);
@@ -190,6 +205,23 @@ export function createWaterfront(origin,groundAt,sun,treeLight){
   for(const side of [-1,1]){
     const start=laneStart(side);
     path((v,x)=>[lane(v,side)+x,v],start,start+266,v=>laneRadius(v,side),.089);
+    // Stone paving meets the lane before the first shop. The kerb turns
+    // down on both ends and the chart anchors the courses around the bend.
+    const {from,to,depth}=shopWalk(side);
+    let previous;
+    for(let v=from;v<=to;v++){
+      const row=[];
+      for(let i=0;i<=depth+2;i++){
+        const edge=i===0||i===depth+2||v===from||v===to;
+        const kerb=i<=2;
+        const u=lane(v,side)+side*(kerb?1.18+.16*i:i-2);
+        const point=ground(u,v,edge?-.025:kerb?.133:.113);
+        point.uv=[1.93*u,1.93*v];
+        row.push(point);
+        if(previous&&i)panel(kerb?0x998e77:stone,previous[i-1],previous[i],point,row[i-1]);
+      }
+      previous=row;
+    }
     const reach=side*(lane(crossing,side)-channel(crossing));
     path((i,z)=>[channel(crossing)+side*(span+i*(reach-span)/16),crossing+z+.5*Math.sin(Math.PI*i/16)],
       0,16,i=>1.73+.004*i*i,.116);
@@ -218,8 +250,8 @@ export function createWaterfront(origin,groundAt,sun,treeLight){
     wall(-edge,d+5,-1,d+5);
     wall(1,d+5,edge,d+5);
   }
-  const lots=waterfrontLots();
-  for(const {point,corners,w,d,floors,wall,roof,rise,eave,height,annex,longitudinal,side:bank,group,u,v} of lots){
+  const lots=waterfrontLots(),sheet=shopSheet(lots);
+  for(const {id,frontage,face,point,corners,w,d,floors,wall,roof,rise,eave,height,annex,longitudinal,side:bank,group,u,v} of lots){
     const bottom=corners.map(([u,v])=>ground(u,v)[1]);
     const base=Math.max(...bottom)+.12;
     if(!(Math.min(...bottom)>.4&&base-Math.min(...bottom)<1.6))continue;
@@ -228,13 +260,32 @@ export function createWaterfront(origin,groundAt,sun,treeLight){
       return vertex(x,base+y,z,a,y,b);
     };
     const ridge=eave+rise;
-    buildings.push({corners:corners.map(([u,v])=>{
+    buildings.push({id,frontage,corners:corners.map(([u,v])=>{
       const {x,z}=project(u,v);
       return [x,z];
     }),base,height});
     block(p,stone,-w,w,Math.min(...bottom)-base-.42,0,-d,d);
     block(p,wall,-w,w,0,eave,-d,d);
-    if(!annex){
+    if(frontage){
+      const street=(x,y,z)=>p(face*x,y,-d-z);
+      buildShopfront({p:street,block,panel,frontage,sheet,step(x,width){
+        const [px,,pz]=street(x,0,.4);
+        const drop=base-groundAt(px,pz)-.11;
+        const count=Math.max(1,Math.ceil(drop/.19));
+        for(let i=0;i<count;i++){
+          const level=.018-i*Math.max(0,drop)/count;
+          block(street,stone,x-width/2,x+width/2,-1.7,level,.085+i*.26,.345+i*.26);
+        }
+        // Doors are scenery. Stop the walker at the bottom riser, so
+        // their feet cannot pass under the steps or inside a closed shop.
+        const n=Math.ceil(width/.48);
+        for(let i=0;i<n;i++){
+          const [sx,,sz]=street(x+width*((i+.5)/n-.5),0,.26*count-.12);
+          obstacles.push({x:sx,z:sz,radius:.29});
+        }
+      }});
+    }
+    if(!annex&&!frontage){
       // A curved spur joins each threshold to the nearest point of
       // the lane, with a broader patch of gravel at the junction.
       const [x,z]=point(0,-d);
@@ -268,7 +319,7 @@ export function createWaterfront(origin,groundAt,sun,treeLight){
         front(0x362b22,0,-.12,1.41,2.2,.04);
         front(0x816146,0,.05,.052,1.94,.075);
       }else{
-        for(let j=0;j<floors;j++){
+        for(let j=frontage&&side===-1?1:0;j<floors;j++){
           for(const s of [-1,1])windowAt(.62*s*w,.76+2.95*j);
           if(j)windowAt(0,.76+2.95*j);
           if(!attached)for(const b of [-.5*d,.5*d]){
@@ -277,10 +328,21 @@ export function createWaterfront(origin,groundAt,sun,treeLight){
           }
         }
         if(!longitudinal)front(oak,0,eave+.36,.43,.69,.04);
-        front(cream,0,0,.78,2.38,.05);
-        front(0x48342a,0,0,.65,2.24,.08);
-        front(0x749094,0,1.25,.42,.71,.105);
-        if(side===-1)block(p,stone,-.96,.96,-.55,.025,-d-.48,-d-.01);
+        if(frontage&&side===-1){
+          // A string course hides the plaster joint. Louvres break up
+          // the deep shadow in each loft opening.
+          block(p,oak,-w,w,eave-.066,eave+.06,-d-.087,-d);
+          if(!longitudinal)for(let k=0;k<6;k++){
+            const y=eave+.39+k*.11;
+            block(p,0x886049,-.41,.41,y,y+.073,-d-.103,-d-.038);
+          }
+        }
+        if(!frontage||side!==-1){
+          front(cream,0,0,.78,2.38,.05);
+          front(0x48342a,0,0,.65,2.24,.08);
+          front(0x749094,0,1.25,.42,.71,.105);
+          if(side===-1)block(p,stone,-.96,.96,-.55,.025,-d-.48,-d-.01);
+        }
       }
       // A shared wall ends at the property's edge. Vary the ridge
       // direction independently of the door's bearing.
@@ -359,7 +421,7 @@ export function createWaterfront(origin,groundAt,sun,treeLight){
   geometry.computeVertexNormals();
   const cladding=waterfrontMaterial();
   const material=new THREE.ShaderMaterial({vertexShader,fragmentShader,side:THREE.DoubleSide,
-    uniforms:{...treeAirUniforms(sun,treeLight),cladding:{value:cladding}}});
+    uniforms:{...treeAirUniforms(sun,treeLight),cladding:{value:cladding},shopSheet:{value:sheet.texture}}});
   const mesh=new THREE.Mesh(geometry,material);
-  return {mesh,obstacles,deck,buildings,dispose(){geometry.dispose();material.dispose();cladding.dispose();}};
+  return {mesh,obstacles,deck,buildings,dispose(){geometry.dispose();material.dispose();cladding.dispose();sheet.texture?.dispose();}};
 }

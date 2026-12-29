@@ -3,7 +3,7 @@ import {DataArrayTexture,RepeatWrapping,LinearFilter,LinearMipmapLinearFilter} f
 
 // Terrain coordinates on the quays, metres along and across the grain on
 // joinery. The two wooden layers share a cut but only the deck has seams.
-export const timber=0,tile=1,lime=2,masonry=3,deck=4,gravel=5,glass=6;
+export const timber=0,tile=1,lime=2,masonry=3,deck=4,gravel=5,glass=6,lettering=7,display=8;
 const spans=[[2.4,1.6],[2.16,2.4],[3.6,3.6],[2.85,2.1],[2.4,1.6],[1.35,1.35]];
 const size=256,area=size*size;
 const fract=x=>x-Math.floor(x);
@@ -114,12 +114,21 @@ export function waterfrontMaterial(){
 export const finishGLSL=/* glsl */`
 ${surfaceDetailGLSL}
 uniform highp sampler2DArray cladding;
+uniform sampler2D shopSheet;
 const vec2 period[6]=vec2[6](${spans.map(([u,v])=>'vec2('+u+','+v+')').join(',')});
 vec3 finishSurface(vec3 site,vec3 finish,vec3 base,vec3 n,vec3 view,vec3 vis){
   int kind=int(floor(finish.z+.5));
   vec2 du=dFdx(finish.xy),dv=dFdy(finish.xy);
   SurfacePixel wall=surfacePixel(site);
   vec3 px=wall.dx,py=wall.dy;
+  if(kind==${lettering}||kind==${display}){
+    vec3 dye=textureGrad(shopSheet,finish.xy,du,dv).rgb;
+    float dusk=1.-smoothstep(-.04,.25,sun.y);
+    if(kind==${lettering})return daySurface(dye,n,view,.47,vis)+dye*(.11+.78*dusk);
+    vec3 reflected=reflect(-view,n);
+    float fresnel=dayFresnel(dot(view,n),.047);
+    return dye*(.33+.36*dusk)*(1.-fresnel)+dayHorizon(reflected)*fresnel;
+  }
   if(kind==${glass}){
     vec3 reflected=reflect(-view,n);
     float sky=smoothstep(-.16,.19,reflected.y);

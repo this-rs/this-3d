@@ -92,6 +92,14 @@ float dressSurface(vec3 p,float kind,float film,inout vec4 dye){
     dye.rgb*=1.+vec3(.096,.02,-.026)*flush+.092*grain;
     dye.a+=.049*grain;
     height=.00006*grain;
+    // On the People head the first spare channel is beard, brow and
+    // scalp coverage. Use the same filter as for the garment fibres.
+    if(uv.x>0.){
+      float strand=fibreNoise(p+vec3(0.,0.,.39),pixel,.00095);
+      dye.rgb*=1.+uv.x*(.37*grain+.55*strand);
+      dye.a+=.17*uv.x;
+      height+=uv.x*(.00009*grain+.00017*strand);
+    }
   }else if(kind==${finish.hair}.){
     float lock=yarn(p,dx,dy,vec3(690.,-79.,465.),large*8.);
     grain=fibreNoise(p,pixel,.003);

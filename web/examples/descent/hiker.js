@@ -77,7 +77,12 @@ export function tailor(radialScale=1) {
     g.boundingSphere.radius+=.008;
     return g;
   }
-  return {form,rod,cord,pad,oval,boot,finish,get count(){return pos.length/3;}};
+  function vertex(x,y,z,r,g,b,rough,kind,coverage){
+    pos.push(x,y,z);
+    tint.push(r,g,b,rough);
+    surface.push(kind,coverage,0);
+  }
+  return {form,rod,cord,pad,oval,boot,finish,vertex,index:i=>index.push(i),get count(){return pos.length/3;}};
 }
 
 const shell=dyed(finish.shell,0xcd5324),reinforced=dyed(finish.shell,0x9a381d),zip=0x322c27,strap=dyed(finish.webbing,0x302f2a),stitch=dyed(finish.webbing,0x9d8e6d);

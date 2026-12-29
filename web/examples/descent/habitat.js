@@ -4,6 +4,7 @@ import {daylightGLSL} from '../../src/daylight.js';
 import {createPlacement,climate,grade,randomStream} from './placement.js';
 import {worldFrame} from './world.js';
 import {trailDistance,radius} from './site.js';
+import {paved} from './basin.js';
 import {createBirds} from './habitat-birds.js';
 import {instanceWrites} from './meadow.js';
 import {plantCoverage} from './bracken.js';
@@ -212,7 +213,8 @@ export function plantPatches(origin,groundAt,x=0,z=0,previous=new Map()){
     for(let i=0;i<count;i++){
       const r=1.6*(rand()-.5),s=.73*(rand()-.5);
       const root=map.project(u+(r*Math.cos(a)-s*Math.sin(a))/k,v+(r*Math.sin(a)+s*Math.cos(a))/k,sign);
-      if(root.sign>0&&Math.abs(root.v)<34&&trailDistance(root.u,root.v)<.91)continue;
+      if(root.sign>0&&(paved(root.u,root.v)||
+         Math.abs(root.v)<34&&trailDistance(root.u,root.v)<.91))continue;
       root.y=groundAt(root.x,root.z)-.027;
       if(!(root.y>.015))continue;
       // Skipping one waterlogged root never changes its neighbours.

@@ -457,10 +457,15 @@ export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,wa
       return {scans,powder,minerals};
     });
   const cloudDensity=cloudDetail(),weather=weatherField();
-  const [initial,materials,trees]=await Promise.all([terrain,images,loadTrees()]);
+  // The optional People build has its own offline payload. Keep both
+  // its decoder and the GLB out of the ordinary lightweight player.
+  const character=typeof __NADIR_LEAD__!=='undefined'&&__NADIR_LEAD__
+    ?import('../../presentation/people-lead.js').then(({embeddedBytes,createPeopleLead})=>
+      createPeopleLead(embeddedBytes(document.getElementById('people-lead')))):undefined;
+  const [initial,materials,trees,lead]=await Promise.all([terrain,images,loadTrees(),character]);
   if(context.isContextLost())await recover('chargement du relief et des textures');
   renderer.info.autoReset=false;
-  const shared={walkerMass,journal:terrainJournal(trackStorage),renderer,context,stencil,recover,orbitalStart,...materials,trees,cloudDensity,weather,columns:createCloudColumns({weather,cloudDensity}),library:{},refs:0,
+  const shared={lead,walkerMass,journal:terrainJournal(trackStorage),renderer,context,stencil,recover,orbitalStart,...materials,trees,cloudDensity,weather,columns:createCloudColumns({weather,cloudDensity}),library:{},refs:0,
     wardrobe:[],programs:new Map(),uploaded:new WeakMap()};
   foliageAtlas(shared.library,initial?.foliar);
   const foliar=twigAtlas(shared.library,initial?.twigs);
@@ -735,6 +740,14 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   const contact=hiker?createBodyContact(avatar,hiker.body):undefined;
   const froth=createFroth({sample:wake.sample,uniforms});
   scene.add(avatar.mesh,splash.mesh,froth.mesh);
+  const lead=shared.lead;
+  if(lead){
+    const daylight=THREE.MathUtils.smoothstep(sun.y,-.08,.32);
+    const key=new THREE.DirectionalLight(new THREE.Color(1,.70+.23*daylight,.48+.35*daylight),
+      daylight*(2.5+Math.max(0,sun.y)));
+    key.position.copy(sun);
+    scene.add(key,new THREE.HemisphereLight(0xe5efff,0xab9685,.12+daylight*2.15));
+  }
   // Animated ripples change the lookup direction, not the radiance
   // captured by a fixed reflected camera. Never reuse after a pose,
   // culling mode or viewport change.
@@ -1257,7 +1270,16 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
       }
       avatar.mesh.visible=behind>.65;
     }
-    if(avatar.mesh.visible)shadow.update(avatar.points,avatar.soles,wetsuit);
+    if(avatar.mesh.visible){
+      // A collision can shorten the boom even without changing the zoom.
+      // Select skin detail after that sweep, without moving the skeleton
+      // or taking an extra physics step in a paused view.
+      const distanceToHead=Math.hypot(camera.position.x-avatar.mouth.x,
+        y-avatar.mouth.y,camera.position.z-avatar.mouth.z);
+      avatar.selectOutfit({wetsuit,close:state.close||distanceToHead<2,
+        portrait:!wetsuit&&distanceToHead<1.6});
+      shadow.update(avatar.points,avatar.soles,wetsuit);
+    }
     uniforms.actor.value.set(x,z,base,avatar.mesh.visible?1:0);
     uniforms.clearance.value=clearance;
     lake.time=time;
@@ -1317,6 +1339,17 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
       uniforms.cloudPixelAngle.value=1/focal;
       camera.position.y=y;
       orientEye(false);
+      if(lead){
+        // Give the active view ownership only at draw time. A site being
+        // prepared behind it must never steal the rig or step its clock.
+        if(lead.group.parent!==scene)scene.add(lead.group);
+        lead.group.visible=avatar.mesh.visible&&!wetsuit;
+        avatar.mesh.layers.mask=lead.group.visible?0:1;
+        if(lead.group.visible){
+          camera.updateMatrixWorld();
+          lead.update(camera,size.y,elapsed,avatar);
+        }
+      }
       // The old fixed 2 km switch changed terrain batches and the entire
       // sky in one draw. Below the shell an inward-looking camera can
       // already use the approach material. No need to clear or sample
@@ -1390,7 +1423,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
       // Leaving the swimming gait does not mean leaving the lake. Until
       // the feet come out, the visible water surface must own refraction
       // and occlusion, including partial coverage on a sloping bank.
-      if(hdr&&wet&&avatar.mesh.visible&&!split)
+      if(hdr&&wet&&avatar.mesh.visible&&!lead?.group.visible&&!split)
         transmission.capture(renderer,camera,avatar.mesh,avatar.points,size.x,size.y,cull);
       // A descent over a dry trail must never bind the swimmer or the
       // caustics target. A receding sheet can remain after the actor
@@ -1560,6 +1593,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   function release(){
     if(--shared.refs===0){
       canvas.removeEventListener('webglcontextrestored',shared.impostors.restore);
+      shared.lead?.dispose();
       shared.impostors.dispose();
       forgetSharedGpu();
       renderer.dispose();
