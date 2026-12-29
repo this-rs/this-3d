@@ -217,3 +217,39 @@ test('walking, stopping and restarting over compacted snow agree at 60 and 5 Hz'
     ok(Math.abs(load[key]-b.loads[i][key])<1e-7,key);
   ok(a.atlas.equals(b.atlas));
 });
+
+test('wading loads submerged sand until flotation at either render rate',t=>{
+  function cross(hz){
+    const floor=(_,z)=>.16+.32*z;
+    const tracks=createTracks(worldFrame(),floor);
+    const groundAt=(x,z)=>floor(x,z)-tracks.depthAt(x,z);
+    const avatar=createAvatar({height:groundAt,light:{uniforms:{}}});
+    const wake=createSurfaceWake({size:64,span:6});
+    const runoff=createRunoff({groundAt,surfaceAt:()=>0,onImpact:wake.impact});
+    t.after(()=>{avatar.dispose();tracks.dispose();runoff.dispose();});
+    const feet=new Set();
+    const footLoads=createFootLoads({groundAt:floor,refresh:tracks.update,onLoad(load){
+      const bearing=tracks.onLoad(load);
+      if(bearing.saturated&&bearing.depth>0)feet.add(load.side);
+    }});
+    const simulate=createSwimmer({groundAt,avatar,footLoads,wake,runoff,
+      upload:()=>{},close:()=>false,viewportHeight:()=>720});
+    let afloat;
+    for(let i=0;i<=6*hz;i++){
+      const elapsed=i/hz,distance=1.2*elapsed;
+      const state=simulate({elapsed,distance,z:-distance,pace:1.2,moving:true,wetsuit:true});
+      tracks.update(0,-distance);
+      if(elapsed>=5){
+        ok(state.swimming);
+        afloat??=tracks.count;
+        equal(tracks.count,afloat);
+      }
+    }
+    equal(feet.size,2);
+    ok(tracks.last.waterDepth>.45);
+    equal(tracks.last.material,'sand');
+    tracks.update(0,-2);
+    return Buffer.from(tracks.uniforms.prints.value.image.data.buffer);
+  }
+  ok(cross(60).equals(cross(5)));
+});

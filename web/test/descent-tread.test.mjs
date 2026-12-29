@@ -10,6 +10,7 @@ function setup(t,base,seed){
 }
 
 test('crossing waist depth keeps the dry edge and deep water skips the receiver',t=>{
+  ok(setup(t,()=>-1.2).nearShore(0,0,-1.2));
   let probes=0;
   const {nearShore}=setup(t,x=>{probes++;return .6*x;});
   for(const x of [-1,-1.25,-2,-4,-6])ok(nearShore(x,0,x*.6));
@@ -128,6 +129,7 @@ test('three resolutions share watertight seams, upright normals and one short ou
 });
 
 test('a quarter-metre shift reuses overlapping samples without modifying contact heights',t=>{
+  ok(setup(t,()=>-1.2).nearShore(0,0,-1.2));
   let probes=0;
   const {geometry,move}=setup(t,(x,z)=>{probes++;return .75+.13*x-.06*z;});
   const center=move(-2,1.75),initial=probes;

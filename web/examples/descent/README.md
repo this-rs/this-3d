@@ -110,6 +110,16 @@ On dry ground in first person in WebGL 2, **B** lowers the camera to
 22 cm or restores walking height. Try `#relief-terre`, `#relief-herbe`,
 `#relief-sable`, `#relief-roche` or `#relief-neige`. In third person
 **B** still changes the shoulder view.
+Compare `#course-eau` and `#marche-eau` at the same shore. The lens
+follows the legs into the lake, then holds on a submerged contact.
+**R** runs another pass. Take control with **Piloter** and hold **Shift**
+while moving to run. The live solver samples the shore film and lake
+at the contact, clips submerged volumes against sand and returns the
+spray impulse to the ripple solver. Saturated sand keeps the real
+support history after the swimmer floats. The shallow-water model,
+jet breakup and soil coefficients approximate these interactions.
+`#mesure-rive` counts completed GPU frames separately for the entry
+and underwater phases of the same run.
 Use `#pas-terre`, `#pas-sable`, `#pas-herbe` and `#pas-roche` for a fixed
 camera on a crossing. **R** repeats the walk over the same ground.
 Opening a comparison in a fresh tab isolates the footprints from the

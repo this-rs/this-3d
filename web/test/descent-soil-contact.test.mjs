@@ -153,3 +153,51 @@ test('each step pass follows the feet while zooming then holds its calibrated le
     equal(draw(route.duration),7);
   }
 });
+
+test('submerged soles compact the bed only under supported weight',t=>{
+  function stand(support){
+    const floor=()=>-.82,tracks=bed(t,floor());
+    const soles=[-1,1].map(side=>({side,bank:0,slope:0,resting:true,
+      heel:{x:.11*side,y:floor(),z:-.11},ball:{x:.11*side,y:floor(),z:.113}}));
+    const deformed=[];
+    const response=footResponse({mass:80,walkId:0,contact:floor,groundAt:floor,surfaceAt:()=>.04,
+      onDeform(x,z){
+        ok(tracks.depthAt(-.11,0)>0&&tracks.depthAt(.11,0)>0);
+        deformed.push([x,z]);
+      },tracks,trampling:{onLoad(){}},pebbles:{onLoad(){}}});
+    const state={x:0,z:0,grounded:true,support,elapsed:0};
+    response.update({...state,grounded:false},soles);
+    response.update({...state,swimming:true},soles);
+    response.update({...state,support:0},soles);
+    equal(tracks.count,0);
+    equal(deformed.length,0);
+    response.update(state,soles);
+    response.update({...state,elapsed:1/60},soles);
+    deepEqual(deformed,[[-.11,0],[.11,0]]);
+    equal(tracks.count,2);
+    equal(tracks.last.saturated,true);
+    equal(tracks.last.waterDepth,.86);
+    equal(tracks.last.pressure,80*9.81*support/2/.017);
+    return tracks.depthAt(.11,0);
+  }
+  const light=stand(.42);
+  ok(light>0&&light<stand(.85));
+});
+
+test('saturated sand preserves the original rim through recentering, snowfall and reload',t=>{
+  const tracks=bed(t,.028);
+  const wet=tracks.onLoad({...step,step:1,waterLevel:.06});
+  equal(wet.saturated,true);
+  equal(tracks.onLoad({...step,step:1,waterLevel:-.06,roll:.91}).saturated,true);
+  equal(tracks.onLoad({...step,step:2,x:.4,waterLevel:0}).saturated,false);
+  tracks.update(0,0);
+  const restored=bed(t,.028,JSON.parse(JSON.stringify(tracks.snapshot())));
+  restored.update(56,0,.2);
+  restored.update(0,0);
+  for(const name of ['prints','farPrints']){
+    const data=source=>source.uniforms[name].value.image.data;
+    deepEqual(data(restored),data(tracks));
+  }
+  ok(restored.depthAt(0,0)>0);
+  ok(restored.depthAt(-.064,.05)<0);
+});

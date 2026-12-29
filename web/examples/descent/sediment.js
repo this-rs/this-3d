@@ -110,6 +110,24 @@ vec3 groundScan(vec2 p,mat2 dp,bool lighting,bool pigment,out vec2 slope){
   return clamp(trailMean+colour*gain,0.,1.);
 }
 
+// Shallow deposits are mostly sorted quartz with patches of larger
+// clasts. Transport the same world-space footprint through refraction
+// and direct observation. Fine grains lose contrast at subpixel scale.
+vec3 bedSediment(vec2 p,mat2 dp,vec4 bars,vec3 gravel,float depth,float cut,out float fine){
+  float w=1.-smoothstep(1.7,4.8,depth);
+  fine=0.;
+  if(w<=0.)return gravel;
+  const mat2 axis=mat2(1.73,.85,-.85,1.73);
+  mat2 footprint=axis*dp;
+  vec4 grains=textureGrad(minerals,vec3(axis*p,0.),footprint[0],footprint[1]);
+  float pocket=smoothstep(.44,1.,bars.g+.35*(bars.a-.5)+.28*(grains.b-.5));
+  fine=w*(.86-.32*pocket);
+  float settled=1.-exp(-70.*max(0.,cut));
+  float tint=.94+.15*(bars.r-.5)+(.42*(grains.b-.5)+.19*(grains.r-.5))*(1.-.6*settled);
+  vec3 sand=vec3(.236,.183,.126)*tint;
+  return mix(gravel,sand,fine);
+}
+
 vec3 sediment(vec2 p,mat2 dp,bool lighting,out vec2 slope){
   return dayLinear(groundScan(p,dp,lighting,true,slope));
 }

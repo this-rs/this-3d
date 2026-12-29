@@ -589,3 +589,34 @@ test('the approach bookmark does not replace the walking view of the forest edge
   equal(sceneStart('#lisiere').progress,1);
   equal(sceneStart('#approche-lisiere').progress,.705);
 });
+
+test('shore GPU run follows the interactive gait through entry and inspects a real support',async()=>{
+  const {gpuTour,tourRoute}=await import('../examples/descent/gpu-tour.js');
+  const {stepSite,stepTour}=await import('../examples/descent/step-tour.js');
+  const route=tourRoute('#mesure-rive');
+  deepEqual([route.duration,route.day,route.hour,route.epoch],[6,80,12,0]);
+  const frames=[],steps=[];
+  const view={
+    tracks:{},walkHeight:(x,z)=>.39*(44.7+z),
+    waiting:()=>false,draw(p,look){equal(p,1);frames.push(look);},
+    simulate(p){
+      if(p.z< -46.6)view.tracks.last={saturated:true,x:.1,z:-46.8};
+      steps.push(p.elapsed);
+      return {};
+    },
+  };
+  const measure=gpuTour(view,route);
+  equal(measure(0),0);
+  equal(measure(.8),0);
+  ok(frames.at(-1).pace>4.4);
+  equal(measure(route.duration),1);
+  equal(steps.length,361);
+  const end=frames.at(-1);
+  ok(end.thirdPerson&&end.footContact&&end.z< -48.4);
+  ok(Math.abs(end.groundCamera.x-.37)<1e-8&&end.groundCamera.elevation<0);
+  equal(stepSite('#course-eau'),'course-eau');
+  const slow=stepTour(view,stepSite('#marche-eau'));
+  const {look}=slow(.8);
+  ok(look.z>frames[1].z+2&&look.pace<1.8);
+  throws(()=>slow(.2),RangeError);
+});

@@ -22,7 +22,7 @@ export function normalLoad(sole,standingFeet=0){
 // Emit a pressure sample per heel, full sole and push-off, rather than a
 // new print per frame. force is peak normal load in N; impulse is N·s.
 // The world-space sole axis is (sin(yaw),cos(yaw)); +1 is the right foot.
-export function createFootLoads({groundAt,onLoad,onHold,refresh,mass=73}){
+export function createFootLoads({groundAt,surfaceAt,onLoad,onHold,refresh,mass=73}){
   if(!(mass>0&&Number.isFinite(mass)))throw new RangeError('Invalid walker mass');
   const feet=[{},{}];
   let step=0,last,lastX,lastZ,changed=false;
@@ -101,6 +101,9 @@ export function createFootLoads({groundAt,onLoad,onHold,refresh,mass=73}){
         const yaw=Math.atan2(ball.x-heel.x,ball.z-heel.z);
         load.x=sole.printX??ball.x-.113*Math.sin(yaw);
         load.z=sole.printZ??ball.z-.113*Math.cos(yaw);
+        // Sample at the bearing point and at peak pressure. By the time
+        // this phase is flushed the wave may already have receded.
+        if(surfaceAt)load.waterLevel=surfaceAt(load.x,load.z);
         load.yaw=yaw;
         load.slope=sole.slope;
         load.bank=sole.bank;

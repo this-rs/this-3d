@@ -550,10 +550,29 @@ vec3 inlet(vec2 p,vec3 ray,vec4 sheet,float weight,vec3 shoreColour,out vec4 ban
     vec2 hit=p+offset*depth;
     vec3 bed=vec3(.073,.108,.107);
     if(depth<12.){
-      vec2 bars=sedimentBars(hit,dp,field).ba-.5;
+      // Follow the refracted ray into the hollow before evaluating
+      // sediment, shadows and caustics. The shore sheet already measures
+      // its depth from displaced ground.
+      float cut=printDepth(hit);
+      if(abs(cut)>.0001){
+        depth=max(0.,depth+cut*(1.-weight));
+        hit=p+offset*depth;
+        cut=printDepth(hit);
+      }
+      vec4 depositBed=sedimentBars(hit,dp,field);
+      vec2 bars=depositBed.ba-.5;
       vec2 unusedSlope;
       vec3 gravel=sediment(hit,dp*(1.+.52*broken),false,unusedSlope);
-      float seams=1.+.45*bars.x+.34*bars.y;
+      float fine;
+      gravel=bedSediment(hit,dp,depositBed,gravel,depth,cut,fine);
+      float seams=1.+(.45*bars.x+.34*bars.y)*(1.-fine);
+      if(abs(cut)>.0001){
+        vec3 face=vec3(0.,1.,0.);
+        float transmission=bedImprint(hit,cut,face);
+        vec3 light=-refract(-sun,vec3(0.,1.,0.),1./1.333);
+        float diffuse=max(.0,dot(face,light))/max(.6,light.y);
+        gravel*=transmission*mix(1.,diffuse,.72*smoothstep(.0,.18,sun.y));
+      }
       bed=mix((.013+gravel)*vec3(.61,.72,.74)*seams,bed,smoothstep(3.,12.,depth));
     }
     // Two optical paths. Attenuate the incoming solar beam independently

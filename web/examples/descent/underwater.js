@@ -1,3 +1,4 @@
+import {printGLSL,farPrintGLSL} from './tracks.js';
 import {lakeSurface,wakeIntersection,windOptics} from './wake-surface.js';
 import {bodyShadow} from './body-shadow.js';
 import {daylightGLSL} from '../../src/daylight.js';
@@ -55,9 +56,16 @@ vec3 pathLight(vec3 light,vec3 ray,float distanceToHit){
 }
 `;
 
-export const lakeFloorFragment=water+/* glsl */`
-varying vec3 site,vSlope;
+export const lakeFloorFragment=water+printGLSL+farPrintGLSL+/* glsl */`
+centroid varying vec3 site,vSlope;
+uniform vec3 treadChart;
 void main(){
+  #ifndef TREAD
+    // Also works in the submerged mirror and split targets without
+    // stencil. The undeformed rings must not fill a depression.
+    vec2 gap=abs(site.xz-treadChart.xy);
+    if(max(gap.x,gap.y)<treadChart.z)discard;
+  #endif
   if(site.y>.5)discard;
   vec3 ray=site-cameraPosition;
   float dist=length(ray);
@@ -70,11 +78,15 @@ void main(){
   vec4 bed=sedimentBars(p,dp,field);
   vec2 bend=p+.21*(bed.ba-.5),detail;
   vec3 gravel=sediment(p,dp,true,detail);
+  float cut=printDepth(p),fine;
+  gravel=bedSediment(p,dp,bed,gravel,depth,cut,fine);
   vec4 silt=grainSample(mat2(.26,.17,-.31,.45)*bend);
   float settling=smoothstep(.24,.81,bed.r+.48*(silt.r-.5))*smoothstep(.72,.99,n.y);
-  n=normalize(n+vec3(detail.x,0.,detail.y)*(.86-.54*settling));
-  vec3 albedo=mix(gravel,vec3(.135,.108,.086)*(.68+.7*silt.g),.63*settling);
-  albedo=(.036+albedo)*vec3(1.34,1.03,.82)*(.63+.68*bed.g+.31*(silt.b-.5));
+  n=normalize(n+vec3(detail.x,0.,detail.y)*(.86-.54*settling)*(1.-.84*fine));
+  vec3 albedo=mix(gravel,vec3(.135,.108,.086)*(.68+.7*silt.g),.63*settling*(1.-fine));
+  albedo=(.036+albedo)*mix(vec3(1.34,1.03,.82),vec3(.98,1.,1.02),fine)
+      *mix(.63+.68*bed.g+.31*(silt.b-.5),1.,fine);
+  albedo*=bedImprint(p,cut,n);
   vec3 l=sunlight();
   vec3 transmission=exp(-extinction*depth/max(.35,l.y));
   vec3 beam=dayBeam*transmission*focusedSun(site)*max(.08,dot(n,l));

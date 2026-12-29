@@ -4,6 +4,9 @@
 const soils={
   snow:[2400,37000,.089],
   sand:[7600,68000,.037],
+  // Loose submerged sand yields early. Limited drainage under a short
+  // pulse restricts the available collapse, even under a heavy load.
+  saturatedSand:[3600,52000,.026],
   loam:[15800,104000,.014],
   grass:[18100,126000,.008],
   rock:[3e6,9e6,0],

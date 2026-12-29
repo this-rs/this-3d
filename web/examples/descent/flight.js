@@ -132,6 +132,7 @@ function terrain(scene,uniforms,camera,data,tread,stencil,tiles) {
   const reflectedRidge=surface({MIRROR:1,RIDGE:1});
   const reflectedFoot=surface({MIRROR:1,FOOT:1});
   const lakeFloor=new THREE.ShaderMaterial({uniforms,vertexShader:groundVertex,fragmentShader:lakeFloorFragment});
+  const submergedTread=new THREE.ShaderMaterial({uniforms,vertexShader:groundVertex,fragmentShader:lakeFloorFragment,defines:{TREAD:1}});
   const passes=[[direct,foot,ridge,lake],[reflected,reflectedFoot,reflectedRidge],[lakeFloor]];
   function patch(indices) {
     const g=new THREE.BufferGeometry();
@@ -295,7 +296,7 @@ function terrain(scene,uniforms,camera,data,tread,stencil,tiles) {
     },
     globe,regional,direct,approach,openLake,foot,ridge,walker,littoral,lake,
     reflection:[reflected,reflectedFoot,reflectedRidge],
-    walkingMaterial,overlays,mask,resolve,windResolve,waterResolve,
+    walkingMaterial,overlays,mask,resolve,windResolve,waterResolve,lakeFloor,submergedTread,
     // The lake is evaluated on the *submerged mesh*. A visible dry block
     // cannot sample the reflection, even with the maximum shoreline filter.
     seesWater({level}) {
@@ -319,10 +320,10 @@ function terrain(scene,uniforms,camera,data,tread,stencil,tiles) {
       const core=cores[level];
       // A high plateau can enter the cloud volume even at walking height.
       const specialise=!uniforms.projectedClouds.value;
-      ground.visible=!mirror&&!under&&uniforms.treadChart.value.z>0;
+      ground.visible=!mirror&&uniforms.treadChart.value.z>0;
       if(ground.visible){
         tread.select(cull?frustum:null);
-        ground.material=walkingMaterial(contact);
+        ground.material=under?submergedTread:walkingMaterial(contact);
       }
       // When looking straight down the lake covers large triangles.
       // Trace them directly instead of doing an extra full-screen pass.
@@ -398,6 +399,7 @@ function terrain(scene,uniforms,camera,data,tread,stencil,tiles) {
       ridge.dispose();
       lake.dispose();
       lakeFloor.dispose();
+      submergedTread.dispose();
       direct.dispose();
       globe.dispose();
       regional.dispose();
@@ -562,7 +564,10 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   const grove=createGrove(rootHeight,sun,seconds,{image:forest.shadow.image,roots:forest.roots},
     scans,seed,tread.height,origin,prepared?.grove,library,forest.shoots,{...sunMap.uniforms,forestMap:{value:forest.shadow}});
   const {pebbles,trampling}=grove;
+  const surfaceSample=(x,z)=>shore.sample(x,z)??lake.sample(x,z);
+  const surfaceAt=(x,z)=>surfaceSample(x,z).wave;
   const footLoads=footResponse({tracks,pebbles,trampling,groundAt,contact:tread.contact,walkId,
+    surfaceAt,onDeform:(x,z)=>shore.refreshBed(x,z),
     mass:shared.walkerMass,deck:district?.deck,rest:trackSet.rest??=new Map()});
   forest.attachGrove(grove.stand);
   await yieldFrame();
@@ -590,8 +595,8 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   forest.aerial=undefined; // The array texture now owns the restoration copy.
   trail.dispose();
   const onAir=(x,z,area,vx,vz,radius)=>froth.emit(x,z,area,vx,vz,radius);
-  const splash=createSplash({sun,surfaceAt:(x,z)=>lake.height(x,z),groundAt,
-    onLand:(x,z,t,strength)=>wake.impact(x,z,t,strength),onAir});
+  const splash=createSplash({sun,surfaceAt,groundAt,surfaceSample,
+    onLand:(x,z,t,strength,impulse)=>wake.impact(x,z,t,strength,impulse),onAir});
   const wakeSize=128,wakeSpan=9;
   // Current, limb contacts and falling water share a single sampler
   // and a fixed world grid, with 9 m, 3 m and 1.5 m spans respectively.
@@ -753,6 +758,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   }
   for(const [key,label] of Object.entries({globe:'globe',regional:'altitude',direct:'relief',
     approach:'approche',openLake:'lac',foot:'sol',ridge:'crêtes',walker:'marche',
+    lakeFloor:'lit du lac',submergedTread:'appuis immergés',
     littoral:'rive active',lake:'lac actif',mask:'masque',windResolve:'reflets',waterResolve:'reflets actifs'}))
     observe(planet[key],label);
   planet.reflection.forEach((m,i)=>observe(m,['rive','sol','crêtes'][i]));
@@ -765,7 +771,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
       textures:renderer.info.memory.textures,geometries:renderer.info.memory.geometries};
   }
   const invalidate=()=>{reflectionPose=visiblePose=undefined;};
-  const runoff=createRunoff({groundAt,surfaceAt:lake.height,sampleAt:lake.sample,onImpact:wake.impact});
+  const runoff=createRunoff({groundAt,surfaceAt,sampleAt:surfaceSample,onImpact:wake.impact});
   scene.add(runoff.mesh);
   observe(avatar.mesh.material,'personnage');
   for(const item of forest.mesh.children)roles.set(item.material,'forêt distante');
@@ -950,7 +956,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     const initial=trace.progress===undefined?spawn:{x:uniforms.actor.value.x,z:uniforms.actor.value.y};
     const floor=groundAt(initial.x,initial.z);
     const hasTread=tread.nearShore(initial.x,initial.z,floor);
-    let preparedWater=false,preparedActor=false;
+    let preparedWater=false,preparedActor=false,preparedBed=false;
     function prepareWater(deadline){
       if(preparedWater)return;
       preparedWater=true;
@@ -990,6 +996,12 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
         before=7;
         shader('personnage',avatar.mesh);
         shader('personnage réfléchi',avatar.mesh,null,mirror);
+      }
+      if(!preparedBed&&look?.groundCamera&&clearance<=contactHeight&&groundAt(look.x,look.z)<1.55){
+        preparedBed=true;
+        before=7;
+        shader('lit du lac',null,planet.lakeFloor);
+        shader('appuis immergés',null,planet.submergedTread);
       }
       if(!preparedWater&&look&&clearance<=contactHeight){
         const height=groundAt(look.x??initial.x,look.z??initial.z);
@@ -1200,7 +1212,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
       // and animation continue to follow the same live walking solver.
       camera.position.x=groundCamera.x;
       camera.position.z=groundCamera.z;
-      y=groundAt(groundCamera.x,groundCamera.z)+.22;
+      y=groundCamera.elevation??groundAt(groundCamera.x,groundCamera.z)+.22;
       tilt=pose.pitch+groundCamera.pitch;
       yaw=groundCamera.yaw;
       avatar.mesh.visible=thirdPerson;
@@ -1271,7 +1283,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     trace.height=result.clearance;
     if(trace.firstDraw)preparation.firstDraw();
     return {...result,storm,under,eyeY:y,split,snowy,hailSample,receiver:surfaceState,rain:fall?.rain??0,snow:fall?.snow??0,hail:fall?.hail??0,fall,cover:tracks.cover,compactedCells:tracks.compactedCells,foot:tracks.last,footprints:tracks.count,hydro:state.hydro,emerge:state.emerge,
-      swash,drag:state.drag,draining:runoff.active||(!wet&&!swash&&wake.active)||avatar.acting||avatar.settling||!!hiker?.body.active,growing:forest.timber.growing,
+      swash,drag:state.drag,draining:runoff.active||spray||(!wet&&!swash&&wake.active)||avatar.acting||avatar.settling||!!hiker?.body.active,growing:forest.timber.growing,
       triangles:renderer.info.render.triangles,calls:renderer.info.render.calls};
 
     function orientEye(mirror){
@@ -1485,7 +1497,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
 
   // Allocate diagnostic data only on explicit request by the capture tool.
   function inspectWater(){
-    return {cx:wake.centerX,cz:wake.centerZ,size:wakeSize,span:wakeSpan,
+    return {spray:{...splash.stats},shore:shore.sample,cx:wake.centerX,cz:wake.centerZ,size:wakeSize,span:wakeSpan,
       heights:wake.snapshot(),ripples:rippleData.slice(),drops:dropData.slice(),sample:wake.sample,level:lake.height,points:avatar.points.map(p=>({...p})),
       // Render a frozen reference with only the short-wave atlas masked.
       // Keep all physical fields, the pose, the coarse wake and spray.
@@ -1614,7 +1626,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   // Feet follow compression. The walker tests the underlying grade
   // so an 8 cm heel hollow is never mistaken for a cliff.
   const stopCuts=primeStand(origin,prepared,shared.trees,forest.primeCuts);
-  return {canvas,context,gpuState,waiting,draw,saveGround,simulate,resize,groundAt,walkHeight,basin:flow.basin,tracks,pebbles,trampling,inspectWater,obstacles,contact,pick,origin,solar:solar.slice(),camera,hdr,travel,spawn,dispose(){
+  return {canvas,context,gpuState,waiting,draw,saveGround,simulate,get spray(){return splash.stats;},resize,groundAt,walkHeight,basin:flow.basin,tracks,pebbles,trampling,inspectWater,obstacles,contact,pick,origin,solar:solar.slice(),camera,hdr,travel,spawn,dispose(){
     if(disposed)return;
     disposed=true;
     stopCuts?.();

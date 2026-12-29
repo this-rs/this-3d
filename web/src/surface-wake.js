@@ -179,7 +179,11 @@ export function createSurfaceWake({size=128,span=12,onImpact=null,onAir=null,gro
     active=true;
   }
 
-  function project(sources,wet) {
+  // Keep the station indices stable across a runup boundary. Cells
+  // handled by the finer solver must not displace a second lake column
+  // or receive a second pressure load for the same limb.
+  const inFilm=[];
+  function project(sources,wet,contactSurface) {
     let n=(sources?.length??0)*5;
     if(current&&sources)for(const source of sources)if(source.offsetX!==undefined)n+=5;
     const init=columns.length!==n;
@@ -202,7 +206,8 @@ export function createSurfaceWake({size=128,span=12,onImpact=null,onAir=null,gro
       // A section under the surface can move water around itself.
       // Only a fraction of that translation couples to free waves.
       const share=current?Math.exp(-depth/Math.max(radius,.5*dx)):1;
-      const amount=wet?volume*(1-d*d*(3-2*d)):0;
+      inFilm[i]=wet&&contactSurface?.(x,z)?.waterDepth!==undefined;
+      const amount=wet&&!inFilm[i]?volume*(1-d*d*(3-2*d)):0;
       // Keep both nodes, even on a dry limb. This gives each swept
       // path a persistent predecessor as the hand or foot rotates.
       const nodes=split?2:1;
@@ -414,7 +419,9 @@ export function createSurfaceWake({size=128,span=12,onImpact=null,onAir=null,gro
   // a crest ahead of the actual limb and a trough on its trailing side.
   // No air is entrained here: only swept contacts can generate spray.
   function pressureAt(sources){
-    for(const {x,z,fx=0,fy=0,fz=0,depth,radius,offsetX,offsetZ,extent=0} of sources){
+    for(let i=0;i<sources.length;i++){
+      if(inFilm[i])continue;
+      const {x,z,fx=0,fy=0,fz=0,depth,radius,offsetX,offsetZ,extent=0}=sources[i];
       const horizontal=Math.hypot(fx,fz);
       if(horizontal+Math.abs(fy)<.01||depth>1.6)continue;
       const split=current&&offsetX!==undefined;
@@ -492,6 +499,33 @@ export function createSurfaceWake({size=128,span=12,onImpact=null,onAir=null,gro
     active=forcing=true;
   }
 
+  // The runup chart owns the film, including cells above lake datum.
+  // Elsewhere use the column at the limb, never the walker's centre.
+  function columnAt(x,z,water,depth){
+    if(water.waterDepth!==undefined)return water.waterDepth;
+    if(!groundAt)return depth;
+    if(onLand(x,z))return 0;
+    const k=Math.floor(x/dx-cx+size*.5)+size*Math.floor(z/dx-cz+size*.5);
+    return current.depth[k]+water.wave;
+  }
+
+  // Water intercepted this tick (m³), not a new volume source for the
+  // solver. A withdrawal carries only a thin fraction of the wet cap.
+  // Express the energy budget in the water frame, before breakup losses.
+  function spray(x,z,t,strength,vx,vz,member,normal,water,radius,volume,dy=0){
+    if(!onImpact||!(volume>0))return;
+    const {wave,currentX=0,currentZ=0,vertical=0}=water;
+    const energy=500*volume*(vx*vx+vz*vz+dy*dy);
+    onImpact(x,z,t,strength,vx,vz,member,normal,
+      {wave,currentX,currentZ,vertical,radius,volume,energy,dt});
+  }
+
+  // The toe landmark sits 71 mm above the sole in the bind pose.
+  // Its buoyancy station is narrower and farther up the shin.
+  function contactRadius(i){
+    return i<2?.044:i<4?.071:i<11?.052:.077;
+  }
+
   // Intersect swept hands and feet with the disturbed surface. Separate
   // entry pressure, lift on exit, and a weak tangential disturbance while
   // the extremity is skimming the film. No surface spray from a deep kick.
@@ -511,7 +545,8 @@ export function createSurfaceWake({size=128,span=12,onImpact=null,onAir=null,gro
     // can miss the film. Intersect the link with the local water plane.
     // Its motion produces a bow and a trailing trough even during a
     // perfectly horizontal stride.
-    if(attached===14&&points.length>=14)for(const [a,b,r] of links){
+    if(attached===14&&points.length>=14)for(let link=0;link<links.length;link++){
+      const [a,b,r]=links[link];
       const u=3*a,v=3*b,p=points[a],q=points[b];
       const ax=previous[u]+t*(p.x-previous[u]),az=previous[u+2]+t*(p.z-previous[u+2]);
       const bx=previous[v]+t*(q.x-previous[v]),bz=previous[v+2]+t*(q.z-previous[v+2]);
@@ -520,8 +555,8 @@ export function createSurfaceWake({size=128,span=12,onImpact=null,onAir=null,gro
       if(ay*by>=0)continue;
       const f=ay/(ay-by);
       const px=ax+(bx-ax)*f,pz=az+(bz-az)*f;
-      if(onLand(px,pz))continue;
-      const water=surface(px,pz);
+      const water=surface(px,pz),column=columnAt(px,pz,water,depth);
+      if(!(column>0))continue;
       // Cross-flow on a limb is much stronger than axial skin drag.
       // Resolve the relative velocity before projecting into the chart:
       // lowering a slanted shin also pushes water sideways.
@@ -538,13 +573,27 @@ export function createSurfaceWake({size=128,span=12,onImpact=null,onAir=null,gro
       const immersed=Math.sqrt(length2)*(ay<0?f:1-f);
       const area=-Math.expm1(-immersed/(2*r));
       const edge=Math.min(1,Math.min(f,1-f)*6);
-      const contact=wet*area*edge*edge*(3-2*edge);
+      const fill=Math.min(1,column/(2*r));
+      const contact=fill*area*edge*edge*(3-2*edge);
       // Spill progressively into the sheet. A hard speed cutoff made
       // every fast step emit the same pressure and identical spray.
       const pressure=contact*speed2/Math.sqrt(1+(speed2/5.76)**2);
       const bow=impactShare*pressure*(1+1.35/(1+(speed2/1.6)**2));
       const offset=r/Math.sqrt(speed2),ox=offset*vx,oz=offset*vz;
       const width=r+.19+.048*area+.02*pressure/(2+pressure);
+      // A piercing shaft ejects a lateral sheet. Its section is the
+      // wetted diameter times the active height, tapered at both joints.
+      // Assign distinct tracks even to the two thighs sharing a pelvis.
+      if(pressure>.94*fill){
+        // The shaft stops where the two joint caps begin. Retain the
+        // projected cross-section outside those caps for shallow angles.
+        const length=Math.sqrt(length2);
+        const clear=Math.min(length*f-contactRadius(a),length*(1-f)-contactRadius(b));
+        const section=4*r*r*contact*Math.max(0,Math.min(1,clear/r));
+        spray(px+ox,pz+oz,elapsed,.79*Math.tanh(.27*pressure),vx,vz,14+link,0,
+          water,r,section*Math.sqrt(speed2)*dt);
+      }
+      if(water.waterDepth!==undefined)continue;
       press(px+ox,pz+oz,width,bow*3.6,current?0:pressure*1.05);
       press(px-ox,pz-oz,width+.04,-bow*2.1,current?0:pressure*1.3);
       if(current&&pressure>.85){
@@ -563,20 +612,26 @@ export function createSurfaceWake({size=128,span=12,onImpact=null,onAir=null,gro
         ripples.load(px+ox-cx*dx,pz+oz-cz*dx,vx,vz,width,-.087*pressure);
         ripples.load(px-ox-cx*dx,pz-oz-cz*dx,vx,vz,width,.12*pressure);
       }
-      if(pressure>.94)onImpact?.(px+ox,pz+oz,elapsed,.79*Math.tanh(.27*pressure),vx,vz,14+a,uy);
     }
     for(let i=0;i<Math.min(attached,points.length);i++) {
-      const k=3*i,p=points[i],vx=(p.x-previous[k])/duration;
-      const dy=(p.y-previous[k+1])/duration,vz=(p.z-previous[k+2])/duration;
-      const px=previous[k]+vx*t*duration,py=previous[k+1]+dy*t*duration,pz=previous[k+2]+vz*t*duration;
-      if(Math.abs(py)>.55||onLand(px,pz))continue;
-      const {wave,slopeX,slopeZ,vertical=0}=surface(px,pz);
-      const normal=Math.max(-4,Math.min(4,dy-slopeX*vx-slopeZ*vz-(current?vertical:0)));
+      const k=3*i,p=points[i],ux=(p.x-previous[k])/duration;
+      const uy=(p.y-previous[k+1])/duration,uz=(p.z-previous[k+2])/duration;
+      const px=previous[k]+ux*t*duration,py=previous[k+1]+uy*t*duration,pz=previous[k+2]+uz*t*duration;
+      if(Math.abs(py)>.55)continue;
+      const water=surface(px,pz),column=columnAt(px,pz,water,depth);
+      if(!(column>0))continue;
+      const {wave,slopeX=0,slopeZ=0,vertical=0,currentX=0,currentZ=0}=water;
+      const vx=ux-currentX,vz=uz-currentZ,dy=uy-vertical;
+      const rate=dy-slopeX*vx-slopeZ*vz;
+      const crossing=rate/Math.hypot(1,slopeX,slopeZ);
+      const normal=Math.max(-4,Math.min(4,crossing));
       const trunk=i===7||i===8;
+      const radius=contactRadius(i);
+      const wet=Math.min(1,column/(2*radius));
       const reach=(i<2?.11:i<4?.14:trunk?.18:.088)+.5*dt*Math.abs(normal);
       const q=(py-wave)/reach;
-      if(Math.abs(q)>=1)continue;
-      const overlap=wet*(1-q*q)**2,slide=Math.min(3,Math.hypot(vx,vz));
+      const speed=Math.hypot(vx,vz),slide=Math.min(3,speed);
+      const overlap=wet*Math.max(0,1-q*q)**2;
       // A plunging surface traps air. An emerging limb mostly sheds
       // water. Weight around actual immersion, excluding slow bobbing.
       const cut=Math.max(0,1-2.25*(q+.16)**2);
@@ -586,6 +641,37 @@ export function createSurfaceWake({size=128,span=12,onImpact=null,onAir=null,gro
       const n=i<2?Math.hypot(p.nx,p.ny,p.nz):0;
       const incidence=n>1e-6&&Number.isFinite(n)
         ?.38+.7*Math.abs(vx*p.nx+dy*p.ny+vz*p.nz)/(n*Math.max(.01,Math.hypot(vx,dy,vz))):1;
+      if(i<4||i===5||i===6||(i>=9&&i<=12)){
+        // Integrate the cap from start to finish, including fast entries
+        // whose final position has already passed through the interface.
+        // Use the hand and boot volumes of the articulated load model.
+        const gap=py-wave,prior=gap-dt*rate;
+        const change=Math.abs(immersed(gap/radius)-immersed(prior/radius));
+        const cap=i<2?.00060:i<4?.00190:4*Math.PI*radius**3/3;
+        // The spherical cap derivative gives the mean section over the
+        // tick. This includes the part that lies between two dry samples.
+        const travel=Math.abs(gap-prior);
+        const chord=travel>1e-8?4*radius*change/(3*travel):Math.max(0,1-(gap/radius)**2);
+        // Combine projected sections in quadrature. A diagonal sweep
+        // cannot intercept the same parcel twice along two axes.
+        // Cap the swept water by what is present beneath the section.
+        // Multiplying by the depth again would count a shallow entry
+        // twice when only the tip has touched the film.
+        const area=i<2?.014:i<4?.019:Math.PI*radius*radius;
+        const plungeVolume=Math.min(cap*change,area*column);
+        const skimVolume=2*radius*Math.min(radius*chord,column)*speed*dt;
+        const swept=Math.hypot(plungeVolume,skimVolume);
+        const volume=incidence*swept*(crossing>0?1-.76*crossing/Math.hypot(speed,crossing):1);
+        const strength=incidence*chord*(.52*Math.abs(normal)+.13*slide);
+        if(Math.hypot(speed,crossing)>.38&&volume>0){
+          const back=rate?Math.max(0,Math.min(dt,gap/rate)):dt*.5;
+          spray(px-back*ux,pz-back*uz,elapsed,wet*strength,vx,vz,i,crossing,water,radius,volume,dy);
+        }
+      }
+      // The shore chart already excludes the moving body from its
+      // column and returns the resulting flux to the lake.
+      // Ignore residual velocities below 1 cm/s once the wave settles.
+      if(water.waterDepth!==undefined||!overlap||Math.abs(normal)+slide<.01)continue;
       if(ripples&&!trunk&&i!==4&&overlap>.001){
         // Dynamic pressure divided by density. The projected blade
         // area controls entry loading. A withdrawing limb lifts water
@@ -629,7 +715,6 @@ export function createSurfaceWake({size=128,span=12,onImpact=null,onAir=null,gro
         press(px+vx*scale,pz+vz*scale,width,push,0);
         press(px-vx*scale,pz-vz*scale,width,-push,0);
       }
-      if(strength>.11)onImpact?.(px,pz,elapsed,strength,vx,vz,i,normal);
     }
   }
 
@@ -751,11 +836,11 @@ export function createSurfaceWake({size=128,span=12,onImpact=null,onAir=null,gro
   }
 
   function update({x,z,yaw=0,elapsed,distance=0,speed=0,swim=0,depth=0,
-    contacts,reactions,surface=sample,submersion=0,velocity:vertical=0}) {
+    contacts,reactions,surface=sample,contactSurface,submersion=0,velocity:vertical=0}) {
     const duration=elapsed-time,tx=x-lastX,tz=z-lastZ;
     forcing=false;
     if(duration<0||duration>2||tx*tx+tz*tz>=span*span*.25)reset();
-    project(reactions,depth>.02);
+    project(reactions,depth>.02,contactSurface);
     // Accumulate the gait on dry ground too, so the first wet step lands
     // under the right foot even after changing speed on the shore.
     const run=Math.min(1,Math.max(0,(speed-1.8)/2.6)),stride=1.47+1.41*run*run*(3-2*run);
@@ -764,15 +849,20 @@ export function createSurfaceWake({size=128,span=12,onImpact=null,onAir=null,gro
       // Interpolate the pose at the fixed ticks, including across yaw wrap.
       const turn=Math.atan2(Math.sin(yaw-lastYaw),Math.cos(yaw-lastYaw));
       const steps=Math.floor((carry+duration)*hz+1e-8);
-      for(let n=1;n<=steps&&(active||depth>.02||lastDepth>.02);n++) {
+      // A leading boot can already be in the water while the pelvis is
+      // still over dry ground. Avoid sampling the chart up on the trail.
+      const probe=(groundAt||contactSurface)&&attached&&contacts?.some((p,i)=>
+        i<attached&&Math.min(p.y,previous[3*i+1])<.55);
+      const contact=contactSurface?(x,z)=>contactSurface(x,z)??surface(x,z):surface;
+      for(let n=1;n<=steps&&(active||probe||depth>.02||lastDepth>.02);n++) {
         const offset=n*dt-carry,t=Math.min(1,offset/duration);
         const px=lastX+tx*t,pz=lastZ+tz*t,water=lastDepth+(depth-lastDepth)*t;
-        follow(px,pz,water>.02);
-        if(water>.02) {
-          if(reactions)pressureAt(reactions);
+        follow(px,pz,probe||water>.02);
+        if(probe||water>.02) {
+          if(water>.02&&depth>.02&&reactions)pressureAt(reactions);
           if(contacts&&attached)contactsAt(contacts,t,duration,px,pz,lastYaw+turn*t,
             lastSwim+(swim-lastSwim)*t,prevSub+(submersion-prevSub)*t,
-            prevVertical+(vertical-prevVertical)*t,time+offset,lastSpeed+(speed-lastSpeed)*t,water,reactions,surface);
+            prevVertical+(vertical-prevVertical)*t,time+offset,lastSpeed+(speed-lastSpeed)*t,water,reactions,contact);
           else if(!contacts&&!reactions)disturb(px,pz,lastYaw+turn*t,time+offset,lastDistance+(distance-lastDistance)*t,
             lastSpeed+(speed-lastSpeed)*t,lastSwim+(swim-lastSwim)*t,water,gait+travel*t/stride,stride);
         }

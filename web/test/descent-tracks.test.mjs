@@ -91,8 +91,9 @@ test('soil compaction follows pressure and saturates at a material limit',()=>{
     if(limit)ok(sinkage(soil,700,.01)>depth&&depth>0);
     else equal(depth,0);
   }
-  for(const [height,material] of [[-1,'rock'],[.24,'sand'],[4,'loam'],[710,'rock'],[1100,'snow']])
+  for(const [height,material] of [[-1,'sand'],[.24,'sand'],[4,'loam'],[710,'rock'],[1100,'snow']])
     equal(substrate(origin,()=>height,0,0),material);
+  equal(substrate(origin,x=>-1+1.3*x,0,0),'rock');
   equal(substrate(origin,x=>1100+1.3*x,0,0),'rock');
   equal(substrate(worldFrame(65,44),()=>4,0,0),'snow');
 });

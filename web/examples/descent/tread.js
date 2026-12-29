@@ -176,7 +176,9 @@ export function createTread(rootHeight,seed=0,{origin,terrainNormals=!!origin}={
   // Keep the receiver until even its outskirts are under water. Cache
   // the test on the same lattice as move(), including during a dive.
   function nearShore(x,z,floor){
-    if(floor>-.7)return true;
+    // Even on a flat submerged shelf a wader can still plant a foot.
+    // Allow for the 1.3 m swim transition and a passing trough.
+    if(floor> -1.65)return true;
     const cx=Math.round(4*x)/4,cz=Math.round(4*z)/4;
     if(cx===shoreX&&cz===shoreZ)return coast;
     shoreX=cx;shoreZ=cz;

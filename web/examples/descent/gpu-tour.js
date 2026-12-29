@@ -2,7 +2,7 @@ import {createCrossing,crossingDuration} from './crossing.js';
 import {createGpuCadence} from './gpu-cadence.js';
 import {horizonEpoch,horizonMotion} from './horizon-motion.js';
 import {rendererInfo} from './render-support.js';
-import {stepTour,stepLens} from './step-tour.js';
+import {stepTour,stepLens,entryTimes} from './step-tour.js';
 import {sceneStart} from './scene-start.js';
 
 const orbitSeconds=5;
@@ -37,6 +37,7 @@ tours.set('#mesure-neige',{scene:'#sol=-49,-20.5',phases:['Neige'],duration:10,h
 tours.set('#mesure-tassement',{scene:'#sol=-49,-20.5',phases:['Grêle sur neige'],duration:10,hour:12.8,epoch:463950,day:355});
 const grounds=['terre','sable','herbe','roche'],passSeconds=3;
 const stepPhases=['Terre','Sable','Herbe','Gravillons'].flatMap(name=>[name+' · zoom',name+' · traces']);
+tours.set('#mesure-rive',{shore:true,detailed:true,phases:['Course et entrée','Fond et appuis'],duration:entryTimes.run,hour:12,epoch:0,day:80});
 tours.set('#mesure-pas',{steps:true,detailed:true,phases:stepPhases,duration:grounds.length*passSeconds,hour:12,epoch:0,day:80});
 tours.set('#mesure-lisiere',{edge:true,detailed:true,phases:['Descente','Remontée'],duration:10,hour:12,epoch:0,day:80});
 export function tourRoute(hash){return tours.get(hash);}
@@ -45,6 +46,15 @@ const number=new Intl.NumberFormat('fr-FR',{maximumFractionDigits:1});
 // One pass through the normal scene with its native buffers and real
 // walker, waves, weather and dive. Only the input and camera are scripted.
 export function gpuTour(view,route=standard){
+  if(route.shore){
+    const advance=stepTour(view,'course-eau');
+    return t=>{
+      const {look}=advance(t);
+      if(view.waiting(1,1,look))return;
+      view.draw(1,{...look,weatherTime:0});
+      return look.groundCamera.elevation<0?1:0;
+    };
+  }
   if(route.steps){
     const fov=view.camera.fov;
     let current,advance;

@@ -7,13 +7,13 @@ import {noise} from './site.js';
 
 function bedAt(origin,groundAt,x,z){
   const h=groundAt(x,z);
-  if(!Number.isFinite(h)||h<=.018)return {material:'rock',grass:0};
+  if(!Number.isFinite(h))return {material:'rock',grass:0};
   const slope=Math.hypot(groundAt(x+.15,z)-groundAt(x-.15,z),
     groundAt(x,z+.15)-groundAt(x,z-.15))/.3;
   const {rock,sand,snow,grass,earth}=groundMix(origin,x,z,h,1/Math.hypot(1,slope));
   const material=snow>.5?'snow':rock>.5||h>650?'rock':
     sand>Math.max(grass,earth)?'sand':grass>earth?'grass':'loam';
-  return {material,grass};
+  return {material,grass,h};
 }
 
 export function substrate(origin,groundAt,x,z){
@@ -104,11 +104,14 @@ function imprint(mark){
         // traps material between roots, so it leaves much less of a rim.
         const push=(sx*u+sz*v)/Math.max(.02,Math.hypot(u,v));
         const grit=(grainBits(i+mark.left,j+mark.top)&255)/255-.5;
-        const displaced=sand?.21:mark.material==='grass'?.055:.15;
+        const displaced=sand?(mark.saturated?.13:.21):mark.material==='grass'?.055:.15;
         lip=displaced*hollow*Math.max(.2,1+.81*push+.42*grit)*
           smooth((edge+.55)/.30)*(1-smooth((edge+.25)/.29));
       }
-      const core=hollow*(cleat?.81:1)*smooth((cut+.07)/.31);
+      // Saturated fines pack into the spaces between the rubber
+      // lugs. These ridges survive at most 5 mm of sole relief.
+      const recess=cleat?(mark.saturated?Math.min(.005,.56*hollow):.19*hollow):0;
+      const core=(hollow-recess)*smooth((cut+.07)/.31);
       const value=Math.round((core-lip)*2000);
       if(value)relief.push(i,j,value);
     }
@@ -178,14 +181,21 @@ function stampFar(data,chart,mark,buried,bins,box){
 // Keep recent sparse rasters hot. Older steps need just eight numbers
 // each, in 12 m tiles, until buried or the site is disposed. A return
 // visits the intersecting tiles only, regardless of the distance walked.
+// Bit 12 keeps the original eight-number rows and their two shear
+// nibbles intact. A return visit never reclassifies a rim from live waves.
+const saturatedBit=1<<12;
 function archive(saved){
   const tiles=new Map(),types=['snow','sand','loam','grass'];
   const tile=x=>Math.floor(x/metres);
   let count=0,expiry=Infinity;
   function append(out,mark){
     const {x,z,yaw,side,wetsuit,material,layers,depth}=mark;
-    const flags=(mark.shear??0)*16+types.indexOf(material)*4+(side<0?2:0)+(wetsuit?1:0);
+    const flags=(mark.saturated?saturatedBit:0)+(mark.shear??0)*16+types.indexOf(material)*4+(side<0?2:0)+(wetsuit?1:0);
     out.push(x,z,yaw,flags,layers,...depth);
+  }
+  function decode(flags){
+    return {side:flags&2?-1:1,wetsuit:flags&1,material:types[(flags>>2)&3],
+      saturated:!!(flags&saturatedBit),shear:(flags>>4)&255};
   }
   function save(mark){
     const {x,z,material,layers,depth}=mark;
@@ -199,9 +209,10 @@ function archive(saved){
   if(Array.isArray(saved)){
     for(let i=0;i+7<saved.length;i+=8){
       const row=saved.slice(i,i+8),[x,z,yaw,flags,layers,...depth]=row;
-      if(!row.every(Number.isFinite)||!Number.isInteger(flags)||flags<0||flags>4095||(flags>=16&&(flags&12)===0)||
+      if(!row.every(Number.isFinite)||!Number.isInteger(flags)||flags<0||flags>=2*saturatedBit||
+         ((flags&saturatedBit)&&(flags&12)!==4)||(flags>=16&&(flags&12)===0)||
          !Number.isSafeInteger(layers)||layers<0||depth.some(d=>d<0||d>.1))continue;
-      save({x,z,yaw,side:flags&2?-1:1,wetsuit:flags&1,material:types[(flags>>2)&3],shear:flags>>4,layers,depth});
+      save({x,z,yaw,...decode(flags),layers,depth});
     }
   }
   function snapshot(active){
@@ -237,7 +248,7 @@ function archive(saved){
         for(let k=0;k<list.length;k+=8){
           const x=list[k],z=list[k+1],flags=list[k+3];
           if(Math.abs(x-chart.x)>r||Math.abs(z-chart.y)>r)continue;
-          draw({x,z,yaw:list[k+2],material:types[(flags>>2)&3],shear:flags>>4,side:flags&2?-1:1,wetsuit:flags&1,
+          draw({x,z,yaw:list[k+2],...decode(flags),
             left:Math.floor(x*scale-.5)-reach,top:Math.floor(z*scale-.5)-reach,
             layers:list[k+4],depth:list.slice(k+5,k+8)});
         }
@@ -299,21 +310,27 @@ export function createTracks(origin,groundAt,options={}){
     const {x,z,step,standing,roll,force}=load;
     let mark=history.get(step);
     if(!mark){
-      const {material:base,grass}=bedAt(origin,groundAt,x,z);
-      const pack=base==='snow'?Infinity:options.snowAt?.(x,z)??0;
+      const {material:base,grass,h}=bedAt(origin,groundAt,x,z);
+      const waterDepth=Number.isFinite(h)?Math.max(0,(load.waterLevel??0)-h):0;
+      const pack=waterDepth>0?0:base==='snow'?Infinity:options.snowAt?.(x,z)??0;
       const material=pack>.006?'snow':base;
       if(material==='rock')return {material,grass:0,depth:0};
       const a=Math.sin(load.yaw),b=Math.cos(load.yaw);
       // Sample before the heel lands. Mid-stance and toe-off must never
       // count as second and third passages over this same depression.
       const prior=material==='snow'?null:[-.10,0,.10].map(d=>depthAt(x+d*a,z+d*b));
-      mark={x,z,pack,prior,grass,shear:prior?soilShear(load):0,side:load.side,yaw:load.yaw,wetsuit:load.wetsuit,material,
+      mark={x,z,pack,prior,grass,waterDepth,saturated:material==='sand'&&waterDepth>0,
+        shear:prior?soilShear(load):0,side:load.side,yaw:load.yaw,wetsuit:load.wetsuit,material,
         left:Math.floor(x*scale-.5)-reach,top:Math.floor(z*scale-.5)-reach,depth:[0,0,0],layers};
     }
     const phase=standing?1:Math.min(2,Math.floor(3*roll));
     const area=contactArea(phase,load.wetsuit,standing&&mark.material!=='snow');
-    const d=Math.min(mark.material==='snow'?.8*mark.pack:Infinity,sinkage(mark.material,force,area,mark.prior?.[phase]));
-    const result={material:mark.material,grass:mark.grass,depth:Math.max(d,mark.depth[phase])};
+    // The leg reaction already excludes displaced water. Hydrostatic
+    // pressure acts on both grains and pores and adds no bearing load.
+    const {saturated,waterDepth}=mark;
+    const soil=saturated?'saturatedSand':mark.material;
+    const d=Math.min(mark.material==='snow'?.8*mark.pack:Infinity,sinkage(soil,force,area,mark.prior?.[phase]));
+    const result={material:mark.material,saturated,waterDepth,grass:mark.grass,depth:Math.max(d,mark.depth[phase])};
     if(d<.00025)return result;
     if(!history.has(step)){
       if(history.size>=capacity){
@@ -327,7 +344,7 @@ export function createTracks(origin,groundAt,options={}){
     }
     if(mark.depth[phase]>=d)return result;
     mark.depth[phase]=d;
-    last={x,z,force,slope:load.slope,bank:load.bank,material:mark.material,side:mark.side,pressure:force/area,depth:d};
+    last={x,z,force,saturated,waterDepth,slope:load.slope,bank:load.bank,material:mark.material,side:mark.side,pressure:force/area,depth:d};
     mark.relief=undefined;
     changed.add(mark);
     return result;
@@ -451,5 +468,19 @@ float printDepth(vec2 p){
     if(blend<1.)return mix(nearby,distant,blend);
   #endif
   return distant;
+}
+
+// Both eyes sample the displaced bed in world coordinates. Preserve
+// the sediment's micro-normal and add the signed relief gradient.
+float bedImprint(vec2 p,float cut,inout vec3 normal){
+  if(abs(cut)<.0001)return 1.;
+  vec2 dx=vec2(12./1024.,0.);
+  vec2 slope=vec2(printDepth(p+dx)-printDepth(p-dx),
+                  printDepth(p+dx.yx)-printDepth(p-dx.yx))/(2.*dx.x);
+  normal=normalize(normal+vec3(slope.x,0.,slope.y)*normal.y);
+  // A compacted hollow retains fewer bright loose grains and admits
+  // less skylight along its walls. Leave the raised rim illuminated.
+  float packing=1.-exp(-88.*max(0.,cut));
+  return (1.-.62*packing)*(1.-.24*packing*min(1.,length(slope)));
 }
 `;

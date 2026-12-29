@@ -46,7 +46,11 @@ export function createSwimmerLoads({density=1000,gravity=9.81}={}) {
       prior[k]=px;prior[k+1]=py;prior[k+2]=pz;
       // Submerged spherical cap fraction. A finite radius avoids impulses
       // when a moving limb crosses the surface between consecutive ticks.
-      const f=clamp(.5+.5*(water.wave-py)/r,0,1),wet=f*f*(3-2*f);
+      const f=clamp(.5+.5*(water.wave-py)/r,0,1);
+      // A film thinner than a limb displaces a spherical band, not
+      // the entire submerged cap (which also includes solid sand).
+      const base=water.waterDepth===undefined?0:clamp(.5+.5*(water.wave-py-water.waterDepth)/r,0,1);
+      const wet=f*f*(3-2*f)-base*base*(3-2*base);
       const source=reactions[i];
       source.fx=source.fy=source.fz=0;
       source.x=px;source.z=pz;source.radius=r;
