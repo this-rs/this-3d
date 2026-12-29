@@ -177,9 +177,7 @@ mod tests {
         );
         let mut bad = actual.clone();
         let uv = bad.faces[0].uv.as_mut().unwrap();
-        for v in uv {
-            *v = [0., 0.];
-        }
+        uv.fill([0., 0.]);
         assert!(
             admit_metric_mesh(
                 &bad,
