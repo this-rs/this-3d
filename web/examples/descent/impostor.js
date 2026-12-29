@@ -28,7 +28,7 @@ const project=/* glsl */`
     phase=floor(16.*fract(rank*233.));
     vec3 at=(position-vec3(.5,box.z,.5))*box.x+local.xyz*1.5;
     float run=(leaf.y*65280.+leaf.w*255.)/65535.;
-    look=vec4(leaf.x,kind<.5?run:run*40./2.6,kind,at.y/box.y);
+    look=vec4(kind<.5?leaf.x:(leaf.x*65280.+leaf.z*255.)/65535.,kind<.5?run:run*40.,kind,at.y/box.y);
     skin=normalize(local.xyz+1e-5);
     ray=at;
     sides=beam;above=vec3(glow.xy,glow.z);
@@ -40,7 +40,7 @@ const project=/* glsl */`
 const measure=/* glsl */`
   varying float phase;
   uniform highp sampler2DArray foliar;
-  uniform sampler2D bark;
+  uniform highp sampler2DArray bark;
   uniform vec2 turn;
   uniform float family,second;
   varying vec4 look,sides;
@@ -67,7 +67,9 @@ const measure=/* glsl */`
     float wood=step(.5,look.z),shade=1.;
     if(wood>.5){
       normal=normalize(skin);thin=0.;
-      shade=.45+1.1*texture(bark,vec2(look.x*16.,look.y)).a;
+      // How much lighter it is than the mean of its two tones.
+      vec4 field=texture(bark,vec3(look.x*16.,look.y/1.1,family));
+      shade=(.6+.8*field.w)*(.35+.75*field.z);
     }else{
       vec4 field=texture(foliar,vec3(look.xy,family));
       // Resolve thin needles over the sixteen supersamples of a picture

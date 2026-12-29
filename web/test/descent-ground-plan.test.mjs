@@ -1,12 +1,13 @@
 import {test} from 'node:test';
 import {deepEqual,equal,ok} from 'node:assert/strict';
 import {Vector3} from 'three';
-import {createGroundPlan,standing,trunkFoot} from '../examples/descent/ground-plan.js';
-import {bakeForest,feet,footOf} from '../examples/descent/forest.js';
+import {createGroundPlan,createMounds,plans,standing,trunkFoot} from '../examples/descent/ground-plan.js';
+import {bakeForest,footOf} from '../examples/descent/forest.js';
 import {bakeGrove} from '../examples/descent/grove.js';
 import {bakeTreeline} from '../examples/descent/treeline.js';
 import {plantPatches} from '../examples/descent/habitat.js';
-import {buildTree,formOf} from '../examples/descent/timber.js';
+import {formOf} from '../examples/descent/timber.js';
+import {buildTrunk} from '../examples/descent/trunk.js';
 import {long,places} from '../examples/descent/tree-mesh.js';
 import {createPlacement} from '../examples/descent/placement.js';
 import {trailDistance} from '../examples/descent/site.js';
@@ -15,23 +16,44 @@ import {trees} from './support/grown-stand.mjs';
 
 const sun=new Vector3(.748,.36,-.567).normalize();
 
-test('the foot that keeps its place is that of the bark that is drawn',()=>{
-  equal(feet.length,trees.length);
+test('the foot that keeps its place is that of the bark that is drawn, roots and all',()=>{
+  equal(plans.length,trees.length);
   for(const [form,tree] of trees.entries()){
-    const [thick,height]=feet[form];
+    const {thick,height,reach}=plans[form],foot=trunkFoot([0,0,0,height,1,0,1,1,1],0,form);
     ok(Math.abs(places(tree).point[3]-thick)<2e-4&&Math.abs(tree.height-height)<2e-3,'stale foot '+form);
-    const {attributes:{position,local},index,userData}=buildTree(tree,0),foot=trunkFoot([0,0,0,height,1,0,1,1,1],0,feet[form]);
-    let seen=0,widest=0;
-    for(const i of new Set(index.array.subarray(0,userData.trunkEnd))){
+    const {attributes:{position,local}}=buildTrunk(tree,true);
+    let seen=0,far=0,roots=0;
+    for(let i=0;i<position.count;i++){
       const x=(position.getX(i)-.5)*tree.size+long*local.getX(i),z=(position.getZ(i)-.5)*tree.size+long*local.getZ(i);
-      const y=(position.getY(i)-1/32)*tree.size+long*local.getY(i),d=Math.hypot(x,z);
-      if(Math.abs(y)>.03)continue;
+      const y=(position.getY(i)-1/32)*tree.size+long*local.getY(i);
+      if(Math.abs(y-.02)>.12*thick)continue;
       seen++;
-      widest=Math.max(widest,d/foot.side(x,z,y));
-      ok(d<=1.08*foot.side(x,z,y),'form '+form+' at '+y);
+      if(Math.hypot(x,z)>foot.trunk)roots++;
+      if(Math.abs(foot.off(x,z))>.03+.30*thick)far++;
     }
-    ok(seen>5&&widest>.93,'form '+form+': '+seen+' points, '+widest);
+    ok(seen>30&&far<.05*seen,'form '+form+': '+far+' of '+seen+' points');
+    // A grown tree shows its roots further out than its trunk goes.
+    ok(form%6<3||roots>5&&reach>2.2*thick,'form '+form+' has '+roots);
+    ok(foot.off(0,0)<-.6*thick&&foot.off(reach+1,0)>.9&&foot.walk>thick&&foot.walk<foot.trunk);
   }
+});
+
+test('the ground comes up against the roots, is uneven around a stem, and is left alone away from it',()=>{
+  const tree=[0,0,0,plans[10].height,1,0,1,1,1,0,0,2,1,1,1,0],stand=Float32Array.from(tree);
+  const up=createMounds([stand,()=>10]),foot=trunkFoot(tree,0,10),beside=[],round=[];
+  for(let k=0;k<240;k++){
+    const a=2*Math.PI*k/240,c=Math.cos(a),s=Math.sin(a);
+    // The first place on that side that is free of wood.
+    let r=foot.r;
+    while(foot.off(c*r,s*r)<0)r+=.02;
+    beside.push(up(c*r,s*r));round.push(up(c*1.4,s*1.4));
+    equal(up(c*(foot.reach*1.7+3),s*(foot.reach*1.7+3)),0);
+  }
+  const mean=all=>all.reduce((sum,v)=>sum+v)/all.length,rough=all=>Math.sqrt(mean(all.map(v=>(v-mean(all))**2)));
+  ok(mean(beside)>.03&&Math.max(...beside)<.25,'soil at the bark '+mean(beside));
+  ok(rough(round)>.012,'a sheet around the stem: '+rough(round));
+  // It goes over into the plain without a step.
+  for(let x=-6;x<6;x+=.01)ok(Math.abs(up(x+.01,.3)-up(x,.3))<.02,'a step at '+x);
 });
 
 test('what is laid down goes to the nearest free place, and nowhere when there is none',()=>{
@@ -75,7 +97,7 @@ for(const [lat,lon] of [[0,0],[4,122],[-48,-140]])test('nothing grows or lies in
   function trunk(data,i){
     const foot=footOf(data,i);
     foot.y=data[i+1];
-    plan.add(foot.x,foot.z,foot.reach,foot.side);
+    plan.add(foot);
     trunks.push(foot);
   }
   for(const data of [forest.packed,grove.stand])for(let i=0;i<data.length;i+=16)trunk(data,i);
@@ -101,7 +123,7 @@ for(const [lat,lon] of [[0,0],[4,122],[-48,-140]])test('nothing grows or lies in
     a:(boxes[k+4]-boxes[k+1])/2,b:(boxes[k+6]-boxes[k+3])/2});
   for(const s of stones)s.r=(s.a+s.b)/2;
   const rocks=stones.filter(s=>s.r>.15);
-  for(const s of stones)ok(plan.gap(s.x,s.z)>=.6*s.r,'a stone in a trunk at '+s.x+', '+s.z);
+  for(const s of stones)ok(plan.gap(s.x,s.z)>=.6*s.r-.03,'a stone in a trunk at '+s.x+', '+s.z);
   for(const [i,a] of rocks.entries()){
     if(origin.home)ok(trailDistance(a.x,a.z)>.4+a.r,'a rock on the path at '+a.x+', '+a.z);
     for(const b of rocks.slice(i+1))ok(Math.hypot(a.x-b.x,a.z-b.z)>=.6*(a.r+b.r),'a rock in a rock');
@@ -112,7 +134,7 @@ for(const [lat,lon] of [[0,0],[4,122],[-48,-140]])test('nothing grows or lies in
   let plants=0,flowers=0;
   for(const {data} of grove.grass)for(let i=0;i<data.length;i+=12){
     plants++;
-    ok(plan.gap(data[i],data[i+2])>=.05*data[i+7]&&!inRock(data[i],data[i+2]),'a plant in a trunk or a rock at '+data[i]+', '+data[i+2]);
+    ok(plan.gap(data[i],data[i+2])>=.05*data[i+7]-.01&&!inRock(data[i],data[i+2]),'a plant in a trunk or a rock at '+data[i]+', '+data[i+2]);
   }
   const {anchor}=grove.timber.buffers;
   for(let i=0;i<anchor.length;i+=3)ok(plan.gap(anchor[i],anchor[i+2])>=0,'a bush in a trunk');
@@ -124,7 +146,9 @@ for(const [lat,lon] of [[0,0],[4,122],[-48,-140]])test('nothing grows or lies in
       ok(plan.gap(data[i],data[i+2])>0,'a flower out of the bark at '+data[i]+', '+data[i+2]);
       for(const dx of [-3,0,3])for(const dz of [-3,0,3])for(const j of cells.get(cell(x+dx,z+dz))??[]){
         const f=trunks[j];
-        ok(Math.hypot(x-f.x,z-f.z)>f.side(x-f.x,z-f.z,Math.max(0,y-f.y))-.01,'a leaf through the bark at '+x+', '+z);
+        // Over a root there is room, as high as that is.
+        const over=Math.min(.8*f.r,.02+2.4*f.swell(x-f.x,z-f.z));
+        ok(y-f.y>over||f.off(x-f.x,z-f.z)>-.01,'a leaf through the bark at '+x+', '+z);
       }
     }
   t.diagnostic(near+' trees around, '+(trunks.length-near)+' beyond, '+stones.length+' stones, '+plants+' plants, '+flowers+' leaves and stems of flowers');

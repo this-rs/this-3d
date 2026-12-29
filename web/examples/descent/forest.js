@@ -4,11 +4,12 @@ import {treeAirGLSL,treeAirUniforms} from './landscape-light.js';
 import {daylightGLSL} from '../../src/daylight.js';
 import {shootBatches} from './shoots.js';
 import {shootModels} from './foliage.js';
-import {twigAtlas,twigModels} from './twigs.js';
+import {twigAtlas} from './twigs.js';
 import {createTimber,formGLSL,formOf,treeForm} from './timber.js';
-import {createGroundPlan,trunkFoot} from './ground-plan.js';
+import {createGroundPlan,createMounds,trunkFoot} from './ground-plan.js';
 import {tonesGLSL} from './leaf-look.js';
 import {impostorGLSL,impostorReadGLSL,halves} from './impostor.js';
+import {barkTexture,leafTexture,reliefTexture} from './wood.js';
 import * as THREE from 'three';
 import {createFoliageLight} from '../../src/foliage-light.js';
 import {noise,radius,elevation} from './site.js';
@@ -71,67 +72,16 @@ function map(pixels,size,format=THREE.RedFormat) {
   return t;
 }
 
-// The fourth channel is independent of the three leaf masks. Bake
-// relief once, including the dark joint and the raised lip on its lit
-// side. Wrap both the distortion and the cells across the bark seam.
-function bark(pixels,size){
-  const rand=sequence(53141),grain=new Float32Array(256*256);
-  for(let i=0;i<grain.length;i++)grain[i]=rand()-.5;
-  function field(s,t,period,rows=period){
-    const x=s*period,y=t*rows;
-    const i=Math.floor(x),j=Math.floor(y),u=x-i,v=y-j;
-    const a=256*j,b=256*((j+1)%rows),l=i,r=(i+1)%period;
-    return (grain[a+l]*(1-u)+grain[a+r]*u)*(1-v)+(grain[b+l]*(1-u)+grain[b+r]*u)*v;
-  }
-  // Distort a grid of elongated scales, then use the gap between
-  // the two nearest centres to cut a short crack along their joint.
-  const cols=42,rows=23,relief=new Float32Array(size*size);
-  for(let y=0;y<size;y++)for(let x=0;x<size;x++){
-    const u=x/size,v=y/size;
-    const curl=field(u,v,8),flake=field(u,v,32),chip=field(u,v,128);
-    const grainLine=field(u,v,128,64);
-    const a=cols*u+1.34*curl+.51*flake+.23*chip;
-    const b=rows*v+1.01*field(u,v,16)+.40*field(u,v,64)+.19*chip;
-    const col=Math.floor(a),row=Math.floor(b);
-    let first=4,next=4,tone=0;
-    for(let i=col-1;i<=col+1;i++)for(let j=row-1;j<=row+1;j++){
-      const k=(i+cols)%cols+cols*((j+rows)%rows);
-      const dx=a-i-.5-.81*grain[k],dy=b-j-.5-.87*grain[k+1000];
-      const d=dx*dx+dy*dy;
-      if(d<first){next=first;first=d;tone=grain[k+2000];}
-      else if(d<next)next=d;
-    }
-    const plate=THREE.MathUtils.smoothstep(next-first,.008,.18+.12*flake);
-    relief[x+size*y]=.29+plate*(.25+.28*tone)+.24*curl+.14*flake+.17*chip
-      +.31*grainLine+.26*(rand()-.5);
-  }
-  for(let y=0;y<size;y++)for(let x=0;x<size;x++){
-    const k=x+size*y;
-    const lip=relief[(x+size-1)%size+size*y]-relief[(x+1)%size+size*((y+1)%size)];
-    pixels[4*k+3]=255*THREE.MathUtils.clamp(relief[k]+.49*lip,.025,.97);
-  }
-}
-
-// The relief of bark, in the fourth channel.
-export function barkRelief() {
-  const size=512,pixels=new Uint8Array(size*size*4);
-  bark(pixels,size);
-  const atlas=map(pixels,size,THREE.RGBAFormat);
-  atlas.wrapS=atlas.wrapT=THREE.RepeatWrapping;
-  atlas.anisotropy=2;
-  return atlas;
-}
-
 // What the shade on the ground needs to know of the eighteen trees: how
 // far up the crown starts, where it is widest and its half width there,
 // all compared to the height. The test reads them again off the trees.
 export const crowns=[
-  [0.04,0.04,0.22],
-  [0.29,0.48,0.16],
-  [0.25,0.44,0.16],
-  [0.29,0.4,0.14],
-  [0.17,0.65,0.16],
-  [0.5,0.6,0.11],
+  [0.04,0.19,0.21],
+  [0.33,0.35,0.15],
+  [0.29,0.44,0.14],
+  [0.29,0.52,0.1],
+  [0.21,0.6,0.13],
+  [0.46,0.65,0.09],
   [0.17,0.23,0.56],
   [0.29,0.48,0.34],
   [0.25,0.27,0.5],
@@ -145,31 +95,12 @@ export const crowns=[
   [0.21,0.23,0.24],
   [0.63,0.65,0.14],
 ];
-// And who wants to know where their feet are: how thick each of them is at
-// its foot, and how tall. Read off the trees again by the same test.
-export const feet=[
-  [0.1022,5.574],
-  [0.1439,10.618],
-  [0.1745,12.315],
-  [0.2306,18.812],
-  [0.2672,19.908],
-  [0.2027,19.928],
-  [0.0689,5.45],
-  [0.0863,10.08],
-  [0.116,11.397],
-  [0.2704,16.209],
-  [0.3557,16.882],
-  [0.202,16.992],
-  [0.0771,5.388],
-  [0.1128,9.619],
-  [0.1353,10.848],
-  [0.1846,16.606],
-  [0.2281,17.424],
-  [0.1609,17.165],
-];
+// Where one of them stands, with all its roots: see ground-plan.js.
 export function footOf(data,i=0){
-  return trunkFoot(data,i,feet[formOf(data,i)]);
+  return trunkFoot(data,i,formOf(data,i));
 }
+// How they have raised the ground: `stands` are records of the forest.
+export const moundsOf=(...stands)=>createMounds(...stands.map(data=>[data,formOf]));
 // The terrain receiver and the distant crowns share one visibility law.
 // Near a walker restore all stems, even at the edge of the baked window.
 // This also leaves the entire transfer from the treeline untouched.
@@ -407,7 +338,7 @@ export function bakeForest(height,sun,origin) {
     if(!cell)cells.set(key,cell={trees:[]});
     cell.trees.push(data);
     const foot=footOf(data);
-    plan.add(x,z,foot.reach,foot.side);
+    plan.add(foot);
     obstacles.push(x,z,foot.walk);
     castCrown(shade,data,sun,projection);
   }
@@ -589,9 +520,9 @@ export function createForest(height,sun,seed=0,origin,baked,library,{trees,impos
   for(let i=0;i<obstacles.length;i++)
     obstacles[i]={x:discs[i*3],z:discs[i*3+1],radius:discs[i*3+2]};
   const bounds=new THREE.Box3(),bound=new THREE.Sphere();
-  const shadow=map(shade,1024),atlas=library?.atlas??barkRelief();
+  const shadow=map(shade,1024),atlas=library?.atlas??barkTexture(trees.wood);
   if(library)library.atlas=atlas;
-  const foliar=twigAtlas(library);
+  const foliar=twigAtlas(library,trees.wood);
   const pictures=impostors.texture;
   const stand=new THREE.ShaderMaterial({defines:{STAND:1},
     uniforms:{...treeAirUniforms(sun,air),pictures:{value:pictures},light:{value:sun},plantDay:plantLight(sun)},
@@ -600,8 +531,11 @@ export function createForest(height,sun,seed=0,origin,baked,library,{trees,impos
   const mesh=new THREE.Group();
   mesh.add(far.mesh);
   const {find,planted,attachGrove,attachSlopes}=standIndex(packed);
-  const mine=new THREE.Group(),leaves=shootBatches(mine,sun,twigModels(),{grown:sunMap?.uniforms??{}});
-  const timber=createTimber(trees,{sun,air,foliar,bark:atlas,shadows:sunMap?.uniforms,near:{shootLook:leaves.look,detailLimit:leaves.limit},around:height&&{height,find}});
+  const mine=new THREE.Group(),blade=library?.blade??leafTexture(trees.wood);
+  const leaves=shootBatches(mine,sun,trees.wood.shapes,{grown:sunMap?.uniforms??{},blade});
+  const relief=library?.relief??reliefTexture(trees.wood);
+  if(library)Object.assign(library,{blade,relief});
+  const timber=createTimber(trees,{sun,air,foliar,bark:atlas,relief,shadows:sunMap?.uniforms,near:{shootLook:leaves.look,detailLimit:leaves.limit},around:height&&{height,find}});
   timber.group.add(mine);
   sunMap?.scene.add(timber.shades);
   // The thickets of the grove have their own.
@@ -719,7 +653,7 @@ export function createForest(height,sun,seed=0,origin,baked,library,{trees,impos
     leaves.dispose();
     timber.dispose();
     stand.dispose();
-    if(!library){atlas.dispose();foliar.dispose();}
+    if(!library)for(const texture of [atlas,foliar,blade,relief])texture.dispose();
     shadow.dispose();
   }};
 }

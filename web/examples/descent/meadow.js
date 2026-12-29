@@ -7,6 +7,7 @@ import {pixelShare} from './pixel.js';
 import {createTrampling} from './trampling.js';
 import {groundMix} from './ground-form.js';
 import {createBracken,fernRadius,plantCoverage} from './bracken.js';
+import {createLitter} from './litter.js';
 
 const turn=2*Math.PI;
 const saturate=x=>Math.min(1,Math.max(0,x));
@@ -172,7 +173,6 @@ const vertex=plantWindGLSL+/* glsl */`
   varying vec3 pigment;
   #ifdef LEAVES
     attribute vec3 tint;
-    attribute vec3 rosette,fallen;
     attribute float lodWeight;
   #else
     varying float cover;
@@ -188,8 +188,9 @@ const vertex=plantWindGLSL+/* glsl */`
     mat2 plane=mat2(axis.x,axis.y,-axis.y,axis.x);
     #ifdef LEAVES
       float growth=1.-smoothstep(10.,35.,d2*lodWeight);
-      if(tone.a>=3.&&tone.a<6.)p=tone.a<4.?fallen:rosette;
-      else {
+      // What lies there and what comes up in the shade: see litter.js.
+      if(tone.a>=3.&&tone.a<6.){gl_Position=vec4(0.,0.,2.,1.);return;}
+      {
         // Use the immutable azimuth for asymmetry within a tuft. Dry
         // pasture retains the warm tips of its corresponding atlas tile.
         p.xz*=vec2(.94+.16*axis.y,.94+.15*axis.x);
@@ -323,9 +324,9 @@ const fragment=/* glsl */`
 // A tuft shares one measured point on the moving ground. Keep its roots
 // close to that point and let the individual blades fan out above it.
 // Exchange three curved leaves for nine low, outward-pointing shoots.
-// 8*5 + 9*3 + 15 = 82 triangles, shared with the two woodland shapes.
+// 8*5 + 9*3 + 15 = 82 triangles.
 function leaves() {
-  const rand=generator(17239),points=[],rosette=[],fallen=[],colour=[],indices=[];
+  const rand=generator(17239),points=[],colour=[],indices=[];
   for(let i=0;i<32;i++) {
     const a=rand()*turn,x=Math.sin(a),z=Math.cos(a);
     const ox=.77*(rand()-.5),oz=.53*(rand()-.5);
@@ -344,14 +345,6 @@ function leaves() {
       // Their buried bases still follow this tuft's local ground plane.
       const root=shoot?.31:.092;
       points.push(root*ox+x*out+side*z,y,root*oz+z*out-side*x);
-      const blade=side*(1+(tall?8:5)*t),spread=offset*(.94+.42*twist);
-      const tip=y*(1-(.29+.43*twist)*t*t)+blade*twist+rib*.006;
-      rosette.push(.41*ox+x*spread+blade*z,tip,.41*oz+z*spread-blade*x);
-      // Detached leaves still scatter across the full litter bed.
-      const run=h*(t-.5)*(.62+.47*twist),curl=4*t*(1-t);
-      const half=side*(tall?4.8:2.1)*(.35+curl);
-      const bed=.011*curl+.028*twist+half*twist-.006*t+rib*.005;
-      fallen.push(.88*ox+x*run+z*half,bed,.96*oz+z*run-x*half);
       const face=light*t*(1+edge*twist*.42+rib*.21);
       colour.push(.135*(1-t)+(straw?.68:.43)*face,.165*(1-t)+.55*face,.076*(1-t)+.274*face);
     }
@@ -375,8 +368,6 @@ function leaves() {
   }
   const g=new THREE.InstancedBufferGeometry();
   g.setAttribute('position',new THREE.Float32BufferAttribute(points,3));
-  g.setAttribute('rosette',new THREE.Float32BufferAttribute(rosette,3));
-  g.setAttribute('fallen',new THREE.Float32BufferAttribute(fallen,3));
   g.setAttribute('tint',new THREE.Float32BufferAttribute(colour,3));
   g.setIndex(indices);
   return g;
@@ -738,7 +729,7 @@ function cuttingPlanes({extent:{min,max}},frustum,planes){
 const nearEnd=714,wideStart=171,wideEnd=7080;
 
 // Repack only on a visibility change, retaining stable draw order.
-function band(group,atlas,fields,fine,sun,seconds,shadows,trampling) {
+function band(group,atlas,fields,fine,sun,seconds,shadows,trampling,leaf) {
   // Even with the frustum disabled, no more than this many grid cells can
   // intersect a diameter. Reserve the full observer range for the
   // ribbons only. Keep the underlying clumps continuous at all scales.
@@ -760,6 +751,8 @@ function band(group,atlas,fields,fine,sun,seconds,shadows,trampling) {
   mesh.visible=false;
   g.instanceCount=0;
   group.add(mesh);
+  const litter=fine&&leaf?createLitter(g,{sunlight:sun,plantDay:material.uniforms.plantDay,leaf,shadows}):null;
+  if(litter)group.add(litter);
   const included=[],starts=[],ends=[],writes=instanceWrites(buffer);
   const sphere=new THREE.Sphere();
   const planes=[],camera=new THREE.Vector3();
@@ -865,6 +858,10 @@ function band(group,atlas,fields,fine,sun,seconds,shadows,trampling) {
     included.length=count;
     g.instanceCount=offset/pitch;
     mesh.visible=offset>0;
+    if(litter){
+      litter.geometry.instanceCount=g.instanceCount;
+      litter.visible=mesh.visible;
+    }
     writes.publish();
   };
 }
@@ -884,7 +881,7 @@ export function createMeadow(group,height,shade,sun,seconds={value:0},forestShad
   const near=patches(height,shade,sun,forestShadow,false,seed,detailedHeight,habitat,crownCell,baked?.[0],origin);
   const far=patches(height,shade,sun,forestShadow,true,seed,detailedHeight,habitat,crownCell,baked?.[1],origin);
   const trampling=createTrampling();
-  const blades=band(group,atlas,[near.cells],true,sun,seconds,shadows,trampling);
+  const blades=band(group,atlas,[near.cells],true,sun,seconds,shadows,trampling,library?.blade);
   const herbs=band(group,atlas,[near.cells,far.cells],false,sun,seconds,shadows,trampling);
   const ferns=forestShadow?.roots?.length||shade.crowns?.length
     ?createBracken(group,far.cells,(1+Math.ceil(2*fernRadius/wideWidth))**2*wideSeeds,library,sun,shadows):null;

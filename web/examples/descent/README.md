@@ -86,9 +86,11 @@ thickness of the tissue for each facial expression.
 ### Trees
 
 The trees are grown by `crates/flora`, year after year, from the light that
-each bud gets ([how](../../../docs/trees.md)). `materials/trees.bin` holds
-eighteen of them. `tree-mesh.js` makes their triangles: the wood as tubes that
-come out of each other, and on its last twigs the leaves of `twigs.js`.
+each bud gets ([how](../../../docs/trees.md), and [what is done with them
+here](TREES.md)). `materials/trees.bin` holds eighteen of them, and
+`materials/wood.bin` their bark, their leaves, their feet and what lies under
+them. `trunk.js` makes the mesh of a stem with its roots, `tree-mesh.js` that of
+the limbs, and `wood.js` gives the leaves of the last twigs.
 `timber.js` draws them up to 84 m, without the branches that `clearance.js`
 finds in a neighbour or in the ground. Further away
 `impostor.js` has pictures of the same trees, taken once at the start from
@@ -110,7 +112,8 @@ takes over.
 The close foliage shares two arrays across landings: 448 × 768 × 3 for the
 twigs of the trees (that of a spruce is in it twice, from above and from its
 side), and 768 × 768 × 2 for the thickets by the lake.
-The first planet worker bakes the layers once. Each texel stores two
+The first comes with the trees, and the first planet worker bakes the second
+once. Each texel stores two
 tangent normal coordinates, a tissue value and coverage. Hardware mip
 filtering averages the three attributes weighted by coverage.
 
@@ -118,7 +121,7 @@ The same growth pass gives the nearest shoots a spatial model. The two
 sides of a leaf bend around a midrib and twist from the petiole to the
 tip. A needle of the pine or the spruce is a strip that turns on its way, a
 millimetre wide, as many of them as are counted on real shoots
-(`needles.js`). Tissue, exposure, age and the
+(`crates/flora/src/twig.rs`). Tissue, exposure, age and the
 orientation of the actual facets affect reflected and transmitted light.
 The material approximates light transport. Leaves have no collision body.
 

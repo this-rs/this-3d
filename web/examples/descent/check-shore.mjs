@@ -98,7 +98,8 @@ await inBrowser(async(page,gpu)=>{
     assert.equal(row.effects,active,'Unexpected contact state at '+row.t);
     assert.equal(row.water.some(p=>p.refracts),active,'Unexpected refraction state at '+row.t);
     assert.ok(row.water.some(p=>p.kind==='LITTORAL'&&p.samplers>0),'Missing shoreline draw at '+row.t);
+    // One of them is what the trees look like from the sun.
     for(const p of row.water)
-      assert.ok(p.samplers<=(active?14:10),p.kind+' exceeded the sampler budget at '+row.t);
+      assert.ok(p.samplers<=(active?15:11),p.kind+' exceeded the sampler budget at '+row.t);
   }
 },{orbitalStart:true});
