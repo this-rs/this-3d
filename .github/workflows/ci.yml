@@ -108,10 +108,10 @@ jobs:
       - name: Shared checked generation and measured-asset admission
         run: |
           cargo fmt -p this-3d-generation -p this-3d-measured-asset -- --check
-          cargo test --locked -p this-3d-generation --features native-cook
+          cargo test --locked -p this-3d-generation --features terrain,native-cook
           cargo test --locked -p this-3d-measured-asset
-          cargo clippy --locked -p this-3d-generation -p this-3d-measured-asset --all-targets --features this-3d-generation/native-cook -- -D warnings
-          cargo check --locked -p this-3d-generation -p this-3d-measured-asset --target wasm32-unknown-unknown
+          cargo clippy --locked -p this-3d-generation -p this-3d-measured-asset --all-targets --features this-3d-generation/native-cook,this-3d-generation/terrain -- -D warnings
+          cargo check --locked -p this-3d-generation -p this-3d-measured-asset --features this-3d-generation/terrain --target wasm32-unknown-unknown
       - name: Halls and caves, their shape and what is seen of them
         run: |
           cargo fmt -p this-3d-places -- --check
