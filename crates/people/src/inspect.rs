@@ -391,6 +391,46 @@ impl Someone {
                     .iter()
                     .map(|t| t.map(|i| i as u32))
                     .collect();
+                // (A head that was put on other clothes has its own skin, on the same joints: where its points are in the frame of the first one.)
+                let own = n["skin"].as_u64().unwrap_or(0) as usize;
+                let (places, follows) = if own == 0 || on.is_some() {
+                    (places, follows)
+                } else {
+                    let s = &t.text["skins"][own];
+                    let to: Vec<usize> = s["joints"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|j| {
+                            joints
+                                .iter()
+                                .position(|x| Some(*x as u64) == j.as_u64())
+                                .ok_or("a joint of another body")
+                        })
+                        .collect::<Result<_, _>>()?;
+                    let into: Vec<Mat4> = t
+                        .numbers(&s["inverseBindMatrices"])?
+                        .0
+                        .chunks_exact(16)
+                        .zip(&to)
+                        .map(|(m, j)| me.back[*j].inverse() * Mat4::from_cols_slice(m))
+                        .collect();
+                    places
+                        .iter()
+                        .zip(&follows)
+                        .map(|(q, f)| {
+                            let sum: f32 = f.iter().map(|x| x.1).sum();
+                            (
+                                f.iter()
+                                    .map(|(j, w)| {
+                                        into[*j as usize].transform_point3(*q) * (*w / sum)
+                                    })
+                                    .sum::<Vec3>(),
+                                f.map(|(j, w)| (to[j as usize] as u16, w)),
+                            )
+                        })
+                        .unzip()
+                };
                 let ways = p["targets"]
                     .as_array()
                     .into_iter()
@@ -1170,7 +1210,9 @@ impl Someone {
                 .collect();
             over.sort_by(|a, b| b.0.total_cmp(&a.0));
             let (far, at) = over[over.len() / 1000];
-            if far > 0.045 {
+            // (Curls stand further, all of them.)
+            let all_do = over[over.len() / 5].0;
+            if far > 0.045_f32.max(0.028 + 1.6 * all_do) {
                 all.push(Fault {
                     kind: Kind::HairOff,
                     pose: 0,
@@ -1528,8 +1570,8 @@ impl Someone {
         if !self.blades.is_empty() {
             let eye = self.eyes - head.y;
             for (name, low, high) in [
-                ("lashes", eye - 0.013, eye + 0.013),
-                ("brows", eye + 0.013, eye + 0.045),
+                ("lashes", eye - 0.016, eye + 0.0155),
+                ("brows", eye + 0.0155, eye + 0.050),
             ] {
                 let (many, area) = eyes(low, high);
                 m.insert(format!("{name} (triangles)"), many);

@@ -4,7 +4,7 @@
 use crate::frame::{self, Follows};
 use crate::hair::Strand;
 use crate::live::{WAY, linked};
-use crate::locks::{Long, NODES};
+use crate::locks::Long;
 use crate::neck;
 use crate::person::{Mesh, Moved, Person};
 use crate::speech::Play;
@@ -332,16 +332,17 @@ impl File {
         );
         json!({"noeuds": h.points, "points": nodes, "teintes": colours, "voisins": beside, "de": h.low.to_array(), "grand": h.size, "vaut": h.stands_for})
     }
-    /// Long hair: `NODES` points each, one after the other — their place, their colour and width —, and, for each of them, the triangle that holds the hair.
+    /// Long hair: as many points each, one after the other — their place, their colour and width —, and, for each of them, the triangle that holds the hair.
     fn locks(&mut self, s: &[Long], material: usize, on: usize) -> [Value; 2] {
-        let nodes: Vec<Vec3> = s.iter().flat_map(|l| l.nodes).collect();
+        let nodes: Vec<Vec3> = s.iter().flat_map(|l| l.nodes.iter().copied()).collect();
+        let many = s.first().map_or(1, |l| l.nodes.len());
         // (Its colour by its square root; its width in parts of four tenths of a millimetre. It thins towards its tip.)
         let c = self.read(
             s.iter()
                 .flat_map(|l| {
-                    (0..NODES)
+                    (0..many)
                         .flat_map(move |k| {
-                            let t = k as f32 / (NODES - 1) as f32;
+                            let t = k as f32 / (many - 1) as f32;
                             let c = l.at(t);
                             [
                                 c.x.sqrt(),
@@ -365,13 +366,16 @@ impl File {
             "SCALAR",
         );
         let places = self.places(&nodes);
-        let plain = self.colours(s.iter().flat_map(|l| [l.colour; NODES]), nodes.len());
-        let points = json!({"mode": 0, "attributes": {"POSITION": places, "COLOR_0": plain, "_COULEUR": c}, "indices": self.indices(&[0], nodes.len()), "material": material, "extras": {"this": {"sur": on, "noeuds": NODES, "triangles": t}}});
+        let plain = self.colours(
+            s.iter().flat_map(|l| std::iter::repeat_n(l.colour, many)),
+            nodes.len(),
+        );
+        let points = json!({"mode": 0, "attributes": {"POSITION": places, "COLOR_0": plain, "_COULEUR": c}, "indices": self.indices(&[0], nodes.len()), "material": material, "extras": {"this": {"sur": on, "noeuds": many, "triangles": t}}});
         // (The same points, joined from the root to the tip, for a reader that only knows lines.)
         let joined: Vec<u32> = (0..s.len())
             .flat_map(|i| {
-                (0..NODES - 1).flat_map(move |k| {
-                    let a = (i * NODES + k) as u32;
+                (0..many - 1).flat_map(move |k| {
+                    let a = (i * many + k) as u32;
                     [a, a + 1]
                 })
             })

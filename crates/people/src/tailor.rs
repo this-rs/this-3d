@@ -326,7 +326,7 @@ impl Tape {
     }
 }
 /// How long a tape drawn tight around these points is: it does not follow a hollow.
-fn tight(mut p: Vec<Vec2>) -> f32 {
+pub(crate) fn tight(mut p: Vec<Vec2>) -> f32 {
     p.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
     let mut sum = 0.0;
     for turn in 0..2 {

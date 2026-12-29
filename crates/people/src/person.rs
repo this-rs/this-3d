@@ -22,7 +22,7 @@ use std::sync::OnceLock;
 /// The depth of flesh past which nothing goes through.
 const THICK: f32 = 0.02;
 /// How high over the middle of the eye an upper lid rests, a man's and what a woman's has more (metres): the iris goes to 5.8 mm, and it covers two of them.
-const LID: (f32, f32) = (0.003_1, 0.000_5);
+const LID: (f32, f32) = (0.003_9, 0.000_5);
 /// How low under it the other lid rests: at the edge of the iris. (White seen under an iris is a stare.)
 const UNDER: f32 = 0.005_1;
 /// What fills the corners of an eye: by the nose, by the temple (metres).
@@ -1386,7 +1386,8 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
                     return 0.0;
                 }
                 let s = slice(q.y) + 1;
-                let over = 0.0036;
+                // (More at the back: one looks down into it there.)
+                let over = 0.0036 + 0.0014 * lisse(0.0, -0.04, q.z);
                 let mut most = 0.0f32;
                 for k in at[s.saturating_sub(2)..=(s + 2).min(at.len() - 1)]
                     .iter()

@@ -561,6 +561,7 @@ impl Bench {
                 .collect(),
             flat,
             stiff: self.stiff,
+            eased: Vec::new(),
             holds: holds
                 .into_iter()
                 .map(|(i, p, g)| (rank[i as usize], p, g))
@@ -977,23 +978,56 @@ pub fn trousers(m: &Measures, cut: Trousers, ground: f32, stuff: Stuff) -> Optio
         })
         .map(|r| r.round())
         .fold(0.0f32, f32::max);
-    // (Under the hips, both thighs count.)
-    let both = m
-        .places
-        .iter()
-        .zip(&m.limb)
-        .filter(|(p, l)| l[1] + l[2] < 0.5 && (p.y - fork - 0.04).abs() < 0.03)
-        .fold((0.0f32, f32::MAX, f32::MIN), |(x, a, b), (p, _)| {
-            (x.max(p.x.abs()), a.min(p.z), b.max(p.z))
-        });
-    let widest = widest.max(2.0 * (2.0 * both.0 * 0.86 + (both.2 - both.1) * 0.80));
+    // (Under the hips, both thighs count: what a tape goes around there.)
+    let both = (0..4)
+        .map(|k| {
+            let at = fork + 0.01 + 0.02 * k as f32;
+            crate::tailor::tight(
+                m.places
+                    .iter()
+                    .zip(&m.limb)
+                    .filter(|(p, l)| l[1] + l[2] < 0.5 && (p.y - at).abs() < 0.012)
+                    .flat_map(|(p, _)| [Vec2::new(p.x, p.z), Vec2::new(-p.x, p.z)])
+                    .collect(),
+            )
+        })
+        .fold(0.0f32, f32::max);
+    let widest = widest.max(both);
     let round = widest + cut.ease;
     let (rise, long_) = (belt - fork + 0.022, belt - ground - cut.above);
     let y = |v: f32| belt + v;
     let at_knee = m.level(Limb::Leg(false), knee.y)?.round() + 0.5 * cut.ease + 0.062;
-    let end = cut.end.max(0.24);
     let kn = belt - knee.y;
+    // (Shorts are as wide at their end as the thigh needs at its top, or almost: narrower, they would stand out over it like breeches.)
+    let end = if long_ < kn + 0.02 {
+        let around = |y: f32| m.level(Limb::Leg(false), y).map_or(0.0, |r| r.round());
+        cut.end
+            .max(around(ground + cut.above) + 0.10)
+            .max(0.92 * around(fork - 0.05))
+    } else {
+        cut.end.max(0.24)
+    };
     let p = |x: f32, y: f32| Vec2::new(x, y);
+    // From the belt to the hips, the side is as wide as the body is at each height, and what is asked over that: cut wide at once, it stands out under the belt.
+    const DOWN: usize = 10;
+    let sides: Vec<(f32, f32)> = {
+        let mut most = 0.0f32;
+        (0..=DOWN)
+            .map(|k| {
+                let v = 0.92 * rise * k as f32 / DOWN as f32;
+                let body = m.level(Limb::Trunk, belt - v).map_or(0.0, |r| r.round());
+                // (Where the thighs begin, a slice of the trunk is not all of it.)
+                let body = body.max(widest * lisse(0.55 * rise, 0.90 * rise, v));
+                most = most.max(body);
+                (
+                    v,
+                    (most + cut.ease * lisse(0.10 * rise, 0.95 * rise, v)) * 0.25,
+                )
+            })
+            .collect()
+    };
+    // (How much narrower the front and the back are made at each height, by their darts.)
+    let darts = std::cell::RefCell::new(Vec::<(bool, f32, f32)>::new());
     // One leg, one side of it: from the middle of the body (x = 0) to its side.
     let leg = |back: bool| -> (Vec<Vec<Vec2>>, f32) {
         let (hip, w) = (
@@ -1008,6 +1042,29 @@ pub fn trousers(m: &Measures, cut: Trousers, ground: f32, stuff: Stuff) -> Optio
         );
         let (lean, up) = if back { (0.024, 0.020) } else { (0.006, 0.0) };
         let fork = p(-out, -rise - if back { 0.006 } else { 0.0 });
+        let own = if back { 0.006 } else { -0.006 };
+        let down: Vec<Vec2> = sides
+            .iter()
+            .rev()
+            .map(|(v, x)| {
+                let t = v / (0.92 * rise);
+                // (From the belt's own quarter to that of the hips.)
+                let at = (lean + w).max(x + own + (lean + 0.004) * (1.0 - t));
+                p((lean + w) + (at - lean - w) * lisse(0.0, 0.12, t), -v)
+            })
+            .collect();
+        let hip_ = down[0].x;
+        // (From a small waist to wide hips a flat piece cannot go by its side alone: past three centimetres and a half it would stand out there. The rest is taken in by darts.)
+        let takes = (hip_ - lean - w - 0.035).clamp(0.0, 0.07);
+        let down: Vec<Vec2> = down
+            .into_iter()
+            .map(|q| {
+                let dart = takes * lisse(-0.80 * rise, 0.0, q.y);
+                darts.borrow_mut().push((back, q.y, q.x / (q.x + dart)));
+                p(q.x + dart, q.y)
+            })
+            .collect();
+        let w = w + takes;
         let side: Vec<Vec2> = [
             bend(
                 p(mid + e, -long_),
@@ -1019,15 +1076,10 @@ pub fn trousers(m: &Measures, cut: Trousers, ground: f32, stuff: Stuff) -> Optio
                 p(mid + k, -kn),
                 p(mid + k + 0.30 * (hip - mid - k), -kn + 0.36 * (kn - rise)),
                 // (Past the hips it comes in at once: held as wide down to the thigh, a leg stands out there like that of one who rides.)
-                p(hip - 0.004, -rise * 1.02),
-                p(hip, -rise * 0.72),
+                p(hip_ - 0.002, -rise * 1.10),
+                p(hip_, -rise * 0.92),
             ),
-            bend(
-                p(hip, -rise * 0.72),
-                p(hip, -rise * 0.4),
-                p(lean + w + 0.004, -0.05),
-                p(lean + w, 0.0),
-            ),
+            down.clone(),
         ]
         .concat();
         let front = bend(
@@ -1058,15 +1110,10 @@ pub fn trousers(m: &Measures, cut: Trousers, ground: f32, stuff: Stuff) -> Optio
                     bend(
                         p(mid + e, -long_),
                         p(mid + e + 0.004, -long_ + 0.08),
-                        p(hip, -rise * 0.95 - 0.05),
-                        p(hip, -rise * 0.72),
+                        p(hip_, -rise * 0.95 - 0.05),
+                        p(hip_, -rise * 0.92),
                     ),
-                    bend(
-                        p(hip, -rise * 0.72),
-                        p(hip, -rise * 0.4),
-                        p(lean + w + 0.004, -0.05),
-                        p(lean + w, 0.0),
-                    ),
+                    down,
                 ]
                 .concat(),
                 bend(
@@ -1250,7 +1297,31 @@ pub fn trousers(m: &Measures, cut: Trousers, ground: f32, stuff: Stuff) -> Optio
             .chain(rf[2].iter().copied())
             .collect(),
     );
-    Some(b.done("trousers", stuff, holds))
+    let mut g = b.done("trousers", stuff, holds);
+    let darts = darts.into_inner();
+    g.cloth.eased = g
+        .cloth
+        .flat
+        .iter()
+        .zip(&g.part)
+        .map(|(t, part)| {
+            let v = (t[0].y + t[1].y + t[2].y) / 3.0;
+            // (Told from the hips up.)
+            let own: Vec<_> = darts.iter().filter(|d| d.0 == (*part > 1)).collect();
+            own.windows(2).find(|w| w[0].1 <= v && v <= w[1].1).map_or(
+                if v > -0.01 {
+                    own.last().map_or(1.0, |d| d.2)
+                } else {
+                    1.0
+                },
+                |w| {
+                    let t = (v - w[0].1) / (w[1].1 - w[0].1).max(1e-6);
+                    w[0].2 + (w[1].2 - w[0].2) * t
+                },
+            )
+        })
+        .collect();
+    Some(g)
 }
 
 /// What someone does in a day, as poses to go through: `t` from 0 to 1 is one who sits down, turns and reaches; from 1 to 2, one who stands and stretches the other way.

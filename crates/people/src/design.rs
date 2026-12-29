@@ -8,7 +8,7 @@
 
 use crate::attire::{self, Attire};
 use crate::fit::{TRAITS, Wish};
-use crate::genes::{Dice, Genes};
+use crate::genes::{Comb, Dice, Genes};
 use crate::glb;
 use crate::model::Model;
 use crate::mood;
@@ -61,7 +61,7 @@ pub const KEYS: [(&str, &str); 20] = [
     ("freckles", "0 to 1"),
     (
         "hair",
-        "{ top, sides, beard: metres; curl, gone, grey, brown, red: 0 to 1; brows: 0.4 to 1.6 }",
+        "{ top, sides, beard: metres; curl, gone, grey, brown, red: 0 to 1; brows: 0.4 to 1.6; combed, where it is short: \"forward\", \"back\", \"left\" or \"right\" }",
     ),
     (
         "eyes",
@@ -78,7 +78,7 @@ pub const KEYS: [(&str, &str); 20] = [
     ),
     (
         "wears",
-        "{ top: \"t-shirt\", \"loose t-shirt\", \"long sleeves\", \"sweater\", \"sports top\", \"tank top\" or, on a man, \"none\"; bottom: \"jeans\", \"loose jeans\", \"trousers\", \"shorts\", \"leggings\", \"cycling shorts\" or \"briefs\"; shoes: \"trainers\", \"boots\" or \"none\"; top_colour, bottom_colour, shoes_colour: \"#rrggbb\" }",
+        "{ top: \"t-shirt\", \"loose t-shirt\", \"long sleeves\", \"sweater\", \"sports top\", \"tank top\" or, on a man, \"none\"; bottom: \"jeans\", \"loose jeans\", \"trousers\", \"shorts\", \"leggings\", \"cycling shorts\" or \"briefs\"; shoes: \"trainers\", \"boots\" or \"none\"; top_colour, bottom_colour, shoes_colour: \"#rrggbb\"; apart: true for clothes that someone else of the same sheet will put on }; or \"nothing\": what is under clothes, and bare feet",
     ),
     (
         "body",
@@ -218,9 +218,23 @@ impl Design {
                 "hair.",
                 [
                     "top", "sides", "beard", "curl", "gone", "grey", "brown", "red", "brows",
+                    "combed",
                 ]
                 .into_iter(),
             )?;
+            if let Some(v) = h.get("combed") {
+                g.hair.combed = match v.as_str().unwrap_or_default() {
+                    "forward" => Comb::Forward,
+                    "back" => Comb::Back,
+                    "left" => Comb::Aside(1.0),
+                    "right" => Comb::Aside(-1.0),
+                    _ => {
+                        return Err(format!(
+                            "hair.combed: {v} is none of forward, back, left, right"
+                        ));
+                    }
+                };
+            }
             let to = &mut g.hair;
             for (k, least, most, v) in [
                 ("top", 0.0, 0.6, &mut to.top),
@@ -299,7 +313,25 @@ impl Design {
             }
         }
         let mut wears = Attire::drawn(seed);
-        if let Some(w) = part("wears")? {
+        // (Nothing on: what is under clothes. Nobody is given without that.)
+        let bare = o.get("wears").and_then(Value::as_str);
+        match bare {
+            None => {}
+            Some("nothing") => {
+                let of = |names: &[&str], n: &str| names.iter().position(|x| *x == n).unwrap_or(0);
+                let own = if g.sex > 0.0 { "none" } else { "sports top" };
+                wears.top.0 = of(&attire::TOPS.map(|t| t.0), own);
+                wears.bottom.0 = of(&attire::BOTTOMS.map(|t| t.0), "briefs");
+                wears.shoes.0 = of(&attire::SHOES.map(|t| t.0), "none");
+                wears.top.1 = Vec3::new(0.022, 0.023, 0.026);
+                wears.bottom.1 = wears.top.1;
+                wears.apart = true;
+            }
+            Some(v) => return Err(format!("wears: {v} is not \"nothing\", nor what is worn")),
+        }
+        if bare.is_none()
+            && let Some(w) = part("wears")?
+        {
             known(
                 w,
                 "wears.",
@@ -310,9 +342,17 @@ impl Design {
                     "top_colour",
                     "bottom_colour",
                     "shoes_colour",
+                    "apart",
                 ]
                 .into_iter(),
             )?;
+            wears.apart = match w.get("apart") {
+                None => false,
+                Some(Value::Bool(b)) => *b,
+                Some(v) => {
+                    return Err(format!("wears.apart: true or false is expected, not {v}"));
+                }
+            };
             let one = |k: &str, names: &[&str], to: &mut usize| -> Result<(), String> {
                 if let Some(v) = w.get(k) {
                     *to = names
@@ -394,12 +434,12 @@ impl Design {
             Some(Value::Bool(b)) => *b,
             Some(v) => return Err(format!("body: true or false is expected, not {v}")),
         };
-        // (From further away, half of its long hair, each hair wider, looks the same.)
+        // (From further away, a fifth of its long hair, each hair wider, looks the same.)
         finish.hair = number(o, "", "strands", 0.05, 1.0)?.unwrap_or(
             if finish.close || g.hair.top < crate::hair::LONG {
                 1.0
             } else {
-                0.5
+                0.22
             },
         );
         let form = match o.get("for").map(|v| v.as_str().unwrap_or_default()) {

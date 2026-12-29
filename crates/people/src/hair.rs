@@ -1,6 +1,6 @@
 //! Hair, one by one: on the head, the jaw and the brows, and the down that covers all skin. Each has a root on a triangle of the skin, and goes with it.
 
-use crate::genes::{Dice, Genes, lisse};
+use crate::genes::{Comb, Dice, Genes, lisse};
 use crate::model::Part;
 use crate::skin::tone;
 use crate::zones::{self, SIDE};
@@ -70,6 +70,7 @@ pub fn grow(g: &Genes, ground: &Ground, eyes: &[Vec3; 2], salt: u64) -> Vec<Stra
     let mut v = Vec::new();
     let of_head = dye(g.hair.brown, g.hair.red);
     let whorl = Vec3::new(-0.4, 13.2, -4.5);
+    let long_enough = lisse(0.018, 0.032, g.hair.top);
     for (rank, (t, uv)) in ground.triangles.iter().zip(ground.uv).enumerate() {
         let first = v.len();
         let [a, b, c] = t.map(|i| i as usize);
@@ -145,7 +146,11 @@ pub fn grow(g: &Genes, ground: &Ground, eyes: &[Vec3; 2], salt: u64) -> Vec<Stra
                 0,
                 scalp,
                 290.0 * (1.0 - 0.35 * g.hair.gone),
-                (g.hair.sides + (g.hair.top - g.hair.sides) * lisse(6.5, 11.0, q.y))
+                (g.hair.sides
+                    + (g.hair.top - g.hair.sides)
+                        * lisse(6.8, 10.6, q.y)
+                        // (Cut to the head: shorter where it turns down to a side.)
+                        * (1.0 - 0.40 * lisse(4.2, 7.0, q.x.abs())))
                     * (1.0
                         - 0.72
                             * lisse(6.2, 4.6, q.y)
@@ -181,10 +186,25 @@ pub fn grow(g: &Genes, ground: &Ground, eyes: &[Vec3; 2], salt: u64) -> Vec<Stra
                 let flows = match kind {
                     0 => {
                         let low = lisse(9.5, 4.0, q.y);
-                        ((p * 100.0 - whorl).normalize_or_zero() * (1.2 - low)
+                        let falls = ((p * 100.0 - whorl).normalize_or_zero() * (1.2 - low)
                             + Vec3::NEG_Y * (0.25 + low)
                             + Vec3::Z * 0.3)
-                            .normalize_or(Vec3::NEG_Y)
+                            .normalize_or(Vec3::NEG_Y);
+                        // (What is long enough on top is combed: to a side, from a parting, or back. At the crown it still goes round.)
+                        let top = lisse(7.4, 9.4, q.y) * lisse(-5.0, -1.0, q.z) * long_enough;
+                        let combed = match g.hair.combed {
+                            Comb::Forward => falls,
+                            Comb::Back => Vec3::new(0.05 * q.x, 0.05, -1.0),
+                            Comb::Aside(side) => {
+                                let from = (q.x * side + 3.6) * 0.8;
+                                let over = lisse(-0.8, 0.8, from);
+                                Vec3::new(-side, -0.55, -0.35)
+                                    .lerp(Vec3::new(side, 0.10, -0.55), over)
+                            }
+                        };
+                        falls
+                            .lerp(combed.normalize_or(falls), top)
+                            .normalize_or(falls)
                     }
                     1 => (Vec3::NEG_Y * (1.0 - 0.45 * z.moustache)
                         + Vec3::X

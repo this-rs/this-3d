@@ -76,7 +76,7 @@ pub const BOTTOMS: [(&str, Trousers, Weave); 7] = [
     (
         "jeans",
         Trousers {
-            ease: 0.055,
+            ease: 0.045,
             end: 0.415,
             above: 0.034,
         },
@@ -103,7 +103,7 @@ pub const BOTTOMS: [(&str, Trousers, Weave); 7] = [
     (
         "shorts",
         Trousers {
-            ease: 0.12,
+            ease: 0.07,
             end: 0.0,
             above: 0.50,
         },
@@ -139,6 +139,8 @@ pub struct Attire {
     pub top: (usize, Vec3),
     pub bottom: (usize, Vec3),
     pub shoes: (usize, Vec3),
+    /// It is to be taken off, or put on: arms hang as far from the body as the widest of clothes need, whatever these are, for all of them to go on the same shoulders.
+    pub apart: bool,
 }
 
 impl Attire {
@@ -159,6 +161,11 @@ impl Attire {
     }
     /// How far from a body its arms have to hang for what falls around it (metres).
     pub fn room(&self) -> f32 {
+        if self.apart {
+            let widest = |v: &[f32]| v.iter().copied().fold(0.0, f32::max);
+            return (0.012 + 0.12 * widest(&TOPS.map(|t| t.1.ease)))
+                .max(0.016 + 0.16 * widest(&BOTTOMS.map(|b| b.1.ease)));
+        }
         let (_, top, _) = TOPS[self.top.0];
         let bottom = BOTTOMS[self.bottom.0].1.ease;
         let falls = !matches!(TOPS[self.top.0].0, "none" | "sports top" | "tank top");
@@ -236,6 +243,7 @@ impl Attire {
                     )
                 },
             ),
+            apart: false,
         }
     }
 }
@@ -1192,6 +1200,7 @@ pub fn dress(
             .map(|t| [t[0], t[1], t[2]])
             .collect(),
     );
+    let falls = Tree::new(cloths.iter().flatten().copied().collect());
     let (mut hides, mut press) = (vec![false; mesh.indices.len() / 3], vec![0.0; mean.len()]);
     let mut flesh = mesh.clone();
     for (q, d) in flesh.places.iter_mut().zip(&under) {
@@ -1199,7 +1208,7 @@ pub fn dress(
     }
     for (piece, colour, over) in [(bottom, wears.bottom.1, None), (top, wears.top.1, bottom)] {
         let Some(piece) = piece else { continue };
-        let put = close::put(
+        let mut put = close::put(
             piece,
             colour,
             &close::On {
@@ -1222,9 +1231,58 @@ pub fn dress(
         for (h, x) in close.0.iter_mut().zip(put.far) {
             *h = h.max(x);
         }
+        // (What of it goes into trousers goes in deeper the further down, and what no one sees there is not drawn: a thigh that swings would bring it out.)
+        let mut mesh = put.mesh;
+        if !openings.is_empty() {
+            let gone = hidden(&falls, &mesh.places, &mesh.normals, 0.08);
+            let far: Vec<f32> = each(mesh.places.len(), |i| {
+                openings
+                    .iter()
+                    .map(|e| e.distance_squared(mesh.places[i]))
+                    .fold(f32::MAX, f32::min)
+                    .sqrt()
+            });
+            for i in (0..mesh.places.len()).filter(|i| gone[*i]) {
+                let n = mesh.normals[i];
+                mesh.places[i] -= n * (0.0015 + 0.009 * lisse(0.002, 0.025, far[i]));
+            }
+            // (And at the belt, both go together.)
+            if let Some(b) = worn.first().filter(|w| w.name == BOTTOMS[wears.bottom.0].0) {
+                let with = each(mesh.places.len(), |i| {
+                    let much = lisse(0.055, 0.012, far[i]);
+                    (much > 0.0).then(|| {
+                        b.mesh
+                            .places
+                            .iter()
+                            .enumerate()
+                            .map(|(k, q)| (q.distance_squared(mesh.places[i]), k))
+                            .min_by(|a, b| a.0.total_cmp(&b.0))
+                            .filter(|(d, _)| *d < 0.05 * 0.05)
+                            .map(|(_, k)| (much, k))
+                    })?
+                });
+                for (f, w) in put.follows.iter_mut().zip(with) {
+                    if let Some((much, k)) = w {
+                        *f = Follows::between([(&*f, 1.0 - much), (&b.follows[k], much)]);
+                    }
+                }
+            }
+            mesh.indices = mesh
+                .indices
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .filter(|t| {
+                    !t.iter()
+                        .all(|i| gone[*i as usize] && far[*i as usize] > 0.035)
+                })
+                .flatten()
+                .copied()
+                .collect();
+        }
         worn.push(Worn {
             name: piece.name(),
-            mesh: put.mesh,
+            mesh,
             follows: put.follows,
             maps: Some(put.maps),
             under: Vec::new(),
@@ -1253,7 +1311,6 @@ pub fn dress(
             .collect()
     };
     let loose = Tree::new(cloths.iter().flatten().copied().chain(shod_in).collect());
-    let falls = Tree::new(cloths.iter().flatten().copied().collect());
     // (An ankle goes into its shoe as one: the edge of a shoe is thinner than its skin has points.)
     let mut sinks = each(mesh.places.len(), |i| {
         let (p, n) = (mesh.places[i], mesh.normals[i]);
@@ -1278,7 +1335,7 @@ pub fn dress(
             .fold(f32::MAX, f32::min)
             .sqrt();
         let deep = if covered {
-            0.006 * lisse(0.010, 0.040, far)
+            0.006 * lisse(0.010, 0.040, far) + 0.006 * lisse(0.030, 0.060, far)
         } else {
             0.0
         };

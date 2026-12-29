@@ -751,6 +751,7 @@ pub(crate) struct Hairs {
 }
 /// How many hairs a scene has at most, long and short; how many points each has.
 const HAIRS: [(usize, usize); 2] = [(24_000, 20), (24_000, 5)];
+const CURLED: (usize, usize) = (15_000, 36);
 /// How wide a cell is, of the grid that tells how much hair there is (metres).
 const CELL: f32 = 0.006;
 
@@ -837,18 +838,20 @@ fn standing(p: &Person) -> Sets {
     };
     let mut sets = Sets::new();
     if !long.is_empty() {
-        let (most, points) = HAIRS[0];
+        // (Curls take more points: fewer of them are told.)
+        let nodes = long[0].nodes.len();
+        let (most, points) = if nodes == NODES { HAIRS[0] } else { CURLED };
         let kept = some(long.len(), most);
         let mut at: Vec<Vec3> = kept
             .iter()
             .flat_map(|i| {
                 (0..points).map(|k| {
-                    let x = k as f32 / (points - 1) as f32 * (NODES - 1) as f32;
-                    let j = (x as usize).min(NODES - 2);
+                    let x = k as f32 / (points - 1) as f32 * (nodes - 1) as f32;
+                    let j = (x as usize).min(nodes - 2);
                     let l = &long[*i].nodes;
                     // (Through its points, not from one to the next.)
                     let [a, b, c, e] =
-                        [j.saturating_sub(1), j, j + 1, (j + 2).min(NODES - 1)].map(|k| l[k]);
+                        [j.saturating_sub(1), j, j + 1, (j + 2).min(nodes - 1)].map(|k| l[k]);
                     let t = x - j as f32;
                     0.5 * (2.0 * b
                         + (c - a) * t
@@ -886,7 +889,10 @@ fn standing(p: &Person) -> Sets {
                 (0..points).map(move |k| {
                     let t = k as f32 / (points - 1) as f32;
                     if k > 0 {
-                        at += s.towards.lerp(flat, 0.62 * t).normalize_or(flat) * s.length
+                        // (A head is round: what lies on it turns with it, and a little more, for its weight.)
+                        let round = s.normal * (1.15 * t * s.length / 0.095);
+                        at += (s.towards.lerp(flat, 0.62 * t) - round).normalize_or(flat)
+                            * s.length
                             / (points - 1) as f32;
                     }
                     at
@@ -1195,16 +1201,17 @@ pub(crate) fn ribbons(p: &Person) -> Ribbons {
     });
     for (i, l) in locks.into_iter().step_by(every).enumerate() {
         let mut line = Vec::new();
-        for k in THROUGH {
+        let last = l.nodes.len() - 1;
+        for k in THROUGH.map(|k| k * last / (NODES - 1)) {
             // (What goes under the clothes, which are thicker than the skin that the lock was let fall on, is not drawn.)
             if k > 2 && (l.nodes[k].y < edge || garment.is_some_and(|m| under(l.nodes[k], m))) {
                 break;
             }
-            let way = (l.nodes[(k + 1).min(NODES - 1)] - l.nodes[k.saturating_sub(1)])
+            let way = (l.nodes[(k + 1).min(last)] - l.nodes[k.saturating_sub(1)])
                 .normalize_or(Vec3::NEG_Y);
             let out = l.nodes[k] - skull;
             let normal = (out - way * out.dot(way)).normalize_or(Vec3::Z);
-            let t = k as f32 / (NODES - 1) as f32;
+            let t = k as f32 / last as f32;
             // (Each card at its own height, as hair lies on hair.)
             let lift = 0.0012 + 0.0009 * (i % 4) as f32;
             line.push((

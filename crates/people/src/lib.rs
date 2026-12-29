@@ -97,4 +97,5 @@ pub mod tissue;
 #[cfg(feature = "make")]
 pub mod tongue;
 #[cfg(feature = "make")]
+pub mod wardrobe;
 pub mod zones;

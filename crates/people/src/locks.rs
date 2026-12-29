@@ -10,13 +10,19 @@ use glam::{IVec3, Quat, Vec3};
 use std::collections::HashMap;
 use std::f32::consts::TAU;
 
-/// How many points a long hair has.
+/// How many points the way of a lock has.
 pub const NODES: usize = 24;
+/// How many a hair of it has: as many, or enough to tell its curls.
+pub fn points(curl: f32) -> usize {
+    if curl < CURLS { NODES } else { 40 }
+}
+/// From how curly on it goes round and round.
+const CURLS: f32 = 0.28;
 
 /// A long hair: its points, from the root; its colour; how wide it is (metres); the triangle that holds it.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Long {
-    pub nodes: [Vec3; NODES],
+    pub nodes: Vec<Vec3>,
     pub colour: Vec3,
     pub wide: f32,
     pub on: u32,
@@ -296,9 +302,9 @@ struct Falling {
 /// is more hair than loose hair takes room, it is pushed to where there is less. That is what makes a head of hair as thick as it is, and what spreads it over a shoulder.
 /// (Positions first, one pass from the root: Müller, Kim and Chentanez, "Fast Simulation of Inextensible Hair and Fur", 2012; how much there is, on a grid: Petrovic, Henne and
 /// Anderson, "Volumetric Methods for Simulation and Rendering of Hair", 2005.)
-fn settle(around: &Around, ways: &mut [Vec<Vec3>], thick: &[f32], layers: &[f32]) {
+fn settle(around: &Around, ways: &mut [Vec<Vec3>], thick: &[f32], layers: &[f32], loose: f32) {
     const DT: f32 = 1.0 / 150.0;
-    const TIMES: usize = 300;
+    const TIMES: usize = 360;
     let mut all: Vec<Falling> = ways
         .iter()
         .zip(thick)
@@ -417,7 +423,7 @@ fn settle(around: &Around, ways: &mut [Vec<Vec3>], thick: &[f32], layers: &[f32]
                     let (m, with) = read(p);
                     // It goes with the hair around it, and slowly: air holds it.
                     let mut v = v.lerp(with, if m > 0.01 { 0.35 } else { 0.0 }) * 0.94;
-                    let press = |p: Vec3| (read(p).0 / LOOSE - 1.0).max(0.0);
+                    let press = |p: Vec3| (read(p).0 / loose - 1.0).max(0.0);
                     let e = ROOM;
                     let push = Vec3::new(
                         press(p - Vec3::X * e) - press(p + Vec3::X * e),
@@ -478,7 +484,7 @@ fn settle(around: &Around, ways: &mut [Vec<Vec3>], thick: &[f32], layers: &[f32]
                     if touches {
                         let up = around.slope(to[n]);
                         let along = v[n] - up * v[n].dot(up);
-                        v[n] -= along * 0.22;
+                        v[n] -= along * 0.10;
                     }
                 }
                 Falling {
@@ -653,6 +659,12 @@ pub fn grow(g: &Genes, grounds: &[Ground; 2], kept: &[bool]) -> [Vec<Long>; 2] {
     }
     let mut keys: Vec<(IVec3, Sums)> = locks.into_iter().collect();
     keys.sort_by_key(|k| k.0.to_array());
+    // Curls: how wide each is, how far apart, and so how much longer a hair is than the way it goes.
+    let coil = 0.0105 * lisse(CURLS - 0.08, 0.85, g.hair.curl);
+    let pitch = 0.080 + (0.032 - 0.080) * lisse(CURLS, 0.95, g.hair.curl);
+    let round = if g.hair.curl < CURLS { 0.0 } else { coil };
+    let winds = (1.0 + (TAU * round / pitch).powi(2)).sqrt();
+    let points = points(g.hair.curl);
     let mut ways: Vec<Vec<Vec3>> = each(keys.len(), |i| {
         let (own, l) = &keys[i];
         fall(
@@ -662,7 +674,7 @@ pub fn grow(g: &Genes, grounds: &[Ground; 2], kept: &[bool]) -> [Vec<Long>; 2] {
             l.0 / l.4,
             l.1.normalize_or(Vec3::Y),
             l.2 / l.4,
-            l.3 / l.4 * (0.94 + 0.12 * draw(*own, 2)),
+            l.3 / l.4 * (0.94 + 0.12 * draw(*own, 2)) / winds,
             *own,
         )
         .to_vec()
@@ -675,50 +687,63 @@ pub fn grow(g: &Genes, grounds: &[Ground; 2], kept: &[bool]) -> [Vec<Long>; 2] {
     let middle = Vec3::new(0.0, top.y - 0.095, low.z + 0.095);
     // (A lock that lost the head and stands out in the air goes the way of the one beside it: one in some hundreds does. Without it, one would see the skin it grows on.)
     let root = |i: usize| keys[i].1.0 / keys[i].1.4;
-    let lost: Vec<bool> = ways
-        .iter()
-        .enumerate()
-        .map(|(i, w)| {
-            let most = root(i).distance(middle).max(0.096) + 0.029 + 0.014 * g.hair.curl;
-            // (A head is longer than it is wide, and hair stands higher over a brow.)
-            w.iter().any(|p| {
-                let far = Vec3::new(p.x, 0.0, (p.z + 0.02) * if p.z > 0.0 { 0.86 } else { 1.0 });
-                // (Nor does it stand over the skull further than hair is thick.)
-                p.y > -0.12 && far.length() > 0.152 || p.y > middle.y && p.distance(middle) > most
+    let found = |ways: &mut Vec<Vec<Vec3>>, high: f32| {
+        let lost: Vec<bool> = ways
+            .iter()
+            .enumerate()
+            .map(|(i, w)| {
+                let most = root(i).distance(middle).max(0.096) + high;
+                // (A head is longer than it is wide, and hair stands higher over a brow.)
+                w.iter().any(|p| {
+                    let far =
+                        Vec3::new(p.x, 0.0, (p.z + 0.02) * if p.z > 0.0 { 0.86 } else { 1.0 });
+                    // (Nor does it stand over the skull further than hair is thick, or go over the face.)
+                    p.y > -0.12 && far.length() > 0.152
+                        || p.y > middle.y && p.distance(middle) > most
+                        || p.y > -0.09 && p.y < 0.045 && p.x.abs() < 0.056 && p.z > 0.050
+                })
             })
-        })
-        .collect();
-    let taken: Vec<Option<usize>> = each(keys.len(), |i| {
-        if !lost[i] {
-            return None;
+            .collect();
+        let taken: Vec<Option<usize>> = each(keys.len(), |i| {
+            if !lost[i] {
+                return None;
+            }
+            (0..keys.len()).filter(|j| !lost[*j]).min_by(|a, b| {
+                root(*a)
+                    .distance_squared(root(i))
+                    .total_cmp(&root(*b).distance_squared(root(i)))
+            })
+        });
+        for (i, from) in taken.iter().enumerate() {
+            if let Some(j) = *from {
+                let off = root(i) - root(j);
+                ways[i] = ways[j]
+                    .iter()
+                    .enumerate()
+                    // (Beside it at first, and less and less.)
+                    .map(|(n, p)| *p + off * (1.0 - 0.6 * n as f32 / (NODES - 1) as f32))
+                    .collect();
+            }
         }
-        (0..keys.len()).filter(|j| !lost[*j]).min_by(|a, b| {
-            root(*a)
-                .distance_squared(root(i))
-                .total_cmp(&root(*b).distance_squared(root(i)))
-        })
-    });
-    for (i, from) in taken.iter().enumerate() {
-        if let Some(j) = *from {
-            let off = root(i) - root(j);
-            ways[i] = ways[j]
-                .iter()
-                .enumerate()
-                // (Beside it at first, and less and less.)
-                .map(|(n, p)| *p + off * (1.0 - 0.6 * n as f32 / (NODES - 1) as f32))
-                .collect();
-        }
-    }
+    };
+    found(&mut ways, 0.029 + 0.014 * g.hair.curl);
     let thick: Vec<f32> = keys
         .iter()
-        .map(|k| k.1.4 * std::f32::consts::PI * (own_wide * 0.5).powi(2))
+        .map(|k| k.1.4 * winds * std::f32::consts::PI * (own_wide * 0.5).powi(2))
         .collect();
     // (Hair on the outside lies on hair on the inside: over the skull each lock keeps off the skin by its own depth.)
     let layers: Vec<f32> = keys
         .iter()
         .map(|k| 0.001 + style.full * (0.002 + 0.008 * draw(k.0, 1)))
         .collect();
-    settle(&around, &mut ways, &thick, &layers);
+    settle(
+        &around,
+        &mut ways,
+        &thick,
+        &layers,
+        LOOSE * (1.0 - 0.6 * g.hair.curl),
+    );
+    found(&mut ways, 0.022 + 0.020 * g.hair.curl);
     // (The middle of each wisp.)
     let mut wisps: HashMap<IVec3, (Vec3, f32)> = HashMap::new();
     for r in &roots {
@@ -764,43 +789,57 @@ pub fn grow(g: &Genes, grounds: &[Ground; 2], kept: &[bool]) -> [Vec<Long>; 2] {
         let wild = Vec3::new(d.both(), d.both(), d.both()) * (0.0016 + 0.009 * stray) * has;
         let away =
             (r.normal + Vec3::new(d.both(), 0.5 * d.both(), d.both()) * 0.7) * 0.024 * free * has;
-        let nodes = std::array::from_fn(|n| {
-            let t = n as f32 / (NODES - 1) as f32;
-            if n == 0 {
-                return r.place - r.normal * 0.0004;
-            }
-            let x = t * shorter * (NODES - 1) as f32;
-            let (j, f) = (
-                (x as usize).min(NODES - 2),
-                x - (x as usize).min(NODES - 2) as f32,
-            );
-            let along = (way[j + 1] - way[j]).normalize_or(Vec3::NEG_Y);
-            let side = along.cross(Vec3::new(0.3, 0.2, 0.93)).normalize_or(Vec3::X);
-            let (s, c) = (phase + turns * t * TAU).sin_cos();
-            let coil =
-                (side * c + along.cross(side) * s) * (radius * has.sqrt() * lisse(0.02, 0.3, t));
-            let share = 1.0 - 0.72 * lisse(0.25, 1.0, t);
-            let spread = (1.0 - gather * lisse(0.3, 1.0, t)) * (1.0 + 0.5 * lisse(0.0, 0.5, t));
-            let on =
-                |w: &[Vec3], middle: Vec3| w[j].lerp(w[j + 1], f) + (r.place - middle) * spread;
-            let (mut p, mut sum) = (on(way, middle), 1.0);
-            for (o, much) in goes.iter().filter(|g| g.1 > 0.0) {
-                let l = &keys[*o].1;
-                p += on(&ways[*o], l.0 / l.4) * (much * share);
-                sum += much * share;
-            }
-            let p = p / sum - in_wisp * (holds * lisse(0.05, 0.7, t))
-                + coil
-                + wild * t.powf(1.3)
-                + away * (t * std::f32::consts::PI * 0.62).sin();
-            // (Never under the skin.)
-            let d = around.read(p);
-            if d < 0.001 {
-                p + around.slope(p) * (0.001 - d)
-            } else {
-                p
-            }
-        });
+        let turned = 0.45 * d.both();
+        let nodes: Vec<Vec3> = (0..points)
+            .map(|n| {
+                let t = n as f32 / (points - 1) as f32;
+                if n == 0 {
+                    return r.place - r.normal * 0.0004;
+                }
+                let x = t * shorter * (NODES - 1) as f32;
+                let (j, f) = (
+                    (x as usize).min(NODES - 2),
+                    x - (x as usize).min(NODES - 2) as f32,
+                );
+                let along = (way[j + 1] - way[j]).normalize_or(Vec3::NEG_Y);
+                let side = along.cross(Vec3::new(0.3, 0.2, 0.93)).normalize_or(Vec3::X);
+                let (s, c) = (phase + turns * t * TAU).sin_cos();
+                // (The hairs of a lock go round together: that is a curl.)
+                let gone = x * way[0].distance(way[1]);
+                let (s, c, wide) = if round > 0.0 {
+                    let (s, c) = (draw(r.lock, 3) * TAU + turned + TAU * gone / pitch).sin_cos();
+                    (
+                        s,
+                        c,
+                        round * (0.8 + 0.4 * draw(r.lock, 7)) * lisse(0.008, 0.050, gone),
+                    )
+                } else {
+                    (s, c, radius * has.sqrt() * lisse(0.02, 0.3, t))
+                };
+                let coil = (side * c + along.cross(side) * s) * wide;
+                let share = 1.0 - 0.72 * lisse(0.25, 1.0, t);
+                let spread = (1.0 - gather * lisse(0.3, 1.0, t)) * (1.0 + 0.5 * lisse(0.0, 0.5, t));
+                let on =
+                    |w: &[Vec3], middle: Vec3| w[j].lerp(w[j + 1], f) + (r.place - middle) * spread;
+                let (mut p, mut sum) = (on(way, middle), 1.0);
+                for (o, much) in goes.iter().filter(|g| g.1 > 0.0) {
+                    let l = &keys[*o].1;
+                    p += on(&ways[*o], l.0 / l.4) * (much * share);
+                    sum += much * share;
+                }
+                let p = p / sum - in_wisp * (holds * lisse(0.05, 0.7, t))
+                    + coil
+                    + wild * t.powf(1.3)
+                    + away * (t * std::f32::consts::PI * 0.62).sin();
+                // (Never under the skin.)
+                let d = around.read(p);
+                if d < 0.001 {
+                    p + around.slope(p) * (0.001 - d)
+                } else {
+                    p
+                }
+            })
+            .collect();
         // (One that would lie across the throat, or over the face, was brushed away.)
         if nodes.iter().any(|p: &Vec3| {
             p.y < -0.070 && p.y > -0.20 && p.x.abs() < 0.046 && p.z > 0.012
