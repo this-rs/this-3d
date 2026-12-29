@@ -15,10 +15,11 @@ use this_3d_clusters::{Options, cook, glb as read, pictures};
 use this_3d_places::{
     chair::{self, Brief, Design},
     dress::{Beam, Lamp, Matter, Part as DressPart, Seen, Spot, Stand, Surface},
-    furnish::{Layout, Program},
+    furnish::{Layout, LayoutBrief, Program},
     interior::{BoxMm, Face, Finish},
     parcel_plan::{ParcelFinishes, ParcelInteriorPlan},
 };
+use this_inert_generator::cdcl_open::Budget;
 
 /// How many lamps are lit, the nearest to the eye; how many frames are drawn; the picture.
 const LAMPS: usize = 12;
@@ -27,12 +28,20 @@ const SIZE: (u32, u32) = (1280, 720);
 
 fn main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let (to, parcel_id, furnished, resolved_chairs) = match args.as_slice() {
-        [to, parcel_id] => (to, parcel_id, false, false),
-        [to, parcel_id, programme] if programme == "cafe" => (to, parcel_id, true, false),
-        [to, parcel_id, programme] if programme == "cafe-resolved" => (to, parcel_id, true, true),
+    let (to, parcel_id, furnished, resolved_chairs, planned) = match args.as_slice() {
+        [to, parcel_id] => (to, parcel_id, false, false, None),
+        [to, parcel_id, programme] if programme == "cafe" => (to, parcel_id, true, false, None),
+        [to, parcel_id, programme] if programme == "cafe-resolved" => {
+            (to, parcel_id, true, true, None)
+        }
+        [to, parcel_id, programme] if programme == "cafe-planned" => {
+            (to, parcel_id, true, true, Some(Program::Cafe))
+        }
+        [to, parcel_id, programme] if programme == "dining-work-planned" => {
+            (to, parcel_id, true, true, Some(Program::DiningWork))
+        }
         _ => {
-            return Err("parcel_capture folder parcel_id (choose a one-storey parcel from waterfront-parcels.json; optional cafe or cafe-resolved programme)".into());
+            return Err("parcel_capture folder parcel_id (choose a one-storey parcel from waterfront-parcels.json; optional cafe, cafe-resolved, cafe-planned or explicit dining-work-planned programme)".into());
         }
     };
     let fixture: serde_json::Value =
@@ -45,12 +54,40 @@ fn main() -> Result<(), String> {
         .find(|p| p["parcel_id"] == *parcel_id)
         .ok_or("unknown source parcel")?;
     let initial = ParcelInteriorPlan::read(item)?;
-    let layout = furnished
-        .then(|| {
-            Program::from_frontage(&initial, &item["source"])
-                .and_then(|program| Layout::generate(&initial, program))
+    let solved_layout = planned
+        .map(|program| {
+            if program == Program::Cafe {
+                Program::from_frontage(&initial, &item["source"])?;
+            }
+            Layout::generate_constrained(
+                &initial,
+                LayoutBrief {
+                    program,
+                    min_groups: if program == Program::Cafe { 4 } else { 2 },
+                    min_aisle_mm: 1400,
+                    preferred_lane_start_mm: None,
+                },
+                9,
+                Budget {
+                    conflicts: 60_000,
+                    decisions: 100_000,
+                    propagations: 10_000_000,
+                    steps: 20_000_000,
+                },
+            )
+            .map_err(|e| format!("room design refused: {e:?}"))
         })
         .transpose()?;
+    let layout = if let Some(solved) = &solved_layout {
+        Some(solved.layout.clone())
+    } else {
+        furnished
+            .then(|| {
+                Program::from_frontage(&initial, &item["source"])
+                    .and_then(|program| Layout::generate(&initial, program))
+            })
+            .transpose()?
+    };
     let mut fitted = item.clone();
     if let Some(layout) = &layout {
         let level = fitted["levels"]
@@ -238,7 +275,10 @@ fn main() -> Result<(), String> {
     )
     .map_err(|e| e.to_string())?;
     if let Some(layout) = &layout {
-        let mut receipt = layout.receipt();
+        let mut receipt = solved_layout
+            .as_ref()
+            .map(|s| s.receipt())
+            .unwrap_or_else(|| layout.receipt());
         if resolved_chairs {
             receipt["chair_box_fixtures_are_allocations_only"] = json!(true);
             receipt["resolved_chairs"] = json!(chair_receipts);
