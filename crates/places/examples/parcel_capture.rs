@@ -14,6 +14,7 @@ use serde_json::json;
 use this_3d_clusters::{Options, cook, glb as read, pictures};
 use this_3d_places::{
     dress::{Beam, Lamp, Matter, Surface},
+    furnish::{Layout, Program},
     interior::{Face, Finish},
     parcel_plan::{ParcelFinishes, ParcelInteriorPlan},
 };
@@ -25,8 +26,12 @@ const SIZE: (u32, u32) = (1280, 720);
 
 fn main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [to, parcel_id] = args.as_slice() else {
-        return Err("parcel_capture folder parcel_id (choose a one-storey parcel from waterfront-parcels.json)".into());
+    let (to, parcel_id, furnished) = match args.as_slice() {
+        [to, parcel_id] => (to, parcel_id, false),
+        [to, parcel_id, programme] if programme == "cafe" => (to, parcel_id, true),
+        _ => {
+            return Err("parcel_capture folder parcel_id (choose a one-storey parcel from waterfront-parcels.json; optional cafe programme)".into());
+        }
     };
     let fixture: serde_json::Value =
         serde_json::from_str(include_str!("../tests/fixtures/waterfront-parcels.json"))
@@ -37,7 +42,24 @@ fn main() -> Result<(), String> {
         .iter()
         .find(|p| p["parcel_id"] == *parcel_id)
         .ok_or("unknown source parcel")?;
-    let plan = ParcelInteriorPlan::read(item)?;
+    let initial = ParcelInteriorPlan::read(item)?;
+    let layout = furnished
+        .then(|| {
+            Program::from_frontage(&initial, &item["source"])
+                .and_then(|program| Layout::generate(&initial, program))
+        })
+        .transpose()?;
+    let mut fitted = item.clone();
+    if let Some(layout) = &layout {
+        let level = fitted["levels"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|l| l["key"] == layout.level)
+            .ok_or("missing fitting level")?;
+        level["fixtures"] = layout.fixture_json();
+    }
+    let plan = ParcelInteriorPlan::read(&fitted)?;
     let [level] = plan.levels() else {
         return Err("this first capture requires a complete one-storey parcel".into());
     };
@@ -62,7 +84,20 @@ fn main() -> Result<(), String> {
             Finish::Plain(plain),
             Finish::Plain(plain),
         ],
-        fixtures: Default::default(),
+        fixtures: [
+            ("tabletop", [0.46, 0.28, 0.13], 0.44),
+            ("frame", [0.19, 0.10, 0.045], 0.56),
+            ("seat", [0.34, 0.19, 0.08], 0.51),
+            ("worktop", [0.29, 0.16, 0.07], 0.39),
+            ("cabinet", [0.24, 0.125, 0.065], 0.60),
+        ]
+        .into_iter()
+        .map(|(slot, colour, roughness)| {
+            let mut m = Matter::plain(colour, colour).of(Surface::Wood, 0.6);
+            m.roughness = roughness;
+            (slot.into(), Finish::Plain(m))
+        })
+        .collect(),
     };
     let mut interior = plan.shell(level.key, &catalog)?;
     let opening = level
@@ -102,6 +137,13 @@ fn main() -> Result<(), String> {
         serde_json::to_string_pretty(item).map_err(|e| e.to_string())?,
     )
     .map_err(|e| e.to_string())?;
+    if let Some(layout) = &layout {
+        std::fs::write(
+            format!("{to}/furnishing.json"),
+            serde_json::to_string_pretty(&layout.receipt()).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+    }
     std::fs::write(format!("{to}/place.glb"), raw).map_err(|e| e.to_string())?;
     std::fs::write(format!("{to}/place.clus"), cooked.bytes()).map_err(|e| e.to_string())?;
     let file = std::fs::File::create(format!("{to}/place.pics")).map_err(|e| e.to_string())?;

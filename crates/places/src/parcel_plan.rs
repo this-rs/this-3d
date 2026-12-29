@@ -304,6 +304,9 @@ impl ParcelInteriorPlan {
     pub fn frame(&self) -> &Frame {
         &self.frame
     }
+    pub fn wall_mm(&self) -> i32 {
+        self.wall_mm
+    }
     pub fn size_mm(&self) -> [i32; 2] {
         self.size_mm
     }

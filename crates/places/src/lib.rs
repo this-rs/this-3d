@@ -11,6 +11,7 @@ pub mod age;
 pub mod bond;
 pub mod cave;
 pub mod dress;
+pub mod furnish;
 pub mod glb;
 pub mod halls;
 pub mod interior;

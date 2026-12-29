@@ -8,6 +8,8 @@
 //! A picture is a face of the quarry some metres wide, and no stone shows all of it: each is cut out where the quarry looks like what
 //! that stone has to be (`Quarry::cut`), pale or black with smoke, and no two are cut at the same place.
 
+pub mod wood;
+
 use crate::noise::{hash, smoothstep, unit};
 use crate::shapes::{Mesh, STRIDE};
 use glam::{Vec2, Vec3};

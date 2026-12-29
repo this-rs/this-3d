@@ -1,0 +1,258 @@
+//! A measured microfinish for wood, in the same picture format as the quarry.
+//! It is a procedural material, not measured wood anatomy or macro relief: the
+//! colour variation, micro-height, normal slope and roughness share a grain field.
+
+use super::{Picture, Sheet, Shown, rows, side_of, way};
+use crate::shapes::{Mesh, STRIDE};
+use glam::{Vec2, Vec3};
+use std::collections::HashMap;
+use std::f32::consts::TAU;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Face {
+    Along,
+    Across,
+}
+
+/// The repeated width in metres is explicit. Reject unreasonable sizes before allocation.
+pub fn valid(side: usize, metres: f32) -> bool {
+    (16..=4096).contains(&side)
+        && side.is_power_of_two()
+        && metres.is_finite()
+        && (0.02..=32.0).contains(&metres)
+}
+
+/// The grain is attached to the part, not the camera or the world's axes. Until
+/// boards carry a material frame of their own, the longest local extent supplies
+/// the default grain direction; ties prefer X, then Y, then Z.
+pub(crate) fn axis(mesh: &Mesh) -> Option<usize> {
+    let (lo, hi) = mesh.vertices.as_chunks::<STRIDE>().0.iter().fold(
+        (Vec3::INFINITY, Vec3::NEG_INFINITY),
+        |(lo, hi), v| {
+            let p = Vec3::from_slice(v);
+            (lo.min(p), hi.max(p))
+        },
+    );
+    let span = hi - lo;
+    if !span.is_finite() || span.max_element() <= 0.0 {
+        return None;
+    }
+    Some((1..3).fold(0, |a, b| if span[b] > span[a] { b } else { a }))
+}
+
+/// Both faces of a grain: long fibres on the faces parallel to its axis,
+/// cut ends on the others. Texture coordinates are in local metres before
+/// repeat scaling; rolling/moving the part does not change its grain.
+pub(crate) fn sheets(mesh: &Mesh, metres: f32, axis: usize) -> [Sheet; 2] {
+    let of = |i: u32, k: usize| Vec3::from_slice(&mesh.vertices[i as usize * STRIDE + k..]);
+    let mut out = [Sheet::default(), Sheet::default()];
+    let mut told = [HashMap::new(), HashMap::new()];
+    for t in mesh.indices.as_chunks::<3>().0 {
+        let [a, b, c] = t.map(|i| of(i, 0));
+        let (side, n) = side_of((b - a).cross(c - a));
+        let across = usize::from(n[axis] != 0.0);
+        let (along, up) = if across == 1 {
+            way(n)
+        } else {
+            let mut u = Vec3::ZERO;
+            u[axis] = 1.0;
+            (u, n.cross(u))
+        };
+        let sheet = &mut out[across];
+        for i in t {
+            let next = sheet.vertices.len() as u32;
+            let at = *told[across].entry((*i, side)).or_insert(next);
+            if at == next {
+                let p = of(*i, 0);
+                let q = Vec2::new(p.dot(along), p.dot(up)) / metres;
+                sheet.vertices.push(Shown {
+                    vertex: *i,
+                    at: [q.x, 1.0 - q.y],
+                    tint: of(*i, 6).min(Vec3::ONE),
+                });
+            }
+            sheet.indices.push(at);
+        }
+    }
+    out
+}
+
+/// A periodic, band-limited grain field: the latewood and fine fibre bands are
+/// scaled in metres before sampling. The end-grain field follows curved rings
+/// rather than incorrectly projecting longitudinal fibres across the cut ends.
+/// This is a plausible finish, not a reconstruction of a particular species.
+#[derive(Debug, Clone, Copy)]
+struct Grain {
+    rings: f32,
+    fibres: f32,
+    phase: f32,
+}
+impl Grain {
+    fn new(side: usize, metres: f32, seed: u32) -> Self {
+        let frequency = |period: f32| (metres / period).round().clamp(1.0, (side / 4) as f32);
+        Self {
+            rings: frequency(0.018),
+            fibres: frequency(0.0025),
+            phase: TAU * crate::noise::unit(crate::noise::hash(0, 0, seed)),
+        }
+    }
+    fn at(self, face: Face, u: f32, v: f32) -> (f32, f32) {
+        let u = u.rem_euclid(1.0);
+        let v = v.rem_euclid(1.0);
+        let (ring, fibre) = match face {
+            Face::Along => {
+                let bend = 0.22 * (TAU * u + self.phase).sin()
+                    + 0.065 * (TAU * (3.0 * u + v) + self.phase).sin();
+                (
+                    TAU * (self.rings * v + bend) + self.phase,
+                    TAU * (self.fibres * v + 2.0 * bend) + self.phase,
+                )
+            }
+            Face::Across => {
+                // A periodic distance from a growth centre; the slope and the
+                // material itself match on opposite sides of the repeat.
+                let x = (0.5 * TAU * (u + 0.19)).sin();
+                let y = (0.5 * TAU * (v + 0.31)).sin();
+                let r = x.hypot(y) / std::f32::consts::PI;
+                (
+                    TAU * self.rings * r + self.phase,
+                    TAU * self.fibres * r + 0.12 * (TAU * u).sin(),
+                )
+            }
+        };
+        let late = (0.5 + 0.5 * ring.cos()).powi(3);
+        let fine = 0.5 + 0.5 * fibre.cos();
+        (late, fine)
+    }
+    /// Micrometres: small enough to be a surface finish, not a change of board dimensions.
+    fn height(self, face: Face, u: f32, v: f32) -> f32 {
+        let (late, fine) = self.at(face, u, v);
+        -0.00006 * late - 0.00003 * fine
+    }
+}
+
+/// One repeating square in the same three maps the existing GLB reader takes.
+/// The diffuse picture is a neutral modulation (the caller's linear wood colour
+/// is still the base colour factor), material factors retain the chosen finish.
+pub fn finish(face: Face, seed: u32, side: usize, metres: f32) -> Result<Picture, String> {
+    if !valid(side, metres) {
+        return Err("invalid wood finish dimensions".into());
+    }
+    let g = Grain::new(side, metres, seed);
+    let pixel = 1.0 / side as f32;
+    let texel = metres * pixel;
+    let mut texels = vec![[[0u8; 3]; 3]; side * side];
+    let byte = |x: f32| (x.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+    rows(side, &mut texels, |j, row| {
+        for (i, t) in row.iter_mut().enumerate() {
+            let u = (i as f32 + 0.5) * pixel;
+            let v = 1.0 - (j as f32 + 0.5) * pixel;
+            let (late, fine) = g.at(face, u, v);
+            let dx = (g.height(face, u + pixel, v) - g.height(face, u - pixel, v)) / (2.0 * texel);
+            let dy = (g.height(face, u, v + pixel) - g.height(face, u, v - pixel)) / (2.0 * texel);
+            let lean = Vec3::new(-dx, -dy, 1.0).normalize();
+            let light = 0.99 - 0.31 * late - 0.08 * fine;
+            let screen = if light <= 0.003_130_8 {
+                12.92 * light
+            } else {
+                1.055 * light.powf(1.0 / 2.4) - 0.055
+            };
+            *t = [
+                [byte(screen); 3],
+                (lean * 0.5 + 0.5).to_array().map(byte),
+                [
+                    byte(1.0 - 0.06 * late),
+                    byte(0.84 + 0.12 * late + 0.04 * fine),
+                    0,
+                ],
+            ];
+        }
+    });
+    let part = |k: usize| texels.iter().map(|t| t[k]).collect();
+    Ok(Picture {
+        side,
+        metres,
+        colour: part(0),
+        lean: part(1),
+        grain: part(2),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn metres_and_grain_are_deterministic_directional_and_periodic() {
+        let side = 128;
+        let metres = 0.6;
+        let p = finish(Face::Along, 11, side, metres).unwrap();
+        assert_eq!(p, finish(Face::Along, 11, side, metres).unwrap());
+        assert_ne!(p, finish(Face::Along, 12, side, metres).unwrap());
+        assert_ne!(p, finish(Face::Across, 11, side, metres).unwrap());
+        let delta = |dx: usize, dy: usize| -> u64 {
+            (0..side * side)
+                .map(|k| {
+                    let (i, j) = (k % side, k / side);
+                    let l = ((j + dy) % side) * side + (i + dx) % side;
+                    u64::from(p.colour[k][0].abs_diff(p.colour[l][0]))
+                })
+                .sum()
+        };
+        let (along, across) = (delta(1, 0), delta(0, 1));
+        assert!(
+            across > along * 3,
+            "grain should be longitudinal: {along} vs {across}"
+        );
+        assert!(p.lean.iter().any(|n| n[0] != 128 || n[1] != 128));
+        assert!(p.grain.iter().all(|t| t[2] == 0) && p.grain.iter().any(|t| t[1] < 250));
+        // Both repeated surfaces are periodic, and the normals are drawn from
+        // the microheight rather than chosen independently of the grain.
+        let g = Grain::new(side, metres, 11);
+        for face in [Face::Along, Face::Across] {
+            for k in 0..31 {
+                let a = k as f32 / 31.0;
+                assert!((g.height(face, 0.0, a) - g.height(face, 1.0, a)).abs() < 1e-8);
+                assert!((g.height(face, a, 0.0) - g.height(face, a, 1.0)).abs() < 1e-8);
+            }
+        }
+        assert!(finish(Face::Along, 0, 31, metres).is_err());
+        assert!(finish(Face::Along, 0, side, f32::NAN).is_err());
+        assert!(finish(Face::Along, 0, side, 0.0).is_err());
+        assert!(finish(Face::Along, 0, side, 33.0).is_err());
+    }
+
+    pub(super) fn board() -> Mesh {
+        let cube = crate::shapes::cube();
+        let mut mesh = Mesh::default();
+        for (p, n) in cube.p.iter().zip(&cube.n) {
+            mesh.vertex(*p * Vec3::new(0.2, 1.0, 0.3), *n, Vec3::ONE, 0.0);
+        }
+        mesh.indices = cube.f.into_iter().flatten().collect();
+        mesh
+    }
+
+    #[test]
+    fn a_board_has_one_local_grain_axis_and_true_cut_ends() {
+        let m = board();
+        assert_eq!(axis(&m), Some(1));
+        let s = sheets(&m, 0.5, axis(&m).unwrap());
+        assert_eq!(s[0].indices.len() / 3, 8);
+        assert_eq!(s[1].indices.len() / 3, 4);
+        for t in s[0].indices.as_chunks::<3>().0 {
+            let v = t.map(|i| s[0].vertices[i as usize]);
+            // Every longitudinal triangle follows the same local Y grain
+            // even though adjoining faces have different normal vectors.
+            for i in 1..3 {
+                let expected = (m.place(v[i].vertex).y - m.place(v[0].vertex).y) / 0.5;
+                assert!((v[i].at[0] - v[0].at[0] - expected).abs() < 1e-6);
+            }
+        }
+        for t in s[1].indices.as_chunks::<3>().0 {
+            let v = t.map(|i| m.place(s[1].vertices[i as usize].vertex));
+            assert_eq!(v[0].y, v[1].y);
+            assert_eq!(v[0].y, v[2].y);
+        }
+        assert_eq!(axis(&Mesh::default()), None);
+    }
+}
