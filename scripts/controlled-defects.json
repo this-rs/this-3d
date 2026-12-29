@@ -30583,6 +30583,34 @@
    ]
   },
   {
+   "id": "a-refusal-that-nobody-hears",
+   "issue": 432,
+   "why": "There is no room for a bush, and it is planted all the same, in the middle of what takes the place.",
+   "file": "web/examples/descent/copse.js",
+   "find": "    if(!settled)return;\n    const {x,z}=settled;",
+   "replace": "    const {x,z}=settled??at;",
+   "tests": [
+    "test/descent-ground-refusal.test.mjs"
+   ],
+   "fails": [
+    "the actual copse consumer emits no leaf, limb, shade or trunk after exhaustion"
+   ]
+  },
+  {
+   "id": "two-stems-as-tall-and-as-far-east",
+   "issue": 432,
+   "why": "Of two stems of one height on one meridian neither gives way, and one trunk is in the other.",
+   "file": "web/examples/descent/ground-plan.js",
+   "find": "(b.x>a.x||b.x===a.x&&b.z>=a.z)",
+   "replace": "b.x>a.x",
+   "tests": [
+    "test/descent-ground-refusal.test.mjs"
+   ],
+   "fails": [
+    "equal height and x use z, identical candidates are ambiguous"
+   ]
+  },
+  {
    "id": "rock-rounded-by-one-end",
    "issue": 432,
    "why": "Where a side of rock is cut, its middle goes by the normal of the end that asks first: two pieces that meet there part.",
