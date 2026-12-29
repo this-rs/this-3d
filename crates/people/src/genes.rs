@@ -46,6 +46,8 @@ pub struct Hair {
     pub brown: f32,
     pub red: f32,
     pub brows: f32,
+    /// How much of it grows on the body: 0 none, 1 much.
+    pub body: f32,
     pub combed: Comb,
 }
 /// How hair that is short, but long enough for a comb, goes on top: forward, over the brow; back; or to a side (1, its left; −1), from a parting on the other.
@@ -182,6 +184,17 @@ impl Genes {
             brown,
             red,
             brows: d.within(0.75, 1.2) * if man > 0.5 { 1.15 } else { 0.85 },
+            // (It comes until thirty-five.)
+            body: {
+                let mut d = Dice(seed ^ 0xD0_4E5);
+                d.bits();
+                if man > 0.5 {
+                    (0.55 + 0.22 * d.normal().clamp(-2.0, 2.0))
+                        * (0.65 + 0.35 * lisse(17.0, 34.0, age))
+                } else {
+                    (0.40 + 0.20 * d.normal().clamp(-1.8, 1.8)).max(0.0)
+                }
+            },
             combed: {
                 let mut d = Dice(seed ^ 0x00C0_4B00);
                 d.bits();

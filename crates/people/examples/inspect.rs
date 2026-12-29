@@ -171,9 +171,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let face = a[k] == "face";
             let n = |i: usize| a.get(k + i).and_then(|x| x.parse::<f32>().ok());
             let who = Someone::read(&f)?;
+            // (Or bent as it is told: `LeftArm:z:80,LeftForeArm:x:-90`, a bone, around what, by how many degrees.)
+            let bent: Vec<(usize, glam::Quat)> = a
+                .get(k + 4)
+                .into_iter()
+                .flat_map(|s| s.split(','))
+                .filter_map(|s| {
+                    let mut p = s.split(':');
+                    let bone = who.bone(p.next()?)?;
+                    let way = match p.next()? {
+                        "x" => glam::Vec3::X,
+                        "y" => glam::Vec3::Y,
+                        _ => glam::Vec3::Z,
+                    };
+                    let by = p.next()?.parse::<f32>().ok()?;
+                    Some((bone, glam::Quat::from_axis_angle(way, by.to_radians())))
+                })
+                .collect();
             let bones = n(4)
                 .filter(|_| !face)
-                .map_or_else(|| who.placed(&[]), |t| who.stride(t));
+                .map_or_else(|| who.placed(&bent), |t| who.stride(t));
             let (w, h, p) = who.picture(
                 &bones,
                 (n(2).unwrap_or(0.0), n(3).unwrap_or(0.0)),

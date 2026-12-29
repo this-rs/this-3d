@@ -584,6 +584,7 @@ pub(crate) fn lighter(p: &Person, form: crate::glb::Form) -> (Person, Mesh) {
     if let Some(b) = &mut p.body {
         let old = less(&mut b.skin.0, &names, aims.skin);
         b.skin.1 = old.iter().map(|i| b.skin.1[*i]).collect();
+        b.links = old.iter().map(|i| b.links[*i]).collect();
         for w in &mut b.worn {
             let old = less(
                 &mut w.mesh,

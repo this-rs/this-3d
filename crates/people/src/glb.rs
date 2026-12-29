@@ -339,6 +339,54 @@ impl File {
         self.reads[borne]["normalized"] = json!(true);
         json!({"noeuds": h.points, "points": nodes, "teintes": colours, "voisins": beside, "suit": borne, "de": h.low.to_array(), "grand": h.size, "vaut": h.stands_for})
     }
+    /// The hair of a body: for each, its root, which way and how far it goes (in parts of six centimetres), how it bends (in parts of its length) and how wide it is (in parts of a tenth of a
+    /// millimetre), its colour (by its square root), what it follows and which of its flesh.
+    fn down(&mut self, b: &crate::attire::Dressed) -> Value {
+        let d = &b.down;
+        let byte = |x: f32| (x.clamp(-1.0, 1.0) * 127.0).round() as i8 as u8;
+        let roots: Vec<Vec3> = d.iter().map(|h| h.root).collect();
+        let follows: Vec<Follows> = d.iter().map(|h| h.follows).collect();
+        let ways = d
+            .iter()
+            .flat_map(|h| {
+                let long = h.towards.length().max(1e-6);
+                let w = h.towards / long;
+                [byte(w.x), byte(w.y), byte(w.z), byte(long / 0.06)]
+            })
+            .collect();
+        let bends = d
+            .iter()
+            .flat_map(|h| {
+                let w = h.bend / h.towards.length().max(1e-6) * 0.5;
+                [byte(w.x), byte(w.y), byte(w.z), byte(h.wide / 0.000_1)]
+            })
+            .collect();
+        let tones = d
+            .iter()
+            .flat_map(|h| {
+                let c = h
+                    .colour
+                    .to_array()
+                    .map(|c| (c.clamp(0.0, 1.0).sqrt() * 255.0).round() as u8);
+                [c[0], c[1], c[2], 255]
+            })
+            .collect();
+        let mut own = json!({"attributes": {}});
+        let worn: Vec<([u8; 4], [f32; 4])> = follows.iter().map(|f| (f.who, f.much)).collect();
+        self.follow(&mut own, &worn);
+        self.lives(&mut own, &File::links(b, (&roots, &follows), 0.03));
+        let own = &own["attributes"];
+        let (roots, ways, bends, tones) = (
+            self.places(&roots),
+            self.read(ways, 5120, d.len(), "VEC4"),
+            self.read(bends, 5120, d.len(), "VEC4"),
+            self.read(tones, 5121, d.len(), "VEC4"),
+        );
+        for i in [ways, bends, tones] {
+            self.reads[i]["normalized"] = json!(true);
+        }
+        json!({"racines": roots, "sens": ways, "plis": bends, "teintes": tones, "os": own["JOINTS_0"], "poids": own["WEIGHTS_0"], "chair": own["_LIVE"]})
+    }
     /// Long hair: as many points each, one after the other — their place, their colour and width —, and, for each of them, the triangle that holds the hair.
     fn locks(&mut self, s: &[Long], material: usize, on: usize) -> [Value; 2] {
         let nodes: Vec<Vec3> = s.iter().flat_map(|l| l.nodes.iter().copied()).collect();
@@ -424,6 +472,9 @@ fn raised(p: &Person) -> std::borrow::Cow<'_, Person> {
         for q in &mut b.live.places {
             q[1] += up.y;
         }
+        for d in &mut b.down {
+            d.root += up;
+        }
         for w in &mut b.worn {
             lift(&mut w.mesh.places);
         }
@@ -488,6 +539,8 @@ pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8
     let stage = form != Form::Portrait;
     // (Few points, and each as it is; or many, and none of them alone.)
     let small = form == Form::Scene;
+    // (What its flesh does as it moves goes with all but the smallest.)
+    let lives = !small;
     let picture = |i: &RgbImage, q: u8| -> Result<Vec<u8>, String> {
         let mut s = Vec::new();
         if small {
@@ -516,7 +569,7 @@ pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8
     };
     // (The skin of a head goes on over a neck and the top of a chest: it moves there as they do.)
     let own = [&p.skins[0].0, &p.skins[1].0];
-    let links = p.body.as_ref().filter(|_| !stage).map(|b| {
+    let links = p.body.as_ref().filter(|_| lives).map(|b| {
         own.map(|m| {
             let follows: Vec<Follows> = m
                 .follows
@@ -529,7 +582,7 @@ pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8
             File::links(b, (&m.places, &follows), 0.03)
         })
     });
-    let grown = links.as_ref().map(|l| {
+    let grown = links.as_ref().filter(|_| !stage).map(|l| {
         let mut mouth = p.mouth.clone();
         mouth
             .shapes
@@ -647,13 +700,18 @@ pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8
             .enumerate()
         {
             let mut v = f.worn(m, follows, 5 + k);
-            if !stage {
+            if lives {
                 let own = (k > 0).then(|| File::links(b, (&m.places, follows), 0.10));
                 f.lives(&mut v, own.as_deref().unwrap_or(&b.links));
             }
             primitives.push(v);
         }
-        meshes.push(json!({"primitives": primitives}));
+        let mut m = json!({"primitives": primitives});
+        if form == Form::Lead && !b.down.is_empty() {
+            // (And each hair of it, for one that draws them.)
+            m["extras"] = json!({"this": {"duvet": f.down(b)}});
+        }
+        meshes.push(m);
         nodes.push(json!({"name": "body", "mesh": meshes.len() - 1, "skin": 0}));
     }
     // (The hair that any reader draws, borne by the head: its node comes after the joints.)
@@ -799,7 +857,7 @@ pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8
     let living = p
         .body
         .as_ref()
-        .filter(|_| !stage)
+        .filter(|_| lives)
         .map(|b| f.put(b.live.write()));
     let g = &p.genes;
     let skin = |name: &str, k: usize| {
@@ -853,7 +911,8 @@ pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8
         doc["extensionsRequired"] = json!(["KHR_mesh_quantization"]);
     }
     if let Some(v) = living {
-        doc["extras"] = json!({"this": {"live": v}});
+        doc["extras"] =
+            json!({"this": {"live": v, "forme": if stage { "lead" } else { "portrait" }}});
     }
     if animations.is_empty() {
         doc.as_object_mut().map(|o| o.remove("animations"));

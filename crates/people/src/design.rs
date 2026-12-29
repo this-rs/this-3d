@@ -61,7 +61,7 @@ pub const KEYS: [(&str, &str); 20] = [
     ("freckles", "0 to 1"),
     (
         "hair",
-        "{ top, sides, beard: metres; curl, gone, grey, brown, red: 0 to 1; brows: 0.4 to 1.6; combed, where it is short: \"forward\", \"back\", \"left\" or \"right\" }",
+        "{ top, sides, beard: metres; curl, gone, grey, brown, red: 0 to 1; brows: 0.4 to 1.6; body, what grows on it: 0 (nothing) to 1; combed, where it is short: \"forward\", \"back\", \"left\" or \"right\" }",
     ),
     (
         "eyes",
@@ -218,7 +218,7 @@ impl Design {
                 "hair.",
                 [
                     "top", "sides", "beard", "curl", "gone", "grey", "brown", "red", "brows",
-                    "combed",
+                    "body", "combed",
                 ]
                 .into_iter(),
             )?;
@@ -246,6 +246,7 @@ impl Design {
                 ("brown", 0.0, 1.0, &mut to.brown),
                 ("red", 0.0, 1.0, &mut to.red),
                 ("brows", 0.4, 1.6, &mut to.brows),
+                ("body", 0.0, 1.0, &mut to.body),
             ] {
                 if let Some(x) = number(h, "hair.", k, least, most)? {
                     *v = x;

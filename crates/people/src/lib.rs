@@ -24,6 +24,8 @@ pub mod cut;
 #[cfg(feature = "make")]
 pub mod design;
 #[cfg(feature = "make")]
+pub mod down;
+#[cfg(feature = "make")]
 pub mod drape;
 #[cfg(feature = "make")]
 pub mod ear;
@@ -96,6 +98,8 @@ pub mod tailor;
 pub mod tissue;
 #[cfg(feature = "make")]
 pub mod tongue;
+#[cfg(feature = "make")]
+pub mod veins;
 #[cfg(feature = "make")]
 pub mod wardrobe;
 pub mod zones;

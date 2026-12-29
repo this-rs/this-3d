@@ -180,6 +180,15 @@ impl<'a> From<'a> {
                 }
             }
         }
+        // (And those of the body.)
+        if let Some(d) = v
+            .pointer_mut("/extras/this/duvet")
+            .and_then(Value::as_object_mut)
+        {
+            for i in d.values_mut() {
+                *i = self.take(out, "accessors", i)?;
+            }
+        }
         Ok(())
     }
 }
@@ -195,7 +204,8 @@ fn right(doc: &Doc, of: &str) -> Result<(), String> {
             "{of}: a whole person is expected, made for \"lead\" or for \"scene\""
         ));
     }
-    if doc.text["extras"]["this"].get("live").is_some() {
+    let this = &doc.text["extras"]["this"];
+    if this.get("live").is_some() && this["forme"] != "lead" {
         return Err(format!(
             "{of}: made for \"portrait\", where flesh and clothes are one; ask for \"lead\" or \"scene\""
         ));
@@ -224,6 +234,17 @@ fn said(doc: &Doc) -> Map<String, Value> {
         .filter(|(k, _)| !lists.contains(&k.as_str()))
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect()
+}
+
+/// What a body does as it moves goes with it: the same for all that is worn on it.
+fn lives(from: &mut From, out: &mut Out, text: &mut Map<String, Value>) -> Result<(), String> {
+    if let Some(v) = text
+        .get_mut("extras")
+        .and_then(|e| e.pointer_mut("/this/live"))
+    {
+        *v = from.take(out, "bufferViews", v)?;
+    }
+    Ok(())
 }
 
 /// All the nodes of a file but some, with what they draw; and where each went.
@@ -296,7 +317,8 @@ pub fn clothes(file: &[u8]) -> Result<Vec<u8>, String> {
         .collect();
     let mut text = said(&doc);
     text.insert("scenes".into(), json!([{"nodes": tops}]));
-    text.insert("extras".into(), json!({"this": {"tenue": true}}));
+    lives(&mut from, &mut out, &mut text)?;
+    text.entry("extras").or_insert_with(|| json!({}))["this"]["tenue"] = json!(true);
     out.write(text)
 }
 
@@ -390,5 +412,6 @@ pub fn dress(someone: &[u8], clothes: &[u8]) -> Result<Vec<u8>, String> {
     }
     let mut text = said(&own);
     text.insert("scenes".into(), json!([{"nodes": tops}]));
+    lives(&mut from, &mut out, &mut text)?;
     out.write(text)
 }

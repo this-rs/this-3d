@@ -262,6 +262,8 @@ pub struct Dressed {
     pub bears: Vec<Follows>,
     /// Which of those points each point of its skin goes with (`live::link`).
     pub links: Vec<[u16; 4]>,
+    /// The hair that grows on it, where nothing is worn.
+    pub down: Vec<crate::down::Down>,
     /// How far inside the edge of what is worn close each point of its skin is (under 0: outside it), and all the triangles of that skin, those that are hidden too.
     pub close: (Vec<f32>, Vec<[u32; 3]>),
 }
@@ -1412,6 +1414,37 @@ pub fn dress(
         .flat_map(|(t, _)| t.to_vec())
         .collect();
     keeps_over(&mut worn, (&mesh, &follows), &s.joints);
+    let down = {
+        let shown: Vec<[u32; 3]> = mesh
+            .indices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|t| [t[0], t[1], t[2]])
+            .collect();
+        let over = Tree::new(
+            worn.iter()
+                .flat_map(|w| {
+                    let t = w.mesh.indices.as_chunks::<3>().0;
+                    t.iter().map(|t| t.map(|i| w.mesh.places[i as usize]))
+                })
+                .collect(),
+        );
+        crate::down::grow(
+            g,
+            &limbs::Skin {
+                places: &mesh.places,
+                mean: &mean,
+                looks: &looks,
+                triangles: &shown,
+                uv: &mesh.uv,
+            },
+            &mesh.normals,
+            &follows,
+            &|k| shown[k].iter().all(|i| close.0[*i as usize] < -0.003),
+            &over,
+        )
+    };
     let ground = if barefoot {
         s.places.iter().map(|p| p.y).fold(f32::MAX, f32::min)
     } else {
@@ -1426,6 +1459,7 @@ pub fn dress(
         live: s.live(),
         bears: s.follows.clone(),
         links,
+        down,
         close,
     }
 }

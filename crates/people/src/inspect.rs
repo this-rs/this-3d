@@ -103,6 +103,8 @@ struct Part {
     /// (Up to four bones.)
     follows: Vec<[(u16, f32); 4]>,
     triangles: Vec<[u32; 3]>,
+    /// Which three points of the body that lives each goes with (`live::link`); empty: none.
+    links: Vec<[u16; 4]>,
     /// Where each point is on its picture.
     on: Vec<glam::Vec2>,
     ways: Vec<Vec<Vec3>>,
@@ -130,6 +132,8 @@ struct View {
 /// Someone, as their file tells them.
 pub struct Someone {
     parts: Vec<Part>,
+    /// What its flesh does as its joints turn, if the file says it.
+    live: Option<crate::live::Live>,
     hair: Vec<Strands>,
     /// Lashes and brows, where they are blades: their triangles; and how high its eyes are.
     blades: Vec<[Vec3; 3]>,
@@ -301,6 +305,18 @@ impl Someone {
         let head = names.iter().position(|n| n == "Head").ok_or("no head")?;
         let mut me = Self {
             parts: Vec::new(),
+            live: t.text["extras"]["this"]["live"]
+                .as_u64()
+                .map(|k| {
+                    let v = &t.text["bufferViews"][k as usize];
+                    let n = |x: &Value| x.as_u64().unwrap_or(0) as usize;
+                    let from = n(&v["byteOffset"]);
+                    t.bytes
+                        .get(from..from + n(&v["byteLength"]))
+                        .ok_or_else(|| "cut short".to_string())
+                        .and_then(crate::live::Live::read)
+                })
+                .transpose()?,
             hair: Vec::new(),
             blades: Vec::new(),
             eyes: 0.0,
@@ -446,6 +462,17 @@ impl Someone {
                     places,
                     follows,
                     triangles,
+                    links: if p["attributes"]["_LIVE"].is_null() {
+                        Vec::new()
+                    } else {
+                        t.numbers(&p["attributes"]["_LIVE"])?
+                            .0
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .map(|l| l.map(|x| x as u16))
+                            .collect()
+                    },
                     on: t
                         .numbers(&p["attributes"]["TEXCOORD_0"])
                         .map(|(n, _)| {
@@ -625,6 +652,18 @@ impl Someone {
 
     fn stood(&self, bones: &[Mat4], face: &[(usize, f32)]) -> Vec<Vec<Vec3>> {
         let by: Vec<Mat4> = bones.iter().zip(&self.back).map(|(b, k)| *b * *k).collect();
+        // (What each of the points of its flesh has more, before its bones carry it.)
+        let flesh = self.live.as_ref().map(|l| {
+            let turns: Vec<[f32; 4]> = bones
+                .iter()
+                .zip(&self.parents)
+                .map(|(b, p)| {
+                    let own = p.map_or(*b, |p| bones[p].inverse() * *b);
+                    Quat::from_mat4(&own).normalize().to_array()
+                })
+                .collect();
+            l.moved(&turns, &[])
+        });
         self.parts
             .iter()
             .map(|p| {
@@ -633,7 +672,11 @@ impl Someone {
                     .filter_map(|(k, w)| Some((p.ways.get(*k)?, *w)))
                     .collect();
                 each(p.places.len(), |i| {
-                    let q = p.places[i] + add.iter().map(|(a, w)| a[i] * *w).sum::<Vec3>();
+                    let mut q = p.places[i] + add.iter().map(|(a, w)| a[i] * *w).sum::<Vec3>();
+                    if let (Some(f), Some(l)) = (&flesh, p.links.get(i)) {
+                        let d = crate::live::linked(*l, f);
+                        q += Vec3::new(d[0], d[1], d[2]);
+                    }
                     let sum: f32 = p.follows[i].iter().map(|f| f.1).sum();
                     p.follows[i]
                         .iter()
