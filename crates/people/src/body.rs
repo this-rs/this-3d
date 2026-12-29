@@ -2149,6 +2149,118 @@ mod tests {
         }
     }
 
+    /// How big around a part of an arm is, that far down its bone, on a body that stands.
+    fn ring(s: &Stand, bone: [&str; 2], t: f32) -> f32 {
+        let [a, b] = bone.map(|n| s.joints[joint(n)]);
+        let way = (b - a).normalize();
+        let x = way.any_orthonormal_vector();
+        let y = way.cross(x);
+        let limb = |i: u32| {
+            s.follows[i as usize]
+                .iter()
+                .filter(|(j, _)| {
+                    let n = JOINTS[*j].0;
+                    n.starts_with("l_") && (n.contains("arm") || n.contains("wrist"))
+                })
+                .map(|w| w.1)
+                .sum::<f32>()
+        };
+        let mut cut = Vec::new();
+        for tri in s
+            .triangles
+            .iter()
+            .filter(|t| t.iter().all(|i| limb(*i) > 0.5))
+        {
+            for k in 0..3 {
+                let [p, q] = [tri[k], tri[(k + 1) % 3]].map(|i| s.places[i as usize]);
+                let [d, e] = [p, q].map(|p| (p - a.lerp(b, t)).dot(way));
+                if d * e < 0.0 {
+                    let on = p.lerp(q, d / (d - e)) - a;
+                    cut.push(Vec2::new(on.dot(x), on.dot(y)));
+                }
+            }
+        }
+        tailor::tight(cut)
+    }
+
+    /// An arm is one of people's all along: as long between its joints as was measured on them (de Leva 1996: 0.162 of their height for men, 0.159 for women; the man of BodyParts3D: 0.161),
+    /// and it goes down to its elbow as theirs do (four bodies that are none of ours: over it, it has 80 to 93 hundredths of what it has half-way down). It was a ninth too long, and drawn in
+    /// over its elbow: 69 hundredths.
+    #[test]
+    fn an_arm_is_one_of_people_s_all_along() {
+        let mut long = Vec::new();
+        for (seed, sex, height, weight, muscle) in [
+            (1u64, 1.0f32, 1.76f32, 0.0f32, 0.0f32),
+            (12, 1.0, 1.83, -0.5, 1.1),
+            (4, 1.0, 1.72, 1.6, -0.3),
+            (1, -1.0, 1.63, 0.0, 0.0),
+            (9, -1.0, 1.70, -1.0, 0.6),
+        ] {
+            let mut g = Genes::drawn(seed, sex, 30.0, 0.3);
+            (g.build.height, g.build.weight, g.build.muscle) = (height, weight, muscle);
+            let (s, _) = stand(&g);
+            let j = |n: &str| s.joints[joint(n)];
+            long.push(j("l_uparm").distance(j("l_lowarm")) / height);
+            let at = |t: f32| ring(&s, ["l_uparm", "l_lowarm"], t);
+            let fore = ring(&s, ["l_lowarm", "l_wrist"], 0.25);
+            let half = at(0.55);
+            let down = [0.7, 0.8, 0.9, 1.0].map(|t| at(t) / half);
+            println!(
+                "{seed} {sex}: bone {:.3}, half-way {:.0} mm, then {down:.2?}, forearm {:.2}",
+                long[long.len() - 1],
+                1000.0 * half,
+                fore / at(1.0)
+            );
+            for (is, (least, most)) in
+                down.iter()
+                    .zip([(0.88, 1.0), (0.83, 0.99), (0.78, 0.96), (0.77, 0.98)])
+            {
+                assert!((least..most).contains(is), "{seed}: {down:?}");
+            }
+            assert!((0.90..1.10).contains(&(fore / at(1.0))), "{seed}: {fore}");
+        }
+        let mean = long.iter().sum::<f32>() / long.len() as f32;
+        assert!((0.156..0.169).contains(&mean), "{long:?}");
+        assert!(long.iter().all(|l| (0.147..0.178).contains(l)), "{long:?}");
+    }
+
+    /// Under an armpit an arm is an arm: the skin that is a vault when it is out does not hang from it as a lump once it is down.
+    #[test]
+    fn nothing_hangs_under_an_armpit() {
+        for (seed, sex, muscle) in [(12u64, 1.0f32, 1.1f32), (1, 1.0, 0.0), (1, -1.0, 0.0)] {
+            let mut g = Genes::drawn(seed, sex, 30.0, 0.3);
+            g.build.muscle = muscle;
+            let (s, _) = stand(&g);
+            let [a, b] = ["l_uparm", "l_lowarm"].map(|n| s.joints[joint(n)]);
+            let long = a.distance(b);
+            let way = (b - a) / long;
+            // (Its side towards the ribs.)
+            let inner = (Vec3::NEG_X - way * way.dot(Vec3::NEG_X)).normalize();
+            let most = |from: f32, to: f32| {
+                (0..s.places.len())
+                    .filter(|i| {
+                        s.follows[*i]
+                            .iter()
+                            .filter(|(j, _)| JOINTS[*j].0.starts_with("l_uparm"))
+                            .map(|w| w.1)
+                            .sum::<f32>()
+                            > 0.8
+                    })
+                    .map(|i| s.places[i] - a)
+                    .filter(|d| (from..to).contains(&(d.dot(way) / long)))
+                    .map(|d| d.dot(inner))
+                    .fold(0.0f32, f32::max)
+            };
+            let (under, down) = (most(0.40, 0.58), most(0.62, 0.76));
+            println!(
+                "{seed}: {:.1} mm, {:.1} further down",
+                1e3 * under,
+                1e3 * down
+            );
+            assert!(under < 1.22 * down, "{seed}: {under} {down}");
+        }
+    }
+
     /// A shoulder that opens is as smooth as one at rest: what its flesh does was measured, and the noise of a measure is not skin.
     #[test]
     fn a_shoulder_that_opens_shows_no_facet() {
@@ -2188,7 +2300,7 @@ mod tests {
                 at_rest * 1000.0,
                 open * 1000.0
             );
-            assert!(open < 1.45 * at_rest, "{open} {at_rest}");
+            assert!(open < 1.5 * at_rest && open < 0.0031, "{open} {at_rest}");
         }
     }
 

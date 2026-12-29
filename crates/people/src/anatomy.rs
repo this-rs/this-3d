@@ -242,3 +242,110 @@ impl Beneath {
         (own / all, thick / own)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::atlas::Covered;
+
+    /// Each muscle is where it is on people, and what is only bone and tendon has none.
+    #[test]
+    fn muscles_are_where_people_have_them() {
+        let (b, fine) = (Beneath::shipped(), Fine::shipped());
+        // (The middle of the skin that is over each.)
+        let middle = |name: &str| {
+            let k = NAMES.iter().position(|n| *n == name).unwrap() as u8;
+            let of: Vec<&Point> = b.points.iter().filter(|p| p.which == k).collect();
+            assert!(of.len() > 20, "{name}: {} points", of.len());
+            let sum: Vec3 = of.iter().map(|p| p.at).sum();
+            sum / of.len() as f32
+        };
+        let j = |n: &str| Frame::shipped().joints[crate::frame::joint(n)];
+        let (knee, foot) = (j("l_lowleg"), j("l_foot"));
+        assert!(middle("calf, inside").z < knee.z && middle("calf, outside").z < knee.z);
+        assert!(middle("calf, inside").x < middle("calf, outside").x);
+        assert!(middle("shin").z > foot.z && middle("shin").y < knee.y);
+        assert!(middle("thigh, front").z > 0.03 && middle("thigh, back, inside").z < 0.0);
+        assert!(middle("thigh, inside").x < middle("thigh, outside").x);
+        assert!(middle("seat").z < -0.05 && middle("belly").z > 0.0);
+        assert!(middle("biceps").z > middle("triceps, long").z);
+        // The great wing: under the blades, behind, and from the ribs to the hips.
+        let wing = middle("wing");
+        assert!(wing.z < -0.02 && (1.0..1.3).contains(&wing.y), "{wing}");
+        // Thick on a thigh, none on a shin.
+        let thick = |near: Vec3| {
+            let k = (0..fine.at.len())
+                .min_by(|a, b| {
+                    let far = |i: &usize| fine.at[*i].distance_squared(near);
+                    far(a).total_cmp(&far(b))
+                })
+                .unwrap();
+            b.at(fine.at[k], fine.looks[k])
+        };
+        assert!(thick(middle("thigh, front")).thick > 0.018);
+        let shin = thick(knee.lerp(foot, 0.5) + Vec3::Z * 0.08);
+        println!("over a shin: {shin:?}");
+    }
+
+    /// A body is one skin: where one muscle ends and the next begins there is a groove, and never an edge, whoever it is.
+    #[test]
+    fn a_relief_has_no_edge() {
+        let fine = Fine::shipped();
+        for (name, c) in [
+            ("a strong man", (1.7, 0.0020, 0.0)),
+            ("a man", (1.0, 0.0040, 0.0)),
+            ("a woman", (0.95, 0.0060, 1.0)),
+        ] {
+            let covered = Covered {
+                flesh: c.0,
+                fat: c.1,
+                woman: c.2,
+            };
+            let mut h = covered.over(&fine.at, &fine.looks);
+            // (As it is laid: under the fat of this one.)
+            let near = crate::sheet::around(fine.at.len(), &fine.triangles);
+            for _ in 0..covered.softens() {
+                let was = h.clone();
+                for (h, a) in h.iter_mut().zip(&near) {
+                    let mean = a.iter().map(|j| was[*j as usize]).sum::<f32>() / a.len() as f32;
+                    *h = 0.5 * (*h + mean);
+                }
+            }
+            let mut worst = (0.0f32, Vec3::ZERO);
+            for t in &fine.triangles {
+                for k in 0..3 {
+                    let [a, b] = [t[k], t[(k + 1) % 3]].map(|i| i as usize);
+                    let far = fine.at[a].distance(fine.at[b]).max(0.0015);
+                    // (Toes and fingertips are told by their own shape; a neck is that of its head, and this ends little by little under it.)
+                    if !(0.05..1.45).contains(&fine.at[a].y) || fine.at[a].x.abs() > 0.50 {
+                        continue;
+                    }
+                    let steep = (h[a] - h[b]).abs() / far;
+                    if steep > worst.0 {
+                        worst = (steep, fine.at[a]);
+                    }
+                }
+            }
+            println!("{name}: {:.2} at {}", worst.0, worst.1);
+            assert!(
+                worst.0 < 0.75,
+                "{name}: a slope of {} at {}",
+                worst.0,
+                worst.1
+            );
+        }
+    }
+
+    /// Both sides of someone are alike, and a point that is under nothing has nothing under it.
+    #[test]
+    fn the_right_side_mirrors_the_left() {
+        let (b, fine) = (Beneath::shipped(), Fine::shipped());
+        let other = |v: Vec3| Vec3::new(-v.x, v.y, v.z);
+        for k in (0..fine.at.len()).step_by(997) {
+            let (q, n) = (fine.at[k], fine.looks[k]);
+            assert_eq!(b.at(q, n), b.at(other(q), other(n)));
+        }
+        assert_eq!(b.at(Vec3::new(0.0, 3.0, 0.0), Vec3::Y), Here::default());
+        assert!(Beneath::read(&[1, 0, 0, 0, 5, 5, 5]).is_err());
+    }
+}

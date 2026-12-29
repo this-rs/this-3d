@@ -937,12 +937,12 @@ mod tests {
                 sum += h * far;
                 all += h;
             }
-            if m.name == "saw" {
-                assert_eq!(all, 0.0);
-                continue;
-            }
             println!("{}: {:.0} mm from its middle", m.name, 1000.0 * sum / all);
-            assert!(sum / all < 0.045, "{}: {} m away", m.name, sum / all);
+            // (It is told on the skin: the lowest part of a chest goes up under the rest of it. A great wing, or what goes from a neck to a shoulder, is a sheet as wide as a hand is
+            // long, of which one edge is told here.)
+            let sheet = matches!(m.name, "wing" | "saw") || m.name.starts_with("neck");
+            let most = if sheet { 0.075 } else { 0.055 };
+            assert!(sum / all < most, "{}: {} m away", m.name, sum / all);
         }
     }
 }

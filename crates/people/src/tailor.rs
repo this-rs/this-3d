@@ -126,15 +126,16 @@ pub struct Shape {
 }
 /// An arm is not told by a tape around its middle and another around its forearm: between them it was drawn in like a waist, a tenth under what people have over an elbow. Where else it is
 /// measured: along its upper arm (0) or its forearm (1), how far down that bone, and how big around it is there against its middle, or against its forearm where that is thickest. The means of
-/// four bodies that are none of ours: the mean of the Momentum Human Rig, which is one of scans, the man of BodyParts3D, and MakeHuman's man and strong man.
+/// four bodies that are none of ours: the mean of the Momentum Human Rig, which is one of scans, the man of BodyParts3D, and MakeHuman's man and strong man (a little more over the elbow:
+/// it is drawn in by so much once it hangs).
 pub const ALONG: [(usize, f32, f32); 8] = [
     (0, 0.45, 1.050),
     (0, 0.70, 0.958),
-    (0, 0.80, 0.928),
-    (0, 0.90, 0.905),
-    (0, 1.00, 0.905),
-    (1, 0.07, 1.035),
-    (1, 0.15, 1.012),
+    (0, 0.80, 0.938),
+    (0, 0.90, 0.935),
+    (0, 1.00, 0.970),
+    (1, 0.07, 1.070),
+    (1, 0.15, 1.025),
     (1, 0.40, 0.930),
 ];
 impl Shape {
