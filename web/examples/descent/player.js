@@ -10,7 +10,7 @@ import {invertedWheel,wheelTravel,stepPan,stepZoom} from './zoom.js';
 import {createDescent} from './flight.js';
 import {watchContext,explanation,rendererInfo,checkDevice,standardWebGL} from './render-support.js';
 import {createGpuCadence} from './gpu-cadence.js';
-import {createRenderScale} from './render-scale.js';
+import {createRenderScale,frameSize} from './render-scale.js';
 import {stepSite,stepTour} from './step-tour.js';
 import {measureTour,tourRoute} from './gpu-tour.js';
 import {showShaderProbe,lastProbe} from './shader-probe.js';
@@ -152,7 +152,7 @@ function zoomGoal(t){
 }
 const approach=createApproach(async({lat,lon},signal)=>view.travel(worldFrame(lat,lon),{signal}));
 const orientation=[];
-let width,heightPx,cssHeight,progress=0,sign=1,drag,joystick,lastMove;
+let width,heightPx,shownSize,cssHeight,progress=0,sign=1,drag,joystick,lastMove;
 const orbital=()=>progress<=orbitalLimit&&(!pending||pending.globe)&&!running&&(!zoom||zoom.target<=orbitalLimit||drag?.globe||pending?.globe);
 const look={yaw:0,pitch:0,x:0,z:0,observer:profile.value,thirdPerson:false,grazing:false,detail:false,wetsuit:false,
   elapsed:0,distance:0,moving:false,run:false,snowTime:0};
@@ -374,7 +374,8 @@ function draw(force=false,now=performance.now()){
   if(!suspended&&!status.hidden)status.hidden=true;
   measureGpu=false;
   // The nearest trees are made a little with each image: ask for the next.
-  growing=!!stats.growing;
+  // Nor is a picture whole that is gathered from several.
+  growing=!!stats.growing||!!stats.settling;
   if(growing)schedule();
   const rateWater=stats.rain+stats.snow+stats.hail;
   const showFall=!stats.under&&(!!stats.hailSample||rateWater>=.1)&&!snowMode;
@@ -739,16 +740,18 @@ function resize(animate=true){
   const {clientWidth:w,clientHeight:h}=canvas;
   if(!w||!h||closed||suspended)return;
   cssHeight=h;
+  if(adaptive)adaptive.most=frameSize(w,h,devicePixelRatio).most;
   const scale=adaptive?.ratio??1;
-  const ratio=Math.min(devicePixelRatio,1920/Math.max(w,h),1080/Math.min(w,h))*scale;
-  const x=Math.max(1,Math.round(w*ratio)), y=Math.max(1,Math.round(h*ratio));
-  if(x===width&&y===heightPx)return;
+  const frame=frameSize(w,h,devicePixelRatio,scale),{width:x,height:y}=frame;
+  // A run that is measured shows what it draws, as it always did.
+  const full=adaptive?.gathers?frame.shown:undefined;
+  if(x===width&&y===heightPx&&shownSize?.width===full?.width&&shownSize?.height===full?.height)return;
   cadence?.reset();
-  width=x;heightPx=y;
-  view.resize(width,heightPx);
+  width=x;heightPx=y;shownSize=full;
+  view.resize(width,heightPx,shownSize);
   if(adaptive){
     canvas.dataset.renderScale=String(scale);
-    rate.title='Images WebGL confirmées par le GPU · '+width+' × '+heightPx+' · '+Math.round(scale*100)+' %';
+    rate.title='Images WebGL confirmées par le GPU · '+width+' × '+heightPx+' calculés'+(full?', '+full.width+' × '+full.height+' affichés':'');
   }
   if(animate)invalidate();
 }
@@ -1055,7 +1058,7 @@ function connect(){
         notice.textContent='La position a changé. Applique à nouveau la lumière.';
         return;
       }
-      ready.resize(width,heightPx);
+      ready.resize(width,heightPx,shownSize);
       const controllerNext=createWalker(ready.walkHeight,ready.obstacles,{swim:true,inertia:true,contact:ready.contact});
       // Keep the eye, the geographic orbit and all movement clocks.
       approach.cancel();
@@ -1407,7 +1410,7 @@ function connect(){
     function commit(){
       const previous=view;
       try{
-        trip.ready.resize(width,heightPx);
+        trip.ready.resize(width,heightPx,shownSize);
         bind(trip.ready);
         if(light)({solarHour,solarDay}=light);
       }catch(error){failed(error);return;}

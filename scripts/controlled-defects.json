@@ -30583,6 +30583,20 @@
    ]
   },
   {
+   "id": "a-wide-screen-of-540-lines",
+   "issue": 432,
+   "why": "The width alone is held to 1920 pixels: a screen of 5120 by 1440 gets 540 lines, enlarged almost three times.",
+   "file": "web/examples/descent/render-scale.js",
+   "find": "const wide=9*w>16*h?Math.sqrt(budget/(w*h)):usual;",
+   "replace": "const wide=usual;",
+   "tests": [
+    "test/descent-render-scale.test.mjs"
+   ],
+   "fails": [
+    "a wide screen gets as many pixels as another, and is shown in full"
+   ]
+  },
+  {
    "id": "rock-rounded-by-one-end",
    "issue": 432,
    "why": "Where a side of rock is cut, its middle goes by the normal of the end that asks first: two pieces that meet there part.",
