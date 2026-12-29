@@ -2,6 +2,7 @@
 //! reader but core glTF: no extension, PNG pictures, triangles only — what the asset catalogue of `this-3d` accepts, within its bounds.
 
 use crate::eyes::{self, Ball};
+use crate::frame::Follows;
 use crate::genes::{Dice, lisse};
 use crate::hair::{Kind, Strand};
 use crate::less::fewer;
@@ -128,8 +129,8 @@ const LEAD: Aims = Aims {
     face: 44_000,
     scalp: 12_000,
     mouth: 8_000,
-    skin: 34_000,
-    cloth: 22_000,
+    skin: 46_000,
+    cloth: 28_000,
     shoes: 6_000,
 };
 /// Tufts of short hair, of beard, and locks of long hair that are drawn, at most.
@@ -235,9 +236,28 @@ fn only(m: &Mesh, indices: &[u32]) -> (Mesh, Vec<usize>) {
     )
 }
 
-fn less(m: &mut Mesh, names: &[String], aim: usize) -> Vec<usize> {
+/// What each point follows, as places: how far apart two are is how far a bend takes them from one another. (A spine bends little at each of its joints.)
+fn bends(follows: &[Follows]) -> Vec<Vec<Vec3>> {
+    const LEVER: f32 = 0.05;
+    let mut all = vec![vec![Vec3::ZERO; follows.len()]; crate::frame::JOINTS.len().div_ceil(3)];
+    for (i, f) in follows.iter().enumerate() {
+        for (j, w) in f.iter() {
+            let much = if crate::frame::JOINTS[j].0.starts_with("spine") {
+                0.3
+            } else {
+                1.0
+            };
+            all[j / 3][i][j % 3] = w * LEVER * much;
+        }
+    }
+    all.retain(|m| m.iter().any(|v| *v != Vec3::ZERO));
+    all
+}
+
+/// The same with about `aim` triangles; which point each of those that are left was. (`follows`: what it bends with. Its triangles stay small where it does: large ones make a facet of a fold.)
+fn less(m: &mut Mesh, names: &[String], follows: &[Follows], aim: usize) -> Vec<usize> {
     let moves = if m.shapes.is_empty() {
-        Vec::new()
+        bends(follows)
     } else {
         grouped(m, names)
     };
@@ -575,20 +595,21 @@ pub(crate) fn lighter(p: &Person, form: crate::glb::Form) -> (Person, Mesh) {
             under_hair(&b.skin.0, m, thick, *skull);
         }
     }
-    less(&mut p.skins[0].0, &names, aims.face);
-    less(&mut p.skins[1].0, &names, aims.scalp);
-    less(&mut p.mouth, &names, aims.mouth);
+    less(&mut p.skins[0].0, &names, &[], aims.face);
+    less(&mut p.skins[1].0, &names, &[], aims.scalp);
+    less(&mut p.mouth, &names, &[], aims.mouth);
     for (centre, b) in &mut p.eyes {
         *b = eye(*centre, b);
     }
     if let Some(b) = &mut p.body {
-        let old = less(&mut b.skin.0, &names, aims.skin);
+        let old = less(&mut b.skin.0, &names, &b.skin.1, aims.skin);
         b.skin.1 = old.iter().map(|i| b.skin.1[*i]).collect();
         b.links = old.iter().map(|i| b.links[*i]).collect();
         for w in &mut b.worn {
             let old = less(
                 &mut w.mesh,
                 &names,
+                &w.follows,
                 if w.maps.is_some() {
                     aims.cloth
                 } else {
@@ -596,6 +617,7 @@ pub(crate) fn lighter(p: &Person, form: crate::glb::Form) -> (Person, Mesh) {
                 },
             );
             w.follows = old.iter().map(|i| w.follows[*i]).collect();
+            w.links = old.iter().map(|i| w.links[*i]).collect();
         }
     }
     (p, lashes)

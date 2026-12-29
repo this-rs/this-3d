@@ -18,6 +18,9 @@ pub struct Down {
     pub wide: f32,
     pub colour: Vec3,
     pub follows: Follows,
+    /// Where it is on the ordinary body, and which of the points of a body that lives it goes with (`live::link`).
+    pub mean: Vec3,
+    pub link: [u16; 4],
 }
 
 /// What grows at a place of the ordinary body: how many on a square centimetre, how long and how wide (metres), which way, how curly.
@@ -289,7 +292,7 @@ pub fn grow(
                 let w = [1.0 - u - v, u, v];
                 let of = |x: &[Vec3]| x[t[0]] * w[0] + x[t[1]] * w[1] + x[t[2]] * w[2];
                 let n = of(normals).normalize_or(Vec3::Y);
-                let root = of(s.places);
+                let (root, at) = (of(s.places), of(s.mean));
                 // (Each goes its own way, the more so where it is curly.)
                 let way = g_.way;
                 let (x, y) = (way.dot(e), way.dot(f));
@@ -328,6 +331,8 @@ pub fn grow(
                         (&follows[t[1]], w[1]),
                         (&follows[t[2]], w[2]),
                     ]),
+                    mean: at,
+                    link: [crate::live::NONE, 0, 0, 0],
                 })
             })
             .collect::<Vec<_>>()

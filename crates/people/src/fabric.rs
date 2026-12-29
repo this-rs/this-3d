@@ -45,6 +45,8 @@ pub struct Worn {
     pub maps: Option<Maps>,
     /// How far each of its points is under the cloth, where that is turned in (`Sewn::under`); empty where nothing is.
     pub under: Vec<f32>,
+    /// Which three points of the body that lives each goes with (`live::link`): those that the skin under it goes with.
+    pub links: Vec<[u16; 4]>,
     pub weave: Weave,
 }
 

@@ -1398,6 +1398,49 @@ mod tests {
         assert!(all.iter().all(|a| a.1 && a.2), "{all:?}");
     }
 
+    /// A shoulder that opens is as smooth as one at rest: what its flesh does was measured, and the noise of a measure is not skin.
+    #[test]
+    fn a_shoulder_that_opens_shows_no_facet() {
+        let (s, _) = stand(&Genes::drawn(5, 1.0, 30.0, 0.3));
+        let mut around: Vec<Vec<u32>> = vec![Vec::new(); s.places.len()];
+        for t in &s.triangles {
+            for k in 0..3 {
+                around[t[k] as usize].push(t[(k + 1) % 3]);
+            }
+        }
+        let still = s.moved(1.0, &[]);
+        let near: Vec<usize> = (0..still.len())
+            .filter(|i| still[*i].distance(s.joints[joint("l_uparm")]) < 0.16)
+            .collect();
+        // How each point goes out of the mean of those around it, against how they do.
+        let rough = |p: &[Vec3]| -> f32 {
+            let mean = |i: usize, of: &dyn Fn(usize) -> Vec3| {
+                let a = &around[i];
+                a.iter().map(|k| of(*k as usize)).sum::<Vec3>() / a.len().max(1) as f32
+            };
+            let out = |i: usize| mean(i, &|k| p[k]) - p[i];
+            let all: f32 = near
+                .iter()
+                .map(|i| (out(*i) - mean(*i, &out)).length_squared())
+                .sum();
+            (all / near.len() as f32).sqrt()
+        };
+        let at_rest = rough(&still);
+        for (axis, turn) in [(Vec3::Z, 80.0f32), (Vec3::X, -80.0)] {
+            let more = [(
+                joint("l_uparm"),
+                Quat::from_axis_angle(axis, turn.to_radians()),
+            )];
+            let open = rough(&s.moved(1.0, &more));
+            println!(
+                "{:.2} mm at rest, {:.2} open",
+                at_rest * 1000.0,
+                open * 1000.0
+            );
+            assert!(open < 1.45 * at_rest, "{open} {at_rest}");
+        }
+    }
+
     /// Small and large, close and far apart, young and old: on the body that was made, the tips are as far apart and as far under the notch as was drawn for her, they stand out as far, and
     /// there is a chest between them. Her tape measures are still hers.
     #[test]

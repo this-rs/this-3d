@@ -345,7 +345,6 @@ impl File {
         let d = &b.down;
         let byte = |x: f32| (x.clamp(-1.0, 1.0) * 127.0).round() as i8 as u8;
         let roots: Vec<Vec3> = d.iter().map(|h| h.root).collect();
-        let follows: Vec<Follows> = d.iter().map(|h| h.follows).collect();
         let ways = d
             .iter()
             .flat_map(|h| {
@@ -372,9 +371,11 @@ impl File {
             })
             .collect();
         let mut own = json!({"attributes": {}});
-        let worn: Vec<([u8; 4], [f32; 4])> = follows.iter().map(|f| (f.who, f.much)).collect();
+        let worn: Vec<([u8; 4], [f32; 4])> =
+            d.iter().map(|h| (h.follows.who, h.follows.much)).collect();
         self.follow(&mut own, &worn);
-        self.lives(&mut own, &File::links(b, (&roots, &follows), 0.03));
+        let links: Vec<[u16; 4]> = d.iter().map(|h| h.link).collect();
+        self.lives(&mut own, &links);
         let own = &own["attributes"];
         let (roots, ways, bends, tones) = (
             self.places(&roots),
@@ -701,8 +702,8 @@ pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8
         {
             let mut v = f.worn(m, follows, 5 + k);
             if lives {
-                let own = (k > 0).then(|| File::links(b, (&m.places, follows), 0.10));
-                f.lives(&mut v, own.as_deref().unwrap_or(&b.links));
+                let links = k.checked_sub(1).map_or(&b.links, |w| &b.worn[w].links);
+                f.lives(&mut v, links);
             }
             primitives.push(v);
         }
