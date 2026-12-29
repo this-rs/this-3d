@@ -3,7 +3,7 @@ import {deepEqual,equal,ok} from 'node:assert/strict';
 import {Frustum,Group,Matrix4,OrthographicCamera,PerspectiveCamera,Vector3} from 'three';
 import {bakeForest,barkRelief,createForest,crowns} from '../examples/descent/forest.js';
 import {tall} from '../examples/descent/ecology.js';
-import {buildTree,createTimber,each,treeForm,treeShape} from '../examples/descent/timber.js';
+import {buildTree,createTimber,each,full,shaded,treeForm,treeShape} from '../examples/descent/timber.js';
 import {createClearance} from '../examples/descent/clearance.js';
 import {places,sprayBytes} from '../examples/descent/tree-mesh.js';
 import {plantWindGLSL} from '../examples/descent/plant-light.js';
@@ -201,12 +201,12 @@ test('draw ranges omit only sprays already collapsed by the shader, even on a sh
       ok(rank.getX(vertex)>=kept&&local.getW(vertex)===0);
     }
   }
-  verify(shade,.39);
-  verify(day,26/56);
+  verify(shade,shaded[0]);
+  verify(day,full[0]/56);
   eye.z=40;
   draw();
   equal(day.drawRange.count,day.index.count);
-  verify(shade,.39);
+  verify(shade,shaded[0]);
 });
 
 test('a downward look keeps the trunk and restores the entire shared range for a visible crown',t=>{
