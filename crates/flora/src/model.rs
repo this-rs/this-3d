@@ -70,6 +70,8 @@ pub struct Mesh {
 pub struct Model {
     pub wood: Mesh,
     pub leaves: Mesh,
+    /// How many of the corners of the wood, from the first on, are its foot: on a slope that goes with the ground, and what is over it stands up.
+    pub foot: usize,
 }
 impl Model {
     pub fn triangles(&self) -> usize {
@@ -106,7 +108,7 @@ impl Tree {
             .powf(0.7)
         };
         let mut out = Model::default();
-        self.timber(&mut out.wood, seed, detail, &sky);
+        out.foot = self.timber(&mut out.wood, seed, detail, &sky);
 
         // The middle of the crown, that its leaves look away from: lit, it is one thing and not ten thousand cards.
         let core = sprays.iter().map(|s| s.centre()).sum::<Vec3>() / sprays.len().max(1) as f32;
@@ -186,7 +188,14 @@ impl Tree {
         out
     }
 
-    fn timber(&self, mesh: &mut Mesh, seed: u64, detail: &Detail, sky: &dyn Fn(Vec3) -> f32) {
+    /// Says how many corners the foot has.
+    fn timber(
+        &self,
+        mesh: &mut Mesh,
+        seed: u64,
+        detail: &Detail,
+        sky: &dyn Fn(Vec3) -> f32,
+    ) -> usize {
         let foot = self.foot(seed);
         let mut top = f32::MIN;
         if let Some(cell) = detail.foot {
@@ -209,6 +218,7 @@ impl Tree {
                 }
             }
         }
+        let corners = mesh.index.len();
         let stem = self.axes[0].radius(0);
         for wood in self.wood() {
             let trunk = wood.axis == 0;
@@ -298,6 +308,7 @@ impl Tree {
                 }
             }
         }
+        corners
     }
 }
 
@@ -327,6 +338,14 @@ mod tests {
                     model.triangles()
                 );
                 last = model.triangles();
+                // The foot comes first, and nothing else of the wood reaches the ground where there is one.
+                assert_eq!(model.foot > 0, detail.foot.is_some());
+                assert!(model.foot < model.wood.index.len());
+                let over = model.wood.index[model.foot..].iter();
+                let low = over
+                    .map(|&i| model.wood.at[i as usize].y)
+                    .fold(9.0, f32::min);
+                assert_eq!(low > 0.05, detail.foot.is_some(), "level {level}: {low}");
                 for mesh in [&model.wood, &model.leaves] {
                     let n = mesh.at.len();
                     assert!(n > 0 && [mesh.normal.len(), mesh.uv.len(), mesh.open.len()] == [n; 3]);
