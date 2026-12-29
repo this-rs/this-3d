@@ -364,7 +364,12 @@ fn hung(long: &[Vec3], rest: &[Vec3], f: &Frame, clear: f32, least: f32, back: f
                     })
                     .fold(f32::MAX, f32::min);
                 // (An arm lies against the ribs; a hand hangs free of the thigh.)
-                let need = clear + if lower { 0.006 } else { 0.0 };
+                // (And not a thumb in it: what muscles, fat and cloth will raise there is not counted yet.)
+                let need = if lower {
+                    (clear + 0.006).max(0.016)
+                } else {
+                    clear
+                };
                 if gap < need { a = k } else { b = k }
             }
         }

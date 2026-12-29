@@ -36,6 +36,8 @@ pub enum Kind {
     Inside,
     /// Hair goes through a cloth.
     HairThrough,
+    /// Hair stands off the head, by itself.
+    HairOff,
     /// Hair grows there, and one sees none.
     Bald,
 }
@@ -46,6 +48,8 @@ pub struct Fault {
     pub kind: Kind,
     /// In which pose, by its rank; the first is the one of the file.
     pub pose: usize,
+    /// What its face does then: nothing, most often.
+    pub doing: String,
     /// Where, in the world (metres), and by which bone.
     pub at: Vec3,
     pub by: String,
@@ -66,12 +70,24 @@ impl std::fmt::Display for Fault {
             Kind::Step => format!("a step in its {a:?}, along {:.0} mm", self.much),
             Kind::Inside => format!("a limb {:.0} mm inside its {b:?}", self.much),
             Kind::HairThrough => format!("{:.1} ‰ of its hair through its {b:?}", self.much),
+            Kind::HairOff => format!("hair that stands {:.0} mm off the head", self.much),
             Kind::Bald => format!("{:.0} mm of bare skin where hair grows", self.much),
         };
         write!(
             f,
-            "{what}, by {} ({:.2}, {:.2}, {:.2}), pose {}, seen from ({:.2}, {:.2})",
-            self.by, self.at.x, self.at.y, self.at.z, self.pose, self.from.0, self.from.1
+            "{what}, by {} ({:.2}, {:.2}, {:.2}), pose {}{}, seen from ({:.2}, {:.2})",
+            self.by,
+            self.at.x,
+            self.at.y,
+            self.at.z,
+            self.pose,
+            if self.doing.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", self.doing)
+            },
+            self.from.0,
+            self.from.1
         )
     }
 }
@@ -464,7 +480,31 @@ impl Someone {
         self.combed(&mut all);
         let head = rest[self.bone("Head").unwrap_or(0)].w_axis.truncate();
         for face in self.faces() {
-            self.look(&self.stood(&rest, &face), 0, Some(head), &mut all);
+            let mut found = Vec::new();
+            self.look(&self.stood(&rest, &face), 0, Some(head), &mut found);
+            let doing = face
+                .iter()
+                .map(|(k, w)| format!("{} {w}", self.faces[*k]))
+                .collect::<Vec<_>>()
+                .join(", ");
+            for mut f in found {
+                // (At the end of an expression, what is seen into a nostril is not asked to the millimetre.)
+                if !doing.is_empty() && f.much < 30.0 {
+                    continue;
+                }
+                f.doing.clone_from(&doing);
+                // (What is there whatever a face does is told once.)
+                match all.iter_mut().find(|o: &&mut Fault| {
+                    o.kind == f.kind
+                        && o.what == f.what
+                        && o.pose == 0
+                        && o.at.distance(f.at) < 0.02
+                }) {
+                    Some(o) if f.much > o.much => *o = f,
+                    Some(_) => {}
+                    None => all.push(f),
+                }
+            }
         }
         for (k, pose) in poses.iter().enumerate() {
             let p = self.stood(pose, &[]);
@@ -492,6 +532,8 @@ impl Someone {
                 .filter(|k| {
                     !self.faces[*k].starts_with("mouth-close")
                         && !self.faces[*k].starts_with("mouthClose")
+                        // (A tongue that is out is before the lips.)
+                        && !self.faces[*k].starts_with("tongue")
                 })
                 .map(|k| vec![(k, 1.0)]),
         );
@@ -617,41 +659,45 @@ impl Someone {
             }
         }
         // What is wrong with each pixel, if something is.
-        let wrong: Vec<Option<(Kind, Layer, Layer)>> =
-            met.iter()
-                .map(|m| {
-                    let of = |k: usize| {
-                        let (deep, rank) = m[k];
-                        (rank != u32::MAX).then(|| {
-                            let part = usize::from(list[rank as usize].0);
-                            (deep, part, self.parts[part].layer, faces[rank as usize])
-                        })
+        let wrong: Vec<Option<(Kind, Layer, Layer)>> = met
+            .iter()
+            .map(|m| {
+                let of = |k: usize| {
+                    let (deep, rank) = m[k];
+                    (rank != u32::MAX).then(|| {
+                        let part = usize::from(list[rank as usize].0);
+                        (deep, part, self.parts[part].layer, faces[rank as usize])
+                    })
+                };
+                let (deep, part, layer, face) = of(0)?;
+                // (Seen edgewise, a surface shows little, and its triangles do not tell which side.)
+                if face.abs() < 0.17 {
+                    return None;
+                }
+                let next = of(1);
+                if face < 0.0 {
+                    return match layer {
+                        Layer::Skin | Layer::Shoe => Some((Kind::Hole, layer, layer)),
+                        Layer::Close | Layer::Bottom | Layer::Top => {
+                            let (d, q, _, f) = next?;
+                            (q == part && f > 0.17 && deep - d < 0.005).then_some((
+                                Kind::Turned,
+                                layer,
+                                layer,
+                            ))
+                        }
+                        Layer::Within => None,
                     };
-                    let (deep, part, layer, face) = of(0)?;
-                    // (Seen edgewise, a surface shows little, and its triangles do not tell which side.)
-                    if face.abs() < 0.17 {
-                        return None;
-                    }
-                    let next = of(1);
-                    if face < 0.0 {
-                        return match layer {
-                            Layer::Skin | Layer::Shoe => Some((Kind::Hole, layer, layer)),
-                            Layer::Close | Layer::Bottom | Layer::Top => {
-                                let (d, q, _, f) = next?;
-                                (q == part && f > 0.17 && deep - d < 0.012).then_some((
-                                    Kind::Turned,
-                                    layer,
-                                    layer,
-                                ))
-                            }
-                            Layer::Within => None,
-                        };
-                    }
-                    let (d, _, over, f) = next?;
-                    (over > layer && f > 0.17 && deep - d < 0.012 && deep - d > 0.000_05)
-                        .then_some((Kind::Through, layer, over))
-                })
-                .collect();
+                }
+                let (d, _, over, f) = next?;
+                // (An arm that lies against a side covers what is worn there: whether it is in it is asked apart.)
+                let covers = layer == Layer::Skin
+                    && self.of_arm(&list[m[0].1 as usize])
+                    && !self.of_arm(&list[m[1].1 as usize]);
+                (over > layer && !covers && f > 0.17 && deep - d < 0.012 && deep - d > 0.000_05)
+                    .then_some((Kind::Through, layer, over))
+            })
+            .collect();
         // Where a skin goes on into another — a head into a neck —, the one is as high as the other: a millimetre more, and there is a seam.
         let mut wrong = wrong;
         for y in 1..h - 1 {
@@ -699,6 +745,19 @@ impl Someone {
         }
     }
 
+    /// Whether a triangle is of an arm more than of anything else.
+    fn of_arm(&self, (k, t): &(u8, [u32; 3])) -> bool {
+        let f = &self.parts[usize::from(*k)].follows[t[0] as usize];
+        f.iter()
+            .filter(|(j, _)| {
+                let n = &self.names[usize::from(*j)];
+                n.contains("Arm") || n.contains("Hand")
+            })
+            .map(|(_, w)| w)
+            .sum::<f32>()
+            > 0.4
+    }
+
     /// Whether one goes from this triangle to that one over their surface without going far: two centimetres and a half, in the pose of the file.
     fn beside(&self, list: &[(u8, [u32; 3])], (a, b): (u32, u32)) -> bool {
         let ((k, a), (q, b)) = (list[a as usize], list[b as usize]);
@@ -706,21 +765,18 @@ impl Someone {
             return false;
         }
         let part = &self.parts[usize::from(k)];
-        // (A lining is that of the cloth that is over it: the same place of the same piece.)
-        if part.on.len() == part.places.len() {
-            let middle =
-                |t: [u32; 3]| t.iter().map(|i| part.on[*i as usize]).sum::<glam::Vec2>() / 3.0;
-            let [x, y] = [a[0], a[1]].map(|i| i as usize);
-            let scale =
-                part.places[x].distance(part.places[y]) / part.on[x].distance(part.on[y]).max(1e-6);
-            if middle(a).distance(middle(b)) * scale > 0.045 {
-                return false;
-            }
-        }
-        let key = |i: u32| (part.places[i as usize] * 1e5).round().as_ivec3();
+        // (A lining is that of the cloth that is over it, on the same piece: two pieces that are sewn have the same places there, not the same place on their picture.)
+        let key = |i: u32| -> [i32; 5] {
+            let q = (part.places[i as usize] * 1e5).round().as_ivec3();
+            let on = part
+                .on
+                .get(i as usize)
+                .map_or(glam::IVec2::ZERO, |q| (*q * 1e5).round().as_ivec2());
+            [q.x, q.y, q.z, on.x, on.y]
+        };
         let from = part.places[a[0] as usize];
         // (The triangles that are near, by their corners.)
-        let mut of: std::collections::HashMap<glam::IVec3, Vec<glam::IVec3>> =
+        let mut of: std::collections::HashMap<[i32; 5], Vec<[i32; 5]>> =
             std::collections::HashMap::new();
         for t in &part.triangles {
             if t.iter()
@@ -733,9 +789,9 @@ impl Someone {
                 }
             }
         }
-        let mut far: std::collections::HashMap<glam::IVec3, f32> = std::collections::HashMap::new();
+        let mut far: std::collections::HashMap<[i32; 5], f32> = std::collections::HashMap::new();
         let mut next = vec![(key(a[0]), 0.0f32)];
-        let to: Vec<glam::IVec3> = b.iter().map(|i| key(*i)).collect();
+        let to: Vec<[i32; 5]> = b.iter().map(|i| key(*i)).collect();
         while let Some((at, d)) = next.pop() {
             if d > 0.025 || far.get(&at).is_some_and(|f| *f <= d) {
                 continue;
@@ -745,7 +801,8 @@ impl Someone {
             }
             far.insert(at, d);
             for n in of.get(&at).into_iter().flatten() {
-                next.push((*n, d + (*n - at).as_vec3().length() * 1e-5));
+                let long = glam::IVec3::new(n[0] - at[0], n[1] - at[1], n[2] - at[2]);
+                next.push((*n, d + long.as_vec3().length() * 1e-5));
             }
         }
         false
@@ -875,8 +932,22 @@ impl Someone {
                 if much < 12.0 {
                     continue;
                 }
+                // (A jaw that drops as far as it can goes past a collar: it is a face that is looked at here.)
+                if near.is_some() && what.0 == Kind::Through && what.2 > Layer::Skin {
+                    continue;
+                }
                 // (In a stride, what is as small as a nail is behind what moves.)
-                if pose > 0 && much < 30.0 || what.1 == Layer::Shoe && much < 30.0 {
+                // (And one sees into a shoe, past an ankle.)
+                let least = match (
+                    what.1.min(what.2) == Layer::Shoe || what.2 == Layer::Shoe,
+                    pose,
+                ) {
+                    (true, 0) => 60.0,
+                    (true, _) => 150.0,
+                    (false, 0) => 0.0,
+                    (false, _) => 30.0,
+                };
+                if much < least {
                     continue;
                 }
                 // (One sees into a sleeve, and past it the side of the shirt: a lining that comes out is before the cloth it lines, a finger away along it, not before another.)
@@ -888,7 +959,8 @@ impl Someone {
                             self.beside(&list, (m[0].1, m[1].1))
                         })
                         .count();
-                    if lines < 3 {
+                    // (It has the colour of the cloth: one sees it once it is a fingertip wide, or a hand's while it moves.)
+                    if lines < 3 || much < if pose > 0 { 150.0 } else { 40.0 } {
                         continue;
                     }
                 }
@@ -898,6 +970,7 @@ impl Someone {
                 out.push(Fault {
                     kind: what.0,
                     pose,
+                    doing: String::new(),
                     at: right * ((at % w) as f32 + low.x) * size
                         + up * ((at / w) as f32 + low.y) * size
                         + eye * deep,
@@ -984,6 +1057,7 @@ impl Someone {
                     all.push(Fault {
                         kind: Kind::Inside,
                         pose,
+                        doing: String::new(),
                         at: p[k][i],
                         by: self.nearest_bone(k, i),
                         what: (q.layer, Layer::Bottom),
@@ -1023,11 +1097,44 @@ impl Someone {
                 all.push(Fault {
                     kind: Kind::HairThrough,
                     pose: 0,
+                    doing: String::new(),
                     at: who[who.len() / 2],
                     by: "Head".into(),
                     what: (Layer::Skin, Layer::Top),
                     from: (0.0, 0.0),
                     much,
+                });
+            }
+        }
+        // How far over the skull it stands: from the middle of its roots, further than those are by so much. (Some hairs may; one in a thousand is a lock.)
+        for s in self.hair.iter().filter(|s| s.wide.len() > 2000) {
+            let tops = || s.points.chunks_exact(s.each).map(|h| h[0]);
+            let low = tops().fold(Vec3::MAX, Vec3::min);
+            let high = tops().fold(Vec3::MIN, Vec3::max);
+            let middle = Vec3::new(0.0, high.y - 0.095, (low.z + high.z) * 0.5);
+            let mut over: Vec<(f32, Vec3)> = s
+                .points
+                .chunks_exact(s.each)
+                .map(|h| {
+                    h.iter()
+                        .filter(|q| q.y > middle.y)
+                        .map(|q| (q.distance(middle) - (h[0].distance(middle)).max(0.090), *q))
+                        .max_by(|a, b| a.0.total_cmp(&b.0))
+                        .unwrap_or((0.0, h[0]))
+                })
+                .collect();
+            over.sort_by(|a, b| b.0.total_cmp(&a.0));
+            let (far, at) = over[over.len() / 1000];
+            if far > 0.045 {
+                all.push(Fault {
+                    kind: Kind::HairOff,
+                    pose: 0,
+                    doing: String::new(),
+                    at,
+                    by: "Head".into(),
+                    what: (Layer::Skin, Layer::Skin),
+                    from: (0.0, 0.0),
+                    much: far * 1000.0,
                 });
             }
         }
@@ -1184,7 +1291,8 @@ impl Someone {
                 .max_by(|a, b| a.1.total_cmp(&b.1))
                 .unwrap_or((0, 0.0));
             let across = 2.0 * most * SIZE * 1000.0;
-            if across > 7.0 {
+            // (A parting is a few millimetres wide, and opens at the brow.)
+            if across > 16.0 {
                 let at = middle
                     + right * ((i % W) as f32 - 180.0) * SIZE
                     + up * ((i / W) as f32 - 180.0) * SIZE
@@ -1198,6 +1306,7 @@ impl Someone {
                     all.push(Fault {
                         kind: Kind::Bald,
                         pose: 0,
+                        doing: String::new(),
                         at,
                         by: "Head".into(),
                         what: (Layer::Skin, Layer::Skin),

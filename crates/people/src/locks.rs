@@ -406,18 +406,26 @@ pub fn grow(g: &Genes, ground: &Ground, kept: &[bool], salt: u64) -> Vec<Long> {
         .to_vec()
     });
     let rank: HashMap<IVec3, usize> = keys.iter().enumerate().map(|(i, k)| (k.0, i)).collect();
+    let (low, top) = ground
+        .places
+        .iter()
+        .fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
+    let middle = Vec3::new(0.0, top.y - 0.095, low.z + 0.095);
     // (A lock that lost the head and stands out in the air goes the way of the one beside it: one in some hundreds does. Without it, one would see the skin it grows on.)
+    let root = |i: usize| keys[i].1.0 / keys[i].1.4;
     let lost: Vec<bool> = ways
         .iter()
-        .map(|w| {
+        .enumerate()
+        .map(|(i, w)| {
+            let most = root(i).distance(middle).max(0.096) + 0.029 + 0.014 * g.hair.curl;
             // (A head is longer than it is wide, and hair stands higher over a brow.)
             w.iter().any(|p| {
                 let far = Vec3::new(p.x, 0.0, (p.z + 0.02) * if p.z > 0.0 { 0.86 } else { 1.0 });
-                p.y > -0.12 && far.length() > 0.152
+                // (Nor does it stand over the skull further than hair is thick.)
+                p.y > -0.12 && far.length() > 0.152 || p.y > middle.y && p.distance(middle) > most
             })
         })
         .collect();
-    let root = |i: usize| keys[i].1.0 / keys[i].1.4;
     let taken: Vec<Option<usize>> = each(keys.len(), |i| {
         if !lost[i] {
             return None;

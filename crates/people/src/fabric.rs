@@ -104,7 +104,13 @@ pub struct Dye {
 
 /// Finishes a garment: its mesh, whose first triangles (so many corners) are the cloth itself and the others what is turned in at its ends.
 /// Its points follow what they follow of the body under them, as they did before the arms came down.
-pub fn finish(g: &Garment, s: &Stand, m: &Measures) -> (Mesh, Vec<Follows>, Vec<Sewn>, usize) {
+/// (`below`: what it falls over, if it does: its points, and what they follow. It goes with that, or the one would come through the other at each step.)
+pub fn finish(
+    g: &Garment,
+    s: &Stand,
+    m: &Measures,
+    below: Option<(&[Vec3], &[Follows])>,
+) -> (Mesh, Vec<Follows>, Vec<Sewn>, usize) {
     let parts = usize::from(g.part.iter().copied().max().unwrap_or(0)) + 1;
     let mut boxes = vec![(Vec2::MAX, Vec2::MIN); parts];
     for (f, p) in g.cloth.flat.iter().zip(&g.part) {
@@ -164,17 +170,61 @@ pub fn finish(g: &Garment, s: &Stand, m: &Measures) -> (Mesh, Vec<Follows>, Vec<
                 around[t[k] as usize].push(t[(k + 1) % 3]);
             }
         }
-        for _ in 0..10 {
-            let was = f.clone();
-            f = crate::rays::each(was.len(), |i| {
+        // (Evened out among its neighbours.)
+        let even = |f: &mut Vec<Follows>, times: usize, who: &(dyn Fn(usize) -> bool + Sync)| {
+            for _ in 0..times {
+                let was = f.clone();
+                *f = crate::rays::each(was.len(), |i| {
+                    if !who(i) {
+                        return was[i];
+                    }
+                    Follows::between(
+                        std::iter::once((&was[i], 1.5)).chain(
+                            around[i]
+                                .iter()
+                                .map(|j| (&was[*j as usize], 1.0 / around[i].len() as f32)),
+                        ),
+                    )
+                });
+            }
+        };
+        even(&mut f, 10, &|_| true);
+        if let Some((places, follows)) = below {
+            let hip = s.joints[crate::frame::joint("l_upleg")].y;
+            // (A sleeve hangs beside them, and goes with its arm.)
+            let hangs: Vec<bool> = g
+                .cloth
+                .places
+                .iter()
+                .zip(&limb)
+                .map(|(p, l)| *l == 1 && p.y < hip + 0.16)
+                .collect();
+            let to = crate::rays::each(f.len(), |i| {
+                let p = g.cloth.places[i];
+                if !hangs[i] {
+                    return f[i];
+                }
+                let mut best = [(f32::MAX, 0usize); 4];
+                for (k, q) in places.iter().enumerate() {
+                    let d = q.distance_squared(p);
+                    if d < best[3].0 {
+                        best[3] = (d, k);
+                        best.sort_by(|a, b| a.0.total_cmp(&b.0));
+                    }
+                }
+                let much =
+                    lisse(0.080, 0.040, best[0].0.sqrt()) * lisse(hip + 0.16, hip + 0.10, p.y);
+                let sum: f32 = best.iter().map(|b| 1.0 / (b.0 + 1e-5)).sum();
                 Follows::between(
-                    std::iter::once((&was[i], 1.5)).chain(
-                        around[i]
-                            .iter()
-                            .map(|j| (&was[*j as usize], 1.0 / around[i].len() as f32)),
+                    std::iter::once((&f[i], 1.0 - much)).chain(
+                        best.iter()
+                            .map(|b| (&follows[b.1], much / (b.0 + 1e-5) / sum)),
                     ),
                 )
             });
+            f = to;
+            // (And from one thigh to the other, it is one cloth.)
+            even(&mut f, 18, &|i| hangs[i]);
         }
         f
     };
@@ -273,13 +323,19 @@ pub fn finish(g: &Garment, s: &Stand, m: &Measures) -> (Mesh, Vec<Follows>, Vec<
         }
     }
     // (Under the cloth at a place: where it is there, which way it faces, what it follows. A strip that went straight in would come out wherever the cloth goes round, or moves.)
-    let under = |q: Vec3, d: f32, n: Vec3, f: Follows| -> (Vec3, Vec3, Follows) {
+    // (Of the same limb: a cuff that hangs against a hem is nearer to it than its own cloth.)
+    let sleeve = |p: u8| g.name == "top" && (p == 2 || p == 3);
+    let under = |q: Vec3, d: f32, n: Vec3, f: Follows, part: u8| -> (Vec3, Vec3, Follows) {
         let best = g
             .cloth
             .triangles
             .iter()
-            .filter(|t| g.cloth.places[t[0] as usize].distance_squared(q) < 0.045 * 0.045)
-            .map(|t| {
+            .zip(&g.part)
+            .filter(|(t, p)| {
+                sleeve(**p) == sleeve(part)
+                    && g.cloth.places[t[0] as usize].distance_squared(q) < 0.045 * 0.045
+            })
+            .map(|(t, _)| {
                 let on = crate::drape::nearest(q, t.map(|i| g.cloth.places[i as usize]));
                 (on.distance_squared(q), on, t)
             })
@@ -339,10 +395,10 @@ pub fn finish(g: &Garment, s: &Stand, m: &Measures) -> (Mesh, Vec<Follows>, Vec<
                     ),
                 ];
                 let mut turn = |far: f32, more: f32| {
-                    let (to, m, f) = under(p + d * far, thick + more, n, f);
+                    let (to, m, f) = under(p + d * far, thick + more, n, f, part);
                     point(&mut mesh, to, m, q + u * far, part, f, (true, thick + more))
                 };
-                let [x, y, z] = [turn(0.002, 0.0), turn(0.010, 0.0014), turn(0.020, 0.0028)];
+                let [x, y, z] = [turn(0.002, 0.0), turn(0.010, 0.0025), turn(0.020, 0.0050)];
                 [edge[0], edge[1], x, y, z]
             })
         };

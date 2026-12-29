@@ -323,7 +323,7 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
             .zip(p.iter())
             .map(|(a, b)| Vec3::splat(lisse(0.0, 0.002, a.distance(*b))))
             .collect();
-        let (much, even) = (ring.smooth(&moved, 4), ring.smooth(p, 8));
+        let (much, even) = (ring.smooth(&moved, 4), ring.smooth(p, 12));
         for ((q, e), m) in p.iter_mut().zip(even).zip(&much) {
             *q = q.lerp(e, m.x);
         }
@@ -605,25 +605,7 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
             *d -= p[i] - was;
         }
     }
-    // (Two nostrils have a wall between them, however narrow a nose is: neither goes through to the other.)
-    {
-        let nose = |i: usize| {
-            let q = neutral[i];
-            q.z > 0.070 && q.y < 0.002 && q.y > -0.040 && q.x.abs() < 0.022
-        };
-        let of_face: Vec<bool> = relief::on_picture(s).iter().map(Option::is_some).collect();
-        let (sum, many) = (0..p.len())
-            .filter(|i| of_face[*i] && nose(*i) && neutral[*i].x.abs() < 1e-4)
-            .fold((0.0, 0.0f32), |(a, n), i| (a + p[i].x, n + 1.0));
-        let middle = sum / many.max(1.0);
-        for i in 0..p.len() {
-            let side = neutral[i].x.signum();
-            if of_face[i] && nose(i) && neutral[i].x.abs() > 0.0015 {
-                let least = 0.0008 * lisse(0.0015, 0.003, neutral[i].x.abs());
-                p[i].x = middle + side * ((p[i].x - middle) * side).max(least);
-            }
-        }
-    }
+    nostrils(s, &neutral, &mut p);
     let n = normals(&p, &s.quads);
     let posed = |weights: &[(&str, f32)]| {
         let mut q = p.clone();
@@ -1404,6 +1386,77 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
         joints,
         body: dressed,
         became,
+    }
+}
+
+/// The inside of each nostril is that of the model, as wide, as high and as turned as this nose has it: it is a pocket a few millimetres wide, that the shapes of a face were never told
+/// to keep open, and on some noses its walls go through each other. And between the two there is a wall, however narrow a nose is.
+fn nostrils(s: &Surface, neutral: &[Vec3], p: &mut [Vec3]) {
+    let of_face: Vec<bool> = relief::on_picture(s).iter().map(Option::is_some).collect();
+    let nose = |i: usize| {
+        let q = neutral[i];
+        // (They go up and back, behind the tip.)
+        of_face[i] && q.z > 0.045 && q.y < 0.018 && q.y > -0.040 && q.x.abs() < 0.024
+    };
+    let faces: Vec<Quad> = s
+        .quads
+        .iter()
+        .filter(|q| q.part == Part::Face && nose(q.at[0] as usize))
+        .copied()
+        .collect();
+    let around = Tree::new(
+        triangles(&faces)
+            .map(|t| t.map(|v| neutral[v[0]]))
+            .collect(),
+    );
+    let n = normals(neutral, &s.quads);
+    // (How far in each point is: what it sees of the outside on the ordinary nose.)
+    let inside: Vec<f32> = each(p.len(), |i| {
+        if nose(i) {
+            lisse(
+                0.55,
+                0.30,
+                sky(&around, neutral[i], n[i], 64, 0.03, i as f32).0,
+            )
+        } else {
+            0.0
+        }
+    });
+    let (sum, many) = (0..p.len())
+        .filter(|i| nose(*i) && neutral[*i].x.abs() < 1e-4)
+        .fold((0.0, 0.0f32), |(a, n), i| (a + p[i].x, n + 1.0));
+    let middle = sum / many.max(1.0);
+    for side in [1.0f32, -1.0] {
+        let who: Vec<usize> = (0..p.len())
+            .filter(|i| inside[*i] > 0.0 && neutral[*i].x * side > 0.0)
+            .collect();
+        let sum: f32 = who.iter().map(|i| inside[*i]).sum();
+        if sum < 8.0 {
+            continue;
+        }
+        let mean = |v: &[Vec3]| who.iter().map(|i| v[*i] * inside[*i]).sum::<Vec3>() / sum;
+        let (from, to) = (mean(neutral), mean(p));
+        // (As large along each way as it is there, and never flat.)
+        let size = |v: &[Vec3], c: Vec3| -> Vec3 {
+            (who.iter()
+                .map(|i| (v[*i] - c) * (v[*i] - c) * inside[*i])
+                .sum::<Vec3>()
+                / sum)
+                .map(f32::sqrt)
+        };
+        let scale = (size(p, to) / size(neutral, from)).clamp(Vec3::splat(0.75), Vec3::splat(1.4));
+        for i in who {
+            let on = to + (neutral[i] - from) * scale;
+            let off = p[i] - on;
+            let kept = on + off * (0.0008 / off.length().max(0.0008));
+            p[i] = p[i].lerp(kept, inside[i]);
+        }
+    }
+    // (The nearer the middle a point was, the nearer it may be; and never on the other side.)
+    for i in (0..p.len()).filter(|i| nose(*i)) {
+        let was = neutral[i].x;
+        let least = 0.35 * was.abs().min(0.0025);
+        p[i].x = middle + was.signum() * ((p[i].x - middle) * was.signum()).max(least);
     }
 }
 

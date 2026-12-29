@@ -565,6 +565,10 @@ pub(crate) fn lighter(p: &Person, form: crate::glb::Form) -> (Person, Mesh) {
         let m = &mut b.skin.2;
         if small {
             (m.colour, m.normal) = (halved(&m.colour), halved(&m.normal));
+            // (Three of them hold in a scene, their pictures too: what a cloth is woven of is not seen from where a crowd is.)
+            for maps in b.worn.iter_mut().filter_map(|w| w.maps.as_mut()) {
+                maps.normal = halved(&maps.normal);
+            }
         }
         m.sheet = matter(&m.sheet);
         if let Some((thick, skull)) = &shade {
