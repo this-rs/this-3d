@@ -1,0 +1,266 @@
+{
+  "date": "2026-12-29",
+  "familles": [
+    {
+      "equation_dominante": "packaging+crash+aero",
+      "eres": "1955..2026",
+      "milieu": "route",
+      "nom": "voiture",
+      "traits_imposes": [
+        "cabine_entre_essieux",
+        "eclairage_complet"
+      ],
+      "traits_interdits": [
+        "anachronisme_epoque"
+      ]
+    },
+    {
+      "equation_dominante": "gabarit+essieux+aero",
+      "eres": "1970..2026",
+      "milieu": "route",
+      "nom": "camion_semi",
+      "traits_imposes": [
+        "cabine_haute",
+        "semi_remorque"
+      ],
+      "traits_interdits": [
+        "hauteur_hors_gabarit"
+      ]
+    },
+    {
+      "equation_dominante": "debit_passagers",
+      "eres": "1960..2026",
+      "milieu": "route",
+      "nom": "bus_urbain",
+      "traits_imposes": [
+        "plancher_bas",
+        "portes_larges"
+      ],
+      "traits_interdits": [
+        "marches_hautes"
+      ]
+    },
+    {
+      "equation_dominante": "moment_charge_x_portee",
+      "eres": "1970..2026",
+      "milieu": "chantier",
+      "nom": "grue_mobile",
+      "traits_imposes": [
+        "contrepoids",
+        "stabilisateurs",
+        "fleche_telescopique",
+        "courbe_charge"
+      ],
+      "traits_interdits": [
+        "charge_lourde_loin_sans_stabilisateur",
+        "compacte_route_et_charge_loin"
+      ]
+    },
+    {
+      "equation_dominante": "hydraulique_p_x_Q",
+      "eres": "1950..2026",
+      "milieu": "chantier",
+      "nom": "tractopelle",
+      "traits_imposes": [
+        "chargeur_avant",
+        "pelle_arriere",
+        "stabilisateurs"
+      ],
+      "traits_interdits": []
+    },
+    {
+      "equation_dominante": "traction_mu_m_g",
+      "eres": "1930..2026",
+      "milieu": "champ",
+      "nom": "tracteur",
+      "traits_imposes": [
+        "pneus_larges",
+        "relevage"
+      ],
+      "traits_interdits": [
+        "faible_pression_et_traction_max_sans_lest"
+      ]
+    },
+    {
+      "equation_dominante": "inclinaison_atan_v2_gR",
+      "eres": "1920..2026",
+      "milieu": "route",
+      "nom": "moto",
+      "traits_imposes": [
+        "pneus_ronds",
+        "bequille"
+      ],
+      "traits_interdits": [
+        "stable_arret_sans_bequille"
+      ]
+    },
+    {
+      "equation_dominante": "SSF_voie_CG",
+      "eres": "1980..2026",
+      "milieu": "route",
+      "nom": "quad",
+      "traits_imposes": [
+        "quatre_roues",
+        "pneus_basse_pression"
+      ],
+      "traits_interdits": []
+    },
+    {
+      "equation_dominante": "interface_ISO_668",
+      "eres": "1968..2026",
+      "milieu": "standard",
+      "nom": "container_iso",
+      "traits_imposes": [
+        "montants_angle",
+        "dimensions_iso"
+      ],
+      "traits_interdits": [
+        "non_standard_et_interoperable"
+      ]
+    },
+    {
+      "equation_dominante": "cycle_mouvements_heure",
+      "eres": "1970..2026",
+      "milieu": "port",
+      "nom": "portique_sts",
+      "traits_imposes": [
+        "spreader",
+        "rails"
+      ],
+      "traits_interdits": []
+    },
+    {
+      "equation_dominante": "archimede_froude",
+      "eres": "1960..2026",
+      "milieu": "eau",
+      "nom": "cargo",
+      "traits_imposes": [
+        "tirant_profond",
+        "cellules_containers"
+      ],
+      "traits_interdits": [
+        "faible_tirant_et_40_noeuds"
+      ]
+    },
+    {
+      "equation_dominante": "couple_redressement_GZ",
+      "eres": "1970..2026",
+      "milieu": "eau",
+      "nom": "yacht_voile",
+      "traits_imposes": [
+        "quille_lestee",
+        "mat_haut"
+      ],
+      "traits_interdits": [
+        "faible_tirant_et_pres_serre"
+      ]
+    },
+    {
+      "equation_dominante": "portage_tirant",
+      "eres": "prehistoire..2026",
+      "milieu": "eau",
+      "nom": "canoe",
+      "traits_imposes": [
+        "coque_fine",
+        "tirant_faible"
+      ],
+      "traits_interdits": [
+        "portage_et_charge_1t"
+      ]
+    },
+    {
+      "equation_dominante": "flottabilite_nette",
+      "eres": "prehistoire",
+      "milieu": "eau",
+      "nom": "radeau",
+      "traits_imposes": [
+        "plateforme"
+      ],
+      "traits_interdits": [
+        "remonter_au_vent"
+      ]
+    },
+    {
+      "equation_dominante": "froude_tirant_voile_carree",
+      "eres": "800..1100",
+      "milieu": "eau_vent",
+      "nom": "drakkar",
+      "traits_imposes": [
+        "tirant_faible",
+        "voile_carree",
+        "rames",
+        "boucliers",
+        "coque_rivetee"
+      ],
+      "traits_interdits": [
+        "quille_profonde",
+        "voile_triangulaire",
+        "moteur",
+        "pres_serre"
+      ]
+    },
+    {
+      "equation_dominante": "voilure_course_cargo_artillerie",
+      "eres": "1650..1800",
+      "milieu": "eau_vent",
+      "nom": "brick_pirate",
+      "traits_imposes": [
+        "tirant_profond",
+        "bordee_canons",
+        "voilure_carree_etagee"
+      ],
+      "traits_interdits": [
+        "tirant_faible",
+        "moteur"
+      ]
+    },
+    {
+      "equation_dominante": "breguet_charge_alaire",
+      "eres": "1960..2026",
+      "milieu": "air_aile",
+      "nom": "avion_ligne",
+      "traits_imposes": [
+        "aile_portante",
+        "volets"
+      ],
+      "traits_interdits": [
+        "stationnaire"
+      ]
+    },
+    {
+      "equation_dominante": "breguet_fraction_carburant",
+      "eres": "1970..2026",
+      "milieu": "air_aile",
+      "nom": "jet_prive",
+      "traits_imposes": [
+        "aile_portante"
+      ],
+      "traits_interdits": [
+        "stationnaire"
+      ]
+    },
+    {
+      "equation_dominante": "puissance_induite_disque",
+      "eres": "1940..2026",
+      "milieu": "air_rotor",
+      "nom": "helicoptere",
+      "traits_imposes": [
+        "rotor_principal",
+        "rotor_anticouple",
+        "stationnaire"
+      ],
+      "traits_interdits": [
+        "autonomie_6000km_et_charge_20t",
+        "vitesse_800kmh"
+      ]
+    }
+  ],
+  "niveaux": [
+    "1 identite",
+    "2 fonctionnel",
+    "3 detaille",
+    "4 photorealistique"
+  ],
+  "principe": "positionner (famille, ere, modele-type, milieu) avant de generer; non mesure = rejete au niveau vise",
+  "version": 1
+}
