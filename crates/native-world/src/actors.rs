@@ -96,12 +96,14 @@ struct Look {
     gap: f64,
     normal: V,
     level: f64,
+    point: V,
 }
 #[derive(Clone, Copy)]
 struct Met {
     share: f64,
     normal: V,
     closing: f64,
+    thing: Thing,
 }
 #[derive(Clone, Copy)]
 struct Touch {
@@ -121,6 +123,36 @@ struct Slid {
     /// Nothing was asked of it.
     still: bool,
     ledge: bool,
+    trace: ContactTrace,
+}
+const MAX_SELECTED_CONTACTS: usize = 8; // slide() itself admits no more than eight iterations
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(not(test), allow(dead_code))]
+struct ActorContact {
+    collider: ColliderHandle,
+    body: Option<RigidBodyHandle>,
+    point: V,
+    /// Unit normal from the actor toward the collider.
+    normal: V,
+    asked_normal_m: f64,
+    remaining_normal_m: f64,
+    dynamic: bool,
+}
+#[derive(Default)]
+struct ContactTrace {
+    selected: Vec<ActorContact>,
+    climbed: usize,
+    projection_refused: usize,
+    abandoned: usize,
+    capacity_refused: bool,
+}
+struct TracedMotion {
+    motion: Motion,
+    trace: ContactTrace,
+}
+struct SlideMode {
+    rise: f64,
+    trace_walk: Option<V>,
 }
 
 /// What one tick of one actor works with.
@@ -246,7 +278,7 @@ impl<'a> Tick<'a> {
 
     /// The distance between the capsule at `at` and one collider, and the
     /// direction straight away from it.
-    fn apart(&self, thing: &Thing, at: V) -> (f64, V) {
+    fn apart_feature(&self, thing: &Thing, at: V) -> Look {
         let half = self.half;
         let look = |v: f64| {
             let place = [at[0] as f32, (at[1] + v) as f32, at[2] as f32];
@@ -261,9 +293,10 @@ impl<'a> Tick<'a> {
                     UP
                 },
                 level: (point[1] - at[1]).max(-half).min(half),
+                point,
             }
         };
-        let told = |look: Look| (look.gap, look.normal);
+        let told = |look: Look| look;
         let mut low = look(-half);
         if half == 0. || !thing.mesh && low.normal[1] >= -GRAZE {
             return told(low);
@@ -324,6 +357,11 @@ impl<'a> Tick<'a> {
         told(best)
     }
 
+    fn apart(&self, thing: &Thing, at: V) -> (f64, V) {
+        let x = self.apart_feature(thing, at);
+        (x.gap, x.normal)
+    }
+
     /// What share of `motion` the capsule can do before one collider is a skin away.
     fn meet(&self, thing: &Thing, at: V, motion: V) -> Option<(f64, V)> {
         let way = size(motion);
@@ -377,6 +415,7 @@ impl<'a> Tick<'a> {
                 share,
                 normal,
                 closing: -dot(motion, normal),
+                thing: *thing,
             };
             if let Some(best) = &best {
                 let later = share - best.share;
@@ -483,6 +522,49 @@ impl<'a> Tick<'a> {
         })
     }
 
+    fn selected_contact(&self, trace: &mut ContactTrace, at: V, left: V, hit: &Met, walk: V) {
+        let n = hit.normal;
+        let asked = -(walk[0] * n[0] + walk[2] * n[2]);
+        let remaining = -(left[0] * n[0] + left[2] * n[2]);
+        // Horizontal commanded actuation only: no gravity, resting, separating, peer or carrier contact.
+        if asked <= GRAZE
+            || remaining <= GRAZE
+            || hit.thing.peer.is_some()
+            || hit.thing.mover.is_some()
+            || trace.capacity_refused
+        {
+            return;
+        }
+        let chosen = self.apart_feature(&hit.thing, at);
+        // meet() may back off while storing previous normal. Re-project the *selected collider only*
+        // at the actual accepted contact. Do not invent a point if this feature is not at skin.
+        if chosen.gap < -self.tie
+            || chosen.gap > SKIN + 1e-4 + self.tie
+            || dot(chosen.normal, n) < 0.999
+            || !chosen.point.iter().all(|v| v.is_finite())
+        {
+            trace.projection_refused += 1;
+            return;
+        }
+        // A capacity failure is a refusal of the entire trace, not a partly applied impulse list.
+        if trace.selected.len() == MAX_SELECTED_CONTACTS {
+            trace.selected.clear();
+            trace.capacity_refused = true;
+            return;
+        }
+        let body = self.physics.colliders[hit.thing.collider].parent();
+        let dynamic = body.is_some_and(|h| self.physics.bodies[h].is_dynamic());
+        trace.selected.push(ActorContact {
+            collider: hit.thing.collider,
+            body,
+            point: chosen.point,
+            normal: times(chosen.normal, -1.),
+            asked_normal_m: asked,
+            remaining_normal_m: remaining,
+            dynamic,
+        });
+    }
+
     /// Go along what is met. `turn` says how a motion goes on after a contact;
     /// `met` may take over, by returning a place.
     fn slide(
@@ -490,13 +572,15 @@ impl<'a> Tick<'a> {
         among: &[Thing],
         from: V,
         motion: V,
-        rise: f64,
+        mode: SlideMode,
         mut turn: impl FnMut(V, V) -> V,
         met: impl Fn(V, V, &Met) -> Option<V>,
     ) -> Slid {
+        let SlideMode { rise, trace_walk } = mode;
         let (mut at, mut left) = (from, motion);
         let mut faces: Vec<V> = Vec::new();
         let mut still = true;
+        let mut trace = ContactTrace::default();
         for _ in 0..8 {
             if !matches!(
                 size(left).partial_cmp(&GRAZE),
@@ -512,10 +596,14 @@ impl<'a> Tick<'a> {
             at = plus(at, times(left, hit.share));
             left = times(left, 1. - hit.share);
             if let Some(at) = met(at, left, &hit) {
+                if trace_walk.is_some() {
+                    trace.climbed += 1;
+                }
                 return Slid {
                     at,
                     still,
                     ledge: true,
+                    trace,
                 };
             }
             let normal = hit.normal;
@@ -544,12 +632,22 @@ impl<'a> Tick<'a> {
                     .find(|way| way[1] <= rise * size(*way) && free(*way) && dot(*way, left) > 0.)
                     .unwrap_or(ZERO);
             }
-            left = if dot(on, motion) > 0. { on } else { ZERO };
+            let next = if dot(on, motion) > 0. { on } else { ZERO };
+            if let Some(walk) = trace_walk {
+                // A genuinely upward continuation on a support/slope is not a blocked actuation.
+                if next[1] > GRAZE && normal[1] > GRAZE {
+                    trace.climbed += 1;
+                } else {
+                    self.selected_contact(&mut trace, at, left, &hit, walk);
+                }
+            }
+            left = next;
         }
         Slid {
             at,
             still,
             ledge: false,
+            trace,
         }
     }
 
@@ -584,7 +682,10 @@ impl<'a> Tick<'a> {
                 &still,
                 from,
                 [motion[0], 0., motion[2]],
-                0.,
+                SlideMode {
+                    rise: 0.,
+                    trace_walk: None,
+                },
                 past,
                 |_, _, _| None,
             )
@@ -592,8 +693,18 @@ impl<'a> Tick<'a> {
         if motion[1] < 0. {
             self.lower(&still, at, -motion[1])
         } else {
-            self.slide(&fixed, at, [0., motion[1], 0.], 1., along, |_, _, _| None)
-                .at
+            self.slide(
+                &fixed,
+                at,
+                [0., motion[1], 0.],
+                SlideMode {
+                    rise: 1.,
+                    trace_walk: None,
+                },
+                along,
+                |_, _, _| None,
+            )
+            .at
         }
     }
 
@@ -711,10 +822,12 @@ impl<'a> Tick<'a> {
         })
     }
 
-    fn resolve(&self, asked: V) -> Motion {
+    fn resolve(&self, asked: V, trace_enabled: bool) -> TracedMotion {
         let [dx, dy, dz] = asked;
         let p = wide(self.physics.bodies[self.actor.body].translation());
         let walk = [dx, 0., dz];
+        let trace_walk = trace_enabled.then_some(walk);
+        let mut abandoned = 0;
         let wanted = dx * dx + dz * dz;
         let snap = f64::from(SNAP);
         let steep = climbable();
@@ -747,16 +860,25 @@ impl<'a> Tick<'a> {
                 f64::from(peer.next_position().translation.y) - f64::from(peer.translation().y);
             Some((None, [0., lift, 0.]))
         };
-        let finish =
-            |at: V, carriers: [Option<RigidBodyHandle>; 2], grounded, ceiling_hit, blocked| {
-                Motion {
+        let finish = |at: V,
+                      carriers: [Option<RigidBodyHandle>; 2],
+                      grounded,
+                      ceiling_hit,
+                      blocked,
+                      trace: ContactTrace| {
+            TracedMotion {
+                motion: Motion {
                     position: self.clear_peers(self.push(at, carriers), p),
                     grounded,
                     ceiling_hit,
                     blocked,
-                }
-            };
-        let on_ledge = |at: V| finish(at, [None, None], true, false, obstructed(at, &[]));
+                },
+                trace,
+            }
+        };
+        let on_ledge = |at: V, trace: ContactTrace| {
+            finish(at, [None, None], true, false, obstructed(at, &[]), trace)
+        };
         let ledge = |at: V, left: V, hit: &Met| self.climb(at, left, hit);
         let near = &self.near;
 
@@ -771,7 +893,7 @@ impl<'a> Tick<'a> {
                 near,
                 p,
                 along(walk, here.normal),
-                rise,
+                SlideMode { rise, trace_walk },
                 |left, normal| {
                     if normal[1] >= steep {
                         along(left, normal)
@@ -783,7 +905,7 @@ impl<'a> Tick<'a> {
             );
             let over = walked.at;
             if walked.ledge {
-                return on_ledge(over);
+                return on_ledge(over, walked.trace);
             }
             let there = if walked.still {
                 Some(here)
@@ -809,7 +931,15 @@ impl<'a> Tick<'a> {
                     true,
                     false,
                     obstructed(over, &[here.normal, there.normal]),
+                    walked.trace,
                 );
+            }
+            // This trial did not produce the accepted path. Do not retain any of its contact identities.
+            abandoned = walked.trace.selected.len()
+                + walked.trace.climbed
+                + walked.trace.projection_refused;
+            if walked.trace.capacity_refused {
+                abandoned += 1;
             }
         }
 
@@ -820,7 +950,10 @@ impl<'a> Tick<'a> {
             near,
             p,
             asked,
-            if dy <= 0. { rise } else { 1. },
+            SlideMode {
+                rise: if dy <= 0. { rise } else { 1. },
+                trace_walk,
+            },
             |left, normal| {
                 if dy > 0. && normal[1] < -0.15 {
                     ceiling_hit = true;
@@ -838,12 +971,21 @@ impl<'a> Tick<'a> {
             },
             |at, left, hit| (dy <= 0.).then(|| ledge(at, left, hit)).flatten(),
         );
+        let mut trace = flown.trace;
+        trace.abandoned = abandoned;
         if flown.ledge {
-            return on_ledge(flown.at);
+            return on_ledge(flown.at, trace);
         }
         let mut at = flown.at;
         if dy > 0. {
-            return finish(at, [None, None], false, ceiling_hit, obstructed(at, &[]));
+            return finish(
+                at,
+                [None, None],
+                false,
+                ceiling_hit,
+                obstructed(at, &[]),
+                trace,
+            );
         }
         // Ground that falls away by less than the snap distance is followed.
         let held = here.is_some() || self.support(near, p, STANDING_GAP + HELD).is_some();
@@ -864,6 +1006,7 @@ impl<'a> Tick<'a> {
                 true,
                 ceiling_hit,
                 obstructed(at, &[below.normal]),
+                trace,
             );
         }
         let rest = self.nearest(near, at, reach, SKIN);
@@ -876,6 +1019,7 @@ impl<'a> Tick<'a> {
             rest.is_some(),
             ceiling_hit,
             obstructed(at, &[]),
+            trace,
         )
     }
 }
@@ -892,7 +1036,13 @@ pub fn is_supported(physics: &PhysicsWorld, walkers: &[Walker], index: usize) ->
 
 /// One tick of an actor: the walk it asks for, and what gravity or a jump adds.
 /// Two actors found inside one another may only part.
-pub fn advance(physics: &mut PhysicsWorld, walkers: &[Walker], index: usize, asked: V) -> Motion {
+fn advance_impl(
+    physics: &mut PhysicsWorld,
+    walkers: &[Walker],
+    index: usize,
+    asked: V,
+    trace_enabled: bool,
+) -> TracedMotion {
     let actor = &walkers[index];
     let p = wide(physics.bodies[actor.body].translation());
     let [dx, _, dz] = asked;
@@ -913,7 +1063,323 @@ pub fn advance(physics: &mut PhysicsWorld, walkers: &[Walker], index: usize, ask
         .map(|(_, peer)| peer.collider)
         .collect();
     let reach = NEIGHBOUR + hypot(&asked);
-    let moved = Tick::new(physics, walkers, index, p, reach, &parting).resolve(asked);
-    physics.bodies[actor.body].set_next_kinematic_translation(vec3(moved.position));
+    let moved =
+        Tick::new(physics, walkers, index, p, reach, &parting).resolve(asked, trace_enabled);
+    physics.bodies[actor.body].set_next_kinematic_translation(vec3(moved.motion.position));
     moved
+}
+
+pub fn advance(physics: &mut PhysicsWorld, walkers: &[Walker], index: usize, asked: V) -> Motion {
+    let TracedMotion { motion, trace } = advance_impl(physics, walkers, index, asked, false);
+    debug_assert!(trace.selected.is_empty() && !trace.capacity_refused);
+    motion
+}
+
+#[cfg(test)]
+fn advance_with_trace(
+    physics: &mut PhysicsWorld,
+    walkers: &[Walker],
+    index: usize,
+    asked: V,
+) -> TracedMotion {
+    advance_impl(physics, walkers, index, asked, true)
+}
+
+#[cfg(test)]
+mod selected_contact_tests {
+    use super::*;
+
+    fn setup(
+        blocked: bool,
+        low: bool,
+    ) -> (
+        PhysicsWorld,
+        [Walker; 1],
+        RigidBodyHandle,
+        Option<ColliderHandle>,
+    ) {
+        let mut world = PhysicsWorld::new();
+        world.gravity = Vector::ZERO;
+        world.insert(
+            RigidBodyBuilder::fixed().translation(Vector::new(0., -0.1, 0.)),
+            ColliderBuilder::cuboid(4., 0.1, 4.),
+        );
+        let actor = Walker::insert(&mut world, [0., 0., 0.], 0.35, 0.2);
+        // Exact real box, dynamic but no gravity or impulse applied in this trace-only witness.
+        let (y, hy) = if low { (0.0875, 0.0875) } else { (0.25, 0.25) };
+        let (body, _) = world.insert(
+            RigidBodyBuilder::dynamic().translation(Vector::new(1., y, 0.)),
+            ColliderBuilder::cuboid(0.25, hy, 2.).density(2.),
+        );
+        let wall = blocked.then(|| {
+            world
+                .insert(
+                    RigidBodyBuilder::fixed().translation(Vector::new(0.58, 0.5, 0.)),
+                    ColliderBuilder::cuboid(0.05, 0.5, 2.),
+                )
+                .1
+        });
+        world.integration_parameters.dt = 0.;
+        world.step();
+        world.integration_parameters.dt = 1. / 60.;
+        (world, [actor], body, wall)
+    }
+
+    fn actual_trace(
+        world: &mut PhysicsWorld,
+        actor: &[Walker],
+        body: RigidBodyHandle,
+        asked: V,
+    ) -> TracedMotion {
+        let before = *world.bodies[body].position();
+        let v = world.bodies[body].linvel();
+        let w = world.bodies[body].angvel();
+        let moved = advance_with_trace(world, actor, 0, asked);
+        // No impulse, body pose, velocity, or physics time advanced by trace selection.
+        assert_eq!(*world.bodies[body].position(), before);
+        assert_eq!(world.bodies[body].linvel(), v);
+        assert_eq!(world.bodies[body].angvel(), w);
+        assert!(!moved.trace.capacity_refused);
+        moved
+    }
+
+    fn signature(trace: &ContactTrace) -> Vec<u64> {
+        let mut out = vec![
+            trace.climbed as u64,
+            trace.projection_refused as u64,
+            trace.abandoned as u64,
+            trace.capacity_refused as u64,
+        ];
+        for c in &trace.selected {
+            let (i, g) = c.collider.into_raw_parts();
+            out.extend([i as u64, g as u64]);
+            let (i, g) = c
+                .body
+                .map(|b| b.into_raw_parts())
+                .unwrap_or((u32::MAX, u32::MAX));
+            out.extend([i as u64, g as u64]);
+            out.extend(c.point.map(f64::to_bits));
+            out.extend(c.normal.map(f64::to_bits));
+            out.extend([
+                c.asked_normal_m.to_bits(),
+                c.remaining_normal_m.to_bits(),
+                c.dynamic as u64,
+            ]);
+        }
+        out
+    }
+
+    #[test]
+    fn direct_dynamic_contact_is_actual_and_default_pose_is_bitwise_unchanged() {
+        let (mut old, oa, _, _) = setup(false, false);
+        let (mut new, na, body, _) = setup(false, false);
+        let (mut replay, ra, rb, _) = setup(false, false);
+        let mut seen = 0;
+        for _ in 0..80 {
+            let asked = [0.03, -0.01, 0.];
+            let base = advance(&mut old, &oa, 0, asked);
+            let one = actual_trace(&mut new, &na, body, asked);
+            let two = actual_trace(&mut replay, &ra, rb, asked);
+            assert_eq!(
+                base.position.map(f64::to_bits),
+                one.motion.position.map(f64::to_bits)
+            );
+            assert_eq!(
+                (base.grounded, base.ceiling_hit, base.blocked),
+                (
+                    one.motion.grounded,
+                    one.motion.ceiling_hit,
+                    one.motion.blocked
+                )
+            );
+            assert_eq!(signature(&one.trace), signature(&two.trace));
+            for c in &one.trace.selected {
+                assert!(c.dynamic && c.body == Some(body));
+                // True cube face at x=.75; point and normal must be from that body, not another.
+                assert!((c.point[0] - 0.75).abs() < 0.0002);
+                assert!(c.normal[0] > 0.99 && c.asked_normal_m > 0. && c.remaining_normal_m > 0.);
+                seen += 1;
+            }
+            old.step();
+            new.step();
+            replay.step();
+        }
+        assert!(seen > 0, "direct dynamic contact missing");
+        // Now resting at the actual face or walking away cannot request an actuation impulse.
+        for asked in [[0., -0.01, 0.], [-0.03, -0.01, 0.]] {
+            let t = actual_trace(&mut new, &na, body, asked);
+            assert!(t.trace.selected.is_empty());
+            new.step();
+        }
+    }
+
+    #[test]
+    fn fixed_wall_occludes_dynamic_body_and_sliding_only_reports_the_contact_normal() {
+        let (mut world, actor, body, wall) = setup(true, false);
+        let wall = wall.unwrap();
+        let mut seen = 0;
+        for _ in 0..80 {
+            let t = actual_trace(&mut world, &actor, body, [0.03, -0.01, 0.]);
+            for c in &t.trace.selected {
+                assert_eq!(c.collider, wall);
+                assert!(!c.dynamic && c.body != Some(body));
+                seen += 1;
+            }
+            world.step();
+        }
+        assert!(seen > 0);
+        let (mut world, actor, body, _) = setup(false, false);
+        let mut seen = 0;
+        let mut z_at_first = None;
+        for _ in 0..60 {
+            let t = actual_trace(&mut world, &actor, body, [0.03, -0.01, 0.015]);
+            for c in &t.trace.selected {
+                assert!(c.dynamic && c.body == Some(body));
+                assert!(c.normal[0] > 0.99 && c.normal[2].abs() < 1e-3);
+                z_at_first.get_or_insert(t.motion.position[2]);
+                seen += 1;
+            }
+            world.step();
+        }
+        assert!(seen > 0);
+        assert!(
+            f64::from(world.bodies[actor[0].body].translation().z) - z_at_first.unwrap() > 0.2,
+            "slide lost tangential motion"
+        );
+    }
+
+    #[test]
+    fn climbed_surface_does_not_become_a_dynamic_actuation_contact() {
+        let (mut world, actor, body, _) = setup(false, true);
+        let mut highest: f64 = 0.;
+        let mut climbed = 0;
+        for _ in 0..90 {
+            let t = actual_trace(&mut world, &actor, body, [0.03, -0.01, 0.]);
+            highest = highest.max(t.motion.position[1] - actor[0].height);
+            climbed += t.trace.climbed;
+            assert!(
+                t.trace.selected.iter().all(|c| c.body != Some(body)),
+                "climbed obstacle selected as actuation contact"
+            );
+            world.step();
+        }
+        assert!(
+            highest > 0.14 && climbed > 0,
+            "fixture must actually climb the 175mm obstacle: highest {highest}, climbed {climbed}"
+        );
+    }
+
+    #[test]
+    fn abandoned_ground_trial_is_counted_but_not_merged_into_selected_trace() {
+        let mut world = PhysicsWorld::new();
+        world.gravity = Vector::ZERO;
+        // A short floor, ending at x=.1, and a dynamic side obstacle whose near face is z=.5.
+        world.insert(
+            RigidBodyBuilder::fixed().translation(Vector::new(-0.5, -0.1, 0.)),
+            ColliderBuilder::cuboid(0.6, 0.1, 1.),
+        );
+        let actor = [Walker::insert(&mut world, [0., 0., 0.], 0.35, 0.2)];
+        let (body, _) = world.insert(
+            RigidBodyBuilder::dynamic().translation(Vector::new(0.2, 0.5, 0.75)),
+            ColliderBuilder::cuboid(1.2, 0.5, 0.25).density(2.),
+        );
+        world.integration_parameters.dt = 0.;
+        world.step();
+        world.integration_parameters.dt = 1. / 60.;
+        // The walking trial slides at the side obstacle, then runs beyond support.
+        // The fallback is a different actual attempt. Its trace must not append the abandoned hit.
+        let asked = [0.8, -0.25, 0.4];
+        let t = actual_trace(&mut world, &actor, body, asked);
+        assert!(
+            t.trace.abandoned > 0,
+            "fixture failed to exercise abandoned trial"
+        );
+        assert!(
+            t.trace
+                .selected
+                .iter()
+                .filter(|c| c.body == Some(body))
+                .count()
+                <= 1,
+            "abandoned contact duplicated in selected trace"
+        );
+    }
+
+    #[test]
+    fn actual_selected_dynamic_contact_drives_one_bounded_impulse() {
+        use crate::contact_impulse_experiment::{Body, Contact, solve};
+        let (mut world, actor, body, _) = setup(false, false);
+        let asked = [0.03, -0.01, 0.];
+        let mut exercised = false;
+        for _ in 0..80 {
+            let t = actual_trace(&mut world, &actor, body, asked);
+            if t.trace.selected.is_empty() {
+                world.step();
+                continue;
+            }
+            assert_eq!(t.trace.projection_refused, 0);
+            assert_eq!(t.trace.selected.len(), 1);
+            let c = t.trace.selected[0];
+            assert!(c.dynamic && c.body == Some(body));
+            let b = &world.bodies[body];
+            let props = b.mass_properties();
+            let p = *b.position();
+            // Fixture: 0.5 x 0.5 x 4m box, uniform density 2kg/m³, mass 2kg.
+            let m = f64::from(b.mass());
+            assert!((m - 2.).abs() < 1e-5);
+            let cols = [
+                props.effective_world_inv_inertia * Vector::X,
+                props.effective_world_inv_inertia * Vector::Y,
+                props.effective_world_inv_inertia * Vector::Z,
+            ];
+            let state = Body {
+                inv_mass: wide(props.effective_inv_mass),
+                inv_inertia: std::array::from_fn(|r| {
+                    std::array::from_fn(|k| f64::from(cols[k].to_array()[r]))
+                }),
+                velocity: wide(b.linvel()),
+                angular: wide(b.angvel()),
+            };
+            let point = vec3(c.point);
+            let contact = Contact {
+                body: 0,
+                arm: wide(point - props.world_com),
+                normal: c.normal,
+            };
+            let proxy = [asked[0] * 60., 0., asked[2] * 60.];
+            // Independent analytic energy from actual body velocities and box dimensions,
+            // not the solver's matrix or its returned energy.
+            let kinetic = |b: &RigidBody| {
+                // Rotate the observed world angular velocity into the box's
+                // actual local frame; minute floor-contact rotation is physical.
+                let [wx, wy, wz] = wide(b.position().rotation.inverse() * b.angvel());
+                let inertia = m / 12.;
+                0.5 * m * dot(wide(b.linvel()), wide(b.linvel()))
+                    + 0.5 * inertia * (16.25 * wx * wx + 16.25 * wy * wy + 0.5 * wz * wz)
+            };
+            let before = kinetic(b);
+            let mut j = [-1.];
+            let receipt = solve(70., proxy, &[state], &[contact], &mut j).unwrap();
+            assert!(j[0] > 0. && j[0] <= 70. * size(proxy));
+            assert!((receipt.impulse_l1 - j[0]).abs() < 1e-10);
+            assert!(receipt.total_work <= 1e-6);
+            let impulse = vec3(times(c.normal, j[0]));
+            world.bodies[body].apply_impulse_at_point(impulse, point, true);
+            let b = &world.bodies[body];
+            assert_eq!(*b.position(), p);
+            let work = kinetic(b) - before;
+            assert!((work - receipt.body_work).abs() < 1e-5 * (1. + work.abs()));
+            let normal_speed = dot(wide(b.velocity_at_point(point)), c.normal);
+            assert!((normal_speed - dot(receipt.proxy_after, c.normal)).abs() < 1e-5);
+            world.step();
+            assert!(world.bodies[body].translation().x > p.translation.x);
+            eprintln!(
+                "actual selected contact: point {:?}, normal {:?}, mass {m}, impulse {}, body energy delta {work}, total proxy+body work {}",
+                c.point, c.normal, j[0], receipt.total_work
+            );
+            exercised = true;
+            break;
+        }
+        assert!(exercised, "real contact not exercised");
+    }
 }
