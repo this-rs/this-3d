@@ -806,9 +806,10 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   scene.add(runoff.mesh);
   observe(avatar.mesh.material,'personnage');
   for(const item of forest.mesh.children)roles.set(item.material,'forêt distante');
-  const [nearTree,farTree,treeShade]=forest.timber.samples;
+  const [nearTree,,treeShade,stem,farTree]=forest.timber.samples;
   observe(nearTree.material,'arbres');
   observe(farTree.material,'arbres au loin');
+  observe(stem.material,'troncs');
   observe(treeShade.material,'ombre des arbres');
   observe(forest.shoots.sample.material,'rameaux');
   observe(forest.leaves.sample.material,'feuilles des arbres');
@@ -962,6 +963,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     // shoot program first so the two links don't land on the same tick.
     shader('arbres',nearTree);
     shader('arbres au loin',farTree);
+    shader('troncs',stem);
     shader('ombre des arbres',treeShade,null,sunMap.target);
     shader('rameaux',forest.shoots.sample);
     shader('feuilles des arbres',forest.leaves.sample);

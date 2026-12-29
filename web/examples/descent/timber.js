@@ -75,6 +75,8 @@ const vertexShader='#ifndef CAST\n'+treeAirGLSL+plantWindGLSL+'\n#endif\n'+/* gl
   uniform vec3 light;
   uniform vec4 plantDay;
   uniform vec2 box;
+  // As far as all of its sprays are drawn, and how many of them cast.
+  uniform vec2 drawn;
   #ifdef NEAR
     ${scoreGLSL}
   #endif
@@ -97,9 +99,9 @@ const vertexShader='#ifndef CAST\n'+treeAirGLSL+plantWindGLSL+'\n#endif\n'+/* gl
     // Fewer sprays, and larger ones, as there are fewer pixels for them.
     float d=distance(root.xyz+vec3(0.,.5*root.w,0.),cameraPosition);
     #ifdef CAST
-      float kept=SHADED;
+      float kept=drawn.y;
     #else
-      float kept=clamp(FULL/max(d,1.),FULL*${fewest.toFixed(6)},1.);
+      float kept=clamp(drawn.x/max(d,1.),drawn.x*${fewest.toFixed(6)},1.);
     #endif
     float grows=1.;
     if(kind<.5){
@@ -559,8 +561,8 @@ export function createTimber(trees,{sun,air,foliar,bark,relief,shadows,near,arou
     geometry.setAttribute('bend',new THREE.InterleavedBufferAttribute(buffer,3,stride+2));
     // What stands in the middle of its crown sees a tree of the second
     // level too, and its leaves one by one: see `reach`.
-    const material=new THREE.ShaderMaterial({vertexShader,fragmentShader,defines:{FULL:full[tree.family].toFixed(1),SHADED:shaded[tree.family].toFixed(2),...(cast?{CAST:1}:level>1?{}:{NEAR:1}),...(hull?{HULL:1}:{})},side:THREE.DoubleSide,alphaToCoverage:!cast,
-      uniforms:{...shared,...(hull?bumps(tree,source):{}),box:{value:new THREE.Vector2(tree.size,tree.height)},family:{value:tree.family}}});
+    const material=new THREE.ShaderMaterial({vertexShader,fragmentShader,defines:{...(cast?{CAST:1}:level>1?{}:{NEAR:1}),...(hull?{HULL:1}:{})},side:THREE.DoubleSide,alphaToCoverage:!cast,
+      uniforms:{...shared,drawn:{value:new THREE.Vector2(full[tree.family],shaded[tree.family])},...(hull?bumps(tree,source):{}),box:{value:new THREE.Vector2(tree.size,tree.height)},family:{value:tree.family}}});
     if(cast)for(const name of Object.keys(shadows??{}))delete material.uniforms[name];
     const mesh=new THREE.Mesh(geometry,material);
     mesh.frustumCulled=mesh.visible=false;
@@ -740,8 +742,8 @@ export function createTimber(trees,{sun,air,foliar,bark,relief,shadows,near,arou
     }
   }
   // Compiled ahead of the first tree that is met.
-  batches[0]=batch(0,0);batches[1]=batch(0,1);casters[0]=batch(0,3,true);trunks[1]=batch(0,1,false,true);
-  const samples=[batches[0],batches[1],casters[0],trunks[1]].map(b=>b.mesh);
+  batches[0]=batch(0,0);batches[1]=batch(0,1);batches[2]=batch(0,2);casters[0]=batch(0,3,true);trunks[1]=batch(0,1,false,true);
+  const samples=[batches[0],batches[1],casters[0],trunks[1],batches[2]].map(b=>b.mesh);
   return {group,shades,samples,
     // What of a tree there is no room for, one bit for each axis.
     prime(id,bits){if(!known.has(id))primed.set(id,bits);},

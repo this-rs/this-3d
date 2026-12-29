@@ -130,6 +130,9 @@ test('whoever stands within reach of a leaf does not see its picture too',t=>{
   const tallest=1.3*Math.max(...trees.map(tree=>tree.height)),furthest=.62*tallest+5;
   const [beside,further]=timber.samples.map(m=>m.material.defines);
   ok('NEAR' in beside&&'NEAR' in further);
+  // What a frame needs is compiled before it is met: one program for all
+  // families, whatever is nearby.
+  equal(new Set(timber.samples.map(m=>JSON.stringify(m.material.defines))).size,4);
   ok(furthest<ranges[1],'leaves from '+furthest+' m on, and the third level from '+ranges[1]);
 });
 
