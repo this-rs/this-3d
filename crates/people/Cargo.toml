@@ -40,6 +40,10 @@ required-features = ["make"]
 name = "person"
 required-features = ["make"]
 
+[[test]]
+name = "whole"
+required-features = ["make"]
+
 
 [dev-dependencies]
 naga = { version = "31", default-features = false, features = ["wgsl-in", "stderr"] }

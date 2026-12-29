@@ -1517,8 +1517,49 @@ mod tests {
             assert!((0.010..0.036).contains(&(knee.z - foot.z)));
             // (The middle of an ear is within a centimetre of nought in the frame of a head.)
             assert!(hip.z.abs() < 0.020, "{hip}");
-            assert!(hand.x - wide < 0.075, "{} {wide}", hand.x);
+            // (From the middle of a wrist to a hip: half a hand, the finger's breadth that keeps it out of the thigh, and an elbow that leaves an arm fifteen degrees out.)
+            assert!(hand.x - wide < 0.100, "{} {wide}", hand.x);
         }
+    }
+
+    /// Who stands tall has a back that is bent by ten degrees less, and the head where it was.
+    #[test]
+    fn a_back_that_stands_tall_is_straighter_and_the_head_stays() {
+        let back = |tall: f32| {
+            let mut g = Genes::drawn(3, -1.0, 26.0, 0.3);
+            g.build.tall = tall;
+            let (s, _) = stand(&g);
+            // (Its line, between the shoulder blades and down to the loins: the furthest back of what is near the middle, a centimetre at a time; and which way it goes, in degrees.)
+            let line: Vec<(f32, f32)> = (0..60)
+                .filter_map(|k| {
+                    let y = s.joints[0].y - 0.02 + 0.01 * k as f32;
+                    let z = (0..s.places.len())
+                        .map(|i| s.places[i])
+                        .filter(|q| (q.y - y).abs() < 0.012 && q.x.abs() < 0.020)
+                        .map(|q| q.z)
+                        .fold(f32::MAX, f32::min);
+                    (z < 0.0).then_some((y, z))
+                })
+                .collect();
+            let way = |k: usize| {
+                let (a, b) = (line[k - 4], line[k + 4]);
+                ((b.1 - a.1) / (b.0 - a.0)).atan().to_degrees()
+            };
+            let all: Vec<f32> = (4..line.len() - 4).map(way).collect();
+            // (Backwards at the most over the loins; forwards at the most over that.)
+            let (low, least) = all
+                .iter()
+                .enumerate()
+                .take(35)
+                .min_by(|a, b| a.1.total_cmp(b.1))
+                .unwrap();
+            let most = all[low..].iter().copied().fold(f32::MIN, f32::max);
+            println!("{tall}: bent by {:.1} over the ribs", most - least);
+            (most - least, s.joints[joint("head")])
+        };
+        let ((plain, was), (tall, is)) = (back(0.0), back(1.0));
+        assert!(tall < plain - 5.0, "{plain} {tall}");
+        assert!(was.distance(is) < 0.012, "{was} {is}");
     }
 
     #[test]

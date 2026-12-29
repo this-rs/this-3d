@@ -174,7 +174,7 @@ impl<'a> From<'a> {
             .into_iter()
             .flatten()
         {
-            for k in ["points", "teintes", "voisins"] {
+            for k in ["points", "teintes", "voisins", "suit"] {
                 if s.get(k).is_some() {
                     s[k] = self.take(out, "accessors", &s[k])?;
                 }

@@ -582,6 +582,25 @@ fn what_is_worn_close_is_cut_to_a_pattern_and_lies_on_the_skin() {
     assert_eq!(far.len(), skin.places.len());
 }
 
+/// Between two breasts that are large and close, a top lies near the breastbone; it does not go across from one to the other as a cloth tied around a chest would.
+#[test]
+fn between_two_breasts_what_is_worn_comes_back_to_the_skin() {
+    let (_, p) = made(
+        r#"{ "seed": 31, "sex": "woman", "age": 26, "height": 1.72, "build": { "bust": 3.0, "set": -1.8 }, "wears": { "top": "sports top", "bottom": "leggings", "shoes": "none" } }"#,
+    );
+    let body = p.body.as_ref().unwrap();
+    let (skin, all) = (&body.skin.0, &body.close.1);
+    let top = body.worn.iter().find(|w| w.name == "sports top").unwrap();
+    let off = top
+        .mesh
+        .places
+        .iter()
+        .filter(|q| q.x.abs() < 0.012 && q.z > 0.0 && q.y > -0.45)
+        .map(|q| over(skin, all, *q))
+        .fold(0.0f32, f32::max);
+    assert!((0.002..0.0125).contains(&off), "{off} m off the breastbone");
+}
+
 #[test]
 fn a_person_who_is_looked_at_has_each_of_its_hairs() {
     let (d, p) = sporty();
@@ -622,7 +641,7 @@ fn a_person_who_is_looked_at_has_each_of_its_hairs() {
         .collect();
     let hairs: Vec<&[(glam::Vec3, f32)]> = read.chunks_exact(points).collect();
     // Each grows from the head, falls, and is as long as it was asked, more or less.
-    let crown = read.iter().map(|q| q.0.y).fold(f32::MIN, f32::max);
+    let crown = hairs.iter().map(|h| h[0].0.y).fold(f32::MIN, f32::max);
     let long =
         |h: &[(glam::Vec3, f32)]| -> f32 { h.windows(2).map(|w| w[0].0.distance(w[1].0)).sum() };
     assert!(

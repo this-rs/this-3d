@@ -745,6 +745,8 @@ pub(crate) struct Hairs {
     pub colours: Vec<[u8; 4]>,
     /// Of each, two that grow beside it and go the same way (itself, where there is none): between the three, those that are not told.
     pub beside: Vec<[u16; 2]>,
+    /// Of each point, how much it goes with the chest, with the shoulder of its side and with that arm, for the hair that lies there (what is left goes with the head); then nothing.
+    pub borne: Vec<[u8; 4]>,
     pub low: Vec3,
     pub size: f32,
     pub stands_for: f32,
@@ -933,6 +935,73 @@ fn thickness(sets: &Sets) -> Thick {
     }
     thick
 }
+/// What bears each point of each hair: the head, as far as it hangs from it; and what it lies on — a chest, a shoulder, an arm — that it goes with when these move.
+fn borne(p: &Person, at: &[Vec3], points: usize) -> Vec<[u8; 4]> {
+    const SIDE: f32 = 0.015;
+    let of = |q: Vec3| (q / SIDE).floor().as_ivec3();
+    let up = p.eyes[0].0.y;
+    // (Of each joint: the head's, the chest's, a shoulder's, an arm's.)
+    let whose: Vec<usize> = crate::frame::JOINTS
+        .iter()
+        .map(
+            |(name, _)| match name.split_once('_').map_or(*name, |n| n.1) {
+                "head" | "neck" => 0,
+                "clavicle" => 2,
+                "uparm" | "lowarm" | "wrist" => 3,
+                _ => 1,
+            },
+        )
+        .collect();
+    let mut under: HashMap<glam::IVec3, Vec<(Vec3, [f32; 4])>> = HashMap::new();
+    for (mesh, follows) in p.body.iter().flat_map(|b| {
+        b.worn
+            .iter()
+            .map(|w| (&w.mesh, &w.follows))
+            .chain([(&b.skin.0, &b.skin.1)])
+    }) {
+        for (q, f) in mesh.places.iter().zip(follows) {
+            if q.y > up - 0.85 && q.x.abs() < 0.34 {
+                let mut w = [0.0f32; 4];
+                for (j, m) in f.iter() {
+                    w[whose[j]] += m;
+                }
+                under.entry(of(*q)).or_default().push((*q, w));
+            }
+        }
+    }
+    let mut on: Vec<[f32; 4]> = crate::rays::each(at.len(), |i| {
+        let q = at[i];
+        // (Free, it hangs between the head it grows from and the back it falls along.)
+        let falls = 0.75 * lisse(up - 0.13, up - 0.24, q.y);
+        let free = [1.0 - falls, falls, 0.0, 0.0];
+        let c = of(q);
+        let near = (0..27)
+            .filter_map(|k| under.get(&(c + glam::IVec3::new(k % 3 - 1, k / 3 % 3 - 1, k / 9 - 1))))
+            .flatten()
+            .map(|(p, w)| (p.distance_squared(q), w))
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        let Some((far, w)) = near else { return free };
+        let much = lisse(0.015, 0.006, far.sqrt()) * lisse(up - 0.10, up - 0.18, q.y);
+        std::array::from_fn(|k| free[k] + (w[k] - free[k]) * much)
+    });
+    // (Along each hair, little by little.)
+    for line in on.chunks_exact_mut(points) {
+        for _ in 0..3 {
+            let was = line.to_vec();
+            for k in 1..points - 1 {
+                line[k] = std::array::from_fn(|c| {
+                    0.5 * was[k][c] + 0.25 * (was[k - 1][c] + was[k + 1][c])
+                });
+            }
+        }
+    }
+    on.iter()
+        .map(|w| {
+            let part = |x: f32| (x.clamp(0.0, 1.0) * 255.0).round() as u8;
+            [part(w[1]), part(w[2]), part(w[3]), 0]
+        })
+        .collect()
+}
 /// Of each hair, two others that grow within a few millimetres of it, on two sides of it, and go where it goes.
 fn beside(at: &[Vec3], points: usize) -> Vec<[u16; 2]> {
     const SIDE: f32 = 0.004;
@@ -1007,6 +1076,7 @@ pub(crate) fn hairs(p: &Person) -> Vec<Hairs> {
                 })
                 .collect(),
             beside: beside(at, *points),
+            borne: borne(p, at, *points),
             low,
             size,
             stands_for: *stands_for,

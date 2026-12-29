@@ -13,6 +13,7 @@ let glb: Vec<u8> = Design::read(sheet)?.file()?;
 ```
 
 From a shell: `cargo run --release -p this-3d-people --example someone -- sheet.json person.glb` (or a number instead of the sheet: anyone).
+Whoever has a fault is not written, and it is said where it is: see [Nobody with a fault](#nobody-with-a-fault).
 
 ## The sheet
 
@@ -25,7 +26,7 @@ refusal says what would do — a model that writes sheets can mend them.
 | `sex` | `"woman"`, `"man"`, or a number from −1 to 1 |
 | `age` | 18 to 95 years: folds, spots, grey, lobes that lengthen |
 | `skin`, `blood`, `freckles` | its pigment (0 to 1), how red it is (0.5 to 1.6), 0 to 1 |
-| `hair` | `top`, `sides`, `beard` in metres; `curl`, `gone`, `grey`, `brown`, `red` from 0 to 1; `brows` |
+| `hair` | `top`, `sides`, `beard` in metres; `curl`, `gone`, `grey`, `brown`, `red` from 0 to 1; `brows`; `combed`, where it is short: `"forward"`, `"back"`, `"left"`, `"right"` |
 | `eyes` | `"black"`, `"brown"`, `"hazel"`, `"green"`, `"blue"`, `"grey"` |
 | `face` | twenty traits (`fit::TRAITS`: `"nose width"`, `"chin forward"`, `"between the eyes"`…), in deviations from the ordinary, −3 to 3 |
 | `feels` | one of eleven feelings, or several, each from 0 to 1 (`mood::FEELINGS`) |
@@ -33,8 +34,8 @@ refusal says what would do — a model that writes sheets can mend them.
 | `picture`, `strands` | the side of the picture of its face — 512, 2048, or 4096 to see it from a hand away; the part of its hair that is drawn |
 | `beauty` | 0 to 1: from anyone, as people are, to someone cast for a film; 0.8 when nothing is said |
 | `height` | metres (1.45 to 2.05) |
-| `build` | `weight` (−3.2, a model's, to 2.5) and `muscle` (−2 to 4), in deviations from what people of that height weigh and of that weight have; `shoulders`, `waist`, `hips` (−2.5 to 2.5), for that height and that weight: a pear, an apple, an hourglass; of a woman's breasts, `bust` (their size), `set` (how far apart) and `fall` |
-| `wears` | `top` (`"t-shirt"`, `"loose t-shirt"`, `"long sleeves"`, `"sweater"`, `"sports top"`, `"tank top"`; on a man, `"none"`), `bottom` (`"jeans"`, `"loose jeans"`, `"trousers"`, `"shorts"`, `"leggings"`, `"cycling shorts"`, `"briefs"`), `shoes` (`"trainers"`, `"boots"`, `"none"`), and the colour of each |
+| `build` | `weight` (−3.2, a model's, to 2.5) and `muscle` (−2 to 4), in deviations from what people of that height weigh and of that weight have; `shoulders`, `waist`, `hips` (−2.5 to 2.5), for that height and that weight: a pear, an apple, an hourglass; of a woman's breasts, `bust` (their size), `set` (how far apart) and `fall`; `posture`: 0 as most people stand, 1 straight, less than 0 bent. The young are drawn near 1, and age bends them |
+| `wears` | `top` (`"t-shirt"`, `"loose t-shirt"`, `"long sleeves"`, `"sweater"`, `"sports top"`, `"tank top"`; on a man, `"none"`), `bottom` (`"jeans"`, `"loose jeans"`, `"trousers"`, `"shorts"`, `"leggings"`, `"cycling shorts"`, `"briefs"`), `shoes` (`"trainers"`, `"boots"`, `"none"`), and the colour of each; or `"nothing"`: what is under clothes, and bare feet. See [Clothes apart](#clothes-apart) |
 | `for` | `"portrait"` (the default), `"lead"` or `"scene"`: see below |
 
 `face` is granted by a solver, not by moving points. A face is a point in the space of the ways real faces differ; each trait asked for, and each thing a living face has —
@@ -69,8 +70,11 @@ The topology, the mean head, its hundred ways of differing and fifty-five of its
   drawn at less than half of what the scans vary by, and the others at three quarters: what is far from everyone at once in many ways is an odd face, and a sheet can ask for it;
 - **a skin** is painted from what lies under it: melanin, blood, the light that comes through, the fold that forty years of a smile leave, pores where a face has them;
 - **a tongue** has five shapes of its own, of constant volume or nearly;
-- **hair** grows on triangles: short, a strand each; long, locks that a field of distances keeps out of the head. A few hairs in a hundred leave their lock, fewer stand off the
-  whole of it, and all are fairer towards their tip.
+- **hair** is as much as people have — a hundred and ten thousand on a brown head, a third more on a fair one, each a twelfth to a sixteenth of a millimetre wide. Short, a strand each, that
+  turns with the head it lies on, and is combed on top. Long, some fifteen hundred locks fall together for two seconds before the person is written (`locks::settle`): each keeps its length
+  and, as far as it is stiff, its shape; it slides on the skin; it lies as those around it do; and where there is more hair than loose hair takes room (seven and a half parts in a hundred
+  of the air), it is pushed to where there is less. That is what makes it a centimetre thick over the ears, and spreads it over a shoulder. It was cut at one height, or almost: what grows
+  higher is longer. Curls go round by locks, and take from its length what they are longer than the way they go;
 
 ### A body
 
@@ -144,6 +148,48 @@ points) is left out rather than told wrong.
 - The creases are those of someone who stands: they are in the picture, and do not change as the body moves.
 - Two of them can be worn one over the other (a tank top over leggings); a shirt that falls is not laid over a tank top.
 
+## Clothes apart
+
+A person can be made with nothing on but what is under clothes, and clothes made apart for them, in files of their own; any reader draws what `dress` gives.
+
+```sh
+someone="cargo run --release -p this-3d-people --example someone --"
+$someone sheet.json her.glb --wears nothing
+$someone sheet.json work.glb  --clothes --wears '{ "top": "long sleeves", "bottom": "jeans", "shoes": "boots" }'
+$someone sheet.json beach.glb --clothes --wears '{ "top": "tank top", "bottom": "shorts", "top_colour": "#b5442e" }'
+$someone dress her.glb work.glb her-at-work.glb
+```
+
+What goes with clothes is more than cloth: the skin that shows out of them, that a sleeve hides and a collar presses, and the hair that lies on them. So a file of clothes (`wardrobe::clothes`)
+has the three, on the joints of the person, and `wardrobe::dress` puts them in place of those of `her.glb`, of which it keeps the head, the eyes and all that they play. Clothes fit the person of
+the same sheet: whoever is made with `"nothing"`, and clothes that are `"apart"`, hold their arms as far from their body as the widest of clothes need, for the shoulders to be the same. What was
+made otherwise is refused. For `"lead"` and `"scene"` only: a portrait is one flesh with its clothes.
+
+Trousers are cut to the body at each height, from the belt to the hips, and past three centimetres and a half what a waist is narrower by is taken in darts (`Cloth::eased`): cut by their side alone
+they stood out over the hips like breeches.
+
+## Nobody with a fault
+
+`inspect::Someone` reads a file as any reader does, and knows nothing of how it was made. It looks at the person from twenty-four sides, a point every millimetre and a half, standing and at four
+moments of a stride, and at the face with each of its expressions, from five sides, a point every 0.7 mm. It names what no one has:
+
+| `Kind` | what is seen |
+|---|---|
+| `Hole`, `Turned` | a skin or a shoe from its inside; the lining of a cloth outside |
+| `Through` | what is under something before it: skin through a sleeve, a top through a belt |
+| `Step` | two skins that do not go on into one another |
+| `Inside` | a limb in the body, or in another one: a hand in a thigh |
+| `HairThrough`, `HairOff`, `Bald` | hair through a cloth, off the head, or gone from where it grows |
+
+`someone` asks it before it writes a `lead` or a `scene`, and refuses to write whoever has one (`--even-so` writes them). `cargo run --release -p this-3d-people --example inspect -- one.glb [poses.json]`
+says what it finds in a file, with the poses of an engine if they are given; `inspect draw 1 30 folder` draws thirty people by lot and keeps those at fault.
+
+What must not change is written down: `data/people.json` has some people, and two hundred measures of each — outline, chest, limbs standing and in a stride, face, lashes, brows, hair. `inspect same
+crates/people/data/people.json` makes them again and says what is more than 2.5 mm off (4 % for what is counted); `inspect write` writes the new measures, once somebody has looked.
+
+It has its limits. What is smaller than a fingernail is let by (12 mm² standing, 30 in a stride or on a face that moves, 150 for a shoe that walks); so is the dark line between two lips that touch.
+It does not tell what is ugly, only what cannot be. A jaw that drops as far as it can goes through a high collar, and is let by. It looks at the poses that it is given: it says nothing of the others.
+
 ## In a scene of this-3d
 
 ```json
@@ -182,11 +228,12 @@ The hairs are in `extras.this.meches` of the mesh called `hair`, whose ribbons s
 
 | key | what it is |
 |---|---|
-| `noeuds` | how many points a hair has: 20 when it is long, 5 when it is short |
+| `noeuds` | how many points a hair has: 20 when it is long (36 when it curls), 5 when it is short |
 | `points` | an accessor (`VEC4`, 16 bits): the points of each hair, from its root, as parts of a cube; then how much of the sky each sees through the others |
 | `de`, `grand` | the corner and the side of that cube (metres, in the frame of the mesh) |
 | `teintes` | an accessor (`VEC4`, 8 bits): the square root of its colour, and its width in parts of 0.3 mm |
 | `vaut` | how many hairs of the head each stands for |
+| `voisins` | an accessor (`VEC2`, 16 bits): of each hair, two that grow beside it and go the same way. Those that are not told go between the three |
 
 They are in no order: the first thousand are as fair a sample as all of them. So a reader draws as many as it can tell apart — from afar fewer and wider, so that they hide as much — and what they cost
 goes with how large the head is on the screen. The skin under them is shaded by what they hide of the sky (its occlusion picture), and hair that meets a shoulder or a strap bends over it.
@@ -195,7 +242,7 @@ What it loses, and what is not there yet:
 
 - **A scene holds three of them** (four with little hair): a SceneV2 admits 240,000 vertices of assets, and charges each node anew. A crowd is not made this way.
 - The two sides move together (a wink closes both eyes a little), the inner and outer brows too, and the tongue does not move: speech reads less well on the lips.
-- Hair is flat ribbons with no transparency: from near, its root and its ends are hard. It does not sway.
+- For a reader that does not know `meches`, hair is flat ribbons with no transparency: from near, its root and its ends are hard. It does not sway.
 - It is drawn by the Three scene alone. The native renderer and the virtual geometry of this-3d take no expression, no hair and no skin yet.
 - A lit skin is that of glTF: nothing of the light that goes through it, of its pores or of the wet of an eye.
 

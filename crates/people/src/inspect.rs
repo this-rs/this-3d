@@ -1298,7 +1298,7 @@ impl Someone {
                 )
             };
             // The skin that is seen, and whether hair grows there.
-            let mut deep = vec![(f32::MIN, false); W * W];
+            let mut deep = vec![(f32::MIN, 0.0f32); W * W];
             for (t, n) in skin.iter().zip(&own) {
                 let [a, b, c] = t.map(flat);
                 let area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
@@ -1316,7 +1316,7 @@ impl Someone {
                         }
                         let z = u * a.z + v * b.z + (1.0 - u - v) * c.z;
                         if z > deep[y * W + x].0 {
-                            deep[y * W + x] = (z, *n as f32 > 0.45 * usual);
+                            deep[y * W + x] = (z, *n as f32 / usual.max(1.0));
                         }
                     }
                 }
@@ -1342,11 +1342,43 @@ impl Someone {
                     }
                 }
             }
+            // (Hair grows there; or none does, and it grows thick all around, a few centimetres off: who loses their hair loses it little by little, or from the brow.)
+            let should: Vec<bool> = (0..W * W)
+                .map(|i| {
+                    let (_, much) = deep[i];
+                    if much > 0.45 {
+                        return true;
+                    }
+                    if deep[i].0 == f32::MIN || much > 0.10 {
+                        return false;
+                    }
+                    let (x, y) = ((i % W) as i32, (i / W) as i32);
+                    [
+                        (1, 0),
+                        (1, 1),
+                        (0, 1),
+                        (-1, 1),
+                        (-1, 0),
+                        (-1, -1),
+                        (0, -1),
+                        (1, -1),
+                    ]
+                    .iter()
+                    .all(|(dx, dy)| {
+                        (1..=30).any(|k| {
+                            let (nx, ny) = (x + 2 * k * dx, y + 2 * k * dy);
+                            (0..W as i32).contains(&nx)
+                                && (0..W as i32).contains(&ny)
+                                && deep[ny as usize * W + nx as usize].1 > 0.6
+                        })
+                    })
+                })
+                .collect();
             // The largest round of it that is bare: how far each such pixel is from what is not.
             let bare: Vec<bool> = (0..W * W)
                 .map(|i| {
                     let (x, y) = (i % W, i / W);
-                    if !deep[i].1 || x < 1 || y < 1 || x > W - 2 || y > W - 2 {
+                    if !should[i] || x < 1 || y < 1 || x > W - 2 || y > W - 2 {
                         return false;
                     }
                     let sum: f32 = [0, 1, 2]
