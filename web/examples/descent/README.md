@@ -116,8 +116,14 @@ Opening a comparison in a fresh tab isolates the footprints from the
 normal hiking journal. Add `?heure=12&jour=80&meteo=0&charge=25` before
 the hash to add 25 kg to the pressure on the soles (0–35 kg, with 73 kg
 body mass). The load affects contacts only, not the avatar's build.
-`#mesure-pas` measures rendered frames for four 3-second passes on the
-hardware player. A 60 Hz simulation tick does not imply a 60 Hz display.
+`#mesure-pas` measures four 3-second passes on the hardware player.
+Each pass tracks the moving feet, changes the lens and holds on the marks.
+Open `?heure=12&jour=80&meteo=0#approche-lisiere` for the manual approach
+just above 120 m. `#mesure-lisiere` crosses this level in both directions
+over ten seconds. Both measurements require an identified hardware GPU,
+count completed frames using WebGL fences and report the 95th percentile,
+maximum and count of completion gaps over 25 ms per phase. Initial setup
+is separate. A 60 Hz simulation tick does not imply a 60 Hz display.
 
 The full scene uses WebGL 2. Open `#monde`, drag the globe and use the
 wheel, the slider or a two-finger pinch to descend at the reticle.

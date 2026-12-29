@@ -2,7 +2,7 @@ import {sunMapGLSL} from './sun-map.js';
 import {surfaceMaterials as surfaces} from '../../src/material-impact.js';
 import {orbitalWaterGLSL} from './orbital-water.js';
 import {transmissionGLSL} from './transmission.js';
-import {lakeSurface,lakeOptics} from './wake-surface.js';
+import {lakeSurface,lakeOptics,windHeightBound} from './wake-surface.js';
 import {causticLight} from './caustics.js';
 import {bodyShadow} from './body-shadow.js';
 import {weatherGLSL,weatherShadowGLSL} from './weather.js';
@@ -256,9 +256,17 @@ vec3 verge(vec2 p,vec3 n,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   float waterline=smoothstep(.22,2.1,h+.39*noise.x+.23*grit);
   float seam=smoothstep(.11,.68,path+.47*grit+.29*(dust.a-.5));
   vec3 groundUp=planetBasis*normalize(site+vec3(0.,R,0.));
-  Habitat understory=forestHabitat(groundUp,planetBasis*face,h,patchiness.g);
+  vec3 climate=climateBands(groundUp);
   float vegetated=waterline*(1.-seam);
-  float sprouts=vegetated*understory.pasture;
+  // A washed bank or compact trail has neither litter nor regional
+  // pigment. The grain reads and relief derivatives still span the quad.
+  float sprouts=0.,aridity=0.;
+  Habitat understory;
+  if(vegetated>0.){
+    understory=forestHabitat(groundUp,planetBasis*face,h,patchiness.g,climate);
+    sprouts=vegetated*understory.pasture;
+    aridity=understory.aridity;
+  }
   float tint=sat(.495+.495*noise.x-.692*noise.y);
   vec3 clay=mix(vec3(.322,.27,.207),vec3(.566,.481,.376),tint);
   clay=mix(clay,vec3(.375,.372,.356),max(0.,gravel)*1.7);
@@ -266,9 +274,6 @@ vec3 verge(vec2 p,vec3 n,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   float aggregate=smoothstep(.22,.69,patchiness.r-.25*noise.y);
   clay*=.99+mix(.44,.8,aggregate)*grit+.49*(dust.r-.5)+.17*(chips.a-.5)+.31*noise.x;
   clay+=vec3(.068,.063,.050)*seam*(1.-aggregate);
-  vec3 litter=mix(vec3(.115,.186,.08),vec3(.352,.397,.183),patchiness.r);
-  litter=mix(litter,vec3(.396,.341,.228),smoothstep(.52,.98,patchiness.g+.29*stems));
-  litter*=.96+.96*stems+.68*(dust.b-.5)+.51*grit+.26*noise.y;
   // Keep the ecotone fixed to the site while the camera moves. Let the
   // ground carry the shapes of the plants once individual blades resolve
   // to less than a pixel. Fine gravel and the larger fans share lighting.
@@ -277,22 +282,22 @@ vec3 verge(vec2 p,vec3 n,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   vec4 bed=grainSample(mat2(.28,.96,-.96,.28)*(p-.83*bend.yx+.14*noise)/20.3);
   float bank=(1.-waterline)*(.4+.6*aggregate);
   // Dry pockets expose the bed of coarse grains between windblown fines.
-  float gravelBed=understory.aridity*vegetated*smoothstep(.22,.75,bed.g+.28*noise.x);
+  float gravelBed=aridity*vegetated*smoothstep(.22,.75,bed.g+.28*noise.x);
   float debris=mix(.13+.28*aggregate,.87,max(bank,gravelBed));
   float shingle=smoothstep(.52,.89,bed.g)*debris;
   clay=mix(clay,vec3(.39,.375,.345),shingle);
   clay*=1.+debris*(.85*(bed.r-.5)+.39*(bed.a-.5));
+  vec3 fall=vec3(0.);
   if(distanceFade>0.) {
     // Leaf litter and grass clearings extend beyond the tuft geometry.
     vec4 heath=texture2D(field,(p+2.6*bend)/105.);
     vec4 needles=texture2D(field,(p+3.8*(heath.ab-.5)-bend)/14.);
-    vec3 fall=mix(vec3(.128,.155,.067),vec3(.425,.44,.199),sat(.75*heath.a+.45*heath.b-.045));
+    fall=mix(vec3(.128,.155,.067),vec3(.425,.44,.199),sat(.75*heath.a+.45*heath.b-.045));
     vec2 tuft=texture(pathMask,vec3(mat2(.6,-.8,.8,.6)*p/26.+heath.ba*.04,0.)).rg-.5;
     float nest=sat(.5+1.23*tuft.x+.54*noise.y+.66*(needles.a-.5));
     fall=mix(fall,vec3(.347,.284,.163),.48*smoothstep(.36,.79,nest)*sat(.49+tuft.y*2.));
     fall*=.48+.65*needles.b+.20*needles.a+.33*(heath.g-.5)+.26*nest
         +.56*tuft.y+.59*(bed.b-.5)+.36*(bed.r-.5);
-    litter=mix(litter,fall,distanceFade);
     clay*=1.+distanceFade*(.44*(heath.a-.5)+.57*(needles.a-.5));
   }
   vec2 stones=vec2(0.);
@@ -302,17 +307,24 @@ vec3 verge(vec2 p,vec3 n,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   if(groundDistance<67.)scan=groundScan(p,dp,true,sprouts<1.,stones);
   float exposed=(1.-smoothstep(27.,67.,groundDistance))*(.4+.54*aggregate);
   clay=mix(clay,scan*vec3(.92,.97,1.04)*(.91+.24*noise.y+.17*grit),exposed);
-  // Follow the same dry clearings, mossy slopes and broadleaf pockets
-  // as the canopy. Keep the mineral trail and the wash zone intact.
-  float moss=smoothstep(.21,.59,understory.damp);
-  vec3 mulch=mix(vec3(1.22,.93,.74),vec3(.72,.93,.82),moss);
-  mulch+=understory.vigor*vec3(.16,.04,-.04)*understory.leaf;
-  litter*=mix(vec3(1.),mulch,smoothstep(1.4,6.,h));
-  // Drought exposes the fine gravel between tufts. Preserve the mineral
-  // scan there and carry the regional soil tint up to the nearest blades.
-  vec3 soil=mix(clay,litter,sprouts);
-  soil=mix(soil,soilPigment(soil,understory),vegetated);
-  soil=mix(soil,clay*(.75+.48*grit),.53*gravelBed);
+  vec3 soil=clay;
+  if(vegetated>0.){
+    vec3 litter=mix(vec3(.115,.186,.08),vec3(.352,.397,.183),patchiness.r);
+    litter=mix(litter,vec3(.396,.341,.228),smoothstep(.52,.98,patchiness.g+.29*stems));
+    litter*=.96+.96*stems+.68*(dust.b-.5)+.51*grit+.26*noise.y;
+    if(distanceFade>0.)litter=mix(litter,fall,distanceFade);
+    // Follow the same dry clearings, mossy slopes and broadleaf pockets
+    // as the canopy. Keep the mineral trail and the wash zone intact.
+    float moss=smoothstep(.21,.59,understory.damp);
+    vec3 mulch=mix(vec3(1.22,.93,.74),vec3(.72,.93,.82),moss);
+    mulch+=understory.vigor*vec3(.16,.04,-.04)*understory.leaf;
+    litter*=mix(vec3(1.),mulch,smoothstep(1.4,6.,h));
+    // Drought exposes the fine gravel between tufts. Preserve the mineral
+    // scan there and carry the regional soil tint up to the nearest blades.
+    soil=mix(clay,litter,sprouts);
+    soil=mix(soil,soilPigment(soil,understory),vegetated);
+    soil=mix(soil,clay*(.75+.48*grit),.53*gravelBed);
+  }
   // The mineral alpha channel carries height, independent of tint.
   // Differentiate the filtered height in the tangent plane. Subpixel
   // stones naturally lose their specular sparkle under minification.
@@ -717,11 +729,11 @@ void main(){
       // then return to the spherical shoreline with the wave envelope.
       float reach=1.-smoothstep(42.,116.,d);
       float bankHeight=mix(h,site.y,reach);
-      float level=0.;
-      if(abs(bankHeight)<.65 && reach>0.)level=lakeSample(site.xz).z*reach;
-    #endif
-    #if defined(MIRROR) && !defined(FOOT) && !defined(RIDGE)
-      if(site.y<level || bankHeight<level) discard;
+      #ifdef MIRROR
+        float level=0.;
+        if(abs(bankHeight)<.65 && reach>0.)level=lakeSample(site.xz).z*reach;
+        if(site.y<level || bankHeight<level) discard;
+      #endif
     #endif
     vec4 bankLight=vec4(0.);
     #if defined(FOOT) || defined(RIDGE) || defined(MIRROR)
@@ -734,7 +746,7 @@ void main(){
     #else
       float beach=max(mix(.012,.04,smoothstep(12.,60.,d)),.52*fwidth(bankHeight));
       beach=mix(min(.8,beach),beach,smoothstep(2000.,4500.,clearance));
-      float exposed=bankHeight-level;
+      float swash=0.;
       vec4 sheet=vec4(0.);
       float weight=0.;
       #if defined(LITTORAL) && !defined(WIND_ONLY)
@@ -745,9 +757,21 @@ void main(){
             smoothstep(-.105,-.051,bankHeight)*(1.-smoothstep(.18,.31,bankHeight));
           float grit=grainSample(p/4.15).a-.5;
           beach=mix(beach,.0017,weight);
-          exposed=mix(exposed,.0019+.005*grit-sheet.x,weight);
+          swash=.0019+.005*grit-sheet.x;
         }
       #endif
+      // The wake can lift the water independently of the wind. Sample
+      // it first. Outside the entire blend band even the sum of all
+      // crest amplitudes cannot move an unmixed pixel across an edge.
+      // The fully solved shore sheet replaces both wave heights.
+      float level=0.;
+      if(weight<1.&&abs(bankHeight)<.65&&reach>0.){
+        float wake=lakeContact(site.xz).z;
+        if(weight>0.||abs(bankHeight-wake*reach)<=beach+${windHeightBound})
+          wake=windWave(site.xz,0.).z+wake;
+        level=wake*reach;
+      }
+      float exposed=mix(bankHeight-level,swash,weight);
       if(exposed>-beach||weight>0.){
         c=shore(n,p,-ray);
         // Moisture remains behind a retreating front, including

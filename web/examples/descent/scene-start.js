@@ -35,6 +35,7 @@ const scenes={
   '#averse':{z:-49,pitch:-.71,wetsuit:true},
   '#amont':{yaw:2.91,pitch:.18,z:3.5},
   '#cimes':{yaw:2.87,pitch:.56},
+  '#approche-lisiere':{progress:.705},
   '#lisiere':{yaw:1.9,pitch:.24},
   '#portrait':{z:-34,heading:0,yaw:2.68,pitch:.02,detail:1.75,third:true,wetsuit:true},
   '#plage':{z:-34.4,heading:.63,yaw:-.94,pitch:-.025,detail:.5,third:true},

@@ -75,7 +75,7 @@ export function createGpuCadence(gl,{windowMS=1000,maxPending=Infinity}={}){
     while(observations.length>1&&observations[1].time<=now-windowMS)observations.shift();
     return completed;
   }
-  function snapshot(requested=phase){
+  function snapshot(requested=phase,start){
     const first=observations[0],last=observations.at(-1);
     if(requested!==phase||observations.length<2||clock-last.time>=windowMS)
       return {frames:0,fps:null,p95MS:null};
@@ -86,6 +86,9 @@ export function createGpuCadence(gl,{windowMS=1000,maxPending=Infinity}={}){
     // Several completions per poll give one observed gap. Their individual
     // timestamps are unknown, so do not invent sub-frame P95 samples.
     const gaps=[];
+    // A whole-pass measurement may include the time to its first
+    // confirmation. A rolling window has no such start timestamp.
+    if(start!==undefined)gaps.push(first.time-start);
     for(let i=1;i<observations.length;i++)gaps.push(observations[i].time-observations[i-1].time);
     gaps.sort((a,b)=>a-b);
     return {frames,fps:1000*frames/span,p95MS:gaps[Math.ceil(.95*gaps.length)-1]};

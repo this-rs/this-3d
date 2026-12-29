@@ -4,7 +4,7 @@ import {daylightGLSL} from '../../src/daylight.js';
 import {sunMapGLSL} from './sun-map.js';
 import {scoreGLSL} from './shoots.js';
 import {tonesGLSL,leafShadeGLSL} from './leaf-look.js';
-import {boxOf,buildTree,startTree,long,ranges,reach,sprayBytes,under} from './tree-mesh.js';
+import {boxOf,buildTree,packedTree,restoreTree,startTree,long,ranges,reach,sprayBytes,under} from './tree-mesh.js';
 import {instanceWrites} from './meadow.js';
 import {createClearance} from './clearance.js';
 import * as THREE from 'three';
@@ -26,6 +26,11 @@ export function treeForm(family,h,tint){
   const v=Math.fround(Math.fround(h*Math.fround(17.23))+Math.fround(tint*Math.fround(7.61)));
   const draw=v-Math.floor(v);
   return each*family+(h<7.6?0:h<13.4?1+Math.floor(draw*2):3+Math.floor(draw*3));
+}
+
+export function formOf(data,i){
+  const family=Math.round(.5*data[i+11]);
+  return treeForm(family,data[i+3],data[i+11]-2*family);
 }
 
 const vertexShader='#ifndef CAST\n'+treeAirGLSL+plantWindGLSL+'\n#endif\n'+/* glsl */`
@@ -229,6 +234,32 @@ export function treeShape(trees,form,level){
   return library(trees)[form*ranges.length+level]??=buildTree(trees[form],level);
 }
 
+// Only prepare levels that would otherwise be built synchronously on
+// descent. Level 1 already serves the atlas. Level 0 is incremental.
+export function missingShapes(trees){
+  const shapes=library(trees),jobs=[];
+  for(const level of [3,2])for(let form=0;form<trees.length;form++){
+    if(!shapes[form*ranges.length+level])jobs.push([form,level]);
+  }
+  return jobs;
+}
+
+export function prepareShape(tree,form,level){
+  const source=buildTree(tree,level);
+  return {form,level,mesh:packedTree(source),runs:profile(source,tree),
+    bound:level===3?shadowBound(source,tree):null};
+}
+
+export function primeShape(trees,{form,level,mesh,runs,bound}){
+  // The walker may have arrived before the worker, or another site
+  // may already share these vertices. Keep the existing identity.
+  const shapes=library(trees),slot=form*ranges.length+level;
+  if(shapes[slot])return;
+  const source=shapes[slot]=restoreTree(mesh);
+  profiles.set(source,runs);
+  if(bound)shadowBounds.set(source,bound);
+}
+
 // Disposing a Three geometry deletes its attribute buffers, even if a
 // second scene still uses them. Give each site its own GPU handles over
 // the same typed arrays. Keep position and rank interleaved as built.
@@ -256,6 +287,60 @@ function drawEnd(source,kept){
     else hi=mid;
   }
   return lo*3;
+}
+
+// A walker looking at the ground often sees only the trunk. The mesh
+// already has four contiguous runs: trunk, branches, twigs, sprays.
+// Measure them once in packed coordinates so a whole invisible suffix
+// can be dropped without reordering triangles or changing the mesh.
+const profiles=new WeakMap();
+function profile(source,tree){
+  if(profiles.has(source))return profiles.get(source);
+  const {trunkEnd,branchEnd,wood}=source.userData;
+  const {position,local}=source.attributes,foot=position.array,offset=local.array;
+  const runs=[];
+  let first=0;
+  for(const end of [trunkEnd,branchEnd,wood,source.index.count]){
+    if(end===first)continue;
+    // Each run starts with its first ring or quad, never joined to
+    // the previous run. A spray grows by at most 1/sqrt(.24).
+    const spray=first===wood,scale=long/32767*(spray?2.05:1);
+    const stop=end===source.index.count?position.count:source.index.array[end];
+    let low=Infinity,high=-Infinity,r2=0;
+    for(let i=source.index.array[first]*4;i<4*stop;i+=4){
+      const x=Math.abs(foot[i]/65535-.5)*tree.size+Math.abs(offset[i])*scale;
+      const y=(foot[i+1]/65535-under)*tree.size,dy=Math.abs(offset[i+1])*scale;
+      const z=Math.abs(foot[i+2]/65535-.5)*tree.size+Math.abs(offset[i+2])*scale;
+      low=Math.min(low,y-dy);
+      high=Math.max(high,y+dy);
+      r2=Math.max(r2,x*x+z*z);
+    }
+    runs.push({low:low/tree.height,high:high/tree.height,radius:Math.sqrt(r2)/tree.height,end,spray});
+    first=end;
+  }
+  profiles.set(source,runs);
+  return runs;
+}
+
+// Apply the instance's rotation/scale and lean to each cylinder. The
+// extra radius of sub-pixel wood is bounded by one shader pixel. Add
+// the full horizontal gust at the highest vertex and a rounding guard.
+function visibleEnd(runs,data,i,frustum,pixel){
+  const x=data[i],y=data[i+1],z=data[i+2],h=data[i+3];
+  const wide=Math.sqrt(data[i+8]*(data[i+4]**2+data[i+5]**2));
+  for(let j=runs.length-1;j>=0;j--){
+    const run=runs[j],pad=run.spray?0:pixel;
+    const low=h*run.low-pad,high=h*run.high+pad;
+    const radius=wide*(h*run.radius+pad)+.063*h*THREE.MathUtils.clamp(high/h,0,1)**2;
+    let outside=false;
+    for(const {normal:n,constant} of frustum.planes){
+      const rise=n.y+n.x*data[i+9]+n.z*data[i+10];
+      if(n.x*x+n.y*y+n.z*z+constant+rise*(rise<0?low:high)
+        +radius*Math.sqrt(n.x*n.x+n.z*n.z)<-.015){outside=true;break;}
+    }
+    if(!outside)return run.end;
+  }
+  return 0;
 }
 
 // Cylinder around the shadow mesh, including the shader's maximum
@@ -325,7 +410,7 @@ export function createTimber(trees,{sun,air,foliar,bark,shadows,near,around}){
     const mesh=new THREE.Mesh(geometry,material);
     mesh.frustumCulled=mesh.visible=false;
     (cast?shades:group).add(mesh);
-    return {mesh,buffer,geometry,material,source,nearest:Infinity,bound:cast?shadowBound(source,tree):null,count:0,capacity:most,slots:new Array(most),writes:instanceWrites(buffer)};
+    return {mesh,buffer,geometry,material,source,skipped:0,end:0,nearest:Infinity,bound:cast?shadowBound(source,tree):null,count:0,capacity:most,slots:new Array(most),writes:instanceWrites(buffer)};
   }
   const close=new Map();
   // The same place for each spray as the vertex shader gives it, in the
@@ -376,17 +461,14 @@ export function createTimber(trees,{sun,air,foliar,bark,shadows,near,around}){
     }
     return {out,axes,cell,span};
   }
-  function formOf(data,i){
-    const family=Math.round(.5*data[i+11]);
-    return treeForm(family,data[i+3],data[i+11]-2*family);
-  }
+
   // Which row of `cuts` a tree has: 0 when nothing of it is cut.
   const words=Math.ceil(Math.max(...trees.map(t=>t.axes))/32),rows=512;
   const cuts=new THREE.DataTexture(new Uint32Array(words*rows),words,rows,THREE.RedIntegerFormat,THREE.UnsignedIntType);
   cuts.internalFormat='R32UI';
   cuts.needsUpdate=true;
   shared.cuts.value=cuts;
-  const known=new Map(),holds=new Array(rows).fill(null);
+  const primed=new Map(),known=new Map(),holds=new Array(rows).fill(null);
   const clear=around?createClearance(trees,{height:around.height,
     find:(x,z,r,visit)=>around.find(x,z,r,(data,i)=>visit(data,i,formOf(data,i)))}):null;
   let turn=1,frame=0;
@@ -394,7 +476,11 @@ export function createTimber(trees,{sun,air,foliar,bark,shadows,near,around}){
     let tree=known.get(id);
     if(!tree){
       if(known.size>4096)for(const [old,{row}] of known)if(!row){known.delete(old);if(known.size<3000)break;}
-      known.set(id,tree={bits:clear?.(data,i,formOf(data,i))??null,row:0,frame:0});
+      // null is a completed solve with no cuts. A missing result (e.g.
+      // a teleport or disabled workers) still runs the identical solver.
+      const bits=primed.has(id)?primed.get(id):clear?.(data,i,formOf(data,i))??null;
+      primed.delete(id);
+      known.set(id,tree={bits,row:0,frame:0});
     }
     if(!tree.bits)return tree;
     if(!tree.row){
@@ -443,8 +529,10 @@ export function createTimber(trees,{sun,air,foliar,bark,shadows,near,around}){
       b.geometry.instanceCount=b.count;
       if(b.count&&!b.bound){
         const kept=Math.max(.24,26/Math.max(1,b.nearest));
-        b.geometry.setDrawRange(0,kept>=1?b.source.index.count:drawEnd(b.source,kept));
+        b.geometry.setDrawRange(0,kept>=1?b.end:Math.min(b.end,drawEnd(b.source,kept)));
+        b.end=0;
       }
+      b.skipped=0;
       b.nearest=Infinity;
       b.writes.publish();
       b.count=0;
@@ -455,8 +543,9 @@ export function createTimber(trees,{sun,air,foliar,bark,shadows,near,around}){
   const samples=[batches[0],batches[1],casters[0]].map(b=>b.mesh);
   return {group,shades,samples,
     // What of a tree there is no room for, one bit for each axis.
+    prime(id,bits){if(!known.has(id))primed.set(id,bits);},
     cut:(id,data,i)=>room(id,data,i).bits,
-    add(id,data,i,distance,opacity,eye){
+    add(id,data,i,distance,opacity,eye,frustum,focal){
       let level=0;
       while(distance>ranges[level])level++;
       const form=formOf(data,i);
@@ -464,6 +553,15 @@ export function createTimber(trees,{sun,air,foliar,bark,shadows,near,around}){
       const b=batches[form*ranges.length+level]??=batch(form,level);
       // The shader measures from half height without observer LOD bias.
       const d=eye?Math.sqrt((eye.x-data[i])**2+(eye.y-data[i+1]-.5*data[i+3])**2+(eye.z-data[i+2])**2):0;
+      if(b.count+b.skipped>=b.capacity)return false;
+      const end=frustum?visibleEnd(profile(b.source,trees[form]),data,i,frustum,.00091*d/focal):b.source.index.count;
+      if(!end){
+        // Reserve the same LOD slot without uploading a hidden instance.
+        // Nearby shoot selection still runs independently.
+        b.skipped++;
+        return true;
+      }
+      b.end=Math.max(b.end,end);
       b.nearest=Math.min(b.nearest,d);
       return put(b,id,data,i,opacity);
     },
@@ -504,8 +602,8 @@ export function createTimber(trees,{sun,air,foliar,bark,shadows,near,around}){
         const wide=radius*Math.sqrt(data[i+8])*Math.hypot(data[i+4],data[i+5]);
         const lean=(.5+vertical)*Math.hypot(data[i+9],data[i+10]);
         if(offset>reach+data[i+3]*Math.hypot(wide+lean,vertical)+.01){
-          // Keep the same cut rows available to the visible forest.
-          room(id,data,i);
+          // No vertex can reach a receiver. Do not solve branch
+          // collisions or rent a cut row for a rejected shadow.
           return;
         }
       }

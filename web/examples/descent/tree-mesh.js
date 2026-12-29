@@ -88,18 +88,32 @@ class Builder{
     for(const c of corners)this.index[this.corners++]=c;
   }
   finish(){
-    const g=new THREE.InstancedBufferGeometry(),n=(name,size)=>
-      g.setAttribute(name,new THREE.BufferAttribute(this[name].slice(0,size*this.count),size,true));
-    // Three.js reads three numbers of a position. The rank is the fourth.
-    const foot=new THREE.InterleavedBuffer(this.foot.slice(0,4*this.count),4);
-    g.setAttribute('position',new THREE.InterleavedBufferAttribute(foot,3,0,true));
-    g.setAttribute('rank',new THREE.InterleavedBufferAttribute(foot,1,3,true));
-    g.setAttribute('part',new THREE.BufferAttribute(this.part.slice(0,2*this.count),2));
-    n('local',4);n('leaf',4);n('beam',4);n('glow',4);
+    const slice=(name,size=4)=>this[name].slice(0,size*this.count);
     const index=this.index.subarray(0,this.corners);
-    g.setIndex(new THREE.BufferAttribute(this.count<65536?Uint16Array.from(index):index.slice(),1));
-    return g;
+    return restoreTree({foot:slice('foot'),part:slice('part',2),local:slice('local'),
+      leaf:slice('leaf'),beam:slice('beam'),glow:slice('glow'),
+      index:this.count<65536?Uint16Array.from(index):index.slice()});
   }
+}
+
+// Only typed arrays cross the worker boundary. Live Three objects and
+// their GPU handles belong to the receiving renderer.
+export function packedTree({attributes:a,index,userData}){
+  return {foot:a.position.data.array,part:a.part.array,local:a.local.array,
+    leaf:a.leaf.array,beam:a.beam.array,glow:a.glow.array,index:index.array,userData};
+}
+
+export function restoreTree(data){
+  const g=new THREE.InstancedBufferGeometry();
+  // Three.js reads three numbers of a position. The rank is the fourth.
+  const foot=new THREE.InterleavedBuffer(data.foot,4);
+  g.setAttribute('position',new THREE.InterleavedBufferAttribute(foot,3,0,true));
+  g.setAttribute('rank',new THREE.InterleavedBufferAttribute(foot,1,3,true));
+  g.setAttribute('part',new THREE.BufferAttribute(data.part,2));
+  for(const name of ['local','leaf','beam','glow'])g.setAttribute(name,new THREE.BufferAttribute(data[name],4,true));
+  g.setIndex(new THREE.BufferAttribute(data.index,1));
+  if(data.userData)g.userData=data.userData;
+  return g;
 }
 
 // A branch has no corners. Two more rings between those of each shoot,
@@ -244,6 +258,7 @@ function* build(tree,{share,fold,least,round,smooth}){
   const b=new Builder(),{point}=places(tree);
   const dir=new THREE.Vector3(),side=new THREE.Vector3(),up=new THREE.Vector3(),p=new THREE.Vector3(),n=new THREE.Vector3(),from=new THREE.Vector3();
   const lines=[],drawn=[],axes=tree.runs.length/2;
+  let trunkEnd=0;
   for(let axis=0,at=0;axis<axes;axis++){
     const line=[];
     for(let i=0;i<tree.runs[2*axis+1];i++,at++)
@@ -300,7 +315,9 @@ function* build(tree,{share,fold,least,round,smooth}){
       }
       previous=k;
     }
+    if(trunk)trunkEnd=b.corners;
   }
+  const branchEnd=b.corners;
   // The leaves come out of the wood that goes on as a twig, and a
   // stretch of it takes its part of the drawing: see twigs.js.
   const s=new DataView(tree.spray.buffer,tree.spray.byteOffset,tree.spray.byteLength);
@@ -344,7 +361,7 @@ function* build(tree,{share,fold,least,round,smooth}){
     }
   });
   const geometry=b.finish();
-  geometry.userData={wood,triangles:b.corners/3};
+  geometry.userData={trunkEnd,branchEnd,wood,triangles:b.corners/3};
   return geometry;
 }
 

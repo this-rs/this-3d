@@ -126,6 +126,32 @@ test('Nadir keeps the two meadow draws stable across the grass handover and came
     const r=Math.hypot(point.getX(i),point.getZ(i))+gust;
     ok(Math.hypot(r,y)<.46+.79*reach);
   }
+  // The tighter handover bound deliberately adds a full gust to
+  // a fully pressed leaf, without even reducing its height. At both
+  // ends of the reach range the convex norm must fit all three shapes.
+  for(const name of ['position','rosette','fallen']){
+    const shape=leaves.getAttribute(name);
+    for(const reach of [0,.71])for(let i=0;i<shape.count;i++){
+      const h=shape.getY(i),y=h*(1+reach*(1+2.2*THREE.MathUtils.smoothstep(h,.15,.26)));
+      const r=Math.hypot(shape.getX(i),shape.getZ(i))*(name==='position'?1.1:1);
+      const lever=Math.max(0,y);
+      ok(Math.hypot(r+.55*lever**2+.88*lever,y)<1.5*(.46+.79*reach));
+    }
+  }
+  // Card bounds before the per-instance shear. The gust is quadratic
+  // in the remaining height, the pressure term convex in the bend.
+  for(const wide of [false,true])for(const reach of [0,.71]){
+    const radius=wide?1.42+.85*reach:.8+.81*reach;
+    for(let i=0;i<4;i++){
+      const rise=herbs.attributes.position.getY(i)-(wide?.174:.118);
+      const base=Math.hypot(wide?.955:.37,.14*rise)+.086*Math.abs(rise);
+      const y=rise*(wide?.51:.37)*(1+2.1*reach);
+      for(const bend of [0,1]){
+        const tipped=y*(1-.89*bend);
+        ok(Math.hypot(base+.88*Math.max(0,y)*bend+.55*Math.max(0,tipped)**2,tipped)<radius);
+      }
+    }
+  }
   const buffer = herbs.getAttribute('foot').data;
   const records = () => buffer.array.slice(0,herbs.instanceCount*buffer.stride);
   meadow.update(1.7,camera,true);

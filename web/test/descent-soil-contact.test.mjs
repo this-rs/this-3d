@@ -96,7 +96,7 @@ test('both soles settle before stone response, live turf stays pinned until unlo
 test('the four low lenses use identical fixed-step movement at 5 and 60 rendered frames/s',()=>{
   function exercise(hz){
     const calls=[];
-    const view={walkHeight:()=>3,simulate:p=>{calls.push([p.x,p.z,p.elapsed]);return {};},
+    const view={camera:{fov:54},walkHeight:()=>3,simulate:p=>{calls.push([p.x,p.z,p.elapsed]);return {};},
       waiting:()=>false,draw:(progress,look)=>{equal(progress,1);ok(look.thirdPerson&&look.groundCamera);}};
     const route=tourRoute('#mesure-pas');
     const render=gpuTour(view,route);
@@ -112,4 +112,44 @@ test('the four low lenses use identical fixed-step movement at 5 and 60 rendered
   // draws take place in the idle gap between lenses.
   const a=new Map(exercise(60).map(([x,z,t])=>[t,[x,z]]));
   for(const [x,z,t] of exercise(5))deepEqual([x,z],a.get(t));
+});
+
+test('each step pass follows the feet while zooming then holds its calibrated lens on the prints',()=>{
+  const route=tourRoute('#mesure-pas');
+  equal(route.duration,12);
+  equal(route.phases.length,8);
+  for(const fov of [54,78]){
+    let waiting=true,frame;
+    const view={camera:{fov},walkHeight:()=>3,simulate:()=>({}),waiting:()=>waiting,
+      draw(progress,look){
+        equal(progress,1);
+        equal(look.weatherTime,0);
+        ok(look.footContact&&look.thirdPerson);
+        frame={...look,fov:view.camera.fov};
+      }};
+    const draw=gpuTour(view,route);
+    equal(draw(0),undefined);
+    equal(frame,undefined);
+    waiting=false;
+    for(const [i,key] of ['terre','sable','herbe','roche'].entries()){
+      const pass=stepTour(view,key),base=i*3;
+      const lens=pass(0).look.groundCamera;
+      equal(draw(base),2*i);
+      const start=frame;
+      ok(start.fov>fov+15);
+      equal(draw(base+.4),2*i);
+      ok(frame.fov<start.fov&&frame.fov>fov);
+      ok(frame.distance>start.distance+.4);
+      const a=start.groundCamera,b=frame.groundCamera;
+      ok(Math.hypot(a.x-b.x,a.z-b.z)>.4);
+      equal(draw(base+pass.walkDuration-.01),2*i);
+      ok(frame.fov>fov&&frame.fov<fov+.01);
+      equal(draw(base+pass.walkDuration+.01),2*i+1);
+      ok(Math.abs(frame.fov-fov)<1e-10);
+      deepEqual(frame.groundCamera,lens);
+      equal(draw(base+2.99),2*i+1);
+      deepEqual(frame.groundCamera,lens);
+    }
+    equal(draw(route.duration),7);
+  }
 });

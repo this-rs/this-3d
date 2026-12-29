@@ -780,7 +780,15 @@ function band(group,atlas,fields,fine,sun,seconds,shadows,trampling) {
             let use=d2<end&&(!broad||d2>wideStart)?1:0;
             for(let i=0;use&&i<cuts;i++){
               const {normal:n,constant}=planes[i];
-              if(n.x*u+n.y*v+n.z*w+constant < -pad-.01)use=0;
+              const distance=n.x*u+n.y*v+n.z*w+constant;
+              if(distance>=-.01)continue;
+              if(distance < -pad-.01){use=0;break;}
+              // Only roots outside a plane need their own bound.
+              // Include the card's tangent, gust, pressed tip and
+              // burial, without inheriting the cell's tallest reed.
+              const reach=data[k+11]%1;
+              const shear=data[k+7]*(1+Math.sqrt(data[k+6]**2+data[k+3]**2));
+              if(distance < -(broad?1.42+.85*reach:.8+.81*reach)*shear-.035)use=0;
             }
             if(use)active=true;
             if(mask[j]!==use)changed=true;
@@ -799,7 +807,20 @@ function band(group,atlas,fields,fine,sun,seconds,shadows,trampling) {
           // Store the exact float consumed by the shader so an unchanged
           // observer does not trigger a new upload on every update.
           const inverse=Math.fround(1/(scale*scale));
-          if(d2*inverse<35){weight=inverse;active=true;}
+          if(d2*inverse<35){
+            weight=inverse;
+            // During handover the shader shrinks every displacement
+            // except the 25 mm burial. Use the same float eye, rounding
+            // growth up. 1.5 radii cover even simultaneous full wind
+            // and trampling. Keep the original radius for observer LOD.
+            if(frustum&&d2*inverse>19){
+              const d=sphere.center.distanceToSquared(camera)*inverse;
+              const growth=1-THREE.MathUtils.smoothstep(d-.01,10,35);
+              sphere.radius=.035+1.5*(sphere.radius-.025)*growth;
+              if(!frustum.intersectsSphere(sphere))weight=0;
+            }
+            if(weight)active=true;
+          }
         }
         if(cell.weights[j]!==weight)changed=true;
         cell.weights[j]=weight;

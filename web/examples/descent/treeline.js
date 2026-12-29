@@ -66,7 +66,7 @@ function indexStand(all){
   return {boxes,starts,crowns,grid:{offsets,indices,width,height,i0,j0,peak}};
 }
 
-function localStand(all,forest,{offsets,indices,width,height,i0,j0,peak}){
+export function localStand(all,forest,{offsets,indices,width,height,i0,j0,peak}){
   const mapSite=forest.origin&&createPlacement(forest.origin);
   const records=new Map(),smooth=THREE.MathUtils.smoothstep;
   // A diameter of N cells can touch N+1 cells on either axis. Limit

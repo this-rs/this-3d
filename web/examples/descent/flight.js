@@ -45,7 +45,7 @@ import {createImpostors} from './impostor.js';
 import {chartSize,spans,terrainJob} from './geography.js';
 import {foliageAtlas} from './foliage.js';
 import {twigAtlas} from './twigs.js';
-import {prepareSite} from './site-jobs.js';
+import {prepareSite,primeStand} from './site-jobs.js';
 import {depositChart} from './sediment.js';
 import {atmosphere,weatherField,cloudDetail,cloudFloor,cloudCeiling} from './weather.js';
 import {createObserverLod} from '../../src/observer-lod.js';
@@ -1386,7 +1386,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
       const effects=clearance<contactHeight&&(wet||wake.active||swash||
         uniforms.focusStrength.value>0||uniforms.traceSwimmer.value||uniforms.inspectWaves.value);
       trace.effects=effects;
-      const key=[camera.position.x,y,camera.position.z,tilt,camera.rotation.y,clearance,cull,observer,effects,
+      const key=[camera.position.x,y,camera.position.z,tilt,camera.rotation.y,clearance,cull,observer,effects,focal,
         target?.scissor.y??0,target?.scissor.w??size.y,
         storm.lightning||storm.tornado>.04?weatherTime:0,
         tracks.revision,attitude.x,attitude.y,attitude.z,attitude.w,
@@ -1613,9 +1613,11 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   shared.refs++;
   // Feet follow compression. The walker tests the underlying grade
   // so an 8 cm heel hollow is never mistaken for a cliff.
+  const stopCuts=primeStand(origin,prepared,shared.trees,forest.primeCuts);
   return {canvas,context,gpuState,waiting,draw,saveGround,simulate,resize,groundAt,walkHeight,basin:flow.basin,tracks,pebbles,trampling,inspectWater,obstacles,contact,pick,origin,solar:solar.slice(),camera,hdr,travel,spawn,dispose(){
     if(disposed)return;
     disposed=true;
+    stopCuts?.();
     preparation?.stop();
     canvas.removeEventListener('webglcontextrestored',invalidate);
     canvas.removeEventListener('webglcontextrestored',sunMap.clear);

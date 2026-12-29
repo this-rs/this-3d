@@ -15,6 +15,9 @@ const waves=[
   maxK:k*(1+6*bend*Math.hypot(along,cross))
 }));
 
+// Include a millimetre of headroom for float rounding in the shore test.
+export const windHeightBound=waves.reduce((sum,w)=>sum+Math.abs(w.a),.001);
+
 export function createLake(wake){
   let seconds=0;
   function sample(x,z){
@@ -95,14 +98,14 @@ vec4 contactWaves(vec2 uv){
   float crest;
   return contactWaves(uv,crest);
 }
-vec4 lakeSample(vec2 p){
-  vec2 uv=(p-wakeChart.xy)*wakeChart.z;
-  vec4 water=vec4(windWave(p,0.),0.);
+vec4 lakeContact(vec2 p){
   #ifndef WIND_ONLY
-    if(wakeChart.z>0. && max(abs(uv.x),abs(uv.y))<.5)
-      water+=contactWaves(uv);
+    if(wakeChart.z>0.)return contactWaves((p-wakeChart.xy)*wakeChart.z);
   #endif
-  return water;
+  return vec4(0.);
+}
+vec4 lakeSample(vec2 p){
+  return vec4(windWave(p,0.),0.)+lakeContact(p);
 }
 `;
 

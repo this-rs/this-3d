@@ -91,13 +91,14 @@ for(const args of modes){
       };
     });
     await page.goto(url+hash);
-    await page.locator('#status.replay, #gpu-tour table:visible').waitFor({timeout:180000});
+    await page.locator('#status.replay, #gpu-tour table:visible, #gpu-tour[data-state=unavailable]').waitFor({timeout:180000});
     assert.equal(await page.getAttribute('canvas','data-terrain'),'rust-wasm');
     assert.deepEqual(errors,[]);
     assert.deepEqual(requests,[url]);
     assert.equal(await page.locator('video,#free-flight').count(),0);
     if(gpu){
       assert.ok(await page.locator('#status').isHidden(),await page.locator('#status').innerText());
+      assert.notEqual(await page.getAttribute('#gpu-tour','data-state'),'unavailable',await page.locator('#gpu-tour').innerText());
       const rows=page.locator('#gpu-tour tbody tr');
       assert.deepEqual(await rows.locator('td:first-child').allTextContents(),tour.phases);
       if(tour.scene)assert.ok((await page.locator('#gpu-tour').innerText()).includes(tour.scene));

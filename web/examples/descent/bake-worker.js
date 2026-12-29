@@ -9,10 +9,12 @@ import {createFooting} from './footing.js';
 import {treadSurface} from './tread.js';
 import {bakeCanopy} from './foliage.js';
 import {bakeTwigs} from './twigs.js';
-import {bakeForest,siteHabitat} from './forest.js';
+import {bakeForest,siteHabitat,standIndex} from './forest.js';
 import {bakeHiker,trailPose} from './hiker.js';
 import {bakeGrove} from './grove.js';
-import {bakeTreeline} from './treeline.js';
+import {bakeTreeline,localStand} from './treeline.js';
+import {formOf,prepareShape} from './timber.js';
+import {createClearance} from './clearance.js';
 import {lakeWind} from './lake-wind.js';
 import {substrate,trailMask,bedding} from './soil.js';
 
@@ -36,7 +38,46 @@ function plants(h,origin,sun){
   return result;
 }
 
-install(async(job,origin,dir,port,options)=>{
+// Solve the arrival corridor ahead of the first near shadow pass.
+// Keep neighbours on slopes even when they are outside the corridor.
+// No camera-dependent input ever changes a tree's cuts.
+function prepareCuts({ground,packed,stand,trees,all,grid,jobs},origin){
+  const index=standIndex(packed);
+  index.attachGrove(stand);
+  localStand(all,{origin,attachTreeline:(_,find)=>index.attachSlopes(find)},grid);
+  const cut=createClearance(trees,{height:roots(ground,origin),
+    find:(x,z,r,visit)=>index.find(x,z,r,(data,i)=>visit(data,i,formOf(data,i)))});
+  const queue=[];
+  for(let i=0;i<packed.length;i+=16){
+    const x=packed[i],z=packed[i+2];
+    const d2=x*x+(z-Math.max(0,Math.min(96,z)))**2;
+    if(d2<=108**2)queue.push({data:packed,i,id:i,d2});
+  }
+  index.planted.forEach((data,j)=>queue.push({data,i:0,id:-1-j,d2:data[0]**2+data[2]**2}));
+  queue.sort((a,b)=>a.d2-b.d2);
+  const forms=new Set(queue.map(({data,i})=>formOf(data,i)));
+  function prepare(level){
+    for(const [form,lod] of jobs)if(lod===level&&forms.has(form)){
+      const shape=prepareShape(trees[form],form,level);
+      self.postMessage({shape},Array.from(buffers(shape.mesh)));
+    }
+  }
+  // Shadows at 120 m need level 3 first. The much closer level 2
+  // can wait for the masks that determine which limbs are present.
+  prepare(3);
+  // Bound speculation in dense forests. A miss takes the exact live path.
+  for(let start=0;start<Math.min(queue.length,3072);start+=48){
+    const entries=queue.slice(start,start+48).map(({data,i,id})=>[id,cut(data,i,formOf(data,i))]);
+    self.postMessage({entries},Array.from(buffers(entries)));
+  }
+  prepare(2);
+}
+
+install(async(job,origin,dir,port,options,stand)=>{
+  if(job==='clearance'){
+    prepareCuts(stand,origin);
+    return {};
+  }
   const sun=new Vector3(dir.x,dir.y,dir.z);
   if(job==='light+planet')return {...terrainJob('light',origin,sun),planetFaces:bakePlanetFaces(),foliar:bakeCanopy(),twigs:bakeTwigs()};
   if(job==='materials'){

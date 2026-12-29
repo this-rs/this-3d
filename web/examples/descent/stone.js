@@ -109,6 +109,9 @@ float retained(vec3 stock,float rock,float up){
 uniform sampler2D flowMap;
 uniform vec4 flowTime; // origin Z, inverse span, fall clock, tick blend
 vec4 filmAt(float rock,float up){
+  // The map can keep draining after the rain stocks empty. Only skip
+  // both when the solver has also retired its last interpolation tick.
+  if(flowTime.w<0.&&all(equal(rainFilm,vec3(0.)))&&all(equal(frostFilm,vec3(0.))))return vec4(0.);
   vec4 stock=vec4(retained(rainFilm,rock,up),0.,0.,retained(frostFilm,rock,up));
   vec2 p=site.xz-vec2(0.,flowTime.x),q=p*flowTime.y;
   float edge=max(abs(q.x),abs(q.y));
@@ -136,10 +139,11 @@ vec4 filmAt(float rock,float up){
   return mix(stock,local,weatherPatch()*(1.-smoothstep(.42,.48,edge)));
 }
 float dusting(float pitch,float recess){
+  if(freshSnow.x==0.)return 0.;
   return (1.-exp(-freshSnow.x*(.52+.76*recess)))*smoothstep(.44,.94,pitch)*weatherPatch();
 }
 vec2 retainedRain(float drainage,float mineralShare,float hollow,float mm){
-  drainage+=(1.-exp(-2.8*mm))*(1.-drainage)*(.48+.52*hollow);
+  if(mm!=0.)drainage+=(1.-exp(-2.8*mm))*(1.-drainage)*(.48+.52*hollow);
   return mineralShare*vec2(min(1.,drainage/.6)*(.62+.38*hollow),
                            smoothstep(.6,.95,drainage)*hollow);
 }
@@ -153,6 +157,7 @@ vec3 rainAlbedo(vec3 pigment,vec2 rain){
 // sky. A capillary-darkened pore alone cannot mirror the sky. Distinguish
 // glaze from liquid by its index and the residual roughness of the ice.
 float filmArea(float mm,float ice,float hollow,float up,vec2 velocity){
+  if(mm==0.&&ice==0.)return 0.;
   // Roughness elements on a slope break up the free surface. A quiet
   // hollow floods sooner than exposed grains in a draining sheet.
   float moving=smoothstep(.002,.032,length(velocity));
@@ -505,84 +510,10 @@ vec3 stone(vec3 n,vec2 p,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   vec3 vis=light.rgb;
   float wet=.46*cover.b+.31*mass.y+.23*scrub.b-.36*ravine;
   float footprint=max(length(px),length(py));
-  Habitat stand=forestHabitat(geographic,planetBasis*face,h,wet,vec3(mass.x,basin+.5),footprint);
-  float woodland=treeCover(geographic,h,wet,stand);
-  // Retained runoff darkens sheltered stands. On drained ground dried
-  // grass and iron-rich fines take over, without moving the treeline.
-  float moisture=sat(stand.damp+.18*light.a-.12*ravine);
-  vec3 heath=mix(vec3(.098,.141,.073),vec3(.383,.397,.203),sat(.56*cover.a+.54*scrub.b+.19*mass.x-.14));
-  heath*=mix(vec3(1.38,1.05,.82),vec3(.70,.94,.94),smoothstep(.24,.63,moisture));
-  vec3 canopyPigment=standColour(stand)*(.52+.92*sat(1.66*scrub.a-.31));
-  // A mobile sandy mantle softens the fractured bed between outcrops.
-  float fines=stand.aridity*(1.-cliff)*(1.-highland);
-  float mottling=mix(.45+.63*scrub.b+.55*grain.x,1.,.51*fines);
-  vec3 base=mix(soilPigment(heath,stand),canopyPigment,woodland)*mottling;
-  float mineral=sat(.49+1.46*(grain.x-.5)+.38*(mass.x-.5)+highland*(.46*(mass.y-.5)-.38*broken));
-  // Carry the understorey through the gap between individual blades
-  // and the regional cover map. A tilt towards height keeps the grain
-  // from stretching along the fall line of an exposed hillside.
+  vec3 climate=climateBands(geographic);
   vec2 groundUV=p+vec2(.31,-.42)*h;
   vec2 gx=dFdx(groundUV),gy=dFdy(groundUV);
-  float supportDetail=(1.-smoothstep(.72,4.,pixelGround.span))*(1.-cliff);
-  supportDetail*=1.-bareCover(h,wet);
-  if(supportDetail>0.){
-    // At nadir the 33 m tuft field and its oblique 12.1 m detail
-    // otherwise form two visible grids. Displace them independently
-    // in metres, using the same continuous channels on either LOD.
-    vec2 clump=groundUV+.52*drainage+7.5*(cover.ab-.5);
-    vec2 stems=textureGrad(pathMask,vec3((clump+4.3*(scrub.ba-.5))/33.,0.),gx/33.,gy/33.).rg-.5;
-    mat2 bearing=mat2(.8,.6,-.6,.8);
-    vec2 tuft=groundUV-.22*drainage.yx+4.7*(cover.ba-.5)+1.2*(scrub.ab-.5);
-    vec2 facets=textureGrad(pathMask,vec3(bearing*(tuft+.83*stems)/12.1,0.),
-                             bearing*gx/12.1,bearing*gy/12.1).rg-.5;
-    float sunward=dot(face,sun);
-    float dry=smoothstep(.22,.74,.72*stems.y+.54*scrub.a+.32*cover.b+.36*facets.y
-                        +.18*sunward-.29*moisture);
-    float grasses=stand.pasture*supportDetail*smoothstep(1.,11.,h)*(1.-cliff);
-    vec3 straw=mix(vec3(.225,.247,.129),vec3(.477,.402,.227),dry);
-    float density=clamp(.53+1.65*stems.x+.94*facets.x+.61*(cover.a-.5),0.,1.);
-    base=mix(base,soilPigment(straw,stand),grasses*(.14+.59*dry)*(1.-.6*woodland));
-    base*=1.+grasses*(.61*(density-.5)+.57*facets.y+.26*stems.y);
-    vec3 relief=vec3(stems.x+.68*facets.y,0.,stems.y-.61*facets.x);
-    n=normalize(n+.26*supportDetail*(relief-face*dot(relief,face)));
-  }
-  // Follow layers of different resistance up the wall. Tilt the beds
-  // with the long fold and interrupt them at gullies. No extra sample:
-  // the two triplanar cliff cuts already carry their mineral channels.
-  float bedrock=sat(.49+.51*(mass.x-.5)+.37*(mass.y-.5)+.30*ravine
-                    +.42*(mix(x.b,z.b,across)-.5)-.16*broken);
-  mineral=mix(mineral,bedrock,.74*outcrop);
-  vec3 rock=mix(vec3(.131,.143,.162),vec3(.598,.55,.488),mineral);
-  // Warm iron-rich seams are revealed by a fractured face, while damp
-  // weathering under the overhangs retains a colder, darker tone.
-  rock+=vec3(.075,.014,-.036)*highland*(1.-.49*outcrop)*(mass.y-grain.y+.26);
-  float talus=smoothstep(.54,.77,grain.x+.5*(cover.a-.5)-.28*ravine)*smoothstep(4.,59.,h);
-  float deposits=smoothstep(.72,.99,face.y)*sat(.55+basin.y+.8*(cover.b-.5));
-  float bank=1.-smoothstep(.38,1.5+4.1*deposits,h+2.6*(grain.x-.5));
-  float bare=max(cliff,bareCover(h,wet));
-  // Fine, water-darkened sediment accumulates beneath the loose scree.
-  // A continuous mineral band here would read as a bright single line
-  // when the entire beach fits into one pixel of the reflected view.
-  vec3 sediment=mix(vec3(.141,.15,.147),vec3(.257,.219,.155),deposits)*(.71+.55*grain.x);
-  float stoneShare=max(bare,.82*talus*(1.-.84*woodland));
-  base=mix(base,rock,stoneShare);
-  // Loose boulders and wet gravel collect beneath the lower spurs.
-  float shingle=(1.-smoothstep(8.,39.,h))*smoothstep(.12,.42,broken+1.6*(.96-face.y));
-  base=mix(base,rock*vec3(.64,.67,.67),.77*shingle);
-  // Moss in the spray zone stays damp beyond the water's edge. Match
-  // the reflectance of shaded roots before transitioning to dry heath.
-  float damp=1.-smoothstep(.45,17.,h+4.*(scrub.b-.5));
-  base*=mix(vec3(1.),vec3(.57,.63,.61),damp);
-  base=mix(base,sediment,bank*(.77-.26*cliff));
-  // Leave shoreline wetting to the bank and spray model. Only exposed
-  // rock receives the rain film, and steep faces shed the fines.
-  float exposedStone=mix(stoneShare,1.,.77*shingle)*(1.-bank)*(1.-damp);
-  vec4 runoff=filmAt(1.,face.y);
-  float mm=runoff.r,glaze=runoff.a;
-  vec2 rain=retainedRain(light.a,exposedStone,broken,mm);
-  float waterArea=filmArea(mm,glaze,broken,face.y,runoff.gb)*exposedStone;
-  rain.y*=waterArea*(1.-cliff);
-
+  float crownWidth=length(fwidth(p));
   // The rock normal map describes exposed stone, not snow depth. Let
   // ridges protrude only on steep faces and carry powder over the flats.
   float span=fwidth(h);
@@ -610,13 +541,6 @@ vec3 stone(vec3 n,vec2 p,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   Mineral joint=Mineral(vec3(0.),vec2(0.));
   float reveal=1.-smoothstep(.93,1.,snow);
   if(reveal>0.)joint=exposedMineral(face,pixelGround,basin+.23*(mass-.5));
-  float cracks=clamp(-joint.tone.y*3.,0.,1.);
-  float mineralWeight=reveal*max(max(stoneShare,shingle),highland*.46);
-  vec3 ledges=joint.slope-face*dot(joint.slope,face);
-  n=normalize(n+mineralWeight*(1.24+.55*cliff)*ledges);
-  float weathering=.88*joint.tone.x+.39*joint.tone.y;
-  base*=max(.34,1.+mineralWeight*weathering);
-  base=max(vec3(.002),base+mineralWeight*vec3(.063,.012,-.039)*joint.tone.x);
   // A resolved ledge has a narrow rock/snow boundary. Restore the
   // mean coverage at distance and on oblique, minified slopes.
   float ledge=(1.-smoothstep(2.,21.,max(span,footprint)))*smoothstep(470.,830.,h);
@@ -631,45 +555,136 @@ vec3 stone(vec3 n,vec2 p,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   vis.r*=1.-.33*lipShade;
   vis.g*=1.-.28*lipShade;
   snow=max(snow,dusting(pitch,broken));
-  base*=.74+.26*smoothstep(0.,1.15,h);
-  float mineralRoughness=mix(${surfaces.soil.roughness},${surfaces.rock.roughness},exposedStone);
-  float roughness=mix(mineralRoughness-.12*rain.x,.46,rain.y),film=.072+.04*cliff+.24*rain.x+.38*rain.y;
-  float fissure=broken*(1.+.5*highland-.64*outcrop)*(1.-snow)*(1.-.62*fines);
-  float joints=exposedStone*cracks*(1.-snow);
-  roughness=clamp(roughness+.09*joints-.14*joint.tone.y*exposedStone,
-                  mix(.32,.68,exposedStone*(1.-rain.x)*(1.-rain.y)),.98);
-  vis.r*=1.-.32*joints;
-  vis.g*=1.-.37*joints;
-  vis.r*=1.-.54*fissure;
-  vis.g*=1.-.42*fissure;
-  vec3 ground=dayDielectric(rainAlbedo(base,rain),n,eye,roughness,
-      groundVisibility(vis,shade,contact.y),film,mix(.035,.0204,rain.y));
-  ground=filmLight(ground,n,face,eye,mm*exposedStone,glaze*exposedStone,waterArea,vis.g*shade,runoff.gb);
-  // Continue the individually projected crowns into the regional biome.
-  // B is projected coverage, A is sun-facing coverage, premultiplied
-  // before mip generation. Both belong to the same chart as the roots.
-  // A near-vertical view sees gaps through upright impostors. Retain
-  // the top of the same crowns while those silhouettes take over.
-  float zenith=smoothstep(.72,.96,eye.y)*smoothstep(45.,137.,cameraPosition.y-site.y);
-  float crownBlend=(1.-forestWeight(site)*(1.-.78*zenith))*(1.-smoothstep(570.,870.,length(p)));
-  // Beyond the averaging footprint, the projected crowns would be
-  // coarser than their reference illumination, reversing the contrast.
-  crownBlend*=1.-smoothstep(24.,57.6,length(fwidth(p)));
-  if(crownBlend>0.&&h>0.&&h<800.){
-    vec3 chart=vec3(p/${canopySpan.toFixed(1)}+.5,2.);
-    vec2 crown=textureGrad(pathMask,chart,px/${canopySpan.toFixed(1)},py/${canopySpan.toFixed(1)}).ba;
-    // Redistribute the existing beam around its 58 m mean. Replacing
-    // the biome radiance with a second albedo creates a luminous disk
-    // at the outer chart edge, especially on shaded slopes.
-    vec2 average=textureLod(pathMask,chart,5.).ba;
-    float mean=average.y/max(.001,average.x);
-    vec3 beam=dayBeam*vis.r;
-    vec3 norm=max(vec3(.001),dayAmbient(face,vis)+beam*mean);
-    vec3 canopyLight=beam*(crown.y-mean*crown.x)/norm;
-    // Cover redistributes light between foliage and gaps without
-    // changing the mean colour of an entire stand at the chart rim.
-    vec3 chroma=mix(vec3(-.23,-.09,.035),vec3(-.08,.12,-.19),stand.leaf);
-    ground*=max(vec3(.08),1.+crownBlend*(1.22*canopyLight+chroma*(crown.x-average.x)));
+
+  // The snow light still needs the buried ribs, hollows and contact.
+  // Only a mixed pixel needs the exposed rock and its dielectric lobe.
+  // Keep the climate taps and all screen derivatives above this branch.
+  vec3 ground=vec3(0.);
+  if(snow!=1.){
+    vec3 bands=mix(climate,vec3(mass.x,basin+.5),grazingCuts(geographic,footprint).xyy);
+    Habitat stand=forestHabitat(geographic,planetBasis*face,h,wet,bands);
+    float woodland=treeCover(geographic,h,wet,stand);
+    // Retained runoff darkens sheltered stands. On drained ground dried
+    // grass and iron-rich fines take over, without moving the treeline.
+    float moisture=sat(stand.damp+.18*light.a-.12*ravine);
+    vec3 heath=mix(vec3(.098,.141,.073),vec3(.383,.397,.203),sat(.56*cover.a+.54*scrub.b+.19*mass.x-.14));
+    heath*=mix(vec3(1.38,1.05,.82),vec3(.70,.94,.94),smoothstep(.24,.63,moisture));
+    vec3 canopyPigment=standColour(stand)*(.52+.92*sat(1.66*scrub.a-.31));
+    // A mobile sandy mantle softens the fractured bed between outcrops.
+    float fines=stand.aridity*(1.-cliff)*(1.-highland);
+    float mottling=mix(.45+.63*scrub.b+.55*grain.x,1.,.51*fines);
+    vec3 base=mix(soilPigment(heath,stand),canopyPigment,woodland)*mottling;
+    float mineral=sat(.49+1.46*(grain.x-.5)+.38*(mass.x-.5)+highland*(.46*(mass.y-.5)-.38*broken));
+    // Carry the understorey through the gap between individual blades
+    // and the regional cover map. A tilt towards height keeps the grain
+    // from stretching along the fall line of an exposed hillside.
+    float supportDetail=(1.-smoothstep(.72,4.,pixelGround.span))*(1.-cliff);
+    supportDetail*=1.-bareCover(h,wet);
+    if(supportDetail>0.){
+      // At nadir the 33 m tuft field and its oblique 12.1 m detail
+      // otherwise form two visible grids. Displace them independently
+      // in metres, using the same continuous channels on either LOD.
+      vec2 clump=groundUV+.52*drainage+7.5*(cover.ab-.5);
+      vec2 stems=textureGrad(pathMask,vec3((clump+4.3*(scrub.ba-.5))/33.,0.),gx/33.,gy/33.).rg-.5;
+      mat2 bearing=mat2(.8,.6,-.6,.8);
+      vec2 tuft=groundUV-.22*drainage.yx+4.7*(cover.ba-.5)+1.2*(scrub.ab-.5);
+      vec2 facets=textureGrad(pathMask,vec3(bearing*(tuft+.83*stems)/12.1,0.),
+                               bearing*gx/12.1,bearing*gy/12.1).rg-.5;
+      float sunward=dot(face,sun);
+      float dry=smoothstep(.22,.74,.72*stems.y+.54*scrub.a+.32*cover.b+.36*facets.y
+                          +.18*sunward-.29*moisture);
+      float grasses=stand.pasture*supportDetail*smoothstep(1.,11.,h)*(1.-cliff);
+      vec3 straw=mix(vec3(.225,.247,.129),vec3(.477,.402,.227),dry);
+      float density=clamp(.53+1.65*stems.x+.94*facets.x+.61*(cover.a-.5),0.,1.);
+      base=mix(base,soilPigment(straw,stand),grasses*(.14+.59*dry)*(1.-.6*woodland));
+      base*=1.+grasses*(.61*(density-.5)+.57*facets.y+.26*stems.y);
+      vec3 relief=vec3(stems.x+.68*facets.y,0.,stems.y-.61*facets.x);
+      n=normalize(n+.26*supportDetail*(relief-face*dot(relief,face)));
+    }
+    // Follow layers of different resistance up the wall. Tilt the beds
+    // with the long fold and interrupt them at gullies. No extra sample:
+    // the two triplanar cliff cuts already carry their mineral channels.
+    float bedrock=sat(.49+.51*(mass.x-.5)+.37*(mass.y-.5)+.30*ravine
+                      +.42*(mix(x.b,z.b,across)-.5)-.16*broken);
+    mineral=mix(mineral,bedrock,.74*outcrop);
+    vec3 rock=mix(vec3(.131,.143,.162),vec3(.598,.55,.488),mineral);
+    // Warm iron-rich seams are revealed by a fractured face, while damp
+    // weathering under the overhangs retains a colder, darker tone.
+    rock+=vec3(.075,.014,-.036)*highland*(1.-.49*outcrop)*(mass.y-grain.y+.26);
+    float talus=smoothstep(.54,.77,grain.x+.5*(cover.a-.5)-.28*ravine)*smoothstep(4.,59.,h);
+    float deposits=smoothstep(.72,.99,face.y)*sat(.55+basin.y+.8*(cover.b-.5));
+    float bank=1.-smoothstep(.38,1.5+4.1*deposits,h+2.6*(grain.x-.5));
+    float bare=max(cliff,bareCover(h,wet));
+    // Fine, water-darkened sediment accumulates beneath the loose scree.
+    // A continuous mineral band here would read as a bright single line
+    // when the entire beach fits into one pixel of the reflected view.
+    vec3 sediment=mix(vec3(.141,.15,.147),vec3(.257,.219,.155),deposits)*(.71+.55*grain.x);
+    float stoneShare=max(bare,.82*talus*(1.-.84*woodland));
+    base=mix(base,rock,stoneShare);
+    // Loose boulders and wet gravel collect beneath the lower spurs.
+    float shingle=(1.-smoothstep(8.,39.,h))*smoothstep(.12,.42,broken+1.6*(.96-face.y));
+    base=mix(base,rock*vec3(.64,.67,.67),.77*shingle);
+    // Moss in the spray zone stays damp beyond the water's edge. Match
+    // the reflectance of shaded roots before transitioning to dry heath.
+    float damp=1.-smoothstep(.45,17.,h+4.*(scrub.b-.5));
+    base*=mix(vec3(1.),vec3(.57,.63,.61),damp);
+    base=mix(base,sediment,bank*(.77-.26*cliff));
+    // Leave shoreline wetting to the bank and spray model. Only exposed
+    // rock receives the rain film, and steep faces shed the fines.
+    float exposedStone=mix(stoneShare,1.,.77*shingle)*(1.-bank)*(1.-damp);
+    vec4 runoff=filmAt(1.,face.y);
+    float mm=runoff.r,glaze=runoff.a;
+    vec2 rain=retainedRain(light.a,exposedStone,broken,mm);
+    float waterArea=filmArea(mm,glaze,broken,face.y,runoff.gb)*exposedStone;
+    rain.y*=waterArea*(1.-cliff);
+
+    float cracks=clamp(-joint.tone.y*3.,0.,1.);
+    float mineralWeight=reveal*max(max(stoneShare,shingle),highland*.46);
+    vec3 ledges=joint.slope-face*dot(joint.slope,face);
+    n=normalize(n+mineralWeight*(1.24+.55*cliff)*ledges);
+    float weathering=.88*joint.tone.x+.39*joint.tone.y;
+    base*=max(.34,1.+mineralWeight*weathering);
+    base=max(vec3(.002),base+mineralWeight*vec3(.063,.012,-.039)*joint.tone.x);
+    base*=.74+.26*smoothstep(0.,1.15,h);
+    float mineralRoughness=mix(${surfaces.soil.roughness},${surfaces.rock.roughness},exposedStone);
+    float roughness=mix(mineralRoughness-.12*rain.x,.46,rain.y),film=.072+.04*cliff+.24*rain.x+.38*rain.y;
+    float fissure=broken*(1.+.5*highland-.64*outcrop)*(1.-snow)*(1.-.62*fines);
+    float joints=exposedStone*cracks*(1.-snow);
+    roughness=clamp(roughness+.09*joints-.14*joint.tone.y*exposedStone,
+                    mix(.32,.68,exposedStone*(1.-rain.x)*(1.-rain.y)),.98);
+    vis.r*=1.-.32*joints;
+    vis.g*=1.-.37*joints;
+    vis.r*=1.-.54*fissure;
+    vis.g*=1.-.42*fissure;
+    ground=dayDielectric(rainAlbedo(base,rain),n,eye,roughness,
+        groundVisibility(vis,shade,contact.y),film,mix(.035,.0204,rain.y));
+    ground=filmLight(ground,n,face,eye,mm*exposedStone,glaze*exposedStone,waterArea,vis.g*shade,runoff.gb);
+    // Continue the individually projected crowns into the regional biome.
+    // B is projected coverage, A is sun-facing coverage, premultiplied
+    // before mip generation. Both belong to the same chart as the roots.
+    // A near-vertical view sees gaps through upright impostors. Retain
+    // the top of the same crowns while those silhouettes take over.
+    float zenith=smoothstep(.72,.96,eye.y)*smoothstep(45.,137.,cameraPosition.y-site.y);
+    float crownBlend=(1.-forestWeight(site)*(1.-.78*zenith))*(1.-smoothstep(570.,870.,length(p)));
+    // Beyond the averaging footprint, the projected crowns would be
+    // coarser than their reference illumination, reversing the contrast.
+    crownBlend*=1.-smoothstep(24.,57.6,crownWidth);
+    if(crownBlend>0.&&h>0.&&h<800.){
+      vec3 chart=vec3(p/${canopySpan.toFixed(1)}+.5,2.);
+      vec2 crown=textureGrad(pathMask,chart,px/${canopySpan.toFixed(1)},py/${canopySpan.toFixed(1)}).ba;
+      // Redistribute the existing beam around its 58 m mean. Replacing
+      // the biome radiance with a second albedo creates a luminous disk
+      // at the outer chart edge, especially on shaded slopes.
+      vec2 average=textureLod(pathMask,chart,5.).ba;
+      float mean=average.y/max(.001,average.x);
+      vec3 beam=dayBeam*vis.r;
+      vec3 norm=max(vec3(.001),dayAmbient(face,vis)+beam*mean);
+      vec3 canopyLight=beam*(crown.y-mean*crown.x)/norm;
+      // Cover redistributes light between foliage and gaps without
+      // changing the mean colour of an entire stand at the chart rim.
+      vec3 chroma=mix(vec3(-.23,-.09,.035),vec3(-.08,.12,-.19),stand.leaf);
+      ground*=max(vec3(.08),1.+crownBlend*(1.22*canopyLight+chroma*(crown.x-average.x)));
+    }
   }
   if(snow>0.){
     // The metre-scale scan hands off to drifts and scoured hollows

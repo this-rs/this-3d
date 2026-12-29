@@ -13,7 +13,7 @@ export function stepRoute(site){
   const camera={x,z,pitch,yaw,grazing:true,footContact:false};
   const start={x:sx,z:sz,yaw:heading,heading,distance:0,elapsed:0,footContact:true};
   // Give the player time to brake under normal ground friction.
-  const duration=(ticks+24)/60;
-  const controls=t=>({forward:t<ticks/60-1e-8?1:0,run:false});
-  return {camera,start,duration,controls};
+  const walkDuration=ticks/60,duration=(ticks+24)/60;
+  const controls=t=>({forward:t<walkDuration-1e-8?1:0,run:false});
+  return {camera,start,duration,walkDuration,controls};
 }

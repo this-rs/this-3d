@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import {deepEqual,equal,ok} from 'node:assert/strict';
-import {Group,OrthographicCamera,PerspectiveCamera,Vector3} from 'three';
+import {Frustum,Group,Matrix4,OrthographicCamera,PerspectiveCamera,Vector3} from 'three';
 import {bakeForest,barkRelief,createForest,crowns} from '../examples/descent/forest.js';
 import {tall} from '../examples/descent/ecology.js';
 import {buildTree,createTimber,each,treeForm,treeShape} from '../examples/descent/timber.js';
@@ -65,6 +65,16 @@ test('each level is a lighter tree with the same stem, sound indices and nothing
       const g=buildTree(tree,level),{position,local,leaf}=g.attributes,n=position.count;
       ok(g.userData.triangles<last&&g.index.array.every(i=>i<n));
       last=g.userData.triangles;
+      // The cylinder scan uses the first index at each boundary as
+      // the start of the corresponding contiguous vertex range.
+      const {trunkEnd,branchEnd,wood}=g.userData;
+      let first=0;
+      for(const end of [trunkEnd,branchEnd,wood,g.index.count]){
+        if(first===end)continue;
+        const low=g.index.array[first],high=end===g.index.count?n:g.index.array[end];
+        ok(g.index.array.subarray(first,end).every(k=>k>=low&&k<high));
+        first=end;
+      }
       let foot=Infinity,top=-Infinity;
       for(let i=0;i<n;i++){
         const kind=Math.round(4*local.getW(i));
@@ -197,6 +207,39 @@ test('draw ranges omit only sprays already collapsed by the shader, even on a sh
   draw();
   equal(day.drawRange.count,day.index.count);
   verify(shade,.39);
+});
+
+test('a downward look keeps the trunk and restores the entire shared range for a visible crown',t=>{
+  const timber=createTimber(trees,{sun});
+  t.after(()=>timber.dispose());
+  const camera=new PerspectiveCamera(35,1.8,.1,500);
+  const clip=new Matrix4(),frustum=new Frustum();
+  const data=Float32Array.from([0,-14,40].flatMap(y=>[0,y,-.4,20,1,0,1,1,1,.04,-.03,.01,1,1,1,0]));
+  const form=treeForm(0,20,data[11]),source=treeShape(trees,form,0);
+  camera.position.y=1.7;
+  camera.rotation.x=-Math.PI/2;
+  camera.updateMatrixWorld();
+  frustum.setFromProjectionMatrix(clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+  function draw(ids,cull=true){
+    for(const id of ids)ok(timber.add(id,data,id*16,10,1,camera.position,cull?frustum:null,camera.projectionMatrix.elements[5]));
+    timber.finish();
+    return timber.group.children.find(m=>m.visible)?.geometry;
+  }
+  const g=draw([0]);
+  equal(g.drawRange.count,source.userData.trunkEnd);
+  ok(g.drawRange.count>0&&g.drawRange.count<g.index.count/10);
+  // Even the lowest omitted vertex remains above the eye. Wind and
+  // lean act horizontally. Allow maximum spray growth and wood width.
+  const {position,local}=g.attributes;
+  for(let k=g.index.array[g.drawRange.count];k<position.count;k++){
+    const scale=20/trees[form].height;
+    const dy=1.5*Math.abs(local.getY(k))*(local.getW(k)===0?2.05:1);
+    ok(scale*((position.getY(k)-1/32)*trees[form].size-dy)-.01>camera.position.y);
+  }
+  equal(draw([2]),undefined);
+  equal(draw([0,1]).drawRange.count,g.index.count);
+  equal(draw([0]).drawRange.count,source.userData.trunkEnd);
+  equal(draw([0],false).drawRange.count,g.index.count);
 });
 
 test('near shoots match a full distance scan in drawing order across cell boundaries',t=>{
@@ -422,4 +465,49 @@ test('nothing sways where the leaves of a twig are drawn one by one',()=>{
     // The centre of a spray, and the leaf at its near or far end.
     for(let d=0;d<6;d+=.01)if(batch.score(eye,d,0,0,.5*k)<9)ok(d<calm,d+' m at '+height+' m high');
   }
+});
+
+test('the approach worker transfers the exact mesh and cannot replace a live shape',async()=>{
+  const {prepareShape,primeShape,missingShapes}=await import('../examples/descent/timber.js');
+  const {buffers}=await import('../examples/descent/worker-buffers.js');
+  const library=trees.slice();
+  for(const [form,level] of [[4,3],[6,2]]){
+    const packet=prepareShape(library[form],form,level);
+    const copy=structuredClone(packet,{transfer:[...buffers(packet.mesh)]});
+    equal(packet.mesh.foot.byteLength,0);
+    primeShape(library,copy);
+    ok(!missingShapes(library).some(([f,l])=>f===form&&l===level));
+    const source=treeShape(library,form,level),reference=buildTree(library[form],level);
+    equal(source.attributes.position.data,source.attributes.rank.data);
+    deepEqual(source.userData,reference.userData);
+    deepEqual(source.index.array,reference.index.array);
+    for(const [name,a] of Object.entries(reference.attributes)){
+      const b=source.attributes[name];
+      equal(a.itemSize,b.itemSize);
+      equal(a.normalized,b.normalized);
+      deepEqual(a.array,b.array);
+    }
+    primeShape(library,copy);
+    equal(treeShape(library,form,level),source);
+  }
+});
+
+test('discarded shadows skip clearance and primed empty results are definitive',t=>{
+  let solves=0;
+  const timber=createTimber(trees,{sun,around:{height:()=>-1,find(){solves++;}}});
+  t.after(()=>timber.dispose());
+  const root=Float32Array.from([0,0,0,5,1,0,1,1,1,0,0,0,1,1,1,0]);
+  timber.cast(0,root,0,140,64);
+  equal(solves,0);
+  timber.prime(0,null);
+  timber.cast(0,root,0,33,64);
+  equal(timber.cut(0,root,0),null);
+  const mask=Uint32Array.of(2);
+  timber.prime(16,mask);
+  equal(timber.cut(16,root,0),mask);
+  equal(solves,0);
+  timber.cast(32,root,0,33,64);
+  equal(solves,1);
+  timber.prime(32,mask);
+  ok(timber.cut(32,root,0)!==mask);
 });

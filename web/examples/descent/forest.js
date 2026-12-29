@@ -514,6 +514,33 @@ export function bakeForest(height,sun,origin) {
   return {packed,runs,boxes,shade,growth:growingSun,aerial:aerial?.data,obstacles:new Float64Array(obstacles)};
 }
 
+export function standIndex(packed){
+  // The trees that stand around a place, whichever stand they are of.
+  let squares,treesOfSlopes;
+  const planted=[];
+  const square=(x,z)=>Math.floor(x/8)+4096*Math.floor(z/8);
+  function find(x,z,r,visit){
+    if(!squares){
+      squares=new Map();
+      const put=(data,i)=>{
+        const key=square(data[i],data[i+2]);
+        if(!squares.has(key))squares.set(key,[]);
+        squares.get(key).push([data,i]);
+      };
+      for(let i=0;i<packed.length;i+=stride)put(packed,i);
+      for(const tree of planted)put(tree,0);
+    }
+    for(let a=x-r;a<x+r+8;a+=8)for(let b=z-r;b<z+r+8;b+=8)
+      for(const [data,i] of squares.get(square(a,b))??[])visit(data,i);
+    treesOfSlopes?.(x,z,r,data=>visit(data,0));
+  }
+  function attachGrove(stand){
+    squares=null;
+    for(let i=0;i<stand.length;i+=stride)planted.push(stand.subarray(i,i+stride));
+  }
+  return {find,planted,attachGrove,attachSlopes(query){treesOfSlopes=query;}};
+}
+
 export function createForest(height,sun,seed=0,origin,baked,library,{trees,impostors},sunMap,air) {
   const habitat=siteHabitat(seed,origin);
   const {packed,runs,boxes,shade,aerial,growth=sun,obstacles:discs}=baked??bakeForest(height,sun,origin);
@@ -531,24 +558,7 @@ export function createForest(height,sun,seed=0,origin,baked,library,{trees,impos
   const far=batch(obstacles.length+treelineBudget,stand);
   const mesh=new THREE.Group();
   mesh.add(far.mesh);
-  // The trees that stand around a place, whichever stand they are of.
-  let squares;
-  const square=(x,z)=>Math.floor(x/8)+4096*Math.floor(z/8);
-  function find(x,z,r,visit){
-    if(!squares){
-      squares=new Map();
-      const put=(data,i)=>{
-        const key=square(data[i],data[i+2]);
-        if(!squares.has(key))squares.set(key,[]);
-        squares.get(key).push([data,i]);
-      };
-      for(let i=0;i<packed.length;i+=stride)put(packed,i);
-      for(const tree of planted)put(tree,0);
-    }
-    for(let a=x-r;a<x+r+8;a+=8)for(let b=z-r;b<z+r+8;b+=8)
-      for(const [data,i] of squares.get(square(a,b))??[])visit(data,i);
-    treesOfSlopes?.(x,z,r,data=>visit(data,0));
-  }
+  const {find,planted,attachGrove,attachSlopes}=standIndex(packed);
   const mine=new THREE.Group(),leaves=shootBatches(mine,sun,twigModels(),{grown:sunMap?.uniforms??{}});
   const timber=createTimber(trees,{sun,air,foliar,bark:atlas,shadows:sunMap?.uniforms,near:{shootLook:leaves.look,detailLimit:leaves.limit},around:height&&{height,find}});
   timber.group.add(mine);
@@ -558,8 +568,7 @@ export function createForest(height,sun,seed=0,origin,baked,library,{trees,impos
   const frustum=new THREE.Frustum(),clip=new THREE.Matrix4();
   let roof=-Infinity;
   for(let i=4;i<boxes.length;i+=6)roof=Math.max(roof,boxes[i]);
-  let localTrees,treesOfSlopes;
-  const planted=[];
+  let localTrees;
   // How much of a wood is around, from 0 to 1.
   function closed(x,z){
     let sum=0,many=0;
@@ -570,7 +579,7 @@ export function createForest(height,sun,seed=0,origin,baked,library,{trees,impos
     }
     return Math.min(1,2.5*(1-sum/many/255));
   }
-  return {mesh,shadow,closed,shoots,leaves,timber,roots:packed,aerial,atlas,pictures:impostors,obstacles,habitat,origin,height,attachTreeline(query,find){localTrees=query;treesOfSlopes=find;},
+  return {mesh,shadow,closed,shoots,leaves,timber,roots:packed,aerial,atlas,pictures:impostors,obstacles,habitat,origin,height,attachTreeline(query,find){localTrees=query;attachSlopes(find);},
     // Every tree whose shadow can fall where the map looks, also behind
     // the eye. `camera` looks from the sun.
     cast(camera,reach){
@@ -595,7 +604,13 @@ export function createForest(height,sun,seed=0,origin,baked,library,{trees,impos
       timber.castEnd();
     },
     // The trees of the grove around the landing, in the same records.
-    attachGrove(stand){squares=null;for(let i=0;i<stand.length;i+=stride)planted.push(stand.subarray(i,i+stride));},
+    attachGrove,
+    // Messages carry stable record offsets. Rows in the GPU texture are
+    // assigned only on first use, in the same order as a synchronous draw.
+    primeCuts(entries){
+      for(const [offset,bits] of entries)
+        timber.prime(offset<0?planted[-offset-1]:offset,bits);
+    },
     update(clearance,camera,cull=true,observer=null,grove) {
     const limit=cull?drawLimit:horizon;
     const resident=camera?camera.position.y-roof<limit:clearance<horizon;
@@ -636,7 +651,8 @@ export function createForest(height,sun,seed=0,origin,baked,library,{trees,impos
       // A resident tree has a unique offset. Promoted distant trees
       // have separate persistent records and therefore a stable id too.
       const id=data===packed?i:data;
-      const stands=full>0&&timber.add(id,data,i,away,alpha*lodCoverage(full),camera?.position);
+      const stands=full>0&&timber.add(id,data,i,away,alpha*lodCoverage(full),camera?.position,
+        camera&&cull?frustum:null,camera?.projectionMatrix.elements[5]);
       if(camera&&d2<(.62*h+5)**2)timber.reach(id,data,i,camera.position,leaves);
       if(full<1||!stands)far.add(id,data,i,stands?alpha*lodCoverage(1-full):alpha);
     }
