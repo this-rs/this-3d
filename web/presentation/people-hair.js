@@ -1,3 +1,4 @@
+import {fitHairContact} from './people-hair-contact.js';
 import {hairline} from './people-hairline.js';
 import {createHairMotion,guideFreedom} from './people-hair-motion.js';
 import {
@@ -9,8 +10,26 @@ import {
 // Only a directional shadow camera should enable this additional layer.
 export const peopleHairShadowLayer=30;
 const drapeGLSL=/* glsl */`
-uniform vec3 skull,bend,swing,twist;
+uniform vec3 skull,bend,swing,twist,ends;
+uniform vec4 contacts[8];
 uniform mat4 shoulders,leftArm,rightArm;
+// A tangent plane at the undeflected sample keeps a front lock on
+// the same side even if a single step would carry it past the axis.
+// The point of contact is allowed to slide along the tapered capsule.
+vec3 slideHair(vec3 source,vec3 point,vec4 a,vec4 b,float release,vec3 hint,bool across){
+  vec3 axis=b.xyz-a.xyz;
+  float t=clamp(dot(point-a.xyz,axis)/max(1.e-7,dot(axis,axis)),0.,1.);
+  vec4 centre=mix(a,b,t);
+  vec3 normal=source-centre.xyz;
+  // Do not pull towards the centre seam where left and right meet.
+  // Very deep authored guides lack a reliable normal: bias them over
+  // the top, retaining the front/back parting from the rest groom.
+  if(across)normal-=axis*dot(normal,axis)/max(1.e-7,dot(axis,axis));
+  normal+=hint*(.025*(1.-smoothstep(.012,.065,length(normal))));
+  normal*=inversesqrt(max(1.e-9,dot(normal,normal)));
+  float press=max(0.,centre.w-dot(normal,point-centre.xyz));
+  return point+normal*(press*release);
+}
 vec3 drapeHair(vec3 p,float along,float freedom){
   // The scalp and every root are pinned even on a short nape lock.
   float depth=skull.y-p.y;
@@ -24,31 +43,29 @@ vec3 drapeHair(vec3 p,float along,float freedom){
   // of the head. Longer lengths couple more to the slower bending mode.
   float tip=freedom*smoothstep(.38,.96,along);
   float mobile=release*smoothstep(.008,.139,depth)*(.40+.60*freedom);
-  vec3 flow=mobile*(mix(bend,swing,tip)+cross(twist,p-skull));
+  vec3 lag=mix(swing,ends,smoothstep(.71,1.,along)*freedom);
+  vec3 flow=mobile*(mix(bend,lag,tip)+cross(twist,p-skull));
   // As the tips fan out they also rise, conserving projected length.
   flow.y+=min(.026,.5*dot(flow.xz,flow.xz)/max(.06,depth));
-  // Unilateral contact in bind space. Retain the gap to a cylindrical
-  // neck and the rounded shoulder line, sliding along their tangents.
-  // Never push a pre-existing, buried strand out of the hairstyle.
-  vec2 neck=p.xz-skull.xz+vec2(0.,.022);
-  float r=max(.0001,length(neck));
-  neck/=r;
-  float squeeze=max(0.,-dot(flow.xz,neck)-max(0.,r-.058));
-  flow.xz+=neck*squeeze*(1.-smoothstep(.081,.138,depth));
-  vec2 shoulder=vec2(.72*max(0.,.205-depth),p.z-skull.z+.021);
-  float distanceToAxis=max(.0001,length(shoulder));
-  shoulder/=distanceToAxis;
-  float gap=max(0.,distanceToAxis-mix(.089,.052,outer));
-  float press=max(0.,-dot(flow.yz,shoulder)-gap)*smoothstep(.055,.122,depth);
-  flow.yz+=shoulder*press;
-  // Sweep caught front strands around the deltoid instead of pulling
-  // them through the chest on acceleration or through the back at rest.
-  flow.x+=clamp((p.x-skull.x)/.06,-1.,1.)*(.13+.19*front+.27*outer)*press;
-  p+=flow;
+  // Drape with the upper torso. Only a fraction of the humeral
+  // rotation carries into free hair, the rest slides over the sleeve.
   vec4 q=vec4(p,1.);
-  vec3 arm=((p.x>skull.x?leftArm:rightArm)*q).xyz;
-  vec3 rest=mix((shoulders*q).xyz,arm,outer*smoothstep(.115,.21,depth));
-  return mix(p,rest,drape);
+  bool left=p.x>skull.x;
+  vec3 arm=((left?leftArm:rightArm)*q).xyz;
+  vec3 rest=mix((shoulders*q).xyz,arm,.36*outer*smoothstep(.115,.21,depth));
+  vec3 source=mix(p,rest,drape);
+  vec3 point=source+flow;
+  float contact=release*smoothstep(.036,.103,depth);
+  int side=left?2:5;
+  vec3 hint=vec3(0.,.55,2.*smoothstep(-.040,.015,p.z-skull.z)-1.);
+  if(depth<.216)point=slideHair(source,point,contacts[0],contacts[1],contact,vec3(0.),false);
+  point=slideHair(source,point,contacts[side],contacts[side+1],contact,hint,true);
+  hint.x=left?.5:-.5;
+  if(outer>0.)point=slideHair(source,point,contacts[side+1],contacts[side+2],contact*outer,hint,false);
+  // A buried sample must not stretch a whole segment through the
+  // surrounding hair just to satisfy an approximate collider.
+  vec3 correction=point-source-flow;
+  return source+flow+correction*min(1.,(.034+length(flow))/max(.0001,length(correction)));
 }`;
 
 // Lead stores one curve per lock in a normalized u16 accessor. Keep the
@@ -451,9 +468,11 @@ export function createPeopleHair(gltf,softAge={value:0}){
   const visible=ribbons.visible,head=ribbons.parent;
   const skull=ribbons.position.clone().negate(),centre=new Vector3();
   const motion=createHairMotion();
-  const inverse=new Matrix4(),pose={softAge,skull:{value:skull},bend:{value:motion.bend},swing:{value:motion.swing},twist:{value:motion.twist}};
+  const inverse=new Matrix4(),pose={softAge,skull:{value:skull},bend:{value:motion.bend},swing:{value:motion.swing},twist:{value:motion.twist},ends:{value:motion.ends}};
   ribbons.updateWorldMatrix(true,false);
-  const links=[['shoulders','Spine3'],['leftArm','LeftArm'],['rightArm','RightArm']].map(([key,name])=>{
+  const contact=fitHairContact(gltf.scene,ribbons,skull);
+  pose.contacts={value:contact.contacts};
+  const links=[['nape','Neck'],['shoulders','Spine3'],['leftArm','LeftArm'],['rightArm','RightArm']].map(([key,name])=>{
     const bone=gltf.scene.getObjectByName(name)??gltf.scene.getObjectByName('Spine3')??head;
     bone.updateWorldMatrix(true,false);
     const bind=bone.matrixWorld.clone().invert().multiply(ribbons.matrixWorld);
@@ -559,6 +578,7 @@ export function createPeopleHair(gltf,softAge={value:0}){
         bone.updateWorldMatrix(true,false);
         matrix.copy(inverse).multiply(bone.matrixWorld).multiply(bind);
       }
+      contact.update(pose);
     }
     for(const layer of layers){
       layer.mesh.visible=near;

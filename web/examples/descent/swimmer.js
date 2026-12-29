@@ -21,7 +21,7 @@ export function createSwimmer({groundAt,avatar,wake,lake=createLake(wake),shore,
     lake.time=time;
     const water=surface(x,z);
     const solved=body.update({carried:runoff.carried,elapsed,floor,speed,distance,dive,yaw:heading,loads,...water,wave:water.waterDepth===0?floor:water.wave});
-    state={x,z,yaw:heading,thrust:dive,elapsed,distance,speed,wetsuit,close:close(solved),...solved};
+    state={x,z,exertion:avatar.exertion,yaw:heading,thrust:dive,elapsed,distance,speed,wetsuit,close:close(solved),...solved};
     // Let joints yield to the previous tick's pressure before the next
     // sample overwrites the station buffer. The body already took the impulse.
     avatar.update(state,lake.height,state.wet&&loads?rig.reactions:undefined);
@@ -46,7 +46,8 @@ export function createSwimmer({groundAt,avatar,wake,lake=createLake(wake),shore,
     clock=elapsed;
   }
   return function simulate({x=0,z=0,yaw=0,heading=yaw,elapsed=0,distance=0,moving=false,
-    time=elapsed,run=false,pace,dive=0,wetsuit=false,landed=true,footContact=true}={}){
+    time=elapsed,run=false,pace,exertion,dive=0,wetsuit=false,landed=true,footContact=true}={}){
+    avatar.exertion=exertion;
     const floor=groundAt(x,z);
     const f=Math.min(1,Math.max(0,-floor/1.3));
     nearShore=!!shore&&landed&&Math.abs(floor)<1.55;

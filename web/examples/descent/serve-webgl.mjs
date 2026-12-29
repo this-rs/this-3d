@@ -20,13 +20,14 @@ export function validFrame(s){
     !between(s.weatherTime,0,1e10)||typeof s.swim!=='boolean'||typeof s.third!=='boolean'||
     !Array.isArray(s.orbit)||s.orbit.length!==4||!s.orbit.every(Number.isFinite)||
     Math.abs(Math.hypot(...s.orbit)-1)>1e-5||!Array.isArray(s.steps)||s.steps.length>80)return false;
+  if(s.fitness!==undefined&&!between(s.fitness,0,1)||s.power!==undefined&&!between(s.power,0,1))return false;
   if(s.look!==undefined&&typeof s.look!=='boolean')return false;
   if(s.scene!==undefined&&(typeof s.scene!=='string'||s.scene.length>100||!sceneStart(s.scene)))return false;
   if(s.resume!==undefined&&(!Array.isArray(s.resume)||s.resume.length!==3||
     !s.resume.every(n=>between(n,-1e5,1e5))))return false;
   let duration=0;
   for(const a of s.steps){
-    if(!Array.isArray(a)||a.length!==6||!between(a[0],-1,1)||!between(a[1],-1,1)||
+    if(!Array.isArray(a)||!(a.length===6||a.length===7&&typeof a[6]==='boolean')||!between(a[0],-1,1)||!between(a[1],-1,1)||
       typeof a[2]!=='boolean'||!between(a[3],.000001,3)||!between(a[4],-1e5,1e5)||
       !between(a[5],-1,1))return false;
     duration+=a[3];

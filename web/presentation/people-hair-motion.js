@@ -4,7 +4,7 @@ import {Quaternion,Vector3} from 'three';
 // changes the frame in which lag is displayed, not its stored momentum.
 function mode(rate,damping,limit){
   const x=new Vector3(),v=new Vector3(),local=new Vector3();
-  return {local,reset(load){
+  return {local,x,reset(load){
     if(load)x.copy(load).multiplyScalar(1/(rate*rate)).clampLength(0,limit);
     else x.setScalar(0);
     v.setScalar(0);
@@ -30,6 +30,9 @@ export function createHairMotion(){
   const spin=new Vector3(),omega=new Vector3(),torque=new Vector3();
   const air=new Vector3(),force=new Vector3(),stride=new Vector3();
   const bend=mode(24,.60,.036),swing=mode(14,.46,.072),turn=mode(16,.58,.40);
+  // A second stage transports movement from the middle of a lock
+  // to its end. At constant drag both settle to the same displacement.
+  const ends=mode(31,.52,.091),pull=new Vector3();
   let last,lastStride;
   function drag(wind){
     air.copy(velocity);
@@ -61,7 +64,8 @@ export function createHairMotion(){
       velocity.copy(stride);omega.setScalar(0);
       force.setScalar(0);drag(breeze);
       bend.reset(force);swing.reset(force);turn.reset();
-      bend.project(inverse);swing.project(inverse);turn.project(inverse);
+      ends.reset(pull.copy(swing.x).multiplyScalar(31*31));
+      bend.project(inverse);swing.project(inverse);turn.project(inverse);ends.project(inverse);
       return;
     }
     speed.multiplyScalar(1/dt).add(stride);
@@ -77,16 +81,17 @@ export function createHairMotion(){
       torque.subVectors(omega,spin).multiplyScalar(.51*blend/h);
       velocity.lerp(speed,blend);
       omega.lerp(spin,blend);
-      force.y*=.63;
+      force.y*=.63+Math.min(.43,.079*velocity.length());
       drag(breeze);
       torque.addScaledVector(omega,-2.4).clampLength(0,90);
       bend.advance(force,h);
       swing.advance(force,h);
       turn.advance(torque,h);
+      ends.advance(pull.copy(swing.x).multiplyScalar(31*31),h);
     }
-    bend.project(inverse);swing.project(inverse);turn.project(inverse);
+    bend.project(inverse);swing.project(inverse);turn.project(inverse);ends.project(inverse);
   }
-  return {update,bend:bend.local,swing:swing.local,twist:turn.local};
+  return {update,bend:bend.local,swing:swing.local,twist:turn.local,ends:ends.local};
 }
 
 // Arc length survives curls and is independent of the current pose.

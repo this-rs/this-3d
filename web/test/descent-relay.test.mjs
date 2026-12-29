@@ -173,3 +173,23 @@ test('continuous zoom presents intermediate frames without overshoot or stale ju
   assert.equal(presentFrame(undefined,.1,.2,true),false);
   assert.equal(presentFrame(undefined,1,1,false),true);
 });
+
+test('Relay accepts legacy steps and a bounded sprint profile, then repays the effort at rest',async()=>{
+  const {createWalker,runSpeed}=await import('../examples/descent/walk.js');
+  const move=[1,0,false,2,0,0],dash=[...move,true];
+  assert.ok(validFrame({...frame,steps:[move]}));
+  assert.ok(validFrame({...frame,fitness:1,power:1,steps:[dash]}));
+  for(const bad of [{fitness:1.1},{power:-.1},{steps:[[...move,2]]},{steps:[[...dash,true]]}])
+    assert.equal(validFrame({...frame,...bad}),false);
+  const pose={x:0,z:0,yaw:0,distance:0,elapsed:0};
+  const walk=createWalker(()=>2,[],{swim:true,inertia:true,fitness:1,power:1});
+  const view={simulate(){return {hydro:{waterFraction:0}};}};
+  let time=advanceRelay(view,walk,pose,0,[dash],false);
+  assert.ok(pose.pace>runSpeed&&pose.distance>2*runSpeed);
+  const idle=[0,0,false,.25,0,0];
+  for(let i=0;i<5;i++)time=advanceRelay(view,walk,pose,time,[idle],false);
+  assert.equal(pose.coasting,false);
+  const energy=pose.exertion.energy;
+  advanceRelay(view,walk,pose,time,[idle],false);
+  assert.ok(pose.exertion.energy>energy);
+});

@@ -1,3 +1,4 @@
+import {capacityOptions} from './exertion.js';
 import {worldFrame} from './world.js';
 import {eyeHeight,radius} from './site.js';
 import {createWalker,resetMotion} from './walk.js';
@@ -14,7 +15,8 @@ export function landing({lat,lon},basis,initial){
   const pose={x:initial?.x??0,z:initial?.z??0,yaw:initial?.yaw??-Math.atan2(dot(6),dot(0))};
   const fixed=[];
   fixed.nearby=(x,z)=>obstacles(frame,x,z);
-  const move=createWalker(frame.height,fixed,{swim:true,inertia:true});
+  const profile=capacityOptions(new URLSearchParams(globalThis.location?.search));
+  const move=createWalker(frame.height,fixed,{...profile,swim:true,inertia:true});
   let pitch=initial?.pitch??-.11;
   function location(){
     const {x,z}=pose;
@@ -28,6 +30,7 @@ export function landing({lat,lon},basis,initial){
   }
   return {
     location,view,dirty:!!initial,
+    get recovering(){return pose.exertion?.ventilation>.01;},
     get coasting(){return !!pose.coasting;},
     stop(){resetMotion(pose);},
     turn(dx,dy){

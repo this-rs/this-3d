@@ -72,3 +72,24 @@ test('a folded guide retains its arc length and short roots release less than lo
   ok(weights[1]>0&&weights[1]<weights[2]);
   equal(weights[2],255);
 });
+
+test('the free end trails the main bend, settles to uniform drag and resets without an impulse',()=>{
+  for(const fps of [30,60,144]){
+    const head=new Group(),motion=createHairMotion(),avatar={inPlaceSpeed:0};
+    motion.update(head,0,avatar);
+    avatar.inPlaceSpeed=5.5;
+    let lag=0,rebound=0;
+    for(let i=1;i<=2*fps;i++){
+      motion.update(head,i/fps,avatar);
+      if(i<fps/8)lag=Math.max(lag,motion.ends.z-motion.swing.z);
+      if(i>fps/5)rebound=Math.max(rebound,motion.ends.z-motion.swing.z);
+      ok(motion.ends.length()<=.091001);
+    }
+    ok(lag>.005&&rebound>.001);
+    ok(motion.ends.distanceTo(motion.swing)<.0001);
+    motion.update(head,-1,avatar);
+    ok(motion.ends.distanceTo(motion.swing)<1e-8);
+    motion.update(head,3);
+    equal(motion.ends.length(),0);
+  }
+});

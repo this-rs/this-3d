@@ -87,3 +87,50 @@ test('a repeated bounce converges at normal presentation rates',()=>{
     ok(values.every((v,i)=>Math.abs(v-reference[i])<.0016));
   }
 });
+
+test('breathing at rest expands the ribs independently of acceleration, on the torso only',()=>{
+  const bones=['Hips','Spine3','LeftArm'].map(name=>{const b=new Bone();b.name=name;return b;});
+  bones[0].position.y=.964;bones[1].position.y=1.377;
+  const field=new Uint8Array(48);
+  for(let i=0;i<3;i++){field[i*16+8]=i===2?2:1;field[i*16+12]=255;}
+  const t=createDynamics(field,bones,[-.11,1.30,.09,.11,1.30,.09,.21,1.30,.09],[],[]);
+  const data=new Float32Array(24);
+  const exertion={ventilation:1,breathPhase:Math.PI};
+  ok(t.update(0,{exertion}));
+  t.apply(data);
+  ok(data[0]<0&&data[8]===-data[0]&&data[2]>.009&&data[2]<.016);
+  ok(data.subarray(16).every(x=>x===0));
+  const peak=data[2];
+  exertion.ventilation=.3;
+  ok(t.update(.1,{exertion}));
+  data.fill(0);t.apply(data);
+  ok(Math.abs(data[2]-.3*peak)<1e-7);
+  ok(t.update(.2,undefined));
+  data.fill(0);t.apply(data);
+  ok(data.every(x=>x===0));
+});
+
+test('the pelvis can rock without translating its centre and still excite opposing recoil',()=>{
+  const bone=new Bone();bone.name='Hips';
+  const field=new Uint8Array(32);
+  for(const start of [0,16])field.set([96,80,255,0,0,0,0,0,0,0,0,0,255],start);
+  const t=createDynamics(field,[bone],[-.13,0,0,.13,0,0],[0,0,1,0,0,1],[1,1]);
+  t.update(0);t.update(.01);
+  bone.rotation.z=.05;bone.updateMatrixWorld();
+  t.update(.02);
+  const data=new Float32Array(16);t.apply(data);
+  ok(data[1]>.0001&&Math.abs(data[9]+data[1])<1e-7);
+});
+
+test('thigh fibres shorten towards the belly, with balanced radial volume',()=>{
+  const bones=['LeftUpLeg','LeftLeg'].map(name=>{const b=new Bone();b.name=name;return b;});
+  bones[0].position.set(.08,.95,0);bones[1].position.set(.08,.53,0);
+  const field=new Uint8Array(48);
+  for(const start of [0,16,32])field.set([24,130,255,230,0,0,0,0,0,0,0,0,255],start);
+  const t=createDynamics(field,bones,[.08,.82,.09,.08,.73,.09,.08,.64,.09],
+    [0,0,1,0,0,1,0,0,1],[1,1,1]);
+  t.update(0,{soles:[null,{fixed:true,load:2.1,phase:.1,progress:.25,motion:1,run:1}]});
+  const data=new Float32Array(24);t.apply(data);
+  ok(data[1]<-.001&&data[17]>.001);
+  ok(data[10]>0&&Math.abs(data[2]+data[10]+data[18])<1e-8);
+});

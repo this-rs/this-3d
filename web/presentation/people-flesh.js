@@ -200,22 +200,49 @@ export function checkSupport(geometry,count){
 // Texels in each pair carry a rest-frame position and a normal delta.
 const support=/* glsl */`
 attribute vec4 _live;
+#ifdef PEOPLE_MIDPOINT
+  attribute vec4 _live2;
+#endif
+#ifdef PEOPLE_EXTRA_BONES
+  attribute vec4 extraBones;
+#endif
 uniform highp sampler2D livingBody;
 vec3 supportPoint(int point,int kind){
   return texelFetch(livingBody,ivec2(2*(point&127)+kind,point>>7),0).xyz;
 }
-vec3 livingDelta(int kind){
-  ivec4 link=ivec4(_live);
+vec3 linkedDelta(ivec4 link,int kind){
   if(link.x==65535)return vec3(0.);
   vec2 ab=vec2(link.w&255,link.w>>8)/255.;
   return ab.x*supportPoint(link.x,kind)+ab.y*supportPoint(link.y,kind)
         +(1.-ab.x-ab.y)*supportPoint(link.z,kind);
+}
+vec3 livingDelta(int kind){
+  vec3 delta=linkedDelta(ivec4(_live),kind);
+  #ifdef PEOPLE_MIDPOINT
+    if(any(notEqual(_live,_live2)))delta=.5*(delta+linkedDelta(ivec4(_live2),kind));
+  #endif
+  return delta;
 }
 `;
 export function livingShader(shader,field){
   shader.uniforms.livingBody=field.livingBody;
   shader.uniforms.jointLoad=field.jointLoad;
   shader.vertexShader=jointSurface+support+shader.vertexShader
+    .replace('#include <skinbase_vertex>',`$&
+      #if defined(PEOPLE_EXTRA_BONES) && defined(USE_SKINNING)
+        if(extraBones.x>0.){
+          // The four primary shares sum to one. Add the same residual
+          // to each matrix for identical skin, normal and shadow blends.
+          vec4 shares=fract(extraBones);
+          float mainShare=1.-dot(shares,vec4(1.));
+          mat4 residual=mat4(0.);
+          for(int i=0;i<4;i++)if(shares[i]>0.)residual+=shares[i]*getBoneMatrix(floor(extraBones[i]));
+          boneMatX=mainShare*boneMatX+residual;
+          boneMatY=mainShare*boneMatY+residual;
+          boneMatZ=mainShare*boneMatZ+residual;
+          boneMatW=mainShare*boneMatW+residual;
+        }
+      #endif`)
     .replace('#include <beginnormal_vertex>','$&\nobjectNormal=normalize(objectNormal+livingDelta(1));')
     .replace('#include <begin_vertex>','$&\ntransformed+=livingDelta(0)+normal*flexion();');
 }

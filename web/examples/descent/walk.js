@@ -1,6 +1,12 @@
+import {createExertion,runSpeed,sprintSpeed} from './exertion.js';
+
+// A pose keeps its own recovery across changes of terrain controller.
+const bodies=new WeakMap();
+
 // Static trunks and rocks use a planar sweep. Other people are tested
 // separately against the player's posed limbs at their actual elevation.
-export const walkSpeed=1.75, runSpeed=4.6;
+export const walkSpeed=1.75;
+export {runSpeed};
 const body=.25, dryMass=73, stride=.08, cell=4, maxGrade=.92, waterline=-.07;
 const bin=x=>Math.floor(x/cell);
 const key=(x,z)=>x+','+z;
@@ -47,7 +53,7 @@ export function createBodyContact(avatar,other){
     const dt=time-lastTime,dx=root.x-px,dy=root.y-py,dz=root.z-pz;
     // A seek or jump has no intervening limb velocity. A second draw of
     // the same pose cannot produce a second impulse.
-    const continuous=dt>0&&dt<=.25&&state.elapsed>=elapsed&&Math.hypot(dx,dz)<runSpeed*dt+.15;
+    const continuous=dt>0&&dt<=.25&&state.elapsed>=elapsed&&Math.hypot(dx,dz)<sprintSpeed*dt+.15;
     if(!continuous)swing.fill(0);
     for(let i=0;i<points.length;i++){
       const p=points[i],k=i*3;
@@ -89,7 +95,7 @@ function smooth(a,b,n) {
 
 // Horizontal force balance in world coordinates. Rotating the camera
 // redirects thrust, not the momentum already carried by the body.
-function propel(pose,depth,ux,uz,amount,effort,dt) {
+function propel(pose,depth,ux,uz,amount,effort,dt,paceOnLand) {
   const hydro=pose.hydro;
   const water=bounded(hydro?.waterFraction,0,1,.9*smooth(0,1.42,depth));
   const load=bounded(hydro?.support,0,1,1-smooth(.6,1.45,depth));
@@ -105,7 +111,7 @@ function propel(pose,depth,ux,uz,amount,effort,dt) {
   // runner is still pushing off dry sand. Apply drag immediately, but
   // shorten the stride progressively as the lower leg enters the water.
   const brace=depth*smooth(.03,.38,depth);
-  const walk=walkSpeed/(1+1.65*brace)+effort*(runSpeed-walkSpeed)/(1+3.75*brace)**1.5;
+  const walk=walkSpeed/(1+1.65*brace)+(paceOnLand-walkSpeed)/(1+3.75*brace)**1.5;
   const traction=mass*(17-7*reach);
   const pace=amount*(1.18+.72*effort);
   // Calibrate the stroke to a streamlined 0.1 m² swimmer. A larger area
@@ -123,7 +129,7 @@ function propel(pose,depth,ux,uz,amount,effort,dt) {
   pose.vz=z*scale;
 }
 
-export function createWalker(height,obstacles=[],{swim=false,inertia=false,contact}={}) {
+export function createWalker(height,obstacles=[],{swim=false,inertia=false,contact,fitness,power}={}) {
   const cells=obstacleGrid(obstacles);
   function step(pose,dx,dz,dt,momentum=false) {
     // At most two successive slides before stopping in a tight corner.
@@ -205,7 +211,7 @@ export function createWalker(height,obstacles=[],{swim=false,inertia=false,conta
 
   // x,z in metres and yaw in radians. A landing pose faces -Z. Cap a
   // delayed callback so returning to a slow tab cannot jump metres.
-  return (pose,{forward=0,right=0,run=false},seconds)=>{
+  return (pose,{forward=0,right=0,run=false,sprint=false},seconds)=>{
     const amount=Math.hypot(forward,right);
     if(!(seconds>0 && Number.isFinite(amount)))return false;
     // Shift selects the fast endpoint. The outer fifth of a touch stick
@@ -213,32 +219,53 @@ export function createWalker(height,obstacles=[],{swim=false,inertia=false,conta
     const effort=Math.max(0,Math.min(1,Number(run)));
     const s=Math.sin(pose.yaw), c=Math.cos(pose.yaw);
     const {x,z}=pose;
+    const duration=Math.min(.1,seconds);
+    const ux=amount?(right*c-forward*s)/amount:0;
+    const uz=amount?(-forward*c-right*s)/amount:0;
+    let body=bodies.get(pose);
+    if(!body&&amount&&(sprint||inertia)){
+      body=createExertion({fitness,power});
+      bodies.set(pose,body);
+      pose.exertion=body.state;
+    }
+    const floor=body&&amount?height(x,z):0;
+    const burst=!!(sprint&&amount&&floor>=(pose.hydro?.wave??0)&&!(pose.hydro?.waterFraction>.01));
+    const ahead=burst?height(x+ux*.4,z+uz*.4):floor;
+    const grade=Number.isFinite(ahead-floor)?(ahead-floor)/.4:0;
+    const land=burst?body.target({speed:runSpeed,sprint:true,grade}):walkSpeed+(runSpeed-walkSpeed)*effort;
+    function finish(){
+      const travel=Math.hypot(pose.x-x,pose.z-z);
+      if(body){
+        // Use the climb actually achieved after collision and sliding, not
+        // the intended slope of the step ahead.
+        const rise=amount&&travel?height(pose.x,pose.z)-floor:0;
+        body.update(duration,{speed:travel/duration,grade:travel?rise/travel:0,sprint:burst});
+      }
+      return travel>0;
+    }
     if(swim&&inertia) {
-      const duration=Math.min(.1,seconds);
       const ticks=Math.ceil(duration*120),dt=duration/ticks;
-      const ux=amount?(right*c-forward*s)/amount:0;
-      const uz=amount?(-forward*c-right*s)/amount:0;
       pose.vx??=0;
       pose.vz??=0;
       for(let i=0;i<ticks;i++){
         const floor=height(pose.x,pose.z);
         if(!Number.isFinite(floor)){resetMotion(pose);break;}
         const vx=pose.vx,vz=pose.vz;
-        propel(pose,Math.max(0,(pose.hydro?.wave??0)-floor),ux,uz,Math.min(1,amount),effort,dt);
+        propel(pose,Math.max(0,(pose.hydro?.wave??0)-floor),ux,uz,Math.min(1,amount),effort,dt,land);
         if(!amount&&Math.hypot(pose.vx,pose.vz)<.028){pose.vx=pose.vz=0;break;}
         step(pose,(vx+pose.vx)*dt*.5,(vz+pose.vz)*dt*.5,dt,true);
       }
       pose.coasting=pose.vx!==0||pose.vz!==0;
-      return pose.x!==x||pose.z!==z;
+      return finish();
     }
-    if(!amount)return false;
+    if(!amount)return finish();
     const immersion=swim?Math.min(1,Math.max(0,-height(pose.x,pose.z)/1.3)):0;
-    const speed=(walkSpeed+(runSpeed-walkSpeed)*effort)*(1-immersion)+(1.18+.72*effort)*immersion;
-    const duration=Math.min(.1,seconds),distance=duration*speed*Math.min(1,amount);
+    const speed=land*(1-immersion)+(1.18+.72*effort)*immersion;
+    const distance=duration*speed*Math.min(1,amount);
     const count=Math.ceil(distance/stride), scale=distance/(amount*count);
     const dx=(right*c-forward*s)*scale, dz=(-forward*c-right*s)*scale;
     for(let i=0;i<count;i++)step(pose,dx,dz,duration/count);
-    return pose.x!==x || pose.z!==z;
+    return finish();
   };
 }
 
@@ -247,7 +274,7 @@ export function createWalker(height,obstacles=[],{swim=false,inertia=false,conta
 export function advanceWalker(walk,look,controls,dt){
   const {x,z}=look,{run}=controls;
   look.moving=walk(look,controls,dt);
-  look.run=look.moving && run;
+  look.run=look.moving && (controls.sprint||run);
   if(look.moving){
     // Let the explorer turn into a swim or lateral step independently
     // of the camera boom. Shortest arc also covers the -pi/+pi seam.

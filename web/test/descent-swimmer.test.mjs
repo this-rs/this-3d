@@ -301,3 +301,20 @@ test('braking from the jogging view cannot rewind an airborne step on sparse red
     equal(avatar.settling,false);
   }
 });
+
+test('Dry land sprint and stationary recovery share the same effort state with the rendered avatar',t=>{
+  const ground=()=>2,{simulate,avatar}=setup(t,ground);
+  const walk=createWalker(ground,[],{swim:true,inertia:true});
+  const pose={x:0,z:0,yaw:0,distance:0,elapsed:0};
+  let peak=0;
+  for(let i=0;i<120;i++){
+    advanceWalker(walk,pose,i<60?{forward:1,sprint:true}:{},1/30);
+    if(!pose.moving)pose.elapsed+=1/30;
+    pose.hydro=simulate(pose).hydro;
+    equal(avatar.exertion,pose.exertion);
+    peak=Math.max(peak,avatar.exertion.breathsPerMinute);
+    if(i===59)ok(pose.pace>5);
+  }
+  equal(pose.moving,false);
+  ok(avatar.exertion.breathsPerMinute>14&&avatar.exertion.breathsPerMinute<peak);
+});

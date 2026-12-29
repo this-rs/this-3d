@@ -378,6 +378,36 @@ chronological order. Only the displayed pose updates the GPU field.
 Inspect the exported links and the response to actual gait with
 `node web/scripts/check-lead-gait.mjs path/to/lead.glb --require-tissue`.
 
+### Sprint and recovery
+
+Hold **E** while moving on land to sprint. **Shift** still selects the
+ordinary run. The optional URL values `fitness` and `power` range from
+0 to 1 and default to 0.5. They are independent of body composition.
+`createExertion` accounts for actual speed after collisions and for grade.
+Oxygen uptake lags demand. Work beyond the aerobic supply consumes the
+available reserve, and the oxygen deficit limits the next acceleration.
+A stopped walker continues to ventilate and recover. The rate and depth
+of breathing drive chest and abdominal expansion. These are gameplay
+estimates in SI units, unsuitable for assessing an athlete.
+
+The pelvis rolls towards the supporting side and the lumbar links
+counter-rotate. Swing clearance uses the fitted leggings on each side.
+The left and right hip, anterior and posterior thigh and two sides of
+each calf use separate acceleration samples blended through the joint.
+Bind-pose fibre directions control shortening along the surface. The two
+calf bellies and medial and lateral quadriceps peak at different heights.
+Torso responses follow `avatar.exertion`. A stationary portrait can pass
+the recovery state as the sixth argument to `lead.update`.
+
+At load time, one conforming subdivision pass splits edges longer than
+17 mm on eligible Lead body and leggings primitives. Each inserted point
+uses a cubic boundary between the two tangent planes and interpolates
+both tissue links. Additional bone influences are shared across colour
+and shadow passes. Very long edges can remain over 17 mm after one pass.
+Hair follows moving neck and shoulder volumes fitted to each silhouette.
+The volumes approximate the skin and do not resolve individual fibres
+against the full skinned triangle mesh.
+
 ### Proportions and adult teeth
 
 ```json

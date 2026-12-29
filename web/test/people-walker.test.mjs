@@ -37,7 +37,7 @@ function runner(){
 }
 
 test('People lead keeps the planted ball, limb lengths, arm swing and chest pitch across a stride',t=>{
-  for(const [speed,grade,start] of [[0,0,0],[1.3,0,0],[3.8,.14,.27],[5.5,-.10,-.31]]){
+  for(const [speed,grade,start] of [[0,0,0],[1.3,0,0],[3.8,.14,.27],[5.5,-.10,-.31],[6.4,0,0]]){
     const root=runner(),walk=bindWalker(root),lengths=[];
     root.traverse(bone=>{
       if(bone.isBone&&bone.name!=='Hips')lengths.push([bone,bone.position.length()]);
@@ -96,7 +96,7 @@ test('People lead reports an incomplete skeleton at bind time',()=>{
 });
 
 test('Running knees retain flexion through late swing and contact without a jump at full reach',t=>{
-  for(const speed of [3.8,5.5]){
+  for(const speed of [3.8,5.5,6.4]){
     const root=runner(),walk=bindWalker(root);
     const sun=new Vector3(1,1,1).normalize(),light=createDaylight({sun});
     const actor=createAvatar({height:()=>0,sun,light});
@@ -130,4 +130,75 @@ test('Running knees retain flexion through late swing and contact without a jump
       ok(max>1.8,'preserve the folded recovery leg');
     }
   }
+});
+
+test('Sprint transfers the pelvis over the loaded leg and folds the shin before recovery',t=>{
+  const root=runner(),walk=bindWalker(root),sun=new Vector3(0,1,1).normalize();
+  const light=createDaylight({sun}),actor=createAvatar({height:()=>0,sun,light});
+  t.after(()=>{actor.dispose();light.dispose();});
+  const get=name=>root.getObjectByName(name);
+  const hips=get('Hips'),leg=get('LeftLeg'),foot=get('LeftFoot'),forearm=get('LeftForeArm');
+  const shin=new Vector3(),knee=new Vector3(),elbow=new Vector3();
+  const [right,left]=actor.soles;
+  for(const speed of [3.8,6.4]){
+    actor.reset();
+    const strikes=[],loaded=new Set();
+    let stance=0,samples=0,previous=false,highest=0,low=Infinity,high=-Infinity;
+    for(let i=0;i<470;i++){
+      const elapsed=i/120,distance=elapsed*speed;
+      actor.update({x:0,z:distance,yaw:Math.PI,base:0,elapsed,distance,speed,swim:0});
+      walk(actor.mesh.material.uniforms.joints.value,actor.soles);
+      root.updateMatrixWorld(true);
+      const contact=left.fixed&&!previous;
+      previous=left.fixed;
+      if(i<110)continue;
+      leg.getWorldPosition(knee);
+      foot.getWorldPosition(shin).sub(knee).negate();
+      const angle=Math.atan2(shin.z,shin.y);
+      if(contact){
+        strikes.push(i);
+        ok(Math.abs(angle)<.28,'foot returns beneath the knee before support');
+        ok(forearm.getWorldPosition(elbow).z<hips.position.z,'ipsilateral arm is behind');
+        if(strikes.length===4)break;
+      }
+      if(!strikes.length)continue;
+      samples++;
+      if(left.fixed)stance++;
+      highest=Math.max(highest,angle);
+      low=Math.min(low,hips.rotation.x);
+      high=Math.max(high,hips.rotation.x);
+      // The supporting hip rises relative to the unsupported side.
+      for(const [sole,sign] of [[left,1],[right,-1]]){
+        if(!sole.fixed||sole.load<1.6)continue;
+        loaded.add(sole);
+        ok(sign*hips.position.x>.01 && sign*hips.rotation.z>.025);
+      }
+    }
+    const duty=stance/samples,cycle=(strikes.at(-1)-strikes[0])/3;
+    ok(loaded.size===2,'both feet carry the load');
+    ok(strikes.length===4 && highest>Math.PI/2,'heel rises above the knee on recovery');
+    ok(high-low>.04,'pelvic pitch changes with loading');
+    if(speed===3.8)ok(duty>.30&&duty<.35);
+    else {
+      ok(duty>.20&&duty<.27);
+      ok(cycle>62&&cycle<70,'a longer stride as well as a faster turnover');
+    }
+  }
+});
+
+test('the wrist clears a larger fitted hip while preserving forearm length',()=>{
+  const reach=width=>{
+    const root=runner(),leggings=new Group();
+    leggings.material={name:'leggings'};
+    leggings.geometry={getAttribute:()=>({count:2,getY:()=>.95,getX:i=>i?width:-width})};
+    root.add(leggings);
+    const walk=bindWalker(root);
+    const matrices=Array.from({length:17},()=>root.matrix.clone());
+    walk(matrices);
+    const hand=root.getObjectByName('LeftHand');
+    const p=hand.getWorldPosition(new Vector3()),elbow=hand.parent.getWorldPosition(new Vector3());
+    ok(Math.abs(p.distanceTo(elbow)-hand.position.length())<1e-7);
+    return p.x;
+  };
+  ok(reach(.226)-reach(.191)>.02);
 });

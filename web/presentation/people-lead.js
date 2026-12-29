@@ -10,6 +10,7 @@ import {createSkin} from './people-skin.js';
 import {dressLashes} from './people-lashes.js';
 import {createGaze} from './people-gaze.js';
 import {createFaceSun} from './people-sun.js';
+import {refineBody} from './people-refine.js';
 import {dressSurface} from './people-surface.js';
 import {createPeopleHair} from './people-hair.js';
 
@@ -55,13 +56,25 @@ export function bindWalker(root){
     return link;
   });
   const hips=locals[0],rest=hips.bone.position.clone(),centre=new Vector3(0,.93,0);
+  // Measure each hip once on the fitted garment, before tessellation.
+  const widths=[0,0];
+  root.traverse(obj=>{
+    if(obj.material?.name!=='leggings')return;
+    const pos=obj.geometry.getAttribute('position');
+    for(let i=0;i<pos.count;i++){
+      const x=pos.getX(i),y=pos.getY(i),side=x>0?0:1;
+      if(y>rest.y*.68&&y<rest.y*1.12)widths[side]=Math.max(widths[side],Math.abs(x));
+    }
+  });
   const limbs=['Left','Right'].map((side,i)=>{
     const get=part=>global.get(root.getObjectByName(side+part));
     const thigh=get('UpLeg'),shin=get('Leg'),foot=get('Foot');
     const arm=get('Arm'),forearm=get('ForeArm'),hand=get('Hand');
     const pad=rest.y+thigh.bone.position.y+shin.bone.position.y+foot.bone.position.y;
     const toe=root.getObjectByName(side+'ToeBase'),toeRest=toe?.quaternion.clone();
-    return {thigh,shin,foot,arm,forearm,hand,toe,toeRest,side:i===0?1:-1,pad,
+    const index=root.getObjectByName(side+'HandIndex1'),pinky=root.getObjectByName(side+'HandPinky1');
+    const palm=index&&pinky?index.position.clone().lerp(pinky.position,.5):null;
+    return {thigh,shin,foot,arm,forearm,hand,toe,toeRest,palm,width:widths[i],side:i===0?1:-1,pad,
       a:shin.bone.position.length(),b:foot.bone.position.length(),ankle:new Vector3()};
   });
   const dir=new Vector3(),pole=new Vector3(),axis=new Vector3(),turn=new Quaternion();
@@ -78,7 +91,7 @@ export function bindWalker(root){
     link.rotation.premultiply(turn.setFromUnitVectors(axis,dir));
     locate(child);
   }
-  const grip=bindGrip(root);
+  const grip=bindGrip(root),wrist=new Vector3(),swing=new Quaternion();
   return Object.assign(function walk(matrices,soles){
     hips.bone.position.copy(centre).applyMatrix4(matrices[0]).sub(centre).add(rest);
     for(const link of locals)link.rotation.setFromRotationMatrix(matrices[link.joint]);
@@ -108,7 +121,7 @@ export function bindWalker(root){
     }
     hips.bone.position.y-=drop;
     for(const link of locals)locate(link);
-    for(const {thigh,shin,foot,ankle,side,a,b,arm,forearm,hand} of limbs){
+    for(const {thigh,shin,foot,ankle,side,a,b,arm,forearm,hand,palm,width} of limbs){
       // Solve the two rigid lengths using the walker's knee plane. The
       // averaged forward axes keep the knee facing out through full stride.
       axis.subVectors(ankle,thigh.position);
@@ -121,9 +134,32 @@ export function bindWalker(root){
       pole.addScaledVector(axis,along).add(thigh.position);
       aim(thigh,shin,pole);
       aim(shin,foot,ankle);
-      aim(arm,forearm,pole.set(side*.186,1.11,0).applyMatrix4(matrices[arm.joint]));
-      // Leave 18 mm of clearance for the palm alongside the thigh.
-      aim(forearm,hand,pole.set(side*.204,.85,0).applyMatrix4(matrices[forearm.joint]));
+      pole.set(side*.186,1.11,0).applyMatrix4(matrices[arm.joint]);
+      wrist.set(side*.204,.85,0).applyMatrix4(matrices[forearm.joint]);
+      const step=soles?.[side>0?1:0];
+      const land=1-(step?.swim??0);
+      if(width&&land){
+        // Open the elbow through the low swing, then allow the hand to
+        // travel back in front of the chest. Follow lateral weight shift.
+        const lateral=width+side*(thigh.position.x-thigh.bone.position.x);
+        const high=Math.max(0,wrist.y-hips.position.y-.035);
+        const ahead=Math.max(0,wrist.z-Math.max(thigh.position.z,shin.position.z)-.145);
+        const reach=land*Math.exp(-32*(high*high+ahead*ahead));
+        const gap=lateral+.081-side*wrist.x;
+        const open=reach*.5*(gap+Math.hypot(gap,.014));
+        pole.x+=side*open*.64;
+        wrist.x+=side*open;
+      }
+      aim(arm,forearm,pole);
+      aim(forearm,hand,wrist);
+      if(palm&&land){
+        // A wider hip changes the forearm direction. Keep the metacarpals
+        // aligned to that direction instead of bending the wrist inwards.
+        axis.copy(palm).applyQuaternion(hand.rotation).normalize();
+        dir.subVectors(hand.position,forearm.position).normalize();
+        turn.setFromUnitVectors(axis,dir);
+        hand.rotation.premultiply(swing.identity().slerp(turn,.84*land));
+      }
     }
     for(const {bone,parent,rotation,rest} of locals){
       if(parent)bone.quaternion.copy(parent.rotation).invert().multiply(rotation);
@@ -186,6 +222,7 @@ export async function createPeopleLead(bytes,options={}){
     }
     if(flesh&&obj.geometry.hasAttribute('_live')){
       checkSupport(obj.geometry,flesh.count);
+      if(obj.material.name==='leggings'||obj.material.name==='body')refineBody(obj.geometry);
       folds.bind(obj.geometry);
     }
     dressSurface(obj,gaze.lid,field);
@@ -223,7 +260,7 @@ export async function createPeopleLead(bytes,options={}){
       flesh?.sampleMotion(seconds,avatar);
       hair.sampleMotion?.(seconds,avatar);
     },
-    update(camera,height,seconds,avatar,moving=!!avatar){
+    update(camera,height,seconds,avatar,moving=!!avatar,exertion=avatar?.exertion){
       field.hippus.value=.063*Math.sin(seconds*2.7)+.031*Math.sin(seconds*4.32+.34);
       gaze.restore();
       walk.restore();
@@ -232,7 +269,7 @@ export async function createPeopleLead(bytes,options={}){
       gaze.update(camera,seconds,rest.isRunning()?1-rest.getEffectiveWeight():1,moving);
       group.updateMatrixWorld(true);
       folds?.update();
-      flesh?.update(seconds,avatar);
+      flesh?.update(seconds,avatar??(exertion?{exertion}:undefined));
       skin.update(seconds,moving);
       hair.update(camera,height,seconds,avatar);
     },

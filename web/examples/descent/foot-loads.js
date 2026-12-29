@@ -1,5 +1,5 @@
 import {MOTION_STEP as dt} from '../../src/motion.js';
-import {runSpeed} from './walk.js';
+import {sprintSpeed} from './exertion.js';
 
 // Fraction of supported body weight carried by one foot. The walking
 // curve has a loading peak, mid-stance dip and push-off peak. The running
@@ -28,7 +28,7 @@ export function createFootLoads({groundAt,surfaceAt,onLoad,onHold,refresh,mass=7
   let step=0,last,lastX,lastZ,changed=false;
   function continuous(from,to){
     const travel=to.distance-from.distance;
-    return travel>=0&&travel<=runSpeed*(to.elapsed-from.elapsed)+.15&&
+    return travel>=0&&travel<=sprintSpeed*(to.elapsed-from.elapsed)+.15&&
       Math.hypot(to.x-from.x,to.z-from.z)<=travel+.03;
   }
   function reset(){
@@ -62,7 +62,7 @@ export function createFootLoads({groundAt,surfaceAt,onLoad,onHold,refresh,mass=7
     // Use fixed-step displacement, never the heading of the camera.
     // A cut/teleport must not turn into a large tangential impulse.
     const delta=elapsed-last,dx=state.x-lastX,dz=state.z-lastZ;
-    const valid=delta>0&&delta<=.5&&Math.hypot(dx,dz)<=runSpeed*delta+.001;
+    const valid=delta>0&&delta<=.5&&Math.hypot(dx,dz)<=sprintSpeed*delta+.001;
     const vx=valid?dx/delta:0,vz=valid?dz/delta:0;
     last=elapsed;lastX=state.x;lastZ=state.z;
     const weight=(mass+carried)*9.81*support;

@@ -1,4 +1,5 @@
 import {Quaternion,Vector3} from 'three';
+import {anatomy} from './people-fibres.js';
 import {createActivation} from './people-activation.js';
 
 // Relative displacement of a mass on a moving support, in world metres.
@@ -57,10 +58,10 @@ function region(bone){
     inverse.setFromRotationMatrix(bone.matrixWorld).normalize().invert();
     const firm=Math.min(1,tone+.21*load);
     const heavy=Math.min(1,depth/28);
-    const moving=fat.step(dt,force,8.7+4.4*firm-3.1*heavy,.34+.24*firm,inverse);
-    return skin.step(dt,force,12+6*firm,.50+.22*firm,inverse)||moving;
+    const moving=fat.step(dt,force,7.25+3.45*firm-2.55*heavy,.32+.24*firm,inverse);
+    return skin.step(dt,force,10+5*firm,.47+.22*firm,inverse)||moving;
   }
-  return {add,bind,step,skin:skin.local,fat:fat.local};
+  return {bone,add,bind,step,skin:skin.local,fat:fat.local};
 }
 
 // Muscle bellies lift the surface while their margins recede. Subtract
@@ -74,7 +75,7 @@ function contractions(points){
   }
   for(const p of points)for(const m of p.muscles){
     const g=groups[m.id];
-    m.gain=.010*m.weight*(m.belly-g.sum/Math.max(1e-15,g.area));
+    m.gain=.018*m.weight*(m.belly-g.sum/Math.max(1e-15,g.area));
   }
 }
 
@@ -82,12 +83,21 @@ export function createDynamics(buffer,bones,rest,normals,area){
   const field=new Uint8Array(buffer);
   if(field.length!==16*rest.length/3)throw Error('Invalid People tissue size');
   const activation=createActivation(bones),levels=new Float32Array(10);
-  const drivers=new Map(),points=[],point=new Vector3();
+  const drivers=new Map(),points=[],breathing=[],point=new Vector3();
+  const {ribs,share,fibre}=anatomy(bones);
   for(let i=0;i<rest.length/3;i++){
     const s=i*16,mobility=field[s+2]/255;
+    point.fromArray(rest,i*3);
+    let trunk=0;
+    for(let k=0;k<4;k++){
+      const name=bones[field[s+8+k]]?.name;
+      if(name==='Hips'||name?.startsWith('Spine'))trunk+=field[s+12+k]/255;
+    }
+    const expand=ribs(point,trunk);
+    if(expand)breathing.push({j:i*8,expand});
     if(!mobility)continue;
     const tone=field[s+1]/255,mm=field[s]*.25;
-    point.fromArray(rest,i*3);
+    const normal=new Vector3().fromArray(normals,3*i);
     const links=[],muscles=[];
     let sum=0;
     for(let k=0;k<4;k++)sum+=field[s+12+k];
@@ -97,22 +107,27 @@ export function createDynamics(buffer,bones,rest,normals,area){
       if(!weight)continue;
       const bone=bones[field[s+8+k]];
       if(!bone)throw Error('Unknown People tissue joint');
-      if(!drivers.has(bone))drivers.set(bone,region(bone));
-      const driver=drivers.get(bone);
-      driver.add(point,weight*mobility*area[i],tone,mm);
-      links.push({driver,weight});
+      const split=share(bone,point);
+      for(let part=0;part<2;part++){
+        const w=weight*(part?split:1-split);
+        if(!w)continue;
+        const id=field[s+8+k]*2+part;
+        if(!drivers.has(id))drivers.set(id,region(bone));
+        const driver=drivers.get(id);
+        driver.add(point,w*mobility*area[i],tone,mm);
+        links.push({driver,weight:w});
+      }
     }
     for(let k=0;k<5;k++){
       const belly=field[s+3+k]/255;
-      if(belly)muscles.push({id:k+(point.x>=0?0:5),belly,
-        weight:Math.sqrt(belly)/(1+.036*mm),gain:0});
+      if(belly)muscles.push(fibre(point,normal,k,belly,mm));
     }
-    points.push({address:8*i,normal:new Vector3().fromArray(normals,3*i),links,muscles,area:area[i],
-      skin:mobility*(1.22-.68*tone),fat:mobility*Math.min(1,mm/22)*(1.13-.48*tone)});
+    points.push({address:8*i,normal,links,muscles,area:area[i],
+      skin:mobility*(1.26-.64*tone),fat:mobility*Math.min(1,mm/19)*(1.26-.58*tone)});
   }
   for(const driver of drivers.values())driver.bind();
   contractions(points);
-  let last,active=false;
+  let last,active=false,breath=0;
   function update(seconds,avatar){
     if(!Number.isFinite(seconds)||seconds===last)return false;
     const dt=seconds-last;
@@ -125,33 +140,43 @@ export function createDynamics(buffer,bones,rest,normals,area){
       const value=i<5?activation.left[i]:activation.right[i-5];
       if(Math.abs(value-levels[i])>1e-5){levels[i]=value;dirty=true;}
     }
-    for(const [bone,driver] of drivers){
+    const effort=avatar?.exertion;
+    const next=effort?effort.ventilation*(.5-.5*Math.cos(effort.breathPhase)):0;
+    if(Math.abs(breath-next)>1e-5){breath=next;dirty=true;}
+    for(const [part,driver] of drivers){
+      const {bone}=driver;
       const offset=bone.name.startsWith('Right')?5:0;
       const load=bone.name.endsWith('UpLeg')?Math.max(levels[offset],levels[offset+1]):
         bone.name.endsWith('Leg')?levels[offset+2]:bone.name.endsWith('Arm')?levels[offset+4]:
-        bone.name==='Hips'?Math.max(levels[3],levels[8]):0;
+        bone.name==='Hips'?levels[part%2?3:8]:0;
       if(driver.step(step,load))active=true;
     }
     return dirty||active;
   }
-  const glide=new Vector3(),bulk=new Vector3();
+  const glide=new Vector3(),bulk=new Vector3(),shortening=new Vector3();
   function apply(data){
+    if(breath)for(const {j,expand} of breathing){
+      data[j]+=breath*expand.x;data[j+1]+=breath*expand.y;data[j+2]+=breath*expand.z;
+    }
     for(const p of points){
       glide.setScalar(0);bulk.setScalar(0);
       for(const {driver,weight} of p.links){
         glide.addScaledVector(driver.skin,weight);
         bulk.addScaledVector(driver.fat,weight);
       }
+      shortening.setScalar(0);
       let lift=0,load=0;
       for(const m of p.muscles){
         const level=levels[m.id];
-        lift+=level*m.gain;load+=level*m.belly;
+        lift+=level*m.gain;load+=level*m.belly;shortening.addScaledVector(m.shear,level);
       }
       // Superficial shear slides mostly along the tangent plane. The
       // deeper layer also changes the silhouette. Loading stiffens both.
       const compliance=1/(1+.40*load);
       glide.addScaledVector(p.normal,-.78*glide.dot(p.normal)).multiplyScalar(p.skin*compliance);
-      glide.addScaledVector(bulk,p.fat*compliance).addScaledVector(p.normal,lift);
+      glide.addScaledVector(bulk,p.fat*compliance);
+      // Smooth finite travel at impact instead of clipping each axis.
+      glide.multiplyScalar(1/Math.sqrt(1+glide.lengthSq()/(.030*.030))).add(shortening).addScaledVector(p.normal,lift);
       const j=p.address;
       data[j]+=glide.x;data[j+1]+=glide.y;data[j+2]+=glide.z;
     }
