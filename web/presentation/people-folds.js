@@ -60,6 +60,8 @@ vec3 skinOffset(vec3 p, vec3 n, vec2 st){
 
 export const skinFunctions=pose+/* glsl */`
 uniform float softAge,softMaturity;
+uniform vec4 skinTraits,skinEffort;
+uniform vec2 skinOrigin;
 varying vec3 skinRest,skinMoved;
 #ifdef PEOPLE_ADAPTED
   varying vec3 skinBind;
@@ -68,7 +70,8 @@ varying vec3 skinRest,skinMoved;
 #endif
 varying vec2 blood;
 #ifdef PEOPLE_BODY
-  varying vec3 digitFold;
+  varying vec4 digitFold;
+  varying vec2 padMM;
 #endif
 vec3 skinHash(vec2 xy){
   vec3 h=fract(xy.xyx*vec3(.1031,.11369,.13787));
@@ -176,7 +179,8 @@ float expressionHeight(vec2 p,float warp,float varied){
 // creases. Taking the ratio cancels perspective and rigid-body motion.
 export const skinDetail=/* glsl */`
 pigment=diffuseColor.rgb;
-openness=texture2D(aoMap,vAoMapUv).r;
+vec3 sheet=texture2D(aoMap,vAoMapUv).rgb;
+openness=sheet.r;
 #ifdef PEOPLE_ARM_AO
   openness=mix(openness,1.,.95*armFree);
 #endif
@@ -191,7 +195,40 @@ float ageSkin=softAge;
 float perfusion=blood.y*(1.+.38*skinState.y);
 // Separate the narrow blue core from its faint diffuse shoulders.
 float vein=blood.x*(.18+1.85*blood.x*blood.x)*skinState.x*(1.+.35*ageSkin+.26*skinState.y);
-vec2 coord=skinRest.xy+vec2(.61,-.47)*skinRest.z;
+// Millimetres on this person's original surface. A second projection
+// supplies the detail where the first is nearly parallel to a finger.
+vec2 coord=skinBind.xy+vec2(.61,-.47)*skinBind.z;
+vec2 alternate=skinBind.zy+vec2(-.64,.21)*skinBind.x;
+float projection=abs(dot(cross(rx,ry),vec3(-.61,.47,1.)))/restArea;
+float crossFade=1.-smoothstep(.15,.55,projection);
+float vascularRise=0.,pad=0.,pressure=0.,ridge=0.;
+float visibility=1.-.56*skinTraits.x;
+#ifdef PEOPLE_BODY
+  digitDepth=min(20.,digitFold.w/(1.-clamp(compressed,-.2,.2)*(1.-smoothstep(14.,20.,digitFold.w))));
+  float leftHand=step(0.,skinBind.x);
+  float grip=mix(skinEffort.y,skinEffort.x,leftHand);
+  float flex=mix(skinEffort.w,skinEffort.z,leftHand);
+  float distal=smoothstep(.15,.88,digitFold.y);
+  float volar=smoothstep(-.4,.62,digitFold.z);
+  pad=distal*volar;
+  pressure=distal*grip*mix(.19,1.,volar)*smoothstep(-.04,.34,compressed);
+  perfusion+=distal*grip*(.32-.23*volar)-.46*pressure;
+  #ifdef PEOPLE_VASCULAR
+    // The rest pigment and normal already contain this vascular bed.
+    // Reuse its exact paths, adding only the live response.
+    float vessel=smoothstep(.035,.65,sheet.b)*nearSkin;
+    float effort=min(1.,.84*grip+.35*flex+.24*skinState.y);
+    float change=skinState.x*(1.+.82*effort)-1.;
+    vein+=.26*vessel*change*visibility;
+    vascularRise=.091*vessel*change;
+  #endif
+  // Curving friction ridges on distal pads, antialiased in screen space.
+  vec2 dpad=padMM-vec2(.82*sin(.31*skinOrigin.x+skinBind.z*.12),11.);
+  float whorl=length(dpad*vec2(.94,.78))+.15*dpad.x+.25*sin(.63*dpad.x);
+  float period=.43+.045*sin(skinOrigin.y);
+  float visible=1.-smoothstep(.20,.52,fwidth(whorl)/period);
+  ridge=pad*smoothstep(3.05,3.35,digitFold.x)*visible*sin(6.283185*whorl/period);
+#endif
 float oil=.18;
 float spots=.32;
 #ifdef PEOPLE_FACE
@@ -216,15 +253,24 @@ float spots=.32;
   spots=mix(.32,spots,portrait);
   // Switch charts only after their high-frequency detail has faded.
   coord=portrait<.5?coord:chart*.248;
+  crossFade*=1.-portrait;
   nearSkin*=smoothstep(.0,.45,abs(portrait-.5));
   fineSkin*=smoothstep(.0,.45,abs(portrait-.5));
 #endif
+coord+=skinOrigin;
+alternate+=skinOrigin.yx;
+spots*=clamp(.24+1.65*sqrt(skinTraits.z),.24,1.25)*(1.-pad);
+perfusion*=mix(.78,1.08,clamp(skinTraits.y,0.,1.4))*visibility;
 // Filter all submillimetre relief before it reaches a pixel.
 float warp=0.,grain=0.,relief=0.,fleck=0.,pore=0.;
 if(nearSkin>0.){
   float varied=livingNoise(coord*.16);
   warp=livingNoise(coord*.33+.5*varied);
   grain=livingNoise(coord*.84+warp*.44)*fineSkin;
+  if(crossFade>0.){
+    warp=mix(warp,livingNoise(alternate*.33+.5*varied),crossFade);
+    grain=mix(grain,livingNoise(alternate*.84+warp*.44)*fineSkin,crossFade);
+  }
   #ifdef PEOPLE_FACE
     relief=expressionHeight(chart,warp+.18*grain,varied)*(1.37+compressed*(1.1+.38*softMaturity)+.58*ageSkin);
   #else
@@ -237,7 +283,7 @@ if(nearSkin>0.){
     #ifdef PEOPLE_BODY
       // Flexural lines deepen under load. Stretch fades the palmar creases
       // and broadens the low ridges over a knuckle. Filter by physical size.
-      float support=smoothstep(.18,.88,digitFold.y)*fineSkin;
+      float support=smoothstep(.18,.88,digitFold.y)*fineSkin*(1.-smoothstep(3.31,3.56,digitFold.x));
       float palm=smoothstep(-.58,.51,digitFold.z);
       float joint=fract(digitFold.x+.5)-.5;
       float path=joint+.019*varied+.011*warp;
@@ -273,11 +319,12 @@ if(nearSkin>0.){
     vec2 cell=mat2(.91,.42,-.42,.91)*coord*1.38+vec2(grain,warp)*.18;
     vec3 h=skinHash(floor(cell));
     float r=length(fract(cell)-.25-.5*h.xy);
-    pore=(1.-smoothstep(.02,.29,r))*h.z*fineSkin;
+    pore=(1.-smoothstep(.02,.25,r))*h.z*fineSkin*(1.-pad)*(1.-crossFade);
   }
 }
 // Average micro-slopes across the epidermal scattering footprint.
-float micro=.75*relief+(.022+.021*ageSkin)*grain-(.051+.025*ageSkin)*pore;
+float micro=.75*relief+(.018+.014*softMaturity)*grain-(.024+.012*softMaturity)*pore
+  +.009*ridge+vascularRise;
 // Derive a surface gradient in view space, including the broad displacement
 // already applied to the vertices. Clamp slopes at silhouettes and UV cuts.
 vec3 base=nonPerturbedNormal;
@@ -292,11 +339,11 @@ dermis=normalize(mix(base,normal,.68));
 curvature=saturate(.009*length(fwidth(base))/max(.00008,length(fwidth(vViewPosition))));
 float recess=max(-relief,0.);
 roughnessFactor=clamp(roughnessFactor*(.96-.19*oil)+.081*ageSkin+.057*grain
-  +.09*pore+.08*recess-.044*skinState.y,.27,.87);
+  +.061*pore+.08*recess-.044*skinState.y+.018*ridge-.047*pressure,.27,.87);
 // More blood reduces green and blue reflectance. Deeper vessels read
 // cooler because the longer red path is preferentially absorbed.
 vec3 absorption=vein*vec3(.38,.132,.066)+perfusion*vec3(.012,.205,.157)
     +fleck*(.31+.46*ageSkin)*vec3(.7,1.,1.24);
-pigment*=exp(-absorption)*(1.+(.085+.135*ageSkin)*grain+.078*warp*nearSkin-min(.30,.42*recess)-.11*pore);
+pigment*=exp(-absorption)*(1.+(.068+.085*softMaturity)*grain+.062*warp*nearSkin-min(.30,.42*recess)-.07*pore+.04*pressure);
 diffuseColor.rgb=pigment;
 `;

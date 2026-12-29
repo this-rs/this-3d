@@ -125,6 +125,10 @@ test('all 15 hand-region pairs and joint patches on the calibrated body stay mea
       }
       for(const j of row.joints){
         ok(j.faces>0&&Number.isFinite(j.max)&&j.min>0,message);
+        const detail=message+' '+j.digit+' '+j.art;
+        equal(j.narrow,0,detail+' compressed');
+        equal(j.large,0,detail+' stretched');
+        equal(j.reversed,0,detail+' reversed');
         ok(j.drift===null||j.drift<1e-6,message);
         ok(j.angle>=0&&j.angle<110,message);
       }

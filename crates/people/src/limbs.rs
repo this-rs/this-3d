@@ -5,7 +5,8 @@ use crate::body::Stand;
 use crate::frame::{Frame, joint};
 use crate::genes::{Genes, lisse};
 use crate::noise::{cells, cloud, spots};
-use crate::skin::{Flat, Maps, Texel, pictures, tone};
+mod vascular;
+use crate::skin::{Flat, Maps, Texel, tone, vascular_pictures};
 use glam::{Vec2, Vec3};
 
 /// A finger of the ordinary hand: its knuckles, its tip, the way its nail faces, and how thick it is.
@@ -198,7 +199,8 @@ pub fn paint(
     let man = lisse(-0.3, 0.5, g.sex);
     let lean = (0.75 - 0.35 * g.build.weight + 0.25 * man + 0.35 * old).clamp(0.2, 1.5);
     let elbows = [joint("l_lowarm"), joint("r_lowarm")].map(|k| Frame::shipped().joints[k]);
-    pictures(&flat, &s.places, tone(g.melanin, g.blood), |i| {
+    let beds = [0, 1].map(|side| vascular::Drainage::new(&hands[side], elbows[side], g, side));
+    vascular_pictures(&flat, &s.places, tone(g.melanin, g.blood), 0, |i| {
         let (q, p, n) = (
             flat.read(i, &s.places),
             flat.read(i, s.mean),
@@ -357,7 +359,7 @@ pub fn paint(
                 let t = ((p - start).dot(e) / e.length_squared()).clamp(0.0, 1.0);
                 let d = p - (start + e * t);
                 let d = (d - h.back * d.dot(h.back)).length();
-                high += 0.000_60 * back * lean.min(1.2) * line(d, 0.0024) * lisse(0.0, 0.35, t);
+                high += 0.000_31 * back * lean.min(1.2) * line(d, 0.0030) * lisse(0.0, 0.35, t);
                 // (Over a knuckle the skin is drawn, pale, and folds.)
                 let k = p.distance(f.at[0]);
                 b += 0.30 * back * line(k, 0.011);
@@ -393,24 +395,13 @@ pub fn paint(
             // (The ball of the thumb and the edge of the hand are full of blood.)
             b += 0.35 * palm * lisse(0.35, 0.9, z.across.abs());
         }
-        // Veins, on the back of a hand and inside a forearm: branches that rise a little, blue.
-        let arm = lisse(0.33, 0.42, p.x.abs());
-        let vein = {
-            let e = q + Vec3::new(
-                cloud(q, 0.016, own + 81),
-                cloud(q, 0.016, own + 82),
-                cloud(q, 0.016, own + 83),
-            ) * 0.0045;
-            let (a, d, _) = cells(e * Vec3::new(1.0, 0.42, 1.0), 0.0150, own + 80);
-            line((d - a) / 0.10, 1.0) * lisse(-0.35, 0.25, cloud(q, 0.03, own + 84))
+        // A single field drives normal, colour and live effort response.
+        let vein = if z.finger.is_some() || p.x.abs() < 0.23 {
+            0.
+        } else {
+            beds[usize::from(p.x < 0.)].sample(h, p, n, flesh)
         };
-        let vein = vein
-            * arm
-            * (1.0 - palm)
-            * if z.finger.is_some() { 0.25 } else { 1.0 }
-            * lean.min(1.3)
-            * (0.45 + 0.55 * back);
-        high += 0.000_55 * vein;
+        high += 0.000_24 * vein;
         // An elbow folds and darkens.
         let elbow = elbows
             .iter()
@@ -425,19 +416,22 @@ pub fn paint(
         let mut c = tone(m.clamp(0.0, 1.0), b + 0.30 * fold);
         c *= Vec3::ONE.lerp(
             Vec3::new(0.80, 0.93, 0.98),
-            (0.55 * vein * (0.35 + 0.65 * fair)).min(0.8),
+            (0.62 * vein * (0.35 + 0.65 * fair)).min(0.8),
         );
         c *= 1.0 - 0.12 * fold.min(1.0);
         c = c.lerp(tone((g.melanin * 0.55 + 0.52).min(1.0), 1.0), 0.8 * mole);
         c = c.lerp(nails, c_nail);
-        Texel {
-            colour: c,
-            high,
-            seen: seen * (1.0 - 0.25 * fold.min(1.0)),
-            rough,
-            flesh,
-            grain: (0.72 - 0.3 * palm) * (1.0 - c_nail),
-        }
+        (
+            Texel {
+                colour: c,
+                high,
+                seen: seen * (1.0 - 0.25 * fold.min(1.0)),
+                rough,
+                flesh,
+                grain: (0.72 - 0.3 * palm) * (1.0 - c_nail),
+            },
+            vein,
+        )
     })
 }
 

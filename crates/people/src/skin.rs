@@ -739,6 +739,19 @@ pub fn pictures(
     plain: Vec3,
     make: impl Fn(usize) -> Texel + Sync,
 ) -> Maps {
+    vascular_pictures(flat, places, plain, 255, |i| (make(i), 1.))
+}
+
+// Non-metallic body skin uses the otherwise unused blue channel of the
+// packed sheet for superficial perfusion. Other materials keep their
+// existing sheet byte and public Texel layout.
+pub(crate) fn vascular_pictures(
+    flat: &Flat,
+    places: &[Vec3],
+    plain: Vec3,
+    padding: u8,
+    make: impl Fn(usize) -> (Texel, f32) + Sync,
+) -> Maps {
     #[derive(Clone, Copy, Default)]
     struct Kept {
         colour: [u8; 3],
@@ -753,11 +766,11 @@ pub fn pictures(
         if !flat.covered(i) {
             return Kept::default();
         }
-        let t = make(i);
+        let (t, vascular) = make(i);
         Kept {
             colour: t.colour.to_array().map(|x| byte(to_picture(x))),
             high: t.high,
-            sheet: [byte(t.seen), byte(t.rough), 255],
+            sheet: [byte(t.seen), byte(t.rough), byte(vascular)],
             flesh: [t.flesh, 0.0, t.grain].map(|x| byte(to_picture(x))),
         }
     });
@@ -838,7 +851,7 @@ pub fn pictures(
     Maps {
         colour: picture(side, &|i| texels[i].colour, plain),
         normal: picture(side, &|i| normals[i], [128, 128, 255]),
-        sheet: picture(side / 2, &|i| texels[i].sheet, [255, 130, 255]),
+        sheet: picture(side / 2, &|i| texels[i].sheet, [255, 130, padding]),
         flesh: picture(side / 4, &|i| texels[i].flesh, [255, 0, 80]),
     }
 }

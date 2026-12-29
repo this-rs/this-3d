@@ -82,13 +82,42 @@ export function createFoldResponse(face){
   return {update,brow,mouth,opening};
 }
 
+// The exporter owns the vascular field. Never read a legacy metallic
+// texture as a vascular signal. Older portraits derive a stable phase
+// from their own bind mesh when the native characteristics are absent.
+export function skinProfile(body,fallbackAge=26){
+  const info=body?.material?.userData?.this;
+  const traits=info?.skinProfile?.version===1?info.skinProfile:{};
+  let seed=traits.seed;
+  if(!Number.isInteger(seed)){
+    const pos=body?.geometry?.attributes?.position;
+    seed=2166136261;
+    for(let i=0;i<pos?.count;i+=17)for(let k=0;k<3;k++){
+      seed=Math.imul(seed^Math.round(pos.getComponent(i,k)*1e5),16777619);
+    }
+  }
+  return Object.freeze({seed:seed>>>0,atlas:traits.vessels==='sheet.b',
+    age:valid(info?.age,18,95,fallbackAge),skin:valid(traits.skin,0,1,.32),
+    freckles:valid(traits.freckles,0,1,.1),blood:valid(traits.blood,0,2,1),
+    fatMm:valid(traits.fatMm,0,70,6),muscle:valid(traits.muscle,0,2,1)});
+}
+
 export function createSkin(root,options){
-  let face;
-  root.traverse(o=>{if(o.material?.name==='face')face=o;});
-  const intrinsic=valid(face?.material?.userData?.this?.age,18,95,26);
+  let face,body;
+  root.traverse(o=>{
+    if(o.material?.name==='face')face=o;
+    if(o.material?.name==='body')body=o;
+  });
+  const profile=skinProfile(body,valid(face?.material?.userData?.this?.age,18,95,26));
+  const intrinsic=profile.age;
+  const effort=new Vector4(0,0,0,0);
+  const phase=Math.imul(profile.seed^(profile.seed>>>16),0x9e3779b1);
+  const origin=new Vector2((phase&65535)/128,(phase>>>16)/128);
+  const traits=new Vector4(profile.skin,profile.blood,profile.freckles,profile.fatMm);
   const dynamics=createSoftTissue(root),folds=createFoldResponse(face),lips=createLipWindow(face);
   const skinState=new Vector2(1,0),lids=createLidEdges(root),arms=createArmExposure(root);
   const uniforms={...dynamics.uniforms,...lids.uniforms,...lips.uniforms,lipOpening:folds.opening,skinBrow:{value:folds.brow},
+    skinTraits:{value:traits},skinOrigin:{value:origin},skinEffort:{value:effort},
     armExposure:{value:arms.value},skinMouth:{value:folds.mouth},skinState:{value:skinState}};
   let age=intrinsic,last;
   function setSkin({age:years,veins}={}){
@@ -96,7 +125,7 @@ export function createSkin(root,options){
     skinState.x=valid(veins,0,2,skinState.x);
   }
   setSkin(options);
-  function update(seconds,moving){
+  function update(seconds,moving,loads){
     // The exported volume and normal map already include the native age.
     // Only add the change from that age. Never count the same years twice.
     // Elasticity, muscle recovery and pupillary response depend on
@@ -110,7 +139,15 @@ export function createSkin(root,options){
     lids.update();
     const dt=seconds-last;
     last=seconds;
+    // Follow recruitment on the simulation clock, separately for both
+    // hands. Capillary refill is slower than the onset of pressure.
+    if(dt!==0)for(let i=0;i<4;i++){
+      const load=loads?.[i%2],a=effort.getComponent(i);
+      const b=valid(i<2?load?.grip:load?.elbow,0,1,0);
+      const response=dt>0&&dt<1?-Math.expm1(-dt/(b>a?.085:.29)):1;
+      effort.setComponent(i,a+(b-a)*response);
+    }
     if(dt>0)skinState.y+=((moving?1:0)-skinState.y)*(-Math.expm1(-dt/(moving?4:14)));
   }
-  return {setSkin,update,uniforms};
+  return {profile,setSkin,update,uniforms};
 }

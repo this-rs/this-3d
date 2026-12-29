@@ -1,3 +1,4 @@
+import {layerContacts} from './people-layer-contact.js';
 import {selfContact} from './people-self-contact.js';
 import {BufferAttribute,DynamicDrawUsage,Matrix4,Vector3} from 'three';
 
@@ -140,7 +141,7 @@ function fabric(mesh,skin,surface,matrices){
   const indices=new Uint8Array(4*count),weights=new Float32Array(4*count);
   const selected=[],d=new Vector3(),a=new Vector3(),normal=new Vector3();
   const gap=new Float32Array(count),radius2=new Float32Array(count);
-  const shoe=mesh.material.userData.this.toile===4;
+  const toile=mesh.material.userData.this.toile,shoe=toile===4;
   for(let i=0;i<count;i++){
     for(let j=0;j<4;j++){
       indices[4*i+j]=skinIndex.getComponent(i,j);
@@ -172,17 +173,21 @@ function fabric(mesh,skin,surface,matrices){
   for(let j=0;j<faces.length;j++)degree[faces[j]]+=2;
   const raw=new Float32Array(data.length),depths=new Float32Array(count);
   // Loose hems without a valid skin plane still collide with the garment.
-  const self=shoe?null:selfContact(g),posedCloth=self&&new Float32Array(count*3);
+  const self=shoe?null:selfContact(g),posedCloth=new Float32Array(count*3);
+  const planes=new Float32Array(count*4);
   const report={material:mesh.material.name,samples:vertices.length,vertices:count,self:self?.report};
   // Both layers share the rib and abdominal expansion. Only the extra
   // garment ease at the armhole changes their relative separation.
   const ease=g.morphAttributes.position;
+  const ribs=ease?.[0]?.name==='inspire-ribs'?ease[0].array:null;
+  const belly=ribs&&ease[1].array;
   function update(delta){
+    const chestWeight=mesh.morphTargetInfluences?.[0]??0,bellyWeight=mesh.morphTargetInfluences?.[1]??0;
     const liftL=mesh.morphTargetInfluences?.[2]??0,liftR=mesh.morphTargetInfluences?.[3]??0;
     let touching=0,peak=0,total=0,remapped=0,separated=0;
     const point=(i,j,k,a,b,c)=>a*posed[i]+b*posed[j]+c*posed[k];
-    for(let h=0;h<(self?count:vertices.length);h++){
-      const index=self?h:vertices[h],j=4*index,o=3*index,r=links[j+3];
+    for(let index=0;index<count;index++){
+      const j=4*index,o=3*index,r=links[j+3];
       const a=(r&255)/255,b=(r>>8)/255,c=1-a-b;
       const u=links[j]*6,v=links[j+1]*6,w=links[j+2]*6;
       const du=links[j]*8,dv=links[j+1]*8,dw=links[j+2]*8;
@@ -193,7 +198,12 @@ function fabric(mesh,skin,surface,matrices){
         z+=a*delta[du+2]+b*delta[dv+2]+c*delta[dw+2];
       }
       if(ease?.length===4)z+=liftL*ease[2].array[o+2]+liftR*ease[3].array[o+2];
-      let dx=0,dy=0,dz=0;
+      // Skin checks remain in the common unexpanded chest frame. Distinct
+      // garments, however, must use their exact rendered breathing offsets.
+      const bx=ribs?chestWeight*ribs[o]+bellyWeight*belly[o]:0;
+      const by=ribs?chestWeight*ribs[o+1]+bellyWeight*belly[o+1]:0;
+      const bz=ribs?chestWeight*ribs[o+2]+bellyWeight*belly[o+2]:0;
+      let dx=0,dy=0,dz=0,ex=0,ey=0,ez=0;
       for(let k=j;k<j+4;k++){
         const s=weights[k];
         if(!s)continue;
@@ -201,8 +211,13 @@ function fabric(mesh,skin,surface,matrices){
         dx+=s*(m[0]*x+m[4]*y+m[8]*z+m[12]);
         dy+=s*(m[1]*x+m[5]*y+m[9]*z+m[13]);
         dz+=s*(m[2]*x+m[6]*y+m[10]*z+m[14]);
+        if(bx||by||bz){
+          ex+=s*(m[0]*bx+m[4]*by+m[8]*bz);
+          ey+=s*(m[1]*bx+m[5]*by+m[9]*bz);
+          ez+=s*(m[2]*bx+m[6]*by+m[10]*bz);
+        }
       }
-      if(self){posedCloth[o]=dx;posedCloth[o+1]=dy;posedCloth[o+2]=dz;}
+      posedCloth[o]=dx+ex;posedCloth[o+1]=dy+ey;posedCloth[o+2]=dz+ez;
       if(!radius2[index])continue;
       dx-=point(u,v,w,a,b,c);dy-=point(u+1,v+1,w+1,a,b,c);dz-=point(u+2,v+2,w+2,a,b,c);
       let nx=point(u+3,v+3,w+3,a,b,c),ny=point(u+4,v+4,w+4,a,b,c),nz=point(u+5,v+5,w+5,a,b,c);
@@ -222,6 +237,7 @@ function fabric(mesh,skin,surface,matrices){
           distance=gap[index];separated++;
         }
       }
+      planes[j]=nx;planes[j+1]=ny;planes[j+2]=nz;planes[j+3]=distance-gap[index];
       const depth=Math.max(0,gap[index]-distance);
       // A one-sided correction has no tangential spring. Cap displacement
       // at a lost material correspondence instead of pulling a spike.
@@ -233,7 +249,6 @@ function fabric(mesh,skin,surface,matrices){
     report.remapped=remapped;report.separated=separated;
     report.touching=touching;report.peakBeforeM=peak;report.sumBeforeM=total;
     data.fill(0);
-    let residual=0,worst=0,unresolved=0;
     if(touching){
       // Spread pressure through one-ring fabric neighbours. Constrain the
       // normal component a second time after smoothing.
@@ -256,8 +271,17 @@ function fabric(mesh,skin,surface,matrices){
         data[j]=sx+back*x;data[j+1]=sy+back*y;data[j+2]=sz+back*z;
       }
     }
-    self?.solve(posedCloth,data,raw);
-    if(touching)for(let k=0;k<vertices.length;k++){
+    self?.solve(posedCloth,data,raw,true);
+    // Slack available to the inter-layer pass, after skin and self contact.
+    for(let k=0;k<vertices.length;k++){
+      const i=vertices[k],j=i*3,p=i*4;
+      planes[p+3]=Math.max(0,planes[p+3]+data[j]*planes[p]+data[j+1]*planes[p+1]+data[j+2]*planes[p+2]);
+    }
+  }
+  function finish(){
+    self?.finish();
+    let residual=0,worst=0,unresolved=0;
+    if(report.touching)for(let k=0;k<vertices.length;k++){
       const i=vertices[k],j=i*3;
       if(!depths[i])continue;
       const x=raw[j],y=raw[j+1],z=raw[j+2],len2=x*x+y*y+z*z;
@@ -270,7 +294,7 @@ function fabric(mesh,skin,surface,matrices){
     attribute.needsUpdate=true;
     report.unresolved=unresolved;report.peakAfterM=worst;report.sumAfterM=residual;
   }
-  return {update,report,dispose(){g.deleteAttribute('clothContact');}};
+  return {update,finish,report,geometry:g,self,toile,posedCloth,data,planes,dispose(){g.deleteAttribute('clothContact');}};
 }
 
 export function bindContacts(meshes,solver){
@@ -285,9 +309,13 @@ export function bindContacts(meshes,solver){
   const skin=bindSkin(body,solver,surface,bones(body));
   const layers=meshes.filter(m=>m!==body&&m.material.userData.this?.toile!=null)
     .map(m=>fabric(m,skin,surface,bones(m)));
-  return {reports:layers.map(l=>l.report),update(values){
+  const interactions=layerContacts(layers),reports=layers.map(l=>l.report);
+  reports.pairs=interactions.reports;
+  return {reports,update(values){
     for(const rig of rigs.values())rig.update();
     skin.update(values);
     for(const layer of layers)layer.update(values);
+    interactions.update();
+    for(const layer of layers)layer.finish();
   },dispose(){for(const layer of layers)layer.dispose();}};
 }

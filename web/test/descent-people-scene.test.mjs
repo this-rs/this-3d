@@ -5,6 +5,7 @@ import {createHash} from 'node:crypto';
 import {delimiter,join} from 'node:path';
 import {PerspectiveCamera,Scene,ShaderLib,Vector3} from 'three';
 import {createDaylight} from '@this-rs/3d/three';
+import {readAnatomy} from '../presentation/people-live.js';
 import {districtPeople,sidewalkGesture} from '../examples/descent/district-people.js';
 import {sidewalkPaths,sidewalkPose} from '../examples/descent/sidewalk.js';
 
@@ -50,7 +51,19 @@ test('two actual Scene rigs use the walker, retain shoulder lengths and transfer
     function cage(group,report){
       const meshes=[];
       group.traverse(o=>{if(o.geometry?.attributes.liveLink)meshes.push(o);});
-      deepEqual(meshes.map(m=>m.geometry.attributes.liveLink.count),report.parts.map(p=>p.vertices));
+      const src=readAnatomy(readFileSync(join(dir,names[reports.indexOf(report)]+'.anatomy.bin')));
+      deepEqual(src.links.map(l=>l.length/4),report.parts.map(p=>p.vertices));
+      equal(meshes.length,src.links.length);
+      for(const [k,m] of meshes.entries()){
+        const {liveLink,position,skinIndex}=m.geometry.attributes;
+        equal(liveLink.count,position.count);
+        deepEqual(liveLink.array.subarray(0,src.links[k].length),src.links[k]);
+        for(let i=report.parts[k].vertices;i<liveLink.count;i++){
+          equal(m.material.name,'body');
+          ok(/Hand(Thumb|Index|Middle|Ring|Pinky)3$/.test(m.skeleton.bones[skinIndex.getX(i)].name));
+          for(let j=0;j<3;j++)ok(liveLink.getComponent(i,j)<report.points);
+        }
+      }
       const shader={...ShaderLib.standard,uniforms:{}};
       meshes[0].material.onBeforeCompile(shader);
       const texture=shader.uniforms.livingCage.value;

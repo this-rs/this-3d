@@ -533,7 +533,19 @@ pub fn write(p: &Person, plays: &[(&str, Play)]) -> Result<Vec<u8>, String> {
         }
     }
     let g = &p.genes;
-    let skin = |name: &str, k: usize| json!({"name": name, "pbrMetallicRoughness": {"baseColorTexture": {"index": k}, "metallicFactor": 0.0, "metallicRoughnessTexture": {"index": k + 2}}, "normalTexture": {"index": k + 1}, "occlusionTexture": {"index": k + 2}, "emissiveTexture": {"index": k + 3}, "extras": {"this": {"corps": true, "teint": true, "age": g.age, "plis": name == "face"}}});
+    let skin = |name: &str, k: usize| {
+        let mut m = json!({"name": name, "pbrMetallicRoughness": {"baseColorTexture": {"index": k}, "metallicFactor": 0.0, "metallicRoughnessTexture": {"index": k + 2}}, "normalTexture": {"index": k + 1}, "occlusionTexture": {"index": k + 2}, "emissiveTexture": {"index": k + 3}, "extras": {"this": {"corps": true, "teint": true, "age": g.age, "plis": name == "face"}}});
+        if name == "body" {
+            let muscle = (0.84 + 0.28 * g.build.muscle).clamp(0.22, 1.9);
+            let fat_mm = (12. + 4.8 * g.build.weight - 1.6 * g.build.muscle).clamp(3., 34.);
+            m["extras"]["this"]["skinProfile"] = json!({
+                "version":1,"seed":(g.seed ^ (g.seed>>32)) as u32,"skin":g.melanin,
+                "blood":g.blood,"freckles":g.freckles,"fatMm":fat_mm,"muscle":muscle,
+                "vessels":"sheet.b"
+            });
+        }
+        m
+    };
     let mut materials = vec![
         skin("face", 0),
         skin("head", 4),

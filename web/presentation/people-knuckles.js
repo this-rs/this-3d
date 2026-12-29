@@ -1,4 +1,31 @@
-import {BufferAttribute,Vector3} from 'three';
+import {Box3,BufferAttribute,Ray,Triangle,Vector3} from 'three';
+import {skinThickness} from './people-thickness.js';
+
+// Cone measurements in the actor's own bind mesh. Compact the fingers
+// and one surrounding triangle ring before constructing the ray BVH.
+// A cut at the wrist fails closed, exactly as on the facial chart.
+function thickness(g,chart){
+  const {position,normal}=g.attributes;
+  const remap=new Map(),index=[];
+  const id=i=>g.index?g.index.getX(i):i;
+  for(let i=0;i+2<(g.index?.count??position.count);i+=3){
+    const a=id(i),b=id(i+1),c=id(i+2);
+    if(!(chart.getX(a)||chart.getX(b)||chart.getX(c)))continue;
+    for(const j of [a,b,c]){
+      if(!remap.has(j))remap.set(j,remap.size);
+      index.push(remap.get(j));
+    }
+  }
+  if(!index.length)return;
+  function subset(src){
+    const dst=new BufferAttribute(new Float32Array(3*remap.size),3);
+    for(const [i,j] of remap)dst.setXYZ(j,src.getX(i),src.getY(i),src.getZ(i));
+    return dst;
+  }
+  const path=skinThickness({attributes:{position:subset(position),normal:subset(normal)},
+    index:new BufferAttribute(new Uint32Array(index),1)},{Box3,Ray,Triangle,Vector3});
+  for(const [i,j] of remap)if(chart.getX(i))chart.setW(i,Math.max(1.5,path[j*4+3]));
+}
 
 // A continuous coordinate per digit. Integer values are MCP, PIP and DIP
 // centres (CMC/MCP/IP on the thumb). Measure from each actual skeleton,
@@ -17,22 +44,32 @@ export function bindKnuckles(mesh){
     if(!(length>.004&&length<.11))return;
     return {origin:points[i],axis:axis.normalize(),length,k,thumb,sign:parts[1]==='Left'?1:-1};
   });
-  const result=new BufferAttribute(new Float32Array(3*position.count),3);
+  const result=new BufferAttribute(new Float32Array(4*position.count),4);
+  const pads=new BufferAttribute(new Float32Array(2*position.count),2);
+  for(const c of charts)if(c?.k===3){
+    c.cross=new Vector3(c.thumb?0:c.sign,0,c.thumb?1:0).cross(c.axis).normalize();
+  }
   const delta=new Vector3();
   for(let i=0;i<position.count;i++){
     let phase=0,weight=0,palm=0;
+    result.setW(i,20);
     for(let k=0;k<4;k++){
       const c=charts[skinIndex.getComponent(i,k)],w=skinWeight.getComponent(i,k);
       if(!c||!w)continue;
       const t=delta.fromBufferAttribute(position,i).sub(c.origin).dot(c.axis)/c.length;
+      // Millimetres in the distal bone frame. The support drops to
+      // zero before an adjacent pad or the DIP flexion crease.
+      if(c.k===3)pads.setXY(i,delta.dot(c.cross)*1000,t*c.length*1000);
       phase+=w*(c.k+t);
       palm-=w*(c.thumb?normal.getZ(i):normal.getX(i)*c.sign);
       weight+=w;
     }
     if(weight>0){
       const u=phase/weight;
-      result.setXYZ(i,u,weight*Math.max(0,Math.min(1,(3.56-u)*4)),palm/weight);
+      result.setXYZ(i,u,weight,palm/weight);
     }
   }
+  thickness(g,result);
+  g.setAttribute('digitPad',pads);
   g.setAttribute('digitChart',result);
 }

@@ -1,5 +1,7 @@
+import {refinePads} from './people-pads.js';
 import {toolMass} from './people-grasp.js';
 import {bindContacts} from './people-contact.js';
+import {bindFingerProjection} from './people-finger-project.js';
 import {fitFolds} from './people-crease-fit.js';
 import {BufferAttribute,DataTexture,FloatType,Mesh,MeshDepthMaterial,MeshDistanceMaterial,RGBAFormat,RGBADepthPacking} from 'three';
 
@@ -49,9 +51,9 @@ vec3 peopleDelta(int offset){
   return a*peoplePoint(link.x,offset)+b*peoplePoint(link.y,offset)+(1.-a-b)*peoplePoint(link.z,offset);
 }
 `;
-function dress(material,texture,normal,contact){
+function dress(material,texture,normal,contact,fingers){
   const before=material.onBeforeCompile,key=material.customProgramCacheKey();
-  material.customProgramCacheKey=()=>key+'-live-'+Number(normal)+'-'+Number(contact);
+  material.customProgramCacheKey=()=>key+'-live-'+Number(normal)+'-'+Number(contact)+'-'+Number(fingers);
   material.onBeforeCompile=function(shader,renderer){
     before.call(this,shader,renderer);
     shader.uniforms.livingCage={value:texture};
@@ -61,6 +63,14 @@ function dress(material,texture,normal,contact){
       '#include <skinning_vertex>','$&\ntransformed+=clothContact;');
     if(normal)shader.vertexShader=shader.vertexShader.replace('#include <skinnormal_vertex>',
       'objectNormal+=peopleDelta(1);\n$&');
+    if(fingers){
+      shader.vertexShader='attribute vec3 fingerOffset;\n'+shader.vertexShader.replace(
+        '#include <skinning_vertex>','$&\ntransformed+=fingerOffset;');
+      if(normal)shader.vertexShader='attribute vec3 fingerTurn;\n'+shader.vertexShader.replace(
+        '#include <skinnormal_vertex>',`$&
+        vec3 fingerSwing=cross(fingerTurn,objectNormal);
+        objectNormal+=2.*(fingerSwing+cross(fingerTurn,fingerSwing))/(1.+dot(fingerTurn,fingerTurn));`);
+    }
   };
 }
 
@@ -134,7 +144,7 @@ export function liveSolver(wasm,data){
   return {input,sample,setEffort,loads,links,count,height,positionHash,volume,live,contacts,movement,dynamic:!!step};
 }
 
-export function bindAnatomy(gltf,{wasm,data,contacts=true}){
+export function bindAnatomy(gltf,{wasm,data,contacts=true,refine=true}){
   const solver=liveSolver(wasm,data);
   const {parser,scene}=gltf,body=parser.json.nodes.find(n=>n.name==='body')?.mesh;
   const meshes=[];
@@ -156,15 +166,20 @@ export function bindAnatomy(gltf,{wasm,data,contacts=true}){
   if((hash>>>0)!==solver.positionHash)throw Error('People anatomy belongs to a different body');
   const bones=meshes[0].skeleton.bones.slice(0,53);
   if(bones.length!==53||bones[0].name!=='Hips')throw Error('Wrong People skeleton');
+  if(refine)for(const [i,m] of meshes.entries()){
+    if(m.material.name==='body'&&m.material.userData.this?.skinProfile?.version===1)
+      solver.links[i]=refinePads(m,solver.links[i]);
+  }
   const slide=fitFolds(meshes,solver,linkDelta);
   const texture=new DataTexture(solver.sample(),256,solver.height,RGBAFormat,FloatType);
   texture.needsUpdate=true;
   for(const [i,mesh] of meshes.entries())
     mesh.geometry.setAttribute('liveLink',new BufferAttribute(solver.links[i],4));
   const cloth=contacts?bindContacts(meshes,solver):undefined;
+  const fingers=bindFingerProjection(meshes.find(m=>m.material.name==='body'),linkDelta);
   const decorated=new Set(),added=[];
   for(const [i,mesh] of meshes.entries()){
-    const link=solver.links[i],offset=mesh.geometry.attributes.clothContact;
+    const link=solver.links[i],{clothContact:offset,fingerOffset}=mesh.geometry.attributes;
     for(const key of ['customDepthMaterial','customDistanceMaterial']){
       if(mesh[key])continue;
       mesh[key]=key==='customDepthMaterial'?new MeshDepthMaterial({depthPacking:RGBADepthPacking}):new MeshDistanceMaterial();
@@ -172,7 +187,7 @@ export function bindAnatomy(gltf,{wasm,data,contacts=true}){
     }
     for(const material of [mesh.material,mesh.customDepthMaterial,mesh.customDistanceMaterial]){
       if(decorated.has(material))continue;
-      dress(material,texture,material===mesh.material,!!offset);
+      dress(material,texture,material===mesh.material,!!offset,!!fingerOffset);
       decorated.add(material);
     }
     // CPU probes and raycasts use precisely the same interpolated offsets.
@@ -182,6 +197,7 @@ export function bindAnatomy(gltf,{wasm,data,contacts=true}){
       out.add(linkDelta(link,index,texture.image.data,0,delta));
       this.applyBoneTransform(index,out);
       if(offset)out.add(delta.fromBufferAttribute(offset,index));
+      if(fingerOffset)out.add(delta.fromBufferAttribute(fingerOffset,index));
       return out;
     };
   }
@@ -191,7 +207,12 @@ export function bindAnatomy(gltf,{wasm,data,contacts=true}){
     // Distant pedestrians can hold the pre-skinning correction between
     // samples. Cloth follows the tissue clock. The skeleton and foot
     // placement still run every visible frame.
-    if(seconds>last&&seconds-last<interval-1e-6)return;
+    if(seconds>last&&seconds-last<interval-1e-6){
+      // A held tissue sample still follows the moving bones. The finger
+      // projection is in posed space, so it must follow them as well.
+      fingers?.update(texture.image.data);
+      return;
+    }
     // Gravity is vertical in world space. Only the horizontal lever
     // arm contributes to |r x mg|, even after turning the character.
     const squeeze=Number.isFinite(action.squeeze)?Math.min(1,Math.max(0,action.squeeze)):0;
@@ -216,10 +237,12 @@ export function bindAnatomy(gltf,{wasm,data,contacts=true}){
     texture.image.data=solver.sample(dt>0&&dt<=.25?dt:0);
     slide?.(texture.image.data);
     cloth?.update(texture.image.data);
+    fingers?.update(texture.image.data);
     last=seconds;
     texture.needsUpdate=true;
   }
   return {count:solver.count,loads:solver.loads,volume:solver.volume,movement:solver.movement,contacts:cloth?.reports,update,dispose(){
+    fingers?.dispose();
     cloth?.dispose();
     for(const mesh of meshes){delete mesh.getVertexPosition;mesh.geometry.deleteAttribute('liveLink');}
     for(const material of added)material.dispose();

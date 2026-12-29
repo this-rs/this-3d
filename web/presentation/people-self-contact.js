@@ -50,7 +50,7 @@ function hierarchy(faces,rest,roots){
   if(n)node(0,n);
   const bounds=new Float64Array(6*count),boxes=new Float64Array(6*n);
   const updated=new Uint8Array(count);
-  function refit(x,changed,band){
+  function refit(x,changed,force=false){
     for(let i=count-1;i>=0;i--){
       const j=6*i;
       if(changed){
@@ -61,7 +61,7 @@ function hierarchy(faces,rest,roots){
         if(!end[i])dirty=updated[i+1]|updated[skip[i+1]];
         else for(let f=3*start[i];f<3*end[i];f++)dirty|=changed[tri[f]];
         updated[i]=dirty;
-        if(!dirty)continue;
+        if(!dirty&&!force)continue;
       }
       if(!end[i]){
         const a=j+6,b=6*skip[i+1];
@@ -75,7 +75,7 @@ function hierarchy(faces,rest,roots){
         let lo=Infinity,hi=-Infinity;
         for(let f=start[i];f<end[i];f++){
           const a=x[3*tri[3*f]+k],b=x[3*tri[3*f+1]+k],c=x[3*tri[3*f+2]+k];
-          const min=Math.min(a,b,c)-band,max=Math.max(a,b,c)+band;
+          const min=Math.min(a,b,c),max=Math.max(a,b,c);
           boxes[6*f+k]=min;boxes[6*f+3+k]=max;
           lo=Math.min(lo,min);hi=Math.max(hi,max);
         }
@@ -125,8 +125,58 @@ function topology(geometry){
   return {n,alias,rest,ring,offset,roots,tolerance,...hierarchy(indices.subarray(0,count),rest,roots)};
 }
 
+// Shared by self contact and two distinct panels. Point and face may
+// live in separate buffers, but must be in the same actor-space frame.
+export function clothDistance(source,target,p,a,b,c,gap,out){
+  const x=target.x,rest=target.rest;
+  let nx,ny,nz,wa,wb,wc;
+  // Voronoi regions of vertices, edges and interior. A collapsed
+  // triangle has no reliable separation normal.
+  const ux=x[b]-x[a],uy=x[b+1]-x[a+1],uz=x[b+2]-x[a+2];
+  const vx=x[c]-x[a],vy=x[c+1]-x[a+1],vz=x[c+2]-x[a+2];
+  const rx=source.x[p]-x[a],ry=source.x[p+1]-x[a+1],rz=source.x[p+2]-x[a+2];
+  const ax=uy*vz-uz*vy,ay=uz*vx-ux*vz,az=ux*vy-uy*vx;
+  const norm=ax*ax+ay*ay+az*az;
+  if(norm<1e-22)return Infinity;
+  const d1=ux*rx+uy*ry+uz*rz,d2=vx*rx+vy*ry+vz*rz;
+  const q=ux*vx+uy*vy+uz*vz;
+  const d3=d1-ux*ux-uy*uy-uz*uz,d4=d2-q,d5=d1-q,d6=d2-vx*vx-vy*vy-vz*vz;
+  if(d1<=0&&d2<=0){wb=0;wc=0;}
+  else if(d3>=0&&d4<=d3){wb=1;wc=0;}
+  else if(d6>=0&&d5<=d6){wb=0;wc=1;}
+  else{
+    const k=d1*d4-d3*d2,j=d5*d2-d1*d6,i=d3*d6-d5*d4;
+    if(k<=0&&d1>=0&&d3<=0){wb=d1/(d1-d3);wc=0;}
+    else if(j<=0&&d2>=0&&d6<=0){wb=0;wc=d2/(d2-d6);}
+    else if(i<=0&&d4>=d3&&d5>=d6){wc=(d4-d3)/(d4-d3+d5-d6);wb=1-wc;}
+    else{wb=j/norm;wc=k/norm;}
+  }
+  wa=1-wb-wc;
+  nx=rx-wb*ux-wc*vx;ny=ry-wb*uy-wc*vy;nz=rz-wb*uz-wc*vz;
+  const distance=Math.sqrt(nx*nx+ny*ny+nz*nz);
+  if(distance>=gap)return distance;
+  if(distance>1e-7){nx/=distance;ny/=distance;nz/=distance;}
+  else{
+    // At exact coincidence retain the side of the panel at bind time.
+    const u=rest[b]-rest[a],v=rest[b+1]-rest[a+1],w=rest[b+2]-rest[a+2];
+    const i=rest[c]-rest[a],j=rest[c+1]-rest[a+1],k=rest[c+2]-rest[a+2];
+    const side=(source.rest[p]-rest[a])*(v*k-w*j)+(source.rest[p+1]-rest[a+1])*(w*i-u*k)+(source.rest[p+2]-rest[a+2])*(u*j-v*i);
+    const scale=(side<0?-1:1)/Math.sqrt(norm);
+    nx=ax*scale;ny=ay*scale;nz=az*scale;
+  }
+  out.nx=nx;out.ny=ny;out.nz=nz;
+  out.wa=wa;out.wb=wb;out.wc=wc;
+  return distance;
+}
+
+export function rigidPanel(geometry){
+  const mesh=topology(geometry);
+  return {...mesh,x:new Float64Array(3*mesh.n)};
+}
+
 export function selfContact(geometry){
-  const {n,alias,rest,faces,ring,offset,roots,refit,skip,first,end,bounds,boxes,count,updated,tolerance}=topology(geometry);
+  const mesh=topology(geometry);
+  const {n,alias,rest,faces,ring,offset,roots,refit,skip,first,end,bounds,boxes,count,updated,tolerance}=mesh;
   const seen=new Int32Array(n),changed=new Uint8Array(n);
   const x=new Float64Array(3*n),start=new Float64Array(3*n);
   const gradient=new Float64Array(12);
@@ -138,43 +188,10 @@ export function selfContact(geometry){
   // from the saved coordinates. The list covers this whole envelope.
   const anchor=new Float64Array(3*n);
   let nearby=new Uint32Array(Math.max(128,4*n)),entries=0,valid=false,previous=false;
-  let nx=0,ny=0,nz=0,wa=0,wb=0,wc=0;
+  const surface={...mesh,x,ready:false};
+  const hit={};
   function closest(p,a,b,c){
-    // Voronoi regions of vertices, edges and interior. A collapsed
-    // triangle has no reliable separation normal.
-    const ux=x[b]-x[a],uy=x[b+1]-x[a+1],uz=x[b+2]-x[a+2];
-    const vx=x[c]-x[a],vy=x[c+1]-x[a+1],vz=x[c+2]-x[a+2];
-    const rx=x[p]-x[a],ry=x[p+1]-x[a+1],rz=x[p+2]-x[a+2];
-    const ax=uy*vz-uz*vy,ay=uz*vx-ux*vz,az=ux*vy-uy*vx;
-    const norm=ax*ax+ay*ay+az*az;
-    if(norm<1e-22)return Infinity;
-    const d1=ux*rx+uy*ry+uz*rz,d2=vx*rx+vy*ry+vz*rz;
-    const q=ux*vx+uy*vy+uz*vz;
-    const d3=d1-ux*ux-uy*uy-uz*uz,d4=d2-q,d5=d1-q,d6=d2-vx*vx-vy*vy-vz*vz;
-    if(d1<=0&&d2<=0){wb=0;wc=0;}
-    else if(d3>=0&&d4<=d3){wb=1;wc=0;}
-    else if(d6>=0&&d5<=d6){wb=0;wc=1;}
-    else{
-      const k=d1*d4-d3*d2,j=d5*d2-d1*d6,i=d3*d6-d5*d4;
-      if(k<=0&&d1>=0&&d3<=0){wb=d1/(d1-d3);wc=0;}
-      else if(j<=0&&d2>=0&&d6<=0){wb=0;wc=d2/(d2-d6);}
-      else if(i<=0&&d4>=d3&&d5>=d6){wc=(d4-d3)/(d4-d3+d5-d6);wb=1-wc;}
-      else{wb=j/norm;wc=k/norm;}
-    }
-    wa=1-wb-wc;
-    nx=rx-wb*ux-wc*vx;ny=ry-wb*uy-wc*vy;nz=rz-wb*uz-wc*vz;
-    const distance=Math.sqrt(nx*nx+ny*ny+nz*nz);
-    if(distance>=gap)return distance;
-    if(distance>1e-7){nx/=distance;ny/=distance;nz/=distance;}
-    else{
-      // At exact coincidence retain the side of the panel at bind time.
-      const u=rest[b]-rest[a],v=rest[b+1]-rest[a+1],w=rest[b+2]-rest[a+2];
-      const i=rest[c]-rest[a],j=rest[c+1]-rest[a+1],k=rest[c+2]-rest[a+2];
-      const side=(rest[p]-rest[a])*(v*k-w*j)+(rest[p+1]-rest[a+1])*(w*i-u*k)+(rest[p+2]-rest[a+2])*(u*j-v*i);
-      const scale=(side<0?-1:1)/Math.sqrt(norm);
-      nx=ax*scale;ny=ay*scale;nz=az*scale;
-    }
-    return distance;
+    return clothDistance(surface,surface,p,a,b,c,gap,hit);
   }
 
   let worst=0;
@@ -192,7 +209,8 @@ export function selfContact(geometry){
 
   function gather(measure,save,reuse){
     const band=save?gap+2*tolerance:gap;
-    refit(x,measure&&!reuse?changed:null,band);
+    refit(x,measure?changed:null,reuse);
+    surface.ready=true;
     seen.fill(-1);
     if(save)entries=0;
     for(let i=0;i<roots.length;i++){
@@ -200,17 +218,18 @@ export function selfContact(geometry){
       // Every initial pair marks all four vertices. For the residual,
       // an unchanged point only needs to query changed panels. This also
       // counts contacts created by a correction on a neighbouring face.
-      const partial=measure&&!reuse&&!changed[id];
+      const partial=measure&&!changed[id];
+      const minX=u-band,maxX=u+band,minY=v-band,maxY=v+band,minZ=w-band,maxZ=w+band;
       seen[id]=id;
       for(let s=offset[id];s<offset[id+1];s++)seen[ring[s]]=id;
       for(let j=0;j<count;){
         const h=6*j;
-        if((partial&&!updated[j])||u<bounds[h]||u>bounds[h+3]||v<bounds[h+1]||v>bounds[h+4]||w<bounds[h+2]||w>bounds[h+5]){
+        if((partial&&!updated[j])||maxX<bounds[h]||minX>bounds[h+3]||maxY<bounds[h+1]||minY>bounds[h+4]||maxZ<bounds[h+2]||minZ>bounds[h+5]){
           j=skip[j];continue;
         }
         for(let t=first[j];t<end[j];t++){
           const k=6*t;
-          if(u<boxes[k]||u>boxes[k+3]||v<boxes[k+1]||v>boxes[k+4]||w<boxes[k+2]||w>boxes[k+5])continue;
+          if(maxX<boxes[k]||minX>boxes[k+3]||maxY<boxes[k+1]||minY>boxes[k+4]||maxZ<boxes[k+2]||minZ>boxes[k+5])continue;
           const f=3*t,a=faces[f],b=faces[f+1],c=faces[f+2];
           if(seen[a]===id||seen[b]===id||seen[c]===id)continue;
           report.tests++;
@@ -240,6 +259,7 @@ export function selfContact(geometry){
     size=0;worst=0;
     const slow=previous&&withinEnvelope();
     if(slow&&valid){
+      surface.ready=false;
       for(let i=0;i<entries;i+=2){
         const p=nearby[i],f=nearby[i+1],a=faces[f],b=faces[f+1],c=faces[f+2];
         report.tests++;
@@ -258,6 +278,7 @@ export function selfContact(geometry){
   // Restrict each displacement to the outward half space of the skin
   // correction. At a UV seam the same motion must satisfy every copy.
   function direction(p,j,weight,raw){
+    const {nx,ny,nz}=hit;
     let u=nx*weight,v=ny*weight,w=nz*weight;
     for(let i=p/3;i>=0;i=alias[i]){
       const k=3*i,a=raw[k],b=raw[k+1],c=raw[k+2],dot=u*a+v*b+w*c;
@@ -284,13 +305,16 @@ export function selfContact(geometry){
       if(!(d<gap))continue;
       // Position-based contact with unit inverse masses. The other three
       // gradients carry barycentric weights at the actual closest point.
+      const {wa,wb,wc}=hit;
       const invMass=direction(p,0,1,raw)+direction(a,3,-wa,raw)+direction(b,6,-wb,raw)+direction(c,9,-wc,raw);
       if(invMass<1e-6)continue;
       const scale=Math.min(.002,(gap+.000005-d)/invMass);
       move(p,0,scale);move(a,3,scale);move(b,6,scale);move(c,9,scale);
     }
   }
-  function solve(pos,data,raw){
+  let pending=false;
+  function solve(pos,data,raw,deferMeasurement=false){
+    pending=false;
     report.before=report.after=report.vertices=report.tests=report.maxBeforeM=report.maxAfterM=0;
     for(let i=0;i<roots.length;i++){
       const p=3*roots[i];
@@ -301,7 +325,11 @@ export function selfContact(geometry){
     const reused=detect(false,false);
     if(!report.before)return report;
     for(let i=0;i<5;i++)sweep(raw);
-    detect(true,reused);
+    // Only the final pose needs a residual scan. When other pieces follow
+    // this pass, defer that traversal until inter-layer projection is done.
+    pending=deferMeasurement;
+    if(pending)surface.ready=false;
+    else detect(true,reused);
     for(let i=0;i<roots.length;i++){
       const p=3*roots[i];
       const dx=x[p]-start[p],dy=x[p+1]-start[p+1],dz=x[p+2]-start[p+2];
@@ -313,5 +341,15 @@ export function selfContact(geometry){
     }
     return report;
   }
-  return {solve,report};
+  // A contact between layers can induce or resolve a fold on either
+  // side. Recount against the final pose, including untouched neighbours.
+  function recheck(marked){
+    // When the layer pass refitted the full tree before moving its points,
+    // the unchanged nodes still enclose all original triangles. Only leaves
+    // incident to the two contact passes need another query.
+    if(marked)for(let i=0;i<changed.length;i++)changed[i]|=marked[i];
+    detect(true,!surface.ready);
+    pending=false;
+  }
+  return {solve,report,surface,recheck,finish(){if(pending)recheck();}};
 }

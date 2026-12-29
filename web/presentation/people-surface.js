@@ -16,6 +16,10 @@ float openness,curvature;
 #ifdef PEOPLE_FACE
   varying vec4 skinWall;
   float wallLength;
+#elif defined(PEOPLE_BODY)
+  float digitDepth;
+#endif
+#if defined(PEOPLE_FACE) || defined(PEOPLE_BODY)
   // Mean free paths in mm, matching living_through in People. Evaluate
   // in linear light. A sub-mm lid contact mustn't become a pinhole.
   vec3 skinFilter(float lengthMM){
@@ -26,6 +30,8 @@ float openness,curvature;
     vec3 tail=exp(-distanceMM/vec3(4.,1.9,1.3));
     return mix(axial,tail,.18)*(1.-smoothstep(14.,20.,distanceMM));
   }
+#endif
+#ifdef PEOPLE_FACE
   vec3 opposite(){
     return skinWall.xyz*inversesqrt(max(.0001,dot(skinWall.xyz,skinWall.xyz)));
   }
@@ -51,6 +57,12 @@ void skinDirect(IncidentLight light,vec3 p,vec3 n,vec3 v,vec3 cc,PhysicalMateria
       float extra=max(0.,beam.a-path-1.);
       entry=.67*incident*back*skinFilter(path+.65*extra);
     }
+  #elif defined(PEOPLE_BODY)
+    // A transmitted ray must meet the back of a thin finger. Fade
+    // grazing incidence and opaque samples at the measurement limit.
+    float back=saturate(-cosine);
+    if(digitDepth<20.&&back>0.)
+      entry=.88*back*skinFilter(digitDepth/mix(.62,1.,back));
   #endif
   // Light returned by nearby skin in concavities. Transfer only part
   // of the energy hidden from this point, weighted by albedo twice.
@@ -268,7 +280,7 @@ function armContact(mesh,field){
 }
 const contactAO=sample=>ShaderChunk.aomap_fragment.replace('texture2D( aoMap, vAoMapUv ).r',sample);
 
-export function dressSurface(mesh,lid,field){
+export function dressSurface(mesh,lid,field,personal){
   const m=mesh.material,profile=m.userData.this;
   const arm=(m.name==='body'||profile?.toile)&&armContact(mesh,field);
   if(arm&&profile?.toile){
@@ -292,13 +304,14 @@ export function dressSurface(mesh,lid,field){
       }
     }else if(m.name==='body'){
       m.defines.PEOPLE_BODY=1;
+      if(personal?.atlas)m.defines.PEOPLE_VASCULAR=1;
       bindKnuckles(mesh);
     }
     const position=skinLandmarks(mesh);
     const adapted=position!==g.attributes.position;
     if(adapted)g.setAttribute('skinReference',position);
     m.defines.PEOPLE_ADAPTED=adapted;
-    g.setAttribute('skinVessel',new BufferAttribute(skinVessels({attributes:{position}},m.name),2));
+    g.setAttribute('skinVessel',new BufferAttribute(skinVessels({attributes:{position}},m.name,personal),2));
     // The solar, lamp and colour passes all see the same displaced skin.
     function deform(shader){
       Object.assign(shader.uniforms,field);
@@ -331,8 +344,8 @@ export function dressSurface(mesh,lid,field){
           #endif
           skinMoved=mat3(modelViewMatrix)*moved*1000.;`);
       if(m.defines.PEOPLE_BODY){
-        shader.vertexShader='attribute vec3 digitChart; varying vec3 digitFold;\n'+
-          shader.vertexShader.replace('#include <begin_vertex>','$&\ndigitFold=digitChart;');
+        shader.vertexShader='attribute vec4 digitChart; varying vec4 digitFold; attribute vec2 digitPad; varying vec2 padMM;\n'+
+          shader.vertexShader.replace('#include <begin_vertex>','$&\ndigitFold=digitChart;padMM=digitPad;');
       }
       if(m.defines.PEOPLE_NAILS){
         shader.vertexShader='attribute vec3 nailSource; varying vec3 distalBed;\n'+

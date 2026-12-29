@@ -197,7 +197,7 @@ export async function createPeopleRig(gltf,options={}){
       dressLashes(obj,lash,field);
       obj.castShadow=false;
     }
-    dressSurface(obj,gaze.lid,field);
+    dressSurface(obj,gaze.lid,field,skin.profile);
     if(obj.customDepthMaterial)materials.add(obj.customDepthMaterial);
     if(obj.customDistanceMaterial)materials.add(obj.customDistanceMaterial);
     const m=obj.material;
@@ -209,9 +209,9 @@ export async function createPeopleRig(gltf,options={}){
   const posture=createPosture(root,{native:!!options.anatomy,redistribute:options.redistribute});
   const articulation=createArticulation(root);
   const anatomy=options.anatomy?bindAnatomy(gltf,options.anatomy):undefined;
-  const nails=createNails(root);
+  const nails=createNails(root,skin.profile);
   const speech=createSpeech(root,gltf.animations),grasp=createGrasp(root);
-  return {group,nails,loads:anatomy?.loads,volume:anatomy?.volume,movement:anatomy?.movement,contacts:anatomy?.contacts,
+  return {group,nails,profile:skin.profile,loads:anatomy?.loads,volume:anatomy?.volume,movement:anatomy?.movement,contacts:anatomy?.contacts,
     anatomyPoints:anatomy?.count??0,play:expressions.play,setSkin:skin.setSkin,shade:faceSun.shade,
     expressions:gltf.animations.map(clip=>clip.name),
     update(camera,height,seconds,avatar,moving=!!avatar,performance={}){
@@ -238,8 +238,9 @@ export async function createPeopleRig(gltf,options={}){
       speech.update(seconds,performance);
       group.updateMatrixWorld(true);
       anatomy?.update(seconds,performance.tissueInterval,performance,grasp.socket);
-      nails?.update(camera);
-      skin.update(seconds,moving);
+      const loads=anatomy?.loads();
+      nails?.update(camera,seconds,loads,performance);
+      skin.update(seconds,moving,loads);
       hair.update(camera,height,seconds);
     },
     dispose(){

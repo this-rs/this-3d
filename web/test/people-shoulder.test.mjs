@@ -253,7 +253,14 @@ function checkSurfaces(t,actor,anatomy,name){
   let layers=0;
   for(const [i,mesh] of meshes.entries()){
     // The full index-to-cage mapping survives masking and retargeting.
-    deepEqual(mesh.geometry.attributes.liveLink.array,links[i]);
+    const {position,liveLink,skinIndex}=mesh.geometry.attributes;
+    equal(liveLink.count,position.count);
+    deepEqual(liveLink.array.subarray(0,links[i].length),links[i]);
+    for(let j=links[i].length/4;j<liveLink.count;j++){
+      equal(mesh.material.name,'body');
+      ok(/Hand(Thumb|Index|Middle|Ring|Pinky)3$/.test(mesh.skeleton.bones[skinIndex.getX(j)].name));
+      for(let k=0;k<3;k++)ok(liveLink.getComponent(j,k)<actor.anatomyPoints);
+    }
     const skin=mesh.material.name==='body';
     if(!(skin&&name==='lead')&&!['sports top','t-shirt','sweater','long sleeves'].includes(mesh.material.name))continue;
     layers++;
