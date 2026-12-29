@@ -153,6 +153,15 @@ impl Shape {
             s[of("lowarm")] = Vec3::splat(self.upper);
             s[of("wrist")] = Vec3::splat(self.lower);
         }
+        // (Those inside a limb are as far down it as they were.)
+        for k in crate::frame::MOVES..JOINTS.len() {
+            s[k] = Vec3::splat(match JOINTS[k].0.get(2..7) {
+                Some("uparm") => self.upper,
+                Some("lowar") => self.lower,
+                Some("upleg") => self.thigh,
+                _ => self.shank,
+            });
+        }
         for k in ["spine1", "spine2", "spine3"] {
             s[joint(k)].y = self.trunk;
         }
@@ -222,7 +231,11 @@ impl Shape {
         let [thigh, knee, calf, ankle, arm, forearm, wrist] = self.limbs;
         let mut out = Vec3::ZERO;
         for [from, to, kind] in bones {
-            let much: f32 = w.iter().filter(|(j, _)| j == from).map(|x| x.1).sum();
+            let much: f32 = w
+                .iter()
+                .filter(|(j, _)| crate::frame::limb(*j) == *from)
+                .map(|x| x.1)
+                .sum();
             if much <= 0.0 {
                 continue;
             }
@@ -274,6 +287,7 @@ fn drawn_out(q: Vec3, w: &Follows, was: &[Vec3], rest: &[Vec3]) -> Vec3 {
     });
     w.iter()
         .map(|(j, much)| {
+            let j = crate::frame::limb(j);
             let d = q - was[j];
             let more = child[j].map_or(Vec3::ZERO, |c| {
                 let (a, b) = (was[c] - was[j], rest[c] - rest[j]);
@@ -346,6 +360,32 @@ pub(crate) fn tight(mut p: Vec<Vec2>) -> f32 {
         }
     }
     sum
+}
+/// How large what these triangles hold is there, cut across that way (square metres): nothing if they do not go all the way round.
+pub fn section(p: &[Vec3], triangles: &[[u32; 3]], at: Vec3, along: Vec3) -> Option<f32> {
+    let x = along.any_orthonormal_vector();
+    let y = along.cross(x);
+    let (mut sum, mut round) = (0.0f32, 0.0f32);
+    for t in triangles {
+        let q = t.map(|i| p[i as usize]);
+        let mut cut = [Vec2::ZERO; 2];
+        let mut many = 0;
+        for k in 0..3 {
+            let (a, b) = (q[k] - at, q[(k + 1) % 3] - at);
+            let (h, l) = (a.dot(along), b.dot(along));
+            if (h > 0.0) != (l > 0.0) {
+                let c = a.lerp(b, h / (h - l));
+                // (Each side is gone along the same way round, whichever of its triangle's sides comes first.)
+                cut[usize::from(h > 0.0)] = Vec2::new(c.dot(x), c.dot(y));
+                many += 1;
+            }
+        }
+        if many == 2 {
+            sum += 0.5 * cut[0].perp_dot(cut[1]);
+            round += cut[0].angle_to(cut[1]);
+        }
+    }
+    ((round.abs() - std::f32::consts::TAU).abs() < 0.05).then_some(sum.abs())
 }
 /// How long a tape is around these points, there and across that way.
 pub fn girth(

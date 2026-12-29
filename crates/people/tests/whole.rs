@@ -19,8 +19,7 @@ fn bare() -> &'static [u8] {
 }
 fn faults(file: &[u8]) -> Vec<Fault> {
     let who = Someone::read(file).unwrap();
-    let walk: Vec<_> = (0..4).map(|k| who.stride(k as f32 / 4.0)).collect();
-    who.faults(&walk)
+    who.faults(&who.moves())
 }
 
 /// A file that is open: what it says, and its numbers.

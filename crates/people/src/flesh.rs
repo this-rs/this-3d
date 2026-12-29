@@ -3,7 +3,7 @@
 //! pose after pose, on a model learnt from scans; what is kept of it, joint by joint, is a few shapes and how much of each there is for a turn: a polynomial of it.
 
 use crate::body::on_triangle;
-use crate::frame::{Follows, Frame, JOINTS};
+use crate::frame::{Follows, Frame, JOINTS, limb};
 use crate::live::{Bend, NONE, TERMS, bends_from, bends_to, link};
 use crate::rays::each;
 use glam::{IVec3, Quat, Vec3};
@@ -63,7 +63,7 @@ fn soft(bends: &mut [Bend], f: &Frame) {
             .collect();
     }
 }
-const MAGIC: &[u8; 8] = b"THISFLX2";
+const MAGIC: &[u8; 8] = b"THISFLX1";
 pub fn write(bends: &[Bend]) -> Vec<u8> {
     let o = bends_to(bends);
     let mut file = MAGIC.to_vec();
@@ -141,7 +141,8 @@ pub fn upon(
             .iter()
             .map(|(j, w)| {
                 b.iter()
-                    .filter(|x| x.0 == j)
+                    // (Two bones inside one limb are one limb.)
+                    .filter(|x| limb(x.0) == limb(j))
                     .map(|x| x.1)
                     .sum::<f32>()
                     .min(w)
@@ -482,6 +483,6 @@ mod tests {
                     .all(|(a, b)| a.0 == b.0 && Vec3::from(a.1).distance(b.1.into()) < 0.000_01)
             );
         }
-        assert!(read(b"THISFLX2\0\0").is_err());
+        assert!(read(b"THISFLX1\0\0").is_err());
     }
 }

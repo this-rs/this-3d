@@ -36,6 +36,8 @@ pub enum Kind {
     Inside,
     /// A skin is folded on itself, as paper is and flesh is not.
     Crumpled,
+    /// A limb is thinner, or thicker, than when it hangs: its bones have crushed it.
+    Crushed,
     /// Hair goes through a cloth.
     HairThrough,
     /// Hair stands off the head, by itself.
@@ -59,7 +61,7 @@ pub struct Fault {
     pub what: (Layer, Layer),
     /// From where it was seen: how far round (0 before them, a quarter turn at their left), and how high (radians).
     pub from: (f32, f32),
-    /// How much of it is seen (square millimetres); how deep it goes (millimetres) for a limb; how many hairs in a thousand.
+    /// How much of it is seen (square millimetres); how deep it goes (millimetres) for a limb, or how much of it is left (of a hundred); how many hairs in a thousand.
     pub much: f32,
 }
 impl std::fmt::Display for Fault {
@@ -72,6 +74,7 @@ impl std::fmt::Display for Fault {
             Kind::Step => format!("a step in its {a:?}, along {:.0} mm", self.much),
             Kind::Inside => format!("a limb {:.0} mm inside its {b:?}", self.much),
             Kind::Crumpled => format!("{:.0} mm² of crumpled {a:?}", self.much),
+            Kind::Crushed => format!("a limb that has {:.0} % of its flesh", self.much),
             Kind::HairThrough => format!("{:.1} ‰ of its hair through its {b:?}", self.much),
             Kind::HairOff => format!("hair that stands {:.0} mm off the head", self.much),
             Kind::Bald => format!("{:.0} mm of bare skin where hair grows", self.much),
@@ -535,16 +538,19 @@ impl Someone {
     }
     /// Where the bones are once these have turned, each in what holds it.
     pub fn placed(&self, turns: &[(usize, Quat)]) -> Vec<Mat4> {
+        let mut own = vec![crate::live::STILL; self.rest.len()];
+        for (k, q) in turns {
+            own[*k] = (*q * Quat::from_array(own[*k])).to_array();
+        }
+        if let Some(l) = &self.live {
+            l.roll(&mut own);
+        }
         let mut out: Vec<Mat4> = vec![Mat4::IDENTITY; self.rest.len()];
         let mut done = vec![false; self.rest.len()];
         while let Some(k) =
             (0..done.len()).find(|k| !done[*k] && self.parents[*k].is_none_or(|p| done[p]))
         {
-            let turn = turns
-                .iter()
-                .filter(|(b, _)| *b == k)
-                .fold(Quat::IDENTITY, |a, (_, q)| *q * a);
-            let own = Mat4::from_rotation_translation(turn, self.rest[k]);
+            let own = Mat4::from_rotation_translation(Quat::from_array(own[k]), self.rest[k]);
             out[k] = self.parents[k].map_or(own, |p| out[p] * own);
             done[k] = true;
         }
@@ -567,6 +573,41 @@ impl Someone {
             }
         }
         self.placed(&turns)
+    }
+
+    /// What they are looked at doing: a stride; then their arms out, up, turned about themselves with their elbows bent, and before them with their palms turned.
+    pub fn moves(&self) -> Vec<Vec<Mat4>> {
+        let mut all: Vec<Vec<Mat4>> = (0..4).map(|k| self.stride(k as f32 / 4.0)).collect();
+        // (How far out, how far forward, how much about itself, the elbow, the palm: degrees.)
+        for [out, front, about, elbow, palm] in [
+            [78.0f32, 0.0, 0.0, 10.0, 0.0],
+            [145.0, 0.0, 25.0, 15.0, 0.0],
+            [75.0, 0.0, -75.0, 95.0, 40.0],
+            [8.0, 80.0, 30.0, 25.0, -60.0],
+        ] {
+            let mut turns = Vec::new();
+            for (side, s) in [("Left", 1.0f32), ("Right", -1.0)] {
+                let bones = ["Shoulder", "Arm", "ForeArm", "Hand"]
+                    .map(|n| self.bone(&format!("{side}{n}")));
+                let [Some(collar), Some(arm), Some(fore), Some(hand)] = bones else {
+                    continue;
+                };
+                // (As crates/people `arm::rhythm`: a collarbone goes up a degree for five.)
+                let up = Quat::from_rotation_z((0.2 * (out - 20.0).max(0.0) * s).to_radians());
+                let goes = Quat::from_rotation_x(-front.to_radians())
+                    * Quat::from_rotation_z((out * s).to_radians());
+                let [upper, lower] = [fore, hand].map(|k| self.rest[k].normalize());
+                turns.push((collar, up));
+                turns.push((
+                    arm,
+                    up.conjugate() * goes * Quat::from_axis_angle(upper, (about * s).to_radians()),
+                ));
+                turns.push((fore, Quat::from_rotation_x(-elbow.to_radians())));
+                turns.push((hand, Quat::from_axis_angle(lower, (palm * s).to_radians())));
+            }
+            all.push(self.placed(&turns));
+        }
+        all
     }
 
     /// Everything that is wrong with them: in the pose of their file, with each expression of their face, and in each of these poses (where each bone is, in the world).
@@ -605,10 +646,12 @@ impl Someone {
                 }
             }
         }
+        let hangs = self.slices(&rest);
         for (k, pose) in poses.iter().enumerate() {
             let p = self.stood(pose, &[]);
             self.look(&p, k + 1, None, &mut all);
             self.limbs(&p, k + 1, &mut all);
+            self.crushed(&hangs, pose, k + 1, &mut all);
         }
         all.sort_by(|a, b| {
             (a.pose, a.kind)
@@ -686,6 +729,97 @@ impl Someone {
                 })
             })
             .collect()
+    }
+
+    /// How large each limb is, cut across from one end of its bone to the other (square metres), where its skin is whole there: which bone, where, and how much.
+    fn slices(&self, bones: &[Mat4]) -> Vec<Option<(usize, Vec3, f32)>> {
+        let mut all = Vec::new();
+        let p = self.stood(bones, &[]);
+        for side in ["Left", "Right"] {
+            for (from, to, first, last) in [
+                ("Arm", "ForeArm", 0.50, 0.85),
+                ("ForeArm", "Hand", 0.25, 0.92),
+                ("UpLeg", "Leg", 0.45, 0.85),
+                ("Leg", "Foot", 0.25, 0.85),
+            ] {
+                let [a, b] = [from, to].map(|n| self.bone(&format!("{side}{n}")));
+                let (Some(a), Some(b)) = (a, b) else { continue };
+                let of: Vec<bool> = self
+                    .names
+                    .iter()
+                    .map(|n| {
+                        n.strip_prefix(side).is_some_and(|n| {
+                            let n = n.split("Roll").next().unwrap_or(n);
+                            let arm = from.contains("Arm");
+                            let mine = ["Arm", "ForeArm", "Hand"].contains(&n) == arm;
+                            mine && n != "Shoulder"
+                        })
+                    })
+                    .collect();
+                let own: Vec<bool> = self
+                    .names
+                    .iter()
+                    .map(|n| {
+                        n.strip_prefix(side)
+                            .is_some_and(|n| n.split("Roll").next() == Some(from))
+                    })
+                    .collect();
+                let (start, end) = (bones[a].w_axis.truncate(), bones[b].w_axis.truncate());
+                let along = (end - start).normalize_or(Vec3::Y);
+                for k in 0..7 {
+                    let c = start.lerp(end, first + (last - first) * k as f32 / 6.0);
+                    let cut =
+                        self.parts
+                            .iter()
+                            .zip(&p)
+                            .filter(|(q, _)| q.body)
+                            .find_map(|(q, p)| {
+                                let mine: Vec<[u32; 3]> = q
+                                    .triangles
+                                    .iter()
+                                    .copied()
+                                    // (A forearm that is folded back lies beside its arm: it is not of it.)
+                                    .filter(|t| {
+                                        t.iter().all(|i| {
+                                            let f = &q.follows[*i as usize];
+                                            self.share(f, &of) > 0.5 && self.share(f, &own) > 0.3
+                                        })
+                                    })
+                                    .collect();
+                                crate::tailor::section(p, &mine, c, along)
+                            });
+                    all.push(cut.map(|s| (a, c, s)));
+                }
+            }
+        }
+        all
+    }
+    /// Whether a limb keeps its flesh as its joints turn: a muscle that works makes it a fifth thicker there, and nothing makes it much thinner.
+    fn crushed(
+        &self,
+        hangs: &[Option<(usize, Vec3, f32)>],
+        bones: &[Mat4],
+        pose: usize,
+        all: &mut Vec<Fault>,
+    ) {
+        for (was, is) in hangs.iter().zip(self.slices(bones)) {
+            let (Some((_, _, was)), Some((bone, at, is))) = (was, is) else {
+                continue;
+            };
+            let much = is / was;
+            if !(0.80..1.35).contains(&much) {
+                all.push(Fault {
+                    kind: Kind::Crushed,
+                    pose,
+                    doing: String::new(),
+                    at,
+                    by: self.names[bone].clone(),
+                    what: (Layer::Skin, Layer::Skin),
+                    from: (0.0, 0.0),
+                    much: 100.0 * much,
+                });
+            }
+        }
     }
 
     /// Skin that is folded on itself: two of its triangles that share a side look away from each other. Some of it is under an arm that hangs and between toes; there is none on a finger.
@@ -1825,7 +1959,11 @@ impl Someone {
                     n.strip_prefix(s).is_some_and(|n| {
                         names
                             .iter()
-                            .any(|m| n == *m || *m == "Hand" && n.starts_with("Hand"))
+                            // (With those inside a limb, and the fingers of a hand.)
+                            .any(|m| {
+                                n.split("Roll").next() == Some(m)
+                                    || *m == "Hand" && n.starts_with("Hand")
+                            })
                     })
                 })
             })

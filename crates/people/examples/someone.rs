@@ -17,11 +17,10 @@ fn text(what: &str) -> std::io::Result<String> {
         std::fs::read_to_string(what)
     }
 }
-/// Who has no fault, standing and walking.
+/// Who has no fault, standing, walking, and holding their arms as people do.
 fn sound(file: &[u8]) -> Result<(), Bad> {
     let who = Someone::read(file)?;
-    let walk: Vec<_> = (0..4).map(|k| who.stride(k as f32 / 4.0)).collect();
-    let faults = who.faults(&walk);
+    let faults = who.faults(&who.moves());
     if faults.is_empty() {
         return Ok(());
     }

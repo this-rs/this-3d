@@ -11,7 +11,7 @@ fn inspected(f: &[u8], more: Option<&String>) -> Result<Vec<Fault>, Box<dyn std:
     let who = Someone::read(f)?;
     let more = match more {
         Some(p) => poses(&std::fs::read_to_string(p)?)?,
-        None => (0..4).map(|k| who.stride(k as f32 / 4.0)).collect(),
+        None => who.moves(),
     };
     Ok(who.faults(&more))
 }
@@ -60,11 +60,7 @@ fn kept(file: &str, write: bool) -> Result<usize, Box<dyn std::error::Error>> {
         for c in &changed {
             println!("  {c}");
         }
-        let faults = who.faults(
-            &(0..4)
-                .map(|k| who.stride(k as f32 / 4.0))
-                .collect::<Vec<_>>(),
-        );
+        let faults = who.faults(&who.moves());
         for f in &faults {
             println!("  {f}");
         }
@@ -171,6 +167,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let face = a[k] == "face";
             let n = |i: usize| a.get(k + i).and_then(|x| x.parse::<f32>().ok());
             let who = Someone::read(&f)?;
+            // (`+3`: the fourth of what the inspector has them do.)
+            let done = a
+                .get(k + 4)
+                .and_then(|s| s.strip_prefix('+')?.parse::<usize>().ok());
             // (Or bent as it is told: `LeftArm:z:80,LeftForeArm:x:-90`, a bone, around what, by how many degrees.)
             let bent: Vec<(usize, glam::Quat)> = a
                 .get(k + 4)
@@ -188,9 +188,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     Some((bone, glam::Quat::from_axis_angle(way, by.to_radians())))
                 })
                 .collect();
-            let bones = n(4)
-                .filter(|_| !face)
-                .map_or_else(|| who.placed(&bent), |t| who.stride(t));
+            let bones = done
+                .and_then(|k| who.moves().into_iter().nth(k))
+                .unwrap_or_else(|| {
+                    n(4).filter(|_| !face)
+                        .map_or_else(|| who.placed(&bent), |t| who.stride(t))
+                });
             let (w, h, p) = who.picture(
                 &bones,
                 (n(2).unwrap_or(0.0), n(3).unwrap_or(0.0)),

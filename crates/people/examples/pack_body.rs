@@ -28,14 +28,23 @@ fn takes(name: &str) -> usize {
     }
     let to = |s: &str| joint(&format!("{side}{s}"));
     match n {
-        _ if n.starts_with("upleg") => to("upleg"),
-        _ if n.starts_with("lowleg") => to("lowleg"),
+        // (Those that share the turn of a limb: from the shoulder down, and up to the hand.)
+        _ if n.ends_with("_proc") && !n.starts_with("neck") => {
+            let (limb, k) = n.trim_end_matches("_proc").split_once("_twist").unwrap();
+            match (limb, k.parse::<usize>().unwrap()) {
+                ("uparm" | "upleg", 4) => to(limb),
+                ("uparm" | "upleg", k) => to(&format!("{limb}_roll{}", k + 1)),
+                (_, k) => to(&format!("{limb}_roll{k}")),
+            }
+        }
+        "wrist_twist" => to("lowarm_roll5"),
+        "upleg" => to("upleg"),
+        "lowleg" => to("lowleg"),
         "foot" | "talocrural" | "subtalar" | "transversetarsal" => to("foot"),
         "ball" => to("ball"),
         "clavicle" => to("clavicle"),
-        _ if n.starts_with("uparm") => to("uparm"),
-        _ if n.starts_with("lowarm") => to("lowarm"),
-        "wrist_twist" => to("lowarm"),
+        "uparm" => to("uparm"),
+        "lowarm" => to("lowarm"),
         "wrist" => to("wrist"),
         "spine0" | "spine1" | "spine2" | "spine3" => joint(n),
         _ if n.starts_with("neck") => joint("neck"),
@@ -82,7 +91,14 @@ fn main() {
             places[their(&match *n {
                 "hips" => "root".to_owned(),
                 "neck" | "head" | "spine0" | "spine1" | "spine2" | "spine3" => format!("c_{n}"),
-                n => n.to_owned(),
+                n => match n.split_once("_roll") {
+                    Some((limb, "5")) => format!("{}wrist_twist", &limb[..2]),
+                    Some((limb, k)) if limb[2..].starts_with("up") => {
+                        format!("{limb}_twist{}_proc", k.parse::<usize>().unwrap() - 1)
+                    }
+                    Some((limb, k)) => format!("{limb}_twist{k}_proc"),
+                    None => n.to_owned(),
+                },
             })]
         })
         .collect();

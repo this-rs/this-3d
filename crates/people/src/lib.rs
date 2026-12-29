@@ -87,8 +87,6 @@ pub mod shoe;
 #[cfg(feature = "make")]
 pub mod skin;
 #[cfg(feature = "make")]
-pub mod solid;
-#[cfg(feature = "make")]
 pub mod speech;
 #[cfg(feature = "make")]
 pub mod stage;

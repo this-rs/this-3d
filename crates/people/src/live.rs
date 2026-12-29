@@ -5,11 +5,11 @@
 //! Nothing here needs what made the person: it is read from the file (`extras.this.live`).
 
 /// The highest power of a turn that is looked at.
-pub const DEGREE: usize = 6;
+pub const DEGREE: usize = 4;
 /// How many products of the three numbers of a turn that makes.
-pub const TERMS: usize = 83;
+pub const TERMS: usize = 34;
 
-/// The products of the three numbers of a turn (the axis, by the sine of half the angle), up to the sixth power. None is there when nothing turns.
+/// The products of the three numbers of a turn (the axis, by the sine of half the angle), up to the fourth power. None is there when nothing turns.
 pub fn terms(q: [f32; 4]) -> [f32; TERMS] {
     let s = if q[3] < 0.0 { -1.0 } else { 1.0 };
     let v = [q[0] * s, q[1] * s, q[2] * s];
@@ -150,6 +150,46 @@ impl Bend {
     }
 }
 
+/// A bone inside a limb. An arm that turns about its own length does not turn as a rod does: its skin stays by the shoulder, goes with the elbow, and between the two it is wrung little by
+/// little. So a limb has several bones, one after the other, that take each their part of that turn: without them a shoulder that turns is crushed like the paper of a sweet.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Roll {
+    pub joint: usize,
+    /// Of whose turn it takes a part, and how much: that of the joint that bears the limb is given back (-1 at the shoulder, nothing at the elbow), that of the one at its end is
+    /// taken before it comes (a wrist: 0 at the elbow, 1 at the hand).
+    pub of: usize,
+    pub part: f32,
+    /// Whether that joint is the one at its end.
+    pub end: bool,
+    /// How the limb lies where the turn is told: along it, across it, and what it bends about.
+    pub lies: [f32; 4],
+    pub between: [[f32; 4]; 2],
+    /// Its length in the file, and how far that joint is turned there.
+    pub axis: [f32; 3],
+    pub still: f32,
+}
+impl Roll {
+    /// How far the joint is turned about the length of the limb (radians), what it bends left out.
+    pub fn about(&self, q: [f32; 4]) -> f32 {
+        let l = self.lies;
+        let own = after(after(self.between[0], q), self.between[1]);
+        let [x, y, z, w] = after([-l[0], -l[1], -l[2], l[3]], after(own, l));
+        let (up, over) = (
+            2.0 * (y * z + x * w),
+            1.0 - 2.0 * (x * x + if self.end { z * z } else { y * y }),
+        );
+        // (Bent by a right angle both ways at once there is no telling: no joint goes there, and nothing jumps if one does.)
+        let told = ((up * up + over * over - 0.01) / 0.05).clamp(0.0, 1.0);
+        up.atan2(over) * told * told * (3.0 - 2.0 * told)
+    }
+    /// How it is then turned, in the bone that bears it.
+    pub fn turn(&self, q: [f32; 4]) -> [f32; 4] {
+        let (s, c) = (0.5 * self.part * (self.about(q) - self.still)).sin_cos();
+        let [x, y, z] = self.axis;
+        [x * s, y * s, z * s, c]
+    }
+}
+
 /// One way a body changes: where its points and its joints go when it has gone all of it.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Way {
@@ -168,11 +208,12 @@ pub struct Live {
     pub triangles: Vec<[u32; 3]>,
     pub bends: Vec<Bend>,
     pub ways: Vec<Way>,
+    pub rolls: Vec<Roll>,
 }
 
 /// What a shape is rounded to (metres).
 const STEP: f32 = 1e-5;
-const MAGIC: &[u8; 8] = b"THISLIV2";
+const MAGIC: &[u8; 8] = b"THISLIV3";
 
 fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [
@@ -183,6 +224,14 @@ fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
 }
 
 impl Live {
+    /// How the bones inside its limbs are turned once its joints are: to be set before anything is drawn. (`turns`: as in `moved`, by joint; those of these bones are written there.)
+    pub fn roll(&self, turns: &mut [[f32; 4]]) {
+        for r in &self.rolls {
+            if r.joint < turns.len() && r.of < turns.len() {
+                turns[r.joint] = r.turn(turns[r.of]);
+            }
+        }
+    }
     fn normals(&self, p: &[[f32; 3]]) -> Vec<[f32; 3]> {
         let mut n = vec![[0.0f32; 3]; p.len()];
         for t in &self.triangles {
@@ -259,8 +308,22 @@ impl Live {
             self.triangles.len(),
             self.bends.len(),
             self.ways.len(),
+            self.rolls.len(),
         ] {
             int(&mut o, n);
+        }
+        for r in &self.rolls {
+            for n in [r.joint, r.of, usize::from(r.end)] {
+                int(&mut o, n);
+            }
+            for x in [r.part, r.still]
+                .iter()
+                .chain(&r.axis)
+                .chain(&r.lies)
+                .chain(r.between.iter().flatten())
+            {
+                o.extend(x.to_le_bytes());
+            }
         }
         for x in self.places.iter().flatten() {
             o.extend(x.to_le_bytes());
@@ -289,7 +352,25 @@ impl Live {
             return Err("not a body of this edition".into());
         }
         let [points, triangles, bends, ways] = [r.int()?, r.int()?, r.int()?, r.int()?];
+        let rolls = (0..r.int()?)
+            .map(|_| {
+                let [joint, of, end] = [r.int()?, r.int()?, r.int()?];
+                let b = r.take(17 * 4)?;
+                let x: [f32; 17] = std::array::from_fn(|k| float(&b[4 * k..]));
+                Ok(Roll {
+                    joint,
+                    of,
+                    end: end != 0,
+                    part: x[0],
+                    still: x[1],
+                    axis: std::array::from_fn(|k| x[2 + k]),
+                    lies: std::array::from_fn(|k| x[5 + k]),
+                    between: std::array::from_fn(|b| std::array::from_fn(|k| x[9 + 4 * b + k])),
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
         let mut live = Self {
+            rolls,
             places: r
                 .take(points.saturating_mul(12))?
                 .as_chunks::<12>()
@@ -524,7 +605,60 @@ mod tests {
                 joints: vec![[0.0; 3], [0.0, 0.01, 0.0]],
                 lift: 0.02,
             }],
+            rolls: vec![Roll {
+                joint: 2,
+                of: 1,
+                part: -0.75,
+                end: false,
+                lies: STILL,
+                between: [STILL; 2],
+                axis: [1.0, 0.0, 0.0],
+                still: 0.0,
+            }],
         }
+    }
+    fn turn(axis: [f32; 3], a: f32) -> [f32; 4] {
+        let s = (a * 0.5).sin();
+        [axis[0] * s, axis[1] * s, axis[2] * s, (a * 0.5).cos()]
+    }
+    const X: [f32; 3] = [1.0, 0.0, 0.0];
+    const Y: [f32; 3] = [0.0, 1.0, 0.0];
+    const Z: [f32; 3] = [0.0, 0.0, 1.0];
+
+    /// An arm goes up, aside, and turns about itself: the bones inside it know how far of the last, whatever the others, and each gives back its part of it. A hand that turns takes the
+    /// forearm along, and one that only bends does not.
+    #[test]
+    fn a_bone_inside_a_limb_takes_its_part_of_what_turns_about_it() {
+        let near = one().rolls[0];
+        let far = Roll {
+            end: true,
+            part: 0.6,
+            ..near
+        };
+        for a in [-1.4f32, -0.3, 0.0, 0.8, 1.5] {
+            for (b, c) in [(0.0, 0.0), (0.6, -0.4), (-1.0, 1.9), (0.3, 1.2)] {
+                let bent = after(turn(Z, c), turn(Y, b));
+                assert!((near.about(after(bent, turn(X, a))) - a).abs() < 1e-5);
+                let c = 0.5 * c;
+                let bent = after(turn(Z, c), turn(Y, b));
+                assert!((far.about(after(turn(X, a), bent)) - a).abs() < 1e-5);
+            }
+        }
+        let is = near.turn(turn(X, 0.8));
+        assert!(
+            is.iter()
+                .zip(turn(X, -0.6))
+                .all(|(a, b)| (a - b).abs() < 1e-6)
+        );
+        let mut turns = [STILL, after(turn(Z, 1.0), turn(X, 0.8)), STILL];
+        one().roll(&mut turns);
+        assert!((turns[2][0] - (-0.3f32).sin()).abs() < 1e-6);
+        // Where a file already has it turned, nothing is until it turns more.
+        let mut on = near;
+        on.between = [STILL, turn(X, 0.5)];
+        on.still = on.about(STILL);
+        assert!(on.turn(STILL)[0].abs() < 1e-7);
+        assert!((on.turn(turn(X, 0.4))[0] - (-0.15f32).sin()).abs() < 1e-6);
     }
 
     #[test]
@@ -549,11 +683,7 @@ mod tests {
 
     #[test]
     fn a_hinge_answers_to_its_own_way_alone_and_a_file_starts_where_it_stands() {
-        let turn = |axis: [f32; 3], a: f32| {
-            let s = (a * 0.5).sin();
-            [axis[0] * s, axis[1] * s, axis[2] * s, (a * 0.5).cos()]
-        };
-        let (x, y) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+        let (x, y) = (X, Y);
         let mut b = one().bends.remove(0);
         // (Its shape would answer to the other way too, if it were asked.)
         b.by[0][1] = 1.0;
@@ -595,6 +725,7 @@ mod tests {
             (&r.places, &r.triangles, r.bends[0].joint, &r.ways[0].name),
             (&l.places, &l.triangles, 1, &l.ways[0].name)
         );
+        assert_eq!(r.rolls, l.rolls);
         let still = [[0.0, 0.0, 0.0, 1.0]; 2];
         assert!(r.moved(&still, &[0.0]).iter().flatten().all(|x| *x == 0.0));
         // Half a turn about x: all of the first shape, none of the second.

@@ -1,13 +1,13 @@
 //! `cargo run --release -p this-3d-people --example pack_flesh -- <folder> data/flesh.bin`: learns what flesh does when a joint turns. The folder holds the arrays of `rig.npz` and
 //! of `lod1.npz` of Momentum Human Rig, unzipped (https://github.com/facebookresearch/MHR, Apache 2.0), as `pack_body` reads them; its eight weights a point, its joints that share a
-//! twist and its corrections, learnt from scans, are what our four weights and fifty-three joints are brought to.
+//! twist and its corrections, learnt from scans, are what our joints are brought to.
 use glam::{DMat3, DQuat, DVec3, EulerRot, Quat, Vec3};
 use std::path::Path;
 #[path = "common/arrays.rs"]
 mod arrays;
 use arrays::array;
 use this_3d_people::flesh::{self, LEAST};
-use this_3d_people::frame::{Frame, JOINTS, joint};
+use this_3d_people::frame::{Frame, JOINTS, joint, rolls};
 use this_3d_people::genes::Dice;
 use this_3d_people::live::{Bend, TERMS, terms};
 use this_3d_people::rays::each;
@@ -179,7 +179,8 @@ impl Rig {
         (p, turn, at, size)
     }
     /// Where its skin is, in metres.
-    fn skin(&self, (p, turn, at, size): &Joints) -> Vec<DVec3> {
+    /// (`flesh`: with what it learnt from scans; without, its bones alone.)
+    fn skin(&self, (p, turn, at, size): &Joints, flesh: bool) -> Vec<DVec3> {
         let mut f = Vec::with_capacity(6 * p.len());
         for q in &p[2..] {
             let ((sx, cx), (sy, cy), (sz, cz)) = (q[3].sin_cos(), q[4].sin_cos(), q[5].sin_cos());
@@ -198,7 +199,7 @@ impl Rig {
         }
         let mut skin: Vec<Vec3> = self.base.iter().map(|p| p.as_vec3()).collect();
         for (h, s) in hidden.iter().zip(&self.says) {
-            if *h > 1e-6 {
+            if flesh && *h > 1e-6 {
                 for (p, d) in skin.iter_mut().zip(s) {
                     *p += *d * *h;
                 }
@@ -227,9 +228,17 @@ impl Rig {
 
 /// A pose that people take: numbers for one joint and what shares its twist; `None` where a limb would go through the body, or further than it does.
 fn drawn(of: &str, side: &str, d: &mut Dice, rig: &Rig) -> Option<Vec<(String, f64)>> {
-    // (As often a little as a lot: a limb is most often near where it hangs.)
+    // (As often a little as a lot, for a limb is most often near where it hangs; and, one time in two, far one way and not the others.)
     let much = 0.15 + 0.85 * f64::from(d.one());
-    let mut within = |a: f64, b: f64| (a + (b - a) * f64::from(d.one())) * much;
+    let apart = d.one() < 0.5;
+    let mut within = |a: f64, b: f64| {
+        let much = if apart {
+            0.15 + 0.85 * f64::from(d.one())
+        } else {
+            much
+        };
+        (a + (b - a) * f64::from(d.one())) * much
+    };
     let own = |n: &str| format!("{side}{n}");
     let pose: Vec<(String, f64)> = match of {
         "clavicle" => vec![
@@ -239,25 +248,26 @@ fn drawn(of: &str, side: &str, d: &mut Dice, rig: &Rig) -> Option<Vec<(String, f
         ],
         "uparm" => vec![
             (own("uparm_ry"), within(-1.25, 1.45)),
-            (own("uparm_rz"), within(-1.2, 2.0)),
-            (own("uparm_twist"), within(-1.0, 1.2)),
+            (own("uparm_rz"), within(-1.2, 2.1)),
+            (own("uparm_twist"), within(-1.6, 1.8)),
         ],
         "lowarm" => vec![(own("elbow_bend"), within(-0.1, 2.5))],
         "wrist" => vec![
             (own("wrist_ry"), within(-0.7, 0.7)),
             (own("wrist_rz"), within(-1.2, 1.2)),
-            (own("lowarm_twist"), within(-1.4, 1.4)),
+            (own("lowarm_twist"), within(-2.0, 1.4)),
         ],
         "upleg" => vec![
             (own("upleg_ry"), within(-2.2, 2.2)),
             (own("upleg_rz"), within(-2.2, 2.2)),
-            (own("upleg_twist"), within(-0.7, 0.7)),
+            (own("upleg_twist"), within(-1.2, 0.8)),
         ],
         "lowleg" => vec![(own("knee_bend"), within(-0.1, 2.4))],
         "foot" => vec![
             (own("foot_bend"), within(-0.9, 0.8)),
             (own("foot_lean0"), within(-0.3, 0.3)),
             (own("foot_lean1"), within(-0.3, 0.3)),
+            (own("lowleg_twist"), within(-0.6, 0.6)),
         ],
         "ball" => vec![(own("ball_bend"), within(-1.2, 0.6))],
         spine => vec![
@@ -305,6 +315,8 @@ fn main() {
                 "hips" => "root".to_owned(),
                 "neck" | "head" | "spine0" | "spine1" | "spine2" | "spine3" => format!("c_{n}"),
                 "l_foot" | "r_foot" => format!("{}transversetarsal", &n[..2]),
+                // (Those inside a limb are turned by what turns ours.)
+                n if n.contains("_roll") => "root".to_owned(),
                 n => n.to_owned(),
             };
             rig.names.iter().position(|x| *x == n).unwrap()
@@ -312,25 +324,26 @@ fn main() {
         .collect();
     let rest = rig.joints(&[]);
     let off = rig
-        .skin(&rest)
+        .skin(&rest, true)
         .iter()
         .zip(&f.mean)
         .map(|(a, b)| a.distance(b.as_dvec3()))
         .fold(0.0, f64::max);
     assert!(off < 5e-5, "their body at rest is {off} m from ours");
+    let inside = rolls(&f.joints);
     let mut bends = Vec::new();
     for (of, many) in [
-        ("spine1", 180),
-        ("spine2", 180),
-        ("spine3", 180),
-        ("clavicle", 140),
-        ("uparm", 320),
-        ("lowarm", 60),
-        ("wrist", 160),
-        ("upleg", 320),
-        ("lowleg", 60),
-        ("foot", 140),
-        ("ball", 60),
+        ("spine1", 500),
+        ("spine2", 500),
+        ("spine3", 500),
+        ("clavicle", 500),
+        ("uparm", 900),
+        ("lowarm", 80),
+        ("wrist", 600),
+        ("upleg", 700),
+        ("lowleg", 80),
+        ("foot", 700),
+        ("ball", 80),
     ] {
         let sides: &[&str] = if of.starts_with("spine") {
             &[""]
@@ -345,24 +358,32 @@ fn main() {
                 poses.extend(drawn(of, side, &mut d, &rig));
             }
             // For each: how the joint turned, what our bones make of our skin, and what theirs is.
-            type Seen = (Quat, Vec<Vec3>, f32, Vec<(DMat3, DVec3)>);
+            type Seen = (Quat, Vec<Vec3>, f64, Vec<(DMat3, DVec3)>);
             let seen: Vec<Seen> = each(poses.len(), |i| {
                 let pose: Vec<(&str, f64)> =
                     poses[i].iter().map(|(n, x)| (n.as_str(), *x)).collect();
                 let j = rig.joints(&pose);
-                let turn: Vec<DMat3> = theirs
+                let mut turn: Vec<DMat3> = theirs
                     .iter()
                     .map(|t| j.1[*t] * rest.1[*t].transpose())
                     .collect();
+                for r in &inside {
+                    let of = turn[JOINTS[r.of].1].transpose() * turn[r.of];
+                    let q = r.turn(DQuat::from_mat3(&of).as_quat().to_array());
+                    turn[r.joint] =
+                        turn[JOINTS[r.joint].1] * DMat3::from_quat(Quat::from_array(q).as_dquat());
+                }
                 let mut at = vec![j.2[theirs[0]] * 0.01];
                 for (b, (_, p)) in JOINTS.iter().enumerate().skip(1) {
                     at.push(at[*p] + turn[*p] * (f.joints[b] - f.joints[*p]).as_dvec3());
                 }
-                let skin = rig.skin(&j);
+                let (skin, bones) = (rig.skin(&j, true), rig.skin(&j, false));
                 let mut worst = 0.0f64;
                 let mut lacks = Vec::with_capacity(skin.len());
                 let mut moves = Vec::with_capacity(skin.len());
-                for ((p, w), to) in f.mean.iter().zip(&f.follows).zip(&skin) {
+                for ((p, w), (to, bare)) in
+                    f.mean.iter().zip(&f.follows).zip(skin.iter().zip(&bones))
+                {
                     let (mut m, mut t) = (DMat3::ZERO, DVec3::ZERO);
                     for (b, much) in w.iter() {
                         let much = f64::from(much);
@@ -370,7 +391,7 @@ fn main() {
                         t += (at[b] - turn[b] * f.joints[b].as_dvec3()) * much;
                     }
                     let miss = *to - (m * p.as_dvec3() + t);
-                    worst = worst.max(miss.length());
+                    worst = worst.max((*bare - (m * p.as_dvec3() + t)).length());
                     // (Told before the bones move it. Where two turns cancel each other there is no before: the least that answers is taken.)
                     let own = m.transpose() * m + DMat3::from_diagonal(DVec3::splat(1e-3));
                     lacks.push((own.inverse() * (m.transpose() * miss)).as_vec3());
@@ -378,7 +399,7 @@ fn main() {
                 }
                 let p = JOINTS[k].1;
                 let q = DQuat::from_mat3(&(turn[p].transpose() * turn[k])).as_quat();
-                (if q.w < 0.0 { -q } else { q }, lacks, worst as f32, moves)
+                (if q.w < 0.0 { -q } else { q }, lacks, worst, moves)
             });
             // Four in five are learnt from, the others judge.
             let learn = many * 4 / 5;
@@ -446,6 +467,12 @@ fn main() {
                 v.sort_by(f64::total_cmp);
                 1000.0 * v[((v.len() - 1) as f64 * x) as usize]
             };
+            // (Ours are their bones: what is left is what flesh does.)
+            println!(
+                "{:<11} bones alone, off by {:.2} mm at the most",
+                JOINTS[k].0,
+                1000.0 * seen.iter().map(|s| s.2).fold(0.0, f64::max)
+            );
             println!(
                 "{:<11} {:>2} shapes, {:>6} moves; off by (mm, half, 95 %, 99 %): {:.1} {:.1} {:.1} without, {:.1} {:.1} {:.1} with",
                 JOINTS[k].0,

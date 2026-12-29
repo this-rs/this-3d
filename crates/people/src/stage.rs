@@ -242,12 +242,14 @@ fn bends(follows: &[Follows]) -> Vec<Vec<Vec3>> {
     let mut all = vec![vec![Vec3::ZERO; follows.len()]; crate::frame::JOINTS.len().div_ceil(3)];
     for (i, f) in follows.iter().enumerate() {
         for (j, w) in f.iter() {
+            // (And the bones inside a limb, each from the next.)
+            let j = crate::frame::limb(j);
             let much = if crate::frame::JOINTS[j].0.starts_with("spine") {
                 0.3
             } else {
                 1.0
             };
-            all[j / 3][i][j % 3] = w * LEVER * much;
+            all[j / 3][i][j % 3] += w * LEVER * much;
         }
     }
     all.retain(|m| m.iter().any(|v| *v != Vec3::ZERO));
@@ -992,7 +994,7 @@ fn borne(p: &Person, at: &[Vec3], points: usize) -> Vec<[u8; 4]> {
             |(name, _)| match name.split_once('_').map_or(*name, |n| n.1) {
                 "head" | "neck" => 0,
                 "clavicle" => 2,
-                "uparm" | "lowarm" | "wrist" => 3,
+                n if n.starts_with("uparm") || n.starts_with("lowarm") || n == "wrist" => 3,
                 _ => 1,
             },
         )

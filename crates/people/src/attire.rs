@@ -159,12 +159,15 @@ impl Attire {
             self.bottom.1 = Vec3::from(OF[(d.one() * 6.0) as usize % 6]) * d.within(0.9, 1.15);
         }
     }
-    /// How far from a body its arms have to hang for what falls around it (metres).
-    pub fn room(&self) -> f32 {
+    /// How far from a body its arms have to hang for what falls around it (metres): from its ribs, then from its hips.
+    pub fn room(&self) -> [f32; 2] {
         if self.apart {
             let widest = |v: &[f32]| v.iter().copied().fold(0.0, f32::max);
-            return (0.012 + 0.12 * widest(&TOPS.map(|t| t.1.ease)))
-                .max(0.017 + 0.22 * widest(&BOTTOMS.map(|b| b.1.ease)));
+            let top = 0.012 + 0.12 * widest(&TOPS.map(|t| t.1.ease));
+            return [
+                top,
+                top.max(0.017 + 0.22 * widest(&BOTTOMS.map(|b| b.1.ease))),
+            ];
         }
         let (_, top, _) = TOPS[self.top.0];
         let bottom = BOTTOMS[self.bottom.0].1.ease;
@@ -175,7 +178,7 @@ impl Attire {
         } else {
             0.0
         };
-        of_top.max(of_bottom)
+        [of_top, of_top.max(of_bottom)]
     }
     /// What someone took out of their wardrobe.
     pub fn drawn(seed: u64) -> Self {
@@ -562,7 +565,7 @@ impl Apart {
     fn of(f: &Follows) -> [f32; 5] {
         let mut w = [0.0; 5];
         for (j, much) in f.iter() {
-            let n = crate::frame::JOINTS[j].0;
+            let n = crate::frame::JOINTS[crate::frame::limb(j)].0;
             let right = usize::from(n.starts_with("r_"));
             w[match n.get(2..) {
                 Some("upleg" | "lowleg" | "foot" | "ball") => 3 + right,
@@ -1563,7 +1566,7 @@ fn keeps_over(
     let poses: Vec<_> = moves()
         .iter()
         .map(|m| {
-            let turns: Vec<[f32; 4]> = (0..joints.len())
+            let mut turns: Vec<[f32; 4]> = (0..joints.len())
                 .map(|k| {
                     m.iter()
                         .filter(|t| t.0 == k)
@@ -1571,7 +1574,13 @@ fn keeps_over(
                         .to_array()
                 })
                 .collect();
-            (crate::frame::posed(joints, m), live.moved(&turns, &[]))
+            live.roll(&mut turns);
+            let all: Vec<(usize, Quat)> = turns
+                .iter()
+                .enumerate()
+                .map(|(k, q)| (k, Quat::from_array(*q)))
+                .collect();
+            (crate::frame::turned(joints, &all), live.moved(&turns, &[]))
         })
         .collect();
     let told = |l: [u16; 4], flesh: &[[f32; 6]]| {

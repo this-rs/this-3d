@@ -107,16 +107,38 @@ impl File {
             json!({"POSITION": p, "NORMAL": n})
         }).collect()
     }
-    /// (`to`: which joints of the file the chest, the neck and the head of a face are.)
-    fn mesh(&mut self, m: &Mesh, material: usize, to: [u8; 3]) -> Value {
-        let mut p = self.bare(m, material);
-        // (The head first: it is what most of them follow.)
-        let follows: Vec<([u8; 4], [f32; 4])> = (0..m.places.len())
+    /// What each point of the skin of a head goes with (`to`: which joints of the file its chest, its neck and its head are). Where it goes on over the shoulders it goes with what is
+    /// there: a collarbone that rises takes the foot of a neck along, and the two skins that meet there stay one.
+    fn borne(p: &Person, m: &Mesh, to: [u8; 3]) -> Vec<Follows> {
+        let mut all: Vec<Follows> = (0..m.places.len())
             .map(|i| {
                 let [chest, neck, head] = m.follows.get(i).copied().unwrap_or([0.0, 0.0, 1.0]);
-                ([to[2], to[1], to[0], 0], [head, neck, chest, 0.0])
+                Follows::of(vec![(to[2], head), (to[1], neck), (to[0], chest)])
             })
             .collect();
+        let Some(b) = &p.body else { return all };
+        let low: Vec<usize> = (0..m.follows.len())
+            .filter(|i| m.follows[*i][0] > 0.0)
+            .collect();
+        let (at, own): (Vec<Vec3>, Vec<Follows>) =
+            low.iter().map(|i| (m.places[*i], all[*i])).unzip();
+        let on: Vec<Vec3> = b.live.places.iter().map(|q| Vec3::from(*q)).collect();
+        let under = crate::flesh::upon(&on, &b.live.triangles, &b.bears, (&at, &own), 0.03);
+        for (i, u) in low.iter().zip(under) {
+            let Some((t, k)) = u else { continue };
+            let there = Follows::between([
+                (&b.bears[t[0] as usize], k.x),
+                (&b.bears[t[1] as usize], k.y),
+                (&b.bears[t[2] as usize], k.z),
+            ]);
+            let much = crate::genes::lisse(0.0, 0.25, m.follows[*i][0]);
+            all[*i] = Follows::between([(&all[*i], 1.0 - much), (&there, much)]);
+        }
+        all
+    }
+    fn mesh(&mut self, m: &Mesh, material: usize, follows: &[Follows]) -> Value {
+        let mut p = self.bare(m, material);
+        let follows: Vec<([u8; 4], [f32; 4])> = follows.iter().map(|f| (f.who, f.much)).collect();
         self.follow(&mut p, &follows);
         if !m.shapes.is_empty() {
             p["targets"] = json!(self.targets(&m.shapes, m.places.len()));
@@ -178,10 +200,16 @@ impl File {
         p["attributes"]["_LIVE"] = json!(self.read(bytes, 5123, l.len(), "VEC4"));
     }
     /// The same, with the eight expressions of a scene, told for every vertex, in reals.
-    fn grouped(&mut self, m: &Mesh, names: &[String], material: usize, to: [u8; 3]) -> Value {
+    fn grouped(
+        &mut self,
+        m: &Mesh,
+        names: &[String],
+        material: usize,
+        follows: &[Follows],
+    ) -> Value {
         let mut bare = m.clone();
         bare.shapes = Vec::new();
-        let mut p = self.mesh(&bare, material, to);
+        let mut p = self.mesh(&bare, material, follows);
         let targets: Vec<Value> = crate::stage::grouped(m, names)
             .iter()
             .map(|d| json!({"POSITION": self.places(d)}))
@@ -572,15 +600,8 @@ pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8
     let own = [&p.skins[0].0, &p.skins[1].0];
     let links = p.body.as_ref().filter(|_| lives).map(|b| {
         own.map(|m| {
-            let follows: Vec<Follows> = m
-                .follows
-                .iter()
-                .map(|[chest, neck, head]| {
-                    Follows::of(vec![(to[2], *head), (to[1], *neck), (to[0], *chest)])
-                })
-                .collect();
             // (No further up than a jaw: a cheek does not go with a shoulder.)
-            File::links(b, (&m.places, &follows), 0.03)
+            File::links(b, (&m.places, &File::borne(p, m, to)), 0.03)
         })
     });
     let grown = links.as_ref().filter(|_| !stage).map(|l| {
@@ -596,10 +617,11 @@ pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8
         .map_or([own[0], own[1], &p.mouth], |g| [&g[0], &g[1], &g[2]]);
     let mut primitives: Vec<Value> = [(skins[0], 0), (skins[1], 1), (skins[2], 2)]
         .map(|(m, material)| {
+            let follows = File::borne(p, m, to);
             if stage {
-                f.grouped(m, &p.names, material, to)
+                f.grouped(m, &p.names, material, &follows)
             } else {
-                f.mesh(m, material, to)
+                f.mesh(m, material, &follows)
             }
         })
         .into();
@@ -608,7 +630,8 @@ pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8
     }
     // (Lashes go with the lids: they are among the skins, and have their expressions.)
     if let Some((_, lashes)) = &low {
-        primitives.push(f.grouped(lashes, &p.names, 3, to));
+        let follows = File::borne(p, lashes, to);
+        primitives.push(f.grouped(lashes, &p.names, 3, &follows));
     }
     // Hair as data, among the skins, for an engine that knows it; and, apart, rigid on the head, as any reader draws it.
     let mut hair = Vec::new();
