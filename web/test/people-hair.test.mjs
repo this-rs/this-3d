@@ -200,3 +200,46 @@ test('crown sampling rounds a high corner while preserving roots, tips and strip
   ok(data[4]<original[4]);
   strands.dispose();
 });
+
+test('exposed fibres subdivide only the outer layer, keeping guide IDs, dyes and LOD coverage',async()=>{
+  const {head,hair,gltf,attrs,camera}=setup();
+  hair.userData.this.meches.length=1;
+  const [points,colours]=attrs,scale=65535/.6;
+  for(const id of [3,6500]){
+    for(let k=0;k<20;k++){
+      const xyz=[.274,.41-k*.017,.226];
+      points.array.set([...xyz.map(x=>Math.round(x*scale)),26500],80*id+4*k);
+    }
+    colours.array.set([88,45,34,120],4*id);
+  }
+  const strands=createPeopleHair(gltf);
+  await strands.ready;
+  const body=head.getObjectByName('People strands 20'),wisps=head.getObjectByName('People flyaways');
+  equal(wisps.material.uniforms.curves,body.material.uniforms.curves);
+  equal(wisps.material.depthWrite,false);
+  equal(wisps.geometry.index.count,2*body.geometry.index.count);
+  equal(wisps.geometry.attributes.guide.array[0],3);
+  equal(wisps.geometry.attributes.dye.array[0],88);
+  equal(body.geometry.attributes.guide.array[3],4);
+  const position=body.material.uniforms.curves.value.image.data;
+  const jaw=80*3+4*10;
+  ok(position[jaw]>points.array[jaw]+.01*scale);
+  equal(position[80*3],points.array[80*3]);
+  equal(position[80*3+76],points.array[80*3+76]);
+  for(const [z,count] of [[1,1],[.3,2],[5,0]]){
+    camera.position.z=z;
+    strands.update(camera,800);
+    equal(wisps.visible,count>0);
+    if(wisps.visible){
+      equal(wisps.geometry.instanceCount,count);
+      const total=body.geometry.instanceCount+count;
+      ok(Math.abs(total*body.material.uniforms.widthScale.value-18400)<1e-8);
+    }
+  }
+  let released=0;
+  for(const resource of [wisps.geometry,wisps.material,body.material.uniforms.curves.value])
+    resource.addEventListener('dispose',()=>released++);
+  strands.dispose();
+  equal(released,3);
+  equal(head.children.length,1);
+});

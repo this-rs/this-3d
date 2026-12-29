@@ -251,10 +251,15 @@ if(nearSkin>0.){
   fleck+=.62*ageSkin*spots*nearSkin*smoothstep(.78,.97,patchSeed.z)
     *(1.-smoothstep(.05,.24,patchR+.061*grain));
   if(fineSkin>0.){
-    vec2 cell=mat2(.91,.42,-.42,.91)*coord*1.38+vec2(grain,warp)*.18;
+    // The exported face already has pores. Vary spacing along the
+    // creases and keep the extra microrelief sparse on thin lids.
+    vec2 cell=mat2(.91,.42,-.42,.91)*coord*1.38+vec2(grain+varied,warp)*.47;
     vec3 h=skinHash(floor(cell));
     float r=length(fract(cell)-.25-.5*h.xy);
-    pore=(1.-smoothstep(.02,.29,r))*h.z*fineSkin;
+    pore=(1.-smoothstep(.02,.24,r))*h.z*fineSkin*smoothstep(.19,.62,h.z);
+    #ifdef PEOPLE_FACE
+      pore*=.65-.5*spot2(q-vec2(355.,323.),vec2(108.,63.));
+    #endif
   }
 }
 #ifdef PEOPLE_FACE

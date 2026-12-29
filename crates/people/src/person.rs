@@ -8,6 +8,7 @@ use crate::hair::{self, Ground, Strand};
 use crate::locks::{self, Long};
 use crate::model::{LANDMARKS, Model, Part, Quad};
 use crate::mouth::{self, Matter};
+use crate::muscles::Bones;
 use crate::neck;
 use crate::rays::{Tree, each, flesh, sky};
 use crate::relief::{self, Ring};
@@ -20,6 +21,22 @@ use std::sync::OnceLock;
 
 /// The depth of flesh past which nothing goes through.
 const THICK: f32 = 0.02;
+/// How high over the middle of the eye an upper lid rests, a man's and what a woman's has more (metres): the iris goes to 5.8 mm, and it covers two of them.
+const LID: (f32, f32) = (0.003_1, 0.000_5);
+/// How low under it the other lid rests: at the edge of the iris. (White seen under an iris is a stare.)
+const UNDER: f32 = 0.005_1;
+/// What fills the corners of an eye: by the nose, by the temple (metres).
+const MOUND: Vec3 = Vec3::new(0.0024, 0.0019, 0.0021);
+const FILLS: Vec3 = Vec3::new(0.0034, 0.0034, 0.0030);
+/// What a face does when it does nothing: the corners of its mouth are held, its eyes look.
+const RESTS: [(&str, f32); 6] = [
+    ("mouthSmile_L", 0.13),
+    ("mouthSmile_R", 0.10),
+    ("cheekSquint_L", 0.08),
+    ("cheekSquint_R", 0.08),
+    ("mouthPress_L", 0.05),
+    ("mouthPress_R", 0.05),
+];
 
 /// A mesh as it is drawn: each vertex a point of the surface and a place on its picture.
 #[derive(Debug, Clone, Default)]
@@ -33,6 +50,8 @@ pub struct Mesh {
     /// What each point is made of, where a mesh is of several matters (`mouth::Matter`, `fabric::Weave`). Empty: of one. A whole number of its
     /// own, that no colour carries: between two points, half-way from one matter to another is a third one.
     pub kinds: Vec<u8>,
+    /// Tooth FDI number, crown height, transmitted fraction and local wear/staining.
+    pub dental: Vec<[f32; 4]>,
     pub indices: Vec<u32>,
     pub shapes: Vec<Moved>,
     pub follows: Vec<[f32; 3]>,
@@ -78,6 +97,13 @@ impl Mesh {
             self.uv.push(self.uv[old]);
             self.colours.push(self.colours[old]);
             self.kinds.push(*kind);
+            if !self.dental.is_empty() {
+                self.dental.push(if *kind == Matter::Tooth as u8 {
+                    self.dental[old]
+                } else {
+                    [0.; 4]
+                });
+            }
             if follows {
                 self.follows.push(self.follows[old]);
             }
@@ -118,6 +144,8 @@ pub struct Person {
     pub joints: [Vec3; 3],
     /// Its body, dressed; none: a head and its shoulders.
     pub body: Option<crate::attire::Dressed>,
+    /// For each way its body can go (`live::Live::ways`), where each point of the two skins of its head goes.
+    pub became: Vec<[Vec<Vec3>; 2]>,
 }
 
 /// How fine a person is made: the side of the picture of its face (a power of two), how many times its surface is rounded, the part of its hair that is kept, and whether its lips,
@@ -159,12 +187,23 @@ fn surface(rounds: usize, close: bool) -> &'static Surface {
             m.neutral.len(),
             if close { r } else { 0 },
         );
-        // (From further away, its teeth are fine as they are.)
+        // Preserve the contour of incisors and canines even in a smile.
+        // On the first round the indices still refer to the source model.
+        // Each tooth is a separate island. Leave hidden molars coarse.
         let s = if close {
             s
         } else {
-            (0..r).fold(s, |s, _| {
-                finer(&s, &|part, _| !matches!(part, Part::Teeth | Part::Gums))
+            (0..r).fold(s, |s, pass| {
+                crate::surface::finer_by_quad(&s, &|q, _| match q.part {
+                    Part::Gums => false,
+                    Part::Teeth => {
+                        pass == 0
+                            && mouth::TEETH.iter().any(|&(first, last, back)| {
+                                back <= 0.3 && (first..=last).contains(&q.at[0])
+                            })
+                    }
+                    _ => true,
+                })
             })
         };
         // (Finer still where a face is finest: the ears, the lids, the lips, the nostrils.)
@@ -175,7 +214,7 @@ fn surface(rounds: usize, close: bool) -> &'static Surface {
                 && (zones::ear(p) > 0.0
                     || close
                         && (zones::lips(p) > -8.0
-                            || ((m - 366.0) / 62.0).hypot((p.y - 290.0) / 26.0) < 1.0
+                            || ((m - 366.0) / 74.0).hypot((p.y - 280.0) / 40.0) < 1.0
                             || ((m - 455.0) / 62.0).hypot((p.y - 452.0) / 34.0) < 1.0))
         })
     })
@@ -280,14 +319,63 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
             *p += *d * *x;
         }
     }
+    // Deform the supporting arch before subdivision so that split UVs
+    // and fine and coarse faces share the same rest silhouette.
+    let lip = base[LANDMARKS[62] as usize];
+    let mut lower = vec![None; base.len()];
+    for q in &m.quads {
+        if q.part == Part::Gums {
+            for a in q.at {
+                lower[a as usize] = Some(base[a as usize].y < lip.y);
+            }
+        }
+    }
+    for (k, &(a, b, _)) in mouth::TEETH.iter().enumerate() {
+        lower[a as usize..=b as usize].fill(Some(k >= 16));
+    }
+    for (point, row) in base.iter_mut().zip(lower) {
+        *point = g.mouth.jaw_point(*point, lip, row);
+    }
     let centres = m.eyes().map(|i| {
         let p = base[i];
         Vec3::new(p.x, p.y, p.z - 0.002_1)
     });
     let mut p = s.sums.apply(&base);
     let neutral = neutral(s);
+    // (A heavy body has a full face.)
+    let full: Vec<Vec3> = normals(&p, &s.quads)
+        .iter()
+        .zip(&neutral)
+        .map(|(n, q)| *n * relief::fullness(*q))
+        .collect();
+    for (q, d) in p.iter_mut().zip(&full) {
+        *q += *d * g.build.weight.clamp(-1.4, 3.0);
+    }
+    let unborne = p.clone();
+    let bearer = finish.body.then(|| {
+        let mut b = vec![false; p.len()];
+        for q in &s.quads {
+            if matches!(q.part, Part::Face | Part::Scalp) {
+                for i in q.at {
+                    b[i as usize] = true;
+                }
+            }
+        }
+        let top = (0..p.len())
+            .filter(|i| b[*i])
+            .map(|i| p[i].y)
+            .fold(f32::MIN, f32::max);
+        let posed = body::Posed::new(g, top);
+        posed.bears(&neutral, &mut p);
+        (posed, top)
+    });
+    let borne = p.clone();
     let ring = Ring::of(&s.quads, p.len());
     let raised = relief::carve(g, s, &ring, &neutral, &mut p);
+    let teeth = teeth(s, &p, &base, g.seed);
+    for (&i, crown) in &teeth {
+        p[i] = crown.place(g, p[i], neutral[i]);
+    }
     // The skin rests on the balls: never inside, wherever a lid goes.
     let near = |i: usize| {
         centres
@@ -333,6 +421,39 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
     };
     for (i, q) in p.iter_mut().enumerate() {
         if let Some(e) = of_eye[i] {
+            *q = rest_on(*q, e, 0.000_2);
+        }
+    }
+
+    // The lower lid comes up to the iris, and the skin under it goes along, less and less.
+    for (e, side) in [(0, 1.0), (1, -1.0)] {
+        let centre = centres[e];
+        let mut edge: Vec<Vec3> = rim(s, side, false, false)
+            .iter()
+            .map(|i| p[*i as usize])
+            .collect();
+        smooth(&mut edge, 4);
+        let near: Vec<f32> = edge
+            .iter()
+            .filter(|q| (q.x - centre.x).abs() < 0.004)
+            .map(|q| q.y - centre.y)
+            .collect();
+        if near.is_empty() {
+            continue;
+        }
+        let lacks = (-UNDER - near.iter().sum::<f32>() / near.len() as f32).clamp(0.0, 0.003);
+        for (i, q) in p.iter_mut().enumerate() {
+            if of_eye[i] != Some(e) {
+                continue;
+            }
+            let Some(line) = along(&edge, q.x) else {
+                continue;
+            };
+            let under = line.y - q.y;
+            let much = lisse(-0.001_2, 0.0, under)
+                * lisse(0.012, 0.001, under)
+                * lisse(0.015, 0.006, (q.x - centre.x).abs());
+            q.y += lacks * much;
             *q = rest_on(*q, e, 0.000_2);
         }
     }
@@ -395,6 +516,52 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
                 let i = *i as usize;
                 *d = rest_on(p[i] + *d, e, 0.000_2) - p[i];
             }
+        }
+    }
+    // A face at rest is not a mask either: it holds itself, a little.
+    for (name, much) in RESTS {
+        let Some(k) = m.expression(name) else {
+            continue;
+        };
+        for (i, d) in &mut moves[k] {
+            let i = *i as usize;
+            let was = p[i];
+            p[i] += *d * much;
+            if let Some(e) = of_eye[i] {
+                p[i] = rest_on(p[i], e, 0.000_2);
+            }
+            *d -= p[i] - was;
+        }
+    }
+    // An eye at rest is not a stare: its upper lid covers the top of the iris. What it goes down for that, a blink has no longer to go.
+    for (k, (name, _)) in m.expressions.iter().enumerate() {
+        if !name.starts_with("eyeBlink") {
+            continue;
+        }
+        let side = if name.ends_with("_L") { 1.0 } else { -1.0 };
+        let centre = centres[usize::from(side < 0.0)];
+        let by: HashMap<u32, Vec3> = moves[k].iter().copied().collect();
+        let (mut high, mut goes, mut many) = (0.0, 0.0, 0.0f32);
+        for i in rim(s, side, true, false) {
+            if (p[i as usize].x - centre.x).abs() < 0.004 {
+                high += p[i as usize].y - centre.y;
+                goes -= by.get(&i).map_or(0.0, |d| d.y);
+                many += 1.0;
+            }
+        }
+        if many == 0.0 || goes <= 0.0 {
+            continue;
+        }
+        let rests = LID.0 + LID.1 * (0.5 - 0.5 * g.sex);
+        let t = ((high / many - rests) / (goes / many)).clamp(0.0, 0.5);
+        for (i, d) in &mut moves[k] {
+            let i = *i as usize;
+            let was = p[i];
+            p[i] += *d * t;
+            if let Some(e) = of_eye[i] {
+                p[i] = rest_on(p[i], e, 0.000_2);
+            }
+            *d -= p[i] - was;
         }
     }
     let n = normals(&p, &s.quads);
@@ -467,7 +634,15 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
     let (seen, depth): (Vec<f32>, Vec<f32>) = measured
         .iter()
         .enumerate()
-        .map(|(i, v)| (v.x, if of_eye[i].is_some() { 1.0 } else { v.y }))
+        // (And it is white: what it takes from the edge of a lid of the light outside, it gives back a third of.)
+        .map(|(i, v)| {
+            let Some(e) = of_eye[i] else {
+                return (v.x, v.y);
+            };
+            let d = p[i] - centres[e];
+            let much = lisse(0.0205, 0.014, d.x.abs()) * lisse(0.0165, 0.010, d.y.abs());
+            (v.x + 0.33 * much * (1.0 - v.x), v.y + (1.0 - v.y) * much)
+        })
         .unzip();
 
     let mesh = |parts: &[Part]| -> (Mesh, Vec<u32>, HashMap<u32, Vec<u32>>) {
@@ -542,9 +717,11 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
     };
     let dyes = hair::dye(g.hair.brown, g.hair.red);
     let mut dice = Dice(g.seed ^ 0x1A5);
+    let points = std::cell::RefCell::new(Vec::new());
     let skin =
         |part: Part, side: usize, dice: &mut Dice| -> ((Mesh, Maps, Vec<Strand>), Vec<Long>) {
             let (mut mesh, who, _) = mesh(&[part]);
+            points.borrow_mut().push(who.clone());
             // Where it ends, over the body, it ends along a line: each corner past it comes back to it.
             if finish.body {
                 let far: Vec<f32> = mesh.places.iter().map(|q| body::seam(*q)).collect();
@@ -627,19 +804,29 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
                         on.entry(*a).or_insert(k as u32);
                     }
                 }
-                let dark = dyes * 0.35 + Vec3::new(0.006, 0.004, 0.003);
+                let dark = dyes * 0.22 + Vec3::new(0.004, 0.003, 0.002);
                 for side in [1.0, -1.0] {
                     for above in [true, false] {
+                        let mut touches: Vec<Vec3> = rim(s, side, above, false)
+                            .into_iter()
+                            .map(|i| p[i as usize])
+                            .collect();
+                        smooth(&mut touches, 6);
+                        // (They leave from the thickness of the lid, not from over it.)
                         let line: Vec<(Vec3, u32)> = rim(s, side, above, true)
                             .into_iter()
-                            .filter_map(|i| Some((p[i as usize], *on.get(&i)?)))
+                            .filter_map(|i| {
+                                let q = p[i as usize];
+                                let low = read(&touches, q.x).unwrap_or(q.y);
+                                Some((Vec3::new(q.x, q.y + (low - q.y) * 0.85, q.z), *on.get(&i)?))
+                            })
                             .collect();
                         strands.extend(eyes::lashes(
                             &line,
                             above,
                             side,
-                            dark.min(Vec3::splat(0.05)),
-                            if g.sex < 0.0 { 1.12 } else { 0.92 },
+                            dark.min(Vec3::splat(if g.sex < 0.0 { 0.014 } else { 0.05 })),
+                            if g.sex < 0.0 { 1.28 } else { 0.92 },
                             dice,
                         ));
                     }
@@ -744,17 +931,14 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
             *a = a.max(b);
         }
     }
-    // Each tooth: how high each of its points is, from the gum to its edge.
-    let teeth = teeth(s, &p, m.neutral.len());
-    // (Light goes through enamel and comes out all over the tooth: between two of them it is not as dark as what is there sees of the outside.)
-    let mut of_tooth: HashMap<u32, (f32, f32)> = HashMap::new();
-    for (i, (_, _, own)) in &teeth {
-        let t = of_tooth.entry(own.to_bits()).or_default();
-        t.0 = t.0.max(shows[*i]);
-        t.1 = 1.0;
+    // A little light reaches a hidden facet through the same crown.
+    let mut brightest = [0.0f32; 32];
+    for (&i, crown) in &teeth {
+        brightest[crown.index] = brightest[crown.index].max(shows[i]);
     }
-    for (i, (_, _, own)) in &teeth {
-        shows[*i] += (of_tooth[&own.to_bits()].0 * 0.8 - shows[*i]).max(0.0) * 0.6;
+    for (&i, crown) in &teeth {
+        shows[i] += (brightest[crown.index] * 0.8 - shows[i]).max(0.0)
+            * (0.46 + 0.27 * g.mouth.translucency);
     }
     let near: Vec<f32> = {
         let t: Vec<Vec3> = mouth::TEETH
@@ -777,9 +961,7 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
         .map(|a| {
             let i = *a as usize;
             let c = match (kinds[i], teeth.get(&i)) {
-                (Matter::Tooth, Some((up, back, own))) => {
-                    mouth::tooth(g, *up, *back, *own, neutral[i])
-                }
+                (Matter::Tooth, Some(crown)) => crown.colour(g, neutral[i]),
                 (k, _) => {
                     let c = mouth::soft(g, k, near[i], neutral[i]);
                     if k == Matter::Tongue {
@@ -796,15 +978,18 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
         })
         .collect();
     inner.kinds = who.iter().map(|a| kinds[*a as usize] as u8).collect();
-    // In the corner of each eye, by the nose: a small pink mound, wet, that the lids close around.
-    for (e, side) in [(0usize, 1.0f32), (1, -1.0)] {
+    // In the corner of each eye, by the nose: a small pink mound, wet, that the lids close around. In the other corner, that goes further out than the ball, the wet skin that
+    // goes from the ball to the lids: without it, an eye that looks in shows a hole there.
+    for (e, side, mark, back, size, colour) in [
+        (0usize, 1.0f32, 42, 0.0026, MOUND, [0.47, 0.215, 0.18]),
+        (1, -1.0, 39, 0.0026, MOUND, [0.47, 0.215, 0.18]),
+        (0, -1.0, 45, 0.0034, FILLS, [0.41, 0.29, 0.25]),
+        (1, 1.0, 36, 0.0034, FILLS, [0.41, 0.29, 0.25]),
+    ] {
         let c = centres[e];
-        let corner = {
-            let i = LANDMARKS[if side > 0.0 { 42 } else { 39 }] as usize;
-            base[i]
-        };
+        let corner = base[LANDMARKS[mark] as usize];
         let to = (c - corner) * Vec3::new(1.0, 1.0, 0.0);
-        let at = corner + to.normalize_or(Vec3::X) * 0.0021 + Vec3::NEG_Z * 0.0022;
+        let at = corner + to.normalize_or(Vec3::X) * 0.0036 + Vec3::NEG_Z * back;
         let first = inner.places.len() as u32;
         const RINGS: u32 = 9;
         const TURNS: u32 = 18;
@@ -819,14 +1004,12 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
                 let spread = 1.0 + 0.9 * (d.x * side).max(0.0);
                 inner.places.push(
                     at + d
-                        * Vec3::new(0.0024 * spread, 0.0019, 0.0021)
+                        * Vec3::new(size.x * spread, size.y, size.z)
                         * (1.0 + 0.10 * crate::noise::cloud(d, 0.7, g.seed as u32 + e as u32)),
                 );
-                inner
-                    .normals
-                    .push((d / Vec3::new(0.0024, 0.0019, 0.0021)).normalize());
+                inner.normals.push((d / size).normalize());
                 inner.uv.push(Vec2::new(0.7 + 0.02 * d.x, 0.2 + 0.02 * d.y));
-                inner.colours.push([0.47, 0.215, 0.18, 0.8]);
+                inner.colours.push([colour[0], colour[1], colour[2], 0.8]);
                 inner.kinds.push(Matter::Lining as u8);
             }
         }
@@ -840,6 +1023,11 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
         }
     }
     // (Where gum meets lining, or tongue, a triangle is of one of them.)
+    inner.dental = who
+        .iter()
+        .map(|a| teeth.get(&(*a as usize)).map_or([0.; 4], |c| c.dental(g)))
+        .collect();
+    inner.dental.resize(inner.places.len(), [0.; 4]);
     inner.apart();
     let [left, right] = balls;
     // (Its joints are where this head and this neck are: off the neutral ones by as much as the skin around them.)
@@ -853,7 +1041,10 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
         neck::JOINTS[k]
             + near.iter().sum::<Vec3>() / near.len().max(1) as f32 * Vec3::new(0.0, 1.0, 1.0)
     });
-    let dressed = finish.body.then(|| {
+    // What it can become: the same person again on another body, and where that takes each point of it; for the head, that is told on its own points.
+    let points = points.into_inner();
+    let mut became: Vec<[Vec<Vec3>; 2]> = Vec::new();
+    let mut dressed = bearer.map(|(posed, top)| {
         let skin: Vec<[u32; 3]> = triangles(
             &s.quads
                 .iter()
@@ -863,42 +1054,256 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
         )
         .map(|t| t.map(|v| v[0] as u32))
         .collect();
-        let top = skin
-            .iter()
-            .flatten()
-            .map(|i| p[*i as usize].y)
-            .fold(f32::MIN, f32::max);
-        let stand = Stand::new(g, &p, &neutral, &skin, top, joints);
-        dress(
+        let stand = Stand::new(posed, &p, &neutral, &skin, joints);
+        let mut d = dress(
             g,
             wears,
             &stand,
             (&p, &skin),
             [finish.side.min(4096), (finish.side / 2).clamp(512, 2048)],
-        )
+        );
+        for (name, build) in body::ways(&g.build) {
+            let more = build.weight.clamp(-1.4, 3.0) - g.build.weight.clamp(-1.4, 3.0);
+            let g = Genes { build, ..g.clone() };
+            let posed = body::Posed::new(&g, top);
+            let mut q: Vec<Vec3> = unborne
+                .iter()
+                .zip(&full)
+                .map(|(q, d)| *q + *d * more)
+                .collect();
+            posed.bears(&neutral, &mut q);
+            // (A skin that is brought onto one neck, then onto another, does not go smoothly from the one to the other under a chin: flesh does.)
+            let by: Vec<Vec3> = q.iter().zip(&borne).map(|(a, b)| *a - *b).collect();
+            let by = ring.smooth(&by, 60);
+            let q: Vec<Vec3> = p.iter().zip(&by).map(|(a, b)| *a + *b).collect();
+            let to = Stand::new(posed, &q, &neutral, &skin, joints);
+            d.live.ways.push(stand.towards(&to, name, (&p, &skin, &by)));
+            became.push(std::array::from_fn(|k| {
+                points[k].iter().map(|i| by[*i as usize]).collect()
+            }));
+        }
+        d
     });
-    // Under a collar, the skin of the neck gives way: it is the cloth that is seen, and nothing of the skin comes through it.
+    // What is under the skin of the neck shows through it, and its end goes under the body.
     if let Some(d) = &dressed {
-        let cloth: Vec<Vec3> = d
-            .worn
+        let on: Vec<Vec3> = d.live.places.iter().map(|q| Vec3::from(*q)).collect();
+        let bones = Bones::of(g, &on);
+        for (m, _, _) in &mut skins {
+            bones.under(&mut m.places, &mut m.normals);
+        }
+        // The two skins are one: where the head's ends, it is on the body's, and looks where that one looks.
+        let near: Vec<[u32; 3]> = d
+            .skin
+            .0
+            .indices
+            .as_chunks::<3>()
+            .0
             .iter()
-            .filter(|w| w.maps.is_some())
-            .flat_map(|w| w.mesh.places.iter().copied())
-            .filter(|q| q.y > -0.26)
+            .map(|t| [t[0], t[1], t[2]])
+            .filter(|t| {
+                t.iter().all(|i| {
+                    let q = d.skin.0.places[*i as usize];
+                    q.y > -0.26 && q.x.abs() < 0.17
+                })
+            })
             .collect();
         for (m, _, _) in &mut skins {
-            let low: Vec<usize> = (0..m.places.len())
-                .filter(|i| m.places[*i].y < -0.085)
-                .collect();
-            let under = each(low.len(), |k| {
-                let q = m.places[low[k]];
-                cloth.iter().any(|c| c.distance_squared(q) < 0.010 * 0.010)
-            });
-            for (k, i) in low.iter().enumerate() {
-                if under[k] {
-                    let n = m.normals[*i];
-                    m.places[*i] -= n * 0.006;
+            let joined = each(m.places.len(), |i| {
+                let q = m.places[i];
+                if q.y > -0.07 || q.y < -0.25 {
+                    return None;
                 }
+                let (on_it, n) = body::upon(&d.skin.0, &near, q)?;
+                // (Told by where it will be: that is where the other skin was told.)
+                let w = body::seam(on_it);
+                let (on, under) = (lisse(0.87, 0.79, w), 0.004 * lisse(0.76, 0.60, w));
+                (on > 0.0 && q.distance(on_it) < 0.03).then(|| {
+                    (
+                        q.lerp(on_it, on) - n * under,
+                        m.normals[i].lerp(n, on).normalize_or(n),
+                    )
+                })
+            });
+            for (i, j) in joined.into_iter().enumerate() {
+                if let Some((q, n)) = j {
+                    (m.places[i], m.normals[i]) = (q, n);
+                }
+            }
+        }
+    }
+    // (And under what is worn close: it is over the two skins.)
+    if let Some(d) = &dressed {
+        let (far, all) = &d.close;
+        let place = |i: u32| d.skin.0.places[i as usize];
+        let near: Vec<[u32; 3]> = all
+            .iter()
+            .filter(|t| {
+                t.iter().any(|i| far[*i as usize] > -0.004)
+                    && t.iter()
+                        .all(|i| place(*i).y > -0.30 && place(*i).x.abs() < 0.2)
+            })
+            .copied()
+            .collect();
+        for (m, _, _) in &mut skins {
+            let under = each(m.places.len(), |i| {
+                let q = m.places[i];
+                if q.y > -0.07 || near.is_empty() {
+                    return 0.0;
+                }
+                body::told(&d.skin.0, &near, q, far)
+                    .filter(|(on, _)| on.distance(q) < 0.012)
+                    .map_or(0.0, |(_, far)| lisse(-0.001, 0.005, far))
+            });
+            for (i, under) in under.into_iter().enumerate() {
+                let n = m.normals[i];
+                m.places[i] -= n * (0.0032 * under);
+            }
+        }
+    }
+    // What is worn lies on the skin, not in it: it fell on a body told by few points, and this one has all its bones. Each of its points that would be under goes back over.
+    if let Some(d) = &mut dressed {
+        use crate::frame::{Follows, HEAD, NECK, joint};
+        let (chest, sole) = (joint("spine3"), |k: usize| Follows {
+            who: [k as u8, 0, 0, 0],
+            much: [1.0, 0.0, 0.0, 0.0],
+        });
+        let of = [sole(chest), sole(NECK), sole(HEAD)];
+        let flesh: Vec<(Vec3, Vec3, Follows)> = skins
+            .iter()
+            .flat_map(|(m, _, _)| {
+                m.places
+                    .iter()
+                    .zip(&m.normals)
+                    .enumerate()
+                    .map(|(i, (q, n))| {
+                        let w = m.follows.get(i).copied().unwrap_or([0.0, 0.0, 1.0]);
+                        (
+                            *q,
+                            *n,
+                            Follows::between([(&of[0], w[0]), (&of[1], w[1]), (&of[2], w[2])]),
+                        )
+                    })
+            })
+            .chain(
+                (0..d.skin.0.places.len())
+                    .map(|i| (d.skin.0.places[i], d.skin.0.normals[i], d.skin.1[i])),
+            )
+            .filter(|(q, _, _)| q.y < -0.085)
+            .collect();
+        // (By slices, two centimetres high: only what is as high can touch.)
+        let slice = |y: f32| ((-y * 50.0) as usize).min(255);
+        let mut at: Vec<Vec<u32>> = vec![Vec::new(); 258];
+        for (k, (q, _, _)) in flesh.iter().enumerate() {
+            at[slice(q.y) + 1].push(k as u32);
+        }
+        // (What is worn close was drawn over this very skin.)
+        for w in d
+            .worn
+            .iter_mut()
+            .filter(|w| w.maps.is_some() && !crate::close::NAMES.contains(&w.name))
+        {
+            let out = each(w.mesh.places.len(), |i| {
+                let (q, own) = (w.mesh.places[i], w.follows[i]);
+                let s = slice(q.y) + 1;
+                let mut best = [(f32::MAX, 0usize); 4];
+                for k in at[s - 1..=s + 1].iter().flatten() {
+                    let e = flesh[*k as usize].0.distance_squared(q);
+                    if e < best[3].0 {
+                        best[3] = (e, *k as usize);
+                        best.sort_by(|a, b| a.0.total_cmp(&b.0));
+                    }
+                }
+                if best[3].0 > 0.036 * 0.036 {
+                    return (Vec3::ZERO, 0.0, own);
+                }
+                let (mut sum, mut n) = (0.0, Vec3::ZERO);
+                for (e, k) in best {
+                    let much = 1.0 / (e + 1e-7);
+                    let (_, o, _) = flesh[k];
+                    sum += much;
+                    n += o * much;
+                }
+                // (And what lies on it goes with it.)
+                // (Around the neck; further down, only the skin near an opening is left, and there would be nothing to go with, a hand's breadth on.)
+                let neck = lisse(-0.245, -0.205, q.y) * lisse(0.135, 0.100, q.x.abs());
+                let with = 0.9 * neck * lisse(0.026, 0.010, best[0].0.sqrt());
+                let follows = Follows::between(
+                    std::iter::once((&own, 1.0 - with)).chain(
+                        best.iter()
+                            .map(|(e, k)| (&flesh[*k].2, with / (e + 1e-7) / sum)),
+                    ),
+                );
+                let near = lisse(0.034, 0.024, best[0].0.sqrt());
+                (n.normalize_or(Vec3::Y), neck * near, follows)
+            });
+            // (Cloth goes out as one: where one of its threads is pushed, those beside it go too, and the same way.)
+            let one = crate::close::weld(&w.mesh.places);
+            let beside = |v: &[(Vec3, f32)]| {
+                let mut sum = vec![(Vec3::ZERO, 0.0f32, 0.0f32); v.len()];
+                for t in w.mesh.indices.as_chunks::<3>().0.iter() {
+                    let t = [t[0], t[1], t[2]].map(|i| one[i as usize] as usize);
+                    for k in 0..3 {
+                        for (a, b) in [(t[k], t[(k + 1) % 3]), (t[(k + 1) % 3], t[k])] {
+                            sum[a] = (sum[a].0 + v[b].0, sum[a].1 + v[b].1, sum[a].2 + 1.0);
+                        }
+                    }
+                }
+                sum
+            };
+            let mut push: Vec<(Vec3, f32)> = out.iter().map(|o| (o.0, 0.0)).collect();
+            for _ in 0..8 {
+                let sum = beside(&push);
+                for (i, p) in push.iter_mut().enumerate() {
+                    p.0 = (p.0 + sum[one[i] as usize].0).normalize_or(p.0);
+                }
+            }
+            // (Over all the skin that is before it, that way, not over the nearest of it: a cord of the neck stands out between two hollows.)
+            let least: Vec<f32> = each(push.len(), |i| {
+                let (q, (way, share)) = (w.mesh.places[i], (push[i].0, out[i].1));
+                if share <= 0.0 {
+                    return 0.0;
+                }
+                let s = slice(q.y) + 1;
+                // (The inside of it, that shows at an opening, stays under its outside.)
+                let over = if w.mesh.normals[i].dot(way) < 0.0 {
+                    0.0014
+                } else {
+                    0.0036
+                };
+                let mut most = 0.0f32;
+                for k in at[s.saturating_sub(2)..=(s + 2).min(at.len() - 1)]
+                    .iter()
+                    .flatten()
+                {
+                    let d = flesh[*k as usize].0 - q;
+                    let high = d.dot(way);
+                    let aside = d.length_squared() - high * high;
+                    if high < 0.028 && aside < 0.009 * 0.009 {
+                        most = most.max(high + over);
+                    }
+                }
+                most.min(0.028) * share
+            });
+            for (p, l) in push.iter_mut().zip(&least) {
+                p.1 = *l;
+            }
+            for _ in 0..6 {
+                let sum = beside(&push);
+                for (i, p) in push.iter_mut().enumerate() {
+                    let (_, much, n) = sum[one[i] as usize];
+                    p.1 = ((p.1 + much) / (1.0 + n)).max(least[i]);
+                }
+            }
+            // (Its inside does not follow its outside further than it has to: it would come through it.)
+            for (i, p) in push.iter_mut().enumerate() {
+                if w.mesh.normals[i].dot(p.0) < 0.0 {
+                    p.1 = p.1.min(least[i]);
+                }
+            }
+            for (i, ((way, much), (_, _, f))) in push.into_iter().zip(out).enumerate() {
+                let o = way * much;
+                w.mesh.places[i] += o;
+                w.follows[i] = f;
             }
         }
     }
@@ -911,11 +1316,15 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
         eyes: [(centres[0], left), (centres[1], right)],
         joints,
         body: dressed,
+        became,
     }
 }
 
 /// For each point of a tooth: how high it is (0 at the gum, 1 at its edge), how far back its tooth sits, and what its tooth drew.
-fn teeth(s: &Surface, p: &[Vec3], points: usize) -> HashMap<usize, (f32, f32, f32)> {
+fn teeth(s: &Surface, p: &[Vec3], base: &[Vec3], seed: u64) -> HashMap<usize, mouth::Crown> {
+    let points = base.len();
+    let centres = mouth::TEETH
+        .map(|(a, b, _)| base[a as usize..=b as usize].iter().sum::<Vec3>() / (b - a + 1) as f32);
     let mut of = vec![usize::MAX; points];
     for (k, (a, b, _)) in mouth::TEETH.iter().enumerate() {
         for i in *a..=*b {
@@ -946,11 +1355,12 @@ fn teeth(s: &Surface, p: &[Vec3], points: usize) -> HashMap<usize, (f32, f32, f3
             let up = if k < 16 { 1.0 - t } else { t };
             (
                 a,
-                (
-                    ((up - 0.42) / 0.58).clamp(0.0, 1.0),
-                    mouth::TEETH[k].2,
-                    crate::noise::draw(glam::IVec3::new(k as i32, 3, 1), 77),
-                ),
+                mouth::Crown {
+                    index: k,
+                    up: ((up - 0.42) / 0.58).clamp(0.0, 1.0),
+                    own: crate::noise::draw(glam::IVec3::new(k as i32, 3, 1), 77 ^ seed as u32),
+                    centre: centres[k],
+                },
             )
         })
         .collect()

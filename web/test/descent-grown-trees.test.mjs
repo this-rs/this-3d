@@ -532,7 +532,7 @@ test('the leaves of a twig begin at the bark of what bears it, not in its wood',
       const o=8*i,axis=spray[o+7],bearer=tree.runs[2*axis],l=Math.hypot(spray[o+3],spray[o+4],spray[o+5]);
       ok(bark[i]>=0&&bark[i]<=.6*l+1e-6);
       // One that is hardly longer than its bearer is thick keeps its end.
-      if(!axis||starts[bearer+1]-starts[bearer]<2||bark[i]>.59*l)continue;
+      if(!l||!axis||starts[bearer+1]-starts[bearer]<2||bark[i]>.59*l)continue;
       if(bark[i])begun++;
       p.fromArray(spray,o).addScaledVector(a.fromArray(spray,o+3),bark[i]/l);
       for(let j=starts[bearer]+1;j<starts[bearer+1];j++){

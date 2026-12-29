@@ -1,3 +1,4 @@
+import {lidContact} from './people-lid.js';
 // WebGL adaptations of crates/people/gpu/{surface,light}.wgsl. Keep the
 // loader's standard materials, shadows, fog, indirect light and tone mapping.
 // RE_Direct receives incident radiance *after* distance and shadow tests.
@@ -235,7 +236,7 @@ blur=.00123+.0031*(1.-cornealDisc)+min(.08,.0013*fine*fine);
 export function dressSurface(mesh,lid,field){
   const m=mesh.material,profile=m.userData.this;
   if(profile?.bouche&&mesh.geometry.hasAttribute('_kind')&&mesh.geometry.attributes.color?.itemSize===4){
-    dressMouth(m,field);
+    dressMouth(m,field,mesh.geometry.attributes._dental?.itemSize===4);
     return;
   }
   if(profile?.teint&&m.normalMap&&m.aoMap){
@@ -251,9 +252,12 @@ export function dressSurface(mesh,lid,field){
     // The solar, lamp and colour passes all see the same displaced skin.
     function deform(shader){
       Object.assign(shader.uniforms,field);
-      shader.vertexShader=softTissueGLSL+skinShape+shader.vertexShader
+      shader.vertexShader=lidContact+softTissueGLSL+skinShape+shader.vertexShader
         .replace('#include <morphtarget_vertex>',`$&
           vec3 moved=skinOffset(position,normal,uv);
+          #ifdef PEOPLE_FACE
+            moved.z+=lidLift(transformed+moved);
+          #endif
           transformed+=moved;`);
     }
     mesh.customDepthMaterial=new MeshDepthMaterial({depthPacking:RGBADepthPacking});

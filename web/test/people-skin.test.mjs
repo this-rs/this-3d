@@ -84,6 +84,7 @@ test('shadow and surface passes use the same deformation on every exposed chart'
       equal(shader.uniforms.softAge,field.softAge);
       equal(!!pass.defines.PEOPLE_FACE,name==='face');
       equal(!!pass.defines.PEOPLE_BODY,name==='body');
+      if(name==='face')match(shader.vertexShader,/<morphtarget_vertex>[\s\S]*lidLift\(transformed\+moved\)[\s\S]*<skinning_vertex>/);
       match(shader.vertexShader,/transformed\+=moved;[\s\S]*#include <skinning_vertex>/);
     }
   }
@@ -105,6 +106,14 @@ test('only an annotated mouth with its aperture and tissue data overrides standa
   match(shader.fragmentShader,/length\(intercept\)/);
   match(shader.fragmentShader,/faceSun\(n,light.direction\)/);
   match(shader.fragmentShader,/indirectDiffuse\*=aperture/);
+  equal(m.defines.PEOPLE_DENTAL,undefined);
+  g.setAttribute('_dental',new Float32BufferAttribute([11,.8,.58,.02],4));
+  dressSurface(mesh,null,field);
+  const tooth=compile(m,ShaderLib.standard);
+  equal(m.defines.PEOPLE_DENTAL,1);
+  match(tooth.vertexShader,/oralDental=_dental;[\s\S]*#else[\s\S]*transformed.xy/);
+  match(tooth.fragmentShader,/scatter=.*oralDental.z/);
+  match(tooth.fragmentShader,/roughnessFactor\+=.*oralDental.w/);
 });
 
 test('corneal shading tracks eye orientation while the pupils share the same response',()=>{

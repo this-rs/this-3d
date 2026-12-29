@@ -26,6 +26,7 @@ test('paired rims carry a common centreline step and opposite signed radii throu
     material.onBeforeRender({getCurrentViewport:v=>v.set(0,0,640,height)});
     equal(shader.uniforms.lashViewport.value.w,height);
   }
+  match(shader.vertexShader,/axisStep.z\+=lidLift\(transformed\+axisStep\)-lift/);
   match(shader.vertexShader,/getMorph\(neighbour/);
   match(shader.vertexShader,/<morphtarget_vertex>[\s\S]*<skinning_vertex>[\s\S]*<project_vertex>[\s\S]*gl_Position.xy\+=/);
   match(shader.fragmentShader,/faceSun\(n,light.direction\)/);
