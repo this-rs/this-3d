@@ -85,6 +85,20 @@ pub struct Build {
     pub outline: [Option<f32>; 3],
     pub ways: [f32; crate::frame::WAYS],
     pub proportions: Proportions,
+    pub composition: Composition,
+}
+
+/// Relative tissue adjustments, independent of skeletal proportions and sex.
+/// Each design key is a number under `build`, from −1 to 1. Zero retains the
+/// survey fit. These are artistic controls, not clinical fractions.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Composition {
+    /// Subcutaneous cover relative to the amount estimated for this person.
+    pub fat: f32,
+    /// Move fat towards the hip and thigh (−) or abdomen and flanks (+).
+    pub fat_distribution: f32,
+    /// Move muscle towards the legs and seat (−) or upper trunk and arms (+).
+    pub muscle_distribution: f32,
 }
 
 /// Optional adjustments to a drawn body. Each varies continuously from −1 to 1.
@@ -125,6 +139,7 @@ impl Build {
             weight,
             muscle,
             proportions: Proportions::default(),
+            composition: Composition::default(),
             bust: (0.9 * Dice(seed ^ 0xB057).normal()).clamp(-1.8, 2.5),
             set: (0.8 * Dice(seed ^ 0x5E7).normal()).clamp(-1.6, 1.6),
             fall: (0.7 * Dice(seed ^ 0xFA11).normal()).clamp(-1.4, 1.4),

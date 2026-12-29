@@ -229,7 +229,7 @@ export function startSoftwareFlight(error,site,pose){
     visit.walk({
       forward:forward+down('z','w','arrowup')-down('s','arrowdown'),
       right:right+down('d')-down('q','a'),
-      run:down('shift')||clamp((Math.hypot(forward,right)-.8)*5),
+      sprint:!!down('e'),run:down('shift')||clamp((Math.hypot(forward,right)-.8)*5),
     },dt);
   }
   const animated=v=>v.floor>cloudFloor||v.groundWeight===1;
@@ -252,9 +252,9 @@ export function startSoftwareFlight(error,site,pose){
       walking=landed;
       stick.hidden=!walking;
       $('.ff-target').style.display=walking?'none':'';
-      help.textContent=walking?'ZQSD / WASD ou joystick · Maj pour courir · Glisse pour regarder':flightHelp;
+      help.textContent=walking?'ZQSD / WASD ou joystick · Maj pour courir · E pour sprinter · Glisse pour regarder':flightHelp;
     }
-    const active=walking&&(keys.size||stickId!==undefined||visit.coasting);
+    const active=walking&&(keys.size||stickId!==undefined||visit.coasting||visit.recovering);
     if(active)advance(now);
     else lastStep=undefined;
     if(active){
@@ -420,7 +420,7 @@ export function startSoftwareFlight(error,site,pose){
   addEventListener('keydown',e=>{
     if(ended||e.altKey||e.ctrlKey||e.metaKey)return;
     const key=e.key.toLowerCase();
-    if(walking&&(['z','w','s','a','q','d','shift'].includes(key)||
+    if(walking&&(['z','w','s','a','q','d','shift','e'].includes(key)||
       key.startsWith('arrow')&&!e.target.matches('input,select'))){
       keys.add(key);
       e.preventDefault();

@@ -243,3 +243,72 @@ test('exposed fibres subdivide only the outer layer, keeping guide IDs, dyes and
   equal(released,3);
   equal(head.children.length,1);
 });
+
+test('the neck, shoulder cap and sleeve fit the body and follow their bones in colour and shadow LODs',async()=>{
+  const {scene,arm,hair,camera,head,gltf}=setup();
+  const body=new Mesh(),neck=new Group();
+  neck.name='Neck';
+  neck.position.y=1.545;
+  body.name='body';
+  arm.position.set(.16,1.4,-.04);
+  body.geometry.setAttribute('position',new BufferAttribute(new Float32Array([
+    .16,1.418,-.082,.16,1.418,.034,
+    .168,1.335,-.08,.168,1.335,.02,
+  ]),3));
+  scene.add(body,neck);
+  const groom=createPeopleHair(gltf);
+  await groom.ready;
+  const [long,short,proxy]=head.children.slice(1);
+  camera.position.set(0,1.6,1);
+  groom.update(camera,800);
+  const {contacts,ends}=long.material.uniforms;
+  const [throat,,inner,cap,sleeve]=contacts.value;
+  ok(Math.abs(cap.w-.060)<1e-6&&Math.abs(sleeve.w-.052)<1e-6);
+  equal(short.material.uniforms.contacts,contacts);
+  for(const material of [hair.material,hair.customDepthMaterial,proxy.customDepthMaterial]){
+    const shader={uniforms:{},vertexShader:'#include <begin_vertex>',fragmentShader:'#include <color_fragment>'};
+    material.onBeforeCompile(shader);
+    equal(shader.uniforms.contacts,contacts);
+    equal(shader.uniforms.ends,ends);
+    ok(shader.vertexShader.includes('slideHair('));
+  }
+  const lastInner=inner.clone(),lastSleeve=sleeve.clone(),lastCap=cap.clone();
+  arm.rotation.x=.8;
+  neck.position.x=.01;
+  camera.position.z=4;
+  groom.update(camera,800,1/60);
+  ok(hair.visible);
+  ok(Math.abs(throat.x-.01)<1e-6);
+  ok(lastInner.equals(inner));
+  ok(Math.abs(sleeve.z-lastSleeve.z)>.03);
+  ok(Math.abs(cap.y-lastCap.y)>.005);
+  equal(lastCap.w,cap.w);
+  groom.dispose();
+});
+
+test('adjacent short and long temple locks meet smoothly and share one optical volume',async()=>{
+  const {head,hair,gltf,attrs}=setup(),points=attrs[0].array;
+  hair.userData.this.meches.length=1;
+  const scale=65535/.6;
+  for(let i=0;i<2;i++){
+    for(let k=0;k<20;k++){
+      const xyz=[.274,.41-k*.0108,.226];
+      if(k===19)xyz[1]=.205+(i?-.0003:.0003);
+      points.set([...xyz.map(x=>Math.round(x*scale)),i?26000:5000],80*i+4*k);
+    }
+  }
+  const strands=createPeopleHair(gltf);
+  await strands.ready;
+  const dense=head.getObjectByName('People strands 20'),loose=head.getObjectByName('People flyaways');
+  const {curves,groom}=dense.material.uniforms;
+  const data=curves.value.image.data;
+  const cheek=4*15;
+  ok(Math.abs(data[cheek]-data[80+cheek])<.0005*scale);
+  ok(data[cheek]>points[cheek]&&data[cheek]<points[cheek]+.014*scale);
+  equal(groom,loose.material.uniforms.groom);
+  equal(groom.value.image.data.byteLength,1024*1024);
+  let released=0;
+  groom.value.addEventListener('dispose',()=>released++);
+  strands.dispose();
+  equal(released,1);
+});

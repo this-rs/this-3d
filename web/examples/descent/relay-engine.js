@@ -13,7 +13,7 @@ import {createOrbit} from './orbit.js';
 const canvas=document.createElement('canvas');
 let view,walk,pose,generation,base,time=0,width,height,guarded,device,preset;
 function reset(s){
-  walk=createWalker(view.walkHeight,view.obstacles,{swim:true,inertia:true,contact:view.contact});
+  walk=createWalker(view.walkHeight,view.obstacles,{swim:true,inertia:true,contact:view.contact,fitness:s.fitness,power:s.power});
   pose={...view.spawn,elapsed:0,distance:0,heading:s.yaw};
   preset=sceneStart(s.scene,view);
   time=preset?.time??0;
@@ -69,7 +69,7 @@ globalThis.renderNadir=async s=>{
   const driver=/llvmpipe/i.test(device)?'llvmpipe':/SwiftShader/i.test(device)?'SwiftShader':undefined;
   const meta={driver,look:guarded,pitch:view.camera.rotation.x,
     terrain:planetKernel?'rust-wasm':'js',software:/SwiftShader|llvmpipe|software/i.test(device),hdr:view.hdr,
-    coasting:!!pose.coasting,samples:gl.getParameter(gl.SAMPLES),x:pose.x,z:pose.z,heading:pose.heading,progress:s.progress,
+    coasting:!!pose.coasting,recovering:pose.exertion?.ventilation>.01,samples:gl.getParameter(gl.SAMPLES),x:pose.x,z:pose.z,heading:pose.heading,progress:s.progress,
     clearance:stats.clearance,wet:stats.wet,under:stats.under,swimming:stats.swimming,snowy:stats.snowy};
   return {meta,png:canvas.toDataURL('image/png').split(',')[1]};
 };

@@ -882,7 +882,7 @@ export function createAvatar({sun,light,height,wardrobe}){
     if(dt>=0){
       // Short arc blend. At normal walking speeds the arm follows the
       // target directly, with more lag towards the end of the chain.
-      const speed=palm?10:12;
+      const speed=(palm?10:12)+3*smooth(pace,4.6,6.4);
       const angle=Math.acos(clamp(axis.dot(dir),-1,1));
       if(angle>speed*dt){
         turnAxis.setFromUnitVectors(axis,dir);
@@ -1086,16 +1086,21 @@ export function createAvatar({sun,light,height,wardrobe}){
     previousYaw=yaw;
     // Let the feet step through a tight turn. A fixed world bearing
     // cannot follow the body through more than a quarter-turn.
-    const contactLength=mix(.818,.614,wade);
+    // Above a run, both step length and turnover increase. In deep water
+    // and on abrupt grades there is little room to drive off the toes.
+    const sprint=smooth(pace,4.35,6.4)*(1-swim)*(1-wade)*(1-steep);
+    const drive=run*(1-swim)*(1-wade)*(1-steep);
+    const contactLength=mix(.818-.065*smooth(pace,4.6,6.4)*sprint,.614,wade);
     const curve=turnAngle>1e-6&&distance>previous&&swim===0?
       1.57*(distance-previous)/(contactLength*turnAngle):1;
     const shortening=clamp(curve,.12,1-steep*(.18+.23*smooth(Math.abs(forwardGrade),.12,.84)));
-    const levelStride=mix(mix(1.47,2.88,run),1.04,wade);
+    const extraStride=.36*clamp(pace-4.6,0,1.8)*smooth(pace,4.6,4.9);
+    const levelStride=mix(mix(1.47,2.88,run)+extraStride*(1-swim)*(1-steep),1.04,wade);
     const stride=levelStride*shortening;
     const stance=contactLength/levelStride;
     // Interpolate the actual contact distance, not its fraction of a
     // varying stride. The latter overextends the knee at a jogging pace.
-    const landing=mix(mix(.343,.326,run),.307,wade)*shortening+.067*climb;
+    const landing=mix(mix(.343,.326,run)-.082*drive-.049*sprint,.307,wade)*shortening+.067*climb;
     if(distance<previous){phase=0;previous=0;}
     const stopped=gaitSpeed<.045&&swim===0;
     // Pivot briefly on the ball, then take a recovery step before a
@@ -1137,11 +1142,15 @@ export function createAvatar({sun,light,height,wardrobe}){
     // The solver supplies the actual bobbing and pitch. Keep the centre
     // of the chest at a similar height as the spine turns horizontal.
     const spine=hip+mix(.49*(1-Math.cos(lean)),.414,dive*(1-emerge))*swim;
-    const compression=Math.cos(2*cycle-1.42);
+    // Peak compression follows mid-support. Carry the last filtered load
+    // into the hip abductor response without changing an anchored footprint.
+    const compression=Math.cos(2*cycle-1.42+.29*sprint);
+    const supportSide=continuous?clamp((soles[1].load-soles[0].load)*.48,-1,1):0;
+    const shift=drive*land*(.83*weight+.17*supportSide);
     // Flex before a steep step instead of dropping the pelvis in the
     // last few frames, when the downhill leg is already at full reach.
     const braceHeight=.025*steep+.095*Math.abs(climb);
-    const rise=land*(mix(-.014-.069*wave*wave,-.066-.044*compression,run)-.015*jog-braceHeight)
+    const rise=land*(mix(-.014-.069*wave*wave,-.066+.019*sprint-(.044-.009*sprint)*compression,run)-.015*jog-braceHeight)
       -.039*wade*(1-.5*support);
     const tread=swim*(1-move)*(1-dive);
     const divePhase=tau*travel/2.95;
@@ -1154,7 +1163,7 @@ export function createAvatar({sun,light,height,wardrobe}){
     const uncoil=swim*(.105*emerge+.044*dive*clamp(velocity,-1,1));
     const transfer=4*wade*support*(1-support);
     const weightShift=.043*weight*land+(.046+.014*breath)*rest+.038*tread*Math.sin(scull);
-    pivot.set((.034-.014*run)*weight*land+.041*rest*(1-steep)+.032*crawl*Math.sin(stroke)+.014*transfer*weight*move,
+    pivot.set((.034-.014*run)*weight*land+.004*shift+.041*rest*(1-steep)+.032*crawl*Math.sin(stroke)+.014*transfer*weight*move,
       spine+rise-.022*rest+.0035*breath,0);
     // The reach travels down the spine to the hips, while the alternating
     // kick rolls the pelvis first. Each link starts exactly where its
@@ -1171,10 +1180,10 @@ export function createAvatar({sun,light,height,wardrobe}){
         +land*t*(.014+.032*run)*Math.cos(2*cycle-.95-.62*t);
       // The waist resists the lateral pull at the shoulder. Bend in the
       // horizontal plane first and let the pelvis follow the rib cage.
-      const side=mix(-.114*wave*land+.088*rest,
+      const side=mix(-(.114+.046*drive+.026*sprint)*Math.cos(cycle+.18*drive)*land+.088*rest,
         (.14+.064*run)*Math.cos(cycle-.31)*land-.14*rest,t)
         +(.052-.142*t)*crawl*Math.sin(stroke-.63*lag)+.047*ribs*t;
-      const balance=weightShift*(.45+.55*t)+transfer*move*weight*(.021-.046*t)
+      const balance=weightShift*(.45+.55*t)+lag*(.042*shift+.024*drive*land*supportSide)+transfer*move*weight*(.021-.046*t)
         +steep*crossGrade*(.22-.26*t)
         -.067*land*t*Math.sin(cycle-.18);
       // The torso rolls into the extension. The hip follows the
@@ -1184,7 +1193,10 @@ export function createAvatar({sun,light,height,wardrobe}){
         +ribs*.112*t
         +undulation*(.072*t*Math.sin(divePhase+.29-.93*lag)-.092*lag*Math.sin(kickPhase+.48-.67*t));
       if(i)p.set(0,at,0).applyMatrix4(joints[vertebrae[i-1]]);
-      rotation.setFromEuler(euler.set(lean+flex+brace,side,balance,'YXZ'));
+      // Separate pelvic pitch from the trunk lean. The lumbar links
+      // absorb anterior tilt on landing and unwind as the hip extends.
+      const tilt=drive*land*lag*(-.065+.034*Math.cos(2*cycle-.46))+.055*sprint*land*t;
+      rotation.setFromEuler(euler.set(lean+flex+brace+tilt,side,balance,'YXZ'));
       rotation.multiply(localRoll.setFromAxisAngle(longAxis,twist));
       connect(vertebrae[i],0,at,i?p:pivot);
     }
@@ -1207,16 +1219,18 @@ export function createAvatar({sun,light,height,wardrobe}){
       sole.phase=t;
       const swing=clamp((t-release)/(strike-release),0,1);
       const lift=Math.sin(swing*Math.PI);
-      const retract=run*.047*smooth(swing,.65,.89)*(1-smooth(swing,.933,1));
-      const forward=landing+stride*(smooth(swing,0,1)-t)-retract;
+      // Flex rapidly after toe-off, then brake the forward reach. The
+      // re-timed swing still has zero world velocity at both contacts.
+      const swingPath=u=>smooth(u,0,1)+(2.4*drive+1.6*sprint)*(u*(1-u))**2*(.5-u);
+      const forward=landing+stride*(swingPath(swing)-t);
       const outward=s*(.09+.13*rest);
       const lateral=lx*(1.44-.65*move+.27*wade-.23*steep*(1-move));
       const offset=s*(wetsuit?0:.008);
       const fx=lateral+offset*Math.cos(outward);
       const fz=forward-.11*s*(1-step)-offset*Math.sin(outward);
       let wx=x+cs*fx+sn*fz,wz=z+cs*fz-sn*fx,heading=yaw+outward;
-      const pushStart=(mix(.37,.2,run)-.088*jog)*(release/stance);
-      let push=step*(.49+.15*run-.23*wade)*(1-.59*descent)*smooth(t,pushStart,release)
+      const pushStart=(mix(.37,.2,run)-.088*jog)*Math.min(1,release/.284)*(release/stance);
+      let push=step*(.49+.15*run+.20*drive+.05*sprint-.23*wade)*(1-.59*descent)*smooth(t,pushStart,release)
         *(1-smooth(swing,0,.52));
       // Dorsiflex before landing. The heel comes to rest first, then
       // the sole rotates down while its world-space bearing stays fixed.
@@ -1224,11 +1238,14 @@ export function createAvatar({sun,light,height,wardrobe}){
       let pitchDelta=push+step*((1-.48*descent)*lift*((.39+.65*run)*(1-1.14*swing)-.14*wade
         +.28*run*lift)-strikeAngle);
       let clearance=step*lift*(.126+.24*run*(1-.75*steep)+.065*wade)*(1.23-.5*swing);
+      // Fold the shin early while the thigh is still behind the hip.
+      clearance+=(.104*drive+.047*sprint)*smooth(swing,0,.24)*(1-smooth(swing,.26,.56));
       let fixed=(t<release||t>=strike)&&swim===0;
       sole.progress=t/release;
       sole.stance=release;
       sole.run=run;
       sole.motion=step;
+      sole.swim=swim;
       sole.resting=false;
       let sampleX=wx,sampleZ=wz,transfer=1;
       if(stopping||(!fixed&&sole.fixed&&continuous)){
@@ -1274,7 +1291,7 @@ export function createAvatar({sun,light,height,wardrobe}){
         // Advance the remaining fraction of the swing from the last
         // solved position. A shorter target after braking must not pull
         // the airborne foot back towards the old print behind the hips.
-        transfer=Math.max(sole.transfer,smooth(swing,sole.takeoff,1));
+        transfer=Math.max(sole.transfer,swingPath(clamp((swing-sole.takeoff)/(1-sole.takeoff),0,1)));
         const advance=(transfer-sole.transfer)/Math.max(1e-8,1-sole.transfer);
         wx=mix(sole.wx,sampleX,advance);
         wz=mix(sole.wz,sampleZ,advance);
@@ -1372,7 +1389,7 @@ export function createAvatar({sun,light,height,wardrobe}){
         const extension=Math.sqrt(Math.max(0,reach));
         // A swinging foot over a drop retracts instead of pulling the
         // load-bearing leg and torso into the void below the next step.
-        if(!fixed)sole.y=Math.max(sole.y,crouchedHip+p.y-pivot.y-extension);
+        if(!fixed)sole.y=Math.max(sole.y,crouchedHip+.11*(1-steep)+p.y-pivot.y-extension);
         lower=Math.min(lower,extension+sole.y-p.y);
       }
     }
@@ -1490,9 +1507,9 @@ export function createAvatar({sun,light,height,wardrobe}){
       // Open the downhill arm for balance on a traverse. On a descent
       // both forearms come forward to check a stumble.
       const reachOut=steep*(.15-.22*s*crossGrade)+.15*descent;
-      const swing=s*Math.cos(cycle-.15)*move*(.46+.37*run)+.059+(.068+.118*run)*move
+      const swing=s*Math.cos(cycle-.15+.14*sprint)*move*(.46+.37*run+.112*sprint)+.059+(.068+.118*run)*move
         +(.09*s+.096+.032*breath)*rest-.16*descent;
-      const flex=swing-.24-.32*move-.82*run-(.24+.12*s)*rest
+      const flex=swing-.24-.32*move-.82*run-.16*sprint-(.24+.12*s)*rest
         +s*move*(.18+.042*run)*Math.cos(cycle-.58)-.23*Math.abs(climb)-.055*sole.load;
       const armPhase=travel/2.39+(s<0?.505:0),progress=armPhase-Math.floor(armPhase);
       // Hold the far hand out while the head turns, then drive past

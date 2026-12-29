@@ -12,7 +12,7 @@ export function createFaceSun(root){
   const head=root.getObjectByName('Head');
   const uniforms={
     faceDepth:{value:null},faceProjection:{value:new Matrix4()},
-    faceDirectionWorld:{value:new Vector3()},faceBlend:{value:0},
+    faceDirectionWorld:{value:new Vector3()},faceBlend:{value:0},sourceSlope:{value:0},
   };
   const scene=new Scene(),depth=new MeshDepthMaterial({colorWrite:false});
   const links=[];
@@ -35,7 +35,8 @@ export function createFaceSun(root){
       links.push({source,copy,hair});
     });
   }
-  function shade(renderer,view,height,direction){
+  function shade(renderer,view,height,direction,slope=0){
+    uniforms.sourceSlope.value=Number.isFinite(slope)?MathUtils.clamp(slope,0,.24):0;
     uniforms.faceBlend.value=0;
     if(!head||!direction||direction.y<=0)return;
     centre.setFromMatrixPosition(head.matrixWorld);
@@ -75,7 +76,42 @@ export const faceSunGLSL=/* glsl */`
 uniform highp sampler2D faceDepth;
 uniform mat4 faceProjection;
 uniform vec3 faceDirectionWorld;
-uniform float faceBlend;
+uniform float faceBlend,sourceSlope;
+// For a broad emitter, find the blocker plane in the local head map.
+// The source's angular radius and separation set the penumbra width.
+// Keep the original close-contact kernel on a lid or a contacting lip.
+vec3 emitterShadow(vec2 at,float z,vec2 slope,vec3 contact){
+  vec2 stepDir=vec2(1.,0.);
+  mat2 rotate=mat2(-.73737,.67549,-.67549,-.73737);
+  float separation=0.,blockers=0.;
+  float sweep=sourceSlope*42.*${size/(half*2000)};
+  for(int j=0;j<12;j++){
+    vec2 d=stepDir*sweep*sqrt((float(j)+.5)/12.);
+    ivec2 ij=ivec2(at+d);
+    vec2 offset=vec2(ij)+.5-at;
+    float depth=(z-texelFetch(faceDepth,ij,0).r)*${range*1000}.;
+    float gap=depth+dot(slope,offset);
+    float hit=smoothstep(3.,7.,gap)*smoothstep(1.,6.,depth);
+    blockers+=hit;
+    separation+=hit*min(gap,68.);
+    stepDir=rotate*stepDir;
+  }
+  float radius=sourceSlope*separation/max(blockers,.01)*${size/(half*2000)};
+  if(radius<1.6)return contact;
+  float visible=0.,sum=0.;
+  for(int j=0;j<40;j++){
+    float r2=(float(j)+.5)/40.;
+    vec2 p=at+stepDir*radius*sqrt(r2);
+    ivec2 ij=ivec2(p);
+    vec2 d=vec2(ij)+.5-at;
+    float gap=(z-texelFetch(faceDepth,ij,0).r)*${range*1000}.+dot(d,slope);
+    float w=1.-r2;
+    visible+=w*(1.-smoothstep(.38,1.3+.045*length(d),gap));
+    sum+=w;
+    stepDir=rotate*stepDir;
+  }
+  return mix(contact,vec3(visible/sum),smoothstep(1.6,4.,radius)*smoothstep(.1,2.,blockers));
+}
 // RGB is visibility at three diffusion radii. W is the separation (mm)
 // from the first surface along the actual sun ray, before receiver bias.
 vec4 faceSun(vec3 n,vec3 l){
@@ -106,6 +142,9 @@ vec4 faceSun(vec3 n,vec3 l){
     lit+=beam*kernel;
     total+=kernel;
   }
-  return vec4(mix(vec3(1.),lit/total,weight),gap/total.r*weight);
+  vec3 beam=lit/total;
+  if(sourceSlope>0.&&all(lessThan(abs(clip.xy),vec2(.90))))
+    beam=emitterShadow(at,q.z,slope,beam);
+  return vec4(mix(vec3(1.),beam,weight),gap/total.r*weight);
 }
 `;

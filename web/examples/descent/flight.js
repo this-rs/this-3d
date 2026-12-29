@@ -1106,7 +1106,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     }finally{camera.clearViewOffset();}
   }
   function drawFrame(progress,{yaw=0,pitch=0,x=0,z=0,cull=true,clipWaterline=cull,elapsed=0,time=elapsed,weatherTime=0,observer='human',orbit,aim,inspectFall,hailProgress=1,inspectWaves=false,inspectRipples=false,groundCamera,
-    thirdPerson=false,detail=false,grazing=false,handFocus=0,footContact,snowfall=0,snowTime=time,fallTime=weatherTime,faunaTime=time,distance=0,moving=false,run=false,heading=yaw,pace,dive=0,wetsuit=false}={}) {
+    thirdPerson=false,detail=false,grazing=false,handFocus=0,footContact,snowfall=0,snowTime=time,fallTime=weatherTime,faunaTime=time,distance=0,moving=false,run=false,heading=yaw,pace,exertion,dive=0,wetsuit=false}={}) {
     seconds.value=time;
     shared.impostors.refresh();
     const anchor=aim?.altitude??(aim?Math.max(0,aim.frame.height(0,0)):landing);
@@ -1222,7 +1222,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
       // One coarse cell of overlap covers the MSAA footprint at the cut.
       tile.set(local.x,local.z,local.half-.125);
     }else tile.z=0;
-    const state=simulate({x,z,heading,elapsed,time,distance,moving,run,pace,dive,wetsuit,landed:clearance<7,
+    const state=simulate({x,z,heading,elapsed,time,distance,moving,run,pace,exertion,dive,wetsuit,landed:clearance<7,
       footContact:footContact??(moving||distance>0)});
     if(clearance<7&&fall&&floor<1){
       rainImpacts(wake,groundAt,x,z,elapsed,lastFall,fallTime,fall.rain,fall.snow,fall.hail,fall.hailBody);

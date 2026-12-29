@@ -139,7 +139,7 @@ export function createGaze(root,rest){
     const slot=Math.floor(seconds/interval),start=onset(slot);
     const elapsed=seconds-start;
     const extra=briefBlink(slot,start,elapsed);
-    // In a portrait, acknowledge a nearby observer within a narrow cone.
+    // In a portrait, acknowledge a nearby observer within comfortable ocular reach.
     // In motion the fixation stays down the path, independent of the camera.
     const resting=restWeight(seconds,walking);
     followFixation(seconds,slot,resting);
@@ -147,7 +147,7 @@ export function createGaze(root,rest){
     centre.copy(eyes[0].position).lerp(eyes[eyes.length-1].position,.5);
     direction.subVectors(target,centre);
     const distance=direction.length();
-    const attention=resting*smoothstep(direction.z/Math.max(1.e-6,distance),.84,.97)*
+    const attention=resting*smoothstep(direction.z/Math.max(1.e-6,distance),.705,.988)*
       (1-smoothstep(distance,1.4,3.8));
     saccade(point,next,slot,elapsed);
     // Keep a comfortable convergence distance in very tight close-ups.
@@ -179,7 +179,7 @@ export function createGaze(root,rest){
       // The held smile already raises the lower lid. A second resting
       // closure here would make the pupil disappear behind the lashes.
       const posed=smoothstep(entry.raw,.04,.22)*held;
-      const follow=clamp(.145-.123*posed+.74*lower,.012,.28);
+      const follow=clamp(.116-.094*posed+.74*lower,.012,.28);
       lid.value=weights[index]=1-(1-closure)*(1-extra)*(1-follow);
     }
     // A linear morph travels along a chord of the eyeball. Allow for the
