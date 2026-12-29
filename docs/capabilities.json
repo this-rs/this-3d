@@ -1002,7 +1002,7 @@
    "entries": [],
    "crates": ["this-3d-flora"],
    "takes": "the numbers of a species, a number of years, what stands around, and a seed",
-   "gives": "a tree that has grown in that light: its wood down to the last bud, its roots and the ground that they lift, its leaves with their veins, its bark, and what has fallen from it; as lines, as triangles for any distance down to a portrait of six, as pictures that go on over their edges, or as one file",
+   "gives": "a tree that has grown in that light: its wood down to the last bud, its roots and the ground that they lift, its leaves with their veins, its bark, and what has fallen from it; as lines, as triangles for any distance, as its own portrait, as pictures that go on over their edges, or as one file",
    "formats": ["glTF 2.0"],
    "stability": "experimental",
    "levels": {"node": "absent", "browser": "absent", "native": "verified", "leptos": "absent"},
