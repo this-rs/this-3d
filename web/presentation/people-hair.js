@@ -1,3 +1,4 @@
+import {hairline} from './people-hairline.js';
 import {createHairMotion} from './people-hair-motion.js';
 import {
   DataTexture,DoubleSide,InstancedBufferAttribute,InstancedBufferGeometry,
@@ -51,8 +52,15 @@ uniform vec3 corner;
 uniform float span,widthScale,softAge;
 uniform int nodes;
 attribute vec4 dye;
+#ifdef PEOPLE_HAIR_DEPTH
+  varying vec2 vHighPrecisionZW;
+#endif
 varying vec3 strand,viewRay,outward,colour;
 varying float exposure,tilt;
+#ifdef PEOPLE_FINE
+  varying vec2 coverage;
+#endif
+uniform float viewportHeight;
 vec4 sampleCurve(int k){
   int i=gl_InstanceID*nodes+clamp(k,0,nodes-1);
   vec4 q=vec4(texelFetch(curves,ivec2(i%1024,i/1024),0))/65535.;
@@ -69,12 +77,16 @@ void main(){
   // Never move the follicle or the end, or pull tight curls into the scalp.
   exposure=dot(vec3(before.w,p.w,after.w),vec3(.18,.64,.18));
   float loose=smoothstep(.04,.52,exposure);
-  if(nodes==20&&k>1&&k<nodes-1)
-    p.xyz+=(before.xyz+after.xyz-2.*p.xyz)*(.07+.18*loose);
+  if(nodes==20&&k>0&&k<nodes-1){
+    // Long guides can turn sharply at the very first sample above the
+    // crown. Round it too, preserving the lift of short, fine roots.
+    float freeBend=k==1?smoothstep(.0001,.0009,dot(d,d)):1.;
+    p.xyz+=(before.xyz+after.xyz-2.*p.xyz)*(.07+.24*loose)*freeBend;
+  }
   vec3 tangent=d*inversesqrt(max(dot(d,d),1.e-14));
   vec3 v=(modelViewMatrix*vec4(p.xyz,1.)).xyz;
   vec3 line=mat3(modelViewMatrix)*tangent;
-  vec3 side=cross(line,v);
+  vec3 side=cross(line,isOrthographic?vec3(0.,0.,-1.):v);
   side*=inversesqrt(max(dot(side,side),1.e-14));
   float signSide=(gl_VertexID%2==0)?-1.:1.;
   // Instance order is a stable prefix at every distance. Vary cuticle
@@ -86,7 +98,18 @@ void main(){
   // Buried bundles stand for multiple hairs. Individual flyaways do not.
   taper*=1.-.55*loose;
   float radius=.00015*dye.a*widthScale*taper*length(modelViewMatrix[0].xyz);
+  #ifdef PEOPLE_FINE
+    // Integrate a subpixel hair across neighbouring pixels. A wider strip
+    // with conserved opacity keeps dark isolated samples off the skin.
+    float pixel=2.*(isOrthographic?1.:-v.z)/(viewportHeight*projectionMatrix[1][1]);
+    float footprint=max(radius,pixel);
+    coverage=vec2(signSide,radius/footprint);
+    radius=footprint;
+  #endif
   gl_Position=projectionMatrix*vec4(v+side*radius*signSide,1.);
+  #ifdef PEOPLE_HAIR_DEPTH
+    vHighPrecisionZW=gl_Position.zw;
+  #else
   strand=line;
   viewRay=-v;
   outward=normalMatrix*(p.xyz-skull);
@@ -94,6 +117,7 @@ void main(){
   float silver=.19*fade+.68*smoothstep(seed.x,seed.x+.54,.92*fade);
   vec3 pigment=mix(dye.rgb*dye.rgb,vec3(.25,.235,.213)*(.75+.4*seed.y),silver);
   colour=pigment*(.79+.16*root+.26*t*t);
+  #endif
 }`;
 
 const fragmentShader=/* glsl */`
@@ -101,6 +125,9 @@ const fragmentShader=/* glsl */`
 #include <lights_pars_begin>
 varying vec3 strand,viewRay,outward,colour;
 varying float exposure,tilt;
+#ifdef PEOPLE_FINE
+  varying vec2 coverage;
+#endif
 vec3 fibreLight(vec3 t,vec3 v,vec3 n,vec3 l){
   float sl=clamp(dot(t,l),-1.,1.);
   float nl=dot(n,l);
@@ -137,6 +164,9 @@ void main(){
   #endif
   float open=sqrt(max(exposure,0.));
   gl_FragColor=vec4(colour*fill*RECIPROCAL_PI*(.32+.68*open)+light*(.13+.87*open),1.);
+  #ifdef PEOPLE_FINE
+    gl_FragColor.a=coverage.y*(1.-abs(coverage.x));
+  #endif
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
@@ -176,7 +206,37 @@ function clearJaw(texels,set,skull,count){
   }
 }
 
-function makeSet(set,points,teintes,pose){
+// Spend more of each exposed guide's twenty samples where it turns
+// over the crown. A cubic B-spline rounds the wire-like corners without
+// increasing the draw count or changing the endpoints of the fibre.
+function roundCrown(texels,set,skull,count){
+  const step=set.grand/65535,top=(skull.y+.157-set.de[1])/step;
+  const guide=new Uint16Array(80);
+  for(let root=0;root<count*80;root+=80){
+    let high=false;
+    for(let i=root+4;i<root+48;i+=4){
+      if(texels[i+1]>top||texels[i+3]>34000){high=true;break;}
+    }
+    if(!high||texels[root+1]<(skull.y+.055-set.de[1])/step)continue;
+    guide.set(texels.subarray(root,root+80));
+    // Suppress isolated peaks gradually, keeping variation in height.
+    for(let i=5;i<77;i+=4){
+      const excess=Math.max(0,guide[i]-top);
+      guide[i]-=Math.round(.48*excess*excess/(excess+.004/step));
+    }
+    for(let k=1;k<19;k++){
+      const t=k*(.55+.45*k/19),i=Math.floor(t),u=t-i,v=1-u;
+      const a=v*v*v,b=4-6*u*u+3*u*u*u,c=4-6*v*v+3*v*v*v,d=u*u*u;
+      for(let j=0;j<4;j++){
+        const s=i*4+j;
+        texels[root+4*k+j]=Math.round((a*guide[i?s-4:j]+b*guide[s]+
+          c*guide[s+4]+d*guide[s+8])/6);
+      }
+    }
+  }
+}
+
+function makeSet(set,points,teintes,pose,fine=false){
   const count=teintes.count,nodes=set.noeuds;
   if(![5,20].includes(nodes)||!count||count>24000||points.count!==nodes*count||
     points.isInterleavedBufferAttribute||teintes.isInterleavedBufferAttribute||
@@ -186,7 +246,10 @@ function makeSet(set,points,teintes,pose){
     throw new Error('Invalid People lead hair accessors');
   const rows=Math.ceil(points.count/1024),texels=new Uint16Array(1024*rows*4);
   texels.set(points.array);
-  if(nodes===20)clearJaw(texels,set,pose.skull.value,count);
+  if(nodes===20){
+    roundCrown(texels,set,pose.skull.value,count);
+    clearJaw(texels,set,pose.skull.value,count);
+  }
   const texture=new DataTexture(texels,1024,rows,RGBAIntegerFormat,UnsignedShortType);
   texture.needsUpdate=true;
   const g=new InstancedBufferGeometry(),indices=[];
@@ -195,16 +258,23 @@ function makeSet(set,points,teintes,pose){
   g.setAttribute('dye',new InstancedBufferAttribute(teintes.array,4,true));
   const uniforms={...UniformsUtils.clone(UniformsLib.lights),curves:{value:texture},
     corner:{value:new Vector3().fromArray(set.de)},span:{value:set.grand},nodes:{value:nodes},
-    widthScale:{value:1},...pose};
+    widthScale:{value:1},viewportHeight:{value:1},...pose};
   const material=new ShaderMaterial({uniforms,vertexShader,fragmentShader,side:DoubleSide,lights:true});
   const mesh=new Mesh(g,material);
-  mesh.name='People strands '+nodes;
+  if(fine){
+    material.transparent=true;
+    material.depthWrite=false;
+    material.forceSinglePass=true;
+    material.defines.PEOPLE_FINE=1;
+  }
+  mesh.name=fine?'People hairline':'People strands '+nodes;
   mesh.frustumCulled=false; // positions live in the lookup texture
   mesh.visible=false;
-  return {mesh,update(pixels){
-    const drawn=Math.min(count,Math.ceil(pixels*(nodes===20?22:34)));
+  return {mesh,update(pixels,height){
+    uniforms.viewportHeight.value=height;
+    const drawn=Math.min(count,Math.ceil(pixels*(fine?5:nodes===20?22:34)));
     g.instanceCount=drawn;
-    uniforms.widthScale.value=set.vaut*count/drawn;
+    uniforms.widthScale.value=set.vaut*(fine?Math.min(1.6,count/drawn):count/drawn);
   },dispose(){
     mesh.removeFromParent();
     g.dispose();
@@ -234,14 +304,14 @@ export function createPeopleHair(gltf,softAge={value:0}){
     return {bone,bind,matrix};
   });
   const layers=[];
-  // The generated ribbons carry the same bundle silhouette. Reuse their
-  // buffers in the shadow pass only, including the shoulder deformation.
+  // Fall back to the authored ribbons for mixed grooms and distant LODs.
   const proxy=new Mesh(ribbons.geometry,ribbons.material);
   proxy.name='People hair shadow';
   proxy.layers.set(peopleHairShadowLayer);
   proxy.castShadow=true;
   proxy.frustumCulled=false;
   proxy.customDepthMaterial=new MeshDepthMaterial();
+  const ribbonDepth=proxy.customDepthMaterial;
   const original=ribbons.material,depth=ribbons.customDepthMaterial;
   const distant=original.clone();
   function deform(shader){
@@ -276,9 +346,37 @@ export function createPeopleHair(gltf,softAge={value:0}){
       attach(layer.mesh);
       layers.push(layer);
     }
+    if(sets.length===1&&sets[0].noeuds===20){
+      const layer=layers[0].mesh;
+      // Use the same curves in the local sun pass, within the original
+      // triangle budget. Broad ribbon ends cast sawteeth on the forehead.
+      const count=Math.floor((ribbons.geometry.index?.count??0)/layer.geometry.index.count);
+      if(count){
+        const geometry=new InstancedBufferGeometry();
+        geometry.setIndex(layer.geometry.index);
+        geometry.setAttribute('dye',layer.geometry.attributes.dye);
+        geometry.instanceCount=Math.min(count,data[0][1].count);
+        proxy.geometry=geometry;
+        proxy.customDepthMaterial=new MeshDepthMaterial({side:DoubleSide});
+        // Preserve the bulk of each bundle while leaving gaps for light
+        // between the exposed guides. Keep shadow width independent of LOD.
+        const scale=sets[0].vaut*data[0][1].count/geometry.instanceCount;
+        proxy.customDepthMaterial.onBeforeCompile=shader=>{
+          const {curves,corner,span,nodes}=layer.material.uniforms;
+          Object.assign(shader.uniforms,pose,{curves,corner,span,nodes,widthScale:{value:.64*scale}});
+          shader.vertexShader='#define PEOPLE_HAIR_DEPTH\n'+vertexShader;
+        };
+      }
+      const fringe=hairline(gltf.scene,skull,sets[0],...data[0]);
+      if(fringe){
+        const layer=makeSet(...fringe,pose,true);
+        attach(layer.mesh);
+        layers.push(layer);
+      }
+    }
     attach(proxy);
     ribbons.material=distant;
-    ribbons.customDepthMaterial=proxy.customDepthMaterial;
+    ribbons.customDepthMaterial=ribbonDepth;
   }).catch(error=>{
     dispose();
     throw error;
@@ -304,7 +402,7 @@ export function createPeopleHair(gltf,softAge={value:0}){
     }
     for(const layer of layers){
       layer.mesh.visible=near;
-      if(near)layer.update(pixels);
+      if(near)layer.update(pixels,viewportHeight);
     }
   }
   function dispose(){
@@ -315,7 +413,11 @@ export function createPeopleHair(gltf,softAge={value:0}){
     ribbons.customDepthMaterial=depth;
     distant.dispose();
     proxy.removeFromParent();
-    proxy.customDepthMaterial.dispose();
+    if(proxy.geometry!==ribbons.geometry){
+      proxy.geometry.dispose();
+      proxy.customDepthMaterial.dispose();
+    }
+    ribbonDepth.dispose();
     for(const layer of layers)layer.dispose();
   }
   return {ready,update,dispose};

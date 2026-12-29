@@ -135,3 +135,68 @@ test('age follows the same live uniform through curve and ribbon LODs',async()=>
   equal(head.children[1].material.uniforms.softAge.value,0);
   standard.dispose();
 });
+
+test('front follicles follow the skin and the sun samples the same curves within the card budget',async()=>{
+  const {head,hair,gltf,attrs,camera,scene}=setup();
+  hair.userData.this.meches.length=1;
+  hair.geometry.setIndex(new Array(2*19*6).fill(0));
+  const face=new Mesh();
+  face.material.name='face';
+  face.geometry.setAttribute('position',new BufferAttribute(new Float32Array([
+    -.03,1.67,.11, .03,1.67,.11, 0,1.75,.09,
+  ]),3));
+  face.geometry.setIndex([0,1,2]);
+  scene.add(face);
+  for(let i=0;i<20;i++){
+    const xyz=[.2,.405+i*.001,.301];
+    attrs[0].array.set([...xyz.map(x=>Math.round(x*65535/.6)),30000],4*i);
+  }
+  const strands=createPeopleHair(gltf);
+  await strands.ready;
+  camera.position.z=.5;
+  strands.update(camera,800);
+  const fine=head.getObjectByName('People hairline');
+  const proxy=head.getObjectByName('People hair shadow');
+  const long=head.getObjectByName('People strands 20');
+  equal(proxy.geometry.instanceCount,2);
+  const shader={uniforms:{}};
+  proxy.customDepthMaterial.onBeforeCompile(shader);
+  equal(shader.uniforms.curves,long.material.uniforms.curves);
+  equal(fine.geometry.instanceCount,5);
+  const data=fine.material.uniforms.curves.value.image.data;
+  const roots=new Set();
+  for(let i=0;i<100;i+=20){
+    roots.add(data[i]);
+    for(const k of [0,2]){
+      const y=1.3+data[i+4*k+1]*.6/65535;
+      const z=-.2+data[i+4*k+2]*.6/65535;
+      const skin=.11-.25*(y-1.67);
+      if(k===0)ok(z<skin&&z>skin-.00015);
+      else ok(z>skin);
+    }
+  }
+  equal(roots.size,5);
+  strands.dispose();
+  equal(head.children.length,1);
+});
+
+test('crown sampling rounds a high corner while preserving roots, tips and strip budget',async()=>{
+  const {head,gltf,attrs}=setup(),source=attrs[0].array;
+  for(let k=0;k<20;k++){
+    const xyz=[.2+k*.004,k===4?.478:.45,.23-k*.007];
+    source.set([...xyz.map(x=>Math.round(x*65535/.6)),30000],4*k);
+  }
+  const original=source.slice(0,80),strands=createPeopleHair(gltf);
+  await strands.ready;
+  const long=head.getObjectByName('People strands 20');
+  const data=long.material.uniforms.curves.value.image.data;
+  equal(long.geometry.index.count,6*19);
+  for(let i=0;i<80;i++){
+    equal(source[i],original[i]);
+    if(i<4||i>=76||i%4===3)equal(data[i],original[i]);
+  }
+  const peak=Math.max(...Array.from({length:20},(_,k)=>data[k*4+1]));
+  ok(peak<original[17]&&peak>original[1]);
+  ok(data[4]<original[4]);
+  strands.dispose();
+});

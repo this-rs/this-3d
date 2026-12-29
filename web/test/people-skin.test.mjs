@@ -106,3 +106,23 @@ test('only an annotated mouth with its aperture and tissue data overrides standa
   match(shader.fragmentShader,/faceSun\(n,light.direction\)/);
   match(shader.fragmentShader,/indirectDiffuse\*=aperture/);
 });
+
+test('corneal shading tracks eye orientation while the pupils share the same response',()=>{
+  const lid={value:.21},hippus={value:.061};
+  for(const sign of [-1,1]){
+    const g=new BufferGeometry(),m=new MeshStandardMaterial();
+    g.setAttribute('_seen',new Float32BufferAttribute([1,1,1,1],4));
+    m.userData.this={oeil:{iris:[.04,.02,.012]}};
+    const mesh=new Mesh(g,m);
+    mesh.position.x=sign*.031;
+    dressSurface(mesh,lid,{hippus});
+    const shader=compile(m,ShaderLib.standard);
+    mesh.rotation.y=.1;
+    equal(shader.uniforms.eyePose.value,mesh.quaternion);
+    equal(shader.uniforms.eyeSide.value,sign);
+    equal(shader.uniforms.hippus,hippus);
+    equal(shader.uniforms.lid,lid);
+    match(shader.vertexShader,/socket=.*cross\(eyePose/);
+    match(shader.fragmentShader,/margin=socket.y/);
+  }
+});

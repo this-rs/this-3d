@@ -41,6 +41,11 @@ float tongue=step(1.5,oralKind)-enamel;
 // Enamel returns skylight through a much longer scattering path than
 // the lining. Attenuate by visible solid angle even at a narrow smile.
 float admission=mix(.21+.24*enamel,1.05,smoothstep(.015,.61,lipOpening));
+// Enamel scatters some skylight laterally into the narrow contact
+// between adjacent crowns. A receding canine sees less of the opening.
+float front=smoothstep(101.,107.,oralPoint.z);
+sees=mix(sees,max(sees,.76),.44*enamel*front);
+admission*=1.-.39*enamel*(1.-front)*(1.-smoothstep(.2,.7,lipOpening));
 float aperture=saturate(mix(sees,sqrt(sees),.34+.42*enamel)*admission);
 float scale=length(fwidth(oralPoint));
 float closeUp=1.-smoothstep(.20,.85,scale);
@@ -64,7 +69,19 @@ export function dressMouth(material,field){
     shader.vertexShader=oralVaryings+'attribute float _kind;\n'+
       shader.vertexShader.replace('#include <begin_vertex>',`$&
         oralPoint=position*1000.;
-        oralKind=_kind;`)
+        oralKind=_kind;
+        // The two upper central incisors of the People lead project
+        // beyond the lower row (z <= 105.61 mm). Narrow the contact,
+        // retaining an open embrasure towards the biting edge.
+        if(_kind>2.5){
+          float x=oralPoint.x+.1;
+          float crown=smoothstep(105.64,106.27,oralPoint.z)
+            *(1.-smoothstep(1.,5.,abs(x)));
+          float tip=smoothstep(1581.2,1585.,oralPoint.y);
+          float taper=min(abs(x)*.79,.265);
+          vec2 offset=vec2(.13-.18*tip-sign(x)*taper,.11*sign(x)*(1.-tip));
+          transformed.xy+=.001*crown*offset;
+        }`)
         .replace('#include <skinnormal_vertex>',`$&
           mat3 oralFrame=normalMatrix;
           #ifdef USE_SKINNING

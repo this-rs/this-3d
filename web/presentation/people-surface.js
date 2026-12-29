@@ -11,7 +11,7 @@ import {faceSunGLSL} from './people-sun.js';
 
 const skinLight=faceSunGLSL+/* glsl */`
 vec3 pigment,dermis;
-float openness,curvature;
+float openness,curvature,lipFilm;
 #ifdef PEOPLE_FACE
   varying vec4 skinWall;
   // Mean free paths in mm, matching living_through in People. Evaluate
@@ -60,8 +60,8 @@ void skinDirect(IncidentLight light,vec3 p,vec3 n,vec3 v,vec3 cc,PhysicalMateria
     (pigment*(into*beam.rgb*comes+bounce)+sqrt(pigment)*entry);
   // Keep the dielectric reflection sharp and achromatic. Reduce grazing
   // specular on down, especially where a normal map faces past the eye.
-  light.color*=beam.b*comes*openness*smoothstep(0.,.16,dot(n,v))*.69;
-  m.roughness=mix(m.roughness,.81,pow(1.-saturate(dot(n,v)),3.));
+  light.color*=beam.b*comes*openness*smoothstep(0.,.16,dot(n,v))*mix(.69,1.,lipFilm);
+  m.roughness=mix(m.roughness,mix(.81,.34,lipFilm),pow(1.-saturate(dot(n,v)),3.));
   RE_Direct_Physical(light,p,n,v,cc,m,lit);
   lit.directDiffuse=diffuse;
 }
@@ -76,6 +76,24 @@ const throughSky=/* glsl */`
 // AO has already limited the available incoming energy here.
 reflectedLight.indirectDiffuse*=1.+(1.-openness)*pigment;
 #ifdef PEOPLE_FACE
+  // A thin saliva film sees reflected sky through the moving opening.
+  // Three already provides this term from an environment map, if present.
+  #ifndef USE_ENVMAP
+    if(lipFilm>.001){
+      vec3 reflected=reflect(-geometryViewDir,normal);
+      vec3 incoming=vec3(0.);
+      #ifdef NADIR_DAYLIGHT
+        vec3 skyRay=reflected*mat3(viewMatrix);
+        incoming=dayAmbient(skyRay,peopleVis);
+      #elif NUM_HEMI_LIGHTS > 0
+        for(int j=0;j<NUM_HEMI_LIGHTS;j++){
+          incoming+=getHemisphereLightIrradiance(hemisphereLights[j],reflected)*RECIPROCAL_PI;
+        }
+      #endif
+      float fresnel=.021+.979*pow(1.-saturate(dot(geometryViewDir,normal)),5.);
+      reflectedLight.indirectSpecular+=incoming*(openness*openness*lipFilm*fresnel);
+    }
+  #endif
   vec3 outer=opposite();
   vec3 skyAtEntry=vec3(0.);
   #ifdef NADIR_DAYLIGHT
@@ -91,7 +109,18 @@ reflectedLight.indirectDiffuse*=1.+(1.-openness)*pigment;
 
 const eyeLight=faceSunGLSL+/* glsl */`
 uniform vec3 irisColour;
-uniform float lid;
+uniform float lid,eyeSide,hippus;
+varying vec3 socket;
+// Circular noise for the iris stroma. Interpolate through the angular
+// seam and decorrelate the two irises without a new texture.
+float irisFibre(float turns,float phase){
+  float t=turns*phase+eyeSide*3.89;
+  vec2 i=mod(floor(t)+vec2(0.,1.),turns);
+  vec2 f=fract((i+eyeSide*71.)*vec2(.1031));
+  f*=f+33.33;
+  f=fract(f*(f+f));
+  return mix(f.x,f.y,smoothstep(0.,1.,fract(t)))*2.-1.;
+}
 varying vec4 opening;
 varying vec2 plane;
 varying mat3 eyeFrame;
@@ -103,7 +132,7 @@ void eyeDirect(IncidentLight light,vec3 p,vec3 n,vec3 v,vec3 cc,PhysicalMaterial
   vec3 h=normalize(v+light.direction);
   float cone=max(0.,1.-dot(n,h));
   // Integrate a small highlight over the footprint of a fragment.
-  float reflection=.004*exp(-cone/blur)/blur;
+  float reflection=.0028*exp(-cone/blur)/blur;
   lit.directDiffuse+=light.color*beam.rgb*eyeBase*RECIPROCAL_PI*nl;
   lit.directSpecular+=light.color*beam.b*reflection*glint;
 }
@@ -124,25 +153,27 @@ float radius=length(q);
 float angle=atan(q.y,q.x+1.e-6);
 // Interrupt the radial fibres with the uneven collarette and the
 // concentric contraction furrows in the outer iris.
-float ring=radius+.13*sin(angle*7.)+.12*sin(11.*angle+1.6*radius);
+float phase=angle*RECIPROCAL_PI2;
+float arc=irisFibre(13.,phase);
+float ring=radius+.24*arc+.13*irisFibre(27.,phase+radius*.004);
 float collarette=1.-smoothstep(.07,.38+fine,abs(ring-2.7));
-float folds=angle+.045*sin(11.*angle)+.012*sin(5.*radius+17.*angle)
-  +.013*collarette*sin(angle*21.);
-float fibres=sin(29.*folds+radius)+.6*sin(53.*angle+1.7*radius);
-fibres+=.38*sin(97.*folds-.9*radius)*(1.-smoothstep(.08,.33,fine));
+float folds=phase+.003*arc*radius+.002*collarette*irisFibre(21.,phase);
+float fibres=irisFibre(61.,folds)+.58*irisFibre(110.,folds-.003*radius);
+fibres+=.44*irisFibre(177.,folds)*(1.-smoothstep(.08,.33,fine));
 float day=0.;
 #ifdef NADIR_DAYLIGHT
   day=saturate(dayFill(sun.y).g);
 #elif NUM_HEMI_LIGHTS > 0
   day=saturate(.6*hemisphereLights[0].skyColor.g);
 #endif
-float pupil=mix(2.42,1.61,day);
+// Shared autonomic fluctuations, in mm. Keep the two pupils coupled.
+float pupil=mix(2.76,1.88,day)+hippus;
 float edge=.10+.32*fine;
 float detail=1.-smoothstep(.16,.68,fine);
 float furrows=.13*smoothstep(3.2,4.4,radius)*sin(11.*ring+sin(angle*5.));
-vec3 iris=irisColour*(1.28+detail*(.35*fibres+.32*collarette+furrows));
+vec3 iris=irisColour*(1.17+detail*(.54*fibres+.33*collarette+furrows));
 iris*=mix(vec3(1.13,.77,.48),vec3(.82,1.,1.02),smoothstep(2.,4.,radius+.22*fibres));
-iris*=1.-.83*smoothstep(4.2,5.69,radius);
+iris*=1.-.83*smoothstep(4.24,5.57,radius+.12*fibres);
 iris=mix(vec3(.0015),iris,smoothstep(pupil-edge,pupil+edge,radius));
 // Blood supply shows through at the canthi. The lid limits the solid
 // angle of sky seen by the sclera even when the sun is unobstructed.
@@ -157,14 +188,24 @@ float mask=1.-smoothstep(5.27-edge,5.98+edge,r);
 white*=.72+.28*smoothstep(5.6,6.75,r);
 float sees=opening.w*(1.-.68*lid);
 eyeBase=mix(white,iris,mask)*(.24+.76*smoothstep(.32,.98,sees));
-eyeBase*=1.-.66*smoothstep(-.86,3.8,plane.y+lid*4.6);
-eyeBase*=.79+.21*smoothstep(-4.3,-1.7,plane.y);
+// Work in the head frame so occlusion follows the lid, never the iris.
+// Approximate the lower margin from the People eye aperture in mm.
+float along=socket.x*eyeSide;
+float margin=socket.y+5.23-.031*(along-1.6)*(along-1.6)-.87*lid;
+float tear=1.-smoothstep(.055,.32+fine*.51,abs(margin-.41));
+tear*=(1.-smoothstep(7.,10.,abs(along)))*(1.-smoothstep(.16,.53,lid));
+eyeBase*=1.-.72*smoothstep(-2.,3.2,socket.y+lid*5.2+.013*along*along);
+eyeBase*=mix(vec3(.81,.52,.45),vec3(1.),smoothstep(.0,1.47,margin));
 diffuseColor.rgb=eyeBase;
 normal=normalize(eyeFrame*wet);
 cup=normalize(eyeFrame*mix(wet,vec3(-q*.10,1.),mask));
 vec3 back=reflect(-viewLocal,wet);
 float away=length((back.xy-opening.xy)/vec2(.98,max(sees,.08)))+step(back.z,0.);
-glint=(1.-smoothstep(.66,1.16,away))*smoothstep(.12,.62,sees);
+// Do not re-image the same point source where the steep cornea
+// transitions to the flatter globe. Outside the limbus the diffuse
+// reflection of the tear film replaces the sharp specular peak.
+float cornealDisc=1.-smoothstep(4.44,5.46,r);
+glint=cornealDisc*(1.-smoothstep(.66,1.16,away))*smoothstep(.12,.62,sees);
 // A wet cornea reflects the actual sky independently of the direct
 // glint. Its horizon moves with the gaze and the viewing angle.
 vec3 reflected=(eyeFrame*back)*mat3(viewMatrix);
@@ -175,7 +216,7 @@ vec3 environment=vec3(0.);
       smoothstep(.08,.72,reflected.y));
 #elif NUM_HEMI_LIGHTS > 0
   for(int j=0;j<NUM_HEMI_LIGHTS;j++){
-    environment+=hemisphereLights[j].skyColor*RECIPROCAL_PI;
+    environment+=getHemisphereLightIrradiance(hemisphereLights[j],eyeFrame*back)*RECIPROCAL_PI;
   }
 #endif
 // The solar disc is occluded sharply by the lid. A much wider
@@ -183,10 +224,12 @@ vec3 environment=vec3(0.);
 float skyOpening=(1.-smoothstep(.79,1.55,away))*smoothstep(.04,.44,sees);
 // The lid clips the angular extent of the reflection. The visible
 // sky darkens smoothly across the wet surface as the eye narrows.
-float windowLight=1.-smoothstep(.19,1.08,away);
-skyReflection=environment*skyOpening*fresnel*(.53+1.23*windowLight)
-  *smoothstep(-.24,.19,reflected.y);
-blur=.0015+min(.08,.0013*fine*fine);
+float windowLight=1.-smoothstep(.36,.92,away);
+skyReflection=environment*skyOpening*fresnel*(.5+1.14*windowLight)
+  *smoothstep(-.29,.21,reflected.y);
+// The concave meniscus receives sky below the corneal reflection.
+skyReflection+=environment*(.066*tear*sees);
+blur=.00123+.0031*(1.-cornealDisc)+min(.08,.0013*fine*fine);
 `;
 
 export function dressSurface(mesh,lid,field){
@@ -248,14 +291,17 @@ export function dressSurface(mesh,lid,field){
   if(eye?.iris?.length===3&&mesh.geometry.hasAttribute('_seen')){
     const irisColour={value:new Vector3().fromArray(eye.iris)};
     m.onBeforeCompile=shader=>{
-      Object.assign(shader.uniforms,field,{lid,irisColour});
+      Object.assign(shader.uniforms,field,{lid,irisColour,eyePose:{value:mesh.quaternion},eyeSide:{value:Math.sign(mesh.position.x)}});
       shader.vertexShader=`attribute vec4 _seen;
+        uniform vec4 eyePose;
+        varying vec3 socket;
         varying vec4 opening;
         varying vec2 plane;
         varying mat3 eyeFrame;
       `+shader.vertexShader.replace('#include <begin_vertex>',`$&
         opening=vec4(_seen.xyz*2.-1.,_seen.w);
         plane=position.xy*1000.;
+        socket=(position+2.*cross(eyePose.xyz,cross(eyePose.xyz,position)+eyePose.w*position))*1000.;
         eyeFrame=mat3(normalize(normalMatrix[0]),normalize(normalMatrix[1]),normalize(normalMatrix[2]));`);
       shader.fragmentShader=shader.fragmentShader
         .replace('#include <lights_physical_pars_fragment>','$&\n'+eyeLight)

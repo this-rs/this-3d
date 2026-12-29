@@ -132,7 +132,7 @@ export async function createPeopleLead(bytes,options={}){
   const rest=mixer.clipAction(gltf.animations.find(c=>c.name==='rest'));
   const gaze=createGaze(root,rest.getClip());
   const faceSun=createFaceSun(root),skin=createSkin(root,options);
-  const field={...faceSun.uniforms,...skin.uniforms};
+  const field={...faceSun.uniforms,...skin.uniforms,hippus:{value:0}};
   const geometry=new Set(),materials=new Set(),textures=new Set(),skeletons=new Set();
   root.traverse(obj=>{
     if(!obj.isMesh)return;
@@ -150,6 +150,12 @@ export async function createPeopleLead(bytes,options={}){
       obj.material=lash;
       dressLashes(obj,lash,field);
       obj.castShadow=false;
+    }
+    // GLTFLoader shares one material between the two eyeballs. The
+    // opening and tear meniscus need each eye's own local orientation.
+    if(obj.material.userData.this?.oeil){
+      materials.add(obj.material);
+      obj.material=obj.material.clone();
     }
     dressSurface(obj,gaze.lid,field);
     if(obj.customDepthMaterial)materials.add(obj.customDepthMaterial);
@@ -174,6 +180,7 @@ export async function createPeopleLead(bytes,options={}){
   }
   return {group,play,setSkin:skin.setSkin,shade:faceSun.shade,
     update(camera,height,seconds,avatar,moving=!!avatar){
+      field.hippus.value=.063*Math.sin(seconds*2.7)+.031*Math.sin(seconds*4.32+.34);
       gaze.restore();
       mixer.setTime(seconds);
       if(avatar){

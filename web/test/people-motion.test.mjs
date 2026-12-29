@@ -92,3 +92,139 @@ test('brief binocular changes of fixation stay repeatable and do not steer a run
   deepEqual(pose(.7),first);
   deepEqual(pose(.7,true),pose(1.7,true));
 });
+
+test('resting eyes settle together, look down, and vary their timing beyond the source loop',()=>{
+  const head=new Group(),camera=new PerspectiveCamera();
+  head.name='Head';
+  const eyes=['eye_left','eye_right'].map((name,i)=>{
+    const eye=new Group();
+    eye.name=name;
+    eye.position.x=i?-.031:.031;
+    head.add(eye);
+    return eye;
+  });
+  head.morphTargetDictionary={'eye-blink':0};
+  head.morphTargetInfluences=[0];
+  const gaze=createGaze(head,new AnimationClip('rest',12,[]));
+  camera.position.z=.75;
+  function pose(seconds){
+    gaze.restore();
+    gaze.update(camera,seconds,0,false);
+    return {yaw:eyes.map(e=>e.rotation.y),pitch:eyes[0].rotation.x,lid:gaze.lid.value};
+  }
+  const first=pose(.7);
+  deepEqual(pose(.9),first);
+  const ahead=pose(1.7),down=pose(4.5);
+  ok(down.pitch>ahead.pitch+.04&&down.lid>ahead.lid+.03);
+  let previous=pose(0),moving=0,different=0,blinks=0;
+  for(let i=1;i<=120*12;i++){
+    const current=pose(i/120);
+    const left=current.yaw[0]-previous.yaw[0],right=current.yaw[1]-previous.yaw[1];
+    ok(current.yaw[0]<current.yaw[1]);
+    ok(Math.abs(left-right)<.001&&Math.abs(left)<.04);
+    if(Math.abs(left)>.0001)moving++;
+    if(current.lid>.5&&previous.lid<=.5)blinks++;
+    if(Math.abs(pose(12+i/120).yaw[0]-current.yaw[0])>.01)different++;
+    previous=current;
+  }
+  ok(moving>30&&moving<180);
+  ok(different>360&&blinks>=1);
+  deepEqual(pose(.7),first);
+});
+
+test('a change in quaternion sign leaves the lid still and each eye keeps its own authored angle',()=>{
+  const head=new Group(),camera=new PerspectiveCamera();
+  head.name='Head';
+  head.morphTargetDictionary={'eye-blink':0};
+  head.morphTargetInfluences=[0];
+  const tracks=['eye_left','eye_right'].map((name,i)=>{
+    const eye=new Group();
+    eye.name=name;
+    head.add(eye);
+    const q=[.06,i?-.03:.03,0,Math.sqrt(1-.06**2-.03**2)];
+    return new QuaternionKeyframeTrack(name+'.quaternion',[0,1],[...q,...q.map(v=>-v)]);
+  });
+  const gaze=createGaze(head,new AnimationClip('rest',2,tracks));
+  camera.position.z=1;
+  gaze.update(camera,0,1,true);
+  const lid=gaze.lid.value;
+  ok(lid>.2);
+  ok(head.children[0].rotation.y>0&&head.children[1].rotation.y<0);
+  gaze.restore();
+  gaze.update(camera,1,1,true);
+  equal(gaze.lid.value,lid);
+});
+
+test('eyes lead a bounded neck and head turn, preserving the opening pose and the walker',()=>{
+  const neck=new Group(),head=new Group(),eye=new Group(),camera=new PerspectiveCamera();
+  neck.name='Neck';
+  head.name='Head';
+  head.position.set(0,.055,.022);
+  eye.name='eye_left';
+  eye.position.set(.031,.049,.092);
+  head.add(eye);
+  neck.add(head);
+  camera.position.set(0,.1,.84);
+  neck.rotation.x=.02;
+  head.rotation.z=-.03;
+  const gaze=createGaze(neck,new AnimationClip('rest',12,[]));
+  const angles=()=>[neck.quaternion.clone(),head.quaternion.clone()];
+  const raw=angles();
+  function pose(seconds,walking=false){
+    gaze.restore();
+    gaze.update(camera,seconds,0,walking);
+    return angles();
+  }
+  deepEqual(pose(.73),raw);
+  const before=pose(7.12),yaw=eye.rotation.y;
+  deepEqual(pose(7.22),before);
+  ok(Math.abs(eye.rotation.y-yaw)>.09);
+  const turn=pose(7.82);
+  const neckAngle=turn[0].angleTo(raw[0]),headAngle=turn[1].angleTo(raw[1]);
+  ok(neckAngle>.01&&headAngle>neckAngle);
+  ok(neckAngle+headAngle>.035&&neckAngle+headAngle<.09);
+  deepEqual(pose(7.82),turn);
+  deepEqual(pose(.73),raw);
+  deepEqual(pose(7.82),turn);
+  gaze.restore();
+  neck.rotation.y=-.21;
+  head.rotation.x=.16;
+  const walk=angles();
+  gaze.update(camera,7.82,0,true);
+  deepEqual(angles(),walk);
+  deepEqual(pose(7.84,true),walk);
+});
+
+test('gait changes blend the head and eyes together, while pauses and seeks stay deterministic',()=>{
+  const neck=new Group(),head=new Group(),eye=new Group(),camera=new PerspectiveCamera();
+  neck.name='Neck';
+  head.name='Head';
+  eye.name='eye_left';
+  neck.add(head);
+  head.add(eye);
+  camera.position.set(-.12,0,.8);
+  const gaze=createGaze(neck,new AnimationClip('rest',12,[]));
+  function pose(seconds,walking){
+    gaze.restore();
+    gaze.update(camera,seconds,0,walking);
+    return [neck.rotation.y,head.rotation.y,eye.rotation.y];
+  }
+  const rest=pose(7.76,false);
+  const first=pose(7.77,true),middle=pose(7.855,true);
+  deepEqual(pose(7.855,true),middle);
+  const moving=pose(7.96,true);
+  const stopped=pose(7.97,false),returning=pose(8.08,false);
+  for(let i=0;i<3;i++){
+    ok(Math.abs(rest[i])>.01);
+    ok(Math.abs(first[i]-rest[i])<.003);
+    ok(Math.abs(middle[i]/rest[i]-.5)<.2);
+    ok(Math.abs(moving[i])<1e-8);
+    ok(Math.abs(stopped[i])<.003);
+    ok(Math.abs(returning[i])>.005);
+  }
+  deepEqual(pose(7.76,false),rest);
+  pose(7.77,true);
+  deepEqual(pose(7.855,true),middle);
+  deepEqual(pose(17,true),moving);
+  deepEqual(pose(7.76,false),rest);
+});
