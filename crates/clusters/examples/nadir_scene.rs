@@ -5,7 +5,7 @@
 use serde_json::{Value, json};
 use std::{fs, io::BufWriter, path::Path};
 use this_3d_clusters::{
-    Options, Packed, Source, cook, glb,
+    CLUSTER, Options, Packed, Source, cook, glb,
     pictures::{self, Beyond, Picture},
 };
 
@@ -87,8 +87,28 @@ fn srgb(x: f32) -> u8 {
 fn unit_byte(v: f32) -> u8 {
     ((v * 0.5 + 0.5) * 255.).round().clamp(0., 255.) as u8
 }
-fn packed_at(p: &Packed) -> Value {
-    json!({"triangles":p.words[13],"clusters":p.words[5],"levels":p.words[12],"step":f32::from_bits(p.words[8]),"bytes":p.bytes().len()})
+fn packed_at(p: &Packed, finest: usize) -> Value {
+    json!({"triangles":finest,"given":p.words[13],"clusters":p.words[5],"levels":p.words[12],"step":f32::from_bits(p.words[8]),"bytes":p.bytes().len()})
+}
+/// Word 13 is merely `given` (input count). Sum actual level-zero cluster
+/// records in CLUS v3, so quantization/welding losses cannot pass this gate.
+fn finest_triangles(p: &Packed) -> R<usize> {
+    let words = p
+        .words
+        .get(p.parts().clusters)
+        .ok_or("invalid native cluster table")?;
+    if words.len() % CLUSTER != 0 {
+        return Err("incomplete native cluster record".into());
+    }
+    let mut total = 0usize;
+    for c in words.chunks_exact(CLUSTER) {
+        if (c[14] >> 16) & 31 == 0 {
+            total = total
+                .checked_add(((c[12] & 127) + 1) as usize)
+                .ok_or("finest count overflow")?;
+        }
+    }
+    Ok(total)
 }
 fn cook_surface(path: &Path, s: Source<'_>, step: f32) -> R<Value> {
     let p = cook(
@@ -100,15 +120,15 @@ fn cook_surface(path: &Path, s: Source<'_>, step: f32) -> R<Value> {
         },
     )
     .map_err(err)?;
-    if p.words[13] as usize != s.triangles.len() {
+    let finest = finest_triangles(&p)?;
+    if finest != s.triangles.len() || p.words[13] as usize != s.triangles.len() {
         return Err(format!(
-            "Native cooker lost source triangles: {} vs {}",
-            p.words[13],
+            "Native cooker lost finest source triangles: {finest} vs {}",
             s.triangles.len()
         ));
     }
     write(path, p.bytes())?;
-    Ok(packed_at(&p))
+    Ok(packed_at(&p, finest))
 }
 fn matter(name: &str, color: [f32; 3], roughness: f32, ior: f32, picture: Option<usize>) -> Value {
     json!({"name":name,"baseColor":color,"roughness":roughness,"metallic":0.,"ior":ior,"emissive":[0.,0.,0.],"picture":picture})
