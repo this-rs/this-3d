@@ -5,9 +5,12 @@
 //! not a certificate of navigation, mechanics, anatomy, or photorealism.
 
 pub mod choice;
+pub mod continuous;
 #[cfg(feature = "native-cook")]
 pub mod cook;
 pub mod native;
+#[cfg(feature = "terrain")]
+pub mod terrain;
 use choice::{ChoiceModel, Refusal, Resolved};
 /// Runtime consumers may depend on this sibling directly without a solver or authoring dependencies.
 pub use this_3d_measured_asset as measured_asset;
