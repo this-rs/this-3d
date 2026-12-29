@@ -97,14 +97,15 @@ export function createPlacement(origin){
   }
   // Distant records stay eight floats wide. Recover the tangent only
   // when a billboard is promoted to the detailed model by the walker.
-  function rotation(x,z){
+  function chartOf(x,z){
     const d=(x*x+z*z)/(4*R*R),k=1/(1+d),h=R*(1-d);
     const X=k*(x*ex+h*nx+z*sx),Y=k*(x*ey+h*ny+z*sy),Z=k*(x*ez+h*nz+z*sz);
     const scale=2*R/(R+Math.abs(Y));
-    return project(scale*X,scale*Z,Y<0?-1:1).turn;
+    return project(scale*X,scale*Z,Y<0?-1:1);
   }
+  const rotation=(x,z)=>chartOf(x,z).turn;
   const woods=(step,reach,salt,accept)=>visit(step,reach,salt,accept,true);
-  return {project,visit,woods,rotation,atLake:ny>0&&R*Math.hypot(nx,nz)<78};
+  return {project,chartOf,visit,woods,rotation,atLake:ny>0&&R*Math.hypot(nx,nz)<78};
 }
 
 // The same climate samples and clearance limits apply on both sides of

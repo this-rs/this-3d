@@ -61,7 +61,9 @@ export function plantCopse({mapSite,sites,lakeHeight,height,sun,shade,canopy,lim
   function plant(east,south,h,site) {
     if(!site&&lakeHeight(east,south)<.37)return;
     const {turn,...at}=site??mapSite.project(east,south);
-    const {x,z}=plan.settle(at.x,at.z,h>3?.045*h:.12)??at;
+    const settled=plan.settle(at.x,at.z,h>3?.045*h:.12);
+    if(!settled)return;
+    const {x,z}=settled;
     const y=height(x,z);
     const root=v(x,y,z),anchor=root.toArray(),big=h>3,project=shade.project(x,y,z);
     const girth=h*(.011+.006*rand());
