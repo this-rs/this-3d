@@ -10,8 +10,9 @@ import {createSkin} from './people-skin.js';
 import {dressLashes} from './people-lashes.js';
 import {createGaze} from './people-gaze.js';
 import {createFaceSun} from './people-sun.js';
+import {faceResolution} from './people-face-relief.js';
 import {refineBody} from './people-refine.js';
-import {dressSurface} from './people-surface.js';
+import {dressSurface,prepareFace} from './people-surface.js';
 import {createPeopleHair} from './people-hair.js';
 
 export function leadDocument(bytes){
@@ -181,6 +182,12 @@ export async function createPeopleLead(bytes,options={}){
   const gaze=createGaze(root,rest.getClip());
   const faceSun=createFaceSun(root),skin=createSkin(root,options);
   skin.bindExpressions(gltf.animations,mixer);
+  const faceRanges=[],head=root.getObjectByName('Head');
+  root.traverse(obj=>{
+    if(!obj.isMesh||obj.material?.name!=='face')return;
+    const g=obj.geometry,original=g.index;
+    if(prepareFace(g,obj.morphTargetDictionary?.['eye-blink'])&&head)faceRanges.push({g,original});
+  });
   const field={...gaze.uniforms,...faceSun.uniforms,...skin.uniforms,hippus:{value:0}};
   const view=gltf.parser.json.extras?.this?.live;
   let flesh,folds;
@@ -232,6 +239,8 @@ export async function createPeopleLead(bytes,options={}){
     materials.add(m);
     for(const v of Object.values(m))if(v?.isTexture)textures.add(v);
   });
+  const levels=faceRanges.map(({g,original})=>faceResolution(g,original,head));
+  faceRanges.length=0;
   const hair=createPeopleHair(gltf,skin.uniforms.softAge);
   await hair.ready;
   // A URL may open a paused portrait at t=0. Only crossfade subsequent
@@ -271,6 +280,7 @@ export async function createPeopleLead(bytes,options={}){
       folds?.update();
       flesh?.update(seconds,avatar??(exertion?{exertion}:undefined));
       skin.update(seconds,moving);
+      for(const select of levels)select(camera,height);
       hair.update(camera,height,seconds,avatar);
     },
     dispose(){

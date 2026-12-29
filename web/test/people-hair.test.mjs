@@ -285,3 +285,30 @@ test('the neck, shoulder cap and sleeve fit the body and follow their bones in c
   equal(lastCap.w,cap.w);
   groom.dispose();
 });
+
+test('adjacent short and long temple locks meet smoothly and share one optical volume',async()=>{
+  const {head,hair,gltf,attrs}=setup(),points=attrs[0].array;
+  hair.userData.this.meches.length=1;
+  const scale=65535/.6;
+  for(let i=0;i<2;i++){
+    for(let k=0;k<20;k++){
+      const xyz=[.274,.41-k*.0108,.226];
+      if(k===19)xyz[1]=.205+(i?-.0003:.0003);
+      points.set([...xyz.map(x=>Math.round(x*scale)),i?26000:5000],80*i+4*k);
+    }
+  }
+  const strands=createPeopleHair(gltf);
+  await strands.ready;
+  const dense=head.getObjectByName('People strands 20'),loose=head.getObjectByName('People flyaways');
+  const {curves,groom}=dense.material.uniforms;
+  const data=curves.value.image.data;
+  const cheek=4*15;
+  ok(Math.abs(data[cheek]-data[80+cheek])<.0005*scale);
+  ok(data[cheek]>points[cheek]&&data[cheek]<points[cheek]+.014*scale);
+  equal(groom,loose.material.uniforms.groom);
+  equal(groom.value.image.data.byteLength,1024*1024);
+  let released=0;
+  groom.value.addEventListener('dispose',()=>released++);
+  strands.dispose();
+  equal(released,1);
+});

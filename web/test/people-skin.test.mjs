@@ -85,6 +85,17 @@ test('shadow and surface passes use the same deformation on every exposed chart'
       equal(!!pass.defines.PEOPLE_FACE,name==='face');
       equal(!!pass.defines.PEOPLE_BODY,name==='body');
       if(name==='face')match(shader.vertexShader,/<morphtarget_vertex>[\s\S]*lidLift\(transformed\+moved\)[\s\S]*<skinning_vertex>/);
+      if(name==='face'){
+        match(shader.vertexShader,/transformed\.z\+=lidLift/);
+        match(shader.vertexShader,/transformed\+=normal.*sculptMM\(uv\*1024\.\)/);
+        if(pass===m){
+          match(shader.fragmentShader,/return exposed\*mix\(axial,tail/);
+          const field=shader.vertexShader.match(/float faceHeightMM[^]*?\n}/)[0];
+          ok(shader.fragmentShader.includes(field));
+          match(shader.fragmentShader,/relief=faceHeightMM\(chart,warp,varied\)/);
+          match(shader.fragmentShader,/glint.color\*=coat[^]*?light.color\*=1\.-coat/);
+        }
+      }
       match(shader.vertexShader,/transformed\+=moved;[\s\S]*#include <skinning_vertex>/);
     }
   }

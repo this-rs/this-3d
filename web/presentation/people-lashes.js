@@ -97,6 +97,7 @@ function plantLashes(mesh){
   // targets into the existing morph texture, with no extra render pass.
   const planted=position.clone(),moved=morphs.map(m=>m.clone());
   const tint=g.attributes.color?.clone();
+  const lever=new BufferAttribute(new Float32Array(position.count*4),4);
   const rootUV=new BufferAttribute(new Uint16Array(position.count*2),2,true);
   let seed=173;
   const random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
@@ -122,9 +123,9 @@ function plantLashes(mesh){
         if(j>=next){
           const size=Math.min(count-j,(top?2:1)+Math.floor(random()*(top?5:4)));
           next=j+size;group=j+.5*(size-1);
-          cluster=top?.14+.36*random():.39+.43*random();
-          fan=(top?.31:.46)*(random()-.5);
-          bend=.36*(random()-.5);
+          cluster=top?.28+.41*random():.39+.43*random();
+          fan=(top?.42:.59)*(random()-.5);
+          bend=.45*(random()-.5);
           tone=.81+.45*random();
         }
         const rows=top?5:3;
@@ -149,24 +150,30 @@ function plantLashes(mesh){
         const atRoot=(attr,axis)=>attr.getComponent(tri.a,axis)*(1-u-v)+
           attr.getComponent(tri.b,axis)*u+attr.getComponent(tri.c,axis)*v;
         const s=atRoot(face.attributes.uv,0),tRoot=atRoot(face.attributes.uv,1);
+        // The outer rows turn farther to clear the rising lower lid.
+        // Couple that roll to the displacement of this piece of eyelid.
+        const roll=top?-.69-.16*t*t+48*atRoot(face.morphAttributes.position[blink],1)-.085*(row-.5)
+          :16*atRoot(face.morphAttributes.position[blink],1);
         const motion=face.morphAttributes.position.map((attr,m)=>{
           const x=atRoot(attr,0),y=atRoot(attr,1),z=atRoot(attr,2);
           // Rolling down the lid rotates the shaft around its own root.
-          const turn=top?(m===blink?-.51+49*y:37*y):16*y;
+          const turn=m===blink?roll:0;
           return {x,y,z,co:Math.cos(turn)-1,si:Math.sin(turn)};
         });
         const growth=.40+.71*Math.sin(2.61*t)-.18*t**12;
         const length=mean*growth*(top?.83+.35*random():.67+.55*random())*(top?1.13:1.35);
-        const bearing=side*(-.28+.99*t+fan+.19*(random()-.5));
-        const startAngle=sign*((top?.015:.21)+.20*row+.22*(random()-.5));
-        const curl=sign*((top?.92:.52)+bend+.19*(random()-.5));
-        const radius=(top?.000046:.000031)*(.71+.38*random())*(.63+.37*growth);
+        const bearing=side*(-.34+1.12*t+fan+.27*(random()-.5));
+        // Stagger emergence directions so a view along the shaft does
+        // not collapse every row onto the same projected line.
+        const startAngle=sign*((top?.115:.075)+(top?.29:.21)*row+.27*(random()-.5));
+        const curl=sign*((top?.91:.94)+bend+.24*(random()-.5));
+        const radius=(top?.000040:.000033)*(.69+.44*random())*(.63+.37*growth);
         let dx=0,dy=0,dz=0;
         for(let l=0;l<=7;l++){
           const along=l/7;
           if(l){
-            const r=(l-.5)/7,angle=startAngle+curl*r*r*(3-2*r);
-            const yaw=bearing+side*(group-j)*(top?.058:.12)*r;
+            const r=(l-.5)/7,angle=startAngle+curl*r*(.64+r*(1.72-1.36*r));
+            const yaw=bearing+side*((group-j)*(top?.068:.14)*r+(top?.11:.36)*r*r);
             const out=length/7*Math.cos(angle);
             dx+=out*Math.sin(yaw);
             dy+=length/7*Math.sin(angle);
@@ -181,6 +188,7 @@ function plantLashes(mesh){
               if(tint.itemSize===4)tint.setW(i,tint.getW(i)*(1-.35*along*along));
             }
             rootUV.setXY(i,s,tRoot);
+            lever.setXYZW(i,dx,dy,dz,roll);
             planted.setXYZ(i,base.x+dx+width*normal.getX(i),base.y+dy+width*normal.getY(i),
               base.z-.000085+dz+width*normal.getZ(i));
           }
@@ -197,33 +205,46 @@ function plantLashes(mesh){
   if(tint)g.setAttribute('color',tint);
   g.setAttribute('position',planted);
   g.setAttribute('lashRootUV',rootUV);
+  g.setAttribute('lashLever',lever);
   g.morphAttributes.position=moved;
 }
 
 const project=/* glsl */`
-  // Both edges have the same morph deltas and joint weights. Track
-  // bending during blinks using the neighbouring sample's displacement.
   bool tip=uv.y>.94;
   vec3 axisStep=lashStep.xyz;
-  #ifdef USE_MORPHTARGETS
-    int neighbour=gl_VertexID+(tip?-2:2);
-    axisStep-=transformed-position;
-    for(int k=0;k<MORPHTARGETS_COUNT;k++){
-      if(morphTargetInfluences[k]!=0.)
-        axisStep+=getMorph(neighbour,k,0).xyz*morphTargetInfluences[k];
-    }
-  #endif
-  // Move both sides of each fibre together and recompute its tangent.
   transformed-=normal*abs(lashStep.w);
   transformed+=browOffset(position);
   if(lashRootUV.y>0.){
     vec2 q=vec2(min(lashRootUV.x,1.-lashRootUV.x),lashRootUV.y)*1024.;
     float side=2.*smoothstep(-.012,.012,position.x)-1.;
     transformed+=cheekMotion(q,side,mix(facialPull.z,facialPull.w,.5+.5*side));
+    // The exported delta interpolates two endpoints along a chord.
+    // Recover the follicle, then rotate the shaft and tangent together.
+    // The entire shaft must rise with its root over the moving cornea.
+    float close=0.;
+    #ifdef USE_MORPHTARGETS
+      if(facialTargets.w>=0)close=morphTargetInfluences[facialTargets.w]-facialLidPress.x;
+    #endif
+    vec3 shaft=lashLever.xyz;
+    vec2 rolled=lashRoll(lashLever.w)*shaft.yz;
+    transformed-=vec3(shaft.x,mix(shaft.yz,rolled,close));
+    transformed.z+=lidLift(transformed+vec3(0.,0.,.000085));
+    mat2 roll=lashRoll(close*lashLever.w);
+    transformed+=vec3(shaft.x,roll*shaft.yz);
+    axisStep.yz=roll*axisStep.yz;
+  }else{
+    // Legacy cards and eyebrows have no follicle record.
+    #ifdef USE_MORPHTARGETS
+      int neighbour=gl_VertexID+(tip?-2:2);
+      for(int k=0;k<MORPHTARGETS_COUNT;k++){
+        if(morphTargetInfluences[k]!=0.)
+          axisStep+=(getMorph(neighbour,k,0).xyz-getMorph(gl_VertexID,k,0).xyz)*morphTargetInfluences[k];
+      }
+    #endif
+    float lift=lidLift(transformed);
+    axisStep.z+=lidLift(transformed+axisStep)-lift;
+    transformed.z+=lift;
   }
-  float lift=lidLift(transformed);
-  axisStep.z+=lidLift(transformed+axisStep)-lift;
-  transformed.z+=lift;
   #include <skinning_vertex>
   #include <project_vertex>
   vec3 axisView=mat3(modelViewMatrix)*mat3(skinMatrix)*axisStep*(tip?-1.:1.);
@@ -263,6 +284,11 @@ export function dressLashes(mesh,material,field){
     Object.assign(shader.uniforms,field,{lashViewport:{value:viewport}});
     shader.vertexShader=lidContact+`attribute vec4 lashStep;
       attribute vec2 lashRootUV;
+      attribute vec4 lashLever;
+      mat2 lashRoll(float angle){
+        float c=cos(angle),s=sin(angle);
+        return mat2(c,-s,s,c);
+      }
       uniform vec4 lashViewport;
       varying vec2 lashSpan;
     `+shader.vertexShader

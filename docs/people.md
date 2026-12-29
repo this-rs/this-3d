@@ -271,21 +271,42 @@ from the front, side and back when changing the sheet. Use an open and closed bl
 and verify the resting lips against the breathing point in all three LODs.
 
 
-## Nadir lead hair
+## Nadir lead face and hair
 
 The Rust generator writes the self-contained lead GLB with `"for":"lead"`.
 The embedded lead uses GLTFLoader, a dressed skeleton and authored facial
 animations. Each eyelash root follows a triangle of the moving eyelid.
 The five upper and three lower rows use the anatomical ranges reported by
 [Aumond and Bitton](https://pmc.ncbi.nlm.nih.gov/articles/PMC6147748/).
-The existing fibre count and draw count are unchanged.
+The shafts rotate about these follicles, including at a partial blink.
+The closed upper lid uses a local least-squares surface fit constrained
+at its margin. The eye socket blocks illumination of the back of the lid.
+The alae and other thin tissue still use their measured transport paths.
+
+[Face refinement](../web/presentation/people-face-relief.js) interpolates
+the surface and expression displacements on curved edges at load time.
+Normals and lash attachments are resolved before packing two ranges into
+a single index buffer. A 220 mm head switches to the coarse range below
+82 pixels and returns to the fine range above 104 pixels. This does not
+change the actor's pose or replace any skin texture.
+
+[Facial folds](../web/presentation/people-folds.js) evaluate a height
+in mm in the same rest chart for depth, colour and shadow. The fragment
+gradient accounts for that height once. Fine pores use bind coordinates,
+with smaller, less prominent openings at the eyelids. A second dielectric
+lobe represents the oily film on the cheekbone, forehead and nose.
+The optional fifth argument of `shade` is the tangent of the light's
+angular radius (0 by default). For broad sources the penumbra depends
+on the blocker distance measured in the existing head shadow map.
 
 [createPeopleHair](../web/presentation/people-hair.js) reads
 `extras.this.meches` from the mesh named `hair` before the first pose. Await
 `ready`, then call `update(camera, viewportHeight, seconds, avatar)` after posing the bones.
 Call `dispose()` before releasing the GLB. The mesh remains on the Head joint.
 Tapered strips sample the original five- or twenty-point curves, colour, diameter
-and sky exposure. One instanced draw per group widens a representative subset
+and sky exposure. The groom deposits length into a 64³ density volume
+before animation. Its local gradient and transmittance shape the light
+return of each lock as the head turns. One instanced draw per group widens a representative subset
 as the head shrinks on screen. Under 64 projected pixels the original ribbons
 take over, switching back to curves at 80 pixels. Only the directional shadow
 camera should additionally enable `peopleHairShadowLayer` (30). It then sees

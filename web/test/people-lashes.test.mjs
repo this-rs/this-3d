@@ -139,3 +139,37 @@ test('lower lashes leave small gaps between clusters and warm towards their tape
   ok(gaps.filter(d=>d>.0005).length>=5);
   equal(source.getX(14),source.getX(0));
 });
+
+test('A partial blink rotates the whole lash around one moving follicle, preserving its arc',()=>{
+  const mesh=eyelids();
+  dressLashes(mesh,mesh.material,{});
+  const g=mesh.geometry,{lashLever:lever,position}=g.attributes;
+  const [blink]=g.morphAttributes.position;
+  const shader={...ShaderLib.standard,uniforms:{}};
+  mesh.material.onBeforeCompile(shader);
+  match(shader.vertexShader,/transformed-=vec3\(shaft.x,mix[\s\S]*lidLift\(transformed[\s\S]*roll\*shaft.yz/);
+  match(shader.vertexShader,/axisStep.yz=roll\*axisStep.yz/);
+  const mid=(attr,i,k)=>(attr.getComponent(i,k)+attr.getComponent(i+1,k))/2;
+  for(let root=0;root<position.count;root+=16){
+    let arc=0,previous=[0,0,0];
+    const turn=lever.getW(root);
+    for(let i=root;i<root+16;i+=2){
+      equal(lever.getW(i),turn);
+      const x=lever.getX(i),y=lever.getY(i),z=lever.getZ(i);
+      for(const weight of [-.21,0,.25,.5,.75,1]){
+        const rotated=t=>[x,y*Math.cos(t)+z*Math.sin(t),z*Math.cos(t)-y*Math.sin(t)];
+        const open=rotated(0),shut=rotated(turn),current=rotated(turn*weight);
+        for(let k=0;k<3;k++){
+          const base=mid(position,i,k)+weight*mid(blink,i,k)
+            -(1-weight)*open[k]-weight*shut[k];
+          ok(Math.abs(base-mid(position,root,k)-weight*mid(blink,root,k))<2e-7);
+        }
+        ok(Math.abs(Math.hypot(...current)-Math.hypot(x,y,z))<1e-8);
+      }
+      arc+=Math.hypot(x-previous[0],y-previous[1],z-previous[2]);
+      previous=[x,y,z];
+    }
+    const chord=Math.hypot(...previous);
+    ok(arc>chord*1.01,'both lower and upper shafts visibly curve');
+  }
+});

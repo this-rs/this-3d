@@ -1,4 +1,5 @@
 import {fitHairContact} from './people-hair-contact.js';
+import {hairVolume} from './people-hair-volume.js';
 import {hairline} from './people-hairline.js';
 import {createHairMotion,guideFreedom} from './people-hair-motion.js';
 import {
@@ -94,10 +95,16 @@ varying float exposure,tilt;
   varying vec2 coverage;
 #endif
 uniform float viewportHeight;
-vec4 sampleCurve(int k){
+#ifdef PEOPLE_VOLUME
+  uniform highp sampler3D groom;
+#endif
+vec4 readKnot(int k){
   k=clamp(k,0,nodes-1);
   int i=HAIR_ID*nodes+k;
-  vec4 q=vec4(texelFetch(curves,ivec2(i%1024,i/1024),0))/65535.;
+  return vec4(texelFetch(curves,ivec2(i%1024,i/1024),0))/65535.;
+}
+vec4 sampleCurve(int k,vec4 q){
+  k=clamp(k,0,nodes-1);
   vec3 p=drapeHair(corner+span*q.xyz,float(k)/float(nodes-1),mobility);
   return vec4(p,q.w);
 }
@@ -109,8 +116,9 @@ void main(){
     int k=gl_VertexID/2;
     float t=float(k)/float(nodes-1);
   #endif
-  vec4 p=sampleCurve(k);
-  vec4 before=sampleCurve(k-1),after=sampleCurve(k+1);
+  vec4 knot=readKnot(k);
+  vec4 p=sampleCurve(k,knot);
+  vec4 before=sampleCurve(k-1,readKnot(k-1)),after=sampleCurve(k+1,readKnot(k+1));
   vec3 d=after.xyz-before.xyz;
   // Reuse the tangent samples to soften polygonal bends on loose lengths.
   // Never move the follicle or the end, or pull tight curls into the scalp.
@@ -120,7 +128,7 @@ void main(){
     // Uniform cubic B-spline at knots and half-knots. Only isolated
     // fibres need extra samples. Preserve the follicle and the tip.
     if(gl_VertexID%4>=2){
-      vec4 next=sampleCurve(k+2);
+      vec4 next=sampleCurve(k+2,readKnot(k+2));
       d=next.xyz-before.xyz+5.*d;
       p=(before+23.*(p+after)+next)/48.;
       exposure=p.w;
@@ -135,6 +143,16 @@ void main(){
     p.xyz+=(before.xyz+after.xyz-2.*p.xyz)*(.07+.24*loose)*freeBend;
   }
   #endif
+  #ifdef PEOPLE_VOLUME
+    // Interpolate at half knots in rest space so light stays attached
+    // to the same bundle as the head turns and the tips swing.
+    vec3 site=knot.xyz;
+    #ifdef PEOPLE_WISP
+      if(gl_VertexID%4>=2)site=.5*(site+readKnot(k+1).xyz);
+    #endif
+    vec4 volume=texture(groom,(2.+60.*site)/64.);
+    exposure=.65*exposure+.35*volume.a*volume.a;
+  #endif
   vec3 tangent=d*inversesqrt(max(dot(d,d),1.e-14));
   vec3 v=(modelViewMatrix*vec4(p.xyz,1.)).xyz;
   vec3 line=mat3(modelViewMatrix)*tangent;
@@ -144,11 +162,15 @@ void main(){
   // Instance order is a stable prefix at every distance. Vary cuticle
   // angle and pigment by lock, independently of camera and animation.
   vec2 seed=fract((float(HAIR_ID)+.5)*vec2(.618034,.414214));
-  tilt=.045+.036*seed.y;
+  tilt=.032+.052*seed.y;
   float root=smoothstep(0.,nodes==20?.086:.32,t);
   float taper=mix(.31+.24*seed.x,1.,root)*(1.-.81*smoothstep(.71,1.,t));
   // Buried bundles stand for multiple hairs. Individual flyaways do not.
+  // Keep the underlying locks continuous behind the translucent tips.
   taper*=1.-.55*loose;
+  #if defined(PEOPLE_VOLUME) && !defined(PEOPLE_WISP)
+    taper*=1.+.14*(1.-loose);
+  #endif
   float radius=.00015*dye.a*widthScale*taper*length(modelViewMatrix[0].xyz);
   #ifdef PEOPLE_FINE
     // Integrate a subpixel hair across neighbouring pixels. A wider strip
@@ -156,7 +178,7 @@ void main(){
     float pixel=2.*(isOrthographic?1.:-v.z)/(viewportHeight*projectionMatrix[1][1]);
     float footprint=max(radius,pixel);
     #ifdef PEOPLE_WISP
-      coverage=vec2(signSide,min(.97,1.9*radius/footprint));
+      coverage=vec2(signSide,min(.87,1.38*radius/footprint));
     #else
       coverage=vec2(signSide,radius/footprint);
     #endif
@@ -172,11 +194,19 @@ void main(){
   // the head joint. Keep their outward direction largely horizontal.
   vec3 radial=p.xyz-skull;
   radial.y=max(-.014,radial.y-.047);
-  outward=normalMatrix*radial;
+  #ifdef PEOPLE_VOLUME
+    vec3 gradient=2.*volume.rgb-1.;
+    radial=radial*inversesqrt(max(dot(radial,radial),1.e-9))+.80*gradient;
+  #endif
+  outward=normalMatrix*(radial-.54*tangent*dot(tangent,radial));
   float fade=softAge*softAge;
   float silver=.19*fade+.68*smoothstep(seed.x,seed.x+.54,.92*fade);
   vec3 pigment=mix(dye.rgb*dye.rgb,vec3(.25,.235,.213)*(.75+.4*seed.y),silver);
-  colour=pigment*(.72+.21*root+.37*t*t);
+  // Pigment varies between follicles. Longer paths inside a lock
+  // absorb proportionally more light than the isolated outer strands.
+  float path=.038+.18*(1.-sqrt(clamp(exposure,0.,1.)))+.038*(1.-root);
+  colour=pigment*pow(max(pigment,vec3(.007)),vec3(path*(1.-silver)))
+    *(.77+.15*root+.19*t*t)*(.80+.4*seed.y);
   #endif
 }`;
 
@@ -198,21 +228,21 @@ vec3 fibreLight(vec3 t,vec3 v,vec3 n,vec3 l){
   float h=(sl+sv)*inversesqrt(max(.40,4.-(sl-sv)*(sl-sv)));
   float reflection=h+tilt;
   float scatter=h-1.6*tilt;
-  float primary=exp(-43.*reflection*reflection);
-  float secondary=exp(-14.*scatter*scatter);
+  float primary=exp(-64.*reflection*reflection);
+  float secondary=exp(-21.*scatter*scatter);
   float crossSection=sqrt(max(0.,1.-sl*sl));
   float diffuse=crossSection*max(.06,.46+.54*nl);
   // Dense bundles absorb forward scattering. A grazing view and a
   // short path to open air favour transmission through the outer veil.
   float thin=smoothstep(.04,.62,exposure);
   float edge=1.-abs(dot(n,v));
-  float path=.035+.965*thin*(.24+.76*edge);
+  float path=.14+.86*thin*(.29+.71*edge);
   float forward=max(0.,-lv);
   float transmit=forward*forward*crossSection*path*(.44+.56*secondary);
-  float surface=smoothstep(-.28,.67,nl)*(.22+.78*smoothstep(-1.,-.24,lv));
+  float surface=smoothstep(-.42,.58,nl)*(.28+.72*smoothstep(-1.,-.24,lv));
   return colour*diffuse*RECIPROCAL_PI+
-    (vec3(.045)*primary+colour*.23*secondary)*surface+
-    sqrt(colour)*vec3(.24,.18,.13)*transmit;
+    (vec3(.024,.022,.021)*primary+colour*.20*secondary)*surface+
+    sqrt(colour)*vec3(.151,.111,.080)*transmit;
 }
 void main(){
   vec3 t=normalize(strand),v=normalize(viewRay),n=normalize(outward);
@@ -232,7 +262,12 @@ void main(){
     #endif
   #endif
   float open=sqrt(max(exposure,0.));
-  gl_FragColor=vec4(colour*fill*RECIPROCAL_PI*(.32+.68*open)+light*(.13+.87*open),1.);
+  // Broad sky reflection on the cylindrical fibre. In shade the
+  // multiple-scattering term retains the pigment of neighbouring locks.
+  float sky=dot(t,viewMatrix[1].xyz)+dot(t,v)+2.*tilt;
+  float sheen=exp(-6.3*sky*sky)*(.44+.56*max(0.,dot(n,viewMatrix[1].xyz)));
+  vec3 indirect=colour*(.43+.51*open)+sqrt(colour)*(.013+.062*open)*sheen;
+  gl_FragColor=vec4(indirect*fill*RECIPROCAL_PI+light*(.24+.72*open),1.);
   #ifdef PEOPLE_WISP
     gl_FragColor.a=coverage.y*(1.-smoothstep(.05,1.,abs(coverage.x)));
   #elif defined(PEOPLE_FINE)
@@ -247,6 +282,7 @@ void main(){
 // the side of the neck, conserving each segment's length. Work on the
 // upload copy only, leaving the GLB and its exposure samples untouched.
 function clearJaw(texels,set,skull,count){
+  const redirected=new Uint8Array(count);
   const step=set.grand/65535;
   const x=(skull.x-set.de[0])/step,y=(skull.y-set.de[1])/step,z=(skull.z-set.de[2])/step;
   const stride=4*set.noeuds;
@@ -259,6 +295,7 @@ function clearJaw(texels,set,skull,count){
       if(start&&depth>.015&&depth<.10&&Math.abs(texels[i]-x)*step<.05&&(texels[i+2]-z)*step>.042){
         // Keep the side where the lock reached the cheek. Resolve the
         // remaining lengths along a tangent curving back toward the nape.
+        redirected[root/stride]=1;
         const side=Math.sign(texels[start]-x);
         let px=texels[start],py=texels[start+1],pz=texels[start+2];
         for(let j=start+4;j<root+stride;j+=4){
@@ -275,6 +312,7 @@ function clearJaw(texels,set,skull,count){
       }
     }
   }
+  return redirected;
 }
 
 // Spend more of each exposed guide's twenty samples where it turns
@@ -321,32 +359,73 @@ function roundCrown(texels,set,skull,count){
   }
 }
 
-// Follow adjacent long locks from the ear past the jaw, releasing
-// the tight inward roll at the nape. The wave phase comes from where
-// the bundle passes the temple, not the instance ID or the camera.
-function relaxLocks(texels,set,skull,count){
+// Side-swept bundles share a smooth curl across guide boundaries.
+// Use bind coordinates so even short flyaways follow the local sweep.
+// Roll the isolated, highest bends back into the forehead contour.
+function sweepTemples(texels,set,skull,count,redirected){
   const step=set.grand/65535;
   const x=(skull.x-set.de[0])/step,y=(skull.y-set.de[1])/step,z=(skull.z-set.de[2])/step;
   const ramp=t=>t<=0?0:t>=1?1:t*t*(3-2*t);
   for(let root=0;root<count*80;root+=80){
-    if((y-texels[root+77])*step<.095)continue;
+    if(redirected[root/80])continue;
+    const seed=Math.sin(.371*root);
+    for(let i=root+4;i<root+76;i+=4){
+      const py=(texels[i+1]-y)*step;
+      if(py<-.069)continue;
+      const px=(texels[i]-x)*step,pz=(texels[i+2]-z)*step;
+      const side=Math.sign(px),width=Math.abs(px);
+      const envelope=ramp((i-root)/11)*ramp((root+76-i)/10);
+      const weight=envelope*ramp((width-.046)/.039)*ramp((py+.069)/.071)*ramp((.143-py)/.063);
+      const turn=py*55+pz*28+width*69+.75*side;
+      const wave=Math.sin(turn);
+      const roll=envelope*ramp((py-.114)/.034)*Math.max(0,py+pz-.212);
+      const dx=side*weight*(.0028*wave+.0012*seed);
+      const dy=weight*.0027*Math.cos(turn)-.45*roll;
+      const dz=weight*(.0047*wave+.0014*seed*Math.cos(2.*turn))-.29*roll;
+      texels[i]=Math.round(Math.max(0,Math.min(65535,texels[i]+dx/step)));
+      texels[i+1]=Math.round(Math.max(0,Math.min(65535,texels[i+1]+dy/step)));
+      texels[i+2]=Math.round(Math.max(0,Math.min(65535,texels[i+2]+dz/step)));
+    }
+  }
+}
+
+// Follow adjacent long locks from the ear past the jaw, releasing
+// the tight inward roll at the nape. The wave phase comes from where
+// the bundle passes the temple, not the instance ID or the camera.
+function relaxLocks(texels,set,skull,count,redirected){
+  const step=set.grand/65535;
+  const x=(skull.x-set.de[0])/step,y=(skull.y-set.de[1])/step,z=(skull.z-set.de[2])/step;
+  const ramp=t=>t<=0?0:t>=1?1:t*t*(3-2*t);
+  for(let root=0;root<count*80;root+=80){
+    const depthAtTip=(y-texels[root+77])*step;
+    const length=redirected[root/80]?ramp((depthAtTip-.095)/.045):ramp((depthAtTip+.012)/.133);
+    if(length===0)continue;
     let ear=root;
     while(ear<root+76&&(texels[ear+1]-y)*step>.052)ear+=4;
     const px=(texels[ear]-x)*step,pz=(texels[ear+2]-z)*step;
-    if(Math.abs(px)<.05||pz<-.06)continue;
     const side=Math.sign(px);
+    // The short underlayer and long curtains share the same bend.
+    // Avoid the 95 mm length cutoff that used to open a gap at the ear.
+    const temple=ramp((Math.abs(px)-.035)/.031)*ramp((pz+.087)/.070);
     const front=ramp((pz+.045)/.085);
     const phase=2.2*side+97*pz+41*Math.abs(px);
+    const stray=Math.sin(root*.371);
     for(let i=root+4;i<root+80;i+=4){
       const depth=(y-texels[i+1])*step;
       if(depth<-.092||depth>.175)continue;
-      const weight=ramp((depth+.059)/.112)*ramp((.175-depth)/.11)*
-        ramp((Math.abs(texels[i]-x)*step-.034)/.022)*ramp((i-root)/16);
-      const turn=phase+depth*34;
-      const outward=weight*(.013+.011*front+.006*Math.cos(turn));
-      const forward=weight*front*(.009+.009*Math.sin(turn));
-      texels[i]=Math.round(Math.max(0,Math.min(65535,texels[i]+side*outward/step)));
-      texels[i+2]=Math.round(Math.min(65535,texels[i+2]+forward/step));
+      const weight=ramp((depth+.085)/.130)*ramp((.175-depth)/.11)*ramp((i-root)/16)*length;
+      const turn=phase+depth*37;
+      const cheek=temple*ramp((Math.abs(texels[i]-x)*step-.034)/.022);
+      // A shared shallow S curve at the cheek and a smaller transverse
+      // bend in individual fibres prevent parallel wire-like streaks.
+      const outward=cheek*(.006+.007*front+.0025*Math.cos(turn));
+      const forward=cheek*front*(.003+.004*Math.sin(turn));
+      const ripple=(.0028*Math.sin(turn)+.0011*stray*Math.sin(turn*1.63+stray));
+      const back=1.-ramp((pz+.088)/.094);
+      const dx=side*outward+back*ripple;
+      const dz=forward-back*(.004+.003*Math.cos(turn))+ripple*cheek;
+      texels[i]=Math.round(Math.max(0,Math.min(65535,texels[i]+weight*dx/step)));
+      texels[i+2]=Math.round(Math.max(0,Math.min(65535,texels[i+2]+weight*dz/step)));
     }
   }
 }
@@ -355,11 +434,11 @@ function relaxLocks(texels,set,skull,count){
 // wider, translucent strips, avoiding the cost of blending a whole head.
 function separateGuides(texels,set,skull,count){
   const dense=[],loose=[];
-  const bottom=(skull.y-.062-set.de[1])*65535/set.grand;
+  const bottom=(skull.y-.090-set.de[1])*65535/set.grand;
   for(let i=0;i<count;i++){
     let exposed=false;
     for(let k=i*80;k<(i+1)*80;k+=4){
-      if(texels[k+1]>bottom&&texels[k+3]>21100){exposed=true;break;}
+      if(texels[k+1]>bottom&&texels[k+3]>18200){exposed=true;break;}
     }
     (exposed?loose:dense).push(i);
   }
@@ -398,8 +477,9 @@ function makeSet(set,points,teintes,pose,fine=false){
   texels.set(points.array);
   if(nodes===20){
     roundCrown(texels,set,pose.skull.value,count);
-    clearJaw(texels,set,pose.skull.value,count);
-    relaxLocks(texels,set,pose.skull.value,count);
+    const redirected=clearJaw(texels,set,pose.skull.value,count);
+    sweepTemples(texels,set,pose.skull.value,count,redirected);
+    relaxLocks(texels,set,pose.skull.value,count,redirected);
   }
   const texture=new DataTexture(texels,1024,rows,RGBAIntegerFormat,UnsignedShortType);
   texture.needsUpdate=true;
@@ -410,13 +490,17 @@ function makeSet(set,points,teintes,pose,fine=false){
     corner:{value:new Vector3().fromArray(set.de)},span:{value:set.grand},nodes:{value:nodes},
     widthScale:{value:1},viewportHeight:{value:1},...pose};
   const material=new ShaderMaterial({uniforms,vertexShader,fragmentShader,side:DoubleSide,lights:true});
+  if(nodes===20){
+    uniforms.groom={value:hairVolume(texels,count,set.grand)};
+    material.defines.PEOPLE_VOLUME=1;
+  }
   const mesh=new Mesh(g,material);
   let veil;
   if(split){
     material.defines.PEOPLE_SELECTION=1;
     const geometry=fibreGeometry(nodes,teintes.array,mobility,split[1],true);
     veil=new Mesh(geometry,new ShaderMaterial({uniforms,vertexShader,fragmentShader,
-      defines:{PEOPLE_SELECTION:1,PEOPLE_FINE:1,PEOPLE_WISP:1},
+      defines:{PEOPLE_SELECTION:1,PEOPLE_FINE:1,PEOPLE_WISP:1,PEOPLE_VOLUME:1},
       side:DoubleSide,lights:true,transparent:true,depthWrite:false,forceSinglePass:true}));
     veil.name='People flyaways';
     veil.frustumCulled=false;
@@ -454,6 +538,7 @@ function makeSet(set,points,teintes,pose,fine=false){
     mesh.removeFromParent();
     g.dispose();
     texture.dispose();
+    uniforms.groom?.value.dispose();
     material.dispose();
   }};
 }

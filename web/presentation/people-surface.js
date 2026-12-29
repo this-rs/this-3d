@@ -8,23 +8,43 @@ import {skinVessels} from './people-vessels.js';
 import {softTissueGLSL} from './people-soft.js';
 import {skinShape,skinFunctions,skinDetail} from './people-folds.js';
 import {Box3,BufferAttribute,MeshDepthMaterial,MeshDistanceMaterial,RGBADepthPacking,Ray,Triangle,Vector3} from 'three';
+import {fitBlink,refineFace} from './people-face-relief.js';
 import {skinThickness} from './people-thickness.js';
 import {faceSunGLSL} from './people-sun.js';
 
+function ensureThickness(g){
+  if(g.hasAttribute('_skinpath'))return;
+  const path=skinThickness(g,{Box3,Ray,Triangle,Vector3});
+  g.setAttribute('_skinpath',new BufferAttribute(path,4));
+}
+
+// Measure transport on the original shell. The edge refinement carries
+// these samples with every expression, before any follicle is attached.
+export function prepareFace(g,blink){
+  ensureThickness(g);
+  fitBlink(g,blink);
+  return refineFace(g);
+}
+
 const skinLight=faceSunGLSL+/* glsl */`
 vec3 pigment,dermis;
-float openness,curvature,lipFilm;
+float openness,curvature,lipFilm,film;
 #ifdef PEOPLE_FACE
   varying vec4 skinWall;
   // Mean free paths in mm, matching living_through in People. Evaluate
   // in linear light. A sub-mm lid contact mustn't become a pinhole.
   vec3 skinFilter(float lengthMM){
+    // The thin inner face of a lid looks into the eye socket. It cannot
+    // receive direct or hemispheric light through the globe. Suppress
+    // that path before the thin-wall term, leaving front scatter intact.
+    vec2 socket=(abs(vNormalMapUv*1024.-vec2(512.,290.))-vec2(147.,0.))/vec2(69.,48.);
+    float exposed=smoothstep(.57,1.08,dot(socket,socket));
     float distanceMM=max(1.5,lengthMM);
     vec3 axial=exp(-distanceMM/vec3(2.8,.95,.6));
     // A small, longer-range diffuse tail softens the transition from
     // alar cartilage to its lining without tinting the whole head.
     vec3 tail=exp(-distanceMM/vec3(4.,1.9,1.3));
-    return mix(axial,tail,.18)*(1.-smoothstep(14.,20.,distanceMM));
+    return exposed*mix(axial,tail,.18)*(1.-smoothstep(14.,20.,distanceMM));
   }
   vec3 opposite(){
     return skinWall.xyz*inversesqrt(max(.0001,dot(skinWall.xyz,skinWall.xyz)));
@@ -64,6 +84,17 @@ void skinDirect(IncidentLight light,vec3 p,vec3 n,vec3 v,vec3 cc,PhysicalMateria
   // specular on down, especially where a normal map faces past the eye.
   light.color*=beam.b*comes*openness*smoothstep(0.,.16,dot(n,v))*mix(.69,1.,lipFilm);
   m.roughness=mix(m.roughness,mix(.81,.34,lipFilm),pow(1.-saturate(dot(n,v)),3.));
+  #ifdef PEOPLE_FACE
+    // Split the same dielectric response into a rough stratum corneum
+    // and a smoother surface film. Preserve the incident shadow on both.
+    float coat=(1.-lipFilm)*film*.48;
+    IncidentLight glint=light;
+    glint.color*=coat;
+    light.color*=1.-coat;
+    PhysicalMaterial top=m;
+    top.roughness=clamp(.405-.122*film+.23*(m.roughness-.45),.285,.5);
+    RE_Direct_Physical(glint,p,n,v,cc,top,lit);
+  #endif
   RE_Direct_Physical(light,p,n,v,cc,m,lit);
   lit.directDiffuse=diffuse;
 }
@@ -81,7 +112,7 @@ reflectedLight.indirectDiffuse*=1.+(1.-openness)*pigment;
   // A thin saliva film sees reflected sky through the moving opening.
   // Three already provides this term from an environment map, if present.
   #ifndef USE_ENVMAP
-    if(lipFilm>.001){
+    {
       vec3 reflected=reflect(-geometryViewDir,normal);
       vec3 incoming=vec3(0.);
       #ifdef NADIR_DAYLIGHT
@@ -92,8 +123,11 @@ reflectedLight.indirectDiffuse*=1.+(1.-openness)*pigment;
           incoming+=getHemisphereLightIrradiance(hemisphereLights[j],reflected)*RECIPROCAL_PI;
         }
       #endif
-      float fresnel=.021+.979*pow(1.-saturate(dot(geometryViewDir,normal)),5.);
-      reflectedLight.indirectSpecular+=incoming*(openness*openness*lipFilm*fresnel);
+      float nv=saturate(dot(geometryViewDir,normal));
+      float grazing=pow(1.-nv,5.);
+      float fresnel=mix(.026+.32*grazing,.021+.979*grazing,lipFilm);
+      float visible=mix((.25+.61*film)*smoothstep(.0,.24,nv),1.,lipFilm);
+      reflectedLight.indirectSpecular+=incoming*(openness*openness*visible*fresnel);
     }
   #endif
   vec3 outer=opposite();
@@ -127,16 +161,19 @@ varying vec4 opening;
 varying vec2 plane;
 varying mat3 eyeFrame;
 vec3 eyeBase,cup,skyReflection;
-float glint,blur;
+float glint,blur,meniscus;
 void eyeDirect(IncidentLight light,vec3 p,vec3 n,vec3 v,vec3 cc,PhysicalMaterial m,inout ReflectedLight lit){
   vec4 beam=faceSun(n,light.direction);
   float nl=saturate((dot(cup,light.direction)+.16)/1.16)*smoothstep(-.2,.36,dot(n,light.direction));
   vec3 h=normalize(v+light.direction);
   float cone=max(0.,1.-dot(n,h));
   // Integrate a small highlight over the footprint of a fragment.
-  float reflection=.0028*exp(-cone/blur)/blur;
+  // Mirror the light source in the cornea. A softer lobe survives
+  // a grazing view of the tear film without creating a second sun.
+  float reflection=(.00265*exp(-cone/blur)+.00013*exp(-cone/(5.*blur)))/blur;
   lit.directDiffuse+=light.color*beam.rgb*eyeBase*RECIPROCAL_PI*nl;
-  lit.directSpecular+=light.color*beam.b*reflection*glint;
+  float line=meniscus*exp(-68.*pow(abs(dot(h,eyeFrame[0])-dot(n,eyeFrame[0])),2.));
+  lit.directSpecular+=light.color*beam.b*(reflection*glint+.095*line);
 }
 #undef RE_Direct
 #define RE_Direct eyeDirect
@@ -173,7 +210,7 @@ float pupil=mix(2.76,1.88,day)+hippus;
 float edge=.10+.32*fine;
 float detail=1.-smoothstep(.16,.68,fine);
 float furrows=.13*smoothstep(3.2,4.4,radius)*sin(11.*ring+sin(angle*5.));
-vec3 iris=irisColour*(1.17+detail*(.54*fibres+.33*collarette+furrows));
+vec3 iris=irisColour*(1.21+detail*(.58*fibres+.33*collarette+furrows));
 iris*=mix(vec3(1.13,.77,.48),vec3(.82,1.,1.02),smoothstep(2.,4.,radius+.22*fibres));
 iris*=1.-.83*smoothstep(4.24,5.57,radius+.12*fibres);
 iris=mix(vec3(.0015),iris,smoothstep(pupil-edge,pupil+edge,radius));
@@ -196,18 +233,20 @@ float along=socket.x*eyeSide;
 float margin=socket.y+5.23-.031*(along-1.6)*(along-1.6)-.87*lid;
 float tear=1.-smoothstep(.055,.32+fine*.51,abs(margin-.41));
 tear*=(1.-smoothstep(7.,10.,abs(along)))*(1.-smoothstep(.16,.53,lid));
-eyeBase*=1.-.72*smoothstep(-2.,3.2,socket.y+lid*5.2+.013*along*along);
+meniscus=tear*sees;
+eyeBase*=1.-.64*smoothstep(-1.5,3.55,socket.y+lid*5.2+.013*along*along);
 eyeBase*=mix(vec3(.81,.52,.45),vec3(1.),smoothstep(.0,1.47,margin));
 diffuseColor.rgb=eyeBase;
 normal=normalize(eyeFrame*wet);
 cup=normalize(eyeFrame*mix(wet,vec3(-q*.10,1.),mask));
 vec3 back=reflect(-viewLocal,wet);
-float away=length((back.xy-opening.xy)/vec2(.98,max(sees,.08)))+step(back.z,0.);
+float away=length((back.xy-opening.xy)/vec2(1.05,max(sees,.12)))
+          +1.-smoothstep(-.22,.16,back.z);
 // Do not re-image the same point source where the steep cornea
 // transitions to the flatter globe. Outside the limbus the diffuse
 // reflection of the tear film replaces the sharp specular peak.
 float cornealDisc=1.-smoothstep(4.44,5.46,r);
-glint=cornealDisc*(1.-smoothstep(.66,1.16,away))*smoothstep(.12,.62,sees);
+glint=cornealDisc*(1.-smoothstep(.73,1.28,away))*smoothstep(.09,.55,sees);
 // A wet cornea reflects the actual sky independently of the direct
 // glint. Its horizon moves with the gaze and the viewing angle.
 vec3 reflected=(eyeFrame*back)*mat3(viewMatrix);
@@ -223,12 +262,21 @@ vec3 environment=vec3(0.);
 #endif
 // The solar disc is occluded sharply by the lid. A much wider
 // portion of the sky remains visible through the same opening.
-float skyOpening=(1.-smoothstep(.79,1.55,away))*smoothstep(.04,.44,sees);
+float skyOpening=(1.-smoothstep(.84,1.69,away))*smoothstep(.04,.44,sees);
 // The lid clips the angular extent of the reflection. The visible
 // sky darkens smoothly across the wet surface as the eye narrows.
-float windowLight=1.-smoothstep(.36,.92,away);
-skyReflection=environment*skyOpening*fresnel*(.5+1.14*windowLight)
-  *smoothstep(-.29,.21,reflected.y);
+float windowLight=1.-smoothstep(.32,1.12,away);
+// Resolve the reflected horizon against the darker ground hemisphere.
+// Filter its edge at distance and move it with the viewer and the eye.
+float horizon=smoothstep(-.21-.22*fine,.19+.22*fine,reflected.y);
+// The brow and nose restrict the reflected sky to a narrow strip.
+// Keep the upper rim bright in backlight even when the solar disc
+// itself is out of sight. Filter both edges of that strip in eye space.
+vec2 patchSize=vec2(.32,.107)+.17*fine;
+vec2 patchDistance=vec2(back.x-opening.x,-.27+reflected.y+.16*back.x*back.x)/patchSize;
+float brightSky=exp(-dot(patchDistance,patchDistance))*cornealDisc;
+skyReflection=environment*skyOpening*fresnel*(.76+1.63*windowLight)
+  *mix(.15,1.,horizon)+environment*skyOpening*fresnel*brightSky*4.2;
 // The concave meniscus receives sky below the corneal reflection.
 skyReflection+=environment*(.066*tear*sees);
 blur=.00123+.0031*(1.-cornealDisc)+min(.08,.0013*fine*fine);
@@ -267,10 +315,7 @@ export function dressSurface(mesh,lid,field){
     if(m.name==='face'){
       m.defines.PEOPLE_FACE=1;
       expressionNormals(g);
-      if(!g.hasAttribute('_skinpath')){
-        const path=skinThickness(g,{Box3,Ray,Triangle,Vector3});
-        g.setAttribute('_skinpath',new BufferAttribute(path,4));
-      }
+      ensureThickness(g);
     }else if(m.name==='body')m.defines.PEOPLE_BODY=1;
     g.setAttribute('skinVessel',new BufferAttribute(skinVessels(g,m.name),2));
     // The solar, lamp and colour passes all see the same displaced skin.
@@ -281,7 +326,11 @@ export function dressSurface(mesh,lid,field){
         .replace('#include <morphtarget_vertex>',`$&
           vec3 moved=skinOffset(position,normal,uv);
           #ifdef PEOPLE_FACE
-            moved.z+=lidLift(transformed+moved);
+            // Project the moving margin, keeping its smooth expression
+            // normals. Differentiating the correction would stamp a
+            // facet at each contact edge into the shaded lid.
+            transformed.z+=lidLift(transformed+moved);
+            transformed+=normal*(.001*sculptMM(uv*1024.));
           #endif
           transformed+=moved;`);
     }
