@@ -30,6 +30,9 @@ function hands(t,profile,radius=.007,angle=.18){
   body.bind(new Skeleton(bones));
   const result=createNails(root,profile);
   equal(result.plates.length,2);
+  // Distant actors may compile before their first close update.
+  const geom=result.mesh.geometry;
+  equal(geom.attributes.normal.count,geom.attributes.position.count);
   result.update(null,0);
   t.after(()=>{
     result.dispose();
@@ -93,19 +96,28 @@ test('the distal silhouette rounds into the side walls and the folds rejoin the 
     const {geometry:g}=nails.mesh;
     const at=i=>new Vector3().fromBufferAttribute(g.attributes.position,i);
     for(const attr of Object.values(g.attributes))equal(attr.count,g.attributes.position.count);
-    for(const {grid,start,stop,outline,fold,wallCount,rimCount} of nails.plates){
-      equal(start+grid.length+wallCount*outline.length,fold);
-      equal(stop,fold+rimCount*outline.length);
-      const n=outline.length;
-      const edge=i=>grid[outline[(i+n)%n]];
+    for(const {grid,start,stop,outline,contour,fold,wallCount,rimCount} of nails.plates){
+      equal(start+grid.length+wallCount*contour.length,fold);
+      equal(stop,fold+rimCount*contour.length);
+      const n=contour.length,steps=n/outline.length;
+      ok(steps>=2&&Number.isInteger(steps));
+      const edge=i=>contour[(i+n)%n];
       for(let i=0;i<n;i++){
         const a=edge(i-1),b=edge(i),c=edge(i+1);
         const x=b.x-a.x,y=b.y-a.y,u=c.x-b.x,v=c.y-b.y;
         const turn=Math.atan2(x*v-y*u,x*u+y*v)*180/Math.PI;
-        ok(turn>0&&turn<26,'convex outline without a sharp corner');
+        ok(turn>0&&turn<14,'convex outline without a sharp corner');
         const wall=start+grid.length+wallCount*i;
         const p=at(wall);
-        deepEqual(p,at(start+outline[i]));
+        if(i%steps===0)deepEqual(p,at(start+outline[i/steps]));
+        const thickness=g.attributes.plateDepth;
+        equal(thickness.getX(wall),0);
+        const dir=at(wall+wallCount-1).sub(p).normalize();
+        for(let j=1;j<wallCount;j++){
+          ok(thickness.getX(wall+j)>thickness.getX(wall+j-1));
+          const depth=at(wall+j).sub(p).dot(dir);
+          ok(Math.abs(depth*1000-thickness.getX(wall+j))<.0002);
+        }
         const q=at(wall+1).sub(p),r=at(wall+2).sub(p),s=at(wall+wallCount-1).sub(p);
         ok(q.length()>0&&q.length()<r.length()&&r.length()<s.length());
         ok(q.angleTo(s)>r.angleTo(s),'the upper bevel turns into the side wall');
@@ -133,10 +145,51 @@ test('keratin detail stays in millimetres on each digit and covers the fold with
       ok(Math.abs(p.x-1000*h.x)<.00001&&Math.abs(p.y-1000*h.y)<.00001);
       ok(Math.abs(p.z-1000*plate.traits.depth)<.00001);
     }
-    for(let i=0;i<plate.outline.length;i++){
+    for(let i=0;i<plate.contour.length;i++){
       const n=fold+rimCount*i;
       const span=at(n).distanceTo(at(n+rimCount-1));
       ok(span>.4&&span<2.1);
     }
+  }
+});
+
+test('the refined top segments close the original grid and remain separate from the bevel',t=>{
+  const nails=hands(t,{seed:85,age:71});
+  const g=nails.mesh.geometry;
+  const {position,plateDepth}=g.attributes;
+  const at=i=>new Vector3().fromBufferAttribute(position,i);
+  for(const {start,grid,outline,fold,stop,contour,wallCount} of nails.plates){
+    const first=start+grid.length;
+    equal(grid.length,195);
+    equal(outline.length,52);
+    for(let i=start;i<first;i++)equal(plateDepth.getX(i),0);
+    for(let i=fold;i<stop;i++)equal(plateDepth.getX(i),0);
+    const dorsal=at(first).sub(at(first+wallCount-1)).normalize();
+    let filled=0;
+    for(let i=0;i<g.index.count;i+=3){
+      const ids=[0,1,2].map(j=>g.index.getX(i+j));
+      if(!ids.every(j=>j>=start&&j<fold&&plateDepth.getX(j)===0))continue;
+      if(!ids.some(j=>j>=first))continue;
+      const [a,b,c]=ids.map(at);
+      ok(b.sub(a).cross(c.sub(a)).dot(dorsal)>0,'outward winding at the bevel');
+      filled++;
+    }
+    equal(filled,contour.length-outline.length);
+  }
+});
+
+test('the refractive offsets and the highlight frame follow each measured plate',t=>{
+  const nails=hands(t,{age:55,seed:137});
+  const shader={uniforms:{},vertexShader:'',fragmentShader:''};
+  nails.mesh.material.onBeforeCompile(shader);
+  const {plateScale,growthAxes}=shader.uniforms;
+  for(const [i,p] of nails.plates.entries()){
+    const id=nails.mesh.geometry.attributes.plateId;
+    for(let k=p.start;k<p.stop;k++)equal(id.getX(k),i);
+    const y=new Vector3().fromArray(growthAxes.value,3*i);
+    ok(Math.abs(y.length()-1)<1e-6);
+    ok(y.dot(p.axis)>.9);
+    ok(Math.abs(plateScale.value[2*i]*p.widthM-.002)<1e-8);
+    ok(Math.abs(plateScale.value[2*i+1]*p.lengthM-.001)<1e-8);
   }
 });

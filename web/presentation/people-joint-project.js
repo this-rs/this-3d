@@ -102,7 +102,7 @@ function patch({geometry:g,skeleton},limit,skin){
     const f={a,b,c,n,rest,quality,normal:v(),version:0};
     faces.push(f);a.faces.push(f);b.faces.push(f);c.faces.push(f);
   }
-  return {points:points.filter(u=>u.faces.length),faces};
+  return {points:points.filter(u=>u.faces.length),faces,vertices:skin?null:vertices};
 }
 
 // The orientation reference uses the same weighted rotations as the
@@ -138,14 +138,15 @@ function move(u,g,s,planes,data){
 // Equal-and-opposite gradients of projected double area. The interval
 // leaves ordinary bending free, but limits collapse, excessive stretch
 // and reversal in the *current* pose, including mixed twist and flexion.
-function project({a,b,c,rest,normal},planes,data){
+function project({a,b,c,rest,normal},planes,data,low,high,orientation){
   const n=area(a.p,b.p,c.p,axis),size=n.length(),signed=n.dot(normal);
-  const desired=Math.max(.48*rest,Math.min(1.95*rest,size));
-  if(Math.abs(desired-size)<.001*rest&&signed>=.18*rest)return false;
-  if(signed*desired>=.18*rest*size&&size>1e-18)temp.copy(n).multiplyScalar(desired/size);
+  const minSigned=orientation*rest;
+  const desired=Math.max(low*rest,Math.min(high*rest,size));
+  if(Math.abs(desired-size)<.001*rest&&signed>=minSigned)return false;
+  if(signed*desired>=minSigned*size&&size>1e-18)temp.copy(n).multiplyScalar(desired/size);
   else{
     temp.copy(n).addScaledVector(normal,-signed);
-    if(temp.lengthSq()>1e-22)temp.setLength(Math.sqrt(desired**2-(.18*rest)**2)).addScaledVector(normal,.18*rest);
+    if(temp.lengthSq()>1e-22)temp.setLength(Math.sqrt(desired**2-minSigned**2)).addScaledVector(normal,minSigned);
     else temp.copy(normal).multiplyScalar(desired);
   }
   n.subVectors(temp,n);
@@ -157,20 +158,73 @@ function project({a,b,c,rest,normal},planes,data){
   gc.crossVectors(n,ab);
   const norm=a.free*ga.lengthSq()+b.free*gb.lengthSq()+c.free*gc.lengthSq();
   if(norm<1e-18)return false;
-  const step=.85*error/norm;
+  // Over-relax the local step to propagate tension across a deep fold.
+  // The hard motion ball and one-sided skin constraints still apply.
+  const step=1.28*error/norm;
   move(a,ga,step,planes,data);move(b,gb,step,planes,data);move(c,gc,step,planes,data);
   return true;
 }
 
 export function bindJointPatch(mesh,linkDelta){
   const skin=!!linkDelta,g=mesh.geometry;
-  const model=patch(mesh,skin?.008:.0095,skin);
+  // A fabric sleeve can slide farther than the underlying skin when
+  // the humerus lifts against the ribs. Both limits are in actor metres.
+  const model=patch(mesh,skin?.008:.0125,skin);
   if(!model)return;
-  const {points,faces}=model;
+  const {points,faces,vertices}=model;
   const turn=dynamic(g,'jointTurn'),offset=skin?dynamic(g,'jointOffset'):null;
   const pending=[[],[]],before=v(),after=v(),p=v();
   const palette=skin&&mesh.skeleton.bones.map(()=>new Matrix4());
   const links=g.attributes.liveLink.array;
+  // A UV split must have the same material pressure on either side.
+  // Normalise across all incident faces before smoothing skin contact.
+  const seams=skin?[]:points.filter(({i,ids})=>ids.length>1&&ids.every(j=>
+    links[4*i]===links[4*j]&&links[4*i+1]===links[4*j+1]&&
+    links[4*i+2]===links[4*j+2]&&links[4*i+3]===links[4*j+3]));
+  function bindPressure(degree){
+    for(const {ids} of seams){
+      let n=1;
+      for(const id of ids)n+=degree[id]-1;
+      for(const id of ids)degree[id]=n;
+    }
+  }
+  function joinPressure(sums,raw){
+    for(const {ids,i} of seams){
+      let x=0,y=0,z=0;
+      for(const id of ids){
+        x+=sums[3*id];y+=sums[3*id+1];z+=sums[3*id+2];
+      }
+      const d=ids.length-1;
+      x-=d*raw[3*i];y-=d*raw[3*i+1];z-=d*raw[3*i+2];
+      for(const id of ids){
+        sums[3*id]=x;sums[3*id+1]=y;sums[3*id+2]=z;
+      }
+    }
+  }
+  // With two fixed vertices a face's area vector is affine in the motion
+  // of the third. Keep garment-layer displacements inside a conservative
+  // convex interval so they cannot undo the immediately preceding fit.
+  const change=v(),delta=v(),edge=v();
+  function slide(index,dx,dy,dz){
+    const u=vertices[index];
+    if(!u)return 1;
+    delta.set(dx,dy,dz);
+    let scale=1;
+    for(const {a,b,c,rest,normal} of u.faces){
+      const n=area(a.p,b.p,c.p,axis),size=n.length();
+      if(u===a)edge.subVectors(b.p,c.p);
+      else if(u===b)edge.subVectors(c.p,a.p);
+      else edge.subVectors(a.p,b.p);
+      change.crossVectors(delta,edge);
+      const signed=change.dot(normal),lower=change.dot(n),upper=temp.addVectors(n,change).length()-size;
+      if(signed<0)scale=Math.min(scale,(n.dot(normal)-.06*rest)/-signed);
+      if(lower<0)scale=Math.min(scale,(size-.40*rest)*size/-lower);
+      if(upper>0)scale=Math.min(scale,(2.25*rest-size)/upper);
+      if(scale<=0)return 0;
+    }
+    u.p.addScaledVector(delta,scale);
+    return scale;
+  }
   let version=0,dirty=false;
   function revisit(u,next){
     for(const f of u.faces)if(f.version!==version){
@@ -202,14 +256,21 @@ export function bindJointPatch(mesh,linkDelta){
       }else u.source.fromArray(source,3*i).add(temp.fromArray(data,3*i));
       u.p.copy(u.source);
     }
+    // First fit to a narrow range. As pressure propagates, allow a little
+    // more elastic strain so adjacent faces stop fighting one another.
+    // The full patch is visited once. Only unresolved neighbourhoods
+    // consume the remaining sweeps, even at maximum arm elevation.
     let sweep=faces;
-    for(let i=0;i<24&&sweep.length;i++){
+    const sweeps=80;
+    for(let i=0;i<sweeps&&sweep.length;i++){
+      const relax=smoothstep(i,16,46);
+      const low=.48-.07*relax,high=1.95+.25*relax,orientation=.18-.095*relax;
       const next=pending[i%2];
       next.length=0;version++;
-      if(i>=21)sweep.sort((f,g)=>g.quality-f.quality);
+      if(i>=sweeps-2)sweep.sort((f,g)=>g.quality-f.quality);
       for(const f of sweep){
         if(!i)transport(f);
-        if(project(f,planes,data)){
+        if(project(f,planes,data,low,high,orientation)){
           revisit(f.a,next);revisit(f.b,next);revisit(f.c,next);
         }
       }
@@ -240,7 +301,7 @@ export function bindJointPatch(mesh,linkDelta){
     return dirty;
   }
   const bones=palette&&palette.map(m=>m.elements);
-  return {solve,update(values){
+  return {solve,bindPressure,joinPressure,slide,update(values){
     const {bones:rig,boneInverses}=mesh.skeleton;
     for(let i=0;i<rig.length;i++)
       palette[i].multiplyMatrices(mesh.bindMatrixInverse,rig[i].matrixWorld).multiply(boneInverses[i]).multiply(mesh.bindMatrix);

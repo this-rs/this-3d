@@ -476,6 +476,7 @@ export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,wa
   if(lead?.contacts?.length)canvas.dataset.contacts=[lead.contacts.reduce((n,c)=>n+c.samples,0),
     ...people?.contactSamples??[]].join(',');
   if(lead?.volume?.())canvas.dataset.colonnes=[lead.volume().columns,...people?.columns??[]].join(',');
+  if(people?.detail?.some(Boolean))canvas.dataset.details='0';
   if(lead?.anatomyPoints)canvas.dataset.anatomie=[lead.anatomyPoints,...people?.anatomyPoints??[]].join(',');
   if(context.isContextLost())await recover('chargement du relief et des textures');
   renderer.info.autoReset=false;
@@ -1401,6 +1402,10 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
         }
       }
       const passing=pedestrians?.draw(renderer,camera,size.y,time,!under&&clearance<68)??0;
+      if(canvas.dataset.details!==undefined&&shared.people?.detail){
+        const ready=String(shared.people.detail.filter(d=>d?.state==='ready').length);
+        if(canvas.dataset.details!==ready)canvas.dataset.details=ready;
+      }
       if(shared.people&&canvas.dataset.passants!==String(passing))canvas.dataset.passants=String(passing);
       // The old fixed 2 km switch changed terrain batches and the entire
       // sky in one draw. Below the shell an inward-looking camera can

@@ -1,4 +1,5 @@
-import {readFileSync} from 'node:fs';
+import {readDetail} from '../../presentation/people-detail.js';
+import {existsSync,readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {inspectLocalGlb,POSITION_MORPH_PROFILE} from '../../src/asset-catalog.js';
 import {join} from 'node:path';
@@ -27,6 +28,15 @@ export function embedAnatomy(html,anatomy){
   return html.replace(marker,()=>marker+data);
 }
 
+export function readSkinDetail(path){
+  if(!/\.glb$/i.test(path))throw Error('Expected a GLB for People detail');
+  const companion=path.replace(/\.glb$/i,'.skin.bin');
+  if(!existsSync(companion))return;
+  const bytes=readFileSync(companion);
+  readDetail(bytes,readFileSync(path));
+  return bytes;
+}
+
 export function readDistrict(dir){
   if(dir===undefined)return;
   const plan=JSON.parse(readFileSync(join(dir,'rues.json'),'utf8'));
@@ -50,10 +60,12 @@ export function embedDistrict(html,district){
   if(!Array.isArray(people)||people.length>2)throw Error('At most two local pedestrians');
   if(district.anatomy&&district.anatomy.bodies.length!==people.length+1)throw Error('Missing People Live body');
   html=embedAnatomy(html,district.anatomy);
-  const residents=people.map(body=>{
+  const residents=people.map((body,i)=>{
     inspectLocalGlb(body,{},POSITION_MORPH_PROFILE);
     const digest=createHash('sha256').update(body).digest('hex');
-    return '<script type="application/octet-stream" data-pedestrian="'+digest+'">'+Buffer.from(body).toString('base64')+'</script>';
+    const detail=district.details?.[i];
+    const skin=detail?'<script type="application/octet-stream" id="people-detail-'+i+'">'+Buffer.from(detail).toString('base64')+'</script>':'';
+    return skin+'<script type="application/octet-stream" data-pedestrian="'+digest+'">'+Buffer.from(body).toString('base64')+'</script>';
   }).join('');
   const data='<script type="application/octet-stream" id="nadir-district">'+Buffer.from(bytes).toString('base64')+'</script>';
   return html.replace('<main>',()=>'<main>'+data+residents)

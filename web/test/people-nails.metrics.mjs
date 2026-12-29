@@ -9,8 +9,8 @@ const poses=[['rest',{}],['half',{squeeze:.5}],['closed',{squeeze:1}],
   ['curl',{fingers:1}],['pinch',{pinch:1}],['load',{tool:'weight',massKg:8,lift:1}]];
 
 function measure(plate,mesh){
-  const {start,grid,outline,fold,rimCount,wallCount}=plate,n=outline.length;
-  const edge=i=>grid[outline[(i+n)%n]];
+  const {start,grid,outline,fold,rimCount,wallCount}=plate,contour=plate.contour??outline.map(i=>grid[i]),n=contour.length;
+  const edge=i=>contour[(i+n)%n];
   const wall=i=>start+grid.length+i*wallCount;
   const point=i=>new Vector3().fromBufferAttribute(mesh.geometry.attributes.position,i);
   function inverted(j,l,num,dir){
@@ -22,7 +22,7 @@ function measure(plate,mesh){
     return bad;
   }
   let min=Infinity,back=0,front=0,lap=Infinity,foldNeg=0,wallNeg=0;
-  const clearance=grid.map(h=>h.clearance*1000);
+  const clearance=grid.concat(contour).map(h=>h.clearance*1000);
   for(let i=0;i<n;i++){
     const a=edge(i-1),b=edge(i),c=edge(i+1);
     const x=b.x-a.x,y=b.y-a.y,u=c.x-b.x,v=c.y-b.y;

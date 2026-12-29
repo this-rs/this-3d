@@ -3,6 +3,7 @@ import {ok,equal,deepEqual} from 'node:assert/strict';
 import {Bone,BufferGeometry,Float32BufferAttribute,Matrix4,Skeleton,SkinnedMesh,Uint8BufferAttribute,Vector3} from 'three';
 import {bindElbows} from '../presentation/people-elbow.js';
 import {bindJointPatch} from '../presentation/people-joint-project.js';
+import {layerContacts} from '../presentation/people-layer-contact.js';
 import {selfContact} from '../presentation/people-self-contact.js';
 
 function setup(){
@@ -72,6 +73,75 @@ test('a sleeve can slide against the arm without reducing its existing skin clea
   ok(data.some(x=>x!==0));
   patch.dispose();
   equal(geometry.attributes.jointTurn,undefined);
+});
+
+test('a split UV ring averages pressure once per material point, excluding distinct live links',()=>{
+  for(const distinct of [false,true]){
+    const {mesh,geometry}=setup();
+    geometry.computeBoundingBox();
+    geometry.boundingBox.max.y=.32;
+    if(distinct)geometry.attributes.liveLink.setX(3,1);
+    const patch=bindJointPatch(mesh);
+    const degree=Float32Array.of(5,5,3,5);
+    const raw=new Float32Array(12),sums=new Float32Array(12);
+    raw[6]=raw[9]=.001;
+    sums[6]=.003;sums[9]=.011;
+    patch.bindPressure(degree);
+    patch.joinPressure(sums,raw);
+    if(distinct){
+      equal(degree[2],3);equal(degree[3],5);
+      ok(sums[6]!==sums[9]);
+    }else{
+      equal(degree[2],7);equal(degree[3],7);
+      equal(sums[6],sums[9]);
+      ok(Math.abs(sums[6]-.013)<1e-8);
+    }
+    patch.dispose();
+  }
+});
+
+test('a second fabric cannot crush a narrow elbow face after fitting, and reports the residual',()=>{
+  const {mesh,geometry,position,bones}=setup();
+  position.setY(2,.0015);position.setY(3,.0015);
+  geometry.computeBoundingBox();geometry.boundingBox.max.y=.32;
+  const joints=bindJointPatch(mesh),posedCloth=position.array.slice(),data=new Float32Array(12);
+  const planes=new Float32Array(16),self=selfContact(geometry);
+  self.solve(posedCloth,data,data.slice());
+  joints.solve(bones.map(()=>new Matrix4().elements),posedCloth,data,planes);
+  const sleeve={joints,geometry,posedCloth,data,planes,self,toile:1,report:{material:'sleeve'}};
+  const rest=new Float32Array([-.02,.0016,-.02,.04,.0016,-.02,-.02,.0016,.04]);
+  const other=new BufferGeometry();
+  other.setAttribute('position',new Float32BufferAttribute(rest,3));
+  const panel={geometry:other,posedCloth:rest,data:new Float32Array(9),
+    planes:new Float32Array(12),toile:4,report:{material:'rigid'}};
+  const solver=layerContacts([sleeve,panel]);
+  solver.update();
+  const [pair]=solver.reports;
+  equal(pair.before,1);equal(pair.after,1);
+  ok(data[7]<0);
+  equal(data[7],data[10]);
+  const height=posedCloth[7]+data[7];
+  ok(height/position.getY(2)>.35);
+  ok(Math.abs(pair.maxAfterM-(pair.gapM-rest[1]+height))<1e-8);
+  joints.dispose();
+});
+
+test('successive pulls at opposite sides of a seam share one finite strain budget',()=>{
+  const {mesh,geometry,position,bones}=setup();
+  geometry.computeBoundingBox();geometry.boundingBox.max.y=.32;
+  const joints=bindJointPatch(mesh),rest=position.getY(2);
+  const fit=()=>joints.solve(bones.map(()=>new Matrix4().elements),position.array,
+    new Float32Array(12),new Float32Array(16));
+  fit();
+  const compress=joints.slide(2,0,-2*rest,0);
+  ok(Math.abs(compress-.30)<1e-8);
+  ok(joints.slide(3,0,-rest,0)<1e-8);
+  const stretch=joints.slide(3,0,3*rest,0);
+  ok(Math.abs(1-2*compress+3*stretch-2.25)<1e-8);
+  ok(joints.slide(2,0,rest,0)<1e-8);
+  fit();
+  equal(joints.slide(3,0,.5*rest,0),1);
+  joints.dispose();
 });
 
 test('post-projection self contact includes newly introduced crossings',()=>{

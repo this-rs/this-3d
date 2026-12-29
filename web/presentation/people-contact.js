@@ -182,6 +182,7 @@ function fabric(mesh,skin,surface,matrices){
   // Loose hems without a valid skin plane still collide with the garment.
   const self=shoe?null:selfContact(g),posedCloth=new Float32Array(count*3);
   const joints=shoe?null:bindJointPatch(mesh);
+  joints?.bindPressure(degree);
   const planes=new Float32Array(count*4);
   const report={material:mesh.material.name,samples:vertices.length,vertices:count,self:self?.report};
   // Both layers share the rib and abdominal expansion. Only the extra
@@ -267,6 +268,7 @@ function fabric(mesh,skin,surface,matrices){
           sums[i+t]+=raw[k+t]+raw[l+t];sums[k+t]+=raw[i+t]+raw[l+t];sums[l+t]+=raw[i+t]+raw[k+t];
         }
       }
+      joints?.joinPressure(sums,raw);
       for(let i=0;i<count;i++){
         const j=3*i;
         const x=raw[j],y=raw[j+1],z=raw[j+2],len2=x*x+y*y+z*z;
@@ -303,7 +305,7 @@ function fabric(mesh,skin,surface,matrices){
     attribute.needsUpdate=true;
     report.unresolved=unresolved;report.peakAfterM=worst;report.sumAfterM=residual;
   }
-  return {update,finish,report,geometry:g,self,toile,posedCloth,data,planes,dispose(){joints?.dispose();g.deleteAttribute('clothContact');}};
+  return {update,finish,report,geometry:g,self,toile,posedCloth,data,planes,joints,dispose(){joints?.dispose();g.deleteAttribute('clothContact');}};
 }
 
 export function bindContacts(meshes,solver){

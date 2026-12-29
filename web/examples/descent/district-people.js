@@ -43,7 +43,9 @@ export async function districtPeople(site,elements,anatomy,vesselMap=false){
   const paths=sidewalkPaths(site),people=[];
   try{
     for(const [i,el] of [...elements].slice(0,paths.length).entries()){
-      const actor=await createPasserby(embeddedBytes(el),el.dataset.pedestrian,{anatomy:anatomy?.(i+1),vesselMap});
+      const data=el.ownerDocument?.getElementById('people-detail-'+i);
+      const actor=await createPasserby(embeddedBytes(el),el.dataset.pedestrian,{
+        anatomy:anatomy?.(i+1),vesselMap,detail:data?embeddedBytes(data):undefined,deferDetail:true});
       people.push({actor,path:paths[i]});
     }
   }catch(error){
@@ -67,6 +69,10 @@ export async function districtPeople(site,elements,anatomy,vesselMap=false){
         const base=height(pose.x,pose.z);
         sphere.center.set(pose.x,base+1,pose.z);
         const distance2=camera.position.distanceToSquared(sphere.center);
+        // Preload before the hands approach the camera. Keep the compact
+        // skin and the same simulation running throughout the decode.
+        if(active&&distance2<24**2&&actor.detail?.state==='idle')
+          actor.detail.request().catch(error=>console.warn('Pedestrian detail',error));
         if(!active||distance2>68**2||!frustum.intersectsSphere(sphere)){
           shade[i]();
           if(group.parent===scene)group.visible=false;
@@ -90,7 +96,7 @@ export async function districtPeople(site,elements,anatomy,vesselMap=false){
     }
     return {draw,dispose(){for(const walker of walkers)walker.dispose();}};
   }
-  return {bind,contactSamples:people.map(({actor})=>actor.contacts?.reduce((n,c)=>n+c.samples,0)??0),
+  return {bind,detail:people.map(({actor})=>actor.detail),contactSamples:people.map(({actor})=>actor.contacts?.reduce((n,c)=>n+c.samples,0)??0),
     columns:people.map(({actor})=>actor.volume?.()?.columns??0),
     anatomyPoints:people.map(({actor})=>actor.anatomyPoints),dispose(){for(const {actor} of people)actor.dispose();}};
 }

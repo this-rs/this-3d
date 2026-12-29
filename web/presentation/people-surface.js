@@ -286,7 +286,7 @@ const contactAO=sample=>ShaderChunk.aomap_fragment.replace('texture2D( aoMap, vA
 export function digitalFrames(mesh,seed=0){
   const {skeleton:s,geometry:{attributes:{skinIndex:j,digitPad:pad}}}=mesh;
   if(!s?.boneInverses||!j||!pad)return;
-  const first=new Vector2(),rows=[];
+  const first=new Vector2(),rows=[],spans=[];
   const point=i=>new Vector3().setFromMatrixPosition(s.boneInverses[i].clone().invert());
   for(const [side,name] of ['Left','Right'].entries()){
     const start=s.bones.findIndex(b=>b.name===name+'HandThumb1');
@@ -317,8 +317,17 @@ export function digitalFrames(mesh,seed=0){
     const meta=rows[i];
     meta.y=Math.min(36,Math.max(7,meta.y));
     meta.z=Math.min(13,Math.max(4,meta.z));
+    // Reference ridge spacing in mm, fixed for the lifetime of the mesh.
+    const spacing=.428+.009*(meta.z-7)+.0023*(meta.y-17)+.058*(meta.x-.5);
+    meta.w=Math.max(.365,Math.min(.526,spacing));
+    // The branch cut from the delta may only carry an integer number
+    // of half periods. Fit this once, before varying interpolation.
+    const repeat=meta.w/(.60*Math.PI);
+    const reach=meta.z*(.546+.172*Math.sin(meta.x*53.47));
+    spans.push(new Vector2(Math.round(reach/repeat)*repeat,
+      meta.y*(.183+.061*Math.cos(meta.x*32.45))));
   }
-  return {digitAxes:{value:rows},digitStart:{value:first}};
+  return {digitAxes:{value:rows},digitStart:{value:first},digitSpan:{value:spans}};
 }
 
 const digitVertex=/* glsl */`
@@ -326,15 +335,15 @@ attribute vec4 digitChart;
 attribute vec2 digitPad;
 varying vec4 digitFold;
 varying vec4 printFrame;
-varying float printWidth;
+varying vec4 printMetrics;
 #ifdef PEOPLE_DIGIT_FRAME
   uniform vec4 digitAxes[30];
-  uniform vec2 digitStart;
+  uniform vec2 digitStart,digitSpan[10];
 #endif
 void fingerChart(){
   digitFold=digitChart;
   printFrame=vec4(digitPad,.5,17.);
-  printWidth=7.;
+  printMetrics=vec4(7.,.428,3.860038,3.);
   #if defined(PEOPLE_DIGIT_FRAME) && defined(USE_SKINNING)
     float a=skinIndex.x-digitStart.x,b=skinIndex.x-digitStart.y;
     float index=a>=0.&&a<15.?a:b;
@@ -342,7 +351,7 @@ void fingerChart(){
       int row=3*int(floor(index/3.))+(a>=0.&&a<15.?0:15);
       vec4 pointMM=vec4(position,1.);
       printFrame=vec4(dot(digitAxes[row],pointMM),dot(digitAxes[row+1],pointMM),digitAxes[row+2].xy);
-      printWidth=digitAxes[row+2].z;
+      printMetrics=vec4(digitAxes[row+2].zw,digitSpan[row/3]);
     }
   #endif
 }

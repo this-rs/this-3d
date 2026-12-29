@@ -6,7 +6,7 @@ const thickness={1:.0005,2:.0008,3:.00115,4:.0007,7:.00075};
 const maxMove=.0018,drift=.00012;
 
 function panel(layer){
-  const {geometry,self,posedCloth,data,planes,toile}=layer;
+  const {geometry,self,posedCloth,data,planes,toile,joints}=layer;
   const mesh=self?.surface??rigidPanel(geometry);
   const {x,n,roots,alias}=mesh;
   const start=new Float64Array(3*n),box=new Float64Array(6),marked=new Uint8Array(n);
@@ -60,7 +60,11 @@ function panel(layer){
     const d=u*u+v*v+w*w,s=d>limit*limit?limit/Math.sqrt(d):1;
     const px=start[p]+s*u,py=start[p+1]+s*v,pz=start[p+2]+s*w;
     if(px===x[p]&&py===x[p+1]&&pz===x[p+2])return false;
-    x[p]=px;x[p+1]=py;x[p+2]=pz;moved=true;marked[p/3]=1;
+    const dx=px-x[p],dy=py-x[p+1],dz=pz-x[p+2];
+    const fraction=joints?joints.slide(p/3,dx,dy,dz):1;
+    if(!fraction)return false;
+    x[p]+=dx*fraction;x[p+1]+=dy*fraction;x[p+2]+=dz*fraction;
+    moved=true;marked[p/3]=1;
     return true;
   }
   function finish(){
@@ -90,6 +94,7 @@ function probes(source,target,gap,report,touched,other){
   // Each endpoint can move twice the allowed drift around its own
   // saved anchor between the initial scan and subsequent evaluations.
   const reach=gap+source.limit+target.limit+4*drift+1e-7;
+  const relax=source.rigid||target.rigid?1:1.45;
   function before(d){
     if(d>=gap)return;
     report.before++;
@@ -142,7 +147,10 @@ function probes(source,target,gap,report,touched,other){
       if(!inverse)continue;
       // A 25 µm buffer reduces chatter when another face of the same
       // cuff presses against the point in the opposite direction.
-      const step=(gap+.000025-d)/inverse;
+      // Over-relax contact between two flexible layers. Their strain,
+      // maximum travel and clearance constraints are still applied below.
+      const deficit=gap+.000025-d;
+      const step=(deficit+Math.min(.00012,(relax-1)*deficit))/inverse;
       if(source.move(p,step,hit))touched[p/3]=1;
       if(target.move(a,-wa*step,hit))other[a/3]=1;
       if(target.move(b,-wb*step,hit))other[b/3]=1;

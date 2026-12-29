@@ -72,7 +72,7 @@ varying vec4 blood;
 #ifdef PEOPLE_BODY
   varying vec4 digitFold;
   varying vec4 printFrame;
-  varying float printWidth;
+  varying vec4 printMetrics;
 #endif
 vec3 skinHash(vec2 xy){
   vec3 h=fract(xy.xyx*vec3(.1031,.11369,.13787));
@@ -93,10 +93,67 @@ float pleat(float t,float width){
   return furrow((fract(t+.5)-.5)/width);
 }
 #ifdef PEOPLE_BODY
+// An elliptic chart with foci at the core and the triradius. For
+// w = acosh(1 + 2*z/span) the imaginary part of span*(sinh(w)+w)/2
+// follows an open loop. A softened derivative spreads the crowded core
+// and keeps the three outgoing branches at the delta. Quantising only
+// the horizontal part of the span to a whole number of half waves makes
+// cos(phase) continuous on both cuts of acosh.
+vec2 printFlow(vec2 z,vec2 span,float pitch){
+  float r=length(z),scale=length(span);
+  z*=1.-.73*exp(-r/(.36*scale));
+  vec2 farEnd=z+span;
+  float t=length(farEnd)/scale;
+  z+=farEnd*(.38*exp(-3.8*t)*pow(t+.008,-.36));
+  vec2 v=vec2(dot(z,span),dot(z,vec2(-span.y,span.x)))*2./dot(span,span);
+  v.x+=1.;
+  // Recover sinh(u) and sin(v) using their product near the real axis.
+  // Subtracting nearly equal focal distances produces visible seams.
+  float diff=dot(v,v)-1.;
+  float major=sqrt(max(1.e-10,.5*(abs(diff)+length(vec2(diff,2.*v.y)))));
+  float sh=diff>=0.?major:abs(v.y)/major;
+  float sn=diff>=0.?v.y/major:(v.y<0.?-major:major);
+  float ch=sqrt(1.+sh*sh),cs=clamp(v.x/ch,-1.,1.);
+  float u=log(ch+sh),angle=atan(sn,cs);
+  float taper=.40*exp(-.21*u*u);
+  vec2 imaginary=vec2(sn*(ch-taper)+.60*angle,
+                      cs*(sh-taper*u)+.60*u);
+  return vec2(3.14159265*dot(span,imaginary)/pitch,.5*scale*v.y);
+}
+
+// A pair of opposite phase defects starts or forks a ridge and rejoins
+// it further along the pad. Work with unit complex numbers so neither
+// endpoint leaves an atan seam. Fade out before either chart boundary.
+float ridgeWave(vec2 flow,vec2 q,float resolved){
+  vec2 wave=vec2(cos(flow.x),sin(flow.x));
+  vec3 h=skinHash(floor(q));
+  vec2 d=fract(q)-.5-.22*(h.xy-.5);
+  float weight=(1.-smoothstep(.24,.38,length(d)))*
+               smoothstep(.08,.51,abs(flow.y))*smoothstep(.11,.38,h.z)*resolved;
+  float a=6.283185*h.x;
+  vec2 split=vec2(cos(a),sin(a))*(.09+.13*h.y);
+  vec2 pair=vec2(dot(d,d)-dot(split,split),2.*dot(d,vec2(-split.y,split.x)));
+  pair*=inversesqrt(dot(pair,pair)+.000025);
+  return mix(wave.x,dot(wave,pair),weight);
+}
+
+// A sweat duct punctures the crown. The across-ridge coordinate comes
+// from the wave itself, so the ellipse turns with the local fingerprint.
+// Sparse jittered candidates are clipped inside their 0.21 mm cells.
+float sweatDuct(vec2 p,float wave,float footprint){
+  vec2 uv=p/.21;
+  vec3 h=skinHash(floor(uv));
+  vec2 d=(fract(uv)-.5-.28*(h.xy-.5))/(.25+.108*h.z);
+  float r2=dot(d,d)+2.42*max(0.,1.-wave);
+  float hole=exp(-2.31*r2)*(1.-smoothstep(.68,1.,r2));
+  return hole*(.56+.44*h.z)*(1.-smoothstep(.022,.069,footprint));
+}
+
 // Material coordinates on the hand. x = height in mm, y = pigment,
 // z = change in roughness, w = unresolved micro-slope variance.
-vec4 fingerprint(vec2 p,float footprint,float phase,float extent,float radius,
+vec4 fingerprint(vec2 p,float footprint,float phase,float extent,vec4 metrics,
                  float palmar,float joint,float pressure,float compression){
+  float radius=metrics.x,pitch=metrics.y;
   float fine=1.-smoothstep(.085,.245,footprint);
   float broad=1.-smoothstep(.22,.62,footprint);
   float bend=bell(joint/.22);
@@ -126,38 +183,53 @@ vec4 fingerprint(vec2 p,float footprint,float phase,float extent,float radius,
                +.48*pleat((path-.36*p.x+.35*tint)/.77,.092);
     fold=jointLine*tight*folds*(.65+.74*shift)*broad;
   }
-  float crest=0.,sweat=0.,variance=0.;
-  if(palmar>.001){
-    // A tilted loop around a core and a lateral delta. Two angular
-    // dislocations insert ridge endings while preserving phase across
-    // the atan branch cut. No world-space sampling during articulation.
-    float turn=phase<.5?-1.:1.;
-    vec2 d=p-vec2((phase-.5)*.49*radius,(.46+.14*phase)*extent);
-    d.x+=.13*turn*d.y+.26*sin(.61*d.y+phase*6.)+.17*shift;
-    d.y*=.79+.15*phase;
-    vec2 delta=d-vec2(.68*turn*radius,-.25*extent);
-    float arc=length(d)+.135*d.x*turn+.082*d.y+.056*tint;
-    float pitch=clamp(.428+.043*(radius-7.)/3.+.06*(phase-.5),.355,.529);
-    float theta=turn*(atan(d.y,d.x+.00001)-atan(delta.y,delta.x+.00001));
-    float cycle=6.283185*arc/pitch+theta;
-    float centre=smoothstep(.04,.44,min(length(d),length(delta)));
-    float tip=smoothstep(.02,.33,p.y/extent);
-    float resolved=1.-smoothstep(.20,.49,footprint/pitch);
-    // The lower phalanges retain transverse friction ridges. Cross-fade
-    // the two waveforms, never the angle (which wraps at the delta).
-    float bands=6.283185*(p.y+.043*p.x*p.x+.17*shift+.087*tint)/pitch;
-    crest=mix(cos(bands),centre*cos(cycle),tip)*resolved;
-    crest+=.17*(1.-2.*crest*crest)*resolved;
-    float pores=1.-smoothstep(.031,.085,footprint);
-    float gate=livingNoise(p*vec2(2.9,3.8)+offset.yx);
-    sweat=smoothstep(.13,.41,gate)*smoothstep(.39,.73,crest)*pores;
-    variance=(1.-resolved)*palmar;
+  // Fine oblique fissures cross the ridges where the pad buckles.
+  // Their incidence and depth vary with maturity and area change.
+  float fissure=0.,crest=0.,sweat=0.,variance=0.;
+  float flakes=0.;
+  if(footprint<.068){
+    vec2 stratum=mat2(.79,.61,-.61,.79)*p;
+    flakes=livingNoise(stratum*vec2(8.9,12.4)+offset+.55*small)*
+           (1.-smoothstep(.019,.068,footprint));
   }
-  float fineLine=exposed*(tissue+.95*fold);
-  float ridge=palmar*(crest-.55*sweat)*(1.-.53*pressure);
-  float height=(.016+.011*softMaturity)*fineLine+.013*ridge+.013*small;
-  float hue=skinHue+.061*fineLine+.035*ridge;
-  float rough=.075*tint+.061*small-.067*fineLine-.038*ridge;
+  if(palmar>.001){
+    float resolved=1.-smoothstep(.15,.43,footprint/pitch);
+    variance=(1.-resolved)*palmar;
+    if(resolved>.001){
+      float tip=smoothstep(-.05,.41,p.y/extent);
+      vec2 z=vec2(p.x*(phase<.5?-1.:1.),p.y);
+      vec3 code=.5+.5*sin(vec3(31.3,25.9,43.2)*phase);
+      z.x-=(code.x-.5)*.49*radius;
+      z.y-=(.49+.12*code.z)*extent;
+      z.y+=(.014+.025*tip)*z.x*z.x+.071*z.x*(code.y-.5);
+      // Warp the material chart, never the number of cycles: spacing
+      // changes stay local and the print cannot slide as the hand bends.
+      z+=vec2(.24*shift+.051*tint,.143*tint+.027*small+.17*shift);
+      // Compression of wavelengths close to the core calls for an
+      // earlier cutoff. Broad lateral fields keep their resolution.
+      float pixel=(footprint/pitch)*(1.+.67*bell(length(z)/(.33*radius)));
+      resolved=1.-smoothstep(.15,.43,pixel);
+      variance=(1.-resolved)*palmar;
+      vec2 flow=printFlow(z,metrics.zw,pitch);
+      float wave=ridgeWave(flow,p*.32+offset,resolved);
+      sweat=sweatDuct(4.3*offset+p+.033*tint,wave,footprint)*resolved;
+      float across=p.y+.021*p.x*p.x+(.33-.47*code.x)*p.x+.18*shift+.051*tint;
+      vec2 lines=vec2(.31*p.x,1.14*across)+offset.yx;
+      float track=livingNoise(lines);
+      float stop=smoothstep(.02,.38,livingNoise(lines*.74+.48*tint));
+      fissure=furrow(track/(.062+.28*footprint))*stop*(.48+.85*bend)*tight*fine;
+      // The rounded crown broadens under pressure. Attenuate the
+      // second harmonic first, before it reaches its Nyquist limit.
+      float harmonic=1.-smoothstep(.085,.213,pixel);
+      crest=(wave+(.146+.089*pressure)*(1.-2.*wave*wave)*harmonic)*resolved;
+    }
+  }
+  float fineLine=exposed*(tissue+.95*fold)+.79*palmar*fissure;
+  float ridge=palmar*((1.+.37*small+.32*fissure)*crest-.69*sweat)*(1.-.56*pressure);
+  float cornified=flakes*(.63+.52*palmar+.31*softMaturity)*(1.-.46*pressure);
+  float height=(.016+.011*softMaturity)*fineLine+.020*ridge+.015*small+.006*cornified;
+  float hue=skinHue+.073*fineLine+.045*ridge-.037*sweat*palmar+.128*cornified;
+  float rough=.093*tint+.088*small-.067*fineLine-.054*ridge+.028*sweat*palmar+.104*cornified;
   return vec4(height,hue,rough*broad,variance);
 }
 #endif
@@ -307,7 +379,7 @@ float visibility=1.-.56*skinTraits.x;
   float visible=finger*(1.-smoothstep(.27,.64,printPixel));
   if(visible>.001){
     vec4 skinCell=fingerprint(printFrame.xy,printPixel,printFrame.z,
-      max(7.,printFrame.w),max(4.,printWidth),volar,fract(digitFold.x+.5)-.5,pressure,compressed);
+      max(7.,printFrame.w),printMetrics,volar,fract(digitFold.x+.5)-.5,pressure,compressed);
     fingerDetail=skinCell*visible;
     // The thicker cornified surface is lighter on the palmar side.
     perfusion+=visible*(.13*volar+.068*(1.-volar)*bell((digitFold.x-3.)/.38));
@@ -444,7 +516,7 @@ float recess=max(-relief,0.);
 roughnessFactor=clamp(roughnessFactor*(.96-.19*oil)+.081*ageSkin+.057*grain
   +.061*pore+.08*recess-.044*skinState.y-.047*pressure,.27,.87);
 roughnessFactor=clamp(mix(roughnessFactor,.48+.065*fingerGloss.y+.055*softMaturity,
-  .55*fingerGloss.x)+fingerDetail.z+.024*fingerDetail.w,.29,.88);
+  .55*fingerGloss.x)+fingerDetail.z+.024*fingerDetail.w,.27,.87);
 // More blood reduces green and blue reflectance. Deeper vessels read
 // cooler because the longer red path is preferentially absorbed.
 vec3 absorption=vein*vec3(.38,.132,.066)+perfusion*vec3(.012,.205,.157)

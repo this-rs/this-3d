@@ -113,7 +113,7 @@ test('only an annotated mouth with its aperture and tissue data overrides standa
   match(shader.fragmentShader,/indirectDiffuse\*=aperture/);
 });
 
-test('finger millimetres are fitted to each terminal bone and measured pad, independently of pose',()=>{
+function handFixture(){
   const geometry=new BufferGeometry(),bones=[],boneInverses=[],indices=[],pad=[],tips=[];
   for(const name of ['Left','Right'])for(const digit of ['Thumb','Index','Middle','Ring','Pinky']){
     const x=(name==='Left'?1:-1)*.19;
@@ -130,7 +130,11 @@ test('finger millimetres are fitted to each terminal bone and measured pad, inde
   }
   geometry.setAttribute('digitPad',new Float32BufferAttribute(pad,2));
   geometry.setAttribute('skinIndex',new Float32BufferAttribute(indices,4));
-  const mesh={skeleton:{bones,boneInverses},geometry};
+  return {mesh:{skeleton:{bones,boneInverses},geometry},geometry,tips,pad,bones};
+}
+
+test('finger millimetres are fitted to each terminal bone and measured pad, independently of pose',()=>{
+  const {mesh,geometry,tips,pad,bones}=handFixture();
   const frame=digitalFrames(mesh,817),rows=frame.digitAxes.value;
   equal(rows.length,30);
   deepEqual(frame.digitStart.value.toArray(),[0,15]);
@@ -150,6 +154,34 @@ test('finger millimetres are fitted to each terminal bone and measured pad, inde
   // An incompatible second joint cannot supply a valid phalanx axis.
   bones[4].name='unrecognised';
   equal(digitalFrames(mesh,817),undefined);
+});
+
+test('ridge pitch follows the measured pad and each core-to-delta chart closes in float precision',()=>{
+  const {mesh,geometry}=handFixture();
+  for(const seed of [0,817,0xffffffff,56,233,56897]){
+    const {digitAxes,digitSpan}=digitalFrames(mesh,seed);
+    equal(digitSpan.value.length,10);
+    for(const [i,span] of digitSpan.value.entries()){
+      const {y:length,z:radius,w:pitch}=digitAxes.value[i*3+2];
+      ok(pitch>=.365&&pitch<=.526);
+      ok(span.y>.12*length&&span.y<.25*length);
+      ok(span.x>.32*radius&&span.x<.78*radius);
+      // The elliptic angle changes by 2π past the triradius. Both
+      // limits must yield the same ridge, independent of axial phase.
+      const period=.60*Math.PI*Math.fround(span.x)/Math.fround(pitch);
+      for(const axis of [-4.3,.73,8.2]){
+        const left=Math.cos(axis+period*Math.PI),right=Math.cos(axis-period*Math.PI);
+        ok(Math.abs(left-right)<.00003);
+      }
+    }
+  }
+  const get=()=>digitalFrames(mesh,817).digitAxes.value;
+  const before=get();
+  geometry.attributes.digitPad.setXY(4,8.25,18.1);
+  const after=get();
+  ok(after[14].w>before[14].w);
+  equal(after[14].x,before[14].x);
+  deepEqual(after.slice(15),before.slice(15));
 });
 
 test('the dorsal plate mask preserves skin detail and palmar contact in the colour pass only',()=>{
