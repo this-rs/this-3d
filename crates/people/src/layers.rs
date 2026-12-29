@@ -59,7 +59,7 @@ impl Zone {
         }
     }
     /// The same for each point and those around it, so many times, each time by so much.
-    fn evened(&self, x: &mut [f32], times: usize, much: f32) {
+    pub fn evened(&self, x: &mut [f32], times: usize, much: f32) {
         for _ in 0..times {
             let was = x.to_vec();
             for (x, a) in x.iter_mut().zip(&self.beside) {

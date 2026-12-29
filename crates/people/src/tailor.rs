@@ -252,13 +252,20 @@ impl Shape {
             let log = match kind {
                 0 => go(&[(0.02, 0.0), (0.36, thigh), (1.0, knee)]),
                 1 => go(&[(0.0, knee), (0.33, calf), (0.86, ankle), (1.1, 0.5 * ankle)]),
-                2 => go(&[
-                    (-0.30, 0.0),
-                    (0.05, self.caps),
-                    (0.22, self.caps),
-                    (0.58, arm),
-                    (1.0, 0.5 * (arm + forearm)),
-                ]),
+                2 => {
+                    // (What is over the end of a shoulder is on its outside. On the inside of that arm, under an armpit, it is as thick as further down: narrow shoulders do not pinch it.)
+                    let across = q - a - d * t;
+                    let out = Vec3::new(-d.y * d.x.signum(), d.x.abs(), 0.0).normalize_or(Vec3::Y);
+                    let outside = lisse(-0.35, 0.45, across.normalize_or_zero().dot(out));
+                    let caps = arm + (self.caps - arm) * outside;
+                    go(&[
+                        (-0.30, 0.0),
+                        (0.05, caps),
+                        (0.22, caps),
+                        (0.58, arm),
+                        (1.0, 0.5 * (arm + forearm)),
+                    ])
+                }
                 _ => go(&[
                     (0.0, 0.5 * (arm + forearm)),
                     (0.26, forearm),

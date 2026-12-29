@@ -1122,6 +1122,11 @@ impl Covered {
                 s.ends[1] + (1.0 - s.ends[1]) * lisse(1.0, s.belly, t)
             };
             let much = match s.kind {
+                // (An arm is as big around as its measure says: with bellies that stood out twice as far it was pinched at both ends. The larger its muscles, the more of it they are, all along.)
+                Kind::Flesh if (7..=10).contains(&k) => {
+                    self.flesh.min(1.0 + 0.40 * (self.flesh - 1.0))
+                        * (1.0 + (s.woman - 1.0) * self.woman)
+                }
                 Kind::Flesh => self.flesh * (1.0 + (s.woman - 1.0) * self.woman),
                 Kind::Bone => 0.8 - 0.25 * self.woman,
             };

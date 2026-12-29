@@ -804,18 +804,19 @@ fn what_is_worn_changes_nothing_of_a_body() {
         .iter()
         .map(|t| [t[0], t[1], t[2]])
         .collect();
-    let near = |q: glam::Vec3| {
+    let cloth = this_3d_people::rays::Tree::new(
         b.worn
             .iter()
-            .flat_map(|w| w.mesh.places.iter().step_by(7))
-            .map(|p| p.distance_squared(q))
-            .fold(f32::MAX, f32::min)
-            .sqrt()
-    };
+            .flat_map(|w| {
+                let t = w.mesh.indices.as_chunks::<3>().0;
+                t.iter().map(|t| t.map(|i| w.mesh.places[i as usize]))
+            })
+            .collect(),
+    );
     let (mut many, mut worst) = (0, 0.0f32);
-    for q in b.skin.0.places.iter().step_by(37) {
+    for (q, n) in b.skin.0.places.iter().zip(&b.skin.0.normals).step_by(37) {
         // (What is under a cloth goes in a little, where nobody sees it; and the head has its own.)
-        if near(*q) < 0.05 || q.y > -0.25 {
+        if q.y > -0.25 || cloth.hit(*q, *n, 0.10).is_some() || cloth.hit(*q, -*n, 0.012).is_some() {
             continue;
         }
         let (on, _) = this_3d_people::body::upon(&a.skin.0, &all, *q).unwrap();
