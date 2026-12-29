@@ -44,6 +44,18 @@ export const tonesGLSL=/* glsl */`
   }
 `;
 
+// What has come down from the trees, for its tone: wet and dark, then
+// copper, then dry and pale; and moss, `kind` 2. The same as in crates/flora/src/litter.rs.
+export const fallenGLSL=/* glsl */`
+  vec3 fallenColour(float kind,float tone){
+    if(kind>1.5)return tone<.5?mix(vec3(.014,.017,.007),vec3(.062,.088,.018),2.*tone):mix(vec3(.062,.088,.018),vec3(.175,.205,.045),2.*tone-1.);
+    vec3 wet=mix(vec3(.040,.030,.022),vec3(.038,.028,.021),kind);
+    vec3 copper=mix(vec3(.180,.112,.062),vec3(.165,.100,.058),kind);
+    vec3 dry=mix(vec3(.375,.278,.180),vec3(.300,.205,.125),kind);
+    return tone<.5?mix(wet,copper,2.*tone):mix(copper,dry,2.*tone-1.);
+  }
+`;
+
 // The look of one leaf, on a card or cut out near the eye.
 export const leafShadeGLSL=/* glsl */`
   // sunlit: the share of the sun that gets there. lit: that of its

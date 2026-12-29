@@ -6,10 +6,10 @@ import {shootBatches} from './shoots.js';
 import {shootModels} from './foliage.js';
 import {twigAtlas} from './twigs.js';
 import {createTimber,formGLSL,formOf,treeForm} from './timber.js';
-import {createGroundPlan,trunkFoot} from './ground-plan.js';
+import {createGroundPlan,createMounds,trunkFoot} from './ground-plan.js';
 import {tonesGLSL} from './leaf-look.js';
 import {impostorGLSL,impostorReadGLSL,halves} from './impostor.js';
-import {barkTexture,leafTexture} from './wood.js';
+import {barkTexture,leafTexture,reliefTexture} from './wood.js';
 import * as THREE from 'three';
 import {createFoliageLight} from '../../src/foliage-light.js';
 import {noise,radius,elevation} from './site.js';
@@ -99,6 +99,8 @@ export const crowns=[
 export function footOf(data,i=0){
   return trunkFoot(data,i,formOf(data,i));
 }
+// How they have raised the ground: `stands` are records of the forest.
+export const moundsOf=(...stands)=>createMounds(...stands.map(data=>[data,formOf]));
 // The terrain receiver and the distant crowns share one visibility law.
 // Near a walker restore all stems, even at the edge of the baked window.
 // This also leaves the entire transfer from the treeline untouched.
@@ -531,8 +533,9 @@ export function createForest(height,sun,seed=0,origin,baked,library,{trees,impos
   const {find,planted,attachGrove,attachSlopes}=standIndex(packed);
   const mine=new THREE.Group(),blade=library?.blade??leafTexture(trees.wood);
   const leaves=shootBatches(mine,sun,trees.wood.shapes,{grown:sunMap?.uniforms??{},blade});
-  if(library)library.blade=blade;
-  const timber=createTimber(trees,{sun,air,foliar,bark:atlas,shadows:sunMap?.uniforms,near:{shootLook:leaves.look,detailLimit:leaves.limit},around:height&&{height,find}});
+  const relief=library?.relief??reliefTexture(trees.wood);
+  if(library)Object.assign(library,{blade,relief});
+  const timber=createTimber(trees,{sun,air,foliar,bark:atlas,relief,shadows:sunMap?.uniforms,near:{shootLook:leaves.look,detailLimit:leaves.limit},around:height&&{height,find}});
   timber.group.add(mine);
   sunMap?.scene.add(timber.shades);
   // The thickets of the grove have their own.
@@ -650,7 +653,7 @@ export function createForest(height,sun,seed=0,origin,baked,library,{trees,impos
     leaves.dispose();
     timber.dispose();
     stand.dispose();
-    if(!library)for(const texture of [atlas,foliar,blade])texture.dispose();
+    if(!library)for(const texture of [atlas,foliar,blade,relief])texture.dispose();
     shadow.dispose();
   }};
 }

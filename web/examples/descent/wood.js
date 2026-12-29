@@ -2,8 +2,15 @@ import * as THREE from 'three';
 
 // What crates/flora has solved beside the trees (materials/wood.bin,
 // written by its `pack` example): the bark of the three families, the
-// veins of a leaf, the twigs with all that stands on them, and the foot
-// of each tree with its roots.
+// veins of a leaf, the twigs with all that stands on them, the foot of
+// each tree with its roots, and what lies under them. Moss is there twice:
+// on the ground, and after the barks, for what of a trunk it is on.
+//
+// Metres of a stem that one picture of its bark covers, around and up.
+export const tile=[.55,1.1];
+// How many places around a stem, and how many heights of it, say how thick
+// it is there: see `girth`.
+const around=48,heights=96;
 let read;
 async function inflate(bytes){
   const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate'));
@@ -18,10 +25,14 @@ export function readWood(buffer){
   const take=n=>bytes.subarray(at,at+=n);
   // Which way it looks (around the stem, up it), how much sky it sees and
   // how old it is.
-  const bark={wide,tall,layers:barks,data:new Uint8Array(4*wide*tall*barks)};
+  // And how high it is there: 255 is `deep` metres, `mean` of that on the whole.
+  const bark={wide,tall,layers:barks+1,data:new Uint8Array(4*wide*tall*(barks+1)),rise:new Uint8Array(wide*tall*(barks+1)),deep:[],mean:[]};
   for(let layer=0;layer<barks;layer++){
     const most=head.getFloat32(at,true)/255;at+=4;
+    bark.deep.push(255*most*tile[0]/wide);
     const rise=take(wide*tall),age=take(wide*tall),open=take(wide*tall/4),out=bark.data.subarray(4*wide*tall*layer);
+    bark.rise.set(rise,wide*tall*layer);
+    bark.mean.push(rise.reduce((sum,v)=>sum+v)/(255*rise.length));
     // Between the four that are nearest of what is half as fine.
     const w=wide/2,h=tall/2,half=(of,i,j)=>{
       const a=i>>1,b=(a+(i&1?1:w-1))%w,c=j>>1,d=(c+(j&1?1:h-1))%h;
@@ -65,16 +76,42 @@ export function readWood(buffer){
   const feet=Array.from({length:trees},()=>{
     const thick=head.getFloat32(at,true),top=head.getFloat32(at+4,true);
     at+=8;
+    const girth=take(around*heights);
     const skins=[0,1].map(()=>{
       const size=head.getFloat32(at,true),points=head.getUint32(at+4,true),corners=head.getUint32(at+8,true);
       at+=12;
-      const place=[0,1,2].map(()=>run(points,true)),bark=[0,1].map(()=>run(points,true)),normal=[0,1,2].map(()=>run(points,false));
+      const place=[0,1,2].map(()=>run(points,true)),bark=[0,1,2,3].map(()=>run(points,true)),blend=Uint8Array.from(run(points,false)),normal=[0,1,2].map(()=>run(points,false));
       const open=Uint8Array.from(run(points,false)),index=Uint16Array.from(run(corners,true));
-      return {size,points,place,bark,normal,open,index};
+      return {size,points,place,bark,blend,normal,open,index};
     });
-    return {thick,top,skins};
+    return {thick,top,girth,skins};
   });
-  return {bark,leaf,twig,shapes,feet};
+  // Leaves, needles and moss: which way it looks there, how high it is, and its
+  // tone. A picture is there twice each way, to be as wide as the soil's.
+  const kinds=head.getUint32(at,true),side=head.getUint32(at+4,true);
+  at+=8;
+  const floors=Array.from({length:kinds},()=>{
+    const across=head.getFloat32(at,true),deep=head.getFloat32(at+4,true),by=.5*deep/255*side/across;
+    at+=8;
+    const rise=take(side*side),tone=take(side*side),wide=2*side,data=new Uint8Array(4*wide*wide),m=side-1;
+    for(let j=0;j<wide;j++)for(let i=0;i<wide;i++){
+      const u=i&m,v=j&m,k=v*side+u,o=4*(j*wide+i);
+      const x=by*(rise[v*side+(u+1&m)]-rise[v*side+(u-1&m)]),y=by*(rise[(v+1&m)*side+u]-rise[(v-1&m)*side+u]);
+      const l=127.5/Math.sqrt(1+x*x+y*y);
+      data[o]=127.5-x*l;data[o+1]=127.5-y*l;data[o+2]=rise[k];data[o+3]=tone[k];
+    }
+    return {across:2*across,deep,wide,data,rise};
+  });
+  // One picture of the moss around a stem, and two up it.
+  const {data,rise,deep}=floors.at(-1),area=wide*tall,over=bark.data.subarray(4*area*barks);
+  if(side!==wide||2*side!==tall)throw Error('Moss that is not as wide as bark');
+  for(let k=0;k<area;k++){
+    const from=(k%area)%(side*side),o=4*(Math.floor(from/side)*2*side+from%side);
+    over[4*k]=data[o];over[4*k+1]=data[o+1];over[4*k+2]=90+.647*rise[from];over[4*k+3]=data[o+3];
+    bark.rise[area*barks+k]=rise[from];
+  }
+  bark.deep.push(deep);bark.mean.push(rise.reduce((sum,v)=>sum+v)/(255*rise.length));
+  return {bark,leaf,twig,shapes,feet,floors};
 }
 export async function loadWood(){
   if(read)return read;
@@ -85,8 +122,19 @@ export async function loadWood(){
   return read=readWood(await inflate(bytes));
 }
 
-function layers({wide,tall,layers,data},around,fine=8){
+// By how much the stem of a tree is thicker there than all around, `a`
+// from x to −z and `y` over the ground: the flutes that go up from its
+// roots, its swellings, and what it has grown around its branches.
+export function girth({height,foot},a,y){
+  const u=a/(2*Math.PI)*around,i=Math.floor(u),s=u-i;
+  const v=Math.min(heights-1.001,(heights-1)*(Math.max(0,y)/(.8*height))**(1/1.6)),j=Math.floor(v),t=v-j;
+  const at=(i,j)=>foot.girth[j*around+(i%around+around)%around];
+  return .6+.8/255*((at(i,j)*(1-s)+at(i+1,j)*s)*(1-t)+(at(i,j+1)*(1-s)+at(i+1,j+1)*s)*t);
+}
+
+function layers({wide,tall,layers,data},around,fine=8,format=THREE.RGBAFormat){
   const t=new THREE.DataArrayTexture(data,wide,tall,layers);
+  t.format=format;
   t.wrapS=t.wrapT=around?THREE.RepeatWrapping:THREE.ClampToEdgeWrapping;
   t.generateMipmaps=true;
   t.minFilter=THREE.LinearMipmapLinearFilter;
@@ -96,5 +144,6 @@ function layers({wide,tall,layers,data},around,fine=8){
   return t;
 }
 export const barkTexture=wood=>layers(wood.bark,true);
+export const reliefTexture=wood=>layers({...wood.bark,data:wood.bark.rise},true,1,THREE.RedFormat);
 export const leafTexture=wood=>layers(wood.leaf,false);
 export const twigTexture=wood=>layers(wood.twig,false,2);

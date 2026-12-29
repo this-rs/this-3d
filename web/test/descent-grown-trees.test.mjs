@@ -236,21 +236,23 @@ test('a downward look keeps the trunk and restores the entire shared range for a
     timber.finish();
     return timber.group.children.find(m=>m.visible)?.geometry;
   }
-  const g=draw([0]);
-  equal(g.drawRange.count,source.userData.trunkEnd);
-  ok(g.drawRange.count>0&&g.drawRange.count<g.index.count/6);
+  // The stem alone, that has a mesh of its own. What would come next in
+  // the mesh of the tree is its limbs.
+  ok(draw([0]).attributes.sheet);
+  const g=draw([0,1]),{trunkEnd}=source.userData;
+  ok(!g.attributes.sheet&&g.drawRange.start===trunkEnd);
   // Even the lowest omitted vertex remains above the eye. Wind and
   // lean act horizontally. Allow maximum spray growth and wood width.
   const {position,local}=g.attributes;
-  for(let k=g.index.array[g.drawRange.count];k<position.count;k++){
+  for(let k=g.index.array[trunkEnd];k<position.count;k++){
     const scale=20/trees[form].height;
     const dy=1.5*Math.abs(local.getY(k))*(local.getW(k)===0?2.05:1);
     ok(scale*((position.getY(k)-1/32)*trees[form].size-dy)-.01>camera.position.y);
   }
   equal(draw([2]),undefined);
-  equal(draw([0,1]).drawRange.count,g.index.count);
-  equal(draw([0]).drawRange.count,source.userData.trunkEnd);
-  equal(draw([0],false).drawRange.count,g.index.count);
+  equal(draw([0,1]).drawRange.count,g.index.count-trunkEnd);
+  ok(draw([0]).attributes.sheet);
+  equal(draw([0],false).drawRange.count,g.index.count-trunkEnd);
 });
 
 test('near shoots match a full distance scan in drawing order across cell boundaries',t=>{
@@ -350,7 +352,8 @@ test('the wood is as tall as real trees, and rarely a sapling',()=>{
 
 test('the bark of each family is as it was solved, and goes on over the seam of its picture',()=>{
   const {data,wide,tall,layers}=solved.bark;
-  equal(layers,3);
+  // Moss comes after the three barks, and goes on over its edges as they do.
+  equal(layers,4);
   const area=wide*tall,steep=[],cracks=[];
   for(let layer=0;layer<layers;layer++){
     const at=(x,y)=>4*(layer*area+(y%tall)*wide+x%wide);
@@ -370,6 +373,7 @@ test('the bark of each family is as it was solved, and goes on over the seam of 
   // A spruce has scales, a beech the skin of its first year, a pine plates.
   ok(cracks[0]>.05&&cracks[1]<.005&&cracks[2]>.08,cracks.join(' '));
   ok(steep[1]<.35*Math.min(steep[0],steep[2]),steep.join(' '));
+  ok(steep[3]>2*steep[1]);
 });
 
 test('the view from the sun follows the eye by whole texels, and only when it has walked',t=>{

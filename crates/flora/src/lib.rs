@@ -13,6 +13,7 @@ pub mod glb;
 pub mod grow;
 pub mod leaf;
 pub mod light;
+pub mod litter;
 pub mod mesh;
 pub mod model;
 pub mod pack;

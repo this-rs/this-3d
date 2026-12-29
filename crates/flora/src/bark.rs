@@ -47,15 +47,15 @@ pub const SPRUCE: Skin = Skin {
 };
 /// Scots pine at the foot of its stem: thick plates, longer than wide, between furrows.
 pub const PINE: Skin = Skin {
-    stretch: (1.75, 1.10),
-    grip: 52.0,
-    uneven: 0.26,
-    layers: 4,
-    stays: 0.74,
-    thick: 4.0,
-    lifts: 1.0,
-    worn: 3.4,
-    gapes: 7.0,
+    stretch: (1.75, 1.18),
+    grip: 46.0,
+    uneven: 0.30,
+    layers: 6,
+    stays: 0.66,
+    thick: 2.7,
+    lifts: 0.8,
+    worn: 1.3,
+    gapes: 5.0,
 };
 
 /// A piece of bark that goes on over its four edges.
@@ -597,6 +597,8 @@ pub fn smooth(w: usize, h: usize, seed: u64) -> Relief {
         cloud(w, h, 130, 2, &mut dice),
     );
     let crust = lichens(w, h, cell, &mut dice);
+    // It is no paper on a pole: soft hollows as wide as a hand, and smaller ones between them, that no layer has ever fallen from.
+    let (soft, crimped) = (cloud(w, h, 6, 2, &mut dice), cloud(w, h, 21, 3, &mut dice));
     let tones: Vec<[f32; 2]> = (0..997).map(|_| [dice.draw(), dice.draw()]).collect();
     // Rain runs down the same ways for years, and what it feeds is dark.
     let wet = streaks(w, h, &mut dice);
@@ -605,7 +607,7 @@ pub fn smooth(w: usize, h: usize, seed: u64) -> Relief {
         let speck = 0.10 * grain[k] + 0.07 * dice.sign();
         let mut tone =
             0.47 + 0.18 * far[k] + 0.16 * near[k] + speck - 0.42 * dark[k] - 0.20 * wet[k];
-        rise[k] += 0.05 * grain[k];
+        rise[k] += 0.05 * grain[k] + 2.4 * soft[k] + 0.75 * crimped[k];
         if let Some((n, edge, met)) = crust[k] {
             let [a, b] = tones[n % 997];
             let whole = (edge / 0.8).min(1.0);

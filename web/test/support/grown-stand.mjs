@@ -11,14 +11,16 @@ export const trees=dress(readTrees(file('trees.bin').buffer),wood);
 export const impostors={texture:null,boxes:trees.map(boxOf)};
 export const grown={trees,impostors};
 
-// Every instance that is drawn of the grown trees: x,y,z,h and opacity.
+// Every tree that is drawn of the grown ones: x,y,z,h and opacity. A stem
+// has a mesh of its own; one of which only that is in sight counts too.
 export function standing(forest){
-  const all=[];
+  const crowns=[],stems=[];
   forest.timber.group.traverse(({geometry,visible})=>{
-    const {root,shape}=geometry?.attributes??{};
+    const {root,shape,sheet}=geometry?.attributes??{};
     if(!visible||!root)return;
     for(let i=0;i<geometry.instanceCount;i++)
-      all.push([root.getX(i),root.getY(i),root.getZ(i),root.getW(i),shape.getW(i)]);
+      (sheet?stems:crowns).push([root.getX(i),root.getY(i),root.getZ(i),root.getW(i),shape.getW(i)]);
   });
-  return all;
+  const same=(a,b)=>a[0]===b[0]&&a[2]===b[2];
+  return [...crowns,...stems.filter(s=>!crowns.some(c=>same(s,c)))];
 }

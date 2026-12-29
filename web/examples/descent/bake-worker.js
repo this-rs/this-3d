@@ -8,11 +8,12 @@ import {grid} from './site.js';
 import {createFooting} from './footing.js';
 import {treadSurface} from './tread.js';
 import {bakeCanopy} from './foliage.js';
-import {bakeForest,siteHabitat,standIndex} from './forest.js';
+import {bakeForest,moundsOf,siteHabitat,standIndex} from './forest.js';
 import {bakeHiker,trailPose} from './hiker.js';
-import {bakeGrove} from './grove.js';
-import {bakeTreeline,localStand} from './treeline.js';
+import {around,bakeGrove} from './grove.js';
+import {bakeTreeline,localStand,slopesAround} from './treeline.js';
 import {formOf,prepareShape} from './timber.js';
+import {bakeFloor} from './forest-floor.js';
 import {createClearance} from './clearance.js';
 import {lakeWind} from './lake-wind.js';
 import {substrate,trailMask,bedding} from './soil.js';
@@ -31,9 +32,10 @@ function roots(data,origin){
 function plants(h,origin,sun,rooted){
   const forest=bakeForest(h,sun,origin);
   rooted?.(forest.packed);
-  const floor=treadSurface(h,origin.seed,origin);
-  const grove=bakeGrove(h,sun,{image:{data:forest.shade,width:1024},roots:forest.packed},origin.seed,floor.height,origin);
-  const result={forest,grove};
+  const slopes=slopesAround(sun,origin,h,forest.packed,around);
+  const floor=treadSurface(h,origin.seed,origin,moundsOf(forest.packed,slopes));
+  const grove=bakeGrove(h,sun,{image:{data:forest.shade,width:1024},roots:forest.packed,slopes},origin.seed,floor.height,origin);
+  const result={forest,grove,slopes,floor:bakeFloor(forest.packed,slopes,grove.stand)};
   if(origin.home)result.hiker=bakeHiker({...trailPose,sun,height:floor.height});
   return result;
 }

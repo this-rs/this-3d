@@ -12,6 +12,7 @@ use crate::bark::Relief;
 use crate::grow::Tree;
 use crate::leaf::Picture;
 use crate::light::{Canopy, directions};
+use crate::litter::Floor;
 use crate::mesh::Spray;
 use crate::root::Foot;
 use crate::twig::{TALL, Twig, WIDE};
@@ -142,11 +143,19 @@ pub fn pack(trees: &[(usize, Tree)]) -> Vec<u8> {
 /// Then the pictures of the twigs, one run of bytes after the other for each of their four numbers, and their shapes: how many points and corners, the places (in 1/40000 m),
 /// the nodes, what they are, where on that and in which tone, where a broad leaf looks, and the corners.
 ///
-/// Then for each tree half of how thick it is, how far up its foot goes, and two skins of that, a fine and a coarse one: `size`, how many points and corners, then
-/// the places of the points (x, y and z, shares of `size`), where their bark comes from (shares of the girth in 8192, 1/6000 m), where they look, and how much of the
+/// Then for each tree half of how thick it is, how far up its foot goes, how much thicker it is than that on each side and at each height, and two skins of its foot, a fine and a coarse one: `size`, how many points and corners, then
+/// the places of the points (x, y and z, shares of `size`), where their bark comes from (around and along, twice, in 1/4096 of its picture) and how much of the second, where they look, and how much of the
 /// sky they see; then the corners. Each of these is a run of numbers of two bytes, or one: what is there is how much more each is than the one before it, first
 /// all the low bytes and then the high ones.
-pub fn wood(bark: &[Relief], leaves: &[Picture], twigs: &[Twig], feet: &[Foot]) -> Vec<u8> {
+///
+/// At the end what lies on the ground: how many pictures of it and how wide they are, then for each how many metres that is, how high 255 is, its heights and its tones.
+pub fn wood(
+    bark: &[Relief],
+    leaves: &[Picture],
+    twigs: &[Twig],
+    feet: &[Foot],
+    floors: &[Floor],
+) -> Vec<u8> {
     let mut out = b"NADW".to_vec();
     let sizes = [
         feet.len(),
@@ -232,6 +241,13 @@ pub fn wood(bark: &[Relief], leaves: &[Picture], twigs: &[Twig], feet: &[Foot]) 
                 .into_iter()
                 .flat_map(f32::to_le_bytes),
         );
+        // How much thicker it is than all around, from 0.6 to 1.4: a row for each height, that are further apart the higher they are.
+        for j in 0..HEIGHTS {
+            let y = 0.8 * foot.tall * (j as f32 / (HEIGHTS - 1) as f32).powf(1.6);
+            out.extend((0..AROUND).map(|i| {
+                byte((foot.girth(std::f32::consts::TAU * i as f32 / AROUND as f32, y) - 0.6) / 0.8)
+            }));
+        }
         for cell in [FINE, COARSE] {
             let skin = foot.skin(cell * foot.thick(), 0.03 * foot.tall);
             assert!(skin.at.len() < 65536);
@@ -255,15 +271,22 @@ pub fn wood(bark: &[Relief], leaves: &[Picture], twigs: &[Twig], feet: &[Foot]) 
                         .map(|p| (p[a] / size * 32767.0).round() as i32),
                 );
             }
+            for of in 0..2 {
+                run(
+                    &mut out,
+                    true,
+                    &mut skin.bark.iter().map(|b| (b[of].x * 4096.0).round() as i32),
+                );
+                run(
+                    &mut out,
+                    true,
+                    &mut skin.bark.iter().map(|b| (b[of].y * 4096.0).round() as i32),
+                );
+            }
             run(
                 &mut out,
-                true,
-                &mut skin.bark.iter().map(|b| (b.x * 8192.0).round() as i32),
-            );
-            run(
-                &mut out,
-                true,
-                &mut skin.bark.iter().map(|b| (b.y * 6000.0).round() as i32),
+                false,
+                &mut skin.blend.iter().map(|b| byte(*b) as i32),
             );
             for a in 0..3 {
                 run(
@@ -280,10 +303,22 @@ pub fn wood(bark: &[Relief], leaves: &[Picture], twigs: &[Twig], feet: &[Foot]) 
             run(&mut out, true, &mut skin.index.iter().map(|&i| i as i32));
         }
     }
+    out.extend(
+        [floors.len(), floors[0].side]
+            .into_iter()
+            .flat_map(|n| (n as u32).to_le_bytes()),
+    );
+    for floor in floors {
+        let most = floor.rise.iter().copied().fold(0.0, f32::max);
+        out.extend([floor.across, most].into_iter().flat_map(f32::to_le_bytes));
+        out.extend(floor.rise.iter().map(|r| byte(r / most)));
+        out.extend(floor.tone.iter().map(|t| byte(*t)));
+    }
     out
 }
-/// How many places a footprint has on each side.
-const SIDE: usize = 48;
+/// How many places a footprint has on each side, and how much further than the roots the ground still comes up.
+const SIDE: usize = 64;
+const RIM: f32 = 1.2;
 
 /// Where nothing else can stand: the foot of each tree on the ground with its roots, as a script that a page and its workers have before any file is read. `tall`: how tall
 /// each of the trees is.
@@ -292,18 +327,30 @@ pub fn footprints(feet: &[Foot], tall: &[f32]) -> String {
         "// Written by the `pack` example of crates/flora. The foot of each tree of the stand:\n\
          // half of how thick it is, how tall the tree is, how far its roots go over the ground,\n\
          // and {SIDE} by {SIDE} places from there to there: how far each is from the bark, 0 as far\n\
-         // in the wood and 255 as far from it as the roots go.\n\
-         export const side={SIDE};\nexport const footprints=[\n"
+         // in the wood and 255 as far from it as the roots go. Then how far the ground comes up\n\
+         // there at most, in metres, and {SIDE} by {SIDE} places from {RIM} of that reach to there: how\n\
+         // much of that there is, from 0 to 255.\n\
+         export const side={SIDE},rim={RIM};\nexport const footprints=[\n"
     );
     for (foot, tall) in feet.iter().zip(tall) {
         let reach = foot.reach();
         let map: Vec<u8> = (foot.ground(SIDE, reach).iter())
             .map(|d| (127.5 + 127.5 * (d / reach).clamp(-1.0, 1.0)).round() as u8)
             .collect();
+        let at = |i: usize| (2.0 * (i as f32 + 0.5) / SIDE as f32 - 1.0) * RIM * reach;
+        let up: Vec<f32> = (0..SIDE * SIDE)
+            .map(|c| foot.heave(glam::Vec2::new(at(c % SIDE), at(c / SIDE))))
+            .collect();
+        let most = up.iter().copied().fold(0.0, f32::max);
+        let up: Vec<u8> = up
+            .iter()
+            .map(|u| (255.0 * u / most).round() as u8)
+            .collect();
         text += &format!(
-            "  [{:.4},{tall:.3},{reach:.3},'{}'],\n",
+            "  [{:.4},{tall:.3},{reach:.3},'{}',{most:.4},'{}'],\n",
             foot.thick(),
-            base64(&map)
+            base64(&map),
+            base64(&up)
         );
     }
     text + "];\n"
@@ -335,6 +382,9 @@ fn run(out: &mut Vec<u8>, two: bool, all: &mut dyn Iterator<Item = i32>) {
         out.extend(more.iter().map(|m| (m >> 8) as u8));
     }
 }
+/// How many places around a stem, and how many heights of it, say how thick it is there.
+const AROUND: usize = 48;
+const HEIGHTS: usize = 96;
 /// How wide the triangles of a foot are, in radii of the stem: beside it, and from a dozen metres on.
 pub const FINE: f32 = 0.19;
 pub const COARSE: f32 = 0.30;

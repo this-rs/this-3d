@@ -104,6 +104,8 @@ function roomAround(cells,plan){
   // that a trunk has pushed out of its way.
   return Object.assign(room,{stones,beside:plan.settle,also:plan.also});
 }
+// The trees of the slopes that are as near as this count too.
+export const around=160;
 function groundOf(...stands){
   const plan=createGroundPlan();
   for(const data of stands)if(data)for(let i=0;i<data.length;i+=16){
@@ -298,7 +300,7 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
     shade.stamp(x,z,h*.034,.66);
   }
   // Trunks first. What comes after stands beside them.
-  const plan=groundOf(roots,origin&&slopesAround(sun,origin,height,roots??[],160));
+  const plan=groundOf(roots,forestShadow?.slopes??(origin&&slopesAround(sun,origin,height,roots??[],around)));
   let canopy=createFoliageLight(sun);
   const woodLight=[];
   const timber = {position: [], tint: [], anchor: [], uv: [], tangentAxis:[]}, wood = [];

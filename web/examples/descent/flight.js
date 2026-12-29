@@ -26,6 +26,7 @@ import {createWaterContact} from './water-contact.js';
 import {createSnowfall} from './snowfall.js';
 import {createRunoffMap} from './runoff-map.js';
 import {createTread} from './tread.js';
+import {bakeFloor} from './forest-floor.js';
 import {grid,radius,route,flightClearance,fov,fieldOfView,eyeHeight,selectTerrain} from './site.js';
 import {pixelShare} from './pixel.js';
 import {createRebuild} from './rebuild.js';
@@ -34,10 +35,10 @@ import {regionalFloor,groundVertex,groundFragment,skyVertex,skyFragment,cloudFra
 import {reliefMap} from './relief.js';
 import {globalSun,projectSun,solarDirection} from '../../src/solar-position.js';
 import {sunMask} from './sun.js';
-import {createForest} from './forest.js';
+import {createForest,moundsOf} from './forest.js';
 import {barkTexture,leafTexture} from './wood.js';
-import {createGrove} from './grove.js';
-import {createTreeline} from './treeline.js';
+import {around,createGrove} from './grove.js';
+import {createTreeline,slopesAround} from './treeline.js';
 import {lightPeople} from './people-light.js';
 import {districtSite} from './district-site.js';
 import {streetDeck,streetObstacles} from './district-walk.js';
@@ -516,7 +517,9 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   const heightAt=createFooting(grid,data);
   const reference={level:0,blend:1};
   const rootHeight=(x,z,normal)=>heightAt(x,z,reference,normal);
-  const tread=createTread(rootHeight,seed,{origin});
+  // The ground is not flat where trees stand in it: see ground-plan.js.
+  let mounds=prepared?.slopes&&moundsOf(prepared.forest.packed,prepared.slopes);
+  const tread=createTread(rootHeight,seed,{origin,mounds:(x,z)=>mounds?.(x,z)??0});
   // A change of hour rebuilds directional lighting, not the footprint
   // history. Keep one owner per live view through async swaps/aborts.
   if(!trackSet){
@@ -564,6 +567,8 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   const sunMap=createSunMap(sun,renderer);
   const town=site?createTown(site,sun,treeLight,sunMap,district):null;
   const forest=createForest(rootHeight,sun,seed,origin,prepared?.forest,library,{trees:shared.trees,impostors:shared.impostors},sunMap,treeLight);
+  const slopes=prepared?.slopes??(origin?slopesAround(sun,origin,rootHeight,forest.roots,around):null);
+  mounds??=moundsOf(forest.roots,slopes);
   if(district){
     shadeBanks(forest.shadow.image,district.buildings,sun);
     Object.assign(district.mesh.material.uniforms,sunMap.uniforms);
@@ -576,7 +581,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   // the same arrangement at each new landing.
   const region=forest.habitat?.seed??0,field=textures?restoreWind(textures.wind):lakeWind(region);
   await yieldFrame();
-  const grove=createGrove(rootHeight,sun,seconds,{image:forest.shadow.image,roots:forest.roots},
+  const grove=createGrove(rootHeight,sun,seconds,{image:forest.shadow.image,roots:forest.roots,slopes},
     scans,seed,tread.height,origin,prepared?.grove,library,forest.shoots,{...sunMap.uniforms,forestMap:{value:forest.shadow}});
   const {pebbles,trampling}=grove;
   const surfaceSample=(x,z)=>shore.sample(x,z)??lake.sample(x,z);
@@ -589,7 +594,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   const grains=textures?tile(textures.grains,1024):substrate(region);
   const trail=textures?tile(textures.path,1024):trailMask(origin.home,region);
   const rockFace=textures?tile(textures.rockFace,512):bedding(origin.generation);
-  const minerals=mineralLayers(grains,shared.minerals);
+  const minerals=mineralLayers(grains,shared.minerals,shared.trees.wood.floors);
   grains.dispose();
   // RGBA16F keeps the sun and snow above diffuse white until Fresnel
   // composition. WebGL2's sRGB attachment still filters in linear light
@@ -607,7 +612,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   const treeline=createTreeline(data,shared.impostors,sun,treeLight,forest,prepared?.trees);
   grove.room.also(treeline.gap);
   const canopies=packCanopies(forest.shadow,treeline.shadow),transmission=createTransmission();
-  const path=groundLayers(trail,shared.powder,canopies,forest.aerial);
+  const path=groundLayers(trail,shared.powder,canopies,forest.aerial,prepared?.floor??bakeFloor(forest.roots,slopes,grove.stand));
   forest.aerial=undefined; // The array texture now owns the restoration copy.
   trail.dispose();
   const onAir=(x,z,area,vx,vz,radius)=>froth.emit(x,z,area,vx,vz,radius);

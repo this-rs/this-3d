@@ -1,4 +1,5 @@
-import {footprints,side} from './footprints.js';
+import {footprints,rim as swollen,side} from './footprints.js';
+import {noise} from './site.js';
 
 // Who stands where. A trunk, a rock or a post takes a piece of the
 // ground, and nothing else can be there: a flower does not come out of
@@ -14,15 +15,26 @@ const cell=2,key=(i,j)=>i+65536*j,bin=x=>Math.floor(x/cell);
 // And what of that is trunk, sector by sector: two may stand so close
 // that their roots meet, and never so that their trunks do.
 const sectors=64,trunk=1.9,around=2;
-export const plans=footprints.map(([thick,height,reach,text])=>{
+//
+// The ground is not the same either for what has grown in it: `swell` is
+// how much higher it is there.
+function chart(text,reach){
   const bytes=Uint8Array.from(atob(text),c=>c.charCodeAt(0)),step=2*reach/side;
-  // Between four places; beyond the last one, as far again as it is.
-  function off(x,z){
+  // Between four places; beyond the last one, what that says.
+  return (x,z)=>{
     const u=Math.min(side-1,Math.max(0,(x+reach)/step-.5)),v=Math.min(side-1,Math.max(0,(z+reach)/step-.5));
     const i=Math.min(side-2,Math.floor(u)),j=Math.min(side-2,Math.floor(v)),s=u-i,t=v-j,k=j*side+i;
-    const d=(bytes[k]*(1-s)+bytes[k+1]*s)*(1-t)+(bytes[k+side]*(1-s)+bytes[k+side+1]*s)*t;
-    const beyond=Math.max(0,Math.abs(x)-reach,Math.abs(z)-reach);
-    return (d/127.5-1)*reach+beyond;
+    return (bytes[k]*(1-s)+bytes[k+1]*s)*(1-t)+(bytes[k+side]*(1-s)+bytes[k+side+1]*s)*t;
+  };
+}
+export const plans=footprints.map(([thick,height,reach,text,most,up])=>{
+  const far=chart(text,reach),risen=chart(up,swollen*reach);
+  function off(x,z){
+    return (far(x,z)/127.5-1)*reach+Math.max(0,Math.abs(x)-reach,Math.abs(z)-reach);
+  }
+  function swell(x,z){
+    const beyond=Math.max(Math.abs(x),Math.abs(z))/(swollen*reach);
+    return beyond>=1?0:most*risen(x,z)/255*Math.min(1,6*(1-beyond));
   }
   const rim=Float32Array.from({length:sectors},(_,k)=>{
     const a=2*Math.PI*k/sectors,c=Math.cos(a),s=Math.sin(a);
@@ -30,7 +42,7 @@ export const plans=footprints.map(([thick,height,reach,text])=>{
     while(r>thick&&off(c*r,s*r)>0)r-=.02*thick;
     return r;
   });
-  return {thick,height,reach,off,rim,walk:rim.reduce((sum,r)=>sum+r)/sectors};
+  return {thick,height,reach,off,swell,rim,walk:rim.reduce((sum,r)=>sum+r)/sectors};
 });
 
 // The foot of one record of the forest, whose tree is `form` of the stand.
@@ -40,6 +52,7 @@ export function trunkFoot(data,i,form){
   return {x:data[i],z:data[i+2],r:k*plan.thick,reach:k*plan.reach,trunk:k*trunk*plan.thick,walk:k*plan.walk,
     // How far a place is from its bark on the ground.
     off:(x,z)=>k*plan.off((c*x+s*z)/k,(c*z-s*x)/k),
+    swell:(x,z)=>k*plan.swell((c*x+s*z)/k,(c*z-s*x)/k),
     // How far the trunk is from its middle that way.
     side:(x,z)=>k*plan.rim[Math.round(Math.atan2(c*z-s*x,c*x+s*z)*sectors/(2*Math.PI)+sectors)%sectors]};
 }
@@ -79,6 +92,39 @@ export function standing(stems,before=[]){
     }
     return true;
   });
+}
+
+// What woods do to the ground that they stand in, in metres up: it swells
+// over the roots, and it is uneven there, for roots have died in it,
+// litter has come to lie against others, and stems have fallen over and
+// rotted. No ground under trees is a sheet.
+const wide=4,out=2.6;
+export function createMounds(...stands){
+  const cells=new Map(),bin=x=>Math.floor(x/wide);
+  for(const [data,formOf] of stands)if(data)for(let i=0;i<data.length;i+=16){
+    const foot=trunkFoot(data,i,formOf(data,i)),r=Math.max(swollen*foot.reach*Math.SQRT2,foot.r+out);
+    for(let j=bin(foot.z-r);j<=bin(foot.z+r);j++)for(let i=bin(foot.x-r);i<=bin(foot.x+r);i++){
+      const k=key(i,j),list=cells.get(k);
+      if(list)list.push(foot);else cells.set(k,[foot]);
+    }
+  }
+  return (x,z)=>{
+    const list=cells.get(key(bin(x),bin(z)));
+    if(!list)return 0;
+    let most=0,sum=0,open=1;
+    for(const foot of list){
+      const dx=x-foot.x,dz=z-foot.z,d=Math.hypot(dx,dz)-foot.r;
+      const own=d<swollen*foot.reach*Math.SQRT2?foot.swell(dx,dz):0;
+      most=Math.max(most,own);sum+=own;
+      const near=Math.max(0,1-Math.max(0,d)/out);
+      open*=1-near*near*(3-2*near)*Math.min(1,foot.r/.12);
+    }
+    // Where two are, the one takes from the other what there is of it.
+    const up=most+.35*(sum-most);
+    if(open>=1)return up;
+    const roll=noise(1.31*x+.52*z+7.3,1.31*z-.52*x-2.9),lump=noise(2.93*x-1.7*z+.6*roll,2.93*z+1.7*x+11.7),crumb=noise(6.7*x+3.1*z,6.7*z-3.1*x+5.1);
+    return up+(1-open)*(.042*roll+.032*Math.max(-.35,lump)+.010*crumb);
+  };
 }
 
 export function createGroundPlan(){

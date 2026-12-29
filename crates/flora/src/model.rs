@@ -5,7 +5,7 @@
 
 use crate::grow::Tree;
 use crate::light::Canopy;
-use crate::root::flares;
+use crate::root::{BARK, flares};
 use crate::twig::{BESIDE, CENTRE, END, HANG, SCALE, TALL, WIDE};
 use glam::{Vec2, Vec3};
 use std::f32::consts::TAU;
@@ -76,8 +76,6 @@ impl Model {
         (self.wood.index.len() + self.leaves.index.len()) / 3
     }
 }
-/// How many metres of a stem a picture of the bark covers, around it and up it.
-pub const BARK: Vec2 = Vec2::new(0.55, 1.10);
 
 /// Family by family (spruce, beech, pine): how much wider than its tuft of leaves the piece of the picture is that a stretch takes, and how much further along its outer
 /// edge is than its middle, for a cut goes between two leaves and not through one.
@@ -127,7 +125,8 @@ impl Tree {
             let ahead = (TALL as f32 - 2.0 - END) / SCALE;
             let open = sky(s.centre());
             // One that stands for many is around the middle of what it stands for, and not further out than any of them.
-            let from = s.foot - to * (0.5 * l * (grown - 1.0) * ((grown - 1.4) / 1.6).clamp(0.0, 1.0));
+            let from =
+                s.foot - to * (0.5 * l * (grown - 1.0) * ((grown - 1.4) / 1.6).clamp(0.0, 1.0));
             // Needles stand all around: two cuts through them. A twig of a spruce is another thing from its side.
             for cut in 0..if family == 1 { 1 } else { 2 } {
                 let flank = cut == 1 && family == 0;
@@ -188,20 +187,27 @@ impl Tree {
     }
 
     fn timber(&self, mesh: &mut Mesh, seed: u64, detail: &Detail, sky: &dyn Fn(Vec3) -> f32) {
+        let foot = self.foot(seed);
         let mut top = f32::MIN;
         if let Some(cell) = detail.foot {
-            let foot = self.foot(seed);
             let skin = foot.skin(cell * foot.thick(), 0.25);
             top = foot.top();
-            let around = tiles(foot.thick());
             let light = sky(Vec3::Y * 0.5 * top);
-            mesh.uv.extend(
-                skin.bark
-                    .iter()
-                    .map(|b| Vec2::new(b.x * around, b.y / BARK.y)),
-            );
-            mesh.open.extend(skin.open.iter().map(|o| o * light));
-            (mesh.at, mesh.normal, mesh.index) = (skin.at, skin.normal, skin.index);
+            // Here a place has one bark: that of which there is more on its triangle.
+            let mut twin = std::collections::HashMap::new();
+            for t in skin.index.chunks(3) {
+                let of = (t.iter().map(|&i| skin.blend[i as usize]).sum::<f32>() > 1.5) as usize;
+                for &i in t {
+                    mesh.index.push(*twin.entry((i, of)).or_insert_with(|| {
+                        let k = i as usize;
+                        mesh.at.push(skin.at[k]);
+                        mesh.normal.push(skin.normal[k]);
+                        mesh.uv.push(skin.bark[k][of]);
+                        mesh.open.push(skin.open[k] * light);
+                        mesh.at.len() as u32 - 1
+                    }));
+                }
+            }
         }
         let stem = self.axes[0].radius(0);
         for wood in self.wood() {
@@ -239,16 +245,14 @@ impl Tree {
                 });
             }
             let sides = ((detail.round * (2.4 + (base * 900.0).sqrt())).round() as u32)
-                .clamp(3, if trunk { 18 } else { 9 });
+                .clamp(3, if trunk { 24 } else { 9 });
             let around = tiles(base);
-            // The bark of what is thin is as much finer. That of a trunk goes on from its foot.
-            let scale = if trunk {
-                1.0
-            } else {
-                (around * BARK.x / (TAU * base)).min(4.0)
-            };
             let mut side = Vec3::X;
-            let mut run = if trunk { line[0].0.y } else { 0.0 };
+            let mut run = if trunk {
+                line[0].0.y * foot.tiles().1 / BARK.y
+            } else {
+                0.0
+            };
             for (k, &(p, r)) in line.iter().enumerate() {
                 let (a, b) = (
                     line[k.saturating_sub(1)].0,
@@ -260,19 +264,32 @@ impl Tree {
                     .normalize_or(d.any_orthonormal_vector());
                 let up = d.cross(side);
                 if k > 0 {
-                    run += p.distance(line[k - 1].0);
+                    // Bark is as much finer as what it is on is thinner: along as it is around, so that it is never drawn out.
+                    let r = 0.5 * (r + line[k - 1].1);
+                    run +=
+                        p.distance(line[k - 1].0) * around * BARK.x / (TAU * r.max(1e-3)) / BARK.y;
                 }
                 let light = sky(p);
                 let ring = mesh.at.len() as u32;
                 for i in 0..=sides {
                     let (s, c) = (TAU * i as f32 / sides as f32).sin_cos();
-                    let n = side * c + up * s;
-                    mesh.at.push(p + n * r);
+                    let mut n = side * c + up * s;
+                    if trunk {
+                        // No stem is a cylinder: it is as thick on each side as its foot says, and looks the way that this makes it.
+                        let (angle, e) = (TAU * i as f32 / sides as f32, 0.02);
+                        let at = |a: f32, y: f32| foot.girth(a, y);
+                        let turn = (at(angle + e, p.y) - at(angle - e, p.y)) / (2.0 * e);
+                        let rise = (at(angle, p.y + e) - at(angle, p.y - e)) / (2.0 * e) * r;
+                        let out = n;
+                        n = (out * at(angle, p.y) - (up * c - side * s) * turn - d * rise)
+                            .normalize_or(out);
+                        mesh.at.push(p + out * (r * at(angle, p.y)));
+                    } else {
+                        mesh.at.push(p + n * r);
+                    }
                     mesh.normal.push(n);
-                    mesh.uv.push(Vec2::new(
-                        i as f32 / sides as f32 * around,
-                        run * scale / BARK.y,
-                    ));
+                    mesh.uv
+                        .push(Vec2::new(i as f32 / sides as f32 * around, run));
                     mesh.open.push(light);
                     if k > 0 && i < sides {
                         let (q, o) = (ring + i, ring + i - sides - 1);
@@ -347,7 +364,8 @@ mod tests {
                     "level {level}: {area} m² of leaves, and {leafy} beside it"
                 );
                 assert!(
-                    (tall / size.x - 1.0).abs() < if level < 3 { 0.10 } else { 0.18 } && (wide / size.y - 1.0).abs() < 0.35,
+                    (tall / size.x - 1.0).abs() < if level < 3 { 0.10 } else { 0.18 }
+                        && (wide / size.y - 1.0).abs() < 0.35,
                     "level {level}: {tall} by {wide}, and {size}"
                 );
             }

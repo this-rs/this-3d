@@ -15,6 +15,38 @@ fn ppm(path: &str, wide: usize, tall: usize, rgb: impl Fn(usize, usize) -> [f32;
         .unwrap();
 }
 
+/// What lies under them, from above, with the sun low on one side.
+fn floors(dir: &str) {
+    use this_3d_flora::litter;
+    let kinds = this_3d_flora::twig::leaves().map(|l| l.picture(128, 256));
+    let start = std::time::Instant::now();
+    let all = [
+        litter::leaves(&kinds, 512, 0.6, 11),
+        litter::needles(512, 0.6, 12),
+        litter::moss(512, 0.55, 13),
+    ];
+    for f in &all {
+        let most = f.rise.iter().copied().fold(0.0, f32::max);
+        println!(
+            "floor: {} fallen, {:.1} mm, {:?}",
+            f.fallen,
+            1000.0 * most,
+            start.elapsed()
+        );
+    }
+    ppm(&format!("{dir}/floors.ppm"), 3072, 1024, |i, j| {
+        let kind = i / 1024;
+        let f = &all[kind];
+        let k = (j / 2 % 512) * 512 + i / 2 % 512;
+        let [x, y] = f.lean(k);
+        let n = glam::Vec3::new(x, 1.0, y).normalize();
+        let sun = n
+            .dot(glam::Vec3::new(-0.6, 0.65, -0.46).normalize())
+            .max(0.0);
+        litter::colour(kind, f.tone[k]).map(|c| c * (0.55 + 1.5 * sun))
+    });
+}
+
 /// Feet of trees as the solver makes them, side by side, from a man's height.
 fn feet(dir: &str, kinds: &[this_3d_flora::bark::Relief; 3]) {
     use glam::{Mat3, Vec2, Vec3};
@@ -84,8 +116,14 @@ fn feet(dir: &str, kinds: &[this_3d_flora::bark::Relief; 3]) {
             if area.abs() < 1e-6 {
                 continue;
             }
-            let bark =
-                k.map(|i| skin.bark[i] * Vec2::new(std::f32::consts::TAU * foot.thick(), 1.0));
+            // Which way each of the two pictures of the bark goes across it.
+            let ways = [0, 1].map(|of| {
+                let b = k.map(|i| skin.bark[i][of]);
+                let (u, v) = (b[1] - b[0], b[2] - b[0]);
+                let (p, q) = (skin.at[k[1]] - skin.at[k[0]], skin.at[k[2]] - skin.at[k[0]]);
+                let turn = u.perp_dot(v).signum();
+                ((p * v.y - q * u.y) * turn, (q * u.x - p * v.x) * turn)
+            });
             let low = s
                 .iter()
                 .fold(Vec2::splat(1e9), |a, b| a.min(b.0))
@@ -113,28 +151,33 @@ fn feet(dir: &str, kinds: &[this_3d_flora::bark::Relief; 3]) {
                         .map(|a| skin.normal[k[a]] * mix(a))
                         .sum::<Vec3>()
                         .normalize();
-                    let b: Vec2 = (0..3).map(|a| bark[a] * mix(a)).sum();
                     let open: f32 = (0..3).map(|a| skin.open[k[a]] * mix(a)).sum();
-                    let (u, v) = (b.x * 1000.0 / relief.texel, b.y * 1000.0 / relief.texel);
-                    let texel = v.rem_euclid(relief.tall as f32) as usize % relief.tall
-                        * relief.wide
-                        + u.rem_euclid(relief.wide as f32) as usize % relief.wide;
-                    let [lx, ly] = relief.lean(texel);
-                    let along = (Vec3::Y - n3 * n3.y).try_normalize().unwrap_or(Vec3::X);
-                    let across = along.cross(n3);
-                    let m = (n3 * (1.0 - lx * lx - ly * ly).max(0.05).sqrt()
-                        + across * lx
-                        + along * ly)
-                        .normalize();
+                    let second: f32 = (0..3).map(|a| skin.blend[k[a]] * mix(a)).sum();
+                    let (mut m, mut deep, mut age) = (Vec3::ZERO, 0.0, 0.0);
+                    for (of, share) in [(0, 1.0 - second), (1, second)] {
+                        let b: Vec2 = (0..3).map(|a| skin.bark[k[a]][of] * mix(a)).sum();
+                        let on = |v: f32, n: usize| (v.rem_euclid(1.0) * n as f32) as usize % n;
+                        let texel = on(b.y, relief.tall) * relief.wide + on(b.x, relief.wide);
+                        let [lx, ly] = relief.lean(texel);
+                        let (across, along) = ways[of];
+                        let flat = |v: Vec3| (v - n3 * n3.dot(v)).normalize_or(Vec3::X);
+                        m += share
+                            * (n3 * (1.0 - lx * lx - ly * ly).max(0.05).sqrt()
+                                + flat(across) * lx
+                                + flat(along) * ly);
+                        deep += share * relief.open[texel];
+                        age += share * relief.age[texel];
+                    }
+                    let m = m.normalize();
                     let (fresh, old) = [
                         ([0.17, 0.085, 0.05], [0.21, 0.19, 0.165]),
                         ([0.062, 0.066, 0.052], [0.30, 0.31, 0.27]),
                         ([0.34, 0.13, 0.05], [0.20, 0.165, 0.14]),
                     ][family];
                     let light = 1.15 * m.dot(sun).max(0.0) * open.min(0.9)
-                        + 0.42 * open * (0.6 + 0.4 * m.y) * (0.4 + 0.6 * relief.open[texel]);
+                        + 0.42 * open * (0.6 + 0.4 * m.y) * (0.4 + 0.6 * deep);
                     out[j * wide * 3 + n * wide + i] = std::array::from_fn(|a: usize| {
-                        light * (fresh[a] + (old[a] - fresh[a]) * relief.age[texel])
+                        light * (fresh[a] + (old[a] - fresh[a]) * age)
                     });
                 }
             }
@@ -147,6 +190,10 @@ fn feet(dir: &str, kinds: &[this_3d_flora::bark::Relief; 3]) {
 
 fn main() {
     let dir = std::env::args().nth(1).unwrap_or(".".into());
+    floors(&dir);
+    if std::env::args().nth(2).as_deref() == Some("floors") {
+        return;
+    }
     let start = std::time::Instant::now();
     let leaf = this_3d_flora::leaf::grow(this_3d_flora::leaf::BEECH, 3);
     println!(

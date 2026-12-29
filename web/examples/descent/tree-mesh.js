@@ -1,6 +1,7 @@
 import {scale,width,height,centre,beside,end,rise,hang,spread} from './twigs.js';
 import {plans} from './ground-plan.js';
-import {loadWood} from './wood.js';
+import {girth,loadWood} from './wood.js';
+import {stem} from './trunk.js';
 import * as THREE from 'three';
 
 // The trees that crates/flora has grown (its `pack` example writes
@@ -130,7 +131,7 @@ export function restoreTree(data){
 
 // A branch has no corners. Two more rings between those of each shoot,
 // on the curve through all of them.
-function curve(rings,first){
+export function curve(rings,first){
   const out=rings.slice(0,first);
   for(let i=first;i<rings.length;i++){
     const b=rings[i],c=rings[i+1];
@@ -175,7 +176,9 @@ export function places(tree){
 function off(p,a,b){
   const x=b.p.x-a.p.x,y=b.p.y-a.p.y,z=b.p.z-a.p.z;
   const t=Math.min(1,Math.max(0,((p.x-a.p.x)*x+(p.y-a.p.y)*y+(p.z-a.p.z)*z)/Math.max(1e-9,x*x+y*y+z*z)));
-  return Math.hypot(p.x-a.p.x-t*x,p.y-a.p.y-t*y,p.z-a.p.z-t*z)-a.r-t*(b.r-a.r);
+  const u=p.x-a.p.x-t*x,v=p.y-a.p.y-t*y,w=p.z-a.p.z-t*z,r=a.r+t*(b.r-a.r);
+  // A stem is not as thick on every side.
+  return Math.hypot(u,v,w)-(a.tree?r*girth(a.tree,Math.atan2(-w,u),p.y):r);
 }
 const outside=(p,line)=>{
   let d=Infinity;
@@ -281,31 +284,14 @@ function join(line,bearer){
       const x=q.subVectors(b.p,a.p),t=Math.min(1,Math.max(0,from.subVectors(p,a.p).dot(x)/Math.max(1e-9,x.lengthSq())));
       from.addScaledVector(x,-t);
       const round=2*Math.PI,more=(turn(from,a)-middle)/round;
-      return [(1+middle/round+more-Math.round(more))*bearer.girth/16,(a.run+t*(b.run-a.run))*bearer.scale];
+      const share=1+middle/round+more-Math.round(more),y=a.run+t*(b.run-a.run);
+      if(!a.tree)return [share*bearer.girth/16,y*bearer.scale];
+      const [u,v]=stem(a.tree).at(share,p.y);
+      return [u/16,v];
     };
     return ring;
   });
   return {rings,run:rings.at(-1).run};
-}
-
-// The foot of a trunk as crates/flora has made it, in one skin with its
-// roots. Its bark is that of the trunk over it, `around` pictures wide:
-// three of them higher, for what is far down a root.
-function skin(b,tree,{size,points,place,bark,normal,open,index},around){
-  const first=b.count,light=new Uint8Array(8),at=[0,0,0],n=[0,0,0],r=.05;
-  for(let k=0;k<points;k++){
-    for(let a=0;a<3;a++){
-      n[a]=normal[a][k]/127*r;
-      at[a]=(place[a][k]/32767*size-n[a])/tree.size+(a===1?under:.5);
-      at[a]*=65535;
-    }
-    // What is beside it hides more of the sky than of what gets through
-    // the crown from one side.
-    const sky=open[k]/255;
-    for(let c=0;c<8;c++)light[c]=tree.point[8+c]*(c===7?sky:.35+.65*sky);
-    b.vertex(at,0,n[0],n[1],n[2],2,(bark[0][k]/8192+1)*around/16,bark[1][k]/6000+3.3,light,0);
-  }
-  for(const i of index)b.faces(first+i);
 }
 
 // `side` turned as little as it takes to be square to `d`.
@@ -316,24 +302,22 @@ function square(d,side){
   return side.normalize();
 }
 
-// The rings of a trunk from its foot on. The wind asks for more wood
-// there, all around: crates/flora says the same of the stem in its skin.
-// Where that is drawn the rings start inside its upper edge. Further
-// away they go into the ground, and open as far as the roots do.
-function footing(rings,tree,near){
-  const {thick,top}=tree.foot,wide=y=>1+.22*Math.exp(-Math.max(0,y)/(1.2*thick));
-  const at=(y,more={})=>{
+// The rings of a trunk from its foot on, for a tree that is far away: its
+// own surface, that one sees from nearer by, is made in trunk.js. The wind
+// asks for more wood at a foot, all around: crates/flora says the same.
+export const flares=(y,thick)=>1+.22*Math.exp(-Math.max(0,y)/(1.2*thick));
+function footing(rings,tree){
+  const {thick}=tree.foot;
+  const at=y=>{
     let i=1;
     while(i<rings.length-1&&rings[i].p.y<y)i++;
     const a=rings[i-1],b=rings[i],t=(y-a.p.y)/Math.max(1e-3,b.p.y-a.p.y);
-    return {p:a.p.clone().lerp(b.p,t),r:(a.r+(b.r-a.r)*Math.max(0,t))*wide(y),o:rings[0].o,d:a.d.clone(),run:y,flare:0,...more};
+    return {p:a.p.clone().lerp(b.p,t),r:(a.r+(b.r-a.r)*Math.max(0,t))*flares(y,thick),o:rings[0].o,d:a.d.clone(),run:y,
+      flare:Math.exp(-Math.max(0,y)/(.55*thick))};
   };
-  const first=near===undefined
-    ? [-.95*under*tree.size,-.12,.02,.5*thick,1.2*thick,2.4*thick].map(y=>at(y,{flare:Math.exp(-Math.max(0,y)/(.55*thick))}))
-    : [at(top-.9*thick*.36),at(top)];
-  if(near!==undefined)first[0].r*=.96;
+  const first=[-.95*under*tree.size,-.12,.02,.5*thick,1.2*thick,2.4*thick].map(at);
   const from=first.at(-1).p.y+.3*thick;
-  return [...first,...rings.filter(ring=>ring.p.y>from).map(ring=>({...ring,r:ring.r*wide(ring.p.y),run:ring.p.y}))];
+  return [...first,...rings.filter(ring=>ring.p.y>from).map(ring=>({...ring,r:ring.r*flares(ring.p.y,thick),run:ring.p.y}))];
 }
 const rim=(tree,a)=>{
   const {rim,thick}=plans[tree.form],k=(1-a/(2*Math.PI))*rim.length,i=Math.floor(k),t=k-i;
@@ -342,7 +326,7 @@ const rim=(tree,a)=>{
 
 // The wood and the leaves of a tree, as they are drawn at one of the
 // `levels`. It can be made a little at a time.
-function* build(tree,{share,fold,least,round,smooth,foot:near}){
+function* build(tree,{share,fold,least,round,smooth}){
   const b=new Builder(),{point}=places(tree);
   const dir=new THREE.Vector3(),side=new THREE.Vector3(),up=new THREE.Vector3(),p=new THREE.Vector3(),n=new THREE.Vector3(),from=new THREE.Vector3();
   const lines=[],drawn=[],axes=tree.runs.length/2;
@@ -359,7 +343,7 @@ function* build(tree,{share,fold,least,round,smooth,foot:near}){
     if(!line.length||line[0].r<least)continue;
     b.axis=axis;
     const trunk=axis===0,base=line[0].r,many=line.length;
-    const sides=Math.max(3,Math.min(trunk?smooth?26:14:9,Math.round(round*(trunk&&smooth?1.9:1)*(2.4+Math.sqrt(base*900)))));
+    const sides=Math.max(3,Math.min(trunk?14:9,Math.round(round*(2.4+Math.sqrt(base*900)))));
     const bearer=drawn[tree.runs[2*axis]];
     let run=0,previous=-1;
     side.set(1,0,0);
@@ -371,7 +355,7 @@ function* build(tree,{share,fold,least,round,smooth,foot:near}){
       rings.push({p:p.clone(),r,o,d:dir.clone(),run,flare:0});
     }
     if(smooth&&many>2)curve(rings,0);
-    if(trunk)rings=footing(rings,tree,near);
+    if(trunk)rings=footing(rings,tree).map(ring=>({...ring,tree}));
     drawn[axis]=rings;
     for(const ring of rings)ring.side=square(ring.d,side).clone();
     const joint=!trunk&&fold&&base>(smooth?.009:.03)&&bearer?.length>1?join(rings,bearer):null;
@@ -407,10 +391,7 @@ function* build(tree,{share,fold,least,round,smooth,foot:near}){
       }
       previous=k;
     }
-    if(trunk){
-      if(near!==undefined)skin(b,tree,tree.foot.skins[near],around);
-      trunkEnd=b.corners;
-    }
+    if(trunk)trunkEnd=b.corners;
   }
   const branchEnd=b.corners;
   // The leaves come out of the wood that goes on as a twig, and a
@@ -465,9 +446,9 @@ function* build(tree,{share,fold,least,round,smooth,foot:near}){
 }
 
 const levels=[
-  {until:14,share:1,fold:true,least:0,round:1,smooth:true,foot:0},
-  {until:30,share:1,fold:true,least:0,round:.62,foot:1},
-  {until:56,share:.88,fold:false,least:.0055,round:.5,foot:1},
+  {until:14,share:1,fold:true,least:0,round:1,smooth:true},
+  {until:30,share:1,fold:true,least:0,round:.62},
+  {until:56,share:.88,fold:false,least:.0055,round:.5},
   {until:1e9,share:.48,fold:false,least:.034,round:.42},
 ];
 export const ranges=levels.map(l=>l.until);

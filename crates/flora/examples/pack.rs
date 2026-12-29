@@ -1,5 +1,5 @@
 //! `cargo run --release -p this-3d-flora --example pack -- web/examples/descent`: the stand of Nadir, its bark, its leaves and its feet.
-use this_3d_flora::{bark, pack, stand::stand, twig};
+use this_3d_flora::{bark, litter, pack, stand::stand, twig};
 
 fn main() {
     let out = std::env::args().nth(1).expect("where to write");
@@ -28,7 +28,13 @@ fn main() {
     ];
     let leaves = twig::leaves().map(|l| l.picture(256, 384));
     let twigs = [0, 1, 2].map(twig::twig);
-    let wood = pack::wood(&kinds, &leaves, &twigs, &feet);
+    let small = leaves.each_ref().map(|l| l.half());
+    let floors = [
+        litter::leaves(&small, 512, 0.6, 11),
+        litter::needles(512, 0.6, 12),
+        litter::moss(512, 0.55, 13),
+    ];
+    let wood = pack::wood(&kinds, &leaves, &twigs, &feet, &floors);
     let small = miniz_oxide::deflate::compress_to_vec_zlib(&wood, 9);
     println!(
         "bark, leaves and feet: {} bytes, {} in the file, {:?}",

@@ -23,33 +23,47 @@ pub struct Habit {
     /// How much they turn on the way, and how often one forks before it is under.
     pub wanders: f32,
     pub forks: f32,
+    /// How far the ridges of its roots go on up the stem as flutes, how uneven the stem is between them, and how far it swells under what it bears: by its radius,
+    /// and by that of a branch.
+    pub flutes: f32,
+    pub uneven: f32,
+    pub collars: f32,
 }
 /// Beech: a few that are as thick as an arm, high ridges, and a long way over the ground.
 pub const BEECH: Habit = Habit {
     many: 6.4,
     share: 1.05,
     ridge: 1.45,
-    sinks: 4.8,
+    sinks: 5.2,
     wanders: 0.42,
     forks: 2.0,
+    flutes: 0.17,
+    uneven: 0.050,
+    collars: 0.55,
 };
 /// Spruce: a flat plate of many.
 pub const SPRUCE: Habit = Habit {
     many: 7.4,
     share: 0.95,
     ridge: 1.3,
-    sinks: 5.0,
+    sinks: 4.9,
     wanders: 0.30,
     forks: 1.3,
+    flutes: 0.10,
+    uneven: 0.026,
+    collars: 0.30,
 };
 /// Pine: a tap root holds it, and little is seen of the others.
 pub const PINE: Habit = Habit {
     many: 5.2,
     share: 0.62,
     ridge: 1.15,
-    sinks: 2.9,
+    sinks: 3.3,
     wanders: 0.28,
     forks: 0.7,
+    flutes: 0.08,
+    uneven: 0.030,
+    collars: 0.35,
 };
 
 /// A place on a root: its middle, and half of its width.
@@ -63,6 +77,34 @@ pub struct Root {
     /// Which one it comes from, if not from the stem.
     pub on: Option<usize>,
     pub line: Vec<Knot>,
+}
+
+impl Root {
+    /// How far a place is from its bark.
+    fn off(&self, p: Vec3) -> f32 {
+        let mut least = f32::MAX;
+        for k in self.line.windows(2) {
+            let (a, b) = (k[0], k[1]);
+            let (d, to) = (
+                Vec2::new(b.at.x - a.at.x, b.at.z - a.at.z),
+                Vec2::new(p.x - a.at.x, p.z - a.at.z),
+            );
+            let t = (to.dot(d) / d.length_squared().max(1e-9)).clamp(0.0, 1.0);
+            let across = (to - t * d).length();
+            let r = a.r + (b.r - a.r) * t;
+            if across - 1.6 * r > least {
+                continue;
+            }
+            // Over its middle it is round. Under it, it goes down into the ground as a wall does, a little wider.
+            let over = p.y - (a.at.y + (b.at.y - a.at.y) * t);
+            least = least.min(if over > 0.0 {
+                across.hypot(over) - r
+            } else {
+                across - r * (1.0 + 0.25 * (-over / r).min(1.6))
+            });
+        }
+        least
+    }
 }
 
 /// The height of a beam that lies on a bed and is bent at its near end, everywhere just as much as makes it bear the same: 1 there, at each of `n` places over
@@ -231,15 +273,21 @@ impl Tree {
                     * (1.0 - 0.5 * share.min(1.0).powi(2))
                     * (1.0 - 0.6 * (share - 0.9).clamp(0.0, 0.8));
                 let r = bud.r * thins;
-                // Further out it lies on the ground: half of it is over it at first, then less and less, with a rise here and there.
+                // Further out it lies on the ground that it has pushed up (see [`Foot::heave`]). What is over that gets less with the square of how far it has still to
+                // go, so that it ends in a point and not as if it had been cut: a round wood that is over the ground by `t` is as wide there as the root of `t`.
                 let rises =
-                    0.20 * (bud.out / (0.8 * stem) + bud.phase).sin() * bud.sway * (1.0 - share);
-                let lies = r * (0.28 + rises - 2.0 * share * share);
+                    0.22 * (bud.out / (0.8 * stem) + bud.phase).sin() * bud.sway * (1.0 - share);
+                let over = if share < 1.0 {
+                    (1.25 + rises) * (1.0 - share).powi(2)
+                } else {
+                    -3.2 * (share - 1.0)
+                };
+                let lies = r * (0.52 - 1.0 + over);
                 // A length of the beam is as long as the stem is wide.
                 let at = (s / 2.0 * 8.0).min(47.999);
                 let up =
                     high[at as usize] + (high[at as usize + 1] - high[at as usize]) * at.fract();
-                let y = (bud.ridge * (up - 1.0 / 12.0) - r * (1.0 + 4.0 * share * share)).max(lies);
+                let y = (bud.ridge * (up - 1.0 / 12.0) - r * (0.9 + 4.0 * share * share)).max(lies);
                 line.push(Knot {
                     at: Vec3::new(bud.at.x, y, bud.at.y),
                     r,
@@ -301,11 +349,22 @@ impl Tree {
     /// The skin of its foot.
     pub fn foot(&self, seed: u64) -> Foot {
         let stem = &self.axes[0];
-        let line = (stem.points.iter().enumerate())
-            .map(|(i, p)| (*p, stem.radius(i)))
-            .take_while(|p| p.0.y < 4.0 + 6.0 * stem.radius(0));
+        let line = (stem.points.iter().enumerate()).map(|(i, p)| (*p, stem.radius(i)));
+        let collars = (self.axes.iter())
+            .filter(|a| a.on.is_some_and(|on| on.0 == 0) && !a.shoots.is_empty())
+            .map(|a| {
+                let to = a.shoots[0].0;
+                Collar {
+                    y: a.points[0].y,
+                    angle: (-to.z).atan2(to.x),
+                    r: a.radius(0),
+                }
+            });
         Foot {
             stem: line.collect(),
+            collars: collars.filter(|c| c.r > 0.004).collect(),
+            habit: self.species.roots,
+            seed,
             roots: self.roots(seed),
             tall: self.height(),
         }
@@ -317,8 +376,46 @@ impl Tree {
 pub struct Foot {
     pub stem: Vec<(Vec3, f32)>,
     pub roots: Vec<Root>,
+    /// Where it bears a branch, or has borne one.
+    pub collars: Vec<Collar>,
+    pub habit: Habit,
+    pub seed: u64,
     /// How tall its tree is.
     pub tall: f32,
+}
+
+/// Where a branch leaves a stem: how high, on which side (from x to −z), and half of how thick it is or was.
+#[derive(Clone, Copy, Debug)]
+pub struct Collar {
+    pub y: f32,
+    pub angle: f32,
+    pub r: f32,
+}
+/// How many metres of a stem a picture of the bark covers, around it and up it.
+pub const BARK: Vec2 = Vec2::new(0.55, 1.10);
+
+/// Smooth noise of about −1 to 1.
+fn lumps(p: Vec3, seed: u64) -> f32 {
+    let (i, f) = (p.floor(), p - p.floor());
+    let f = f * f * (3.0 - 2.0 * f);
+    let mut sum = 0.0;
+    for k in 0..8 {
+        let o = Vec3::new((k & 1) as f32, (k >> 1 & 1) as f32, (k >> 2) as f32);
+        let at = (i + o).as_ivec3();
+        let key = (at.x as u64).wrapping_mul(0x8DA6_B343)
+            ^ (at.y as u64).wrapping_mul(0xD816_3841)
+            ^ (at.z as u64).wrapping_mul(0xCB1A_B31F);
+        sum += Dice::new(seed ^ key).sign() * (o * f + (1.0 - o) * (1.0 - f)).element_product();
+    }
+    1.6 * sum
+}
+
+/// Where on the picture of the bark a place is, for one of what is there, and how much that has to say.
+#[derive(Clone, Copy, Debug)]
+struct Chart {
+    of: usize,
+    share: f32,
+    at: Vec2,
 }
 
 /// A piece of skin as triangles.
@@ -326,36 +423,16 @@ pub struct Foot {
 pub struct Skin {
     pub at: Vec<Vec3>,
     pub normal: Vec<Vec3>,
-    /// Where its bark comes from: around the stem, as a share of its girth (from x to −z), and along it, in metres.
-    pub bark: Vec<Vec2>,
+    /// Where its bark comes from, in pictures of it: around and along what is nearest there, the stem or a root, and the same for what comes next.
+    pub bark: Vec<[Vec2; 2]>,
+    /// How much of the second there is, from 0 to 1. The two go over into each other as the wood does.
+    pub blend: Vec<f32>,
     /// How much of the sky is left by what is beside it, from 0 to 1.
     pub open: Vec<f32>,
     pub index: Vec<u32>,
 }
 
 impl Skin {
-    /// Bark goes around, and its last place is its first. A triangle that is on both sides of there gets corners of its own.
-    fn closed(mut self) -> Self {
-        let mut twin = std::collections::HashMap::new();
-        for k in 0..self.index.len() / 3 {
-            let t = [0, 1, 2].map(|c| self.index[3 * k + c]);
-            let around = t.map(|i| self.bark[i as usize].x);
-            let most = around.iter().copied().fold(f32::MIN, f32::max);
-            for c in 0..3 {
-                if most - around[c] > 0.5 {
-                    self.index[3 * k + c] = *twin.entry(t[c]).or_insert_with(|| {
-                        let i = t[c] as usize;
-                        self.at.push(self.at[i]);
-                        self.normal.push(self.normal[i]);
-                        self.bark.push(self.bark[i] + Vec2::X);
-                        self.open.push(self.open[i]);
-                        self.at.len() as u32 - 1
-                    });
-                }
-            }
-        }
-        self
-    }
     /// Without the points that no triangle has.
     fn used(mut self) -> Self {
         let mut number = vec![u32::MAX; self.at.len()];
@@ -378,6 +455,7 @@ impl Skin {
         self.at = put(&self.at, &number, n);
         self.normal = put(&self.normal, &number, n);
         self.bark = put(&self.bark, &number, n);
+        self.blend = put(&self.blend, &number, n);
         self.open = put(&self.open, &number, n);
         self
     }
@@ -416,37 +494,60 @@ impl Foot {
         p.y = y;
         (p, r * flares(y, self.thick()))
     }
+    /// By how much a stem is thicker there than all around, `angle` from x to −z. It is no cylinder: the ridges of its roots go on up it as flutes, that turn with its grain; it is a
+    /// little uneven; and it swells under what it bears, and over what it has lost.
+    pub fn girth(&self, angle: f32, y: f32) -> f32 {
+        let (thick, habit) = (self.thick(), self.habit);
+        let round = std::f32::consts::TAU;
+        let apart = |a: f32| (a + 0.5 * round).rem_euclid(round) - 0.5 * round;
+        let up = y.max(0.0) / thick;
+        let mut more = 0.0;
+        for root in self.roots.iter().filter(|r| r.on.is_none()) {
+            let (from, r) = (root.line[2.min(root.line.len() - 1)].at, root.line[0].r);
+            let d = apart(angle - (-from.z).atan2(from.x) - 0.045 * up);
+            let strong = (r / (0.42 * thick)).min(1.4);
+            more +=
+                habit.flutes * strong * ((-(d / 0.34).powi(2)).exp() - 0.30) * (-up / 6.5).exp();
+        }
+        // Longer than wide, as the grain is.
+        let (s, c) = angle.sin_cos();
+        let at = |k: f32| {
+            lumps(
+                Vec3::new(1.7 * k * c, 0.62 * k * up, 1.7 * k * s) + 37.0 * k,
+                self.seed,
+            )
+        };
+        more += habit.uneven * (at(1.0) + 0.55 * at(2.3) + 0.30 * at(5.1));
+        for c in &self.collars {
+            let (dx, dy) = (apart(angle - c.angle) * thick, y - (c.y - 0.5 * c.r));
+            let far = (dx * dx + 0.6 * dy * dy) / (1.7 * c.r).powi(2);
+            if far < 8.0 {
+                more += habit.collars * c.r / thick * (-far).exp();
+            }
+        }
+        1.0 + more
+    }
+    /// How many pictures of the bark go around the stem, and how much smaller one is there than it was solved.
+    pub fn tiles(&self) -> (f32, f32) {
+        let around = (std::f32::consts::TAU * self.thick() / BARK.x)
+            .round()
+            .max(1.0);
+        (
+            around,
+            around * BARK.x / (std::f32::consts::TAU * self.thick()),
+        )
+    }
     /// How far a place is from the skin: less than 0 in the wood.
     pub fn off(&self, p: Vec3) -> f32 {
         let thick = self.thick();
         // Where two come together there is a soft hollow between them.
         let soft = 0.18 * thick;
         let (middle, r) = self.stem_at(p.y);
-        let mut sum = (-((p - middle).length() - r) / soft)
-            .clamp(-40.0, 40.0)
-            .exp();
+        let from = p - middle;
+        let r = r * self.girth((-from.z).atan2(from.x), p.y);
+        let mut sum = (-(from.length() - r) / soft).clamp(-40.0, 40.0).exp();
         for root in &self.roots {
-            let mut least = f32::MAX;
-            for k in root.line.windows(2) {
-                let (a, b) = (k[0], k[1]);
-                let (d, to) = (
-                    Vec2::new(b.at.x - a.at.x, b.at.z - a.at.z),
-                    Vec2::new(p.x - a.at.x, p.z - a.at.z),
-                );
-                let t = (to.dot(d) / d.length_squared().max(1e-9)).clamp(0.0, 1.0);
-                let across = (to - t * d).length();
-                let r = a.r + (b.r - a.r) * t;
-                if across - 1.6 * r > least {
-                    continue;
-                }
-                // Over its middle it is round. Under it, it goes down into the ground as a wall does, a little wider.
-                let over = p.y - (a.at.y + (b.at.y - a.at.y) * t);
-                least = least.min(if over > 0.0 {
-                    across.hypot(over) - r
-                } else {
-                    across - r * (1.0 + 0.25 * (-over / r).min(1.6))
-                });
-            }
+            let least = root.off(p);
             if least < 6.0 * soft {
                 sum += (-least / soft).min(40.0).exp();
             }
@@ -515,6 +616,7 @@ impl Foot {
         }
         // One point for each cell that the skin goes through, in the middle of where it does (surface nets), and then put on it.
         let mut out = Skin::default();
+        let mut charts: Vec<Vec<Chart>> = vec![];
         let mut index = vec![];
         let mut number = vec![u32::MAX; field.len()];
         for j in 0..tall - 1 {
@@ -549,7 +651,7 @@ impl Foot {
                     number[slot(i, j, k)] = out.at.len() as u32;
                     out.at.push(p);
                     out.normal.push(normal);
-                    out.bark.push(self.bark(p));
+                    charts.push(self.charts(p));
                     out.open.push(self.open(p, normal));
                 }
             }
@@ -615,30 +717,120 @@ impl Foot {
                 }
             }
         }
-        out.index = index;
-        out.closed().used()
+        // The bark of a triangle comes from the two that are nearest to all of it: the stem and a root, or two roots. A point has corners of its own for each such pair.
+        let mut twin = std::collections::HashMap::new();
+        let mut skin = Skin::default();
+        for t in index.chunks(3) {
+            let mut near: std::collections::BTreeMap<usize, f32> = Default::default();
+            for c in t.iter().flat_map(|&i| &charts[i as usize]) {
+                *near.entry(c.of).or_default() += c.share;
+            }
+            let mut near: Vec<(usize, f32)> = near.into_iter().collect();
+            near.sort_by(|a, b| b.1.total_cmp(&a.1));
+            let first = near[0].0;
+            let second = near.get(1).filter(|n| n.1 > 0.06).map_or(first, |n| n.0);
+            let (a, b) = (first.min(second), first.max(second));
+            // Bark goes around the stem, and its last place is its first: no triangle is on both sides of there.
+            let angles = t.iter().map(|&i| self.chart(a, out.at[i as usize]).at.x);
+            let most = angles.fold(f32::MIN, f32::max);
+            let around = self.tiles().0;
+            for &i in t {
+                let p = out.at[i as usize];
+                let (mut x, y) = (self.chart(a, p), self.chart(b, p));
+                let turn = a == 0 && most - x.at.x > 0.5 * around;
+                x.at.x += if turn { around } else { 0.0 };
+                skin.index
+                    .push(*twin.entry((i, a, b, turn)).or_insert_with(|| {
+                        let k = i as usize;
+                        skin.at.push(p);
+                        skin.normal.push(out.normal[k]);
+                        skin.open.push(out.open[k]);
+                        skin.bark.push([x.at, y.at]);
+                        skin.blend.push(if a == b {
+                            0.0
+                        } else {
+                            y.share / (x.share + y.share).max(1e-9)
+                        });
+                        skin.at.len() as u32 - 1
+                    }));
+            }
+        }
+        skin.used()
     }
 
-    /// Where the bark of a place comes from. It goes down the stem and on along the roots.
-    fn bark(&self, p: Vec3) -> Vec2 {
-        let round = std::f32::consts::TAU;
-        let (middle, r) = self.stem_at(p.y);
-        let flat = |p: Vec3| Vec2::new(p.x - middle.x, middle.z - p.z);
-        let from = flat(p);
-        let (angle, out) = (from.to_angle(), (from.length() - r).max(0.0));
-        // On a root it is as wide as that is, and not as what is around the stem would be so far out.
-        let roots = self.roots.iter().flat_map(|r| &r.line).map(|k| flat(k.at));
-        let nearest = roots.min_by(|a, b| {
-            a.distance_squared(from)
-                .total_cmp(&b.distance_squared(from))
-        });
-        let apart = nearest.map_or(0.0, |to| {
-            (angle - to.to_angle() + 0.5 * round).rem_euclid(round) - 0.5 * round
-        });
-        Vec2::new(
-            angle / round + apart * out / (round * self.thick()),
-            p.y - out,
-        )
+    /// The bark of a place as what is `of` there has it: 0 is the stem, and k + 1 the root k. Each is unrolled for itself, so that nothing of it is drawn out: around by what it
+    /// is wide there, down its sides as far as they go, and along by the way.
+    fn chart(&self, of: usize, p: Vec3) -> Chart {
+        let (around, fine) = self.tiles();
+        let soft = 0.09 * self.thick();
+        let share = |d: f32| (-d / soft).clamp(-40.0, 40.0).exp();
+        if of == 0 {
+            let (middle, r) = self.stem_at(p.y);
+            let from = p - middle;
+            let angle = (-from.z).atan2(from.x);
+            let d = from.length() - r * self.girth(angle, p.y);
+            return Chart {
+                of,
+                share: share(d),
+                at: Vec2::new(angle / std::f32::consts::TAU * around, p.y * fine / BARK.y),
+            };
+        }
+        let root = &self.roots[of - 1];
+        // How far it is, as the skin has it.
+        let away = root.off(p);
+        // And where, from the nearest place of its line in space: a wall under a line that goes down is unrolled square to that line, and not straight down.
+        let (mut best, mut at) = (f32::MAX, Vec2::ZERO);
+        let (mut run, last) = (0.0, root.line.len() - 2);
+        for (i, k) in root.line.windows(2).enumerate() {
+            let (a, b) = (k[0].at, k[1].at);
+            let d = b - a;
+            let long = d.length().max(1e-6);
+            let to = d / long;
+            // It goes on past its ends as it was there.
+            let t = (p - a).dot(to).clamp(
+                if i == 0 { f32::MIN } else { 0.0 },
+                if i == last { f32::MAX } else { long },
+            );
+            let off = p - a - to * t;
+            let far = off.length_squared();
+            if far < best {
+                best = far;
+                let side = to.cross(Vec3::Y).normalize_or(Vec3::X);
+                let up = side.cross(to);
+                let (aside, over) = (off.dot(side), off.dot(up));
+                let u = if over > 0.0 {
+                    aside.atan2(over) * aside.hypot(over)
+                } else {
+                    aside * 0.5 * std::f32::consts::PI - over * aside.signum()
+                };
+                at = Vec2::new(u, run + t);
+            }
+            run += long;
+        }
+        // Its own piece of the picture, and that of what bears it goes on into it.
+        let mut first = of - 1;
+        while let Some(on) = self.roots[first].on {
+            at.y += self.roots[on]
+                .line
+                .windows(2)
+                .map(|w| w[0].at.distance(w[1].at))
+                .sum::<f32>();
+            first = on;
+        }
+        let from = Vec2::new(0.37, 0.61) * first as f32;
+        Chart {
+            of,
+            share: share(away),
+            at: from + Vec2::new(at.x / BARK.x, -at.y / BARK.y) * fine,
+        }
+    }
+    /// All that is near enough to be seen there.
+    fn charts(&self, p: Vec3) -> Vec<Chart> {
+        let mut all: Vec<Chart> = (0..=self.roots.len()).map(|of| self.chart(of, p)).collect();
+        let whole: f32 = all.iter().map(|c| c.share).sum();
+        all.iter_mut().for_each(|c| c.share /= whole);
+        all.retain(|c| c.share > 0.01);
+        all
     }
 
     /// What is left of the sky beside a place: the skin itself, and the ground, are nearer than they would be on something flat.
@@ -652,6 +844,37 @@ impl Foot {
             weigh *= 0.72;
         }
         (1.0 - 0.52 * shut).clamp(0.12, 1.0)
+    }
+
+    /// How much higher the ground is there, for the wood that has grown in it. A root that gets thicker pushes the soil up as a tunnel that is dug lets it down, and that is a
+    /// bell across it (Peck, 1969): as much in it as there is of the root in the ground, and as wide as that is deep.
+    pub fn heave(&self, at: Vec2) -> f32 {
+        let thick = self.thick();
+        let (mut most, mut sum) = (0.0f32, 0.0);
+        for root in &self.roots {
+            let mut own = 0.0f32;
+            for k in root.line.windows(2) {
+                let (a, b) = (k[0], k[1]);
+                let (p, d) = (
+                    Vec2::new(a.at.x, a.at.z),
+                    Vec2::new(b.at.x - a.at.x, b.at.z - a.at.z),
+                );
+                let t = ((at - p).dot(d) / d.length_squared().max(1e-9)).clamp(0.0, 1.0);
+                let (r, y) = (a.r + (b.r - a.r) * t, a.at.y + (b.at.y - a.at.y) * t);
+                let share = ((r - y) / (2.0 * r)).clamp(0.5, 1.0);
+                let wide = 1.15 * r + 0.4 * (-y).max(0.0);
+                let far = (at - p - d * t).length_squared();
+                own = own.max(
+                    std::f32::consts::PI * r * r * share / (2.5066 * wide)
+                        * (-far / (2.0 * wide * wide)).exp(),
+                );
+            }
+            most = most.max(own);
+            sum += own;
+        }
+        let (middle, r) = self.stem_at(0.0);
+        let out = ((at - Vec2::new(middle.x, middle.z)).length() - r).max(0.0) / (1.6 * thick);
+        (most + 0.35 * (sum - most) + 0.13 * thick * (-out * out).exp()).min(0.4 * thick)
     }
 
     /// How far each place of the ground is from the bark, less than 0 where that is: `side` by `side` of them, as far as `reach` from the middle of the stem.
@@ -774,14 +997,9 @@ mod tests {
         let one: Vec<usize> = (skin.at.iter().enumerate())
             .map(|(i, p)| *same.entry(p.to_array().map(f32::to_bits)).or_insert(i))
             .collect();
-        let mut wrong = 0;
+        let (mut wrong, mut whole) = (0.0, 0.0);
         let mut edges = std::collections::HashMap::new();
         for t in skin.index.chunks(3) {
-            let around = [t[0], t[1], t[2]].map(|i| skin.bark[i as usize].x);
-            assert!(
-                around.iter().all(|x| (x - around[0]).abs() < 0.5),
-                "one that is around half of the stem"
-            );
             let t = [t[0], t[1], t[2]].map(|i| one[i as usize]);
             for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
                 *edges.entry((a, b)).or_insert(0) += 1;
@@ -789,11 +1007,17 @@ mod tests {
             let [a, b, c] = t.map(|i| skin.at[i]);
             let looks = (b - a).cross(c - a);
             let n = skin.normal[t[0]] + skin.normal[t[1]] + skin.normal[t[2]];
-            wrong += (looks.dot(n) < 0.0) as usize;
+            whole += looks.length();
+            wrong += if looks.dot(n) < 0.0 {
+                looks.length()
+            } else {
+                0.0
+            };
         }
         assert!(
-            wrong < skin.index.len() / 3 / 200,
-            "{wrong} triangles look into the wood"
+            wrong < 0.003 * whole,
+            "{} of it looks into the wood",
+            wrong / whole
         );
         let top = foot.top();
         for (&(a, b), n) in &edges {
@@ -802,6 +1026,63 @@ mod tests {
             assert!(
                 edges.get(&(b, a)) == Some(n) || y < -0.1 || y > top - 2.5 * cell,
                 "a hole at {y}"
+            );
+        }
+    }
+
+    /// Bark is never drawn out: whatever the shape of a foot, a picture of it is as large everywhere as it was solved, along and across.
+    #[test]
+    fn its_bark_fits_everywhere() {
+        for (species, seed) in [
+            (spruce(42), 4),
+            (beech(44), 104),
+            (pine(42), 204),
+            (beech(24), 102),
+        ] {
+            let foot = grow(&species, Site::Among(6.0), seed).foot(seed);
+            let skin = foot.skin(0.19 * foot.thick(), 0.25);
+            let size = BARK / foot.tiles().1;
+            let (mut whole, mut wrong) = (0.0, 0.0);
+            for t in skin.index.chunks(3) {
+                let k = [t[0], t[1], t[2]].map(|i| i as usize);
+                let p = k.map(|i| skin.at[i]);
+                if p.iter().any(|p| p.y < 0.0) {
+                    continue;
+                }
+                let (u, v) = (p[1] - p[0], p[2] - p[0]);
+                let n = u.cross(v);
+                let area = 0.5 * n.length();
+                if area < 1e-9 {
+                    continue;
+                }
+                // The way from the skin to the picture, both in metres: by how much it draws out at most, and at least.
+                let x = u.normalize();
+                let y = n.normalize().cross(x);
+                let flat = glam::Mat2::from_cols(
+                    Vec2::new(u.dot(x), u.dot(y)),
+                    Vec2::new(v.dot(x), v.dot(y)),
+                );
+                let of = (k.iter().map(|&i| skin.blend[i]).sum::<f32>() > 1.5) as usize;
+                let b = k.map(|i| skin.bark[i][of] * size);
+                let m = glam::Mat2::from_cols(b[1] - b[0], b[2] - b[0]) * flat.inverse();
+                let (sum, det) = (
+                    m.x_axis.length_squared() + m.y_axis.length_squared(),
+                    m.determinant(),
+                );
+                let root = (sum * sum - 4.0 * det * det).max(0.0).sqrt();
+                let (most, least) = (
+                    (0.5 * (sum + root)).sqrt(),
+                    (0.5 * (sum - root)).max(0.0).sqrt(),
+                );
+                whole += area;
+                if most > 2.0 || least < 0.5 {
+                    wrong += area;
+                }
+            }
+            assert!(
+                wrong < 0.04 * whole,
+                "{:.1} % of {whole:.2} m² of bark is drawn out",
+                100.0 * wrong / whole
             );
         }
     }
