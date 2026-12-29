@@ -1,8 +1,8 @@
-// Run with node test/people-recruitment.metrics.mjs /path/to/exports > relief.csv
+// Run with node test/people-recruitment.metrics.mjs /path/to/exports [surface.json] > relief.csv
 // Compare at the exact same bone transforms. Subtract the static tissue
 // solution without recruitment from the equilibrium actually read by the
 // renderer. Hold the cloth correction fixed in the two evaluations.
-import {readFileSync,existsSync} from 'node:fs';
+import {readFileSync,existsSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {strict as assert} from 'node:assert';
 import {Mesh,PerspectiveCamera,Vector3} from 'three';
@@ -17,7 +17,10 @@ const camera=new PerspectiveCamera(35,1,.05,30);
 camera.position.set(-.35,1.66,1);
 Object.assign(globalThis,{self:globalThis,createImageBitmap:async()=>({width:8,height:8,close(){}})});
 
-function relief(mesh,side,arm,reference,active){
+// Optionally record the same material points in every right forearm pose
+// for the inspection tool. Keep signed micrometres and unscaled geometry.
+const surfaces=Object.create(null);
+function relief(mesh,side,arm,reference,active,surface){
   const {geometry:{index,attributes:{position:p,skinIndex,liveLink,clothContact}},skeleton:{bones,boneInverses}}=mesh;
   const bone=name=>v().setFromMatrixPosition(boneInverses[bones.findIndex(b=>b.name===side+name)].clone().invert());
   const base=bone(arm?'Arm':'ForeArm'),axis=bone(arm?'ForeArm':'Hand').sub(base);
@@ -42,11 +45,13 @@ function relief(mesh,side,arm,reference,active){
     normal[i]=v();
   }
   const u=v(),w=v();
+  const visible=surface?[]:null;
   let area0=0,area1=0;
   for(let j=0;j<index.count;j+=3){
     const a=index.getX(j),b=index.getX(j+1),c=index.getX(j+2);
     if(!normal[a]||!normal[b]||!normal[c])continue;
     const n=u.subVectors(positions[b],positions[a]).cross(w.subVectors(positions[c],positions[a]));
+    if(n.lengthSq()>1e-16)visible?.push(a,b,c);
     for(const i of [a,b,c])normal[i].add(n);
     area0+=n.length();
     u.subVectors(positions[b],positions[a]).add(delta[b]).sub(delta[a]);
@@ -56,6 +61,18 @@ function relief(mesh,side,arm,reference,active){
   const radial=[];
   normal.forEach((n,i)=>{if(n.lengthSq()>1e-16)radial.push(1000*delta[i].dot(n.normalize()));});
   if(!radial.length)return;
+  if(surface){
+    const map=new Map();
+    for(const i of visible){
+      if(!map.has(i)){
+        map.set(i,surface.um.length);
+        const point=q.copy(positions[i]).add(delta[i]);
+        for(const x of point.toArray())surface.positions.push(Math.round(1e5*x));
+        surface.um.push(Math.round(1e6*delta[i].dot(normal[i])));
+      }
+      surface.triangles.push(map.get(i));
+    }
+  }
   radial.sort((a,b)=>a-b);
   const percentile=t=>radial[Math.floor(t*(radial.length-1))];
   const values=[percentile(0),percentile(.05),percentile(.95),percentile(1),100*(area1/area0-1)];
@@ -82,9 +99,14 @@ for(const file of ['lead','scene','variante/scene','extra/muscle/scene','extra/a
       meshes[0].skeleton.bones.slice(0,53).forEach((b,i)=>b.quaternion.toArray(solver.input,i*4));
       const reference=solver.sample().slice(),active=solver.sample(0);
       for(const side of ['Left','Right']){
+        let surface;
+        if(process.argv[3]&&side==='Right'&&!arm){
+          surfaces[file]??={};
+          surface=surfaces[file][name]={positions:[],triangles:[],um:[]};
+        }
         let max=-Infinity;
         for(const m of meshes){
-          const row=relief(m,side,arm,reference,active);
+          const row=relief(m,side,arm,reference,active,surface);
           if(!row)continue;
           max=Math.max(max,row[4]);
           console.log([file,side,m.material.name,name,arm?'bras':'avant-bras',...row].join(';'));
@@ -94,3 +116,4 @@ for(const file of ['lead','scene','variante/scene','extra/muscle/scene','extra/a
     }
   }finally{actor.dispose();}
 }
+if(process.argv[3])writeFileSync(process.argv[3],JSON.stringify(surfaces));
