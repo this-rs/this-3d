@@ -37,7 +37,8 @@ function setup(){
 test('the first lit surface follows the head, independently of the observer and render target',()=>{
   const {root,head,face,renderer,prior,camera,shade,uniforms,dispose}=setup();
   const sun=new Vector3(.3,1,.1);
-  shade(renderer,camera,800,sun);
+  shade(renderer,camera,800,sun,.18);
+  equal(uniforms.sourceSlope.value,.18);
   equal(uniforms.faceBlend.value,1);
   equal(renderer.target,prior);
   equal(face.parent,root);
@@ -45,6 +46,7 @@ test('the first lit surface follows the head, independently of the observer and 
   camera.position.x+=.1;
   camera.updateMatrixWorld();
   shade(renderer,camera,800,sun);
+  equal(uniforms.sourceSlope.value,0);
   ok(uniforms.faceProjection.value.equals(first));
   head.position.x+=.08;
   root.updateMatrixWorld();

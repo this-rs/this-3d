@@ -1,3 +1,4 @@
+import {capacityOptions} from './exertion.js';
 import {createLookBuffer} from './relay-look.js';
 import {sceneStart} from './scene-start.js';
 import {fetchFrame} from './relay-request.js';
@@ -15,6 +16,7 @@ const home=worldFrame();
 // A thin input/display client. No terrain samples or alternative shaders.
 // Only one lossless frame may be in flight, even during a long drag.
 export function startRelay(site,destination,local,reason=''){
+  const capacity=capacityOptions(new URLSearchParams(location.search));
   const main=document.querySelector('main');
   const root=document.querySelector('#software-flight').content.firstElementChild.cloneNode(true);
   const $=q=>root.querySelector(q);
@@ -151,7 +153,7 @@ export function startRelay(site,destination,local,reason=''){
     const ground=progress===1;
     stick.hidden=person.hidden=dive.hidden=rise.hidden=!ground;
     $('.ff-target').toggleAttribute('hidden',progress>.11);
-    $('.ff-help').textContent=ground?'Glisse pour regarder · ZQSD / WASD ou joystick · Maj pour courir · V pour la vue':
+    $('.ff-help').textContent=ground?'Glisse pour regarder · ZQSD / WASD ou joystick · Maj pour courir · E pour sprinter · V pour la vue':
       progress<=.11?'Glisse pour tourner · Vise une destination puis choisis Sol · Molette ou pincement pour zoomer':
       'Molette ou pincement pour changer d’altitude · M pour masquer les commandes';
     travel.textContent=flight?'Pause':ground?'Remonter':'Descendre';
@@ -263,14 +265,14 @@ export function startRelay(site,destination,local,reason=''){
     const held=k=>Number(keys.has(k));
     const f=clamp(forward+Math.max(held('w'),held('z'),held('arrowup'))-Math.max(held('s'),held('arrowdown')));
     const r=clamp(right+Math.max(held('d'),held('arrowright'))-Math.max(held('q'),held('a'),held('arrowleft')));
-    const run=keys.has('shift'),d=held('c')-held(' ');
+    const run=keys.has('shift'),sprint=keys.has('e'),d=held('c')-held(' ');
     const last=steps.at(-1);
     const heading=flightYaw+yaw;
     // Idle physics must not take all the queue space while a slow view
     // renders. Reserve time for the next key press, even on a long wait.
-    if(!f&&!r&&!d&&!active&&last&&!last[0]&&!last[1]&&!last[5]&&last[3]>=.25)return;
-    if(last&&last[0]===f&&last[1]===r&&last[2]===run&&Math.abs(last[4]-heading)<.01&&last[5]===d)last[3]+=dt;
-    else if(steps.length<80)steps.push([f,r,run,dt,heading,d]);
+    if(!f&&!r&&!d&&!active&&!coasting&&last&&!last[0]&&!last[1]&&!last[5]&&last[3]>=.25)return;
+    if(last&&last[0]===f&&last[1]===r&&last[2]===run&&Math.abs(last[4]-heading)<.01&&last[5]===d&&!!last[6]===sprint)last[3]+=dt;
+    else if(steps.length<80)steps.push(sprint?[f,r,run,dt,heading,d,true]:[f,r,run,dt,heading,d]);
     else return;
     queued+=dt;
     if(f||r||d||active){dirty=true;interaction=true;}
@@ -282,7 +284,7 @@ export function startRelay(site,destination,local,reason=''){
     if(!w||!h)return;
     const size=relaySize(w,h,devicePixelRatio,quality);
     const t=clamp((progress-.7)/.3,0,1),weight=t*t*(3-2*t);
-    const state={id,generation,scene,...target(),progress,orbit:orbit.pose.toArray(),
+    const state={id,generation,scene,...capacity,...target(),progress,orbit:orbit.pose.toArray(),
       yaw:flightYaw+weight*yaw,pitch:clamp(flightPitch+weight*pitch,-1.57,1.57),third,swim,steps,
       time:Math.max(0,now-start)/1000,weatherTime:weather.at(now),...size};
     // Extra pixels are for stationary first-person turns only. Keep the
@@ -348,7 +350,7 @@ export function startRelay(site,destination,local,reason=''){
       canvas.dataset.quality=quality;
       ready=true;
       software=meta.software;
-      coasting=!!meta.coasting&&state.progress===1;
+      coasting=!!(meta.coasting||meta.recovering)&&state.progress===1;
       refine=quality==='preview';
       displayMode();
       canvas.dataset.progress=state.progress;

@@ -668,3 +668,49 @@ fn a_person_who_is_looked_at_has_each_of_its_hairs() {
         out[out.len() * 95 / 100]
     );
 }
+
+#[test]
+fn the_reduced_lead_keeps_its_tissue_support_with_its_clothing() {
+    use this_3d_people::glb::{Form, write_as};
+    use this_3d_people::live::{Live, NONE};
+
+    let (_, p) = sporty();
+    let raw = write_as(p, &[], Form::Lead).unwrap();
+    let end = 20 + u32::from_le_bytes(raw[12..16].try_into().unwrap()) as usize;
+    let f = File {
+        text: serde_json::from_slice(&raw[20..end]).unwrap(),
+        bytes: raw[end + 8..].to_vec(),
+    };
+    let live = Live::read(f.view(&f.text["extras"]["this"]["live"])).unwrap();
+    let mut parts = Vec::new();
+    for primitive in f.text["meshes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|m| m["primitives"].as_array().unwrap())
+    {
+        let i = primitive["material"].as_u64().unwrap() as usize;
+        let name = f.text["materials"][i]["name"].as_str().unwrap();
+        let a = &primitive["attributes"];
+        if !matches!(name, "body" | "sports top" | "leggings") {
+            assert!(a["_LIVE"].is_null());
+            continue;
+        }
+        let links = f.links(&a["_LIVE"]);
+        assert_eq!(links.len(), f.places(&a["POSITION"]).len());
+        assert!(links.iter().any(|l| l[0] != NONE));
+        for [a, b, c, w] in links {
+            if a != NONE {
+                assert!(
+                    ([a, b, c])
+                        .iter()
+                        .all(|i| (*i as usize) < live.places.len())
+                );
+                assert!((w & 255) + (w >> 8) <= 255);
+            }
+        }
+        parts.push(name);
+    }
+    parts.sort_unstable();
+    assert_eq!(parts, ["body", "leggings", "sports top"]);
+}

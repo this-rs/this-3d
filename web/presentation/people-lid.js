@@ -27,8 +27,14 @@ uniform vec3 corneaLeft,corneaRight;
 float lidLift(vec3 p){
   vec3 d=(p-(p.x>0.?corneaLeft:corneaRight))*1000.;
   float r2=dot(d.xy,d.xy);
-  if(r2>=43.56||d.z<2.8||d.z>8.2)return 0.;
-  float gap=sqrt(60.84-r2)+.23-d.z;
-  return .001*max(0.,gap)*(1.-smoothstep(27.04,43.56,r2))*smoothstep(2.8,4.2,d.z);
+  if(r2>=100.||d.z<1.6||d.z>9.6)return 0.;
+  // The tarsal plate distributes the corneal bulge into the surrounding
+  // lid. Continue past the limbus with a broader paraboloid, then blend
+  // back to the authored folds. A hard max here imprints a circular rim.
+  float cap=8.08-r2*(.054+.00016*r2);
+  float gap=cap-d.z;
+  float ramp=clamp(.5+gap/2.8,0.,1.);
+  float lift=max(gap,0.)+1.4*min(ramp,1.-ramp)*min(ramp,1.-ramp);
+  return .001*lift*(1.-smoothstep(50.,100.,r2))*smoothstep(1.6,4.2,d.z);
 }
 `;

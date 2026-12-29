@@ -258,3 +258,26 @@ test('the cap under each lid follows the rotated eye in bind space through a bli
     }
   }
 });
+
+test('Peripheral portrait contact leaves a three-quarter pose, without steering the walking gaze',()=>{
+  const head=new Group(),camera=new PerspectiveCamera();
+  head.name='Head';
+  const eyes=['eye_left','eye_right'].map((name,i)=>{
+    const eye=new Group();
+    eye.name=name;
+    eye.position.x=i?-.031:.031;
+    head.add(eye);
+    return eye;
+  });
+  const gaze=createGaze(head,new AnimationClip('rest',4,[]));
+  function angles(a,moving=false){
+    camera.position.set(Math.sin(a),0,Math.cos(a));
+    gaze.restore();
+    gaze.update(camera,0,0,moving);
+    return eyes.map(eye=>eye.rotation.y);
+  }
+  const oblique=angles(.61);
+  ok(oblique[0]>.06&&oblique[1]<.3&&oblique[1]>oblique[0]);
+  deepEqual(angles(.61,true),angles(-.61,true));
+  deepEqual(angles(1.2),angles(-1.2));
+});

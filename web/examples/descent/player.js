@@ -1,3 +1,4 @@
+import {capacityOptions} from './exertion.js';
 import {hailPlayback} from './hail-playback.js';
 import {buildName} from './version.js';
 import {planetKernel,preparePlanet} from './planet-kernel.js';
@@ -43,6 +44,7 @@ function option(key,lo,hi,fallback){
   const value=skyParams.get(key);
   return value?.trim()&&Number.isFinite(+value)&&+value>=lo&&+value<=hi?+value:fallback;
 }
+const capacity=capacityOptions(skyParams);
 const generation=Math.trunc(option('generation',0,0xffffffff,0));
 const worldFrame=(lat,lon)=>createFrame(lat,lon,generation);
 let solarHour=option('heure',0,24,7.6),solarDay=option('jour',1,365,172),relighting;
@@ -508,12 +510,12 @@ function advance(now){
   advanceWalker(walk,look,{
     forward:auto?Math.cos(look.yaw-cruiseHeading):pad.forward+Math.max(held('w'),held('z'))-held('s'),
     right:auto?Math.sin(look.yaw-cruiseHeading):pad.right+held('d')-Math.max(held('a'),held('q')),
-    run,
+    run,sprint:!auto&&keys.has('e'),
   },dt);
   if(dt>0&&firstSteps.size)firstSteps.clear();
 }
 function driving(){
-  return cruiseHeading!==undefined || firstSteps.size>0 || keys.size>Number(keys.has('shift')) || pad.forward!==0 || pad.right!==0;
+  return cruiseHeading!==undefined || firstSteps.size>0 || keys.size>Number(keys.has('shift'))+Number(keys.has('e')) || pad.forward!==0 || pad.right!==0;
 }
 function controlsChanged(){
   if(driving()){
@@ -658,10 +660,10 @@ function frame(now){
       else schedule();
       return;
     }
-    const drive=driving();
+    const drive=driving(),stepping=drive||look.coasting;
     if(orbital())orbit.tick(now);
     if(cruiseHeading!==undefined && shown===undefined)lastMove=now;
-    else if(!running && (drive || look.coasting))advance(now);
+    else if(!running&&stepping)advance(now);
     // Continue the simulation after key-up until momentum and runoff
     // have both settled. Only user input contributes to the walk report.
     if(snowMode){
@@ -673,7 +675,8 @@ function frame(now){
     // applies at rest, and the swimmer always retains a live surface.
     const ground=progress===1;
     const relaxing=ground&&(view.trampling.relaxing||view.pebbles.moving);
-    const live=ground&&(relaxing || wet || draining || !!snowMode || breeze.ariaPressed==='true');
+    const recovering=ground&&look.exertion?.ventilation>.01;
+    const live=ground&&(recovering || relaxing || wet || draining || !!snowMode || breeze.ariaPressed==='true');
     const active=live || drying || drive || look.coasting || !!drag;
     wind.advance(now,ground?active:weather.running||drive,ground&&wet?waterStep:undefined);
     // Moist fibres can keep drying between drops. Decouple their slow
@@ -682,7 +685,8 @@ function frame(now){
       if(lastContact!==undefined){
         const delta=Math.max(0,(now-lastContact)/1000);
         const dt=drying&&!look.moving?delta:waterStep(delta);
-        if((relaxing || wet || draining || drying || (swash&&live)) && !look.moving)look.elapsed+=dt;
+        if(look.exertion&&!stepping&&!running)walk(look,{},dt);
+        if((recovering || relaxing || wet || draining || drying || (swash&&live)) && !look.moving)look.elapsed+=dt;
       }
       lastContact=now;
     }else lastContact=undefined;
@@ -758,7 +762,7 @@ function resize(animate=true){
 
 function bind(next){
   cadence?.reset();
-  const controller=createWalker(next.walkHeight,next.obstacles,{swim:true,inertia:true,contact:next.contact});
+  const controller=createWalker(next.walkHeight,next.obstacles,{...capacity,swim:true,inertia:true,contact:next.contact});
   const globe=createOrbit(next.origin);
   view=next;
   orbit=globe;
@@ -1059,7 +1063,7 @@ function connect(){
         return;
       }
       ready.resize(width,heightPx,shownSize);
-      const controllerNext=createWalker(ready.walkHeight,ready.obstacles,{swim:true,inertia:true,contact:ready.contact});
+      const controllerNext=createWalker(ready.walkHeight,ready.obstacles,{...capacity,swim:true,inertia:true,contact:ready.contact});
       // Keep the eye, the geographic orbit and all movement clocks.
       approach.cancel();
       walk=controllerNext;
@@ -2023,7 +2027,8 @@ function connect(){
   }
   // Take over taps and held keys from the initial terrain and WASM load.
   starting.abort();
-  for(const [key,held] of pressedAtStart)if(key!=='shift')explore(key,pressedAtStart.get('shift'),held);
+  if(pressedAtStart.get('e'))keys.add('e');
+  for(const [key,held] of pressedAtStart)if(key!=='shift'&&key!=='e')explore(key,pressedAtStart.get('shift'),held);
   pressedAtStart.clear();
   const arrows=['arrowleft','arrowright','arrowup','arrowdown'];
   addEventListener('keydown',e=>{
@@ -2077,6 +2082,11 @@ function connect(){
       return;
     }
     if((e.target===seek || e.target===profile) && key!=='shift')return;
+    if(key==='e'&&!e.target.matches?.('textarea,input,select,[contenteditable]')){
+      e.preventDefault();
+      if(!e.repeat)keys.add(key);
+      return;
+    }
     if(((progress===1||pending?.target===1) && key==='shift') || arrows.includes(key)){
       if(key!=='shift')e.preventDefault();
       if(!e.repeat){
@@ -2302,7 +2312,7 @@ addEventListener('keydown',e=>{
   if(solarPanel.open)return;
   if(e.ctrlKey||e.altKey||e.metaKey||e.isComposing||e.repeat)return;
   const key=e.key.toLowerCase();
-  if(movement.includes(key)||key==='shift')pressedAtStart.set(key,true);
+  if(movement.includes(key)||key==='shift'||key==='e')pressedAtStart.set(key,true);
 },{signal:starting.signal});
 addEventListener('keyup',e=>{
   const key=e.key.toLowerCase();
