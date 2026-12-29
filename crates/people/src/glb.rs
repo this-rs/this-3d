@@ -595,11 +595,12 @@ pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8
     let mut meshes = vec![
         json!({"primitives": primitives, "weights": vec![0.0; names.len()], "extras": {"targetNames": names}}),
     ];
+    let life = crate::eyes::Life::of(&p.genes);
     for (k, (centre, b)) in p.eyes.iter().enumerate() {
         let places: Vec<Vec3> = b.places.iter().map(|q| *q - *centre).collect();
         let mut a = json!({"POSITION": f.places(&places), "NORMAL": f.vectors(&b.normals), "TEXCOORD_0": f.read(numbers(b.plane.iter().flat_map(|u| u.to_array())), 5126, b.plane.len(), "VEC2"),
             // (Its colours, for any reader: the white, the iris and the pupil, darkened where the lids are over them.)
-            "COLOR_0": f.colours(b.colours(p.genes.iris).into_iter(), b.places.len())});
+            "COLOR_0": f.colours(b.colours(p.genes.iris, &life, centre.x.signum()).into_iter(), b.places.len())});
         // (What it sees of the outside, for an engine that draws it live: whereto, then how much.)
         if !small {
             a["_SEEN"] = json!(f.read(
@@ -793,7 +794,8 @@ pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8
         skin("head", per),
         json!({"name": "mouth", "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.3}, "extras": {"this": {"bouche": true}}}),
         json!({"name": "hair", "doubleSided": stage, "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": if stage { 0.78 } else { 0.4 }}, "extras": {"this": {"fil": !stage}}}),
-        json!({"name": "eyes", "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.1}, "extras": {"this": {"oeil": {"seen": "_SEEN", "iris": [g.iris.x, g.iris.y, g.iris.z]}}}}),
+        json!({"name": "eyes", "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.1}, "extras": {"this": {"oeil": {"seen": "_SEEN", "iris": [g.iris.x, g.iris.y, g.iris.z],
+            "vecu": {"blanc": life.white.to_array(), "vaisseaux": life.vessels, "anneau": life.ring, "bord": life.rim, "fane": life.faded, "pupille": life.pupil, "trouble": life.haze, "taches": life.stain}}}}}),
     ];
     if let Some(b) = &p.body {
         materials.push(skin("body", 2 * per));

@@ -2,6 +2,7 @@
 //! under its own weight until something holds it (`this_3d_surface::hang`, with what `years` says of each place). A cheek gathers over the line where a mouth holds its skin; a jowl,
 //! behind the ligament that sews it to the jaw; a bag, over the rim of the orbit; a brow comes down on its lid, a chin on its neck. (The finer folds are those of the skin: `wear`.)
 
+use crate::eyes::Life;
 use crate::genes::{Genes, lisse};
 use crate::model::{Model, Part};
 use crate::years::{BORNE, DERMIS, FLESH, HELD, LOSES, Years};
@@ -112,7 +113,23 @@ pub fn come_down(g: &Genes, rest: &[Vec3]) -> Vec<Vec3> {
         };
         moved[*i as usize] = now[k] - then[k] - bone[k] * gone;
     }
+    // An eye goes back in its orbit, and what lies on it with it.
+    let sinks = Life::of(g).sinks;
+    for i in &who {
+        let i = *i as usize;
+        moved[i].z -= sinks * follows_eye(m.neutral[i]);
+    }
+    for i in m.eyes() {
+        moved[i].z = -sinks;
+    }
     moved
+}
+
+/// What of a sunk eye the skin around it follows, at a place of the neutral head: all of it at the edge of its lids, nothing on the bones of the orbit.
+fn follows_eye(n: Vec3) -> f32 {
+    let d = (Vec3::new(n.x.abs(), n.y, n.z) - Vec3::new(0.0320, 0.0350, 0.0905))
+        / Vec3::new(0.027, 0.0165, 0.030);
+    lisse(1.0, 0.55, d.length())
 }
 
 /// The cords of an old neck: the two edges of the flat muscle that goes from the jaw to the collarbones, that nothing hides any more. How much they raise the skin (metres), at a
@@ -227,16 +244,20 @@ mod tests {
         for seed in 0..4 {
             let u = come_down(&Genes::drawn(seed, -1.0, 88.0, 0.1), &m.neutral);
             let at = |k: usize| u[LANDMARKS[k] as usize] * 1000.0;
+            // The edges of the lids stay on the eye, that goes back; so do they.
+            let eye = u[m.eyes()[0]] * 1000.0;
+            assert!((-2.0..-0.5).contains(&eye.z) && eye.x == 0.0, "{eye}");
             for k in 36..48 {
-                assert!(at(k).length() < 2.2, "the edge of a lid moved by {}", at(k));
+                let d = at(k) - eye;
+                assert!(
+                    d.length() < 1.2,
+                    "from the eye, the edge of a lid moved by {d}"
+                );
             }
             // Shut lips stay shut: the two sides of a mouth go the same way.
             for (high, low) in [(61, 67), (62, 66), (63, 65)] {
                 let d = at(high) - at(low);
                 assert!(d.length() < 0.6 && at(high).length() < 5.0, "{high}: {d}");
-            }
-            for i in m.eyes() {
-                assert_eq!(u[i], Vec3::ZERO);
             }
         }
     }

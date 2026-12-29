@@ -3,7 +3,7 @@
 use crate::age;
 use crate::attire::{Attire, dress};
 use crate::body::{self, Stand};
-use crate::eyes::{self, Ball};
+use crate::eyes::{self, Ball, Life};
 use crate::genes::{Dice, Genes, lisse};
 use crate::hair::{self, Ground, Strand};
 use crate::locks::{self, Long};
@@ -300,15 +300,16 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
             *p += *d * *x;
         }
     }
-    let centres = m.eyes().map(|i| {
-        let p = base[i];
-        Vec3::new(p.x, p.y, p.z - 0.002_1)
-    });
-    // What the years brought down.
+    // What the years brought down, and back.
+    let life = Life::of(g);
     let down = age::come_down(g, &base);
     for (p, d) in base.iter_mut().zip(&down) {
         *p += *d;
     }
+    let centres = m.eyes().map(|i| {
+        let p = base[i];
+        Vec3::new(p.x, p.y, p.z - 0.002_1)
+    });
     let mut p = s.sums.apply(&base);
     let neutral = neutral(s);
     // (A heavy body has a full face.)
@@ -406,7 +407,8 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
         if near.is_empty() {
             continue;
         }
-        let lacks = (-UNDER - near.iter().sum::<f32>() / near.len() as f32).clamp(0.0, 0.003);
+        let lacks = (-UNDER - life.lids[1] - near.iter().sum::<f32>() / near.len() as f32)
+            .clamp(0.0, 0.003);
         for (i, q) in p.iter_mut().enumerate() {
             if of_eye[i] != Some(e) {
                 continue;
@@ -517,7 +519,7 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
         if many == 0.0 || goes <= 0.0 {
             continue;
         }
-        let rests = LID.0 + LID.1 * (0.5 - 0.5 * g.sex);
+        let rests = LID.0 + LID.1 * (0.5 - 0.5 * g.sex) - life.lids[0];
         let t = ((high / many - rests) / (goes / many)).clamp(0.0, 0.5);
         for (i, d) in &mut moves[k] {
             let i = *i as usize;
@@ -792,6 +794,7 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
                             side,
                             dark.min(Vec3::splat(if g.sex < 0.0 { 0.014 } else { 0.05 })),
                             if g.sex < 0.0 { 1.28 } else { 0.92 },
+                            &life,
                             dice,
                         ));
                     }

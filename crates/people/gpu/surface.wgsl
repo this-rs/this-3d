@@ -45,9 +45,19 @@ struct LivingEye {
   // How much of the iris is here; how much of a reflection the lids let through.
   iris: f32, glint: f32,
 }
+// What the years did to it (`extras.this.oeil.vecu` of a file): the white, and how much its vessels show; the pale ring in the edge of the cornea, above and below, then on its
+// sides; how dark the edge of the iris is, and how much the iris has faded; the pupil in the dark and in the light (its radius, in millimetres); how much light the lens gives back; the yellow patches by the nose
+// and by the temple.
+struct LivingSight { white: vec3f, vessels: f32, ring: vec2f, rim: f32, haze: f32, pupil: vec2f, stain: vec2f, faded: f32, }
+// An eye that nothing happened to.
+fn living_new_sight() -> LivingSight { return LivingSight(vec3f(0.40, 0.335, 0.30), 0.45, vec2f(0.0), 0.82, 0.0, vec2f(2.15, 1.35), vec2f(0.0), 0.0); }
 // `p`: millimetres around the axis of the iris; `v`: towards who looks, in the frame of the eye (z: out of it); `colour`: of the iris; `day`: how bright it is (the pupil closes);
 // `fine`: millimetres in a pixel; `sees`, `opening`: how much of the outside this point of the ball sees, and in what direction.
 fn living_eye(p: vec2f, v: vec3f, colour: vec3f, day: f32, fine: f32, sees: f32, opening: vec3f) -> LivingEye {
+  return living_eye_seen(p, v, colour, day, fine, sees, opening, living_new_sight(), 1.0);
+}
+// The same, of someone who has an age. `side`: which way of `p.x` its temple is (1 or -1).
+fn living_eye_seen(p: vec2f, v: vec3f, colour: vec3f, day: f32, fine: f32, sees: f32, opening: vec3f, life: LivingSight, side: f32) -> LivingEye {
   let r = length(p);
   let cornea = vec3f(p, sqrt(max(60.84 - r * r, 1.0))) / 7.8; let ball = vec3f(p, sqrt(max(144.0 - r * r, 1.0))) / 12.0;
   let n = normalize(mix(cornea, ball, smoothstep(5.2, 6.6, r)));
@@ -56,14 +66,24 @@ fn living_eye(p: vec2f, v: vec3f, colour: vec3f, day: f32, fine: f32, sees: f32,
   let q = p + d.xy * (high / max(-d.z, 0.25)); let ri = length(q) / 5.8;
   let turn = atan2(q.y, q.x) * 0.15915494;
   let f1 = living_noise(vec2f(turn * 3.0, ri * 0.22 + 0.31), fine * 0.109).a; let f2 = living_noise(vec2f(turn * 8.0, ri * 0.45), fine * 0.289).a;
-  let pupil = mix(2.15, 1.35, day) / 5.8;
-  var iris = colour * mix(0.35, 1.9, clamp((0.6 * f1 + 0.4 * f2 - 0.5) * 1.8 + 0.5, 0.0, 1.0)) * (1.35 - 0.5 * smoothstep(0.45, 0.95, ri));
-  iris *= mix(vec3f(1.35, 1.05, 0.7), vec3f(1.0), smoothstep(pupil + 0.05, pupil + 0.24, ri)) * (1.0 - 0.82 * smoothstep(0.78, 1.0, ri));
-  iris = mix(vec3f(0.0015), iris, smoothstep(pupil - 0.02, pupil + 0.03 + fine * 0.12, ri));
+  let pupil = mix(life.pupil.x, life.pupil.y, day) / 5.8;
+  // (Its fibres thin with the years: less colour, less from one to the next, and paler where it was dark.)
+  let dull = mix(colour, vec3f(dot(colour, vec3f(0.21, 0.72, 0.07))), 0.45 * life.faded) * (1.0 - 0.10 * life.faded) + vec3f(0.010, 0.010, 0.009) * life.faded;
+  let fibres = clamp((0.6 * f1 + 0.4 * f2 - 0.5) * 1.8 + 0.5, 0.0, 1.0);
+  var iris = dull * mix(mix(0.35, 0.78, life.faded), mix(1.9, 1.45, life.faded), fibres) * (1.35 - 0.5 * smoothstep(0.45, 0.95, ri));
+  iris *= mix(mix(vec3f(1.35, 1.05, 0.7), vec3f(1.1, 1.08, 1.0), life.faded), vec3f(1.0), smoothstep(pupil + 0.05, pupil + 0.24, ri)) * (1.0 - life.rim * smoothstep(0.78, 1.0, ri));
+  iris = mix(mix(vec3f(0.0015), vec3f(0.011, 0.010, 0.007), life.haze), iris, smoothstep(pupil - 0.02, pupil + 0.03 + fine * 0.12, ri));
+  // (What settles in a cornea is in the cornea: it does not move with what is behind it. It is a thread, less than a millimetre wide, that leaves the very edge clear, and what is
+  // behind it shows: an eye has one iris, not a small one in a large one.)
+  let cloud = living_noise(p * 0.09 + 0.13, fine * 0.09);
+  let ring = mix(life.ring.y, life.ring.x, smoothstep(0.35, 0.9, abs(p.y) / max(r, 0.001))) * (0.82 + 0.36 * cloud.a);
+  iris = mix(iris, vec3f(0.30, 0.30, 0.285), clamp(0.46 * ring * smoothstep(4.6 + 0.2 * cloud.b, 5.1, r) * (1.0 - smoothstep(5.25, 5.55, r)), 0.0, 0.6));
   // The white is not white: pink towards its corners, with vessels running over it.
   let vein = living_noise(p * 0.055 + 0.4, fine * 0.055); let thread = 1.0 - smoothstep(0.0, 0.05, abs(vein.b - 0.5));
-  var white = vec3f(0.40, 0.335, 0.30) * (0.92 + 0.14 * vein.a);
-  white = mix(white, vec3f(0.36, 0.14, 0.11), 0.45 * thread * smoothstep(6.2, 8.5, r)); white = mix(white, vec3f(0.42, 0.24, 0.20), 0.65 * smoothstep(7.5, 11.0, r));
+  var white = life.white * (0.92 + 0.14 * vein.a);
+  white = mix(white, vec3f(0.36, 0.14, 0.11), life.vessels * thread * smoothstep(6.2, 8.5, r)); white = mix(white, vec3f(0.42, 0.24, 0.20), (0.45 + 0.45 * life.vessels) * smoothstep(7.5, 11.0, r));
+  let nose = vec2f(-p.x * side - 7.6, p.y) / vec2f(1.5, 1.7); let temple = vec2f(p.x * side - 7.6, p.y) / vec2f(1.5, 1.7);
+  white = mix(white, vec3f(0.40, 0.29, 0.125), 0.7 * (0.75 + 0.5 * vein.a) * (life.stain.x * exp(-dot(nose, nose)) + life.stain.y * exp(-dot(temple, temple))));
   let m = 1.0 - smoothstep(5.3, 6.3, r);
   // (Between two lids the outside is a slit: wide, and the lower the less of it is left.)
   let back = reflect(-v, n); let away = length((back.xy - opening.xy) / vec2f(0.98, max(sees, 0.08))) + step(back.z, 0.0);

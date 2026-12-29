@@ -30730,6 +30730,94 @@
    "fails": [
     "a_skin_folds_where_its_flesh_has_moved_and_more_and_more"
    ]
+  },
+  {
+   "id": "eyes-that-stay-young",
+   "issue": 0,
+   "why": "Everyone's eyes are those of a child: a face of eighty looks out of new ones.",
+   "file": "crates/people/src/years.rs",
+   "find": "            side: 0.0,\n            ..Self::of(g, eye())",
+   "replace": "            side: 0.0,\n            age: 18.0,\n            ..Self::of(g, eye())",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--lib",
+    "eye"
+   ],
+   "fails": [
+    "an_eye_shows_how_long_it_has_seen"
+   ]
+  },
+  {
+   "id": "covered-white-as-old-as-the-open",
+   "issue": 0,
+   "why": "What a lid covers is as yellow as what the sun has seen.",
+   "file": "crates/people/src/years.rs",
+   "find": "place(\"white\", 2.4, move |p: Vec3| lisse(5.6, 6.2, far(p)))\n                    .says(&[(SUN, 0.1)])",
+   "replace": "place(\"white\", 2.4, move |p: Vec3| lisse(5.6, 6.2, far(p)))\n                    .says(&[(SUN, 0.8)])",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--lib",
+    "eye"
+   ],
+   "fails": [
+    "an_eye_ages_where_its_lids_leave_it_open"
+   ]
+  },
+  {
+   "id": "lids-left-before-their-eye",
+   "issue": 0,
+   "why": "An old eye goes back, and its lids stay where they were, in the air.",
+   "file": "crates/people/src/age.rs",
+   "find": "moved[i].z -= sinks * follows_eye(m.neutral[i]);",
+   "replace": "moved[i].z -= 0.0 * sinks * follows_eye(m.neutral[i]);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--lib",
+    "eyes_and_lips"
+   ],
+   "fails": [
+    "eyes_and_lips_stay_where_they_can_work"
+   ]
+  },
+  {
+   "id": "an-iris-within-an-iris",
+   "issue": 0,
+   "why": "The ring of an old cornea is as wide as a third of the iris and hides it: one sees a small young iris inside a large pale one.",
+   "file": "crates/people/src/eyes.rs",
+   "find": "0.46 * ring * lisse(4.65, 5.05, r)",
+   "replace": "0.72 * ring * lisse(3.60, 4.20, r)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--lib",
+    "an_eye"
+   ],
+   "fails": [
+    "an_eye_shows_how_long_it_has_seen"
+   ]
   }
  ]
 }

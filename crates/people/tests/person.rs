@@ -19,8 +19,11 @@ const SMALL: Finish = Finish {
 };
 
 fn someone(seed: u64, sex: f32) -> Person {
+    aged(seed, sex, 35.0)
+}
+fn aged(seed: u64, sex: f32, age: f32) -> Person {
     make(
-        &Genes::drawn(seed, sex, 35.0, 0.3)
+        &Genes::drawn(seed, sex, age, 0.3)
             .settled(Model::shipped(), &[])
             .unwrap(),
         &this_3d_people::attire::Attire::drawn(seed),
@@ -41,8 +44,9 @@ fn posed(p: &Person, m: &Mesh, what: &[(&str, f32)]) -> Vec<Vec3> {
 
 #[test]
 fn lids_close_on_the_ball_and_never_go_through_it() {
-    for seed in [1, 2, 3] {
-        let p = someone(seed, 1.0);
+    // (An eye of eighty-six has gone back in its orbit: its lids went with it.)
+    for (seed, age) in [(1, 35.0), (2, 35.0), (3, 86.0)] {
+        let p = aged(seed, 1.0, age);
         let face = &p.skins[0].0;
         for what in [
             &[][..],
@@ -73,6 +77,19 @@ fn lids_close_on_the_ball_and_never_go_through_it() {
                 .collect(),
         );
         for (c, _) in &p.eyes {
+            // (And they lie on it, wherever it is.)
+            let off = v
+                .iter()
+                .filter(|q| {
+                    let d = **q - *c;
+                    d.x.abs() < 0.006 && (-0.004..0.004).contains(&d.y) && d.z > 0.0
+                })
+                .map(|q| -this_3d_people::eyes::inside(*c, *q))
+                .fold(f32::MIN, f32::max);
+            assert!(
+                off < 0.002_6,
+                "seed {seed}: a shut lid is {off} m off its eye"
+            );
             let open = (0..400)
                 .filter(|k| {
                     let q = Vec3::new(

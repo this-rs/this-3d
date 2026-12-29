@@ -65,6 +65,10 @@ The topology, the mean head, its hundred ways of differing and fifty-five of its
   linear system of 8,320 unknowns (conjugate gradients, a tenth of a second);
 - **a lid** rests on the ball, closes on it and never goes through it, on any face. At rest the upper one covers the top of the iris and the lower one touches it: white over or under
   an iris is a stare. A fold is carved over it, deep on some, hardly there on others;
+- **an eye** has its own years (`years::eye`, `eyes::Life`): it ages where the lids leave it open. The white turns yellow, most by the nose where the cornea throws the light that comes
+  from the side; its vessels show; lipids draw a pale thread in the edge of the cornea, less than a millimetre wide and that lets the iris through, above and below first, on most people of
+  eighty and not on all; the iris loses its colour and its fibres their contrast, and its dark edge fades; the pupil opens less, and the lens gives back some of the light. The ball goes back in its orbit and its lids with it; the upper one comes down, the lower one away; half of the lashes
+  go, and some of those left are grey. An engine draws it with `living_eye_seen`, from `extras.this.oeil.vecu`;
 - **its two halves** are less than a millimetre apart, as those of people are. The twelve ways of the model that are only of one side against the other (`genes::LOPSIDED`) are
   drawn at less than half of what the scans vary by, and the others at three quarters: what is far from everyone at once in many ways is an odd face, and a sheet can ask for it;
 - **a skin** is painted from what lies under it: melanin, blood, the light that comes through, pores where a face has them, whose places are this person's own;
@@ -215,7 +219,8 @@ What it loses, and what is not there yet:
 The file is a glTF 2.0 binary: a skin (three joints for a head alone, `"body": false`; fifty-three with its body, its clothes and its shoes), morph targets named as those of ARKit, animations. Its expressions are written in whole steps
 (`KHR_mesh_quantization`, required). A reader that knows only glTF is given colours where it looks for them (`COLOR_0`): every hair also as a line (`mode` 1), an eye with its
 white, its iris and its pupil. What only an engine that knows it shows is under `extras.this`: the points from which hair grows (`mode` 0, one index so that a plain reader
-draws a single dot of each set), and, under `extras.this.oeil`, the colour of the iris and the attribute (`_SEEN`) that says what each point of an eye sees.
+draws a single dot of each set), and, under `extras.this.oeil`, the colour of the iris, what the years did to it (`vecu`: `blanc`, `vaisseaux`, `anneau`, `bord`, `fane`, `pupille`,
+`trouble`, `taches`, which are `white`, `vessels`, `ring`, `rim`, `faded`, `pupil`, `haze` and `stain` of `LivingSight`) and the attribute (`_SEEN`) that says what each point of an eye sees.
 
 A mouth is of four matters (its lining, its gums, its tongue, its teeth: `mouth::Matter`), and shoes of several weaves (`fabric::Weave`). What each point is made of is
 an attribute of its own, `_KIND`, a whole number: its colour stays a colour, from 0 to 1, whose opacity says how much the point sees of the outside. No triangle is of two
@@ -248,6 +253,7 @@ begins with `living_`, and they ask for one function, that reads a noise. With `
 - The lines of a skin are those of a face at rest: they do not deepen while it smiles. (`living_folds` still draws those of an expression at the same places for everyone.)
 - What each place of a body goes through (`years`), how much of each expression stays and how much later that shows under a dark skin are orders of size, from what anatomy says, set by
   eye beside photographs and not measured on people of each age.
+- An eye ages as most do: no cataract, no illness of any kind, and nothing of what glasses or a surgeon change.
 - Only the flesh of a head comes down. That of a body thins and stains its skin with age, and does not hang; its breasts do, by another law.
 - On two processor cores: about 40 MB and a minute and a half for a face seen from a hand away (`picture` 4096), 19 to 24 MB and half a minute for a conversation (2048).
 
