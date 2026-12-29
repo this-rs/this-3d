@@ -92,7 +92,7 @@ export function scatterFragments(map,origin,height,detail,sun,shade,vertex,index
     }
     for(const i of shell)index.push(base+i);
     // Attenuate sub-texel contacts on the existing 24 texels/m chart.
-    const contact=Math.min(1,24*r*Math.sqrt(thin));
+    const contact=!earth&&r<.095?0:Math.min(1,24*r*Math.sqrt(thin));
     shade.stamp(x,z,r,.36*contact);
     if(strength)shade.stamp(x-.7*rise*inverse*sun.x,z-.7*rise*inverse*sun.z,.84*r,.31*strength*contact);
     count++;

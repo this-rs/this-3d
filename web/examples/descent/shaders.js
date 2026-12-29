@@ -342,7 +342,9 @@ vec3 verge(vec2 p,vec3 n,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
     vec3 quartz=vec3(.592,.519,.422)*(.98+.25*noise.x+.44*grit+.29*(dust.r-.5));
     quartz=mix(quartz,scan,(.23+.54*shingle)*(1.-smoothstep(27.,67.,groundDistance)));
     soil=mix(soil,quartz,sand);
-    n=normalize(mix(n,normalize(vSlope),.74*sand*(1.-shingle)));
+    // Smooth individual grains, retaining the pressure-induced
+    // normal of the displaced bed at the edges of a shoe.
+    n=normalize(mix(n,face,.74*sand*(1.-shingle)));
   #endif
   vec3 vis=light.rgb;
   // Capillary uptake darkens the porous grains. It does not create an
@@ -355,6 +357,11 @@ vec3 verge(vec2 p,vec3 n,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   float mm=runoff.r,glaze=runoff.a;
   vec2 rain=retainedRain(light.a,mineral,hollow,mm);
   rain.x=max(wick,rain.x);
+  // Pore closure exposes damp grains and polishes the compressed
+  // floor. Uplifted grains outside the tread remain loose and dry.
+  float packedBed=contact.z*(2.-contact.z)*mineral;
+  rain.x+=(1.-rain.x)*packedBed*(.18+.47*wick);
+  soil*=1.-packedBed*vec3(.113,.128,.139);
   float puddle=mineral*filmArea(mm,glaze,hollow,face.y,runoff.gb);
   rain.y*=puddle;
   // Mix the dry response first. Porous sand wicks water into the
@@ -362,7 +369,7 @@ vec3 verge(vec2 p,vec3 n,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   float porous=mix(${surfaces.soil.roughness},${surfaces.sand.roughness},sand);
   float bareRoughness=mix(porous,${surfaces.rock.roughness},shingle);
   float dry=mix(bareRoughness,${surfaces.vegetation.roughness},sprouts);
-  float roughness=mix(dry-(.10+.04*shingle)*rain.x,.46,puddle);
+  float roughness=mix(dry-(.10+.04*shingle)*rain.x-.072*packedBed,.46,puddle);
   float film=mix(.046,.11+.11*shingle,mineral)+(.10-.06*sand)*rain.x+.41*puddle;
   // The FOOT pass can be inside the polar cap even at sea level. Cover
   // the exposed soil after the wet sand pass, just like exposed rock.
@@ -426,7 +433,7 @@ vec3 shore(vec3 n,vec2 p,vec3 eye) {
                       depth-printDepth(site.xz+.029*beam)-.029);
     block=smoothstep(-.008,.012,horizon);
     compression=1.-exp(-34.*max(0.,depth));
-    n=normalize(n+vec3(slope.x,0.,slope.y)*30.);
+    n=normalize(n+vec3(slope.x,0.,slope.y)*38.);
   }
   vec3 contact=vec3(shade*shade*(1.-body)*(1.-block),
         (1.-.24*compression)*(1.-.15*body)*(.64+.36*shade),compression);

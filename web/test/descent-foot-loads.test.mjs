@@ -153,3 +153,15 @@ test('before push-off, buoyancy and roll cannot dislodge a loaded sole or drag i
   ok(complete.length>=3);
   for(const [heel,,toe] of complete)ok(Math.hypot(heel.x-toe.x,heel.z-toe.z)<1e-7);
 });
+
+test('tangential impulse follows motion across the boot, not yaw, and ignores camera seeks',t=>{
+  const {simulate,loads}=setup(t);
+  for(let i=0;i<=90;i++){
+    const elapsed=i/60,distance=1.75*elapsed;
+    simulate({heading:0,elapsed,distance,x:-distance,pace:1.75,moving:true});
+  }
+  ok(loads.some(l=>l.vx< -1.7));
+  ok(loads.every(l=>l.vx<=0&&l.speed<=1.750001&&l.vz===0));
+  simulate({heading:0,elapsed:1.52,distance:2.66,x:23,pace:1.75,moving:true});
+  ok(loads.every(l=>l.x<1));
+});

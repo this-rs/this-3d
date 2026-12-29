@@ -110,6 +110,15 @@ On dry ground in first person in WebGL 2, **B** lowers the camera to
 22 cm or restores walking height. Try `#relief-terre`, `#relief-herbe`,
 `#relief-sable`, `#relief-roche` or `#relief-neige`. In third person
 **B** still changes the shoulder view.
+Use `#pas-terre`, `#pas-sable`, `#pas-herbe` and `#pas-roche` for a fixed
+camera on a crossing. **R** repeats the walk over the same ground.
+Opening a comparison in a fresh tab isolates the footprints from the
+normal hiking journal. Add `?heure=12&jour=80&meteo=0&charge=25` before
+the hash to add 25 kg to the pressure on the soles (0–35 kg, with 73 kg
+body mass). The load affects contacts only, not the avatar's build.
+`#mesure-pas` measures rendered frames for four 3-second passes on the
+hardware player. A 60 Hz simulation tick does not imply a 60 Hz display.
+
 The full scene uses WebGL 2. Open `#monde`, drag the globe and use the
 wheel, the slider or a two-finger pinch to descend at the reticle.
 **Traverser** starts near the cloud tops at the selected coordinates.

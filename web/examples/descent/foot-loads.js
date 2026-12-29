@@ -22,10 +22,10 @@ export function normalLoad(sole,standingFeet=0){
 // Emit a pressure sample per heel, full sole and push-off, rather than a
 // new print per frame. force is peak normal load in N; impulse is N·s.
 // The world-space sole axis is (sin(yaw),cos(yaw)); +1 is the right foot.
-export function createFootLoads({groundAt,onLoad,refresh,mass=73}){
+export function createFootLoads({groundAt,onLoad,onHold,refresh,mass=73}){
   if(!(mass>0&&Number.isFinite(mass)))throw new RangeError('Invalid walker mass');
   const feet=[{},{}];
-  let step=0,last,changed=false;
+  let step=0,last,lastX,lastZ,changed=false;
   function continuous(from,to){
     const travel=to.distance-from.distance;
     return travel>=0&&travel<=runSpeed*(to.elapsed-from.elapsed)+.15&&
@@ -40,6 +40,10 @@ export function createFootLoads({groundAt,onLoad,refresh,mass=73}){
     if(!load)return;
     f.load=null;
     load.roll/=load.impulse;
+    load.vx/=load.impulse;
+    load.vz/=load.impulse;
+    load.speed=Math.hypot(load.vx,load.vz);
+    if(load.standing)f.rest=load;
     onLoad(load);
     changed=true;
   }
@@ -55,7 +59,12 @@ export function createFootLoads({groundAt,onLoad,refresh,mass=73}){
       return;
     }
     if(last===elapsed)return;
-    last=elapsed;
+    // Use fixed-step displacement, never the heading of the camera.
+    // A cut/teleport must not turn into a large tangential impulse.
+    const delta=elapsed-last,dx=state.x-lastX,dz=state.z-lastZ;
+    const valid=delta>0&&delta<=.5&&Math.hypot(dx,dz)<=runSpeed*delta+.001;
+    const vx=valid?dx/delta:0,vz=valid?dz/delta:0;
+    last=elapsed;lastX=state.x;lastZ=state.z;
     const weight=(mass+carried)*9.81*support;
     let planted=0;
     for(let i=0;i<2;i++){
@@ -78,10 +87,14 @@ export function createFootLoads({groundAt,onLoad,refresh,mass=73}){
         if(f.stage===undefined||wetsuit!==f.wetsuit||(!sole.sameSupport&&(stage<f.stage||standing)))f.step=++step;
         f.stage=stage;
         f.wetsuit=wetsuit;
-      }else if(standing)continue;
+      }else if(standing){
+        // Keep live stems pinned, without adding plastic work to soil.
+        if(f.rest)onHold?.(f.rest,elapsed);
+        continue;
+      }
       const force=weight*normalLoad(sole,standing?planted:0);
       if(!(force>0))continue;
-      const load=f.load??={side,step:f.step,wetsuit,standing,force:0,impulse:0,dt:0,roll:0};
+      const load=f.load??={side,step:f.step,wetsuit,standing,vx:0,vz:0,mass:mass+carried,force:0,impulse:0,dt:0,roll:0};
       if(force>load.force){
         // Keep the material sample on its initial bearing point even
         // when heel compaction changes the angle of the sole.
@@ -96,6 +109,10 @@ export function createFootLoads({groundAt,onLoad,refresh,mass=73}){
       }
       load.dt+=dt;
       load.impulse+=force*dt;
+      if(!standing){
+        load.vx+=force*dt*vx;
+        load.vz+=force*dt*vz;
+      }
       load.roll+=force*dt*(standing?.5:progress);
       if(standing)flush(f);
     }

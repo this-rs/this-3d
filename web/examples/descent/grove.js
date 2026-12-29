@@ -1,5 +1,6 @@
 import {plantWindGLSL,plantLight,crownShadow} from './plant-light.js';
 import {scatterFragments,fragmentShell,shellNormals} from './fragments.js';
+import {createPebbles} from './pebbles.js';
 import {groveShoots} from './shoots.js';
 import {sunMapGLSL} from './sun-map.js';
 import {bakeTerrainBatches,terrainBatches} from '../../src/terrain-batches.js';
@@ -438,6 +439,9 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
       rock(p.add(origin),n,anchor,rgb);
     }
     for(const i of order)index.push(base+i);
+    // Mobile gravel carries its occlusion on the shell. Keep strong
+    // permanent shadows for rocks too large to move under a shoe.
+    if(size<.095)return;
     shade.stamp(x,z,1.33*size,.53);
     const k = axis.y / Math.max(.27,sun.y);
     for (let i = 1; strength && i <= 5; i++)
@@ -482,7 +486,7 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
       rock(points[i],n,anchor,[c*(.94+.23*quartz),c*(.92+.10*quartz),c*(1.04-.29*quartz)]);
     }
     for(const i of shell)index.push(base+i);
-    shade.stamp(x-.24*size,z+.23*size,1.21*size,.37);
+    if(size>.095)shade.stamp(x-.24*size,z+.23*size,1.21*size,.37);
   }
   if(mapSite.atLake){
     for (const [x,z,r] of [[2.3,-4.4,.84],[1.84,-5.1,.37],[3.3,-4.6,.59],[-2.2,-4.8,.51],
@@ -602,16 +606,17 @@ export function createGrove(height, sun, seconds, forestShadow, scans={}, siteSe
     g.boundingSphere=new THREE.Sphere().copy(sphere);
     return g;
   }
-  const trunks=geometry(timber),solid=geometry(stones);
+  const trunks=geometry(timber),solid=geometry({...stones,index:stones.index.slice()});
+  const pebbles=createPebbles(solid,stones,detailedHeight,sun);
   batch(trunks,{BARK:1});
   batch(solid,{});
 
   const clip=new THREE.Matrix4(),frustum=new THREE.Frustum();
-  const cullWood=terrainBatches(trunks,timber.cells),cullStone=terrainBatches(solid,stones.cells);
+  const cullWood=terrainBatches(trunks,timber.cells),cullStone=terrainBatches(solid,pebbles.cells);
   shade.stoneGap=stoneGap(stones.cells);
   const meadow=createMeadow(group,height,shade,sun,seconds,forestShadow,siteSeed,detailedHeight,habitat,grass,library,shadows,origin);
   return {
-    group, shadow: shade.texture, obstacles, stand,
+    group, shadow: shade.texture, obstacles, stand, pebbles, trampling:meadow.trampling,
     collectShoots:shoots?groveShoots(leaves,sun):null,
     placeHiker(mesh) {
       const {x,y,z}=mesh.position,project=shade.project(x,y,z);

@@ -1,0 +1,115 @@
+import {test} from 'node:test';
+import {equal,deepEqual,ok} from 'node:assert/strict';
+import {worldFrame} from '../examples/descent/world.js';
+import {footResponse} from '../examples/descent/foot-response.js';
+import {createTracks} from '../examples/descent/tracks.js';
+import {createTread} from '../examples/descent/tread.js';
+import {createTrampling} from '../examples/descent/trampling.js';
+import {stepTour} from '../examples/descent/step-tour.js';
+import {gpuTour,tourRoute} from '../examples/descent/gpu-tour.js';
+
+const step={x:0,z:0,side:1,yaw:0,roll:.5,force:860,vx:1.75,vz:0};
+function bed(t,h,snapshot){
+  const tracks=createTracks(worldFrame(),()=>h,{snapshot});
+  t.after(tracks.dispose);
+  tracks.update(0,0);
+  return tracks;
+}
+
+for(const [h,type,limit] of [[.15,'sand',.037],[4,'loam',.014]]){
+  test(type+' packs once per passage up to its porosity limit and preserves its sheared rim',t=>{
+    const ground=bed(t,h);
+    function press(id,force=860){
+      equal(ground.onLoad({...step,step:id,force}).material,type);
+      ground.update(0,0);
+      return ground.depthAt(0,0);
+    }
+    const first=press(1);
+    ok(first>0);
+    equal(press(1),first);
+    ok(press(2)>first);
+    const rim=x=>Math.min(...Array.from({length:36},(_,i)=>ground.depthAt(x*(.035+i*.002),.05)));
+    ok(rim(1)<rim(-1));
+    for(let i=3;i<40;i++)ok(press(i)<=limit+1e-8);
+    const restored=bed(t,h,ground.snapshot());
+    for(const x of [-.08,-.06,-.025,0,.03,.06,.085])
+      equal(ground.depthAt(x,.05),restored.depthAt(x,.05));
+    equal(ground.depthAt(.4,0),0);
+    const heavy=bed(t,h);
+    heavy.onLoad({...step,step:1,force:1200});
+    heavy.update(0,0);
+    ok(heavy.depthAt(0,0)>first);
+  });
+}
+
+test('the body and stones land on the displaced triangular support and share its normal',t=>{
+  const tread=createTread(()=>3);
+  t.after(()=>tread.geometry.dispose());
+  const sink=(x,z)=>Math.max(0,.02-.6*Math.hypot(x,z));
+  const unit=1/32,n=new Float32Array(3);
+  const a=tread.contact(0,0,null,sink);
+  const b=tread.contact(unit,0,null,sink);
+  const c=tread.contact(unit,unit,null,sink);
+  const y=tread.contact(.7*unit,.2*unit,n,sink);
+  ok(Math.abs(y-(.3*a+.5*b+.2*c))<1e-10);
+  ok(Math.abs((a-b)/unit-n[0]/n[1])<1e-6);
+  ok(Math.abs((b-c)/unit-n[2]/n[1])<1e-6);
+});
+
+test('both soles settle before stone response, live turf stays pinned until unloading and a deck shields it',t=>{
+  const tracks=bed(t,4),trampling=createTrampling();
+  t.after(trampling.dispose);
+  const soles=[-1,1].map(side=>({side,bank:0,slope:0,resting:true,
+    heel:{x:3+.1*side,y:4,z:-.11},ball:{x:3+.1*side,y:4,z:.113}}));
+  const loads=[];
+  let deck;
+  const response=footResponse({contact:()=>4,deck:()=>deck,groundAt:(x,z)=>4-tracks.depthAt(x,z),
+    walkId:1,mass:90,tracks,trampling,pebbles:{onLoad(l){
+      ok(l.groundAt(2.9,0)<4&&l.groundAt(3.1,0)<4);
+      loads.push(l);
+    }}});
+  const update=(elapsed,support=1)=>{
+    response.update({elapsed,support,x:3,z:0,grounded:true},soles,8);
+    trampling.update(elapsed);
+  };
+  update(0);
+  equal(loads.length,2);
+  equal(loads[0].mass,98);
+  equal(loads[0].material,'grass');
+  const start=trampling.stats();
+  for(let i=1;i<=360;i++)update(i/60);
+  equal(trampling.stats().peak,start.peak);
+  equal(trampling.stats().frames,start.frames);
+  equal(tracks.count,2);
+  response.reset();
+  update(6.05);
+  equal(tracks.count,2,'returning from orbit while standing must not deepen a print');
+  update(6.1,0);
+  update(12,0);
+  equal(trampling.stats().active,0);
+  deck=0;
+  update(13);
+  equal(loads.length,2);
+  equal(tracks.count,2);
+});
+
+test('the four low lenses use identical fixed-step movement at 5 and 60 rendered frames/s',()=>{
+  function exercise(hz){
+    const calls=[];
+    const view={walkHeight:()=>3,simulate:p=>{calls.push([p.x,p.z,p.elapsed]);return {};},
+      waiting:()=>false,draw:(progress,look)=>{equal(progress,1);ok(look.thirdPerson&&look.groundCamera);}};
+    const route=tourRoute('#mesure-pas');
+    const render=gpuTour(view,route);
+    for(let i=0;i<=hz*route.duration;i++)render(i/hz);
+    return calls;
+  }
+  for(const key of ['terre','herbe','sable','roche']){
+    const advance=stepTour({walkHeight:()=>3,simulate:()=>({})},key);
+    const a=advance(0).look,b=advance(advance.duration).look;
+    ok(b.distance>1&&a.groundCamera===b.groundCamera);
+  }
+  // Sample each passage at the same tick, independent of how many
+  // draws take place in the idle gap between lenses.
+  const a=new Map(exercise(60).map(([x,z,t])=>[t,[x,z]]));
+  for(const [x,z,t] of exercise(5))deepEqual([x,z],a.get(t));
+});

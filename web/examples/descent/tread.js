@@ -204,11 +204,18 @@ export function createTread(rootHeight,seed=0,{origin,terrainNormals=!!origin}={
     }
     return Math.fround(height(i*unit,j*unit));
   }
-  function contact(x,z,normal){
+  function vertex(i,j,sink){
+    const y=knot(i,j);
+    return sink?y-sink(i*unit,j*unit):y;
+  }
+  // Sample the displaced triangle, including its pitch and bank.
+  // Interpolating a height first and subtracting a texel afterwards
+  // would leave pebbles hovering above the tread along a steep lip.
+  function contact(x,z,normal,sink){
     const i=Math.floor(x/unit),j=Math.floor(z/unit),u=x/unit-i,v=z/unit-j;
-    const a=knot(i,j);
+    const a=vertex(i,j,sink);
     if(u===0&&v===0&&!normal)return a;
-    const d=knot(i+1,j+1),mid=u>v?knot(i+1,j):knot(i,j+1);
+    const d=vertex(i+1,j+1,sink),mid=u>v?vertex(i+1,j,sink):vertex(i,j+1,sink);
     if(!Number.isFinite(a+d+mid)){
       if(ArrayBuffer.isView(normal))normal[0]=normal[1]=normal[2]=NaN;
       return -Infinity;

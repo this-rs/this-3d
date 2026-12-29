@@ -1,31 +1,23 @@
 import {impactBed} from './compaction.js';
 import {Box2,DataTexture,RedFormat,LinearFilter,Vector2,Vector3} from 'three';
-import {flatSnow} from './biome.js';
+import {groundMix} from './ground-form.js';
+import {sinkage,soilShear,contactArea} from '../../presentation/soil-contact.js';
+export {sinkage};
 import {noise} from './site.js';
 
-// Effective bearing pressure in Pa, limiting sinkage in metres. These
-// are tunable material approximations, not measured soil properties.
-const soils={
-  snow:[2400,37000,.089],
-  sand:[7600,68000,.037],
-  loam:[15800,104000,.014],
-  rock:[3e6,9e6,0],
-};
-export function sinkage(material,force,area){
-  const [yieldStress,stiffness,limit]=soils[material];
-  if(!(force>0 && area>0))return 0;
-  return limit*(-Math.expm1(-Math.max(0,force/area-yieldStress)/stiffness));
+function bedAt(origin,groundAt,x,z){
+  const h=groundAt(x,z);
+  if(!Number.isFinite(h)||h<=.018)return {material:'rock',grass:0};
+  const slope=Math.hypot(groundAt(x+.15,z)-groundAt(x-.15,z),
+    groundAt(x,z+.15)-groundAt(x,z-.15))/.3;
+  const {rock,sand,snow,grass,earth}=groundMix(origin,x,z,h,1/Math.hypot(1,slope));
+  const material=snow>.5?'snow':rock>.5||h>650?'rock':
+    sand>Math.max(grass,earth)?'sand':grass>earth?'grass':'loam';
+  return {material,grass};
 }
 
 export function substrate(origin,groundAt,x,z){
-  const h=groundAt(x,z);
-  if(!Number.isFinite(h)||h<=.018)return 'rock';
-  const slope=Math.hypot(groundAt(x+.15,z)-groundAt(x-.15,z),
-    groundAt(x,z+.15)-groundAt(x,z-.15))/.3;
-  if(slope>1.18)return 'rock';
-  if(flatSnow(origin,h)>.5 && slope<.92)return 'snow';
-  if(h<.56&&slope<.64)return 'sand';
-  return h>650 || slope>.67 || noise(x*.56,z*.58)>.79?'rock':'loam';
+  return bedAt(origin,groundAt,x,z).material;
 }
 
 // Only the area under the high-resolution terrain mesh needs a raster.
@@ -34,7 +26,7 @@ export function substrate(origin,groundAt,x,z){
 const size=1024,metres=12,scale=size/metres,zero=32;
 const clamp=t=>Math.max(0,Math.min(1,t));
 function smooth(t){t=clamp(t);return t*t*(3-2*t);}
-const phaseArea=[.010,.023,.013];
+
 
 // Broken crust is a property of the snow, independent of the foot ID
 // and the moving print atlas. Use integer positions on its world lattice.
@@ -66,6 +58,8 @@ function scatter(relief,i,j,bits,hollow,nx,nz){
 const soleReach=Math.ceil(.205*scale),reach=soleReach+3;
 function imprint(mark){
   const {x,z,side,yaw,depth,wetsuit}=mark;
+  const shear=mark.shear??0,sand=mark.material==='sand';
+  const sx=shear?((shear&15)-8)/7:0,sz=shear?((shear>>4)-8)/7:0;
   const powder=mark.material==='snow';
   const px=x*scale-.5,pz=z*scale-.5;
   const a=Math.sin(yaw),b=Math.cos(yaw);
@@ -98,14 +92,22 @@ function imprint(mark){
         // Fracture only the outer millimetres. Keep the pressure-derived
         // floor and lugs intact. A deeper load widens the apron.
         cut+=(.085*crust+.05*grit)*smooth((.10-edge)/.18);
-        const apron=.64+.12*crust+.06*grit+.15*hollow/soils.snow[2];
+        const apron=.64+.12*crust+.06*grit+.15*hollow/.089;
         const ridge=smooth((edge+apron)/.31)*(1-smooth((edge+.26+.08*crust)/.28));
         lip=Math.min(.016,hollow*ridge*Math.max(.015,.13+.087*crust+.061*grit));
         if(edge<-.09&&edge>-.36&&(bits>>>24)<73){
           const out=lateral*side/(1-edge),tip=Math.sign(along)*end/(1-edge);
           scatter(relief,i,j,bits,hollow,tip*a-out*b,tip*b+out*a);
         }
-      }else if(!powder)lip=.165*hollow*smooth((edge+.55)/.30)*(1-smooth((edge+.25)/.29));
+      }else if(!powder&&edge<.09){
+        // Dry grains pile up more in front of the moving boot. Turf
+        // traps material between roots, so it leaves much less of a rim.
+        const push=(sx*u+sz*v)/Math.max(.02,Math.hypot(u,v));
+        const grit=(grainBits(i+mark.left,j+mark.top)&255)/255-.5;
+        const displaced=sand?.21:mark.material==='grass'?.055:.15;
+        lip=displaced*hollow*Math.max(.2,1+.81*push+.42*grit)*
+          smooth((edge+.55)/.30)*(1-smooth((edge+.25)/.29));
+      }
       const core=hollow*(cleat?.81:1)*smooth((cut+.07)/.31);
       const value=Math.round((core-lip)*2000);
       if(value)relief.push(i,j,value);
@@ -177,12 +179,12 @@ function stampFar(data,chart,mark,buried,bins,box){
 // each, in 12 m tiles, until buried or the site is disposed. A return
 // visits the intersecting tiles only, regardless of the distance walked.
 function archive(saved){
-  const tiles=new Map(),types=['snow','sand','loam'];
+  const tiles=new Map(),types=['snow','sand','loam','grass'];
   const tile=x=>Math.floor(x/metres);
   let count=0,expiry=Infinity;
   function append(out,mark){
     const {x,z,yaw,side,wetsuit,material,layers,depth}=mark;
-    const flags=types.indexOf(material)*4+(side<0?2:0)+(wetsuit?1:0);
+    const flags=(mark.shear??0)*16+types.indexOf(material)*4+(side<0?2:0)+(wetsuit?1:0);
     out.push(x,z,yaw,flags,layers,...depth);
   }
   function save(mark){
@@ -197,9 +199,9 @@ function archive(saved){
   if(Array.isArray(saved)){
     for(let i=0;i+7<saved.length;i+=8){
       const row=saved.slice(i,i+8),[x,z,yaw,flags,layers,...depth]=row;
-      if(!row.every(Number.isFinite)||!Number.isInteger(flags)||!types[flags>>2]||
+      if(!row.every(Number.isFinite)||!Number.isInteger(flags)||flags<0||flags>4095||(flags>=16&&(flags&12)===0)||
          !Number.isSafeInteger(layers)||layers<0||depth.some(d=>d<0||d>.1))continue;
-      save({x,z,yaw,side:flags&2?-1:1,wetsuit:flags&1,material:types[flags>>2],layers,depth});
+      save({x,z,yaw,side:flags&2?-1:1,wetsuit:flags&1,material:types[(flags>>2)&3],shear:flags>>4,layers,depth});
     }
   }
   function snapshot(active){
@@ -235,7 +237,7 @@ function archive(saved){
         for(let k=0;k<list.length;k+=8){
           const x=list[k],z=list[k+1],flags=list[k+3];
           if(Math.abs(x-chart.x)>r||Math.abs(z-chart.y)>r)continue;
-          draw({x,z,yaw:list[k+2],material:types[flags>>2],side:flags&2?-1:1,wetsuit:flags&1,
+          draw({x,z,yaw:list[k+2],material:types[(flags>>2)&3],shear:flags>>4,side:flags&2?-1:1,wetsuit:flags&1,
             left:Math.floor(x*scale-.5)-reach,top:Math.floor(z*scale-.5)-reach,
             layers:list[k+4],depth:list.slice(k+5,k+8)});
         }
@@ -297,17 +299,22 @@ export function createTracks(origin,groundAt,options={}){
     const {x,z,step,standing,roll,force}=load;
     let mark=history.get(step);
     if(!mark){
-      const base=substrate(origin,groundAt,x,z);
+      const {material:base,grass}=bedAt(origin,groundAt,x,z);
       const pack=base==='snow'?Infinity:options.snowAt?.(x,z)??0;
       const material=pack>.006?'snow':base;
-      if(material==='rock')return;
-      mark={x,z,pack,side:load.side,yaw:load.yaw,wetsuit:load.wetsuit,material,
+      if(material==='rock')return {material,grass:0,depth:0};
+      const a=Math.sin(load.yaw),b=Math.cos(load.yaw);
+      // Sample before the heel lands. Mid-stance and toe-off must never
+      // count as second and third passages over this same depression.
+      const prior=material==='snow'?null:[-.10,0,.10].map(d=>depthAt(x+d*a,z+d*b));
+      mark={x,z,pack,prior,grass,shear:prior?soilShear(load):0,side:load.side,yaw:load.yaw,wetsuit:load.wetsuit,material,
         left:Math.floor(x*scale-.5)-reach,top:Math.floor(z*scale-.5)-reach,depth:[0,0,0],layers};
     }
     const phase=standing?1:Math.min(2,Math.floor(3*roll));
-    const area=phaseArea[phase]*(load.wetsuit?.78:1);
-    const d=Math.min(mark.material==='snow'?.8*mark.pack:Infinity,sinkage(mark.material,force,area));
-    if(d<.00025)return;
+    const area=contactArea(phase,load.wetsuit,standing&&mark.material!=='snow');
+    const d=Math.min(mark.material==='snow'?.8*mark.pack:Infinity,sinkage(mark.material,force,area,mark.prior?.[phase]));
+    const result={material:mark.material,grass:mark.grass,depth:Math.max(d,mark.depth[phase])};
+    if(d<.00025)return result;
     if(!history.has(step)){
       if(history.size>=capacity){
         const key=history.keys().next().value;
@@ -318,11 +325,12 @@ export function createTracks(origin,groundAt,options={}){
       if(mark.material==='snow')snowCount++;
       history.set(step,mark);
     }
-    if(mark.depth[phase]>=d)return;
+    if(mark.depth[phase]>=d)return result;
     mark.depth[phase]=d;
     last={x,z,force,slope:load.slope,bank:load.bank,material:mark.material,side:mark.side,pressure:force/area,depth:d};
     mark.relief=undefined;
     changed.add(mark);
+    return result;
   }
   function update(x,z,snowMetres=0){
     if(snowMetres>0&&Number.isFinite(snowMetres))fall+=snowMetres;

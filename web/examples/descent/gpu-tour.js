@@ -1,6 +1,7 @@
 import {createCrossing,crossingDuration} from './crossing.js';
 import {createGpuCadence} from './gpu-cadence.js';
 import {horizonEpoch,horizonMotion} from './horizon-motion.js';
+import {stepTour} from './step-tour.js';
 import {sceneStart} from './scene-start.js';
 
 const orbitSeconds=5;
@@ -33,12 +34,28 @@ tours.set('#mesure-pluie',{scene:'#sentier',phases:['Pluie'],duration:10,hour:12
 tours.set('#mesure-grele',{scene:'#sentier',phases:['Grêle'],duration:10,hour:12,epoch:96480,day:80});
 tours.set('#mesure-neige',{scene:'#sol=-49,-20.5',phases:['Neige'],duration:10,hour:12.8,epoch:1500,day:355});
 tours.set('#mesure-tassement',{scene:'#sol=-49,-20.5',phases:['Grêle sur neige'],duration:10,hour:12.8,epoch:463950,day:355});
+const grounds=['terre','sable','herbe','roche'];
+tours.set('#mesure-pas',{steps:true,phases:['Terre','Sable','Herbe','Gravillons'],duration:12,hour:12,epoch:0,day:80});
 export function tourRoute(hash){return tours.get(hash);}
 const number=new Intl.NumberFormat('fr-FR',{maximumFractionDigits:1});
 
 // One pass through the normal scene with its native buffers and real
 // walker, waves, weather and dive. Only the input and camera are scripted.
 export function gpuTour(view,route=standard){
+  if(route.steps){
+    let current,advance;
+    return t=>{
+      const index=Math.min(grounds.length-1,Math.floor(t/3));
+      if(index!==current){
+        current=index;
+        advance=stepTour(view,grounds[index],index*3);
+      }
+      const {look}=advance(t-index*3);
+      if(view.waiting(1,1,look))return;
+      view.draw(1,{...look,weatherTime:0});
+      return index;
+    };
+  }
   if(route.scene==='#ilot')return t=>{
     const {progress,look}=horizonMotion(t);
     if(view.waiting(progress,progress,look))return;

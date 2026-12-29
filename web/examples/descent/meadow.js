@@ -2,6 +2,7 @@ import {undergrowthGLSL} from './sun-map.js';
 import {plantWindGLSL,plantLight,growingSun,crownShadow} from './plant-light.js';
 import * as THREE from 'three';
 import {trailDistance} from './site.js';
+import {createTrampling} from './trampling.js';
 import {groundMix} from './ground-form.js';
 import {createBracken,fernRadius,plantCoverage} from './bracken.js';
 
@@ -163,6 +164,8 @@ const vertex=plantWindGLSL+/* glsl */`
   uniform vec3 sunlight;
   uniform vec4 plantDay;
   uniform float seconds;
+  uniform sampler2D soleBend;
+  uniform vec4 soleChart;
   varying vec2 coord;
   varying vec3 pigment;
   #ifdef LEAVES
@@ -241,6 +244,26 @@ const vertex=plantWindGLSL+/* glsl */`
     float wind=sin(phase)+.35*sin(phase*1.93+root.z*2.17);
     vec2 flex=gustLoad(root.xz);
     float lever=max(0.,p.y);
+    // Sample the unloaded plant, never its wind-shifted tip. The field
+    // stays in world space across zoom and draw changes. No texture read
+    // for the undisturbed meadow or buried ends of a blade.
+    if(soleChart.w>0.&&lever>0.){
+      vec2 at=root.xz;
+      #ifdef LEAVES
+        at+=.42*p.xz*axis.w;
+      #endif
+      vec2 uvSole=(at-soleChart.xy)*soleChart.z;
+      if(all(lessThan(abs(uvSole-.5),vec2(.5)))){
+        vec2 lay=(texture2D(soleBend,uvSole).rg*255.-128.)/127.;
+        float press=min(1.,length(lay))*smoothstep(0.,.061,lever);
+        // Keep the basal hinge and let taller tips lie along the
+        // direction of travel. Flattened blades see less of the gust.
+        p.xz+=lay*lever*(.74+.13*press);
+        p.y*=1.-.89*press;
+        lever=p.y;
+        pigment*=1.-press*vec3(.11,.15,.17);
+      }
+    }
     p.xz+=(vec2(.19,.061)*wind+.28*flex)*lever*lever;
     p.y-=.05*dot(flex,flex)*lever*lever;
     // The moving ground mesh fades its final 25 mm of relief outside
@@ -705,7 +728,7 @@ function cuttingPlanes({extent:{min,max}},frustum,planes){
 const nearEnd=714,wideStart=171,wideEnd=7080;
 
 // Repack only on a visibility change, retaining stable draw order.
-function band(group,atlas,fields,fine,sun,seconds,shadows) {
+function band(group,atlas,fields,fine,sun,seconds,shadows,trampling) {
   // Even with the frustum disabled, no more than this many grid cells can
   // intersect a diameter. Reserve the full observer range for the
   // ribbons only. Keep the underlying clumps continuous at all scales.
@@ -719,7 +742,7 @@ function band(group,atlas,fields,fine,sun,seconds,shadows) {
   ['foot','axis','tone'].forEach((name,i)=>g.setAttribute(name,new THREE.InterleavedBufferAttribute(buffer,4,i*4)));
   if(fine)g.setAttribute('lodWeight',new THREE.InterleavedBufferAttribute(buffer,1,stride));
   const material=new THREE.ShaderMaterial({
-    uniforms:{plantWind:{value:new THREE.Vector4()},seconds,herbs:{value:atlas},sunlight:{value:sun},plantDay:plantLight(sun),...shadows},vertexShader:vertex,fragmentShader:fragment,
+    uniforms:{plantWind:{value:new THREE.Vector4()},seconds,herbs:{value:atlas},sunlight:{value:sun},plantDay:plantLight(sun),...shadows,...trampling.uniforms},vertexShader:vertex,fragmentShader:fragment,
     defines:{...(fine&&{LEAVES:1}),...(shadows&&{CANOPY:1})},side:THREE.DoubleSide,alphaToCoverage:!fine,
   });
   const mesh=new THREE.Mesh(g,material);
@@ -829,12 +852,14 @@ export function createMeadow(group,height,shade,sun,seconds={value:0},forestShad
   const crownCell=crownGrid(forestShadow?.roots,shade.crowns);
   const near=patches(height,shade,sun,forestShadow,false,seed,detailedHeight,habitat,crownCell,baked?.[0],origin);
   const far=patches(height,shade,sun,forestShadow,true,seed,detailedHeight,habitat,crownCell,baked?.[1],origin);
-  const blades=band(group,atlas,[near.cells],true,sun,seconds,shadows);
-  const herbs=band(group,atlas,[near.cells,far.cells],false,sun,seconds,shadows);
+  const trampling=createTrampling();
+  const blades=band(group,atlas,[near.cells],true,sun,seconds,shadows,trampling);
+  const herbs=band(group,atlas,[near.cells,far.cells],false,sun,seconds,shadows,trampling);
   const ferns=forestShadow?.roots?.length||shade.crowns?.length
     ?createBracken(group,far.cells,(1+Math.ceil(2*fernRadius/wideWidth))**2*wideSeeds,library,sun,shadows):null;
   const clip=new THREE.Matrix4(),frustum=new THREE.Frustum(),fallback=new THREE.Vector3();
   return {
+    trampling,
     update(clearance,camera,cull=true,observer=null) {
       if(camera && cull) {
         camera.updateMatrixWorld();
@@ -847,6 +872,6 @@ export function createMeadow(group,height,shade,sun,seconds={value:0},forestShad
       herbs(eye,camera&&cull?frustum:null);
       ferns?.update(eye,camera&&cull?frustum:null);
     },
-    dispose(){ferns?.dispose();if(!library)atlas.dispose();}
+    dispose(){trampling.dispose();ferns?.dispose();if(!library)atlas.dispose();}
   };
 }

@@ -11,6 +11,7 @@ import {createDescent} from './flight.js';
 import {watchContext,explanation,rendererInfo,checkDevice,standardWebGL} from './render-support.js';
 import {createGpuCadence} from './gpu-cadence.js';
 import {createRenderScale} from './render-scale.js';
+import {stepSite,stepTour} from './step-tour.js';
 import {measureTour,tourRoute} from './gpu-tour.js';
 import {showShaderProbe,lastProbe} from './shader-probe.js';
 import {createWalker,resetMotion,advanceWalker} from './walk.js';
@@ -36,6 +37,8 @@ const duration=seconds*1000,breeze=$('#breeze');
 const weatherRate=$('#weather-rate');
 const solarPanel=$('#solar-panel');
 const skyParams=new URLSearchParams(location.search);
+// Additional equipment borne by the soles, independent of stored water.
+const walkerMass=73+Math.max(0,Math.min(35,Number(skyParams.get('charge'))||0));
 function option(key,lo,hi,fallback){
   const value=skyParams.get(key);
   return value?.trim()&&Number.isFinite(+value)&&+value>=lo&&+value<=hi?+value:fallback;
@@ -232,7 +235,7 @@ function setRunning(value){
     document.body.classList.remove('exiting');
     look.handFocus=0;
     crossing.ariaPressed='false';
-    crossing.textContent=location.hash==='#gouttes'?'Rejouer · R':'Traversée';
+    crossing.textContent=location.hash==='#gouttes'||stepSite(location.hash)?'Rejouer · R':'Traversée';
     walkAim.yaw=look.yaw;
     walkAim.pitch=look.pitch;
     look.dive=0;
@@ -294,6 +297,7 @@ function updateLook(){
   look.pitch=flightAim.pitch+weight*walkAim.pitch;
 }
 function turn(dx,dy){
+  if(dx||dy)look.groundCamera=undefined;
   const aim=progress===1?walkAim:flightAim;
   if(dx)aim.yaw=Math.atan2(Math.sin(aim.yaw+dx),Math.cos(aim.yaw+dx));
   if(!dy)return;
@@ -507,6 +511,7 @@ function driving(){
 }
 function controlsChanged(){
   if(driving()){
+    look.groundCamera=undefined;
     setRunning(false);
     if(lastStep===undefined)resetReport();
     schedule();
@@ -661,7 +666,8 @@ function frame(now){
     // Freeze the aerial scene together. On foot the breeze switch only
     // applies at rest, and the swimmer always retains a live surface.
     const ground=progress===1;
-    const live=ground&&(wet || draining || !!snowMode || breeze.ariaPressed==='true');
+    const relaxing=ground&&(view.trampling.relaxing||view.pebbles.moving);
+    const live=ground&&(relaxing || wet || draining || !!snowMode || breeze.ariaPressed==='true');
     const active=live || drying || drive || look.coasting || !!drag;
     wind.advance(now,ground?active:weather.running||drive,ground&&wet?waterStep:undefined);
     // Moist fibres can keep drying between drops. Decouple their slow
@@ -670,7 +676,7 @@ function frame(now){
       if(lastContact!==undefined){
         const delta=Math.max(0,(now-lastContact)/1000);
         const dt=drying&&!look.moving?delta:waterStep(delta);
-        if((wet || draining || drying || (swash&&live)) && !look.moving)look.elapsed+=dt;
+        if((relaxing || wet || draining || drying || (swash&&live)) && !look.moving)look.elapsed+=dt;
       }
       lastContact=now;
     }else lastContact=undefined;
@@ -772,6 +778,7 @@ function abortTransfer(keepAim=false){
 }
 
 function seekTo(position){
+  look.groundCamera=undefined;
   zoom=undefined;
   clearTimeout(routeTimer);
   setCruise(false);
@@ -1085,6 +1092,7 @@ function connect(){
     invalidate();
   };
   function setPerson(third){
+    look.groundCamera=undefined;
     look.thirdPerson=third;
     look.grazing=false;
     look.detail=false;
@@ -1227,6 +1235,18 @@ function connect(){
     canvas.focus({preventScroll:true});
     invalidate();
   };
+  function startSteps(site){
+    if(!view.origin.home||pending)return;
+    const pass=stepTour(view,site);
+    jump(pass(0).look,true);
+    tour=pass;
+    tourEnd=pass.duration;
+    tourTime=0;
+    crossing.ariaPressed='true';
+    crossing.textContent='Piloter';
+    setRunning(true);
+    Object.assign(look,tour(0).look);
+  }
   function startExit(){
     if(!view.origin.home||pending)return;
     jump({},true,true);
@@ -1267,11 +1287,13 @@ function connect(){
   }
   crossing.onclick=()=>{
     if(tour)setRunning(false);
+    else if(stepSite(location.hash)&&view.origin.home)startSteps(stepSite(location.hash));
     else if(location.hash==='#gouttes'&&view.origin.home)startExit();
     else startCrossing();
   };
   function applyRoute(){
     leaveCloudFlight();
+    if(stepSite(location.hash)){startSteps(stepSite(location.hash));return;}
     if(location.hash==='#gouttes'){startExit();return;}
     crossing.textContent='Traversée';
     if(location.hash==='#survol'){
@@ -1615,6 +1637,7 @@ function connect(){
     }
   }
   function zoomBy(amount){
+    look.groundCamera=undefined;
     const from=zoom?.target??pending?.target??progress;
     const to=unit(from+amount);
     if(to!==from)travel(to,true);
@@ -2001,6 +2024,11 @@ function connect(){
       return;
     }
     if(e.target===speed)return;
+    if(key==='r'&&stepSite(location.hash)&&view.origin.home&&!pending){
+      e.preventDefault();
+      if(!e.repeat)startSteps(stepSite(location.hash));
+      return;
+    }
     if(key==='r'&&location.hash==='#gouttes'&&!pending){
       e.preventDefault();
       if(!e.repeat)startExit();
@@ -2154,8 +2182,10 @@ async function initialise(){
     if(!skyParams.has('jour'))solarDay=80;
   }
   let trackStorage;
-  try{if(!measurement&&!diagnostic)trackStorage=localStorage;}catch{/* The session journal still works. */}
-  const initial=await createDescent(canvas,origin,{trackStorage,solarHour,solarDay,gpuOnly:deviceOnly,onRecovery:recoveryStatus,
+  // The comparison routes open an undisturbed patch at every load.
+  // Replay accumulates in this tab, and cannot overwrite a real hike.
+  try{if(!measurement&&!diagnostic&&!stepSite(location.hash))trackStorage=localStorage;}catch{/* The session journal still works. */}
+  const initial=await createDescent(canvas,origin,{walkerMass,trackStorage,solarHour,solarDay,gpuOnly:deviceOnly,onRecovery:recoveryStatus,
     onRenderer:diagnostic?r=>{probeRenderer=r;}:undefined,
     onBackendRetry:deviceOnly?retryBackend:undefined,orbitalStart:true});
   if(closed){initial.dispose();return;}
