@@ -1,6 +1,7 @@
 import {Bone,MathUtils,Matrix3,Matrix4,Vector3} from 'three';
 import {createPosture} from './people-posture.js';
 import {createArticulation} from './people-articulation.js';
+import {fitShoulderSlide,bindShoulderSlide} from './people-shoulder-slide.js';
 
 const {clamp}=MathUtils;
 const v=()=>new Vector3();
@@ -41,8 +42,8 @@ function calibrator({bones,boneInverses},solver){
     articulation.restore();posture.restore();
     // The next sample reuses WASM memory. Zero time excludes inertia
     // and prevents calibration history leaking into the first frame.
-    return {matrices,movable:action.fingers||action.pinch?phalanges:movable,
-      values:solver.sample(0).slice(),raised:!!action.reach,
+    return {matrices,movable:action.fingers||action.pinch||action.squeeze?phalanges:movable,
+      values:solver.sample(0).slice(),raised:action.reach>.4,
       rotations:matrices.map(m=>new Matrix3().setFromMatrix4(m))};
   };
 }
@@ -52,12 +53,12 @@ const ab=v(),ac=v(),cross=v();
 // to the actual posed triangle, independently of camera and handedness.
 // A logarithmic tail keeps a single nearly degenerate UV sliver from
 // dominating every neighbour on its one-ring.
-function penalty({a,b,c,area,normal}){
+function penalty({a,b,c,area,normal,shoulder}){
   cross.crossVectors(ab.subVectors(b.pos,a.pos),ac.subVectors(c.pos,a.pos));
   const size=cross.length()/area,signed=cross.dot(normal)/area;
-  return 4*Math.min(1,Math.max(0,.52-size))**2+
-    1.8*Math.min(2,Math.max(0,.32-signed))**2+
-    .24*Math.log1p(Math.max(0,size-2.1))**2;
+  return (shoulder?9:4)*Math.min(1,Math.max(0,(shoulder?.58:.52)-size))**2+
+    (shoulder?4.5:1.8)*Math.min(2,Math.max(0,.32-signed))**2+
+    (shoulder?2.5:.24)*Math.log1p(Math.max(0,size-(shoulder?1.83:2.1)))**2;
 }
 
 // A transfer between two nonzero weights moves a vertex along the
@@ -100,7 +101,8 @@ function adjust(u,step){
   }
 }
 
-function fit(linkDelta,{geometry:g},poses,links,start,end,digits=false){
+function fit(linkDelta,{geometry:g},poses,links,start,end,region){
+  const digits=region==='digits',shoulder=region==='shoulder';
   const {position,skinWeight:w,skinIndex:j}=g.attributes;
   if(!g.index||!w||!j)return;
   const {index}=g,vertices=[],weld=new Map();
@@ -146,7 +148,9 @@ function fit(linkDelta,{geometry:g},poses,links,start,end,digits=false){
         }
         return {pos,x,initial:pos.clone(),source:v(),tangent:v()};
       });
-      const limit=digits?eligible[i]*.0012**2:.005**2;
+      // A shoulder can turn through almost a half circle. Permit the
+      // socket weights to travel further than the small hinges do.
+      const limit=digits?eligible[i]*.0012**2:shoulder?.015**2:.005**2;
       point={base:base.clone(),samples,ids,weights,rest:weights.slice(),limit,faces:[],next:weld.get(base.x)};
       weld.set(base.x,point);
     }
@@ -161,7 +165,7 @@ function fit(linkDelta,{geometry:g},poses,links,start,end,digits=false){
     if(area<1e-8)continue;
     // Also bound the correction by the shortest incident edge.
     for(const [u,z] of [[a,b],[b,c],[c,a]]){
-      const limit=.65*u.base.distanceToSquared(z.base);
+      const limit=(shoulder?5:.65)*u.base.distanceToSquared(z.base);
       u.limit=Math.min(u.limit,limit);
       z.limit=Math.min(z.limit,limit);
     }
@@ -169,12 +173,14 @@ function fit(linkDelta,{geometry:g},poses,links,start,end,digits=false){
       axis.set(0,0,0);
       for(const u of [a,b,c])for(let k=0;k<4;k++)if(u.weights[k])
         axis.addScaledVector(temp.copy(normal).applyMatrix3(rotations[u.ids[k]]),u.weights[k]);
-      const face={a:a.samples[id],b:b.samples[id],c:c.samples[id],area,normal:axis.clone().normalize()};
+      const face={shoulder,a:a.samples[id],b:b.samples[id],c:c.samples[id],area,normal:axis.clone().normalize()};
       a.faces.push(face);b.faces.push(face);c.faces.push(face);
       if(penalty(face)>0){active.add(a);active.add(b);active.add(c);}
     }
   }
-  for(const step of [.001,.001,.0005,.0005,.00025,.00025,.000125,.00006,.00003]){
+  const steps=[.001,.001,.0005,.0005,.00025,.00025,.000125,.00006,.00003];
+  if(shoulder)steps.unshift(.003,.003,.002,.002,.001,.001);
+  for(const step of steps){
     for(const u of active)adjust(u,step);
   }
   for(let i=0;i<vertices.length;i++){
@@ -184,34 +190,43 @@ function fit(linkDelta,{geometry:g},poses,links,start,end,digits=false){
   }
 }
 
-const fitted=new WeakSet();
+const fitted=new WeakMap();
 export function fitFolds(meshes,solver,linkDelta){
   const skeleton=meshes[0].skeleton;
   const {bones,boneInverses}=skeleton;
-  if(bones.length<=53||meshes.every(m=>fitted.has(m.geometry)))return;
+  if(bones.length<=53)return;
+  if(meshes.every(m=>fitted.has(m.geometry)))return bindShoulderSlide(skeleton,fitted.get(meshes[0].geometry));
   const sample=calibrator(skeleton,solver);
   const height=name=>boneInverses[bones.findIndex(b=>b.name===name)].clone().invert().elements[13];
   const neck=height('Neck'),shoulder=height('LeftArm'),elbow=height('LeftForeArm');
   const length=shoulder-elbow;
   const input=solver.input.slice();
-  function train(states,low,high){
+  function train(states,low,high,region){
     for(const [i,m] of meshes.entries())if(!fitted.has(m.geometry))
-      fit(linkDelta,m,states,solver.links[i],low,high);
+      fit(linkDelta,m,states,solver.links[i],low,high,region);
   }
   try{
     train([sample({elbow:1}),sample({reach:1,elbow:.97})],elbow-.42*length,elbow+.42*length);
-    const overhead=sample({reach:1});
-    train([overhead,sample({reach:.75})],shoulder-.58*length,neck-.24*length);
+    // Alternate joint-weight calibration with a tangential slide on the
+    // shared tissue cage. Both directions of trunk twist anchor the rib
+    // panel while the arm is low. Refine the weights on the moved surface.
+    const overhead=sample({reach:1}),middle=sample({reach:.7});
+    const forward=sample({squat:.92,elbow:.2,reach:.12});
+    const poses=[overhead,middle,forward,sample({reach:.04,spine:.6}),sample({reach:.04,spine:-.6})];
+    train(poses,shoulder-.58*length,neck-.24*length,'shoulder');
+    const slide=fitShoulderSlide(meshes,solver,linkDelta,{overhead,middle,forward});
+    train(poses,shoulder-.58*length,neck-.24*length,'shoulder');
     train([overhead,sample({neck:1}),sample({neck:-1})],neck-.25*length,neck+.17*length);
     const skin=meshes.findIndex(m=>m.material.name==='body');
     if(skin>=0&&!fitted.has(meshes[skin].geometry)){
       // The detached hierarchy uses the reference opposition angles.
       // The final pad-to-pad clearance and prop grip are fitted later
       // against this corrected hand surface by createFingers / fitHandle.
-      const gestures=[sample({fingers:1}),sample({pinch:1})];
-      fit(linkDelta,meshes[skin],gestures,solver.links[skin],-Infinity,Infinity,true);
+      const gestures=[sample({fingers:1}),sample({pinch:1}),sample({squeeze:1})];
+      fit(linkDelta,meshes[skin],gestures,solver.links[skin],-Infinity,Infinity,'digits');
     }
-    for(const {geometry} of meshes)fitted.add(geometry);
+    for(const {geometry} of meshes)fitted.set(geometry,slide);
+    return bindShoulderSlide(skeleton,slide);
   }finally{
     solver.input.set(input);
   }

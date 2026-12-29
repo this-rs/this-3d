@@ -60,7 +60,7 @@ const labels={rest:'Au repos',joy:'Joie',tenderness:'Tendresse',anger:'Colère',
 const poseLabels={
   reach:'Élévation des bras',elbow:'Flexion des coudes',wrist:'Rotation des poignets',
   fingers:'Fermeture des mains',neck:'Rotation de la tête',nod:'Inclinaison de la tête',
-  spine:'Rotation du tronc',squat:'Flexion des jambes',pinch:'Pince pouce-index',
+  spine:'Rotation du tronc',squat:'Flexion des jambes',pinch:'Pince pouce-index',squeeze:'Serrer le poing',
   thumb:'Pouce',index:'Index',middle:'Majeur',ring:'Annulaire',pinky:'Auriculaire',
 };
 function slider(key){
@@ -129,6 +129,7 @@ ${slider('reach')}
 </select></label>
 ${joints.slice(1,4).map(slider).join('')}
 ${slider('pinch')}
+${slider('squeeze')}
 <button id="hand-settings" aria-expanded="false" aria-controls="digits">Doigt par doigt</button>
 <div id="digits" hidden>
 ${digits.map(slider).join('')}
@@ -145,7 +146,9 @@ ${joints.slice(4).map(slider).join('')}
 <button id="sequence" aria-pressed="false" title="Repos, colère, doute, joie, repos">Enchaîner les expressions</button>
 <label><span>Respiration<output for="breath"></output></span><input id="breath" type="range" min="0" max="200" value="100"></label>
 <label><span>Ouverture de la bouche<output for="jaw"></output></span><input id="jaw" type="range" min="0" max="100" value="0"></label>
-<div class="row"><button data-tool="" aria-pressed="true">Sans objet</button><button data-tool="mic" aria-pressed="false">Micro</button><button data-tool="lamp" aria-pressed="false">Lampe</button></div>
+<div class="row"><button data-tool="" aria-pressed="true">Sans objet</button><button data-tool="mic" aria-pressed="false">Micro</button><button data-tool="lamp" aria-pressed="false">Lampe</button><button data-tool="weight" aria-pressed="false">Haltère</button></div>
+<label id="charge" style="display:none"><span>Masse de l’haltère<output for="mass">4 kg</output></span>
+<input id="mass" type="range" min="0.5" max="12" value="4" step="0.5"></label>
 <div class="row" id="actions" style="display:none"><button id="lift">Baisser</button><button id="power">Éteindre</button></div>
 <label><span>Réplique<button type="button" id="reset">Originale</button></span><textarea id="line" rows="3" maxlength="220" spellcheck="false"></textarea></label>
 <button id="speak">Parler</button><div id="status" role="status"></div>
@@ -159,7 +162,7 @@ export function peopleControls(lead,{parent,source,change=()=>{},resume=()=>{},f
   const $=id=>shadow.getElementById(id);
   parent.append(host);
   for(const event of ['keydown','keyup','pointerdown','wheel'])host.addEventListener(event,e=>e.stopPropagation());
-  const state={...sampleMobilite(0),pinch:0,jaw:0,breath:1,tool:null,lift:0,power:false};
+  const state={...sampleMobilite(0),pinch:0,squeeze:0,jaw:0,breath:1,tool:null,lift:0,power:false};
   for(const key of ['breath','jaw']){
     $(key).oninput=()=>{
       state[key]=$(key).valueAsNumber/100;
@@ -203,7 +206,7 @@ export function peopleControls(lead,{parent,source,change=()=>{},resume=()=>{},f
   let raised=false,last,cycle,test;
   const smooth=t=>t*t*(3-2*t);
   const panel=shadow.querySelector('details');
-  const outputs=Object.fromEntries([...joints,'pinch',...digits,'instant'].map(key=>[key,shadow.querySelector('output[for='+key+']')]));
+  const outputs=Object.fromEntries([...joints,'pinch','squeeze',...digits,'instant'].map(key=>[key,shadow.querySelector('output[for='+key+']')]));
   function showJoint(key){
     const value=digits.includes(key)?(state.digits?.[key]??state.fingers):state[key];
     const percent=Math.round(value*100);
@@ -212,7 +215,7 @@ export function peopleControls(lead,{parent,source,change=()=>{},resume=()=>{},f
     if(outputs[key].value!==text)outputs[key].value=text;
   }
   function showPose(){
-    for(const key of [...joints,'pinch',...digits])showJoint(key);
+    for(const key of [...joints,'pinch','squeeze',...digits])showJoint(key);
     if(!test)return;
     const t=test.time;
     const label=test.hand?(t<2.4?'Fermeture':t<4?'Extension':t<6.38?'Pince':'Relâchement'):t<3.3?'Épaules':t<5?'Coudes':t<6.7?'Poignets et mains':
@@ -245,6 +248,7 @@ export function peopleControls(lead,{parent,source,change=()=>{},resume=()=>{},f
   function poseAt(time){
     const pose=test?.hand?sampleHand(time):sampleMobilite(time);
     delete state.digits;
+    state.squeeze=pose.squeeze??0;
     state.pinch=pose.pinch??0;
     for(const key of joints)state[key]=pose[key];
     if(panel.open)showPose();
@@ -304,15 +308,25 @@ export function peopleControls(lead,{parent,source,change=()=>{},resume=()=>{},f
   };
   $('neutral').onclick=resetPose;
   $('mobility').onclick=()=>cycle?stopReach():startReach();
-  for(const key of [...joints,'pinch',...digits])$(key).oninput=()=>{
+  for(const key of [...joints,'pinch','squeeze',...digits])$(key).oninput=()=>{
     stopMotion();
     const value=$(key).valueAsNumber/100;
     if(digits.includes(key))state.digits={...state.digits,[key]:value};
     else state[key]=value;
+    if(key==='squeeze'){
+      delete state.digits;
+      state.fingers=state.pinch=0;
+    }else if(key==='fingers'||key==='pinch'||digits.includes(key))state.squeeze=0;
     if(key==='fingers')delete state.digits;
     showPose();change();
   };
+  $('mass').oninput=()=>{
+    state.massKg=$('mass').valueAsNumber;
+    shadow.querySelector('output[for=mass]').textContent=String(state.massKg).replace('.',',')+' kg';
+    change();
+  };
   function showTool(){
+    $('charge').style.display=state.tool==='weight'?'block':'none';
     for(const b of shadow.querySelectorAll('[data-tool]'))b.setAttribute('aria-pressed',String((state.tool??'')===b.dataset.tool));
     $('actions').style.display=state.tool?'flex':'none';
     $('power').hidden=state.tool!=='lamp';
@@ -324,6 +338,7 @@ export function peopleControls(lead,{parent,source,change=()=>{},resume=()=>{},f
   }
   function selectTool(tool){
     state.tool=tool;
+    state.massKg=tool==='weight'?$('mass').valueAsNumber:undefined;
     raised=state.power=!!tool;
     resetPose();
     $('mobility').disabled=$('reach').disabled=raised;
@@ -435,7 +450,7 @@ export function peopleControls(lead,{parent,source,change=()=>{},resume=()=>{},f
       }
       if(elapsed>=6)endSequence();
     }
-    state.lift=Math.max(0,Math.min(1,state.lift+(raised?dt:-dt)/.74));
+    state.lift=Math.max(0,Math.min(1,state.lift+(raised?dt:-dt)/(.74+.05*(state.massKg??0))));
     const lift=state.lift**2*(3-2*state.lift);
     let talk;
     if(playing?.recording)talk=recordingPose(audio.currentTime);

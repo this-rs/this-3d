@@ -1391,7 +1391,12 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
           camera.updateMatrixWorld();
           // A dry, planted walker can stop its gait clock. Blinks and
           // hair still follow the live surface clock, including at rest.
-          lead.update(camera,size.y,time,avatar,moving,shared.controls.sample(time));
+          const action=shared.controls.sample(time);
+          lead.update(camera,size.y,time,avatar,moving,action);
+          if(action.squeeze||action.tool||canvas.dataset.serrage){
+            canvas.dataset.serrage=String(action.squeeze??0);
+            canvas.dataset.masse=String(lead.loads?.()?.[1]?.massKg??0);
+          }
           lead.shade(renderer,camera,size.y,sun);
         }
       }

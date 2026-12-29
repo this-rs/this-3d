@@ -1,3 +1,4 @@
+import {selfContact} from './people-self-contact.js';
 import {BufferAttribute,DynamicDrawUsage,Matrix4,Vector3} from 'three';
 
 // A material contact pair is the garment vertex and its closest triangle on
@@ -141,6 +142,10 @@ function fabric(mesh,skin,surface,matrices){
   const gap=new Float32Array(count),radius2=new Float32Array(count);
   const shoe=mesh.material.userData.this.toile===4;
   for(let i=0;i<count;i++){
+    for(let j=0;j<4;j++){
+      indices[4*i+j]=skinIndex.getComponent(i,j);
+      weights[4*i+j]=skinWeight.getComponent(i,j);
+    }
     if(links[4*i]===65535||shoe&&position.getY(i)<.022)continue;
     const r=links[4*i+3],u=(r&255)/255,v=(r>>8)/255;
     d.fromBufferAttribute(position,i);
@@ -158,10 +163,6 @@ function fabric(mesh,skin,surface,matrices){
     selected.push(i);
     radius2[i]=d.lengthSq()+.011**2;
     gap[i]=Math.min(.0014,Math.max(.0006,.25*separation));
-    for(let j=0;j<4;j++){
-      indices[4*i+j]=skinIndex.getComponent(i,j);
-      weights[4*i+j]=skinWeight.getComponent(i,j);
-    }
   }
   const vertices=Uint32Array.from(selected),data=new Float32Array(count*3);
   const attribute=new BufferAttribute(data,3).setUsage(DynamicDrawUsage);
@@ -170,7 +171,9 @@ function fabric(mesh,skin,surface,matrices){
   const faces=g.index.array;
   for(let j=0;j<faces.length;j++)degree[faces[j]]+=2;
   const raw=new Float32Array(data.length),depths=new Float32Array(count);
-  const report={material:mesh.material.name,samples:vertices.length,vertices:count};
+  // Loose hems without a valid skin plane still collide with the garment.
+  const self=shoe?null:selfContact(g),posedCloth=self&&new Float32Array(count*3);
+  const report={material:mesh.material.name,samples:vertices.length,vertices:count,self:self?.report};
   // Both layers share the rib and abdominal expansion. Only the extra
   // garment ease at the armhole changes their relative separation.
   const ease=g.morphAttributes.position;
@@ -178,16 +181,19 @@ function fabric(mesh,skin,surface,matrices){
     const liftL=mesh.morphTargetInfluences?.[2]??0,liftR=mesh.morphTargetInfluences?.[3]??0;
     let touching=0,peak=0,total=0,remapped=0,separated=0;
     const point=(i,j,k,a,b,c)=>a*posed[i]+b*posed[j]+c*posed[k];
-    for(let h=0;h<vertices.length;h++){
-      const index=vertices[h],j=4*index,o=3*index,r=links[j+3];
+    for(let h=0;h<(self?count:vertices.length);h++){
+      const index=self?h:vertices[h],j=4*index,o=3*index,r=links[j+3];
       const a=(r&255)/255,b=(r>>8)/255,c=1-a-b;
       const u=links[j]*6,v=links[j+1]*6,w=links[j+2]*6;
       const du=links[j]*8,dv=links[j+1]*8,dw=links[j+2]*8;
-      const x=rest[o]+a*delta[du]+b*delta[dv]+c*delta[dw];
-      const y=rest[o+1]+a*delta[du+1]+b*delta[dv+1]+c*delta[dw+1];
-      let z=rest[o+2]+a*delta[du+2]+b*delta[dv+2]+c*delta[dw+2];
+      let x=rest[o],y=rest[o+1],z=rest[o+2];
+      if(links[j]!==65535){
+        x+=a*delta[du]+b*delta[dv]+c*delta[dw];
+        y+=a*delta[du+1]+b*delta[dv+1]+c*delta[dw+1];
+        z+=a*delta[du+2]+b*delta[dv+2]+c*delta[dw+2];
+      }
       if(ease?.length===4)z+=liftL*ease[2].array[o+2]+liftR*ease[3].array[o+2];
-      let dx=-point(u,v,w,a,b,c),dy=-point(u+1,v+1,w+1,a,b,c),dz=-point(u+2,v+2,w+2,a,b,c);
+      let dx=0,dy=0,dz=0;
       for(let k=j;k<j+4;k++){
         const s=weights[k];
         if(!s)continue;
@@ -196,6 +202,9 @@ function fabric(mesh,skin,surface,matrices){
         dy+=s*(m[1]*x+m[5]*y+m[9]*z+m[13]);
         dz+=s*(m[2]*x+m[6]*y+m[10]*z+m[14]);
       }
+      if(self){posedCloth[o]=dx;posedCloth[o+1]=dy;posedCloth[o+2]=dz;}
+      if(!radius2[index])continue;
+      dx-=point(u,v,w,a,b,c);dy-=point(u+1,v+1,w+1,a,b,c);dz-=point(u+2,v+2,w+2,a,b,c);
       let nx=point(u+3,v+3,w+3,a,b,c),ny=point(u+4,v+4,w+4,a,b,c),nz=point(u+5,v+5,w+5,a,b,c);
       const inv=1/Math.sqrt(Math.max(1e-10,nx*nx+ny*ny+nz*nz));
       nx*=inv;ny*=inv;nz*=inv;
@@ -245,14 +254,18 @@ function fabric(mesh,skin,surface,matrices){
         // changes of normal and in deep folds.
         const back=len2>1e-16?Math.max(0,1-dot/len2)*.62:0;
         data[j]=sx+back*x;data[j+1]=sy+back*y;data[j+2]=sz+back*z;
-        if(depths[i]>0){
-          const projected=len2>1e-16?(dot+back*len2)/Math.sqrt(len2):0;
-          const remaining=Math.max(0,depths[i]-projected);
-          if(remaining>.0001)unresolved++;
-          residual+=remaining;
-          worst=Math.max(worst,remaining);
-        }
       }
+    }
+    self?.solve(posedCloth,data,raw);
+    if(touching)for(let k=0;k<vertices.length;k++){
+      const i=vertices[k],j=i*3;
+      if(!depths[i])continue;
+      const x=raw[j],y=raw[j+1],z=raw[j+2],len2=x*x+y*y+z*z;
+      const projected=len2>1e-16?(data[j]*x+data[j+1]*y+data[j+2]*z)/Math.sqrt(len2):0;
+      const remaining=Math.max(0,depths[i]-projected);
+      if(remaining>.0001)unresolved++;
+      residual+=remaining;
+      worst=Math.max(worst,remaining);
     }
     attribute.needsUpdate=true;
     report.unresolved=unresolved;report.peakAfterM=worst;report.sumAfterM=residual;

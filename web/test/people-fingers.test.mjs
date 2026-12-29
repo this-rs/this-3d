@@ -3,6 +3,7 @@ import {ok,equal,deepEqual} from 'node:assert/strict';
 import {Bone,Quaternion,Vector3} from 'three';
 import {createFingers,hasFingerPose} from '../presentation/people-fingers.js';
 import {fingerMeasures} from './people-fingers.metrics.mjs';
+import {pressureMeasures} from './people-fingers.pressure.mjs';
 
 function fixture(sign){
   const hand=new Bone(),keys=['Index','Middle','Ring','Pinky','Thumb'];
@@ -72,4 +73,62 @@ test('native hands clear the thumb and palm during closure, opposition and lifti
       if(row.gaps)ok(row.gaps.every(d=>d>=0&&d<=2),detail);
     }
     ok(n>=60);
+  });
+
+test('squeeze folds the IP joints before the thumb pad arrives and releases exactly',()=>{
+  equal(hasFingerPose({squeeze:NaN}),false);
+  equal(hasFingerPose({squeeze:.8}),true);
+  const a=fixture(1),b=fixture(-1);
+  const keys=['Thumb','Index','Middle','Ring','Pinky'].flatMap(d=>[1,2,3].map(i=>d+i));
+  const history=keys.map(()=>new Quaternion());
+  const lengths=keys.map(k=>a.get(k).position.length());
+  for(let i=0;i<=60;i++){
+    a.pose({squeeze:i/60});
+    b.pose({squeeze:i/60});
+    for(const [j,key] of keys.entries()){
+      const q=a.get(key).quaternion;
+      const r=b.get(key).quaternion;
+      ok(q.angleTo(history[j])<.17,key+' changes too abruptly');
+      history[j].copy(q);
+      ok(q.angleTo(new Quaternion(r.x,-r.y,-r.z,r.w))<1e-6,key);
+      equal(a.get(key).position.length(),lengths[j]);
+    }
+    if(i===30)ok(a.angle('Middle2')>.6&&a.angle('Thumb3')<.01);
+  }
+  for(const key of ['Thumb3','Middle3','Pinky3','Index3']){
+    const squeezed=a.angle(key);
+    b.pose({fingers:1});
+    ok(squeezed>b.angle(key)+.04,key);
+    b.pose({squeeze:1,fingers:1,pinch:1,digits:{index:0}});
+    ok(Math.abs(b.angle(key)-squeezed)<1e-6);
+  }
+  a.pose({squeeze:0});
+  for(const key of keys)equal(a.angle(key),0);
+});
+
+test('all 15 hand-region pairs and joint patches on the calibrated body stay measurable',
+  {skip:!dir},async()=>{
+    let fists=0;
+    for await(const row of pressureMeasures(dir,6)){
+      const message=row.file+' '+row.side+' '+row.name+' '+row.t;
+      equal(row.contacts.length,15);
+      equal(row.joints.length,15);
+      equal(row.joints.filter(j=>j.length>0).length,10);
+      equal(row.joints.filter(j=>j.reach>0).length,5);
+      const full=row.name==='squeeze'&&row.t===1;
+      for(const c of row.contacts){
+        const detail=message+' '+c.a+' / '+c.b;
+        equal(c.crossings,0,detail);
+        ok(Number.isFinite(c.mm)&&c.mm>=0,detail);
+        if(full&&((c.a==='Palm'&&c.b!=='Thumb')||(c.a==='Thumb'&&c.b==='Index')))
+          ok(c.tipMm>.03&&c.tipMm<2.5,detail+' '+c.tipMm+' mm');
+      }
+      for(const j of row.joints){
+        ok(j.faces>0&&Number.isFinite(j.max)&&j.min>0,message);
+        ok(j.drift===null||j.drift<1e-6,message);
+        ok(j.angle>=0&&j.angle<110,message);
+      }
+      if(full)fists++;
+    }
+    ok(fists>=2);
   });

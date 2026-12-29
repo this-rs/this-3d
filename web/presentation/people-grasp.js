@@ -9,6 +9,11 @@ import {girdle} from './people-shoulder.js';
 const {clamp,smoothstep}=MathUtils;
 const v=(x=0,y=0,z=0)=>new Vector3(x,y,z);
 
+export function toolMass(kind,kg){
+  const nominal=kind==='mic'?.32:kind==='lamp'?.48:kind==='weight'?4:0;
+  return nominal&&Number.isFinite(kg)?clamp(kg,0,12):nominal;
+}
+
 function instrument(kind){
   const root=new Group();
   root.name=kind;
@@ -29,7 +34,27 @@ function instrument(kind){
   cylinder(.016,.016,.012,.066,metal);
   for(const y of [-.08,.06,.073])cylinder(y<0?.0136:.0162,y<0?.0136:.0162,.0023,y,trim);
   let light,button;
-  if(kind==='mic'){
+  const discs=[];
+  if(kind==='weight'){
+    // Hammer curl. Each pair of plates is centred about the same point
+    // on the handle so a mass adjustment does not move its centre.
+    for(const side of [-1,1]){
+      cylinder(.024,.024,.009,side*.084-.008,metal);
+      const stack=new Group();
+      stack.position.y=side*.088-.008;
+      if(side<0)stack.rotation.x=Math.PI;
+      root.add(stack);
+      discs.push(stack);
+      const rim=(bottom,top,h,y,m)=>stack.add(cylinder(bottom,top,h,y,m));
+      rim(.046,.051,.005,.0025,rubber);
+      rim(.051,.051,.033,.0215,rubber);
+      rim(.0511,.0511,.002,.031,trim);
+      rim(.051,.046,.005,.0405,rubber);
+      rim(.037,.037,.001,.043,metal);
+      rim(.017,.015,.006,.046,trim);
+      rim(.011,.011,.002,.05,metal);
+    }
+  }else if(kind==='mic'){
     cylinder(.016,.021,.022,.085,metal);
     const head=part(new SphereGeometry(.027,32,28),metal.clone(),.109);
     head.scale.y=1.12;
@@ -56,7 +81,9 @@ function instrument(kind){
     light.target.position.set(0,.008,1);
     root.add(light,light.target);
   }
-  return {root,activate(power){
+  return {root,activate(power,kg){
+    const scale=Math.cbrt(Math.max(.12,kg/4));
+    for(const disc of discs)disc.scale.setScalar(scale);
     led.emissive.setHex(kind==='mic'?0x3ee2a3:0xffe6bc);
     led.emissiveIntensity=power*(light?5:1);
     if(light){
@@ -146,12 +173,12 @@ export function createGrasp(root){
     rotation.premultiply(turn).premultiply(parent.invert());
     bone.quaternion.slerp(rotation,amount);
   }
-  function update(seconds,{tool=null,lift=1,power=false}={}){
+  function update(seconds,{tool=null,lift=1,power=false,massKg}={}){
     restore();
     if(active?.root.name!==tool){
       active?.dispose();
       active=undefined;
-      if(tool==='mic'||tool==='lamp'){
+      if(toolMass(tool)>0){
         active=instrument(tool);
         socket.add(active.root);
       }
@@ -160,7 +187,7 @@ export function createGrasp(root){
     for(const {bone,raw} of saved)raw.copy(bone.quaternion);
     posed=true;
     const t=clamp(lift,0,1),mic=tool==='mic';
-    active.activate(Number(power)*smoothstep(t,.66,.94));
+    active.activate(Number(power)*smoothstep(t,.66,.94),toolMass(tool,massKg));
     if(!fitted){
       fitHandle(root,hand,socket,inward,chains);
       for(const {bone,raw} of saved)bone.quaternion.copy(raw);
@@ -179,8 +206,8 @@ export function createGrasp(root){
       target.add(pole.set(-.067,-.104,.285));
     }else{
       top.set(.035,.997,.045);
-      forward.set(.16*Math.sin(seconds*1.52),-.09,1);
-      target.copy(shoulder).add(pole.set(-.045,-.225,.465));
+      forward.set(tool==='weight'?0:.16*Math.sin(seconds*1.52),-.09,1);
+      target.copy(shoulder).add(tool==='weight'?pole.set(-.092,-.155,.30):pole.set(-.045,-.225,.465));
     }
     top.normalize();
     forward.addScaledVector(top,-forward.dot(top)).normalize();
@@ -216,5 +243,5 @@ export function createGrasp(root){
       hand.quaternion.premultiply(turn);
     }
   }
-  return {restore,update,dispose(){restore();active?.dispose();active=undefined;socket.removeFromParent();}};
+  return {socket,restore,update,dispose(){restore();active?.dispose();active=undefined;socket.removeFromParent();}};
 }

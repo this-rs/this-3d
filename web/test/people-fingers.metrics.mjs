@@ -1,6 +1,6 @@
 // Run with node test/people-fingers.metrics.mjs /path/to/exports > fingers.csv
-// Probe the visible triangles of each finger, grouped by the strongest
-// bone of each vertex. Boundaries shared between groups are excluded.
+// Probe the visible triangles of each finger, grouped by the first skin
+// slot, preserving the original baseline after weight calibration. Boundaries shared between groups are excluded.
 import {readFileSync,existsSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -85,7 +85,7 @@ function probe(mesh,side){
   return {measure,handle};
 }
 
-export async function* fingerMeasures(dir,steps=20){
+export async function* fingerActors(dir){
   const mocks={self:globalThis.self,createImageBitmap:globalThis.createImageBitmap};
   Object.assign(globalThis,{self:globalThis,createImageBitmap:async()=>({width:8,height:8,close(){}})});
   const read=name=>readFileSync(join(dir,name));
@@ -101,28 +101,34 @@ export async function* fingerMeasures(dir,steps=20){
       try{
         let body;
         actor.group.traverse(o=>{if(o.isSkinnedMesh&&o.material.name==='body')body=o;});
-        const hands=['Left','Right'].map(side=>probe(body,side));
-        let tick=0;
-        const pose=options=>actor.update(camera,800,tick++/30,undefined,false,options);
-        for(const [name,action] of [
-          ['closure',u=>({fingers:u})],
-          ['transition',u=>({fingers:1,pinch:u})],
-          ['pinch',u=>({pinch:1-u})],
-        ]){
-          for(let i=0;i<=steps;i++){
-            const t=i/steps;
-            pose(action(t));
-            for(const h of hands)yield {file,name,t,...h.measure()};
-          }
-        }
-        const socket=actor.group.getObjectByName('People grip');
-        for(const tool of ['mic','lamp'])for(const lift of [0,.5,1]){
-          pose({tool,lift});
-          yield {file,name:tool,t:lift,...hands[1].measure(),gaps:hands[1].handle(socket)};
-        }
+        yield {file,actor,body,camera};
       }finally{actor.dispose();}
     }
   }finally{Object.assign(globalThis,mocks);}
+}
+
+export async function* fingerMeasures(dir,steps=20){
+  for await(const {file,actor,body,camera} of fingerActors(dir)){
+    const hands=['Left','Right'].map(side=>probe(body,side));
+    let tick=0;
+    const pose=options=>actor.update(camera,800,tick++/30,undefined,false,options);
+    for(const [name,action] of [
+      ['closure',u=>({fingers:u})],
+      ['transition',u=>({fingers:1,pinch:u})],
+      ['pinch',u=>({pinch:1-u})],
+    ]){
+      for(let i=0;i<=steps;i++){
+        const t=i/steps;
+        pose(action(t));
+        for(const h of hands)yield {file,name,t,...h.measure()};
+      }
+    }
+    const socket=actor.group.getObjectByName('People grip');
+    for(const tool of ['mic','lamp'])for(const lift of [0,.5,1]){
+      pose({tool,lift});
+      yield {file,name:tool,t:lift,...hands[1].measure(),gaps:hands[1].handle(socket)};
+    }
+  }
 }
 
 if(resolve(process.argv[1])===fileURLToPath(import.meta.url)){

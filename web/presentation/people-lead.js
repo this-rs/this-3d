@@ -15,6 +15,7 @@ import {addExpressionShapes} from './people-expression-shapes.js';
 import {createGaze} from './people-gaze.js';
 import {createFaceSun} from './people-sun.js';
 import {dressSurface} from './people-surface.js';
+import {createNails} from './people-nails.js';
 import {createPeopleHair} from './people-hair.js';
 
 export function leadDocument(bytes){
@@ -208,8 +209,9 @@ export async function createPeopleRig(gltf,options={}){
   const posture=createPosture(root,{native:!!options.anatomy,redistribute:options.redistribute});
   const articulation=createArticulation(root);
   const anatomy=options.anatomy?bindAnatomy(gltf,options.anatomy):undefined;
+  const nails=createNails(root);
   const speech=createSpeech(root,gltf.animations),grasp=createGrasp(root);
-  return {group,volume:anatomy?.volume,movement:anatomy?.movement,contacts:anatomy?.contacts,
+  return {group,nails,loads:anatomy?.loads,volume:anatomy?.volume,movement:anatomy?.movement,contacts:anatomy?.contacts,
     anatomyPoints:anatomy?.count??0,play:expressions.play,setSkin:skin.setSkin,shade:faceSun.shade,
     expressions:gltf.animations.map(clip=>clip.name),
     update(camera,height,seconds,avatar,moving=!!avatar,performance={}){
@@ -235,13 +237,15 @@ export async function createPeopleRig(gltf,options={}){
       gaze.update(camera,seconds,held,moving,focus);
       speech.update(seconds,performance);
       group.updateMatrixWorld(true);
-      anatomy?.update(seconds,performance.tissueInterval);
+      anatomy?.update(seconds,performance.tissueInterval,performance,grasp.socket);
+      nails?.update(camera);
       skin.update(seconds,moving);
       hair.update(camera,height,seconds);
     },
     dispose(){
       group.removeFromParent();
       faceSun.dispose();
+      nails?.dispose();
       grasp.dispose();
       anatomy?.dispose();
       articulation.dispose();

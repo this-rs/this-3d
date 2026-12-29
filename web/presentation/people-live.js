@@ -1,3 +1,4 @@
+import {toolMass} from './people-grasp.js';
 import {bindContacts} from './people-contact.js';
 import {fitFolds} from './people-crease-fit.js';
 import {BufferAttribute,DataTexture,FloatType,Mesh,MeshDepthMaterial,MeshDistanceMaterial,RGBAFormat,RGBADepthPacking} from 'three';
@@ -74,7 +75,7 @@ export function linkDelta(link,index,values,offset,out){
 
 export function liveSolver(wasm,data){
   const {live,links,positionHash,contacts}=readAnatomy(data);
-  const {memory,reserve,bind,turns,solve,metrics,step,motion}=new WebAssembly.Instance(wasm).exports;
+  const {memory,reserve,bind,turns,solve,metrics,step,motion,effort,load_metrics}=new WebAssembly.Instance(wasm).exports;
   const ptr=reserve(live.length);
   if(!ptr)throw Error('People anatomy memory');
   new Uint8Array(memory.buffer,ptr,live.length).set(live);
@@ -112,7 +113,25 @@ export function liveSolver(wasm,data){
     const [lagM,speedMps,slipM,rmsSlipM,shortening,substeps]=new Float32Array(memory.buffer,ptr,6);
     return {lagM,speedMps,slipM,rmsSlipM,shortening,substeps};
   }
-  return {input,sample,links,count,height,positionHash,volume,live,contacts,movement,dynamic:!!step};
+  const commands=new Float64Array(8);
+  function setEffort(side,squeeze,kg,elbow,shoulder){
+    if(!effort)return false;
+    const i=side*4;
+    if(commands[i]===squeeze&&commands[i+1]===kg&&commands[i+2]===elbow&&commands[i+3]===shoulder)return false;
+    commands[i]=squeeze;commands[i+1]=kg;commands[i+2]=elbow;commands[i+3]=shoulder;
+    effort(side,squeeze,kg,elbow,shoulder);
+    return true;
+  }
+  function loads(){
+    const ptr=load_metrics?.();
+    if(!ptr)return;
+    return ['left','right'].map((side,i)=>{
+      const [grip,elbow,shoulder,shortening,radialM,columns]=new Float32Array(memory.buffer,ptr+24*i,6);
+      const [squeeze,massKg,elbowNm,shoulderNm]=commands.subarray(i*4,i*4+4);
+      return {side,squeeze,massKg,elbowNm,shoulderNm,grip,elbow,shoulder,shortening,radialM,columns};
+    });
+  }
+  return {input,sample,setEffort,loads,links,count,height,positionHash,volume,live,contacts,movement,dynamic:!!step};
 }
 
 export function bindAnatomy(gltf,{wasm,data,contacts=true}){
@@ -137,7 +156,7 @@ export function bindAnatomy(gltf,{wasm,data,contacts=true}){
   if((hash>>>0)!==solver.positionHash)throw Error('People anatomy belongs to a different body');
   const bones=meshes[0].skeleton.bones.slice(0,53);
   if(bones.length!==53||bones[0].name!=='Hips')throw Error('Wrong People skeleton');
-  fitFolds(meshes,solver,linkDelta);
+  const slide=fitFolds(meshes,solver,linkDelta);
   const texture=new DataTexture(solver.sample(),256,solver.height,RGBAFormat,FloatType);
   texture.needsUpdate=true;
   for(const [i,mesh] of meshes.entries())
@@ -167,12 +186,25 @@ export function bindAnatomy(gltf,{wasm,data,contacts=true}){
     };
   }
   let last=-Infinity;
-  function update(seconds,interval=0){
+  const elbow=bones.find(b=>b.name==='RightForeArm'),shoulder=bones.find(b=>b.name==='RightArm');
+  function update(seconds,interval=0,action={},socket){
     // Distant pedestrians can hold the pre-skinning correction between
     // samples. Cloth follows the tissue clock. The skeleton and foot
     // placement still run every visible frame.
     if(seconds>last&&seconds-last<interval-1e-6)return;
-    let changed=false;
+    // Gravity is vertical in world space. Only the horizontal lever
+    // arm contributes to |r x mg|, even after turning the character.
+    const squeeze=Number.isFinite(action.squeeze)?Math.min(1,Math.max(0,action.squeeze)):0;
+    const kg=socket&&elbow&&shoulder?toolMass(action.tool,action.massKg):0;
+    let e=0,s=0;
+    if(kg){
+      const m=socket.matrixWorld.elements,cy=action.tool==='weight'?-.008:action.tool==='mic'?.036:.024;
+      const x=m[12]+cy*m[4],z=m[14]+cy*m[6];
+      const torque=p=>kg*9.80665*Math.hypot(x-p[12],z-p[14]);
+      e=torque(elbow.matrixWorld.elements);s=torque(shoulder.matrixWorld.elements);
+    }
+    let changed=solver.setEffort(0,action.side==='right'?0:squeeze,0,0,0);
+    changed=solver.setEffort(1,action.tool||action.side==='left'?0:squeeze,kg,e,s)||changed;
     for(let i=0;i<bones.length;i++){
       const q=bones[i].quaternion,k=i*4,t=solver.input;
       if(Math.abs(q.x-t[k])+Math.abs(q.y-t[k+1])+Math.abs(q.z-t[k+2])+Math.abs(q.w-t[k+3])<1e-7)continue;
@@ -182,11 +214,12 @@ export function bindAnatomy(gltf,{wasm,data,contacts=true}){
     if(!changed&&(!solver.dynamic||seconds===last))return;
     const dt=seconds-last;
     texture.image.data=solver.sample(dt>0&&dt<=.25?dt:0);
+    slide?.(texture.image.data);
     cloth?.update(texture.image.data);
     last=seconds;
     texture.needsUpdate=true;
   }
-  return {count:solver.count,volume:solver.volume,movement:solver.movement,contacts:cloth?.reports,update,dispose(){
+  return {count:solver.count,loads:solver.loads,volume:solver.volume,movement:solver.movement,contacts:cloth?.reports,update,dispose(){
     cloth?.dispose();
     for(const mesh of meshes){delete mesh.getVertexPosition;mesh.geometry.deleteAttribute('liveLink');}
     for(const material of added)material.dispose();

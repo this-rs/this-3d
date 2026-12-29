@@ -334,6 +334,20 @@ export function dressSurface(mesh,lid,field){
         shader.vertexShader='attribute vec3 digitChart; varying vec3 digitFold;\n'+
           shader.vertexShader.replace('#include <begin_vertex>','$&\ndigitFold=digitChart;');
       }
+      if(m.defines.PEOPLE_NAILS){
+        shader.vertexShader='attribute vec3 nailSource; varying vec3 distalBed;\n'+
+          shader.vertexShader.replace('#include <begin_vertex>','$&\ndistalBed=nailSource;');
+        shader.uniforms.nailLayer=m.userData.nailLayer;
+        shader.fragmentShader='varying vec3 distalBed; uniform float nailLayer;\n'+
+          shader.fragmentShader.replace('#include <normal_fragment_maps>',
+            '$&\nnormal=normalize(mix(normal,nonPerturbedNormal,.95*nailBlend));')
+          .replace('#include <map_fragment>',`$&
+          float nailBlend=smoothstep(.04,.77,distalBed.z)*nailLayer;
+          #ifdef USE_MAP
+            vec3 nailSkin=texture2D(map,distalBed.xy).rgb;
+            diffuseColor.rgb=mix(diffuseColor.rgb,nailSkin,nailBlend);
+          #endif`);
+      }
       if(m.defines.PEOPLE_FACE){
         shader.vertexShader='attribute vec4 _skinpath; varying vec4 skinWall;\n'+
           shader.vertexShader.replace('#include <skinnormal_vertex>',`$&
