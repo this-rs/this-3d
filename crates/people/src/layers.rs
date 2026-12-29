@@ -3,7 +3,8 @@
 //!
 //! 1. where what is under it has gone further out than it has, it goes with it (`Zone::laid`): a shoulder is as thick over its bone when its arm is up as when it hangs;
 //! 2. where it is gathered, it slides: what stood out of it as it hung is not there any more (`Zone::slid`);
-//! 3. where two sides of a fold meet, they press on one another, and none goes through (`Zone::pressed`).
+//! 3. where it is drawn, it is smooth (`Zone::drawn`);
+//! 4. where two sides of a fold meet, they press on one another, and none goes through (`Zone::pressed`).
 
 use crate::arm::Under;
 use crate::genes::lisse;
@@ -123,6 +124,37 @@ impl Zone {
                 if gathered[r] > 0.01 && !a.is_empty() {
                     let sum: Vec3 = a.iter().map(|j| was[*j as usize]).sum();
                     *q = q.lerp(sum / a.len() as f32, 0.6 * gathered[r]);
+                }
+            }
+        }
+    }
+    /// A skin that is drawn is smooth: what was a crease as it hung — an armpit, once its arm is up — is not there any more. (So many times one way, then a little more the other: what is
+    /// narrow goes, and the limb under it stays as thick as it is.)
+    pub fn drawn(&self, to: &mut [Vec3]) {
+        let mut much: Vec<f32> = wide(to, &self.triangles)
+            .iter()
+            .zip(&self.wide)
+            .zip(&self.may)
+            .map(|((is, was), may)| lisse(1.02, 1.35, is / was) * may)
+            .collect();
+        // (It draws on what is around it: the end of a crease goes with it.)
+        for _ in 0..3 {
+            let was = much.clone();
+            for (m, a) in much.iter_mut().zip(&self.beside) {
+                *m = a.iter().map(|j| was[*j as usize]).fold(*m, f32::max);
+            }
+        }
+        self.evened(&mut much, 3, 0.5);
+        for (m, may) in much.iter_mut().zip(&self.may) {
+            *m *= may;
+        }
+        for by in [0.5, -0.53].repeat(12) {
+            let was = to.to_vec();
+            for (r, q) in to.iter_mut().enumerate() {
+                let a = &self.beside[r];
+                if much[r] > 0.01 && !a.is_empty() {
+                    let sum: Vec3 = a.iter().map(|j| was[*j as usize]).sum();
+                    *q += (sum / a.len() as f32 - was[r]) * (by * much[r]);
                 }
             }
         }

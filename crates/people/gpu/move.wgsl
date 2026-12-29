@@ -45,12 +45,15 @@ fn three(i: u32) -> vec3f { return vec3f(source[i], source[i + 1u], source[i + 2
   if (counts.lives > 0u) {
     let e = links[counts.points + i / 2u]; let g = select(e.xy, e.zw, (i & 1u) == 1u);
     if ((g.x & 0xffffu) != 0xffffu) {
-      let a = f32((g.y >> 16u) & 0xffu) / 255.0; let b = f32(g.y >> 24u) / 255.0;
-      let on = vec3u(g.x & 0xffffu, g.x >> 16u, g.y & 0xffffu); let much = vec3f(a, b, 1.0 - a - b);
+      let s = f32((g.y >> 16u) & 0xffu) / 255.0; let t = f32(g.y >> 24u) / 255.0;
+      let on = vec3u(g.x & 0xffffu, g.x >> 16u, g.y & 0xffffu); let much = vec3f(s, t, 1.0 - s - t);
       let x = turned(on.x); let y = turned(on.y); let z = turned(on.z);
       turn = normalize(x * much.x + beside(y, x) * much.y + beside(z, x) * much.z);
-      let before = told(on.x, 3u) * much.x + told(on.y, 3u) * much.y + told(on.z, 3u) * much.z;
-      there = told(on.x, 6u) * much.x + told(on.y, 6u) * much.y + told(on.z, 6u) * much.z + rotated(turn, p - before);
+      let a = told(on.x, 3u); let b = told(on.y, 3u); let c = told(on.z, 3u);
+      // (Three points are flat, and flesh is round: it is as far over them as they have turned from one another. Between two points of a circle that is half of what each says.)
+      let own = rotated(x, p - a) * much.x + rotated(y, p - b) * much.y + rotated(z, p - c) * much.z;
+      there = told(on.x, 6u) * much.x + told(on.y, 6u) * much.y + told(on.z, 6u) * much.z
+        + 0.5 * (own + rotated(turn, p - (a * much.x + b * much.y + c * much.z)));
       p += told(on.x, 0u) * much.x + told(on.y, 0u) * much.y + told(on.z, 0u) * much.z;
     }
   }

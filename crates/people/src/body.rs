@@ -1296,6 +1296,17 @@ impl Stand {
         }
     }
 
+    /// How each of its points has turned since its arms were out.
+    pub fn turned_skin(&self) -> Vec<Quat> {
+        let (f, s) = (Frame::shipped(), &self.spread);
+        let first = frame::posed(&s.rest, &s.turns);
+        s.long
+            .iter()
+            .zip(&f.follows)
+            .map(|(p, w)| frame::carried(*p, w, &s.rest, &first).1)
+            .collect()
+    }
+
     /// How far its skin is closed on itself at each of its points (0 to 1), as it stands, and how it looks there. An arm that hangs lies on the ribs, and what is between is a crease whose
     /// triangles look anywhere: how it looks is told by its bones, from how it looks with its arms out.
     pub fn folds(&self) -> Vec<(f32, Vec3)> {
@@ -1576,6 +1587,7 @@ impl Stand {
                                     s.size,
                                 );
                                 zone.slid(&mut to);
+                                zone.drawn(&mut to);
                             }
                             if folded {
                                 // (Where its two bones go from there: the one that bears it, and the one it bears.)

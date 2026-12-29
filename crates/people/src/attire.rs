@@ -1175,8 +1175,9 @@ pub fn dress(
         places, normals, ..
     } = &mut mesh;
     bones.under(places, normals);
-    // (Where skin is closed on itself — under an arm that hangs — a relief that stands off it looks anywhere, and would be a rag once it opens: there it is as even as the body it is on.)
-    let folds = s.folds();
+    // (Where skin is closed on itself — under an arm that hangs — its triangles look anywhere, and what is told over them would be a rag once it opens: there it is as round over them as
+    // it is with its arms out, and turned as its bones have.)
+    let (folds, turned) = (s.folds(), s.turned_skin());
     for (i, l) in links.iter().enumerate() {
         let Some(of) = crate::live::three(*l) else {
             continue;
@@ -1185,7 +1186,14 @@ pub fn dress(
         if shut > 0.001 {
             let at: Vec3 = of.iter().map(|(k, w)| s.places[*k] * *w).sum();
             let n: Vec3 = of.iter().map(|(k, w)| folds[*k].1 * *w).sum();
-            places[i] = places[i].lerp(at, shut);
+            let flat: Vec3 = of.iter().map(|(k, w)| s.mean[*k] * *w).sum();
+            let first = turned[of[0].0];
+            let turn = of.iter().fold(Quat::from_array([0.0; 4]), |q, (k, w)| {
+                let t = turned[*k];
+                q + (if first.dot(t) < 0.0 { -t } else { t }) * *w
+            });
+            let over = turn.normalize() * (mean[i] - flat) * s.size();
+            places[i] = places[i].lerp(at + over, shut);
             normals[i] = normals[i].lerp(n, shut).normalize_or(normals[i]);
         }
     }
@@ -1198,6 +1206,50 @@ pub fn dress(
         .map(|t| [t[0], t[1], t[2]])
         .collect();
     let own = Tree::new(triangles(&mesh.places, &fine));
+    // (Between an arm and the ribs that it lies on no one sees it, and one does once the arm is up: there it looks as its flesh does, which is what turns it then. An edge that is only
+    // there as it hangs would stay with it.)
+    let looks_so = Live {
+        places: s.places.iter().map(|q| q.to_array()).collect(),
+        triangles: s.triangles.clone(),
+        folds: folds
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| f.0 > 0.001)
+            .map(|(i, f)| (i as u32, f.1.to_array()))
+            .collect(),
+        ..Live::default()
+    }
+    .looks();
+    let arms = ["l_uparm", "r_uparm"].map(|n| crate::frame::Frame::shipped().joints[joint(n)]);
+    let looks_so: Vec<Option<Vec3>> = links
+        .iter()
+        .zip(&mean)
+        .map(|(l, q)| {
+            let of = crate::live::three(*l)?;
+            let n: Vec3 = of.iter().map(|(k, w)| Vec3::from(looks_so[*k]) * *w).sum();
+            arms.iter()
+                .any(|a| a.distance(*q) < 0.33)
+                .then(|| n.normalize_or_zero())
+        })
+        .collect();
+    let mut within: Vec<f32> = each(mesh.places.len(), |i| {
+        looks_so[i].map_or(0.0, |n| {
+            own.hit(mesh.places[i] + n * 0.001, n, 0.05)
+                .map_or(0.0, |t| lisse(0.05, 0.02, t))
+        })
+    });
+    for _ in 0..6 {
+        within = each(within.len(), |i| {
+            let a = &around[one[i] as usize];
+            let m = a.iter().map(|j| within[*j as usize]).sum::<f32>() / a.len().max(1) as f32;
+            0.5 * (within[one[i] as usize] + m)
+        });
+    }
+    for ((n, is), much) in mesh.normals.iter_mut().zip(&looks_so).zip(&within) {
+        if let Some(is) = is {
+            *n = n.lerp(*is, *much).normalize_or(*n);
+        }
+    }
     let skin_of = Apart::limbs(&fine, &follows);
     let bare = || {
         others

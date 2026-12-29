@@ -626,7 +626,11 @@ impl Someone {
         let mut all = Vec::new();
         self.look(&self.stood(&rest, &[]), 0, None, &mut all);
         self.limbs(&self.stood(&rest, &[]), 0, &mut all);
-        self.smooth(&self.stood(&rest, &[]), &mut all);
+        self.smooth(&self.stood(&rest, &[]), 0, &mut all);
+        // (And with their arms out: what was closed on itself is open then, and is seen.)
+        for (k, bones) in poses.iter().enumerate().skip(4) {
+            self.smooth(&self.stood(bones, &[]), k + 1, &mut all);
+        }
         self.combed(&mut all);
         let head = rest[self.bone("Head").unwrap_or(0)].w_axis.truncate();
         for face in self.faces() {
@@ -856,7 +860,7 @@ impl Someone {
     }
 
     /// Skin that is folded on itself: two of its triangles that share a side look away from each other. Some of it is under an arm that hangs and between toes; there is none on a finger.
-    fn smooth(&self, p: &[Vec<Vec3>], all: &mut Vec<Fault>) {
+    fn smooth(&self, p: &[Vec<Vec3>], pose: usize, all: &mut Vec<Fault>) {
         for (rank, (part, p)) in self.parts.iter().zip(p).enumerate() {
             if !part.body {
                 continue;
@@ -929,14 +933,18 @@ impl Someone {
                     .any(|n| by.ends_with(n) || by.contains("Spine"))
                     && !by.ends_with("ForeArm")
                 {
-                    600.0
+                    // (Under an arm that hangs no one sees it; with that arm out, one does.)
+                    if pose == 0 { 1_200.0 } else { 900.0 }
+                } else if pose > 0 && by.ends_with("ForeArm") {
+                    // (In the bend of an elbow.)
+                    700.0
                 } else {
                     150.0
                 };
                 if much > least {
                     all.push(Fault {
                         kind: Kind::Crumpled,
-                        pose: 0,
+                        pose,
                         doing: String::new(),
                         at: sum / much,
                         by,

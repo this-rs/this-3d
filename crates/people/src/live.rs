@@ -245,6 +245,16 @@ impl Live {
             }
         }
     }
+    /// How each of its points looks as the file has it. (Each as those around it do: how one point of a fold looks is chance, how a finger's breadth of it does is not.)
+    pub fn looks(&self) -> Vec<[f32; 3]> {
+        let mut was = self.normals(&self.places);
+        for (i, n) in &self.folds {
+            if let Some(w) = was.get_mut(*i as usize) {
+                *w = *n;
+            }
+        }
+        self.evened(was)
+    }
     /// Each among its neighbours, three times.
     fn evened(&self, mut n: Vec<[f32; 3]>) -> Vec<[f32; 3]> {
         for _ in 0..3 {
@@ -350,16 +360,28 @@ impl Live {
                 (to, unit(q))
             })
             .unzip();
-        let mut was = self.normals(&self.places);
-        for (i, n) in &self.folds {
-            if let Some(w) = was.get_mut(*i as usize) {
-                *w = *n;
+        // (A fold that is still closed looks as it did, whatever its triangles say: one that has opened looks as they do.)
+        let mut now = self.normals(&at);
+        if !self.folds.is_empty() {
+            let raw = self.normals(&self.places);
+            for (i, n) in &self.folds {
+                let i = *i as usize;
+                if let (Some(is), Some(was), Some(q)) = (now.get_mut(i), raw.get(i), about.get(i)) {
+                    let (was, shut) = (rotated(*q, *was), rotated(*q, *n));
+                    let same = was[0] * is[0] + was[1] * is[1] + was[2] * is[2];
+                    let t = ((0.94 - same) / 0.30).clamp(0.0, 1.0);
+                    let open = t * t * (3.0 - 2.0 * t);
+                    let n: [f32; 3] = std::array::from_fn(|k| shut[k] + (is[k] - shut[k]) * open);
+                    let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+                    if l > 1e-6 {
+                        *is = n.map(|x| x / l);
+                    }
+                }
             }
         }
-        // (Each as those around it do: how one point of a fold looks is chance, how a finger's breadth of it does is not.)
-        self.evened(self.normals(&at))
+        self.evened(now)
             .iter()
-            .zip(self.evened(was))
+            .zip(self.looks())
             .zip(about)
             .zip(at.iter().zip(&self.places))
             .map(|(((is, was), q), (at, p))| {
@@ -754,18 +776,21 @@ pub fn three(l: [u16; 4]) -> Option<[(usize, f32); 3]> {
 }
 /// Where a point of the file is, and how it has turned, when it goes with three points (`link`) that stand so (`Live::held`): nothing if it goes with none.
 pub fn on(l: [u16; 4], p: [f32; 3], held: &[Stands]) -> Option<([f32; 3], [f32; 4])> {
-    let (mut at, mut over, mut q) = ([0.0f32; 3], p, [0.0f32; 4]);
+    let (mut at, mut over, mut own, mut q) = ([0.0f32; 3], p, [0.0f32; 3], [0.0f32; 4]);
     for (k, w) in three(l)? {
         let s = held.get(k)?;
+        let by = rotated(s.turn, std::array::from_fn(|c| p[c] - s.from[c]));
         for c in 0..3 {
             at[c] += s.at[c] * w;
+            own[c] += by[c] * w;
             over[c] -= s.from[c] * w;
         }
         add(&mut q, s.turn, w);
     }
     let q = unit(q);
     let over = rotated(q, over);
-    Some((std::array::from_fn(|c| at[c] + over[c]), q))
+    // (Three points are flat, and flesh is round: it is as far over them as they have turned from one another. Between two points of a circle that is half of what each says.)
+    Some((std::array::from_fn(|c| at[c] + 0.5 * (over[c] + own[c])), q))
 }
 
 #[cfg(test)]
