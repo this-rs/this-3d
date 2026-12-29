@@ -404,9 +404,23 @@ mod tests {
         u32::from_le_bytes(b[at..at + 4].try_into().unwrap())
     }
 
+    /// What Nadir has of it, where that is in the checkout too: a crate that is used alone has nothing to be held against.
+    fn nadir(file: &str) -> Option<Vec<u8>> {
+        let home = concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/examples/descent");
+        if !std::path::Path::new(home).exists() {
+            println!("no Nadir in this checkout");
+            return None;
+        }
+        Some(std::fs::read(format!("{home}/{file}")).unwrap())
+    }
+
     /// The feet that Nadir plants its trees by are those that this makes, and its bark and leaves come with as many points as they have now.
     #[test]
     fn nadir_has_these_feet() {
+        let (Some(has), Some(file)) = (nadir("footprints.js"), nadir("materials/wood.bin")) else {
+            return;
+        };
+        let has = String::from_utf8(has).unwrap();
         let feet: Vec<_> = stand()
             .iter()
             .map(|i| (i.grown(), i.seed))
@@ -414,8 +428,6 @@ mod tests {
             .collect();
         let (tall, feet): (Vec<_>, Vec<_>) = feet.into_iter().unzip();
         let made = footprints(&feet, &tall);
-        let home = concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/examples/descent");
-        let has = std::fs::read_to_string(format!("{home}/footprints.js")).unwrap();
         let numbers = |text: &str| -> Vec<[f32; 3]> {
             let rows = text.lines().filter(|l| l.starts_with("  ["));
             rows.map(|l| {
@@ -438,7 +450,6 @@ mod tests {
                 "tree {k}: {a:?}, and {b:?} now"
             );
         }
-        let file = std::fs::read(format!("{home}/materials/wood.bin")).unwrap();
         let wood = miniz_oxide::inflate::decompress_to_vec_zlib(&file).unwrap();
         let heads: [usize; 10] = std::array::from_fn(|k| word(&wood, 4 + 4 * k) as usize);
         assert_eq!(
@@ -453,13 +464,11 @@ mod tests {
     /// What Nadir has is what this makes. (To the metre and a few hundredths of the sprays: the sine of one machine is not that of another.)
     #[test]
     fn nadir_has_this_stand() {
+        let Some(has) = nadir("materials/trees.bin") else {
+            return;
+        };
         let trees: Vec<_> = stand().iter().map(|i| (i.family, i.grown())).collect();
         let made = pack(&trees);
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../web/examples/descent/materials/trees.bin"
-        );
-        let has = std::fs::read(path).unwrap();
         assert_eq!((&has[..4], word(&has, 4)), (&b"NADT"[..], 3 * EACH as u32));
         let mut size = 8 + 24 * 3 * EACH;
         for k in 0..3 * EACH {
