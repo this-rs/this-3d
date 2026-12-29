@@ -196,11 +196,22 @@ impl Shape {
                 * lisse(0.085, 0.01, m.x.abs())
                 * lisse(0.68, 0.80, m.y)
                 * lisse(0.93, 0.85, m.y);
-            self.bigger(
-                drawn_out(q, &f.follows[i], &f.joints, rest),
-                &f.follows[i],
-                rest,
-            )
+            let mut to = drawn_out(q, &f.follows[i], &f.joints, rest);
+            // (What a shoulder that is lower, or nearer, brings along goes little by little down a back and a chest: a skin slides over a blade, and there is no step under it.)
+            for ((more, from), end) in girdle()[i]
+                .iter()
+                .zip(["l_clavicle", "r_clavicle"])
+                .zip(["l_uparm", "r_uparm"])
+            {
+                if *more != 0.0 {
+                    let [from, end, trunk] = [from, end, "spine3"].map(joint);
+                    let a = f.joints[end] - f.joints[from];
+                    let t = ((q - f.joints[from]).dot(a) / a.length_squared()).clamp(0.0, 1.0);
+                    let went = |k: usize| rest[k] - f.joints[k];
+                    to += (went(end) - went(trunk)) * (t * more);
+                }
+            }
+            self.bigger(to, &f.follows[i], rest)
         })
         .collect()
     }
@@ -277,6 +288,61 @@ impl Shape {
         }
         q + out
     }
+}
+/// How much more, or less, each point of the ordinary body goes with each shoulder than its bones say, for what goes with a shoulder to end nowhere: between an arm, a neck and a waist, it
+/// is as even as it can be.
+fn girdle() -> &'static [[f32; 2]] {
+    static MORE: OnceLock<Vec<[f32; 2]>> = OnceLock::new();
+    MORE.get_or_init(|| {
+        let f = Frame::shipped();
+        let near = crate::sheet::around(f.mean.len(), &f.triangles);
+        let share = |i: usize, of: &[&str]| -> f32 {
+            f.follows[i]
+                .iter()
+                .filter(|(j, _)| of.contains(&JOINTS[crate::frame::limb(*j)].0))
+                .map(|x| x.1)
+                .sum()
+        };
+        let mut out = vec![[0.0f32; 2]; f.mean.len()];
+        for (side, names) in [["l_clavicle", "l_uparm"], ["r_clavicle", "r_uparm"]]
+            .iter()
+            .enumerate()
+        {
+            let was: Vec<f32> = (0..f.mean.len()).map(|i| share(i, names)).collect();
+            let free: Vec<bool> = (0..f.mean.len())
+                .map(|i| {
+                    let trunk = share(
+                        i,
+                        &[
+                            "l_clavicle",
+                            "r_clavicle",
+                            "spine0",
+                            "spine1",
+                            "spine2",
+                            "spine3",
+                        ],
+                    );
+                    trunk > 0.65 && f.mean[i].y > 0.98 && f.mean[i].y < 1.44
+                })
+                .collect();
+            let mut is = was.clone();
+            // (Each point in its turn, a little further than the mean of those around it: that is as even as after thousands of plain means.)
+            let who: Vec<usize> = (0..is.len())
+                .filter(|i| free[*i] && !near[*i].is_empty())
+                .collect();
+            for _ in 0..400 {
+                for i in &who {
+                    let m = near[*i].iter().map(|j| is[*j as usize]).sum::<f32>()
+                        / near[*i].len() as f32;
+                    is[*i] += 1.8 * (m - is[*i]);
+                }
+            }
+            for i in 0..was.len() {
+                out[i][side] = is[i] - was[i];
+            }
+        }
+        out
+    })
 }
 fn drawn_out(q: Vec3, w: &Follows, was: &[Vec3], rest: &[Vec3]) -> Vec3 {
     static CHILD: OnceLock<Vec<Option<usize>>> = OnceLock::new();

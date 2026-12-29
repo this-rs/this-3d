@@ -857,6 +857,21 @@ pub fn grow(g: &Genes, grounds: &[Ground; 2], kept: &[bool]) -> [Vec<Long>; 2] {
         }) {
             return None;
         }
+        // (Nor does straight hair run along a chest: it falls down it. One that lies there by chance is brushed away too.)
+        let level: f32 = nodes
+            .windows(2)
+            .filter(|w| {
+                let (p, way) = (w[0], w[1] - w[0]);
+                // (Down a chest; and off the round of a shoulder.)
+                let there = p.y < -0.16 && p.z > -0.01 && p.x.abs() < 0.13
+                    || p.y < -0.15 && p.x.abs() > 0.105;
+                there && way.y > -0.62 * way.length()
+            })
+            .map(|w| w[0].distance(w[1]))
+            .sum();
+        if g.hair.curl < CURLS && level > 0.025 {
+            return None;
+        }
         let shade = 0.84 + 0.32 * draw(r.lock, 4);
         // (One that is told stands for four or five: it is as white as those are together, or a few white ones would be cords.)
         let grey = (0..5).filter(|_| d.one() < g.hair.grey).count() as f32 / 5.0;
