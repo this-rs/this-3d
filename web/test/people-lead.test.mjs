@@ -85,3 +85,10 @@ test('bake the face once, preserving binary offsets and the original export',()=
   const unaligned=create();
   equal(bakeLeadThickness(unaligned,three),unaligned);
 });
+
+test('a Lead without scalp strands still carries its detailed facial rig',()=>{
+  const face={primitives:[{material:0,extras:{this:{expressions:{cheek:14}}}}]};
+  const data=fixture({materials:[{name:'face'}],meshes:[face]});
+  equal(leadDocument(data).materials[0].name,'face');
+  throws(()=>leadDocument(fixture({materials:[{name:'face'}],meshes:[{primitives:[{material:0}]}]})),/self-contained/);
+});

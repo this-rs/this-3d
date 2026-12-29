@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import {districtDefine,embedDistrict,readDistrict} from './district-page.mjs';
-import {embedLead} from './lead-page.mjs';
+import {districtDefine,embedDistrict,readAnatomyBundle,readDistrict} from './district-page.mjs';
+import {bakeLeadThickness,embedLead} from './lead-page.mjs';
 // From web/ run node examples/descent/offline.mjs /path/to/nadir.html
 import {buildSync} from 'esbuild';
 import {existsSync,readFileSync,writeFileSync} from 'node:fs';
@@ -90,5 +90,15 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
   const leadPath=process.argv.slice(3).find(value=>value.startsWith('--lead='))?.slice('--lead='.length);
   const lead=leadPath===undefined?undefined:readFileSync(resolve(leadPath));
   const district=readDistrict(process.argv.find(arg=>arg.startsWith('--district='))?.slice(11));
+  const people=process.argv.slice(3).filter(arg=>arg.startsWith('--passant='));
+  if(people.length){
+    if(!lead||!district||people.length>2)throw Error('Use one or two --passant with --lead and --district');
+    district.people=people.map(arg=>bakeLeadThickness(readFileSync(resolve(arg.slice(10))),THREE));
+  }
+  const anatomyKernel=process.argv.slice(3).find(value=>value.startsWith('--anatomie='))?.slice('--anatomie='.length);
+  if(anatomyKernel!==undefined){
+    if(!anatomyKernel||!lead||!district)throw Error('Use --anatomie=people-live.wasm with --lead and --district');
+    district.anatomy=readAnatomyBundle(anatomyKernel,[leadPath,...people.map(arg=>arg.slice(10))]);
+  }
   writeFileSync(resolve(process.argv[2]??'nadir.html'),buildDescent(recording,{webgl:process.argv.includes('--webgl'),gpuOnly:process.argv.includes('--gpu-only'),previewOrigin,lead,district,portrait:process.argv.includes('--portrait-ville')}));
 }

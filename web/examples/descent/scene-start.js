@@ -1,3 +1,4 @@
+import {sidewalkPaths} from './sidewalk.js';
 import {districtSite} from './district-site.js';
 // Eye angles are offsets from the flight path, in radians. A missing
 // heading lets the walker turn with the camera until they start moving.
@@ -70,6 +71,15 @@ const scenes={
 if(districtSite){
   const z=districtSite.z,heading=Math.PI;
   const start={x:0,z:-32.6,yaw:heading,heading,pitch:.115,third:true};
+  const paths=sidewalkPaths(districtSite),first=paths[0];
+  if(first){
+    const other=paths[1];
+    const pair=other&&Math.hypot(first.x-other.x,first.z-other.z)<2;
+    scenes['#passants-ville']={
+      x:pair?(first.x+other.x)/2:first.x,z:pair?(first.z+other.z)/2:first.z,
+      yaw:Math.atan2(first.dx,first.dz)+Math.PI,pitch:-.08,time:0,
+    };
+  }
   Object.assign(scenes,{
     '#lac-ville':start,
     '#course-ville':{...start,runTo:z},

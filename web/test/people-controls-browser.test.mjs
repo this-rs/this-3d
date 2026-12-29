@@ -40,7 +40,16 @@ test('People controls follow real MP3 time, pause, stop, and never send custom d
     await page.locator('#strength').fill('45');
     await page.locator('#duration').fill('84');
     deepEqual(await page.evaluate(()=>window.parameters),[.45,.84]);
+    await page.locator('#mobility').click();
+    equal(await page.evaluate(()=>window.frame),'reach');
+    const arc=await page.evaluate(()=>[0,1.1,2.4,4.075,5.4].map(t=>Math.round(controls.sample(5.2+t).reach*100)));
+    deepEqual(arc,[0,50,100,50,0]);
+    await open();
+    await page.locator('#reach').fill('57');
+    equal(await page.evaluate(()=>controls.sample(5.2).reach),.57);
     await page.locator('[data-tool=mic]').click();
+    equal(await page.evaluate(()=>controls.sample(5.2).reach),0);
+    ok(await page.locator('#reach').isDisabled());
     equal(await page.evaluate(()=>window.frame),'mic');
     ok(!await page.locator('#line').isVisible());
     equal(await page.evaluate(()=>[.2,.4,.6,.8].map(t=>controls.sample(5.2+t)).at(-1).lift),1);

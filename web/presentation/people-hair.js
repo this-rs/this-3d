@@ -72,6 +72,10 @@ uniform vec3 corner;
 uniform float span,widthScale,softAge;
 uniform int nodes;
 attribute vec4 dye;
+#ifdef PEOPLE_STRAND_FILTER
+  uniform float focalPixels;
+  varying vec2 strandSpan;
+#endif
 varying vec3 strand,viewRay,outward,colour;
 varying float exposure,tilt,veil;
 vec4 sampleCurve(int k){
@@ -108,6 +112,15 @@ void main(){
   // Buried bundles stand for multiple hairs. Individual flyaways do not.
   taper*=1.-.55*loose;
   float radius=.00015*dye.a*widthScale*taper*length(modelViewMatrix[0].xyz);
+  #ifdef PEOPLE_STRAND_FILTER
+    // Cover some of the neighbouring pixel on long, isolated locks.
+    // Keep the true half-width for integrating the optical footprint.
+    float magnification=focalPixels/max(.001,(projectionMatrix*vec4(v,1.)).w);
+    float halfWidth=radius*magnification;
+    float skirt=min(.43,2.*halfWidth);
+    strandSpan=vec2(signSide*(halfWidth+skirt),halfWidth);
+    radius+=skirt/max(.001,magnification);
+  #endif
   gl_Position=projectionMatrix*vec4(v+side*radius*signSide,1.);
   strand=line;
   viewRay=-v;
@@ -122,6 +135,7 @@ const fragmentShader=/* glsl */`
 #include <common>
 #include <lights_pars_begin>
 varying vec3 strand,viewRay,outward,colour;
+varying vec2 strandSpan;
 varying float exposure,tilt,veil;
 uniform vec3 faceDirectionWorld;
 vec3 fibreLight(vec3 t,vec3 v,vec3 n,vec3 l){
@@ -146,6 +160,10 @@ vec3 fibreLight(vec3 t,vec3 v,vec3 n,vec3 l){
     sqrt(colour)*.105*rim*rim*broad;
 }
 void main(){
+  // Integrate the strip across a one-pixel footprint. A subpixel tip
+  // cannot occlude more light than its diameter. The narrow skirt
+  // keeps this positive at the edge, allowing early depth rejection.
+  float opacity=min(2.*strandSpan.y,clamp(strandSpan.y+.5-abs(strandSpan.x),0.,1.));
   vec3 t=normalize(strand),v=normalize(viewRay),n=normalize(outward);
   #ifdef NADIR_DAYLIGHT
     vec3 vis=peopleVisibility(viewRay);
@@ -163,7 +181,7 @@ void main(){
     #endif
   #endif
   float open=sqrt(max(exposure,0.));
-  gl_FragColor=vec4(colour*fill*RECIPROCAL_PI*(.32+.68*open)+light*(.13+.87*open),1.);
+  gl_FragColor=vec4(colour*fill*RECIPROCAL_PI*(.32+.68*open)+light*(.13+.87*open),opacity);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
@@ -222,9 +240,10 @@ function makeSet(set,points,teintes,pose){
   g.setAttribute('dye',new InstancedBufferAttribute(teintes.array,4,true));
   const uniforms={...UniformsUtils.clone(UniformsLib.lights),curves:{value:texture},
     corner:{value:new Vector3().fromArray(set.de)},span:{value:set.grand},nodes:{value:nodes},
-    widthScale:{value:1},...pose,faceBlend:{value:0},faceDepth:{value:null},
+    widthScale:{value:1},focalPixels:{value:1},...pose,faceBlend:{value:0},faceDepth:{value:null},
     faceProjection:{value:new Matrix4()},faceDirectionWorld:{value:new Vector3()},shadowRange:{value:0}};
-  const material=new ShaderMaterial({uniforms,vertexShader,fragmentShader,side:DoubleSide,lights:true});
+  const material=new ShaderMaterial({uniforms,vertexShader,fragmentShader,side:DoubleSide,lights:true,
+    defines:{PEOPLE_STRAND_FILTER:1},transparent:true,forceSinglePass:true,depthWrite:true});
   const mesh=new Mesh(g,material);
   mesh.name='People strands '+nodes;
   // At portrait scale a ribbon's rectangular edge projects a false
@@ -244,7 +263,8 @@ function makeSet(set,points,teintes,pose){
   };
   mesh.frustumCulled=false; // positions live in the lookup texture
   mesh.visible=false;
-  return {mesh,update(pixels){
+  return {mesh,update(pixels,focalPixels){
+    uniforms.focalPixels.value=focalPixels;
     const drawn=Math.min(count,Math.ceil(pixels*(nodes===20?22:34)));
     g.instanceCount=drawn;
     uniforms.widthScale.value=set.vaut*count/drawn;
@@ -333,7 +353,8 @@ export function createPeopleHair(gltf,softAge={value:0}){
     centre.setFromMatrixPosition(head.matrixWorld).applyMatrix4(camera.matrixWorldInverse);
     const depth=camera.isOrthographicCamera?1:-centre.z;
     const scale=centre.setFromMatrixScale(head.matrixWorld).y;
-    const pixels=.11*scale*viewportHeight*camera.projectionMatrix.elements[5]/depth;
+    const focalPixels=.5*viewportHeight*camera.projectionMatrix.elements[5];
+    const pixels=.22*scale*focalPixels/depth;
     near=visible&&pixels>(near?64:80);
     ribbons.visible=visible&&!near;
     proxy.visible=near&&ribbons.castShadow;
@@ -347,7 +368,7 @@ export function createPeopleHair(gltf,softAge={value:0}){
     }
     for(const layer of layers){
       layer.mesh.visible=near;
-      if(near)layer.update(pixels);
+      if(near)layer.update(pixels,focalPixels);
     }
   }
   function dispose(){

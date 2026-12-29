@@ -3,6 +3,8 @@
 import {CylinderGeometry,Group,MathUtils,Matrix4,Mesh,MeshStandardMaterial,
   Quaternion,SphereGeometry,SpotLight,Vector3} from 'three';
 
+import {girdle} from './people-shoulder.js';
+
 const {clamp,smoothstep}=MathUtils;
 const v=(x=0,y=0,z=0)=>new Vector3(x,y,z);
 
@@ -116,7 +118,8 @@ export function createGrasp(root){
       fingers.push({bone,turn:new Quaternion().setFromAxisAngle(axis,angles[i])});
     }
   }
-  const saved=[arm,fore,hand,...fingers.map(f=>f.bone)].map(bone=>({bone,raw:new Quaternion()}));
+  const collar=get('Shoulder');
+  const saved=[arm,fore,hand,...(collar?[collar]:[]),...fingers.map(f=>f.bone)].map(bone=>({bone,raw:new Quaternion()}));
   const shoulder=v(),wrist=v(),elbow=v(),dir=v(),axis=v(),pole=v(),target=v(),top=v(),forward=v();
   const frame=new Matrix4(),turn=new Quaternion(),rotation=new Quaternion(),held=new Quaternion();
   const parent=new Quaternion(),inverse=new Quaternion(),bind=socket.quaternion.clone().invert();
@@ -172,11 +175,35 @@ export function createGrasp(root){
     forward.addScaledVector(top,-forward.dot(top)).normalize();
     held.setFromRotationMatrix(frame.makeBasis(axis.crossVectors(top,forward),top,forward)).multiply(bind);
     wrist.copy(target).sub(axis.copy(socket.position).applyQuaternion(held));
-    solveElbow(shoulder,wrist,fore.position.length(),hand.position.length(),elbow,dir);
+    const a=fore.position.length(),b=hand.position.length();
+    if(collar){
+      // A first pass estimates the shoulder excursion. Solve again from
+      // the moving socket without moving the target along with the chest.
+      solveElbow(shoulder,pole.copy(wrist),a,b,elbow,dir);
+      parent.copy(inverse).multiply(collar.parent.getWorldQuaternion(rotation));
+      dir.subVectors(elbow,shoulder).normalize().applyQuaternion(parent.invert());
+      girdle(turn,-1,Math.acos(clamp(-dir.y,-1,1)),dir.z,t);
+      rotation.copy(collar.quaternion);
+      collar.quaternion.premultiply(turn);
+      arm.quaternion.premultiply(parent.copy(collar.quaternion).invert().multiply(rotation));
+      toRoot(arm,shoulder);
+    }
+    solveElbow(shoulder,wrist,a,b,elbow,dir);
     orient(arm,fore,shoulder,elbow,t);
     orient(fore,hand,elbow,wrist,t);
     parent.copy(inverse).multiply(fore.getWorldQuaternion(rotation));
     hand.quaternion.slerp(parent.invert().multiply(held),t);
+    // Keep the handle aligned with the forearm during the lift. The
+    // endpoints retain the author's orientation and full IK precision.
+    dir.copy(along).applyQuaternion(hand.quaternion);
+    axis.copy(hand.position).normalize();
+    const bend=axis.angleTo(dir);
+    if(bend>.24){
+      const limit=.24+.11*Math.tanh((bend-.24)/.11);
+      const weight=smoothstep(t,0,.2)*(1-smoothstep(t,.8,1));
+      turn.setFromUnitVectors(dir,axis).slerp(rotation.identity(),1-weight*(1-limit/bend));
+      hand.quaternion.premultiply(turn);
+    }
   }
   return {restore,update,dispose(){restore();active?.dispose();active=undefined;socket.removeFromParent();}};
 }

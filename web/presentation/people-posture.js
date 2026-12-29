@@ -1,4 +1,7 @@
 import {BufferAttribute,MathUtils,Quaternion,Vector3} from 'three';
+import {ribcage} from './people-ribcage.js';
+import {sleeveFit} from './people-sleeves.js';
+import {createShoulder,bindShoulders} from './people-shoulder.js';
 
 const {smoothstep,clamp}=MathUtils;
 
@@ -13,8 +16,8 @@ function offset(out,x,y,z,ribs){
     (ribs ? .009 : .0075)*front-(ribs ? .0016 : .0006)).multiplyScalar(band);
 }
 
-function breathingSurface(mesh,origin,scale){
-  const g=mesh.geometry,{position,normal,skinIndex,skinWeight}=g.attributes;
+function fitSurface(mesh,g,origin,scale,width,shoulders,measured){
+  const {position,normal,skinIndex,skinWeight}=g.attributes;
   if(!position||!skinIndex||!skinWeight||Object.keys(g.morphAttributes).length)return;
   const trunk=mesh.skeleton.bones.map(b=>/^(Hips|Spine[0-3]?|LeftShoulder|RightShoulder)$/.test(b.name));
   const attr=name=>{
@@ -23,45 +26,63 @@ function breathingSurface(mesh,origin,scale){
     return a;
   };
   const names=['inspire-ribs','inspire-abdomen'];
+  const cloth=mesh.material.name!=='body';
+  if(!g.boundingBox)g.computeBoundingBox();
+  // The actual deltoid is part of the authored body. Only a fitted
+  // armhole needs extra clearance when the anterior fold rises.
+  const armhole=cloth&&g.boundingBox.max.y>=origin.y+.22*scale&&
+    shoulders.some(({arm})=>mesh.skeleton.bones.includes(arm));
+  if(armhole)names.push('left-shoulder','right-shoulder');
   const points=names.map(attr),normals=normal&&names.map(attr);
+  const depth=Math.sqrt(scale*width);
+  const field=measured?(out,x,y,z,ribs)=>{
+    measured(out,x*width,y*scale,z*depth,ribs);
+    return out.set(out.x/width,out.y/scale,out.z/depth);
+  }:offset;
   const n=new Vector3(),p=new Vector3(),d=new Vector3(),s=new Vector3();
   let active=false;
   for(let i=0;i<position.count;i++){
-    p.fromBufferAttribute(position,i).sub(origin).divideScalar(scale);
+    p.fromBufferAttribute(position,i).sub(origin);
+    p.set(p.x/width,p.y/scale,p.z/depth);
     const {x,y,z}=p;
     if(y<-.05||y>.472)continue;
     let share=0;
     for(let k=0;k<4;k++)if(trunk[skinIndex.getComponent(i,k)])share+=skinWeight.getComponent(i,k);
-    if(share<=0)continue; // Arms can occupy the same vertical band.
+    if(share<=0)continue;
+    if(armhole){
+      // A fitted armhole needs a few millimetres of ease as the
+      // pectoral fold rises. Fade before the neckline and the waist.
+      const ease=smoothstep(Math.abs(x),.04,.086)*smoothstep(z,.003,.048)*
+        (1-smoothstep(Math.abs(y-.37),.026,.105));
+      const point=points[x>0?2:3];
+      point.setZ(i,point.getZ(i)+.0029*ease*depth);
+    }
     for(let j=0;j<2;j++){
       const ribs=j===0;
-      offset(d,x,y,z,ribs);
+      field(d,x,y,z,ribs);
       if(!d.lengthSq())continue;
       active=true;
-      points[j].setXYZ(i,d.x*scale*share,d.y*scale*share,d.z*scale*share);
+      points[j].setXYZ(i,d.x*width*share,d.y*scale*share,d.z*depth*share);
       if(!normal)continue;
       // First-order inverse transpose of the local deformation, retaining
       // the original smooth normals and seam splits of the fitted garment.
       n.fromBufferAttribute(normal,i);
+      n.set(n.x*width,n.y*scale,n.z*depth);
       const h=.0005;
-      const dx=offset(s,x+h,y,z,ribs).sub(d).dot(n);
-      const dy=offset(s,x,y+h,z,ribs).sub(d).dot(n);
-      const dz=offset(s,x,y,z+h,ribs).sub(d).dot(n);
-      s.set(dx,dy,dz).multiplyScalar(-share/h).add(n).normalize().sub(n);
+      const dx=field(s,x+h,y,z,ribs).sub(d).dot(n);
+      const dy=field(s,x,y+h,z,ribs).sub(d).dot(n);
+      const dz=field(s,x,y,z+h,ribs).sub(d).dot(n);
+      s.set(dx/width,dy/scale,dz/depth).multiplyScalar(-share/h);
+      n.fromBufferAttribute(normal,i);
+      s.add(n).normalize().sub(n);
       normals[j].setXYZ(i,s.x,s.y,s.z);
     }
   }
   if(!active)return;
-  const {morphAttributes,morphTargetsRelative}=g;
-  const {morphTargetInfluences,morphTargetDictionary}=mesh;
   g.morphAttributes={position:points};
   if(normals)g.morphAttributes.normal=normals;
   g.morphTargetsRelative=true;
-  mesh.updateMorphTargets();
-  return {weights:mesh.morphTargetInfluences,dispose(){
-    Object.assign(mesh,{morphTargetInfluences,morphTargetDictionary});
-    Object.assign(g,{morphAttributes,morphTargetsRelative});
-  }};
+  return true;
 }
 
 // Shorter inhalation, longer passive expiration. Both surfaces use the
@@ -72,7 +93,7 @@ function volume(seconds){
   return smoothstep(t<.41?t/.41:(1-t)/.59,0,1);
 }
 
-export function createPosture(root){
+export function createPosture(root,{native=false,redistribute=true}={}){
   const get=name=>root.getObjectByName(name);
   const hips=get('Hips'),centre=hips?.position.x,chest=get('Spine3'),surfaces=[],saved=[];
   const chain=['Spine','Spine1','Spine2','Spine3'].map(get);
@@ -80,15 +101,30 @@ export function createPosture(root){
     side:i===0?1:-1,collar:get(side+'Shoulder'),arm:get(side+'Arm'),
     forearm:get(side+'ForeArm'),hand:get(side+'Hand'),
   })).filter(a=>a.collar&&a.arm&&a.forearm&&a.hand);
+  const arms=shoulders.map(createShoulder),layers=[];
   const valid=hips&&chain.every(Boolean);
+  let unbind;
   if(valid){
     const scale=chain.reduce((sum,b)=>sum+b.position.y,0)/.413;
+    const width=shoulders.length?
+      shoulders.reduce((w,s)=>w+Math.abs(s.arm.position.x+s.collar.position.x),0)/(.149*shoulders.length):scale;
     root.traverse(mesh=>{
       if(!mesh.isSkinnedMesh||!mesh.skeleton||scale<=0)return;
       if(mesh.material.name!=='body'&&mesh.material.userData.this?.toile==null)return;
-      const surface=breathingSurface(mesh,hips.position,scale);
-      if(surface)surfaces.push(surface);
+      layers.push(mesh);
     });
+    const {mask,coverage}=sleeveFit(layers,shoulders);
+    const measured=native&&ribcage(layers,hips.position,chain);
+    unbind=bindShoulders(layers,shoulders,(mesh,geometry)=>{
+      mask(mesh,geometry);
+      fitSurface(mesh,geometry,hips.position,scale,width||scale,shoulders,measured);
+    },{native,redistribute,coverage});
+    for(const mesh of layers){
+      if(mesh.geometry.morphAttributes.position?.[0]?.name!=='inspire-ribs')continue;
+      const {morphTargetInfluences,morphTargetDictionary}=mesh;
+      mesh.updateMorphTargets();
+      surfaces.push({mesh,weights:mesh.morphTargetInfluences,morphTargetInfluences,morphTargetDictionary});
+    }
     for(const bone of [chain[0],chest,...shoulders.flatMap(a=>[a.collar,a.arm,a.forearm,a.hand])])
       saved.push({bone,raw:new Quaternion()});
   }
@@ -98,7 +134,7 @@ export function createPosture(root){
   function restore(){
     if(!posed)return;
     for(const {bone,raw} of saved)bone.quaternion.copy(raw);
-    for(const {weights} of surfaces)weights[0]=weights[1]=0;
+    for(const {weights} of surfaces)weights.fill(0);
     posed=false;
   }
   // Apply a rotation in the upright frame, passing its inverse to the
@@ -116,7 +152,7 @@ export function createPosture(root){
     turn.setFromUnitVectors(axis,target);
     swing(bone,child,turn.slerp(old.identity(),1-weight));
   }
-  function update(seconds,moving,breath=1){
+  function update(seconds,moving,breath=1,reach=0){
     if(!valid||disposed)return;
     restore();
     for(const {bone,raw} of saved)raw.copy(bone.quaternion);
@@ -156,11 +192,22 @@ export function createPosture(root){
         hand.quaternion.slerp(frame.invert().multiply(turn),.94*rest);
       }
     }
+    for(const arm of arms){
+      if(rest<1)arm.stride(1-rest);
+      if(reach>0)arm.raise(clamp(reach,0,1));
+    }
+    for(const {side,arm,forearm} of shoulders){
+      axis.copy(forearm.position).normalize().applyQuaternion(arm.quaternion);
+      const ease=smoothstep(1+axis.y,.008,.67);
+      for(const {weights} of surfaces)if(weights.length===4)weights[side>0?2:3]=ease;
+    }
   }
   return {restore,update,dispose(){
     if(disposed)return;
     restore();
-    for(const s of surfaces)s.dispose();
+    unbind?.();
+    for(const {mesh,morphTargetInfluences,morphTargetDictionary} of surfaces)
+      Object.assign(mesh,{morphTargetInfluences,morphTargetDictionary});
     disposed=true;
   }};
 }

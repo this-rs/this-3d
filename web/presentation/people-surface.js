@@ -3,9 +3,9 @@
 // RE_Direct receives incident radiance *after* distance and shadow tests.
 import {dressMouth} from './people-mouth.js';
 import {skinVessels} from './people-vessels.js';
-import {softTissueGLSL} from './people-soft.js';
+import {softTissueGLSL,skinLandmarks} from './people-soft.js';
 import {skinShape,skinFunctions,skinDetail} from './people-folds.js';
-import {Box3,BufferAttribute,MeshDepthMaterial,MeshDistanceMaterial,RGBADepthPacking,Ray,Triangle,Vector3} from 'three';
+import {Box3,BufferAttribute,MeshDepthMaterial,MeshDistanceMaterial,RGBADepthPacking,Ray,ShaderChunk,Triangle,Vector3} from 'three';
 import {skinThickness} from './people-thickness.js';
 import {faceSunGLSL} from './people-sun.js';
 
@@ -14,6 +14,7 @@ vec3 pigment,dermis;
 float openness,curvature;
 #ifdef PEOPLE_FACE
   varying vec4 skinWall;
+  float wallLength;
   // Mean free paths in mm, matching living_through in People. Evaluate
   // in linear light. A sub-mm lid contact mustn't become a pinhole.
   vec3 skinFilter(float lengthMM){
@@ -39,14 +40,16 @@ void skinDirect(IncidentLight light,vec3 p,vec3 n,vec3 v,vec3 cc,PhysicalMateria
   float comes=smoothstep(.03,.78,openness+.16*max(cosine,0.));
   vec3 entry=vec3(0.);
   #ifdef PEOPLE_FACE
-    vec3 other=opposite();
-    float incident=saturate((dot(other,l)+.18)/1.18);
-    float back=smoothstep(-.22,.42,-cosine);
-    // The light must reach the other interface. If the first surface
-    // is much nearer the sun than that, the cheek or hair occludes it.
-    float path=skinWall.w/mix(.68,1.,incident);
-    float extra=max(0.,beam.a-path-1.);
-    entry=.67*incident*back*skinFilter(path+.65*extra);
+    if(wallLength<20.){
+      vec3 other=opposite();
+      float incident=saturate((dot(other,l)+.18)/1.18);
+      float back=smoothstep(-.22,.42,-cosine);
+      // The light must reach the other interface. If the first surface
+      // is much nearer the sun than that, the cheek or hair occludes it.
+      float path=wallLength/mix(.68,1.,incident);
+      float extra=max(0.,beam.a-path-1.);
+      entry=.67*incident*back*skinFilter(path+.65*extra);
+    }
   #endif
   // Light returned by nearby skin in concavities. Transfer only part
   // of the energy hidden from this point, weighted by albedo twice.
@@ -86,13 +89,14 @@ reflectedLight.indirectDiffuse*=1.+(1.-openness)*(pigment+vec3(.39,.31,.26));
       skyAtEntry+=getHemisphereLightIrradiance(hemisphereLights[j],outer)*RECIPROCAL_PI;
     }
   #endif
-  reflectedLight.indirectDiffuse+=.58*skyAtEntry*sqrt(pigment)*skinFilter(skinWall.w);
+  if(wallLength<20.)
+    reflectedLight.indirectDiffuse+=.58*skyAtEntry*sqrt(pigment)*skinFilter(wallLength);
 #endif
 `;
 
 const eyeLight=faceSunGLSL+/* glsl */`
 uniform vec3 irisColour;
-uniform float lid;
+uniform float lid,softMaturity;
 varying vec4 opening;
 varying vec2 lidGap;
 varying vec2 plane;
@@ -144,7 +148,9 @@ float day=0.;
 #elif NUM_HEMI_LIGHTS > 0
   day=saturate(.6*hemisphereLights[0].skyColor.g);
 #endif
-float pupil=mix(2.42,1.61,day);
+// The pupil dilates less with age, particularly in low light. Keep
+// the corneal lens and the catchlight independent of this iris radius.
+float pupil=mix(2.42-.37*softMaturity,1.61-.14*softMaturity,day);
 float edge=.10+.32*fine;
 float detail=1.-smoothstep(.16,.68,fine);
 float furrows=.13*smoothstep(3.2,4.4,radius)*sin(11.*ring+sin(angle*5.));
@@ -161,6 +167,7 @@ float vesselPhase=plane.y+.47*sin(1.42*plane.x+plane.y*.64)+.16*sin(plane.x*3.1)
 float capillary=1.-smoothstep(.016,.095+.52*fine,abs(sin(vesselPhase*1.74)));
 float corner=smoothstep(6.1,10.6,abs(plane.x));
 white*=1.-vec3(.035,.32,.28)*capillary*corner*(1.-smoothstep(.16,.71,fine));
+white*=1.-softMaturity*vec3(.024,.043,.076);
 float mask=1.-smoothstep(5.27-edge,5.98+edge,r);
 white*=.72+.28*smoothstep(5.6,6.75,r);
 // Distances in mm from the moving lid margins. The pupil and iris
@@ -226,8 +233,50 @@ skyReflection+=environment*skyOpening*fresnel*clear*focus*.19
 blur=.00069+min(.08,.0015*fine*fine);
 `;
 
+// Capture the original arm weights before adding shoulder helper joints.
+// The same diffuse and specular occlusion must reach the cloth and skin.
+function armContact(mesh,field){
+  const {geometry:g,material:m,skeleton}=mesh;
+  const {skinIndex:joints,skinWeight:weights}=g.attributes;
+  if(!skeleton||!joints||!weights||!field.armExposure||!m.aoMap)return;
+  const segments=skeleton.bones.map(b=>{
+    const match=/^(Left|Right)(Shoulder|Arm|ForeArm|Hand.*)$/.exec(b.name);
+    if(!match)return null;
+    const limb=match[2];
+    return {component:(match[1]==='Left'?0:2)+Number(limb==='ForeArm'||limb.startsWith('Hand')),
+      strength:limb==='Shoulder'?.38:limb==='Hand'?.84:limb.startsWith('Hand')?.38:1};
+  });
+  const data=new Uint8Array(4*joints.count);
+  let affected=false;
+  for(let i=0;i<joints.count;i++)for(let j=0;j<4;j++){
+    const s=segments[joints.getComponent(i,j)],w=weights.getComponent(i,j);
+    if(!s||!w)continue;
+    affected=true;
+    const k=4*i+s.component;
+    data[k]=Math.min(255,data[k]+Math.round(255*w*s.strength));
+  }
+  if(!affected)return;
+  g.setAttribute('armContact',new BufferAttribute(data,4,true));
+  m.defines.PEOPLE_ARM_AO=1;
+  return shader=>{
+    shader.uniforms.armExposure=field.armExposure;
+    shader.vertexShader='attribute vec4 armContact; uniform vec4 armExposure; varying float armFree;\n'+
+      shader.vertexShader.replace('#include <begin_vertex>','$&\narmFree=clamp(dot(armContact,armExposure),0.,1.);');
+    shader.fragmentShader='varying float armFree;\n'+shader.fragmentShader;
+  };
+}
+const contactAO=sample=>ShaderChunk.aomap_fragment.replace('texture2D( aoMap, vAoMapUv ).r',sample);
+
 export function dressSurface(mesh,lid,field){
   const m=mesh.material,profile=m.userData.this;
+  const arm=(m.name==='body'||profile?.toile)&&armContact(mesh,field);
+  if(arm&&profile?.toile){
+    m.onBeforeCompile=shader=>{
+      arm(shader);
+      shader.fragmentShader=shader.fragmentShader.replace('#include <aomap_fragment>',
+        contactAO('mix(texture2D(aoMap,vAoMapUv).r,1.,.89*armFree)'));
+    };
+  }
   if(profile?.bouche&&mesh.geometry.hasAttribute('_kind')&&mesh.geometry.attributes.color?.itemSize===4){
     dressMouth(m,field);
     return;
@@ -241,26 +290,37 @@ export function dressSurface(mesh,lid,field){
         g.setAttribute('_skinpath',new BufferAttribute(path,4));
       }
     }else if(m.name==='body')m.defines.PEOPLE_BODY=1;
-    g.setAttribute('skinVessel',new BufferAttribute(skinVessels(g,m.name),2));
+    const position=skinLandmarks(mesh);
+    const adapted=position!==g.attributes.position;
+    if(adapted)g.setAttribute('skinReference',position);
+    m.defines.PEOPLE_ADAPTED=adapted;
+    g.setAttribute('skinVessel',new BufferAttribute(skinVessels({attributes:{position}},m.name),2));
     // The solar, lamp and colour passes all see the same displaced skin.
     function deform(shader){
       Object.assign(shader.uniforms,field);
-      shader.vertexShader=softTissueGLSL+skinShape+shader.vertexShader
+      shader.vertexShader='#ifdef PEOPLE_ADAPTED\nattribute vec3 skinReference;\n#else\n#define skinReference position\n#endif\n'+
+        softTissueGLSL+skinShape+shader.vertexShader
         .replace('#include <morphtarget_vertex>',`$&
-          vec3 moved=skinOffset(position,normal,uv);
+          vec3 moved=skinOffset(skinReference,normal,uv);
           transformed+=moved;`);
     }
     mesh.customDepthMaterial=new MeshDepthMaterial({depthPacking:RGBADepthPacking});
     mesh.customDistanceMaterial=new MeshDistanceMaterial();
     for(const pass of [mesh.customDepthMaterial,mesh.customDistanceMaterial]){
-      pass.defines={PEOPLE_FACE:m.defines.PEOPLE_FACE??false,PEOPLE_BODY:m.defines.PEOPLE_BODY??false};
+      pass.defines={PEOPLE_FACE:m.defines.PEOPLE_FACE??false,PEOPLE_BODY:m.defines.PEOPLE_BODY??false,
+        PEOPLE_ADAPTED:adapted};
       pass.onBeforeCompile=deform;
     }
     m.onBeforeCompile=shader=>{
       deform(shader);
+      if(arm)arm(shader);
       shader.vertexShader='varying vec3 skinRest,skinMoved; varying vec2 blood;\n'+
+        '#ifdef PEOPLE_ADAPTED\nvarying vec3 skinBind;\n#endif\n'+
         shader.vertexShader.replace('#include <skinning_vertex>',`$&
-          skinRest=position*1000.;
+          skinRest=skinReference*1000.;
+          #ifdef PEOPLE_ADAPTED
+            skinBind=position*1000.;
+          #endif
           blood=skinVessel;
           #ifdef USE_SKINNING
             moved=mat3(skinMatrix)*moved;
@@ -278,7 +338,7 @@ export function dressSurface(mesh,lid,field){
       shader.fragmentShader=shader.fragmentShader
         .replace('#include <lights_physical_pars_fragment>','$&\n'+skinLight+skinFunctions)
         .replace('#include <normal_fragment_maps>','$&\n'+skinDetail)
-        .replace('#include <aomap_fragment>','$&\n'+throughSky);
+        .replace('#include <aomap_fragment>',contactAO('openness')+'\n'+throughSky);
     };
   }
   const eye=profile?.oeil;
@@ -310,6 +370,9 @@ export function dressSurface(mesh,lid,field){
           #ifdef NADIR_DAYLIGHT
             skyReflection*=peopleVis.g;
           #endif
+          // Limit the studio environment behind the lids too. The
+          // separate sky term already includes its own angular mask.
+          reflectedLight.indirectSpecular*=skyOpening*(.54+.46*above);
           reflectedLight.indirectSpecular+=skyReflection;`);
     };
   }

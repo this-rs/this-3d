@@ -1,0 +1,80 @@
+import {Frustum,Matrix4,Sphere,Vector3} from 'three';
+import {createPasserby} from '../../presentation/people-scene.js';
+import {embeddedBytes} from '../../presentation/people-lead.js';
+import {createBodyShadow} from './body-shadow.js';
+import {createAvatar} from './avatar.js';
+import {lightPeople} from './people-light.js';
+import {sidewalkPaths,sidewalkPose} from './sidewalk.js';
+
+// Shadow the actual wrist, elbow and shoulder positions after retargeting.
+// Keep the gait solver's heel and metatarsal contacts in the same frame.
+function contactShadow(actor,sun,material,i){
+  const shadow=createBodyShadow(sun);
+  const {walkerOrigin,walkerBounds,walkerJoints,soleEnds}=shadow.uniforms;
+  Object.assign(material.uniforms,{['passerOrigin'+i]:walkerOrigin,['passerBounds'+i]:walkerBounds,
+    ['passerJoints'+i]:walkerJoints,['passerFeet'+i]:soleEnds});
+  const probes=['LeftHand','RightHand',null,null,null,'LeftArm','RightArm',
+    'Spine3','Hips','LeftForeArm','RightForeArm','LeftLeg','RightLeg','Head'].map(name=>
+      name?actor.group.getObjectByName(name):null);
+  const points=probes.map(()=>new Vector3());
+  return walker=>{
+    if(!walker){walkerOrigin.value[3]=0;return;}
+    probes.forEach((bone,j)=>{
+      if(bone)points[j].setFromMatrixPosition(bone.matrixWorld);
+      else points[j].copy(walker.points[j]);
+    });
+    points[13].y+=.19;
+    shadow.update(points,walker.soles);
+  };
+}
+
+export async function districtPeople(site,elements,anatomy){
+  const paths=sidewalkPaths(site),people=[];
+  try{
+    for(const [i,el] of [...elements].slice(0,paths.length).entries()){
+      const actor=await createPasserby(embeddedBytes(el),el.dataset.pedestrian,{anatomy:anatomy?.(i+1)});
+      people.push({actor,path:paths[i]});
+    }
+  }catch(error){
+    for(const {actor} of people)actor.dispose();
+    throw error;
+  }
+  // The GLBs are shared across relighting. Each view owns its support
+  // history and must not reparent a living rig until it actually draws.
+  function bind({scene,sun,sunMap,light,height,wardrobe,material}){
+    if(people.length)material.defines.PEDESTRIANS=people.length;
+    const shade=people.map(({actor},i)=>contactShadow(actor,sun,material,i));
+    const walkers=people.map(()=>createAvatar({height,sun,light,wardrobe}));
+    const sphere=new Sphere(undefined,1.35),frustum=new Frustum(),matrix=new Matrix4();
+    function draw(renderer,camera,pixels,time,active){
+      let visible=0;
+      camera.updateMatrixWorld();
+      frustum.setFromProjectionMatrix(matrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+      for(const [i,{actor,path}] of people.entries()){
+        const {group}=actor,walker=walkers[i];
+        const pose=sidewalkPose(path,i,time);
+        const base=height(pose.x,pose.z);
+        sphere.center.set(pose.x,base+1,pose.z);
+        if(!active||camera.position.distanceToSquared(sphere.center)>68**2||!frustum.intersectsSphere(sphere)){
+          shade[i]();
+          if(group.parent===scene)group.visible=false;
+          continue;
+        }
+        if(group.parent!==scene){
+          lightPeople(group,sunMap,light.uniforms);
+          scene.add(group);
+        }
+        group.visible=true;
+        const seconds=time+i*1.73;
+        walker.update({...pose,elapsed:seconds,swim:0,base,grounded:true});
+        actor.update(camera,pixels,seconds,walker,pose.speed>.05);
+        shade[i](walker);
+        actor.shade(renderer,camera,pixels,sun);
+        visible++;
+      }
+      return visible;
+    }
+    return {draw,dispose(){for(const walker of walkers)walker.dispose();}};
+  }
+  return {bind,anatomyPoints:people.map(({actor})=>actor.anatomyPoints),dispose(){for(const {actor} of people)actor.dispose();}};
+}

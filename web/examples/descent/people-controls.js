@@ -53,6 +53,8 @@ button:disabled{opacity:.55;cursor:default}
 <button id="sequence" aria-pressed="false" title="Repos, colère, doute, joie, repos">Enchaîner les expressions</button>
 <label><span>Respiration<output for="breath"></output></span><input id="breath" type="range" min="0" max="200" value="100"></label>
 <label><span>Ouverture de la bouche<output for="jaw"></output></span><input id="jaw" type="range" min="0" max="100" value="0"></label>
+<label><span>Élévation des bras<output for="reach">0 %</output></span><input id="reach" type="range" min="0" max="100" value="0"></label>
+<button id="mobility" aria-pressed="false">Lever puis baisser les bras</button>
 <div class="row"><button data-tool="" aria-pressed="true">Sans objet</button><button data-tool="mic" aria-pressed="false">Micro</button><button data-tool="lamp" aria-pressed="false">Lampe</button></div>
 <div class="row" id="actions" style="display:none"><button id="lift">Baisser</button><button id="power">Éteindre</button></div>
 <label><span>Réplique<button type="button" id="reset">Originale</button></span><textarea id="line" rows="3" maxlength="220" spellcheck="false"></textarea></label>
@@ -67,7 +69,7 @@ export function peopleControls(lead,{parent,source,change=()=>{},resume=()=>{},f
   const $=id=>shadow.getElementById(id);
   parent.append(host);
   for(const event of ['keydown','keyup','pointerdown','wheel'])host.addEventListener(event,e=>e.stopPropagation());
-  const state={jaw:0,breath:1,tool:null,lift:0,power:false};
+  const state={reach:0,jaw:0,breath:1,tool:null,lift:0,power:false};
   for(const key of ['breath','jaw']){
     $(key).oninput=()=>{
       state[key]=$(key).valueAsNumber/100;
@@ -108,7 +110,32 @@ export function peopleControls(lead,{parent,source,change=()=>{},resume=()=>{},f
   function reveal(){
     if(window.innerWidth<650)shadow.querySelector('details').open=false;
   }
-  let raised=false,last;
+  let raised=false,last,cycle;
+  const smooth=t=>t*t*(3-2*t);
+  function showReach(value){
+    $('reach').value=String(Math.round(value*100));
+    shadow.querySelector('output[for=reach]').value=$('reach').value+' %';
+  }
+  function stopReach(){
+    cycle=undefined;
+    $('mobility').setAttribute('aria-pressed','false');
+    $('mobility').textContent='Lever puis baisser les bras';
+  }
+  function startReach(){
+    if(state.tool)return;
+    cycle={start:last,from:state.reach};
+    $('mobility').setAttribute('aria-pressed','true');
+    $('mobility').textContent='Garder cette pose';
+    frame('reach');
+    resume();change();reveal();
+  }
+  $('mobility').onclick=()=>cycle?stopReach():startReach();
+  $('reach').oninput=()=>{
+    stopReach();
+    state.reach=$('reach').valueAsNumber/100;
+    showReach(state.reach);
+    change();
+  };
   function showTool(){
     for(const b of shadow.querySelectorAll('[data-tool]'))b.setAttribute('aria-pressed',String((state.tool??'')===b.dataset.tool));
     $('actions').style.display=state.tool?'flex':'none';
@@ -122,6 +149,10 @@ export function peopleControls(lead,{parent,source,change=()=>{},resume=()=>{},f
   for(const b of shadow.querySelectorAll('[data-tool]'))b.onclick=()=>{
     state.tool=b.dataset.tool||null;
     raised=state.power=!!state.tool;
+    stopReach();
+    state.reach=0;
+    showReach(0);
+    $('mobility').disabled=$('reach').disabled=raised;
     if(!raised)state.lift=0;
     showTool();
     if(raised)frame(state.tool);
@@ -202,6 +233,14 @@ export function peopleControls(lead,{parent,source,change=()=>{},resume=()=>{},f
   function sample(seconds){
     const dt=last===undefined?0:Math.min(.2,Math.max(0,seconds-last));
     last=seconds;
+    if(cycle){
+      cycle.start??=seconds;
+      const t=Math.max(0,seconds-cycle.start);
+      state.reach=t<2.2?cycle.from+(1-cycle.from)*smooth(t/2.2):
+        1-smooth(Math.min(1,Math.max(0,t-2.85)/2.45));
+      showReach(state.reach);
+      if(t>=5.3)stopReach();
+    }
     if(demo){
       demo.start??=seconds;
       const elapsed=seconds-demo.start;
@@ -223,5 +262,5 @@ export function peopleControls(lead,{parent,source,change=()=>{},resume=()=>{},f
     }
     return {...state,lift,...talk,power:state.tool==='mic'?!!talk?.text:state.power};
   }
-  return {host,sample,pause,stop,startSequence,dispose(){stop();host.remove();}};
+  return {host,sample,pause,stop,startSequence,startReach,dispose(){stop();host.remove();}};
 }

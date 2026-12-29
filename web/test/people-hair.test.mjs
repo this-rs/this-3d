@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import {equal,ok,rejects} from 'node:assert/strict';
-import {BufferAttribute,Group,Matrix4,Mesh,PerspectiveCamera,Vector3} from 'three';
+import {BufferAttribute,Group,Matrix4,Mesh,OrthographicCamera,PerspectiveCamera,Vector3,Vector4} from 'three';
 import {createFaceSun} from '../presentation/people-sun.js';
 import {createPeopleHair,peopleHairShadowLayer} from '../presentation/people-hair.js';
 
@@ -96,6 +96,29 @@ test('a late or invalid People hair set leaves the authored ribbons intact',asyn
   stage.update();
   stage.dispose();
   ok(hair.visible);
+});
+
+test('strand coverage uses the projected pixel diameter without widening the light pass',async()=>{
+  const {head,gltf,camera}=setup();
+  const strands=createPeopleHair(gltf);
+  await strands.ready;
+  const layer=head.children[1],light=layer.faceShadow(),{material}=layer;
+  equal(material.defines.PEOPLE_STRAND_FILTER,1);
+  equal(light.material.defines.PEOPLE_STRAND_FILTER,undefined);
+  equal(material.transparent,true);
+  equal(material.forceSinglePass,true);
+  for(const view of [camera,new OrthographicCamera(-1,1,1,-1,.05,30)]){
+    for(const depth of [.5,1.3]){
+      view.position.set(0,1.6,depth);
+      strands.update(view,960);
+      const projection=view.projectionMatrix;
+      const clip=new Vector4(0,.0001,-depth,1).applyMatrix4(projection);
+      const pixels=material.uniforms.focalPixels.value*.0001/clip.w;
+      ok(pixels>0&&pixels<1);
+      ok(Math.abs(pixels-480*clip.y/clip.w)<1e-8);
+    }
+  }
+  light.geometry.dispose();light.material.dispose();strands.dispose();
 });
 
 test('the upload redirects temple tips along the jaw without shortening or mutating the GLB',async()=>{

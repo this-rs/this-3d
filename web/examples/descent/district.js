@@ -26,6 +26,14 @@ varying vec4 layer;
 varying vec3 site,face,base,air,scatter;
 #define FOOT
 ${bodyShadow}
+#ifdef PEDESTRIANS
+uniform vec4 passerOrigin0,passerBounds0,passerJoints0[21];
+uniform vec3 passerFeet0[4];
+#if PEDESTRIANS > 1
+uniform vec4 passerOrigin1,passerBounds1,passerJoints1[21];
+uniform vec3 passerFeet1[4];
+#endif
+#endif
 ${finishGLSL}
 void main(){
   vec3 n=normalize(face);
@@ -35,6 +43,14 @@ void main(){
   vec2 shade=throughTrees(site+.065*n,.06,.085);
   vis.r*=mix(1.,shade.x,shade.y);
   float occlusion=swimmerShadow(site.xz,site.y);
+  #ifdef PEDESTRIANS
+  if(passerOrigin0.w>.5&&distance(site.xz,passerOrigin0.xz)<7.)
+    occlusion=max(occlusion,walkerShadow(site-passerOrigin0.xyz,passerBounds0,passerJoints0,passerFeet0));
+  #if PEDESTRIANS > 1
+  if(passerOrigin1.w>.5&&distance(site.xz,passerOrigin1.xz)<7.)
+    occlusion=max(occlusion,walkerShadow(site-passerOrigin1.xyz,passerBounds1,passerJoints1,passerFeet1));
+  #endif
+  #endif
   vis.r*=1.-occlusion;
   vis.g*=1.-.15*occlusion;
   vec2 uv=abs(n.y)>.65?site.xz:vec2(abs(n.z)>abs(n.x)?site.x:site.z,site.y);

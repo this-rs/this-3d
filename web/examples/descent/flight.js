@@ -463,10 +463,17 @@ export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,wa
   const cloudDensity=cloudDetail(),weather=weatherField();
   // The optional People build has its own offline payload. Keep both
   // its decoder and the GLB out of the ordinary lightweight player.
-  const character=typeof __NADIR_LEAD__!=='undefined'&&__NADIR_LEAD__
-    ?import('../../presentation/people-lead.js').then(({embeddedBytes,createPeopleLead})=>
-      createPeopleLead(embeddedBytes(document.getElementById('people-lead')),skin)):undefined;
-  const [initial,materials,trees,lead]=await Promise.all([terrain,images,loadTrees(),character]);
+  const cast=typeof __NADIR_LEAD__!=='undefined'&&__NADIR_LEAD__
+    ?import('../../presentation/people-lead.js').then(async({embeddedBytes,embeddedAnatomy,createPeopleLead})=>{
+      const anatomy=await embeddedAnatomy();
+      const character=createPeopleLead(embeddedBytes(document.getElementById('people-lead')),{...skin,anatomy:anatomy(0)});
+      const residents=document.querySelectorAll('[data-pedestrian]');
+      const crowd=districtSite&&residents.length
+        ?import('./district-people.js').then(({districtPeople})=>districtPeople(districtSite,residents,anatomy)):undefined;
+      return Promise.all([character,crowd]);
+    }):[];
+  const [initial,materials,trees,[lead,people]]=await Promise.all([terrain,images,loadTrees(),cast]);
+  if(lead?.anatomyPoints)canvas.dataset.anatomie=[lead.anatomyPoints,...people?.anatomyPoints??[]].join(',');
   if(context.isContextLost())await recover('chargement du relief et des textures');
   renderer.info.autoReset=false;
   let controls;
@@ -477,7 +484,7 @@ export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,wa
       initial:skin?.expression});
     controls.host.hidden=true;
   }
-  const shared={lead,controls,walkerMass,journal:terrainJournal(trackStorage),renderer,context,stencil,recover,orbitalStart,...materials,trees,cloudDensity,weather,columns:createCloudColumns({weather,cloudDensity}),library:{},refs:0,
+  const shared={lead,people,controls,walkerMass,journal:terrainJournal(trackStorage),renderer,context,stencil,recover,orbitalStart,...materials,trees,cloudDensity,weather,columns:createCloudColumns({weather,cloudDensity}),library:{},refs:0,
     wardrobe:[],programs:new Map(),uploaded:new WeakMap()};
   foliageAtlas(shared.library,initial?.foliar);
   const foliar=twigAtlas(shared.library,initial?.twigs);
@@ -759,6 +766,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   const froth=createFroth({sample:wake.sample,uniforms});
   scene.add(avatar.mesh,splash.mesh,froth.mesh);
   const lead=shared.lead;
+  const pedestrians=site?shared.people?.bind({scene,sun,sunMap,light,height:walkHeight,material:town.material,wardrobe:shared.wardrobe}):null;
   if(lead){
     const key=new THREE.DirectionalLight();
     key.position.copy(sun);
@@ -1384,6 +1392,8 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
           lead.shade(renderer,camera,size.y,sun);
         }
       }
+      const passing=pedestrians?.draw(renderer,camera,size.y,time,!under&&clearance<68)??0;
+      if(shared.people&&canvas.dataset.passants!==String(passing))canvas.dataset.passants=String(passing);
       // The old fixed 2 km switch changed terrain batches and the entire
       // sky in one draw. Below the shell an inward-looking camera can
       // already use the approach material. No need to clear or sample
@@ -1471,7 +1481,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
         storm.lightning||storm.tornado>.04?weatherTime:0,
         tracks.revision,attitude.x,attitude.y,attitude.z,attitude.w,
         avatar.mesh.visible,avatar.mesh.visible&&(wet||runoff.drying||avatar.acting||avatar.settling)?elapsed:0,
-        hiker?.body.active?time:0,
+        hiker?.body.active||passing?time:0,
         avatar.mesh.visible?heading:0,wetsuit];
       const sameView=visiblePose && !forest.timber.growing && key.every((v,i)=>visiblePose[i]===v);
       // A weather tick invalidates radiance, not terrain visibility. A
@@ -1629,6 +1639,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     if(--shared.refs===0){
       shared.controls?.dispose();
       shared.lead?.dispose();
+      shared.people?.dispose();
       shared.impostors.dispose();
       forgetSharedGpu();
       renderer.dispose();
@@ -1655,6 +1666,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     forgetSharedGpu();
   }
   function releaseGpu(){
+    pedestrians?.dispose();
     avatar.dispose();
     habitat.dispose();
     flakes.dispose();
