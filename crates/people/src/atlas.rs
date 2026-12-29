@@ -1048,12 +1048,12 @@ const OF_ARM: &[(&str, &[usize], &[usize])] = &[
     ("forearm, thumb", &[14], &[]),
     ("forearm, back", &[15], &[]),
     ("forearm, inside", &[16], &[]),
-    ("wing", &[31], &[WING]),
-    ("neck, high", &[32], &[]),
-    ("neck, middle", &[33], &[]),
-    ("neck, low", &[34], &[]),
-    ("under the spine", &[35], &[]),
-    ("round", &[36], &[]),
+    ("wing", &[32], &[WING]),
+    ("neck, high", &[33], &[]),
+    ("neck, middle", &[34], &[]),
+    ("neck, low", &[35], &[]),
+    ("under the spine", &[36], &[]),
+    ("round", &[37], &[]),
 ];
 /// The last of the plates.
 const WING: usize = PLATES.len() - 1;

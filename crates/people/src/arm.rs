@@ -816,3 +816,159 @@ impl Arm {
         (self.solid.rest.len(), self.solid.cells.len())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn turned(axis: Vec3, degrees: f32) -> Quat {
+        Quat::from_axis_angle(axis, degrees.to_radians())
+    }
+
+    /// As large as they were measured on people (Holzbaur, Murray, Gold and Delp, 2007, on ten of them, by magnetic resonance: 380 cubic centimetres of deltoid, 262 of the great wing,
+    /// 143 of biceps, 372 of triceps with its third head, give or take a half).
+    #[test]
+    fn muscles_are_as_large_as_on_people() {
+        let arm = Arm::new(0.010);
+        let all = arm.volumes(&arm.rest());
+        let of = |n: &str| {
+            1e6 * all
+                .iter()
+                .filter(|m| m.0.starts_with(n))
+                .map(|m| m.1)
+                .sum::<f32>()
+        };
+        for (name, least, most) in [
+            ("deltoid", 220.0, 540.0),
+            ("wing", 115.0, 410.0),
+            ("biceps", 75.0, 215.0),
+            ("triceps", 185.0, 550.0),
+        ] {
+            println!("{name}: {:.0} cm3", of(name));
+            assert!((least..most).contains(&of(name)), "{name}: {}", of(name));
+        }
+    }
+
+    /// An arm that rises: the muscle that lifts it shortens and swells, none loses its volume, the end of the shoulder blade comes out to the side, and between the two folds of the armpit there
+    /// is a hollow. An elbow that bends has a biceps that stands higher.
+    #[test]
+    fn a_shoulder_moves_as_bones_and_muscles_do() {
+        let arm = Arm::new(0.013);
+        let rest = arm.rest();
+        let still = arm.moved((&Held::REST, &rest), &Held::REST, 24);
+        let level = Held::raised(turned(Vec3::Z, 48.0));
+        let x = arm.moved((&Held::REST, &still), &level, 32);
+        let of = |h: &Held, n: &str| {
+            let k = muscles().position(|m| m == n).unwrap();
+            arm.does(h)[k]
+        };
+        // (Some twenty-five millimetres from the middle of the joint, on a way of a hundred and fifty: that is by how much it shortens.)
+        let up = Held::raised(turned(Vec3::Z, 110.0));
+        assert!((0.80..0.93).contains(&of(&level, "deltoid, side").long));
+        assert!((0.62..0.80).contains(&of(&up, "deltoid, side").long));
+        assert!(of(&up, "wing").long > 1.1 && of(&up, "chest, low").long > 1.1);
+        assert!(of(&level, "chest, low").long > 1.02);
+        assert!(of(&level, "deltoid, side").pull > 2.0 * of(&Held::REST, "triceps, long").pull);
+        for (name, _, is) in arm.volumes(&x) {
+            assert!((is - 1.0).abs() < 0.12, "{name}: {is} of its volume");
+        }
+        // The blade: its lower end.
+        let (turn, by) = arm.bones(&level)[Bone::Blade as usize];
+        let end = Vec3::new(0.090, 1.258, -0.092);
+        assert!((turn * end + by).x > end.x + 0.015, "{}", turn * end + by);
+        // Higher over the point of the shoulder than bones alone have it, and hollow between the folds.
+        let (skin, was) = (arm.outside(&x), arm.outside(&still));
+        let f = Frame::shipped();
+        let out = |at: [f32; 3]| -> usize {
+            (0..arm.skin.len())
+                .min_by(|a, b| {
+                    let far = |i: usize| f.mean[arm.skin[i].0 as usize].distance(Vec3::from(at));
+                    far(*a).total_cmp(&far(*b))
+                })
+                .unwrap()
+        };
+        let (before, behind, pit) = (
+            skin[out([0.172, 1.325, 0.045])],
+            skin[out([0.185, 1.310, -0.065])],
+            skin[out([0.193, 1.314, -0.015])],
+        );
+        assert!(
+            pit.y > 0.5 * (before.y + behind.y) + 0.004,
+            "{before} {pit} {behind}"
+        );
+        assert!(
+            was.iter()
+                .zip(&skin)
+                .all(|(a, b)| a.is_finite() && b.is_finite())
+        );
+        // An elbow.
+        let hinge = {
+            let j = |n: &str| f.joints[joint(n)];
+            let (s, e, w) = (j("l_uparm"), j("l_lowarm"), j("l_wrist"));
+            (e - s).cross(w - e).normalize()
+        };
+        let bent = Held {
+            elbow: turned(hinge, 95.0),
+            ..Held::REST
+        };
+        let y = arm.outside(&arm.moved((&Held::REST, &still), &bent, 32));
+        let belly = out([0.275, 1.285, 0.055]);
+        let way = (arm.elbow - arm.shoulder).normalize();
+        let from = |p: Vec3| {
+            let d = p - arm.shoulder;
+            (d - way * d.dot(way)).length()
+        };
+        println!(
+            "the biceps stands {:.1} mm higher",
+            1000.0 * (from(y[belly]) - from(was[belly]))
+        );
+        assert!(from(y[belly]) > from(was[belly]) + 0.002);
+    }
+
+    /// The collarbone stays where it is while an arm hangs, and has gone up by some twenty-five degrees when it is upright.
+    #[test]
+    fn a_collarbone_goes_up_with_its_arm() {
+        let up = |z: f32| {
+            let q = rhythm(turned(Vec3::Z, z));
+            (q * Vec3::X).y.asin().to_degrees()
+        };
+        assert!(up(-30.0).abs() < 4.0, "{}", up(-30.0));
+        assert!((22.0..34.0).contains(&up(120.0)), "{}", up(120.0));
+        assert!(up(48.0) > up(10.0) && up(120.0) > up(48.0));
+    }
+
+    /// Where the atlas raises a skin for a muscle is over the muscle of that name.
+    #[test]
+    fn the_atlas_and_the_arm_speak_of_the_same_muscles() {
+        let f = Frame::shipped();
+        let n = crate::body::normals(&f.mean, &f.triangles);
+        let man = crate::atlas::Covered {
+            flesh: 1.4,
+            fat: 0.003,
+            woman: 0.0,
+        };
+        for m in MUSCLES {
+            let (mut sum, mut all) = (0.0, 0.0);
+            for (q, n) in f.mean.iter().zip(&n).filter(|(q, _)| q.x > 0.0) {
+                let h = man.swells(*q, *n, m.name).max(0.0);
+                // (Those that are one body are looked at as one.)
+                let kin = |n: &str| n.split(',').next() == m.name.split(',').next();
+                let far = MUSCLES
+                    .iter()
+                    .zip(&Arm::levers().ways)
+                    .filter(|(o, _)| kin(o.name))
+                    .flat_map(|(_, w)| w.windows(2))
+                    .map(|w| rod(*q, (w[0].0, w[1].0, 0.0)))
+                    .fold(f32::MAX, f32::min);
+                sum += h * far;
+                all += h;
+            }
+            if m.name == "saw" {
+                assert_eq!(all, 0.0);
+                continue;
+            }
+            println!("{}: {:.0} mm from its middle", m.name, 1000.0 * sum / all);
+            assert!(sum / all < 0.045, "{}: {} m away", m.name, sum / all);
+        }
+    }
+}
