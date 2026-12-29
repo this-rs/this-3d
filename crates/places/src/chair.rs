@@ -196,7 +196,7 @@ pub struct Part {
     pub mesh: Mesh,
     pub chart_quality: Quality,
 }
-fn native(
+pub(crate) fn native(
     name: &str,
     slot: &'static str,
     p: Maillage,
@@ -241,7 +241,7 @@ fn native(
         chart_quality,
     })
 }
-fn sweep(name: &str, r: f64, path: &[[f64; 3]], scale: &[f64]) -> Result<Part, String> {
+pub(crate) fn sweep(name: &str, r: f64, path: &[[f64; 3]], scale: &[f64]) -> Result<Part, String> {
     let mut p =
         balayage(&cercle(r, 24), path, scale, 0.0, false, true).map_err(|e| e.to_string())?;
     let (charts, quality) = metric_uv::sweep(&mut p, 24).map_err(|e| format!("{name}: {e}"))?;

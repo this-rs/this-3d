@@ -4,6 +4,16 @@ on:
     paths:
       - '.github/workflows/nadir-native-world.yml'
       - 'crates/clusters/examples/nadir_scene.rs'
+      - 'crates/places/src/furnish.rs'
+      - 'crates/places/src/furnish/**'
+      - 'crates/places/src/chair.rs'
+      - 'crates/places/src/opening.rs'
+      - 'crates/places/src/dress/props.rs'
+      - 'crates/places/examples/rich_room_capture.rs'
+      - 'crates/places/tests/rich_room_programme.rs'
+      - 'crates/generation/**'
+      - 'crates/clusters/gpu/**'
+      - 'crates/clusters-gpu/examples/frames.rs'
       - 'web/test/nadir-native-*.mjs'
       - 'web/examples/descent/nadir-native-shop.html'
   workflow_dispatch:
@@ -94,6 +104,44 @@ jobs:
             native-world/parcel/place.glb
             native-world/parcel/place.pics
             native-world/scene/*
+      - name: Qualify rich source programmes and cook actual rich district on this commit
+        run: |
+          set -o pipefail
+          mkdir -p native-rich
+          cp native-world/{commit.txt,tree.txt} native-rich/
+          ln -s "$PWD/native-world/source" native-rich/source
+          cargo test --release --locked -p this-3d-places --test rich_room_programme -- --nocapture | tee native-rich/programme-tests.log
+          ID='nadir/1/front/15/16383/16384/13721/waterfront/1/2/1'
+          cargo run --release --locked -p this-3d-places --example rich_room_capture -- native-rich/parcel "$ID" cafe warm 4 1400 2 2 | tee native-rich/parcel.log
+          node --input-type=module <<'JS'
+          import fs from 'node:fs'; import assert from 'node:assert/strict';
+          const read=p=>JSON.parse(fs.readFileSync(p));
+          assert.deepEqual(read('native-rich/parcel/source.json'),read('native-world/parcel/source.json'));
+          JS
+          cargo run --release --locked -p this-3d-clusters --example nadir_scene -- native-rich/source native-rich/parcel native-rich/scene --rich | tee native-rich/cook.log
+          node web/test/nadir-native-rich.mjs prepare native-rich | tee native-rich/visual-source.log
+          node web/test/nadir-static-v2.mjs prepare native-rich/scene | tee native-rich/gi-source.log
+          node --input-type=module <<'JS'
+          import fs from 'node:fs'; import assert from 'node:assert/strict';
+          const base='native-rich/scene/';
+          const gi=JSON.parse(fs.readFileSync(base+'scene-static-v2-broad.json'));
+          assert.equal(gi.things.length,3); assert.equal(gi.views.length,1);
+          const fixed=gi.views[0]; assert.ok(fixed.whole&&fixed.bounced&&fixed.shadow);
+          const reference={...gi,views:Array.from({length:64},(_,i)=>({...fixed,calm:i===63}))};
+          fs.writeFileSync(base+'scene-static-v2-legacy.json',JSON.stringify(reference));
+          JS
+          (cd native-rich && sha256sum parcel/* scene/* > rich-assets.sha256)
+      - uses: actions/upload-artifact@v4
+        if: ${{ success() }}
+        with:
+          name: nadir-native-rich-cooked
+          path: |
+            native-rich/commit.txt
+            native-rich/tree.txt
+            native-rich/*.log
+            native-rich/rich-assets.sha256
+            native-rich/parcel/*
+            native-rich/scene/*
   native-metal:
     needs: cook
     runs-on: macos-26
@@ -113,6 +161,7 @@ jobs:
           name: nadir-native-cooked-scene
           path: native-world
       - name: Verify the exact CPU-produced scene and actual renderer identity
+        id: exact-world
         run: |
           test "$(git rev-parse HEAD)" = "$(cat native-world/commit.txt)"
           test "$(git rev-parse 'HEAD^{tree}')" = "$(cat native-world/tree.txt)"
@@ -171,3 +220,106 @@ jobs:
             native-world/scene/direct/told.json
             native-world/scene/direct/7.rgba
             native-world/scene/direct/7.seen
+
+      - uses: actions/download-artifact@v4
+        if: ${{ always() && steps.exact-world.outcome == 'success' }}
+        id: rich-download
+        with:
+          name: nadir-native-rich-cooked
+          path: native-rich
+      - name: Verify exact current rich source scene before native rendering
+        if: ${{ always() && steps.rich-download.outcome == 'success' }}
+        id: rich-inputs
+        run: |
+          test "$(git rev-parse HEAD)" = "$(cat native-rich/commit.txt)"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$(cat native-rich/tree.txt)"
+          (cd native-rich && shasum -a 256 -c rich-assets.sha256)
+          ln -s "$PWD/native-world/source" native-rich/source
+      - name: Render actual rich world in existing native Metal renderer
+        if: ${{ always() && steps.rich-inputs.outcome == 'success' }}
+        id: rich-render
+        run: |
+          OUT="$PWD/native-rich/scene"
+          (cd crates/clusters-gpu && cargo run --release --locked --example frames -- "$OUT/scene-rich-native.json" "$OUT/rich-seen")
+      - name: Require actual Metal rich object ownership and real exterior in pixels
+        if: ${{ always() && steps.rich-render.outcome == 'success' }}
+        run: |
+          node web/test/nadir-native-rich.mjs verify native-rich
+          (cd native-rich/scene && shasum -a 256 rich-seen/{19,39,59}.{rgba,seen} rich-seen/told.json rich-visual-receipt.json > ../rich-native-pixels.sha256)
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && steps.rich-download.outcome == 'success' }}
+        with:
+          name: nadir-native-rich-world-pixels
+          path: |
+            native-rich/commit.txt
+            native-rich/tree.txt
+            native-rich/*.sha256
+            native-rich/scene/receipt.json
+            native-rich/scene/scene-rich-native.json
+            native-rich/scene/visual-owner-source.json
+            native-rich/scene/rich-visual-receipt.json
+            native-rich/scene/rich-seen/told.json
+            native-rich/scene/rich-seen/19.rgba
+            native-rich/scene/rich-seen/19.seen
+            native-rich/scene/rich-seen/39.rgba
+            native-rich/scene/rich-seen/39.seen
+            native-rich/scene/rich-seen/59.rgba
+            native-rich/scene/rich-seen/59.seen
+      - name: Validate explicit static GI v2 analytic paths on actual Apple Metal
+        if: ${{ always() && steps.rich-inputs.outcome == 'success' }}
+        id: gi-analytic
+        run: |
+          set -o pipefail
+          THIS_3D_GPU=1 cargo test --release --locked --manifest-path crates/clusters-gpu/Cargo.toml --test frames gi_v2_static_analytic_ -- --ignored --nocapture --test-threads=1 | tee native-rich/gi-analytic.log
+          test "$(grep -c 'GI V2 actual adapter:.*Apple.*Metal' native-rich/gi-analytic.log)" = '2'
+          grep -q '2 passed; 0 failed' native-rich/gi-analytic.log
+      - name: Render actual rich world using explicit fixed-view GI v2 and legacy reference
+        if: ${{ always() && steps.rich-inputs.outcome == 'success' && steps.gi-analytic.outcome == 'success' }}
+        id: gi-render
+        run: |
+          OUT="$PWD/native-rich/scene"
+          (cd crates/clusters-gpu && cargo run --release --locked --example frames -- "$OUT/scene-static-v2-broad.json" "$OUT/gi-v2" --static-gi-v2 --gi-warmup-limit=512 --gi-sample-frames=64 --gi-drain-limit=512)
+          (cd crates/clusters-gpu && cargo run --release --locked --example frames -- "$OUT/scene-static-v2-legacy.json" "$OUT/gi-legacy")
+      - name: Require actual Metal complete GI paths and unchanged visible identity
+        if: ${{ always() && steps.gi-render.outcome == 'success' }}
+        run: |
+          node web/test/nadir-static-v2.mjs verify native-rich/scene broad native-rich/scene/gi-v2
+          node --input-type=module <<'JS'
+          import fs from 'node:fs'; import assert from 'node:assert/strict';
+          const base='native-rich/scene/'; const read=p=>JSON.parse(fs.readFileSync(base+p)); const bytes=p=>fs.readFileSync(base+p);
+          const gi=read('scene-static-v2-broad.json'), legacy=read('scene-static-v2-legacy.json');
+          assert.deepEqual(legacy,{...gi,views:Array.from({length:64},(_,i)=>({...gi.views[0],calm:i===63}))});
+          const a=read('gi-v2/told.json'),b=read('gi-legacy/told.json'),receipt=read('gi-v2/0.gi-v2.json');
+          assert.match(a.name,/Apple.*Metal/i); assert.match(b.name,/Apple.*Metal/i); assert.equal(a.adapter.backend,'Metal'); assert.doesNotMatch(a.name,/software|swiftshader|llvmpipe/i);
+          assert.equal(a.views.length,1); assert.equal(b.views.length,64); assert.equal(receipt.status,'complete');
+          const t=a.views[0], l=b.views[63], ledger=t.staticGiV2.ledger;
+          assert.equal(t.short.length,0); assert.equal(l.short.length,0); assert.equal(t.waiting,0); assert.equal(t.pictures[1]+t.pictures[2],0);
+          assert.ok(ledger.visibleTiles>0); assert.equal(ledger.completeVisibleTiles,ledger.visibleTiles); assert.equal(ledger.pending,0); assert.equal(ledger.violations,0); assert.equal(ledger.admitted,ledger.committed); assert.ok(ledger.admitted>0);
+          assert.equal(receipt.checkpoints.at(-1).phase,'complete'); assert.deepEqual(receipt.checkpoints.at(-1).ledger,ledger);
+          const n=gi.width*gi.height, rgba=bytes('gi-v2/0.rgba'), seen=bytes('gi-v2/0.seen'), ref=bytes('gi-legacy/63.rgba'), refSeen=bytes('gi-legacy/63.seen');
+          assert.equal(rgba.length,n*4); assert.equal(seen.length,n*12); assert.equal(ref.length,n*4); assert.equal(refSeen.length,n*12);
+          assert.ok(seen.equals(refSeen),'fixed-view GI changes actual visible source identity');
+          let min=255,max=0,changed=0,owners=[0,0,0,0];
+          for(let i=0;i<n;i++){ const who=seen.readUInt32LE(i*12); if(who===0xffffffff)owners[3]++; else{assert.ok(who<3);owners[who]++;} for(let k=0;k<3;k++){const k0=i*4+k; min=Math.min(min,rgba[k0]);max=Math.max(max,rgba[k0]);changed+=Number(rgba[k0]!==ref[k0]);} }
+          assert.ok(max-min>=8&&owners.slice(0,3).every(n=>n>0),'true rich interior/district/terrain must remain visible');
+          assert.ok(changed>0,'explicit GI must produce an observable lighting difference');
+          console.log({ledger,owners,range:[min,max],changed,legacyFrames:l.frames,giFrames:t.frames,adapter:a.adapter});
+          JS
+          (cd native-rich/scene && shasum -a 256 gi-v2/0.{rgba,seen,gi-v2.json,gi-v2-ledger.bin,gi-v2-before-drain.bin} gi-v2/told.json gi-legacy/63.{rgba,seen} gi-legacy/told.json > ../gi-rich-pixels.sha256)
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && steps.rich-download.outcome == 'success' }}
+        with:
+          name: nadir-static-gi-v2-real-world-witness
+          path: |
+            native-rich/commit.txt
+            native-rich/tree.txt
+            native-rich/gi-analytic.log
+            native-rich/gi-rich-pixels.sha256
+            native-rich/scene/scene-static-v2-*.json
+            native-rich/scene/static-v2-scene-manifest.json
+            native-rich/scene/gi-v2/static-v2-native-proof.json
+            native-rich/scene/gi-v2/0.*
+            native-rich/scene/gi-v2/told.json
+            native-rich/scene/gi-legacy/63.rgba
+            native-rich/scene/gi-legacy/63.seen
+            native-rich/scene/gi-legacy/told.json

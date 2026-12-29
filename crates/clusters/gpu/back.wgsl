@@ -119,3 +119,76 @@ fn back(@builtin(global_invocation_id) index: vec3<u32>) {
   put_four(kept + 12u, vec4<u32>(color_told(falls) + vec2<u32>(0u, pack2x16float(vec2<f32>(0.0, worth))), color_told(color)));
 }
 const UNKNOWN_COUNTS = 0.125;
+
+// Actual static V2 transport: same material, shadow, direct lamp and sky
+// evaluation as back(), but the sampled path stays pending until completion.
+@compute @workgroup_size(8,8)
+fn back_v2(@builtin(global_invocation_id) id:vec3<u32>){
+ if(any(id.xy>=view.tiles)||!v2_valid()){return;}
+ let tile=tile_at(vec2<i32>(id.xy));let h=v2_header();
+ var s=v2_slot(tile);
+ let primary=s.token.w==V2_PRIMARY_HIT;
+ if(!primary&&s.token.w!=V2_SECONDARY_HIT){return;}
+ let t=v2_token(s);
+ if(path_check(s,h,h.hash_a,h.hash_b,t)!=PATH_OK||t.tile!=tile||s.ray_state.w>view.count){
+  v2_fault(tile,s,PATH_TOKEN);return;
+ }
+ let far=bitcast<f32>(s.ray_state.x);let which=s.ray_state.z;
+ if(!(far>=0.0&&far<=GI_MAX)){v2_fault(tile,s,PATH_VALUE);return;}
+ let there=which<MET_INSIDE;let lump=select(0u,which>>8u,there);
+ let start=bitcast<vec3<f32>>(s.ray_start.xyz);let way=opened_out(s.ray_start.w);
+ let place=start+way*far;
+ var face=vec3<f32>(0.0,0.0,1.0);
+ if(there){face=across_at(Meeting(far,lump,which&127u,true,0u),way);}
+ seed=mixed(s.origin_normal.w+mixed(view.count+3u));
+ var bare=select(vec3<f32>(0.0),beyond(way)*(0.5*TURN),which==MET_NOBODY);
+ var color=vec3<f32>(0.0);
+ if(there){
+  let foot=foot_at(place);
+  let rough=near_number(lump_at(lump)+LUMP_OFF);
+  color=color_there(lump,which&127u,place,max(foot,0.05*far));
+  var sun=vec2<f32>(0.0,1.0);
+  if(any(view.sunlight.rgb>vec3<f32>(0.0))){sun=sun_on_v2(place,face,foot,rough);}
+  let lamp=lamps_on_v2(place,face,foot,rough);
+  if(sun.y==0.0||lamp.w==0.0){return;} // path stays HIT_READY, shadow pages requested; frozen near keeps hit valid
+  bare=color*(view.sunlight.rgb*sun.x+lamp.rgb)+near_triple(lump_at(lump)+12u)*(0.5*TURN);
+ }
+ if(!gi_valid(bare,true)||!path_rho(color)){v2_fault(tile,s,PATH_VALUE);return;}
+ let l=v2_ledger(tile);
+ if(primary){
+  if(!v2_same_identity(tile,s.origin_id.xyz)){v2_fault(tile,s,PATH_TOKEN);return;}
+  let worth=bitcast<f32>(s.origin_normal.y);let direct=bare*worth;
+  let begun=gi_begin(l,t.epoch,t.seq,direct,opened_out(s.origin_place.w)*brightness(direct));
+  if(begun.code!=GI_OK){v2_fault(tile,s,PATH_ORDER);return;}
+  var identity=v2_identity(tile);
+  let close=1.0/max(far+2.0*tile_wide(glow_number(spot_of(tile)+11u)),1e-3);
+  let near_sum=bitcast<f32>(identity.w)+close;
+  if(!(near_sum>=0.0&&near_sum<=GI_MAX)){v2_fault(tile,s,PATH_OVERFLOW);return;}
+  identity.w=bitcast<u32>(near_sum);
+  if(!there||all(color==vec3<f32>(0.0))){
+   let done=gi_finish(begun.record,t.epoch,t.seq,vec3<f32>(0.0),vec3<f32>(0.0));
+   if(done.code!=GI_OK){v2_fault(tile,s,PATH_ORDER);return;}
+   v2_put_ledger(tile,done.record);v2_put_identity(tile,identity);v2_put_slot(tile,path_empty());return;
+  }
+  // One secondary is always admitted. Its subsequent survival roulette
+  // is done only after an *actual* local hit, never from missing cache data.
+  var next_seed=s.origin_normal.w;
+  next_seed=path_mixed(next_seed);let u=path_chance(next_seed);
+  next_seed=path_mixed(next_seed);let v=path_chance(next_seed);
+  s.origin_normal.w=next_seed;s.origin_normal.z=0u;s.token.w=PATH_WAIT_RAY;
+  s.ray_start=vec4<u32>(bitcast<vec3<u32>>(place),0u);
+  s.ray_state=vec4<u32>(bitcast<u32>(u),bitcast<u32>(v),folded(face),0u);
+  s.throughput=vec4<u32>(bitcast<vec3<u32>>(color*worth),0u);
+  s.indirect=vec4<u32>(0u);
+  v2_put_ledger(tile,begun.record);v2_put_identity(tile,identity);v2_put_slot(tile,s);return;
+ }
+ s.token.w=PATH_TRACE;
+ let kind=select(select(PATH_INSIDE,PATH_SKY,which==MET_NOBODY),PATH_SURFACE,there);
+ let continued=path_hit(s,h,h.hash_a,h.hash_b,t,s.origin_normal.z,bitcast<f32>(s.ray_state.y),PathHit(kind,place,folded(face),bare,color));
+ if(continued.code!=PATH_OK){v2_fault(tile,s,continued.code);return;}
+ if(continued.slot.token.w==PATH_COMPLETE){
+  let committed=path_commit(continued.slot,l,h,h.hash_a,h.hash_b,t,tile);
+  if(committed.code!=PATH_OK){v2_fault(tile,continued.slot,committed.code);return;}
+  v2_put_ledger(tile,committed.ledger);v2_put_slot(tile,committed.slot);
+ }else{v2_put_slot(tile,continued.slot);}
+}

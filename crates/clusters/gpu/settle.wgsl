@@ -201,3 +201,36 @@ fn smooth_four(@builtin(global_invocation_id) id: vec3<u32>) {
     textureStore(known, id.xy, told_in_four(smoother(vec2<i32>(id.xy), 4, 1u)));
   }
 }
+
+// Publish only a completed static V2 ledger. A pending sample never becomes
+// zero indirect light; retain the previous compatible completed tile.
+@compute @workgroup_size(8,8)
+fn settle_v2(@builtin(global_invocation_id) id:vec3<u32>){
+ if(any(id.xy>=view.tiles)||!v2_valid()){return;}
+ let tile=tile_at(vec2<i32>(id.xy));let spot=spot_of(tile);let to=past_of(tile,0u);
+ let far=glow_number(spot+11u);
+ let place=glow_triple(spot);let normal=opened_out(glow_word(spot+3u));
+ let empty=Glow(place,normal,vec3<f32>(0.0),vec3<f32>(0.0),0.0,0.0);
+ if(far==0.0){tell(to,Glow(place,normal,vec3<f32>(0.0),vec3<f32>(0.0),-1.0,0.0));return;}
+ let id_now=glow_four(spot+4u).xyz;
+ if(!v2_same_identity(tile,id_now)){tell(to,empty);return;}
+ let l=v2_ledger(tile);let h=v2_header();
+ if(gi_check(l,h.epoch.x)!=GI_OK){tell(to,empty);return;}
+ let e=gi_estimate(l);
+ if(e.complete){
+  let near_sum=bitcast<f32>(v2_identity(tile).w);
+  let near=near_sum/f32(e.n);
+  if(!(near>=0.0&&near<=GI_MAX)){tell(to,empty);return;}
+  let light=e.direct+e.indirect;let lean=e.d_lean+e.i_lean;
+  if(!gi_valid(light,true)||!gi_valid(lean,false)||any(light>vec3<f32>(60000.0))||any(abs(lean)>vec3<f32>(60000.0))){
+    v2_fault(tile,v2_slot(tile),PATH_OVERFLOW);tell(to,empty);return;
+  }
+  tell(to,Glow(place,normal,light,lean,f32(min(e.n,512u)),near));
+ }else{
+  let before=glow_at(past_of(tile,1u));
+  // Header epoch + fixed sample point + canonical id gate are invariant.
+  // This is the last fully committed estimate, never the incomplete mean.
+  if(before.many>0.0){tell(to,Glow(place,normal,before.light,before.lean,before.many,before.near));}
+  else{tell(to,empty);}
+ }
+}

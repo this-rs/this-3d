@@ -468,6 +468,27 @@ fn sporty() -> &'static (Design, Person) {
 
 #[test]
 fn what_is_worn_close_is_cut_to_a_pattern_and_lies_on_the_skin() {
+    // The global silhouette alone can pass even when the local fitting
+    // ceiling is wrong. Independently check the physical constraint that
+    // the real cloth optimizer uses before checking the full worn garment.
+    use this_3d_people::close::Piece;
+    for piece in [Piece::Top { under: 1.17 }, Piece::Tank] {
+        let centre = piece.maximum_skin_gap(glam::Vec3::new(0.0, 1.30, 0.12));
+        let outer = piece.maximum_skin_gap(glam::Vec3::new(0.09, 1.30, 0.12));
+        assert!(
+            centre <= 0.009 && outer >= 0.025 && outer - centre >= 0.016,
+            "a close top must follow the sternum: centre {centre} m, outer {outer} m"
+        );
+        let mut previous = centre;
+        for i in 1..=90 {
+            let x = i as f32 * 0.001;
+            let right = piece.maximum_skin_gap(glam::Vec3::new(x, 1.30, 0.12));
+            let left = piece.maximum_skin_gap(glam::Vec3::new(-x, 1.30, 0.12));
+            assert_eq!(right, left);
+            assert!(right >= previous && right <= 0.03000001);
+            previous = right;
+        }
+    }
     let (d, p) = sporty();
     let body = p.body.as_ref().unwrap();
     let skin = &body.skin.0;

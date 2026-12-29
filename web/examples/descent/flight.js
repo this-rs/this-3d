@@ -26,7 +26,9 @@ import {createWaterContact} from './water-contact.js';
 import {createSnowfall} from './snowfall.js';
 import {createRunoffMap} from './runoff-map.js';
 import {createTread} from './tread.js';
-import {grid,radius,route,flightClearance,fov,eyeHeight,selectTerrain} from './site.js';
+import {grid,radius,route,flightClearance,fov,fieldOfView,eyeHeight,selectTerrain} from './site.js';
+import {pixelShare} from './pixel.js';
+import {createRebuild} from './rebuild.js';
 import {flightPreparation} from './flight-preparation.js';
 import {regionalFloor,groundVertex,groundFragment,skyVertex,skyFragment,cloudFragment} from './shaders.js';
 import {reliefMap} from './relief.js';
@@ -609,6 +611,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   if(hiker)grove.placeHiker(hiker.mesh);
   await yieldFrame();
   const treeline=createTreeline(data,shared.impostors,sun,treeLight,forest,prepared?.trees);
+  grove.room.also(treeline.gap);
   const canopies=packCanopies(forest.shadow,treeline.shadow),transmission=createTransmission();
   const path=groundLayers(trail,shared.powder,canopies,forest.aerial);
   forest.aerial=undefined; // The array texture now owns the restoration copy.
@@ -654,7 +657,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     ...transmission.uniforms,...sunMap.uniforms,groveShadow:{value:grove.shadow},forestShadow:{value:canopies},
     fineLevel:{value:0},blend:{value:1},size:{value:size},mirror:{value:mirror.texture},
   };
-  const habitat=createHabitat({origin,groundAt:tread.height,uniforms,plantingMask});
+  const habitat=createHabitat({origin,groundAt:tread.height,uniforms,room:grove.room,plantingMask});
   const flakes=createSnowfall({sun,seed,dayObscuration});
   const materialAt=impactTerrain(origin,uniforms,flow.iceAt);
   const strikes=createWaterContact({sun,seed,groundAt,materialAt,onIndent:tracks.onIndent,depthAt:flow.depthAt,surfaceAt:lake.height,sampleAt:lake.sample,dayObscuration});
@@ -844,15 +847,21 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     canvas.addEventListener('webglcontextrestored',tracks.restore);
     canvas.addEventListener('webglcontextrestored',flow.restore);
   }
-  function resize(w,h){
+  let screen;
+  // `shown` is the size on the screen, where that is larger than what is
+  // drawn: see rebuild.js.
+  function resize(w,h,shown){
     if(!Number.isInteger(w)||!Number.isInteger(h)||Math.min(w,h)<1)throw new RangeError('Invalid viewport');
     invalidate();
-    if(canvas.width!==w||canvas.height!==h)renderer.setSize(w,h,false);
+    const W=Math.max(w,shown?.width??w),H=Math.max(h,shown?.height??h);
+    screen=W>w||H>h?{width:W,height:H}:undefined;
+    if(!screen&&shared.rebuild){shared.rebuild.dispose();shared.rebuild=undefined;}
+    if(canvas.width!==W||canvas.height!==H)renderer.setSize(W,H,false);
+    renderer.setViewport(0,0,w,h);
     camera.aspect=w/h;
     // Keep the entire planet in frame in portrait as well. Focal length
     // stays constant for the whole flight at a given viewport size.
-    camera.fov=camera.aspect>=.85 ? fov :
-      360/Math.PI*Math.atan(Math.tan(fov*Math.PI/360)*.85/camera.aspect);
+    camera.fov=fieldOfView(camera.aspect);
     size.set(w,h);
     line.resize(w,h);
     camera.updateProjectionMatrix();
@@ -1093,7 +1102,22 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     return pickLocation(origin,eye,ray.applyQuaternion(attitude));
   }
 
-  function draw(progress,{yaw=0,pitch=0,x=0,z=0,cull=true,clipWaterline=cull,elapsed=0,time=elapsed,weatherTime=0,observer='human',orbit,aim,inspectFall,hailProgress=1,inspectWaves=false,inspectRipples=false,groundCamera,
+  function draw(...args){
+    pixelShare.value=screen?size.y/screen.height:1;
+    if(!screen)return drawFrame(...args);
+    const rebuild=shared.rebuild??=createRebuild(renderer);
+    rebuild.resize(size.x,size.y,screen.width,screen.height);
+    if(rebuild.owner!==scene)rebuild.forget();
+    rebuild.owner=scene;
+    rebuild.begin(camera);
+    try{
+      const report=drawFrame(...args);
+      rebuild.end(camera);
+      report.settling=rebuild.settling;
+      return report;
+    }finally{camera.clearViewOffset();}
+  }
+  function drawFrame(progress,{yaw=0,pitch=0,x=0,z=0,cull=true,clipWaterline=cull,elapsed=0,time=elapsed,weatherTime=0,observer='human',orbit,aim,inspectFall,hailProgress=1,inspectWaves=false,inspectRipples=false,groundCamera,
     thirdPerson=false,detail=false,grazing=false,handFocus=0,footContact,snowfall=0,snowTime=time,fallTime=weatherTime,faunaTime=time,distance=0,moving=false,run=false,heading=yaw,pace,exertion,dive=0,wetsuit=false}={}) {
     seconds.value=time;
     shared.impostors.refresh();
@@ -1629,6 +1653,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     if(--shared.refs===0){
       shared.lead?.dispose();
       shared.impostors.dispose();
+      shared.rebuild?.dispose();
       forgetSharedGpu();
       renderer.dispose();
     }
@@ -1674,7 +1699,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     bathymetry.dispose();
     grove.dispose();
     forest.dispose();
-    sunMap.dispose();
+    sunMap.release();
     field.dispose();
     relief.map.dispose();
     rockFace.dispose();
@@ -1715,6 +1740,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     parcelView?.dispose();
     district?.dispose();
     releaseGpu();
+    sunMap.dispose();
     release();
   }};
 }

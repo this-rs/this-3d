@@ -3,6 +3,7 @@ import {plantWindGLSL,plantLight,growingSun,crownShadow} from './plant-light.js'
 import * as THREE from 'three';
 import {districtSite,districtDistance} from './district-site.js';
 import {trailDistance} from './site.js';
+import {pixelShare} from './pixel.js';
 import {createTrampling} from './trampling.js';
 import {groundMix} from './ground-form.js';
 import {createBracken,fernRadius,plantCoverage} from './bracken.js';
@@ -277,6 +278,7 @@ const vertex=plantWindGLSL+/* glsl */`
     gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
   }`;
 const fragment=/* glsl */`
+  uniform float pixelShare;
   uniform sampler2D herbs;
   varying vec2 coord;
   varying vec3 pigment;
@@ -293,12 +295,12 @@ const fragment=/* glsl */`
       // must not fill a 2 m rectangle or bleed from the adjacent tile.
       // Measure before fract so a tile boundary is never a derivative.
       vec2 tile=coord*4.;
-      vec2 span=fwidth(tile);
+      vec2 span=pixelShare*fwidth(tile);
       float footprint=max(span.x,span.y);
       // Take the implicit texture derivatives before any lanes exit.
       // An empty texel cannot contribute even before the edge taper.
       float oblique=clamp(7.*abs(span.x-span.y),0.,1.);
-      vec4 c=texture2D(herbs,coord,-.25-.68*oblique);
+      vec4 c=texture2D(herbs,coord,log2(pixelShare)-.25-.68*oblique);
       float resolved=1.-smoothstep(.042,.147,footprint);
       // Below one pixel per stem the mean alpha already measures the
       // visible fraction of the blades. A second hard knee at this scale
@@ -533,7 +535,7 @@ export function admitPlantCell(cell,admission) {
     radii:broad?null:Float32Array.from(radii),weights:broad?null:new Float32Array(radii.length)};
 }
 function patches(height,shade,sun,forestShadow,broad,seed,ground,habitat,crownCell,baked,origin,admission) {
-  const layer=(broad?2183465:573742)^seed,initial=generator(layer),point=new THREE.Vector3();
+  const layer=(broad?2183465:573742)^seed,initial=generator(layer),point=new THREE.Vector3(),here=new THREE.Vector3();
   const warmth=habitat?.warmth??.55;
   // A seeded height field without a geographic frame has the default
   // orientation but no inlet trail, just like the distance test below.
@@ -580,8 +582,8 @@ function patches(height,shade,sun,forestShadow,broad,seed,ground,habitat,crownCe
       const size=(.64+random()*.57)*(.69+.57*cover)*(.67+.33*verge)*(.52+.48*growth);
       const a=turn*random(),u=Math.cos(a),v=Math.sin(a);
       const step=broad?.74:.25;
-      const root=original&&height!==ground?ground(x,z):y;
-      const dx=(ground(x+step,z)-root)/step,dz=(ground(x,z+step)-root)/step;
+      const y0=original&&height!==ground?ground(x,z):y;
+      const dx=(ground(x+step,z)-y0)/step,dz=(ground(x,z+step)-y0)/step;
       const variation=.51*(moisture(x*.27,z*.27,seed)-.5)+.34*random();
       // Use the same continuous slope as the soil for light and habitat.
       // The short-baseline tangent still anchors the card to its actual
@@ -603,7 +605,7 @@ function patches(height,shade,sun,forestShadow,broad,seed,ground,habitat,crownCe
       if(origin?.home&&districtSite&&districtDistance(x,z)<.8)continue;
       if(habitat?.streets?.(x,z))continue;
       const grade=Math.sqrt(dx*dx+dz*dz);
-      if(!Number.isFinite(grade)||!Number.isFinite(root)||root<.28||!(ny>0))continue;
+      if(!Number.isFinite(grade)||!Number.isFinite(y0)||y0<.28||!(ny>0))continue;
       const slope=mapped?Math.sqrt(horizontal)/ny:grade;
       if(mapped){
         // A hard threshold on the triangle derivative cuts straight lines
@@ -617,7 +619,7 @@ function patches(height,shade,sun,forestShadow,broad,seed,ground,habitat,crownCe
       // Thin both draws by the same ground mixture as the walking mesh.
       // Test after consuming the traits so a bare patch cannot shift the
       // planting sequence of the next meadow. No per-blade ground probes.
-      const {grass}=groundMix(site,x,z,root,ny*inv);
+      const {grass}=groundMix(site,x,z,y0,ny*inv);
       if(grass<=.2||grass<.55&&hue>=THREE.MathUtils.smoothstep(grass,.2,.55))continue;
       // Reuse the terrain normal, shadow and moisture samples. Cooler,
       // damp shade favours broad foliage. Exposed slopes shed water
@@ -652,25 +654,31 @@ function patches(height,shade,sun,forestShadow,broad,seed,ground,habitat,crownCe
         ochre>.5&&r<.71+.20*dry?8+Math.floor(3*form):Math.floor(3*form);
       const reach=mature?.44+.26*rise:(litter?0:reed?.27+.44*stand*rise:herb?.12+.25*rise:
         flower?.21+.32*rise:.085*rise)*(.58+.42*openness);
+      const spread=broad?.66:litter?.38:herb?.32:.29+.16*reach;
+      const grown=size*(1-.22*dry-.12*drain)*(mature?.85+.22*damp:litter?.86:herb?1+.19*canopy:1-.41*canopy);
+      // No root is in a trunk. The turf that a trunk has pushed aside, and
+      // the leaves that lie there, are close around its foot.
+      const at=shade.room?shade.room.beside(x,z,(broad?.5:.24)*spread*grown):here.set(x,0,z);
+      if(!at)continue;
+      const root=at.x===x&&at.z===z?y0:ground(at.x,at.z);
       // Tuck small tufts against stones, leaving space for the basal
       // fan, spreading rosettes and wide cards. All random traits have
       // already been consumed so a blocked root cannot reseed its cell.
-      const gap=shade.stoneGap?.(x,z)??1;
-      const spread=broad?.66:litter?.38:herb?.32:.29+.16*reach;
+      const gap=shade.room?.stones(at.x,at.z)??1;
       const room=gap<1?gap/spread:Infinity;
-      const scale=Math.min(room,size*(1-.22*dry-.12*drain)*(mature?.85+.22*damp:litter?.86:herb?1+.19*canopy:1-.41*canopy));
-      if(room<.21)continue;
+      const scale=Math.min(room,grown);
+      if(room<.21||!Number.isFinite(root))continue;
       const light=colour*(1+.46*canopy*(1-beam))*(mature?1+.24*(1-beam):1);
-      values.push(x,root,z,dz,u,v,dx,scale,light*(litter?.79+.41*hue:.80+.36*ochre+.09*beam-.035*shadeHerb),
+      values.push(at.x,root,at.z,dz,u,v,dx,scale,light*(litter?.79+.41*hue:.80+.36*ochre+.09*beam-.035*shadeHerb),
         light*(litter?.67+.22*hue:1.01-.18*ochre),light*(litter?.88+.15*hue:.87+.22*hue-.11*beam+.05*shadeHerb-.09*dry),
         tile+(broad?16:0)+reach);
-      bounds.expandByPoint(point.set(x,root,z));
+      bounds.expandByPoint(point.set(at.x,root,at.z));
       // Bound the narrower blade ribbons separately from the cell's
       // widest cards. Both include the full gust and tangent shear.
       const sheared=scale*(1+grade);
       extent=Math.max(extent,(broad?1.25+.83*reach:.8+.81*reach)*sheared+.025);
       if(!broad)radii.push((.46+.79*reach)*sheared+.025);
-      if(original&&!broad)shade.stamp(x-.09*sun.x*scale*strength,z-.09*sun.z*scale*strength,.26*scale,.1+.08*scale);
+      if(original&&!broad)shade.stamp(at.x-.09*sun.x*scale*strength,at.z-.09*sun.z*scale*strength,.26*scale,.1+.08*scale);
     }
     if(values.length)return {data:Float32Array.from(values),bounds,broad,pad:extent,
       extent:bounds.clone().expandByScalar(extent),
@@ -779,7 +787,7 @@ function band(group,atlas,fields,fine,sun,seconds,shadows,trampling) {
   ['foot','axis','tone'].forEach((name,i)=>g.setAttribute(name,new THREE.InterleavedBufferAttribute(buffer,4,i*4)));
   if(fine)g.setAttribute('lodWeight',new THREE.InterleavedBufferAttribute(buffer,1,stride));
   const material=new THREE.ShaderMaterial({
-    uniforms:{plantWind:{value:new THREE.Vector4()},seconds,herbs:{value:atlas},sunlight:{value:sun},plantDay:plantLight(sun),...shadows,...trampling.uniforms},vertexShader:vertex,fragmentShader:fragment,
+    uniforms:{plantWind:{value:new THREE.Vector4()},seconds,pixelShare,herbs:{value:atlas},sunlight:{value:sun},plantDay:plantLight(sun),...shadows,...trampling.uniforms},vertexShader:vertex,fragmentShader:fragment,
     defines:{...(fine&&{LEAVES:1}),...(shadows&&{CANOPY:1})},side:THREE.DoubleSide,alphaToCoverage:!fine,
   });
   const mesh=new THREE.Mesh(g,material);

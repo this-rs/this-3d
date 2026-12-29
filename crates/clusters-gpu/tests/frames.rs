@@ -28,6 +28,7 @@ const FOV: f32 = 50.;
 
 /// A stage of one size, on which surfaces stand.
 struct Stage {
+    adapter_info: wgpu::AdapterInfo,
     device: wgpu::Device,
     queue: wgpu::Queue,
     drawing: Drawing,
@@ -69,6 +70,7 @@ impl Stage {
             texture_binding_view_dimension: None,
         });
         Some(Self {
+            adapter_info: adapter.get_info(),
             device,
             queue,
             drawing,
@@ -6313,4 +6315,388 @@ fn where_two_polished_faces_meet_each_shows_its_own() {
             );
         }
     }
+}
+
+const GI_STATIC_TILES: usize = 65_536;
+const GI_STATIC_LEDGER: usize = 7_211_028;
+const GI_STATIC_SLOT: usize = 8_259_604;
+const GI_STATIC_ID: usize = 10_356_756;
+const GI_STATIC_END: usize = 10_618_900;
+const GI_STATIC_SIDE: u32 = 32;
+
+#[derive(Clone, Debug)]
+struct StaticGiTile {
+    n: u32,
+    m: u32,
+    state: u32,
+    seq: u32,
+    step: u32,
+    direct: [f32; 3],
+    indirect: [f32; 3],
+}
+fn static_gi_geometry(cavity: bool) -> Given {
+    if !cavity {
+        return flat(block([0., -0.1, 0.], [20., 0.1, 20.]));
+    }
+    // Six outward-facing solid wall slabs. Inner surfaces face the air cavity.
+    // The overlap is outside the inner [-2,2]^3 cavity, not an open seam.
+    let mut given = (Vec::new(), Vec::new(), Vec::new());
+    for axis in 0..3 {
+        for side in [-1., 1.] {
+            let mut middle = [0.; 3];
+            middle[axis] = side * 2.1;
+            let mut half = [2.2; 3];
+            half[axis] = 0.1;
+            let (p, n, t) = flat(block(middle, half));
+            let base = given.0.len() as u32;
+            given.0.extend(p);
+            given.1.extend(n);
+            given.2.extend(t.into_iter().map(|t| t.map(|x| x + base)));
+        }
+    }
+    given
+}
+fn static_gi_receipt(file: &[u32], matter: &Matter, view: &View, cavity: bool) -> [u32; 8] {
+    // Exact fixture input bytes, not a random label. One identity-transformed
+    // thing at material zero, no lamps/pictures/bones, fixed viewport.
+    let mut hash = Sha256::new();
+    hash.update(b"this-3d static GI v2 fixture\0");
+    hash.update((file.len() as u64).to_le_bytes());
+    for x in file {
+        hash.update(x.to_le_bytes());
+    }
+    for v in [
+        ONE.as_slice(),
+        matter.base_color.as_slice(),
+        &[matter.roughness, matter.metallic, matter.ior],
+        matter.emissive.as_slice(),
+        view.clip.as_slice(),
+        view.eye.as_slice(),
+        &[view.focal, view.near],
+        view.sun.as_slice(),
+        view.sunlight.as_slice(),
+        view.above.as_slice(),
+        view.below.as_slice(),
+        view.behind.as_slice(),
+    ] {
+        for x in v {
+            hash.update(x.to_bits().to_le_bytes());
+        }
+    }
+    for x in [
+        0u32,
+        1f32.to_bits(),
+        0,
+        0,
+        0,
+        0,
+        GI_STATIC_SIDE,
+        GI_STATIC_SIDE,
+        u32::from(view.fast),
+        u32::from(view.fine),
+        u32::from(view.shadow),
+        u32::from(view.steady),
+        u32::from(view.bounced),
+        u32::from(view.reflections),
+        u32::from(view.whole),
+        u32::from(view.cut),
+        view.show,
+        0,
+        0,
+        0,
+        1f32.to_bits(),
+        u32::from(cavity),
+    ] {
+        hash.update(x.to_le_bytes());
+    }
+    let bytes = hash.finalize();
+    std::array::from_fn(|i| u32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap()))
+}
+fn static_gi_step(stage: &mut Stage, view: &View) {
+    let target = stage.screen.create_view(&Default::default());
+    let mut encoder = stage.device.create_command_encoder(&Default::default());
+    stage.drawing.draw(
+        &stage.device,
+        &stage.queue,
+        &mut encoder,
+        view,
+        &target,
+        |_| None,
+    );
+    stage.queue.submit([encoder.finish()]);
+}
+fn static_gi_snapshot(stage: &Stage, scene: [u32; 8]) -> Vec<StaticGiTile> {
+    let raw = read(
+        &stage.device,
+        &stage.queue,
+        stage.drawing.buffer("glow").expect("glow"),
+    );
+    assert_eq!(raw.len(), GI_STATIC_END * 4);
+    let word = |i: usize| u32::from_le_bytes(raw[i * 4..i * 4 + 4].try_into().unwrap());
+    assert_eq!(
+        (
+            word(7_211_012),
+            word(7_211_013),
+            word(7_211_014),
+            word(7_211_015)
+        ),
+        (0x444c4947, 2, 32, 65536)
+    );
+    let epoch = word(7_211_016);
+    assert!(epoch > 0);
+    for (i, x) in scene.into_iter().enumerate() {
+        assert_eq!(word(7_211_020 + i), x);
+    }
+    let count = (GI_STATIC_SIDE * GI_STATIC_SIDE) as usize;
+    let mut result = Vec::with_capacity(count);
+    for tile in 0..count {
+        let l = GI_STATIC_LEDGER + 16 * tile;
+        let s = GI_STATIC_SLOT + 32 * tile;
+        let (n, m, state) = (word(l + 3), word(l + 11), word(s + 3));
+        assert_eq!(word(l + 15), 2, "visible fixed tile {tile} not admitted");
+        assert_eq!(word(l + 7), epoch);
+        assert!(n >= m && n - m <= 1, "tile {tile} n={n},m={m}");
+        assert_ne!(state, 8, "tile {tile} fault code {}", word(s + 31));
+        match state {
+            0 => {
+                assert_eq!(n, m);
+                assert!((0..32).all(|k| word(s + k) == 0));
+            }
+            4 | 5 | 6 => {
+                assert_eq!(n, m);
+                assert_eq!((word(s), word(s + 1), word(s + 2)), (epoch, n, tile as u32));
+            }
+            1 | 2 | 7 => {
+                assert_eq!(n, m + 1);
+                assert_eq!((word(s), word(s + 1), word(s + 2)), (epoch, m, tile as u32));
+            }
+            _ => panic!("tile {tile} unexpected state {state}"),
+        }
+        // No shadow pages can block either analytic fixture (no sun/lamps).
+        assert!(
+            !matches!(state, 6 | 7),
+            "unexpected waiting shadow hit at tile {tile}"
+        );
+        let d = std::array::from_fn(|k| f32::from_bits(word(l + k)));
+        let i = std::array::from_fn(|k| f32::from_bits(word(l + 8 + k)));
+        assert!(d.into_iter().chain(i).all(|x| x.is_finite() && x >= 0.));
+        result.push(StaticGiTile {
+            n,
+            m,
+            state,
+            seq: word(s + 1),
+            step: word(s + 14),
+            direct: d,
+            indirect: i,
+        });
+    }
+    // No dispatch beyond the actual 32x32 tiles, including unused identity tail.
+    for tile in count..GI_STATIC_TILES {
+        assert!((0..16).all(|k| word(GI_STATIC_LEDGER + 16 * tile + k) == 0));
+        assert!((0..32).all(|k| word(GI_STATIC_SLOT + 32 * tile + k) == 0));
+        assert!((0..4).all(|k| word(GI_STATIC_ID + 4 * tile + k) == 0));
+    }
+    result
+}
+fn static_gi_monotone(a: &[StaticGiTile], b: &[StaticGiTile]) {
+    for (tile, (a, b)) in a.iter().zip(b).enumerate() {
+        assert!(b.n >= a.n && b.m >= a.m, "tile {tile} lost counts");
+        if a.state != 0 && b.state != 0 && a.seq == b.seq {
+            assert!(b.step >= a.step, "tile {tile} lost continuation");
+        }
+    }
+}
+fn static_gi_fixture(cavity: bool) {
+    let given = static_gi_geometry(cavity);
+    let file = cooked_on(&given, 0.001);
+    let rooms = Rooms {
+        nodes: 2048,
+        clusters: 4096,
+        visible: 4096,
+        triangles: 32768,
+        pages: 256,
+        moving: 32,
+        casts: 4096,
+        lamps: 32,
+        borne: 0,
+        near: 1024,
+        leaves: 0,
+    };
+    let mut stage = Stage::new(&[&file], [GI_STATIC_SIDE; 2], rooms)
+        .expect("actual GPU required by this explicit GI v2 witness");
+    println!("GI V2 actual adapter: {:?}", stage.adapter_info);
+    let thing = Thing {
+        surface: 0,
+        rows: ONE,
+        before: None,
+        scale: 1.,
+        matter: 0,
+        bones: None,
+    };
+    stage.drawing.stand(&stage.device, &stage.queue, &[thing]);
+    let matter = Matter {
+        base_color: [0.5; 3],
+        emissive: if cavity { [0.125; 3] } else { [0.; 3] },
+        ..Matter::default()
+    };
+    stage.drawing.make(&stage.device, &stage.queue, &[matter]);
+    let mut view = if cavity {
+        stage.view([0., 0., 0.], [0., 0., -1.])
+    } else {
+        stage.view([0., 2., 3.], [0., 0., 0.])
+    };
+    view.fast = false;
+    view.whole = true;
+    view.bounced = true;
+    view.sunlight = [0.; 4];
+    view.shadow = false; // no directional or shadow-casting light in either analytic fixture
+    view.above = if cavity {
+        [0.; 4]
+    } else {
+        [0.25, 0.25, 0.25, 0.]
+    };
+    view.below = view.above;
+    view.behind = view.above;
+    let receipt = static_gi_receipt(&file, &matter, &view, cavity);
+    assert!(stage.drawing.drain_static_gi_v2().is_err());
+    assert!(
+        stage
+            .drawing
+            .enable_static_gi_v2(&stage.device, &stage.queue, &view, receipt)
+            .is_err(),
+        "cold scene admitted"
+    );
+    for _ in 0..40 {
+        static_gi_step(&mut stage, &view);
+    }
+    let warm = stage.whole(view);
+    assert!(
+        warm.who.iter().all(Option::is_some),
+        "fixture does not cover viewport"
+    );
+    stage
+        .drawing
+        .enable_static_gi_v2(&stage.device, &stage.queue, &view, receipt)
+        .expect("warm exact static scene");
+    assert!(
+        stage
+            .drawing
+            .enable_static_gi_v2(&stage.device, &stage.queue, &view, receipt)
+            .is_err(),
+        "repeated enable admitted"
+    );
+    let changed = View {
+        eye: [view.eye[0] + 0.01, view.eye[1], view.eye[2]],
+        ..view
+    };
+    assert!(
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| static_gi_step(
+            &mut stage, &changed
+        )))
+        .is_err(),
+        "changed view admitted"
+    );
+    assert!(
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| stage.drawing.stand(
+            &stage.device,
+            &stage.queue,
+            &[thing]
+        )))
+        .is_err(),
+        "changed scene API admitted"
+    );
+    for _ in 0..24 {
+        static_gi_step(&mut stage, &view);
+    }
+    let early = static_gi_snapshot(&stage, receipt);
+    for _ in 0..24 {
+        static_gi_step(&mut stage, &view);
+    }
+    let before = static_gi_snapshot(&stage, receipt);
+    static_gi_monotone(&early, &before);
+    if cavity {
+        assert!(
+            before.iter().any(|t| t.state != 0),
+            "no real pending cavity paths observed"
+        );
+    }
+    let target: Vec<u32> = before
+        .iter()
+        .map(|t| t.n + u32::from(matches!(t.state, 4 | 5 | 6)))
+        .collect();
+    stage.drawing.drain_static_gi_v2().unwrap();
+    let mut final_ = before.clone();
+    let mut drained = 0;
+    for _ in 0..16 {
+        if final_.iter().all(|t| t.state == 0) {
+            break;
+        }
+        for _ in 0..8 {
+            static_gi_step(&mut stage, &view);
+            drained += 1;
+        }
+        let next = static_gi_snapshot(&stage, receipt);
+        static_gi_monotone(&final_, &next);
+        final_ = next;
+    }
+    assert!(
+        final_.iter().all(|t| t.state == 0),
+        "pending paths not drained; no incomplete result accepted"
+    );
+    let count: u64 = final_.iter().map(|t| t.n as u64).sum();
+    assert!(count >= 4096);
+    let (mut d, mut i) = ([0f64; 3], [0f64; 3]);
+    let bare = if cavity {
+        0.125f64 * std::f64::consts::PI
+    } else {
+        0.25
+    };
+    for (tile, t) in final_.iter().enumerate() {
+        assert_eq!(
+            (t.n, t.m),
+            (target[tile], target[tile]),
+            "tile {tile} admission after drain or lost sample"
+        );
+        assert!(t.n > 0);
+        for k in 0..3 {
+            assert!(
+                (f64::from(t.direct[k]) / f64::from(t.n) - bare).abs() < 2e-5,
+                "tile {tile} primary first hit differs"
+            );
+            d[k] += f64::from(t.direct[k]);
+            i[k] += f64::from(t.indirect[k]);
+        }
+    }
+    let mean: Vec<f64> = (0..3).map(|k| (d[k] + i[k]) / count as f64).collect();
+    if cavity {
+        // Geometric survival q=.5; each admitted secondary contributes rho*bare.
+        let expected = bare / (1. - 0.5);
+        let variance = (0.5 * bare).powi(2) * 0.5 / 0.5f64.powi(2);
+        let bound = 6. * (variance / count as f64).sqrt() + 2e-5;
+        assert!(
+            mean.iter().all(|v| (v - expected).abs() <= bound),
+            "cavity mean {mean:?}, expected {expected}, bound {bound}"
+        );
+    } else {
+        assert_eq!(
+            i, [0.; 3],
+            "actual unoccluded plane has no indirect continuation"
+        );
+        assert!(mean.iter().all(|v| (v - 0.25).abs() < 2e-5));
+    }
+    println!(
+        "GI V2 fixture cavity={cavity} receipt={receipt:?} samples={count} drained_frames={drained} mean={mean:?}"
+    );
+}
+
+#[test]
+#[ignore = "explicit real GPU static GI qualification, run with THIS_3D_GPU=1"]
+fn gi_v2_static_analytic_plane() {
+    static_gi_fixture(false);
+}
+
+#[test]
+#[ignore = "explicit real GPU static GI qualification, run with THIS_3D_GPU=1"]
+fn gi_v2_static_analytic_cavity() {
+    static_gi_fixture(true);
 }

@@ -30551,6 +30551,52 @@
    ]
   },
   {
+   "id": "flowers-out-of-the-bark",
+   "issue": 432,
+   "why": "A flower asks nobody whether its place is free: it comes up in the foot of a tree, and its leaves go through the bark.",
+   "file": "web/examples/descent/habitat.js",
+   "find": "if(!(fits>.35))continue;\n      const fitted=grown*Math.min(1,fits);",
+   "replace": "const fitted=grown;",
+   "tests": [
+    "test/descent-ground-plan.test.mjs"
+   ],
+   "fails": [
+    "nothing grows or lies in anything else at (0, 0)",
+    "nothing grows or lies in anything else at (4, 122)",
+    "nothing grows or lies in anything else at (-48, -140)"
+   ]
+  },
+  {
+   "id": "two-trees-in-one-place",
+   "issue": 432,
+   "why": "The far stand is planted without a look at the forest around the landing, so that two trunks come out of one foot.",
+   "file": "web/examples/descent/treeline.js",
+   "find": "  return standing(trees,before);",
+   "replace": "  return trees;",
+   "tests": [
+    "test/descent-ground-plan.test.mjs"
+   ],
+   "fails": [
+    "nothing grows or lies in anything else at (0, 0)",
+    "nothing grows or lies in anything else at (4, 122)",
+    "nothing grows or lies in anything else at (-48, -140)"
+   ]
+  },
+  {
+   "id": "a-wide-screen-of-540-lines",
+   "issue": 432,
+   "why": "The width alone is held to 1920 pixels: a screen of 5120 by 1440 gets 540 lines, enlarged almost three times.",
+   "file": "web/examples/descent/render-scale.js",
+   "find": "const wide=9*w>16*h?Math.sqrt(budget/(w*h)):usual;",
+   "replace": "const wide=usual;",
+   "tests": [
+    "test/descent-render-scale.test.mjs"
+   ],
+   "fails": [
+    "a wide screen gets as many pixels as another, and is shown in full"
+   ]
+  },
+  {
    "id": "rock-rounded-by-one-end",
    "issue": 432,
    "why": "Where a side of rock is cut, its middle goes by the normal of the end that asks first: two pieces that meet there part.",

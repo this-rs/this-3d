@@ -507,6 +507,145 @@ fn json_of(file: &[u8]) -> (serde_json::Value, &[u8]) {
     )
 }
 
+/// Independent ray witness of the *exported* scene's actual face and eyes,
+/// rather than inferring closure from only the largest vertex displacement.
+/// This is a Scene LOD gate (no exposed sample above 0.1 mm), not a claim
+/// of the exact full-resolution lid topology or perfect occlusion.
+fn scene_lid_witness(doc: &serde_json::Value, bin: &[u8]) -> Result<(), String> {
+    use this_3d_people::rays::Tree;
+    let data = |ix: &serde_json::Value| {
+        let a = &doc["accessors"][ix.as_u64().unwrap() as usize];
+        let v = &doc["bufferViews"][a["bufferView"].as_u64().unwrap() as usize];
+        let start = v["byteOffset"].as_u64().unwrap_or(0) as usize
+            + a["byteOffset"].as_u64().unwrap_or(0) as usize;
+        (a, start, a["count"].as_u64().unwrap() as usize)
+    };
+    let vectors = |ix: &serde_json::Value| {
+        let (a, at, n) = data(ix);
+        assert_eq!(a["componentType"], 5126);
+        assert_eq!(a["type"], "VEC3");
+        bin[at..at + n * 12]
+            .as_chunks::<12>()
+            .0
+            .iter()
+            .map(|b| {
+                Vec3::from_array(std::array::from_fn(|i| {
+                    f32::from_le_bytes(b[i * 4..i * 4 + 4].try_into().unwrap())
+                }))
+            })
+            .collect::<Vec<_>>()
+    };
+    let indices = |ix: &serde_json::Value| {
+        let (a, at, n) = data(ix);
+        assert_eq!(a["type"], "SCALAR");
+        match a["componentType"].as_u64().unwrap() {
+            5123 => bin[at..at + n * 2]
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|b| u32::from(u16::from_le_bytes(*b)))
+                .collect::<Vec<_>>(),
+            5125 => bin[at..at + n * 4]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| u32::from_le_bytes(*b))
+                .collect::<Vec<_>>(),
+            _ => panic!("scene triangle indices"),
+        }
+    };
+    let tree = |v: &[Vec3], i: &[u32]| {
+        Tree::new(
+            i.as_chunks::<3>()
+                .0
+                .iter()
+                .map(|t| t.map(|j| v[j as usize]))
+                .collect(),
+        )
+    };
+    let face = &doc["meshes"][0]["primitives"][0];
+    let blink = doc["meshes"][0]["extras"]["targetNames"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|v| v == "eye-blink")
+        .unwrap();
+    let rest = vectors(&face["attributes"]["POSITION"]);
+    let moved = vectors(&face["targets"][blink]["POSITION"]);
+    let closed = rest
+        .iter()
+        .zip(moved)
+        .map(|(r, m)| *r + m)
+        .collect::<Vec<_>>();
+    let fi = indices(&face["indices"]);
+    let r = tree(&rest, &fi);
+    let c = tree(&closed, &fi);
+    let nodes = doc["nodes"].as_array().unwrap();
+    let mut parent = vec![None; nodes.len()];
+    for (i, n) in nodes.iter().enumerate() {
+        for child in n["children"].as_array().into_iter().flatten() {
+            parent[child.as_u64().unwrap() as usize] = Some(i);
+        }
+    }
+    for name in ["eye_left", "eye_right"] {
+        let Some(i) = nodes.iter().position(|n| n["name"] == name) else {
+            return Err(format!("missing {name}"));
+        };
+        let n = &nodes[i];
+        let mut centre = Vec3::ZERO;
+        let mut next = Some(i);
+        while let Some(j) = next {
+            let at = &nodes[j];
+            assert!(
+                at.get("matrix").is_none()
+                    && at.get("rotation").is_none()
+                    && at.get("scale").is_none(),
+                "scene eye rest is translated"
+            );
+            if let Some(t) = at["translation"].as_array() {
+                centre += Vec3::from_array(std::array::from_fn(|k| t[k].as_f64().unwrap() as f32));
+            }
+            next = parent[j];
+        }
+        let eye = &doc["meshes"][n["mesh"].as_u64().unwrap() as usize]["primitives"][0];
+        let e_v = vectors(&eye["attributes"]["POSITION"])
+            .into_iter()
+            .map(|v| v + centre)
+            .collect::<Vec<_>>();
+        let e = tree(&e_v, &indices(&eye["indices"]));
+        let (mut total, mut open, mut exposed, mut gap) = (0usize, 0usize, 0usize, 0.0f32);
+        for x in -20i32..=20 {
+            for y in -20i32..=20 {
+                if x * x + y * y > 400 {
+                    continue;
+                }
+                let origin = centre + Vec3::new(x as f32 * 0.00035, y as f32 * 0.00030, 0.05);
+                let Some(on_eye) = e.hit(origin, Vec3::NEG_Z, 0.1) else {
+                    continue;
+                };
+                total += 1;
+                let rest_gap = r.hit(origin, Vec3::NEG_Z, 0.1).unwrap_or(f32::INFINITY) - on_eye;
+                let closed_gap = c.hit(origin, Vec3::NEG_Z, 0.1).unwrap_or(f32::INFINITY) - on_eye;
+                open += usize::from(rest_gap > 0.0001);
+                exposed += usize::from(closed_gap > 0.0001);
+                gap = gap.max(closed_gap);
+            }
+        }
+        println!(
+            "{name}: {total} rays, {open} at rest, {exposed} at blink, max contact gap {gap:e} m"
+        );
+        // A broad central eye is visible at rest but nearly closed at blink.
+        // Count residual exposed samples separately; do not call the Scene
+        // LOD's finite sub-mm envelope a watertight anatomical closure.
+        if total < 1000 || open * 100 < 65 * total || exposed != 0 || gap > 0.0001 {
+            return Err(format!(
+                "{name}: {open}/{total} open, {exposed}/{total} blink, gap {gap:e} m"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// A person asked for a scene is within what the asset catalogue of `this-3d` admits, in core glTF, and still lives: it blinks, and its feelings differ.
 #[test]
 fn for_a_scene_a_person_is_light_plain_and_still_expressive() {
@@ -629,6 +768,7 @@ fn for_a_scene_a_person_is_light_plain_and_still_expressive() {
         (0.005..0.016).contains(&most),
         "a lid moves by {most}: it shuts, and does not go past the other one"
     );
+    scene_lid_witness(&doc, bin).unwrap();
     // The lashes are on the lids, and go down with them.
     let on_lids = doc["meshes"][0]["primitives"]
         .as_array()

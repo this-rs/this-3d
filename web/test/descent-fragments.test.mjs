@@ -4,12 +4,13 @@ import {Vector3} from 'three';
 import {worldFrame} from '../examples/descent/world.js';
 import {createPlacement} from '../examples/descent/placement.js';
 import {scatterFragments,fragmentLimit} from '../examples/descent/fragments.js';
+import {createGroundPlan} from '../examples/descent/ground-plan.js';
 import {growingSun} from '../examples/descent/plant-light.js';
 
 function sample(origin,bed,detail=bed,sun=growingSun){
   const vertices=[],index=[],contacts=[];
   const shade={light:()=>1,stamp:(...args)=>contacts.push(args)};
-  scatterFragments(createPlacement(origin),origin,bed,detail,sun,shade,(p,n,anchor,rgb,earth)=>{
+  scatterFragments(createPlacement(origin),origin,bed,detail,sun,shade,createGroundPlan(),(p,n,anchor,rgb,earth)=>{
     assert.ok(Math.abs(n.length()-1)<1e-6&&rgb.every(Number.isFinite));
     return vertices.push({x:p.x,y:p.y,z:p.z,anchor,earth})-1;
   },index);

@@ -10,6 +10,7 @@ mod gi_ledger_reference;
 #[cfg(feature = "glb")]
 pub mod glb;
 pub mod gpu;
+pub mod optical_boundary;
 #[cfg(all(feature = "glb", feature = "pictures"))]
 mod images;
 mod pack;

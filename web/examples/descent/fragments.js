@@ -32,7 +32,7 @@ export function shellNormals(points,normals,shell,a,b){
 }
 const shell=fragmentShell(5);
 
-export function scatterFragments(map,origin,height,detail,sun,shade,vertex,index){
+export function scatterFragments(map,origin,height,detail,sun,shade,plan,vertex,index){
   const {strength,inverse}=crownShadow(sun);
   const points=Array.from({length:12},()=>new Vector3());
   const normals=points.map(()=>new Vector3()),a=new Vector3(),b=new Vector3();
@@ -42,6 +42,7 @@ export function scatterFragments(map,origin,height,detail,sun,shade,vertex,index
   function piece(point,radius,angle,random){
     const {x,z,u,v,sign}=point;
     if(sign>0&&(paved(u,v)||bridgehead(u,v,sign)))return;
+    if(plan.gap(x,z)<radius)return;
     const bed=height(x,z,slope);
     if(!(bed>.19))return;
     const length=Math.hypot(slope[0],slope[1],slope[2]);

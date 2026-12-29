@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import {deepEqual,equal,notDeepEqual,ok} from 'node:assert/strict';
 import {Group,MathUtils} from 'three';
 import {plantCopse} from '../examples/descent/copse.js';
+import {createGroundPlan} from '../examples/descent/ground-plan.js';
 import {bakeMeadow,createMeadow} from '../examples/descent/meadow.js';
 
 const sun={x:.6,y:.8,z:0};
@@ -70,17 +71,19 @@ test('fern and rosette tufts filter to olive green and fit the existing blade cu
 
 function bush(habitat,turn=0,slope=.79){
   const site={x:4,z:-7,h:2.6,seed:3197,turn,down:.55,slope,habitat};
-  const obstacles=[];
+  const plan=createGroundPlan();
   const finish=plantCopse({mapSite:{},sites:{aspen:[site]},height:()=>32,sun,
-    shade:{project:()=>()=>{},stamp(){}},canopy:{cast(){},receiver:()=>0},limb(){},tree(){throw Error('a thicket is not a tree');},obstacles});
-  return {finish,obstacles};
+    shade:{project:()=>()=>{},stamp(){}},canopy:{cast(){},receiver:()=>0},limb(){},tree(){throw Error('a thicket is not a tree');},plan});
+  return {finish,ground:[0,.1,.4].map(d=>plan.gap(4+d,-7))};
 }
 
 test('leaf habit and crown respond to stress and light without adding geometry or changing collisions',()=>{
   const wet=bush({leaf:.96,damp:.9,vigor:.93,stress:.02,cover:.7,warmth:.3});
   const dry=bush({leaf:.04,damp:.1,vigor:.25,stress:.94,cover:.1,warmth:.9});
   const a=wet.finish([1]),b=dry.finish([1]),shade=wet.finish([.16]);
-  deepEqual(wet.obstacles,dry.obstacles);
+  // Both take the same place on the ground, and only that of their stems.
+  deepEqual(wet.ground,dry.ground);
+  ok(wet.ground[0]<0&&wet.ground[1]<.05&&wet.ground[2]>.3);
   deepEqual(a.index,b.index);
   deepEqual(a.anchor,b.anchor);
   notDeepEqual(a.position,b.position);

@@ -72,7 +72,9 @@ export function createSunMap(sun,renderer){
   function forget(){target.dispose();depth.dispose();}
   renderer.domElement?.addEventListener('webglcontextlost',forget);
   renderer.domElement?.addEventListener('webglcontextrestored',clear);
-  return {uniforms,scene,target,
+  // `release` is for the time of a lost context: it goes on listening for
+  // the one that comes back. `dispose` is for good.
+  return {uniforms,scene,target,release:forget,
     // `cast` puts what may throw a shadow into the scene.
     update(at,cast){
       if(sun.y<.03){centre.w=0;return false;}

@@ -76,6 +76,13 @@ fn wishes(d: &Design) -> Result<Vec<Wish>, String> {
     // Refuse unknown constraints rather than silently dropping them.
     let g = &d.genes;
     let h = &g.hair;
+    // Keep the independent admission gate in parity with the richer public
+    // Design sheet's domains, including all newly exposed tissue controls.
+    // Range::contains also refuses NaN and infinities.
+    let b = &g.build;
+    let q = &b.proportions;
+    let c = &b.composition;
+    let m = &g.mouth;
     if !g.shape.iter().chain(&g.build.ways).all(|x| x.is_finite())
         || ![
             g.sex,
@@ -108,8 +115,30 @@ fn wishes(d: &Design) -> Result<Vec<Wish>, String> {
             .iter()
             .all(|v| (0.0..=1.0).contains(v))
         || !(0.4..=1.6).contains(&h.brows)
-        || !(-2.0..=2.5).contains(&g.build.weight)
-        || !(-2.0..=2.5).contains(&g.build.muscle)
+        || !(-3.2..=2.5).contains(&b.weight)
+        || !(-2.0..=4.0).contains(&b.muscle)
+        || !(-2.0..=3.0).contains(&b.bust)
+        || !(-2.0..=2.0).contains(&b.set)
+        || !(-2.0..=3.0).contains(&b.fall)
+        || !b.outline.iter().flatten().all(|v| (-2.5..=2.5).contains(v))
+        || ![
+            q.chest,
+            q.belly,
+            q.thighs,
+            q.calves,
+            q.arms,
+            q.leg_length,
+            q.arm_length,
+            c.fat,
+            c.fat_distribution,
+            c.muscle_distribution,
+        ]
+        .iter()
+        .all(|v| (-1.0..=1.0).contains(v))
+        || ![m.bite, m.spacing].iter().all(|v| (-1.0..=1.0).contains(v))
+        || ![m.shade, m.translucency, m.care]
+            .iter()
+            .all(|v| (0.0..=1.0).contains(v))
         || !(1.45..=2.05).contains(&g.build.height)
         || !(0.0..=0.6).contains(&h.top)
         || !(0.0..=0.6).contains(&h.sides)
@@ -405,6 +434,71 @@ mod tests {
         d.face.clear();
         d.genes.shape[0] = f32::NAN;
         assert!(matches!(admit(&d), Err(PersonRefusal::Refused(_))));
+    }
+
+    #[test]
+    fn rich_public_design_limits_and_direct_mutants_agree() {
+        use serde_json::json;
+        // Test both ends of all named controls against the *public* parser,
+        // then the independent producer gate. This is a gate test, not yet
+        // a guarantee that every extreme combination yields valid geometry.
+        let domains = [
+            ("build", "weight", -3.2, 2.5),
+            ("build", "muscle", -2.0, 4.0),
+            ("build", "bust", -2.0, 3.0),
+            ("build", "set", -2.0, 2.0),
+            ("build", "fall", -2.0, 3.0),
+            ("build", "shoulders", -2.5, 2.5),
+            ("build", "waist", -2.5, 2.5),
+            ("build", "hips", -2.5, 2.5),
+            ("build", "chest", -1.0, 1.0),
+            ("build", "belly", -1.0, 1.0),
+            ("build", "thighs", -1.0, 1.0),
+            ("build", "calves", -1.0, 1.0),
+            ("build", "arms", -1.0, 1.0),
+            ("build", "leg_length", -1.0, 1.0),
+            ("build", "arm_length", -1.0, 1.0),
+            ("build", "fat", -1.0, 1.0),
+            ("build", "fat_distribution", -1.0, 1.0),
+            ("build", "muscle_distribution", -1.0, 1.0),
+            ("mouth", "bite", -1.0, 1.0),
+            ("mouth", "spacing", -1.0, 1.0),
+            ("mouth", "shade", 0.0, 1.0),
+            ("mouth", "translucency", 0.0, 1.0),
+            ("mouth", "care", 0.0, 1.0),
+        ];
+        for (part, key, lo, hi) in domains {
+            for value in [lo, hi] {
+                let d = Design::from_value(&json!({"seed":11,"sex":"woman",(part):{(key):value}}))
+                    .unwrap();
+                assert!(wishes(&d).is_ok(), "{part}.{key}={value}");
+            }
+            for value in [lo - 0.01, hi + 0.01] {
+                assert!(
+                    Design::from_value(&json!({"seed":11,"sex":"woman",(part):{(key):value}}))
+                        .is_err(),
+                    "{part}.{key}={value}"
+                );
+            }
+        }
+        let direct = Design::anyone(11);
+        let mutants: [fn(&mut Design); 9] = [
+            |d| d.genes.build.weight = -3.21,
+            |d| d.genes.build.muscle = 4.01,
+            |d| d.genes.build.bust = f32::NAN,
+            |d| d.genes.build.set = 2.01,
+            |d| d.genes.build.outline[1] = Some(f32::INFINITY),
+            |d| d.genes.build.proportions.chest = 1.01,
+            |d| d.genes.build.composition.fat = -1.01,
+            |d| d.genes.mouth.bite = f32::NAN,
+            |d| d.genes.mouth.care = 1.01,
+        ];
+        assert!(wishes(&direct).is_ok());
+        for mutation in mutants {
+            let mut d = direct.clone();
+            mutation(&mut d);
+            assert!(matches!(admit(&d), Err(PersonRefusal::Refused(_))));
+        }
     }
 
     #[test]

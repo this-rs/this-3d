@@ -275,6 +275,11 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
   // then, in which frame that was, and how many times it has been told; which part of it comes next, if it is not told to its end; and
   // whether anything in it stands elsewhere since. And which of its two buffers is the one that light meets: the other is told meanwhile.
   let near = null, world = 0;
+  let staticGiV2 = null; // explicit opt-in only
+  let staticGiDraining=false;
+  function requireMutableGi() {
+    if (staticGiV2) throw new TypeError('Virtual geometry: static GI scene is sealed');
+  }
   const parts = Math.max(1, Math.ceil(held.near / TOLD_AT_ONCE));
   /**
    * What a frame tells of it. It is told anew when anything in it stands elsewhere, when the eye has gone on, and now and then, for it makes
@@ -309,6 +314,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
   function resize(width, height, share = 1) {
     const drawn = [width, height].map(side => Math.min(side, Math.max(1, Math.round(side * share))));
     if (outer[0] === width && outer[1] === height && size[0] === drawn[0] && size[1] === drawn[1]) return;
+    requireMutableGi();
     size = drawn;
     outer = [width, height];
     // As many ways are gone whatever is drawn, or nearly: a tile is as large as that makes it, and no smaller than there is room for.
@@ -344,6 +350,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
    * along the axes of the surface (`carriedBy` works them out). Without them it stays at rest.
    */
   function stand(list) {
+    requireMutableGi();
     if (list.length > MOST_THINGS) throw new TypeError(`Virtual geometry: there is no room for more than ${MOST_THINGS} things`);
     // Behind all things come the bones of each: first what holds for all of them together, and then one by one.
     let many = list.length;
@@ -412,6 +419,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
    * `picture`, one of `pictures` by its number, that says by how much of each of these there is at a place.
    */
   function make(list) {
+    requireMutableGi();
     const data = new Float32Array(MATTER / 4 * Math.max(1, list.length)), whole = new Uint32Array(data.buffer);
     list.forEach(({baseColor = [0.8, 0.8, 0.8], roughness = 1, metallic = 0, ior = 1.5, emissive = [0, 0, 0], picture = null, stone}, k) => {
       data.set([...baseColor, roughness, ...emissive, metallic, ior], k * MATTER / 4);
@@ -462,6 +470,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
    * are as soft. A lamp is known by its place in the list.
    */
   function shine(list) {
+    requireMutableGi();
     if (list.length > held.lamps) throw new TypeError(`Virtual geometry: there is room for ${held.lamps} lamps, and not for ${list.length}`);
     const data = new ArrayBuffer(LAMP * list.length), old = new Float32Array(seen), flags = new Uint32Array(seen);
     turned = false;
@@ -498,8 +507,62 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
       wall: {open: programs.open, lay: programs[frame.hang[how].program], laid: buffers.laid, sheets, leaves: buffers.leaves, asked: buffers.asked}});
   }
 
+  function staticGiKey(view) {
+    const value = new Float32Array(96), bits = new Uint32Array(value.buffer);
+    value.set(view.clip,0); value.set(view.eye,32); value[35]=view.focal; value[38]=view.near;
+    value.set(view.sun,44); value.set(view.sunlight,48); value.set(view.above,52);
+    value.set(view.below,56); value.set(view.behind ?? view.above,60);
+    tellAir(view.environment ?? {toneMapping:'photograph'},bits,value);
+    bits[40] = (view.fast !== false ? 1:0) | (view.fine !== false ? 2:0) |
+      (view.cut===true ? 8:0) | (view.shadow===false ? 16:0) |
+      (view.steady===true ? 32:0) | (view.bounced===true ? 128:0) |
+      (view.whole===true ? 256:0) | (view.reflections===true ? 512:0);
+    bits[41]=view.show ?? 0;bits[42]=Number(view.before!=null);
+    return Array.from(bits);
+  }
+  /** Explicit static WHOLE reference. Warm up first, then seal source.
+   * sceneReceipt is the caller's exact canonical SHA-256 scene receipt as 8 u32.
+   * Raw buffers must not be externally mutated while sealed.
+   */
+  function enableStaticGiV2(view,sceneReceipt) {
+    if(staticGiV2) throw new TypeError('Virtual geometry: static GI already started');
+    if(!Array.isArray(sceneReceipt)&&!(sceneReceipt instanceof Uint32Array))
+      throw new TypeError('Virtual geometry: static GI requires scene receipt');
+    if(sceneReceipt.length!==8||Array.from(sceneReceipt).some(x=>!Number.isInteger(x)||x<0||x>0xffffffff)||
+      Array.from(sceneReceipt).every(x=>x===0))
+      throw new TypeError('Virtual geometry: invalid static GI scene receipt');
+    if(view.whole!==true||view.bounced!==true||view.reflections===true||view.steady===true||
+      view.cut===true||view.before!=null||(view.show??0)!==0)
+      throw new TypeError('Virtual geometry: static GI requires WHOLE, bounced, fixed camera, no reflections/debug');
+    const picturesReady=gallery?.told();
+    if(until<frame.passes.length||fresh||moved||turned||calm<frame.rest+2||fewer()||
+      !near||near.many<8||near.next||near.stale||
+      near.eye.some((x,i)=>x!==Math.fround(view.eye[i]))||near.focal!==Math.fround(view.focal)||
+      (picturesReady&&(picturesReady.waiting||picturesReady.lacking))||(gallery?.lost?.length??0))
+      throw new TypeError('Virtual geometry: static GI warmup incomplete');
+    if(!Number.isInteger(count)||count>=0xffffffff)
+      throw new TypeError('Virtual geometry: static GI epoch exhausted');
+    const abi=frame.staticGiV2, bytes=4*abi.words;
+    if(abi.version!==2||buffers.glow.size!==4*abi.headerAt||
+      bytes>device.limits.maxBufferSize||bytes>device.limits.maxStorageBufferBindingSize)
+      throw new TypeError('Virtual geometry: static GI buffer ABI or device limit');
+    // WebGPU newly allocated buffer is zero initialized; no old cache is admitted.
+    const next=buffer('glow static GI v2',bytes);
+    const header=new Uint32Array([0x444c4947,abi.version,abi.slotWords,abi.tiles,count+1,0,0,0,...sceneReceipt]);
+    device.queue.writeBuffer(next,4*abi.headerAt,header);
+    buffers.glow.destroy();buffers.glow=next;groups=null;
+    staticGiV2=staticGiKey(view);
+  }
+
   /** Writes a frame of `view` into `encoder`, that ends on `screen`. `times` are where the passes write when they began and ended. */
+  function drainStaticGiV2() {
+    if(!staticGiV2) throw new TypeError('Virtual geometry: static GI is not active');
+    staticGiDraining=true;
+  }
   function draw(encoder, view, screen, times = null) {
+    const giV2=staticGiV2!==null;
+    if(giV2&&(count>=0xffffffff||staticGiKey(view).some((x,i)=>x!==staticGiV2[i])))
+      throw new TypeError('Virtual geometry: static GI view/epoch changed');
     if (view.bounced === true && !held.near) throw new TypeError('Virtual geometry: light goes on through the world around the eye, and `rooms.near` has no room for it');
     // Within a pixel, another place each time: as far as numbers of two and three go around it before they come back.
     const still = view.steady !== true, turn = count % 2, aside = still ? [0, 0] : jitter[count % jitter.length];
@@ -519,7 +582,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
     whole.set(size, 36);
     floats[38] = view.near;
     whole[39] = things;
-    whole[40] = (view.fast !== false && !fresh ? 1 : 0) | (view.fine !== false ? 2 : 0) | (anew ? 8 : 0) | (view.shadow === false ? 16 : 0) | (still ? 0 : 32) | (view.cut !== true && !fresh ? 64 : 0) | (view.bounced === true ? 128 : 0) | (view.whole === true ? 256 : 0) | (view.bounced === true && view.reflections === true ? 512 : 0);
+    whole[40] = (view.fast !== false && !fresh ? 1 : 0) | (view.fine !== false ? 2 : 0) | (anew ? 8 : 0) | (view.shadow === false ? 16 : 0) | (still ? 0 : 32) | (view.cut !== true && !fresh ? 64 : 0) | (view.bounced === true ? 128 : 0) | (view.whole === true ? 256 : 0) | (view.bounced === true && view.reflections === true ? 512 : 0) | (giV2 ? frame.staticGiV2.flag : 0) | (staticGiDraining ? frame.staticGiV2.drainFlag : 0);
     whole[41] = view.show ?? 0;
     whole.set(outer, 42);
     floats.set(view.sun, 44);
@@ -530,7 +593,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
     // Whoever says nothing gets a photograph.
     tellAir(view.environment ?? {toneMapping: 'photograph'}, whole, floats);
     floats[89] = gallery?.finer ?? 1;
-    const told = view.bounced === true ? telling(view) : null;
+    const told = view.bounced === true && !giV2 ? telling(view) : null;
     floats.set([parts, told?.part ?? 0], 90);
     whole.set([...tiles, tile, count], 92);
     device.queue.writeBuffer(buffers.view, 0, uniform);
@@ -560,13 +623,13 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
       binding, resource: {buffer: buffers[name]}}))});
     groups ??= [0, 1, 2, 3].map(k => frame.passes.map(pass => pass.compute ? pass.compute.map(step => bound(step.program, step.binds, k % 2, k >> 1))
       : bound(pass.render.program, pass.render.binds, k % 2, k >> 1)));
-    gallery?.hang(encoder, shared, count);
+    if(!giV2) gallery?.hang(encoder, shared, count);
     // What pixels find out about the lamps they tell by blocks: as small ones as there is room for.
     if (lamps) device.queue.writeBuffer(buffers.lamps, 8, new Uint32Array([blocks.side, blocks.many[0]]));
     // The shadow of each lamp is looked for at each pixel where no frame came before that knew of what this one shows: later ones look for one of
     // them.
     const byEach = (whole[40] & 368) !== 96;
-    const when = {lamps: lamps > 0, every: byEach, some: !byEach, each: lamps > 0 && byEach, one: lamps > 0 && !byEach, restless, all: !fewer(), fewer: fewer(), bounced: view.bounced === true, mirrored: view.bounced === true && view.reflections === true, photographed: whole[70] === 6, near: told?.begins === true, unfold: told !== null, dressed: gallery !== null, tried: lamps > 0 && view.steady === true, sorted: held.sorts > 0 && !(whole[41] > 0)};
+    const when = {lamps: lamps > 0, every: byEach, some: !byEach, each: lamps > 0 && byEach, one: lamps > 0 && !byEach, restless, all: !fewer(), fewer: fewer(), bounced: view.bounced === true, gi_v2: view.bounced === true && giV2, gi_legacy: view.bounced === true && !giV2, mirrored: view.bounced === true && view.reflections === true, photographed: whole[70] === 6, near: told?.begins === true, unfold: told !== null, dressed: gallery !== null, tried: lamps > 0 && view.steady === true, sorted: held.sorts > 0 && !(whole[41] > 0)};
     // Of a program that was also made without what this frame has nothing of, that one.
     const has = {LAMPS: lamps > 0, EACH: byEach, SHOWS: whole[41] > 0};
     const without = list => list.find(({without}) => !without.some(what => has[what]))?.pipeline, pipelineOf = name => without(programs[name].fewer) ?? programs[name].pipeline;
@@ -631,7 +694,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
       }
     });
     for (const {name, at, size: bytes} of begins) encoder.copyBufferToBuffer(buffers[name], 0, reading, at, bytes);
-    gallery?.look(encoder, count);
+    if(!giV2) gallery?.look(encoder, count);
   }
 
   /** What the last frame counted: how many of each there were, and which of `rooms` was too small. */
@@ -661,7 +724,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}, pic
       pictures: gallery?.told() ?? {hanging: 0, waiting: 0, lacking: 0, coarser: 1}, short: [...short].sort()};
   }
 
-  return {ready, resize, make, stand, shine, draw, tell, buffers, get lost() { return gallery?.lost ?? []; }, first, passes: frame.passes.map(pass => pass.name), only(many = Infinity) { until = many; near = null; }, get textures() { return textures && Object.fromEntries(Object.entries(textures).map(([name, own]) => [name, own[0]])); },
+  return {ready, resize, make, stand, shine, draw, tell, enableStaticGiV2, drainStaticGiV2, buffers, get lost() { return gallery?.lost ?? []; }, first, passes: frame.passes.map(pass => pass.name), only(many = Infinity) { requireMutableGi(); until = many; near = null; }, get textures() { return textures && Object.fromEntries(Object.entries(textures).map(([name, own]) => [name, own[0]])); },
     dispose() {
       gallery?.dispose();
       for (const own of [...Object.values(buffers), ...Object.values(sheets), beginning, reading]) own?.destroy();

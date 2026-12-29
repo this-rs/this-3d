@@ -607,7 +607,9 @@ impl<'a> Solids<'a> {
             for (part, &collider) in colliders.iter().enumerate() {
                 let (position, rotation) = pose(collider);
                 let shape = match &body.shape {
-                    Shape::Compound { parts } => &parts[part].shape,
+                    Shape::Compound { parts } | Shape::ConvexCellsV1 { parts } => {
+                        &parts[part].shape
+                    }
                     shape => shape,
                 };
                 let geometry = match shape {
@@ -617,6 +619,14 @@ impl<'a> Solids<'a> {
                         let faces = own.unwrap_or_else(|| self.surfaces[surface.as_str()]);
                         let laid = laid(faces, position, rotation).into_iter();
                         Geometry::Sheet(laid.map(Piece::triangle).collect())
+                    }
+                    Shape::ConvexCellV1 { points, .. }
+                        if matches!(body.shape, Shape::ConvexCellsV1 { .. }) =>
+                    {
+                        // Same f32 coordinates as those admitted to Rapier, not
+                        // the pre-rounded JSON values.
+                        let points = super::hull(points).expect("validated owner cell");
+                        Geometry::Convex(Piece::new(&Form::Hull(points), position, rotation))
                     }
                     shape => match shape.form() {
                         Some(form) => Geometry::Convex(Piece::new(&form, position, rotation)),

@@ -8,6 +8,8 @@ use serde_json::{Value, json};
 use this_3d_generation::Budget;
 use this_3d_generation::StageRefusal;
 
+pub mod rich;
+
 const WALK: i32 = 1200;
 const DOOR: i32 = 900;
 const HEIGHT: i32 = 2000;
@@ -411,10 +413,22 @@ impl Layout {
     fn emit(
         plan: &ParcelInteriorPlan,
         program: Program,
+        lane: [i32; 2],
+        sides: [Option<i32>; 2],
+        rows: i32,
+        first_z: i32,
+    ) -> Result<Self, String> {
+        Self::emit_with_rear(plan, program, lane, sides, rows, first_z, 0)
+    }
+
+    fn emit_with_rear(
+        plan: &ParcelInteriorPlan,
+        program: Program,
         [lane_l, lane_r]: [i32; 2],
         [row_left, row_right]: [Option<i32>; 2],
         rows: i32,
         first_z: i32,
+        storage_depth: i32,
     ) -> Result<Self, String> {
         let level = plan.levels().first().ok_or("empty parcel")?;
         let [w, d] = plan.size_mm();
@@ -427,7 +441,7 @@ impl Layout {
         let rear_start = if program.has_counter() {
             counter_z - WALK
         } else {
-            back - WALK
+            back - WALK - storage_depth
         };
         let mut layout = Layout {
             program,
@@ -462,7 +476,7 @@ impl Layout {
         } else {
             // Same functional table-group and entrance/aisle construction; no
             // commercial counter or staff role is invented for residential use.
-            layout.clear("rear".into(), left, right, rear_start, back)?;
+            layout.clear("rear".into(), left, right, rear_start, back - storage_depth)?;
         }
 
         // Stable IDs follow side and ordinal in the same source room.

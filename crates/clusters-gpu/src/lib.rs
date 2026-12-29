@@ -610,6 +610,9 @@ pub struct Drawing {
     gallery: Option<Gallery>,
     /// The world as light meets it on its way from one surface to another, or nothing, once anything in it is another.
     near: Option<Near>,
+    /// Opt-in static WHOLE reference. Never set by ordinary Drawing::new.
+    gi_v2_static: Option<Vec<u32>>,
+    gi_v2_draining: bool,
     /// Which of its two buffers is the one that light meets: the other is told meanwhile.
     world: usize,
     until: usize,
@@ -984,6 +987,8 @@ impl Drawing {
             made: vec![(Matter::default(), None)],
             gallery: None,
             near: None,
+            gi_v2_static: None,
+            gi_v2_draining: false,
             world: 0,
             until: usize::MAX,
             frame,
@@ -1017,6 +1022,7 @@ impl Drawing {
         queue: &wgpu::Queue,
         list: Vec<(Matter, Option<Stone>)>,
     ) {
+        assert!(self.gi_v2_static.is_none(), "static GI scene is sealed");
         let held = matters(device, queue, &list, self.gallery.as_ref());
         self.buffers.insert("matters".to_string(), held);
         self.made = list;
@@ -1030,6 +1036,7 @@ impl Drawing {
     /// # Panics
     /// If there is no room for pages.
     pub fn dress(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, pages: impl Pages) {
+        assert!(self.gi_v2_static.is_none(), "static GI scene is sealed");
         assert!(
             self.room_for_leaves > 0,
             "pictures are told by pages, and `Rooms::leaves` has no room for them"
@@ -1089,6 +1096,7 @@ impl Drawing {
         if (self.screen.as_ref()).is_some_and(|s| s.outer == outer && s.size == size) {
             return;
         }
+        assert!(self.gi_v2_static.is_none(), "static GI viewport is sealed");
         let [width, height] = size;
         // As many ways are gone whatever is drawn, or nearly: a tile is as large as that makes it, and no smaller than there is room for.
         let ways = whole(&self.frame["ways"]) as f64;
@@ -1278,6 +1286,7 @@ impl Drawing {
         things: &[Thing],
         bones: &[[f32; 12]],
     ) {
+        assert!(self.gi_v2_static.is_none(), "static GI scene is sealed");
         assert!(
             things.len() <= MOST_THINGS,
             "there is no room for more than {MOST_THINGS} things"
@@ -1315,6 +1324,7 @@ impl Drawing {
 
     /// What shines besides the sun. A lamp is known by its place in the list.
     pub fn shine(&mut self, queue: &wgpu::Queue, lamps: &[Lamp]) {
+        assert!(self.gi_v2_static.is_none(), "static GI scene is sealed");
         assert!(
             lamps.len() <= self.room_for_lamps as usize,
             "there is room for {} lamps, and not for {}",
@@ -1386,6 +1396,138 @@ impl Drawing {
             ends,
         })
     }
+    fn static_gi_key(view: &View) -> Vec<u32> {
+        let mut key = Vec::new();
+        for array in [
+            view.clip.as_slice(),
+            view.eye.as_slice(),
+            &[view.focal, view.near],
+            view.sun.as_slice(),
+            view.sunlight.as_slice(),
+            view.above.as_slice(),
+            view.below.as_slice(),
+            view.behind.as_slice(),
+        ] {
+            key.extend(array.iter().map(|x| x.to_bits()));
+        }
+        let mut environment = [0u32; 96];
+        view.environment.tell(&mut |at, values| {
+            for (dst, x) in environment[at..].iter_mut().zip(values) {
+                *dst = x.to_bits();
+            }
+        });
+        environment[68..71].copy_from_slice(&view.environment.kinds());
+        key.extend(environment[68..89].iter().copied());
+        key.extend([
+            u32::from(view.fast),
+            u32::from(view.fine),
+            u32::from(view.shadow),
+            u32::from(view.steady),
+            u32::from(view.bounced),
+            u32::from(view.reflections),
+            u32::from(view.whole),
+            u32::from(view.cut),
+            view.show,
+            u32::from(view.before.is_some()),
+        ]);
+        key
+    }
+
+    /// Explicit static WHOLE experimental reference. Warm up the exact scene first,
+    /// supply its canonical SHA-256 receipt words, then do not mutate it (including
+    /// via raw buffers). No ordinary draw activates this path. No dynamic reprojection.
+    pub fn enable_static_gi_v2(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        view: &View,
+        scene: [u32; 8],
+    ) -> Result<(), &'static str> {
+        if self.gi_v2_static.is_some() || scene == [0; 8] {
+            return Err("static GI already started or missing scene receipt");
+        }
+        if !view.whole
+            || !view.bounced
+            || view.reflections
+            || view.steady
+            || view.cut
+            || view.before.is_some()
+            || view.show != 0
+        {
+            return Err("static GI requires WHOLE, bounced, fixed camera, no reflections/debug");
+        }
+        if self.until < list(&self.frame["passes"]).len()
+            || self.fresh
+            || self.stood.moved
+            || self.turned
+            || self.is_restless()
+            || self.waiting() != 0
+            || !self.lost().is_empty()
+            || self
+                .gallery
+                .as_ref()
+                .is_some_and(|g| g.crowded || g.lacking != 0)
+            || self.screen.as_ref().is_none_or(|s| s.size != s.outer)
+            || self.near.as_ref().is_none_or(|n| {
+                n.many < 8
+                    || n.next.is_some()
+                    || n.stale
+                    || n.eye != view.eye.map(f64::from)
+                    || n.focal != f64::from(view.focal)
+            })
+        {
+            return Err("static GI warmup incomplete");
+        }
+        let epoch = self
+            .count
+            .checked_add(1)
+            .ok_or("static GI epoch exhausted")?;
+        let abi = &self.frame["staticGiV2"];
+        let size = 4 * whole(&abi["words"]);
+        let header_at = whole(&abi["headerAt"]);
+        let limits = device.limits();
+        if whole(&abi["version"]) != 2
+            || self.buffers["glow"].size() != 4 * header_at
+            || size > limits.max_buffer_size
+            || size > u64::from(limits.max_storage_buffer_binding_size)
+        {
+            return Err("static GI buffer ABI or device limit");
+        }
+        // New zero-initialized storage, so no old cache is admitted as V2.
+        let glow = buffer(
+            device,
+            "glow static GI v2",
+            size,
+            wgpu::BufferUsages::STORAGE,
+        );
+        let mut header = [0u32; 16];
+        header[..8].copy_from_slice(&[
+            0x444c4947,
+            2,
+            whole(&abi["slotWords"]) as u32,
+            whole(&abi["tiles"]) as u32,
+            epoch,
+            0,
+            0,
+            0,
+        ]);
+        header[8..].copy_from_slice(&scene);
+        queue.write_buffer(&glow, 4 * header_at, &bytes(&header));
+        self.buffers.insert("glow".to_string(), glow);
+        self.gi_v2_static = Some(Self::static_gi_key(view));
+        self.bind(device);
+        Ok(())
+    }
+
+    /// Stop new static GI admissions without cancelling or truncating any pending path.
+    pub fn drain_static_gi_v2(&mut self) -> Result<(), &'static str> {
+        if self.gi_v2_static.is_none() {
+            return Err("static GI is not active");
+        }
+        self.gi_v2_draining = true;
+        Ok(())
+    }
+
     fn parts(&self) -> u32 {
         self.room_for_near.div_ceil(TOLD_AT_ONCE).max(1)
     }
@@ -1403,6 +1545,14 @@ impl Drawing {
         target: &wgpu::TextureView,
         times: impl Fn(&str) -> Option<(&'a wgpu::QuerySet, u32)>,
     ) {
+        let gi_v2 = self.gi_v2_static.is_some();
+        if let Some(key) = &self.gi_v2_static {
+            assert_eq!(key, &Self::static_gi_key(view), "static GI view changed");
+            assert!(
+                self.count < u32::MAX,
+                "static GI frame generation exhausted"
+            );
+        }
         assert!(
             !view.bounced || self.room_for_near > 0,
             "light goes on through the world around the eye, and `Rooms::near` has no room for it"
@@ -1438,7 +1588,7 @@ impl Drawing {
             self.seen.clone_from(&self.shining);
         }
         let parts = self.parts();
-        let telling = if view.bounced {
+        let telling = if view.bounced && !gi_v2 {
             self.telling(view, self.count + 1)
         } else {
             None
@@ -1495,7 +1645,10 @@ impl Drawing {
             | (u32::from(view.steady) << 5)
             | (u32::from(view.bounced) << 7)
             | (u32::from(view.whole) << 8)
-            | (u32::from(view.bounced && view.reflections) << 9);
+            | (u32::from(view.bounced && view.reflections) << 9)
+            | (u32::from(gi_v2) * whole(&self.frame["staticGiV2"]["flag"]) as u32)
+            | (u32::from(self.gi_v2_draining)
+                * whole(&self.frame["staticGiV2"]["drainFlag"]) as u32);
         // A frame that comes after others that knew of what it shows looks for the shadow of one lamp at each pixel, and no other does.
         let by_each = words[40] & 0x170 != 0x60;
         words[41] = view.show;
@@ -1525,7 +1678,7 @@ impl Drawing {
                 entries: &entries,
             })
         });
-        if let Some(own) = &mut self.gallery {
+        if !gi_v2 && let Some(own) = &mut self.gallery {
             own.listen(device);
             own.hang(queue, encoder, shared, self.count);
         }
@@ -1545,6 +1698,8 @@ impl Drawing {
             "fewer" => screen.size != screen.outer,
             "near" => telling.is_some_and(|own| own.begins),
             "mirrored" => goes_on && view.reflections,
+            "gi_v2" => goes_on && gi_v2,
+            "gi_legacy" => goes_on && !gi_v2,
             "photographed" => view.environment.tone == Tone::Photograph,
             "unfold" => telling.is_some(),
             "dressed" => dressed,
@@ -1771,7 +1926,7 @@ impl Drawing {
         for (name, at, size) in &self.begins {
             encoder.copy_buffer_to_buffer(&self.buffers[name], 0, &self.counts, *at, Some(*size));
         }
-        if let Some(own) = &mut self.gallery {
+        if !gi_v2 && let Some(own) = &mut self.gallery {
             own.look(encoder, self.count);
         }
     }
@@ -1784,6 +1939,7 @@ impl Drawing {
 
     /// Carries out the first so many passes of a frame and no more, for whoever measures what each of them takes.
     pub fn only(&mut self, passes: usize) {
+        assert!(self.gi_v2_static.is_none(), "static GI frame cannot be cut");
         self.until = passes;
         self.near = None;
     }

@@ -179,6 +179,19 @@ impl Piece {
             _ => 0.012,
         }
     }
+    /// Largest permitted normal clearance (metres) at a point of the
+    /// neutral fitting body. A close top follows the sternum as well as
+    /// the breasts; the centre must not bridge straight across them.
+    /// This is the optimizer's hard bound, not a measured final gap.
+    pub fn maximum_skin_gap(self, q: Vec3) -> f32 {
+        match self {
+            Piece::Top { .. } | Piece::Tank if q.z > 0.0 && q.y > 1.17 => {
+                0.008 + 0.022 * lisse(0.008, 0.060, q.x.abs())
+            }
+            _ => 0.03,
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Briefs { .. } => NAMES[0],
@@ -334,12 +347,7 @@ pub fn put(
             who.push(Follows::between([(&follows[i], 1.0 - t), (&follows[j], t)]));
             let q = mean[i].lerp(mean[j], t);
             // (How far off the skin it may be drawn. A top holds each breast on its own side: between them it comes back towards the breastbone.)
-            most.push(match piece {
-                Piece::Top { .. } | Piece::Tank if q.z > 0.0 && q.y > 1.17 => {
-                    0.008 + 0.022 * lisse(0.008, 0.060, q.x.abs())
-                }
-                _ => 0.03,
-            });
+            most.push(piece.maximum_skin_gap(q));
             places.push(q);
             says.push(std::array::from_fn(|k| told[i][k].lerp(told[j][k], t)));
             who.len() as u32 - 1

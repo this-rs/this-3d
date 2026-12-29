@@ -2,7 +2,8 @@ import {radius as R,noise} from './site.js';
 import {bridgehead,occupied,paved} from './basin.js';
 import {globalHeight} from './world.js';
 import {smooth} from '../../presentation/planet-rings.js';
-import {niche,regionalClimate,treeEstablishment,grassEstablishment} from './ecology.js';
+import {standing} from './ground-plan.js';
+import {niche,stemTraits,regionalClimate,treeEstablishment,grassEstablishment} from './ecology.js';
 
 const home=[1,0,0,0,1,0,0,0,1];
 const tau=2*Math.PI;
@@ -96,14 +97,15 @@ export function createPlacement(origin){
   }
   // Distant records stay eight floats wide. Recover the tangent only
   // when a billboard is promoted to the detailed model by the walker.
-  function rotation(x,z){
+  function chartOf(x,z){
     const d=(x*x+z*z)/(4*R*R),k=1/(1+d),h=R*(1-d);
     const X=k*(x*ex+h*nx+z*sx),Y=k*(x*ey+h*ny+z*sy),Z=k*(x*ez+h*nz+z*sz);
     const scale=2*R/(R+Math.abs(Y));
-    return project(scale*X,scale*Z,Y<0?-1:1).turn;
+    return project(scale*X,scale*Z,Y<0?-1:1);
   }
+  const rotation=(x,z)=>chartOf(x,z).turn;
   const woods=(step,reach,salt,accept)=>visit(step,reach,salt,accept,true);
-  return {project,visit,woods,rotation,atLake:ny>0&&R*Math.hypot(nx,nz)<78};
+  return {project,chartOf,visit,woods,rotation,atLake:ny>0&&R*Math.hypot(nx,nz)<78};
 }
 
 // The same climate samples and clearance limits apply on both sides of
@@ -122,6 +124,23 @@ export function climate(point){
   site.trees=occupied(point.u,point.v,point.sign)?0:treeEstablishment(y,wet,thaw,site);
   site.grass=grassEstablishment(y,thaw,site);
   return site;
+}
+
+// The stems of the wood, for the forest and for the software renderer.
+// `visit` goes over the sites of one search circle.
+export function woodStems(visit){
+  const stems=[];
+  visit((point,rand,seed)=>{
+    const {x,z,u,v,sign}=point;
+    if(sign>0&&Math.abs(u)<448&&v>-181&&v<361)return;
+    const local=climate(point),{y,wet,trees}=local;
+    if(y<1.4||rand()>=trees)return;
+    const habitat=niche(point,local,grade(point,y));
+    if(rand()*trees>=habitat.cover)return;
+    const {h,family}=stemTraits(point,y,wet,trees,habitat,rand());
+    stems.push({point,x,z,y,h,full:h*habitat.ceiling/habitat.stature,family,wet,habitat,rand,seed});
+  });
+  return standing(stems);
 }
 
 export function grade({u,v,sign,k},altitude,span=1){

@@ -130,3 +130,79 @@ fn follow() {
     }
   }
 }
+
+// Independent static V2 ray continuation: one tile owns one pending slot. The
+// legacy MET list, MENDS and walker expiry are not used by this entry point.
+fn v2_begin_trace(tile:u32)->bool{
+ if(!v2_valid()){return false;}
+ let h=v2_header();
+ var s=v2_slot(tile);
+ let t=v2_token(s);
+ if(s.token.w!=V2_PRIMARY_WAIT && s.token.w!=V2_PRIMARY_TRACE &&
+    s.token.w!=PATH_WAIT_RAY && s.token.w!=PATH_TRACE){return false;}
+ if(path_check(s,h,h.hash_a,h.hash_b,t)!=PATH_OK||t.tile!=tile){v2_fault(tile,s,PATH_TOKEN);return false;}
+ if(s.token.w==V2_PRIMARY_WAIT){
+  let place=bitcast<vec3<f32>>(s.origin_place.xyz);
+  let face=opened_out(s.origin_normal.x);let way=opened_out(s.origin_place.w);
+  leaves(place,face,way,0.0);
+  s.ray_start=vec4<u32>(bitcast<vec3<u32>>(going.start),s.origin_place.w);
+  s.ray_state=vec4<u32>(bitcast<u32>(going.least),bitcast<u32>(going.t),s.origin_normal.x,0u);
+  s.token.w=V2_PRIMARY_TRACE;v2_put_slot(tile,s);return true;
+ }
+ if(s.token.w==PATH_WAIT_RAY){
+  let place=bitcast<vec3<f32>>(s.ray_start.xyz);let face=opened_out(s.ray_state.z);
+  let u=bitcast<vec2<f32>>(s.ray_state.xy);
+  let way=way_out(face,u);let direction=folded(way);
+  leaves(place,face,opened_out(direction),0.0);
+  let launched=path_launch(s,h,h.hash_a,h.hash_b,t,s.origin_normal.z,
+     PathRay(going.start,direction,going.least,going.t,s.ray_state.z));
+  if(launched.code!=PATH_OK){v2_fault(tile,s,launched.code);return false;}
+  v2_put_slot(tile,launched.slot);return true;
+ }
+ let start=bitcast<vec3<f32>>(s.ray_start.xyz);let way=opened_out(s.ray_start.w);
+ let least=bitcast<f32>(s.ray_state.x);let t0=bitcast<f32>(s.ray_state.y);
+ if(!path_ray_valid(PathRay(start,s.ray_start.w,least,t0,s.ray_state.z))){v2_fault(tile,s,PATH_VALUE);return false;}
+ set_out(start,way,least,1e9,t0);return true;
+}
+fn v2_end_trace(tile:u32){
+ var s=v2_slot(tile);
+ if(s.token.w!=V2_PRIMARY_TRACE&&s.token.w!=PATH_TRACE){return;}
+ if(going.done){
+  let what=select(select(MET_INSIDE,MET_NOBODY,best.lump==NOBODY),(best.lump<<8u)|best.triangle,best.lump!=NOBODY&&best.front);
+  s.ray_state.x=bitcast<u32>(best.far);
+  s.ray_state.z=what;
+  s.ray_state.w=view.count;
+  s.token.w=select(V2_SECONDARY_HIT,V2_PRIMARY_HIT,s.token.w==V2_PRIMARY_TRACE);
+ }else{
+  let old=bitcast<f32>(s.ray_state.y);
+  if(!(going.t>=old&&going.t<=GI_MAX)){v2_fault(tile,s,PATH_VALUE);return;}
+  if(going.t>old){
+   if(s.throughput.w==0xffffffffu){v2_fault(tile,s,PATH_OVERFLOW);return;}
+   s.ray_state.y=bitcast<u32>(going.t);s.throughput.w+=1u;
+  }
+ }
+ v2_put_slot(tile,s);
+}
+@compute @workgroup_size(64)
+fn follow_v2(){
+ find_world();
+ let valid=v2_valid();
+ let total=select(0u,view.tiles.x*view.tiles.y,valid);
+ let begun=glow_word(0u)+atomicLoad(&cells[0]);
+ var own=select(NOWHERE,0u,begun==0x7fffffffu&&view.count==0u);
+ for(var k=0u;k<65536u;k++){
+  for(var i=0u;i<4u&&own==NOWHERE;i++){
+   let tile=atomicAdd(&met.next,1u);
+   if(tile>=total){break;}
+   if(v2_begin_trace(tile)){own=tile;}
+  }
+  if(own==NOWHERE){
+   if(atomicLoad(&met.next)>=total){break;}
+   continue;
+  }
+  go_on_together(PATIENCE);
+  let waits=may_step()&&going.spent>=PATIENCE;
+  going.done=going.done||(waits&&going.t>=best.far);
+  if(going.done||waits){v2_end_trace(own);own=NOWHERE;}
+ }
+}

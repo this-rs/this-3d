@@ -61,6 +61,23 @@ A tree is grown alone, and then planted in many places. `clearance.js` looks at 
 the slope, is not there, and neither is what it bears. Of two that meet, the thinner one gives way. In the wood by the lake that takes a tenth of the branches; in the
 spruce wood of the picture, one in two hundred.
 
+## One place for each
+
+Whatever takes a piece of the ground is in one plan of it (`ground-plan.js`): trunks with the outline of their roots, the same function that the bark is drawn from,
+and rocks. All that is planted or laid asks that plan, and of two that want one place the lighter gives way.
+
+| | |
+|---|---|
+| Two trees nearer than 4.8 % of their heights together | the lower one is not there. Each is judged by its neighbours alone, so that the answer is the same from any landing, in any order and any year |
+| A rock on a trunk, on the path or in another rock | is pushed to the nearest free place |
+| Turf and dead leaves in a trunk | are pushed to its foot, where they are close together |
+| A flower or a fern beside a trunk | is as small as the room it has, and is not there with too little |
+| A nest in a trunk or a rock | is not there |
+| Somebody who walks | meets the bark that is drawn. Before, he met a round post of 1.9 % of the height, up to half as thick as the foot |
+
+`descent-ground-plan.test.mjs` takes everything that stands around three landings, two by two, and finds nothing in anything else: 11 998 trees near and 120 326 beyond,
+787 stones, 123 341 tufts and 31 029 stems and leaves of flowers in the wood at (4, 122).
+
 ## What a page gets
 
 `cargo run --release -p this-3d-flora --example pack -- web/examples/descent/materials/trees.bin` writes the stand of Nadir (3.9 MB, five seconds): the wood as lines

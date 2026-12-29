@@ -143,10 +143,162 @@ fn smooth(lo: f32, hi: f32, x: f32) -> f32 {
 fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
     std::array::from_fn(|i| a[i] + t * (b[i] - a[i]))
 }
+/// Admit the new source-programme carrier explicitly. The exact historical
+/// 109447-triangle witness remains mandatory on the no-flag route.
+fn rich_contract(
+    interior: &Path,
+    old: &Value,
+    bytes: &[u8],
+    triangle_count: usize,
+    matter_count: usize,
+    parcel_id: &Value,
+) -> R<Value> {
+    let source = val(&interior.join("source.json"))?;
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../places/tests/fixtures/waterfront-parcels.json"
+    ))
+    .map_err(err)?;
+    if source["parcel_id"] != *parcel_id
+        || !fixture["parcels"]
+            .as_array()
+            .ok_or("source parcel inventory")?
+            .iter()
+            .any(|p| p == &source)
+    {
+        return Err("rich room differs from exact measured parcel".into());
+    }
+    let r = val(&interior.join("furnishing.json"))?;
+    if r["edition"] != "source-room-rich-programme/1"
+        || r["source_parcel"] != *parcel_id
+        || r["layout"]["program"] != "cafe"
+        || r["choice"]["values"].as_array().map(Vec::len) != Some(16)
+        || r["native_glb_triangles"].as_u64() != Some(triangle_count as u64)
+        || r["native_clus_finest_triangles"].as_u64() != Some(triangle_count as u64)
+        || r["source_materials"].as_u64() != Some(matter_count as u64)
+    {
+        return Err("wrong measured rich programme receipt".into());
+    }
+    let header = bytes.get(12..20).ok_or("GLB JSON header")?;
+    let size = u32::from_le_bytes(header[..4].try_into().unwrap()) as usize;
+    if &header[4..] != b"JSON" {
+        return Err("GLB JSON tag".into());
+    }
+    let end = 20usize
+        .checked_add(size)
+        .ok_or("GLB JSON length overflow")?;
+    let doc: Value =
+        serde_json::from_slice(bytes.get(20..end).ok_or("short GLB JSON")?).map_err(err)?;
+    let nodes = doc["nodes"].as_array().ok_or("GLB owner nodes")?;
+    let mesh_count = |n: &Value| -> R<usize> {
+        let idx = n["mesh"].as_u64().ok_or("owner mesh")? as usize;
+        let prims = doc["meshes"].get(idx).ok_or("owner mesh reference")?["primitives"]
+            .as_array()
+            .ok_or("owner primitives")?;
+        let mut total = 0usize;
+        for p in prims {
+            let a = p["indices"].as_u64().ok_or("owner index accessor")? as usize;
+            let count = doc["accessors"].get(a).ok_or("owner accessor reference")?["count"]
+                .as_u64()
+                .ok_or("owner index count")? as usize;
+            if count % 3 != 0 {
+                return Err("owner nontriangle indices".into());
+            }
+            total = total
+                .checked_add(count / 3)
+                .ok_or("owner triangle overflow")?;
+        }
+        Ok(total)
+    };
+    let parts = r["native_parts"].as_array().ok_or("rich native parts")?;
+    if parts.is_empty() {
+        return Err("no native room parts".into());
+    }
+    let mut ids = std::collections::BTreeSet::new();
+    for p in parts {
+        let id = p["id"].as_str().ok_or("native source identity")?;
+        let original = p["source_triangles_before_admission"]
+            .as_u64()
+            .ok_or("original part count")?;
+        let retained = p["triangles"].as_u64().ok_or("physical part count")?;
+        let retired = p["retired_exact_zero_area_triangles"]
+            .as_u64()
+            .ok_or("zero-area source count")?;
+        if retained == 0
+            || retained.checked_add(retired) != Some(original)
+            || (p["authored_metric_chart"] == true && retired != 0)
+        {
+            return Err("invalid source geometry admission accounting".into());
+        }
+
+        if !ids.insert(id) {
+            return Err("duplicate native source identity".into());
+        }
+        let found: Vec<_> = nodes
+            .iter()
+            .filter(|n| n["extras"]["placeObject"] == id)
+            .collect();
+        if found.len() != 1
+            || mesh_count(found[0])? as u64 != p["triangles"].as_u64().ok_or("native part count")?
+        {
+            return Err(format!("rich native owner triangle mismatch: {id}"));
+        }
+    }
+    let door = r["entrance"]["id"]
+        .as_str()
+        .ok_or("entrance source identity")?;
+    let prefix = format!("{}:{door}/", door.len());
+    let source_doors: Vec<_> = nodes
+        .iter()
+        .filter(|n| {
+            n["extras"]["placeObject"]
+                .as_str()
+                .is_some_and(|id| id.starts_with(&prefix))
+        })
+        .collect();
+    if source_doors.len() as u64 != r["entrance"]["parts"].as_u64().ok_or("door parts")?
+        || source_doors
+            .iter()
+            .map(|n| mesh_count(n))
+            .collect::<R<Vec<_>>>()?
+            .into_iter()
+            .sum::<usize>() as u64
+            != r["entrance"]["triangles"]
+                .as_u64()
+                .ok_or("door triangles")?
+    {
+        return Err("source door assembly count mismatch".into());
+    }
+    let support = r["ceiling_support"]
+        .as_str()
+        .ok_or("light support identity")?;
+    if !nodes.iter().any(|n| n["extras"]["placeObject"] == support) {
+        return Err("source light support missing".into());
+    }
+    let lights: Vec<_> = r["functions"]
+        .as_array()
+        .ok_or("room functions")?
+        .iter()
+        .filter(|f| f["function"] == "illuminate")
+        .collect();
+    let lamps = old["lamps"].as_array().ok_or("rich lamps")?;
+    if lights.len() != lamps.len() || !(1..=2).contains(&lamps.len()) {
+        return Err("rich source light count mismatch".into());
+    }
+    for (lamp, light) in lamps.iter().zip(lights) {
+        let p = nums::<3>(&lamp["position"])?;
+        let q = nums::<3>(&light["lamp_m"])?;
+        if p.iter().zip(q).any(|(a, b)| (*a - b).abs() > 1e-6) {
+            return Err("rich source light position mismatch".into());
+        }
+    }
+    Ok(r)
+}
 fn main() -> R<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    let [source, interior, out] = args.as_slice() else {
-        return Err("nadir_scene SOURCE_DIR RESOLVED_PARCEL_DIR OUT_DIR".into());
+    let (source, interior, out, rich) = match args.as_slice() {
+        [source, interior, out] => (source, interior, out, false),
+        [source, interior, out, mode] if mode == "--rich" => (source, interior, out, true),
+        _ => return Err("nadir_scene SOURCE_DIR RESOLVED_PARCEL_DIR OUT_DIR [--rich]".into()),
     };
     let (source, interior, out) = (Path::new(source), Path::new(interior), Path::new(out));
     fs::create_dir_all(out).map_err(err)?;
@@ -191,12 +343,26 @@ fn main() -> R<()> {
     if (determinant + 1.).abs() > 1e-8 {
         return Err("expected one reflection".into());
     }
-    let mut inside = glb::read(&read(&interior.join("place.glb"))?)?;
-    if inside.triangles.len() != 109447
-        || inside.matters.len() != old["matters"].as_array().ok_or("interior matters")?.len()
-    {
-        return Err("wrong resolved interior".into());
+    let inside_bytes = read(&interior.join("place.glb"))?;
+    let mut inside = glb::read(&inside_bytes)?;
+    if inside.matters.len() != old["matters"].as_array().ok_or("interior matters")?.len() {
+        return Err("wrong resolved interior materials".into());
     }
+    let rich_receipt = if rich {
+        Some(rich_contract(
+            interior,
+            &old,
+            &inside_bytes,
+            inside.triangles.len(),
+            inside.matters.len(),
+            &m["id"],
+        )?)
+    } else {
+        if inside.triangles.len() != 109447 {
+            return Err("wrong resolved interior".into());
+        }
+        None
+    };
     let mut max_error = 0.;
     for p in &mut inside.positions {
         let old = *p;
@@ -224,7 +390,11 @@ fn main() -> R<()> {
         &out.join("interior.pics"),
         read(&interior.join("place.pics"))?,
     )?;
-    let mut matters = old["matters"].as_array().unwrap().clone();
+    let mut matters = if rich {
+        inside.matters.iter().map(|m|json!({"baseColor":m.base_color,"roughness":m.roughness,"metallic":m.metallic,"ior":m.ior,"emissive":m.emissive,"picture":m.picture})).collect::<Vec<_>>()
+    } else {
+        old["matters"].as_array().unwrap().clone()
+    };
     let offset = matters.len();
     let pic_offset = inside.pictures.len();
     // District keeps source arrays and every triangle outside the target owners' range.
@@ -475,7 +645,7 @@ fn main() -> R<()> {
             l["direction"] = json!(norm(mul(d, rows)));
         }
     }
-    if lamps.len() != 2 {
+    if !rich && lamps.len() != 2 {
         return Err("native lamps changed".into());
     }
     // Source solar noon at this exact equatorial world frame. This is native
@@ -500,7 +670,10 @@ fn main() -> R<()> {
     }
     let scene = json!({"width":1280,"height":720,"files":["interior.clus","district.clus","terrain.clus"],"pictures":["interior.pics","district.pics"],"things":[identity(0,0),identity(1,offset),identity(2,terrain_offset)],"matters":matters,"lamps":lamps,"light":light,"rooms":{"near":32768,"leaves":4096,"pages":2048},"views":views});
     wo(&out.join("scene.json"), &scene)?;
-    let receipt = json!({"source":"exact static Nadir source subset with native interior; original photographs not claimed","interior":interior_cook,"interiorInputTriangles":inside.triangles.len(),"interiorInputPositions":inside.positions.len(),"interiorMirrorErrorMm":max_error*1000.,"district":district,"districtInputTriangles":triangles.len(),"districtFinishCounts":kinds_count,"districtPictures":pictures.len(),"districtPicturePages":cut.pages,"pictureOffset":pic_offset,"districtMaterialOffset":offset,"terrain":terrain,"terrainInputTriangles":ground_tri.len(),"terrainMaterialOffset":terrain_offset,"camera":"right-handed centered source world; exact eye, aim, FOV, near and reverse projection from Web witness; two views 8 native frames each","limits":["static terrain blend1 exact geometry; no moving tread, water optics or vegetation yet","district base layer RGB/slope/roughness + sign texels converted into native PBR; dynamic shader microdetail/letter glow/glass horizon omitted","ground mean palette only; no source shader equivalence","no live collision changes"]});
+    let mut receipt = json!({"source":"exact static Nadir source subset with native interior; original photographs not claimed","interior":interior_cook,"interiorInputTriangles":inside.triangles.len(),"interiorInputPositions":inside.positions.len(),"interiorMirrorErrorMm":max_error*1000.,"district":district,"districtInputTriangles":triangles.len(),"districtFinishCounts":kinds_count,"districtPictures":pictures.len(),"districtPicturePages":cut.pages,"pictureOffset":pic_offset,"districtMaterialOffset":offset,"terrain":terrain,"terrainInputTriangles":ground_tri.len(),"terrainMaterialOffset":terrain_offset,"camera":"right-handed centered source world; exact eye, aim, FOV, near and reverse projection from Web witness; two views 8 native frames each","limits":["static terrain blend1 exact geometry; no moving tread, water optics or vegetation yet","district base layer RGB/slope/roughness + sign texels converted into native PBR; dynamic shader microdetail/letter glow/glass horizon omitted","ground mean palette only; no source shader equivalence","no live collision changes"]});
+    if let Some(rich) = rich_receipt {
+        receipt["richProgramme"] = rich;
+    }
     wo(&out.join("receipt.json"), &receipt)?;
     println!("{receipt}");
     Ok(())
