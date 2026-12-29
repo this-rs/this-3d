@@ -5,6 +5,8 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod actors;
+#[cfg(test)]
+mod contact_impulse_experiment;
 mod convex;
 mod fast;
 mod fields;
