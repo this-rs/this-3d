@@ -20,6 +20,7 @@ pub mod interior;
 pub mod mason;
 pub mod matter;
 pub mod noise;
+pub mod opening;
 pub mod parcel_plan;
 pub mod shapes;
 
