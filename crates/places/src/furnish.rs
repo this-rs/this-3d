@@ -1,9 +1,11 @@
 //! Programme controls layout; the style catalogue controls materials independently.
 //! This is an explicit proposed fit-out, not furniture inferred from facade texture
 //! or a claim of building-code compliance. Boxes are measured conservative envelopes.
+use crate::design_choice::{ChoiceModel, Refusal as ChoiceRefusal, Resolved};
 use crate::interior::BoxMm;
 use crate::parcel_plan::{ApertureKind, FixturePart, ParcelInteriorPlan};
 use serde_json::{Value, json};
+use this_inert_generator::cdcl_open::Budget;
 
 const WALK: i32 = 1200;
 const DOOR: i32 = 900;
@@ -16,9 +18,20 @@ const COUNTER_DEPTH: i32 = 650;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Program {
     Cafe,
+    /// Explicit non-commercial dining/work programme; never inferred from shop signage.
+    DiningWork,
 }
 
 impl Program {
+    fn has_counter(self) -> bool {
+        matches!(self, Self::Cafe)
+    }
+    fn name(self) -> &'static str {
+        match self {
+            Self::Cafe => "cafe",
+            Self::DiningWork => "dining-work",
+        }
+    }
     /// Refuse mixed premises: a single cafe with other non-shop passages is supported
     /// but a parcel with a second shop needs a partitioned-space programme first.
     pub fn from_frontage(plan: &ParcelInteriorPlan, source: &Value) -> Result<Self, String> {
@@ -52,10 +65,70 @@ pub struct Layout {
     pub groups: Vec<String>,
 }
 
+/// A bounded request in the source parcel's integer-millimetre chart. An
+/// aisle width is a design constraint, not a building-code certification.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LayoutBrief {
+    pub program: Program,
+    pub min_groups: i32,
+    pub min_aisle_mm: i32,
+    pub preferred_lane_start_mm: Option<i32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LayoutRefusal {
+    Invalid(String),
+    /// Refuted means the declared finite discrete design domain was proved
+    /// impossible, not that every imaginable building layout is impossible.
+    Choice(ChoiceRefusal),
+}
+impl From<String> for LayoutRefusal {
+    fn from(value: String) -> Self {
+        Self::Invalid(value)
+    }
+}
+impl From<ChoiceRefusal> for LayoutRefusal {
+    fn from(value: ChoiceRefusal) -> Self {
+        Self::Choice(value)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConstrainedLayout {
+    pub layout: Layout,
+    pub design: Resolved,
+}
+impl ConstrainedLayout {
+    pub fn receipt(&self) -> Value {
+        let v = &self.design.values;
+        let mut receipt = self.layout.receipt();
+        receipt["design"] = json!({
+            "engine": "this-inert-generator::cdcl_open",
+            "left": v[0] == 1, "right": v[1] == 1,
+            "aisle_start_mm": v[2], "aisle_width_mm": v[3],
+            "rows": v[4], "first_row_z_mm": v[5],
+            "variables": self.design.variables, "clauses": self.design.clauses,
+            "scope": "verified finite-domain design and measured envelope/route admission"
+        });
+        receipt
+    }
+}
+const LEFT: usize = 0;
+const RIGHT: usize = 1;
+const LANE: usize = 2;
+const WIDE: usize = 3;
+const ROWS: usize = 4;
+const FIRST: usize = 5;
+const SIDE_ROOM: i32 = TABLE_WIDTH + 600;
+
 impl Layout {
     /// Proposed fixture input for one accepted measured source parcel. The plan
     /// remains authoritative for the room, including apertures and all shell IDs.
     pub fn generate(plan: &ParcelInteriorPlan, program: Program) -> Result<Self, String> {
+        // Historical baseline remains available and intentionally café-only.
+        if program != Program::Cafe {
+            return Err("baseline supports one fixed cafe programme only".into());
+        }
         let level = plan.levels().first().ok_or("empty parcel")?;
         if !level.fixtures.is_empty() {
             return Err("refusing to overwrite explicit existing fittings".into());
@@ -86,6 +159,200 @@ impl Layout {
         {
             return Err("insufficient measured cafe space or entrance".into());
         }
+        let rows = ((rear_start - front_end - GROUP_DEPTH) / PITCH + 1).min(3);
+        Self::emit(
+            plan,
+            program,
+            lane_l,
+            lane_r,
+            Some(row_left),
+            Some(row_right),
+            rows,
+            front_end + 150,
+        )
+    }
+
+    /// The same source-owned shell and functional group geometry as the
+    /// baseline, but solve topology and metric placements before emitting
+    /// them. No complete room is pre-enumerated; only local relations over six
+    /// independent variables are passed to the existing shared solver.
+    pub fn generate_constrained(
+        plan: &ParcelInteriorPlan,
+        brief: LayoutBrief,
+        seed: u64,
+        budget: Budget,
+    ) -> Result<ConstrainedLayout, LayoutRefusal> {
+        let invalid = |s: &str| LayoutRefusal::Invalid(s.into());
+        let level = plan
+            .levels()
+            .first()
+            .ok_or_else(|| invalid("empty parcel"))?;
+        if !level.fixtures.is_empty() {
+            return Err(invalid("refusing to overwrite explicit existing fittings"));
+        }
+        if !(1..=6).contains(&brief.min_groups)
+            || !(WALK..=64_000).contains(&brief.min_aisle_mm)
+            || level.clear_height_mm < HEIGHT
+            || !level.apertures.iter().any(|a| a.kind == ApertureKind::Door)
+            || level
+                .apertures
+                .iter()
+                .filter(|a| a.kind == ApertureKind::Door)
+                .any(|a| a.along_mm[1] - a.along_mm[0] < DOOR || a.y_mm[1] < HEIGHT)
+        {
+            return Err(invalid(
+                "invalid programme, entrance or requested clearance",
+            ));
+        }
+        let [w, depth] = plan.size_mm();
+        let t = plan.wall_mm();
+        let [left, right, front, back] = [t, w - t, t, depth - t];
+        let front_end = front + WALK;
+        let rear_start = if brief.program.has_counter() {
+            if right - left < 2 * WALK + 1600 {
+                return Err(invalid(
+                    "insufficient measured space for the programme worktop and approaches",
+                ));
+            }
+            back - 2 * WALK - COUNTER_DEPTH
+        } else {
+            back - WALK
+        };
+        // Bounded integer-mm critical positions, independent of topology:
+        // extreme, centred and exactly at each required group margin. No
+        // spatial grid is rounded after solving.
+        let mut widths = vec![brief.min_aisle_mm];
+        for extra in [100, 200, 400] {
+            if brief.min_aisle_mm + extra <= 64_000 {
+                widths.push(brief.min_aisle_mm + extra);
+            }
+        }
+        let mut lanes = Vec::new();
+        for &wide in &widths {
+            lanes.extend([
+                left,
+                left + SIDE_ROOM,
+                (left + right - wide) / 2,
+                right - wide - SIDE_ROOM,
+                right - wide,
+            ]);
+        }
+        if let Some(lane) = brief.preferred_lane_start_mm {
+            if (left..=right).contains(&lane) {
+                lanes.push(lane);
+            }
+        }
+        lanes.retain(|&x| (left..=right).contains(&x));
+        lanes.sort_unstable();
+        lanes.dedup();
+        let mut starts = vec![
+            front_end + 125,
+            front_end + 150,
+            front_end + 200,
+            front_end + 300,
+        ];
+        for n in 0..3 {
+            let end = rear_start - (GROUP_DEPTH - 100) - n * PITCH;
+            if end >= front_end + 125 && end <= back {
+                starts.push(end);
+            }
+        }
+        starts.sort_unstable();
+        starts.dedup();
+        let mut m = ChoiceModel::new(vec![
+            vec![0, 1],
+            vec![0, 1],
+            lanes,
+            widths,
+            vec![1, 2, 3],
+            starts,
+        ])?;
+        m.require(&[LEFT, RIGHT, ROWS], |v| {
+            (v[0] + v[1]) * v[2] >= brief.min_groups
+        })?;
+        m.require(&[LANE, WIDE], |v| v[0] >= left && v[0] + v[1] <= right)?;
+        m.require(&[LEFT, LANE], |v| v[0] == 0 || v[1] - left >= SIDE_ROOM)?;
+        m.require(&[RIGHT, LANE, WIDE], |v| {
+            v[0] == 0 || right - v[1] - v[2] >= SIDE_ROOM
+        })?;
+        m.require(&[FIRST, ROWS], |v| {
+            v[0] - 125 >= front_end && v[0] + (v[1] - 1) * PITCH + GROUP_DEPTH - 100 <= rear_start
+        })?;
+        // Wishes are not a promise of optimality. Legacy centre/first row
+        // are preferred, but can change to satisfy the measured request.
+        let preferred = [
+            1,
+            1,
+            brief
+                .preferred_lane_start_mm
+                .unwrap_or((left + right - brief.min_aisle_mm) / 2),
+            brief.min_aisle_mm,
+            ((rear_start - front_end - GROUP_DEPTH) / PITCH + 1).clamp(1, 3),
+            front_end + 150,
+        ];
+        let design = m.resolve(&preferred, seed, budget)?;
+        // Re-evaluate the geometric constraints independently of the clauses.
+        let [l, r, lane_l, wide, rows, first_z]: [i32; 6] = design
+            .values
+            .as_slice()
+            .try_into()
+            .map_err(|_| invalid("wrong length of measured design"))?;
+        let lane_r = lane_l + wide;
+        if ![0, 1].contains(&l)
+            || ![0, 1].contains(&r)
+            || !(1..=3).contains(&rows)
+            || (l + r) * rows < brief.min_groups
+            || lane_l < left
+            || lane_r > right
+            || wide < brief.min_aisle_mm
+            || (l != 0 && lane_l - left < SIDE_ROOM)
+            || (r != 0 && right - lane_r < SIDE_ROOM)
+            || first_z - 125 < front_end
+            || first_z + (rows - 1) * PITCH + GROUP_DEPTH - 100 > rear_start
+        {
+            return Err(LayoutRefusal::Choice(ChoiceRefusal::Unverified));
+        }
+        let row_left = (l == 1).then(|| left + (lane_l - left - TABLE_WIDTH) / 2);
+        let row_right = (r == 1).then(|| lane_r + (right - lane_r - TABLE_WIDTH) / 2);
+        let layout = Self::emit(
+            plan,
+            brief.program,
+            lane_l,
+            lane_r,
+            row_left,
+            row_right,
+            rows,
+            first_z,
+        )?;
+        // Verify all clearance strips belong to one geometric route graph,
+        // starting at the source entry. This is not a dynamic navigation proof.
+        layout.connected_clearances()?;
+        Ok(ConstrainedLayout { layout, design })
+    }
+
+    fn emit(
+        plan: &ParcelInteriorPlan,
+        program: Program,
+        lane_l: i32,
+        lane_r: i32,
+        row_left: Option<i32>,
+        row_right: Option<i32>,
+        rows: i32,
+        first_z: i32,
+    ) -> Result<Self, String> {
+        let level = plan.levels().first().ok_or("empty parcel")?;
+        let [w, d] = plan.size_mm();
+        let t = plan.wall_mm();
+        let [left, right, front, back] = [t, w - t, t, d - t];
+        let counter_z = back - WALK - COUNTER_DEPTH;
+        let counter_l = left + WALK;
+        let counter_r = right - WALK;
+        let front_end = front + WALK;
+        let rear_start = if program.has_counter() {
+            counter_z - WALK
+        } else {
+            back - WALK
+        };
         let mut layout = Layout {
             program,
             level: level.key,
@@ -111,24 +378,32 @@ impl Layout {
         }
         layout.clear("entry".into(), left, right, front, front_end)?;
         layout.clear("central".into(), lane_l, lane_r, front_end, rear_start)?;
-        layout.clear("counter-front".into(), left, right, rear_start, counter_z)?;
-        layout.clear("service-left".into(), left, counter_l, counter_z, back)?;
-        layout.clear("service-right".into(), counter_r, right, counter_z, back)?;
-        layout.clear("staff".into(), left, right, counter_z + COUNTER_DEPTH, back)?;
+        if program.has_counter() {
+            layout.clear("counter-front".into(), left, right, rear_start, counter_z)?;
+            layout.clear("service-left".into(), left, counter_l, counter_z, back)?;
+            layout.clear("service-right".into(), counter_r, right, counter_z, back)?;
+            layout.clear("staff".into(), left, right, counter_z + COUNTER_DEPTH, back)?;
+        } else {
+            // Same functional table-group and entrance/aisle construction; no
+            // commercial counter or staff role is invented for residential use.
+            layout.clear("rear".into(), left, right, rear_start, back)?;
+        }
 
-        // Two opposing table/chair sets in each row; persistent IDs are tied to
-        // physical locality (left/right and ascending depth), not array ordering.
-        let rows = ((rear_start - front_end - GROUP_DEPTH) / PITCH + 1).min(3);
+        // Stable IDs follow side and ordinal in the same source room.
         for n in 0..rows {
-            let z = front_end + 150 + n * PITCH;
-            if z + GROUP_DEPTH - 100 > rear_start {
+            let z = first_z + n * PITCH;
+            if z - 125 < front_end || z + GROUP_DEPTH - 100 > rear_start {
                 return Err("row exceeds clear aisle".into());
             }
             for (side, x) in [("l", row_left), ("r", row_right)] {
-                layout.table_set(&format!("{side}{n}"), x, z)?;
+                if let Some(x) = x {
+                    layout.table_set(&format!("{side}{n}"), x, z)?;
+                }
             }
         }
-        layout.counter(counter_l, counter_r, counter_z)?;
+        if program.has_counter() {
+            layout.counter(counter_l, counter_r, counter_z)?;
+        }
         layout
             .fixtures
             .sort_by(|a, b| a.source_id.cmp(&b.source_id));
@@ -159,6 +434,37 @@ impl Layout {
         Ok(layout)
     }
 
+    fn connected_clearances(&self) -> Result<(), String> {
+        let entry = self
+            .clearances
+            .iter()
+            .position(|c| c.id == "entry")
+            .ok_or("missing source entry clearance")?;
+        let mut seen = vec![false; self.clearances.len()];
+        seen[entry] = true;
+        let mut stack = vec![entry];
+        while let Some(i) = stack.pop() {
+            let a = self.clearances[i].bounds;
+            for (j, c) in self.clearances.iter().enumerate() {
+                if seen[j] {
+                    continue;
+                }
+                let b = c.bounds;
+                let [x, y, z] = std::array::from_fn(|k| {
+                    a.max()[k].min(b.max()[k]) - a.min()[k].max(b.min()[k])
+                });
+                if y >= HEIGHT && ((x >= DOOR && z >= 0) || (z >= DOOR && x >= 0)) {
+                    seen[j] = true;
+                    stack.push(j);
+                }
+            }
+        }
+        if seen.iter().all(|&x| x) {
+            Ok(())
+        } else {
+            Err("disconnected measured clearance".into())
+        }
+    }
     fn clear(&mut self, id: String, x: i32, u: i32, z: i32, v: i32) -> Result<(), String> {
         self.clearances.push(Clearance {
             id,
@@ -276,7 +582,7 @@ impl Layout {
         Value::Array(self.fixtures.iter().map(|f|json!({"source_id":f.source_id,"material_slot":f.material_slot,"min_mm":f.bounds.min(),"max_mm":f.bounds.max()})).collect())
     }
     pub fn receipt(&self) -> Value {
-        json!({"program":"cafe","edition":"parcel-furnish/1","level":self.level,"groups":self.groups,"fixtures":self.fixture_json(),"clearances":self.clearances.iter().map(|a|json!({"id":a.id,"min_mm":a.bounds.min(),"max_mm":a.bounds.max()})).collect::<Vec<_>>()})
+        json!({"program":self.program.name(),"edition":"parcel-furnish/1","level":self.level,"groups":self.groups,"fixtures":self.fixture_json(),"clearances":self.clearances.iter().map(|a|json!({"id":a.id,"min_mm":a.bounds.min(),"max_mm":a.bounds.max()})).collect::<Vec<_>>()})
     }
 }
 
@@ -464,6 +770,247 @@ mod tests {
         }) {
             let p = ParcelInteriorPlan::read(other).unwrap();
             assert!(Program::from_frontage(&p, &other["source"]).is_err());
+        }
+    }
+
+    const DESIGN_BUDGET: Budget = Budget {
+        conflicts: 60_000,
+        decisions: 100_000,
+        propagations: 10_000_000,
+        steps: 20_000_000,
+    };
+    fn brief(program: Program, min_groups: i32, min_aisle_mm: i32) -> LayoutBrief {
+        LayoutBrief {
+            program,
+            min_groups,
+            min_aisle_mm,
+            preferred_lane_start_mm: None,
+        }
+    }
+    fn narrow_source() -> Value {
+        json!({
+            "edition":"parcel-interior/1", "parcel_id":"synthetic-narrow-layout",
+            "size_mm":[4600,8400], "wall_mm":200, "slab_mm":200, "top_ceiling_mm":200,
+            "frame":{"origin_m":[0.,0.],"x":[1.,0.],"z":[0.,1.]},
+            "corners_m":[[0.,0.],[4.6,0.],[4.6,8.4],[0.,8.4]],
+            "levels":[{"key":0,"elevation_mm":0,"clear_height_mm":2500,
+                "front_apertures":[{"source_id":"entry-door","kind":"door","along_mm":[2400,3300],"y_mm":[0,2100]}],
+                "fixtures":[]}]
+        })
+    }
+    #[test]
+    fn constrained_topology_reuses_actual_parcels_and_admits_named_metric_parts() {
+        for item in cafes() {
+            let plan = ParcelInteriorPlan::read(&item).unwrap();
+            let b = brief(
+                Program::from_frontage(&plan, &item["source"]).unwrap(),
+                2,
+                WALK,
+            );
+            let one = Layout::generate_constrained(&plan, b, 9, DESIGN_BUDGET).unwrap();
+            assert_eq!(
+                one,
+                Layout::generate_constrained(&plan, b, 9, DESIGN_BUDGET).unwrap()
+            );
+            let admitted = admitted(&item, &one.layout);
+            assert_eq!(plan.id(), admitted.id());
+            assert_eq!(plan.frame(), admitted.frame());
+            assert_eq!(plan.levels()[0].apertures, admitted.levels()[0].apertures);
+            assert!(one.design.variables > 0 && one.design.clauses > 0);
+            assert_eq!(
+                one.layout
+                    .groups
+                    .iter()
+                    .filter(|s| s.starts_with("table-"))
+                    .count() as i32,
+                (one.design.values[0] + one.design.values[1]) * one.design.values[4]
+            );
+            let central = one
+                .layout
+                .clearances
+                .iter()
+                .find(|c| c.id == "central")
+                .unwrap();
+            assert_eq!(central.bounds.dimensions()[0], one.design.values[3]);
+            // Re-admission above checked actual source fixture bounds and overlap.
+            one.layout.connected_clearances().unwrap();
+        }
+    }
+    #[test]
+    fn one_row_recovers_narrow_source_and_impossible_domain_is_proved() {
+        let item = narrow_source();
+        let plan = ParcelInteriorPlan::read(&item).unwrap();
+        assert!(Layout::generate(&plan, Program::Cafe).is_err());
+        let b = brief(Program::Cafe, 1, WALK);
+        let one = Layout::generate_constrained(&plan, b, 9, DESIGN_BUDGET).unwrap();
+        assert_eq!(one.design.values[0] + one.design.values[1], 1);
+        assert_eq!(one.design.values[4], 1);
+        assert_eq!(one.layout.fixtures.len(), 22);
+        let admitted_plan = admitted(&item, &one.layout);
+        assert_eq!(admitted_plan.frame(), plan.frame());
+        assert_eq!(
+            admitted_plan.levels()[0].apertures,
+            plan.levels()[0].apertures
+        );
+        one.layout.connected_clearances().unwrap();
+        assert_eq!(
+            Layout::generate_constrained(&plan, brief(Program::Cafe, 2, WALK), 9, DESIGN_BUDGET),
+            Err(LayoutRefusal::Choice(ChoiceRefusal::Refuted))
+        );
+        let mut low = item.clone();
+        low["levels"][0]["front_apertures"][0]["along_mm"] = json!([2400, 3299]);
+        let low_plan = ParcelInteriorPlan::read(&low).unwrap();
+        assert!(matches!(
+            Layout::generate_constrained(&low_plan, b, 9, DESIGN_BUDGET),
+            Err(LayoutRefusal::Invalid(_))
+        ));
+    }
+    #[test]
+    fn explicit_dining_work_uses_same_groups_and_wider_clearance_changes_design() {
+        let item = narrow_source();
+        let plan = ParcelInteriorPlan::read(&item).unwrap();
+        let a = Layout::generate_constrained(
+            &plan,
+            brief(Program::DiningWork, 2, WALK),
+            9,
+            DESIGN_BUDGET,
+        )
+        .unwrap();
+        let b = Layout::generate_constrained(
+            &plan,
+            brief(Program::DiningWork, 2, 1700),
+            9,
+            DESIGN_BUDGET,
+        )
+        .unwrap();
+        assert_eq!(a.layout.program, Program::DiningWork);
+        assert!(!b.layout.groups.iter().any(|g| g == "counter"));
+        assert!(!b.layout.clearances.iter().any(|c| c.id == "staff"));
+        assert!(b.layout.clearances.iter().any(|c| c.id == "rear"));
+        assert!(b.design.values[3] >= 1700);
+        assert_ne!(a.design.values, b.design.values);
+        for v in [a, b] {
+            admitted(&item, &v.layout);
+            v.layout.connected_clearances().unwrap();
+        }
+    }
+
+    #[test]
+    fn constrained_room_native_glb_and_clusters_use_the_same_geometry_across_styles() {
+        // Use both actual source programmes and an independent explicit
+        // narrow-room dining/work brief. No generated plan replaces a real
+        // source parcel's shell, chart or openings.
+        let mut cases: Vec<_> = cafes()
+            .into_iter()
+            .map(|item| (item, Program::Cafe))
+            .collect();
+        cases.push((narrow_source(), Program::DiningWork));
+        for (item, program) in cases {
+            let plan = ParcelInteriorPlan::read(&item).unwrap();
+            let fit =
+                Layout::generate_constrained(&plan, brief(program, 2, 1400), 9, DESIGN_BUDGET)
+                    .unwrap();
+            let admitted_plan = admitted(&item, &fit.layout);
+            assert_eq!(plan.id(), admitted_plan.id());
+            assert_eq!(plan.frame(), admitted_plan.frame());
+            assert_eq!(
+                plan.levels()[0].apertures,
+                admitted_plan.levels()[0].apertures
+            );
+            let shell_matter = Matter::plain([0.6; 3], [0.6; 3]);
+            let styles = [
+                Matter::plain([0.35, 0.19, 0.09], [0.35, 0.19, 0.09]).of(Surface::Wood, 0.6),
+                Matter::plain([0.55, 0.50, 0.44], [0.55, 0.50, 0.44]).of(Surface::CutStone, 0.6),
+            ];
+            let mut glbs = Vec::new();
+            let mut geometry = Vec::new();
+            for fixture_matter in styles {
+                let catalog = ParcelFinishes {
+                    slab: shell_matter,
+                    top_ceiling: shell_matter,
+                    corners: shell_matter,
+                    walls: [Finish::Plain(shell_matter); 4],
+                    fixtures: ["tabletop", "frame", "seat", "worktop", "cabinet"]
+                        .into_iter()
+                        .map(|slot| (slot.into(), Finish::Plain(fixture_matter)))
+                        .collect::<BTreeMap<_, _>>(),
+                };
+                let base = plan
+                    .shell(fit.layout.level, &catalog)
+                    .unwrap()
+                    .compile()
+                    .unwrap();
+                let actual = admitted_plan
+                    .shell(fit.layout.level, &catalog)
+                    .unwrap()
+                    .compile()
+                    .unwrap();
+                assert!(actual.envelopes.starts_with(&base.envelopes));
+                assert_eq!(
+                    actual.envelopes.len() - base.envelopes.len(),
+                    fit.layout.fixtures.len()
+                );
+                for f in &fit.layout.fixtures {
+                    let id = admitted_plan
+                        .fixture_id(fit.layout.level, &f.source_id)
+                        .unwrap();
+                    let at = actual.ids.iter().position(|s| s == &id).unwrap();
+                    let stand = &actual.dressing.stands[at];
+                    let part = &actual.dressing.parts[stand.part];
+                    assert_eq!(part.matter.surface, fixture_matter.surface);
+                    let (mut lo, mut hi) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
+                    for i in 0..part.mesh.count() {
+                        let p = (part.mesh.place(i) + stand.spots[0].p).to_array();
+                        for j in 0..3 {
+                            lo[j] = lo[j].min(p[j]);
+                            hi[j] = hi[j].max(p[j]);
+                        }
+                    }
+                    for j in 0..3 {
+                        assert!((lo[j] * 1000. - f.bounds.min()[j] as f32).abs() < 0.1);
+                        assert!((hi[j] * 1000. - f.bounds.max()[j] as f32).abs() < 0.1);
+                    }
+                }
+                let raw = actual.glb(128).unwrap();
+                let read = this_3d_clusters::glb::read(&raw).unwrap();
+                assert_eq!(read.triangles.len(), actual.dressing.triangles());
+                assert!(!read.pictures.is_empty());
+                let packed = this_3d_clusters::cook(
+                    &read.source(),
+                    this_3d_clusters::Options {
+                        step: 0.0001,
+                        threads: 1,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+                assert!(!packed.parts().nodes.is_empty() && !packed.parts().clusters.is_empty());
+                // Compare exact geometric triangles independent of material
+                // grouping, retaining cyclic winding and f32 bits. This is
+                // geometry/PBR admission, not a rendered-pixel certificate.
+                let mut triangles: Vec<_> = read
+                    .triangles
+                    .iter()
+                    .map(|tri| {
+                        let p = tri.map(|i| read.positions[i as usize].map(f32::to_bits));
+                        let j = (0..3).min_by_key(|&j| p[j]).unwrap();
+                        [p[j], p[(j + 1) % 3], p[(j + 2) % 3]]
+                    })
+                    .collect();
+                triangles.sort_unstable();
+                geometry.push(triangles);
+                glbs.push(raw);
+            }
+            assert_eq!(
+                geometry[0],
+                geometry[1],
+                "style changed geometric triangles for {}",
+                plan.id()
+            );
+            assert_ne!(
+                glbs[0], glbs[1],
+                "style failed to affect actual material-bearing GLB"
+            );
         }
     }
 
