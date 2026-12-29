@@ -35,7 +35,8 @@ fn drawn(d: &mut Dice, rest: Vec3, highest: f32) -> Quat {
         92.0 + 40.0 * lisse(35.0, 65.0, high) * lisse(140.0, 100.0, high),
     );
     let round = wide(d, least, most).to_radians();
-    let about = wide(d, -55.0, 55.0);
+    // (About itself: a hand goes from beside the ear to the small of the back.)
+    let about = wide(d, -105.0, 72.0);
     let (s, c) = high.to_radians().sin_cos();
     let to = Vec3::new(s * round.cos(), -c, s * round.sin());
     Quat::from_axis_angle(to, about.to_radians()) * Quat::from_rotation_arc(rest, to)
@@ -142,7 +143,7 @@ fn learnt(k: usize, hinge: [f32; 3], seen: &[Seen], held_out: usize, lost: f64) 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     let size: f32 = a.get(2).map_or(0.007, |s| s.parse().expect("a size"));
-    let many: usize = a.get(3).map_or(260, |s| s.parse().expect("how many poses"));
+    let many: usize = a.get(3).map_or(600, |s| s.parse().expect("how many poses"));
     let f = Frame::shipped();
     let at = |n: &str| f.joints[joint(n)];
     let (root, shoulder, elbow, wrist) = (

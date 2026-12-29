@@ -855,11 +855,18 @@ pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8
         None
     };
     // (A body that lives: what its flesh does when it moves, `live`.)
-    let living = p
-        .body
-        .as_ref()
-        .filter(|_| lives)
-        .map(|b| f.put(b.live.write()));
+    let living = p.body.as_ref().filter(|_| lives).map(|b| {
+        // (One that a scene is about does not change its body: the one way it goes is to draw its muscles tight.)
+        let live = crate::live::Live {
+            ways: if stage {
+                vec![b.tense.clone()]
+            } else {
+                b.live.ways.clone()
+            },
+            ..b.live.clone()
+        };
+        f.put(live.write())
+    });
     let g = &p.genes;
     let skin = |name: &str, k: usize| {
         let mut m = json!({"name": name, "pbrMetallicRoughness": {"baseColorTexture": {"index": k}, "metallicFactor": 0.0, "metallicRoughnessTexture": {"index": k + 2}}, "normalTexture": {"index": k + 1}, "occlusionTexture": {"index": k + 2}, "extras": {"this": {"corps": true, "teint": true, "age": g.age, "plis": name == "face"}}});

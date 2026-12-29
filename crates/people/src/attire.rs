@@ -259,6 +259,8 @@ pub struct Dressed {
     pub lift: f32,
     /// What its flesh does when it moves, on a few points of it; and what each of those follows.
     pub live: Live,
+    /// Where its points go when it draws the muscles of its arms tight.
+    pub tense: crate::live::Way,
     pub bears: Vec<Follows>,
     /// Which of those points each point of its skin goes with (`live::link`).
     pub links: Vec<[u16; 4]>,
@@ -1486,6 +1488,7 @@ pub fn dress(
         joints: s.joints.clone(),
         lift: -ground,
         live,
+        tense: s.tense(),
         bears: s.follows.clone(),
         links,
         down,

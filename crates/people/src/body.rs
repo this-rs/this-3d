@@ -1065,6 +1065,23 @@ impl Stand {
             .collect()
     }
 
+    /// All the muscles of its arms and of its shoulders drawn tight, and nothing that moves: how far each point then goes. (Half as high again as at rest.)
+    pub fn tense(&self) -> Way {
+        let looks = normals(&self.places, &self.triangles);
+        let swells = self.swells();
+        let moves = (0..self.places.len())
+            .map(|i| (i, 0.5 * swells.iter().map(|s| s[i]).sum::<f32>()))
+            .filter(|(_, high)| *high > 2e-5)
+            .map(|(i, high)| (i as u32, (looks[i] * high).to_array()))
+            .collect();
+        Way {
+            name: "tense".into(),
+            moves,
+            joints: Vec::new(),
+            lift: 0.0,
+        }
+    }
+
     /// What an engine needs to keep its flesh right when it moves: the file holds it standing, its arms along it, and its bones carry it from there. For each joint, over the
     /// turns that people do: where its skin should go, against where the bones of the file take it.
     pub fn live(&self) -> Live {
