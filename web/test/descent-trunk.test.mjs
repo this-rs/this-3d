@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import {equal,ok} from 'node:assert/strict';
 import {Vector3} from 'three';
-import {buildTrunk} from '../examples/descent/trunk.js';
+import {buildTrunk,rim} from '../examples/descent/trunk.js';
 import {long,places} from '../examples/descent/tree-mesh.js';
 import {girth,tile} from '../examples/descent/wood.js';
 import {bakeFloor,side} from '../examples/descent/forest-floor.js';
@@ -70,8 +70,10 @@ test('a stem is one skin from its roots to its top: each side of a triangle has 
     // same from the last points of the foot on.
     const shown=i=>{const o=second.getX(i)>.5?2:0;return [sheet.getComponent(i,o),sheet.getComponent(i,o+1)];};
     const apart=(a,b)=>Math.abs(a-b-Math.round(a-b));
+    const skin=tree.foot.skins[dense?0:1],end=rim(skin,tree.foot.top).map(side=>skin.place[1][skin.index[side]]*skin.size/32767);
+    ok(end.length>12,'form '+form+': its foot has no end');
     let worst=0;
-    for(let i=0;i<n;i++)if(one[i]!==i&&y(i)>tree.foot.top-.6*tree.foot.thick){
+    for(let i=0;i<n;i++)if(one[i]!==i&&y(i)>Math.min(...end)-.002){
       const [u,v]=shown(i),[s,t]=shown(one[i]);
       worst=Math.max(worst,apart(u,s),apart(v,t));
     }
