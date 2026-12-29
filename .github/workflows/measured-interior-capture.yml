@@ -1,0 +1,66 @@
+name: Measured interior capture
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/measured-interior-capture.yml'
+      - 'crates/places/examples/interior_capture.rs'
+      - 'crates/places/src/interior.rs'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-interior:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Record exact tree and native display adapter
+        run: |
+          mkdir -p capture-interior
+          git rev-parse HEAD > capture-interior/commit.txt
+          git rev-parse 'HEAD^{tree}' > capture-interior/tree.txt
+          set -o pipefail
+          # Headless hosted Metal may report no display records; the rendered adapter is checked below.
+          system_profiler SPHardwareDataType SPDisplaysDataType | awk '!/Serial|UUID|UDID/' > capture-interior/displays.txt
+      - name: Cook the measured interior using the shared places producer
+        run: cargo run --release --locked -p this-3d-places --example interior_capture -- "$PWD/capture-interior" 3.65 1.55 1.55 0.8 1.25 1.55
+      - name: Render that exact scene using the native renderer
+        run: |
+          OUT="$PWD/capture-interior"
+          (cd crates/clusters-gpu && cargo run --release --locked --example frames -- "$OUT/scene.json" "$OUT/seen")
+      - name: Require actual Metal output and no missing allocations or pending textures
+        run: |
+          node --input-type=module <<'JS'
+          import {readFileSync, statSync} from 'node:fs';
+          const base = 'capture-interior/';
+          const scene = JSON.parse(readFileSync(base+'scene.json'));
+          const report = JSON.parse(readFileSync(base+'seen/told.json'));
+          if (!/Apple.*Metal/i.test(report.name) || /software|swiftshader|llvmpipe/i.test(report.name)) throw Error('A real Apple Metal adapter is required: '+report.name);
+          if (report.views.length !== scene.views.length) throw Error('Missing native views');
+          const last = report.views.at(-1), i = report.views.length - 1;
+          if (!last || !Array.isArray(last.short) || last.short.length || last.visible <= 0 || last.triangles <= 0 || !Array.isArray(last.pictures) || last.pictures.slice(1).some(n => n !== 0)) throw Error('Incomplete final view: '+JSON.stringify(last));
+          const rgba = base+'seen/'+i+'.rgba';
+          if (statSync(rgba).size !== 4 * scene.width * scene.height) throw Error('Wrong native RGBA size');
+          const bytes = readFileSync(rgba); let min=255,max=0;
+          for (let at=0; at<bytes.length; at+=4) { for(let k=0;k<3;k++){min=Math.min(min,bytes[at+k]);max=Math.max(max,bytes[at+k]);} }
+          if (max-min < 8) throw Error('Blank or uniform output');
+          console.log({adapter:report.name,dimensions:[scene.width,scene.height],last, range:[min,max]});
+          JS
+          shasum -a 256 capture-interior/{scene.json,place.glb,place.clus,place.pics,seen/15.rgba,seen/told.json} > capture-interior/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: measured-interior-native
+          path: |
+            capture-interior/commit.txt
+            capture-interior/tree.txt
+            capture-interior/displays.txt
+            capture-interior/scene.json
+            capture-interior/SHA256SUMS
+            capture-interior/seen/told.json
+            capture-interior/seen/15.rgba
+            capture-interior/seen/15.seen
