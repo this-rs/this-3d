@@ -30691,7 +30691,7 @@
    ]
   },
   {"id": "a-portrait-of-whole-cards", "issue": 432, "why": "A portrait shows the cards that the twigs are on, and not the leaves on them: a tree far away has no gaps.", "file": "crates/flora/src/far.rs", "find": "if cover < 110.0 || z < deep[k] {", "replace": "if cover < 1.0 || z < deep[k] {", "command": ["cargo", "test", "-q", "--release", "--locked", "-p", "this-3d-flora", "--lib", "a_tree_that_goes"], "fails": ["a_tree_that_goes_away"]},
-  {"id": "boughs-that-stand-as-their-wood-does", "issue": 432, "why": "A bough far away lies as its wood does, which rises, and not as its leaves do: from above, a beech is half bare.", "file": "crates/flora/src/far.rs", "find": "let up = faces.sum::<Vec3>().normalize_or(Vec3::Y);", "replace": "let up = to.cross(Vec3::Y).cross(to) + 0.0 * faces.sum::<Vec3>();", "command": ["cargo", "test", "-q", "--release", "--locked", "-p", "this-3d-flora", "--lib", "a_tree_that_goes"], "fails": ["a_tree_that_goes_away"]},
+  {"id": "roots-that-are-near-only-when-one-is-on-them", "issue": 432, "why": "How far the bark is counts a root only within a hand of it: what asks for a metre of room is told that there is one, and grows through the root.", "file": "crates/flora/src/root.rs", "find": "            if off < near {\n                sum =", "replace": "            if off > 6.0 * soft {\n                continue;\n            }\n            if off < near {\n                sum =", "command": ["cargo", "test", "-q", "--release", "--locked", "-p", "this-3d-flora", "--lib", "a_distance_that_can"], "fails": ["a_distance_that_can_be_walked"]},
   {
    "id": "flowers-out-of-the-bark",
    "issue": 432,

@@ -82,6 +82,7 @@ What must stay the same is how much of what is behind it a crown hides, and a te
 | The first crack beside another one | no nearer than `−g ln(1 − 1/s)` | inside |
 | A beam on a bed, bent at one end | `e^(−x) (cos x + sin x)` (Hetényi, 1946) | 1 % |
 | The ridge of a root | asked for the same all along | 10 % |
+| How far the bark is, at any place around a foot | changes by one centimetre with each | a factor of 2.2 |
 | Bark on a foot | as long and as wide as it was solved, within a factor of two | 96 % of it |
 | A tree that goes away | hides as much of what is behind it as beside it | 18 % |
 | A leaf that has come down | in nothing, and no lower at any other tilt | 0.1 mm |
