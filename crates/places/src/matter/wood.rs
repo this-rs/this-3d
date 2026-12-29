@@ -89,7 +89,7 @@ struct Grain {
 }
 impl Grain {
     fn new(side: usize, metres: f32, seed: u32) -> Self {
-        let frequency = |period: f32| (metres / period).round().clamp(1.0, (side / 4) as f32);
+        let frequency = |period: f32| (metres / period).round().clamp(1.0, (side / 8) as f32);
         Self {
             rings: frequency(0.018),
             fibres: frequency(0.0025),
@@ -99,13 +99,25 @@ impl Grain {
     fn at(self, face: Face, u: f32, v: f32) -> (f32, f32) {
         let u = u.rem_euclid(1.0);
         let v = v.rem_euclid(1.0);
-        let (ring, fibre) = match face {
+        let (ring, fibre, late_weight, fine_weight) = match face {
             Face::Along => {
                 let bend = 0.22 * (TAU * u + self.phase).sin()
                     + 0.065 * (TAU * (3.0 * u + v) + self.phase).sin();
+                // The derivative of this transverse warp stays strictly positive
+                // (1 - TAU * (3*.023 + 2*.011 + .014) > .34).
+                // Rings vary in spacing without crossing or losing repeat continuity.
+                let q = v
+                    + 0.023 * (TAU * 3.0 * v + self.phase).sin()
+                    + 0.011 * (TAU * (2.0 * v + u) - self.phase).sin()
+                    + 0.014 * (TAU * (v - 2.0 * u) + 0.7 * self.phase).sin();
+                let ring_bend = 0.24 * (TAU * u + self.phase).sin()
+                    + 0.045 * (TAU * (4.0 * u + v) + self.phase).sin();
                 (
-                    TAU * (self.rings * v + bend) + self.phase,
-                    TAU * (self.fibres * v + 2.0 * bend) + self.phase,
+                    TAU * (self.rings * q + ring_bend) + self.phase,
+                    TAU * (self.fibres * q + 0.5 * bend) + self.phase,
+                    0.73 + 0.18 * (TAU * (v + 2.0 * u) + self.phase).sin()
+                        + 0.09 * (TAU * (3.0 * v - u) - self.phase).sin(),
+                    0.7 + 0.3 * (TAU * (4.0 * v - u) + self.phase).sin(),
                 )
             }
             Face::Across => {
@@ -117,17 +129,19 @@ impl Grain {
                 (
                     TAU * self.rings * r + self.phase,
                     TAU * self.fibres * r + 0.12 * (TAU * u).sin(),
+                    0.73 + 0.18 * (TAU * (u + v) + self.phase).sin(),
+                    0.7 + 0.3 * (TAU * (u - 2.0 * v) - self.phase).sin(),
                 )
             }
         };
-        let late = (0.5 + 0.5 * ring.cos()).powi(3);
-        let fine = 0.5 + 0.5 * fibre.cos();
+        let late = (0.5 + 0.5 * ring.cos()).powi(3) * late_weight;
+        let fine = (0.5 + 0.5 * fibre.cos()) * fine_weight;
         (late, fine)
     }
     /// Micrometres: small enough to be a surface finish, not a change of board dimensions.
     fn height(self, face: Face, u: f32, v: f32) -> f32 {
         let (late, fine) = self.at(face, u, v);
-        -0.00006 * late - 0.00003 * fine
+        -0.00006 * late - 0.000015 * fine
     }
 }
 
@@ -151,7 +165,7 @@ pub fn finish(face: Face, seed: u32, side: usize, metres: f32) -> Result<Picture
             let dx = (g.height(face, u + pixel, v) - g.height(face, u - pixel, v)) / (2.0 * texel);
             let dy = (g.height(face, u, v + pixel) - g.height(face, u, v - pixel)) / (2.0 * texel);
             let lean = Vec3::new(-dx, -dy, 1.0).normalize();
-            let light = 0.99 - 0.31 * late - 0.08 * fine;
+            let light = 0.985 - 0.19 * late - 0.033 * fine;
             let screen = if light <= 0.003_130_8 {
                 12.92 * light
             } else {
@@ -220,6 +234,43 @@ mod tests {
         assert!(finish(Face::Along, 0, side, f32::NAN).is_err());
         assert!(finish(Face::Along, 0, side, 0.0).is_err());
         assert!(finish(Face::Along, 0, side, 33.0).is_err());
+    }
+
+    #[test]
+    fn sampled_grain_uses_the_same_height_and_varies_ring_spacing() {
+        let side = 512;
+        let metres = 0.6;
+        let q = 1.0 / side as f32;
+        for seed in [11, 12, 17] {
+            let g = Grain::new(side, metres, seed);
+            let p = finish(Face::Along, seed, side, metres).unwrap();
+            // Peak repeat at nominal growth-ring period should no longer dominate.
+            let lag = (side as f32 / g.rings).round() as usize;
+            let mean = p.colour.iter().map(|x| f64::from(x[0])).sum::<f64>() / (side * side) as f64;
+            let (mut covariance, mut variance) = (0.0, 0.0);
+            for k in 0..side * side {
+                let a = f64::from(p.colour[k][0]) - mean;
+                let b = f64::from(p.colour[(k + lag * side) % (side * side)][0]) - mean;
+                covariance += a * b;
+                variance += a * a;
+            }
+            assert!(variance > 0.0 && covariance / variance < 0.65);
+            for j in (0..side).step_by(23) {
+                for i in (0..side).step_by(17) {
+                    let u = (i as f32 + 0.5) * q;
+                    let v = 1.0 - (j as f32 + 0.5) * q;
+                    let dx = (g.height(Face::Along, u + q, v) - g.height(Face::Along, u - q, v))
+                        / (2.0 * metres * q);
+                    let dy = (g.height(Face::Along, u, v + q) - g.height(Face::Along, u, v - q))
+                        / (2.0 * metres * q);
+                    let expect = Vec3::new(-dx, -dy, 1.0).normalize();
+                    let stored = Vec3::from_array(
+                        p.lean[j * side + i].map(|b| f32::from(b) / 255.0 * 2.0 - 1.0),
+                    );
+                    assert!((stored - expect).abs().max_element() <= 1.01 / 255.0);
+                }
+            }
+        }
     }
 
     pub(super) fn board() -> Mesh {

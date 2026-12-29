@@ -5,7 +5,7 @@
 //! one of, how many metres that covers and its kind; a flame and what would grow are nodes without a mesh, that their `extras` name.
 
 use crate::dress::{Dressing, Kind, Plant, Seen, Spot, Surface, of_fire};
-use crate::matter::{Face, Picture, cover, cut, quarry, wood};
+use crate::matter::{Face, Picture, cover, cut, plaster, quarry, wood};
 use crate::shapes::{Mesh, STRIDE, tube};
 use glam::{Quat, Vec3, Vec4};
 use serde_json::{Value, json};
@@ -96,6 +96,7 @@ fn surface(s: Surface) -> &'static str {
         Surface::Sand => "sand",
         Surface::Snow => "snow",
         Surface::Wood => "wood",
+        Surface::Plaster => "plaster",
     }
 }
 /// A colour that a light may have (its largest part at one), and by how much it is multiplied.
@@ -148,8 +149,8 @@ pub fn write_with(d: &Dressing, view: View, side: usize) -> Vec<u8> {
     write_impl(d, view, side, None)
 }
 
-// The checked path refuses malformed wood finishes; legacy write_with has no error return.
-fn wood_axis(part: &crate::dress::Part, side: usize) -> Option<usize> {
+// The checked path refuses malformed picture finishes; legacy write_with has no error return.
+fn finish_axis(part: &crate::dress::Part, side: usize) -> Option<usize> {
     let m = &part.matter;
     if m.kind != Kind::Solid
         || m.emission != 0.0
@@ -183,11 +184,11 @@ pub fn write_labeled(
     if labels.len() != d.stands.len() || labels.iter().any(|id| id.is_empty() || id.len() > 128) {
         return Err("labels do not match the dressing stands".into());
     }
-    if d.parts
-        .iter()
-        .any(|p| p.matter.surface == Some(Surface::Wood) && wood_axis(p, side).is_none())
-    {
-        return Err("invalid wood finish or grain axis".into());
+    if d.parts.iter().any(|p| {
+        matches!(p.matter.surface, Some(Surface::Wood | Surface::Plaster))
+            && finish_axis(p, side).is_none()
+    }) {
+        return Err("invalid picture finish or local chart".into());
     }
     Ok(write_impl(d, view, side, Some(labels)))
 }
@@ -202,7 +203,12 @@ fn write_impl(d: &Dressing, view: View, side: usize, labels: Option<&[String]>) 
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     // The faces of the quarry that something shows, dressed then walked upon, and the first of the three pictures of each.
     let mut faces: HashMap<(usize, bool), (Vec<Picture>, Vec<usize>)> = HashMap::new();
-    let mut wood_faces: HashMap<(wood::Face, u32), usize> = HashMap::new();
+    #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+    enum FinishFace {
+        Wood(wood::Face),
+        Plaster,
+    }
+    let mut finish_faces: HashMap<(FinishFace, u32), usize> = HashMap::new();
     let mut images: Vec<Value> = Vec::new();
     let mut flame = None;
     for (stand, s) in d.stands.iter().enumerate() {
@@ -326,27 +332,55 @@ fn write_impl(d: &Dressing, view: View, side: usize, labels: Option<&[String]>) 
             }));
             continue;
         }
-        if let Some(axis) = (m.surface == Some(Surface::Wood))
-            .then(|| wood_axis(part, side))
+        if let Some(axis) = matches!(m.surface, Some(Surface::Wood | Surface::Plaster))
+            .then(|| finish_axis(part, side))
             .flatten()
         {
-            let sheets = wood::sheets(&part.mesh, m.metres, axis);
+            let sheets = if m.surface == Some(Surface::Wood) {
+                let [along, across] = wood::sheets(&part.mesh, m.metres, axis);
+                vec![
+                    (along, FinishFace::Wood(wood::Face::Along)),
+                    (across, FinishFace::Wood(wood::Face::Across)),
+                ]
+            } else {
+                vec![(cover(&part.mesh, m.metres), FinishFace::Plaster)]
+            };
             let (places, normals, tints) = (of(0), of(3), of(6));
             // Same tint and linear base factor as the ordinary material path.
             let most = tints.iter().map(|c| c.max_element()).fold(1e-3, f32::max);
             let mean = [0, 1, 2].map(|k| (m.colours[0][k] + m.colours[1][k]) / 2.0);
             let mut primitives = Vec::new();
-            for (sheet, face) in sheets.iter().zip([wood::Face::Along, wood::Face::Across]) {
+            for (mut sheet, face) in sheets {
+                // Local part-slot variation, with no extra images. All stands of
+                // one part share its grain. Labels only name output nodes; adding
+                // or changing a label must not change exported material/mesh data.
+                // A reordered Dressing can change a slot; this is not a persistent ID.
+                if matches!(face, FinishFace::Wood(_)) {
+                    let seed = (s.part as u32)
+                        .wrapping_mul(16_777_619)
+                        .wrapping_add(2_166_136_261);
+                    let shift = [
+                        crate::noise::unit(crate::noise::hash(0, 0, seed)),
+                        crate::noise::unit(crate::noise::hash(1, 0, seed)),
+                    ];
+                    for vertex in &mut sheet.vertices {
+                        vertex.at[0] += shift[0];
+                        vertex.at[1] += shift[1];
+                    }
+                }
                 if sheet.indices.is_empty() {
                     continue;
                 }
                 // The shared picture writer and reader, as for stone. A repeat at
                 // this physical size is generated once per type of cut.
-                let first = *wood_faces
+                let first = *finish_faces
                     .entry((face, m.metres.to_bits()))
                     .or_insert_with(|| {
-                        let made =
-                            wood::finish(face, 17, side, m.metres).expect("checked dimensions");
+                        let made = match face {
+                            FinishFace::Wood(which) => wood::finish(which, 17, side, m.metres),
+                            FinishFace::Plaster => plaster::finish(17, side, m.metres),
+                        }
+                        .expect("checked dimensions");
                         for l in [&made.colour, &made.lean, &made.grain] {
                             images.push(
                                 json!({"mimeType": "image/jpeg", "bufferView": f.picture(side, l)}),
@@ -380,7 +414,7 @@ fn write_impl(d: &Dressing, view: View, side: usize, labels: Option<&[String]>) 
                         "roughnessFactor": m.roughness, "metallicFactor": 0.0,
                     },
                     "normalTexture": {"index": first+1}, "occlusionTexture": {"index": first+2},
-                    "extras": {"kind": "solid", "surface": "wood", "metres": m.metres, "cut": if face == wood::Face::Along { "along" } else { "across" }},
+                    "extras": {"kind": "solid", "surface": surface(m.surface.expect("checked finish")), "metres": m.metres, "cut": match face { FinishFace::Wood(wood::Face::Along) => "along", FinishFace::Wood(wood::Face::Across) => "across", FinishFace::Plaster => "trowel" }},
                 }));
             }
             meshes.push(json!({"primitives": primitives}));
@@ -705,6 +739,97 @@ mod tests {
         assert_eq!(&read.uvs[..mid], &read.uvs[mid..]);
         assert_ne!(&read.positions[..mid], &read.positions[mid..]);
         assert_eq!(d.triangles(), read.triangles.len());
+        let other = this_3d_clusters::glb::read(
+            &write_labeled(&d, View::Inside, 128, &["second-board".into()]).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(other.positions, read.positions);
+        assert_eq!(other.triangles, read.triangles);
+        assert_eq!(other.pictures, read.pictures);
+        assert_eq!(other.uvs, read.uvs);
+        d.parts.push(d.parts[0].clone());
+        d.stands[0].part = 1;
+        let other_part =
+            this_3d_clusters::glb::read(&write_labeled(&d, View::Inside, 128, &labels).unwrap())
+                .unwrap();
+        assert_eq!(other_part.positions, read.positions);
+        assert_eq!(other_part.triangles, read.triangles);
+        assert_eq!(other_part.pictures, read.pictures);
+        assert_ne!(other_part.uvs, read.uvs);
+        d.parts[1].matter.metres = 0.0;
+        assert!(write_labeled(&d, View::Inside, 128, &labels).is_err());
+    }
+    #[test]
+    fn plaster_is_explicit_and_uses_the_same_loaded_geometry_and_metric_uv() {
+        let mut d = Dressing::default();
+        let mut mesh = crate::shapes::Mesh::default();
+        let cube = crate::shapes::cube();
+        for (p, n) in cube.p.iter().zip(&cube.n) {
+            mesh.vertex(*p * Vec3::new(1.0, 2.0, 0.2), *n, Vec3::ONE, 0.0);
+        }
+        mesh.indices = cube.f.into_iter().flatten().collect();
+        let plain = dress::Matter::plain([0.72, 0.68, 0.62], [0.72, 0.68, 0.62]);
+        d.parts.push(dress::Part {
+            mesh,
+            matter: plain,
+        });
+        d.stands.push(dress::Stand {
+            part: 0,
+            spots: vec![Spot {
+                p: Vec3::ZERO,
+                turn: 0.0,
+                scale: Vec3::ONE,
+                tone: 0.0,
+            }],
+            shadow: true,
+            range: [0.0, 100.0],
+            seen: Seen::Always,
+        });
+        let labels = ["wall".to_owned()];
+        let original = write_labeled(&d, View::Inside, 128, &labels).unwrap();
+        let a = this_3d_clusters::glb::read(&original).unwrap();
+        assert!(a.matters.iter().all(|m| m.picture.is_none()));
+        d.parts[0].matter = plain.of(Surface::Plaster, 0.6);
+        let bfile = write_labeled(&d, View::Inside, 128, &labels).unwrap();
+        assert_eq!(
+            bfile,
+            write_labeled(&d, View::Inside, 128, &labels).unwrap()
+        );
+        let b = this_3d_clusters::glb::read(&bfile).unwrap();
+        assert_eq!(a.triangles.len(), b.triangles.len());
+        // Compare world-space triangle positions independent of seam-vertex splitting.
+        for (x, y) in a.triangles.iter().zip(&b.triangles) {
+            assert_eq!(
+                x.map(|i| a.positions[i as usize]),
+                y.map(|i| b.positions[i as usize])
+            );
+        }
+        assert_eq!(b.pictures.len(), 1);
+        assert!(b.matters.iter().all(|m| m.picture.is_some()
+            && m.roughness == 0.9
+            && m.metallic == 0.0
+            && m.base_color == [0.72, 0.68, 0.62]));
+        assert!(
+            b.pictures[0]
+                .bumps
+                .iter()
+                .any(|n| n[0] != 128 || n[1] != 128)
+        );
+        let long = u32::from_le_bytes(bfile[12..16].try_into().unwrap()) as usize;
+        let json: Value = serde_json::from_slice(&bfile[20..20 + long]).unwrap();
+        assert_eq!(json["materials"][0]["extras"]["surface"], "plaster");
+        assert_eq!(json["materials"][0]["extras"]["cut"], "trowel");
+        let uvs = cover(&d.parts[0].mesh, 0.6);
+        for triangle in uvs.indices.as_chunks::<3>().0 {
+            let points = triangle.map(|i| uvs.vertices[i as usize]);
+            for i in 1..3 {
+                let p = d.parts[0].mesh.place(points[i].vertex)
+                    - d.parts[0].mesh.place(points[0].vertex);
+                let ab =
+                    glam::Vec2::from_array(points[i].at) - glam::Vec2::from_array(points[0].at);
+                assert!((ab.length() * 0.6 - p.length()).abs() < 1e-5);
+            }
+        }
         d.parts[0].matter.metres = 0.0;
         assert!(write_labeled(&d, View::Inside, 128, &labels).is_err());
     }
