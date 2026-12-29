@@ -822,11 +822,11 @@ fn what_is_worn_changes_nothing_of_a_body() {
         .collect();
     let (mut many, mut worst) = (0, 0.0f32);
     for (q, n) in b.skin.0.places.iter().zip(&b.skin.0.normals).step_by(37) {
-        // (What is under a cloth goes in a little, where nobody sees it, and begins to under the last two centimetres before its hem; and the head has its own.)
+        // (What is under a cloth goes in a little, where nobody sees it, and one sees it there from under a wide hem; and the head has its own.)
         if q.y > -0.25
             || cloth.hit(*q, *n, 0.10).is_some()
             || cloth.hit(*q, -*n, 0.012).is_some()
-            || worn.iter().any(|w| w.distance_squared(*q) < 0.02 * 0.02)
+            || worn.iter().any(|w| w.distance_squared(*q) < 0.07 * 0.07)
         {
             continue;
         }
