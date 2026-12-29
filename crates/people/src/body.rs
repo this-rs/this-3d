@@ -14,7 +14,7 @@ use crate::rays::Tree;
 use crate::sheet;
 use crate::survey::Of;
 use crate::tailor::{self, Measures};
-pub(crate) use composition::relief;
+pub(crate) use composition::{depots, relief};
 use glam::{Quat, Vec2, Vec3};
 
 /// The names of the joints in a file, as most animations call them.

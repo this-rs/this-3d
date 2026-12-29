@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 /// Relative contributions of the abdominal wall and flanks, seat and proximal thigh,
 /// and remaining subcutaneous cover. Fade towards the rib cage, groin and knee.
 /// These are smooth anatomical approximations, not measured compartment volumes.
-fn depots(q: Vec3) -> Vec3 {
+pub(crate) fn depots(q: Vec3) -> Vec3 {
     let x = q.x.abs();
     let band = |a, b, c, d| lisse(a, b, q.y) * lisse(d, c, q.y);
     let trunk = lisse(0.25, 0.18, x);

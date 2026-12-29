@@ -2,6 +2,10 @@
 //! where it pulls, with its belly and its tendon. Skin does not lie on a muscle but on the fat over it, and fat fills hollows first: two neighbours meet in a groove as deep as
 //! what is over them is thin. So a body is not drawn lean or soft; it is the same muscles, more or less covered.
 
+mod mechanics;
+use mechanics::Group;
+pub(crate) use mechanics::tissue;
+
 use crate::genes::{Genes, lisse};
 use glam::{Vec2, Vec3};
 
@@ -24,8 +28,16 @@ struct Strand {
     ends: [f32; 2],
     looks: [f32; 3],
     kind: Kind,
+    group: Option<Group>,
     /// How much of it a woman has, against a man.
     woman: f32,
+}
+
+impl Strand {
+    const fn group(mut self, group: Group) -> Self {
+        self.group = Some(group);
+        self
+    }
 }
 
 const fn flesh(
@@ -45,6 +57,7 @@ const fn flesh(
         ends,
         looks,
         kind: Kind::Flesh,
+        group: None,
         woman,
     }
 }
@@ -63,6 +76,7 @@ const fn bone(
         ends,
         looks,
         kind: Kind::Bone,
+        group: None,
         woman: 1.0,
     }
 }
@@ -270,7 +284,8 @@ const STRANDS: &[Strand] = &[
         [0.1, 0.15],
         [0.1, 0.1, 1.0],
         0.45,
-    ),
+    )
+    .group(Group::UpperArm),
     flesh(
         &[
             [0.268, 1.308, -0.01],
@@ -283,7 +298,8 @@ const STRANDS: &[Strand] = &[
         [0.1, 0.2],
         ABOVE,
         0.5,
-    ),
+    )
+    .group(Group::UpperArm),
     flesh(
         &[
             [0.180, 1.352, -0.07],
@@ -296,7 +312,8 @@ const STRANDS: &[Strand] = &[
         [0.1, 0.05],
         [-0.4, -0.4, -0.9],
         0.5,
-    ),
+    )
+    .group(Group::UpperArm),
     flesh(
         &[
             [0.232, 1.372, -0.07],
@@ -309,7 +326,8 @@ const STRANDS: &[Strand] = &[
         [0.1, 0.05],
         [0.4, 0.4, -0.9],
         0.5,
-    ),
+    )
+    .group(Group::UpperArm),
     bone(
         &[[0.330, 1.242, -0.06], [0.352, 1.216, -0.06]],
         [0.008, 0.009, 0.008],
@@ -640,7 +658,8 @@ const STRANDS: &[Strand] = &[
         [0.1, 0.05],
         BACK,
         0.9,
-    ),
+    )
+    .group(Group::Glute),
     flesh(
         &[
             [0.110, 1.000, -0.05],
@@ -653,7 +672,8 @@ const STRANDS: &[Strand] = &[
         [0.2, 0.1],
         [0.8, 0.0, -0.5],
         0.8,
-    ),
+    )
+    .group(Group::Glute),
     bone(
         &[[0.172, 0.892, 0.00], [0.174, 0.886, 0.00]],
         [0.014, 0.016, 0.014],
@@ -674,7 +694,8 @@ const STRANDS: &[Strand] = &[
         [0.1, 0.1],
         FRONT,
         0.6,
-    ),
+    )
+    .group(Group::Quad),
     flesh(
         &[
             [0.165, 0.820, 0.02],
@@ -687,7 +708,8 @@ const STRANDS: &[Strand] = &[
         [0.1, 0.15],
         [0.9, 0.0, 0.5],
         0.6,
-    ),
+    )
+    .group(Group::Quad),
     flesh(
         &[
             [0.075, 0.700, 0.05],
@@ -700,7 +722,8 @@ const STRANDS: &[Strand] = &[
         [0.05, 0.25],
         [-0.6, 0.0, 0.8],
         0.6,
-    ),
+    )
+    .group(Group::Quad),
     flesh(
         &[
             [0.125, 0.965, 0.07],
@@ -741,7 +764,8 @@ const STRANDS: &[Strand] = &[
         [0.1, 0.35],
         [0.3, 0.0, -0.9],
         0.7,
-    ),
+    )
+    .group(Group::Hamstrings),
     flesh(
         &[
             [0.072, 0.820, -0.09],
@@ -754,7 +778,8 @@ const STRANDS: &[Strand] = &[
         [0.1, 0.35],
         [-0.3, 0.0, -0.9],
         0.7,
-    ),
+    )
+    .group(Group::Hamstrings),
     // The knee.
     bone(
         &[[0.131, 0.530, 0.05], [0.133, 0.500, 0.05]],
@@ -834,7 +859,8 @@ const STRANDS: &[Strand] = &[
         [0.1, 0.05],
         [-0.5, 0.0, -0.8],
         0.7,
-    ),
+    )
+    .group(Group::Calf),
     flesh(
         &[
             [0.152, 0.475, -0.08],
@@ -847,7 +873,8 @@ const STRANDS: &[Strand] = &[
         [0.1, 0.05],
         [0.4, 0.0, -0.9],
         0.7,
-    ),
+    )
+    .group(Group::Calf),
     flesh(
         &[
             [0.186, 0.360, -0.05],
@@ -860,7 +887,8 @@ const STRANDS: &[Strand] = &[
         [0.1, 0.1],
         [0.8, 0.0, -0.5],
         0.7,
-    ),
+    )
+    .group(Group::Calf),
     bone(
         &[
             [0.170, 0.240, -0.10],

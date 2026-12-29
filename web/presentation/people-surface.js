@@ -246,12 +246,13 @@ export function dressSurface(mesh,lid,field){
     mesh.customDistanceMaterial=new MeshDistanceMaterial();
     for(const pass of [mesh.customDepthMaterial,mesh.customDistanceMaterial]){
       pass.defines={PEOPLE_FACE:m.defines.PEOPLE_FACE??false,PEOPLE_BODY:m.defines.PEOPLE_BODY??false,
-        PEOPLE_LIVE:live};
+        PEOPLE_LIVE:live,PEOPLE_DYNAMIC:m.defines.PEOPLE_DYNAMIC??false};
       pass.onBeforeCompile=deform;
     }
   }
   if(live){
     m.defines.PEOPLE_LIVE=1;
+    if(field.dynamicBody)m.defines.PEOPLE_DYNAMIC=1;
     if(profile?.toile!=null){
       m.onBeforeCompile=shader=>livingShader(shader,field);
       shadowPasses(m.onBeforeCompile);

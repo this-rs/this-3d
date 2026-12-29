@@ -282,7 +282,7 @@ The existing fibre count and draw count are unchanged.
 
 [createPeopleHair](../web/presentation/people-hair.js) reads
 `extras.this.meches` from the mesh named `hair` before the first pose. Await
-`ready`, then call `update(camera, viewportHeight)` after posing the bones.
+`ready`, then call `update(camera, viewportHeight, seconds, avatar)` after posing the bones.
 Call `dispose()` before releasing the GLB. The mesh remains on the Head joint.
 Tapered strips sample the original five- or twenty-point curves, colour, diameter
 and sky exposure. One instanced draw per group widens a representative subset
@@ -291,10 +291,13 @@ take over, switching back to curves at 80 pixels. Only the directional shadow
 camera should additionally enable `peopleHairShadowLayer` (30). It then sees
 the ribbons as a shadow proxy while the colour camera draws individual fibres.
 
-The lower lengths follow Spine3 and the upper arms with clearance tuned to
-the runner's straps. This bend approximates contact during walking. It does
-not simulate wind, inertia or collision with arbitrary clothing. The shader
-uses directional, ambient and hemisphere lights. Test with
+Head acceleration and angular velocity drive two damped bending modes
+and a torsion mode. Guide length controls tip travel while the roots stay
+fixed. Air drag uses world velocity relative to optional `avatar.wind`
+in m/s. A stationary treadmill supplies its missing travel as
+`avatar.inPlaceSpeed`. The neck and shoulder constraints approximate contact
+with the runner's straps. Arbitrary clothes can still intersect a strand.
+The shader uses directional, ambient and hemisphere lights. Test with
 `node --test web/test/people-hair.test.mjs`.
 
 ### Walking a lead in the explorer
@@ -345,6 +348,35 @@ combine with per-side facial actions. This approximates the visible response
 of soft tissue without resolving each muscle or modelling tissue damage.
 Old leads without the field still load. To require the new path, append
 `--require-live` to the gait check above.
+
+### Recruitment and secondary motion
+
+New Lead files also carry a buffer view index in `extras.this.tissue`.
+Every unsplit point in `THISLIV1` has 16 bytes in the same order.
+
+| Bytes | Interpretation |
+| --- | --- |
+| 0 | Estimated subcutaneous depth in quarter millimetres |
+| 1–2 | Firmness and mobility, UNORM8 |
+| 3–7 | Quadriceps, hamstrings, calf, gluteal and upper arm coverage, UNORM8 |
+| 8–11 | Bind skeleton joint indices |
+| 12–15 | Joint weights, UNORM8, renormalized on read for mobile points |
+
+The walker supplies sole contact, pressure, roll and joint velocities.
+Left and right recruitment have distinct rise and release times. Each
+group redistributes displacement over its own surface with an area-weighted
+zero mean along the normal. Two damped modes follow acceleration at the
+weighted centres of the moving regions. Superficial shear favours the tangent
+plane. Deeper motion varies with regional cover, firmness and recruitment.
+These parameters approximate visual response. They are not measurements of
+fat mass, electromyography or a material calibration.
+
+Call `lead.update(camera, height, seconds, avatar)` once per displayed
+pose. If a fixed-step controller produces extra poses between draws, call
+`lead.sampleMotion(seconds, avatar)` on just those intermediate poses in
+chronological order. Only the displayed pose updates the GPU field.
+Inspect the exported links and the response to actual gait with
+`node web/scripts/check-lead-gait.mjs path/to/lead.glb --require-tissue`.
 
 ### Proportions and adult teeth
 

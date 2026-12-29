@@ -94,3 +94,40 @@ test('People lead reports an incomplete skeleton at bind time',()=>{
   root.getObjectByName('RightLeg').removeFromParent();
   throws(()=>bindWalker(root),/Missing People joint RightLeg/);
 });
+
+test('Running knees retain flexion through late swing and contact without a jump at full reach',t=>{
+  for(const speed of [3.8,5.5]){
+    const root=runner(),walk=bindWalker(root);
+    const sun=new Vector3(1,1,1).normalize(),light=createDaylight({sun});
+    const actor=createAvatar({height:()=>0,sun,light});
+    t.after(()=>{actor.dispose();light.dispose();});
+    const legs=['Left','Right'].map(side=>({
+      knee:root.getObjectByName(side+'Leg'),foot:root.getObjectByName(side+'Foot'),
+      min:Infinity,max:0,previous:undefined,change:undefined,
+    }));
+    const axis=new Vector3();
+    for(let i=0;i<300;i++){
+      const elapsed=i/120,distance=speed*elapsed;
+      actor.update({x:0,z:distance,yaw:-Math.PI,base:0,elapsed,distance,speed,swim:0,grounded:true});
+      walk(actor.mesh.material.uniforms.joints.value,actor.soles);
+      if(i<90)continue;
+      for(const leg of legs){
+        const {knee,foot}=leg;
+        const bend=knee.position.angleTo(axis.copy(foot.position).applyQuaternion(knee.quaternion));
+        leg.min=Math.min(leg.min,bend);
+        leg.max=Math.max(leg.max,bend);
+        if(leg.previous!==undefined){
+          const change=bend-leg.previous;
+          ok(Math.abs(change)<.21,'no snap into extension at 120 Hz');
+          if(leg.change!==undefined)ok(Math.abs(change-leg.change)<.17,'smooth reversal');
+          leg.change=change;
+        }
+        leg.previous=bend;
+      }
+    }
+    for(const {min,max} of legs){
+      ok(min>.20&&min<.45,'leave a small bend without a crouch');
+      ok(max>1.8,'preserve the folded recovery leg');
+    }
+  }
+});

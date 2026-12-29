@@ -792,6 +792,15 @@ pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8
         .filter(|_| !small)
         .map(|b| f.put(b.live.write()));
     let g = &p.genes;
+    let tissue = if let (Form::Lead, Some(body)) = (form, &p.body) {
+        let bytes = crate::atlas::tissue(g);
+        if bytes.len() != 16 * body.live.places.len() {
+            return Err("lead tissue and live topology differ".into());
+        }
+        Some(f.put(bytes))
+    } else {
+        None
+    };
     let skin = |name: &str, k: usize| {
         let mut m = json!({"name": name, "pbrMetallicRoughness": {"baseColorTexture": {"index": k}, "metallicFactor": 0.0, "metallicRoughnessTexture": {"index": k + 2}}, "normalTexture": {"index": k + 1}, "occlusionTexture": {"index": k + 2}, "extras": {"this": {"corps": true, "teint": true, "age": g.age, "plis": name == "face"}}});
         if per == 4 {
@@ -849,6 +858,9 @@ pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8
     }
     if let Some(v) = living {
         doc["extras"] = json!({"this": {"live": v}});
+        if let Some(t) = tissue {
+            doc["extras"]["this"]["tissue"] = json!(t);
+        }
     }
     if animations.is_empty() {
         doc.as_object_mut().map(|o| o.remove("animations"));

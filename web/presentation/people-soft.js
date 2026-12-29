@@ -94,7 +94,7 @@ vec3 softOffset(vec3 rest,vec3 restNormal){
     float throat=softPad(p-vec3(0.,1517.,43.),vec3(48.,46.,26.))
                 *smoothstep(26.,38.,p.z);
     return shift+softHead*(.34*chin+.43*throat);
-  #elif defined(PEOPLE_BODY)
+  #elif defined(PEOPLE_BODY) && !defined(PEOPLE_DYNAMIC)
     // Keep the shoulder, elbow, wrist, waist band and hem pinned.
     vec3 arm=side>0.?softLeftArm:softRightArm;
     vec3 forearm=side>0.?softLeftForeArm:softRightForeArm;

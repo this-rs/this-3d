@@ -97,7 +97,14 @@ export function bindWalker(root){
       ankle.applyMatrix4(matrices[foot.joint]);
       dir.copy(thigh.bone.position).applyQuaternion(hips.rotation).add(hips.bone.position).sub(ankle);
       const reach=a+b-.001;
-      drop=Math.max(drop,dir.y-Math.sqrt(Math.max(0,reach*reach-dir.x*dir.x-dir.z*dir.z)));
+      const limit=dir.y-Math.sqrt(Math.max(0,reach*reach-dir.x*dir.x-dir.z*dir.z));
+      const sole=soles?.[side>0?1:0];
+      // A hard reach limit holds the knee almost straight in late swing.
+      // Blend the vertical constraints with a smooth maximum. Its positive
+      // correction lowers the pelvis before full extension without moving
+      // either ankle. Scale the transition by leg length and running gait.
+      const width=.035*(a+b)*(sole?.run??0)*(sole?.motion??0)*(1-(sole?.swim??0));
+      drop=Math.max(drop,limit)+(width>0?width*Math.log1p(Math.exp(-Math.abs(drop-limit)/width)):0);
     }
     hips.bone.position.y-=drop;
     for(const link of locals)locate(link);
@@ -145,7 +152,10 @@ export async function createPeopleLead(bytes,options={}){
     let bones;
     root.traverse(o=>{if(o.isSkinnedMesh&&o.material.name==='body')bones=o.skeleton.bones;});
     if(!bones)throw Error('Missing People tissue skeleton');
-    flesh=createFlesh(await gltf.parser.getDependency('bufferView',view),bones);
+    const tissue=gltf.parser.json.extras.this.tissue;
+    const response=Number.isInteger(tissue)?await gltf.parser.getDependency('bufferView',tissue):null;
+    flesh=createFlesh(await gltf.parser.getDependency('bufferView',view),bones,response);
+    field.dynamicBody=!!response;
     folds=flexures(bones);
     field.jointLoad={value:folds.load};
     field.livingBody={value:flesh.texture};
@@ -199,23 +209,32 @@ export async function createPeopleLead(bytes,options={}){
     active.fadeOut(.32);
     active=next.reset().fadeIn(.32).play();
   }
+  function pose(avatar){
+    group.position.copy(avatar.mesh.position);
+    group.quaternion.copy(avatar.mesh.quaternion);
+    walk(avatar.mesh.material.uniforms.joints.value,avatar.soles);
+  }
   return {group,play,setSkin:skin.setSkin,shade:faceSun.shade,
+    // Optional intermediate poses from a fixed-step controller. Only the
+    // displayed pose rebuilds normals, uploads textures or runs the mixer.
+    sampleMotion(seconds,avatar){
+      pose(avatar);
+      group.updateMatrixWorld(true);
+      flesh?.sampleMotion(seconds,avatar);
+      hair.sampleMotion?.(seconds,avatar);
+    },
     update(camera,height,seconds,avatar,moving=!!avatar){
       field.hippus.value=.063*Math.sin(seconds*2.7)+.031*Math.sin(seconds*4.32+.34);
       gaze.restore();
       walk.restore();
       mixer.setTime(seconds);
-      if(avatar){
-        group.position.copy(avatar.mesh.position);
-        group.quaternion.copy(avatar.mesh.quaternion);
-        walk(avatar.mesh.material.uniforms.joints.value,avatar.soles);
-      }
+      if(avatar)pose(avatar);
       gaze.update(camera,seconds,rest.isRunning()?1-rest.getEffectiveWeight():1,moving);
       group.updateMatrixWorld(true);
       folds?.update();
-      flesh?.update();
+      flesh?.update(seconds,avatar);
       skin.update(seconds,moving);
-      hair.update(camera,height,seconds);
+      hair.update(camera,height,seconds,avatar);
     },
     dispose(){
       group.removeFromParent();

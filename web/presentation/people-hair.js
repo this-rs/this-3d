@@ -1,5 +1,5 @@
 import {hairline} from './people-hairline.js';
-import {createHairMotion} from './people-hair-motion.js';
+import {createHairMotion,guideFreedom} from './people-hair-motion.js';
 import {
   DataTexture,DoubleSide,InstancedBufferAttribute,InstancedBufferGeometry,
   Matrix4,Mesh,MeshDepthMaterial,RGBAIntegerFormat,ShaderMaterial,UniformsLib,UniformsUtils,
@@ -9,32 +9,41 @@ import {
 // Only a directional shadow camera should enable this additional layer.
 export const peopleHairShadowLayer=30;
 const drapeGLSL=/* glsl */`
-uniform vec3 skull,bend,swing;
+uniform vec3 skull,bend,swing,twist;
 uniform mat4 shoulders,leftArm,rightArm;
-vec3 drapeHair(vec3 p){
-  // The root rides the Head bone. Ends resting on the jacket follow the
-  // upper spine instead of swinging through a moving shoulder.
+vec3 drapeHair(vec3 p,float along,float freedom){
+  // The scalp and every root are pinned even on a short nape lock.
   float depth=skull.y-p.y;
-  float drape=smoothstep(.044,.157,depth);
+  if(depth<=0.||along<=0.)return p;
+  float release=smoothstep(.0,.37,along);
+  float drape=smoothstep(.044,.157,depth)*release;
   float outer=smoothstep(.084,.15,abs(p.x-skull.x));
-  // Leave room for the strap and deltoid. The tips on the outer edge
-  // follow the upper arm as it swings past the chest.
   float front=smoothstep(-.018,.016,p.z-skull.z);
-  p.z+=smoothstep(.085,.213,depth)*mix(-.004,.012+.013*outer,front);
-  // Only free lengths move. Neighbouring fibres follow the same mode,
-  // with the outer bundles releasing earlier as they leave the shoulder.
-  float loose=smoothstep(.018,.182,depth);
-  float tip=smoothstep(.128-.046*outer,.32,depth);
-  vec3 flow=mix(bend,swing,tip)*loose;
-  // Strands on the chest can lift and fan out, but rearward drag must
-  // not pull them through the strap. Conversely the back resists braking.
-  float side=sign(p.x-skull.x);
-  float forward=2.*front-1.;
-  float press=max(0.,-flow.z*forward);
-  flow.z+=.93*forward*press;
-  flow.x+=side*press*(.32+.34*outer);
-  flow.x*=mix(1.,.22,step(flow.x*side,0.)*(1.-outer));
-  flow.y=max(flow.y,-.003)+.31*press+.14*abs(flow.z);
+  p.z+=smoothstep(.085,.213,depth)*mix(-.004,.012+.013*outer,front)*release;
+  // Tangential inertia about the skull is opposite on the two sides
+  // of the head. Longer lengths couple more to the slower bending mode.
+  float tip=freedom*smoothstep(.38,.96,along);
+  float mobile=release*smoothstep(.008,.139,depth)*(.40+.60*freedom);
+  vec3 flow=mobile*(mix(bend,swing,tip)+cross(twist,p-skull));
+  // As the tips fan out they also rise, conserving projected length.
+  flow.y+=min(.026,.5*dot(flow.xz,flow.xz)/max(.06,depth));
+  // Unilateral contact in bind space. Retain the gap to a cylindrical
+  // neck and the rounded shoulder line, sliding along their tangents.
+  // Never push a pre-existing, buried strand out of the hairstyle.
+  vec2 neck=p.xz-skull.xz+vec2(0.,.022);
+  float r=max(.0001,length(neck));
+  neck/=r;
+  float squeeze=max(0.,-dot(flow.xz,neck)-max(0.,r-.058));
+  flow.xz+=neck*squeeze*(1.-smoothstep(.081,.138,depth));
+  vec2 shoulder=vec2(.72*max(0.,.205-depth),p.z-skull.z+.021);
+  float distanceToAxis=max(.0001,length(shoulder));
+  shoulder/=distanceToAxis;
+  float gap=max(0.,distanceToAxis-mix(.089,.052,outer));
+  float press=max(0.,-dot(flow.yz,shoulder)-gap)*smoothstep(.055,.122,depth);
+  flow.yz+=shoulder*press;
+  // Sweep caught front strands around the deltoid instead of pulling
+  // them through the chest on acceleration or through the back at rest.
+  flow.x+=clamp((p.x-skull.x)/.06,-1.,1.)*(.13+.19*front+.27*outer)*press;
   p+=flow;
   vec4 q=vec4(p,1.);
   vec3 arm=((p.x>skull.x?leftArm:rightArm)*q).xyz;
@@ -52,6 +61,7 @@ uniform vec3 corner;
 uniform float span,widthScale,softAge;
 uniform int nodes;
 attribute vec4 dye;
+attribute float mobility;
 #ifdef PEOPLE_SELECTION
   attribute float guide;
   #define HAIR_ID int(guide)
@@ -68,9 +78,10 @@ varying float exposure,tilt;
 #endif
 uniform float viewportHeight;
 vec4 sampleCurve(int k){
-  int i=HAIR_ID*nodes+clamp(k,0,nodes-1);
+  k=clamp(k,0,nodes-1);
+  int i=HAIR_ID*nodes+k;
   vec4 q=vec4(texelFetch(curves,ivec2(i%1024,i/1024),0))/65535.;
-  vec3 p=drapeHair(corner+span*q.xyz);
+  vec3 p=drapeHair(corner+span*q.xyz,float(k)/float(nodes-1),mobility);
   return vec4(p,q.w);
 }
 void main(){
@@ -338,7 +349,7 @@ function separateGuides(texels,set,skull,count){
   if(loose.length&&loose.length<count*.24)return [dense,loose];
 }
 
-function fibreGeometry(nodes,dye,selection,subdivide=false){
+function fibreGeometry(nodes,dye,mobility,selection,subdivide=false){
   const g=new InstancedBufferGeometry(),indices=[];
   const segments=(nodes-1)*(subdivide?2:1);
   for(let i=0;i<2*segments;i+=2)indices.push(i,i+1,i+2,i+1,i+3,i+2);
@@ -350,9 +361,11 @@ function fibreGeometry(nodes,dye,selection,subdivide=false){
       for(let j=0;j<4;j++)colours[i*4+j]=dye[src+j];
     }
     dye=colours;
+    mobility=Uint8Array.from(selection,i=>mobility[i]);
     g.setAttribute('guide',new InstancedBufferAttribute(new Uint16Array(selection),1));
   }
   g.setAttribute('dye',new InstancedBufferAttribute(dye,4,true));
+  g.setAttribute('mobility',new InstancedBufferAttribute(mobility,1,true));
   return g;
 }
 
@@ -374,7 +387,8 @@ function makeSet(set,points,teintes,pose,fine=false){
   const texture=new DataTexture(texels,1024,rows,RGBAIntegerFormat,UnsignedShortType);
   texture.needsUpdate=true;
   const split=nodes===20&&separateGuides(texels,set,pose.skull.value,count);
-  const g=fibreGeometry(nodes,teintes.array,split?.[0]);
+  const mobility=guideFreedom(texels,nodes,count,set.grand);
+  const g=fibreGeometry(nodes,teintes.array,mobility,split?.[0]);
   const uniforms={...UniformsUtils.clone(UniformsLib.lights),curves:{value:texture},
     corner:{value:new Vector3().fromArray(set.de)},span:{value:set.grand},nodes:{value:nodes},
     widthScale:{value:1},viewportHeight:{value:1},...pose};
@@ -383,7 +397,7 @@ function makeSet(set,points,teintes,pose,fine=false){
   let veil;
   if(split){
     material.defines.PEOPLE_SELECTION=1;
-    const geometry=fibreGeometry(nodes,teintes.array,split[1],true);
+    const geometry=fibreGeometry(nodes,teintes.array,mobility,split[1],true);
     veil=new Mesh(geometry,new ShaderMaterial({uniforms,vertexShader,fragmentShader,
       defines:{PEOPLE_SELECTION:1,PEOPLE_FINE:1,PEOPLE_WISP:1},
       side:DoubleSide,lights:true,transparent:true,depthWrite:false,forceSinglePass:true}));
@@ -399,7 +413,7 @@ function makeSet(set,points,teintes,pose,fine=false){
   mesh.name=fine?'People hairline':'People strands '+nodes;
   mesh.frustumCulled=false; // positions live in the lookup texture
   mesh.visible=false;
-  return {mesh,veil,update(pixels,height){
+  return {mesh,veil,mobility,update(pixels,height){
     uniforms.viewportHeight.value=height;
     const drawn=Math.min(count,Math.ceil(pixels*(fine?5:nodes===20?22:34)));
     if(veil){
@@ -437,7 +451,7 @@ export function createPeopleHair(gltf,softAge={value:0}){
   const visible=ribbons.visible,head=ribbons.parent;
   const skull=ribbons.position.clone().negate(),centre=new Vector3();
   const motion=createHairMotion();
-  const inverse=new Matrix4(),pose={softAge,skull:{value:skull},bend:{value:motion.bend},swing:{value:motion.swing}};
+  const inverse=new Matrix4(),pose={softAge,skull:{value:skull},bend:{value:motion.bend},swing:{value:motion.swing},twist:{value:motion.twist}};
   ribbons.updateWorldMatrix(true,false);
   const links=[['shoulders','Spine3'],['leftArm','LeftArm'],['rightArm','RightArm']].map(([key,name])=>{
     const bone=gltf.scene.getObjectByName(name)??gltf.scene.getObjectByName('Spine3')??head;
@@ -461,7 +475,7 @@ export function createPeopleHair(gltf,softAge={value:0}){
   function deform(shader){
     Object.assign(shader.uniforms,pose);
     shader.vertexShader=drapeGLSL+'\n'+shader.vertexShader.replace(
-      '#include <begin_vertex>','vec3 transformed=drapeHair(position);');
+      '#include <begin_vertex>','vec3 transformed=drapeHair(position,max(0.,uv.y-.005),.78);');
   }
   proxy.customDepthMaterial.onBeforeCompile=deform;
   // Match the mean pigment of the resolved fibres on the distant cards.
@@ -500,6 +514,7 @@ export function createPeopleHair(gltf,softAge={value:0}){
         const geometry=new InstancedBufferGeometry();
         geometry.setIndex(layer.geometry.index);
         geometry.setAttribute('dye',new InstancedBufferAttribute(data[0][1].array,4,true));
+        geometry.setAttribute('mobility',new InstancedBufferAttribute(layers[0].mobility,1,true));
         geometry.instanceCount=Math.min(count,data[0][1].count);
         proxy.geometry=geometry;
         proxy.customDepthMaterial=new MeshDepthMaterial({side:DoubleSide});
@@ -526,7 +541,7 @@ export function createPeopleHair(gltf,softAge={value:0}){
     dispose();
     throw error;
   });
-  function update(camera,viewportHeight,seconds=0){
+  function update(camera,viewportHeight,seconds=0,avatar){
     if(disposed||!layers.length)return;
     camera.updateWorldMatrix(true,false);
     ribbons.updateWorldMatrix(true,false);
@@ -538,7 +553,7 @@ export function createPeopleHair(gltf,softAge={value:0}){
     ribbons.visible=visible&&!near;
     proxy.visible=near&&ribbons.castShadow;
     if(visible){
-      motion.update(head,seconds);
+      motion.update(head,seconds,avatar);
       inverse.copy(ribbons.matrixWorld).invert();
       for(const {bone,bind,matrix} of links){
         bone.updateWorldMatrix(true,false);
@@ -566,5 +581,8 @@ export function createPeopleHair(gltf,softAge={value:0}){
     ribbonDepth.dispose();
     for(const layer of layers)layer.dispose();
   }
-  return {ready,update,dispose};
+  function sampleMotion(time,avatar){
+    if(!disposed&&visible)motion.update(head,time,avatar);
+  }
+  return {ready,update,dispose,sampleMotion};
 }

@@ -3,6 +3,7 @@
 // world transform nor a walk cycle clock may activate a corrective shape.
 import {BufferAttribute,DataTexture,FloatType,Quaternion,RGBAFormat} from 'three';
 
+import {createDynamics} from './people-dynamics.js';
 import {jointSurface} from './people-flexure.js';
 
 const identity=new Quaternion();
@@ -85,7 +86,7 @@ export function readFlesh(buffer,bones){
 
 // Accumulate area-weighted normals on the unsplit anatomical surface. A
 // split in the clothing UVs should never become a seam in the underlying skin.
-function normals(p,indices,norm){
+function normals(p,indices,norm,area){
   norm.fill(0);
   for(let k=0;k<indices.length;k+=3){
     const a=indices[k]*3,b=indices[k+1]*3,c=indices[k+2]*3;
@@ -99,6 +100,7 @@ function normals(p,indices,norm){
   for(let i=0;i<norm.length;i+=3){
     const x=norm[i],y=norm[i+1],z=norm[i+2];
     const inv=1/Math.max(1e-20,Math.sqrt(x*x+y*y+z*z));
+    if(area)area[i/3]=1/inv;
     norm[i]*=inv;norm[i+1]*=inv;norm[i+2]*=inv;
   }
 }
@@ -130,17 +132,24 @@ export function expressionNormals(g){
   });
 }
 
-export function createFlesh(buffer,bones){
+export function createFlesh(buffer,bones,tissue){
   const {rest,indices,bends,count}=readFlesh(buffer,bones);
   const p=new Float32Array(rest.length),base=new Float32Array(rest.length),normal=new Float32Array(rest.length);
-  normals(rest,indices,base);
+  const area=tissue?new Float32Array(count):null;
+  normals(rest,indices,base,area);
+  const dynamics=tissue?createDynamics(tissue,bones,rest,base,area):null;
   const t=new Float32Array(terms);
   const height=Math.ceil(count/128),data=new Float32Array(height*256*4);
   const texture=new DataTexture(data,256,height,RGBAFormat,FloatType);
   texture.needsUpdate=true;
-  function update(){
+  let pending=false;
+  function sampleMotion(seconds,avatar){
+    if(dynamics?.update(seconds,avatar))pending=true;
+  }
+  function update(seconds,avatar){
     // A held pose, blinking or a camera orbit can reuse the last upload.
-    let dirty=false;
+    sampleMotion(seconds,avatar);
+    let dirty=pending;pending=false;
     for(const b of bends)if(!b.previous.equals(b.bone.quaternion)){dirty=true;break;}
     if(!dirty)return false;
     data.fill(0);
@@ -160,6 +169,7 @@ export function createFlesh(buffer,bones){
         }
       }
     }
+    dynamics?.apply(data);
     for(let i=0;i<count;i++){
       const a=i*3,b=i*8;
       p[a]=rest[a]+data[b];p[a+1]=rest[a+1]+data[b+1];p[a+2]=rest[a+2]+data[b+2];
@@ -172,7 +182,7 @@ export function createFlesh(buffer,bones){
     texture.needsUpdate=true;
     return true;
   }
-  return {update,texture,count,dispose:()=>texture.dispose()};
+  return {update,sampleMotion,texture,count,dispose:()=>texture.dispose()};
 }
 
 export function checkSupport(geometry,count){

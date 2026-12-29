@@ -1,5 +1,6 @@
 // From this-3d root: node web/scripts/check-lead-gait.mjs /tmp/quartier/lead.glb
 // Pass --require-live after the file to disallow legacy leads without pose correctives.
+// Pass --require-tissue for the motion-dependent Lead field as well.
 // Exercise the weighted trainers and the corrective texture of the generated lead GLB.
 // There is no renderer, texture decoding or image-space threshold here.
 import {readFileSync} from 'node:fs';
@@ -35,6 +36,9 @@ const skeleton=new T.Skeleton(g.skins[0].joints.map(i=>bones[i]));
 // Read exactly the view used by the renderer. Older leads have no field.
 function checkFlesh(){
   const viewId=g.extras?.this?.live;
+  const tissueId=g.extras?.this?.tissue;
+  if(process.argv.includes('--require-tissue'))
+    assert(Number.isInteger(tissueId)&&Number.isInteger(viewId),'Lead lacks tissue mechanics');
   const body=g.nodes.find(n=>n.name==='body');
   const parts=g.meshes[body.mesh].primitives;
   if(viewId===undefined){
@@ -42,8 +46,14 @@ function checkFlesh(){
     assert(parts.every(p=>p.attributes._LIVE===undefined),'Links without a corrective field');
     return null;
   }
-  const view=g.bufferViews[viewId],start=bytes.byteOffset+end+8+(view.byteOffset??0);
-  const field=createFlesh(bytes.buffer.slice(start,start+view.byteLength),skeleton.bones);
+  function viewBytes(id){
+    const v=g.bufferViews[id],start=bytes.byteOffset+end+8+(v.byteOffset??0);
+    return bytes.buffer.slice(start,start+v.byteLength);
+  }
+  const live=viewBytes(viewId),tissue=Number.isInteger(tissueId)?viewBytes(tissueId):null;
+  const field=createFlesh(live,skeleton.bones,tissue);
+  const rigid=tissue?createFlesh(live,skeleton.bones):null;
+  let peak=0;
   const texels=field.texture.image.data;
   const targets=[];
   for(const {attributes,material} of parts){
@@ -66,13 +76,20 @@ function checkFlesh(){
     targets.push({name,links,linked,peak:0});
   }
   assert(targets.length>1,'Expected a body and clothing on this runner');
-  function sample(){
-    field.update();
-    assert.equal(field.update(),false,'Held pose should reuse the texture');
+  function sample(time,actor){
+    field.update(time,actor);
+    rigid?.update();
+    assert.equal(field.update(time,actor),false,'Held pose should reuse the texture');
     // Both texels per point: displacement in metres, then change of unit normal.
     // Comparing squared lengths also rejects NaNs and infinities.
     for(let k=0;k<field.count*8;k+=8){
       const offset=texels[k]**2+texels[k+1]**2+texels[k+2]**2;
+      if(rigid){
+        const reference=rigid.texture.image.data;
+        const delta=(texels[k]-reference[k])**2+(texels[k+1]-reference[k+1])**2+
+          (texels[k+2]-reference[k+2])**2;
+        peak=Math.max(peak,delta);
+      }
       const normal=texels[k+4]**2+texels[k+5]**2+texels[k+6]**2;
       assert(offset<.15**2 && normal<=4.00001,'Invalid corrective displacement or normal');
     }
@@ -96,12 +113,14 @@ function checkFlesh(){
     }
     // The walker's idle pose still bends its limbs. Restore the actual bind pose.
     for(const bone of skeleton.bones)bone.quaternion.identity();
-    field.update();
+    field.update(-1);
+    if(rigid&&speed>0)assert(peak>1e-8&&peak<.05**2,'Missing or excessive tissue response');
+    peak=0;
     assert(texels.every(x=>x===0),'Residual tissue correction at rest');
     for(const target of targets)target.peak=0;
     return statistics;
   }
-  return {sample,finish,dispose:field.dispose};
+  return {sample,finish,dispose(){field.dispose();rigid?.dispose();}};
 }
 const flesh=checkFlesh();
 const all=Array.from({length:p.length/3},(_,i)=>i);
@@ -135,7 +154,7 @@ for(const speed of [0,1.3,3.8,5.5]){
     walk(matrices,actor.soles);
     root.updateMatrixWorld(true);
     skeleton.update();
-    flesh?.sample();
+    flesh?.sample(elapsed,actor);
     for(const {hand,s,id,sole,points} of limbs){
       let lowest=Infinity;
       for(const k of points)lowest=Math.min(lowest,shoeY(k));
