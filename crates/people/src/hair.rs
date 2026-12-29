@@ -33,7 +33,7 @@ pub enum Kind {
 }
 
 /// The length from which hair falls instead of standing (metres).
-pub const LONG: f32 = 0.032;
+pub const LONG: f32 = 0.065;
 
 /// The colour of hair with this much brown and this much red pigment (each 0 to 1).
 pub fn dye(brown: f32, red: f32) -> Vec3 {
@@ -89,7 +89,8 @@ pub fn grow(g: &Genes, ground: &Ground, eyes: &[Vec3; 2], salt: u64) -> Vec<Stra
                 (p.x / 0.0165).hypot(p.y / 0.0095)
             })
             .fold(9.0, f32::min);
-        if near_eye < 1.0 || z.lips > 0.4 {
+        // (In front: at the back of a head, at the height of its eyes, there are hairs.)
+        if near_eye < 1.0 && q.z > 0.0 || z.lips > 0.4 {
             continue;
         }
         // A point on it.
@@ -141,21 +142,31 @@ pub fn grow(g: &Genes, ground: &Ground, eyes: &[Vec3; 2], salt: u64) -> Vec<Stra
                 });
             }
         }
+        // How far down from the top of the head this is, as an angle (degrees); and how much of the length of the top it has. It is cut as a barber cuts it: longer by a third of a
+        // centimetre for each that one goes up, so that the ends lie one over the other from the ears to the crown, and no edge is seen where long ones stop. In front it is long from
+        // the forehead on.
+        let down = (q - Vec3::new(0.0, 4.5, -2.0))
+            .angle_between(Vec3::Y)
+            .to_degrees();
+        let ahead = lisse(2.5, 6.0, q.z) * lisse(84.0, 66.0, down);
+        let cut = {
+            let up = ((98.0 - down) / 74.0).clamp(0.0, 1.0);
+            up + (1.0 - up) * 0.62 * ahead
+        };
         for (kind, thick, much, length) in [
             (
                 0,
                 scalp,
-                290.0 * (1.0 - 0.35 * g.hair.gone),
-                (g.hair.sides
-                    + (g.hair.top - g.hair.sides)
-                        * lisse(6.8, 10.6, q.y)
-                        // (Cut to the head: shorter where it turns down to a side.)
-                        * (1.0 - 0.40 * lisse(4.2, 7.0, q.x.abs())))
+                // (As many as a head has: a hundred and eighty to a square centimetre, by twos and threes.)
+                205.0 * (1.0 - 0.35 * g.hair.gone),
+                // (Cut to the head.)
+                (g.hair.sides + (g.hair.top - g.hair.sides) * cut)
                     * (1.0
                         - 0.72
                             * lisse(6.2, 4.6, q.y)
                             * lisse(6.2, 7.0, q.x.abs())
-                            * lisse(-3.5, -1.0, q.z)),
+                            * lisse(-3.5, -1.0, q.z))
+                    * (1.0 - 0.5 * lisse(1.5, -4.0, q.y) * lisse(-1.0, -4.0, q.z)),
             ),
             (
                 1,
@@ -169,7 +180,7 @@ pub fn grow(g: &Genes, ground: &Ground, eyes: &[Vec3; 2], salt: u64) -> Vec<Stra
                 2,
                 // (A woman's are finer.)
                 z.brow.powf(if g.sex < 0.0 { 1.6 } else { 1.1 }),
-                260.0 * g.hair.brows,
+                170.0 * g.hair.brows,
                 // (Short by the nose, where they begin.)
                 0.0072 * g.hair.brows * lisse(500.0, 420.0, on.x.min(SIDE - on.x)).max(0.5),
             ),
@@ -191,7 +202,9 @@ pub fn grow(g: &Genes, ground: &Ground, eyes: &[Vec3; 2], salt: u64) -> Vec<Stra
                             + Vec3::Z * 0.3)
                             .normalize_or(Vec3::NEG_Y);
                         // (What is long enough on top is combed: to a side, from a parting, or back. At the crown it still goes round.)
-                        let top = lisse(7.4, 9.4, q.y) * lisse(-5.0, -1.0, q.z) * long_enough;
+                        let top = lisse(66.0, 48.0, down).max(ahead)
+                            * lisse(-5.0, -1.0, q.z)
+                            * long_enough;
                         let combed = match g.hair.combed {
                             Comb::Forward => falls,
                             Comb::Back => Vec3::new(0.05 * q.x, 0.05, -1.0),
@@ -199,7 +212,7 @@ pub fn grow(g: &Genes, ground: &Ground, eyes: &[Vec3; 2], salt: u64) -> Vec<Stra
                                 let from = (q.x * side + 3.6) * 0.8;
                                 let over = lisse(-0.8, 0.8, from);
                                 Vec3::new(-side, -0.55, -0.35)
-                                    .lerp(Vec3::new(side, 0.10, -0.55), over)
+                                    .lerp(Vec3::new(0.85 * side, 0.35, -0.60), over)
                             }
                         };
                         falls
@@ -266,21 +279,30 @@ pub fn grow(g: &Genes, ground: &Ground, eyes: &[Vec3; 2], salt: u64) -> Vec<Stra
                     let lies =
                         (flows + chance * loose) - normal * (flows + chance * loose).dot(normal);
                     let stands = match kind {
-                        0 => 0.75 - 0.45 * lisse(0.006, 0.024, length),
+                        // (Long enough to lie, it lies.)
+                        0 => {
+                            0.75 - 0.45 * lisse(0.006, 0.024, length)
+                                - 0.07 * lisse(0.022, 0.045, length)
+                        }
                         1 => 0.55,
                         _ => 0.24,
-                    } * (1.0 + if kind == 0 { 0.16 } else { 0.35 } * d.both());
-                    let towards = (lies.normalize_or(Vec3::NEG_Y) + normal * stands).normalize();
-                    let grey = d.one()
-                        < match kind {
-                            1 => (g.hair.grey * 1.25).min(1.0),
-                            0 => g.hair.grey,
-                            _ => g.hair.grey * 0.45,
+                    } * (1.0 + if kind == 0 { 0.16 } else { 0.35 } * d.both())
+                        // (Combed away from a forehead, it goes up from it first.)
+                        + if kind == 0 && g.hair.combed != Comb::Forward {
+                            0.30 * ahead * long_enough
+                        } else {
+                            0.0
                         };
+                    let towards = (lies.normalize_or(Vec3::NEG_Y) + normal * stands).normalize();
+                    // (What is told of a head is a hair for every two or three: as white as those are together, or a few white ones would be cords.)
+                    let grey = match kind {
+                        0 => (0..3).filter(|_| d.one() < g.hair.grey).count() as f32 / 3.0,
+                        _ => f32::from(u8::from(d.one() < (g.hair.grey * 1.25).min(1.0))),
+                    };
                     // (A beard is often redder than the head, brows darker.)
                     let own = match kind {
                         1 => dye(g.hair.brown * 0.92, (g.hair.red + 0.2).min(1.0)),
-                        2 => dye((g.hair.brown * 0.88 + 0.13).min(1.0), g.hair.red * 0.5),
+                        2 => dye((g.hair.brown * 0.90 + 0.07).min(1.0), g.hair.red * 0.5),
                         _ => of_head,
                     };
                     // (A brow greys as one, or it would look torn: each of its hairs loses a part of its colour.)
@@ -289,10 +311,9 @@ pub fn grow(g: &Genes, ground: &Ground, eyes: &[Vec3; 2], salt: u64) -> Vec<Stra
                             Vec3::new(0.34, 0.33, 0.315),
                             (g.hair.grey * (0.35 + 0.9 * d.one())).min(0.95),
                         )
-                    } else if grey {
-                        Vec3::new(0.42, 0.41, 0.39) * (0.7 + 0.45 * d.one())
                     } else {
-                        own * shade * (0.7 + 0.6 * d.one())
+                        (own * shade * (0.7 + 0.6 * d.one()))
+                            .lerp(Vec3::new(0.42, 0.41, 0.39) * (0.7 + 0.45 * d.one()), grey)
                     };
                     let edge = if kind == 2 {
                         1.0
@@ -307,7 +328,7 @@ pub fn grow(g: &Genes, ground: &Ground, eyes: &[Vec3; 2], salt: u64) -> Vec<Stra
                             * (0.55 + 0.45 * edge)
                             * longer
                             * if kind == 0 {
-                                1.08 - 0.3 * d.one().powi(2)
+                                1.08 - 0.42 * d.one().powi(2)
                             } else {
                                 0.6 + 0.7 * d.one()
                             },

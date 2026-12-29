@@ -15,7 +15,7 @@ use crate::person::Mesh;
 use crate::rays::{Tree, each, flesh, sky};
 use crate::shoe::{self, Shoes};
 use crate::skin::Maps;
-use glam::{Vec2, Vec3};
+use glam::{Quat, Vec2, Vec3};
 use std::collections::HashMap;
 
 /// What is not cut and sewn, but close to the skin. (`close`)
@@ -164,14 +164,14 @@ impl Attire {
         if self.apart {
             let widest = |v: &[f32]| v.iter().copied().fold(0.0, f32::max);
             return (0.012 + 0.12 * widest(&TOPS.map(|t| t.1.ease)))
-                .max(0.016 + 0.16 * widest(&BOTTOMS.map(|b| b.1.ease)));
+                .max(0.017 + 0.22 * widest(&BOTTOMS.map(|b| b.1.ease)));
         }
         let (_, top, _) = TOPS[self.top.0];
         let bottom = BOTTOMS[self.bottom.0].1.ease;
         let falls = !matches!(TOPS[self.top.0].0, "none" | "sports top" | "tank top");
         let of_top = if falls { 0.012 + 0.12 * top.ease } else { 0.0 };
         let of_bottom = if bottom > 0.0 {
-            0.016 + 0.16 * bottom
+            0.017 + 0.22 * bottom
         } else {
             0.0
         };
@@ -792,7 +792,7 @@ pub fn dress(
                     .fold(f32::MAX, f32::min)
                     .sqrt()
             };
-            near(&ends) > 0.045 + near(&c.cloth.places).min(0.045)
+            near(&ends) > 0.032 + near(&c.cloth.places).min(0.038)
         });
         for (g, d) in gone.iter_mut().zip(deep) {
             *g |= d;
@@ -1312,8 +1312,26 @@ pub fn dress(
     };
     let loose = Tree::new(cloths.iter().flatten().copied().chain(shod_in).collect());
     // (An ankle goes into its shoe as one: the edge of a shoe is thinner than its skin has points.)
+    // (Only what is in a cloth goes under it. A hand that hangs beside trousers has them before its palm, and is in nothing: drawn in for that, its fingers were crumpled.)
+    let inside: Vec<Within> = garments.iter().map(|(c, _, _)| Within::new(c)).collect();
+    let hand: Vec<bool> = crate::frame::JOINTS
+        .iter()
+        .map(|(n, _)| {
+            ["wrist", "thumb", "index", "middle", "ring", "pinky"]
+                .iter()
+                .any(|k| n[n.find('_').map_or(0, |i| i + 1)..].starts_with(k))
+        })
+        .collect();
     let mut sinks = each(mesh.places.len(), |i| {
         let (p, n) = (mesh.places[i], mesh.normals[i]);
+        let of_hand: f32 = follows[i]
+            .iter()
+            .filter(|(j, _)| hand[*j])
+            .map(|x| x.1)
+            .sum();
+        if of_hand > 0.6 {
+            return 0.0;
+        }
         // (From a centimetre over it, back to it, and eight millimetres into it.)
         let lies = loose.hit(p + n * 0.010, -n, 0.018).map_or(0.0, |t| {
             (if low(p) { 0.0045 } else { 0.003 } - (0.010 - t)).max(0.0)
@@ -1328,7 +1346,8 @@ pub fn dress(
         };
         let lies = lies.max(lined);
         // (Not under a shoe: one sees into it, all around an ankle.)
-        let covered = falls.hit(p + n * 0.000_5, n, 0.06).is_some();
+        let covered = falls.hit(p + n * 0.000_5, n, 0.06).is_some()
+            && inside.iter().any(|w| w.has(p - n * 0.004));
         let far = openings
             .iter()
             .map(|e| e.distance_squared(p))
@@ -1341,7 +1360,7 @@ pub fn dress(
         };
         // (Around a neck it is the collar that goes over the skin, later: what is under it there goes on into the skin of a head.)
         let collar = lisse(-0.32, -0.27, p.y) * lisse(0.18, 0.14, p.x.abs());
-        lies.max(deep) * (1.0 - collar)
+        lies.max(deep) * (1.0 - collar) * lisse(0.60, 0.10, of_hand)
     });
     for _ in 0..2 {
         sinks = each(sinks.len(), |i| {
@@ -1392,6 +1411,7 @@ pub fn dress(
         .filter(|(_, h)| !**h)
         .flat_map(|(t, _)| t.to_vec())
         .collect();
+    keeps_over(&mut worn, (&mesh, &follows), &s.joints);
     let ground = if barefoot {
         s.places.iter().map(|p| p.y).fold(f32::MAX, f32::min)
     } else {
@@ -1407,6 +1427,194 @@ pub fn dress(
         bears: s.follows.clone(),
         links,
         close,
+    }
+}
+
+/// What someone does with a body: a step with one leg and with the other, arms that go with it, that open, that reach.
+fn moves() -> Vec<Vec<(usize, Quat)>> {
+    let x = Quat::from_rotation_x;
+    let z = Quat::from_rotation_z;
+    let step = |a: &str, b: &str| {
+        let of = |s: &str, n: &str| joint(&format!("{s}_{n}"));
+        vec![
+            (of(a, "upleg"), x(-0.50)),
+            (of(a, "lowleg"), x(0.35)),
+            (of(b, "upleg"), x(0.36)),
+            (of(b, "lowleg"), x(0.25)),
+            (of(a, "uparm"), x(0.36)),
+            (of(a, "lowarm"), x(-0.25)),
+            (of(b, "uparm"), x(-0.36)),
+            (of(b, "lowarm"), x(-0.50)),
+        ]
+    };
+    vec![
+        // (And as it stands.)
+        Vec::new(),
+        step("l", "r"),
+        step("r", "l"),
+        vec![(joint("l_uparm"), z(0.45)), (joint("r_uparm"), z(-0.45))],
+        vec![
+            (joint("l_uparm"), x(-0.60)),
+            (joint("r_uparm"), x(-0.60)),
+            (joint("spine1"), x(0.10)),
+        ],
+    ]
+}
+
+/// A cloth was laid over what is under it by one pose, and goes with its bones in others: where, in one of them, it would be in the skin or in the garment that it lies on, it is let
+/// out by as much, and what is around it with it.
+fn keeps_over(worn: &mut [Worn], skin: (&Mesh, &[Follows]), joints: &[Vec3]) {
+    const SIDE: f32 = 0.02;
+    let of = |q: Vec3| (q / SIDE).floor().as_ivec3();
+    // (What is worn close first: it is under the rest.)
+    let (tight, wide): (Vec<usize>, Vec<usize>) = (0..worn.len())
+        .filter(|k| worn[*k].maps.is_some())
+        .partition(|k| close::NAMES.contains(&worn[*k].name));
+    let near_skin = tight.len();
+    let order = [tight, wide].concat();
+    let poses: Vec<_> = moves()
+        .iter()
+        .map(|m| crate::frame::posed(joints, m))
+        .collect();
+    for (rank, k) in order.iter().enumerate() {
+        // (How far over it stays, and how far out it is let at the most, in metres.)
+        let is_loose = rank >= near_skin;
+        let (over, reach) = if is_loose {
+            (0.003, 0.014)
+        } else {
+            (0.000_8, 0.004)
+        };
+        // (The skin that is drawn, what is worn close, and the garments that were put on before.)
+        let used: Vec<bool> = {
+            let mut u = vec![false; skin.0.places.len()];
+            for i in &skin.0.indices {
+                u[*i as usize] = true;
+            }
+            u
+        };
+        let under: Vec<(Vec3, Vec3, Follows)> = (0..skin.0.places.len())
+            .filter(|i| used[*i])
+            .map(|i| (skin.0.places[i], skin.0.normals[i], skin.1[i]))
+            .chain(
+                worn.iter()
+                    .enumerate()
+                    .filter(|(j, w)| {
+                        is_loose && (close::NAMES.contains(&w.name) || order[..rank].contains(j))
+                    })
+                    .flat_map(|(_, w)| {
+                        (0..w.mesh.places.len())
+                            .filter(|i| w.under.get(*i).is_none_or(|u| *u <= 0.0))
+                            .map(|i| (w.mesh.places[i], w.mesh.normals[i], w.follows[i]))
+                    }),
+            )
+            .collect();
+        let limb: Vec<usize> = under.iter().map(|u| Apart::most(Apart::of(&u.2))).collect();
+        let bare = used.iter().filter(|u| **u).count();
+        let w = &worn[*k];
+        let own: Vec<usize> = w
+            .follows
+            .iter()
+            .map(|f| Apart::most(Apart::of(f)))
+            .collect();
+        let one = close::weld(&w.mesh.places);
+        let mut out = vec![Vec3::ZERO; w.mesh.places.len()];
+        for (pose, bones) in poses.iter().enumerate() {
+            let at: Vec<(Vec3, Vec3)> = each(under.len(), |i| {
+                let (p, n, f) = &under[i];
+                let (q, turn) = crate::frame::carried(*p, f, joints, bones);
+                (q, turn * *n)
+            });
+            let mut near: HashMap<glam::IVec3, Vec<u32>> = HashMap::new();
+            for (i, (q, _)) in at.iter().enumerate() {
+                near.entry(of(*q)).or_default().push(i as u32);
+            }
+            let lacks = each(w.mesh.places.len(), |i| {
+                if one[i] as usize != i || w.under.get(i).is_some_and(|u| *u > 0.0) {
+                    return Vec3::ZERO;
+                }
+                let (q, turn) =
+                    crate::frame::carried(w.mesh.places[i], &w.follows[i], joints, bones);
+                let n = turn * w.mesh.normals[i];
+                let c = of(q);
+                let best = (0..27)
+                    .filter_map(|k| {
+                        near.get(&(c + glam::IVec3::new(k % 3 - 1, k / 3 % 3 - 1, k / 9 - 1)))
+                    })
+                    .flatten()
+                    .map(|j| *j as usize)
+                    // (Of the same limb, or beside it; and that looks the same way.)
+                    .filter(|j| {
+                        (limb[*j] == own[i] || limb[*j] * own[i] == 0) && at[*j].1.dot(n) > 0.3
+                    })
+                    .map(|j| (at[j].0.distance_squared(q), j))
+                    .min_by(|a, b| a.0.total_cmp(&b.0));
+                // (As it stands, an arm hangs against what is worn on the chest: that gives way to it.)
+                if pose == 0 && is_loose {
+                    let arm = (0..27)
+                        .filter_map(|k| {
+                            near.get(&(c + glam::IVec3::new(k % 3 - 1, k / 3 % 3 - 1, k / 9 - 1)))
+                        })
+                        .flatten()
+                        .map(|j| *j as usize)
+                        .filter(|j| {
+                            *j < bare && limb[*j] != 0 && own[i] == 0 && at[*j].1.dot(n) < -0.3
+                        })
+                        .map(|j| (at[j].0.distance_squared(q), j))
+                        .min_by(|a, b| a.0.total_cmp(&b.0));
+                    if let Some((far, j)) = arm {
+                        let high = (q - at[j].0).dot(at[j].1);
+                        if far < 0.012 * 0.012 && high < over {
+                            return at[j].1 * (over - high).min(reach);
+                        }
+                    }
+                }
+                let Some((far, j)) = best else {
+                    return Vec3::ZERO;
+                };
+                let high = (q - at[j].0).dot(at[j].1);
+                if far > 0.018 * 0.018 || !(-0.016..=over).contains(&high) {
+                    return Vec3::ZERO;
+                }
+                w.mesh.normals[i] * (over - high).min(reach)
+            });
+            for (o, l) in out.iter_mut().zip(lacks) {
+                if l.length_squared() > o.length_squared() {
+                    *o = l;
+                }
+            }
+        }
+        if out.iter().all(|o| *o == Vec3::ZERO) {
+            continue;
+        }
+        // (Cloth goes out as one: what is beside a thread that is let out goes too, less and less.)
+        let least = out.clone();
+        for _ in 0..8 {
+            let mut sum = vec![(Vec3::ZERO, 0.0f32); out.len()];
+            for t in w.mesh.indices.as_chunks::<3>().0.iter() {
+                let t = [t[0], t[1], t[2]].map(|i| one[i as usize] as usize);
+                for c in 0..3 {
+                    for (a, b) in [(t[c], t[(c + 1) % 3]), (t[(c + 1) % 3], t[c])] {
+                        sum[a].0 += out[b];
+                        sum[a].1 += 1.0;
+                    }
+                }
+            }
+            for i in 0..out.len() {
+                if one[i] as usize != i || sum[i].1 == 0.0 {
+                    continue;
+                }
+                let mean = (out[i] + sum[i].0) / (1.0 + sum[i].1);
+                out[i] = if mean.length_squared() > least[i].length_squared() {
+                    mean
+                } else {
+                    least[i]
+                };
+            }
+        }
+        let w = &mut worn[*k];
+        for i in 0..w.mesh.places.len() {
+            w.mesh.places[i] += out[one[i] as usize];
+        }
     }
 }
 

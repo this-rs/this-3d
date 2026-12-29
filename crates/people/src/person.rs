@@ -606,6 +606,7 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
         }
     }
     nostrils(s, &neutral, &mut p);
+    within_cheeks(s, &neutral, &mut p);
     let n = normals(&p, &s.quads);
     let posed = |weights: &[(&str, f32)]| {
         let mut q = p.clone();
@@ -1096,7 +1097,7 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
             }
         }
         let of_it = |i: u32| {
-            let d = neutral[i as usize] - m.neutral[m.eyes()[usize::from(side < 0.0)] as usize];
+            let d = neutral[i as usize] - m.neutral[m.eyes()[usize::from(side < 0.0)]];
             d.x.hypot(d.y) < 0.022 && d.z > -0.012
         };
         let mut line: Vec<(u32, u32)> = ends
@@ -1116,7 +1117,7 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
             let b = p[i as usize];
             let out = ((b - *c) * Vec3::new(1.0, 1.0, 0.0)).normalize_or(Vec3::X);
             for (q, n) in [
-                (b + out * 0.002 + Vec3::NEG_Z * 0.0025, Vec3::Z),
+                (b + out * 0.000_6 + Vec3::NEG_Z * 0.003, Vec3::Z),
                 (b, Vec3::Z),
                 (
                     *c + out * (eyes::BALL * 0.001 - 0.000_1) + Vec3::NEG_Z * 0.001,
@@ -1228,6 +1229,26 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
                 })
             })
             .collect();
+        // (Where the body ends, at the top of its neck: on who leans that is no higher than where the head's skin ends, and that one has nothing to go under there.)
+        let top: Vec<Vec3> = {
+            let places = &d.skin.0.places;
+            let one = crate::close::weld(places);
+            let mut sides: HashMap<(u32, u32), u32> = HashMap::new();
+            for t in &near {
+                let t = t.map(|i| one[i as usize]);
+                for k in 0..3 {
+                    let (a, b) = (t[k], t[(k + 1) % 3]);
+                    *sides.entry((a.min(b), a.max(b))).or_default() += 1;
+                }
+            }
+            sides
+                .into_iter()
+                .filter(|(_, n)| *n == 1)
+                .flat_map(|(e, _)| [e.0, e.1])
+                .map(|i| places[i as usize])
+                .filter(|q| body::seam(*q, &line) > 0.4)
+                .collect()
+        };
         for (m, _, _) in &mut skins {
             let joined = each(m.places.len(), |i| {
                 let q = m.places[i];
@@ -1238,6 +1259,12 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
                 // (Told by where it will be: that is where the other skin was told.)
                 let w = body::seam(on_it, &line);
                 let (on, under) = (lisse(0.87, 0.79, w), 0.004 * lisse(0.76, 0.60, w));
+                let end = top
+                    .iter()
+                    .map(|p| p.distance_squared(on_it))
+                    .fold(f32::MAX, f32::min)
+                    .sqrt();
+                let under = under * lisse(0.003, 0.010, end);
                 (on > 0.0 && q.distance(on_it) < 0.03).then(|| {
                     (
                         q.lerp(on_it, on) - n * under,
@@ -1467,10 +1494,19 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
 /// to keep open, and on some noses its walls go through each other. And between the two there is a wall, however narrow a nose is.
 fn nostrils(s: &Surface, neutral: &[Vec3], p: &mut [Vec3]) {
     let of_face: Vec<bool> = relief::on_picture(s).iter().map(Option::is_some).collect();
+    // (Down to the middle of what is between it and the lips: the inside of those sees no more of the outside than a nostril's.)
+    let low = {
+        let m = Model::shipped();
+        [33usize, 51]
+            .map(|k| m.neutral[LANDMARKS[k] as usize].y)
+            .iter()
+            .sum::<f32>()
+            / 2.0
+    };
     let nose = |i: usize| {
         let q = neutral[i];
         // (They go up and back, behind the tip.)
-        of_face[i] && q.z > 0.045 && q.y < 0.018 && q.y > -0.040 && q.x.abs() < 0.024
+        of_face[i] && q.z > 0.045 && q.y < 0.018 && q.y > low && q.x.abs() < 0.024
     };
     let faces: Vec<Quad> = s
         .quads
@@ -1558,6 +1594,45 @@ fn nostrils(s: &Surface, neutral: &[Vec3], p: &mut [Vec3]) {
     }
 }
 
+/// The lining of a mouth is behind the skin of the cheeks, however deep the years have drawn a fold in it: as far as on the ordinary face, or two millimetres.
+fn within_cheeks(s: &Surface, neutral: &[Vec3], p: &mut [Vec3]) {
+    let (mut face, mut lining) = (vec![false; p.len()], vec![false; p.len()]);
+    for q in &s.quads {
+        for a in q.at {
+            match q.part {
+                Part::Face => face[a as usize] = true,
+                Part::Mouth => lining[a as usize] = true,
+                _ => {}
+            }
+        }
+    }
+    let (was, now) = (normals(neutral, &s.quads), normals(p, &s.quads));
+    let near = |q: Vec3| q.z > 0.02 && q.y < 0.03 && q.y > -0.10;
+    let skin: Vec<usize> = (0..p.len())
+        .filter(|i| face[*i] && !lining[*i] && near(neutral[*i]))
+        .collect();
+    let to: Vec<Vec3> = each(p.len(), |i| {
+        if !lining[i] || face[i] || !near(neutral[i]) {
+            return p[i];
+        }
+        let mut worst = (0.0f32, Vec3::ZERO);
+        for j in &skin {
+            // (That is right over it, on the ordinary face.)
+            let d = neutral[*j] - neutral[i];
+            let deep = d.dot(was[*j]);
+            if deep < 0.000_6 || deep < 0.85 * d.length() || deep > 0.016 {
+                continue;
+            }
+            let lacks = deep.min(0.002) - (p[*j] - p[i]).dot(now[*j]);
+            if lacks > worst.0 {
+                worst = (lacks, now[*j]);
+            }
+        }
+        p[i] - worst.1 * worst.0.min(0.008)
+    });
+    p.copy_from_slice(&to);
+}
+
 /// For each point of a tooth: how high it is (0 at the gum, 1 at its edge), how far back its tooth sits, and what its tooth drew.
 fn teeth(s: &Surface, p: &[Vec3], points: usize) -> HashMap<usize, (f32, f32, f32)> {
     let mut of = vec![usize::MAX; points];
@@ -1598,4 +1673,35 @@ fn teeth(s: &Surface, p: &[Vec3], points: usize) -> HashMap<usize, (f32, f32, f3
             )
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What keeps a nostril open looks for the points that see little of the outside: so do those that are between two lips, and one that was moved among others that were not makes a
+    /// fold in a mouth.
+    #[test]
+    fn what_is_done_to_a_nose_leaves_the_lips_alone() {
+        let s = surface(1, true);
+        let neutral = neutral(s);
+        let was: Vec<Vec3> = neutral
+            .iter()
+            .map(|q| *q * Vec3::new(1.0, 1.12, 0.98) + Vec3::Z * 0.001_5 * (q.x * 900.0).sin())
+            .collect();
+        let mut p = was.clone();
+        nostrils(s, &neutral, &mut p);
+        let on = relief::on_picture(s);
+        let most = |who: &dyn Fn(Vec2) -> bool| {
+            (0..p.len())
+                .filter(|i| on[*i].is_some_and(who))
+                .map(|i| p[i].distance(was[i]))
+                .fold(0.0f32, f32::max)
+        };
+        let lips = most(&|q| zones::lips(q) > -2.0);
+        assert!(lips == 0.0, "lips moved by {} mm", lips * 1e3);
+        // (And a nostril is held to its shape.)
+        let all = most(&|_| true);
+        assert!(all > 0.000_5, "{} mm", all * 1e3);
+    }
 }

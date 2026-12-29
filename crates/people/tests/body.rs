@@ -582,6 +582,67 @@ fn what_is_worn_close_is_cut_to_a_pattern_and_lies_on_the_skin() {
     assert_eq!(far.len(), skin.places.len());
 }
 
+/// Trousers go around hips as a tailor cuts them: at no height do they stand off a side by more than two fingers, however small the waist is.
+#[test]
+fn trousers_follow_the_hips() {
+    let off = off_the_hips(
+        r#""seed": 31, "sex": "woman", "age": 26, "height": 1.72, "build": { "waist": -1.0, "hips": 0.8 }"#,
+    );
+    assert!(off < 0.030, "{off} m off a hip");
+}
+
+/// Heavy thighs touch, far under the crotch: what is measured from there is cut a hand too long, and stands out at both sides like what one rides in.
+#[test]
+fn trousers_follow_heavy_thighs() {
+    let off = off_the_hips(
+        r#""seed": 49, "sex": "man", "age": 60, "height": 1.76, "build": { "weight": 1.9, "muscle": 0.5 }"#,
+    );
+    assert!(off < 0.034, "{off} m off a thigh");
+}
+
+/// How far jeans stand off someone at the most, at their side, from over the hips to the middle of the thigh.
+fn off_the_hips(who: &str) -> f32 {
+    let [p, bare] = ["jeans", "briefs"].map(|b| {
+        made(&format!(
+            r#"{{ {who}, "wears": {{ "top": "tank top", "bottom": "{b}", "shoes": "none" }} }}"#
+        ))
+        .1
+    });
+    let (body, skin) = (p.body.as_ref().unwrap(), bare.body.as_ref().unwrap());
+    let cloth = &body.worn.iter().find(|w| w.name == "jeans").unwrap().mesh;
+    let hip = skin.joints[this_3d_people::frame::joint("l_upleg")];
+    let arms = ["l_uparm", "l_lowarm", "l_wrist"].map(this_3d_people::frame::joint);
+    let own: Vec<glam::Vec3> = skin
+        .skin
+        .0
+        .places
+        .iter()
+        .zip(&skin.skin.1)
+        .filter(|(q, f)| q.x > 0.0 && f.iter().all(|(j, w)| w < 0.05 || !arms.contains(&j)))
+        .map(|(q, _)| *q)
+        .filter(|q| q.x < 0.26)
+        .collect();
+    let wide = |v: &[glam::Vec3], y: f32| {
+        v.iter()
+            .filter(|q| (q.y - y).abs() < 0.008)
+            .map(|q| q.x)
+            .fold(0.0f32, f32::max)
+    };
+    let mut worst = 0.0f32;
+    for k in 0..12 {
+        let y = hip.y + 0.09 - 0.016 * k as f32;
+        let (a, b) = (wide(&cloth.places, y), wide(&own, y));
+        println!(
+            "{:.2}: {:.1} cm of cloth over {:.1}",
+            y - hip.y,
+            a * 100.0,
+            b * 100.0
+        );
+        worst = worst.max(a - b);
+    }
+    worst
+}
+
 /// Between two breasts that are large and close, a top lies near the breastbone; it does not go across from one to the other as a cloth tied around a chest would.
 #[test]
 fn between_two_breasts_what_is_worn_comes_back_to_the_skin() {
@@ -658,6 +719,37 @@ fn a_person_who_is_looked_at_has_each_of_its_hairs() {
         (0.5..1.05).contains(&(mean / d.genes.hair.top)),
         "{mean} m long"
     );
+    // Each has beside it, a few millimetres off, those between which the ones that are not told go.
+    let beside = f.view(&of("voisins")["bufferView"]);
+    let near = (0..many)
+        .filter(|h| {
+            let b = &beside[4 * h..4 * h + 4];
+            let j = usize::from(u16::from_le_bytes([b[0], b[1]]));
+            j != *h && hairs[j][0].0.distance(hairs[*h][0].0) < 0.006
+        })
+        .count();
+    assert!(near * 100 > many * 80, "{near} of {many} have neighbours");
+    // What lies on a shoulder goes with it, or with the arm; what is at a root goes with the head.
+    let borne = f.view(&of("suit")["bufferView"]);
+    let lies = |i: usize| -> f32 {
+        borne[4 * i..4 * i + 3]
+            .iter()
+            .map(|x| f32::from(*x) / 255.0)
+            .sum()
+    };
+    let (mut on, mut with) = (0, 0);
+    for (i, (q, _)) in read.iter().enumerate() {
+        if i % points == 0 {
+            assert!(lies(i) < 0.05, "a root that does not go with the head");
+        }
+        // (Over a shoulder: out from the neck, and a hand under the jaw.)
+        if q.x.abs() > 0.10 && q.x.abs() < 0.17 && (crown - q.y - 0.32).abs() < 0.03 {
+            on += 1;
+            with += usize::from(borne[4 * i + 1] > 40 || borne[4 * i + 2] > 40);
+        }
+    }
+    println!("{with} of {on} points over the shoulders go with them");
+    assert!(on < 200 || with * 100 > on * 30, "{with} of {on}");
     // None of them is broken: one goes on as it went.
     let bent = hairs
         .iter()

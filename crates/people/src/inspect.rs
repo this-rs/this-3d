@@ -34,6 +34,8 @@ pub enum Kind {
     Step,
     /// A limb is in the body, or in the other one.
     Inside,
+    /// A skin is folded on itself, as paper is and flesh is not.
+    Crumpled,
     /// Hair goes through a cloth.
     HairThrough,
     /// Hair stands off the head, by itself.
@@ -69,6 +71,7 @@ impl std::fmt::Display for Fault {
             Kind::Through => format!("{:.0} mm² of {a:?} through its {b:?}", self.much),
             Kind::Step => format!("a step in its {a:?}, along {:.0} mm", self.much),
             Kind::Inside => format!("a limb {:.0} mm inside its {b:?}", self.much),
+            Kind::Crumpled => format!("{:.0} mm² of crumpled {a:?}", self.much),
             Kind::HairThrough => format!("{:.1} ‰ of its hair through its {b:?}", self.much),
             Kind::HairOff => format!("hair that stands {:.0} mm off the head", self.much),
             Kind::Bald => format!("{:.0} mm of bare skin where hair grows", self.much),
@@ -180,7 +183,7 @@ impl<'a> Told<'a> {
                 _ => 4,
             };
             let step = v["byteStride"].as_u64().map_or(size * wide, |s| s as usize);
-            let per = if n % wide == 0 { wide } else { 1 };
+            let per = if n.is_multiple_of(wide) { wide } else { 1 };
             let mut out = Vec::with_capacity(n);
             for e in 0..n / per {
                 for c in 0..per {
@@ -545,6 +548,7 @@ impl Someone {
         let mut all = Vec::new();
         self.look(&self.stood(&rest, &[]), 0, None, &mut all);
         self.limbs(&self.stood(&rest, &[]), 0, &mut all);
+        self.smooth(&self.stood(&rest, &[]), &mut all);
         self.combed(&mut all);
         let head = rest[self.bone("Head").unwrap_or(0)].w_axis.truncate();
         for face in self.faces() {
@@ -641,6 +645,98 @@ impl Someone {
             .collect()
     }
 
+    /// Skin that is folded on itself: two of its triangles that share a side look away from each other. Some of it is under an arm that hangs and between toes; there is none on a finger.
+    fn smooth(&self, p: &[Vec<Vec3>], all: &mut Vec<Fault>) {
+        for (rank, (part, p)) in self.parts.iter().zip(p).enumerate() {
+            if !part.body {
+                continue;
+            }
+            // (Points that are at one place are one, whatever their pictures.)
+            let mut ranks: std::collections::HashMap<glam::IVec3, u32> =
+                std::collections::HashMap::new();
+            let one: Vec<u32> = p
+                .iter()
+                .map(|q| {
+                    let next = ranks.len() as u32;
+                    *ranks
+                        .entry((*q * 50_000.0).round().as_ivec3())
+                        .or_insert(next)
+                })
+                .collect();
+            let looks: Vec<Vec3> = part
+                .triangles
+                .iter()
+                .map(|t| {
+                    let [a, b, c] = t.map(|i| p[i as usize]);
+                    (b - a).cross(c - a) * 0.5
+                })
+                .collect();
+            let mut sides: std::collections::HashMap<(u32, u32), [u32; 3]> =
+                std::collections::HashMap::new();
+            for (k, t) in part.triangles.iter().enumerate() {
+                let t = t.map(|i| one[i as usize]);
+                for c in 0..3 {
+                    let (a, b) = (t[c], t[(c + 1) % 3]);
+                    let s = sides.entry((a.min(b), a.max(b))).or_insert([0, 0, 0]);
+                    if s[2] < 2 {
+                        s[s[2] as usize] = k as u32;
+                    }
+                    s[2] += 1;
+                }
+            }
+            let mut folded = vec![false; looks.len()];
+            for [a, b, _] in sides.values().filter(|s| s[2] == 2) {
+                let (m, n) = (looks[*a as usize], looks[*b as usize]);
+                if m.length() > 2e-8
+                    && n.length() > 2e-8
+                    && m.normalize().dot(n.normalize()) < -0.17
+                {
+                    folded[*a as usize] = true;
+                    folded[*b as usize] = true;
+                }
+            }
+            let mut of: std::collections::BTreeMap<String, (f32, Vec3)> =
+                std::collections::BTreeMap::new();
+            for (k, t) in part
+                .triangles
+                .iter()
+                .enumerate()
+                .filter(|(k, _)| folded[*k])
+            {
+                let much = looks[k].length() * 1e6;
+                let o = of
+                    .entry(self.nearest_bone(rank, t[0] as usize))
+                    .or_default();
+                o.0 += much;
+                o.1 += p[t[0] as usize] * much;
+            }
+            for (by, (much, sum)) in of {
+                let least = if by.contains("Hand") {
+                    40.0
+                } else if ["Arm", "Shoulder", "Spine", "ToeBase"]
+                    .iter()
+                    .any(|n| by.ends_with(n) || by.contains("Spine"))
+                    && !by.ends_with("ForeArm")
+                {
+                    600.0
+                } else {
+                    150.0
+                };
+                if much > least {
+                    all.push(Fault {
+                        kind: Kind::Crumpled,
+                        pose: 0,
+                        doing: String::new(),
+                        at: sum / much,
+                        by,
+                        what: (part.layer, part.layer),
+                        from: (0.0, 0.0),
+                        much,
+                    });
+                }
+            }
+        }
+    }
     /// How much of a point is of this limb.
     fn share(&self, f: &[(u16, f32); 4], of: &[bool]) -> f32 {
         f.iter()
@@ -762,7 +858,18 @@ impl Someone {
                 let covers = layer == Layer::Skin
                     && self.of_arm(&list[m[0].1 as usize])
                     && !self.of_arm(&list[m[1].1 as usize]);
-                (over > layer && !covers && f > 0.17 && deep - d < 0.012 && deep - d > 0.000_05)
+                // (Nor is an arm through its sleeve that is before what is turned in at the end of it: that looks at it, not away from it.)
+                let along = |rank: u32| {
+                    let (k, t) = list[rank as usize];
+                    let [a, b, c] = t.map(|i| p[usize::from(k)][i as usize]);
+                    (b - a).cross(c - a).normalize_or_zero()
+                };
+                (over > layer
+                    && !covers
+                    && f > 0.17
+                    && deep - d < 0.012
+                    && deep - d > 0.000_05
+                    && along(m[0].1).dot(along(m[1].1)) > -0.1)
                     .then_some((Kind::Through, layer, over))
             })
             .collect();
@@ -1028,7 +1135,7 @@ impl Someone {
                         })
                         .count();
                     // (It has the colour of the cloth: one sees it once it is a fingertip wide, or a hand's while it moves.)
-                    if lines < 3 || much < if pose > 0 { 150.0 } else { 40.0 } {
+                    if lines < 3 || much < if pose > 0 { 220.0 } else { 40.0 } {
                         continue;
                     }
                 }
@@ -1229,7 +1336,10 @@ impl Someone {
         let roots: Vec<Vec3> = self
             .hair
             .iter()
-            .flat_map(|s| s.points.chunks_exact(s.each).map(|h| h[0]))
+            .flat_map(|s| s.points.chunks_exact(s.each))
+            // (Hair that is cut to a few millimetres hides nothing, and is not asked to.)
+            .filter(|h| h.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>() > 0.014)
+            .map(|h| h[0])
             .filter(|q| q.y > 0.0)
             .collect();
         if roots.len() < 2000 {
@@ -1271,6 +1381,39 @@ impl Someone {
             .map(|t| around((t[0] + t[1] + t[2]) / 3.0))
             .collect();
         let own = counts.clone();
+        // (And where none grows at all, however short it is: within a few millimetres.)
+        let near = {
+            const CELL: f32 = 0.003;
+            let cell = |q: Vec3| (q / CELL).floor().as_ivec3();
+            let mut grid: std::collections::HashMap<glam::IVec3, u32> =
+                std::collections::HashMap::new();
+            for s in &self.hair {
+                // (Those of a head: between them and a beard there is a forehead.)
+                let of_beard = |q: Vec3| q.z > self.lips.z - 0.085 && q.y < self.lips.y + 0.050;
+                for h in s
+                    .points
+                    .chunks_exact(s.each)
+                    .filter(|h| h[0].y > 0.0 && !of_beard(h[0]))
+                {
+                    if h.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>() > 0.003 {
+                        *grid.entry(cell(h[0])).or_default() += 1;
+                    }
+                }
+            }
+            each(skin.len(), |i| {
+                let c = cell((skin[i][0] + skin[i][1] + skin[i][2]) / 3.0);
+                (0..27)
+                    .filter_map(|i| {
+                        grid.get(&(c + glam::IVec3::new(i % 3 - 1, i / 3 % 3 - 1, i / 9 - 1)))
+                    })
+                    .sum::<u32>()
+            })
+        };
+        let often = {
+            let mut n: Vec<u32> = near.iter().copied().filter(|n| *n > 0).collect();
+            n.sort_unstable();
+            n.get(n.len() / 2).copied().unwrap_or(1).max(1) as f32
+        };
         counts.sort_unstable();
         let grown: Vec<u32> = counts.into_iter().filter(|c| *c > 0).collect();
         let usual = grown.get(grown.len() * 3 / 4).copied().unwrap_or(0) as f32;
@@ -1299,7 +1442,8 @@ impl Someone {
             };
             // The skin that is seen, and whether hair grows there.
             let mut deep = vec![(f32::MIN, 0.0f32); W * W];
-            for (t, n) in skin.iter().zip(&own) {
+            let mut grows = vec![0.0f32; W * W];
+            for ((t, n), m) in skin.iter().zip(&own).zip(&near) {
                 let [a, b, c] = t.map(flat);
                 let area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
                 if area <= 1e-6 {
@@ -1317,6 +1461,7 @@ impl Someone {
                         let z = u * a.z + v * b.z + (1.0 - u - v) * c.z;
                         if z > deep[y * W + x].0 {
                             deep[y * W + x] = (z, *n as f32 / usual.max(1.0));
+                            grows[y * W + x] = *m as f32 / often;
                         }
                     }
                 }
@@ -1346,10 +1491,12 @@ impl Someone {
             let should: Vec<bool> = (0..W * W)
                 .map(|i| {
                     let (_, much) = deep[i];
-                    if much > 0.45 {
-                        return true;
-                    }
-                    if deep[i].0 == f32::MIN || much > 0.10 {
+                    much > 0.45
+                })
+                .collect();
+            let none: Vec<bool> = (0..W * W)
+                .map(|i| {
+                    if deep[i].0 == f32::MIN || grows[i] > 0.04 {
                         return false;
                     }
                     let (x, y) = ((i % W) as i32, (i / W) as i32);
@@ -1369,7 +1516,7 @@ impl Someone {
                             let (nx, ny) = (x + 2 * k * dx, y + 2 * k * dy);
                             (0..W as i32).contains(&nx)
                                 && (0..W as i32).contains(&ny)
-                                && deep[ny as usize * W + nx as usize].1 > 0.6
+                                && grows[ny as usize * W + nx as usize] > 0.5
                         })
                     })
                 })
@@ -1378,7 +1525,13 @@ impl Someone {
             let bare: Vec<bool> = (0..W * W)
                 .map(|i| {
                     let (x, y) = (i % W, i / W);
-                    if !should[i] || x < 1 || y < 1 || x > W - 2 || y > W - 2 {
+                    if x < 1 || y < 1 || x > W - 2 || y > W - 2 {
+                        return false;
+                    }
+                    if none[i] {
+                        return true;
+                    }
+                    if !should[i] {
                         return false;
                     }
                     let sum: f32 = [0, 1, 2]
@@ -1410,8 +1563,8 @@ impl Someone {
                 .max_by(|a, b| a.1.total_cmp(&b.1))
                 .unwrap_or((0, 0.0));
             let across = 2.0 * most * SIZE * 1000.0;
-            // (A parting is a few millimetres wide, and opens at the brow.)
-            if across > 16.0 {
+            // (A parting is a few millimetres wide, and opens at the brow. Where there is not one root, half of that is enough.)
+            if across > if none[i] { 8.0 } else { 16.0 } {
                 let at = middle
                     + right * ((i % W) as f32 - 180.0) * SIZE
                     + up * ((i / W) as f32 - 180.0) * SIZE
@@ -1517,6 +1670,11 @@ impl Someone {
                 ("ForeArm", "Hand"),
                 ("UpLeg", "Leg"),
                 ("Leg", "Foot"),
+                ("HandThumb2", "HandThumb3"),
+                ("HandIndex1", "HandIndex2"),
+                ("HandMiddle1", "HandMiddle2"),
+                ("HandRing1", "HandRing2"),
+                ("HandPinky1", "HandPinky2"),
             ] {
                 let (from, to) = (
                     self.at(&bones, &format!("Left{a}")),

@@ -20,6 +20,9 @@ fn inspected(f: &[u8], more: Option<&String>) -> Result<Vec<Fault>, Box<dyn std:
 fn may(name: &str, was: f32) -> f32 {
     if name.starts_with("hair") || name.starts_with("lashes") || name.starts_with("brows") {
         (0.04 * was.abs()).max(3.0)
+    } else if name.contains("Hand") {
+        // (A finger is as thick as a finger.)
+        1.0
     } else {
         2.5
     }

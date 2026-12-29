@@ -189,6 +189,14 @@ pub fn finish(
             }
         };
         even(&mut f, 10, &|_| true);
+        // (Between the legs a pair of trousers goes from the one to the other in a hand's breadth: in less, a step folds it over itself there.)
+        if g.name != "top" {
+            let hips = s.joints[crate::frame::joint("hips")].y;
+            even(&mut f, 40, &|i| {
+                let p = g.cloth.places[i];
+                p.x.abs() < 0.055 && p.y < hips - 0.03 && p.y > hips - 0.24
+            });
+        }
         if let Some((places, follows)) = below {
             let hip = s.joints[crate::frame::joint("l_upleg")].y;
             // (A sleeve hangs beside them, and goes with its arm.)
@@ -224,7 +232,7 @@ pub fn finish(
             });
             f = to;
             // (And from one thigh to the other, it is one cloth.)
-            even(&mut f, 18, &|i| hangs[i]);
+            even(&mut f, 60, &|i| hangs[i]);
         }
         f
     };

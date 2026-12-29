@@ -1,0 +1,149 @@
+[
+  {
+    "name": "a woman of 26 in close clothes, long wavy hair",
+    "sheet": {
+      "seed": 31,
+      "sex": "woman",
+      "age": 26,
+      "height": 1.74,
+      "skin": 0.12,
+      "eyes": "brown",
+      "hair": {
+        "brown": 0.55,
+        "red": 0.22,
+        "curl": 0.22,
+        "top": 0.5,
+        "sides": 0.48
+      },
+      "wears": {
+        "top": "sports top",
+        "bottom": "leggings",
+        "shoes": "trainers",
+        "top_colour": "#23272c",
+        "shoes_colour": "#c9c4bb"
+      },
+      "for": "lead",
+      "freckles": 0.22,
+      "blood": 1.2
+    },
+    "measures": {}
+  },
+  {
+    "name": "the same woman, with nothing but what is under clothes",
+    "sheet": {
+      "seed": 31,
+      "sex": "woman",
+      "age": 26,
+      "height": 1.74,
+      "skin": 0.12,
+      "eyes": "brown",
+      "hair": {
+        "brown": 0.55,
+        "red": 0.22,
+        "curl": 0.22,
+        "top": 0.5,
+        "sides": 0.48
+      },
+      "wears": "nothing",
+      "for": "lead",
+      "freckles": 0.22,
+      "blood": 1.2
+    },
+    "measures": {}
+  },
+  {
+    "name": "a woman of 28 with curls, in loose trousers",
+    "sheet": {
+      "seed": 52,
+      "sex": "woman",
+      "age": 28,
+      "skin": 0.75,
+      "eyes": "brown",
+      "hair": {
+        "brown": 1.0,
+        "red": 0.0,
+        "curl": 0.75,
+        "top": 0.3,
+        "sides": 0.28
+      },
+      "wears": {
+        "top": "tank top",
+        "bottom": "trousers"
+      },
+      "for": "lead"
+    },
+    "measures": {}
+  },
+  {
+    "name": "a man of 31, short hair and a beard",
+    "sheet": {
+      "seed": 12,
+      "sex": "man",
+      "age": 31,
+      "height": 1.83,
+      "for": "lead",
+      "skin": 0.2,
+      "freckles": 0.1,
+      "blood": 1.1,
+      "eyes": "green",
+      "hair": {
+        "brown": 0.7,
+        "red": 0.1,
+        "curl": 0.2,
+        "top": 0.045,
+        "sides": 0.012,
+        "beard": 0.004
+      },
+      "wears": {
+        "top": "t-shirt",
+        "bottom": "jeans",
+        "shoes": "trainers",
+        "top_colour": "#3d4a56"
+      }
+    },
+    "measures": {}
+  },
+  {
+    "name": "a man of 27, bare-chested",
+    "sheet": {
+      "seed": 71,
+      "sex": "man",
+      "age": 27,
+      "skin": 0.45,
+      "eyes": "brown",
+      "hair": {
+        "brown": 0.95,
+        "red": 0.0,
+        "curl": 0.1,
+        "top": 0.055,
+        "sides": 0.01,
+        "beard": 0.006
+      },
+      "wears": {
+        "top": "none",
+        "bottom": "jeans"
+      },
+      "for": "lead"
+    },
+    "measures": {}
+  },
+  {
+    "name": "a heavy man of 60",
+    "sheet": {
+      "seed": 49,
+      "sex": "man",
+      "age": 60,
+      "height": 1.76,
+      "build": {
+        "weight": 1.9,
+        "muscle": 0.5
+      },
+      "wears": {
+        "top": "long sleeves",
+        "bottom": "jeans"
+      },
+      "for": "lead"
+    },
+    "measures": {}
+  }
+]

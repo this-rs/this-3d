@@ -70,10 +70,11 @@ The topology, the mean head, its hundred ways of differing and fifty-five of its
   drawn at less than half of what the scans vary by, and the others at three quarters: what is far from everyone at once in many ways is an odd face, and a sheet can ask for it;
 - **a skin** is painted from what lies under it: melanin, blood, the light that comes through, the fold that forty years of a smile leave, pores where a face has them;
 - **a tongue** has five shapes of its own, of constant volume or nearly;
-- **hair** is as much as people have — a hundred and ten thousand on a brown head, a third more on a fair one, each a twelfth to a sixteenth of a millimetre wide. Short, a strand each, that
-  turns with the head it lies on, and is combed on top. Long, some fifteen hundred locks fall together for two seconds before the person is written (`locks::settle`): each keeps its length
+- **hair** is as much as people have — a hundred and ten thousand on a brown head, a third more on a fair one, each a twelfth to a sixteenth of a millimetre wide. Short — under six
+  centimetres and a half —, a strand each, that turns with the head it lies on, is combed on top, and is cut as a barber cuts it: longer little by little from the ears to the crown, so that
+  no edge shows where long ones stop. Long, some fifteen hundred locks fall together for two seconds before the person is written (`locks::settle`): each keeps its length
   and, as far as it is stiff, its shape; it slides on the skin; it lies as those around it do; and where there is more hair than loose hair takes room (seven and a half parts in a hundred
-  of the air), it is pushed to where there is less. That is what makes it a centimetre thick over the ears, and spreads it over a shoulder. It was cut at one height, or almost: what grows
+  of the air), it is pushed to where there is less. That is what makes it a centimetre thick over the ears, and spreads it before a shoulder and behind it. It was cut at one height, or almost: what grows
   higher is longer. Curls go round by locks, and take from its length what they are longer than the way they go;
 
 ### A body
@@ -179,6 +180,7 @@ moments of a stride, and at the face with each of its expressions, from five sid
 | `Through` | what is under something before it: skin through a sleeve, a top through a belt |
 | `Step` | two skins that do not go on into one another |
 | `Inside` | a limb in the body, or in another one: a hand in a thigh |
+| `Crumpled` | a skin folded on itself, as paper is: fingers that something pressed |
 | `HairThrough`, `HairOff`, `Bald` | hair through a cloth, off the head, or gone from where it grows |
 
 `someone` asks it before it writes a `lead` or a `scene`, and refuses to write whoever has one (`--even-so` writes them). `cargo run --release -p this-3d-people --example inspect -- one.glb [poses.json]`
@@ -187,7 +189,7 @@ says what it finds in a file, with the poses of an engine if they are given; `in
 What must not change is written down: `data/people.json` has some people, and two hundred measures of each — outline, chest, limbs standing and in a stride, face, lashes, brows, hair. `inspect same
 crates/people/data/people.json` makes them again and says what is more than 2.5 mm off (4 % for what is counted); `inspect write` writes the new measures, once somebody has looked.
 
-It has its limits. What is smaller than a fingernail is let by (12 mm² standing, 30 in a stride or on a face that moves, 150 for a shoe that walks); so is the dark line between two lips that touch.
+It has its limits. What is smaller than a fingernail is let by (12 mm² standing, 30 in a stride or on a face that moves, 150 for a shoe that walks, 220 for a lining, which has the colour of its cloth); so is the dark line between two lips that touch.
 It does not tell what is ugly, only what cannot be. A jaw that drops as far as it can goes through a high collar, and is let by. It looks at the poses that it is given: it says nothing of the others.
 
 ## In a scene of this-3d
@@ -222,13 +224,13 @@ const {root, clips} = built.assets.get('one'); // play a clip with a three.js An
 ### The one a scene is about
 
 `"for": "lead"` writes a person that the eye comes near: the same form (triangles, eight expressions, core glTF), with 170,000 triangles, pictures of 2,048 points in JPEG, what each point of an eye sees
-(`_SEEN`), its brows and its lashes hair by hair, going with the face, and **each of the hairs of its head**. It weighs 16 to 21 MB and takes about a minute on two processor cores. It is over what the asset catalogue admits; an example such as Nadir reads it itself.
+(`_SEEN`), its brows and its lashes hair by hair, going with the face, and **each of the hairs of its head**. It weighs 16 to 21 MB and takes about two minutes on two processor cores. It is over what the asset catalogue admits; an example such as Nadir reads it itself.
 
 The hairs are in `extras.this.meches` of the mesh called `hair`, whose ribbons stay for a reader that does not know them. There is one set for long hair and one for short:
 
 | key | what it is |
 |---|---|
-| `noeuds` | how many points a hair has: 20 when it is long (36 when it curls), 5 when it is short |
+| `noeuds` | how many points a hair has: 20 when it is long (36 when it curls), 6 when it is short |
 | `points` | an accessor (`VEC4`, 16 bits): the points of each hair, from its root, as parts of a cube; then how much of the sky each sees through the others |
 | `de`, `grand` | the corner and the side of that cube (metres, in the frame of the mesh) |
 | `teintes` | an accessor (`VEC4`, 8 bits): the square root of its colour, and its width in parts of 0.3 mm |

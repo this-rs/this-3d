@@ -752,23 +752,33 @@ pub(crate) struct Hairs {
     pub stands_for: f32,
 }
 /// How many hairs a scene has at most, long and short; how many points each has.
-const HAIRS: [(usize, usize); 2] = [(24_000, 20), (24_000, 5)];
+const HAIRS: [(usize, usize); 2] = [(24_000, 20), (60_000, 6)];
 const CURLED: (usize, usize) = (15_000, 36);
 /// How wide a cell is, of the grid that tells how much hair there is (metres).
 const CELL: f32 = 0.006;
 
 /// How much hair there is around a head, cell by cell of a grid: how much of the light it stops, on a metre through it.
 struct Thick {
+    cell: f32,
     low: Vec3,
     side: glam::IVec3,
     much: Vec<f32>,
 }
 impl Thick {
-    fn cell(&self, q: Vec3) -> Option<usize> {
-        let c = ((q - self.low) / CELL).floor();
-        (c.cmpge(Vec3::ZERO).all() && c.cmplt(self.side.as_vec3()).all()).then(|| {
-            let c = c.as_ivec3();
-            (c.x + self.side.x * (c.y + self.side.y * c.z)) as usize
+    /// The eight cells whose middles are around a place, and how much each counts there. (Told from one cell to the next, a layer of hair that is thinner than a cell has rings on it.)
+    fn cells(&self, q: Vec3) -> Option<[(usize, f32); 8]> {
+        let c = (q - self.low) / self.cell + 0.5;
+        let (at, f) = (c.floor(), c.fract());
+        (at.cmpge(Vec3::ZERO).all() && at.cmplt(self.side.as_vec3() - 1.0).all()).then(|| {
+            let at = at.as_ivec3();
+            std::array::from_fn(|k| {
+                let (x, y, z) = ((k & 1) as i32, (k >> 1 & 1) as i32, (k >> 2) as i32);
+                let of = |n: i32, f: f32| if n == 1 { f } else { 1.0 - f };
+                (
+                    (at.x + x + self.side.x * (at.y + y + self.side.y * (at.z + z))) as usize,
+                    of(x, f.x) * of(y, f.y) * of(z, f.z),
+                )
+            })
         })
     }
     /// How much of the sky is seen from a place through it, and past a head that is at `skull`.
@@ -799,8 +809,8 @@ impl Thick {
             sum += share;
             let mut deep = 0.0f32;
             for k in 0..14 {
-                if let Some(c) = self.cell(q + way * (CELL * (0.7 + k as f32 * 1.2))) {
-                    deep += self.much[c] * CELL * 1.2;
+                if let Some(c) = self.cells(q + way * (self.cell * (0.7 + k as f32 * 1.2))) {
+                    deep += c.iter().map(|(c, w)| self.much[*c] * w).sum::<f32>() * self.cell * 1.2;
                 }
             }
             open += share * (-deep).exp() * (1.0 - near_head * lisse(0.0, -0.35, faces));
@@ -892,7 +902,7 @@ fn standing(p: &Person) -> Sets {
                     let t = k as f32 / (points - 1) as f32;
                     if k > 0 {
                         // (A head is round: what lies on it turns with it, and a little more, for its weight.)
-                        let round = s.normal * (1.15 * t * s.length / 0.095);
+                        let round = s.normal * (1.02 * t * s.length / 0.095);
                         at += (s.towards.lerp(flat, 0.62 * t) - round).normalize_or(flat)
                             * s.length
                             / (points - 1) as f32;
@@ -910,11 +920,18 @@ fn standing(p: &Person) -> Sets {
     sets
 }
 fn thickness(sets: &Sets) -> Thick {
+    // (Short hair is a layer of a few millimetres: a cell as large would tell the ones on it as deep as those in it.)
+    let cell = if sets.iter().any(|s| s.0 > HAIRS[1].1) {
+        CELL
+    } else {
+        0.4 * CELL
+    };
     let all = || sets.iter().flat_map(|s| s.3.iter().copied());
     let low = all().fold(Vec3::MAX, Vec3::min) - 0.001;
     let high = all().fold(Vec3::MIN, Vec3::max) + 0.001;
-    let side = ((high - low) / CELL).ceil().as_ivec3() + 1;
+    let side = ((high - low) / cell).ceil().as_ivec3() + 2;
     let mut thick = Thick {
+        cell,
         low,
         side,
         much: vec![0.0; (side.x * side.y * side.z) as usize],
@@ -923,11 +940,16 @@ fn thickness(sets: &Sets) -> Thick {
         for ((_, wide), line) in of.iter().zip(at.chunks_exact(*points)) {
             for w in line.windows(2) {
                 let long = w[0].distance(w[1]);
-                let parts = (long / (0.6 * CELL)).ceil().max(1.0);
+                let parts = (long / (0.6 * cell)).ceil().max(1.0);
                 for i in 0..parts as usize {
-                    if let Some(c) = thick.cell(w[0].lerp(w[1], (i as f32 + 0.5) / parts)) {
-                        // (Seen from all sides, a thread hides π/4 of its width times its length.)
-                        thick.much[c] += 0.785 * wide * stands * long / parts / CELL.powi(3);
+                    // (Seen from all sides, a thread hides π/4 of its width times its length.)
+                    let own = 0.785 * wide * stands * long / parts / cell.powi(3);
+                    for (c, w) in thick
+                        .cells(w[0].lerp(w[1], (i as f32 + 0.5) / parts))
+                        .into_iter()
+                        .flatten()
+                    {
+                        thick.much[c] += own * w;
                     }
                 }
             }
@@ -1054,7 +1076,7 @@ pub(crate) fn hairs(p: &Person) -> Vec<Hairs> {
         return Vec::new();
     }
     let (thick, skull) = (thickness(&sets), skull(p));
-    let (low, size) = (thick.low, thick.side.max_element() as f32 * CELL);
+    let (low, size) = (thick.low, thick.side.max_element() as f32 * thick.cell);
     sets.iter()
         .map(|(points, stands_for, of, at)| Hairs {
             points: *points,

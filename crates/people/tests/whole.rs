@@ -28,6 +28,25 @@ struct Open {
     text: Value,
     bin: Vec<u8>,
 }
+/// The hairs of a file: where they begin in it, how many points each has, where each grows, and the side of the cube they are parts of (metres).
+struct Hairs {
+    at: usize,
+    each: usize,
+    roots: Vec<[i32; 3]>,
+    side: f64,
+}
+impl Hairs {
+    fn cm(&self, x: f64) -> i32 {
+        (x * 0.01 / self.side * 65535.0) as i32
+    }
+    fn near(&self, a: [i32; 3], b: [i32; 3], cm: f64) -> bool {
+        (0..3)
+            .map(|k| f64::from(a[k] - b[k]).powi(2))
+            .sum::<f64>()
+            .sqrt()
+            < f64::from(self.cm(cm))
+    }
+}
 impl Open {
     fn of(file: &[u8]) -> Self {
         let n = u32::from_le_bytes(file[12..16].try_into().unwrap()) as usize;
@@ -56,6 +75,30 @@ impl Open {
         f.extend(0x004E_4942u32.to_le_bytes());
         f.extend(&self.bin);
         f
+    }
+    fn point(&self, h: &Hairs, i: usize, n: usize) -> [i32; 3] {
+        std::array::from_fn(|k| {
+            let b = h.at + 8 * (i * h.each + n) + 2 * k;
+            i32::from(u16::from_le_bytes([self.bin[b], self.bin[b + 1]]))
+        })
+    }
+    fn hairs(&self) -> Hairs {
+        let set = self.text["meshes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find_map(|m| m.pointer("/extras/this/meches/0"))
+            .unwrap();
+        let each = set["noeuds"].as_u64().unwrap() as usize;
+        let (at, many, _) = self.numbers(&set["points"]);
+        let mut h = Hairs {
+            at,
+            each,
+            roots: Vec::new(),
+            side: set["grand"].as_f64().unwrap(),
+        };
+        h.roots = (0..many / each).map(|i| self.point(&h, i, 0)).collect();
+        h
     }
     fn part(&self, matter: &str) -> &Value {
         let named = |p: &Value| {
@@ -188,42 +231,41 @@ fn whoever_is_whole_is_found_so_and_each_fault_is_named() {
     // The hair that goes over the top of a head, cut to the skin.
     named(
         &|f| {
-            let mesh = f.text["meshes"].as_array().unwrap();
-            let set = mesh
-                .iter()
-                .find_map(|m| m.pointer("/extras/this/meches/0"))
-                .unwrap()
-                .clone();
-            let each = set["noeuds"].as_u64().unwrap() as usize;
-            let (at, many, _) = f.numbers(&set["points"]);
-            let read = |f: &Open, i: usize| -> [i32; 3] {
-                std::array::from_fn(|k| {
-                    let b = at + 8 * i + 2 * k;
-                    i32::from(u16::from_le_bytes([f.bin[b], f.bin[b + 1]]))
-                })
-            };
-            let roots: Vec<[i32; 3]> = (0..many / each).map(|h| read(f, h * each)).collect();
-            let high = roots.iter().map(|r| r[1]).max().unwrap();
-            let far = |cm: f64| (cm * 0.01 / set["grand"].as_f64().unwrap() * 65535.0) as i32;
-            let top: Vec<&[i32; 3]> = roots.iter().filter(|r| r[1] > high - far(1.0)).collect();
+            let h = f.hairs();
+            let high = h.roots.iter().map(|r| r[1]).max().unwrap();
+            let top: Vec<&[i32; 3]> = h.roots.iter().filter(|r| r[1] > high - h.cm(1.0)).collect();
             let mean = |k: usize| top.iter().map(|r| r[k]).sum::<i32>() / top.len() as i32;
             let middle = [mean(0), high, mean(2)];
-            for h in 0..roots.len() {
-                let near = (0..each).any(|n| {
-                    let q = read(f, h * each + n);
-                    (0..3)
-                        .map(|k| f64::from(q[k] - middle[k]).powi(2))
-                        .sum::<f64>()
-                        .sqrt()
-                        < f64::from(far(3.5))
-                });
-                if near {
-                    let from = at + 8 * h * each;
+            for i in 0..h.roots.len() {
+                if (0..h.each).any(|n| h.near(f.point(&h, i, n), middle, 3.5)) {
+                    let from = h.at + 8 * i * h.each;
                     let root = f.bin[from..from + 8].to_vec();
-                    for n in 1..each {
+                    for n in 1..h.each {
                         f.bin[from + 8 * n..from + 8 * n + 8].copy_from_slice(&root);
                     }
                 }
+            }
+        },
+        Kind::Bald,
+    );
+    // A place at the back of it, two centimetres and a half wide, where none grows: what grows higher hides it, until it moves.
+    named(
+        &|f| {
+            let h = f.hairs();
+            let high = h.roots.iter().map(|r| r[1]).max().unwrap();
+            let back = *h
+                .roots
+                .iter()
+                .filter(|r| (r[1] - high + h.cm(9.0)).abs() < h.cm(0.5))
+                .min_by_key(|r| r[2])
+                .unwrap();
+            let long = 8 * h.each;
+            let other = (0..h.roots.len())
+                .find(|i| !h.near(h.roots[*i], back, 4.0))
+                .unwrap();
+            let other = f.bin[h.at + long * other..h.at + long * (other + 1)].to_vec();
+            for i in (0..h.roots.len()).filter(|i| h.near(h.roots[*i], back, 1.25)) {
+                f.bin[h.at + long * i..h.at + long * (i + 1)].copy_from_slice(&other);
             }
         },
         Kind::Bald,

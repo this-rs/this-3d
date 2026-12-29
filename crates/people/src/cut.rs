@@ -959,12 +959,14 @@ pub fn trousers(m: &Measures, cut: Trousers, ground: f32, stuff: Stuff) -> Optio
     let of = |n: &str| m.joints[joint(n)];
     let (hips, thigh, knee, ankle) = (of("hips"), of("l_upleg"), of("l_lowleg"), of("l_foot"));
     let size = (thigh.y - ankle.y) / 0.83;
-    // The crotch is where the trunk ends, between the legs.
+    // The crotch is where the trunk ends, between the legs: there a point goes with one as much as with the other. (Heavy thighs touch, further down, in the same place.)
     let fork = m
         .places
         .iter()
         .zip(&m.limb)
-        .filter(|(p, _)| p.x.abs() < 0.012 && p.y < hips.y && p.y > knee.y)
+        .filter(|(p, l)| {
+            p.x.abs() < 0.012 && (l[3] - l[4]).abs() < 0.4 && p.y < hips.y && p.y > knee.y
+        })
         .map(|(p, _)| p.y)
         .fold(f32::MAX, f32::min);
     let belt = hips.y + 0.085 * size;

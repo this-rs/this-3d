@@ -418,7 +418,7 @@ fn settle(around: &Around, ways: &mut [Vec<Vec3>], thick: &[f32], layers: &[f32]
             each(all.len(), |i| {
                 let l = &all[i];
                 let mut to = l.p.clone();
-                for n in 2..NODES {
+                for (n, to) in to.iter_mut().enumerate().skip(2) {
                     let (p, v) = (l.p[n], l.v[n]);
                     let (m, with) = read(p);
                     // It goes with the hair around it, and slowly: air holds it.
@@ -431,7 +431,7 @@ fn settle(around: &Around, ways: &mut [Vec<Vec3>], thick: &[f32], layers: &[f32]
                         press(p - Vec3::Z * e) - press(p + Vec3::Z * e),
                     ) / (2.0 * e);
                     v += (Vec3::NEG_Y * 9.81 + (push * 0.16).clamp_length_max(60.0)) * DT;
-                    to[n] = p + (v * DT * (0.3 + 0.7 * calm)).clamp_length_max(0.004);
+                    *to = p + (v * DT * (0.3 + 0.7 * calm)).clamp_length_max(0.004);
                 }
                 // Its own shape, stiff where it leaves the head, soft further on; and it lies as the hair around it does.
                 let mut turn = Quat::IDENTITY;
@@ -474,6 +474,11 @@ fn settle(around: &Around, ways: &mut [Vec<Vec3>], thick: &[f32], layers: &[f32]
                         to[n] += out;
                         to[n] = to[n - 1] + (to[n] - to[n - 1]).normalize_or(Vec3::NEG_Y) * l.long;
                         touches = true;
+                    }
+                    // (It falls before a shoulder or behind it, from as wide as a head: hair that is combed, and that moves with who wears it, does not stay out on the round of an arm.)
+                    let past = to[n].x.abs() - (0.085 + 5.0 * layers[i]);
+                    if past > 0.0 && to[n].y < -0.09 {
+                        to[n].x -= to[n].x.signum() * (past * 0.10).min(0.001_5);
                     }
                     // It keeps out of the face.
                     let c = to[n];
@@ -688,13 +693,19 @@ pub fn grow(g: &Genes, grounds: &[Ground; 2], kept: &[bool]) -> [Vec<Long>; 2] {
     // (A lock that lost the head and stands out in the air goes the way of the one beside it: one in some hundreds does. Without it, one would see the skin it grows on.)
     let root = |i: usize| keys[i].1.0 / keys[i].1.4;
     let found = |ways: &mut Vec<Vec<Vec3>>, high: f32| {
-        let lost: Vec<bool> = ways
-            .iter()
-            .enumerate()
-            .map(|(i, w)| {
-                let most = root(i).distance(middle).max(0.096) + high;
-                // (A head is longer than it is wide, and hair stands higher over a brow.)
-                w.iter().any(|p| {
+        let lost: Vec<bool> = each(ways.len(), |i| {
+            let w = &ways[i];
+            // (Nor does straight hair leave the head to come back to it lower down: over the ears, what is three centimetres long there is on it, or on what is.)
+            let loose = w
+                .windows(2)
+                .filter(|p| p[0].y > -0.025 && around.read(p[0]) > REACH * 0.96)
+                .map(|p| p[0].distance(p[1]))
+                .sum::<f32>();
+            let alone = g.hair.curl < CURLS && loose > 0.030;
+            let most = root(i).distance(middle).max(0.096) + high;
+            // (A head is longer than it is wide, and hair stands higher over a brow.)
+            alone
+                || w.iter().any(|p| {
                     let far =
                         Vec3::new(p.x, 0.0, (p.z + 0.02) * if p.z > 0.0 { 0.86 } else { 1.0 });
                     // (Nor does it stand over the skull further than hair is thick, or go over the face.)
@@ -702,8 +713,7 @@ pub fn grow(g: &Genes, grounds: &[Ground; 2], kept: &[bool]) -> [Vec<Long>; 2] {
                         || p.y > middle.y && p.distance(middle) > most
                         || p.y > -0.09 && p.y < 0.045 && p.x.abs() < 0.056 && p.z > 0.050
                 })
-            })
-            .collect();
+        });
         let taken: Vec<Option<usize>> = each(keys.len(), |i| {
             if !lost[i] {
                 return None;
@@ -848,12 +858,10 @@ pub fn grow(g: &Genes, grounds: &[Ground; 2], kept: &[bool]) -> [Vec<Long>; 2] {
             return None;
         }
         let shade = 0.84 + 0.32 * draw(r.lock, 4);
-        let grey = d.one() < g.hair.grey;
-        let colour = if grey {
-            Vec3::new(0.40, 0.39, 0.37) * d.within(0.7, 1.1)
-        } else {
-            tone * shade * d.within(0.78, 1.24)
-        };
+        // (One that is told stands for four or five: it is as white as those are together, or a few white ones would be cords.)
+        let grey = (0..5).filter(|_| d.one() < g.hair.grey).count() as f32 / 5.0;
+        let colour = (tone * shade * d.within(0.78, 1.24))
+            .lerp(Vec3::new(0.40, 0.39, 0.37) * d.within(0.7, 1.1), grey);
         Some(Long {
             nodes,
             colour,
@@ -867,4 +875,83 @@ pub fn grow(g: &Genes, grounds: &[Ground; 2], kept: &[bool]) -> [Vec<Long>; 2] {
         out[r.part].extend(l);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::f32::consts::PI;
+
+    /// A ball as large as a head, and locks that are laid down on it, from its upper half to under it, all as near to it.
+    fn fallen(thick: f32) -> (Around, Vec<Vec<Vec3>>, f32) {
+        let mut places = Vec::new();
+        for i in 0..160 {
+            for j in 0..320 {
+                let (a, b) = (i as f32 / 159.0 * PI, j as f32 / 320.0 * TAU);
+                places.push(Vec3::new(a.sin() * b.cos(), a.cos(), a.sin() * b.sin()));
+            }
+        }
+        let normals = places.clone();
+        let places: Vec<Vec3> = places.iter().map(|p| *p * 0.09).collect();
+        let around = Around::new(&places, &normals, &vec![true; places.len()]);
+        const MANY: usize = 500;
+        let long = 0.30;
+        let mut ways: Vec<Vec<Vec3>> = (0..MANY)
+            .map(|k| {
+                // (Strewn evenly over the upper half.)
+                let (y, b) = (1.0 - k as f32 / MANY as f32, k as f32 * 2.399_963);
+                let from = y.acos();
+                (0..NODES)
+                    .map(|j| {
+                        let s = long * j as f32 / (NODES - 1) as f32;
+                        let a = from + s / 0.092;
+                        let (a, down) = (a.min(PI * 0.5), (a - PI * 0.5).max(0.0) * 0.092);
+                        Vec3::new(a.sin() * b.cos(), a.cos(), a.sin() * b.sin()) * 0.092
+                            - Vec3::Y * down
+                    })
+                    .collect()
+            })
+            .collect();
+        settle(
+            &around,
+            &mut ways,
+            &vec![thick; MANY],
+            &vec![0.001; MANY],
+            LOOSE,
+        );
+        (around, ways, long)
+    }
+
+    #[test]
+    fn locks_fall_keep_their_length_and_make_room_for_one_another() {
+        let stands = |ways: &[Vec<Vec3>]| {
+            // (How far from the ball they are, where they pass its middle.)
+            let far: Vec<f32> = ways
+                .iter()
+                .flatten()
+                .filter(|p| p.y.abs() < 0.02)
+                .map(|p| Vec3::new(p.x, 0.0, p.z).length() - 0.09)
+                .collect();
+            far.iter().sum::<f32>() / far.len() as f32
+        };
+        // (A thousand hairs to a lock: as much as there is where those of a whole head come together, at a nape; then a twentieth of that.)
+        let area = 1000.0 * std::f32::consts::PI * 0.000_035f32.powi(2);
+        let (around, full, long) = fallen(area);
+        let (_, few, _) = fallen(area * 0.05);
+        for w in &full {
+            let l: f32 = w.windows(2).map(|w| w[0].distance(w[1])).sum();
+            assert!((l / long - 1.0).abs() < 0.01, "{l} m");
+            assert!(
+                w[1..].iter().all(|p| around.read(*p) > -0.001),
+                "in the ball"
+            );
+        }
+        // They hang, under the ball.
+        let hang = full.iter().filter(|w| w[NODES - 1].y < -0.05).count();
+        assert!(hang * 100 > full.len() * 95, "{hang} of {}", full.len());
+        // And a head of hair is thick: several millimetres on average, that a few hairs do not have.
+        let (much, little) = (stands(&full), stands(&few));
+        println!("{much:.4} m thick, and {little:.4} with a twentieth of it");
+        assert!(much > little + 0.002 && much < 0.03, "{much} {little}");
+    }
 }
