@@ -10,6 +10,8 @@
 #[cfg(feature = "make")]
 pub mod age;
 #[cfg(feature = "make")]
+pub mod anatomy;
+#[cfg(feature = "make")]
 pub mod arm;
 #[cfg(feature = "make")]
 pub mod atlas;

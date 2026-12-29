@@ -15,6 +15,7 @@ use crate::sheet;
 use crate::survey::Of;
 use crate::tailor::{self, Measures};
 use glam::{Quat, Vec2, Vec3};
+use std::f32::consts::PI;
 
 /// The names of the joints in a file, as most animations call them.
 pub fn name(k: usize) -> String {
@@ -804,21 +805,65 @@ impl Posed {
                 (d - way * d.dot(way), d.dot(way))
             };
             let e = joint(&format!("{side}lowarm"));
+            // (With an arm out, the vault of its armpit is far from its bone, and is none of it: turned down with the bone, it hung under the armpit as a lump, up to three centimetres into
+            // the ribs. There an arm is as thick, on each of its sides, as it is half-way down.)
+            let long_bone = at[k].distance(at[e]);
+            let side_of = |d: Vec3| {
+                let way = (at[e] - at[k]).normalize();
+                let front = (Vec3::Z - way * way.z).normalize();
+                d.dot(front.cross(way)).atan2(d.dot(front))
+            };
+            let half: Vec<(f32, f32)> = zone
+                .who
+                .iter()
+                .zip(&to)
+                .filter(|(i, _)| share[**i] > 0.95)
+                .map(|(_, q)| round(*q, at[k], at[e]))
+                .filter(|(_, down)| (0.62..0.76).contains(&(down / long_bone)))
+                .map(|(d, _)| (side_of(d), d.length()))
+                .collect();
+            let own = |d: Vec3| {
+                let a = side_of(d);
+                let (mut all, mut sum) = (1e-9, 0.0);
+                for (b, r) in &half {
+                    let off = (a - b + PI).rem_euclid(2.0 * PI) - PI;
+                    let w = (-(off / 0.35).powi(2)).exp();
+                    all += w;
+                    sum += w * r;
+                }
+                sum / all
+            };
             let mut out: Vec<f32> = zone
                 .who
                 .iter()
                 .zip(&to)
                 .map(|(i, q)| {
                     let (was, down) = round(long[*i], rest[k], rest[e]);
-                    let (is, _) = round(*q, at[k], at[e]);
-                    (0.97 * was.length() * size - is.length()).clamp(0.0, 0.03)
+                    let (is, now) = round(*q, at[k], at[e]);
+                    let most = own(is) * (1.03 + 0.17 * lisse(0.70, 0.25, now / long_bone));
+                    let more = (0.97 * was.length() * size).min(most) - is.length();
+                    let less = (most - is.length()).min(0.0) * lisse(0.12, 0.22, now / long_bone);
+                    (more.clamp(0.0, 0.03) + less.max(-0.045))
                         * lisse(0.30, 0.75, share[*i])
                         * lisse(0.02, 0.06, down)
                 })
                 .collect();
-            zone.evened(&mut out, 4, 0.5);
+            zone.evened(&mut out, 3, 0.5);
             for (q, by) in to.iter_mut().zip(&out) {
                 *q += round(*q, at[k], at[e]).0.normalize_or_zero() * *by;
+            }
+            // (What was turned down with the vault is as even as the arm that it goes on with.)
+            let mut turned: Vec<f32> = out.iter().map(|by| lisse(0.001, 0.006, by.abs())).collect();
+            zone.evened(&mut turned, 3, 0.5);
+            for by in [0.5, -0.52].repeat(8) {
+                let was = to.clone();
+                for (r, q) in to.iter_mut().enumerate() {
+                    let a = &zone.beside[r];
+                    if turned[r] > 0.01 && !a.is_empty() {
+                        let sum: Vec3 = a.iter().map(|j| was[*j as usize]).sum();
+                        *q += (sum / a.len() as f32 - was[r]) * (by * turned[r]);
+                    }
+                }
             }
             for (r, i) in zone.who.iter().enumerate() {
                 let by = to[r] - from[r];
