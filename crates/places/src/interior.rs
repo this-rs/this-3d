@@ -13,6 +13,8 @@ use crate::shapes::{Mesh, STRIDE, cube};
 use glam::Vec3;
 use std::collections::BTreeSet;
 
+pub mod flight;
+
 // A local coordinate chart: within 64 m even a translated f32 vertex has much less than 1 mm error.
 const BOUND: i32 = 64_000;
 const MAX_SOLIDS: usize = 512;
