@@ -105,13 +105,19 @@ impl Tree {
         // As few points of the stem as leave it where it is, each over the last one, and one at the height of its last leaves.
         let long = reach(Vec3::Y).1;
         let line: Vec<_> = self.axes[0].points.iter().map(|p| (*p, 1.0)).collect();
+        let line = straight(&line, BESIDE);
         let mut stem = vec![Vec3::ZERO];
-        for (p, _) in straight(&line, BESIDE) {
+        for (p, _) in &line {
             if p.y > stem[stem.len() - 1].y + 0.05 && p.y < long - 0.05 {
-                stem.push(p);
+                stem.push(*p);
             }
         }
-        stem.push(stem[stem.len() - 1].with_y(long));
+        // Where the stem is at that height, or its tip where that is lower.
+        let over = line.windows(2).find(|w| w[1].0.y >= long);
+        stem.push(over.map_or(line[line.len() - 1].0.with_y(long), |w| {
+            let (a, b) = (w[0].0, w[1].0);
+            a.lerp(b, (long - a.y) / (b.y - a.y).max(1e-6)).with_y(long)
+        }));
         let mut mesh = Mesh::default();
         let seen = [Vec3::X, -Vec3::Z].map(|side| {
             let (low, high) = reach(side);
@@ -289,23 +295,25 @@ mod tests {
             let cards = tree.portrait(one.family, &twig).1;
             let half = cards.at.len() / 2;
             assert!(cards.index.len() / 3 < 80, "{which}: {}", cards.index.len());
-            for (k, deep) in [(0, Vec3::Z), (half, Vec3::X)] {
-                let rows: Vec<Vec3> = cards.at[k..k + half].iter().step_by(2).copied().collect();
-                assert!(rows.windows(2).all(|r| r[1].y > r[0].y));
-                for p in self::along(&tree.axes[0].points) {
-                    let i = rows
-                        .partition_point(|r| r.y <= p.y)
-                        .clamp(1, rows.len() - 1);
-                    let (a, b) = (rows[i - 1], rows[i]);
-                    let at = a.lerp(b, ((p.y - a.y) / (b.y - a.y)).clamp(0.0, 1.0));
-                    let off = (at - p).dot(deep).abs();
-                    assert!(off < 0.16, "{which}: {off} m beside the stem at {}", p.y);
-                }
+            // How deep the first card is, and how far to the side the second one: where the stem is for both.
+            let rows: Vec<Vec3> = (cards.at[..half].iter().step_by(2))
+                .zip(cards.at[half..].iter().step_by(2))
+                .map(|(south, east)| Vec3::new(east.x, south.y, south.z))
+                .collect();
+            assert!(rows.windows(2).all(|r| r[1].y > r[0].y));
+            for p in self::along(&tree.axes[0].points) {
+                let i = rows
+                    .partition_point(|r| r.y <= p.y)
+                    .clamp(1, rows.len() - 1);
+                let (a, b) = (rows[i - 1], rows[i]);
+                let at = a.lerp(b, ((p.y - a.y) / (b.y - a.y)).clamp(0.0, 1.0));
+                let off = (at - p).with_y(0.0).length();
+                assert!(off < 0.16, "{which}: {off} m beside the stem at {}", p.y);
             }
         }
     }
     fn along(points: &[Vec3]) -> Vec<Vec3> {
-        let between = |w: &[Vec3]| [0.0, 0.25, 0.5, 0.75].map(|t| w[0].lerp(w[1], t));
+        let between = |w: &[Vec3]| [0.0, 0.25, 0.5, 0.75, 1.0].map(|t| w[0].lerp(w[1], t));
         points.windows(2).flat_map(between).collect()
     }
 }
