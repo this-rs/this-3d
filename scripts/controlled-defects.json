@@ -31268,6 +31268,206 @@
    "fails": [
     "an_eye_shows_how_long_it_has_seen"
    ]
+  },
+  {
+   "id": "hair-that-weighs-nothing",
+   "issue": 0,
+   "why": "A long wave is as deep at its root as at its tip: nothing hangs from it.",
+   "file": "crates/people/src/coil.rs",
+   "find": "1.5 * WEIGHS * hangs",
+   "replace": "0.0 * WEIGHS * hangs",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--lib",
+    "coil"
+   ],
+   "fails": [
+    "what_hangs_draws_out_a_wave_and_not_a_tight_coil"
+   ]
+  },
+  {
+   "id": "coils-that-grow-longer",
+   "issue": 0,
+   "why": "A hair that coils is as long as it looks, and its coil comes on top: it stretches.",
+   "file": "crates/people/src/coil.rs",
+   "find": "1.0 + (next - 1.0) * self.much",
+   "replace": "1.0 + 0.0 * (next - 1.0) * self.much",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--lib",
+    "coil"
+   ],
+   "fails": [
+    "a_hair_keeps_its_length"
+   ]
+  },
+  {
+   "id": "tips-as-new-as-roots",
+   "issue": 0,
+   "why": "The sun takes as much from the root of a hair as from its tip: a head is of one colour.",
+   "file": "crates/people/src/fibre.rs",
+   "find": "let dose = self.sun * years;",
+   "replace": "let dose = self.sun + 0.0 * years;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--lib",
+    "fibre"
+   ],
+   "fails": [
+    "the_sun_takes_more_of_what_is_older"
+   ]
+  },
+  {
+   "id": "white-hair-that-is-painted",
+   "issue": 0,
+   "why": "A white hair is a dark one painted white: no light goes through it.",
+   "file": "crates/people/src/fibre.rs",
+   "find": "(self.pigmented(dose), (WHITE, 1.0))",
+   "replace": "(self.pigmented(dose), (WHITE, 0.2))",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--lib",
+    "fibre"
+   ],
+   "fails": [
+    "a_hair_that_turned_white_is_still_dark_further_down"
+   ]
+  },
+  {
+   "id": "heads-that-turn-grey-all-at-once",
+   "issue": 0,
+   "why": "A nape is as grey as the temples.",
+   "file": "crates/people/src/hair.rs",
+   "find": "0.13 * (a.lot[LATER] - 1.0)",
+   "replace": "0.0 * (a.lot[LATER] - 1.0)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--lib",
+    "hair"
+   ],
+   "fails": [
+    "a_head_turns_grey_from_its_temples_and_thins_where_it_does"
+   ]
+  },
+  {
+   "id": "ropes-that-cross",
+   "issue": 0,
+   "why": "Ropes fall as if each were alone, and go through one another.",
+   "file": "crates/people/src/ropes.rs",
+   "find": "by += way * ((room - far) * 0.28);",
+   "replace": "by += way * ((room - far) * 0.0);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--lib",
+    "ropes"
+   ],
+   "fails": [
+    "ropes_hang_and_none_goes_through_another_or_the_head"
+   ]
+  },
+  {
+   "id": "sections-without-room",
+   "issue": 0,
+   "why": "Two places are taken where there is room for one.",
+   "file": "crates/surface/src/strew.rs",
+   "find": "0.5 * (self.room[a] + self.room[b])",
+   "replace": "0.2 * (self.room[a] + self.room[b])",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-surface",
+    "--test",
+    "strewn"
+   ],
+   "fails": [
+    "over_a_ball_they_are_close_to_as_close_as_can_be"
+   ]
+  },
+  {
+   "id": "afro-that-falls",
+   "issue": 0,
+   "why": "Hair that is combed out falls on the shoulders.",
+   "file": "crates/people/src/locks.rs",
+   "find": "    let stands = g.hair.style == Worn::Afro\n",
+   "replace": "    let stands = g.hair.style == Worn::Locks\n",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--test",
+    "hair",
+    "afro"
+   ],
+   "fails": [
+    "an_afro_is_round_and_stands_as_far_as_it_was_asked"
+   ]
+  },
+  {
+   "id": "hair-heaped-on-its-tip",
+   "issue": 0,
+   "why": "A hair is longer than the lock it goes with: what is over is heaped on the last point of its way.",
+   "file": "crates/people/src/locks.rs",
+   "find": "(r.length / (keys[k].1.3 / keys[k].1.4)).min(1.0) * shorter",
+   "replace": "(r.length / (keys[k].1.3 / keys[k].1.4)).max(1.4) * shorter",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-people",
+    "--test",
+    "hair",
+    "ringlet"
+   ],
+   "fails": [
+    "a_ringlet_is_drawn_out_where_more_of_it_hangs"
+   ]
   }
  ]
 }

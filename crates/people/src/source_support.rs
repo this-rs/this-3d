@@ -245,11 +245,13 @@ fn legacy_digest(p: &Person) -> [u8; 32] {
         count(&mut h, locks.len());
         for l in locks {
             ids(&mut h, [l.on]);
+            // (As many points as its turns ask for: how many is part of what it is.)
+            count(&mut h, l.nodes.len());
             for v in &l.nodes {
                 floats(&mut h, v.to_array());
             }
-            floats(&mut h, l.colour.to_array());
-            floats(&mut h, [l.wide]);
+            floats(&mut h, l.fibre.told());
+            floats(&mut h, [l.length, l.wide]);
         }
     }
     for v in p.joints {

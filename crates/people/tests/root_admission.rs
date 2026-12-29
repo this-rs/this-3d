@@ -57,7 +57,7 @@ fn compare(raw: &[AnchoredLong], actual: &[AnchoredLong], receipt: &locks::Admis
         assert_eq!(key(o), key(n));
         assert!(ids.insert(key(n)));
         assert_eq!(o.nodes, n.nodes);
-        assert_eq!(o.colour, n.colour);
+        assert_eq!((o.fibre, o.length), (n.fibre, n.length));
         assert_eq!(o.anchor, n.anchor);
         assert_eq!(o.on, n.on);
         assert!(n.anchor.locally_eligible());
@@ -99,14 +99,18 @@ fn actual_public_neutral_heldout_roots() {
         }
     }
     let seen = vec![1.; m.neutral.len()];
+    let around = locks::Around::new(&m.neutral, &norm, &kept);
     // Fixed independent input bank spanning untouched female and diagnostic pattern
     // masks; overrides deliberately not represented as biological individual aging.
     let bank = [
-        (31u64, 26., 0.0, 0.3),
-        (19, 19., 0.0, 0.7),
-        (137, 48., 0.25, 0.55),
-        (909, 62., 0.75, 0.2),
+        (31u64, -1., 26., 0.0, 0.3),
+        (19, -1., 19., 0.0, 0.7),
+        (137, -1., 48., 0.25, 0.55),
+        (909, -1., 62., 0.75, 0.2),
+        // (A man's recedes, and leaves down behind it.)
+        (909, 1., 62., 0.75, 0.2),
     ];
+    let mut down_total = 0;
     let (
         mut total,
         mut outside,
@@ -117,8 +121,9 @@ fn actual_public_neutral_heldout_roots() {
         mut max_error,
         mut undercoverage,
     ) = (0usize, 0usize, 0usize, 0usize, 0usize, 0usize, 0f32, 0usize);
-    for (seed, age, gone, curl) in bank {
-        let mut g = Genes::drawn(seed, -1., age, 0.3);
+    for (seed, sex, age, gone, curl) in bank {
+        let mut g = Genes::drawn(seed, sex, age, 0.3);
+        g.hair.top = g.hair.top.max(0.12);
         g.hair.gone = gone;
         g.hair.curl = curl;
         for part in [Part::Face, Part::Scalp] {
@@ -143,17 +148,19 @@ fn actual_public_neutral_heldout_roots() {
                 neutral: &m.neutral,
                 seen: &seen,
             };
-            let raw = locks::grow_anchored(&g, &ground, &kept, part as u64);
-            let legacy = locks::grow(&g, &ground, &kept, part as u64);
+            let raw = locks::grow_anchored(&g, &ground, &around, &[], part as u64);
+            let legacy = locks::grow(&g, &ground, &around, &[], part as u64);
             assert_eq!(legacy.len(), raw.len());
             for (legacy, anchored) in legacy.iter().zip(&raw) {
                 assert_eq!(legacy.nodes, anchored.nodes);
-                assert_eq!(legacy.colour, anchored.colour);
+                assert_eq!(legacy.fibre, anchored.fibre);
+                assert_eq!(legacy.length.to_bits(), anchored.length.to_bits());
                 assert_eq!(legacy.wide.to_bits(), anchored.wide.to_bits());
                 assert_eq!(legacy.on, anchored.on);
             }
             let mut local_legacy = 0;
             let mut local_under = 0;
+            let mut local_down = 0;
             for l in &raw {
                 let a = &l.anchor;
                 assert!(a.valid());
@@ -164,9 +171,19 @@ fn actual_public_neutral_heldout_roots() {
                 let [r, s, t] = a.bary;
                 let q = (x * r + y * s + z * t) * 100.;
                 let p = (u * r + v * s + w * t) * zones::SIDE;
-                let local = zones::root_scalp(part, p, q, g.hair.gone);
+                // A root whose hair receded and that makes but down is where it always was: its mask is that of the head before.
+                let receded = zones::root_scalp(part, p, q, g.recedes());
+                let before = zones::root_scalp(part, p, q, 0.0);
+                let down = (receded - a.root_mask).abs() >= 4e-5;
+                let (local, gone) = if down {
+                    local_down += 1;
+                    assert!(g.recedes() > 0.1 && l.wide < 0.000_06, "{}", l.wide);
+                    (before, 0.0)
+                } else {
+                    (receded, g.recedes())
+                };
                 assert!((local - a.root_mask).abs() < 4e-5);
-                if zones::place(part, p, q, g.hair.gone).scalp < 0.03 {
+                if zones::place(part, p, q, gone).scalp < 0.03 {
                     local_legacy += 1;
                 }
                 if density(local) > density(a.scalp_mask) + 1e-6 {
@@ -221,6 +238,7 @@ fn actual_public_neutral_heldout_roots() {
                     .all(|(_, why)| *why != RootRejection::InvalidAnchor)
             );
             total += raw.len();
+            down_total += local_down;
             outside += dropped;
             density_rejected += dens;
             kept_total += filtered.len();
@@ -228,7 +246,7 @@ fn actual_public_neutral_heldout_roots() {
             legacy_outside += local_legacy;
             undercoverage += local_under;
             println!(
-                "seed {seed} age {age} mask {gone} {part:?}: source {} admitted {} outside {} density {} width_changed {} legacy_outside {} local_above_proposal {}",
+                "seed {seed} sex {sex} age {age} mask {gone} {part:?}: source {} admitted {} outside {} density {} width_changed {} legacy_outside {} local_above_proposal {} down where hair was {local_down}",
                 raw.len(),
                 filtered.len(),
                 dropped,
@@ -246,6 +264,7 @@ fn actual_public_neutral_heldout_roots() {
             && width_count > 0
             && legacy_outside > 0
             && undercoverage > 0
+            && down_total > 100
     );
     println!(
         "public neutral heldout total {total}, admitted {kept_total}, outside {outside}, density {density_rejected}, width {width_count}, legacy outside {legacy_outside}, undercoverage proposals {undercoverage}, max bary offset error {}mm",
@@ -406,7 +425,7 @@ fn full_people_opt_in_same_person() {
     );
 }
 
-// External crate: these old source literals must remain constructible without sidecars.
+// External crate: a person and its guides must remain constructible from their public fields, without sidecars.
 fn literal_person(p: person::Person) -> person::Person {
     person::Person {
         genes: p.genes,
@@ -416,7 +435,8 @@ fn literal_person(p: person::Person) -> person::Person {
             part.into_iter()
                 .map(|l| Long {
                     nodes: l.nodes,
-                    colour: l.colour,
+                    fibre: l.fibre,
+                    length: l.length,
                     wide: l.wide,
                     on: l.on,
                 })
@@ -541,23 +561,25 @@ fn native_capped_root_order_matches_the_packed_guide_colour() {
         .find_map(|m| m["extras"]["this"]["meches"].as_array())
         .unwrap()
         .iter()
-        .find(|h| h["noeuds"] == 20)
+        .find(|h| !h["rootAnchors"].is_null())
         .unwrap();
     let root = &hair["rootAnchors"];
-    assert_eq!(root["count"], 18_000);
+    // (As many points in all, whatever one hair needs: what coils has more of them, and fewer hairs.)
+    let many = 18_000 * 20 / hair["noeuds"].as_u64().unwrap() as usize;
+    assert_eq!(root["count"], many);
     assert_eq!(root["physicalAttachmentQualified"], false);
     let ids = view(&root["ids"]);
     let colours = view(&hair["teintes"]);
-    assert_eq!(ids.len(), 18_000 * 32);
-    assert_eq!(colours.len(), 18_000 * 4);
+    assert_eq!(ids.len(), many * 32);
+    assert_eq!(colours.len(), many * 4);
     // Independent consumer replay of the original deterministic partial shuffle.
     let mut permutation = (0..guides.len()).collect::<Vec<_>>();
     let mut dice = this_3d_people::genes::Dice(g.seed ^ 0x5714);
-    for i in 0..18_000 {
+    for i in 0..many {
         let j = i + (dice.one() * (guides.len() - i) as f32) as usize;
         permutation.swap(i, j.min(guides.len() - 1));
     }
-    for (i, &source) in permutation.iter().take(18_000).enumerate() {
+    for (i, &source) in permutation.iter().take(many).enumerate() {
         let id = &ids[i * 32..(i + 1) * 32];
         let at = |j: usize| u32::from_le_bytes(id[4 * j..4 * j + 4].try_into().unwrap());
         let anchor = anchors[source];
@@ -566,10 +588,11 @@ fn native_capped_root_order_matches_the_packed_guide_colour() {
         assert_eq!(at(7), anchor.ordinal);
         assert_eq!((at(6) as u64) << 32 | at(5) as u64, anchor.seed);
         let guide = guides[source];
+        let colour = guide.at(0.4).colour;
         let expected = [
-            guide.colour.x.sqrt(),
-            guide.colour.y.sqrt(),
-            guide.colour.z.sqrt(),
+            colour.x.sqrt(),
+            colour.y.sqrt(),
+            colour.z.sqrt(),
             guide.wide / 0.0003,
         ]
         .map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8);

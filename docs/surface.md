@@ -64,6 +64,11 @@ No part of anything goes through the same as the next. `Place` tells a thing as 
 the same with the chance of one individual, each place drawing how far it is from what is usual, within what the place around it drew. A law asks what is true of a point, and is
 the same law everywhere. A place smaller than what is looked at is not gone into.
 
+## What has room
+
+`strew` answers which of many places are taken when each needs room: the most that can be, the best first. It is the same `Question` as that of the folds, one window after another, each
+knowing what its neighbours took. The ropes of a head are parted by it.
+
 ## What was measured
 
 On two shared processor cores, in release.
@@ -75,6 +80,7 @@ On two shared processor cores, in release.
 | the same at 38 | about 1.2 s |
 | reading the height of one point | half a millionth of a second |
 | a sheet hung by its top | within 4 % of `w (L y - y² / 2) / T`; held everywhere, within 0.02 mm of its weight over its hold |
+| 2,600 places on a ball, 160 of them taken | 0.4 s; they cover 0.61 of it, where taking them by chance one after the other covers 0.55 |
 | the flesh of a head, 14,000 points, hung twice | a tenth of a second |
 
 ![At 33, 48 and 80](surface-ages.jpg)

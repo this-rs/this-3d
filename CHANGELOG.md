@@ -40,6 +40,11 @@ This file starts on 24 December 2026. What came before is told by the
 - **Eyes that age** in [people](docs/people.md): `eyes::Life` (a yellower white, the ring of the cornea, a smaller pupil, a fading rim, fewer lashes), in the colours of the file for any
   reader and in `extras.this.oeil.vecu` for an engine, which draws it with the new `living_eye_seen`. `living_eye` draws an eye as new, as before. `Ball::colours` takes the `Life` and
   the side of the eye.
+- **Hair that coils, is worn and ages** in [people](docs/people.md): `hair.style` (`"loose"`, `"afro"`, `"locks"`) and `hair.sun` in a sheet; waves, ringlets and tight coils from one
+  spring under its own weight (`coil`); ropes parted by the solver, that fall and rest on one another (`ropes`); pigment, index and wear that change from root to tip (`fibre`); hairlines,
+  partings, brows and greys that follow the years. `_FIBRE` is new beside each point of long hair, and `living_hair_lived` reads it. **Changed**: `locks::Long` holds as many points as its
+  hair needs (`nodes` is a `Vec`, `NODES` is gone) and its colour is asked of it (`Long::at`); `locks::grow` takes what it lies on and its ropes; curly hair is as long as its hairs are,
+  and so looks shorter; dark curly heads are drawn worn in one of the three ways. `this_3d_surface::strew` is the question of what has room.
 - **[Places](docs/places.md)** (`this-3d-places`, experimental): vaulted halls laid stone by stone and caves with landings, ramps, bridges, lakes and pits, from a document of a few
   lines. One shape for physics and for the picture; parts, lamps, daylight and water told in words that belong to no engine, and written as a GLB (`glb::write`) that the clusters
   of this repository read. Nothing of it enters a world unasked. Stone is worked out, from its beds to the

@@ -304,8 +304,11 @@ pub(crate) fn measure(d: &Design, p: &Person) -> Result<AppearanceReceipt, Strin
                 || s.wide < 0.0
                 || !on(s.on)
         }) || p.locks[k].iter().any(|s| {
-            !s.nodes.iter().all(|v| v.is_finite())
-                || !s.colour.is_finite()
+            s.nodes.len() < 2
+                || !s.nodes.iter().all(|v| v.is_finite())
+                || !s.fibre.told().iter().all(|v| v.is_finite())
+                || !s.length.is_finite()
+                || s.length <= 0.0
                 || !s.wide.is_finite()
                 || s.wide < 0.0
                 || !on(s.on)

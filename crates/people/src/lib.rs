@@ -24,6 +24,8 @@ pub mod close_fit;
 #[cfg(feature = "make")]
 pub mod cloth_state;
 #[cfg(feature = "make")]
+pub mod coil;
+#[cfg(feature = "make")]
 pub mod cut;
 #[cfg(feature = "make")]
 pub mod design;
@@ -37,6 +39,8 @@ pub mod eyes;
 pub mod fabric;
 #[cfg(feature = "make")]
 pub mod feet;
+#[cfg(feature = "make")]
+pub mod fibre;
 #[cfg(feature = "make")]
 pub mod fit;
 #[cfg(feature = "make")]
@@ -84,6 +88,8 @@ pub mod realization;
 pub mod relief;
 #[cfg(feature = "make")]
 pub mod render_topology;
+#[cfg(feature = "make")]
+pub mod ropes;
 #[cfg(feature = "make")]
 pub mod sheet;
 #[cfg(feature = "make")]

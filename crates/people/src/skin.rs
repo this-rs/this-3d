@@ -404,7 +404,8 @@ fn colour(g: &Genes, p: Vec2, at: &Point, z: &Place) -> Vec3 {
             * (1.0 - 0.55 * under * (0.4 + 0.6 * who) * lisse(0.22, 0.08, a));
     }
     // Under hair that stands, the skin is in the shade of it, and takes its colour.
-    let dye = crate::hair::dye(g.hair.brown, g.hair.red).lerp(Vec3::splat(0.4), g.hair.grey);
+    let dye =
+        crate::hair::dye(g.hair.brown, g.hair.red).lerp(crate::fibre::WHITE * 0.8, g.hair.grey);
     let long = g.hair.sides + (g.hair.top - g.hair.sides) * lisse(6.5, 11.0, q.y * 100.0);
     let shade = (z.scalp * lisse(0.001, 0.010, long))
         .max(0.75 * z.brow * g.hair.brows.min(1.2) * (1.0 - 0.6 * g.hair.grey))
@@ -453,7 +454,7 @@ pub fn paint(g: &Genes, part: Part, quads: &[Quad], uv: &[Vec2], body: &Body, si
     };
     let on = |i: usize| Vec2::new((i % side) as f32 + 0.5, (i / side) as f32 + 0.5) / unit;
     let worth = |i: usize, by: usize| worth(&flat, body.places, i, by);
-    let (gone, folds) = (g.hair.gone, crate::ear::Folds::of(g));
+    let (gone, folds) = (g.recedes(), crate::ear::Folds::of(g));
     // (The picture of a face is a little over thirty centimetres wide.)
     let life = (part == Part::Face)
         .then(|| crate::wear::folds(g, &crate::wear::Habits::of(g), 0.315 / side as f32));

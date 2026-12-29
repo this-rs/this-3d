@@ -1,10 +1,11 @@
 //! A person in a file: a GLB that any engine opens — the skin and its pictures, the mouth, the eyes, an expression per morph target, what it plays as animations —, and
 //! what an engine that knows it can do more with, under `extras.this`: hair as points with a direction, what an eye sees, what a mouth is made of.
 
+use crate::fibre::Shade;
 use crate::frame::{self, Follows};
 use crate::hair::Strand;
 use crate::live::{WAY, linked};
-use crate::locks::{Long, NODES};
+use crate::locks::Long;
 use crate::neck;
 use crate::person::{Mesh, Moved, Person};
 use crate::speech::Play;
@@ -360,32 +361,46 @@ impl File {
         }
         result
     }
-    /// Long hair: `NODES` points each, one after the other — their place, their colour and width —, and, for each of them, the triangle that holds the hair.
+    /// Long hair: as many points each, one after the other — their place, their colour and width, how they bend light —, and, for each hair, the triangle that holds it.
     fn locks(&mut self, s: &[Long], material: usize, on: usize) -> [Value; 2] {
-        let nodes: Vec<Vec3> = s.iter().flat_map(|l| l.nodes).collect();
-        // (Its colour by its square root; its width in parts of four tenths of a millimetre. It thins towards its tip.)
-        let c = self.read(
-            s.iter()
-                .flat_map(|l| {
-                    (0..NODES)
-                        .flat_map(move |k| {
-                            let t = k as f32 / (NODES - 1) as f32;
-                            let c = l.at(t);
-                            [
-                                c.x.sqrt(),
-                                c.y.sqrt(),
-                                c.z.sqrt(),
-                                l.wide * (1.0 - 0.55 * t.powi(3)) / 0.0004,
-                            ]
-                        })
-                        .map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8)
+        let each = s[0].nodes.len();
+        let nodes: Vec<Vec3> = s.iter().flat_map(|l| l.nodes.iter().copied()).collect();
+        // (At each point: what it is, how wide, and the chance of its hair.)
+        type Point = (Shade, f32, f32);
+        let shades: Vec<Point> = s
+            .iter()
+            .enumerate()
+            .flat_map(|(i, l)| {
+                // (Its own chance, the same all along it.)
+                let chance = crate::noise::draw(glam::IVec3::new(i as i32, 0, 0), 77);
+                (0..each).map(move |k| {
+                    let t = k as f32 / (each - 1) as f32;
+                    // (It thins towards its tip.)
+                    (l.at(t), l.wide * (1.0 - 0.55 * t.powi(3)), chance)
                 })
-                .collect(),
-            5121,
-            nodes.len(),
-            "VEC4",
-        );
-        self.reads[c]["normalized"] = json!(true);
+            })
+            .collect();
+        let mut small = |v: &dyn Fn(&Point) -> [f32; 4]| {
+            let bytes = shades
+                .iter()
+                .flat_map(v)
+                .map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8)
+                .collect();
+            let i = self.read(bytes, 5121, nodes.len(), "VEC4");
+            self.reads[i]["normalized"] = json!(true);
+            i
+        };
+        // (Its colour by its square root; its width in parts of four tenths of a millimetre.)
+        let c = small(&|(s, wide, _)| {
+            [
+                s.colour.x.sqrt(),
+                s.colour.y.sqrt(),
+                s.colour.z.sqrt(),
+                wide / 0.0004,
+            ]
+        });
+        // (How much it bends light, from 1.4 to 1.6; how worn it is; how much goes through it; and its chance.)
+        let f = small(&|(s, _, chance)| [(s.index - 1.4) / 0.2, s.worn, s.clear, *chance]);
         let t = self.read(
             s.iter().flat_map(|l| l.on.to_le_bytes()).collect(),
             5125,
@@ -393,13 +408,13 @@ impl File {
             "SCALAR",
         );
         let places = self.places(&nodes);
-        let plain = self.colours(s.iter().flat_map(|l| [l.colour; NODES]), nodes.len());
-        let points = json!({"mode": 0, "attributes": {"POSITION": places, "COLOR_0": plain, "_COULEUR": c}, "indices": self.indices(&[0], nodes.len()), "material": material, "extras": {"this": {"sur": on, "noeuds": NODES, "triangles": t}}});
+        let plain = self.colours(shades.iter().map(|s| s.0.colour), nodes.len());
+        let points = json!({"mode": 0, "attributes": {"POSITION": places, "COLOR_0": plain, "_COULEUR": c, "_FIBRE": f}, "indices": self.indices(&[0], nodes.len()), "material": material, "extras": {"this": {"sur": on, "noeuds": each, "triangles": t}}});
         // (The same points, joined from the root to the tip, for a reader that only knows lines.)
         let joined: Vec<u32> = (0..s.len())
             .flat_map(|i| {
-                (0..NODES - 1).flat_map(move |k| {
-                    let a = (i * NODES + k) as u32;
+                (0..each - 1).flat_map(move |k| {
+                    let a = (i * each + k) as u32;
                     [a, a + 1]
                 })
             })
@@ -548,8 +563,9 @@ mod root_sidecar_tests {
     #[test]
     fn refuses_wrong_rank_part_count_and_invalid_source() {
         let l = Long {
-            nodes: [Vec3::ZERO; crate::locks::NODES],
-            colour: Vec3::ONE,
+            nodes: vec![Vec3::ZERO; 24],
+            fibre: crate::fibre::Fibre::of(Vec3::splat(0.5)),
+            length: 0.1,
             wide: 0.0001,
             on: 9,
         };
@@ -1525,7 +1541,8 @@ mod lead_transition_tests {
             for field in ["points", "teintes"] {
                 same_data(&a, ba, &x[field], &b, bb, &y[field]);
             }
-            if x["noeuds"] != 20 {
+            // (Short hair has five points; long hair, as many as its turns ask for.)
+            if x["noeuds"] == 5 {
                 assert!(x.get("rootAnchors").is_none() && y.get("rootAnchors").is_none());
                 continue;
             }

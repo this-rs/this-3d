@@ -718,8 +718,8 @@ mod tests {
             assert_eq!(plain.locks[k].len(), source.locks[k].len());
             for (p, q) in plain.locks[k].iter().zip(&source.locks[k]) {
                 assert_eq!(
-                    (&p.nodes, p.colour, p.wide, p.on),
-                    (&q.nodes, q.colour, q.wide, q.on)
+                    (&p.nodes, p.fibre, p.length, p.wide, p.on),
+                    (&q.nodes, q.fibre, q.length, q.wide, q.on)
                 );
             }
         }
