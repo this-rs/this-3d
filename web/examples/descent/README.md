@@ -1863,3 +1863,12 @@ contact at 800 × 450 and then checks that an uncropped render produces
 identical pixels. The two bands interfere in the full simulation, so
 the change in a neighbourhood cannot be attributed exclusively to one
 limb. Use `descent-limb-waves.test.mjs` for isolated sources.
+
+### Timing the street run
+
+In the hardware build with a survey, open `#mesure-ville`. The 35-second
+run uses the same contact solver while the camera sweeps and zooms.
+The report separates the climb, road entrance and avenue. WebGL fences
+confirm completed draws. P95 measures the gaps between confirmations.
+Keep the tab visible at a fixed size. A software context cannot certify
+the hardware target.

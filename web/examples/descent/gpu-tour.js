@@ -3,6 +3,8 @@ import {createGpuCadence} from './gpu-cadence.js';
 import {horizonEpoch,horizonMotion} from './horizon-motion.js';
 import {rendererInfo} from './render-support.js';
 import {stepTour,stepLens,entryTimes} from './step-tour.js';
+import {districtSite} from './district-site.js';
+import {createWalker,advanceWalker} from './walk.js';
 import {sceneStart} from './scene-start.js';
 
 const orbitSeconds=5;
@@ -40,12 +42,38 @@ const stepPhases=['Terre','Sable','Herbe','Gravillons'].flatMap(name=>[name+' ·
 tours.set('#mesure-rive',{shore:true,detailed:true,phases:['Course et entrée','Fond et appuis'],duration:entryTimes.run,hour:12,epoch:0,day:80});
 tours.set('#mesure-pas',{steps:true,detailed:true,phases:stepPhases,duration:grounds.length*passSeconds,hour:12,epoch:0,day:80});
 tours.set('#mesure-lisiere',{edge:true,detailed:true,phases:['Descente','Remontée'],duration:10,hour:12,epoch:0,day:80});
+if(districtSite)tours.set('#mesure-ville',{town:true,detailed:true,duration:35,
+  phases:['Montée du lac','Entrée en ville','Avenue et zoom'],hour:13,epoch:0,day:100});
 export function tourRoute(hash){return tours.get(hash);}
 const number=new Intl.NumberFormat('fr-FR',{maximumFractionDigits:1});
 
 // One pass through the normal scene with its native buffers and real
 // walker, waves, weather and dive. Only the input and camera are scripted.
 export function gpuTour(view,route=standard){
+  if(route.town){
+    const pose=sceneStart('#course-ville');
+    const walk=createWalker(view.walkHeight,view.obstacles,{swim:true,inertia:true,contact:view.contact});
+    const look={...pose,thirdPerson:true,footContact:true,elapsed:0,distance:0,weatherTime:0};
+    let frame=0;
+    return t=>{
+      // Preserve the swept contacts on slow frames. Turning and zooming
+      // the camera never change the direction of the runner.
+      const time=Math.min(route.duration,t);
+      const goal=Math.round(time*60);
+      while(frame<goal){
+        look.yaw=pose.yaw;
+        const running=look.z<pose.runTo;
+        advanceWalker(walk,look,{forward:running?1:0,run:running},1/60);
+        frame++;
+      }
+      look.time=look.fallTime=time;
+      look.yaw=pose.yaw+.32*Math.sin(time*.58);
+      look.detail=.68*(1-Math.cos(time*2*Math.PI/7));
+      if(view.waiting(1,1,look))return;
+      view.draw(1,look);
+      return look.z<12?0:look.z<50?1:2;
+    };
+  }
   if(route.shore){
     const advance=stepTour(view,'course-eau');
     return t=>{

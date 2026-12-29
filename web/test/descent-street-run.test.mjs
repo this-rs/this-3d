@@ -76,3 +76,21 @@ test('crossing at walking speed, collisions at a wall, parked car and planted tr
     ok(Math.abs(pose.x-x)<.13,`x=${pose.x} instead of ${x}`);
   }
 });
+
+test('GPU street pass measures the route through zooms without skipping a kerb after a slow draw',async()=>{
+  const {gpuTour,tourRoute}=await import('../examples/descent/gpu-tour.js');
+  const route=tourRoute('#mesure-ville'),phases=new Set();
+  let last=-32.6,closest=0,preparing=true;
+  const draw=gpuTour({walkHeight:height,obstacles,waiting:()=>preparing,draw(progress,look){
+    equal(progress,1);
+    equal(look.thirdPerson,true);
+    ok(Math.abs(look.x)<1.e-6&&look.z>=last-.001&&look.z-last<1.01);
+    last=look.z;
+    closest=Math.max(closest,look.detail);
+  }},route);
+  equal(draw(0),undefined);
+  preparing=false;
+  for(let i=0;i<=route.duration*5;i++)phases.add(draw(i/5));
+  equal(phases.size,3);
+  ok(last>=site.z&&last<site.z+2&&closest>1.3);
+});

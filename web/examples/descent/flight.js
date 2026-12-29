@@ -1367,7 +1367,9 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
         avatar.mesh.layers.mask=lead.group.visible?0:1;
         if(lead.group.visible){
           camera.updateMatrixWorld();
-          lead.update(camera,size.y,elapsed,avatar);
+          // A dry, planted walker can stop its gait clock. Blinks and
+          // hair still follow the live surface clock, including at rest.
+          lead.update(camera,size.y,time,avatar,moving);
         }
       }
       // The old fixed 2 km switch changed terrain batches and the entire

@@ -162,7 +162,7 @@ export async function createPeopleLead(bytes){
     active=next.reset().fadeIn(.32).play();
   }
   return {group,play,
-    update(camera,height,seconds,avatar){
+    update(camera,height,seconds,avatar,moving=!!avatar){
       gaze.restore();
       mixer.setTime(seconds);
       if(avatar){
@@ -170,7 +170,7 @@ export async function createPeopleLead(bytes){
         group.quaternion.copy(avatar.mesh.quaternion);
         walk(avatar.mesh.material.uniforms.joints.value,avatar.soles);
       }
-      gaze.update(camera,seconds,1-rest.getEffectiveWeight(),!!avatar);
+      gaze.update(camera,seconds,1-rest.getEffectiveWeight(),moving);
       group.updateMatrixWorld(true);
       hair.update(camera,height,seconds);
     },
