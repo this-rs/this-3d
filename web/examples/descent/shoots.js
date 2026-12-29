@@ -60,13 +60,14 @@ const vertexShader=plantWindGLSL+/* glsl */`
       weight=foot.w;
       const float unfold=1.;
     #endif
-    open=pigment.w;
     #ifdef GROWN
+      open=2.*fract(pigment.w);
       family=kind;
       const float twist=0.;
       // Only what stands on this stretch of the twig: metres from its end.
-      if(-node>axis.w||-node<=width.w){gl_Position=vec4(0.,0.,2.,1.);return;}
+      if(-node>axis.w-.002*floor(pigment.w)||-node<=width.w){gl_Position=vec4(0.,0.,2.,1.);return;}
     #else
+      open=pigment.w;
       float twist=width.w;
     #endif
     vec3 n=cross(width.xyz,axis.xyz);

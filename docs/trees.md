@@ -49,7 +49,8 @@ between two leaves. Within two metres of the eye the leaves are geometry, from t
 
 A twig of a conifer is worked out needle by needle, in space (`needles.js`): ten thousand of them on that of a spruce. A shoot is a round brush, as wide at its end as at
 its foot, and not a feather. The geometry near the eye is these needles, and so are the two pictures of them, from above and from the side: a spruce twig is as thick as
-its shoots hang low, and is not a flat card from where one stands.
+its shoots hang low, and is not a flat card from where one stands. Its
+needles begin at the bark of what bears it (`inWood` in `tree-mesh.js`).
 
 Where a limb comes out of a trunk both have one skin (`join` in `tree-mesh.js`): the first rings of the limb lie on the smooth minimum of the two distances, and take
 the bark of the trunk with them.

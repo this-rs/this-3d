@@ -4,7 +4,7 @@ import {daylightGLSL} from '../../src/daylight.js';
 import {sunMapGLSL} from './sun-map.js';
 import {scoreGLSL} from './shoots.js';
 import {tonesGLSL,leafShadeGLSL} from './leaf-look.js';
-import {boxOf,buildTree,packedTree,restoreTree,startTree,long,ranges,reach,sprayBytes,under} from './tree-mesh.js';
+import {boxOf,buildTree,inWood,packedTree,restoreTree,startTree,long,ranges,reach,sprayBytes,under} from './tree-mesh.js';
 import {instanceWrites} from './meadow.js';
 import {createClearance} from './clearance.js';
 import * as THREE from 'three';
@@ -189,7 +189,7 @@ const fragmentShader='#ifndef CAST\n'+daylightGLSL+'\n#endif\n'+/* glsl */`
       skinTone=mix(skinTone,vec3(.07,.095,.03),.7*moss);
       vec2 spots=throughTrees(ray+cameraPosition+n*.04,.14,.10);
       float direct=max(0.,dot(n,light))*mix(lit.x,spots.x,spots.y)*day;
-      c=skinTone*(sunny*direct+(blue*lit.y*(.62+.38*n.y)+vec3(.62,.80,.40)*(.16*lit.x*day+.20*lit.y)*(1.-.5*n.y))*(.35+.9*grain));
+      c=skinTone*(sunny*direct+(blue*lit.y*(.62+.38*n.y)+vec3(.62,.72,.44)*(.16*lit.x*day+.36*lit.y+.07*day)*(1.-.5*n.y))*(.35+.9*grain));
     }else{
       vec2 st=look.xy;
       vec2 du=dFdx(st),dv=dFdy(st);
@@ -431,6 +431,7 @@ export function createTimber(trees,{sun,air,foliar,bark,shadows,near,around}){
   function stand(tree,data,i,cut){
     const v=new DataView(tree.spray.buffer,tree.spray.byteOffset,tree.spray.byteLength),out=new Float32Array(16*tree.sprays);
     const k=data[i+3]/tree.height,c=data[i+4],s=data[i+5],wide=Math.sqrt(data[i+8]),family=Math.round(.5*data[i+11]);
+    const bark=inWood(tree);
     let many=0;
     for(let n=0;n<tree.sprays;n++){
       const o=n*sprayBytes,t=16*many,axis=v.getUint16(o+24,true);
@@ -454,7 +455,9 @@ export function createTimber(trees,{sun,air,foliar,bark,shadows,near,around}){
       out[t+13]=data[i+11]-2*family;
       const rank=n/tree.sprays*97;
       out[t+14]=rank-Math.floor(rank);
-      out[t+15]=tree.spray[o+23]/255;
+      // The open sky as half of what is over a whole number, and that is how
+      // much of the stretch is in the wood of its bearer, in two millimetres.
+      out[t+15]=Math.ceil(500*bark[n])+.5*tree.spray[o+23]/255;
     }
     // A shoot with score < 9 must be within this distance on every
     // axis. Each eye cell sees its own slab and both neighbours. Keep
