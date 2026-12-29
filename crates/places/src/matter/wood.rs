@@ -86,6 +86,7 @@ struct Grain {
     rings: f32,
     fibres: f32,
     phase: f32,
+    ratio_x: f32,
 }
 impl Grain {
     fn new(side: usize, metres: f32, seed: u32) -> Self {
@@ -94,6 +95,7 @@ impl Grain {
             rings: frequency(0.018),
             fibres: frequency(0.0025),
             phase: TAU * crate::noise::unit(crate::noise::hash(0, 0, seed)),
+            ratio_x: 1.0,
         }
     }
     fn at(self, face: Face, u: f32, v: f32) -> (f32, f32) {
@@ -125,7 +127,7 @@ impl Grain {
                 // material itself match on opposite sides of the repeat.
                 let x = (0.5 * TAU * (u + 0.19)).sin();
                 let y = (0.5 * TAU * (v + 0.31)).sin();
-                let r = x.hypot(y) / std::f32::consts::PI;
+                let r = (x * self.ratio_x).hypot(y) / std::f32::consts::PI;
                 (
                     TAU * self.rings * r + self.phase,
                     TAU * self.fibres * r + 0.12 * (TAU * u).sin(),
@@ -149,12 +151,26 @@ impl Grain {
 /// The diffuse picture is a neutral modulation (the caller's linear wood colour
 /// is still the base colour factor), material factors retain the chosen finish.
 pub fn finish(face: Face, seed: u32, side: usize, metres: f32) -> Result<Picture, String> {
-    if !valid(side, metres) {
+    finish_metric(face, seed, side, [metres, metres])
+}
+/// Physically rectangular repeating material chart. One period around the
+/// actual reference circumference; the longitudinal period remains the
+/// material's normal metric repeat. The height gradient is scaled by the
+/// separate physical texel sizes, before normalization.
+pub fn finish_metric(
+    face: Face,
+    seed: u32,
+    side: usize,
+    metres: [f32; 2],
+) -> Result<Picture, String> {
+    if !valid(side, metres[0]) || !valid(side, metres[1]) {
         return Err("invalid wood finish dimensions".into());
     }
-    let g = Grain::new(side, metres, seed);
+    let mut g = Grain::new(side, metres[1], seed);
+    g.ratio_x = metres[0] / metres[1];
     let pixel = 1.0 / side as f32;
-    let texel = metres * pixel;
+    let texel_x = metres[0] * pixel;
+    let texel_y = metres[1] * pixel;
     let mut texels = vec![[[0u8; 3]; 3]; side * side];
     let byte = |x: f32| (x.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
     rows(side, &mut texels, |j, row| {
@@ -162,8 +178,10 @@ pub fn finish(face: Face, seed: u32, side: usize, metres: f32) -> Result<Picture
             let u = (i as f32 + 0.5) * pixel;
             let v = 1.0 - (j as f32 + 0.5) * pixel;
             let (late, fine) = g.at(face, u, v);
-            let dx = (g.height(face, u + pixel, v) - g.height(face, u - pixel, v)) / (2.0 * texel);
-            let dy = (g.height(face, u, v + pixel) - g.height(face, u, v - pixel)) / (2.0 * texel);
+            let dx =
+                (g.height(face, u + pixel, v) - g.height(face, u - pixel, v)) / (2.0 * texel_x);
+            let dy =
+                (g.height(face, u, v + pixel) - g.height(face, u, v - pixel)) / (2.0 * texel_y);
             let lean = Vec3::new(-dx, -dy, 1.0).normalize();
             let light = 0.985 - 0.19 * late - 0.033 * fine;
             let screen = if light <= 0.003_130_8 {
@@ -185,11 +203,135 @@ pub fn finish(face: Face, seed: u32, side: usize, metres: f32) -> Result<Picture
     let part = |k: usize| texels.iter().map(|t| t[k]).collect();
     Ok(Picture {
         side,
-        metres,
+        metres: metres[0],
         colour: part(0),
         lean: part(1),
         grain: part(2),
     })
+}
+
+#[derive(Debug)]
+pub(crate) struct AuthoredSheet {
+    pub sheet: Sheet,
+    pub face: Face,
+    pub repeat_v: f32,
+    pub tangents: Vec<[f32; 4]>,
+}
+
+/// Preserve native per-corner metre charts, including a duplicated UV seam
+/// with the same geometric vertex. Invalid explicit charts are never replaced
+/// by a dominant face projection.
+pub(crate) fn authored_sheets(
+    mesh: &Mesh,
+    metres: f32,
+    side: usize,
+) -> Result<Vec<AuthoredSheet>, String> {
+    use this_3d_mesh_edit::poly::metric_uv::{Grain, triangle_quality};
+    let charts = mesh
+        .material_chart
+        .as_ref()
+        .ok_or("no authored material chart")?;
+    if mesh.indices.len() % 3 != 0 || charts.len() != mesh.indices.len() / 3 || !valid(side, metres)
+    {
+        return Err("authored material chart count or repeat".into());
+    }
+    let mut sheets =
+        std::collections::BTreeMap::<(u8, u32), (Sheet, HashMap<(u32, [u32; 2]), u32>)>::new();
+    for (tri, chart) in mesh.indices.as_chunks::<3>().0.iter().zip(charts) {
+        if tri.iter().any(|&i| i >= mesh.count()) {
+            return Err("authored chart index".into());
+        }
+        let p = tri.map(|i| mesh.place(i).as_dvec3().to_array());
+        triangle_quality(p, chart.uv_m.map(|uv| uv.map(f64::from)))?;
+        let repeat = chart.wrap_m.unwrap_or(metres);
+        if !valid(side, repeat) {
+            return Err("authored chart wrap period".into());
+        }
+        let kind = if chart.grain == Grain::Along { 0 } else { 1 };
+        let (sheet, ids) = sheets.entry((kind, repeat.to_bits())).or_default();
+        for (i, &vertex) in tri.iter().enumerate() {
+            let q = [chart.uv_m[i][0] / metres, 1.0 - chart.uv_m[i][1] / repeat];
+            if q.iter().any(|v| !v.is_finite()) {
+                return Err("nonfinite authored chart".into());
+            }
+            let next = sheet.vertices.len() as u32;
+            let at = *ids.entry((vertex, q.map(f32::to_bits))).or_insert(next);
+            if at == next {
+                sheet.vertices.push(Shown {
+                    vertex,
+                    at: q,
+                    tint: Vec3::from_slice(&mesh.vertices[vertex as usize * STRIDE + 6..])
+                        .min(Vec3::ONE),
+                });
+            }
+            sheet.indices.push(at);
+        }
+    }
+    sheets
+        .into_iter()
+        .map(|((kind, repeat), (sheet, _))| {
+            let tangents = tangents(mesh, &sheet)?;
+            Ok(AuthoredSheet {
+                sheet,
+                face: if kind == 0 { Face::Along } else { Face::Across },
+                repeat_v: f32::from_bits(repeat),
+                tangents,
+            })
+        })
+        .collect()
+}
+
+/// GLTF tangent xyz is an orthonormal local material frame, not the gradient
+/// amplitude of normalized UV. Its w is the handedness of the (V down) chart.
+/// The native loader retains xyz; the shader independently determines
+/// handedness per triangle. Seam duplicate vertices share the same tangent
+/// sum for continuous charts, so the normal doesn't jump at the wrap.
+fn tangents(mesh: &Mesh, sheet: &Sheet) -> Result<Vec<[f32; 4]>, String> {
+    let mut sums = HashMap::<u32, (Vec3, Vec3)>::new();
+    for t in sheet.indices.as_chunks::<3>().0 {
+        let v = t.map(|i| sheet.vertices[i as usize]);
+        let [a, b, c] = v.map(|v| mesh.place(v.vertex));
+        let e = b - a;
+        let f = c - a;
+        let x = Vec2::from_array(v[1].at) - Vec2::from_array(v[0].at);
+        let y = Vec2::from_array(v[2].at) - Vec2::from_array(v[0].at);
+        let det = x.x * y.y - x.y * y.x;
+        if !det.is_finite() || det.abs() < 1e-12 {
+            return Err("degenerate normalized authored chart".into());
+        }
+        let du = (e * y.y - f * x.y) / det;
+        let dv = (f * x.x - e * y.x) / det;
+        let weight = e.cross(f).length();
+        for p in v {
+            let sum = sums.entry(p.vertex).or_insert((Vec3::ZERO, Vec3::ZERO));
+            sum.0 += du.normalize() * weight;
+            sum.1 += dv.normalize() * weight;
+        }
+    }
+    sheet
+        .vertices
+        .iter()
+        .map(|v| {
+            let n = Vec3::from_slice(&mesh.vertices[v.vertex as usize * STRIDE + 3..])
+                .normalize_or_zero();
+            let &(t, b) = sums.get(&v.vertex).ok_or("missing authored tangent")?;
+            let along = (t - n * n.dot(t)).normalize_or_zero();
+            if !n.is_finite()
+                || !along.is_finite()
+                || n.length_squared() < 0.99
+                || along.length_squared() < 0.99
+                || !b.is_finite()
+            {
+                return Err("degenerate authored tangent frame".into());
+            }
+            let sign = if n.cross(along).dot(b) < 0.0 {
+                -1.0
+            } else {
+                1.0
+            };
+            Ok([along.x, along.y, along.z, sign])
+        })
+        .collect()
 }
 
 #[cfg(test)]

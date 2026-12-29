@@ -166,7 +166,13 @@ fn finish_axis(part: &crate::dress::Part, side: usize) -> Option<usize> {
     {
         return None;
     }
-    wood::axis(&part.mesh)
+    if m.surface == Some(Surface::Wood) && part.mesh.material_chart.is_some() {
+        wood::authored_sheets(&part.mesh, m.metres, side)
+            .ok()
+            .map(|_| 0)
+    } else {
+        wood::axis(&part.mesh)
+    }
 }
 
 /// The same exporter, with one editable object name for each stand (a group may name several
@@ -183,6 +189,20 @@ pub fn write_labeled(
     }
     if labels.len() != d.stands.len() || labels.iter().any(|id| id.is_empty() || id.len() > 128) {
         return Err("labels do not match the dressing stands".into());
+    }
+    for (i, p) in d.parts.iter().enumerate() {
+        if p.matter.surface == Some(Surface::Wood) && p.mesh.material_chart.is_some() {
+            wood::authored_sheets(&p.mesh, p.matter.metres, side)
+                .map_err(|e| format!("authored wood chart: {e}"))?;
+            if d.stands
+                .iter()
+                .filter(|s| s.part == i)
+                .flat_map(|s| &s.spots)
+                .any(|s| s.scale != Vec3::ONE)
+            {
+                return Err("metric authored wood chart needs scale baked into geometry".into());
+            }
+        }
     }
     if d.parts.iter().any(|p| {
         matches!(p.matter.surface, Some(Surface::Wood | Surface::Plaster))
@@ -208,7 +228,7 @@ fn write_impl(d: &Dressing, view: View, side: usize, labels: Option<&[String]>) 
         Wood(wood::Face),
         Plaster,
     }
-    let mut finish_faces: HashMap<(FinishFace, u32), usize> = HashMap::new();
+    let mut finish_faces: HashMap<(FinishFace, u32, u32), usize> = HashMap::new();
     let mut images: Vec<Value> = Vec::new();
     let mut flame = None;
     for (stand, s) in d.stands.iter().enumerate() {
@@ -332,25 +352,46 @@ fn write_impl(d: &Dressing, view: View, side: usize, labels: Option<&[String]>) 
             }));
             continue;
         }
-        if let Some(axis) = matches!(m.surface, Some(Surface::Wood | Surface::Plaster))
-            .then(|| finish_axis(part, side))
-            .flatten()
+        let metric_scale_ok =
+            part.mesh.material_chart.is_none() || s.spots.iter().all(|p| p.scale == Vec3::ONE);
+        if let Some(axis) = (metric_scale_ok
+            && matches!(m.surface, Some(Surface::Wood | Surface::Plaster)))
+        .then(|| finish_axis(part, side))
+        .flatten()
         {
-            let sheets = if m.surface == Some(Surface::Wood) {
+            let sheets = if m.surface == Some(Surface::Wood) && part.mesh.material_chart.is_some() {
+                wood::authored_sheets(&part.mesh, m.metres, side)
+                    .expect("checked authored metric chart")
+                    .into_iter()
+                    .map(|a| {
+                        (
+                            a.sheet,
+                            FinishFace::Wood(a.face),
+                            a.repeat_v,
+                            Some(a.tangents),
+                        )
+                    })
+                    .collect()
+            } else if m.surface == Some(Surface::Wood) {
                 let [along, across] = wood::sheets(&part.mesh, m.metres, axis);
                 vec![
-                    (along, FinishFace::Wood(wood::Face::Along)),
-                    (across, FinishFace::Wood(wood::Face::Across)),
+                    (along, FinishFace::Wood(wood::Face::Along), m.metres, None),
+                    (across, FinishFace::Wood(wood::Face::Across), m.metres, None),
                 ]
             } else {
-                vec![(cover(&part.mesh, m.metres), FinishFace::Plaster)]
+                vec![(
+                    cover(&part.mesh, m.metres),
+                    FinishFace::Plaster,
+                    m.metres,
+                    None,
+                )]
             };
             let (places, normals, tints) = (of(0), of(3), of(6));
             // Same tint and linear base factor as the ordinary material path.
             let most = tints.iter().map(|c| c.max_element()).fold(1e-3, f32::max);
             let mean = [0, 1, 2].map(|k| (m.colours[0][k] + m.colours[1][k]) / 2.0);
             let mut primitives = Vec::new();
-            for (mut sheet, face) in sheets {
+            for (mut sheet, face, repeat_v, tangents) in sheets {
                 // Local part-slot variation, with no extra images. All stands of
                 // one part share its grain. Labels only name output nodes; adding
                 // or changing a label must not change exported material/mesh data.
@@ -374,10 +415,12 @@ fn write_impl(d: &Dressing, view: View, side: usize, labels: Option<&[String]>) 
                 // The shared picture writer and reader, as for stone. A repeat at
                 // this physical size is generated once per type of cut.
                 let first = *finish_faces
-                    .entry((face, m.metres.to_bits()))
+                    .entry((face, m.metres.to_bits(), repeat_v.to_bits()))
                     .or_insert_with(|| {
                         let made = match face {
-                            FinishFace::Wood(which) => wood::finish(which, 17, side, m.metres),
+                            FinishFace::Wood(which) => {
+                                wood::finish_metric(which, 17, side, [m.metres, repeat_v])
+                            }
                             FinishFace::Plaster => plaster::finish(17, side, m.metres),
                         }
                         .expect("checked dimensions");
@@ -395,19 +438,26 @@ fn write_impl(d: &Dressing, view: View, side: usize, labels: Option<&[String]>) 
                         .map(|v| l[v.vertex as usize])
                         .collect()
                 };
-                let attributes = json!({
+                let mut attributes = json!({
                     "POSITION": f.threes(&own(&places), true),
                     "NORMAL": f.threes(&own(&normals).iter().map(|n| n.normalize_or(Vec3::Y)).collect::<Vec<_>>(), false),
                     "COLOR_0": f.threes(&own(&tints).iter().map(|c| (*c / most).max(Vec3::ZERO)).collect::<Vec<_>>(), false),
                     "TEXCOORD_0": f.hold(sheet.vertices.iter().flat_map(|v| v.at.map(f32::to_le_bytes)), 34962, json!({"componentType": 5126, "count": sheet.vertices.len(), "type": "VEC2"})),
                 });
+                if let Some(tv) = &tangents {
+                    attributes["TANGENT"] = json!(f.hold(
+                        tv.iter().flat_map(|v| v.map(f32::to_le_bytes)),
+                        34962,
+                        json!({"componentType":5126,"count":tv.len(),"type":"VEC4"})
+                    ));
+                }
                 let indices = f.hold(
                     sheet.indices.iter().map(|i| i.to_le_bytes()),
                     34963,
                     json!({"componentType": 5125, "count": sheet.indices.len(), "type": "SCALAR"}),
                 );
                 primitives.push(json!({"attributes": attributes, "indices": indices, "material": materials.len()}));
-                materials.push(json!({
+                let mut made = json!({
                     "pbrMetallicRoughness": {
                         "baseColorFactor": [(mean[0] * most).min(1.0), (mean[1] * most).min(1.0), (mean[2] * most).min(1.0), 1.0],
                         "baseColorTexture": {"index": first}, "metallicRoughnessTexture": {"index": first+2},
@@ -415,7 +465,12 @@ fn write_impl(d: &Dressing, view: View, side: usize, labels: Option<&[String]>) 
                     },
                     "normalTexture": {"index": first+1}, "occlusionTexture": {"index": first+2},
                     "extras": {"kind": "solid", "surface": surface(m.surface.expect("checked finish")), "metres": m.metres, "cut": match face { FinishFace::Wood(wood::Face::Along) => "along", FinishFace::Wood(wood::Face::Across) => "across", FinishFace::Plaster => "trowel" }},
-                }));
+                });
+                if tangents.is_some() {
+                    made["extras"]["metric_chart"] = json!(true);
+                    made["extras"]["metres_v"] = json!(repeat_v);
+                }
+                materials.push(made);
             }
             meshes.push(json!({"primitives": primitives}));
             nodes.extend(s.spots.iter().map(|p| {
@@ -831,6 +886,114 @@ mod tests {
             }
         }
         d.parts[0].matter.metres = 0.0;
+        assert!(write_labeled(&d, View::Inside, 128, &labels).is_err());
+    }
+    #[test]
+    fn native_curved_charts_reach_real_picture_loader_and_tangents() {
+        use crate::chair::{Brief, Design, parts};
+        let brief = Brief {
+            footprint_mm: [460, 450],
+            height_mm: 900,
+            seat_width_at_least_mm: 380,
+            seat_depth_at_least_mm: 340,
+            seat_height_mm: [420, 460],
+            support_mm: [100, 100],
+            seed: 17,
+        };
+        let design = Design::solve(brief).unwrap();
+        let pieces = parts(&design, brief).unwrap();
+        let mut d = Dressing::default();
+        for p in pieces.into_iter().filter(|p| {
+            p.name == "seat-shell"
+                || p.name == "continuous-rear-bentwood-frame"
+                || p.name == "molded-back"
+        }) {
+            let k = d.parts.len();
+            assert!(p.mesh.material_chart.is_some());
+            d.parts.push(dress::Part {
+                mesh: p.mesh,
+                matter: dress::Matter::plain([0.3, 0.16, 0.07], [0.3, 0.16, 0.07])
+                    .of(Surface::Wood, 0.6),
+            });
+            d.stands.push(dress::Stand {
+                part: k,
+                spots: vec![Spot {
+                    p: Vec3::ZERO,
+                    turn: 0.0,
+                    scale: Vec3::ONE,
+                    tone: 0.0,
+                }],
+                shadow: true,
+                range: [0.0, 100.0],
+                seen: Seen::Always,
+            });
+        }
+        assert_eq!(d.parts.len(), 3);
+        let labels = ["seat".into(), "frame".into(), "back".into()];
+        let file = write_labeled(&d, View::Inside, 128, &labels).unwrap();
+        let len = u32::from_le_bytes(file[12..16].try_into().unwrap()) as usize;
+        let json: Value = serde_json::from_slice(&file[20..20 + len]).unwrap();
+        assert!(
+            json["materials"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|m| m["extras"]["metric_chart"] == true)
+        );
+        assert!(
+            json["materials"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|m| m["extras"]["metres_v"].as_f64().unwrap() < 0.2)
+        );
+        for mesh in json["meshes"].as_array().unwrap() {
+            for primitive in mesh["primitives"].as_array().unwrap() {
+                assert!(
+                    primitive["attributes"]["TANGENT"].is_number()
+                        && primitive["attributes"]["TEXCOORD_0"].is_number()
+                );
+            }
+        }
+        let read = this_3d_clusters::glb::read(&file).unwrap();
+        assert_eq!(read.triangles.len(), d.triangles());
+        assert_eq!(read.tangents.len(), read.positions.len());
+        for (t, n) in read.tangents.iter().zip(&read.normals) {
+            let t = Vec3::from_array(*t);
+            let n = Vec3::from_array(*n);
+            assert!((t.length() - 1.0).abs() < 2e-5);
+            assert!(t.dot(n).abs() < 2e-4);
+        }
+        // Compare all geometric triangles to the source with no dependence
+        // on UV seam vertex splits or grouping by wood cut/period.
+        let key = |points: [[f32; 3]; 3]| {
+            let mut k = points.map(|v| v.map(|x| if x == 0.0 { 0 } else { x.to_bits() }));
+            k.sort_unstable();
+            k
+        };
+        let mut expected = Vec::new();
+        for p in &d.parts {
+            for t in p.mesh.indices.as_chunks::<3>().0 {
+                expected.push(key(t.map(|i| p.mesh.place(i).to_array())));
+            }
+        }
+        let mut actual: Vec<_> = read
+            .triangles
+            .iter()
+            .map(|t| key(t.map(|i| read.positions[i as usize])))
+            .collect();
+        expected.sort_unstable();
+        actual.sort_unstable();
+        assert_eq!(expected, actual);
+        let mut invalid = d.clone();
+        invalid.parts[0].mesh.material_chart.as_mut().unwrap()[0].uv_m = [[0.0, 0.0]; 3];
+        assert!(write_labeled(&invalid, View::Inside, 128, &labels).is_err());
+        let mut stretched = d.clone();
+        for uv in &mut stretched.parts[0].mesh.material_chart.as_mut().unwrap()[0].uv_m {
+            uv[0] *= 0.001;
+        }
+        assert!(write_labeled(&stretched, View::Inside, 128, &labels).is_err());
+        d.stands[0].spots[0].scale = Vec3::new(1.0, 1.2, 1.0);
         assert!(write_labeled(&d, View::Inside, 128, &labels).is_err());
     }
 }

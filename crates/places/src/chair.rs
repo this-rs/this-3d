@@ -5,7 +5,7 @@
 //! are design constraints, not a seating standard or material-strength proof.
 
 use crate::design_choice::{ChoiceModel, Refusal, Resolved};
-use crate::shapes::Mesh;
+use crate::shapes::{MaterialChart, Mesh};
 use glam::Vec3;
 use serde_json::{Value, json};
 use std::f64::consts::TAU;
@@ -14,7 +14,9 @@ use this_3d_mesh_edit::{
     mechanical_fit::{ParallelPinFit, measure_parallel_pin},
     poly::{
         Maillage,
+        metric_uv::{self, FaceChart, Quality},
         primitives::{balayage, cercle, coudre},
+        surface::triangles_de,
         tri::to_mesh,
     },
 };
@@ -187,8 +189,15 @@ pub struct Part {
     pub name: String,
     pub slot: &'static str,
     pub mesh: Mesh,
+    pub chart_quality: Quality,
 }
-fn native(name: &str, slot: &'static str, p: Maillage) -> Result<Part, String> {
+fn native(
+    name: &str,
+    slot: &'static str,
+    p: Maillage,
+    charts: Vec<FaceChart>,
+    chart_quality: Quality,
+) -> Result<Part, String> {
     p.valider(Limits::default()).map_err(|e| e.to_string())?;
     if p.ouvertures().map_err(|e| e.to_string())? != 0 || p.volume() <= 0.0 {
         return Err(format!("unclosed chair part: {name}"));
@@ -205,19 +214,42 @@ fn native(name: &str, slot: &'static str, p: Maillage) -> Result<Part, String> {
             0.0,
         );
     }
-    mesh.indices = tri.faces.into_iter().flat_map(|f| f.vertices).collect();
+    if charts.len() != p.faces.len() {
+        return Err("native material chart face mismatch".into());
+    }
+    let mut tags = Vec::new();
+    for (face, chart) in p.faces.iter().zip(charts) {
+        tags.extend(std::iter::repeat_n(
+            chart,
+            triangles_de(&p.points(face)).len(),
+        ));
+    }
+    if tags.len() != tri.faces.len() {
+        return Err("native material chart triangle mismatch".into());
+    }
+    let mut material_chart = Vec::new();
+    for (face, chart) in tri.faces.into_iter().zip(tags) {
+        let uv = face.uv.ok_or("native chart was lost in triangulation")?;
+        material_chart.push(MaterialChart {
+            uv_m: uv.map(|x| x.map(|v| v as f32)),
+            grain: chart.grain,
+            wrap_m: chart.wrap_m.map(|v| v as f32),
+        });
+        mesh.indices.extend(face.vertices);
+    }
+    mesh.material_chart = Some(material_chart);
     Ok(Part {
         name: name.into(),
         slot,
         mesh,
+        chart_quality,
     })
 }
 fn sweep(name: &str, r: f64, path: &[[f64; 3]], scale: &[f64]) -> Result<Part, String> {
-    native(
-        name,
-        "frame",
-        balayage(&cercle(r, 24), path, scale, 0.0, false, true).map_err(|e| e.to_string())?,
-    )
+    let mut p =
+        balayage(&cercle(r, 24), path, scale, 0.0, false, true).map_err(|e| e.to_string())?;
+    let (charts, quality) = metric_uv::sweep(&mut p, 24).map_err(|e| format!("{name}: {e}"))?;
+    native(name, "frame", p, charts, quality)
 }
 fn ease(t: f64) -> f64 {
     t * t * (3.0 - 2.0 * t)
@@ -276,7 +308,10 @@ pub fn parts(design: &Design, b: Brief) -> Result<Vec<Part>, String> {
                 .collect::<Vec<_>>(),
         );
     }
-    out.push(native("seat-shell", "seat", coudre(&rings, false, true))?);
+    let mut seat = coudre(&rings, false, true);
+    let (charts, quality) = metric_uv::panel(&mut seat, 64, [1.0, 0.0, 0.0], [0.0, 1.0, 0.0])
+        .map_err(|e| format!("seat: {e}"))?;
+    out.push(native("seat-shell", "seat", seat, charts, quality)?);
     // Two separately turned front legs, with horizontal bearing caps.
     // The rear legs are not separately glued to the back: one continuous
     // native sweep below forms the full bentwood rear frame from foot to foot.
@@ -457,7 +492,10 @@ pub fn parts(design: &Design, b: Brief) -> Result<Vec<Part>, String> {
                 .collect::<Vec<_>>(),
         );
     }
-    out.push(native("molded-back", "seat", coudre(&rings, false, true))?);
+    let mut back = coudre(&rings, false, true);
+    let (charts, quality) = metric_uv::panel(&mut back, 48, [1.0, 0.0, 0.0], [0.0, 0.0, 1.0])
+        .map_err(|e| format!("back: {e}"))?;
+    out.push(native("molded-back", "seat", back, charts, quality)?);
     let limit = [
         b.footprint_mm[0] as f32 * 0.0005,
         b.height_mm as f32 * 0.001,
