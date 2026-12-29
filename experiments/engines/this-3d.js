@@ -16,7 +16,7 @@ export async function open(canvas, {field, folder}, _, {shadow, sunlight, error 
   await drawing.ready();
   drawing.resize(canvas.width, canvas.height);
   drawing.stand(field.things);
-  const four = v => [...v, 0], light = {sun: four(lights.sun), sunlight: four(sunlight), above: four(lights.above), below: four(lights.below)};
+  const four = v => [...v, 0], light = {sun: four(lights.sun), sunlight: four(sunlight), above: four(lights.above), below: four(lights.below), environment: {}};
   let before = null;
   return {
     name: `this-3d, WebGPU${error < 1 ? `, ${error} of a pixel off` : ''}`,

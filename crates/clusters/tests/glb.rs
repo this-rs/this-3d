@@ -257,6 +257,51 @@ fn a_part_without_normals_takes_its_own_beside_one_that_has_them() {
     assert_eq!(round.normals, [[0., 0., 1.]; 8]);
 }
 
+/// What lies over a surface is told by the colours of its vertices, and how rough it leaves it by the fourth part of them: but only where the file says that this is
+/// what it means, for elsewhere it is how much one sees through.
+#[test]
+fn a_file_tells_what_lies_over_a_surface() {
+    for (told, left) in [(false, 1.), (true, 0.25)] {
+        let mut file = square();
+        let colours = file.floats("VEC4", &[[0.5, 0.25, 1., 0.25]; 4], None);
+        file.json["meshes"][0]["primitives"][0]["attributes"]["COLOR_0"] = json!(colours);
+        let extras = if told {
+            json!({"alpha": "roughness"})
+        } else {
+            json!({})
+        };
+        let matter = file.push("materials", json!({"extras": extras}));
+        file.json["meshes"][0]["primitives"][0]["material"] = json!(matter);
+        // And a part beside it that is told of nothing has nothing over it.
+        let mut bare = file.json["meshes"][0]["primitives"][0].clone();
+        bare["attributes"]
+            .as_object_mut()
+            .expect("attributes")
+            .remove("COLOR_0");
+        file.json["meshes"][0]["primitives"]
+            .as_array_mut()
+            .expect("parts")
+            .push(bare);
+        file.stand(json!({"mesh": 0}));
+        let read = read(&file.bytes()).expect("a surface");
+        assert_eq!(read.tints[..4], [[0.5, 0.25, 1., left]; 4]);
+        assert_eq!(read.tints[4..], [[1.; 4]; 4]);
+        // It is in the clusters that are made of it.
+        let made = |source| cook(&source, Options::default()).expect("clusters").words;
+        let source = read.source();
+        assert_ne!(
+            made(source),
+            made(this_3d_clusters::Source {
+                tints: &[],
+                ..source
+            })
+        );
+    }
+    let mut plain = square();
+    plain.stand(json!({"mesh": 0}));
+    assert!(read(&plain.bytes()).expect("a surface").tints.is_empty());
+}
+
 /// Two triangles that meet at an edge, and a file that does not say how to light them.
 #[test]
 fn what_has_no_normals_is_seen_in_facets_unless_it_is_to_be_smooth() {

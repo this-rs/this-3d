@@ -20,7 +20,7 @@ export async function open(canvas, {places, folder}, {side, lights}) {
   drawing.resize(canvas.width, canvas.height);
   drawing.make(places.map((_, k) => side ? {picture: k, baseColor: [1, 1, 1], roughness: 1, metallic: 1} : {baseColor: [0.35, 0.3, 0.22], roughness: 0.9}));
   drawing.stand(places.map(([x, y, z], k) => ({surface: 0, rows: [1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, z], matter: k})));
-  const four = v => [...v, 0], light = {sun: four(lights.sun), sunlight: four(lights.sunlight), above: four(lights.above), below: four(lights.below), shadow: false, steady: true};
+  const four = v => [...v, 0], light = {sun: four(lights.sun), sunlight: four(lights.sunlight), above: four(lights.above), below: four(lights.below), shadow: false, steady: true, environment: {}};
   let calm = 0, since = 0;
   return {
     name: 'this-3d, WebGPU',

@@ -553,6 +553,64 @@ fn gone(at: vec2<f32>, before: vec4<f32>) -> vec2<f32> {
   return (at - view.aside.xy) / vec2<f32>(view.size) - then_;
 }
 
+// What comes back along the way that a smooth surface sends the eye, one for each two by two pixels, and how far from the eye that way
+// began (`glance.wgsl`, `shine.wgsl`).
+@group(1) @binding(17) var glossy: texture_2d<f32>;
+// And which way each of them went.
+@group(1) @binding(18) var glossy_way: texture_2d<u32>;
+
+// What one of those ways tells of a pixel that is `ahead` of the eye and sends it along `goes`: its light; how much of it left from as
+// far as the pixel is, nothing if from nearer or farther; and how far its way is from that of the pixel.
+struct Tells {
+  light: vec3<f32>,
+  level: f32,
+  apart: f32,
+}
+fn tells_of(c: vec2<i32>, ahead: f32, goes: vec3<f32>) -> Tells {
+  if (any(c < vec2<i32>(0)) || any(c >= vec2<i32>((view.size + 1u) / 2u))) {
+    return Tells(vec3<f32>(0.0), 0.0, 0.0);
+  }
+  let told = textureLoad(glossy, c, 0);
+  if (told.a == 0.0) {
+    return Tells(vec3<f32>(0.0), 0.0, 0.0);
+  }
+  let level = max(1.0 - abs(abs(told.a) - ahead) / (0.05 * ahead), 0.0);
+  return Tells(told.rgb, level, length(opened_out(textureLoad(glossy_way, c, 0).x) - goes));
+}
+
+// What the eye sees in a surface that sends it along `goes`, as the four ways around the pixel tell it: of those that left from about as
+// far as the pixel is, and go as it does, by what the nearest of them says of how the surface turns there (`stands_for`). Where none
+// of the four does, as on a face that is one pixel thin between two that are turned elsewhere, it is what is known for its tile, as
+// for all that is rougher; and the rougher the surface, the more of it is that.
+fn seen_in(at: vec2<f32>, ahead: f32, roughness: f32, goes: vec3<f32>, otherwise: vec3<f32>) -> vec3<f32> {
+  let t = (at - 0.5 - vec2<f32>(turn_in_block())) * 0.5;
+  let first = vec2<i32>(floor(t));
+  let part = t - floor(t);
+  var all: array<Tells, 4>;
+  var nearest = 2.0;
+  for (var k = 0; k < 4; k++) {
+    all[k] = tells_of(first + vec2<i32>(k & 1, k >> 1u), ahead, goes);
+    if (all[k].level > AT_ALL) {
+      nearest = min(nearest, all[k].apart);
+    }
+  }
+  var sum = vec3<f32>(0.0);
+  var whole = 0.0;
+  var best = 0.0;
+  for (var k = 0; k < 4; k++) {
+    let counts = all[k].level * stands_for(all[k].apart, nearest);
+    let by = select(1.0 - part, part, vec2<bool>((k & 1) != 0, (k >> 1u) != 0));
+    let own = (by.x * by.y + 1e-3) * counts;
+    sum += all[k].light * own;
+    whole += own;
+    best = max(best, counts);
+  }
+  if (best <= AT_ALL) {
+    return otherwise;
+  }
+  return mix(otherwise, sum / whole, clamp((GLOSSY - roughness) / (GLOSSY - 0.1), 0.0, 1.0));
+}
+
 // Whether a program can show something else than what is seen: which triangles there are, how fine they are, and the like.
 override SHOWS: bool = true;
 
@@ -567,7 +625,7 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
     return Told(vec4<f32>(select(sky_light(normalize(way_of(at.xy)), 1.0), decoded(view.behind.rgb), show != 0u), 1.0), gone(at.xy, view.before * vec4<f32>(way_of(at.xy), 0.0)), vec2<f32>(1.0, 0.0));
   }
   let it = drawn[who >> 7u];
-  let plain = matters[it.matter];
+  var plain = matters[it.matter];
   if (SORTED && (wears(plain.sides) && it.uv_step > 0.0) != PICTURES) {
     discard;
     return Told(vec4<f32>(0.0), vec2<f32>(0.0), vec2<f32>(0.0));
@@ -612,6 +670,13 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
   let right = abs((normal_at(face, part_x) - round_) * axes);
   let up = abs((normal_at(face, part_y) - round_) * axes);
   let turns = max(right, up);
+  var smooth_ = 1.0;
+  if (it.tinted != 0u) {
+    let left = tint_told(it, told_a) * part.x + tint_told(it, told_b) * part.y + tint_told(it, told_c) * part.z;
+    plain.color *= left.rgb;
+    plain.roughness *= left.a;
+    smooth_ = left.a;
+  }
   // What the picture that lies on it says of this place, if there is one.
   var worn = Dressed(plain, vec3<f32>(0.0, 0.0, 1.0), 1.0, 1.0);
   var normal = round_;
@@ -620,6 +685,8 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
     let at_b = corner_laid(it, told_b);
     let at_c = corner_laid(it, told_c);
     worn = dressed(plain, laid_at(mat3x2<f32>(at_a, at_b, at_c), part, part_x, part_y), vec2<u32>(at.xy));
+    // Water stands in the bumps that it covers.
+    worn.lean = normalize(vec3<f32>(worn.lean.xy * smooth_, worn.lean.z));
     let edge_b = turned(rows, b.own - a.own);
     let edge_c = turned(rows, c.own - a.own);
     if ((it.how & LAID_SO) != 0u) {
@@ -658,7 +725,23 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
     let told = select(chance(select(who, it.cluster * 31u + it.thing, show == 1u)) * (0.35 + 0.65 * slant * lit.x), normal * 0.5 + 0.5, show == 3u);
     return Told(vec4<f32>(decoded(told), 1.0), moved, lit);
   }
-  var sum = reflected(told, view.sun.xyz, slant) * view.sunlight.rgb * slant * lit.x + (sky * told.ambient + mirrored / PI * told.shine) * worn.hollow + matter.emission;
+  var around_ = mirrored / PI;
+  if ((view.flags & MIRRORS) != 0u && matter.roughness < GLOSSY) {
+    // Where it sends the eye, as `glance.wgsl` works it out for the pixels that follow their way.
+    var flat_ = normalize(cross(face.world[1] - face.world[0], face.world[2] - face.world[0]));
+    var rounded = round_;
+    if (dot(flat_, eye) < 0.0) {
+      flat_ = -flat_;
+      rounded = -rounded;
+    }
+    var goes = reflect(-eye, rounded);
+    let below = dot(goes, flat_);
+    if (below < 0.0) {
+      goes -= 2.0 * below * flat_;
+    }
+    around_ = seen_in(at.xy, view.near / textureLoad(depth, vec2<u32>(at.xy), 0), matter.roughness, goes, around_);
+  }
+  var sum = reflected(told, view.sun.xyz, slant) * view.sunlight.rgb * slant * lit.x + (sky * told.ambient + around_ * told.shine) * worn.hollow + abs(matter.emission);
   var found = 0.0;
   if (lamp_count() > 0u) {
     let deep = textureLoad(depth, vec2<u32>(at.xy), 0);

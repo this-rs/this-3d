@@ -53,6 +53,8 @@ const lights = {sun: [0.48, 0.64, 0.6, 0.00465], sunlight: [2.4, 2.2, 1.9, 0], a
 // The ground and the path that winds through it each have a picture on them.
 const matters = [{baseColor: [0.42, 0.38, 0.34], roughness: 0.8}, {baseColor: [0.5, 0.8, 0.3], roughness: 0.95, picture: 0}, {baseColor: [0.9, 0.8, 0.6], roughness: 0.7, picture: 1},
   {baseColor: [0.9, 0.6, 0.3], roughness: 0.35, metallic: 1}];
+// The same, with a metal that is smooth enough to show what is around it: for the walk in which it does.
+const polished = matters.map(own => own.metallic ? {...own, roughness: 0.12} : own);
 // Some of them soft, every third a cone, and one that casts no shadow.
 const lamps = Array.from({length: 40}, (_, k) => ({position: [chance(-26, 26), chance(-1.5, 3), chance(-26, 26)], color: [chance(0.3, 1), chance(0.3, 1), chance(0.3, 1)],
   intensity: 30, distance: chance(4, 8), castsShadow: k > 0, radius: k % 4 ? 0 : 0.2, ...k % 3 === 0 && {direction: [chance(-0.5, 0.5), -1, chance(-0.5, 0.5)], angle: 50, penumbra: 0.5}}));
@@ -60,14 +62,15 @@ const lamps = Array.from({length: 40}, (_, k) => ({position: [chance(-26, 26), c
 // which goes by chance.
 const scene = {width: SIZE[0], height: SIZE[1], joints: JOINTS.length, rooms: {clusters: 1 << 19, near: 1 << 13, leaves: 392}, pictures: 'ground.pics', files: ['stone.clus', 'ground.clus', 'arm.clus'], things, matters, lamps, light: lights, 
   views: looks.map(look => virtualView(look, ...SIZE)).flatMap(view => [{...view, fast: false, calm: true}, view])};
-// And walks, of which each frame goes on from the one before; in the last one light goes on from what it falls on. The pages of the pictures hang
+// And walks, of which each frame goes on from the one before; in the last one light goes on from what it falls on, and the metal shows what is
+// around it. The pages of the pictures hang
 // there before one begins, at both ends of each: when each of them comes goes by chance.
 const seen = (way, k, more) => scene.views.push({...virtualView(way(k), ...SIZE), when: k, ...more});
 for (const way of [along, around]) for (const k of few ? [steps - 1] : [0, steps - 1]) seen(way, k, {fast: false, calm: true});
 const still = scene.views.length, walks = few ? [[along, 0.5, false], [around, 0.5, true]] : [[around, 1, false], [along, 0.5, false], [around, 1, true]];
 for (const [way, share, bounced] of walks) for (let k = 0; k < steps; k++) {
-  seen(way, k, {steady: true, share, bounced, cut: k === 0, environment: {sky: {mode: 'procedural', sunDirection: [0.48, 0.64, 0.6], turbidity: 12},
-    fog: {mode: 'exp2', color: [0.4, 0.45, 0.55], density: 0.02}, exposure: 0.7, toneMapping: share < 1 ? 'aces' : 'agx'}});
+  seen(way, k, {steady: true, share, bounced, reflections: bounced, ...bounced && k === 0 && {matters: polished}, cut: k === 0, environment: {sky: {mode: 'procedural', sunDirection: [0.48, 0.64, 0.6], turbidity: 12},
+    fog: {mode: 'exp2', color: [0.4, 0.45, 0.55], density: 0.02}, exposure: 0.7, toneMapping: share < 1 ? 'aces' : bounced ? 'photograph' : 'agx'}});
 }
 scene.views.forEach((view, k) => { view.bones = ARMS.flatMap((_, which) => pose(which, view.when ?? k >> 1)); });
 
@@ -135,6 +138,7 @@ async function draw(scene) {
   const told = [];
   for (const [k, view] of scene.views.entries()) {
     drawing.resize(width, height, view.share);
+    if (view.matters) drawing.make(view.matters);
     drawing.stand(scene.things.map(thing => thing.bones === undefined ? thing : {...thing, bones: view.bones.slice(thing.bones, thing.bones + scene.joints).flat()}));
     const once = whole => {
       const encoder = device.createCommandEncoder();
@@ -213,7 +217,7 @@ for (const engine of names.length ? names : ['blink']) {
         // chance: where two processors round a number otherwise a way goes elsewhere, and what it finds is seen for some frames around where it began.
         // With arms that bend it was 0.232 % in the second frame and 0.151 % in the sixth: single pixels, on edges and on what glints.
         const {share, bounced} = scene.views[k], at = (k - still) % steps, last = at === steps - 1, [most, apart] = bounced ? [last ? 0.3 : 0.4, 0.004] : [0.3, at < 1 ? 0.003 : at < 5 ? 0.0025 : 0.002];
-        if (last) console.log(`${browser.version} (${name}), frame ${steps} of a walk, ${share} of each side drawn${bounced ? ', light goes on' : ''}: `
+        if (last) console.log(`${browser.version} (${name}), frame ${steps} of a walk, ${share} of each side drawn${bounced ? ', light goes on and the metal mirrors' : ''}: `
           + `${steady.mean.toFixed(3)} of 255 apart on the average, more than 16 at ${(100 * steady.over).toFixed(3)} % of the pixels`);
         // The world that it meets is made of the same clusters, but for one that a number rounded otherwise lets in or leaves out.
         if (Math.abs(counts.near - near) > 4) wrong.push(`view ${k}: light meets a world of ${counts.near} clusters here, and of ${near} natively`);

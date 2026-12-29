@@ -46,6 +46,7 @@ fn view(eye: P, at: P, width: u32, height: u32) -> View {
         shadow: true,
         steady: false,
         bounced: false,
+        reflections: false,
         whole: false,
         cut: false,
         show: 0,
@@ -54,7 +55,7 @@ fn view(eye: P, at: P, width: u32, height: u32) -> View {
         above: [0.30, 0.38, 0.52, 0.],
         below: [0.13, 0.11, 0.09, 0.],
         behind: [0.30, 0.38, 0.52, 0.],
-        environment: Environment::default(),
+        environment: Environment::AS_IT_IS,
     }
 }
 

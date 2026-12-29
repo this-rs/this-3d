@@ -14,7 +14,7 @@ struct View {
   // Of the bits, 1: what the frame before hid is looked at last, behind what is drawn. 2: triangles are looked at one by one.
   // 4: it does not matter how anything is lit. 8: other things stand there than in the frame before. 16: nothing casts a shadow.
   // 32: what was seen in the frames before is seen still. 64: there was a frame before, of the same. 128: light goes on. 256: every pixel says
-  // which pages of pictures it looks at.
+  // which pages of pictures it looks at. 512: smooth surfaces show what is around them.
   flags: u32,
   show: u32,
   // How large the screen is that the picture is told to: `size` is what is drawn.
@@ -78,6 +78,7 @@ const STEADY = 32u;
 const KNOWN = 64u;
 const BOUNCED = 128u;
 const WHOLE = 256u;
+const MIRRORS = 512u;
 
 // Whether a program knows of pictures: a drawing that has no room for any has programs that were made without. What a program could have to do takes
 // its time on some graphics processors, whether it ever has to or not.
@@ -161,7 +162,8 @@ struct Drawn {
   rough: f32,
   matter: u32,
   led: u32,
-  spare: u32,
+  // Between which two lies what is over its matter, if that is told of its vertices.
+  tinted: u32,
 }
 // Whether each triangle of it is seen as it is, flat; and whether the thing stands where it stood in the frame before.
 const FACETED = 1u << 31u;
@@ -178,7 +180,7 @@ fn opened(mesh: Mesh, thing: u32, k: u32) -> Drawn {
   let stands = own.bones == 0u && all(own.now[0] == own.before[0]) && all(own.now[1] == own.before[1]) && all(own.now[2] == own.before[2]);
   return Drawn(low, told.x, first, first + 4u * lines_of(told.x), thing, k, mesh.step, mesh.uv_step * f32(1u << ((told.z >> 21u) & 15u)),
     bitcast<vec2<i32>>(more.xy), off_by(mesh.step, mesh.rough) * own.scale, own.matter + (told.z & 0xffffu),
-    (vertices_of(told.x) - (told.z >> 25u)) | (more.z & FACETED) | select(0u, STANDS, stands), 0u);
+    (vertices_of(told.x) - (told.z >> 25u)) | (more.z & FACETED) | select(0u, STANDS, stands), more.w);
 }
 fn triangles_of(how: u32) -> u32 {
   return (how & 127u) + 1u;
@@ -252,6 +254,25 @@ fn vertex_told(it: Drawn, vertex: u32) -> Vertex {
   }
   own.place = it.low + vec3<f32>(vec3<u32>(some(low, high, 0u, bits.x), some(low, high, bits.x, bits.y), some(low, high, bits.x + bits.y, bits.z)));
   return own;
+}
+// What lies over the matter at a vertex, told in the place of which way a picture goes: how much is left of its colour, and of its roughness. It is how far
+// from the one to the other of the two that those of its cluster lie between, all by their roots.
+fn fours_of(told: u32) -> vec4<f32> {
+  return vec4<f32>((vec4<u32>(told) >> vec4<u32>(0u, 4u, 8u, 12u)) & vec4<u32>(15u)) / 15.0;
+}
+fn tint_told(it: Drawn, own: Vertex) -> vec4<f32> {
+  let t = mix(fours_of(it.tinted), fours_of(it.tinted >> 16u), fours_of(own.turn));
+  return t * t;
+}
+fn least_rough(it: Drawn) -> f32 {
+  let left = fours_of(it.tinted).a;
+  return select(1.0, left * left, it.tinted != 0u);
+}
+// About how much of its colour is left all over a cluster.
+fn tint_of(it: Drawn) -> vec3<f32> {
+  let low = fours_of(it.tinted).rgb;
+  let high = fours_of(it.tinted >> 16u).rgb;
+  return select(vec3<f32>(1.0), 0.5 * (low * low + high * high), it.tinted != 0u);
 }
 fn place_of(it: Drawn, vertex: u32) -> vec3<f32> {
   return vertex_told(it, vertex).place;
@@ -378,6 +399,50 @@ fn unfolded(code: u32) -> vec3<f32> {
   let over = max(-z, 0.0);
   return normalize(vec3<f32>(p + select(vec2<f32>(over), vec2<f32>(-over), p >= vec2<f32>(0.0)), z));
 }
+
+// A way in one word, on an unfolded diamond; and three numbers in one and a half.
+fn folded(n: vec3<f32>) -> u32 {
+  let p = n.xy / (abs(n.x) + abs(n.y) + abs(n.z));
+  let q = select(p, (1.0 - abs(p.yx)) * select(vec2<f32>(-1.0), vec2<f32>(1.0), p >= vec2<f32>(0.0)), n.z < 0.0);
+  return pack2x16snorm(q);
+}
+fn opened_out(told: u32) -> vec3<f32> {
+  let p = unpack2x16snorm(told);
+  let z = 1.0 - abs(p.x) - abs(p.y);
+  let over = max(-z, 0.0);
+  return normalize(vec3<f32>(p + select(vec2<f32>(over), vec2<f32>(-over), p >= vec2<f32>(0.0)), z));
+}
+
+// How large a pixel is at a place, in metres for each metre that it is away.
+fn pixel_wide() -> f32 {
+  let tall = length(vec3<f32>(view.clip[0].y, view.clip[1].y, view.clip[2].y));
+  return 2.0 / (tall * f32(view.size.y));
+}
+// Of the two by two pixels that one way of a reflection stands for, the one that it leaves from: each in its turn, if a view is steady.
+// A block follows its way in every other frame: the turn goes on by one in two frames, so that each block comes to all four of its pixels.
+fn turn_in_block() -> vec2<u32> {
+  let turn = view.count >> 1u;
+  return vec2<u32>(((turn + 1u) >> 1u) & 1u, turn & 1u) * u32((view.flags & STEADY) != 0u);
+}
+// Rougher than this, what a surface sends the eye from around is blurred enough that what is known for a tile will do.
+const GLOSSY = 0.25;
+// How much what came back along a way stands for a pixel: `apart` is how far that way is from the one that the surface of the pixel
+// sends the eye along, and `nearest` how far the nearest of the ways around the pixel is. All of it if it is no farther than `AS_ONE`
+// and three times the nearest, nothing at twice that. It is the ways themselves that say how the surface turns there. On a flat face
+// one of them goes as the pixel does, and a face that meets it, be it turned by two degrees only, has no say in what it shows, however
+// near it is and however far from the eye. On a round one they turn evenly: of the four around a pixel the farthest is never more than
+// two and a quarter times as far as the nearest, and all count. On a face that is smaller than two pixels, which may have none of
+// its own, the nearest stand in, but no farther than `AS_NEAR` allows: beyond that they are of a face that is turned elsewhere, as
+// beside an edge that is one pixel thin, and what is known for the tile is nearer the truth than what that face shows.
+fn stands_for(apart: f32, nearest: f32) -> f32 {
+  return clamp(2.0 - apart / (AS_ONE + min(3.0 * nearest, AS_NEAR)), 0.0, 1.0);
+}
+// As the length of what is between two ways that are one long: a little more than half a degree; and five degrees, so that nothing
+// counts that is more than eleven away.
+const AS_ONE = 0.01;
+const AS_NEAR = 0.09;
+// Less than this of it, and a way stands for nothing of a pixel.
+const AT_ALL = 0.05;
 
 // Light as a screen is told of it.
 fn encoded(light: vec3<f32>) -> vec3<f32> {
