@@ -52,7 +52,7 @@ On two shared processor cores, in release.
 | | |
 |---|---|
 | a plate pressed one way | folds 3 % nearer than the law for a layer 1.2 mm thick, 11 % further for 0.6 mm |
-| the face of a man of 66 | about 7,400 windows and 12,000 folds in 3 thicknesses, 3.6 s; each question answered, and proved the best among the lines it was given |
+| the face of a man of 66 | about 6,000 windows and 12,000 folds in 3 thicknesses, 3.7 s; each question answered, and proved the best among the lines it was given |
 | the same at 38 | about 1.2 s |
 | reading the height of one point | half a millionth of a second |
 
