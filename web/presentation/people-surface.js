@@ -6,6 +6,7 @@ import {skinVessels} from './people-vessels.js';
 import {softTissueGLSL,skinLandmarks} from './people-soft.js';
 import {skinShape,skinFunctions,skinDetail} from './people-folds.js';
 import {Box3,BufferAttribute,MeshDepthMaterial,MeshDistanceMaterial,RGBADepthPacking,Ray,ShaderChunk,Triangle,Vector3} from 'three';
+import {bindKnuckles} from './people-knuckles.js';
 import {skinThickness} from './people-thickness.js';
 import {faceSunGLSL} from './people-sun.js';
 
@@ -289,7 +290,10 @@ export function dressSurface(mesh,lid,field){
         const path=skinThickness(g,{Box3,Ray,Triangle,Vector3});
         g.setAttribute('_skinpath',new BufferAttribute(path,4));
       }
-    }else if(m.name==='body')m.defines.PEOPLE_BODY=1;
+    }else if(m.name==='body'){
+      m.defines.PEOPLE_BODY=1;
+      bindKnuckles(mesh);
+    }
     const position=skinLandmarks(mesh);
     const adapted=position!==g.attributes.position;
     if(adapted)g.setAttribute('skinReference',position);
@@ -326,6 +330,10 @@ export function dressSurface(mesh,lid,field){
             moved=mat3(skinMatrix)*moved;
           #endif
           skinMoved=mat3(modelViewMatrix)*moved*1000.;`);
+      if(m.defines.PEOPLE_BODY){
+        shader.vertexShader='attribute vec3 digitChart; varying vec3 digitFold;\n'+
+          shader.vertexShader.replace('#include <begin_vertex>','$&\ndigitFold=digitChart;');
+      }
       if(m.defines.PEOPLE_FACE){
         shader.vertexShader='attribute vec4 _skinpath; varying vec4 skinWall;\n'+
           shader.vertexShader.replace('#include <skinnormal_vertex>',`$&

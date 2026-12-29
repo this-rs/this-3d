@@ -67,6 +67,9 @@ varying vec3 skinRest,skinMoved;
   #define skinBind skinRest
 #endif
 varying vec2 blood;
+#ifdef PEOPLE_BODY
+  varying vec3 digitFold;
+#endif
 vec3 skinHash(vec2 xy){
   vec3 h=fract(xy.xyx*vec3(.1031,.11369,.13787));
   h+=dot(h,h.yzx+19.19);
@@ -231,6 +234,19 @@ if(nearSkin>0.){
                +.85*spot2(loc.xy-vec2(167.,1071.),vec2(41.,22.));
     relief=.135*crease*pleat((loc.y+.16*loc.x+warp*1.6)/8.1,.12)*
       (.28+ageSkin+1.5*max(0.,compressed));
+    #ifdef PEOPLE_BODY
+      // Flexural lines deepen under load. Stretch fades the palmar creases
+      // and broadens the low ridges over a knuckle. Filter by physical size.
+      float support=smoothstep(.18,.88,digitFold.y)*fineSkin;
+      float palm=smoothstep(-.58,.51,digitFold.z);
+      float joint=fract(digitFold.x+.5)-.5;
+      float path=joint+.019*varied+.011*warp;
+      float pinch=furrow((path+.019)/.056)+.49*furrow((path-.103)/.038);
+      float dorsal=furrow((path+.079)/.043)+.73*furrow((path-.06)/.042);
+      float depth=clamp(.65+.38*softMaturity+1.6*compressed,.16,1.58);
+      relief+=support*depth*mix(.073*dorsal,.126*pinch,palm);
+      oil+=.09*support*(1.-palm);
+    #endif
     // The crease follows the deltopectoral groove as the arm lifts.
     float fold=loc.y-1370.-1.19*(loc.x-130.)+.88*warp+.53*varied;
     float load=max(0.,compressed);

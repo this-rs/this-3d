@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import {deepEqual,equal,ok} from 'node:assert/strict';
-import {greeting,recordingPose,sampleMobilite} from '../examples/descent/people-controls.js';
+import {greeting,recordingPose,sampleMobilite,sampleHand} from '../examples/descent/people-controls.js';
 import {speechDuration} from '../presentation/people-speech.js';
 
 test('the offline line includes four speech intervals separated by silent holds',()=>{
@@ -40,4 +40,20 @@ test('the 16 second whole-body check is periodic, continuous, seekable and balan
     if(pose.squat>.7)ok(pose.reach<.2&&Math.abs(pose.spine)<.05);
     before=pose;
   }
+});
+
+test('the hand cycle is continuous across release, opposition and loop boundary',()=>{
+  let last=sampleHand(0);
+  deepEqual(sampleHand(8),last);
+  for(let i=1;i<=480;i++){
+    const pose=sampleHand(i/60);
+    for(const key of ['wrist','elbow','pinch','fingers']){
+      ok(Math.abs(last[key]-pose[key])<.03,key);
+      ok(pose[key]>=0&&pose[key]<=1,key);
+    }
+    if(pose.pinch>.1)ok(pose.fingers<=.25);
+    last=pose;
+  }
+  equal(sampleHand(6).pinch,1);
+  ok(sampleHand(2).fingers>.9);
 });

@@ -3,6 +3,7 @@
 import {CylinderGeometry,Group,MathUtils,Matrix4,Mesh,MeshStandardMaterial,
   Quaternion,SphereGeometry,SpotLight,Vector3} from 'three';
 
+import {fitHandle} from './people-fingers.js';
 import {girdle} from './people-shoulder.js';
 
 const {clamp,smoothstep}=MathUtils;
@@ -106,18 +107,23 @@ export function createGrasp(root){
   socket.quaternion.setFromRotationMatrix(new Matrix4().makeBasis(inward,up,along));
   socket.rotateX(.228);
   hand.add(socket);
-  const fingers=[],thumb=[v(-.135,.637,.759),v(.291,.827,-.480),v(.7,-.5,-.35)];
+  const chains=[],thumb=[v(-.135,.637,.759),v(.291,.827,-.480),v(.7,-.5,-.35)];
   for(const [name,angles] of Object.entries({
     Index:[.244,1.113,.287],Middle:[.483,.826,.682],Ring:[.326,.713,.567],Pinky:[.059,.496,.717],
     Thumb:[.321,.415,.558],
   })){
+    const chain=[];
     for(let i=0;i<3;i++){
       const bone=get('Hand'+name+(i+1));
       if(!bone)continue;
       const axis=name==='Thumb'?thumb[i].normalize():up;
-      fingers.push({bone,turn:new Quaternion().setFromAxisAngle(axis,angles[i])});
+      const rate=name==='Thumb'?(i===0?-1:0):[1,.74,.36][i];
+      chain.push({bone,angle:angles[i],rate,axis,turn:new Quaternion().setFromAxisAngle(axis,angles[i])});
     }
+    if(chain.length)chains.push(chain);
   }
+  const fingers=chains.flat();
+  let fitted=false;
   const collar=get('Shoulder');
   const saved=[arm,fore,hand,...(collar?[collar]:[]),...fingers.map(f=>f.bone)].map(bone=>({bone,raw:new Quaternion()}));
   const shoulder=v(),wrist=v(),elbow=v(),dir=v(),axis=v(),pole=v(),target=v(),top=v(),forward=v();
@@ -155,6 +161,11 @@ export function createGrasp(root){
     posed=true;
     const t=clamp(lift,0,1),mic=tool==='mic';
     active.activate(Number(power)*smoothstep(t,.66,.94));
+    if(!fitted){
+      fitHandle(root,hand,socket,inward,chains);
+      for(const {bone,raw} of saved)bone.quaternion.copy(raw);
+      fitted=true;
+    }
     for(const {bone,turn} of fingers)bone.quaternion.multiply(turn);
     if(t===0)return;
     inverse.copy(root.getWorldQuaternion(rotation)).invert();

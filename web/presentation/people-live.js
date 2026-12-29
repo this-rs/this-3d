@@ -1,3 +1,5 @@
+import {bindContacts} from './people-contact.js';
+import {fitFolds} from './people-crease-fit.js';
 import {BufferAttribute,DataTexture,FloatType,Mesh,MeshDepthMaterial,MeshDistanceMaterial,RGBAFormat,RGBADepthPacking} from 'three';
 
 // The GLB stays inside its catalogue budget. A separate local file holds
@@ -9,19 +11,26 @@ export function readAnatomy(bytes){
   const header=new DataView(bytes.buffer,bytes.byteOffset,8),n=header.getUint32(4,true);
   if(header.getUint32(0,true)!==0x3144414e||n%4||n>bytes.length-8||n>65536)
     throw Error('Invalid People anatomy header');
-  const {liveBytes,vertices,positionHash}=JSON.parse(new TextDecoder().decode(bytes.subarray(8,8+n)));
+  const {liveBytes,vertices,positionHash,contactPoints=0}=JSON.parse(new TextDecoder().decode(bytes.subarray(8,8+n)));
   if(!Number.isSafeInteger(liveBytes)||liveBytes<24||!Number.isInteger(positionHash)||
      !Array.isArray(vertices)||!vertices.length||vertices.length>32||
      !vertices.every(v=>Number.isSafeInteger(v)&&v>0&&v<500000))throw Error('Invalid People anatomy metadata');
   const begin=8+n,end=begin+Math.ceil(liveBytes/4)*4;
-  if(end+8*vertices.reduce((a,b)=>a+b)!==bytes.length)throw Error('Incomplete People anatomy');
+  if(!Number.isInteger(contactPoints)||contactPoints<0||contactPoints>=65535||
+     end+8*(vertices.reduce((a,b)=>a+b)+contactPoints)!==bytes.length)throw Error('Incomplete People anatomy');
   let cursor=bytes.byteOffset+end;
   const links=vertices.map(count=>{
     const view=new Uint16Array(bytes.buffer,cursor,count*4);
     cursor+=count*8;
     return view;
   });
-  return {live:bytes.subarray(begin,begin+liveBytes),links,positionHash};
+  const contacts=bytes.subarray(cursor-bytes.byteOffset);
+  for(let i=0;i<contacts.length;i+=8){
+    if(Math.max(contacts[i],contacts[i+1],contacts[i+2],contacts[i+3])>=53||
+       contacts[i+4]+contacts[i+5]+contacts[i+6]+contacts[i+7]!==255)
+      throw Error('Invalid People contact weights');
+  }
+  return {live:bytes.subarray(begin,begin+liveBytes),links,positionHash,contacts};
 }
 
 // Two adjacent RGBA texels per point. Three barycentric samples reproduce
@@ -39,14 +48,16 @@ vec3 peopleDelta(int offset){
   return a*peoplePoint(link.x,offset)+b*peoplePoint(link.y,offset)+(1.-a-b)*peoplePoint(link.z,offset);
 }
 `;
-function dress(material,texture,normal){
+function dress(material,texture,normal,contact){
   const before=material.onBeforeCompile,key=material.customProgramCacheKey();
-  material.customProgramCacheKey=()=>key+'-live-'+Number(normal);
+  material.customProgramCacheKey=()=>key+'-live-'+Number(normal)+'-'+Number(contact);
   material.onBeforeCompile=function(shader,renderer){
     before.call(this,shader,renderer);
     shader.uniforms.livingCage={value:texture};
     shader.vertexShader=code+shader.vertexShader.replace('#include <skinning_vertex>',
       'transformed+=peopleDelta(0);\n$&');
+    if(contact)shader.vertexShader='attribute vec3 clothContact;\n'+shader.vertexShader.replace(
+      '#include <skinning_vertex>','$&\ntransformed+=clothContact;');
     if(normal)shader.vertexShader=shader.vertexShader.replace('#include <skinnormal_vertex>',
       'objectNormal+=peopleDelta(1);\n$&');
   };
@@ -62,13 +73,14 @@ export function linkDelta(link,index,values,offset,out){
 }
 
 export function liveSolver(wasm,data){
-  const {live,links,positionHash}=readAnatomy(data);
-  const {memory,reserve,bind,turns,solve,metrics}=new WebAssembly.Instance(wasm).exports;
+  const {live,links,positionHash,contacts}=readAnatomy(data);
+  const {memory,reserve,bind,turns,solve,metrics,step,motion}=new WebAssembly.Instance(wasm).exports;
   const ptr=reserve(live.length);
   if(!ptr)throw Error('People anatomy memory');
   new Uint8Array(memory.buffer,ptr,live.length).set(live);
   const count=bind();
   if(!count||count>=65535)throw Error('Invalid People Live cage');
+  if(contacts.length&&count*8!==contacts.length)throw Error('Wrong People contact surface');
   for(const l of links)for(let i=0;i<l.length;i+=4){
     if(l[i]===65535)continue;
     if(Math.max(l[i],l[i+1],l[i+2])>=count||(l[i+3]&255)+(l[i+3]>>8)>255)
@@ -80,9 +92,9 @@ export function liveSolver(wasm,data){
   const input=new Float32Array(53*4);
   for(let i=3;i<input.length;i+=4)input[i]=1;
   let values;
-  function sample(){
+  function sample(dt){
     new Float32Array(memory.buffer,local,input.length).set(input);
-    const output=solve();
+    const output=step&&Number.isFinite(dt)?step(dt):solve();
     if(!output)throw Error('People Live solve failed');
     if(values?.buffer!==memory.buffer||values.byteOffset!==output)
       values=new Float32Array(memory.buffer,output,height*256*4);
@@ -94,10 +106,16 @@ export function liveSolver(wasm,data){
     const [columns,m,f,a,em,ef,ea,minSignedRatio,maxOffsetM,active]=new Float32Array(memory.buffer,ptr,10);
     return {columns,tetrahedra:[m,f,a],meanRelativeError:[em,ef,ea],minSignedRatio,maxOffsetM,active};
   }
-  return {input,sample,links,count,height,positionHash,volume};
+  function movement(){
+    const ptr=motion?.();
+    if(!ptr)return;
+    const [lagM,speedMps,slipM,rmsSlipM,shortening,substeps]=new Float32Array(memory.buffer,ptr,6);
+    return {lagM,speedMps,slipM,rmsSlipM,shortening,substeps};
+  }
+  return {input,sample,links,count,height,positionHash,volume,live,contacts,movement,dynamic:!!step};
 }
 
-export function bindAnatomy(gltf,{wasm,data}){
+export function bindAnatomy(gltf,{wasm,data,contacts=true}){
   const solver=liveSolver(wasm,data);
   const {parser,scene}=gltf,body=parser.json.nodes.find(n=>n.name==='body')?.mesh;
   const meshes=[];
@@ -119,12 +137,15 @@ export function bindAnatomy(gltf,{wasm,data}){
   if((hash>>>0)!==solver.positionHash)throw Error('People anatomy belongs to a different body');
   const bones=meshes[0].skeleton.bones.slice(0,53);
   if(bones.length!==53||bones[0].name!=='Hips')throw Error('Wrong People skeleton');
+  fitFolds(meshes,solver,linkDelta);
   const texture=new DataTexture(solver.sample(),256,solver.height,RGBAFormat,FloatType);
   texture.needsUpdate=true;
+  for(const [i,mesh] of meshes.entries())
+    mesh.geometry.setAttribute('liveLink',new BufferAttribute(solver.links[i],4));
+  const cloth=contacts?bindContacts(meshes,solver):undefined;
   const decorated=new Set(),added=[];
   for(const [i,mesh] of meshes.entries()){
-    const link=solver.links[i];
-    mesh.geometry.setAttribute('liveLink',new BufferAttribute(link,4));
+    const link=solver.links[i],offset=mesh.geometry.attributes.clothContact;
     for(const key of ['customDepthMaterial','customDistanceMaterial']){
       if(mesh[key])continue;
       mesh[key]=key==='customDepthMaterial'?new MeshDepthMaterial({depthPacking:RGBADepthPacking}):new MeshDistanceMaterial();
@@ -132,7 +153,7 @@ export function bindAnatomy(gltf,{wasm,data}){
     }
     for(const material of [mesh.material,mesh.customDepthMaterial,mesh.customDistanceMaterial]){
       if(decorated.has(material))continue;
-      dress(material,texture,material===mesh.material);
+      dress(material,texture,material===mesh.material,!!offset);
       decorated.add(material);
     }
     // CPU probes and raycasts use precisely the same interpolated offsets.
@@ -140,13 +161,16 @@ export function bindAnatomy(gltf,{wasm,data}){
     mesh.getVertexPosition=function(index,out){
       Mesh.prototype.getVertexPosition.call(this,index,out);
       out.add(linkDelta(link,index,texture.image.data,0,delta));
-      return this.applyBoneTransform(index,out);
+      this.applyBoneTransform(index,out);
+      if(offset)out.add(delta.fromBufferAttribute(offset,index));
+      return out;
     };
   }
   let last=-Infinity;
   function update(seconds,interval=0){
     // Distant pedestrians can hold the pre-skinning correction between
-    // samples. The walk, articulated bones and contacts still run every frame.
+    // samples. Cloth follows the tissue clock. The skeleton and foot
+    // placement still run every visible frame.
     if(seconds>last&&seconds-last<interval-1e-6)return;
     let changed=false;
     for(let i=0;i<bones.length;i++){
@@ -155,12 +179,15 @@ export function bindAnatomy(gltf,{wasm,data}){
       q.toArray(t,k);
       changed=true;
     }
-    if(!changed)return;
-    texture.image.data=solver.sample();
+    if(!changed&&(!solver.dynamic||seconds===last))return;
+    const dt=seconds-last;
+    texture.image.data=solver.sample(dt>0&&dt<=.25?dt:0);
+    cloth?.update(texture.image.data);
     last=seconds;
     texture.needsUpdate=true;
   }
-  return {count:solver.count,volume:solver.volume,update,dispose(){
+  return {count:solver.count,volume:solver.volume,movement:solver.movement,contacts:cloth?.reports,update,dispose(){
+    cloth?.dispose();
     for(const mesh of meshes){delete mesh.getVertexPosition;mesh.geometry.deleteAttribute('liveLink');}
     for(const material of added)material.dispose();
     texture.dispose();

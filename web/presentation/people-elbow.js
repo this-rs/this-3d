@@ -36,6 +36,74 @@ function extend(source,limbs){
   return {arcs,skeleton:new Skeleton(bones,inv)};
 }
 
+// When a thick sleeve touches the ribs in bind position, a purely spatial
+// fit can assign part of the torso to the upper arm, or vice versa. A band
+// cut across the elbow separates the two panels by edge connectivity.
+function separatePanels(g,{origin,length,from,to},bones){
+  const {position:p,skinIndex:j,skinWeight:w}=g.attributes;
+  const {index}=g,inside=new Int32Array(p.count).fill(-1);
+  const target=bones.map(b=>b.name.startsWith(bones[from].name)||b===bones[to]);
+  const torso=bones.map(b=>/^(Spine[0-3]?|Hips)$/.test(b.name));
+  const thickness=length*.38;
+  let mixed=false;
+  for(let i=0;i<p.count;i++){
+    if(Math.abs(p.getY(i)-origin.y)>thickness)continue;
+    inside[i]=i;
+    let arm=false,chest=false;
+    for(let k=0;k<4;k++)if(w.getComponent(i,k)){
+      arm||=target[j.getComponent(i,k)];chest||=torso[j.getComponent(i,k)];
+    }
+    mixed||=arm&&chest;
+  }
+  if(!mixed)return;
+  function root(i){
+    while(inside[i]!==i)i=inside[i]=inside[inside[i]];
+    return i;
+  }
+  function link(a,b){
+    if(inside[a]>=0&&inside[b]>=0)inside[root(a)]=root(b);
+  }
+  for(let k=0;k<index.count;k+=3){
+    const a=index.getX(k),b=index.getX(k+1),c=index.getX(k+2);
+    link(a,b);link(b,c);link(c,a);
+  }
+  const score=new Float32Array(p.count),count=new Uint32Array(p.count);
+  for(let i=0;i<p.count;i++)if(inside[i]>=0){
+    const id=root(i);
+    for(let k=0;k<4;k++){
+      const bone=j.getComponent(i,k);
+      score[id]+=w.getComponent(i,k)*(target[bone]?1:torso[bone]?-1:0);
+    }
+    count[id]++;
+  }
+  for(let i=0;i<p.count;i++)if(inside[i]>=0){
+    const id=root(i),mean=score[id]/count[id];
+    if(count[id]<20||Math.abs(mean)<.6)continue;
+    let arm=0,chest=0;
+    for(let k=0;k<4;k++){
+      const bone=j.getComponent(i,k);
+      if(target[bone])arm+=w.getComponent(i,k);
+      if(torso[bone])chest+=w.getComponent(i,k);
+    }
+    if(!chest||!arm)continue;
+    if(mean>0){
+      j.setXYZW(i,from,to,0,0);
+      w.setXYZW(i,1,0,0,0);
+    }else{
+      let total=0,last;
+      for(let k=0;k<4;k++){
+        if(target[j.getComponent(i,k)])w.setComponent(i,k,0);
+        else if(w.getComponent(i,k)>0){
+          last=k;
+          w.setComponent(i,k,w.getComponent(i,k)/(1-arm));
+          total+=w.getComponent(i,k);
+        }
+      }
+      w.setComponent(i,last,w.getComponent(i,last)+1-total);
+    }
+  }
+}
+
 function fit(geometry,{palette,from,to,origin,axis,length}){
   const {position,skinWeight:w,skinIndex:j}=geometry.attributes;
   const d=new Vector3();
@@ -57,7 +125,8 @@ function fit(geometry,{palette,from,to,origin,axis,length}){
     const s=d.dot(axis)/length;
     const t=Math.abs(s);
     if(t>=.50)continue;
-    const dist=t<.30?.5-t*1.25:(.50-t)**2*3.125;
+    const u=4*t-1;
+    const dist=t<.25?.5-t:.25*(1-u)**2*(1+u);
     const f=s<0?dist:1-dist;
     const at=f*steps,k=Math.min(steps-1,Math.floor(at));
     j.setComponent(i,a,palette[k]);
@@ -77,7 +146,10 @@ export function bindElbows(meshes,limbs){
     const rig=rigs.get(skeleton);
     if(!rig.arcs.length)continue;
     if(!fitted.has(g)){
-      for(const arc of rig.arcs)fit(g,arc);
+      for(const arc of rig.arcs){
+        if(mesh.material.name!=='body'&&g.index)separatePanels(g,arc,skeleton.bones);
+        fit(g,arc);
+      }
       fitted.add(g);
     }
     mesh.skeleton=rig.skeleton;

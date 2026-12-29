@@ -90,6 +90,7 @@ export async function districtPeople(site,elements,anatomy){
     }
     return {draw,dispose(){for(const walker of walkers)walker.dispose();}};
   }
-  return {bind,columns:people.map(({actor})=>actor.volume?.()?.columns??0),
+  return {bind,contactSamples:people.map(({actor})=>actor.contacts?.reduce((n,c)=>n+c.samples,0)??0),
+    columns:people.map(({actor})=>actor.volume?.()?.columns??0),
     anatomyPoints:people.map(({actor})=>actor.anatomyPoints),dispose(){for(const {actor} of people)actor.dispose();}};
 }

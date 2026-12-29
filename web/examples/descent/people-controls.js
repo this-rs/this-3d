@@ -40,12 +40,28 @@ export function sampleMobilite(seconds){
   return pose;
 }
 
+const digits=['thumb','index','middle','ring','pinky'];
+const handDuration=8;
+// Keep the elbow raised and the wrist visible as the ulnar fingers lead
+// closure. The second half isolates thumb opposition from the power grip.
+export function sampleHand(seconds){
+  const t=Number.isFinite(seconds)&&seconds>0?seconds%handDuration:0;
+  const span=(a,b)=>{
+    const u=Math.min(1,Math.max(0,(t-a)/(b-a)));
+    return u*u*u*(10+u*(6*u-15));
+  };
+  const fingers=.95*(span(.35,1.9)-span(2.4,3.8))+.24*(span(4,5.1)-span(6.7,7.85));
+  const pinch=span(4.15,5.5)-span(6.38,7.72);
+  return {...sampleMobilite(0),elbow:.78,reach:.08,wrist:.14+.39*(span(1.7,3.7)-span(4,5.3)),fingers,pinch};
+}
+
 const labels={rest:'Au repos',joy:'Joie',tenderness:'Tendresse',anger:'Colère',sorrow:'Tristesse',
   surprise:'Surprise',fear:'Peur',disgust:'Dégoût',contempt:'Mépris',doubt:'Doute',weariness:'Fatigue',effort:'Effort'};
 const poseLabels={
   reach:'Élévation des bras',elbow:'Flexion des coudes',wrist:'Rotation des poignets',
   fingers:'Fermeture des mains',neck:'Rotation de la tête',nod:'Inclinaison de la tête',
-  spine:'Rotation du tronc',squat:'Flexion des jambes',
+  spine:'Rotation du tronc',squat:'Flexion des jambes',pinch:'Pince pouce-index',
+  thumb:'Pouce',index:'Index',middle:'Majeur',ring:'Annulaire',pinky:'Auriculaire',
 };
 function slider(key){
   const min=['wrist','neck','nod','spine'].includes(key)?-100:0;
@@ -81,12 +97,12 @@ button:disabled{opacity:.55;cursor:default}
 .row button{padding:8px 4px}
 #status{font-size:12px;color:#c3dfda}
 #status:empty,[hidden]{display:none!important}
-#body,#manual,#playback{display:grid;gap:10px}
+#body,#manual,#playback,#digits{display:grid;gap:10px}
 #body{padding-bottom:13px;border-bottom:1px solid #ecffff29}
 #body #neutral{width:auto;padding-inline:12px}
-#settings{text-align:left;padding-inline:13px}
-#settings::after{content:"+";float:right;color:#aff2d9}
-#settings[aria-expanded=true]::after{content:"−"}
+#settings,#hand-settings{text-align:left;padding-inline:13px}
+#settings::after,#hand-settings::after{content:"+";float:right;color:#aff2d9}
+#settings[aria-expanded=true]::after,#hand-settings[aria-expanded=true]::after{content:"−"}
 #playback{padding:10px;background:#95ebd015;border-radius:12px}
 #playback label:last-child{flex-direction:row;align-items:center;gap:7px;cursor:pointer}
 #loop{width:15px}
@@ -99,6 +115,7 @@ button:disabled{opacity:.55;cursor:default}
 <section>
 <div id="body">
 <div class="row"><button id="articulations" aria-pressed="false">Tester les articulations</button><button id="neutral" title="Remettre les articulations au repos">Repos</button></div>
+<button id="grip" aria-pressed="false">Tester la main</button>
 <div id="playback" hidden>
 <label><span><span id="phase"></span><output for="instant"></output></span>
 <input id="instant" type="range" aria-label="Position dans le test" min="0" max="${length}" step="0.05" value="0"></label>
@@ -110,7 +127,14 @@ ${slider('reach')}
 <label>Côté du personnage<select id="side">
 <option value="both">Les deux bras</option><option value="left">Bras gauche</option><option value="right">Bras droit</option>
 </select></label>
-${joints.slice(1).map(slider).join('')}
+${joints.slice(1,4).map(slider).join('')}
+${slider('pinch')}
+<button id="hand-settings" aria-expanded="false" aria-controls="digits">Doigt par doigt</button>
+<div id="digits" hidden>
+${digits.map(slider).join('')}
+<small>La fermeture globale synchronise les cinq doigts. La pince guide le pouce et l’index.</small>
+</div>
+${joints.slice(4).map(slider).join('')}
 <small>La flexion des jambes se fait à l’arrêt, sur les deux pieds.</small>
 </div>
 <button id="mobility" aria-pressed="false">Lever puis baisser les bras</button>
@@ -135,7 +159,7 @@ export function peopleControls(lead,{parent,source,change=()=>{},resume=()=>{},f
   const $=id=>shadow.getElementById(id);
   parent.append(host);
   for(const event of ['keydown','keyup','pointerdown','wheel'])host.addEventListener(event,e=>e.stopPropagation());
-  const state={...sampleMobilite(0),jaw:0,breath:1,tool:null,lift:0,power:false};
+  const state={...sampleMobilite(0),pinch:0,jaw:0,breath:1,tool:null,lift:0,power:false};
   for(const key of ['breath','jaw']){
     $(key).oninput=()=>{
       state[key]=$(key).valueAsNumber/100;
@@ -179,18 +203,19 @@ export function peopleControls(lead,{parent,source,change=()=>{},resume=()=>{},f
   let raised=false,last,cycle,test;
   const smooth=t=>t*t*(3-2*t);
   const panel=shadow.querySelector('details');
-  const outputs=Object.fromEntries([...joints,'instant'].map(key=>[key,shadow.querySelector('output[for='+key+']')]));
+  const outputs=Object.fromEntries([...joints,'pinch',...digits,'instant'].map(key=>[key,shadow.querySelector('output[for='+key+']')]));
   function showJoint(key){
-    const percent=Math.round(state[key]*100);
+    const value=digits.includes(key)?(state.digits?.[key]??state.fingers):state[key];
+    const percent=Math.round(value*100);
     if($(key).valueAsNumber!==percent)$(key).value=String(percent);
     const text=percent+' %';
     if(outputs[key].value!==text)outputs[key].value=text;
   }
   function showPose(){
-    for(const key of joints)showJoint(key);
+    for(const key of [...joints,'pinch',...digits])showJoint(key);
     if(!test)return;
     const t=test.time;
-    const label=t<3.3?'Épaules':t<5?'Coudes':t<6.7?'Poignets et mains':
+    const label=test.hand?(t<2.4?'Fermeture':t<4?'Extension':t<6.38?'Pince':'Relâchement'):t<3.3?'Épaules':t<5?'Coudes':t<6.7?'Poignets et mains':
       t<9.5?'Cou et regard':t<10.7?'Tronc':t<13.9?'Jambes et appuis':'Retour au repos';
     if($('phase').textContent!==label)$('phase').textContent=label;
     $('instant').value=String(t);
@@ -204,9 +229,13 @@ export function peopleControls(lead,{parent,source,change=()=>{},resume=()=>{},f
   }
   function playback(){
     $('playback').hidden=!test;
-    $('articulations').setAttribute('aria-pressed',String(!!test?.running));
-    $('articulations').textContent=!test?'Tester les articulations':test.running?'Pause du test':
-      test.time>=length?'Rejouer le test':'Reprendre le test';
+    $('instant').max=String(test?.duration??length);
+    for(const [key,name] of [['articulations','Tester les articulations'],['grip','Tester la main']]){
+      const chosen=test&&test.hand===(key==='grip');
+      $(key).setAttribute('aria-pressed',String(!!(chosen&&test.running)));
+      $(key).textContent=!chosen?name:test.running?'Pause du test':
+        test.time>=test.duration?'Rejouer le test':'Reprendre le test';
+    }
   }
   function stopMotion(){
     stopReach();
@@ -214,7 +243,9 @@ export function peopleControls(lead,{parent,source,change=()=>{},resume=()=>{},f
     playback();
   }
   function poseAt(time){
-    const pose=sampleMobilite(time);
+    const pose=test?.hand?sampleHand(time):sampleMobilite(time);
+    delete state.digits;
+    state.pinch=pose.pinch??0;
     for(const key of joints)state[key]=pose[key];
     if(panel.open)showPose();
   }
@@ -232,17 +263,19 @@ export function peopleControls(lead,{parent,source,change=()=>{},resume=()=>{},f
     frame('reach');
     resume();change();reveal();
   }
-  function startMobilite(){
+  function startMobilite(hand=false){
     if(state.tool)selectTool(null);
     stopReach();
-    test={time:0,running:true,last};
+    test={time:0,running:true,last,hand,duration:hand?handDuration:length};
     poseAt(0);
     playback();
-    frame('articulations');
+    frame(hand?'hand':'articulations');
     resume();change();reveal();
   }
-  $('articulations').onclick=()=>{
-    if(!test||test.time>=length){startMobilite();return;}
+  $('articulations').onclick=()=>toggleTest(false);
+  $('grip').onclick=()=>toggleTest(true);
+  function toggleTest(hand){
+    if(!test||test.hand!==hand||test.time>=test.duration){startMobilite(hand);return;}
     test.running=!test.running;
     test.last=last;
     playback();
@@ -255,6 +288,11 @@ export function peopleControls(lead,{parent,source,change=()=>{},resume=()=>{},f
     poseAt(test.time);
     playback();change();
   };
+  $('hand-settings').onclick=()=>{
+    $('digits').hidden=!$('digits').hidden;
+    $('hand-settings').setAttribute('aria-expanded',String(!$('digits').hidden));
+    showPose();
+  };
   $('settings').onclick=()=>{
     $('manual').hidden=!$('manual').hidden;
     $('settings').setAttribute('aria-expanded',String(!$('manual').hidden));
@@ -266,10 +304,13 @@ export function peopleControls(lead,{parent,source,change=()=>{},resume=()=>{},f
   };
   $('neutral').onclick=resetPose;
   $('mobility').onclick=()=>cycle?stopReach():startReach();
-  for(const key of joints)$(key).oninput=()=>{
+  for(const key of [...joints,'pinch',...digits])$(key).oninput=()=>{
     stopMotion();
-    state[key]=$(key).valueAsNumber/100;
-    showJoint(key);change();
+    const value=$(key).valueAsNumber/100;
+    if(digits.includes(key))state.digits={...state.digits,[key]:value};
+    else state[key]=value;
+    if(key==='fingers')delete state.digits;
+    showPose();change();
   };
   function showTool(){
     for(const b of shadow.querySelectorAll('[data-tool]'))b.setAttribute('aria-pressed',String((state.tool??'')===b.dataset.tool));
@@ -371,9 +412,9 @@ export function peopleControls(lead,{parent,source,change=()=>{},resume=()=>{},f
     if(test?.running&&!paused){
       test.time+=Math.max(0,seconds-(test.last??seconds));
       test.last=seconds;
-      if(test.time>=length){
-        if($('loop').checked)test.time%=length;
-        else{test.time=length;test.running=false;playback();}
+      if(test.time>=test.duration){
+        if($('loop').checked)test.time%=test.duration;
+        else{test.time=test.duration;test.running=false;playback();}
       }
       poseAt(test.time);
     }

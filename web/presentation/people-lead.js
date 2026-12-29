@@ -209,7 +209,8 @@ export async function createPeopleRig(gltf,options={}){
   const articulation=createArticulation(root);
   const anatomy=options.anatomy?bindAnatomy(gltf,options.anatomy):undefined;
   const speech=createSpeech(root,gltf.animations),grasp=createGrasp(root);
-  return {group,volume:anatomy?.volume,anatomyPoints:anatomy?.count??0,play:expressions.play,setSkin:skin.setSkin,shade:faceSun.shade,
+  return {group,volume:anatomy?.volume,movement:anatomy?.movement,contacts:anatomy?.contacts,
+    anatomyPoints:anatomy?.count??0,play:expressions.play,setSkin:skin.setSkin,shade:faceSun.shade,
     expressions:gltf.animations.map(clip=>clip.name),
     update(camera,height,seconds,avatar,moving=!!avatar,performance={}){
       // Undo the preceding overlays in reverse order. Three skips equal

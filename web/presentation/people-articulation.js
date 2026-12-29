@@ -1,3 +1,4 @@
+import {createFingers,hasFingerPose} from './people-fingers.js';
 import {MathUtils,Quaternion,Vector3} from 'three';
 
 const {clamp,smoothstep}=MathUtils;
@@ -5,7 +6,7 @@ const v=(x=0,y=0,z=0)=>new Vector3(x,y,z),q=()=>new Quaternion();
 const x=v(1),y=v(0,1),z=v(0,0,1);
 const level=(value,min=0)=>Number.isFinite(value)?clamp(value,min,1):0;
 
-function upperLimb(side,get){
+function upperLimb(side,get,root){
   const sign=side==='Left'?1:-1;
   const bone=name=>get(side+name);
   const collar=bone('Shoulder'),arm=bone('Arm'),elbow=bone('ForeArm'),hand=bone('Hand');
@@ -17,29 +18,9 @@ function upperLimb(side,get){
     const along=middle.position.clone().normalize();
     transverse.addScaledVector(along,-transverse.dot(along)).normalize();
   }
-  // Oppose the thumb across the palm. A reflected rotation changes
-  // the signs of its axial vector's two tangential components.
-  const thumb=[v(-.135,-sign*.637,-sign*.759),v(.291,-sign*.827,sign*.48),v(.97,sign*.4,sign*.17)];
-  const knuckles=transverse.clone().lerp(z,.73).normalize();
-  const digits=[];
-  for(const [name,angles] of Object.entries({
-    Index:[1.02,1.20,.69],Middle:[.98,1.17,.64],Ring:[.94,1.11,.60],
-    Pinky:[.91,1.15,.62],Thumb:[.43,.69,1.0],
-  })){
-    angles.forEach((angle,i)=>{
-      const joint=bone('Hand'+name+(i+1));
-      if(!joint)return;
-      const opposing=name==='Thumb',axis=opposing?thumb[i].normalize():knuckles.clone();
-      if(!opposing){
-        const cup={Index:0,Middle:.045,Ring:.103,Pinky:.165}[name];
-        axis.y-=cup;
-        axis.normalize();
-      }
-      digits.push({joint,axis,angle:opposing?angle:-sign*angle,delay:opposing?.62:.065*i});
-    });
-  }
+  const fingers=createFingers(root,hand,transverse,sign);
   const rotation=q(),current=v(),pole=v(),target=v();
-  function pose(curl,wrist,flex,squat,twist,reach){
+  function pose(curl,wrist,action,squat,twist,reach){
     // Counterbalance the pelvis or clear a turning hip. The clavicle
     // glides forward with the shoulder before the elbow closes.
     const carry=squat*(1-smoothstep(reach,0,.45))*(1-.66*curl);
@@ -74,10 +55,7 @@ function upperLimb(side,get){
       hand.quaternion.premultiply(rotation.setFromAxisAngle(radius,.33*turn));
       hand.quaternion.multiply(rotation.setFromAxisAngle(transverse,sign*.115*wrist));
     }
-    if(flex)for(const {joint,axis,angle,delay} of digits){
-      const amount=smoothstep(flex,delay,1);
-      joint.quaternion.multiply(rotation.setFromAxisAngle(axis,angle*amount));
-    }
+    if(action)fingers(action);
   }
   return {side,pose,arm,elbow,hand};
 }
@@ -162,7 +140,7 @@ export function createArticulation(root){
   const hips=get('Hips'),neck=get('Neck'),head=get('Head');
   const spine=['Spine','Spine1','Spine2','Spine3'].map(get);
   const sides=['Left','Right'];
-  const arms=sides.map(s=>upperLimb(s,get)).filter(Boolean);
+  const arms=sides.map(s=>upperLimb(s,get,root)).filter(Boolean);
   const legs=sides.map(s=>support(s,get)).filter(Boolean);
   const saved=[],position=v(),shift=v(),turn=q(),point=v();
   root.traverse(bone=>{
@@ -192,7 +170,7 @@ export function createArticulation(root){
   function update(action={},moving=false,avatar){
     restore();
     if(disposed||!hips)return;
-    const curl=level(action.elbow),wrist=level(action.wrist,-1),fingers=level(action.fingers);
+    const curl=level(action.elbow),wrist=level(action.wrist,-1),fingers=hasFingerPose(action);
     const twist=level(action.spine,-1),nod=level(action.nod,-1),yaw=level(action.neck,-1);
     const walking=avatar?.mesh?.material?.uniforms?.breathing?.value.y??Number(moving);
     const squat=legs.length===2&&walking===0?level(action.squat):0;
@@ -211,7 +189,7 @@ export function createArticulation(root){
     for(const limb of arms){
       if(action.tool&&limb.side==='Right')continue;
       const chosen=!(action.side==='left'||action.side==='right')||limb.side.toLowerCase()===action.side;
-      limb.pose(chosen?curl:0,chosen?wrist:0,chosen?fingers:0,squat,twist,chosen?reach:0);
+      limb.pose(chosen?curl:0,chosen?wrist:0,chosen&&fingers?action:null,squat,twist,chosen?reach:0);
     }
     if(twist||squat)spine.forEach((bone,i)=>{
       if(!bone)return;
