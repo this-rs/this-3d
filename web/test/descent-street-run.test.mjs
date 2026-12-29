@@ -34,7 +34,7 @@ test('one shared upload with distinct block bounds and complete index ranges',()
   equal(embedDistrict(html),html);
   const page=embedDistrict(html,{plan,bytes});
   ok(page.includes('id="nadir-district"')&&page.includes('#course-ville'));
-  for(const name of ['#peau-ville','#profil-ville'])ok(page.includes('value="'+name+'"'));
+  for(const name of ['#peau-ville','#profil-ville','#cou-ville'])ok(page.includes('value="'+name+'"'));
   throws(()=>streetArrays({...plan,version:2},bytes));
   throws(()=>streetArrays({...plan,groups:[]},bytes));
   throws(()=>streetArrays(plan,bytes.subarray(1)));
@@ -50,6 +50,13 @@ test('the same subject stays in place for both close-ups in the street',()=>{
     equal(view.detail,3);
   }
   ok(Math.abs(front.yaw-side.yaw)>.6);
+});
+
+test('the neck view is orthogonal to the face, with room for the shoulders',()=>{
+  const front=sceneStart('#peau-ville'),profile=sceneStart('#cou-ville');
+  for(const key of ['x','z','heading','third'])equal(profile[key],front[key]);
+  ok(Math.abs(Math.cos(profile.yaw-front.yaw))<1e-6);
+  ok(profile.detail>2&&profile.detail<front.detail);
 });
 
 const ground=()=>site.y-.02;

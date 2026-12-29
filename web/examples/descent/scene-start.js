@@ -79,6 +79,7 @@ if(districtSite){
     '#portrait-ville':{x:2,z:z-3.5,yaw:-.62,heading:Math.PI-.53,pitch:.115,third:true,detail:2},
     '#peau-ville':{x:2,z:z-3.5,yaw:-.53,heading:Math.PI-.53,pitch:.255,third:true,detail:3},
     '#profil-ville':{x:2,z:z-3.5,yaw:-1.22,heading:Math.PI-.53,pitch:.22,third:true,detail:3},
+    '#cou-ville':{x:2,z:z-3.5,yaw:Math.PI/2-.53,heading:Math.PI-.53,pitch:.22,third:true,detail:2.76},
   });
 }
 

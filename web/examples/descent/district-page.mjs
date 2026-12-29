@@ -29,5 +29,6 @@ export function embedDistrict(html,district){
      <option value="#portrait-ville">Portrait en ville</option>
      <option value="#peau-ville">Visage · gros plan</option>
      <option value="#profil-ville">Visage · trois quarts</option>
+     <option value="#cou-ville">Cou · profil</option>
      <option value="#jogging">`);
 }

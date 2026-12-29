@@ -41,6 +41,12 @@ The People lead from this-game supplies ten extra facial shapes in
 `extras.this.expressions` on the face primitive. Older leads retain
 their compact facial channels and use the same timing.
 
+For the 1.72 m district runner, run
+`THIS_3D_NECK_GLB="$OUT/lead.glb" node web/test/people-neck.test.mjs`
+from this-3d. The test tracks 107 points through expressions, speech,
+jaw opening, breathing and locomotion. Its distances are specific to
+that asset. Rebuild the lead in this-game to update older exports.
+
 Open `nadir.html?meteo=0#course-ville` for the continuous run. Take
 control with the movement keys or **Piloter**. Use `#lac-ville` for a
 manual start, `#entree-ville` for the trail junction and `#portrait-ville`
@@ -54,7 +60,9 @@ The survey contains facades and parked vehicles, with no indoor navigation.
 
 For a close look at the same face in the street, use
 `?meteo=0&heure=14&jour=345#peau-ville` or change the fragment to
-`#profil-ville`. Change the hour to see the shadow move with the sun.
+`#profil-ville` for the three-quarter view. Open `#cou-ville` for a
+true side view with room for the shoulders. Change the hour to see the
+shadow move with the sun.
 
 For a reproducible smile use
 `?meteo=0&heure=14&jour=345&age=72&veines=1&expression=joy#peau-ville`.
