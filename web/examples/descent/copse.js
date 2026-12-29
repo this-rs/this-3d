@@ -54,13 +54,14 @@ const fragmentShader=/* glsl */`
 // Young aspens grow in clonal groups on the meadow edge. Their lower
 // branches and the thickets below use the same light-space sweep as the
 // spruces. Large limbs join the existing wood draw and collision grid.
-export function plantCopse({mapSite,sites,lakeHeight,height,sun,shade,canopy,limb,tree,obstacles}) {
+export function plantCopse({mapSite,sites,lakeHeight,height,sun,shade,canopy,limb,tree,plan}) {
   let rand=sequence(34672);
   const positions=[],normals=[],uv=[],anchors=[],colours=[],indices=[];
   const samples=[],variant=[];
   function plant(east,south,h,site) {
     if(!site&&lakeHeight(east,south)<.37)return;
-    const {x,z,turn}=site??mapSite.project(east,south);
+    const {turn,...at}=site??mapSite.project(east,south);
+    const {x,z}=plan.settle(at.x,at.z,h>3?.045*h:.12)??at;
     const y=height(x,z);
     const root=v(x,y,z),anchor=root.toArray(),big=h>3,project=shade.project(x,y,z);
     const girth=h*(.011+.006*rand());
@@ -76,12 +77,11 @@ export function plantCopse({mapSite,sites,lakeHeight,height,sun,shade,canopy,lim
     const crownBase=big?.24+.19*cover+.09*dry:.06+.1*dry;
     const lean=v((rand()-.5)*.24,1,(rand()-.5)*.23).applyAxisAngle(v(0,1,0),-turn);
     if(big){
-      // As thick as the grown tree that stands there.
-      obstacles.push({x,z,radius:2.1*girth});
       shade.stamp(x,z,h*.057,.47);
       tree(anchor,h,1,turn,cover);
       return;
     }
+    plan.add(x,z,.08);
     const colour=[.195+.098*hue+.126*dry+.059*warmth,
       .262+.106*vigor+.085*hue-.056*stress,
       .142+.061*damp+.038*(1-warmth)+.026*(1-hue)];

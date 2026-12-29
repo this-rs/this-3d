@@ -30551,6 +30551,38 @@
    ]
   },
   {
+   "id": "flowers-out-of-the-bark",
+   "issue": 432,
+   "why": "A flower asks nobody whether its place is free: it comes up in the foot of a tree, and its leaves go through the bark.",
+   "file": "web/examples/descent/habitat.js",
+   "find": "if(fits>.35)sprout(data,root,kind,grown*Math.min(1,fits),petal,shape);",
+   "replace": "sprout(data,root,kind,grown,petal,shape);",
+   "tests": [
+    "test/descent-ground-plan.test.mjs"
+   ],
+   "fails": [
+    "nothing grows or lies in anything else at (0, 0)",
+    "nothing grows or lies in anything else at (4, 122)",
+    "nothing grows or lies in anything else at (-48, -140)"
+   ]
+  },
+  {
+   "id": "two-trees-in-one-place",
+   "issue": 432,
+   "why": "The far stand is planted without a look at the forest around the landing, so that two trunks come out of one foot.",
+   "file": "web/examples/descent/treeline.js",
+   "find": "  return standing(trees,before);",
+   "replace": "  return trees;",
+   "tests": [
+    "test/descent-ground-plan.test.mjs"
+   ],
+   "fails": [
+    "nothing grows or lies in anything else at (0, 0)",
+    "nothing grows or lies in anything else at (4, 122)",
+    "nothing grows or lies in anything else at (-48, -140)"
+   ]
+  },
+  {
    "id": "rock-rounded-by-one-end",
    "issue": 432,
    "why": "Where a side of rock is cut, its middle goes by the normal of the end that asks first: two pieces that meet there part.",

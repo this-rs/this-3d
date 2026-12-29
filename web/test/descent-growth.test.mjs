@@ -3,7 +3,7 @@ import {deepEqual,equal,notEqual,ok,throws} from 'node:assert/strict';
 import {PerspectiveCamera,Vector3} from 'three';
 import {planetGrowthAt,planetClimateAt} from '@this-rs/3d/explorer';
 import {worldFrame} from '../examples/descent/world.js';
-import {bakeForest} from '../examples/descent/forest.js';
+import {bakeForest,footOf} from '../examples/descent/forest.js';
 import {obstacles,createSoftwareBiome} from '../examples/descent/software-biome.js';
 import {createPlacement} from '../examples/descent/placement.js';
 import {birdPose,birdTracks} from '../examples/descent/habitat-birds.js';
@@ -67,15 +67,18 @@ test('a drier cohort changes the same rooted trees, contact discs, crown widths 
     const roots=new Map();
     for(let i=0;i<packed.length;i+=16){
       const x=packed[i],z=packed[i+2];
-      if(Math.hypot(x,z)<=95)roots.set(key(x,z),{h:packed[i+3],width:packed[i+8]});
+      if(Math.hypot(x,z)<=95)roots.set(key(x,z),{h:packed[i+3],width:packed[i+8],foot:footOf(packed,i)});
     }
     const contacts=obstacles(frame);
     let checked=0;
     for(let i=0;i<discs.length;i+=3){
       const [x,z,r]=discs.subarray(i,i+3);
       if(Math.hypot(x,z)>12)continue;
-      ok(Math.abs(.019*roots.get(key(x,z)).h-r)<1e-6);
-      ok(contacts.some(d=>d.x===x&&d.z===z&&d.radius===r));
+      const {h,foot}=roots.get(key(x,z));
+      // One walks around the bark that is drawn. The trees of the CPU are
+      // simpler, at the same roots.
+      ok(Math.abs(foot.walk-r)<1e-6&&r>foot.r&&r<foot.reach);
+      ok(contacts.some(d=>d.x===x&&d.z===z&&Math.abs(d.radius-.019*h)<1e-6));
       checked++;
     }
     ok(checked>0);

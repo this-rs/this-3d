@@ -91,6 +91,8 @@ export function niche(point,local,grade){
   const growth=growthSeason(X,Y,Z,normal,wet,exposure,stress,shelter,point.generation??0);
   const potential=1+.22*tropical*smooth((rooting-.55)/.45);
   const stature=treeScale(growth,rootSeed(u,v),potential);
+  // What the tallest individual of any cohort is, at the same root.
+  const ceiling=1.01*potential;
   // Sheltered pockets retain saplings on moderately eroded slopes.
   // Give them a share of the open ground, leaving bare cliffs and
   // drought limits intact. A full stand has no room for extra stems.
@@ -99,7 +101,7 @@ export function niche(point,local,grade){
   const cover=trees*(closure+.33*refuge*(1-closure));
   const leaf=(.88+.09*tropical)*smooth((warmth+.18*exposure-.16)/.59)*smooth((damp+.27*(basin-.5)-.27)/.3);
   const pine=(1-leaf)*smooth((.68+.21*exposure+.15*stress-damp-.06)/.34);
-  return {cover,leaf,pine,damp,warmth,vigor,stress,rooting,stature,tropical,aridity,
+  return {cover,leaf,pine,damp,warmth,vigor,stress,rooting,stature,ceiling,tropical,aridity,
     exposure,shelter,productivity:growth.productivity,spread:.87+.13*growth.productivity,
     grass:grass*(1-stress)*(.5+.5*damp)};
 }

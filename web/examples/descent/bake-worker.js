@@ -29,8 +29,9 @@ function roots(data,origin){
   };
 }
 
-function plants(h,origin,sun){
+function plants(h,origin,sun,rooted){
   const forest=bakeForest(h,sun,origin);
+  rooted?.(forest.packed);
   const floor=treadSurface(h,origin.seed,origin);
   const grove=bakeGrove(h,sun,{image:{data:forest.shade,width:1024},roots:forest.packed},origin.seed,floor.height,origin);
   const result={forest,grove};
@@ -73,6 +74,13 @@ function prepareCuts({ground,packed,stand,trees,all,grid,jobs},origin){
   prepare(2);
 }
 
+function received(port){
+  return new Promise((resolve,reject)=>{
+    port.onmessage=event=>resolve(event.data);
+    port.onmessageerror=()=>reject(new Error('Invalid near terrain'));
+  });
+}
+
 install(async(job,origin,dir,port,options,stand)=>{
   if(job==='clearance'){
     prepareCuts(stand,origin);
@@ -85,23 +93,25 @@ install(async(job,origin,dir,port,options,stand)=>{
     const result={textures:{grains:substrate(region).image.data,path:trailMask(origin.home,region).image.data,
       rockFace:bedding(origin.generation).image.data,wind:lakeWind(region).mipmaps}};
     if(port){
-      const ground=await new Promise((resolve,reject)=>{
-        port.onmessage=event=>resolve(event.data);
-        port.onmessageerror=()=>reject(new Error('Invalid near terrain'));
-      });
-      port.close();
-      Object.assign(result,plants(roots(ground,origin),origin,sun));
+      const ground=await received(port);
+      // The far trees are made beside this, and leave their place to these.
+      Object.assign(result,plants(roots(ground,origin),origin,sun,near=>{
+        port.postMessage(near);
+        port.close();
+      }));
     }
     return result;
   }
+  let near;
   const result=terrainJob(job,origin,sun,port?ground=>{
+    near=received(port);
     port.postMessage(ground,Array.from(buffers(ground)));
-    port.close();
   }:undefined,options);
   if(job==='mesh'){
     const h=roots(result.data,origin);
     if(!port)Object.assign(result,plants(h,origin,sun));
-    result.trees=bakeTreeline(result.data,sun,origin,h);
+    result.trees=bakeTreeline(result.data,sun,origin,h,near?await near:result.forest.packed);
+    port?.close();
   }
   return result;
 });

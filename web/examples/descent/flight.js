@@ -601,6 +601,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   if(hiker)grove.placeHiker(hiker.mesh);
   await yieldFrame();
   const treeline=createTreeline(data,shared.impostors,sun,treeLight,forest,prepared?.trees);
+  grove.room.also(treeline.gap);
   const canopies=packCanopies(forest.shadow,treeline.shadow),transmission=createTransmission();
   const path=groundLayers(trail,shared.powder,canopies,forest.aerial);
   forest.aerial=undefined; // The array texture now owns the restoration copy.
@@ -646,7 +647,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     ...transmission.uniforms,...sunMap.uniforms,groveShadow:{value:grove.shadow},forestShadow:{value:canopies},
     fineLevel:{value:0},blend:{value:1},size:{value:size},mirror:{value:mirror.texture},
   };
-  const habitat=createHabitat({origin,groundAt:tread.height,uniforms});
+  const habitat=createHabitat({origin,groundAt:tread.height,uniforms,room:grove.room});
   const flakes=createSnowfall({sun,seed,dayObscuration});
   const materialAt=impactTerrain(origin,uniforms,flow.iceAt);
   const strikes=createWaterContact({sun,seed,groundAt,materialAt,onIndent:tracks.onIndent,depthAt:flow.depthAt,surfaceAt:lake.height,sampleAt:lake.sample,dayObscuration});

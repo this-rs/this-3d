@@ -10,7 +10,9 @@ import {createFoliageLight} from '../../src/foliage-light.js';
 import {createMeadow,bakeMeadow} from './meadow.js';
 import {plantCopse,createCopse} from './copse.js';
 import {flatSnow,snowlineLift} from './biome.js';
-import {siteHabitat} from './forest.js';
+import {footOf,siteHabitat} from './forest.js';
+import {createGroundPlan} from './ground-plan.js';
+import {slopesAround} from './treeline.js';
 import {tall} from './ecology.js';
 import {groveNear,groveFar} from './aerial-forest.js';
 import {elevation,trailDistance} from './site.js';
@@ -75,7 +77,7 @@ function groundShade(height, sun, baked, crowns=[]) {
 // Use the measured bounds of each stone, including loose blocks too
 // small for the walker collision grid. Bin only the occupied metres and
 // their fringe. The same test applies to baked and streamed plants.
-function stoneGap(cells){
+function roomAround(cells,plan){
   const grid=new Map();
   for(let k=0;k<cells.length;k+=7){
     const left=cells[k+1],right=cells[k+4],near=cells[k+3],far=cells[k+6];
@@ -87,7 +89,7 @@ function stoneGap(cells){
       list.push(k);
     }
   }
-  return (x,z)=>{
+  function stones(x,z){
     const list=grid.get(Math.floor(x)+65536*Math.floor(z));
     let gap=1;
     if(list)for(const k of list){
@@ -96,7 +98,19 @@ function stoneGap(cells){
       gap=Math.min(gap,dx*dx+dz*dz);
     }
     return Math.sqrt(gap);
-  };
+  }
+  const room=(x,z)=>Math.max(0,plan.gap(x,z,stones(x,z)));
+  // Turf goes up to the bark. `beside` is where a tuft of radius `r` is
+  // that a trunk has pushed out of its way.
+  return Object.assign(room,{stones,beside:plan.settle,also:plan.also});
+}
+function groundOf(...stands){
+  const plan=createGroundPlan();
+  for(const data of stands)if(data)for(let i=0;i<data.length;i+=16){
+    const foot=footOf(data,i);
+    plan.add(foot.x,foot.z,foot.reach,foot.side);
+  }
+  return plan;
 }
 
 // Granite and bark occupy separate channel pairs of one periodic texture.
@@ -283,6 +297,8 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
     shade.stamp(x,z,h*.058,.25);
     shade.stamp(x,z,h*.034,.66);
   }
+  // Trunks first. What comes after stands beside them.
+  const plan=groundOf(roots,origin&&slopesAround(sun,origin,height,roots??[],160));
   let canopy=createFoliageLight(sun);
   const woodLight=[];
   const timber = {position: [], tint: [], anchor: [], uv: [], tangentAxis:[]}, wood = [];
@@ -331,13 +347,13 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
   function pine(u,v,h,treeSeed,site){
     seed=treeSeed;
     if(!site&&lakeHeight(u,v)<.55)return;
-    const {x,z,turn}=site??mapSite.project(u,v);
+    const {turn,...at}=site??mapSite.project(u,v);
+    const {x,z}=plan.settle(at.x,at.z,.045*tall(h))??at;
     const y=height(x,z);
     const anchor=[x,y,z];
     const radius=tall(h)*(.016+.005*random());
     shade.stamp(x,z,3.8*radius,.54);
     shade.crowns.push(x,z,.29*h,.85);
-    obstacles.push({x,z,radius:radius*1.35});
     tree(anchor,h,0,turn,site?.habitat.cover??.35);
   }
   // The trees of the grove are the same grown ones as the forest's.
@@ -346,12 +362,15 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
     const a=turn+random()*tau;
     stand.push(x,y,z,tall(h),Math.cos(a),Math.sin(a),.86+.26*random(),1,
       .9+.25*random(),.03*(random()-.5),.03*(random()-.5),.7*(random()-.5)+2*family,1,1,1,cover);
+    const foot=footOf(stand,stand.length-16);
+    plan.add(foot.x,foot.z,foot.reach,foot.side);
+    obstacles.push({x,z,radius:foot.walk});
   }
   for(const p of sites.pines)pine(p.u,p.v,p.h,p.seed,p);
   if(mapSite.atLake)for(const tree of lakePines)pine(...tree);
   seed=1133476111;
 
-  const finishCopse=plantCopse({mapSite,sites,lakeHeight,height,sun,shade,canopy,limb,tree,obstacles});
+  const finishCopse=plantCopse({mapSite,sites,lakeHeight,height,sun,shade,canopy,limb,tree,plan});
   const through=canopy.bake();
   const copse=finishCopse(through);
   canopy=null;
@@ -384,14 +403,33 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
     template.dispose();
     return {points,order};
   });
+  // Where a stone of radius `r` lies: beside the trunks, and in another
+  // stone by no more than `share`. One that a foot would hit is not on
+  // the path either, which is known in the chart of the lake: go back and
+  // forth between the two.
+  function place(u,v,site,r,share){
+    let at=site??mapSite.project(u,v);
+    for(let k=0;k<12;k++){
+      const p={...at,...plan.settle(at.x,at.z,r,share)};
+      if(site||r<.1)return p;
+      const x=p.x-at.x,z=p.z-at.z,c=Math.cos(at.turn),s=Math.sin(at.turn);
+      u+=x*c+z*s;v+=z*c-x*s;
+      const short=.45+r-trailDistance(u,v);
+      if(short<=.01)return p;
+      u+=(short+.005)*(trailDistance(u+.01,v)<trailDistance(u-.01,v)?-1:1);
+      at=mapSite.project(u,v);
+    }
+    return at;
+  }
   function boulder(u,v,size,site) {
-    const {x,z,turn}=site??mapSite.project(u,v);
+    const {x,z,turn}=place(u,v,site,.85*size,.3);
     // The original shingle stream also depends on which stones were
     // above water. Make this decision in the lake chart, before fitting.
     if(!site&&lakeHeight(u,v)<.02)return;
     const y = site?detailedHeight(x,z):height(x,z);
     const anchor = [x,y,z];
     if (size>.35&&(!site||site.altitude>-.8)) obstacles.push({x,z,radius:size*.92});
+    if(size>.12)plan.add(x,z,.85*size);
     const {points,order} = templates[size > .44 ? 2 : size > .12 ? 1 : 0];
     const axis = vector(size, size*(.49+.46*random()), size*(.58+.42*random()));
     const yaw = random() * tau-turn, vertical = vector(0,1,0);
@@ -450,7 +488,7 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
   // Loose flat chips collect in small fans on the outside of the trail.
   // Sink each rim separately on the slope, sharing the stone draw call.
   function chip(u,v,size,site) {
-    const {x,z,turn}=site??mapSite.project(u,v);
+    const {x,z,turn}=place(u,v,site,size);
     const surface=site?detailedHeight:height;
     const y=surface(x,z);
     if(!site&&lakeHeight(u,v)<.15)return;
@@ -543,7 +581,7 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
   }
   // Share the stone draw, culling cells, light and coverage transition.
   const first=stones.position.length/3,soil=[];
-  scatterFragments(mapSite,origin,height,detailedHeight,sun,shade,(p,n,anchor,rgb,earth)=>{
+  scatterFragments(mapSite,origin,height,detailedHeight,sun,shade,plan,(p,n,anchor,rgb,earth)=>{
     soil.push(earth);
     return rock(p,n,anchor,rgb);
   },index);
@@ -566,7 +604,7 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
   const solid=pack(stones,index);
   solid.buffers.earth=new Uint8Array(stones.position.length/3);
   solid.buffers.earth.set(soil,first);
-  shade.stoneGap=stoneGap(solid.cells);
+  shade.room=roomAround(solid.cells,plan);
   const meadow=bakeMeadow(height,shade,sun,forestShadow,siteSeed,detailedHeight,habitat,origin);
   return {pixels:shade.texture.image.data,crowns:shade.crowns,obstacles,
     stand:new Float32Array(stand),timber:pack(timber,wood),stones:solid,leaves:copse,grass:meadow};
@@ -613,10 +651,10 @@ export function createGrove(height, sun, seconds, forestShadow, scans={}, siteSe
 
   const clip=new THREE.Matrix4(),frustum=new THREE.Frustum();
   const cullWood=terrainBatches(trunks,timber.cells),cullStone=terrainBatches(solid,pebbles.cells);
-  shade.stoneGap=stoneGap(stones.cells);
+  shade.room=roomAround(stones.cells,groundOf(forestShadow?.roots,stand));
   const meadow=createMeadow(group,height,shade,sun,seconds,forestShadow,siteSeed,detailedHeight,habitat,grass,library,shadows,origin);
   return {
-    group, shadow: shade.texture, obstacles, stand, pebbles, trampling:meadow.trampling,
+    group, shadow: shade.texture, obstacles, stand, room:shade.room, pebbles, trampling:meadow.trampling,
     collectShoots:shoots?groveShoots(leaves,sun):null,
     placeHiker(mesh) {
       const {x,y,z}=mesh.position,project=shade.project(x,y,z);
