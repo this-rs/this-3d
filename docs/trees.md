@@ -72,7 +72,7 @@ What must stay the same is how much of what is behind it a crown hides, and a te
 | A stem in the open, and in a wood | leaves from under a quarter of its height on, and from over 38 % | three species |
 | A tree at the edge of a wood | half as many leaves again on the side of the light | |
 | A joint that gives way to all of it | `r₀ d₀ = r₁ d₁ + r₂ d₂`, the two at 90° | 0.1 % |
-| How thick a branch is, and how far it turns its bearer | a rank correlation of 0.44 in 29 tropical trees | 0.35 to 0.42 in the stand of Nadir, 0 without joints |
+| How thick a branch is, and how far it turns its bearer | a rank correlation of 0.44 in 29 tropical trees | 0.22 to 0.30 in the spruces of the stand, whose twigs hang, 0.35 to 0.46 in the others, 0 without joints |
 | A shoot of a spruce | 13 to 31 needles on a centimetre, a brush 22 to 31 mm wide as far as it goes (Stenberg 1999, Pokorny 2004) | inside |
 | A shoot of a pine | 7.8 pairs on a centimetre, most of 30 to 50 mm (Silva Fennica) | 7 to 8.8 |
 | Every branch, and every stretch of a leafy twig | starts inside the wood that bears it | 8 mm |
