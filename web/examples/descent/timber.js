@@ -309,7 +309,7 @@ const fragmentShader='#ifndef CAST\n'+daylightGLSL+'\n#endif\n'+/* glsl */`
       #ifdef HULL
         // Under the moss, and as far as it could still come, algae.
         skinTone=mix(skinTone,skinTone*vec3(.72,.98,.46),smoothstep(-.75,.45,damp)*(.35+.65*open));
-        if(green.y>0.)skinTone=mix(skinTone,.80*fallenColour(2.,green.x/green.y),green.y);
+        if(green.y>0.)skinTone=mix(skinTone,1.08*fallenColour(2.,green.x/green.y),green.y);
       #endif
       vec2 spots=throughTrees(ray+cameraPosition+face*.04,.14,.10);
       // A crack is in its own shade before the stem is.

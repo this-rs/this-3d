@@ -3,7 +3,7 @@
 `crates/flora` grows trees, year after year, instead of drawing them: their wood, their leaves with the veins in them, their bark, their roots, and what lies under
 them. Every engine can have them as triangles or as a glTF file.
 
-![A beech and a spruce at the lake of Nadir, on what has fallen from them](trees-wood.jpg)
+![The foot of a spruce at the lake of Nadir, its roots under moss, and what has fallen around it](trees-wood.jpg)
 
 ## How it grows
 
