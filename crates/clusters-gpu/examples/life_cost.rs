@@ -340,6 +340,21 @@ fn main() {
                     .collect();
                 l.resize(l.len().next_multiple_of(4), u32::from(NONE));
                 links.extend(l);
+                // (How far what is worn loosely goes with it.)
+                if !close {
+                    let mut held: Vec<u32> = if a["_HELD"].is_null() {
+                        vec![0; many]
+                    } else {
+                        file.bytes(&a["_HELD"])
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .map(|b| u32::from_le_bytes(*b))
+                            .collect()
+                    };
+                    held.resize(many.next_multiple_of(4), 0);
+                    links.extend(held);
+                }
             }
             let shapes = p["targets"].as_array().map_or(0, Vec::len);
             let mut by: Vec<Vec<[u32; 4]>> = vec![Vec::new(); many];

@@ -108,6 +108,8 @@ struct Part {
     triangles: Vec<[u32; 3]>,
     /// Which three points of the body that lives each goes with (`live::link`); empty: none.
     links: Vec<[u16; 4]>,
+    /// How far each goes with that flesh.
+    holds: Vec<f32>,
     /// Where each point is on its picture.
     on: Vec<glam::Vec2>,
     ways: Vec<Vec<Vec3>>,
@@ -459,6 +461,7 @@ impl Someone {
                     .flatten()
                     .map(|w| t.places(&w["POSITION"]))
                     .collect::<Result<_, _>>()?;
+                let many = places.len();
                 me.parts.push(Part {
                     layer,
                     body: name == "body",
@@ -475,6 +478,13 @@ impl Someone {
                             .iter()
                             .map(|l| l.map(|x| x as u16))
                             .collect()
+                    },
+                    holds: if matches!(layer, Layer::Skin | Layer::Close) {
+                        vec![1.0; many]
+                    } else if p["attributes"]["_HELD"].is_null() {
+                        vec![0.0; many]
+                    } else {
+                        t.numbers(&p["attributes"]["_HELD"])?.0
                     },
                     on: t
                         .numbers(&p["attributes"]["TEXCOORD_0"])
@@ -724,23 +734,31 @@ impl Someone {
                     .filter_map(|(k, w)| Some((p.ways.get(*k)?, *w)))
                     .collect();
                 each(p.places.len(), |i| {
+                    let (mut there, mut much) = (Vec3::ZERO, 0.0f32);
                     let mut q = p.places[i] + add.iter().map(|(a, w)| a[i] * *w).sum::<Vec3>();
                     if let (Some((f, held)), Some(l)) = (&flesh, p.links.get(i)) {
-                        // (A skin goes with its flesh, and so does what is worn close; the rest, with its bones, and by as much as the flesh under it.)
-                        if matches!(p.layer, Layer::Skin | Layer::Close)
+                        // (A skin goes with its flesh, and so does what is worn close; the rest, with its bones, and by as much as the flesh under it: but as far as it is held.)
+                        much = p.holds.get(i).copied().unwrap_or(0.0);
+                        if much > 0.0
                             && let Some((at, _)) = crate::live::on(*l, q.to_array(), held)
                         {
-                            return Vec3::from(at);
+                            there = Vec3::from(at);
+                            if much >= 1.0 {
+                                return there;
+                            }
+                        } else {
+                            much = 0.0;
                         }
                         let d = crate::live::linked(*l, f);
                         q += Vec3::new(d[0], d[1], d[2]);
                     }
                     let sum: f32 = p.follows[i].iter().map(|f| f.1).sum();
-                    p.follows[i]
+                    let borne: Vec3 = p.follows[i]
                         .iter()
                         .filter(|f| f.1 > 0.0)
                         .map(|(j, w)| by[usize::from(*j)].transform_point3(q) * (*w / sum))
-                        .sum()
+                        .sum();
+                    borne.lerp(there, much)
                 })
             })
             .collect()
@@ -1313,7 +1331,8 @@ impl Someone {
                     (true, 0) => 60.0,
                     (true, _) => 150.0,
                     (false, 0) => 0.0,
-                    (false, _) => 30.0,
+                    (false, 1..=4) => 30.0,
+                    (false, _) => 45.0,
                 };
                 if much < least {
                     continue;
@@ -1327,8 +1346,14 @@ impl Someone {
                             self.beside(&list, (m[0].1, m[1].1))
                         })
                         .count();
-                    // (It has the colour of the cloth: one sees it once it is a fingertip wide, or a hand's while it moves.)
-                    if lines < 3 || much < if pose > 0 { 220.0 } else { 40.0 } {
+                    // (It has the colour of the cloth: one sees it once it is a fingertip wide, or a hand's while it moves. And what hung folded under an arm comes out in creases as the arm
+                    // rises: there, once it is as wide as three fingers.)
+                    let least = match pose {
+                        0 => 40.0,
+                        1..=4 => 220.0,
+                        _ => 800.0,
+                    };
+                    if lines < 3 || much < least {
                         continue;
                     }
                 }

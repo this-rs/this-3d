@@ -1,13 +1,14 @@
 // Living skins, made anew at each image: what its expressions add to a face, then its bones; and the hairs that grow on it, each following its triangle. A face has a hundred
 // thousand points and its hair a million and a half: this is work for the graphics card. Two entry points, `skin` and `hairs`, that share their first bindings.
 
-// (`lives`: whether it goes with the flesh of a body: 1, what is worn on it; 2, its skin.)
+// (`lives`: whether it goes with the flesh of a body: 1, what is worn on it, as far as the file says; 2, its skin, and what is worn close.)
 struct Counts { points: u32, shapes: u32, each: u32, lives: u32 }
 @group(0) @binding(0) var<uniform> counts: Counts;
 // Twelve numbers for a point: its place, its normal, its colour, its place on the picture (for a hair: the way it goes, folded in an octahedron).
 @group(0) @binding(1) var<storage, read> source: array<f32>;
 @group(0) @binding(2) var<storage, read_write> made: array<f32>;
-// A skin: four bones and their shares, two in a word; then, if it lives, the three points of the body that each goes with and its shares (`live::link`), two to an entry.
+// A skin: four bones and their shares, two in a word; then, if it lives, the three points of the body that each goes with and its shares (`live::link`), two to an entry;
+// then, of what is worn, how far each goes with them (`_HELD`), four to an entry.
 // Hairs: the three points of the triangle of each.
 @group(0) @binding(3) var<storage, read> links: array<vec4u>;
 // A skin: three rows for each bone. Hairs: the skin at rest, then made anew.
@@ -61,8 +62,11 @@ fn three(i: u32) -> vec3f { return vec3f(source[i], source[i + 1u], source[i + 2
     let o = bones[k] * 3u; let a = palette[o]; let b = palette[o + 1u]; let c = palette[o + 2u]; let v = vec4f(p, 1.0);
     q += vec3f(dot(a, v), dot(b, v), dot(c, v)) * much[k]; m += vec3f(dot(a.xyz, n), dot(b.xyz, n), dot(c.xyz, n)) * much[k];
   }
-  // (What goes with the flesh turns as it does: between bones that have turned far apart, their mean says nothing. And a skin is where it has gone.)
-  if (dot(turn, turn) > 0.5) { m = rotated(turn, n); if (counts.lives > 1u) { q = there; } }
+  // (What goes with the flesh turns as it does: between bones that have turned far apart, their mean says nothing. And a skin is where it has gone; a shirt too, where it lies on it.)
+  if (dot(turn, turn) > 0.5) {
+    m = rotated(turn, n);
+    if (counts.lives > 1u) { q = there; } else { q = mix(q, there, bitcast<f32>(links[counts.points + (counts.points + 1u) / 2u + i / 4u][i & 3u])); }
+  }
   m = normalize(m + vec3f(0.0, 1e-9, 0.0));
   let s = i * WIDE;
   made[s] = q.x; made[s + 1u] = q.y; made[s + 2u] = q.z; made[s + 3u] = m.x; made[s + 4u] = m.y; made[s + 5u] = m.z;

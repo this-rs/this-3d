@@ -47,6 +47,8 @@ pub struct Worn {
     pub under: Vec<f32>,
     /// Which three points of the body that lives each goes with (`live::link`): those that the skin under it goes with.
     pub links: Vec<[u16; 4]>,
+    /// How far each of its points goes with that flesh, from 0 (it goes with its bones) to 1, as what is worn close does; empty: none of it does.
+    pub holds: Vec<f32>,
     pub weave: Weave,
 }
 

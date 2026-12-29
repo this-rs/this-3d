@@ -1030,6 +1030,7 @@ pub fn dress(
             maps: Some(maps),
             under: sewn.iter().map(|s| s.under).collect(),
             links: Vec::new(),
+            holds: Vec::new(),
             weave: *weave,
         });
     }
@@ -1349,6 +1350,7 @@ pub fn dress(
             maps: Some(put.maps),
             under: Vec::new(),
             links: Vec::new(),
+            holds: Vec::new(),
             weave: Weave::Jersey,
         });
     }
@@ -1483,19 +1485,46 @@ pub fn dress(
             (&w.mesh.places, &w.follows),
             0.10,
         );
+        // (That skin ends where the one of the head begins, on the top of the shoulders. What lies further up goes with the body that is under both, not all of it with one edge.)
+        let whole = crate::flesh::upon(
+            &s.places,
+            &s.triangles,
+            &s.follows,
+            (&w.mesh.places, &w.follows),
+            0.10,
+        );
+        let of = |(t, k): ([u32; 3], Vec3), on: &[Vec3]| {
+            on[t[0] as usize] * k.x + on[t[1] as usize] * k.y + on[t[2] as usize] * k.z
+        };
         let at: Vec<Vec3> = on
             .iter()
-            .map(|on| {
-                on.map_or(Vec3::splat(9.0), |(t, k)| {
-                    mean[t[0] as usize] * k.x
-                        + mean[t[1] as usize] * k.y
-                        + mean[t[2] as usize] * k.z
-                })
+            .zip(&whole)
+            .zip(&w.mesh.places)
+            .map(|((on, whole), q)| match (on, whole) {
+                (Some(on), Some(whole))
+                    if of(*on, &mesh.places).distance(*q)
+                        > of(*whole, &s.places).distance(*q) + 0.004 =>
+                {
+                    of(*whole, s.mean)
+                }
+                (Some(on), _) => of(*on, &mean),
+                (None, Some(whole)) => of(*whole, s.mean),
+                _ => Vec3::splat(9.0),
             })
             .collect();
         w.links = crate::flesh::links(s.mean, &s.triangles, &s.follows, (&at, &w.follows), 0.05);
     }
     let live = s.live();
+    for w in &mut worn {
+        w.holds = if close::NAMES.contains(&w.name) {
+            vec![1.0; w.links.len()]
+        } else if w.maps.is_some() {
+            gives(w, &s.joints, &live, &openings);
+            holds(w, &s.joints, &live)
+        } else {
+            Vec::new()
+        };
+    }
     keeps_over(&mut worn, (&mesh, &follows, &links), &s.joints, &live);
     let mut down = {
         let shown: Vec<[u32; 3]> = mesh
@@ -1642,6 +1671,209 @@ pub(crate) fn opened(b: &Dressed, places: &[Vec3], links: &[[u16; 4]]) -> Vec<Ve
         .collect()
 }
 
+/// The threads of a garment: which point each of its points is (those that are at one place are one), and which pairs of them touch, with how far apart they are.
+struct Threads {
+    one: Vec<u32>,
+    pairs: Vec<(usize, usize, f32)>,
+}
+
+impl Threads {
+    fn new(m: &Mesh) -> Self {
+        let one = close::weld(&m.places);
+        let pairs = m
+            .indices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .flat_map(|t| {
+                let t = t.map(|i| one[i as usize] as usize);
+                [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])]
+            })
+            .filter(|(a, b)| a != b)
+            .map(|(a, b)| (a.min(b), a.max(b)))
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .map(|(a, b)| (a, b, m.places[a].distance(m.places[b])))
+            .filter(|e| e.2 > 1e-6)
+            .collect();
+        Self { one, pairs }
+    }
+    /// Those that would be torn were its points there, or crushed under a part (`least`) of what they were: at none.
+    fn torn(&self, at: &[Option<Vec3>], least: f32, far: &mut [f32]) {
+        for (a, b, l) in &self.pairs {
+            let (Some(p), Some(q)) = (at[*a], at[*b]) else {
+                continue;
+            };
+            let now = p.distance(q);
+            if now > 1.55 * l + 0.002 || now < least * l - 0.001 {
+                (far[*a], far[*b]) = (0.0, 0.0);
+            }
+        }
+    }
+    /// How far along the cloth each point is from the nearest that is at none (at the most, what it is given).
+    fn far(&self, far: &mut [f32]) {
+        for i in 0..far.len() {
+            far[self.one[i] as usize] = far[self.one[i] as usize].min(far[i]);
+        }
+        loop {
+            let mut goes_on = false;
+            for (a, b, l) in &self.pairs {
+                for (a, b) in [(*a, *b), (*b, *a)] {
+                    if far[a] + l < far[b] - 1e-6 {
+                        far[b] = far[a] + l;
+                        goes_on = true;
+                    }
+                }
+            }
+            if !goes_on {
+                break;
+            }
+        }
+        for i in 0..far.len() {
+            far[i] = far[self.one[i] as usize];
+        }
+    }
+}
+
+/// A shirt hangs folded under an arm that is down, half of it on the arm and half on the chest. As the arm rises the fold opens, and the cloth that was in it is all that joins the two: were
+/// each thread to go with what it lay on, the few between the last of the arm and the first of the chest would be drawn out as strings, and the shirt would open. All the cloth around
+/// the fold gives, each thread by as much as the next: what it goes with changes evenly, from one side of it to the other.
+fn gives(w: &mut Worn, joints: &[Vec3], live: &Live, ends: &[Vec3]) {
+    let threads = Threads::new(&w.mesh);
+    const WIDE: f32 = 0.09;
+    let mut far = vec![WIDE; w.follows.len()];
+    for m in moves().iter().skip(1) {
+        let how = posed(live, joints, m);
+        let at: Vec<Option<Vec3>> = each(far.len(), |i| {
+            let own = (w.mesh.places[i], w.mesh.normals[i]);
+            Some(goes((own.0, own.1, &w.follows[i], w.links[i]), 0.0, joints, &how).0)
+        });
+        threads.torn(&at, 0.0, &mut far);
+    }
+    threads.far(&mut far);
+    let mut rank = vec![usize::MAX; far.len()];
+    let mut who: Vec<usize> = Vec::new();
+    for i in 0..far.len() {
+        if threads.one[i] as usize == i && far[i] < WIDE {
+            rank[i] = who.len();
+            who.push(i);
+        }
+    }
+    if who.is_empty() {
+        return;
+    }
+    const MANY: usize = crate::frame::JOINTS.len();
+    let mut much: Vec<Vec<f32>> = who
+        .iter()
+        .map(|i| {
+            let mut all = vec![0.0; MANY];
+            for (j, w) in w.follows[*i].iter() {
+                all[j] += w;
+            }
+            all
+        })
+        .collect();
+    let mut beside: Vec<Vec<u32>> = vec![Vec::new(); who.len()];
+    for (a, b, _) in &threads.pairs {
+        let (a, b) = (rank[*a], rank[*b]);
+        if a != usize::MAX && b != usize::MAX {
+            beside[a].push(b as u32);
+            beside[b].push(a as u32);
+        }
+    }
+    // (But the end of a sleeve goes round an arm, all of it: half a hem that stayed by the chest would leave it.)
+    let gives = each(who.len(), |k| {
+        let p = w.mesh.places[who[k]];
+        let end = ends
+            .iter()
+            .map(|e| e.distance_squared(p))
+            .fold(f32::MAX, f32::min);
+        lisse(WIDE, 0.5 * WIDE, far[who[k]]) * lisse(0.015, 0.060, end.sqrt())
+    });
+    for _ in 0..120 {
+        let now = each(who.len(), |k| {
+            let on = gives[k];
+            if on <= 0.0 || beside[k].is_empty() {
+                return much[k].clone();
+            }
+            let mut sum = [0.0; MANY];
+            for j in &beside[k] {
+                for (s, m) in sum.iter_mut().zip(&much[*j as usize]) {
+                    *s += m;
+                }
+            }
+            let part = on / beside[k].len() as f32;
+            (0..MANY)
+                .map(|c| much[k][c] * (1.0 - on) + sum[c] * part)
+                .collect()
+        });
+        much = now;
+    }
+    for i in 0..far.len() {
+        let k = rank[threads.one[i] as usize];
+        if k != usize::MAX {
+            w.follows[i] = Follows::of(
+                (0..MANY)
+                    .filter(|j| much[k][*j] > 0.0)
+                    .map(|j| (j as u8, much[k][j]))
+                    .collect(),
+            );
+        }
+    }
+}
+
+/// How far each point of a garment goes with the flesh under it. A shirt that lies on a shoulder rises with it, and its bones alone do not say so: four of them, told on a cloth, do not
+/// know that the hollow behind a collarbone fills. But a cloth goes over the folds of a body where its skin goes in: there two threads that touch go with flesh that parts as an arm
+/// rises, and what went with it would be torn. So it goes with the flesh wherever that leaves its threads as far from one another as they were, whatever its body does; and less and less
+/// towards where it does not.
+fn holds(w: &Worn, joints: &[Vec3], live: &Live) -> Vec<f32> {
+    let threads = Threads::new(&w.mesh);
+    let mut far: Vec<f32> = w
+        .links
+        .iter()
+        .map(|l| f32::from(u8::from(l[0] != crate::live::NONE)) * 0.08)
+        .collect();
+    for m in moves().iter().skip(1) {
+        let how = posed(live, joints, m);
+        let at: Vec<Option<Vec3>> = each(w.links.len(), |i| {
+            crate::live::on(w.links[i], w.mesh.places[i].to_array(), &how.2).map(|x| x.0.into())
+        });
+        // (Trousers do not go with the hand that hangs beside them.)
+        for (i, held) in at.iter().enumerate() {
+            let own = (w.mesh.places[i], w.mesh.normals[i]);
+            let borne = goes((own.0, own.1, &w.follows[i], w.links[i]), 0.0, joints, &how).0;
+            if held.is_some_and(|q| q.distance(borne) > 0.045) {
+                far[i] = 0.0;
+            }
+        }
+        threads.torn(&at, 0.30, &mut far);
+    }
+    threads.far(&mut far);
+    far.into_iter().map(|f| lisse(0.010, 0.055, f)).collect()
+}
+
+/// Where a point of something is then, and how it looks. (`much`: how far it goes with the flesh, not with its bones: `Worn::holds`.)
+fn goes(
+    (p, n, f, l): (Vec3, Vec3, &Follows, [u16; 4]),
+    much: f32,
+    joints: &[Vec3],
+    (bones, gone, held): &Pose,
+) -> (Vec3, Vec3) {
+    let there = crate::live::on(l, p.to_array(), held);
+    let (at, turn) = match there {
+        Some((at, q)) if much >= 1.0 => (Vec3::from(at), Quat::from_array(q)),
+        _ => {
+            let d = crate::live::linked(l, gone);
+            let (at, own) =
+                crate::frame::carried(p + Vec3::new(d[0], d[1], d[2]), f, joints, bones);
+            there.map_or((at, own), |x| {
+                (at.lerp(Vec3::from(x.0), much), Quat::from_array(x.1))
+            })
+        }
+    };
+    (at, (turn * n).normalize_or(n))
+}
+
 /// A cloth was laid over what is under it by one pose, and goes with its bones in others: where, in one of them, it would be in the skin or in the garment that it lies on, it is let
 /// out by as much, and what is around it with it.
 fn keeps_over(
@@ -1660,21 +1892,8 @@ fn keeps_over(
     let order = [tight, wide].concat();
     // (Where the bones go, and what the flesh does then, as whoever draws them has it.)
     let poses: Vec<Pose> = moves().iter().map(|m| posed(live, joints, m)).collect();
-    // Where a point of something is then, and how it looks. (`stuck`: it goes with the flesh, not with its bones.)
-    let goes = |(p, n, f, l): &(Vec3, Vec3, Follows, [u16; 4]),
-                stuck: bool,
-                (bones, gone, held): &Pose| {
-        let there = crate::live::on(*l, p.to_array(), held);
-        let (at, turn) = match there {
-            Some((at, q)) if stuck => (Vec3::from(at), Quat::from_array(q)),
-            _ => {
-                let d = crate::live::linked(*l, gone);
-                let (at, own) =
-                    crate::frame::carried(*p + Vec3::new(d[0], d[1], d[2]), f, joints, bones);
-                (at, there.map_or(own, |x| Quat::from_array(x.1)))
-            }
-        };
-        (at, (turn * *n).normalize_or(*n))
+    let goes = |(p, n, f, l): &(Vec3, Vec3, Follows, [u16; 4]), much: f32, how: &Pose| {
+        goes((*p, *n, f, *l), much, joints, how)
     };
     for (rank, k) in order.iter().enumerate() {
         // (How far over it stays, and how far out it is let at the most, in metres.)
@@ -1693,11 +1912,11 @@ fn keeps_over(
             u
         };
         type Point = (Vec3, Vec3, Follows, [u16; 4]);
-        let under: Vec<(Point, bool)> = (0..skin.0.places.len())
+        let under: Vec<(Point, f32)> = (0..skin.0.places.len())
             .filter(|i| used[*i])
             .map(|i| {
                 let p = (skin.0.places[i], skin.0.normals[i], skin.1[i], skin.2[i]);
-                (p, true)
+                (p, 1.0)
             })
             .chain(
                 worn.iter()
@@ -1706,7 +1925,6 @@ fn keeps_over(
                         is_loose && (close::NAMES.contains(&w.name) || order[..rank].contains(j))
                     })
                     .flat_map(|(_, w)| {
-                        let stuck = close::NAMES.contains(&w.name);
                         (0..w.mesh.places.len())
                             .filter(|i| w.under.get(*i).is_none_or(|u| *u <= 0.0))
                             .map(move |i| {
@@ -1716,7 +1934,7 @@ fn keeps_over(
                                     w.follows[i],
                                     w.links[i],
                                 );
-                                (p, stuck)
+                                (p, w.holds.get(i).copied().unwrap_or(0.0))
                             })
                     }),
             )
@@ -1754,7 +1972,7 @@ fn keeps_over(
                     w.follows[i],
                     w.links[i],
                 );
-                let (q, n) = goes(&point, !is_loose, how);
+                let (q, n) = goes(&point, w.holds.get(i).copied().unwrap_or(0.0), how);
                 let c = of(q);
                 let best = (0..27)
                     .filter_map(|k| {
@@ -1915,6 +2133,7 @@ fn shod(h: &Shoes, wears: &Attire, all: &Apart, reach: f32) -> Worn {
         maps: None,
         under: Vec::new(),
         links: Vec::new(),
+        holds: Vec::new(),
         weave: Weave::Leather,
     }
 }

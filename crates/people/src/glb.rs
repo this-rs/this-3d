@@ -727,6 +727,17 @@ pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8
             if lives {
                 let links = k.checked_sub(1).map_or(&b.links, |w| &b.worn[w].links);
                 f.lives(&mut v, links);
+                // (How far a garment goes with it: told where only a part of it does.)
+                if let Some(w) = k.checked_sub(1).map(|w| &b.worn[w])
+                    && w.holds.iter().any(|h| *h < 1.0)
+                {
+                    v["attributes"]["_HELD"] = json!(f.read(
+                        numbers(w.holds.iter().copied()),
+                        5126,
+                        w.holds.len(),
+                        "SCALAR"
+                    ));
+                }
             }
             primitives.push(v);
         }

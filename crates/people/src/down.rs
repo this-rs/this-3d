@@ -119,13 +119,13 @@ impl Fields {
         }
         let arm = side.elbow - side.shoulder;
         let up = (p - side.shoulder).dot(arm) / arm.length_squared();
-        // Under an arm: long and curly.
-        let pit = side.shoulder + Vec3::new(0.017 * s, -0.105, 0.017);
+        // Under an arm: long and curly; and many, for the skin there is folded, and spreads as the arm rises.
+        let pit = side.shoulder + Vec3::new(0.005 * s, -0.103, 0.012);
         let near = (p - pit) * Vec3::new(1.0, 0.8, 0.9);
-        let under = (-(near.length() / 0.030).powi(2)).exp() * lisse(0.3, -0.3, n.y);
+        let under = (-(near.length() / 0.032).powi(2)).exp() * lisse(0.3, -0.3, n.y);
         if under > 0.08 {
             return Grows {
-                many: 34.0 * lisse(0.08, 0.6, under),
+                many: 85.0 * lisse(0.08, 0.6, under),
                 long: 0.034,
                 wide: 0.000_062,
                 way: flat(Vec3::new(0.35 * s, -1.0, 0.25)),
@@ -264,7 +264,10 @@ pub fn grow(
         let many = g_.many
             * patch
             * if man > 0.5 {
-                if g_.curl >= 0.8 {
+                if g_.long > 0.03 {
+                    // (Under his arms every man has some, whatever his chest has.)
+                    0.65 + 0.45 * much
+                } else if g_.curl >= 0.8 {
                     lisse(0.15, 0.85, much) * 1.15
                 } else {
                     0.35 + 0.75 * much

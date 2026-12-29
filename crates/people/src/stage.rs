@@ -638,6 +638,9 @@ pub(crate) fn lighter(p: &Person, form: crate::glb::Form) -> (Person, Mesh) {
             );
             w.follows = old.iter().map(|i| w.follows[*i]).collect();
             w.links = old.iter().map(|i| w.links[*i]).collect();
+            if !w.holds.is_empty() {
+                w.holds = old.iter().map(|i| w.holds[*i]).collect();
+            }
         }
     }
     (p, lashes)
