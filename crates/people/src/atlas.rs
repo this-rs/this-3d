@@ -1057,6 +1057,21 @@ impl Covered {
 
     /// How much what is under it raises the skin (metres), at this point of the ordinary body.
     pub fn raise(&self, q: Vec3, n: Vec3) -> f32 {
+        self.relief(q, n, false)
+    }
+
+    /// A map of the contractile bellies, without bone, tendon or skin relief.
+    /// Computed on the reference topology once, before any individual is fitted.
+    pub(crate) fn contractile(q: Vec3, n: Vec3) -> f32 {
+        Self {
+            flesh: 1.0,
+            fat: 0.004,
+            woman: 0.0,
+        }
+        .relief(q, n, true)
+    }
+
+    fn relief(&self, q: Vec3, n: Vec3, muscle_only: bool) -> f32 {
         let side = |v: Vec3| Vec3::new(if q.x < 0.0 { -v.x } else { v.x }, v.y, v.z);
         let (q, n) = (side(q), side(n));
         // (Fat fills between two shapes as far as it is thick: a soft greatest of them all.)
@@ -1085,6 +1100,8 @@ impl Covered {
                 s.ends[1] + (1.0 - s.ends[1]) * lisse(1.0, s.belly, t)
             };
             let much = match s.kind {
+                Kind::Bone if muscle_only => continue,
+                Kind::Flesh if muscle_only => lisse(0.0, s.belly, t) * lisse(1.0, s.belly, t),
                 Kind::Flesh => self.flesh * (1.0 + (s.woman - 1.0) * self.woman),
                 Kind::Bone => 0.8 - 0.25 * self.woman,
             };
@@ -1113,6 +1130,9 @@ impl Covered {
             sum += (s.high * much * on * full * faces / soft).exp() - 1.0;
         }
         let mut h = soft * sum.ln();
+        if muscle_only {
+            return h;
+        }
         // What is over it all: less of it shows as it thickens.
         let shows = (0.0042 / (0.0030 + self.fat)).clamp(0.12, 1.0);
         for f in FURROWS {

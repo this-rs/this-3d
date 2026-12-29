@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import {equal,ok,match,deepEqual} from 'node:assert/strict';
-import {Bone,BufferGeometry,Float32BufferAttribute,Group,Mesh,MeshStandardMaterial,ShaderLib,Texture} from 'three';
-import {createFoldResponse,createSkin} from '../presentation/people-skin.js';
+import {AnimationClip,AnimationMixer,Bone,BufferGeometry,Float32BufferAttribute,Group,Mesh,MeshStandardMaterial,ShaderLib,Texture} from 'three';
+import {createFacialActions,createFoldResponse,createSkin,lipContact} from '../presentation/people-skin.js';
 import {dressSurface} from '../presentation/people-surface.js';
 
 function pose(){
@@ -134,4 +134,80 @@ test('corneal shading tracks eye orientation while the pupils share the same res
     match(shader.vertexShader,/socket=.*cross\(eyePose/);
     match(shader.fragmentShader,/margin=socket.y/);
   }
+});
+
+test('doubt raises one lateral brow, contempt recruits one smile and both follow the actual fade',()=>{
+  const face=pose(),mixer=new AnimationMixer(new Group());
+  const clips=['doubt','contempt','custom'].map(name=>new AnimationClip(name,2,[]));
+  const {uniforms,bindExpressions,update}=createFacialActions(face);
+  const {facialPull,facialLift,facialSmile}=uniforms;
+  bindExpressions(clips,mixer);
+  const doubt=mixer.clipAction(clips[0]).play();
+  mixer.setTime(0);
+  update();
+  const near=(a,b)=>ok(Math.abs(a-b)<1e-5,`${a} vs ${b}`);
+  // The corresponding stage tracks average the two halves.
+  near(.255+facialLift.value[2],0);
+  near(.255+facialLift.value[3],.75);
+  near(.25+facialPull.value[0],.5);
+  near(.25+facialPull.value[1],0);
+  doubt.fadeOut(.32);
+  const contempt=mixer.clipAction(clips[1]).fadeIn(.32).play();
+  mixer.setTime(.16);
+  update();
+  near(facialSmile.value[0],.305/2);
+  near(facialPull.value[1],-.25/2);
+  mixer.setTime(.34);
+  update();
+  near(.325-facialSmile.value[0],.02);
+  near(.325+facialSmile.value[0],.63);
+  contempt.stop();
+  mixer.clipAction(clips[2]).play();
+  mixer.setTime(.5);
+  update();
+  for(const field of [facialPull,facialLift,facialSmile])deepEqual([...field.value],[0,0,0,0]);
+});
+
+test('stretching the mouth is independent of smiling and wider lids still close in a blink',()=>{
+  const face=pose(),mixer=new AnimationMixer(new Group());
+  const fear=new AnimationClip('fear',2,[]);
+  const {uniforms,bindExpressions,update}=createFacialActions(face);
+  const folds=createFoldResponse(face);
+  bindExpressions([fear],mixer);
+  mixer.clipAction(fear).play();
+  mixer.setTime(0);
+  face.morphTargetInfluences[0]=.402;
+  update();
+  folds.update(0,uniforms.facialSmile.value[1]);
+  ok(folds.mouth.x<.001);
+  ok(uniforms.facialLidPress.value.x>.15);
+  face.morphTargetInfluences[2]=1;
+  update();
+  equal(uniforms.facialLidPress.value.x,0);
+});
+
+test('a lip press respects measured jaw travel on both visible skin and mouth lining',()=>{
+  const root=new Group();
+  const face=new Mesh(),inside=new Mesh();
+  const geometry=face.geometry;
+  geometry.setAttribute('uv',new Float32BufferAttribute([.5,547/1024,.5,621/1024],2));
+  geometry.morphTargetsRelative=true;
+  const delta=(a,b)=>new Float32BufferAttribute([0,a*.001,0,0,b*.001,0],3);
+  geometry.morphAttributes.position=[delta(-.8,38),delta(3.5,.4),delta(-2.5,-35)];
+  for(const m of [face,inside]){
+    m.morphTargetDictionary={'mouth-close':0,'brow-down':1,'jaw-open':2};
+    m.morphTargetInfluences=[.36,1,0];
+    root.add(m);
+  }
+  const solve=lipContact(face,root);
+  solve([-.1,-.05]);
+  const close=face.morphTargetInfluences[0];
+  ok(Math.abs(38.8*close-3.1*.925-.28)<1e-5);
+  equal(inside.morphTargetInfluences[0],close);
+  solve([-.1,-.05]);
+  equal(face.morphTargetInfluences[0],close);
+  for(const m of [face,inside])m.morphTargetInfluences.splice(0,3,.25,0,.4);
+  solve([0,0]);
+  equal(face.morphTargetInfluences[0],.25);
+  equal(inside.morphTargetInfluences[0],.25);
 });

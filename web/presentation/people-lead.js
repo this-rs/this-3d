@@ -3,6 +3,9 @@
 // Keep the general-purpose SceneV2 catalogue and its crowd budgets unchanged.
 import {AnimationMixer, Group, Quaternion, Vector3} from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {createFlesh,checkSupport} from './people-flesh.js';
+import {flexures} from './people-flexure.js';
+import {bindGrip} from './people-grip.js';
 import {createSkin} from './people-skin.js';
 import {dressLashes} from './people-lashes.js';
 import {createGaze} from './people-gaze.js';
@@ -75,7 +78,8 @@ export function bindWalker(root){
     link.rotation.premultiply(turn.setFromUnitVectors(axis,dir));
     locate(child);
   }
-  return (matrices,soles)=>{
+  const grip=bindGrip(root);
+  return Object.assign(function walk(matrices,soles){
     hips.bone.position.copy(centre).applyMatrix4(matrices[0]).sub(centre).add(rest);
     for(const link of locals)link.rotation.setFromRotationMatrix(matrices[link.joint]);
     let drop=0;
@@ -119,7 +123,8 @@ export function bindWalker(root){
       else bone.quaternion.copy(rotation);
       bone.quaternion.multiply(rest);
     }
-  };
+    grip(soles);
+  },{restore:grip.restore});
 }
 
 export async function createPeopleLead(bytes,options={}){
@@ -132,7 +137,19 @@ export async function createPeopleLead(bytes,options={}){
   const rest=mixer.clipAction(gltf.animations.find(c=>c.name==='rest'));
   const gaze=createGaze(root,rest.getClip());
   const faceSun=createFaceSun(root),skin=createSkin(root,options);
+  skin.bindExpressions(gltf.animations,mixer);
   const field={...gaze.uniforms,...faceSun.uniforms,...skin.uniforms,hippus:{value:0}};
+  const view=gltf.parser.json.extras?.this?.live;
+  let flesh,folds;
+  if(Number.isInteger(view)){
+    let bones;
+    root.traverse(o=>{if(o.isSkinnedMesh&&o.material.name==='body')bones=o.skeleton.bones;});
+    if(!bones)throw Error('Missing People tissue skeleton');
+    flesh=createFlesh(await gltf.parser.getDependency('bufferView',view),bones);
+    folds=flexures(bones);
+    field.jointLoad={value:folds.load};
+    field.livingBody={value:flesh.texture};
+  }
   const geometry=new Set(),materials=new Set(),textures=new Set(),skeletons=new Set();
   root.traverse(obj=>{
     if(!obj.isMesh)return;
@@ -156,6 +173,10 @@ export async function createPeopleLead(bytes,options={}){
     if(obj.material.userData.this?.oeil){
       materials.add(obj.material);
       obj.material=obj.material.clone();
+    }
+    if(flesh&&obj.geometry.hasAttribute('_live')){
+      checkSupport(obj.geometry,flesh.count);
+      folds.bind(obj.geometry);
     }
     dressSurface(obj,gaze.lid,field);
     if(obj.customDepthMaterial)materials.add(obj.customDepthMaterial);
@@ -182,6 +203,7 @@ export async function createPeopleLead(bytes,options={}){
     update(camera,height,seconds,avatar,moving=!!avatar){
       field.hippus.value=.063*Math.sin(seconds*2.7)+.031*Math.sin(seconds*4.32+.34);
       gaze.restore();
+      walk.restore();
       mixer.setTime(seconds);
       if(avatar){
         group.position.copy(avatar.mesh.position);
@@ -190,11 +212,14 @@ export async function createPeopleLead(bytes,options={}){
       }
       gaze.update(camera,seconds,rest.isRunning()?1-rest.getEffectiveWeight():1,moving);
       group.updateMatrixWorld(true);
+      folds?.update();
+      flesh?.update();
       skin.update(seconds,moving);
       hair.update(camera,height,seconds);
     },
     dispose(){
       group.removeFromParent();
+      flesh?.dispose();
       faceSun.dispose();
       hair.dispose();
       mixer.stopAllAction();

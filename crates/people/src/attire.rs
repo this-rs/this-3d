@@ -763,6 +763,9 @@ pub fn dress(
     let looks = welded(&mean, &mean, &mesh.indices);
     let covered = Covered::of(g);
     let mut high = covered.over(&mean, &looks);
+    for (h, q) in high.iter_mut().zip(&mean) {
+        *h *= body::relief(g.build.composition, *q);
+    }
     // (Skin is a sheet that is drawn over all this, and the fat under it is soft: it keeps nothing narrower than they are thick.)
     for _ in 0..covered.softens() {
         high = each(high.len(), |i| {

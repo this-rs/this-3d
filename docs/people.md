@@ -273,10 +273,12 @@ and verify the resting lips against the breathing point in all three LODs.
 
 ## Nadir lead hair
 
-A separate path accepts a self-contained lead GLB from the
-[lead generator](https://github.com/this-rs/this-3d/pull/443). Its `for: lead`
-export is newer than the Rust generator in this checkout. The embedded lead
-uses GLTFLoader, a dressed skeleton and authored facial animations.
+The Rust generator writes the self-contained lead GLB with `"for":"lead"`.
+The embedded lead uses GLTFLoader, a dressed skeleton and authored facial
+animations. Each eyelash root follows a triangle of the moving eyelid.
+The five upper and three lower rows use the anatomical ranges reported by
+[Aumond and Bitton](https://pmc.ncbi.nlm.nih.gov/articles/PMC6147748/).
+The existing fibre count and draw count are unchanged.
 
 [createPeopleHair](../web/presentation/people-hair.js) reads
 `extras.this.meches` from the mesh named `hair` before the first pose. Await
@@ -324,6 +326,26 @@ at rest and at 1.3, 3.8 and 5.5 m/s. The 1 mm limit checks only that pose
 and shoe profile. It is independent of rendering performance.
 
 
+### Tissue under motion
+
+Lead exports now include the same `THISLIV1` buffer view in
+`extras.this.live` as editable bodies. The compact Scene export omits it.
+Each `_LIVE` is an unnormalised unsigned short VEC4. The first three
+components identify a triangle on the continuous body. The last packs
+the first two barycentric weights in the low and high byte respectively.
+65535 in the first component means no support. The shoes retain the
+original stance solver.
+
+WebGL evaluates the sparse, bounded response to local joint rotations,
+updates area-weighted normals and uploads two RGBA float texels per point.
+The body, fitted clothing and shadow casters interpolate that field before
+skinning. Wrist, elbow, hip and knee creases use bind geometry and current
+flexion. Fine lines use local compression. The compact expression channels
+combine with per-side facial actions. This approximates the visible response
+of soft tissue without resolving each muscle or modelling tissue damage.
+Old leads without the field still load. To require the new path, append
+`--require-live` to the gait check above.
+
 ### Proportions and adult teeth
 
 ```json
@@ -335,6 +357,14 @@ and shoe profile. It is independent of rendering performance.
   "mouth": {"jaw":"oval", "bite":-0.12, "spacing":0.03, "shade":0.34, "translucency":0.78, "care":0.9}
 }
 ```
+
+Three independent composition controls under `build` also accept −1 through 1.
+`fat` varies the thickness of the subcutaneous cover. `fat_distribution`
+transfers tissue from the hips and upper thighs towards the abdomen and
+flanks as it increases. `muscle_distribution` moves volume from the legs
+towards the upper trunk and arms. Transfers balance signed volume on the
+fitted reference body before clothing and pose changes. The values are
+relative controls and do not estimate individual tissue masses in kg.
 
 All seven local build controls range from −1 to 1. Zero preserves the
 previous solver result. The existing shoulder, waist, hip, weight and

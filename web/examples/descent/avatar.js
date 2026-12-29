@@ -1229,6 +1229,7 @@ export function createAvatar({sun,light,height,wardrobe}){
       sole.stance=release;
       sole.run=run;
       sole.motion=step;
+      sole.swim=swim;
       sole.resting=false;
       let sampleX=wx,sampleZ=wz,transfer=1;
       if(stopping||(!fixed&&sole.fixed&&continuous)){

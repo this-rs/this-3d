@@ -635,7 +635,9 @@ pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8
             .enumerate()
         {
             let mut v = f.worn(m, follows, 5 + k);
-            if !stage {
+            // Fitted clothing follows the same corrective field as the skin.
+            // Keep the lead's rigid footwear pinned to the walk solver.
+            if !small && (!stage || k == 0 || b.worn[k - 1].maps.is_some()) {
                 let own = (k > 0).then(|| File::links(b, (&m.places, follows), 0.10));
                 f.lives(&mut v, own.as_deref().unwrap_or(&b.links));
             }
@@ -787,7 +789,7 @@ pub fn write_as(p: &Person, plays: &[(&str, Play)], form: Form) -> Result<Vec<u8
     let living = p
         .body
         .as_ref()
-        .filter(|_| !stage)
+        .filter(|_| !small)
         .map(|b| f.put(b.live.write()));
     let g = &p.genes;
     let skin = |name: &str, k: usize| {

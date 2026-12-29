@@ -1,11 +1,63 @@
 // Adapted from crates/people/gpu/surface.wgsl, living_folds. The atlas
 // is in parts of 1024, distances normal to the skin are millimetres.
-const pose=/* glsl */`
+const facialControls=/* glsl */`
+uniform vec4 facialLift,facialPull,facialSmile;
+uniform ivec4 facialTargets;
+uniform vec2 facialLidPress;
+uniform float facialScale;
+float spot2(vec2 d,vec2 size){d/=size;return exp(-dot(d,d));}
+`;
+
+// Shared by the skin and its attached brows. Re-weight the actor's
+// original displacement vectors so a raised eyebrow carries its hairs.
+const browFunction=/* glsl */`
+vec3 browOffset(vec3 p){
+  vec3 d=vec3(0.);
+  #ifdef USE_MORPHTARGETS
+    float x=p.x/max(.75,facialScale);
+    float side=smoothstep(-.012,.012,x);
+    float outer=smoothstep(.018,.041,abs(x));
+    vec2 up=mix(facialLift.xy,facialLift.zw,outer);
+    float frontalis=mix(up.x,up.y,side);
+    float corrugator=mix(facialPull.x,facialPull.y,side);
+    if(facialLidPress.x!=0.&&facialTargets.w>=0)
+      d-=facialLidPress.x*getMorph(gl_VertexID,facialTargets.w,0).xyz;
+    if(frontalis!=0.&&facialTargets.x>=0)
+      d+=frontalis*getMorph(gl_VertexID,facialTargets.x,0).xyz;
+    if(corrugator!=0.&&facialTargets.y>=0)
+      d+=corrugator*getMorph(gl_VertexID,facialTargets.y,0).xyz;
+  #endif
+  return d;
+}
+// The nasolabial and malar pads travel up and out with the corner
+// of the mouth. The infraorbital rim is their superior attachment.
+vec3 cheekMotion(vec2 q,float side,float cheek){
+  vec3 d=vec3(0.);
+  #ifdef USE_MORPHTARGETS
+    if(facialTargets.z>=0&&(facialSmile.x!=0.||facialSmile.y!=0.)){
+      vec3 smile=getMorph(gl_VertexID,facialTargets.z,0).xyz;
+      // Risorius draws horizontally. A stretch must not carry the
+      // vertical smile of the zygomaticus into fear or effort.
+      d+=smile*(side*facialSmile.x-facialSmile.y*vec3(.08,.94,.67));
+    }
+  #endif
+  float pad=spot2(q-vec2(335.,403.),vec2(74.,66.));
+  float canthus=spot2(q-vec2(318.,343.),vec2(62.,26.));
+  float corner=spot2(q-vec2(391.,568.),vec2(46.,50.));
+  d+=.001*cheek*(pad*vec3(1.48*side,3.8,1.56)
+      +canthus*vec3(.25*side,1.14,.28)+corner*vec3(.43*side,.52,-.37));
+  d.x+=.006*facialSmile.z*spot2(q-vec2(494.,577.),vec2(102.,71.));
+  float levator=spot2(q-vec2(446.,469.),vec2(37.,52.));
+  d+=.001*facialSmile.w*levator*vec3(.42*side,2.1+.44*side,.65);
+  return d;
+}
+`;
+export const browMotion=facialControls+browFunction;
+const pose=facialControls+/* glsl */`
 uniform vec4 skinBrow,skinMouth;
 uniform vec2 skinState;
 uniform float lipOpening;
 float bell(float t){return exp(-t*t);}
-float spot2(vec2 d,vec2 size){d/=size;return exp(-dot(d,d));}
 float smilePath(float y){
   float t=clamp((y-450.)/155.,0.,1.);
   return 432.-t*(103.-39.*t);
@@ -17,6 +69,10 @@ float smilePath(float y){
 export const skinShape=pose+/* glsl */`
 attribute vec2 skinVessel;
 #ifdef PEOPLE_FACE
+#ifdef USE_MORPHTARGETS
+vec4 getMorph(const in int vertexIndex,const in int morphTargetIndex,const in int offset);
+#endif
+${browFunction}
 // The inner loops meet around v=547 and v=621 in the People atlas.
 // Use one vertical displacement in bind-space millimetres on BOTH
 // loops. Their u coordinates differ by up to 15 units at contact.
@@ -66,7 +122,10 @@ vec3 skinOffset(vec3 p, vec3 n, vec2 st){
   #ifdef PEOPLE_FACE
     vec2 q=vec2(min(st.x,1.-st.x),st.y)*1024.;
     if(q.x>360.&&q.y>443.&&q.y<708.)delta+=lipShape(p.x*1000.,q.y,512.-q.x);
-    float smile=skinMouth.x;
+    float hemi=2.*smoothstep(-.012,.012,p.x)-1.;
+    float cheek=mix(facialPull.z,facialPull.w,.5+.5*hemi);
+    delta+=browOffset(p)+cheekMotion(q,hemi,cheek);
+    float smile=clamp(skinMouth.x+hemi*facialSmile.x+.23*cheek,0.,1.);
     float side=smilePath(q.y)-q.x;
     float envelope=bell((q.y-508.)/62.);
     // Shift cheek volume either side of the nasolabial sulcus.
@@ -83,8 +142,15 @@ vec3 skinOffset(vec3 p, vec3 n, vec2 st){
       -1.37*bell((q.y-610.)/52.)*bell(chinLine/11.)
       +1.25*spot2(q-vec2(370.,236.),vec2(72.,21.)));
     relief+=skinBrow.z*.78*spot2(q-vec2(352.,348.),vec2(57.,17.));
-    relief+=skinBrow.y*.89*spot2(q-vec2(480.,215.),vec2(23.,33.));
+    // Corrugator draws the medial brow in and down. Its medial
+    // shoulder bulges while the paired adjacent grooves deepen.
+    float pinch=clamp(skinBrow.y+mix(facialPull.x,facialPull.y,.5+.5*hemi),0.,1.);
+    relief+=pinch*(.91*spot2(q-vec2(480.,215.),vec2(23.,33.))
+                  -.42*spot2(q-vec2(495.,212.),vec2(8.,30.)));
     relief*=smoothstep(190.,230.,q.x)*smoothstep(110.,165.,q.y)*(1.-smoothstep(616.,696.,q.y));
+    float press=facialLidPress.y;
+    relief+=press*(1.12*spot2(q-vec2(493.,681.),vec2(50.,31.))
+                   -.46*spot2(q-vec2(495.,660.),vec2(54.,11.)));
   #elif defined(PEOPLE_BODY)
     // The vessel is under the epidermis. Its crown lifts the silhouette
     // slightly, including in the shadow projection.
@@ -97,6 +163,9 @@ vec3 skinOffset(vec3 p, vec3 n, vec2 st){
 export const skinFunctions=pose+/* glsl */`
 uniform float softAge;
 varying vec3 skinRest,skinMoved;
+#ifdef PEOPLE_LIVE
+  varying vec3 foldCoord;
+#endif
 varying vec2 blood;
 vec3 skinHash(vec2 xy){
   vec3 h=fract(xy.xyx*vec3(.1031,.11369,.13787));
@@ -144,24 +213,35 @@ float expressionHeight(vec2 p,float warp,float varied){
   float y=q.y;
   float age=softAge;
   float h=0.;
+  float hemi=smoothstep(458.,566.,p.x);
+  float cheekLift=mix(facialPull.z,facialPull.w,hemi);
+  float pinch=clamp(skinBrow.y+mix(facialPull.x,facialPull.y,hemi),0.,1.);
   if(y<211.){
     float t=y+.00028*mid*mid-5.*cos(mid*.021)+warp*5.+2.*sin(.048*p.x+.019*y);
-    float stretch=skinBrow.x+.62*age+.03;
+    // The medial and lateral bellies raise different spans of the
+    // forehead. Compression ends at the temporal fusion line.
+    vec2 lift=mix(facialLift.xy,facialLift.zw,smoothstep(72.,172.,mid));
+    float contraction=clamp(skinBrow.x+mix(lift.x,lift.y,hemi)+.6*(skinBrow.y-pinch),0.,1.);
+    float stretch=contraction+.62*age+.03;
     float amplitude=stretch*smoothstep(232.,330.,q.x)*bell((y-116.)/48.);
-    h+=amplitude*(.155*pleat(t/27.,.092)+.065*pleat((t+4.*varied)/13.5,.105));
+    // Different lengths and curvatures keep lines from joining the
+    // opposite brow in a unilateral lift.
+    h+=amplitude*(.188*furrow((t-118.)/3.5)
+      +.15*bell((mid-113.)/102.)*furrow((t-143.+5.*varied-.034*mid)/3.2)
+      +.12*bell((mid-58.)/112.)*furrow((t-91.+.055*mid+4.*varied)/3.7));
   }
   if(mid<90.&&y<315.){
-    float k=(skinBrow.y+.48*age)*bell((y-219.)/36.);
+    float k=(pinch+.48*age)*bell((y-219.)/36.);
     h+=k*(.32*furrow((q.x-490.+.06*(y-215.)+warp*5.)/4.4)
           +.15*furrow((q.x-468.+.2*(y-215.)+warp*6.)/4.7));
-    h+=.17*(skinBrow.y+.32*age)*bell(mid/36.)*furrow((y-268.-4.*warp)/4.);
+    h+=.17*(pinch+.32*age)*bell(mid/36.)*furrow((y-268.-4.*warp)/4.);
   }
   if(y>187.&&y<411.&&q.x<453.){
     vec2 d=q-vec2(304.,291.);
     float r=length(d),a=atan(d.y,-d.x+.0001);
     float crow=smoothstep(6.,22.,r)*(1.-smoothstep(34.,82.,r))*bell((a-.12)/.77);
     float t=2.2*a+.43*warp+.22*sin(.092*r+a*1.6)+.5;
-    float activity=skinBrow.z+1.07*age+.045;
+    float activity=skinBrow.z+.56*cheekLift+1.07*age+.045;
     h+=.137*activity*crow*pleat(t,.173);
     // Distinct curved lower lid and tear trough, with different
     // endpoints. Closely repeating parallel lines alias in direct sun.
@@ -172,11 +252,13 @@ float expressionHeight(vec2 p,float warp,float varied){
     h+=.18*age*bell((u-9.)/56.)*furrow((y-357.+.006*u*u+3.*warp)/6.7);
   }
   float nose=spot2(q-vec2(476.,331.),vec2(26.,34.));
-  h+=.12*(skinBrow.w+.26*age)*nose*pleat(dot(q,vec2(.42,.91))/13.+.8*warp,.14);
+  h+=.12*(skinBrow.w+.82*facialSmile.w+.26*age)*nose*pleat(dot(q,vec2(.42,.91))/13.+.8*warp,.14);
   if(y>400.&&y<715.){
     float x=smilePath(y)-q.x+warp*4.;
     float line=smoothstep(435.,476.,y)*(1.-smoothstep(527.,622.,y));
-    h+=.22*(.14+skinMouth.x+.94*age)*line*furrow(x/4.3);
+    float smile=clamp(skinMouth.x+facialSmile.x*(2.*hemi-1.)+.26*cheekLift,0.,1.);
+    h+=.22*(.14+smile+.94*age+.34*facialSmile.w)*line*furrow(x/4.3);
+    h+=.17*smile*bell((y-573.)/25.)*furrow((q.x-379.+.16*(y-571.)+warp*3.)/5.);
     float corner=q.x-383.+(y-583.)*.23;
     h+=.36*(age+skinMouth.w)*bell((y-611.)/56.)*furrow((corner+warp*4.)/5.1);
     float cheek=spot2(q-vec2(332.,572.),vec2(46.,89.));
@@ -185,7 +267,9 @@ float expressionHeight(vec2 p,float warp,float varied){
     float ring=length(lip);
     h+=.074*(skinMouth.y+age*.81)*bell((ring-1.11)/.19)*
       pleat(10.*atan(lip.y,lip.x+.0001)+.52*warp,.14);
-    h+=.16*(skinMouth.z+.36*age)*bell(mid/68.)*furrow((y-672.+.0018*mid*mid+3.*warp)/6.);
+    float mentalis=facialLidPress.y+.46*skinMouth.z;
+    h+=.094*mentalis*spot2(q-vec2(493.,694.),vec2(57.,25.))*warp;
+    h+=.16*(skinMouth.z+mentalis+.36*age)*bell(mid/68.)*furrow((y-672.+.0018*mid*mid+3.*warp)/6.);
   }
   return h*clamp(.84+varied*.97,.33,1.3);
 }
@@ -230,12 +314,23 @@ if(nearSkin>0.){
     relief=expressionHeight(chart,warp+.18*grain,varied)*(1.37+compressed*1.1+.58*ageSkin);
   #else
     vec3 loc=vec3(abs(skinRest.x),skinRest.yz);
-    // Transverse lines in the flexure of the wrist, elbow and throat.
+    #ifdef PEOPLE_LIVE
+    // The load and local area loss act together. The broad relief is
+    // in the actual mesh, the small epidermal lines live in this gradient.
+    float foldLoad=foldCoord.y;
+    float along=foldCoord.x/max(.001,foldLoad);
+    float span=foldCoord.z/max(.001,foldLoad);
+    float buckle=foldLoad*bell(along/max(1.,span))*(.45+ageSkin+1.6*max(0.,compressed));
+    relief=.31*buckle*furrow((along+warp*1.6)/2.5)
+          +.118*buckle*pleat((along+warp*.9)/8.1,.14);
+    #else
+    // Legacy leads do not have a live skeleton field.
     float crease=spot2(loc.xy-vec2(220.,843.),vec2(32.,13.))
                +.85*spot2(loc.xy-vec2(167.,1071.),vec2(41.,22.))
                +.45*spot2(loc.xy-vec2(0.,1483.),vec2(58.,44.));
     relief=.135*crease*pleat((loc.y+.16*loc.x+warp*1.6)/8.1,.12)*
       (.28+ageSkin+1.5*max(0.,compressed));
+    #endif
   #endif
   relief*=nearSkin;
   // Irregular melanin clusters are independent of the vascular bed.

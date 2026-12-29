@@ -78,7 +78,7 @@ pub const KEYS: [(&str, &str); 21] = [
     ("height", "metres, 1.45 to 2.05"),
     (
         "build",
-        "{ weight (-3.2, a model's, to 2.5), muscle (-2 to 4), shoulders, waist, hips (-2.5 to 2.5: for that height and weight), and of a woman's breasts bust (-2 to 3: their size), set (-2 to 2: how far apart) and fall (-2 to 3): deviations from the ordinary. chest, belly, thighs, calves, arms, leg_length, arm_length: -1 to 1 (0 keeps the drawn proportions) }",
+        "{ weight (-3.2, a model's, to 2.5), muscle (-2 to 4), shoulders, waist, hips (-2.5 to 2.5: for that height and weight), and of a woman's breasts bust (-2 to 3: their size), set (-2 to 2: how far apart) and fall (-2 to 3): deviations from the ordinary. chest, belly, thighs, calves, arms, leg_length, arm_length, fat, fat_distribution (hip to abdomen), muscle_distribution (lower to upper): -1 to 1 (0 keeps the drawn proportions) }",
     ),
     (
         "wears",
@@ -296,9 +296,13 @@ impl Design {
         if let Some(b) = part("build")? {
             let build = &mut g.build;
             let p = &mut build.proportions;
+            let c = &mut build.composition;
             let fields = [
                 ("weight", -3.2, 2.5, &mut build.weight),
                 ("muscle", -2.0, 4.0, &mut build.muscle),
+                ("fat", -1.0, 1.0, &mut c.fat),
+                ("fat_distribution", -1.0, 1.0, &mut c.fat_distribution),
+                ("muscle_distribution", -1.0, 1.0, &mut c.muscle_distribution),
                 ("chest", -1.0, 1.0, &mut p.chest),
                 ("belly", -1.0, 1.0, &mut p.belly),
                 ("thighs", -1.0, 1.0, &mut p.thighs),

@@ -1,3 +1,4 @@
+import {expressionNormals,livingShader} from './people-flesh.js';
 import {lidContact} from './people-lid.js';
 // WebGL adaptations of crates/people/gpu/{surface,light}.wgsl. Keep the
 // loader's standard materials, shadows, fog, indirect light and tone mapping.
@@ -239,10 +240,29 @@ export function dressSurface(mesh,lid,field){
     dressMouth(m,field,mesh.geometry.attributes._dental?.itemSize===4);
     return;
   }
+  const live=!!field.livingBody&&mesh.geometry.hasAttribute('_live');
+  function shadowPasses(deform){
+    mesh.customDepthMaterial=new MeshDepthMaterial({depthPacking:RGBADepthPacking});
+    mesh.customDistanceMaterial=new MeshDistanceMaterial();
+    for(const pass of [mesh.customDepthMaterial,mesh.customDistanceMaterial]){
+      pass.defines={PEOPLE_FACE:m.defines.PEOPLE_FACE??false,PEOPLE_BODY:m.defines.PEOPLE_BODY??false,
+        PEOPLE_LIVE:live};
+      pass.onBeforeCompile=deform;
+    }
+  }
+  if(live){
+    m.defines.PEOPLE_LIVE=1;
+    if(profile?.toile!=null){
+      m.onBeforeCompile=shader=>livingShader(shader,field);
+      shadowPasses(m.onBeforeCompile);
+      return;
+    }
+  }
   if(profile?.teint&&m.normalMap&&m.aoMap){
     const g=mesh.geometry;
     if(m.name==='face'){
       m.defines.PEOPLE_FACE=1;
+      expressionNormals(g);
       if(!g.hasAttribute('_skinpath')){
         const path=skinThickness(g,{Box3,Ray,Triangle,Vector3});
         g.setAttribute('_skinpath',new BufferAttribute(path,4));
@@ -251,6 +271,7 @@ export function dressSurface(mesh,lid,field){
     g.setAttribute('skinVessel',new BufferAttribute(skinVessels(g,m.name),2));
     // The solar, lamp and colour passes all see the same displaced skin.
     function deform(shader){
+      if(live)livingShader(shader,field);
       Object.assign(shader.uniforms,field);
       shader.vertexShader=lidContact+softTissueGLSL+skinShape+shader.vertexShader
         .replace('#include <morphtarget_vertex>',`$&
@@ -260,12 +281,7 @@ export function dressSurface(mesh,lid,field){
           #endif
           transformed+=moved;`);
     }
-    mesh.customDepthMaterial=new MeshDepthMaterial({depthPacking:RGBADepthPacking});
-    mesh.customDistanceMaterial=new MeshDistanceMaterial();
-    for(const pass of [mesh.customDepthMaterial,mesh.customDistanceMaterial]){
-      pass.defines={PEOPLE_FACE:m.defines.PEOPLE_FACE??false,PEOPLE_BODY:m.defines.PEOPLE_BODY??false};
-      pass.onBeforeCompile=deform;
-    }
+    shadowPasses(deform);
     m.onBeforeCompile=shader=>{
       deform(shader);
       shader.vertexShader='varying vec3 skinRest,skinMoved; varying vec2 blood;\n'+
