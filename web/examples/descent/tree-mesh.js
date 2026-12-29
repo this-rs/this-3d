@@ -1,4 +1,5 @@
 import {scale,width,height,centre,beside,end,rise,hang,spread} from './twigs.js';
+import {flare,lobe} from './ground-plan.js';
 import * as THREE from 'three';
 
 // The trees that crates/flora has grown (its `pack` example writes
@@ -316,7 +317,7 @@ function* build(tree,{share,fold,least,round,smooth}){
       if(i)run+=p.distanceTo(line[i-1].p);
       // The foot of a trunk opens into its roots.
       if(trunk&&i===0)for(const y of [-.95*under*tree.size,-.12,.02,.16,.34,.62])
-        rings.push({p:p.clone().addScaledVector(dir,y),r,o,d:dir.clone(),run:y,flare:Math.exp(-Math.max(0,y+.06)/(.10+1.1*r))});
+        rings.push({p:p.clone().addScaledVector(dir,y),r,o,d:dir.clone(),run:y,flare:flare(y,r)});
       else rings.push({p:p.clone(),r,o,d:dir.clone(),run,flare:0});
     }
     if(smooth&&many>2)curve(rings,trunk?5:0);
@@ -336,8 +337,7 @@ function* build(tree,{share,fold,least,round,smooth}){
       const foot=share(ring.p);
       for(let i=0;i<=sides;i++){
         const a=2*Math.PI*i/sides,c=Math.cos(a),s=Math.sin(a);
-        const lobe=ring.flare*(.42+.62*Math.max(0,Math.cos(5*a+1.3*Math.sin(2*a+tree.height)))**2);
-        const r=ring.r*(1+lobe),kind=trunk?2:1,u=i/sides*around/16,thickness=255*Math.min(1,ring.r/.25);
+        const r=ring.r*(1+ring.flare*lobe(a,tree.height)),kind=trunk?2:1,u=i/sides*around/16,thickness=255*Math.min(1,ring.r/.25);
         n.copy(side).multiplyScalar(c).addScaledVector(up,s);
         if(ring.on){
           p.copy(ring.p).addScaledVector(n,r*ring.wide);

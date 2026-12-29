@@ -180,9 +180,11 @@ function sprout(data,root,kind,scale,petal,rand){
   }
 }
 
+// How far its longest leaf goes from its root, for a plant of size one.
+const spans={torch:.81,rosette:.39,fern:.58,rush:.53,oat:.38,bloom:.38};
 // Linear reflectance and number of rays around the central disc.
 const petals=[[.88,.75,.49,9],[.68,.37,.025,7],[.24,.104,.38,5],[.55,.105,.15,6]];
-export function plantPatches(origin,groundAt,x=0,z=0,previous=new Map()){
+export function plantPatches(origin,groundAt,x=0,z=0,previous=new Map(),room=()=>1){
   const map=createPlacement(origin),patches=new Map();
   searchFrame(origin,x,z).visit(3.61,reach+10,475391,(point,rand,seed)=>{
     if(previous.has(seed)){patches.set(seed,previous.get(seed));return;}
@@ -221,14 +223,17 @@ export function plantPatches(origin,groundAt,x=0,z=0,previous=new Map()){
       if(!(root.y>.015))continue;
       // Skipping one waterlogged root never changes its neighbours.
       const shape=randomStream(seed^Math.imul(i+1,73856093));
-      sprout(data,root,kind,size*(.71+.52*shape()),petal,shape);
+      // Beside a trunk or a stone it stays as small as the place it has,
+      // so that no leaf goes through bark. With too little it is not there.
+      const grown=size*(.71+.52*shape()),fits=room(root.x,root.z)/(spans[kind]*grown);
+      if(fits>.35)sprout(data,root,kind,grown*Math.min(1,fits),petal,shape);
     }
     if(data.length)patches.set(seed,{kind,centre,data:new Float32Array(data)});
   });
   return patches;
 }
 
-function plants({origin,groundAt,uniforms}){
+function plants({origin,groundAt,uniforms,room}){
   const geometry=new THREE.InstancedBufferGeometry(),vertices=[],triangles=[];
   for(let i=0;i<=5;i++){
     const j=i*3;
@@ -252,7 +257,7 @@ function plants({origin,groundAt,uniforms}){
   function update(camera,nests){
     const {x,z}=camera.position;
     if(Math.hypot(x-east,z-south)>6){
-      patches=plantPatches(origin,groundAt,x,z,patches);
+      patches=plantPatches(origin,groundAt,x,z,patches,room);
       east=x;south=z;
     }
     camera.updateMatrixWorld();
@@ -283,9 +288,9 @@ function plants({origin,groundAt,uniforms}){
   return {mesh,update};
 }
 
-export function createHabitat({origin,groundAt,uniforms}){
-  const group=new THREE.Group(),flora=plants({origin,groundAt,uniforms});
-  const birds=createBirds({origin,groundAt,uniforms,fragmentShader,searchFrame});
+export function createHabitat({origin,groundAt,uniforms,room}){
+  const group=new THREE.Group(),flora=plants({origin,groundAt,uniforms,room});
+  const birds=createBirds({origin,groundAt,uniforms,fragmentShader,searchFrame,room});
   group.add(flora.mesh,birds.mesh);
   return {group,update(clearance,camera,faunaTime){
     group.visible=clearance<320;

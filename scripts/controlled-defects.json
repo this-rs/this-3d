@@ -30551,6 +30551,66 @@
    ]
   },
   {
+   "id": "flowers-out-of-the-bark",
+   "issue": 432,
+   "why": "A flower asks nobody whether its place is free: it comes up in the foot of a tree, and its leaves go through the bark.",
+   "file": "web/examples/descent/habitat.js",
+   "find": "if(fits>.35)sprout(data,root,kind,grown*Math.min(1,fits),petal,shape);",
+   "replace": "sprout(data,root,kind,grown,petal,shape);",
+   "tests": [
+    "test/descent-ground-plan.test.mjs"
+   ],
+   "fails": [
+    "nothing grows or lies in anything else at (0, 0)",
+    "nothing grows or lies in anything else at (4, 122)",
+    "nothing grows or lies in anything else at (-48, -140)"
+   ]
+  },
+  {
+   "id": "two-trees-in-one-place",
+   "issue": 432,
+   "why": "The far stand is planted without a look at the forest around the landing, so that two trunks come out of one foot.",
+   "file": "web/examples/descent/treeline.js",
+   "find": "  return standing(trees,before);",
+   "replace": "  return trees;",
+   "tests": [
+    "test/descent-ground-plan.test.mjs"
+   ],
+   "fails": [
+    "nothing grows or lies in anything else at (0, 0)",
+    "nothing grows or lies in anything else at (4, 122)",
+    "nothing grows or lies in anything else at (-48, -140)"
+   ]
+  },
+  {
+   "id": "a-refusal-that-nobody-hears",
+   "issue": 432,
+   "why": "There is no room for a bush, and it is planted all the same, in the middle of what takes the place.",
+   "file": "web/examples/descent/copse.js",
+   "find": "    if(!settled)return;\n    const {x,z}=settled;",
+   "replace": "    const {x,z}=settled??at;",
+   "tests": [
+    "test/descent-ground-refusal.test.mjs"
+   ],
+   "fails": [
+    "the actual copse consumer emits no leaf, limb, shade or trunk after exhaustion"
+   ]
+  },
+  {
+   "id": "two-stems-as-tall-and-as-far-east",
+   "issue": 432,
+   "why": "Of two stems of one height on one meridian neither gives way, and one trunk is in the other.",
+   "file": "web/examples/descent/ground-plan.js",
+   "find": "(b.x>a.x||b.x===a.x&&b.z>=a.z)",
+   "replace": "b.x>a.x",
+   "tests": [
+    "test/descent-ground-refusal.test.mjs"
+   ],
+   "fails": [
+    "equal height and x use z, identical candidates are ambiguous"
+   ]
+  },
+  {
    "id": "rock-rounded-by-one-end",
    "issue": 432,
    "why": "Where a side of rock is cut, its middle goes by the normal of the end that asks first: two pieces that meet there part.",

@@ -10,10 +10,13 @@ import {createFoliageLight} from '../../src/foliage-light.js';
 import {createMeadow,bakeMeadow} from './meadow.js';
 import {plantCopse,createCopse} from './copse.js';
 import {flatSnow,snowlineLift} from './biome.js';
-import {siteHabitat} from './forest.js';
+import {footOf,siteHabitat} from './forest.js';
+import {createGroundPlan,stoneFoot,stoneSourceFoot,reserveFittedStone} from './ground-plan.js';
+import {slopesAround} from './treeline.js';
 import {tall} from './ecology.js';
 import {groveNear,groveFar} from './aerial-forest.js';
 import {elevation,trailDistance} from './site.js';
+import {paved,bridgehead} from './basin.js';
 import {createPlacement,groveSites} from './placement.js';
 
 const tau = Math.PI * 2;
@@ -75,7 +78,7 @@ function groundShade(height, sun, baked, crowns=[]) {
 // Use the measured bounds of each stone, including loose blocks too
 // small for the walker collision grid. Bin only the occupied metres and
 // their fringe. The same test applies to baked and streamed plants.
-function stoneGap(cells){
+function roomAround(cells,plan){
   const grid=new Map();
   for(let k=0;k<cells.length;k+=7){
     const left=cells[k+1],right=cells[k+4],near=cells[k+3],far=cells[k+6];
@@ -87,7 +90,7 @@ function stoneGap(cells){
       list.push(k);
     }
   }
-  return (x,z)=>{
+  function stones(x,z){
     const list=grid.get(Math.floor(x)+65536*Math.floor(z));
     let gap=1;
     if(list)for(const k of list){
@@ -96,7 +99,19 @@ function stoneGap(cells){
       gap=Math.min(gap,dx*dx+dz*dz);
     }
     return Math.sqrt(gap);
-  };
+  }
+  const room=(x,z)=>Math.max(0,plan.gap(x,z,stones(x,z)));
+  // Turf goes up to the bark. `beside` is where a tuft of radius `r` is
+  // that a trunk has pushed out of its way.
+  return Object.assign(room,{stones,beside:plan.settle,also:plan.also});
+}
+function groundOf(...stands){
+  const plan=createGroundPlan();
+  for(const data of stands)if(data)for(let i=0;i<data.length;i+=16){
+    const foot=footOf(data,i);
+    plan.add(foot.x,foot.z,foot.reach,foot.side);
+  }
+  return plan;
 }
 
 // Granite and bark occupy separate channel pairs of one periodic texture.
@@ -283,6 +298,8 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
     shade.stamp(x,z,h*.058,.25);
     shade.stamp(x,z,h*.034,.66);
   }
+  // Trunks first. What comes after stands beside them.
+  const plan=groundOf(roots,origin&&slopesAround(sun,origin,height,roots??[],160));
   let canopy=createFoliageLight(sun);
   const woodLight=[];
   const timber = {position: [], tint: [], anchor: [], uv: [], tangentAxis:[]}, wood = [];
@@ -331,13 +348,15 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
   function pine(u,v,h,treeSeed,site){
     seed=treeSeed;
     if(!site&&lakeHeight(u,v)<.55)return;
-    const {x,z,turn}=site??mapSite.project(u,v);
+    const {turn,...at}=site??mapSite.project(u,v);
+    const settled=plan.settle(at.x,at.z,.045*tall(h));
+    if(!settled)return;
+    const {x,z}=settled;
     const y=height(x,z);
     const anchor=[x,y,z];
     const radius=tall(h)*(.016+.005*random());
     shade.stamp(x,z,3.8*radius,.54);
     shade.crowns.push(x,z,.29*h,.85);
-    obstacles.push({x,z,radius:radius*1.35});
     tree(anchor,h,0,turn,site?.habitat.cover??.35);
   }
   // The trees of the grove are the same grown ones as the forest's.
@@ -346,12 +365,15 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
     const a=turn+random()*tau;
     stand.push(x,y,z,tall(h),Math.cos(a),Math.sin(a),.86+.26*random(),1,
       .9+.25*random(),.03*(random()-.5),.03*(random()-.5),.7*(random()-.5)+2*family,1,1,1,cover);
+    const foot=footOf(stand,stand.length-16);
+    plan.add(foot.x,foot.z,foot.reach,foot.side);
+    obstacles.push({x,z,radius:foot.walk});
   }
   for(const p of sites.pines)pine(p.u,p.v,p.h,p.seed,p);
   if(mapSite.atLake)for(const tree of lakePines)pine(...tree);
   seed=1133476111;
 
-  const finishCopse=plantCopse({mapSite,sites,lakeHeight,height,sun,shade,canopy,limb,tree,obstacles});
+  const finishCopse=plantCopse({mapSite,sites,lakeHeight,height,sun,shade,canopy,limb,tree,plan});
   const through=canopy.bake();
   const copse=finishCopse(through);
   canopy=null;
@@ -384,14 +406,48 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
     template.dispose();
     return {points,order};
   });
+  // Fit a *grown* shell in the real terrain chart. The first projector
+  // already sees its measured envelope, including asymmetric centre.
+  // Bounded alternating projection of contact and path, never a fallback.
+  function fitStone(at,points,site,share,minWater){
+    let x=at.x,z=at.z;
+    const local=stoneSourceFoot(points,at.turn);
+    if(!local)return null;
+    const footAt=(x,z)=>({x:x+local.x,z:z+local.z,radius:local.radius});
+    const reach=2.5+2*local.radius;
+    for(let k=0;k<12;k++){
+      const old=footAt(x,z);
+      // A tiny positive numerical margin prevents f32 rounding so a
+      // projector's 0.1mm tolerance cannot become extra overlap.
+      const result=plan.settleResult(old.x,old.z,old.radius+.001,share);
+      if(result.state!=='produced')return null;
+      x+=result.value.x-old.x;z+=result.value.z-old.z;
+      if(Math.hypot(x-at.x,z-at.z)>reach)return null;
+      const foot=footAt(x,z);
+      const chart=mapSite.chartOf(foot.x,foot.z);
+      if(chart.sign>0&&(paved(chart.u,chart.v)||bridgehead(chart.u,chart.v,chart.sign)))return null;
+      if(mapSite.atLake&&foot.radius>=.1){
+        const short=.45+foot.radius-trailDistance(chart.u,chart.v);
+        if(short>.01){
+          const to=mapSite.project(chart.u+(short+.005)*(trailDistance(chart.u+.01,chart.v)<trailDistance(chart.u-.01,chart.v)?-1:1),chart.v,chart.sign);
+          x+=to.x-foot.x;z+=to.z-foot.z;
+          if(Math.hypot(x-at.x,z-at.z)>reach)return null;
+          continue;
+        }
+      }
+      // Use the same receiving terrain, not a translated vertical mesh.
+      const root=mapSite.chartOf(x,z);
+      if(!site&&lakeHeight(root.u,root.v)<minWater)return null;
+      if(plan.gap(foot.x,foot.z,2)<foot.radius*(1-share))continue;
+      return {x,z,foot};
+    }
+    return null;
+  }
   function boulder(u,v,size,site) {
-    const {x,z,turn}=site??mapSite.project(u,v);
-    // The original shingle stream also depends on which stones were
-    // above water. Make this decision in the lake chart, before fitting.
+    // Keep source-water rejection before consuming the shell stream.
     if(!site&&lakeHeight(u,v)<.02)return;
-    const y = site?detailedHeight(x,z):height(x,z);
-    const anchor = [x,y,z];
-    if (size>.35&&(!site||site.altitude>-.8)) obstacles.push({x,z,radius:size*.92});
+    const at=site??mapSite.project(u,v);
+    const turn=at.turn;
     const {points,order} = templates[size > .44 ? 2 : size > .12 ? 1 : 0];
     const axis = vector(size, size*(.49+.46*random()), size*(.58+.42*random()));
     const yaw = random() * tau-turn, vertical = vector(0,1,0);
@@ -420,6 +476,14 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
       }
       return point.clone().multiplyScalar((1+.025*grain)/inverse).multiply(axis).applyAxisAngle(vertical,yaw);
     });
+    const fitted=fitStone(at,slab,site,.3,.02);
+    if(!fitted)return;
+    const {x,z,foot}=fitted,bed=height(x,z),detail=detailedHeight===height?bed:detailedHeight(x,z);
+    if(![bed,detail].every(Number.isFinite)||slab.some(p=>!Number.isFinite(p.y)))return;
+    const y=site?detail:bed,bottom=Math.min(bed,detail),anchor=[x,y,z];
+    const measured=stoneFoot(slab,anchor,x,z);
+    if(!reserveFittedStone(plan,foot,measured,.3))return;
+    if(size>.35&&(!site||site.altitude>-.8))obstacles.push({x:foot.x,z:foot.z,radius:foot.radius});
     const normals=points.map(()=>vector(0,0,0));
     for(let i=0;i<order.length;i+=3) {
       const a=order[i],b=order[i+1],c=order[i+2];
@@ -428,7 +492,6 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
     }
     // The centimetre walking surface fades into the underlying rings.
     // Embed the block in both, keeping the collision centre and radius.
-    const bottom=Math.min(y,(site?height:detailedHeight)(x,z));
     const origin=vector(x,bottom-.12*size,z),base=stones.position.length/3;
     for(let i=0;i<slab.length;i++){
       const p=slab[i],n=normals[i].normalize();
@@ -450,32 +513,46 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
   // Loose flat chips collect in small fans on the outside of the trail.
   // Sink each rim separately on the slope, sharing the stone draw call.
   function chip(u,v,size,site) {
-    const {x,z,turn}=site??mapSite.project(u,v);
-    const surface=site?detailedHeight:height;
-    const y=surface(x,z);
     if(!site&&lakeHeight(u,v)<.15)return;
-    const anchor=[x,y,z], angle=tau*random()+turn, thin=.45+.45*random();
+    const at=site??mapSite.project(u,v),turn=at.turn;
+    const surface=site?detailedHeight:height;
+    const angle=tau*random()+turn,thin=.45+.45*random();
     const rise=size*(.24+.28*random());
-    const gain=(.66+.6*random())*shade.light(x,z), quartz=random();
-    const count=5+Math.floor(random()*3),shell=fragmentShell(count),points=[];
-    // A broad tilted crown above a buried rim. The shore rounds the
-    // shoulders of loose gravel. Keep the existing random stream so
-    // changing a shape cannot move the rest of the beach.
-    const washed=1-THREE.MathUtils.smoothstep(y,.21,.9);
-    const cap=Math.min(y,detailedHeight(x,z));
+    const tint=.66+.6*random(),quartz=random();
+    const count=5+Math.floor(random()*3),shell=fragmentShell(count),points=[],rim=[];
+    // The full projected shell is contained in the outer rim and its
+    // anchor; inner lip is a positive fraction below one even after fitting.
+    // Draw the same shape parameters only once, then resample the bed at
+    // each final vertex to keep it embedded in both terrain layers.
     for(let k=0;k<count;k++){
       const t=tau*(k+.38*random())/count;
       const dx=size*(1+.19*random())*Math.cos(t),dz=size*thin*Math.sin(t);
       const u=dx*Math.cos(angle)-dz*Math.sin(angle);
       const v=dz*Math.cos(angle)+dx*Math.sin(angle);
+      const lift=rise*(.75+.16*Math.cos(t+angle)+.085*Math.sin(3*t));
+      rim.push({x:u,z:v,t,lift});
+    }
+    const fitted=fitStone(at,rim,site,0,.15);
+    if(!fitted)return;
+    const {x,z}=fitted,y=surface(x,z),anchor=[x,y,z];
+    if(!Number.isFinite(y))return;
+    const gain=tint*shade.light(x,z);
+    const washed=1-THREE.MathUtils.smoothstep(y,.21,.9);
+    const cap=Math.min(y,detailedHeight(x,z));
+    if(!Number.isFinite(cap))return;
+    for(let k=0;k<count;k++){
+      const {x:u,z:v,t,lift}=rim[k];
       const bed=height(x+u,z+v);
       const low=detailedHeight===height?bed:Math.min(bed,detailedHeight(x+u,z+v));
+      if(!Number.isFinite(low))return;
       const lip=.59+.13*washed+.075*Math.sin(2*t+angle);
-      const lift=rise*(.75+.16*Math.cos(t+angle)+.085*Math.sin(3*t));
       points[k]=vector(x+u*lip,cap+lip*(low-cap)+lift,z+v*lip);
       points[k+count]=vector(x+u,low-.012,z+v);
     }
     points.push(vector(x,cap+rise,z),vector(x,cap-.015-.32*size,z));
+    const foot=stoneFoot(points,anchor);
+    // Final packed shell must be contained in the fitted source envelope.
+    if(!reserveFittedStone(plan,fitted.foot,foot))return;
     const normals=points.map(()=>vector(0,0,0)),a=vector(),b=vector();
     shellNormals(points,normals,shell,a,b);
     const base=stones.position.length/3;
@@ -543,7 +620,7 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
   }
   // Share the stone draw, culling cells, light and coverage transition.
   const first=stones.position.length/3,soil=[];
-  scatterFragments(mapSite,origin,height,detailedHeight,sun,shade,(p,n,anchor,rgb,earth)=>{
+  scatterFragments(mapSite,origin,height,detailedHeight,sun,shade,plan,(p,n,anchor,rgb,earth)=>{
     soil.push(earth);
     return rock(p,n,anchor,rgb);
   },index);
@@ -566,7 +643,7 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
   const solid=pack(stones,index);
   solid.buffers.earth=new Uint8Array(stones.position.length/3);
   solid.buffers.earth.set(soil,first);
-  shade.stoneGap=stoneGap(solid.cells);
+  shade.room=roomAround(solid.cells,plan);
   const meadow=bakeMeadow(height,shade,sun,forestShadow,siteSeed,detailedHeight,habitat,origin);
   return {pixels:shade.texture.image.data,crowns:shade.crowns,obstacles,
     stand:new Float32Array(stand),timber:pack(timber,wood),stones:solid,leaves:copse,grass:meadow};
@@ -613,10 +690,10 @@ export function createGrove(height, sun, seconds, forestShadow, scans={}, siteSe
 
   const clip=new THREE.Matrix4(),frustum=new THREE.Frustum();
   const cullWood=terrainBatches(trunks,timber.cells),cullStone=terrainBatches(solid,pebbles.cells);
-  shade.stoneGap=stoneGap(stones.cells);
+  shade.room=roomAround(stones.cells,groundOf(forestShadow?.roots,stand));
   const meadow=createMeadow(group,height,shade,sun,seconds,forestShadow,siteSeed,detailedHeight,habitat,grass,library,shadows,origin);
   return {
-    group, shadow: shade.texture, obstacles, stand, pebbles, trampling:meadow.trampling,
+    group, shadow: shade.texture, obstacles, stand, room:shade.room, pebbles, trampling:meadow.trampling,
     collectShoots:shoots?groveShoots(leaves,sun):null,
     placeHiker(mesh) {
       const {x,y,z}=mesh.position,project=shade.project(x,y,z);

@@ -3,12 +3,13 @@ import {daylightGLSL} from '../../src/daylight.js';
 import {treeAirGLSL,treeAirUniforms} from './landscape-light.js';
 import * as THREE from 'three';
 import {stride} from '../../presentation/planet-rings.js';
-import {treelineBudget,nearby as promoted} from './forest.js';
+import {footOf,treelineBudget,nearby as promoted} from './forest.js';
+import {standing} from './ground-plan.js';
 import {formGLSL} from './timber.js';
 import {impostorGLSL,impostorReadGLSL,halves} from './impostor.js';
 import {instanceWrites} from './meadow.js';
 import {createPlacement,climate,grade,randomStream} from './placement.js';
-import {niche,tall,trunkRadius} from './ecology.js';
+import {niche,tall} from './ecology.js';
 import {radius} from './site.js';
 
 const bin=x=>Math.floor(x/32);
@@ -83,12 +84,7 @@ export function localStand(all,forest,{offsets,indices,width,height,i0,j0,peak})
     }
   }
   function stem(k){
-    const x=all[k],y=all[k+1],z=all[k+2],h=all[k+3],tint=all[k+6];
-    const species=all[k+7];
-    const angle=tint*19.7+species*1.17+(mapSite?mapSite.rotation(x,z):0);
-    const light=.64+.34*Math.sqrt(all[k+4]);
-    const data=new Float32Array([x,y,z,h,Math.cos(angle),Math.sin(angle),light,1,
-      1.7*all[k+5]+.12,0,0,tint-.5+2*species,.24,.63,.94,0]);
+    const data=stemOf(all,k,mapSite);
     records.set(k,data);
     return data;
   }
@@ -110,11 +106,21 @@ export function localStand(all,forest,{offsets,indices,width,height,i0,j0,peak})
     trunks.length=0;
     visit(u,v,7,k=>{
       if(Math.abs(u-all[k])<=7&&Math.abs(v-all[k+2])<=7&&all[k+3]>.7)
-        trunks.push({x:all[k],z:all[k+2],radius:trunkRadius(all[k+3])});
+        trunks.push({x:all[k],z:all[k+2],radius:footOf(records.get(k)??stem(k)).walk});
     });
     return trunks;
   }
-  return {nearby,range:new THREE.Vector2(start*start,end*end)};
+  // How far a place is from their bark, as `gap` of a ground plan.
+  function gap(x,z,least=1,into){
+    visit(x,z,2+least,k=>{
+      const dx=x-all[k],dz=z-all[k+2],d=Math.hypot(dx,dz);
+      if(d>2+least)return;
+      const foot=footOf(records.get(k)??stem(k)),free=d-foot.side(dx,dz);
+      if(free<least){least=free;if(into)into.solid=foot;}
+    });
+    return least;
+  }
+  return {nearby,gap,range:new THREE.Vector2(start*start,end*end)};
 }
 
 // A stand on a supplied, non-geographic mesh is distributed directly
@@ -166,7 +172,7 @@ function meshStand({vertices:v,annuli},sun){
   return trees;
 }
 
-function planetStand(sun,origin,height){
+function planetStand(sun,origin,height,range=4300){
   const trees=[],mapSite=createPlacement(origin),smooth=THREE.MathUtils.smoothstep;
   const [, , ,nx,ny,nz]=origin.basis;
   // The maximum change in polar cosine over the search disc is at
@@ -182,23 +188,23 @@ function planetStand(sun,origin,height){
     // mature tree survives there. Apply the local cover once per root,
     // not once to the whole clump and again to its individual stems.
     const draw=rand(),seedSite=draw<smooth(inv,.63,.94);
-    const {cover,leaf,pine,damp,rooting,stature,aridity,tropical,spread}=niche(p,local,terrain);
+    const {cover,leaf,pine,damp,rooting,stature,ceiling,aridity,tropical,spread}=niche(p,local,terrain);
     if(draw*local.trees>=cover)return seedSite;
     const direction=p.turn+p.sign*down;
     const shade=Math.max(0,inv*(sun.y+slope*(sun.x*Math.cos(direction)+sun.z*Math.sin(direction))));
     const h=.8*tall(7+10*rand())*(.44+.66*rooting)*stature*smooth(altitude,2,11);
-    const d=Math.hypot(x,z),y=height(x,z);
-    if(d<=4300&&y>0&&y<777){
+    const d=Math.hypot(x,z),y=d<=range?height(x,z):0;
+    if(y>.3&&y<777){
       const tint=THREE.MathUtils.clamp(damp+.6*aridity-.7*tropical,0,1);
       const crown=habit(rand,tint,leaf,pine);
       crown.width*=spread;
-      trees.push({x,y,z,h,d,shade,...crown});
+      trees.push({x,y,z,h,full:h*ceiling/stature,d,shade,...crown});
     }
     return seedSite;
   }
   // Persistent sparse canopy. Its density cannot depend on the flight
   // centre: a camera crossing a tile must find exactly the same trees.
-  mapSite.woods(20,4320,341639,(p,rand,seed)=>{
+  mapSite.woods(20,range+20,341639,(p,rand,seed)=>{
     if(p.sign>0&&Math.abs(p.u)<448&&p.v>-421&&p.v<361)return;
     // Outside the historic inlet, redistribute a quarter of the
     // isolated seed sources into small groups. At full recruitment
@@ -234,21 +240,47 @@ function planetStand(sun,origin,height){
         firstX=u;firstZ=v;
         if(Math.abs(u)>=448||v<=-421||Math.hypot(u,v)<184)continue;
         const p=mapSite.project(u,v);
-        if(Math.hypot(p.x,p.z)<=4300)place(p,rand);
+        if(Math.hypot(p.x,p.z)<=range)place(p,rand);
       }
     }
   }
   return trees;
 }
 
-export function bakeTreeline(data,sun,origin,height){
-  const trees=origin?planetStand(sun,origin,height):meshStand(data,sun);
+// Each has the ground of its own trunk, and leaves theirs to those of the
+// near forest.
+function besideForest(trees,near){
+  const before=[];
+  for(let i=0;i<near.length;i+=16)before.push({x:near[i],z:near[i+2],h:near[i+3]});
+  return standing(trees,before);
+}
+const packStem=({x,y,z,h,shade,width,tint,species},strength=1)=>[x,y,z,h,shade*strength,width,tint,species];
+
+// One of them as a tree that is seen from near.
+function stemOf(all,k,mapSite){
+  const x=all[k],y=all[k+1],z=all[k+2],h=all[k+3],tint=all[k+6];
+  const species=all[k+7];
+  const angle=tint*19.7+species*1.17+(mapSite?mapSite.rotation(x,z):0);
+  const light=.64+.34*Math.sqrt(all[k+4]);
+  return new Float32Array([x,y,z,h,Math.cos(angle),Math.sin(angle),light,1,
+    1.7*all[k+5]+.12,0,0,tint-.5+2*species,.24,.63,.94,0]);
+}
+
+// Those of them that stand around a landing, for what is planted there
+// before the whole of the slopes is made.
+export function slopesAround(sun,origin,height,near,range){
+  const mapSite=createPlacement(origin),out=[];
+  for(const tree of besideForest(planetStand(sun,origin,height,range+3),near))
+    if(tree.d<=range)out.push(...stemOf(Float32Array.from(packStem(tree)),0,mapSite));
+  return Float32Array.from(out);
+}
+
+export function bakeTreeline(data,sun,origin,height,near=[]){
+  const trees=besideForest(origin?planetStand(sun,origin,height):meshStand(data,sun),near);
   const {inverse,strength}=crownShadow(sun);
   trees.sort((a,b)=>b.d-a.d);
   const all=new Float32Array(trees.length*8);
-  trees.forEach(({x,y,z,h,shade,width,tint,species},i)=>{
-    all.set([x,y,z,h,shade*strength,width,tint,species],8*i);
-  });
+  trees.forEach((tree,i)=>all.set(packStem(tree,strength),8*i));
   // Stamp a short contact shadow and the longer projected crown into
   // a separate coarse map. The trail keeps its original fine shadows.
   const side=1024,shade=new Uint8Array(side*side).fill(255);
@@ -269,7 +301,7 @@ export function bakeTreeline(data,sun,origin,height){
 }
 
 export function createTreeline(data,{texture,boxes:halfOf},sun,light,forest,baked){
-  const {all,shade,boxes,starts,crowns,grid}=baked??bakeTreeline(data,sun,forest?.origin,forest?.height);
+  const {all,shade,boxes,starts,crowns,grid}=baked??bakeTreeline(data,sun,forest?.origin,forest?.height,forest?.roots);
   const side=1024,visible=new Uint8Array(boxes.length/6),bounds=new THREE.Box3();
   const smooth=THREE.MathUtils.smoothstep;
   const shadow=new THREE.DataTexture(shade,side,side,THREE.RedFormat);
@@ -360,7 +392,7 @@ export function createTreeline(data,{texture,boxes:halfOf},sun,light,forest,bake
   const mesh=new THREE.Mesh(g,material);
   mesh.frustumCulled=false;
   const frustum=new THREE.Frustum(),clip=new THREE.Matrix4();
-  return {mesh,shadow,nearby:local?.nearby,update(clearance,camera,cull=true){
+  return {mesh,shadow,nearby:local?.nearby,gap:local?.gap??((x,z,least=1)=>least),update(clearance,camera,cull=true){
     fade.value=1-smooth(clearance,110,310);
     mesh.visible=fade.value>0;
     if(!mesh.visible)return;

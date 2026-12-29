@@ -79,7 +79,7 @@ test('the lakeside trees are grown ones, with a record each and a trunk to walk 
     equal(y,5);
     ok(h>4&&h<19&&Math.abs(c*c+s*s-1)<1e-6&&gain>.8&&opacity===1&&width>.85&&width<1.2);
     families[Math.round(.5*code)]++;
-    ok(obstacles.some(o=>Math.hypot(o.x-x,o.z-z)<1e-4&&o.radius>.012*h&&o.radius<.04*h));
+    ok(obstacles.some(o=>Math.hypot(o.x-x,o.z-z)<1e-4&&o.radius>.010*h&&o.radius<.04*h));
   }
   // The eight spruces and ten aspens of the inlet stand where they did.
   deepEqual(families,[8,10,0]);
