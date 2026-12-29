@@ -226,6 +226,16 @@ pub(crate) fn authored_sheets(
     metres: f32,
     side: usize,
 ) -> Result<Vec<AuthoredSheet>, String> {
+    authored_sheets_period(mesh, metres, side, true)
+}
+/// Book binding charts retain the physical arc metres but need not repeat
+/// once around the whole measured perimeter (a real seam is permissible).
+pub(crate) fn authored_sheets_period(
+    mesh: &Mesh,
+    metres: f32,
+    side: usize,
+    whole_wrap: bool,
+) -> Result<Vec<AuthoredSheet>, String> {
     use this_3d_mesh_edit::poly::metric_uv::{Grain, triangle_quality};
     let charts = mesh
         .material_chart
@@ -243,7 +253,11 @@ pub(crate) fn authored_sheets(
         }
         let p = tri.map(|i| mesh.place(i).as_dvec3().to_array());
         triangle_quality(p, chart.uv_m.map(|uv| uv.map(f64::from)))?;
-        let repeat = chart.wrap_m.unwrap_or(metres);
+        let repeat = if whole_wrap {
+            chart.wrap_m.unwrap_or(metres)
+        } else {
+            metres
+        };
         if !valid(side, repeat) {
             return Err("authored chart wrap period".into());
         }

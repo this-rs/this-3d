@@ -91,7 +91,9 @@ fn main() -> Result<(), String> {
         return Err("incomplete native cluster record".into());
     }
     let finest = clusters
-        .chunks_exact(CLUSTER)
+        .as_chunks::<CLUSTER>()
+        .0
+        .iter()
         .filter(|c| ((c[14] >> 16) & 31) == 0)
         .map(|c| ((c[12] & 127) + 1) as usize)
         .sum::<usize>();

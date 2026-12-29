@@ -223,7 +223,7 @@ fn metal(style: TimberStyle) -> Matter {
 
 // Native closed loft, with actual chamfered corners and depth profile. Ring
 // order matches the native metric panel chart (unlike prisme's caps-first order).
-fn board(
+pub(crate) fn board(
     rect: [f64; 4],
     z: [f64; 2],
     bevel: f64,

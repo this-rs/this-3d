@@ -130,7 +130,7 @@ pub fn unpack_optical_boundaries_v1(words: &[u32]) -> Result<Vec<OpticalBoundary
         return Err(RefusalV1::InvalidSize);
     }
     let mut out = Vec::new();
-    for r in words[4..].chunks_exact(12) {
+    for r in words[4..].as_chunks::<12>().0 {
         if [r[2], r[3], r[6], r[7], r[11]].into_iter().any(|v| v != 0) {
             return Err(RefusalV1::ReservedBits);
         }

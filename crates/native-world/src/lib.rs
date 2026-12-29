@@ -507,7 +507,14 @@ enum Shape {
     ConvexCellsV1 {
         parts: Vec<ColliderPart>,
     },
-    /// One explicitly triangulated convex cell, admitted only inside convexCellsV1.
+    /// One BVH compound per stable owner, with exact source child cells.
+    /// The logical-cell and broad-phase budgets are independently bounded.
+    /// This version is opt-in; V1's per-child proxy semantics are unchanged.
+    #[serde(rename = "convexHierarchyV1")]
+    ConvexHierarchyV1 {
+        parts: Vec<ColliderPart>,
+    },
+    /// One explicitly triangulated convex cell, admitted only inside a versioned exact-cell owner.
     #[serde(rename = "convexCellV1")]
     ConvexCellV1 {
         points: Vec<V>,
@@ -715,6 +722,7 @@ impl Shape {
             Self::ConvexHull { ref points } => *mode == Mode::Fixed && hull(points).is_some(),
             Self::Compound { .. }
             | Self::ConvexCellsV1 { .. }
+            | Self::ConvexHierarchyV1 { .. }
             | Self::ConvexCellV1 { .. }
             | Self::Surface { .. }
             | Self::Mesh(_) => false,
@@ -743,6 +751,7 @@ impl Shape {
             Self::ConvexHull { points } => Form::Hull(points.clone()),
             Self::Compound { .. }
             | Self::ConvexCellsV1 { .. }
+            | Self::ConvexHierarchyV1 { .. }
             | Self::ConvexCellV1 { .. }
             | Self::Surface { .. }
             | Self::Mesh(_) => return None,
@@ -774,6 +783,7 @@ impl Shape {
                 .ok_or_else(|| invalid("Could not construct native convex hull")),
             Self::Compound { .. }
             | Self::ConvexCellsV1 { .. }
+            | Self::ConvexHierarchyV1 { .. }
             | Self::ConvexCellV1 { .. }
             | Self::Surface { .. }
             | Self::Mesh(_) => Err(invalid("Nested native collider compound")),
@@ -1006,10 +1016,12 @@ impl Document {
         // Retain the old document budget, but charge the implicit ground too
         // whenever an exact-cell owner is present. No host replacement can
         // change its admitted proxy count. Every native child is charged.
-        let exact_cells = sim
-            .bodies
-            .iter()
-            .any(|b| matches!(b.shape, Shape::ConvexCellsV1 { .. }));
+        let exact_cells = sim.bodies.iter().any(|b| {
+            matches!(
+                b.shape,
+                Shape::ConvexCellsV1 { .. } | Shape::ConvexHierarchyV1 { .. }
+            )
+        });
         if exact_cells && 1 + sim.bodies.len() + sim.actors.len() > 256 {
             return Err(invalid(
                 "Native exact-cell rigid body budget exceeded (256)",
@@ -1019,6 +1031,29 @@ impl Document {
             return Err(invalid(
                 "convexCellsV1 does not support reserved or streamed bodies",
             ));
+        }
+        // A hierarchy changes only the number of broad-phase proxies. All
+        // actual child cells still count against an explicit logical budget.
+        // Old exact-cell V1 documents remain subject to the same 1024 proxies.
+        let hierarchy = sim
+            .bodies
+            .iter()
+            .any(|b| matches!(b.shape, Shape::ConvexHierarchyV1 { .. }));
+        if hierarchy {
+            let count = sim.bodies.iter().try_fold(0usize, |all, b| {
+                let n = match &b.shape {
+                    Shape::ConvexCellsV1 { parts } | Shape::ConvexHierarchyV1 { parts } => {
+                        parts.len()
+                    }
+                    _ => 0,
+                };
+                all.checked_add(n).filter(|c| *c <= 2048)
+            });
+            if count.is_none() {
+                return Err(invalid(
+                    "Native exact hierarchy logical-cell budget exceeded (2048)",
+                ));
+            }
         }
         let mut collider_count = sim.actors.len() + usize::from(exact_cells);
         let mut sensors = BTreeSet::new();
@@ -1030,6 +1065,7 @@ impl Document {
                         b.shape,
                         Shape::Compound { .. }
                             | Shape::ConvexCellsV1 { .. }
+                            | Shape::ConvexHierarchyV1 { .. }
                             | Shape::ConvexHull { .. }
                             | Shape::Surface { .. }
                     )
@@ -1110,6 +1146,31 @@ impl Document {
                     collider_count += parts.len();
                     true
                 }
+                Shape::ConvexHierarchyV1 { parts } => {
+                    if parts.is_empty() || parts.len() > 1024 {
+                        return Err(invalid(
+                            "Native hierarchy owner logical-cell budget (1–1024)",
+                        ));
+                    }
+                    if b.mode == Mode::Dynamic || b.velocity.is_some() {
+                        return Err(invalid(
+                            "convexHierarchyV1 requires a fixed or kinematic owner",
+                        ));
+                    }
+                    for (i, part) in parts.iter().enumerate() {
+                        if !matches!(&part.shape,Shape::ConvexCellV1{points,triangles} if exact_cell(points,triangles).is_some())
+                            || part.position != [0.; 3]
+                            || part.rotation.is_some()
+                        {
+                            return Err(invalid(format!(
+                                "Invalid owner-local hierarchy cell {i}: {}",
+                                b.id
+                            )));
+                        }
+                    }
+                    collider_count += 1;
+                    true
+                }
                 Shape::Compound { parts } => {
                     if !(1..=16).contains(&parts.len()) {
                         return Err(invalid("Expected 1–16 native compound parts"));
@@ -1178,7 +1239,10 @@ impl Document {
             .filter(|b| {
                 matches!(
                     b.shape,
-                    Shape::ConvexCellsV1 { .. } | Shape::ConvexHull { .. } | Shape::Surface { .. }
+                    Shape::ConvexCellsV1 { .. }
+                        | Shape::ConvexHierarchyV1 { .. }
+                        | Shape::ConvexHull { .. }
+                        | Shape::Surface { .. }
                 )
             })
             .map(|b| b.id.as_str())
@@ -1817,6 +1881,25 @@ fn insert(
         }
     };
     let handle = match &b.shape {
+        Shape::ConvexHierarchyV1 { parts } => {
+            let cells = parts
+                .iter()
+                .map(|part| {
+                    if let Shape::ConvexCellV1 { points, triangles } = &part.shape {
+                        let shape = exact_cell(points, triangles)
+                            .ok_or_else(|| invalid("Could not construct exact hierarchy child"))?
+                            .shape;
+                        Ok((rapier3d::math::Pose::IDENTITY, shape))
+                    } else {
+                        Err(invalid("Invalid hierarchy child"))
+                    }
+                })
+                .collect::<Result<Vec<_>, Error>>()?;
+            // Rapier's actual Compound BVH; no source point or triangle is replaced.
+            physics
+                .insert(body, material(ColliderBuilder::compound(cells)))
+                .0
+        }
         Shape::Compound { parts } | Shape::ConvexCellsV1 { parts } => {
             let handle = physics.insert_body(body);
             for part in parts {

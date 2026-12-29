@@ -119,17 +119,26 @@ fn contains(
     }
     Ok(bounds)
 }
+struct Placement {
+    at: Vec3,
+    turn: f32,
+    scale: f32,
+    bounds: BoxMm,
+}
 fn put(
     c: &mut Compiled,
     id: String,
     mut mesh: Mesh,
     matter: Matter,
-    at: Vec3,
-    turn: f32,
-    scale: f32,
-    b: BoxMm,
+    placement: Placement,
     receipts: &mut Vec<Value>,
 ) -> Result<(), String> {
+    let Placement {
+        at,
+        turn,
+        scale,
+        bounds: b,
+    } = placement;
     if c.ids.contains(&id) || mesh.count() == 0 {
         return Err("duplicate or empty native part".into());
     }
@@ -140,7 +149,7 @@ fn put(
     // be silently edited.
     let original_triangles = mesh.triangles();
     let mut admitted = Vec::with_capacity(mesh.indices.len());
-    for f in mesh.indices.chunks_exact(3) {
+    for f in mesh.indices.as_chunks::<3>().0 {
         let [a, b, c] = [f[0], f[1], f[2]].map(|i| mesh.place(i).as_dvec3());
         if (b - a).cross(c - a) == glam::DVec3::ZERO {
             if mesh.material_chart.is_some() {
@@ -474,10 +483,25 @@ pub fn solve_model(
     Ok((layout, checked.resolved().clone()))
 }
 fn table_parts(v: &[i32]) -> Result<Vec<chair::Part>, String> {
-    let (w, d, h) = (TABLE_WIDTH as f64 * 0.001, 0.7, 0.75);
-    let thick = v[TOP_THICK] as f64 * 0.001;
-    let r = v[LEG_RADIUS] as f64 * 0.001;
-    let rr = v[RAIL_RADIUS] as f64 * 0.001;
+    table_profile(v[LEG_RADIUS], v[TOP_THICK], v[RAIL_RADIUS])
+}
+pub(crate) fn table_profile(leg: i32, top: i32, rail: i32) -> Result<Vec<chair::Part>, String> {
+    table_profile_dims(TABLE_WIDTH, 700, leg, top, rail)
+}
+pub(crate) fn table_profile_dims(
+    width_mm: i32,
+    depth_mm: i32,
+    leg: i32,
+    top: i32,
+    rail: i32,
+) -> Result<Vec<chair::Part>, String> {
+    if !(1000..=3000).contains(&width_mm) || !(650..=1200).contains(&depth_mm) {
+        return Err("table dimensions outside measured profile domain".into());
+    }
+    let (w, d, h) = (width_mm as f64 * 0.001, depth_mm as f64 * 0.001, 0.75);
+    let thick = top as f64 * 0.001;
+    let r = leg as f64 * 0.001;
+    let rr = rail as f64 * 0.001;
     let base = h - thick;
     // Continuous closed curved profile with rolled edges, not a top box.
     let rings: Vec<_> = [
@@ -728,10 +752,12 @@ pub fn generate(
                     format!("{id}/{}", part.name),
                     part.mesh.clone(),
                     wood,
-                    at,
-                    0.,
-                    1.,
-                    b,
+                    Placement {
+                        at,
+                        turn: 0.,
+                        scale: 1.,
+                        bounds: b,
+                    },
                     &mut measured,
                 )?;
             }
@@ -759,10 +785,12 @@ pub fn generate(
                     format!("{id}/{}", part.name),
                     part.mesh,
                     if part.slot == "seat" { seat } else { wood },
-                    at,
-                    turn,
-                    1.,
-                    b,
+                    Placement {
+                        at,
+                        turn,
+                        scale: 1.,
+                        bounds: b,
+                    },
                     &mut measured,
                 )?;
             }
@@ -813,10 +841,12 @@ pub fn generate(
                 format!("{id}/{}", ["boards", "nails"][k]),
                 mesh,
                 if k == 0 { wood } else { iron },
-                at,
-                0.,
-                scale,
-                b,
+                Placement {
+                    at,
+                    turn: 0.,
+                    scale,
+                    bounds: b,
+                },
                 &mut measured,
             )?;
         }
@@ -880,10 +910,12 @@ pub fn generate(
                 format!("{id}/{}", ["iron-ring-and-chains", "wax"][k]),
                 mesh,
                 if k == 0 { iron } else { wax },
-                at,
-                0.,
-                scale,
-                b,
+                Placement {
+                    at,
+                    turn: 0.,
+                    scale,
+                    bounds: b,
+                },
                 &mut measured,
             )?;
         }

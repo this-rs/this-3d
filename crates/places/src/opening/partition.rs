@@ -372,20 +372,20 @@ fn sweep_sections(p: &[DVec3], f: &[Face], k: usize, n: usize) -> Result<Vec<Fac
     if first.len() != k - 2 || last.len() != k - 2 || sections.iter().any(|s| s.len() != 2 * k) {
         return Err("native sweep does not match its explicit ring recipe".into());
     }
-    for i in 0..n - 1 {
+    for (i, section) in sections.iter_mut().enumerate() {
         let left = if i == 0 {
             first.clone()
         } else {
-            cap(&sections[i], i * k, k)?
+            cap(section, i * k, k)?
         };
         let right = if i == n - 2 {
             last.clone()
         } else {
-            cap(&sections[i], (i + 1) * k, k)?
+            cap(section, (i + 1) * k, k)?
         };
-        sections[i].extend(left);
-        sections[i].extend(right);
-        volume(p, &sections[i])?;
+        section.extend(left);
+        section.extend(right);
+        volume(p, section)?;
     }
     Ok(sections)
 }

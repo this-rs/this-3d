@@ -5,7 +5,7 @@
 //! one of, how many metres that covers and its kind; a flame and what would grow are nodes without a mesh, that their `extras` name.
 
 use crate::dress::{Dressing, Kind, Plant, Seen, Spot, Surface, of_fire};
-use crate::matter::{Face, Picture, cover, cut, plaster, quarry, wood};
+use crate::matter::{Face, Picture, book_finish, cover, cut, plaster, quarry, wood};
 use crate::shapes::{Mesh, STRIDE, tube};
 use glam::{Quat, Vec3, Vec4};
 use serde_json::{Value, json};
@@ -97,6 +97,10 @@ fn surface(s: Surface) -> &'static str {
         Surface::Snow => "snow",
         Surface::Wood => "wood",
         Surface::Plaster => "plaster",
+        Surface::Paper => "paper",
+        Surface::BookCloth => "book cloth",
+        Surface::BookLeather => "book leather-like",
+        Surface::BookBoard => "book board",
     }
 }
 /// A colour that a light may have (its largest part at one), and by how much it is multiplied.
@@ -146,7 +150,7 @@ pub fn write(d: &Dressing, view: View) -> Vec<u8> {
 }
 /// The same with pictures of so many texels on a side, a power of two: for whoever looks from afar, or has no time.
 pub fn write_with(d: &Dressing, view: View, side: usize) -> Vec<u8> {
-    write_impl(d, view, side, None)
+    write_impl(d, view, side, None, None)
 }
 
 // The checked path refuses malformed picture finishes; legacy write_with has no error return.
@@ -166,7 +170,11 @@ fn finish_axis(part: &crate::dress::Part, side: usize) -> Option<usize> {
     {
         return None;
     }
-    if m.surface == Some(Surface::Wood) && part.mesh.material_chart.is_some() {
+    if m.surface.is_some_and(book_finish::is_book) {
+        wood::authored_sheets_period(&part.mesh, m.metres, side, false)
+            .ok()
+            .map(|_| 0)
+    } else if m.surface == Some(Surface::Wood) && part.mesh.material_chart.is_some() {
         wood::authored_sheets(&part.mesh, m.metres, side)
             .ok()
             .map(|_| 0)
@@ -190,6 +198,39 @@ pub fn write_labeled(
     if labels.len() != d.stands.len() || labels.iter().any(|id| id.is_empty() || id.len() > 128) {
         return Err("labels do not match the dressing stands".into());
     }
+    validate_labeled_materials(d, side)?;
+    Ok(write_impl(d, view, side, Some(labels), None))
+}
+
+/// Same GLB exporter and shared meshes, with one stable editable source
+/// label for each actual instance (spot). Distinct owners can reuse one
+/// native geometry/material profile without duplicating mesh payloads.
+pub fn write_spot_labeled(
+    d: &Dressing,
+    view: View,
+    side: usize,
+    labels: &[Vec<String>],
+) -> Result<Vec<u8>, String> {
+    if !(16..=4096).contains(&side) || !side.is_power_of_two() {
+        return Err("invalid quarry picture size".into());
+    }
+    if labels.len() != d.stands.len()
+        || labels.iter().zip(&d.stands).any(|(ids, s)| {
+            ids.len() != s.spots.len()
+                || ids.iter().any(|id| id.is_empty() || id.len() > 128)
+                || ids.iter().collect::<std::collections::BTreeSet<_>>().len() != ids.len()
+        })
+    {
+        return Err("instance labels do not match unique native spots".into());
+    }
+    let mut ids = std::collections::BTreeSet::new();
+    if labels.iter().flatten().any(|id| !ids.insert(id)) {
+        return Err("duplicate source instance identity".into());
+    }
+    validate_labeled_materials(d, side)?;
+    Ok(write_impl(d, view, side, None, Some(labels)))
+}
+fn validate_labeled_materials(d: &Dressing, side: usize) -> Result<(), String> {
     for (i, p) in d.parts.iter().enumerate() {
         if p.matter.surface == Some(Surface::Wood) && p.mesh.material_chart.is_some() {
             wood::authored_sheets(&p.mesh, p.matter.metres, side)
@@ -204,16 +245,36 @@ pub fn write_labeled(
             }
         }
     }
+    for (i, p) in d.parts.iter().enumerate() {
+        if p.matter.surface.is_some_and(book_finish::is_book) {
+            wood::authored_sheets_period(&p.mesh, p.matter.metres, side, false)
+                .map_err(|e| format!("authored book chart: {e}"))?;
+            if d.stands
+                .iter()
+                .filter(|s| s.part == i)
+                .flat_map(|s| &s.spots)
+                .any(|s| s.scale != Vec3::ONE)
+            {
+                return Err("metric authored book chart needs scale baked into geometry".into());
+            }
+        }
+    }
     if d.parts.iter().any(|p| {
-        matches!(p.matter.surface, Some(Surface::Wood | Surface::Plaster))
+        (matches!(p.matter.surface, Some(Surface::Wood | Surface::Plaster))
+            || p.matter.surface.is_some_and(book_finish::is_book))
             && finish_axis(p, side).is_none()
     }) {
         return Err("invalid picture finish or local chart".into());
     }
-    Ok(write_impl(d, view, side, Some(labels)))
+    Ok(())
 }
-
-fn write_impl(d: &Dressing, view: View, side: usize, labels: Option<&[String]>) -> Vec<u8> {
+fn write_impl(
+    d: &Dressing,
+    view: View,
+    side: usize,
+    labels: Option<&[String]>,
+    spot_labels: Option<&[Vec<String>]>,
+) -> Vec<u8> {
     let mut f = File {
         bin: Vec::new(),
         views: Vec::new(),
@@ -227,15 +288,19 @@ fn write_impl(d: &Dressing, view: View, side: usize, labels: Option<&[String]>) 
     enum FinishFace {
         Wood(wood::Face),
         Plaster,
+        Book(Surface),
     }
     let mut finish_faces: HashMap<(FinishFace, u32, u32), usize> = HashMap::new();
     let mut images: Vec<Value> = Vec::new();
     let mut flame = None;
     for (stand, s) in d.stands.iter().enumerate() {
-        let name = |n: &mut Value| {
-            if let Some(labels) = labels {
-                n["name"] = json!(labels[stand]);
-                n["extras"]["placeObject"] = json!(labels[stand]);
+        let name = |n: &mut Value, spot: usize| {
+            if let Some(id) = spot_labels
+                .map(|labels| &labels[stand][spot])
+                .or_else(|| labels.map(|labels| &labels[stand]))
+            {
+                n["name"] = json!(id);
+                n["extras"]["placeObject"] = json!(id);
             }
         };
         let shown = match s.seen {
@@ -261,14 +326,14 @@ fn write_impl(d: &Dressing, view: View, side: usize, labels: Option<&[String]>) 
                     "emissiveFactor": c, "extensions": {"KHR_materials_emissive_strength": {"emissiveStrength": k}}, "extras": {"kind": "flame", "lamp": true}}));
                 meshes.len() - 1
             });
-            nodes.extend(s.spots.iter().map(|p| {
+            nodes.extend(s.spots.iter().enumerate().map(|(i, p)| {
                 let mut n = placed(p);
                 n["name"] = json!("flame");
                 n["mesh"] = json!(own);
                 n["rotation"] =
                     json!(Quat::from_rotation_y(40.0 * (p.p.x + 1.7 * p.p.z)).to_array());
                 n["extras"] = json!({"kind": "flame", "colour": m.colours[0]});
-                name(&mut n);
+                name(&mut n, i);
                 n
             }));
             continue;
@@ -344,10 +409,10 @@ fn write_impl(d: &Dressing, view: View, side: usize, labels: Option<&[String]>) 
                 }));
             }
             meshes.push(json!({"primitives": primitives}));
-            nodes.extend(s.spots.iter().map(|p| {
+            nodes.extend(s.spots.iter().enumerate().map(|(i, p)| {
                 let mut n = placed(p);
                 n["mesh"] = json!(meshes.len() - 1);
-                name(&mut n);
+                name(&mut n, i);
                 n
             }));
             continue;
@@ -355,11 +420,25 @@ fn write_impl(d: &Dressing, view: View, side: usize, labels: Option<&[String]>) 
         let metric_scale_ok =
             part.mesh.material_chart.is_none() || s.spots.iter().all(|p| p.scale == Vec3::ONE);
         if let Some(axis) = (metric_scale_ok
-            && matches!(m.surface, Some(Surface::Wood | Surface::Plaster)))
+            && (matches!(m.surface, Some(Surface::Wood | Surface::Plaster))
+                || m.surface.is_some_and(book_finish::is_book)))
         .then(|| finish_axis(part, side))
         .flatten()
         {
-            let sheets = if m.surface == Some(Surface::Wood) && part.mesh.material_chart.is_some() {
+            let sheets = if m.surface.is_some_and(book_finish::is_book) {
+                wood::authored_sheets_period(&part.mesh, m.metres, side, false)
+                    .expect("checked native book metric chart")
+                    .into_iter()
+                    .map(|a| {
+                        (
+                            a.sheet,
+                            FinishFace::Book(m.surface.unwrap()),
+                            a.repeat_v,
+                            Some(a.tangents),
+                        )
+                    })
+                    .collect()
+            } else if m.surface == Some(Surface::Wood) && part.mesh.material_chart.is_some() {
                 wood::authored_sheets(&part.mesh, m.metres, side)
                     .expect("checked authored metric chart")
                     .into_iter()
@@ -422,6 +501,7 @@ fn write_impl(d: &Dressing, view: View, side: usize, labels: Option<&[String]>) 
                                 wood::finish_metric(which, 17, side, [m.metres, repeat_v])
                             }
                             FinishFace::Plaster => plaster::finish(17, side, m.metres),
+                            FinishFace::Book(kind) => book_finish::finish(kind, 17, side, m.metres),
                         }
                         .expect("checked dimensions");
                         for l in [&made.colour, &made.lean, &made.grain] {
@@ -464,7 +544,7 @@ fn write_impl(d: &Dressing, view: View, side: usize, labels: Option<&[String]>) 
                         "roughnessFactor": m.roughness, "metallicFactor": 0.0,
                     },
                     "normalTexture": {"index": first+1}, "occlusionTexture": {"index": first+2},
-                    "extras": {"kind": "solid", "surface": surface(m.surface.expect("checked finish")), "metres": m.metres, "cut": match face { FinishFace::Wood(wood::Face::Along) => "along", FinishFace::Wood(wood::Face::Across) => "across", FinishFace::Plaster => "trowel" }},
+                    "extras": {"kind": "solid", "surface": surface(m.surface.expect("checked finish")), "metres": m.metres, "cut": match face { FinishFace::Wood(wood::Face::Along) => "along", FinishFace::Wood(wood::Face::Across) => "across", FinishFace::Plaster => "trowel", FinishFace::Book(_) => "binding-microfinish" }},
                 });
                 if tangents.is_some() {
                     made["extras"]["metric_chart"] = json!(true);
@@ -473,10 +553,10 @@ fn write_impl(d: &Dressing, view: View, side: usize, labels: Option<&[String]>) 
                 materials.push(made);
             }
             meshes.push(json!({"primitives": primitives}));
-            nodes.extend(s.spots.iter().map(|p| {
+            nodes.extend(s.spots.iter().enumerate().map(|(i, p)| {
                 let mut n = placed(p);
                 n["mesh"] = json!(meshes.len() - 1);
-                name(&mut n);
+                name(&mut n, i);
                 n
             }));
             continue;
@@ -517,10 +597,10 @@ fn write_impl(d: &Dressing, view: View, side: usize, labels: Option<&[String]>) 
                 json!({"KHR_materials_emissive_strength": {"emissiveStrength": k * m.emission}});
         }
         materials.push(material);
-        nodes.extend(s.spots.iter().map(|p| {
+        nodes.extend(s.spots.iter().enumerate().map(|(i, p)| {
             let mut n = placed(p);
             n["mesh"] = json!(meshes.len() - 1);
-            name(&mut n);
+            name(&mut n, i);
             n
         }));
     }
