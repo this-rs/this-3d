@@ -219,7 +219,7 @@ const BONES: [Bone; 5] = [
     Bone::Collar,
 ];
 /// A rod: from here to there, and how thick.
-type Rod = (Vec3, Vec3, f32);
+pub type Rod = (Vec3, Vec3, f32);
 
 /// How an arm is held: how the joint of the collarbone, that of the arm and that of the forearm have turned since the ordinary body, each in the frame of what bears it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -271,9 +271,12 @@ pub struct Does {
     pub pull: f32,
 }
 
+#[derive(Clone)]
 pub struct Arm {
     /// The way of each muscle: its places, how thick it is there, and how much each goes with each bone.
     ways: Vec<Vec<(Vec3, f32, [f32; 5])>>,
+    /// The bones, each as rods.
+    rods: Vec<(Bone, Rod)>,
     collar: Vec3,
     shoulder: Vec3,
     elbow: Vec3,
@@ -408,11 +411,200 @@ impl Arm {
                     .collect()
             })
             .collect();
+        let of = |b: Bone, r: &[Rod]| r.iter().map(|r| (b, *r)).collect::<Vec<_>>();
+        // (The edge of a blade, under its spine: what stands out behind as it turns.)
+        let edge = [(blade[0], blade[1], 0.004), (blade[1], blade[2], 0.004)];
         Self {
             ways,
+            rods: [
+                of(Bone::Blade, &blades),
+                of(Bone::Blade, &edge),
+                of(Bone::Collar, &collar),
+                of(Bone::Arm, &arms),
+                of(Bone::Fore, &fores),
+            ]
+            .concat(),
             collar: at("l_clavicle"),
             shoulder,
             elbow,
+        }
+    }
+
+    /// The same under the skin of someone else: `skin` and `joints`, theirs, their arms held out as those of the ordinary body are; `flesh`, how large their muscles are against those of who
+    /// does not train. What is under a skin goes where the skin around it went.
+    pub fn of(skin: &[Vec3], joints: &[Vec3], flesh: f32) -> Self {
+        let f = Frame::shipped();
+        let there = |q: Vec3| -> Vec3 {
+            let (mut sum, mut all) = (Vec3::ZERO, 0.0);
+            for (a, b) in f.mean.iter().zip(skin) {
+                let d = a.distance_squared(q);
+                if d < 0.15 * 0.15 {
+                    let w = 1.0 / (d + 0.02 * 0.02).powi(2);
+                    sum += (*b - *a) * w;
+                    all += w;
+                }
+            }
+            q + sum / all.max(1e-9)
+        };
+        let ordinary = Self::shipped();
+        let j = |n: &str| (f.joints[joint(n)], joints[joint(n)]);
+        let (shoulder, elbow, wrist) = (j("l_uparm"), j("l_lowarm"), j("l_wrist"));
+        // (A bone of an arm goes with its joints: along it, as far as it is long.)
+        let along = |q: Vec3, a: (Vec3, Vec3), b: (Vec3, Vec3)| -> Vec3 {
+            let (was, is) = (b.0 - a.0, b.1 - a.1);
+            let d = q - a.0;
+            let t = d.dot(was) / was.length_squared();
+            a.1 + is * t + Quat::from_rotation_arc(was.normalize(), is.normalize()) * (d - was * t)
+        };
+        let thick = flesh.max(0.2).sqrt();
+        Self {
+            ways: ordinary
+                .ways
+                .iter()
+                .map(|w| {
+                    w.iter()
+                        .map(|(q, r, g)| (there(*q), r * thick, *g))
+                        .collect()
+                })
+                .collect(),
+            rods: ordinary
+                .rods
+                .iter()
+                .map(|(b, (p, q, r))| {
+                    let to = |q: Vec3| match b {
+                        Bone::Arm => along(q, shoulder, elbow),
+                        Bone::Fore => along(q, elbow, wrist),
+                        _ => there(q),
+                    };
+                    (*b, (to(*p), to(*q), *r))
+                })
+                .collect(),
+            collar: joints[joint("l_clavicle")],
+            shoulder: shoulder.1,
+            elbow: elbow.1,
+        }
+    }
+
+    /// What is under a skin when an arm is held so: its bones where they are, and its muscles between them, each as long as its way is then and as thick as that leaves it, for a muscle
+    /// keeps its volume. It goes round what it went round: a shoulder's lies on the head of the arm, and does not go through it when that turns.
+    pub fn stands(&self, h: &Held) -> Under {
+        let bones = self.bones(h);
+        let moved = |b: Bone, q: Vec3| bones[b as usize].0 * q + bones[b as usize].1;
+        let rods: Vec<(Bone, Rod)> = self
+            .rods
+            .iter()
+            .map(|(b, (p, q, r))| (*b, (moved(*b, *p), moved(*b, *q), *r)))
+            .collect();
+        let far = |rods: &[(Bone, Rod)], b: Bone, q: Vec3| -> (f32, Vec3) {
+            rods.iter()
+                .filter(|r| r.0 == b)
+                .map(|(_, (p, e, r))| {
+                    let v = *e - *p;
+                    let t = ((q - *p).dot(v) / v.length_squared().max(1e-12)).clamp(0.0, 1.0);
+                    let d = q - (*p + v * t);
+                    (d.length() - r, d.normalize_or_zero())
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .unwrap_or((f32::MAX, Vec3::ZERO))
+        };
+        const FINE: usize = 4;
+        let does = self.does(h);
+        let strings = self
+            .ways
+            .iter()
+            .zip(&does)
+            .map(|(way, does)| {
+                let n = way.len();
+                // (Told finer: round, through its places.)
+                let still: Vec<(Vec3, f32, [f32; 5])> = (0..(n - 1) * FINE + 1)
+                    .map(|i| {
+                        let k = (i / FINE).min(n - 2);
+                        let u = i as f32 / FINE as f32 - k as f32;
+                        let p = |j: isize| way[(k as isize + j).clamp(0, n as isize - 1) as usize];
+                        let (a, b, c, d) = (p(-1).0, p(0).0, p(1).0, p(2).0);
+                        let at = 0.5
+                            * (2.0 * b
+                                + (c - a) * u
+                                + (2.0 * a - 5.0 * b + 4.0 * c - d) * u * u
+                                + (3.0 * b - a - 3.0 * c + d) * u * u * u);
+                        let (x, y) = (p(0), p(1));
+                        let s = lisse(0.0, 1.0, u);
+                        (
+                            at,
+                            x.1 + (y.1 - x.1) * s,
+                            std::array::from_fn(|c| x.2[c] + (y.2[c] - x.2[c]) * s),
+                        )
+                    })
+                    .collect();
+                let mut at: Vec<Vec3> = still
+                    .iter()
+                    .map(|(q, _, g)| {
+                        BONES
+                            .iter()
+                            .zip(g)
+                            .map(|(b, g)| moved(*b, *q) * *g)
+                            .sum::<Vec3>()
+                    })
+                    .collect();
+                let last = at.len() - 1;
+                for _ in 0..6 {
+                    // (Drawn: straight between its ends, but for what it goes round.)
+                    let was = at.clone();
+                    for i in 1..last {
+                        at[i] = was[i].lerp((was[i - 1] + was[i + 1]) * 0.5, 0.35);
+                    }
+                    for (q, (from, _, _)) in at.iter_mut().zip(&still).take(last).skip(1) {
+                        for b in [Bone::Arm, Bone::Blade, Bone::Collar, Bone::Fore] {
+                            let keeps = far(&self.rods, b, *from).0;
+                            if keeps > 0.045 {
+                                continue;
+                            }
+                            let (is, out) = far(&rods, b, *q);
+                            if is < keeps {
+                                *q += out * (keeps - is);
+                            }
+                        }
+                    }
+                }
+                let long = |p: &mut dyn Iterator<Item = Vec3>| {
+                    let (mut sum, mut last) = (0.0, None);
+                    for q in p {
+                        if let Some(l) = last {
+                            sum += q.distance(l);
+                        }
+                        last = Some(q);
+                    }
+                    sum
+                };
+                let (was, is) = (
+                    long(&mut still.iter().map(|s| s.0)),
+                    long(&mut at.iter().copied()),
+                );
+                let wide = (was / is).clamp(0.6, 1.8).sqrt();
+                // (One that pulls gathers in its middle: as much there as it leaves at its ends.)
+                let pulls = 0.16 * (does.pull / FULL).min(1.2);
+                at.iter()
+                    .zip(&still)
+                    .enumerate()
+                    .map(|(i, (q, (_, r, _)))| {
+                        let t = i as f32 / last as f32;
+                        let belly = (std::f32::consts::PI * t).sin().powi(2) - 0.5;
+                        (*q, r * wide * (1.0 + pulls * 2.0 * belly))
+                    })
+                    .collect()
+            })
+            .collect();
+        // (Those of a forearm last, and the flat of a blade: an elbow that bends and a blade that slides were learnt from people, and a skin is not asked to go with these.)
+        let mut blade = 0;
+        let (fore, near): (Vec<_>, Vec<_>) = rods.into_iter().partition(|r| {
+            blade += u8::from(r.0 == Bone::Blade);
+            r.0 == Bone::Fore || r.0 == Bone::Blade && blade != 3
+        });
+        let few = fore.len();
+        let bones = near.into_iter().chain(fore).map(|r| r.1).collect();
+        Under {
+            seen: few,
+            ..Under::new(bones, strings)
         }
     }
 
@@ -543,6 +735,99 @@ impl Arm {
                 (m.name, v)
             })
             .collect()
+    }
+}
+
+/// What is under the skin of an arm, as it stands: bones and muscles.
+pub struct Under {
+    /// Bones, and muscles: each as places and how thick it is there.
+    pub bones: Vec<Rod>,
+    pub muscles: Vec<Vec<(Vec3, f32)>>,
+    /// How many of its last bones no skin is measured from.
+    seen: usize,
+    /// A ball around each of them.
+    balls: Vec<(Vec3, f32)>,
+}
+
+/// How far two of them melt into one another (metres): what fills between muscles.
+const MELTS: f32 = 0.007;
+
+impl Under {
+    fn new(bones: Vec<Rod>, muscles: Vec<Vec<(Vec3, f32)>>) -> Self {
+        let ball = |p: &mut dyn Iterator<Item = (Vec3, f32)>| {
+            let all: Vec<(Vec3, f32)> = p.collect();
+            let c = all.iter().map(|x| x.0).sum::<Vec3>() / all.len().max(1) as f32;
+            (
+                c,
+                all.iter()
+                    .map(|x| x.0.distance(c) + x.1)
+                    .fold(0.0, f32::max),
+            )
+        };
+        let balls = bones
+            .iter()
+            .map(|(a, b, r)| ball(&mut [(*a, *r), (*b, *r)].into_iter()))
+            .chain(muscles.iter().map(|m| ball(&mut m.iter().copied())))
+            .collect();
+        Self {
+            bones,
+            muscles,
+            seen: 0,
+            balls,
+        }
+    }
+    /// The same, elsewhere.
+    pub fn moved(&self, to: &dyn Fn(Vec3) -> Vec3, size: f32) -> Self {
+        Self {
+            seen: self.seen,
+            ..Self::new(
+                self.bones
+                    .iter()
+                    .map(|(a, b, r)| (to(*a), to(*b), r * size))
+                    .collect(),
+                self.muscles
+                    .iter()
+                    .map(|m| m.iter().map(|(q, r)| (to(*q), r * size)).collect())
+                    .collect(),
+            )
+        }
+    }
+    /// How far a place is from all of it (metres; under 0: in it).
+    pub fn far(&self, q: Vec3) -> f32 {
+        let mut sum = 0.0f32;
+        let mut least = f32::MAX;
+        let mut add = |d: f32| {
+            least = least.min(d);
+            if d < 0.06 {
+                sum += (-d.max(-0.08) / MELTS).exp();
+            }
+        };
+        for ((c, r), i) in self.balls.iter().zip(0..) {
+            if (self.bones.len() - self.seen..self.bones.len()).contains(&i) {
+                continue;
+            }
+            let near = q.distance(*c) - r;
+            if near > 0.05 {
+                add(near);
+                continue;
+            }
+            match self.bones.get(i) {
+                Some(b) => add(rod(q, *b)),
+                None => {
+                    // (One muscle is one: its parts do not add up.)
+                    add(self.muscles[i - self.bones.len()]
+                        .windows(2)
+                        .map(|w| {
+                            let e = w[1].0 - w[0].0;
+                            let t = ((q - w[0].0).dot(e) / e.length_squared().max(1e-12))
+                                .clamp(0.0, 1.0);
+                            q.distance(w[0].0 + e * t) - (w[0].1 + (w[1].1 - w[0].1) * t)
+                        })
+                        .fold(f32::MAX, f32::min));
+                }
+            }
+        }
+        if sum > 0.0 { -MELTS * sum.ln() } else { least }
     }
 }
 
