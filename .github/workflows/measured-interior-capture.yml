@@ -23,7 +23,9 @@ jobs:
           mkdir -p capture-interior
           git rev-parse HEAD > capture-interior/commit.txt
           git rev-parse 'HEAD^{tree}' > capture-interior/tree.txt
-          system_profiler SPDisplaysDataType | grep -v 'Serial\|UUID\|UDID' > capture-interior/displays.txt
+          set -o pipefail
+          # Headless hosted Metal may report no display records; the rendered adapter is checked below.
+          system_profiler SPHardwareDataType SPDisplaysDataType | awk '!/Serial|UUID|UDID/' > capture-interior/displays.txt
       - name: Cook the measured interior using the shared places producer
         run: cargo run --release --locked -p this-3d-places --example interior_capture -- "$PWD/capture-interior" 3.65 1.55 1.55 0.8 1.25 1.55
       - name: Render that exact scene using the native renderer
