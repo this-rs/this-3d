@@ -887,6 +887,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "this-3d-generation"
+version = "0.1.0"
+dependencies = [
+ "sha2",
+ "this-3d-clusters",
+ "this-3d-measured-asset",
+ "this-3d-mesh-edit",
+ "this-3d-world",
+ "this-inert-generator",
+]
+
+[[package]]
 name = "this-3d-json"
 version = "0.1.0"
 dependencies = [
@@ -917,6 +929,14 @@ dependencies = [
  "this-3d-json",
  "this-3d-lattice",
  "this-3d-optics",
+]
+
+[[package]]
+name = "this-3d-measured-asset"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]
@@ -958,6 +978,8 @@ dependencies = [
  "miniz_oxide 0.8.9",
  "naga",
  "serde_json",
+ "sha2",
+ "this-3d-generation",
 ]
 
 [[package]]
@@ -968,7 +990,8 @@ dependencies = [
  "jpeg-encoder",
  "serde_json",
  "this-3d-clusters",
- "this-inert-generator",
+ "this-3d-generation",
+ "this-3d-mesh-edit",
 ]
 
 [[package]]
@@ -999,7 +1022,7 @@ dependencies = [
 [[package]]
 name = "this-inert-generator"
 version = "0.1.0"
-source = "git+https://github.com/this-rs/this.git?rev=7a9ac46fb74d9c44f15c89f86bbd3acb88ba248d#7a9ac46fb74d9c44f15c89f86bbd3acb88ba248d"
+source = "git+https://github.com/this-rs/this.git?rev=9cbe04d2dd7fbd438987c12bd2fa24ac36daf2da#9cbe04d2dd7fbd438987c12bd2fa24ac36daf2da"
 dependencies = [
  "serde",
  "serde_json",

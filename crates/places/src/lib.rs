@@ -10,12 +10,18 @@
 pub mod age;
 pub mod bond;
 pub mod cave;
+pub mod chair;
+pub mod design_choice;
 pub mod dress;
+pub mod furnish;
 pub mod glb;
 pub mod halls;
+pub mod interior;
 pub mod mason;
 pub mod matter;
 pub mod noise;
+pub mod opening;
+pub mod parcel_plan;
 pub mod shapes;
 
 /// Applies `f` to each of these, on all the cores there are; the results keep their order.

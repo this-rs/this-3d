@@ -7,12 +7,11 @@
 //! ```
 
 use crate::attire::{self, Attire};
-use crate::fit::{TRAITS, Wish};
+use crate::fit::TRAITS;
 use crate::genes::{Dice, Genes};
 use crate::glb;
-use crate::model::Model;
 use crate::mood;
-use crate::person::{Finish, Person, make};
+use crate::person::{Finish, Person};
 use crate::speech::{self, Play, Reads};
 use glam::Vec3;
 use serde_json::{Map, Value};
@@ -477,23 +476,19 @@ impl Design {
         })
     }
 
-    /// The person. When no face is all that is asked, says which traits pull against one another, and by how much.
+    /// The actual native producer, admitted with exact brief and independently
+    /// measured static source geometry and materials. No discrete surrogate.
+    pub fn admitted_person(
+        &self,
+    ) -> Result<crate::realization::AdmittedPerson, crate::realization::PersonRefusal> {
+        crate::realization::admit(self)
+    }
+
+    /// The person. No unresolved fitting or invalid source becomes a person.
     pub fn person(&self) -> Result<Person, String> {
-        let m = Model::shipped();
-        let wishes: Vec<Wish> = self
-            .face
-            .iter()
-            .filter_map(|(k, v)| Wish::of(m, k, v - 0.15, v + 0.15))
-            .collect();
-        Ok(make(
-            &self
-                .genes
-                .clone()
-                .settled(m, &wishes)
-                .map_err(|e| e.to_string())?,
-            &self.wears,
-            self.finish,
-        ))
+        self.admitted_person()
+            .map(|admitted| admitted.into_parts().1)
+            .map_err(|e| e.to_string())
     }
 
     /// What it plays: `rest`, a face that lives; `speak`, what it says; and each feeling, held.
