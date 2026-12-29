@@ -12,6 +12,7 @@ use glam::{
 };
 use serde_json::json;
 use this_3d_clusters::{Options, cook, glb as read, pictures};
+use this_3d_generation::Budget;
 use this_3d_places::{
     chair::{self, Brief, Design},
     dress::{Beam, Lamp, Matter, Part as DressPart, Seen, Spot, Stand, Surface},
@@ -19,7 +20,6 @@ use this_3d_places::{
     interior::{BoxMm, Face, Finish},
     parcel_plan::{ParcelFinishes, ParcelInteriorPlan},
 };
-use this_3d_generation::Budget;
 
 /// How many lamps are lit, the nearest to the eye; how many frames are drawn; the picture.
 const LAMPS: usize = 12;
