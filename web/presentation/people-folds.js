@@ -35,8 +35,11 @@ vec3 lipShape(float x,float y,float u){
   float smile=skinMouth.x*smoothstep(.04,.19,lipOpening);
   lift+=(.24+.92*smile)*pull+.15*bell((x+5.)/4.);
   // Roll the upper lip away from the enamel only once the lips part.
-  lift+=smile*(.88*bell((x+3.)/12.)+.29*bell((x-10.)/5.))
+  // The central pad turns up later than the corners. Expose a
+  // shallow arc of the two incisors rather than a V-shaped slit.
+  lift+=smile*(2.15*bell((x+1.)/11.)+.57*bell((x-9.)/5.))
     *(1.-smoothstep(556.,604.,y));
+  lift-=smile*(.84*bell((x-1.)/14.)-.61*centre)*smoothstep(559.,611.,y);
   // The last 2 mm on either side leave a hairline gap at rest.
   // Relax contact immediately when the jaw opens.
   lift+=.205*(1.-skinMouth.w)*bell((a-20.)/2.1)*(2.*smoothstep(568.,590.,y)-1.)

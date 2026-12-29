@@ -132,7 +132,7 @@ void eyeDirect(IncidentLight light,vec3 p,vec3 n,vec3 v,vec3 cc,PhysicalMaterial
   vec3 h=normalize(v+light.direction);
   float cone=max(0.,1.-dot(n,h));
   // Integrate a small highlight over the footprint of a fragment.
-  float reflection=.004*exp(-cone/blur)/blur;
+  float reflection=.0028*exp(-cone/blur)/blur;
   lit.directDiffuse+=light.color*beam.rgb*eyeBase*RECIPROCAL_PI*nl;
   lit.directSpecular+=light.color*beam.b*reflection*glint;
 }
@@ -195,13 +195,17 @@ float margin=socket.y+5.23-.031*(along-1.6)*(along-1.6)-.87*lid;
 float tear=1.-smoothstep(.055,.32+fine*.51,abs(margin-.41));
 tear*=(1.-smoothstep(7.,10.,abs(along)))*(1.-smoothstep(.16,.53,lid));
 eyeBase*=1.-.72*smoothstep(-2.,3.2,socket.y+lid*5.2+.013*along*along);
-eyeBase*=mix(vec3(.71,.46,.39),vec3(1.),smoothstep(.0,1.72,margin));
+eyeBase*=mix(vec3(.81,.52,.45),vec3(1.),smoothstep(.0,1.47,margin));
 diffuseColor.rgb=eyeBase;
 normal=normalize(eyeFrame*wet);
 cup=normalize(eyeFrame*mix(wet,vec3(-q*.10,1.),mask));
 vec3 back=reflect(-viewLocal,wet);
 float away=length((back.xy-opening.xy)/vec2(.98,max(sees,.08)))+step(back.z,0.);
-glint=(1.-smoothstep(.66,1.16,away))*smoothstep(.12,.62,sees);
+// Do not re-image the same point source where the steep cornea
+// transitions to the flatter globe. Outside the limbus the diffuse
+// reflection of the tear film replaces the sharp specular peak.
+float cornealDisc=1.-smoothstep(4.44,5.46,r);
+glint=cornealDisc*(1.-smoothstep(.66,1.16,away))*smoothstep(.12,.62,sees);
 // A wet cornea reflects the actual sky independently of the direct
 // glint. Its horizon moves with the gaze and the viewing angle.
 vec3 reflected=(eyeFrame*back)*mat3(viewMatrix);
@@ -225,7 +229,7 @@ skyReflection=environment*skyOpening*fresnel*(.5+1.14*windowLight)
   *smoothstep(-.29,.21,reflected.y);
 // The concave meniscus receives sky below the corneal reflection.
 skyReflection+=environment*(.066*tear*sees);
-blur=.0015+min(.08,.0013*fine*fine);
+blur=.00123+.0031*(1.-cornealDisc)+min(.08,.0013*fine*fine);
 `;
 
 export function dressSurface(mesh,lid,field){
