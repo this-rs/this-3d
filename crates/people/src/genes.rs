@@ -82,6 +82,8 @@ pub struct Build {
     pub fall: f32,
     /// How wide its shoulders are, how big its waist, and its hips, for its height and its weight: likewise, where that is asked.
     pub outline: [Option<f32>; 3],
+    /// How tall it holds itself: 0 as most people do, 1 straight, less than 0 bent. The young do, and age bends them.
+    pub tall: f32,
     pub ways: [f32; crate::frame::WAYS],
 }
 
@@ -105,6 +107,9 @@ impl Build {
             set: (0.8 * Dice(seed ^ 0x5E7).normal()).clamp(-1.6, 1.6),
             fall: (0.7 * Dice(seed ^ 0xFA11).normal()).clamp(-1.4, 1.4),
             outline: [None; 3],
+            tall: (1.0 - 1.3 * lisse(40.0, 85.0, age)
+                + 0.18 * Dice(seed ^ 0x7A11).normal().clamp(-2.0, 2.0))
+            .clamp(-0.8, 1.3),
             ways: std::array::from_fn(|_| (0.6 * d.normal()).clamp(-1.5, 1.5)),
         }
     }

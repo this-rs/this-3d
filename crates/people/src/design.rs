@@ -74,7 +74,7 @@ pub const KEYS: [(&str, &str); 20] = [
     ("height", "metres, 1.45 to 2.05"),
     (
         "build",
-        "{ weight (-3.2, a model's, to 2.5), muscle (-2 to 4), shoulders, waist, hips (-2.5 to 2.5: for that height and weight), and of a woman's breasts bust (-2 to 3: their size), set (-2 to 2: how far apart) and fall (-2 to 3): deviations from the ordinary }",
+        "{ weight (-3.2, a model's, to 2.5), muscle (-2 to 4), shoulders, waist, hips (-2.5 to 2.5: for that height and weight), and of a woman's breasts bust (-2 to 3: their size), set (-2 to 2: how far apart) and fall (-2 to 3): deviations from the ordinary; posture (0 as most people stand, 1 straight, to 1.4; less than 0 bent, to -1) }",
     ),
     (
         "wears",
@@ -267,6 +267,7 @@ impl Design {
                     "bust",
                     "set",
                     "fall",
+                    "posture",
                     "shoulders",
                     "waist",
                     "hips",
@@ -284,6 +285,9 @@ impl Design {
             }
             if let Some(v) = number(b, "build.", "set", -2.0, 2.0)? {
                 g.build.set = v;
+            }
+            if let Some(v) = number(b, "build.", "posture", -1.0, 1.4)? {
+                g.build.tall = v;
             }
             if let Some(v) = number(b, "build.", "fall", -2.0, 3.0)? {
                 g.build.fall = v;

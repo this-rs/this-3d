@@ -320,7 +320,17 @@ impl File {
         for i in [nodes, colours] {
             self.reads[i]["normalized"] = json!(true);
         }
-        json!({"noeuds": h.points, "points": nodes, "teintes": colours, "de": h.low.to_array(), "grand": h.size, "vaut": h.stands_for})
+        let beside = self.read(
+            h.beside
+                .iter()
+                .flatten()
+                .flat_map(|x| x.to_le_bytes())
+                .collect(),
+            5123,
+            h.beside.len(),
+            "VEC2",
+        );
+        json!({"noeuds": h.points, "points": nodes, "teintes": colours, "voisins": beside, "de": h.low.to_array(), "grand": h.size, "vaut": h.stands_for})
     }
     /// Long hair: `NODES` points each, one after the other — their place, their colour and width —, and, for each of them, the triangle that holds the hair.
     fn locks(&mut self, s: &[Long], material: usize, on: usize) -> [Value; 2] {

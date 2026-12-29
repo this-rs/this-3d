@@ -128,6 +128,11 @@ struct View {
 pub struct Someone {
     parts: Vec<Part>,
     hair: Vec<Strands>,
+    /// Lashes and brows, where they are blades: their triangles; and how high its eyes are.
+    blades: Vec<[Vec3; 3]>,
+    eyes: f32,
+    /// Where its lips meet.
+    lips: Vec3,
     names: Vec<String>,
     /// What its face can do.
     faces: Vec<String>,
@@ -294,6 +299,9 @@ impl Someone {
         let mut me = Self {
             parts: Vec::new(),
             hair: Vec::new(),
+            blades: Vec::new(),
+            eyes: 0.0,
+            lips: Vec3::MAX,
             names,
             faces: t.text["meshes"][0]["extras"]["targetNames"]
                 .as_array()
@@ -337,12 +345,32 @@ impl Someone {
                     t.text["materials"][p["material"].as_u64().unwrap_or(0) as usize]["name"]
                         .as_str()
                         .unwrap_or("");
+                if name == "eyes" {
+                    me.eyes = moved.w_axis.y;
+                }
+                if name == "hair" && on.is_none() {
+                    let q = t.places(&p["attributes"]["POSITION"])?;
+                    let (i, _) = t.numbers(&p["indices"])?;
+                    me.blades.extend(
+                        i.as_chunks::<3>()
+                            .0
+                            .iter()
+                            .map(|t| t.map(|i| q[i as usize])),
+                    );
+                }
                 let Some(layer) = worn(name) else { continue };
                 let places: Vec<Vec3> = t
                     .places(&p["attributes"]["POSITION"])?
                     .into_iter()
                     .map(|q| moved.transform_point3(q))
                     .collect();
+                if name == "mouth" {
+                    me.lips = places
+                        .iter()
+                        .copied()
+                        .max_by(|a, b| a.z.total_cmp(&b.z))
+                        .unwrap_or(Vec3::MAX);
+                }
                 let follows = if let Some((bone, _)) = on {
                     vec![[(bone as u16, 1.0), (0, 0.0), (0, 0.0), (0, 0.0)]; places.len()]
                 } else {
@@ -966,14 +994,31 @@ impl Someone {
                 }
                 let at = many[many.len() / 2];
                 let (deep, rank) = met[at][0];
+                let place = right * ((at % w) as f32 + low.x) * size
+                    + up * ((at / w) as f32 + low.y) * size
+                    + eye * deep;
+                // (Between two lips that hardly touch it is dark: a line as thin as a thread there is where they meet.)
+                if what.0 == Kind::Hole {
+                    let d = place - self.lips;
+                    let wide = many
+                        .iter()
+                        .map(|i| i % w)
+                        .fold((usize::MAX, 0), |(a, b), x| (a.min(x), b.max(x)));
+                    let long = (wide.1 - wide.0 + 1) as f32 * size * 1e3;
+                    if d.x.abs() < 0.035
+                        && d.y.abs() < 0.015
+                        && d.z.abs() < 0.03
+                        && much / long < if near.is_some() { 1.8 } else { 2.4 }
+                    {
+                        continue;
+                    }
+                }
                 let (part, t) = list[rank as usize];
                 out.push(Fault {
                     kind: what.0,
                     pose,
                     doing: String::new(),
-                    at: right * ((at % w) as f32 + low.x) * size
-                        + up * ((at / w) as f32 + low.y) * size
-                        + eye * deep,
+                    at: place,
                     by: self.nearest_bone(usize::from(part), t[0] as usize),
                     what: (what.1, what.2),
                     from: turns[v],
@@ -1316,6 +1361,200 @@ impl Someone {
                 }
             }
         }
+    }
+}
+
+/// What someone measures, by name (millimetres, unless it says otherwise): what is written down of those a change is not to touch.
+pub type Measures = std::collections::BTreeMap<String, f32>;
+
+impl Someone {
+    /// Their outline, their limbs, their chest, their face, and all that grows on them: enough for a change of any of these to be seen. What they wear counts as they do.
+    pub fn measures(&self) -> Measures {
+        let mut m = Measures::new();
+        let rest = self.placed(&[]);
+        let p = self.stood(&rest, &[]);
+        let arm = self.bones_of(&["Arm", "ForeArm", "Hand"]);
+        let points = |p: &[Vec<Vec3>], keep: &dyn Fn(&Part, usize) -> bool| -> Vec<Vec3> {
+            self.parts
+                .iter()
+                .zip(p)
+                .filter(|(q, _)| q.layer != Layer::Within)
+                .flat_map(|(q, p)| {
+                    q.triangles
+                        .iter()
+                        .filter(|t| keep(q, t[0] as usize))
+                        .flat_map(|t| {
+                            let [a, b, c] = t.map(|i| p[i as usize]);
+                            [a, b, c, (a + b) * 0.5, (b + c) * 0.5, (c + a) * 0.5]
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .collect()
+        };
+        let trunk = points(&p, &|q, i| self.share(&q.follows[i], &arm) < 0.3);
+        let tall = trunk.iter().map(|q| q.y).fold(f32::MIN, f32::max);
+        m.insert("height".into(), tall * 1000.0);
+        // (How far a slice goes to each side.)
+        let slice = |v: &[Vec3], low: f32, high: f32| -> (Vec3, Vec3) {
+            v.iter()
+                .filter(|q| q.y > low && q.y < high)
+                .fold((Vec3::MAX, Vec3::MIN), |(a, b), q| (a.min(*q), b.max(*q)))
+        };
+        for k in 0..24 {
+            let y = tall * (0.03 + 0.04 * k as f32);
+            let (a, b) = slice(&trunk, y - 0.004, y + 0.004);
+            if a.x > b.x {
+                continue;
+            }
+            m.insert(format!("outline {k:02} wide"), (b.x - a.x) * 1000.0);
+            m.insert(format!("outline {k:02} before"), b.z * 1000.0);
+            m.insert(format!("outline {k:02} behind"), a.z * 1000.0);
+        }
+        // A chest: how far forward it is, in the line of each breast and between them, from the collarbones to the waist.
+        let (neck, hips) = (self.at(&rest, "Neck"), self.at(&rest, "Hips"));
+        for k in 0..12 {
+            let y = neck.y - 0.06 - (neck.y - hips.y - 0.10) * k as f32 / 12.0;
+            for (name, x) in [
+                ("middle", 0.0f32),
+                ("in", 0.045),
+                ("line", 0.080),
+                ("out", 0.115),
+            ] {
+                let z = trunk
+                    .iter()
+                    .filter(|q| (q.y - y).abs() < 0.006 && (q.x.abs() - x).abs() < 0.006)
+                    .map(|q| q.z)
+                    .fold(f32::MIN, f32::max);
+                if z > f32::MIN {
+                    m.insert(format!("chest {k:02} {name}"), z * 1000.0);
+                }
+            }
+        }
+        // Each limb, how thick it is along it, standing and in a stride: what a joint does when it bends shows there.
+        for (pose, name) in [
+            (None, "standing"),
+            (Some(0.25), "stride"),
+            (Some(0.75), "other stride"),
+        ] {
+            let bones = pose.map_or_else(|| self.placed(&[]), |t| self.stride(t));
+            let p = self.stood(&bones, &[]);
+            for (a, b) in [
+                ("Arm", "ForeArm"),
+                ("ForeArm", "Hand"),
+                ("UpLeg", "Leg"),
+                ("Leg", "Foot"),
+            ] {
+                let (from, to) = (
+                    self.at(&bones, &format!("Left{a}")),
+                    self.at(&bones, &format!("Left{b}")),
+                );
+                let who = self.bones_of(&[a, b]);
+                let left: Vec<bool> = who
+                    .iter()
+                    .zip(&self.names)
+                    .map(|(w, n)| *w && n.starts_with("Left"))
+                    .collect();
+                let v = points(&p, &|q, i| self.share(&q.follows[i], &left) > 0.5);
+                let way = to - from;
+                for t in [0.15f32, 0.5, 0.85, 1.0] {
+                    let on = from + way * t;
+                    let far: Vec<f32> = v
+                        .iter()
+                        .map(|q| *q - on)
+                        .filter(|d| d.dot(way.normalize_or_zero()).abs() < 0.004)
+                        .map(|d| {
+                            (d - way.normalize_or_zero() * d.dot(way.normalize_or_zero())).length()
+                        })
+                        .filter(|d| *d < 0.18)
+                        .collect();
+                    if far.len() > 12 {
+                        let mean = far.iter().sum::<f32>() / far.len() as f32;
+                        m.insert(format!("{name} {a} {t:.2}"), mean * 1000.0);
+                    }
+                }
+            }
+        }
+        // A face, from the front and from the side; its ears, its eyes.
+        let head = self.at(&rest, "Head");
+        let skull = points(&p, &|q, _| q.layer == Layer::Skin && !q.body);
+        for k in 0..16 {
+            let y = head.y - 0.10 + 0.018 * k as f32;
+            let (a, b) = slice(&skull, y - 0.003, y + 0.003);
+            if a.x > b.x {
+                continue;
+            }
+            m.insert(format!("face {k:02} wide"), (b.x - a.x) * 1000.0);
+            m.insert(format!("face {k:02} before"), (b.z - head.z) * 1000.0);
+            m.insert(format!("face {k:02} behind"), (a.z - head.z) * 1000.0);
+        }
+        // What grows: how much of it, how long, how wide, how far it goes.
+        for (k, s) in self.hair.iter().enumerate() {
+            let many = s.wide.len() as f32;
+            let long: f32 = s
+                .points
+                .chunks_exact(s.each)
+                .map(|h| h.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>())
+                .sum();
+            let (a, b) = s
+                .points
+                .iter()
+                .fold((Vec3::MAX, Vec3::MIN), |(a, b), q| (a.min(*q), b.max(*q)));
+            m.insert(format!("hair {k} hairs"), many);
+            m.insert(format!("hair {k} long"), long / many * 1000.0);
+            m.insert(
+                format!("hair {k} wide (µm)"),
+                s.wide.iter().sum::<f32>() / many * 1e6,
+            );
+            m.insert(format!("hair {k} spreads"), (b.x - a.x) * 1000.0);
+            m.insert(format!("hair {k} stands"), (b.y - tall) * 1000.0);
+            m.insert(format!("hair {k} falls"), a.y * 1000.0);
+        }
+        // (Lashes and brows: blades, each on its own.)
+        let eyes = |low: f32, high: f32| {
+            let v: Vec<&[Vec3; 3]> = self
+                .blades
+                .iter()
+                .filter(|t| {
+                    let y = (t[0].y + t[1].y + t[2].y) / 3.0 - head.y;
+                    y > low && y < high
+                })
+                .collect();
+            let area: f32 = v
+                .iter()
+                .map(|[a, b, c]| (*b - *a).cross(*c - *a).length() * 0.5)
+                .sum();
+            (v.len() as f32, area * 1e6)
+        };
+        if !self.blades.is_empty() {
+            let eye = self.eyes - head.y;
+            for (name, low, high) in [
+                ("lashes", eye - 0.013, eye + 0.013),
+                ("brows", eye + 0.013, eye + 0.045),
+            ] {
+                let (many, area) = eyes(low, high);
+                m.insert(format!("{name} (triangles)"), many);
+                m.insert(format!("{name} (mm²)"), area);
+            }
+        }
+        m
+    }
+    fn at(&self, bones: &[Mat4], name: &str) -> Vec3 {
+        bones[self.bone(name).unwrap_or(0)].w_axis.truncate()
+    }
+    /// The bones of these names, on either side.
+    fn bones_of(&self, names: &[&str]) -> Vec<bool> {
+        self.names
+            .iter()
+            .map(|n| {
+                ["Left", "Right"].iter().any(|s| {
+                    n.strip_prefix(s).is_some_and(|n| {
+                        names
+                            .iter()
+                            .any(|m| n == *m || *m == "Hand" && n.starts_with("Hand"))
+                    })
+                })
+            })
+            .collect()
     }
 }
 

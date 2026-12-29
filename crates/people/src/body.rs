@@ -291,7 +291,14 @@ pub fn under(s: &Stand, t: [u32; 3]) -> bool {
 
 /// How far from its side someone holds an arm, and a forearm: as little as lets it hang free of the ribs, of the hips and of the thigh (`clear`, in the units of the body).
 /// (`least`: how far out an arm hangs on its own, for the muscles it lies on.)
-fn hung(long: &[Vec3], rest: &[Vec3], f: &Frame, clear: f32, least: f32, back: f32) -> [f32; 2] {
+fn hung(
+    long: &[Vec3],
+    rest: &[Vec3],
+    f: &Frame,
+    clear: f32,
+    least: f32,
+    back: [f32; 2],
+) -> [f32; 2] {
     let arm = |i: usize| {
         f.follows[i]
             .iter()
@@ -378,27 +385,37 @@ fn hung(long: &[Vec3], rest: &[Vec3], f: &Frame, clear: f32, least: f32, back: f
 }
 
 /// How someone stands: what each joint turns by, from arms held out. Each bone is told where it points, the hands and the feet how they lie.
-/// (How far out each arm goes, and each forearm; how far its trunk leans back.)
+/// (How far out each arm goes, and each forearm; how far its trunk leans back, and how tall it holds itself.)
 ///
 /// Who is measured for a shape stands to be measured. Who just stands has the hips over the front of the feet and the head over the hips: 6.2 cm before the ankle, the knee 2.4 of them
 /// (136 people on a force plate, X-rayed: Hasegawa and others, Journal of Anatomy 230, 2017), and the ear over the hip joint, which age slowly undoes. Those who are photographed keep
 /// their hips two centimetres further back: so do these.
-fn stance(rest: &[Vec3], [out, fore]: [f32; 2], back: f32) -> Vec<(usize, Quat)> {
+///
+/// The bodies that were measured are those of everyone: their backs, on the skin, are bent by 55 degrees over the ribs and by 47 in the loins, as those of 800 people of 21 to 60 are (56 and
+/// 49 for women: Scientific Reports 13, 2023). Who stands tall has ten less of the first, and the ribs come forward under the head instead of standing out behind it: the chest opens, the
+/// loins are a little less hollow, and the head stays where it was.
+fn stance(rest: &[Vec3], [out, fore]: [f32; 2], [back, tall]: [f32; 2]) -> Vec<(usize, Quat)> {
     let mut v: Vec<(usize, Quat)> = Vec::new();
     // (The hollow of the back does it; the neck comes back from it, for the eyes to stay level.)
-    for (name, part) in [
-        ("spine0", 0.40),
-        ("spine1", 0.35),
-        ("spine2", 0.25),
-        ("neck", -1.0),
+    let mut trunk = 0.0;
+    for (name, part, rises) in [
+        ("spine0", 0.40, 0.0),
+        ("spine1", 0.35, 0.055),
+        ("spine2", 0.25, 0.005),
+        ("spine3", 0.0, -0.175),
+        ("neck", -1.0, 0.115),
     ] {
-        v.push((joint(name), Quat::from_rotation_x(-back * part)));
+        let own = rises * tall - back * part;
+        v.push((joint(name), Quat::from_rotation_x(own)));
+        if name != "neck" {
+            trunk += own;
+        }
     }
     for (side, s) in [("l_", 1.0f32), ("r_", -1.0)] {
         let of = |n: &str| joint(&format!("{side}{n}"));
         // (The upper arm falls along the ribs, the elbow stays a little bent, the hand goes on, close to the thigh.)
         // (Its collarbone does not turn: where it goes when an arm hangs is how a body is made, and no body was measured that brings it lower.)
-        let mut turned = Quat::from_rotation_x(-back);
+        let mut turned = Quat::from_rotation_x(trunk);
         for (a, b, to) in [
             ("uparm", "lowarm", Vec3::new(out, -1.0, -0.08)),
             ("lowarm", "wrist", Vec3::new(fore, -1.0, 0.36)),
@@ -590,7 +607,7 @@ impl Posed {
         // (What its muscles will raise there is left out of what its shoulders may be wide.)
         let half = 0.5 * measures.read(Of::Deltoids) - 0.0045 * covered.flesh;
         // Its arms come down. Once they are, they are not further apart than on people: the joint gives most of what is too much, the flesh over it the rest.
-        let back = 0.048 * (1.0 - lisse(35.0, 85.0, g.age));
+        let back = [0.048 * (1.0 - lisse(35.0, 85.0, g.age)), g.build.tall];
         let mut turn = 0;
         let (rest, long, turns, bones, mut places) = loop {
             let rest = shape.joints();

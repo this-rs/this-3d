@@ -743,12 +743,14 @@ pub(crate) struct Hairs {
     pub points: usize,
     pub nodes: Vec<[u16; 4]>,
     pub colours: Vec<[u8; 4]>,
+    /// Of each, two that grow beside it and go the same way (itself, where there is none): between the three, those that are not told.
+    pub beside: Vec<[u16; 2]>,
     pub low: Vec3,
     pub size: f32,
     pub stands_for: f32,
 }
 /// How many hairs a scene has at most, long and short; how many points each has.
-const HAIRS: [(usize, usize); 2] = [(18_000, 20), (24_000, 5)];
+const HAIRS: [(usize, usize); 2] = [(24_000, 20), (24_000, 5)];
 /// How wide a cell is, of the grid that tells how much hair there is (metres).
 const CELL: f32 = 0.006;
 
@@ -925,6 +927,51 @@ fn thickness(sets: &Sets) -> Thick {
     }
     thick
 }
+/// Of each hair, two others that grow within a few millimetres of it, on two sides of it, and go where it goes.
+fn beside(at: &[Vec3], points: usize) -> Vec<[u16; 2]> {
+    const SIDE: f32 = 0.004;
+    let many = at.len() / points;
+    let root = |i: usize| at[i * points];
+    let of = |q: Vec3| (q / SIDE).floor().as_ivec3();
+    let mut near: HashMap<glam::IVec3, Vec<u16>> = HashMap::new();
+    for i in 0..many.min(65_536) {
+        near.entry(of(root(i))).or_default().push(i as u16);
+    }
+    crate::rays::each(many, |i| {
+        let own = i.min(65_535) as u16;
+        let c = of(root(i));
+        // (How far from it one is: where they leave, and more so where they go.)
+        let mut all: Vec<(f32, u16)> = (0..27)
+            .filter_map(|k| near.get(&(c + glam::IVec3::new(k % 3 - 1, k / 3 % 3 - 1, k / 9 - 1))))
+            .flatten()
+            .filter(|j| usize::from(**j) != i)
+            .filter_map(|j| {
+                let apart =
+                    |k: usize| at[i * points + k].distance(at[usize::from(*j) * points + k]);
+                let (leaves, goes, ends) = (apart(0), apart(points / 2), apart(points - 1));
+                (leaves < 0.005 && goes < 0.012 && ends < 0.022)
+                    .then_some((leaves + 0.35 * goes + 0.15 * ends, *j))
+            })
+            .collect();
+        all.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let Some((_, first)) = all.first().copied() else {
+            return [own, own];
+        };
+        let way = (root(usize::from(first)) - root(i)).normalize_or_zero();
+        // (On another side of it than the first.)
+        let second = all
+            .iter()
+            .skip(1)
+            .find(|(_, j)| {
+                (root(usize::from(*j)) - root(i))
+                    .normalize_or_zero()
+                    .dot(way)
+                    < 0.3
+            })
+            .map_or(own, |x| x.1);
+        [first, second]
+    })
+}
 /// Everything that is hair and stands off the skin, one by one.
 pub(crate) fn hairs(p: &Person) -> Vec<Hairs> {
     let sets = standing(p);
@@ -953,6 +1000,7 @@ pub(crate) fn hairs(p: &Person) -> Vec<Hairs> {
                         .map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8)
                 })
                 .collect(),
+            beside: beside(at, *points),
             low,
             size,
             stands_for: *stands_for,

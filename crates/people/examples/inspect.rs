@@ -3,7 +3,7 @@
 use this_3d_people::{
     design::Design,
     glb,
-    inspect::{Fault, Someone, poses},
+    inspect::{Fault, Measures, Someone, poses},
     person::Finish,
 };
 
@@ -16,9 +16,97 @@ fn inspected(f: &[u8], more: Option<&String>) -> Result<Vec<Fault>, Box<dyn std:
     Ok(who.faults(&more))
 }
 
+/// How much what is measured of someone may change without it being looked at: millimetres, or a part of what is counted.
+fn may(name: &str, was: f32) -> f32 {
+    if name.starts_with("hair") || name.starts_with("lashes") || name.starts_with("brows") {
+        (0.04 * was.abs()).max(3.0)
+    } else {
+        2.5
+    }
+}
+fn apart(was: &Measures, is: &Measures) -> Vec<String> {
+    let mut out: Vec<String> = was
+        .iter()
+        .filter_map(|(n, w)| match is.get(n) {
+            None => Some(format!("{n}: was {w:.1}, is no more")),
+            Some(i) if (i - w).abs() > may(n, *w) => Some(format!("{n}: was {w:.1}, is {i:.1}")),
+            _ => None,
+        })
+        .collect();
+    out.extend(
+        is.iter()
+            .filter(|(n, _)| !was.contains_key(*n))
+            .map(|(n, i)| format!("{n}: was not, is {i:.1}")),
+    );
+    out
+}
+/// Those who are not to change: their sheets, and what they measure (`data/people.json`).
+fn kept(file: &str, write: bool) -> Result<usize, Box<dyn std::error::Error>> {
+    let mut all: Vec<serde_json::Value> = serde_json::from_str(&std::fs::read_to_string(file)?)?;
+    let mut wrong = 0;
+    for one in &mut all {
+        let name = one["name"].as_str().unwrap_or("someone").to_string();
+        let mut d = Design::from_value(&one["sheet"])?;
+        // (Their shape is what is measured: their pictures are small.)
+        d.finish.side = 256;
+        let who = Someone::read(&d.file()?)?;
+        let is = who.measures();
+        let was: Measures = serde_json::from_value(one["measures"].clone()).unwrap_or_default();
+        let changed = apart(&was, &is);
+        println!("{name}: {} of {} changed", changed.len(), was.len());
+        for c in &changed {
+            println!("  {c}");
+        }
+        let faults = who.faults(
+            &(0..4)
+                .map(|k| who.stride(k as f32 / 4.0))
+                .collect::<Vec<_>>(),
+        );
+        for f in &faults {
+            println!("  {f}");
+        }
+        wrong += usize::from(!changed.is_empty() || !faults.is_empty());
+        one["measures"] = serde_json::to_value(
+            is.into_iter()
+                .map(|(n, v)| (n, (f64::from(v) * 10.0).round() / 10.0))
+                .collect::<std::collections::BTreeMap<_, _>>(),
+        )?;
+    }
+    if write {
+        std::fs::write(file, serde_json::to_string_pretty(&all)? + "\n")?;
+        return Ok(0);
+    }
+    Ok(wrong)
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let mut wrong = 0;
+    // (`same <people.json>`: those that are written there still are what they were; `write <people.json>`: they are what they are now.)
+    if let [what, file] = &a[..]
+        && (what == "same" || what == "write")
+    {
+        let wrong = kept(file, what == "write")?;
+        return if wrong > 0 {
+            Err(format!("{wrong} are not what they were").into())
+        } else {
+            Ok(())
+        };
+    }
+    // (`apart <was.glb> <is.glb>`: what one measures that the other does not.)
+    if let [what, was, is] = &a[..]
+        && what == "apart"
+    {
+        let of = |f: &str| -> Result<Measures, Box<dyn std::error::Error>> {
+            Ok(Someone::read(&std::fs::read(f)?)?.measures())
+        };
+        let (was, is) = (of(was)?, of(is)?);
+        println!("{} measures", was.len());
+        for c in apart(&was, &is) {
+            println!("{c}");
+        }
+        return Ok(());
+    }
     if a.first().is_some_and(|a| a == "draw") {
         let n = |i: usize| a.get(i).and_then(|x| x.parse::<u64>().ok());
         let (from, many) = (n(1).unwrap_or(1), n(2).unwrap_or(10));

@@ -6,7 +6,7 @@ use crate::hair::{Ground, dye};
 use crate::noise::{cloud, draw};
 use crate::rays::each;
 use crate::zones;
-use glam::{IVec3, Vec3};
+use glam::{IVec3, Quat, Vec3};
 use std::collections::HashMap;
 use std::f32::consts::TAU;
 
@@ -266,9 +266,240 @@ fn fall(
     nodes
 }
 
-/// All the long hair of a head.
-pub fn grow(g: &Genes, ground: &Ground, kept: &[bool], salt: u64) -> Vec<Long> {
-    let around = Around::new(ground.places, ground.normals, kept);
+/// How much of a room is hair, where it is loose (the rest is air): a head of a hundred thousand of them, forty centimetres long, is a sheet a centimetre thick over the ears.
+const LOOSE: f32 = 0.075;
+/// The cells of the grid that tells how much there is (metres).
+const ROOM: f32 = 0.005;
+
+trait Turns {
+    /// This way, turned by a part of what is between it and another.
+    fn slerp_to(self, to: Self, part: f32) -> Self;
+}
+impl Turns for Vec3 {
+    fn slerp_to(self, to: Self, part: f32) -> Self {
+        Quat::IDENTITY.slerp(Quat::from_rotation_arc(self, to), part) * self
+    }
+}
+
+/// A lock while it settles: where it is, how fast it goes, how long each of its stretches is, which way each goes on from the one before it when nothing pulls on it, and how much hair
+/// it is (square metres, across).
+#[derive(Clone, Default)]
+struct Falling {
+    p: Vec<Vec3>,
+    v: Vec<Vec3>,
+    long: f32,
+    rest: Vec<Vec3>,
+    thick: f32,
+}
+
+/// All the locks fall together, for two seconds: each has its weight, keeps its length and, as far as it is stiff, its own shape; it lies on the skin and holds to it; and where there
+/// is more hair than loose hair takes room, it is pushed to where there is less. That is what makes a head of hair as thick as it is, and what spreads it over a shoulder.
+/// (Positions first, one pass from the root: Müller, Kim and Chentanez, "Fast Simulation of Inextensible Hair and Fur", 2012; how much there is, on a grid: Petrovic, Henne and
+/// Anderson, "Volumetric Methods for Simulation and Rendering of Hair", 2005.)
+fn settle(around: &Around, ways: &mut [Vec<Vec3>], thick: &[f32], layers: &[f32]) {
+    const DT: f32 = 1.0 / 150.0;
+    const TIMES: usize = 300;
+    let mut all: Vec<Falling> = ways
+        .iter()
+        .zip(thick)
+        .map(|(w, thick)| {
+            let long = w.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>() / (NODES - 1) as f32;
+            let mut turn = Quat::IDENTITY;
+            let mut before = Vec3::Y;
+            let rest = w
+                .windows(2)
+                .map(|w| {
+                    let to = (w[1] - w[0]).normalize_or(before);
+                    let own = turn.conjugate() * to;
+                    turn = Quat::from_rotation_arc(before, to) * turn;
+                    before = to;
+                    own
+                })
+                .collect();
+            Falling {
+                p: w.clone(),
+                v: vec![Vec3::ZERO; NODES],
+                long,
+                rest,
+                thick: *thick,
+            }
+        })
+        .collect();
+    let (a, b) = all
+        .iter()
+        .flat_map(|l| &l.p)
+        .fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
+    let low = a - Vec3::splat(0.05);
+    let side = ((b + Vec3::splat(0.05) - low) / ROOM)
+        .ceil()
+        .to_array()
+        .map(|x| x as usize + 2);
+    let cell = |p: Vec3| -> Option<(usize, Vec3)> {
+        let q = (p - low) / ROOM;
+        let c = q.floor();
+        (c.min_element() >= 0.0
+            && c.x < (side[0] - 1) as f32
+            && c.y < (side[1] - 1) as f32
+            && c.z < (side[2] - 1) as f32)
+            .then(|| {
+                (
+                    (c.z as usize * side[1] + c.y as usize) * side[0] + c.x as usize,
+                    q - c,
+                )
+            })
+    };
+    let corners = |at: usize, f: Vec3| -> [(usize, f32); 8] {
+        std::array::from_fn(|k| {
+            let (x, y, z) = (k & 1, k >> 1 & 1, k >> 2);
+            let of = |n: usize, f: f32| if n == 1 { f } else { 1.0 - f };
+            (
+                at + x + (y + z * side[1]) * side[0],
+                of(x, f.x) * of(y, f.y) * of(z, f.z),
+            )
+        })
+    };
+    let whole = side[0] * side[1] * side[2];
+    let mut much = vec![0.0f32; whole];
+    let mut goes = vec![Vec3::ZERO; whole];
+    let mut lies = vec![Vec3::ZERO; whole];
+    for time in 0..TIMES {
+        if time % 3 == 0 {
+            // How much hair is where, and how it goes there.
+            much.fill(0.0);
+            goes.fill(Vec3::ZERO);
+            lies.fill(Vec3::ZERO);
+            for l in &all {
+                let parts = (l.long / ROOM).ceil().max(1.0) as usize;
+                let own = l.thick * l.long / parts as f32 / (ROOM * ROOM * ROOM);
+                for n in 0..NODES - 1 {
+                    let way = (l.p[n + 1] - l.p[n]).normalize_or(Vec3::NEG_Y);
+                    for k in 0..parts {
+                        let t = (k as f32 + 0.5) / parts as f32;
+                        if let Some((at, f)) = cell(l.p[n].lerp(l.p[n + 1], t)) {
+                            let v = l.v[n].lerp(l.v[n + 1], t);
+                            for (c, w) in corners(at, f) {
+                                much[c] += own * w;
+                                goes[c] += v * (own * w);
+                                lies[c] += way * (own * w);
+                            }
+                        }
+                    }
+                }
+            }
+            for (v, m) in goes.iter_mut().zip(&much) {
+                *v /= m.max(1e-6);
+            }
+            // (A lock is a centimetre wide: what it is made of is around its line.)
+            for step in [1, side[0], side[0] * side[1]] {
+                let was = much.clone();
+                for i in step..whole - step {
+                    much[i] = 0.5 * was[i] + 0.25 * (was[i - step] + was[i + step]);
+                }
+            }
+        }
+        let read = |p: Vec3| -> (f32, Vec3) {
+            cell(p).map_or((0.0, Vec3::ZERO), |(at, f)| {
+                corners(at, f)
+                    .iter()
+                    .fold((0.0, Vec3::ZERO), |(m, v), (c, w)| {
+                        (m + much[*c] * w, v + goes[*c] * *w)
+                    })
+            })
+        };
+        let calm = lisse(0.0, 60.0, time as f32);
+        let next: Vec<Falling> = {
+            let all = &all;
+            each(all.len(), |i| {
+                let l = &all[i];
+                let mut to = l.p.clone();
+                for n in 2..NODES {
+                    let (p, v) = (l.p[n], l.v[n]);
+                    let (m, with) = read(p);
+                    // It goes with the hair around it, and slowly: air holds it.
+                    let mut v = v.lerp(with, if m > 0.01 { 0.35 } else { 0.0 }) * 0.94;
+                    let press = |p: Vec3| (read(p).0 / LOOSE - 1.0).max(0.0);
+                    let e = ROOM;
+                    let push = Vec3::new(
+                        press(p - Vec3::X * e) - press(p + Vec3::X * e),
+                        press(p - Vec3::Y * e) - press(p + Vec3::Y * e),
+                        press(p - Vec3::Z * e) - press(p + Vec3::Z * e),
+                    ) / (2.0 * e);
+                    v += (Vec3::NEG_Y * 9.81 + (push * 0.16).clamp_length_max(60.0)) * DT;
+                    to[n] = p + (v * DT * (0.3 + 0.7 * calm)).clamp_length_max(0.004);
+                }
+                // Its own shape, stiff where it leaves the head, soft further on; and it lies as the hair around it does.
+                let mut turn = Quat::IDENTITY;
+                let mut before = Vec3::Y;
+                for n in 0..NODES - 1 {
+                    let is = (to[n + 1] - to[n]).normalize_or(before);
+                    let own = turn * l.rest[n];
+                    let stiff = 0.05 + 0.42 * lisse(6.0, 0.0, n as f32);
+                    if n > 0 {
+                        let beside = cell(to[n].lerp(to[n + 1], 0.5))
+                            .map_or(Vec3::ZERO, |(at, f)| {
+                                corners(at, f).iter().map(|(c, w)| lies[*c] * *w).sum()
+                            });
+                        let mut way = is
+                            .lerp(own, stiff)
+                            .lerp(beside.normalize_or(is), 0.18)
+                            .normalize_or(is);
+                        // (No hair folds: over two centimetres it turns by a quarter of a right angle, or a little more.)
+                        let most = (l.long / 0.045).clamp(0.12, 0.70);
+                        let turns = before.angle_between(way);
+                        if n > 1 && turns > most {
+                            way = before.slerp_to(way, most / turns);
+                        }
+                        to[n + 1] = to[n] + way * to[n + 1].distance(to[n]);
+                    }
+                    let is = (to[n + 1] - to[n]).normalize_or(before);
+                    turn = Quat::from_rotation_arc(before, is) * turn;
+                    before = is;
+                }
+                // As long as it is, and out of the skin.
+                let mut v = vec![Vec3::ZERO; NODES];
+                for n in 2..NODES {
+                    to[n] = to[n - 1] + (to[n] - to[n - 1]).normalize_or(Vec3::NEG_Y) * l.long;
+                    let over = 0.0015
+                        + layers[i] * lisse(1.0, 4.0, n as f32) * lisse(-0.10, 0.02, to[n].y);
+                    let far = around.read(to[n]);
+                    let mut touches = false;
+                    if far < over {
+                        let out = around.slope(to[n]) * (over - far);
+                        to[n] += out;
+                        to[n] = to[n - 1] + (to[n] - to[n - 1]).normalize_or(Vec3::NEG_Y) * l.long;
+                        touches = true;
+                    }
+                    // It keeps out of the face.
+                    let c = to[n];
+                    if c.z > 0.045 && c.x.abs() < 0.058 && c.y > -0.10 && c.y < 0.055 {
+                        to[n].x += c.x.signum() * 0.000_6;
+                    }
+                    v[n] = (to[n] - l.p[n]) / DT;
+                    if touches {
+                        let up = around.slope(to[n]);
+                        let along = v[n] - up * v[n].dot(up);
+                        v[n] -= along * 0.22;
+                    }
+                }
+                Falling {
+                    p: to,
+                    v,
+                    long: l.long,
+                    rest: l.rest.clone(),
+                    thick: l.thick,
+                }
+            })
+        };
+        all = next;
+    }
+    for (w, l) in ways.iter_mut().zip(all) {
+        *w = l.p;
+    }
+}
+
+/// All the long hair of a head, on its face and on its scalp.
+pub fn grow(g: &Genes, grounds: &[Ground; 2], kept: &[bool]) -> [Vec<Long>; 2] {
+    let around = Around::new(grounds[0].places, grounds[0].normals, kept);
     let mut d = Dice(g.seed ^ 0x10C5);
     let style = Style {
         part: d.both() * 0.55,
@@ -282,10 +513,11 @@ pub fn grow(g: &Genes, ground: &Ground, kept: &[bool], salt: u64) -> Vec<Long> {
         every: d.within(0.085, 0.125),
         first: d.one(),
     };
-    let mut d = Dice(g.seed ^ 0x4A18 ^ salt);
+    let mut d = Dice(g.seed ^ 0x4A18);
     let tone = dye(g.hair.brown, g.hair.red);
     // The roots, one by one, each with the lock it belongs to.
     struct Root {
+        part: usize,
         place: Vec3,
         normal: Vec3,
         q: Vec3,
@@ -299,7 +531,7 @@ pub fn grow(g: &Genes, ground: &Ground, kept: &[bool], salt: u64) -> Vec<Long> {
         /// What part of its lock's length it has: down that has just become hair is short.
         short: f32,
     }
-    const LOCK: f32 = 0.0095;
+    const LOCK: f32 = 0.0068;
     const BESIDE: usize = 3;
     // (A wisp: some tens of hairs that hold together, inside a lock.)
     const WISP: f32 = 0.0034;
@@ -319,8 +551,32 @@ pub fn grow(g: &Genes, ground: &Ground, kept: &[bool], salt: u64) -> Vec<Long> {
         }
         near
     };
+    // How many there are: a hundred and ten thousand on a brown head, a third more on a fair one, a little fewer on a red one or a black one, and each a little thicker there.
+    // (To the square centimetre; and how wide they are, in metres.)
+    let fair = lisse(0.45, 0.08, g.hair.brown);
+    let red = g.hair.red * (1.0 - 0.5 * g.hair.brown);
+    let dark = lisse(0.75, 1.0, g.hair.brown);
+    let dense = 182.0 + 48.0 * fair - 36.0 * red - 22.0 * dark;
+    let own_wide = 0.000_070 - 0.000_010 * fair + 0.000_006 * red + 0.000_010 * dark;
+    // How far down it was cut: hair that hangs from the top and hair that hangs from the nape end together, or almost: what grows higher is longer.
+    let high = grounds
+        .iter()
+        .flat_map(|g| {
+            g.triangles
+                .iter()
+                .flatten()
+                .map(|i| g.places[*i as usize].y)
+        })
+        .fold(f32::MIN, f32::max);
     let mut roots = Vec::new();
-    for (rank, (t, uv)) in ground.triangles.iter().zip(ground.uv).enumerate() {
+    for (part, ground, rank, (t, uv)) in grounds.iter().enumerate().flat_map(|(part, ground)| {
+        ground
+            .triangles
+            .iter()
+            .zip(ground.uv)
+            .enumerate()
+            .map(move |(rank, t)| (part, ground, rank, t))
+    }) {
         let [a, b, c] = t.map(|i| i as usize);
         let (pa, pb, pc) = (ground.places[a], ground.places[b], ground.places[c]);
         let (qa, qb, qc) = (
@@ -339,7 +595,7 @@ pub fn grow(g: &Genes, ground: &Ground, kept: &[bool], salt: u64) -> Vec<Long> {
         let many = (pb - pa).cross(pc - pa).length()
             * 0.5
             * 1e4
-            * 74.0
+            * dense
             * thick.max(0.95 * lisse(0.03, 0.16, thick));
         for _ in 0..many as usize + usize::from(d.one() < many.fract()) {
             let (mut u, mut w) = (d.one(), d.one());
@@ -356,10 +612,14 @@ pub fn grow(g: &Genes, ground: &Ground, kept: &[bool], salt: u64) -> Vec<Long> {
             let near = strewn(q * 0.01, LOCK, 11);
             let beside = std::array::from_fn(|k| {
                 let (c, d) = near[k + 1];
-                (c, (-(d - near[0].1) / (0.45 * LOCK)).exp())
+                (c, (-(d - near[0].1) / (0.55 * LOCK)).exp())
             });
             let sides = g.hair.sides + (g.hair.top - g.hair.sides) * lisse(4.0, 9.0, q.y);
+            // (Two thirds of what would make it end at one height: the rest is layers.)
+            let hangs = 0.66 * (place.y - (high - 0.10)) * lisse(0.18, 0.34, sides);
+            let sides = (sides + hangs).max(sides * 0.35);
             roots.push(Root {
+                part,
                 place,
                 normal,
                 q,
@@ -378,6 +638,8 @@ pub fn grow(g: &Genes, ground: &Ground, kept: &[bool], salt: u64) -> Vec<Long> {
         }
     }
     // Each lock's way: from the middle of its roots.
+    // (One lock after the other, and in it one wisp after the other: hairs that are told one after the other are neighbours.)
+    roots.sort_by_key(|r| (r.lock.to_array(), r.wisp.to_array()));
     // (Of each lock: the sums of the places, the normals, the places on the neutral head and the lengths of its hairs, and how many they are.)
     type Sums = (Vec3, Vec3, Vec3, f32, f32);
     let mut locks: HashMap<IVec3, Sums> = HashMap::new();
@@ -400,13 +662,13 @@ pub fn grow(g: &Genes, ground: &Ground, kept: &[bool], salt: u64) -> Vec<Long> {
             l.0 / l.4,
             l.1.normalize_or(Vec3::Y),
             l.2 / l.4,
-            l.3 / l.4 * (0.82 + 0.3 * draw(*own, 2)),
+            l.3 / l.4 * (0.94 + 0.12 * draw(*own, 2)),
             *own,
         )
         .to_vec()
     });
     let rank: HashMap<IVec3, usize> = keys.iter().enumerate().map(|(i, k)| (k.0, i)).collect();
-    let (low, top) = ground
+    let (low, top) = grounds[0]
         .places
         .iter()
         .fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
@@ -447,6 +709,16 @@ pub fn grow(g: &Genes, ground: &Ground, kept: &[bool], salt: u64) -> Vec<Long> {
                 .collect();
         }
     }
+    let thick: Vec<f32> = keys
+        .iter()
+        .map(|k| k.1.4 * std::f32::consts::PI * (own_wide * 0.5).powi(2))
+        .collect();
+    // (Hair on the outside lies on hair on the inside: over the skull each lock keeps off the skin by its own depth.)
+    let layers: Vec<f32> = keys
+        .iter()
+        .map(|k| 0.001 + style.full * (0.002 + 0.008 * draw(k.0, 1)))
+        .collect();
+    settle(&around, &mut ways, &thick, &layers);
     // (The middle of each wisp.)
     let mut wisps: HashMap<IVec3, (Vec3, f32)> = HashMap::new();
     for r in &roots {
@@ -481,7 +753,7 @@ pub fn grow(g: &Genes, ground: &Ground, kept: &[bool], salt: u64) -> Vec<Long> {
             0.0
         };
         let (gather, holds) = (0.34 * (1.0 - stray), 0.62 * (1.0 - stray));
-        let shorter = (1.0 - 0.26 * d.one().powf(2.2) - 0.2 * stray - 0.25 * free) * r.short;
+        let shorter = (1.0 - 0.16 * d.one().powf(2.6) - 0.1 * stray - 0.2 * free) * r.short;
         let (radius, turns, phase) = (
             g.hair.curl.powf(1.4) * 0.0062 * d.within(0.7, 1.3),
             (0.55 + 2.6 * g.hair.curl) * way[0].distance(way[NODES - 1]).max(0.05) / 0.04,
@@ -529,11 +801,11 @@ pub fn grow(g: &Genes, ground: &Ground, kept: &[bool], salt: u64) -> Vec<Long> {
                 p
             }
         });
-        // (One that would lie across the throat was brushed away.)
-        if nodes
-            .iter()
-            .any(|p: &Vec3| p.y < -0.070 && p.y > -0.20 && p.x.abs() < 0.046 && p.z > 0.012)
-        {
+        // (One that would lie across the throat, or over the face, was brushed away.)
+        if nodes.iter().any(|p: &Vec3| {
+            p.y < -0.070 && p.y > -0.20 && p.x.abs() < 0.046 && p.z > 0.012
+                || p.y > -0.10 && p.y < 0.050 && p.x.abs() < 0.060 && p.z > 0.050
+        }) {
             return None;
         }
         let shade = 0.84 + 0.32 * draw(r.lock, 4);
@@ -547,9 +819,13 @@ pub fn grow(g: &Genes, ground: &Ground, kept: &[bool], salt: u64) -> Vec<Long> {
             nodes,
             colour,
             // (At the edge of the hair it is down that became hair: finer.)
-            wide: d.within(0.000_11, 0.000_15) * r.fine,
+            wide: own_wide * d.within(0.82, 1.18) * r.fine,
             on: r.on,
         })
     });
-    all.into_iter().flatten().collect()
+    let mut out = [Vec::new(), Vec::new()];
+    for (r, l) in roots.iter().zip(all) {
+        out[r.part].extend(l);
+    }
+    out
 }
