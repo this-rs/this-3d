@@ -452,6 +452,59 @@ pub fn body() -> &'static Lieu {
     })
 }
 
+/// An eye, from the point it turns about (metres; `x` towards its temple, `y` up, `z` out of it). What the lids cover has no sun; the cornea throws what comes from the side on
+/// the edge by the nose, which has the most of all (M. Coroneo, 1993); lipids settle first in the edge of the cornea, above and below, where its vessels are.
+pub fn eye() -> &'static Lieu {
+    static ONE: OnceLock<Lieu> = OnceLock::new();
+    ONE.get_or_init(|| {
+        // (From the axis of the iris, in millimetres.)
+        let far = |p: Vec3| p.x.hypot(p.y) * 1000.0;
+        place("eye", 2.4, |_| 1.0)
+            .says(&[(SUN, 0.35), (BENT, 0.2)])
+            .varies(0.12)
+            .holds([
+                place("white", 2.4, move |p: Vec3| lisse(5.6, 6.2, far(p)))
+                    .says(&[(SUN, 0.1)])
+                    .varies(0.08)
+                    .holds([place("between the lids", 0.9, |p: Vec3| {
+                        lisse(0.0065, 0.0040, p.y.abs())
+                    })
+                    .says(&[(SUN, 0.8)])
+                    .varies(0.10)
+                    .holds([
+                        place("by the nose", 0.4, |p: Vec3| {
+                            lisse(-0.0055, -0.0068, p.x) * lisse(-0.0105, -0.0085, p.x)
+                        })
+                        .says(&[(SUN, 1.5)])
+                        .varies(0.20),
+                        place("by the temple", 0.4, |p: Vec3| {
+                            lisse(0.0055, 0.0068, p.x) * lisse(0.0105, 0.0085, p.x)
+                        })
+                        .says(&[(SUN, 1.0)])
+                        .varies(0.20),
+                    ])]),
+                place("cornea", 1.2, move |p: Vec3| lisse(6.0, 5.4, far(p)))
+                    .says(&[(SUN, 0.7)])
+                    .holds([
+                        place("edge of the cornea", 1.2, move |p: Vec3| {
+                            lisse(3.6, 4.4, far(p))
+                        })
+                        .says(&[(SUN, 0.35)])
+                        .varies(0.16)
+                        .holds([place(
+                            "above and below",
+                            0.8,
+                            |p: Vec3| lisse(0.55, 0.85, p.y.abs() / p.x.hypot(p.y).max(1e-6)),
+                        )
+                        .says(&[(SUN, 0.75)])]),
+                        place("lens", 0.9, move |p: Vec3| lisse(2.6, 2.0, far(p)))
+                            .says(&[(SUN, 0.7)])
+                            .varies(0.14),
+                    ]),
+            ])
+    })
+}
+
 /// How the years went, on this person: read it at a place.
 pub struct Years<'a> {
     places: Drawn<'a, MANY>,
@@ -492,6 +545,13 @@ impl Years<'static> {
     }
     pub fn body(g: &Genes) -> Self {
         Self::of(g, body())
+    }
+    /// Of an eye: one tells the nose from the temple there, not the left from the right.
+    pub fn eye(g: &Genes) -> Self {
+        Self {
+            side: 0.0,
+            ..Self::of(g, eye())
+        }
     }
     fn of(g: &Genes, places: &'static Lieu) -> Self {
         // (The first draw is that of the whole person: their face and their hands share it.)
@@ -558,6 +618,28 @@ mod tests {
                 / 60.0
         };
         assert!(at(Vec3::new(0.75, 1.4, 0.0)) > at(Vec3::new(0.1, 0.7, 0.0)) + 10.0);
+    }
+
+    #[test]
+    fn an_eye_ages_where_its_lids_leave_it_open() {
+        let mean = |p: [f32; 3]| {
+            (0..60)
+                .map(|s| {
+                    Years::eye(&someone(s, 70.0, 0.1))
+                        .at(Vec3::from(p) * 0.001, 0.0)
+                        .age
+                })
+                .sum::<f32>()
+                / 60.0
+        };
+        let (nose, temple) = (mean([-7.5, 0.0, 9.0]), mean([7.5, 0.0, 9.0]));
+        let (open, covered) = (mean([5.0, 4.0, 10.0]), mean([0.0, 9.5, 7.0]));
+        assert!(
+            nose > temple + 4.0 && temple > open && open > covered + 4.0,
+            "{nose} {temple} {open} {covered}"
+        );
+        // The edge of a cornea, above before beside.
+        assert!(mean([0.0, 4.9, 11.0]) > mean([4.9, 0.0, 11.0]) + 4.0);
     }
 
     #[test]
