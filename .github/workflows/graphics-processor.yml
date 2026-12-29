@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: 'Some of: contract pass country lattice liquid light picture scene sight sand levels figure load billion engines room plots crowd, or cost, or glow, or windows, or cook; all of the first if left out'
+        description: 'Some of: contract pass country lattice liquid light picture scene sight sand levels figure load billion engines room plots crowd life, or cost, or glow, or windows, or cook; all of the first if left out'
         default: ''
 permissions:
   contents: read
@@ -170,6 +170,11 @@ jobs:
           cd experiments/engines
           npm ci --ignore-scripts
           node crowd.mjs --gpu
+      - name: Someone whole, made anew at each image as they move, speak and grow stronger, and what that costs
+        if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'life')) }}
+        run: |
+          cargo run --release --locked --quiet -p this-3d-people --example someone -- '{ "seed": 74, "sex": "man", "age": 29, "hair": { "top": 0.04 }, "build": { "weight": -0.7, "muscle": 0.5 }, "wears": { "top": "none", "bottom": "briefs", "shoes": "none" }, "says": "Bonjour." }' "$RUNNER_TEMP/someone.glb"
+          (cd crates/clusters-gpu && cargo run --release --locked --quiet --example life_cost -- "$RUNNER_TEMP/someone.glb")
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'load')) }}
         with:

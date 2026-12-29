@@ -48,6 +48,9 @@ pub struct Hair {
     pub brows: f32,
 }
 
+/// The ways faces differ that are only of one side against the other. (Two halves of a face are, on average, less than a millimetre apart.)
+pub const LOPSIDED: [usize; 12] = [9, 20, 25, 28, 33, 37, 43, 45, 51, 53, 58, 60];
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Genes {
     /// How far this face goes along each way faces differ, in the measure of how much they do.
@@ -73,6 +76,13 @@ pub struct Build {
     pub height: f32,
     pub weight: f32,
     pub muscle: f32,
+    /// How large a woman's breasts are, in deviations from the ordinary.
+    pub bust: f32,
+    /// How far apart they are set, and how far they have fallen, for their size and her age: likewise.
+    pub set: f32,
+    pub fall: f32,
+    /// How wide its shoulders are, how big its waist, and its hips, for its height and its weight: likewise, where that is asked.
+    pub outline: [Option<f32>; 3],
     pub ways: [f32; crate::frame::WAYS],
     pub proportions: Proportions,
 }
@@ -82,16 +92,10 @@ pub struct Build {
 /// In a design sheet these names go directly under `build`.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Proportions {
-    /// Breadth between the shoulder joints.
-    pub shoulders: f32,
     /// Rib cage breadth and depth.
     pub chest: f32,
-    /// Girth between ribs and pelvis.
-    pub waist: f32,
     /// Forward projection of the abdomen.
     pub belly: f32,
-    /// Pelvic breadth and seat depth.
-    pub hips: f32,
     /// Thickness around each thigh.
     pub thighs: f32,
     /// Thickness below each knee.
@@ -121,10 +125,17 @@ impl Build {
             weight,
             muscle,
             proportions: Proportions::default(),
+            bust: (0.9 * Dice(seed ^ 0xB057).normal()).clamp(-1.8, 2.5),
+            set: (0.8 * Dice(seed ^ 0x5E7).normal()).clamp(-1.6, 1.6),
+            fall: (0.7 * Dice(seed ^ 0xFA11).normal()).clamp(-1.4, 1.4),
+            outline: [None; 3],
             ways: std::array::from_fn(|_| (0.6 * d.normal()).clamp(-1.5, 1.5)),
         }
     }
 }
+
+/// A brown iris gives back three hundredths of the red that it gets.
+pub const BROWN: Vec3 = Vec3::new(0.030, 0.0158, 0.0082);
 
 impl Genes {
     /// Someone, out of everyone.
@@ -138,7 +149,11 @@ impl Genes {
     /// Someone of this sex, this age and this skin.
     pub fn drawn(seed: u64, sex: f32, age: f32, melanin: f32) -> Self {
         let mut d = Dice(seed.wrapping_mul(0x2545_F491_4F6C_DD1D) ^ 0xFACE);
-        let mut shape = std::array::from_fn(|_| (d.normal() * 0.92).clamp(-2.3, 2.3));
+        // (Nearer to each other than the scans are: what is far from everyone at once in many ways is what one calls an odd face. A sheet can ask for it.)
+        let mut shape = std::array::from_fn(|k| {
+            let much = if LOPSIDED.contains(&k) { 0.42 } else { 0.78 };
+            (d.normal() * much).clamp(-2.0, 2.0)
+        });
         lean(&mut shape, sex, age, melanin);
         let dark = lisse(0.28, 0.55, melanin);
         // Hair: nearly black where skin is dark; anything else elsewhere.
@@ -181,11 +196,11 @@ impl Genes {
         };
         // An iris is brown but for a third of fair people.
         let iris = if melanin > 0.33 || d.one() < 0.45 {
-            Vec3::new(0.07, 0.03, 0.011) * d.within(0.35, 1.4)
+            BROWN * d.within(0.35, 1.4)
         } else if d.one() < 0.6 {
-            Vec3::new(0.07, 0.105, 0.14) * d.within(0.6, 1.3)
+            Vec3::new(0.052, 0.076, 0.102) * d.within(0.6, 1.3)
         } else {
-            Vec3::new(0.075, 0.085, 0.045) * d.within(0.6, 1.2)
+            Vec3::new(0.05, 0.055, 0.031) * d.within(0.6, 1.2)
         };
         Self {
             shape,
@@ -200,6 +215,77 @@ impl Genes {
             build: Build::drawn(seed, sex, age),
             seed,
         }
+    }
+
+    /// The same person as someone who casts for a film would want them, by so much (0: as people are; 1). What people find beautiful, everywhere, is known: a face near to the mean of all
+    /// faces, whose two halves are alike, and that is of its sex a little more than most [Langlois and Roggman 1990; Perrett and others 1994, 1998; Rhodes 2006]; and a body that is lean,
+    /// with a narrow waist. The people that a tape was put around were soldiers: a model weighs fifteen kilograms less for the same height.
+    pub fn graced(mut self, much: f32) -> Self {
+        const WOMAN: [(&str, f32); 13] = [
+            ("eye opening", 0.05),
+            ("eye width", 0.35),
+            ("jaw width", -0.10),
+            ("nose width", -0.45),
+            ("nose length", -0.10),
+            ("nose bridge", 0.35),
+            ("upper lip", 0.20),
+            ("lower lip", 0.20),
+            ("mouth width", 0.20),
+            ("mouth corners", 0.35),
+            ("philtrum", -0.20),
+            ("chin forward", 0.45),
+            ("neck width", -0.10),
+        ];
+        const MAN: [(&str, f32); 9] = [
+            ("jaw width", 0.45),
+            ("chin width", 0.3),
+            ("chin forward", 0.6),
+            ("nose bridge", 0.45),
+            ("nose width", -0.35),
+            ("brow height", -0.15),
+            ("philtrum", -0.25),
+            ("mouth corners", 0.25),
+            ("neck width", 0.3),
+        ];
+        let m = much.clamp(0.0, 1.0);
+        let mut plain = [0.0; MODES];
+        lean(&mut plain, self.sex, self.age, self.melanin);
+        for (k, (s, p)) in self.shape.iter_mut().zip(plain).enumerate() {
+            let near = if LOPSIDED.contains(&k) { 0.85 } else { 0.35 };
+            *s = p + (*s - p) * (1.0 - near * m);
+        }
+        let man = lisse(-0.5, 0.5, self.sex);
+        told(&mut self.shape, &WOMAN, m * (1.0 - man));
+        told(&mut self.shape, &MAN, m * man);
+        let b = &mut self.build;
+        let to = |x: &mut f32, woman: f32, man_: f32, by: f32| {
+            let aim = woman + (man_ - woman) * man;
+            *x += (aim - *x) * by * m;
+        };
+        // (Age keeps its due: nobody has at sixty the weight of their twenties.)
+        let old = lisse(35.0, 75.0, self.age);
+        to(&mut b.weight, -2.2 + 1.6 * old, -0.9 + 1.0 * old, 0.85);
+        to(&mut b.muscle, -1.1, 1.7 - 1.2 * old, 0.7);
+        to(&mut b.bust, 0.8, 0.0, 0.6);
+        to(&mut b.fall, -0.4, 0.0, 0.6);
+        if man < 0.5 {
+            let long = 0.34 + 0.14 * Dice(self.seed ^ 0x10E6).one();
+            let h = &mut self.hair;
+            h.top += (long - h.top) * m;
+            h.sides += (long - h.sides) * m;
+            h.curl += (h.curl.max(0.16) - h.curl) * m;
+            h.brows += (1.0 - h.brows) * m;
+        }
+        for w in &mut b.ways {
+            *w *= 1.0 - 0.6 * m;
+        }
+        for (k, (woman, man_)) in [(-1.5, 0.9), (-1.1, -0.9), (0.1, -0.3)]
+            .into_iter()
+            .enumerate()
+        {
+            b.outline[k] = (m > 0.0).then_some(m * (woman + (man_ - woman) * man));
+        }
+        self
     }
 
     /// The nearest face to this one that is anatomically sound and is all that is wished. Says what cannot be had together.
@@ -278,16 +364,16 @@ pub(crate) fn lisse(a: f32, b: f32, x: f32) -> f32 {
 /// out; a nose and ears keep growing, lips thin and lids come down.
 fn lean(shape: &mut [f32; MODES], sex: f32, age: f32, melanin: f32) {
     const SEX: [(&str, f32); 10] = [
-        ("jaw width", 0.55),
-        ("face height", 0.45),
-        ("nose width", 0.35),
-        ("nose length", 0.3),
-        ("brow height", -0.6),
+        ("jaw width", 0.85),
+        ("face height", 0.55),
+        ("nose width", 0.5),
+        ("nose length", 0.4),
+        ("brow height", -0.75),
         ("eye opening", -0.45),
         ("upper lip", -0.35),
         ("lower lip", -0.35),
-        ("chin height", 0.45),
-        ("neck width", 0.75),
+        ("chin height", 0.6),
+        ("neck width", 0.9),
     ];
     const AGE: [(&str, f32); 7] = [
         ("nose length", 0.4),
@@ -304,20 +390,24 @@ fn lean(shape: &mut [f32; MODES], sex: f32, age: f32, melanin: f32) {
         ("lower lip", 0.75),
         ("nose length", -0.25),
     ];
-    let model = Model::shipped();
     let old = ((age - 30.0) / 35.0).clamp(-0.4, 1.4);
     for (list, by) in [
         (&SEX[..], sex),
         (&AGE[..], old),
         (&DARK[..], lisse(0.25, 0.9, melanin)),
     ] {
-        for (name, k) in list {
-            if let Some(t) = fit::trait_of(name) {
-                let row = t.row(model);
-                let n = row.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-9);
-                for (s, r) in shape.iter_mut().zip(row) {
-                    *s += k * by * r / n;
-                }
+        told(shape, list, by);
+    }
+}
+/// Moves a face along these traits, each by so many of its own deviations.
+fn told(shape: &mut [f32; MODES], list: &[(&str, f32)], by: f32) {
+    let model = Model::shipped();
+    for (name, k) in list {
+        if let Some(t) = fit::trait_of(name) {
+            let row = t.row(model);
+            let n = row.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-9);
+            for (s, r) in shape.iter_mut().zip(row) {
+                *s += k * by * r / n;
             }
         }
     }

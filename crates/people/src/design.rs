@@ -29,10 +29,27 @@ pub struct Design {
     pub says: Option<String>,
     pub reads: Reads,
     pub finish: Finish,
+    /// What the file is for: `glb::Form::Scene` is a tenth of the triangles.
+    pub form: glb::Form,
 }
 
+/// What is made for a file that stands in a scene: its pictures and its hair are its own.
+const SCENE: Finish = Finish {
+    side: 1024,
+    // (As fine as a lid needs to close well, before triangles are folded away.)
+    rounds: 1,
+    hair: 1.0,
+    close: false,
+    body: true,
+};
+/// And for one that the scene is about: the eye comes near it.
+const LEAD: Finish = Finish {
+    side: 2048,
+    ..SCENE
+};
+
 /// Every key of the sheet, and what it takes.
-pub const KEYS: [(&str, &str); 19] = [
+pub const KEYS: [(&str, &str); 21] = [
     (
         "seed",
         "a whole number: who is drawn; the same sheet always gives the same person",
@@ -54,14 +71,18 @@ pub const KEYS: [(&str, &str); 19] = [
         "mouth",
         "{ jaw: oval, square or tapered; bite: -1 (receding) to 1 (projecting); spacing: -1 (crowded) to 1 (spaced); shade (warmth), translucency, care: 0 to 1 }",
     ),
+    (
+        "beauty",
+        "0 to 1: from anyone, as people are, to someone cast for a film (0.8 if nothing is said)",
+    ),
     ("height", "metres, 1.45 to 2.05"),
     (
         "build",
-        "{ weight, muscle: -2 to 2.5; shoulders, chest, waist, belly, hips, thighs, calves, arms, leg_length, arm_length: -1 to 1 (0 keeps the drawn proportions) }",
+        "{ weight (-3.2, a model's, to 2.5), muscle (-2 to 4), shoulders, waist, hips (-2.5 to 2.5: for that height and weight), and of a woman's breasts bust (-2 to 3: their size), set (-2 to 2: how far apart) and fall (-2 to 3): deviations from the ordinary. chest, belly, thighs, calves, arms, leg_length, arm_length: -1 to 1 (0 keeps the drawn proportions) }",
     ),
     (
         "wears",
-        "{ top: \"t-shirt\", \"loose t-shirt\", \"long sleeves\" or \"sweater\"; bottom: \"jeans\", \"loose jeans\", \"trousers\" or \"shorts\"; shoes: \"trainers\" or \"boots\"; top_colour, bottom_colour, shoes_colour: \"#rrggbb\" }",
+        "{ top: \"t-shirt\", \"loose t-shirt\", \"long sleeves\", \"sweater\", \"sports top\", \"tank top\" or, on a man, \"none\"; bottom: \"jeans\", \"loose jeans\", \"trousers\", \"shorts\", \"leggings\", \"cycling shorts\" or \"briefs\"; shoes: \"trainers\", \"boots\" or \"none\"; top_colour, bottom_colour, shoes_colour: \"#rrggbb\" }",
     ),
     (
         "body",
@@ -76,6 +97,10 @@ pub const KEYS: [(&str, &str); 19] = [
         "the side of the picture of its face, in points: 512 (a crowd), 2048 (a conversation), 4096 (a hand away) to 8192",
     ),
     ("strands", "the part of its hair that is drawn, 0.05 to 1"),
+    (
+        "for",
+        "\"portrait\" (the default: all there is, for an engine that knows these people), \"lead\" (the one that a scene is about: plain glTF, eight expressions, and each of its hairs) or \"scene\" (light enough to stand in a scene of this-3d: a tenth of the triangles, eight expressions, plain glTF)",
+    ),
 ];
 
 fn number(
@@ -135,6 +160,7 @@ impl Design {
             says: None,
             reads: Reads::French,
             finish: Finish::default(),
+            form: glb::Form::Portrait,
         }
     }
 
@@ -182,6 +208,8 @@ impl Design {
             number(o, "", "age", 18.0, 95.0)?.unwrap_or(any.age),
             number(o, "", "skin", 0.0, 1.0)?.unwrap_or(any.melanin),
         );
+        // (Whoever is made to be looked at is good to look at, unless a sheet says that they are anyone.)
+        g = g.graced(number(o, "", "beauty", 0.0, 1.0)?.unwrap_or(0.8));
         if let Some(v) = number(o, "", "blood", 0.5, 1.6)? {
             g.blood = v;
         }
@@ -248,12 +276,12 @@ impl Design {
         }
         if let Some(v) = o.get("eyes") {
             let c = match v.as_str().unwrap_or_default() {
-                "black" => Vec3::new(0.03, 0.012, 0.005),
-                "brown" => Vec3::new(0.07, 0.03, 0.011),
-                "hazel" => Vec3::new(0.088, 0.054, 0.021),
-                "green" => Vec3::new(0.074, 0.08, 0.044),
-                "blue" => Vec3::new(0.07, 0.108, 0.15),
-                "grey" => Vec3::new(0.10, 0.115, 0.125),
+                "black" => Vec3::new(0.014, 0.0065, 0.0035),
+                "brown" => crate::genes::BROWN,
+                "hazel" => Vec3::new(0.054, 0.034, 0.014),
+                "green" => Vec3::new(0.049, 0.054, 0.031),
+                "blue" => Vec3::new(0.052, 0.078, 0.108),
+                "grey" => Vec3::new(0.072, 0.082, 0.09),
                 _ => {
                     return Err(format!(
                         "eyes: {v} is none of black, brown, hazel, green, blue, grey"
@@ -269,23 +297,43 @@ impl Design {
             let build = &mut g.build;
             let p = &mut build.proportions;
             let fields = [
-                ("weight", -2.0, 2.5, &mut build.weight),
-                ("muscle", -2.0, 2.5, &mut build.muscle),
-                ("shoulders", -1.0, 1.0, &mut p.shoulders),
+                ("weight", -3.2, 2.5, &mut build.weight),
+                ("muscle", -2.0, 4.0, &mut build.muscle),
                 ("chest", -1.0, 1.0, &mut p.chest),
-                ("waist", -1.0, 1.0, &mut p.waist),
                 ("belly", -1.0, 1.0, &mut p.belly),
-                ("hips", -1.0, 1.0, &mut p.hips),
                 ("thighs", -1.0, 1.0, &mut p.thighs),
                 ("calves", -1.0, 1.0, &mut p.calves),
                 ("arms", -1.0, 1.0, &mut p.arms),
                 ("leg_length", -1.0, 1.0, &mut p.leg_length),
                 ("arm_length", -1.0, 1.0, &mut p.arm_length),
             ];
-            known(b, "build.", fields.iter().map(|f| f.0))?;
+            let outline = ["shoulders", "waist", "hips"];
+            known(
+                b,
+                "build.",
+                fields
+                    .iter()
+                    .map(|f| f.0)
+                    .chain(outline)
+                    .chain(["bust", "set", "fall"]),
+            )?;
             for (key, least, most, target) in fields {
                 if let Some(v) = number(b, "build.", key, least, most)? {
                     *target = v;
+                }
+            }
+            if let Some(v) = number(b, "build.", "bust", -2.0, 3.0)? {
+                g.build.bust = v;
+            }
+            if let Some(v) = number(b, "build.", "set", -2.0, 2.0)? {
+                g.build.set = v;
+            }
+            if let Some(v) = number(b, "build.", "fall", -2.0, 3.0)? {
+                g.build.fall = v;
+            }
+            for (k, name) in outline.into_iter().enumerate() {
+                if let Some(v) = number(b, "build.", name, -2.5, 2.5)? {
+                    g.build.outline[k] = Some(v);
                 }
             }
         }
@@ -314,7 +362,13 @@ impl Design {
                 Ok(())
             };
             one("top", &attire::TOPS.map(|t| t.0), &mut wears.top.0)?;
+            if attire::TOPS[wears.top.0].0 == "none" && g.sex <= 0.0 {
+                return Err("wears.top: none is for men".into());
+            }
             one("bottom", &attire::BOTTOMS.map(|t| t.0), &mut wears.bottom.0)?;
+            if w.get("bottom").is_some() {
+                wears.dyed(seed);
+            }
             one("shoes", &attire::SHOES.map(|t| t.0), &mut wears.shoes.0)?;
             for (k, to) in [
                 ("top_colour", &mut wears.top.1),
@@ -387,6 +441,26 @@ impl Design {
                 0.5
             },
         );
+        let form = match o.get("for").map(|v| v.as_str().unwrap_or_default()) {
+            None | Some("portrait") => glb::Form::Portrait,
+            Some("scene") => glb::Form::Scene,
+            Some("lead") => glb::Form::Lead,
+            Some(_) => return Err("for: portrait, lead or scene".into()),
+        };
+        if form != glb::Form::Portrait {
+            if let Some(k) = ["picture", "strands"]
+                .into_iter()
+                .find(|k| o.contains_key(*k))
+            {
+                return Err(format!(
+                    "{k}: a person for a scene has its own; leave it out"
+                ));
+            }
+            finish = Finish {
+                body: finish.body,
+                ..if form == glb::Form::Lead { LEAD } else { SCENE }
+            };
+        }
         Ok(Self {
             genes: g,
             wears,
@@ -395,6 +469,7 @@ impl Design {
             says,
             reads,
             finish,
+            form,
         })
     }
 
@@ -442,13 +517,14 @@ impl Design {
     /// The person and all it plays, in one binary glTF.
     pub fn file(&self) -> Result<Vec<u8>, String> {
         let p = self.person()?;
-        glb::write(
+        glb::write_as(
             &p,
             &self
                 .plays(&p)
                 .iter()
                 .map(|(n, p)| (n.as_str(), p.clone()))
                 .collect::<Vec<_>>(),
+            self.form,
         )
     }
 }

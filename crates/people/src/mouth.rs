@@ -326,52 +326,89 @@ mod tests {
 
     #[test]
     fn all_permanent_teeth_export_and_the_incisors_stay_behind_closed_lips() {
-        let mut design=Design::read(r#"{"seed":31,"age":26,"sex":"woman","skin":0.30,
+        let mut design=Design::read(r#"{"for":"lead","body":false,"seed":31,"age":26,"sex":"woman","skin":0.30,
             "mouth":{"jaw":"oval","bite":-0.12,"spacing":0.03,"shade":0.34,"translucency":0.78,"care":0.9}}"#).unwrap();
-        design.finish.body = false;
+        // Keep Lead geometry, skip the expensive hair and high resolution pigmentation.
         design.finish.side = 64;
         design.finish.hair = 0.0;
-        design.finish.close = false;
         let p = design.person().unwrap();
-        let m = &p.mouth;
-        assert_eq!(m.dental.len(), m.places.len());
-        let face = &p.skins[0].0;
-        let tree = Tree::new(
-            face.indices
-                .as_chunks::<3>()
-                .0
-                .iter()
-                .map(|t| t.map(|i| face.places[i as usize]))
-                .collect(),
-        );
-        let mut numbers = std::collections::BTreeSet::new();
-        for ((vertex, kind), d) in m.places.iter().zip(&m.kinds).zip(&m.dental) {
-            if *kind != Matter::Tooth as u8 {
-                assert_eq!(*d, [0.; 4]);
-                continue;
+        assert_eq!(design.form, crate::glb::Form::Lead);
+        for form in [design.form, crate::glb::Form::Scene] {
+            let glb = crate::glb::write_as(&p, &[], form).unwrap();
+            let length = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+            let root: serde_json::Value = serde_json::from_slice(&glb[20..20 + length]).unwrap();
+            let bin = &glb[28 + length..];
+            let data = |number: &serde_json::Value| {
+                let accessor = &root["accessors"][number.as_u64().unwrap() as usize];
+                let view = &root["bufferViews"][accessor["bufferView"].as_u64().unwrap() as usize];
+                let start = view["byteOffset"].as_u64().unwrap() as usize;
+                &bin[start..start + view["byteLength"].as_u64().unwrap() as usize]
+            };
+            let floats = |a: &serde_json::Value| {
+                data(a)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|b| f32::from_le_bytes(*b))
+                    .collect::<Vec<_>>()
+            };
+            let primitives = &root["meshes"][0]["primitives"];
+            let attrs = &primitives[2]["attributes"];
+            let dental = floats(&attrs["_DENTAL"]);
+            let kinds = floats(&attrs["_KIND"]);
+            let vertices = floats(&attrs["POSITION"]);
+            assert_eq!(vertices.len(), kinds.len() * 3);
+            assert_eq!(dental.len(), kinds.len() * 4);
+            assert_eq!(
+                root["materials"][2]["extras"]["this"]["dentition"]["jaw"],
+                "oval"
+            );
+            assert_eq!(primitives[2]["targets"].as_array().unwrap().len(), 8);
+            let mut numbers = std::collections::BTreeSet::new();
+            for (&kind, d) in kinds.iter().zip(dental.as_chunks::<4>().0) {
+                if kind != Matter::Tooth as u8 as f32 {
+                    assert_eq!(*d, [0.; 4]);
+                    continue;
+                }
+                assert!(d[1..].iter().all(|v| (0.0..=1.0).contains(v)));
+                let id = d[0] as u8;
+                assert!((1..=4).contains(&(id / 10)) && (1..=8).contains(&(id % 10)));
+                numbers.insert(id);
             }
-            assert!(d[1..].iter().all(|v| (0.0..=1.0).contains(v)));
-            let id = d[0] as u8;
-            assert!((1..=4).contains(&(id / 10)) && (1..=8).contains(&(id % 10)));
-            numbers.insert(id);
-            if id % 10 <= 2 && d[1] > 0.0 {
-                assert!(
-                    tree.hit(*vertex + Vec3::Z * 0.0001, Vec3::Z, 0.3).is_some(),
-                    "incisor {id} at {vertex:?}"
+            assert_eq!(numbers.len(), 32);
+            if form == crate::glb::Form::Lead {
+                // Check the final simplified mesh, including the rest expression.
+                let face = floats(&primitives[0]["attributes"]["POSITION"]);
+                let indices = data(&primitives[0]["indices"]);
+                let tree = Tree::new(
+                    indices
+                        .as_chunks::<6>()
+                        .0
+                        .iter()
+                        .map(|t| {
+                            std::array::from_fn(|j| {
+                                let i = u16::from_le_bytes([t[2 * j], t[2 * j + 1]]) as usize;
+                                Vec3::from_slice(&face[3 * i..])
+                            })
+                        })
+                        .collect(),
                 );
+                for (vertex, d) in vertices
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .zip(dental.as_chunks::<4>().0)
+                {
+                    let id = d[0] as u8;
+                    if id % 10 <= 2 && d[1] > 0.0 {
+                        assert!(
+                            tree.hit(Vec3::from_array(*vertex) + Vec3::Z * 0.0001, Vec3::Z, 0.3)
+                                .is_some(),
+                            "incisor {id} at {vertex:?}"
+                        );
+                    }
+                }
             }
         }
-        assert_eq!(numbers.len(), 32);
-        let glb = crate::glb::write(&p, &[]).unwrap();
-        let length = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
-        let root: serde_json::Value = serde_json::from_slice(&glb[20..20 + length]).unwrap();
-        let attrs = &root["meshes"][0]["primitives"][2]["attributes"];
-        let ix = attrs["_DENTAL"].as_u64().unwrap() as usize;
-        assert_eq!(root["accessors"][ix]["count"], m.places.len());
-        assert_eq!(root["accessors"][ix]["type"], "VEC4");
-        assert_eq!(
-            root["materials"][2]["extras"]["this"]["dentition"]["jaw"],
-            "oval"
-        );
     }
 }

@@ -6,7 +6,7 @@ description = "Any number of people, each their own face: shape, mouth, eyes, sk
 publish = false
 
 [dependencies]
-glam = { version = "0.33", default-features = false, features = ["libm", "i32"], optional = true }
+glam = { version = "0.33", default-features = false, features = ["libm", "i32", "f64"], optional = true }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"], optional = true }
 miniz_oxide = { version = "0.8", optional = true }
 serde_json = { version = "1.0", optional = true }
@@ -30,6 +30,10 @@ required-features = ["make"]
 
 [[example]]
 name = "portrait"
+required-features = ["make"]
+
+[[example]]
+name = "pack_flesh"
 required-features = ["make"]
 
 [[test]]
