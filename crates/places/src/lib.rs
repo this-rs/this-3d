@@ -13,6 +13,7 @@ pub mod cave;
 pub mod dress;
 pub mod glb;
 pub mod halls;
+pub mod interior;
 pub mod mason;
 pub mod matter;
 pub mod noise;
