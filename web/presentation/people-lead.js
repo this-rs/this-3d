@@ -129,7 +129,7 @@ export async function createPeopleLead(bytes,options={}){
   const root=gltf.scene,group=new Group();
   group.add(root);
   const mixer=new AnimationMixer(root),walk=bindWalker(root);
-  const rest=mixer.clipAction(gltf.animations.find(c=>c.name==='rest')).play();
+  const rest=mixer.clipAction(gltf.animations.find(c=>c.name==='rest'));
   const gaze=createGaze(root,rest.getClip());
   const faceSun=createFaceSun(root),skin=createSkin(root,options);
   const field={...faceSun.uniforms,...skin.uniforms};
@@ -160,7 +160,10 @@ export async function createPeopleLead(bytes,options={}){
   });
   const hair=createPeopleHair(gltf,skin.uniforms.softAge);
   await hair.ready;
-  let active=rest;
+  // A URL may open a paused portrait at t=0. Only crossfade subsequent
+  // user changes, so the very first frame shows the selected pose.
+  const initial=gltf.animations.find(c=>c.name===options.expression);
+  let active=(initial?mixer.clipAction(initial):rest).play();
   function play(name){
     const clip=gltf.animations.find(c=>c.name===name);
     if(!clip)throw Error('Missing expression '+name);
@@ -169,7 +172,6 @@ export async function createPeopleLead(bytes,options={}){
     active.fadeOut(.32);
     active=next.reset().fadeIn(.32).play();
   }
-  if(options.expression&&gltf.animations.some(c=>c.name===options.expression))play(options.expression);
   return {group,play,setSkin:skin.setSkin,shade:faceSun.shade,
     update(camera,height,seconds,avatar,moving=!!avatar){
       gaze.restore();
@@ -179,7 +181,7 @@ export async function createPeopleLead(bytes,options={}){
         group.quaternion.copy(avatar.mesh.quaternion);
         walk(avatar.mesh.material.uniforms.joints.value,avatar.soles);
       }
-      gaze.update(camera,seconds,1-rest.getEffectiveWeight(),moving);
+      gaze.update(camera,seconds,rest.isRunning()?1-rest.getEffectiveWeight():1,moving);
       group.updateMatrixWorld(true);
       skin.update(seconds,moving);
       hair.update(camera,height,seconds);

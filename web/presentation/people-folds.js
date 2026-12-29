@@ -97,10 +97,13 @@ float expressionHeight(vec2 p,float warp,float varied){
     float t=2.2*a+.43*warp+.22*sin(.092*r+a*1.6)+.5;
     float activity=skinBrow.z+1.07*age+.045;
     h+=.19*activity*crow*pleat(t,.135);
-    vec2 arc=(q-vec2(366.,268.))/vec2(1.,.62);
-    float below=spot2(q-vec2(364.,326.),vec2(53.,18.));
-    h+=.076*(.17+activity)*below*pleat(length(arc)/13.+.62*warp,.13);
-    h+=.26*age*bell((q.x-365.)/57.)*furrow((y-359.+.006*(q.x-365.)*(q.x-365.)+3.*warp)/5.7);
+    // Distinct curved lower lid and tear trough, with different
+    // endpoints. Closely repeating parallel lines alias in direct sun.
+    float u=q.x-365.;
+    float below=y-328.+.004*u*u+warp*3.;
+    h+=(.13+activity)*(.097*bell((u+2.)/55.)*furrow(below/3.6)
+       +.066*bell((u+19.)/36.)*furrow((below-12.+.08*u+3.*varied)/3.2));
+    h+=.18*age*bell((u-9.)/56.)*furrow((y-357.+.006*u*u+3.*warp)/6.7);
   }
   float nose=spot2(q-vec2(476.,331.),vec2(26.,34.));
   h+=.12*(skinBrow.w+.26*age)*nose*pleat(dot(q,vec2(.42,.91))/13.+.8*warp,.14);

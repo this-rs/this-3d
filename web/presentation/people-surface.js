@@ -147,6 +147,12 @@ iris=mix(vec3(.0015),iris,smoothstep(pupil-edge,pupil+edge,radius));
 // Blood supply shows through at the canthi. The lid limits the solid
 // angle of sky seen by the sclera even when the sun is unobstructed.
 vec3 white=mix(vec3(.38,.337,.301),vec3(.31,.14,.12),.81*smoothstep(6.7,11.,r));
+// Superficial conjunctival vessels radiate from the corners, fading
+// at the limbus. Work in eye space and filter at the pixel footprint.
+float vesselPhase=plane.y+.47*sin(1.42*plane.x+plane.y*.64)+.16*sin(plane.x*3.1);
+float capillary=1.-smoothstep(.016,.095+.52*fine,abs(sin(vesselPhase*1.74)));
+float corner=smoothstep(6.1,10.6,abs(plane.x));
+white*=1.-vec3(.035,.32,.28)*capillary*corner*(1.-smoothstep(.16,.71,fine));
 float mask=1.-smoothstep(5.27-edge,5.98+edge,r);
 white*=.72+.28*smoothstep(5.6,6.75,r);
 float sees=opening.w*(1.-.68*lid);
