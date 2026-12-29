@@ -182,7 +182,21 @@ function sprout(data,root,kind,scale,petal,rand){
 
 // Linear reflectance and number of rays around the central disc.
 const petals=[[.88,.75,.49,9],[.68,.37,.025,7],[.24,.104,.38,5],[.55,.105,.15,6]];
-export function plantPatches(origin,groundAt,x=0,z=0,previous=new Map()){
+export function sproutRadius(root,data){
+  let r=0;
+  for(let k=0;k<data.length;k+=stride){
+    const footDistance=Math.hypot(data[k]-root.x,data[k+2]-root.z);
+    const stemRun=Math.hypot(data[k+4],data[k+6]);
+    // profile width <=1, strip vertex x in [-1,1], rib z in [0,.29].
+    const blade=1.29*Math.hypot(data[k+8],data[k+9],data[k+10]);
+    // Shader gust <= 1+.47; t and arc <=1, conservative absolute height.
+    const lift=Math.abs(data[k+3])+Math.abs(data[k+5])+Math.abs(data[k+7]);
+    const gust=1.47*Math.hypot(.059,.025)*lift*lift;
+    r=Math.max(r,footDistance+stemRun+blade+gust+.001);
+  }
+  return r;
+}
+export function plantPatches(origin,groundAt,x=0,z=0,previous=new Map(),admission){
   const map=createPlacement(origin),patches=new Map();
   searchFrame(origin,x,z).visit(3.61,reach+10,475391,(point,rand,seed)=>{
     if(previous.has(seed)){patches.set(seed,previous.get(seed));return;}
@@ -221,14 +235,26 @@ export function plantPatches(origin,groundAt,x=0,z=0,previous=new Map()){
       if(!(root.y>.015))continue;
       // Skipping one waterlogged root never changes its neighbours.
       const shape=randomStream(seed^Math.imul(i+1,73856093));
-      sprout(data,root,kind,size*(.71+.52*shape()),petal,shape);
+      if(!admission){sprout(data,root,kind,size*(.71+.52*shape()),petal,shape);continue;}
+      // Each sprout already owns its own random stream. Admit its exact
+      // generated strip payload before adding it to the resident patch.
+      const candidate=[];
+      sprout(candidate,root,kind,size*(.71+.52*shape()),petal,shape);
+      if(!candidate.length)continue;
+      const owner=admission.mask(root.x,root.z,sproutRadius(root,candidate));
+      if(owner){admission.stats.removed++;admission.stats.removedStrips+=candidate.length/stride;
+        admission.stats.byParcel[owner]=(admission.stats.byParcel[owner]??0)+1;continue;}
+      const first=data.length;data.push(...candidate);
+      for(let j=0;j<candidate.length;j++)if(!Object.is(data[first+j],candidate[j]))throw Error('Outside sprout changed');
+      admission.stats.retained++;admission.stats.retainedStrips+=candidate.length/stride;
     }
     if(data.length)patches.set(seed,{kind,centre,data:new Float32Array(data)});
   });
   return patches;
 }
 
-function plants({origin,groundAt,uniforms}){
+function plants({origin,groundAt,uniforms,plantingMask}){
+  const admission=plantingMask?{mask:plantingMask,stats:{removed:0,retained:0,removedStrips:0,retainedStrips:0,byParcel:{}}}:undefined;
   const geometry=new THREE.InstancedBufferGeometry(),vertices=[],triangles=[];
   for(let i=0;i<=5;i++){
     const j=i*3;
@@ -252,7 +278,7 @@ function plants({origin,groundAt,uniforms}){
   function update(camera,nests){
     const {x,z}=camera.position;
     if(Math.hypot(x-east,z-south)>6){
-      patches=plantPatches(origin,groundAt,x,z,patches);
+      patches=plantPatches(origin,groundAt,x,z,patches,admission);
       east=x;south=z;
     }
     camera.updateMatrixWorld();
@@ -280,14 +306,14 @@ function plants({origin,groundAt,uniforms}){
     geometry.instanceCount=offset/stride;
     writes.publish();
   }
-  return {mesh,update};
+  return {mesh,update,planting:admission?.stats};
 }
 
-export function createHabitat({origin,groundAt,uniforms}){
-  const group=new THREE.Group(),flora=plants({origin,groundAt,uniforms});
+export function createHabitat({origin,groundAt,uniforms,plantingMask}){
+  const group=new THREE.Group(),flora=plants({origin,groundAt,uniforms,plantingMask});
   const birds=createBirds({origin,groundAt,uniforms,fragmentShader,searchFrame});
   group.add(flora.mesh,birds.mesh);
-  return {group,update(clearance,camera,faunaTime){
+  return {group,planting:flora.planting,update(clearance,camera,faunaTime){
     group.visible=clearance<320;
     if(!group.visible)return;
     birds.update(camera,faunaTime);

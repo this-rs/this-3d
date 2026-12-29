@@ -498,7 +498,41 @@ function restoreCells({data,radii,records},broad){
   return cells;
 }
 
-function patches(height,shade,sun,forestShadow,broad,seed,ground,habitat,crownCell,baked,origin) {
+// Do not change any original random draws or cell generation. Admission comes
+// after complete planting (including original/complement), before residence.
+export function admitPlantCell(cell,admission) {
+  if(!cell||!admission)return cell;
+  const {data,broad}=cell,kept=[],offsets=[],radii=[],box=new THREE.Box3(),point=new THREE.Vector3();
+  const stats=admission.stats;
+  let removed=0;
+  for(let k=0,j=0;k<data.length;k+=stride,j++){
+    const [x,y,z]=data.subarray(k,k+3),reach=data[k+11]%1;
+    const shear=data[k+7]*(1+Math.hypot(data[k+6],data[k+3]));
+    // This is the same conservative per-root growth envelope used by band
+    // (card, gust, tangent shear, pressed tip and burial), including both LODs.
+    const radius=(broad?1.42+.85*reach:.8+.81*reach)*shear+.035;
+    const owner=admission.mask(x,z,radius);
+    if(owner){
+      removed++;stats.removed++;stats.byParcel[owner]=(stats.byParcel[owner]??0)+1;
+      continue;
+    }
+    stats.retained++;
+    offsets.push(k);
+    kept.push(...data.subarray(k,k+stride));
+    if(!broad)radii.push(cell.radii[j]);
+    box.expandByPoint(point.set(x,y,z));
+  }
+  if(!removed){stats.retainedByteExact+=data.length/stride;return cell;}
+  stats.changedCells++;
+  if(!kept.length)return null;
+  // Exact Float32 values and order remain unchanged outside the exclusion.
+  const next=Float32Array.from(kept);
+  for(let i=0;i<offsets.length;i++)for(let j=0;j<stride;j++)if(!Object.is(next[i*stride+j],data[offsets[i]+j]))throw Error("Outside planting record changed");
+  stats.retainedByteExact+=offsets.length;
+  return {...cell,data:next,bounds:box,extent:box.clone().expandByScalar(cell.pad),
+    radii:broad?null:Float32Array.from(radii),weights:broad?null:new Float32Array(radii.length)};
+}
+function patches(height,shade,sun,forestShadow,broad,seed,ground,habitat,crownCell,baked,origin,admission) {
   const layer=(broad?2183465:573742)^seed,initial=generator(layer),point=new THREE.Vector3();
   const warmth=habitat?.warmth??.55;
   // A seeded height field without a geographic frame has the default
@@ -643,13 +677,14 @@ function patches(height,shade,sun,forestShadow,broad,seed,ground,habitat,crownCe
       radii:Float32Array.from(radii),weights:new Float32Array(radii.length)};
     return null;
   }
-  const home=baked?restoreCells(baked,broad):[];
+  let home=baked?restoreCells(baked,broad):[];
   if(!baked)for(let z=-front;z<back;z+=width)for(let x=-span;x<span;x+=width){
     let cell=plant(x,z,true);
     if(Math.min(x+span,span-x-width,z+front,back-z-width)<fade+1)
       cell=plant(x,z,false,cell);
     home.push(cell);
   }
+  if(admission)home=home.map(cell=>admitPlantCell(cell,admission));
 
   // A bounded window moves in whole cells. Populate its outer band as
   // individual cells approach the radial draw limit rather than planting
@@ -700,7 +735,7 @@ function patches(height,shade,sun,forestShadow,broad,seed,ground,habitat,crownCe
         const dy=Math.max(0,Math.abs(eye.y-entry.center)-2*width);
         if(horizontal+dy*dy>(radius+1)**2)continue;
       }
-      const cell=plant(x,z,false);
+      const cell=admitPlantCell(plant(x,z,false),admission);
       resident.set(key,cell);
       cells[index]=cell;
       pending[i]=pending[pending.length-1];
@@ -869,12 +904,13 @@ export function bakeMeadow(height,shade,sun,forestShadow,seed,detailedHeight,hab
     packCells(patches(height,shade,sun,forestShadow,broad,seed,detailedHeight,habitat,crownCell,null,origin).home,broad));
 }
 
-export function createMeadow(group,height,shade,sun,seconds={value:0},forestShadow,seed=0,detailedHeight=height,habitat,baked,library,shadows,origin) {
+export function createMeadow(group,height,shade,sun,seconds={value:0},forestShadow,seed=0,detailedHeight=height,habitat,baked,library,shadows,origin,mask) {
+  const admission=mask?{mask,stats:{removed:0,retained:0,retainedByteExact:0,changedCells:0,byParcel:{},oracle:mask.stats}}:undefined;
   const atlas=library?.herbs??herbAtlas();
   if(library)library.herbs=atlas;
   const crownCell=crownGrid(forestShadow?.roots,shade.crowns);
-  const near=patches(height,shade,sun,forestShadow,false,seed,detailedHeight,habitat,crownCell,baked?.[0],origin);
-  const far=patches(height,shade,sun,forestShadow,true,seed,detailedHeight,habitat,crownCell,baked?.[1],origin);
+  const near=patches(height,shade,sun,forestShadow,false,seed,detailedHeight,habitat,crownCell,baked?.[0],origin,admission);
+  const far=patches(height,shade,sun,forestShadow,true,seed,detailedHeight,habitat,crownCell,baked?.[1],origin,admission);
   const trampling=createTrampling();
   const blades=band(group,atlas,[near.cells],true,sun,seconds,shadows,trampling);
   const herbs=band(group,atlas,[near.cells,far.cells],false,sun,seconds,shadows,trampling);
@@ -882,7 +918,7 @@ export function createMeadow(group,height,shade,sun,seconds={value:0},forestShad
     ?createBracken(group,far.cells,(1+Math.ceil(2*fernRadius/wideWidth))**2*wideSeeds,library,sun,shadows):null;
   const clip=new THREE.Matrix4(),frustum=new THREE.Frustum(),fallback=new THREE.Vector3();
   return {
-    trampling,
+    trampling,planting:admission?.stats,
     update(clearance,camera,cull=true,observer=null) {
       if(camera && cull) {
         camera.updateMatrixWorld();

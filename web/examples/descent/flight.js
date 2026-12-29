@@ -34,12 +34,14 @@ import {globalSun,projectSun,solarDirection} from '../../src/solar-position.js';
 import {sunMask} from './sun.js';
 import {createForest,barkRelief} from './forest.js';
 import {createGrove} from './grove.js';
+import {parcelPlantingMask} from './parcel-planting.js';
 import {createTreeline} from './treeline.js';
 import {lightPeople} from './people-light.js';
 import {districtSite} from './district-site.js';
 import {streetDeck,streetObstacles} from './district-walk.js';
 import {createTown} from './district.js';
 import {createWaterfront} from './waterfront.js';
+import {prepareParcelPreview} from './parcel-preview.js';
 import {shadeBanks} from './roof-shade.js';
 import {snowTexels,groundLayers,mineralTexels,mineralLayers} from './material-array.js';
 import {loadScans} from './scans.js';
@@ -418,7 +420,7 @@ function terrain(scene,uniforms,camera,data,tread,stencil,tiles) {
   };
 }
 
-export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,walkerMass=73,skin,trackStorage,onRecovery,onBackendRetry,onRenderer,orbitalStart=false,solarHour,solarDay=80}={}) {
+export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,walkerMass=73,skin,trackStorage,onRecovery,onBackendRetry,onRenderer,orbitalStart=false,solarHour,solarDay=80,parcelPreview=false}={}) {
   const solar=globalSun(origin.basis,solarHour,solarDay),sun=sunlight(origin,solar);
   const open=backendRetry=>createNadirRenderer(canvas,THREE.WebGLRenderer,{gpuOnly,backendRetry});
   let device;
@@ -469,7 +471,7 @@ export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,wa
   const [initial,materials,trees,lead]=await Promise.all([terrain,images,loadTrees(),character]);
   if(context.isContextLost())await recover('chargement du relief et des textures');
   renderer.info.autoReset=false;
-  const shared={lead,walkerMass,journal:terrainJournal(trackStorage),renderer,context,stencil,recover,orbitalStart,...materials,trees,cloudDensity,weather,columns:createCloudColumns({weather,cloudDensity}),library:{},refs:0,
+  const shared={lead,walkerMass,parcelPreview,journal:terrainJournal(trackStorage),renderer,context,stencil,recover,orbitalStart,...materials,trees,cloudDensity,weather,columns:createCloudColumns({weather,cloudDensity}),library:{},refs:0,
     wardrobe:[],programs:new Map(),uploaded:new WeakMap()};
   foliageAtlas(shared.library,initial?.foliar);
   const foliar=twigAtlas(shared.library,initial?.twigs);
@@ -555,16 +557,21 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   const {lightMap,axis,dayCenter,dayExposure}=light.uniforms;
   const treeLight={map:lightMap.value,axis:axis.value,dayCenter,dayExposure,dayObscuration,showers,showerBase,showerStrength,clearance:eyeClearance};
   district=createWaterfront(origin,tread.height,sun,treeLight);
+  const parcelView=shared.parcelPreview?await prepareParcelPreview(district,origin,shared.parcelPreview==="materials455"?"materials455":"baseline"):undefined;
+  // All actual source buildings own their ground footprint; the fixed-camera
+  // witness additionally audits the independent metric predicate.
+  const plantingMask=district?parcelPlantingMask(district.buildings,{audit:!!parcelView&&origin.home}):undefined;
   const walkHeight=district||site?(x,z,n)=>deck(x,z,n)??tread.contact(x,z,n):tread.contact;
   await yieldFrame();
   const sunMap=createSunMap(sun,renderer);
   const town=site?createTown(site,sun,treeLight,sunMap,district):null;
   const forest=createForest(rootHeight,sun,seed,origin,prepared?.forest,library,{trees:shared.trees,impostors:shared.impostors},sunMap,treeLight);
   if(district){
-    shadeBanks(forest.shadow.image,district.buildings,sun);
+    shadeBanks(forest.shadow.image,parcelView?.renderBuildings??district.buildings,sun);
     Object.assign(district.mesh.material.uniforms,sunMap.uniforms);
     const depth=new THREE.MeshDepthMaterial({side:THREE.DoubleSide,colorWrite:false});
     sunMap.scene.add(new THREE.Mesh(district.mesh.geometry,depth));
+    if(parcelView)sunMap.scene.add(parcelView.depth);
     district.mesh.material.addEventListener('dispose',()=>depth.dispose());
   }
   // The regional seed is derived from the landing point in planetary
@@ -573,7 +580,8 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   const region=forest.habitat?.seed??0,field=textures?restoreWind(textures.wind):lakeWind(region);
   await yieldFrame();
   const grove=createGrove(rootHeight,sun,seconds,{image:forest.shadow.image,roots:forest.roots},
-    scans,seed,tread.height,origin,prepared?.grove,library,forest.shoots,{...sunMap.uniforms,forestMap:{value:forest.shadow}});
+    scans,seed,tread.height,origin,prepared?.grove,library,forest.shoots,{...sunMap.uniforms,forestMap:{value:forest.shadow}},
+    plantingMask);
   const {pebbles,trampling}=grove;
   const surfaceSample=(x,z)=>shore.sample(x,z)??lake.sample(x,z);
   const surfaceAt=(x,z)=>surfaceSample(x,z).wave;
@@ -646,7 +654,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     ...transmission.uniforms,...sunMap.uniforms,groveShadow:{value:grove.shadow},forestShadow:{value:canopies},
     fineLevel:{value:0},blend:{value:1},size:{value:size},mirror:{value:mirror.texture},
   };
-  const habitat=createHabitat({origin,groundAt:tread.height,uniforms});
+  const habitat=createHabitat({origin,groundAt:tread.height,uniforms,plantingMask});
   const flakes=createSnowfall({sun,seed,dayObscuration});
   const materialAt=impactTerrain(origin,uniforms,flow.iceAt);
   const strikes=createWaterContact({sun,seed,groundAt,materialAt,onIndent:tracks.onIndent,depthAt:flow.depthAt,surfaceAt:lake.height,sampleAt:lake.sample,dayObscuration});
@@ -718,6 +726,10 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     scene.add(town.group);
   }
   if(district)scene.add(district.mesh);
+  if(parcelView){
+    lightPeople(parcelView.root,sunMap,light.uniforms);
+    scene.add(parcelView.root);
+  }
   scene.traverse(object=>{
     const uniforms=object.material?.uniforms;
     if(uniforms?.plantWind)uniforms.plantWind=storms.wind;
@@ -751,7 +763,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   const froth=createFroth({sample:wake.sample,uniforms});
   scene.add(avatar.mesh,splash.mesh,froth.mesh);
   const lead=shared.lead;
-  if(lead){
+  if(lead||parcelView){
     const key=new THREE.DirectionalLight();
     key.position.copy(sun);
     scene.add(key);
@@ -1637,6 +1649,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     treeline.mesh.material.dispose();
     treeline.shadow.dispose();
     town?.dispose();
+    parcelView?.dispose();
     district?.dispose();
     releaseGpu();
     forgetSharedGpu();
@@ -1683,7 +1696,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   // Feet follow compression. The walker tests the underlying grade
   // so an 8 cm heel hollow is never mistaken for a cliff.
   const stopCuts=primeStand(origin,prepared,shared.trees,forest.primeCuts);
-  return {canvas,context,gpuState,waiting,draw,saveGround,simulate,get spray(){return splash.stats;},resize,groundAt,walkHeight,basin:flow.basin,tracks,pebbles,trampling,inspectWater,obstacles,contact,pick,origin,solar:solar.slice(),camera,hdr,travel,spawn,dispose(){
+  return {canvas,context,gpuState,waiting,draw,saveGround,simulate,parcelView,planting:grove.planting,forbs:habitat.planting,get spray(){return splash.stats;},resize,groundAt,walkHeight,basin:flow.basin,tracks,pebbles,trampling,inspectWater,obstacles,contact,pick,origin,solar:solar.slice(),camera,hdr,travel,spawn,dispose(){
     if(disposed)return;
     disposed=true;
     stopCuts?.();
@@ -1699,6 +1712,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     canvas.removeEventListener('webglcontextlost',forgetGpu);
     treeline.dispose();
     town?.dispose();
+    parcelView?.dispose();
     district?.dispose();
     releaseGpu();
     release();

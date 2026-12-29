@@ -1,0 +1,57 @@
+<!doctype html><meta charset="utf-8"><title>Measured Nadir parcel preview only</title>
+<style>html,body{margin:0;width:100%;height:100%;overflow:hidden}canvas{display:block;width:1280px;height:720px}</style>
+<script type="importmap">{"imports":{"three":"../../node_modules/three/build/three.module.js","three/addons/":"../../node_modules/three/examples/jsm/"}}</script>
+<canvas id="view" width="1280" height="720"></canvas>
+<script type="module">
+import * as THREE from 'three';
+import {createDescent} from './flight.js';
+import {worldFrame} from './world.js';
+import {route} from './site.js';
+import {createWaterfront} from './waterfront.js';
+import {prepareParcelPreview} from './parcel-preview.js';
+import {createFooting} from './footing.js';
+import {treadSurface} from './tread.js';
+import {grid} from './site.js';
+import {terrainJob} from './geography.js';
+import {globalSun,projectSun} from '../../src/solar-position.js';
+window.result={status:'starting'};
+try{
+  const origin=worldFrame();
+  // First qualify actual source + Three decoder without any substitute asset.
+  if(location.search.includes('decode-only')){
+    const sun=new THREE.Vector3().fromArray(projectSun(origin.basis,globalSun(origin.basis,12,80))).normalize();
+    const {data}=terrainJob('mesh',origin,sun);
+    const feet=createFooting(grid,data);
+    const tread=treadSurface((x,z,n)=>feet(x,z,{level:0,blend:1},n),origin.seed,origin);
+    const district=createWaterfront(origin,tread.height,sun);
+    const count=district.obstacles.length;
+    const p=await prepareParcelPreview(district,origin,location.search.includes('materials455')?'materials455':'baseline');
+    if(district.obstacles.length!==count)throw Error('Legacy physical metadata changed');
+    window.result={status:'decoded',...p.receipt,base:p.owner.base,physicalObstacles:count,cladding:!!district.mesh.material.uniforms.cladding.value,shopSheet:!!district.mesh.material.uniforms.shopSheet.value};
+    p.dispose();district.dispose();
+  }else{
+    const view=await createDescent(document.querySelector('canvas'),origin,{parcelPreview:location.search.includes("materials455")?"materials455":true,solarHour:12,solarDay:80,gpuOnly:false});
+    view.resize(1280,720);
+    view.camera.fov=60;view.camera.updateProjectionMatrix();
+    const p=view.parcelView,[w,d]=p.plan.size_mm.map(n=>n*.001),world=p.accepted.placement.point;
+    const eye=world(w*.83,1.55,d*.69),aim=world(w*.45,1.25,0);
+    const [dx,dy,dz]=aim.map((v,i)=>v-eye[i]),pose=route(1,Math.max(0,origin.height(0,0)));
+    const yaw=Math.atan2(-dx,-dz)-pose.yaw,pitch=Math.atan2(dy,Math.hypot(dx,dz))-pose.pitch;
+    const look={x:eye[0],z:eye[2],groundCamera:{x:eye[0],z:eye[2],elevation:eye[1],yaw,pitch},time:0,elapsed:0,weatherTime:0,thirdPerson:false,footContact:false};
+    window.result={status:'rendering',...p.receipt,eye,aim};
+    const out=view.draw(1,look);
+    await new Promise(resolve=>requestAnimationFrame(resolve));
+    const out2=view.draw(1,look);
+    const gl=view.context,debug=gl.getExtension('WEBGL_debug_renderer_info');
+    const renderer=debug?gl.getParameter(debug.UNMASKED_RENDERER_WEBGL):gl.getParameter(gl.RENDERER);
+    const camera=view.camera;
+    const actualEye=camera.position.toArray(),actualDir=camera.getWorldDirection(new THREE.Vector3()).toArray();
+    const target=new THREE.Vector3(dx,dy,dz).normalize().toArray();
+    if(Math.hypot(...actualEye.map((v,i)=>v-eye[i]))>1e-3||Math.hypot(...actualDir.map((v,i)=>v-target[i]))>1e-5)throw Error('Source camera mismatch');
+    if(gl.isContextLost()||gl.getError()!==gl.NO_ERROR)throw Error('WebGL failure');
+    window.result={status:'rendered',...p.receipt,eye,aim,actualEye,actualDir,fov:camera.fov,near:camera.near, renderer,
+      triangles:out2.triangles,calls:out2.calls,physicalObstacles:view.obstacles.length,planting:view.planting,forbs:view.forbs,scene:'actual Nadir world, fixed camera only'};
+    window.previewView=view;
+  }
+}catch(e){window.result={status:'error',message:String(e),stack:e.stack};console.error(e);}
+</script>
