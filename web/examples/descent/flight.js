@@ -418,7 +418,7 @@ function terrain(scene,uniforms,camera,data,tread,stencil,tiles) {
   };
 }
 
-export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,walkerMass=73,trackStorage,onRecovery,onBackendRetry,onRenderer,orbitalStart=false,solarHour,solarDay=80}={}) {
+export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,walkerMass=73,skin,trackStorage,onRecovery,onBackendRetry,onRenderer,orbitalStart=false,solarHour,solarDay=80}={}) {
   const solar=globalSun(origin.basis,solarHour,solarDay),sun=sunlight(origin,solar);
   const open=backendRetry=>createNadirRenderer(canvas,THREE.WebGLRenderer,{gpuOnly,backendRetry});
   let device;
@@ -465,7 +465,7 @@ export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,wa
   // its decoder and the GLB out of the ordinary lightweight player.
   const character=typeof __NADIR_LEAD__!=='undefined'&&__NADIR_LEAD__
     ?import('../../presentation/people-lead.js').then(({embeddedBytes,createPeopleLead})=>
-      createPeopleLead(embeddedBytes(document.getElementById('people-lead')))):undefined;
+      createPeopleLead(embeddedBytes(document.getElementById('people-lead')),skin)):undefined;
   const [initial,materials,trees,lead]=await Promise.all([terrain,images,loadTrees(),character]);
   if(context.isContextLost())await recover('chargement du relief et des textures');
   renderer.info.autoReset=false;

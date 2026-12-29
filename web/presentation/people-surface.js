@@ -1,7 +1,11 @@
 // WebGL adaptations of crates/people/gpu/{surface,light}.wgsl. Keep the
 // loader's standard materials, shadows, fog, indirect light and tone mapping.
 // RE_Direct receives incident radiance *after* distance and shadow tests.
-import {Box3,BufferAttribute,Ray,Triangle,Vector3} from 'three';
+import {dressMouth} from './people-mouth.js';
+import {skinVessels} from './people-vessels.js';
+import {softTissueGLSL} from './people-soft.js';
+import {skinShape,skinFunctions,skinDetail} from './people-folds.js';
+import {Box3,BufferAttribute,MeshDepthMaterial,MeshDistanceMaterial,RGBADepthPacking,Ray,Triangle,Vector3} from 'three';
 import {skinThickness} from './people-thickness.js';
 import {faceSunGLSL} from './people-sun.js';
 
@@ -85,33 +89,6 @@ reflectedLight.indirectDiffuse*=1.+(1.-openness)*pigment;
 #endif
 `;
 
-const skinDetail=/* glsl */`
-pigment=diffuseColor.rgb;
-openness=texture2D(aoMap,vAoMapUv).r;
-dermis=normalize(mix(nonPerturbedNormal,normal,.52));
-curvature=saturate(.009*length(fwidth(nonPerturbedNormal))/max(.00008,length(fwidth(vViewPosition))));
-roughnessFactor=clamp(roughnessFactor*.91,.32,.88);
-// The face atlas spans approximately 30 cm. Fade subpixel pores before
-// sampling the jittered lattice so a distant face doesn't shimmer.
-#ifdef PEOPLE_FACE
-  vec2 cell=mat2(.91,.42,-.42,.91)*vNormalMapUv*240.;
-  cell+=.17*sin(cell.yx*.93);
-  vec2 footprint=fwidth(cell);
-  float detail=1.-smoothstep(.26,.85,max(footprint.x,footprint.y));
-  if(detail>0.){
-    vec2 h=fract(floor(cell)*vec2(.1031,.1137));
-    h+=dot(h,h.yx+33.33);
-    vec2 centre=.245+.51*fract((h.x+h.y)*h*vec2(7.31,5.17));
-    vec2 d=centre-fract(cell);
-    float r=length(d),pore=(1.-smoothstep(.055,.242,r))*detail*fract(h.x*71.);
-    normal=normalize(normal+.49*pore*(tbn*vec3(d,0.)));
-    roughnessFactor=clamp(roughnessFactor+.1*pore,.22,1.);
-    pigment*=1.-.10*pore;
-    diffuseColor.rgb=pigment;
-  }
-#endif
-`;
-
 const eyeLight=faceSunGLSL+/* glsl */`
 uniform vec3 irisColour;
 uniform float lid;
@@ -159,20 +136,23 @@ float day=0.;
 #elif NUM_HEMI_LIGHTS > 0
   day=saturate(.6*hemisphereLights[0].skyColor.g);
 #endif
-float pupil=mix(2.16,1.42,day);
+float pupil=mix(2.42,1.61,day);
 float edge=.10+.32*fine;
 float detail=1.-smoothstep(.16,.68,fine);
 float furrows=.13*smoothstep(3.2,4.4,radius)*sin(11.*ring+sin(angle*5.));
-vec3 iris=irisColour*(1.06+detail*(.30*fibres+.24*collarette+furrows));
+vec3 iris=irisColour*(1.28+detail*(.35*fibres+.32*collarette+furrows));
 iris*=mix(vec3(1.13,.77,.48),vec3(.82,1.,1.02),smoothstep(2.,4.,radius+.22*fibres));
-iris*=1.-.83*smoothstep(4.4,5.85,radius);
+iris*=1.-.83*smoothstep(4.2,5.69,radius);
 iris=mix(vec3(.0015),iris,smoothstep(pupil-edge,pupil+edge,radius));
-vec3 white=mix(vec3(.45,.405,.38),vec3(.39,.21,.17),.65*smoothstep(7.5,11.,r));
-float mask=1.-smoothstep(5.55-edge,6.17+edge,r);
+// Blood supply shows through at the canthi. The lid limits the solid
+// angle of sky seen by the sclera even when the sun is unobstructed.
+vec3 white=mix(vec3(.38,.337,.301),vec3(.31,.14,.12),.81*smoothstep(6.7,11.,r));
+float mask=1.-smoothstep(5.27-edge,5.98+edge,r);
 white*=.72+.28*smoothstep(5.6,6.75,r);
 float sees=opening.w*(1.-.68*lid);
 eyeBase=mix(white,iris,mask)*(.24+.76*smoothstep(.32,.98,sees));
-eyeBase*=1.-.61*smoothstep(.05,4.5,plane.y+lid*5.);
+eyeBase*=1.-.66*smoothstep(-.86,3.8,plane.y+lid*4.6);
+eyeBase*=.79+.21*smoothstep(-4.3,-1.7,plane.y);
 diffuseColor.rgb=eyeBase;
 normal=normalize(eyeFrame*wet);
 cup=normalize(eyeFrame*mix(wet,vec3(-q*.10,1.),mask));
@@ -195,23 +175,54 @@ vec3 environment=vec3(0.);
 // The solar disc is occluded sharply by the lid. A much wider
 // portion of the sky remains visible through the same opening.
 float skyOpening=(1.-smoothstep(.79,1.55,away))*smoothstep(.04,.44,sees);
-skyReflection=environment*skyOpening*fresnel*smoothstep(-.04,.06,reflected.y);
+// The lid clips the angular extent of the reflection. The visible
+// sky darkens smoothly across the wet surface as the eye narrows.
+float windowLight=1.-smoothstep(.19,1.08,away);
+skyReflection=environment*skyOpening*fresnel*(.53+1.23*windowLight)
+  *smoothstep(-.24,.19,reflected.y);
 blur=.0015+min(.08,.0013*fine*fine);
 `;
 
 export function dressSurface(mesh,lid,field){
   const m=mesh.material,profile=m.userData.this;
+  if(profile?.bouche&&mesh.geometry.hasAttribute('_kind')&&mesh.geometry.attributes.color?.itemSize===4){
+    dressMouth(m,field);
+    return;
+  }
   if(profile?.teint&&m.normalMap&&m.aoMap){
+    const g=mesh.geometry;
     if(m.name==='face'){
       m.defines.PEOPLE_FACE=1;
-      const g=mesh.geometry;
       if(!g.hasAttribute('_skinpath')){
         const path=skinThickness(g,{Box3,Ray,Triangle,Vector3});
         g.setAttribute('_skinpath',new BufferAttribute(path,4));
       }
+    }else if(m.name==='body')m.defines.PEOPLE_BODY=1;
+    g.setAttribute('skinVessel',new BufferAttribute(skinVessels(g,m.name),2));
+    // The solar, lamp and colour passes all see the same displaced skin.
+    function deform(shader){
+      Object.assign(shader.uniforms,field);
+      shader.vertexShader=softTissueGLSL+skinShape+shader.vertexShader
+        .replace('#include <morphtarget_vertex>',`$&
+          vec3 moved=skinOffset(position,normal,uv);
+          transformed+=moved;`);
+    }
+    mesh.customDepthMaterial=new MeshDepthMaterial({depthPacking:RGBADepthPacking});
+    mesh.customDistanceMaterial=new MeshDistanceMaterial();
+    for(const pass of [mesh.customDepthMaterial,mesh.customDistanceMaterial]){
+      pass.defines={PEOPLE_FACE:m.defines.PEOPLE_FACE??false,PEOPLE_BODY:m.defines.PEOPLE_BODY??false};
+      pass.onBeforeCompile=deform;
     }
     m.onBeforeCompile=shader=>{
-      Object.assign(shader.uniforms,field);
+      deform(shader);
+      shader.vertexShader='varying vec3 skinRest,skinMoved; varying vec2 blood;\n'+
+        shader.vertexShader.replace('#include <skinning_vertex>',`$&
+          skinRest=position*1000.;
+          blood=skinVessel;
+          #ifdef USE_SKINNING
+            moved=mat3(skinMatrix)*moved;
+          #endif
+          skinMoved=mat3(modelViewMatrix)*moved*1000.;`);
       if(m.defines.PEOPLE_FACE){
         shader.vertexShader='attribute vec4 _skinpath; varying vec4 skinWall;\n'+
           shader.vertexShader.replace('#include <skinnormal_vertex>',`$&
@@ -222,7 +233,7 @@ export function dressSurface(mesh,lid,field){
             skinWall=vec4(normalize(normalMatrix*outerNormal),_skinpath.w);`);
       }
       shader.fragmentShader=shader.fragmentShader
-        .replace('#include <lights_physical_pars_fragment>','$&\n'+skinLight)
+        .replace('#include <lights_physical_pars_fragment>','$&\n'+skinLight+skinFunctions)
         .replace('#include <normal_fragment_maps>','$&\n'+skinDetail)
         .replace('#include <aomap_fragment>','$&\n'+throughSky);
     };

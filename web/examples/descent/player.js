@@ -926,7 +926,7 @@ function showDeviceError(error){
   // Keep the requested scene and build, not temporary host parameters.
   const version=url.searchParams.get('v');
   const scene=url.searchParams;
-  const selected=['heure','jour','meteo','generation','loupe'].filter(key=>scene.has(key))
+  const selected=['heure','jour','meteo','generation','loupe','age','veines','expression'].filter(key=>scene.has(key))
     .map(key=>[key,scene.get(key)]);
   url.search='';
   if(version&&/^[a-f0-9]+$/i.test(version))url.searchParams.set('v',version);
@@ -2194,7 +2194,9 @@ async function initialise(){
   // The comparison routes open an undisturbed patch at every load.
   // Replay accumulates in this tab, and cannot overwrite a real hike.
   try{if(!measurement&&!diagnostic&&!stepSite(location.hash))trackStorage=localStorage;}catch{/* The session journal still works. */}
-  const initial=await createDescent(canvas,origin,{walkerMass,trackStorage,solarHour,solarDay,gpuOnly:deviceOnly,onRecovery:recoveryStatus,
+  const skin={age:option('age',26,86,undefined),veins:option('veines',0,2,1),
+    expression:skyParams.get('expression')};
+  const initial=await createDescent(canvas,origin,{walkerMass,skin,trackStorage,solarHour,solarDay,gpuOnly:deviceOnly,onRecovery:recoveryStatus,
     onRenderer:diagnostic?r=>{probeRenderer=r;}:undefined,
     onBackendRetry:deviceOnly?retryBackend:undefined,orbitalStart:true});
   if(closed){initial.dispose();return;}

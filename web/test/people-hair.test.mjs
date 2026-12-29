@@ -119,3 +119,19 @@ test('the upload redirects temple tips along the jaw without shortening or mutat
   equal(hair.material,original);
   equal(hair.customDepthMaterial,undefined);
 });
+
+test('age follows the same live uniform through curve and ribbon LODs',async()=>{
+  const {head,hair,gltf}=setup(),age={value:0};
+  const strands=createPeopleHair(gltf,age);
+  await strands.ready;
+  const shader={uniforms:{},vertexShader:'#include <begin_vertex>',fragmentShader:'#include <color_fragment>'};
+  hair.material.onBeforeCompile(shader);
+  age.value=.8;
+  equal(shader.uniforms.softAge,age);
+  for(const layer of head.children.slice(1,3))equal(layer.material.uniforms.softAge,age);
+  strands.dispose();
+  const standard=createPeopleHair(gltf);
+  await standard.ready;
+  equal(head.children[1].material.uniforms.softAge.value,0);
+  standard.dispose();
+});

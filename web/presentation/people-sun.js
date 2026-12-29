@@ -26,8 +26,8 @@ export function createFaceSun(root){
       if(!hair&&!['face','head','eyes','mouth'].includes(source.material.name))return;
       // Share the geometry, skeleton, morph weights and drape uniforms.
       // Never reparent the walker, nor draw every individual hair.
-      const copy=source.isSkinnedMesh?new SkinnedMesh(source.geometry,depth):
-        new Mesh(source.geometry,hair?source.customDepthMaterial:depth);
+      const Copy=source.isSkinnedMesh?SkinnedMesh:Mesh;
+      const copy=new Copy(source.geometry,source.customDepthMaterial??depth);
       if(source.isSkinnedMesh)copy.bind(source.skeleton,source.bindMatrix);
       copy.morphTargetInfluences=source.morphTargetInfluences;
       copy.frustumCulled=copy.matrixAutoUpdate=false;

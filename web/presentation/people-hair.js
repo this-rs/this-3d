@@ -48,11 +48,11 @@ const vertexShader=/* glsl */`
 uniform highp usampler2D curves;
 ${drapeGLSL}
 uniform vec3 corner;
-uniform float span,widthScale;
+uniform float span,widthScale,softAge;
 uniform int nodes;
 attribute vec4 dye;
 varying vec3 strand,viewRay,outward,colour;
-varying float exposure;
+varying float exposure,tilt;
 vec4 sampleCurve(int k){
   int i=gl_InstanceID*nodes+clamp(k,0,nodes-1);
   vec4 q=vec4(texelFetch(curves,ivec2(i%1024,i/1024),0))/65535.;
@@ -63,39 +63,60 @@ void main(){
   int k=gl_VertexID/2;
   float t=float(k)/float(nodes-1);
   vec4 p=sampleCurve(k);
-  vec3 d=sampleCurve(k+1).xyz-sampleCurve(k-1).xyz;
+  vec4 before=sampleCurve(k-1),after=sampleCurve(k+1);
+  vec3 d=after.xyz-before.xyz;
+  // Reuse the tangent samples to soften polygonal bends on loose lengths.
+  // Never move the follicle or the end, or pull tight curls into the scalp.
+  exposure=dot(vec3(before.w,p.w,after.w),vec3(.18,.64,.18));
+  float loose=smoothstep(.04,.52,exposure);
+  if(nodes==20&&k>1&&k<nodes-1)
+    p.xyz+=(before.xyz+after.xyz-2.*p.xyz)*(.07+.18*loose);
   vec3 tangent=d*inversesqrt(max(dot(d,d),1.e-14));
   vec3 v=(modelViewMatrix*vec4(p.xyz,1.)).xyz;
   vec3 line=mat3(modelViewMatrix)*tangent;
   vec3 side=cross(line,v);
   side*=inversesqrt(max(dot(side,side),1.e-14));
   float signSide=(gl_VertexID%2==0)?-1.:1.;
-  float taper=1.-.67*smoothstep(.78,1.,t);
+  // Instance order is a stable prefix at every distance. Vary cuticle
+  // angle and pigment by lock, independently of camera and animation.
+  vec2 seed=fract((float(gl_InstanceID)+.5)*vec2(.618034,.414214));
+  tilt=.045+.036*seed.y;
+  float root=smoothstep(0.,nodes==20?.086:.32,t);
+  float taper=mix(.31+.24*seed.x,1.,root)*(1.-.81*smoothstep(.71,1.,t));
+  // Buried bundles stand for multiple hairs. Individual flyaways do not.
+  taper*=1.-.55*loose;
   float radius=.00015*dye.a*widthScale*taper*length(modelViewMatrix[0].xyz);
   gl_Position=projectionMatrix*vec4(v+side*radius*signSide,1.);
   strand=line;
   viewRay=-v;
   outward=normalMatrix*(p.xyz-skull);
-  exposure=p.w;
-  colour=dye.rgb*dye.rgb;
+  float fade=softAge*softAge;
+  float silver=.19*fade+.68*smoothstep(seed.x,seed.x+.54,.92*fade);
+  vec3 pigment=mix(dye.rgb*dye.rgb,vec3(.25,.235,.213)*(.75+.4*seed.y),silver);
+  colour=pigment*(.79+.16*root+.26*t*t);
 }`;
 
 const fragmentShader=/* glsl */`
 #include <common>
 #include <lights_pars_begin>
 varying vec3 strand,viewRay,outward,colour;
-varying float exposure;
+varying float exposure,tilt;
 vec3 fibreLight(vec3 t,vec3 v,vec3 n,vec3 l){
   float sl=clamp(dot(t,l),-1.,1.);
-  float sum=sl+dot(t,v);
-  float tilt=.07+.085*(fract(colour.x*4177.)-.5);
-  float diffuse=sqrt(max(0.,1.-sl*sl))*(.45+.55*dot(n,l));
-  float primary=exp(-32.*(sum+2.*tilt)*(sum+2.*tilt));
-  float secondary=exp(-11.*(sum-3.*tilt)*(sum-3.*tilt));
-  float rim=max(0.,-dot(l,v));
-  return colour*max(.06,diffuse)*RECIPROCAL_PI+
-    (vec3(.039)*primary+colour*.26*secondary)*smoothstep(-.48,.5,dot(n,l))+
-    sqrt(colour)*.12*rim*rim;
+  float nl=dot(n,l);
+  float lv=dot(l,v);
+  // Longitudinal lobes about the tangent's normal plane. Normalize
+  // the half vector so a backlight cannot turn the whole lock white.
+  float h=(sl+dot(t,v))*inversesqrt(max(.001,2.+2.*lv));
+  float reflection=h+tilt;
+  float scatter=h-1.6*tilt;
+  float primary=exp(-59.*reflection*reflection);
+  float secondary=exp(-18.*scatter*scatter);
+  float diffuse=sqrt(max(0.,1.-sl*sl))*max(.08,.51+.49*nl);
+  float rim=max(0.,-lv);
+  return colour*diffuse*RECIPROCAL_PI+
+    (vec3(.038)*primary+colour*.19*secondary)*smoothstep(-.36,.62,nl)+
+    sqrt(colour)*.105*rim*rim;
 }
 void main(){
   vec3 t=normalize(strand),v=normalize(viewRay),n=normalize(outward);
@@ -115,7 +136,7 @@ void main(){
     #endif
   #endif
   float open=sqrt(max(exposure,0.));
-  gl_FragColor=vec4(colour*fill*RECIPROCAL_PI*(.24+.76*open)+light*(.10+.90*open),1.);
+  gl_FragColor=vec4(colour*fill*RECIPROCAL_PI*(.32+.68*open)+light*(.13+.87*open),1.);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
@@ -195,14 +216,14 @@ function makeSet(set,points,teintes,pose){
 // GLTFLoader resolves accessors referenced only through extras on demand.
 // Ribbons remain visible while the data loads, on stage models without
 // curves, and below the size at which the curves can be resolved.
-export function createPeopleHair(gltf){
+export function createPeopleHair(gltf,softAge={value:0}){
   const ribbons=gltf.scene.getObjectByName('hair');
   const sets=ribbons?.userData.this?.meches;
   if(!sets?.length)return {ready:Promise.resolve(),update(){},dispose(){}};
   const visible=ribbons.visible,head=ribbons.parent;
   const skull=ribbons.position.clone().negate(),centre=new Vector3();
   const motion=createHairMotion();
-  const inverse=new Matrix4(),pose={skull:{value:skull},bend:{value:motion.bend},swing:{value:motion.swing}};
+  const inverse=new Matrix4(),pose={softAge,skull:{value:skull},bend:{value:motion.bend},swing:{value:motion.swing}};
   ribbons.updateWorldMatrix(true,false);
   const links=[['shoulders','Spine3'],['leftArm','LeftArm'],['rightArm','RightArm']].map(([key,name])=>{
     const bone=gltf.scene.getObjectByName(name)??gltf.scene.getObjectByName('Spine3')??head;
@@ -228,7 +249,17 @@ export function createPeopleHair(gltf){
     shader.vertexShader=drapeGLSL+'\n'+shader.vertexShader.replace(
       '#include <begin_vertex>','vec3 transformed=drapeHair(position);');
   }
-  proxy.customDepthMaterial.onBeforeCompile=distant.onBeforeCompile=deform;
+  proxy.customDepthMaterial.onBeforeCompile=deform;
+  // Match the mean pigment of the resolved fibres on the distant cards.
+  distant.onBeforeCompile=shader=>{
+    deform(shader);
+    shader.fragmentShader='uniform float softAge;\n'+shader.fragmentShader.replace(
+      '#include <color_fragment>',`#include <color_fragment>
+      float fade=softAge*softAge;
+      float greyFraction=.19*fade+.68*max(0.,.92*fade-.27);
+      float shade=clamp(sqrt(diffuseColor.r*12.),.48,1.25);
+      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.237,.223,.202)*shade,greyFraction);`);
+  };
   function attach(mesh){
     mesh.matrix.copy(ribbons.matrix);
     mesh.matrixAutoUpdate=false;

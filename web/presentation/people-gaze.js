@@ -63,7 +63,11 @@ export function createGaze(root,rest){
     }
     // A linear morph travels along a chord of the eyeball. Allow for the
     // raised cornea under the closing lid, especially on an oblique gaze.
-    for(const eye of eyes)eye.position.z-=.0021*MathUtils.smoothstep(lid.value,.15,.86);
+    // Peak intrusion is earlier than a full blink. A smile can already
+    // press the centre of the upper lid into the cornea at 30% closure.
+    const inset=.00123*MathUtils.smoothstep(lid.value,.13,.43)
+      +.00087*MathUtils.smoothstep(lid.value,.36,.83);
+    for(const eye of eyes)eye.position.z-=inset;
   }
   return {lid,restore,update};
 }

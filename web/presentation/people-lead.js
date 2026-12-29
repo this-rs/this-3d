@@ -3,6 +3,8 @@
 // Keep the general-purpose SceneV2 catalogue and its crowd budgets unchanged.
 import {AnimationMixer, Group, Quaternion, Vector3} from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {createSkin} from './people-skin.js';
+import {dressLashes} from './people-lashes.js';
 import {createGaze} from './people-gaze.js';
 import {createFaceSun} from './people-sun.js';
 import {dressSurface} from './people-surface.js';
@@ -120,7 +122,7 @@ export function bindWalker(root){
   };
 }
 
-export async function createPeopleLead(bytes){
+export async function createPeopleLead(bytes,options={}){
   leadDocument(bytes);
   const data=bytes.byteOffset||bytes.byteLength!==bytes.buffer.byteLength?bytes.slice().buffer:bytes.buffer;
   const gltf=await new GLTFLoader().parseAsync(data,'');
@@ -129,7 +131,8 @@ export async function createPeopleLead(bytes){
   const mixer=new AnimationMixer(root),walk=bindWalker(root);
   const rest=mixer.clipAction(gltf.animations.find(c=>c.name==='rest')).play();
   const gaze=createGaze(root,rest.getClip());
-  const faceSun=createFaceSun(root);
+  const faceSun=createFaceSun(root),skin=createSkin(root,options);
+  const field={...faceSun.uniforms,...skin.uniforms};
   const geometry=new Set(),materials=new Set(),textures=new Set(),skeletons=new Set();
   root.traverse(obj=>{
     if(!obj.isMesh)return;
@@ -143,16 +146,19 @@ export async function createPeopleLead(bytes){
     if(obj.isSkinnedMesh&&obj.material.name==='hair'){
       materials.add(obj.material);
       const lash=obj.material.clone();
-      Object.assign(lash,{alphaTest:.04,opacity:.64,transparent:true,depthWrite:false,forceSinglePass:true});
+      Object.assign(lash,{alphaTest:.04,opacity:.78,transparent:true,depthWrite:false,forceSinglePass:true});
       obj.material=lash;
+      dressLashes(obj,lash,field);
       obj.castShadow=false;
     }
-    dressSurface(obj,gaze.lid,faceSun.uniforms);
+    dressSurface(obj,gaze.lid,field);
+    if(obj.customDepthMaterial)materials.add(obj.customDepthMaterial);
+    if(obj.customDistanceMaterial)materials.add(obj.customDistanceMaterial);
     const m=obj.material;
     materials.add(m);
     for(const v of Object.values(m))if(v?.isTexture)textures.add(v);
   });
-  const hair=createPeopleHair(gltf);
+  const hair=createPeopleHair(gltf,skin.uniforms.softAge);
   await hair.ready;
   let active=rest;
   function play(name){
@@ -163,7 +169,8 @@ export async function createPeopleLead(bytes){
     active.fadeOut(.32);
     active=next.reset().fadeIn(.32).play();
   }
-  return {group,play,shade:faceSun.shade,
+  if(options.expression&&gltf.animations.some(c=>c.name===options.expression))play(options.expression);
+  return {group,play,setSkin:skin.setSkin,shade:faceSun.shade,
     update(camera,height,seconds,avatar,moving=!!avatar){
       gaze.restore();
       mixer.setTime(seconds);
@@ -174,6 +181,7 @@ export async function createPeopleLead(bytes){
       }
       gaze.update(camera,seconds,1-rest.getEffectiveWeight(),moving);
       group.updateMatrixWorld(true);
+      skin.update(seconds,moving);
       hair.update(camera,height,seconds);
     },
     dispose(){

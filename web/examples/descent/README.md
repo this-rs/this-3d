@@ -38,6 +38,27 @@ For a close look at the same face in the street, use
 `?meteo=0&heure=14&jour=345#peau-ville` or change the fragment to
 `#profil-ville`. Change the hour to see the shadow move with the sun.
 
+For a reproducible smile use
+`?meteo=0&heure=14&jour=345&age=72&veines=1&expression=joy#peau-ville`.
+The lead accepts `age` (26–86 years), `veines` (0–2, default 1) and the name
+of a clip in the embedded GLB, for example `rest`, `joy`, `anger` or `surprise`.
+An unknown clip leaves the lead at rest. The regular player without a People
+export has no character inspector.
+
+The People loader also accepts `createPeopleLead(bytes,{age,veins,expression})`
+and `lead.setSkin({age,veins})` on a live model. Muscle folds use the actual
+morph weights. A damped response to motion and gravity displaces the cheek,
+jaw and exposed soft tissue in the colour and shadow passes. Skin compression
+affects fine relief. Vessels are bind-pose landmarks for this particular
+lead. The age response adds to the age already baked into the export. It
+approximates changes in soft tissue, pigmentation and hair colour, without
+changing the skull or regenerating the underlying anatomy.
+
+The mouth uses the People tissue tags and the visible solid angle in vertex
+alpha to distinguish tongue, lining, gums and enamel. Moving lips occlude
+direct sun. The same geometry participates in the head shadow map.
+Eyelashes and eyebrows preserve projected coverage below one pixel.
+
 The build measures the path to the opposite skin surface in the rest pose
 and stores the exit normal and distance in millimetres in `_SKINPATH`.
 The original GLB is unchanged. The shader estimates red, green and blue
