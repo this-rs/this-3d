@@ -76,12 +76,12 @@ function map(pixels,size,format=THREE.RedFormat) {
 // far up the crown starts, where it is widest and its half width there,
 // all compared to the height. The test reads them again off the trees.
 export const crowns=[
-  [0.04,0.04,0.22],
-  [0.29,0.48,0.16],
-  [0.25,0.44,0.16],
-  [0.29,0.4,0.14],
-  [0.17,0.65,0.16],
-  [0.5,0.6,0.11],
+  [0.04,0.19,0.21],
+  [0.33,0.35,0.15],
+  [0.29,0.44,0.14],
+  [0.29,0.52,0.1],
+  [0.21,0.6,0.13],
+  [0.46,0.65,0.09],
   [0.17,0.23,0.56],
   [0.29,0.48,0.34],
   [0.25,0.27,0.5],
