@@ -4,6 +4,9 @@
 mod cluster;
 mod cook;
 mod geometry;
+pub mod gi_ledger;
+#[cfg(test)]
+mod gi_ledger_reference;
 #[cfg(feature = "glb")]
 pub mod glb;
 pub mod gpu;
