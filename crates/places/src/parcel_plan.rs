@@ -569,13 +569,10 @@ mod tests {
                 assert!(!front.is_empty());
                 // Cross-check actual emitted mesh on a grid, plus probes 0.5 mm
                 // either side of every supplied aperture boundary.
-                let mut xs = (1..w)
-                    .step_by(113)
-                    .map(|x| f64::from(x))
-                    .collect::<Vec<_>>();
+                let mut xs = (1..w).step_by(113).map(f64::from).collect::<Vec<_>>();
                 let mut ys = (1..level.clear_height_mm)
                     .step_by(97)
-                    .map(|y| f64::from(y))
+                    .map(f64::from)
                     .collect::<Vec<_>>();
                 for a in &level.apertures {
                     for edge in a.along_mm {
