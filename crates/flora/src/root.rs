@@ -545,14 +545,18 @@ impl Foot {
         let (middle, r) = self.stem_at(p.y);
         let from = p - middle;
         let r = r * self.girth((-from.z).atan2(from.x), p.y);
-        let mut sum = (-(from.length() - r) / soft).clamp(-40.0, 40.0).exp();
+        // The nearest one, and how much there is of the others beside it.
+        let (mut near, mut sum) = (from.length() - r, 1.0f32);
         for root in &self.roots {
-            let least = root.off(p);
-            if least < 6.0 * soft {
-                sum += (-least / soft).min(40.0).exp();
+            let off = root.off(p);
+            if off < near {
+                sum = 1.0 + sum * ((off - near) / soft).exp();
+                near = off;
+            } else {
+                sum += ((near - off) / soft).exp();
             }
         }
-        -soft * sum.ln()
+        near - soft * sum.ln()
     }
     fn slope(&self, p: Vec3, e: f32) -> Vec3 {
         let d = |v: Vec3| self.off(p + v) - self.off(p - v);
@@ -893,6 +897,27 @@ mod tests {
     use super::*;
     use crate::grow::{Site, grow};
     use crate::species::{beech, pine, spruce};
+
+    /// How far a place is from the bark is what one would measure: a step of one centimetre changes it by about one, wherever that is, roots far out too.
+    #[test]
+    fn a_distance_that_can_be_walked() {
+        for which in [3, 9, 10, 16] {
+            let one = &crate::stand::stand()[which];
+            let foot = one.grown().foot(one.seed);
+            let (side, reach) = (96, foot.reach());
+            let step = 2.0 * reach / side as f32;
+            let ground = foot.ground(side, reach);
+            for (c, d) in ground.iter().enumerate() {
+                for next in [c + 1, c + side] {
+                    if (next == c + 1 && next % side == 0) || next >= side * side {
+                        continue;
+                    }
+                    let steep = (ground[next] - d).abs() / step;
+                    assert!(steep < 2.2, "{which}: {steep} at {c}");
+                }
+            }
+        }
+    }
 
     /// A beam as high everywhere, bent at one end on a bed: e^(−x) (cos x + sin x), from any book (Hetényi, 1946).
     #[test]
