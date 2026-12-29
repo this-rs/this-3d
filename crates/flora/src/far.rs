@@ -11,6 +11,8 @@ use glam::{Vec2, Vec3};
 
 /// How many texels each of the two sides of a portrait has: from the south, and from the east.
 pub const PORTRAIT: [usize; 2] = [256, 512];
+/// Of how many pieces each of its cards is, one over the other.
+const ROWS: usize = 6;
 /// The radius of the thickest wood that is on it, in metres. What is thicker is left to a model without leaves.
 pub const THIN: f32 = 0.05;
 
@@ -82,29 +84,21 @@ pub(crate) fn fill(
     }
 }
 
-impl Mesh {
-    /// A piece of a picture (where it starts across it, and how wide it is) on a card with these two sides. `lit` says which way a point looks, and how open it is.
-    fn card(
-        &mut self,
-        corner: Vec3,
-        sides: [Vec3; 2],
-        part: [f32; 2],
-        lit: impl Fn(Vec3) -> (Vec3, f32),
-    ) {
-        let first = self.at.len() as u32;
-        for (x, t) in [(0.0f32, 0.0f32), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
-            let p = corner + x * sides[0] + t * sides[1];
-            let (normal, open) = lit(p);
-            self.at.push(p);
-            self.normal.push(normal.normalize_or(Vec3::Y));
-            self.uv.push(Vec2::new(part[0] + part[1] * x, t));
-            self.open.push(open);
-        }
-        self.index.extend([0, 1, 2, 0, 2, 3].map(|i| first + i));
-    }
-}
-
 impl Tree {
+    /// The middle of its stem at this height.
+    fn stem(&self, y: f32) -> Vec3 {
+        let points = &self.axes[0].points;
+        let i = points.iter().position(|p| p.y >= y);
+        match i {
+            Some(0) => points[0],
+            Some(i) => {
+                let (a, b) = (points[i - 1], points[i]);
+                a.lerp(b, (y - a.y) / (b.y - a.y))
+            }
+            None => points[points.len() - 1],
+        }
+    }
+
     /// Its leaves and its thin wood from the south and from the east, one picture beside the other ([`PORTRAIT`]), and the two cards that they go on. `twig` is the picture of
     /// a twig of its family.
     pub fn portrait(&self, family: usize, twig: &[u8]) -> (Picture, Mesh) {
@@ -133,11 +127,25 @@ impl Tree {
                 wide: high - low,
                 long: reach(Vec3::Y).1,
             };
-            let part = [0.5 * (mesh.at.len() / 4) as f32, 0.5];
-            let sides = [side * view.wide, Vec3::Y * view.long];
-            mesh.card(view.corner, sides, part, |p| {
-                (0.8 * (p - core).normalize_or(Vec3::Y) + 0.35 * Vec3::Y, 1.0)
-            });
+            // As deep everywhere as the stem is at that height: from the side too, its crown is around it.
+            let first = mesh.at.len() as u32;
+            for row in 0..=ROWS {
+                let t = row as f32 / ROWS as f32;
+                let deep = view.up * self.stem(t * view.long).dot(view.up);
+                for x in [0.0, 1.0] {
+                    let p = view.corner + x * view.wide * side + t * view.long * Vec3::Y + deep;
+                    let away = (p - core).normalize_or(Vec3::Y);
+                    mesh.at.push(p);
+                    mesh.normal.push((0.8 * away + 0.35 * Vec3::Y).normalize());
+                    mesh.uv
+                        .push(Vec2::new(if first > 0 { 0.5 } else { 0.0 } + 0.5 * x, t));
+                    mesh.open.push(1.0);
+                }
+                if row > 0 {
+                    let i = first + 2 * row as u32;
+                    mesh.index.extend([i - 2, i - 1, i + 1, i - 2, i + 1, i]);
+                }
+            }
             look(&view, PORTRAIT, 3, &wood, &sprays, &sky, family, twig)
         });
         (beside(&seen), mesh)

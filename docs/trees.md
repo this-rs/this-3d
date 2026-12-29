@@ -56,9 +56,9 @@ A stem and its roots have one skin, and what is seen on it is what it is made of
 
 ## Further away
 
-A tree that is far cannot have ten thousand twigs, and a few large ones in their place have leaves as long as an arm. So from about forty metres on it has its own
-portrait (`far.rs`): its leaves and its twigs as they are from the south and from the east, on two cards around its stem and its limbs, which stay what they are. The
-picture is made as that of a twig is. It says which way each leaf looks and how much of the sky it sees, and has no sun in it.
+A tree that is far cannot have ten thousand twigs, and a few large ones in their place have leaves as long as an arm. So from about forty metres on it has its
+own portrait (`far.rs`): its leaves and its twigs as they are from the south and from the east, on two cards that bend with its stem, around that and its limbs,
+which stay what they are. The picture is made as that of a twig is. It says which way each leaf looks and how much of the sky it sees, and has no sun in it.
 
 What must stay the same is how much of what is behind it a crown hides, and a test holds that against the tree with all its twigs.
 
@@ -99,7 +99,7 @@ let near = tree.model(1, 104, &DETAILS[0]);           // triangles of its wood a
 | | |
 | --- | --- |
 | `Tree::model` | wood and leaves with normals, places on their pictures and how much sky each point sees: a beech of 44 years has 113 000 triangles beside it, and 12 800 a little further on |
-| `Tree::portrait` | its leaves and twigs from two sides, and the two cards for them: with its wood, 140 to 1 400 triangles at forty metres and 20 to 50 on the horizon |
+| `Tree::portrait` | its leaves and twigs from two sides, and the two cards for them: with its wood, 140 to 1 400 triangles at forty metres and 40 to 70 on the horizon |
 | `bark::grow`, `bark::smooth` | heights, age and open sky of a piece of bark, 55 by 110 cm, that goes on over its edges |
 | `twig::twig(..).picture(..)`, `leaf::grow(..).picture(..)` | the picture of a twig and of a leaf: which way it looks, its veins, its edge |
 | `Tree::foot` | its roots as lines, their skin, how far a place is from the bark, how high the ground is there |
