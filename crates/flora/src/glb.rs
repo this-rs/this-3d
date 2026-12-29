@@ -3,8 +3,8 @@
 //! Its wood and its leaves are two meshes of two materials. How much of the sky gets to each place is in the colours of the points.
 
 use crate::bark::{Relief, tones};
+use crate::far::Picture;
 use crate::model::Model;
-use crate::twig::{TALL, WIDE};
 
 fn srgb(v: f32) -> u8 {
     let v = v.clamp(0.0, 1.0);
@@ -86,18 +86,19 @@ pub fn bark(family: usize, bark: &Relief) -> [Vec<u8>; 2] {
     out
 }
 
-/// The picture of a twig ([`crate::twig::Twig::picture`]) as a colour with how much is covered, and as the way that it looks.
-pub fn twig(family: usize, picture: &[u8]) -> [Vec<u8>; 2] {
+/// The picture of a twig, of a bough or of a whole tree as a colour with how much is covered, and as the way that it looks.
+pub fn leaves(family: usize, picture: &Picture) -> [Vec<u8>; 2] {
     let (old, young): ([f32; 3], [f32; 3]) = [
         ([0.030, 0.062, 0.022], [0.095, 0.155, 0.040]),
         ([0.046, 0.088, 0.020], [0.092, 0.150, 0.034]),
         ([0.048, 0.078, 0.032], [0.110, 0.150, 0.050]),
     ][family];
     let mut out = [vec![], vec![]];
-    for j in (0..TALL).rev() {
-        for i in 0..WIDE {
-            let t: [f32; 4] =
-                std::array::from_fn(|c| picture[4 * (j * WIDE + i) + c] as f32 / 255.0);
+    for j in (0..picture.tall).rev() {
+        for i in 0..picture.wide {
+            let k = j * picture.wide + i;
+            let t: [f32; 4] = std::array::from_fn(|c| picture.texels[4 * k + c] as f32 / 255.0);
+            let light = 0.35 + 0.65 * picture.open[k] as f32 / 255.0;
             let [x, y, tissue] = if t[3] > 0.004 {
                 [t[0], t[1], t[2]].map(|v| v / t[3])
             } else {
@@ -106,11 +107,8 @@ pub fn twig(family: usize, picture: &[u8]) -> [Vec<u8>; 2] {
             let wood = 1.0 - ((tissue - 0.10) / 0.08).clamp(0.0, 1.0);
             let fresh = ((tissue - 0.30) / 0.5).clamp(0.0, 1.0);
             out[0].extend((0..3).map(|c| {
-                srgb(mix(
-                    mix(old[c], young[c], fresh),
-                    [0.11, 0.08, 0.055][c],
-                    wood,
-                ))
+                let leaf = mix(old[c], young[c], fresh);
+                srgb(light * mix(leaf, [0.11, 0.08, 0.055][c], wood))
             }));
             out[0].push((255.0 * t[3]).round() as u8);
             let (x, y) = (2.0 * x - 1.0, 2.0 * y - 1.0);
@@ -126,8 +124,8 @@ fn mix(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
-/// One file. `bark` and `picture` are those of its family.
-pub fn write(family: usize, model: &Model, relief: &Relief, picture: &[u8]) -> Vec<u8> {
+/// One file. `relief` is the bark of its family, and `picture` is what its leaves are drawn with: a twig, a bough or a portrait.
+pub fn write(family: usize, model: &Model, relief: &Relief, picture: &Picture) -> Vec<u8> {
     let mut body: Vec<u8> = vec![];
     let mut views: Vec<String> = vec![];
     let mut accessors: Vec<String> = vec![];
@@ -147,6 +145,9 @@ pub fn write(family: usize, model: &Model, relief: &Relief, picture: &[u8]) -> V
         let floats =
             |v: &mut dyn Iterator<Item = f32>| v.flat_map(f32::to_le_bytes).collect::<Vec<u8>>();
         let n = mesh.at.len();
+        if n == 0 {
+            continue;
+        }
         let (low, high) = mesh
             .at
             .iter()
@@ -212,12 +213,12 @@ pub fn write(family: usize, model: &Model, relief: &Relief, picture: &[u8]) -> V
         ));
     }
     let [colour, look] = bark(family, relief);
-    let [leaf, lean] = twig(family, picture);
+    let [leaf, lean] = leaves(family, picture);
     let images = [
         png(relief.wide, relief.tall, 3, &colour),
         png(relief.wide, relief.tall, 3, &look),
-        png(WIDE, TALL, 4, &leaf),
-        png(WIDE, TALL, 3, &lean),
+        png(picture.wide, picture.tall, 4, &leaf),
+        png(picture.wide, picture.tall, 3, &lean),
     ]
     .map(|p| {
         format!(
@@ -267,7 +268,7 @@ mod tests {
         let one = &stand()[6];
         let relief = crate::bark::smooth(64, 128, 3);
         let leaves = crate::twig::leaves().map(|l| l.picture(64, 96));
-        let picture = crate::twig::twig(1).picture(&leaves);
+        let picture = Picture::twig(crate::twig::twig(1).picture(&leaves));
         let bytes = write(
             1,
             &one.grown().model(1, one.seed, &DETAILS[1]),

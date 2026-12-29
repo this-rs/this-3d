@@ -47,6 +47,53 @@ fn floors(dir: &str) {
     });
 }
 
+/// Limbs from above, and whole trees from three sides, as they stand for themselves further away.
+fn far(dir: &str) {
+    use this_3d_flora::{far::Picture, stand::stand, twig};
+    let leaves = twig::leaves().map(|l| l.picture(256, 384));
+    let show = |name: &str, all: &[Picture]| {
+        let (wide, tall) = (all[0].wide, all[0].tall);
+        ppm(
+            &format!("{dir}/{name}.ppm"),
+            wide * all.len(),
+            tall,
+            |i, j| {
+                let (of, k) = (&all[i / wide], (tall - 1 - j) * wide + i % wide);
+                let t = &of.texels[4 * k..4 * k + 4];
+                let c = t[3] as f32 / 255.0;
+                let [x, y, tissue] = [t[0], t[1], t[2]].map(|v| v as f32 / (t[3] as f32).max(1.0));
+                let sun = (0.5 * (2.0 * x - 1.0) + 0.4 * (2.0 * y - 1.0) + 0.75).max(0.0);
+                let own = if tissue < 0.1 {
+                    [0.12, 0.09, 0.06]
+                } else {
+                    [0.05, 0.10, 0.03]
+                };
+                let light = (0.35 + 0.8 * sun) * (0.3 + 0.7 * of.open[k] as f32 / 255.0);
+                own.map(|v| c * v * (0.6 + tissue) * light + (1.0 - c) * 0.6)
+            },
+        );
+    };
+    let of = |k: usize| {
+        let one = &stand()[k];
+        let twig = twig::twig(one.family).picture(&leaves);
+        (one.grown(), one.family, twig)
+    };
+    show(
+        "boughs",
+        &[4, 10, 16].map(|k| {
+            let (tree, family, twig) = of(k);
+            tree.bough(family, &twig)
+        }),
+    );
+    show(
+        "portraits",
+        &[3, 10, 16].map(|k| {
+            let (tree, family, twig) = of(k);
+            tree.portrait(family, &twig).0
+        }),
+    );
+}
+
 /// Feet of trees as the solver makes them, side by side, from a man's height.
 fn feet(dir: &str, kinds: &[this_3d_flora::bark::Relief; 3]) {
     use glam::{Mat3, Vec2, Vec3};
@@ -191,6 +238,7 @@ fn feet(dir: &str, kinds: &[this_3d_flora::bark::Relief; 3]) {
 fn main() {
     let dir = std::env::args().nth(1).unwrap_or(".".into());
     floors(&dir);
+    far(&dir);
     if std::env::args().nth(2).as_deref() == Some("floors") {
         return;
     }

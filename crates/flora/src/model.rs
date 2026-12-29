@@ -5,6 +5,7 @@
 
 use crate::grow::Tree;
 use crate::light::Canopy;
+use crate::mesh::Spray;
 use crate::root::{BARK, flares};
 use crate::twig::{BESIDE, CENTRE, END, HANG, SCALE, TALL, WIDE};
 use glam::{Vec2, Vec3};
@@ -21,13 +22,13 @@ pub struct Detail {
     pub least: f32,
     /// How far what is drawn of its wood may stray from it, in metres: a limb that is almost straight needs few points.
     pub strays: f32,
-    /// How many of its sprays there are at most. Fewer of them are larger, and cover as much.
+    /// How many of its sprays there are at most. Fewer of them are larger, and cover as much. With none, its crown is [`Tree::crown`].
     pub sprays: usize,
     /// Whether a spray hangs down to its sides, or is flat.
     pub folded: bool,
 }
-/// From beside it to the horizon.
-pub const DETAILS: [Detail; 4] = [
+/// From beside it to where it is not much more than a finger's breadth. Further away it is a picture of itself ([`crate::Tree::portrait`]).
+pub const DETAILS: [Detail; 3] = [
     Detail {
         foot: Some(0.24),
         round: 0.9,
@@ -49,15 +50,7 @@ pub const DETAILS: [Detail; 4] = [
         round: 0.40,
         least: 0.060,
         strays: 0.06,
-        sprays: 600,
-        folded: false,
-    },
-    Detail {
-        foot: None,
-        round: 0.30,
-        least: 0.120,
-        strays: 0.25,
-        sprays: 110,
+        sprays: 0,
         folded: false,
     },
 ];
@@ -66,7 +59,7 @@ pub const DETAILS: [Detail; 4] = [
 pub struct Mesh {
     pub at: Vec<Vec3>,
     pub normal: Vec<Vec3>,
-    /// On the wood: pictures of the bark around it, and up it. On the leaves: from the lower left corner of the picture of the twig.
+    /// On the wood: pictures of the bark around it, and up it. On the leaves: from the lower left corner of the picture of the twig, or of the bough.
     pub uv: Vec<Vec2>,
     /// How much of the sky gets there, from 0 to 1.
     pub open: Vec<f32>,
@@ -90,29 +83,25 @@ impl Model {
 const SPREAD: [f32; 3] = [1.28, 1.0, 1.30];
 const RISE: [f32; 3] = [0.72, 0.72, 1.2];
 
+/// How much of the sky gets to a place in a crown, from 0 to 1.
+pub(crate) fn sky(sprays: &[Spray]) -> impl Fn(Vec3) -> f32 {
+    let leaves = (sprays.iter()).map(|s| (s.centre(), 2.0 * s.along.length() * s.across.length()));
+    let canopy = Canopy::new(0.4, leaves);
+    move |p| {
+        let six = (0..6).map(|k| {
+            let turn = k as f32 * TAU / 6.0;
+            Vec3::new(turn.cos(), 0.6, turn.sin()).normalize()
+        });
+        (0.4 * canopy.through(p, Vec3::Y) + 0.1 * six.map(|d| canopy.through(p, d)).sum::<f32>())
+            .powf(0.7)
+    }
+}
+
 impl Tree {
     /// `family`: that of its twig ([`crate::twig::twig`]). `seed`: that of its roots.
     pub fn model(&self, family: usize, seed: u64, detail: &Detail) -> Model {
         let sprays = self.sprays();
-        let canopy = Canopy::new(
-            0.4,
-            sprays
-                .iter()
-                .map(|s| (s.centre(), 2.0 * s.along.length() * s.across.length())),
-        );
-        let sky = |p: Vec3| {
-            let six = (0..6).map(|k| {
-                Vec3::new(
-                    (k as f32 * TAU / 6.0).cos(),
-                    0.6,
-                    (k as f32 * TAU / 6.0).sin(),
-                )
-                .normalize()
-            });
-            (0.4 * canopy.through(p, Vec3::Y)
-                + 0.1 * six.map(|d| canopy.through(p, d)).sum::<f32>())
-            .powf(0.7)
-        };
+        let sky = sky(&sprays);
         let mut out = Model::default();
         out.foot = self.timber(&mut out.wood, seed, detail, &sky);
 
@@ -121,75 +110,9 @@ impl Tree {
         let kept = (detail.sprays as f32 / sprays.len().max(1) as f32).min(1.0);
         let grown = kept.sqrt().recip();
         let mut dice = crate::Dice::new(seed ^ 0x5147);
-        let mesh = &mut out.leaves;
         for s in sprays.iter().filter(|_| dice.draw() < kept) {
-            let (l, w) = (s.along.length(), s.across.length());
-            let (to, side) = (
-                s.along.normalize_or(Vec3::Y),
-                s.across.normalize_or(Vec3::X),
-            );
-            let up = side.cross(to).normalize_or(Vec3::Y);
-            let up = if up.y < 0.0 { -up } else { up };
-            let ahead = (TALL as f32 - 2.0 - END) / SCALE;
             let open = sky(s.centre());
-            // One that stands for many is around the middle of what it stands for, and not further out than any of them.
-            let from =
-                s.foot - to * (0.5 * l * (grown - 1.0) * ((grown - 1.4) / 1.6).clamp(0.0, 1.0));
-            // Needles stand all around: two cuts through them. A twig of a spruce is another thing from its side.
-            for cut in 0..if family == 1 { 1 } else { 2 } {
-                let flank = cut == 1 && family == 0;
-                let (across, off) = if cut == 0 { (side, up) } else { (up, side) };
-                let wide = if flank {
-                    (62.0 / SCALE).min(w)
-                } else {
-                    (SPREAD[family] * w).min((CENTRE - 2.0) / SCALE)
-                };
-                let first = mesh.at.len() as u32;
-                let folded = detail.folded && !flank;
-                let columns: &[f32] = if folded {
-                    &[-1.0, 0.0, 1.0]
-                } else {
-                    &[-1.0, 1.0]
-                };
-                for far in [false, true] {
-                    for &x in columns {
-                        let step = if flank {
-                            0.0
-                        } else {
-                            RISE[family] * wide * x.abs() * if folded { 1.0 } else { 0.6 }
-                        };
-                        let ahead = if s.beyond > 0.0 {
-                            step.min(s.beyond)
-                        } else {
-                            ahead
-                        };
-                        let t = if far { l + ahead } else { step.min(l) };
-                        let drop = if flank {
-                            0.0
-                        } else {
-                            -HANG[family] * wide * x.abs()
-                        };
-                        let p = from + grown * (to * t + across * (wide * x) + off * drop);
-                        let away = (p - core).normalize_or(Vec3::Y);
-                        let face = if off.dot(away) < 0.0 { -off } else { off };
-                        mesh.at.push(p);
-                        mesh.normal.push(
-                            (0.62 * away + 0.45 * face + 0.15 * Vec3::Y).normalize_or(Vec3::Y),
-                        );
-                        let middle = if flank { BESIDE } else { CENTRE };
-                        mesh.uv.push(Vec2::new(
-                            (middle + wide * x * SCALE) / WIDE as f32,
-                            (END - (s.beyond + l - t) * SCALE) / TALL as f32,
-                        ));
-                        mesh.open.push(open);
-                    }
-                }
-                let n = columns.len() as u32;
-                for i in first..first + n - 1 {
-                    mesh.index
-                        .extend([i, i + 1, i + n, i + 1, i + n + 1, i + n]);
-                }
-            }
+            card(&mut out.leaves, s, family, grown, detail.folded, core, open);
         }
         out
     }
@@ -319,6 +242,82 @@ impl Tree {
     }
 }
 
+/// A spray as a picture of its twig, `grown` times as large as it is, that looks away from `core`.
+pub(crate) fn card(
+    mesh: &mut Mesh,
+    s: &Spray,
+    family: usize,
+    grown: f32,
+    folds: bool,
+    core: Vec3,
+    open: f32,
+) {
+    let (l, w) = (s.along.length(), s.across.length());
+    let (to, side) = (
+        s.along.normalize_or(Vec3::Y),
+        s.across.normalize_or(Vec3::X),
+    );
+    let up = side.cross(to).normalize_or(Vec3::Y);
+    let up = if up.y < 0.0 { -up } else { up };
+    let ahead = (TALL as f32 - 2.0 - END) / SCALE;
+    // One that stands for many is around the middle of what it stands for, and not further out than any of them.
+    let from = s.foot - to * (0.5 * l * (grown - 1.0) * ((grown - 1.4) / 1.6).clamp(0.0, 1.0));
+    // Needles stand all around: two cuts through them. A twig of a spruce is another thing from its side.
+    for cut in 0..if family == 1 { 1 } else { 2 } {
+        let flank = cut == 1 && family == 0;
+        let (across, off) = if cut == 0 { (side, up) } else { (up, side) };
+        let wide = if flank {
+            (62.0 / SCALE).min(w)
+        } else {
+            (SPREAD[family] * w).min((CENTRE - 2.0) / SCALE)
+        };
+        let first = mesh.at.len() as u32;
+        let folded = folds && !flank;
+        let columns: &[f32] = if folded {
+            &[-1.0, 0.0, 1.0]
+        } else {
+            &[-1.0, 1.0]
+        };
+        for far in [false, true] {
+            for &x in columns {
+                let step = if flank {
+                    0.0
+                } else {
+                    RISE[family] * wide * x.abs() * if folded { 1.0 } else { 0.6 }
+                };
+                let ahead = if s.beyond > 0.0 {
+                    step.min(s.beyond)
+                } else {
+                    ahead
+                };
+                let t = if far { l + ahead } else { step.min(l) };
+                let drop = if flank {
+                    0.0
+                } else {
+                    -HANG[family] * wide * x.abs()
+                };
+                let p = from + grown * (to * t + across * (wide * x) + off * drop);
+                let away = (p - core).normalize_or(Vec3::Y);
+                let face = if off.dot(away) < 0.0 { -off } else { off };
+                mesh.at.push(p);
+                mesh.normal
+                    .push((0.62 * away + 0.45 * face + 0.15 * Vec3::Y).normalize_or(Vec3::Y));
+                let middle = if flank { BESIDE } else { CENTRE };
+                mesh.uv.push(Vec2::new(
+                    (middle + wide * x * SCALE) / WIDE as f32,
+                    (END - (s.beyond + l - t) * SCALE) / TALL as f32,
+                ));
+                mesh.open.push(open);
+            }
+        }
+        let n = columns.len() as u32;
+        for i in first..first + n - 1 {
+            mesh.index
+                .extend([i, i + 1, i + n, i + 1, i + n + 1, i + n]);
+        }
+    }
+}
+
 /// As few of the points of a line as leave it within `strays` of where it was, and as thick (Ramer, 1972; Douglas and Peucker, 1973).
 fn straight(line: &[(Vec3, f32)], strays: f32) -> Vec<(Vec3, f32)> {
     let mut keep = vec![false; line.len()];
@@ -356,24 +355,94 @@ fn tiles(r: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::far::{SIDE, fill};
     use crate::stand::stand;
 
-    /// Every level is a sound mesh, much lighter than the one before it, as tall and as wide.
+    /// How many square metres of what is behind it a crown hides from who looks from the south, from the east and from above.
+    fn hides(wood: &Mesh, leaves: &Mesh, texels: &[u8], [wide, tall]: [usize; 2]) -> [f32; 3] {
+        const N: usize = 1024;
+        const TEXEL: f32 = 0.04;
+        [[0, 1], [2, 1], [0, 2]].map(|[side, to]| {
+            let mut hidden = vec![false; N * N];
+            for mesh in [wood, leaves] {
+                for t in mesh.index.chunks(3) {
+                    let t = [t[0], t[1], t[2]].map(|i| i as usize);
+                    let p = t.map(|i| {
+                        let low = if to == 1 { 0.0 } else { 0.5 };
+                        let (x, y) = (mesh.at[i][side], mesh.at[i][to]);
+                        Vec3::new(x, y, 0.0) / (TEXEL * N as f32) + Vec3::new(0.5, low, 0.0)
+                    });
+                    fill([N, N], p, |x, y, w| {
+                        let q: Vec2 = (0..3).map(|k| w[k] * mesh.uv[t[k]]).sum();
+                        let at = |v: f32, n: usize| ((v * n as f32).max(0.0) as usize).min(n - 1);
+                        let k = 4 * (at(q.y, tall) * wide + at(q.x, wide)) + 3;
+                        if std::ptr::eq(mesh, wood) || texels[k] > 127 {
+                            hidden[y * N + x] = true;
+                        }
+                    });
+                }
+            }
+            TEXEL * TEXEL * hidden.iter().filter(|h| **h).count() as f32
+        })
+    }
+
+    /// Whatever it is made of, a crown hides as much of what is behind it, is as tall and as wide, and is much lighter the further it is.
     #[test]
-    fn four_levels_of_one_tree() {
+    fn a_tree_that_goes_away() {
         for which in [3, 10, 16] {
             let one = &stand()[which];
             let tree = one.grown();
+            let small = crate::twig::leaves().map(|l| l.picture(64, 96));
+            let twig = crate::twig::twig(one.family).picture(&small);
+            let bough = tree.bough(one.family, &twig);
+            let (portrait, cards) = tree.portrait(one.family, &twig);
+            let crown = tree.crown(one.family, &bough, 160);
+            let none = Mesh::default();
             let mut last = usize::MAX;
-            let (mut size, mut leafy) = (Vec2::ZERO, 0.0f32);
+            let (mut size, mut near) = (Vec2::ZERO, [0.0f32; 3]);
+            for (level, detail) in DETAILS.iter().map(Some).chain([None]).enumerate() {
+                let model = detail.map(|d| tree.model(one.family, one.seed, d));
+                let wood = model.as_ref().map(|m| &m.wood).unwrap_or(&none);
+                let (mesh, texels, sides) = match (&model, detail) {
+                    (Some(m), Some(d)) if d.sprays > 0 => (&m.leaves, &twig, [WIDE, TALL]),
+                    (Some(_), _) => (&crown, &bough.texels, [SIDE; 2]),
+                    _ => (&cards, &portrait.texels, [portrait.wide, portrait.tall]),
+                };
+                let triangles = (wood.index.len() + mesh.index.len()) / 3;
+                assert!(
+                    triangles * 2 < last,
+                    "level {level}: {triangles} triangles after {last}"
+                );
+                last = triangles;
+                let hidden = hides(wood, mesh, texels, sides);
+                let tall = mesh.at.iter().map(|p| p.y).fold(0.0, f32::max);
+                let wide = (mesh.at.iter()).map(|p| p.x.hypot(p.z)).fold(0.0, f32::max);
+                if level == 0 {
+                    (size, near) = (Vec2::new(tall, wide), hidden);
+                }
+                for (now, near) in hidden.iter().zip(near) {
+                    assert!(
+                        (0.68..1.32).contains(&(now / near)),
+                        "{which}, level {level}: it hides {now} m², and {near} beside it"
+                    );
+                }
+                assert!(
+                    (tall / size.x - 1.0).abs() < 0.10 && (wide / size.y - 1.0).abs() < 0.35,
+                    "{which}, level {level}: {tall} by {wide}, and {size}"
+                );
+            }
+            assert!(last < 10, "{last} triangles on the horizon");
+        }
+    }
+
+    /// Every level is a sound mesh.
+    #[test]
+    fn meshes_that_hold_together() {
+        for which in [3, 10, 16] {
+            let one = &stand()[which];
+            let tree = one.grown();
             for (level, detail) in DETAILS.iter().enumerate() {
                 let model = tree.model(one.family, one.seed, detail);
-                assert!(
-                    model.triangles() * 2 < last,
-                    "level {level}: {} triangles after {last}",
-                    model.triangles()
-                );
-                last = model.triangles();
                 // The foot comes first, and nothing else of the wood reaches the ground where there is one.
                 assert_eq!(model.foot > 0, detail.foot.is_some());
                 assert!(model.foot < model.wood.index.len());
@@ -384,47 +453,17 @@ mod tests {
                 assert_eq!(low > 0.05, detail.foot.is_some(), "level {level}: {low}");
                 for mesh in [&model.wood, &model.leaves] {
                     let n = mesh.at.len();
-                    assert!(n > 0 && [mesh.normal.len(), mesh.uv.len(), mesh.open.len()] == [n; 3]);
+                    assert!(
+                        (n > 0 || detail.sprays == 0)
+                            && [mesh.normal.len(), mesh.uv.len(), mesh.open.len()] == [n; 3]
+                    );
                     assert!(mesh.index.iter().all(|&i| (i as usize) < n));
                     assert!(mesh.normal.iter().all(|v| (v.length() - 1.0).abs() < 1e-3));
                     assert!(mesh.open.iter().all(|o| (0.0..=1.0).contains(o)));
                 }
-                assert!(
-                    model
-                        .leaves
-                        .uv
-                        .iter()
-                        .all(|v| v.min_element() > -1e-3 && v.max_element() < 1.001)
-                );
-                let tall = model.leaves.at.iter().map(|p| p.y).fold(0.0, f32::max);
-                let wide = model
-                    .leaves
-                    .at
-                    .iter()
-                    .map(|p| p.x.hypot(p.z))
-                    .fold(0.0, f32::max);
-                // Fewer sprays, and larger ones: they cover as much.
-                let area: f32 = (model.leaves.index.chunks(3))
-                    .map(|t| {
-                        let [a, b, c] = [t[0], t[1], t[2]].map(|i| model.leaves.at[i as usize]);
-                        0.5 * (b - a).cross(c - a).length()
-                    })
-                    .sum();
-                if level == 0 {
-                    size = Vec2::new(tall, wide);
-                    leafy = area;
-                }
-                assert!(
-                    (0.7..1.4).contains(&(area / leafy)),
-                    "level {level}: {area} m² of leaves, and {leafy} beside it"
-                );
-                assert!(
-                    (tall / size.x - 1.0).abs() < if level < 3 { 0.10 } else { 0.18 }
-                        && (wide / size.y - 1.0).abs() < 0.35,
-                    "level {level}: {tall} by {wide}, and {size}"
-                );
+                let uv = &model.leaves.uv;
+                assert!((uv.iter()).all(|v| v.min_element() > -1e-3 && v.max_element() < 1.001));
             }
-            assert!(last < 900, "{last} triangles on the horizon");
         }
     }
 
