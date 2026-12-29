@@ -1,0 +1,63 @@
+name: Source parcel consumer receipts
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/parcel-consumer-receipts.yml'
+      - 'crates/places/src/parcel_asset.rs'
+      - 'crates/places/examples/parcel_asset.rs'
+      - 'crates/places/examples/parcel_asset_scene.rs'
+      - 'crates/places/src/parcel_plan.rs'
+      - 'web/src/parcel-admission.js'
+      - 'web/src/parcel-source.js'
+      - 'web/test/parcel-source-live.test.mjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source-parcel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: this-rs/this-3d
+          ref: d3f46e0851f963258b3b8d99d7bd91c1943f531a
+          path: exact-source-437
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Record exact candidate and source commits
+        run: |
+          mkdir -p parcel-qualification
+          git rev-parse HEAD > parcel-qualification/commit.txt
+          git rev-parse 'HEAD^{tree}' > parcel-qualification/tree.txt
+          git -C exact-source-437 rev-parse HEAD > parcel-qualification/source.txt
+          test "$(cat parcel-qualification/source.txt)" = d3f46e0851f963258b3b8d99d7bd91c1943f531a
+      - name: Install only locked live source dependencies
+        run: cd exact-source-437/web && npm ci --ignore-scripts --no-audit --no-fund
+      - name: Test native compile and independent source chart controls
+        run: |
+          cargo test --locked -p this-3d-places --lib parcel_asset::tests -- --nocapture
+          node web/test/parcel-source-live.test.mjs exact-source-437/web
+      - name: Export both actual waterfront cafes and validate every visual solid
+        run: |
+          cargo build --release --locked -p this-3d-places --example parcel_asset --example parcel_asset_scene
+          for n in 2 7; do
+            OUT="$PWD/parcel-qualification/$n"
+            target/release/examples/parcel_asset "$OUT" "nadir/1/front/15/16383/16384/13721/waterfront/1/$n/1"
+            node web/test/parcel-source-live.test.mjs exact-source-437/web "$OUT"
+            SCENE="$PWD/parcel-qualification/scene/$n"
+            target/release/examples/parcel_asset_scene "$OUT" "$SCENE"
+            (cd "$SCENE" && sha256sum level-*.clus place.pics scene.json > SHA256SUMS)
+          done
+          (cd parcel-qualification && sha256sum {2,7}/{level-*.glb,plan.json,receipt.json} > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: parcel-consumer-native-authored
+          path: parcel-qualification/

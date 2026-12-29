@@ -18,6 +18,7 @@ pub mod interior;
 pub mod mason;
 pub mod matter;
 pub mod noise;
+pub mod parcel_asset;
 pub mod parcel_plan;
 pub mod shapes;
 
