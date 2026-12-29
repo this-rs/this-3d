@@ -752,7 +752,7 @@ impl Someone {
         let p = self.stood(bones, &[]);
         for side in ["Left", "Right"] {
             for (from, to, first, last) in [
-                ("Arm", "ForeArm", 0.50, 0.85),
+                ("Arm", "ForeArm", 0.50, 0.80),
                 ("ForeArm", "Hand", 0.25, 0.92),
                 ("UpLeg", "Leg", 0.45, 0.85),
                 ("Leg", "Foot", 0.25, 0.85),
@@ -896,15 +896,16 @@ impl Someone {
                 .filter(|(k, _)| folded[*k])
             {
                 let much = looks[k].length() * 1e6;
-                let o = of
-                    .entry(self.nearest_bone(rank, t[0] as usize))
-                    .or_default();
+                // (A limb is one, whatever the bones inside it.)
+                let mut by = self.nearest_bone(rank, t[0] as usize);
+                by.truncate(by.find("Roll").unwrap_or(by.len()));
+                let o = of.entry(by).or_default();
                 o.0 += much;
                 o.1 += p[t[0] as usize] * much;
             }
             for (by, (much, sum)) in of {
                 let least = if by.contains("Hand") {
-                    40.0
+                    50.0
                 } else if ["Arm", "Shoulder", "Spine", "ToeBase"]
                     .iter()
                     .any(|n| by.ends_with(n) || by.contains("Spine"))

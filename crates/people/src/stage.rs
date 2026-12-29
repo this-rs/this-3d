@@ -256,14 +256,21 @@ fn bends(follows: &[Follows]) -> Vec<Vec<Vec3>> {
     all
 }
 
-/// The same with about `aim` triangles; which point each of those that are left was. (`follows`: what it bends with. Its triangles stay small where it does: large ones make a facet of a fold.)
-fn less(m: &mut Mesh, names: &[String], follows: &[Follows], aim: usize) -> Vec<usize> {
+/// The same with about `aim` triangles; which point each of those that are left was. (`follows`: what it bends with. Its triangles stay small where it does: large ones make a facet of a fold. `opened`: where its points are when no part of a body lies on another: which
+/// of them are needed is seen there, not under an arm that hangs, where one side of a fold is as near to the other as to itself.)
+fn less(
+    m: &mut Mesh,
+    names: &[String],
+    follows: &[Follows],
+    opened: Option<&[Vec3]>,
+    aim: usize,
+) -> Vec<usize> {
     let moves = if m.shapes.is_empty() {
         bends(follows)
     } else {
         grouped(m, names)
     };
-    let indices = fewer(&m.places, &m.indices, &moves, aim);
+    let indices = fewer(opened.unwrap_or(&m.places), &m.indices, &moves, aim);
     let (kept, old) = only(m, &indices);
     *m = kept;
     old
@@ -597,21 +604,32 @@ pub(crate) fn lighter(p: &Person, form: crate::glb::Form) -> (Person, Mesh) {
             under_hair(&b.skin.0, m, thick, *skull);
         }
     }
-    less(&mut p.skins[0].0, &names, &[], aims.face);
-    less(&mut p.skins[1].0, &names, &[], aims.scalp);
-    less(&mut p.mouth, &names, &[], aims.mouth);
+    less(&mut p.skins[0].0, &names, &[], None, aims.face);
+    less(&mut p.skins[1].0, &names, &[], None, aims.scalp);
+    less(&mut p.mouth, &names, &[], None, aims.mouth);
     for (centre, b) in &mut p.eyes {
         *b = eye(*centre, b);
     }
     if let Some(b) = &mut p.body {
-        let old = less(&mut b.skin.0, &names, &b.skin.1, aims.skin);
+        let open = crate::attire::opened(b, &b.skin.0.places, &b.links);
+        let worn: Vec<Option<Vec<Vec3>>> = b
+            .worn
+            .iter()
+            .map(|w| {
+                crate::close::NAMES
+                    .contains(&w.name)
+                    .then(|| crate::attire::opened(b, &w.mesh.places, &w.links))
+            })
+            .collect();
+        let old = less(&mut b.skin.0, &names, &b.skin.1, Some(&open), aims.skin);
         b.skin.1 = old.iter().map(|i| b.skin.1[*i]).collect();
         b.links = old.iter().map(|i| b.links[*i]).collect();
-        for w in &mut b.worn {
+        for (w, open) in b.worn.iter_mut().zip(&worn) {
             let old = less(
                 &mut w.mesh,
                 &names,
                 &w.follows,
+                open.as_deref(),
                 if w.maps.is_some() {
                     aims.cloth
                 } else {

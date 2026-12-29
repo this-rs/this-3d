@@ -11,6 +11,7 @@ use this_3d_people::frame::{Frame, JOINTS, joint, rolls};
 use this_3d_people::genes::Dice;
 use this_3d_people::live::{Bend, TERMS, terms};
 use this_3d_people::rays::each;
+use this_3d_people::sheet;
 
 struct Rig {
     names: Vec<String>,
@@ -331,6 +332,7 @@ fn main() {
         .fold(0.0, f64::max);
     assert!(off < 5e-5, "their body at rest is {off} m from ours");
     let inside = rolls(&f.joints);
+    let near = sheet::around(f.mean.len(), &f.triangles);
     let mut bends = Vec::new();
     for (of, many) in [
         ("spine1", 500),
@@ -352,6 +354,18 @@ fn main() {
         };
         for side in sides {
             let k = joint(&format!("{side}{of}"));
+            // Where an arm, or a thigh, folds the skin of a trunk.
+            let folds: Vec<f32> = f
+                .mean
+                .iter()
+                .map(|q| {
+                    let far = q.distance(f.joints[k]);
+                    f32::from(u8::from(match of {
+                        "uparm" | "upleg" => far < 0.20,
+                        _ => false,
+                    }))
+                })
+                .collect();
             let mut d = Dice(0xF1E5 + k as u64);
             let mut poses = Vec::new();
             while poses.len() < many {
@@ -377,7 +391,16 @@ fn main() {
                 for (b, (_, p)) in JOINTS.iter().enumerate().skip(1) {
                     at.push(at[*p] + turn[*p] * (f.joints[b] - f.joints[*p]).as_dvec3());
                 }
-                let (skin, bones) = (rig.skin(&j, true), rig.skin(&j, false));
+                let (mut skin, bones) = (rig.skin(&j, true), rig.skin(&j, false));
+                // (Between an arm and a chest, or a neck, two skins that touch are one behind the other in what was learnt: a fold has a round bottom.)
+                if folds.iter().any(|m| *m > 0.0) {
+                    let mut p: Vec<Vec3> = skin.iter().map(|q| q.as_vec3()).collect();
+                    let was = p.clone();
+                    sheet::unfolded(&mut p, &f.triangles, &near, &folds, 40);
+                    for (q, (a, b)) in skin.iter_mut().zip(p.iter().zip(&was)) {
+                        *q += (*a - *b).as_dvec3();
+                    }
+                }
                 let mut worst = 0.0f64;
                 let mut lacks = Vec::with_capacity(skin.len());
                 let mut moves = Vec::with_capacity(skin.len());

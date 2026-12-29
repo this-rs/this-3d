@@ -245,6 +245,28 @@ impl Live {
             }
         }
     }
+    /// Each among its neighbours, three times.
+    fn evened(&self, mut n: Vec<[f32; 3]>) -> Vec<[f32; 3]> {
+        for _ in 0..3 {
+            let was = n.clone();
+            n.fill([0.0; 3]);
+            for t in &self.triangles {
+                let [a, b, c] = t.map(|i| was[i as usize]);
+                let s: [f32; 3] = std::array::from_fn(|k| a[k] + b[k] + c[k]);
+                for i in t {
+                    let n = &mut n[*i as usize];
+                    for k in 0..3 {
+                        n[k] += s[k];
+                    }
+                }
+            }
+            for n in &mut n {
+                let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-20);
+                *n = n.map(|x| x / l);
+            }
+        }
+        n
+    }
     fn normals(&self, p: &[[f32; 3]]) -> Vec<[f32; 3]> {
         let mut n = vec![[0.0f32; 3]; p.len()];
         for t in &self.triangles {
@@ -334,9 +356,10 @@ impl Live {
                 *w = *n;
             }
         }
-        self.normals(&at)
+        // (Each as those around it do: how one point of a fold looks is chance, how a finger's breadth of it does is not.)
+        self.evened(self.normals(&at))
             .iter()
-            .zip(was)
+            .zip(self.evened(was))
             .zip(about)
             .zip(at.iter().zip(&self.places))
             .map(|(((is, was), q), (at, p))| {
@@ -720,15 +743,20 @@ pub fn rotated(q: [f32; 4], v: [f32; 3]) -> [f32; 3] {
     let u = cross(own, t);
     std::array::from_fn(|k| v[k] + q[3] * t[k] + u[k])
 }
-/// Where a point of the file is, and how it has turned, when it goes with three points (`link`) that stand so (`Live::held`): nothing if it goes with none.
-pub fn on(l: [u16; 4], p: [f32; 3], held: &[Stands]) -> Option<([f32; 3], [f32; 4])> {
+/// The three points that one goes with, and how much with each: nothing if it goes with none.
+pub fn three(l: [u16; 4]) -> Option<[(usize, f32); 3]> {
     if l[0] == NONE {
         return None;
     }
     let (a, b) = (f32::from(l[3] & 255) / 255.0, f32::from(l[3] >> 8) / 255.0);
+    let [x, y, z] = [l[0], l[1], l[2]].map(usize::from);
+    Some([(x, a), (y, b), (z, 1.0 - a - b)])
+}
+/// Where a point of the file is, and how it has turned, when it goes with three points (`link`) that stand so (`Live::held`): nothing if it goes with none.
+pub fn on(l: [u16; 4], p: [f32; 3], held: &[Stands]) -> Option<([f32; 3], [f32; 4])> {
     let (mut at, mut over, mut q) = ([0.0f32; 3], p, [0.0f32; 4]);
-    for (k, w) in [a, b, 1.0 - a - b].into_iter().enumerate() {
-        let s = held.get(l[k] as usize)?;
+    for (k, w) in three(l)? {
+        let s = held.get(k)?;
         for c in 0..3 {
             at[c] += s.at[c] * w;
             over[c] -= s.from[c] * w;

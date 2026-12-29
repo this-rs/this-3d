@@ -638,12 +638,13 @@ pub(crate) fn welded(p: &[Vec3], key: &[Vec3], indices: &[u32]) -> Vec<Vec3> {
         .collect()
 }
 
-/// Cuts each side whose two ends are `near` in two, on the curve that its normals tell; a side is cut the same way for the two triangles that share it, and nothing opens.
+/// Cuts each side whose two ends are `near` in two, on the curve that its normals tell (`from`: the points of the body that each is between, and its part of each); a side is cut the same way for the two triangles that share it, and nothing opens.
 fn finer(
     m: &mut Mesh,
     follows: &mut Vec<Follows>,
     mean: &mut Vec<Vec3>,
     neck: &mut Vec<f32>,
+    from: &mut Vec<Vec<(usize, f32)>>,
     near: impl Fn(Vec3) -> bool,
 ) {
     let cut: Vec<bool> = mean.iter().map(|q| near(*q)).collect();
@@ -671,6 +672,14 @@ fn finer(
                 let middle = (p + q) * 0.5;
                 mean.push(middle + (n * (p - middle).dot(n) + o * (q - middle).dot(o)) * 0.25);
                 follows.push(Follows::between([(&follows[i], 0.5), (&follows[j], 0.5)]));
+                let mut of: Vec<(usize, f32)> = from[i].iter().map(|x| (x.0, 0.5 * x.1)).collect();
+                for (k, w) in &from[j] {
+                    match of.iter_mut().find(|x| x.0 == *k) {
+                        Some(x) => x.1 += 0.5 * w,
+                        None => of.push((*k, 0.5 * w)),
+                    }
+                }
+                from.push(of);
                 m.places.len() as u32 - 1
             }))
         };
@@ -1054,17 +1063,33 @@ pub fn dress(
     // (A body has a point every centimetre and a half: too few for a muscle, or for a collarbone. Hands have enough of them; toes need more.)
     let mut mean: Vec<Vec3> = who.iter().map(|i| s.mean[*i]).collect();
     let mut neck: Vec<f32> = who.iter().map(|i| s.neck[*i]).collect();
+    let mut from: Vec<Vec<(usize, f32)>> = who.iter().map(|i| vec![(*i, 1.0)]).collect();
     for turn in 0..if barefoot { 3 } else { 2 } {
-        finer(&mut mesh, &mut follows, &mut mean, &mut neck, |q| {
+        let near = |q: Vec3| {
             if turn < 2 {
                 q.x.abs() < 0.53
             } else {
                 feet::fore(q)
             }
-        });
+        };
+        finer(
+            &mut mesh,
+            &mut follows,
+            &mut mean,
+            &mut neck,
+            &mut from,
+            near,
+        );
     }
-    // (Told on the ordinary body, arms out, before its feet have toes: there a chest is not beside an arm, nor a toe nearer to the sole than to the top of a foot.)
-    let links = crate::flesh::links(s.mean, &s.triangles, &s.follows, (&mean, &follows), 0.05);
+    // (Each is in a triangle of the body: it goes with its three points.)
+    let links: Vec<[u16; 4]> = from
+        .iter()
+        .map(|of| {
+            let of = |k: usize| of.get(k).copied().unwrap_or((of[0].0, 0.0));
+            let [a, b, c] = [of(0), of(1), of(2)];
+            crate::live::link([a.0, b.0, c.0].map(|i| i as u16), [a.1, b.1])
+        })
+        .collect();
     let one = close::weld(&mean);
     let mut around: Vec<Vec<u32>> = vec![Vec::new(); mean.len()];
     for t in mesh.indices.as_chunks::<3>().0.iter() {
@@ -1103,8 +1128,23 @@ pub fn dress(
             *n = r.normalize_or(*n);
         }
     }
+    // (What its muscles raise is told on the body: here is only what is finer than its triangles are. A muscle that stands a centimetre over the crease of an armpit goes out where the arm
+    // does, not where each point of that crease looks.)
+    let relief: Vec<Vec3> = s
+        .bare
+        .1
+        .iter()
+        .zip(&s.raised)
+        .map(|(n, h)| *n * *h)
+        .collect();
     for (i, q) in mesh.places.iter_mut().enumerate() {
-        *q += mesh.normals[i] * (high[i] + covered.marks(mean[i], looks[i])) * body::faded(neck[i]);
+        let own = (high[i] + covered.marks(mean[i], looks[i])) * body::faded(neck[i]);
+        let (told, by) = crate::live::three(links[i]).map_or((0.0, Vec3::ZERO), |of| {
+            of.iter().fold((0.0, Vec3::ZERO), |(h, v), (k, w)| {
+                (h + s.raised[*k] * w, v + relief[*k] * *w)
+            })
+        });
+        *q += by + mesh.normals[i] * (own - told);
     }
     if barefoot {
         let grown = feet::grown(&mean, &around);
@@ -1136,13 +1176,10 @@ pub fn dress(
     bones.under(places, normals);
     // (Where skin is closed on itself — under an arm that hangs — a relief that stands off it looks anywhere, and would be a rag once it opens: there it is as even as the body it is on.)
     let folds = s.folds();
-    for (i, l) in links
-        .iter()
-        .enumerate()
-        .filter(|(_, l)| l[0] != crate::live::NONE)
-    {
-        let (a, b) = (f32::from(l[3] & 255) / 255.0, f32::from(l[3] >> 8) / 255.0);
-        let of = [(l[0], a), (l[1], b), (l[2], 1.0 - a - b)].map(|(k, w)| (usize::from(k), w));
+    for (i, l) in links.iter().enumerate() {
+        let Some(of) = crate::live::three(*l) else {
+            continue;
+        };
         let shut: f32 = of.iter().map(|(k, w)| folds[*k].0 * w).sum();
         if shut > 0.001 {
             let at: Vec3 = of.iter().map(|(k, w)| s.places[*k] * *w).sum();
@@ -1563,6 +1600,48 @@ fn moves() -> Vec<Vec<(usize, Quat)>> {
 /// Which of those have the arms up.
 const UP: usize = 5;
 
+/// Where the bones are, how far the flesh has gone before they have it, and how it stands once they do.
+type Pose = (Vec<Bone>, Vec<[f32; 6]>, Vec<crate::live::Stands>);
+/// Those of someone whose joints have turned so since the file.
+fn posed(live: &Live, joints: &[Vec3], more: &[(usize, Quat)]) -> Pose {
+    let mut turns: Vec<[f32; 4]> = (0..joints.len())
+        .map(|k| {
+            more.iter()
+                .filter(|t| t.0 == k)
+                .fold(Quat::IDENTITY, |q, t| t.1 * q)
+                .to_array()
+        })
+        .collect();
+    live.roll(&mut turns);
+    let all: Vec<(usize, Quat)> = turns
+        .iter()
+        .enumerate()
+        .map(|(k, q)| (k, Quat::from_array(*q)))
+        .collect();
+    let bones = crate::frame::turned(joints, &all);
+    let gone = live.moved(&turns, &[]);
+    let rows: Vec<crate::live::Row> = bones
+        .iter()
+        .zip(joints)
+        .map(|(b, from)| {
+            let m = glam::Mat3::from_quat(b.turn).transpose().to_cols_array_2d();
+            let by = b.at - b.turn * *from;
+            std::array::from_fn(|k| [m[k][0], m[k][1], m[k][2], by[k]])
+        })
+        .collect();
+    let held = live.held(&gone, &rows);
+    (bones, gone, held)
+}
+/// Where these points of a skin, or of what is worn close to it, are once its arms are held out: there no part of a body lies on another.
+pub(crate) fn opened(b: &Dressed, places: &[Vec3], links: &[[u16; 4]]) -> Vec<Vec3> {
+    let (_, _, held) = posed(&b.live, &b.joints, &moves()[UP]);
+    places
+        .iter()
+        .zip(links)
+        .map(|(p, l)| crate::live::on(*l, p.to_array(), &held).map_or(*p, |x| Vec3::from(x.0)))
+        .collect()
+}
+
 /// A cloth was laid over what is under it by one pose, and goes with its bones in others: where, in one of them, it would be in the skin or in the garment that it lies on, it is let
 /// out by as much, and what is around it with it.
 fn keeps_over(
@@ -1579,40 +1658,8 @@ fn keeps_over(
         .partition(|k| close::NAMES.contains(&worn[*k].name));
     let near_skin = tight.len();
     let order = [tight, wide].concat();
-    type Pose = (Vec<Bone>, Vec<[f32; 6]>, Vec<crate::live::Stands>);
     // (Where the bones go, and what the flesh does then, as whoever draws them has it.)
-    let poses: Vec<Pose> = moves()
-        .iter()
-        .map(|m| {
-            let mut turns: Vec<[f32; 4]> = (0..joints.len())
-                .map(|k| {
-                    m.iter()
-                        .filter(|t| t.0 == k)
-                        .fold(Quat::IDENTITY, |q, t| t.1 * q)
-                        .to_array()
-                })
-                .collect();
-            live.roll(&mut turns);
-            let all: Vec<(usize, Quat)> = turns
-                .iter()
-                .enumerate()
-                .map(|(k, q)| (k, Quat::from_array(*q)))
-                .collect();
-            let bones = crate::frame::turned(joints, &all);
-            let gone = live.moved(&turns, &[]);
-            let rows: Vec<crate::live::Row> = bones
-                .iter()
-                .zip(joints)
-                .map(|(b, from)| {
-                    let m = glam::Mat3::from_quat(b.turn).transpose().to_cols_array_2d();
-                    let by = b.at - b.turn * *from;
-                    std::array::from_fn(|k| [m[k][0], m[k][1], m[k][2], by[k]])
-                })
-                .collect();
-            let held = live.held(&gone, &rows);
-            (bones, gone, held)
-        })
-        .collect();
+    let poses: Vec<Pose> = moves().iter().map(|m| posed(live, joints, m)).collect();
     // Where a point of something is then, and how it looks. (`stuck`: it goes with the flesh, not with its bones.)
     let goes = |(p, n, f, l): &(Vec3, Vec3, Follows, [u16; 4]),
                 stuck: bool,

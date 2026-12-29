@@ -177,17 +177,39 @@ pub fn upon(
         if best.0 == f32::MAX || on[best.1 as usize].distance(q) > most {
             return None;
         }
-        let (_, t, k) = around[best.1 as usize]
-            .iter()
-            .map(|t| {
-                let t = triangles[*t as usize];
-                let [a, b, c] = t.map(|i| on[i as usize]);
-                let k = on_triangle(q, a, b, c);
-                ((a * k.x + b * k.y + c * k.z).distance_squared(q), t, k)
-            })
-            .min_by(|a, b| a.0.total_cmp(&b.0))
-            .unwrap_or((0.0, [best.1; 3], Vec3::X));
-        Some((t, k))
+        // (The nearest point is not always one of the triangle that it is on, where what bears them changes fast: those a little further are asked too, and what bears each triangle where it
+        // is nearest.)
+        let reach = best.0.sqrt() + 0.012;
+        let far = (reach / CELL).ceil() as i32;
+        let mut there = (f32::MAX, [best.1; 3], Vec3::X);
+        for n in 0..(2 * far + 1).pow(3) {
+            let side = 2 * far + 1;
+            let c = at + IVec3::new(n % side - far, n / side % side - far, n / side / side - far);
+            for c in grid.get(&c).into_iter().flatten() {
+                if on[*c as usize].distance_squared(q) > reach * reach {
+                    continue;
+                }
+                for t in &around[*c as usize] {
+                    let t = triangles[*t as usize];
+                    let [a, b, c] = t.map(|i| on[i as usize]);
+                    let k = on_triangle(q, a, b, c);
+                    let d = (a * k.x + b * k.y + c * k.z).distance_squared(q);
+                    if d >= there.0 {
+                        continue;
+                    }
+                    let of = Follows::between([
+                        (&bears[t[0] as usize], k.x),
+                        (&bears[t[1] as usize], k.y),
+                        (&bears[t[2] as usize], k.z),
+                    ]);
+                    let d = d + (OTHER * apart(w, &of)).powi(2);
+                    if d < there.0 {
+                        there = (d, t, k);
+                    }
+                }
+            }
+        }
+        Some((there.1, there.2))
     })
 }
 
