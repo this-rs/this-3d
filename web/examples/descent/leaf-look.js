@@ -26,6 +26,10 @@ export const tonesGLSL=/* glsl */`
     }
     front*=(.82+.36*tone.x+vec3(.10,.0,-.05)*tone.y)*mix(vec3(.80,.90,.95),vec3(1.24,1.10,.95),tone.z);
   }
+  // How dark it is between the needles of a shoot, by what is written there.
+  float needleDepth(float family,float tissue,float wood){
+    return isBeech(family)?1.:mix(mix(.42,1.20,smoothstep(.17,.47,tissue)),1.,wood);
+  }
   // A pine sheds the bark of its upper stem, and is orange there.
   void woodTones(float family,float up,out vec3 dark,out vec3 pale){
     dark=isBeech(family)?vec3(.030,.032,.024):vec3(.042,.032,.025);
@@ -41,7 +45,8 @@ export const leafShadeGLSL=/* glsl */`
   vec3 leafShade(float family,float young,float wood,vec3 tone,vec3 n,vec3 eye,vec3 light,float day,float sunlit,vec2 lit,float gloss){
     vec3 back,front;
     leafTones(family,young,tone,front,back);
-    front=mix(front,vec3(.11,.08,.055),wood);
+    // The young wood of a conifer is of a warm ochre.
+    front=mix(front,isBeech(family)?vec3(.11,.08,.055):vec3(.118,.070,.036),wood);
     back*=1.-wood;
     float nl=dot(n,light)*day,direct=max(0.,nl),behind=max(0.,-nl);
     float forward=pow(max(0.,-dot(eye,light)),4.);
@@ -54,7 +59,7 @@ export const leafShadeGLSL=/* glsl */`
     direct=mix(direct,.34*day,wrap);
     behind=mix(behind,.34*day,wrap);
     // Light that has gone from leaf to leaf is green, and needles are dark.
-    float kin=isBeech(family)?1.:.45;
+    float kin=isBeech(family)?1.:.60;
     // The sky is on both of its sides, and one of them is seen through it.
     return front*(sunny*direct*sunlit+blue*lit.y*(.56+.44*n.y)+vec3(.62,1.,.30)*kin*(.36*lit.x*day+.44*lit.y))
       +back*(sunny*behind*(.80+.80*forward)*sunlit+blue*lit.y*(.85-.75*n.y))

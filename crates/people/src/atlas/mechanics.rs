@@ -129,7 +129,7 @@ mod tests {
         assert_eq!(field, tissue(&g));
         let mut strong = [0; 5];
         let mut active = 0;
-        for (row, p) in field.chunks_exact(16).zip(&f.mean) {
+        for (row, p) in field.as_chunks::<16>().0.iter().zip(&f.mean) {
             let x = p.x.abs();
             if p.y < 0.12 || p.y > 1.46 || x > 0.46 || (p.y - 0.49).abs() < 0.025 {
                 assert_eq!(&row[2..8], &[0; 6], "{p}");

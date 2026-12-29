@@ -62,6 +62,8 @@ pub struct Species {
     pub tuft: (f32, f32, f32),
     /// How far they turn out of level, in radians.
     pub turns: f32,
+    /// How much of what its joints ask for it gives way to: see [`Tree::settle`].
+    pub joints: f32,
 }
 
 /// What stands around: what others leave of the sky.
@@ -299,6 +301,45 @@ impl Tree {
         }
         self.place();
     }
+    /// Turns the wood at its joints to what costs the least skin.
+    ///
+    /// Of all the ways to join three thin branches, that with the least surface has their directions in balance, each as strong as it is thick:
+    /// `r₀ d₀ = r₁ d₁ + r₂ d₂`. With wood as thick as its pipes, `r₀² = r₁² + r₂²`, that puts a branch and what goes on past it square to each other. A thin branch
+    /// leaves sideways and turns nothing, a thick one pushes its bearer away by `atan(r₂ / r₁)`. That real networks, trees among them, go by their surface and
+    /// not by their length has been shown with the minimal surfaces of string theory (Meng, Piazza, Both, Barzel, Barabási, Nature 649, 2026).
+    ///
+    /// Light and gravity ask for something else, and get it back a little further on: a shoot comes home to its own direction over twelve times its radius.
+    fn settle(&mut self) {
+        let mut turns: Vec<Vec<(usize, Vec3)>> = vec![vec![]; self.axes.len()];
+        for (k, a) in self.axes.iter().enumerate() {
+            let (Some((b, i, _)), false, false) = (a.on, a.gone, a.shoots.is_empty()) else {
+                continue;
+            };
+            let bearer = &self.axes[b];
+            if i + 1 >= bearer.shoots.len() {
+                continue;
+            }
+            let (d, u) = (bearer.shoots[i].0, a.shoots[0].0);
+            let across = (u - d * u.dot(d)).normalize_or_zero();
+            let (own, on) = (a.radius(0), bearer.radius(i + 1).max(1e-5));
+            turns[b].push((i + 1, -across * (own / on).min(1.0)));
+            let (sn, cs) = (on / own.max(1e-5)).atan().sin_cos();
+            turns[k].push((0, d * cs + across * sn - u));
+        }
+        for (a, turns) in self.axes.iter_mut().zip(&turns) {
+            let mut left = Vec3::ZERO;
+            for i in 0..a.shoots.len() {
+                for (_, by) in turns.iter().filter(|t| t.0 == i) {
+                    left += self.species.joints * *by;
+                }
+                let r = a.radius(i);
+                let (d, long, _) = &mut a.shoots[i];
+                *d = (*d + left).normalize();
+                left *= (-*long / (12.0 * r)).exp();
+            }
+        }
+        self.place();
+    }
 }
 
 /// The second moment of a round section.
@@ -400,6 +441,7 @@ pub fn grow(species: &Species, site: Site, seed: u64) -> Tree {
         tree.thicken();
         tree.bend();
     }
+    tree.settle();
     tree
 }
 
@@ -609,6 +651,76 @@ mod tests {
             assert!(
                 open < 0.25 && wood > 0.38,
                 "{open} in the open, {wood} in a wood"
+            );
+        }
+    }
+
+    /// The balance at a joint, all of it given way to: what goes on and the branch are square to each other, and the thicker of them turns less.
+    #[test]
+    fn a_joint_is_in_balance() {
+        for (r1, r2) in [(0.1f32, 0.1f32), (0.1, 0.05), (0.1, 0.01)] {
+            let mut species = beech(1);
+            species.joints = 1.0;
+            let mut trunk = axis(0, None, 0, 1.0, 0.0);
+            trunk.shoots = vec![(Vec3::Y, 1.0, 0), (Vec3::Y, 1.0, 0)];
+            let mut branch = axis(1, Some((0, 0, 0.99)), 0, 1.0, 0.0);
+            branch.shoots = vec![(Vec3::new(0.6, 0.8, 0.0), 1.0, 0)];
+            let area = |r: f32| std::f32::consts::PI * r * r;
+            trunk.wood = vec![area(r1) + area(r2), area(r1)];
+            branch.wood = vec![area(r2)];
+            let mut tree = Tree {
+                axes: vec![trunk, branch],
+                species,
+                years: 1,
+            };
+            tree.place();
+            tree.settle();
+            let (on, out) = (tree.axes[0].shoots[1].0, tree.axes[1].shoots[0].0);
+            assert!(on.dot(out).abs() < 1e-3, "{on} and {out}");
+            let r0 = (r1 * r1 + r2 * r2).sqrt();
+            assert!((r0 * Vec3::Y - r1 * on - r2 * out).length() < 1e-3 * r0);
+        }
+    }
+
+    /// How the ranks of two things go together, from −1 to 1 (Spearman).
+    fn together(a: &[f32], b: &[f32]) -> f32 {
+        let ranks = |v: &[f32]| {
+            let mut order: Vec<usize> = (0..v.len()).collect();
+            order.sort_by(|i, j| v[*i].total_cmp(&v[*j]));
+            let mut ranks = vec![0.0f64; v.len()];
+            for (k, i) in order.into_iter().enumerate() {
+                ranks[i] = k as f64 - 0.5 * (v.len() - 1) as f64;
+            }
+            ranks
+        };
+        let (a, b) = (ranks(a), ranks(b));
+        let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
+        (dot(&a, &b) / (dot(&a, &a) * dot(&b, &b)).sqrt()) as f32
+    }
+
+    /// Twenty-nine tropical trees have been measured: the thicker a branch is beside its bearer, the more that one turns away from
+    /// it, with a rank correlation of 0.44 (Meng et al. 2026). Here it was 0 before joints had a say.
+    #[test]
+    fn thick_branches_turn_what_bears_them() {
+        for species in [spruce(30), beech(30), pine(30)] {
+            let tree = grow(&species, Site::Among(6.0), 11);
+            let (mut thick, mut turn, mut out) = (vec![], vec![], vec![]);
+            for a in tree.axes.iter().filter(|a| !a.gone && !a.shoots.is_empty()) {
+                let Some((b, i, t)) = a.on else { continue };
+                let bearer = &tree.axes[b];
+                if t < 0.9 || i + 1 >= bearer.shoots.len() || bearer.radius(i) < 0.004 {
+                    continue;
+                }
+                let d = bearer.shoots[i].0;
+                thick.push(a.radius(0) / bearer.radius(i));
+                turn.push(d.angle_between(bearer.shoots[i + 1].0));
+                out.push(d.angle_between(a.shoots[0].0));
+            }
+            let (turns, leaves) = (together(&thick, &turn), together(&thick, &out));
+            assert!(
+                thick.len() > 200 && turns > 0.2 && turns < 0.6 && leaves < -0.2,
+                "{turns} and {leaves} over {} joints",
+                thick.len()
             );
         }
     }

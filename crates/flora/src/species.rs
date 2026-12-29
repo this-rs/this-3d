@@ -63,6 +63,7 @@ pub fn spruce(years: u16) -> Species {
         weight: 0.75,
         tuft: (0.020, 0.5, 0.104),
         turns: 0.4,
+        joints: 0.3,
     }
 }
 
@@ -126,6 +127,7 @@ pub fn pine(years: u16) -> Species {
         weight: 0.7,
         tuft: (0.052, 0.0, 0.052),
         turns: 1.5,
+        joints: 0.45,
     }
 }
 
@@ -180,5 +182,6 @@ pub fn beech(years: u16) -> Species {
         weight: 0.25,
         tuft: (0.080, 0.0, 0.080),
         turns: 0.35,
+        joints: 0.6,
     }
 }

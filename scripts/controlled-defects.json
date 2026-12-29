@@ -30515,6 +30515,42 @@
    ]
   },
   {
+   "id": "joints-that-balance-nothing",
+   "issue": 434,
+   "why": "A limb goes straight on past the branch that it bears, however thick that is, and all branches leave at one angle.",
+   "file": "crates/flora/src/grow.rs",
+   "find": "left += self.species.joints * *by;",
+   "replace": "left += 0.0 * *by;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-flora",
+    "--lib",
+    "joint"
+   ],
+   "fails": [
+    "a_joint_is_in_balance"
+   ]
+  },
+  {
+   "id": "needles-that-are-blades",
+   "issue": 434,
+   "why": "A shoot of a spruce has four broad needles on a centimetre, and looks like a fern.",
+   "file": "web/examples/descent/needles.js",
+   "find": "crowd:1.5,length:19,spare:3.4,lean:.97,half:.60",
+   "replace": "crowd:.36,length:26,spare:3.4,lean:.97,half:1.33",
+   "tests": [
+    "test/descent-shoots.test.mjs"
+   ],
+   "fails": [
+    "the shoots of a spruce are the round brushes that were measured"
+   ]
+  },
+  {
    "id": "rock-rounded-by-one-end",
    "issue": 432,
    "why": "Where a side of rock is cut, its middle goes by the normal of the end that asks first: two pieces that meet there part.",

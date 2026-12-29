@@ -4,11 +4,13 @@ import {sunMapGLSL} from './sun-map.js';
 import * as THREE from 'three';
 import {barkGLSL} from './bough.js';
 import {shootModels} from './foliage.js';
-import {hang,spread} from './twigs.js';
+import {hang} from './twigs.js';
 
 // One set of geometry per growth habit, never a mesh per leaf. Limit
 // the number of submitted branches independently of forest density.
-const budget=137000;
+const thicketBudget=137000;
+// A needle is two triangles, and a twig of a spruce has ten thousand.
+export const needleBudget=420000;
 const stride=16;
 // The CPU submits only shoots below the current budget cut. Leave some
 // distance for both sides of the handover before a shoot leaves the lot.
@@ -58,13 +60,14 @@ const vertexShader=plantWindGLSL+/* glsl */`
       weight=foot.w;
       const float unfold=1.;
     #endif
-    open=pigment.w;
     #ifdef GROWN
+      open=2.*fract(pigment.w);
       family=kind;
       const float twist=0.;
       // Only what stands on this stretch of the twig: metres from its end.
-      if(-node>axis.w||-node<=width.w){gl_Position=vec4(0.,0.,2.,1.);return;}
+      if(-node>axis.w-.002*floor(pigment.w)||-node<=width.w){gl_Position=vec4(0.,0.,2.,1.);return;}
     #else
+      open=pigment.w;
       float twist=width.w;
     #endif
     vec3 n=cross(width.xyz,axis.xyz);
@@ -75,8 +78,7 @@ const vertexShader=plantWindGLSL+/* glsl */`
       // Meet that crease as the needles recede into its filtered drawing.
       float droop=kind<.5?${hang[0]}:kind<1.5?${hang[1]}:0.;
       float depth=mix(-abs(position.x)*droop,position.z,unfold);
-      float breadth=kind<.5?${spread[0]}:kind<1.5?1.:${spread[2]};
-      vec3 p=foot.xyz+axis.xyz*(position.y+axis.w)+(side*position.x+n*length(axis.xyz)*depth)*breadth;
+      vec3 p=foot.xyz+axis.xyz*(position.y+axis.w)+side*position.x+n*length(axis.xyz)*depth;
     #else
       vec3 p=foot.xyz+axis.xyz*position.y+side*position.x+n*axis.w*position.z;
       p.xz+=.12*length(axis.xyz)*position.y*position.y*gustLoad(foot.xz);
@@ -138,7 +140,7 @@ const fragmentShader=/* glsl */`
       // The same leaf as on the card, with its own place under the sun.
       vec2 spots=throughTrees(ray+cameraPosition,.22,0.);
       vec3 seen=shown(leafShade(family,smoothstep(.40,.92,tissue),part.x<0.?1.:1.-smoothstep(.10,.18,tissue),base,n,eye,light,plantDay.w,
-        mix(.7*open,spots.x,.82*spots.y),vec2(.7*open,open),wax));
+        mix(.7*open,spots.x,.82*spots.y),vec2(.7*open,open),wax)*(part.x==0.?needleDepth(family,tissue,0.):1.));
       gl_FragColor=vec4(plantDay.rgb*seen,a);
       return;
     #endif
@@ -168,6 +170,7 @@ const fragmentShader=/* glsl */`
 // Peripheral shoots lose priority smoothly. Fade before the budget cut so
 // crossing a boundary never drops a fully visible shoot.
 export function shootBatches(parent,sun,models=shootModels(),{grown=null}={}){
+  const budget=grown?needleBudget:thicketBudget;
   const pool=[],active=[],limit={value:0};
   const material=new THREE.ShaderMaterial({vertexShader,fragmentShader,side:THREE.DoubleSide,
     uniforms:{plantWind:{value:new THREE.Vector4()},light:{value:sun},plantDay:plantLight(sun),...grown,...(grown?{kind:{value:0}}:{})},
