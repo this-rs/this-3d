@@ -359,7 +359,8 @@ test('bark keeps dark fissures and raised lips across the repeated atlas seam',t
 
 test('the view from the sun follows the eye by whole texels, and only when it has walked',t=>{
   let drawn=0;
-  const renderer={getRenderTarget:()=>null,setRenderTarget(){},clear(){},render(){drawn++;}};
+  const domElement=new EventTarget();
+  const renderer={domElement,getRenderTarget:()=>null,setRenderTarget(){},clear(){},render(){drawn++;}};
   const map=createSunMap(sun,renderer),eye=new Vector3(12.3,45.6,-7.8),q=new Vector3();
   t.after(()=>map.dispose());
   let casts=0;
@@ -381,13 +382,22 @@ test('the view from the sun follows the eye by whole texels, and only when it ha
   for(const v of [moved.x,moved.y])ok(Math.abs(v-Math.round(v))<.02);
   equal(casts,2);
   equal(drawn,2);
-  map.clear();
+  // A context that goes takes the map with it, whoever listens by then.
+  let left=0;
+  map.target.addEventListener('dispose',()=>left++);
+  domElement.dispatchEvent(new Event('webglcontextlost'));
+  equal(left,1);
+  domElement.dispatchEvent(new Event('webglcontextrestored'));
   equal(map.uniforms.sunCentre.value.w,0);
   ok(map.update(eye,cast));
   // No shadow at night.
   const night=createSunMap(new Vector3(.9,-.2,0).normalize(),renderer);
   equal(night.update(eye,cast),false);
   night.dispose();
+  map.dispose();
+  left=0;
+  domElement.dispatchEvent(new Event('webglcontextlost'));
+  equal(left,0,'still listening after its view');
 });
 
 test('nothing of a tree goes through a trunk or a limb of another one, nor into the slope',()=>{

@@ -478,8 +478,6 @@ export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,wa
   const shapes=[];
   shared.impostors=await createImpostors(renderer,trees,form=>shapes[form]??=treeShape(trees,form,1),{foliar,bark},
     ()=>new Promise(resolve=>setTimeout(resolve,0)));
-  for(const shape of shapes)shape.dispose();
-  canvas.addEventListener('webglcontextrestored',shared.impostors.restore);
   if(initial?.planetFaces)shared.planetMap=restorePlanetMap(initial.planetFaces);
   return assemble(canvas,origin,shared,initial,true,solar);
 }
@@ -830,7 +828,6 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   }
   canvas.addEventListener('webglcontextlost',forgetGpu);
   canvas.addEventListener('webglcontextrestored',invalidate);
-  canvas.addEventListener('webglcontextrestored',sunMap.clear);
   if(trackSet.owners++===0){
     canvas.addEventListener('webglcontextrestored',tracks.restore);
     canvas.addEventListener('webglcontextrestored',flow.restore);
@@ -1618,7 +1615,6 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   }
   function release(){
     if(--shared.refs===0){
-      canvas.removeEventListener('webglcontextrestored',shared.impostors.restore);
       shared.lead?.dispose();
       shared.impostors.dispose();
       forgetSharedGpu();
@@ -1693,7 +1689,6 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     stopCuts?.();
     preparation?.stop();
     canvas.removeEventListener('webglcontextrestored',invalidate);
-    canvas.removeEventListener('webglcontextrestored',sunMap.clear);
     if(--trackSet.owners===0){
       canvas.removeEventListener('webglcontextrestored',tracks.restore);
       canvas.removeEventListener('webglcontextrestored',flow.restore);

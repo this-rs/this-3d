@@ -395,6 +395,7 @@ node web/examples/descent/check-steering.mjs
 node web/examples/descent/check-pan-light.mjs
 node web/examples/descent/check-device.mjs --gpu
 node web/examples/descent/check-context.mjs
+node web/examples/descent/check-loss.mjs
 node web/examples/descent/check-context.mjs --gpu
 node web/examples/descent/check-flight.mjs
 node web/examples/descent/check-flight.mjs --gpu
