@@ -168,7 +168,7 @@ fn mesh(doc: &Value, bin: &[u8], node: &Value) -> Result<Mesh, String> {
             return err("incomplete triangle");
         }
         let base = u32::try_from(out.p.len()).map_err(|_| "too many native vertices")?;
-        for q in raw.chunks_exact(12) {
+        for q in raw.as_chunks::<12>().0 {
             let v = std::array::from_fn(|i| {
                 f32::from_le_bytes(q[i * 4..i * 4 + 4].try_into().unwrap()) + p[i]
             });
@@ -177,7 +177,7 @@ fn mesh(doc: &Value, bin: &[u8], node: &Value) -> Result<Mesh, String> {
             }
             out.p.push(v);
         }
-        for f in idx.chunks_exact(12) {
+        for f in idx.as_chunks::<12>().0 {
             let t = std::array::from_fn(|i| {
                 u32::from_le_bytes(f[i * 4..i * 4 + 4].try_into().unwrap())
             });
