@@ -157,6 +157,15 @@ impl File {
             ));
         }
         // (What each point is made of is a number of its own, not a part of its colour: a reader that knows only glTF is given colours from 0 to 1.)
+        if !m.dental.is_empty() {
+            assert_eq!(m.dental.len(), m.places.len());
+            a["_DENTAL"] = json!(self.read(
+                numbers(m.dental.iter().flatten().copied()),
+                5126,
+                m.dental.len(),
+                "VEC4"
+            ));
+        }
         if !m.kinds.is_empty() {
             a["_KIND"] = json!(self.read(
                 numbers(m.kinds.iter().map(|k| f32::from(*k))),
@@ -537,7 +546,12 @@ pub fn write(p: &Person, plays: &[(&str, Play)]) -> Result<Vec<u8>, String> {
     let mut materials = vec![
         skin("face", 0),
         skin("head", 4),
-        json!({"name": "mouth", "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.3}, "extras": {"this": {"bouche": true}}}),
+        json!({"name": "mouth", "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.3}, "extras": {"this": {"bouche": true, "dentition": {
+            "jaw": p.genes.mouth.jaw.name(), "bite": p.genes.mouth.bite,
+            "spacing": p.genes.mouth.spacing, "shade": p.genes.mouth.shade,
+            "translucency": p.genes.mouth.translucency, "care": p.genes.mouth.care,
+            "age": p.genes.age
+        }}}}),
         json!({"name": "hair", "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.4}, "extras": {"this": {"fil": true}}}),
         json!({"name": "eyes", "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.1}, "extras": {"this": {"oeil": {"seen": "_SEEN", "iris": [g.iris.x, g.iris.y, g.iris.z]}}}}),
     ];

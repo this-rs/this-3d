@@ -33,6 +33,8 @@ pub struct Mesh {
     /// What each point is made of, where a mesh is of several matters (`mouth::Matter`, `fabric::Weave`). Empty: of one. A whole number of its
     /// own, that no colour carries: between two points, half-way from one matter to another is a third one.
     pub kinds: Vec<u8>,
+    /// Tooth FDI number, crown height, transmitted fraction and local wear/staining.
+    pub dental: Vec<[f32; 4]>,
     pub indices: Vec<u32>,
     pub shapes: Vec<Moved>,
     pub follows: Vec<[f32; 3]>,
@@ -78,6 +80,13 @@ impl Mesh {
             self.uv.push(self.uv[old]);
             self.colours.push(self.colours[old]);
             self.kinds.push(*kind);
+            if !self.dental.is_empty() {
+                self.dental.push(if *kind == Matter::Tooth as u8 {
+                    self.dental[old]
+                } else {
+                    [0.; 4]
+                });
+            }
             if follows {
                 self.follows.push(self.follows[old]);
             }
@@ -280,6 +289,23 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
             *p += *d * *x;
         }
     }
+    // Deform the supporting arch before subdivision so that split UVs
+    // and fine and coarse faces share the same rest silhouette.
+    let lip = base[LANDMARKS[62] as usize];
+    let mut lower = vec![None; base.len()];
+    for q in &m.quads {
+        if q.part == Part::Gums {
+            for a in q.at {
+                lower[a as usize] = Some(base[a as usize].y < lip.y);
+            }
+        }
+    }
+    for (k, &(a, b, _)) in mouth::TEETH.iter().enumerate() {
+        lower[a as usize..=b as usize].fill(Some(k >= 16));
+    }
+    for (point, row) in base.iter_mut().zip(lower) {
+        *point = g.mouth.jaw_point(*point, lip, row);
+    }
     let centres = m.eyes().map(|i| {
         let p = base[i];
         Vec3::new(p.x, p.y, p.z - 0.002_1)
@@ -288,6 +314,10 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
     let neutral = neutral(s);
     let ring = Ring::of(&s.quads, p.len());
     let raised = relief::carve(g, s, &ring, &neutral, &mut p);
+    let teeth = teeth(s, &p, &base, g.seed);
+    for (&i, crown) in &teeth {
+        p[i] = crown.place(g, p[i], neutral[i]);
+    }
     // The skin rests on the balls: never inside, wherever a lid goes.
     let near = |i: usize| {
         centres
@@ -744,17 +774,14 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
             *a = a.max(b);
         }
     }
-    // Each tooth: how high each of its points is, from the gum to its edge.
-    let teeth = teeth(s, &p, m.neutral.len());
-    // (Light goes through enamel and comes out all over the tooth: between two of them it is not as dark as what is there sees of the outside.)
-    let mut of_tooth: HashMap<u32, (f32, f32)> = HashMap::new();
-    for (i, (_, _, own)) in &teeth {
-        let t = of_tooth.entry(own.to_bits()).or_default();
-        t.0 = t.0.max(shows[*i]);
-        t.1 = 1.0;
+    // A little light reaches a hidden facet through the same crown.
+    let mut brightest = [0.0f32; 32];
+    for (&i, crown) in &teeth {
+        brightest[crown.index] = brightest[crown.index].max(shows[i]);
     }
-    for (i, (_, _, own)) in &teeth {
-        shows[*i] += (of_tooth[&own.to_bits()].0 * 0.8 - shows[*i]).max(0.0) * 0.6;
+    for (&i, crown) in &teeth {
+        shows[i] += (brightest[crown.index] * 0.8 - shows[i]).max(0.0)
+            * (0.46 + 0.27 * g.mouth.translucency);
     }
     let near: Vec<f32> = {
         let t: Vec<Vec3> = mouth::TEETH
@@ -777,9 +804,7 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
         .map(|a| {
             let i = *a as usize;
             let c = match (kinds[i], teeth.get(&i)) {
-                (Matter::Tooth, Some((up, back, own))) => {
-                    mouth::tooth(g, *up, *back, *own, neutral[i])
-                }
+                (Matter::Tooth, Some(crown)) => crown.colour(g, neutral[i]),
                 (k, _) => {
                     let c = mouth::soft(g, k, near[i], neutral[i]);
                     if k == Matter::Tongue {
@@ -840,6 +865,11 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
         }
     }
     // (Where gum meets lining, or tongue, a triangle is of one of them.)
+    inner.dental = who
+        .iter()
+        .map(|a| teeth.get(&(*a as usize)).map_or([0.; 4], |c| c.dental(g)))
+        .collect();
+    inner.dental.resize(inner.places.len(), [0.; 4]);
     inner.apart();
     let [left, right] = balls;
     // (Its joints are where this head and this neck are: off the neutral ones by as much as the skin around them.)
@@ -915,7 +945,10 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
 }
 
 /// For each point of a tooth: how high it is (0 at the gum, 1 at its edge), how far back its tooth sits, and what its tooth drew.
-fn teeth(s: &Surface, p: &[Vec3], points: usize) -> HashMap<usize, (f32, f32, f32)> {
+fn teeth(s: &Surface, p: &[Vec3], base: &[Vec3], seed: u64) -> HashMap<usize, mouth::Crown> {
+    let points = base.len();
+    let centres = mouth::TEETH
+        .map(|(a, b, _)| base[a as usize..=b as usize].iter().sum::<Vec3>() / (b - a + 1) as f32);
     let mut of = vec![usize::MAX; points];
     for (k, (a, b, _)) in mouth::TEETH.iter().enumerate() {
         for i in *a..=*b {
@@ -946,11 +979,12 @@ fn teeth(s: &Surface, p: &[Vec3], points: usize) -> HashMap<usize, (f32, f32, f3
             let up = if k < 16 { 1.0 - t } else { t };
             (
                 a,
-                (
-                    ((up - 0.42) / 0.58).clamp(0.0, 1.0),
-                    mouth::TEETH[k].2,
-                    crate::noise::draw(glam::IVec3::new(k as i32, 3, 1), 77),
-                ),
+                mouth::Crown {
+                    index: k,
+                    up: ((up - 0.42) / 0.58).clamp(0.0, 1.0),
+                    own: crate::noise::draw(glam::IVec3::new(k as i32, 3, 1), 77 ^ seed as u32),
+                    centre: centres[k],
+                },
             )
         })
         .collect()

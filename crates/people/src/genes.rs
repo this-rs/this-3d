@@ -60,6 +60,7 @@ pub struct Genes {
     pub blood: f32,
     pub freckles: f32,
     pub hair: Hair,
+    pub mouth: crate::mouth::Dentition,
     /// The colour of the iris, in light.
     pub iris: Vec3,
     pub build: Build,
@@ -73,6 +74,34 @@ pub struct Build {
     pub weight: f32,
     pub muscle: f32,
     pub ways: [f32; crate::frame::WAYS],
+    pub proportions: Proportions,
+}
+
+/// Optional adjustments to a drawn body. Each varies continuously from −1 to 1.
+/// Zero keeps the original build, without consuming any extra random draws.
+/// In a design sheet these names go directly under `build`.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Proportions {
+    /// Breadth between the shoulder joints.
+    pub shoulders: f32,
+    /// Rib cage breadth and depth.
+    pub chest: f32,
+    /// Girth between ribs and pelvis.
+    pub waist: f32,
+    /// Forward projection of the abdomen.
+    pub belly: f32,
+    /// Pelvic breadth and seat depth.
+    pub hips: f32,
+    /// Thickness around each thigh.
+    pub thighs: f32,
+    /// Thickness below each knee.
+    pub calves: f32,
+    /// Thickness of upper arms and forearms.
+    pub arms: f32,
+    /// Leg length relative to trunk length, at the same standing height.
+    pub leg_length: f32,
+    /// Reach from shoulder to wrist.
+    pub arm_length: f32,
 }
 
 impl Build {
@@ -91,6 +120,7 @@ impl Build {
             height,
             weight,
             muscle,
+            proportions: Proportions::default(),
             ways: std::array::from_fn(|_| (0.6 * d.normal()).clamp(-1.5, 1.5)),
         }
     }
@@ -166,6 +196,7 @@ impl Genes {
             freckles: (1.0 - lisse(0.05, 0.4, melanin)) * d.one().powi(2),
             hair,
             iris,
+            mouth: crate::mouth::Dentition::drawn(seed),
             build: Build::drawn(seed, sex, age),
             seed,
         }
@@ -220,6 +251,14 @@ impl Genes {
         };
         c.hair.curl = (a.hair.curl + b.hair.curl) * 0.5;
         c.iris = if d.one() < 0.5 { a.iris } else { b.iris };
+        // Arch and enamel run in families. Care is personal.
+        c.mouth.jaw = if seed & 1 == 0 {
+            a.mouth.jaw
+        } else {
+            b.mouth.jaw
+        };
+        c.mouth.bite = 0.4 * (a.mouth.bite + b.mouth.bite) + 0.2 * c.mouth.bite;
+        c.mouth.shade = 0.4 * (a.mouth.shade + b.mouth.shade) + 0.2 * c.mouth.shade;
         // (As tall as its parents, each beside the others of their sex.)
         let own = |g: &Self| g.build.height - 0.064 * g.sex;
         c.build.height = 0.3 * c.build.height + 0.7 * ((own(a) + own(b)) * 0.5 + 0.064 * sex);
