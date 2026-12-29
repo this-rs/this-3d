@@ -4,7 +4,7 @@ import {daylightGLSL} from '../../src/daylight.js';
 import {sunMapGLSL} from './sun-map.js';
 import {scoreGLSL} from './shoots.js';
 import {tonesGLSL,leafShadeGLSL} from './leaf-look.js';
-import {boxOf,buildTree,packedTree,restoreTree,startTree,long,ranges,reach,sprayBytes,under} from './tree-mesh.js';
+import {boxOf,buildTree,inWood,packedTree,restoreTree,startTree,long,ranges,reach,sprayBytes,under} from './tree-mesh.js';
 import {instanceWrites} from './meadow.js';
 import {createClearance} from './clearance.js';
 import * as THREE from 'three';
@@ -12,6 +12,13 @@ import * as THREE from 'three';
 export {boxOf,buildTree,loadTrees,readTrees} from './tree-mesh.js';
 
 const low=.42;
+// To how many metres all sprays of a tree are drawn, family by family.
+// From there on there are fewer of them, and larger ones. One of a
+// spruce shows its side too, and covers more.
+export const full=[18,26,26];
+// And which share of them the sun sees.
+export const shaded=[.26,.39,.39];
+const fewest=.24/26,largest=1/Math.sqrt(fewest*Math.min(...full));
 export const each=6;
 
 // Which of the six it is follows from how tall it is, and then from
@@ -62,9 +69,9 @@ const vertexShader='#ifndef CAST\n'+treeAirGLSL+plantWindGLSL+'\n#endif\n'+/* gl
     // Fewer sprays, and larger ones, as there are fewer pixels for them.
     float d=distance(root.xyz+vec3(0.,.5*root.w,0.),cameraPosition);
     #ifdef CAST
-      float kept=.39;
+      float kept=SHADED;
     #else
-      float kept=clamp(26./max(d,1.),.24,1.);
+      float kept=clamp(FULL/max(d,1.),FULL*${fewest.toFixed(6)},1.);
     #endif
     float grows=1.;
     if(kind<.5){
@@ -182,7 +189,7 @@ const fragmentShader='#ifndef CAST\n'+daylightGLSL+'\n#endif\n'+/* glsl */`
       skinTone=mix(skinTone,vec3(.07,.095,.03),.7*moss);
       vec2 spots=throughTrees(ray+cameraPosition+n*.04,.14,.10);
       float direct=max(0.,dot(n,light))*mix(lit.x,spots.x,spots.y)*day;
-      c=skinTone*(sunny*direct+(blue*lit.y*(.62+.38*n.y)+vec3(.62,.80,.40)*(.16*lit.x*day+.20*lit.y)*(1.-.5*n.y))*(.35+.9*grain));
+      c=skinTone*(sunny*direct+(blue*lit.y*(.62+.38*n.y)+vec3(.62,.72,.44)*(.16*lit.x*day+.36*lit.y+.07*day)*(1.-.5*n.y))*(.35+.9*grain));
     }else{
       vec2 st=look.xy;
       vec2 du=dFdx(st),dv=dFdy(st);
@@ -201,13 +208,19 @@ const fragmentShader='#ifndef CAST\n'+daylightGLSL+'\n#endif\n'+/* glsl */`
       vec3 tangent=tx*inversesqrt(max(dot(tx,tx),1e-20));
       vec3 axis=cross(tangent,ty);
       axis*=inversesqrt(max(dot(axis,axis),1e-20));
-      vec2 tilt=(field.xy*2.-1.)*mix(1.,.5,blur);
+      // Two cuts through one twig: that which is seen from its edge leaves
+      // the picture to the other.
+      if(!isBeech(family)){
+        cover*=smoothstep(.06,.42,abs(dot(axis,eye)));
+        if(cover*opacity<.06)discard;
+      }
+      vec2 tilt=(field.xy*2.-1.)*mix(1.,isBeech(family)?.5:.85,blur);
       vec3 n=axis*sqrt(max(.03,1.-dot(tilt,tilt)))+tangent*tilt.x+cross(axis,tangent)*tilt.y;
       if(dot(n,eye)<0.)n=-n;
       float young=smoothstep(.40,.92,field.b),wood=1.-smoothstep(.10,.18,field.b);
       vec2 spots=throughTrees(ray+cameraPosition,.22,0.);
       float sunlit=mix(lit.x,.18*lit.x+.82*spots.x,spots.y);
-      c=leafShade(family,young,wood,tone,n,eye,light,day,sunlit,lit,1.-blur);
+      c=leafShade(family,young,wood,tone,n,eye,light,day,sunlit,lit,1.-blur)*needleDepth(family,field.b,wood);
     }
     float alpha=opacity*cover;
     if(alpha<.06)discard;
@@ -303,8 +316,8 @@ function profile(source,tree){
   for(const end of [trunkEnd,branchEnd,wood,source.index.count]){
     if(end===first)continue;
     // Each run starts with its first ring or quad, never joined to
-    // the previous run. A spray grows by at most 1/sqrt(.24).
-    const spray=first===wood,scale=long/32767*(spray?2.05:1);
+    // the previous run.
+    const spray=first===wood,scale=long/32767*(spray?largest:1);
     const stop=end===source.index.count?position.count:source.index.array[end];
     let low=Infinity,high=-Infinity,r2=0;
     for(let i=source.index.array[first]*4;i<4*stop;i+=4){
@@ -351,7 +364,7 @@ function shadowBound(source,tree){
   const {position,local}=source.attributes;
   let radius=0,vertical=0;
   for(let i=0;i<position.count;i++){
-    const scale=long*(local.getW(i)<.125?1.61:1);
+    const scale=long*(local.getW(i)<.125?1.01/Math.sqrt(shaded[tree.family]):1);
     const x=Math.abs(position.getX(i)-.5)*tree.size+Math.abs(local.getX(i))*scale;
     const z=Math.abs(position.getZ(i)-.5)*tree.size+Math.abs(local.getZ(i))*scale;
     radius=Math.max(radius,x*x+z*z);
@@ -399,18 +412,18 @@ export function createTimber(trees,{sun,air,foliar,bark,shadows,near,around}){
     const geometry=new THREE.InstancedBufferGeometry(),from=shape(form,level);
     const source=shapes[form*ranges.length+level];
     geometry.setIndex(from.index);
-    if(cast)geometry.setDrawRange(0,drawEnd(source,.39));
+    if(cast)geometry.setDrawRange(0,drawEnd(source,shaded[tree.family]));
     for(const [name,attribute] of Object.entries(from.attributes))geometry.setAttribute(name,attribute);
     const buffer=new THREE.InstancedInterleavedBuffer(new Float32Array(stride*most),stride,1);
     buffer.setUsage(THREE.DynamicDrawUsage);
     ['root','shape','trait','crown'].forEach((name,i)=>geometry.setAttribute(name,new THREE.InterleavedBufferAttribute(buffer,4,4*i)));
-    const material=new THREE.ShaderMaterial({vertexShader,fragmentShader,defines:cast?{CAST:1}:level?{}:{NEAR:1},side:THREE.DoubleSide,alphaToCoverage:!cast,
+    const material=new THREE.ShaderMaterial({vertexShader,fragmentShader,defines:{FULL:full[tree.family].toFixed(1),SHADED:shaded[tree.family].toFixed(2),...(cast?{CAST:1}:level?{}:{NEAR:1})},side:THREE.DoubleSide,alphaToCoverage:!cast,
       uniforms:{...shared,box:{value:new THREE.Vector2(tree.size,tree.height)},family:{value:tree.family}}});
     if(cast)for(const name of Object.keys(shadows??{}))delete material.uniforms[name];
     const mesh=new THREE.Mesh(geometry,material);
     mesh.frustumCulled=mesh.visible=false;
     (cast?shades:group).add(mesh);
-    return {mesh,buffer,geometry,material,source,skipped:0,end:0,nearest:Infinity,bound:cast?shadowBound(source,tree):null,count:0,capacity:most,slots:new Array(most),writes:instanceWrites(buffer)};
+    return {mesh,buffer,geometry,material,source,form,skipped:0,end:0,nearest:Infinity,bound:cast?shadowBound(source,tree):null,count:0,capacity:most,slots:new Array(most),writes:instanceWrites(buffer)};
   }
   const close=new Map();
   // The same place for each spray as the vertex shader gives it, in the
@@ -418,6 +431,7 @@ export function createTimber(trees,{sun,air,foliar,bark,shadows,near,around}){
   function stand(tree,data,i,cut){
     const v=new DataView(tree.spray.buffer,tree.spray.byteOffset,tree.spray.byteLength),out=new Float32Array(16*tree.sprays);
     const k=data[i+3]/tree.height,c=data[i+4],s=data[i+5],wide=Math.sqrt(data[i+8]),family=Math.round(.5*data[i+11]);
+    const bark=inWood(tree);
     let many=0;
     for(let n=0;n<tree.sprays;n++){
       const o=n*sprayBytes,t=16*many,axis=v.getUint16(o+24,true);
@@ -441,7 +455,9 @@ export function createTimber(trees,{sun,air,foliar,bark,shadows,near,around}){
       out[t+13]=data[i+11]-2*family;
       const rank=n/tree.sprays*97;
       out[t+14]=rank-Math.floor(rank);
-      out[t+15]=tree.spray[o+23]/255;
+      // The open sky as half of what is over a whole number, and that is how
+      // much of the stretch is in the wood of its bearer, in two millimetres.
+      out[t+15]=Math.ceil(500*bark[n])+.5*tree.spray[o+23]/255;
     }
     // A shoot with score < 9 must be within this distance on every
     // axis. Each eye cell sees its own slab and both neighbours. Keep
@@ -528,7 +544,7 @@ export function createTimber(trees,{sun,air,foliar,bark,shadows,near,around}){
       b.mesh.visible=b.count>0;
       b.geometry.instanceCount=b.count;
       if(b.count&&!b.bound){
-        const kept=Math.max(.24,26/Math.max(1,b.nearest));
+        const all=full[trees[b.form].family],kept=Math.max(fewest*all,all/Math.max(1,b.nearest));
         b.geometry.setDrawRange(0,kept>=1?b.end:Math.min(b.end,drawEnd(b.source,kept)));
         b.end=0;
       }

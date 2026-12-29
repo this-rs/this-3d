@@ -107,22 +107,24 @@ trees themselves read there which spots of sun get through. It is drawn again
 after nine metres of walking. Beyond 60 m the broad shade of the forest chart
 takes over.
 
-The close foliage shares two arrays across landings: 320 × 768 × 3 for the
-twigs of the trees, and 768 × 768 × 2 for the thickets by the lake.
+The close foliage shares two arrays across landings: 448 × 768 × 3 for the
+twigs of the trees (that of a spruce is in it twice, from above and from its
+side), and 768 × 768 × 2 for the thickets by the lake.
 The first planet worker bakes the layers once. Each texel stores two
 tangent normal coordinates, a tissue value and coverage. Hardware mip
 filtering averages the three attributes weighted by coverage.
 
 The same growth pass gives the nearest shoots a spatial model. The two
 sides of a leaf bend around a midrib and twist from the petiole to the
-tip. The paired long needles of the pine and the shorter needles of the
-spruce have triangular cross sections. Tissue, exposure, age and the
+tip. A needle of the pine or the spruce is a strip that turns on its way, a
+millimetre wide, as many of them as are counted on real shoots
+(`needles.js`). Tissue, exposure, age and the
 orientation of the actual facets affect reflected and transmitted light.
 The material approximates light transport. Leaves have no collision body.
 
-The worker transfers five indexed models once. The trees and the thickets
-each have a budget of 137,000 additional triangles, with at most one
-instanced draw per active model. The selector in `shoots.js` ranks nearby
+The worker transfers five indexed models once. The thickets have a
+budget of 137,000 additional triangles and the trees one of 420,000, as a twig
+of a spruce has ten thousand needles. There is at most one instanced draw per active model. The selector in `shoots.js` ranks nearby
 shoots by distance and span, those of the thickets by viewing direction too.
 Those of the thickets fade into the atlas before the budget cut. The leaves of
 the trees take the place of their picture as flat as that is, and unfold as

@@ -1,11 +1,11 @@
 import {test} from 'node:test';
 import {deepEqual,equal,ok} from 'node:assert/strict';
-import {Frustum,Group,Matrix4,OrthographicCamera,PerspectiveCamera,Vector3} from 'three';
+import {Frustum,Group,Line3,Matrix4,OrthographicCamera,PerspectiveCamera,Vector3} from 'three';
 import {bakeForest,barkRelief,createForest,crowns} from '../examples/descent/forest.js';
 import {tall} from '../examples/descent/ecology.js';
-import {buildTree,createTimber,each,treeForm,treeShape} from '../examples/descent/timber.js';
+import {buildTree,createTimber,each,full,shaded,treeForm,treeShape} from '../examples/descent/timber.js';
 import {createClearance} from '../examples/descent/clearance.js';
-import {places,sprayBytes} from '../examples/descent/tree-mesh.js';
+import {places,sprayBytes,inWood} from '../examples/descent/tree-mesh.js';
 import {plantWindGLSL} from '../examples/descent/plant-light.js';
 import {shootBatches} from '../examples/descent/shoots.js';
 import {createSunMap} from '../examples/descent/sun-map.js';
@@ -201,12 +201,12 @@ test('draw ranges omit only sprays already collapsed by the shader, even on a sh
       ok(rank.getX(vertex)>=kept&&local.getW(vertex)===0);
     }
   }
-  verify(shade,.39);
-  verify(day,26/56);
+  verify(shade,shaded[0]);
+  verify(day,full[0]/56);
   eye.z=40;
   draw();
   equal(day.drawRange.count,day.index.count);
-  verify(shade,.39);
+  verify(shade,shaded[0]);
 });
 
 test('a downward look keeps the trunk and restores the entire shared range for a visible crown',t=>{
@@ -520,4 +520,27 @@ test('discarded shadows skip clearance and primed empty results are definitive',
   equal(solves,1);
   timber.prime(32,mask);
   ok(timber.cut(32,root,0)!==mask);
+});
+
+test('the leaves of a twig begin at the bark of what bears it, not in its wood',()=>{
+  let begun=0;
+  for(const tree of [trees[4],trees[10],trees[16]]){
+    const {point,spray}=places(tree),bark=inWood(tree),starts=[0];
+    for(let axis=0;axis<tree.axes;axis++)starts.push(starts[axis]+tree.runs[2*axis+1]);
+    const p=new Vector3(),a=new Vector3(),b=new Vector3();
+    for(let i=0;i<tree.sprays;i+=7){
+      const o=8*i,axis=spray[o+7],bearer=tree.runs[2*axis],l=Math.hypot(spray[o+3],spray[o+4],spray[o+5]);
+      ok(bark[i]>=0&&bark[i]<=.6*l+1e-6);
+      // One that is hardly longer than its bearer is thick keeps its end.
+      if(!l||!axis||starts[bearer+1]-starts[bearer]<2||bark[i]>.59*l)continue;
+      if(bark[i])begun++;
+      p.fromArray(spray,o).addScaledVector(a.fromArray(spray,o+3),bark[i]/l);
+      for(let j=starts[bearer]+1;j<starts[bearer+1];j++){
+        const line=new Line3(a.fromArray(point,4*j-4),b.fromArray(point,4*j)),t=line.closestPointToPointParameter(p,true)||0;
+        const deep=point[4*j-1]+t*(point[4*j+3]-point[4*j-1])-line.at(t,new Vector3()).distanceTo(p);
+        ok(deep<.0025,'leaves '+deep+' m deep in the wood');
+      }
+    }
+  }
+  ok(begun>1000,begun+' twigs that start in wood');
 });

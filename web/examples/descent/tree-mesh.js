@@ -1,4 +1,4 @@
-import {scale,width,height,end,rise,hang,spread} from './twigs.js';
+import {scale,width,height,centre,beside,end,rise,hang,spread} from './twigs.js';
 import * as THREE from 'three';
 
 // The trees that crates/flora has grown (its `pack` example writes
@@ -10,6 +10,8 @@ const thick=.8;
 // In metres: the longest that a stretch of a twig can be, and the
 // furthest that a vertex can be from its foot.
 export const reach=.6,long=1.5;
+// Half as high as the picture of a spruce's twig from its side.
+const thickest=62/scale;
 
 let grown;
 export function readTrees(buffer){
@@ -171,6 +173,38 @@ const outside=(p,line)=>{
   return d;
 };
 
+// A twig starts in the middle of what bears it, and its leaves at the
+// bark: for each stretch, how much of it is in the wood, in metres.
+const buried=new WeakMap();
+export function inWood(tree){
+  let depth=buried.get(tree);
+  if(depth)return depth;
+  buried.set(tree,depth=new Float32Array(tree.sprays));
+  const {point,spray}=places(tree),starts=new Uint32Array(tree.axes+1);
+  for(let axis=0;axis<tree.axes;axis++)starts[axis+1]=starts[axis]+tree.runs[2*axis+1];
+  const p=new THREE.Vector3(),a={p:new THREE.Vector3(),r:0},b={p:new THREE.Vector3(),r:0};
+  const read=(o,i)=>{o.p.fromArray(point,4*i);o.r=point[4*i+3];};
+  for(let i=0;i<tree.sprays;i++){
+    const o=8*i,axis=spray[o+7],bearer=tree.runs[2*axis],first=starts[bearer],last=starts[bearer+1];
+    if(!axis||last-first<2)continue;
+    const l=Math.hypot(spray[o+3],spray[o+4],spray[o+5]);
+    let t=0;
+    // The way out is at least as long as the way to the nearest bark.
+    for(let k=0;k<8&&t<.6*l;k++){
+      p.set(spray[o]+spray[o+3]*t/l,spray[o+1]+spray[o+4]*t/l,spray[o+2]+spray[o+5]*t/l);
+      let out=Infinity;
+      for(let j=first+1;j<last;j++){
+        read(a,j-1);read(b,j);
+        out=Math.min(out,off(p,a,b));
+      }
+      if(out>-.001)break;
+      t+=.002-out;
+    }
+    depth[i]=Math.min(t,.6*l);
+  }
+  return depth;
+}
+
 // Where a branch comes out of what bears it the bark is one skin. The
 // first rings of a branch are not round: they lie on the surface that
 // both make together, with a soft hollow between them (the smooth
@@ -321,7 +355,7 @@ function* build(tree,{share,fold,least,round,smooth}){
   // The leaves come out of the wood that goes on as a twig, and a
   // stretch of it takes its part of the drawing: see twigs.js.
   const s=new DataView(tree.spray.buffer,tree.spray.byteOffset,tree.spray.byteLength);
-  const count=Math.ceil(share*tree.sprays),family=tree.family,ahead=(height-2-end)/scale;
+  const count=Math.ceil(share*tree.sprays),family=tree.family,bark=inWood(tree),ahead=(height-2-end)/scale;
   const each=function*(visit){
     for(let i=0;i<count;i++){
       if(i%600===599)yield;
@@ -331,32 +365,36 @@ function* build(tree,{share,fold,least,round,smooth}){
       up.crossVectors(side,dir);
       b.axis=s.getUint16(o+24,true);
       visit(o,i/tree.sprays*65535,[s.getUint16(o,true),s.getUint16(o+2,true),s.getUint16(o+4,true)],
-        s.getUint8(o+11)/255*reach,s.getUint8(o+15)/255*reach,s.getUint8(o+6)/255*reach);
+        s.getUint8(o+11)/255*reach,s.getUint8(o+15)/255*reach,s.getUint8(o+6)/255*reach,bark[i]);
     }
   };
-  // Round when it is near, and then a ribbon as wide.
-  const around=smooth?3:fold?1:0;
+  // Round when it is near, and then a ribbon as wide. The picture of a
+  // spruce has its wood, behind needles that all but hide it.
+  const around=family?smooth?3:fold?1:0:smooth?1:0;
   if(around)yield* each((o,rank,foot,l,w,beyond)=>{
     const k=b.count;
     for(const [t,r] of [[0,.0017],[1,beyond?.0015:.0007]])for(let i=0;i<=around;i++){
-      const a=2*Math.PI*i/(smooth?3:2),c=Math.cos(a)*r,n=Math.sin(a)*r;
+      const a=2*Math.PI*i/(around>1?3:2),c=Math.cos(a)*r,n=Math.sin(a)*r;
       b.vertex(foot,0,dir.x*l*t+side.x*c+up.x*n,dir.y*l*t+side.y*c+up.y*n,dir.z*l*t+side.z*c+up.z*n,
         1,i/48,l*t,3,tree.spray,o+16);
     }
     for(let i=0,m=around+1;i<around;i++)b.faces(k+i,k+i+1,k+i+m,k+i+1,k+i+m+1,k+i+m);
   });
   const wood=b.corners;
-  yield* each((o,rank,foot,l,w,beyond)=>{
-    // Needles stand all around: two cuts through them.
-    for(const [across,off] of family===2?[[side,up],[up,side]]:[[side,up]]){
+  yield* each((o,rank,foot,l,w,beyond,from)=>{
+    // Needles stand all around: two cuts through them. A twig of a
+    // spruce is another thing from its side.
+    for(const cut of family===1?[0]:[0,1]){
+      const across=cut?up:side,off=cut?side:up,flank=cut&&!family;
+      const bent=fold&&!flank,wide=flank?Math.min(thickest,w):spread[family]*w;
       const k=b.count;
-      for(const far of [0,1])for(const u of fold?[-1,0,1]:[-1,1]){
-        const step=rise[family]*w*Math.abs(u)*(fold?1:.6);
-        const t=far?beyond?l+step:l+ahead:step,radial=spread[family]*w*u,drop=-hang[family]*Math.abs(radial);
+      for(const far of [0,1])for(const u of bent?[-1,0,1]:[-1,1]){
+        const step=flank?0:rise[family]*w*Math.abs(u)*(fold?1:.6);
+        const t=far?beyond?l+step:l+ahead:from+step,radial=wide*u,drop=flank?0:-hang[family]*Math.abs(radial);
         b.vertex(foot,rank,dir.x*t+across.x*radial+off.x*drop,dir.y*t+across.y*radial+off.y*drop,dir.z*t+across.z*radial+off.z*drop,
-          0,.5+w*u*scale/width,(end-(beyond+l-t)*scale)/height,0,tree.spray,o+16);
+          0,((flank?beside:centre)+radial*scale)/width,(end-(beyond+l-t)*scale)/height,0,tree.spray,o+16);
       }
-      if(fold)b.faces(k,k+1,k+3,k+1,k+4,k+3,k+1,k+2,k+4,k+2,k+5,k+4);
+      if(bent)b.faces(k,k+1,k+3,k+1,k+4,k+3,k+1,k+2,k+4,k+2,k+5,k+4);
       else b.faces(k,k+1,k+2,k+1,k+3,k+2);
     }
   });
