@@ -145,6 +145,28 @@ pub fn write(d: &Dressing, view: View) -> Vec<u8> {
 }
 /// The same with pictures of so many texels on a side, a power of two: for whoever looks from afar, or has no time.
 pub fn write_with(d: &Dressing, view: View, side: usize) -> Vec<u8> {
+    write_impl(d, view, side, None)
+}
+
+/// The same exporter, with one editable object name for each stand (a group may name several
+/// parts). No alternate material or mesh path is used. Names are attached only to mesh nodes;
+/// ordinary halls and caves keep their existing output when no labels are supplied.
+pub fn write_labeled(
+    d: &Dressing,
+    view: View,
+    side: usize,
+    labels: &[String],
+) -> Result<Vec<u8>, String> {
+    if !(16..=4096).contains(&side) || !side.is_power_of_two() {
+        return Err("invalid quarry picture size".into());
+    }
+    if labels.len() != d.stands.len() || labels.iter().any(|id| id.is_empty() || id.len() > 128) {
+        return Err("labels do not match the dressing stands".into());
+    }
+    Ok(write_impl(d, view, side, Some(labels)))
+}
+
+fn write_impl(d: &Dressing, view: View, side: usize, labels: Option<&[String]>) -> Vec<u8> {
     let mut f = File {
         bin: Vec::new(),
         views: Vec::new(),
@@ -156,7 +178,13 @@ pub fn write_with(d: &Dressing, view: View, side: usize) -> Vec<u8> {
     let mut faces: HashMap<(usize, bool), (Vec<Picture>, Vec<usize>)> = HashMap::new();
     let mut images: Vec<Value> = Vec::new();
     let mut flame = None;
-    for s in &d.stands {
+    for (stand, s) in d.stands.iter().enumerate() {
+        let name = |n: &mut Value| {
+            if let Some(labels) = labels {
+                n["name"] = json!(labels[stand]);
+                n["extras"]["placeObject"] = json!(labels[stand]);
+            }
+        };
         let shown = match s.seen {
             Seen::Always => true,
             Seen::FromBelow(_) => view == View::Inside,
@@ -187,6 +215,7 @@ pub fn write_with(d: &Dressing, view: View, side: usize) -> Vec<u8> {
                 n["rotation"] =
                     json!(Quat::from_rotation_y(40.0 * (p.p.x + 1.7 * p.p.z)).to_array());
                 n["extras"] = json!({"kind": "flame", "colour": m.colours[0]});
+                name(&mut n);
                 n
             }));
             continue;
@@ -265,6 +294,7 @@ pub fn write_with(d: &Dressing, view: View, side: usize) -> Vec<u8> {
             nodes.extend(s.spots.iter().map(|p| {
                 let mut n = placed(p);
                 n["mesh"] = json!(meshes.len() - 1);
+                name(&mut n);
                 n
             }));
             continue;
@@ -308,6 +338,7 @@ pub fn write_with(d: &Dressing, view: View, side: usize) -> Vec<u8> {
         nodes.extend(s.spots.iter().map(|p| {
             let mut n = placed(p);
             n["mesh"] = json!(meshes.len() - 1);
+            name(&mut n);
             n
         }));
     }
