@@ -7,7 +7,7 @@ use crate::breast::{Breast, Held};
 use crate::flesh;
 use crate::frame::{self, Bone, Follows, Frame, HEAD, JOINTS, NECK, joint};
 use crate::genes::{Build, Genes, lisse};
-use crate::layers::Zone;
+use crate::layers::{Lies, Zone};
 use crate::live::{Bend, Live, TERMS, Way};
 use crate::neck;
 use crate::rays::Tree;
@@ -791,15 +791,12 @@ impl Posed {
             let from = to.clone();
             let on = |q: Vec3| lisse(0.26, 0.19, q.distance(rest[k]));
             let deep = 2.2 * covered.fat;
-            zone.laid(
-                &mut to,
-                &fat,
-                deep,
-                &arm.stands(&hangs),
-                &inwards,
-                &on,
+            let lies = Lies {
+                under: &arm.stands(&hangs),
+                at: &inwards,
                 size,
-            );
+            };
+            zone.laid(&mut to, &fat, deep, &on, &lies);
             // (And around its own bone it is as thick as it was.)
             let round = |q: Vec3, a: Vec3, b: Vec3| {
                 let way = (b - a).normalize();
@@ -1577,15 +1574,12 @@ impl Stand {
                             if armed {
                                 let under = arm.stands(&held(k, Some(own)));
                                 let at = |q: Vec3| inwards(q, &bones, left);
-                                zone.laid(
-                                    &mut to,
-                                    &fat,
-                                    2.2 * self.covered.fat,
-                                    &under,
-                                    &at,
-                                    &on,
-                                    s.size,
-                                );
+                                let lies = Lies {
+                                    under: &under,
+                                    at: &at,
+                                    size: s.size,
+                                };
+                                zone.laid(&mut to, &fat, 2.2 * self.covered.fat, &on, &lies);
                                 zone.slid(&mut to);
                                 zone.drawn(&mut to);
                             }
@@ -1786,7 +1780,7 @@ impl Stand {
             })
             .collect()
     }
-    /// ZZ
+    /// How each of its bones is turned as it stands, since its arms were out.
     pub fn turned(&self) -> Vec<Quat> {
         frame::posed(&self.spread.rest, &self.spread.turns)
             .iter()

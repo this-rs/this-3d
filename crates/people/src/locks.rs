@@ -508,6 +508,20 @@ fn settle(around: &Around, ways: &mut [Vec<Vec3>], thick: &[f32], layers: &[f32]
     }
 }
 
+/// How much of a hair (metres) runs along a chest, or over the round of a shoulder, instead of down it.
+fn level(nodes: &[Vec3]) -> f32 {
+    nodes
+        .windows(2)
+        .filter(|w| {
+            let (p, way) = (w[0], w[1] - w[0]);
+            let chest = p.y < -0.16 && p.z > -0.01 && p.x.abs() < 0.13;
+            let shoulder = p.y < -0.15 && p.x.abs() > 0.105;
+            (chest || shoulder) && way.y > -0.62 * way.length()
+        })
+        .map(|w| w[0].distance(w[1]))
+        .sum()
+}
+
 /// All the long hair of a head, on its face and on its scalp.
 pub fn grow(g: &Genes, grounds: &[Ground; 2], kept: &[bool]) -> [Vec<Long>; 2] {
     let around = Around::new(grounds[0].places, grounds[0].normals, kept);
@@ -858,18 +872,7 @@ pub fn grow(g: &Genes, grounds: &[Ground; 2], kept: &[bool]) -> [Vec<Long>; 2] {
             return None;
         }
         // (Nor does straight hair run along a chest: it falls down it. One that lies there by chance is brushed away too.)
-        let level: f32 = nodes
-            .windows(2)
-            .filter(|w| {
-                let (p, way) = (w[0], w[1] - w[0]);
-                // (Down a chest; and off the round of a shoulder.)
-                let there = p.y < -0.16 && p.z > -0.01 && p.x.abs() < 0.13
-                    || p.y < -0.15 && p.x.abs() > 0.105;
-                there && way.y > -0.62 * way.length()
-            })
-            .map(|w| w[0].distance(w[1]))
-            .sum();
-        if g.hair.curl < CURLS && level > 0.025 {
+        if g.hair.curl < CURLS && level(&nodes) > 0.025 {
             return None;
         }
         let shade = 0.84 + 0.32 * draw(r.lock, 4);
@@ -935,6 +938,21 @@ mod tests {
             LOOSE,
         );
         (around, ways, long)
+    }
+
+    /// Hair that falls down a chest, or on a neck, is left where it is; one that runs along it, or off over a shoulder, is found.
+    #[test]
+    fn a_hair_that_runs_along_a_chest_is_told_from_one_that_falls_down_it() {
+        let line = |from: Vec3, way: Vec3| -> Vec<Vec3> {
+            (0..12).map(|k| from + way * (0.01 * k as f32)).collect()
+        };
+        let front = Vec3::new(0.07, -0.20, 0.08);
+        assert!(level(&line(front, Vec3::NEG_Y)) < 1e-6);
+        assert!(level(&line(front, Vec3::new(-0.9, -0.3, 0.1))) > 0.09);
+        let shoulder = Vec3::new(0.12, -0.17, -0.05);
+        assert!(level(&line(shoulder, Vec3::new(0.8, -0.4, 0.0))) > 0.09);
+        // (Over a head it goes as it likes.)
+        assert!(level(&line(Vec3::new(0.0, 0.10, 0.05), Vec3::NEG_Z)) < 1e-6);
     }
 
     #[test]

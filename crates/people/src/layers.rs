@@ -38,6 +38,14 @@ fn wide(p: &[Vec3], triangles: &[[u32; 3]]) -> Vec<f32> {
     all
 }
 
+/// What a skin lies on: the bones and the muscles; how one goes from the file to where they are told; and how large the file is there.
+#[derive(Clone, Copy)]
+pub struct Lies<'a> {
+    pub under: &'a Under,
+    pub at: &'a dyn Fn(Vec3) -> Vec3,
+    pub size: f32,
+}
+
 impl Zone {
     pub fn new(who: Vec<usize>, places: &[Vec3], triangles: &[[u32; 3]], may: Vec<f32>) -> Self {
         let mut rank = vec![u32::MAX; places.len()];
@@ -80,11 +88,10 @@ impl Zone {
         to: &mut [Vec3],
         fat: &[f32],
         deep: f32,
-        under: &Under,
-        at: &dyn Fn(Vec3) -> Vec3,
         on: &dyn Fn(Vec3) -> f32,
-        size: f32,
+        l: &Lies,
     ) {
+        let Lies { under, at, size } = *l;
         let looks = crate::body::normals(to, &self.triangles);
         let mut out: Vec<f32> = (0..to.len())
             .map(|r| {
@@ -265,6 +272,47 @@ mod tests {
         let mut same = p.clone();
         z.pressed(&mut same, hinge, [Vec3::NEG_X, Vec3::X], &second);
         assert_eq!(same, p);
+    }
+
+    /// What was a crease of a skin is gone once it is drawn, and a limb keeps its thickness.
+    #[test]
+    fn a_drawn_skin_is_smooth() {
+        let (mut p, t) = folded();
+        for q in p.iter_mut().filter(|q| (q.x - 0.10).abs() < 0.001) {
+            q.y = 0.006;
+        }
+        let z = Zone::new((0..p.len()).collect(), &p, &t, vec![1.0; p.len()]);
+        let high = |p: &[Vec3]| p[10 * 9 + 4].y - 0.5 * (p[9 * 9 + 4].y + p[11 * 9 + 4].y);
+        let mut same = p.clone();
+        z.drawn(&mut same);
+        assert!((high(&same) - 0.006).abs() < 1e-6, "{}", high(&same));
+        let mut more: Vec<Vec3> = p.iter().map(|q| Vec3::new(1.7 * q.x, q.y, q.z)).collect();
+        z.drawn(&mut more);
+        assert!(high(&more) < 0.001, "{}", high(&more));
+        // (A tube that is drawn out is as wide as it was.)
+        let (rings, round) = (24usize, 16usize);
+        let tube: Vec<Vec3> = (0..rings * round)
+            .map(|i| {
+                let a = std::f32::consts::TAU * (i % round) as f32 / round as f32;
+                Vec3::new(0.012 * (i / round) as f32, 0.04 * a.cos(), 0.04 * a.sin())
+            })
+            .collect();
+        let t: Vec<[u32; 3]> = (0..(rings - 1) * round)
+            .flat_map(|i| {
+                let (a, b) = (i as u32, (i / round * round + (i + 1) % round) as u32);
+                let n = round as u32;
+                [[a, b, a + n], [b, b + n, a + n]]
+            })
+            .collect();
+        let z = Zone::new((0..tube.len()).collect(), &tube, &t, vec![1.0; tube.len()]);
+        let mut long: Vec<Vec3> = tube
+            .iter()
+            .map(|q| Vec3::new(1.7 * q.x, q.y, q.z))
+            .collect();
+        z.drawn(&mut long);
+        let middle = &long[11 * round..13 * round];
+        let wide = middle.iter().map(|q| q.y.hypot(q.z)).sum::<f32>() / middle.len() as f32;
+        assert!((wide / 0.04 - 1.0).abs() < 0.03, "{wide}");
     }
 
     /// What stands out of a skin goes away where it is gathered, and stays where it is not.

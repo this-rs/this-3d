@@ -908,6 +908,47 @@ mod tests {
         assert!((tight(square.to_vec()) - 4.0).abs() < 1e-5);
     }
 
+    /// Shoulders are lower on people than on the body that was measured with its arms out. What goes down with them does so little by little: from a blade to a waist no skin is pushed into
+    /// a step.
+    #[test]
+    fn a_shoulder_that_is_lower_makes_no_step_in_a_back() {
+        let f = Frame::shipped();
+        let mut u = [0.0f32; UNKNOWN];
+        for k in [0, 1, 2, 3, 4, 5, 6, 8] {
+            u[WAYS + k] = 1.0;
+        }
+        let as_it_is = Shape::of(&u);
+        let lower = Shape {
+            low: 0.06,
+            ..as_it_is
+        };
+        let of = |s: &Shape| s.places(0..f.mean.len(), &s.joints());
+        let (a, b) = (of(&as_it_is), of(&lower));
+        // (Under a blade, by a hand and a half: six centimetres at the shoulder are still a few millimetres there, and nothing at the waist.)
+        let went = |low: f32, high: f32| -> Vec<f32> {
+            (0..f.mean.len())
+                .filter(|i| {
+                    let q = f.mean[*i];
+                    q.z < -0.05 && (0.05..0.10).contains(&q.x) && q.y > low && q.y < high
+                })
+                .map(|i| a[i].y - b[i].y)
+                .collect()
+        };
+        let (blade, under, waist) = (went(1.30, 1.38), went(1.13, 1.20), went(0.96, 1.02));
+        let mean = |v: &[f32]| v.iter().sum::<f32>() / v.len() as f32;
+        println!(
+            "{:.4} {:.4} {:.4}",
+            mean(&blade),
+            mean(&under),
+            mean(&waist)
+        );
+        assert!(mean(&blade) > 0.012 && waist.iter().all(|d| d.abs() < 0.001));
+        assert!(under.iter().all(|d| *d > 0.002), "{under:?}");
+        // (And its shoulder is where it was asked to be.)
+        let k = joint("l_uparm");
+        assert!((as_it_is.joints()[k].y - lower.joints()[k].y - 0.06).abs() < 1e-5);
+    }
+
     /// A pear and an apple weigh the same: what was asked of an outline it has, to the letter, and the rest goes with it as in people.
     #[test]
     fn an_outline_is_the_one_that_was_asked() {

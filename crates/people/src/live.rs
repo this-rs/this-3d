@@ -833,6 +833,53 @@ mod tests {
             folds: vec![(3, [0.0, 0.6, 0.8])],
         }
     }
+    /// Three points of flesh are flat, and what lies between them is not: where a limb bends, the skin over it is on the round that they tell, not on the chord.
+    #[test]
+    fn a_skin_is_as_round_as_the_flesh_under_it() {
+        let (long, bent) = (0.04f32, 1.0f32);
+        let r = long / bent;
+        // (On a circle, from half a turn before its top to half a turn after.)
+        let on_it = |a: f32| [r * a.sin(), r * a.cos(), 0.0];
+        let held: Vec<Stands> = [(0.0, -0.5 * bent), (long, 0.5 * bent), (0.5 * long, 0.0)]
+            .iter()
+            .map(|(x, a)| Stands {
+                from: [*x, 0.0, 0.0],
+                at: on_it(*a),
+                turn: turn(Z, -a),
+            })
+            .collect();
+        let over = 0.001;
+        let (at, _) = on(link([0, 1, 2], [0.5, 0.5]), [0.5 * long, over, 0.0], &held).unwrap();
+        let flat = r * (1.0 - (0.5 * bent).cos());
+        let far = r + over - at[1];
+        assert!(
+            far.abs() < 0.12 * flat && at[0].abs() < 1e-5,
+            "{at:?}: {far} m under it, of {flat}"
+        );
+    }
+
+    /// Under an arm that hangs a skin is closed on itself, and how it looks there is told apart: while nothing moves, nothing of it turns; and once it is open, it looks where its triangles do.
+    #[test]
+    fn a_fold_turns_only_once_it_opens() {
+        let l = one();
+        let row = |q: [f32; 4]| -> Row {
+            let [x, y, z] = [X, Y, Z].map(|v| rotated(q, v));
+            std::array::from_fn(|k| [x[k], y[k], z[k], 0.0])
+        };
+        let none = vec![[0.0; 6]; 4];
+        for q in [STILL, turn(Z, 0.7)] {
+            for s in l.held(&none, &[row(q); 2]) {
+                let side: f32 = s.turn.iter().zip(&q).map(|(a, b)| a * b).sum();
+                assert!(side.abs() > 1.0 - 1e-5, "{s:?} and not {q:?}");
+            }
+        }
+        // (Its last point goes up: its triangles look aside, and so does it.)
+        let mut gone = none.clone();
+        gone[3][2] = 1.5;
+        let is = l.held(&gone, &[row(STILL); 2]);
+        assert!(is[3].turn[3].abs() < 0.97, "{:?}", is[3]);
+    }
+
     /// Skin between two bones that have turned away from one another looks where it is, not where the mean of the two does; and what lies on it turns as it has, all the way round.
     #[test]
     fn a_skin_looks_where_it_has_gone() {

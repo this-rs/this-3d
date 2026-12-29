@@ -478,11 +478,13 @@ fn what_is_worn_close_is_cut_to_a_pattern_and_lies_on_the_skin() {
     let (top, legs) = (of("sports top"), of("leggings"));
     // It is over the skin everywhere, by its own thickness at least, and nowhere like a tent.
     for w in [top, legs] {
+        // (But in the crease of an armpit, where an arm that hangs lies on it, and either side is as good as the other.)
         let high: Vec<f32> = w
             .mesh
             .places
             .iter()
             .step_by(23)
+            .filter(|q| !(q.x.abs() > 0.10 && q.y < -0.30 && q.y > -0.37))
             .map(|q| over(skin, all, *q))
             .collect();
         let under = high.iter().filter(|h| **h < -0.0004).count();
@@ -813,10 +815,19 @@ fn what_is_worn_changes_nothing_of_a_body() {
             })
             .collect(),
     );
+    let worn: Vec<glam::Vec3> = b
+        .worn
+        .iter()
+        .flat_map(|w| w.mesh.places.iter().copied())
+        .collect();
     let (mut many, mut worst) = (0, 0.0f32);
     for (q, n) in b.skin.0.places.iter().zip(&b.skin.0.normals).step_by(37) {
-        // (What is under a cloth goes in a little, where nobody sees it; and the head has its own.)
-        if q.y > -0.25 || cloth.hit(*q, *n, 0.10).is_some() || cloth.hit(*q, -*n, 0.012).is_some() {
+        // (What is under a cloth goes in a little, where nobody sees it, and begins to under the last two centimetres before its hem; and the head has its own.)
+        if q.y > -0.25
+            || cloth.hit(*q, *n, 0.10).is_some()
+            || cloth.hit(*q, -*n, 0.012).is_some()
+            || worn.iter().any(|w| w.distance_squared(*q) < 0.02 * 0.02)
+        {
             continue;
         }
         let (on, _) = this_3d_people::body::upon(&a.skin.0, &all, *q).unwrap();

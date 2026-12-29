@@ -117,7 +117,15 @@ pub fn limb(joint: usize) -> usize {
 /// The bones inside the limbs of a body whose joints are there, as `posed` tells their turns: whose they are, how much of it, and how a limb lies — what it bends about, on the left.
 pub fn rolls(joints: &[Vec3]) -> Vec<Roll> {
     const HALF: [f32; 4] = [-1.0, -0.75, -0.5, -0.25];
-    const OF: [(&str, &str, &str, &[f32], [f32; 3]); 4] = [
+    // (A limb, the joint whose turn it shares and the one it goes to, the parts, the axis.)
+    type Limb = (
+        &'static str,
+        &'static str,
+        &'static str,
+        &'static [f32],
+        [f32; 3],
+    );
+    const OF: [Limb; 4] = [
         ("uparm", "uparm", "lowarm", &HALF, [-0.679, -0.582, 0.447]),
         (
             "lowarm",

@@ -23,7 +23,9 @@ This file starts on 24 December 2026. What came before is told by the
   near to what people find beautiful a face and a body are drawn. People stand as they do when nobody measures them. A sports top, a tank top, leggings and cycling shorts are cut to a pattern
   and drawn tight, with their band, their seams and their creases.
   Hair is as much as people have (a hundred thousand of them), and long hair settles under its weight, lock against lock. Clothes can be made apart, put on and taken off (`wardrobe`), and nobody
-  with a fault is written: `inspect` looks at each from all around, standing, walking, and with every face they make.
+  with a fault is written: `inspect` looks at each from all around, standing, walking, with their arms up, and with every face they make.
+  A joint is layers — bones, muscles that keep their volume, fat, and a skin that slides, is drawn or presses on itself — and what is worn changes nothing of the body under it. Veins, pores and the hair of
+  a body are where anatomy has them.
   What each point of a mouth or of a shoe is made of is an attribute of its own (`_KIND`), never a part of its colour, and no triangle is of two matters.
 - **[Places](docs/places.md)** (`this-3d-places`, experimental): vaulted halls laid stone by stone and caves with landings, ramps, bridges, lakes and pits, from a document of a few
   lines. One shape for physics and for the picture; parts, lamps, daylight and water told in words that belong to no engine, and written as a GLB (`glb::write`) that the clusters
