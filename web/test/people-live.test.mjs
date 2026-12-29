@@ -65,7 +65,7 @@ const names=['lead','scene','variante/scene'];
 
 for(const name of names)test(name+' reproduces native cage, normals and skin and cloth links',{skip:!dir},t=>{
   const {data}=anatomy(name);
-  const {reference,points,liveBytes,positionHash,parts}=report(name);
+  const {reference,points,liveBytes,positionHash,parts,volume}=report(name);
   const decoded=readAnatomy(data);
   equal(decoded.live.length,liveBytes);
   equal(decoded.positionHash,positionHash);
@@ -83,6 +83,14 @@ for(const name of names)test(name+' reproduces native cage, normals and skin and
   solver.input.set(reference.turns.flat());
   const values=solver.sample();
   ok(values.every(Number.isFinite));
+  if(volume){
+    const stats=solver.volume();
+    equal(stats.columns,volume.columns);
+    deepEqual(stats.tetrahedra,volume.tetrahedra);
+    ok(stats.minSignedRatio>.25);
+    ok(stats.meanRelativeError.every(e=>e<.04));
+    ok(Math.abs(stats.maxOffsetM-volume.maxOffsetM)<1e-6);
+  }else equal(solver.volume(),undefined);
   ok(values.some(x=>x!==0));
   ok(values.subarray(points*8).every(x=>x===0));
   ok(values.every((x,i)=>i%4!==3||x===0));

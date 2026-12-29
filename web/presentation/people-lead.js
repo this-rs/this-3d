@@ -7,6 +7,7 @@ import {bindAnatomy} from './people-live.js';
 import {createSkin} from './people-skin.js';
 import {dressLashes} from './people-lashes.js';
 import {createPosture} from './people-posture.js';
+import {createArticulation} from './people-articulation.js';
 import {createSpeech} from './people-speech.js';
 import {createGrasp} from './people-grasp.js';
 import {createExpressions} from './people-expressions.js';
@@ -205,9 +206,10 @@ export async function createPeopleRig(gltf,options={}){
   const hair=createPeopleHair(gltf,skin.uniforms.softAge);
   await hair.ready;
   const posture=createPosture(root,{native:!!options.anatomy,redistribute:options.redistribute});
+  const articulation=createArticulation(root);
   const anatomy=options.anatomy?bindAnatomy(gltf,options.anatomy):undefined;
   const speech=createSpeech(root,gltf.animations),grasp=createGrasp(root);
-  return {group,anatomyPoints:anatomy?.count??0,play:expressions.play,setSkin:skin.setSkin,shade:faceSun.shade,
+  return {group,volume:anatomy?.volume,anatomyPoints:anatomy?.count??0,play:expressions.play,setSkin:skin.setSkin,shade:faceSun.shade,
     expressions:gltf.animations.map(clip=>clip.name),
     update(camera,height,seconds,avatar,moving=!!avatar,performance={}){
       // Undo the preceding overlays in reverse order. Three skips equal
@@ -216,6 +218,7 @@ export async function createPeopleRig(gltf,options={}){
       gaze.restore();
       grasp.restore();
       expressions.restore();
+      articulation.restore();
       posture.restore();
       mixer.setTime(seconds);
       if(avatar){
@@ -224,13 +227,14 @@ export async function createPeopleRig(gltf,options={}){
         walk(avatar.mesh.material.uniforms.joints.value,avatar.soles);
       }
       posture.update(seconds,avatar?.mesh.material.uniforms.breathing?.value.y??moving,performance.breath,
-        performance.tool?0:performance.reach);
+        performance.tool?0:performance.reach,performance.side);
+      articulation.update(performance,moving,avatar);
       const {held,focus}=expressions.update(seconds,moving);
       grasp.update(seconds,performance);
       gaze.update(camera,seconds,held,moving,focus);
       speech.update(seconds,performance);
       group.updateMatrixWorld(true);
-      anatomy?.update();
+      anatomy?.update(seconds,performance.tissueInterval);
       skin.update(seconds,moving);
       hair.update(camera,height,seconds);
     },
@@ -239,6 +243,7 @@ export async function createPeopleRig(gltf,options={}){
       faceSun.dispose();
       grasp.dispose();
       anatomy?.dispose();
+      articulation.dispose();
       posture.dispose();
       speech.dispose();
       hair.dispose();

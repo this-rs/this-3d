@@ -1,3 +1,4 @@
+import {bindElbows} from './people-elbow.js';
 import {BufferAttribute,MathUtils,Quaternion,Vector3} from 'three';
 import {ribcage} from './people-ribcage.js';
 import {sleeveFit} from './people-sleeves.js';
@@ -103,7 +104,7 @@ export function createPosture(root,{native=false,redistribute=true}={}){
   })).filter(a=>a.collar&&a.arm&&a.forearm&&a.hand);
   const arms=shoulders.map(createShoulder),layers=[];
   const valid=hips&&chain.every(Boolean);
-  let unbind;
+  let unbind,releaseElbows;
   if(valid){
     const scale=chain.reduce((sum,b)=>sum+b.position.y,0)/.413;
     const width=shoulders.length?
@@ -119,6 +120,7 @@ export function createPosture(root,{native=false,redistribute=true}={}){
       mask(mesh,geometry);
       fitSurface(mesh,geometry,hips.position,scale,width||scale,shoulders,measured);
     },{native,redistribute,coverage});
+    if(redistribute)releaseElbows=bindElbows(layers,shoulders);
     for(const mesh of layers){
       if(mesh.geometry.morphAttributes.position?.[0]?.name!=='inspire-ribs')continue;
       const {morphTargetInfluences,morphTargetDictionary}=mesh;
@@ -152,7 +154,7 @@ export function createPosture(root,{native=false,redistribute=true}={}){
     turn.setFromUnitVectors(axis,target);
     swing(bone,child,turn.slerp(old.identity(),1-weight));
   }
-  function update(seconds,moving,breath=1,reach=0){
+  function update(seconds,moving,breath=1,reach=0,side){
     if(!valid||disposed)return;
     restore();
     for(const {bone,raw} of saved)raw.copy(bone.quaternion);
@@ -192,9 +194,10 @@ export function createPosture(root,{native=false,redistribute=true}={}){
         hand.quaternion.slerp(frame.invert().multiply(turn),.94*rest);
       }
     }
-    for(const arm of arms){
-      if(rest<1)arm.stride(1-rest);
-      if(reach>0)arm.raise(clamp(reach,0,1));
+    for(let i=0;i<arms.length;i++){
+      if(rest<1)arms[i].stride(1-rest);
+      const opposite=shoulders[i].side>0?'right':'left';
+      if(reach>0&&side!==opposite)arms[i].raise(clamp(reach,0,1));
     }
     for(const {side,arm,forearm} of shoulders){
       axis.copy(forearm.position).normalize().applyQuaternion(arm.quaternion);
@@ -205,6 +208,7 @@ export function createPosture(root,{native=false,redistribute=true}={}){
   return {restore,update,dispose(){
     if(disposed)return;
     restore();
+    releaseElbows?.();
     unbind?.();
     for(const {mesh,morphTargetInfluences,morphTargetDictionary} of surfaces)
       Object.assign(mesh,{morphTargetInfluences,morphTargetDictionary});

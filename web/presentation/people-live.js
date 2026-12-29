@@ -63,7 +63,7 @@ export function linkDelta(link,index,values,offset,out){
 
 export function liveSolver(wasm,data){
   const {live,links,positionHash}=readAnatomy(data);
-  const {memory,reserve,bind,turns,solve}=new WebAssembly.Instance(wasm).exports;
+  const {memory,reserve,bind,turns,solve,metrics}=new WebAssembly.Instance(wasm).exports;
   const ptr=reserve(live.length);
   if(!ptr)throw Error('People anatomy memory');
   new Uint8Array(memory.buffer,ptr,live.length).set(live);
@@ -88,7 +88,13 @@ export function liveSolver(wasm,data){
       values=new Float32Array(memory.buffer,output,height*256*4);
     return values;
   }
-  return {input,sample,links,count,height,positionHash};
+  function volume(){
+    const ptr=metrics?.();
+    if(!ptr)return;
+    const [columns,m,f,a,em,ef,ea,minSignedRatio,maxOffsetM,active]=new Float32Array(memory.buffer,ptr,10);
+    return {columns,tetrahedra:[m,f,a],meanRelativeError:[em,ef,ea],minSignedRatio,maxOffsetM,active};
+  }
+  return {input,sample,links,count,height,positionHash,volume};
 }
 
 export function bindAnatomy(gltf,{wasm,data}){
@@ -137,7 +143,11 @@ export function bindAnatomy(gltf,{wasm,data}){
       return this.applyBoneTransform(index,out);
     };
   }
-  function update(){
+  let last=-Infinity;
+  function update(seconds,interval=0){
+    // Distant pedestrians can hold the pre-skinning correction between
+    // samples. The walk, articulated bones and contacts still run every frame.
+    if(seconds>last&&seconds-last<interval-1e-6)return;
     let changed=false;
     for(let i=0;i<bones.length;i++){
       const q=bones[i].quaternion,k=i*4,t=solver.input;
@@ -147,9 +157,10 @@ export function bindAnatomy(gltf,{wasm,data}){
     }
     if(!changed)return;
     texture.image.data=solver.sample();
+    last=seconds;
     texture.needsUpdate=true;
   }
-  return {count:solver.count,update,dispose(){
+  return {count:solver.count,volume:solver.volume,update,dispose(){
     for(const mesh of meshes){delete mesh.getVertexPosition;mesh.geometry.deleteAttribute('liveLink');}
     for(const material of added)material.dispose();
     texture.dispose();

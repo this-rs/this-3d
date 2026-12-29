@@ -5,8 +5,8 @@ import {createHash} from 'node:crypto';
 import {delimiter,join} from 'node:path';
 import {PerspectiveCamera,Scene,ShaderLib,Vector3} from 'three';
 import {createDaylight} from '@this-rs/3d/three';
-import {districtPeople} from '../examples/descent/district-people.js';
-import {sidewalkPaths} from '../examples/descent/sidewalk.js';
+import {districtPeople,sidewalkGesture} from '../examples/descent/district-people.js';
+import {sidewalkPaths,sidewalkPose} from '../examples/descent/sidewalk.js';
 
 const dir=process.env.THIS_3D_ANATOMY_DIR,names=['scene','variante/scene'];
 const files=dir?names.map(name=>join(dir,name+'.glb')):process.env.THIS_3D_SCENE_GLB?.split(delimiter)??[];
@@ -31,6 +31,7 @@ test('two actual Scene rigs use the walker, retain shoulder lengths and transfer
     if(dir){
       deepEqual(calls,[1,2]);
       deepEqual(people.anatomyPoints,reports.map(r=>r.points));
+      deepEqual(people.columns,reports.map(r=>r.volume?.columns??0));
     }
     const route=sidewalkPaths(site),camera=new PerspectiveCamera(55,1.4,.05,110);
     camera.position.set((route[0].x+route[1].x)/2,16.3,route[0].z-2);
@@ -96,6 +97,30 @@ test('two actual Scene rigs use the walker, retain shoulder lengths and transfer
     ok(b.scene.children.every(g=>!g.visible));
     camera.rotation.y=Math.PI;
     equal(b.draw(7),2);
+    if(dir){
+      const z=camera.position.z;
+      camera.position.z-=36;
+      equal(b.draw(7.5),2);
+      const far=cages.map(tex=>tex.version);
+      const oldPose=b.scene.children.map(g=>g.position.clone());
+      equal(b.draw(7.53),2);
+      deepEqual(cages.map(tex=>tex.version),far);
+      ok(b.scene.children.some((g,i)=>g.position.distanceTo(oldPose[i])>.001));
+      camera.position.z=z;
+      equal(b.draw(7.54),2);
+      ok(cages.every((tex,i)=>tex.version>far[i]));
+    }
     people.dispose();
     equal(b.scene.children.length,0);
   });
+
+test('pedestrians anticipate a turn and can resume mid-gesture after culling',()=>{
+  const path={x:0,z:0,dx:1,dz:0,length:40};
+  const at=t=>sidewalkGesture(path,0,t,sidewalkPose(path,0,t));
+  const before=at(4.44);
+  ok(before.neck>.20);
+  ok(Math.abs(at(2).neck)<.1);
+  ok(Math.abs(at(6).neck)<.1);
+  ok(at(2).fingers!==at(2.4).fingers);
+  deepEqual(at(4.44),before);
+});

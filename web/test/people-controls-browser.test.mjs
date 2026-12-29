@@ -73,3 +73,64 @@ test('People controls follow real MP3 time, pause, stop, and never send custom d
     equal(await page.locator('#people-controls').count(),0);
     deepEqual(requests,[]);
   });
+
+test('full mobility test supports pause, side selection, seeking, manual overrides and replay',
+  {skip:!executablePath,timeout:30000},async t=>{
+    const browser=await chromium.launch({executablePath,headless:true});
+    t.after(()=>browser.close());
+    const page=await browser.newPage({viewport:{width:980,height:850}});
+    const {outputFiles}=await build({
+      entryPoints:[new URL('../examples/descent/people-controls.js',import.meta.url).pathname],
+      bundle:true,format:'iife',globalName:'ui',write:false,
+    });
+    await page.addScriptTag({content:outputFiles[0].text});
+    await page.evaluate(()=>{
+      window.controls=ui.peopleControls({expressions:['rest']},
+        {parent:document.body,frame:action=>{window.current=action;}});
+      controls.sample(0);
+    });
+    const pose=t=>page.evaluate(t=>controls.sample(t),t);
+    await page.locator('summary').click();
+    await page.locator('#articulations').click();
+    equal(await page.evaluate(()=>window.current),'articulations');
+    equal((await pose(3)).reach,1);
+    await page.locator('#settings').click();
+    await page.locator('#side').selectOption('left');
+    const moving=await pose(5.1);
+    equal(moving.side,'left');
+    ok(moving.fingers>.79&&moving.wrist>.6);
+    await page.locator('#articulations').click();
+    deepEqual(await pose(40),moving);
+    await page.locator('#instant').fill('12');
+    ok((await pose(42)).squat>.9);
+    await page.locator('#articulations').click();
+    const continued=await pose(42.4);
+    await page.evaluate(()=>controls.pause(true));
+    deepEqual(await pose(67),continued);
+    await page.evaluate(()=>controls.pause(false));
+    deepEqual(await pose(78),continued);
+    equal((await pose(84.6)).reach,1);
+    await page.locator('#loop').uncheck();
+    await pose(99);
+    equal(await page.locator('#articulations').textContent(),'Rejouer le test');
+    await page.locator('#articulations').click();
+    equal((await pose(102)).reach,1);
+    await page.locator('#wrist').fill('-43');
+    await page.locator('#elbow').fill('57');
+    await page.locator('#side').selectOption('right');
+    const manual=await pose(104);
+    equal(manual.elbow,.57);
+    equal(manual.wrist,-.43);
+    equal(manual.side,'right');
+    deepEqual(await pose(137),manual);
+    ok(await page.locator('#playback').isHidden());
+    await page.locator('#neutral').click();
+    const rest=await pose(139);
+    for(const key of ['elbow','wrist','neck','nod','spine','fingers','squat','reach'])equal(rest[key],0);
+    await page.locator('[data-tool=lamp]').click();
+    await page.locator('#articulations').click();
+    const fresh=await pose(142);
+    equal(fresh.reach,1);
+    equal(fresh.tool,null);
+    await page.evaluate(()=>controls.dispose());
+  });

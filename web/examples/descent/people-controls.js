@@ -12,8 +12,46 @@ export function recordingPose(time){
   for(const [a,b,text] of phrases)if(time>=a&&time<b)return {text,elapsed:time-a,duration:b-a};
   return {text:''};
 }
+// Local joint excursions. Key times are in seconds. Stagger the peaks so
+// that the hands turn after the elbows bend and the trunk unwinds before
+// loading both feet. Every track eases to rest at the loop boundary.
+const length=16;
+const tracks={
+  reach:[[0,0],[2.65,1],[3.25,1],[4.8,.18],[6.8,.12],[9.6,.04],[11.3,.15],[13,.12],[14.5,.4],[16,0]],
+  elbow:[[0,0],[2.2,.06],[3.7,.03],[4.95,.72],[6.15,.63],[7.6,.1],[10,.06],[12,.2],[14,.12],[16,0]],
+  wrist:[[0,0],[1.9,-.24],[3,.19],[4.2,0],[5.3,.7],[6.2,-.45],[7.45,0],[13,.08],[14.5,-.4],[16,0]],
+  fingers:[[0,0],[2,.14],[3.25,0],[4.35,.04],[5.1,.8],[5.85,.94],[6.65,0],[9,.13],[12,.08],[14.3,.66],[16,0]],
+  neck:[[0,0],[2.5,-.2],[4.5,0],[5.8,.14],[7,.84],[8.65,-.72],[9.55,0],[11,.15],[13,-.25],[16,0]],
+  nod:[[0,0],[3,-.48],[4.5,0],[5.6,.31],[7,0],[8.1,-.28],[9.15,.79],[10.2,-.54],[11.5,.07],[13.2,0],[16,0]],
+  spine:[[0,0],[3,.08],[5.2,-.14],[7,.34],[8.7,-.48],[10.2,.52],[11.2,0],[13,0],[14.6,-.21],[16,0]],
+  squat:[[0,0],[10.45,0],[11.95,.91],[12.35,.91],[13.9,0],[16,0]],
+};
+const joints=Object.keys(tracks);
+export function sampleMobilite(seconds){
+  const t=Number.isFinite(seconds)&&seconds>0?seconds%length:0;
+  const pose={side:'both'};
+  for(const key of joints){
+    const keys=tracks[key];
+    let i=1;
+    while(keys[i][0]<t)i++;
+    const [a,x]=keys[i-1],[b,y]=keys[i],u=(t-a)/(b-a);
+    pose[key]=x+(y-x)*u*u*u*(10+u*(6*u-15));
+  }
+  return pose;
+}
+
 const labels={rest:'Au repos',joy:'Joie',tenderness:'Tendresse',anger:'Colère',sorrow:'Tristesse',
   surprise:'Surprise',fear:'Peur',disgust:'Dégoût',contempt:'Mépris',doubt:'Doute',weariness:'Fatigue',effort:'Effort'};
+const poseLabels={
+  reach:'Élévation des bras',elbow:'Flexion des coudes',wrist:'Rotation des poignets',
+  fingers:'Fermeture des mains',neck:'Rotation de la tête',nod:'Inclinaison de la tête',
+  spine:'Rotation du tronc',squat:'Flexion des jambes',
+};
+function slider(key){
+  const min=['wrist','neck','nod','spine'].includes(key)?-100:0;
+  return `<label><span>${poseLabels[key]}<output for="${key}">0 %</output></span>
+    <input id="${key}" aria-label="${poseLabels[key]}" type="range" min="${min}" max="100" value="0"></label>`;
+}
 const ui=`<style>
 :host{font:500 14px/1.35 system-ui,sans-serif;color:#f1faf8;color-scheme:dark;display:block;width:max-content;max-width:calc(100vw - 28px);pointer-events:auto}
 :host([hidden]){display:none}
@@ -42,19 +80,47 @@ button:disabled{opacity:.55;cursor:default}
 .row{display:flex;gap:5px}
 .row button{padding:8px 4px}
 #status{font-size:12px;color:#c3dfda}
-#status:empty{display:none}
+#status:empty,[hidden]{display:none!important}
+#body,#manual,#playback{display:grid;gap:10px}
+#body{padding-bottom:13px;border-bottom:1px solid #ecffff29}
+#body #neutral{width:auto;padding-inline:12px}
+#settings{text-align:left;padding-inline:13px}
+#settings::after{content:"+";float:right;color:#aff2d9}
+#settings[aria-expanded=true]::after{content:"−"}
+#playback{padding:10px;background:#95ebd015;border-radius:12px}
+#playback label:last-child{flex-direction:row;align-items:center;gap:7px;cursor:pointer}
+#loop{width:15px}
+#manual{padding-bottom:4px}
+#manual small{color:#c3dfda}
+#manual select{font-size:13px}
 #reset{display:inline;width:auto;background:none;border:0;color:#aff2d9;padding:2px;font:inherit}
 </style>
 <details><summary>Personnage</summary>
 <section>
+<div id="body">
+<div class="row"><button id="articulations" aria-pressed="false">Tester les articulations</button><button id="neutral" title="Remettre les articulations au repos">Repos</button></div>
+<div id="playback" hidden>
+<label><span><span id="phase"></span><output for="instant"></output></span>
+<input id="instant" type="range" aria-label="Position dans le test" min="0" max="${length}" step="0.05" value="0"></label>
+<label><input id="loop" type="checkbox" checked>En boucle</label>
+</div>
+${slider('reach')}
+<button id="settings" aria-expanded="false" aria-controls="manual">Régler la pose</button>
+<div id="manual" hidden>
+<label>Côté du personnage<select id="side">
+<option value="both">Les deux bras</option><option value="left">Bras gauche</option><option value="right">Bras droit</option>
+</select></label>
+${joints.slice(1).map(slider).join('')}
+<small>La flexion des jambes se fait à l’arrêt, sur les deux pieds.</small>
+</div>
+<button id="mobility" aria-pressed="false">Lever puis baisser les bras</button>
+</div>
 <label>Expression<select id="mood"></select></label>
 <label><span>Intensité<output for="strength">100 %</output></span><input id="strength" type="range" min="0" max="100" value="100"></label>
 <label><span>Transition<output for="duration">0,48 s</output></span><input id="duration" type="range" min="16" max="160" step="4" value="48"></label>
 <button id="sequence" aria-pressed="false" title="Repos, colère, doute, joie, repos">Enchaîner les expressions</button>
 <label><span>Respiration<output for="breath"></output></span><input id="breath" type="range" min="0" max="200" value="100"></label>
 <label><span>Ouverture de la bouche<output for="jaw"></output></span><input id="jaw" type="range" min="0" max="100" value="0"></label>
-<label><span>Élévation des bras<output for="reach">0 %</output></span><input id="reach" type="range" min="0" max="100" value="0"></label>
-<button id="mobility" aria-pressed="false">Lever puis baisser les bras</button>
 <div class="row"><button data-tool="" aria-pressed="true">Sans objet</button><button data-tool="mic" aria-pressed="false">Micro</button><button data-tool="lamp" aria-pressed="false">Lampe</button></div>
 <div class="row" id="actions" style="display:none"><button id="lift">Baisser</button><button id="power">Éteindre</button></div>
 <label><span>Réplique<button type="button" id="reset">Originale</button></span><textarea id="line" rows="3" maxlength="220" spellcheck="false"></textarea></label>
@@ -69,7 +135,7 @@ export function peopleControls(lead,{parent,source,change=()=>{},resume=()=>{},f
   const $=id=>shadow.getElementById(id);
   parent.append(host);
   for(const event of ['keydown','keyup','pointerdown','wheel'])host.addEventListener(event,e=>e.stopPropagation());
-  const state={reach:0,jaw:0,breath:1,tool:null,lift:0,power:false};
+  const state={...sampleMobilite(0),jaw:0,breath:1,tool:null,lift:0,power:false};
   for(const key of ['breath','jaw']){
     $(key).oninput=()=>{
       state[key]=$(key).valueAsNumber/100;
@@ -110,31 +176,100 @@ export function peopleControls(lead,{parent,source,change=()=>{},resume=()=>{},f
   function reveal(){
     if(window.innerWidth<650)shadow.querySelector('details').open=false;
   }
-  let raised=false,last,cycle;
+  let raised=false,last,cycle,test;
   const smooth=t=>t*t*(3-2*t);
-  function showReach(value){
-    $('reach').value=String(Math.round(value*100));
-    shadow.querySelector('output[for=reach]').value=$('reach').value+' %';
+  const panel=shadow.querySelector('details');
+  const outputs=Object.fromEntries([...joints,'instant'].map(key=>[key,shadow.querySelector('output[for='+key+']')]));
+  function showJoint(key){
+    const percent=Math.round(state[key]*100);
+    if($(key).valueAsNumber!==percent)$(key).value=String(percent);
+    const text=percent+' %';
+    if(outputs[key].value!==text)outputs[key].value=text;
   }
+  function showPose(){
+    for(const key of joints)showJoint(key);
+    if(!test)return;
+    const t=test.time;
+    const label=t<3.3?'Épaules':t<5?'Coudes':t<6.7?'Poignets et mains':
+      t<9.5?'Cou et regard':t<10.7?'Tronc':t<13.9?'Jambes et appuis':'Retour au repos';
+    if($('phase').textContent!==label)$('phase').textContent=label;
+    $('instant').value=String(t);
+    outputs.instant.value=t.toFixed(1).replace('.',',')+' s';
+  }
+  panel.addEventListener('toggle',()=>{if(panel.open)showPose();});
   function stopReach(){
     cycle=undefined;
     $('mobility').setAttribute('aria-pressed','false');
     $('mobility').textContent='Lever puis baisser les bras';
   }
+  function playback(){
+    $('playback').hidden=!test;
+    $('articulations').setAttribute('aria-pressed',String(!!test?.running));
+    $('articulations').textContent=!test?'Tester les articulations':test.running?'Pause du test':
+      test.time>=length?'Rejouer le test':'Reprendre le test';
+  }
+  function stopMotion(){
+    stopReach();
+    test=undefined;
+    playback();
+  }
+  function poseAt(time){
+    const pose=sampleMobilite(time);
+    for(const key of joints)state[key]=pose[key];
+    if(panel.open)showPose();
+  }
+  function resetPose(){
+    stopMotion();
+    poseAt(0);
+    change();
+  }
   function startReach(){
     if(state.tool)return;
+    stopMotion();
     cycle={start:last,from:state.reach};
     $('mobility').setAttribute('aria-pressed','true');
     $('mobility').textContent='Garder cette pose';
     frame('reach');
     resume();change();reveal();
   }
-  $('mobility').onclick=()=>cycle?stopReach():startReach();
-  $('reach').oninput=()=>{
+  function startMobilite(){
+    if(state.tool)selectTool(null);
     stopReach();
-    state.reach=$('reach').valueAsNumber/100;
-    showReach(state.reach);
+    test={time:0,running:true,last};
+    poseAt(0);
+    playback();
+    frame('articulations');
+    resume();change();reveal();
+  }
+  $('articulations').onclick=()=>{
+    if(!test||test.time>=length){startMobilite();return;}
+    test.running=!test.running;
+    test.last=last;
+    playback();
+    if(test.running){resume();reveal();}
     change();
+  };
+  $('instant').oninput=()=>{
+    test.running=false;
+    test.time=$('instant').valueAsNumber;
+    poseAt(test.time);
+    playback();change();
+  };
+  $('settings').onclick=()=>{
+    $('manual').hidden=!$('manual').hidden;
+    $('settings').setAttribute('aria-expanded',String(!$('manual').hidden));
+    if(!$('manual').hidden)showPose();
+  };
+  $('side').onchange=()=>{
+    state.side=$('side').value;
+    change();
+  };
+  $('neutral').onclick=resetPose;
+  $('mobility').onclick=()=>cycle?stopReach():startReach();
+  for(const key of joints)$(key).oninput=()=>{
+    stopMotion();
+    state[key]=$(key).valueAsNumber/100;
+    showJoint(key);change();
   };
   function showTool(){
     for(const b of shadow.querySelectorAll('[data-tool]'))b.setAttribute('aria-pressed',String((state.tool??'')===b.dataset.tool));
@@ -146,18 +281,17 @@ export function peopleControls(lead,{parent,source,change=()=>{},resume=()=>{},f
     resume();
     change();
   }
-  for(const b of shadow.querySelectorAll('[data-tool]'))b.onclick=()=>{
-    state.tool=b.dataset.tool||null;
-    raised=state.power=!!state.tool;
-    stopReach();
-    state.reach=0;
-    showReach(0);
+  function selectTool(tool){
+    state.tool=tool;
+    raised=state.power=!!tool;
+    resetPose();
     $('mobility').disabled=$('reach').disabled=raised;
     if(!raised)state.lift=0;
     showTool();
     if(raised)frame(state.tool);
     reveal();
-  };
+  }
+  for(const b of shadow.querySelectorAll('[data-tool]'))b.onclick=()=>selectTool(b.dataset.tool||null);
   $('lift').onclick=()=>{raised=!raised;showTool();};
   $('power').onclick=()=>{state.power=!state.power;showTool();};
 
@@ -220,6 +354,7 @@ export function peopleControls(lead,{parent,source,change=()=>{},resume=()=>{},f
   function pause(value){
     if(paused===value)return;
     paused=value;
+    if(test)test.last=undefined;
     if(!playing)return;
     const run=playing;
     if(paused)run.pauseTime=performance.now();
@@ -233,12 +368,21 @@ export function peopleControls(lead,{parent,source,change=()=>{},resume=()=>{},f
   function sample(seconds){
     const dt=last===undefined?0:Math.min(.2,Math.max(0,seconds-last));
     last=seconds;
+    if(test?.running&&!paused){
+      test.time+=Math.max(0,seconds-(test.last??seconds));
+      test.last=seconds;
+      if(test.time>=length){
+        if($('loop').checked)test.time%=length;
+        else{test.time=length;test.running=false;playback();}
+      }
+      poseAt(test.time);
+    }
     if(cycle){
       cycle.start??=seconds;
       const t=Math.max(0,seconds-cycle.start);
       state.reach=t<2.2?cycle.from+(1-cycle.from)*smooth(t/2.2):
         1-smooth(Math.min(1,Math.max(0,t-2.85)/2.45));
-      showReach(state.reach);
+      showJoint('reach');
       if(t>=5.3)stopReach();
     }
     if(demo){
@@ -262,5 +406,5 @@ export function peopleControls(lead,{parent,source,change=()=>{},resume=()=>{},f
     }
     return {...state,lift,...talk,power:state.tool==='mic'?!!talk?.text:state.power};
   }
-  return {host,sample,pause,stop,startSequence,startReach,dispose(){stop();host.remove();}};
+  return {host,sample,pause,stop,startSequence,startReach,startMobilite,resetPose,dispose(){stop();host.remove();}};
 }

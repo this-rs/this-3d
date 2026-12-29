@@ -28,6 +28,17 @@ function contactShadow(actor,sun,material,i){
   };
 }
 
+// Begin looking along the return path before the torso pivots. These
+// offsets are analytic so a culled walker can re-enter mid-turn without a pop.
+export function sidewalkGesture(path,i,time,pose){
+  const future=sidewalkPose(path,i,time+.34);
+  const ahead=Math.sin(future.yaw-pose.yaw);
+  const phase=time+i*2.7;
+  const stride=pose.distance*4.2;
+  return {neck:.53*ahead+.09*Math.sin(.82*phase),nod:.056*Math.cos(1.34*phase),
+    fingers:.19+.025*Math.cos(stride),wrist:.055*Math.sin(stride+.3)};
+}
+
 export async function districtPeople(site,elements,anatomy){
   const paths=sidewalkPaths(site),people=[];
   try{
@@ -55,7 +66,8 @@ export async function districtPeople(site,elements,anatomy){
         const pose=sidewalkPose(path,i,time);
         const base=height(pose.x,pose.z);
         sphere.center.set(pose.x,base+1,pose.z);
-        if(!active||camera.position.distanceToSquared(sphere.center)>68**2||!frustum.intersectsSphere(sphere)){
+        const distance2=camera.position.distanceToSquared(sphere.center);
+        if(!active||distance2>68**2||!frustum.intersectsSphere(sphere)){
           shade[i]();
           if(group.parent===scene)group.visible=false;
           continue;
@@ -67,7 +79,9 @@ export async function districtPeople(site,elements,anatomy){
         group.visible=true;
         const seconds=time+i*1.73;
         walker.update({...pose,elapsed:seconds,swim:0,base,grounded:true});
-        actor.update(camera,pixels,seconds,walker,pose.speed>.05);
+        const gesture=sidewalkGesture(path,i,time,pose);
+        gesture.tissueInterval=distance2>32**2?.125:distance2>14**2?.05:0;
+        actor.update(camera,pixels,seconds,walker,pose.speed>.05,gesture);
         shade[i](walker);
         actor.shade(renderer,camera,pixels,sun);
         visible++;
@@ -76,5 +90,6 @@ export async function districtPeople(site,elements,anatomy){
     }
     return {draw,dispose(){for(const walker of walkers)walker.dispose();}};
   }
-  return {bind,anatomyPoints:people.map(({actor})=>actor.anatomyPoints),dispose(){for(const {actor} of people)actor.dispose();}};
+  return {bind,columns:people.map(({actor})=>actor.volume?.()?.columns??0),
+    anatomyPoints:people.map(({actor})=>actor.anatomyPoints),dispose(){for(const {actor} of people)actor.dispose();}};
 }

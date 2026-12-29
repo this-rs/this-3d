@@ -473,6 +473,7 @@ export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,wa
       return Promise.all([character,crowd]);
     }):[];
   const [initial,materials,trees,[lead,people]]=await Promise.all([terrain,images,loadTrees(),cast]);
+  if(lead?.volume?.())canvas.dataset.colonnes=[lead.volume().columns,...people?.columns??[]].join(',');
   if(lead?.anatomyPoints)canvas.dataset.anatomie=[lead.anatomyPoints,...people?.anatomyPoints??[]].join(',');
   if(context.isContextLost())await recover('chargement du relief et des textures');
   renderer.info.autoReset=false;

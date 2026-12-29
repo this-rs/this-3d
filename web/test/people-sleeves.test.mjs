@@ -1,5 +1,5 @@
 import {test} from 'node:test';
-import {equal,ok} from 'node:assert/strict';
+import {deepEqual,equal,ok} from 'node:assert/strict';
 import {delimiter} from 'node:path';
 import {readFileSync} from 'node:fs';
 import {Bone,BufferAttribute,CylinderGeometry,Group,Skeleton,SkinnedMesh,Vector3} from 'three';
@@ -57,14 +57,18 @@ for(const file of process.env.THIS_3D_SLEEVE_GLB?.split(delimiter)??[]){
     scene.traverse(m=>{if(m.isSkinnedMesh)meshes[m.material.name]=m;});
     const {body,sweater}=meshes;
     ok(sweater||meshes['t-shirt']);
-    const source=body.geometry;
+    const source=body.geometry,original=body.skeleton.bones.slice();
     const {skinIndex:j,skinWeight:w,position:p}=source.attributes;
     for(const options of [{},{native:true},{native:true,redistribute:false}]){
       const posture=createPosture(scene,options);
       const visible=new Set(body.geometry.index.array);
       equal(body.geometry.attributes.position.count,p.count);
       equal(body.geometry.morphAttributes.position.length,2);
-      equal(body.skeleton.bones.length,options.redistribute===false?53:67);
+      equal(original.length,53);
+      deepEqual(body.skeleton.bones.slice(0,53),original);
+      const helpers=body.skeleton.bones.slice(53);
+      equal(helpers.filter(b=>b.name.includes('ArmSocket')).length,options.redistribute===false?0:14);
+      equal(helpers.filter(b=>b.name.includes('ElbowArc')).length,options.redistribute===false?0:22);
       for(const side of ['Left','Right']){
         const bone=scene.getObjectByName(side+'ForeArm'),joint=body.skeleton.bones.indexOf(bone);
         const elbow=bone.getWorldPosition(new Vector3());
