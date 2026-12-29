@@ -23,7 +23,7 @@ refusal says what would do — a model that writes sheets can mend them.
 |---|---|
 | `seed` | a whole number: who is drawn |
 | `sex` | `"woman"`, `"man"`, or a number from −1 to 1 |
-| `age` | 18 to 95 years: folds, those of what this face does the most; spots, grey, lobes that lengthen |
+| `age` | 18 to 95 years, that do not pass at the same speed everywhere: flesh that comes down, folds, those of what this face does the most; stains where the sun was, grey, lobes that lengthen |
 | `skin`, `blood`, `freckles` | its pigment (0 to 1), how red it is (0.5 to 1.6), 0 to 1 |
 | `hair` | `top`, `sides`, `beard` in metres; `curl`, `gone`, `grey`, `brown`, `red` from 0 to 1; `brows` |
 | `eyes` | `"black"`, `"brown"`, `"hazel"`, `"green"`, `"blue"`, `"grey"` |
@@ -68,9 +68,17 @@ The topology, the mean head, its hundred ways of differing and fifty-five of its
 - **its two halves** are less than a millimetre apart, as those of people are. The twelve ways of the model that are only of one side against the other (`genes::LOPSIDED`) are
   drawn at less than half of what the scans vary by, and the others at three quarters: what is far from everyone at once in many ways is an odd face, and a sheet can ask for it;
 - **a skin** is painted from what lies under it: melanin, blood, the light that comes through, pores where a face has them, whose places are this person's own;
+- **its years** do not pass at the same speed everywhere. A body is told as places that hold places (`years`: head, cheek, over the jaw, the ligament that holds it; body, arm, forearm,
+  hand), each with what it goes through that the one around it does not: sun, movement, how thick its skin and its flesh are, how firmly it is held. One law makes of it how old that very
+  place is. So a nose is older than what is under its chin, a hand than a thigh, less so under a dark skin, and one side a little more than the other;
+- **its flesh comes down** as it loses its tone, and no jowl or bag is drawn (`age`): it hangs under its own weight between the ligaments that sew a face to its bones
+  ([what hangs](surface.md#what-hangs)). A cheek gathers over the line of the mouth, a jowl behind the ligament of the jaw, a bag over the rim of the orbit, a brow on its lid; a temple
+  and what is under a cheekbone go hollow;
 - **its lines** are drawn by nobody. Each expression shortens the skin somewhere, which is read off the shapes the face moves by; a person makes some more than others, and more on one
-  side (`wear::Habits`); the years add them up, and a skin made of layers folds as any surface does ([surface](surface.md)). A forehead gets its lines, the corner of an eye its rays, a
-  neck its rings, and no two people the same;
+  side (`wear::Habits`); the years of each place add them up, and a skin made of layers folds as any surface does ([surface](surface.md)). A forehead gets its lines, the corner of an eye its rays, a
+  neck its rings, and no two people the same. And a skin goes with its flesh: where
+  that has gathered it folds, where it was drawn out it folds along what draws it, and all around, by as much as it was worked, it is too large and crumples, finely and more and more. An
+  old skin keeps the most of its finest folds: that is what makes it look worn, more than a few deep lines;
 - **a tongue** has five shapes of its own, of constant volume or nearly;
 - **hair** grows on triangles: short, a strand each; long, locks that a field of distances keeps out of the head. A few hairs in a hundred leave their lock, fewer stand off the
   whole of it, and all are fairer towards their tip.
@@ -238,7 +246,9 @@ begins with `living_`, and they ask for one function, that reads a noise. With `
 - Nobody under eighteen: the faces of the model are those of adults.
 - Text is read by rules, for lips: a name, an abbreviation or a word that breaks them is read wrong. Two languages.
 - The lines of a skin are those of a face at rest: they do not deepen while it smiles. (`living_folds` still draws those of an expression at the same places for everyone.)
-- How thick a skin is from place to place, how much of each expression stays and how much later that shows under a dark skin are orders of size, set by eye beside photographs.
+- What each place of a body goes through (`years`), how much of each expression stays and how much later that shows under a dark skin are orders of size, from what anatomy says, set by
+  eye beside photographs and not measured on people of each age.
+- Only the flesh of a head comes down. That of a body thins and stains its skin with age, and does not hang; its breasts do, by another law.
 - On two processor cores: about 40 MB and a minute and a half for a face seen from a hand away (`picture` 4096), 19 to 24 MB and half a minute for a conversation (2048).
 
 | Backend | Level |

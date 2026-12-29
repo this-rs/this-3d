@@ -26,6 +26,9 @@ This file starts on 24 December 2026. What came before is told by the
 - **[Surface](docs/surface.md)** (`this-3d-surface`, experimental): where any surface made of layers folds when it is pressed, or tears when it is pulled, by one law and one solver
   asked again at every thickness. The lines of a face are its first use: they come from what this person's face does and from their age, no longer from twenty-four lines that everyone
   shared, so a sheet gives another skin than before. Pores have their own places on everyone.
+- **Age, place by place** in [people](docs/people.md) and [surface](docs/surface.md#what-hangs). `Place` tells a thing as places that hold places, each with what sets it apart;
+  `hang` says where a flesh that slackens comes down to and where it gathers. A face of eighty now has jowls, bags, heavy lids and hollow temples that nobody drew, each person their
+  own, and its lines are half as marked. Every person over twenty changes. `age::Aged` is gone: `age::come_down` gives where each point of a head goes.
 - **[Places](docs/places.md)** (`this-3d-places`, experimental): vaulted halls laid stone by stone and caves with landings, ramps, bridges, lakes and pits, from a document of a few
   lines. One shape for physics and for the picture; parts, lamps, daylight and water told in words that belong to no engine, and written as a GLB (`glb::write`) that the clusters
   of this repository read. Nothing of it enters a world unasked. Stone is worked out, from its beds to the
