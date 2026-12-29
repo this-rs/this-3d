@@ -17,6 +17,7 @@ pub mod interior;
 pub mod mason;
 pub mod matter;
 pub mod noise;
+pub mod parcel_plan;
 pub mod shapes;
 
 /// Applies `f` to each of these, on all the cores there are; the results keep their order.

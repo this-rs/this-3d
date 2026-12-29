@@ -1,0 +1,136 @@
+//! Export one actual waterfront parcel's measured shell through the shared native cooker.
+//! Reproducible: source waterfrontLots() at 3787fb059, persistent parcel ID selected by argument.
+//! Usage: cargo run --release --locked -p this-3d-places --example parcel_capture -- /absolute/folder 'nadir/1/front/15/16383/16384/13721/waterfront/1/2/1'
+//! Then run crates/clusters-gpu/example frames with that scene.json.
+//! The opening plan is a candidate from real frontage bays, not the old decorative facade;
+//! the palette and two lights are explicit capture inputs, not an already wired city runtime.
+//! The first capture admits one-storey parcels only so every slab is present, including the ceiling.
+
+use glam::{
+    Vec3,
+    camera::rh::{proj::directx::perspective_infinite_reverse, view::look_at_mat4},
+};
+use serde_json::json;
+use this_3d_clusters::{Options, cook, glb as read, pictures};
+use this_3d_places::{
+    dress::{Beam, Lamp, Matter, Surface},
+    interior::{Face, Finish},
+    parcel_plan::{ParcelFinishes, ParcelInteriorPlan},
+};
+
+/// How many lamps are lit, the nearest to the eye; how many frames are drawn; the picture.
+const LAMPS: usize = 12;
+const FRAMES: usize = 16;
+const SIZE: (u32, u32) = (1280, 720);
+
+fn main() -> Result<(), String> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let [to, parcel_id] = args.as_slice() else {
+        return Err("parcel_capture folder parcel_id (choose a one-storey parcel from waterfront-parcels.json)".into());
+    };
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("../tests/fixtures/waterfront-parcels.json"))
+            .map_err(|e| e.to_string())?;
+    let item = fixture["parcels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["parcel_id"] == *parcel_id)
+        .ok_or("unknown source parcel")?;
+    let plan = ParcelInteriorPlan::read(item)?;
+    let [level] = plan.levels() else {
+        return Err("this first capture requires a complete one-storey parcel".into());
+    };
+    let [w, d] = plan.size_mm().map(|n| n as f32 * 0.001);
+    let h = level.clear_height_mm as f32 * 0.001;
+    let stone = Matter::plain([0.35, 0.312, 0.262], [0.35, 0.312, 0.262])
+        .of(Surface::CutStone, 1.5)
+        .from(1);
+    let plain = Matter::plain([0.72, 0.68, 0.62], [0.72, 0.68, 0.62]);
+    let wood = Matter::plain([0.35, 0.19, 0.09], [0.35, 0.19, 0.09]).of(Surface::Wood, 0.6);
+    let catalog = ParcelFinishes {
+        slab: wood,
+        top_ceiling: plain,
+        corners: stone,
+        walls: [
+            Finish::Masonry {
+                matter: stone,
+                face: Face::PosZ,
+                seed: 42,
+            },
+            Finish::Plain(plain),
+            Finish::Plain(plain),
+            Finish::Plain(plain),
+        ],
+        fixtures: Default::default(),
+    };
+    let mut interior = plan.shell(level.key, &catalog)?;
+    let opening = level
+        .apertures
+        .first()
+        .ok_or("source frontage is missing aperture")?;
+    let x = (opening.along_mm[0] + opening.along_mm[1]) as f32 * 0.0005;
+    let y = (opening.y_mm[0] + opening.y_mm[1]) as f32 * 0.0005;
+    // Explicit, reproducible capture lighting; not decoration from the original city producer.
+    interior.lamps.push(Lamp {
+        place: Vec3::new(w * 0.5, h - 0.2, d * 0.6),
+        colour: [3.5, 2.9, 2.2],
+        radius: 0.12,
+        reach: 12.,
+        room: None,
+    });
+    interior.beams.push(Beam {
+        place: Vec3::new(x, y, -0.4),
+        toward: Vec3::new(0., -0.25, 1.).normalize(),
+        colour: [2.1, 2.6, 3.5],
+        reach: 14.,
+        edge: 0.88,
+        radius: 0.35,
+    });
+    let (eye, at) = (
+        Vec3::new(w * 0.83, 1.55, d * 0.69),
+        Vec3::new(w * 0.45, 1.25, 0.),
+    );
+    let compiled = interior.compile()?;
+    let raw = compiled.glb(2048)?;
+    let place = compiled.dressing;
+    let surface = read::read(&raw)?;
+    let cooked = cook(&surface.source(), Options::default()).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(to).map_err(|e| e.to_string())?;
+    std::fs::write(
+        format!("{to}/source.json"),
+        serde_json::to_string_pretty(item).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+    std::fs::write(format!("{to}/place.glb"), raw).map_err(|e| e.to_string())?;
+    std::fs::write(format!("{to}/place.clus"), cooked.bytes()).map_err(|e| e.to_string())?;
+    let file = std::fs::File::create(format!("{to}/place.pics")).map_err(|e| e.to_string())?;
+    pictures::cut(
+        &surface.pictures,
+        pictures::Options::default(),
+        &mut std::io::BufWriter::new(file),
+    )
+    .map_err(|e| e.to_string())?;
+
+    let mut lamps: Vec<(f32, serde_json::Value)> = place.lamps.iter().map(|l| (l.place.distance(eye), json!({"position": l.place.to_array(), "color": l.colour, "intensity": 1.0, "distance": l.reach, "decay": 2.0, "radius": l.radius, "castsShadow": true}))).collect();
+    lamps.extend(place.beams.iter().map(|b| (b.place.distance(eye), json!({"position": b.place.to_array(), "color": b.colour, "intensity": 1.0, "distance": b.reach, "decay": 2.0, "radius": b.radius, "castsShadow": true, "direction": b.toward.to_array(), "angle": b.edge.acos().to_degrees(), "penumbra": 1.0}))));
+    lamps.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (width, height) = SIZE;
+    let (fov, near) = (60f32.to_radians(), 0.05);
+    let clip = perspective_infinite_reverse(fov, width as f32 / height as f32, near)
+        * look_at_mat4(eye, at, Vec3::Y);
+    let view = json!({"clip": clip.to_cols_array(), "eye": eye.to_array(), "focal": height as f32 / 2.0 / (fov / 2.0).tan(), "near": near, "steady": true, "bounced": true, "whole": true, "calm": false});
+    let mut views = vec![view; FRAMES];
+    views[FRAMES - 1]["calm"] = json!(true);
+    let scene = json!({
+        "files": ["place.clus"], "pictures": "place.pics", "width": width, "height": height, "rooms": {"near": 8192, "leaves": 1024},
+        "things": [{"surface": 0, "rows": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0], "matter": 0}],
+        "matters": surface.matters.iter().map(|m| json!({"baseColor": m.base_color, "roughness": m.roughness, "metallic": m.metallic, "ior": m.ior, "emissive": m.emissive, "picture": m.picture})).collect::<Vec<_>>(),
+        "lamps": lamps.into_iter().take(LAMPS).map(|l| l.1).collect::<Vec<_>>(),
+        "light": {"sun": [0, 1, 0, 0], "sunlight": [0, 0, 0, 0], "above": [0.004, 0.004, 0.004, 1], "below": [0.004, 0.004, 0.004, 1], "behind": [0, 0, 0, 1], "environment": {"toneMapping": "photograph"}},
+        "views": views,
+    });
+    std::fs::write(format!("{to}/scene.json"), scene.to_string()).map_err(|e| e.to_string())?;
+    println!("{} triangles; {to}/scene.json", surface.triangles.len());
+    Ok(())
+}
