@@ -1,6 +1,8 @@
 import {test} from 'node:test';
 import {equal,ok} from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {createPasserby} from '../presentation/people-scene.js';
+import {existsSync,readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {Bone,BufferGeometry,Float32BufferAttribute,Group,Matrix3,Matrix4,PerspectiveCamera,
   Skeleton,SkinnedMesh,Uint8BufferAttribute,Vector3} from 'three';
@@ -33,19 +35,26 @@ test('the arc uses the elbow pivot and preserves byte weights and hand anchors',
 });
 
 const dir=process.env.THIS_3D_ANATOMY_DIR;
-test('native elbows retain surface area during flexion, pronation and overhead curls',{skip:!dir},async t=>{
+const sleeve='extra/age/scene';
+test('native elbows retain surface area during flexion, pronation and overhead curls',
+  {skip:!dir},t=>checkElbows(t,false));
+test('both sleeves preserve orientation at maximum elbow flexion and after release',
+  {skip:!dir||!existsSync(join(dir,sleeve+'.glb'))},t=>checkElbows(t,true));
+
+async function checkElbows(t,cloth){
   const saved={self:globalThis.self,createImageBitmap:globalThis.createImageBitmap};
   Object.assign(globalThis,{self:globalThis,createImageBitmap:async()=>({width:8,height:8,close(){}})});
   t.after(()=>Object.assign(globalThis,saved));
   const read=name=>readFileSync(join(dir,name));
-  const actor=await createPeopleLead(read('lead.glb'),{anatomy:{
-    wasm:new WebAssembly.Module(read('people-live.wasm')),data:read('lead.anatomy.bin'),
-  }});
+  const model=cloth?sleeve:'lead',bytes=read(model+'.glb');
+  const anatomy={wasm:new WebAssembly.Module(read('people-live.wasm')),data:read(model+'.anatomy.bin')};
+  const actor=cloth?await createPasserby(bytes,createHash('sha256').update(bytes).digest('hex'),{anatomy}):
+    await createPeopleLead(bytes,{anatomy});
   t.after(()=>actor.dispose());
   const camera=new PerspectiveCamera(35,1,.05,30);
   camera.position.set(-.35,1.66,1);
   let mesh;
-  actor.group.traverse(m=>{if(m.material?.name==='body')mesh=m;});
+  actor.group.traverse(m=>{if(m.material?.name===(cloth?'sweater':'body'))mesh=m;});
   const {bones,boneInverses}=mesh.skeleton;
   mesh.skeleton.computeBoneTexture();
   ok(mesh.skeleton.boneTexture.image.data.length>=bones.length*16);
@@ -66,8 +75,10 @@ test('native elbows retain surface area during flexion, pronation and overhead c
       const n=normal(...ids.map(j=>bind[j]));
       if(n.length()>1e-8)triangles.push({ids,n});
     }
-    ok(triangles.length>1000);
-    for(const action of [{elbow:1},{wrist:-1},{wrist:1},{elbow:1,wrist:1},{reach:1,elbow:.97}]){
+    ok(triangles.length>(cloth?400:1000));
+    const actions=cloth?[{elbow:1},{elbow:0},{elbow:1}]:
+      [{elbow:1},{wrist:-1},{wrist:1},{elbow:1,wrist:1},{reach:1,elbow:.97}];
+    for(const action of actions){
       actor.update(camera,800,0,undefined,false,action);
       mesh.skeleton.update();
       const poses=bind.map((_,i)=>mesh.getVertexPosition(i,new Vector3()));
@@ -88,9 +99,13 @@ test('native elbows retain surface area during flexion, pronation and overhead c
         }
         if(reference.dot(moved)<0)flipped++;
       }
+      if(cloth){
+        equal(small+large+flipped,0,JSON.stringify({side,action,small,flipped,large}));
+        continue;
+      }
       const limit=action.elbow?.032:.005;
       ok(small<limit*triangles.length&&flipped<.018*triangles.length&&large<.01*triangles.length,
         JSON.stringify({side,action,small,flipped,large}));
     }
   }
-});
+}

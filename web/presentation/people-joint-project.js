@@ -24,16 +24,16 @@ function support({bones,boneInverses}){
   }
   if(!arms.length)return;
   const neck=centre('Neck'),head=centre('Head');
-  return p=>{
+  return (p,sleeveOnly=false)=>{
     let weight=0;
     for(const {socket,elbow,length:l} of arms){
       const t=(socket.y-p.y)/l;
       const span=Math.hypot(p.x-socket.x,p.z-socket.z)/l;
       const shoulder=smoothstep(t,-.43,-.29)*(1-smoothstep(t,.62,.78))*(1-smoothstep(span,.48,.61));
       const hinge=1-smoothstep(p.distanceTo(elbow)/l,.48,.63);
-      weight=Math.max(weight,shoulder,hinge);
+      weight=Math.max(weight,sleeveOnly?0:shoulder,hinge);
     }
-    if(neck&&head){
+    if(!sleeveOnly&&neck&&head){
       const l=arms[0].length;
       const nape=smoothstep(p.y,neck.y-.25*l,neck.y-.15*l)*(1-smoothstep(p.y,head.y,head.y+.05*l));
       weight=Math.max(weight,nape*(1-smoothstep(Math.hypot(p.x-neck.x,p.z-neck.z)/l,.35,.47)));
@@ -85,7 +85,7 @@ function patch({geometry:g,skeleton},limit,skin){
         if(w)blend.push({id:skinIndex.getComponent(i,j),w,k:j});
       }
       u={base:temp.clone(),i,ids:[],blend,faces:[],source:v(),p:v(),r:new Float64Array(9),
-        radius:limit*mobile[i],free:mobile[i],next:weld.get(temp.x)};
+        radius:limit*mobile[i],free:mobile[i],sleeve:skin?0:weight(temp,true),next:weld.get(temp.x)};
       weld.set(temp.x,u);
       points.push(u);
     }
@@ -236,6 +236,7 @@ export function bindJointPatch(mesh,linkDelta){
     const reset=dirty;
     if(reset){turn.array.fill(0);if(offset)data.fill(0);dirty=false;}
     for(const u of points){
+      if(!skin)u.radius=.0125*u.free;
       const {r,i}=u;
       r.fill(0);
       let tx=0,ty=0,tz=0;
@@ -265,6 +266,13 @@ export function bindJointPatch(mesh,linkDelta){
     for(let i=0;i<sweeps&&sweep.length;i++){
       const relax=smoothstep(i,16,46);
       const low=.48-.07*relax,high=1.95+.25*relax,orientation=.18-.095*relax;
+      // A deep elbow crease can be pinned between a skin plane and the travel
+      // bound. Only let cloth still facing backwards draw an extra
+      // 1.5 mm of slack from the sleeve. Reset this allowance each frame.
+      if(!skin&&i===60)for(const {a,b,c,normal} of sweep){
+        if(area(a.p,b.p,c.p,axis).dot(normal)>=0)continue;
+        for(const u of [a,b,c])u.radius=.0125*u.free+.0015*u.sleeve;
+      }
       const next=pending[i%2];
       next.length=0;version++;
       if(i>=sweeps-2)sweep.sort((f,g)=>g.quality-f.quality);
