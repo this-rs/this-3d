@@ -1662,7 +1662,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     bathymetry.dispose();
     grove.dispose();
     forest.dispose();
-    sunMap.dispose();
+    sunMap.release();
     field.dispose();
     relief.map.dispose();
     rockFace.dispose();
@@ -1702,6 +1702,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     town?.dispose();
     district?.dispose();
     releaseGpu();
+    sunMap.dispose();
     release();
   }};
 }
