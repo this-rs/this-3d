@@ -21,6 +21,7 @@ pub enum Surface {
     Sand,
     Snow,
     Wood,
+    Plaster,
 }
 
 /// How a matter behaves in the light.

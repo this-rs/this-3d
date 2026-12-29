@@ -68,7 +68,7 @@ fn main() -> Result<(), String> {
     let stone = Matter::plain([0.35, 0.312, 0.262], [0.35, 0.312, 0.262])
         .of(Surface::CutStone, 1.5)
         .from(1);
-    let plain = Matter::plain([0.72, 0.68, 0.62], [0.72, 0.68, 0.62]);
+    let plain = Matter::plain([0.72, 0.68, 0.62], [0.72, 0.68, 0.62]).of(Surface::Plaster, 0.6);
     let wood = Matter::plain([0.35, 0.19, 0.09], [0.35, 0.19, 0.09]).of(Surface::Wood, 0.6);
     let catalog = ParcelFinishes {
         slab: wood,
