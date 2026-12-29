@@ -805,39 +805,7 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
         };
         let to = (c - corner) * Vec3::new(1.0, 1.0, 0.0);
         let at = corner + to.normalize_or(Vec3::X) * 0.0021 + Vec3::NEG_Z * 0.0022;
-        let first = inner.places.len() as u32;
-        const RINGS: u32 = 9;
-        const TURNS: u32 = 18;
-        for j in 0..=RINGS {
-            for i in 0..TURNS {
-                let (a, b) = (
-                    i as f32 / TURNS as f32 * std::f32::consts::TAU,
-                    j as f32 / RINGS as f32 * std::f32::consts::PI,
-                );
-                let d = Vec3::new(b.sin() * a.cos(), b.cos(), b.sin() * a.sin());
-                // (It spreads towards the ball, in a fold.)
-                let spread = 1.0 + 0.9 * (d.x * side).max(0.0);
-                inner.places.push(
-                    at + d
-                        * Vec3::new(0.0024 * spread, 0.0019, 0.0021)
-                        * (1.0 + 0.10 * crate::noise::cloud(d, 0.7, g.seed as u32 + e as u32)),
-                );
-                inner
-                    .normals
-                    .push((d / Vec3::new(0.0024, 0.0019, 0.0021)).normalize());
-                inner.uv.push(Vec2::new(0.7 + 0.02 * d.x, 0.2 + 0.02 * d.y));
-                inner.colours.push([0.47, 0.215, 0.18, 0.8]);
-                inner.kinds.push(Matter::Lining as u8);
-            }
-        }
-        for j in 0..RINGS {
-            for i in 0..TURNS {
-                let (a, b) = (first + j * TURNS + i, first + j * TURNS + (i + 1) % TURNS);
-                inner
-                    .indices
-                    .extend([a, b, a + TURNS, b, b + TURNS, a + TURNS]);
-            }
-        }
+        append_eye_corner(&mut inner, at, side, g.seed as u32 + e as u32);
     }
     // (Where gum meets lining, or tongue, a triangle is of one of them.)
     inner.apart();
@@ -914,6 +882,56 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
     }
 }
 
+/// A caruncle has one vertex per physical pole, then its unchanged rings.
+/// Joining a fan rather than a quadrilateral strip at a pole keeps the
+/// original outward winding and material/UV on the nondegenerate faces.
+fn append_eye_corner(inner: &mut Mesh, at: Vec3, side: f32, seed: u32) {
+    const RINGS: u32 = 9;
+    const TURNS: u32 = 18;
+    let first = inner.places.len() as u32;
+    let mut add = |d: Vec3| {
+        let spread = 1.0 + 0.9 * (d.x * side).max(0.0);
+        inner.places.push(
+            at + d
+                * Vec3::new(0.0024 * spread, 0.0019, 0.0021)
+                * (1.0 + 0.10 * crate::noise::cloud(d, 0.7, seed)),
+        );
+        inner
+            .normals
+            .push((d / Vec3::new(0.0024, 0.0019, 0.0021)).normalize());
+        inner.uv.push(Vec2::new(0.7 + 0.02 * d.x, 0.2 + 0.02 * d.y));
+        inner.colours.push([0.47, 0.215, 0.18, 0.8]);
+        inner.kinds.push(Matter::Lining as u8);
+    };
+    add(Vec3::Y);
+    for j in 1..RINGS {
+        for i in 0..TURNS {
+            let (a, b) = (
+                i as f32 / TURNS as f32 * std::f32::consts::TAU,
+                j as f32 / RINGS as f32 * std::f32::consts::PI,
+            );
+            add(Vec3::new(b.sin() * a.cos(), b.cos(), b.sin() * a.sin()));
+        }
+    }
+    let south = first + 1 + (RINGS - 1) * TURNS;
+    add(Vec3::NEG_Y);
+    let at = |j: u32, i: u32| first + 1 + (j - 1) * TURNS + i % TURNS;
+    for i in 0..TURNS {
+        inner.indices.extend([first, at(1, i + 1), at(1, i)]);
+    }
+    for j in 1..RINGS - 1 {
+        for i in 0..TURNS {
+            let (a, b, c, d) = (at(j, i), at(j, i + 1), at(j + 1, i), at(j + 1, i + 1));
+            inner.indices.extend([a, b, c, b, d, c]);
+        }
+    }
+    for i in 0..TURNS {
+        inner
+            .indices
+            .extend([at(RINGS - 1, i), at(RINGS - 1, i + 1), south]);
+    }
+}
+
 /// For each point of a tooth: how high it is (0 at the gum, 1 at its edge), how far back its tooth sits, and what its tooth drew.
 fn teeth(s: &Surface, p: &[Vec3], points: usize) -> HashMap<usize, (f32, f32, f32)> {
     let mut of = vec![usize::MAX; points];
@@ -954,4 +972,106 @@ fn teeth(s: &Surface, p: &[Vec3], points: usize) -> HashMap<usize, (f32, f32, f3
             )
         })
         .collect()
+}
+
+#[cfg(test)]
+mod corner_topology_tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn actual_model_landmarks_make_two_nondegenerate_pole_fans_without_remaking_the_surface() {
+        let m = Model::shipped();
+        for seed in [1u64, 5, 11, 23] {
+            let g = Genes::drawn(seed, 1.0, 35.0, 0.3).settled(m, &[]).unwrap();
+            let mut base = m.neutral.clone();
+            for (k, x) in g.shape.iter().enumerate() {
+                for (p, d) in base.iter_mut().zip(&m.modes[k]) {
+                    *p += *d * *x;
+                }
+            }
+            for (e, side) in [(0usize, 1.0f32), (1, -1.0)] {
+                let centre = base[m.eyes()[e]] - Vec3::new(0.0, 0.0, 0.0021);
+                let corner = base[LANDMARKS[if side > 0.0 { 42 } else { 39 }] as usize];
+                let to = (centre - corner) * Vec3::new(1.0, 1.0, 0.0);
+                let at = corner + to.normalize_or(Vec3::X) * 0.0021 + Vec3::NEG_Z * 0.0022;
+                let noise_seed = g.seed as u32 + e as u32;
+                let mut fixed = Mesh::default();
+                append_eye_corner(&mut fixed, at, side, noise_seed);
+                // Independent parameterized witness of the old source. The two
+                // pole rings are singular in the parameterization; compare all
+                // its real triangles, not numerically tiny artificial slots.
+                let mut legacy = Mesh::default();
+                const T: u32 = 18;
+                const R: u32 = 9;
+                for j in 0..=R {
+                    for i in 0..T {
+                        let a = i as f32 / T as f32 * std::f32::consts::TAU;
+                        let b = j as f32 / R as f32 * std::f32::consts::PI;
+                        let d = Vec3::new(b.sin() * a.cos(), b.cos(), b.sin() * a.sin());
+                        let spread = 1.0 + 0.9 * (d.x * side).max(0.0);
+                        legacy.places.push(
+                            at + d
+                                * Vec3::new(0.0024 * spread, 0.0019, 0.0021)
+                                * (1.0 + 0.10 * crate::noise::cloud(d, 0.7, noise_seed)),
+                        );
+                        legacy
+                            .normals
+                            .push((d / Vec3::new(0.0024, 0.0019, 0.0021)).normalize());
+                        legacy
+                            .uv
+                            .push(Vec2::new(0.7 + 0.02 * d.x, 0.2 + 0.02 * d.y));
+                    }
+                }
+                for j in 0..R {
+                    for i in 0..T {
+                        let a = j * T + i;
+                        let b = j * T + (i + 1) % T;
+                        if j > 0 {
+                            legacy.indices.extend([a, b, a + T]);
+                        }
+                        if j < R - 1 {
+                            legacy.indices.extend([b, b + T, a + T]);
+                        }
+                    }
+                }
+                assert_eq!(fixed.indices.len(), legacy.indices.len());
+                assert_eq!(fixed.places.len(), 146);
+                let mut largest_p = 0.0f32;
+                let mut largest_n = 0.0f32;
+                let mut largest_uv = 0.0f32;
+                for (a, b) in fixed.indices.iter().zip(&legacy.indices) {
+                    let (a, b) = (*a as usize, *b as usize);
+                    largest_p = largest_p.max(fixed.places[a].distance(legacy.places[b]));
+                    largest_n = largest_n.max(fixed.normals[a].distance(legacy.normals[b]));
+                    largest_uv = largest_uv.max(fixed.uv[a].distance(legacy.uv[b]));
+                    assert_eq!(fixed.kinds[a], Matter::Lining as u8);
+                    assert_eq!(fixed.colours[a], [0.47, 0.215, 0.18, 0.8]);
+                }
+                assert!(
+                    largest_p <= 1e-8 && largest_n <= 2e-6 && largest_uv <= 1e-7,
+                    "{seed} {side}: {largest_p} {largest_n} {largest_uv}"
+                );
+                let mut edges = BTreeMap::new();
+                for t in fixed.indices.as_chunks::<3>().0 {
+                    let [a, b, c] = t.map(|i| fixed.places[i as usize]);
+                    assert!((b - a).cross(c - a).length_squared() > 0.0);
+                    for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                        let (count, orientation) =
+                            edges.entry((a.min(b), a.max(b))).or_insert((0, 0));
+                        *count += 1;
+                        *orientation += if a < b { 1 } else { -1 };
+                    }
+                }
+                assert!(
+                    edges
+                        .values()
+                        .all(|(count, orientation)| *count == 2 && *orientation == 0)
+                );
+                println!(
+                    "seed {seed} side {side}: 288 triangles, max errors (m/normal/uv) {largest_p:e} {largest_n:e} {largest_uv:e}"
+                );
+            }
+        }
+    }
 }

@@ -464,7 +464,9 @@ pub fn shoes(s: &Stand, last: Last) -> Shoes {
             if i > 0 {
                 m.face([a, b, c]);
             }
-            if a != d {
+            // At the last strip b and d meet: a triangle with that
+            // repeated endpoint is not a face of the cap.
+            if b != d {
                 m.face([b, d, c]);
             }
         }
@@ -622,6 +624,13 @@ mod tests {
                         .flatten()
                         .all(|i| (*i as usize) < h.places.len())
                         && h.places.iter().all(|p| p.is_finite())
+                );
+                // Both actual render soles close with two proper triangles per
+                // interior strip and one at each endpoint.
+                assert!(
+                    h.triangles
+                        .iter()
+                        .all(|t| t[0] != t[1] && t[1] != t[2] && t[2] != t[0])
                 );
                 // (A closed surface that faces out holds a volume: that of two shoes.)
                 let volume: f32 = h
