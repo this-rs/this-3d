@@ -184,10 +184,8 @@ impl Layout {
     fn legs(
         &mut self,
         g: &str,
-        x: i32,
-        z: i32,
-        w: i32,
-        d: i32,
+        [x, z]: [i32; 2],
+        [w, d]: [i32; 2],
         h: i32,
         s: i32,
         slot: &str,
@@ -216,12 +214,12 @@ impl Layout {
             [x, 720, tz],
             [x + TABLE_WIDTH, 750, tz + 700],
         )?;
-        self.legs(&t, x, tz, TABLE_WIDTH, 700, 720, 55, "frame")?;
+        self.legs(&t, [x, tz], [TABLE_WIDTH, 700], 720, 55, "frame")?;
         for (side, cz, back) in [("f", z - 125, false), ("b", tz + 825, true)] {
             let g = format!("chair-{id}{side}");
             self.groups.push(g.clone());
             let cx = x + (TABLE_WIDTH - 460) / 2;
-            self.legs(&g, cx, cz, 460, 450, 430, 38, "frame")?;
+            self.legs(&g, [cx, cz], [460, 450], 430, 38, "frame")?;
             self.part(&g, "seat", "seat", [cx, 430, cz], [cx + 460, 470, cz + 450])?;
             let bz = if back { cz + 410 } else { cz };
             self.part(&g, "back", "seat", [cx, 470, bz], [cx + 460, 900, bz + 40])?;
