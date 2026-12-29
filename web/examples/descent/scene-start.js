@@ -8,6 +8,16 @@ export const valleyViews=new Map([
   ['#contrejour',{lat:-53,lon:-100.27,hour:23.8855,yaw:1.403}],
   ['#pins',{lat:-57,lon:49.66,hour:13.8048,yaw:1.376}],
 ]);
+// The reference angles are absolute camera pitches, nine degrees below
+// the measured grade. The flight route already contributes -6° at rest.
+const meadow={lat:0,lon:0,hour:12,day:80};
+export const reliefViews=new Map([
+  ['#relief-roche',{lat:-49.19686,lon:-29.55858,hour:13,day:355,x:0,z:-4,yaw:0,pitch:.6014236315039565}],
+  ['#relief-terre',{...meadow,x:1,z:-4.5,yaw:0,pitch:-.281924476599002}],
+  ['#relief-herbe',{...meadow,x:3.1,z:-4.9,yaw:0,pitch:-.29325159230001613}],
+  ['#relief-sable',{...meadow,x:-10.4,z:-31.8,yaw:-.42,pitch:-.13621618148649675}],
+  ['#relief-neige',{lat:-49,lon:-20.5,hour:12.8,day:355,x:0,z:-4,yaw:0,pitch:-.10945760462063503}],
+]);
 const contactYaw=Math.PI-.48;
 const scenes={
   '#bourg':{progress:.725,pitch:.27,yaw:.24},
@@ -58,6 +68,10 @@ const scenes={
 export function sceneStart(hash,view){
   if(typeof hash!=='string')return;
   if(Object.hasOwn(scenes,hash))return {...defaults,...scenes[hash]};
+  if(reliefViews.has(hash)){
+    const {x,z,yaw,pitch}=reliefViews.get(hash);
+    return {...defaults,x,z,yaw,pitch:pitch+Math.PI/30,grazing:true};
+  }
   const route=atlasRoute.exec(hash)?.[1];
   const valley=valleyViews.get(hash);
   // A viewpoint never supplies a walk history. Face the untouched slope

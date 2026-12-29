@@ -114,13 +114,14 @@ export const groundVertex = /* glsl */`
 ${printGLSL}
 #ifdef TREAD
 attribute float groveLight;
+attribute vec4 treadOffset;
 varying float localLight;
 #endif
 attribute float elevation;
 attribute vec4 slopeLevel;
 attribute vec4 parent;
 attribute vec3 parentSlope;
-uniform float fineLevel, blend;
+uniform float fineLevel, blend, clearance;
 varying float localGrid;
 // A steep coastal triangle may cover only one MSAA sample. At the
 // pixel centre its extrapolated height can already be underwater.
@@ -129,7 +130,6 @@ centroid varying vec3 vSlope;
 centroid varying vec3 site;
 centroid varying float h;
 #if !defined(MIRROR) && !defined(FOOT) && !defined(RIDGE) && !defined(LAKE) && !defined(LITTORAL)
-uniform float clearance;
 varying float cloudShade;
 ${weatherShadowGLSL}
 #endif
@@ -143,10 +143,11 @@ void main() {
     cloudShade=weatherShade(site,h,clearance);
   #endif
   #ifdef TREAD
-    float depth=sinkAt(site.xz);
+    float retreat=smoothstep(3.,6.,clearance);
+    float depth=sinkAt(site.xz)+retreat*treadOffset.x;
     h-=depth;
     site.y-=depth;
-    localLight=groveLight;
+    localLight=groveLight*(1.-(1.-retreat)*treadOffset.w);
   #endif
   #if !defined(MIRROR) && !defined(FOOT) && !defined(RIDGE) && !defined(GLOBE) && !defined(REGIONAL)
   // A submerged receiver several hundred metres down leaves a gap
@@ -169,6 +170,9 @@ void main() {
   }
   #endif
   vSlope=mix(parentSlope,slopeLevel.xyz,weight);
+  #ifdef TREAD
+    vSlope.xz-=retreat*treadOffset.yz;
+  #endif
   gl_Position=projectionMatrix*viewMatrix*vec4(site,1.);
 }`;
 

@@ -2,6 +2,7 @@ import {undergrowthGLSL} from './sun-map.js';
 import {plantWindGLSL,plantLight,growingSun,crownShadow} from './plant-light.js';
 import * as THREE from 'three';
 import {trailDistance} from './site.js';
+import {groundMix} from './ground-form.js';
 import {createBracken,fernRadius,plantCoverage} from './bracken.js';
 
 const turn=2*Math.PI;
@@ -183,6 +184,12 @@ const vertex=plantWindGLSL+/* glsl */`
     #ifdef LEAVES
       float growth=1.-smoothstep(10.,35.,d2*lodWeight);
       if(tone.a>=3.&&tone.a<6.)p=tone.a<4.?fallen:rosette;
+      else {
+        // Use the immutable azimuth for asymmetry within a tuft. Dry
+        // pasture retains the warm tips of its corresponding atlas tile.
+        p.xz*=vec2(.94+.16*axis.y,.94+.15*axis.x);
+        if(tone.a>=8.&&tone.a<11.)lit*=vec3(1.21,.96,.99);
+      }
       p.xz=plane*p.xz;
       p.y*=1.+reach*(1.+2.2*smoothstep(.15,.26,p.y));
       lit*=undergrowth(root);
@@ -237,11 +244,12 @@ const vertex=plantWindGLSL+/* glsl */`
     p.xz+=(vec2(.19,.061)*wind+.28*flex)*lever*lever;
     p.y-=.05*dot(flex,flex)*lever*lever;
     // The moving ground mesh fades its final 25 mm of relief outside
-    // the walking patch. Extend only the buried ends through that band.
-    float bury=.025*(1.-smoothstep(0.,.08,p.y))*smoothstep(9.,36.,d2);
+    // the walking patch. Measure height after LOD so shrinking blades
+    // stay buried all the way through the handover to the fringe.
+    float bury=.025*(1.-smoothstep(0.,.08,p.y*growth))*smoothstep(9.,36.,d2);
     p.y+=dot(vec2(axis.z,foot.w),p.xz);
     vec3 world=root+p*axis.w*growth;
-    world.y-=bury*growth;
+    world.y-=bury;
     gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
   }`;
 const fragment=/* glsl */`
@@ -286,43 +294,57 @@ const fragment=/* glsl */`
     #endif
   }`;
 
-// Twisted ribbons change their apparent width as the eye moves around a
-// plant. The middle of a blade leans less than the tip, leaving a soft arc.
+// A tuft shares one measured point on the moving ground. Keep its roots
+// close to that point and let the individual blades fan out above it.
+// Exchange three curved leaves for nine low, outward-pointing shoots.
+// 8*5 + 9*3 + 15 = 82 triangles, shared with the two woodland shapes.
 function leaves() {
   const rand=generator(17239),points=[],rosette=[],fallen=[],colour=[],indices=[];
-  for(let i=0;i<22;i++) {
+  for(let i=0;i<32;i++) {
     const a=rand()*turn,x=Math.sin(a),z=Math.cos(a);
     const ox=.77*(rand()-.5),oz=.53*(rand()-.5);
-    const long=i<8,steps=long?3:2;
-    const w=.0035+.0038*rand(),h=(long?.173:.072)+.11*rand();
-    const bend=h*((long?.48:.23)+.48*rand()),twist=rand()-.5;
-    const light=.57+.67*rand(),red=rand()<.24?.67:.47;
-    for(let j=0;j<=steps;j++) {
-      const t=j/steps,k=points.length/3;
-      const radius=w*(1-.82*t*t),offset=bend*t*(.26+.74*t);
-      const y=t*h*(1.16-.16*t)-.033*(1-t);
-      for(let edge=-1;edge<=1;edge+=2) {
-        const side=j===steps?0:edge*radius;
-        points.push(ox+x*offset+side*(z+t*twist*x)+.016*t,y,
-          oz+z*offset-side*(x-t*twist*z)-.009*t);
-        // A second bind shape costs no extra instances or triangles.
-        // Keep the basal leaves and broad tips inside the grass bound.
-        const blade=side*(1+(long?8:5)*t),out=offset*(.94+.42*twist);
-        const tip=y*(1-(.29+.43*twist)*t*t)+blade*twist;
-        rosette.push(.41*ox+x*out+blade*z,tip,.41*oz+z*out-blade*x);
-        // Scatter detached leaves across the whole tuft instead of
-        // folding a standing rosette flat. Some tips return under the
-        // soil, others catch the light along a short curled edge.
-        const run=h*(t-.5)*(.62+.47*twist),curl=4*t*(1-t);
-        const half=side*(long?4.8:2.1)*(.35+curl);
-        const bed=.011*curl+.028*twist+half*twist-.006*t;
-        fallen.push(.88*ox+x*run+z*half,bed,.96*oz+z*run-x*half);
-        const face=1+edge*twist*.31;
-        colour.push(.153*(1-t)+red*light*t*face,.19*(1-t)+.54*light*t*face,.102*(1-t)+.31*light*t*face);
-        if(j===steps)break;
-      }
-      if(j>0)indices.push(k-2,k-1,k);
-      if(j>0&&j<steps)indices.push(k-1,k+1,k);
+    const tall=i<8,shoot=i>=17,k=points.length/3;
+    const w=(shoot?.003:tall?.005:.004)+.003*rand();
+    const h=shoot?.047+.046*rand():(tall?.17:.077)+.099*rand();
+    const bend=shoot?.036+.123*rand():h*((tall?.39:.57)+.46*rand()),twist=rand()-.5;
+    const light=.71+.47*rand(),straw=rand()<.16;
+    function vertex(t,edge,rib=0){
+      const side=edge*w*(1-.83*t*t),offset=bend*t*(.21+.79*t);
+      const y=t*h*(1.28-.28*t)-.038*(1-t);
+      // A raised centre vein separates two faces even viewed edge-on.
+      // Carry the twist round the vein, then converge on one fine tip.
+      const out=offset+side*t*twist-rib*w*.63;
+      // Short daughter shoots spread away from the crown on runners.
+      // Their buried bases still follow this tuft's local ground plane.
+      const root=shoot?.31:.092;
+      points.push(root*ox+x*out+side*z,y,root*oz+z*out-side*x);
+      const blade=side*(1+(tall?8:5)*t),spread=offset*(.94+.42*twist);
+      const tip=y*(1-(.29+.43*twist)*t*t)+blade*twist+rib*.006;
+      rosette.push(.41*ox+x*spread+blade*z,tip,.41*oz+z*spread-blade*x);
+      // Detached leaves still scatter across the full litter bed.
+      const run=h*(t-.5)*(.62+.47*twist),curl=4*t*(1-t);
+      const half=side*(tall?4.8:2.1)*(.35+curl);
+      const bed=.011*curl+.028*twist+half*twist-.006*t+rib*.005;
+      fallen.push(.88*ox+x*run+z*half,bed,.96*oz+z*run-x*half);
+      const face=light*t*(1+edge*twist*.42+rib*.21);
+      colour.push(.135*(1-t)+(straw?.68:.43)*face,.165*(1-t)+.55*face,.076*(1-t)+.274*face);
+    }
+    vertex(0,-1);
+    vertex(0,1);
+    if(shoot){
+      vertex(1,0);
+      indices.push(k,k+1,k+2);
+    }else if(tall){
+      vertex(.53,-1);
+      vertex(.53,0,1);
+      vertex(.53,1);
+      vertex(1,0);
+      indices.push(k,k+1,k+3, k,k+3,k+2, k+1,k+4,k+3, k+2,k+3,k+5, k+3,k+4,k+5);
+    }else{
+      vertex(.48,-1);
+      vertex(.48,1);
+      vertex(1,0);
+      indices.push(k,k+1,k+2, k+1,k+3,k+2, k+2,k+3,k+4);
     }
   }
   const g=new THREE.InstancedBufferGeometry();
@@ -452,9 +474,12 @@ function restoreCells({data,radii,records},broad){
   return cells;
 }
 
-function patches(height,shade,sun,forestShadow,broad,seed,ground,habitat,crownCell,baked) {
+function patches(height,shade,sun,forestShadow,broad,seed,ground,habitat,crownCell,baked,origin) {
   const layer=(broad?2183465:573742)^seed,initial=generator(layer),point=new THREE.Vector3();
   const warmth=habitat?.warmth??.55;
+  // A seeded height field without a geographic frame has the default
+  // orientation but no inlet trail, just like the distance test below.
+  const site=origin??(seed?{home:false,basis:[1,0,0,0,1,0,0,0,1]}:null);
   const {strength}=crownShadow(sun);
   // The planet probe returns the interpolated terrain normal in the same
   // lookup as the height. Plain height fields can leave it untouched.
@@ -530,6 +555,11 @@ function patches(height,shade,sun,forestShadow,broad,seed,ground,habitat,crownCe
           THREE.MathUtils.smoothstep(grade,1.3,1.6));
         if(loss>0&&moisture(x*3.1,z*3.1,seed)<loss)continue;
       }else if(grade>1.05||(grade>.65&&moisture(x*3.1,z*3.1,seed)<(grade-.65)/.4))continue;
+      // Thin both draws by the same ground mixture as the walking mesh.
+      // Test after consuming the traits so a bare patch cannot shift the
+      // planting sequence of the next meadow. No per-blade ground probes.
+      const {grass}=groundMix(site,x,z,root,ny*inv);
+      if(grass<=.2||grass<.55&&hue>=THREE.MathUtils.smoothstep(grass,.2,.55))continue;
       // Reuse the terrain normal, shadow and moisture samples. Cooler,
       // damp shade favours broad foliage. Exposed slopes shed water
       // and go to seed earlier. Both LODs use the same local mixture.
@@ -563,7 +593,14 @@ function patches(height,shade,sun,forestShadow,broad,seed,ground,habitat,crownCe
         ochre>.5&&r<.71+.20*dry?8+Math.floor(3*form):Math.floor(3*form);
       const reach=mature?.44+.26*rise:(litter?0:reed?.27+.44*stand*rise:herb?.12+.25*rise:
         flower?.21+.32*rise:.085*rise)*(.58+.42*openness);
-      const scale=size*(1-.22*dry-.12*drain)*(mature?.85+.22*damp:litter?.86:herb?1+.19*canopy:1-.41*canopy);
+      // Tuck small tufts against stones, leaving space for the basal
+      // fan, spreading rosettes and wide cards. All random traits have
+      // already been consumed so a blocked root cannot reseed its cell.
+      const gap=shade.stoneGap?.(x,z)??1;
+      const spread=broad?.66:litter?.38:herb?.32:.29+.16*reach;
+      const room=gap<1?gap/spread:Infinity;
+      const scale=Math.min(room,size*(1-.22*dry-.12*drain)*(mature?.85+.22*damp:litter?.86:herb?1+.19*canopy:1-.41*canopy));
+      if(room<.21)continue;
       const light=colour*(1+.46*canopy*(1-beam))*(mature?1+.24*(1-beam):1);
       values.push(x,root,z,dz,u,v,dx,scale,light*(litter?.79+.41*hue:.80+.36*ochre+.09*beam-.035*shadeHerb),
         light*(litter?.67+.22*hue:1.01-.18*ochre),light*(litter?.88+.15*hue:.87+.22*hue-.11*beam+.05*shadeHerb-.09*dry),
@@ -780,18 +817,18 @@ function band(group,atlas,fields,fine,sun,seconds,shadows) {
 
 // Bake the initial window on the worker, then reuse the same cell
 // sampler to extend the window while the observer moves.
-export function bakeMeadow(height,shade,sun,forestShadow,seed,detailedHeight,habitat){
+export function bakeMeadow(height,shade,sun,forestShadow,seed,detailedHeight,habitat,origin){
   const crownCell=crownGrid(forestShadow?.roots,shade.crowns);
   return [false,true].map(broad=>
-    packCells(patches(height,shade,sun,forestShadow,broad,seed,detailedHeight,habitat,crownCell).home,broad));
+    packCells(patches(height,shade,sun,forestShadow,broad,seed,detailedHeight,habitat,crownCell,null,origin).home,broad));
 }
 
-export function createMeadow(group,height,shade,sun,seconds={value:0},forestShadow,seed=0,detailedHeight=height,habitat,baked,library,shadows) {
+export function createMeadow(group,height,shade,sun,seconds={value:0},forestShadow,seed=0,detailedHeight=height,habitat,baked,library,shadows,origin) {
   const atlas=library?.herbs??herbAtlas();
   if(library)library.herbs=atlas;
   const crownCell=crownGrid(forestShadow?.roots,shade.crowns);
-  const near=patches(height,shade,sun,forestShadow,false,seed,detailedHeight,habitat,crownCell,baked?.[0]);
-  const far=patches(height,shade,sun,forestShadow,true,seed,detailedHeight,habitat,crownCell,baked?.[1]);
+  const near=patches(height,shade,sun,forestShadow,false,seed,detailedHeight,habitat,crownCell,baked?.[0],origin);
+  const far=patches(height,shade,sun,forestShadow,true,seed,detailedHeight,habitat,crownCell,baked?.[1],origin);
   const blades=band(group,atlas,[near.cells],true,sun,seconds,shadows);
   const herbs=band(group,atlas,[near.cells,far.cells],false,sun,seconds,shadows);
   const ferns=forestShadow?.roots?.length||shade.crowns?.length

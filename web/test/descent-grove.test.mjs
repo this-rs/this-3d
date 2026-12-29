@@ -54,20 +54,15 @@ test('alpine scree stays embedded across the moving tread and shares normals at 
       const x=position[3*id],y=position[3*id+1],z=position[3*id+2];
       if(y<Math.min(bed(x,z),detail(x,z))-.001)sunk++;
     }
-    if(triangles<=7){
-      // A single shared tip and a buried rim, even when the tread
-      // changes from full relief to the bare underlying ring.
-      equal(points.size,triangles+1);
-      ok(sunk>=triangles);
+    // Both chipped stones and larger blocks are closed shells. The
+    // six- and seven-sided chips have a distinct crown and buried base.
+    ok([20,24,28,80,320].includes(triangles));
+    equal(points.size,triangles/2+2);
+    ok(sunk>0);
+    if(triangles===24||triangles===28){
+      ok(sunk>=triangles/4+1);
       flakes++;
-    }else{
-      // The closed shell has one normal at each joint. No extra faces
-      // or duplicate vertices are needed to round the exposed bevels.
-      ok([20,80,320].includes(triangles));
-      equal(points.size,triangles/2+2);
-      ok(sunk>0);
-      blocks++;
-    }
+    }else if(triangles>=80)blocks++;
     start=end;
   }
   equal(start,index.length);

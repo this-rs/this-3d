@@ -1,4 +1,5 @@
 import {plantWindGLSL,plantLight,crownShadow} from './plant-light.js';
+import {scatterFragments,fragmentShell,shellNormals} from './fragments.js';
 import {groveShoots} from './shoots.js';
 import {sunMapGLSL} from './sun-map.js';
 import {bakeTerrainBatches,terrainBatches} from '../../src/terrain-batches.js';
@@ -70,6 +71,33 @@ function groundShade(height, sun, baked, crowns=[]) {
   return {stamp, project, light, exposure, crowns, texture: map(pixels, size)};
 }
 
+// Use the measured bounds of each stone, including loose blocks too
+// small for the walker collision grid. Bin only the occupied metres and
+// their fringe. The same test applies to baked and streamed plants.
+function stoneGap(cells){
+  const grid=new Map();
+  for(let k=0;k<cells.length;k+=7){
+    const left=cells[k+1],right=cells[k+4],near=cells[k+3],far=cells[k+6];
+    if(Math.max(right-left,far-near)<.10)continue;
+    for(let j=Math.floor(near-1);j<=far+1;j++)for(let i=Math.floor(left-1);i<=right+1;i++){
+      const key=i+65536*j;
+      let list=grid.get(key);
+      if(!list)grid.set(key,list=[]);
+      list.push(k);
+    }
+  }
+  return (x,z)=>{
+    const list=grid.get(Math.floor(x)+65536*Math.floor(z));
+    let gap=1;
+    if(list)for(const k of list){
+      const dx=Math.max(cells[k+1]-x,x-cells[k+4],0);
+      const dz=Math.max(cells[k+3]-z,z-cells[k+6],0);
+      gap=Math.min(gap,dx*dx+dz*dz);
+    }
+    return Math.sqrt(gap);
+  };
+}
+
 // Granite and bark occupy separate channel pairs of one periodic texture.
 // The fractures, mineral veins and plate edges are generated once. Only
 // the directional shading of the bark depends on a particular trunk.
@@ -121,24 +149,27 @@ function surfaces() {
 
 const vertexShader = plantWindGLSL+`
   attribute vec3 tint;
-  varying vec2 coord;
   varying vec3 rgb;
   uniform vec3 sunlight;
   uniform vec4 plantDay;
   #ifdef BARK
+    varying vec2 coord;
     varying float aspect;
     attribute vec3 tangentAxis;
   #else
+    attribute float earth;
     varying vec3 weight, stone;
     varying vec3 face;
+    varying float soilWeight;
   #endif
   void main() {
     vec3 p = position;
-    coord = uv;
     rgb = tint;
     #ifdef BARK
+      coord = uv;
       aspect=plantDay.w*dot(tangentAxis,sunlight);
     #else
+      soilWeight=earth;
       stone=position*.83;
       face=normal;
       weight=normal*normal;
@@ -148,16 +179,17 @@ const vertexShader = plantWindGLSL+`
   }`;
 
 const fragmentShader = `
-  varying vec2 coord;
   varying vec3 rgb;
   uniform sampler2D grain;
   uniform float growth;
   uniform vec4 plantDay;
   #ifdef BARK
+    varying vec2 coord;
     varying float aspect;
   #else
     varying vec3 weight,stone;
     varying vec3 face;
+    varying float soilWeight;
     uniform sampler2D slab,fracture;
     uniform float polarCap,climateLift;
     uniform vec3 sunlight;
@@ -182,7 +214,7 @@ const fragmentShader = `
       vec2 z=texture2D(fracture,stone.xy).rg*2.-1.;
       vec3 bump=vec3(0.,x.yx)*w.x+vec3(y.x,0.,y.y)*w.y+vec3(z,0.)*w.z;
       vec3 n=normalize(face);
-      vec3 detail=normalize(n+1.31*(bump-n*dot(n,bump)));
+      vec3 detail=normalize(n+mix(1.31,.45,soilWeight)*(bump-n*dot(n,bump)));
       float incidence=plantDay.w*max(0.,dot(detail,sunlight));
       c*=(.47+incidence)/(.47+plantDay.w*max(0.,dot(n,sunlight)));
       float direct=1.;
@@ -194,12 +226,15 @@ const fragmentShader = `
       #endif
       vec2 grit=vec2(dot(pigment,vec3(.27,.59,.14)),pigment.r);
       vec2 salt=texture2D(grain,vec2(stone.x+.6*stone.z,stone.y-.75*stone.z)*4.3).rg;
+      // Soil crumbs carry fine grain without quartz seams or lichen.
+      vec3 soil=c*(.77+.28*salt.x+.19*salt.y);
       // Fractures follow the larger grain, flecks interrupt their edges.
       float seam=1.-smoothstep(.26,.39,grit.x+.14*(salt.x-.5));
       c*=(.12+vec3(1.23,1.47,1.72)*pigment+.32*salt.x)*(1.-.48*seam);
       // Pale grey-green lichen prefers small sheltered crevices.
       float colony=smoothstep(.71,.91,grit.y+.37*(salt.y-.5)-.08*(grit.x-.5));
       c=mix(c,c*vec3(.94,1.02,.77)+vec3(.031,.039,.014),colony);
+      c=mix(c,soil,soilWeight);
       // Snow settles on the upper facets, leaving steep edges bare.
       float altitude=stone.y/.83;
       float cover=max(polarCap*smoothstep(0.,2.,altitude),smoothstep(740.,1008.,altitude-climateLift));
@@ -223,7 +258,7 @@ const fragmentShader = `
 
 function attributes(geometry, buffers) {
   for (const [name, values] of Object.entries(buffers)) {
-    const n = name === 'uv' ? 2 : 3;
+    const n = name === 'uv' ? 2 : name === 'earth' ? 1 : 3;
     geometry.setAttribute(name, new THREE.BufferAttribute(values, n));
   }
   return geometry;
@@ -409,45 +444,44 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
       shade.stamp(x-sun.x*k*i/5,z-sun.z*k*i/5,size*(1.1-.1*i),.4*strength);
   }
   // Loose flat chips collect in small fans on the outside of the trail.
-  // Sink each rim separately on the slope, sharing the trunk draw call.
+  // Sink each rim separately on the slope, sharing the stone draw call.
   function chip(u,v,size,site) {
     const {x,z,turn}=site??mapSite.project(u,v);
     const surface=site?detailedHeight:height;
     const y=surface(x,z);
     if(!site&&lakeHeight(u,v)<.15)return;
     const anchor=[x,y,z], angle=tau*random()+turn, thin=.45+.45*random();
-    const top=vector(x,y+size*(.32+.36*random()),z);
+    const rise=size*(.24+.28*random());
     const gain=(.66+.6*random())*shade.light(x,z), quartz=random();
-    const count=5+Math.floor(random()*3),rim=[];
-    for (let k=0;k<count;k++) {
+    const count=5+Math.floor(random()*3),shell=fragmentShell(count),points=[];
+    // A broad tilted crown above a buried rim. The shore rounds the
+    // shoulders of loose gravel. Keep the existing random stream so
+    // changing a shape cannot move the rest of the beach.
+    const washed=1-THREE.MathUtils.smoothstep(y,.21,.9);
+    const cap=Math.min(y,detailedHeight(x,z));
+    for(let k=0;k<count;k++){
       const t=tau*(k+.38*random())/count;
       const dx=size*(1+.19*random())*Math.cos(t),dz=size*thin*Math.sin(t);
-      const u=x+dx*Math.cos(angle)-dz*Math.sin(angle);
-      const v=z+dz*Math.cos(angle)+dx*Math.sin(angle);
-      const bed=height(u,v);
-      const ground=detailedHeight===height?bed:Math.min(bed,detailedHeight(u,v));
-      rim.push(vector(u,ground-.012,v));
+      const u=dx*Math.cos(angle)-dz*Math.sin(angle);
+      const v=dz*Math.cos(angle)+dx*Math.sin(angle);
+      const bed=height(x+u,z+v);
+      const low=detailedHeight===height?bed:Math.min(bed,detailedHeight(x+u,z+v));
+      const lip=.59+.13*washed+.075*Math.sin(2*t+angle);
+      const lift=rise*(.75+.16*Math.cos(t+angle)+.085*Math.sin(3*t));
+      points[k]=vector(x+u*lip,cap+lip*(low-cap)+lift,z+v*lip);
+      points[k+count]=vector(x+u,low-.012,z+v);
     }
-    // A flake is one weathered crown. Share the tip and each rim
-    // normal, so the snow line cannot break along the triangle fan.
-    const normals=[],up=vector(0,0,0);
-    for(let k=0;k<count;k++){
-      const a=rim[k],b=rim[(k+1)%count];
-      const n=b.clone().sub(top).cross(a.clone().sub(top));
-      up.add(n);
-      normals.push(n);
-    }
-    function corner(p,n){
-      n.normalize();
+    points.push(vector(x,cap+rise,z),vector(x,cap-.015-.32*size,z));
+    const normals=points.map(()=>vector(0,0,0)),a=vector(),b=vector();
+    shellNormals(points,normals,shell,a,b);
+    const base=stones.position.length/3;
+    for(let i=0;i<points.length;i++){
+      const n=normals[i].normalize();
       const l=.22+.12*n.y+.35*strength*Math.max(0,n.dot(sun));
-      const c=l*gain*(p===top?1:.66);
-      return rock(p,n,anchor,[c*(.94+.23*quartz),c*(.92+.10*quartz),c*(1.04-.29*quartz)]);
+      const c=l*gain*(i===count*2?1:i<count?.88:.58);
+      rock(points[i],n,anchor,[c*(.94+.23*quartz),c*(.92+.10*quartz),c*(1.04-.29*quartz)]);
     }
-    const tip=corner(top,up);
-    for(let k=0;k<count;k++){
-      const a=corner(rim[k],normals[k].clone().add(normals[(k+count-1)%count]));
-      index.push(a,k===count-1?tip+1:a+1,tip);
-    }
+    for(const i of shell)index.push(base+i);
     shade.stamp(x-.24*size,z+.23*size,1.21*size,.37);
   }
   if(mapSite.atLake){
@@ -503,6 +537,12 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
     seed=site.seed;
     (site.chip?chip:boulder)(site.u,site.v,site.r,site);
   }
+  // Share the stone draw, culling cells, light and coverage transition.
+  const first=stones.position.length/3,soil=[];
+  scatterFragments(mapSite,origin,height,detailedHeight,sun,shade,(p,n,anchor,rgb,earth)=>{
+    soil.push(earth);
+    return rock(p,n,anchor,rgb);
+  },index);
   // Ship raw arrays only. The worker never owns a GL resource.
   function bounds(index,attrs){
     // Three.js sorts even meshes with manual frustum culling by their
@@ -519,9 +559,13 @@ export function bakeGrove(height,sun,forestShadow,siteSeed=0,detailedHeight=heig
     return {buffers,index,...bounds(index,buffers)};
   }
   Object.assign(copse,bounds(copse.index,copse));
-  const meadow=bakeMeadow(height,shade,sun,forestShadow,siteSeed,detailedHeight,habitat);
+  const solid=pack(stones,index);
+  solid.buffers.earth=new Uint8Array(stones.position.length/3);
+  solid.buffers.earth.set(soil,first);
+  shade.stoneGap=stoneGap(solid.cells);
+  const meadow=bakeMeadow(height,shade,sun,forestShadow,siteSeed,detailedHeight,habitat,origin);
   return {pixels:shade.texture.image.data,crowns:shade.crowns,obstacles,
-    stand:new Float32Array(stand),timber:pack(timber,wood),stones:pack(stones,index),leaves:copse,grass:meadow};
+    stand:new Float32Array(stand),timber:pack(timber,wood),stones:solid,leaves:copse,grass:meadow};
 }
 
 export function createGrove(height, sun, seconds, forestShadow, scans={}, siteSeed=0, detailedHeight=height, origin, baked, library, shoots, shadows) {
@@ -564,7 +608,8 @@ export function createGrove(height, sun, seconds, forestShadow, scans={}, siteSe
 
   const clip=new THREE.Matrix4(),frustum=new THREE.Frustum();
   const cullWood=terrainBatches(trunks,timber.cells),cullStone=terrainBatches(solid,stones.cells);
-  const meadow=createMeadow(group,height,shade,sun,seconds,forestShadow,siteSeed,detailedHeight,habitat,grass,library,shadows);
+  shade.stoneGap=stoneGap(stones.cells);
+  const meadow=createMeadow(group,height,shade,sun,seconds,forestShadow,siteSeed,detailedHeight,habitat,grass,library,shadows,origin);
   return {
     group, shadow: shade.texture, obstacles, stand,
     collectShoots:shoots?groveShoots(leaves,sun):null,

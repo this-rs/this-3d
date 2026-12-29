@@ -1,4 +1,4 @@
-import {atlasRoute,valleyViews} from './scene-start.js';
+import {atlasRoute,reliefViews,valleyViews} from './scene-start.js';
 import {radius} from './planet-cell.js';
 
 // The lake cameras were composed in the original summer light. Elsewhere
@@ -16,7 +16,7 @@ export const forestViews=new Map([
 const regions=new Set(['4,122','39,-84','-63,-174','-48,-140']);
 
 export function forestSun(hash,params){
-  let preset=forestViews.get(hash);
+  let preset=forestViews.get(hash)??reliefViews.get(hash);
   if(!preset){
     const route=atlasRoute.exec(hash);
     if(!route||!['vol','sol'].includes(route[1]))return;

@@ -633,10 +633,11 @@ vec3 stone(vec3 n,vec2 p,vec3 eye,vec3 contact,float shade,vec4 light,SnowField 
   snow=max(snow,dusting(pitch,broken));
   base*=.74+.26*smoothstep(0.,1.15,h);
   float mineralRoughness=mix(${surfaces.soil.roughness},${surfaces.rock.roughness},exposedStone);
-  float roughness=mix(mineralRoughness-.12*rain.x,.46,rain.y),film=.1+.25*cliff+.17*rain.x+.29*rain.y;
+  float roughness=mix(mineralRoughness-.12*rain.x,.46,rain.y),film=.072+.04*cliff+.24*rain.x+.38*rain.y;
   float fissure=broken*(1.+.5*highland-.64*outcrop)*(1.-snow)*(1.-.62*fines);
   float joints=exposedStone*cracks*(1.-snow);
-  roughness=clamp(roughness+.09*joints-.19*joint.tone.y*exposedStone,.32,.98);
+  roughness=clamp(roughness+.09*joints-.14*joint.tone.y*exposedStone,
+                  mix(.32,.68,exposedStone*(1.-rain.x)*(1.-rain.y)),.98);
   vis.r*=1.-.32*joints;
   vis.g*=1.-.37*joints;
   vis.r*=1.-.54*fissure;

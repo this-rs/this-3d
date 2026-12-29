@@ -14,7 +14,7 @@ import {createRenderScale} from './render-scale.js';
 import {measureTour,tourRoute} from './gpu-tour.js';
 import {showShaderProbe,lastProbe} from './shader-probe.js';
 import {createWalker,resetMotion,advanceWalker} from './walk.js';
-import {atlasRoute,sceneStart} from './scene-start.js';
+import {atlasRoute,reliefViews,sceneStart} from './scene-start.js';
 import {forestSun,forestViews} from './forest-views.js';
 import {createCrossing,crossingDuration,createWaterExit,exitDuration} from './crossing.js';
 import {views} from './views.js';
@@ -78,8 +78,8 @@ function setSnow(mode){
 const orbitalLimit=.11;
 function destination(){
   const hash=(deviceOnly&&tourRoute(location.hash)?.scene)||location.hash;
-  const forest=forestViews.get(hash);
-  if(forest)return worldFrame(forest.lat,forest.lon);
+  const site=forestViews.get(hash)??reliefViews.get(hash);
+  if(site)return worldFrame(site.lat,site.lon);
   if(hash==='#neige'||hash==='#traces')return worldFrame(-49,-20.5);
   if(hash==='#cumul')return worldFrame(-47,2);
   if(hash==='#ilot')return worldFrame(-19.7789168,12.5719098);
@@ -151,7 +151,7 @@ const approach=createApproach(async({lat,lon},signal)=>view.travel(worldFrame(la
 const orientation=[];
 let width,heightPx,cssHeight,progress=0,sign=1,drag,joystick,lastMove;
 const orbital=()=>progress<=orbitalLimit&&(!pending||pending.globe)&&!running&&(!zoom||zoom.target<=orbitalLimit||drag?.globe||pending?.globe);
-const look={yaw:0,pitch:0,x:0,z:0,observer:profile.value,thirdPerson:false,detail:false,wetsuit:false,
+const look={yaw:0,pitch:0,x:0,z:0,observer:profile.value,thirdPerson:false,grazing:false,detail:false,wetsuit:false,
   elapsed:0,distance:0,moving:false,run:false,snowTime:0};
 const hailPlayer=hailPlayback($('#hail-track'),look,()=>{shown=undefined;schedule();},formats);
 const lens=skyParams.get('loupe');
@@ -1086,20 +1086,22 @@ function connect(){
   };
   function setPerson(third){
     look.thirdPerson=third;
+    look.grazing=false;
     look.detail=false;
     person.ariaPressed=String(third);
     person.querySelector('span').textContent=third?'3e pers.':'1re pers.';
-    person.title=third?'Première personne (V) · Plan rapproché (B)':'Passer en troisième personne (V)';
+    person.title=third?'Première personne (V) · Plan rapproché (B)':'Passer en troisième personne (V) · Vue rasante (B)';
   }
   tracks.onclick=()=>{
     if(returnView){
-      const {yaw,pitch,third,detail}=returnView;
+      const {yaw,pitch,third,detail,grazing}=returnView;
       Object.assign(walkAim,{yaw,pitch});
       setPerson(third);
       look.detail=detail;
+      look.grazing=grazing;
       returnView=undefined;
     }else{
-      returnView={...walkAim,third:look.thirdPerson,detail:look.detail};
+      returnView={...walkAim,third:look.thirdPerson,detail:look.detail,grazing:look.grazing};
       walkAim.yaw=(look.heading??look.yaw)+Math.PI-flightAim.yaw;
       walkAim.pitch=-.84-flightAim.pitch;
       setPerson(false);
@@ -1113,7 +1115,8 @@ function connect(){
   };
   function toggleDetail(){
     if(tour)setRunning(false);
-    look.detail=Number(look.detail)<.5;
+    if(look.thirdPerson)look.detail=Number(look.detail)<.5;
+    else look.grazing=!look.grazing;
     invalidate();
   }
   person.onclick=()=>{
@@ -1129,7 +1132,7 @@ function connect(){
     lakeSuit=look.wetsuit=outfit.value==='wetsuit';
     invalidate();
   };
-  function jump({x=0,z=0,yaw=0,pitch=0,heading,detail=false},third=false,wetsuit=false){
+  function jump({x=0,z=0,yaw=0,pitch=0,heading,detail=false,grazing=false},third=false,wetsuit=false){
     if(pending)cancelTrip();
     seekTo(1);
     flightAim.yaw=flightAim.pitch=0;
@@ -1142,6 +1145,7 @@ function connect(){
     outfit.value=wetsuit?'wetsuit':'hiking';
     setPerson(third);
     look.detail=detail;
+    look.grazing=grazing;
   }
   function startScene(hash){
     const pose=sceneStart(hash,view);
@@ -2014,7 +2018,7 @@ function connect(){
       if(!e.repeat)(key==='t'?tracks:snow).click();
       return;
     }
-    if(key==='b' && progress===1 && look.thirdPerson){
+    if(key==='b' && progress===1){
       e.preventDefault();
       if(!e.repeat)toggleDetail();
       return;

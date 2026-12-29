@@ -503,7 +503,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   const heightAt=createFooting(grid,data);
   const reference={level:0,blend:1};
   const rootHeight=(x,z,normal)=>heightAt(x,z,reference,normal);
-  const tread=createTread(rootHeight,seed,{terrainNormals:true});
+  const tread=createTread(rootHeight,seed,{origin});
   // A change of hour rebuilds directional lighting, not the footprint
   // history. Keep one owner per live view through async swaps/aborts.
   if(!trackSet){
@@ -522,7 +522,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   const receiver=trackSet.receiver??=surfaceWater(column);
   const flow=trackSet.flow??=createRunoffMap(tread.height,column,tread.relief);
   let district;
-  const groundAt=(x,z,normal)=>district?.deck(x,z,normal)??(tread.height(x,z,normal)-tracks.depthAt(x,z));
+  const groundAt=(x,z,normal)=>district?.deck(x,z,normal)??(tread.contact(x,z,normal)-tracks.depthAt(x,z));
   // Determine contact against the unloaded top of the material.
   // Comparing a planted boot to the bottom of its own new depression
   // would release the foot mid-stance and double-count its push-off.
@@ -531,7 +531,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   // an old print elsewhere in the same journal.
   const walkId=(trackSet.walkId??0)+1;
   trackSet.walkId=walkId;
-  const footLoads=createFootLoads({groundAt:tread.height,refresh:tracks.update,
+  const footLoads=createFootLoads({groundAt:tread.contact,refresh:tracks.update,
     onLoad:load=>tracks.onLoad({...load,step:walkId+'/'+load.step})});
   const seconds={value:0},textures=prepared?.textures;
   await yieldFrame();
@@ -544,7 +544,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   const {lightMap,axis,dayCenter,dayExposure}=light.uniforms;
   const treeLight={map:lightMap.value,axis:axis.value,dayCenter,dayExposure,dayObscuration,showers,showerBase,showerStrength,clearance:eyeClearance};
   district=createWaterfront(origin,tread.height,sun,treeLight);
-  const walkHeight=district?(x,z,n)=>district.deck(x,z,n)??tread.height(x,z,n):tread.height;
+  const walkHeight=district?(x,z,n)=>district.deck(x,z,n)??tread.contact(x,z,n):tread.contact;
   await yieldFrame();
   const sunMap=createSunMap(sun,renderer);
   const forest=createForest(rootHeight,sun,seed,origin,prepared?.forest,library,{trees:shared.trees,impostors:shared.impostors},sunMap,treeLight);
@@ -561,7 +561,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   const region=forest.habitat?.seed??0,field=textures?restoreWind(textures.wind):lakeWind(region);
   await yieldFrame();
   const grove=createGrove(rootHeight,sun,seconds,{image:forest.shadow.image,roots:forest.roots},
-    scans,seed,groundAt,origin,prepared?.grove,library,forest.shoots,{...sunMap.uniforms,forestMap:{value:forest.shadow}});
+    scans,seed,tread.height,origin,prepared?.grove,library,forest.shoots,{...sunMap.uniforms,forestMap:{value:forest.shadow}});
   forest.attachGrove(grove.stand);
   await yieldFrame();
   const grains=textures?tile(textures.grains,1024):substrate(region);
@@ -579,7 +579,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   });
   const size=new THREE.Vector2();
   await yieldFrame();
-  const hiker=origin.home?createHiker({...trailPose,height:rootHeight,sun,light,baked:prepared?.hiker}):null;
+  const hiker=origin.home?createHiker({...trailPose,height:tread.height,sun,light,baked:prepared?.hiker}):null;
   if(hiker)grove.placeHiker(hiker.mesh);
   await yieldFrame();
   const treeline=createTreeline(data,shared.impostors,sun,treeLight,forest,prepared?.trees);
@@ -1030,7 +1030,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
   }
 
   function draw(progress,{yaw=0,pitch=0,x=0,z=0,cull=true,clipWaterline=cull,elapsed=0,time=elapsed,weatherTime=0,observer='human',orbit,aim,inspectFall,hailProgress=1,inspectWaves=false,inspectRipples=false,
-    thirdPerson=false,detail=false,handFocus=0,footContact,snowfall=0,snowTime=time,fallTime=weatherTime,faunaTime=time,distance=0,moving=false,run=false,heading=yaw,pace,dive=0,wetsuit=false}={}) {
+    thirdPerson=false,detail=false,grazing=false,handFocus=0,footContact,snowfall=0,snowTime=time,fallTime=weatherTime,faunaTime=time,distance=0,moving=false,run=false,heading=yaw,pace,dive=0,wetsuit=false}={}) {
     seconds.value=time;
     shared.impostors.refresh();
     const anchor=aim?.altitude??(aim?Math.max(0,aim.frame.height(0,0)):landing);
@@ -1166,7 +1166,10 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
     froth.update(clearance<contactHeight,size.y);
     const local=1-THREE.MathUtils.smoothstep(clearance,eyeHeight,contactHeight);
     if(local>0) {
-      const eye=base+eyeHeight+state.dive*(.55*Math.sin(state.pitch)-.21);
+      let eye=base+eyeHeight+state.dive*(.55*Math.sin(state.pitch)-.21);
+      // Lower only the lens. Blend back to the swimmer's eye in the
+      // shallows so crossing the waterline still follows the body.
+      if(grazing&&!thirdPerson)eye=THREE.MathUtils.lerp(eye,floor+.22,THREE.MathUtils.smoothstep(floor,-.3,0));
       // The flight path is still several metres from the landing site.
       // Ease the height reference with the eye instead of switching the
       // readout to the actor's floor as soon as the blend becomes nonzero.
@@ -1271,7 +1274,7 @@ async function assemble(canvas,origin,shared,prepared,first,solar,trackSet){
       avatar.mesh.material.uniforms.waterPass.value=0;
       transmission.begin();
 
-      camera.near=under?.035:Math.max(.12,clearance*.035);
+      camera.near=under?.035:Math.max(grazing?.04:.12,clearance*.035);
       camera.far=under?105:Math.min(4*radius,y+Math.sqrt(y*(2*radius+y))+103000.);
       camera.updateProjectionMatrix();
       const focal=size.y*camera.projectionMatrix.elements[5]/2;

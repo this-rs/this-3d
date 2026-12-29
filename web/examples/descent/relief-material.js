@@ -72,6 +72,14 @@ Mineral exposedMineral(vec3 face,SurfacePixel pixel,vec2 warp){
     Mineral edge=cliffScan(chipOrigin+b*(v-.45*bend+.11*split),w,b*dx,b*dy);
     slab.tone+=.66*chips*edge.tone;
     slab.slope+=.86*chips*edge.slope;
+    // Resolve grain on a broken flake only at arm’s length. An integer
+    // subdivision preserves phase across tangent frames and the seam.
+    float grit=detailWeight(pixel.span,width_grit);
+    if(grit>0.){
+      Mineral flake=cliffScan(5.*chipOrigin+5.*b*(v+.08*bend-.018*split),w,5.*b*dx,5.*b*dy);
+      slab.tone+=.58*grit*flake.tone;
+      slab.slope+=.42*grit*flake.slope;
+    }
   }
   return Mineral(plates*slab.slope*planetBasis,plates*slab.tone);
 }

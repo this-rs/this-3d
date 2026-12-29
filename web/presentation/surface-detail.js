@@ -2,7 +2,7 @@
 // each material. The mip chain integrates its pattern, then this envelope
 // retires the whole band at two pixels per feature, with zero end slopes.
 export const surfaceBands=Object.freeze({
-  plate:.88, chip:.125, crust:.078, powder:.045, glint:.009,
+  plate:.88, chip:.125, grit:.025, crust:.078, powder:.045, glint:.009,
   gravel:.072, fibres:.024, seam:.12, nail:.042, pore:.034,
 });
 export function solveSurfaceDetail(span) {

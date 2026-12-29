@@ -50,7 +50,7 @@ export function gridIndices(half) {
 // sunlight and elevation continuous along with position. The parent of an
 // odd-odd vertex is on the NW-SE diagonal, never a four-corner average.
 export const stride = 16;
-export function buildRings({half, levels, minStep, radius, height, reuseKnots=false}) {
+export function buildRings({half, levels, minStep, radius, height, reuseKnots=false, relief}) {
   const {ring,core,ends} = gridIndices(half);
   if (!Number.isInteger(levels) || levels<1 || ![minStep,radius].every(v=>v>0 && Number.isFinite(v)))
     throw new RangeError('Invalid ring dimensions');
@@ -60,10 +60,12 @@ export function buildRings({half, levels, minStep, radius, height, reuseKnots=fa
   // 3 cm lattice those steps make even a plane alternate between slopes.
   // Difference the original samples before packing the normal for the GPU.
   let samples=new Float64Array(count),coarse=reuseKnots?new Float64Array(count):samples;
+  const displaced=relief?new Float64Array(count):null;
   const annuli = new Uint32Array(ring.length*levels), centers = new Uint32Array(core.length*levels);
   const at = (x,z) => (z+half)*width+x+half;
   for (let l=levels-1;l>=0;--l) {
     const step = minStep*2**l, first = l*count;
+    const shaped=relief && step<relief.maxStep;
     for (let i=0;i<ring.length;i++) annuli[l*ring.length+i] = first+ring[i];
     for (let i=0;i<core.length;i++) centers[l*core.length+i] = first+core[i];
     for (let z=-half;z<=half;z++) for (let x=-half;x<=half;x++) {
@@ -81,17 +83,34 @@ export function buildRings({half, levels, minStep, radius, height, reuseKnots=fa
       }
       const h = height(x*step,z*step);
       samples[at(x,z)]=h;
-      vertices.set(onSphere(x*step,z*step,h,radius),i);
-      vertices[i+3] = h;
+      if(!shaped){
+        vertices.set(onSphere(x*step,z*step,h,radius),i);
+        vertices[i+3] = h;
+      }
       vertices[i+7] = l;
+    }
+    // Keep samples/coarse pristine for coincident knots. The same point
+    // can carry a different amount of material on the two morph endpoints.
+    const bed=shaped?displaced:samples;
+    if(shaped)for(let z=-half;z<=half;z++)for(let x=-half;x<=half;x++){
+      const k=at(x,z),i=(first+k)*stride;
+      const left=k-(x>-half?1:0),right=k+(x<half?1:0);
+      const top=k-(z>-half?width:0),bottom=k+(z<half?width:0);
+      const dx=(samples[left]-samples[right])/((right-left)*step);
+      const dz=(samples[top]-samples[bottom])/((bottom-top)/width*step);
+      const up=1/Math.sqrt(1+dx*dx+dz*dz);
+      const h=bed[k]=samples[k]+relief.sample(x*step,z*step,samples[k],up,step);
+      if(!Number.isFinite(h))throw new RangeError('Non-finite material height');
+      vertices.set(onSphere(x*step,z*step,h,radius),i);
+      vertices[i+3]=h;
     }
     for (let z=-half;z<=half;z++) for (let x=-half;x<=half;x++) {
       const i = (first+at(x,z))*stride;
       const k=at(x,z);
       const left=k-(x>-half?1:0),right=k+(x<half?1:0);
       const top=k-(z>-half?width:0),bottom=k+(z<half?width:0);
-      const dx=(samples[left]-samples[right])/((right-left)*step);
-      const dz=(samples[top]-samples[bottom])/((bottom-top)/width*step);
+      const dx=(bed[left]-bed[right])/((right-left)*step);
+      const dz=(bed[top]-bed[bottom])/((bottom-top)/width*step);
       const s = 1/Math.hypot(dx,1,dz);
       vertices[i+4]=dx*s;
       vertices[i+5]=s;

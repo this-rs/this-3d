@@ -83,6 +83,18 @@ edges in vertical and oblique views, and a control ridge. Compare against
 the linked photos and studio references. Check transitions in motion as
 well. A still cannot verify frame times or temporal stability.
 
+Compare the contact mesh at the five low viewpoints from the engine
+root. Both checkouts need web dependencies and the same WASM build.
+The second command replays the original eye in absolute coordinates.
+The JSON contains 41 contact samples over 1.25 m. The reported range
+and RMS remove each profile's linear grade. The change between heights
+uses absolute metres before removing grade and is reported in mm.
+
+```sh
+node web/examples/descent/check-ground-profile.mjs --root=../this-3d-before --out=/tmp/old-ground
+node web/examples/descent/check-ground-profile.mjs --poses=/tmp/old-ground --out=/tmp/new-ground
+```
+
 ### Playing locally
 
 With the web dependencies installed, serve the web directory and visit
@@ -94,6 +106,10 @@ node web/examples/descent/offline.mjs nadir.html
 ```
 
 Press **M** to hide or restore the controls in either renderer.
+On dry ground in first person in WebGL 2, **B** lowers the camera to
+22 cm or restores walking height. Try `#relief-terre`, `#relief-herbe`,
+`#relief-sable`, `#relief-roche` or `#relief-neige`. In third person
+**B** still changes the shoulder view.
 The full scene uses WebGL 2. Open `#monde`, drag the globe and use the
 wheel, the slider or a two-finger pinch to descend at the reticle.
 **Traverser** starts near the cloud tops at the selected coordinates.
@@ -1060,12 +1076,25 @@ node "$DESCENT/prepare/pack-swimmer.mjs"
 cmp swimmer-mesh.js "$DESCENT/swimmer-mesh.js"
 ```
 
-The controller uses the full-resolution terrain triangles at eye height
-(1.70 m), including collapsed vertices between rings. A world-space
-height contribution of at most 25 mm feeds the foot, shoreline, wake
-and local mesh samples. The mesh blends back to the base surface over
-the last two metres. The simulation samples the height function directly
-between mesh vertices, independently of screen resolution. A swept disk
+The controller samples the terrain below a nominal 1.70 m eye. The
+sub-metre terrain rings displace their vertices with the engine's
+`presentation/ground-relief.js`. Each band enters only at resolutions
+that support it. The generator classifies the original grade before
+displacing it, then derives normals and parent endpoints from the new bed.
+It keeps the undisturbed heights for the next finer ring.
+
+The moving 12 m patch adds a finer height residual. Its central triangles
+have a 3.125 cm pitch. Fractured ledges, hummocks around roots, clods,
+wind ripples and sheltered snow banks share one material budget set
+by grade, elevation, trail, climate and distance above water. The
+residual fades over the last two metres and retracts during takeoff.
+Steps and hail sample the same triangle diagonal and rounded vertex
+heights underfoot, including before the patch is built. Beyond the
+central lattice the solver reconstructs the full-resolution surface,
+while the renderer subsamples it. Plant roots and drainage use the
+continuous field. Loose gravel and clods are closed meshes batched
+with stone. Individual crumbs and blades have no collision bodies.
+A swept disk
 tests trunks and large rocks in nearby
 cells. Short steps probe steep slopes. The interactive player uses
 `createWalker(height, obstacles, {swim:true, inertia:true, contact:view.contact})`.

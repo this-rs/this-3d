@@ -48,7 +48,9 @@ export function snowlineLift(x,y,z){
 // Approximate the mean cover for ground contacts on level snow, using
 // the scene's default solar elevation and no local wind shelter.
 export function flatSnow({basis},height) {
-  const polar=smooth((dot(basis.slice(3,6),pole)-.63)/.26)*smooth(height/2);
+  const axis=basis[3]*pole[0]+basis[4]*pole[1]+basis[5]*pole[2];
+  const polar=smooth((axis-.63)/.26)*smooth(height/2);
+  if(height<=740)return polar;
   return Math.max(polar,smooth((height-740-snowlineLift(basis[3],basis[4],basis[5]))/268));
 }
 
