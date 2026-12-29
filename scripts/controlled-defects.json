@@ -30298,6 +30298,294 @@
    ]
   },
   {
+   "id": "leaves-that-shade-nothing",
+   "issue": 434,
+   "why": "Light goes through a crown as if it had no leaves.",
+   "file": "crates/flora/src/light.rs",
+   "find": "(-0.5 * thick * step).exp()",
+   "replace": "(-0.0 * thick * step).exp()",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-flora",
+    "--lib",
+    "light::"
+   ],
+   "fails": [
+    "a_layer_of_leaves_takes_what_beer_and_lambert_say"
+   ]
+  },
+  {
+   "id": "neighbours-that-hide-no-sky",
+   "issue": 434,
+   "why": "A tree in a wood has as much light as one in the open, and keeps its lowest branches.",
+   "file": "crates/flora/src/grow.rs",
+   "find": "Site::Among(gap) => gap,",
+   "replace": "Site::Among(_) => return 1.0,",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-flora",
+    "--lib",
+    "shade_bares"
+   ],
+   "fails": [
+    "shade_bares_the_stem"
+   ]
+  },
+  {
+   "id": "leaves-in-the-air",
+   "issue": 434,
+   "why": "Twigs too thin to be seen from afar are not drawn at all, and what they bear hangs from nothing.",
+   "file": "crates/flora/src/mesh.rs",
+   "find": "} else if dead {",
+   "replace": "} else if thin {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-flora",
+    "--lib",
+    "all_comes_out_of_the_wood"
+   ],
+   "fails": [
+    "all_comes_out_of_the_wood"
+   ]
+  },
+  {
+   "id": "wood-that-does-not-bend",
+   "issue": 434,
+   "why": "A branch stays as straight as it was born, whatever it carries.",
+   "file": "crates/flora/src/grow.rs",
+   "find": "a.shoots[i].0 = (turn * a.shoots[i].0).normalize();",
+   "replace": "a.shoots[i].0 = a.shoots[i].0.normalize();",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-flora",
+    "--lib",
+    "bends_as_a_rod"
+   ],
+   "fails": [
+    "a_branch_bends_as_a_rod_does"
+   ]
+  },
+  {
+   "id": "wood-thinner-than-what-it-bears",
+   "issue": 434,
+   "why": "A stem has half the section of all that grows on it.",
+   "file": "crates/flora/src/grow.rs",
+   "find": "above = a.wood[i].max(above);",
+   "replace": "above = a.wood[i].max(0.5 * above);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-flora",
+    "--lib",
+    "wood_is_as_thick"
+   ],
+   "fails": [
+    "wood_is_as_thick_as_what_it_feeds"
+   ]
+  },
+  {
+   "id": "joints-that-balance-nothing",
+   "issue": 434,
+   "why": "A limb goes straight on past the branch that it bears, however thick that is, and all branches leave at one angle.",
+   "file": "crates/flora/src/grow.rs",
+   "find": "left += self.species.joints * *by;",
+   "replace": "left += 0.0 * *by;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-flora",
+    "--lib",
+    "joint"
+   ],
+   "fails": [
+    "a_joint_is_in_balance"
+   ]
+  },
+  {
+   "id": "needles-that-are-blades",
+   "issue": 432,
+   "why": "A shoot of a spruce has four broad needles on a centimetre, and looks like a fern.",
+   "file": "crates/flora/src/twig.rs",
+   "find": "crowd: 1.5,",
+   "replace": "crowd: 0.36,",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-flora",
+    "--lib",
+    "as_they_were_measured"
+   ],
+   "fails": [
+    "as_they_were_measured"
+   ]
+  },
+  {
+   "id": "leaves-beside-their-twig",
+   "issue": 432,
+   "why": "The blade of a beech starts a little off its stalk, and hangs in the air beside it.",
+   "file": "crates/flora/src/twig.rs",
+   "find": "let at = foot + to * stalk - Vec3::Z * 0.2;",
+   "replace": "let at = foot + to * stalk - Vec3::Z * 0.2;\n        let foot = foot + Vec3::X * 6.0;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-flora",
+    "--lib",
+    "nothing_floats"
+   ],
+   "fails": [
+    "nothing_floats"
+   ]
+  },
+  {
+   "id": "roots-that-end-in-the-air",
+   "issue": 432,
+   "why": "A root that is thin enough stops where it is, and on a slope one looks into its open end.",
+   "file": "crates/flora/src/root.rs",
+   "find": "y - 0.12 * k * stem",
+   "replace": "y + 0.12 * k * stem",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-flora",
+    "--lib",
+    "roots_hold_the_stem"
+   ],
+   "fails": [
+    "roots_hold_the_stem_and_go_under"
+   ]
+  },
+  {
+   "id": "a-ridge-that-bears-nothing-more",
+   "issue": 432,
+   "why": "The foot of a tree is as high all the way out as at the stem: a wall and not a root.",
+   "file": "crates/flora/src/root.rs",
+   "find": "let asked = m.abs().sqrt().max(1.0 / 12.0);",
+   "replace": "let asked = m.abs().max(1.0);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-flora",
+    "--lib",
+    "a_ridge_bears"
+   ],
+   "fails": [
+    "a_ridge_bears_the_same_everywhere"
+   ]
+  },
+  {
+   "id": "cracks-that-ease-nothing",
+   "issue": 432,
+   "why": "A crack in the bark leaves what is beside it as tight as before, and the next one runs along its lip.",
+   "file": "crates/flora/src/bark.rs",
+   "find": "*eased = eased.max(part);",
+   "replace": "*eased = eased.max(0.0 * part);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-flora",
+    "--lib",
+    "cracks_keep"
+   ],
+   "fails": [
+    "cracks_keep_their_distance"
+   ]
+  },
+  {
+   "id": "veins-as-thick-as-they-like",
+   "issue": 432,
+   "why": "The veins of a leaf go by their flow and not by its square root of the cube: a fork has more wood than what feeds it.",
+   "file": "crates/flora/src/leaf.rs",
+   "find": "0.5 * q.powf(2.0 / 3.0).max(1e-7)",
+   "replace": "0.5 * q.powf(1.0).max(1e-7)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-flora",
+    "--lib",
+    "a_beech_leaf"
+   ],
+   "fails": [
+    "a_beech_leaf"
+   ]
+  },
+  {
+   "id": "a-crown-that-thins-with-distance",
+   "issue": 432,
+   "why": "A tree further away has fewer leaves, and they are no larger: it is bare before it is far.",
+   "file": "crates/flora/src/model.rs",
+   "find": "let grown = kept.sqrt().recip();",
+   "replace": "let grown = 1.0f32;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "-p",
+    "this-3d-flora",
+    "--lib",
+    "four_levels"
+   ],
+   "fails": [
+    "four_levels_of_one_tree"
+   ]
+  },
+  {"id": "bark-drawn-out-along-a-root", "issue": 432, "why": "A root takes its bark from the stem beside it, and the picture of it is drawn out all along.", "file": "crates/flora/src/root.rs", "find": "let share = |d: f32| (-d / soft).clamp(-40.0, 40.0).exp();", "replace": "let share = |d: f32| if of == 0 { 1.0 } else { 0.0 * d };", "command": ["cargo", "test", "-q", "--release", "--locked", "-p", "this-3d-flora", "--lib", "its_bark_fits"], "fails": ["its_bark_fits_everywhere"]},
+  {"id": "leaves-that-lie-in-each-other", "issue": 432, "why": "A leaf comes to rest at the mean height of what is under it, with half of itself in the others.", "file": "crates/flora/src/litter.rs", "find": "            .fold(f32::MIN, f32::max)\n    };", "replace": "            .sum::<f32>()\n            / on.len() as f32\n    };", "command": ["cargo", "test", "-q", "--release", "--locked", "-p", "this-3d-flora", "--lib", "what_comes_down"], "fails": ["what_comes_down_lies_on_three_points"]},
+  {
    "id": "rock-rounded-by-one-end",
    "issue": 432,
    "why": "Where a side of rock is cut, its middle goes by the normal of the end that asks first: two pieces that meet there part.",
