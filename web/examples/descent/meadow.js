@@ -3,6 +3,7 @@ import {plantWindGLSL,plantLight,growingSun,crownShadow} from './plant-light.js'
 import * as THREE from 'three';
 import {districtSite,districtDistance} from './district-site.js';
 import {trailDistance} from './site.js';
+import {pixelShare} from './pixel.js';
 import {createTrampling} from './trampling.js';
 import {groundMix} from './ground-form.js';
 import {createBracken,fernRadius,plantCoverage} from './bracken.js';
@@ -277,6 +278,7 @@ const vertex=plantWindGLSL+/* glsl */`
     gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
   }`;
 const fragment=/* glsl */`
+  uniform float pixelShare;
   uniform sampler2D herbs;
   varying vec2 coord;
   varying vec3 pigment;
@@ -293,12 +295,12 @@ const fragment=/* glsl */`
       // must not fill a 2 m rectangle or bleed from the adjacent tile.
       // Measure before fract so a tile boundary is never a derivative.
       vec2 tile=coord*4.;
-      vec2 span=fwidth(tile);
+      vec2 span=pixelShare*fwidth(tile);
       float footprint=max(span.x,span.y);
       // Take the implicit texture derivatives before any lanes exit.
       // An empty texel cannot contribute even before the edge taper.
       float oblique=clamp(7.*abs(span.x-span.y),0.,1.);
-      vec4 c=texture2D(herbs,coord,-.25-.68*oblique);
+      vec4 c=texture2D(herbs,coord,log2(pixelShare)-.25-.68*oblique);
       float resolved=1.-smoothstep(.042,.147,footprint);
       // Below one pixel per stem the mean alpha already measures the
       // visible fraction of the blades. A second hard knee at this scale
@@ -750,7 +752,7 @@ function band(group,atlas,fields,fine,sun,seconds,shadows,trampling) {
   ['foot','axis','tone'].forEach((name,i)=>g.setAttribute(name,new THREE.InterleavedBufferAttribute(buffer,4,i*4)));
   if(fine)g.setAttribute('lodWeight',new THREE.InterleavedBufferAttribute(buffer,1,stride));
   const material=new THREE.ShaderMaterial({
-    uniforms:{plantWind:{value:new THREE.Vector4()},seconds,herbs:{value:atlas},sunlight:{value:sun},plantDay:plantLight(sun),...shadows,...trampling.uniforms},vertexShader:vertex,fragmentShader:fragment,
+    uniforms:{plantWind:{value:new THREE.Vector4()},seconds,pixelShare,herbs:{value:atlas},sunlight:{value:sun},plantDay:plantLight(sun),...shadows,...trampling.uniforms},vertexShader:vertex,fragmentShader:fragment,
     defines:{...(fine&&{LEAVES:1}),...(shadows&&{CANOPY:1})},side:THREE.DoubleSide,alphaToCoverage:!fine,
   });
   const mesh=new THREE.Mesh(g,material);

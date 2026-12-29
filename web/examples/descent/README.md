@@ -252,9 +252,8 @@ original quality with default and integrated GPU preferences. Only
 strict requests may accept a masked renderer. All GPU-only paths reject software
 drivers and missing HDR, stencil or 4× MSAA. The brand tooltip and
 `canvas.dataset.gpuProfile` indicate the selected path. Driver names
-can be hidden or incomplete. No resolution scaling is applied during
-motion. The existing 1920 × 1080 landscape or portrait limit
-applies throughout.
+can be hidden or incomplete. How many pixels are drawn is said under
+[A frame on a large screen](#a-frame-on-a-large-screen).
 
 When a browser restores multiple tabs, Nadir waits for its document to be
 visible before requesting WebGL or starting the terrain worker. An explicit
@@ -413,6 +412,7 @@ node web/examples/descent/check-pan-light.mjs
 node web/examples/descent/check-device.mjs --gpu
 node web/examples/descent/check-context.mjs
 node web/examples/descent/check-loss.mjs
+node web/examples/descent/check-rebuild.mjs
 node web/examples/descent/check-context.mjs --gpu
 node web/examples/descent/check-flight.mjs
 node web/examples/descent/check-flight.mjs --gpu
@@ -1470,9 +1470,43 @@ updates the swimmer and local wake. A fixed camera can reuse the
 opaque mirror depth and visible batches. When only atmospheric time
 changes, the reflected sky is drawn against this retained depth. Changing the view, projection, culling mode or
 restoring the WebGL context invalidates reuse.
-The canvas size is capped at 1920 pixels on the long axis and 1080 on
-the short axis. There is no frame-rate-driven resolution scaling or
-frame interpolation.
+
+## A frame on a large screen
+
+A frame has two million pixels at most, those of 1920 × 1080, whatever the
+screen. A screen wider than 16:9 gets as many: 2715 × 764 of 5120 × 1440,
+where the same limit on each side left 540 lines. When the GPU timer shows
+time to spare, up to three quarters of the lines of the screen are drawn,
+and when it shows none, down to 72 % of the usual frame (`render-scale.js`).
+
+The canvas has the pixels of the screen, up to 5120 × 2880, and
+`rebuild.js` fills it. Each frame is drawn a part of a pixel beside the
+last. A pixel of the screen keeps the weighted mean of the samples that fell
+near it, and finds it again after a turn or a step from the depth of the
+frame. Where the mean does not explain what is drawn now, something has
+moved: it starts again there from the current frame. When the view stands
+still, 24 more frames are drawn, and then none.
+
+| 1018 × 573 drawn, 1920 × 1080 shown, against eight full frames | wood's edge | meadow |
+|---|---|---|
+| one frame, enlarged | 27.4 dB | 28.4 dB |
+| the best filter for one frame, solved by least squares on pairs of this scene | + 0.04 dB | + 0.01 dB |
+| four frames, gathered | 29.8 dB | 32.5 dB |
+| sixteen | 30.9 dB | 33.3 dB |
+| one frame of 1920 × 1080 | 29.2 dB | 33.2 dB |
+
+In the wind sixteen frames give about 28.9 and 28.3 dB, and one of them
+enlarged 25.5 and 25.9 dB, by a copy of the shader outside the browser.
+Leaves that move are the part that a full frame shows better. The meadow asks for the pixels of the screen,
+and not of the frame, before it leaves out what is too thin (`pixel.js`):
+otherwise most of its far grass is missing, and nothing gathers it.
+
+The field of view ends at 105° across, which is 40° of height at 32:9. With
+the usual 54° it would be 122°, and what is near the sides twice as wide as it is.
+
+`check-rebuild.mjs` compares both, standing, in the wind, while the head
+turns, after a jump to another view and in a new context. The cost on a GPU
+has not been measured.
 
 ## Lake optics
 
