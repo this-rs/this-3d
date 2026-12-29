@@ -48,6 +48,8 @@ pub mod gpu;
 #[cfg(feature = "make")]
 pub mod hair;
 #[cfg(feature = "make")]
+pub mod inspect;
+#[cfg(feature = "make")]
 pub mod less;
 #[cfg(feature = "make")]
 pub mod limbs;

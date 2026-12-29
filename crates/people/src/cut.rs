@@ -990,7 +990,7 @@ pub fn trousers(m: &Measures, cut: Trousers, ground: f32, stuff: Stuff) -> Optio
     let round = widest + cut.ease;
     let (rise, long_) = (belt - fork + 0.022, belt - ground - cut.above);
     let y = |v: f32| belt + v;
-    let at_knee = m.level(Limb::Leg(false), knee.y)?.round() + 0.5 * cut.ease + 0.045;
+    let at_knee = m.level(Limb::Leg(false), knee.y)?.round() + 0.5 * cut.ease + 0.062;
     let end = cut.end.max(0.24);
     let kn = belt - knee.y;
     let p = |x: f32, y: f32| Vec2::new(x, y);
@@ -1017,8 +1017,9 @@ pub fn trousers(m: &Measures, cut: Trousers, ground: f32, stuff: Stuff) -> Optio
             ),
             bend(
                 p(mid + k, -kn),
-                p(mid + k + 0.01, -kn + 0.16),
-                p(hip, -rise * 0.95 - 0.10),
+                p(mid + k + 0.30 * (hip - mid - k), -kn + 0.36 * (kn - rise)),
+                // (Past the hips it comes in at once: held as wide down to the thigh, a leg stands out there like that of one who rides.)
+                p(hip - 0.004, -rise * 1.02),
                 p(hip, -rise * 0.72),
             ),
             bend(
@@ -1437,7 +1438,11 @@ pub fn wear(mut g: Garment, s: &Stand, shoes: &Shoes, under: &[&Garment]) -> Gar
 
 impl Garment {
     /// Its surface, each of its openings closed: what is worn over it rests on it. (`t`: how far the arms have come down; `moved`: the bones of another pose, and what each point follows.)
-    fn closed(&self, t: f32, moved: Option<(&[Bone], &[Follows])>) -> (Vec<Vec3>, Vec<[u32; 3]>) {
+    pub fn closed(
+        &self,
+        t: f32,
+        moved: Option<(&[Bone], &[Follows])>,
+    ) -> (Vec<Vec3>, Vec<[u32; 3]>) {
         let mut p: Vec<Vec3> = match moved {
             Some((bones, held)) => self
                 .cloth

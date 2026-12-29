@@ -7,6 +7,7 @@ use crate::hair::{Kind, Strand};
 use crate::less::fewer;
 use crate::locks::{Long, NODES};
 use crate::person::{Mesh, Moved, Person};
+use crate::rays::Tree;
 use crate::skin::{Maps, to_picture};
 use glam::{Vec2, Vec3};
 use image::{Rgb, RgbImage, Rgba, RgbaImage};
@@ -501,7 +502,8 @@ pub fn plant(mesh: &Mesh, maps: &mut Maps, strands: &[Strand], locks: &[Long], b
             l.on,
             l.nodes[0],
             l.nodes[1],
-            l.wide * 1.6,
+            // (Where hair parts, one sees between it: the skin there has the shade of more hairs than are told.)
+            l.wide * if brows < 1.0 { 3.4 } else { 1.6 },
             l.colour * 0.8,
             1.0,
         );
@@ -849,12 +851,21 @@ fn standing(p: &Person) -> Sets {
                 })
             })
             .collect();
-        over_cloth(p, &mut at, points);
+        let through = over_cloth(p, &mut at, points);
         let of = kept
             .iter()
-            .map(|i| (long[*i].colour, long[*i].wide))
+            .zip(&through)
+            .filter(|(_, t)| !**t)
+            .map(|(i, _)| (long[*i].colour, long[*i].wide))
+            .collect::<Vec<_>>();
+        // (The few that cannot but go through it are left out.)
+        let at: Vec<Vec3> = at
+            .chunks_exact(points)
+            .zip(&through)
+            .filter(|(_, t)| !**t)
+            .flat_map(|(l, _)| l.to_vec())
             .collect();
-        sets.push((points, long.len() as f32 / kept.len() as f32, of, at));
+        sets.push((points, long.len() as f32 / of.len().max(1) as f32, of, at));
     }
     if !short.is_empty() {
         let (most, points) = HAIRS[1];
@@ -945,7 +956,8 @@ pub(crate) fn hairs(p: &Person) -> Vec<Hairs> {
         .collect()
 }
 /// Hair lies on what is worn and on the skin beside it, not in them; and where it meets them it bends, it does not break.
-fn over_cloth(p: &Person, at: &mut [Vec3], points: usize) {
+/// Says which of them go through it all the same.
+fn over_cloth(p: &Person, at: &mut [Vec3], points: usize) -> Vec<bool> {
     const SIDE: f32 = 0.02;
     let of = |q: Vec3| (q / SIDE).floor().as_ivec3();
     let mut under: HashMap<glam::IVec3, Vec<(Vec3, Vec3)>> = HashMap::new();
@@ -961,7 +973,7 @@ fn over_cloth(p: &Person, at: &mut [Vec3], points: usize) {
         }
     }
     if under.is_empty() {
-        return;
+        return vec![false; at.len() / points];
     }
     let lifted = |at: &[Vec3]| -> Vec<Vec3> {
         crate::rays::each(at.len(), |i| {
@@ -979,7 +991,7 @@ fn over_cloth(p: &Person, at: &mut [Vec3], points: usize) {
                 {
                     let d = p.distance_squared(q);
                     if d < best.0 {
-                        best = (d, *n * (0.0022 - (q - *p).dot(*n)).clamp(0.0, 0.03));
+                        best = (d, *n * (0.0042 - (q - *p).dot(*n)).clamp(0.0, 0.03));
                     }
                 }
             }
@@ -1009,6 +1021,71 @@ fn over_cloth(p: &Person, at: &mut [Vec3], points: usize) {
             }
         }
     }
+    // Then each is followed from its root: where it would go in, it goes along the cloth, and all that comes after goes with it.
+    let cloth: Vec<[Vec3; 3]> = p
+        .body
+        .iter()
+        .flat_map(|b| &b.worn)
+        .flat_map(|w| {
+            w.mesh
+                .indices
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .map(|t| t.map(|i| w.mesh.places[i as usize]))
+        })
+        .filter(|t| t.iter().any(|q| q.y > -0.80 && q.x.abs() < 0.32))
+        .collect();
+    let cloth = Tree::new(cloth);
+    let meets = |a: Vec3, b: Vec3| -> Option<Vec3> {
+        let l = a.distance(b);
+        (l > 1e-6).then_some(())?;
+        cloth
+            .hit(a, (b - a) / l, l + 0.001)
+            .map(|d| a + (b - a) * (d / l))
+    };
+    let faces = |q: Vec3| -> Vec3 {
+        let c = of(q);
+        let mut best = (f32::MAX, Vec3::Y);
+        for k in 0..27 {
+            for (p, n) in under
+                .get(&(c + glam::IVec3::new(k % 3 - 1, k / 3 % 3 - 1, k / 9 - 1)))
+                .into_iter()
+                .flatten()
+            {
+                let d = p.distance_squared(q);
+                if d < best.0 {
+                    best = (d, *n);
+                }
+            }
+        }
+        best.1
+    };
+    let lines: Vec<(Vec<Vec3>, bool)> = crate::rays::each(at.len() / points, |i| {
+        let mut line = at[i * points..(i + 1) * points].to_vec();
+        for k in 1..points {
+            for _ in 0..5 {
+                let Some(on) = meets(line[k - 1], line[k]) else {
+                    break;
+                };
+                // (Back to the side it comes from.)
+                let n = faces(on);
+                let n = if n.dot(line[k - 1] - on) < 0.0 { -n } else { n };
+                let out = n * (0.0035 - (line[k] - on).dot(n)).max(0.001);
+                for (j, q) in line.iter_mut().enumerate().skip(k) {
+                    *q += out * (1.0 - (j - k) as f32 / points as f32);
+                }
+            }
+        }
+        let through = line.windows(2).any(|w| meets(w[0], w[1]).is_some());
+        (line, through)
+    });
+    let mut through = Vec::with_capacity(lines.len());
+    for (to, (line, t)) in at.chunks_exact_mut(points).zip(lines) {
+        to.copy_from_slice(&line);
+        through.push(t);
+    }
+    through
 }
 
 /// Hair that stands off the skin: cards for tufts and for long locks, a fine curved blade for each lash. What is shorter is painted (`plant`).

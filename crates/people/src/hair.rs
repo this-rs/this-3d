@@ -263,7 +263,13 @@ pub fn grow(g: &Genes, ground: &Ground, eyes: &[Vec3; 2], salt: u64) -> Vec<Stra
                         2 => dye((g.hair.brown * 0.88 + 0.13).min(1.0), g.hair.red * 0.5),
                         _ => of_head,
                     };
-                    let colour = if grey {
+                    // (A brow greys as one, or it would look torn: each of its hairs loses a part of its colour.)
+                    let colour = if kind == 2 {
+                        (own * shade * (0.75 + 0.5 * d.one())).lerp(
+                            Vec3::new(0.34, 0.33, 0.315),
+                            (g.hair.grey * (0.35 + 0.9 * d.one())).min(0.95),
+                        )
+                    } else if grey {
                         Vec3::new(0.42, 0.41, 0.39) * (0.7 + 0.45 * d.one())
                     } else {
                         own * shade * (0.7 + 0.6 * d.one())

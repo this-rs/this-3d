@@ -171,8 +171,9 @@ fn fall(
     // (It lies down as it leaves: what lifts it is the hair under it, not its root.)
     let mut way = (normal * (0.16 + 0.30 * g.hair.curl)
         + Vec3::X * side * (1.0 - 0.5 * style.back)
-        + Vec3::NEG_Z * (0.30 + 0.30 * front + style.back)
-        + Vec3::Y * 0.05 * front)
+        // (What grows at the brow goes back over what is behind it, and hides it.)
+        + Vec3::NEG_Z * (0.30 + 0.85 * front + style.back)
+        + Vec3::Y * 0.20 * front)
         .normalize();
     // (At the temples and behind the ears it goes back and down from the root: nothing is parted there.)
     way = way
@@ -333,12 +334,13 @@ pub fn grow(g: &Genes, ground: &Ground, kept: &[bool], salt: u64) -> Vec<Long> {
             continue;
         }
         // (At its edge there are as many as further in, but short and fine: that is what makes a hairline, not a row of long ones.)
-        let edge = 1.0 - lisse(0.25, 0.75, thick);
+        // (A narrow one: a finger's breadth of down where hair parts, and one sees a bald place there.)
+        let edge = 1.0 - lisse(0.10, 0.42, thick);
         let many = (pb - pa).cross(pc - pa).length()
             * 0.5
             * 1e4
             * 74.0
-            * thick.max(0.9 * lisse(0.03, 0.18, thick));
+            * thick.max(0.95 * lisse(0.03, 0.16, thick));
         for _ in 0..many as usize + usize::from(d.one() < many.fract()) {
             let (mut u, mut w) = (d.one(), d.one());
             if u + w > 1.0 {
@@ -367,8 +369,8 @@ pub fn grow(g: &Genes, ground: &Ground, kept: &[bool], salt: u64) -> Vec<Long> {
                 wisp: strewn(q * 0.01, WISP, 21)[0].0,
                 length: sides * lisse(0.0, 0.45, thick).max(0.25 + 0.3 * d.one()),
                 fine: 0.40 + 0.60 * lisse(0.0, 0.7, thick),
-                short: if d.one() < 0.88 * edge {
-                    0.05 + 0.16 * d.one()
+                short: if d.one() < 0.80 * edge {
+                    0.06 + 0.20 * d.one()
                 } else {
                     1.0
                 },
@@ -389,7 +391,7 @@ pub fn grow(g: &Genes, ground: &Ground, kept: &[bool], salt: u64) -> Vec<Long> {
     }
     let mut keys: Vec<(IVec3, Sums)> = locks.into_iter().collect();
     keys.sort_by_key(|k| k.0.to_array());
-    let ways: Vec<Vec<Vec3>> = each(keys.len(), |i| {
+    let mut ways: Vec<Vec<Vec3>> = each(keys.len(), |i| {
         let (own, l) = &keys[i];
         fall(
             &around,
@@ -404,14 +406,39 @@ pub fn grow(g: &Genes, ground: &Ground, kept: &[bool], salt: u64) -> Vec<Long> {
         .to_vec()
     });
     let rank: HashMap<IVec3, usize> = keys.iter().enumerate().map(|(i, k)| (k.0, i)).collect();
-    // (A lock that lost the head and stands out in the air is not worn: one in some hundreds does.)
+    // (A lock that lost the head and stands out in the air goes the way of the one beside it: one in some hundreds does. Without it, one would see the skin it grows on.)
     let lost: Vec<bool> = ways
         .iter()
         .map(|w| {
-            w.iter()
-                .any(|p| p.y > -0.12 && Vec3::new(p.x, 0.0, p.z + 0.02).length() > 0.150)
+            // (A head is longer than it is wide, and hair stands higher over a brow.)
+            w.iter().any(|p| {
+                let far = Vec3::new(p.x, 0.0, (p.z + 0.02) * if p.z > 0.0 { 0.86 } else { 1.0 });
+                p.y > -0.12 && far.length() > 0.152
+            })
         })
         .collect();
+    let root = |i: usize| keys[i].1.0 / keys[i].1.4;
+    let taken: Vec<Option<usize>> = each(keys.len(), |i| {
+        if !lost[i] {
+            return None;
+        }
+        (0..keys.len()).filter(|j| !lost[*j]).min_by(|a, b| {
+            root(*a)
+                .distance_squared(root(i))
+                .total_cmp(&root(*b).distance_squared(root(i)))
+        })
+    });
+    for (i, from) in taken.iter().enumerate() {
+        if let Some(j) = *from {
+            let off = root(i) - root(j);
+            ways[i] = ways[j]
+                .iter()
+                .enumerate()
+                // (Beside it at first, and less and less.)
+                .map(|(n, p)| *p + off * (1.0 - 0.6 * n as f32 / (NODES - 1) as f32))
+                .collect();
+        }
+    }
     // (The middle of each wisp.)
     let mut wisps: HashMap<IVec3, (Vec3, f32)> = HashMap::new();
     for r in &roots {
@@ -422,15 +449,12 @@ pub fn grow(g: &Genes, ground: &Ground, kept: &[bool], salt: u64) -> Vec<Long> {
     let all: Vec<Option<Long>> = each(roots.len(), |i| {
         let r = &roots[i];
         let k = rank[&r.lock];
-        if lost[k] {
-            return None;
-        }
         let (way, middle) = (&ways[k], keys[k].1.0 / keys[k].1.4);
         let mut d = Dice(salts[i]);
         // Between two locks, a hair goes by both of them, and less and less: near the head it is one sheet, that parts further down. (Not across a parting.)
         let mut goes = [(k, 0.0f32); BESIDE];
         for (to, (c, much)) in goes.iter_mut().zip(&r.beside) {
-            if let Some(o) = rank.get(c).copied().filter(|o| !lost[*o]) {
+            if let Some(o) = rank.get(c).copied() {
                 let w = &ways[o];
                 let apart = |n: usize| w[n].distance(way[n]);
                 if apart(NODES / 3) < 0.024 && apart(NODES / 6) < 0.020 {

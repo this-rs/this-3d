@@ -43,6 +43,8 @@ pub struct Worn {
     pub mesh: Mesh,
     pub follows: Vec<Follows>,
     pub maps: Option<Maps>,
+    /// How far each of its points is under the cloth, where that is turned in (`Sewn::under`); empty where nothing is.
+    pub under: Vec<f32>,
     pub weave: Weave,
 }
 
@@ -188,32 +190,40 @@ pub fn finish(g: &Garment, s: &Stand, m: &Measures) -> (Mesh, Vec<Follows>, Vec<
         )
     };
     let mut ranks: HashMap<(u32, u8, i32, i32), u32> = HashMap::new();
-    let mut point =
-        |mesh: &mut Mesh, p: Vec3, n: Vec3, q: Vec2, part: u8, f: Follows, inner: bool| -> u32 {
-            let b = &boxes[usize::from(part)];
-            let u = (at[usize::from(part)] + q - b.0) / side;
-            mesh.places.push(p);
-            mesh.normals.push(n);
-            mesh.uv.push(Vec2::new(u.x, 1.0 - u.y));
-            follows.push(f);
-            let (mut hem, mut seam) = ((1.0f32, 0.0f32), (1.0f32, 0.0f32));
-            for (k, is_hem, line) in &g.lines {
-                if *k == part {
-                    let d = along(q, line);
-                    let to = if *is_hem { &mut hem } else { &mut seam };
-                    if d.0 < to.0 {
-                        *to = d;
-                    }
+    // (Last: whether it is of the inner side, and how far under the cloth.)
+    let mut point = |mesh: &mut Mesh,
+                     p: Vec3,
+                     n: Vec3,
+                     q: Vec2,
+                     part: u8,
+                     f: Follows,
+                     (inner, under): (bool, f32)|
+     -> u32 {
+        let b = &boxes[usize::from(part)];
+        let u = (at[usize::from(part)] + q - b.0) / side;
+        mesh.places.push(p);
+        mesh.normals.push(n);
+        mesh.uv.push(Vec2::new(u.x, 1.0 - u.y));
+        follows.push(f);
+        let (mut hem, mut seam) = ((1.0f32, 0.0f32), (1.0f32, 0.0f32));
+        for (k, is_hem, line) in &g.lines {
+            if *k == part {
+                let d = along(q, line);
+                let to = if *is_hem { &mut hem } else { &mut seam };
+                if d.0 < to.0 {
+                    *to = d;
                 }
             }
-            sewn.push(Sewn {
-                at: q,
-                hem,
-                seam,
-                inner: f32::from(u8::from(inner)),
-            });
-            mesh.places.len() as u32 - 1
-        };
+        }
+        sewn.push(Sewn {
+            at: q,
+            hem,
+            seam,
+            inner: f32::from(u8::from(inner)),
+            under,
+        });
+        mesh.places.len() as u32 - 1
+    };
     for ((t, f), part) in g.cloth.triangles.iter().zip(&g.cloth.flat).zip(&g.part) {
         for (i, q) in t.iter().zip(f) {
             let r = *ranks.entry(key(*i, *part, *q)).or_insert_with(|| {
@@ -224,7 +234,7 @@ pub fn finish(g: &Garment, s: &Stand, m: &Measures) -> (Mesh, Vec<Follows>, Vec<
                     *q,
                     *part,
                     of[*i as usize],
-                    false,
+                    (false, 0.0),
                 )
             });
             mesh.indices.push(r);
@@ -243,7 +253,7 @@ pub fn finish(g: &Garment, s: &Stand, m: &Measures) -> (Mesh, Vec<Follows>, Vec<
     }
     let mut open: Vec<_> = edges.into_iter().collect();
     open.sort_unstable();
-    let mut turned: HashMap<(u32, u8, i32, i32), [u32; 4]> = HashMap::new();
+    let mut turned: HashMap<(u32, u8, i32, i32), [u32; 5]> = HashMap::new();
     let thick = g.stuff.thick * 0.55;
     // (Into the cloth, from each point of the edge.)
     let mut inward: HashMap<u32, (Vec3, Vec2)> = HashMap::new();
@@ -262,10 +272,40 @@ pub fn finish(g: &Garment, s: &Stand, m: &Measures) -> (Mesh, Vec<Follows>, Vec<
             e.1 += fo - (fa + fb) * 0.5;
         }
     }
+    // (Under the cloth at a place: where it is there, which way it faces, what it follows. A strip that went straight in would come out wherever the cloth goes round, or moves.)
+    let under = |q: Vec3, d: f32, n: Vec3, f: Follows| -> (Vec3, Vec3, Follows) {
+        let best = g
+            .cloth
+            .triangles
+            .iter()
+            .filter(|t| g.cloth.places[t[0] as usize].distance_squared(q) < 0.045 * 0.045)
+            .map(|t| {
+                let on = crate::drape::nearest(q, t.map(|i| g.cloth.places[i as usize]));
+                (on.distance_squared(q), on, t)
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        let Some((_, on, t)) = best else {
+            return (q - n * d, -n, f);
+        };
+        let [a, b, c] = t.map(|i| g.cloth.places[i as usize]);
+        let m = (b - a).cross(c - a);
+        let share = |p: Vec3, q: Vec3| {
+            ((p - on).cross(q - on).dot(m) / m.length_squared().max(1e-20)).clamp(0.0, 1.0)
+        };
+        let much = [share(b, c), share(c, a), share(a, b)];
+        let n = t
+            .iter()
+            .zip(much)
+            .map(|(i, w)| normals[*i as usize] * w)
+            .sum::<Vec3>()
+            .normalize_or(n);
+        let f = Follows::between(t.iter().zip(much).map(|(i, w)| (&of[*i as usize], w)));
+        (on - n * d, -n, f)
+    };
     for ((a, b), (k, c)) in &open {
         let part = g.part[*k];
         let flat = [g.cloth.flat[*k][*c], g.cloth.flat[*k][(c + 1) % 3]];
-        let mut row = |i: u32, q: Vec2| -> [u32; 4] {
+        let mut row = |i: u32, q: Vec2| -> [u32; 5] {
             *turned.entry(key(i, part, q)).or_insert_with(|| {
                 let (p, n, f) = (
                     g.cloth.places[i as usize],
@@ -277,8 +317,17 @@ pub fn finish(g: &Garment, s: &Stand, m: &Measures) -> (Mesh, Vec<Follows>, Vec<
                     (d - n * d.dot(n)).normalize_or_zero(),
                     u.normalize_or_zero(),
                 );
-                [
-                    point(&mut mesh, p, (n - d).normalize_or(n), q, part, f, false),
+                // (In three strips: one of two centimetres would go straight where the cloth goes round, and come out through it.)
+                let edge = [
+                    point(
+                        &mut mesh,
+                        p,
+                        (n - d).normalize_or(n),
+                        q,
+                        part,
+                        f,
+                        (false, 0.0),
+                    ),
                     point(
                         &mut mesh,
                         p - n * thick,
@@ -286,31 +335,19 @@ pub fn finish(g: &Garment, s: &Stand, m: &Measures) -> (Mesh, Vec<Follows>, Vec<
                         q,
                         part,
                         f,
-                        false,
+                        (false, thick),
                     ),
-                    point(
-                        &mut mesh,
-                        p - n * thick + d * 0.002,
-                        -n,
-                        q + u * 0.002,
-                        part,
-                        f,
-                        true,
-                    ),
-                    point(
-                        &mut mesh,
-                        p - n * (thick + 0.0004) + d * 0.020,
-                        -n,
-                        q + u * 0.020,
-                        part,
-                        f,
-                        true,
-                    ),
-                ]
+                ];
+                let mut turn = |far: f32, more: f32| {
+                    let (to, m, f) = under(p + d * far, thick + more, n, f);
+                    point(&mut mesh, to, m, q + u * far, part, f, (true, thick + more))
+                };
+                let [x, y, z] = [turn(0.002, 0.0), turn(0.010, 0.0014), turn(0.020, 0.0028)];
+                [edge[0], edge[1], x, y, z]
             })
         };
         let (x, y) = (row(*a, flat[0]), row(*b, flat[1]));
-        for w in 0..3 {
+        for w in 0..4 {
             mesh.indices
                 .extend([y[w], x[w], y[w + 1], x[w], x[w + 1], y[w + 1]]);
         }
@@ -325,6 +362,8 @@ pub struct Sewn {
     pub hem: (f32, f32),
     pub seam: (f32, f32),
     pub inner: f32,
+    /// How far under the cloth it is, where that is turned in; nothing, on the cloth itself (metres).
+    pub under: f32,
 }
 
 /// The pictures of a garment, `side` pixels wide. `seen`: what each of its points sees of the outside; `faded`: how much the wear shows there.

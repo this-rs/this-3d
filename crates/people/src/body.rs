@@ -108,7 +108,9 @@ pub fn seam(p: Vec3) -> f32 {
     let side = p.x.abs();
     // (And higher at the nape, where the skin of the head that was measured ends.)
     let up = 0.048 * lisse(0.055, 0.10, side).max(0.7 * lisse(-0.035, -0.075, p.z));
-    lisse(-0.182 + up, -0.138 + up, p.y + 0.22 * (p.z - 0.02).max(0.0)) * lisse(0.135, 0.09, side)
+    lisse(-0.182 + up, -0.138 + up, p.y + 0.22 * (p.z - 0.02).max(0.0))
+        // (What is as far out as that is a shoulder; but higher up it is an ear, on a wide head.)
+        * lisse(0.135, 0.09, side).max(lisse(-0.080, -0.055, p.y))
 }
 /// The place of a skin that is nearest to a point — on one of its triangles, not at one of its points: which one, and what part of each of its corners.
 fn nearest(p: &[Vec3], among: &[[u32; 3]], q: Vec3) -> Option<([u32; 3], Vec3)> {
@@ -164,7 +166,8 @@ fn under_head(skin: &[Vec3], at: &([u32; 3], Vec3), q: Vec3, w: f32, deep: f32) 
     let [a, b, c] = at.0.map(|i| skin[i as usize]);
     let looks = (b - a).cross(c - a).normalize_or_zero();
     let off = (mixed(skin, at) - q).dot(looks);
-    q + looks * (off * lisse(0.0, 0.60, w) - deep * lisse(0.82, 0.97, w))
+    // (Wholly on it well before the last of the triangles that are seen of a head: these hang a little lower than where it is cut, and a body that is not there yet makes a step.)
+    q + looks * (off * lisse(0.0, 0.30, w) - deep * lisse(0.82, 0.97, w))
 }
 /// How far under the skin of its head a body ends.
 pub const DEEP: f32 = 0.006;
@@ -495,6 +498,10 @@ pub fn shaped(
 impl Posed {
     /// The body of these genes, under a head whose top is at `top`.
     pub fn new(g: &Genes, top: f32) -> Self {
+        Self::with_room(g, top, 0.0)
+    }
+    /// The same, whose arms hang that much further from it (metres): what falls around a hip has to go between.
+    pub fn with_room(g: &Genes, top: f32, room: f32) -> Self {
         let f = Frame::shipped();
         // Its height: the head keeps its size, the rest takes what is left; and it measures what someone like this does.
         let mut hold = LIFT + HOLD;
@@ -525,7 +532,7 @@ impl Posed {
                     &long,
                     &rest,
                     f,
-                    (-0.004 - 1.6 * covered.fat) / size,
+                    (room - 0.004 - 1.6 * covered.fat * lisse(0.03, 0.0, room)) / size,
                     (0.09 + 0.045 * (covered.flesh - 1.0)).clamp(0.07, 0.17),
                     back,
                 ),
@@ -650,21 +657,49 @@ impl Posed {
                 .filter(|t| t.iter().all(|q| q.y > -0.30 && q.x.abs() < 0.24))
                 .collect(),
         );
+        // (How high this body goes, all around, going up its neck: over that there is nothing to go onto, and the skin of the head comes back to itself, up to its jaw and its skull.)
+        const AROUND: usize = 60;
+        let turn =
+            |k: usize| Quat::from_rotation_y(std::f32::consts::TAU * k as f32 / AROUND as f32);
+        let mut rim: Vec<f32> = (0..AROUND)
+            .map(|k| {
+                let hits = |y: f32| near.hit(axis(y), turn(k) * Vec3::Z, 0.26).is_some();
+                let mut y = -0.24;
+                while y < 0.06 && hits(y + 0.003) {
+                    y += 0.003;
+                }
+                y
+            })
+            .collect();
+        for _ in 0..6 {
+            let was = rim.clone();
+            for k in 0..AROUND {
+                let (a, b) = (was[(k + AROUND - 1) % AROUND], was[(k + 1) % AROUND]);
+                rim[k] = was[k].min((a + was[k] + b) / 3.0);
+            }
+        }
+        let rim_at = |d: Vec3| {
+            let a = (d.x.atan2(d.z) / std::f32::consts::TAU).rem_euclid(1.0) * AROUND as f32;
+            let (k, t) = (a as usize % AROUND, a.fract());
+            rim[k] * (1.0 - t) + rim[(k + 1) % AROUND] * t
+        };
         for (q, n) in skin.iter_mut().zip(neutral) {
             // (Its throat, under the chin, is its own a little further down.)
-            let throat = lisse(0.010, 0.050, n.z) * lisse(-0.135, -0.095, n.y);
+            let throat = lisse(0.0, 0.060, n.z) * lisse(-0.150, -0.080, n.y);
             let much = lisse(-0.012, 0.045, neck::edge(*n) - n.y) * (1.0 - throat);
             if much <= 0.0 {
                 continue;
             }
             let from = axis(q.y);
             let d = (*q - from) * Vec3::new(1.0, 0.0, 1.0);
+            let high = rim_at(d) - 0.017;
+            let much = much * lisse(0.120, 0.0, q.y - high);
             // (Seen through a finger's breadth: this skin is told by many more points than that body, and must not show its facets.)
             let (mut sum, mut far) = (0.0, 0.0);
             for a in -3i32..=3 {
                 for b in -3i32..=3 {
                     let k = (-((a * a + b * b) as f32) / 5.0).exp();
-                    let from = axis(q.y + 0.005 * b as f32);
+                    let from = axis(q.y.min(high) + 0.005 * b as f32);
                     let way = Quat::from_rotation_y(0.07 * a as f32) * d.normalize_or(Vec3::Z);
                     if let Some(l) = near.hit(from, way, 0.26) {
                         sum += k;
