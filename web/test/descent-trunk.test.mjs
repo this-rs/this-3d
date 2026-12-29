@@ -1,5 +1,5 @@
 import {test} from 'node:test';
-import {equal,ok} from 'node:assert/strict';
+import {equal,ok,throws} from 'node:assert/strict';
 import {Vector3} from 'three';
 import {buildTrunk,rim} from '../examples/descent/trunk.js';
 import {long,places} from '../examples/descent/tree-mesh.js';
@@ -79,6 +79,19 @@ test('a stem is one skin from its roots to its top: each side of a triangle has 
     }
     ok(worst<4e-3,'form '+form+': two pictures of the bark meet '+worst+' of one apart');
   }
+});
+
+test('a foot that is open in two places is refused, and so is one that is not open',()=>{
+  const {top,skins:[skin]}=trees[4].foot,end=rim(skin,top),drop=side=>{
+    const at=side-side%3;
+    return {...skin,index:[...skin.index].filter((_,i)=>i<at||i>=at+3)};
+  };
+  // A triangle on the middle of the upper half, far from its end.
+  const high=t=>Math.min(...[0,1,2].map(k=>skin.place[1][skin.index[t+k]]))*skin.size/32767,near=new Set(end.map(side=>side-side%3));
+  let hole=0;
+  while(near.has(hole)||high(hole)<.5*top||high(hole)>.7*top)hole+=3;
+  throws(()=>rim(drop(hole),top),/no single end/);
+  throws(()=>rim({...skin,index:[]},top),/no single end/);
 });
 
 test('light and shape take a bark from the same heights, and so they do on the ground',()=>{

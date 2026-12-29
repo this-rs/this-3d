@@ -44,6 +44,8 @@ export function rim(skin,top){
     const [side,b]=next.get(a);
     next.delete(a);loop.push(side);a=b;
   }
+  // The stem goes on from one end, and from all of it.
+  if(next.size||loop.length<3)throw new Error('the foot of a tree has no single end: '+loop.length+' sides of it, and '+next.size+' others');
   ends.set(skin,loop);
   return loop;
 }
