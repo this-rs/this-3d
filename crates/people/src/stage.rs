@@ -5,7 +5,7 @@ use crate::eyes::{self, Ball};
 use crate::genes::{Dice, lisse};
 use crate::hair::{Kind, Strand};
 use crate::less::fewer;
-use crate::locks::{Long, NODES};
+use crate::locks::Long;
 use crate::person::{Mesh, Moved, Person};
 use crate::skin::{Maps, to_picture};
 use glam::{Vec2, Vec3};
@@ -139,8 +139,8 @@ const LOCKS: usize = 1_800;
 const STUBBLE: f32 = 0.005;
 /// And a beard under this one.
 const SHORT: f32 = 0.014;
-/// The points of a lock that its card goes through.
-const THROUGH: [usize; 9] = [0, 1, 3, 6, 9, 12, 16, 20, NODES - 1];
+/// The places of a lock that its card goes through, from its root to its tip.
+const THROUGH: [f32; 9] = [0.0, 0.043, 0.13, 0.26, 0.39, 0.52, 0.70, 0.87, 1.0];
 
 /// Where each of these expressions is among those of the person, with its share.
 fn among(names: &[String], of: &[(&str, f32)]) -> Vec<(usize, f32)> {
@@ -556,7 +556,7 @@ pub fn plant(mesh: &Mesh, maps: &mut Maps, strands: &[Strand], locks: &[Long], b
             l.nodes[0],
             l.nodes[1],
             l.wide * 1.6,
-            l.colour * 0.8,
+            l.at(0.0).colour * 0.8,
             1.0,
         );
     }
@@ -1013,30 +1013,18 @@ fn standing(p: &Person) -> Sets {
     };
     let mut sets = Sets::new();
     if !long.is_empty() {
-        let (most, points) = HAIRS[0];
+        // (What coils needs more points, four to a turn or so, and is told by fewer hairs.)
+        let points = (long[0].nodes.len() * 2 / 3).clamp(HAIRS[0].1, 40);
+        let most = HAIRS[0].0 * HAIRS[0].1 / points;
         let kept = some(long.len(), most);
         let mut at: Vec<Vec3> = kept
             .iter()
-            .flat_map(|i| {
-                (0..points).map(|k| {
-                    let x = k as f32 / (points - 1) as f32 * (NODES - 1) as f32;
-                    let j = (x as usize).min(NODES - 2);
-                    let l = &long[*i].nodes;
-                    // (Through its points, not from one to the next.)
-                    let [a, b, c, e] =
-                        [j.saturating_sub(1), j, j + 1, (j + 2).min(NODES - 1)].map(|k| l[k]);
-                    let t = x - j as f32;
-                    0.5 * (2.0 * b
-                        + (c - a) * t
-                        + (2.0 * a - 5.0 * b + 4.0 * c - e) * t * t
-                        + (3.0 * b - a - 3.0 * c + e) * t * t * t)
-                })
-            })
+            .flat_map(|i| (0..points).map(|k| long[*i].place(k as f32 / (points - 1) as f32)))
             .collect();
         over_cloth(p, &mut at, points);
         let of = kept
             .iter()
-            .map(|i| (long[*i].colour, long[*i].wide))
+            .map(|i| (long[*i].at(0.4).colour, long[*i].wide))
             .collect();
         sets.push((points, long.len() as f32 / kept.len() as f32, of, at));
     }
@@ -1250,22 +1238,22 @@ pub(crate) fn ribbons(p: &Person) -> Ribbons {
     });
     for (i, l) in locks.into_iter().step_by(every).enumerate() {
         let mut line = Vec::new();
-        for k in THROUGH {
+        for (k, t) in THROUGH.into_iter().enumerate() {
+            let at = l.way(t);
             // (What goes under the clothes, which are thicker than the skin that the lock was let fall on, is not drawn.)
-            if k > 2 && (l.nodes[k].y < edge || garment.is_some_and(|m| under(l.nodes[k], m))) {
+            if k > 1 && (at.y < edge || garment.is_some_and(|m| under(at, m))) {
                 break;
             }
-            let way = (l.nodes[(k + 1).min(NODES - 1)] - l.nodes[k.saturating_sub(1)])
-                .normalize_or(Vec3::NEG_Y);
-            let out = l.nodes[k] - skull;
+            let way =
+                (l.way((t + 0.05).min(1.0)) - l.way((t - 0.05).max(0.0))).normalize_or(Vec3::NEG_Y);
+            let out = at - skull;
             let normal = (out - way * out.dot(way)).normalize_or(Vec3::Z);
-            let t = k as f32 / (NODES - 1) as f32;
             // (Each card at its own height, as hair lies on hair.)
             let lift = 0.0012 + 0.0009 * (i % 4) as f32;
             line.push((
-                l.nodes[k] + normal * lift * (t * 6.0).min(1.0),
+                at + normal * lift * (t * 6.0).min(1.0),
                 normal,
-                l.colour * (0.45 + 0.55 * (t * 4.0).min(1.0)),
+                l.at(t).colour * (0.45 + 0.55 * (t * 4.0).min(1.0)),
             ));
         }
         // (One that goes into a collar is cut there: it has no tips.)

@@ -4,15 +4,16 @@ use crate::age;
 use crate::attire::{Attire, dress};
 use crate::body::{self, Stand};
 use crate::eyes::{self, Ball, Life};
-use crate::genes::{Dice, Genes, lisse};
+use crate::genes::{Dice, Genes, Style, lisse};
 use crate::hair::{self, Ground, Strand};
-use crate::locks::{self, Long};
+use crate::locks::{self, Around, Long};
 use crate::model::{LANDMARKS, Model, Part, Quad};
 use crate::mouth::{self, Matter};
 use crate::muscles::Bones;
 use crate::neck;
 use crate::rays::{Tree, each, flesh, sky};
 use crate::relief::{self, Ring};
+use crate::ropes;
 use crate::skin::{Body, Maps, paint};
 use crate::surface::{Surface, finer, normals, rounded};
 use crate::zones::{self, SIDE};
@@ -683,6 +684,34 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
         raised: &raised,
     };
     let dyes = hair::dye(g.hair.brown, g.hair.red);
+    // (What hair lies on; and the ropes it is wound in, that go from one part of the skin to the other.)
+    let around = Around::new(&p, &n, &is_skin);
+    let ropes = if g.hair.style == Style::Locks && g.hair.winds() {
+        let seats: Vec<ropes::Seat> = [Part::Face, Part::Scalp]
+            .into_iter()
+            .flat_map(|part| {
+                let quads: Vec<Quad> = s.quads.iter().filter(|q| q.part == part).copied().collect();
+                let (corners, uv): (Vec<[u32; 3]>, Vec<[Vec2; 3]>) = triangles(&quads)
+                    .map(|t| (t.map(|v| v[0] as u32), t.map(|v| s.uv[v[1]])))
+                    .unzip();
+                locks::seats(
+                    g,
+                    &Ground {
+                        part,
+                        triangles: &corners,
+                        uv: &uv,
+                        places: &p,
+                        normals: &n,
+                        neutral: &neutral,
+                        seen: &seen,
+                    },
+                )
+            })
+            .collect();
+        ropes::hang(g, &seats, &around)
+    } else {
+        Vec::new()
+    };
     let mut dice = Dice(g.seed ^ 0x1A5);
     let points = std::cell::RefCell::new(Vec::new());
     let skin =
@@ -805,8 +834,8 @@ pub fn make(g: &Genes, wears: &Attire, finish: Finish) -> Person {
                 let j = (dice.one() * (i + 1) as f32) as usize;
                 strands.swap(i, j.min(i));
             }
-            let mut long = if g.hair.top >= hair::LONG {
-                locks::grow(g, &ground, &is_skin, part as u64)
+            let mut long = if g.hair.winds() {
+                locks::grow(g, &ground, &around, &ropes, part as u64)
             } else {
                 Vec::new()
             };

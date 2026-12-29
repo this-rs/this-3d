@@ -121,7 +121,7 @@ fn folds_over(g: &Genes, habits: &Habits, point: f32, far: f32) -> Folds {
             Part::Face,
             p,
             neutral[i].unwrap_or_default() * 100.0,
-            g.hair.gone,
+            g.recedes(),
         )
     };
 

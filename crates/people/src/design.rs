@@ -8,7 +8,7 @@
 
 use crate::attire::{self, Attire};
 use crate::fit::{TRAITS, Wish};
-use crate::genes::{Dice, Genes};
+use crate::genes::{Dice, Genes, Style};
 use crate::glb;
 use crate::model::Model;
 use crate::mood;
@@ -61,7 +61,7 @@ pub const KEYS: [(&str, &str); 20] = [
     ("freckles", "0 to 1"),
     (
         "hair",
-        "{ top, sides, beard: metres; curl, gone, grey, brown, red: 0 to 1; brows: 0.4 to 1.6 }",
+        "{ top, sides, beard: metres, as long as each hair is; curl, gone, grey, brown, red, sun: 0 to 1; brows: 0.4 to 1.6; style: \"loose\", \"afro\" (top and sides are how far it stands off the head) or \"locks\" }",
     ),
     (
         "eyes",
@@ -218,6 +218,7 @@ impl Design {
                 "hair.",
                 [
                     "top", "sides", "beard", "curl", "gone", "grey", "brown", "red", "brows",
+                    "sun", "style",
                 ]
                 .into_iter(),
             )?;
@@ -232,9 +233,36 @@ impl Design {
                 ("brown", 0.0, 1.0, &mut to.brown),
                 ("red", 0.0, 1.0, &mut to.red),
                 ("brows", 0.4, 1.6, &mut to.brows),
+                ("sun", 0.0, 1.0, &mut to.sun),
             ] {
                 if let Some(x) = number(h, "hair.", k, least, most)? {
                     *v = x;
+                }
+            }
+            // (Whoever says how curly or how long it is, and not how it is worn, wants it loose.)
+            let told = h.get("style");
+            if told.is_some() || ["top", "sides", "curl"].iter().any(|k| h.get(*k).is_some()) {
+                to.style = match told.map(|v| v.as_str().unwrap_or_default()) {
+                    None | Some("loose") => Style::Loose,
+                    Some("afro") => Style::Afro,
+                    Some("locks") => Style::Locks,
+                    Some(_) => {
+                        return Err(format!(
+                            "hair.style: {} is none of loose, afro, locks",
+                            told.unwrap()
+                        ));
+                    }
+                };
+                // (An afro or locks of hair that does not coil: it does.)
+                if to.style != Style::Loose {
+                    to.curl = to.curl.max(0.88);
+                    if to.style == Style::Afro {
+                        to.top = to.top.clamp(0.02, 0.12);
+                        to.sides = to.sides.clamp(0.012, to.top);
+                    } else {
+                        to.top = to.top.max(0.09);
+                        to.sides = to.sides.max(0.08);
+                    }
                 }
             }
         }
@@ -501,12 +529,22 @@ mod tests {
                 && d.finish.side == 1024
         );
         assert_eq!(d.genes, Design::read(r#"{ "seed": 4, "sex": "woman", "age": 31, "hair": { "top": 0.2, "red": 0.9 }, "eyes": "green" }"#).unwrap().genes);
+        // How hair is worn: as it was asked, whoever was drawn; and what is asked for coils.
+        let worn = |hair: &str| {
+            let sheet = format!(r#"{{ "seed": 9, "skin": 0.8, "hair": {{ {hair} }} }}"#);
+            Design::read(&sheet).unwrap().genes.hair
+        };
+        let afro = worn(r#""style": "afro", "top": 0.3, "sides": 0.05, "curl": 0.1"#);
+        assert!(afro.style == Style::Afro && afro.curl > 0.8 && afro.top < 0.13);
+        assert_eq!(worn(r#""top": 0.2"#).style, Style::Loose);
         for (sheet, why) in [
             (r#"{ "nose": 1 }"#, "known: seed"),
             (r#"{ "age": 900 }"#, "between 18 and 95"),
             (r#"{ "face": { "ears": 1 } }"#, "known: face width"),
             (r#"{ "feels": "hunger" }"#, "known: joy"),
             (r#"{ "eyes": "red" }"#, "none of"),
+            (r#"{ "hair": { "style": "bun" } }"#, "none of loose"),
+            (r#"{ "hair": { "sun": 3 } }"#, "between 0 and 1"),
             ("[]", "object"),
             ("{", "does not read"),
         ] {

@@ -25,7 +25,7 @@ refusal says what would do — a model that writes sheets can mend them.
 | `sex` | `"woman"`, `"man"`, or a number from −1 to 1 |
 | `age` | 18 to 95 years, that do not pass at the same speed everywhere: flesh that comes down, folds, those of what this face does the most; stains where the sun was, grey, lobes that lengthen |
 | `skin`, `blood`, `freckles` | its pigment (0 to 1), how red it is (0.5 to 1.6), 0 to 1 |
-| `hair` | `top`, `sides`, `beard` in metres; `curl`, `gone`, `grey`, `brown`, `red` from 0 to 1; `brows` |
+| `hair` | `top`, `sides`, `beard` in metres, as long as each hair is; `curl`, `gone`, `grey`, `brown`, `red`, `sun` (how much of it they have in a year) from 0 to 1; `brows`; `style`: `"loose"`, `"afro"` (`top` and `sides` are then how far it stands off the head) or `"locks"`, ropes that are never undone |
 | `eyes` | `"black"`, `"brown"`, `"hazel"`, `"green"`, `"blue"`, `"grey"` |
 | `face` | twenty traits (`fit::TRAITS`: `"nose width"`, `"chin forward"`, `"between the eyes"`…), in deviations from the ordinary, −3 to 3 |
 | `feels` | one of eleven feelings, or several, each from 0 to 1 (`mood::FEELINGS`) |
@@ -84,8 +84,19 @@ The topology, the mean head, its hundred ways of differing and fifty-five of its
   that has gathered it folds, where it was drawn out it folds along what draws it, and all around, by as much as it was worked, it is too large and crumples, finely and more and more. An
   old skin keeps the most of its finest folds: that is what makes it look worn, more than a few deep lines;
 - **a tongue** has five shapes of its own, of constant volume or nearly;
-- **hair** grows on triangles: short, a strand each; long, locks that a field of distances keeps out of the head. A few hairs in a hundred leave their lock, fewer stand off the
-  whole of it, and all are fairer towards their tip.
+- **hair** grows on triangles: short, a strand each; long, or curly, point by point, along locks that a field of distances keeps out of the head. A few hairs in a hundred leave their lock,
+  fewer stand off the whole of it.
+  - *How it coils* (`coil`) is one spring: bent as it grows, drawn out by what hangs under each of its points. The same law gives waves that are flat near the root and deep at the tip,
+    ringlets, and coils so tight that their weight is nothing and that look a third as long as they are. A hair has five or six points to a turn, 9 to 88 in all; the more it has, the fewer
+    and the wider they are, and each stands for several.
+  - *How it is worn*: loose; combed out and cut round; or wound into ropes (`ropes`). How many ropes a head has room for is a question for the solver
+    ([`strew`](surface.md#what-has-room)); as thick as the hair of their section makes them, they fall until they rest on the head, on the shoulders and on one another, and none goes
+    through another.
+  - *What it is along its length* (`fibre`): two pigments, brown and red, by what each takes of the light. The tip is years older than the root: the sun has taken more of its brown, which
+    goes through copper to gold; its scales have lifted, so that it bends light less (from 1.55 down to about 1.48) and shines less and wider; and a hair that turned white two years ago is
+    still dark further down. A white one has no pigment, and light goes through it.
+  - *What the years do to it* (`hair::Crown`), root by root: temples turn first, the nape last. A man's hairline goes back and leaves down, not bare skin; a woman's keeps its line and thins
+    from the parting; hairs are at their thickest at forty. The outer part of a brow goes, a few of a man's grow long.
 
 ### A body
 
@@ -197,7 +208,7 @@ The hairs are in `extras.this.meches` of the mesh called `hair`, whose ribbons s
 
 | key | what it is |
 |---|---|
-| `noeuds` | how many points a hair has: 20 when it is long, 5 when it is short |
+| `noeuds` | how many points a hair has: 20 when it is long, up to 40 when it coils, 5 when it is short |
 | `points` | an accessor (`VEC4`, 16 bits): the points of each hair, from its root, as parts of a cube; then how much of the sky each sees through the others |
 | `de`, `grand` | the corner and the side of that cube (metres, in the frame of the mesh) |
 | `teintes` | an accessor (`VEC4`, 8 bits): the square root of its colour, and its width in parts of 0.3 mm |
@@ -221,6 +232,10 @@ The file is a glTF 2.0 binary: a skin (three joints for a head alone, `"body": f
 white, its iris and its pupil. What only an engine that knows it shows is under `extras.this`: the points from which hair grows (`mode` 0, one index so that a plain reader
 draws a single dot of each set), and, under `extras.this.oeil`, the colour of the iris, what the years did to it (`vecu`: `blanc`, `vaisseaux`, `anneau`, `bord`, `fane`, `pupille`,
 `trouble`, `taches`, which are `white`, `vessels`, `ring`, `rim`, `faded`, `pupil`, `haze` and `stain` of `LivingSight`) and the attribute (`_SEEN`) that says what each point of an eye sees.
+
+Long hair has as many points each (`extras.this.noeuds`), and at each of them, beside its colour and its width (`_COULEUR`), how it takes light (`_FIBRE`, four bytes from 0 to 1): how much
+it bends it (1.4 to 1.6), how worn it is, how much goes through it, and the chance of that hair, the same all along. `living_hair_lived` reads them; `living_hair_deep` draws a new hair, as
+before.
 
 A mouth is of four matters (its lining, its gums, its tongue, its teeth: `mouth::Matter`), and shoes of several weaves (`fabric::Weave`). What each point is made of is
 an attribute of its own, `_KIND`, a whole number: its colour stays a colour, from 0 to 1, whose opacity says how much the point sees of the outside. No triangle is of two
@@ -253,6 +268,9 @@ begins with `living_`, and they ask for one function, that reads a noise. With `
 - The lines of a skin are those of a face at rest: they do not deepen while it smiles. (`living_folds` still draws those of an expression at the same places for everyone.)
 - What each place of a body goes through (`years`), how much of each expression stays and how much later that shows under a dark skin are orders of size, from what anatomy says, set by
   eye beside photographs and not measured on people of each age.
+- Hair does not know it is cut: every head is combed the same few ways, the ears go through what covers them, and there are no braids, no buns and no fringes. A scene gets ribbons that go
+  the way of the locks, without their coils.
+- How fast the sun takes a pigment, how much a worn scale changes the way light bends, and how many of a hundred turn grey at each place are orders of size, set by eye.
 - An eye ages as most do: no cataract, no illness of any kind, and nothing of what glasses or a surgeon change.
 - Only the flesh of a head comes down. That of a body thins and stains its skin with age, and does not hang; its breasts do, by another law.
 - On two processor cores: about 40 MB and a minute and a half for a face seen from a hand away (`picture` 4096), 19 to 24 MB and half a minute for a conversation (2048).
