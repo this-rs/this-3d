@@ -56,12 +56,11 @@ A stem and its roots have one skin, and what is seen on it is what it is made of
 
 ## Further away
 
-A tree that is far cannot have ten thousand twigs, and a few large ones in their place have leaves as long as an arm. So it is not made of larger twigs there but of
-larger parts of itself (`far.rs`). In the middle distance each limb is a card that lies as its leaves do, with the picture of a limb that was looked at from above. On the
-horizon the whole tree is a card, with its own picture. Both pictures are made as that of a twig is: they say which way each leaf looks, and have no light in them.
+A tree that is far cannot have ten thousand twigs, and a few large ones in their place have leaves as long as an arm. So from about forty metres on it has its own
+portrait (`far.rs`): its leaves and its twigs as they are from the south and from the east, on two cards around its stem and its limbs, which stay what they are. The
+picture is made as that of a twig is. It says which way each leaf looks and how much of the sky it sees, and has no sun in it.
 
-What must stay the same is what one sees of a crown: how much of what is behind it it hides. That follows from how many leaves there are on each limb (Beer and Lambert),
-and a test holds each level against the first one, from the south, from the east and from above.
+What must stay the same is how much of what is behind it a crown hides, and a test holds that against the tree with all its twigs.
 
 ## Checked against
 
@@ -84,7 +83,7 @@ and a test holds each level against the first one, from the south, from the east
 | A beam on a bed, bent at one end | `e^(−x) (cos x + sin x)` (Hetényi, 1946) | 1 % |
 | The ridge of a root | asked for the same all along | 10 % |
 | Bark on a foot | as long and as wide as it was solved, within a factor of two | 96 % of it |
-| A tree that goes away | hides as much from three sides as beside it | 32 % at worst, 4 % for a spruce |
+| A tree that goes away | hides as much of what is behind it as beside it | 18 % |
 | A leaf that has come down | in nothing, and no lower at any other tilt | 0.1 mm |
 
 ## What one gets
@@ -93,14 +92,13 @@ and a test holds each level against the first one, from the south, from the east
 use this_3d_flora::{Site, grow, model::DETAILS, species::beech};
 
 let tree = grow(&beech(44), Site::Among(6.0), 104);   // 44 years, neighbours six metres away
-let near = tree.model(1, 104, &DETAILS[0]);           // triangles of its wood and of its leaves
+let near = tree.model(1, 104, &DETAILS[0]);           // triangles of its wood and of its leaves, for four distances
 ```
 
 | | |
 | --- | --- |
 | `Tree::model` | wood and leaves with normals, places on their pictures and how much sky each point sees: a beech of 44 years has 113 000 triangles beside it, and 12 800 a little further on |
-| `Tree::bough`, `Tree::crown` | the picture of one of its limbs from above, and its crown made of such limbs: 1 700 triangles with its wood |
-| `Tree::portrait` | its own picture from the south, from the east and from above, and the three cards for it: 6 triangles |
+| `Tree::portrait` | its leaves and twigs from two sides, and the two cards for them: with its wood, 140 to 1 400 triangles at forty metres and 20 to 50 on the horizon |
 | `bark::grow`, `bark::smooth` | heights, age and open sky of a piece of bark, 55 by 110 cm, that goes on over its edges |
 | `twig::twig(..).picture(..)`, `leaf::grow(..).picture(..)` | the picture of a twig and of a leaf: which way it looks, its veins, its edge |
 | `Tree::foot` | its roots as lines, their skin, how far a place is from the bark, how high the ground is there |

@@ -1,8 +1,7 @@
 //! A tree that is far.
 //!
-//! From where a twig is a few pixels, a tree is not made of twigs any more. A few large twigs in their place would look as what they are: leaves as long as an arm. So
-//! its own limbs are what it is made of there, each with the picture of one that was looked at from above ([`Tree::bough`]). On the horizon it is its own portrait
-//! ([`Tree::portrait`]).
+//! From where a twig is a few pixels, a tree cannot have ten thousand of them, and a few large ones in their place would look as what they are: leaves as long as an arm.
+//! So what it has there is its own portrait: its leaves and its twigs as they are seen from two sides ([`Tree::portrait`]), around the stem and the limbs of its model.
 
 use crate::grow::Tree;
 use crate::mesh::{Spray, Wood};
@@ -10,18 +9,16 @@ use crate::model::{Mesh, card};
 use crate::twig::{TALL, WIDE};
 use glam::{Vec2, Vec3};
 
-/// How many texels the picture of a bough has on each side, and how many metres of a limb there are on it at most.
-pub const SIDE: usize = 512;
-pub const LONG: f32 = 2.4;
-/// How many texels each of the three sides of a portrait has: from the south, from the east, from above.
-pub const PORTRAIT: [usize; 2] = [128, 256];
+/// How many texels each of the two sides of a portrait has: from the south, and from the east.
+pub const PORTRAIT: [usize; 2] = [256, 512];
+/// The radius of the thickest wood that is on it, in metres. What is thicker is left to a model without leaves.
+pub const THIN: f32 = 0.05;
 
 /// What is seen of a tree, row after row from its lower left corner.
 pub struct Picture {
     pub wide: usize,
     pub tall: usize,
-    /// Four bytes a texel, as the picture of a twig has them ([`crate::twig::Twig::picture`]): which way it looks, its tissue, how much of it is covered. The bark of a limb or a
-    /// stem has a tissue of 0, and a twig one of 0.05.
+    /// Four bytes a texel, as the picture of a twig has them ([`crate::twig::Twig::picture`]): which way it looks, its tissue, how much of it is covered.
     pub texels: Vec<u8>,
     /// How much of the sky gets there.
     pub open: Vec<u8>,
@@ -57,10 +54,6 @@ impl View {
             d.dot(self.up),
         )
     }
-    fn holds(&self, s: &Spray) -> bool {
-        let q = self.place(s.centre());
-        (0.0..1.0).contains(&q.x) && (0.0..1.0).contains(&q.y)
-    }
 }
 
 /// The texels of a triangle on a picture that is 1 wide and 1 tall, and how much of each corner there is in each.
@@ -89,222 +82,38 @@ pub(crate) fn fill(
     }
 }
 
-/// A part of a limb, or a whole one, with all that it bears.
-pub(crate) struct Bough {
-    pub centre: Vec3,
-    /// Its side, where it goes, and what is over it.
-    pub axes: [Vec3; 3],
-    /// How far it reaches along each of them.
-    pub size: Vec3,
-    /// How many square metres its sprays are, each as long as it is and half as wide.
-    pub leaves: f32,
+impl Mesh {
+    /// A piece of a picture (where it starts across it, and how wide it is) on a card with these two sides. `lit` says which way a point looks, and how open it is.
+    fn card(
+        &mut self,
+        corner: Vec3,
+        sides: [Vec3; 2],
+        part: [f32; 2],
+        lit: impl Fn(Vec3) -> (Vec3, f32),
+    ) {
+        let first = self.at.len() as u32;
+        for (x, t) in [(0.0f32, 0.0f32), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
+            let p = corner + x * sides[0] + t * sides[1];
+            let (normal, open) = lit(p);
+            self.at.push(p);
+            self.normal.push(normal.normalize_or(Vec3::Y));
+            self.uv.push(Vec2::new(part[0] + part[1] * x, t));
+            self.open.push(open);
+        }
+        self.index.extend([0, 1, 2, 0, 2, 3].map(|i| first + i));
+    }
 }
-/// What of a place is hidden by leaves that lie anywhere in it (Beer and Lambert).
-pub(crate) fn hidden(leaves: f32, place: f32) -> f32 {
-    1.0 - (-leaves / place).exp()
-}
-/// Family by family (spruce, beech, pine): what a spray hides of its length by half its breadth.
-const HIDES: [f32; 3] = [0.80, 0.75, 0.85];
 
 impl Tree {
-    /// Its crown in boughs, as short as `many` of them allow.
-    pub(crate) fn boughs(&self, sprays: &[Spray], many: usize) -> Vec<Bough> {
-        let mut long = 0.8;
-        loop {
-            let of = self.cut(sprays, long);
-            let mut ids: Vec<_> = of.clone();
-            ids.sort_unstable();
-            ids.dedup();
-            if ids.len() <= many || long > 40.0 {
-                let own = |id| (of.iter().zip(sprays)).filter(move |p| *p.0 == id);
-                let shape = |id: &(usize, usize)| self.shape(id.0, own(*id).map(|p| p.1));
-                return ids.iter().map(shape).collect();
-            }
-            long *= 1.12;
-        }
-    }
-
-    /// Which bough each spray is on, when none is much longer than `long`: an axis, and how many lengths from its end. A short axis is a part of what bears it, but a
-    /// limb is never one of the stem.
-    fn cut(&self, sprays: &[Spray], long: f32) -> Vec<(usize, usize)> {
-        let ahead: Vec<Vec<f32>> = (self.axes.iter())
-            .map(|a| {
-                let mut left: f32 = a.points.windows(2).map(|p| p[0].distance(p[1])).sum();
-                let mut of = vec![left];
-                for p in a.points.windows(2) {
-                    left -= p[0].distance(p[1]);
-                    of.push(left.max(0.0));
-                }
-                of
-            })
-            .collect();
-        (sprays.iter())
-            .map(|s| {
-                let mut k = s.axis;
-                let points = &self.axes[k].points;
-                let far = |i: &usize| points[*i].distance_squared(s.centre());
-                let near = (0..points.len())
-                    .min_by(|a, b| far(a).total_cmp(&far(b)))
-                    .unwrap();
-                let mut left = ahead[k][near];
-                while let Some((on, shoot, _)) = self.axes[k].on {
-                    if on == 0 || ahead[k][0] > 0.5 * long {
-                        break;
-                    }
-                    left = ahead[on][(shoot + 1).min(ahead[on].len() - 1)];
-                    k = on;
-                }
-                (k, (left / long) as usize)
-            })
-            .collect()
-    }
-
-    /// How a bough lies that is on this axis and bears these.
-    fn shape<'a>(&self, axis: usize, own: impl Iterator<Item = &'a Spray>) -> Bough {
-        let own: Vec<&Spray> = own.collect();
-        let n = own.len() as f32;
-        let mean = own.iter().map(|s| s.centre()).sum::<Vec3>() / n;
-        let points = &self.axes[axis].points;
-        let near = |p: &&Vec3| p.distance_squared(mean);
-        let i = (0..points.len())
-            .min_by(|a, b| near(&&points[*a]).total_cmp(&near(&&points[*b])))
-            .unwrap();
-        let (before, after) = (i.saturating_sub(2), (i + 2).min(points.len() - 1));
-        let to = (points[after] - points[before]).normalize_or(Vec3::Y);
-        // It lies as its leaves do, which is flatter than its wood.
-        let faces = own.iter().map(|s| {
-            let n = s.across.cross(s.along);
-            if n.y < 0.0 { -n } else { n }
-        });
-        let up = faces.sum::<Vec3>().normalize_or(Vec3::Y);
-        let side = to.cross(up).normalize_or(to.any_orthonormal_vector());
-        let axes = [side, up.cross(side), up];
-        // Its middle and its reach, but for the few that stand out furthest.
-        let spans = axes.map(|d| {
-            let mut at: Vec<f32> = own
-                .iter()
-                .flat_map(|s| [s.foot.dot(d), (s.foot + s.along).dot(d)])
-                .collect();
-            at.sort_by(f32::total_cmp);
-            let few = at.len() / 25;
-            let (low, high) = (at[few], at[at.len() - 1 - few]);
-            (0.5 * (low + high), high - low + 0.10)
-        });
-        Bough {
-            centre: (0..3).map(|k| axes[k] * spans[k].0).sum(),
-            axes,
-            size: Vec3::from(spans.map(|s| s.1)),
-            leaves: (own.iter().map(|s| s.along.length() * s.across.length())).sum(),
-        }
-    }
-
-    /// Which limb of the stem bears each axis, if one does.
-    fn limbs(&self) -> Vec<Option<usize>> {
-        (0..self.axes.len())
-            .map(|mut k| {
-                while let Some((on, ..)) = self.axes[k].on {
-                    if on == 0 {
-                        return Some(k);
-                    }
-                    k = on;
-                }
-                None
-            })
-            .collect()
-    }
-
-    /// The limb that has most on its last metres, and those metres from above.
-    fn limb(&self, sprays: &[Spray], limbs: &[Option<usize>]) -> (usize, View) {
-        let ends = self.axes.iter().enumerate().filter(|(_, a)| {
-            a.on.is_some_and(|on| on.0 == 0) && a.alive() && !a.gone && a.points.len() > 2
-        });
-        let views = ends.map(|(axis, a)| {
-            let end = *a.points.last().unwrap();
-            let mut back = a.points.iter().rev();
-            let from = *back
-                .find(|p| p.distance(end) > 0.92 * LONG)
-                .unwrap_or(&a.points[0]);
-            let long = (from.distance(end) / 0.92).min(LONG);
-            let to = (end - from).normalize_or(Vec3::X);
-            let side = to.cross(Vec3::Y).normalize_or(Vec3::X);
-            let view = View {
-                corner: end - 0.94 * long * to - 0.5 * long * side,
-                side,
-                to,
-                up: side.cross(to),
-                wide: long,
-                long,
-            };
-            (axis, view)
-        });
-        let on = |axis: usize| (sprays.iter()).filter(move |s| limbs[s.axis] == Some(axis));
-        let (axis, mut view) = views
-            .filter(|(_, v)| v.long > 0.5 * LONG)
-            .max_by_key(|(axis, v)| on(*axis).filter(|s| v.holds(s)).count())
-            .expect("a tree without a limb");
-        // No wider than what is on it, but for the few that stand out furthest.
-        let middle = view.corner + 0.5 * view.wide * view.side;
-        let mut aside: Vec<f32> = on(axis)
-            .filter(|s| view.holds(s))
-            .map(|s| (s.foot + s.along - middle).dot(view.side).abs())
-            .collect();
-        aside.sort_by(f32::total_cmp);
-        view.wide = (2.0 * aside[aside.len() * 24 / 25] + 0.10).clamp(0.4 * view.long, view.long);
-        view.corner = middle - 0.5 * view.wide * view.side;
-        (axis, view)
-    }
-
-    /// Its crown in about so many boughs. Each is two cuts through it with the picture of a bough of its family on both: one lies as it does, and one stands. One that hides
-    /// less of its place than the picture does of its own is smaller.
-    pub fn crown(&self, family: usize, bough: &Picture, many: usize) -> Mesh {
-        let sprays = self.sprays();
-        let sky = crate::model::sky(&sprays);
-        let core = sprays.iter().map(|s| s.centre()).sum::<Vec3>() / sprays.len().max(1) as f32;
-        let full = bough.texels.chunks(4).filter(|t| t[3] > 127).count() as f32
-            / (bough.wide * bough.tall) as f32;
-        let mut mesh = Mesh::default();
-        for bough in self.boughs(&sprays, many) {
-            let [side, to, up] = bough.axes;
-            let (wide, long, thick) = (bough.size.x, bough.size.y, bough.size.z);
-            let open = sky(bough.centre);
-            // Its leaves lie more than they stand.
-            for (across, wide, over, seen) in [(side, wide, up, 1.0), (up, thick, side, 0.7)] {
-                let hides = hidden(seen * HIDES[family] * bough.leaves, wide * long);
-                let less = (hides / full).min(1.8).sqrt();
-                let first = mesh.at.len() as u32;
-                for (x, t) in [(0.0f32, 0.0f32), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
-                    let p = bough.centre
-                        + less * (across * (wide * (x - 0.5)) + to * (long * (t - 0.5)));
-                    let away = (p - core).normalize_or(Vec3::Y);
-                    let face = if over.dot(away) < 0.0 { -over } else { over };
-                    mesh.at.push(p);
-                    mesh.normal
-                        .push((0.72 * away + 0.35 * face + 0.15 * Vec3::Y).normalize_or(Vec3::Y));
-                    mesh.uv.push(Vec2::new(x, t));
-                    mesh.open.push(open);
-                }
-                mesh.index.extend([0, 1, 2, 0, 2, 3].map(|i| first + i));
-            }
-        }
-        mesh
-    }
-
-    /// The end of its fullest limb from above, [`SIDE`] by [`SIDE`]. `twig` is the picture of a twig of its family.
-    pub fn bough(&self, family: usize, twig: &[u8]) -> Picture {
-        let sprays = self.sprays();
-        let limbs = self.limbs();
-        let (axis, view) = self.limb(&sprays, &limbs);
-        let own = |on: usize| limbs[on] == Some(axis);
-        let wood: Vec<Wood> = self.wood().into_iter().filter(|w| own(w.axis)).collect();
-        let sprays: Vec<Spray> = (sprays.into_iter())
-            .filter(|s| own(s.axis) && view.holds(s))
-            .collect();
-        look(&view, [SIDE; 2], 2, &wood, &sprays, &|_| 1.0, family, twig)
-    }
-
-    /// All of it from the south, from the east and from above, one picture beside the other ([`PORTRAIT`]), and the three cards that they go on.
+    /// Its leaves and its thin wood from the south and from the east, one picture beside the other ([`PORTRAIT`]), and the two cards that they go on. `twig` is the picture of
+    /// a twig of its family.
     pub fn portrait(&self, family: usize, twig: &[u8]) -> (Picture, Mesh) {
-        let (sprays, wood) = (self.sprays(), self.wood());
+        let (sprays, mut wood) = (self.sprays(), self.wood());
+        for w in &mut wood {
+            // One point more, so that it starts inside what is left out.
+            let thick = w.line.iter().take_while(|p| p.1 > THIN).count();
+            w.line.drain(..thick.saturating_sub(1));
+        }
         let sky = crate::model::sky(&sprays);
         let core = sprays.iter().map(|s| s.centre()).sum::<Vec3>() / sprays.len().max(1) as f32;
         let reach = |d: Vec3| {
@@ -313,49 +122,41 @@ impl Tree {
                 (r.0.min(p.dot(d) - 0.15), r.1.max(p.dot(d) + 0.15))
             })
         };
-        let [wide, tall] = PORTRAIT;
-        let mut all = Picture {
-            wide: 3 * wide,
-            tall,
-            texels: vec![0; 3 * wide * tall * 4],
-            open: vec![0; 3 * wide * tall],
-        };
         let mut mesh = Mesh::default();
-        for (k, [side, to]) in [[Vec3::X, Vec3::Y], [-Vec3::Z, Vec3::Y], [Vec3::X, -Vec3::Z]]
-            .into_iter()
-            .enumerate()
-        {
-            let up = side.cross(to);
-            let (across, along) = (reach(side), reach(to));
-            let low = if k < 2 { 0.0 } else { along.0 };
+        let seen = [Vec3::X, -Vec3::Z].map(|side| {
+            let (low, high) = reach(side);
             let view = View {
-                corner: across.0 * side + low * to + if k < 2 { 0.0 } else { core.y } * up,
+                corner: low * side,
                 side,
-                to,
-                up,
-                wide: across.1 - across.0,
-                long: along.1 - low,
+                to: Vec3::Y,
+                up: side.cross(Vec3::Y),
+                wide: high - low,
+                long: reach(Vec3::Y).1,
             };
-            let one = look(&view, PORTRAIT, 3, &wood, &sprays, &sky, family, twig);
-            for row in 0..tall {
-                let at = row * 3 * wide + k * wide;
-                let own = row * wide..(row + 1) * wide;
-                all.open[at..at + wide].copy_from_slice(&one.open[own.clone()]);
-                all.texels[4 * at..4 * (at + wide)]
-                    .copy_from_slice(&one.texels[4 * own.start..4 * own.end]);
-            }
-            let first = mesh.at.len() as u32;
-            for (x, t) in [(0.0f32, 0.0f32), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
-                let p = view.corner + x * view.wide * side + t * view.long * to;
-                let away = (p - core).normalize_or(Vec3::Y);
-                mesh.at.push(p);
-                mesh.normal.push((0.8 * away + 0.35 * Vec3::Y).normalize());
-                mesh.uv.push(Vec2::new((k as f32 + x) / 3.0, t));
-                mesh.open.push(1.0);
-            }
-            mesh.index.extend([0, 1, 2, 0, 2, 3].map(|i| first + i));
-        }
-        (all, mesh)
+            let part = [0.5 * (mesh.at.len() / 4) as f32, 0.5];
+            let sides = [side * view.wide, Vec3::Y * view.long];
+            mesh.card(view.corner, sides, part, |p| {
+                (0.8 * (p - core).normalize_or(Vec3::Y) + 0.35 * Vec3::Y, 1.0)
+            });
+            look(&view, PORTRAIT, 3, &wood, &sprays, &sky, family, twig)
+        });
+        (beside(&seen), mesh)
+    }
+}
+
+/// Pictures as tall as each other, one beside the other.
+fn beside(all: &[Picture]) -> Picture {
+    let (wide, tall) = (all.iter().map(|p| p.wide).sum(), all[0].tall);
+    let rows =
+        || (0..tall).flat_map(|j| all.iter().map(move |p| (p, j * p.wide..(j + 1) * p.wide)));
+    Picture {
+        wide,
+        tall,
+        texels: rows()
+            .flat_map(|(p, r)| &p.texels[4 * r.start..4 * r.end])
+            .copied()
+            .collect(),
+        open: rows().flat_map(|(p, r)| &p.open[r]).copied().collect(),
     }
 }
 
@@ -387,7 +188,6 @@ fn look(
             Vec3::new(aside.x * r / metres.x, aside.y * r / metres.y, 0.0)
         });
         let quad = [a - half[0], a + half[0], b + half[1], b - half[1]];
-        let tissue = if pair[0].1 > 0.012 { 0.0 } else { 0.05 };
         let open = sky(0.5 * (pair[0].0 + pair[1].0));
         for (t, over) in [
             ([0, 1, 2], [-1.0, 1.0, 1.0]),
@@ -400,7 +200,7 @@ fn look(
                 let k = y * fine[0] + x;
                 if z > deep[k] {
                     deep[k] = z;
-                    what[k] = [aside.x * round, aside.y * round, tissue, open];
+                    what[k] = [aside.x * round, aside.y * round, 0.05, open];
                 }
             });
         }
@@ -467,42 +267,4 @@ fn look(
         (out.texels).extend([0, 1, 2, 3].map(|c| (255.0 * sum[c]).round() as u8));
     }
     out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::stand::stand;
-    use crate::twig;
-
-    /// It is a limb: wood comes in at its foot, it bears more in its middle than at its end, and it is neither bare nor a sheet.
-    #[test]
-    fn a_limb_from_above() {
-        let leaves = twig::leaves().map(|l| l.picture(64, 96));
-        for which in [4usize, 10, 16] {
-            let one = &stand()[which];
-            let twig = twig::twig(one.family).picture(&leaves);
-            let texels = one.grown().bough(one.family, &twig).texels;
-            let covered = |rows: std::ops::Range<usize>| {
-                let n = rows.len() * SIDE;
-                let of = texels[4 * SIDE * rows.start..4 * SIDE * rows.end].chunks(4);
-                of.filter(|t| t[3] > 127).count() as f32 / n as f32
-            };
-            let all = covered(0..SIDE);
-            assert!((0.10..0.85).contains(&all), "{which}: {all} of it");
-            let (end, middle) = (
-                covered(SIDE * 96 / 100..SIDE),
-                covered(SIDE * 3 / 10..SIDE * 7 / 10),
-            );
-            assert!(end < 0.6 * middle, "{which}: {end} after {middle}");
-            let wood = |t: &[u8]| t[3] > 200 && (t[2] as f32) < 0.09 * t[3] as f32;
-            assert!(texels[..4 * SIDE * SIDE / 3].chunks(4).any(wood));
-            // What looks to the side is as much on one as on the other.
-            let lean: f32 = (texels.chunks(4))
-                .map(|t| t[0] as f32 - 0.5 * t[3] as f32)
-                .sum();
-            let sum: f32 = texels.chunks(4).map(|t| t[3] as f32).sum();
-            assert!(lean.abs() < 0.12 * sum, "{which}: {}", lean / sum);
-        }
-    }
 }

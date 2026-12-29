@@ -86,7 +86,7 @@ pub fn bark(family: usize, bark: &Relief) -> [Vec<u8>; 2] {
     out
 }
 
-/// The picture of a twig, of a bough or of a whole tree as a colour with how much is covered, and as the way that it looks.
+/// The picture of a twig or of a whole tree as a colour with how much is covered, and as the way that it looks.
 pub fn leaves(family: usize, picture: &Picture) -> [Vec<u8>; 2] {
     let (old, young): ([f32; 3], [f32; 3]) = [
         ([0.030, 0.062, 0.022], [0.095, 0.155, 0.040]),
@@ -124,7 +124,7 @@ fn mix(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
-/// One file. `relief` is the bark of its family, and `picture` is what its leaves are drawn with: a twig, a bough or a portrait.
+/// One file. `relief` is the bark of its family, and `picture` is what its leaves are drawn with: a twig or a portrait.
 pub fn write(family: usize, model: &Model, relief: &Relief, picture: &Picture) -> Vec<u8> {
     let mut body: Vec<u8> = vec![];
     let mut views: Vec<String> = vec![];
@@ -145,9 +145,6 @@ pub fn write(family: usize, model: &Model, relief: &Relief, picture: &Picture) -
         let floats =
             |v: &mut dyn Iterator<Item = f32>| v.flat_map(f32::to_le_bytes).collect::<Vec<u8>>();
         let n = mesh.at.len();
-        if n == 0 {
-            continue;
-        }
         let (low, high) = mesh
             .at
             .iter()

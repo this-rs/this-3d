@@ -3,6 +3,7 @@
 //! Nadir makes its own from the lines and the sprays that [`crate::pack`] writes, for its shaders know more of a leaf than a common one does. What is here is for
 //! everything else: a file ([`crate::glb`]), a game, a scene of the engine.
 
+use crate::far::THIN;
 use crate::grow::Tree;
 use crate::light::Canopy;
 use crate::mesh::Spray;
@@ -22,13 +23,13 @@ pub struct Detail {
     pub least: f32,
     /// How far what is drawn of its wood may stray from it, in metres: a limb that is almost straight needs few points.
     pub strays: f32,
-    /// How many of its sprays there are at most. Fewer of them are larger, and cover as much. With none, its crown is [`Tree::crown`].
+    /// How many of its sprays there are at most. Fewer of them are larger, and cover as much. With none, they are on its portrait.
     pub sprays: usize,
     /// Whether a spray hangs down to its sides, or is flat.
     pub folded: bool,
 }
-/// From beside it to where it is not much more than a finger's breadth. Further away it is a picture of itself ([`crate::Tree::portrait`]).
-pub const DETAILS: [Detail; 3] = [
+/// From beside it to the horizon. The last two have no leaves: those are on its portrait ([`Tree::portrait`]).
+pub const DETAILS: [Detail; 4] = [
     Detail {
         foot: Some(0.24),
         round: 0.9,
@@ -47,9 +48,17 @@ pub const DETAILS: [Detail; 3] = [
     },
     Detail {
         foot: None,
-        round: 0.40,
-        least: 0.060,
+        round: 0.35,
+        least: THIN,
         strays: 0.06,
+        sprays: 0,
+        folded: false,
+    },
+    Detail {
+        foot: None,
+        round: 0.14,
+        least: 0.12,
+        strays: 0.30,
         sprays: 0,
         folded: false,
     },
@@ -355,22 +364,21 @@ fn tiles(r: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::far::{SIDE, fill};
+    use crate::far::fill;
     use crate::stand::stand;
 
-    /// How many square metres of what is behind it a crown hides from who looks from the south, from the east and from above.
-    fn hides(wood: &Mesh, leaves: &Mesh, texels: &[u8], [wide, tall]: [usize; 2]) -> [f32; 3] {
+    /// How many square metres of what is behind it a crown hides from who looks from the south and from the east.
+    fn hides(wood: &Mesh, leaves: &Mesh, texels: &[u8], [wide, tall]: [usize; 2]) -> [f32; 2] {
         const N: usize = 1024;
         const TEXEL: f32 = 0.04;
-        [[0, 1], [2, 1], [0, 2]].map(|[side, to]| {
+        [0, 2].map(|side| {
             let mut hidden = vec![false; N * N];
             for mesh in [wood, leaves] {
                 for t in mesh.index.chunks(3) {
                     let t = [t[0], t[1], t[2]].map(|i| i as usize);
                     let p = t.map(|i| {
-                        let low = if to == 1 { 0.0 } else { 0.5 };
-                        let (x, y) = (mesh.at[i][side], mesh.at[i][to]);
-                        Vec3::new(x, y, 0.0) / (TEXEL * N as f32) + Vec3::new(0.5, low, 0.0)
+                        let (x, y) = (mesh.at[i][side], mesh.at[i].y);
+                        Vec3::new(x, y, 0.0) / (TEXEL * N as f32) + Vec3::new(0.5, 0.0, 0.0)
                     });
                     fill([N, N], p, |x, y, w| {
                         let q: Vec2 = (0..3).map(|k| w[k] * mesh.uv[t[k]]).sum();
@@ -394,19 +402,16 @@ mod tests {
             let tree = one.grown();
             let small = crate::twig::leaves().map(|l| l.picture(64, 96));
             let twig = crate::twig::twig(one.family).picture(&small);
-            let bough = tree.bough(one.family, &twig);
             let (portrait, cards) = tree.portrait(one.family, &twig);
-            let crown = tree.crown(one.family, &bough, 160);
-            let none = Mesh::default();
             let mut last = usize::MAX;
-            let (mut size, mut near) = (Vec2::ZERO, [0.0f32; 3]);
-            for (level, detail) in DETAILS.iter().map(Some).chain([None]).enumerate() {
-                let model = detail.map(|d| tree.model(one.family, one.seed, d));
-                let wood = model.as_ref().map(|m| &m.wood).unwrap_or(&none);
-                let (mesh, texels, sides) = match (&model, detail) {
-                    (Some(m), Some(d)) if d.sprays > 0 => (&m.leaves, &twig, [WIDE, TALL]),
-                    (Some(_), _) => (&crown, &bough.texels, [SIDE; 2]),
-                    _ => (&cards, &portrait.texels, [portrait.wide, portrait.tall]),
+            let (mut size, mut near) = (Vec2::ZERO, [0.0f32; 2]);
+            for (level, detail) in DETAILS.iter().enumerate() {
+                let model = tree.model(one.family, one.seed, detail);
+                let wood = &model.wood;
+                let (mesh, texels, sides) = if detail.sprays > 0 {
+                    (&model.leaves, &twig, [WIDE, TALL])
+                } else {
+                    (&cards, &portrait.texels, [portrait.wide, portrait.tall])
                 };
                 let triangles = (wood.index.len() + mesh.index.len()) / 3;
                 assert!(
@@ -422,16 +427,16 @@ mod tests {
                 }
                 for (now, near) in hidden.iter().zip(near) {
                     assert!(
-                        (0.68..1.32).contains(&(now / near)),
+                        (0.80..1.20).contains(&(now / near)),
                         "{which}, level {level}: it hides {now} m², and {near} beside it"
                     );
                 }
                 assert!(
-                    (tall / size.x - 1.0).abs() < 0.10 && (wide / size.y - 1.0).abs() < 0.35,
+                    (tall / size.x - 1.0).abs() < 0.10 && (wide / size.y - 1.0).abs() < 0.15,
                     "{which}, level {level}: {tall} by {wide}, and {size}"
                 );
             }
-            assert!(last < 10, "{last} triangles on the horizon");
+            assert!(last < 150, "{last} triangles on the horizon");
         }
     }
 
