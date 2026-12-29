@@ -1329,9 +1329,12 @@ impl Someone {
                     pose,
                 ) {
                     (true, 0) => 60.0,
-                    (true, _) => 150.0,
+                    // (And a hem that lies on a shoe is lifted by it at each step.)
+                    (true, _) => 250.0,
                     (false, 0) => 0.0,
                     (false, 1..=4) => 30.0,
+                    // (Under an arm that is up, the skin beside an edge that is drawn tight comes over it: that is what flesh does there.)
+                    (false, _) if what.2 == Layer::Close => 200.0,
                     (false, _) => 45.0,
                 };
                 if much < least {

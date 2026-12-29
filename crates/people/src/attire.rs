@@ -1893,7 +1893,7 @@ fn keeps_over(
         let (over, reach) = if is_loose {
             (0.003, 0.014)
         } else {
-            (0.000_8, 0.004)
+            (0.001_2, 0.007)
         };
         // (The skin that is drawn, what is worn close, and the garments that were put on before.)
         let used: Vec<bool> = {
@@ -1914,7 +1914,11 @@ fn keeps_over(
                 worn.iter()
                     .enumerate()
                     .filter(|(j, w)| {
-                        is_loose && (close::NAMES.contains(&w.name) || order[..rank].contains(j))
+                        // (And shoes, that trousers fall on.)
+                        is_loose
+                            && (close::NAMES.contains(&w.name)
+                                || order[..rank].contains(j)
+                                || w.maps.is_none())
                     })
                     .flat_map(|(_, w)| {
                         (0..w.mesh.places.len())
