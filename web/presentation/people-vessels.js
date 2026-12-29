@@ -1,3 +1,4 @@
+// Compatibility only for assets without a generated field.
 // Surface landmarks on the People lead in bind pose, in millimetres.
 // Each path follows a superficial vein. The fourth coordinate is visibility
 // after attenuation by the tissue above it. Wide supports account for the
@@ -91,7 +92,7 @@ export function skinVessels(geometry,region,profile){
     const shift=profile?Math.min(x/30,1)*(y>1540?2.3:4.7):0;
     const u=x+2.2*Math.sin(.066*y+.033*sx+.046*z+phase)+shift*Math.sin(.027*y+phase);
     const w=z+1.9*Math.sin(.036*y-.05*sx+.02*z-phase)+shift*Math.sin(.021*x-.014*y+phase);
-    const segments=bands.get(band(y));
+    const segments=profile?.surface?null:bands.get(band(y));
     let vein=0;
     if(segments)for(const s of segments){
       if(s.limb&&profile?.atlas)continue;
@@ -106,4 +107,34 @@ export function skinVessels(geometry,region,profile){
     data[2*i+1]=Math.min(1,.17+.092*tone+.12*vein+perfusion(x,y,z));
   }
   return data;
+}
+
+// Keep the two activation channels in the same attribute. Fingers and
+// forearms respond to grip, upper arms to elbow torque. Weighting by bone
+// prevents the gripping hand from making the ipsilateral leg flush.
+export function vascularWeights(mesh,position,profile){
+  const base=skinVessels({attributes:{position}},mesh.material.name,profile);
+  const out=new Float32Array(4*position.count);
+  const {skinIndex,skinWeight}=mesh.geometry.attributes;
+  const bones=mesh.skeleton?.bones;
+  const groups=bones?.map(({name})=>{
+    if(/^(Left|Right)Hand/.test(name))return [1,0];
+    if(/^(Left|Right)ForeArm/.test(name))return [.74,.26];
+    if(/^(Left|Right)(Arm|ElbowArc)/.test(name))return [.09,.91];
+    return null;
+  });
+  const rig=profile?.surface&&groups&&skinIndex&&skinWeight;
+  for(let i=0;i<position.count;i++){
+    out[4*i]=base[2*i];
+    out[4*i+1]=base[2*i+1];
+    if(!rig)continue;
+    for(let k=0;k<4;k++){
+      const group=groups[skinIndex.getComponent(i,k)];
+      if(!group)continue;
+      const weight=skinWeight.getComponent(i,k);
+      out[4*i+2]+=weight*group[0];
+      out[4*i+3]+=weight*group[1];
+    }
+  }
+  return out;
 }

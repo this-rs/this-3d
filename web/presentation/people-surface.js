@@ -2,10 +2,10 @@
 // loader's standard materials, shadows, fog, indirect light and tone mapping.
 // RE_Direct receives incident radiance *after* distance and shadow tests.
 import {dressMouth} from './people-mouth.js';
-import {skinVessels} from './people-vessels.js';
+import {vascularWeights} from './people-vessels.js';
 import {softTissueGLSL,skinLandmarks} from './people-soft.js';
 import {skinShape,skinFunctions,skinDetail} from './people-folds.js';
-import {Box3,BufferAttribute,MeshDepthMaterial,MeshDistanceMaterial,RGBADepthPacking,Ray,ShaderChunk,Triangle,Vector3} from 'three';
+import {Box3,BufferAttribute,MeshDepthMaterial,MeshDistanceMaterial,RGBADepthPacking,Ray,ShaderChunk,Triangle,Vector2,Vector3,Vector4} from 'three';
 import {bindKnuckles} from './people-knuckles.js';
 import {skinThickness} from './people-thickness.js';
 import {faceSunGLSL} from './people-sun.js';
@@ -280,6 +280,74 @@ function armContact(mesh,field){
 }
 const contactAO=sample=>ShaderChunk.aomap_fragment.replace('texture2D( aoMap, vAoMapUv ).r',sample);
 
+// A material frame in bind millimetres, independent of UV packing, pose
+// and world origin. Reuse the native digit order and existing attributes.
+// The terminal extent is measured on the exported pad, including thumbs.
+export function digitalFrames(mesh,seed=0){
+  const {skeleton:s,geometry:{attributes:{skinIndex:j,digitPad:pad}}}=mesh;
+  if(!s?.boneInverses||!j||!pad)return;
+  const first=new Vector2(),rows=[];
+  const point=i=>new Vector3().setFromMatrixPosition(s.boneInverses[i].clone().invert());
+  for(const [side,name] of ['Left','Right'].entries()){
+    const start=s.bones.findIndex(b=>b.name===name+'HandThumb1');
+    if(start<0)return;
+    first.setComponent(side,start);
+    for(const [digit,finger] of ['Thumb','Index','Middle','Ring','Pinky'].entries()){
+      const end=start+3*digit+2;
+      if([0,1,2].some(k=>s.bones[end-k]?.name!==name+'Hand'+finger+(3-k)))return;
+      const origin=point(end),along=origin.clone().sub(point(end-1)).normalize();
+      const across=(digit?new Vector3(side?-1:1,0,0):new Vector3(0,0,1)).cross(along).normalize();
+      const row=v=>new Vector4(1000*v.x,1000*v.y,1000*v.z,-1000*v.dot(origin));
+      const key=Math.imul(seed^(1+5*side+digit),0x9e3779b1);
+      const phase=((key^(key>>>16))>>>0)/4294967296;
+      rows.push(row(across),row(along),new Vector4(phase,0,0,0));
+    }
+  }
+  for(let i=0;i<j.count;i++){
+    const bone=j.getX(i);
+    for(let side=0;side<2;side++){
+      const index=bone-first.getComponent(side);
+      if(index<0||index>=15||index%3!==2)continue;
+      const meta=rows[side*15+index];
+      meta.y=Math.max(meta.y,pad.getY(i));
+      if(pad.getY(i)>2)meta.z=Math.max(meta.z,Math.abs(pad.getX(i)));
+    }
+  }
+  for(let i=2;i<rows.length;i+=3){
+    const meta=rows[i];
+    meta.y=Math.min(36,Math.max(7,meta.y));
+    meta.z=Math.min(13,Math.max(4,meta.z));
+  }
+  return {digitAxes:{value:rows},digitStart:{value:first}};
+}
+
+const digitVertex=/* glsl */`
+attribute vec4 digitChart;
+attribute vec2 digitPad;
+varying vec4 digitFold;
+varying vec4 printFrame;
+varying float printWidth;
+#ifdef PEOPLE_DIGIT_FRAME
+  uniform vec4 digitAxes[30];
+  uniform vec2 digitStart;
+#endif
+void fingerChart(){
+  digitFold=digitChart;
+  printFrame=vec4(digitPad,.5,17.);
+  printWidth=7.;
+  #if defined(PEOPLE_DIGIT_FRAME) && defined(USE_SKINNING)
+    float a=skinIndex.x-digitStart.x,b=skinIndex.x-digitStart.y;
+    float index=a>=0.&&a<15.?a:b;
+    if(index>=0.&&index<15.){
+      int row=3*int(floor(index/3.))+(a>=0.&&a<15.?0:15);
+      vec4 pointMM=vec4(position,1.);
+      printFrame=vec4(dot(digitAxes[row],pointMM),dot(digitAxes[row+1],pointMM),digitAxes[row+2].xy);
+      printWidth=digitAxes[row+2].z;
+    }
+  #endif
+}
+`;
+
 export function dressSurface(mesh,lid,field,personal){
   const m=mesh.material,profile=m.userData.this;
   const arm=(m.name==='body'||profile?.toile)&&armContact(mesh,field);
@@ -296,6 +364,7 @@ export function dressSurface(mesh,lid,field,personal){
   }
   if(profile?.teint&&m.normalMap&&m.aoMap){
     const g=mesh.geometry;
+    let prints;
     if(m.name==='face'){
       m.defines.PEOPLE_FACE=1;
       if(!g.hasAttribute('_skinpath')){
@@ -306,12 +375,21 @@ export function dressSurface(mesh,lid,field,personal){
       m.defines.PEOPLE_BODY=1;
       if(personal?.atlas)m.defines.PEOPLE_VASCULAR=1;
       bindKnuckles(mesh);
+      prints=digitalFrames(mesh,personal?.seed);
+      if(prints)m.defines.PEOPLE_DIGIT_FRAME=1;
     }
     const position=skinLandmarks(mesh);
     const adapted=position!==g.attributes.position;
     if(adapted)g.setAttribute('skinReference',position);
     m.defines.PEOPLE_ADAPTED=adapted;
-    g.setAttribute('skinVessel',new BufferAttribute(skinVessels({attributes:{position}},m.name,personal),2));
+    // A material can be replaced independently. Require its own marker
+    // before consuming the blue channel, including on a mixed-version GLB.
+    const skinField=personal?.surface&&profile.vascularField==='surface-1'&&
+      profile.skinProfile?.version===1&&profile.skinProfile.vessels==='sheet.b';
+    if(skinField)m.defines.PEOPLE_SURFACE_VESSELS=1;
+    const source=personal?.surface&&!skinField?{...personal,surface:false,atlas:false}:personal;
+    if(!source?.atlas)delete m.defines.PEOPLE_VASCULAR;
+    g.setAttribute('skinVessel',new BufferAttribute(vascularWeights(mesh,position,source),4));
     // The solar, lamp and colour passes all see the same displaced skin.
     function deform(shader){
       Object.assign(shader.uniforms,field);
@@ -331,7 +409,7 @@ export function dressSurface(mesh,lid,field,personal){
     m.onBeforeCompile=shader=>{
       deform(shader);
       if(arm)arm(shader);
-      shader.vertexShader='varying vec3 skinRest,skinMoved; varying vec2 blood;\n'+
+      shader.vertexShader='varying vec3 skinRest,skinMoved; varying vec4 blood;\n'+
         '#ifdef PEOPLE_ADAPTED\nvarying vec3 skinBind;\n#endif\n'+
         shader.vertexShader.replace('#include <skinning_vertex>',`$&
           skinRest=skinReference*1000.;
@@ -344,17 +422,15 @@ export function dressSurface(mesh,lid,field,personal){
           #endif
           skinMoved=mat3(modelViewMatrix)*moved*1000.;`);
       if(m.defines.PEOPLE_BODY){
-        shader.vertexShader='attribute vec4 digitChart; varying vec4 digitFold; attribute vec2 digitPad; varying vec2 padMM;\n'+
-          shader.vertexShader.replace('#include <begin_vertex>','$&\ndigitFold=digitChart;padMM=digitPad;');
+        if(prints)Object.assign(shader.uniforms,prints);
+        shader.vertexShader=digitVertex+shader.vertexShader.replace('#include <begin_vertex>','$&\nfingerChart();');
       }
       if(m.defines.PEOPLE_NAILS){
         shader.vertexShader='attribute vec3 nailSource; varying vec3 distalBed;\n'+
           shader.vertexShader.replace('#include <begin_vertex>','$&\ndistalBed=nailSource;');
         shader.uniforms.nailLayer=m.userData.nailLayer;
         shader.fragmentShader='varying vec3 distalBed; uniform float nailLayer;\n'+
-          shader.fragmentShader.replace('#include <normal_fragment_maps>',
-            '$&\nnormal=normalize(mix(normal,nonPerturbedNormal,.95*nailBlend));')
-          .replace('#include <map_fragment>',`$&
+          shader.fragmentShader.replace('#include <map_fragment>',`$&
           float nailBlend=smoothstep(.04,.77,distalBed.z)*nailLayer;
           #ifdef USE_MAP
             vec3 nailSkin=texture2D(map,distalBed.xy).rgb;
@@ -372,7 +448,25 @@ export function dressSurface(mesh,lid,field,personal){
       }
       shader.fragmentShader=shader.fragmentShader
         .replace('#include <lights_physical_pars_fragment>','$&\n'+skinLight+skinFunctions)
-        .replace('#include <normal_fragment_maps>','$&\n'+skinDetail)
+        .replace('#include <normal_fragment_maps>',`$&
+          #ifdef PEOPLE_NAILS
+            // Retire the painted plate normal before applying the new
+            // skin relief so the nail mask cannot flatten the cuticle.
+            normal=normalize(mix(normal,nonPerturbedNormal,.95*nailBlend));
+            roughnessFactor=mix(roughnessFactor,.57,nailBlend);
+          #endif
+          `+skinDetail)
+        .replace('#include <opaque_fragment>',`
+          #ifdef PEOPLE_SURFACE_VESSELS
+            if(skinMapView>.5){
+              // A material-space inspection of the original field. Keep
+              // a little of the surface orientation for depth perception.
+              float facing=abs(dot(normalize(vViewPosition),nonPerturbedNormal));
+              float strength=smoothstep(.036,.31,sheet.b);
+              outgoingLight=mix(vec3(.019,.050,.055),vec3(.29,1.30,.78),strength)*(.48+.52*facing);
+            }
+          #endif
+          $&`)
         .replace('#include <aomap_fragment>',contactAO('openness')+'\n'+throughSky);
     };
   }

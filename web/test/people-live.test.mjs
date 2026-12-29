@@ -163,6 +163,10 @@ test('the lead rejects wrong companions and shares native deformation with rayca
         texture??=shader.uniforms.livingCage.value;
         equal(shader.uniforms.livingCage.value,texture);
         match(shader.vertexShader,/transformed\+=peopleDelta\(0\);\s*#include <skinning_vertex>/);
+        if(mesh.geometry.attributes.jointOffset)
+          match(shader.vertexShader,/transformed\+=jointOffset;/);
+        if(material===mesh.material&&mesh.geometry.attributes.jointTurn)
+          match(shader.vertexShader,/jointSwing=cross\(jointTurn,objectNormal\)/);
         if(material===mesh.material)
           match(shader.vertexShader,/objectNormal\+=peopleDelta\(1\);\s*#include <skinnormal_vertex>/);
       }
@@ -178,6 +182,8 @@ test('the lead rejects wrong companions and shares native deformation with rayca
       if(delta.lengthSq()<1e-12)continue;
       Mesh.prototype.getVertexPosition.call(mesh,i,expected);
       mesh.applyBoneTransform(i,expected.add(delta));
+      const {jointOffset}=mesh.geometry.attributes;
+      if(jointOffset)expected.add(delta.fromBufferAttribute(jointOffset,i));
       mesh.getVertexPosition(i,actual);
       ok(actual.distanceTo(expected)<1e-7);
       moved++;

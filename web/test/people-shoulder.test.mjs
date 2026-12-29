@@ -258,7 +258,7 @@ function checkSurfaces(t,actor,anatomy,name){
     deepEqual(liveLink.array.subarray(0,links[i].length),links[i]);
     for(let j=links[i].length/4;j<liveLink.count;j++){
       equal(mesh.material.name,'body');
-      ok(/Hand(Thumb|Index|Middle|Ring|Pinky)3$/.test(mesh.skeleton.bones[skinIndex.getX(j)].name));
+      ok(/^(Left|Right)Hand(Thumb|Index|Middle|Ring|Pinky)[123]$/.test(mesh.skeleton.bones[skinIndex.getX(j)].name));
       for(let k=0;k<3;k++)ok(liveLink.getComponent(j,k)<actor.anatomyPoints);
     }
     const skin=mesh.material.name==='body';

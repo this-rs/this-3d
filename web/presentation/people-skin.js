@@ -97,6 +97,7 @@ export function skinProfile(body,fallbackAge=26){
     }
   }
   return Object.freeze({seed:seed>>>0,atlas:traits.vessels==='sheet.b',
+    surface:info?.vascularField==='surface-1'&&traits.vessels==='sheet.b',
     age:valid(info?.age,18,95,fallbackAge),skin:valid(traits.skin,0,1,.32),
     freckles:valid(traits.freckles,0,1,.1),blood:valid(traits.blood,0,2,1),
     fatMm:valid(traits.fatMm,0,70,6),muscle:valid(traits.muscle,0,2,1)});
@@ -108,7 +109,7 @@ export function createSkin(root,options){
     if(o.material?.name==='face')face=o;
     if(o.material?.name==='body')body=o;
   });
-  const profile=skinProfile(body,valid(face?.material?.userData?.this?.age,18,95,26));
+  const profile=skinProfile(body??face,valid(face?.material?.userData?.this?.age,18,95,26));
   const intrinsic=profile.age;
   const effort=new Vector4(0,0,0,0);
   const phase=Math.imul(profile.seed^(profile.seed>>>16),0x9e3779b1);
@@ -117,10 +118,11 @@ export function createSkin(root,options){
   const dynamics=createSoftTissue(root),folds=createFoldResponse(face),lips=createLipWindow(face);
   const skinState=new Vector2(1,0),lids=createLidEdges(root),arms=createArmExposure(root);
   const uniforms={...dynamics.uniforms,...lids.uniforms,...lips.uniforms,lipOpening:folds.opening,skinBrow:{value:folds.brow},
-    skinTraits:{value:traits},skinOrigin:{value:origin},skinEffort:{value:effort},
+    skinMapView:{value:0},skinTraits:{value:traits},skinOrigin:{value:origin},skinEffort:{value:effort},
     armExposure:{value:arms.value},skinMouth:{value:folds.mouth},skinState:{value:skinState}};
   let age=intrinsic,last;
-  function setSkin({age:years,veins}={}){
+  function setSkin({age:years,veins,vesselMap}={}){
+    if(typeof vesselMap==='boolean')uniforms.skinMapView.value=Number(profile.surface&&vesselMap);
     age=valid(years,18,95,age);
     skinState.x=valid(veins,0,2,skinState.x);
   }

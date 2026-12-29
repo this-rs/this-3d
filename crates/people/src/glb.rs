@@ -507,7 +507,7 @@ pub fn write(p: &Person, plays: &[(&str, Play)]) -> Result<Vec<u8>, String> {
         for (i, q) in [
             (&m.colour, 92),
             (&m.normal, 92),
-            (&m.sheet, 90),
+            (&m.sheet, 96),
             (&m.flesh, 88),
         ] {
             let v = f.put(jpeg(i, q)?);
@@ -519,7 +519,7 @@ pub fn write(p: &Person, plays: &[(&str, Play)]) -> Result<Vec<u8>, String> {
         for (i, q) in [
             (&m.colour, 92),
             (&m.normal, 92),
-            (&m.sheet, 90),
+            (&m.sheet, 96),
             (&m.flesh, 88),
         ] {
             let v = f.put(jpeg(i, q)?);
@@ -535,7 +535,8 @@ pub fn write(p: &Person, plays: &[(&str, Play)]) -> Result<Vec<u8>, String> {
     let g = &p.genes;
     let skin = |name: &str, k: usize| {
         let mut m = json!({"name": name, "pbrMetallicRoughness": {"baseColorTexture": {"index": k}, "metallicFactor": 0.0, "metallicRoughnessTexture": {"index": k + 2}}, "normalTexture": {"index": k + 1}, "occlusionTexture": {"index": k + 2}, "emissiveTexture": {"index": k + 3}, "extras": {"this": {"corps": true, "teint": true, "age": g.age, "plis": name == "face"}}});
-        if name == "body" {
+        m["extras"]["this"]["vascularField"] = json!("surface-1");
+        if matches!(name, "face" | "body" | "head") {
             let muscle = (0.84 + 0.28 * g.build.muscle).clamp(0.22, 1.9);
             let fat_mm = (12. + 4.8 * g.build.weight - 1.6 * g.build.muscle).clamp(3., 34.);
             m["extras"]["this"]["skinProfile"] = json!({

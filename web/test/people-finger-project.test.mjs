@@ -53,7 +53,7 @@ test('projected skin follows the active hand between tissue ticks and in both sh
   {skip:!dir},async()=>{
     for await(const {body,camera,actor} of fingerActors(dir)){
       const {geometry,skeleton}=body;
-      const {fingerOffset:offset,fingerTurn:turn,skinIndex}=geometry.attributes;
+      const {fingerOffset:offset,fingerTurn:turn,skinIndex,skinWeight}=geometry.attributes;
       const pose=(t,side,squeeze)=>actor.update(camera,800,t,undefined,false,{side,squeeze,tissueInterval:.2});
       pose(0,'right',1);
       const shader={...ShaderLib.standard,uniforms:{}};
@@ -71,8 +71,16 @@ test('projected skin follows the active hand between tissue ticks and in both sh
           const length=vec().fromBufferAttribute(offset,i).length();
           ok(length<=.00200001);
           if(!length)continue;
-          ok(skeleton.bones[skinIndex.getX(i)].name.startsWith(side+'Hand'));
-          n++;
+          const bone=skeleton.bones[skinIndex.getX(i)].name;
+          if(bone===side+'ForeArm'){
+            ok(length<=.00030001);
+            ok([1,2,3].some(k=>skinWeight.getComponent(i,k)>0&&
+              skeleton.bones[skinIndex.getComponent(i,k)].name.startsWith(side+'Hand')&&
+              /[123]$/.test(skeleton.bones[skinIndex.getComponent(i,k)].name)));
+          }else{
+            ok(bone.startsWith(side+'Hand'));
+            n++;
+          }
         }
         ok(n>0&&turn.array.some(v=>v!==0));
       }

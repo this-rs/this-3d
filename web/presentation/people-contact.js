@@ -1,3 +1,4 @@
+import {bindJointPatch} from './people-joint-project.js';
 import {layerContacts} from './people-layer-contact.js';
 import {selfContact} from './people-self-contact.js';
 import {BufferAttribute,DynamicDrawUsage,Matrix4,Vector3} from 'three';
@@ -84,9 +85,9 @@ function neighbours(posed){
 
 function bindSkin(body,solver,surface,matrices){
   const {positions:p,normals:n,contacts}=surface;
-  const {position,skinWeight,skinIndex,liveLink}=body.geometry.attributes;
+  const {position,skinWeight,skinIndex,liveLink,jointOffset}=body.geometry.attributes;
   const count=solver.count,weights=new Float32Array(count*4),indices=new Uint8Array(count*4);
-  const dist=new Float32Array(count).fill(.006**2);
+  const dist=new Float32Array(count).fill(.006**2),match=new Int32Array(count).fill(-1);
   for(let i=0;i<count;i++)for(let j=0;j<4;j++){
     indices[i*4+j]=contacts[i*8+j];
     weights[i*4+j]=contacts[i*8+4+j]/255;
@@ -99,7 +100,7 @@ function bindSkin(body,solver,surface,matrices){
       if(v>=count)continue;
       const d=(position.getX(i)-p[j])**2+(position.getY(i)-p[j+1])**2+(position.getZ(i)-p[j+2])**2;
       if(d>=dist[v])continue;
-      dist[v]=d;
+      dist[v]=d;match[v]=i;
       for(let m=0;m<4;m++){
         indices[4*v+m]=skinIndex.getComponent(i,m);
         weights[4*v+m]=skinWeight.getComponent(i,m);
@@ -126,6 +127,12 @@ function bindSkin(body,solver,surface,matrices){
         nx+=s*(m[0]*u+m[4]*v+m[8]*w);
         ny+=s*(m[1]*u+m[5]*v+m[9]*w);
         nz+=s*(m[2]*u+m[6]*v+m[10]*w);
+      }
+      // A matched visible skin sample carries the same local correction
+      // as the rendered crease. Hidden sleeve samples retain their cage.
+      if(jointOffset&&match[i]>=0){
+        const k=3*match[i],a=jointOffset.array;
+        px+=a[k];py+=a[k+1];pz+=a[k+2];
       }
       posed[o]=px;posed[o+1]=py;posed[o+2]=pz;
       posed[o+3]=nx;posed[o+4]=ny;posed[o+5]=nz;
@@ -174,6 +181,7 @@ function fabric(mesh,skin,surface,matrices){
   const raw=new Float32Array(data.length),depths=new Float32Array(count);
   // Loose hems without a valid skin plane still collide with the garment.
   const self=shoe?null:selfContact(g),posedCloth=new Float32Array(count*3);
+  const joints=shoe?null:bindJointPatch(mesh);
   const planes=new Float32Array(count*4);
   const report={material:mesh.material.name,samples:vertices.length,vertices:count,self:self?.report};
   // Both layers share the rib and abdominal expansion. Only the extra
@@ -272,6 +280,7 @@ function fabric(mesh,skin,surface,matrices){
       }
     }
     self?.solve(posedCloth,data,raw,true);
+    if(joints?.solve(matrices,posedCloth,data,planes))self.adjust(posedCloth,data);
     // Slack available to the inter-layer pass, after skin and self contact.
     for(let k=0;k<vertices.length;k++){
       const i=vertices[k],j=i*3,p=i*4;
@@ -294,7 +303,7 @@ function fabric(mesh,skin,surface,matrices){
     attribute.needsUpdate=true;
     report.unresolved=unresolved;report.peakAfterM=worst;report.sumAfterM=residual;
   }
-  return {update,finish,report,geometry:g,self,toile,posedCloth,data,planes,dispose(){g.deleteAttribute('clothContact');}};
+  return {update,finish,report,geometry:g,self,toile,posedCloth,data,planes,dispose(){joints?.dispose();g.deleteAttribute('clothContact');}};
 }
 
 export function bindContacts(meshes,solver){

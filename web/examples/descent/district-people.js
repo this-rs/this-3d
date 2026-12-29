@@ -39,11 +39,11 @@ export function sidewalkGesture(path,i,time,pose){
     fingers:.19+.025*Math.cos(stride),wrist:.055*Math.sin(stride+.3)};
 }
 
-export async function districtPeople(site,elements,anatomy){
+export async function districtPeople(site,elements,anatomy,vesselMap=false){
   const paths=sidewalkPaths(site),people=[];
   try{
     for(const [i,el] of [...elements].slice(0,paths.length).entries()){
-      const actor=await createPasserby(embeddedBytes(el),el.dataset.pedestrian,{anatomy:anatomy?.(i+1)});
+      const actor=await createPasserby(embeddedBytes(el),el.dataset.pedestrian,{anatomy:anatomy?.(i+1),vesselMap});
       people.push({actor,path:paths[i]});
     }
   }catch(error){

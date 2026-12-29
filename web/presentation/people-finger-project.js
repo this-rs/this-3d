@@ -7,12 +7,14 @@ function area(a,b,c,out){
 }
 
 // The hand stays in mesh space even for a pedestrian far from the origin.
-// Weld the UV seams and retain the palm as the fixed boundary. Include the
-// webs between digits and the triangles spanning the palm boundary.
+// Weld UV seams. The metacarpal skin coupled to a phalanx can slide at
+// reduced mobility. At the wrist only the small forearm patch carrying
+// phalanx weights is mobile. It shares no constraints with the palm.
 function bind(mesh){
   const {skeleton:{bones,boneInverses},geometry:{index,attributes:{position,skinWeight,skinIndex}}}=mesh;
   const palette=bones.map((b,i)=>({b,inverse:boneInverses[i],matrix:new Matrix4(),
-    hand:b.name.includes('Hand'),side:b.name.startsWith('Left')?1:2,digit:/Hand\w+[123]$/.test(b.name)}));
+    hand:b.name.includes('Hand'),forearm:b.name.endsWith('ForeArm'),
+    side:b.name.startsWith('Left')?1:2,digit:/Hand\w+[123]$/.test(b.name)}));
   const weld=new Map(),vertices=[],points=[],faces=[];
   let first=Infinity,last=-Infinity;
   for(let i=0;i<position.count;i++){
@@ -21,17 +23,24 @@ function bind(mesh){
       const weight=skinWeight.getComponent(i,k);
       if(weight>max){max=weight;primary=palette[skinIndex.getComponent(i,k)];}
     }
-    if(!primary?.hand)continue;
+    if(!primary?.hand&&!primary?.forearm)continue;
     const base=temp.fromBufferAttribute(position,i);
     let point=weld.get(base.x);
     while(point&&!point.base.equals(base))point=point.next;
     if(!point){
       const blend=[];
+      let hinge=false;
       for(let k=0;k<4;k++){
         const w=skinWeight.getComponent(i,k);
-        if(w)blend.push({m:palette[skinIndex.getComponent(i,k)].matrix.elements,w});
+        if(!w)continue;
+        const bone=palette[skinIndex.getComponent(i,k)];
+        if(bone.digit)hinge=true;
+        blend.push({m:bone.matrix.elements,w});
       }
-      point={base:base.clone(),i,ids:[],blend,free:primary.digit?1:0,side:primary.side,
+      const mobility=primary.forearm ? .20 : primary.digit ? 1 : .65;
+      point={base:base.clone(),i,ids:[],blend,arm:primary.forearm,
+        free:hinge?mobility:0,side:primary.side,
+        digit:primary.digit?primary.b.name.slice(0,-1):null,
         faces:[],source:v(),p:v(),r:new Float64Array(9),next:weld.get(base.x)};
       weld.set(base.x,point);
       points.push(point);
@@ -43,6 +52,10 @@ function bind(mesh){
   for(let i=0;i<index.count;i+=3){
     const a=vertices[index.getX(i)],b=vertices[index.getX(i+1)],c=vertices[index.getX(i+2)];
     if(!a||!b||!c||!(a.free||b.free||c.free))continue;
+    // A weight gradient can stretch a thin wrist triangle even when
+    // all three vertices belong primarily to the forearm. Isolate that
+    // correction so it cannot change the pressure on a fingertip.
+    if(a.arm!==b.arm||b.arm!==c.arm)continue;
     const n=area(a.base,b.base,c.base,v()),rest=n.length();
     if(rest<2e-11)continue;
     n.divideScalar(rest);
@@ -52,7 +65,12 @@ function bind(mesh){
     const scale=ab.lengthSq()+ac.lengthSq()+b.base.distanceToSquared(c.base);
     const quality=2*Math.sqrt(3)*rest/scale,thin=Math.max(0,1-2*quality);
     const min=rest*(.46+.16*thin),max=rest*(2.12-.60*thin);
-    const face={a,b,c,n,rest,min,max,normal:v(),scheduled:0};
+    // Only the webs, roots and adjoining palm need the rest-plane
+    // coordinates. Pure finger triangles retain the phalanx solver.
+    const web=!a.arm&&!(a.digit&&a.digit===b.digit&&a.digit===c.digit);
+    const length=ab.length();
+    const material=web?{ix:1/length,iy:length/rest,shear:ab.dot(ac)/(length*length)}:null;
+    const face={a,b,c,n,rest,min,max,material,normal:v(),scheduled:0};
     faces.push(face);
     for(const u of [a,b,c])u.faces.push(face);
   }
@@ -82,17 +100,43 @@ function transport({a:{r:a},b:{r:b},c:{r:c},n:{x,y,z},normal}){
     (a[2]+b[2]+c[2])*x+(a[5]+b[5]+c[5])*y+(a[8]+b[8]+c[8])*z).normalize();
 }
 
-// Project the double-area vector onto a spherical shell cut by the
-// transported normal's half-space. Aim inside the acceptance limits to
-// allow for neighbouring constraints and the soft tissue in the rest pose.
-// The three gradients sum to zero. The palm is a fixed boundary.
-const radius=.002;
+// The displacement budget applies to the combined area and strain
+// projections. Both constraints share mobilities and anchors.
 function move(u,g,s){
   if(!u.free)return;
-  u.p.addScaledVector(g,s);
-  const d=u.p.distanceToSquared(u.source);
-  if(d>radius*radius)u.p.lerp(u.source,1-radius/Math.sqrt(d));
+  u.p.addScaledVector(g,s*u.free);
+  const d=u.p.distanceToSquared(u.source),limit=u.arm ? .0003 : u.digit ? .002 : .0015;
+  if(d>limit*limit)u.p.lerp(u.source,1-limit/Math.sqrt(d));
 }
+// Area alone cannot detect an extension and a simultaneous compression.
+// Compute the columns of the deformation gradient F in the rest frame,
+// then constrain the most violated singular value along its principal
+// direction. The bounds are regularisation targets for compliant skin.
+function strain({a,b,c,material:{ix,iy,shear}}){
+  ab.subVectors(b.p,a.p);
+  ac.subVectors(c.p,a.p).addScaledVector(ab,-shear).multiplyScalar(iy);
+  ab.multiplyScalar(ix);
+  const x=ab.lengthSq(),y=ac.lengthSq(),z=ab.dot(ac);
+  const dev=Math.sqrt((x-y)**2+4*z*z);
+  const hi=Math.sqrt(.5*(x+y+dev)),lo=Math.sqrt(Math.max(0,.5*(x+y-dev)));
+  const longer=hi-1.72,shorter=.60-lo;
+  if(longer<.0005&&shorter<.0005)return false;
+  const stretch=longer>=shorter;
+  // The major axis of F^T F and its perpendicular. The coefficients
+  // below are the barycentric derivatives along this material axis.
+  const angle=.5*Math.atan2(2*z,x-y)+(stretch?0:Math.PI/2);
+  const cs=Math.cos(angle),sn=Math.sin(angle);
+  const wb=cs*ix-sn*shear*iy,wc=sn*iy,wa=-wb-wc;
+  axis.copy(ab).multiplyScalar(cs).addScaledVector(ac,sn).normalize();
+  const den=a.free*wa*wa+b.free*wb*wb+c.free*wc*wc;
+  if(den<1e-14)return false;
+  const step=.85*(stretch?-longer:shorter)/den;
+  move(a,axis,step*wa);move(b,axis,step*wb);move(c,axis,step*wc);
+  return true;
+}
+
+// Project the double-area vector onto a spherical shell cut by the
+// transported normal's half-space. Leave margin for neighbouring faces.
 function project({a,b,c,rest,min,max,normal}){
   const n=area(a.p,b.p,c.p,axis),size=n.length(),signed=n.dot(normal);
   const desired=Math.max(min,Math.min(max,size));
@@ -154,7 +198,10 @@ export function bindFingerProjection(mesh,linkDelta){
           if(!(f.a.side&sides))continue;
           transport(f);
         }
-        if(project(f)){
+        // Resolve strain and area together, reserving final iterations
+        // for winding and area where the motion cap prevents satisfying both.
+        const affected=i<40&&f.material&&strain(f);
+        if(project(f)||affected){
           dirty=true;
           revisit(f.a,next);revisit(f.b,next);revisit(f.c,next);
         }
@@ -190,7 +237,7 @@ export function bindFingerProjection(mesh,linkDelta){
     // A resting pedestrian has no hand buffers to fit. Build the patch
     // lazily and restrict one-handed gestures to the active side.
     let sides=0;
-    for(const b of bones)if(Math.abs(b.quaternion.w)<.999)sides|=b.name.startsWith('Left')?1:2;
+    for(const b of bones)if(Math.abs(b.quaternion.w)<.99995)sides|=b.name.startsWith('Left')?1:2;
     if(sides)solve(values,sides);
     if(reset||dirty)for(const attr of [offset,turn]){
       if(!attr.updateRanges.length)attr.addUpdateRange(3*model.first,3*(1+model.last-model.first));

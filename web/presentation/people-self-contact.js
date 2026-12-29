@@ -351,5 +351,14 @@ export function selfContact(geometry){
     detect(true,!surface.ready);
     pending=false;
   }
-  return {solve,report,surface,recheck,finish(){if(pending)recheck();}};
+  function adjust(pos,data){
+    for(let k=0;k<roots.length;k++){
+      const i=roots[k],j=i*3;
+      const a=pos[j]+data[j],b=pos[j+1]+data[j+1],c=pos[j+2]+data[j+2];
+      if(Math.abs(x[j]-a)+Math.abs(x[j+1]-b)+Math.abs(x[j+2]-c)<1e-10)continue;
+      changed[i]=1;pending=true;surface.ready=false;
+      x[j]=a;x[j+1]=b;x[j+2]=c;
+    }
+  }
+  return {solve,report,surface,recheck,adjust,finish(){if(pending)recheck();}};
 }

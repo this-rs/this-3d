@@ -86,3 +86,57 @@ test('bed colour responds only to the loaded side, holds on pause and recovers a
   ok(right.pressure>.2);
   deepEqual(position.array,initial);
 });
+
+test('the distal silhouette rounds into the side walls and the folds rejoin the fingertip',t=>{
+  for(const [seed,radius] of [[54,.006],[271,.009]]){
+    const nails=hands(t,{seed,age:66},radius);
+    const {geometry:g}=nails.mesh;
+    const at=i=>new Vector3().fromBufferAttribute(g.attributes.position,i);
+    for(const attr of Object.values(g.attributes))equal(attr.count,g.attributes.position.count);
+    for(const {grid,start,stop,outline,fold,wallCount,rimCount} of nails.plates){
+      equal(start+grid.length+wallCount*outline.length,fold);
+      equal(stop,fold+rimCount*outline.length);
+      const n=outline.length;
+      const edge=i=>grid[outline[(i+n)%n]];
+      for(let i=0;i<n;i++){
+        const a=edge(i-1),b=edge(i),c=edge(i+1);
+        const x=b.x-a.x,y=b.y-a.y,u=c.x-b.x,v=c.y-b.y;
+        const turn=Math.atan2(x*v-y*u,x*u+y*v)*180/Math.PI;
+        ok(turn>0&&turn<26,'convex outline without a sharp corner');
+        const wall=start+grid.length+wallCount*i;
+        const p=at(wall);
+        deepEqual(p,at(start+outline[i]));
+        const q=at(wall+1).sub(p),r=at(wall+2).sub(p),s=at(wall+wallCount-1).sub(p);
+        ok(q.length()>0&&q.length()<r.length()&&r.length()<s.length());
+        ok(q.angleTo(s)>r.angleTo(s),'the upper bevel turns into the side wall');
+        ok(s.length()>=b.clearance+.0001,'wall continues below the skin');
+        if(b.t<.75){
+          const j=fold+rimCount*i;
+          const ridge=at(j+5).sub(p),outer=at(j+rimCount-1).sub(p);
+          ok(ridge.dot(s)<outer.dot(s),'outer fold descends to the skin');
+        }
+      }
+    }
+  }
+});
+
+test('keratin detail stays in millimetres on each digit and covers the fold without a seam',t=>{
+  const nails=hands(t,{seed:12,age:40});
+  const {bedMetric,position}=nails.mesh.geometry.attributes;
+  const at=i=>new Vector3().fromBufferAttribute(bedMetric,i);
+  equal(position.count,bedMetric.count);
+  ok(bedMetric.array.every(Number.isFinite));
+  for(const plate of nails.plates){
+    const {grid,start,fold,rimCount}=plate;
+    for(const [i,h] of grid.entries()){
+      const p=at(start+i);
+      ok(Math.abs(p.x-1000*h.x)<.00001&&Math.abs(p.y-1000*h.y)<.00001);
+      ok(Math.abs(p.z-1000*plate.traits.depth)<.00001);
+    }
+    for(let i=0;i<plate.outline.length;i++){
+      const n=fold+rimCount*i;
+      const span=at(n).distanceTo(at(n+rimCount-1));
+      ok(span>.4&&span<2.1);
+    }
+  }
+});

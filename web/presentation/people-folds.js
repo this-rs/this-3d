@@ -14,7 +14,7 @@ float smilePath(float y){
 // Move broad volumes in the same pass for colour and for shadow depth.
 // Keep creases away from the border of the face chart.
 export const skinShape=pose+/* glsl */`
-attribute vec2 skinVessel;
+attribute vec4 skinVessel;
 uniform float lipLift;
 vec3 skinOffset(vec3 p, vec3 n, vec2 st){
   vec3 delta=softOffset(p,n);
@@ -59,7 +59,7 @@ vec3 skinOffset(vec3 p, vec3 n, vec2 st){
 `;
 
 export const skinFunctions=pose+/* glsl */`
-uniform float softAge,softMaturity;
+uniform float softAge,softMaturity,skinMapView;
 uniform vec4 skinTraits,skinEffort;
 uniform vec2 skinOrigin;
 varying vec3 skinRest,skinMoved;
@@ -68,10 +68,11 @@ varying vec3 skinRest,skinMoved;
 #else
   #define skinBind skinRest
 #endif
-varying vec2 blood;
+varying vec4 blood;
 #ifdef PEOPLE_BODY
   varying vec4 digitFold;
-  varying vec2 padMM;
+  varying vec4 printFrame;
+  varying float printWidth;
 #endif
 vec3 skinHash(vec2 xy){
   vec3 h=fract(xy.xyx*vec3(.1031,.11369,.13787));
@@ -91,6 +92,76 @@ float furrow(float d){
 float pleat(float t,float width){
   return furrow((fract(t+.5)-.5)/width);
 }
+#ifdef PEOPLE_BODY
+// Material coordinates on the hand. x = height in mm, y = pigment,
+// z = change in roughness, w = unresolved micro-slope variance.
+vec4 fingerprint(vec2 p,float footprint,float phase,float extent,float radius,
+                 float palmar,float joint,float pressure,float compression){
+  float fine=1.-smoothstep(.085,.245,footprint);
+  float broad=1.-smoothstep(.22,.62,footprint);
+  float bend=bell(joint/.22);
+  float tight=clamp(.65+.9*compression+.47*softMaturity,.31,1.42);
+  vec2 offset=vec2(91.7,51.3)*phase+skinOrigin*.17;
+  float shift=livingNoise(.33*p+offset);
+  float tint=livingNoise(.82*p+offset.yx+.67*shift);
+  float small=livingNoise(2.94*p+offset+.52*tint)*fine;
+  float lateral=abs(p.x)/radius;
+  float skinHue=(.093*shift+.126*tint+.172*small)*broad;
+  float exposed=(1.-palmar)*broad;
+  float tissue=0.,fold=0.;
+  if(exposed>.001){
+    // Broken transverse striae follow the knuckle. Elongated noise
+    // modulates their spacing and interrupts them before the nail wall.
+    float sweep=p.y+.013*p.x*p.x+.17*shift+.059*tint;
+    vec2 stria=vec2(.39*p.x,2.38*sweep)+offset;
+    float arc=livingNoise(stria);
+    float branches=livingNoise(stria+vec2(.21*p.x,-.34*p.y)+offset.yx);
+    float width=.095+.04*softMaturity+.26*min(footprint,.24);
+    tissue=(furrow(arc/width)*smoothstep(-.07,.42,branches)+
+            .43*furrow(branches/width)*smoothstep(.06,.39,tint))*
+           (.18+.07*lateral+.26*bend)*fine;
+    float path=p.y+.024*p.x*p.x+.19*shift+.083*tint+.32*sin(p.x*.62+6.28*phase);
+    float jointLine=(1.-smoothstep(.08,.38,abs(joint)));
+    float folds=pleat(path/(1.04+.48*phase),.069)
+               +.48*pleat((path-.36*p.x+.35*tint)/.77,.092);
+    fold=jointLine*tight*folds*(.65+.74*shift)*broad;
+  }
+  float crest=0.,sweat=0.,variance=0.;
+  if(palmar>.001){
+    // A tilted loop around a core and a lateral delta. Two angular
+    // dislocations insert ridge endings while preserving phase across
+    // the atan branch cut. No world-space sampling during articulation.
+    float turn=phase<.5?-1.:1.;
+    vec2 d=p-vec2((phase-.5)*.49*radius,(.46+.14*phase)*extent);
+    d.x+=.13*turn*d.y+.26*sin(.61*d.y+phase*6.)+.17*shift;
+    d.y*=.79+.15*phase;
+    vec2 delta=d-vec2(.68*turn*radius,-.25*extent);
+    float arc=length(d)+.135*d.x*turn+.082*d.y+.056*tint;
+    float pitch=clamp(.428+.043*(radius-7.)/3.+.06*(phase-.5),.355,.529);
+    float theta=turn*(atan(d.y,d.x+.00001)-atan(delta.y,delta.x+.00001));
+    float cycle=6.283185*arc/pitch+theta;
+    float centre=smoothstep(.04,.44,min(length(d),length(delta)));
+    float tip=smoothstep(.02,.33,p.y/extent);
+    float resolved=1.-smoothstep(.20,.49,footprint/pitch);
+    // The lower phalanges retain transverse friction ridges. Cross-fade
+    // the two waveforms, never the angle (which wraps at the delta).
+    float bands=6.283185*(p.y+.043*p.x*p.x+.17*shift+.087*tint)/pitch;
+    crest=mix(cos(bands),centre*cos(cycle),tip)*resolved;
+    crest+=.17*(1.-2.*crest*crest)*resolved;
+    float pores=1.-smoothstep(.031,.085,footprint);
+    float gate=livingNoise(p*vec2(2.9,3.8)+offset.yx);
+    sweat=smoothstep(.13,.41,gate)*smoothstep(.39,.73,crest)*pores;
+    variance=(1.-resolved)*palmar;
+  }
+  float fineLine=exposed*(tissue+.95*fold);
+  float ridge=palmar*(crest-.55*sweat)*(1.-.53*pressure);
+  float height=(.016+.011*softMaturity)*fineLine+.013*ridge+.013*small;
+  float hue=skinHue+.061*fineLine+.035*ridge;
+  float rough=.075*tint+.061*small-.067*fineLine-.038*ridge;
+  return vec4(height,hue,rough*broad,variance);
+}
+#endif
+
 // A continuous chart in bind-space millimetres. In the exported People
 // geometry, most of the front of the neck belongs to the face chart,
 // the lateral part to the head and the base to the torso.
@@ -201,7 +272,9 @@ vec2 coord=skinBind.xy+vec2(.61,-.47)*skinBind.z;
 vec2 alternate=skinBind.zy+vec2(-.64,.21)*skinBind.x;
 float projection=abs(dot(cross(rx,ry),vec3(-.61,.47,1.)))/restArea;
 float crossFade=1.-smoothstep(.15,.55,projection);
-float vascularRise=0.,pad=0.,pressure=0.,ridge=0.;
+float vascularRise=0.,pad=0.,pressure=0.;
+vec4 fingerDetail=vec4(0.);
+vec2 fingerGloss=vec2(0.);
 float visibility=1.-.56*skinTraits.x;
 #ifdef PEOPLE_BODY
   digitDepth=min(20.,digitFold.w/(1.-clamp(compressed,-.2,.2)*(1.-smoothstep(14.,20.,digitFold.w))));
@@ -213,7 +286,7 @@ float visibility=1.-.56*skinTraits.x;
   pad=distal*volar;
   pressure=distal*grip*mix(.19,1.,volar)*smoothstep(-.04,.34,compressed);
   perfusion+=distal*grip*(.32-.23*volar)-.46*pressure;
-  #ifdef PEOPLE_VASCULAR
+  #if defined(PEOPLE_VASCULAR) && !defined(PEOPLE_SURFACE_VESSELS)
     // The rest pigment and normal already contain this vascular bed.
     // Reuse its exact paths, adding only the live response.
     float vessel=smoothstep(.035,.65,sheet.b)*nearSkin;
@@ -222,12 +295,42 @@ float visibility=1.-.56*skinTraits.x;
     vein+=.26*vessel*change*visibility;
     vascularRise=.091*vessel*change;
   #endif
-  // Curving friction ridges on distal pads, antialiased in screen space.
-  vec2 dpad=padMM-vec2(.82*sin(.31*skinOrigin.x+skinBind.z*.12),11.);
-  float whorl=length(dpad*vec2(.94,.78))+.15*dpad.x+.25*sin(.63*dpad.x);
-  float period=.43+.045*sin(skinOrigin.y);
-  float visible=1.-smoothstep(.20,.52,fwidth(whorl)/period);
-  ridge=pad*smoothstep(3.05,3.35,digitFold.x)*visible*sin(6.283185*whorl/period);
+  // Derivatives are evaluated outside any non-uniform flow control.
+  // The maximum footprint also fades grazing and mixed-chart triangles.
+  float printPixel=max(mm,max(length(dFdx(printFrame.xy)),length(dFdy(printFrame.xy))));
+  float chartMix=1.-smoothstep(.004,.045,fwidth(printFrame.z));
+  float finger=distal*chartMix*smoothstep(.52,.97,digitFold.x);
+  // AO baked into a narrow nail pocket belongs to the old nail plate.
+  // Expose the new dorsal skin while retaining contact in flexion.
+  float nailWall=distal*(1.-volar)*smoothstep(2.62,3.04,digitFold.x);
+  openness=mix(openness,.89+.11*openness,nailWall*(1.-.65*pressure));
+  float visible=finger*(1.-smoothstep(.27,.64,printPixel));
+  if(visible>.001){
+    vec4 skinCell=fingerprint(printFrame.xy,printPixel,printFrame.z,
+      max(7.,printFrame.w),max(4.,printWidth),volar,fract(digitFold.x+.5)-.5,pressure,compressed);
+    fingerDetail=skinCell*visible;
+    // The thicker cornified surface is lighter on the palmar side.
+    perfusion+=visible*(.13*volar+.068*(1.-volar)*bell((digitFold.x-3.)/.38));
+  }
+  fingerGloss=vec2(visible,volar);
+#endif
+#ifdef PEOPLE_SURFACE_VESSELS
+  // The atlas already holds the rest absorption and displacement. The
+  // dynamic layer is a ratio to that reference. Keep effort ipsilateral
+  // and confined to the actual skin weights of the arm and hand.
+  float localEffort=0.;
+  #ifdef PEOPLE_BODY
+    localEffort=dot(blood.zw,vec2(grip,flex));
+  #endif
+  float vessel=sheet.b*smoothstep(.018,.087,sheet.b);
+  float recruited=min(1.,localEffort+.28*skinState.y);
+  float headroom=1.-.44*smoothstep(0.,.39,compressed);
+  float deltaVein=skinState.x*(1.+.83*recruited*headroom+.24*ageSkin)-1.;
+  float fairSkin=1.-smoothstep(.10,.55,skinTraits.x);
+  float density=.62*vessel*(.35+.65*fairSkin);
+  vein+=.53*density*deltaVein;
+  vascularRise=.19*vessel*deltaVein*nearSkin;
+  perfusion+=.13*localEffort*(1.-pad)+.11*vessel*recruited;
 #endif
 float oil=.18;
 float spots=.32;
@@ -324,7 +427,7 @@ if(nearSkin>0.){
 }
 // Average micro-slopes across the epidermal scattering footprint.
 float micro=.75*relief+(.018+.014*softMaturity)*grain-(.024+.012*softMaturity)*pore
-  +.009*ridge+vascularRise;
+  +fingerDetail.x+vascularRise;
 // Derive a surface gradient in view space, including the broad displacement
 // already applied to the vertices. Clamp slopes at silhouettes and UV cuts.
 vec3 base=nonPerturbedNormal;
@@ -335,15 +438,18 @@ float det=dot(dx,sx);
 vec3 grad=(dh.x*sx+dh.y*sy)*sign(det)/max(abs(det),1.e-6);
 grad*=inversesqrt(1.+3.*dot(grad,grad));
 normal=normalize(normal-grad);
-dermis=normalize(mix(base,normal,.68));
+dermis=normalize(mix(base,normal,.68-.23*fingerGloss.x));
 curvature=saturate(.009*length(fwidth(base))/max(.00008,length(fwidth(vViewPosition))));
 float recess=max(-relief,0.);
 roughnessFactor=clamp(roughnessFactor*(.96-.19*oil)+.081*ageSkin+.057*grain
-  +.061*pore+.08*recess-.044*skinState.y+.018*ridge-.047*pressure,.27,.87);
+  +.061*pore+.08*recess-.044*skinState.y-.047*pressure,.27,.87);
+roughnessFactor=clamp(mix(roughnessFactor,.48+.065*fingerGloss.y+.055*softMaturity,
+  .55*fingerGloss.x)+fingerDetail.z+.024*fingerDetail.w,.29,.88);
 // More blood reduces green and blue reflectance. Deeper vessels read
 // cooler because the longer red path is preferentially absorbed.
 vec3 absorption=vein*vec3(.38,.132,.066)+perfusion*vec3(.012,.205,.157)
     +fleck*(.31+.46*ageSkin)*vec3(.7,1.,1.24);
 pigment*=exp(-absorption)*(1.+(.068+.085*softMaturity)*grain+.062*warp*nearSkin-min(.30,.42*recess)-.07*pore+.04*pressure);
+pigment*=1.+fingerDetail.y+fingerGloss.x*fingerGloss.y*vec3(.09,.07,.061);
 diffuseColor.rgb=pigment;
 `;

@@ -1,3 +1,4 @@
+import {bindJointPatch} from './people-joint-project.js';
 import {refinePads} from './people-pads.js';
 import {toolMass} from './people-grasp.js';
 import {bindContacts} from './people-contact.js';
@@ -51,9 +52,9 @@ vec3 peopleDelta(int offset){
   return a*peoplePoint(link.x,offset)+b*peoplePoint(link.y,offset)+(1.-a-b)*peoplePoint(link.z,offset);
 }
 `;
-function dress(material,texture,normal,contact,fingers){
+function dress(material,texture,normal,contact,fingers,joints,turn){
   const before=material.onBeforeCompile,key=material.customProgramCacheKey();
-  material.customProgramCacheKey=()=>key+'-live-'+Number(normal)+'-'+Number(contact)+'-'+Number(fingers);
+  material.customProgramCacheKey=()=>key+'-live-'+Number(normal)+'-'+Number(contact)+'-'+Number(fingers)+'-'+Number(joints)+'-'+Number(turn);
   material.onBeforeCompile=function(shader,renderer){
     before.call(this,shader,renderer);
     shader.uniforms.livingCage={value:texture};
@@ -63,6 +64,12 @@ function dress(material,texture,normal,contact,fingers){
       '#include <skinning_vertex>','$&\ntransformed+=clothContact;');
     if(normal)shader.vertexShader=shader.vertexShader.replace('#include <skinnormal_vertex>',
       'objectNormal+=peopleDelta(1);\n$&');
+    if(joints)shader.vertexShader='attribute vec3 jointOffset;\n'+shader.vertexShader.replace(
+      '#include <skinning_vertex>','$&\ntransformed+=jointOffset;');
+    if(normal&&turn)shader.vertexShader='attribute vec3 jointTurn;\n'+shader.vertexShader.replace(
+      '#include <skinnormal_vertex>',`$&
+      vec3 jointSwing=cross(jointTurn,objectNormal);
+      objectNormal+=2.*(jointSwing+cross(jointTurn,jointSwing))/(1.+dot(jointTurn,jointTurn));`);
     if(fingers){
       shader.vertexShader='attribute vec3 fingerOffset;\n'+shader.vertexShader.replace(
         '#include <skinning_vertex>','$&\ntransformed+=fingerOffset;');
@@ -175,11 +182,13 @@ export function bindAnatomy(gltf,{wasm,data,contacts=true,refine=true}){
   texture.needsUpdate=true;
   for(const [i,mesh] of meshes.entries())
     mesh.geometry.setAttribute('liveLink',new BufferAttribute(solver.links[i],4));
+  const skin=meshes.find(m=>m.material.name==='body');
+  const joints=skin&&bindJointPatch(skin,linkDelta);
   const cloth=contacts?bindContacts(meshes,solver):undefined;
-  const fingers=bindFingerProjection(meshes.find(m=>m.material.name==='body'),linkDelta);
+  const fingers=bindFingerProjection(skin,linkDelta);
   const decorated=new Set(),added=[];
   for(const [i,mesh] of meshes.entries()){
-    const link=solver.links[i],{clothContact:offset,fingerOffset}=mesh.geometry.attributes;
+    const link=solver.links[i],{clothContact:offset,fingerOffset,jointOffset,jointTurn}=mesh.geometry.attributes;
     for(const key of ['customDepthMaterial','customDistanceMaterial']){
       if(mesh[key])continue;
       mesh[key]=key==='customDepthMaterial'?new MeshDepthMaterial({depthPacking:RGBADepthPacking}):new MeshDistanceMaterial();
@@ -187,7 +196,7 @@ export function bindAnatomy(gltf,{wasm,data,contacts=true,refine=true}){
     }
     for(const material of [mesh.material,mesh.customDepthMaterial,mesh.customDistanceMaterial]){
       if(decorated.has(material))continue;
-      dress(material,texture,material===mesh.material,!!offset,!!fingerOffset);
+      dress(material,texture,material===mesh.material,!!offset,!!fingerOffset,!!jointOffset,!!jointTurn);
       decorated.add(material);
     }
     // CPU probes and raycasts use precisely the same interpolated offsets.
@@ -197,6 +206,7 @@ export function bindAnatomy(gltf,{wasm,data,contacts=true,refine=true}){
       out.add(linkDelta(link,index,texture.image.data,0,delta));
       this.applyBoneTransform(index,out);
       if(offset)out.add(delta.fromBufferAttribute(offset,index));
+      if(jointOffset)out.add(delta.fromBufferAttribute(jointOffset,index));
       if(fingerOffset)out.add(delta.fromBufferAttribute(fingerOffset,index));
       return out;
     };
@@ -236,6 +246,7 @@ export function bindAnatomy(gltf,{wasm,data,contacts=true,refine=true}){
     const dt=seconds-last;
     texture.image.data=solver.sample(dt>0&&dt<=.25?dt:0);
     slide?.(texture.image.data);
+    joints?.update(texture.image.data);
     cloth?.update(texture.image.data);
     fingers?.update(texture.image.data);
     last=seconds;
@@ -244,6 +255,7 @@ export function bindAnatomy(gltf,{wasm,data,contacts=true,refine=true}){
   return {count:solver.count,loads:solver.loads,volume:solver.volume,movement:solver.movement,contacts:cloth?.reports,update,dispose(){
     fingers?.dispose();
     cloth?.dispose();
+    joints?.dispose();
     for(const mesh of meshes){delete mesh.getVertexPosition;mesh.geometry.deleteAttribute('liveLink');}
     for(const material of added)material.dispose();
     texture.dispose();

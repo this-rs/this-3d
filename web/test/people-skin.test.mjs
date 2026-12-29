@@ -1,8 +1,8 @@
 import {test} from 'node:test';
 import {equal,ok,match,deepEqual} from 'node:assert/strict';
-import {Bone,BufferGeometry,Float32BufferAttribute,Group,Mesh,MeshStandardMaterial,ShaderLib,Texture} from 'three';
+import {Bone,BufferGeometry,Float32BufferAttribute,Group,Matrix4,Mesh,MeshStandardMaterial,ShaderLib,Texture,Vector4} from 'three';
 import {createFoldResponse,createSkin} from '../presentation/people-skin.js';
-import {dressSurface} from '../presentation/people-surface.js';
+import {digitalFrames,dressSurface} from '../presentation/people-surface.js';
 
 function pose(){
   const morphTargetDictionary={'mouth-smile':0,'brow-up':1,'eye-blink':2,'jaw-open':3,'mouth-close':4};
@@ -111,4 +111,59 @@ test('only an annotated mouth with its aperture and tissue data overrides standa
   match(shader.fragmentShader,/length\(intercept\)/);
   match(shader.fragmentShader,/faceSun\(n,light.direction\)/);
   match(shader.fragmentShader,/indirectDiffuse\*=aperture/);
+});
+
+test('finger millimetres are fitted to each terminal bone and measured pad, independently of pose',()=>{
+  const geometry=new BufferGeometry(),bones=[],boneInverses=[],indices=[],pad=[],tips=[];
+  for(const name of ['Left','Right'])for(const digit of ['Thumb','Index','Middle','Ring','Pinky']){
+    const x=(name==='Left'?1:-1)*.19;
+    for(let i=1;i<=3;i++){
+      const bone=new Bone();bone.name=name+'Hand'+digit+i;
+      bone.position.set(1,2,3);
+      bones.push(bone);
+      boneInverses.push(new Matrix4().makeTranslation(-x,i*.02,0));
+    }
+    const length=11+tips.length;
+    tips.push(new Vector4(x,-.06-.001*length,0,1));
+    indices.push(bones.length-1,0,0,0);
+    pad.push(5+.3*tips.length,length);
+  }
+  geometry.setAttribute('digitPad',new Float32BufferAttribute(pad,2));
+  geometry.setAttribute('skinIndex',new Float32BufferAttribute(indices,4));
+  const mesh={skeleton:{bones,boneInverses},geometry};
+  const frame=digitalFrames(mesh,817),rows=frame.digitAxes.value;
+  equal(rows.length,30);
+  deepEqual(frame.digitStart.value.toArray(),[0,15]);
+  const phases=new Set();
+  for(let i=0;i<tips.length;i++){
+    const [across,along,meta]=rows.slice(3*i,3*i+3);
+    ok(Math.abs(across.dot(tips[i]))<1e-6);
+    ok(Math.abs(along.dot(tips[i])-11-i)<1e-6);
+    equal(meta.y,i+11);ok(Math.abs(meta.z-5-.3*(i+1))<1e-5);
+    phases.add(meta.x);
+  }
+  equal(phases.size,10);
+  bones[1].rotation.z=.73;bones[1].updateMatrixWorld(true);
+  deepEqual(digitalFrames(mesh,817),frame);
+  ok(digitalFrames(mesh,818).digitAxes.value[2].x!==rows[2].x);
+  deepEqual([...geometry.attributes.digitPad.array],[...Float32Array.from(pad)]);
+  // An incompatible second joint cannot supply a valid phalanx axis.
+  bones[4].name='unrecognised';
+  equal(digitalFrames(mesh,817),undefined);
+});
+
+test('the dorsal plate mask preserves skin detail and palmar contact in the colour pass only',()=>{
+  const g=new BufferGeometry(),m=new MeshStandardMaterial({name:'body',normalMap:new Texture(),aoMap:new Texture()});
+  g.setAttribute('position',new Float32BufferAttribute([.23,.86,.01],3));
+  m.userData.this={teint:{}};
+  const mesh=new Mesh(g,m);
+  dressSurface(mesh,null,{});
+  m.defines.PEOPLE_NAILS=1;m.userData.nailLayer={value:1};
+  const shader=compile(m,ShaderLib.standard);
+  match(shader.fragmentShader,/fwidth\(printFrame.z\)/);
+  match(shader.fragmentShader,/footprint\/pitch/);
+  match(shader.fragmentShader,/nailWall=distal\*\(1.-volar\)/);
+  const mask=shader.fragmentShader.indexOf('.95*nailBlend');
+  ok(mask>=0 && mask<shader.fragmentShader.indexOf('normal=normalize(normal-grad)'));
+  ok(!compile(mesh.customDepthMaterial,ShaderLib.depth).fragmentShader.includes('vec4 fingerprint('));
 });

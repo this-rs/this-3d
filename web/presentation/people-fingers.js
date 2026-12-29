@@ -150,6 +150,15 @@ function fitFist(root,hand,digits,sign){
     const ids=skin.of(d.bones[2]);
     if(!ids.length)continue;
     const points=ids.map(sample);
+    function patch(scale){
+      let centre,best=Infinity;
+      for(const a of points)for(const b of palm){
+        const dist=a.distanceToSquared(b);
+        if(dist<best){best=dist;centre=b;}
+      }
+      const radius=scale*d.bones[1].position.length();
+      return palm.filter(p=>p.distanceToSquared(centre)<radius*radius);
+    }
     let against;
     if(d.thumb){
       const index=digits.find(u=>u.key==='index');
@@ -157,25 +166,34 @@ function fitFist(root,hand,digits,sign){
       against=index.bones.flatMap(b=>skin.of(b)).map(sample);
     }else{
       if(!palm.length)continue;
-      let centre,best=Infinity;
-      for(const a of points)for(const b of palm){
-        const dist=a.distanceToSquared(b);
-        if(dist<best){best=dist;centre=b;}
-      }
-      const radius=.245*d.bones[1].position.length();
-      against=palm.filter(p=>p.distanceToSquared(centre)<radius*radius);
+      against=patch(.245);
     }
-    if(against.length<4)continue;
     const scope=d.thumb ? .165 : .072;
-    let lo=-scope,hi=scope;
-    for(let i=0;i<8;i++){
-      const delta=.5*(lo+hi);
+    function evaluate(delta){
       d.fist=flexTarget(d,sign,power,delta);
       apply(d);
       ids.forEach((id,j)=>skin.sample(id,points[j]));
-      if(padGap(points,against)>(d.thumb ? .00053 : .00041))lo=delta;else hi=delta;
     }
-    d.fist=flexTarget(d,sign,power,lo);
+    function close(){
+      let lo=-scope,hi=scope;
+      for(let i=0;i<8;i++){
+        const delta=.5*(lo+hi);
+        evaluate(delta);
+        if(padGap(points,against)>(d.thumb ? .00053 : .00041))lo=delta;else hi=delta;
+      }
+      return hi===scope&&!d.thumb?null:lo;
+    }
+    let lo=against.length>=4?close():null;
+    // A deeply curled pad can select the slope beside its target and
+    // miss the palm entirely. If no contact brackets the upper limit,
+    // reacquire a broader support from the open side of the approach.
+    if(!d.thumb&&lo===null)for(const radius of [.32,.40]){
+      evaluate(-scope);
+      against=patch(radius);
+      if(against.length>=4)lo=close();
+      if(lo!==null)break;
+    }
+    d.fist=flexTarget(d,sign,power,lo??0);
     apply(d);
   }
   bones.forEach((b,i)=>b.quaternion.copy(saved[i]));
@@ -243,15 +261,19 @@ export function createFingers(root,hand,transverse,sign){
       // the extended index. Abduct a few degrees and let the IP joints
       // supply most of the curl while its metacarpal neighbour is still.
       const separate=d===middle?smoothstep(long-lead,.04,.55)*smoothstep(long,.25,.5):0;
-      const mcp=(1-.64*separate)*smoothstep(amount,start,d.key==='pinky' ? .82 : 1);
-      const pip=smoothstep(amount,start+.045,1);
-      const dip=.58*pip+.42*smoothstep(amount,start+.12,1);
+      // A curling index next to an extended middle finger borrows
+      // excursion from the MCP, sharing it between both IP joints.
+      const isolated=d===index?smoothstep(lead-long,.35,.82)*(1-smoothstep(squeeze,0,.25)):0;
+      const mcp=(1-.64*separate)*smoothstep(amount,start,d.key==='pinky' ? .82 : 1)-.18*isolated;
+      const pip=smoothstep(amount,start+.045,1)+.07*isolated;
+      const dip=.58*pip+.42*smoothstep(amount,start+.12,1)+.025*isolated;
+      let spread=0;
       for(let j=0;j<3;j++){
         rotation.identity().slerp(d.loose[j],j===0?mcp:j===1?pip:dip);
         // Keep the thumb clear while the index sweeps past the thenar pad.
         if(d.thumb&&!j){
           const open=smoothstep(lead,.31,.66)*(1-smoothstep(lead,.71,1));
-          const spread=Math.max(.65*smoothstep(lead,.26,.76)-.22*smoothstep(lead,.86,1),
+          spread=Math.max(.65*smoothstep(lead,.26,.76)-.22*smoothstep(lead,.86,1),
             .48*smoothstep(long,.54,.88));
           rotation.premultiply(abduction.setFromAxisAngle(thumbAxes[0],.11*open));
           rotation.premultiply(abduction.setFromAxisAngle(lateral,-spread));
@@ -264,7 +286,10 @@ export function createFingers(root,hand,transverse,sign){
           rotation.slerp(d.fist[j],amount);
           if(d.thumb&&!j){
             const open=smoothstep(squeeze,.2,.53)*(1-smoothstep(squeeze,.57,.97));
-            rotation.premultiply(abduction.setFromAxisAngle(lateral,-.46*open));
+            // The relaxed grip may already have cleared the index.
+            // Add only the missing excursion of this same thumb axis.
+            const extra=Math.max(0,.46*open-spread);
+            rotation.premultiply(abduction.setFromAxisAngle(lateral,-extra));
           }
         }
         d.bones[j].quaternion.multiply(rotation);

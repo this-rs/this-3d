@@ -1,4 +1,4 @@
-import {Bone,Skeleton,Vector3} from 'three';
+import {Bone,MathUtils,Skeleton,Vector3} from 'three';
 
 const steps=12;
 class Arc extends Bone{
@@ -44,7 +44,13 @@ function separatePanels(g,{origin,length,from,to},bones){
   const {index}=g,inside=new Int32Array(p.count).fill(-1);
   const target=bones.map(b=>b.name.startsWith(bones[from].name)||b===bones[to]);
   const torso=bones.map(b=>/^(Spine[0-3]?|Hips)$/.test(b.name));
-  const thickness=length*.38;
+  // Do not cut the influence at the same height on all panels. Some
+  // garments have a low armhole, with the UV boundary near the elbow.
+  if(!g.boundingBox)g.computeBoundingBox();
+  // A cropped top never crosses the elbow. Extending an elbow fit onto
+  // its lower edge would move the calibrated chest and armhole instead.
+  const reachesHinge=g.boundingBox.min.y<=origin.y;
+  const thickness=length*(reachesHinge?.74:.38);
   let mixed=false;
   for(let i=0;i<p.count;i++){
     if(Math.abs(p.getY(i)-origin.y)>thickness)continue;
@@ -79,27 +85,52 @@ function separatePanels(g,{origin,length,from,to},bones){
   for(let i=0;i<p.count;i++)if(inside[i]>=0){
     const id=root(i),mean=score[id]/count[id];
     if(count[id]<20||Math.abs(mean)<.6)continue;
-    let arm=0,chest=0;
+    let arm=0,chest=0,socket=false;
     for(let k=0;k<4;k++){
       const bone=j.getComponent(i,k);
-      if(target[bone])arm+=w.getComponent(i,k);
+      if(target[bone]){
+        arm+=w.getComponent(i,k);
+        if(bone!==from&&bone!==to&&w.getComponent(i,k))socket=true;
+      }
       if(torso[bone])chest+=w.getComponent(i,k);
     }
-    if(!chest||!arm)continue;
+    // A pure forearm must retain the elbow arc below the hinge. Only a
+    // mixed assignment or an upper-arm socket can leak thoracic motion.
+    if(!arm||(!chest&&!(reachesHinge&&socket&&mean>0&&p.getY(i)>origin.y)))continue;
+    const along=Math.abs(p.getY(i)-origin.y)/length;
+    const fade=MathUtils.smoothstep(along,.38,.74);
     if(mean>0){
-      j.setXYZW(i,from,to,0,0);
-      w.setXYZW(i,1,0,0,0);
-    }else{
-      let total=0,last;
-      for(let k=0;k<4;k++){
-        if(target[j.getComponent(i,k)])w.setComponent(i,k,0);
-        else if(w.getComponent(i,k)>0){
-          last=k;
-          w.setComponent(i,k,w.getComponent(i,k)/(1-arm));
-          total+=w.getComponent(i,k);
-        }
+      if(!fade){
+        j.setXYZW(i,from,to,0,0);
+        w.setXYZW(i,1,0,0,0);
+        continue;
       }
-      w.setComponent(i,last,w.getComponent(i,last)+1-total);
+      // A shoulder socket with a partial arc is not a rigid humerus.
+      // Interpolate towards the arm itself, not just its family weight.
+      let slot=0;
+      for(let k=0;k<4;k++){
+        if(j.getComponent(i,k)===from){slot=k;break;}
+        if(w.getComponent(i,k)<w.getComponent(i,slot))slot=k;
+      }
+      let total=0;
+      for(let k=0;k<4;k++)if(k!==slot){
+        w.setComponent(i,k,w.getComponent(i,k)*fade);
+        total+=w.getComponent(i,k);
+      }
+      j.setComponent(i,slot,from);
+      w.setComponent(i,slot,Math.max(0,1-total));
+    }else{
+      // Retain the ratios inside each family. Quantise the largest
+      // contributor by subtraction so the total weight remains exactly 1.
+      const assigned=arm*fade;
+      let total=0,big=0;
+      for(let k=0;k<4;k++){
+        const f=target[j.getComponent(i,k)]?assigned/arm:(1-assigned)/(1-arm);
+        w.setComponent(i,k,w.getComponent(i,k)*f);
+        total+=w.getComponent(i,k);
+        if(w.getComponent(i,k)>w.getComponent(i,big))big=k;
+      }
+      w.setComponent(i,big,w.getComponent(i,big)+1-total);
     }
   }
 }

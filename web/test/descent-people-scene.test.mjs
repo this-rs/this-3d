@@ -60,7 +60,7 @@ test('two actual Scene rigs use the walker, retain shoulder lengths and transfer
         deepEqual(liveLink.array.subarray(0,src.links[k].length),src.links[k]);
         for(let i=report.parts[k].vertices;i<liveLink.count;i++){
           equal(m.material.name,'body');
-          ok(/Hand(Thumb|Index|Middle|Ring|Pinky)3$/.test(m.skeleton.bones[skinIndex.getX(i)].name));
+          ok(/^(Left|Right)Hand(Thumb|Index|Middle|Ring|Pinky)[123]$/.test(m.skeleton.bones[skinIndex.getX(i)].name));
           for(let j=0;j<3;j++)ok(liveLink.getComponent(i,j)<report.points);
         }
       }

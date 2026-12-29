@@ -18,12 +18,12 @@ struct Reach {
 }
 
 #[derive(Default)]
-struct Bed(Vec<Reach>);
+pub(super) struct Bed(Vec<Reach>);
 
 impl Bed {
     // Smooth interpolating curves with shared endpoints. The width is an
     // optical support in metres, including the overlying tissue.
-    fn vein(&mut self, knots: &[(Vec2, f32)], width: f32) {
+    pub(super) fn vein(&mut self, knots: &[(Vec2, f32)], width: f32) {
         for i in 1..knots.len() {
             let (a, u) = knots[i - 1];
             let (b, v) = knots[i];
@@ -51,7 +51,7 @@ impl Bed {
         }
     }
 
-    fn at(&self, p: Vec2) -> f32 {
+    pub(super) fn at(&self, p: Vec2) -> f32 {
         let mut value = 0f32;
         for r in &self.0 {
             if p.x < r.low || p.x > r.high {
@@ -75,6 +75,7 @@ pub(super) struct Drainage {
     across: Vec3,
     length: f32,
     opacity: f32,
+    pub(super) outlets: [Vec2; 2],
 }
 
 impl Drainage {
@@ -187,6 +188,7 @@ impl Drainage {
             across,
             length,
             opacity,
+            outlets,
         }
     }
 

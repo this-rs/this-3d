@@ -106,6 +106,26 @@ test('squeeze folds the IP joints before the thumb pad arrives and releases exac
   for(const key of keys)equal(a.angle(key),0);
 });
 
+test('the thumb clears the index once during a continuous transition from relaxed curl to squeeze',()=>{
+  for(const sign of [-1,1]){
+    const {get,pose}=fixture(sign),thumb=get('Thumb1').quaternion;
+    pose({fingers:1});
+    const relaxed=thumb.clone();
+    pose({fingers:1,squeeze:.5});
+    ok(thumb.angleTo(relaxed)<1e-6,'the existing opening already clears the index');
+    for(const fingers of [0,.38,.55,.72,1]){
+      const previous=new Quaternion();
+      for(let i=0;i<=180;i++){
+        pose({fingers,squeeze:i/180});
+        if(i)ok(thumb.angleTo(previous)<.05,'abrupt thumb motion');
+        previous.copy(thumb);
+      }
+      pose({squeeze:1});
+      ok(thumb.angleTo(previous)<1e-6,'full pressure must reach the same endpoint');
+    }
+  }
+});
+
 test('all 15 hand-region pairs and joint patches on the calibrated body stay measurable',
   {skip:!dir},async()=>{
     let fists=0;

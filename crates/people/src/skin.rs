@@ -564,22 +564,6 @@ fn colour(g: &Genes, p: Vec2, at: &Point, z: &Place) -> Vec3 {
     b -= (0.32 + 0.3 * z.ear) * ridge * (1.0 - z.lips);
     m -= 0.02 * ridge * (0.4 + g.melanin) * (1.0 - z.lips);
     let mut c = tone(m.clamp(0.0, 1.0), b);
-    // Under thin skin, the veins: blue, and faint.
-    let vein = {
-        let (a, d, _) = cells(
-            q * Vec3::new(1.0, 0.7, 1.0) + Vec3::splat(0.004 * cloud(q, 0.008, own + 81)),
-            0.021,
-            own + 80,
-        );
-        (-((d - a) / 0.05).powi(2)).exp()
-    };
-    c *= Vec3::ONE.lerp(
-        Vec3::new(0.86, 0.95, 1.0),
-        fair * vein
-            * (0.4 * z.hollow
-                + 0.3 * z.lid
-                + 0.25 * lisse(5.5, 7.0, q.x.abs() * 100.0) * lisse(3.0, 5.0, q.y * 100.0)),
-    );
     c *= Vec3::ONE.lerp(Vec3::new(0.9, 0.93, 1.0), 0.55 * z.hollow * fair);
     // Lips: blood under a skin that has almost no pigment; on dark people, brown above and rose inside.
     if z.lips > 0.0 {
@@ -663,7 +647,8 @@ pub fn paint(g: &Genes, part: Part, quads: &[Quad], uv: &[Vec2], body: &Body, si
     let on = |i: usize| Vec2::new((i % side) as f32 + 0.5, (i / side) as f32 + 0.5) / unit;
     let worth = |i: usize, by: usize| worth(&flat, body.places, i, by);
     let (gone, folds) = (g.hair.gone, crate::ear::Folds::of(g));
-    pictures(&flat, body.places, tone(g.melanin, g.blood), |i| {
+    let net = crate::limbs::network::Cranial::new(g);
+    vascular_pictures(&flat, body.places, tone(g.melanin, g.blood), 0, |i| {
         let (p, at) = (on(i), point(i));
         let z = zones::place(part, p, at.neutral * 100.0, gone);
         let metres = worth(i, 1)
@@ -687,14 +672,22 @@ pub fn paint(g: &Genes, part: Part, quads: &[Quad], uv: &[Vec2], body: &Body, si
             * (1.0 - z.lips)
             + (0.36 + 0.05 * cloud(at.place, 0.0012, 882)) * z.lips;
         let keeps = 1.0 - z.lips;
-        Texel {
-            colour: c,
-            high: height(g, &folds, part, p, &at, &z, metres),
-            seen: (at.seen * (1.0 - 0.85 * z.ear * lisse(0.3, 0.08, at.seen))).max(0.2 * nostril),
-            rough,
-            flesh: at.flesh,
-            grain: (0.62 + 0.25 * oil + 0.15 * z.cheek + 0.2 * z.neck - 0.25 * z.lid) * keeps,
-        }
+        let vena = net.at(at.place, at.flesh) * keeps * (1. - 0.8 * nostril) * (1. - 0.58 * z.lid);
+        let fair = 1. - lisse(0.1, 0.55, g.melanin);
+        let absorb = 0.62 * vena * (0.35 + 0.65 * fair);
+        (
+            Texel {
+                colour: c * Vec3::ONE.lerp(Vec3::new(0.80, 0.93, 0.98), absorb),
+                high: height(g, &folds, part, p, &at, &z, metres)
+                    + vena * (0.000_08 + 0.000_16 * z.neck),
+                seen: (at.seen * (1.0 - 0.85 * z.ear * lisse(0.3, 0.08, at.seen)))
+                    .max(0.2 * nostril),
+                rough,
+                flesh: at.flesh,
+                grain: (0.62 + 0.25 * oil + 0.15 * z.cheek + 0.2 * z.neck - 0.25 * z.lid) * keeps,
+            },
+            vena,
+        )
     })
 }
 

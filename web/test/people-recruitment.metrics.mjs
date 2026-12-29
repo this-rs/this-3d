@@ -21,7 +21,7 @@ Object.assign(globalThis,{self:globalThis,createImageBitmap:async()=>({width:8,h
 // for the inspection tool. Keep signed micrometres and unscaled geometry.
 const surfaces=Object.create(null);
 function relief(mesh,side,arm,reference,active,surface){
-  const {geometry:{index,attributes:{position:p,skinIndex,liveLink,clothContact}},skeleton:{bones,boneInverses}}=mesh;
+  const {geometry:{index,attributes:{position:p,skinIndex,liveLink,clothContact,jointOffset}},skeleton:{bones,boneInverses}}=mesh;
   const bone=name=>v().setFromMatrixPosition(boneInverses[bones.findIndex(b=>b.name===side+name)].clone().invert());
   const base=bone(arm?'Arm':'ForeArm'),axis=bone(arm?'ForeArm':'Hand').sub(base);
   const positions=[],delta=[],normal=[],q=v();
@@ -31,6 +31,7 @@ function relief(mesh,side,arm,reference,active,surface){
     const s=Mesh.prototype.getVertexPosition.call(mesh,i,v());
     mesh.applyBoneTransform(i,s.add(linkDelta(liveLink.array,i,solution,0,q)));
     if(clothContact)s.add(q.fromBufferAttribute(clothContact,i));
+    if(jointOffset)s.add(q.fromBufferAttribute(jointOffset,i));
     return s;
   }
   for(let i=0;i<p.count;i++){

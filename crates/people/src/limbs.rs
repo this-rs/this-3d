@@ -5,6 +5,7 @@ use crate::body::Stand;
 use crate::frame::{Frame, joint};
 use crate::genes::{Genes, lisse};
 use crate::noise::{cells, cloud, spots};
+pub(crate) mod network;
 mod vascular;
 use crate::skin::{Flat, Maps, Texel, tone, vascular_pictures};
 use glam::{Vec2, Vec3};
@@ -200,6 +201,8 @@ pub fn paint(
     let lean = (0.75 - 0.35 * g.build.weight + 0.25 * man + 0.35 * old).clamp(0.2, 1.5);
     let elbows = [joint("l_lowarm"), joint("r_lowarm")].map(|k| Frame::shipped().joints[k]);
     let beds = [0, 1].map(|side| vascular::Drainage::new(&hands[side], elbows[side], g, side));
+    let body = [0, 1].map(|side| network::Surface::new(g, side, beds[side].outlets));
+    let neck = network::Cranial::new(g);
     vascular_pictures(&flat, &s.places, tone(g.melanin, g.blood), 0, |i| {
         let (q, p, n) = (
             flat.read(i, &s.places),
@@ -396,10 +399,19 @@ pub fn paint(
             b += 0.35 * palm * lisse(0.35, 0.9, z.across.abs());
         }
         // A single field drives normal, colour and live effort response.
-        let vein = if z.finger.is_some() || p.x.abs() < 0.23 {
+        let side = usize::from(p.x < 0.);
+        let vein = if z.finger.is_some() {
             0.
         } else {
-            beds[usize::from(p.x < 0.)].sample(h, p, n, flesh)
+            let distal = beds[side].sample(h, p, n, flesh);
+            let proximal = body[side].at(p, n, flesh);
+            // The body and head share fitted coordinates at the seam.
+            let jugular = if p.y > 1.31 && p.x.abs() < 0.125 {
+                neck.at(q, flesh)
+            } else {
+                0.
+            };
+            distal.max(proximal).max(jugular)
         };
         high += 0.000_24 * vein;
         // An elbow folds and darkens.

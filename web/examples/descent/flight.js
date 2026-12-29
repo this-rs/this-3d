@@ -469,7 +469,7 @@ export async function createDescent(canvas,origin=worldFrame(),{gpuOnly=false,wa
       const character=createPeopleLead(embeddedBytes(document.getElementById('people-lead')),{...skin,anatomy:anatomy(0)});
       const residents=document.querySelectorAll('[data-pedestrian]');
       const crowd=districtSite&&residents.length
-        ?import('./district-people.js').then(({districtPeople})=>districtPeople(districtSite,residents,anatomy)):undefined;
+        ?import('./district-people.js').then(({districtPeople})=>districtPeople(districtSite,residents,anatomy,skin?.vesselMap)):undefined;
       return Promise.all([character,crowd]);
     }):[];
   const [initial,materials,trees,[lead,people]]=await Promise.all([terrain,images,loadTrees(),cast]);
