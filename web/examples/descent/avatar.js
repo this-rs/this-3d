@@ -1199,7 +1199,13 @@ export function createAvatar({sun,light,height,wardrobe}){
       const t=(phase+(s<0?.5:0))%1;
       const step=mix(move,smooth(pace,0,.49),wade);
       const strike=1-mix(.048,.019,run)*(1-.36*wade);
-      const swing=clamp((t-stance)/(strike-stance),0,1);
+      // Deceleration lengthens stance on the next step. Moving the
+      // take-off of this step would overextend the trailing knee or
+      // send an airborne foot back towards its previous print.
+      const sameStep=continuous&&!starting&&!stopped&&swim===0&&t>=sole.phase;
+      const release=sameStep?Math.min(stance,sole.stance):stance;
+      sole.phase=t;
+      const swing=clamp((t-release)/(strike-release),0,1);
       const lift=Math.sin(swing*Math.PI);
       const retract=run*.047*smooth(swing,.65,.89)*(1-smooth(swing,.933,1));
       const forward=landing+stride*(smooth(swing,0,1)-t)-retract;
@@ -1209,7 +1215,8 @@ export function createAvatar({sun,light,height,wardrobe}){
       const fx=lateral+offset*Math.cos(outward);
       const fz=forward-.11*s*(1-step)-offset*Math.sin(outward);
       let wx=x+cs*fx+sn*fz,wz=z+cs*fz-sn*fx,heading=yaw+outward;
-      let push=step*(.49+.15*run-.23*wade)*(1-.59*descent)*smooth(t,mix(.37,.2,run)-.088*jog,stance)
+      const pushStart=(mix(.37,.2,run)-.088*jog)*(release/stance);
+      let push=step*(.49+.15*run-.23*wade)*(1-.59*descent)*smooth(t,pushStart,release)
         *(1-smooth(swing,0,.52));
       // Dorsiflex before landing. The heel comes to rest first, then
       // the sole rotates down while its world-space bearing stays fixed.
@@ -1217,9 +1224,9 @@ export function createAvatar({sun,light,height,wardrobe}){
       let pitchDelta=push+step*((1-.48*descent)*lift*((.39+.65*run)*(1-1.14*swing)-.14*wade
         +.28*run*lift)-strikeAngle);
       let clearance=step*lift*(.126+.24*run*(1-.75*steep)+.065*wade)*(1.23-.5*swing);
-      let fixed=(t<stance||t>=strike)&&swim===0;
-      sole.progress=t/stance;
-      sole.stance=stance;
+      let fixed=(t<release||t>=strike)&&swim===0;
+      sole.progress=t/release;
+      sole.stance=release;
       sole.run=run;
       sole.motion=step;
       sole.resting=false;
@@ -1233,6 +1240,7 @@ export function createAvatar({sun,light,height,wardrobe}){
         sole.recover=crossed||!sole.fixed||sole!==supportFoot||Math.abs(sole.travel)>.252-.135*steep;
         sole.swinging=!stopping;
         sole.takeoff=starting?swing:0;
+        sole.transfer=0;
       }
       if(stopped){
         const delay=sole.delay??0;
@@ -1263,9 +1271,14 @@ export function createAvatar({sun,light,height,wardrobe}){
         // landing ahead, never the rapidly passing lugs in the old print.
         const target=landing+stride*(1-t)-offset*Math.sin(outward);
         sampleX=x+cs*fx+sn*target;sampleZ=z+cs*target-sn*fx;
-        transfer=smooth(swing,sole.takeoff,1);
-        wx=mix(sole.fromX,sampleX,transfer);
-        wz=mix(sole.fromZ,sampleZ,transfer);
+        // Advance the remaining fraction of the swing from the last
+        // solved position. A shorter target after braking must not pull
+        // the airborne foot back towards the old print behind the hips.
+        transfer=Math.max(sole.transfer,smooth(swing,sole.takeoff,1));
+        const advance=(transfer-sole.transfer)/Math.max(1e-8,1-sole.transfer);
+        wx=mix(sole.wx,sampleX,advance);
+        wz=mix(sole.wz,sampleZ,advance);
+        sole.transfer=transfer;
         heading=sole.fromYaw+transfer*Math.atan2(Math.sin(heading-sole.fromYaw),Math.cos(heading-sole.fromYaw));
       }else sole.swinging=false;
       let hold=fixed&&sole.fixed&&continuous;

@@ -272,3 +272,32 @@ test('shore entry couples the same moving rig to liquid and sand during sparse r
   deepEqual(passage(true,12),fast);
   ok(walk.entry.speed<1.8&&fast.emitted>walk.emitted);
 });
+
+test('braking from the jogging view cannot rewind an airborne step on sparse redraws',t=>{
+  // The player caps each slow frame at 100 ms. Vary key-up across both
+  // halves of the stride, including the frame that changes camera detail.
+  for(const pressed of [6,7,8,9,10,11,12]){
+    const {simulate,avatar}=setup(t,elevation,true);
+    const walk=createWalker(elevation,[],{swim:true,inertia:true});
+    const pose={...sceneStart('#jogging'),distance:0,elapsed:0};
+    pose.hydro=simulate(pose).hydro;
+    for(let i=0;i<pressed+10;i++){
+      const run=i<pressed,dt=i===0?1/60:.1;
+      advanceWalker(walk,pose,{run,right:run?1:0},dt);
+      if(!pose.moving)pose.elapsed+=dt;
+      if(!run&&!pose.coasting)pose.moving=false;
+      const state=simulate(pose);
+      pose.hydro=state.hydro;
+      if(run)continue;
+      if(i===pressed)avatar.selectOutfit({close:true,portrait:true});
+      const hip=avatar.points[8].y-state.base;
+      ok(hip>.72,'the trailing leg must not drag the pelvis down');
+      for(const foot of avatar.soles){
+        ok(Math.abs(foot.travel)<.66,'the recovering foot stays within reach');
+        if(i>=pressed+2)ok(foot.heel.y-state.base<.14,'no horizontal airborne leg at rest');
+      }
+    }
+    ok(avatar.soles.every(foot=>foot.fixed&&foot.resting));
+    equal(avatar.settling,false);
+  }
+});
