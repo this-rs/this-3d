@@ -1,13 +1,15 @@
 // The lead profile uses the People extension for individual strands. A
 // trusted offline producer embeds one self-contained GLB with its notices.
 // Keep the general-purpose SceneV2 catalogue and its crowd budgets unchanged.
-import {AnimationMixer, Group, Quaternion, Vector3} from 'three';
+import {AnimationClip,AnimationMixer, Group, Quaternion, Vector3} from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {createSkin} from './people-skin.js';
 import {dressLashes} from './people-lashes.js';
 import {createPosture} from './people-posture.js';
 import {createSpeech} from './people-speech.js';
 import {createGrasp} from './people-grasp.js';
+import {createExpressions} from './people-expressions.js';
+import {addExpressionShapes} from './people-expression-shapes.js';
 import {createGaze} from './people-gaze.js';
 import {createFaceSun} from './people-sun.js';
 import {dressSurface} from './people-surface.js';
@@ -132,8 +134,14 @@ export async function createPeopleLead(bytes,options={}){
   const root=gltf.scene,group=new Group();
   group.add(root);
   const mixer=new AnimationMixer(root),walk=bindWalker(root);
-  const rest=mixer.clipAction(gltf.animations.find(c=>c.name==='rest'));
-  const gaze=createGaze(root,rest.getClip());
+  await addExpressionShapes(gltf);
+  const rest=gltf.animations.find(c=>c.name==='rest');
+  // Keep the entire living skeleton running. Expressions operate on
+  // facial channels, never replacing the walk, eye or breathing clocks.
+  const tracks=rest.tracks.filter(t=>!t.name.endsWith('.morphTargetInfluences'));
+  mixer.clipAction(new AnimationClip('base',rest.duration,tracks)).play();
+  const expressions=createExpressions(root,gltf.animations,options.expression);
+  const gaze=createGaze(root,rest);
   const faceSun=createFaceSun(root),skin=createSkin(root,options);
   const field={...faceSun.uniforms,...skin.uniforms};
   const geometry=new Set(),materials=new Set(),textures=new Set(),skeletons=new Set();
@@ -163,20 +171,8 @@ export async function createPeopleLead(bytes,options={}){
   });
   const hair=createPeopleHair(gltf,skin.uniforms.softAge);
   await hair.ready;
-  // A URL may open a paused portrait at t=0. Only crossfade subsequent
-  // user changes, so the very first frame shows the selected pose.
   const posture=createPosture(root),speech=createSpeech(root,gltf.animations),grasp=createGrasp(root);
-  const initial=gltf.animations.find(c=>c.name===options.expression);
-  let active=(initial?mixer.clipAction(initial):rest).play();
-  function play(name){
-    const clip=gltf.animations.find(c=>c.name===name);
-    if(!clip)throw Error('Missing expression '+name);
-    const next=mixer.clipAction(clip);
-    if(next===active)return;
-    active.fadeOut(.32);
-    active=next.reset().fadeIn(.32).play();
-  }
-  return {group,play,setSkin:skin.setSkin,shade:faceSun.shade,
+  return {group,play:expressions.play,setSkin:skin.setSkin,shade:faceSun.shade,
     expressions:gltf.animations.map(clip=>clip.name),
     update(camera,height,seconds,avatar,moving=!!avatar,performance={}){
       // Undo the preceding overlays in reverse order. Three skips equal
@@ -184,6 +180,7 @@ export async function createPeopleLead(bytes,options={}){
       speech.restore();
       gaze.restore();
       grasp.restore();
+      expressions.restore();
       posture.restore();
       mixer.setTime(seconds);
       if(avatar){
@@ -192,8 +189,9 @@ export async function createPeopleLead(bytes,options={}){
         walk(avatar.mesh.material.uniforms.joints.value,avatar.soles);
       }
       posture.update(seconds,avatar?.mesh.material.uniforms.breathing?.value.y??moving,performance.breath);
+      const {held,focus}=expressions.update(seconds,moving);
       grasp.update(seconds,performance);
-      gaze.update(camera,seconds,rest.isRunning()?1-rest.getEffectiveWeight():1,moving);
+      gaze.update(camera,seconds,held,moving,focus);
       speech.update(seconds,performance);
       group.updateMatrixWorld(true);
       skin.update(seconds,moving);

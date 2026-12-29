@@ -203,14 +203,17 @@ function tongueRig(mesh,index){
   return {update,restore,dispose(){mesh.geometry=source;geo.dispose();}};
 }
 
-const names=['jaw-open','mouth-close','mouth-round','mouth-smile','mouth-frown'];
+const names=['jaw-open','mouth-close','mouth-round','mouth-smile','mouth-frown',
+  'press','stretch','lift','smirk','sneer'];
 export function createSpeech(root,clips=[]){
   const rigs=[],pose=new Float64Array(10);
   const clip=clips.find(c=>c.name==='rest');
   const rest=clip?.tracks.find(t=>t.name.endsWith('.morphTargetInfluences'))?.createInterpolant();
+  let face;
   root.traverse(mesh=>{
     const dictionary=mesh.morphTargetDictionary,weights=mesh.morphTargetInfluences;
     if(!weights||dictionary?.['jaw-open']===undefined)return;
+    if(mesh.material?.name==='face')face=mesh;
     const indices=names.map(n=>dictionary[n]);
     const tongue=mesh.material?.name==='mouth'?tongueRig(mesh,indices[0]):undefined;
     rigs.push({indices,weights,raw:new Float64Array(names.length),tongue});
@@ -233,17 +236,30 @@ export function createSpeech(root,clips=[]){
     if(!amount&&!open)return;
     active=true;
     const idle=amount&&rest?rest.evaluate(seconds%(clip.duration||1)):null;
+    // Keep the entire mouth rig on one set of closure parameters.
+    // The reduced rig combines a nose sneer with the brow, so needs
+    // extra compensation to meet the lips on a bilabial.
+    const facial=face?.morphTargetDictionary;
+    const down=face?.morphTargetInfluences[facial['brow-down']]??0;
+    const cheek=face?.morphTargetInfluences[facial.cheek]??0;
+    const detailed=facial?.sneer!==undefined;
     for(const {weights,indices,raw,tongue} of rigs){
       for(let j=0;j<indices.length;j++)raw[j]=weights[indices[j]]??0;
       const seal=amount*pose[9],round=amount*pose[2];
       const expression=Math.max(0,raw[0]-(idle?.[indices[0]]??0));
       const base=raw[0]*(1-amount)+amount*(pose[0]+.35*expression);
       const gape=unit(base+(1-base)*open)*(1-seal)+.035*seal;
+      const frown=unit(raw[4]+amount*pose[4])*(1-.65*round)*(1-.8*seal);
+      const contact=.026+(detailed?.009*cheek:.086*down)-.004*frown;
+      // The teeth and lips follow the same jaw. Relax competing lip
+      // gestures through vowels and release them fully on p, b and m.
+      const keep=(1-.58*amount)*(1-seal)*(1-open);
       const values=[gape,
-        unit((raw[1]*(1-amount)+amount*pose[1])*(1-open)*(1-seal)+.035*seal),
+        unit((raw[1]*(1-amount)+amount*pose[1])*(1-open)*(1-seal)+contact*seal),
         unit(raw[2]*(1-amount)+round)*(1-seal),
         unit(raw[3]+amount*pose[3])*(1-.75*round)*(1-.9*seal),
-        unit(raw[4]+amount*pose[4])*(1-.65*round)*(1-.8*seal)];
+        frown,raw[5]*keep,raw[6]*keep,raw[7]*keep,raw[8]*keep,
+        (raw[9]+.5*down)*keep-.5*down];
       for(let j=0;j<indices.length;j++)if(indices[j]!==undefined)weights[indices[j]]=values[j];
       tongue?.update(pose,amount,gape);
     }

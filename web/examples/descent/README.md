@@ -31,6 +31,16 @@ voice if available, with silent articulation as a fallback. Only builds
 with `--lead` embed the recording. A hosting policy must permit
 `media-src data:` for this clip.
 
+Open `nadir.html?expression=anger#peau-ville` for the close-up or use
+**Personnage → Enchaîner les expressions**. Selecting a new expression
+interrupts the sequence. `lead.play(name, amount = 1, duration = .48)`
+retargets the current performance. Amount ranges from 0 to 1. Duration
+is the time in seconds for the mouth to reach 95% of a step, clamped to
+0.16–1.60 s. The eyes and brow respond earlier and the head follows.
+The People lead from this-game supplies ten extra facial shapes in
+`extras.this.expressions` on the face primitive. Older leads retain
+their compact facial channels and use the same timing.
+
 Open `nadir.html?meteo=0#course-ville` for the continuous run. Take
 control with the movement keys or **Piloter**. Use `#lac-ville` for a
 manual start, `#entree-ville` for the trail junction and `#portrait-ville`

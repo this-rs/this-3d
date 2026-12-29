@@ -88,7 +88,7 @@ float expressionHeight(vec2 p,float warp,float varied){
     float k=(skinBrow.y+.48*age)*bell((y-219.)/36.);
     h+=k*(.32*furrow((q.x-490.+.06*(y-215.)+warp*5.)/4.4)
           +.15*furrow((q.x-468.+.2*(y-215.)+warp*6.)/4.7));
-    h+=.17*(skinBrow.y+.32*age)*bell(mid/36.)*furrow((y-268.-4.*warp)/4.);
+    h+=.11*(skinBrow.y+.32*age)*bell(mid/33.)*furrow((y-268.+.004*mid*mid-4.*warp)/4.5);
   }
   if(y>187.&&y<411.&&q.x<453.){
     vec2 d=q-vec2(304.,291.);

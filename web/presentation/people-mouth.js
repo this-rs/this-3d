@@ -41,6 +41,9 @@ float tongue=step(1.5,oralKind)-enamel;
 // Enamel returns skylight through a much longer scattering path than
 // the lining. Attenuate by visible solid angle even at a narrow smile.
 float admission=mix(.21+.24*enamel,1.05,smoothstep(.015,.61,lipOpening));
+// A hairline slit can reveal individual subpixel samples of the teeth.
+// The solid angle available to the enamel vanishes as the lips seal.
+admission*=mix(.045,1.,smoothstep(.005,.105,lipOpening));
 float aperture=saturate(mix(sees,sqrt(sees),.34+.42*enamel)*admission);
 // The front of a moving tongue can approach the incisors well beyond
 // its baked occlusion sample. Approximate a diffuse return from the

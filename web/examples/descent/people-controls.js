@@ -1,3 +1,4 @@
+import {sequence} from '../../presentation/people-expressions.js';
 import {speechDuration} from '../../presentation/people-speech.js';
 
 // Seconds in the bundled recording, not frame numbers. Keep the silences:
@@ -22,8 +23,9 @@ summary{display:flex;align-items:center;gap:12px;cursor:pointer;padding:11px 16p
 summary::-webkit-details-marker{display:none}
 summary::before{content:"";height:14px;width:15px;background:#a7f3d9;clip-path:polygon(0 40%,13% 40%,13% 65%,0 65%,0 40%,28% 40%,28% 14%,41% 14%,41% 84%,28% 84%,28% 40%,57% 40%,57% 0,70% 0,70% 100%,57% 100%,57% 40%,86% 40%,86% 28%,99% 28%,99% 76%,86% 76%,86% 40%)}
 summary::after{content:"+";margin-left:auto;color:#aff2d9;font-size:16px;line-height:1}
+details[open] summary{position:sticky;top:0;z-index:1;background:#0b191e}
 details[open] summary::after{content:"−"}
-section{padding:0 15px 15px;display:grid;gap:12px;width:min(278px,calc(100vw - 32px))}
+section{padding:0 15px 15px;display:grid;gap:10px;width:min(278px,calc(100vw - 32px))}
 label{display:flex;flex-direction:column;gap:5px;font-size:13px}
 label span{display:flex;justify-content:space-between;align-items:center}
 output{color:#acf3db;font-variant-numeric:tabular-nums}
@@ -46,6 +48,9 @@ button:disabled{opacity:.55;cursor:default}
 <details><summary>Personnage</summary>
 <section>
 <label>Expression<select id="mood"></select></label>
+<label><span>Intensité<output for="strength">100 %</output></span><input id="strength" type="range" min="0" max="100" value="100"></label>
+<label><span>Transition<output for="duration">0,48 s</output></span><input id="duration" type="range" min="16" max="160" step="4" value="48"></label>
+<button id="sequence" aria-pressed="false" title="Repos, colère, doute, joie, repos">Enchaîner les expressions</button>
 <label><span>Respiration<output for="breath"></output></span><input id="breath" type="range" min="0" max="200" value="100"></label>
 <label><span>Ouverture de la bouche<output for="jaw"></output></span><input id="jaw" type="range" min="0" max="100" value="0"></label>
 <div class="row"><button data-tool="" aria-pressed="true">Sans objet</button><button data-tool="mic" aria-pressed="false">Micro</button><button data-tool="lamp" aria-pressed="false">Lampe</button></div>
@@ -72,8 +77,32 @@ export function peopleControls(lead,{parent,source,change=()=>{},resume=()=>{},f
     $(key).oninput();
   }
   for(const name of lead.expressions)if(labels[name])$('mood').add(new Option(labels[name],name));
-  $('mood').value=labels[initial]?initial:'rest';
-  $('mood').onchange=()=>{lead.play($('mood').value);resume();change();};
+  $('mood').value=labels[initial]&&lead.expressions.includes(initial)?initial:'rest';
+  let demo;
+  const order=sequence.filter(([,name])=>lead.expressions.includes(name));
+  $('sequence').hidden=order.length<3;
+  function endSequence(){
+    demo=undefined;
+    $('sequence').setAttribute('aria-pressed','false');
+    $('sequence').textContent='Enchaîner les expressions';
+  }
+  function applyMood(){
+    const duration=$('duration').valueAsNumber/100;
+    shadow.querySelector('output[for=duration]').value=duration.toFixed(2).replace('.',',')+' s';
+    shadow.querySelector('output[for=strength]').value=$('strength').value+' %';
+    lead.play($('mood').value,$('strength').valueAsNumber/100,duration);
+  }
+  $('mood').onchange=()=>{
+    endSequence();applyMood();resume();change();reveal();
+  };
+  $('strength').oninput=$('duration').oninput=()=>{applyMood();resume();change();};
+  function startSequence(){
+    demo={start:last,index:0};
+    $('sequence').setAttribute('aria-pressed','true');
+    $('sequence').textContent='Interrompre la séquence';
+    resume();change();reveal();
+  }
+  $('sequence').onclick=()=>demo?endSequence():startSequence();
   // On handsets the panel covers the mouth and hand. Fold it back
   // on playback or equipment selection so the action remains visible.
   function reveal(){
@@ -173,6 +202,15 @@ export function peopleControls(lead,{parent,source,change=()=>{},resume=()=>{},f
   function sample(seconds){
     const dt=last===undefined?0:Math.min(.2,Math.max(0,seconds-last));
     last=seconds;
+    if(demo){
+      demo.start??=seconds;
+      const elapsed=seconds-demo.start;
+      while(demo.index<order.length&&elapsed>=order[demo.index][0]){
+        $('mood').value=order[demo.index++][1];
+        applyMood();
+      }
+      if(elapsed>=6)endSequence();
+    }
     state.lift=Math.max(0,Math.min(1,state.lift+(raised?dt:-dt)/.74));
     const lift=state.lift**2*(3-2*state.lift);
     let talk;
@@ -185,5 +223,5 @@ export function peopleControls(lead,{parent,source,change=()=>{},resume=()=>{},f
     }
     return {...state,lift,...talk,power:state.tool==='mic'?!!talk?.text:state.power};
   }
-  return {host,sample,pause,stop,dispose(){stop();host.remove();}};
+  return {host,sample,pause,stop,startSequence,dispose(){stop();host.remove();}};
 }
