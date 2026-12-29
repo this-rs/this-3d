@@ -4,11 +4,15 @@
 //! editable distinct parts. Ergonomic ranges, support-region and ideal pin fit
 //! are design constraints, not a seating standard or material-strength proof.
 
-use crate::design_choice::{ChoiceModel, Refusal, Resolved};
+use crate::design_choice::{ChoiceModel, Refusal};
 use crate::shapes::{MaterialChart, Mesh};
 use glam::Vec3;
 use serde_json::{Value, json};
 use std::f64::consts::TAU;
+use this_3d_generation::{
+    CheckedChoice, StageRefusal,
+    native::{Topology, admit_metric_mesh},
+};
 use this_3d_mesh_edit::{
     Limits,
     mechanical_fit::{ParallelPinFit, measure_parallel_pin},
@@ -16,11 +20,9 @@ use this_3d_mesh_edit::{
         Maillage,
         metric_uv::{self, FaceChart, Quality},
         primitives::{balayage, cercle, coudre},
-        surface::triangles_de,
-        tri::to_mesh,
     },
 };
-use this_inert_generator::cdcl_open::Budget;
+use this_3d_generation::Budget;
 
 const W: usize = 0;
 const D: usize = 1;
@@ -39,7 +41,7 @@ const BUDGET: Budget = Budget {
     steps: 20_000_000,
 };
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Brief {
     pub footprint_mm: [i32; 2],
     pub height_mm: i32,
@@ -52,7 +54,7 @@ pub struct Brief {
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Design {
-    witness: Resolved,
+    witness: CheckedChoice<Brief>,
 }
 
 impl Design {
@@ -124,17 +126,20 @@ impl Design {
             12,
             8,
         ];
-        let witness = m.resolve(&preferred, b.seed, budget)?;
+        let witness = m.resolve_for(b, &preferred, b.seed, budget)?;
         let out = Self { witness };
         out.check(b).map_err(|_| Refusal::Unverified)?;
         Ok(out)
     }
     fn mm(&self, i: usize) -> f64 {
-        f64::from(self.witness.values[i]) * 0.001
+        f64::from(self.witness.resolved().values[i]) * 0.001
     }
     /// Independently evaluate the public relations and ideal rigid pin margins.
     pub fn check(&self, b: Brief) -> Result<(), String> {
-        let v = &self.witness.values;
+        self.witness
+            .verify_context(&b)
+            .map_err(|_| "dimension witness belongs to a different source brief")?;
+        let v = &self.witness.resolved().values;
         if v.len() != 10 {
             return Err("invalid dimension witness".into());
         }
@@ -175,9 +180,9 @@ impl Design {
         Ok(())
     }
     pub fn receipt(&self) -> Value {
-        let v = &self.witness.values;
-        let m = self.witness.metrics;
-        json!({"engine":"this-inert-generator::cdcl_open","variables":self.witness.variables,"clauses":self.witness.clauses,
+        let v = &self.witness.resolved().values;
+        let m = self.witness.resolved().metrics;
+        json!({"engine":"this-inert-generator::cdcl_open","variables":self.witness.resolved().variables,"clauses":self.witness.resolved().clauses,
             "metrics":{"conflicts":m.conflicts,"decisions":m.decisions,"propagations":m.propagations,"steps":m.steps},
             "dimensions_mm":{"seat_width":v[W],"seat_depth":v[D],"seat_height":v[H],"back_rise":v[B],"back_rake":v[R],"leg_splay":v[S],"leg_radius":v[L],"seat_thickness":v[T],"seat_dish":v[C],"nominal_pin_radius":v[J]},
             "scope":"geometric dimensions and nominal support/ideal pin envelopes; no certified strength or physical joinery"})
@@ -198,13 +203,17 @@ fn native(
     charts: Vec<FaceChart>,
     chart_quality: Quality,
 ) -> Result<Part, String> {
-    p.valider(Limits::default()).map_err(|e| e.to_string())?;
-    if p.ouvertures().map_err(|e| e.to_string())? != 0 || p.volume() <= 0.0 {
-        return Err(format!("unclosed chair part: {name}"));
-    }
+    let prepared = admit_metric_mesh(
+        &p,
+        &charts,
+        chart_quality,
+        Topology::ClosedPositiveVolume,
+        Limits::default(),
+    )
+    .map_err(|e| format!("{name}: {e}"))?;
+    let (tri, tags, _receipt) = prepared.into_components();
+    let tags = tags.ok_or("native metric chart tags missing")?;
     let normals = p.normales_des_sommets(None);
-    let tri = to_mesh(&p);
-    this_3d_mesh_edit::validate(&tri, Limits::default()).map_err(|e| e.to_string())?;
     let mut mesh = Mesh::default();
     for (&q, &normal) in p.positions.iter().zip(&normals) {
         mesh.vertex(
@@ -213,19 +222,6 @@ fn native(
             Vec3::ONE,
             0.0,
         );
-    }
-    if charts.len() != p.faces.len() {
-        return Err("native material chart face mismatch".into());
-    }
-    let mut tags = Vec::new();
-    for (face, chart) in p.faces.iter().zip(charts) {
-        tags.extend(std::iter::repeat_n(
-            chart,
-            triangles_de(&p.points(face)).len(),
-        ));
-    }
-    if tags.len() != tri.faces.len() {
-        return Err("native material chart triangle mismatch".into());
     }
     let mut material_chart = Vec::new();
     for (face, chart) in tri.faces.into_iter().zip(tags) {
@@ -263,6 +259,25 @@ fn signed_power(x: f64, p: f64) -> f64 {
 /// persist across design changes. The measured allocation remains the owner.
 pub fn parts(design: &Design, b: Brief) -> Result<Vec<Part>, String> {
     design.check(b)?;
+    let admitted = design
+        .witness
+        .realize(
+            &b,
+            |_| build_parts(design).into(),
+            |brief, _, parts| verify_parts(parts, *brief),
+        )
+        .map_err(|e| match e {
+            StageRefusal::Choice(_) => {
+                "dimension witness belongs to a different source brief".into()
+            }
+            StageRefusal::Unknown => "native geometry unknown".into(),
+            StageRefusal::Construction(e) | StageRefusal::Measurement(e) => e,
+        })?;
+    Ok(admitted.into_parts().0)
+}
+
+/// The exact prior native continuous realization, held behind checked admission.
+fn build_parts(design: &Design) -> Result<Vec<Part>, String> {
     let (w, d, h, back, rake, splay, r, thick, dish) = (
         design.mm(W),
         design.mm(D),
@@ -496,12 +511,17 @@ pub fn parts(design: &Design, b: Brief) -> Result<Vec<Part>, String> {
     let (charts, quality) = metric_uv::panel(&mut back, 48, [1.0, 0.0, 0.0], [0.0, 0.0, 1.0])
         .map_err(|e| format!("back: {e}"))?;
     out.push(native("molded-back", "seat", back, charts, quality)?);
+    Ok(out)
+}
+
+/// Independent actual native part envelope measurement; no load-strength claim.
+fn verify_parts(out: &[Part], b: Brief) -> Result<(), String> {
     let limit = [
         b.footprint_mm[0] as f32 * 0.0005,
         b.height_mm as f32 * 0.001,
         b.footprint_mm[1] as f32 * 0.0005,
     ];
-    for part in &out {
+    for part in out {
         for i in 0..part.mesh.count() {
             let p = part.mesh.place(i);
             if !p.is_finite()
@@ -517,7 +537,7 @@ pub fn parts(design: &Design, b: Brief) -> Result<Vec<Part>, String> {
             }
         }
     }
-    Ok(out)
+    Ok(())
 }
 #[cfg(test)]
 mod tests {
@@ -549,9 +569,9 @@ mod tests {
     fn constrained_models_change_actual_native_geometry() {
         let a = Design::solve(brief(false)).unwrap();
         let b = Design::solve(brief(true)).unwrap();
-        assert_ne!(a.witness.values, b.witness.values);
-        assert!(a.witness.values[W] < b.witness.values[W]);
-        assert!(a.witness.values[D] < b.witness.values[D]);
+        assert_ne!(a.witness.resolved().values, b.witness.resolved().values);
+        assert!(a.witness.resolved().values[W] < b.witness.resolved().values[W]);
+        assert!(a.witness.resolved().values[D] < b.witness.resolved().values[D]);
         let x = parts(&a, brief(false)).unwrap();
         let y = parts(&b, brief(true)).unwrap();
         assert_eq!(a, Design::solve(brief(false)).unwrap());

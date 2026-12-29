@@ -10,7 +10,7 @@ glam = "0.33"
 jpeg-encoder = "0.7.1"
 serde_json = "1.0"
 this-3d-mesh-edit = { path = "../mesh-edit" }
-this-inert-generator = { git = "https://github.com/this-rs/this.git", rev = "9cbe04d2dd7fbd438987c12bd2fa24ac36daf2da" }
+this-3d-generation = { path = "../generation" }
 
 [dev-dependencies]
 this-3d-clusters = { path = "../clusters" }

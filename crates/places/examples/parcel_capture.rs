@@ -19,7 +19,7 @@ use this_3d_places::{
     interior::{BoxMm, Face, Finish},
     parcel_plan::{ParcelFinishes, ParcelInteriorPlan},
 };
-use this_inert_generator::cdcl_open::Budget;
+use this_3d_generation::Budget;
 
 /// How many lamps are lit, the nearest to the eye; how many frames are drawn; the picture.
 const LAMPS: usize = 12;

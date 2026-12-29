@@ -5,7 +5,8 @@ use crate::design_choice::{ChoiceModel, Refusal as ChoiceRefusal, Resolved};
 use crate::interior::BoxMm;
 use crate::parcel_plan::{ApertureKind, FixturePart, ParcelInteriorPlan};
 use serde_json::{Value, json};
-use this_inert_generator::cdcl_open::Budget;
+use this_3d_generation::StageRefusal;
+use this_3d_generation::Budget;
 
 const WALK: i32 = 1200;
 const DOOR: i32 = 900;
@@ -90,6 +91,15 @@ impl From<String> for LayoutRefusal {
 impl From<ChoiceRefusal> for LayoutRefusal {
     fn from(value: ChoiceRefusal) -> Self {
         Self::Choice(value)
+    }
+}
+impl From<StageRefusal<LayoutRefusal>> for LayoutRefusal {
+    fn from(value: StageRefusal<LayoutRefusal>) -> Self {
+        match value {
+            StageRefusal::Choice(e) => Self::Choice(e),
+            StageRefusal::Unknown => Self::Choice(ChoiceRefusal::Unknown),
+            StageRefusal::Construction(e) | StageRefusal::Measurement(e) => e,
+        }
     }
 }
 
@@ -290,44 +300,116 @@ impl Layout {
             ((rear_start - front_end - GROUP_DEPTH) / PITCH + 1).clamp(1, 3),
             front_end + 150,
         ];
-        let design = m.resolve(&preferred, seed, budget)?;
-        // Re-evaluate the geometric constraints independently of the clauses.
-        let [l, r, lane_l, wide, rows, first_z]: [i32; 6] = design
+        let context = (plan, brief);
+        let checked = m.resolve_for(context, &preferred, seed, budget)?;
+        let measured = checked.realize(
+            &context,
+            |design| {
+                // Re-evaluate the geometric constraints independently of the clauses.
+                (|| -> Result<Layout, LayoutRefusal> {
+                    let [l, r, lane_l, wide, rows, first_z]: [i32; 6] = design
+                        .values
+                        .as_slice()
+                        .try_into()
+                        .map_err(|_| invalid("wrong length of measured design"))?;
+                    let lane_r = lane_l + wide;
+                    if ![0, 1].contains(&l)
+                        || ![0, 1].contains(&r)
+                        || !(1..=3).contains(&rows)
+                        || (l + r) * rows < brief.min_groups
+                        || lane_l < left
+                        || lane_r > right
+                        || wide < brief.min_aisle_mm
+                        || (l != 0 && lane_l - left < SIDE_ROOM)
+                        || (r != 0 && right - lane_r < SIDE_ROOM)
+                        || first_z - 125 < front_end
+                        || first_z + (rows - 1) * PITCH + GROUP_DEPTH - 100 > rear_start
+                    {
+                        return Err(LayoutRefusal::Choice(ChoiceRefusal::Unverified));
+                    }
+                    let row_left = (l == 1).then(|| left + (lane_l - left - TABLE_WIDTH) / 2);
+                    let row_right = (r == 1).then(|| lane_r + (right - lane_r - TABLE_WIDTH) / 2);
+                    let layout = Self::emit(
+                        plan,
+                        brief.program,
+                        lane_l,
+                        lane_r,
+                        row_left,
+                        row_right,
+                        rows,
+                        first_z,
+                    )?;
+                    Ok(layout)
+                })()
+                .into()
+            },
+            |(plan, brief), design, layout| {
+                // Measure actual generated envelopes and route graph, not the solver's
+                // wishes. This is still a static placement/clearance certificate only.
+                layout.verify_constrained_realization(plan, *brief, design)
+            },
+        )?;
+        let (layout, ()) = measured.into_parts();
+        Ok(ConstrainedLayout {
+            layout,
+            design: checked.resolved().clone(),
+        })
+    }
+
+    fn verify_constrained_realization(
+        &self,
+        plan: &ParcelInteriorPlan,
+        brief: LayoutBrief,
+        design: &Resolved,
+    ) -> Result<(), LayoutRefusal> {
+        let [l, r, lane, width, rows, _]: [i32; 6] = design
             .values
             .as_slice()
             .try_into()
-            .map_err(|_| invalid("wrong length of measured design"))?;
-        let lane_r = lane_l + wide;
-        if ![0, 1].contains(&l)
-            || ![0, 1].contains(&r)
-            || !(1..=3).contains(&rows)
-            || (l + r) * rows < brief.min_groups
-            || lane_l < left
-            || lane_r > right
-            || wide < brief.min_aisle_mm
-            || (l != 0 && lane_l - left < SIDE_ROOM)
-            || (r != 0 && right - lane_r < SIDE_ROOM)
-            || first_z - 125 < front_end
-            || first_z + (rows - 1) * PITCH + GROUP_DEPTH - 100 > rear_start
+            .map_err(|_| ChoiceRefusal::Unverified)?;
+        let level = plan.levels().first().ok_or(ChoiceRefusal::Unverified)?;
+        if self.program != brief.program
+            || self.level != level.key
+            || self
+                .groups
+                .iter()
+                .filter(|x| x.starts_with("table-"))
+                .count() as i32
+                != (l + r) * rows
         {
-            return Err(LayoutRefusal::Choice(ChoiceRefusal::Unverified));
+            return Err(ChoiceRefusal::Unverified.into());
         }
-        let row_left = (l == 1).then(|| left + (lane_l - left - TABLE_WIDTH) / 2);
-        let row_right = (r == 1).then(|| lane_r + (right - lane_r - TABLE_WIDTH) / 2);
-        let layout = Self::emit(
-            plan,
-            brief.program,
-            lane_l,
-            lane_r,
-            row_left,
-            row_right,
-            rows,
-            first_z,
-        )?;
-        // Verify all clearance strips belong to one geometric route graph,
-        // starting at the source entry. This is not a dynamic navigation proof.
-        layout.connected_clearances()?;
-        Ok(ConstrainedLayout { layout, design })
+        let central = self
+            .clearances
+            .iter()
+            .find(|c| c.id == "central")
+            .ok_or(ChoiceRefusal::Unverified)?;
+        if central.bounds.min()[0] != lane
+            || central.bounds.dimensions()[0] != width
+            || width < brief.min_aisle_mm
+        {
+            return Err(ChoiceRefusal::Unverified.into());
+        }
+        let [w, d] = plan.size_mm();
+        let t = plan.wall_mm();
+        if self.fixtures.iter().enumerate().any(|(i, f)| {
+            let lo = f.bounds.min();
+            let hi = f.bounds.max();
+            lo[0] < t
+                || lo[1] < 0
+                || lo[2] < t
+                || hi[0] > w - t
+                || hi[1] > level.clear_height_mm
+                || hi[2] > d - t
+                || self.clearances.iter().any(|c| c.bounds.overlaps(&f.bounds))
+                || self.fixtures[..i]
+                    .iter()
+                    .any(|g| g.source_id == f.source_id || g.bounds.overlaps(&f.bounds))
+        }) {
+            return Err(ChoiceRefusal::Unverified.into());
+        }
+        self.connected_clearances()?;
+        Ok(())
     }
 
     fn emit(
