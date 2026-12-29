@@ -13,9 +13,10 @@ use glam::{
 use serde_json::json;
 use this_3d_clusters::{Options, cook, glb as read, pictures};
 use this_3d_places::{
-    dress::{Beam, Lamp, Matter, Surface},
+    chair::{self, Brief, Design},
+    dress::{Beam, Lamp, Matter, Part as DressPart, Seen, Spot, Stand, Surface},
     furnish::{Layout, Program},
-    interior::{Face, Finish},
+    interior::{BoxMm, Face, Finish},
     parcel_plan::{ParcelFinishes, ParcelInteriorPlan},
 };
 
@@ -26,11 +27,12 @@ const SIZE: (u32, u32) = (1280, 720);
 
 fn main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let (to, parcel_id, furnished) = match args.as_slice() {
-        [to, parcel_id] => (to, parcel_id, false),
-        [to, parcel_id, programme] if programme == "cafe" => (to, parcel_id, true),
+    let (to, parcel_id, furnished, resolved_chairs) = match args.as_slice() {
+        [to, parcel_id] => (to, parcel_id, false, false),
+        [to, parcel_id, programme] if programme == "cafe" => (to, parcel_id, true, false),
+        [to, parcel_id, programme] if programme == "cafe-resolved" => (to, parcel_id, true, true),
         _ => {
-            return Err("parcel_capture folder parcel_id (choose a one-storey parcel from waterfront-parcels.json; optional cafe programme)".into());
+            return Err("parcel_capture folder parcel_id (choose a one-storey parcel from waterfront-parcels.json; optional cafe or cafe-resolved programme)".into());
         }
     };
     let fixture: serde_json::Value =
@@ -58,6 +60,12 @@ fn main() -> Result<(), String> {
             .find(|l| l["key"] == layout.level)
             .ok_or("missing fitting level")?;
         level["fixtures"] = layout.fixture_json();
+        if resolved_chairs {
+            level["fixtures"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|p| !p["source_id"].as_str().unwrap_or("").starts_with("chair-"));
+        }
     }
     let plan = ParcelInteriorPlan::read(&fitted)?;
     let [level] = plan.levels() else {
@@ -126,7 +134,99 @@ fn main() -> Result<(), String> {
         Vec3::new(w * 0.83, 1.55, d * 0.69),
         Vec3::new(w * 0.45, 1.25, 0.),
     );
-    let compiled = interior.compile()?;
+    let mut compiled = interior.compile()?;
+    let mut chair_receipts = Vec::new();
+    if resolved_chairs {
+        let layout = layout
+            .as_ref()
+            .ok_or("resolved chairs need the admitted cafe layout")?;
+        for group in layout.groups.iter().filter(|g| g.starts_with("chair-")) {
+            // Derive the allocation from the actual original layout group, not
+            // an invented room. No original part or passage is resized.
+            let prefix = format!("{group}/");
+            let mut lo = [i32::MAX; 3];
+            let mut hi = [i32::MIN; 3];
+            for f in layout
+                .fixtures
+                .iter()
+                .filter(|p| p.source_id.starts_with(&prefix))
+            {
+                for i in 0..3 {
+                    lo[i] = lo[i].min(f.bounds.min()[i]);
+                    hi[i] = hi[i].max(f.bounds.max()[i]);
+                }
+            }
+            let envelope = BoxMm::new(lo, hi)?;
+            if layout
+                .clearances
+                .iter()
+                .any(|c| c.bounds.overlaps(&envelope))
+                || layout
+                    .fixtures
+                    .iter()
+                    .any(|f| !f.source_id.starts_with(&prefix) && f.bounds.overlaps(&envelope))
+            {
+                return Err("chair group allocation would block passage".into());
+            }
+            let brief = Brief {
+                footprint_mm: [hi[0] - lo[0], hi[2] - lo[2]],
+                height_mm: hi[1] - lo[1],
+                seat_width_at_least_mm: 380,
+                seat_depth_at_least_mm: 340,
+                seat_height_mm: [420, 460],
+                support_mm: [100, 100],
+                seed: 17,
+            };
+            let design =
+                Design::solve(brief).map_err(|e| format!("chair resolution refused: {e:?}"))?;
+            let pieces = chair::parts(&design, brief)?;
+            let centre = Vec3::new(
+                (hi[0] + lo[0]) as f32 * 0.0005,
+                lo[1] as f32 * 0.001,
+                (hi[2] + lo[2]) as f32 * 0.0005,
+            );
+            let turn = if group.ends_with('f') {
+                std::f32::consts::PI
+            } else {
+                0.0
+            };
+            let mut named = Vec::new();
+            for part in pieces {
+                let slot = catalog
+                    .fixtures
+                    .get(part.slot)
+                    .ok_or("missing chair matter")?;
+                let Finish::Plain(matter) = *slot else {
+                    return Err("chair requires solid catalogue matter".into());
+                };
+                let id = format!("{group}/{}", part.name);
+                named.push(json!({"id":id,"triangles":part.mesh.triangles()}));
+                let k = compiled.dressing.parts.len();
+                compiled.dressing.parts.push(DressPart {
+                    mesh: part.mesh,
+                    matter,
+                });
+                compiled.dressing.stands.push(Stand {
+                    part: k,
+                    spots: vec![Spot {
+                        p: centre,
+                        turn,
+                        scale: Vec3::ONE,
+                        tone: 0.5,
+                    }],
+                    shadow: true,
+                    range: [0.0, 100.0],
+                    seen: Seen::Always,
+                });
+                compiled.ids.push(id);
+            }
+            compiled.envelopes.push((group.clone(), envelope));
+            chair_receipts.push(json!({"group":group,"allocation_mm":{"min":lo,"max":hi},"turn":turn,"parts":named,"solver":design.receipt()}));
+        }
+        if chair_receipts.is_empty() {
+            return Err("no resolved chair in source layout".into());
+        }
+    }
     let raw = compiled.glb(2048)?;
     let place = compiled.dressing;
     let surface = read::read(&raw)?;
@@ -138,9 +238,14 @@ fn main() -> Result<(), String> {
     )
     .map_err(|e| e.to_string())?;
     if let Some(layout) = &layout {
+        let mut receipt = layout.receipt();
+        if resolved_chairs {
+            receipt["chair_box_fixtures_are_allocations_only"] = json!(true);
+            receipt["resolved_chairs"] = json!(chair_receipts);
+        }
         std::fs::write(
             format!("{to}/furnishing.json"),
-            serde_json::to_string_pretty(&layout.receipt()).map_err(|e| e.to_string())?,
+            serde_json::to_string_pretty(&receipt).map_err(|e| e.to_string())?,
         )
         .map_err(|e| e.to_string())?;
     }

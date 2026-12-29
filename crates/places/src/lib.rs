@@ -10,6 +10,8 @@
 pub mod age;
 pub mod bond;
 pub mod cave;
+pub mod chair;
+pub mod design_choice;
 pub mod dress;
 pub mod furnish;
 pub mod glb;

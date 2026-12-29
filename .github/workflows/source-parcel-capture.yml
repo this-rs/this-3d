@@ -6,6 +6,8 @@ on:
       - 'crates/places/examples/parcel_capture.rs'
       - 'crates/places/src/parcel_plan.rs'
       - 'crates/places/src/furnish.rs'
+      - 'crates/places/src/chair.rs'
+      - 'crates/places/src/design_choice.rs'
       - 'crates/places/tests/fixtures/waterfront-parcels.json'
   workflow_dispatch:
 permissions:
@@ -28,14 +30,15 @@ jobs:
           set -o pipefail
           # Headless hosted Metal may report no display records; the rendered adapter is checked below.
           system_profiler SPHardwareDataType SPDisplaysDataType | awk '!/Serial|UUID|UDID/' > capture-parcel/displays.txt
-      - name: Cook both fit-out and empty versions of the same accepted source parcel
+      - name: Cook empty, box-fit and resolver-designed versions of the same accepted source parcel
         run: |
           ID='nadir/1/front/15/16383/16384/13721/waterfront/1/2/1'
           cargo run --release --locked -p this-3d-places --example parcel_capture -- "$PWD/capture-parcel/empty" "$ID"
           cargo run --release --locked -p this-3d-places --example parcel_capture -- "$PWD/capture-parcel/fitted" "$ID" cafe
+          cargo run --release --locked -p this-3d-places --example parcel_capture -- "$PWD/capture-parcel/resolved" "$ID" cafe-resolved
       - name: Render that exact scene using the native renderer
         run: |
-          for variant in empty fitted; do
+          for variant in empty fitted resolved; do
             OUT="$PWD/capture-parcel/$variant"
             (cd crates/clusters-gpu && cargo run --release --locked --example frames -- "$OUT/scene.json" "$OUT/seen")
           done
@@ -53,7 +56,17 @@ jobs:
           const pictured = scene => scene.matters.filter(m=>Number.isSafeInteger(m.picture)&&m.picture>=0).length;
           if(pictured(fitted) < pictured(empty)+2) throw Error('Expected additional pictured fixture materials');
           if(proposal.program!=='cafe' || proposal.fixtures.length < 20 || proposal.groups.length < 7 || proposal.clearances.length < 6) throw Error('Missing actual fitting');
-          for(const variant of ['empty','fitted']) {
+          const resolved = JSON.parse(readFileSync(top+'resolved/scene.json'));
+          const design = JSON.parse(readFileSync(top+'resolved/furnishing.json'));
+          for(const k of ['views','lamps','light','width','height']) same(k,fitted[k],resolved[k]);
+          same('source',JSON.parse(readFileSync(top+'fitted/source.json')),JSON.parse(readFileSync(top+'resolved/source.json')));
+          for(const k of ['fixtures','groups','clearances']) same(k,proposal[k],design[k]);
+          const chairs = proposal.groups.filter(id=>id.startsWith('chair-'));
+          if(design.chair_box_fixtures_are_allocations_only !== true || design.resolved_chairs.length !== chairs.length || !chairs.length) throw Error('Missing resolver-designed chairs');
+          for(const chair of design.resolved_chairs) {
+            if(!chairs.includes(chair.group) || chair.solver.engine !== 'this-inert-generator::cdcl_open' || chair.solver.variables <= 0 || chair.solver.clauses <= 0 || chair.parts.length !== 9 || chair.parts.reduce((n,p)=>n+p.triangles,0) <= 3000) throw Error('Missing native resolved design '+chair.group);
+          }
+          for(const variant of ['empty','fitted','resolved']) {
           const base = top+variant+'/';
           const scene = JSON.parse(readFileSync(base+'scene.json'));
           const source = JSON.parse(readFileSync(base+'source.json'));
@@ -73,8 +86,9 @@ jobs:
           console.log({variant,adapter:report.name,dimensions:[scene.width,scene.height],last, range:[min,max]});
           }
           if(readFileSync(top+'empty/seen/15.rgba').equals(readFileSync(top+'fitted/seen/15.rgba'))) throw Error('A/B identical; missing fit-out');
+          if(readFileSync(top+'fitted/seen/15.rgba').equals(readFileSync(top+'resolved/seen/15.rgba'))) throw Error('Resolved design visually unchanged');
           JS
-          shasum -a 256 capture-parcel/{empty,fitted}/{source.json,scene.json,place.glb,place.clus,place.pics,seen/15.rgba,seen/told.json} capture-parcel/fitted/furnishing.json > capture-parcel/SHA256SUMS
+          shasum -a 256 capture-parcel/{empty,fitted,resolved}/{source.json,scene.json,place.glb,place.clus,place.pics,seen/15.rgba,seen/told.json} capture-parcel/{fitted,resolved}/furnishing.json > capture-parcel/SHA256SUMS
       - uses: actions/upload-artifact@v4
         if: ${{ always() }}
         with:
@@ -85,7 +99,7 @@ jobs:
             capture-parcel/displays.txt
             capture-parcel/*/source.json
             capture-parcel/*/scene.json
-            capture-parcel/fitted/furnishing.json
+            capture-parcel/*/furnishing.json
             capture-parcel/SHA256SUMS
             capture-parcel/*/seen/told.json
             capture-parcel/*/seen/15.rgba

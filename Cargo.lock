@@ -961,6 +961,7 @@ dependencies = [
  "jpeg-encoder",
  "serde_json",
  "this-3d-clusters",
+ "this-3d-mesh-edit",
  "this-inert-generator",
 ]
 
