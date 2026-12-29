@@ -44,6 +44,41 @@ test('bark fits every stem and every root: nowhere is a picture of it drawn out'
   t.diagnostic('at most '+(100*worst).toFixed(1)+' % of a stem');
 });
 
+test('a stem is one skin from its roots to its top: each side of a triangle has another one beside it',()=>{
+  for(const [form,tree] of trees.entries())for(const dense of [true,false]){
+    const {index:{array:index},attributes:{position,local,sheet,second}}=buildTrunk(tree,dense),names=new Map();
+    // A place, to the last bit of what is packed. Where one picture of the
+    // bark follows another there are two points in it, that are raised alike.
+    const one=Uint32Array.from({length:position.count},(_,i)=>{
+      const k=[0,1,2].map(c=>position.array[4*i+c]+':'+local.array[4*i+c]).join();
+      if(!names.has(k))names.set(k,i);
+      return names.get(k);
+    });
+    const y=i=>(position.getY(i)-1/32)*tree.size+long*local.getY(i),sides=new Map(),n=position.count;
+    let top=0;
+    for(let i=0;i<n;i++)top=Math.max(top,y(i));
+    for(let k=0;k<index.length;k++){
+      const a=one[index[k]],b=one[index[k%3===2?k-2:k+1]];
+      if(a!==b)sides.set(a*n+b,(sides.get(a*n+b)??0)+1);
+    }
+    for(const [k,many] of sides){
+      const a=Math.floor(k/n),b=k%n;
+      if(Math.min(y(a),y(b))<-.05||Math.max(y(a),y(b))>top-.35)continue;
+      equal(sides.get(b*n+a),many,'form '+form+(dense?', near: ':', far: ')+'the skin is open at '+y(a));
+    }
+    // Which picture of its two each point shows most, and where on it: the
+    // same from the last points of the foot on.
+    const shown=i=>{const o=second.getX(i)>.5?2:0;return [sheet.getComponent(i,o),sheet.getComponent(i,o+1)];};
+    const apart=(a,b)=>Math.abs(a-b-Math.round(a-b));
+    let worst=0;
+    for(let i=0;i<n;i++)if(one[i]!==i&&y(i)>tree.foot.top-.6*tree.foot.thick){
+      const [u,v]=shown(i),[s,t]=shown(one[i]);
+      worst=Math.max(worst,apart(u,s),apart(v,t));
+    }
+    ok(worst<4e-3,'form '+form+': two pictures of the bark meet '+worst+' of one apart');
+  }
+});
+
 test('light and shape take a bark from the same heights, and so they do on the ground',()=>{
   const {data,rise,wide,tall,layers,deep,mean}=wood.bark,area=wide*tall;
   equal(rise.length,layers*area);

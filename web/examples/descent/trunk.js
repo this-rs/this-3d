@@ -15,6 +15,39 @@ import * as THREE from 'three';
 // second. A stem that gets thinner goes over to fewer pictures around it.
 const step=1.6;
 
+// Where the skin of a foot ends at its top: the sides of its triangles that
+// no other one has, in the order in which they go around the stem. Each is
+// three times the triangle that it is of, and which side of that.
+const ends=new WeakMap();
+export function rim(skin,top){
+  if(ends.has(skin))return ends.get(skin);
+  // Where a picture of the bark begins again there are two points in one place.
+  const {place:[x,y,z],size,index}=skin,n=x.length,names=new Map(),one=new Uint32Array(n);
+  for(let i=0;i<n;i++){
+    const k=((x[i]+32768)*65536+y[i]+32768)*65536+z[i]+32768;
+    if(!names.has(k))names.set(k,i);
+    one[i]=names.get(k);
+  }
+  const free=new Map();
+  for(let side=0;side<index.length;side++){
+    const a=one[index[side]],b=one[index[side%3===2?side-2:side+1]];
+    // The triangle beside it goes the other way along it.
+    if(!free.delete(b*n+a))free.set(a*n+b,side);
+  }
+  const next=new Map(),low=.3*top/size*32767;
+  for(const [k,side] of free){
+    const a=Math.floor(k/n),b=k%n;
+    if(y[a]>low&&y[b]>low)next.set(a,[side,b]);
+  }
+  const loop=[];
+  for(let a=next.keys().next().value;next.has(a);){
+    const [side,b]=next.get(a);
+    next.delete(a);loop.push(side);a=b;
+  }
+  ends.set(skin,loop);
+  return loop;
+}
+
 // Where on the pictures of the bark each height of a stem is. A stem that
 // gets thinner goes over to fewer of them around it.
 const known=new WeakMap();
@@ -35,8 +68,6 @@ export function stem(tree){
   const pieces=[Math.max(1,Math.round(2*Math.PI*thick/tile[0]))];
   while(pieces.at(-1)>1)pieces.push(Math.max(1,Math.min(pieces.at(-1)-1,Math.round(pieces.at(-1)/step))));
   const fine=pieces[0]*tile[0]/(2*Math.PI*thick);
-  let start=0;
-  while(start<whole&&along(start).p.y<top-.24*thick)start+=.02;
   // Every five centimetres, how far along each of them one is: along as
   // it is around, so that nothing is drawn out.
   const every=.05,rows=[pieces.map(()=>along(0).p.y*fine/tile[1])];
@@ -46,6 +77,17 @@ export function stem(tree){
     rows.push(rows.at(-1).map((v,j)=>v+every*pieces[j]*tile[0]/(Math.PI*(r+next)*tile[1])));
     r=next;
   }
+  // The foot has its own way up. The pictures of the stem go on from where
+  // those of the foot end.
+  const skin=tree.foot.skins[0],end=rim(skin,top).map(side=>skin.index[side]);
+  const higher=end.reduce((sum,i)=>{
+    const y=skin.place[1][i]*skin.size/32767;
+    let s=y;
+    for(let k=0;k<4;k++)s=Math.min(whole,Math.max(0,s+y-along(s).p.y));
+    const j=Math.floor(s/every),t=s/every-j;
+    return sum+skin.bark[1][i]/4096-rows[j][0]*(1-t)-rows[j+1][0]*t;
+  },0)/Math.max(1,end.length);
+  for(const row of rows)for(let j=0;j<row.length;j++)row[j]+=higher;
   // `first` and `second`: the two whose pictures are nearest there to the
   // size that they were solved in, and how much there is of the second.
   function sheets(s){
@@ -65,7 +107,7 @@ export function stem(tree){
     const {first,second,w,runs}=sheets(s),j=w<.5?first:second;
     return [share*pieces[j],runs[j]*tile[1]];
   }
-  const all={rings,whole,along,pieces,fine,start,sheets,at};
+  const all={rings,whole,along,pieces,fine,sheets,at};
   known.set(tree,all);
   return all;
 }
@@ -84,6 +126,8 @@ export function* startTrunk(tree,dense){
   const skin=skins[dense?0:1],{size,place,bark,blend:second,open}=skin,share=dense?3:1;
   const point=i=>({p:new THREE.Vector3(place[0][i],place[1][i],place[2][i]).multiplyScalar(size/32767),
     n:new THREE.Vector3(skin.normal[0][i],skin.normal[1][i],skin.normal[2][i]).normalize()});
+  // The points along its upper end, side after side.
+  const upper=rim(skin,tree.foot.top),turnOf=new Map(upper.map((side,k)=>[side,k])),edge=upper.map(()=>null);
   const twin=new Map(),p=new THREE.Vector3(),n=new THREE.Vector3(),q=new THREE.Vector3();
   for(let t=0;t<skin.index.length;t+=3){
     if(t%3000===2997)yield;
@@ -112,18 +156,20 @@ export function* startTrunk(tree,dense){
       }
       rows.push(row);
     }
+    for(let k=0;k<3;k++)if(turnOf.has(t+k))edge[turnOf.get(t+k)]=Array.from({length:cut},(_,i)=>[rows[0][i],rows[i][cut-i],rows[cut-i][0]][k]);
     for(let i=0;i<cut;i++)for(let j=0;j<cut-i;j++){
       index.push(rows[i][j],rows[i][j+1],rows[i+1][j]);
       if(j<cut-i-1)index.push(rows[i][j+1],rows[i+1][j+1],rows[i+1][j]);
     }
   }
   // The stem over it: a line, and how thick it is on each side.
-  const {whole,along,pieces,start,sheets}=stem(tree);
+  const {whole,along,pieces,sheets}=stem(tree);
   const side=new THREE.Vector3(1,0,0),up=new THREE.Vector3(),out=new THREE.Vector3(),turn=new THREE.Vector3();
-  let s=start,last=null,previous=-1,piece=-1,sides=0;
-  function ring(at,first,second,w,runs){
+  // Rings of points, each with how far around it is: from 0 to 1, or from
+  // where the foot begins to a whole turn after that.
+  function ring(at,sides,first,second,w,runs){
     up.crossVectors(at.d,side);
-    const k=count,e=.03;
+    const e=.03,made=[];
     for(let i=0;i<=sides;i++){
       const a=2*Math.PI*i/sides,c=Math.cos(a),z=Math.sin(a),g=girth(tree,a,at.p.y);
       out.copy(side).multiplyScalar(c).addScaledVector(up,z);
@@ -131,40 +177,71 @@ export function* startTrunk(tree,dense){
       const ga=(girth(tree,a+e,at.p.y)-girth(tree,a-e,at.p.y))/(2*e),gy=(girth(tree,a,at.p.y+e)-girth(tree,a,at.p.y-e))/(2*e);
       n.copy(out).multiplyScalar(g).addScaledVector(turn,-ga).addScaledVector(at.d,-gy*at.r-g*at.taper).normalize();
       const on=j=>[i/sides*pieces[j],runs[j]];
-      vertex(p.copy(at.p).addScaledVector(out,at.r*g),n,on(first),on(second),w,at.o+8,1);
+      made.push([vertex(p.copy(at.p).addScaledVector(out,at.r*g),n,on(first),on(second),w,at.o+8,1),i/sides]);
     }
-    return k;
+    return made;
   }
+  // The skin between two rings, however many points each of them has: no
+  // side of a triangle is without another beside it.
+  function join(a,b){
+    for(let i=0,j=0;i<a.length-1||j<b.length-1;){
+      const left=i<a.length-1?a[i+1][1]:Infinity,right=j<b.length-1?b[j+1][1]:Infinity;
+      if(left<=right)index.push(a[i][0],a[++i][0],b[j][0]);
+      else index.push(a[i][0],b[j+1][0],b[j++][0]);
+    }
+  }
+  // It goes on from the very points in which the foot ends.
+  let s=0,brim=0,below=null;
+  const seam=edge.flat();
+  for(const i of seam)brim=Math.max(brim,at[3*i+1]);
+  while(s<whole&&along(s).p.y<brim)s+=.01;
+  if(seam.length){
+    const here=along(s),{second}=sheets(s);
+    side.addScaledVector(here.d,-side.dot(here.d)).normalize();
+    up.crossVectors(here.d,side);
+    const around=seam.map(i=>{
+      p.set(at[3*i],at[3*i+1],at[3*i+2]).sub(here.p);
+      const a=Math.atan2(p.dot(up),p.dot(side))/(2*Math.PI);
+      return [i,a-Math.floor(a)];
+    }).sort((a,b)=>a[1]-b[1]);
+    around.push([around[0][0],around[0][1]+1]);
+    below=around.map(([i,a])=>{
+      p.fromArray(at,3*i);n.fromArray(normal,3*i);
+      // The same place on the same picture, however often that has gone around.
+      const u=sheet[4*i]+Math.round(a*pieces[0]-sheet[4*i]);
+      return [vertex(p,n,[u,sheet[4*i+1]],[a*pieces[second],sheets(s).runs[second]],0,8,1),a];
+    });
+    // A stem that leans is lower on one side: the first ring is over all of the foot.
+    const lean=Math.sqrt(1-here.d.y**2)*here.r*1.3;
+    while(s<whole&&along(s).p.y-lean<brim+.004)s+=.005;
+  }
+  let last=null,piece=-1,sides=0;
   while(true){
     const now=along(Math.min(s,whole)),wide=2*Math.PI*now.r;
     side.addScaledVector(now.d,-side.dot(now.d)).normalize();
     now.taper=last?(now.r-last.r)/Math.max(1e-4,s-last.s):0;
-    const {first:j,second:next,w,runs}=sheets(Math.min(s,whole));
+    const {first,second,w,runs}=sheets(Math.min(s,whole));
     const near=now.p.y<2.9;
     const many=dense?Math.max(12,Math.min(176,Math.round(wide/(near?.0165:.05)))):Math.max(6,Math.min(36,Math.round(8+wide*13)));
-    if(piece<0){piece=j;sides=many;}
-    if(j!==piece){
-      // The same ring again, for the next two.
-      const k=ring(now,piece,Math.min(piece+1,pieces.length-1),1,runs);
-      join(previous,k);
-      previous=-1;
-      piece=j;
+    // Fewer sides are enough further up.
+    if(!sides||many<.7*sides)sides=many;
+    const other=piece>=0&&first!==piece;
+    if(other){
+      // The same ring twice, once for the pictures under it and once for the
+      // next two. Both show the one that those have in common.
+      const same=ring(now,sides,piece,Math.min(piece+1,pieces.length-1),1,runs);
+      if(below)join(below,same);
+      below=null;
     }
-    const k=count;
-    ring(now,j,next,w,runs);
-    if(previous>=0)join(previous,k);
-    previous=k;
-    // Fewer sides are enough further up: from there on another ring.
-    if(many<.7*sides){sides=many;previous=count;ring(now,j,next,w,runs);}
+    piece=first;
+    const made=ring(now,sides,first,second,other?0:w,runs);
+    if(below)join(below,made);
+    below=made;
     if(s>=whole)break;
     last={...now,s};
     const on=dense?near?.0165:Math.min(.3,.03+.05*(now.p.y-2.9)):Math.min(.4,.09+.02*now.p.y);
     s=Math.min(whole,s+Math.max(on,.0165));
     if(count%4000<many)yield;
-  }
-  function join(a,b){
-    if(a<0)return;
-    for(let i=0;i<sides;i++)index.push(a+i,a+i+1,b+i,a+i+1,b+i+1,b+i);
   }
   const g=new THREE.InstancedBufferGeometry(),r=.05;
   const foot=new Uint16Array(4*count),local=new Int16Array(4*count);
